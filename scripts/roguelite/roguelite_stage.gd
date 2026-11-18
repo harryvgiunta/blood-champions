@@ -31,6 +31,7 @@ const WorldScatter = preload("res://scripts/world/scatter.gd")
 const CampDressing = preload("res://scripts/warband/camp_dressing.gd")
 const WorldStyleScript = preload("res://scripts/world/world_style.gd")
 const CaveRoomScript = preload("res://scripts/roguelite/cave_room.gd")
+const Relief = preload("res://scripts/world/stage_relief.gd")
 
 ## Out of sight above the campaign: each stage takes its own height so the corpse
 ## and prop of the last island can never be found on the next. The Hollow's
@@ -43,6 +44,11 @@ const STAGE_SPACING := 210.0
 ## (`RunDirector`). The hard wall is out at `radius + OUTER_DEPTH`, inside the fog,
 ## where nothing stands by accident.
 const OUTER_DEPTH := 12.0
+## The ring both open biomes were dressed for. Everything they scatter - the trees
+## of the wood, the litter and the leaves - is counted at this island and grown
+## with the island's own area (`_growth`), so a bigger island is as thick with them
+## as the small one was and not four times emptier.
+const AUTHORED_RADIUS := 34.0
 ## How fine the island's turf is cut: nine rings of ninety-six spokes is 1,632
 ## triangles, and every ring is a little over three metres wide, so the wear the
 ## shader reads reads as patches instead of as a smear.
@@ -52,7 +58,7 @@ const FLOOR_SPOKES := 96
 const BIOMES := [
 	{
 		"id": "wilderness", "name": "THE BRIARWOOD", "subtitle": "WILDERNESS  ·  WATCHERS",
-		"radius": 34.0, "wall_height": 7.0,
+		"radius": 68.0, "wall_height": 7.0,
 		"earth": Color(0.19, 0.21, 0.13), "sky": Color(0.11, 0.15, 0.17),
 		"fog": Color(0.16, 0.22, 0.18, 0.30), "light": Color(0.72, 0.86, 0.72),
 		"faction": "watchers",
@@ -95,6 +101,10 @@ var _cave_taken: Array[Vector2] = []
 ## for its gates: a repeated ask is the same point, not a second ring.
 var _cave_rewards: Dictionary = {}
 var _cave_gates: Dictionary = {}
+## Every piece of the wood's own raised ground this island stands, `[centre,
+## radius]` in the island's frame (`stage_relief.gd`). Nothing that stands a body
+## is put inside one: no tree, no boulder, no wave's post.
+var _relief_sites: Array = []
 
 
 static func biome(biome_key: String) -> Dictionary:
@@ -133,6 +143,7 @@ func build(biome_key: String, run_seed: int, index: int) -> void:
 	_cave_taken.clear()
 	_cave_rewards.clear()
 	_cave_gates.clear()
+	_relief_sites.clear()
 	# The Hollow Beneath is not a ring of turf under a lid: it is one room of the
 	# Weeping Hollow's own floor plan, cut out and shut (`cave_room.gd`). It brings
 	# its own ground, rock, roof, lights and props, so the island's floor, treeline
@@ -147,6 +158,10 @@ func build(biome_key: String, run_seed: int, index: int) -> void:
 		"arena":
 			_build_pit(data)
 		_:
+			# The wood's own high ground first, then its trees: a trunk planted out of
+			# a terrace's stone is a tree in a rock, and the reservation handed back
+			# by `_build_relief` is what stops one being planted there at all.
+			_build_relief()
 			_build_wood(data)
 	_build_litter(data)
 	_scatter_ground_cover(data)
@@ -211,7 +226,12 @@ func random_point(rng: RandomNumberGenerator, margin: float = 4.0) -> Vector3:
 	for _attempt in 24:
 		var angle := rng.randf_range(0.0, TAU)
 		var distance := sqrt(rng.randf()) * reach
-		return floor_point(Vector2(cos(angle) * distance, sin(angle) * distance))
+		var at := Vector2(cos(angle) * distance, sin(angle) * distance)
+		# A wave arriving inside a terrace's stone is a body stuck in a wall for the
+		# rest of the level: the relief's footprints are the one place it cannot be.
+		if blocked(at, 1.2):
+			continue
+		return floor_point(at)
 	return floor_point(Vector2.ZERO)
 
 
@@ -661,7 +681,10 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 		for variant in variants.slice(0, 2):
 			var trunks: Array[Dictionary] = []
 			var leaves: Array[Dictionary] = []
-			for _copy in 7:
+			# Seven trees a variant round the small ring - and the pit's ring is
+			# still small, so its treeline is the seven it was planted with. The
+			# wood's line follows the ring's length and not the island's area.
+			for _copy in maxi(7, roundi(7.0 * sqrt(_growth()))):
 				var angle := _rng.randf_range(0.0, TAU)
 				var distance := radius + _rng.randf_range(1.0, OUTER_DEPTH - 2.0)
 				var at := Vector3(cos(angle) * distance, 0.0, sin(angle) * distance)
@@ -699,6 +722,59 @@ func _build_light(data: Dictionary) -> void:
 
 # --- the two open biomes ---------------------------------------------------
 
+## The wood's own raised ground: terraces with a span between them, towers, the
+## plinths a body hops up and the walls it fights behind (`stage_relief.gd`),
+## stood out of the island's stone and the wood's own timber.
+##
+## The ground the run has already claimed is passed in and kept out of: the
+## party's own entry line, the reward cluster its chests and gates stand in, and
+## the middle a stray body is put back on. What comes back is every footprint -
+## `[centre, radius]` in the island's frame - and `blocked` is how the trees and
+## the waves read it.
+func _build_relief() -> void:
+	var solid := StaticBody3D.new()
+	solid.name = "ReliefSolids"
+	solid.collision_layer = 1
+	solid.collision_mask = 0
+	add_child(solid)
+	_relief_sites = Relief.wood(self, solid, radius, _relief_keep(),
+		# The village kit's own stone and timber: the wood's high ground is the same
+		# rock the treeline's rocks and the camp's posts are cut from.
+		TextureLibrary.granite_material(Color(0.54, 0.50, 0.44)),
+		TextureLibrary.paving_material(Color(0.60, 0.56, 0.50)),
+		TextureLibrary.building_material("timber", Color("82735c")),
+		seed_value + 4231)
+
+
+## The ground the run's own fixtures already stand on, as `[point, radius]` in the
+## island's frame: the reward cluster (its anchor, the ring of chests round it and
+## the fan the gates stand in), the entry line the party lands on, and the middle a
+## body that strays is set back down on.
+func _relief_keep() -> Array:
+	return [
+		[Vector2.ZERO, 11.0],
+		[Vector2(0.0, radius * 0.34), 14.0],
+		[Vector2(0.0, radius * 0.62), 11.0],
+	]
+
+
+## Whether a point of the island's frame is inside the ground the relief stands
+## on, `margin` metres out from it: what a tree and a wave's post each ask before
+## they are put anywhere.
+func blocked(point: Vector2, margin: float = 0.0) -> bool:
+	for entry in _relief_sites:
+		if point.distance_to(entry[0]) < float(entry[1]) + margin:
+			return true
+	return false
+
+
+## How much more island there is than the one the open biomes were dressed for,
+## by area: 1.0 at `AUTHORED_RADIUS`, 4.0 on the wood's sixty-eight metre ring.
+func _growth() -> float:
+	var ratio := radius / AUTHORED_RADIUS
+	return ratio * ratio
+
+
 func _build_wood(_data: Dictionary) -> void:
 	var style: WorldStyle = WorldStyleScript.night()
 	var species_ids := ["ironoak", "briar_pine", "hollow_snag"]
@@ -719,12 +795,19 @@ func _build_wood(_data: Dictionary) -> void:
 		for variant in variants:
 			var trunks: Array[Dictionary] = []
 			var leaves: Array[Dictionary] = []
-			var copies := 3 + _rng.randi_range(0, 2)
+			# Four copies of every variant was the small island's wood. The count
+			# grows with the island's own area, so the trees keep their spacing
+			# instead of thinning to a fourth of it.
+			var copies := maxi(2, roundi(4.0 * _growth()))
 			for _copy in copies:
 				var angle := _rng.randf_range(0.0, TAU)
 				var distance := sqrt(_rng.randf()) * (radius - 5.0)
 				var at := Vector3(cos(angle) * distance, 0.0, sin(angle) * distance)
 				if absf(at.x) < 4.0 and at.z > radius * 0.35:
+					continue
+				# A trunk grown out of a terrace's stone is a tree in a rock: the
+				# relief's footprints are handed back for exactly this.
+				if blocked(Vector2(at.x, at.z), 1.8):
 					continue
 				var scale_at := _rng.randf_range(0.85, 1.25)
 				var basis := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)) .scaled(Vector3.ONE * scale_at)
@@ -747,7 +830,7 @@ func _build_wood(_data: Dictionary) -> void:
 						variant.get("wind", Vector2(0.08, 1.0))),
 					leaves, 24.0)
 			planted += 1
-	_scatter_rocks("boulder", 10, 0.8, 1.7)
+	_scatter_rocks("boulder", roundi(10.0 * _growth()), 0.8, 1.7)
 
 
 func _build_pit(_data: Dictionary) -> void:
@@ -1049,8 +1132,10 @@ func _build_leaf_drifts() -> void:
 		piles.append([] as Array[Dictionary])
 	# Small and dark: an autumn leaf under a closed canopy, not a spot of paint.
 	# A drift is many leaves, so the cards are a hand's width and there are more
-	# of them than there are tufts.
-	for _index in 420:
+	# of them than there are tufts - the count grown with the island, so a bigger
+	# wood is still a wood and not a lawn with four hundred leaves on it.
+	var cards := roundi(420.0 * _growth())
+	for _index in cards:
 		var angle := _rng.randf_range(0.0, TAU)
 		var distance := sqrt(_rng.randf()) * (radius - 3.0)
 		var size := _rng.randf_range(0.30, 0.78)

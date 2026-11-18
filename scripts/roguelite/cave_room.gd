@@ -33,6 +33,8 @@ const Rock = preload("res://scripts/world/cave_rock.gd")
 const Dressing = preload("res://scripts/world/cave_dressing.gd")
 const CaveKit = preload("res://scripts/world/cave_kit.gd")
 const VillageKit = preload("res://scripts/world/village_kit.gd")
+const TextureLibrary = preload("res://scripts/world/texture_library.gd")
+const Relief = preload("res://scripts/world/stage_relief.gd")
 
 ## The lift every body in the world is spawned clear of its ground by.
 const SPAWN_LIFT := 0.12
@@ -79,6 +81,15 @@ const LINE_REACH := 15.0
 ## room's own index (`cave_dressing.gd`); the chamber's lights and props are drawn
 ## from this seed, the way the plan draws them.
 const SEED := 6607
+## How far the chamber's raised ground keeps off the middle of anything the plan
+## stands in the room. The plan's own keep-out radii are the *crowd's* - a body
+## keeps `CROWD_CLEAR` off a prop's whole footprint - and the plan's fixtures are
+## drawn at the floor's size, so a keeper's blood ring is a disc twenty-four metres
+## across and a pool is half a hall. A terrace is stone laid on the floor: it may
+## be built to the edge of a pool or across a ring of old blood, it may not be
+## built on top of the thing standing there. So the clearance is the fixture's own
+## middle and a stride, not its extent.
+const FIXTURE_CLEAR := 4.0
 
 ## The room this chamber was built from (`Layout.ROOMS` id), or "".
 var room_id := ""
@@ -104,6 +115,10 @@ var _keep_out: Array = []
 ## What already stops a body in the room: `[at, radius, tall]` for every formation
 ## grown tall enough to stop one.
 var _stops: Array = []
+## The chamber's own raised ground - the terraces, the span between them and the
+## plinths up to them (`stage_relief.gd`) - as `[point, radius]` in the plan's
+## frame that no post, prop or gate may be put inside.
+var _relief: Array = []
 ## The party's line in the plan's frame, and the two axes of the room's own
 ## crossing: `_inward` runs from that line to the middle, `_across` picks the
 ## other side of it.
@@ -268,6 +283,7 @@ func build(id: String, seed_value: int = SEED) -> void:
 	_build_rope()
 	_build_lights()
 	_build_props()
+	_build_relief()
 	_build_air()
 
 
@@ -460,6 +476,41 @@ func _build_props() -> void:
 	clutter.commit(_node, "Props", false)
 
 
+## The chamber's own raised ground: terraces with a span between them, the plinths
+## a body hops up and the walls it fights behind (`stage_relief.gd`), stood out of
+## the cave's own rock on the floor the plan laid.
+##
+## Everything the level stands is kept out of it - the ways out, the lights and the
+## props the plan places, and the party's own line - so nothing is buried and
+## nobody is put down inside a terrace. What comes back is the footprint of every
+## piece, and `_clear_gap` is what keeps a wave post, a chest or a gate out of one.
+##
+## The dripstone grown in the room is deliberately **not** kept out. It is the
+## rock these terraces are cut from, it stands as thick as a wall in places (a
+## hundred formations in one hall), and keeping it clear would mean no bridge on
+## any cave floor. It costs nothing to build over: a formation shorter than a
+## terrace is inside its stone and invisible, and one taller than it is drawn
+## standing through the cap - rock through rock, collided where it is drawn.
+func _build_relief() -> void:
+	var stone := Dressing.stone(area)
+	var mats := Dressing.materials()
+	var keep: Array = []
+	for entry in _keep_out:
+		keep.append([entry[0], minf(float(entry[1]), FIXTURE_CLEAR)])
+	# The line the party lands on is the one piece of floor this must not take: a
+	# body put down on a ramp is a body that starts the level walking backwards.
+	keep.append([_party_line, LINE_NEAR])
+	_relief = Relief.cave(_node, _solids, _inner, keep,
+		func(x: float, z: float) -> float: return Floor.height(x, z),
+		stone["wall"],
+		# The tops: pale dressed stone. The cave's own rock is a shader tinted for
+		# the area and lit only at the braziers, so a cap cut from the same tone
+		# reads as a black strip on the floor; a bright flagstone reads as what it
+		# is - a made surface to fight on - against the orange.
+		TextureLibrary.paving_material(Color(1.0, 0.95, 0.88)),
+		mats["slab"], SEED + 9109)
+
+
 ## Underground: no sky, a dim ambient that keeps the rock readable between the
 ## lamps, and a close haze, all of it the area's own air (`CaveKit.AREAS`). The
 ## haze is authored at the plan's drawn size and the floor is built `SCALE` times
@@ -556,6 +607,9 @@ func _clear_gap(at: Vector2, taken: Array, gap: float) -> bool:
 	if not _inner.has_point(at):
 		return false
 	for entry in _keep_out:
+		if at.distance_to(entry[0]) < float(entry[1]):
+			return false
+	for entry in _relief:
 		if at.distance_to(entry[0]) < float(entry[1]):
 			return false
 	for stop in _stops:

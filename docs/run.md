@@ -433,10 +433,12 @@ player's own.
 ## The island's edge
 
 An island is a piece of ground, not a cage: `radius` is the ring it is fought
-in, and the turf runs on for `OUTER_DEPTH` (12 m) past it as a darker band with a
-treeline planted in it (`stage.play_radius()`). The fog is three veils deep, so
-the edge of the fight is something a body can see coming; the solid wall is out at
-the far side of the band where nobody stands by accident.
+in - 68 m for the Briarwood, 136 m across, twice as far as it was before the
+raised ground went in; 31 m for the pit, which is unchanged - and the turf runs
+on for `OUTER_DEPTH` (12 m) past it as a darker band with a treeline planted in
+it (`stage.play_radius()`). The fog is three veils deep, so the edge of the fight
+is something a body can see coming; the solid wall is out at the far side of the
+band where nobody stands by accident.
 
 Walking out is allowed, once. A body outside the ring starts its own clock and
 the plate reads `RETURN TO THE FIGHT` with the seconds left (one line a second).
@@ -474,8 +476,54 @@ are rooms a party walks through, and a line landing in one stands against the
 rock with the gates on top of its own posts. Every area keeps at least one hall
 in the pool, so the draw still names all eleven of them.
 
+The plan is built at `cave_plan.SCALE`, **4**: every chamber is four times the
+area the plan draws - twice as far across - with its ceiling and the rock round it
+grown with it, so the lair is 136 m by 120 m and 40 m to its roof. Everything the
+plan authors at the floor's size scales with it; everything authored at the size
+of a body - the party's line, a light's reach, the crowd's spacing - does not.
+
 The room carries its own air: `stage.air()` is the camera's environment while the
 party is below, and the world's sky comes back the moment the run leaves.
+
+## The high ground
+
+Neither of the run's grounds is one plane any more. `scripts/world/stage_relief.gd`
+stands a handful of assemblies on each - two decks with a span across the ground
+between them, a tower, three plinths to hop up, an arch over a doorway's worth of
+floor, a broken wall to fight behind - out of the biome's own stone and timber,
+and hands back the footprint of every piece.
+
+The numbers, and why they are these numbers:
+
+- a body leaves the ground at 7 m/s under 20 m/s² (`warband_body.gd`), so one
+  jump from the floor clears `JUMP_REACH`, 1.22 m. A plinth stands `HOP_TOP`
+  (0.9 m) over its ground and each tread above it `TREAD` (0.85 m), so plinths are
+  a way up that needs no ramp and no ramp's room;
+- a deck stands `DECK_TOP` (2.6 m) up and carries a ramp of rise 1 in
+  `RAMP_RUN` (2.0) - 26.6°, inside the 45° floor angle every body walks at - sunk
+  half a metre into the ground at its foot, so the bottom of a ramp is a
+  threshold and never a lip a body has to jump;
+- a slab's collider is the same box on the same transform as its mesh. Nothing
+  here is a surface the eye can see and the foot fall through.
+
+How many: one assembly per `PER_ASSEMBLY` (2,400 m²) of floor, at most five, from
+a lattice of candidates - the lair gets five, a hall two, an apse what fits. The
+first is always a span wherever one fits, because a bridge over the floor is what
+this ground is for; the rest are the draw's. A ground that takes none gets none:
+a level is never half-built.
+
+Nothing that stands a body is put inside a footprint. The wood skips a tree where
+one stands and re-rolls a wave's post off it; in the chamber a party post, a chest
+or a gate is settled clear of it, and the chamber keeps its raised ground a fixed
+`FIXTURE_CLEAR` off the *middle* of what the plan places rather than off its
+extent - a keeper's blood ring is a disc twenty-four metres across on the built
+plan, and stone may be laid over a pool's edge. The dripstone grown in the room
+is deliberately not kept out: it is the rock these terraces are cut from, it
+stands a hundred formations thick in one hall, and a terrace built over it
+swallows what is shorter than its cap and stands through it where it is taller.
+
+The Blood Pit has none of it. It is the arena, and it is left as it was.
+
 
 ## The Blood Pit
 

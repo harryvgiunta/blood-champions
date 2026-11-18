@@ -35,9 +35,10 @@ extends RefCounted
 ## authored at the size of a body - the crowd's spacing, a light's reach, the
 ## ropes' landing ring - scales with the floor.
 
-## How much bigger than the authored plan the floor is built. 2.0 is the shipped
-## floor; 1.0 is the plan as drawn.
-const SCALE := 2.0
+## How much bigger than the authored plan the floor is built. 4.0 is the shipped
+## floor: every chamber four times the drawn plan's area, twice as far across, with
+## its ceiling and the rock round it grown with it. 1.0 is the plan as drawn.
+const SCALE := 4.0
 
 ## How far the floor has fallen by the plan's rim. The Hollow is not a shelf cut
 ## level into the rock: the ground runs down and away from the mouth all the way
@@ -47,9 +48,14 @@ const SCALE := 2.0
 ## `DESCENT_SPREAD` metres out - the far rim of the plan, where the last three
 ## shafts stand - so no room edge and no way out ever carries a step a body has to
 ## climb, and the steepest grade anywhere is `1.5 * DESCENT / DESCENT_SPREAD`, a
-## walkable five per cent.
+## walkable two per cent.
 const DESCENT := 13.0
-const DESCENT_SPREAD := 360.0
+## The bowl's spread as drawn, grown with the floor: the plan is built `SCALE`
+## times its drawn size, so a bowl left at the drawn width would put the far
+## chambers in a pit and a chamber twice as far across would sit on twice the
+## grade. The drop stays `DESCENT`; what scales is how far out it is complete.
+const AUTHORED_DESCENT_SPREAD := 360.0
+const DESCENT_SPREAD := AUTHORED_DESCENT_SPREAD * SCALE
 ## The mouth's rope, in the built frame: the bottom of the bowl, where the fall is
 ## nil and every other height in the cave is measured from.
 const DESCENT_FROM := Vector2(0.0, 3.6 * SCALE)
@@ -207,7 +213,7 @@ static var ROOMS: Array = _scaled_rooms(AUTHORED_ROOMS)
 ## The six shafts. Each is a rope out of a hole in its chamber's roof - the way a
 ## party comes down and a way up for any party that reaches it - with the landing
 ## ring in front of it, facing out of the chamber. `centre` stands 5.4 m in front
-## of the rope as drawn here (10.8 m at `SCALE` 2), so even the ring's nearest post
+## of the rope as drawn here (21.6 m at `SCALE` 4), so even the ring's nearest post
 ## is out of the rope's reach: a body that has just landed is never already
 ## climbing out.
 const AUTHORED_LANDINGS := [

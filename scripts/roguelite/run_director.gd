@@ -716,7 +716,7 @@ func _build_stage() -> void:
 
 
 ## Bring the whole field onto the island. A body's own world is the campaign's
-## 1900 m square; an island is 34 m across, so the bound is lifted and the body
+## 1900 m square; an island is 136 m across, so the bound is lifted and the body
 ## is put on its entry post. The campaign seat is saved and restored on the way
 ## out, exactly as the arena ring does it.
 func _collect_party() -> Array:

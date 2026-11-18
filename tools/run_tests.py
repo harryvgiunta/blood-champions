@@ -72,6 +72,7 @@ WARBAND_TESTS = [
     "town_hub_regression",
     "town_stockade_regression",
     "roguelite_regression",
+    "relief_regression",
     "admin_console_regression",
     "ability_chest_regression",
     "ability_upgrades_regression",
