@@ -64,6 +64,11 @@ func _draw_bars() -> void:
 		return
 	var screen := _canvas.get_viewport_rect().size
 	for mob in director.live_mobs():
+		# A body this peer is not drawing gets no plate: a replica the host has
+		# stopped naming, or one the culler has parked, keeps its last pose and its
+		# last pool, and a bar over nothing is read as a mob that is still there.
+		if mob is Node3D and not (mob as Node3D).visible:
+			continue
 		var pair := _health_pair(mob)
 		if pair.y <= 0.0 or pair.x >= pair.y:
 			continue

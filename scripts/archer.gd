@@ -73,10 +73,17 @@ const BOW_DATA = [
 	{"name":"Recurve", "subtitle":"Balanced horn-and-yew recurve", "draw_seconds":2.0, "speed":84.0, "length":1.4},
 	{"name":"Longbow", "subtitle":"Heavy heartwood war bow", "draw_seconds":3.0, "speed":102.0, "length":1.8},
 	{"name":"Twig bow", "subtitle":"A green sapling and a length of cord", "draw_seconds":0.7, "speed":48.0, "length":0.82},
-	# The arena's crossbows: a bow's firing contract with a crossbow's stock.
-	# `style` is read by `bow.gd` when the visible piece is built.
-	{"name":"Heavy crossbow", "subtitle":"A windlass prod of iron and horn", "draw_seconds":2.4, "speed":120.0, "length":1.05, "style":"crossbow"},
-	{"name":"Repeater crossbow", "subtitle":"A crank-fed magazine repeater", "draw_seconds":0.55, "speed":70.0, "length":0.95, "style":"crossbow"},
+	# The arena's crossbows: a gun's firing contract on a crossbow's furniture.
+	# `style` is read by `bow.gd` when the visible piece is built, `release_seconds`
+	# is the trigger's own thump instead of a drawn bow's follow-through, and
+	# `self_cocking` says the piece feeds and cocks itself - which is what makes
+	# the repeater a semi-automatic rather than a slow bow.
+	{"name":"Heavy crossbow", "subtitle":"A windlass prod of iron and horn", "draw_seconds":2.4,
+		"speed":120.0, "length":1.05, "style":"crossbow", "recover_seconds":0.55,
+		"release_seconds":0.16},
+	{"name":"Repeater crossbow", "subtitle":"A crank-fed magazine repeater", "draw_seconds":0.20,
+		"speed":70.0, "length":0.95, "style":"crossbow", "recover_seconds":0.12,
+		"release_seconds":0.14, "self_cocking":true},
 ]
 ## Melee profiles in catalog `index` order. The last two are the makeshift tier
 ## a warband actually carries out of the wood: a club and a whole tree limb, both
@@ -226,6 +233,21 @@ var blood_loss := 0.0
 const RAISE_SECONDS := 0.30
 const RELEASE_SECONDS := 0.28
 const RECOVER_SECONDS := 0.95
+## A crossbow is shot like a gun, so it is held like one: the body is barely
+## bladed to the target, the stock is in the shoulder pocket, the eye is behind
+## the rail, and both hands stay on the piece through the loose. The stance is
+## a third of a bow's side-on turn, the raise is a third of a bow's, and the shot
+## is a kick - the stock slams back into the shoulder and the muzzle climbs -
+## rather than a hand leaving a string.
+const CROSSBOW_STANCE_YAW := deg_to_rad(-26.0)
+const CROSSBOW_RAISE_SECONDS := 0.12
+const CROSSBOW_KICK_DEPTH := 0.055
+const CROSSBOW_KICK_RISE := 0.20
+const CROSSBOW_CARRY_PITCH := 0.42
+## Roll of the firing hand about the piece's own axis: the grip is swept by the
+## wrist, and a hand that kept a bow's carry orientation wraps the stock from the
+## wrong side. Half a turn puts the fingers round the grip and the thumb up it.
+const CROSSBOW_TRIGGER_ROLL := PI
 ## A Magical Nock bow's whole recovery: the shaft is already back on the string,
 ## so there is nothing to fetch or nock - only the loose to come off and the bow
 ## to lower into the carry. It is the same beat the raise takes, played back.
@@ -1221,10 +1243,10 @@ func ability_progress() -> float:
 ## is compressed, which is what makes a bow skill a fast, normal bow shot.
 ## x is 0 for the release and 1 for the recover; y is that phase's pose time.
 func _bow_shot_clock() -> Vector2:
-	var pose_time := ability_progress()*(RELEASE_SECONDS+recover_seconds())
-	if pose_time < RELEASE_SECONDS:
+	var pose_time := ability_progress()*(release_seconds()+recover_seconds())
+	if pose_time < release_seconds():
 		return Vector2(0.0,pose_time)
-	return Vector2(1.0,pose_time-RELEASE_SECONDS)
+	return Vector2(1.0,pose_time-release_seconds())
 
 ## Remember the full-draw loose the bow would make at this instant, without
 ## loosing it. The shot then replays that captured bow position and hand follow
@@ -1686,9 +1708,11 @@ func _sync_weapon_visibility() -> void:
 		if item != null:
 			item.visible = focus_shown and key == focus_kind
 	# The quiver is a piece of kit, not a body part: a prisoner with a club on its
-	# shoulder is not carrying arrows. It appears with the bow and leaves with it.
+	# shoulder is not carrying arrows. It appears with the bow and leaves with it,
+	# and a crossbow carries its kit in its own rail: there is no quiver to fetch
+	# from, so nothing rides the back.
 	if _quiver != null:
-		_quiver.visible = weapon == "bow" and not consuming
+		_quiver.visible = weapon == "bow" and not is_crossbow() and not consuming
 	if active_shield != null:
 		active_shield.set_active(shield_equipped and not consuming and is_visible_in_tree())
 
@@ -2277,11 +2301,41 @@ func charge_seconds() -> float:
 ## bow names half of it, which is what makes it the rapid-fire piece while its
 ## draw stays the 1.0 s every scout bow draws. A Magical Nock bow has no
 ## retrieval and no re-nock to wait for: it only settles out of its release.
+## A crossbow's own recovery is the windlass it winds or the drum it feeds.
 func recover_seconds() -> float:
 	if bow_no_nock:
 		return MAGICAL_SETTLE_SECONDS
 	return maxf(0.0, float(BOW_DATA[clampi(bow_index,0,BOW_DATA.size()-1)] \
 		.get("recover_seconds",RECOVER_SECONDS)))
+
+
+## The thump of this piece's trigger: the clock its loose plays on. A drawn bow
+## spends it watching the string and the hand come off; a crossbow spends it on
+## the kick, so its trigger is shorter than a bow's follow-through.
+func release_seconds() -> float:
+	return maxf(0.02, float(BOW_DATA[clampi(bow_index,0,BOW_DATA.size()-1)] \
+		.get("release_seconds",RELEASE_SECONDS)))
+
+
+## A stocked, winched piece rather than a drawn bow: it is shouldered, its hands
+## stay on it, and it has no quiver to fetch from.
+func is_crossbow() -> bool:
+	return str(BOW_DATA[clampi(bow_index,0,BOW_DATA.size()-1)].get("style","bow")) == "crossbow"
+
+
+## Whether that crossbow loads itself - a repeater's drum feeds the next bolt and
+## the winding does itself - instead of being wound by the draw's own clock.
+func _bow_self_cocking() -> bool:
+	return is_crossbow() and bool(BOW_DATA[clampi(bow_index,0,BOW_DATA.size()-1)] \
+		.get("self_cocking",false))
+
+
+## The turn the stance takes off the aim: a bow is shot side-on with the shoulder
+## to the target, a shouldered crossbow is barely bladed behind the stock. Every
+## bone that reads the archery weight reads this with it, so the feet, the pelvis
+## and the head agree on which piece is in the hands.
+func _archery_stance_yaw() -> float:
+	return CROSSBOW_STANCE_YAW if is_crossbow() else STANCE_YAW
 
 
 ## One authored beat of the recovery, mapped onto this bow's own nock clock: a
@@ -2327,11 +2381,11 @@ func get_recovery_progress() -> float:
 	# The bow's own nock clock is the one a loose plays; a thrown blade keeps
 	# the authored recovery, which is why the two are read from their own phase.
 	var recover := recover_seconds() if phase in ["RELEASE","RECOVER"] else RECOVER_SECONDS
-	var duration := RELEASE_SECONDS + recover
+	var duration := release_seconds() + recover
 	if phase in ["RELEASE","T_RELEASE"]:
 		return clampf(_phase_time/duration,0,1)
 	if phase in ["RECOVER","T_RECOVER"]:
-		return clampf((RELEASE_SECONDS+_phase_time)/duration,0,1)
+		return clampf((release_seconds()+_phase_time)/duration,0,1)
 	return 1.0
 
 func release_string(override_origin: Vector3 = Vector3.INF, override_direction: Vector3 = Vector3.ZERO) -> void:
@@ -3114,11 +3168,12 @@ func _advance_step(delta: float) -> void:
 				phase = "T_HOLD"
 				_phase_time = 0.0
 		"RELEASE":
-			draw_amount = _release_draw*(1.0-smoothstep(0.0,0.075,_phase_time))
-			if _phase_time >= RELEASE_SECONDS:
+			var loose := release_seconds() if weapon == "bow" else RELEASE_SECONDS
+			draw_amount = _release_draw*(1.0-smoothstep(0.0,loose*0.27,_phase_time))
+			if _phase_time >= loose:
 				draw_amount = 0.0
 				phase = "RECOVER"
-				_phase_time -= RELEASE_SECONDS
+				_phase_time -= loose
 		"T_RELEASE":
 			draw_amount = _release_draw*(1.0-smoothstep(0.0,0.075,_phase_time))
 			if _phase_time >= RELEASE_SECONDS:
@@ -3209,8 +3264,11 @@ func _archery_weight() -> float:
 		if clock.x < 0.5:
 			return _release_raise
 		return _release_raise*(1.0-smoothstep(recover_beat(0.18),recover_beat(0.72),clock.y))
+	# A crossbow is shouldered on a third of a bow's raise: the trigger comes up
+	# as the stock finds the pocket, and the loose is then the stock's own kick
+	# rather than the stance standing down.
 	if phase == "DRAWING":
-		return smoothstep(0.0,RAISE_SECONDS,_phase_time)
+		return smoothstep(0.0,CROSSBOW_RAISE_SECONDS if is_crossbow() else RAISE_SECONDS,_phase_time)
 	if phase == "HOLDING":
 		return 1.0
 	if phase == "RELEASE":
@@ -3304,7 +3362,7 @@ func _solve_pose(delta: float) -> void:
 		_retarget_bow_release()
 	# These nodes are rotation-only. Repeated Euler setters preserve extracted
 	# scale and accumulate float drift until weapon/foot slerps cease to be rotations.
-	_model.basis = _model_basis(PI+STANCE_YAW*archery+_ability_spin_yaw())
+	_model.basis = _model_basis(PI+_archery_stance_yaw()*archery+_ability_spin_yaw())
 	_model.position = Vector3.ZERO
 	var clip := ("Sword_Idle_OneHand" if weapon in ["sword","dagger"] or weapon == "dual" else "Idle_Loop")
 	if weapon == "sword" and (swings_two_handed() or _staff_shown()):
@@ -3419,7 +3477,7 @@ func _solve_pose(delta: float) -> void:
 	if moving and action:
 		var spine_pose := _bone_world(_bones.spine_01)
 		var pelvis := _bone_world(_bones.pelvis)
-		var travel := atan2(-_velocity.x,-_velocity.z)-global_rotation.y-STANCE_YAW*archery
+		var travel := atan2(-_velocity.x,-_velocity.z)-global_rotation.y-_archery_stance_yaw()*archery
 		pelvis.basis = Basis(Vector3.UP,travel)*pelvis.basis
 		_set_bone_world(_bones.pelvis,pelvis)
 		var corrected_spine := _bone_world(_bones.spine_01)
@@ -3453,7 +3511,7 @@ func _solve_pose(delta: float) -> void:
 		_place_feet()
 	if aim_bow:
 		var head := _bone_world(_bones.Head)
-		head.basis = Basis(Vector3.UP,-STANCE_YAW*archery)*head.basis
+		head.basis = Basis(Vector3.UP,-_archery_stance_yaw()*archery)*head.basis
 		_set_bone_world(_bones.Head,head)
 	if weapon == "dual" and not consuming and not (ability and ability_offhand_authored):
 		_pose_dual_arms(moving)
@@ -3735,7 +3793,7 @@ func _apply_slide_pose(lower_only: bool) -> void:
 	var stance := Basis(Vector3.UP,atan2(-_slide_direction.x,-_slide_direction.z))
 	var spine := _bone_world(_bones.spine_01)
 	var pelvis := _bone_world(_bones.pelvis)
-	var travel := atan2(-_slide_direction.x,-_slide_direction.z)-global_rotation.y-STANCE_YAW*_archery_weight()
+	var travel := atan2(-_slide_direction.x,-_slide_direction.z)-global_rotation.y-_archery_stance_yaw()*_archery_weight()
 	pelvis.basis = Basis(Vector3.UP,wrapf(travel,-PI,PI)*weight)*pelvis.basis
 	var leg_length := (_leg_lengths.x+_leg_lengths.y)*0.5
 	pelvis.origin += (stance.z*0.08-Vector3.UP*0.08)*leg_length*weight
@@ -4455,6 +4513,10 @@ func _update_bow_pose(drawing: bool, shot_phase := "", shot_time := 0.0, shot_dr
 	# girth goes back on the hand's own offsets at the end.
 	var right_girth := right.basis.get_scale()
 	var right_basis := right.basis.orthonormalized()
+	if is_crossbow():
+		# A crossbow is not drawn: it is shouldered, and the shot is its kick.
+		_pose_crossbow(drawing,carry_grip,bow_basis,girth,pose_phase,pose_time,pose_draw,right_girth)
+		return
 	if drawing:
 		var shoulder := _bone_world(_arms[1][0]).origin
 		var body_right := shoulder-_bone_world(_arms[0][0]).origin
@@ -4553,6 +4615,97 @@ func _update_bow_pose(drawing: bool, shot_phase := "", shot_time := 0.0, shot_dr
 	active_bow.set_arrow_visible(_roll_progress < 0.0 and (phase in ["READY","DRAWING","HOLDING"] \
 		or (phase == "RECOVER" and shaft_nocked)))
 	_update_hand_contacts()
+
+## The crossbow's own solve. Both hands stay on the piece from the carry to the
+## loose: the support hand on the fore-end, the firing hand on the grip behind
+## the trigger, the butt in the shoulder pocket and the muzzle on the crosshair.
+## Nothing in it fetches a shaft or plays a nock, because a latched crossbow has
+## neither - the trigger only spends what the rail already holds, and the arm
+## that would have pulled a string works the winch instead.
+func _pose_crossbow(drawing: bool, carry_grip: Vector3, carry_basis: Basis,
+		girth: Vector3, pose_phase: String, pose_time: float, pose_draw: float,
+		right_girth: Vector3) -> void:
+	var shoulder := _bone_world(_arms[1][0]).origin
+	var body_right := shoulder-_bone_world(_arms[0][0]).origin
+	body_right.y = 0.0
+	body_right = body_right.normalized()
+	var body_forward := Vector3.UP.cross(body_right).normalized()
+	var chest := _bone_world(_bones.spine_03).origin
+	var grip := carry_grip
+	var bow_basis := carry_basis
+	var tension := 1.0 if _bow_self_cocking() else 0.0
+	if drawing:
+		var anchor := _jaw_anchor()
+		var offset := _aim_point-anchor
+		var elevation := clampf(atan2(offset.y,maxf(Vector2(offset.x,offset.z).length(),0.001)),-MAX_ELEVATION,MAX_ELEVATION)
+		var aim_yaw := atan2(-offset.x,-offset.z)
+		if _cover_active:
+			aim_yaw = lerp_angle(atan2(-_cover_normal.x,-_cover_normal.z),aim_yaw,smoothstep(0.0,1.0,_cover_lean.length()))
+		var aim_basis := Basis(Vector3.UP,aim_yaw)*Basis(Vector3.RIGHT,elevation)
+		var weight := _archery_weight()
+		# The butt rides the shoulder pocket and the piece lies down the aim, so
+		# the piece's own origin - the support hand - falls where the fore-end
+		# really is. The kick then walks the whole piece back into the shoulder.
+		var pocket := shoulder+body_forward*0.030-body_right*0.026+Vector3.UP*0.075
+		var kick := _crossbow_kick(pose_time) if pose_phase == "RELEASE" else 0.0
+		grip = carry_grip.lerp(pocket-aim_basis.z*Bow.CB_BUTT_Z,weight)+aim_basis.z*(CROSSBOW_KICK_DEPTH*kick)
+		bow_basis = carry_basis.slerp(aim_basis,weight)
+		if kick > 0.0:
+			bow_basis = bow_basis*Basis(Vector3.RIGHT,CROSSBOW_KICK_RISE*kick)
+		tension = _crossbow_tension(pose_phase,pose_time,pose_draw)
+	else:
+		# The carry: still shouldered, still pointing, only dropped. A piece that
+		# went back to hanging off one hand between shots would read as a bow.
+		var low := Basis.looking_at(
+			body_forward*cos(CROSSBOW_CARRY_PITCH)-Vector3.UP*sin(CROSSBOW_CARRY_PITCH),
+			body_forward).orthonormalized()
+		var pocket := chest+body_forward*0.05-body_right*0.02-Vector3.UP*0.16
+		grip = pocket-low.z*Bow.CB_BUTT_Z
+		bow_basis = low
+	var left_basis := (bow_basis*_bow_grip_basis.inverse()).orthonormalized()
+	_solve_limb(_arms[0],grip-left_basis*_palm_left,left_basis,
+		-body_right*0.55+body_forward*0.35-Vector3.UP*0.30)
+	var left := _bone_world(_arms[0][2])
+	active_bow.global_transform = Transform3D(bow_basis.scaled_local(girth),left*_palm_left)
+	active_bow.set_draw(tension)
+	# The firing hand rides the grip off the piece's own transform, so the kick
+	# takes both hands back together instead of leaving one in the air.
+	var trigger := active_bow.global_transform*Bow.CB_TRIGGER
+	var right_basis := (bow_basis*Basis(Vector3.BACK,CROSSBOW_TRIGGER_ROLL)*_bow_grip_basis.inverse()).orthonormalized()
+	var worn := right_basis.scaled_local(right_girth)
+	_solve_limb(_arms[1],trigger-worn*_palm_right,worn,
+		body_right*0.50+body_forward*0.10-Vector3.UP*0.45)
+	# The bolt is on the rail whenever the piece is wound: a repeater feeds the
+	# next one the instant the shot is out, and a windlass one shows the bolt
+	# coming back with the string while it is wound.
+	var loaded := _bow_self_cocking() or tension > 0.55
+	active_bow.set_arrow_visible(_roll_progress < 0.0 and loaded \
+		and (phase in ["READY","DRAWING","HOLDING"] or (phase == "RECOVER" and _bow_self_cocking())))
+	_update_hand_contacts()
+
+
+## The string's own state, which is all `bow.gd` is told: 1 is latched on the
+## nut, 0 is back on the prod's line. A windlass crossbow is wound by the draw
+## itself, so its tension is simply the draw; a repeater is latched whenever it
+## is not in the act of firing, because it feeds and winds itself.
+func _crossbow_tension(pose_phase: String, pose_time: float, pose_draw: float) -> float:
+	if not _bow_self_cocking():
+		return pose_draw
+	match pose_phase:
+		"RELEASE":
+			return pose_draw
+		"RECOVER":
+			return smoothstep(0.0,recover_seconds()*0.65,pose_time)
+	return 1.0
+
+
+## The kick, as a 0..1 weight over the trigger's own clock: the stock is moving
+## back on the frame the loose lands, holds at the top for a beat and is back on
+## the rail before the recovery ends.
+func _crossbow_kick(time: float) -> float:
+	var clock := maxf(release_seconds(),0.02)
+	return smoothstep(0.0,clock*0.22,time)*(1.0-smoothstep(clock*0.26,clock,time))
+
 
 func _jaw_anchor() -> Vector3:
 	return _bone_world(_jaw_bone)*_jaw_offset
@@ -4783,7 +4936,7 @@ func _solve_limb(chain: PackedInt32Array, target: Vector3, endpoint_basis: Basis
 	_set_bone_world(chain[2],Transform3D(endpoint_basis,wrist))
 
 func _plant_archery_feet(weight: float) -> void:
-	var stance := global_basis*Basis(Vector3.UP,STANCE_YAW*weight)
+	var stance := global_basis*Basis(Vector3.UP,_archery_stance_yaw()*weight)
 	for side in 2:
 		var sign_x := -1.0 if side == 0 else 1.0
 		var foot := _bone_world(_legs[side][2])

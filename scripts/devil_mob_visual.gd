@@ -911,6 +911,8 @@ func _weapon_node(kind: String, index: int) -> Node3D:
 			bow.bow_kind = index
 			bow.bow_length = float(Archer.BOW_DATA[
 				clampi(index, 0, Archer.BOW_DATA.size() - 1)].length)
+			bow.style = str(Archer.BOW_DATA[
+				clampi(index, 0, Archer.BOW_DATA.size() - 1)].get("style", "bow"))
 			return bow
 	return null
 

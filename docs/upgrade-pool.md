@@ -173,8 +173,9 @@ and none is hyperbolic where the downside is money or health.
 
 The `ability` family is not the active ability catalog. The **36 active skills**
 (Barrage, Fireball, Fire Ray, the shields, the wards, and eight free family
-starters) live in `ability_rules.gd` and are unlocked and equipped at the rack;
-the ability rows are run upgrades. `scripts/roguelite/ability_index.gd` joins the
+starters) live in `ability_rules.gd` and are opened **by the run**, one ABILITY
+chest pick at a time, and cleared when it ends (`Warband.run_skills`); the ability
+rows are run upgrades. `scripts/roguelite/ability_index.gd` joins the
 two catalogs - 36 active + 61 ability upgrades = 97 - so a lookup can say which
 kind an id is instead of treating one as the other. The ability census is
 **63 common / 51 epic / 33 legendary / 14 greed**.

@@ -282,9 +282,11 @@ func _apply_gear(actor: Actor, merc_id: int) -> void:
 		"trinkets": {"off": off_id},
 	}
 	# The player's equipped ability list rides beside the kit. The rig filters it
-	# by the hands it is about to hold, so a stowed weapon's skills wait.
+	# by the hands it is about to hold, so a stowed weapon's skills wait; the
+	# roster's list is read through the run, so a skill this run has not opened
+	# never reaches the body.
 	SeatLoadout.apply(actor.rig, loadout,
-		_warband.roster.hotbar_order_of(merc_id), _peer_driven(actor))
+		_warband.ability_loadout(merc_id), _peer_driven(actor))
 	_loadouts[merc_id] = loadout
 
 # --- reading ---------------------------------------------------------------
@@ -509,9 +511,8 @@ func _wire(peer_id: int, merc_id: int) -> void:
 ## Hand a body to a peer: it becomes the input target for that peer only.
 func _dress(actor: Actor, peer_id: int) -> void:
 	var mine := peer_id == local_peer_id
-	# A body that changes hands starts the new owner's frame stream from zero: the
-	# sequence numbers and the queue in it belong to the soul that left, and a
-	# stale `ack_seq` silently drops every frame the new one sends.
+	# The new owner's clock is independent of the old owner's. Never compare
+	# its input to another soul's acknowledgements.
 	if int(actor.peer_id) != peer_id:
 		actor.reset_network_frames()
 	actor.peer_id = peer_id
@@ -675,10 +676,9 @@ func _step_squad(delta: float) -> void:
 	if not _authoritative:
 		_clock.advance(delta)
 	if camera_rig != null:
-		Perf.begin("camera")
+		# The eye keeps a clock of its own on the drawn frame (`PossessionCamera.
+		# _process`); this tick only decides which body it rides.
 		_update_watch()
-		camera_rig.update(delta)
-		Perf.end()
 	if _spawned.is_empty():
 		return
 	_tick += 1
@@ -758,7 +758,13 @@ func _update_watch() -> void:
 ## the aim. A guest integrates its own body and tells the host; the host applies
 ## it directly.
 func _drive(actor: Actor) -> void:
-	if not actor.alive or not input_enabled:
+	if not actor.alive:
+		return
+	if not input_enabled:
+		# Menus suppress keys, not the network clock. Simulate and send the
+		# same neutral input rather than predicting a walk the host never got.
+		if actor.predicting:
+			_guest_move(actor, Vector2.ZERO, false, null, null)
 		return
 	var x := float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
 	var z := float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
@@ -780,11 +786,14 @@ func _drive(actor: Actor) -> void:
 		_aim(actor, point, origin)
 		actor.accept_network_input(direction, running)
 	else:
-		var view := view_tick()
-		actor.update_input(direction, running, view)
-		if sync != null:
-			sync.send_move(direction, running, sample["point"], sample["origin"],
-				actor.latest_prediction_seq(), view, actor.input_history())
+		_guest_move(actor, direction, running, sample["point"], sample["origin"])
+
+func _guest_move(actor: Actor, direction: Vector2, running: bool, point: Variant, origin: Variant) -> void:
+	var view := view_tick()
+	actor.update_input(direction, running, view)
+	if sync != null:
+		sync.send_move(merc_of(actor), direction, running, point, origin,
+			actor.latest_prediction_seq(), view, actor.input_history())
 
 ## The centre ray of the view plus the first thing it hits, which is what the
 ## possessed body aims at. The possessed body itself and nothing else is
@@ -1363,5 +1372,5 @@ func _act(action: String, value: Variant, origin: Variant = null) -> bool:
 		return _perform(actor, action, value, origin)
 	actor.predict_action(action, value)
 	if sync != null:
-		sync.send_action(action, value, origin, view_tick())
+		sync.send_action(merc_of(actor), action, value, origin, view_tick())
 	return true

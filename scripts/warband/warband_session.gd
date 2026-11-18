@@ -642,7 +642,6 @@ func receive_snapshot(tick: int, entries: Array) -> void:
 	# simulation, and the render tick it settles on is what its own actions are
 	# judged against.
 	controller.ingest_snapshot(tick)
-	var actors: Array = controller.bodies()
 	for entry in entries:
 		if typeof(entry) != TYPE_ARRAY:
 			continue
@@ -658,7 +657,10 @@ func receive_snapshot(tick: int, entries: Array) -> void:
 		var actor := controller.body_of(merc_id)
 		if actor == null or typeof(state) != TYPE_DICTIONARY:
 			continue
-		actor.apply_snapshot(state, tick, actors)
+		# Possession is reliable; poses are not. A late pose from the previous
+		# rider (or an early one from the next) cannot change the seat or its ack.
+		if int(state.peer) == actor.peer_id:
+			actor.apply_snapshot(state, tick)
 
 # --- the world beyond the bodies -------------------------------------------
 #
@@ -731,10 +733,10 @@ func apply_mob_states(tick: int, states: Array) -> void:
 		if pair.size() < 2:
 			continue
 		var guard = _guard_named(str(pair[0]), tick)
-		if guard == null or not guard.has_method("apply_snapshot"):
+		if not is_instance_valid(guard) or not guard.has_method("apply_snapshot"):
 			continue
 		var state: Variant = pair[1]
-		if typeof(state) != TYPE_DICTIONARY:
+		if typeof(state) != TYPE_DICTIONARY or not _accept_mob_tick(guard, tick):
 			continue
 		# The switch the mob classes already honour: no AI, no local authority,
 		# and `apply_snapshot` becomes the only writer of pose and health. A class
@@ -743,7 +745,20 @@ func apply_mob_states(tick: int, states: Array) -> void:
 			guard.call("mark_replica")
 		else:
 			guard.set("replica", true)
+			if guard is Node3D:
+				guard.visible = true
 		guard.call("apply_snapshot", state, tick)
+
+## Poses, reliable deaths and interest leaves share the host's tick, but not
+## delivery order. Reject the whole stale update, not just its translation:
+## it mustn't restore health or hide a mob that already came back into reach.
+static func _accept_mob_tick(guard: Node, tick: int) -> bool:
+	if tick < 0:
+		return true
+	if tick <= int(guard.get_meta(&"warband_stream_tick", -1)):
+		return false
+	guard.set_meta(&"warband_stream_tick", tick)
+	return true
 
 ## Pickups the host has not announced yet, as `[item_id, position]`. The instance
 ## id is booked here so a pickup that stays on the ground is sent exactly once.
@@ -816,7 +831,7 @@ func receive_mob_leaves(tick: int, names: Array) -> void:
 		return
 	for raw in names:
 		var guard = _guard_named(str(raw))
-		if guard == null or not is_instance_valid(guard):
+		if not is_instance_valid(guard) or not _accept_mob_tick(guard, tick):
 			continue
 		if guard.has_method("set_streamed"):
 			guard.call("set_streamed", false, tick)
@@ -1412,8 +1427,10 @@ func _worn_signatures(target: WarbandState) -> Dictionary:
 	return out
 
 func _dressing_signature(target: WarbandState, merc_id: int) -> String:
+	# The row a body fires from is the run's while an island is live and the
+	# record's otherwise; `assigned_keys` is the one answer for both.
 	return "%s|%s" % [str(target.roster.equipped_of(merc_id)),
-		str(target.roster.hotbar_order_of(merc_id))]
+		str(target.assigned_keys(merc_id))]
 
 func _redress(target: WarbandState, before: Dictionary) -> void:
 	if controller == null:
@@ -1536,6 +1553,11 @@ func _stream_mobs_to(peer_id: int, tick: int, candidates: Array) -> void:
 	var bodies := _peer_bodies(peer_id)
 	var points := _positions_of(bodies)
 	var deaths := _collect_death_states(points, _dead_book(peer_id))
+	# Death replaces the last live state. A leave on the same tick would
+	# immediately hide that corpse, or beat its death packet to the guest.
+	for entry in deaths:
+		known.erase(entry[0])
+		book.erase(entry[0])
 	for batch in NetLimits.batches(deaths, [tick]):
 		_stream(func(): receive_mob_deaths.rpc_id(peer_id, tick, batch), peer_id)
 	var live := {}
@@ -1645,25 +1667,54 @@ func receive_mob_deaths(tick: int, states: Array) -> void:
 ## naming it - but a replica still has to see it fall. Each corpse is sent once to
 ## each guest it stood near, with the snapshot whose `a` is false, and then that
 ## peer's book forgets it.
+##
+## The bodies read here are the world's guards *and* the corpses a director keeps
+## after taking them off that list: the run pulls a body out of `guards` the frame
+## it dies, so a collector that only asked `guards` never announced a single death
+## on an island, and every guest was left drawing a living copy of a corpse - its
+## health bar standing over a body the host had already buried.
 func _collect_death_states(points: PackedVector3Array, sent: Variant = null) -> Array:
 	var out: Array = []
 	if world == null:
 		return out
 	var book: Dictionary = _dead_sent if sent == null else sent
-	for guard in _world_guards():
-		if not is_instance_valid(guard) or not guard is Node3D:
-			continue
-		if not guard.has_method("snapshot") or _mob_living(guard):
-			continue
-		var at: Vector3 = (guard as Node3D).global_position
-		if not _near_points(at, points, MOB_REACH_METRES):
-			continue
-		var guard_name := str((guard as Node).name)
-		if book.has(guard_name):
-			continue
-		book[guard_name] = true
-		out.append([guard_name, guard.call("snapshot")])
+	for source in _world_dead_lists():
+		for guard in source:
+			if not is_instance_valid(guard) or not guard is Node3D:
+				continue
+			if not guard.has_method("snapshot") or _mob_living(guard):
+				continue
+			var at: Vector3 = (guard as Node3D).global_position
+			if not _near_points(at, points, MOB_REACH_METRES):
+				continue
+			var guard_name := str((guard as Node).name)
+			if book.has(guard_name):
+				continue
+			book[guard_name] = true
+			out.append([guard_name, guard.call("snapshot")])
 	return out
+
+
+## Every list a lost body can be on this level: the world's hostiles, and the
+## corpses kept beside them - the frontier's own, and the run director's, which is
+## where a body that has been taken off `guards` actually is. The lists are handed
+## back by reference: the hostile list holds a hall's worth of bodies and this runs
+## once a mob tick for every peer.
+func _world_dead_lists() -> Array:
+	var lists: Array = [_world_guards()]
+	if world == null:
+		return lists
+	_push_corpse_list(lists, world)
+	var run = world.get("roguelite")
+	if run != null and run != world:
+		_push_corpse_list(lists, run)
+	return lists
+
+
+func _push_corpse_list(lists: Array, owner) -> void:
+	var corpses: Variant = owner.get("corpses")
+	if corpses is Array and not (corpses as Array).is_empty():
+		lists.append(corpses)
 
 func _send_loot() -> void:
 	for entry in collect_new_loot():

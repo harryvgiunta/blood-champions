@@ -39,7 +39,7 @@ static func active_entries() -> Array[Dictionary]:
 			"family": AbilityRules.type_of(definition),
 			"families": AbilityRules.families_of(definition),
 			"category": AbilityRules.type_of(definition),
-			"cost": 0 if automatic else AbilityRules.unlock_cost_of(id),
+			"cost": 0,
 			"automatic": automatic,
 			"starter": AbilityRules.is_starter(id),
 			"ready": true,

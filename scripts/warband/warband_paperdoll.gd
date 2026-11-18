@@ -19,9 +19,11 @@ extends CanvasLayer
 ## screen.
 ##
 ## SKILLS is the bar: five keys, or more while a run's upgrade has bought them,
-## with the skill assigned to each. Clicking a key opens the player's unlocked
-## skills and puts one on that key; the panel beside it lists every unlock and
-## every upgrade the run has taken, with the words the catalogue wrote for them.
+## with the skill each key fires. A skill is opened at game time and never on the
+## player's ledger: an ABILITY chest stands three and keeps one, the set clears
+## when the run ends, and the panel beside the bar lists what this run has opened
+## on this body. Clicking a key offers those skills and puts one on that key, and
+## the key itself answers the pointer with its own card (`WarbandSkillCard`).
 ##
 ## UPGRADES is the pool itself, family by family: every row a chest, the stall or
 ## a boss can pay, with its rarity, its ceiling and the sentence the pool writes
@@ -52,6 +54,7 @@ const Looks = preload("res://scripts/warband/warband_looks.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilitySlotScript = preload("res://scripts/ability_slot.gd")
 const ItemCard = preload("res://scripts/warband/item_card.gd")
+const SkillCard = preload("res://scripts/warband/skill_card.gd")
 const Archer = preload("res://scripts/archer.gd")
 const Stamina = preload("res://scripts/stamina.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
@@ -151,6 +154,10 @@ var slot_bonus: Callable = Callable()
 ## The upgrades the run has taken on a body, as `(merc_id) -> [{id, name, stacks,
 ## rarity, family}]`. Unset outside a run, where the page says so.
 var run_upgrades: Callable = Callable()
+## Whether a run owns the party right now, as `() -> bool`. The skills page reads
+## it to tell "this run has opened nothing yet" from "there is no run"; unset means
+## the island is not live, which is what the town's own page says.
+var run_live: Callable = Callable()
 
 ## The page on show: `PAGE_GEAR`, `PAGE_INVENTORY` or `PAGE_SKILLS`.
 var page := PAGE_GEAR
@@ -222,10 +229,15 @@ var _pool_hint: Label
 var _pool_box: VBoxContainer
 var _pool_sig := ""
 
-## The overlays: one hover card, one picker menu, one sell menu.
+## The overlays: one hover card, one key card, one picker menu, one sell menu.
 var _overlay: Control
 var _hover_card = null
 var _hover_id := ""
+## The bar's own card and the signature it was composed for (`key|id`), so a
+## repaint only rewords it when the skill under the pointer actually changed.
+var _skill_card = null
+var _skill_hover_index := -1
+var _skill_hover_sig := ""
 var _menu_box: PanelContainer
 var _menu_title: Label
 var _menu_note: Label
@@ -521,6 +533,13 @@ func _bar_bonus(merc_id: int = -1) -> int:
 ## run's own.
 func bar_keys() -> int:
 	return AbilityRules.SLOT_COUNT + _bar_bonus()
+
+## Whether a run owns the party right now. Unbound means this page is the town's,
+## where no island is live: the skills the page lists are then none, and it says so.
+func _run_is_live() -> bool:
+	if not run_live.is_valid():
+		return false
+	return bool(run_live.call())
 
 ## The kit's worth as the page displays it: a run piece replaces the wardrobe
 ## piece in that slot, so its price replaces that piece's price on the header -
@@ -847,6 +866,11 @@ func _build_skills_page(root: Control) -> void:
 		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		button.pressed.connect(_on_skill_slot_pressed.bind(index))
+		# The key answers the pointer with its own card, drawn by this page: a
+		# Button's tooltip is the engine's popup, sized by the window and inked by
+		# the default theme, which is unreadable against this screen.
+		button.mouse_entered.connect(_hover_skill.bind(index))
+		button.mouse_exited.connect(hide_hover)
 		button.visible = index < AbilityRules.SLOT_COUNT
 		_skills_row.add_child(button)
 		var tile = AbilitySlotScript.new()
@@ -864,8 +888,8 @@ func _build_skills_page(root: Control) -> void:
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(right)
-	# One scroll for both lists: the skills the player owns and the upgrades the
-	# run has taken read as one column, so a short book does not leave a hole
+	# One scroll for both lists: the skills this run has opened and the upgrades
+	# it has taken read as one column, so a short book does not leave a hole
 	# between two half-empty half-pages.
 	var review := ScrollContainer.new()
 	review.name = "Review"
@@ -876,7 +900,7 @@ func _build_skills_page(root: Control) -> void:
 	review_column.add_theme_constant_override("separation", 4)
 	review_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	review.add_child(review_column)
-	_book_head = _label(review_column, "UNLOCKED SKILLS", 10, MUTED)
+	_book_head = _label(review_column, "SKILLS THIS RUN", 10, MUTED)
 	_book_box = VBoxContainer.new()
 	_book_box.add_theme_constant_override("separation", 4)
 	_book_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -999,6 +1023,12 @@ func _build_overlays() -> void:
 	_hover_card.visible = false
 	_hover_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_overlay.add_child(_hover_card)
+
+	_skill_card = SkillCard.new()
+	_skill_card.name = "SkillHover"
+	_skill_card.visible = false
+	_skill_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.add_child(_skill_card)
 
 	_menu_box = PanelContainer.new()
 	_menu_box.name = "Menu"
@@ -1576,14 +1606,9 @@ func _sync_hotbar() -> void:
 		hotbar_tiles[index].update_state({} if id.is_empty() else {"id": id})
 		var button: Button = hotbar_buttons[index]
 		button.visible = shown
-		var definition := AbilityRules.by_id(id)
-		var tooltip := "Key %d" % (index + 1)
-		if definition.is_empty():
-			tooltip += " - empty. Click to put an unlocked skill on it."
-		else:
-			tooltip += " - %s\n%s" % [str(definition.get("name", "")).capitalize(),
-				str(definition.get("description", ""))]
-		button.tooltip_text = tooltip
+		# No `tooltip_text`: the key's words ride the page's own card
+		# (`_hover_skill`), which is the only surface read over this vellum.
+		button.tooltip_text = ""
 		button.modulate = Color(1.6, 1.4, 1.0) if index == _skill_slot_selected \
 			else Color.WHITE
 	if _skills_head != null:
@@ -1595,13 +1620,19 @@ func _sync_hotbar() -> void:
 		var body_name := ""
 		if _warband != null and selected_merc > 0:
 			body_name = str(_warband.roster.name_of(selected_merc))
-		_skills_hint.text = ("Click a key to put one of %s's unlocked skills on it. "
-			% body_name if not body_name.is_empty() else "Click a key to put an unlocked skill on it. ") \
+		_skills_hint.text = ("Click a key to put one of %s's skills on it. "
+			% body_name if not body_name.is_empty() else "Click a key to put a skill on it. ") \
+			+ "A skill is opened in play: an ABILITY chest stands three and keeps one, " \
+			+ "and the run takes the set back when the band leaves. " \
 			+ "The family starters its hands earn fill the first free keys and are not assignable. " \
 			+ "Medicine is not on the bar: bandage is Z, potion is V."
+	# A repaint can move a skill off the key the pointer is resting on: the card
+	# is reworded where it stands instead of being left describing the last one.
+	if _skill_card != null and _skill_card.visible and _skill_hover_index >= 0:
+		_hover_skill(_skill_hover_index)
 
-## One press on a key: the picker of the player's unlocked skills, pointed at that
-## key. A key that already holds a skill offers to empty it.
+## One press on a key: the picker of this run's skills, pointed at that key. A key
+## that already holds a skill offers to empty it.
 func _on_skill_slot_pressed(index: int) -> void:
 	if _corpse_active or _warband == null or selected_merc <= 0:
 		set_status("Choose a body first.")
@@ -1612,8 +1643,9 @@ func _on_skill_slot_pressed(index: int) -> void:
 	_sync_hotbar()
 	open_skill_menu(index)
 
-## The picker for one key: every unlocked skill whose family fits the hands, the
-## one already on the key marked, and a row to empty it.
+## The picker for one key: every skill this run has opened on the body whose
+## family fits the hands, the one already on the key marked, and a row to empty
+## it.
 func open_skill_menu(index: int) -> void:
 	# The menu is reset, not closed: the key the player picked is what the picker
 	# is for, and `close_menu` would drop the selection it was opened with.
@@ -1629,7 +1661,7 @@ func open_skill_menu(index: int) -> void:
 	for entry in book:
 		if bool(entry.get("automatic", false)):
 			continue
-		if not bool(entry.get("unlocked", false)):
+		if not bool(entry.get("open", false)):
 			continue
 		var id := str(entry.get("id", ""))
 		var fits := bool(entry.get("fits", false))
@@ -1644,8 +1676,12 @@ func open_skill_menu(index: int) -> void:
 		var clear := _menu_row_button("", "EMPTY THIS KEY", "")
 		clear.pressed.connect(func() -> void: assign_skill(index, ""))
 		any = true
-	_menu_note.text = "The five keys hold what you assign and the family starters." \
-		if any else "You have unlocked no skills that fit these hands."
+	if any:
+		_menu_note.text = "The five keys hold what you assign and the family starters."
+	elif _run_is_live():
+		_menu_note.text = "This run has opened no skill that fits these hands yet."
+	else:
+		_menu_note.text = "No run is live: an ABILITY chest opens a skill on the island."
 	_show_menu_at_pointer()
 
 ## Assign one skill to one key through the warband, and repaint. `""` empties it.
@@ -1660,41 +1696,57 @@ func assign_skill(index: int, ability_id: String) -> Dictionary:
 		changed.emit()
 	return result
 
-## The review half of the page: the skills the player owns with the catalogue's
-## words for them, then the upgrades the run has taken.
+## The review half of the page: the skills this run has opened on this body, with
+## the catalogue's words for them, then the upgrades the run has taken. Nothing
+## here is the player's beyond the island: a skill is paid by an ABILITY chest at
+## game time and the whole set goes back with the band.
 func _sync_skills_review() -> void:
 	if _book_box == null or _warband == null or selected_merc <= 0:
 		return
 	_clear_children(_book_box)
 	_clear_children(_upgrade_box)
 	var book: Array = _warband.ability_book(selected_merc)
-	var unlocked := 0
+	var opened := 0
 	for entry in book:
 		if bool(entry.get("automatic", false)):
 			continue
-		if not bool(entry.get("unlocked", false)):
+		if not bool(entry.get("open", false)):
 			continue
-		unlocked += 1
+		opened += 1
 		var kinds: Variant = entry.get("types", [])
 		var family := AbilityRules.family_labels(kinds if kinds is Array \
 			else [str(entry.get("type", "any"))])
 		var name := str(entry.get("name", entry.get("id", ""))).capitalize()
 		var line := "%s  ·  %s" % [name, family]
+		if bool(entry.get("equipped", false)):
+			line += "  ·  ON THE BAR"
 		if not bool(entry.get("fits", false)):
 			line += "  ·  NEEDS A %s" % str(entry.get("type", "")).to_upper()
 		_review_row(_book_box, line, str(entry.get("description", "")))
-	if unlocked == 0:
-		_review_row(_book_box, "No skills unlocked yet.",
-			"An ABILITY chest stands three skills and keeps one.")
-	_book_head.text = "UNLOCKED SKILLS  ·  %d" % unlocked
+	if opened > 0:
+		_book_head.text = "SKILLS THIS RUN  ·  %d" % opened
+	elif _run_is_live():
+		_book_head.text = "SKILLS THIS RUN"
+		_review_row(_book_box, "No skills opened yet.",
+			"An ABILITY chest stands three skills and keeps one. The starters its "
+			+ "hands earn need no chest.")
+	else:
+		_book_head.text = "SKILLS THIS RUN"
+		_review_row(_book_box, "No run is live on this body.",
+			"A skill is opened in play: an ABILITY chest stands three and keeps "
+			+ "one, and the island takes the set back when the band leaves.")
 	var upgrades: Array = []
 	if run_upgrades.is_valid() and selected_merc > 0:
 		var raw: Variant = run_upgrades.call(selected_merc)
 		if raw is Array:
 			upgrades = raw
 	if upgrades.is_empty():
-		_review_row(_upgrade_box, "No run is live on this body.",
-			"Upgrades are the run's own: a chest's card, or the stall's.")
+		if _run_is_live():
+			_review_row(_upgrade_box, "No upgrades taken yet.",
+				"A chest's card, or the stall's, adds them to the run.")
+		else:
+			_review_row(_upgrade_box, "No run is live on this body.",
+				"Upgrades are the run's own: a chest's card, or the stall's.")
 		_upgrade_head.text = "UPGRADES THIS RUN"
 		return
 	var total := 0
@@ -1917,8 +1969,53 @@ func _hover_slot(slot_id: String) -> void:
 
 func hide_hover() -> void:
 	_hover_id = ""
+	_skill_hover_index = -1
+	_skill_hover_sig = ""
 	if _hover_card != null:
 		_hover_card.visible = false
+	if _skill_card != null:
+		_skill_card.visible = false
+
+## The key's card: the skill it fires, the hands that can fire it, its price and
+## what it does, and the one line a press would follow. The card is content
+## addressed (`key|id`), so a repaint while the pointer rests on the row only
+## rewords it when the key's own skill changed.
+func _hover_skill(index: int) -> void:
+	if _skill_card == null or _corpse_active:
+		return
+	var id := str(hotbar_ids[index]) if index < hotbar_ids.size() else ""
+	var signature := "%d|%s" % [index, id]
+	if signature == _skill_hover_sig and _skill_card.visible:
+		return
+	_skill_hover_index = index
+	_skill_hover_sig = signature
+	_hover_id = ""
+	if _hover_card != null:
+		_hover_card.visible = false
+	_clear_children(_skill_card)
+	_skill_card.compose(index, id, _key_hint(index, id))
+	_skill_card.visible = true
+	_place_at_pointer(_skill_card)
+
+## What a press on key `index` would do, in the card's one actionable line.
+func _key_hint(index: int, id: String) -> String:
+	if id.is_empty():
+		return "Click to put a skill this run has opened on this key."
+	if AbilityRules.is_automatic(id):
+		return "A family starter: the hands earn it, it fills the first free key, and it is not assignable."
+	if str(hotbar_order_id(index)) == id:
+		return "Click to take it off this key."
+	return "Click for the skills this run can put on this key."
+
+## The id the live row has assigned to key `index`, which is not always the one the
+## row is drawing: a skill whose family the hands do not fit waits on its key.
+func hotbar_order_id(index: int) -> String:
+	if _warband == null or selected_merc <= 0:
+		return ""
+	var order: Array = _warband.assigned_keys(selected_merc)
+	if index < 0 or index >= order.size():
+		return ""
+	return str(order[index])
 
 ## Put one overlay beside the pointer, clamped into the window: a menu opens at the
 ## cursor and never leaves the screen. The card's width is the card's own; a menu
@@ -1939,8 +2036,12 @@ func _place_at_pointer(box: Control) -> void:
 func _overlay_extent(box: Control) -> Vector2:
 	box.reset_size()
 	var extent := box.get_combined_minimum_size()
-	if box == _hover_card or box == _sell_box:
-		extent.x = maxf(extent.x, ItemCard.WIDTH if box == _hover_card else 240.0)
+	if box == _hover_card:
+		extent.x = maxf(extent.x, ItemCard.WIDTH)
+	elif box == _skill_card:
+		extent.x = maxf(extent.x, SkillCard.WIDTH)
+	elif box == _sell_box:
+		extent.x = maxf(extent.x, 240.0)
 	if box == _menu_box:
 		extent.x = MENU_WIDTH
 	extent.y = minf(extent.y, MENU_MAX_HEIGHT)

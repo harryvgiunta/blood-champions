@@ -72,7 +72,10 @@ var bounds := 31.5
 ## How far behind the newest snapshot a remote body is drawn: 7.2 ticks of the
 ## 60 Hz clock, plus up to two packet intervals. `PossessionController`'s view
 ## clock is configured with this same figure, because the tick a peer names with
-## a swing has to be the tick it was looking at.
+## a swing has to be the tick it was looking at - and a guest's blade is judged
+## against the bodies it drew, so this delay is the whole margin the rewind has.
+## Shortening it buys a fifth of a second of drawing and spends the window the
+## lag-compensated blade is judged in.
 const REPLICA_INTERP_DELAY := 0.12
 var interp_delay := REPLICA_INTERP_DELAY
 var peek_requested := false
@@ -192,6 +195,7 @@ var _body_mask := -1
 var _label: Label3D
 var _ground_ring: MeshInstance3D
 var _received_pose := false
+var _last_snapshot_tick := -1
 var _gear_bits := -1
 ## The owning peer's unacknowledged movement frames and the local body it
 ## integrates them into. Empty for every host-side or remote fighter.
@@ -203,12 +207,9 @@ var _prediction = NetReplication.InputRing.new()
 var _timeline = NetReplication.body_timeline()
 var _predicted_last := false
 var _timeline_ready := false
-## The last movement frame this body consumed as authority, and the state it
-## held before using it. A correction replays this peer's later frames from it.
+## The frame being stepped. The acknowledgement captures its *end* pose.
 var _pending_seq := -1
-## The newest acknowledgement, kept for the next physics frame. A correction
-## sweeps collision per replayed frame, so it must not run inside an RPC
-## callback (the idle frame) where the body's motion state is mid-frame.
+## Apply the newest owner correction on the physics tick, not in the RPC callback.
 var _pending_state: Dictionary = {}
 ## Client movement frames the authority has received but not simulated yet.
 var _input_queue: Array = []
@@ -236,9 +237,7 @@ var _rig_offset := Vector3.ZERO
 ## `global_position + _rig_offset` so no correction can hop it.
 var _rig_drawn := Vector3.ZERO
 var _rig_drawn_ready := false
-## The last sixty-four reconciliations: the frame acknowledged, the pose this
-## peer had predicted for the following frame, the authoritative pose and the
-## distance between them. The network regression prints the ones that moved.
+## The last sixty-four comparisons of predicted and authoritative end poses.
 var history: Array = []
 var prediction_corrections := 0
 var _last_motion := Vector3.ZERO
@@ -277,13 +276,10 @@ const RIG_DRAW_LIMIT := 2.5
 ## drops would otherwise cost its travel forever: the authority keeps walking
 ## short of the peer that sent it.
 const INPUT_REDUNDANCY := 3
-## Unconsumed client input frames the authority buffers. Two frames can arrive
-## in one poll burst (a host under load runs two physics ticks per idle frame);
-## holding them makes the authority apply each frame exactly once, in order, so
-## the acknowledgement keeps naming the frame the client numbered. The cap is
-## the longest stall worth replaying — 0.2 s of frames — because a frame dropped
-## here loses its travel for good and shows up later as a correction.
-const INPUT_QUEUE_LIMIT := 12
+## Absorb a poll burst, but never spend more than one input on a host physics
+## tick. Beyond a full engine catch-up window favour recent steering over a
+## growing queue of stale commands.
+const INPUT_QUEUE_LIMIT := 8
 var _floor_query := PhysicsRayQueryParameters3D.new()
 ## Prints a bloody trail when this body walks out of a death pool.
 var _bloody_feet := BloodyFeet.new()
@@ -374,14 +370,14 @@ func configure(owner_id: int, player_name: String, spawn: Vector3) -> void:
 
 ## Everything the frame stream owns, back to a blank slate. A body changes hands -
 ## a soul leaves it and another is seated - and the sequence numbers, the queue and
-## the prediction ring all belong to the owner that left: a new owner numbers its
-## frames from zero again, so a stale `ack_seq` drops every frame it sends until
-## its counter overtakes the old owner's. That is a silent freeze the length of the
-## old session, on a body that then reads as "my input does nothing".
+## the prediction ring all belong to the owner that left. Two machines need
+## not start their counters anywhere near one another.
 func reset_network_frames() -> void:
 	_prediction.clear()
 	_pending_seq = -1
 	_pending_state = {}
+	_predicted_last = false
+	_timeline_ready = false
 	ack_seq = -1
 	ack_position = position
 	ack_velocity = velocity
@@ -403,6 +399,7 @@ func revive() -> void:
 	_rig_drawn = position
 	_rig_drawn_ready = false
 	_received_pose = false
+	_last_snapshot_tick = -1
 	velocity = Vector3.ZERO
 	move_direction = Vector2.ZERO
 	run_requested = false
@@ -1389,6 +1386,12 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		# it stays exactly where it fell, so the squad can stand over it and
 		# hold the revive channel.
 		if authoritative:
+			# CrawlToSafety reads this tick's intent after the body step. Leaving
+			# these in the queue both froze the crawl and replayed it as a walk on revive.
+			if _consume_input_frame():
+				_commit_acknowledgement()
+			elif frame_driven:
+				move_direction = Vector2.ZERO
 			downed_seconds += delta
 			if DownedRules.bled_out(downed_seconds, downed_limit()):
 				# An arena run holds the bleed clock: a player who goes down while
@@ -1447,7 +1450,6 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		jump_requested = false
 		peek_requested = false
 		combat.stop_block()
-	var motion := {}
 	if authoritative and frame_driven and not _frame_consumed:
 		# A tick the peer that owns this body sent no frame for. Repeating the
 		# last intent would walk the body ahead of the frames that own it, and
@@ -1457,17 +1459,11 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		_hold_position(delta)
 	else:
 		Perf.begin("body.move")
-		motion = _resolve_motion(delta,actors,simulation_tick)
-		_integrate(delta,motion,actors,true)
+		var motion := _resolve_motion(delta,simulation_tick)
+		_integrate(delta,motion,actors)
 		# The model trails a correction by a few frames while the body is exact.
 		# Both the predicting peer and the authority pose their rig here.
 		_glide_rig(delta)
-		if authoritative:
-			# Client frames that arrived behind this tick's one are the same kind
-			# of intent: simulate each exactly once, oldest first, so a host that
-			# runs slower than its peer never falls permanently behind the input
-			# it was sent. The acknowledgement names the newest frame consumed.
-			_drain_input_backlog(motion,actors)
 		# The acknowledgement names the state the frame that consumed this
 		# client frame produced, so its owner replays from exactly here.
 		_commit_acknowledgement()
@@ -1475,7 +1471,6 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 	if not authoritative:
 		# The owning peer integrates its own translation; its rig stays on the
 		# authoritative animation state so prediction never invents a pose.
-		_prediction.push(motion)
 		return
 	rig.set_cover(cover.active,cover.normal,cover.crouch_amount,cover.peeking,cover.lean)
 	rig.set_slide(slide.progress if slide.active else -1.0,slide.direction)
@@ -1540,11 +1535,8 @@ func _tune_movement() -> void:
 	slide.end_speed = RunningSlide.END_SPEED * slide_scale
 
 
-## One tick's movement intent: the walk target plus every velocity the state
-## machines produced, in the single order the authority and a predicting peer
-## share. The record is what `_integrate` consumes, so a rollback can replay a
-## frame without advancing a state machine twice.
-func _resolve_motion(delta: float, actors: Array, simulation_tick: int) -> Dictionary:
+## Resolve one physics tick's locomotion identically on the host and the owner.
+func _resolve_motion(delta: float, simulation_tick: int) -> Dictionary:
 	_tune_movement()
 	var direction := Vector3(move_direction.x,0,move_direction.y)
 	var slide_velocity: Vector3 = slide.step(delta,self,cover,direction,roll.active)
@@ -1592,13 +1584,10 @@ func _resolve_motion(delta: float, actors: Array, simulation_tick: int) -> Dicti
 		committed = step_velocity
 	if roll.active:
 		committed = roll.velocity()
-	var record := {"dir": Vector2(direction.x,direction.z), "run": running, "speed": walk_speed,
+	var record := {"dir": Vector2(direction.x,direction.z), "speed": walk_speed,
 		"replace": committed, "cap": 0.0,
 		"separation": not was_in_cover and not roll.active,
-		"jump": jump_requested, "takeoff": roll.takeoff_pending, "delta": delta,
-		# The pose this frame started from: the authority reports the same pose
-		# for the same frame, so the two are directly comparable.
-		"pos": position}
+		"jump": jump_requested, "takeoff": roll.takeoff_pending}
 	_last_running = running
 	if ability.active:
 		# Committed travel replaces the walk while it lasts. Every other beat of
@@ -1611,9 +1600,7 @@ func _resolve_motion(delta: float, actors: Array, simulation_tick: int) -> Dicti
 			record["cap"] = walk_speed
 	return record
 
-## Applies one motion record. `live` is the running simulation: replay passes
-## false so a correction re-moves the body without advancing any clock.
-func _integrate(delta: float, record: Dictionary, actors: Array, live: bool) -> void:
+func _integrate(delta: float, record: Dictionary, actors: Array) -> void:
 	var committed: Variant = record.get("replace")
 	if committed != null:
 		var fixed: Vector3 = committed
@@ -1641,39 +1628,16 @@ func _integrate(delta: float, record: Dictionary, actors: Array, live: bool) -> 
 		velocity.y -= 20*delta
 	if bool(record.get("takeoff",false)):
 		velocity.y = maxf(velocity.y,6.0)
-	if live:
-		jump_requested = false
-		roll.takeoff_pending = false
+	jump_requested = false
+	roll.takeoff_pending = false
 	var before := position
-	# A replay is arithmetic, never a physics move. `move_and_slide()` outside
-	# the physics frame integrates against the *idle* frame's delta and asks the
-	# physics server about a body state its last tick produced, so replaying a
-	# handful of frames inside one correction multiplies the travel by however
-	# long the render frame took and launches the body — the classic
-	# re-simulation trap. Integrate the record's velocity directly instead.
-	if live:
-		move_and_slide()
-		# The lunge cuts the lane it just crossed, measured after the move.
-		if authoritative and ability.active:
-			_sweep_ability_path()
-	else:
-		# A replay is a swept move, not a physics step: `move_and_collide` takes
-		# the motion explicitly, so it collides exactly like the live move
-		# without depending on which frame the callback ran in, and sliding the
-		# remainder along the surface keeps a blocked body where its owner's
-		# blocked body was.
-		var motion := velocity*delta
-		if motion.length_squared() > 0.0000001:
-			var collision := move_and_collide(motion)
-			if collision != null:
-				var slid := motion.slide(collision.get_normal())
-				if slid.length_squared() > 0.0000001:
-					move_and_collide(slid)
+	move_and_slide()
+	if authoritative and ability.active:
+		_sweep_ability_path()
 	position.x = clampf(position.x,-bounds,bounds)
 	position.z = clampf(position.z,-bounds,bounds)
 	var actual := (position-before)/maxf(delta,0.0001)
-	if live:
-		slide.after_move(self,actual)
+	slide.after_move(self,actual)
 	_last_motion = actual
 
 ## Draws the model from its pre-correction pose to the corrected one. The body
@@ -1714,9 +1678,7 @@ func _glide_rig(delta: float) -> void:
 
 ## -- prediction and reconciliation ---------------------------------------
 
-## The authority's acknowledgement point: the pose produced by the frame that
-## consumed the newest client input. A correcting peer replays its own later
-## frames from exactly here and compares its own frame `ack + 1` against it.
+## The end pose of the newest input the authority actually stepped.
 func _commit_acknowledgement() -> void:
 	if _pending_seq < 0:
 		return
@@ -1788,19 +1750,6 @@ func _hold_position(delta: float) -> void:
 	# running gait was the "stuck run" a peer saw on somebody else's body.
 	_last_motion = Vector3.ZERO
 
-## Frames still queued after this tick's own: motion only. Their clocks have
-## already advanced this tick, so they are integrated the way a correction
-## replays a frame — translation, no state machine, no second jump.
-func _drain_input_backlog(motion: Dictionary, actors: Array) -> void:
-	while not _input_queue.is_empty():
-		var frame: Dictionary = _input_queue.pop_front()
-		_apply_input_frame(frame)
-		var record := motion.duplicate()
-		record["dir"] = frame.dir
-		record["jump"] = false
-		record["takeoff"] = false
-		_integrate(float(record.get("delta",1.0/60.0)),record,actors,false)
-
 func _apply_input_frame(frame: Dictionary) -> void:
 	move_direction = frame.dir
 	run_requested = bool(frame.run)
@@ -1809,13 +1758,21 @@ func _apply_input_frame(frame: Dictionary) -> void:
 	if seq > ack_seq:
 		_pending_seq = seq
 
-## This peer's own input for the frame it is about to simulate.
+## Sample the raw controls once, before sending or simulating them. Numbering
+## belongs to input, not prediction: cover and the downed crawl still need new
+## frames even though their translation comes exclusively from the host.
 func update_input(direction: Vector2, running: bool, view: int = -1) -> void:
 	move_direction = direction.limit_length()
 	run_requested = running
 	input_age = 0.0
 	if view >= 0:
 		view_tick = view
+	if predicting:
+		# A new possession must overtake any input still in flight from this
+		# process, even after leaving and re-entering the very same body.
+		if _prediction.next_seq == 0:
+			_prediction.next_seq = Engine.get_physics_frames()
+		_prediction.push({"dir": move_direction, "run": running})
 
 func latest_prediction_seq() -> int:
 	return _prediction.latest_seq()
@@ -1861,8 +1818,7 @@ func predict_action(action: String, value: Variant) -> void:
 
 
 ## One frame of the owning peer's own movement: the same `step()` the authority
-## runs for this body, minus damage, combat clocks, consumables and kits. The
-## resolved motion frame is recorded for replay.
+## runs for this body, minus damage, combat clocks, consumables and kits.
 func predicted_step(delta: float, actors: Array) -> void:
 	Perf.begin("body.predict")
 	_predict_body(delta, actors)
@@ -1877,7 +1833,13 @@ func _predict_body(delta: float, actors: Array) -> void:
 		var state := _pending_state
 		_pending_state = {}
 		reconcile(state,actors)
+	if _prediction.records.is_empty():
+		return
+	var frame: Dictionary = _prediction.records[-1]
+	if frame.has("pos"):
+		return # No new input to predict.
 	step(delta,actors)
+	frame["pos"] = position
 	# The owner's feet are its own: the wire's motion clock is the host's body,
 	# and a host that is holding a frame must not freeze the run this peer is
 	# actually making. Combat and ability clips still read the snapshot.
@@ -1891,18 +1853,17 @@ func _predict_body(delta: float, actors: Array) -> void:
 ## timing all belong to the authority, so the body is rendered from its replicated
 ## state until it detaches.
 func prediction_active() -> bool:
-	return predicting and alive and not cover.active
+	return predicting and alive and not downed and not cover.active
 
-## Rebuilds the present-day pose from the authority's acknowledgement plus the
-## frames it has not seen yet. Skipping the replay when the prediction already
-## matched keeps a steady stream from nudging the body at all.
+## Compare the same numbered end pose on both machines. Keep the local travel
+## since then: it already went through collision on its own physics ticks.
 func reconcile(state: Dictionary, actors: Array) -> void:
 	var packed: Variant = state.get("ack",null)
 	if typeof(packed) != TYPE_ARRAY or (packed as Array).size() < 3:
 		return
 	var block: Array = packed
 	var ack := int(block[0])
-	if ack < 0:
+	if ack < 0 or ack > _prediction.latest_seq():
 		return
 	# One acknowledgement is reconciled once. Every snapshot the authority sends
 	# while it has no fresh input repeats the last frame it consumed, and a
@@ -1912,42 +1873,39 @@ func reconcile(state: Dictionary, actors: Array) -> void:
 		return
 	var pose: Vector3 = block[1]
 	var sent_velocity: Vector3 = block[2]
-	# The authority's pose is the one *after* frame `ack`; this peer recorded the
-	# pose its own frame `ack + 1` started from, so the two name the same instant.
-	var predicted: Dictionary = _prediction.record_at(ack + 1)
-	if predicted.is_empty():
-		_prediction.acknowledge(ack)
-		prediction_drift = 0.0
+	var predicted: Dictionary = _prediction.record_at(ack)
+	_prediction.acknowledge(ack)
+	if not predicted.has("pos"):
+		# Outside the ring, or sampled while the host owned translation.
 		return
-	prediction_drift = (predicted.get("pos",pose) as Vector3).distance_to(pose)
+	var shift: Vector3 = pose - Vector3(predicted.pos)
+	prediction_drift = shift.length()
 	if history.size() < 64:
 		history.append({"ack":ack, "drift":prediction_drift, "predicted":predicted.get("pos",pose),
 			"actual":pose, "latest":_prediction.latest_seq()})
 	if prediction_drift <= reconcile_tolerance():
-		_prediction.acknowledge(ack)
 		return
 	prediction_corrections += 1
-	# The verdict is a displacement, not a pose: `pose` minus the pose this peer
-	# recorded for the same instant is how far its own simulation is from the
-	# authority's. Applying that to the present body corrects the error without
-	# replaying the unacknowledged window, whose re-swept path can never match
-	# the collisions and slopes the live frames actually met — every mismatch
-	# there came back as a pop of the whole window. The window is dropped so the
-	# next acknowledgement compares against the corrected path.
-	var shift: Vector3 = pose - (predicted.get("pos",pose) as Vector3)
+	if prediction_drift > RIG_DRAW_LIMIT:
+		# A teleport (including entry to an island), not a stride. Movement
+		# predicted on the old ground is not a path on the new ground.
+		_anchor_prediction(state)
+		return
+	# Rebase the poses still in flight by the same displacement. Dropping
+	# them would discard the very inputs the host may still need retransmitted.
 	if not _rig_drawn_ready:
 		# Anchor the model to the pose it is actually drawn at *before* the body
 		# takes the authority's: anchoring after the shift would hop it.
-		_rig_drawn = position
+		_rig_drawn = rig.global_position
 		_rig_drawn_ready = true
 	position += shift
-	velocity = sent_velocity
-	_prediction.acknowledge(_prediction.latest_seq())
-	if shift.length() > RIG_DRAW_LIMIT:
-		# A revive, a blink, a hatch rescue: the body changed place, so the model
-		# does too. There is nothing to glide over.
-		_reset_rig_glide()
-		return
+	var has_later_pose := false
+	for frame in _prediction.records:
+		if frame.has("pos"):
+			frame.pos = Vector3(frame.pos) + shift
+			has_later_pose = true
+	if not has_later_pose:
+		velocity = sent_velocity
 	# The model glides over what the body took in one frame.
 	_rig_offset = (_rig_offset - shift).limit_length(RIG_GLIDE_LIMIT)
 
@@ -2050,6 +2008,12 @@ func snapshot() -> Dictionary:
 	return state
 
 func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> void:
+	# Unreliable batches can arrive out of order. Filter per body, not per
+	# batch: several datagrams can legitimately share a simulation tick.
+	if tick >= 0:
+		if tick <= _last_snapshot_tick:
+			return
+		_last_snapshot_tick = tick
 	var replaced := peer_id != int(state.peer)
 	peer_id = int(state.peer)
 	# The name is static for the match and arrives with the roster, not the tick.
@@ -2058,9 +2022,15 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	var previous_health := health
 	var previous_weapon_blood := weapon_blood
 	var had_pose := _received_pose
+	health = state.health
+	var was_downed := downed
+	alive = state.alive
+	downed = alive and health <= 0.0
+	cover.apply_snapshot(state.cover)
+	# Select the pose path with this snapshot's stance, then place any hits
+	# and deaths at that pose rather than at the body's previous location.
 	_ingest_pose(state,tick,actors,replaced)
 	_received_pose = true
-	health = state.health
 	max_health = float(state.get("maxh",max_health))
 	ward_seconds = float(state.get("ward",ward_seconds))
 	if is_instance_valid(rig):
@@ -2079,14 +2049,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		# the body at zero is the downed branch below, not a grunt.
 		if is_local and _voice != null and health > 0.0:
 			_voice.damage((previous_health-health) / maxf(max_health, 1.0))
-	alive = state.alive
-	# Ghost of the Warband: the wire carries no separate downed flag. A body at
-	# zero health that is still alive is exactly what the host wrote when a blow
-	# only overkilled by the contract's threshold, so a replica reads it back
-	# instead of standing up a body the authority has on the ground.
-	var incoming_downed: bool = alive and health <= 0.0
-	if incoming_downed != downed:
-		downed = incoming_downed
+	if was_downed != downed:
 		downed_seconds = 0.0
 		if not alive:
 			health_state = WarbandContracts.HealthState.DEAD
@@ -2155,7 +2118,6 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		rig.set_staff(staff_slot,staff_on)
 	if fresh_weapon_blood > 0.0:
 		BloodFx.stain_weapon(rig,fresh_weapon_blood)
-	cover.apply_snapshot(state.cover)
 	if not alive:
 		_reset_rig_glide()
 		reset_stance()
@@ -2181,21 +2143,25 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 ## acknowledgement; every other body feeds the delay buffer its render reads.
 func _ingest_pose(state: Dictionary, tick: int, actors: Array, replaced: bool) -> void:
 	var active := prediction_active()
-	if active != _predicted_last:
-		# Handing the body between the local prediction and the buffered view:
-		# restart the buffer where the body actually stands, so neither mode
-		# starts by dragging it. The drawn model is anchored here too, or the
-		# pose it was drawn at before a death would still be chasing it.
-		_reset_rig_glide()
-		_timeline.reset_to(position,velocity,0.0,_pose_tick(tick),_pose_now())
+	var switched := active != _predicted_last
+	var from_buffer := _timeline_ready
+	if switched or replaced:
 		_timeline_ready = false
 		_predicted_last = active
 	var target: Vector3 = state.position
 	var sent_velocity: Vector3 = state.velocity
 	if active:
+		if switched or replaced or not _received_pose:
+			# With no predicted path (e.g. leaving cover), start at the host's
+			# pose. But a newly seated guest may already be walking: the first
+			# snapshot can predate ALL those inputs. Only an ack can correct them.
+			if from_buffer or _prediction.records.is_empty() or not _prediction.records[-1].has("pos"):
+				_anchor_prediction(state)
 		_pending_state = state
 		return
 	_pending_state = {}
+	if switched:
+		_reset_rig_glide()
 	_timeline.floor_delay_ticks = clampf(interp_delay/_timeline.tick_seconds,
 		NetReplication.SnapshotTimeline.MIN_DELAY_TICKS,
 		NetReplication.SnapshotTimeline.MAX_DELAY_TICKS)
@@ -2210,6 +2176,15 @@ func _ingest_pose(state: Dictionary, tick: int, actors: Array, replaced: bool) -
 		return
 	_timeline.push(_pose_tick(tick),target,sent_velocity,0.0,_pose_now())
 	velocity = sent_velocity
+
+## Cut to a new authoritative baseline while retaining the raw input the host
+## may still be missing. None of the old-space predicted poses are comparable.
+func _anchor_prediction(state: Dictionary) -> void:
+	position = state.position
+	velocity = state.velocity
+	_reset_rig_glide()
+	for frame in _prediction.records:
+		frame.erase("pos")
 
 func _pose_now() -> float:
 	return Time.get_ticks_msec()/1000.0

@@ -19,9 +19,9 @@ static func hand(value: Variant, slot: String) -> String:
 		return ""
 	return id
 
-## Every unlocked combat skill whose family fits the kit, in catalog order, capped
-## at the keys a body's bar has. Used only for a body with no player's list behind
-## it.
+## Every combat skill whose family fits the kit, in catalog order, capped at the
+## keys a body's bar has. Used only for a body with no player's list behind it - a
+## squadmate has no run of its own, so its whole catalog is what it can perform.
 static func _default_abilities(loadout: Dictionary) -> Array[String]:
 	var main: Dictionary = State.ITEMS.get(str(loadout.get("main", "")), {})
 	var off: Dictionary = State.ITEMS.get(str(loadout.get("off", "")), {})

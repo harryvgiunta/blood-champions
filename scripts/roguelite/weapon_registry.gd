@@ -81,8 +81,9 @@ const AUTHORED := {
 		"spread": 5.0, "projectile": "bolt", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.7, "gore": 0.8, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 4,
-		"description": "A full-auto bolt repeater: light bolts, wide spread, and " +
-"the fastest trigger in the armory. Built to feed On-Hit chains. 0.5x proc.",
+		"description": "A crank-fed repeater: light bolts, wide spread, and the " +
+"fastest trigger in the armory - a click a bolt, and the drum feeds the next. " +
+"Built to feed On-Hit chains. 0.5x proc.",
 	},
 	"axe_makeshift": {
 		"slot": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "throwing_axe",

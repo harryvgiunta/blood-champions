@@ -206,6 +206,13 @@ const TRIAL_LABEL := {
 ## Watchers are the yardstick - a body and a club. Demons carry their own mass:
 ## far more pool and a heavier blow, bought with the small spawns that make up
 ## most of their crowd. Clones sit between and fight like a ranger.
+##
+## These are what a faction is worth *at depth*. The party's first island is not
+## fought at depth: a gate taken at level one would otherwise hand a new band the
+## caves' 45% heavier pool, 35% heavier blow and faster swing on its first wave,
+## which is a wall in front of the one fight that teaches the game. `faction_scale`
+## eases every "harsher than the yardstick" dial in over the opening island, so the
+## three doors are one fight at level one and three characters by level ten.
 const FACTION_TUNING := {
 	"watchers": {"health": 1.0, "rate": 1.0, "damage": 1.0},
 	"demons": {"health": 1.45, "rate": 1.05, "damage": 1.35},
@@ -215,6 +222,25 @@ const FACTION_TUNING := {
 	# standing in the pit's second wave falls in about ten seconds, the same
 	# order as the wood; what makes the pit the hard gate is the kit and the AI.
 	"clones": {"health": 0.85, "rate": 1.0, "damage": 0.45},
+}
+## Where a faction's dials *start* the run, before its own character is earned.
+## A dial that is not listed opens on the yardstick's 1.0 - the same fight another
+## gate would have stood - and the faction's `FACTION_TUNING` value is what it
+## becomes by the last level of the opening island.
+##
+## Only a faction that is *harsher* than the yardstick needs an entry, and only
+## where the yardstick alone would still be a wall. The caves are that gate: their
+## crowd is the biggest of the three at any budget (their bodies are the cheapest
+## per cost) and their bodies the heaviest, so a party taking that door on level one
+## answered 1.6x the wood's total pool and two and a half times its landed blows - a
+## level that cannot be played, not a level that is hard. A demon's blow therefore opens a
+## third under its authored weight and the gate earns the whole of it by level ten,
+## when the party has nine chests behind it; the pool opens a tenth under, because
+## the caves' mass is the faction and a heavy body with a light fist is still the
+## wrong body for this gate. Their cadence is not eased: a softer opening is a
+## shorter fight, never a slower one.
+const FACTION_OPENING := {
+	"demons": {"health": 0.9, "damage": 0.65},
 }
 ## Where the three gates stand: a shallow arc past the reward cluster, 24 degrees
 ## between neighbours so the arches never touch and a line of sight from the
@@ -296,7 +322,11 @@ var _saved: Dictionary = {}
 var _mobs: Array = []
 ## The bodies this level has already killed. A corpse leaves `_mobs` the frame it
 ## falls - it is no target - and leaves the world when the next level begins.
-var _corpses: Array = []
+## Public because the session's death stream reads it: a body this director pulls
+## out of `world.guards` the frame it dies is still a death every guest has to be
+## told once, and a guest never told keeps its own copy standing with its health
+## bar over a body that is already a corpse here.
+var corpses: Array = []
 var _mob_specs: Dictionary = {}   # instance id -> spec
 var _props: Array = []
 var _props_by_serial: Dictionary = {}
@@ -492,6 +522,11 @@ func start_run() -> Dictionary:
 	_outside_notice = 0.0
 	_serial = 0
 	_mob_serial = 0
+	# The run holds the skills now: the last run's set is gone before the first
+	# body is dressed, so no island starts with what the last one paid.
+	var warband = world.get("warband") if world != null else null
+	if warband != null:
+		warband.begin_run()
 	_begin_island(_first_biome(), built)
 	_begin_level()
 	_broadcast_state()
@@ -863,11 +898,12 @@ func _dress_weapon(body, merc_id: int, weapon_id: String) -> bool:
 		# The player's equipped abilities ride into the run beside the piece: a
 		# run body is still that mercenary's body, and a hand flip re-dresses it,
 		# so the list has to come from the roster here or the bar would empty
-		# every time the hands changed.
+		# every time the hands changed. It is read through the run, which drops
+		# every skill this island has not paid.
 		if world != null and world.get("warband") != null and merc_id > 0 \
 				and body.rig.has_method("set_ability_loadout"):
 			body.rig.set_ability_loadout(
-				world.warband.roster.hotbar_order_of(merc_id))
+				world.warband.ability_loadout(merc_id))
 		body.rig.apply_loadout(loadout)
 	if body.get("combat") != null:
 		body.combat.stop()
@@ -929,9 +965,14 @@ func swap_hands(body) -> void:
 	if _client:
 		send_request({"t": "swap"})
 		_apply_hands(run, next)
+		state_changed.emit()
 		return
 	_apply_hands(run, next)
 	_broadcast({"t": "hands", "peer": run.peer_id, "slot": next})
+	# The page and the bar read the hand that is up: without this the character
+	# screen still names the other piece and the keys still draw the skills only
+	# the hand that is now stowed can fire.
+	state_changed.emit()
 
 
 ## The rack pressed a hand for a body in a live run (a shop level, where the
@@ -1370,6 +1411,31 @@ func faction_tuning() -> Dictionary:
 		FACTION_TUNING["watchers"])
 
 
+## How much of its own character a gate has by the level being fought, 0..1: the
+## first level of the run is the yardstick's fight whatever door was taken, and a
+## faction is fully itself on its island's last level. Read off `level`, like
+## `opening_health_scale`, so the ramp belongs to the opening island and not to the
+## first level of every island.
+func faction_opening_ramp() -> float:
+	return clampf(float(maxi(0, level - 1)) / float(maxi(1, LEVELS_PER_ISLAND - 1)),
+		0.0, 1.0)
+
+
+## One dial of the gate's faction (`health`, `rate`, `damage`), eased in over the
+## opening island by `faction_opening_ramp`. A dial at or under 1.0 is a body's
+## authored softness and not a faction's edge - the pit's 45% blows are what make a
+## clone a ranger's fight at every level - so it is returned untouched; only a dial
+## that makes a gate harsher than the yardstick opens on `FACTION_OPENING` and waits
+## for the depth to earn the rest.
+func faction_scale(key: String) -> float:
+	var value := float(faction_tuning().get(key, 1.0))
+	if value <= 1.0:
+		return value
+	var opening: Dictionary = FACTION_OPENING.get(
+		str(StageScript.biome(biome_id).faction), {})
+	return lerpf(float(opening.get(key, 1.0)), value, faction_opening_ramp())
+
+
 ## The depth curve every faction's base rides: one number for the level, before
 ## the faction's own base is applied. The opening ramp is part of it, so a first
 ## level is soft whichever gate was taken; nothing else about the wave is.
@@ -1381,11 +1447,12 @@ func depth_health() -> float:
 func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	# The base is the faction's; the depth curve is one multiplier on top of it,
 	# so a demon gate at level 12 is a harder island than the wood at level 12 and
-	# both are easier than either at level 40.
-	var tuning := faction_tuning()
-	var life := depth_health() * float(tuning.get("health", 1.0))
+	# both are easier than either at level 40. What a faction is worth is read
+	# through `faction_scale`, so the opening island is fought on the yardstick and
+	# the caves' own mass arrives with the depth that pays for it.
+	var life := depth_health() * faction_scale("health")
 	var rate := (1.0 + 0.05 * float(stage_index) + 0.02 * float(wave)) \
-		* float(tuning.get("rate", 1.0))
+		* faction_scale("rate")
 	if bool(spec.get("elite", false)):
 		life *= 1.9
 		rate *= 1.12
@@ -1400,7 +1467,7 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	life *= float(_player_count())
 	# The greed mods that make enemies crueller are the party's own: the worst
 	# case of every player is what the island answers with.
-	var enemy_damage := float(tuning.get("damage", 1.0))
+	var enemy_damage := faction_scale("damage")
 	var enemy_speed := 1.0
 	for peer in players:
 		var run = players[peer]
@@ -1566,7 +1633,7 @@ func _build_clone(spec: Dictionary, at: Vector3, life: float, rate: float):
 	# What one of its blows is worth: the pit's base, on the same table the pool
 	# and the speed come from. A clone carries a real kit; this is the hand that
 	# holds it, not a second body.
-	mob.damage_scale = float(faction_tuning().get("damage", 1.0))
+	mob.damage_scale = faction_scale("damage")
 	mob.spawn_at(at, at.direction_to(stage.global_position + Vector3(0.0, 0.0, 1.0)))
 	mob.targets = _body_targets()
 	mob.defeated.connect(_on_enemy_defeated)
@@ -1665,10 +1732,10 @@ func _free_mobs() -> void:
 	# The field's dead go with the field's living: a corpse belongs to the level
 	# it fell on, and the hold that would have kept it for five minutes is not
 	# worth carrying into the next level's clean ground.
-	for corpse in _corpses:
+	for corpse in corpses:
 		if is_instance_valid(corpse):
 			(corpse as Node).queue_free()
-	_corpses.clear()
+	corpses.clear()
 	for mob in _mobs:
 		if is_instance_valid(mob):
 			if world != null and world.get("guards") is Array and world.guards.has(mob):
@@ -1687,7 +1754,7 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	_killed[id] = true
 	var spec: Dictionary = _mob_specs.get(id, {})
 	_mobs.erase(enemy)
-	_corpses.append(enemy)
+	corpses.append(enemy)
 	if world != null and world.get("guards") is Array and world.guards.has(enemy):
 		world.guards.erase(enemy)
 	total_kills += 1
@@ -1933,17 +2000,25 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 	return out
 
 
-## What stands on the ground for a promise: `WEAPONS  ·  EPIC CHEST`.
-## Whether the run can still promise a skill: the ledger is the host's own, which
-## is the only one this machine can read, and a player with every skill open is
-## handed a card chest instead.
-func _ability_promise_available() -> bool:
-	var meta = get_node_or_null("/root/Roguelite")
-	if meta == null:
-		return true
+## Every skill this run has already paid one of its bodies, by id: the pool a
+## chest may still stand a card from, and the reason a second chest never offers
+## what the first one gave. Empty before the first pick.
+func _run_opened_skills() -> Dictionary:
 	var opened: Dictionary = {}
-	for id in meta.unlocked_abilities:
-		opened[str(id)] = true
+	var warband = world.get("warband") if world != null else null
+	if warband == null:
+		return opened
+	for merc_id in warband.roster.ids():
+		for id in warband.run_skill_ids(int(merc_id)):
+			opened[str(id)] = true
+	return opened
+
+
+## Whether the run can still promise a skill. A pick is the run's, so the pool is
+## every skill this run has not paid yet - a fresh run can always promise one, and
+## a run that has paid them all is handed a card chest instead.
+func _ability_promise_available() -> bool:
+	var opened := _run_opened_skills()
 	for id in AbilityRules.unlockable_ids():
 		if not opened.has(str(id)):
 			return true
@@ -1956,20 +2031,16 @@ func _opens_island(level_number: int) -> bool:
 	return (int(level_number) - 1) % LEVELS_PER_ISLAND == 0
 
 
-## The three skills an ABILITY chest lays out for one soul. They are skills the
-## player has not opened (never a starter or a consumable), and **at least one is
-## one the body can perform** with the pair it is wearing: a choice that cannot be
-## used is not a choice. The other two may be for other hands, because a chest is
-## also a reason to change them.
+## The three skills an ABILITY chest lays out for one soul. They are skills this
+## run has not opened yet (never a starter or a consumable), and **at least one
+## is one the body can perform** with the pair it is wearing: a choice that cannot
+## be used is not a choice. The other two may be for other hands, because a chest
+## is also a reason to change them.
 func _ability_offers(peer_id: int) -> Array[String]:
 	var run = players.get(int(peer_id))
 	if run == null or not is_instance_valid(run):
 		return []
-	var opened: Dictionary = {}
-	var meta = get_node_or_null("/root/Roguelite")
-	if meta != null:
-		for id in meta.unlocked_abilities:
-			opened[str(id)] = true
+	var opened := _run_opened_skills()
 	# The pair the body is actually wearing: a run body carries two pieces, and a
 	# skill that fits either of them fits the body.
 	var main_row: Dictionary = State.ITEMS.get(str(run.ranged_id), {})
@@ -2438,10 +2509,12 @@ func _ai_draft(table: Dictionary) -> void:
 		var definition: Dictionary = AbilityRules.by_id(picked)
 		if not definition.is_empty() and not AbilityRules.is_automatic(picked):
 			# A squadmate has no ledger to write, so a skill it takes is the
-			# body's: it goes on the bar, and the party is told whose hands took it.
+			# run's, opened on its own body: it goes on the bar, and the party is
+			# told whose hands took it.
 			var warband = world.get("warband") if world != null else null
 			if warband == null:
 				continue
+			warband.note_run_skill(int(run.merc_id), picked)
 			var answer: Dictionary = warband.toggle_ability(int(run.merc_id), picked)
 			if not bool(answer.get("ok", false)):
 				continue
@@ -2569,8 +2642,9 @@ func interact(actor) -> bool:
 				var offer_kind := str(payload.get("offer_kind", "mod"))
 				var hint := "Choose one upgrade from the promised chest."
 				if offer_kind == "skill":
-					hint = "Choose one ability. It is yours from now on, and it " \
-						+ "goes on the bar when the hands in them fit it."
+					hint = "Choose one ability. It is this run's: it goes on the bar " \
+						+ "when the hands in them fit it, and the island takes it back " \
+						+ "when the band leaves."
 				chest_hud.open_draft(serial, chest_offers,
 					str(payload.get("label", "THE CHEST KEEPS ITS PROMISE")), hint,
 					offer_kind, str(payload.get("tier", "")))
@@ -2769,8 +2843,9 @@ func _open_chest(serial: int, actor) -> void:
 				var kind := str(payload.get("offer_kind", "mod"))
 				var hint := "Choose one upgrade from the promised chest."
 				if kind == "skill":
-					hint = "Choose one ability. It is yours from now on, and it " \
-						+ "goes on the bar when the hands in them fit it."
+					hint = "Choose one ability. It is this run's: it goes on the bar " \
+						+ "when the hands in them fit it, and the island takes it back " \
+						+ "when the band leaves."
 				hud.open_draft(serial, offers, title, hint, kind, tier)
 			else:
 				choose_draft(peer, serial, 0)
@@ -2830,8 +2905,11 @@ func _release_if_spent(serial: int, fx_kind: String, prop: Node3D) -> bool:
 	var owner := int(Props.payload_of(prop).get("owner", 0)) if prop != null else 0
 	if table.is_empty():
 		# One soul's box needs one press; a shared cache still waits for every
-		# body at the party to take its own look.
-		if users.size() < (1 if owner > 0 else maxi(1, party_size())):
+		# body at the party to take its own look - and the count is the souls
+		# *inside a body*, which are the only ones that can press it. A connected
+		# soul with no body (down, waiting for the next free one) would otherwise
+		# hold a cache open forever.
+		if users.size() < (1 if owner > 0 else maxi(1, player_peers().size())):
 			return false
 	else:
 		# A chest is spent once every body it drew for has taken a row - a body
@@ -2948,11 +3026,11 @@ func _keep_leftovers(peer_id: int, prop: Node3D, offers: Array,
 		_broadcast_prop(card, "chest", payload)
 
 
-## A skill leaving an ABILITY chest. Two halves, and they belong to different
-## owners: the **unlock** is the player's, so it is written only on the machine
-## that owns the chooser's ledger (this one for the host, the guest's own over the
-## network), while the **bar** is the body's, and the body is host-side whichever
-## soul is inside it.
+## A skill leaving an ABILITY chest. Two halves: the **skill** is this run's, and
+## the run owns it - the body's key row is written here because the box that paid
+## is standing on this machine, and the same skill is opened on every other
+## machine's copy of the warband over the event below. Nothing is written to a
+## player's ledger, and the whole set clears when the run ends.
 func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) -> Dictionary:
 	var run = players.get(int(peer_id))
 	if run == null or not is_instance_valid(run):
@@ -2961,6 +3039,9 @@ func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) 
 	var display := str(definition.get("name", ability_id)).capitalize()
 	var merc := int(run.merc_id)
 	var warband = world.get("warband") if world != null else null
+	# The skill is the run's before the bar can take it: the dress below reads the
+	# opened set, so the note comes first or the key would be filtered straight out.
+	_apply_ability_choice(int(peer_id), ability_id, merc)
 	var equipped := false
 	if warband != null and merc > 0:
 		var answer: Dictionary = warband.toggle_ability(merc, ability_id)
@@ -2969,9 +3050,8 @@ func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) 
 		# next frame's plate rather than the next level's.
 		_apply_hands(run, str(run._active_slot))
 	_claim_use(int(peer_id), serial)
-	_broadcast({"t": "ability", "peer": int(peer_id), "id": ability_id,
-		"message": display})
-	_apply_ability_choice(int(peer_id), ability_id)
+	_broadcast({"t": "ability", "peer": int(peer_id), "merc": merc,
+		"id": ability_id, "message": display})
 	var line := "%s  ·  %s" % [display, "on the bar" if equipped
 		else "open; hands do not fit it yet"]
 	_status("THE ABILITY CHEST PAYS  ·  " + line, 5.0)
@@ -2980,14 +3060,18 @@ func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) 
 	return {"ok": true, "id": ability_id, "equipped": equipped, "message": line}
 
 
-## The unlock half of a skill pick. Keys and unlocks are a player's own, so a
-## machine writes this only when the chooser is the soul inside it.
-func _apply_ability_choice(peer_id: int, ability_id: String) -> void:
-	if int(peer_id) != local_peer():
+## The run's half of a skill pick: open the skill for the body that chose it. Both
+## the host and a guest's own machine keep a copy of the run's set, so a pick is
+## noted where it happened and again from the host's event - `note_run_skill` is
+## idempotent, and the set it writes is cleared by the run's end.
+func _apply_ability_choice(peer_id: int, ability_id: String, merc_id: int = -1) -> void:
+	var warband = world.get("warband") if world != null else null
+	if warband == null or ability_id.is_empty():
 		return
-	var meta = get_node_or_null("/root/Roguelite")
-	if meta != null and meta.has_method("grant_ability"):
-		meta.grant_ability(ability_id)
+	var merc := merc_id if merc_id > 0 else _merc_for_peer(peer_id)
+	if merc <= 0:
+		return
+	warband.note_run_skill(merc, ability_id)
 
 
 func _open_shop(serial: int, actor) -> void:
@@ -3232,6 +3316,11 @@ func _finish_run(_won: bool = false) -> void:
 
 func _close_run() -> void:
 	run_active = false
+	# Every skill the run opened goes with it, and the bodies are dressed again so
+	# no rig keeps firing one on the square.
+	var warband = world.get("warband") if world != null else null
+	if warband != null:
+		warband.end_run()
 	wave_active = false
 	level_cleared = false
 	shop_level = false
@@ -3818,14 +3907,35 @@ func _level_up(run, effect: Dictionary) -> void:
 		_broadcast_fx("level_up", at, [], effect)
 
 
-## A chest dropped by the wave rather than by the level: Bonus Chests' payout.
+## A chest dropped by the wave rather than paid by the level: Bonus Chests' and
+## Care Package's payout, laid where the body fell. One box a soul, like every other
+## chest a level stands - an owner-less cache was the one box in the game two players
+## could both open, and its rule (spent only once every soul at the party had taken
+## its look) left it standing on every screen after the first soul was paid, which
+## reads as a chest that never goes. A soul that is not inside a body is not owed
+## one: it has no hands to open it with.
 func _spawn_wild_chest(at: Vector3) -> void:
+	var souls := player_peers()
+	if souls.is_empty():
+		souls.append(local_peer())
 	var ground := Vector3(at.x, stage.global_position.y, at.z)
-	var payload := {"payout": Mods.PAYOUT_ROLL, "style": "mini"}
-	var chest = _spawn_prop("chest", ground, payload)
-	if chest != null:
-		_broadcast_prop(chest, "chest", payload)
-		_status("A CHEST FALLS  ·  the dead pay out", 3.0)
+	var count := souls.size()
+	var placed := 0
+	for peer in souls:
+		# A party's caches stand a step apart, so two bodies at the fall do not
+		# press each other's box by accident.
+		var spot := ground
+		if count > 1:
+			var angle := TAU * float(placed) / float(count)
+			spot = Vector3(ground.x + cos(angle) * 1.3, ground.y, ground.z + sin(angle) * 1.3)
+		placed += 1
+		var payload := {"payout": Mods.PAYOUT_ROLL, "style": "mini",
+			"owner": int(peer), "owner_name": _peer_name(int(peer)),
+			"owner_colour": _peer_colour(int(peer))}
+		var chest = _spawn_prop("chest", spot, payload)
+		if chest != null:
+			_broadcast_prop(chest, "chest", payload)
+	_status("A CHEST FALLS  ·  the dead pay out", 3.0)
 
 
 ## A greed row's price in gold: it leaves the shared purse, and the plate reads
@@ -4109,7 +4219,8 @@ func apply_event(event: Dictionary) -> void:
 		"mod":
 			_apply_mod(event)
 		"ability":
-			_apply_ability_choice(int(event.get("peer", 0)), str(event.get("id", "")))
+			_apply_ability_choice(int(event.get("peer", 0)), str(event.get("id", "")),
+				int(event.get("merc", -1)))
 		"armor":
 			_apply_armor(event)
 		"gold":
@@ -4127,6 +4238,7 @@ func apply_event(event: Dictionary) -> void:
 			var run = players.get(int(event.get("peer", 0)))
 			if run != null and is_instance_valid(run):
 				_apply_hands(run, str(event.get("slot", "ranged")))
+				state_changed.emit()
 		"rebind":
 			var rebinding = players.get(int(event.get("peer", 0)))
 			var rebind_slot := str(event.get("slot", ""))
@@ -4190,6 +4302,11 @@ func _apply_state(event: Dictionary) -> void:
 		stage_index = new_stage
 		biome_id = new_biome
 		run_active = true
+		# A run that has just begun holds no skill yet, on a guest's copy as much
+		# as on the host's: the picks arrive as `ability` events from here on.
+		var warband = world.get("warband") if world != null else null
+		if not was_running and warband != null:
+			warband.begin_run()
 		_build_stage()
 		_spawn_runner_replicas()
 	level = new_level
@@ -4510,32 +4627,36 @@ func admin_give_weapon(peer_id: int, weapon_id: String) -> Dictionary:
 	return {"ok": true, "message": line}
 
 
-## Open a skill for this player and put it on the body's bar. A skill whose
-## family the hands do not fit is still granted - the unlock is the player's -
-## and the equip's refusal is what the line reports.
+## Open a skill for this run and put it on the body's bar. A skill whose family
+## the hands do not fit is still opened - the run holds it - and the equip's
+## refusal is what the line reports. There is no run to open it in otherwise: a
+## skill is never the player's beyond the island.
 func admin_give_ability(peer_id: int, ability_id: String) -> Dictionary:
 	if _client:
 		return {"ok": false, "message": "The admin console is the host's."}
 	var definition: Dictionary = AbilityRules.by_id(ability_id)
 	if definition.is_empty():
 		return {"ok": false, "message": "That is not a skill."}
-	var meta = get_node_or_null("/root/Roguelite")
-	if meta != null and meta.has_method("grant_ability"):
-		meta.grant_ability(ability_id)
 	var display := str(definition.get("name", ability_id)).capitalize()
 	if AbilityRules.is_automatic(ability_id):
 		var always := "%s  ·  always on the bar" % display
 		_status("ADMIN  ·  " + always, 2.5)
 		return {"ok": true, "message": always}
+	if not run_active:
+		var idle := "%s  ·  no run to open it in" % display
+		_status("ADMIN  · " + idle, 2.5)
+		return {"ok": false, "message": idle}
 	var warband = world.get("warband") if world != null else null
 	var run = players.get(int(peer_id))
 	var merc := int(run.merc_id) if run != null and is_instance_valid(run) \
 		else _merc_for_peer(int(peer_id))
 	if warband == null or merc <= 0:
-		var open := "%s  ·  open in the rack" % display
-		_status("ADMIN  ·  " + open, 2.5)
-		return {"ok": true, "message": open}
-	var equipped: bool = warband.roster.hotbar_order_of(merc).has(ability_id)
+		var stranded := "%s  ·  no body to open it on" % display
+		_status("ADMIN  ·  " + stranded, 2.5)
+		return {"ok": false, "message": stranded}
+	# The run holds it before the bar can: the dress below reads the opened set.
+	warband.note_run_skill(merc, ability_id)
+	var equipped: bool = warband.assigned_keys(merc).has(ability_id)
 	var answer: Dictionary = warband.toggle_ability(merc, ability_id)
 	# The bar is drawn at dress time: the body is re-dressed so the key the console
 	# just filled is on the next frame's plate, not the next level's.

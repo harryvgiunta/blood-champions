@@ -57,11 +57,13 @@ const DRESS_SLOTS := ["main", "off", "head", "chest", "hands", "legs", "feet"]
 ## (`hotbar_order`), the sequence of ability ids the player has laid on the keys;
 ## v16 added each record's hand-set slots (`manual`), the pieces automatic
 ## arming may never touch; v18 makes `hotbar_order` the equipped ability list
-## (player-level unlocks, family-filtered on the bar) and clears pre-v18 layouts,
-## which were reorders of skills anointed onto steel; v19 makes that list
-## positional - one entry per key of the five-key bar, an empty string for a key
-## the player left empty, with the run's own upgrades able to buy up to five more
-## keys. Older files still load: a record with no sets puts
+## (family-filtered on the bar) and clears pre-v18 layouts, which were reorders
+## of skills anointed onto steel; v19 makes that list positional - one entry per
+## key of the five-key bar, an empty string for a key the player left empty, with
+## the run's own upgrades able to buy up to five more keys. The list is an
+## *assignment*: a skill fires from it only while the run that opened the skill
+## holds it (`run_skills`, cleared with the run). Older files still load: a record
+## with no sets puts
 ## the pair already in its hands in Set 1 and starts Set 2 empty, a file without a
 ## checkpoint resumes at the town as it always did, a file still carrying a
 ## ledger ignores it, a file without anointings carries plain steel, a file
@@ -114,6 +116,25 @@ var party_mode: String = Contracts.DEFAULT_PARTY_MODE
 ## after every sale, never saved.
 var hire_board: Array[Dictionary] = []
 var _board_rng := RandomNumberGenerator.new()
+## The skills a live run has opened, one record per mercenary: `merc_id ->
+## Array[String]`. A skill is opened at game time - an ABILITY chest stands three
+## and keeps one - and the whole record is cleared when the run ends, so this is
+## the only place "which skills does this body have?" is answered. Nothing here is
+## saved and nothing here survives a run: the player's ledger (`Roguelite`) owns
+## the keys, the weapons and the record, and a skill is not one of them. The
+## family starters are always open and are not listed (`is_automatic`).
+var run_skills: Dictionary = {}
+## The keys a live run has laid, one record per body: `merc_id -> Array[String]`
+## in key order, `""` for a key the player left empty. The run's own, like the
+## skills those keys fire: it is opened empty when the island is, cleared when the
+## run ends, and never written to a campaign file. Outside a run the roster's own
+## `hotbar_order` is the layout - a hired body's card names one skill there, and
+## that skill is the body's, not the player's.
+var run_keys: Dictionary = {}
+## True while a run owns the party, mirrored from the run director (`begin_run`,
+## `end_run`) so a screen can tell "this run has opened none yet" from "no run is
+## live". Not saved: a reopened campaign is out of the island by definition.
+var run_open := false
 ## True while this warband is a co-op host's, lent to this machine for the length
 ## of a session (`GameFlow.join_campaign`). A lent warband is shown and played and
 ## never touches this machine's files: `save_state` and `load_state` refuse, so the
@@ -992,31 +1013,143 @@ func sell_gear(item_id: String, share: float = 0.6) -> Dictionary:
 	return {"ok": true, "item_id": id, "price": payout,
 		"message": "Sold %s for %d gold." % [display, payout]}
 
-## The ability book for one body: every catalog ability, its family, whether the
-## player owns it, whether it fits the kit that body is wearing, and whether the
-## player has it on the bar. The rack draws the locked rows; the character
-## screen's SKILLS page draws the unlocked ones.
+# --- the run's skills -------------------------------------------------------
+#
+# A skill is opened at game time and cleared with the run. The run director is
+# the authority - an ABILITY chest's pick and the debug console both land here -
+# and every player-facing read (the book, the bar, the picker) asks this store,
+# so what a screen draws is what the body can actually fire right now. A skill's
+# key assignment is still the body's (`hotbar_order`), so a skill that comes back
+# in a later run comes back on the key it was given.
+
+## BEGIN: a run owns the party. Called by the run director when the island opens;
+## the previous run's skills and keys are gone by definition. What is opened here
+## is only what the bodies came with: a hired body's record names one skill, and
+## that skill is its own.
+func begin_run() -> void:
+	run_open = true
+	run_skills.clear()
+	run_keys.clear()
+	for raw in roster.ids():
+		var merc_id := int(raw)
+		for ability_id in roster.hotbar_order_of(merc_id):
+			note_run_skill(merc_id, str(ability_id))
+	# The bar is redrawn from the run: the bodies are dressed again without the
+	# keys and skills this run has not paid yet.
+	armed.emit(roster.ids())
+	_notify()
+
+## END: the island is done. Every skill the run opened and every key it laid goes
+## with it, and the bodies are dressed again so no rig keeps firing one.
+func end_run() -> void:
+	run_open = false
+	run_skills.clear()
+	run_keys.clear()
+	armed.emit(roster.ids())
+	_notify()
+
+## Book one skill as the run's for one body. Idempotent, and never book any
+## automatic skill (a family starter needs no opening). Answers true when this
+## call is what opened it.
+func note_run_skill(merc_id: int, ability_id: String) -> bool:
+	if merc_id <= 0 or AbilityRules.is_automatic(ability_id):
+		return false
+	if AbilityRules.by_id(ability_id).is_empty():
+		return false
+	var held: Array = run_skills.get(merc_id, [])
+	if held.has(ability_id):
+		return false
+	held.append(ability_id)
+	run_skills[merc_id] = held
+	_notify()
+	return true
+
+
+## The skills this run has opened on one body, in the order they were paid.
+func run_skill_ids(merc_id: int) -> Array[String]:
+	var out: Array[String] = []
+	var held: Variant = run_skills.get(merc_id, null)
+	if held is Array:
+		for id in held:
+			var text := str(id)
+			if not text.is_empty() and not out.has(text):
+				out.append(text)
+	return out
+
+
+## Whether a body may fire `ability_id` at all right now: a family starter always,
+## a skill only while this run holds it.
+func is_skill_open(merc_id: int, ability_id: String) -> bool:
+	if AbilityRules.is_automatic(ability_id):
+		return true
+	if AbilityRules.by_id(ability_id).is_empty():
+		return false
+	return run_skill_ids(merc_id).has(ability_id)
+
+
+## The key row a body fires from right now, `""` for a key that fires nothing:
+## the run's own while an island is live, the roster's record otherwise (a hired
+## body's one skill). Trailing empties are trimmed, as every reader expects.
+func assigned_keys(merc_id: int) -> Array[String]:
+	var source: Array = []
+	if run_open:
+		var laid: Variant = run_keys.get(merc_id, null)
+		if laid is Array:
+			source = laid
+	elif roster.has(merc_id):
+		source = roster.hotbar_order_of(merc_id)
+	var out: Array[String] = []
+	for raw in source:
+		out.append(str(raw))
+	while not out.is_empty() and out[out.size() - 1].is_empty():
+		out.resize(out.size() - 1)
+	return out
+
+
+## The assignment a rig is dressed with: the keys the player laid, keeping their
+## positions, minus everything the run has not opened. A skill from an earlier run
+## is not on the roster at all, so nothing stale can reach a body; during a run the
+## opened set is the whole test.
+func ability_loadout(merc_id: int) -> Array[String]:
+	var out: Array[String] = []
+	if not roster.has(merc_id) and not run_open:
+		return out
+	for raw in assigned_keys(merc_id):
+		var id := str(raw)
+		if id.is_empty():
+			out.append("")
+			continue
+		out.append(id if (not run_open or is_skill_open(merc_id, id)) else "")
+	while not out.is_empty() and out[out.size() - 1].is_empty():
+		out.resize(out.size() - 1)
+	return out
+
+
+## The ability book for one body: every catalog ability, its family, whether this
+## run has opened it, whether it fits the kit that body is wearing, and whether it
+## is on the bar. The rack and the character screen's SKILLS page read this one
+## list, so neither can disagree with the run about what a body holds.
 func ability_book(merc_id: int) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	var meta = get_node_or_null("/root/Roguelite")
 	var gear := roster.equipped_of(merc_id) if roster.has(merc_id) else {}
 	var main_row: Dictionary = State.ITEMS.get(str(gear.get("main", "")), {})
 	var off_row: Dictionary = State.ITEMS.get(str(gear.get("off", "")), {})
-	var equipped := roster.hotbar_order_of(merc_id) if roster.has(merc_id) else []
+	var equipped := assigned_keys(merc_id)
+	var opened := run_skill_ids(merc_id)
 	for id in AbilityRules.catalog_ids():
 		var definition := AbilityRules.by_id(id)
 		if definition.is_empty():
 			continue
 		var automatic := AbilityRules.is_automatic(id)
-		var unlocked := automatic or (meta != null and bool(meta.is_ability_unlocked(id)))
 		out.append({
 			"id": id,
 			"name": str(definition.get("name", id)),
 			"type": AbilityRules.type_of(definition),
 			"types": AbilityRules.families_of(definition),
 			"description": str(definition.get("description", "")),
-			"cost": AbilityRules.unlock_cost_of(id),
-			"unlocked": unlocked,
+			"stamina_cost": float(definition.get("stamina_cost", 0.0)),
+			"cooldown": float(definition.get("cooldown", 0.0)),
+			"open": automatic or opened.has(id),
 			"automatic": automatic,
 			"fits": AbilityRules.fits_gear(definition, main_row, off_row),
 			"equipped": equipped.has(id),
@@ -1025,7 +1158,7 @@ func ability_book(merc_id: int) -> Array[Dictionary]:
 
 
 ## Put one ability on the bar, on its first free key, or take it off wherever it
-## sits. The unlock is the player's; the assignment is the body's. The bar hides
+## sits. The skill is the run's and the assignment is the body's. The bar hides
 ## the families the current hands do not fit, so a skill can wait for the other
 ## weapon set on the key it was given.
 func toggle_ability(merc_id: int, ability_id: String) -> Dictionary:
@@ -1034,7 +1167,7 @@ func toggle_ability(merc_id: int, ability_id: String) -> Dictionary:
 	var definition := AbilityRules.by_id(ability_id)
 	if definition.is_empty() or AbilityRules.is_automatic(ability_id):
 		return {"ok": false, "message": "That skill cannot be equipped.", "order": []}
-	var order := roster.hotbar_order_of(merc_id)
+	var order := assigned_keys(merc_id)
 	var equipped := order.has(ability_id)
 	if equipped:
 		# Emptying the key rather than dropping the entry: the skills behind it
@@ -1076,10 +1209,13 @@ func toggle_ability(merc_id: int, ability_id: String) -> Dictionary:
 # player put on it or nothing at all; a run's own upgrade can buy the session up
 # to ten keys, and the keys past the assignment fire nothing. A body's current
 # hands decide which assigned skills are actually drawn: a bow skill waits while
-# the sword is out and comes back with the bow. The family starters fill the first
-# free keys behind the assigned ones, and the bare-hand charge takes one when the
-# hands hold nothing. Medicine is not on this row: the bandage and the potion are
-# the body's own two keys (`Z`, `V`).
+# the sword is out and comes back with the bow. A skill the run has not opened is
+# not drawn either - `is_skill_open` is the whole test - and the keys themselves
+# are the run's (`run_keys`), so the next island starts on an empty bar plus
+# whatever its bodies brought with them. The family starters fill the first free
+# keys behind the assigned ones, and the bare-hand charge takes one when the hands
+# hold nothing. Medicine is not on this row: the bandage and the potion are the
+# body's own two keys (`Z`, `V`).
 
 ## The skills this body's bar carries right now, one per key, "" for a key that
 ## fires nothing. Mirrors the dressing `SeatLoadout` runs, without a rig: a roster
@@ -1096,13 +1232,15 @@ func hotbar_kit(merc_id: int) -> Array[String]:
 	var main_row: Dictionary = State.ITEMS.get(main_id, {})
 	var off_row: Dictionary = State.ITEMS.get(off_id, {})
 	var seen := {}
-	var assigned := roster.hotbar_order_of(merc_id)
+	var assigned := assigned_keys(merc_id)
 	for index in mini(assigned.size(), slots):
 		var id := str(assigned[index])
 		if id.is_empty() or seen.has(id):
 			continue
 		var definition := AbilityRules.by_id(id)
 		if definition.is_empty() or AbilityRules.is_automatic(id):
+			continue
+		if run_open and not is_skill_open(merc_id, id):
 			continue
 		if not AbilityRules.fits_gear(definition, main_row, off_row):
 			continue
@@ -1138,10 +1276,16 @@ func hotbar_layout(merc_id: int) -> Array[String]:
 ## nothing. Queued ids are validated against the catalog and duplicates are
 ## dropped, but a rejected entry holds its key open with "" - the position is the
 ## assignment, and nothing here slides a skill onto a key the player did not
-## choose. Caps at `AbilityRules.MAX_SLOT_COUNT`. Answers `{ok, message, order}`.
+## choose. Caps at `AbilityRules.MAX_SLOT_COUNT`. While a run owns the party the
+## write lands on the run's own row (`run_keys`) and dies with the island; outside
+## one it is the body's record. Answers `{ok, message, order}`.
 func set_hotbar_order(merc_id: int, order: Array) -> Dictionary:
 	if lent:
 		if ask_gear("hotbar_order", [merc_id, order]):
+			# A guest draws the host's answer: the run's row is the run's on both
+			# machines, and the request is the only path this page has to it.
+			if run_open:
+				run_keys[merc_id] = order.duplicate()
 			return {"ok": true, "pending": true, "order": order.duplicate(),
 				"message": GEAR_SENT}
 		return _lent_refusal({"order": []})
@@ -1164,6 +1308,13 @@ func set_hotbar_order(merc_id: int, order: Array) -> Dictionary:
 		laid.append(id)
 	while not laid.is_empty() and laid[laid.size() - 1].is_empty():
 		laid.resize(laid.size() - 1)
+	if run_open:
+		# The island's own row: the body is dressed from the run, and the campaign
+		# file never learns what a run laid.
+		run_keys[merc_id] = laid
+		armed.emit([merc_id])
+		_notify()
+		return {"ok": true, "message": "The ability keys are laid out.", "order": laid}
 	roster.set_hotbar_order(merc_id, laid)
 	# The body in the world is dressed from the record, so its own key row
 	# follows the write; a body nobody is inside picks it up at its next spawn.
@@ -1175,12 +1326,18 @@ func set_hotbar_order(merc_id: int, order: Array) -> Dictionary:
 ## Put one skill on one key, or empty that key. This is the character screen's
 ## assignment: the player points at a key and says what fires from it, so the
 ## answer is positional where `toggle_ability`'s is not. `ability_id` may be ""
-## to clear the key. The skill must be the player's unlock and must fit the hands
-## the body is holding; an automatic starter is never assignable. Answers
+## to clear the key. The skill must be one this run has opened and must fit the
+## hands the body is holding; an automatic starter is never assignable. Answers
 ## `{ok, slot, order, message}`.
 func set_hotbar_slot(merc_id: int, slot: int, ability_id: String) -> Dictionary:
 	if lent:
 		if ask_gear("hotbar_slot", [merc_id, slot, ability_id]):
+			if run_open:
+				var mirrored := assigned_keys(merc_id)
+				while mirrored.size() <= slot:
+					mirrored.append("")
+				mirrored[slot] = ability_id
+				run_keys[merc_id] = mirrored
 			return {"ok": true, "pending": true, "slot": slot,
 				"order": hotbar_layout(merc_id), "message": GEAR_SENT}
 		return _lent_refusal({"slot": slot, "order": []})
@@ -1198,11 +1355,10 @@ func set_hotbar_slot(merc_id: int, slot: int, ability_id: String) -> Dictionary:
 		if definition.is_empty() or AbilityRules.is_automatic(id):
 			return {"ok": false, "slot": slot, "order": [],
 				"message": "That skill cannot be assigned."}
-		var meta = get_node_or_null("/root/Roguelite")
-		if meta != null and meta.has_method("is_ability_unlocked") \
-				and not bool(meta.is_ability_unlocked(id)):
+		if not is_skill_open(merc_id, id):
 			return {"ok": false, "slot": slot, "order": [],
-				"message": "%s is not unlocked yet." % str(definition.get("name", id))}
+				"message": "%s is not open: an ABILITY chest pays it in a run."
+					% str(definition.get("name", id)).capitalize()}
 		var gear := roster.equipped_of(merc_id)
 		var main_row: Dictionary = State.ITEMS.get(str(gear.get("main", "")), {})
 		var off_row: Dictionary = State.ITEMS.get(str(gear.get("off", "")), {})
@@ -1211,7 +1367,7 @@ func set_hotbar_slot(merc_id: int, slot: int, ability_id: String) -> Dictionary:
 				"message": "Hold a %s to fire %s." % [
 					AbilityRules.requirement_label(definition),
 					str(definition.get("name", id)).capitalize()]}
-	var order := roster.hotbar_order_of(merc_id)
+	var order := assigned_keys(merc_id)
 	while order.size() <= slot:
 		order.append("")
 	order[slot] = id
@@ -1293,6 +1449,10 @@ func hire(offer: Dictionary) -> Dictionary:
 	# happen to fit.
 	var skill := str(offer.get("skill", ""))
 	roster.set_hotbar_order(merc_id, [skill] if not skill.is_empty() else [])
+	# A body bought on the island joins the run that bought it: its own skill is
+	# open there from the swearing on.
+	if run_open:
+		note_run_skill(merc_id, skill)
 	# Sold whole, locked whole.
 	roster.set_kit_locked(merc_id, true)
 	roster.set_reserve(merc_id, not room)
@@ -1350,6 +1510,9 @@ func hire_recruit(offer: Dictionary) -> Dictionary:
 	# being handed every skill its hands happen to fit (`SeatLoadout.apply`).
 	var skill := str(offer.get("skill", ""))
 	roster.set_hotbar_order(merc_id, [skill] if not skill.is_empty() else [])
+	# Bought for this island: the skill it came with is the run's, open at once.
+	if run_open:
+		note_run_skill(merc_id, skill)
 	# Bought for the field, not for the reserve: a recruit that waited behind the
 	# deployment cap would never fight.
 	roster.set_reserve(merc_id, false)
@@ -1915,6 +2078,10 @@ func reset_state(cap: int = Contracts.MAX_DEPLOYMENT_CAP) -> void:
 	# for sale here.
 	hire_board.clear()
 	_board_rng.randomize()
+	# No island is behind a fresh campaign, so it holds no skill and no key either.
+	run_skills.clear()
+	run_keys.clear()
+	run_open = false
 	_notify()
 
 func _notify() -> void:

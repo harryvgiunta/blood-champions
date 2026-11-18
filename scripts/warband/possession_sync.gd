@@ -77,36 +77,31 @@ func server_apply(peer_id: int, merc_id: int) -> Dictionary:
 ## number, the tick its owner was drawing and the three frames behind it ride
 ## along, so the host simulates exactly the intents that peer recorded.
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func move_input(direction: Vector2, running: bool, point: Variant = null,
-		origin: Variant = null, seq: Variant = -1, view: Variant = -1,
-		history: Array = []) -> void:
+func move_input(merc_id: int, direction: Vector2, running: bool, point: Variant,
+		origin: Variant, seq: int, view: int, history: Array) -> void:
 	if not is_host():
 		return
-	var merc_id := _sender_body()
-	if merc_id <= 0 or controller == null:
+	# Across a transfer, a delayed datagram still belongs to the old body.
+	# Never put its sequence (possibly thousands of frames ahead) in the new queue.
+	if merc_id <= 0 or merc_id != _sender_body() or seq < 0 or controller == null:
 		return
-	controller.apply_move(merc_id, direction, running, point, origin,
-		int(seq) if typeof(seq) == TYPE_INT else -1,
-		int(view) if typeof(view) == TYPE_INT else -1,
-		history if typeof(history) == TYPE_ARRAY else [])
+	controller.apply_move(merc_id, direction, running, point, origin, seq, view, history)
 
 ## Client -> host combat verb. Only the host resolves damage, parry or stamina,
 ## so a guest can never invent its own hit - and `view` is the tick that guest
 ## was drawing, which is the frame the host resolves the blow against.
 @rpc("any_peer", "call_remote", "reliable")
-func action_input(action: String, value: Variant = null, origin: Variant = null,
-		view: Variant = -1) -> void:
+func action_input(merc_id: int, action: String, value: Variant, origin: Variant,
+		view: int) -> void:
 	if not is_host():
 		return
-	var merc_id := _sender_body()
-	if merc_id <= 0 or controller == null:
+	if merc_id <= 0 or merc_id != _sender_body() or controller == null:
 		return
-	controller.apply_action(merc_id, action, value, origin,
-		int(view) if typeof(view) == TYPE_INT else -1)
+	controller.apply_action(merc_id, action, value, origin, view)
 
 ## This peer's own frame, on its way to the host.
-func send_move(direction: Vector2, running: bool, point: Variant = null,
-		origin: Variant = null, seq: int = -1, view: int = -1, history: Array = []) -> void:
+func send_move(merc_id: int, direction: Vector2, running: bool, point: Variant,
+		origin: Variant, seq: int, view: int, history: Array) -> void:
 	if is_host() or multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return
 	# A move frame travels `unreliable_ordered`, so a real link may lose it and the
@@ -116,18 +111,18 @@ func send_move(direction: Vector2, running: bool, point: Variant = null,
 		if multiplayer == null or not multiplayer.has_multiplayer_peer() \
 				or multiplayer.get_peers().is_empty():
 			return
-		move_input.rpc_id(1, direction, running, point, origin, seq, view, history)
+		move_input.rpc_id(1, merc_id, direction, running, point, origin, seq, view, history)
 	_link.defer(guarded, true)
 
-func send_action(action: String, value: Variant = null, origin: Variant = null,
-		view: int = -1) -> void:
+func send_action(merc_id: int, action: String, value: Variant, origin: Variant,
+		view: int) -> void:
 	if is_host() or multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return
 	var guarded := func():
 		if multiplayer == null or not multiplayer.has_multiplayer_peer() \
 				or multiplayer.get_peers().is_empty():
 			return
-		action_input.rpc_id(1, action, value, origin, view)
+		action_input.rpc_id(1, merc_id, action, value, origin, view)
 	_link.defer(guarded)
 
 func _sender_body() -> int:

@@ -1,14 +1,16 @@
 extends SceneTree
 ## The skill bar: five keys, one assignment per key.
 ##
-## A skill is opened once on the player's ledger, then assigned to a key on a
-## body. The body's hands decide which assigned skills actually reach the keys: a
-## bow skill waits while the sword is out and comes back with the bow. The family
-## starters are automatic and fill the first free keys behind the assignment; the
-## bandage and the potion are not on the bar at all (Z and V). A run upgrade can
-## buy up to five more keys, and ten is the ceiling. This walks the catalog layer,
-## the player unlock ledger, the rig's grant, the warband's per-body assignment,
-## its save round-trip, the character screen's SKILLS page and the co-op refusal.
+## A skill is opened at game time - a run's ABILITY chest pays it and the set
+## clears when the run ends - and assigned to a key on a body. The body's hands
+## decide which assigned skills actually reach the keys: a bow skill waits while
+## the sword is out and comes back with the bow, and a skill this run has not
+## opened waits too. The family starters are automatic and fill the first free
+## keys behind the assignment; the bandage and the potion are not on the bar at all
+## (Z and V). A run upgrade can buy up to five more keys, and ten is the ceiling.
+## This walks the catalog layer, the run's skill set, the rig's grant, the
+## warband's per-body assignment, its save round-trip, the character screen's
+## SKILLS page and the co-op refusal.
 
 const Actor = preload("res://scripts/warband/warband_body.gd")
 const State = preload("res://scripts/player_state.gd")
@@ -72,6 +74,16 @@ func tile_key(tile) -> String:
 	var label = tile.get("_key")
 	return str(label.text) if label != null else ""
 
+## Every Label under a card, joined: what the player would actually read on it.
+func _label_text(node: Node) -> String:
+	var parts := PackedStringArray()
+	for child in node.get_children():
+		if child is Label:
+			parts.append((child as Label).text)
+		elif child.get_child_count() > 0:
+			parts.append(_label_text(child))
+	return "  ".join(parts)
+
 func fighter(parent: Node3D, index: int, at: Vector3) -> Node3D:
 	var actor := Actor.new()
 	actor.slot = index
@@ -101,7 +113,7 @@ func run() -> void:
 	world.name = "World"
 	root.add_child(world)
 	_check_catalog()
-	_check_unlocks()
+	_check_run_skills()
 	_check_rig(world)
 	_check_warband()
 	_check_widened_bar()
@@ -186,42 +198,45 @@ func _check_catalog() -> void:
 			and not AbilityRules.unlockable_ids().has("fireball")
 			and not AbilityRules.unlockable_ids().has("charge")
 			and not AbilityRules.unlockable_ids().has("bandage"),
-		"the starter, fallback and consumables are not for sale")
+		"the starter, fallback and consumables are never a run's to open")
 	check(AbilityRules.unlockable_ids().size() == 28,
-		"there are 28 purchasable combat skills, got %d"
+		"there are 28 skills a run can open, got %d"
 		% AbilityRules.unlockable_ids().size())
-	check(AbilityRules.unlock_cost_of("barrage") == 2
-			and AbilityRules.unlock_cost_of("executioner") == 5,
-		"the authored prices are read")
 	check(AbilityRules.is_automatic("fireball")
 			and AbilityRules.is_automatic("charge")
 			and AbilityRules.is_automatic("bandage"),
 		"starter, fallback and consumables are automatic")
-	check(not AbilityRules.is_automatic("barrage"), "barrage is the player's to equip")
+	check(not AbilityRules.is_automatic("barrage"), "barrage is a run's to open")
 
 
-## The unlock is the player's, bought with boss keys and kept across a reload.
-func _check_unlocks() -> void:
-	check(meta.is_ability_unlocked("fireball") and meta.is_ability_unlocked("charge"),
-		"a fresh player owns the starter and the bare-hand fallback")
-	check(not meta.is_ability_unlocked("barrage"), "a fresh player has not opened barrage")
-	var broke: Dictionary = meta.unlock_ability("barrage")
-	check(not bool(broke.get("ok", true)) and int(meta.keys) == 0,
-		"the rack refuses a skill the keys cannot cover")
-	meta.award_keys(6)
-	var opened: Dictionary = meta.unlock_ability("barrage")
-	check(bool(opened.get("ok", false)) and meta.is_ability_unlocked("barrage"),
-		"a paid press opens the skill (%s)" % str(opened.get("message", "")))
-	check(int(meta.keys) == 4, "barrage takes its two keys, got %d" % int(meta.keys))
-	var again: Dictionary = meta.unlock_ability("barrage")
-	check(not bool(again.get("ok", true)), "the same skill cannot be bought twice")
-	meta.save_meta()
-	meta.unlocked_abilities.clear()
-	meta.load_meta()
-	check(meta.is_ability_unlocked("barrage"),
-		"the opened skill survives a reload")
-	check(not meta.is_ability_unlocked("dash"),
-		"and nothing the player did not buy is open")
+## A skill is the run's: opening it is the run director's business, it is open at
+## once, and the set goes back to empty when the run ends. Nothing about it is
+## written to the player's ledger.
+func _check_run_skills() -> void:
+	warband.reset_state()
+	var merc: int = warband.add_mercenary("Soul")
+	check(warband.run_skill_ids(merc).is_empty(),
+		"a body holds no skill before a run opens one")
+	check(not warband.is_skill_open(merc, "barrage"),
+		"and barrage is not open")
+	check(warband.is_skill_open(merc, "fireball"),
+		"while the family starter is always open")
+	warband.begin_run()
+	check(warband.note_run_skill(merc, "barrage"), "the run opens barrage")
+	check(warband.is_skill_open(merc, "barrage"), "and the body may fire it")
+	check(not warband.note_run_skill(merc, "barrage"),
+		"opening the same skill twice is not a second opening")
+	check(warband.run_skill_ids(merc) == ["barrage"],
+		"the run's set is one id, got %s" % str(warband.run_skill_ids(merc)))
+	check(not warband.note_run_skill(merc, "fireball"),
+		"and a starter is never booked as the run's")
+	warband.end_run()
+	check(warband.run_skill_ids(merc).is_empty(),
+		"the run ends and the set is empty, got %s" % str(warband.run_skill_ids(merc)))
+	check(not warband.is_skill_open(merc, "barrage"),
+		"so barrage is closed again")
+	check(meta.get("unlocked_abilities") == null,
+		"and there is no player-level ability ledger to write")
 
 
 ## The rig: equipped ids laid on the keys the player chose, then the starters in
@@ -323,13 +338,19 @@ func _check_rig(world: Node3D) -> void:
 		"a dressing puts the body's assigned keys on the rig")
 
 
-## The warband owns the assignment and filters it by the body's current hands.
+## The warband owns the assignment and filters it by the body's current hands and
+## by what this run has opened.
 func _check_warband() -> void:
 	warband.reset_state()
 	var merc: int = warband.add_mercenary("Keys")
 	for item_id in ["bow_short", "sword_short", "shield_kite", "focus_skull",
 			"staff_fire"]:
 		warband.stash.add(item_id, 1)
+	# A run owns the skills it opens; this harness opens the ones it assigns.
+	warband.begin_run()
+	for id in ["barrage", "dash", "double_slash", "lunge_thrust", "butchers_cut",
+			"gut_hook", "triple_volley"]:
+		warband.note_run_skill(merc, id)
 	check(bool(warband.equip_merc(merc, "main", "bow_short").get("ok", false)),
 		"the body holds a bow")
 	var started: Array = warband.hotbar_layout(merc)
@@ -362,16 +383,16 @@ func _check_warband() -> void:
 	check(_same(warband.hotbar_layout(merc),
 		["quick_cut", "dash", "double_slash", "focus", ""]),
 		"the sword's own row joins the visible keys")
-	check(_same(Array(warband.roster.hotbar_order_of(merc)),
+	check(_same(Array(warband.assigned_keys(merc)),
 		["barrage", "dash", "double_slash"]),
 		"the waiting bow row is still stored, on its own key")
 
 	# Five keys are the bar: a sixth skill refuses rather than sliding the row.
 	for id in ["lunge_thrust", "butchers_cut"]:
 		warband.toggle_ability(merc, id)
-	check(warband.roster.hotbar_order_of(merc).size() == AbilityRules.SLOT_COUNT,
+	check(warband.assigned_keys(merc).size() == AbilityRules.SLOT_COUNT,
 		"the bar holds five assigned skills, got %d"
-		% warband.roster.hotbar_order_of(merc).size())
+		% warband.assigned_keys(merc).size())
 	var overflow: Dictionary = warband.toggle_ability(merc, "gut_hook")
 	check(not bool(overflow.get("ok", true)),
 		"the sixth assigned skill is refused (%s)" % str(overflow.get("message", "")))
@@ -380,8 +401,8 @@ func _check_warband() -> void:
 	check(_same(warband.hotbar_layout(merc), ["fireball", "focus", "", "", ""]),
 		"and a staff draws the starter spell the clear exposed")
 
-	# A locked skill is still just an id to the state; the rack UI is what gates
-	# the press. The book tells the page what the player owns.
+	# The book tells the page what this run has opened; a closed row is still just
+	# an id to the state.
 	var book: Array = warband.ability_book(merc)
 	var barrage_row: Dictionary = {}
 	for row in book:
@@ -391,8 +412,8 @@ func _check_warband() -> void:
 		"the book names barrage's family")
 	check(_same(barrage_row.get("types", []), [AbilityRules.TYPE_BOW]),
 		"and carries its tag list")
-	check(bool(barrage_row.get("unlocked", false)),
-		"the book reads the player's unlock ledger")
+	check(bool(barrage_row.get("open", false)),
+		"the book reads the run's opened set")
 
 
 ## The bar's own legendary upgrade: one more key a stack, five stacks, and the
@@ -423,11 +444,11 @@ func _check_widened_bar() -> void:
 ## left one, survives the save round-trip, and a lent warband refuses the press.
 func _check_slots_and_save() -> void:
 	warband.reset_state()
-	meta.award_keys(20)
-	meta.unlock_ability("triple_volley")
-	if not meta.is_ability_unlocked("barrage"):
-		meta.unlock_ability("barrage")
 	var merc: int = warband.add_mercenary("Moves")
+	# The run opens what this harness assigns: a skill is never the player's.
+	warband.begin_run()
+	for id in ["triple_volley", "barrage", "backstab", "dash"]:
+		warband.note_run_skill(merc, id)
 	for item_id in ["bow_short", "sword_short", "staff_fire"]:
 		warband.stash.add(item_id, 1)
 	warband.equip_merc(merc, "main", "bow_short")
@@ -435,20 +456,20 @@ func _check_slots_and_save() -> void:
 	check(bool(placed.get("ok", false)), "a key takes a skill: %s"
 		% str(placed.get("message", "")))
 	warband.set_hotbar_slot(merc, 2, "triple_volley")
-	check(_same(Array(warband.roster.hotbar_order_of(merc)),
+	check(_same(Array(warband.assigned_keys(merc)),
 		["barrage", "", "triple_volley"]),
 		"assigning key 3 leaves the empty key it stepped over, got %s"
-		% str(warband.roster.hotbar_order_of(merc)))
+		% str(warband.assigned_keys(merc)))
 	check(_same(warband.hotbar_layout(merc),
 		["barrage", "snap_shot", "triple_volley", "focus", ""]),
 		"the starters fill the free keys behind the assignment, got %s"
 		% str(warband.hotbar_layout(merc)))
 
 	warband.set_hotbar_slot(merc, 0, "")
-	check(_same(Array(warband.roster.hotbar_order_of(merc)),
+	check(_same(Array(warband.assigned_keys(merc)),
 		["", "", "triple_volley"]),
 		"emptying a key leaves the rows behind it where they were, got %s"
-		% str(warband.roster.hotbar_order_of(merc)))
+		% str(warband.assigned_keys(merc)))
 	check(_same(warband.hotbar_layout(merc),
 		["snap_shot", "focus", "triple_volley", "", ""]),
 		"the starters take the keys the empty row left, got %s"
@@ -462,7 +483,7 @@ func _check_slots_and_save() -> void:
 		"a family starter cannot be assigned")
 	var locked: Dictionary = warband.set_hotbar_slot(merc, 1, "backstab")
 	check(not bool(locked.get("ok", true)),
-		"a skill the player has not unlocked cannot be assigned (%s)"
+		"a skill this run has not opened cannot be assigned (%s)"
 		% str(locked.get("message", "")))
 	var beyond: Dictionary = warband.set_hotbar_slot(merc, AbilityRules.MAX_SLOT_COUNT, "dash")
 	check(not bool(beyond.get("ok", true)), "there is no eleventh key")
@@ -471,14 +492,27 @@ func _check_slots_and_save() -> void:
 	warband.reset_state()
 	warband.from_dict(saved)
 	check(warband.roster.count() == 1, "the body is back after the round-trip")
-	check(_same(Array(warband.roster.hotbar_order_of(merc)),
-		["", "", "triple_volley"]),
-		"the hole and the rows behind it survive the round-trip, got %s"
-		% str(warband.roster.hotbar_order_of(merc)))
+	check(warband.run_skill_ids(merc).is_empty(),
+		"the run's opened set is not in the file, got %s"
+		% str(warband.run_skill_ids(merc)))
+	check(warband.assigned_keys(merc).is_empty(),
+		"and neither is the row it laid, got %s" % str(warband.assigned_keys(merc)))
+	check(_same(warband.hotbar_layout(merc), ["snap_shot", "focus", "", "", ""]),
+		"a reloaded body fires only its starters until a run opens the rest, got %s"
+		% str(warband.hotbar_layout(merc)))
+	# A new run opens the skill again, but not the key it once sat on: that row
+	# went with the island that laid it, so the skill waits for a press.
+	warband.begin_run()
+	warband.note_run_skill(merc, "triple_volley")
+	check(_same(warband.hotbar_layout(merc), ["snap_shot", "focus", "", "", ""]),
+		"an opened skill with no key laid on it waits for one, got %s"
+		% str(warband.hotbar_layout(merc)))
+	var relaid: Dictionary = warband.set_hotbar_slot(merc, 2, "triple_volley")
+	check(bool(relaid.get("ok", false)),
+		"and can be laid on a key again: %s" % str(relaid.get("message", "")))
 	check(_same(warband.hotbar_layout(merc),
 		["snap_shot", "focus", "triple_volley", "", ""]),
-		"and the bar still draws the bow rows on their keys, got %s"
-		% str(warband.hotbar_layout(merc)))
+		"which fires from that key, got %s" % str(warband.hotbar_layout(merc)))
 
 	warband.lent = true
 	var lent_refusal: Dictionary = warband.set_hotbar_slot(merc, 0, "triple_volley")
@@ -488,14 +522,15 @@ func _check_slots_and_save() -> void:
 
 
 ## The character screen's SKILLS page: one tile per key it can have, the body's own
-## row drawn on the five, a press on a key opening the picker, and the review
-## listing the player's unlocks with the catalogue's words.
+## row drawn on the five, a press on a key opening the picker, the key's own card
+## on hover, and the review listing what this run has opened with the catalogue's
+## words.
 func _check_paperdoll() -> void:
 	warband.reset_state()
-	meta.award_keys(20)
-	if not meta.is_ability_unlocked("barrage"):
-		meta.unlock_ability("barrage")
 	var merc: int = warband.add_mercenary("Keys")
+	warband.begin_run()
+	warband.note_run_skill(merc, "barrage")
+	warband.note_run_skill(merc, "dash")
 	warband.stash.add("bow_short", 1)
 	warband.equip_merc(merc, "main", "bow_short")
 	warband.set_hotbar_slot(merc, 2, "barrage")
@@ -537,17 +572,35 @@ func _check_paperdoll() -> void:
 		% str(placed.get("message", "")))
 	check(tile_id(doll.hotbar_tiles[2]) == "barrage",
 		"the page repaints the key it just wrote")
-	var locked: Dictionary = doll.assign_skill(3, "dash")
+	var locked: Dictionary = doll.assign_skill(3, "backstab")
 	check(not bool(locked.get("ok", true)),
-		"a skill the player has not unlocked is refused by the page (%s)"
+		"a skill this run has not opened is refused by the page (%s)"
 		% str(locked.get("message", "")))
 
-	# The review: the unlocked rows and their words are on the page, and the run's
-	# upgrades are not (no island is live in this harness).
+	# The key's own card: a press on the pointer is not needed, the hover is.
+	check((doll.hotbar_buttons[2] as Button).tooltip_text.is_empty(),
+		"the key raises no engine tooltip of its own")
+	doll._hover_skill(2)
+	check(doll._skill_card.visible, "hovering a key raises the page's own card")
+	var card_text := _label_text(doll._skill_card)
+	check(card_text.contains("Barrage") and card_text.contains("BOW")
+			and card_text.contains("STAMINA"),
+		"the card names the skill, its family and its price, got %s" % card_text)
+	doll.hide_hover()
+	check(not doll._skill_card.visible, "and leaving the key puts it away")
+	doll._hover_skill(4)
+	check(_label_text(doll._skill_card).contains("EMPTY KEY"),
+		"an empty key says so, got %s" % _label_text(doll._skill_card))
+	doll.hide_hover()
+
+	# The review: the run's opened rows and their words are on the page, and the
+	# run's upgrades are not (no island is live in this harness).
 	check(doll._book_box.get_child_count() > 0,
-		"the review lists the player's unlocked skills")
-	check(doll._book_head.text.begins_with("UNLOCKED SKILLS"),
+		"the review lists the skills this run has opened")
+	check(doll._book_head.text.begins_with("SKILLS THIS RUN"),
 		"the review says what it is, got %s" % doll._book_head.text)
+	check(doll._book_head.text.contains("2"),
+		"and counts the two the run holds, got %s" % doll._book_head.text)
 	check(doll._upgrade_head.text.begins_with("UPGRADES THIS RUN"),
 		"and the upgrades have their own list, got %s" % doll._upgrade_head.text)
 

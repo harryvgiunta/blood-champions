@@ -347,20 +347,20 @@ func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
 		var id := str(offers[index])
 		var card = Card.new()
 		if kind == "skill":
-			# An ABILITY chest's card is a skill, not a row: it is the player's
-			# from the pick onward, so the plate is the promise's tier and the
-			# emblem is the ability sigil every skill shares.
+			# An ABILITY chest's card is a skill, not a row: the run holds it from
+			# the pick onward, so the plate is the promise's tier and the emblem is
+			# the ability sigil every skill shares.
 			var definition: Dictionary = AbilityRules.by_id(id)
 			var on_bar := false
 			if local != null and is_instance_valid(local) and world != null \
 					and world.get("warband") != null:
-				on_bar = world.warband.roster.hotbar_order_of(
+				on_bar = world.warband.assigned_keys(
 					int(local.merc_id)).has(id)
 			card.compose(str(definition.get("name", id)).capitalize(),
 				"%s  ·  SKILL" % AbilityRules.family_label(definition),
 				str(definition.get("description", "")),
 				tier if not tier.is_empty() else Mods.RARITY_COMMON,
-				"ability", "ON THE BAR" if on_bar else "UNLOCK")
+				"ability", "ON THE BAR" if on_bar else "TAKE")
 		else:
 			var row: Dictionary = Mods.get_mod(id)
 			var carried := 0

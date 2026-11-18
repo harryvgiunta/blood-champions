@@ -17,6 +17,7 @@ const NetReplication = preload("res://scripts/net_replication.gd")
 const GameFlowScript = preload("res://scripts/warband/game_flow.gd")
 const WarbandStateScript = preload("res://scripts/warband/warband_state.gd")
 const State = preload("res://scripts/player_state.gd")
+const DirectorScript = preload("res://scripts/roguelite/run_director.gd")
 
 const WARBAND_SAVE := "user://warband_session_world_unit_warband.json"
 const PLAYER_SAVE := "user://warband_session_world_unit_player.json"
@@ -91,6 +92,12 @@ class FakeWorld:
 	var bodies: Array = []
 	var pickups: Array = []
 	var projectiles: Array = []
+	## The world's own fallen, for a frontier that never erases them. A run keeps
+	## its dead on the director below instead.
+	var corpses: Array = []
+	## The run's director, which is where an island's corpses actually live: it
+	## takes a kill off `guards` the frame it falls.
+	var roguelite = null
 	var hud = null
 	## Every `spawn_pickup` this peer was asked for, so a repeat is countable.
 	var spawned: Array = []
@@ -214,6 +221,51 @@ func run() -> void:
 	if missiles.size() == 1:
 		check(is_equal_approx(float(missiles[0][2]), 24.0), "the announcement carries the speed")
 	check(session.collect_new_missiles().is_empty(), "a sent missile id never repeats")
+
+	# --- a body the run has already taken off the hostile list --------------
+	# The run's director pulls a kill out of `guards` the frame it falls and keeps
+	# it in its own corpse list. A collector that only asked `guards` therefore
+	# announced no death at all on an island: the guest kept a living copy of a
+	# corpse, its health bar standing over a body the host had already buried.
+	var director: Variant = DirectorScript.new()
+	director.name = "FakeRun"
+	world.add_child(director)
+	world.roguelite = director
+	var fallen := FakeGuard.new()
+	fallen.name = "FallenWatcher"
+	world.add_child(fallen)
+	fallen.global_position = Vector3(0.0, 0.0, 4.0)
+	fallen.alive = false
+	fallen.health = 0.0
+	director.corpses.append(fallen)
+	var at_body := PackedVector3Array([Vector3.ZERO])
+	var deaths: Array = session._collect_death_states(at_body)
+	check(deaths.size() == 1, "a corpse off the hostile list is still announced (%d)"
+		% deaths.size())
+	if deaths.size() == 1:
+		check(str(deaths[0][0]) == "FallenWatcher", "the death names the body")
+		var fallen_state: Variant = deaths[0][1]
+		check(typeof(fallen_state) == TYPE_DICTIONARY
+			and not bool((fallen_state as Dictionary).get("a", true)),
+			"and carries it as dead")
+	check(session._collect_death_states(at_body).is_empty(), "a death is announced once")
+	check(session._collect_death_states(PackedVector3Array([Vector3(0.0, 0.0, 400.0)])).is_empty(),
+		"a corpse across the field is not news to this peer")
+	# The frontier keeps its fallen on the one list the world already has, and a
+	# world that keeps a corpse list of its own is read the same way.
+	world.corpses.append(fallen)
+	director.corpses.clear()
+	check(session._collect_death_states(at_body).is_empty(),
+		"a corpse already announced is not announced again")
+	var second := FakeGuard.new()
+	second.name = "FallenWarden"
+	world.add_child(second)
+	second.global_position = Vector3(0.0, 0.0, -4.0)
+	second.alive = false
+	second.health = 0.0
+	world.corpses.append(second)
+	check(session._collect_death_states(at_body).size() == 1,
+		"and a world that keeps its own fallen is still read")
 
 	# --- the guest's handlers ----------------------------------------------
 	session.receive_loot("sword_iron", Vector3(3.0, 0.0, -2.0))
@@ -379,6 +431,11 @@ func run() -> void:
 	check(is_equal_approx(guard.health, 7.0),
 		"a state from after the leave is (%f)" % guard.health)
 	check(guard.drawn, "and the body is back on the screen")
+	session.receive_mob_leaves(MOB_TICK + 6, ["CampWatcher1"])
+	check(guard.drawn, "a delayed leave cannot hide a mob that already re-entered the stream")
+	session.receive_mob_deaths(MOB_TICK + 9, [["CampWatcher1", {"h": 0.0}]])
+	session.receive_mobs(MOB_TICK + 8, [["CampWatcher1", {"h": 20.0}]])
+	check(is_zero_approx(guard.health), "a late live state cannot undo a reliable death")
 
 	# --- the send clock is the physics clock --------------------------------
 	# Every stream fires on a stride of the simulation tick, never on a rendered

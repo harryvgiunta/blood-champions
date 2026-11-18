@@ -8,8 +8,9 @@ extends CanvasLayer
 ## on the director or a warband call the game already makes, so what it produces
 ## is what the loop produces: a granted row is the row a chest pays, a re-stood
 ## gate is the gate `_spawn_gates` builds, a rolled chest is a promise from the
-## same ladder. It writes the player's own ledgers through
-## `Roguelite.grant_weapon`/`grant_ability`, which exist for this window alone.
+## same ladder. It writes the player's weapon ledger through
+## `Roguelite.grant_weapon`, which exists for this window alone; a skill it hands
+## out is the run's, and it opens with `RunDirector.admin_give_ability`.
 ##
 ## It is the host's, because the host owns the level, the mobs and the rolls. On
 ## a guest every arena press is refused with that line rather than half-applied
@@ -367,8 +368,8 @@ func _build_switches() -> void:
 				+ "the hand its class belongs to.")
 		"abilities":
 			_head(_left, "EVERY ABILITY")
-			_note(_left, "%d skills in the catalog, %d open to this player. A click opens "
-				% [AbilityRules.catalog_ids().size(), _open_abilities()] + "the skill and "
+			_note(_left, "%d skills in the catalog, %d open in this run. A click opens "
+				% [AbilityRules.catalog_ids().size(), _open_abilities()] + "the skill for the run and "
 				+ "puts it on the bar; a skill the hands do not fit is still opened.")
 
 
@@ -469,12 +470,13 @@ func _build_abilities() -> void:
 	var merc := _merc()
 	var bar: Array = []
 	var gear: Dictionary = {}
+	var open: Array[String] = []
 	if warband != null and merc > 0:
-		bar = warband.roster.hotbar_order_of(merc)
+		bar = warband.assigned_keys(merc)
 		gear = warband.roster.equipped_of(merc)
+		open = warband.run_skill_ids(merc)
 	var main_row: Dictionary = State.ITEMS.get(str(gear.get("main", "")), {})
 	var off_row: Dictionary = State.ITEMS.get(str(gear.get("off", "")), {})
-	var meta = _meta()
 	var needle := _search.strip_edges().to_lower()
 	for id in AbilityRules.catalog_ids():
 		var definition: Dictionary = AbilityRules.by_id(id)
@@ -486,9 +488,12 @@ func _build_abilities() -> void:
 		if not needle.is_empty() and not name.to_lower().contains(needle) \
 				and not id.contains(needle):
 			continue
-		var owned := meta != null and bool(meta.is_ability_unlocked(id))
-		var state := "ON THE BAR" if bar.has(id) else ("OPEN" if owned
-			else "%d KEYS" % AbilityRules.unlock_cost_of(id))
+		# A skill is the run's, never the player's: a row is either on this body's
+		# bar, opened somewhere in the run, or waiting for a chest to pay it.
+		var state := "ON THE BAR" if bar.has(id) else ("THIS RUN" if open.has(id)
+			else "A CHEST OPENS IT")
+		if AbilityRules.is_automatic(id):
+			state = "STARTER"
 		var line := "%s   ·   %s   ·   %s" % [name,
 			AbilityRules.family_label(definition), state]
 		if not AbilityRules.fits_gear(definition, main_row, off_row):
@@ -744,13 +749,16 @@ func _open_weapons() -> int:
 	return open
 
 
+## How many skills this run has opened on the body the console is pointed at. A
+## starter needs no opening and is not counted: this is the run's own set.
 func _open_abilities() -> int:
-	var meta = _meta()
-	if meta == null:
+	var warband = _warband()
+	var merc := _merc()
+	if warband == null or merc <= 0:
 		return 0
 	var open := 0
-	for id in AbilityRules.catalog_ids():
-		if bool(meta.is_ability_unlocked(id)):
+	for id in warband.run_skill_ids(merc):
+		if not AbilityRules.is_automatic(str(id)):
 			open += 1
 	return open
 

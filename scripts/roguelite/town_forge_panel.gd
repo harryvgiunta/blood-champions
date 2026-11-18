@@ -345,7 +345,12 @@ func _ability_rows() -> void:
 	_row("%d active skills in this book  ·  %d ability upgrades live in the pool, not here." % [
 		int(index.active), int(index.upgrade)], MUTED, 28)
 	_row("An ABILITY chest stands three skills and keeps one; the first chest of "
-		+ "every island is one.", MUTED, 28)
+		+ "every island is one. A skill is the run's: the island takes it back when "
+		+ "the band leaves, and no key buys one.", MUTED, 28)
+	var op: Array[String] = warband.run_skill_ids(merc)
+	if op.is_empty():
+		_row("No skill is open: nothing but the family starters, and the island holds "
+			+ "the rest.", LOCKED, 28)
 	for entry in book:
 		var id := str(entry.get("id", ""))
 		var definition := AbilityRules.by_id(id)
@@ -362,10 +367,11 @@ func _ability_rows() -> void:
 			var label := _row("  %s  ·  %s  ·  %s" % [display, family, automatic], MUTED, 28)
 			label.tooltip_text = description
 			continue
-		if not bool(entry.get("unlocked", false)):
-			# No key price any more: a skill is opened by an ABILITY chest, and a
-			# row the player has not found is a row the rack cannot sell.
-			var locked := _row("  %s  ·  %s   [NOT FOUND  ·  AN ABILITY CHEST PAYS IT]" % [
+		if not bool(entry.get("open", false)):
+			# No key price any more: a skill is opened by an ABILITY chest and is
+			# the run's, so a row this run has not paid is a row the rack does not
+			# sell and cannot set.
+			var locked := _row("  %s  ·  %s   [NOT OPENED THIS RUN  ·  AN ABILITY CHEST PAYS IT]" % [
 				display, family], LOCKED, 28)
 			locked.tooltip_text = description
 			continue

@@ -161,6 +161,11 @@ func _client_peer() -> int:
 # --- host ------------------------------------------------------------------
 
 func _host_run() -> void:
+	# Exercise the real input and snapshot RPCs under a reproducible WAN-like
+	# link. The child inherits these settings before either controller is built.
+	OS.set_environment("IRONWOOD_COOP_LAG", "0.06")
+	OS.set_environment("IRONWOOD_COOP_JITTER", "0.02")
+	OS.set_environment("IRONWOOD_COOP_DROP", "0.05")
 	_clear_trace()
 	var probe := PacketPeerUDP.new()
 	check(probe.bind(0) == OK, "The fixture gets an available UDP port")
@@ -299,19 +304,16 @@ func _check_motion(data: Dictionary, client_peer: int, client_merc: int) -> void
 	check(int(data.get("host_view", -1)) == client_peer,
 		"The client's own body is owned by the client")
 	check(bool(data.get("predicting", false)), "The client predicts its body instead of waiting for it")
-	check(int(data.get("first_move", 99)) <= 2,
+	check(int(data.get("first_move", -1)) in [0, 1, 2],
 		"The client's body moves on the frame its key went down")
 	check(float(data.get("predicted", 0.0)) > 0.5, "The predicted body really walked")
 	check(float(data.get("worst_step", 99.0)) < 0.4,
 		"The prediction never jumps (%s)" % str(data.get("worst_step")))
 	var own_pos: Vector3 = data.get("own_pos", Vector3.ZERO)
 	var host_pos: Vector3 = controller.body_of(client_merc).global_position
-	# `PossessionSync` carries direction, not frame numbers, so the guest's
-	# prediction has no acknowledgement to reconcile against: a dropped
-	# unreliable frame leaves the two copies a fraction of a stride apart. The
-	# bound below is that fraction (the walk covers 4 m), while `worst_step`
-	# above already proves the body never jumps between samples.
-	check(own_pos.distance_to(host_pos) < 0.6,
+	# Both bodies have stopped and the last inputs have round-tripped. The
+	# difference should be at most one walking tick, not half a metre.
+	check(own_pos.distance_to(host_pos) < 0.1,
 		"The client's body agrees with the host's copy (%s vs %s)" % [own_pos, host_pos])
 	check(str(data.get("refusal", "")) != "", "The client's refused request names a reason")
 	check(int(data.get("failures", 1)) == 0, "The client's own checks all pass")

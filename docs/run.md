@@ -60,7 +60,7 @@ it acts on, so Glass Cannon is a Damage chest's and a Health chest's at once.
 | `speed` | the body's own travel: `move_mult`, the roll's `roll_distance` / `roll_speed` / `roll_charges` / `roll_regen`, the side step's `step_distance` / `step_speed` / `step_recovery`, the slide's `slide_speed` / `slide_duration` | cards |
 | `luck` | luck, drops, chests, shop and gold | cards |
 | `critical` | crit chance, crit multiplier, mega crit, crit bursts | cards |
-| `ability` | no rows | **a skill**, three offered and one kept, permanent for that player |
+| `ability` | no rows | **a skill**, three offered and one kept for the run |
 | `attack` | basic attacks: the shot and hand families, shot shape, swings, on-hit procs and the marks they leave | cards |
 | `key` | no rows | 1 / 2 / 3 keys by tier, to the rack's ledger |
 | `gear` | no rows | 1 / 2 / 3 armour pieces by tier, off a set floor the tier raises |
@@ -80,14 +80,18 @@ and the body keeps one.
 `PAYOUT_SKILLS` pays out of `ability_rules.gd`, so the ability family's 60 run
 upgrades (the throw/roll/guard/parry kit and the weapon kit) stopped being a
 promise and arrive off a cache, the stall and the hoard instead. Its three offers
-are skills the player has **not opened** - never a starter, never a consumable -
+are skills **this run has not opened** - never a starter, never a consumable -
 and at least one of them is one the body can perform with the pair it is
 wearing (`AbilityRules.fits_gear`, read over the run's own two hands), so the
-choice is never a dead card. A player who has opened all 27 is promised an Attack
-card chest instead: a box that could pay nothing is not a promise. The chest is
-**rare** on the board (`CHEST_SURFACE_WEIGHT`, 0.5, beside the key's) and it is
-**forced on the first level of every island**, whatever the door's trial rolled -
-the trial still prices the tier, so a swarm gate opens a legendary one.
+choice is never a dead card. The pick is the **run's**, not the player's: it is
+banked in `Warband.run_skills` (one record per body, cleared by `begin_run` /
+`end_run`) and nothing about a skill is written to a player file - `Roguelite`
+owns keys, weapons and the record, and a skill is none of them. A run that has
+already paid every one of the 28 is promised an Attack card chest instead: a box
+that could pay nothing is not a promise. The chest is **rare** on the board
+(`CHEST_SURFACE_WEIGHT`, 0.5, beside the key's) and it is **forced on the first
+level of every island**, whatever the door's trial rolled - the trial still prices
+the tier, so a swarm gate opens a legendary one.
 
 The `speed` surface is the one that pays on the body's feet rather than on a
 weapon: `WarbandBody._tune_movement` reads its keys once a frame and writes them
@@ -139,6 +143,19 @@ the same gate gets harder as the party goes deeper and no gate is secretly a
 harder island at the same level. Demons are the heavy faction - a beast carries
 `130 × 1.45` before depth - and their crowd is mostly spawns (`cost 1.0`,
 `weight 5` of 15) so there is chaff to crush between the brutes.
+
+That base is **what a faction is worth at depth**, and the party's first island
+is not at depth. `faction_scale` eases every dial that makes a gate harsher than
+the watchers' in over the opening island (`faction_opening_ramp`, read off
+`level`), and `FACTION_OPENING` is the floor each one opens on: the caves' pool opens at
+`×0.90` and their blow at `×0.65`, against `×1.45 / ×1.35 / ×1.05` from level ten
+on. Cadence is never eased - a softer opening is a shorter fight, not a slower
+one - and a pit's `×0.45` blow is a body's own softness rather than a faction's
+edge, so it is not ramped at all. Level one's caves therefore stand on the wood's
+total pool (508 against 513 at level one, from 818) and inside a quarter of its
+landed blows (41 a second against 33, from 87), with their crowd still the bigger
+of the two - 14 bodies to the wood's 11 - and by level ten they are the heavy gate
+the table promises (1.65x the pool, 2x the blows).
 
 The clones are a ranger's own body, so they are priced and armed like one: a
 clone costs **14** budget (a warden costs 3), so the base 26 buys two of them,
@@ -546,7 +563,12 @@ level clears (`_draft_ai`), booked like any other choice. The `2X` contract
 repeats the whole box - gold and its own three cards - once more for every
 player, so two players under a swarm gate walk up to four chests. A boss's hoard
 keeps the old single auto-roll because a boss promises nothing, and it is stood
-a soul as well.
+a soul as well. A **cache a kill pays for** (`_spawn_wild_chest`) is stood a soul
+too: it lands where the body fell, a step apart for a party, each box with its
+own name on the plate and its own press. It used to be one box for the whole
+party - the only chest in the game two souls could both open - and it waited for
+every soul's look before it went, which left it standing on every screen after
+the first soul was paid.
 
 The pool is 172 rows over five families and four tiers (`mod_catalog.gd`), and a
 tier is an acquisition rule rather than a colour: a gate spends a *promise* -
@@ -631,20 +653,28 @@ no separate loadout ledger to fall out of step with what the player wears.
 
 ## Abilities
 
-Every combat skill is a **player-level unlock** and it is **found in a chest**,
-not bought: an ABILITY chest stands three skills a soul has not opened and the
-soul keeps one, for good. That chest is rare on the gates and it is **the first
-chest of every island** - the run opens by handing the player a skill before a
-wave asks them to build a hand around one, and each new depth block starts the
-same way. At least one of the three always fits the pair the body is wearing, so
-the choice is never a dead card; the other two may be for hands the body does not
-carry yet, which is also a reason to change them.
+Every combat skill is **opened at game time**: it is **found in a chest**, not
+bought with keys and never written to a player file. An ABILITY chest stands three
+skills the run has not opened and the soul keeps one **for the length of the
+island** - the set lives in `Warband.run_skills`, `RunDirector.start_run` opens it
+empty and `_close_run` clears it, so the next run fields the family starters
+again. That chest is rare on the gates and it is **the first chest of every
+island** - the run opens by handing the player a skill before a wave asks them to
+build a hand around one, and each new depth block starts the same way. At least
+one of the three always fits the pair the body is wearing, so the choice is never
+a dead card; the other two may be for hands the body does not carry yet, which is
+also a reason to change them.
 
-The rack's `ABILITY BOOK` page no longer prices anything: it lists the skills the
-player has opened, and it puts one on the body's bar (or takes it off). The bar
-itself is the character screen's SKILLS page: **five keys**, one assignment per
-key, and a key the player leaves empty stays empty - the families the current
-hands fit decide which assignments are actually drawn there. The family starters
+The rack's `ABILITY BOOK` page no longer prices anything: it lists the skills this
+run has opened, and it puts one on the body's bar (or takes it off) - in town,
+before a run, there is nothing open to list, and the page says so. The bar itself
+is the character screen's SKILLS page: **five keys**, one assignment per key, and
+a key the player leaves empty stays empty - the families the current hands fit
+decide which assignments are actually drawn there, and so does the run: a skill
+the run has not opened is not drawn, and the row of keys is the run's own
+(`Warband.run_keys`), so a new island opens on an empty bar plus whatever its
+bodies came with - a hire's card names one skill, and that one is the body's. The
+family starters
 (below) are automatic: they fill the first free keys behind the assignment and
 are never assignable. Medicine is not on the bar at all - `Z` binds a wound and
 `V` drinks a draught, from the band's stock, on their own cooldowns. A legendary

@@ -2,12 +2,14 @@ class_name RogueliteMeta
 extends Node
 ## Autoload `Roguelite`: the player's ledger of unlocks.
 ##
-## Unlocking is a player's, not a run's: the weapons and skills a player has
-## opened and the keys they were bought with live here, in one file of their own
+## Unlocking is a player's, not a run's: the weapons a player has opened and the
+## keys they were bought with live here, in one file of their own
 ## (`user://roguelite_meta.json`, a sealed container - `scripts/save_file.gd` - so
 ## a key count is not a number in a text file), so progression survives a wipe. The
 ## *pair* is not here: what a body carries is its own worn kit, in the warband's
-## inventory.
+## inventory. A **skill** is not here either: it is opened at game time by a run's
+## ABILITY chest and clears when the run ends (`Warband.run_skills`), so there is
+## no player-level ability ledger to write.
 ## The rack opens a piece and the warband forges it into the shared stash; the
 ## stash is the only place a carried weapon can come from.
 ##
@@ -21,11 +23,12 @@ signal meta_changed
 signal announcement(text: String)
 
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
-const AbilityRules = preload("res://scripts/ability_rules.gd")
 ## The sealed save container: AES-256 over a binary payload with an HMAC tail.
 const SaveFileScript = preload("res://scripts/save_file.gd")
 
-const SAVE_VERSION := 4
+## v5 dropped the ability list: a skill is a run's, and a file that still carries
+## one is read for its keys and weapons only.
+const SAVE_VERSION := 5
 const DEFAULT_SAVE_PATH := "user://roguelite_meta.json"
 ## A fresh player has no keys and nothing but the starters. The first key is the
 ## tenth level's boss.
@@ -33,10 +36,6 @@ const STARTING_KEYS := 0
 
 var keys := STARTING_KEYS
 var unlocked: Array[String] = []
-## The combat abilities this player has opened, by `AbilityRules` id. An ability
-## is unlocked once and then equipped on a body whose hands fit its family; a
-## weapon is unlocked once and the warband forges it into the shared stash.
-var unlocked_abilities: Array[String] = []
 ## The opened pieces the warband has already forged a copy of. The forge is a
 ## ledger fact, not a stash one: a piece the player has worn and sold must not be
 ## re-minted by pressing its open row again.
@@ -60,7 +59,6 @@ func _ready() -> void:
 func reset(persist: bool = true) -> void:
 	keys = STARTING_KEYS
 	unlocked.clear()
-	unlocked_abilities.clear()
 	# A fresh warband is seeded with the starters' copies: they owe no forge.
 	forged.clear()
 	for id in Weapons.default_ids():
@@ -159,43 +157,6 @@ func unlock_cost_of(weapon_id: String) -> int:
 	return maxi(1, int(Weapons.get_weapon(weapon_id).get("unlock_cost", 3)))
 
 
-## The starter spell and the bare-hand fallback are the body's own; they are
-## never bought and never need a key.
-func is_ability_unlocked(ability_id: String) -> bool:
-	if AbilityRules.is_automatic(ability_id):
-		return true
-	if AbilityRules.by_id(ability_id).is_empty():
-		return false
-	return unlocked_abilities.has(ability_id)
-
-
-## Open one named ability for this player, at the price on its row. The rack calls
-## this for a locked row; the ability is then equippable on every body whose hands
-## fit its family. There is no pool and no roll.
-func ability_unlock_cost(ability_id: String) -> int:
-	return AbilityRules.unlock_cost_of(ability_id)
-
-
-func unlock_ability(ability_id: String) -> Dictionary:
-	var definition := AbilityRules.by_id(ability_id)
-	if definition.is_empty() or AbilityRules.is_automatic(ability_id):
-		return {"ok": false, "message": "That skill cannot be unlocked."}
-	var display := str(definition.get("name", ability_id)).capitalize()
-	if unlocked_abilities.has(ability_id):
-		return {"ok": false, "message": "%s is already open." % display}
-	var price := ability_unlock_cost(ability_id)
-	if keys < price:
-		return {"ok": false, "message": "%s wants %d keys. You carry %d." % [
-			display, price, keys]}
-	spend_keys(price)
-	unlocked_abilities.append(ability_id)
-	save_meta()
-	meta_changed.emit()
-	var text := "%s is open. Equip it on the rack." % display
-	announcement.emit(text)
-	return {"ok": true, "id": ability_id, "name": display, "message": text}
-
-
 func unlock_weapon(weapon_id: String) -> Dictionary:
 	if not Weapons.has(weapon_id):
 		return {"ok": false, "message": "That weapon is not in the armory."}
@@ -232,23 +193,6 @@ func grant_weapon(weapon_id: String) -> Dictionary:
 	return {"ok": true, "id": weapon_id, "message": text}
 
 
-## The admin console's ability grant: the skill is this player's without a key,
-## and the rack's book can then equip it on any body whose hands fit it.
-func grant_ability(ability_id: String) -> Dictionary:
-	var definition := AbilityRules.by_id(ability_id)
-	if definition.is_empty():
-		return {"ok": false, "message": "No such skill."}
-	if AbilityRules.is_automatic(ability_id) or unlocked_abilities.has(ability_id):
-		return {"ok": true, "id": ability_id, "message": "%s is already open."
-			% str(definition.get("name", ability_id)).capitalize()}
-	unlocked_abilities.append(ability_id)
-	save_meta()
-	meta_changed.emit()
-	var text := "%s is open  ·  ADMIN" % str(definition.get("name", ability_id)).capitalize()
-	announcement.emit(text)
-	return {"ok": true, "id": ability_id, "message": text}
-
-
 func note_run(level_reached: int, kills: int = 0) -> void:
 	runs += 1
 	best_level = maxi(best_level, level_reached)
@@ -264,7 +208,6 @@ func save_meta() -> void:
 		"version": SAVE_VERSION,
 		"keys": keys,
 		"unlocked": unlocked,
-		"abilities": unlocked_abilities,
 		"forged": forged,
 		"runs": runs,
 		"best_level": best_level,
@@ -300,15 +243,8 @@ func load_meta() -> void:
 			var id := str(entry)
 			if Weapons.has(id) and not Weapons.is_default(id) and not unlocked.has(id):
 				unlocked.append(id)
-	unlocked_abilities.clear()
-	var raw_abilities: Variant = data.get("abilities", [])
-	if raw_abilities is Array:
-		for entry in raw_abilities:
-			var id := str(entry)
-			if AbilityRules.by_id(id).is_empty() or AbilityRules.is_automatic(id):
-				continue
-			if not unlocked_abilities.has(id):
-				unlocked_abilities.append(id)
+	# v5 has no ability list: a skill is the run's, not the player's, so a file
+	# that still carries one is read for its keys and weapons only.
 	# A v3 file also carried the rack's bound pair. It is dropped: the pair is the
 	# warband's inventory now, and a saved id here would be a second truth.
 	forged.clear()
@@ -332,6 +268,6 @@ func _ensure_defaults() -> void:
 
 
 func describe() -> String:
-	return "%d key%s  ·  %d/%d weapons open  ·  %d/%d skills open  ·  best level %d" % [
-		keys, "" if keys == 1 else "s", unlocked_ids().size(), Weapons.all_ids().size(),
-		unlocked_abilities.size(), AbilityRules.unlockable_ids().size(), best_level]
+	return "%d key%s  ·  %d/%d weapons open  ·  best level %d" % [
+		keys, "" if keys == 1 else "s", unlocked_ids().size(),
+		Weapons.all_ids().size(), best_level]

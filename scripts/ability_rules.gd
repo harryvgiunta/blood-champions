@@ -2,17 +2,19 @@ extends RefCounted
 ## Ability definitions shared by every mode.
 ##
 ## An ability is data: the weapon family it belongs to, the catalog row its
-## damage is priced off, its key price, cost, cooldown, duration, travel,
+## damage is priced off, its stamina cost, cooldown, duration, travel,
 ## animation, sound, icon and the effect the owning scene applies. `AbilityRunner`
 ## owns the lifecycle; controllers only supply authority and the current base
 ## movement speed. Add a new entry here, an icon beside it, and the same
 ## HUD/input/network path works for the next ability.
 ##
-## A skill is unlocked once on the player's ledger (`RogueliteMeta`) and then
-## equipped on a body. This file owns the two rules that make that work:
-## `ABILITY_FAMILIES` tags each ability with the weapon families that can perform
-## it, and `fits_rig`/`fits_gear` answer whether the hands a body is holding can
-## perform it. A row may carry more than one tag and fits when any of them fits;
+## A skill is opened at game time, by a run: an ABILITY chest stands three and
+## keeps one, and the set clears when the run ends (`Warband.run_skills`). No
+## skill is ever bought with keys or written to a campaign file. This file owns
+## the two rules that make that work: `ABILITY_FAMILIES` tags each ability with
+## the weapon families that can perform it, and `fits_rig`/`fits_gear` answer
+## whether the hands a body is holding can perform it. A row may carry more than
+## one tag and fits when any of them fits;
 ## `any` is the wildcard the body skills wear. An equipped skill whose tags do
 ## not fit the current hands is not on the bar; it stays in the equipped list and
 ## comes back with the other weapon set.
@@ -146,22 +148,6 @@ const ABILITY_FAMILIES := {
 	"three_strike": [TYPE_ANY],
 	"stone_skin": [TYPE_ANY],
 }
-## The key price of a permanent, player-level ability unlock. A fresh player
-## owns the eight family starters; everything else is bought
-## on the rack with the keys bosses pay. The price is the same no matter which
-## hand or body will eventually carry it.
-const ABILITY_UNLOCK_COSTS := {
-	"barrage": 2, "triple_volley": 2, "piercing_shot": 3,
-	"rain_of_ash": 4, "skewer": 4,
-	"double_slash": 2, "lunge_thrust": 3, "butchers_cut": 3, "gut_hook": 4,
-	"spin_slash": 3, "ground_breaker": 4, "wide_sweep": 3, "executioner": 5,
-	"backstab": 3, "knife_work": 3,
-	"bone_spear": 3, "cinder_lance": 4, "fire_ray": 5, "grave_bloom": 4,
-	"ember_ward": 4,
-	"shield_bash": 2, "shield_charge": 3, "shield_slam": 4, "rebuke": 3,
-	"three_strike": 4, "stone_skin": 4,
-	"dash": 3, "energy_shield": 4,
-}
 ## The family tags an ability wears. Definitions without a row - a consumable,
 ## a test stub - ride every kit. The returned copy is safe for a caller to sort or
 ## join; the table itself stays untouched.
@@ -237,10 +223,6 @@ static func is_unlockable(id: String) -> bool:
 	return not is_automatic(id) and by_id(id).has("id")
 
 
-static func unlock_cost_of(id: String) -> int:
-	return maxi(1, int(ABILITY_UNLOCK_COSTS.get(id, 3)))
-
-
 ## Every combat ability in catalog order, consumables excluded. The starter and
 ## the bare-hand fallback are in it; the rack and the book mark them automatic.
 static func catalog_ids() -> Array[String]:
@@ -253,7 +235,8 @@ static func catalog_ids() -> Array[String]:
 	return out
 
 
-## The ids a player can spend keys on, in catalog order.
+## The ids a run can open: every skill that is not a family starter, the
+## bare-hand fallback or a consumable, in catalog order.
 static func unlockable_ids() -> Array[String]:
 	var out: Array[String] = []
 	for id in catalog_ids():

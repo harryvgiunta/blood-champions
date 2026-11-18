@@ -3,13 +3,14 @@ extends SceneTree
 ##
 ## What this owns: that the `ability` surface pays skills (`PAYOUT_SKILLS`, never
 ## the mod pool) and is the rarest promise beside the key; that level one's chest
-## is the island's first ABILITY chest; that its box lays out three skills a soul
+## is the island's first ABILITY chest; that its box lays out three skills the run
 ## has not opened, at least one of them one the body can perform with the pair it
-## is wearing; that the pick is the player's for good and on the bar when the hands
-## fit it; that a gate into a new island promises an ABILITY chest whatever trial
-## it prices; that a re-stood box never offers a skill already taken; and that a
-## player who has opened every skill is promised a card chest instead of a box
-## that would pay nothing.
+## is wearing; that the pick is the run's - on the bar when the hands fit it and
+## gone from the player's ledger entirely - and that the set clears when the run
+## ends; that a gate into a new island promises an ABILITY chest whatever trial it
+## prices; that a re-stood box never offers a skill this run has already paid; and
+## that a run which paid them all is promised a card chest instead of a box that
+## would pay nothing.
 
 const WORLD := "res://scenes/warband_world.tscn"
 const TEST_STATE := "user://ability_chest_state.json"
@@ -21,6 +22,8 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const DirectorScript = preload("res://scripts/roguelite/run_director.gd")
 const State = preload("res://scripts/player_state.gd")
+const PlayerScript = preload("res://scripts/roguelite/run_player.gd")
+const ActorScript = preload("res://scripts/warband/warband_body.gd")
 
 var game
 var run
@@ -54,6 +57,7 @@ func execute() -> void:
 	_check_catalog()
 	await _open_world()
 	_check_first_chest()
+	_check_kill_cache()
 	_check_gate_promise()
 	_check_no_repeat()
 	_check_exhausted()
@@ -155,8 +159,8 @@ func _check_first_chest() -> void:
 		check(not definition.is_empty(), "an offer is a skill (%s)" % str(raw))
 		check(not AbilityRules.is_automatic(str(raw)),
 			"never a starter or a consumable (%s)" % str(raw))
-		check(not meta.is_ability_unlocked(str(raw)),
-			"and never one already open (%s)" % str(raw))
+		check(not _run_has(str(raw)),
+			"and never one this run has already paid (%s)" % str(raw))
 		if AbilityRules.fits_gear(definition, worn_main, worn_off):
 			fitting += 1
 	check(fitting >= 1,
@@ -169,17 +173,91 @@ func _check_first_chest() -> void:
 	var answer: Dictionary = run.choose_draft(1, serial, 0)
 	check(bool(answer.get("ok", false)), "the first skill is taken: %s"
 		% str(answer.get("message", "")))
-	check(meta.is_ability_unlocked(pick),
-		"the skill is the player's from the pick onward (%s)" % pick)
+	check(_run_has(pick), "the skill is this run's from the pick onward (%s)" % pick)
+	check(meta.get("unlocked_abilities") == null,
+		"and nothing about it is written to the player's ledger")
 	var fits := AbilityRules.fits_gear(AbilityRules.by_id(pick), worn_main, worn_off)
-	check(Array(game.warband.roster.hotbar_order_of(int(player.merc_id))).has(pick) == fits,
+	check(Array(game.warband.assigned_keys(int(player.merc_id))).has(pick) == fits,
 		"and rides the bar exactly when the hands fit it (%s, fits=%s)"
+			% [pick, str(fits)])
+	var dressed: Array = body.rig.ability_loadout
+	check(dressed.has(pick) == fits,
+		"the body's own rig is dressed with it, so the key fires (%s, fits=%s)"
 			% [pick, str(fits)])
 	check(run._opened.has(serial), "the box is spent on the pick")
 	check(run._opened.has("chest"), "and the gates unseal")
 	check(player.armor.is_empty(), "an ability chest pays no armour (%d slots)"
 		% player.armor.size())
 	check(int(run.keys_earned) == 0, "and no keys")
+
+
+## A cache a kill pays for is stood a soul, like every other chest a level stands.
+## It used to be one box for the whole party - the only chest in the game two souls
+## could both open - and its rule was "spent once every soul has taken its look",
+## which left it standing on every screen after the first soul was paid. A party of
+## two is made here by hand: the world's controller is told a second soul is inside
+## the band's second body, and a run runtime is bound to it, which is exactly the
+## shape `player_peers()` reads.
+func _check_kill_cache() -> void:
+	if game == null or game.controller == null or body == null:
+		check(false, "the world stands a body for the party check")
+		return
+	# A second soul, stood here rather than spawned: a body of the band's own kind
+	# with a run runtime bound to it is the whole of what `player_peers()` reads.
+	var guest_body = ActorScript.new()
+	guest_body.slot = 1
+	guest_body.name = "PartyGuest"
+	game.add_child(guest_body)
+	guest_body.configure(1, "Guest", (body as Node3D).global_position
+		+ Vector3(2.0, 0.0, 0.0))
+	var merc := int(game.controller.merc_of(body))
+	check(merc > 0, "the band's body carries a mercenary (%d)" % merc)
+	var guest_run: Variant = PlayerScript.new()
+	game.add_child(guest_run)
+	var pair: Dictionary = run.hand_pair_for(merc)
+	guest_run.bind(guest_body, run, 2, merc, str(pair.get("ranged", "")),
+		str(pair.get("melee", "")))
+	var saved_players: Dictionary = run.players.duplicate()
+	var saved_actors: Dictionary = game.controller._peer_actors.duplicate()
+	run.players[2] = guest_run
+	game.controller._peer_actors[2] = guest_body
+	check(run.player_peers().size() == 2,
+		"the run sees two souls in the party (%s)" % str(run.player_peers()))
+	var at: Vector3 = (guest_body as Node3D).global_position + Vector3(1.0, 0.0, 0.0)
+	var props_before: int = run._props.size()
+	run._spawn_wild_chest(at)
+	var caches: Array = []
+	for prop in run._props:
+		if is_instance_valid(prop) and str(Props.payload_of(prop).get("style", "")) == "mini":
+			caches.append(prop)
+	check(caches.size() == 2, "a kill's cache stands a box a soul (%d)" % caches.size())
+	var owners: Array = []
+	var guest_box: Node3D = null
+	for cache in caches:
+		var owner := int(Props.payload_of(cache).get("owner", 0))
+		owners.append(owner)
+		if owner == 2:
+			guest_box = cache
+	check(owners.has(1) and owners.has(2),
+		"each carrying its own soul's name (%s)" % str(owners))
+	if guest_box != null:
+		var serial := int(guest_box.get_meta("serial"))
+		run._open_chest(serial, guest_body)
+		check(not run._props_by_serial.has(serial),
+			"the guest's cache is spent on the guest's own press")
+		check(run._props.size() == props_before + 1,
+			"and the host's own box is still waiting for the host (%d of %d)"
+				% [run._props.size(), props_before + 2])
+	# Put the field back the way every check behind this one expects it.
+	for prop in run._props.duplicate():
+		if is_instance_valid(prop) and str(Props.payload_of(prop).get("style", "")) == "mini":
+			run._props.erase(prop)
+			run._props_by_serial.erase(int(prop.get_meta("serial", 0)))
+			prop.queue_free()
+	run.players = saved_players
+	game.controller._peer_actors = saved_actors
+	guest_run.queue_free()
+	guest_body.queue_free()
 
 
 ## The door onto a new island promises the same chest, whatever its trial prices.
@@ -217,12 +295,12 @@ func _check_gate_promise() -> void:
 		"a mid-island door rolls the ordinary board (%s)" % str(inner_surfaces.keys()))
 
 
-## A re-stood box draws from what the player has not opened: the skill just taken
-## is out of the pool for good.
+## A re-stood box draws from what this run has not paid: the skill just taken is
+## out of the pool for the rest of the run.
 func _check_no_repeat() -> void:
 	var taken := ""
 	for id in AbilityRules.unlockable_ids():
-		if meta.is_ability_unlocked(str(id)):
+		if _run_has(str(id)):
 			taken = str(id)
 			break
 	check(not taken.is_empty(), "a skill was taken from the first box (%s)" % taken)
@@ -235,16 +313,19 @@ func _check_no_repeat() -> void:
 	var offers: Array = run._offers_for(int(chest.get_meta("serial")), 1)
 	check(offers.size() == 3, "and deals three skills again (%d)" % offers.size())
 	check(not offers.has(taken),
-		"never the one the player already owns (%s)" % taken)
+		"never the one this run already paid (%s)" % taken)
 
 
-## A player with every skill open is promised a card chest: a box that could pay
-## nothing is not a promise.
+## A run that has paid every skill is promised a card chest - a box that could
+## pay nothing is not a promise - and the next run opens with the whole catalog
+## again, because the set is the run's and never the player's.
 func _check_exhausted() -> void:
+	var warband = game.warband
+	var merc := int((run.players.get(1) as Object).merc_id)
 	for id in AbilityRules.unlockable_ids():
-		meta.grant_ability(str(id))
+		warband.note_run_skill(merc, str(id))
 	check(not run._ability_promise_available(),
-		"with every skill open there is no skill left to promise")
+		"with every skill paid this run there is none left to promise")
 	var contract: Dictionary = run._starter_contract()
 	check(str(contract.get("chest", {}).get("surface", "")) != Mods.CHEST_ABILITY,
 		"so level one's contract falls back to a card chest (%s)"
@@ -259,6 +340,22 @@ func _check_exhausted() -> void:
 			still_ability += 1
 	check(still_ability == 0,
 		"and no door into a new island promises one (%d)" % still_ability)
+	# The run ends: the set goes with it, and a new run promises skills again.
+	warband.end_run()
+	check(warband.run_skill_ids(merc).is_empty(),
+		"the set is cleared when the run ends (%d left)" % warband.run_skill_ids(merc).size())
+	check(run._ability_promise_available(),
+		"so the next run has the whole catalog to promise")
+	warband.begin_run()
+	check(run._ability_promise_available(), "and the run that follows opens on it")
+
+
+## Whether this run holds `ability_id` on the run's body.
+func _run_has(ability_id: String) -> bool:
+	var player = run.players.get(1)
+	if player == null or not is_instance_valid(player):
+		return false
+	return game.warband.run_skill_ids(int(player.merc_id)).has(ability_id)
 
 
 func _chest() -> Node3D:

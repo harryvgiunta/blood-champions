@@ -233,16 +233,19 @@ func _check_catalogues() -> void:
 	check(str(body.rig.weapon) == "bow", "which puts the bow back in the body's hands")
 	check(meta.is_unlocked("bow_short"), "the bow is open as well")
 
-	# Abilities: the unlock is the player's, the equip is the body's.
+	# Abilities: the run holds the skill, the equip is the body's.
 	check(not AbilityRules.by_id("barrage").is_empty(), "Barrage is in the catalog")
-	check(not meta.is_ability_unlocked("barrage"), "and starts locked")
-	var skill: Dictionary = run.admin_give_ability(1, "barrage")
-	check(bool(skill.get("ok", false)), "the console grants an ability")
-	check(meta.is_ability_unlocked("barrage"), "the skill is open on the player's ledger")
 	var merc := int(player.merc_id)
-	check(game.warband.roster.hotbar_order_of(merc).has("barrage"),
+	check(not game.warband.is_skill_open(merc, "barrage"), "and starts closed this run")
+	var skill: Dictionary = run.admin_give_ability(1, "barrage")
+	check(bool(skill.get("ok", false)), "the console opens an ability for the run")
+	check(game.warband.is_skill_open(merc, "barrage"),
+		"the skill is open on this run's set")
+	check(game.warband.assigned_keys(merc).has("barrage"),
 		"and it is on the body's bar")
 	check(str(skill.get("message", "")).contains("on the bar"), "the line says so")
+	check(meta.get("unlocked_abilities") == null,
+		"nothing about it reaches the player's ledger")
 
 
 func _check_gates_and_chests() -> void:

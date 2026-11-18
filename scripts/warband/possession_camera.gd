@@ -15,6 +15,7 @@ extends Node3D
 ## controller asks `aim_ray()` and hands the centre ray to `Combat`.
 
 const Actor = preload("res://scripts/warband/warband_body.gd")
+const Perf = preload("res://scripts/perf_probe.gd")
 
 ## The world layer `ArenaActor` bodies collide with; camera probes only this.
 const WORLD_MASK := 1
@@ -99,6 +100,12 @@ var _query := PhysicsRayQueryParameters3D.new()
 
 func _ready() -> void:
 	_ensure_camera()
+
+## The eye's own clock: one step per drawn frame, which is what `update` is for.
+func _process(delta: float) -> void:
+	Perf.begin("camera")
+	update(delta)
+	Perf.end()
 
 ## Take over a scene camera (the one the mode already created and made current)
 ## so there is exactly one camera in the tree, not a second one watching the
@@ -204,7 +211,17 @@ func rotate_view(delta_yaw: float, delta_pitch: float) -> void:
 	yaw = wrapf(yaw + delta_yaw, -PI, PI)
 	pitch = clampf(pitch + delta_pitch, LOOK_UP, LOOK_DOWN)
 
-## The arc and the follow both run from here, once per controller frame.
+## The arc and the follow both run from here, once per drawn frame.
+##
+## Per *drawn* frame, not per physics tick: the eye is the one thing a player
+## steers every frame they see, and a camera written on the 60 Hz physics clock is
+## four still images on a 240 Hz display and two on a 120 Hz one - a judder that
+## reads as latency however good the link is, because nothing on the screen is
+## moving between physics steps. Writing it here also puts mouse look on the same
+## clock as the mouse: `rotate_view` is fed by input events, and the basis that
+## answers them is built on the next drawn frame instead of the next physics one.
+## The body itself still simulates at 60 Hz, so the easing below (`FOLLOW_RATE`)
+## is what carries the eye across the gaps between its steps.
 func update(delta: float) -> void:
 	_delta = clampf(delta, 0.0, 0.1)
 	_ensure_camera()

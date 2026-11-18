@@ -123,6 +123,7 @@ func execute() -> void:
 	await _open_world()
 	await _check_town()
 	await _check_run()
+	_check_faction_opening()
 	await _check_ability_in_hand()
 	await _check_waves()
 	_check_rewards()
@@ -1118,6 +1119,52 @@ func _check_run() -> void:
 
 
 
+## The three gates are a choice of *kind*, never a choice of wall. A faction's own
+## weight is earned across the opening island: on level one every door is the
+## yardstick's fight, and the caves' heavier pool and faster, heavier blow are what
+## the party has by the island's last level. This is the line that "the demon rooms
+## are impossible at low levels" crossed - the caves were handing a first-level
+## party 1.6x the wood's pool and nearly twice its landed blows.
+func _check_faction_opening() -> void:
+	var home := str(run.biome_id)
+	var home_level := int(run.level)
+	run.level = 1
+	run.biome_id = "wilderness"
+	var wood_pool: float = run.depth_health() * run.faction_scale("health")
+	var wood_blow: float = run.faction_scale("damage")
+	check(is_equal_approx(run.faction_scale("health"), 1.0),
+		"the wood is the yardstick's pool (%0.2f)" % run.faction_scale("health"))
+	run.biome_id = "arena"
+	check(is_equal_approx(run.faction_scale("damage"), 0.45),
+		"the pit's authored 45%% blow is not ramped up (%0.2f)"
+			% run.faction_scale("damage"))
+	check(is_equal_approx(run.faction_scale("health"), 0.85),
+		"and neither is its 85%% pool (%0.2f)" % run.faction_scale("health"))
+	run.biome_id = "caves"
+	var cave_pool: float = run.depth_health() * run.faction_scale("health")
+	var cave_blow: float = run.faction_scale("damage")
+	check(cave_pool <= wood_pool * 1.05,
+		"level one's caves stand the wood's pool (%0.2f vs %0.2f)" % [cave_pool, wood_pool])
+	check(cave_blow <= wood_blow * 1.05,
+		"and the wood's blow (%0.2f vs %0.2f)" % [cave_blow, wood_blow])
+	check(run.faction_scale("rate") <= 1.0,
+		"and swing no faster than it (%0.2f)" % run.faction_scale("rate"))
+	# By the end of the opening island the faction is fully itself, and those are
+	# the numbers every level past ten is fought on.
+	run.level = 10
+	check(is_equal_approx(run.faction_scale("health"), 1.45),
+		"the caves are their own pool by level ten (%0.2f)" % run.faction_scale("health"))
+	check(is_equal_approx(run.faction_scale("damage"), 1.35),
+		"and their own blow (%0.2f)" % run.faction_scale("damage"))
+	check(is_equal_approx(run.faction_scale("rate"), 1.05),
+		"and their own cadence (%0.2f)" % run.faction_scale("rate"))
+	run.biome_id = "wilderness"
+	check(is_equal_approx(run.faction_scale("damage"), 1.0),
+		"the wood stays the yardstick at depth (%0.2f)" % run.faction_scale("damage"))
+	run.biome_id = home
+	run.level = home_level
+
+
 ## A chest's armour is the run's, not the wardrobe's - but the character page is
 ## the screen a player checks after the pop. It must show the piece the chest
 ## actually handed out, the stage must wear it, and a click must never strip the
@@ -1603,25 +1650,32 @@ func _check_rewards() -> void:
 		"and its draft is drawn as a skill")
 	var worn_main: Dictionary = State.ITEMS.get(str(player.ranged_id), {})
 	var worn_off: Dictionary = State.ITEMS.get(str(player.melee_id), {})
+	var warband_live = game.warband
+	var run_merc := int(player.merc_id)
+	check(warband_live.run_skill_ids(run_merc).is_empty()
+			or not warband_live.run_skill_ids(run_merc).has(str(chest_offers[0])),
+		"the box offers what the run has not paid")
 	var fitting := 0
 	for id in chest_offers:
 		var definition: Dictionary = AbilityRules.by_id(str(id))
 		check(not definition.is_empty(),
 			"an ability chest only offers skills (%s)" % str(id))
-		check(not meta.is_ability_unlocked(str(id)),
-			"and only skills this player has not opened (%s)" % str(id))
+		check(not warband_live.run_skill_ids(run_merc).has(str(id)),
+			"and only skills this run has not opened (%s)" % str(id))
 		if AbilityRules.fits_gear(definition, worn_main, worn_off):
 			fitting += 1
 	check(fitting >= 1,
 		"at least one offer fits the pair the body is wearing (%d of %d)"
 			% [fitting, chest_offers.size()])
-	# A skill pick: the unlock is the player's, the bar is the body's.
+	# A skill pick: the skill is the run's, the bar is the body's.
 	var pick := str(chest_offers[0])
 	check(run.choose_draft(1, chest_serial, 0).get("ok", false),
 		"the chest's first skill is taken")
-	check(meta.is_ability_unlocked(pick),
-		"the skill is the player's from the pick onward (%s)" % pick)
-	var bar: Array = game.warband.roster.hotbar_order_of(int(player.merc_id))
+	check(warband_live.is_skill_open(run_merc, pick),
+		"the skill is open for this run from the pick onward (%s)" % pick)
+	check(meta.get("unlocked_abilities") == null,
+		"and nothing about it is written to the player's ledger")
+	var bar: Array = game.warband.assigned_keys(int(player.merc_id))
 	var fits_pick: bool = AbilityRules.fits_gear(AbilityRules.by_id(pick),
 		worn_main, worn_off)
 	check(bar.has(pick) == fits_pick,
@@ -1769,7 +1823,7 @@ func _relative(node: Node, ancestor: Node) -> Transform3D:
 func _check_portal() -> void:
 	# The dead of level one lie on its ground until another level begins: a gate
 	# press is a new level's ground, and no corpse should walk through it.
-	var old_corpses: Array = run._corpses.duplicate()
+	var old_corpses: Array = run.corpses.duplicate()
 	check(not old_corpses.is_empty(), "the cleared level left its dead on the island")
 	# The gate taken is the biome fought: the party walks into the demons' gate
 	# and level two is the caves.
@@ -1831,7 +1885,7 @@ func _check_portal() -> void:
 		if is_instance_valid(corpse):
 			lying += 1
 	check(lying == 0, "a new level clears the old corpses (%d still lying)" % lying)
-	check(run._corpses.is_empty(), "and the director forgets them")
+	check(run.corpses.is_empty(), "and the director forgets them")
 
 
 func _check_shop_and_boss() -> void:
@@ -2359,8 +2413,9 @@ func _check_close() -> void:
 
 
 ## The rack's ability page is the **equip** now, not the unlock: a skill is opened
-## by an ABILITY chest, so a row the player has not found carries no price and no
-## button, and an opened one equips on the body the soul is inside.
+## by an ABILITY chest and belongs to the run, so a row this run has not paid
+## carries no price and no button, and an opened one equips on the body the soul is
+## inside.
 func _check_ability_book_actions() -> void:
 	meta.award_keys(5)
 	var keys_before := int(meta.keys)
@@ -2371,18 +2426,19 @@ func _check_ability_book_actions() -> void:
 	check(locked == null, "the book sells no locked Dash row")
 	var locked_row := _panel_label(game.town.forge_panel, "DASH", "ABILITY CHEST")
 	check(locked_row != null,
-		"the not-found row says where a skill comes from (%s)"
+		"the not-opened row says where a skill comes from (%s)"
 			% (str(locked_row.text) if locked_row != null else "no row"))
 	check(int(meta.keys) == keys_before, "and the book spends no keys")
-	# The chest is what opens it; the book is what wears it.
-	check(bool(meta.grant_ability("dash").get("ok", true)),
-		"an ability chest's grant opens Dash for the player")
+	# The run is what opens it; the book is what wears it.
+	game.warband.note_run_skill(merc, "dash")
+	check(game.warband.is_skill_open(merc, "dash"),
+		"the run opens Dash, and nothing is booked on the player's ledger")
 	game.town.forge_panel._refresh()
 	var equip := _panel_button(game.town.forge_panel, "DASH", "EQUIP")
 	check(equip != null, "the opened Dash row becomes an equip")
 	if equip != null:
 		equip.pressed.emit()
-	check(Array(game.warband.roster.hotbar_order_of(merc)).has("dash"),
+	check(Array(game.warband.assigned_keys(merc)).has("dash"),
 		"and the body's equipped list names Dash")
 	var granted := false
 	for definition in AbilityRules.granted(body.rig):

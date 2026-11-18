@@ -36,7 +36,7 @@ surface pays.
 | --- | --- |
 | Weapons | upgrades to the weapon types your hands fit (bow, staff, sword, two-hand, dagger, shield) |
 | Damage / Health / Stamina / Speed / Luck / Critical | any upgrade that acts on that, whatever its family |
-| Ability | **a skill**: three offered from what you have not opened, one kept for good - and the first chest of every island is one |
+| Ability | **a skill**: three offered from what this run has not opened, one kept for the run - and the first chest of every island is one |
 | Attack | basic attacks: shots, swings, on-hit procs and the marks they leave |
 | Key | a key, a tier a chest, and the rack spends them |
 | Gear | armour: a piece a tier, off a set floor the tier raises |
@@ -130,13 +130,14 @@ ledger.
 - **Only bosses pay keys, and only the rack's weapon pages spend them.** An
   elite pays gold. A boss pays `3 + island/2` keys (3 at level 10, 3 at 20,
   4 at 30 ...), and the keys stay banked through a wipe.
-- **Abilities are found in chests, then equipped.** An **ABILITY chest** stands
-  three combat skills and the soul keeps one, permanently for that player: it is
-  a rare promise on the gates, and **the first chest of every island is one**.
-  At least one of its three is a skill the body can perform with the pair it is
-  wearing. The rack's ABILITY BOOK no longer sells anything - it lists the skills
-  the player has opened and toggles them on and off a body whose hands fit one of
-  their weapon-family tags; the bar shows the rows the weapon in hand can use. The
+- **Abilities are found in chests, and they are the run's.** An **ABILITY chest**
+  stands three combat skills and the soul keeps one **for the length of the
+  island**: it is a rare promise on the gates, and **the first chest of every
+  island is one**. At least one of its three is a skill the body can perform with
+  the pair it is wearing. Nothing about a skill is written to a player file - the
+  set clears when the run ends - so the rack's ABILITY BOOK lists what *this run*
+  has opened and toggles it on and off a body whose hands fit one of its
+  weapon-family tags; the bar shows the rows the weapon in hand can use. The
   starter Fireball is a `staff` skill and the two consumables are automatic, but
   only a staff draws the Fireball on the bar. The **36 active skills** include
   eight free family starters (Snap Shot, Quick Cut, Heavy Swing, Quick Stab,
@@ -247,6 +248,13 @@ requests (`start`, `use`, `choose`, `buy`, `rebind`, `swap`) and receive state,
 props, mobs and flashes over the existing ENet session. Each player's unlocks
 and keys are their own ledger on their own machine - a player who has never
 fought a boss fields the starters.
+
+Use the **same game build** on the host and every guest. Guest movement takes
+effect locally without waiting for the host. Each input packet names the body
+it was meant for and repeats the last three unacknowledged inputs, so a short
+loss does not erase a turn or a stop. The host steps one input per physics tick
+and confirms the resulting position. In cover or while downed, the guest still
+steers each tick but sees the host's movement instead of predicting its own.
 
 **A joining player brings their own character.** The host swears a body for the
 name they joined with - the pair a new game opens with, a place on the field

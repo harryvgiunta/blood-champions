@@ -369,11 +369,13 @@ func frame_tick_checks() -> void:
 	check(body.global_position.distance_to(before) < 0.05,
 		"a tick the peer sent no frame for holds the pose instead of inventing a walk")
 	# A frame behind the newest, in the same packet, is simulated once, in order.
-	body.accept_network_input(Vector2(0.0, -1.0), true, 4, -1,
-		[[1, Vector2(0.0, -1.0), true], [2, Vector2(0.0, -1.0), true], [3, Vector2(0.0, -1.0), true]])
-	await run_ticks(6)
-	check(int(body.snapshot().get("ack", [-1])[0]) == 4,
-		"the acknowledgement advances to the newest frame the host consumed")
+	body.accept_network_input(Vector2.DOWN, false, 4, -1,
+		[[1, Vector2.RIGHT, true], [2, Vector2.LEFT, true], [3, Vector2.ZERO, false]])
+	var directions := [Vector2.RIGHT, Vector2.LEFT, Vector2.ZERO, Vector2.DOWN]
+	for index in directions.size():
+		await run_ticks(1)
+		check(body.ack_seq == index + 1 and body.move_direction == directions[index],
+			"a recovered burst spends one real frame per tick, including turns and stops")
 	# A body this machine drives itself has no frame stream and never holds.
 	var idle = bodies[1]
 	idle.move_direction = Vector2.ZERO
@@ -413,40 +415,87 @@ func prediction_checks() -> void:
 	guest.is_local = true
 	guest.configure(2, "Guest", Vector3(12.0, 0.1, 0.0))
 	await physics_frame
+	var spawn_state: Dictionary = guest.snapshot()
 	var start: Vector3 = guest.global_position
 	guest.update_input(Vector2(0.0, -1.0), true, 0)
+	var first_seq: int = guest.latest_prediction_seq()
+	check(first_seq >= 0, "the first input is numbered before it goes on the wire")
 	guest.predicted_step(STEP, [guest])
 	var moved: float = guest.global_position.distance_to(start)
 	check(moved > 0.01, "the owning peer moves its body on the frame it sends (%.3f m)" % moved)
-	check(guest.latest_prediction_seq() == 0, "the frame is in the ring it replays from")
+	var first_end: Vector3 = guest.position
 	check(guest.input_history().is_empty(),
 		"the newest frame is not repeated behind itself")
-	guest.update_input(Vector2(0.0, -1.0), true, 0)
+	guest.update_input(Vector2.RIGHT, false, 0)
+	check(guest.latest_prediction_seq() == first_seq + 1 and guest.input_history() == [
+		[first_seq, Vector2.UP, true]], "a turn carries the actual previous key and sprint state")
 	guest.predicted_step(STEP, [guest])
-	check(guest.input_history().size() == 1,
-		"the frame behind the newest rides along as redundancy")
+	var second_end: Vector3 = guest.position
+	# On a real join the first pose can be the spawn, already a few inputs
+	# out of date, with no acknowledgement. It must not unwind that walk.
+	guest.apply_snapshot(spawn_state, 10)
+	check(guest.position == second_end, "a late initial spawn does not undo unacknowledged input")
 
 	# The host's verdict: the same frame, but the body it simulates ended up a
 	# stride away (a shove, a slope, a different collision). The guest takes the
 	# displacement and glides its model instead of popping it.
-	var verdict: Vector3 = guest.global_position + Vector3(0.0, 0.0, -0.4)
+	var shove := Vector3(0.4, 0.0, 0.0)
+	var verdict := first_end + shove
 	var state: Dictionary = guest.snapshot()
-	state["ack"] = [0, verdict, Vector3.ZERO]
-	guest.apply_snapshot(state, 0, [guest])
+	state["ack"] = [first_seq, verdict, Vector3.ZERO]
+	guest.apply_snapshot(state, 11)
 	check(guest.prediction_corrections == 0,
 		"a snapshot alone does not correct: the correction runs on the physics frame")
 	guest.update_input(Vector2.ZERO, false, 0)
+	var rig_before: Vector3 = guest.rig.global_position
 	guest.predicted_step(STEP, [guest])
 	check(guest.prediction_corrections == 1,
 		"the displaced verdict produced exactly one correction")
-	check(guest.prediction_drift > 0.2,
-		"the measured drift is the distance the two poses disagreed by (%.2f m)"
-			% guest.prediction_drift)
+	check(is_equal_approx(guest.prediction_drift, shove.length()),
+		"an ack compares against the end of that exact frame, not the current position")
 	check(not guest.history.is_empty(), "the correction is recorded for the drift readout")
 	# The body is authoritative for its own translation, but the model trails it:
 	# the rig is not allowed to teleport with the body.
-	check(guest.rig.position.length() > 0.0 or guest.global_position.is_finite(),
-		"the model is anchored where it was drawn rather than snapped")
+	check(guest.rig.global_position.distance_to(rig_before) < 0.1,
+		"the model does not pop the width of the correction")
+	check(guest.input_history() == [[first_seq + 1, Vector2.RIGHT, false]],
+		"a correction keeps the unacknowledged turn available to recover a lost packet")
+	state = state.duplicate(true)
+	state["ack"] = [first_seq + 1, second_end + shove, Vector3.ZERO]
+	guest.apply_snapshot(state, 12)
+	guest.update_input(Vector2.ZERO, false)
+	guest.predicted_step(STEP, [guest])
+	check(guest.prediction_corrections == 1 and guest.prediction_drift < 0.001,
+		"the next ack does not apply the same shove twice")
+
+	# A host-driven stance still takes input. On leaving it, predict from the
+	# current authoritative pose rather than the delayed cover timeline.
+	var cover_state: Dictionary = guest.snapshot()
+	cover_state.cover = guest.cover.snapshot()
+	cover_state.cover.active = true
+	cover_state.position = guest.position + Vector3.RIGHT
+	guest.apply_snapshot(cover_state, 13)
+	var cover_seq: int = guest.latest_prediction_seq()
+	for index in 3:
+		guest.update_input(Vector2.RIGHT, false)
+		guest.predicted_step(STEP, [guest])
+	check(guest.latest_prediction_seq() == cover_seq + 3 and guest.position == cover_state.position,
+		"cover steering has fresh frame numbers without a second local simulation")
+	state = guest.snapshot()
+	state.cover = guest.cover.snapshot()
+	state.cover.active = false
+	state.position = guest.position + Vector3.FORWARD
+	guest.apply_snapshot(state, 14)
+	guest.apply_snapshot(cover_state, 13)
+	check(guest.prediction_active() and guest.position == state.position,
+		"a reordered pose cannot drag the guest back into cover")
+	var downed_state := state.duplicate(true)
+	downed_state.health = 0.0
+	downed_state.position = guest.position + Vector3.LEFT
+	guest.apply_snapshot(downed_state, 15)
+	guest.apply_snapshot(state, 14)
+	check(guest.downed and not guest.prediction_active() and guest.position == downed_state.position,
+		"the guest follows its downed body and a late healthy pose cannot stand it back up")
 	guest.queue_free()
 	await process_frame
 

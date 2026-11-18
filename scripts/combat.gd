@@ -1607,7 +1607,7 @@ func get_attack_interval(hand: String = "") -> float:
 	if rig.weapon in ["sword","dagger","dual"] and rig.phase not in ["RELEASE", "RECOVER", "T_RELEASE", "T_RECOVER"]:
 		return rig.melee_seconds(hand)
 	if rig.weapon == "bow":
-		return Archer.RELEASE_SECONDS + rig.recover_seconds()
+		return rig.release_seconds() + rig.recover_seconds()
 	return Archer.RELEASE_SECONDS + Archer.RECOVER_SECONDS
 
 func advance(delta: float) -> void:

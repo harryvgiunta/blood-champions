@@ -637,6 +637,7 @@ func _build_ui() -> void:
 	paperdoll.hands_for = Callable(self, "_hands_for")
 	paperdoll.slot_bonus = Callable(self, "_run_bar_keys_for")
 	paperdoll.run_upgrades = Callable(self, "_run_upgrades_for")
+	paperdoll.run_live = Callable(self, "_run_is_live")
 	paperdoll.changed.connect(_on_paperdoll_changed)
 	tips = TipsScript.new()
 	tips.name = "Tips"
@@ -1493,6 +1494,13 @@ func _run_upgrades_for(merc_id: int) -> Array:
 	if roguelite == null or not roguelite.is_running():
 		return []
 	return roguelite.upgrades_for_merc(merc_id)
+
+
+## Whether an island is live, for the SKILLS page's own half: a skill is opened in
+## play, so the page reads "this run has opened none yet" and "no run is live" as
+## two different sentences.
+func _run_is_live() -> bool:
+	return roguelite != null and roguelite.is_running()
 
 
 # --- the fight the world keeps ---------------------------------------------

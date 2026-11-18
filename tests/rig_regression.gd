@@ -50,10 +50,117 @@ func check_bows(holder: Node3D) -> void:
 				check(absf(bow._limbs[index].basis.y.length() - wood_lengths[index]) < 0.0001, "Bending must not stretch wood segments")
 		bow.free()
 
+## A crossbow is a gun, not a drawn bow: a prod of fixed-length segments, a
+## string latched on a rail, a bolt riding that latch, a winch, and furniture
+## baked into one instance. Each of those is what separates it from a bow wearing
+## a stock, so each of those is what this checks - and a piece that started
+## stretching its prod or losing its bolt to the wrong frame fails here.
+func check_crossbows(holder: Node3D) -> void:
+	for kind in [4, 5]:
+		var row: Dictionary = Archer.BOW_DATA[kind]
+		var piece := Bow.new()
+		piece.bow_kind = kind
+		piece.bow_length = float(row.length)
+		piece.style = str(row.get("style", "bow"))
+		holder.add_child(piece)
+		check(piece.style == "crossbow", "the %s builds a crossbow" % row.name)
+		check(piece._limbs.size() == Bow.CB_SEGMENTS * 2, "the %s's prod is a real chain" % row.name)
+		check(piece.has_node("Furniture/Model"),
+			"the %s's furniture is one baked instance" % row.name)
+		check(piece.get_node_or_null("Winch") != null, "the %s rides its own winch" % row.name)
+		check(piece._tip_caps[0].position.z < Bow.CB_PROD_Z,
+			"the %s's prod bows away from the shooter" % row.name)
+		piece.set_draw(1.0)
+		var cocked_frame: float = piece.get_nock_position().z
+		var bolt_tip: float = piece.get_arrow_origin().z
+		var spans: Array[float] = []
+		for limb in piece._limbs:
+			spans.append((limb as MeshInstance3D).basis.y.length())
+		piece.set_draw(0.0)
+		check(piece.get_nock_position().z < cocked_frame - 0.30,
+			"the %s's latch travels the rail (%.2f m)" % [row.name, cocked_frame - piece.get_nock_position().z])
+		check(absf(bolt_tip - (cocked_frame - Bow.CB_BOLT_LENGTH)) < 0.001,
+			"the %s's bolt rides the latch" % row.name)
+		for index in spans.size():
+			check(absf((piece._limbs[index] as MeshInstance3D).basis.y.length() - spans[index]) < 0.0001,
+				"winding the %s must not stretch its prod" % row.name)
+		piece.free()
+	# The repeater is the armory's fast trigger, and the heavy is the slow one: a
+	# repeater whose whole shot cycle is not under a bow's is a bow with a stock.
+	var repeater := float(Archer.BOW_DATA[5].draw_seconds) + float(Archer.BOW_DATA[5].release_seconds) \
+		+ float(Archer.BOW_DATA[5].recover_seconds)
+	var scout := float(Archer.BOW_DATA[0].draw_seconds) + float(Archer.BOW_DATA[0].recover_seconds)
+	check(repeater < scout * 0.5,
+		"the repeater's shot cycle (%.2f s) is under half the scout bow's" % repeater)
+	check(float(Archer.BOW_DATA[4].draw_seconds) > repeater,
+		"and the windlass is still the slow piece")
+
+
+## The crossbow's hold, on a real rig: both hands on the piece, the stock in the
+## shoulder, the rail on the crosshair - and none of that changes when the trigger
+## goes, because a semi-automatic's hands never leave the gun between shots.
+func check_crossbow_hold(holder: Node3D) -> void:
+	var rig := Archer.new()
+	holder.add_child(rig)
+	rig.set_physics_process(false)
+	rig.set_locomotion(Vector3.ZERO, true)
+	rig.aim_at(Vector3(0.0, 1.62, -26.0))
+	rig.set_bow(5)
+	for step in 8:
+		rig.advance_animation(1.0 / 60.0)
+	check(rig.is_crossbow(), "the repeater is a crossbow in the rig's hand")
+	check(not rig._quiver.visible, "a crossbow carries no quiver on its back")
+	check(rig.active_bow.nocked_arrow.visible, "and it stands latched with a bolt on the rail")
+	rig.begin_draw()
+	for step in 16:
+		rig.advance_animation(1.0 / 60.0)
+	check(rig.phase == "HOLDING", "the repeater charges on its short clock")
+	var joints := rig.get_joint_positions()
+	var piece: Node3D = rig.active_bow
+	var shoulder: Vector3 = joints.right_shoulder
+	var butt: Vector3 = piece.global_transform * Vector3(0.0, 0.0, Bow.CB_BUTT_Z)
+	check(butt.distance_to(shoulder) < 0.17,
+		"the butt sits in the shoulder (%.3f m)" % butt.distance_to(shoulder))
+	var fore: Vector3 = piece.get_grip_position()
+	check(joints.left_wrist.distance_to(fore) < 0.10,
+		"the support hand is on the fore-end (%.3f m)" % joints.left_wrist.distance_to(fore))
+	var trigger: Vector3 = piece.global_transform * Bow.CB_TRIGGER
+	check(joints.right_wrist.distance_to(trigger) < 0.10,
+		"the firing hand is on the grip (%.3f m)" % joints.right_wrist.distance_to(trigger))
+	var line := (rig._aim_point - fore).normalized()
+	check(piece.get_arrow_direction().dot(line) > 0.98,
+		"the rail points down the crosshair (%.3f)" % piece.get_arrow_direction().dot(line))
+	var before: Vector3 = piece.global_position
+	var hand_before: Vector3 = joints.right_wrist
+	var muzzle: Vector3 = piece.get_arrow_direction()
+	rig.release_string()
+	# The kick peaks a fifth of the way into the trigger's own clock; sample it
+	# there rather than on the frames the stock is still moving.
+	while rig._phase_time < rig.release_seconds() * 0.22:
+		rig.advance_animation(1.0 / 480.0)
+	var axis: Vector3 = piece.global_basis.z.normalized()
+	var kicked: float = (piece.global_position - before).dot(axis)
+	var rode: float = (rig.get_joint_positions().right_wrist - hand_before).dot(axis)
+	check(kicked > 0.010, "the shot kicks the stock back into the shoulder (%.3f m)" % kicked)
+	check(rode > kicked * 0.6, "both hands ride the kick instead of leaving the piece (%.3f m)" % rode)
+	check(piece.get_arrow_direction().y > muzzle.y + 0.010,
+		"the muzzle comes up through the kick (%.3f)" % (piece.get_arrow_direction().y - muzzle.y))
+	check(not piece.nocked_arrow.visible, "and the bolt is gone off the rail")
+	var cycle := 0.0
+	while rig.phase != "READY" and cycle < 1.5:
+		rig.advance_animation(1.0 / 240.0)
+		cycle += 1.0 / 240.0
+	check(rig.phase == "READY", "the piece is back at the trigger")
+	check(cycle < 0.40, "in under half a second (%.2f s)" % cycle)
+	check(piece.nocked_arrow.visible, "with the next bolt already fed")
+	rig.queue_free()
+
 func run() -> void:
 	var holder := Node3D.new()
 	root.add_child(holder)
 	check_bows(holder)
+	check_crossbows(holder)
+	check_crossbow_hold(holder)
 	var a := Vector3(0.1, 1.2, -0.6)
 	var b := Vector3(0.0, 1.5, -0.42)
 	var beam := Geo.beam(holder, a, b, 0.02, Geo.material(Color.WHITE))
