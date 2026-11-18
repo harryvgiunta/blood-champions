@@ -471,10 +471,11 @@ Only the plan's halls are drawn, never its ways through or the add-ons cut onto
 them: `CaveRoom.room_ids()` keeps rooms at least `MIN_SIDE` metres across either
 way, which is the party's own three-body line (`SPREAD`) plus the wall margin at
 both ends and a stride of floor past each to circle round - 18 m on the built
-plan. The apses, the niches and the glades come out at 6 m to 16 m across: they
-are rooms a party walks through, and a line landing in one stands against the
-rock with the gates on top of its own posts. Every area keeps at least one hall
-in the pool, so the draw still names all eleven of them.
+plan. The niches stay out of it: a niche is three metres by four on the plan,
+twelve by sixteen on the built one, and a line landing in one stands against the
+rock with the gates on top of its own posts. Everything wider comes in - the apses
+and the glades included, at twenty-four metres across and up. Every area keeps at
+least one hall in the pool, so the draw still names all eleven of them.
 
 The plan is built at `cave_plan.SCALE`, **4**: every chamber is four times the
 area the plan draws - twice as far across - with its ceiling and the rock round it
@@ -507,10 +508,38 @@ The numbers, and why they are these numbers:
   here is a surface the eye can see and the foot fall through.
 
 How many: one assembly per `PER_ASSEMBLY` (2,400 m²) of floor, at most five, from
-a lattice of candidates - the lair gets five, a hall two, an apse what fits. The
-first is always a span wherever one fits, because a bridge over the floor is what
-this ground is for; the rest are the draw's. A ground that takes none gets none:
-a level is never half-built.
+the candidates the layout's own pattern offers - the lair gets five, a hall two,
+an apse what fits. Each slot asks for the piece its variation names and takes the
+smallest thing that fits when the ground will not. A ground that takes none gets
+none: a level is never half-built.
+
+### The four levels of each ground
+
+Neither ground is one level any more. Each is built in four variations and a run
+walks them in order: `run_director._variations` counts the islands stood per
+biome, and the count picks the variation, so crossing into the same ground twice
+fights two different levels rather than one level with a new seed.
+
+| island | the Briarwood | the Hollow Beneath |
+|---|---|---|
+| 1 | THE HIGH ROAD - a span across the ground, plinths and walls beside it | THE DEEP HALLS - the plan's biggest rooms, one high road through them |
+| 2 | THE TWIN TOWERS - two decks in the air with a span between them | THE KEEPERS' RING - the chambers round the lair and the lair itself, decks round their middles |
+| 3 | THE MOUND - a stepped mound at the island's heart, walls round it | THE TERRACES - the middling halls, stepped mounds on their floors |
+| 4 | THE SHATTERED WAY - an avenue of arches and broken walls | THE VAULTS - the smallest halls, a colonnade of arches and walls |
+
+`LAYOUTS` is a variation: the pieces a level stands *slot by slot*, and the
+`pattern` it offers its ground on - round the rim, round the heart, or along a
+road across it. The Hollow's four variations draw from four **disjoint** pools of
+chambers (`CaveRoom._pool_of`: the ring, the deep halls, the middling ones, the
+small ones), so the four cave levels are four parts of the cave and never the same
+hall twice. The weather rides with the variation too (`VARIATION_AIR`): the towers
+level is the clear cold night, the mound level the thick warm one.
+
+A mound is the piece the two ground-shaped variations stand: three dressed
+terraces, each inset and `MOUND_RISE` (1.0 m) above the one below, so it is
+climbed a jump a tier rather than ramped - and one ramp onto the first terrace, so
+the mobs come up the way a party does. The deck and the span of the tower levels
+are `TOWER_TOP` (4.2 m) up with a ramp off each side.
 
 Nothing that stands a body is put inside a footprint. The wood skips a tree where
 one stands and re-rolls a wave's post off it; in the chamber a party post, a chest

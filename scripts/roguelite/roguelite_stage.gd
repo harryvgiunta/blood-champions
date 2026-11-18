@@ -105,6 +105,30 @@ var _cave_gates: Dictionary = {}
 ## radius]` in the island's frame (`stage_relief.gd`). Nothing that stands a body
 ## is put inside one: no tree, no boulder, no wave's post.
 var _relief_sites: Array = []
+## Which of the biome's four levels this island is: 0..3, the index into
+## `VARIATIONS` the run handed this build.
+var _variation := 0
+## How thick this level's weather is, against the biome's own: the three fog veils
+## are drawn at the biome's strengths times this.
+var _fog_scale := 1.0
+
+## What each variation does to its biome's light and to the thickness of its
+## weather. A level is a place: the four levels of one biome share its palette but
+## not its sky, so a party can tell at a glance which one it has walked into. The
+## pit has no variations and so no row here - it is the arena, and it is left as
+## it was.
+const VARIATION_AIR := {
+	"wilderness": [
+		# THE HIGH ROAD: the wood as it is.
+		{"light": Color(1.0, 1.0, 1.0), "fog": 1.0},
+		# THE TWIN TOWERS: a clear, colder night under the high spans.
+		{"light": Color(0.88, 0.96, 1.1), "fog": 0.74},
+		# THE MOUND: a thick, warm night in a clearing.
+		{"light": Color(1.1, 0.98, 0.84), "fog": 1.3},
+		# THE SHATTERED WAY: a dry, pale night down the avenue.
+		{"light": Color(1.06, 0.94, 0.9), "fog": 0.86},
+	],
+}
 
 
 static func biome(biome_key: String) -> Dictionary:
@@ -114,19 +138,60 @@ static func biome(biome_key: String) -> Dictionary:
 	return BIOMES[0]
 
 
+## The biome row this island is built from: the biome's own, with this variation's
+## share of light and weather folded in, and `_fog_scale` set from it. A copy, so
+## the row every other island reads is never written to.
+func _variation_look(data: Dictionary) -> Dictionary:
+	var rows: Array = VARIATION_AIR.get(str(data.get("id", "")), [])
+	_fog_scale = 1.0
+	if rows.is_empty():
+		return data
+	var look: Dictionary = rows[_variation % rows.size()]
+	var out: Dictionary = data.duplicate()
+	out["light"] = (data.get("light", Color.WHITE) as Color) * look.get("light", Color.WHITE)
+	_fog_scale = float(look.get("fog", 1.0))
+	return out
+
+
+## The layout this island's raised ground is stood in: which of the biome's four
+## variations this is, by name (`stage_relief.VARIATIONS`). The pit has none.
+func _layout() -> String:
+	var rows: Array = Relief.VARIATIONS.get(biome_id, [])
+	if rows.is_empty():
+		return ""
+	return str(rows[_variation % rows.size()])
+
+
+## What this island is called beyond its biome: the variation's own name, for
+## anything that wants to say which of the four the party is standing on.
+func variation_name() -> String:
+	var name := _layout()
+	if name.is_empty():
+		return ""
+	return name.replace("_", " ").to_upper()
+
+
 static func centre_for(index: int) -> Vector3:
 	return Vector3(0.0, LIFT + float(absi(index)) * STAGE_SPACING, 0.0)
 
 
 ## Build (or rebuild) the island. The node is expected to have been positioned
 ## at `centre_for(stage_index)` by the caller before `build`.
-func build(biome_key: String, run_seed: int, index: int) -> void:
+##
+## `variation` picks which of the biome's four levels this is
+## (`VARIATIONS` in `stage_relief.gd`): the layout its raised ground is stood in,
+## the chamber the Hollow draws for it, and the light and air it is fought in. A
+## variation is handed round rather than rolled, so the same run that walks into
+## the Briarwood twice fights two different Briarwoods.
+func build(biome_key: String, run_seed: int, index: int, variation: int = 0) -> void:
 	biome_id = biome_key
 	stage_index = maxi(0, index)
 	seed_value = run_seed
-	var data := biome(biome_key)
+	_variation = posmod(variation, 4)
+	var data := _variation_look(biome(biome_key))
 	radius = float(data.get("radius", 34.0))
-	_rng.seed = int(run_seed) + stage_index * 7919 + str(biome_key).hash()
+	_rng.seed = int(run_seed) + stage_index * 7919 + str(biome_key).hash() \
+		+ _variation * 104729
 	_floor_phase = Vector3(_rng.randf_range(0.0, TAU), _rng.randf_range(0.0, TAU),
 		_rng.randf_range(0.0, TAU))
 	_position_on_lift()
@@ -173,11 +238,11 @@ func _build_cave_room() -> void:
 	var room = CaveRoomScript.new()
 	room.name = "CaveChamber"
 	_dressing.add_child(room)
-	var picked := CaveRoomScript.pick_room(_rng)
+	var picked := CaveRoomScript.pick_room(_rng, _variation)
 	if picked.is_empty():
 		push_error("cave island: the plan has no room to fight in")
 		return
-	room.build(picked)
+	room.build(picked, CaveRoomScript.SEED, str(_layout()))
 	_cave = room
 	radius = room.play_radius()
 
@@ -644,7 +709,7 @@ func _fog_veil(at_radius: float, data: Dictionary, strength: float) -> void:
 	fog_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	fog_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var tint: Color = data.fog
-	tint.a = strength
+	tint.a = clampf(strength * _fog_scale, 0.0, 1.0)
 	fog_material.albedo_color = tint
 	fog_material.disable_receive_shadows = true
 	fog.material_override = fog_material
@@ -743,7 +808,7 @@ func _build_relief() -> void:
 		TextureLibrary.granite_material(Color(0.54, 0.50, 0.44)),
 		TextureLibrary.paving_material(Color(0.60, 0.56, 0.50)),
 		TextureLibrary.building_material("timber", Color("82735c")),
-		seed_value + 4231)
+		seed_value + 4231, _layout())
 
 
 ## The ground the run's own fixtures already stand on, as `[point, radius]` in the

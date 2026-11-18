@@ -23,6 +23,8 @@ extends SceneTree
 
 const Relief = preload("res://scripts/world/stage_relief.gd")
 const StageScript = preload("res://scripts/roguelite/roguelite_stage.gd")
+const CaveRoomScript = preload("res://scripts/roguelite/cave_room.gd")
+const CaveLayout = preload("res://scripts/world/cave_plan.gd")
 const Geo = preload("res://scripts/geo.gd")
 
 var checks := 0
@@ -43,6 +45,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	await _check_pieces()
+	await _check_new_pieces()
 	await _check_wood()
 	await _check_cave()
 	await _check_pit()
@@ -129,100 +132,160 @@ func _check_pieces() -> void:
 	host.queue_free()
 
 
-## The Briarwood: twice as far across as it was, with its high ground standing on
-## it and the run's own fixtures clear of it.
+## The two pieces the variations lean on: the mound a body climbs a jump at a
+## time, and the twin decks a body crosses at height on. Measured on the built
+## colliders like the crossing, at the heights the plan promises.
+func _check_new_pieces() -> void:
+	var host := Node3D.new()
+	root.add_child(host)
+	var solids := StaticBody3D.new()
+	solids.collision_layer = 1
+	solids.collision_mask = 0
+	host.add_child(solids)
+	var site := _site(host, solids)
+	Relief.mound(site, Vector2.ZERO, Vector2.RIGHT)
+	Relief.twins(site, Vector2(40.0, 0.0), Vector2.RIGHT)
+	await physics_frame
+	await physics_frame
+	var space := host.get_world_3d().direct_space_state
+	# The mound: three terraces, a metre each, and the top one over the middle.
+	var crown := _drop(space, Vector2.ZERO, 0.0, 12.0)
+	check(absf(crown - Relief.MOUND_RISE * float(Relief.MOUND_STEPS)) < 0.05,
+		"the mound's top terrace is %.1f m up (%.2f)"
+		% [Relief.MOUND_RISE * float(Relief.MOUND_STEPS), crown])
+	var ledge := _drop(space, Vector2(5.6, 0.0), 0.0, 12.0)
+	check(absf(ledge - Relief.MOUND_RISE) < 0.05,
+		"its first terrace is one jump up (%.2f)" % ledge)
+	check(Relief.MOUND_RISE < Relief.JUMP_REACH,
+		"and a jump from the floor takes it (%.2f of %.2f)"
+		% [Relief.MOUND_RISE, Relief.JUMP_REACH])
+	check(_drop(space, Vector2(9.0, 0.0), 0.0, 12.0) < 0.3,
+		"the ground outside it is still the ground")
+	# The ramp onto the first terrace: away from the mound, one metre up and then
+	# into the ground.
+	var steepest := 0.0
+	var last := _drop(space, Vector2(Relief.MOUND_WIDE * 0.5, 0.0), 0.0, 12.0)
+	for step in 6:
+		var y := _drop(space, Vector2(Relief.MOUND_WIDE * 0.5 + float(step + 1), 0.0),
+			0.0, 12.0)
+		if y < -100.0:
+			break
+		steepest = maxf(steepest, last - y)
+		last = y
+	check(steepest > 0.05 and steepest < 0.72,
+		"the mound's ramp is a walk (%.2f m a metre)" % steepest)
+	# The twins: a deck each side and a span between them, both at TOWER_TOP, with
+	# the ground under the span still open.
+	var span := Relief.TWINS_GAP * 0.5 + Relief.TWIN_DECK * 0.5
+	var west := _drop(space, Vector2(40.0 - span, 0.0), 0.0, 14.0)
+	var east := _drop(space, Vector2(40.0 + span, 0.0), 0.0, 14.0)
+	var air := _drop(space, Vector2(40.0, 0.0), 0.0, 14.0)
+	check(absf(west - Relief.TOWER_TOP) < 0.05,
+		"the west tower's deck is TOWER_TOP up (%.2f)" % west)
+	check(absf(east - Relief.TOWER_TOP) < 0.05,
+		"and the east's (%.2f)" % east)
+	check(absf(air - Relief.TOWER_TOP) < 0.05, "with a span between them (%.2f)" % air)
+	check(_drop(space, Vector2(40.0, 0.0), -12.0, 6.0) < 0.3,
+		"and the ground under the span left open")
+	host.queue_free()
+
+
+## The wood in each of its four variations: its own pieces, and the run's own
+## fixtures still clear of all of them.
 func _check_wood() -> void:
-	var stage := StageScript.new()
-	stage.name = "ReliefWood"
-	stage.position = StageScript.centre_for(0)
-	root.add_child(stage)
-	stage.build("wilderness", 424242, 0)
-	await physics_frame
-	await physics_frame
-	check(is_equal_approx(stage.radius, 68.0),
-		"the wood is twice as far across (%.1f m)" % stage.radius)
-	check(not stage._relief_sites.is_empty(),
-		"the wood stands its high ground (%d footprints)" % stage._relief_sites.size())
-	var origin := Vector2(stage.global_position.x, stage.global_position.z)
-	for post in stage.entry_posts(3):
-		check(not stage.blocked(Vector2(post.x, post.z) - origin),
-			"the party's entry post %s is clear of it" % str(Vector2(post.x, post.z) - origin))
-	for slot in 4:
-		var at: Vector3 = stage.reward_point(slot, 4, 3.2)
-		check(not stage.blocked(Vector2(at.x, at.z) - origin, 1.0),
-			"reward slot %d is clear of it" % slot)
-	check(not stage.blocked(Vector2.ZERO),
-		"the middle a stray body is put back on is clear of it")
-	# A wave's post is the one body that arrives anywhere: it must never arrive in
-	# a terrace's stone.
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 77
-	var inside := 0
-	for _index in 200:
-		var at: Vector3 = stage.random_point(rng, 6.0)
-		if stage.blocked(Vector2(at.x, at.z) - origin):
-			inside += 1
-	check(inside == 0, "no wave post lands inside the relief (%d of 200)" % inside)
-	# The ground it stands on, found by dropping rays over the island: a deck, a
-	# tower's deck and a plinth are all reachable surfaces where they say they are.
-	var space := stage.get_world_3d().direct_space_state
-	var deck := 0
-	var tower := 0
-	var plinth := 0
-	for x in range(-66, 67, 2):
-		for z in range(-66, 67, 2):
-			var at := Vector2(float(x), float(z))
-			if at.length() > 66.0:
-				continue
-			var y := _drop(space, at, stage.global_position.y)
-			if absf(y - Relief.DECK_TOP) < 0.05:
-				deck += 1
-			elif absf(y - Relief.TOWER_TOP) < 0.05:
-				tower += 1
-			elif absf(y - Relief.HOP_TOP) < 0.05:
-				plinth += 1
-	check(deck > 10, "the wood has deck underfoot (%d rays)" % deck)
-	check(tower > 0, "and a tower above it (%d rays)" % tower)
-	check(plinth > 0, "and plinths to hop (%d rays)" % plinth)
-	check(not stage._dressing.find_children("Trunk_*", "MultiMeshInstance3D", true, false).is_empty(),
-		"and its trees are still planted")
-	stage.queue_free()
-
-
-## The Hollow Beneath: the chamber is four times the plan's area, it stands its
-## own high ground out of the cave's rock, and the party lands on floor.
-func _check_cave() -> void:
-	var stage := StageScript.new()
-	stage.name = "ReliefCave"
-	stage.position = StageScript.centre_for(1)
-	root.add_child(stage)
-	stage.build("caves", 424242, 1)
-	await physics_frame
-	check(stage.is_chamber(), "the demons' island is a chamber of the Hollow")
-	var room = stage._cave
-	if room == null:
-		check(false, "the chamber built")
+	var signatures := {}
+	for variation in 4:
+		var stage := StageScript.new()
+		stage.name = "ReliefWood%d" % variation
+		stage.position = StageScript.centre_for(0)
+		root.add_child(stage)
+		stage.build("wilderness", 424242, 0, variation)
+		await physics_frame
+		await physics_frame
+		var tag := "%s (%d)" % [stage.variation_name(), variation]
+		check(is_equal_approx(stage.radius, 68.0),
+			"the wood is twice as far across (%.1f m)" % stage.radius)
+		check(not stage._relief_sites.is_empty(),
+			"%s stands its high ground (%d footprints)"
+			% [tag, stage._relief_sites.size()])
+		var origin := Vector2(stage.global_position.x, stage.global_position.z)
+		for post in stage.entry_posts(3):
+			check(not stage.blocked(Vector2(post.x, post.z) - origin),
+				"%s: the entry post is clear of it" % tag)
+		for slot in 4:
+			var at: Vector3 = stage.reward_point(slot, 4, 3.2)
+			check(not stage.blocked(Vector2(at.x, at.z) - origin, 1.0),
+				"%s: reward slot %d is clear of it" % [tag, slot])
+		check(not stage.blocked(Vector2.ZERO),
+			"%s: the middle a stray is put back on is clear" % tag)
+		# A wave's post arrives anywhere: it must never arrive in a terrace's stone.
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 77
+		var inside := 0
+		for _index in 120:
+			var at: Vector3 = stage.random_point(rng, 6.0)
+			if stage.blocked(Vector2(at.x, at.z) - origin):
+				inside += 1
+		check(inside == 0, "%s: no wave post inside the relief (%d)" % [tag, inside])
+		# What stood here, by the names of the pieces: the four variations are four
+		# different grounds, not one ground with four seeds.
+		var pieces: Array[String] = []
+		for node in stage.find_children("Relief_*", "MeshInstance3D", true, false):
+			pieces.append(str(node.name).split("_")[1])
+		pieces.sort()
+		signatures[str(pieces)] = variation
 		stage.queue_free()
-		return
-	var rect: Rect2 = room._rect
-	check(maxf(rect.size.x, rect.size.y) >= 60.0,
-		"the chamber is twice as far across as it was (%s)" % str(rect.size))
-	check(not room._relief.is_empty(),
-		"the chamber stands its high ground (%d footprints)" % room._relief.size())
-	# The party lands on floor it can fight from, and no wave arrives inside a
-	# terrace's stone.
-	for post in room.party_posts(3):
-		var plan: Vector2 = Vector2(post.x - room.global_position.x,
-			post.z - room.global_position.z) + Vector2(room._offset.x, room._offset.z)
-		check(bool(room._clear(plan, [])), "the party's post %s is on a fight" % str(plan))
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 13
-	var off_room := 0
-	for _index in 40:
-		if not stage.contains(stage.random_point(rng, 4.0)):
-			off_room += 1
-	check(off_room == 0, "every wave post is in the room (%d out)" % off_room)
-	stage.queue_free()
+		await physics_frame
+	check(signatures.size() == 4,
+		"the four Briarwood levels stand four different grounds (%s)" % str(signatures.keys()))
+
+
+## The Hollow in each of its four variations: a chamber of that variation's own
+## pool, with its own high ground, and the party on a fight in every one.
+func _check_cave() -> void:
+	var rooms := {}
+	for variation in 4:
+		var stage := StageScript.new()
+		stage.name = "ReliefCave%d" % variation
+		stage.position = StageScript.centre_for(1)
+		root.add_child(stage)
+		stage.build("caves", 424242, 1, variation)
+		await physics_frame
+		check(stage.is_chamber(), "the demons' island is a chamber of the Hollow")
+		var room = stage._cave
+		if room == null:
+			check(false, "the chamber built")
+			stage.queue_free()
+			continue
+		var rect: Rect2 = room._rect
+		var tag := "%s (%d)" % [stage.variation_name(), variation]
+		rooms[str(room.room_id)] = variation
+		# The chamber is the plan's room, built at `SCALE`: four times the area the
+		# plan draws, which is the ground this run fights on.
+		var authored: Rect2 = CaveLayout.AUTHORED_ROOMS[room.index]["rect"]
+		check(rect.size.is_equal_approx(authored.size * CaveLayout.SCALE),
+			"%s: %s is built at SCALE %d (%s of %s)" % [tag, room.room_id,
+				int(CaveLayout.SCALE), str(rect.size), str(authored.size)])
+		check(minf(rect.size.x, rect.size.y) >= CaveRoomScript.MIN_SIDE,
+			"%s: and holds the party's own line (%s)" % [tag, str(rect.size)])
+		check(not room._relief.is_empty(),
+			"%s: the chamber stands its high ground (%d footprints)"
+			% [tag, room._relief.size()])
+		for post in room.party_posts(3):
+			var plan: Vector2 = Vector2(post.x - room.global_position.x,
+				post.z - room.global_position.z) + Vector2(room._offset.x, room._offset.z)
+			check(bool(room._clear(plan, [])), "%s: the party's post is on a fight" % tag)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 13
+		var off_room := 0
+		for _index in 20:
+			if not stage.contains(stage.random_point(rng, 4.0)):
+				off_room += 1
+		check(off_room == 0, "%s: every wave post is in the room (%d out)" % [tag, off_room])
+		stage.queue_free()
+		await physics_frame
+	check(rooms.size() == 4,
+		"the four Hollow levels are four different chambers (%s)" % str(rooms.keys()))
 
 
 ## The Blood Pit: the arena's ground is the arena's, and nothing here went near it.

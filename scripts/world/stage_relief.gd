@@ -31,6 +31,10 @@ extends RefCounted
 
 const VillageKit = preload("res://scripts/world/village_kit.gd")
 
+## The lamp a tower deck carries, made once for the process and shared by every
+## deck every level stands.
+static var _lamp_material: StandardMaterial3D = null
+
 ## How high one jump from level ground reaches: 7 m/s up, 20 m/s² down.
 const JUMP_REACH := 1.22
 ## A plinth to hop onto, the tread above it, a deck and a tower's own deck.
@@ -69,15 +73,68 @@ const PER_ASSEMBLY := 2400.0
 ## axis, ramps included. What has to be clear for it to stand at all.
 const EXTENT := {
 	"crossing": [34.0, 8.0],
+	"twins": [40.0, 8.0],
+	"mound": [16.0, 16.0],
 	"tower": [20.0, 8.0],
 	"stair": [14.0, 6.0],
 	"arch": [12.0, 6.0],
 	"ruin": [16.0, 5.0],
 }
-## What each kind of assembly is worth trying: the bridge first wherever the
-## ground takes it, and the smallest piece last, so a chamber too tight for a high
-## road still gets its plinths and its wall.
-const ORDER := ["crossing", "tower", "stair", "arch", "ruin"]
+## What a slot falls back to when the piece its layout names does not fit where
+## the ground offers room: the smallest thing first, so a tight chamber still gets
+## its walls and its plinths instead of nothing.
+const FALLBACK := ["arch", "ruin", "stair", "tower", "mound", "crossing", "twins"]
+## A mound's terraces: how wide the first one is, how far each above it is inset,
+## and how high each one stands over the ground. The riser is under `JUMP_REACH`,
+## so the whole mound is climbed one jump a tier and the widest ledge is the one a
+## body fights from.
+const MOUND_WIDE := 13.0
+const MOUND_INSET := 1.9
+const MOUND_RISE := 1.0
+const MOUND_STEPS := 3
+## The two towers of a `twins`, edge to edge.
+const TWINS_GAP := 10.0
+const TWIN_DECK := 5.6
+
+## The four levels each open ground is built in, by the name the variation walks.
+## A variation is not a colour or a seed: it is a *layout* - which pieces stand,
+## how many, and where - so a party that crosses into the same biome twice fights
+## two different levels.
+const VARIATIONS := {
+	"wilderness": ["high_road", "twin_towers", "mound", "shattered_way"],
+	"caves": ["gallery", "keepers_ring", "terraces", "vaults"],
+}
+## What each layout stands, slot by slot: the piece a slot wants first, and the
+## pieces it will take instead when the ground is too tight for that one. `pattern`
+## is where the layout offers its ground - `ring` round the rim, `inner` round the
+## heart, `line` along a road across it - and `scale` is how the ground's own share
+## of assemblies is adjusted: an avenue wants more pieces than a mound does.
+const LAYOUTS := {
+	# THE HIGH ROAD: a span across the ground with plinths and walls beside it.
+	"high_road": {"pattern": "ring", "scale": 1.0,
+		"plan": ["crossing", "stair", "ruin", "arch"]},
+	# THE TWIN TOWERS: two decks in the air with a span between them.
+	"twin_towers": {"pattern": "ring", "scale": 0.9,
+		"plan": ["twins", "stair", "arch", "ruin"]},
+	# THE MOUND: a stepped terrace at the ground's heart, walls round it.
+	"mound": {"pattern": "inner", "scale": 0.9,
+		"plan": ["mound", "stair", "ruin", "arch"]},
+	# THE SHATTERED WAY: an avenue of arches and broken walls - cover, not height.
+	"shattered_way": {"pattern": "line", "scale": 1.2,
+		"plan": ["arch", "ruin", "arch", "stair"]},
+	# THE DEEP HALLS: one high road, plinths beside it.
+	"gallery": {"pattern": "ring", "scale": 1.0,
+		"plan": ["crossing", "arch", "stair", "ruin"]},
+	# THE KEEPERS' RING: decks in the air round the chamber's middle.
+	"keepers_ring": {"pattern": "inner", "scale": 1.1,
+		"plan": ["twins", "tower", "arch", "ruin"]},
+	# THE TERRACES: stepped mounds on the chamber's floor.
+	"terraces": {"pattern": "inner", "scale": 1.0,
+		"plan": ["mound", "mound", "stair", "ruin"]},
+	# THE VAULTS: a colonnade of arches and walls, the old workings' way.
+	"vaults": {"pattern": "line", "scale": 1.25,
+		"plan": ["arch", "ruin", "arch", "stair"]},
+}
 
 
 ## What one island's relief is built into and out of: the node the meshes hang
@@ -131,13 +188,15 @@ class Site:
 
 # --- the two grounds ---------------------------------------------------------
 
-## The wood's relief: assemblies spread round the island's ring, each turned
-## across it so its span reads from the middle of the map. `keep` is what the run
-## has already claimed - the party's own entry line, the reward cluster the chests
-## and gates stand in, and the middle a stray body is put back on. Returns every
-## footprint, `[centre, radius]` in the island's frame.
+## The wood's relief in one of its four variations (`VARIATIONS["wilderness"]`).
+## `layout` names which pieces stand and how they are spread - a ring of them round
+## the island's rim, a road across it, or a cluster at its heart. `keep` is what
+## the run has already claimed - the party's own entry line, the reward cluster the
+## chests and gates stand in, and the middle a stray body is put back on. Returns
+## every footprint, `[centre, radius]` in the island's frame.
 static func wood(host: Node3D, solids: StaticBody3D, radius: float, keep: Array,
-		mass: Material, walk: Material, frame: Material, seed_value: int) -> Array:
+		mass: Material, walk: Material, frame: Material, seed_value: int,
+		layout: String = "high_road") -> Array:
 	var site := _site(host, solids, mass, walk, frame, seed_value, keep)
 	site.ground = func(_x: float, _z: float) -> float: return 0.0
 	# A body that strays is set down in the middle of the map: the turf has to be
@@ -145,54 +204,131 @@ static func wood(host: Node3D, solids: StaticBody3D, radius: float, keep: Array,
 	# a stride short of the treeline.
 	var edge := radius - 7.0
 	site.within = func(point: Vector2) -> bool: return point.length() <= edge
-	var want := clampi(roundi(PI * radius * radius / PER_ASSEMBLY), 2, 5)
-	var candidates: Array = []
-	var spokes := 24
-	for index in spokes:
-		var angle := TAU * float(index) / float(spokes) + site.rng.randf_range(-0.11, 0.11)
-		var distance := radius * 0.56 + site.rng.randf_range(-4.0, 4.0)
-		var at := Vector2(cos(angle), sin(angle)) * distance
-		# Across the ring rather than out of it: a span that walks round the island
-		# is a span from almost anywhere on it.
-		candidates.append([at, Vector2(-sin(angle), cos(angle))])
-	_shuffle(candidates, site.rng)
-	_lay(site, want, candidates)
+	var shape := _layout(layout)
+	var want := clampi(roundi(PI * radius * radius / PER_ASSEMBLY * float(shape["scale"])),
+		2, 5)
+	_lay(site, want, _wood_candidates(site, radius, str(shape["pattern"])), shape["plan"])
 	return site.claims
 
 
-## The Hollow's relief for one chamber, in the plan's frame: the same assemblies,
-## stood out of the cave's own rock on the ground the plan already laid, clear of
-## the ways out, the lights and props the plan places and the party's own line.
+## Where a wood variation offers its ground: a ring of sites round the island's
+## rim, a road across it, or a cluster at its heart - each site a point and the
+## axis a piece would be turned on.
+static func _wood_candidates(site: Site, radius: float, pattern: String) -> Array:
+	var candidates: Array = []
+	match pattern:
+		"line":
+			# A road across the island, walked at an angle the seed picks, with the
+			# pieces set off its shoulders so it stays a road a body walks.
+			var bearing := site.rng.randf_range(0.0, TAU)
+			var along := Vector2(cos(bearing), sin(bearing))
+			var across := Vector2(-along.y, along.x)
+			for step in 9:
+				var reach := (float(step) / 8.0 - 0.5) * radius * 1.16
+				var shoulder := across * (4.6 if step % 2 == 0 else -4.6)
+				candidates.append([along * reach + shoulder, along])
+		"inner":
+			# Round the heart of the island, off the middle the stray rule keeps.
+			var spokes := 8
+			for index in spokes:
+				var angle := TAU * float(index) / float(spokes) \
+					+ site.rng.randf_range(-0.09, 0.09)
+				var distance := radius * 0.40 + site.rng.randf_range(-3.0, 3.0)
+				candidates.append([Vector2(cos(angle), sin(angle)) * distance,
+					Vector2(-sin(angle), cos(angle))])
+		_:
+			# Round the rim, each piece turned across the ring: a span that walks
+			# round the island is a span from almost anywhere on it.
+			var spokes := 24
+			for index in spokes:
+				var angle := TAU * float(index) / float(spokes) \
+					+ site.rng.randf_range(-0.11, 0.11)
+				var distance := radius * 0.56 + site.rng.randf_range(-4.0, 4.0)
+				candidates.append([Vector2(cos(angle), sin(angle)) * distance,
+					Vector2(-sin(angle), cos(angle))])
+	_shuffle(candidates, site.rng)
+	return candidates
+
+
+## The Hollow's relief for one chamber in one of its four variations
+## (`VARIATIONS["caves"]`), in the plan's frame: the same assemblies, stood out of
+## the cave's own rock on the ground the plan already laid, clear of the ways out,
+## the lights and props the plan places and the party's own line.
 ## `inner` is the room's floor inset by the wall margin; `keep` is
 ## `[point, radius]` the room has already spoken for. The dripstone grown in the
 ## room is the caller's to leave out of `keep` or not: it is rock, and a terrace is
 ## built out of rock.
 static func cave(host: Node3D, solids: StaticBody3D, inner: Rect2, keep: Array,
 		ground: Callable, mass: Material, walk: Material, frame: Material,
-		seed_value: int) -> Array:
+		seed_value: int, layout: String = "gallery") -> Array:
 	var site := _site(host, solids, mass, walk, frame, seed_value, keep)
 	site.ground = ground
 	site.within = func(point: Vector2) -> bool: return inner.has_point(point)
+	var shape := _layout(layout)
+	# Two pieces at the least: a hall with nothing on its floor but one arch is not
+	# a level, and the fallbacks will always find something that fits a small hall.
+	var want := clampi(roundi(inner.get_area() / PER_ASSEMBLY * float(shape["scale"])),
+		2, 5)
+	_lay(site, want, _cave_candidates(site, inner, str(shape["pattern"])), shape["plan"])
+	return site.claims
+
+
+## Where a chamber variation offers its ground, in the plan's frame: round the
+## room's own middle, along the hall's long axis, or across the cell lattice of a
+## hall too big for either.
+static func _cave_candidates(site: Site, inner: Rect2, pattern: String) -> Array:
 	# Along the room rather than across it: a high road runs the way the hall does,
 	# and its ramps land on floor that is there.
 	var axis := Vector2(1.0, 0.0) if inner.size.x >= inner.size.y else Vector2(0.0, 1.0)
-	var want := clampi(roundi(inner.get_area() / PER_ASSEMBLY), 1, 5)
-	# One candidate a cell of a 26 m grid, so a hall the size of the lair is asked
-	# for several and a niche-sized room is asked for one.
-	var cell := 26.0
-	var cols := maxi(1, roundi(inner.size.x / cell))
-	var rows := maxi(1, roundi(inner.size.y / cell))
+	var middle := inner.get_center()
+	var half := inner.size * 0.5
 	var candidates: Array = []
-	for row in rows:
-		for col in cols:
-			var at := Vector2(
-				inner.position.x + inner.size.x * (float(col) + 0.5) / float(cols),
-				inner.position.y + inner.size.y * (float(row) + 0.5) / float(rows))
-			at += Vector2(site.rng.randf_range(-3.0, 3.0), site.rng.randf_range(-3.0, 3.0))
-			candidates.append([at, axis])
+	match pattern:
+		"line":
+			# The hall's own length, piece by piece off its shoulders.
+			var steps := 5
+			for step in steps:
+				var reach := (float(step) / float(maxi(1, steps - 1)) - 0.5) * 1.15
+				var shoulder := Vector2(-axis.y, axis.x) * (minf(half.x, half.y) * 0.3
+					* (1.0 if step % 2 == 0 else -1.0))
+				candidates.append([middle + axis * (reach * maxf(half.x, half.y)) + shoulder,
+					axis])
+		"inner":
+			# A ring round the middle rather than on it: a keeper's blood ring, the
+			# master's altar and a stray's drop point all stand at a hall's centre.
+			var spokes := 8
+			for index in spokes:
+				var angle := TAU * float(index) / float(spokes) \
+					+ site.rng.randf_range(-0.12, 0.12)
+				var at := middle + Vector2(cos(angle) * half.x, sin(angle) * half.y) * 0.38
+				candidates.append([at, axis])
+		_:
+			# One candidate a cell of a 26 m grid, so a hall the size of the lair is
+			# asked for several and a niche-sized room is asked for one - and the
+			# middle itself, which is where a span across a hall belongs. The pieces
+			# here are turned *across* the hall: its length is where the party's own
+			# line stands, and a span along it would land on the bodies.
+			var across := Vector2(axis.y, axis.x)
+			var cell := 26.0
+			var cols := maxi(1, roundi(inner.size.x / cell))
+			var rows := maxi(1, roundi(inner.size.y / cell))
+			candidates.append([middle, across])
+			for row in rows:
+				for col in cols:
+					var at := Vector2(
+						inner.position.x + inner.size.x * (float(col) + 0.5) / float(cols),
+						inner.position.y + inner.size.y * (float(row) + 0.5) / float(rows))
+					at += Vector2(site.rng.randf_range(-3.0, 3.0),
+						site.rng.randf_range(-3.0, 3.0))
+					candidates.append([at, across])
 	_shuffle(candidates, site.rng)
-	_lay(site, want, candidates)
-	return site.claims
+	return candidates
+
+
+## A layout by name: the four variations of each ground are a ring, a heart, a
+## road and a lattice, and the row says which.
+static func _layout(name: String) -> Dictionary:
+	return (LAYOUTS.get(name, LAYOUTS["high_road"]) as Dictionary).duplicate()
 
 
 ## A site with everything but its ground and its shape: the two grounds differ in
@@ -211,34 +347,48 @@ static func _site(host: Node3D, solids: StaticBody3D, mass: Material, walk: Mate
 	return site
 
 
-## Stand `want` assemblies on the candidates that will take them: for each spot
-## the largest kind that is clear there, then the next spot. A ground too tight
-## for any of them is a ground that gets no relief - never a half-built one.
+## Stand `want` assemblies on the candidates that will take them, slot by slot
+## from the layout's plan: each slot asks for the piece its layout names, and takes
+## the smallest thing that fits when the ground will not take that one. A ground
+## too tight for any of them is a ground that gets no relief - never a half-built
+## one.
 ##
-## The first assembly is always a span wherever one fits, because a bridge across
-## the floor is what this ground is for; after that the kinds are the draw's, so a
-## level is a high road and then whatever else its ground took - a tower, the
-## plinths, an arch, a wall.
-static func _lay(site: Site, want: int, candidates: Array) -> void:
+## The plan is what makes a variation a level rather than a seed: two slots of the
+## same layout stand the same two pieces, wherever the ground happens to offer for
+## them, so a party that walks into the same biome twice fights a different shape
+## of ground each time and can still learn what the shape means.
+static func _lay(site: Site, want: int, candidates: Array, plan: Array) -> void:
+	if plan.is_empty():
+		return
+	for slot in want:
+		# The piece the layout names is looked for over the whole ground before
+		# anything else is allowed to stand in its place: a level that fell back at
+		# the first site would be a level without its signature.
+		var first := str(plan[slot % plan.size()])
+		if _stand(site, candidates, first):
+			continue
+		for kind in FALLBACK:
+			if str(kind) == first:
+				continue
+			if _stand(site, candidates, str(kind)):
+				break
+
+
+## Stand one piece of `kind` at the first site that will take it. Whether it stood
+## anywhere at all.
+static func _stand(site: Site, candidates: Array, kind: String) -> bool:
+	var extent: Array = EXTENT[kind]
 	for candidate in candidates:
-		if site.built >= want:
-			return
 		var at: Vector2 = candidate[0]
 		var axis: Vector2 = candidate[1]
-		var kinds: Array = ORDER.duplicate()
-		_shuffle(kinds, site.rng)
-		if not site.built_kinds.has("crossing"):
-			kinds.erase("crossing")
-			kinds.push_front("crossing")
-		for kind in kinds:
-			var extent: Array = EXTENT[str(kind)]
-			if not _clear(site, at, axis, float(extent[0]), float(extent[1])):
-				continue
-			site.index += 1
-			_build(site, str(kind), at, axis)
-			site.built_kinds.append(str(kind))
-			site.built += 1
-			break
+		if not _clear(site, at, axis, float(extent[0]), float(extent[1])):
+			continue
+		site.index += 1
+		_build(site, kind, at, axis)
+		site.built_kinds.append(kind)
+		site.built += 1
+		return true
+	return false
 
 
 ## Whether a piece `along` by `across` on `axis`, centred here, is all on floor
@@ -268,6 +418,10 @@ static func _build(site: Site, kind: String, at: Vector2, axis: Vector2) -> void
 	match kind:
 		"crossing":
 			crossing(site, at, axis)
+		"twins":
+			twins(site, at, axis)
+		"mound":
+			mound(site, at, axis)
 		"tower":
 			tower(site, at)
 		"stair":
@@ -321,40 +475,137 @@ static func crossing(site: Site, centre: Vector2, axis: Vector2) -> void:
 
 ## A deck on four posts at `TOWER_TOP`, a rail round three sides of it and one
 ## ramp: the high ground that sees the whole level, and open underneath, so a
-## party can be under it as well as on it.
-static func tower(site: Site, centre: Vector2) -> void:
+## party can be under it as well as on it. The ramp leaves along `axis`.
+static func tower(site: Site, centre: Vector2, axis: Vector2 = Vector2.RIGHT) -> void:
 	var m := VillageKit.Merged.new()
-	var deck := 5.6
-	var half := deck * 0.5
+	var yaw := -axis.normalized().angle()
+	var out := _turn(Vector2.RIGHT, yaw)
+	var top := _post_deck(site, m, centre, yaw, [Vector2.RIGHT])
+	climb(site, m, centre + out * (TWIN_DECK * 0.5), out, top)
+	m.commit(site.host, site.label("Tower"))
+	site.claim(centre, TWIN_DECK * 0.5 + TOWER_TOP * RAMP_RUN * 0.7)
+	site.claim(centre + out * (TWIN_DECK * 0.5 + TOWER_TOP * RAMP_RUN * 0.5),
+		TOWER_TOP * RAMP_RUN * 0.5 + 1.5)
+
+
+## Two decks in the air with a span between them, a ramp off each outer side: the
+## level a fight is won at height on. The ground under the span stays open, and the
+## only ways up are the two ramps.
+static func twins(site: Site, centre: Vector2, axis: Vector2) -> void:
+	var m := VillageKit.Merged.new()
+	var along := axis.normalized()
+	var yaw := -along.angle()
+	var half := TWIN_DECK * 0.5
+	var span := TWINS_GAP * 0.5 + half
+	var a := centre - along * span
+	var b := centre + along * span
+	# Each deck is open on both its long sides: toward the span, and toward its own
+	# ramp. The two decks and the span between them are one road in the air.
+	var top_a := _post_deck(site, m, a, yaw, [Vector2.RIGHT, Vector2.LEFT])
+	var top_b := _post_deck(site, m, b, yaw, [Vector2.RIGHT, Vector2.LEFT])
+	_plane(site, m, a + along * half, top_a, b - along * half, top_b, SPAN_WIDTH, SLAB)
+	_rails(site, m, a + along * half, top_a, b - along * half, top_b, SPAN_WIDTH)
+	climb(site, m, a - along * half, -along, top_a)
+	climb(site, m, b + along * half, along, top_b)
+	m.commit(site.host, site.label("Twins"))
+	site.claim(a, half + TOWER_TOP * RAMP_RUN * 0.7)
+	site.claim(b, half + TOWER_TOP * RAMP_RUN * 0.7)
+	site.claim(centre, TWINS_GAP * 0.5 + 1.5)
+
+
+## A stepped mound: three dressed terraces, each inset from the one below and a
+## metre above it - one jump a tier, so the whole mound is climbed rather than
+## ramped, and a body that takes the top has the floor under it. One ramp reaches
+## the first terrace, so the mobs come up the way a party does; the two above it
+## are a jump each, which is what makes the top a perch.
+static func mound(site: Site, centre: Vector2, axis: Vector2) -> void:
+	var m := VillageKit.Merged.new()
+	var along := axis.normalized()
+	var yaw := -along.angle()
+	var out := _turn(Vector2.RIGHT, yaw)
+	var first := 0.0
+	for step in MOUND_STEPS:
+		var side := MOUND_WIDE - MOUND_INSET * 2.0 * float(step)
+		var top := block(site, m, centre, Vector2(side, side),
+			MOUND_RISE * float(step + 1), yaw)
+		if step == 0:
+			first = top
+	climb(site, m, centre + out * (MOUND_WIDE * 0.5), out, first)
+	# A pilaster on each corner of the top terrace: the edge a body reads as built.
+	var crown := MOUND_WIDE * 0.5 - MOUND_INSET * 2.0 * float(MOUND_STEPS - 1) - 0.5
+	var crown_top := site.height(centre.x, centre.y) + MOUND_RISE * float(MOUND_STEPS)
+	for corner in [Vector2(-1.0, -1.0), Vector2(1.0, -1.0), Vector2(1.0, 1.0),
+			Vector2(-1.0, 1.0)]:
+		_pilaster(site, m, centre + _turn(Vector2(corner) * crown, yaw), crown_top, yaw)
+	m.commit(site.host, site.label("Mound"))
+	site.claim(centre, MOUND_WIDE * 0.5 + 2.5)
+
+
+## The slab and posts of a tower and the rail round every side `open` does not
+## name, in the deck's own frame: RIGHT is the side a ramp or a span leaves by.
+## Returns the top the deck is walked on.
+static func _post_deck(site: Site, m: VillageKit.Merged, centre: Vector2, yaw: float,
+		open: Array) -> float:
+	var half := TWIN_DECK * 0.5
 	var top := site.height(centre.x, centre.y) + TOWER_TOP
 	# The deck: a slab, not a block, so the ground under it is a place to stand.
-	var slab := Vector3(deck, 0.42, deck)
+	var slab := Vector3(TWIN_DECK, 0.42, TWIN_DECK)
 	var slab_at := Vector3(centre.x, top - 0.21, centre.y)
-	VillageKit.add_box(m, slab, slab_at, site.walk)
-	VillageKit.add_collider(site.solids, Transform3D.IDENTITY, slab, slab_at)
+	VillageKit.add_box(m, slab, slab_at, site.walk, yaw)
+	VillageKit.add_collider(site.solids, Transform3D.IDENTITY, slab, slab_at, yaw)
 	# Its four posts, footed under the lowest ground the deck covers.
 	for corner in [Vector2(-1.0, -1.0), Vector2(1.0, -1.0), Vector2(1.0, 1.0),
 			Vector2(-1.0, 1.0)]:
-		var at: Vector2 = centre + Vector2(corner) * (half - 0.4)
+		var at: Vector2 = centre + _turn(Vector2(corner) * (half - 0.4), yaw)
 		var low := site.foot(at, Vector2(1.0, 1.0)) - 0.4
 		var foot := Vector3(at.x, low, at.y)
-		var head := Vector3(at.x, top - 0.42, at.y)
-		VillageKit.add_beam(m, foot, head, 0.30, site.frame, 6)
+		VillageKit.add_beam(m, foot, Vector3(at.x, top - 0.42, at.y), 0.30, site.frame, 6)
 		VillageKit.add_post_collider(site.solids, Transform3D.IDENTITY, 0.32,
 			top - 0.42 - low, foot)
-	# The rail: a kerb and a rope round three sides, the ramp's side left open.
-	for side in [Vector2(0.0, -1.0), Vector2(0.0, 1.0), Vector2(-1.0, 0.0)]:
-		var at: Vector2 = centre + Vector2(side) * (half - 0.12)
-		var size: Vector3 = Vector3(deck - 0.24, PILASTER, 0.24) if Vector2(side).x == 0.0 \
-			else Vector3(0.24, PILASTER, deck - 0.24)
+	# The rail: a kerb round every side the piece is not entered by, so a body can
+	# still be pushed off the one it is.
+	for side in [Vector2.RIGHT, Vector2.LEFT, Vector2(0.0, -1.0), Vector2(0.0, 1.0)]:
+		if _listed(open, side):
+			continue
+		var at: Vector2 = centre + _turn(Vector2(side) * (half - 0.12), yaw)
+		var size: Vector3 = Vector3(TWIN_DECK - 0.24, PILASTER, 0.24) if Vector2(side).x == 0.0 \
+			else Vector3(0.24, PILASTER, TWIN_DECK - 0.24)
 		var rail_at := Vector3(at.x, top + PILASTER * 0.5, at.y)
-		VillageKit.add_box(m, size, rail_at, site.frame)
-		VillageKit.add_collider(site.solids, Transform3D.IDENTITY, size, rail_at)
-	climb(site, m, centre + Vector2(half, 0.0), Vector2.RIGHT, top)
-	m.commit(site.host, site.label("Tower"))
-	site.claim(centre, half + TOWER_TOP * RAMP_RUN * 0.7)
-	site.claim(centre + Vector2(half + TOWER_TOP * RAMP_RUN * 0.5, 0.0),
-		TOWER_TOP * RAMP_RUN * 0.5 + 1.5)
+		VillageKit.add_box(m, size, rail_at, site.frame, yaw)
+		VillageKit.add_collider(site.solids, Transform3D.IDENTITY, size, rail_at, yaw)
+	# A lamp on the corner the deck is not entered by: four metres up in a night
+	# wood the ground's own light is behind the canopy, and a deck nobody can see is
+	# a deck nobody stands on. It is the level's landmark from across the map too.
+	_lamp(site, m, centre + _turn(Vector2(-1.0, 1.0) * (half - 0.62), yaw), top)
+	return top
+
+
+## A lamp on a deck: a thin post, the globe of it and the light itself, stood in
+## the host's own frame the way the deck's stone is.
+static func _lamp(site: Site, m: VillageKit.Merged, at: Vector2, top: float) -> void:
+	var foot := Vector3(at.x, top, at.y)
+	VillageKit.add_beam(m, foot, foot + Vector3(0.0, 1.28, 0.0), 0.05, site.frame, 4)
+	VillageKit.add_ball(m, 0.17, foot + Vector3(0.0, 1.4, 0.0), _glow())
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.84, 0.58)
+	light.light_energy = 1.5
+	light.omni_range = 14.0
+	light.shadow_enabled = false
+	light.position = foot + Vector3(0.0, 1.4, 0.0)
+	site.host.add_child(light)
+
+
+## The lamp's own warm globe, made once for every deck the level stands.
+static func _glow() -> StandardMaterial3D:
+	if _lamp_material != null:
+		return _lamp_material
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(1.0, 0.82, 0.52)
+	material.emission_enabled = true
+	material.emission = Color(1.0, 0.62, 0.26)
+	material.emission_energy_multiplier = 1.6
+	_lamp_material = material
+	return material
 
 
 ## Three plinths a body hops, and the landing they reach: the way up that needs no
@@ -519,6 +770,22 @@ static func _pilaster(site: Site, m: VillageKit.Merged, at: Vector2, top: float,
 
 
 # --- helpers -----------------------------------------------------------------
+
+## A point of a deck's own frame in the ground's, turned by the same yaw the
+## deck's boxes are: `(x, z)` about +Y, the way `Basis(UP, yaw)` turns them.
+static func _turn(local: Vector2, yaw: float) -> Vector2:
+	return Vector2(local.x * cos(yaw) + local.y * sin(yaw),
+		-local.x * sin(yaw) + local.y * cos(yaw))
+
+
+## Whether one of a deck's four sides is in the list of the sides it is entered
+## by.
+static func _listed(sides: Array, side: Vector2) -> bool:
+	for entry in sides:
+		if Vector2(entry).distance_to(side) < 0.01:
+			return true
+	return false
+
 
 ## Fisher-Yates on the site's own stream: the layout of a level is a function of
 ## its seed, so a rebuild - a biome change, a new depth block, a regression - is

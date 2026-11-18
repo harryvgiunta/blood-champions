@@ -119,6 +119,9 @@ var _stops: Array = []
 ## plinths up to them (`stage_relief.gd`) - as `[point, radius]` in the plan's
 ## frame that no post, prop or gate may be put inside.
 var _relief: Array = []
+## Which of the Hollow's four variations this chamber was stood as: the layout its
+## raised ground is built in (`stage_relief.LAYOUTS`).
+var _relief_layout := "gallery"
 ## The party's line in the plan's frame, and the two axes of the room's own
 ## crossing: `_inward` runs from that line to the middle, `_across` picks the
 ## other side of it.
@@ -148,12 +151,48 @@ static func room_ids() -> Array[String]:
 	return out
 
 
-## A chamber for this island: one of `room_ids()`, drawn from `rng`.
-static func pick_room(rng: RandomNumberGenerator) -> String:
+## A chamber for this island: one of `room_ids()` in the pool this variation draws
+## from, chosen with `rng`. The four variations of the Hollow are four *kinds* of
+## hall - the deep ones, the keepers' ring, the middling chambers, and whatever
+## else the plan cuts - so a party that walks into the cave twice fights in two
+## different parts of it rather than in the same hall with a new seed. A pool that
+## is empty falls back to the whole set: a variation can never stand a room that is
+## not there.
+static func pick_room(rng: RandomNumberGenerator, variation: int = 0) -> String:
 	var ids := room_ids()
 	if ids.is_empty():
 		return ""
-	return ids[rng.randi() % ids.size()]
+	var pool: Array[String] = []
+	for id in ids:
+		if _pool_of(str(id)) == posmod(variation, 4):
+			pool.append(id)
+	if pool.is_empty():
+		return ids[rng.randi() % ids.size()]
+	return pool[rng.randi() % pool.size()]
+
+
+## Which of the four variations a chamber belongs to. The pools are a partition,
+## not four overlapping sets - each hall answers to exactly one of them - so the
+## four levels of the Hollow are four parts of it and never the same hall twice:
+## the keepers' ring first (the chambers round the lair, and the lair itself),
+## then the deepest halls, then the middling ones, then everything else.
+static func _pool_of(id: String) -> int:
+	var room: Dictionary = Layout.room(id)
+	var rect: Rect2 = room.get("rect", Rect2())
+	var floor := rect.size.x * rect.size.y
+	if str(room.get("area", "")) == "ring" or id == "lair":
+		return 1
+	if floor >= POOL_DEEP:
+		return 0
+	if floor >= POOL_MID:
+		return 2
+	return 3
+
+
+## The floor area, on the built plan, that splits the Hollow's halls into the deep
+## ones, the middling ones and the small ones a variation draws from.
+const POOL_DEEP := 6000.0
+const POOL_MID := 2400.0
 
 
 # --- reading -----------------------------------------------------------------
@@ -252,8 +291,9 @@ func play_radius() -> float:
 ## Cut the chamber `id` out of the plan. The node is already in the tree at the
 ## stage's origin: the rock, the floor and a body's post are all read in the cave's
 ## own frame and offset once, here.
-func build(id: String, seed_value: int = SEED) -> void:
+func build(id: String, seed_value: int = SEED, layout: String = "gallery") -> void:
 	room_id = id
+	_relief_layout = layout
 	index = Layout.room_index(id)
 	if index < 0:
 		push_error("cave room: the Hollow has no room '%s'" % id)
@@ -499,7 +539,10 @@ func _build_relief() -> void:
 		keep.append([entry[0], minf(float(entry[1]), FIXTURE_CLEAR)])
 	# The line the party lands on is the one piece of floor this must not take: a
 	# body put down on a ramp is a body that starts the level walking backwards.
-	keep.append([_party_line, LINE_NEAR])
+	# The keep is the line's own width and no more - the three posts are settled off
+	# the relief anyway (`_clear`), so a wider circle here only rules out the middle
+	# of every hall, which is where a bridge belongs.
+	keep.append([_party_line, SPREAD])
 	_relief = Relief.cave(_node, _solids, _inner, keep,
 		func(x: float, z: float) -> float: return Floor.height(x, z),
 		stone["wall"],
@@ -508,7 +551,7 @@ func _build_relief() -> void:
 		# reads as a black strip on the floor; a bright flagstone reads as what it
 		# is - a made surface to fight on - against the orange.
 		TextureLibrary.paving_material(Color(1.0, 0.95, 0.88)),
-		mats["slab"], SEED + 9109)
+		mats["slab"], SEED + 9109, _relief_layout)
 
 
 ## Underground: no sky, a dim ambient that keeps the rock readable between the

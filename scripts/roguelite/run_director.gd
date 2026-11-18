@@ -256,6 +256,10 @@ var run_seed := 0
 ## The island a level stands on, 0-based. It is `(level - 1) / LEVELS_PER_ISLAND`.
 var stage_index := 0
 var biome_id := "wilderness"
+## How many islands of each biome this run has stood: the count is that biome's
+## next variation (`RogueliteStage.VARIATIONS`), so crossing into the same ground
+## again walks on to the next of its four levels.
+var _variations: Dictionary = {}
 ## The level inside its island, 1..10. The global level is
 ## `stage_index * LEVELS_PER_ISLAND + wave`.
 var wave := 0
@@ -488,6 +492,7 @@ func start_run() -> Dictionary:
 	_rng.seed = run_seed
 	run_active = true
 	stage_index = 0
+	_variations.clear()
 	wave = 1
 	level = 1
 	level_cleared = false
@@ -708,7 +713,13 @@ func _build_stage() -> void:
 	stage.stage_index = stage_index
 	stage.position = StageScript.centre_for(stage_index)
 	world.add_child(stage)
-	stage.build(biome_id, run_seed, stage_index)
+	# Which of the biome's four levels this island is. The count is per biome and
+	# only ever climbs, so a party that crosses into the same ground twice stands
+	# on a different one of the four until they have seen them all, and then round
+	# again - not the same level with a new seed.
+	var variation := int(_variations.get(biome_id, 0))
+	_variations[biome_id] = variation + 1
+	stage.build(biome_id, run_seed, stage_index, variation)
 	# The Hollow's chamber carries its own air - a fog and an ambient light the
 	# open islands do not have; an open island hands the eye the world's sky back.
 	if world != null and world.get("camera") != null:

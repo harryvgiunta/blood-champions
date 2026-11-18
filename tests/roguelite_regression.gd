@@ -1283,7 +1283,14 @@ func _check_waves() -> void:
 	var ring: Variant = first.get("safe_center")
 	check(ring is Vector3 and not (ring as Vector3).is_finite(),
 		"a run mob is given no town safe ring")
-	check(bool(first.hunting()), "and it is hunting the party the moment it lands")
+	# A wave is put **on** the party the frame it lands, whatever the ground's own
+	# sight range says: a 136 m island can drop a body well outside a watcher's
+	# cone, and the handover - not the sighting - is what turns it. `hunting()` is
+	# the sighted case, and either one is the wave engaging.
+	var quarry: Variant = first.get("player")
+	check(bool(first.hunting()) or (quarry != null and is_instance_valid(quarry)
+			and bool(quarry.get("alive"))),
+		"and it is on a standing ranger the moment it lands (%s)" % str(quarry))
 	# `SquadDrive.retarget` calls `hunt`/`hunting` on every guard it owns, whatever
 	# family the body is. A family without them raised an error on every pass and
 	# never got the nudge, which is one of the ways a wave went inert.
