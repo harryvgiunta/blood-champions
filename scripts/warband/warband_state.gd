@@ -1181,15 +1181,11 @@ func toggle_ability(merc_id: int, ability_id: String) -> Dictionary:
 					"message": "The bar holds five skills. Take one off first.",
 					"order": []}
 			free = order.size()
-		var gear := roster.equipped_of(merc_id)
-		var main_row: Dictionary = State.ITEMS.get(str(gear.get("main", "")), {})
-		var off_row: Dictionary = State.ITEMS.get(str(gear.get("off", "")), {})
-		if not AbilityRules.fits_gear(definition, main_row, off_row):
-			return {"ok": false,
-				"message": "Hold a %s to equip %s." % [
-					AbilityRules.requirement_label(definition),
-					str(definition.get("name", ability_id)).capitalize()],
-				"order": []}
+		# A skill the hands do not fit right now still takes its key. That is the
+		# whole point of an assigned row: the bar hides the families the current
+		# hands cannot perform and shows the skill again the moment a fitting
+		# piece is picked up (`AbilityRules.granted`), so refusing the key here
+		# would mean a chest could pay a skill that no hand could ever draw.
 		while order.size() < free:
 			order.append("")
 		if order.size() == free:

@@ -417,7 +417,7 @@ a chest pays and a re-stood gate is the gate `_spawn_gates` builds.
 | THE ARENA | `KILL EVERYTHING` kills every hostile on the field, empties the inbound queue and lets the level clear; `GOD MODE` is `WarbandBody.god_mode` - a body under it takes no blow, is never put down, and pays no bounds price; the gates' and the chest's **re-spawn** stand last level's board again, the **roll** draws a new one | `admin_kill_all`, `admin_stand_gates`, `admin_stand_chests` |
 | UPGRADES | Every row in the pool, its family, tier and stacks against its cap, with `INERT` on the rows no subsystem reads yet. A click grants one stack, Shift-click fills to the cap. A row the body's hands do not fit is written anyway: the console is the one place a debug row can be read | `admin_grant_mod` |
 | WEAPONS | Every piece in the armory, its hand and its key price or `OPEN`, and `IN HAND` on the pair the body carries. A click opens the piece on the player's ledger, forges it into the stash and wears it in the hand its class belongs to - on the island through the run's own re-dress, in the square on the roster | `admin_give_weapon` |
-| ABILITIES | Every combat skill, its family, whether it is open and whether it is on the bar, with `HANDS:` on the rows the body's kit cannot perform. A click opens it and puts it on the bar; an already-equipped row is taken off. A skill the hands do not fit is still opened, and the refusal to equip is what the line says | `admin_give_ability` |
+| ABILITIES | Every combat skill, its family, whether it is open and whether it is on the bar, with `HANDS:` on the rows the body's kit cannot perform. A click opens it and puts it on the bar; an already-equipped row is taken off. A skill the hands do not fit still takes its key - the bar draws it when a fitting piece is in the hands | `admin_give_ability` |
 | TRAVEL | `TO HEARTHSTEAD` closes the run without booking a wipe; `NEXT LEVEL` and `NEXT BOSS` jump the counters; a floor box stands the party on any level. A jump across a depth block rebuilds the island, and the floor landed on carries the surface and tier the route rolls for that depth | `admin_goto_town`, `admin_goto_level` |
 
 A re-stood chest is fresh: its books are cleared, so every box is stood again for
@@ -783,8 +783,10 @@ the census over the list counts the live rows and the taken ones. It is a
 catalogue: nothing on it is pressed, and a row whose keys no subsystem reads yet
 is not listed.
 
-The body's current hands decide which families can be assigned and which
-assigned skills are actually on the bar:
+The body's current hands decide which assigned skills are actually on the bar;
+they do not decide whether a skill can be assigned. A skill takes its key
+whatever the hands hold at the time - an ABILITY chest must never pay a skill no
+hand could ever draw - and the bar draws it only while the carried pair fits it:
 
 | Family | Performs with |
 | --- | --- |

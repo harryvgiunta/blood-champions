@@ -2044,6 +2044,13 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 			trial = str(trials[slot])
 			var promise := Mods.roll_promise(_route_rng, island, luck, hands,
 				trial == TRIAL_ELITE, promised)
+			# A box that could pay nothing is not a promise: a run that has paid
+			# every skill it can is never handed a rolled ability surface either,
+			# only the forced one below.
+			if str(promise.get("surface", "")) == Mods.CHEST_ABILITY \
+					and not _ability_promise_available():
+				promise = Mods.promise(Mods.CHEST_ATTACK,
+					str(promise.get("tier", Mods.RARITY_COMMON)))
 			# The first chest on a new island is an ABILITY chest: the door hands
 			# the player a skill before the ground asks for a build. The trial still
 			# prices the tier, so a swarm gate opens a legendary one and an open
@@ -3117,8 +3124,16 @@ func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) 
 	_claim_use(serial, peer_id)
 	_broadcast({"t": "ability", "peer": peer_id, "merc": merc, "id": ability_id,
 		"order": warband.assigned_keys(merc)})
-	var line := "%s  ·  %s" % [display, "on the bar" if equipped
-		else "open; hands do not fit it yet"]
+	# The key is the skill's whatever the hands hold: the bar draws it only while
+	# the carried pair can perform it, so the line says which piece it waits for
+	# rather than pretending an empty key is a live one.
+	var fitted := AbilityRules.fits_gear(definition,
+		State.ITEMS.get(str(run.ranged_id), {}), State.ITEMS.get(str(run.melee_id), {}))
+	var said := str(answer.get("message", "not on the bar"))
+	if equipped:
+		said = "on the bar" if fitted \
+			else "on the bar, waiting for a %s" % AbilityRules.requirement_label(definition)
+	var line := "%s  ·  %s" % [display, said]
 	_status("THE ABILITY CHEST PAYS  ·  " + line, 5.0)
 	_release_if_spent(serial, Props.prop_kind(prop), prop)
 	state_changed.emit()

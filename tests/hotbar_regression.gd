@@ -361,31 +361,38 @@ func _check_warband() -> void:
 	var bow_skill: Dictionary = warband.toggle_ability(merc, "barrage")
 	check(bool(bow_skill.get("ok", false)), "a bow skill equips on a bow: %s"
 		% str(bow_skill.get("message", "")))
+	# A skill the hands do not fit still takes its key. That is what an ABILITY
+	# chest pays: the key is the skill's, and the bar draws it only while the
+	# carried piece can perform it - hiding the key instead of the skill would
+	# leave a chest able to pay something no hand could ever draw.
 	var sword_skill: Dictionary = warband.toggle_ability(merc, "double_slash")
-	check(not bool(sword_skill.get("ok", true)),
-		"a sword skill refuses while a bow is held (%s)" % str(sword_skill.get("message", "")))
+	check(bool(sword_skill.get("ok", false)),
+		"a sword skill takes its key while a bow is held (%s)"
+		% str(sword_skill.get("message", "")))
+	check(Array(warband.assigned_keys(merc)).has("double_slash"),
+		"and the key is the sword skill's while the bow is up")
 	var any_skill: Dictionary = warband.toggle_ability(merc, "dash")
 	check(bool(any_skill.get("ok", false)), "an any-hand skill equips on a bow")
 	check(_same(warband.hotbar_layout(merc),
-		["barrage", "dash", "snap_shot", "focus", ""]),
-		"the assigned keys come first and the starters fill the free ones, got %s"
+		["barrage", "snap_shot", "dash", "focus", ""]),
+		"the assigned keys the bow performs come first and the starters fill the free ones, got %s"
+		% str(warband.hotbar_layout(merc)))
+	check(not Array(warband.hotbar_layout(merc)).has("double_slash"),
+		"the sword row is not drawn while the bow is up, got %s"
 		% str(warband.hotbar_layout(merc)))
 
-	# The sword set: the bow row waits on its own key, the sword row can now be
-	# equipped, and the bow row is still in the stored list.
+	# The sword set: the waiting sword row comes up on the very key it was given,
+	# and the bow row waits on its own.
 	warband.equip_merc(merc, "main", "sword_short")
 	check(_same(warband.hotbar_layout(merc),
-		["quick_cut", "dash", "focus", "", ""]),
-		"the sword hides the bow row and fills the key it freed, got %s"
+		["quick_cut", "double_slash", "dash", "focus", ""]),
+		"the sword draws its own row on the key it was given, got %s"
 		% str(warband.hotbar_layout(merc)))
-	check(bool(warband.toggle_ability(merc, "double_slash").get("ok", false)),
-		"the sword skill equips on the sword")
-	check(_same(warband.hotbar_layout(merc),
-		["quick_cut", "dash", "double_slash", "focus", ""]),
-		"the sword's own row joins the visible keys")
 	check(_same(Array(warband.assigned_keys(merc)),
-		["barrage", "dash", "double_slash"]),
+		["barrage", "double_slash", "dash"]),
 		"the waiting bow row is still stored, on its own key")
+	check(not Array(warband.hotbar_layout(merc)).has("barrage"),
+		"and the bar stops drawing it with the bow gone")
 
 	# Five keys are the bar: a sixth skill refuses rather than sliding the row.
 	for id in ["lunge_thrust", "butchers_cut"]:

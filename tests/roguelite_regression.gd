@@ -1728,8 +1728,15 @@ func _check_rewards() -> void:
 	var bar: Array = game.warband.assigned_keys(int(player.merc_id))
 	var fits_pick: bool = AbilityRules.fits_gear(AbilityRules.by_id(pick),
 		worn_main, worn_off)
-	check(bar.has(pick) == fits_pick,
-		"and it rides the bar exactly when the hands fit it (%s, fits=%s)"
+	check(bar.has(pick),
+		"and it takes a key whatever the hands hold (%s, fits=%s)"
+			% [pick, str(fits_pick)])
+	var drawn_pick := false
+	for grant in AbilityRules.granted(body.rig):
+		if str((grant as Dictionary).get("id", "")) == pick:
+			drawn_pick = true
+	check(drawn_pick == fits_pick,
+		"the bar draws it exactly when the carried pair fits it (%s, fits=%s)"
 			% [pick, str(fits_pick)])
 	check(run._opened.has(chest_serial), "the chest opens on its pick")
 	check(not bool(body.downed) and float(body.health) > 0.0,

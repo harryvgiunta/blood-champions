@@ -5,12 +5,12 @@ extends SceneTree
 ## the mod pool) and is the rarest promise beside the key; that level one's chest
 ## is the island's first ABILITY chest; that its box lays out three skills the run
 ## has not opened, at least one of them one the body can perform with the pair it
-## is wearing; that the pick is the run's - on the bar when the hands fit it and
-## gone from the player's ledger entirely - and that the set clears when the run
-## ends; that a gate into a new island promises an ABILITY chest whatever trial it
-## prices; that a re-stood box never offers a skill this run has already paid; and
-## that a run which paid them all is promised a card chest instead of a box that
-## would pay nothing.
+## is wearing; that the pick is the run's - on a key whatever the hands hold, drawn
+## by the bar only while the carried pair fits it, and gone from the player's ledger
+## entirely - and that the set clears when the run ends; that a gate into a new
+## island promises an ABILITY chest whatever trial it prices; that a re-stood box
+## never offers a skill this run has already paid; and that a run which paid them
+## all is promised a card chest instead of a box that would pay nothing.
 
 const WORLD := "res://scenes/warband_world.tscn"
 const TEST_STATE := "user://ability_chest_state.json"
@@ -177,13 +177,56 @@ func _check_first_chest() -> void:
 	check(meta.get("unlocked_abilities") == null,
 		"and nothing about it is written to the player's ledger")
 	var fits := AbilityRules.fits_gear(AbilityRules.by_id(pick), worn_main, worn_off)
-	check(Array(game.warband.assigned_keys(int(player.merc_id))).has(pick) == fits,
-		"and rides the bar exactly when the hands fit it (%s, fits=%s)"
+	check(Array(game.warband.assigned_keys(int(player.merc_id))).has(pick),
+		"and the pick holds a key whatever the hands hold (%s, fits=%s)"
 			% [pick, str(fits)])
 	var dressed: Array = body.rig.ability_loadout
-	check(dressed.has(pick) == fits,
-		"the body's own rig is dressed with it, so the key fires (%s, fits=%s)"
+	check(dressed.has(pick),
+		"the body's own rig is dressed with it (%s)" % pick)
+	var drawn := false
+	for grant in AbilityRules.granted(body.rig):
+		if str((grant as Dictionary).get("id", "")) == pick:
+			drawn = true
+	check(drawn == fits,
+		"and the bar draws it exactly when the carried pair fits it (%s, fits=%s)"
 			% [pick, str(fits)])
+	# The skill no hand of the pair can perform: it still takes its key, and the
+	# bar draws it the moment a piece that fits is in the hands. A refused key
+	# here is a skill the chest could pay and no hand could ever draw.
+	var waiter := ""
+	for raw in AbilityRules.unlockable_ids():
+		var waiting_definition: Dictionary = AbilityRules.by_id(str(raw))
+		if waiting_definition.is_empty() or _run_has(str(raw)):
+			continue
+		if not AbilityRules.fits_gear(waiting_definition, worn_main, worn_off) \
+				and AbilityRules.fits_gear(waiting_definition,
+					State.ITEMS["staff_fire"], {}):
+			waiter = str(raw)
+			break
+	check(not waiter.is_empty(), "the catalog holds a skill for a hand this pair lacks")
+	if not waiter.is_empty():
+		var keyed_merc := int(player.merc_id)
+		game.warband.note_run_skill(keyed_merc, waiter)
+		var waiting: Dictionary = game.warband.toggle_ability(keyed_merc, waiter)
+		check(bool(waiting.get("ok", false)),
+			"a skill the pair cannot perform still takes a key (%s): %s" % [waiter,
+				str(waiting.get("message", ""))])
+		check(Array(game.warband.assigned_keys(keyed_merc)).has(waiter),
+			"the key is the waiting skill's (%s)" % waiter)
+		var shown := false
+		for grant in AbilityRules.granted(body.rig):
+			if str((grant as Dictionary).get("id", "")) == waiter:
+				shown = true
+		check(not shown,
+			"the bar does not draw it while the pair cannot perform it (%s)" % waiter)
+		# The piece that performs it comes to hand: the key comes alive.
+		run._dress_weapon(body, keyed_merc, "staff_fire")
+		shown = false
+		for grant in AbilityRules.granted(body.rig):
+			if str((grant as Dictionary).get("id", "")) == waiter:
+				shown = true
+		check(shown, "and draws it the moment a staff is in the hands (%s)" % waiter)
+		run._apply_hands(player, str(player._active_slot))
 	check(run._opened.has(serial), "the box is spent on the pick")
 	check(run._opened.has("chest"), "and the gates unseal")
 	check(player.armor.is_empty(), "an ability chest pays no armour (%d slots)"
