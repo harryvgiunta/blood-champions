@@ -74,13 +74,21 @@ const SHOP_HIRES := 3
 ## The live cap and the spawn cadence: a wave is a queue that feeds the island,
 ## not a crowd dropped on one frame. The budget below is how many bodies the
 ## level is worth; the queue fields them one at a time.
-## The level's opening rhythm, one wait per body: the first waits ten seconds,
-## the next nine, down to one. The ten entries are the low-level wave; every body
-## past the tenth comes at the tail. The waits keep the front of the queue slow
-## and turn quick only at the end - not a straight ten-to-one ramp.
-const SPAWN_LEAD := 10.0
-const SPAWN_TAIL := 1.0
-const SPAWN_STEPS := [SPAWN_LEAD, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.2, 2.2, SPAWN_TAIL]
+## The level's opening rhythm, one wait per body, as tuned: the first waits ten
+## seconds, the next nine, down to one. The ten entries are the low-level wave;
+## every body past the tenth comes at the tail. The waits keep the front of the
+## queue slow and turn quick only at the end - not a straight ten-to-one ramp.
+## These are the tuned seconds; `spawn_interval` scales them by `LEVEL_LENGTH`.
+const SPAWN_STEPS := [10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.2, 2.2, 1.0]
+## A level is half the fight it was tuned as. `LEVEL_LENGTH` scales the bodies a
+## level spends and the waits between them together, so the clock halves with the
+## count: half the mobs arrive at the same press a second, and the level is simply
+## twice as short. One number, because a shorter level that kept its old queue
+## would be a shorter level only after the tenth body.
+const LEVEL_LENGTH := 0.5
+## The opening wait and the tail the queue settles at, after that scale.
+const SPAWN_LEAD := 10.0 * LEVEL_LENGTH
+const SPAWN_TAIL := 1.0 * LEVEL_LENGTH
 ## The most bodies a level keeps on the field at once: ten at the opening depth
 ## block, two more per block and per extra connected player. A field with nothing
 ## on it pulls the next body in at once (`_tick_spawn`), so this is the ceiling on
@@ -112,8 +120,9 @@ const RETARGET_INTERVAL := 0.9
 const NO_SAFE_RING := Vector3.INF
 ## The budget a level spends before the co-op multiplier. It grows with the island
 ## and with the level inside it, so the tenth level of the tenth island is a wall
-## and the second body in the party does not fight the first body's wave.
-const LEVEL_BUDGET := 26.0
+## and the second body in the party does not fight the first body's wave. A level
+## is `LEVEL_LENGTH` of the tuned 26, so it fields half the bodies it used to.
+const LEVEL_BUDGET := 26.0 * LEVEL_LENGTH
 const ISLAND_GROWTH := 1.26
 const WAVE_GROWTH := 1.13
 ## The run opens under its own line. Level one is the first wave a new player
@@ -134,7 +143,8 @@ const BOUNDS_COST := 0.3
 ## The peer id an AI-driven body is filed under: a squadmate has no peer, so the
 ## run files it at `ALLY_PEER_BASE` + its mercenary id (`_peer_of_merc`). A real
 ## peer is a human at the table, and only humans scale the island (`_player_count`).
-const ALLY_PEER_BASE := 1000
+# ENet assigns humans positive 31-bit IDs, not consecutive seat numbers.
+const ALLY_PEER_BASE := 1 << 31
 
 ## The three factions and what every biome fields. `cost` is the budget a body
 ## spends; `kind` is which class builds it.
@@ -372,6 +382,8 @@ var _outside_notice := 0.0
 func setup(world_node: Node3D) -> void:
 	world = world_node
 	_client = bool(world.get("_client")) if world != null else false
+	if world != null and world.get("controller") != null:
+		world.controller.possession_changed.connect(_on_runner_seated)
 
 
 func is_running() -> bool:
@@ -608,6 +620,9 @@ func _begin_level() -> void:
 		active_contract = _starter_contract()
 	_apply_contract()
 	if shop_level:
+		# Guests clear the previous level's props on this state, before the new
+		# stop's chests arrive.
+		_broadcast_state()
 		var stop_chest := _spawn_shop_level(market_level)
 		var line := "LEVEL %d  ·  SHOP LEVEL  ·  the boss waits beyond the gates" % level
 		if market_level:
@@ -617,7 +632,6 @@ func _begin_level() -> void:
 		var stop_payout := str(stop_chest.get("payout", ""))
 		if stop_payout == Mods.PAYOUT_CARDS or stop_payout == Mods.PAYOUT_SKILLS:
 			_draft_ai(str(stop_chest.get("surface", "")), str(stop_chest.get("tier", "")))
-		_broadcast_state()
 		return
 	wave_active = true
 	var budget := wave_budget()
@@ -809,22 +823,62 @@ func _spawn_runners() -> void:
 			_throw_clock[peer] = 0.0
 			run.apply_stats()
 			continue
-		var pair := hand_pair_for(merc)
-		var ranged := str(pair.get("ranged", ""))
-		var melee := str(pair.get("melee", ""))
-		run = PlayerScript.new()
-		world.add_child(run)
-		run.bind(body, self, peer, merc, ranged, melee)
-		run._active_slot = "ranged" if not ranged.is_empty() else "melee"
-		players[peer] = run
-		if body.get("combat") != null:
-			body.combat.ammo_gate = Callable()
-		_apply_hands(run, str(run._active_slot))
+		_add_runner(body, peer, merc)
+
+
+func _add_runner(body, peer: int, merc: int) -> void:
+	var pair := hand_pair_for(merc)
+	var ranged := str(pair.get("ranged", ""))
+	var melee := str(pair.get("melee", ""))
+	var run = PlayerScript.new()
+	world.add_child(run)
+	run.bind(body, self, peer, merc, ranged, melee)
+	run._active_slot = "ranged" if not ranged.is_empty() else "melee"
+	players[peer] = run
+	if body.get("combat") != null:
+		body.combat.ammo_gate = Callable()
+	_apply_hands(run, str(run._active_slot))
+	if not _client:
 		_throw_charges[peer] = int(Weapons.resolve(melee).get("throw_charges", 0))
 		_throw_clock[peer] = 0.0
 		run.apply_stats()
 		if float(body.health) <= 1.0:
 			body.health = float(body.max_health)
+
+
+## A guest's seat can arrive after the island (and, on a replica, after the
+## first state packet). Deal future chests to the rider, keeping the body's
+## existing upgrades if it was already on the field.
+func _on_runner_seated(peer: int, merc: int) -> void:
+	if not run_active or not is_instance_valid(stage):
+		return
+	var previous = players.get(peer)
+	if is_instance_valid(previous):
+		if int(previous.merc_id) == merc:
+			return
+		_rekey_runner(previous, ALLY_PEER_BASE + int(previous.merc_id))
+	if merc <= 0:
+		return
+	var body = world.controller.body_for_peer(peer)
+	var run = player_for(body)
+	if run != null:
+		_rekey_runner(run, peer)
+		_apply_hands(run, str(run._active_slot))
+	elif is_instance_valid(body):
+		if not _client:
+			_move_party_in([body])
+		_add_runner(body, peer, merc)
+
+
+func _rekey_runner(run, peer: int) -> void:
+	var old := int(run.peer_id)
+	players.erase(old)
+	run.peer_id = peer
+	players[peer] = run
+	for book: Dictionary in [_throw_charges, _throw_clock, _outside]:
+		if book.has(old):
+			book[peer] = book[old]
+			book.erase(old)
 
 
 ## The two weapons a body carries into the run: the inventory's own hands, one per
@@ -1289,10 +1343,12 @@ func _tick_budget(delta: float) -> void:
 
 ## The wait before the body at `index` of the queue: the opening ten follow
 ## `SPAWN_STEPS` (10, 9, 8 ... 3.2, 2.2, 1) and every later body comes at the
-## tail. The front of the queue is the slow part; the tail is quick.
+## tail, all of it scaled by `LEVEL_LENGTH`. The front of the queue is the slow
+## part; the tail is quick.
 func spawn_interval(index: int) -> float:
-	return float(SPAWN_STEPS[index]) if index >= 0 and index < SPAWN_STEPS.size() \
-		else SPAWN_TAIL
+	var tuned := float(SPAWN_STEPS[index]) if index >= 0 and index < SPAWN_STEPS.size() \
+		else float(SPAWN_STEPS[SPAWN_STEPS.size() - 1])
+	return tuned * LEVEL_LENGTH
 
 
 func queue_clear() -> void:
@@ -1854,7 +1910,7 @@ func _award_keys(amount: int, reason: String) -> void:
 
 # --- the island's furniture ------------------------------------------------
 
-func _spawn_prop(kind: String, at: Vector3, payload: Dictionary) -> Node3D:
+func _spawn_prop(kind: String, at: Vector3, payload: Dictionary, serial: int = 0) -> Node3D:
 	var node: Node3D = null
 	match kind:
 		"chest":
@@ -1872,10 +1928,12 @@ func _spawn_prop(kind: String, at: Vector3, payload: Dictionary) -> Node3D:
 				str(payload.get("title", payload.get("name", "GATE"))), payload)
 	if node == null:
 		return null
-	_serial += 1
-	node.set_meta("serial", _serial)
+	if serial == 0:
+		_serial += 1
+		serial = _serial
+	node.set_meta("serial", serial)
 	_props.append(node)
-	_props_by_serial[_serial] = node
+	_props_by_serial[serial] = node
 	return node
 
 
@@ -3050,19 +3108,15 @@ func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) 
 	var display := str(definition.get("name", ability_id)).capitalize()
 	var merc := int(run.merc_id)
 	var warband = world.get("warband") if world != null else null
-	# The skill is the run's before the bar can take it: the dress below reads the
-	# opened set, so the note comes first or the key would be filtered straight out.
-	_apply_ability_choice(int(peer_id), ability_id, merc)
-	var equipped := false
-	if warband != null and merc > 0:
-		var answer: Dictionary = warband.toggle_ability(merc, ability_id)
-		equipped = bool(answer.get("ok", false))
-		# The bar is drawn at dress time: re-dress the body so the key is on the
-		# next frame's plate rather than the next level's.
-		_apply_hands(run, str(run._active_slot))
-	_claim_use(int(peer_id), serial)
-	_broadcast({"t": "ability", "peer": int(peer_id), "merc": merc,
-		"id": ability_id, "message": display})
+	if warband == null or merc <= 0:
+		return {"ok": false, "message": "That body is not in this run."}
+	warband.note_run_skill(merc, ability_id)
+	var answer: Dictionary = warband.toggle_ability(merc, ability_id)
+	var equipped := bool(answer.get("ok", false))
+	_apply_hands(run, str(run._active_slot))
+	_claim_use(serial, peer_id)
+	_broadcast({"t": "ability", "peer": peer_id, "merc": merc, "id": ability_id,
+		"order": warband.assigned_keys(merc)})
 	var line := "%s  ·  %s" % [display, "on the bar" if equipped
 		else "open; hands do not fit it yet"]
 	_status("THE ABILITY CHEST PAYS  ·  " + line, 5.0)
@@ -3071,18 +3125,20 @@ func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) 
 	return {"ok": true, "id": ability_id, "equipped": equipped, "message": line}
 
 
-## The run's half of a skill pick: open the skill for the body that chose it. Both
-## the host and a guest's own machine keep a copy of the run's set, so a pick is
-## noted where it happened and again from the host's event - `note_run_skill` is
-## idempotent, and the set it writes is cleared by the run's end.
-func _apply_ability_choice(peer_id: int, ability_id: String, merc_id: int = -1) -> void:
+## Run keys aren't part of the saved warband mirror. Copy the host's resulting
+## row (including an unchanged row for an incompatible skill); don't toggle on
+## a lent warband, which would send another gear request back to the host.
+func _apply_ability(event: Dictionary) -> void:
 	var warband = world.get("warband") if world != null else null
-	if warband == null or ability_id.is_empty():
+	if warband == null:
 		return
-	var merc := merc_id if merc_id > 0 else _merc_for_peer(peer_id)
-	if merc <= 0:
-		return
-	warband.note_run_skill(merc, ability_id)
+	var merc := int(event["merc"])
+	warband.run_keys[merc] = event["order"]
+	warband.note_run_skill(merc, str(event["id"]))
+	var run = run_of_merc(merc)
+	if run != null:
+		_apply_hands(run, str(run._active_slot))
+	state_changed.emit()
 
 
 func _open_shop(serial: int, actor) -> void:
@@ -4230,8 +4286,7 @@ func apply_event(event: Dictionary) -> void:
 		"mod":
 			_apply_mod(event)
 		"ability":
-			_apply_ability_choice(int(event.get("peer", 0)), str(event.get("id", "")),
-				int(event.get("merc", -1)))
+			_apply_ability(event)
 		"armor":
 			_apply_armor(event)
 		"gold":
@@ -4343,32 +4398,21 @@ func _spawn_runner_replicas() -> void:
 			if not is_instance_valid(body):
 				continue
 			var merc := _merc_of(body)
-			var peer := _peer_of_merc(merc)
-			var pair := hand_pair_for(merc)
-			var run = PlayerScript.new()
-			world.add_child(run)
-			run.bind(body, self, peer, merc, str(pair.get("ranged", "")),
-				str(pair.get("melee", "")))
-			run._active_slot = "ranged" if not str(pair.get("ranged", "")).is_empty() else "melee"
-			players[peer] = run
-			if body.get("combat") != null:
-				body.combat.ammo_gate = Callable()
-			_apply_hands(run, str(run._active_slot))
+			_add_runner(body, _peer_of_merc(merc), merc)
 
 
 func _apply_prop(event: Dictionary) -> void:
 	if not is_instance_valid(stage):
 		return
+	var serial := int(event["serial"])
+	if _props_by_serial.has(serial):
+		return # A joining peer's sync can re-announce a chest already standing.
 	var at: Vector3 = event.get("at", Vector3.ZERO)
 	var kind := str(event.get("kind", ""))
 	var payload: Dictionary = event.get("payload", {})
-	var node := _spawn_prop(kind, at, payload)
+	var node := _spawn_prop(kind, at, payload, serial)
 	if node == null:
 		return
-	var serial := int(event.get("serial", 0))
-	if serial > 0:
-		node.set_meta("serial", serial)
-		_props_by_serial[serial] = node
 	if kind == "shop":
 		shop_wares[serial] = payload.get("wares", [])
 	elif kind == "recruiter":

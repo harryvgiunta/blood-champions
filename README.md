@@ -100,9 +100,10 @@ ledger.
 - **Unlocks are for the player; the kit is the inventory's.** The Weapon Rack
   lists every weapon in the armory, locked or not. Pressing a locked row spends
   its key price, opens it for this player forever and forges it into the
-  collective stash; an open row wears a piece the stash already holds. The twig
-  bow and the makeshift hatchet are free: a new player fields the starters and
-  nothing else. **No keeper sells steel or plate**: the town's four counters
+  collective stash; an open row wears a piece the stash already holds. Four
+  pieces are free from level one: the war bow and the makeshift hatchet, and the
+  two the arena issues beside them, the ember staff and the makeshift dagger (the
+  ironwood shiv). **No keeper sells steel or plate**: the town's four counters
   trade in bandages and healing draughts only, bought out of the purse into a
   count the band carries (`Warband.supplies`) and spends on keys 9 and 0. A
   dressing is a purchase, not a free heal, so healing is the one thing gold still
@@ -174,11 +175,13 @@ number of human players in the run - two players, whether two guests or a host
 and a guest, meet waves with twice the pool - and a body the AI drives, hired
 merc or recruiter recruit, adds no pool to the island.
 
-A level's bodies arrive one at a time: the first after ten seconds, then nine,
-eight, seven, six, five, four, 3.2, 2.2 and one - slow at the front, quicker at
-the end - with any deeper queue's extra bodies at the one-second tail. Ten stand
-on the first block at once (two more per block and per extra connected player),
-and a field with nothing on it pulls the next body in immediately.
+A level's bodies arrive one at a time: the first after five seconds, then 4.5,
+four, 3.5, three, 2.5, two, 1.6, 1.1 and 0.5 - slow at the front, quicker at the
+end - with any deeper queue's extra bodies at the half-second tail. `13` budget
+(a level is `LEVEL_LENGTH` 0.5 of the tuned 26, so half the bodies and half the
+clock: about five bodies at level one), and ten stand at once on the first block
+(two more per block and per extra connected player). A field with nothing on it
+pulls the next body in immediately.
 
 The two open islands end in a treeline in heavy fog, not a wall: a body may walk
 out past the fight ring, and the run answers with `RETURN TO THE FIGHT` and a six
@@ -247,7 +250,7 @@ host owns the seed, the levels, the mobs and the reward rolls; guests send
 requests (`start`, `use`, `choose`, `buy`, `rebind`, `swap`) and receive state,
 props, mobs and flashes over the existing ENet session. Each player's unlocks
 and keys are their own ledger on their own machine - a player who has never
-fought a boss fields the starters.
+fought a boss fields the four free pieces.
 
 Use the **same game build** on the host and every guest. Guest movement takes
 effect locally without waiting for the host. Each input packet names the body
@@ -286,7 +289,7 @@ bought recruit's kit leaves the field with him.
   --script tests/roguelite_regression.gd
 ```
 
-`tests/roguelite_regression.gd` covers the player ledger (no keys, starters
+`tests/roguelite_regression.gd` covers the player ledger (no keys, free pieces
 only, a named unlock and its price), the armory, the stacking curves, the town's
 two run fixtures, a full level clear, the chest's revive, the upgrade draft, the
 per-soul chest and its owner, the gate contracts and their trials, the typed

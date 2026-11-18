@@ -30,8 +30,8 @@ const SaveFileScript = preload("res://scripts/save_file.gd")
 ## one is read for its keys and weapons only.
 const SAVE_VERSION := 5
 const DEFAULT_SAVE_PATH := "user://roguelite_meta.json"
-## A fresh player has no keys and nothing but the starters. The first key is the
-## tenth level's boss.
+## A fresh player has no keys and nothing but the free pieces. The first key is
+## the tenth level's boss.
 const STARTING_KEYS := 0
 
 var keys := STARTING_KEYS
@@ -59,7 +59,7 @@ func _ready() -> void:
 func reset(persist: bool = true) -> void:
 	keys = STARTING_KEYS
 	unlocked.clear()
-	# A fresh warband is seeded with the starters' copies: they owe no forge.
+	# A fresh ledger books the free pieces as forged: they owe the stash no copy.
 	forged.clear()
 	for id in Weapons.default_ids():
 		forged.append(str(id))
@@ -72,8 +72,8 @@ func reset(persist: bool = true) -> void:
 	meta_changed.emit()
 
 
-## Every weapon id this player can field: the two starters and whatever their
-## own keys have opened.
+## Every weapon id this player can field: the free pieces they field from level
+## one and whatever their own keys have opened.
 func unlocked_ids() -> Array[String]:
 	var out: Array[String] = []
 	for id in Weapons.default_ids():
@@ -258,10 +258,17 @@ func load_meta() -> void:
 
 
 func _ensure_defaults() -> void:
-	if not Weapons.has(Weapons.STARTER_RANGED) or not Weapons.has(Weapons.STARTER_MELEE):
-		push_error("Roguelite: the starter weapons are missing from the registry")
+	var missing: Array[String] = []
+	for id in Weapons.default_ids():
+		if not Weapons.has(id):
+			missing.append(str(id))
+	if not missing.is_empty():
+		push_error("Roguelite: free weapons are missing from the registry (%s)"
+			% ", ".join(missing))
 		return
-	# The starters are seeded into a fresh warband's stash: they owe no forge.
+	# The free pieces are booked as forged from the first boot: they owe no copy
+	# and the rack mints one to whoever takes them up, so nothing is ever minted
+	# twice into the stash.
 	for id in Weapons.default_ids():
 		if not forged.has(id):
 			forged.append(str(id))

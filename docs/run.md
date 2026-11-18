@@ -101,16 +101,18 @@ speed card buys is therefore measured in metres - 0.30 m of side step, 1.5 m of
 roll, a fifth more slide - and the roll's clock is the one figure no card moves,
 because the rig animates the roll over `DodgeRoll.DURATION`.
 
-The level's budget is `26 × 1.26^island × 1.13^(wave-1)` times the co-op
+The level's budget is `13 × 1.26^island × 1.13^(wave-1)` times the co-op
 multiplier; the contract's trial multiplies it again (`elite` ×0.9, `swarm`
 ×1.5), and the boss level is the same budget with a ten-point boss taken out of
-it first. The budget buys the level's bodies - ten at level one - but they
-arrive one at a time: the first after **ten seconds**, then **nine, eight,
-seven, six, five, four, 3.2, 2.2 and one**, with every later body of a deeper
-queue at the one-second tail. The live cap holds **ten** at the opening depth
-block (`+2` per block and per extra connected player, `+6` on a swarm contract),
-and a field with nothing on it pulls the next body in at once, so a clean fight
-sets its own pace.
+it first. `13` is half of the tuned `26`: a level is **half the fight it was
+tuned as**, and `LEVEL_LENGTH` in `run_director.gd` scales the bodies and the
+waits together, so the clock halves with the count as well. The budget buys the
+level's bodies - about five at level one - and they arrive one at a time: the
+first after **five seconds**, then **4.5, four, 3.5, three, 2.5, two, 1.6, 1.1
+and 0.5**, with every later body of a deeper queue at the half-second tail. The
+live cap holds **ten** at the opening depth block (`+2` per block and per extra
+connected player, `+6` on a swarm contract), and a field with nothing on it pulls
+the next body in at once, so a clean fight sets its own pace.
 
 ## The three gates
 
@@ -158,7 +160,7 @@ of the two - 14 bodies to the wood's 11 - and by level ten they are the heavy ga
 the table promises (1.65x the pool, 2x the blows).
 
 The clones are a ranger's own body, so they are priced and armed like one: a
-clone costs **14** budget (a warden costs 3), so the base 26 buys two of them,
+clone costs **14** budget (a warden costs 3), so the base 13 buys one of them,
 its pool is 85% of a ranger's and its blows 45% of one. `ranger_clone`
 issues its kit by **depth block** - one rung
 per ten levels (`DEPTH_KIT`, indexed by `depth - 1`) - and **a rung is every
@@ -569,7 +571,11 @@ shoulders would fold a fighter into a crouch mid-fight.
 `scripts/roguelite/roguelite_meta.gd` is the player's ledger
 (`user://roguelite_meta.json`):
 
-- the starters (`bow_long`, `hatchet_makeshift`) are free and always fieldable;
+- the free pieces are fieldable from level one by every player, whatever their
+  ledger says: the starters (`bow_long`, `hatchet_makeshift`) and the two the
+  arena issues beside them, the ember staff (`staff_fire`) and the makeshift
+  dagger (`dagger_ironwood`, the catalog's ironwood shiv). They owe the stash no
+  copy: a body armed with one mints it as it takes it up;
 - every other weapon is locked until the rack is paid its `unlock_cost`;
 - the key balance is global to the player, not the run;
 - the two hands a run carries are the two weapon sets' worn pieces, read out of
@@ -611,8 +617,9 @@ into the collective stash and wears it in the hand the row names. An open row
 wears a piece the stash already holds - and forges one a pre-stash ledger opened
 but never booked. There is no roll, no random pool and no totem, and nothing is
 carried that the inventory does not own. A fresh ledger carries no keys, so a new
-player fights the first boss with the starters and unlocks their first weapon
-after it.
+player fields the free pieces - the starters, the ember staff and the makeshift
+dagger - from the first level, and unlocks their first bought weapon after the
+first boss.
 
 ## Upgrades
 
@@ -646,6 +653,12 @@ own name on the plate and its own press. It used to be one box for the whole
 party - the only chest in the game two souls could both open - and it waited for
 every soul's look before it went, which left it standing on every screen after
 the first soul was paid.
+
+A guest who takes a seat during a fight is included the next time chests are
+dealt. Boxes already on the ground keep their owners. Picking a card spends
+only that guest's box. For an ability, the host also sends the resulting key
+assignment, so a fitting skill appears on the guest's bar; an incompatible
+skill stays unlocked for the run without displacing another key.
 
 The pool is 172 rows over five families and four tiers (`mod_catalog.gd`), and a
 tier is an acquisition rule rather than a colour: a gate spends a *promise* -

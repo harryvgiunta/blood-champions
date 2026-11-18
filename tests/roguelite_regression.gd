@@ -148,9 +148,15 @@ func _check_ledger() -> void:
 	meta.reset(false)
 	body = null
 	check(meta.keys == 0, "a new player carries no keys")
-	check(meta.unlocked_ids().size() == 2, "two starters and nothing else")
+	check(meta.unlocked_ids().size() == 4, "the four free pieces and nothing else")
 	check(meta.is_unlocked("bow_long"), "the war bow is free")
 	check(meta.is_unlocked("hatchet_makeshift"), "the hatchet is free")
+	# The two the arena issues free from the first level: the ember staff and the
+	# makeshift dagger. A new player has no keys and still fields both.
+	check(meta.is_unlocked("staff_fire"), "the ember staff is free from level one")
+	check(meta.is_unlocked("dagger_ironwood"), "and so is the makeshift dagger")
+	check(not meta.needs_forge("staff_fire"), "the staff owes the stash no copy")
+	check(not meta.needs_forge("dagger_ironwood"), "and neither does the dagger")
 	check(not meta.is_unlocked("bow_twig"), "the twig bow is the rack's to sell")
 	check(not meta.is_unlocked("xbow_heavy"), "the heavy crossbow is locked")
 	# The rack's own unlock: named, priced, no roll.
@@ -162,7 +168,7 @@ func _check_ledger() -> void:
 	var bought: Dictionary = meta.unlock_weapon("xbow_heavy")
 	check(bool(bought.get("ok", false)), "the rack opens the named weapon")
 	check(meta.keys == 10 - price, "and spends exactly its price")
-	check(meta.unlocked_ids().size() == 3, "the pool grows by one")
+	check(meta.unlocked_ids().size() == 5, "the pool grows by one")
 	check(meta.is_unlocked("xbow_heavy"), "the opened weapon is in the pool")
 	check(meta.needs_forge("xbow_heavy"), "and it owes the stash its one copy")
 	check(not meta.needs_forge("bow_long"), "the starters owe no forge")
@@ -194,6 +200,14 @@ func _check_armory() -> void:
 		check(not Weapons.is_default(id), "the unlock pool holds no starter (%s)" % id)
 	check(Weapons.unlock_pool().has("bow_twig"),
 		"the sapling the warband used to wake with is on the rack")
+	# The staff and the makeshift dagger are default pieces, so the rack never
+	# prices them and the pool never offers them.
+	for id in ["staff_fire", "dagger_ironwood"]:
+		check(Weapons.is_default(id), "%s is free from level one" % id)
+		check(int(Weapons.get_weapon(id).get("unlock_cost", -1)) == 0,
+			"and its row prices nothing (%s)" % id)
+		check(not Weapons.unlock_pool().has(id),
+			"and the pool does not sell it (%s)" % id)
 	check(Mods.all().size() >= 20, "the upgrade pool is broad enough to draft from (%d)" % Mods.all().size())
 	for rarity in Mods.RARITIES:
 		var found := false
@@ -375,14 +389,14 @@ func _check_cave_rooms() -> void:
 
 
 ## The two catalogs that use the word "ability" are joined by one index, not
-## confused: 36 active skills, 60 ability upgrades, 96 rows, unique ids.
+## confused: 36 active skills, 61 ability upgrades, 97 rows, unique ids.
 func _check_ability_index() -> void:
 	var active := AbilityIndex.active_entries()
 	var upgrades := AbilityIndex.upgrade_entries()
 	var all_entries := AbilityIndex.entries()
 	check(active.size() == 36, "the active ability catalog holds 36 (%d)" % active.size())
-	check(upgrades.size() == 60, "the ability upgrade set holds 60 (%d)" % upgrades.size())
-	check(all_entries.size() == 96, "the merged index holds 96 (%d)" % all_entries.size())
+	check(upgrades.size() == 61, "the ability upgrade set holds 61 (%d)" % upgrades.size())
+	check(all_entries.size() == 97, "the merged index holds 97 (%d)" % all_entries.size())
 	var ids := {}
 	var dupes: Array[String] = []
 	for entry in all_entries:
@@ -1041,6 +1055,33 @@ func _check_town() -> void:
 		check(game.warband.stash.pooled_count("xbow_heavy") == 0,
 			"and no spare is minted into the stash")
 		break
+	# A free piece is arming, not a purchase: the staff and the makeshift dagger
+	# are the player's from level one, so a body takes one up with no key spent
+	# and no copy waiting on a shelf.
+	var keys_before_free: int = int(meta.keys)
+	var staff_arm: Dictionary = game.warband.equip_hand(merc_in_square, "ranged", "staff_fire")
+	check(bool(staff_arm.get("ok", false)),
+		"a body takes up the ember staff from level one (%s)"
+			% str(staff_arm.get("message", "")))
+	check(int(meta.keys) == keys_before_free, "and spends no key opening it")
+	check(str(game.warband.roster.weapon_set_pair(merc_in_square, 0).get("main", ""))
+		== "staff_fire", "the staff is the body's ranged hand")
+	check(str(run.hand_pair_for(merc_in_square).get("ranged", "")) == "staff_fire",
+		"and the portal carries it into the first level")
+	var dagger_arm: Dictionary = game.warband.equip_hand(merc_in_square, "melee",
+		"dagger_ironwood")
+	check(bool(dagger_arm.get("ok", false)),
+		"the makeshift dagger is the other hand (%s)" % str(dagger_arm.get("message", "")))
+	check(str(run.hand_pair_for(merc_in_square).get("melee", "")) == "dagger_ironwood",
+		"and the run's melee hand is the dagger")
+	check(int(meta.keys) == keys_before_free, "with no key spent on either")
+	# The square goes back on the pair the run checks behind this one read, and the
+	# copies the two free pieces left on the shelf go with them.
+	game.warband.equip_hand(merc_in_square, "ranged", "xbow_heavy")
+	game.warband.equip_hand(merc_in_square, "melee", "hatchet_makeshift")
+	for free_id in ["staff_fire", "dagger_ironwood"]:
+		game.warband.stash.remove(free_id,
+			game.warband.stash.pooled_count(free_id))
 	# The ability page is part of the same board: locked rows are the unlock and
 	# the body's hands decide which opened rows can be equipped.
 	game.town.forge_panel.open("abilities")
@@ -1253,15 +1294,16 @@ func _check_ability_in_hand() -> void:
 func _check_waves() -> void:
 	var gold_before: int = run.gold()
 	var guard_before: int = game.guards.size()
-	# The pacing rhythm: ten seconds before the opening body, nine before the next,
-	# down to one, with the tail quicker than a straight countdown. These are the
-	# waits the level is tuned to.
-	var rhythm: Array[float] = [10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.2, 2.2, 1.0]
+	# The pacing rhythm, halves of the tuned ten-to-one ramp: five seconds before
+	# the opening body, four and a half before the next, down to half a second.
+	# A level is half the fight it was tuned as, so both its bodies and its waits
+	# come at half scale.
+	var rhythm: Array[float] = [5.0, 4.5, 4.0, 3.5, 3.0, 2.5, 2.0, 1.6, 1.1, 0.5]
 	for step in rhythm.size():
 		check(absf(run.spawn_interval(step) - rhythm[step]) < 0.001,
 			"wait %d is %.1f s (%0.2f)" % [step + 1, rhythm[step], run.spawn_interval(step)])
 	check(absf(run.spawn_interval(40) - DirectorScript.SPAWN_TAIL) < 0.001,
-		"every body past the tenth comes at the one-second tail")
+		"every body past the tenth comes at the half-second tail")
 	var stormed := false
 	for _round in 14:
 		run.tick(2.5)
@@ -1270,8 +1312,9 @@ func _check_waves() -> void:
 			break
 	check(stormed, "the director queued and spawned the level's wave")
 	var wave_total: int = run._queue.size() + run.live_mobs().size()
-	print("ROGUELITE_WAVE level=%d bodies=%d" % [run.level, wave_total])
-	check(wave_total >= 8, "a level is a crowd, not a skirmish (%d bodies)" % wave_total)
+	print("ROGUELITE_WAVE level=%d bodies=%d budget=%.1f" % [run.level, wave_total,
+		run.wave_budget()])
+	check(wave_total >= 4, "a level is a crowd, not a skirmish (%d bodies)" % wave_total)
 	check(game.guards.size() > guard_before, "the wave joined the world's hostile list")
 	var first = run._mobs[0]
 	check(first != null and is_instance_valid(first), "a mob exists")
@@ -2126,16 +2169,16 @@ func _check_double_chest() -> void:
 		"The second body stands on the run's field")
 	if second <= 0 or game.controller.body_of(second) == null:
 		return
-	game.controller.activate(2, second)
-	run._spawn_runners()
-	check(run.players.has(2), "The second soul is in the run (%s)" % str(run.players.keys()))
+	var guest_peer := 1_203_456_789 # A real ENet peer isn't a seat number.
+	game.controller.activate(guest_peer, second)
+	check(run.players.has(guest_peer), "Seating a late guest adds it to the live run")
 	run._clear_stage_props()
 	run._clear_level()
 	contracted = _contracted_chests()
 	check(contracted.size() == 4,
 		"a 2X contract under two players stands four boxes (%d)" % contracted.size())
 	var owners := _chest_owners(contracted)
-	check(owners.count(1) == 2 and owners.count(2) == 2,
+	check(owners.count(1) == 2 and owners.count(guest_peer) == 2,
 		"two for each soul (%s)" % str(owners))
 	check(_chest_drafts(contracted) == 4,
 		"and every one of them carries a three-card draft of its own (%d)"
@@ -2143,7 +2186,7 @@ func _check_double_chest() -> void:
 	# A press on somebody else's box spends nothing at all.
 	var foreign = null
 	for chest in contracted:
-		if int(Props.payload_of(chest).get("owner", 0)) == 2:
+		if int(Props.payload_of(chest).get("owner", 0)) == guest_peer:
 			foreign = chest
 			break
 	if foreign != null:

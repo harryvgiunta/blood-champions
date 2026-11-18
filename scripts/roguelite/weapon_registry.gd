@@ -12,8 +12,8 @@ extends RefCounted
 ##
 ## Everything already in the repo is registered automatically (`_derive`), so a
 ## weapon added to the catalog tomorrow appears in the pool without a second list
-## to maintain. The authored rows below override the derived defaults for the
-## pieces whose roguelite identity is specific: the two starters, the two
+## maintain. The authored rows below override the derived defaults for the
+## pieces whose roguelite identity is specific: the free pieces, the two
 ## crossbows, the throwing steel, and the makeshift axe's charges.
 
 const State = preload("res://scripts/player_state.gd")
@@ -24,6 +24,16 @@ const RANGED := "ranged"
 const MELEE := "melee"
 const STARTER_RANGED := "bow_long"
 const STARTER_MELEE := "hatchet_makeshift"
+## The two pieces the arena issues free beside the starters: the ember staff and
+## the makeshift dagger (the catalog's own ironwood shiv, `dagger_makeshift`).
+## A free piece is fielded from level one by every player whatever their ledger
+## says: it is never locked, never priced and owes the stash no forge copy.
+const STARTER_STAFF := "staff_fire"
+const STARTER_DAGGER := "dagger_ironwood"
+## Every piece a player fields from level one. One list, because the ledger, the
+## rack and the run all ask the same question through `is_default`.
+const FREE_IDS: Array[String] = [STARTER_RANGED, STARTER_MELEE, STARTER_STAFF,
+	STARTER_DAGGER]
 
 const RARITY_COMMON := "common"
 const RARITY_EPIC := "epic"
@@ -126,9 +136,9 @@ const AUTHORED := {
 		"damage_mult": 1.0, "attack_mult": 1.25, "proc": 1.0, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.8, "gore": 0.9, "throw_charges": 4, "throw_regen": 0.6,
-		"rarity": RARITY_COMMON, "unlock_cost": 2,
+		"rarity": RARITY_COMMON, "unlock_cost": 0,
 		"description": "The wood's own shiv, quick in the hand and quicker out " +
-"of it. Four throws on a short recharge.",
+"of it. Four throws on a short recharge. Free from the first level.",
 	},
 }
 
@@ -161,6 +171,13 @@ static func _ensure() -> void:
 		var item: Dictionary = State.ITEMS.get(id, {})
 		base["name"] = str(item.get("name", base.get("name", id)))
 		_defs[str(id)] = base
+	# A free piece is priced by nothing. `is_default` is the ownership, so a row
+	# that still spelled out its catalog price - the staff's derived four, say -
+	# would be selling what every player already fields from level one.
+	for id in FREE_IDS:
+		var free: Dictionary = _defs.get(id, {})
+		if not free.is_empty():
+			free["unlock_cost"] = 0
 
 
 static func definitions() -> Dictionary:
@@ -198,12 +215,15 @@ static func slot_of(weapon_id: String) -> String:
 	return str(get_weapon(weapon_id).get("slot", ""))
 
 
+## Whether the player fields the piece from level one whatever their ledger says.
 static func is_default(weapon_id: String) -> bool:
-	return weapon_id == STARTER_RANGED or weapon_id == STARTER_MELEE
+	return FREE_IDS.has(weapon_id)
 
 
+## Every piece a player fields from the first level. A fresh copy each call: the
+## ledger, the rack and the admin board all walk it and some of them sort it.
 static func default_ids() -> Array[String]:
-	return [STARTER_RANGED, STARTER_MELEE]
+	return FREE_IDS.duplicate()
 
 
 static func ids_for_slot(slot: String) -> Array[String]:
