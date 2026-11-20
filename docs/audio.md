@@ -18,7 +18,13 @@ One manager, three buses, two beds of music and one table of one-shots.
 
 `Master` → `Music`, `SFX`, and `Reverb` → `SFX`. A slider is a `linear_to_db`
 write on its bus, so every stream under it follows, including a take that starts
-a moment later; a mute is `AudioServer.set_bus_mute`. `Reverb` is a one-effect
+a moment later; a mute is `AudioServer.set_bus_mute`. Each bus is two lines - the
+title, its percentage and its mute plate on the head line, the slider across the
+page under them - because a single line laid out for the 620 px Escape window
+leaves the quick menu's 335 px column no trough at all, and a `Control` never
+goes below zero: the mixer was a lone grabber with nothing to click or drag. The
+slider asks for 160 px and both windows hand it more (`332` in the quick menu,
+`492` in the Escape window). `Reverb` is a one-effect
 bus (`AudioEffectReverb`, mostly dry) and returns *into* `SFX` rather than into
 `Master`, so an event that asks for its tail still answers to the effects
 slider and the effects mute. Only a row that names `"bus": "Reverb"` plays

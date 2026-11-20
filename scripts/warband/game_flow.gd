@@ -34,7 +34,6 @@ const JOIN_TIMEOUT_SECONDS := 20.0
 
 const WarbandSessionScript := preload("res://scripts/warband/warband_session.gd")
 const WarbandBannerScript := preload("res://scripts/warband/warband_banner.gd")
-const WarbandContracts := preload("res://scripts/warband/warband_contracts.gd")
 ## Where the warband's socket lives. The flow is the one node that survives a
 ## hand-off, so it owns the session: a session created by the title screen would
 ## be freed with the title screen, and every peer would drop at the exact moment
@@ -136,11 +135,11 @@ func _fresh_campaign(warband) -> void:
 
 ## Put the warband back on the ground its last checkpoint remembers, without
 ## changing scene. The save is the snapshot: reloading it restores the roster,
-## gear and essence as they stood at the bookmark, then any body that was down
-## is woken (a checkpoint is where a squad gets its feet back - a body that had
-## already bled out stays dead, and is the only loss a reload does not undo).
-## The purse is deliberately untouched: `PlayerState` owns it and a reload must
-## never replay a payment.
+## gear and essence as they stood at the bookmark - and the load itself wakes any
+## body that was down (`Warband.wake_downed`), so a squad gets its feet back at
+## every door, not only this one. A body that had already bled out stays dead,
+## and is the only loss a reload does not undo. The purse is deliberately
+## untouched: `PlayerState` owns it and a reload must never replay a payment.
 func restore_checkpoint() -> bool:
 	var warband := get_node_or_null("/root/Warband")
 	if warband == null or not warband.has_checkpoint():
@@ -152,7 +151,6 @@ func restore_checkpoint() -> bool:
 		return false
 	if warband.checkpoint_standing() <= 0:
 		return false
-	_wake_the_warband(warband)
 	world_start = "checkpoint"
 	return true
 
@@ -162,16 +160,6 @@ func retry_checkpoint() -> bool:
 		return false
 	goto(WORLD_SCENE)
 	return true
-
-## Every body the bookmark held that was merely down gets up at half health; the
-## dead stay in the dirt. Whatever a body was wearing is already on the record.
-func _wake_the_warband(warband) -> void:
-	for merc_id in warband.roster.ids():
-		if warband.roster.state_of(int(merc_id)) != WarbandContracts.HealthState.DOWNED:
-			continue
-		var pool: float = warband.roster.max_health_of(int(merc_id))
-		warband.roster.set_health(int(merc_id), maxf(warband.roster.health_of(int(merc_id)), pool * 0.5))
-		warband.roster.set_state(int(merc_id), WarbandContracts.HealthState.ALIVE)
 
 ## Seat the co-op session on a scene's bodies. Scenes call this from their own
 ## `_ready`: a scene binding is the moment its bodies exist, which is the earliest

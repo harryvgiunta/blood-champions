@@ -964,6 +964,16 @@ up, and a party with every body on the floor in the square is not a wipe - the
 checkpoint is not reloaded under the lobby. Off the square the campaign's rule is
 unchanged: the clock kills, and the chest is the way back up on an island.
 
+**A relaunch is not a fight.** A body the save carries on its chest gets up at
+half its own pool on the next load - `Warband.wake_downed`, called by
+`load_state`, so PLAY, the campaign list, HOST GAME and the wipe's retry all
+agree. The bleed clock belongs to the fight that wrote the file, and a downed
+record is one the next world cannot even field (`spawn_mercenaries` spawns the
+living): the soul used to come back in whichever mercenary stood next on the
+roster while the warband screen still called its own name down. A body that had
+already bled out is dead, is reaped by the load, and stays dead - that is the one
+loss a relaunch does not undo.
+
 **None of that is a hireling's rule.** A body nobody's soul is inside - the
 band's man, driven by the AI - and every body a recruiter's board sold, whatever
 soul rides it, is `WarbandBody.expendable`: he lies for

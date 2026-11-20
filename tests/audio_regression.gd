@@ -128,8 +128,8 @@ func run() -> void:
 	_check_voices()
 	_check_weapon_reading()
 	_check_footsteps()
-	_check_settings_menu()
-	_check_quick_menu()
+	await _check_settings_menu()
+	await _check_quick_menu()
 	audio.set_music_volume(0.8)
 	audio.set_sfx_volume(0.8)
 	audio.set_music_muted(false)
@@ -739,6 +739,17 @@ func _check_settings_menu() -> void:
 	check(page.music_mute != null and page.sfx_mute != null,
 		"the sound page needs a mute per bus")
 
+	# A mixer the player can actually drag: the page asks for a width, and this
+	# 620 px window hands both sliders one.
+	await process_frame
+	await process_frame
+	for slider in [page.music_slider, page.sfx_slider]:
+		check(slider.get_combined_minimum_size().x >= 160.0,
+			"%s does not ask for a draggable width (%d px)" % [
+				slider.name, int(slider.get_combined_minimum_size().x)])
+		check(slider.size.x >= 160.0, "%s laid out %d px wide in the Escape window" % [
+			slider.name, int(slider.size.x)])
+
 	page.music_slider.value = 35.0
 	check(absf(audio.music_volume - 0.35) < 0.001, "the music slider did not move the mix")
 	page.sfx_slider.value = 60.0
@@ -783,6 +794,14 @@ func _check_quick_menu() -> void:
 	check(menu.page() == "sound", "the SOUND row did not open the sound page")
 	check(menu.sound_page != null and menu.sound_page.is_visible_in_tree(),
 		"the quick menu's sound page was not shown")
+	# The quick menu's column is ~335 px wide. A row of title, percentage and
+	# mute plate once summed past that, and a Control never goes below zero: the
+	# mixer was laid out as a lone grabber with no trough to click or drag.
+	await process_frame
+	await process_frame
+	for slider in [menu.sound_page.music_slider, menu.sound_page.sfx_slider]:
+		check(slider.size.x >= 160.0,
+			"%s laid out %d px wide in the quick menu" % [slider.name, int(slider.size.x)])
 	menu.sound_page.sfx_slider.value = 25.0
 	check(absf(audio.sfx_volume - 0.25) < 0.001, "the quick menu's slider did not move the mix")
 	check(menu.back() and menu.page() == "menu", "BACK did not return to the menu")

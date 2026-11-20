@@ -79,6 +79,9 @@ const DEFAULT_SAVE_PATH := "user://warband_state.json"
 ## not a save slot: the camp is the only place a run starts, so it is never a
 ## checkpoint (the opening is already restartable from the title).
 const CHECKPOINT_AREAS := ["trail", "town"]
+## How much of its own pool a body that was down when the file was written comes
+## back with: the same half the checkpoint door always woke a squad at.
+const WAKE_HEALTH_FRACTION := 0.5
 ## What every gear and purse verb answers while the warband is lent (see `lent`).
 const LENT_MESSAGE := "This is the host's warband: only the host changes its gear and purse."
 
@@ -544,6 +547,24 @@ func _balance_field() -> void:
 			waiting.append(int(merc_id))
 	for index in mini(waiting.size(), deployment_cap):
 		roster.set_reserve(waiting[index], false)
+
+## A file is resumed, not healed: every body that was on its chest when the file
+## was written gets up at half its own pool, and a body that had already bled out
+## is dead and `from_dict` has reaped it, so the dead stay dead.
+##
+## This belongs to the *load*, not to one door. A downed record is a live fight's
+## state: the bleed clock, the ally kneeling over it. A relaunch is not that
+## fight, and a file that carries a body down is a file the next world cannot
+## even field - `PossessionController.spawn_mercenaries` spawns the living - so
+## the soul was seated in somebody else's skin while the warband screen still
+## called its own name "downed". Waking on load makes every resume door agree:
+## PLAY, the campaign list, HOST GAME and the wipe's retry.
+func wake_downed() -> Array[int]:
+	var woken: Array[int] = []
+	for merc_id in roster.downed_ids():
+		if roster.revive(int(merc_id), WAKE_HEALTH_FRACTION):
+			woken.append(int(merc_id))
+	return woken
 
 ## The dead leave the warband the moment they die: a corpse is not a party member,
 ## it cannot be deployed or entered, and its record used to sit on the hire cap
@@ -2170,6 +2191,11 @@ func load_state() -> bool:
 		return false
 	var version := int(parsed.get("version", 0))
 	from_dict(parsed)
+	# A file is a campaign resumed on a fresh boot, never a fight still running:
+	# a body the file carries on its chest gets up here, so every door that loads
+	# (PLAY, the campaign list, HOST GAME, the wipe's retry) comes back with the
+	# same squad standing. See `wake_downed`.
+	wake_downed()
 	# Before v18 the hotbar was a reordering of skills anointed onto steel. The
 	# anoint grant is gone; a clean cutover empties those lists rather than
 	# silently equipping old welds as if the player had unlocked them.

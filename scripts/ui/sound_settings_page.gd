@@ -7,9 +7,10 @@ extends VBoxContainer
 ## move here is a call on that manager and every number painted is read back
 ## from it, so a slider, a mute button and the mix on disk cannot disagree.
 ##
-## It is built from `Label`, `Button` and one `HSlider` per row, with no texture
+## It is built from `Label`, `Button` and one `HSlider` per bus, with no texture
 ## of its own, so it constructs, opens and is driven inside a headless regression
-## exactly as it does on screen.
+## exactly as it does on screen - and it fits the quick menu's narrow column as
+## well as the Escape window's, because the slider gets its own line.
 
 signal changed
 
@@ -50,7 +51,9 @@ func _build() -> void:
 	music_slider.min_value = 0.0
 	music_slider.max_value = 100.0
 	music_slider.step = 1.0
-	music_slider.custom_minimum_size = Vector2(0, 28)
+	# Never a zero-width strip: the quick menu's column is 335 px wide, and a
+	# slider that cannot ask for real width is a grabber with no trough.
+	music_slider.custom_minimum_size = Vector2(160, 28)
 	music_slider.value_changed.connect(_on_level_changed.bind("music"))
 	music_mute = _mute_button(_row("MUSIC", music_slider, "music"), "music")
 
@@ -59,7 +62,7 @@ func _build() -> void:
 	sfx_slider.min_value = 0.0
 	sfx_slider.max_value = 100.0
 	sfx_slider.step = 1.0
-	sfx_slider.custom_minimum_size = Vector2(0, 28)
+	sfx_slider.custom_minimum_size = Vector2(160, 28)
 	sfx_slider.value_changed.connect(_on_level_changed.bind("sfx"))
 	sfx_mute = _mute_button(_row("SOUND EFFECTS", sfx_slider, "sfx"), "sfx")
 
@@ -90,27 +93,35 @@ func values() -> Dictionary:
 
 # --- rows ------------------------------------------------------------------
 
-## One row: the label, the slider, the percentage and the mute plate.
+## One bus in two lines: the title, the percentage and the mute plate on the head
+## line, the slider across the page underneath. A single line was laid out for
+## the 620 px Escape window and the quick menu's 335 px column then had nothing
+## left for the trough - a title, three digits and a plate sum to more than the
+## column, and a Control never goes below zero: the player saw a lone grabber.
+## The head line is returned, because that is where the mute plate belongs.
 func _row(title: String, slider: HSlider, key: String) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.name = "Row_%s" % key
-	row.add_theme_constant_override("separation", 10)
-	add_child(row)
+	var block := VBoxContainer.new()
+	block.name = "Row_%s" % key
+	block.add_theme_constant_override("separation", 2)
+	add_child(block)
+	var head := HBoxContainer.new()
+	head.name = "Head_%s" % key
+	head.add_theme_constant_override("separation", 10)
+	block.add_child(head)
 	var label := _label(title, 13, LedgerThemeScript.BLOOD)
-	label.custom_minimum_size = Vector2(150, 0)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(label)
-	_stain(slider)
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(slider)
+	head.add_child(label)
 	var amount := _label("", 13, LedgerThemeScript.INK)
-	amount.custom_minimum_size = Vector2(54, 0)
+	amount.custom_minimum_size = Vector2(44, 0)
 	amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	amount.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(amount)
+	head.add_child(amount)
+	_stain(slider)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	block.add_child(slider)
 	_values[key] = amount
-	return row
+	return head
 
 
 func _mute_button(row: HBoxContainer, key: String) -> Button:

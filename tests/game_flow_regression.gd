@@ -93,9 +93,26 @@ func run() -> void:
 	# --- PLAY again resumes the same world ----------------------------------
 	# The warband on disk is what a relaunch reads: reset, load, then PLAY.
 	# PLAY always stands the party in Hearthstead - the town is the lobby.
+	#
+	# The player quit with their own body on its chest: the file says DOWNED,
+	# and PLAY is the door they come back through. The load wakes the down, so
+	# the square fields that body and the soul is seated in it - the body the
+	# file carries down is one `spawn_mercenaries` does not spawn at all, and the
+	# soul used to land in whichever mercenary stood next on the roster while the
+	# warband screen still called the first one down.
+	var player_id: int = warband.roster.ids()[0]
+	var other_id: int = warband.add_mercenary("Het")
+	warband.roster.set_state(player_id, Contracts.HealthState.DOWNED)
+	warband.roster.set_health(player_id, 0.0)
+	warband.save_state()
 	warband.reset_state()
 	check(not warband.has_checkpoint(), "a reset forgets the bookmark")
 	warband.load_state()
+	check(warband.roster.state_of(player_id) == Contracts.HealthState.ALIVE,
+		"the load wakes the body the file carried down")
+	check(warband.roster.health_of(player_id)
+		>= warband.roster.max_health_of(player_id) * 0.5,
+		"at half its own pool (%f)" % warband.roster.health_of(player_id))
 	flow.play(port, "Host")
 	var resumed = await _wait_scene(WORLD, 12.0)
 	check(resumed != null, "a second PLAY opens the world")
@@ -105,6 +122,12 @@ func run() -> void:
 	check(flow.world_start == "town", "in Hearthstead, not on the bookmark (%s)" % flow.world_start)
 	check(warband.has_checkpoint(), "and the bookmark is still on the save")
 	check(flow.transitions == 2, "each door is one transition (%d)" % flow.transitions)
+	check(resumed.controller.body_of(player_id) != null,
+		"the square fields the body that was down")
+	var soul_id: int = resumed.controller.merc_for_peer(
+		resumed.controller.local_peer_id)
+	check(soul_id == player_id,
+		"the soul comes back in its own body (%d), not inside %d" % [player_id, soul_id])
 
 	# --- EXIT TO TITLE leaves the flow usable -------------------------------
 	flow.active = false
