@@ -151,17 +151,16 @@ func _check_arena() -> void:
 	check(float(body.health) < before, "a body out of god mode takes the blow (%0.1f)"
 		% float(body.health))
 
-	# The wave. The opening lead is ten seconds, so the spawner is stepped rather
-	# than waited on; the console's kill is then the whole of the clear.
-	var landed := 0
-	for _round in 14:
-		if not run.live_mobs().is_empty():
-			break
-		run.tick(1.0)
-	landed = run.live_mobs().size()
-	check(landed > 0, "the wave lands a body (%d)" % landed)
-	var queued_before: int = run._queue.size()
-	check(queued_before > 0, "with more inbound (%d)" % queued_before)
+	# The wave. Level one is the wood, which stands its whole crowd on the map the
+	# frame the level opens, so there is no lead to step and no queue to wait on:
+	# the console's kill is the whole of the clear.
+	run.tick(0.05)
+	var landed: int = run.live_mobs().size()
+	check(landed >= 4, "the wave stands on the map (%d bodies)" % landed)
+	check(int(run.state().get("roster", 0)) == landed,
+		"and the field is the whole of the level's roster (%d of %d)"
+		% [landed, int(run.state().get("roster", 0))])
+	check(run._queue.is_empty(), "with nothing inbound to wait on")
 	# The press itself, through the button the board built: the wiring is the one
 	# thing a direct call cannot prove.
 	game.admin_console.open()

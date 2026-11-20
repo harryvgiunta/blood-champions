@@ -49,6 +49,10 @@ const OUTER_DEPTH := 12.0
 ## with the island's own area (`_growth`), so a bigger island is as thick with them
 ## as the small one was and not four times emptier.
 const AUTHORED_RADIUS := 34.0
+## How far off a terrace's stone a body of a level's whole crowd is posted. The
+## island's trees and boulders are dressed around those footprints, so this is the
+## one place a body put down at the level's opening would stand inside scenery.
+const CROWD_CLEARANCE := 1.6
 ## How fine the island's turf is cut: nine rings of ninety-six spokes is 1,632
 ## triangles, and every ring is a little over three metres wide, so the wear the
 ## shader reads reads as patches instead of as a smear.
@@ -298,6 +302,108 @@ func random_point(rng: RandomNumberGenerator, margin: float = 4.0) -> Vector3:
 			continue
 		return floor_point(at)
 	return floor_point(Vector2.ZERO)
+
+
+## The posts a level's whole crowd stands on, when the level stands its whole crowd
+## at once: `count` points spread over the ground the party has to clear, no two
+## closer than the ground allows, none in a wall or on a terrace's stone, and none
+## on the line the party already holds (`skip`, in world space, `keep_off` metres).
+##
+## `random_point` answers "somewhere out there" - the right answer for a wave that
+## feeds in one body a beat, because each body only has to be somewhere. A crowd
+## that is all on the island on the opening frame is a map to sweep, so the answer
+## has to be "all of it": posted at random, forty bodies read as one knot at the
+## middle and an empty island.
+func spread_points(rng: RandomNumberGenerator, count: int,
+		skip: Array[Vector3] = [], margin: float = 5.0,
+		keep_off: float = 9.0) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	if count <= 0:
+		return out
+	var box := crowd_box(margin)
+	# A small map cannot give the party nine metres and still hold a crowd: the
+	# chamber is one room, and the party's line is a line in it, not a fortress.
+	keep_off = minf(keep_off, play_radius() * 0.55)
+	var held: Array[Vector2] = []
+	for point in skip:
+		held.append(Vector2(point.x - global_position.x, point.z - global_position.z))
+	# One cell of the ground per body, a little under a cell wide: the posts then
+	# read as a spread. A crowd too big for that gap closes up rather than losing a
+	# body - an unposted body is a body the level can never be cleared of - so the
+	# gap gives way three times before the party's line does.
+	var gap := sqrt(maxf(1.0, box.get_area()) / float(count)) * 0.62
+	var posts: Array[Vector2] = []
+	for _pass in 3:
+		posts = _crowd_pass(rng, count, box, margin, held, keep_off, gap)
+		if posts.size() >= count:
+			break
+		gap *= 0.5
+	if posts.size() < count:
+		posts = _crowd_pass(rng, count, box, margin, held, keep_off * 0.6, 0.0)
+	if posts.is_empty():
+		posts.append(Vector2.ZERO)
+	# What is left over is stacked around what the ground could take: a body the
+	# level never stands is a body it never clears.
+	var spare := posts.size()
+	while posts.size() < count:
+		var around: Vector2 = posts[posts.size() % spare]
+		posts.append(around + Vector2(rng.randf_range(-0.7, 0.7),
+			rng.randf_range(-0.7, 0.7)))
+	for at in posts:
+		out.append(floor_point(at))
+	return out
+
+
+## One pass over the crowd's box at `gap`: up to `count` free, unclaimed posts no
+## closer to each other than `gap`, and no closer to the party's line than
+## `keep_off`.
+func _crowd_pass(rng: RandomNumberGenerator, count: int, box: Rect2, margin: float,
+		held: Array[Vector2], keep_off: float, gap: float) -> Array[Vector2]:
+	var posts: Array[Vector2] = []
+	var gap_sq := gap * gap
+	var keep_sq := keep_off * keep_off
+	for _attempt in count * 64:
+		if posts.size() >= count:
+			break
+		var at := Vector2(rng.randf_range(box.position.x, box.end.x),
+			rng.randf_range(box.position.y, box.end.y))
+		if not crowd_ground(at, margin):
+			continue
+		var taken := false
+		for post in posts:
+			if post.distance_squared_to(at) < gap_sq:
+				taken = true
+				break
+		if taken:
+			continue
+		for post in held:
+			if post.distance_squared_to(at) < keep_sq:
+				taken = true
+				break
+		if taken:
+			continue
+		posts.append(at)
+	return posts
+
+
+## The ground a level's whole crowd is spread through, in the stage's own frame:
+## the island's ring as a square, or the chamber's own floor.
+func crowd_box(margin: float) -> Rect2:
+	if _cave != null:
+		return _cave.crowd_box(margin)
+	var reach := maxf(2.0, radius - margin)
+	return Rect2(-reach, -reach, reach * 2.0, reach * 2.0)
+
+
+## Whether a point of the stage's frame is ground a body can be posted on: inside
+## the ring and off every terrace's stone on an island; clear of the rock, the
+## plan's furniture and its own raised ground in the chamber.
+func crowd_ground(at: Vector2, margin: float) -> bool:
+	if _cave != null:
+		return _cave.crowd_ground(at, margin)
+	if at.length() > maxf(2.0, radius - margin):
+		return false
+	return not blocked(at, CROWD_CLEARANCE)
 
 
 ## Where the party stands when the portal drops them on a fresh island: a line on

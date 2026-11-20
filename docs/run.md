@@ -106,13 +106,33 @@ multiplier; the contract's trial multiplies it again (`elite` ×0.9, `swarm`
 ×1.5), and the boss level is the same budget with a ten-point boss taken out of
 it first. `13` is half of the tuned `26`: a level is **half the fight it was
 tuned as**, and `LEVEL_LENGTH` in `run_director.gd` scales the bodies and the
-waits together, so the clock halves with the count as well. The budget buys the
-level's bodies - about five at level one - and they arrive one at a time: the
-first after **five seconds**, then **4.5, four, 3.5, three, 2.5, two, 1.6, 1.1
-and 0.5**, with every later body of a deeper queue at the half-second tail. The
-live cap holds **ten** at the opening depth block (`+2` per block and per extra
-connected player, `+6` on a swarm contract), and a field with nothing on it pulls
-the next body in at once, so a clean fight sets its own pace.
+waits together, so the clock halves with the count as well.
+
+The budget buys the level's bodies - about five at level one - and how the level
+puts them on the ground is the gate's business (`MAP_SWEEP_BIOMES`):
+
+- **The wood and the caves stand the whole level at once.** Every body the
+  budget buys is on the map before the level's first drawn frame, spread across
+  the ground the party has to sweep (`RogueliteStage.spread_points`): no two
+  closer than the ground allows, none inside a terrace's stone or the chamber's
+  rock, and none within **nine metres** of the party's own line (a little over
+  half the play radius in a chamber, which is one room and not an island). The
+  level is **cleared by sweeping the map** - the last body on the ground - so a
+  party reads the fight as a place to take rather than a queue to outlast, and
+  the depth curve, not a frame budget, decides how many bodies the ground holds.
+- **The pit still queues.** A clone is a duellist and a ring of them walked in
+  together is a wall, so the arena keeps the drip: the first body after **five
+  seconds**, then **4.5, four, 3.5, three, 2.5, two, 1.6, 1.1 and 0.5**, with
+  every later body at the half-second tail. The live cap holds **ten** at the
+  opening depth block (`+2` per block and per extra connected player, `+6` on a
+  swarm contract) and a field with nothing on it pulls the next body in at once,
+  so a clean fight sets its own pace. The frame budget (`BUDGET_SLOW_MS`,
+  `BUDGET_FAST_MS`, `BUDGET_FLOOR`) is this queue's guard and nothing else: it
+  thins a queued wave when the frame slips, and a level that already stands its
+  whole crowd never asks it for leave.
+
+A level is clear when nothing is owed and nothing is standing - `_queue` empty
+and `_live_mobs()` zero - on either kind of map.
 
 ## The three gates
 
@@ -360,8 +380,11 @@ sword and shield rows; a melee body from the two-hand, sword and dagger rows.
 ## Level flow
 
 1. The gate taken stands the party on the island and queues the wave after a
-   1.6 s beat. Mobs feed in from the queue at the live cap.
-2. The queue empties and every mob is dead → `_clear_level`.
+   1.6 s beat. On the wood and the caves the whole queue is posted on the map
+   that same frame, spread across it; on the pit the mobs feed in from the queue
+   at the live cap.
+2. The queue empties and every mob is dead → `_clear_level` (on the wood and the
+   caves: the map is swept).
 3. `_clear_level` pays gold, stands the **contracted chest** (surface and tier
    from the gate taken; a boss leaves its own hoard) and the extra chests - one
    cluster a few paces wide (`stage.reward_point`) - and then the three gates in a

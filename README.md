@@ -59,7 +59,10 @@ rewards at three prices. The gate taken is the biome and trial the next level is
 fought under. Greed rows are sold by the boss's hoard and the stall; there is no
 totem to bargain with.
 
-Every wave is a level. A depth block is ten levels and one island's worth of
+Every wave is a level. The wood and the caves stand their whole wave on the map
+the level opens - every body of it, spread across the ground - so the level is
+cleared by sweeping the map; the pit keeps a queue and feeds its duellists in
+one at a time. A depth block is ten levels and one island's worth of
 ground (`stage_index`); the faction is chosen at the gates, never cycled, and the
 depth curve is the same wall behind all three. Watchers are the yardstick, demons
 carry far more pool and a heavier blow between crowds of spawns, and the blood

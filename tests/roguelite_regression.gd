@@ -1107,14 +1107,27 @@ func _check_run() -> void:
 	var start: Dictionary = run.start_run()
 	check(bool(start.get("ok", false)), "the portal opens the run: %s" % str(start.get("message", "")))
 	check(run.is_running(), "the director is live")
-	# A level opens quiet: the first body waits out the lead, and the island holds
-	# nothing until it lands.
-	check(absf(float(run._spawn_clock) - DirectorScript.SPAWN_LEAD) < 0.01,
-		"a level opens on its %.0f-second lead (%0.2f)" % [
-			DirectorScript.SPAWN_LEAD, float(run._spawn_clock)])
-	check(run.live_mobs().is_empty(), "with no body on the field yet")
-	check(run._live_cap() == 10,
-		"the opening block keeps ten bodies at once (%d)" % run._live_cap())
+	# Level one is the wood, and the wood stands its whole level on the map at
+	# once: no lead, no queue, every body of the roster on the ground the level is
+	# fought on, spread across it.
+	check(run.stands_whole_map(), "level one is the wood, which stands its map")
+	check(run._queue.is_empty(), "the wood holds nothing back in a queue")
+	var crowd: Array = run.live_mobs()
+	check(crowd.size() == run._roster.size() and crowd.size() >= 4,
+		"the whole wave is standing on the opening frame (%d of %d)"
+		% [crowd.size(), run._roster.size()])
+	var outside := 0
+	var far := 0.0
+	for mob in crowd:
+		var at: Vector3 = (mob as Node3D).global_position
+		if not run.stage.contains(at):
+			outside += 1
+		far = maxf(far, Vector2(at.x - run.stage.global_position.x,
+			at.z - run.stage.global_position.z).length())
+	check(outside == 0, "every body of the crowd stands on the island (%d outside)" % outside)
+	check(far > run.stage.play_radius() * 0.45,
+		"and the crowd is spread across it, not stacked in the middle (%.0f m of %.0f)"
+		% [far, run.stage.play_radius()])
 	check(run.level == 1 and run.wave == 1 and run.stage_index == 0, "the run starts at level 1, island 1")
 	check(run.stage != null and is_instance_valid(run.stage), "an island was built")
 	check(run.players.size() >= 1, "the body has a run runtime")
@@ -1293,29 +1306,34 @@ func _check_ability_in_hand() -> void:
 
 func _check_waves() -> void:
 	var gold_before: int = run.gold()
-	var guard_before: int = game.guards.size()
-	# The pacing rhythm, halves of the tuned ten-to-one ramp: five seconds before
-	# the opening body, four and a half before the next, down to half a second.
-	# A level is half the fight it was tuned as, so both its bodies and its waits
-	# come at half scale.
+	# The pit still meters its crowd from a queue, and the queue's rhythm is the
+	# tuned ten-to-one ramp at half scale: five seconds before the opening body,
+	# four and a half before the next, down to half a second. The wood below fights
+	# its level all at once, but the clock a pit's wave rides is unchanged.
 	var rhythm: Array[float] = [5.0, 4.5, 4.0, 3.5, 3.0, 2.5, 2.0, 1.6, 1.1, 0.5]
 	for step in rhythm.size():
 		check(absf(run.spawn_interval(step) - rhythm[step]) < 0.001,
 			"wait %d is %.1f s (%0.2f)" % [step + 1, rhythm[step], run.spawn_interval(step)])
 	check(absf(run.spawn_interval(40) - DirectorScript.SPAWN_TAIL) < 0.001,
 		"every body past the tenth comes at the half-second tail")
-	var stormed := false
-	for _round in 14:
-		run.tick(2.5)
-		if not run._mobs.is_empty():
-			stormed = true
-			break
-	check(stormed, "the director queued and spawned the level's wave")
-	var wave_total: int = run._queue.size() + run.live_mobs().size()
+	# The wood stands the whole level, so the whole level is already standing: what
+	# the first tick meets is the map the party has to clear.
+	run.tick(0.05)
+	check(not run._mobs.is_empty(), "the director stood the level's wave on the map")
+	check(run._queue.is_empty(), "with nothing still owed by a queue")
+	var wave_total: int = run._roster.size()
 	print("ROGUELITE_WAVE level=%d bodies=%d budget=%.1f" % [run.level, wave_total,
 		run.wave_budget()])
 	check(wave_total >= 4, "a level is a crowd, not a skirmish (%d bodies)" % wave_total)
-	check(game.guards.size() > guard_before, "the wave joined the world's hostile list")
+	check(run.live_mobs().size() >= 4,
+		"and the crowd is on the field, not queued (%d)" % run.live_mobs().size())
+	var listed := 0
+	for mob in run.live_mobs():
+		if game.guards.has(mob):
+			listed += 1
+	check(listed == run.live_mobs().size() and listed > 0,
+		"every body of the crowd is on the world's hostile list (%d of %d)"
+		% [listed, run.live_mobs().size()])
 	var first = run._mobs[0]
 	check(first != null and is_instance_valid(first), "a mob exists")
 	check(str(first.name).begins_with("Rogue"), "the mob carries a run name (%s)" % str(first.name))
@@ -1421,28 +1439,29 @@ func _check_waves() -> void:
 	var swing: Dictionary = player.melee_swing(Vector3.FORWARD)
 	check(swing.has("crit"), "a swing answers its crit")
 	check(_count_procs("ProcWave") > waves_before, "a melee swing throws its crescent")
-	# A field with nothing on it never waits for the clock: the next body comes
-	# in at once. Kill what is standing and the queue gives up its next body on
-	# the same tick, so a clean fight sets its own pace.
-	var queued_before: int = run._queue.size()
+	# A level is not clear while a body is still owed. The pit is the gate that
+	# queues its crowd, but the rule is the director's and this is the wood
+	# reading it: one queued spec over an empty field, and the queue gives that
+	# body up on the tick, at once, with no wait to sit through.
+	var roll: int = run._rng.state
+	var spec: Dictionary = run._pick_spec(false)
+	run._queue.append(spec)
+	for mob in run._mobs.duplicate():
+		if is_instance_valid(mob) and mob.get("alive") != false:
+			mob.take_damage(4096.0, 1)
+	check(not run.level_cleared, "a level with a body still queued is not clear")
+	run.tick(0.05)
+	check(run.live_mobs().size() == 1,
+		"an empty field pulls the queued body in at once (%d)" % run.live_mobs().size())
+	check(run._queue.is_empty(), "and the queue gives it up")
+	# Sweep the map: the wood's level is the crowd standing on it, so the level
+	# clears on the tick the last body on the ground falls.
 	for mob in run._mobs.duplicate():
 		if is_instance_valid(mob) and mob.get("alive") != false:
 			mob.take_damage(4096.0, 1)
 	run.tick(0.05)
-	check(run.live_mobs().size() == 1,
-		"an empty field pulls the next body in at once (%d)" % run.live_mobs().size())
-	check(run._queue.size() < queued_before, "and the queue gives it up")
-	# Clear the level's wave. The spawner feeds it one body a beat and an empty
-	# field pulls the next at once, so the round cap covers the whole budget.
-	for _round in 60:
-		run.tick(2.5)
-		for mob in run._mobs.duplicate():
-			if is_instance_valid(mob) and mob.get("alive") != false:
-				mob.take_damage(4096.0, 1)
-		run.tick(0.2)
-		if run.level_cleared:
-			break
-	check(run.level_cleared, "the level clears when its wave is dead")
+	run._rng.state = roll
+	check(run.level_cleared, "and the level clears when the map is swept")
 	check(run.gold() > gold_before,
 		"kills paid gold (%d -> %d)" % [gold_before, run.gold()])
 	check(run.gold() == int(game.warband.gold()),
@@ -2019,6 +2038,23 @@ func _check_shop_and_boss() -> void:
 			"the market's first card is taken")
 		check(market_player.engine.total_stacks() == market_stacks + 1,
 			"and it lands on the body")
+	elif market_payout == Mods.PAYOUT_SKILLS:
+		# The ability surface can roll on a stop as it can on a gate, and it is a
+		# choice box: three skills for the body at it, spent on the pick and banked
+		# in the run's own ledger (`Warband.run_skills`), never on a runtime's
+		# stacks. The stream that rolls the promise moves with any change to the
+		# wave, so both choice payouts are read here.
+		var run_warband = game.get("warband")
+		var market_merc := int(market_player.merc_id)
+		var held_before: int = Array(run_warband.run_skills.get(market_merc, [])).size()
+		run._open_chest(market_serial, body)
+		var skill_offers: Array = run._offers_for(market_serial, 1)
+		check(skill_offers.size() == 3,
+			"the market's box lays out three skills a body (%d)" % skill_offers.size())
+		check(run.choose_draft(1, market_serial, 0).get("ok", false),
+			"the market's first skill is taken")
+		check(Array(run_warband.run_skills.get(market_merc, [])).size() == held_before + 1,
+			"and the run banks it")
 	else:
 		var keys_before: int = int(run.keys_earned)
 		run._open_chest(market_serial, body)
@@ -2077,17 +2113,18 @@ func _check_shop_and_boss() -> void:
 	check(str(run.hands_for_merc(int(shop_player.merc_id)).get("main", "")) == "axe_makeshift",
 		"which is the hand the page is told the run is holding")
 	game.town.forge_panel.close_panel()
-	# Take the demons' gate: the boss level begins in the caves, and its queue
-	# carries that faction's boss.
+	# Take the demons' gate: the boss level begins in the caves, and its roster
+	# carries that faction's boss. The caves stand their whole crowd, so the queue
+	# is spent by the time this returns - the roster is where the roll is read.
 	run._take_portal(int(_gate("caves").get_meta("serial")), body)
 	check(run.level == 10 and run.boss_level, "level 10 is the boss")
 	check(run.biome_id == "caves", "and it is fought in the biome of the gate taken")
 	check(run.stage_index == 0, "the boss closes the first island")
 	var has_boss := false
-	for spec in run._queue:
+	for spec in run._roster:
 		if bool((spec as Dictionary).get("boss", false)):
 			has_boss = true
-	check(has_boss, "the boss level's queue carries the faction's boss")
+	check(has_boss, "the boss level's roster carries the faction's boss")
 	var keys_before: int = int(meta.keys)
 	for _round in 60:
 		run.tick(2.5)

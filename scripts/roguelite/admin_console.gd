@@ -611,8 +611,9 @@ func _readout_text() -> String:
 	lines.append("KIND        %s%s" % [kind, "   ·   CLEAR" if bool(
 		state.get("cleared", false)) else "   ·   WAVE LIVE" if bool(
 		state.get("wave_active", false)) else ""])
-	lines.append("BODIES      %d alive   ·   %d inbound" % [
-		int(state.get("living", 0)), int(state.get("queue", 0))])
+	lines.append("BODIES      %d alive   ·   %d in the level   ·   %d inbound" % [
+		int(state.get("living", 0)), int(state.get("roster", 0)),
+		int(state.get("queue", 0))])
 	var contract: Variant = state.get("contract", {})
 	if contract is Dictionary and not (contract as Dictionary).is_empty():
 		var trial := str((contract as Dictionary).get("trial", "open")).to_upper()

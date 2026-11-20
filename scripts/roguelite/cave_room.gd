@@ -241,6 +241,22 @@ func random_local(rng: RandomNumberGenerator, margin: float = 4.0) -> Vector2:
 	return _local(_party_line)
 
 
+## The chamber's floor as the box a level's whole crowd is spread through,
+## `margin` metres in from the rock, in the stage's own frame. The room is a
+## rectangle, so its inset is the ground there is; a margin bigger than the room
+## can spare is clipped rather than inverted.
+func crowd_box(margin: float) -> Rect2:
+	var inset := minf(margin, minf(_inner.size.x, _inner.size.y) * 0.25)
+	var box := _inner.grow(-inset)
+	return Rect2(box.position - _rect.get_center(), box.size)
+
+
+## Whether a point of the stage's frame is floor a body can be posted on: inside
+## the rock and clear of the plan's own furniture and raised ground.
+func crowd_ground(point: Vector2, pad: float = 0.0) -> bool:
+	return _clear_gap(point + _rect.get_center(), [], POST_GAP + pad)
+
+
 ## Where a reward prop stands: `slot` of `of` round an anchor on the party's half
 ## of the room, `reach` metres out. `taken` carries the points already handed out
 ## this level, so nothing lands on anything else; a point too close to the room's

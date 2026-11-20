@@ -71,9 +71,23 @@ const SHOP_WARES := 3
 ## run - it spends no deployment place and adds no pool to the island
 ## (`_player_count`) - and it dies for good (`WarbandBody.expendable`).
 const SHOP_HIRES := 3
-## The live cap and the spawn cadence: a wave is a queue that feeds the island,
-## not a crowd dropped on one frame. The budget below is how many bodies the
-## level is worth; the queue fields them one at a time.
+## The two island gates that stand their whole level on the map at once: the wood
+## and the caves put every body the level is worth on the ground the frame the
+## level opens, spread over it (`_field_crowd`), and the level is cleared by
+## sweeping the map rather than by outlasting a queue. A gate not listed here
+## feeds its crowd from the queue below, one body a beat; the pit does, because a
+## clone is a duellist and a ring of them walked in together is a wall, not a
+## fight.
+const MAP_SWEEP_BIOMES := ["wilderness", "caves"]
+## How far in from a wall a body of that crowd is posted, and how much ground the
+## party's own line keeps clear of it. A crowd that stood on the party's heads
+## would be an ambush, not a map to clear.
+const MAP_SWEEP_MARGIN := 5.0
+const MAP_SWEEP_PARTY_CLEAR := 9.0
+
+## The live cap and the spawn cadence of a queued wave: a pit's wave is a queue
+## that feeds the island, not a crowd dropped on one frame. The budget below is
+## how many bodies the level is worth; the queue fields them one at a time.
 ## The level's opening rhythm, one wait per body, as tuned: the first waits ten
 ## seconds, the next nine, down to one. The ten entries are the low-level wave;
 ## every body past the tenth comes at the tail. The waits keep the front of the
@@ -86,13 +100,15 @@ const SPAWN_STEPS := [10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.2, 2.2, 1.0]
 ## twice as short. One number, because a shorter level that kept its old queue
 ## would be a shorter level only after the tenth body.
 const LEVEL_LENGTH := 0.5
-## The opening wait and the tail the queue settles at, after that scale.
-const SPAWN_LEAD := 10.0 * LEVEL_LENGTH
+## The tail a queued wave settles at, after that scale: every body past the
+## tenth comes at this wait. The opening wait is `SPAWN_STEPS[0]` at the same
+## scale, and only a level that queues a wave ever asks for it.
 const SPAWN_TAIL := 1.0 * LEVEL_LENGTH
-## The most bodies a level keeps on the field at once: ten at the opening depth
-## block, two more per block and per extra connected player. A field with nothing
-## on it pulls the next body in at once (`_tick_spawn`), so this is the ceiling on
-## pressure, not a metronome.
+## The most bodies a queued level keeps on the field at once: ten at the opening
+## depth block, two more per block and per extra connected player. A field with
+## nothing on it pulls the next body in at once (`_tick_spawn`), so this is the
+## ceiling on pressure, not a metronome. A level that stands its whole crowd
+## (`MAP_SWEEP_BIOMES`) keeps no ceiling at all: its crowd is already on the map.
 const LIVE_CAP_BASE := 10
 const LIVE_CAP_PER_ISLAND := 2
 const LIVE_CAP_PER_PLAYER := 2
@@ -105,9 +121,12 @@ const LIVE_CAP_PER_PLAYER := 2
 ## forty bodies at 55 fps become seven, and it does not come back until the wave
 ## does. So the island measures its own frame and fields only the bodies it can
 ## afford, a body a beat, with the depth cap as the ceiling and `BUDGET_FLOOR` as
-## the least it will ever press with. The wave is unchanged - the queued bodies
+## least it will ever press with. The wave is unchanged - the queued bodies
 ## still arrive, in their turn, as the ones on the floor die - so a deep level is
-## fought in waves that fit the frame rather than in a crowd that does not.
+## fought in waves that fit the frame rather than in a crowd that does not. This
+## is the pit's guard and nothing else: the wood and the caves stand their whole
+## crowd the frame they open and never ask a frame for leave to do it
+## (`MAP_SWEEP_BIOMES`), so what the ground holds there is the level's own.
 const BUDGET_SLOW_MS := 20.0
 const BUDGET_FAST_MS := 14.0
 const BUDGET_FLOOR := 6
@@ -349,6 +368,16 @@ var _opened: Dictionary = {}
 ## is stood for one soul and spends itself when that soul picks.
 var _users: Dictionary = {}
 var _queue: Array[Dictionary] = []
+## Every body this level rolled, in the order it was rolled. A queued level
+## drains it a body at a time; a level that stands its whole crowd has already
+## spent it (`_field_crowd`), and it is kept so the level's own worth - the status
+## line, the admin board, a test - is readable after the ground holds it.
+var _roster: Array[Dictionary] = []
+## The crowd's own generator: where a whole-map level's bodies stand. It is
+## separate from `_rng` for the reason the route board is - posting a crowd must
+## not move the roll that buys the chests - and it is seeded from the run and the
+## level, so the same run stands the same crowd in the same places twice.
+var _crowd_rng := RandomNumberGenerator.new()
 var _spawn_clock := 0.0
 ## Bodies this level's queue has already fielded: the next wait comes off the
 ## queue's own progress (`spawn_interval`).
@@ -601,9 +630,10 @@ func _warm_every_crowd() -> void:
 		DevilScript.warm_creatures(ids)
 
 
-## Begin the level the run's counters currently name. A combat level queues its
-## wave; the shop level queues nothing and stands the stalls; the boss level
-## queues the boss and its escort.
+## Begin the level the run's counters currently name. A combat level rolls its
+## wave; the shop level rolls nothing and stands the stalls; the boss level rolls
+## the boss and its escort. On the wood and the caves the whole wave is posted on
+## the map at once (`_field_crowd`); on the pit it is queued and fed in.
 func _begin_level() -> void:
 	level = stage_index * LEVELS_PER_ISLAND + wave
 	market_level = wave == MARKET_LEVEL
@@ -612,6 +642,7 @@ func _begin_level() -> void:
 	level_cleared = false
 	wave_active = false
 	queue_clear()
+	_roster.clear()
 	_spawn_done = 0
 	_spawn_clock = spawn_interval(0)
 	_clear_stage_props()
@@ -660,16 +691,71 @@ func _begin_level() -> void:
 			break
 		_queue.append(spec)
 		budget -= maxf(0.5, float(spec.cost))
-	_spawn_clock = spawn_interval(0)
-	var line := "LEVEL %d  ·  %d bodies inbound" % [level, _queue.size()]
+	_roster = _queue.duplicate()
+	var bodies := _roster.size()
+	# The wood and the caves stand the level on the ground it is fought on: every
+	# body of the roster is posted across the map before the level's first drawn
+	# frame, and what clears it is the map, not a queue.
+	if stands_whole_map():
+		_field_crowd()
+	else:
+		_spawn_clock = spawn_interval(0)
+	var tally := "%d bodies inbound" % bodies
+	if stands_whole_map():
+		tally = "CLEAR THE MAP  ·  %d bodies" % bodies
+	var line := "LEVEL %d  ·  %s" % [level, tally]
 	var trial_label := str(TRIAL_LABEL.get(str(active_contract.get("trial", "")), ""))
 	if trial_label != "" and trial_label != "OPEN":
-		line = "LEVEL %d  ·  %s  ·  %s  ·  %d bodies inbound" % [level,
-			trial_label, str(StageScript.biome(biome_id).name), _queue.size()]
+		line = "LEVEL %d  ·  %s  ·  %s  ·  %s" % [level, trial_label,
+			str(StageScript.biome(biome_id).name), tally]
 	if boss_level:
 		line = "LEVEL %d  ·  BOSS  ·  %s STIRS" % [level, str(StageScript.biome(biome_id).name)]
 	_status(line)
 	_broadcast_state()
+
+
+## Whether this level stands its whole crowd on the map the frame it opens.
+func stands_whole_map() -> bool:
+	return MAP_SWEEP_BIOMES.has(biome_id)
+
+
+## Stand every body the level rolled on the ground at once, spread across it, and
+## empty the queue in the same call. The level's clear condition is then the
+## map's own - the last body on it - instead of a queue that still owes bodies.
+func _field_crowd() -> void:
+	var count := _queue.size()
+	if count == 0:
+		return
+	_crowd_rng.seed = int(run_seed) * 31 + level
+	var posts: Array[Vector3] = []
+	if stage != null and is_instance_valid(stage):
+		posts = stage.spread_points(_crowd_rng, count, _party_ground(), MAP_SWEEP_MARGIN,
+			MAP_SWEEP_PARTY_CLEAR)
+	for index in count:
+		var spec: Dictionary = _queue[index]
+		var at: Vector3 = posts[index] if index < posts.size() else \
+			(stage.random_point(_crowd_rng, 6.0) if stage != null else Vector3.ZERO)
+		_spawn_spec(spec, at)
+	_queue.clear()
+	_spawn_done = count
+	_spawn_clock = 0.0
+
+
+## The ground the party is already standing on when a level opens, which no body
+## of a whole-map crowd is posted on top of.
+func _party_ground() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for peer in players:
+		var run = players[peer]
+		if run == null or not is_instance_valid(run):
+			continue
+		var body = run.body
+		if body == null or not is_instance_valid(body):
+			continue
+		out.append((body as Node3D).global_position)
+	if out.is_empty() and stage != null and is_instance_valid(stage):
+		out = stage.entry_posts(maxi(1, players.size()))
+	return out
 
 
 ## A shop stop: the town's business standing on the level's own ground. No mobs,
@@ -1118,7 +1204,12 @@ func tick(delta: float) -> void:
 	if not wave_active:
 		state_changed.emit()
 		return
-	_tick_budget(delta)
+	# The frame's say in the crowd is a queue's guard: a level that already stands
+	# its whole crowd asks nothing of it (`stands_whole_map`), and there is no
+	# queue left to feed. The tick below still runs, because a queue is the clear
+	# rule on every map: a level is not cleared while a body is still owed.
+	if not stands_whole_map():
+		_tick_budget(delta)
 	_tick_spawn(delta)
 	_retarget_clock += delta
 	if _retarget_clock >= RETARGET_INTERVAL:
@@ -3420,6 +3511,7 @@ func _close_run() -> void:
 	_frame_ms = 0.0
 	_budget_clock = 0.0
 	queue_clear()
+	_roster.clear()
 	_clear_stage_props()
 	_free_mobs()
 	if stage != null and is_instance_valid(stage):
@@ -4595,7 +4687,8 @@ func _spawn_visual_proc(kind: String, origin: Vector3, direction: Vector3,
 # to invent states the loop cannot.
 
 ## Every hostile on the field dies at once and the inbound queue is emptied, so
-## the level clears on the next tick exactly as a finished wave does.
+## the level clears on the next tick exactly as a finished wave does. On the wood
+## and the caves the field is the whole wave already: there is no queue to empty.
 func admin_kill_all() -> Dictionary:
 	if _client:
 		return {"ok": false, "message": "The admin console is the host's."}
@@ -4946,6 +5039,7 @@ func state() -> Dictionary:
 		"kills": total_kills,
 		"living": _live_mobs(),
 		"party": players.size(),
+		"roster": _roster.size(),
 		"queue": _queue.size(),
 		"local_peer": local_peer(),
 	}
