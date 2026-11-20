@@ -705,6 +705,17 @@ func _on_possess_requested(merc_id: int) -> void:
 	controller.direct(1, merc_id)
 	_refresh_hud()
 
+## A recruit paid off from this town's own window (the standalone hub, where no
+## world scene owns the field): his body leaves the square with the name.
+func _on_release_requested(merc_id: int) -> void:
+	var actor = controller.body_of(merc_id)
+	if actor != null and is_instance_valid(actor):
+		bodies.erase(actor)
+		(actor as Node).queue_free()
+	if controller.merc_for_peer(1) == merc_id:
+		_enter_first_body()
+	_refresh_hud()
+
 func _refresh_hud() -> void:
 	var merc_id := int(controller.merc_for_peer(1))
 	hud.set_body(controller.active_body(1), warband.roster.name_of(merc_id), merc_id)
@@ -988,6 +999,7 @@ func _build_ui() -> void:
 	add_child(screen)
 	screen.configure(warband, warband.souls)
 	screen.possess_requested.connect(_on_possess_requested)
+	screen.release_requested.connect(_on_release_requested)
 	paperdoll = PaperdollScript.new()
 	paperdoll.name = "Paperdoll"
 	add_child(paperdoll)

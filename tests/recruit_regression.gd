@@ -387,6 +387,29 @@ func check_live_world() -> void:
 			== str(offer.get("skill", "")),
 		"and it carries the one skill the card named (%s)" % str(recruit.rig.ability_loadout))
 
+	# The party list is the other door to the same verb: a recruit's own row
+	# carries the press, in the town as well as on the island, because the desk
+	# that sold him is not where a player looks for his party.
+	var spare: Dictionary = warband.hire_recruit(offer)
+	var spare_id := int(spare.get("merc_id", -1))
+	check(bool(spare.get("ok", false)) and spare_id > 0, "the band swears a second recruit")
+	game.stand_up_field()
+	check(controller.body_of(spare_id) != null, "and the square stands him up")
+	var screen = game.get("screen")
+	screen.open()
+	var spare_row: Dictionary = screen.rows.get(spare_id, {})
+	check(not spare_row.is_empty(), "the party list carries the recruit's row")
+	var pay: Button = spare_row.get("release") if not spare_row.is_empty() else null
+	check(pay != null and pay.visible and not pay.disabled,
+		"with the PAY OFF press standing on it")
+	if pay != null:
+		pay.pressed.emit()
+	check(not warband.roster.has(spare_id), "the party list pays him off")
+	await physics_frame
+	await physics_frame
+	check(controller.body_of(spare_id) == null, "and his body leaves the square")
+	screen.close()
+
 	# A sworn mercenary beside it: the control for the same blow.
 	var sworn_id := int(warband.add_mercenary("Brine"))
 	warband.stash.add("sword_short", 1)
@@ -397,6 +420,11 @@ func check_live_world() -> void:
 	check(sworn != null, "and so does the body the town swore")
 	check(str(warband.roster.equipped_of(sworn_id).get("chest", "")) == "armor_leather_chest",
 		"the sworn body takes the field in the armour the pool fitted")
+	screen.refresh()
+	var sworn_row: Dictionary = screen.rows.get(sworn_id, {})
+	var sworn_pay: Button = sworn_row.get("release") if not sworn_row.is_empty() else null
+	check(sworn_pay != null and not sworn_pay.visible,
+		"a sworn mercenary's row carries no PAY OFF: he is the band's")
 
 	var killer := int(soul.slot)
 	# The marking the world does at a fall: a peer inside the body means it is
@@ -499,16 +527,30 @@ func check_run_board() -> void:
 	if brought != null:
 		check(run.players.has(1000 + merc_id),
 			"and it carries a run runtime beside the party")
-	# The desk that sold him pays him off: the name, the runtime and the body leave
-	# the party, and the kit goes with him - it was sold with the body and locked to
-	# it, so a dismissal that fed the shared stash would be a way to buy steel for a
-	# recruit's price and keep the piece.
+		# The island is built hundreds of metres above the campaign's wood, and a
+		# body mustered here grounds on the *island's* floor: the campaign's own
+		# heightfield would stand a hire 600 m under the fight.
+		var party_body = game.controller.focus_body()
+		check(party_body != null and absf(brought.global_position.y
+				- party_body.global_position.y) < 2.0,
+			"and on the island's own ground (%s, the party at %s)" % [
+				str(brought.global_position), str(party_body.global_position)])
+	# The party list pays him off from his own row: the director's verb behind it
+	# takes the name, the runtime and the body on the same press, and the kit goes
+	# with him - it was sold with the body and locked to it, so a dismissal that
+	# fed the shared stash would be a way to buy steel for a recruit's price and
+	# keep the piece.
 	var main_piece := str((offer.get("gear", {}) as Dictionary).get("main", ""))
 	var pooled_before: int = warband.stash.pooled_count(main_piece)
-	var paid: Dictionary = run.dismiss(merc_id)
-	check(bool(paid.get("ok", false)),
-		"the recruiter pays the body off: %s" % str(paid.get("message", "")))
-	check(not warband.roster.has(merc_id), "and the name leaves the warband")
+	var party = game.get("screen")
+	party.refresh()
+	var paid_row: Dictionary = party.rows.get(merc_id, {})
+	var paid: Button = paid_row.get("release") if not paid_row.is_empty() else null
+	check(paid != null and paid.visible and not paid.disabled,
+		"the run's party list carries his PAY OFF press")
+	if paid != null:
+		paid.pressed.emit()
+	check(not warband.roster.has(merc_id), "and the press pays the name off")
 	check(not run.players.has(1000 + merc_id), "the run runtime goes with him")
 	check(warband.stash.pooled_count(main_piece) == pooled_before,
 		"and his kit never falls into the shared stash")

@@ -629,6 +629,7 @@ func _build_ui() -> void:
 	add_child(screen)
 	screen.configure(warband, warband.souls)
 	screen.possess_requested.connect(_on_possess_requested)
+	screen.release_requested.connect(_on_release_requested)
 	paperdoll = PaperdollScript.new()
 	paperdoll.name = "Paperdoll"
 	add_child(paperdoll)
@@ -739,6 +740,11 @@ func _build_roguelite() -> void:
 	roguelite.name = "Roguelite"
 	add_child(roguelite)
 	roguelite.setup(self)
+	# The party list's PAY OFF is the run's own verb when a run is under it: the
+	# director takes the name, the runtime and the body, and a guest's press
+	# travels to the host. In the town the same press stays on the warband.
+	if screen != null:
+		screen.dismisser = roguelite
 	if paperdoll != null:
 		var refresh_page := Callable(paperdoll, "refresh")
 		if not roguelite.state_changed.is_connected(refresh_page):
@@ -819,7 +825,7 @@ func _seat_guest() -> void:
 		focus = Vector3(float(raw[0]), float(raw[1]), float(raw[2]))
 	if focus.is_zero_approx() or not focus.is_finite():
 		focus = _checkpoint_ground() if warband.has_checkpoint() else TOWN_AT
-	var posts := _spawn_ring(TerrainScript.grounded(focus), maxi(1, wanted.size()))
+	var posts := _spawn_ring(focus, maxi(1, wanted.size()))
 	bodies = controller.spawn_mercenaries(posts, false, wanted)
 
 
@@ -833,19 +839,35 @@ func _checkpoint_ground() -> Vector3:
 
 
 ## A ring of standable posts around a point, so a resumed squad does not spawn
-## inside one body's capsule. `at` is already on the ground: `Terrain.grounded()`
-## *adds* the y it is handed, so a grounded point passed straight back in seats the
-## body a second terrain-height underground, where it falls out of the world. The
-## ring is read for its x and z and grounded once.
+## inside one body's capsule. The ring is read for its x and z and each post is
+## grounded once, on whichever ground the party is standing on (`_grounded_post`).
 func _spawn_ring(at: Vector3, count: int) -> Array[Vector3]:
 	var posts: Array[Vector3] = []
 	for index in count:
 		var angle := TAU * float(index) / float(maxi(1, count))
 		var point := at + Vector3(cos(angle) * 1.8, 0.0, sin(angle) * 1.8)
-		posts.append(TerrainScript.grounded(Vector3(point.x, 0.0, point.z)))
+		posts.append(_grounded_post(Vector3(point.x, 0.0, point.z)))
 	if posts.is_empty():
 		posts.append(at)
 	return posts
+
+
+## The ground under a point, whichever ground the party stands on: the island's
+## own floor while a run is live, the campaign's heightfield otherwise.
+##
+## The two datums are hundreds of metres apart - the stage of the first island is
+## built at `STAGE_SPACING` above the wood - so a body mustered on an island that
+## asks `Terrain.grounded` stands up under the campaign's own terrain, 600 m below
+## the fight it was hired for and out of the world it was bought into. Every body
+## that joins the field goes through here (`_sync_field` -> `_muster_point`, and
+## a co-op join's first seat with it).
+func _grounded_post(at: Vector3) -> Vector3:
+	if roguelite != null and roguelite.is_running() and roguelite.stage != null \
+			and is_instance_valid(roguelite.stage):
+		var stage = roguelite.stage
+		return stage.floor_point(Vector2(at.x - stage.global_position.x,
+			at.z - stage.global_position.z))
+	return TerrainScript.grounded(Vector3(at.x, 0.0, at.z))
 
 
 ## Wire the bodies this scene just spawned: the squad list, the mob layer, the
@@ -1028,17 +1050,17 @@ func _muster_point(merc_id: int, index: int) -> Vector3:
 		# `Terrain.grounded()` *adds* the y it is handed: passing that point through
 		# it doubled the terrain's height, so a soldier cut out of his cage on a
 		# slope stood below it (or above it) by the height of the hill he was on.
-		return TerrainScript.grounded(Vector3((own as Vector3).x, 0.0, (own as Vector3).z))
+		return _grounded_post(Vector3((own as Vector3).x, 0.0, (own as Vector3).z))
 	var focus = controller.focus_body()
 	var party: bool = focus != null and is_instance_valid(focus)
 	if town != null and (not party or town.in_square(focus)):
 		var posts: Array[Vector3] = town.spawn_posts()
 		var post: Vector3 = posts[(bodies.size() + index) % posts.size()]
-		return TerrainScript.grounded(town.global_position + post)
+		return _grounded_post(town.global_position + post)
 	if party:
 		var ring := _spawn_ring((focus as Node3D).global_position, 6)
 		return ring[(bodies.size() + index) % ring.size()]
-	return TerrainScript.grounded(Vector3.ZERO)
+	return _grounded_post(Vector3.ZERO)
 
 
 ## Every body's bowstring and throwing hand. A body that is not authoritative is
@@ -1442,6 +1464,14 @@ func _on_possession_released(peer_id: int, reason: String) -> void:
 func _on_possess_requested(merc_id: int) -> void:
 	screen.close()
 	controller.direct(controller.local_peer_id, merc_id)
+
+
+## A recruit paid off from the party list: the name is already out of the books
+## (`Warband.dismiss_recruit`), so the body that carries it leaves the field the
+## same way a run's dismissal takes it. In a run the director owns both halves and
+## never emits this.
+func _on_release_requested(merc_id: int) -> void:
+	dismiss_body(merc_id)
 
 
 func _on_paperdoll_changed() -> void:

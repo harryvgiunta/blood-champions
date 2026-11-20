@@ -110,7 +110,7 @@ numerals preferred: `I`, `III`). Body copy never sits in Pirata One.
 | Screen | Uses |
 | --- | --- |
 | Tutorial card | clamp 880 × 580, chapter name, drop-cap body, keycaps, chapter stamps, brass CONTINUE, step seal |
-| Warband (O) | ledger header (purse/worth), mercenary rows, state chips, brass CONTROL, recruiter rows - name, trade, hands, armour and the one skill |
+| Warband (O) | ledger header (purse/worth), mercenary rows, state chips, brass CONTROL, the red PAY OFF a bought recruit's row carries, recruiter rows - name, trade, hands, armour and the one skill |
 | Gear (I) | the frontier equipment page in the new skin: warband tabs on top, ten worn slots left, live ranger stage centre, trinket rail + KIT column right, collective stash as the grid underneath |
 | Quick menu (ESC) | rubricated sections, resume primary, save/display secondary, two lacquer exits, last-writing block |
 | Settings (Esc) | ledger clamp, rubricated sections, SOUND / DISPLAY / KEYS, the shared sound page and the shared fullscreen row |

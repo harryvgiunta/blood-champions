@@ -1,12 +1,13 @@
 class_name WarbandScreen
 extends CanvasLayer
 ## The tactical warband screen: a compact sidebar pinned to the window's right
-## edge, with the purse and worth in the header, one two-line row per mercenary
-## (live health, ALIVE/DOWNED/DEAD chip - RESERVE for a name waiting in the town
-## with no body - disposition, gear and a click-to-control button) and the Gold
-## recruiter's board underneath: three bodies already inside their kit, level one,
-## bought whole and locked whole. The party list scrolls, so the panel stays small
-## however many names are sworn.
+## edge, with the purse and worth in the header, one row per mercenary (live
+## health, ALIVE/DOWNED/DEAD chip - RESERVE for a name waiting in the town with no
+## body - disposition, gear, a click-to-control button, and the PAY OFF press a
+## bought recruit carries instead of a stance) and the Gold recruiter's board
+## underneath: three bodies already inside their kit, level one, bought whole and
+## locked whole. The party list scrolls, so the panel stays small however many
+## names are sworn.
 ##
 ## It owns no state and no input. Every number is read out of `Warband` at paint
 ## time and every action goes back through it, so a heal on the battlefield, a
@@ -19,6 +20,10 @@ extends CanvasLayer
 ## class never touches `Input.mouse_mode`.
 
 signal possess_requested(merc_id: int)
+## A bought recruit was paid off and his name is out of the books. The scene that
+## mounted this panel takes the body off the field (a run's own director does it
+## itself and never emits this).
+signal release_requested(merc_id: int)
 
 const Contracts = preload("res://scripts/warband/warband_contracts.gd")
 const State = preload("res://scripts/player_state.gd")
@@ -68,6 +73,11 @@ var hire_buttons: Array[Button] = []
 ## The peer this screen belongs to. A body held by any other peer is not
 ## controlable, so its button is disabled rather than lying about it.
 var local_peer := 1
+## The run's own verb for paying a recruit off (`RunDirector.dismiss`), set by the
+## world scene: a run's dismissal also takes the body and its runtime off the
+## field and asks the host. Null in the town's own window, where the warband's
+## `dismiss_recruit` is the whole of it and the scene takes the body.
+var dismisser = null
 
 var _warband = null
 var _souls = null
@@ -329,8 +339,24 @@ func _make_row(merc_id: int) -> Dictionary:
 	var gear_label := _label(line, "", DETAIL_SIZE, MUTED)
 	gear_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	gear_label.clip_text = true
+	# A bought recruit is the party's to release, and the party list is where a
+	# player looks for him: the press is on his own row, in the town and on the
+	# island both, not only at the desk that sold him. A sworn mercenary has no
+	# such press - he is the band's - so the button is only ever laid out on a
+	# recruit's row.
+	var release := Button.new()
+	release.name = "PayOff"
+	release.text = "PAY OFF"
+	release.theme_type_variation = "DangerButton"
+	release.focus_mode = Control.FOCUS_NONE
+	release.custom_minimum_size = Vector2(74, 20)
+	release.size_flags_horizontal = Control.SIZE_SHRINK_END
+	release.add_theme_font_size_override("font_size", CONTROL_SIZE)
+	release.pressed.connect(func() -> void: _on_release(merc_id))
+	root.add_child(release)
 	return {"root": root, "name": name_label, "bar": bar, "health": health_label,
-		"state": chip, "gear": gear_label, "disposition": disposition, "control": control}
+		"state": chip, "gear": gear_label, "disposition": disposition,
+		"control": control, "release": release}
 
 func _apply_row(merc_id: int) -> void:
 	var row: Dictionary = rows[merc_id]
@@ -379,6 +405,35 @@ func _apply_row(merc_id: int) -> void:
 	control.text = "IN USE" if taken else "CONTROL"
 	control.disabled = waiting or state != Contracts.HealthState.ALIVE or taken
 	control.tooltip_text = RESERVE_HINT if waiting else _control_hint(state, taken)
+	# The release is the recruit's alone: a sworn name is the band's, and a lent
+	# warband's names are the host's, so the press only stands where it can be
+	# taken - the same rule the warband's own verb carries.
+	var release: Button = row["release"]
+	var recruit: bool = roster.is_recruit(merc_id)
+	release.visible = recruit
+	release.disabled = _warband.lent
+	release.tooltip_text = PAY_OFF_HINT_LENT if _warband.lent else PAY_OFF_HINT
+
+## The press on a recruit's row. In a run the director is the whole verb - the
+## name, the runtime and the body leave on the same press, and a guest's press
+## travels to the host. In the town the warband drops the name and the scene takes
+## the body off the square.
+func _on_release(merc_id: int) -> void:
+	if _warband == null:
+		return
+	var result: Dictionary
+	if dismisser != null and is_instance_valid(dismisser) \
+			and dismisser.has_method("dismiss"):
+		result = dismisser.call("dismiss", merc_id)
+	else:
+		result = _warband.dismiss_recruit(merc_id)
+		if bool(result.get("ok", false)):
+			release_requested.emit(merc_id)
+	set_status(str(result.get("message", "")))
+	refresh()
+
+const PAY_OFF_HINT := "Pay this recruit off for good. His kit is his own and leaves with him; his place is free for the next hire."
+const PAY_OFF_HINT_LENT := "Only the host may pay a body off: the band is theirs."
 
 ## Why a reserve row cannot be taken: the field is full, and only the town gives
 ## a waiting name a place on it.
