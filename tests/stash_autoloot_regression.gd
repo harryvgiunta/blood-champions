@@ -137,6 +137,7 @@ func check_gear_drop() -> void:
 	check(str(drop.item_id) == "sword_arming", "it keeps the catalog id it was held by")
 	check(PickupScript.is_weapon("sword_arming") and not PickupScript.is_weapon("armor_cloth_chest"),
 		"a blade is a weapon and a rag is not")
+	await _frames(2) # Let the one placement tick run before comparing resting poses.
 	var tall := _tallest_part(drop)
 	check(tall <= 0.25, "every part of the drop lies on the ground (%.2f m tall)" % tall)
 	var first: Transform3D = _part_transform(drop)
@@ -150,6 +151,7 @@ func check_gear_drop() -> void:
 	check(bool(back.get("ok", false)), "a drop on the floor can be picked back up")
 	check(_warband.stash.pooled_count("sword_arming") == 1,
 		"and the piece is a stash row again")
+	await _check_deck_contacts(field, vacuum)
 
 	# The dressing the squad fights with is a catalog piece, not worn gear: it goes
 	# into the stash and stays there, which is what a field bandage is for.
@@ -167,6 +169,80 @@ func check_gear_drop() -> void:
 	_warband.roster.remove(merc_id)
 	field.queue_free()
 	vacuum.queue_free()
+
+
+# A thin tilted stage, with another walkable floor directly underneath its lip.
+# Read the production meshes in slab space: a level sword can have its pivot on
+# this slope while both the point and the grip are visibly wrong.
+func _check_deck_contacts(field: Node3D, vacuum: WarbandLoot) -> void:
+	field.transform = Transform3D(Basis.from_euler(Vector3(0.1, -0.8, 0.2)), Vector3(3, 2, -4))
+	var heading := deg_to_rad(float(absi("sword_great".hash()) % 360))
+	var deck := Transform3D(Basis(Vector3.UP, heading) * Basis(Vector3.BACK, 0.36),
+		Vector3(18.0, 32.0, -12.0))
+	var half_width := 1.50
+	_add_slab(field, deck, Vector3(2.0 * half_width, 0.10, 3.0))
+	_add_slab(field, deck.translated(Vector3.DOWN * 0.82), Vector3(8.0, 0.10, 8.0))
+	var empty := deck.origin + Vector3(12.0, 0.0, 0.0)
+	_add_slab(field, Transform3D(Basis.IDENTITY, empty + Vector3.DOWN * 8.0), Vector3(4, 0.1, 4))
+	await _frames(2)
+	for id: String in ["sword_great", "shield_tower"]:
+		for lip: bool in [false, true]:
+			# At the lip the pivot is OUTSIDE the top collider: its ray sees the
+			# lower storey, but the inboard end/rim still bears on the upper one.
+			var x := half_width + 0.07 if lip else 0.0
+			var at := deck * Vector3(x, 0, 0) + Vector3.UP * (0.13 if lip else 0.48)
+			var drop := vacuum.spawn(id, at)
+			var replica := vacuum.spawn(id, drop.global_position)
+			await _frames(2)
+			var context := "%s on %s" % [id, "lip" if lip else "slope"]
+			check(drop.global_position.distance_to(at) < 0.0001, context + ": command point moved")
+			var first := _part_transform(drop)
+			check(first.is_equal_approx(_part_transform(replica)), context + ": mirrored pose diverged")
+			var nearest := INF
+			var left := INF
+			var right := -INF
+			for part in drop.get_children():
+				if part is Label3D:
+					check(part.global_basis.is_equal_approx(Basis.IDENTITY)
+						and part.billboard == BaseMaterial3D.BILLBOARD_ENABLED
+						and (deck.affine_inverse() * part.global_position).y > 0.30,
+						context + ": nameplate is not upright and clear of the steel")
+				if not part is MeshInstance3D:
+					continue
+				var relative: Transform3D = deck.affine_inverse() * part.global_transform
+				for vertex in part.mesh.get_faces():
+					var p: Vector3 = relative * vertex
+					if absf(p.x) > half_width + 0.001:
+						continue # An unsupported end may overhang.
+					nearest = minf(nearest, p.y)
+					if p.y < 0.02:
+						left = minf(left, p.x)
+						right = maxf(right, p.x)
+			check(nearest >= -0.003 and nearest < 0.012,
+				context + ": lowest supported vertex is %f m from the slab" % nearest)
+			check(right - left > (0.10 if lip else 0.42),
+				context + ": no separated contacts along the incline")
+			await _frames(3)
+			check(not drop.is_physics_processing() and first.is_equal_approx(_part_transform(drop)),
+				context + ": resting drop must not tick or drift")
+			drop.collect()
+			replica.collect()
+	var void_drop := vacuum.spawn("shield_tower", empty)
+	await _frames(2)
+	check(absf(_part_transform(void_drop).origin.y - empty.y) < 0.05
+		and not void_drop.is_physics_processing(), "a void drop parks rather than seeking a remote floor")
+	void_drop.collect()
+
+func _add_slab(field: Node3D, top: Transform3D, size: Vector3) -> void:
+	var body := StaticBody3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	collider.position.y = -size.y * 0.5
+	body.add_child(collider)
+	field.add_child(body)
+	body.global_transform = top
 
 
 # --- drops and the instant pick -------------------------------------------

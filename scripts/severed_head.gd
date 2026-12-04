@@ -47,18 +47,75 @@ const HEAD_SHARE := 0.5
 const MIN_RADIUS := 0.09
 const MAX_RADIUS := 0.30
 
-var _position := Vector3.ZERO
-var _velocity := Vector3.ZERO
+var _motion: WorldMotion
 var _radius := 0.18
 var _base := Basis.IDENTITY
 var _spin := Basis.IDENTITY
 var _tumble := Vector3.ZERO
-var _rest_frames := 0
-var _query := PhysicsRayQueryParameters3D.new()
+var _void_y := -30.0
 ## Head triangles solved per mesh surface (`_head_faces`): the split is a property
 ## of the bind, not of the pose, so every beheading after the first one of a rig
 ## reuses it instead of walking the whole body again.
 static var _faces := {}
+
+
+## An unscaled sweep proxy, independent of the rig's (possibly scaled) visual
+## frame. It can see scenery, but neither combat queries nor other debris see it.
+## The piece owns it even during scene teardown; sleeping pieces discard it.
+class WorldMotion extends CharacterBody3D:
+	const SKIN := 0.001
+	var support := Vector3.ZERO
+	var quiet_ticks := 0
+	var _support_check := KinematicCollision3D.new()
+
+	func attach(piece: Node3D, shape: Shape3D, pose: Transform3D) -> void:
+		collision_layer = 0
+		collision_mask = WORLD_MASK
+		top_level = true
+		var slot := create_shape_owner(self)
+		shape_owner_add_shape(slot, shape)
+		piece.add_child(self, false, Node.INTERNAL_MODE_BACK)
+		global_transform = pose
+
+	func advance(delta: float, bounce: float) -> void:
+		velocity += Vector3.DOWN * GRAVITY * delta
+		support = Vector3.ZERO
+		var remaining := delta
+		# A floor followed by a wall (or vice versa) in one tick. Never spend
+		# the remaining displacement without checking it from the safe point.
+		for contact in 3:
+			var motion := velocity * remaining
+			if motion.length_squared() < 1e-12:
+				break
+			var hit := move_and_collide(motion, false, SKIN, true)
+			if hit == null:
+				break
+			var normal := hit.get_normal()
+			var incoming := -velocity.dot(normal)
+			remaining *= clampf(hit.get_remainder().dot(motion) / motion.length_squared(), 0.0, 1.0)
+			if incoming < 0.0:
+				continue # Recovery from an initial overlap, already moving out.
+			velocity = velocity.slide(normal)
+			if incoming > 1.4:
+				velocity = velocity * GROUND_GRIP + normal * incoming * bounce
+				if bounce > 0.0:
+					continue
+			if normal.y > 0.5:
+				if support == Vector3.ZERO:
+					velocity = velocity.move_toward(Vector3.ZERO, GROUND_FRICTION * delta)
+				support = normal
+
+	func at_rest() -> bool:
+		# Do not sleep at the apex, against a wall, or on a grade where the
+		# next few ticks of tangential gravity will overcome rolling friction.
+		if support == Vector3.ZERO or velocity.length_squared() >= REST_SPEED * REST_SPEED \
+				or Vector3.DOWN.slide(support).length() * GRAVITY > GROUND_FRICTION:
+			quiet_ticks = 0
+			return false
+		quiet_ticks += 1
+		return quiet_ticks >= REST_FRAMES \
+			and test_move(global_transform, Vector3.DOWN * (4.0 * SKIN), _support_check, SKIN, true) \
+			and _support_check.get_normal().y > 0.5
 
 
 ## The guarantee that a piece of body is gone: the collapse runs last in the
@@ -240,8 +297,12 @@ func setup(visual: Node3D, shot: Vector3, frame: Transform3D, offset: Transform3
 		radius: float, skeleton: Skeleton3D, bone: int, head: Node3D,
 		damage: float) -> void:
 	_base = frame.basis
-	_position = frame.origin
+	_void_y = minf(-30.0, frame.origin.y - 30.0)
 	_radius = radius
+	var sphere := SphereShape3D.new()
+	sphere.radius = radius
+	_motion = WorldMotion.new()
+	_motion.attach(self, sphere, Transform3D(Basis.IDENTITY, frame.origin))
 	if head != null:
 		var holder := head.get_parent()
 		if holder != null:
@@ -258,7 +319,7 @@ func setup(visual: Node3D, shot: Vector3, frame: Transform3D, offset: Transform3
 			BloodFx.stain_projectile(piece, maxf(damage, 10.0))
 	var direction := shot.normalized()
 	var speed: float = clampf(shot.length() * SPEED_SHARE, MIN_SPEED, MAX_SPEED)
-	_velocity = direction * speed + Vector3.UP * LIFT
+	_motion.velocity = direction * speed + Vector3.UP * LIFT
 	# Rolling axis for a head moving along the shot, plus the tumble a head takes
 	# in the air; the ground hands it the first and takes the second.
 	var axis := Vector3.UP.cross(direction)
@@ -834,54 +895,26 @@ func _place_shaft(shot: Vector3, damage: float) -> void:
 	add_child(shaft)
 	# The arrow's modelled tip sits ARROW_LENGTH along its own -Z, so an origin
 	# this far behind the head's centre puts the head on the arrow.
-	var world := Transform3D(basis, _position + basis.z * Bow.ARROW_LENGTH)
+	var world := Transform3D(basis, global_position + basis.z * Bow.ARROW_LENGTH)
 	shaft.transform = global_transform.affine_inverse() * world
 	BloodFx.stain_projectile(shaft, damage)
 
 
 func _physics_process(delta: float) -> void:
-	_position += _velocity * delta
-	_velocity.y -= GRAVITY * delta
-	_query.from = _position
-	_query.to = _position - Vector3.UP * (_radius + 0.75)
-	_query.collision_mask = WORLD_MASK
-	var hit := get_world_3d().direct_space_state.intersect_ray(_query)
-	var rolling := false
-	if not hit.is_empty():
-		var normal: Vector3 = hit.normal
-		var bottom: Vector3 = (hit.position as Vector3) + normal * _radius
-		if _position.y <= bottom.y + 0.02:
-			_position = bottom
-			var falling := _velocity.dot(normal)
-			var along := _velocity - normal * falling
-			if falling < -1.4:
-				_velocity = normal * (-falling * RESTITUTION) + along * GROUND_GRIP
-			else:
-				_velocity = along * GROUND_GRIP
-			_velocity *= maxf(0.0, 1.0 - GROUND_FRICTION * delta)
-			rolling = true
-	if rolling:
-		var travel := Vector3(_velocity.x, 0.0, _velocity.z)
-		var speed := travel.length()
-		if speed > 0.001:
-			# A head rolling on the ground turns as fast as its radius says.
-			_spin = Basis(Vector3.UP.cross(travel / speed),
-				speed / maxf(_radius, 0.02) * delta) * _spin
-		if speed < REST_SPEED:
-			_rest_frames += 1
-			if _rest_frames >= REST_FRAMES:
-				_apply()
-				set_physics_process(false)
-				return
-		else:
-			_rest_frames = 0
+	_motion.advance(delta, RESTITUTION)
+	if _motion.support != Vector3.ZERO:
+		var axis := _motion.support.cross(_motion.velocity)
+		if axis.length_squared() > 0.000001:
+			_spin = Basis(axis.normalized(), axis.length() * delta / _radius) * _spin
 	elif _tumble.length_squared() > 0.0001:
 		_spin = Basis(_tumble.normalized(), _tumble.length() * delta) * _spin
-		_rest_frames = 0
 	_apply()
-	if _position.y < -30.0:
+	if _motion.at_rest():
+		set_physics_process(false)
+		_motion.queue_free()
+	elif global_position.y < _void_y:
 		queue_free()
 
 
 func _apply() -> void:
-	global_transform = Transform3D(_spin * _base, _position)
+	global_transform = Transform3D(_spin * _base, _motion.global_position)

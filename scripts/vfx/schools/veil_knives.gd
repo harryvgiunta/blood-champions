@@ -17,7 +17,11 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 		var opening := cue_name == "reentry"
 		var mesh := Atelier.mesh(&"veil_knives/peel" if opening else &"veil_knives/gather",
 			_mantle.bind(opening))
-		_impress(parent, _fitting(rig), mesh, ARRIVE if opening else DEPART, 0.33 if opening else 0.26)
+		var fit := _fitting(rig)
+		# Travel is known on departure only. Reentry's forward is facing,
+		# not velocity; don't blow the hem toward the target on that basis.
+		var slip := Vector3.ZERO if opening else -forward.normalized() * .12
+		_impress(parent, fit, mesh, ARRIVE if opening else DEPART, .40 if opening else .30, slip)
 		return
 	if not ((id in ["quick_stab", "knife_work"] and cue_name == "arc") or (id == "backstab" and cue_name == "stab")):
 		return
@@ -35,18 +39,26 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 			at = at.scaled_local(Vector3(0.86, 0.84, 0.79))
 		_impress(parent, at, Atelier.mesh(&"veil_knives/intake", _intake), PUNCTURE, 0.23)
 
-static func _impress(parent: Node3D, at: Transform3D, mesh: Mesh, motif: int, life: float) -> void:
+static func _impress(parent: Node3D, at: Transform3D, mesh: Mesh, motif: int, life: float,
+		world_slip := Vector3.ZERO) -> void:
 	var ink := ShaderMaterial.new()
 	ink.shader = Ink
 	ink.set_shader_parameter(&"motif", motif)
+	if motif >= DEPART:
+		# Mesh deformation is in yoke space. Gravity stays down even when the
+		# received pose is turning or the borrowed shoulder fitting is tilted.
+		var to_yoke := at.basis.inverse()
+		ink.set_shader_parameter(&"fall_dir", to_yoke * Vector3.DOWN)
+		ink.set_shader_parameter(&"slip", to_yoke * world_slip)
 	var cloth := Atelier.flash(parent, at, mesh, ink, life)
 	cloth.extra_cull_margin = 0.9 if motif >= DEPART else 0.25
 
-# Local -Z follows the sampled steel, +X the outside of the guard. A blade
-# pointed nearly straight up or across the body still gets an open channel.
+# Local -Z follows the sampled steel; +X is the cheek away from the body,
+# not anatomical right (which points *in* on a cross-body pass).
 static func _weapon_frame(rig: Node3D, forward: Vector3) -> Transform3D:
 	var axis := forward.normalized()
 	if axis.is_zero_approx(): axis = -rig.global_basis.z.normalized()
+	if axis.is_zero_approx(): axis = Vector3.FORWARD
 	var grip := rig.to_global(Vector3(0.24, 1.03, -0.20))
 	var sampled := false
 	if rig.has_method(&"get_blade_base") and rig.has_method(&"get_blade_tip"):
@@ -59,8 +71,10 @@ static func _weapon_frame(rig: Node3D, forward: Vector3) -> Transform3D:
 	if not sampled and rig.has_method(&"blood_weapon_anchor"):
 		var held := rig.call(&"blood_weapon_anchor") as Node3D
 		if is_instance_valid(held): grip = held.global_position
-	var side := rig.global_basis.x.slide(axis)
-	if side.length_squared() < 0.06: side = rig.global_basis.y.slide(axis)
+	var chest := rig.to_global(Vector3(0.0, 1.22, 0.0))
+	var side := (grip - chest).slide(axis)
+	if side.length_squared() < 0.0036: side = rig.global_basis.x.slide(axis)
+	if side.length_squared() < 0.0036: side = rig.global_basis.y.slide(axis)
 	side = side.normalized()
 	return Transform3D(Basis(side, side.cross(axis), -axis), grip)
 
@@ -93,8 +107,10 @@ static func _pocket(pen, root: Vector3, run: Vector3, bow: Vector3, breadth: flo
 	var rings: Array[PackedVector3Array] = []
 	for i in 17:
 		var t := i / 16.0
-		var bulge := pow(maxf(0.0, sin(PI * t)), 0.57)
-		var radius := 0.022 + 0.978 * bulge
+		# Load one end of the pocket, not both: the intake closes at -Z,
+		# the bellows open behind the pinch. Each has a thick pressure cheek.
+		var nose := t if run.z < 0.0 else 1.0 - t
+		var radius := .028 + .972 * smoothstep(0.0,.72,nose) * (1.0 - .90 * smoothstep(.80,1.0,nose))
 		var centre := root + t * run + sin(PI * t) * bow
 		var roll := twist * (t - 0.32) + 0.36 * sin(TAU * t)
 		var ring := PackedVector3Array()
@@ -111,10 +127,10 @@ static func _pocket(pen, root: Vector3, run: Vector3, bow: Vector3, breadth: flo
 
 static func _intake(pen) -> void:
 	# One scooped, axial pressure pocket with a shorter folded-back cheek.
-	_pocket(pen, Vector3(0.22, 0.03, 0.17), Vector3(-0.075, -0.08, -0.57),
-		Vector3(0.09, 0.08, 0.01), 0.124, 0.092, 2.5, 0.08, 0.39)
-	_pocket(pen, Vector3(0.24, -0.01, 0.11), Vector3(-0.085, -0.085, -0.37),
-		Vector3(0.017, -0.07, 0.02), 0.105, 0.058, -1.76, 0.71, 0.72)
+	_pocket(pen, Vector3(0.08, 0.01, 0.055), Vector3(.005, -.03, -.38),
+		Vector3(.063, .055, 0), .095, .073, 1.64, .05, .39)
+	_pocket(pen, Vector3(.083, -.01, .045), Vector3(.032, -.045, -.30),
+		Vector3(.035, -.058, .01), .071, .050, -1.22, .59, .63)
 
 static func _bellows(pen) -> void:
 	# Short bias-cut tucks fanning away from one pinch, not blade copies.
@@ -126,11 +142,11 @@ static func _bellows(pen) -> void:
 		Vector3(0.044, -0.028, 0), 0.081, 0.053, 1.2, 0.78, 0.48)
 
 static func _mantle(pen, opening: bool) -> void:
-	# No head, limbs or front bib: an overlapping back and two fluted gores.
-	# The arrival is already unbuttoned on the knife side and rolls off the back.
-	_gore(pen, -0.45 if opening else -0.19, 1.36, 0.98, 0.27, 0.15, 0.44)
-	_gore(pen, -1.29 if opening else -1.12, 0.90, 0.76, 0.32, 0.65, 0.81)
-	_gore(pen, 0.63 if opening else 0.90, 0.70, 0.60, 0.34, 0.43, 0.29)
+	# Three connected bias panels on the off-shoulder; no back plate or
+	# front bib. The short top fold rests across the outer shoulder seam.
+	_gore(pen, -1.33, .68, .24, .27, .07, .74)
+	_gore(pen, -1.12 if opening else -1.26, .53, .61, .32, .45, .40)
+	_gore(pen, -.81 if opening else -.89, .39, .43, .30, .69, .53)
 
 static func _gore(pen, bearing: float, sweep: float, length: float, stand: float, lag: float, dye: float) -> void:
 	var rings: Array[PackedVector3Array] = []
@@ -142,14 +158,17 @@ static func _gore(pen, bearing: float, sweep: float, length: float, stand: float
 		for j in 2 * HALF:
 			var phi := PI * j / HALF
 			var u := cos(phi)
-			var a := bearing + u * sweep * lerpf(0.72, 1.0, drape) - 0.30 * t * t
+			var a := bearing + u * sweep * lerpf(.83,.56,drape) + .14 * t * t
 			var pleat := cos(u * 6.7 + lag * 2.6 + 1.55 * t - 0.4 * sin(t * PI))
 			var lip := 0.018 + 0.022 * sin(t * PI) + 0.016 * t * t
 			var radius := lerpf(stand * 0.79, stand + 0.095 * t, drape)
 			radius += pleat * (0.023 + 0.067 * drape) + lip * sin(phi)
-			var hem := 0.14 * u + 0.07 * pleat + 0.09 * u * u
-			var h := 0.017 - 0.096 * u * u - t * length + t * t * hem
-			ring.append(Vector3(sin(a) * radius, h, cos(a) * radius + 0.095 * t * t))
+			# A shallow scallop at the yoke deepens into a weighted, bias-cut
+			# hem. The free edge hangs lower between the two shoulder catches.
+			var sag := (1.0 - u * u) * (.031 + .11 * t * t)
+			var hem := .09 * u + .045 * pleat
+			var h := .018 - .045 * u * u - t * length + t * t * hem - sag
+			ring.append(Vector3(sin(a) * radius, h, cos(a) * radius + .057 * t * t))
 		rings.append(ring)
 	var weave := Vector2(lag, dye)
 	pen.loft(rings, Color.WHITE, weave, false)

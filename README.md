@@ -26,7 +26,7 @@ A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing drau
 
 [Greatsword idle, guard and cut: matched gameplay views](media/greatsword-grip.webp)
 
-[Spellbook footage](media/spellbook.mp4) · [All fifteen elite attacks](media/elite-encounters.mp4) · [Maw Matriarch birth](media/maw-matriarch.mp4) · [Breakables and field combat](media/field-combat.mp4) · [Run overview](media/gameplay-preview.mp4)
+[Spellbook footage](media/spellbook.mp4) · [Spell effects before and after](media/spell-schools.webp) · [All fifteen elite attacks](media/elite-encounters.mp4) · [Maw Matriarch birth](media/maw-matriarch.mp4) · [Breakables and field combat](media/field-combat.mp4) · [Run overview](media/gameplay-preview.mp4)
 
 ## The loop
 
@@ -254,6 +254,12 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | `F9` | admin console. In **Bestiary**, search a creature, choose a living player's body, supported rank and count, then **Spawn Practice Threats**. Only the host can spawn or dismiss. |
 | `F12` | performance overlay |
 
+Crouch during a sprint to slide. A slope changes the distance, not the slide's
+duration: uphill costs momentum, and downhill carries it farther. A wall or an
+open ledge ends the slide. Under a low overhang the body stays crouched until
+the standing capsule fits; at a tight corner the shoulder camera pulls in as
+soon as its near plane would clip, then eases back out.
+
 ## Running it
 
 Windows, from the repository root:
@@ -369,6 +375,10 @@ python tools/benchmark.py --output .runtime/before.json
 python tools/benchmark.py --output .runtime/after.json --compare .runtime/before.json
 ```
 
+Use `--pack "path/to/Blood Champions.pck"` instead of `--project` to measure
+an exported build. It runs in an empty project directory; each replay records
+the SHA-256 of the pack it measured.
+
 This opens the real town, Briarwood, Hollow and Blood Pit at 1280×800. Each
 replay uses the same seed, camera pan and timed staff inputs, 150 warm-up ticks
 and 480 measured ticks per scene. Physics stays at 60 Hz; only presentation is
@@ -389,19 +399,19 @@ their attacks. The normal `game` replay keeps everything. Do not interpret
 the bigger encounter as a matched speedup. These figures cover warm rendered
 frames, not first load, network latency or minimum hardware.
 
-With the Armory, updated character poses and sculpted spell effects, the same
-desktop replayed the original game (`4618de2`) and the exported Windows pack:
+The same desktop replayed the original game (`4618de2`) and the Windows pack
+with the revised collision, camera and spell effects:
 
 | Area | Median FPS, before → after | Throughput | P99 frame time, before → after |
 | --- | ---: | ---: | ---: |
-| Hearthstead | 463 → 912 | 1.97× | 4.28 → 2.25 ms |
-| Briarwood | 302 → 989 | 3.28× | 7.13 → 2.21 ms |
-| Hollow | 400 → 895 | 2.24× | 6.78 → 2.93 ms |
-| Blood Pit | 467 → 1,085 | 2.33× | 5.86 → 2.16 ms |
+| Hearthstead | 463 → 844 | 1.82× | 4.28 → 2.22 ms |
+| Briarwood | 302 → 984 | 3.26× | 7.13 → 2.09 ms |
+| Hollow | 400 → 893 | 2.23× | 6.78 → 2.83 ms |
+| Blood Pit | 467 → 1,126 | 2.41× | 5.86 → 1.88 ms |
 
-Raw [before](tools/benchmarks/gtx1080-volume-before.json) and
-[after](tools/benchmarks/gtx1080-volume.json) replays. In Hearthstead the
-movement collider is unchanged. Smaller render tiles limit which ground is
+Raw [original](tools/benchmarks/gtx1080-volume-before.json), [pre-physics checkpoint](tools/benchmarks/gtx1080-volume.json)
+and [updated Windows pack](tools/benchmarks/gtx1080-kinetics.json) replays.
+In Hearthstead the ground collider is unchanged. Smaller render tiles limit which ground is
 lit by each lantern, and triangles wholly beneath the opaque paving aren't
 drawn a second time.
 

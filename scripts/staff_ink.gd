@@ -134,6 +134,15 @@ func _ready() -> void:
 	set_process(_motion != Motion.FLIGHT and _motion != Motion.RAY)
 
 
+## FireRay owns these two optical clocks. Ray/tip share the cast's age, but
+## a weld starts cold each time the solved line reaches a wall again.
+func set_ray_heat(burn: float, wall: float = -1.0) -> void:
+	for material in _pigments:
+		material.set_shader_parameter(&"burn_age", burn)
+		if wall >= 0.0:
+			material.set_shader_parameter(&"wall_age", wall)
+
+
 func _process(delta: float) -> void:
 	if _motion == Motion.GATHER:
 		if not is_instance_valid(_rig) or not is_instance_valid(_runner):

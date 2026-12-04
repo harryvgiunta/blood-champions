@@ -28,22 +28,25 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	if id == "executioner" or id == "ground_breaker":
 		at.basis = at.basis.rotated(Vector3.UP, _strike_yaw(rig, at, 0.16 if id == "executioner" else 0.44))
 	var effect: Dictionary = definition.get("effect", {})
-	# Shear the ground plane without changing the solved heading/radius in plan.
-	var floor_up := _floor_up(rig)
-	var incline := Vector2(-floor_up.dot(at.basis.x), -floor_up.dot(at.basis.z)) / floor_up.y
+	# Preserve the booked footprint in plan, even on an elevated, tilted stage.
+	# The ground axes lie on the sampled floor; lift is along its normal.
+	var up := _floor_up(rig).normalized()
+	at.basis.x.y = -up.dot(at.basis.x) / up.y
+	at.basis.z.y = -up.dot(at.basis.z) / up.y
+	at.basis.y = up
 	match id:
 		"heavy_swing":
 			at = _reach(at, effect, 1.9)
-			_blow(parent, at, &"quarry/wheel", _wheel, _kick_dust, WHEEL, incline, 0.66)
+			_blow(parent, at, &"quarry/wheel", _wheel, _kick_dust, WHEEL, 0.52)
 		"ground_breaker":
 			at = _reach(at, effect, 3.0)
-			_blow(parent, at, &"quarry/fault", _fault, _fault_dust, FAULT, incline, 0.84)
+			_blow(parent, at, &"quarry/fault", _fault, _fault_dust, FAULT, 0.84)
 		"wide_sweep":
 			at = _reach(at, effect, 2.7)
-			_blow(parent, at, &"quarry/sweep", _swept_grit, _pressure, SWEEP, incline, 0.66)
+			_blow(parent, at, &"quarry/sweep", _swept_grit, _pressure, SWEEP, 0.66)
 		"executioner":
 			at = _reach(at, effect, 2.2)
-			_blow(parent, at, &"quarry/cleft", _cleft, _vent, CLEFT, incline, 0.78)
+			_blow(parent, at, &"quarry/cleft", _cleft, _vent, CLEFT, 0.78)
 
 
 static func _reach(at: Transform3D, effect: Dictionary, standard: float) -> Transform3D:
@@ -80,18 +83,16 @@ static func _strike_yaw(rig: Node3D, at: Transform3D, limit: float) -> float:
 
 
 static func _blow(parent: Node3D, at: Transform3D, key: StringName, rock: Callable,
-		dust: Callable, kind: int, incline: Vector2, seconds: float) -> void:
+		dust: Callable, kind: int, seconds: float) -> void:
 	for skin in 2:
 		var mat := ShaderMaterial.new()
 		mat.shader = QUARRY if skin == 0 else SILT
 		mat.set_shader_parameter(&"kind", kind)
-		mat.set_shader_parameter(&"incline", incline * at.basis.x.length())
 		var mesh := Atelier.mesh(key, rock) if skin == 0 else Atelier.mesh(StringName(str(key) + "/silt"), dust)
 		var mark := Atelier.flash(parent, at, mesh, mat, seconds)
-		# Includes the travelling pressure head on either flank and terrain shear.
-		var radius := 3.0 if kind == FAULT or kind == SWEEP else 2.45
-		var rise := radius * incline.length() * at.basis.x.length()
-		mark.custom_aabb = AABB(Vector3(-radius, -0.7 - rise, -radius), Vector3(radius * 2.0, 2.1 + 2.0 * rise, radius * 2.0))
+		# Shader-displaced bounds, in the same floor frame as the sculpture.
+		var radius := 3.1 if kind == FAULT or kind == SWEEP else 2.45
+		mark.custom_aabb = AABB(Vector3(-radius, -0.7, -radius), Vector3(radius * 2.0, 2.1, radius * 2.0))
 
 
 static func _ray(angle: float) -> Vector3:
@@ -137,19 +138,18 @@ static func _stone(pen, hub: Vector3, yaw: float, span: float, depth: float, hei
 
 
 static func _wheel(pen) -> void:
-	# A low ploughshare of interlocking clods, narrow at the entry and banked
-	# at the exit. Pebbles fly past the heavy toe, not above the fighter's face.
-	for i in 14:
-		var t := float(i) / 13.0
-		var a := lerpf(-0.92, 0.62, t)
-		var strength := 0.33 + t * 0.67
-		var at := _ray(a) * (1.12 + 0.16 * t + (_v(i, 5) - 0.5) * strength * 0.65)
-		_stone(pen, at, a + 0.44, (0.18 + 0.15 * _v(i, 9)) * strength,
-				0.16 + 0.14 * strength, strength * (0.19 + 0.21 * _v(i, 4)), i, t * 0.21, false)
-	for i in 23:
+	# A short oblique gouge ending in a heavy toe, not a paved sector.
+	var heel := Vector3(-0.48, 0, -0.89)
+	var toe := Vector3(0.54, 0, -1.31)
+	for i in 5:
+		var t := float(i) / 4.0
+		var at := heel.lerp(toe, t) + Vector3.FORWARD * (0.09 * _v(i, 8))
+		_stone(pen, at, 1.12, 0.12 + 0.14 * t, 0.13 + 0.06 * _v(i, 9),
+				0.12 + 0.22 * t, i, 0.12 * t, false)
+	for i in 17:
 		var t := _v(i, 61)
-		var a := lerpf(-0.93, 0.61, t)
-		_pebble(pen, _ray(a) * (1.04 + 0.44 * _v(i, 7)), a, i + 30, 0.20 * t, 0.15)
+		var at := heel.lerp(toe, t) + Vector3.FORWARD * (0.25 * _v(i, 7))
+		_pebble(pen, at, 1.12, i + 30, t * 0.14, 0.10)
 
 
 static func _pebble(pen, hub: Vector3, angle: float, i: int, delay: float, max_size: float) -> void:
@@ -159,20 +159,40 @@ static func _pebble(pen, hub: Vector3, angle: float, i: int, delay: float, max_s
 
 
 static func _fault(pen) -> void:
-	# Offset en echelon beds propagate from the bite into two unequal faults.
-	# The hanging walls overlap; the thinner back edge disappears into the soil.
-	for i in 11:
-		var t := float(i) / 10.0
-		var wing := 1.0 if i % 2 == 0 else -1.0
-		var x := -0.05 + wing * (0.21 + t * (0.77 if wing > 0 else 1.12))
-		var at := Vector3(x, 0, -0.68 - 1.47 * t + 0.17 * _v(i, 41))
-		var az := wing * (0.26 + t * 0.68) + 0.29
-		_stone(pen, at, az, lerpf(0.55, 0.27, t), 0.37 + 0.10 * _v(i, 12),
-				(0.39 + 0.31 * _v(i, 13)) * (1.0 - t * 0.4), i + 100, t * 0.24, false)
-	for i in 29:
-		var a := lerpf(-1.06, 0.87, _v(i, 11))
+	# Three torn shelves of one travelling front. The gaps show the hit body;
+	# the rear half never visits the caster's heels.
+	_fault_shelf(pen, -1.76, -0.38, 10)
+	_fault_shelf(pen, -0.31, 0.41, 31)
+	_fault_shelf(pen, 0.50, 1.57, 49)
+	for i in 28:
+		var a := lerpf(-1.66, 1.54, _v(i, 11))
 		var t := _v(i, 51)
-		_pebble(pen, _ray(a) * (0.67 + 1.53 * t), a, i + 171, t * 0.17 + 0.042, 0.16)
+		_pebble(pen, _ray(a) * (1.04 + 1.42 * t), a, i + 171, t * 0.44, 0.11)
+
+
+static func _fault_shelf(pen, first: float, last: float, seed_id: int) -> void:
+	# In section: undercut sole, raw face, chipped rim, weathered backslope.
+	# The camera sees the exposed face on the INSIDE of the moving bow.
+	var previous := PackedVector3Array()
+	var faces := PackedFloat32Array([0.09, 0.35, 0.64, 0.93, 0.80])
+	for i in 13:
+		var t := float(i) / 12.0
+		var ray := _ray(lerpf(first, last, t))
+		var taper := pow(maxf(0.0, sin(PI * t)), 0.58)
+		var h := (0.38 + 0.16 * _v(i, seed_id)) * taper
+		var width := (0.21 + 0.10 * _v(i + 1, seed_id)) * taper
+		var base := ray * (1.14 + 0.10 * sin(t * 7.0 + seed_id) + 0.05 * _v(i, seed_id))
+		var section := PackedVector3Array([base - ray * width * 0.61,
+			base - ray * width * 0.69 + Vector3.UP * h * 0.29,
+			base - ray * width + Vector3.UP * h * 0.81,
+			base - ray * width * 0.72 + Vector3.UP * h,
+			base + ray * width * 0.12 + Vector3.UP * h * 0.83,
+			base + ray * width])
+		if i > 0:
+			for j in faces.size():
+				pen.quad(previous[j], section[j], section[j + 1], previous[j + 1],
+						Color(1, 0, 1, faces[j]), Vector2(seed_id, 0))
+		previous = section
 
 
 static func _swept_grit(pen) -> void:
@@ -193,9 +213,9 @@ static func _cleft(pen) -> void:
 		var z := -0.64 - 1.51 * t
 		var axis := 0.13 * t + 0.044 * sin(t * 10.0)
 		var profile := 0.055 + 0.945 * pow(maxf(0.0, sin(t * PI)), 0.68)
-		var l := profile * (0.38 + 0.16 * _v(i, 53))
-		var r := profile * (0.31 + 0.20 * _v(i, 12))
-		var h := profile * (0.30 + 0.18 * _v(i, 8))
+		var l := profile * (0.24 + 0.12 * _v(i, 53))
+		var r := profile * (0.19 + 0.12 * _v(i, 12))
+		var h := profile * (0.20 + 0.13 * _v(i, 8))
 		var section := PackedVector2Array([Vector2(-l, -0.05), Vector2(r, -0.05),
 			Vector2(r, 0.028), Vector2(r * 0.63, h * 0.90), Vector2(r * 0.37, h * 0.81),
 			Vector2(r * 0.17, 0.025), Vector2(-l * 0.15, 0.024), Vector2(-l * 0.35, h * 1.10),
@@ -247,23 +267,29 @@ static func _roller(pen, start: Vector3, end: Vector3, bow: float, width: float,
 
 
 static func _kick_dust(pen) -> void:
-	_roller(pen, Vector3(-0.98,0,-0.65), Vector3(0.68,0,-1.22), 0.37, 0.24, 0.50, 1, Color(0.57,0.43,0.29))
-	_roller(pen, Vector3(-0.26,0,-1.11), Vector3(0.91,0,-0.78), 0.20, 0.35, 0.37, 3, Color(0.42,0.32,0.24))
+	_roller(pen, Vector3(-0.56,0,-0.91), Vector3(0.67,0,-1.38), 0.08, 0.17, 0.31, 1, Color(0.65,0.49,0.31))
+	_roller(pen, Vector3(0.18,0,-1.11), Vector3(0.72,0,-1.32), -0.09, 0.18, 0.23, 3, Color(0.50,0.39,0.28))
 
 
 static func _fault_dust(pen) -> void:
-	_roller(pen, Vector3(-0.15,0,-0.64), Vector3(-1.19,0,-2.16), 0.27, 0.29, 0.43, 2, Color(0.46,0.39,0.31))
-	_roller(pen, Vector3(0.29,0,-0.64), Vector3(1.29,0,-1.94), -0.23, 0.27, 0.57, 5, Color(0.54,0.45,0.34))
+	# Fines boil off just behind the exposed face, in discontinuous handfuls.
+	for i in 10:
+		var a := lerpf(-1.69, 1.53, (float(i) + 0.46) / 10.0)
+		var extent := 0.11 + 0.07 * _v(i, 23)
+		var r := 0.95 + 0.11 * _v(i, 10)
+		_roller(pen, _ray(a - extent) * r, _ray(a + extent) * r, 0.07,
+				0.10 + 0.09 * _v(i, 15), 0.21 + 0.17 * _v(i, 6), i + 2,
+				Color(0.68, 0.54, 0.38).lerp(Color(0.53, 0.46, 0.40), _v(i, 9)))
 
 
 static func _pressure(pen) -> void:
 	# One curled pressure head and its two shorter returning toes, not 220
 	# degrees of still air. The shader advects this whole head along the cut.
-	_roller(pen, Vector3(-0.87,0.04,-1.67), Vector3(0.89,0.04,-1.69), -0.28, 0.28, 0.49, 4, Color(0.62,0.64,0.61))
-	_roller(pen, Vector3(-1.03,0,-1.41), Vector3(0.29,0,-1.77), -0.16, 0.20, 0.32, 6, Color(0.46,0.44,0.37))
-	_roller(pen, Vector3(0.35,0,-1.74), Vector3(1.02,0,-1.62), 0.12, 0.15, 0.24, 7, Color(0.68,0.61,0.47))
+	_roller(pen, Vector3(-0.87,0,-1.67), Vector3(0.89,0,-1.69), -0.28, 0.28, 0.32, 4, Color(0.70,0.61,0.48))
+	_roller(pen, Vector3(-1.03,0,-1.41), Vector3(0.29,0,-1.77), -0.16, 0.20, 0.23, 6, Color(0.47,0.42,0.33))
+	_roller(pen, Vector3(0.35,0,-1.74), Vector3(1.02,0,-1.62), 0.12, 0.15, 0.19, 7, Color(0.68,0.59,0.46))
 
 
 static func _vent(pen) -> void:
-	_roller(pen, Vector3(-0.13,0,-0.82), Vector3(-0.33,0,-1.98), 0.11, 0.12, 0.52, 1, Color(0.50,0.42,0.36))
-	_roller(pen, Vector3(0.09,0,-0.72), Vector3(0.43,0,-1.91), -0.08, 0.14, 0.42, 5, Color(0.41,0.36,0.32))
+	_roller(pen, Vector3(-0.08,0,-0.80), Vector3(-0.21,0,-1.48), 0.04, 0.09, 0.28, 1, Color(0.50,0.42,0.36))
+	_roller(pen, Vector3(0.16,0,-1.32), Vector3(0.21,0,-1.98), -0.04, 0.10, 0.23, 5, Color(0.41,0.36,0.32))

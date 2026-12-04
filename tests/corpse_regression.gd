@@ -33,6 +33,11 @@ func pause(seconds: float) -> void:
 func run() -> void:
 	var watchdog := create_timer(BUDGET_SECONDS)
 	watchdog.timeout.connect(_on_watchdog)
+	await _check_loose_piece_sweeps()
+	if OS.get_cmdline_user_args().has("--loose-piece-sweeps"):
+		print("LOOSE_PIECE_SWEEPS checks=%d failures=%d" % [checks, failures])
+		quit(0 if failures == 0 else 1)
+		return
 	var CorpseHold = load("res://scripts/corpse_hold.gd")
 	var CorpsePhysics = load("res://scripts/corpse_physics.gd")
 	var ImpactRules = load("res://scripts/impact_rules.gd")
@@ -462,6 +467,103 @@ func run() -> void:
 	await process_frame
 	print("CORPSE_REGRESSION checks=%d failures=%d" % [checks, failures])
 	quit(0 if failures == 0 else 1)
+
+
+## An isolated world patch: no kill, rig, ragdoll or random launch needed to
+## exercise the same active motion used by a real cut. All measurements are in
+## metres against real colliders, including a path whose *center* misses.
+func _check_loose_piece_sweeps() -> void:
+	var patch := Node3D.new()
+	root.add_child(patch)
+	var at := Vector3(100, 10, 0)
+	_loose_box(patch, at, Vector3(0.04, 3, 1))
+	_loose_box(patch, at + Vector3(0, 0, 3), Vector3(0.04, 3, 1), 2)
+	var floor_top := at + Vector3(5, 0, 0)
+	_loose_box(patch, floor_top - Vector3.UP * 0.02, Vector3(6, 0.04, 4))
+	var slope := _loose_box(patch, at + Vector3(0, 0, 8), Vector3(12, 0.1, 3))
+	slope.rotation.z = deg_to_rad(15.0)
+	var normal := slope.global_basis.y
+	var surface := slope.global_position + normal * 0.05
+	await physics_frame
+	await physics_frame
+
+	var fast := Vector3.RIGHT * 150.0 # 2.5 m/tick across a 4 cm wall
+	var wall = _loose_head(patch, at - Vector3.RIGHT, fast)
+	wall._physics_process(1.0 / 60.0)
+	check(wall.global_position.x < at.x - 0.18 and wall._motion.velocity.x < 0.0
+			and absf(wall._motion.velocity.x) < fast.x * 0.5,
+		"The full flight segment catches a thin wall and sheds normal speed")
+	var graze = _loose_head(patch, at + Vector3(-1, 0, 0.60), fast)
+	graze._physics_process(1.0 / 60.0)
+	check(graze._motion.velocity.z > 0.1,
+		"The finite radius catches a wall edge outside the center line")
+	var ignored = _loose_head(patch, at + Vector3(-1, 0, 3), fast)
+	ignored._physics_process(1.0 / 60.0)
+	check(ignored.global_position.x > at.x + 1.0, "Loose pieces pass through the combat layer")
+	var drop = _loose_head(patch, floor_top + Vector3.UP, Vector3.DOWN * 150.0)
+	drop._physics_process(1.0 / 60.0)
+	check(drop.global_position.y >= floor_top.y + 0.18 and drop._motion.velocity.y > 0.0,
+		"A fast fall cannot cross a thin raised floor")
+	var parked = _loose_head(patch, floor_top + Vector3(0, 0.22, 1), Vector3.ZERO)
+
+	var start := surface + normal * 0.202
+	var roller = _loose_head(patch, start, Vector3.ZERO)
+	for tick in 60:
+		if not roller.is_physics_processing():
+			break
+		roller._physics_process(1.0 / 60.0)
+	var rolled: Vector3 = roller.global_position
+	check(roller.is_physics_processing() and rolled.x < start.x - 0.45
+			and absf(normal.dot(rolled - surface) - 0.2) < 0.025,
+		"Released from rest on a 15 degree slope, the sphere follows it downhill at its radius")
+
+	# No ground within the old placement ray: the turn must keep falling
+	# until the raised slab supports the actual tipped extent.
+	var torso := Node3D.new()
+	patch.add_child(torso)
+	torso.global_position = floor_top + Vector3.UP * 5.0
+	var piece := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.5, 1.6, 0.4)
+	piece.mesh = mesh
+	torso.add_child(piece)
+	var body_script := preload("res://scripts/severed_body.gd")
+	body_script._fall(torso, torso.global_transform, piece, Vector3.RIGHT, 82.0, 0.0, 0.0)
+	for tick in 75:
+		await physics_frame
+	var height := torso.global_position.y - floor_top.y
+	check(height > 0.35 and height < 0.46 and torso.global_basis.y.x > 0.9,
+		"An airborne body piece finishes its turn on the real slab rather than an invented floor")
+	check(torso.get_child_count(true) == torso.get_child_count(),
+		"The settled body piece has retired its sweep proxy")
+	check(not parked.is_physics_processing() and absf(parked.global_position.y - floor_top.y - 0.2) < 0.02,
+		"A sphere stops querying once supported and quiet on the raised slab")
+	patch.free()
+	check(not is_instance_valid(roller) and not is_instance_valid(torso),
+		"Tearing down the scene frees both moving and settled loose pieces")
+
+
+func _loose_head(patch: Node3D, at: Vector3, speed: Vector3):
+	var head := preload("res://scripts/severed_head.gd").new()
+	patch.add_child(head)
+	head.setup(patch, Vector3.RIGHT, Transform3D(Basis.IDENTITY, at), Transform3D.IDENTITY,
+		0.2, null, -1, null, 10.0)
+	head._motion.velocity = speed
+	return head
+
+
+func _loose_box(patch: Node3D, at: Vector3, size: Vector3, layer := 1) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.collision_layer = layer
+	body.collision_mask = 0
+	var collider := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	collider.shape = box
+	body.add_child(collider)
+	patch.add_child(body)
+	body.global_position = at
+	return body
 
 
 ## The vertex count of a mesh, on any `Mesh`. Godot 3's `surface_get_array_len`

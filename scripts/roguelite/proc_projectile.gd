@@ -18,6 +18,10 @@ const Hitbox = preload("res://scripts/hitbox.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 
 const GRAVITY := Vector3(0.0, -5.0, 0.0)
+const WORLD := 1
+# The authored wind crest travels 0.9 m above the floor.
+const CREST_HEIGHT := 0.16
+const CONTACT_RESOLUTION := 0.001 # metres along the flight
 
 var kind := "dagger"
 var velocity := Vector3.ZERO
@@ -48,10 +52,17 @@ var _visual: Node3D
 var _detonated := false
 var _query := PhysicsRayQueryParameters3D.new()
 var _explode_at := Vector3.ZERO
+var _cover: PhysicsShapeQueryParameters3D
+var _sweep: PhysicsShapeQueryParameters3D
+var _capsule: CapsuleShape3D
+var _spent: Array[RID] = []
+var _visited: Array[RID] = []
 
 
 func _ready() -> void:
 	_query.collision_mask = hit_mask
+	if not visual_only and kind in ["wave", "splinter"]:
+		_prepare_sweep()
 	_build_visual()
 
 
@@ -59,30 +70,31 @@ func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: floa
 	global_position = origin
 	velocity = direction.normalized() * speed
 	damage = shot_damage
-	if is_instance_valid(shooter):
-		# The body that threw it is never the body it finds: its own capsule sits
-		# around the spawn point, and a ray that names it would spend the proc on
-		# the thrower's shin.
-		var excluded: Array[RID] = [shooter.get_rid()]
+	if shooter is CollisionObject3D:
+		var excluded: Array[RID] = [(shooter as CollisionObject3D).get_rid()]
 		_query.exclude = excluded
+		if _cover != null:
+			_cover.exclude = excluded
+			_spent.assign(excluded)
 	if velocity.length_squared() > 0.0001:
 		look_at(global_position + velocity.normalized(), Vector3.UP)
 
 
 func _physics_process(delta: float) -> void:
+	var life_left := maxf(life - _age, 0.0)
 	_age += delta
 	match kind:
 		"bomb":
 			_tick_bomb(delta)
 		"wave", "splinter":
-			_tick_sweep(delta)
+			_tick_sweep(minf(delta, life_left))
 		_:
 			_tick_blade(delta)
-	if _age > life:
+	if _age >= life:
 		queue_free()
 
 
-# --- blade and splinter flight --------------------------------------------
+# --- flight ---------------------------------------------------------------
 
 func _tick_blade(delta: float) -> void:
 	if kind == "dagger":
@@ -97,6 +109,9 @@ func _tick_blade(delta: float) -> void:
 	var next := global_position + velocity * delta + GRAVITY * (0.5 * delta * delta)
 	if kind == "dagger":
 		velocity += GRAVITY * delta
+	if visual_only:
+		global_position = next
+		return
 	_query.from = global_position
 	_query.to = next
 	var hit := get_world_3d().direct_space_state.intersect_ray(_query)
@@ -108,24 +123,120 @@ func _tick_blade(delta: float) -> void:
 	queue_free()
 
 
-## The crescent and the splinters sweep an area every frame rather than a ray:
-## a wave is a wall of wind, not a line. Each body is struck once.
-func _tick_sweep(delta: float) -> void:
-	var next := global_position + velocity * delta
-	global_position = next
+func _prepare_sweep() -> void:
 	var reach := maxf(radius, 0.6)
-	var shape := SphereShape3D.new()
-	shape.radius = reach
-	var params := PhysicsShapeQueryParameters3D.new()
-	params.shape = shape
-	params.transform = Transform3D(Basis(), global_position)
-	params.collision_mask = hit_mask
-	var hits := get_world_3d().direct_space_state.intersect_shape(params, 16)
-	for entry in hits:
-		var collider = entry.get("collider")
-		_apply(collider, global_position)
+	_capsule = CapsuleShape3D.new()
+	_capsule.radius = reach
+	_sweep = PhysicsShapeQueryParameters3D.new()
+	_sweep.shape = _capsule
+	_sweep.collision_mask = hit_mask & ~WORLD
+	_cover = PhysicsShapeQueryParameters3D.new()
+	_cover.collision_mask = hit_mask & WORLD
+	if kind == "wave":
+		# The wind travels at shin height. Its full 1.4 m damage sphere dips
+		# into the floor; only the thin, equally wide crest collides with terrain.
+		var crest := CylinderShape3D.new()
+		crest.radius = reach
+		crest.height = CREST_HEIGHT
+		_cover.shape = crest
+	else:
+		var splinter := SphereShape3D.new()
+		splinter.radius = reach
+		_cover.shape = splinter
+	_query.collision_mask = _cover.collision_mask
+	_query.hit_from_inside = true
+
+
+func _tick_sweep(delta: float) -> void:
 	if kind == "wave":
 		_scale_wave(delta)
+	var motion := velocity * delta
+	if visual_only:
+		global_position += motion
+		return
+	var space := get_world_3d().direct_space_state
+	var start := global_position
+	_cover.transform = Transform3D(Basis.IDENTITY, start)
+	_cover.motion = Vector3.ZERO
+	# A motion cast alone ignores cover already intersecting the launch volume.
+	if not space.intersect_shape(_cover, 1).is_empty():
+		queue_free()
+		return
+	var blocked := false
+	if not motion.is_zero_approx():
+		_cover.motion = motion
+		var safe := space.cast_motion(_cover)[0]
+		blocked = safe < 1.0
+		motion *= safe
+	_sweep_bodies(space, start, motion)
+	if not is_queued_for_deletion():
+		global_position = start + motion
+		if blocked:
+			queue_free()
+
+
+# The union of a sphere along a segment is a capsule. One overlap clears an
+# empty lane. Only on a hit do we narrow the occupied prefix to the first mm
+# of contact. Unlike point samples, nested prefixes cannot skip a thin flank.
+func _sweep_bodies(space: PhysicsDirectSpaceState3D, start: Vector3, motion: Vector3) -> void:
+	var length := motion.length()
+	var direction := motion / length if length > 0.0 else Vector3.UP
+	var basis := Basis(Quaternion(Vector3.UP, direction))
+	var travelled := 0.0
+	_visited.assign(_spent)
+	while not is_queued_for_deletion():
+		_sweep.exclude = _visited
+		var remaining := length - travelled
+		var origin := global_position
+		var hits := _contacts(space, origin, direction, basis, remaining)
+		if hits.is_empty():
+			return
+		var initial := _contacts(space, origin, direction, basis, 0.0)
+		if not initial.is_empty():
+			hits = initial
+		else:
+			var clear := 0.0
+			var contact := remaining
+			while contact - clear > CONTACT_RESOLUTION:
+				var mid := (clear + contact) * 0.5
+				var earlier := _contacts(space, origin, direction, basis, mid)
+				if earlier.is_empty():
+					clear = mid
+				else:
+					contact = mid
+					hits = earlier
+			travelled = minf(length, travelled + contact)
+			global_position = start + direction * travelled
+		# Physics does not promise overlap order. Resolve simultaneous contacts
+		# stably, and exclude every visited RID (including ineligible contacts)
+		# before another query, even if we started inside several shapes.
+		hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return a.collider_id < b.collider_id)
+		for hit in hits:
+			if not _visited.has(hit.rid):
+				_visited.append(hit.rid)
+			var unit := hit.collider as CollisionObject3D
+			if not is_instance_valid(unit) or _struck.has(hit.collider_id):
+				continue
+			# A broad hit shape can protrude through a thin or low wall. Check
+			# its shape centre from contact, not from the end of the frame.
+			var owner_id := unit.shape_find_owner(hit.shape)
+			_query.from = global_position
+			_query.to = unit.to_global(unit.shape_owner_get_transform(owner_id).origin)
+			if not _query.from.is_equal_approx(_query.to) and not space.intersect_ray(_query).is_empty():
+				continue
+			_apply(unit, global_position)
+			if _struck.has(hit.collider_id):
+				_spent.append(hit.rid)
+			if is_queued_for_deletion():
+				return
+
+
+func _contacts(space: PhysicsDirectSpaceState3D, origin: Vector3, direction: Vector3,
+		basis: Basis, distance: float) -> Array[Dictionary]:
+	_capsule.height = 2.0 * _capsule.radius + distance
+	_sweep.transform = Transform3D(basis, origin + direction * (0.5 * distance))
+	return space.intersect_shape(_sweep)
 
 
 func _scale_wave(delta: float) -> void:
@@ -151,15 +262,17 @@ func _tick_bomb(delta: float) -> void:
 
 func _detonate() -> void:
 	_detonated = true
-	var shape := SphereShape3D.new()
-	shape.radius = maxf(radius, 1.0)
-	var params := PhysicsShapeQueryParameters3D.new()
-	params.shape = shape
-	params.transform = Transform3D(Basis(), global_position)
-	params.collision_mask = hit_mask
-	var hits := get_world_3d().direct_space_state.intersect_shape(params, 24)
-	for entry in hits:
-		_apply(entry.get("collider"), global_position)
+	if not visual_only:
+		var shape := SphereShape3D.new()
+		shape.radius = maxf(radius, 1.0)
+		var params := PhysicsShapeQueryParameters3D.new()
+		params.shape = shape
+		params.transform = Transform3D(Basis(), global_position)
+		params.collision_mask = hit_mask
+		params.exclude = _query.exclude
+		var hits := get_world_3d().direct_space_state.intersect_shape(params, 24)
+		for entry in hits:
+			_apply(entry.get("collider"), global_position)
 	_detonated_visual()
 	# The flash is a tween on this node, so the charge stays long enough for it
 	# to play out; `_physics_process` frees it on the extended clock.

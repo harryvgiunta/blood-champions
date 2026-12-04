@@ -44,6 +44,7 @@ const Body = preload("res://scripts/warband/warband_body.gd")
 const WarbandState = preload("res://scripts/warband/warband_state.gd")
 const ArrowScript = preload("res://scripts/arrow.gd")
 const ThrownScript = preload("res://scripts/thrown_weapon.gd")
+const TrainingDummy = preload("res://scripts/warband/training_dummy.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const Sounds = preload("res://scripts/audio/sfx.gd")
 const ArmoryWire = preload("res://scripts/warband/armory_session.gd")
@@ -229,6 +230,8 @@ var _mirror_gold := -1
 ## Payload keys a client already spawned, so a repeated announcement is a no-op.
 var _delivered_loot: Dictionary = {}
 var _delivered_arrows: Dictionary = {}
+var _throw_mirrors := {} # Host instance ID -> cosmetic blade, flying or at rest.
+var _ended_throws := {} # Bounded tombstones: reliable ends can overtake lossy births.
 ## Special shafts use ordered launch/redirect/end events, not polling. The
 ## high-water mark rejects a replay even after the mirror has been retired.
 var _shaft_seq := 0
@@ -858,6 +861,7 @@ func collect_new_missiles() -> Array:
 		_sent_missiles[key] = true
 		var entry := [(missile as Node3D).global_position,(velocity as Vector3)/speed,speed]
 		if missile is ThrownScript:
+			missile.tree_exiting.connect(_sent_throw_exiting.bind(missile, key), CONNECT_ONE_SHOT)
 			# The first sighting can be a few ticks after birth. Send the
 			# current attitude and flight age so its spin continues, not restarts.
 			entry.append_array([key,missile.weapon,missile.weapon_index,missile.blade_length,
@@ -950,10 +954,11 @@ func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int) 
 func receive_throw(entry: Array) -> void:
 	if world == null or entry.size() not in [12,13] or str(entry[4]) not in ["sword","dagger"]:
 		return
-	var key := "throw:%s" % entry[3]
-	if _delivered_arrows.has(key):
+	var id := int(entry[3])
+	var key := "throw:%s" % id
+	if _delivered_arrows.has(key) or _throw_mirrors.has(id) or _ended_throws.has(id):
 		return
-	_remember(_delivered_arrows,key)
+	_remember(_delivered_arrows, key)
 	var copy := ThrownScript.new()
 	copy.weapon = str(entry[4])
 	copy.weapon_index = int(entry[5])
@@ -969,6 +974,104 @@ func receive_throw(entry: Array) -> void:
 	copy._release_rotation = entry[10]
 	copy._release_scale = entry[11]
 	copy._pose_flight()
+	_track_throw(id, copy)
+
+
+func _track_throw(id: int, copy: ThrownScript) -> void:
+	_throw_mirrors[id] = copy
+	var forget := _forget_throw.bind(id, copy)
+	if not copy.tree_exiting.is_connected(forget):
+		copy.tree_exiting.connect(forget, CONNECT_ONE_SHOT)
+
+
+func _forget_throw(id: int, copy: ThrownScript) -> void:
+	if _throw_mirrors.get(id) == copy:
+		_throw_mirrors.erase(id)
+
+
+func _throw_impact(_enemy: bool, _at: Vector3, blade: ThrownScript) -> void:
+	if _role != "host" or not _has_peers() or not is_instance_valid(world) or not world.is_ancestor_of(blade):
+		return
+	var key := blade.get_instance_id()
+	var rest := _throw_rest(blade)
+	_stream(func(): receive_throw_end.rpc(key, rest))
+
+
+## Self-contained: the first physics tick may land before the birth scanner.
+## A hidden or lodged blade needs only a tombstone; never replicate a pickup.
+func _throw_rest(blade: ThrownScript) -> Dictionary:
+	if blade.lodged or not blade.visible:
+		return {}
+	var anchor := blade.get_parent() as Node3D
+	var dummy := anchor as TrainingDummy
+	if dummy == null:
+		dummy = anchor.get_parent() as TrainingDummy
+	var pose := blade._visual.global_transform
+	var fixture := ""
+	var moving := false
+	if dummy != null and str(dummy.name) in ["PracticeHide", "PracticeStraw"]:
+		fixture = str(dummy.name)
+		moving = anchor != dummy
+		pose = anchor.global_transform.affine_inverse() * pose
+	return {"weapon": blade.weapon, "index": blade.weapon_index, "length": blade.blade_length,
+		"makeshift": blade.makeshift_blade, "fixture": fixture, "moving": moving, "pose": pose,
+		"age": blade.age, "tick": controller.sim_tick() if controller != null else 0}
+
+
+## Reparenting a landed blade only retires the host's birth tracker. A cap
+## evicting a still-flying blade has no impact signal: retire its mirror here.
+func _sent_throw_exiting(blade: ThrownScript, key: int) -> void:
+	if _sent_missiles.erase(key) and blade.flying and _role == "host" and _has_peers():
+		_stream(func(): receive_throw_end.rpc(key, {}))
+
+
+@rpc("authority", "call_remote", "reliable")
+func receive_throw_end(key: int, rest: Dictionary) -> void:
+	if not is_instance_valid(world) or _ended_throws.has(key):
+		return
+	if _ended_throws.size() >= DELIVERY_BOOK_CAP:
+		for oldest in _ended_throws:
+			_ended_throws.erase(oldest)
+			break
+	_ended_throws[key] = true
+	var copy: ThrownScript = _throw_mirrors.get(key)
+	var anchor := world
+	if not rest.is_empty() and rest.fixture != "":
+		anchor = null
+		var gallery: Node = armory_wire._gallery(self)
+		if gallery != null and rest.fixture in ["PracticeHide", "PracticeStraw"]:
+			var dummy := gallery.get_node_or_null(str(rest.fixture)) as TrainingDummy
+			if dummy != null:
+				anchor = dummy._pivot if rest.moving else dummy
+	var late := maxi(0, controller.view_tick() - int(rest.get("tick", 0))) if controller != null else 0
+	var age := float(rest.get("age", 0.0)) + float(late) / TICK_HZ
+	if rest.is_empty() or anchor == null or age >= ThrownScript.REST_EXPIRY:
+		if copy != null:
+			copy.flying = false
+			copy.hide()
+			copy.queue_free()
+		return
+	if copy == null:
+		copy = ThrownScript.new()
+		copy.weapon = str(rest.weapon)
+		copy.weapon_index = int(rest.index)
+		copy.blade_length = float(rest.length)
+		copy.makeshift_blade = bool(rest.makeshift)
+		copy.hit_mask = 0
+		copy.authoritative_damage = false
+		copy.flying = false
+		anchor.add_child(copy) # No launch sound for an end without a birth.
+	elif copy.get_parent() != anchor:
+		copy.reparent(anchor, false)
+	copy.flying = false
+	copy.age = age
+	copy._visual.transform = Transform3D.IDENTITY
+	if anchor == world:
+		copy.global_transform = rest.pose
+	else:
+		copy.transform = rest.pose
+	_track_throw(key, copy)
+
 
 ## Publish the launch itself, never rediscover a tagged shaft by looking at a
 ## scene list later. Identical split/recast copies still get distinct serials.
@@ -2146,6 +2249,9 @@ func _wire_world_guards() -> void:
 func _on_world_node_added(node: Node) -> void:
 	if node == null or not is_instance_valid(node):
 		return
+	if _role == "host" and node is ThrownScript and node.flying and node.authoritative_damage \
+			and is_instance_valid(world) and world.is_ancestor_of(node):
+		node.impacted.connect(_throw_impact.bind(node), CONNECT_ONE_SHOT)
 	if _role == "host" and node is ArrowScript and node.flying and node.authoritative_damage \
 			and is_instance_valid(world) and world.is_ancestor_of(node):
 		if is_instance_valid(node.shooter) and node.shooter.has_meta(&"admin_practice"):
@@ -2212,6 +2318,11 @@ func _reset_world_trackers() -> void:
 	_dead_sent.clear()
 	_delivered_loot.clear()
 	_delivered_arrows.clear()
+	for copy in _throw_mirrors.values():
+		if is_instance_valid(copy):
+			copy.queue_free()
+	_throw_mirrors.clear()
+	_ended_throws.clear()
 	_last_shaft = 0
 	for mirror in _shaft_mirrors.values():
 		if is_instance_valid(mirror):

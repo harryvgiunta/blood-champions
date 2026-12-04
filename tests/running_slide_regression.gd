@@ -241,6 +241,87 @@ func wall_stop() -> void:
 	check(actor.cover.crouched and not actor.slide.active,"A wall-stopped slide remains crouched")
 	wall.free()
 
+# All four lanes start on the *same level runway*. Starting an actor sprinting
+# on each ramp instead would give the solver four different entry velocities.
+func runway_pass(angle: float, lip: bool = false) -> Dictionary:
+	var ramp: StaticBody3D
+	if not lip:
+		var tilt := Basis(Vector3.RIGHT, angle)
+		# Local near/top edge of the box joins the runway exactly at (0, 6, 0).
+		ramp = box(Vector3(8, 0.5, 18), Vector3(0, 6, 0) + tilt * Vector3(0, -0.25, -9))
+		ramp.basis = tilt
+	await relocate(Vector3(0, 6, 4))
+	for frame in 45:
+		await drive(1, FORWARD, true)
+		if actor.position.z <= 0.85:
+			break
+	var start: Vector3 = actor.position
+	var incoming: Vector3 = actor.get_real_velocity()
+	actor.set_crouch(true)
+	check(actor.slide.active and start.z > 0.4 and incoming.z < -6.0,
+		"Real sprint starts on level support before the ramp or edge")
+	var frames := 0
+	var previous_speed := INF
+	var smooth := true
+	var samples := 0
+	while actor.slide.active and frames < 55:
+		var before_z: float = actor.position.z
+		await drive(1)
+		frames += 1
+		# Measure only the interior: crossing the bevel and acquiring the new
+		# plane is a real change of contact, not sustained acceleration.
+		if not lip and before_z < -0.6:
+			var achieved := (before_z - float(actor.position.z)) / DT
+			if samples > 0:
+				smooth = smooth and achieved <= previous_speed + 0.07 and achieved >= previous_speed - 0.8
+			previous_speed = achieved
+			samples += 1
+	var result := {"speed": -incoming.z, "start": start.z, "distance": start.z - actor.position.z,
+		"rise": actor.position.y - start.y, "frames": frames}
+	if lip:
+		check(not actor.is_on_floor() and not actor.slide.active and frames < 20,
+			"Loss of actual support ends active slide travel at the elevated lip")
+	else:
+		check(frames == 45 and actor.is_on_floor() and actor.get_floor_normal().dot(ramp.basis.y) > 0.99,
+			"Slide completes its authored clock on verified %.0f-degree support" % rad_to_deg(angle))
+		check(samples >= 12 and smooth, "Actual forward speed bleeds smoothly on sustained %.0f-degree support" % rad_to_deg(angle))
+		ramp.free()
+	return result
+
+func grade_and_lip() -> void:
+	var deck := box(Vector3(8, 0.5, 12), Vector3(0, 5.75, 6))
+	var flat := await runway_pass(0.0)
+	var up := await runway_pass(deg_to_rad(16))
+	var down := await runway_pass(deg_to_rad(-16))
+	var edge := await runway_pass(0.0, true)
+	for lane: Dictionary in [up, down, edge]:
+		check(absf(lane.speed - flat.speed) < 0.02 and absf(lane.start - flat.start) < 0.02,
+			"Grade comparisons have equal achieved entry speed and runway length")
+	check(absf(flat.distance - 4.7625) < 0.04, "Flat travel integrates the original 10.5 to 2.2 m/s curve")
+	check(up.rise > 0.65 and up.distance < flat.distance - 0.18,
+		"Ascending verified ground bleeds actual forward distance: %.2f vs %.2f m" % [up.distance, flat.distance])
+	check(down.rise < -0.65 and down.distance > flat.distance + 0.12 and down.distance < flat.distance * 1.22,
+		"Descending retains bounded travel: %.2f vs %.2f m" % [down.distance, flat.distance])
+	deck.free()
+
+func fractional_clock() -> void:
+	for ticks: float in [0.45, 1.45]:
+		await begin_slide()
+		actor.slide.duration = ticks * DT
+		actor.slide.contact_damage = 1.0
+		var start: Vector3 = actor.position
+		var mob = spawn_at(start)
+		var hp: float = mob.health
+		await drive(ceili(ticks))
+		var distance := start.z - float(actor.position.z)
+		check(not actor.slide.active and absf(distance - 6.35 * ticks * DT) < 0.003,
+			"A %.2f-tick slide moves only the time it owns, including the last fraction" % ticks)
+		await drive(2)
+		check(mob.health == hp - 1.0, "Final fractional travel can pay contact but never pays twice")
+		mob.free()
+	actor.slide.duration = actor.slide.DURATION
+	actor.slide.contact_damage = 0.0
+
 func headroom_and_cancellation() -> void:
 	await begin_slide()
 	await drive(13)
@@ -439,6 +520,8 @@ func run() -> void:
 	await steering()
 	await eligibility()
 	await wall_stop()
+	await grade_and_lip()
+	await fractional_clock()
 	await headroom_and_cancellation()
 	await combat_and_lifecycle()
 	var run_kit := Run.new()

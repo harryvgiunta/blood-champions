@@ -154,6 +154,7 @@ func run() -> void:
 	await check_live_input(warband, controller, merc_ids)
 	await check_wire_movement(warband, controller, merc_ids)
 	await check_moving_camera(controller, merc_ids[6])
+	await check_camera_clearance(controller)
 	# A retired body's arrows keep the retired source even after a new hire
 	# enters a now-shorter field. No live neighbour owns the old shots.
 	var outgoing = controller.body_of(merc_ids[2])
@@ -467,7 +468,7 @@ func check_zoom(controller, merc_ids: Array[int]) -> void:
 	for frame in 20:
 		rig.update(0.033)
 	var floor_distance: float = rig.camera.global_position.distance_to(rig._focus_point())
-	check(floor_distance > PossessionCamera.MIN_DISTANCE - 0.01,
+	check(floor_distance >= PossessionCamera.BODY_STANDOFF - 0.01,
 		"the closest eye is still off the body (%.2f m)" % floor_distance)
 	for notch in 80:
 		rig.zoom_by(-1)
@@ -779,3 +780,99 @@ func check_moving_camera(controller: Controller, merc_id: int) -> void:
 		"a shot after mouse motion gets the new centre ray without waiting for a draw")
 	rig.set_process(true)
 	controller.input_enabled = true
+
+func check_camera_clearance(controller: Controller) -> void:
+	var rig := controller.camera_rig
+	var cam := rig.camera
+	var body := controller.active_actor
+	var feet := body.global_position
+	var saved_near := cam.near
+	controller.auto_simulate = false
+	rig.set_process(false)
+	rig.yaw = 0.0
+	rig.pitch = 0.0
+	rig.zoom = 1.0
+	if rig.side < 0:
+		rig.swap()
+	cam.near = 0.30
+	rig.follow(body, true)
+	rig.update(1.0)
+	var clear_eye := cam.global_position
+	var focus := rig._focus_point()
+	var viewport_size := cam.get_viewport().get_visible_rect().size
+	# This sliver occupies the outer upper shoulder corner of the near plane,
+	# but is above *both* the central aim ray and the focus-to-eye boom ray.
+	var sliver := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.035, 0.035, 0.045)
+	collision.shape = box
+	sliver.add_child(collision)
+	sliver.position = cam.project_position(viewport_size * Vector2(0.93, 0.16), cam.near)
+	root.add_child(sliver)
+	await physics_frame
+	rig.update(0.0)
+	check(cam.global_position.z < clear_eye.z - 0.18 and cam.global_position.z > clear_eye.z - 1.0,
+		"a newly occupied near-plane corner retracts the drawn eye on the first solve")
+
+	rig.rotate_view(PI * 0.5, 0.0)
+	for frame in 30:
+		rig.update(1.0 / 30.0)
+	cam.near = 0.04
+	rig.rotate_view(-PI * 0.5, 0.0)
+	rig.aim_ray()
+	check(cam.global_position.distance_to(clear_eye) < 0.01,
+		"the narrow lens clears the sliver on the same fast turn")
+	# Nothing but the optics changes between these reads, not even the tick.
+	cam.near = 0.30
+	rig.update(0.0)
+	check(cam.global_position.z < clear_eye.z - 0.18,
+		"the widened near plane cannot reuse the unobstructed narrow-lens cast")
+	rig.rotate_view(PI * 0.5, 0.0)
+	for frame in 30:
+		rig.update(1.0 / 30.0)
+	rig.rotate_view(-PI * 0.5, 0.0)
+	var ray := rig.aim_ray()
+	check(cam.global_position.z < clear_eye.z - 0.18 and cam.global_position.is_equal_approx(ray.origin)
+			and Vector3(ray.direction).dot(Vector3.FORWARD) > 0.9999,
+		"a release in the orbit input batch uses the cleared shoulder and new centre ray")
+
+	# Start on the clear shoulder, then cross back into the same thin corner.
+	rig.swap()
+	for frame in 30:
+		rig.update(1.0 / 30.0)
+	check(cam.global_position.z > clear_eye.z - 0.01 and cam.global_position.x < focus.x,
+		"the other shoulder clears the sliver")
+	rig.swap()
+	rig.update(0.6)
+	check(cam.global_position.z < clear_eye.z - 0.18,
+		"a fast shoulder crossing stops on the first draw in the sliver")
+
+	# A shutting door is closer than the preferred body standoff. Even a zoom
+	# reset and crossing to the other shoulder must leave the eye on our side.
+	box.size = Vector3(2.0, 2.0, 0.06)
+	sliver.global_position = focus + Vector3.BACK * 0.40
+	await physics_frame
+	rig.swap()
+	rig.zoom_by(-3)
+	rig.update(1.0 / 60.0)
+	var stopped := cam.global_position
+	check(stopped.z >= focus.z - 0.001 and stopped.z < sliver.global_position.z - box.size.z * 0.5,
+		"a shut door beats the preferred minimum boom and body standoff immediately")
+	sliver.queue_free()
+	await process_frame
+	await physics_frame
+	rig.update(1.0 / 60.0)
+	var recovered := cam.global_position.distance_to(focus) - stopped.distance_to(focus)
+	check(recovered > 0.0 and recovered <= PossessionCamera.BOOM_OUT_RATE / 60.0 + 0.001,
+		"removing a door releases only one draw of spring travel (%.3f m)" % recovered)
+	for frame in 120:
+		rig.update(1.0 / 30.0)
+	check(absf(cam.global_position.z - focus.z - rig.boom_length()) < 0.01,
+		"the spring returns all the way to the zoomed shoulder after the door opens")
+	check(body.global_position.is_equal_approx(feet), "camera clearance never moves the rider")
+	cam.near = saved_near
+	rig.swap()
+	rig.zoom = 1.0
+	rig.set_process(true)
+	controller.auto_simulate = true

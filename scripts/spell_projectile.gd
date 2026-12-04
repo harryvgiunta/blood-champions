@@ -1,7 +1,7 @@
 extends Node3D
-## Host-authoritative spell projectile: the Ember Staff's fireball and the Bone
-## Staff's spear. Direct hits and detonations are presentation here; the scene
-## that owns authority applies the area damage from the `detonated` signal.
+## Host-authoritative staff bolt.
+## The bolt pays point contacts; the scene pays the terminal area, skipping
+## bodies already booked by this bolt.
 
 signal detonated(centre: Vector3, direction: Vector3)
 signal impacted(enemy_hit: bool, position: Vector3)
@@ -15,6 +15,10 @@ const ImpactRules = preload("res://scripts/impact_rules.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
 const GRAVITY := Vector3(0.0, -1.6, 0.0)
+# Above the combined authored pierce and hop budgets. At the cap stop at the
+# last swept point, never advance blindly through the rest of a crowded lane.
+const MAX_CONTACTS_PER_TICK := 16
+enum Leg { STOP, PIERCE, BOUNCE }
 
 var kind := "fireball"
 var velocity := Vector3.ZERO
@@ -35,7 +39,6 @@ var on_hit: Callable = Callable()
 var bounces := 0
 var bounce_scale := 0.8
 var bounce_provider: Callable = Callable()
-var _bounced: Dictionary = {}
 var source_rig
 ## The caster's body; mobs read it through `note_attacker`.
 var shooter: Node3D
@@ -64,6 +67,7 @@ func _ready() -> void:
 		_school = "fireball"
 	StaffInk.flight(self, _school)
 	_query.collision_mask = hit_mask
+	_query.hit_from_inside = true
 
 
 func launch(origin: Vector3, direction: Vector3, launch_speed: float,
@@ -86,7 +90,7 @@ func launch(origin: Vector3, direction: Vector3, launch_speed: float,
 	_query.collision_mask = mask
 	_excluded = exclusions.duplicate()
 	_query.exclude = _excluded
-	look_at(global_position + aim, Vector3.UP)
+	look_at(global_position + aim, Vector3.RIGHT if absf(aim.y) > 0.999 else Vector3.UP)
 
 
 func _physics_process(delta: float) -> void:
@@ -96,71 +100,97 @@ func _physics_process(delta: float) -> void:
 
 
 func _fly(delta: float) -> void:
-	age += delta
-	if not flying:
-		if age > 4.0:
-			queue_free()
+	if not flying or is_queued_for_deletion() or delta <= 0.0:
 		return
-	var next := global_position + velocity * delta + GRAVITY * (0.5 * delta * delta)
-	velocity += GRAVITY * delta
-	if mirror_school.is_empty():
-		_query.from = global_position
-		_query.to = next
-		var hit := get_world_3d().direct_space_state.intersect_ray(_query)
-		if not hit.is_empty():
-			_handle_hit(hit, next)
-			return
-	global_position = next
-	look_at(global_position + velocity, Vector3.UP)
-	if age > 5.0 or global_position.y < -30.0:
+	# Expiry isn't a contact. Only sweep the fraction the bolt is still alive.
+	var remaining := minf(delta, maxf(0.0, 5.0 - age))
+	age += delta
+	var end := global_position + (velocity + GRAVITY * (0.5 * remaining)) * remaining
+	if visual_only or not mirror_school.is_empty():
+		global_position = end
+		velocity += GRAVITY * remaining
+	else:
+		var space := get_world_3d().direct_space_state
+		var pending_at := Vector3.INF
+		var pending_normal := Vector3.ZERO
+		for _step in MAX_CONTACTS_PER_TICK:
+			if remaining <= 0.0:
+				break
+			_query.from = global_position
+			_query.to = end
+			var hit := space.intersect_ray(_query)
+			if hit.is_empty():
+				global_position = end
+				velocity += GRAVITY * remaining
+				break
+			# Report the previous mark before solving the next contact. If no
+			# further body intervenes the last mark instead carries the exact
+			# end-of-tick pose, where its mirror must resume next tick.
+			if pending_at.is_finite():
+				_contact(pending_at, pending_normal, 0.0)
+			var length := global_position.distance_to(end)
+			var fraction := clampf(global_position.distance_to(hit.position) / length,
+				0.0, 1.0) if length > 0.0 else 0.0
+			var spent := remaining * fraction
+			velocity += GRAVITY * spent
+			global_position = hit.position
+			remaining -= spent
+			var leg := _handle_hit(hit)
+			if leg == Leg.STOP:
+				return
+			pending_at = hit.position
+			pending_normal = hit.normal
+			if leg == Leg.BOUNCE:
+				end = global_position + (velocity + GRAVITY * (0.5 * remaining)) * remaining
+			# A pierce retains this sweep's endpoint. No unswept exit nudge:
+			# even a thin wall touching the far side of a body owns its hit.
+		if pending_at.is_finite():
+			_contact(pending_at, pending_normal, 0.0)
+	if velocity.length_squared() > 0.000001:
+		var aim := velocity.normalized()
+		look_at(global_position + aim, Vector3.RIGHT if absf(aim.y) > 0.999 else Vector3.UP)
+	if age >= 5.0 or global_position.y < -30.0:
 		queue_free()
 
 
-func _handle_hit(hit: Dictionary, next: Vector3) -> void:
-	var collider: Object = hit.collider
-	var is_shield: bool = collider.has_method("is_shield")
-	var unit: Object = collider
-	var is_unit := is_instance_valid(unit) and unit is Node3D \
-		and (unit.has_method("take_damage") or unit.has_method("receive_melee")) \
-		and not is_shield
-	var enemy_hit := is_unit and collider.has_method("take_damage")
-	global_position = hit.position
-	if is_unit and not visual_only \
-			and not _victims.has(unit.get_instance_id()) and bounces > 0:
-		_victims[unit.get_instance_id()] = true
-		if authoritative_damage:
-			_apply_direct(unit, hit.position)
-		if _try_bounce(unit, hit.position):
-			_contact(hit.position, hit.normal, 0.0)
-			impacted.emit(enemy_hit, hit.position)
-			return
-	if is_unit and not visual_only and not _victims.has(unit.get_instance_id()) and pierce > 0:
-		_victims[unit.get_instance_id()] = true
-		pierce -= 1
-		if authoritative_damage:
-			_apply_direct(unit, hit.position)
-		var resume: Vector3 = hit.position + velocity.normalized() * 0.12
-		_contact(hit.position, hit.normal, 0.0, resume)
-		impacted.emit(enemy_hit, hit.position)
-		# Punch through: exclude the body and resume just past the contact.
-		var rid: RID = hit.rid
-		if not _excluded.has(rid):
-			_excluded.append(rid)
-		_query.exclude = _excluded
-		global_position = resume
-		return
-	flying = false
-	if not visual_only:
-		# Scenery stops the bolt. A bursting spell's Combat.ability_blast
-		# already includes this collider; only a point spell needs a direct hit.
-		if authoritative_damage and blast_radius <= 0.0 and collider.has_method("receive_training_hit"):
+func _handle_hit(hit: Dictionary) -> Leg:
+	var collider: Node3D = hit.collider
+	var unit := not collider.has_method("is_shield") and (
+		collider.has_method("take_damage") or collider.has_method("receive_melee"))
+	var enemy_hit := unit and collider.has_method("take_damage")
+	var leg := Leg.STOP
+	if authoritative_damage and unit and not _victims.has(collider.get_instance_id()):
+		var incoming := velocity
+		var amount := damage
+		var id := collider.get_instance_id()
+		_victims[id] = true # The provider must not choose this body, either.
+		if _try_bounce(collider, hit.position):
+			leg = Leg.BOUNCE
+		elif pierce > 0:
+			pierce -= 1
+			leg = Leg.PIERCE
+		if leg != Leg.STOP or blast_radius <= 0.0:
+			_apply_direct(collider, hit.position, incoming, amount)
+		else:
+			_victims.erase(id) # This body belongs to the area, not a point hit.
+	elif authoritative_damage and not unit and blast_radius <= 0.0:
+		if collider.has_method("receive_training_hit"):
 			collider.call("receive_training_hit", velocity, damage)
-		if authoritative_damage and blast_radius <= 0.0 and collider.has_method("receive_relic_hit"):
+		elif collider.has_method("receive_relic_hit"):
 			collider.call("receive_relic_hit", damage, source_id)
+	if leg != Leg.STOP:
+		_excluded.append(hit.rid) # Not the body we're aiming at next.
+		_query.exclude = _excluded
+		impacted.emit(enemy_hit, hit.position)
+		return leg
+	flying = false
+	if authoritative_damage:
 		impacted.emit(enemy_hit, hit.position)
 		_contact(hit.position, hit.normal, blast_radius)
-		detonated.emit(global_position, velocity.normalized())
+		if blast_radius > 0.0:
+			detonated.emit(hit.position, velocity.normalized())
 	queue_free()
+	return Leg.STOP
 
 
 ## Fold to the next body instead of detonating. The spell keeps one projectile's
@@ -168,32 +198,25 @@ func _handle_hit(hit: Dictionary, next: Vector3) -> void:
 func _try_bounce(collider: Object, at: Vector3) -> bool:
 	if bounces <= 0 or not bounce_provider.is_valid():
 		return false
-	if collider != null and collider is Node:
-		_bounced[(collider as Node).get_instance_id()] = true
-	var found: Variant = bounce_provider.call(at, _bounced, 12.0)
-	if not (found is Node3D) or not is_instance_valid(found):
+	var found: Variant = bounce_provider.call(at, _victims, 12.0)
+	if not found is CollisionObject3D or not is_instance_valid(found):
 		return false
-	var target: Node3D = found
-	if not (target is CollisionObject3D):
+	var target: CollisionObject3D = found
+	if target == collider or _victims.has(target.get_instance_id()) or _excluded.has(target.get_rid()):
 		return false
-	var direction: Vector3 = (target.global_position + Vector3.UP * 1.1) - at
-	if direction.length_squared() <= 0.0001:
+	var aim: Vector3 = target.get_aim_position() if target.has_method("get_aim_position") \
+		else target.global_position + Vector3.UP * 1.1
+	var direction := aim - at
+	if not direction.is_finite() or direction.length_squared() <= 0.0001:
 		return false
 	bounces -= 1
 	damage *= maxf(0.0, bounce_scale)
-	flying = true
-	global_position = at + direction.normalized() * 0.08
 	velocity = direction.normalized() * maxf(velocity.length(), 12.0)
-	look_at(global_position + velocity, Vector3.UP)
-	var rid: RID = target.get_rid()
-	if not _excluded.has(rid):
-		_excluded.append(rid)
-	_query.exclude = _excluded
 	return true
 
 
-func _apply_direct(unit: Node3D, at: Vector3) -> void:
-	var direction := velocity.normalized()
+func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amount: float = damage) -> void:
+	var direction := incoming.normalized()
 	if is_instance_valid(shooter) and unit.has_method("note_attacker"):
 		unit.note_attacker(shooter)
 	if unit.has_method("note_impact"):
@@ -201,12 +224,12 @@ func _apply_direct(unit: Node3D, at: Vector3) -> void:
 	var before: Variant = unit.get("health")
 	var defense := 0
 	if unit.has_method("receive_melee"):
-		defense = int(unit.receive_melee(damage, source_id, attacker_position, false))
+		defense = int(unit.receive_melee(amount, source_id, attacker_position, false))
 	else:
-		unit.take_damage(damage, source_id, false)
+		unit.take_damage(amount, source_id, false)
 	if defense != 0 or not is_instance_valid(unit):
 		return
-	var paid := damage if before == null else float(before) - float(unit.get("health"))
+	var paid := amount if before == null else float(before) - float(unit.get("health"))
 	if paid <= 0.0:
 		return
 	if is_instance_valid(source_rig):
@@ -217,12 +240,10 @@ func _apply_direct(unit: Node3D, at: Vector3) -> void:
 
 ## WarbandAbilities is a plain Node, not a spatial root. Leave the print in
 ## the nearest world-space ancestor so freeing the missile cannot erase it.
-func _contact(at: Vector3, outward: Vector3, radius: float,
-		resume: Vector3 = Vector3.INF) -> void:
+func _contact(at: Vector3, outward: Vector3, radius: float) -> void:
 	var world := get_parent()
 	while world != null and not world is Node3D:
 		world = world.get_parent()
 	StaffInk.contact(world as Node3D, _school, at, outward, radius, flying)
 	if ink_contact.has_connections():
-		ink_contact.emit(at, outward, radius, flying,
-			resume if resume.is_finite() else global_position, velocity)
+		ink_contact.emit(at, outward, radius, flying, global_position, velocity)

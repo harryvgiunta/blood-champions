@@ -1,9 +1,9 @@
 extends RefCounted
-## A night-blooming capsule. One indexed, opaque surface per cue; the opened
-## and furled solids carry their own positions AND normals for the GPU morph.
+## A night-blooming capsule. One opaque surface per cue. The impact mesh
+## carries a hollow nectary and five independently jointed perianth blades.
 const HUSK_SHADER := preload("res://scripts/vfx/schools/mourning_bloom.gdshader")
 const STAGES := [&"gather", &"release", &"flight", &"contact", &"burst"]
-enum Part { COROLLA, SEPAL, KERNEL, ROOT, STAMEN, POLLEN }
+enum Part { COROLLA, SEPAL, KERNEL, ROOT, STAMEN, POLLEN, NECTARY }
 static var _meshes: Dictionary = {}
 static var _flight_skin: ShaderMaterial
 
@@ -19,7 +19,7 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	node.mesh = _meshes[key]
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Local bounds include recoil, lagging bracts and gravity on wall impacts.
-	node.custom_aabb = AABB(Vector3(-1.05, -0.24, -1.05), Vector3(2.1, 1.16, 2.1)) if stage == &"burst" else AABB(Vector3(-0.66, -0.63, -0.66), Vector3(1.32, 1.44, 1.32))
+	node.custom_aabb = AABB(Vector3(-1.05, -0.24, -1.05), Vector3(2.1, 1.40, 2.1)) if stage == &"burst" else AABB(Vector3(-0.66, -0.63, -0.66), Vector3(1.32, 1.44, 1.32))
 	var skin: ShaderMaterial
 	if stage == &"flight" and _flight_skin != null:
 		skin = _flight_skin
@@ -51,10 +51,19 @@ class Loom:
 		var around := points[r * sides + (c + 1) % sides] - points[r * sides + (c + sides - 1) % sides]
 		return along.cross(around).normalized()
 
-	func solid(open: PackedVector3Array, folded: PackedVector3Array, sides: int, part: int, k: float) -> void:
+	func solid(open: PackedVector3Array, folded: PackedVector3Array, sides: int, part: int, k: float, bearing := 0.0) -> void:
 		var start := count
 		var rows := floori(float(open.size()) / sides)
 		var morph := not folded.is_empty()
+		# For a corolla these channels are joint centres, not a second pose.
+		var claw := Vector3.ZERO
+		var knuckle := Vector3.ZERO
+		if part == Part.COROLLA:
+			for c in sides:
+				claw += open[c]
+				knuckle += open[roundi((rows - 1) * 0.625) * sides + c]
+			claw /= sides
+			knuckle /= sides
 		for r in rows:
 			for c in sides:
 				var i := r * sides + c
@@ -64,8 +73,12 @@ class Loom:
 				var angle := TAU * c / sides
 				st.set_uv(Vector2(float(r) / (rows - 1), cos(angle)))
 				st.set_uv2(Vector2(k, part))
-				st.set_custom(0, Color(f.x, f.y, f.z, sin(angle)))
-				st.set_custom(1, Color(nf.x, nf.y, nf.z, 0.0))
+				if part == Part.COROLLA:
+					st.set_custom(0, Color(claw.x, claw.y, claw.z, sin(angle)))
+					st.set_custom(1, Color(knuckle.x, knuckle.y, knuckle.z, bearing))
+				else:
+					st.set_custom(0, Color(f.x, f.y, f.z, sin(angle)))
+					st.set_custom(1, Color(nf.x, nf.y, nf.z, 0.0))
 				st.set_normal(n)
 				st.add_vertex(open[i])
 				if r < rows - 1:
@@ -103,8 +116,9 @@ static func _build(stage: StringName) -> ArrayMesh:
 			for i in 6: _root(loom, i)
 			_kernel(loom, true)
 			for i in 8: _sepal(loom, i, stage)
+			_nectary(loom)
 			for i in 5: _corolla(loom, i)
-			for i in 7: _stamen(loom, i)
+			for i in 5: _stamen(loom, i)
 	return loom.st.commit()
 
 
@@ -122,7 +136,7 @@ static func _kernel(loom: Loom, planted: bool) -> void:
 			var p := _ray(a) * rad + Vector3(0.11 * t * t - 0.045, -0.21 + 0.61 * t, -0.035 * waist)
 			if planted:
 				folded.append(p * 0.30 + Vector3.UP * 0.06)
-				p = Vector3(p.x * 0.83, (p.y + 0.21) * 0.25, p.z * 0.83)
+				p = Vector3(p.x * 0.83, (p.y + 0.21) * 0.15, p.z * 0.83)
 			flesh.append(p)
 	loom.solid(flesh, folded, 20, Part.KERNEL, 0.30)
 
@@ -161,63 +175,64 @@ static func _sepal(loom: Loom, i: int, stage: StringName) -> void:
 				&"contact", &"burst":
 					var pierce := stage == &"contact"
 					folded.append(pod * (0.48 if pierce else 0.31) + Vector3.UP * (0.085 if pierce else 0.064))
-					var tilt := Vector2(0.31 + 0.09*k, 0.17 + (0.22 + 0.07*k)*PI*cos(PI*t)).normalized()
-					p = _ray(a - 0.6*t) * (0.055 + (0.31 + 0.09*k)*t - rib*tilt.y)
-					p.y = 0.02 + (0.22 + 0.07*k)*swell + 0.17*t + rib*tilt.x + 0.036*s*s*swell
+					var tilt := Vector2(0.36 + 0.09*k, 0.055 + (0.11 + 0.035*k)*PI*cos(PI*t)).normalized()
+					p = _ray(bearing + 0.18*t + s*(0.055+0.46*swell)) * (0.048 + (0.36+0.09*k)*t - rib*tilt.y)
+					p.y = 0.022 + (0.11+0.035*k)*swell + 0.055*t + rib*tilt.x + 0.018*s*s*swell
 					if outer: p *= Vector3(0.71, 0.65, 0.71)
 					if pierce: p *= Vector3(0.52, 1.25, 0.52)
 			flesh.append(p)
 	loom.solid(flesh, folded, 12, Part.SEPAL, k)
 
 
-# Each lobe is a thick sector of the trumpet. The bowl is almost vertical at
-# its foot, bends out at the mouth and rolls back and DOWN under the lip.
-# Angular overlap follows the narrowing claw instead of stacking flat fans.
+# A continuous fluted tube, not a disc painted on the flower. Travel up its
+# exterior, over the notched rim and back DOWN to the narrow nectar well.
+static func _nectary(loom: Loom) -> void:
+	var flesh := PackedVector3Array()
+	var profile := PackedVector2Array([Vector2(0.083,0.045), Vector2(0.115,0.11),
+		Vector2(0.135,0.19), Vector2(0.18,0.26), Vector2(0.208,0.292),
+		Vector2(0.202,0.30), Vector2(0.184,0.282), Vector2(0.148,0.235),
+		Vector2(0.106,0.164), Vector2(0.065,0.119), Vector2(0.040,0.112)])
+	for station in profile:
+		var lip := smoothstep(0.15, 0.30, station.y)
+		for c in 48:
+			var a := TAU * c / 48.0
+			var fold := cos(5.0*a + 0.8*lip + 0.47*sin(2.0*a))
+			var p := _ray(a) * station.x * (1.0 + lip*(0.066*fold + 0.042*cos(a)))
+			p.y = station.y + lip * (0.039*sin(a) + 0.016*fold - 0.029*pow(maxf(0.0,-fold),4.0))
+			flesh.append(p)
+	loom.solid(flesh, PackedVector3Array(), 48, Part.NECTARY, 0.5)
+
+
+# Two taller standards, two reflexed wings and a low apron leave windows
+# between the blades. Their ribs and hems are geometry on both faces.
 static func _corolla(loom: Loom, i: int) -> void:
 	var flesh := PackedVector3Array()
-	var folded := PackedVector3Array()
 	var k := fposmod(0.12 + i * 0.618, 1.0)
-	var bearing := i * TAU / 5.0 + 0.14 * sin(i * 2.25)
-	var frilled := i == 1 or i == 3
-	var sides := 32 if frilled else 20
-	var spans := 23 if frilled else 18
-	for j in spans + 1:
-		var t := float(j) / spans
-		var waist := sin(PI*t)
-		var bowl := 0.075 + (0.65 + 0.10*k) * pow(t, 1.71)
-		var crest := 0.058 + (0.63 + 0.14*k) * sin(t * PI * 0.736)
-		# Section normal swings from inward at the throat to outward at the turned hem.
-		var slope := lerpf(-1.47, 1.03, smoothstep(0.21, 0.99, t))
-		for c in sides:
-			var q := TAU * c / sides
+	var bearing: float = [-0.13, 0.93, 2.12, 3.37, 4.77][i]
+	var standard := i == 1 or i == 2
+	var radial := _ray(bearing)
+	var side := radial.cross(Vector3.UP)
+	var rise := 0.35 if standard else (0.18 if i == 4 else 0.25)
+	var reach := 0.49 + 0.10*k + (0.08 if i == 4 else 0.0)
+	for j in 25:
+		var t := j / 24.0
+		var belly := pow(maxf(0.0, sin(PI*pow(t, 1.11))), 0.79)
+		var turn := maxf(0.0, (t - 0.64) / 0.36)
+		var r := 0.087 + reach*t - (0.042 + 0.045*k)*turn*turn
+		var h := 0.081 + rise*sin(2.34*t) + (0.076 if standard else 0.0)*t - 0.106*turn*turn
+		var dr := reach - (0.084 + 0.09*k)*turn/0.36
+		var dh := rise*2.34*cos(2.34*t) + (0.076 if standard else 0.0) - 0.212*turn/0.36
+		var face := (Vector3.UP*dr - radial*dh).normalized()
+		var mid := radial*r + Vector3.UP*h + side*(0.042 + 0.031*k)*t*t
+		var width := 0.015 + (0.16 + 0.042*k)*belly + 0.018*t
+		for c in 24:
+			var q := TAU*c/24.0
 			var s := cos(q)
-			var flank := sin(q)
-			# One shoulder rolls before the other; the lip keeps a blunt bitten
-			# end instead of drawing every blade to the same pinched point.
-			var roll := smoothstep(0.69 + 0.08*k - 0.08*s*cos(i+0.3), 1.0, t)
-			var radius := bowl - (0.105 + 0.14*k + 0.042*s)*roll*roll
-			var height := crest - (0.080 + 0.15*k - 0.044*s)*roll
-			var a := bearing + 0.39*t + 0.22*t*t + s * (0.74 + 0.10*waist - 0.65*roll)
-			var thick := flank * (0.011 + 0.022*waist + 0.011*sin(PI*roll))
-			var lip := smoothstep(0.28, 0.76, t)
-			var r := radius + thick * sin(slope) + s * (0.014 + 0.036*lip)
-			var h := height + thick * cos(slope) + lip * (0.080*s*s + 0.044*s*sin(i+0.7))
-			# The outer two falls carry a puckered frill. Displace the flesh on
-			# both faces together so the bites appear in the silhouette, not ink.
-			if frilled:
-				var hem := smoothstep(0.51, 0.91, t) * (0.26 + 0.74*absf(s))
-				var fold := sin(10.6*s + 7.0*t + i + 0.85*sin(4.8*s - 8.0*t))
-				var scallop := hem * (0.036*fold + 0.011*sin(21.2*s + 11.4*t + k))
-				h += scallop
-				r += 0.71*scallop
-			var pleat := exp(-16.0*pow(s - 0.22*sin(2.9*t+i), 2.0)) * (0.030+0.013*k)*waist
-			h += pleat*cos(slope)
-			r += pleat*sin(slope)
-			flesh.append(_ray(a)*r + Vector3(0.056*t, h, -0.034*t*t))
-			var furled := _ray(bearing + t*0.91 + s*(0.23+0.51*waist)) * (0.022 + waist*0.041 + 0.007*t + s*0.003 - flank*0.009)
-			furled.y = 0.033 + (0.155 + 0.021*k)*t + 0.006*s*waist
-			folded.append(furled)
-	loom.solid(flesh, folded, sides, Part.COROLLA, k)
+			var ridge := (0.038*s*s + 0.026*s*sin(3.4*t+i) - 0.018*exp(-18.0*s*s))*belly
+			var hem := 0.014*sin(7.1*s + 4.3*t + i)*smoothstep(0.49,0.87,t)*s*s
+			var thickness := 0.0035 + 0.017*(1.0-t)*belly
+			flesh.append(mid + side*(s*width) + face*(ridge + hem + thickness*sin(q)))
+	loom.solid(flesh, PackedVector3Array(), 24, Part.COROLLA, k, bearing)
 
 
 # Frame-transported solid used for flattened soil buttresses and the crowned
@@ -232,7 +247,12 @@ static func _limb(loom: Loom, path: PackedVector3Array, widths: PackedFloat32Arr
 		var up := right.cross(tangent)
 		for c in sides:
 			var a := TAU*c/sides
-			flesh.append(path[j] + widths[j] * (right*cos(a) + up*depth*sin(a)))
+			var point := path[j] + widths[j] * (right*cos(a) + up*depth*sin(a))
+			if part == Part.ROOT:
+				var footprint := Vector2(point.x, point.z).limit_length(1.0)
+				point.x = footprint.x
+				point.z = footprint.y
+			flesh.append(point)
 	loom.solid(flesh, PackedVector3Array(), sides, part, k)
 
 
@@ -244,28 +264,27 @@ static func _root(loom: Loom, i: int) -> void:
 	var reach := 1.0 if i == 0 or i == 3 else 0.81 + 0.18*k
 	for j in 11:
 		var t := j / 10.0
-		var a := bearing + 0.30*sin(PI*t*2.0 + k)*t
+		var a := bearing + 0.14*sin(PI*t*2.0 + k)*t
 		var p := _ray(a) * lerpf(0.022, reach, t)
-		p.y = 0.015 + 0.06*(1.0-t) + 0.055*pow(sin(PI*t), 2.0) - 0.015*t*t
+		p.y = 0.004 + 0.031*(1.0-t) + 0.008*sin(PI*t)
 		path.append(p)
-		widths.append(0.006 + (0.105 + 0.024*sin(2.5*PI*t))*(1.0-t))
-	_limb(loom, path, widths, 0.59, Part.ROOT, k, 8)
+		widths.append(0.0025 + (0.061 + 0.014*cos(2.5*PI*t))*(1.0-t))
+	_limb(loom, path, widths, 0.46, Part.ROOT, k, 8)
 	var heel := path[5]
 	var spur := _ray(bearing - 0.75)
 	var tip := heel + spur * (0.15 + 0.12*k)
 	tip.y = 0.0
-	_limb(loom, PackedVector3Array([heel, heel + spur*0.095, tip]), PackedFloat32Array([0.046, 0.037, 0.004]), 0.68, Part.ROOT, k, 7)
+	_limb(loom, PackedVector3Array([heel, heel + spur*0.095 - Vector3.UP*0.009, tip]), PackedFloat32Array([0.025, 0.015, 0.002]), 0.45, Part.ROOT, k, 7)
 
 
 static func _stamen(loom: Loom, i: int) -> void:
 	var k := fposmod(0.28 + 0.618*i, 1.0)
-	var d := _ray(i*2.4 + 0.24)
-	var toe := Vector3.UP * 0.11 + d*0.043
-	var neck := Vector3.UP * (0.30 + 0.16*k) + d*(0.081 + 0.055*k) + Vector3.RIGHT*0.021
-	var tip := neck + d*0.048 + Vector3.UP*0.077
-	var path := PackedVector3Array([toe, toe.lerp(neck, 0.48) - d*0.018, neck, neck.lerp(tip, 0.28), neck.lerp(tip, 0.73), tip])
-	_limb(loom, path, PackedFloat32Array([0.023, 0.014, 0.016, 0.039, 0.034, 0.009]), 0.69, Part.STAMEN, k, 9)
+	var d := _ray(i*TAU/5.0 + 0.22)
+	var toe := Vector3.UP*0.112 + d*0.034
+	var neck := Vector3.UP*(0.28 + 0.10*k) + d*(0.08 + 0.032*k)
+	var tip := neck + d*0.055 + d.cross(Vector3.UP)*0.031 + Vector3.UP*0.017
+	var path := PackedVector3Array([toe, toe.lerp(neck, 0.48) - d*0.017, neck, neck.lerp(tip, 0.17), neck.lerp(tip, 0.52) + Vector3.UP*0.007, neck.lerp(tip, 0.83), tip])
+	_limb(loom, path, PackedFloat32Array([0.009, 0.007, 0.006, 0.015, 0.019, 0.015, 0.005]), 0.83, Part.STAMEN, k, 10)
 	if i % 2 == 0:
-		# Ripe grains initially hang just below the sacs; release under world gravity.
-		var bead := tip + d*0.016 - Vector3.UP*0.047
-		_limb(loom, PackedVector3Array([bead, bead + Vector3.UP*0.018, bead + Vector3.UP*0.043]), PackedFloat32Array([0.003, 0.014, 0.006]), 0.82, Part.POLLEN, k, 8)
+		var bead := tip - Vector3.UP*0.012
+		_limb(loom, PackedVector3Array([bead, bead + Vector3.UP*0.007, bead + Vector3.UP*0.016]), PackedFloat32Array([0.002, 0.006, 0.003]), 0.84, Part.POLLEN, k, 8)

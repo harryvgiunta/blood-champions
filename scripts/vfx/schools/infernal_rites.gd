@@ -1,6 +1,6 @@
 extends RefCounted
-## The Hollow's sulphur kiln. Closed skins and cooling clinker are cached;
-## the warning, expansion and extinction clocks belong to the performed rite.
+## The Hollow's sulphur kiln. Cache the geometry, not the time or extinction
+## of an individual cloud. Local +Y is out of a struck face, not world up.
 
 const Atelier := preload("res://scripts/vfx/atelier.gd")
 const PAINT := preload("res://scripts/vfx/schools/infernal_rites.gdshader")
@@ -11,7 +11,7 @@ static var _canvas: PlaneMesh
 static var _steady: Dictionary = {}
 
 # UV2: per-form seed / motion. COLOR: packed anchor XZ, inner heat, reserved.
-enum KilnPart { SAC, DROP, ASH, JET, SURGE, SLAG, BORE, THROAT }
+enum KilnPart { SAC, DROP, ASH, JET, SURGE, SLAG, BORE, THROAT, ROLL, STEAM }
 
 
 static func _ink(at: Vector3, heat: float) -> Color:
@@ -51,6 +51,11 @@ static func _pod(b: Atelier.Pen, key: String, fume: bool) -> void:
 	if fume:
 		_sac(b, toe - spine * 0.015, spine * 1.18, Vector3.RIGHT * 0.34, Vector3.BACK * 0.29,
 			Vector3(0.16, 0.02, -0.11), 0.34, 0.38)
+		if flying:
+			for i in 3:
+				var seed := 0.21 + 0.33 * i
+				var at := Vector3(0.07 * sin(i * 3.5), -0.45 - 0.23 * i, 0.06 * cos(i * 2.1))
+				_cloud(b, at, Vector3(0.18 - 0.026 * i, 0.26, 0.19 - 0.024 * i), seed, 0.32, KilnPart.SAC)
 		return
 	_sac(b, toe, spine, Vector3.RIGHT * 0.25, Vector3.BACK * 0.24, Vector3(0.09, 0, -0.11), 0.43, 0.88)
 	# The ash mantle engulfs one shoulder rather than uniformly icing the coal.
@@ -83,63 +88,86 @@ static func _gather(b: Atelier.Pen, key: String, fume: bool) -> void:
 			Vector3.BACK * 0.19 * swell, Vector3(-0.05, 0.02, 0.08), 0.35, 0.85)
 
 
-# A contiguous jet of entrained soot. Work in angular coordinates so even
-# the sides of a roll stop inside the solved aperture. Height stays in metres.
-static func _jet(b: Atelier.Pen, half_arc: float, lane: float, fume: bool) -> void:
+# Rounded parcels, not flames tapered to a point. The two rings at the poles
+# are tiny rather than singular so the loft has useful normals at every view.
+static func _cloud(b: Atelier.Pen, centre: Vector3, span: Vector3, seed: float, heat: float, part: KilnPart) -> void:
 	var rings: Array[PackedVector3Array] = []
-	var seed := 0.4 + 0.36 * lane
-	var side := absf(lane)
+	for j in 11:
+		var lat := lerpf(-1.55, 1.55, j * 0.1)
+		var ring := PackedVector3Array()
+		for k in 14:
+			var a := k * TAU / 14.0
+			var n := Vector3(cos(lat) * cos(a), sin(lat), cos(lat) * sin(a))
+			var fold := 1.0 + 0.12 * sin(n.x * 4.2 + seed * 12.0) * cos(n.y * 4.8 - n.z * 2.3)
+			ring.append(centre + n * span * fold)
+		rings.append(ring)
+	b.loft(rings, _ink(centre, heat), Vector2(seed, part))
+
+
+static func _entrained(b: Atelier.Pen, half_arc: float) -> void:
+	# The farthest stations get the broadest rolls. Keep their lateral room
+	# proportional to aperture and leave the terrain outside the cone clear.
+	for i in 13:
+		var seed := fposmod(0.17 + i * 0.618034, 1.0)
+		var reach := 0.12 + 0.75 * (i + 0.5) / 13.0
+		var room := sin(half_arc) * reach
+		var centre := Vector3(room * (seed - 0.5) * 0.96, lerpf(1.11, 0.73, reach), -reach)
+		_cloud(b, centre, Vector3(room * 0.38, 0.14 + 0.36 * reach, 0.07 + 0.06 * reach),
+			seed, 0.39 + 0.26 * seed, KilnPart.ROLL)
+
+
+# Continuous hot throat inside the separate rolls of advected smoke.
+static func _jet(b: Atelier.Pen, half_arc: float) -> void:
+	var rings: Array[PackedVector3Array] = []
+	var seed := 0.4
 	for j in 29:
 		var t := j / 28.0
-		var r := (0.021 + 0.95 * t) * (1.0 - 0.09 * side)
-		var z_height := lerpf(1.12, 0.47 + side * 0.17, smoothstep(0.10, 0.85, t))
+		var r := 0.021 + 0.95 * t
+		var z_height := lerpf(1.12, 0.47, smoothstep(0.10, 0.85, t))
 		var body := 0.18 + 0.81 * pow(maxf(0.0, sin(PI * t)), 0.53)
 		var ring := PackedVector3Array()
 		for k in 16:
 			var a := TAU * k / 16.0
 			var roll := 1.0 + 0.18 * cos(a * 3.0 + 7.8 * t + seed) + 0.12 * sin(t * 25.0 - 1.8 * sin(a) + seed * 7.0)
-			var spread := (0.58 if fume else 0.42) * body
-			var angle := (lane * 0.57 + sin(a) * spread * roll + 0.06 * sin(t * 6.0)) * half_arc
+			var angle := (sin(a) * 0.42 * body * roll + 0.06 * sin(t * 6.0)) * half_arc
 			angle = clampf(angle, -half_arc, half_arc)
-			var h := z_height + cos(a) * (0.12 + 0.24 * t) * body * roll * (1.27 if fume else 1.0)
+			var h := z_height + cos(a) * (0.12 + 0.24 * t) * body * roll
 			ring.append(Vector3(r * sin(angle), h, -r * cos(angle)))
 		rings.append(ring)
-	b.loft(rings, _ink(Vector3.ZERO, 0.85 - side * 0.37), Vector2(seed, KilnPart.JET))
+	b.loft(rings, _ink(Vector3.ZERO, 0.85), Vector2(seed, KilnPart.JET))
 
 
 static func _rain(b: Atelier.Pen, fume: bool) -> void:
-	for i in 11:
-		var seed := fposmod(0.12 + i * 0.382, 1.0)
+	for i in 16:
+		var seed := fposmod(0.13 + i * 0.618034, 1.0)
 		var rad := Vector3(cos(i * 2.40), 0, sin(i * 2.40))
 		var tangent := Vector3(-rad.z, 0, rad.x)
-		var station := rad * (sqrt((i + 0.42) / 11.0) * 0.82)
-		var size := 0.074 + seed * 0.052
+		var station := rad * (sqrt((i + 0.42) / 16.0) * 0.85)
+		var size := 0.035 + seed * 0.025
 		if fume:
-			# A lingering updraft at a few stations, never a veil over the field.
-			if i % 2 == 0:
-				_sac(b, station + Vector3.UP * 0.04, Vector3.UP * (0.65 + seed * 0.44), tangent * size * 1.3,
-					rad * size, tangent * 0.063 + rad * 0.051, seed, 0.54)
-			continue
-		_sac(b, station, Vector3.UP * (0.22 + seed * 0.22), rad * size, tangent * size * 0.91,
-			tangent * 0.034, seed, 0.77)
-		# A hot inner pellet and its tall ash rat-tail share one descent clock.
-		_sac(b, station + Vector3.UP * 0.02, Vector3.UP * 0.30, rad * size * 0.63,
-			tangent * size * 0.71, tangent * 0.011, seed, 0.95, KilnPart.DROP)
-		_sac(b, station + rad * 0.019 + Vector3.UP * 0.11, Vector3.UP * (0.45 + seed * 0.29),
-			rad * size * 0.44, tangent * size * 0.42, tangent * 0.020, seed, 0.32, KilnPart.ASH)
+			# Short exhalation of steam at the same station and on the same
+			# clock as its pellet. Nothing smokes there before touchdown.
+			_cloud(b, station + Vector3.UP * 0.17, Vector3(size * 1.8, 0.14, size * 1.6),
+				seed, 0.44, KilnPart.STEAM)
+		else:
+			_sac(b, station, Vector3.UP * (0.19 + 0.09 * seed), rad * size,
+				tangent * size * 0.84, Vector3.ZERO, seed, 0.97, KilnPart.DROP)
+			_sac(b, station + Vector3.UP * 0.08, Vector3.UP * (0.34 + seed * 0.19),
+				rad * size * 0.52, tangent * size * 0.48, tangent * 0.014, seed, 0.61, KilnPart.ASH)
 
 
 static func _surge(b: Atelier.Pen, fume: bool) -> void:
-	# A pressure blister collapses outwards; its vented side lifts later.
-	for i in (3 if fume else 6):
-		var a := i * 2.40
-		var rad := Vector3(cos(a), 0, sin(a))
-		var tangent := Vector3(-rad.z, 0, rad.x)
-		var seed := fposmod(i * 0.38 + 0.18, 1.0)
-		var toe := rad * (0.19 + 0.1 * seed) + Vector3.UP * 0.14
-		_sac(b, toe, rad * (0.49 + 0.13 * seed) + Vector3.UP * (0.46 + seed * 0.39),
-			tangent * (0.30 if fume else 0.23), Vector3.UP * (0.36 if fume else 0.27),
-			tangent * 0.11 + Vector3.UP * 0.19, seed, 0.82 - 0.30 * seed, KilnPart.SURGE)
+	# A blister boils off a single contact, with one dense upwind shoulder
+	# and smaller eddies. There is no crown of evenly spaced radial spikes.
+	var count := 8 if fume else 5
+	for i in count:
+		var seed := fposmod(0.19 + i * 0.618034 + (0.27 if fume else 0.0), 1.0)
+		var angle := i * 2.40 + (1.7 if fume else 0.0)
+		var radius := sqrt(i / float(count)) * (0.62 if fume else 0.44)
+		var centre := Vector3(cos(angle) * radius, 0.26 + 0.18 * seed, sin(angle) * radius)
+		var broad := 0.23 + 0.13 * seed
+		_cloud(b, centre, Vector3(broad, centre.y * 0.83, broad * (0.76 + 0.18 * seed)),
+			seed, 0.50 if fume else 0.89, KilnPart.SURGE)
 
 
 static func _ray_skin(b: Atelier.Pen, fume: bool) -> void:
@@ -147,8 +175,8 @@ static func _ray_skin(b: Atelier.Pen, fume: bool) -> void:
 	for j in 49:
 		var t := j / 48.0
 		var ring := PackedVector3Array()
-		var size := (0.20 + 0.12 * smoothstep(0.0, 0.18, t) + 0.033 * sin(t * 22.0)) * (1.27 if fume else 1.0)
-		size *= 1.0 - 0.83 * smoothstep(0.93, 1.0, t)
+		var size := (0.24 + 0.08 * smoothstep(0.0, 0.18, t) + 0.033 * sin(t * 22.0)) * (1.21 if fume else 0.47)
+		size *= 1.0 - 0.70 * smoothstep(0.95, 1.0, t)
 		for k in 16:
 			var a := TAU * k / 16.0
 			var folds := 0.90 + 0.18 * cos(3.0 * a - 7.3 * t) + 0.12 * sin(2.0 * a + t * 22.0)
@@ -190,9 +218,10 @@ static func _page(key: String, fume := false, half_arc := 0.0) -> ArrayMesh:
 				var girth := 0.024 if fume else 0.019
 				_sac(b, Vector3(0, 1.09, -0.006), Vector3(0, 0.06, -0.106), Vector3.RIGHT * girth,
 					Vector3.UP * (girth * 8.0), Vector3(0.004, 0.033, -0.016), 0.17, 0.46, KilnPart.THROAT)
-				if not fume: _jet(b, half_arc, 0, false)
-				_jet(b, half_arc, -0.84, fume)
-				_jet(b, half_arc, 0.9, fume)
+				if fume:
+					_entrained(b, half_arc)
+				else:
+					_jet(b, half_arc)
 			"rain": _rain(b, fume)
 			"impact": _surge(b, fume)
 			"shaft": _ray_skin(b, fume)
@@ -232,31 +261,31 @@ static func _flat(direction: Vector3) -> Basis:
 	return Basis.looking_at(d.normalized(), Vector3.UP) if d.length_squared() > 0.000001 else Basis.IDENTITY
 
 
-static func _still(shader: Shader) -> ShaderMaterial:
-	if not _steady.has(shader): _steady[shader] = _paint(shader)
-	return _steady[shader]
-
-
-static func _steady_skin(parent: Node3D, key: String, title: String) -> MeshInstance3D:
-	var core := _lay(parent, title, _page(key), _still(PAINT))
-	_lay(core, "SulphurVapour", _page(key, true), _still(FUME))
-	return core
+static func _still(shader: Shader, stage: StringName, outer := false) -> ShaderMaterial:
+	if not _steady.has(stage):
+		var paint := _paint(shader)
+		paint.set_shader_parameter("mantle", outer)
+		_steady[stage] = paint
+	return _steady[stage]
 
 
 static func missile(parent: Node3D, velocity: Vector3) -> void:
-	_steady_skin(parent, "flight", "HangingCoal").global_basis = _axis(velocity)
+	var coal := _lay(parent, "HangingCoal", _page("flight"), _still(PAINT, &"coal"))
+	_lay(coal, "SulphurVapour", _page("flight", true), _still(FUME, &"coal_wake", true))
+	coal.global_basis = _axis(velocity)
 
 
 # Local +Y spans exactly [0,1]; the existing line owner sizes it to the clip
 # and scales its cross-section by radius / 0.55. No contact on an open ray.
 static func ray(parent: Node3D) -> MeshInstance3D:
-	var core := _steady_skin(parent, "shaft", "BrimstoneBore")
+	var core := _lay(parent, "BrimstoneBore", _page("shaft"), _still(FUME, &"plasma"))
+	_lay(core, "IonSheath", _page("shaft", true), _still(FUME, &"plasma_sheath", true))
 	core.visible = false
 	return core
 
 
 static func ray_contact(parent: Node3D) -> MeshInstance3D:
-	return _lay(parent, "SlagFurrow", _page("contact"), _still(PAINT))
+	return _lay(parent, "SlagFurrow", _page("contact"), _still(PAINT, &"slag"))
 
 
 static func _floor(parent: Node3D, at: Vector3, basis: Basis, radius: float, paint: ShaderMaterial) -> void:
@@ -275,6 +304,7 @@ static func tell(root: Node3D, row: Dictionary, seconds: float, feet: Vector3, f
 	var shape := str(row.get("shape", "projectile"))
 	var wash := _paint(PAINT)
 	var haze := _paint(FUME)
+	haze.set_shader_parameter("mantle", true)
 	for layer: ShaderMaterial in [wash, haze]: layer.set_shader_parameter("gather", true)
 	var hand := _lay(root, "GatheringBrimstone", _page(shape), wash)
 	_lay(hand, "Murk", _page(shape, true), haze)
@@ -284,8 +314,8 @@ static func tell(root: Node3D, row: Dictionary, seconds: float, feet: Vector3, f
 	# A single coal light makes the paint spill on the hand and armour, without
 	# a billboard flare over the body. No shadows or repeated sound emitters.
 	var lamp := OmniLight3D.new()
-	lamp.light_color = Color(1.0, 0.54, 0.16)
-	lamp.light_energy = 0.42
+	lamp.light_color = Color(0.74, 0.67, 0.31)
+	lamp.light_energy = 0.18
 	lamp.omni_range = 3.4
 	root.add_child(lamp)
 	var ash := _paint(EARTH)
@@ -303,7 +333,7 @@ static func tell(root: Node3D, row: Dictionary, seconds: float, feet: Vector3, f
 	_phase(t, wash, seconds)
 	_phase(t, haze, seconds)
 	_phase(t, ash, seconds)
-	t.tween_property(lamp, "light_energy", 1.9, seconds).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	t.tween_property(lamp, "light_energy", 0.85, seconds).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	t.chain().tween_callback(root.queue_free)
 	if age > 0.0:
 		t.custom_step(age)
@@ -312,12 +342,16 @@ static func tell(root: Node3D, row: Dictionary, seconds: float, feet: Vector3, f
 static func _field(root: Node3D, at: Vector3, basis: Basis, radius: float, key: String, half_arc: float = 0.0) -> Array[ShaderMaterial]:
 	var paints: Array[ShaderMaterial] = []
 	for fume: bool in [false, true]:
-		var paint := _paint(FUME if fume else PAINT)
+		var gas := fume or key != "rain"
+		var paint := _paint(FUME if gas else PAINT)
+		paint.set_shader_parameter("mantle", fume)
+		if key == "breath": paint.set_shader_parameter("spread_slope", tan(half_arc))
+		if key == "rain": paint.set_shader_parameter("column_offset", fposmod(at.x * 0.37 + at.z * 0.13, 1.0))
 		paint.set_shader_parameter("reference_width", 7.0 if key == "breath" else (2.6 if key == "rain" else 1.6))
 		paints.append(paint)
 		var skin := _lay(root, "DriftingSulphur" if fume else "IncandescentCore", _page(key, fume, half_arc), paint)
 		skin.global_transform = Transform3D(basis * Basis.from_scale(Vector3(radius, 1, radius)), at)
-		skin.custom_aabb = AABB(Vector3(-1.04, -0.1, -1.04), Vector3(2.08, 3.45, 2.08))
+		skin.custom_aabb = AABB(Vector3(-1.04, -0.1, -1.04), Vector3(2.08, 4.20, 2.08))
 	if key == "rain":
 		# Feet can still leave this live patch: retain a subdued, exact limit.
 		var earth := _paint(EARTH)
@@ -327,7 +361,14 @@ static func _field(root: Node3D, at: Vector3, basis: Basis, radius: float, key: 
 
 
 static func patch(root: Node3D, radius: float) -> Array[ShaderMaterial]:
-	return _field(root, root.global_position, Basis.IDENTITY, radius, "rain")
+	var paints := _field(root, root.global_position, Basis.IDENTITY, radius, "rain")
+	# Let only newly born drops into the first shower, not a whole sky of
+	# partially fallen rain. After one cycle there is no CPU weather clock.
+	var opening := root.create_tween().set_parallel(true)
+	for i in 2:
+		paints[i].set_shader_parameter("first_shower", 0.0)
+		opening.tween_property(paints[i], "shader_parameter/first_shower", 1.0, 1.5).from(0.0)
+	return paints
 
 
 ## A breath spreads down its heading; an impact spreads across its contact plane (+Y out).

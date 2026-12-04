@@ -1,18 +1,21 @@
 shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
-// Opaque glass enamel around a recessed incandescent interior. Both write
-// depth. No screen read, transparency sort, glow dependency or light node.
+// Opaque ruby glass. Sample two depths of a folded internal stria through
+// a bent ray, not the scene colour. No transparent shell or reflection pass.
 uniform int beat = 2; // gather, release heel, flight, paid contact, wall, burst
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
-uniform vec4 smoke : source_color = vec4(.105, .070, .104, 1.0);
-uniform vec4 garnet : source_color = vec4(.56, .126, .063, 1.0);
-uniform vec4 honey : source_color = vec4(.98, .37, .083, 1.0);
-uniform vec4 gold : source_color = vec4(1.0, .822, .424, 1.0);
+uniform float flight_seconds = 0.0;
+uniform vec4 wine : source_color = vec4(.21, .038, .086, 1.0);
+uniform vec4 ruby : source_color = vec4(.77, .068, .16, 1.0);
+uniform vec4 carnelian : source_color = vec4(.96, .225, .124, 1.0);
+uniform vec4 apricot : source_color = vec4(1.0, .59, .31, 1.0);
 
 varying vec3 stock;
 varying float finish;
 varying float piece;
+varying vec3 along_view;
+varying vec3 across_view;
 
 vec2 turn(vec2 v, float a) {
 	float s = sin(a);
@@ -24,7 +27,7 @@ void vertex() {
 	stock = VERTEX;
 	finish = UV2.y;
 	piece = UV2.x;
-	float p = phase;
+	float p = beat == 2 ? clamp(flight_seconds / .36, 0.0, 1.0) : phase;
 	if (beat <= 2) {
 		float breadth;
 		float pull;
@@ -32,33 +35,35 @@ void vertex() {
 		float roll;
 		float shear;
 		if (beat == 0) {
-			// A short soft gob swells, fattens at the heel, then cinches in as
-			// the front turns against it. One mould, not orbiting pieces.
-			float swell = smoothstep(0.0, .45, p);
-			float wind = smoothstep(.17, .91, p);
-			breadth = .67 + .55*swell - .25*wind;
-			pull = .24 + .11*swell - .06*wind;
-			shift = .20 - .065*wind;
-			roll = .22 - 1.70*wind;
-			shear = -.85*wind;
+			// Accumulate a gob at the socket, then pour its nose forward.
+			// The last pose is also the first pose of both release pieces.
+			float load = smoothstep(.0, .47, p);
+			float pour = smoothstep(.33, 1.0, p);
+			breadth = .65 + .49*load - .22*pour;
+			pull = .16 + .08*load + .14*pour;
+			shift = .015 + .19*pour;
+			roll = -.24 - .98*pour;
+			shear = -.44*pour;
 		} else if (beat == 1) {
 			// Only the pontil heel remains at the staff. Curl it back into
 			// the socket while the real projectile takes the drawn point.
 			float recoil = 1.0 - pow(1.0-p, 3.0);
 			float left = 1.0 - .98*smoothstep(.16, 1.0, p);
-			breadth = (.97 + .17*sin(PI*recoil))*left;
-			pull = .29*(1.0 - .44*recoil)*left;
-			shift = .135*left;
-			roll = -1.48 + 1.45*recoil;
-			shear = -.85*(1.0-recoil);
+			breadth = (.92 + .12*sin(PI*recoil))*left;
+			pull = .38*(1.0 - .44*recoil)*left;
+			shift = .205*left;
+			roll = -1.22 + .91*recoil;
+			shear = -.44*(1.0-recoil);
 		} else {
 			float fire = 1.0 - pow(1.0-p, 4.0);
 			float ringdown = sin(p*9.0)*exp(-p*5.0);
-			pull = .29 + .71*fire + .16*ringdown;
-			shift = .135*(1.0-fire);
-			breadth = .97 + .03*fire - .16*ringdown;
-			roll = -1.48 + 4.17*fire + .53*ringdown;
-			shear = -.85*(1.0-fire) + .88*ringdown;
+			pull = .38 + .62*fire + .10*ringdown;
+			// Once drawn, the point coincides with the simulated ray origin.
+			shift = mix(.205, -.275, fire);
+			breadth = .92 + .08*fire - .11*ringdown;
+			roll = -1.22 + 2.78*fire + .34*ringdown;
+			// Torsion reaches the raised front first; the viscous heel unwinds last.
+			shear = -.44*(1.0-fire) + .55*ringdown + 1.20*fire*(1.0-p);
 		}
 		float twist = roll + (stock.y + .65)*shear;
 		// Inverse-transpose of the axial draw and torsion; a specular
@@ -68,65 +73,93 @@ void vertex() {
 		NORMAL = normalize(NORMAL);
 		VERTEX.xz = breadth*turn(stock.xz, twist);
 		VERTEX.y = stock.y*pull + shift;
+		// Axes in the same space as the fragment view vector, including roll.
+		vec2 cheek = turn(vec2(1.0, 0.0), twist);
+		across_view = normalize(mat3(MODELVIEW_MATRIX)*vec3(cheek.x, 0.0, cheek.y));
+		along_view = normalize(MODELVIEW_MATRIX[1].xyz);
 	} else {
-		float q = smoothstep(.018*piece, .86 + .023*piece, p);
-		float moving = step(.5, piece);
-		float loose = 1.0 - (1.0-q)*(1.0-q);
-		float settle = 1.0 - .98*smoothstep(.65 - piece*.015, 1.0, p);
-		float tilt = moving * (.35 + piece*.28) * sin(PI*q);
-		float yaw = moving * loose * (.3 + .23*piece);
+		// Launch in the receipt's tangent frame. Gravity is metres per
+		// second squared in WORLD space, not that frame's negative normal.
+		float unit = max(length(MODEL_MATRIX[1].xyz), .001);
+		vec3 down = -vec3(MODEL_MATRIX[0].y, MODEL_MATRIX[1].y, MODEL_MATRIX[2].y) / unit;
+		float paid = beat == 3 ? 1.0 : 0.0;
+		float life = beat == 5 ? .78 : .44;
+		float t = max(0.0, p*life - piece*.008);
+		// Airborne slivers disappear before they can describe a false area
+		// hit. Only the embedded heavy heel (piece 0) holds the full clock.
+		float air = (beat == 5 ? .27 : mix(.255,.205,paid)) * min(1.0, sqrt(unit));
+		float q = clamp(t / air, 0.0, 1.0);
+		float loose = step(.5, piece);
+		float left = 1.0 - smoothstep(.60, 1.0, mix(p, q, loose));
+		float tilt = loose*(.32 + .31*piece)*q;
+		float yaw = loose*(.26 + .19*piece)*q;
 		VERTEX.yz = turn(VERTEX.yz, tilt);
 		NORMAL.yz = turn(NORMAL.yz, tilt);
 		VERTEX.xz = turn(VERTEX.xz, yaw);
 		NORMAL.xz = turn(NORMAL.xz, yaw);
-		VERTEX *= (.70 + .30*loose)*settle;
+		VERTEX *= left;
 		float bearing = .56 + 2.19*piece + .74*sin(2.63*piece);
-		vec2 tangent = vec2(cos(bearing),sin(bearing));
-		float extent = beat == 5 ? .80 : (beat == 4 ? .39 : .115);
-		float travel = extent * piece/(piece+1.55);
-		float outward = beat == 3 ? .12 : (beat == 4 ? .17 : .26);
-		// The local Y is the actual struck normal. A wall strike drops
-		// across the wall while a floor strike runs out along the floor.
-		vec3 down = normalize(transpose(mat3(MODEL_MATRIX))*vec3(0.0,-1.0,0.0));
-		float fall = (beat == 3 ? .13 : (beat == 5 ? .31 : .29))*q*q;
-		VERTEX.xz += tangent * travel * (.10 + .90*loose) + down.xz*fall*moving;
-		VERTEX.y += (.012 + .027*moving)*settle + moving*max(0.0, outward*loose + down.y*fall);
+		float reach = beat == 5 ? .56 : mix(.31,.095,paid);
+		vec3 centre = vec3(cos(bearing)*reach, .11 + .022*piece, sin(bearing)*reach) * q;
+		centre += down * (4.90 * (q*air)*(q*air) / unit);
+		// Constrain only penetration through the known contact plane. A chip
+		// slides down a wall, drops away from a ceiling, settles on a floor.
+		centre.y = max(0.0, centre.y);
+		VERTEX += loose*centre;
+		VERTEX.y += (.012 + .016*loose)*left;
 	}
 }
 
 void fragment() {
 	vec3 n = normalize(NORMAL);
-	float chord = clamp(dot(n, VIEW), 0.0, 1.0);
-	float u = clamp((stock.y + 1.25)/1.525, 0.0, 1.0);
-	float clock = beat == 2 ? phase*.75 + TIME*.24 : phase*.65;
-	// Two soft heat fronts advect along the pull. Leave the thicker
-	// clotted heel wine-dark and let the thin cut transmit amber light.
-	float flow = .5 + .5*sin(9.0*u - 4.6*clock + stock.x*7.0 + .76*sin(4.1*u + stock.z*8.0));
-	float clot = (1.0-smoothstep(.04, .36, u)) * (.62 + .38*flow);
-	float warm = .28 + .60*flow - .30*clot;
-	float heat = smoothstep(.30, .88, finish);
-	float trans = exp2(-chord*(2.7 + 1.7*clot));
-	if (beat > 2) {
-		warm = .77 - .42*phase + .12*cos(piece*3.7);
-		heat *= 1.0 - .94*smoothstep(.12, .85, phase);
-	} else if (beat == 1) {
-		heat *= 1.0 - .92*smoothstep(.1, .80, phase);
-	} else if (beat == 0) {
-		heat *= .50 + .50*smoothstep(.06, .84, phase);
+	float facing = clamp(dot(n, VIEW), 0.0, 1.0);
+	float rim = (1.0-facing)*(1.0-facing);
+	vec3 pigment;
+	vec3 light_in_glass;
+	float rough;
+	if (beat <= 2) {
+		float u = clamp((stock.y + 1.25)/1.525, 0.0, 1.0);
+		float heel = 1.0 - smoothstep(.10,.37,u);
+		float shoulder = smoothstep(.16,.38,u)*(1.0-smoothstep(.62,.87,u));
+		float clock = beat == 2 ? .26 + flight_seconds : (beat == 0 ? .26*phase : .26 + .23*phase);
+		// Approximate thickness along the bent ray. The near and far red
+		// inclusions shift relative to one another as the eye circles the lip.
+		vec3 ray = refract(-VIEW, n, .64);
+		vec3 diagonal = across_view + .63*cross(across_view, along_view);
+		vec2 slope = vec2(dot(ray, along_view), dot(ray, diagonal));
+		float path = (.032 + .21*shoulder + .09*heel) / max(.72, -dot(ray,n));
+		vec2 surface = vec2(stock.y, stock.x + .63*stock.z);
+		vec2 deep_layer = surface + slope*path;
+		vec2 near_layer = surface + slope*(.27*path);
+		float vein = sin(13.0*deep_layer.x + 16.0*deep_layer.y - 8.0*clock);
+		float fold = sin(18.0*near_layer.y - 6.0*near_layer.x + 3.9*clock);
+		float focus = smoothstep(.32, .90, .61*vein + .39*fold);
+		// A soft, slower fold in the viscous pontil; no hot axial core.
+		float clot = .5 + .5*sin(7.0*deep_layer.x + 9.0*deep_layer.y - 1.6*clock);
+		float ridge = 1.0-smoothstep(.025,.14,min(abs(UV.y-.25),abs(UV.y-.71)));
+		float seam = shoulder * (.36 + .64*focus) * ridge;
+		float heat = shoulder*(.19 + .69*focus) + .10*rim;
+		// The longer path back out from the deep layer absorbs more orange.
+		heat *= exp2(-2.1*path);
+		pigment = mix(wine.rgb, ruby.rgb, mix(.57 + .36*shoulder, .10 + .16*clot, heel));
+		pigment = mix(pigment, carnelian.rgb, heat);
+		pigment = mix(pigment, apricot.rgb, seam*(.46 + .42*rim));
+		light_in_glass = pigment*(.11 + .16*shoulder) + carnelian.rgb*(.31*heat)
+			+ apricot.rgb*seam*(.29 + .17*rim);
+		rough = .19 + .10*heel + .045*clot;
+	} else {
+		// The paid slivers flash fresh faces. Terminal fracture retains a
+		// dark-backed chunk amid cooling, broader conchoidal chips.
+		float fresh = smoothstep(.32,.90,finish);
+		float hot = fresh*(1.0-smoothstep(.06,.72,phase));
+		pigment = mix(wine.rgb, ruby.rgb, .28 + .60*fresh);
+		pigment = mix(pigment, apricot.rgb, hot*(beat == 3 ? .84 : .55));
+		light_in_glass = pigment*.14 + carnelian.rgb*hot*(.31 + .35*rim);
+		rough = .21 + .13*(1.0-fresh);
 	}
-	vec3 skin = mix(smoke.rgb, garnet.rgb, .14 + .49*trans + .12*warm);
-	vec3 interior = mix(honey.rgb, gold.rgb, clamp(warm,0.0,1.0));
-	interior = mix(interior, garnet.rgb, clot*.62);
-	ALBEDO = mix(skin, interior, heat*.89);
-	ROUGHNESS = .148 + .09*clot + .078*flow + .16*heat;
-	SPECULAR = .70;
+	ALBEDO = pigment;
+	ROUGHNESS = rough;
+	SPECULAR = .66;
 	METALLIC = 0.0;
-	// Sky slit and warm ground return sampled from the reflected world ray,
-	// not painted stripes. Scene lights still supply direct GGX highlights.
-	vec3 r = mat3(INV_VIEW_MATRIX)*reflect(-VIEW, n);
-	float sky = smoothstep(.24,.72,r.y) * (.30 + .70*smoothstep(-.2,.75,r.x));
-	float furnace = smoothstep(.48,.96,dot(r,vec3(-.62,-.51,.596)));
-	vec3 reflected = vec3(.23,.31,.44)*sky + vec3(.31,.14,.062)*furnace;
-	EMISSION = interior*heat*(.32 + .49*warm)*(1.0 - clot*.42)
-		+ reflected*(.27 + .53*trans)*(1.0 - .52*heat);
+	EMISSION = light_in_glass;
 }

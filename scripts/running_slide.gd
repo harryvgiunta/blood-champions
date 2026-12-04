@@ -7,6 +7,9 @@ const END_SPEED := 2.2
 const MIN_START_SPEED := 6.0
 const STEER_ANGLE := PI / 5.0
 const STEER_RATE := 1.5
+# At maximum grade bias, travel changes by at most 1/8 of the start-to-end
+# speed difference times the duration. Even the steepest descent still slows.
+const MAX_GRADE_BIAS := 0.75
 # The island's creature bodies, never the band's layer (4) or the world (1).
 const HOSTILES := 2
 const OVERLAP_BATCH := 16
@@ -65,21 +68,39 @@ func step(delta: float, body: CharacterBody3D, stance: Node, desired_direction: 
 	if not body.is_on_floor() or not _still_at_travel_end(body) or not stance.crouch_requested or stance.active or rolling:
 		reset()
 		return Vector3.ZERO
-	progress = minf(1.0,progress + delta / maxf(duration,0.01))
-	if progress >= 1.0:
+	# Commit only the part of the solver tick the slide owns. Keep it active
+	# through that move and its one contact sweep; after_move closes the clock.
+	if duration <= 0.0 or delta <= 0.0:
 		reset()
 		return Vector3.ZERO
+	var previous := progress
+	var remaining := (1.0 - progress) * duration
+	var elapsed := minf(delta, remaining)
+	progress = 1.0 if is_equal_approx(elapsed, remaining) else progress + elapsed / duration
 	var desired := Vector3(desired_direction.x,0,desired_direction.z)
 	if desired.length_squared() > 0.01 and desired.dot(_start_direction) >= -0.01:
 		var angle := clampf(_start_direction.signed_angle_to(desired.normalized(),Vector3.UP),-STEER_ANGLE,STEER_ANGLE)
 		var target := _start_direction.rotated(Vector3.UP,angle)
-		var turn := clampf(direction.signed_angle_to(target,Vector3.UP),-STEER_RATE*delta,STEER_RATE*delta)
+		var turn := clampf(direction.signed_angle_to(target,Vector3.UP),-STEER_RATE*elapsed,STEER_RATE*elapsed)
 		direction = direction.rotated(Vector3.UP,turn).normalized()
-	speed = lerpf(start_speed,end_speed,progress)
+	# The floor normal points downhill in plan. Sign the grade along the last
+	# achieved heading, not the steering input (nor the 3D floor tangent, whose
+	# dot with the normal would be zero). No accumulated momentum bank to replay.
+	var achieved := body.get_real_velocity()
+	achieved.y = 0.0
+	var grade_bias := clampf(2.0 * body.get_floor_normal().dot(achieved.normalized()), -MAX_GRADE_BIAS, MAX_GRADE_BIAS)
+	# Bias the interior of the authored linear curve by p*(1-p), sharing both
+	# endpoints with flat. Integrate the quadratic exactly over this interval.
+	var middle := 0.5 * (previous + progress)
+	var span := progress - previous
+	var bend := middle * (1.0 - middle) - span * span / 12.0
+	speed = lerpf(start_speed, end_speed, middle - grade_bias * bend) * (elapsed / delta)
 	return direction * speed
 
 func after_move(body: CharacterBody3D, actual_velocity: Vector3) -> void:
-	if active and (not body.is_on_floor() or actual_velocity.dot(direction) < maxf(1.0,speed*0.35)):
+	if active and (progress >= 1.0 or not body.is_on_floor()
+			or (body.is_on_wall() and direction.dot(body.get_wall_normal()) < -0.01)
+			or actual_velocity.dot(direction) < maxf(1.0,speed*0.35)):
 		reset()
 	_travel_end = body.global_position
 

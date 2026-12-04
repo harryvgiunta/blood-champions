@@ -1,9 +1,11 @@
 extends RefCounted
 ## Closed, smooth pressure volumes. Local +Y is travel or the struck normal.
-## Only a terminal blast adds the translucent soot surface.
+## A depth-writing chamber under one translucent, back-face-culled wake or veil.
 const Paint := preload("res://scripts/vfx/schools/solar_furnace.gdshader")
 const Gas := preload("res://scripts/vfx/schools/solar_gas.gdshader")
 const FlowMap := preload("res://assets/world/textures/terrain_noise.png")
+static var _wake: ArrayMesh
+static var _wake_paint: ShaderMaterial
 static var _soot: ArrayMesh
 enum Beat { GATHER, RELEASE, FLIGHT, CONTACT, BURST }
 const BEATS := {&"gather": Beat.GATHER, &"release": Beat.RELEASE, &"flight": Beat.FLIGHT,
@@ -23,31 +25,43 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if beat == Beat.FLIGHT and _flight_paint != null:
 		node.material_override = _flight_paint
-		return driven
-	var mat := ShaderMaterial.new()
-	mat.shader = Paint
-	mat.set_shader_parameter(&"flow_map", FlowMap)
-	mat.resource_name = "Banked ember and molten folds"
-	mat.set_shader_parameter("beat", beat)
-	node.material_override = mat
-	if beat == Beat.FLIGHT:
-		_flight_paint = mat
 	else:
-		driven.append(mat)
-	if beat == Beat.BURST:
-		if _soot == null:
-			_soot = FurnaceSkin.new().smoke()
+		var mat := ShaderMaterial.new()
+		mat.shader = Paint
+		mat.set_shader_parameter(&"flow_map", FlowMap)
+		mat.resource_name = "Pressure kernel and cooling rust"
+		mat.set_shader_parameter(&"beat", beat)
+		node.material_override = mat
+		if beat == Beat.FLIGHT:
+			_flight_paint = mat
+		else:
+			driven.append(mat)
+	if beat == Beat.BURST or beat == Beat.FLIGHT:
+		var flight := beat == Beat.FLIGHT
 		var veil := MeshInstance3D.new()
-		veil.name = "LiftingChar"
-		veil.mesh = _soot
+		veil.name = "EntrainedWake" if flight else "LiftingChar"
+		if flight:
+			if _wake == null:
+				_wake = FurnaceSkin.new().wake()
+			veil.mesh = _wake
+		else:
+			if _soot == null:
+				_soot = FurnaceSkin.new().smoke()
+			veil.mesh = _soot
 		veil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var gas := ShaderMaterial.new()
-		gas.resource_name = "Flame envelope and dilute soot"
-		gas.shader = Gas
-		gas.set_shader_parameter(&"flow_map", FlowMap)
+		var gas := _wake_paint if flight else null
+		if gas == null:
+			gas = ShaderMaterial.new()
+			gas.shader = Gas
+			gas.set_shader_parameter(&"flow_map", FlowMap)
+			gas.set_shader_parameter(&"wake", flight)
+			gas.resource_name = "Rolling exhaust" if flight else "Entrained ash"
+			if flight:
+				_wake_paint = gas
 		veil.material_override = gas
 		node.add_child(veil)
-		driven.append(gas)
+		if not flight:
+			driven.append(gas)
 	return driven
 
 
@@ -72,14 +86,6 @@ class FurnaceSkin:
 						_plume(arm*0.08 + Vector3.UP*0.20, arm*0.44 + Vector3.UP*0.08,
 							arm*0.41 + curl*0.18 - Vector3.UP*0.22,
 							arm*0.21 + curl*0.32 - Vector3.UP*(0.23+i*0.09), 0.16,0.14,0.12+i*0.31)
-				else:
-					# The longest lap hooks back over one shoulder, not down the sight line.
-					_plume(Vector3(0.07,0.26,0.05),Vector3(0.45,-0.08,0.04),
-						Vector3(0.03,-0.91,0.37),Vector3(-0.29,-1.62,0.22),0.24,0.20,0.23)
-					_plume(Vector3(-0.06,0.18,0.13),Vector3(-0.42,-0.04,0.26),
-						Vector3(-0.24,-0.65,-0.16),Vector3(0.12,-1.14,-0.28),0.20,0.17,0.68)
-					_plume(Vector3(-0.11,0.21,-0.06),Vector3(-0.03,0.03,-0.45),
-						Vector3(0.25,-0.53,-0.26),Vector3(0.27,-0.82,0.04),0.17,0.16,0.92)
 			Beat.RELEASE:
 				_plume(Vector3(0,-0.15,0),Vector3(-0.06,0.06,0.01),Vector3(0.1,0.44,-0.03),
 					Vector3(0.04,0.79,0.10),0.20,0.17,0.33,false)
@@ -92,6 +98,13 @@ class FurnaceSkin:
 		if beat == Beat.CONTACT or beat == Beat.BURST:
 			bounds = AABB(Vector3(-1.02,0,-1.02),Vector3(2.04,1.02,2.04))
 		return _finish(labels[beat],bounds)
+
+	# One continuous off-axis exhaust sleeve. It replaces three intersecting
+	# solid tails; the entire flight still uses fewer triangles than before.
+	func wake() -> ArrayMesh:
+		_plume(Vector3(-0.035,0.27,0.01), Vector3(-0.13,-0.10,0.04),
+			Vector3(0.54,-0.80,0.18), Vector3(0.09,-1.62,0.22), 0.335,0.30,0.46)
+		return _finish("Sheared exhaust sleeve", AABB(Vector3(-0.9,-1.95,-0.9),Vector3(1.8,3.0,1.8)))
 
 	func smoke() -> ArrayMesh:
 		_front(true)
@@ -118,9 +131,9 @@ class FurnaceSkin:
 				var v := Vector3(n.x*width,0.028 + height*(0.41+radial*(0.11*eddy+0.16*crest)),n.z*width)
 				v.x += height*(0.072+0.024*n.z)
 				v.z += height*height*0.092
-				# The outer 35% of the radius is never an opaque skin.
+				# A compact raised heart. Gas, not solid fuel, owns the shoulders.
 				if not envelope:
-					v *= Vector3(0.64,0.70,0.64)
+					v *= Vector3(0.54,0.76,0.54)
 				points.append(v)
 				normals.append(Vector3.ZERO)
 				flow.append(Vector2(height,0.5 + radial*(0.22*eddy+0.14*(crest-0.5))))

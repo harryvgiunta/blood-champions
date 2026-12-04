@@ -19,6 +19,10 @@ const ArrowPlumage = preload("res://scripts/vfx/arrow_plumage.gd")
 const GRAVITY := Vector3(0.0, -4.0, 0.0)
 const VISUAL_BLEND_SECONDS := 0.12
 const STUCK_LIFETIME := 10.0 # Total age, including flight.
+# Never tunnel through a crowd to finish a tick. Pathological clusters carry
+# their remaining flight time forward, without aging or steering twice.
+const MAX_CONTACTS_PER_TICK := 8
+var _pending_flight := 0.0
 var velocity := Vector3.ZERO
 var flying := true
 var age := 0.0
@@ -70,14 +74,13 @@ var on_hit: Callable = Callable()
 ## the bow's own row (`Archer.bow_heal_on_hit`). A wound for a wound: only the
 ## authority pays it, and a shaft that meets nothing pays nothing.
 var heal_on_hit := 0.0
-var _bounced: Dictionary = {}
 ## Backward reconciliation for a shaft a client released: how far behind the
 ## host that peer was drawing, and the history to rewind targets to.
 var lag_comp = null
 var lag_ticks := 0
 var _query := PhysicsRayQueryParameters3D.new()
 var _exclude: Array[RID] = []
-var _pierced: Dictionary = {}
+var _passed_units: Dictionary = {} # Instance IDs for providers; _exclude holds physics RIDs.
 var _visual: Node3D
 var _visual_start := Vector3.ZERO
 var _spawn_position := Vector3.ZERO
@@ -101,7 +104,7 @@ func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: floa
 	_query.collision_mask = hit_mask
 	_exclude = excluded.duplicate()
 	_query.exclude = _exclude
-	look_at(global_position + direction, Vector3.UP)
+	_face(direction)
 	_spawn_position = origin
 	_visual_start = visual_start
 	_has_visual_start = visual_start.is_finite()
@@ -130,130 +133,170 @@ func _fly(delta: float) -> void:
 	if spiral != 0.0:
 		velocity = velocity.rotated(_spiral_axis, spiral * delta)
 	var fall := GRAVITY * maxf(gravity_scale, 0.0)
-	var next := global_position + velocity * delta + fall * (0.5 * delta * delta)
-	velocity += fall * delta
-	var from := global_position
-	_query.from = from
-	_query.to = next
-	# A warband mirror integrates the flight only. Even an empty-mask query
-	# would unnecessarily ask this peer's physics world about the host's shot.
-	var hit := get_world_3d().direct_space_state.intersect_ray(_query) if hit_mask != 0 else {}
-	if not hit.is_empty() and authoritative_damage and lag_comp != null and lag_ticks > 0:
-		# The impact is judged against the body the shooter saw, not the body
-		# that has moved on since. A shaft their screen showed missing passes
-		# through here and keeps flying.
-		if lag_comp.refuses(int(hit.collider_id),lag_comp.latest_tick() - lag_ticks,
-				from,next,0.02):
-			global_position = next
-			look_at(global_position + velocity, Vector3.UP)
-			_place_visual()
-			return
-	if hit.is_empty() and authoritative_damage and lag_comp != null and lag_ticks > 0:
-		if _lag_historical_hit(from,next):
-			return
-	if not hit.is_empty():
-		global_position = hit.position
-		var collider: Object = hit.collider
-		if collider.has_method("receive_training_hit"):
-			# A pell catches even a piercing shaft. No body receipt, blood, heal,
-			# proc, or kill. The stuck arrow keeps its normal expiry.
-			flying = false
-			if authoritative_damage:
-				collider.call("receive_training_hit", velocity, damage)
-			var anchor: Node3D = collider.training_anchor(int(hit.shape))
-			reparent(anchor, true)
-			_visual_elapsed = VISUAL_BLEND_SECONDS
-			_place_visual()
-			# Seat the point in the padding (less deeply in the footing), but
-			# keep the impact receipt at the swept contact, not inside the hull.
-			_visual.global_position += velocity.normalized() * (0.04 if anchor == collider else 0.09)
-			flight_stopped.emit()
-			impacted.emit(false, hit.position)
-			return
-		if collider.has_method("receive_relic_hit"):
-			if authoritative_damage:
-				collider.call("receive_relic_hit", _filtered(collider, hit.position), source_id)
-			flying = false
-			visible = false
-			flight_stopped.emit()
-			impacted.emit(false, hit.position)
-			return
-		var is_shield := collider.has_method("is_shield")
-		var damage_target: Object = collider.get_meta("ironwood_damage_target") if collider.has_meta("ironwood_damage_target") else null
-		var hit_player := damage_target != null and is_instance_valid(damage_target) and damage_target.has_method("take_damage")
-		var hit_enemy := collider.has_method("take_damage") and not is_shield
-		# Once on the presenting shaft (authority or visual copy). A relic's
-		# receipt above owns its knock, and a refused lag hit stays silent.
-		SfxScript.shaft_contact(hit.position, hit_player or hit_enemy, collider if is_shield else null)
-		# A piercing shot punches through intact bodies. Every peer consumes the
-		# same budget; only the authority applies damage, but the visual line is
-		# identical.
-		if hit_enemy and not hit_player and pierce > 0 and not _pierced.has(hit.collider_id):
-			var pierced_headshot: bool = Hitbox.is_headshot(collider as Node, hit.position)
-			if authoritative_damage:
-				_note_attacker(collider)
-				_note_impact(collider)
-				if pierced_headshot:
-					_note_headshot(collider)
-				_apply_body_hit(collider, hit.position, pierced_headshot)
-			pierce -= 1
-			# Piercing Wave pays the next body for every body already opened.
-			damage *= 1.0 + maxf(pierce_growth, 0.0)
-			_pierced[hit.collider_id] = true
-			if not _exclude.has(hit.rid):
-				_exclude.append(hit.rid)
-			_query.exclude = _exclude
-			global_position = hit.position + velocity.normalized() * 0.06
-			impacted.emit(true, hit.position)
-			return
-		flying = false
-		# Damage reaction can recoil the skull or fold the body before take_damage
-		# returns. Remember the surface actually crossed, in that bone's space.
-		var rig := collider.get("rig") as Node3D if collider.has_meta("ironwood_player") and not is_shield else null
-		var seat := Surface.shaft_seat(rig, hit.position, velocity) if is_instance_valid(rig) else {}
-		var applied_hit := false
-		var headshot := false
-		if authoritative_damage:
-			if hit_player:
-				# The frontier controller owns the player's two-argument
-				# take_damage; the bare CharacterBody has no damage method.
-				damage_target.take_damage(damage)
-				applied_hit = true
-			elif hit_enemy:
-				headshot = Hitbox.is_headshot(collider as Node, hit.position)
-				_note_attacker(collider)
-				_note_impact(collider)
-				if headshot:
-					_note_headshot(collider)
-				applied_hit = _apply_body_hit(collider, hit.position, headshot)
-		if applied_hit:
-			if hit_player:
-				BloodFx.impact(self, hit.position, velocity, damage, false)
-			# A shaft that still has a bounce folded away leaves this body for
-			# the next one instead of settling: it is one projectile with several
-			# victims, not several projectiles.
-			if hit_enemy and not hit_player and _try_bounce(collider, hit.position):
-				return
-		_visual_elapsed = VISUAL_BLEND_SECONDS
-		_place_visual()
-		flight_stopped.emit()
-		if is_shield and collider is Node3D:
-			reparent(collider as Node3D, true)
-			BloodFx.stain_projectile(_visual, damage)
-		elif collider.has_meta("ironwood_player") and collider is Node3D:
-			visible = not seat.is_empty() and _mount_shaft(rig, seat.bone, seat.local_tip)
-			if visible:
-				BloodFx.stain_projectile(_visual, damage)
-				if authoritative_damage: body_embedded.emit(collider, seat.bone, seat.local_tip)
-		elif hit_enemy:
-			visible = false
-		impacted.emit(hit_enemy, hit.position)
-		return
-	global_position = next
-	look_at(global_position + velocity, Vector3.UP)
+	var remaining := delta + _pending_flight
+	_pending_flight = 0.0
+	if not authoritative_damage or hit_mask == 0:
+		# A mirror integrates the host's course; it never judges a contact.
+		global_position += velocity * remaining + fall * (0.5 * remaining * remaining)
+		velocity += fall * remaining
+	else:
+		var contacts := 0
+		while remaining > 0.0:
+			var step := remaining
+			# A chord across a vertical turnaround can have zero length despite
+			# crossing a ceiling. Split just that sweep at its apex.
+			if velocity.y > 0.0 and velocity.y + fall.y * step < 0.0:
+				step = velocity.y / -fall.y
+			var from := global_position
+			var next := from + velocity * step + fall * (0.5 * step * step)
+			_query.from = from
+			_query.to = next
+			var hit := get_world_3d().direct_space_state.intersect_ray(_query) if from != next else {}
+			if lag_comp != null and lag_ticks > 0:
+				if hit.is_empty():
+					if _lag_historical_hit(from, next, step, fall): return
+				elif lag_comp.refuses(int(hit.collider_id), lag_comp.latest_tick() - lag_ticks, from, next, 0.02):
+					hit = {}
+			if hit.is_empty():
+				global_position = next
+				velocity += fall * step
+				if step < remaining: velocity.y = 0.0 # Exactly the apex; no residual upward substep.
+				remaining -= step
+				continue
+			var elapsed := _contact_time(from, next, hit.position, hit.normal, step, fall)
+			velocity += fall * elapsed
+			remaining -= elapsed
+			_face(velocity)
+			_handle_hit(hit)
+			if not flying or is_queued_for_deletion(): return
+			contacts += 1
+			if contacts >= MAX_CONTACTS_PER_TICK:
+				_pending_flight = remaining
+				break
+	_face(velocity)
 	_place_visual()
 	if age > 8.0 or global_position.y < -30.0:
 		queue_free()
+
+# Solve the time to the swept contact plane under constant acceleration.
+# Use the chord fraction for a start-inside hit (no normal) or a graze too
+# ill-conditioned to invert. Neither path divides by the incoming speed.
+func _contact_time(from: Vector3, to: Vector3, point: Vector3, normal: Vector3, step: float, fall: Vector3) -> float:
+	var chord := to - from
+	var offset := point - from
+	var distance := offset.dot(normal)
+	var speed := velocity.dot(normal)
+	var acceleration := fall.dot(normal)
+	if acceleration == 0.0 and absf(speed) > 0.000001:
+		return clampf(distance / speed, 0.0, step)
+	var disc := speed * speed + 2.0 * acceleration * distance
+	if disc >= 0.0 and distance < 0.0:
+		# Negative root: the shaft is entering the plane, not leaving it.
+		var denom := speed - sqrt(disc)
+		if denom < -0.000001:
+			var time := 2.0 * distance / denom
+			if time >= 0.0 and time <= step: return time
+	return step * clampf(offset.dot(chord) / maxf(chord.length_squared(), 1.0e-20), 0.0, 1.0)
+
+func _face(direction: Vector3) -> void:
+	if direction.length_squared() < 1.0e-12: return # Keep the last facing at rest.
+	var heading := direction.normalized()
+	var up := Vector3.UP
+	if absf(heading.y) > 0.99:
+		up = global_basis.x.normalized().cross(heading)
+		if up.length_squared() < 0.0001: up = Vector3.FORWARD
+	global_basis = Basis.looking_at(heading, up).scaled_local(global_basis.get_scale())
+
+func _handle_hit(hit: Dictionary) -> void:
+	global_position = hit.position
+	var collider: Object = hit.collider
+	if collider.has_method("receive_training_hit"):
+		# A pell catches even a piercing shaft. No body receipt, blood, heal,
+		# proc, or kill. The stuck arrow keeps its normal expiry.
+		flying = false
+		if authoritative_damage:
+			collider.call("receive_training_hit", velocity, damage)
+		var anchor: Node3D = collider.training_anchor(int(hit.shape))
+		reparent(anchor, true)
+		_visual_elapsed = VISUAL_BLEND_SECONDS
+		_place_visual()
+		# Seat the point in the padding (less deeply in the footing), but
+		# keep the impact receipt at the swept contact, not inside the hull.
+		_visual.global_position += velocity.normalized() * (0.04 if anchor == collider else 0.09)
+		flight_stopped.emit()
+		impacted.emit(false, hit.position)
+		return
+	if collider.has_method("receive_relic_hit"):
+		if authoritative_damage:
+			collider.call("receive_relic_hit", _filtered(collider, hit.position), source_id)
+		flying = false
+		visible = false
+		flight_stopped.emit()
+		impacted.emit(false, hit.position)
+		return
+	var is_shield := collider.has_method("is_shield")
+	var damage_target: Object = collider.get_meta("ironwood_damage_target") if collider.has_meta("ironwood_damage_target") else null
+	var hit_player := damage_target != null and is_instance_valid(damage_target) and damage_target.has_method("take_damage")
+	var hit_enemy := collider.has_method("take_damage") and not is_shield
+	# A relic's receipt above owns its knock; a refused lag hit stays silent.
+	SfxScript.shaft_contact(hit.position, hit_player or hit_enemy, collider if is_shield else null)
+	# A piercing shot punches through intact bodies before using any bounce.
+	if hit_enemy and not hit_player and pierce > 0:
+		var pierced_headshot: bool = Hitbox.is_headshot(collider as Node, hit.position)
+		if authoritative_damage:
+			_note_attacker(collider)
+			_note_impact(collider)
+			if pierced_headshot:
+				_note_headshot(collider)
+			_apply_body_hit(collider, hit.position, pierced_headshot)
+		pierce -= 1
+		# Piercing Wave pays the next body for every body already opened.
+		damage *= 1.0 + maxf(pierce_growth, 0.0)
+		_pass_body(hit)
+		impacted.emit(true, hit.position)
+		return
+	flying = false
+	# Damage reaction can recoil the skull or fold the body before take_damage
+	# returns. Remember the surface actually crossed, in that bone's space.
+	var rig := collider.get("rig") as Node3D if collider.has_meta("ironwood_player") and not is_shield else null
+	var seat := Surface.shaft_seat(rig, hit.position, velocity) if is_instance_valid(rig) else {}
+	var applied_hit := false
+	var headshot := false
+	if authoritative_damage:
+		if hit_player:
+			# The frontier controller owns the player's two-argument
+			# take_damage; the bare CharacterBody has no damage method.
+			damage_target.take_damage(damage)
+			applied_hit = true
+		elif hit_enemy:
+			headshot = Hitbox.is_headshot(collider as Node, hit.position)
+			_note_attacker(collider)
+			_note_impact(collider)
+			if headshot:
+				_note_headshot(collider)
+			applied_hit = _apply_body_hit(collider, hit.position, headshot)
+	if applied_hit:
+		if hit_player:
+			BloodFx.impact(self, hit.position, velocity, damage, false)
+		# A shaft that still has a bounce folded away leaves this body for
+		# the next one instead of settling: it is one projectile with several
+		# victims, not several projectiles.
+		if hit_enemy and not hit_player and _try_bounce(hit):
+			return
+	_visual_elapsed = VISUAL_BLEND_SECONDS
+	_place_visual()
+	flight_stopped.emit()
+	if is_shield and collider is Node3D:
+		reparent(collider as Node3D, true)
+		BloodFx.stain_projectile(_visual, damage)
+	elif collider.has_meta("ironwood_player") and collider is Node3D:
+		visible = not seat.is_empty() and _mount_shaft(rig, seat.bone, seat.local_tip)
+		if visible:
+			BloodFx.stain_projectile(_visual, damage)
+			if authoritative_damage: body_embedded.emit(collider, seat.bone, seat.local_tip)
+	elif hit_enemy:
+		visible = false
+	impacted.emit(hit_enemy, hit.position)
 
 ## A mirror accepts a finished socket from the host. It neither measures skin
 ## nor queries physics, and cannot pay a wound or replay a launch sound.
@@ -287,10 +330,10 @@ func _mount_shaft(rig: Node3D, bone: StringName, local_tip: Transform3D) -> bool
 ## its target once its own is dead or was already pierced; the provider is the
 ## world's, because a projectile must not sweep the whole hostile list itself.
 func _steer_homing(delta: float) -> void:
-	if not is_instance_valid(homing_target) or _pierced.has(homing_target.get_instance_id()):
+	if not is_instance_valid(homing_target) or _passed_units.has(homing_target.get_instance_id()):
 		homing_target = null
 		if homing_provider.is_valid():
-			var found: Variant = homing_provider.call(global_position, _pierced)
+			var found: Variant = homing_provider.call(global_position, _passed_units)
 			if found is Node3D and is_instance_valid(found):
 				homing_target = found
 	if not is_instance_valid(homing_target):
@@ -309,16 +352,16 @@ func _steer_homing(delta: float) -> void:
 ## Fold away to another body inside the arena's 12 m ricochet reach. The arrow
 ## keeps one projectile's worth of life, loses a tenth of its damage per bounce
 ## and never returns to a body it has already opened.
-func _try_bounce(collider: Object, at: Vector3) -> bool:
+func _try_bounce(hit: Dictionary) -> bool:
 	if bounces <= 0 or not bounce_provider.is_valid():
 		return false
-	if collider != null and collider is Node:
-		_bounced[(collider as Node).get_instance_id()] = true
-	var found: Variant = bounce_provider.call(at, _bounced, 12.0)
-	if not (found is Node3D) or not is_instance_valid(found):
+	_pass_body(hit)
+	var at: Vector3 = hit.position
+	var found: Variant = bounce_provider.call(at, _passed_units, 12.0)
+	if not is_instance_valid(found) or not (found is CollisionObject3D):
 		return false
-	var target: Node3D = found
-	if not (target is CollisionObject3D):
+	var target := found as CollisionObject3D
+	if target.is_queued_for_deletion() or _passed_units.has(target.get_instance_id()) or _exclude.has(target.get_rid()):
 		return false
 	var direction: Vector3 = (target.global_position + Vector3.UP * 1.1) - at
 	if direction.length_squared() <= 0.0001:
@@ -328,14 +371,21 @@ func _try_bounce(collider: Object, at: Vector3) -> bool:
 	# run's Ricochet names its own share at the engine (`HOP_SCALE`, 0.7).
 	damage *= maxf(0.0, bounce_scale)
 	flying = true
-	global_position = at + direction.normalized() * 0.08
 	velocity = direction.normalized() * maxf(velocity.length(), 12.0)
-	look_at(global_position + velocity, Vector3.UP)
-	_exclude.append(target.get_rid())
-	_query.exclude = _exclude
+	_face(velocity)
 	homing_target = target
 	impacted.emit(true, at)
 	return true
+
+
+# Start the next sweep exactly at the contact. A fixed escape nudge can
+# cross a whole second target or thin wall for free. Overlapping fresh
+# bodies must still be hittable even when the new ray starts inside them.
+func _pass_body(hit: Dictionary) -> void:
+	_passed_units[hit.collider_id] = true
+	_exclude.append(hit.rid)
+	_query.exclude = _exclude
+	_query.hit_from_inside = true
 
 
 ## A paid receipt, before a bounce changes the shaft's damage. The shooter
@@ -379,7 +429,7 @@ func _filtered(_target, at: Vector3) -> float:
 
 ## A body the shooter's frame put under this swept shaft, resolved now. The
 ## first such body takes the impact exactly like a present-time hit would.
-func _lag_historical_hit(from: Vector3, to: Vector3) -> bool:
+func _lag_historical_hit(from: Vector3, to: Vector3, step: float, fall: Vector3) -> bool:
 	var tick: int = lag_comp.latest_tick() - lag_ticks
 	for candidate in lag_comp.candidates(tick):
 		if not is_instance_valid(candidate) or not candidate.has_method("take_damage"):
@@ -392,6 +442,10 @@ func _lag_historical_hit(from: Vector3, to: Vector3) -> bool:
 		var point: Vector3 = lag_comp.position_at(candidate.get_instance_id(),tick)
 		if not point.is_finite():
 			continue
+		# History tests a full capsule and reports its feet, not a surface
+		# normal. Project its centre onto the sweep for the impact velocity.
+		var centre := point + Vector3.UP * 1.1
+		velocity += fall * _contact_time(from, to, centre, Vector3.ZERO, step, fall)
 		global_position = to
 		flying = false
 		visible = false

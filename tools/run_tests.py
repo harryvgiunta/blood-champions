@@ -63,6 +63,7 @@ WARBAND_TESTS = [
     "save_slots_regression",
     "warband_contract_regression",
     "possession_regression",
+    "warband_traction_regression",
     "downed_revive_regression",
     "downed_bleedout_regression",
     "stash_autoloot_regression",
@@ -97,11 +98,16 @@ WARBAND_TESTS = [
     "native_wildkin_regression",
     "faction_contacts_regression",
     "kit_socket_regression",
+    "throw_contact_regression",
     "relief_regression",
     "admin_console_regression",
     "ability_chest_regression",
     "ability_upgrades_regression",
     "ability_fx_regression",
+    "duelist_receipt_regression",
+    "worn_ward_carrier_regression",
+    "staff_bolt_flight_regression",
+    "proc_travel_regression",
     "mobile_fire_regression",
     "demon_fire_regression",
     "squad_medicine_regression",
@@ -198,15 +204,16 @@ def run_one(test: str, engine: str, retry: bool = False) -> tuple:
                          for part in (error.stdout, error.stderr) if part)
         code = 124
     duration = time.time() - started
-    lines = [line for line in output.splitlines() if "REGRESSION" in line or "SCRIPT ERROR" in line or "Parse Error" in line]
+    lines = [line for line in output.splitlines() if any(marker in line for marker in
+             ("REGRESSION", "SCRIPT ERROR", "SHADER ERROR", "Parse Error"))]
     # The Windows console launcher can return zero after the child stopped
     # without running its final assertions. Require a signed-off rehearsal.
     if code == 0 and not re.search(r"^\w+_REGRESSION\b[^\r\n]*\bfailures=0\b", output, re.M):
         code = 1
         lines.append("No successful regression summary")
-    if code == 0 and "SCRIPT ERROR:" in output:
+    if code == 0 and ("SCRIPT ERROR:" in output or "SHADER ERROR:" in output):
         code = 1
-        lines.append("Script error during rehearsal; summary is not sufficient")
+        lines.append("Script or shader failed during rehearsal; summary is not sufficient")
     return test, code, duration, lines, output
 
 

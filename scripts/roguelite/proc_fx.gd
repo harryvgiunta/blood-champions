@@ -11,6 +11,7 @@ const Geo = preload("res://scripts/geo.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const Aura = preload("res://scripts/roguelite/proc_aura.gd")
 const Vfx = preload("res://scripts/vfx_library.gd")
+const Discharge = preload("res://scripts/vfx/proc_discharge.gd")
 
 const BLOOD := Color(0.95, 0.22, 0.16)
 const SPARK := Color(1.0, 0.72, 0.36)
@@ -21,47 +22,10 @@ const HEAL := Color(0.56, 0.94, 0.62)
 const GOLD := Color(1.0, 0.84, 0.40)
 
 
-## A jagged arc between two points: the Blood Arc's zap, and the same shape a
-## future chain effect can reuse.
+## A single solved link; the web uses the same conductor and return stroke.
 static func lightning(parent: Node3D, from: Vector3, to: Vector3,
 		colour: Color = BLOOD) -> void:
-	if parent == null or not is_instance_valid(parent):
-		return
-	var node := Node3D.new()
-	node.name = "ProcLightning"
-	parent.add_child(node)
-	# World-space vertices, world-space node: an island dressing node with its own
-	# transform must not bend the arc into its local frame.
-	node.top_level = true
-	var points := _jagged(from, to, 9)
-	var mesh := ImmediateMesh.new()
-	mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
-	for point in points:
-		mesh.surface_add_vertex(point)
-	mesh.surface_end()
-	var instance := MeshInstance3D.new()
-	instance.mesh = mesh
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = colour
-	material.emission_enabled = true
-	material.emission = colour
-	material.emission_energy_multiplier = 4.0
-	material.vertex_color_use_as_albedo = false
-	instance.material_override = material
-	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.add_child(instance)
-	var light := OmniLight3D.new()
-	light.light_color = colour
-	light.light_energy = 2.4
-	light.omni_range = 5.0
-	light.position = to
-	node.add_child(light)
-	var tween := node.create_tween()
-	tween.set_parallel(true)
-	tween.tween_property(instance, "transparency", 1.0, 0.18)
-	tween.tween_property(light, "light_energy", 0.0, 0.18)
-	tween.chain().tween_callback(node.queue_free)
+	Discharge.draw(parent, "ProcLightning", from, [to], colour)
 
 
 ## A ring on the ground: the nova, the bomb's burst, a chest's opening.
@@ -173,29 +137,6 @@ static func _billboard(parent: Node3D, text: String, at: Vector3, colour: Color,
 	label.no_depth_test = true
 	parent.add_child(label)
 	return label
-
-
-static func _jagged(from: Vector3, to: Vector3, steps: int) -> PackedVector3Array:
-	var out := PackedVector3Array()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(absf(from.x * 17.0) + absf(to.z * 31.0) + 7.0)
-	var axis := (to - from)
-	var length := axis.length()
-	if length <= 0.001:
-		return PackedVector3Array([from, to])
-	var direction := axis / length
-	var side := direction.cross(Vector3.UP)
-	if side.length_squared() <= 0.001:
-		side = direction.cross(Vector3.RIGHT)
-	side = side.normalized()
-	for index in steps + 1:
-		var t := float(index) / float(steps)
-		var point := from.lerp(to, t)
-		if index > 0 and index < steps:
-			var jitter := side * rng.randf_range(-0.22, 0.22) + Vector3.UP * rng.randf_range(-0.18, 0.18)
-			point += jitter * (length * 0.12 + 0.15)
-		out.append(point)
-	return out
 
 
 # --- Proc effect kit -------------------------------------------------------
@@ -310,89 +251,10 @@ static func nova_ring(parent: Node3D, at: Vector3, colour: Color,
 	tween.tween_callback(root.queue_free)
 
 
-## A chain's hops: from the body to every point in turn, each leg a jagged arc,
-## each node a halo. All the legs live in one mesh - a chain of six is six
-## surfaces, not six nodes - and only the halos are separate, because each one
-## blooms on its own beat. The tail point's halo is the big one: it is the node
-## the chain ended on.
+## Only the host-booked points conduct. One ribbon mesh and clock for the cast.
 static func chain_web(parent: Node3D, from: Vector3, points: Array,
 		colour: Color) -> void:
-	if not is_instance_valid(parent):
-		return
-	var root := _root(parent, "ProcChainWeb", from)
-	var vertices := PackedVector3Array()
-	var nodes: Array[Vector3] = []
-	var cursor := from
-	for entry in points:
-		if nodes.size() >= 8:
-			break
-		if not (entry is Vector3):
-			continue
-		var point: Vector3 = entry
-		if point.distance_squared_to(cursor) < 0.0001:
-			continue
-		var arc := _jagged(cursor, point, 7)
-		for index in arc.size() - 1:
-			vertices.append(arc[index] - from)
-			vertices.append(arc[index + 1] - from)
-		nodes.append(point - from)
-		cursor = point
-	if nodes.is_empty():
-		root.queue_free()
-		return
-	# Each leg is drawn as a run of stretched soft sprites rather than as
-	# `PRIMITIVE_LINES`: a line primitive is one pixel wide whatever the camera
-	# does, and a one-pixel lightning bolt is invisible in a fight. The sprites
-	# keep the same jagged polyline, joined end to end.
-	var bolt_materials: Array[StandardMaterial3D] = []
-	for index in range(0, vertices.size() - 1, 2):
-		var from_point := vertices[index]
-		var to_point := vertices[index + 1]
-		var span := to_point - from_point
-		var length := span.length()
-		if length < 0.001:
-			continue
-		var dir := span / length
-		var right := dir.cross(Vector3.UP)
-		if right.length_squared() < 0.000001:
-			right = Vector3.RIGHT
-		right = right.normalized()
-		var quad := QuadMesh.new()
-		quad.size = Vector2(0.055, length * 1.08)
-		var bolt_material := AbilityFx.sprite_material(
-			AbilityFx.soft_dot_texture(), true, colour)
-		quad.material = bolt_material
-		bolt_materials.append(bolt_material)
-		var bolt := MeshInstance3D.new()
-		bolt.mesh = quad
-		bolt.basis = Basis(right, dir, right.cross(dir))
-		bolt.position = from_point + span * 0.5
-		bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(bolt)
-	for index in nodes.size():
-		var last := index == nodes.size() - 1
-		var halo := _soft_sprite(root, Vector2.ONE * (1.0 if last else 0.55), colour,
-			nodes[index])
-		var halo_material := AbilityFx.sprite_tint(halo)
-		halo.scale = Vector3.ONE * 0.4
-		var beat := halo.create_tween()
-		beat.tween_interval(0.04 * float(index))
-		beat.tween_property(halo, "scale", Vector3.ONE * (2.0 if last else 1.5),
-			0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		beat.parallel().tween_property(halo_material, "albedo_color",
-			Color(colour.r, colour.g, colour.b, 0.0), 0.24)
-	var light := AbilityFx.flash_light(colour, 2.6, 4.0)
-	light.position = nodes[nodes.size() - 1]
-	root.add_child(light)
-	var tween := root.create_tween()
-	tween.set_parallel(true)
-	for bolt_material in bolt_materials:
-		tween.tween_property(bolt_material, "albedo_color",
-			Color(colour.r, colour.g, colour.b, 0.0), 0.26)
-	tween.tween_property(light, "light_energy", 0.0, 0.24)
-	tween.set_parallel(false)
-	tween.tween_interval(0.04)
-	tween.tween_callback(root.queue_free)
+	Discharge.draw(parent, "ProcChainWeb", from, points, colour)
 
 
 ## A planted charge. It pulses on the ground with a ring of studs holding it

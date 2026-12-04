@@ -22,16 +22,16 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	paint.set_shader_parameter(&"part", 0 if stage == &"ray" else (1 if stage == &"release" else 2))
 	var offset := float(node.get_instance_id() % 97) * 0.19
 	paint.set_shader_parameter(&"clock_offset", offset)
-	if stage == &"ray": paint.set_shader_parameter(&"flow_field", Flow)
+	if stage != &"release": paint.set_shader_parameter(&"flow_field", Flow)
 	node.set_surface_override_material(0, paint)
-	if stage == &"release":
-		driven.append(paint)
-	elif stage == &"ray":
+	driven.append(paint)
+	if stage == &"ray":
 		var haze := ShaderMaterial.new()
 		haze.shader = Shear
 		haze.set_shader_parameter(&"clock_offset", offset)
 		haze.set_shader_parameter(&"flow_field", Flow)
 		node.set_surface_override_material(1, haze)
+		driven.append(haze)
 	return driven
 
 
@@ -68,13 +68,13 @@ static func _build(stage: StringName) -> ArrayMesh:
 	else:
 		# Pitted vitrified face, still-hot weld and three unequal rivulets.
 		# The rivulets are drawn down the actual contact plane in the shader.
-		base = _blister(st, base, -0.4, 0.0, 0.005, 0.034,
-			Vector2(0.38, 0.32), 0.62, 0.0)
-		base = _blister(st, base, 0.35, 0.017, 0.023, 0.092,
-			Vector2(0.22, 0.17), 0.28, 1.0)
+		base = _blister(st, base, -0.4, 0.0, 0.002, 0.017,
+			Vector2(0.40, 0.30), 0.62, 0.0)
+		base = _blister(st, base, 0.35, 0.017, 0.015, 0.050,
+			Vector2(0.23, 0.16), 0.28, 1.0)
 		for i in 3:
 			base = _blister(st, base, -PI * 0.5 + (i - 1) * 0.66, 0.154,
-				0.014, 0.044, Vector2(0.16 - 0.022 * i, 0.047 + 0.008 * i),
+				0.012, 0.032, Vector2(0.17 - 0.023 * i, 0.039 + 0.007 * i),
 				0.29 * i, 2.0)
 	var mesh := st.commit()
 	if stage == &"ray":

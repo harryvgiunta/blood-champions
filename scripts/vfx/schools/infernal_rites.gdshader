@@ -27,6 +27,11 @@ void fragment() {
 		// stays incandescent. Chipped flanks reflect the surrounding scene.
 		hot = kiln > 0.8 ? 0.76 + 0.22 * pore : 0.085 * fault;
 	}
+	if (kind == DROP || kind == ASH) {
+		// Strip the incandescent grain from its thin, darker cinder wake.
+		// live_heat is extinguished only once the grain has come to rest.
+		hot = kind == DROP ? 0.80 + 0.20 * chamber : 0.35 + 0.40 * chamber;
+	}
 	hot *= live_heat;
 	vec3 soot = mix(vec3(0.060, 0.061, 0.075), vec3(0.186, 0.115, 0.105), stria);
 	vec3 flesh = mix(soot, vec3(0.39, 0.075, 0.056), smoothstep(0.07, 0.42, hot));
@@ -35,6 +40,19 @@ void fragment() {
 	vec3 fire = vec3(0.55, 0.30, 0.043) * smoothstep(0.39, 0.82, hot);
 	vec3 sulphur = vec3(0.11, 0.30, 0.11) * smoothstep(0.67, 0.94, hot);
 	EMISSION = deep + fire + sulphur;
+	if (kind == DROP || kind == ASH) {
+		ALBEDO = mix(vec3(0.09, 0.056, 0.061), vec3(0.94, 0.43, 0.074), hot);
+		EMISSION = vec3(1.43, 0.29, 0.028) * hot * hot + vec3(0.19, 0.54, 0.22) * pow(hot, 4.0);
+	} else if (kind == SLAG) {
+		ALBEDO = mix(soot, vec3(0.47, 0.65, 0.19), hot);
+		EMISSION = vec3(0.51, 0.94, 0.18) * hot * hot;
+	} else if (gather) {
+		// A compressed, dull coal. Reserve the bright liquid seams for flight.
+		ALBEDO = mix(soot, vec3(0.45, 0.31, 0.13), hot);
+		EMISSION *= 0.38;
+	} else {
+		EMISSION += vec3(0.83, 0.42, 0.082) * fault * kiln;
+	}
 	ROUGHNESS = kind == SLAG ? 0.91 - 0.52 * hot : 0.99 - 0.12 * hot;
 	SPECULAR = kind == SLAG ? 0.27 : 0.06;
 }

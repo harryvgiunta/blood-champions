@@ -31,7 +31,7 @@ void vertex() {
 				0.976+0.068*abs(sin(a))-0.045*t-0.39*t*t,
 				0.303*cos(a)+0.063+0.038*t);
 		pressure = live;
-	} else if (COLOR.r > 0.1) {
+	} else if (beat != 3) {
 		// Leaves open around the staff's own head, then cup back into a
 		// compact seed. Only the performed vest cue carries it to the shoulder.
 		float grip = beat == 0 ? smoothstep(0.0, 0.96, phase) : 1.0;
@@ -55,25 +55,20 @@ void vertex() {
 					+ 0.095*recoil*away + sin(PI*t)*vec3(side*0.10, 0.11, 0.065);
 			pressure = 1.0-t;
 		}
-	} else if (beat == 2) {
-		// The standing suit already belongs to the actor. Only a moving crest
-		// of displaced scales rises through it; never lay two full suits flat
-		// against each other. Rank runs from the near shoulder across the back.
-		float from_staff = staff_local.x >= 0.0 ? 1.0-rank : rank;
-		float start = 0.27+0.36*from_staff+0.075*COLOR.b;
-		float age = phase-start;
-		float t = clamp((age-0.024*u)/0.235, 0.0, 1.0);
-		float press = smoothstep(0.0, 0.28, t)*(1.0-smoothstep(0.32, 0.90, t));
-		float rest = sin(PI*clamp((t-0.68)/0.32, 0.0, 1.0));
-		float lift = (0.022+0.061*u*u)*press - 0.019 - 0.009*rest;
-		float phi = (rank-0.5)*4.96;
-		VERTEX += vec3(sin(phi)*lift, lift*(0.65-0.35*u), cos(phi)*lift);
-		if (age <= 0.0 || age >= 0.259) { VERTEX = vec3(0.0, 1.42, 0.0); }
-		pressure = press;
 	} else {
-		// Roots stay riveted. Only the free ends share the faint settling play.
-		float phi = (rank-0.5)*4.96;
-		VERTEX += vec3(sin(phi), 0.18, cos(phi))*0.004*sin(TIME*1.9+phi*1.3-2.0*u)*u*u;
+		// One pressure front: wrist, elbow, upper arm, staff shoulder, back.
+		// Optical travel only. Plate roots never leave their fitted carrier.
+		bool sleeve = COLOR.r > 0.1;
+		float phi = sleeve ? (COLOR.b-0.5)*TAU : (rank-0.5)*4.96;
+		float route = sleeve ? rank : 0.54 + 0.14*abs(phi-1.5) / 1.57 + 0.06*COLOR.b;
+		float delay = route + 0.035*u;
+		float front = 1.0-smoothstep(0.02, 0.16, abs(1.32*phase-0.08-delay));
+		float echo = 0.5+0.5*cos(TAU*(0.48*TIME-0.79*delay));
+		pressure = max(front, 0.67*pow(echo, 7.0)*smoothstep(0.70, 1.0, phase));
+		vec3 outward = vec3(sin(phi), 0.0, cos(phi));
+		float hinge = pressure*u*u;
+		VERTEX += (outward + vec3(0.0, sleeve ? 0.12 : 0.52, 0.0))*hinge*(sleeve ? 0.020 : 0.046);
+		NORMAL.y += dot(NORMAL, outward)*hinge*0.19;
 	}
 	NORMAL = normalize(NORMAL);
 }
@@ -96,18 +91,17 @@ void fragment() {
 	float tarnish = smoothstep(0.40, 0.89, wash)*(0.25+0.63*seed);
 	vec3 metal = mix(russet.rgb, copper.rgb, clamp(0.34+0.49*seed+0.12*peen, 0.0, 1.0));
 	metal = mix(metal, patina.rgb, tarnish);
-	ALBEDO = mix(mix(patina.rgb, russet.rgb, 0.36), metal, exterior);
-	METALLIC = mix(0.52, 0.76-0.36*tarnish, exterior);
-	ROUGHNESS = 0.40+0.15*tarnish+0.085*(0.5+0.5*peen)+0.075*(1.0-exterior);
-
-	// An asymmetric pocket in the dish and a little furnace heat showing
-	// through the overlap. No gilded outlines, luminous faces or wrapping wire.
-	vec2 pocket = vec2((u-0.66)*7.5, (v-0.39+0.55*(u-0.66))*4.3);
-	float inset = (1.0-smoothstep(0.25, 1.0, dot(pocket,pocket))) * exterior;
-	float core = inset*smoothstep(0.28, 0.70, seed);
-	float seam = (1.0-exterior)*smoothstep(0.23, 0.55, u)*(1.0-smoothstep(0.77, 0.97, u));
-	float warmth = core*(0.63+0.11*sin(TIME*1.75+seed*8.0)+0.84*pressure) + seam*(0.35+0.62*pressure);
-	EMISSION = vec3(1.0,0.205,0.036)*warmth;
+	// Oxide eats the flatter reverse; only a broken hairline on the rolled
+	// lip conducts heat. No whole glowing underside as a scale turns over.
+	vec3 oxide = mix(patina.rgb, russet.rgb*0.42, clamp(0.36+0.22*wash, 0.0, 1.0));
+	ALBEDO = mix(oxide, metal, exterior);
+	METALLIC = mix(0.10, 0.77-0.38*tarnish, exterior);
+	ROUGHNESS = mix(0.91, 0.39+0.18*tarnish+0.085*(0.5+0.5*peen), exterior);
+	float track = abs(v - (0.76+0.12*u-0.06*sin(PI*u+4.0*seed)) * (seed > 0.46 ? 1.0 : -1.0));
+	float aa = max(fwidth(track), 0.012);
+	float seam = (1.0-smoothstep(0.012, 0.043+aa, track)) * min(1.0, 0.095/aa);
+	seam *= exterior * smoothstep(0.10, 0.30, u) * (1.0-smoothstep(0.83, 0.98, u));
+	EMISSION = vec3(1.0, 0.22, 0.031)*seam*(0.65+2.45*pressure);
 	if (COLOR.r > 0.9) {
 		ALBEDO = russet.rgb*0.36;
 		EMISSION = vec3(0.96,0.24,0.045)*pressure*(0.24+0.78*COLOR.g);

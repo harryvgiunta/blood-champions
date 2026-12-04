@@ -1,6 +1,10 @@
-// Shared by the opaque pressure skin and the thinner, later-moving vapour.
-// Both sample in the material's own coordinates, never absolute stage height.
+// All motion is in the committed frame: tangent radius in local XZ and
+// metres along +Y. No sampling terrain, absolute elevation or random state.
 uniform bool gather = false;
+uniform bool mantle = false;
+uniform float spread_slope = 0.0;
+uniform float first_shower : hint_range(0.0, 1.0) = 1.0;
+uniform float column_offset = 0.0;
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
 uniform float strength : hint_range(0.0, 1.0) = 1.0;
 uniform float reference_width = 1.0;
@@ -14,6 +18,8 @@ const int SURGE = 4;
 const int SLAG = 5;
 const int BORE = 6;
 const int THROAT = 7;
+const int ROLL = 8;
+const int STEAM = 9;
 
 void move_skin(inout vec3 p, vec2 tag, vec3 pigment, float clock, float veil, vec2 cast_scale, out vec3 space, out float heat) {
 	int kind = int(tag.y + 0.5);
@@ -31,14 +37,23 @@ void move_skin(inout vec3 p, vec2 tag, vec3 pigment, float clock, float veil, ve
 		float open = smoothstep(0.0, 0.29 + seed * 0.08 + veil * 0.10, beat);
 		float spent = smoothstep(0.37 + seed * 0.12 + veil * 0.13, 1.0, beat);
 		float front = mix(0.11, 1.0, open);
-		float reach = mix(r, 0.90 + r * 0.08, spent * 0.86) * front;
+		float reach = mix(r, 0.72 + r * 0.23, spent * 0.74) * front;
 		p.xz *= reach / max(r, 0.001);
-		float h = mix(1.12, 0.50, smoothstep(0.12, 0.85, r));
-		p.y = mix(h, p.y, (1.0 - spent) * (0.68 + open * 0.32));
-		p.y += sin(r * 15.0 - wind) * 0.073 * r + spent * 0.32;
-		p.x *= 1.0 - 0.98 * spent * spent;
+		p.y = mix(1.12, p.y, 0.54 + open * 0.46) + spent * 0.26;
 		keep *= 1.0 - spent;
-		space = vec3(pigment.b + space.x * 4.2, space.y * 1.1, space.z * 3.3 + clock * 1.45);
+		space = vec3(pigment.b + space.x * 5.2, space.y * 1.3, space.z * 3.8 + beat * 2.2);
+	} else if (kind == ROLL) {
+		// A packet entrains at the mouth, tumbles downrange behind the hot
+		// front, then rises and dilutes. Its edges open rather than pinch shut.
+		float push = smoothstep(seed * 0.07, 0.56 + seed * 0.18, beat);
+		float drift = smoothstep(0.37, 1.0, beat);
+		vec2 offset = p.xz - foot;
+		p.xz = (foot + offset * (0.71 + 0.29 * drift)) * (0.10 + 0.90 * push);
+		p.x = clamp(p.x, -abs(p.z) * spread_slope, abs(p.z) * spread_slope);
+		p.xz *= min(1.0, 0.985 / max(0.001, length(p.xz)));
+		p.y = mix(1.10, p.y, 0.39 + 0.61 * push) + drift * (0.20 + seed * 0.25);
+		keep *= (0.30 + 0.70 * smoothstep(0.0, 0.17, beat)) * (1.0 - smoothstep(0.57 + seed * 0.12, 1.0, beat));
+		space = vec3(offset.x * 7.4 + beat * 0.39, space.y - beat * 0.66, offset.y * 6.1 + beat * 0.89);
 	} else if (kind == THROAT) {
 		float drag = smoothstep(0.36 + 0.13 * veil, 0.98, beat);
 		float churn = 1.0 + 0.10 * sin(wind + p.z * 46.0);
@@ -48,14 +63,15 @@ void move_skin(inout vec3 p, vec2 tag, vec3 pigment, float clock, float veil, ve
 		keep *= 1.0 - drag;
 		space = vec3(p.x * 7.0, p.y, p.z * 6.0 + clock * 0.89);
 	} else if (kind == SURGE) {
-		float shove = smoothstep(0.0, 0.27 + veil * 0.14, beat);
-		float spent = smoothstep(0.34 + seed * 0.17 + veil * 0.12, 1.0, beat);
-		vec2 away = p.xz * mix(0.24, 1.0, shove);
-		p.xz = mix(away, foot * 2.65, spent);
-		p.y *= (0.49 + 0.54 * shove) * (1.0 - spent);
-		p.y += spent * (0.44 + seed * 0.48) + veil * 0.09;
-		keep *= 1.0 - spent;
-		space.y -= clock * 0.32;
+		float shove = smoothstep(0.0, 0.30 + veil * 0.17, beat);
+		float vent = smoothstep(0.24 + seed * 0.16, 1.0, beat);
+		p.xz = foot * (0.13 + shove * 0.76 + vent * 0.11)
+			+ (p.xz - foot) * (0.32 + shove * 0.51 + vent * 0.23);
+		p.xz *= min(1.0, 0.986 / max(0.001, length(p.xz)));
+		p.y *= 0.27 + 0.73 * shove;
+		p.y += vent * (0.32 + 0.34 * seed);
+		keep *= 1.0 - smoothstep(0.34 + 0.18 * veil + 0.1 * seed, 0.83 + 0.17 * veil, beat);
+		space = vec3(space.x + beat * 0.22, space.y - beat * 0.72, space.z + seed * beat * 0.36);
 	} else if (kind == BORE) {
 		// +Y is normalized solved length. Flow rolls radially, never past
 		// the real endpoint nor through the rock when the cap is showing.
@@ -65,13 +81,30 @@ void move_skin(inout vec3 p, vec2 tag, vec3 pigment, float clock, float veil, ve
 		p.xz += vec2(bend, cos(wind - u * 18.0)) * 0.022 * sin(3.14159 * u);
 		p.xz *= min(1.0, 0.55 / max(0.001, length(p.xz)));
 		space = vec3(p.x * 2.7, u * cast_scale.y * 0.33 - clock * 1.35, p.z * 2.7);
-	} else if (kind == DROP || kind == ASH) {
-		float f = fract(clock * (0.70 + 0.22 * seed) + seed * 13.7);
-		volume = smoothstep(0.0, 0.12, f) * (1.0 - smoothstep(0.84, 1.0, f));
-		p.xz = mix(foot, p.xz, volume);
-		p.y = p.y * volume + (1.0 - f * f) * (1.22 + seed * 1.08);
-		keep *= volume;
-		space *= vec3(4.4, 1.8, 4.4);
+	} else if (kind == DROP || kind == ASH || kind == STEAM) {
+		// One epoch per column, shared by grain, wake and touchdown vapour.
+		// Keep the rest position fixed while the last red heat drains away.
+		float age = fract(clock / 1.5 + column_offset + seed);
+		float fall = clamp((age - 0.08) / (0.40 + seed * 0.08), 0.0, 1.0);
+		float landed = max(0.0, age - 0.48 - seed * 0.08);
+		float lit = smoothstep(0.0, 0.072, age) * step(age, first_shower);
+		float spread = smoothstep(0.0, 0.047, landed);
+		float cold = smoothstep(0.0, 0.24, landed);
+		vec2 offset = p.xz - foot;
+		if (kind == STEAM) {
+			volume = spread * (1.0 - smoothstep(0.035, 0.27, landed)) * lit;
+			p.xz = foot + offset * (0.54 + spread * 0.47);
+			p.y += min(landed, 0.27) * 1.73;
+			keep *= volume;
+		} else {
+			volume = lit * (1.0 - smoothstep(0.15, 0.27, landed)) * strength;
+			float squash = mix(1.0, kind == ASH ? 0.02 : 0.31, spread);
+			p.xz = foot + offset * volume * (1.0 + 0.73 * spread);
+			p.xz += vec2(0.044 - 0.07 * seed, 0.023) * (1.0 - fall);
+			p.y = 0.027 + p.y * volume * squash + (2.1 + 1.05 * seed) * (1.0 - fall * fall);
+			keep *= lit * (1.0 - cold);
+		}
+		space *= vec3(5.7, 2.1, 5.7);
 	} else if (kind != SLAG) {
 		float puff = sin(wind - p.y * 5.4 + 0.8 * sin(p.z * 6.0));
 		p.xz = foot + (p.xz - foot) * (1.0 + puff * (0.062 + veil * 0.055));
@@ -85,8 +118,10 @@ void move_skin(inout vec3 p, vec2 tag, vec3 pigment, float clock, float veil, ve
 		p.xz *= 1.0 - 0.31 * pinch;
 		p.y += 0.064 * draw - 0.092 * pinch;
 	}
-	p.xz = mix(foot, p.xz, strength);
-	p.y *= strength;
+	if (kind != DROP && kind != ASH && kind != STEAM) {
+		p.xz = mix(foot, p.xz, strength);
+		p.y *= strength;
+	}
 	// Keep wide casts smoky instead of making a larger yellow hotplate;
 	// shortened rays retain the same axial pigment scale as an open line.
 	float width_ratio = clamp(sqrt(cast_scale.x / reference_width), 0.75, 1.45);

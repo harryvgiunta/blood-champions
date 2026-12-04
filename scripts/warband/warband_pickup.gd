@@ -35,6 +35,13 @@ const ARM_DELAY := 0.75
 ## How high the name plate floats over a piece lying on the floor.
 const LABEL_HEIGHT := 0.42
 const LABEL_SIZE := 42
+## The command point is normally at a body's feet. Allow a step uphill or a
+## short fall; a missed probe leaves the visual at that point, not on a distant
+## floor. The 46-degree limit matches the band's walkable terrain.
+const STEP_UP := 0.65
+const SHORT_FALL := 1.25
+const FLOOR_Y := 0.69465837 # cos(46 degrees)
+const SKIN := 0.002
 ## A warm iron-gold so a drop reads as loot on dark ground.
 const LOOT_ALBEDO := Color(0.78, 0.66, 0.36)
 ## Steel, haft and cloth, so a drop reads as the thing it is even at a glance.
@@ -58,6 +65,16 @@ var dropper_peer := 0
 var collected := false
 var _label: Label3D = null
 var _arm_timer: Timer = null
+var _flame: MeshInstance3D
+
+# Shared by identical catalogue drops. This is a query shape, never a body in
+# the physics world. The name, fire cards and light aren't load-bearing parts.
+class Footprint:
+	var hull := ConvexPolygonShape3D.new()
+	var probes := PackedVector3Array([Vector3.ZERO])
+	var bottom := INF
+
+static var _footprints: Dictionary[String, Footprint] = {}
 
 ## Bind the catalog id and put the visible drop in place. Safe to call again:
 ## a second call only re-dresses the label, so a reused pickup does not build a
@@ -129,6 +146,103 @@ func disarm(peer_id: int) -> void:
 func _ready() -> void:
 	if not armed and not collected:
 		_start_arm_timer()
+	# spawn() has installed the world position by the first physics tick. Do the
+	# one space query batch there, also for spawns from input/network callbacks.
+	set_physics_process(true)
+
+func _physics_process(_delta: float) -> void:
+	set_physics_process(false)
+	if collected or _label == null:
+		return
+	var footprint := _footprint()
+	var yaw := Basis(Vector3.UP, deg_to_rad(float(absi(item_id.hash()) % 360)))
+	var pose := _rest_pose(footprint, yaw)
+	# Only the dressing moves. The root is still the exact position used for
+	# commands, reach, take notifications and spawning a copy on another peer.
+	for part in get_children():
+		if part is MeshInstance3D and part != _flame:
+			part.global_transform = pose * part.transform
+	if _flame != null:
+		_flame.global_position = pose * _flame.position
+		get_node("TorchLight").global_position = _flame.global_position + Vector3.UP * 0.145
+	_label.global_position = pose.origin + Vector3.UP * LABEL_HEIGHT
+
+func _footprint() -> Footprint:
+	if _footprints.has(item_id):
+		return _footprints[item_id]
+	var result := Footprint.new()
+	var vertices := PackedVector3Array()
+	for part in get_children():
+		if not part is MeshInstance3D or part == _flame:
+			continue
+		var mesh: Mesh = part.mesh
+		for surface in mesh.get_surface_count():
+			var verts: PackedVector3Array = mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+			for vertex in verts:
+				var point: Vector3 = part.transform * vertex
+				vertices.append(point)
+				result.bottom = minf(result.bottom, point.y)
+	result.hull.margin = SKIN
+	result.hull.points = vertices
+	# Probe the outline of the actual piece, not the corners of an enclosing
+	# box (on a round shield those corners would be over empty ground).
+	for i in 8:
+		var direction := Vector3.RIGHT.rotated(Vector3.UP, i * TAU / 8.0)
+		var tip := vertices[0]
+		for vertex in vertices:
+			if direction.dot(vertex) > direction.dot(tip):
+				tip = vertex
+		tip.y = 0.0
+		if not result.probes.has(tip):
+			result.probes.append(tip)
+	_footprints[item_id] = result
+	return result
+
+func _rest_pose(footprint: Footprint, yaw: Basis) -> Transform3D:
+	var at := global_position
+	var space := get_world_3d().direct_space_state
+	var ray := PhysicsRayQueryParameters3D.new()
+	ray.collision_mask = 1 # World only, not the corpse, party or triggers.
+	var best_height := -INF
+	var pose := Transform3D(yaw, at)
+	for sample in footprint.probes:
+		var offset := yaw * sample
+		var column := at + offset
+		ray.from = column + Vector3.UP * STEP_UP
+		ray.to = column + Vector3.DOWN * SHORT_FALL
+		var hit := space.intersect_ray(ray)
+		if hit.is_empty():
+			continue
+		var normal: Vector3 = hit.normal
+		if normal.y < FLOOR_Y:
+			continue
+		var contact: Vector3 = hit.position
+		# Compare planes at one XZ. Otherwise the uphill tip always wins,
+		# even on one slab. Prefer the centre on a tie, the upper deck at a lip.
+		var height := contact.y + normal.dot(offset) / normal.y
+		if height < at.y - SHORT_FALL or height > at.y + STEP_UP:
+			continue
+		if height <= best_height + SKIN:
+			continue
+		best_height = height
+		pose.basis = Basis(Quaternion(Vector3.UP, normal)) * yaw
+		# Tip the silhouette about the support we actually found. Rotating a
+		# stave about its unsupported centre could pull its end off the ledge.
+		pose.origin = contact - pose.basis * sample
+		pose.origin.y += (SKIN - footprint.bottom) / normal.y
+	if best_height == -INF:
+		return pose # No local floor: park at the announced point, with no retries.
+	# A plane is enough for a slab; the short final sweep seats the *whole*
+	# silhouette on ridges, seams and overhangs rather than burying its ends.
+	var sweep := PhysicsShapeQueryParameters3D.new()
+	sweep.shape = footprint.hull
+	sweep.collision_mask = 1
+	sweep.transform = pose.translated(Vector3.UP * 0.18)
+	sweep.motion = Vector3.DOWN * 0.30
+	var fraction := space.cast_motion(sweep)[0]
+	if fraction < 1.0:
+		pose.origin.y = sweep.transform.origin.y + sweep.motion.y * fraction + SKIN
+	return pose
 
 ## Take the piece out of the world. Idempotent, so two loot paths racing for the
 ## same drop can never pay the warband twice.
@@ -155,9 +269,8 @@ func _start_arm_timer() -> void:
 		add_child(_arm_timer)
 	_arm_timer.start()
 
-## One piece of steel on the dirt. Every part is placed at its own height above
-## the floor, so the drop's own origin is the ground it fell on: a scene hands in
-## the point the body stood on and nothing else has to know how tall a sword is.
+## Build in a floor-local frame. Placement fits this dressing to the world
+## without changing the command point supplied by the scene.
 func _build() -> void:
 	var category := item_category(item_id)
 	# The wolf's salvage and the wardens' ichor are drawn as themselves - a folded
@@ -185,10 +298,7 @@ func _build() -> void:
 				_build_bundle(0.32, 0.11, 0.26)
 			_:
 				_build_bundle(0.22, 0.09, 0.22)
-	# The angle is the piece's own, taken off its id: twenty drops of one blade
-	# do not all lie pointing at the same tree, and it never changes, because a
-	# drop that turns is a drop that is floating.
-	rotation.y = float(absi(item_id.hash()) % 360) * 0.017453292
+	# Placement puts the mesh parts in their final pose without turning the root.
 	# The label is the only way a drop names itself in a pile, so it always
 	# billboards toward the camera and keeps a dark outline for readability.
 	_label = Label3D.new()
@@ -264,15 +374,17 @@ func _build_torch() -> void:
 	rng.seed = 907 + absi(item_id.hash()) % 97
 	var mats: Dictionary = CampKit.materials()
 	var batch := CampKit.Merged.new()
+	var head := Vector3(0.02, 0.055, 0.0)
 	# Just off the dirt at both ends, so the stick reads as lying on it.
-	CampKit.add_beam(batch, Vector3(-0.44, 0.045, 0.0), Vector3(0.02, 0.055, 0.0),
+	CampKit.add_beam(batch, Vector3(-0.44, 0.045, 0.0), head,
 		0.032, mats["drift_dark"], 5, 0.028)
 	# The flame rises from the head, along the world's own up, not along the
 	# stick: a fire is never laid on its side.
-	var previous := batch.push(Transform3D(Basis(), Vector3(0.02, 0.055, 0.0)))
-	FireFx.flame_cards(batch, mats["flame"], rng, 0.24, 0.0)
-	batch.group = previous
 	batch.commit(self, "TorchBrand", false)
+	batch = CampKit.Merged.new()
+	FireFx.flame_cards(batch, mats["flame"], rng, 0.24, 0.0)
+	_flame = batch.commit(self, "TorchFlame", false)
+	_flame.position = head
 	var light := OmniLight3D.new()
 	light.name = "TorchLight"
 	light.position = Vector3(0.02, 0.20, 0.0)
@@ -295,7 +407,6 @@ func _build_ring() -> void:
 	band.material_override = _material(LOOT_ALBEDO, 0.9)
 	# Laid flat: the loop's own axis points at the sky, so it reads as a ring
 	# lying on the ground and not as one stood up on its edge.
-	band.rotation.x = PI * 0.5
 	band.position = Vector3(0.0, 0.016, 0.0)
 	add_child(band)
 

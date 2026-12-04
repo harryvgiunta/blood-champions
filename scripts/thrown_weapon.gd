@@ -1,7 +1,6 @@
 extends Node3D
-## A thrown sword or dagger. Flight and damage follow the arrow projectile:
-## swept ray collision, gravity after launch, head-zone multiplier, and no
-## damage from an authority-disabled replica.
+## The root follows the original socket ray for combat. The drawn piece carries
+## its own balance and a small set of scenery-only material contact stations.
 
 signal impacted(enemy_hit: bool, impact_position: Vector3)
 
@@ -14,6 +13,7 @@ const SfxScript = preload("res://scripts/audio/sfx.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const GRAVITY := Vector3(0.0, -4.0, 0.0)
 const SPIN_SPEED := 11.0
+const REST_EXPIRY := 10.0 # From launch, not ten more seconds on a late receipt.
 var weapon := "sword"
 var weapon_index := 0
 var blade_length := 1.0
@@ -56,6 +56,10 @@ var _visual: Node3D
 var _release_rotation := Quaternion.IDENTITY
 var _release_scale := Vector3.ONE
 var _query := PhysicsRayQueryParameters3D.new()
+var _material_query := PhysicsRayQueryParameters3D.new()
+var _balance := Vector3.ZERO # Socket-local approximate centre of mass.
+var _stations := PackedVector3Array()
+static var _profiles := {} # Catalog geometry only, no per-shot transforms or nodes.
 
 func _ready() -> void:
 	_query.collision_mask = hit_mask
@@ -75,13 +79,66 @@ func _ready() -> void:
 		sword.blade_length = blade_length
 		_visual = sword
 	add_child(_visual)
+	if flying:
+		_fit_piece()
+
+
+## Measure the baked, socket-local solid, not the nominal reach (e.g. a cleaver
+## and a short sword share an index). The centroid of each closed primitive is
+## its signed tetrahedral first moment. Count iron more heavily than wood/hide;
+## overlapping fittings needn't constitute a perfect watertight union here.
+func _fit_piece() -> void:
+	var key := [weapon, weapon_index, blade_length, makeshift_blade]
+	if _profiles.has(key):
+		_balance = _profiles[key][0]
+		_stations = _profiles[key][1]
+		return
+	var mesh := (_visual.get_node("Model") as MeshInstance3D).mesh
+	var axes := [Vector3.FORWARD, Vector3.BACK, Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN]
+	var ends := PackedVector3Array()
+	ends.resize(axes.size())
+	var scores := PackedFloat32Array()
+	scores.resize(axes.size())
+	scores.fill(-INF)
+	var mass := 0.0
+	for surface in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(surface)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		for vertex in vertices:
+			for i in axes.size():
+				var distance := vertex.dot(axes[i])
+				if distance > scores[i]:
+					scores[i] = distance
+					ends[i] = vertex
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		var indexed := not indices.is_empty()
+		var volume := 0.0
+		var moment := Vector3.ZERO
+		for i in range(0, indices.size() if indexed else vertices.size(), 3):
+			var a := vertices[indices[i] if indexed else i]
+			var b := vertices[indices[i+1] if indexed else i+1]
+			var c := vertices[indices[i+2] if indexed else i+2]
+			var six_volume := a.dot(b.cross(c))
+			volume += six_volume
+			moment += (a + b + c) * (0.25 * six_volume)
+		var material := mesh.surface_get_material(surface) as StandardMaterial3D
+		var density := 7.0 if material and material.metallic >= 0.5 else 1.0
+		_balance += moment * signf(volume) * density
+		mass += absf(volume) * density
+	_balance = _balance / mass if mass > 0.0000001 else mesh.get_aabb().get_center()
+	for point in ends:
+		if not _stations.has(point):
+			_stations.append(point)
+	_profiles[key] = [_balance, _stations]
 
 func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: float, excluded: Array[RID]) -> void:
 	global_position = origin
 	velocity = direction.normalized() * speed
 	damage = shot_damage
 	_query.exclude = excluded
-	_face_velocity(direction)
+	_material_query.exclude = excluded
+	if not direction.is_zero_approx():
+		global_basis = Basis(Quaternion(Vector3.FORWARD, direction.normalized()))
 	if is_instance_valid(shooter):
 		var rig: Variant = shooter.get("rig")
 		if is_instance_valid(rig) and rig.has_method("throw_visual_basis"):
@@ -89,25 +146,22 @@ func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: floa
 			var local := global_basis.inverse()*held
 			_release_rotation = local.orthonormalized().get_rotation_quaternion()
 			_release_scale = local.get_scale()
-	_visual.basis = Basis(_release_rotation).scaled_local(_release_scale)
+	_pose_flight()
 	# A blade let go of: the throw's own whoosh, from the hand that spent it.
 	SfxScript.thrown(origin)
 
-## Keep the tangent frame defined even for a vertical release. Transport the
-## existing frame along the arc rather than changing the roll at either pole.
-func _face_velocity(direction: Vector3) -> void:
-	if direction.length_squared() > 0.000001:
-		global_basis = Basis(Quaternion(-global_basis.z.normalized(),direction.normalized()))*global_basis
-
 func _pose_flight() -> void:
-	# A spear follows the tangent; a hatchet tumbles in the plane of its
-	# edge (+X), not sideways about its poll. Both start in the held frame.
+	# The frame sent at birth is inertial. The head/pommel orbit a balance
+	# point travelling on a translated copy of the original ballistic arc.
 	var turn := _release_rotation
 	if weapon == "sword" and weapon_index == 6:
-		turn = turn.slerp(Quaternion.IDENTITY,smoothstep(0.0,0.12,age))
+		var tangent := global_basis.inverse() * velocity.normalized()
+		if not tangent.is_zero_approx():
+			turn = turn.slerp(Quaternion(Vector3.FORWARD, tangent.normalized()), smoothstep(0.0, 0.12, age))
 	else:
 		turn *= Quaternion(Vector3.UP,fposmod(SPIN_SPEED*age,TAU))
 	_visual.basis = Basis(turn).scaled_local(_release_scale)
+	_visual.position = Basis(_release_rotation) * (_release_scale * _balance) - _visual.basis * _balance
 
 func _physics_process(delta: float) -> void:
 	Perf.begin("missile")
@@ -117,31 +171,41 @@ func _physics_process(delta: float) -> void:
 func _fly(delta: float) -> void:
 	age += delta
 	if not flying:
-		if age > 10.0:
+		if age >= REST_EXPIRY:
 			queue_free()
 		return
-	_pose_flight()
-	var gravity := GRAVITY * maxf(gravity_scale, 0.0)
-	var next := global_position + velocity * delta + gravity * (0.5 * delta * delta)
-	velocity += gravity * delta
+	var start := _visual.global_transform
 	var from := global_position
+	var gravity := GRAVITY * maxf(gravity_scale, 0.0)
+	var next := from + velocity * delta + gravity * (0.5 * delta * delta)
+	velocity += gravity * delta
+	global_position = next
+	_pose_flight()
+	if hit_mask == 0:
+		_expire_flight()
+		return
+	var space := get_world_3d().direct_space_state
 	_query.from = from
 	_query.to = next
-	# Sweep the tumbling weapon against terrain, props and enemy bodies.
-	var hit := get_world_3d().direct_space_state.intersect_ray(_query)
-	if not hit.is_empty() and authoritative_damage and lag_comp != null and lag_ticks > 0:
-		if lag_comp.refuses(int(hit.collider_id),lag_comp.latest_tick() - lag_ticks,
-				from,next,0.05):
-			global_position = next
-			_face_velocity(velocity)
-			return
-	if hit.is_empty() and authoritative_damage and lag_comp != null and lag_ticks > 0:
-		if _lag_historical_hit(from,next):
-			return
+	_query.collision_mask = hit_mask
+	var hit := space.intersect_ray(_query)
+	var rewind := authoritative_damage and lag_comp != null and lag_ticks > 0
+	var refused := not hit.is_empty() and rewind and bool(lag_comp.refuses(
+		int(hit.collider_id), lag_comp.latest_tick() - lag_ticks, from, next, 0.05))
+	if refused:
+		hit = {}
 	if not hit.is_empty():
-		global_position = hit.position
+		hit.fraction = _fraction(from, next, hit.position)
+	hit = _scenery_sweep(space, hit, start, _visual.global_transform, age == delta)
+	if hit.is_empty() and rewind and not refused and _lag_historical_hit(from, next):
+		return
+	if not hit.is_empty():
+		var end := _visual.global_transform
 		flying = false
 		var collider: Object = hit.collider
+		global_position = hit.position
+		if _scenery(collider):
+			_land(hit, start, end, not collider.has_method("receive_training_hit"))
 		if collider.has_method("receive_training_hit"):
 			if authoritative_damage:
 				collider.call("receive_training_hit", velocity, damage)
@@ -172,14 +236,95 @@ func _fly(delta: float) -> void:
 				# and is the thrower's to pull back out (`WarbandBody.lodge_weapon`).
 				if not piece_id.is_empty() and collider.has_method("lodge_weapon") \
 						and bool(collider.lodge_weapon(self, piece_id)):
+					# The original ray earned this piece. Bring the closest material
+					# station to the wound rather than lodging an empty visual pivot.
+					var pose := start.interpolate_with(end, hit.fraction)
+					var nearest := pose * _stations[0]
+					for station in _stations:
+						var p := pose * station
+						if p.distance_squared_to(hit.position) < nearest.distance_squared_to(hit.position):
+							nearest = p
+					pose.origin += hit.position - nearest
+					_visual.global_transform = pose
+					impacted.emit(true, hit.position)
 					return
 			visible = false
 		impacted.emit(hit_enemy, global_position)
 		return
-	global_position = next
-	_face_velocity(velocity)
+	_expire_flight()
+
+
+func _expire_flight() -> void:
 	if age > 8.0 or global_position.y < -30.0:
 		queue_free()
+
+
+static func _fraction(a: Vector3, b: Vector3, point: Vector3) -> float:
+	return clampf((point-a).dot(b-a) / maxf(a.distance_squared_to(b), 1e-12), 0.0, 1.0)
+
+
+static func _scenery(body: Object) -> bool:
+	if not body is StaticBody3D or body.has_method("take_damage") or body.has_method("receive_relic_hit"):
+		return false
+	return (body.collision_layer & 1) != 0 or body.has_method("receive_training_hit")
+
+
+## At most six short material chords per physics tick, and on release only,
+## a grip-to-station check for a point already beyond a thin wall. A limb or
+## relic touching any of these rays is never an additional combat candidate.
+func _scenery_sweep(space: PhysicsDirectSpaceState3D, best: Dictionary, start: Transform3D,
+		end: Transform3D, release: bool) -> Dictionary:
+	_material_query.collision_mask = hit_mask & 3 # Terrain (1), training pell (2).
+	if _material_query.collision_mask == 0:
+		return best
+	var earliest := float(best.get("fraction", INF))
+	for point in _stations:
+		var a := start * point
+		var b := end * point
+		if release:
+			_material_query.from = start.origin
+			_material_query.to = a
+			var overlap := space.intersect_ray(_material_query)
+			if not overlap.is_empty() and _scenery(overlap.collider):
+				overlap.fraction = 0.0
+				return overlap
+		if a.distance_squared_to(b) < 1e-12:
+			continue
+		_material_query.from = a
+		_material_query.to = b
+		var contact := space.intersect_ray(_material_query)
+		if contact.is_empty() or not _scenery(contact.collider):
+			continue
+		var t := _fraction(a, b, contact.position)
+		if t < earliest:
+			earliest = t
+			contact.fraction = t
+			best = contact
+	return best
+
+
+## Truncate rotation at the winning ray's time. On walkable ground lay the
+## broad face down about the balance; on a wall/pell keep the incoming pose.
+## Seat the actual lowest material on the contact plane in either case.
+func _land(hit: Dictionary, start: Transform3D, end: Transform3D, set_down: bool) -> void:
+	var pose := start.interpolate_with(end, hit.fraction)
+	var n: Vector3 = hit.normal
+	if set_down and n.y > 0.55:
+		var balance := pose * _balance
+		var forward := (-pose.basis.z).slide(n)
+		if forward.length_squared() < 0.000001:
+			forward = n.cross(pose.basis.x)
+		pose.basis = Basis.looking_at(forward.normalized(), n).scaled_local(_release_scale)
+		pose.origin = balance - pose.basis * _balance
+	var low := INF
+	var local_n := pose.basis.transposed() * n
+	var mesh := (_visual.get_node("Model") as MeshInstance3D).mesh
+	for surface in mesh.get_surface_count():
+		var vertices: PackedVector3Array = mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+		for vertex in vertices:
+			low = minf(low, local_n.dot(vertex))
+	pose.origin += n * (n.dot(hit.position - pose.origin) - low)
+	_visual.global_transform = pose
 
 
 func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> void:

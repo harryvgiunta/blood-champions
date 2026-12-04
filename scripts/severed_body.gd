@@ -211,11 +211,9 @@ static func _holder(visual: Node3D, frame: Transform3D) -> Node3D:
 	return holder
 
 
-## A piece turning over where it stands: it tips about its own base - the point
-## of it already on the floor - so its feet never swing through the other half and
-## the piece never lifts off the ground. Gravity does the first half of the turn
-## and the weight of it the rest, and the last step is it rocking back a degree as
-## it settles.
+## The mesh keeps its authored tip, pause and final rock. Move its bounds
+## through the world on physics ticks, rather than pinning every vertex to
+## the height of a ray taken once at the cut (even if it missed the floor).
 static func _fall(holder: Node3D, frame: Transform3D, piece: MeshInstance3D,
 		force: Vector3, degrees: float, delay: float, lean: float) -> void:
 	var push := Vector3(force.x, 0.0, force.z)
@@ -226,32 +224,62 @@ static func _fall(holder: Node3D, frame: Transform3D, piece: MeshInstance3D,
 	if axis.length_squared() < 0.001:
 		axis = Vector3.RIGHT
 	axis = (Basis(push, lean) * axis.normalized()).normalized()
-	# The base: the lowest point of the piece at the death pose, on the floor.
-	var base := frame * _lowest_point(piece)
-	var ground := _ground_at(holder, base)
+	var bounds := piece.get_aabb()
+	var fall := Topple.new()
+	fall.center = bounds.get_center()
+	fall.arm = frame.basis * (fall.center - _lowest_point(piece))
+	fall.start_basis = frame.basis
+	fall.axis = axis
+	fall.void_y = minf(-30.0, frame.origin.y - 30.0)
+	var box := BoxShape3D.new()
+	box.size = bounds.size.max(Vector3.ONE * 0.02)
+	fall.attach(holder, box, Transform3D(frame.basis, frame * fall.center))
 	var full := deg_to_rad(degrees)
-	var tween := holder.create_tween()
+	var tween := fall.create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	if delay > 0.0:
 		tween.tween_interval(delay)
-	tween.tween_method(_turn.bind(holder, piece, frame, axis, base, ground),
-		0.0, full * 0.45, 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tween.tween_method(_turn.bind(holder, piece, frame, axis, base, ground),
-		full * 0.45, full, 0.30).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tween.tween_method(_turn.bind(holder, piece, frame, axis, base, ground),
-		full, full * 0.96, 0.13).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_property(fall, "angle", full * 0.45, 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_property(fall, "angle", full, 0.30).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_property(fall, "angle", full * 0.96, 0.13).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(fall.finish_turn)
 
 
-static func _turn(angle: float, holder: Node3D, piece: MeshInstance3D,
-		frame: Transform3D, axis: Vector3, base: Vector3, ground: float) -> void:
-	if not is_instance_valid(holder) or not is_instance_valid(piece):
-		return
-	var hinge := Transform3D(Basis(axis, angle), base) \
-		* Transform3D(Basis.IDENTITY, -base) * frame
-	# The lowest point is held on the floor through the whole turn: a piece of
-	# corpse tips over its own edge, it does not hover while it swings.
-	var lowest := _lowest_world(piece, hinge)
-	holder.global_transform = Transform3D(hinge.basis,
-		hinge.origin + Vector3.UP * (ground - lowest))
+class Topple extends SeveredHead.WorldMotion:
+	const MAX_TURN_STEP := 0.12 # radians; bound reorientation beside thin walls
+	var center := Vector3.ZERO # local offset from visual origin to box center
+	var arm := Vector3.ZERO # world offset from hinge to center at the cut
+	var start_basis := Basis.IDENTITY
+	var axis := Vector3.RIGHT
+	var angle := 0.0
+	var applied := 0.0
+	var turning := true
+	var void_y := -30.0
+
+	func finish_turn() -> void:
+		turning = false
+
+	func _physics_process(delta: float) -> void:
+		var holder := get_parent() as Node3D
+		if angle != applied:
+			var next := move_toward(applied, angle, MAX_TURN_STEP)
+			var turn := Basis(axis, next)
+			var swing := (turn * arm - Basis(axis, applied) * arm).slide(Vector3.UP)
+			var before := global_transform
+			global_basis = turn * start_basis
+			# The hinge drives lateral motion, never the landing height. Sweep
+			# the oriented bounds; don't keep tipping through a blocking wall.
+			var hit := move_and_collide(swing, false, SKIN, true)
+			if hit != null and absf(hit.get_normal().y) < 0.5 and swing.dot(hit.get_normal()) < 0.0:
+				global_transform = before
+			else:
+				applied = next
+		advance(delta, 0.0)
+		holder.global_transform = Transform3D(global_basis, global_position - global_basis * center)
+		if global_position.y < void_y:
+			holder.queue_free()
+		elif not turning and at_rest():
+			set_physics_process(false)
+			queue_free() # Only the held mesh remains.
 
 
 ## The piece's lowest vertex in its own frame - where it touches the floor.
@@ -270,20 +298,6 @@ static func _lowest_point(piece: MeshInstance3D) -> Vector3:
 				lowest = point
 				found = true
 	return lowest
-
-
-## The lowest point of the piece under a whole transform, in world space.
-static func _lowest_world(piece: MeshInstance3D, xform: Transform3D) -> float:
-	var lowest := INF
-	var mesh := piece.mesh
-	for surface in mesh.get_surface_count():
-		var arrays := mesh.surface_get_arrays(surface)
-		var vertices = arrays[Mesh.ARRAY_VERTEX]
-		if vertices == null:
-			continue
-		for vertex in vertices.size():
-			lowest = minf(lowest, (xform * (vertices[vertex] as Vector3)).y)
-	return lowest if lowest < INF else 0.0
 
 
 ## The bones that own everything above the cut: every bone whose origin is above

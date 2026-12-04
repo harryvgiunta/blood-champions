@@ -41,6 +41,8 @@ var beam_hit := Vector3.ZERO
 var _ink_length := 0.0
 var _touches_wall := false
 var _wall_normal := Vector3.UP
+var _burn_age := 0.0
+var _wall_age := 0.0
 var _mirror := false
 var _aim_sample := Vector3.ZERO
 var _mirror_aim := Vector3.ZERO
@@ -69,6 +71,17 @@ var _locked_direction := Vector3.FORWARD
 
 func _ready() -> void:
 	_ink = Infernal.ray(self) if _locked else StaffInk.ray(self)
+	set_process(not _locked) # The hostile ray has its own optical treatment.
+
+
+func _process(delta: float) -> void:
+	if not _ink.visible:
+		return # No ink or hot mark before the first solved line.
+	(_ink as StaffInk).set_ray_heat(_burn_age)
+	if _touches_wall:
+		(_wall_ink as StaffInk).set_ray_heat(_burn_age, _wall_age)
+		_wall_age += delta
+	_burn_age += delta
 
 
 ## Hand the ray its body and its numbers. Called once, after `add_child`, so
@@ -261,8 +274,10 @@ func _draw() -> void:
 		var contact := StaffInk.axis(_wall_normal).scaled(Vector3.ONE * (radius / BASE_RADIUS))
 		_wall_ink.global_transform = Transform3D(contact, beam_hit)
 		_wall_ink.visible = true
-	elif _wall_ink != null:
-		_wall_ink.visible = false
+	else:
+		_wall_age = 0.0
+		if _wall_ink != null:
+			_wall_ink.visible = false
 
 
 func _stop() -> void:
@@ -270,5 +285,6 @@ func _stop() -> void:
 		return
 	_stopped = true
 	hide()
+	set_process(false)
 	set_physics_process(false)
 	queue_free()

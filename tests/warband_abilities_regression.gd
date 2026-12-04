@@ -908,6 +908,14 @@ func _check_staff_wire(world: Node3D) -> void:
 		var spall := _school_phase(ray, "fire_ray", Ink.Motion.FLIGHT)
 		check(is_instance_valid(spall) and absf(spall.global_position.z + 5.8) < 0.01,
 			"the engraving terminates on the wall beyond the unwounded guest victim")
+		# Material age is measured from *this wall contact*. Drawing a frame
+		# must not advance the physics line, damage clock or another cast.
+		ray._process(0.12)
+		ray._process(0.08)
+		if is_instance_valid(spall):
+			var weld := spall.get_surface_override_material(0) as ShaderMaterial
+			check(float(weld.get_shader_parameter(&"wall_age")) >= 0.12 - 0.0001,
+				"the guest weld heats while that wall is under the ray")
 		var old: Vector3 = ray.beam_direction
 		replica.combat.aim_point = ray.beam_origin + Vector3.RIGHT * 10.0
 		ray._physics_process(1.0 / 60.0)
@@ -918,6 +926,17 @@ func _check_staff_wire(world: Node3D) -> void:
 		check(_school_phase(ray, "fire_ray", Ink.Motion.FLIGHT) == null and wire.sent == messages and victim.health == before
 			and wound_calls[0] == 0,
 			"open air has no contact, additional network samples, or damage ticks")
+		replica.combat.aim_point = ray.beam_origin + old * 10.0
+		for tick in 20:
+			ray._physics_process(1.0 / 60.0)
+		var cold := _school_phase(ray, "fire_ray", Ink.Motion.FLIGHT)
+		check(is_instance_valid(cold), "the guest beam can reach the wall again")
+		if is_instance_valid(cold):
+			ray._process(0.01)
+			var weld := cold.get_surface_override_material(0) as ShaderMaterial
+			check(is_zero_approx(float(weld.get_shader_parameter(&"wall_age")))
+				and float(weld.get_shader_parameter(&"burn_age")) >= 0.19,
+				"recontact begins a cold weld, not a second release pulse")
 		caster.ability.cancel()
 		await process_frame
 		await process_frame

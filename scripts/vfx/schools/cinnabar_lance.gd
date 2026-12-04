@@ -14,9 +14,9 @@ const STATIONS := [
 	Vector4(-1.25, .024, .022, -.106), Vector4(-1.22, .067, .061, -.100),
 	Vector4(-1.15, .104, .089, -.085), Vector4(-1.07, .112, .096, -.061),
 	Vector4(-.98, .092, .079, -.025), Vector4(-.89, .128, .103, .000),
-	Vector4(-.80, .191, .143, .025), Vector4(-.69, .221, .163, .042),
-	Vector4(-.57, .224, .152, .041), Vector4(-.44, .201, .123, .028),
-	Vector4(-.29, .167, .099, .016), Vector4(-.14, .126, .073, .008),
+	Vector4(-.80, .162, .137, .024), Vector4(-.69, .191, .155, .036),
+	Vector4(-.57, .207, .155, .043), Vector4(-.44, .193, .128, .035),
+	Vector4(-.29, .164, .104, .022), Vector4(-.14, .126, .077, .011),
 	Vector4(.00, .081, .048, .006), Vector4(.11, .045, .027, .009),
 	Vector4(.22, .017, .010, .006), Vector4(.275, .002, .002, .000)]
 const MANTLE := 0.05
@@ -40,8 +40,8 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	material.set_shader_parameter("beat", beat)
 	node.material_override = material
 	if beat == Beat.FLIGHT:
-		# The body itself travels ballistically. Only the initial unwinding needs
-		# a private clock. No global TIME discontinuity or new tip at the staff.
+		# One finite optical clock, independent even for simultaneous casts.
+		# The projectile (not this clock) owns its transform and expiry.
 		if node.is_inside_tree():
 			_unwind(node, material)
 		else:
@@ -52,67 +52,40 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 
 
 static func _unwind(node: MeshInstance3D, material: ShaderMaterial) -> void:
-	material.set_shader_parameter(&"phase", 0.0)
-	node.create_tween().tween_property(material, ^"shader_parameter/phase", 1.0, 0.36)
+	# Five seconds is the projectile's outer lifetime. Its initial .36 s is
+	# the draw; afterwards the skin is still but the interior keeps flowing.
+	material.set_shader_parameter(&"flight_seconds", 0.0)
+	node.create_tween().tween_property(material, ^"shader_parameter/flight_seconds", 5.0, 5.0)
 
 
-# Cross-sections share the same bent, twisted centreline. Mantle and fold
-# sink into the melt; their bevels expose two unequal concave-sided windows
-# onto ONE continuous core. The pinched heel and sag behind it are in the
-# profile, not beads following a helix.
-static func _skin(station: Vector4, angle: float, radius: float) -> Vector3:
-	var u := (station.x + 1.25) / 1.525
-	var roll := -0.90 + 1.50 * smoothstep(0.0, 0.85, u)
-	var swell := 1.0 + 0.09 * cos(3.0 * angle - 1.8 * u) + 0.045 * sin(2.0 * angle + 7.0 * u)
-	var xz := Vector2(cos(angle) * station.y, sin(angle) * station.z) * radius * swell
-	xz += Vector2(station.w, -0.028 * sin(TAU * u))
-	xz = xz.rotated(roll)
-	# Tilt the cooled shoulder back on one side; even a view straight into
-	# the pontil sees the lip, recessed amber and a plane of broken glass.
-	return Vector3(xz.x, station.x + station.z * 0.37 * sin(angle + 0.4) * radius, xz.y)
-
-
-static func _section(station: Vector4, skin: float, port: float) -> PackedVector3Array:
+# One closed cross-section. The near cheek climbs gently up to a raised lip,
+# then cuts steeply back into the glass. A smaller counter-bevel on the far
+# face catches light when the main cut turns away. Neither is a second blade.
+static func _section(station: Vector4) -> PackedVector3Array:
 	var loop := PackedVector3Array()
 	var u := (station.x + 1.25) / 1.525
-	if skin == MELT:
-		for i in 20:
-			loop.append(_skin(station, TAU * i / 20.0, .82))
-	else:
-		# The folded tongue tapers UNDER the surface at either end. Its two
-		# hot channels reunite well before the pulled, single point.
-		var tongue := skin == FOLD
-		var start := (4.97 + .20 * sin(u * 5.4)) if tongue else (.46 - .35 * sin(PI * u))
-		var span := (.23 + .62 * sin(PI * u)) if tongue else (3.58 + .49 * sin(u * 7.0))
-		var radius := (.76 + .26 * port) if tongue else (.81 + .19 * port)
-		var steps := 6 if tongue else 16
-		loop.append(_skin(station, start - .075, .69))
-		for j in steps + 1:
-			var t := float(j) / steps
-			var crown := sin(PI * t)
-			loop.append(_skin(station, start + t * span, radius - .055 * (1.0 - crown)))
-		loop.append(_skin(station, start + span + .075, .69))
-		# Return within the body; do not bridge the mouth with a visible cap.
-		loop.append(_skin(station, start + span * .50, .57))
+	var shoulder := smoothstep(.19, .39, u) * (1.0 - smoothstep(.52, .78, u))
+	var roll := -.82 + 1.62 * smoothstep(.07, .85, u)
+	for i in 24:
+		var v := i / 24.0
+		var angle := TAU * v
+		var lip := smoothstep(.035, .25, v) * (1.0 - smoothstep(.25, .33, v))
+		var counter := smoothstep(.56, .71, v) * (1.0 - smoothstep(.71, .80, v))
+		var radius := .95 + .075 * cos(3.0 * angle - 1.8 * u)
+		radius += shoulder * (.43 * lip + .19 * counter)
+		var xz := Vector2(cos(angle) * station.y, sin(angle) * station.z) * radius
+		xz += Vector2(station.w, -.028 * sin(TAU * u))
+		xz = xz.rotated(roll)
+		var rake := station.z * .33 * sin(angle + .4) - .084 * shoulder * lip
+		loop.append(Vector3(xz.x, station.x + rake, xz.y))
 	return loop
 
 
 static func _pull(pen, heel_only: bool) -> void:
-	for finish: float in [MELT, MANTLE, FOLD]:
-		var rings: Array[PackedVector3Array] = []
-		for i in (6 if heel_only else STATIONS.size()):
-			var station: Vector4 = STATIONS[i]
-			# Bury the mantle's end faces in the core rather than drawing
-			# three coplanar caps over the heel or the tip.
-			if finish != MELT:
-				if i == 0 or i == STATIONS.size() - 1:
-					continue
-				if heel_only and i == 5:
-					station.x -= .016
-			var t := float(i) / (STATIONS.size() - 1)
-			var port := smoothstep(.02, .28, t) * (1.0 - smoothstep(.69, .94, t))
-			rings.append(_section(station, finish, port))
-		pen.loft(rings, Color.WHITE, Vector2(0.0, finish))
+	var rings: Array[PackedVector3Array] = []
+	for i in (6 if heel_only else STATIONS.size()):
+		rings.append(_section(STATIONS[i]))
+	pen.loft(rings, Color.WHITE)
 
 
 # A cleaved hunk: one rounded oxidised back, a stepped bevel on a fresh

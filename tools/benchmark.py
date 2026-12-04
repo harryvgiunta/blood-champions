@@ -4,17 +4,19 @@ python tools/benchmark.py --output .runtime/before.json
 python tools/benchmark.py --output .runtime/after.json --compare .runtime/before.json
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 from statistics import median
+import shutil
 import subprocess
 import tempfile
 
 from run_tests import ROOT, engine_path
 
 
-def capture(project, size, scopes, captures, encounter):
+def capture(project, size, scopes, captures, encounter, pack=None):
     with tempfile.TemporaryDirectory(prefix="blood-frames-") as tmp:
         report = Path(tmp) / "frames.json"
         env = {**os.environ, "APPDATA": tmp, "XDG_DATA_HOME": tmp, "BC_FRAME_REPORT": str(report),
@@ -27,9 +29,16 @@ def capture(project, size, scopes, captures, encounter):
             binary = engine.with_name(engine.name.removesuffix("_console.exe") + ".exe")
             if binary.is_file():
                 engine = binary
-        args = [str(engine), "--path", str(project.resolve()), "--windowed", "--resolution", size,
-                "--disable-vsync", "--max-fps", "0", "--script", "res://tools/frame_benchmark.gd",
-                "--", "--no-mouse-capture"]
+        if pack:
+            # Match the shipped resources, not a similarly named loose file in
+            # the checkout. Only the measurement driver lives outside the pack.
+            driver = shutil.copy(ROOT / "tools/frame_benchmark.gd", tmp)
+            source = ["--path", tmp, "--main-pack", str(pack)]
+        else:
+            driver = "res://tools/frame_benchmark.gd"
+            source = ["--path", str(project.resolve())]
+        args = [str(engine), *source, "--windowed", "--resolution", size,
+                "--disable-vsync", "--max-fps", "0", "--script", driver, "--", "--no-mouse-capture"]
         try:
             p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                encoding="utf-8", errors="replace", timeout=120)
@@ -65,7 +74,9 @@ def workload(r):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", type=Path, default=ROOT, help="Imported project with the same benchmark harness")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--project", type=Path, default=ROOT, help="Imported project with the same benchmark harness")
+    source.add_argument("--pack", type=Path, help="Benchmark an exported PCK from an empty project directory")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--compare", type=Path, help="Fail if any scene gains less than 80%% FPS or has worse p99")
     parser.add_argument("--runs", type=int, default=3, choices=range(1, 10))
@@ -80,15 +91,24 @@ def main():
     baseline = json.loads(args.compare.read_text(encoding="utf-8")) if args.compare else []
     if args.compare and not baseline:
         parser.error("the baseline contains no replays")
+    pack = args.pack.resolve(strict=True) if args.pack else None
+    if pack == args.output.resolve():
+        parser.error("the measurement output must not overwrite the game pack")
+    if pack:
+        with pack.open("rb") as fp:
+            pack_hash = hashlib.file_digest(fp, "sha256").hexdigest()
     if args.captures:
         args.captures.mkdir(parents=True, exist_ok=True)
         # A PNG readback can stall long enough to change the Pit's *real*
         # adaptive spawn cap. Never take pictures in a scored process.
-        capture(args.project, args.size, False, args.captures, args.workload)
+        capture(args.project, args.size, False, args.captures, args.workload, pack)
     runs = []
     for i in range(args.runs):
         print(f"Replay {i + 1}/{args.runs}", flush=True)
-        runs.append(capture(args.project, args.size, args.scopes, None, args.workload))
+        replay = capture(args.project, args.size, args.scopes, None, args.workload, pack)
+        if pack:
+            replay["pck_sha256"] = pack_hash
+        runs.append(replay)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(runs, indent=2) + "\n", encoding="utf-8")
     if any(signature(r) != signature(runs[0]) for r in baseline + runs):

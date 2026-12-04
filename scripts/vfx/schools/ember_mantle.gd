@@ -2,9 +2,9 @@ extends RefCounted
 ## Ember Ward: a bud of beaten copper opens a short, shingled shoulder cape.
 ## All geometry is cached in metres. The open gorget leaves the hands clear.
 const ENAMEL := preload("res://scripts/vfx/schools/ember_mantle.gdshader")
-enum Beat { GATHER, RELEASE, VEST, WORN }
+const Fit := preload("res://scripts/vfx/schools/sanctum_wards.gd")
+enum Beat { GATHER, RELEASE, VEST, WORN, BRACER, REREBRACE }
 static var _meshes: Dictionary = {}
-static var _worn: ShaderMaterial
 
 
 static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMaterial]:
@@ -21,12 +21,33 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	return driven
 
 
-## Install once on a feet-local, fighter-facing node; visibility and lifetime
-## belong to the actual defence state. Nothing here runs a second ward clock.
+## Three rigid carriers articulate at the actual staff elbow and shoulder.
+## All three live UNDER the visibility token, never on a detached cue clock.
 static func mantle(node: MeshInstance3D) -> void:
-	if _worn == null:
-		_worn = _material(Beat.WORN)
-	_install(node, Beat.WORN, _worn)
+	var carrier := node.get_parent_node_3d()
+	var rig := carrier.get_parent_node_3d() if carrier != null else null
+	var paint := _material(Beat.WORN)
+	var coat := MeshInstance3D.new()
+	Fit.fit_chest(node, rig, coat)
+	coat.position -= coat.basis.y * Fit.CHEST_HEIGHT
+	_install(coat, Beat.WORN, paint)
+	for section in [Beat.BRACER, Beat.REREBRACE]:
+		var mount := Fit.joint(node, rig, &"lowerarm_r" if section == Beat.BRACER else &"upperarm_r")
+		if mount != null:
+			var sleeve := MeshInstance3D.new()
+			mount.add_child(sleeve)
+			_install(sleeve, section, paint)
+	var seat := func() -> void:
+		if coat.has_meta(&"phase"):
+			(coat.get_meta(&"phase") as Tween).kill()
+			coat.remove_meta(&"phase")
+		if node.is_visible_in_tree():
+			paint.set_shader_parameter(&"phase", 0.0)
+			var clock := coat.create_tween()
+			coat.set_meta(&"phase", clock)
+			clock.tween_property(paint, "shader_parameter/phase", 1.0, 1.08)
+	node.visibility_changed.connect(seat)
+	seat.call()
 
 
 static func _material(beat: int) -> ShaderMaterial:
@@ -37,16 +58,17 @@ static func _material(beat: int) -> ShaderMaterial:
 
 
 static func _install(node: MeshInstance3D, beat: int, paint: ShaderMaterial) -> void:
-	var shape := Beat.GATHER if beat == Beat.RELEASE else beat
+	var shape := Beat.GATHER if beat in [Beat.RELEASE, Beat.VEST] else beat
 	if not _meshes.has(shape):
 		var surface := SurfaceTool.new()
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var base := 0
-		if shape != Beat.WORN:
+		if shape in [Beat.BRACER, Beat.REREBRACE]:
+			base = _sleeve(surface, base, shape == Beat.REREBRACE)
+		elif shape == Beat.GATHER:
 			base = _bud(surface, base)
-		if shape != Beat.GATHER:
+		else:
 			base = _cape(surface, base)
-		if shape == Beat.WORN:
 			# Five small coals share the plate draw. Their fall is shader-only;
 			# hiding the actual carrier leaves no live emitter or orphaned flakes.
 			for i in 5:
@@ -57,13 +79,16 @@ static func _install(node: MeshInstance3D, beat: int, paint: ShaderMaterial) -> 
 		var plated := surface.commit()
 		if shape == Beat.GATHER:
 			plated.custom_aabb = AABB(Vector3(-0.38, -0.25, -0.38), Vector3(0.76, 0.70, 0.76))
-		elif shape == Beat.VEST:
-			plated.custom_aabb = AABB(Vector3(-2.2, 0.3, -2.2), Vector3(4.4, 3.0, 4.4))
-		else:
+		elif shape == Beat.WORN:
 			plated.custom_aabb = AABB(Vector3(-0.54, 0.38, -0.40), Vector3(1.08, 1.34, 0.96))
 		_meshes[shape] = plated
 	node.mesh = _meshes[shape]
 	node.material_override = paint
+	if beat == Beat.VEST:
+		# Release carries only the spent bud, not a second following garment.
+		node.custom_aabb = AABB(Vector3(-2.2, 0.3, -2.2), Vector3(4.4, 3.0, 4.4))
+	elif shape in [Beat.BRACER, Beat.REREBRACE]:
+		node.extra_cull_margin = 0.035
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
@@ -108,13 +133,34 @@ static func _cape(surface: SurfaceTool, base: int) -> int:
 	return base
 
 
+## The staff is in hand_r. +Y on each imported arm bone points distally:
+## 240 mm from elbow to wrist, 251 mm from shoulder to elbow. The lames
+## cant back towards the elbow, leaving the palm and inner joint uncovered.
+static func _sleeve(surface: SurfaceTool, base: int, upper: bool) -> int:
+	for row in 4:
+		var station := row / 3.0
+		for flank in 3:
+			var seed := fposmod(0.19 + row * 0.618 + flank * 0.382, 1.0)
+			var angle := 1.57 + (flank - 1) * 1.22 + 0.16 * sin(1.5 * row)
+			var n := Vector3(sin(angle), 0.0, cos(angle))
+			var radius := (0.073 if upper else 0.051) + 0.019 * station
+			var root := n * radius + Vector3.UP * (0.229 - 0.058 * row)
+			var b := root + n * 0.014 + Vector3.DOWN * 0.018
+			var c := root + n * 0.020 + Vector3.DOWN * 0.046
+			var tip := root + n * 0.011 + Vector3.DOWN * (0.067 + 0.013 * seed)
+			var path := (0.26 if upper else 0.0) + station * 0.24
+			base = _scale(surface, base, root, b, c, tip, n, radius * 0.75,
+				Vector2(path, seed), 0.75, (angle + PI) / TAU)
+	return base
+
+
 ## Closed asymmetric die-struck scale. Each section has a domed exterior,
 ## rolled edge and flatter reverse. Broad hammer depressions are in the mesh:
 ## they bend the specular highlight even before the finer shader peening.
 static func _scale(surface: SurfaceTool, base: int, a: Vector3, b: Vector3, c: Vector3,
 		d: Vector3, facing: Vector3, breadth: float, stamp: Vector2, kind: float, course := 0.0) -> int:
-	var rows := 4 if kind == 1.0 else 10
-	var ring := 8 if kind == 1.0 else 16
+	var rows := 4 if kind == 1.0 else (6 if kind == 0.75 else 10)
+	var ring := 8 if kind == 1.0 else (12 if kind == 0.75 else 16)
 	var code := Color(kind, 0.0, course)
 	# Keep the transverse axis continuous as the crown folds over the shoulder.
 	var rail := Vector3(-facing.z, 0, facing.x) * (-1.0 if kind == 0.5 else 1.0)

@@ -1420,14 +1420,15 @@ func _on_clone_spell_detonated(centre: Vector3, _direction: Vector3, spell) -> v
 	var damage := float(spell.get_meta("clone_blast_damage", 0.0))
 	if radius <= 0.0 or damage <= 0.0:
 		return
-	for victim in _beat_victims(centre, radius, 360.0, true):
+	for victim in _beat_victims(centre, radius, 360.0, true, spell._victims):
 		_land_beat(victim, damage)
 
 
 ## Who one beat reaches: the roster this body is already fighting, filtered by the
 ## shape around `centre`. A beat is a swing's cousin, so it reads the same roster
 ## the blade does instead of sweeping the world for bodies it never engaged.
-func _beat_victims(centre: Vector3, radius: float, arc: float, ring: bool) -> Array:
+func _beat_victims(centre: Vector3, radius: float, arc: float, ring: bool,
+		already_contacted: Dictionary = {}) -> Array:
 	var out: Array = []
 	var seen := {}
 	var forward := _cast_forward()
@@ -1439,7 +1440,7 @@ func _beat_victims(centre: Vector3, radius: float, arc: float, ring: bool) -> Ar
 		if not _target_alive(candidate) or candidate == self:
 			continue
 		var key: int = candidate.get_instance_id()
-		if seen.has(key):
+		if already_contacted.has(key) or seen.has(key):
 			continue
 		var offset: Vector3 = candidate.global_position - centre
 		offset.y = 0.0

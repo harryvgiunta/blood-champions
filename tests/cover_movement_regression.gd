@@ -238,6 +238,68 @@ func crouched_capsule_clear() -> bool:
 	return capsule.height <= 1.121 and absf(collider.position.y-capsule.height*0.5)<0.001 \
 		and scene.get_world_3d().direct_space_state.intersect_shape(query,1).is_empty()
 
+func sloped_lintel_scenario() -> void:
+	var parapet := box(Vector3(4,1.4,0.6),Vector3(15,0.7,-12))
+	var side_wall := box(Vector3(0.6,1.8,4),Vector3(12,0.9,-11))
+	# The underside is 2.01 m high on the body's axis. The *side* of the
+	# standing cap intersects the incline while the crouched body fits below.
+	var tilt := atan(1.5)
+	var roof := box(Vector3(2,0.2,2.2),Vector3(15,2.01+0.1/cos(tilt),-11.5))
+	roof.rotation.z = -tilt
+	await relocate(Vector3(15,0,-9))
+	actor.set_crouch(true)
+	await drive(15)
+	var entered_clear := true
+	for frame in 80:
+		await drive(1,Vector2.UP)
+		entered_clear = entered_clear and crouched_capsule_clear()
+		if actor.position.z <= -11.0:
+			break
+	check(entered_clear and actor.position.z <= -11.0,"A crouched body walks under the sloping lintel without touching it")
+	check(actor.cover.try_enter(Vector3.FORWARD),"The crouched approach reaches the low parapet beneath the incline")
+	await drive(20)
+	# Independently measure the proposed standing shape at the planted feet.
+	var stand := CapsuleShape3D.new()
+	stand.radius = actor.cover._capsule.radius
+	stand.height = actor.cover.STAND_HEIGHT
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = stand
+	query.exclude = [actor.get_rid(),floor_body.get_rid()]
+	query.collision_mask = actor.collision_mask
+	query.transform.origin = actor.position+Vector3.UP*stand.height*0.5
+	var space := scene.get_world_3d().direct_space_state
+	check(not space.intersect_shape(query,1).is_empty() and crouched_capsule_clear(),"Only the standing capsule intersects the overhang at the anchor")
+	actor.set_crouch(false)
+	check(not actor.cover.force_stand(),"A forced stand cannot push the shoulder into the incline")
+	actor.press_jump(false)
+	var held := true
+	for frame in 15:
+		await drive(1,Vector2.ZERO,true)
+		held = held and actor.cover.crouched and crouched_capsule_clear() and not actor.cover.peeking and actor.cover.lean.is_zero_approx()
+	check(held and actor.is_on_floor() and actor.cover.active and actor.cover.low and not actor.combat.begin_draw(),"Jump and top peek under the slope grant neither expansion nor a shot")
+	actor.leave_cover()
+	var smooth := true
+	var partial := false
+	for frame in 45:
+		query.transform.origin = actor.position+Vector3.UP*stand.height*0.5
+		var was_clear := space.intersect_shape(query,1).is_empty()
+		var before: float = actor.cover._capsule.height
+		await drive(1,Vector2.LEFT)
+		var height: float = actor.cover._capsule.height
+		smooth = smooth and lookout_capsule_clear() and height >= before and (was_clear or is_equal_approx(height,before))
+		partial = partial or (height > 1.13 and height < 1.79)
+		if actor.position.x < 13.5:
+			break
+	check(smooth and partial and not actor.cover.active and actor.position.x < 13.5 and is_equal_approx(actor.cover._capsule.height,stand.height),"Side exit holds the short capsule until clear, then stands over multiple steps on open floor")
+	await drive(35,Vector2.LEFT)
+	actor.set_crouch(true)
+	await drive(15,Vector2.LEFT)
+	actor.set_crouch(false)
+	await drive(25,Vector2.LEFT)
+	check(actor.is_on_wall() and not actor.cover.crouched and is_equal_approx(actor.cover._capsule.height,stand.height),"Standing while pressed against a head-high vertical face needs no clearance beside the body")
+	for fixture in [parapet,side_wall,roof]:
+		fixture.queue_free()
+
 func crouched_cover_scenarios() -> void:
 	for side in [1,-1]:
 		await relocate(Vector3(0,0,1.1))
@@ -768,9 +830,12 @@ func run() -> void:
 	actor.set_crouch(true)
 	await drive(20)
 	check(actor.cover.crouched and actor.cover._capsule.height<1.2,"Manual crouch works without cover")
-	var ceiling := box(Vector3(2,0.2,2),Vector3(15,1.45,15))
-	await drive(3)
 	actor.set_crouch(false)
+	await drive(2)
+	var interrupted: float = actor.cover._capsule.height
+	var ceiling := box(Vector3(2,0.2,2),actor.position+Vector3.UP*(interrupted+0.12))
+	await drive(1)
+	check(is_equal_approx(actor.cover._capsule.height,interrupted) and not actor.cover.crouched and lookout_capsule_clear(),"A lintel interrupting a rise freezes the physical shape on the first grace tick without snapping into a duck")
 	await drive(20)
 	check(actor.cover.crouched and actor.cover._capsule.height<1.2,"Blocked headroom keeps the actor crouched instead of intersecting a ceiling")
 	actor.press_jump(false)
@@ -801,6 +866,7 @@ func run() -> void:
 		await drive(1,Vector2.ZERO,true)
 		slope_stable = slope_stable and actor.cover.peeking and absf(actor.position.y-slope_y)<0.025
 	check(slope_stable,"Standing peek headroom does not oscillate against a sloping floor")
+	await sloped_lintel_scenario()
 	await crouched_cover_scenarios()
 	await automatic_attack_scenarios()
 	await lookout_geometry_scenarios()

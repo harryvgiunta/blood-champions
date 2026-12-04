@@ -1274,14 +1274,16 @@ func ability_strike_cleave(radius: float, arc_degrees: float, damage: float,
 
 ## A blast centred away from the caster (a fireball burst). Sight is ignored:
 ## the explosion owns the space it fills. One blast is one attack: the present
-## and the rewound world share its victims, and its cap.
+## and the rewound world share its victims and its cap. Bodies already hit on
+## the way here cannot be paid twice, but don't spend a slot in the burst.
 func ability_blast(centre: Vector3, radius: float, damage: float,
-		stagger_seconds: float = 0.0) -> int:
-	var victims: Dictionary = {}
+		stagger_seconds: float = 0.0, already_contacted: Dictionary = {}) -> int:
+	var victims := already_contacted.duplicate()
+	var cap := victims.size() + ABILITY_MAX_VICTIMS
 	var struck := _ability_area(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
-		ABILITY_MAX_VICTIMS, false)
+		cap, false)
 	struck += _lag_area_strike(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
-		ABILITY_MAX_VICTIMS, false)
+		cap, false)
 	return struck
 
 

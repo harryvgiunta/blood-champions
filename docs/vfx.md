@@ -147,12 +147,12 @@ the cast clock differs. The isolated cue lookbook cannot show flight or hits.
 
 | Cast | Frames to compare | What should read |
 | --- | --- | --- |
-| Fireball | Gather → flight → actual wall blast | The compressed ember head trails rolling flame; pressure and soot spread on the struck face. |
-| Cinder Lance | Release → pierce → wall | A glass shoulder opens around molten channels. An ongoing hit throws two light chips; a stopped lance sheds its heavier heel. |
-| Bone Spear | Gather → flight → impact | Five unequal vertebrae settle around marrow collars. A continuing hit sheds a collar; a terminal hit buckles the spine. |
-| Grave Bloom | Flight → contact → +0.6 s | A closed seed sets down roots and unfurls into a deep, layered trumpet on the actual surface. |
-| Fire Ray | Wall → open air → interrupt | Thermal currents sweep down the solved length; molten drops appear at a wall only. |
-| Ember Ward | Gather → vest → expiration | Copper feathers fold over the shoulders; the open front does not obscure aim. |
+| Fireball | Gather → flight → actual wall blast | A bright kernel leads one amber sleeve. At impact the kernel flattens against the face, then contracts while the ash spreads. |
+| Cinder Lance | Release → pierce → wall | The ruby shoulder and dark heel travel as one piece. A continuing hit chips the edge; the terminal sheds heavier glass. |
+| Bone Spear | Gather → flight → impact | Five overlapping ivory sections read as one long point. A continuing hit loses a barb; the terminal folds against the struck face. |
+| Grave Bloom | Flight → contact → +0.6 s | The seed compresses against the face, then the calyx splits. Curled petals frame the dark throat and pale anthers. |
+| Fire Ray | Wall → open air → wall → interrupt | One bright pulse runs down the jet. The weld vanishes in air and starts cold on recontact, without restarting the pulse. |
+| Ember Ward | Gather → vest → expiration | Heat runs from wrist to shoulder through the copper plates. The open front keeps the target visible. |
 
 Retained ordinary and skill arrows use the victim's posed garment profiles, not
 the radius of the movement capsule. The host transmits the bone and the lodged
@@ -174,7 +174,7 @@ that pulses and frees itself) own the art of the upgrade engine's decisions.
 | --- | --- | --- |
 | `arc` | `arc_blade` | thrown shard, afterimage trail, thrower flare |
 | `nova` | `nova_ring` | painted ring, flat fan of splinters |
-| `chain` | `chain_web` | one jagged web, halo per node |
+| `chain` | `chain_web` | one forked leader per booked hop, bright return stroke along its channel and a cooling bead at the actual endpoint; no dynamic lights |
 | `bomb` | `bomb_charge` | planted charge, accelerating pulse, detonation |
 | `blast` | `blast_front` | pressure front, dome and radial spikes |
 | `splash` | `splash_gout` | droplet arcs and a splat mark |

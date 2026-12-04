@@ -1715,14 +1715,24 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 		velocity.x = fixed.x
 		velocity.z = fixed.z
 	else:
-		var aim_direction: Vector2 = record.dir
-		var walk_speed := float(record.get("speed",WALK_SPEED))
-		velocity.x = move_toward(velocity.x,aim_direction.x*walk_speed,35*delta)
-		velocity.z = move_toward(velocity.z,aim_direction.y*walk_speed,35*delta)
-	if bool(record.get("separation",false)) and not roll.active:
-		var separation := _separation_velocity(actors)
-		velocity.x += separation.x
-		velocity.z += separation.z
+		var direction: Vector2 = record.dir
+		var walk_speed := float(record.get("speed", WALK_SPEED))
+		var target := direction * walk_speed
+		if record.get("separation", false):
+			# Pressure biases the desired stride, not the momentum carried into
+			# the next frame. Cover and committed travel own their whole stride.
+			var pressure: Vector2
+			if replay and record.has("pressure"):
+				pressure = record.pressure
+			else:
+				pressure = _separation_velocity(actors)
+				if predicting:
+					# Neighbours have moved by the time an ACK replays this frame.
+					record["pressure"] = pressure
+			target = (target + pressure).limit_length(walk_speed)
+		var planar := Vector2(velocity.x, velocity.z).move_toward(target, 35.0 * delta)
+		velocity.x = planar.x
+		velocity.z = planar.y
 	var cap := float(record.get("cap",0.0))
 	if cap > 0.0:
 		var walked := Vector2(velocity.x,velocity.z).limit_length(cap)
@@ -2120,26 +2130,28 @@ func _sweep_ability_path() -> void:
 		float(effect.get("path_arc_degrees", 180.0)), damage,
 		float(effect.get("stagger", 0.0)), false, false, ability.active_victims, cleave)
 
-func _separation_velocity(actors: Array) -> Vector3:
+func _separation_velocity(actors: Array) -> Vector2:
 	# Hard fighter capsules would stop centres 0.6 m apart and shove a close
 	# attacker off their aim. Bodies are now soft: a bounded push only grows
 	# once the centres are inside 0.46 m, still leaving room to measure a stab.
-	var push := Vector3.ZERO
+	const REACH := 0.46
+	var origin := Vector2(global_position.x, global_position.z)
+	var push := Vector2.ZERO
 	for other in actors:
 		if other == self or not is_instance_valid(other) or not other.alive:
 			continue
-		var offset: Vector3 = global_position-other.global_position
-		offset.y = 0.0
-		var distance := offset.length()
-		if distance >= 0.46:
+		var neighbour: Vector3 = other.global_position
+		var offset := origin - Vector2(neighbour.x, neighbour.z)
+		var squared := offset.length_squared()
+		if squared >= REACH * REACH:
 			continue
+		var distance := sqrt(squared)
 		if distance < 0.001:
-			var angle := TAU*float(slot)/4.0
-			offset = Vector3(cos(angle),0.0,sin(angle))
+			offset = Vector2.from_angle(TAU * float(slot) / 4.0)
 		else:
 			offset /= distance
-		push += offset*(0.46-distance)/0.46
-	return push.limit_length(1.0)*3.2
+		push += offset * (1.0 - distance / REACH)
+	return push.limit_length() * 3.2
 
 func _floor_height(point: Vector3) -> float:
 	_floor_query.from = point + Vector3(0,1,0)

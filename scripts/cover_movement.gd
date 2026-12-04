@@ -20,13 +20,6 @@ const STANCE_SPEED := 6.0
 const PROBE_HEIGHT := 0.65
 const CROUCH_HEIGHT := 1.12
 const STAND_HEIGHT := 1.8
-## How much of the capsule's own skin the headroom probe gives back. A body that
-## walks into a wall, a trunk or a crate rests exactly its own radius away from
-## it; a probe of that same radius then reads the bark the player is leaning on as
-## a ceiling and folds the body into a crouch the moment it arrives, which is the
-## report "some trees make you crouch". Every standing body needs the room *above*
-## the crouched head and nothing else: what stands beside a torso is not headroom.
-const HEADROOM_INSET := 0.08
 ## How long a blocked headroom has to persist before the body actually ducks, so a
 ## graze while strafing past an overhang never drops the stance for a frame.
 const HEADROOM_GRACE := 0.1
@@ -47,7 +40,7 @@ var lean := Vector3.ZERO
 var crouch_requested := false
 var crouched := false
 var crouch_amount := 0.0
-## How long the band above a crouched head has been blocked this frame.
+## Debounce new overhead contact on an upright body, never permission to grow.
 var _headroom_blocked := 0.0
 var _peek_offset := Vector3.ZERO
 var _peek_side := 0
@@ -59,8 +52,6 @@ var _collider: CollisionShape3D
 var _capsule: CapsuleShape3D
 var _anchor := Vector3.ZERO
 var _ray := PhysicsRayQueryParameters3D.new()
-var _clearance := PhysicsShapeQueryParameters3D.new()
-var _standing_shape := CapsuleShape3D.new()
 var _firing_shape := SphereShape3D.new()
 var _firing_query := PhysicsShapeQueryParameters3D.new()
 var _capsule_query := PhysicsShapeQueryParameters3D.new()
@@ -73,18 +64,7 @@ func setup(body: CharacterBody3D, collider: CollisionShape3D) -> void:
 	_collider = collider
 	_capsule = collider.shape as CapsuleShape3D
 	_ray.collision_mask = 1
-	_standing_shape.radius = maxf(0.05, _capsule.radius - HEADROOM_INSET)
-	# The band standing adds over crouching: from the crouched head to the standing
-	# one, and nothing below it. A capsule's extremes are its centre plus or minus
-	# half its height, so this shape reaches exactly `CROUCH_HEIGHT..STAND_HEIGHT`
-	# once `_can_stand` centres it. The torso beneath is already filled by the
-	# crouched capsule, and testing it again is what made a trunk a ceiling.
-	_standing_shape.height = STAND_HEIGHT-CROUCH_HEIGHT
-	_clearance.shape = _standing_shape
-	_clearance.collision_mask = body.collision_mask
-	_clearance.margin = 0.002
 	_exclude.append(body.get_rid())
-	_clearance.exclude = _exclude
 	_ray.exclude = _exclude
 	_firing_shape.radius = FIRING_RADIUS
 	_firing_query.shape = _firing_shape
@@ -144,7 +124,7 @@ func try_enter(preferred_direction: Vector3) -> bool:
 	active = true
 	peeking = false
 	low = _is_low_cover()
-	crouched = low or crouch_requested
+	crouched = crouched or low or crouch_requested
 	return true
 
 func exit() -> void:
@@ -195,6 +175,7 @@ func reset() -> void:
 	exit()
 	crouch_requested = false
 	crouched = false
+	_headroom_blocked = 0.0
 	crouch_amount = 0.0
 	_apply_height()
 
@@ -276,6 +257,10 @@ func step(delta: float, desired_direction: Vector3, wants_peek: bool, shoulder: 
 				normal = next_normal
 				tangent = normal.cross(Vector3.UP)
 	low = _is_low_cover()
+	var wants_crouch := crouch_requested or low
+	if low and wants_peek:
+		wants_crouch = false
+	var can_rise := _update_stance(delta,wants_crouch)
 	# Keep the selected endpoint through holding and retuck. A same-side request
 	# validates that endpoint rather than switching to a longer candidate mid-peek.
 	var side_allowed := false
@@ -291,15 +276,11 @@ func step(delta: float, desired_direction: Vector3, wants_peek: bool, shoulder: 
 			side_allowed = _peek_destination_clear(_peek_offset)
 			if side_allowed:
 				_side_lean = true
-	var wants_crouch := crouch_requested or low
-	if low and wants_peek:
-		wants_crouch = false
-	_update_stance(delta,wants_crouch)
 	if low:
 		_peek_offset = Vector3.ZERO
 		_peek_side = 0
 		_side_lean = false
-		_top_lean = _top_lean or (wants_peek and not crouched)
+		_top_lean = _top_lean or (wants_peek and can_rise)
 		lean = Vector3.UP*(1.0-crouch_amount) if _top_lean else Vector3.ZERO
 		if crouch_amount >= 1.0:
 			_top_lean = false
@@ -319,7 +300,7 @@ func step(delta: float, desired_direction: Vector3, wants_peek: bool, shoulder: 
 				_peek_side = 0
 	var offset := _anchor+(_peek_offset if side_allowed else Vector3.ZERO)-_body.global_position
 	offset.y = 0.0
-	var exposed := not crouched and crouch_amount < 0.05 if low else side_allowed
+	var exposed := can_rise and crouch_amount < 0.05 if low else side_allowed
 	var tolerance := 0.15 if low else 0.02
 	peeking = wants_peek and exposed and offset.length_squared() < tolerance*tolerance
 	return (offset/maxf(delta,0.0001)).limit_length(maxf(speed,3.5) if wants_peek and not low else speed)
@@ -416,12 +397,17 @@ func apply_snapshot(state: Variant) -> void:
 	crouch_amount = float(state.crouch_amount)
 	_apply_height()
 
-func _update_stance(delta: float, wants_crouch: bool) -> void:
-	var blocked := not _can_stand()
+func _update_stance(delta: float, wants_crouch: bool) -> bool:
+	var can_rise := not wants_crouch and _can_stand()
+	var blocked := not wants_crouch and not can_rise
 	_headroom_blocked = (_headroom_blocked+delta) if blocked else 0.0
-	crouched = wants_crouch or _headroom_blocked >= HEADROOM_GRACE
-	crouch_amount = move_toward(crouch_amount,1.0 if crouched else 0.0,STANCE_SPEED*delta)
-	_apply_height()
+	# Keep an existing duck under a roof. Grace only delays a *new* duck:
+	# if interrupted halfway up, hold the measured stance until safe or tucked.
+	crouched = wants_crouch or (blocked and (crouched or _headroom_blocked >= HEADROOM_GRACE))
+	if crouched or can_rise:
+		crouch_amount = move_toward(crouch_amount,1.0 if crouched else 0.0,STANCE_SPEED*delta)
+		_apply_height()
+	return can_rise
 
 func _apply_height() -> void:
 	var height := lerpf(STAND_HEIGHT,CROUCH_HEIGHT,crouch_amount)
@@ -429,15 +415,18 @@ func _apply_height() -> void:
 		_capsule.height = height
 		_collider.position.y = height*0.5
 
-## True when the body can stand: the band only a standing body needs - the crouched
-## head's height up to the standing one - is clear. Nothing below that band is
-## asked about, because the crouched capsule already fills it; asking again made
-## the trunk a body leans on, the wall it walks into and every round prop beside it
-## read as a ceiling and duck the player without a reason.
+## Raising a capsule's upper sphere sweeps exactly the volume added by
+## standing. Sweeping the actual body does the same: everything swept by the
+## lower half is already occupied by the body or traversed by its upper half.
+## Side contact parallel to this motion isn't a ceiling, and neither the
+## rounded shoulder nor an intermediate height can slip past a sloped lintel.
 func _can_stand() -> bool:
-	_clearance.transform = Transform3D(Basis.IDENTITY,
-		_body.global_position+Vector3.UP*((STAND_HEIGHT+CROUCH_HEIGHT)*0.5))
-	return _body.get_world_3d().direct_space_state.intersect_shape(_clearance,1).is_empty()
+	var rise := STAND_HEIGHT-_capsule.height
+	if rise <= 0.0 or is_equal_approx(_capsule.height,STAND_HEIGHT):
+		# No volume to add. Use the last move's classified contact, not another
+		# overlap at a resting wall (or a physics query on every idle tick).
+		return not _body.is_on_ceiling()
+	return not _body.test_move(_body.global_transform,Vector3.UP*rise,null,_body.safe_margin)
 
 # The surface the body is attached to, including on replicated actors whose
 # collision-driven steps run on the host. Aim queries skip only this body,

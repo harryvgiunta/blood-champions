@@ -87,13 +87,15 @@ func spawn(item_id: String, at: Vector3, armed: bool = true, dropper_peer: int =
 		push_warning("WarbandLoot: no node can host a drop")
 		return null
 	var pickup := WarbandPickup.new()
+	# `at` is a world command/replication point, even under a turned stage.
+	pickup.top_level = true
 	pickup.setup(item_id)
 	if armed:
 		pickup.dropper_peer = dropper_peer
 	else:
 		pickup.disarm(dropper_peer)
 	host.add_child(pickup)
-	pickup.global_position = at
+	pickup.global_transform = Transform3D(Basis.IDENTITY, at)
 	_spawned.append(pickup)
 	return pickup
 

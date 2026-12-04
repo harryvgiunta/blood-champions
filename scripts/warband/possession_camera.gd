@@ -5,11 +5,8 @@ extends Node3D
 ## whole premise of Ghost of the Warband is that the thing moving between
 ## bodies is continuous.
 ##
-## The camera owns exactly one `Camera3D` and one offset. Occlusion is resolved
-## against the world layer every frame: a body backed into a rock must not put
-## the camera inside the rock, and a swoop must never END inside geometry, which
-## is why the resolved follow point is the swoop's last lerp target rather than
-## a raw offset.
+## The camera owns one Camera3D. Whether following a shoulder or crossing to
+## another body, it sweeps that draw's eye and near plane against the world.
 ##
 ## Camera aim is the single source of truth for the possessed body: the
 ## controller asks `aim_ray()` and hands the centre ray to `Combat`.
@@ -37,21 +34,17 @@ const LOOK_UP := -1.4835
 const LOOK_DOWN := 1.4835
 ## How fast the eye crosses from one shoulder to the other, per second.
 const SWAP_RATE := 10.0
-## The closest the camera may be pulled before it refuses to move in further.
-const MIN_DISTANCE := 0.55
 ## Clearance kept off the geometry that pulled the camera in.
 const SURFACE_MARGIN := 0.28
+## Numerical clearance when touching a surface or separating an embedded lens.
+const CONTACT_SKIN := 0.002
 ## The radius of the column the ridden body's own legs and chest occupy. Past
 ## about seventy degrees of upward look the resolved eye is directly under the
 ## body, which is the inside of a thigh; it slides out to this standoff instead,
 ## because free look must never mean "look through the man you are".
 const BODY_STANDOFF := 0.62
-## How fast the boom may pull in and how slowly it is allowed back out. A tree
-## passing between the eye and the body makes the raw ray distance jump by metres
-## from one frame to the next; snapping to it reads as the world shaking, which is
-## exactly what a running body through the wood looked like. Pulling in quickly
-## keeps the trunk from clipping through, easing out is what stops the jitter.
-const BOOM_IN_RATE := 30.0
+## Only recovery is spring-loaded. A door or a mouse turn can take away the
+## whole boom in one draw; no intermediate length outside the sweep is safe.
 const BOOM_OUT_RATE := 3.5
 ## A pulled-in camera never drops below this height over the body's feet.
 const MIN_HEIGHT := 0.9
@@ -94,7 +87,7 @@ var _offset := SHOULDER_OFFSET
 
 var _target: Actor
 var _swooping := false
-## The current smoothed boom length, -1 until the first frame resolves one.
+## Recovery length after an obstruction; -1 while the boom is unrestricted.
 var _boom := -1.0
 var _prior_feet := Vector3.ZERO
 var _draw_feet := Vector3.ZERO
@@ -106,14 +99,17 @@ var _view_dirty := false
 var _swoop_from := Vector3.ZERO
 var _swoop_left := 0.0
 var _swoop_total := 0.0
-var _query := PhysicsRayQueryParameters3D.new()
+var _query := PhysicsShapeQueryParameters3D.new()
+var _projection := Projection()
 var _obstacle_tick := -1
 var _obstacle_body := RID()
-var _obstacle_from := Vector3.INF
+var _obstacle_start := Transform3D.IDENTITY
 var _obstacle_to := Vector3.INF
 var _free_length := 0.0
+var _start_clear := false
 
 func _ready() -> void:
+	_query.collision_mask = WORLD_MASK
 	# A watched replica already interpolates itself in _process (priority 0).
 	process_priority = 1
 	_ensure_camera()
@@ -137,6 +133,7 @@ func adopt(node: Camera3D) -> void:
 		camera.current = false
 		remove_child(camera)
 		camera.queue_free()
+	_query.shape_rid = RID()
 	_rest_fov = node.fov
 	if node.get_parent() == self:
 		camera = node
@@ -223,6 +220,7 @@ func zoom_by(notches: int) -> void:
 		return
 	zoom = clampf(zoom * pow(ZOOM_STEP, float(notches)), ZOOM_MIN, ZOOM_MAX)
 	_boom = -1.0
+	_view_dirty = true
 
 ## The boom length the eye wants right now, in metres: the default distance at
 ## `zoom` 1.0, which is what the mode's framing and every tuning number assume.
@@ -314,20 +312,18 @@ func _update_framing(delta: float) -> void:
 			else lerpf(camera.fov, wanted_fov, weight)
 
 func _present_orbit(delta: float) -> void:
-	var point := _resolved(_shoulder(), delta)
+	_look() # Sweep the lens at this draw's orientation, not the last draw's.
+	var point := _shoulder()
 	if _swooping:
 		var travelled := 1.0 - (_swoop_left / _swoop_total)
 		var eased := travelled * travelled * (3.0 - 2.0 * travelled)
-		# A crossing has its own distance, not the shoulder's spring length.
-		# Probe it without writing that length back into the next shoulder solve.
-		point = _resolved(_swoop_from.lerp(point, eased), delta, false)
-	_place(point)
-	_look()
+		point = _swoop_from.lerp(point, eased)
+	_place(_resolved(point, delta))
 	_view_dirty = false
 
 ## Where the eye settles for the body it rides right now, after occlusion.
 func follow_point() -> Vector3:
-	return _resolved(_shoulder(), 0.0)
+	return _resolved(_shoulder(), 0.0, false)
 
 ## The centre ray of the view, which is the possessed body's aim. Projected
 ## through the screen centre rather than read off the camera basis, so the ray and
@@ -339,7 +335,7 @@ func aim_ray() -> Dictionary:
 	var cam := camera
 	if cam == null or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return {"origin": global_position, "direction": -global_basis.z}
-	var centre := get_viewport().get_visible_rect().size * 0.5
+	var centre := cam.get_viewport().get_visible_rect().get_center()
 	return {
 		"origin": cam.project_ray_origin(centre),
 		"direction": cam.project_ray_normal(centre),
@@ -406,82 +402,83 @@ func _shoulder() -> Vector3:
 	var right := Vector3(back.z, 0.0, -back.x).normalized()
 	return _focus_point() + back * boom_length() + right * _offset + _lead
 
-## Pull a wanted eye position out of geometry. The ray runs from the focus to
-## the wanted point so a wall between the two shortens the boom instead of
-## letting the camera see through it.
-func _resolved(wanted: Vector3, delta: float, ease_boom: bool = true) -> Vector3:
+## Height and body clearance describe a *wanted* eye. Applying either after
+## the sweep would move the lens off the tested path and into corner geometry.
+func _framed_point(point: Vector3, focus: Vector3) -> Vector3:
+	point.y = maxf(point.y, _draw_feet.y + MIN_HEIGHT)
+	if point.y <= focus.y + (focus.y - _draw_feet.y) * 0.15:
+		var flat := Vector2(point.x - focus.x, point.z - focus.z)
+		if flat.length_squared() < BODY_STANDOFF * BODY_STANDOFF:
+			var away := Vector2(sin(yaw), cos(yaw)) if flat.is_zero_approx() else flat.normalized()
+			point.x = focus.x + away.x * BODY_STANDOFF
+			point.z = focus.z + away.y * BODY_STANDOFF
+	return point
+
+func _resolved(wanted: Vector3, delta: float, advance: bool = true) -> Vector3:
 	var body := active_body()
 	if body == null or not is_inside_tree():
 		return wanted
+	var focus := _focus_point()
+	wanted = _framed_point(wanted, focus)
 	var space := get_world_3d().direct_space_state
-	if space == null:
-		return wanted
-	var anchor := _focus_point()
-	# The world can change every physics tick, and a mouse turn can change the
-	# ray between ticks. Only reuse the answer when *both* are unchanged; the
-	# spring below still advances on every drawn frame.
+	var lens_basis := camera.global_basis.orthonormalized()
+	var lens_offset := lens_basis.x * camera.h_offset + lens_basis.y * camera.v_offset
+	var start := Transform3D(lens_basis, focus + lens_offset)
+	var projection := camera.get_camera_projection()
 	var tick := Engine.get_physics_frames()
-	var wanted_length := anchor.distance_to(wanted)
-	if tick != _obstacle_tick or body.get_rid() != _obstacle_body \
-			or anchor != _obstacle_from or wanted != _obstacle_to:
+	var new_start := start != _obstacle_start or tick != _obstacle_tick
+	if projection != _projection or not _query.shape_rid.is_valid():
+		# Camera3D owns this convex hull: the optical eye and the four actual
+		# near-plane corners, including aspect mode, viewport and sprint FOV.
+		_query.shape_rid = camera.get_pyramid_shape_rid()
+		_projection = projection
+		new_start = true
+	if body.get_rid() != _obstacle_body:
+		_obstacle_body = body.get_rid()
+		_query.exclude = [_obstacle_body]
+		new_start = true
+	if new_start:
 		_obstacle_tick = tick
-		_obstacle_from = anchor
+		_obstacle_start = start
+		_start_clear = _clear_sweep_start(space, start)
+	var anchor := _query.transform.origin - lens_offset
+	var motion := wanted - anchor
+	var length := motion.length()
+	if new_start or wanted != _obstacle_to:
 		_obstacle_to = wanted
-		if body.get_rid() != _obstacle_body:
-			_obstacle_body = body.get_rid()
-			_query.exclude = [_obstacle_body]
-		_query.from = anchor
-		_query.to = wanted
-		_query.collision_mask = WORLD_MASK
-		var hit := space.intersect_ray(_query)
-		_free_length = wanted_length if hit.is_empty() else clampf(
-			anchor.distance_to(hit.position) - SURFACE_MARGIN, MIN_DISTANCE, maxf(MIN_DISTANCE, wanted_length))
-	var free_length := _free_length
-	if ease_boom:
-		if _boom < 0.0:
-			_boom = free_length
-		else:
-			var rate := BOOM_IN_RATE if free_length < _boom else BOOM_OUT_RATE
-			_boom = move_toward(_boom, free_length, rate * minf(delta, 0.1))
-		free_length = _boom
-	var direction: Vector3 = (wanted - anchor).normalized() if wanted_length > 0.0001 \
-		else Vector3.BACK
-	var point: Vector3 = anchor + direction * free_length
-	# A boom pulled flat against the ground would look through the body's knees.
-	point.y = maxf(point.y, _draw_feet.y + MIN_HEIGHT)
-	return _off_body(body, point)
+		_query.motion = motion
+		_free_length = length if _start_clear else 0.0
+		if _start_clear and length > 0.0:
+			var safe := space.cast_motion(_query)[0]
+			if safe < 1.0:
+				# Prefer the usual surface gap, but don't bury the eye in the
+				# rider for the sake of that gap if the lens actually fits.
+				var limit := maxf(0.0, safe * length - CONTACT_SKIN)
+				var flat := Vector2(motion.x, motion.z).length()
+				var standoff := BODY_STANDOFF * length / maxf(flat, 0.001)
+				_free_length = clampf(limit - SURFACE_MARGIN, minf(limit, standoff), limit)
+	var distance := _free_length
+	if advance:
+		if _boom >= 0.0:
+			distance = minf(distance, _boom + BOOM_OUT_RATE * minf(delta, 0.1))
+		_boom = distance if distance < length else -1.0
+	return anchor + motion * (distance / length) if distance < length else wanted
 
-
-## Keep the eye out of the column the ridden body's own legs and chest occupy.
-##
-## Looking up to the top of the arc resolves an eye directly beneath the body -
-## a metre of sky above, and the inside of a thigh in front of it. The eye slides
-## out to `BODY_STANDOFF` along its own azimuth instead, keeping the height the
-## boom already resolved, so the view is "up past your own shoulder" and not
-## "through your own legs". The slide is probed against the world at the eye's own
-## height: standing with a trunk at your back must not push the eye into it.
-func _off_body(body: Actor, point: Vector3) -> Vector3:
-	var feet := _draw_feet
-	var height := EYE_HEIGHT
-	if body.has_method("body_scale"):
-		height *= float(body.body_scale())
-	# Above the body's own head the eye is looking at the man, not through him.
-	if point.y < feet.y or point.y > feet.y + height * 1.15:
-		return point
-	var flat := Vector2(point.x - feet.x, point.z - feet.z)
-	var reach := flat.length()
-	if reach >= BODY_STANDOFF:
-		return point
-	var away := flat / reach if reach > 0.0001 else Vector2(sin(yaw), cos(yaw))
-	if away.length() < 0.0001:
-		return point
-	away = away.normalized()
-	var base := Vector3(feet.x, point.y, feet.z)
-	var out := Vector3(away.x, 0.0, away.y)
-	_query.from = base + out * 0.10
-	_query.to = base + out * BODY_STANDOFF
-	_query.collision_mask = WORLD_MASK
-	var space := get_world_3d().direct_space_state
-	if space == null or not space.intersect_ray(_query).is_empty():
-		return point
-	return _query.to
+## cast_motion skips colliders already overlapping the initial volume. This
+## separate check is about the start, not the boom: share it between shoulder
+## positions when the pose, lens and physics tick are unchanged. Only a lens
+## actually embedded at the focus needs the contact/separation loop.
+func _clear_sweep_start(space: PhysicsDirectSpaceState3D, start: Transform3D) -> bool:
+	_query.transform = start
+	_query.motion = Vector3.ZERO
+	for attempt in 4:
+		var contact := space.collide_shape(_query, 1)
+		if contact.is_empty():
+			return true
+		# A pair is a point on the lens, then its matching point on the world.
+		var separation := contact[1] - contact[0]
+		if separation.is_zero_approx():
+			break
+		start.origin += separation + separation.normalized() * CONTACT_SKIN
+		_query.transform = start
+	return false

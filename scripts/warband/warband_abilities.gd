@@ -376,7 +376,7 @@ func _on_spell_detonated(centre: Vector3, _direction: Vector3, spell, combat_ref
 	if spell.blast_radius <= 0.0:
 		return
 	combat_ref.ability_blast(centre, spell.blast_radius, spell.damage,
-		float(spell.get_meta("stagger", 0.0)))
+		float(spell.get_meta("stagger", 0.0)), spell._victims)
 
 
 ## Fire Ray: a held beam rather than a shot. The node re-reads the staff head and
