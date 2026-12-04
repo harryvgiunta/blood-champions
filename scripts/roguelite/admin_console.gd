@@ -22,6 +22,7 @@ extends CanvasLayer
 
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const LedgerFrameScript = preload("res://scripts/ui/ledger_frame.gd")
+const BestiaryBoard = preload("res://scripts/roguelite/admin_bestiary_board.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
@@ -44,10 +45,12 @@ const MUTED := Ledger.INK_MUTED
 const BLOOD := Ledger.BLOOD
 const TEAL := Ledger.TEAL
 ## Rarity is the card's metal in the world, where the plate is iron; on the
-## ledger's vellum the same four tiers need inks that read on paper.
+## ledger's vellum the six tiers need inks that read on paper.
 const RARITY_INK := {
 	Mods.RARITY_COMMON: Color("4a321d"),
-	Mods.RARITY_EPIC: Color("21567a"),
+	Mods.RARITY_UNCOMMON: Color("315d30"),
+	Mods.RARITY_RARE: Color("21567a"),
+	Mods.RARITY_EPIC: Color("644378"),
 	Mods.RARITY_LEGENDARY: Color("7a4f06"),
 	Mods.RARITY_GREED: Color("761819"),
 }
@@ -58,6 +61,7 @@ const TABS := [
 	{"id": "weapons", "label": "WEAPONS"},
 	{"id": "abilities", "label": "ABILITIES"},
 	{"id": "travel", "label": "TRAVEL"},
+	{"id": "bestiary", "label": "BESTIARY"},
 ]
 
 var world = null
@@ -80,7 +84,10 @@ var _search_box: LineEdit
 var _group_select: OptionButton
 var _scroll: ScrollContainer
 var _list: VBoxContainer
+var _row_styles: Dictionary = {}
 var _spot: Label
+var _spot_scroll: ScrollContainer
+var _bestiary: BestiaryBoard
 var _status: Label
 
 
@@ -103,6 +110,7 @@ func open() -> void:
 	_open = true
 	visible = true
 	_rebuild()
+	(_tab_buttons[_tab] as Button).grab_focus()
 	PointerGate.release()
 
 
@@ -125,6 +133,28 @@ func close_top() -> bool:
 		return false
 	close()
 	return true
+
+
+## A focused text or number field consumes Escape before the world's unhandled
+## hotkeys. The open console still owns its two close keys.
+func _input(event: InputEvent) -> void:
+	if not _open or not event is InputEventKey or not event.pressed:
+		return
+	if event.keycode in [KEY_ESCAPE, KEY_F9] and not event.echo:
+		close()
+		get_viewport().set_input_as_handled()
+	elif event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN] and _scroll.visible:
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus == _search_box or (focus != null and _list.is_ancestor_of(focus)):
+			var direction := 1 if event.keycode == KEY_PAGEDOWN else -1
+			_scroll.scroll_vertical += direction * maxi(1, int(_scroll.size.y) - 32)
+			if focus != _search_box:
+				# Keep Enter on a visible row after paging the focused list.
+				for row in _list.get_children():
+					if row is Button and not row.disabled and row.position.y >= _scroll.scroll_vertical:
+						row.grab_focus()
+						break
+			get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -160,12 +190,10 @@ func _build() -> void:
 	_frame = LedgerFrameScript.new()
 	_frame.name = "Frame"
 	_frame.configure("Admin Console", "gear", "ADM")
-	_frame.set_anchors_preset(Control.PRESET_CENTER)
-	_frame.offset_left = -PANEL.x * 0.5
-	_frame.offset_right = PANEL.x * 0.5
-	_frame.offset_top = -PANEL.y * 0.5
-	_frame.offset_bottom = PANEL.y * 0.5
+	_frame.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_shell.add_child(_frame)
+	_shell.resized.connect(_fit_frame)
+	_fit_frame()
 
 	var column := VBoxContainer.new()
 	column.name = "Column"
@@ -196,11 +224,16 @@ func _build() -> void:
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(content)
 
+	var switches_scroll := ScrollContainer.new()
+	switches_scroll.custom_minimum_size.x = LEFT_COLUMN
+	switches_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	switches_scroll.follow_focus = true
+	content.add_child(switches_scroll)
 	_left = VBoxContainer.new()
 	_left.name = "Switches"
-	_left.custom_minimum_size = Vector2(LEFT_COLUMN, 0)
+	_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_left.add_theme_constant_override("separation", 6)
-	content.add_child(_left)
+	switches_scroll.add_child(_left)
 
 	_right = VBoxContainer.new()
 	_right.name = "Board"
@@ -222,6 +255,8 @@ func _build() -> void:
 	_group_select = OptionButton.new()
 	_group_select.name = "Group"
 	_group_select.custom_minimum_size = Vector2(190, 0)
+	_group_select.fit_to_longest_item = false
+	_group_select.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_group_select.item_selected.connect(_on_group_selected)
 	_filter.add_child(_group_select)
 
@@ -230,6 +265,7 @@ func _build() -> void:
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.follow_focus = true
 	_right.add_child(_scroll)
 	_list = VBoxContainer.new()
 	_list.name = "Rows"
@@ -246,7 +282,11 @@ func _build() -> void:
 	_spot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_spot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_spot.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	_right.add_child(_spot)
+	_spot_scroll = ScrollContainer.new()
+	_spot_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_spot_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_right.add_child(_spot_scroll)
+	_spot_scroll.add_child(_spot)
 
 	var footer := HBoxContainer.new()
 	footer.name = "Footer"
@@ -258,6 +298,7 @@ func _build() -> void:
 	_status.add_theme_font_size_override("font_size", 14)
 	_status.add_theme_color_override("font_color", TEAL)
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	footer.add_child(_status)
 	var shut := Button.new()
@@ -265,6 +306,15 @@ func _build() -> void:
 	shut.custom_minimum_size = Vector2(120, 32)
 	shut.pressed.connect(close)
 	footer.add_child(shut)
+
+
+func _fit_frame() -> void:
+	var room := (_shell.size - Vector2(16, 16)).max(Vector2.ONE)
+	var page := room.clamp(Vector2(920, 560), PANEL)
+	var factor := minf(1.0, minf(room.x / page.x, room.y / page.y))
+	_frame.size = page
+	_frame.scale = Vector2.ONE * factor
+	_frame.position = ((_shell.size - page * factor) * 0.5).round()
 
 
 # --- the boards ------------------------------------------------------------
@@ -290,26 +340,37 @@ func _rebuild() -> void:
 		var lit: Button = _tab_buttons[_tab]
 		if not lit.button_pressed:
 			lit.set_pressed_no_signal(true)
+	_bestiary = null
 	_clear(_left)
 	_clear(_list)
 	var catalog := _is_catalog()
 	_filter.visible = catalog
+	_search_box.placeholder_text = "Search name, rank or trait" if _tab == "bestiary" else "Filter by name"
+	_search_box.clear_button_enabled = true
 	_scroll.visible = catalog
-	_spot.visible = not catalog
+	_spot_scroll.visible = not catalog
+	_scroll.scroll_vertical = 0
+	_build_switches()
 	if catalog:
 		_build_groups()
 		_build_list()
-	_build_switches()
+	if _read_only():
+		_status.text = "READ ONLY  ·  Only the host can change the field."
+		_status.add_theme_color_override("font_color", BLOOD)
 	_tick_readout()
 
 
-## The five boards that are lists of rows, against the two that are a readout.
 func _is_catalog() -> bool:
-	return _tab == "upgrades" or _tab == "weapons" or _tab == "abilities"
+	return _tab in ["upgrades", "weapons", "abilities", "bestiary"]
 
 
 func _build_switches() -> void:
 	match _tab:
+		"bestiary":
+			_bestiary = BestiaryBoard.new()
+			_left.add_child(_bestiary)
+			_bestiary.setup(world.controller, director, _search_box)
+			_bestiary.outcome.connect(_say)
 		"arena":
 			_head(_left, "THE ARENA")
 			var kill := _button(_left, "KILL EVERYTHING", "DangerButton", _on_kill)
@@ -349,6 +410,8 @@ func _build_switches() -> void:
 			go.text = "GO"
 			go.custom_minimum_size = Vector2(72, 0)
 			go.pressed.connect(_on_go_floor.bind(floor_box))
+			go.disabled = _read_only()
+			floor_box.editable = not _read_only()
 			row.add_child(go)
 			_note(_left, "A jumped-to floor carries the gate's own promise for its depth; "
 				+ "crossing a depth block rebuilds the island.")
@@ -378,6 +441,8 @@ func _build_groups() -> void:
 	_group_select.add_item("ALL")
 	var seen: Array[String] = []
 	match _tab:
+		"bestiary":
+			seen.assign(_bestiary.groups())
 		"upgrades":
 			for family in Mods.FAMILIES:
 				seen.append(str(Mods.FAMILY_LABEL.get(family, family)))
@@ -394,12 +459,14 @@ func _build_groups() -> void:
 					seen.append(label)
 	for label in seen:
 		_group_select.add_item(label)
-	_group_select.selected = 0
+	_group_select.selected = maxi(0, seen.find(_group) + 1)
 
 
 func _build_list() -> void:
 	_clear(_list)
 	match _tab:
+		"bestiary":
+			_bestiary.fill_list(_list, _list_button, _search, _group)
 		"upgrades":
 			_build_upgrades()
 		"weapons":
@@ -430,7 +497,7 @@ func _build_upgrades() -> void:
 			line += "   ·   INERT"
 		var button := _list_button(line, _rarity_ink(Mods.rarity_of(id)),
 			_grant_upgrade.bind(id))
-		button.disabled = run == null or stacks >= cap
+		button.disabled = button.disabled or run == null or stacks >= cap
 
 
 func _build_weapons() -> void:
@@ -503,12 +570,14 @@ func _build_abilities() -> void:
 
 func _on_search_changed(text: String) -> void:
 	_search = text
+	_scroll.scroll_vertical = 0
 	_build_list()
 	_tick_readout()
 
 
 func _on_group_selected(index: int) -> void:
 	_group = _group_select.get_item_text(index)
+	_scroll.scroll_vertical = 0
 	_build_list()
 
 
@@ -525,6 +594,8 @@ func _on_kill() -> void:
 
 
 func _on_god() -> void:
+	if _read_only():
+		return
 	BodyScript.god_mode = not BodyScript.god_mode
 	_rebuild()
 
@@ -575,6 +646,8 @@ func _give_ability(ability_id: String) -> void:
 func _call(method: String, args: Array = []) -> Dictionary:
 	if director == null or not is_instance_valid(director):
 		return {"ok": false, "message": "There is no run director in this world."}
+	if _read_only():
+		return {"ok": false, "message": "Only the host can change the field."}
 	if not director.has_method(method):
 		return {"ok": false, "message": "This build's director has no %s." % method}
 	var answer: Variant = director.callv(method, args)
@@ -586,7 +659,10 @@ func _call(method: String, args: Array = []) -> Dictionary:
 func _tick_readout() -> void:
 	if _spot == null or not is_instance_valid(_spot):
 		return
-	_spot.text = _readout_text()
+	if _bestiary != null:
+		_bestiary.refresh_field()
+	elif _spot_scroll.visible:
+		_spot.text = _readout_text()
 
 
 func _readout_text() -> String:
@@ -665,6 +741,7 @@ func _button(parent: Node, text: String, variation: String, action: Callable) ->
 	if variation != "Button":
 		button.theme_type_variation = variation
 	button.custom_minimum_size = Vector2(0, 34)
+	button.disabled = _read_only()
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.pressed.connect(action)
 	parent.add_child(button)
@@ -678,11 +755,15 @@ func _list_button(text: String, colour: Color, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.tooltip_text = text
+	button.disabled = _tab != "bestiary" and _read_only()
 	button.custom_minimum_size = Vector2(0, 31)
 	button.add_theme_font_size_override("font_size", 15)
 	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
 		button.add_theme_stylebox_override(state, _row_style(state))
-	for key in ["font_color", "font_hover_color", "font_pressed_color"]:
+	for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color",
+			"font_hover_pressed_color"]:
 		button.add_theme_color_override(key, colour)
 	button.add_theme_color_override("font_disabled_color",
 		Color(colour.r, colour.g, colour.b, 0.42))
@@ -692,6 +773,8 @@ func _list_button(text: String, colour: Color, action: Callable) -> Button:
 
 
 func _row_style(state: String) -> StyleBoxFlat:
+	if _row_styles.has(state):
+		return _row_styles[state]
 	var box := StyleBoxFlat.new()
 	box.bg_color = Color(0, 0, 0, 0)
 	match state:
@@ -699,10 +782,14 @@ func _row_style(state: String) -> StyleBoxFlat:
 			box.bg_color = Color(0.42, 0.30, 0.14, 0.14)
 		"pressed":
 			box.bg_color = Color(0.42, 0.30, 0.14, 0.26)
+		"focus":
+			box.border_color = TEAL
+			box.set_border_width_all(2)
 	box.content_margin_left = 10
 	box.content_margin_right = 10
 	box.content_margin_top = 2
 	box.content_margin_bottom = 2
+	_row_styles[state] = box
 	return box
 
 
@@ -721,6 +808,10 @@ func _say(answer: Dictionary) -> void:
 		_status.add_theme_color_override("font_color",
 			TEAL if bool(answer.get("ok", true)) else BLOOD)
 	_tick_readout()
+
+
+func _read_only() -> bool:
+	return not is_instance_valid(director) or bool(director.is_client())
 
 
 func _god_label() -> String:

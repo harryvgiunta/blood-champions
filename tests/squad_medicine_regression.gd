@@ -65,11 +65,11 @@ func run() -> void:
 	check(not _squad._wants_bandage(body, _merc_id),
 		"a body at full health does not spend a bandage")
 
-	# A body stood back up by a revive lands on exactly half its pool, and that is
-	# the trigger: the one that has just been down is the one that binds first.
+	# Half health is the dressing threshold. A just-revived body, on a twentieth
+	# of its pool, is below it too.
 	body.health = body.max_health * 0.5
 	check(_squad._wants_bandage(body, _merc_id),
-		"a body standing on half a pool - where a revive leaves it - wants a dressing")
+		"a body standing on half its pool wants a dressing")
 	body.health = body.max_health * 0.51
 	check(not _squad._wants_bandage(body, _merc_id),
 		"and one just above half keeps its dressings")
@@ -131,14 +131,14 @@ func run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
 	quit(0 if failures == 0 else 1)
 
-## The squad picks the soul up: a downed body, a clear field, an ally standing
-## over it, five seconds and a revival. An enemy in range stops the whole idea.
+## Immediate danger interrupts; a mob elsewhere in the same yard does not.
 func check_rescue() -> void:
 	var channel = ReviveScript.new()
 	root.add_child(channel)
 	var soul := FakeBody.new()
 	soul.name = "Soul"
 	soul.downed = true
+	soul.peer_id = 7
 	root.add_child(soul)
 	var ally := FakeBody.new()
 	ally.name = "Ally"
@@ -156,22 +156,30 @@ func check_rescue() -> void:
 	var squad_controller := FakeController.new()
 	squad_controller.bodies = {ally_id: ally, soul_id: soul}
 	_squad.controller = squad_controller
+	_squad.eligible = func(id: int) -> bool: return id != soul_id
 
 	# An enemy standing on the body: the squad fights instead of bending down.
 	var enemy := FakeWatcher.new()
 	root.add_child(enemy)
-	enemy.global_position = soul.global_position + Vector3(4.0, 0.0, 0.0)
+	enemy.global_position = soul.global_position + Vector3(2.0, 0.0, 0.0)
 	_squad.watchers = [enemy]
 	check(not _squad._rescue_step(1.0 / 60.0),
-		"a hostile in the yard stops the rescue before it starts")
+		"a hostile within striking distance stops the rescue before it starts")
 	check(not channel.channeling(ReviveScript.ALLY_PEER),
 		"and no channel is open with a body on the floor")
 
-	# Clear field: the ally opens the save.
-	enemy.global_position = soul.global_position + Vector3(400.0, 0.0, 0.0)
+	# Still inside loot's exclusion radius: the merc can work at this distance.
+	enemy.global_position = soul.global_position + Vector3(12.0, 0.0, 0.0)
 	check(_squad._rescue_step(1.0 / 60.0), "the nearest ally takes the rescue")
 	check(channel.channeling(ReviveScript.ALLY_PEER),
 		"and the squad's own hands open a channel")
+	channel.tick(2.0)
+	enemy.global_position = ally.global_position + Vector3.FORWARD
+	check(not _squad._rescue_step(1.0 / 60.0) and not channel.channeling(ReviveScript.ALLY_PEER),
+		"danger returning to the hands interrupts their work")
+	enemy.global_position = soul.global_position + Vector3(12.0, 0.0, 0.0)
+	check(_squad._rescue_step(1.0 / 60.0) and is_zero_approx(channel.progress(ReviveScript.ALLY_PEER)),
+		"the next attempt starts at zero")
 	for index in 60:
 		channel.tick(0.1)
 		if index == 30:
@@ -194,6 +202,7 @@ func check_rescue() -> void:
 	root.add_child(other)
 	other.global_position = alley_position(soul)
 	squad_controller.bodies[soul_id + 1] = other
+	channel.set_bodies([ally, soul, other])
 	_squad.squad_ids = _ids([ally_id, soul_id, soul_id + 1])
 	ally.global_position = other.global_position + Vector3(0.8, 0.0, 0.0)
 	check(_squad._rescue_step(1.0 / 60.0), "a downed body the soul is not in still gets a rescuer")
@@ -270,6 +279,7 @@ class FakeCombat:
 		pass
 
 class FakeBody extends Node3D:
+	var peer_id := 0
 	var health := 100.0
 	var max_health := 100.0
 	var combat := FakeCombat.new()

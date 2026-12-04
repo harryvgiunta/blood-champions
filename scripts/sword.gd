@@ -13,7 +13,9 @@ const NATURAL_FAMILY := {3: "club", 4: "branch", 5: "axe", 6: "spear"}
 var blade_length := 0.8
 var sword_kind := 0
 var skin := ""
-## recognisable in the hand and on the floor.
+## Farthest point the authority may sample along the centreline, measured once
+## on the finished model (including the branch's offset and the salvage skin).
+var contact_tip_z := 0.0
 
 
 func _ready() -> void:
@@ -56,7 +58,8 @@ func _build() -> void:
 	# Thirteen primitives are thirteen draw calls: baked into one instance with a
 	# surface per material, the whole blade is four or five. Nothing on a held
 	# blade moves on its own, so nothing is lost but the draws.
-	Geo.bake_parts(self)
+	var model := Geo.bake_parts(self)
+	contact_tip_z = maxf(model.get_aabb().position.z,-0.09-blade_length)
 
 
 ## The arena's iron javelin: one long ash shaft, an iron head on a socket, and
@@ -69,7 +72,9 @@ func _build_spear() -> void:
 	var iron_edge := Geo.material(Color("b3bcbe"), 0.78, 0.22)
 	var cord := Geo.material(Color("8d7852"), 0.0, 0.88)
 	var hide := Geo.material(Color("2f241c"), 0.0, 0.92)
-	var span := maxf(blade_length, 0.9)
+	# The socket-to-tip envelope includes the leaf and its point, not just
+	# the ash. Otherwise the visible point overshoots the live tip by 41 cm.
+	var span := maxf(blade_length - 0.41, 0.49)
 	var shaft := Geo.cylinder(self, 0.020, 0.024, span,
 		Vector3(0.0, 0.0, -0.06 - span * 0.5), ash, 8)
 	shaft.name = "Blade"

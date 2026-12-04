@@ -82,6 +82,19 @@ two-hand clip's support arm is solved onto the actual hilt. Blade directions,
 wrist/elbow targets, planted-foot solve and clearance validation are recorded
 in ironwood_ranger.json.
 
+Authored wide sweep (no new external source)
+tools/prepare_wide_sweep.py builds Sword_Wide_Sweep from the shipped Sword_Idle
+stance on the Ranger skin. The pelvis, spine, planted legs, coupled hands and
+steel-grip finger curls are baked at 60 Hz. The weapon remains a socketed prop;
+neither Sword_Double_Slash nor any other strike is sampled. This original motion
+ships under the Ranger's CC BY-NC-SA 4.0 terms above.
+
+Authored spear strokes (no new external source)
+tools/spear_sweeps.py supplies the body, edge and wrist keys for Spear_Sweep_Right,
+Spear_Sweep_Left and Spear_Overhand. tools/prepare_wide_sweep.py bakes them from
+the Ranger's Sword_Idle stance at 60 Hz, using the spear's hide grip and 0.098 m
+rear station. These actions share the Ranger's CC BY-NC-SA 4.0 terms above.
+
 Authored dagger thrust (no new external source)
 tools/prepare_character.py authors Dagger_Stab as a 31-sample, 0.5-second
 forward thrust built from the existing licensed Sword_Idle_OneHand pose. The
@@ -149,6 +162,17 @@ ironwood_ranger.json. No programmatically invented attack pose sequence is used.
 Bow-specific authored draw/release clips were not included in the downloaded
 free Standard libraries; bow interaction is a gameplay skeletal overlay rather
 than a mislabeled asset clip.
+
+Staff_Cinder_Lance, Staff_Fire_Ray, Staff_Grave_Bloom, Staff_Ember_Ward,
+Staff_Fireball_Sling, Staff_Bone_Spear_Draw, Ward_Focus, Ward_Energy_Shield
+and Ward_Stone_Skin are original Ironwood choreography on this rig, not retargeted spell motions.
+The contact and grip references are the shipped carry and relaxed hand; no new
+external inputs. From the repository root run `python tools/prepare_staff_spells.py`
+with NumPy and SciPy installed. The editable keys (metres, degrees and runner
+seconds) live in tools/staff_spell_poses.py. The default bake replaces only
+the five invocation clips in their marked suffix. --rebuild-original-four also
+rebuilds the four earlier staff gestures. Other clips, mesh, skins and textures stay intact.
+Reimport the existing Ranger GLB in Godot after rebuilding it.
 
 Cover_Lean_Left, Cover_Lean_Right and Cover_Lean_Top are original local additive
 cover poses authored reproducibly by tools/prepare_character.py, not renamed
@@ -484,11 +508,12 @@ GLB SHA-256:
 
 IRONWOOD WARBAND LOOKS — SOURCE AND PROVENANCE
 
-The warband's eight faces, nine haircuts, four beards and its tintable skin,
-shirt and shorts surfaces are derived, reproducibly, from assets this repository
-already ships. Nothing is downloaded for them and nothing is modelled by hand:
+The warband's eight faces, eight scalp IDs (one bare), four beards and its
+tintable skin, shirt and shorts come entirely from repository inputs. Rebuild
+with Python 3.10+, NumPy and Pillow; no Blender or source download is needed:
 
     python tools/prepare_warband_looks.py
+    python tools/prepare_warband_looks.py --groom-only  (preserves faces, brows, iris and clothing)
 
 Inputs
   assets/characters/ironwood_ranger.glb
@@ -513,11 +538,14 @@ Outputs and what was done to the inputs
     Ranger skeleton at runtime by repointing their skin. No other geometry,
     material or clip of the Ranger asset is touched.
   assets/characters/warband/ironwood_hair.glb
-    original geometry authored by the tool: a short cut is a thin shell of the skull's own triangles,
-    wrapped flush on the head; the afro is the one lofted hair mass, from a crown
-    disc down to its own measured hairline and settled flush onto the skin, and a beard is a sheet over the jaw cut out by its own alpha
-    design - cheek line, arched moustache, open mouth, jawline bottom edge. All
-    of it is bound rigidly to the Ranger's `Head` joint.
+    Original scalp meshes and PBR atlases in tools/scalp_groom.py. Guides fan
+    from the part down to an anatomically cut temple, ear arch and nape on the
+    actual exported Face<N>_Skin paired with each haircut. The short nap, laid
+    locks and coil tips have separate UV regions; the longer cuts layer tapered
+    clumps over a fitted undercoat. Beards in tools/warband_facial_groom.py are
+    fitted separately to all eight faces. All bind rigidly to Ranger Head. The
+    dye multiplies embedded sRGB pigment; glTF tangent normal and linear ORM
+    supply relief and roughness. Coverage is alpha-tested, not blended.
   assets/characters/warband/warband_skin_basecolor.png (2048)
   assets/characters/warband/warband_skin_head_basecolor.png (1024)
   assets/characters/warband/warband_shirt_basecolor.png
@@ -530,10 +558,10 @@ Outputs and what was done to the inputs
     tones and eight dyed shirts through a single `albedo_color`.
   assets/characters/warband/warband_hair_basecolor.png
   assets/characters/warband/warband_beard_<style>.png
-    original maps generated analytically by the tool: a soft, painterly hair
-    albedo (no baked strands - at gameplay distance fine strands read as
-    scratches over the skull), and one RGBA mask per beard carrying its own
-    silhouette and mouth cut.
+    The external hair dye is retained for the eyebrows; worn scalp PBR is
+    embedded in the hair GLB. External beard sheets are copies of each style's
+    original pigment and coverage map. The head, facial fits and shared maps
+    need no third-party textures beyond the source head mentioned above.
   assets/characters/warband/warband_eye_<n>_basecolor.png
     five recolours of the Ranger's authored brown iris; sclera, pupil and the
     eye's own normal map are the source's.
@@ -542,6 +570,9 @@ Outputs and what was done to the inputs
     the measured base colour of the shipped texture), the measured head
     landmarks and the file budgets. `WarbandLooks` reads it at runtime, so the
     tool output is the single source of truth for what a mercenary can wear.
+    The groom section records per-piece face, bounds, vertex/triangle counts,
+    measured undercoat fit and maps. The GLB import uses embedded images (2),
+    named skins and generated tangents; dye the original PBR materials.
 
 The inputs above are CC0 1.0 Universal material; these outputs — the faces, the
 hair and beard geometry, the veiled atlases and the eye recolours — are

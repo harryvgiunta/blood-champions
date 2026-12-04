@@ -9,16 +9,17 @@ extends CanvasLayer
 
 const LAYER := 40
 const HOLD_SECONDS := 8.0
-const TEAL := Color("72cbb6")
+const Ledger = preload("res://scripts/ui/ledger_theme.gd")
+const TEAL := Color("b5d9c9")
 const WARN := Color("e2a06a")
 
-## The role line as last painted ("WARBAND · HOSTING UDP 7790 · 2 souls").
+## Session state stays readable beside the field, never over the encounter title.
 var state_text := ""
 ## The last refusal in the router's own words. Kept after the line fades so a
 ## player who looked away can still read what happened.
 var reason := ""
 
-var _panel: Panel
+var _panel: PanelContainer
 var _state_label: Label
 var _reason_label: Label
 var _hold := 0.0
@@ -26,7 +27,7 @@ var _hold := 0.0
 func _ready() -> void:
 	layer = LAYER
 	_build()
-	set_process(true)
+	set_process(false)
 
 func show_state(text: String, warn: bool = false) -> void:
 	state_text = text
@@ -38,6 +39,7 @@ func show_state(text: String, warn: bool = false) -> void:
 func note_refusal(text: String) -> void:
 	reason = text
 	_hold = HOLD_SECONDS
+	set_process(not text.is_empty())
 	if _reason_label != null:
 		_reason_label.text = ("Refused: " + text) if not text.is_empty() else ""
 	_refresh_visibility()
@@ -55,6 +57,7 @@ func _process(delta: float) -> void:
 	if _hold <= 0.0 and _reason_label != null:
 		_reason_label.text = ""
 		_refresh_visibility()
+		set_process(false)
 
 func _refresh_visibility() -> void:
 	if _panel == null:
@@ -65,32 +68,41 @@ func _refresh_visibility() -> void:
 		_reason_label.visible = has_reason
 
 func _build() -> void:
-	_panel = Panel.new()
-	_panel.set_anchors_preset(Control.PRESET_CENTER_TOP, true)
-	_panel.position = Vector2(-300, 10)
-	_panel.size = Vector2(600, 62)
+	_panel = PanelContainer.new()
+	_panel.name = "SessionBadge"
+	_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_panel.offset_left = -16
+	_panel.offset_right = -16
+	_panel.offset_top = -16
+	_panel.offset_bottom = -16
+	_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.03, 0.07, 0.085, 0.86)
-	style.border_color = Color("3f5b60")
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(8)
+	style.bg_color = Color(0.055, 0.075, 0.075, 0.90)
+	style.border_color = Color("a68a59")
+	style.border_width_left = 2
+	style.content_margin_left = 12
+	style.content_margin_right = 11
+	style.content_margin_top = 3
+	style.content_margin_bottom = 4
 	_panel.add_theme_stylebox_override("panel", style)
 	_panel.visible = false
 	add_child(_panel)
-	var font := SystemFont.new()
-	font.font_names = PackedStringArray(["Bahnschrift", "Segoe UI"])
+	var lines := VBoxContainer.new()
+	lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lines.add_theme_constant_override("separation", 1)
+	_panel.add_child(lines)
 	_state_label = Label.new()
-	_state_label.position = Vector2(18, 8)
-	_state_label.size = Vector2(564, 22)
+	_state_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_state_label.add_theme_font_size_override("font_size", 16)
 	_state_label.add_theme_color_override("font_color", TEAL)
-	_state_label.add_theme_font_override("font", font)
-	_panel.add_child(_state_label)
+	_state_label.add_theme_font_override("font", Ledger.FONT_BODY)
+	lines.add_child(_state_label)
 	_reason_label = Label.new()
-	_reason_label.position = Vector2(18, 32)
-	_reason_label.size = Vector2(564, 24)
-	_reason_label.add_theme_font_size_override("font_size", 13)
+	_reason_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reason_label.add_theme_font_size_override("font_size", 16)
 	_reason_label.add_theme_color_override("font_color", WARN)
-	_reason_label.add_theme_font_override("font", font)
+	_reason_label.add_theme_font_override("font", Ledger.FONT_BODY)
 	_reason_label.visible = false
-	_panel.add_child(_reason_label)
+	lines.add_child(_reason_label)

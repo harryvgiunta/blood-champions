@@ -203,7 +203,7 @@ func _check_abilities_on_the_move() -> void:
 		return
 	# --- the key at a sprint
 	body.stamina = body.max_stamina
-	body.ability.cooldowns.fill(0.0)
+	body.ability.reset()
 	var sprinted := false
 	for _frame in 40:
 		body.update_input(Vector2(0.0, -1.0), true)
@@ -242,7 +242,7 @@ func _check_abilities_on_the_move() -> void:
 	await _wait_ready()
 	await _wait_floor()
 	body.stamina = body.max_stamina
-	body.ability.cooldowns.fill(0.0)
+	body.ability.reset()
 	body.press_jump(false)
 	airborne = false
 	for _frame in 30:

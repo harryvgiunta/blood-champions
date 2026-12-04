@@ -5,20 +5,17 @@ that told two mercenaries apart was the gear in their hands.  This tool makes th
 band a band:
 
     assets/characters/warband/ironwood_faces.glb      8 faces (head, brows, eyes)
-    assets/characters/warband/ironwood_hair.glb       8 cuts + 3 beards
+    assets/characters/warband/ironwood_hair.glb       7 cuts + 4 beards fitted to 8 faces
     assets/characters/warband/warband_skin_basecolor.png
     assets/characters/warband/warband_shirt_basecolor.png
     assets/characters/warband/warband_shorts_basecolor.png
     assets/characters/warband/warband_hair_basecolor.png
     assets/characters/warband/warband_beard_<style>.png   (RGBA: the beard's own mask)
-    assets/characters/warband/warband_beard_<style>.png
     assets/characters/warband/warband_eye_<n>_basecolor.png
     assets/characters/warband/ironwood_warband_looks.json
 
-Nothing here downloads a source or launches Blender: every variant is derived
-from geometry and textures the repository already ships, so the numbers are
-reproducible and the licence is the one already recorded for the Ranger (CC0
-Quaternius Universal Base Characters -- see ``assets/characters/LICENSE.txt``).
+No downloads or Blender. The Quaternius base is CC0. See assets/characters/LICENSE.txt
+for provenance; the shipped derivatives are CC BY-NC-SA 4.0.
 
 Faces
 -----
@@ -34,38 +31,27 @@ weights, so any of them binds to the live rig by repointing its skin.
 
 Hair and beards
 ---------------
-A short cut is a **thin shell of the skull's own triangles**, a few millimetres
-thick: a buzz cut is the man's head with colour on it, and a smooth proxy bulges
-where a forehead recedes, which made every cut look like the same cap. The
-**afro** - one body, one cut - is the one lofted mass: rings from a crown disc
-down to its own measured hairline, measured off the masked skull, swelling to a
-cloud and settling flush onto the skin at the edge. Sealed matters: an open shell of the head's triangles leaves a rim that
-gapes at the temples and, drawn double-sided, shades itself into a black band;
-loose locks - tried first as tubes and then as cards - read as spikes stuck to a
-skull. The afro is this same construction with the volume of a cloud.
-
-A beard is a sheet laid over the jaw and cut out by its own **alpha design**, not
-by a shell of the head's triangles: at 2,864 triangles a triangle edge is a saw
-tooth, so the silhouette comes from a texture. The design draws what a beard is -
-a cheek line that leaves the cheek clear, an arched moustache over the upper lip,
-an open mouth, and a bottom edge on the jawline so the throat stays shaved. Both
-bind rigidly to ``Head``, because hair rides a skull - it does not deform with a
-jaw.
+The worn grooms are made by scalp_groom.py and warband_facial_groom.py from
+the actual exported Face<N>_Skin positions. Each haircut follows its wearer's
+part, crown and ear line; each beard has eight fittings sharing one PBR set.
+No geometry for bare/none. The single effective influence is the Head joint.
 
 Surfaces
 --------
-Skin, shirt and shorts ship as *veiled* maps: the authored detail divided by the
-base colour that carries it, so a body's tone is one ``albedo_color`` multiply
-and eight bodies share one texture.  Palette entry 0 of each material is the
-measured base, so an untinted mercenary still looks exactly as it shipped; the
-rest of the palette is the variation.  Normals stay the artist's.
+The worn field layers are painted in bind-space onto the shipped Naked set's UV
+charts by ``warband_field_outfit.py``. The established skin, brow, iris and
+cloth maps are independent of the embedded groom PBR sets.
 
 Usage:
     python tools/prepare_warband_looks.py
+    python tools/prepare_warband_looks.py --field-outfit   # only the four runtime maps
+    python tools/prepare_warband_looks.py --groom-only     # no changes to faces/outfit/eyes
 """
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import io
 import json
 import math
@@ -80,6 +66,8 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 from glb_animation_merge import read_glb, write_glb  # noqa: E402
+from warband_field_outfit import cut_hair, field_maps  # noqa: E402
+from scalp_groom import HAIR_STYLES, build_hair, hair_maps  # noqa: E402
 
 ROOT = TOOLS.parent
 RANGER = ROOT / "assets" / "characters" / "ironwood_ranger.glb"
@@ -388,206 +376,10 @@ class Builder:
         return int(sum(len(tri) for tri in self.tri))
 
 
-def boundary_edges(tris: np.ndarray) -> np.ndarray:
-    """The directed edges of a triangle set that appear exactly once."""
-    directed = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
-    unique, inverse, counts = np.unique(np.sort(directed, axis=1), axis=0,
-                                        return_inverse=True, return_counts=True)
-    del unique
-    return directed[counts[inverse] == 1]
-
-
-def tube(path: np.ndarray, radii: np.ndarray, sides: int = 6, uv_scale: float = 5.0,
-         flatten: np.ndarray | None = None) -> Builder:
-    """A capped tube swept along ``path`` with one radius per ring."""
-    builder = Builder()
-    rings = []
-    for index in range(len(path)):
-        if index == 0:
-            tangent = path[1] - path[0]
-        elif index == len(path) - 1:
-            tangent = path[-1] - path[-2]
-        else:
-            tangent = path[index + 1] - path[index - 1]
-        tangent = tangent / max(float(np.linalg.norm(tangent)), 1e-9)
-        helper = np.array([1.0, 0.0, 0.0]) if abs(tangent[0]) < 0.9 else np.array([0.0, 0.0, 1.0])
-        side = np.cross(tangent, helper)
-        side /= max(float(np.linalg.norm(side)), 1e-9)
-        up = np.cross(side, tangent)
-        up /= max(float(np.linalg.norm(up)), 1e-9)
-        ring = []
-        for step in range(sides):
-            angle = math.tau * step / sides
-            direction = np.cos(angle) * side + np.sin(angle) * up
-            if flatten is not None:
-                direction = direction * flatten
-            ring.append(path[index] + direction * radii[index])
-        ring = np.array(ring)
-        normal = ring - path[index]
-        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
-        uv = np.array([[step / sides, index / max(len(path) - 1, 1) * uv_scale]
-                       for step in range(sides)])
-        rings.append(builder.add(ring, normal, uv))
-    for index in range(len(path) - 1):
-        for step in range(sides):
-            nxt = (step + 1) % sides
-            builder.face([rings[index] + step, rings[index] + nxt,
-                          rings[index + 1] + nxt, rings[index + 1] + step])
-    builder.face([rings[0] + step for step in range(sides)][::-1])
-    builder.face([rings[-1] + step for step in range(sides)])
-    return builder
-
-
-def lump(centre: np.ndarray, radius: float, sides: int = 14, rings: int = 8,
-         squash: float = 1.0) -> Builder:
-    """A lumpy ellipsoid: buns, topknots and braid ends."""
-    builder = Builder()
-    rows = []
-    for ring in range(rings + 1):
-        phi = math.pi * ring / rings
-        points = []
-        for step in range(sides):
-            theta = math.tau * step / sides
-            direction = np.array([math.sin(phi) * math.cos(theta),
-                                  math.cos(phi) * squash,
-                                  math.sin(phi) * math.sin(theta)])
-            wobble = 0.88 + 0.12 * math.sin(theta * 3.0 + ring * 1.7) * math.cos(phi * 2.0)
-            points.append(centre + direction * radius * wobble)
-        points = np.array(points)
-        normal = points - centre
-        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
-        uv = np.array([[step / sides, ring / rings] for step in range(sides)])
-        rows.append(builder.add(points, normal, uv))
-    for ring in range(rings):
-        for step in range(sides):
-            nxt = (step + 1) % sides
-            builder.face([rows[ring] + step, rows[ring] + nxt,
-                          rows[ring + 1] + nxt, rows[ring + 1] + step])
-    return builder
-
-
-def merge(parts: list[Builder]) -> Builder:
-    out = Builder()
-    for part in parts:
-        pos, nrm, uv, tri = part.arrays()
-        base = out.add(pos, nrm, uv)
-        out.tri.append(tri + base)
-    return out
-
-
-def shell(position: np.ndarray, normal: np.ndarray, tris: np.ndarray, mask,
-          thickness, uv_scale=(1.0, 9.0), rim: bool = True,
-          centroid: bool = False, uv_fn=None, fringe: float = 0.0) -> Builder:
-    """A closed offset shell over the masked triangles, with a rim wall."""
-    if centroid:
-        keep = mask(position[tris].mean(axis=1))
-    else:
-        keep = mask(position)[tris].all(axis=1)
-    chosen = tris[keep]
-    if not len(chosen):
-        raise RuntimeError("shell mask selected no triangles")
-    used, inverse = np.unique(chosen, return_inverse=True)
-    inner_tris = inverse.reshape(-1, 3)
-    base_pos = position[used]
-    base_nrm = normal[used]
-    thick = thickness(base_pos) if callable(thickness) else np.full(len(base_pos), float(thickness))
-    close = np.minimum(thick * 0.35, 0.0018)
-    outer_pos = base_pos + base_nrm * thick[:, None]
-    inner_pos = base_pos - base_nrm * close[:, None]
-
-    if uv_fn is not None:
-        keep_uv = uv_fn(base_pos)
-    elif uv_scale is None:
-        keep_uv = None
-    else:
-        # One wrap around the skull: the strand texture is periodic in u, so a
-        # single wrap is seamless, while three wrapped copies put a hard seam at
-        # every third of the head and read as chevrons of milled wood.
-        angle = np.arctan2(base_pos[:, 0], base_pos[:, 2] - 0.02)
-        keep_uv = np.stack([(angle / math.tau + 0.5) % 1.0,
-                            (base_pos[:, 1] * uv_scale[1]) % 1.0], axis=1)
-
-    builder = Builder()
-    # The inner surface is never seen -- the head is inside it -- so only the
-    # rim is built: the outer skin plus the wall that closes it onto the skull.
-    inner_base = builder.add(inner_pos, -base_nrm, keep_uv)
-    outer_base = builder.add(outer_pos, base_nrm, keep_uv)
-    for tri in inner_tris:
-        builder.face(outer_base + tri)
-    if rim:
-        for edge in boundary_edges(inner_tris):
-            a, b = int(edge[0]), int(edge[1])
-            builder.face([inner_base + b, inner_base + a, outer_base + a, outer_base + b])
-    if fringe > 0.0:
-        # A ragged edge: one tapered flap per boundary edge, hanging off it. This
-        # is what a hairline looks like - tresses of unequal length over the skin -
-        # and it is the difference between a head of hair and a cap.
-        for edge in boundary_edges(inner_tris):
-            a, b = int(edge[0]), int(edge[1])
-            mid = 0.5 * (outer_pos[a] + outer_pos[b])
-            grain = 0.5 + 0.5 * math.sin(mid[0] * 173.0 + mid[2] * 91.0 + mid[1] * 47.0)
-            drop = fringe * (0.30 + 0.90 * grain)
-            outward = (base_nrm[a] + base_nrm[b]) * 0.5
-            tip = mid + np.array([0.0, -drop, 0.0]) + outward * (fringe * 0.30)
-            tip_normal = outward / max(float(np.linalg.norm(outward)), 1e-9)
-            tip_uv = (keep_uv[a] + keep_uv[b]) * 0.5 if keep_uv is not None else (0.0, 0.0)
-            tip_index = builder.add(tip[None, :], tip_normal[None, :],
-                                   np.array([tip_uv], dtype=np.float64))
-            builder.face([outer_base + a, outer_base + b, tip_index])
-    return builder
-
-
 # --- styles -----------------------------------------------------------------
 
 
-## Cuts are *skull-fitted*: a thin cap whose thickness grows over the crown, a
-## ragged hairline, and, on the three long ones, a sheer that thickens as it
-## falls toward the nape. Nothing is grown on a stalk, because a 2 cm tube bound
-## rigidly to a head reads as a rod stuck to a skull, not as hair.
-## Eight cuts, one man each, and only one of them is a mass of hair. The short ones
-## are *thin* - a few millimetres of shell that hugs the skull, so the silhouette is
-## the man's own head and the cut reads as a shaved or cropped head rather than as a
-## puff. The order is fixed: index 5 is the afro, because that is the body it has
-## always been worn by.
-## Eight cuts, one man each, and only one of them is a mass of hair. The thin ones
-## are wrapped on the skull itself - a buzz cut has to be the man's own head with
-## colour on it - and the order is fixed: index 5 is the afro, the body that has
-## always worn it.
-HAIR_STYLES = [
-    {"name": "Bare", "bare": True},
-    {"name": "Buzz", "front": 0.048, "side": -0.026, "back": -0.078, "base": 0.0034,
-     "crown": 0.0046, "bump": 0.5},
-    {"name": "Crop", "front": 0.058, "side": -0.030, "back": -0.086, "base": 0.0064,
-     "crown": 0.0090, "bump": 0.7},
-    {"name": "Fringe", "front": 0.028, "side": -0.034, "back": -0.088, "base": 0.0080,
-     "crown": 0.0108, "bump": 0.8, "seed": 23},
-    {"name": "Widow", "front": 0.078, "side": -0.020, "back": -0.076, "base": 0.0056,
-     "crown": 0.0078, "bump": 0.6, "seed": 31},
-    # The one afro, on the body that wears it.
-    {"name": "Afro", "front": 0.054, "side": -0.030, "back": -0.092, "base": 0.026,
-     "crown": 0.040, "bump": 2.4, "mass": True, "seed": 53},
-    # A mop: unkempt, thicker than a crop and low all the way round.
-    {"name": "Mop", "front": 0.034, "side": -0.040, "back": -0.100, "base": 0.0125,
-     "crown": 0.0165, "bump": 1.4, "seed": 47},
-    # A bob: the hairline drops to the nape and the hair gathers there.
-    {"name": "Bob", "front": 0.050, "side": -0.048, "back": -0.140, "base": 0.0135,
-     "crown": 0.0185, "fall": 0.016, "bump": 1.2, "seed": 71},
-]
-
-## Beards are cut out of a sheet laid over the jaw, not grown as a shell of the
-## head's own triangles: a triangle edge at this mesh's density is a saw tooth, so
-## the silhouette has to come from a mask the texture can round off.
-## Beards are *shaped*, the way a barber shapes one: a cheek line that keeps the
-## cheek clear, a moustache over the upper lip, an open mouth, and a clean line
-## under the jaw - never hair round the throat. `shape` names the design the mask
-## draws; `stubble` cuts the same shape into a broken, thinning edge.
-BEARD_STYLES = [
-    {"name": "None"},
-    {"name": "Moustache", "shape": "moustache", "thickness": 0.0045},
-    {"name": "Stubble", "shape": "full", "thickness": 0.0028, "stubble": True},
-    {"name": "Chinstrap", "shape": "chinstrap", "thickness": 0.0050},
-    {"name": "Full", "shape": "full", "thickness": 0.0065},
-]
+BEARD_STYLES = [{"name": name} for name in ("None", "Moustache", "Stubble", "Chinstrap", "Full")]
 
 ## Eight entries per palette: the warband deploys at most eight bodies, and the
 ## rig walks each palette by id, so a full deployment fields eight different skins,
@@ -607,324 +399,6 @@ TONES = {
              "#8f8b86", "#cfc3ad"],
 }
 EYE_TONES = ["#6b4a2a", "#7a6a33", "#4d6b45", "#557084", "#2f2a26"]
-
-
-def hair_line(head: Head, style: dict, position: np.ndarray) -> np.ndarray:
-    """Where this cut's hairline crosses each vertex, as an absolute height."""
-    eyes_y = float(head.eye_centre[1])
-    front = eyes_y + style["front"]
-    side = eyes_y + style["side"]
-    back = eyes_y + style["back"]
-    facing = np.cos(np.arctan2(position[:, 0], position[:, 2]))
-    line = np.where(facing > 0.0,
-                    side + (front - side) * smoothstep(0.15, 0.85, facing),
-                    side + (back - side) * smoothstep(0.15, 0.9, -facing))
-    line = line - 0.010 * (1.0 - np.abs(facing))
-    # A real hairline is a ragged line, not a lathe cut: two harmonics around the
-    # skull keep the edge from reading as the rim of a skullcap.
-    angle = np.arctan2(position[:, 0], position[:, 2])
-    return line + 0.0055 * np.sin(angle * 7.0 + 1.3) + 0.0028 * np.sin(angle * 13.0 + 0.7)
-
-
-def hair_mask(head: Head, style: dict):
-    burn = float(style.get("burn", 0.020))
-
-    def mask(position: np.ndarray) -> np.ndarray:
-        line = hair_line(head, style, position)
-        above = (position[:, 1] > line) & (position[:, 1] < head.top + 0.02)
-        # Sideburns: a short drop in front of the ear, which is what stops the cut
-        # from reading as a clean circle drawn on the skull.
-        burns = (np.abs(position[:, 0]) > 0.056) & (position[:, 2] > 0.0) \
-            & (position[:, 1] > line - burn)
-        return above | burns
-
-    return mask
-
-
-def scalp_rim(head: Head, mask) -> tuple[np.ndarray, np.ndarray]:
-    tris = head.part["head"]["indices"].reshape(-1, 3)
-    keep = mask(head.part["head"]["position"])[tris].all(axis=1)
-    chosen = tris[keep]
-    if not len(chosen):
-        return np.zeros((0, 3)), np.zeros((0, 3))
-    used = np.unique(boundary_edges(chosen))
-    return head.part["head"]["position"][used], head.part["head"]["normal"][used]
-
-
-def skull_frame(head: Head) -> tuple[np.ndarray, np.ndarray]:
-    """The skull as an ellipsoid, used to loft a hair mass over the head.
-
-    The head mesh is only 2,864 triangles, so a card laid on its own surface
-    inherits every facet. The fitted ellipsoid is smooth, and it is what makes the
-    cards read as hair rather than as more of the mesh.
-    """
-    verts = head.part["head"]["position"]
-    upper = verts[verts[:, 1] > head.chin_y + 0.004]
-    centre = (upper.min(axis=0) + upper.max(axis=0)) * 0.5
-    radii = (upper.max(axis=0) - upper.min(axis=0)) * 0.5 * 0.96
-    return centre, radii
-
-
-def skull_point(centre: np.ndarray, radii: np.ndarray, theta: float, azimuth: float,
-                offset: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """A point on the fitted skull, its outward direction, and its width tangent."""
-    direction = np.array([np.sin(theta) * np.sin(azimuth),
-                          np.cos(theta),
-                          np.sin(theta) * np.cos(azimuth)])
-    point = centre + direction * radii
-    outward = direction * radii
-    outward /= max(float(np.linalg.norm(outward)), 1e-9)
-    tangent = np.array([np.cos(azimuth), 0.0, -np.sin(azimuth)])
-    tangent /= max(float(np.linalg.norm(tangent)), 1e-9)
-    return point + outward * offset, outward, tangent
-
-
-def hair_extent(head: Head, style: dict, bins: int = 48) -> np.ndarray:
-    """The lowest point of this cut, per azimuth round the head.
-
-    The ellipsoid is a smooth proxy for laying hair on, but it is not the head:
-    its forehead is not the head's. So how far a cut reaches is measured on the
-    *masked triangles themselves*, then smoothed into a table the loft and the
-    cards both read.
-    """
-    verts = head.part["head"]["position"]
-    inside = hair_mask(head, style)(verts)
-    azimuth = np.arctan2(verts[inside, 0], verts[inside, 2])
-    height = verts[inside, 1]
-    index = ((azimuth + math.pi) / math.tau * bins).astype(int) % bins
-    table = np.full(bins, float(head.top))
-    for slot in range(bins):
-        column = height[index == slot]
-        if column.size:
-            table[slot] = float(column.min())
-    for _ in range(2):
-        table = 0.5 * table + 0.25 * (np.roll(table, 1) + np.roll(table, -1))
-    return table
-
-
-def extent_at(table: np.ndarray, azimuth: float) -> float:
-    bins = len(table)
-    position = ((azimuth + math.pi) / math.tau * bins) % bins
-    low = int(math.floor(position))
-    frac = position - low
-    return float(table[low % bins] * (1.0 - frac) + table[(low + 1) % bins] * frac)
-
-
-def theta_for_height(centre: np.ndarray, radii: np.ndarray, height: float) -> float:
-    cosine = np.clip((height - centre[1]) / max(float(radii[1]), 1e-6), -1.0, 1.0)
-    return float(np.arccos(cosine))
-
-
-def build_cap(head: Head, style: dict) -> Builder:
-    """A short cut: a thin shell of the skull itself.
-
-    This has to follow the *head*, not the ellipsoid the afro is lofted on. A
-    smooth proxy bulges forward where a forehead recedes and rounds off where a
-    crown is flat, and at a few millimetres of hair that bulge is the whole
-    silhouette - which is what made every short cut read as a helmet. Wrapped on
-    the head's own triangles, the cut's outline is the man's own head.
-    """
-    mask = hair_mask(head, style)
-    chin, top = head.chin_y, head.top
-    base, crown = float(style["base"]), float(style["crown"])
-    fall = float(style.get("fall", 0.0))
-    bump = float(style.get("bump", 1.0))
-    back_line = float(head.eye_centre[1]) + float(style["back"])
-
-    def thickness(position: np.ndarray) -> np.ndarray:
-        line = hair_line(head, style, position)
-        edge = smoothstep(line + 0.0015, line + 0.016, position[:, 1])
-        share = np.clip((position[:, 1] - chin) / max(top - chin, 1e-6), 0.0, 1.0)
-        value = base * (0.35 + 0.65 * edge) + crown * smoothstep(0.35, 1.0, share)
-        if fall > 0.0:
-            facing = np.cos(np.arctan2(position[:, 0], position[:, 2]))
-            backness = np.clip(-facing, 0.0, 1.0)
-            drop = 1.0 - smoothstep(back_line, back_line + 0.085, position[:, 1])
-            value = value + fall * backness * backness * backness * drop
-        clump = bump * (0.0022 * np.sin(position[:, 0] * 26.0 + position[:, 1] * 12.0)
-                        + 0.0016 * np.sin(position[:, 2] * 23.0 - position[:, 1] * 15.0))
-        return value + edge * clump
-
-    return shell(head.part["head"]["position"], head.part["head"]["normal"],
-                 head.part["head"]["indices"].reshape(-1, 3), mask, thickness, rim=False)
-
-
-def build_mass(head: Head, style: dict) -> Builder:
-    """A whole head of hair: one closed cloud lofted above the skull.
-
-    Rings from a crown disc down to the cut's own measured hairline, swelling to
-    the cut's volume and settling flush onto the skin at the edge, so the volume is
-    sealed and there is no rim to gape.
-    """
-    centre, radii = skull_frame(head)
-    extent = hair_extent(head, style)
-    columns = int(style.get("columns", 30))
-    rows = int(style.get("rows", 12))
-    mass = float(style["base"]) + float(style["crown"]) * 0.5
-    bump = float(style.get("bump", 1.0))
-    theta_top = 0.10
-    rng = np.random.default_rng(int(style.get("seed", 53)))
-    lumps = [(rng.random() * math.tau, 2.0 + rng.random() * 3.0, rng.random())
-             for _ in range(6)]
-
-    def offset(azimuth: float, theta: float, tuck: float) -> float:
-        value = mass * (1.0 - tuck) + 0.0004 * tuck
-        for phase, harmonic, weight in lumps:
-            value += 0.0026 * bump * weight * math.sin(theta * harmonic
-                                                        + azimuth * 2.0 + phase)
-        return value
-
-    builder = Builder()
-    grid = []
-    for row in range(rows + 1):
-        v = row / rows
-        tuck = smoothstep(0.78, 1.0, v)
-        line = []
-        for column in range(columns + 1):
-            azimuth = -math.pi + math.tau * column / columns
-            bottom = extent_at(extent, azimuth)
-            theta_cut = max(theta_for_height(centre, radii, bottom), theta_top + 0.08)
-            theta = theta_top + (theta_cut - theta_top) * min(v / 0.78, 1.0)
-            point, outward, _tangent = skull_point(
-                centre, radii, theta, azimuth, offset(azimuth, theta, tuck))
-            line.append(builder.add(point[None, :], outward[None, :],
-                                    np.array([[column / columns, v]], dtype=np.float64)))
-        grid.append(line)
-    for row in range(rows):
-        for column in range(columns):
-            builder.face([grid[row][column + 1], grid[row][column],
-                          grid[row + 1][column], grid[row + 1][column + 1]])
-    crown_point, crown_outward, _t = skull_point(centre, radii, theta_top, 0.0, mass)
-    crown = builder.add(crown_point[None, :], crown_outward[None, :],
-                        np.array([[0.5, 0.0]], dtype=np.float64))
-    for column in range(columns):
-        builder.face([crown, grid[0][column], grid[0][column + 1]])
-    return builder
-
-
-def build_hair(head: Head, style: dict) -> Builder:
-    """One cut. Only the afro is a cloud; every other cut is a thin skull shell."""
-    if style.get("bare") or "base" not in style:
-        return Builder()
-    if style.get("mass"):
-        return build_mass(head, style)
-    return build_cap(head, style)
-
-
-# --- beards: a shaped sheet over the jaw -----------------------------------
-
-## How far around the head the beard sheet reaches, and how far past the beard
-## region it runs so the cut is always inside geometry.
-BEARD_ARC = 1.30
-BEARD_MARGIN = 0.030
-
-
-def beard_shape(style: dict, head: Head, angle: np.ndarray,
-                y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The beard's design, drawn in (angle round the face, height).
-
-    This is the part that makes a beard look like a beard and not like a smear:
-    a cheek line that leaves the cheek clear, a moustache over the upper lip, a
-    mouth opening, and a bottom edge that follows the jaw so the throat stays
-    shaved.
-    """
-    shape = str(style.get("shape", "full"))
-    aa = np.abs(angle)
-    mouth_y = float(head.mouth[1])
-    # A cheek line that climbs toward the ears, and a jaw line that does too, so
-    # the hair stops where a razor would stop.
-    cheek = 1.6402 + 0.0340 * smoothstep(0.15, 1.05, aa)
-    jaw = 1.5832 + 0.0300 * smoothstep(0.05, 0.95, aa)
-    inside = (y < cheek) & (y > jaw) & (aa < 1.12)
-    if shape == "moustache":
-        # An arch under the nose with tips that fall at the corners - the shape a
-        # moustache actually has, rather than a bar across the lip.
-        share = np.clip(aa / 0.52, 0.0, 1.0)
-        top = mouth_y + 0.0145 - 0.0022 * share * share
-        bottom = mouth_y + 0.0044 + 0.0068 * share * share
-        inside = (y < top) & (y > bottom) & (aa < 0.52)
-    elif shape == "chinstrap":
-        inside = (y < jaw + 0.0205) & (y > jaw - 0.0035) & (aa < 1.06)
-    # The mouth is open in every design: a beard frames a mouth.
-    hole = (((y - mouth_y) / 0.0102) ** 2 + (aa / 0.40) ** 2) < 1.0
-    inside = inside & ~hole
-    # Thinning out at the very edge, so the border is a fade and not a cut.
-    border = np.minimum(np.minimum(cheek - y, y - jaw) / 0.006,
-                        (1.12 - aa) / 0.09)
-    return inside, np.clip(border, 0.0, 1.0)
-
-
-def beard_patch_mask(head: Head, style: dict) -> callable:
-    """The sheet's own extent: everything the design could possibly cover."""
-    def mask(position: np.ndarray) -> np.ndarray:
-        angle = np.arctan2(position[:, 0], position[:, 2])
-        y = position[:, 1]
-        return (y > 1.5690) & (y < 1.6930) & (np.abs(angle) < BEARD_ARC)
-
-    return mask
-
-
-def beard_patch_uv(head: Head, style: dict) -> callable:
-    def uv(position: np.ndarray) -> np.ndarray:
-        angle = np.arctan2(position[:, 0], position[:, 2])
-        return np.stack([angle / (2.0 * BEARD_ARC) + 0.5,
-                         np.clip((1.6930 - position[:, 1]) / (1.6930 - 1.5690), 0.0, 1.0)],
-                        axis=1)
-
-    return uv
-
-
-def beard_texture(head: Head, style: dict, size: int = 256) -> np.ndarray:
-    """The beard's design, as alpha over a strand map.
-
-    The silhouette lives in the texture, so the cut is as smooth as a texel and
-    never the stair-step of the head mesh's triangles. The strands run down the
-    sheet; the colour comes from the tint, so one map serves every hair colour.
-    """
-    rng = np.random.default_rng(5)
-    u = (np.arange(size) + 0.5) / size
-    v = (np.arange(size) + 0.5) / size
-    angle = (u - 0.5) * 2.0 * BEARD_ARC
-    y = (1.6930 - v * (1.6930 - 1.5690))
-    a = angle[None, :].repeat(size, axis=0)
-    yy = y[:, None].repeat(size, axis=1)
-    inside, border = beard_shape(style, head, a, yy)
-    alpha = inside.astype(np.float64) * (0.35 + 0.65 * border)
-    if style.get("stubble"):
-        # Short hair is a thinning edge all over, not a solid slab.
-        alpha = alpha * (0.45 + 0.75 * rng.random((size, size)))
-    for _ in range(2):
-        alpha = 0.25 * (np.roll(alpha, 1, axis=0) + np.roll(alpha, -1, axis=0)
-                        + np.roll(alpha, 1, axis=1) + np.roll(alpha, -1, axis=1))
-    alpha = np.clip((alpha - 0.34) / 0.30, 0.0, 1.0)
-    # Strands: fine grain that runs down the sheet, kept low so it reads as hair
-    # rather than as lines drawn on a face.
-    strands = np.zeros((size, size))
-    for frequency, amplitude in ((23, 0.42), (41, 0.28), (79, 0.16)):
-        phase = rng.random(frequency) * math.tau
-        strands += np.sin(math.tau * u[None, :] * frequency + phase[:, None]).sum(axis=0)             * amplitude / 2.0
-    grain = 0.80 + 0.14 * strands + 0.06 * rng.random((size, size))
-    rgb = np.repeat(np.clip(grain, 0.0, 1.0)[:, :, None], 3, axis=2)
-    return np.concatenate([rgb, alpha[:, :, None]], axis=2)
-
-
-def build_beard(head: Head, style: dict) -> Builder:
-    """A sheet laid over the jaw, cut by its own design."""
-    tris = head.part["head"]["indices"].reshape(-1, 3)
-    position = head.part["head"]["position"]
-    offset = float(style["thickness"])
-    builder = shell(position, head.part["head"]["normal"], tris,
-                    beard_patch_mask(head, style), offset, rim=False,
-                    uv_fn=beard_patch_uv(head, style))
-    # A little unevenness so the sheet is hair lying on a jaw, not glass.
-    pos, nrm, uv, tri = builder.arrays()
-    ripple = 0.0011 * np.sin(pos[:, 0] * 210.0 + pos[:, 1] * 120.0) \
-        + 0.0008 * np.sin(pos[:, 2] * 180.0 - pos[:, 1] * 90.0)
-    pos = pos + nrm * ripple[:, None]
-    out = Builder()
-    out.add(pos, nrm, uv)
-    out.tri.append(tri)
-    return out
 
 
 def veiled(rgb_u8: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1033,9 +507,12 @@ def write_asset(path: Path, head: Head, pieces: list[dict], images: list[tuple[s
                     "baseColorTexture": {"index": int(spec["albedo"])}}}
         if "normal" in spec:
             item["normalTexture"] = {"index": int(spec["normal"])}
+        if "orm" in spec:
+            orm = {"index": int(spec["orm"])}
+            item["pbrMetallicRoughness"]["metallicRoughnessTexture"] = orm
+            item["occlusionTexture"] = orm
         if spec.get("alpha"):
-            # A beard's silhouette is its texture, so the cut is a texel and not a
-            # triangle edge.
+            # Depth-writing cutout: fine tips, no alpha-sort dependency.
             item["alphaMode"] = "MASK"
             item["alphaCutoff"] = 0.5
         material_docs.append(item)
@@ -1077,29 +554,111 @@ def iris_variants(rgb_u8: np.ndarray) -> list[np.ndarray]:
     return out
 
 
-def main() -> int:
-    OUT.mkdir(parents=True, exist_ok=True)
-    head = Head()
-
-    # -- surfaces -----------------------------------------------------------
+def field_surfaces():
     skin_body, skin_base = veiled(np.asarray(Image.open(SKIN_ATLAS).convert("RGB")))
     skin_head = np.asarray(Image.fromarray(
         np.clip(np.round(skin_body * 255.0), 0, 255).astype(np.uint8))
         .resize((1024, 1024), Image.LANCZOS)).astype(np.float64) / 255.0
     shirt, shirt_base = veiled(np.asarray(Image.open(SHIRT_ATLAS).convert("RGB")))
     shorts, shorts_base = veiled(np.asarray(Image.open(SHORTS_ATLAS).convert("RGB")))
-    save_png(OUT / "warband_skin_head_basecolor.png", skin_head)
+    doc, blob = read_glb(ARMOUR / "ironwood_naked.glb")
+    skin_body, shirt, shorts = field_maps(doc, blob, read_accessor, skin_body, shirt, shorts)
     save_png(OUT / "warband_skin_basecolor.png", skin_body)
     save_png(OUT / "warband_shirt_basecolor.png", shirt)
     save_png(OUT / "warband_shorts_basecolor.png", shorts)
-    save_png(OUT / "warband_hair_basecolor.png", hair_albedo())
-    beard_textures = {}
-    for beard in BEARD_STYLES:
-        if beard["name"] == "None":
-            continue
-        pixels = beard_texture(head, beard)
-        beard_textures[beard["name"]] = pixels
-        save_png(OUT / ("warband_beard_%s.png" % beard["name"].lower()), pixels)
+    save_png(OUT / "warband_hair_basecolor.png", cut_hair())
+    return skin_head, skin_base, shirt_base, shorts_base
+
+
+def write_groom(head: Head, meta: dict) -> None:
+    from warband_facial_groom import build_beard, beard_maps, GROOM_METADATA
+
+    doc, blob = read_glb(FACES_GLB)
+    source = {node["name"]: doc["meshes"][node["mesh"]]["primitives"][0]
+              for node in doc["nodes"] if "mesh" in node}
+    faces = []
+    for i in range(len(FACE_VARIANTS)):
+        prim = source[f"Face{i+1}_Skin"]
+        if not np.array_equal(accessor_data(doc, blob, prim["indices"]), head.part["head"]["indices"]):
+            raise ValueError(f"Face{i+1}_Skin has incompatible scalp topology")
+        faces.append(accessor_data(doc, blob, prim["attributes"]["POSITION"]).astype(np.float64))
+
+    pieces, images, materials, textures, measurements = [], [], [], [], {}
+
+    def material(name, prefix, maps):
+        first = len(images)
+        for suffix, pixels in zip(("Pigment", "Normal", "ORM"), maps, strict=True):
+            ident = prefix + "_" + suffix
+            images.append((ident, png_bytes(pixels)))
+            textures.append({"image": ident, "size": [pixels.shape[1], pixels.shape[0]]})
+        materials.append({"name": name, "albedo": first, "normal": first+1, "orm": first+2,
+                          "roughness": 1., "alpha": True, "double_sided": False})
+        return len(materials)-1
+
+    def add(name, surface, builder, face):
+        p, n, uv, tris = builder.arrays()
+        if len(tris.reshape(-1)) % 3 or not (np.isfinite(p).all() and np.isfinite(n).all()
+                                               and np.isfinite(uv).all()):
+            raise ValueError(f"Invalid groom geometry for {name}")
+        pieces.append({"name": name, "builder": builder, "material": surface, "rigid": True})
+        measurements[name] = {"fit": f"Face{face+1}_Skin", "vertices": len(p),
+                              "triangles": tris.size//3, "bounds_m": [p.min(axis=0).round(6).tolist(),
+                                                                      p.max(axis=0).round(6).tolist()]}
+        if hasattr(builder, "support_clearance_mm"):
+            measurements[name]["min_support_clearance_mm_at_centres_and_edges"] = builder.support_clearance_mm
+
+    hair_mat = material("Warband_Hair_Mass", "Warband_Scalp", hair_maps())
+    for index, style in enumerate(HAIR_STYLES):
+        if not style.get("bare"):
+            # WarbandLooks.profile_for chooses (face+2)%8, so a cut has one
+            # real wearer even as the roster wraps. Beards are independent.
+            face = (index - 2) % len(faces)
+            add("Hair_" + style['name'], hair_mat, build_hair(head, style, faces[face], Builder), face)
+    for style in BEARD_STYLES[1:]:
+        maps = beard_maps(head, style)
+        prefix = "Warband_Beard_" + style['name']
+        mat = material("Warband_Beard", prefix, maps)
+        save_png(OUT / ("warband_beard_%s.png" % style['name'].lower()), maps[0])
+        for i, face in enumerate(faces):
+            add(f"Beard_{style['name']}_Face{i+1}", mat, build_beard(head, style, face, Builder), i)
+
+    stats = write_asset(HAIR_GLB, head, pieces, images, materials)
+    meta["files"][HAIR_GLB.name] = stats
+    meta["hair"] = HAIR_STYLES
+    meta["beards"] = BEARD_STYLES
+    meta["groom"] = {
+        "command": "python tools/prepare_warband_looks.py --groom-only",
+        "requires": ["Python 3.10+", "numpy", "Pillow", FACES_GLB.name, RANGER.name],
+        "fit_source_sha256": hashlib.sha256(FACES_GLB.read_bytes()).hexdigest(),
+        "authors": ["tools/scalp_groom.py", "tools/warband_facial_groom.py"],
+        "licence": "Shipped derivatives CC BY-NC-SA 4.0; Quaternius CC0 inputs, assets/characters/LICENSE.txt",
+        "basis": "metres, +Y up, +Z forward; Ranger bind-space, rigid Head; no clips",
+        "import": "Embedded images, generated tangents, named skins; retain the imported cutout materials when tinting",
+        "channels": "RGBA sRGB pigment and linear coverage; glTF tangent normal (+Y); linear ORM (AO, roughness, metal=0)",
+        "facial": GROOM_METADATA, "textures": textures, "pieces": measurements,
+    }
+    META.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    print(f"WARBAND_GROOM {stats['meshes']} meshes, {stats['triangles']} triangles in library, {stats['bytes']} bytes")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--field-outfit", action="store_true")
+    group.add_argument("--groom-only", action="store_true")
+    args = parser.parse_args()
+    if args.groom_only:
+        write_groom(Head(), json.loads(META.read_text(encoding="utf-8")))
+        return 0
+    skin_head, skin_base, shirt_base, shorts_base = field_surfaces()
+    if args.field_outfit:
+        print("WARBAND_FIELD_OUTFIT painted shirt, shorts, skin and hair")
+        return 0
+    head = Head()
+    # The unconfigured face/hair assets keep their original embedded defaults.
+    # An archer with a look uses the external field textures instead.
+    save_png(OUT / "warband_skin_head_basecolor.png", skin_head)
+    default_hair = png_bytes(hair_albedo())
 
     iris_source = np.asarray(Image.open(io.BytesIO(head.image_bytes("T_Eye_Brown")))
                              .convert("RGB"))
@@ -1110,7 +669,7 @@ def main() -> int:
     face_images = [
         ("Warband_Skin_Head", (OUT / "warband_skin_head_basecolor.png").read_bytes()),
         ("Warband_Skin_Normal", head.image_bytes("T_Superhero_Male_Normal")),
-        ("Warband_Hair", (OUT / "warband_hair_basecolor.png").read_bytes()),
+        ("Warband_Hair", default_hair),
         ("Warband_Eye_Normal", head.image_bytes("T_Eye_Normal_png")),
     ] + [("Warband_Eye_%d" % index, (OUT / ("warband_eye_%d_basecolor.png" % index)).read_bytes())
          for index in range(len(EYE_TONES))]
@@ -1144,28 +703,6 @@ def main() -> int:
                                 "weights": source["weights"]})
     face_stats = write_asset(FACES_GLB, head, face_pieces, face_images, face_materials)
 
-    # -- hair ---------------------------------------------------------------
-    hair_images = [("Warband_Hair", (OUT / "warband_hair_basecolor.png").read_bytes())]
-    # One material for every cut: a sealed mass, so no back faces are needed and
-    # the surface cannot shade itself into a black band.
-    hair_materials = [{"name": "Warband_Hair_Mass", "albedo": 0, "roughness": 0.92,
-                       "double_sided": False}]
-    hair_pieces = [{"name": "Hair_%s" % style["name"], "builder": build_hair(head, style),
-                    "material": 0, "rigid": True}
-                   for style in HAIR_STYLES]
-    for style in BEARD_STYLES:
-        if style["name"] == "None":
-            continue
-        pixels = beard_textures[style["name"]]
-        hair_images.append(("Warband_Beard_%s" % style["name"], png_bytes(pixels)))
-        hair_materials.append({"name": "Warband_Beard",
-                               "albedo": len(hair_images) - 1, "roughness": 0.92,
-                               "double_sided": True, "alpha": True})
-        hair_pieces.append({"name": "Beard_%s" % style["name"],
-                            "builder": build_beard(head, style),
-                            "material": len(hair_materials) - 1, "rigid": True})
-    hair_stats = write_asset(HAIR_GLB, head, hair_pieces, hair_images, hair_materials)
-
     # -- metadata -----------------------------------------------------------
     TONES["skin"][0] = hex_of(skin_base)
     TONES["shirt"][0] = hex_of(shirt_base)
@@ -1192,12 +729,10 @@ def main() -> int:
         "veil": {"skin": [round(float(value), 4) for value in skin_base],
                  "shirt": [round(float(value), 4) for value in shirt_base],
                  "shorts": [round(float(value), 4) for value in shorts_base]},
-        "files": {FACES_GLB.name: face_stats, HAIR_GLB.name: hair_stats},
+        "files": {FACES_GLB.name: face_stats},
     }
-    META.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    print("WARBAND_LOOKS faces=%d hair=%d beards=%d face_tris=%d hair_tris=%d"
-          % (len(FACE_VARIANTS), len(HAIR_STYLES), len(BEARD_STYLES) - 1,
-             face_stats["triangles"], hair_stats["triangles"]))
+    write_groom(head, meta)
+    print(f"WARBAND_LOOKS faces={len(FACE_VARIANTS)} face_tris={face_stats['triangles']}")
     return 0
 
 

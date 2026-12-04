@@ -9,7 +9,7 @@ extends Node3D
 ## under the real `PossessionController`, the local soul starts inside the first
 ## of them, and every service the loop needs is a node you can walk up to: the
 ## shared stash chest, the Gold recruiter's booth, the quartermaster's shop, the
-## three keepers' counters (Orla, Brann, Vey), the Weapon Rack and the Start Run
+## three keepers' counters (Orla, Brann, Vey), the Armory and the Start Run
 ## Portal.
 ##
 ## Behind every counter stands a keeper - an armoured humanoid, one of the five
@@ -41,6 +41,7 @@ const Contracts = preload("res://scripts/warband/warband_contracts.gd")
 const WarbandState = preload("res://scripts/warband/warband_state.gd")
 const VoiceScript = preload("res://scripts/audio/voice.gd")
 const FireFx = preload("res://scripts/world/fire_fx.gd")
+const Landmark = preload("res://scripts/warband/town_landmarks.gd")
 const FolkScript = preload("res://scripts/warband/town_folk.gd")
 const GuardScript = preload("res://scripts/warband/town_guard.gd")
 const DressingScript = preload("res://scripts/warband/town_dressing.gd")
@@ -81,10 +82,6 @@ const STASH_POINT := Vector3(-8.0, 0.0, 4.0)
 const RECRUITER_POINT := Vector3(-8.0, 0.0, -6.0)
 const QUARTERMASTER_POINT := Vector3(0.0, 0.0, -12.0)
 const SIGN_POINT := Vector3(2.0, 0.0, 9.0)
-## The run's two fixtures, in the muster ring's line so a fresh body walks out of
-## the fire and straight into them: the rack that opens and binds the pair, and
-## the portal that starts the levels.
-const RACK_POINT := Vector3(5.5, 0.0, -1.5)
 const RUN_PORTAL_POINT := Vector3(0.0, 0.0, -8.0)
 
 ## The paved middle of the square: its size, the size of one laid stone, and how
@@ -200,7 +197,7 @@ var vendor_brann: Node3D
 var vendor_vey: Node3D
 var vendor_menu
 var signpost: Node3D
-var weapon_rack: Node3D
+var armory
 var run_portal: Node3D
 var forge_panel
 ## The keeper `interact_at` resolves by service id (`town_folk.gd`).
@@ -215,10 +212,8 @@ var fire_light: OmniLight3D
 var flame: MeshInstance3D
 var bodies: Array = []
 
-var _stone: StandardMaterial3D
 var _wood: StandardMaterial3D
 var _earth: StandardMaterial3D
-var _ash: StandardMaterial3D
 var _ember: StandardMaterial3D
 var _iron: StandardMaterial3D
 ## Every wall, floor and hall collider in the town, on one body: the village kit
@@ -240,6 +235,7 @@ func _ready() -> void:
 		_build_body_layer()
 	_build_services()
 	_build_wood()
+	WorldEnvironmentKit.budget_practicals(self)
 	if host == null:
 		_build_ui()
 		controller.possession_changed.connect(_on_possession_changed)
@@ -338,10 +334,8 @@ func _unhandled_input(event: InputEvent) -> void:
 # --- the square ------------------------------------------------------------
 
 func _build_materials() -> void:
-	_stone = Geo.material(Color(0.25, 0.235, 0.22), 0.0, 0.92)
 	_wood = Geo.material(Color(0.20, 0.14, 0.09), 0.0, 0.85)
 	_earth = Geo.material(Color(0.12, 0.105, 0.09), 0.0, 0.97)
-	_ash = Geo.material(Color(0.09, 0.08, 0.075), 0.0, 1.0)
 	_iron = Geo.material(Color(0.28, 0.27, 0.26), 0.62, 0.5)
 	_ember = StandardMaterial3D.new()
 	_ember.albedo_color = Color(0.98, 0.62, 0.22)
@@ -349,30 +343,9 @@ func _build_materials() -> void:
 	_ember.emission = Color(1.0, 0.52, 0.14)
 	_ember.emission_energy_multiplier = 2.6
 
-## Dusk: a dark, vignetted square lit by the fire and the gate lamps, with enough
-## fog to turn the far wall into a silhouette instead of a texture.
+## Standalone preview; embedded Hearthstead uses the campaign's single sky.
 func _build_environment() -> void:
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.055, 0.075, 0.115)
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.42, 0.40, 0.47)
-	environment.ambient_light_energy = 0.45
-	environment.fog_enabled = true
-	environment.fog_light_color = Color(0.16, 0.15, 0.21)
-	environment.fog_light_energy = 0.85
-	environment.fog_density = 0.035
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	var world_env := WorldEnvironment.new()
-	world_env.name = "DuskSky"
-	world_env.environment = environment
-	add_child(world_env)
-	var moon := DirectionalLight3D.new()
-	moon.name = "Moon"
-	moon.light_color = Color(0.56, 0.63, 0.86)
-	moon.light_energy = 0.38
-	moon.rotation_degrees = Vector3(-46.0, 32.0, 0.0)
-	add_child(moon)
+	add_child(WorldEnvironmentKit.new())
 
 func _build_square() -> void:
 	_build_ground()
@@ -417,35 +390,11 @@ func _build_ground() -> void:
 	_build_paving()
 
 
-## Worn flagstones: the middle of the square is paved, the ring stays dirt. Laid
-## as a seeded grid of single stones whose outer courses are dropped and jittered,
-## so the paving ends the way a laid square ends - in a ragged line of half-sunk
-## stones the trodden ring swallows - instead of as a pale rectangular slab.
+## Individual bevels and chips in one opaque draw, not a grout texture on
+## boxes that already have their own joints.
 func _build_paving() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = PAVING_SEED
-	var library = preload("res://scripts/world/texture_library.gd")
-	var material: Material = library.paving_material(Color(0.52, 0.50, 0.47))
-	var merged := preload("res://scripts/world/camp_kit.gd").Merged.new()
-	var half := PAVING_SIZE * 0.5
-	var columns := ceili(PAVING_SIZE.x / PAVING_CELL)
-	var rows := ceili(PAVING_SIZE.y / PAVING_CELL)
-	for row in rows:
-		for column in columns:
-			var at := Vector2(-half.x + (float(column) + 0.5) * PAVING_CELL,
-				-half.y + (float(row) + 0.5) * PAVING_CELL)
-			# The square is an ellipse of laid stones: how far into it a cell sits
-			# decides the odds one was laid there, so the edge comes out ragged.
-			var reach := Vector2(at.x / half.x, at.y / half.y).length()
-			if reach + rng.randf_range(-PAVING_RAGGED, PAVING_RAGGED) > 1.0:
-				continue
-			var span := PAVING_CELL - 0.06
-			var stone := BoxMesh.new()
-			stone.size = Vector3(span * rng.randf_range(0.86, 1.06), 0.08,
-				span * rng.randf_range(0.86, 1.06))
-			merged.add(stone, Transform3D(Basis(Vector3.UP, rng.randf_range(-0.06, 0.06)),
-				Vector3(at.x, 0.01, at.y)), material)
-	merged.commit(self, "Paving", false)
+	preload("res://scripts/warband/town_paving.gd").lay(self, PAVING_SIZE, PAVING_CELL,
+		PAVING_RAGGED, PAVING_SEED)
 
 
 ## The one solid body every wall, hall and prop in the town registers its shapes
@@ -502,7 +451,7 @@ func _build_north_gate() -> void:
 		Geo.cylinder(gate, 0.17, 0.17, 0.05,
 			Vector3(side * (NORTH_GATE_HALF + 0.02), 3.53, 0.0), _ember, 10)
 		var light := _lamp(gate, Vector3(side * (NORTH_GATE_HALF + 0.02), 3.86, 0.0),
-			Color(1.0, 0.66, 0.32), 2.4, 10.0)
+			Color(1.0, 0.66, 0.32), 2.4, 6.0)
 		light.name = "GateBrazier%d" % (1 if side < 0.0 else 2)
 
 
@@ -564,7 +513,7 @@ func _build_village_props() -> void:
 
 func _build_litter() -> void:
 	var mats: Dictionary = VillageKit.materials()
-	var m := VillageKit.Merged.new()
+	var m := VillageKit.Structure.new()
 	VillageKit.chopping_block(m, mats, Vector3(-13.15, 0.0, -12.2), 0.6)
 	VillageKit.pot_stack(m, mats, Vector3(-11.4, 0.0, 8.2), 1.2, 4409)
 	VillageKit.pot_stack(m, mats, Vector3(12.4, 0.0, 6.4), 2.6, 4421)
@@ -590,32 +539,21 @@ func _build_campfire() -> void:
 	var fire := Node3D.new()
 	fire.name = "Campfire"
 	add_child(fire)
-	Geo.cylinder(fire, 1.15, 1.05, 0.16, Vector3(0.0, 0.08, 0.0), _ash, 16)
-	for index in 8:
-		var angle := TAU * float(index) / 8.0
-		Geo.sphere(fire, 0.16, Vector3(cos(angle) * 1.05, 0.16, sin(angle) * 1.05),
-			_stone, Vector3(1.0, 0.8, 1.0))
-	for index in 3:
-		var angle := TAU * float(index) / 3.0
-		Geo.beam(fire, Vector3(cos(angle) * 0.5, 0.22, sin(angle) * 0.5),
-			Vector3(0.0, 0.35, 0.0), 0.07, _wood, 6)
-	# The flames are the world's own: `FireFx.flame_cards` on the shared flame
-	# shader, the same cards the wood burns and the camp's fires use. A cone with an
-	# emissive material reads as a plastic party hat at the middle of a town square.
+	Landmark.hearth(fire)
 	var mats: Dictionary = VillageKit.materials()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1217
 	var merged := VillageKit.Merged.new()
-	FireFx.flame_cards(merged, mats["flame"], rng, 1.30, 0.16)
-	flame = merged.commit(fire, "FireTongues")
+	FireFx.flame_cards(merged, mats["flame"], rng, 1.22, 0.22)
+	flame = merged.commit(fire, "FireTongues", false)
 	FireFx.embers(fire, 0.22, 0.55, 26)
 	fire_light = OmniLight3D.new()
 	fire_light.name = "FireLight"
 	fire_light.light_color = Color(1.0, 0.62, 0.28)
-	# A town square's fire carries further than a camp's: the halls around it are
-	# thirty metres apart and the light is the only thing between them and the dark.
+	# Morning sky lights the halls; the hearth warms the cookpot and the
+	# people around it, not every thatched roof across the square.
 	fire_light.light_energy = 3.2
-	fire_light.omni_range = 16.0
+	fire_light.omni_range = 8.5
 	fire_light.omni_attenuation = 1.4
 	fire_light.position = Vector3(0.0, 1.1, 0.0)
 	add_child(fire_light)
@@ -627,7 +565,7 @@ func _lamp(parent: Node3D, at: Vector3, colour: Color, energy: float, reach: flo
 	var light := OmniLight3D.new()
 	light.light_color = colour
 	light.light_energy = minf(energy, 3.2)
-	light.omni_range = reach
+	light.omni_range = minf(4.0, reach) if energy < 1.5 else reach
 	light.omni_attenuation = 1.3
 	light.shadow_enabled = false
 	light.position = at
@@ -733,7 +671,7 @@ func _build_services() -> void:
 	vendor_vey = _build_vendor_counter("VendorVey", VENDOR_VEY_POINT,
 		Color(0.72, 0.82, 0.96), 2)
 	signpost = _build_signpost()
-	weapon_rack = _build_weapon_rack()
+	_build_armory()
 	run_portal = _build_run_portal()
 
 	# Behind every counter, a keeper: a face and a kit, not a service.
@@ -775,31 +713,18 @@ func _build_services() -> void:
 	DressingScript.build(self)
 
 
-## The Weapon Rack: three hafts and a bound rack. Every weapon the armory holds
-## stands on it; the locked ones are bought open right here, at the price on
-## their row, and then bound to a hand.
-func _build_weapon_rack() -> Node3D:
-	var rack := Node3D.new()
-	rack.name = "WeaponRack"
-	rack.position = RACK_POINT
-	add_child(rack)
-	for side in [-1.0, 1.0]:
-		Geo.box(rack, Vector3(0.18, 2.0, 0.18), Vector3(float(side) * 1.25, 1.0, 0.0), _wood)
-	Geo.box(rack, Vector3(2.9, 0.18, 0.24), Vector3(0.0, 1.85, 0.0), _wood)
-	Geo.box(rack, Vector3(2.9, 0.14, 0.24), Vector3(0.0, 0.9, 0.0), _wood)
-	var steel := StandardMaterial3D.new()
-	steel.albedo_color = Color(0.70, 0.74, 0.75)
-	steel.metallic = 0.7
-	steel.roughness = 0.3
-	for index in 3:
-		var x := (float(index) - 1.0) * 0.78
-		Geo.cylinder(rack, 0.035, 0.035, 1.45, Vector3(x, 1.4, 0.12), _wood, 6)
-		var blade := Geo.box(rack, Vector3(0.11, 0.5, 0.03),
-			Vector3(x, 2.18, 0.12), steel if index != 1 else _iron)
-		blade.rotation.z = 0.12 if index == 0 else (-0.1 if index == 2 else 0.0)
-	rack.add_child(_label("WEAPON RACK", Vector3(0.0, 2.95, 0.0),
-		Color(0.92, 0.86, 0.68)))
-	return rack
+## The ironmonger's hall on the southeast side opens onto a full-scale inner
+## gallery. Its threshold is on the square, not the middle of a solid hut.
+func _build_armory() -> void:
+	var hall := get_node(^"VeyArmoury") as Node3D
+	var entrance := Marker3D.new()
+	entrance.name = "ArmoryThreshold"
+	entrance.position = load("res://scripts/warband/armory_hall_art.gd").dress_facade(hall)
+	hall.add_child(entrance)
+	armory = load("res://scripts/warband/town_armory.gd").new()
+	armory.name = "ArmoryGallery"
+	add_child(armory)
+	armory.setup(self, entrance)
 
 
 ## The Start Run Portal: a stone arch with a sheet of the next run's own light.
@@ -809,22 +734,11 @@ func _build_run_portal() -> Node3D:
 	portal.name = "RunPortal"
 	portal.position = RUN_PORTAL_POINT
 	add_child(portal)
-	for side in [-1.0, 1.0]:
-		Geo.box(portal, Vector3(0.7, 4.4, 0.8), Vector3(float(side) * 2.1, 2.2, 0.0), _stone)
-	Geo.box(portal, Vector3(4.9, 0.7, 0.9), Vector3(0.0, 4.6, 0.0), _stone)
-	var veil := StandardMaterial3D.new()
-	veil.albedo_color = Color(0.30, 0.52, 0.72, 0.20)
-	veil.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	veil.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	veil.emission_enabled = true
-	veil.emission = Color(0.34, 0.58, 0.80)
-	veil.emission_energy_multiplier = 0.35
-	veil.cull_mode = BaseMaterial3D.CULL_DISABLED
-	Geo.box(portal, Vector3(3.5, 4.0, 0.08), Vector3(0.0, 2.2, 0.0), veil)
+	Landmark.waygate(portal)
 	var light := OmniLight3D.new()
 	light.light_color = Color(0.58, 0.82, 0.95)
 	light.light_energy = 2.0
-	light.omni_range = 12.0
+	light.omni_range = 6.8
 	light.position = Vector3(0.0, 2.2, 1.2)
 	portal.add_child(light)
 	portal.add_child(_label("START RUN", Vector3(0.0, 5.4, 0.0),
@@ -832,17 +746,12 @@ func _build_run_portal() -> Node3D:
 	return portal
 
 
-## Open the forge's board. The panel is the one thing in the square that is not a
-## counter: it is where a loadout is decided.
+## The lectern and waygate have pages. Town equipment is selected in the hall.
 func _open_forge(mode: String) -> void:
 	_hide_panels()
 	if forge_panel != null:
 		forge_panel.open(mode)
 
-
-func _meta_keys() -> int:
-	var meta := get_node_or_null("/root/Roguelite")
-	return int(meta.keys) if meta != null else 0
 
 
 func _build_stash_chest() -> Node3D:
@@ -855,6 +764,7 @@ func _build_stash_chest() -> Node3D:
 	for x in [-0.6, 0.6]:
 		Geo.box(chest, Vector3(0.12, 0.86, 1.04), Vector3(x, 0.45, 0.0), _iron)
 	Geo.box(chest, Vector3(0.22, 0.24, 0.1), Vector3(0.0, 0.62, 0.52), _iron)
+	Geo.bake_parts(chest)
 	chest.add_child(_label("STASH", Vector3(0.0, 1.45, 0.0), Color(0.95, 0.78, 0.48)))
 	return chest
 
@@ -870,6 +780,7 @@ func _build_recruiter_desk() -> Node3D:
 	Geo.box(desk, Vector3(0.46, 0.06, 0.34), Vector3(-0.45, 1.01, 0.0),
 		Geo.material(Color(0.55, 0.52, 0.44), 0.0, 0.95))
 	Geo.box(desk, Vector3(0.2, 0.1, 0.2), Vector3(0.55, 1.03, 0.0), _iron)
+	Geo.bake_parts(desk)
 	var lamp := _lamp(desk, Vector3(0.0, 1.5, 0.0), Color(1.0, 0.72, 0.42), 1.1, 5.0)
 	lamp.name = "DeskLamp"
 	return desk
@@ -887,16 +798,19 @@ func _build_quartermaster_desk() -> Node3D:
 		Geo.box(desk, Vector3(0.14, 0.86, 0.8), Vector3(x, 0.43, 0.0), _wood)
 	# The medicine chest: a folding of linen on the boards and a crate of
 	# stoppered draughts beside it.
+	var linen := Geo.material(Color(0.86, 0.82, 0.72), 0.0, 0.98)
 	for index in 3:
 		Geo.box(desk, Vector3(0.46, 0.05, 0.3),
 			Vector3(-0.35, 0.985 + float(index) * 0.052, 0.0),
-			Geo.material(Color(0.86, 0.82, 0.72), 0.0, 0.98))
+			linen)
 	Geo.box(desk, Vector3(0.26, 0.2, 0.32), Vector3(0.5, 1.04, 0.0),
 		Geo.material(Color(0.55, 0.44, 0.28), 0.3, 0.7))
+	var potion := Geo.material(Color(0.62, 0.13, 0.12), 0.0, 0.35)
 	for index in 2:
 		Geo.cylinder(desk, 0.04, 0.045, 0.13,
 			Vector3(0.44 + float(index) * 0.12, 1.2, 0.02),
-			Geo.material(Color(0.62, 0.13, 0.12), 0.0, 0.35), 10)
+			potion, 10)
+	Geo.bake_parts(desk)
 	var lamp := _lamp(desk, Vector3(0.0, 1.5, 0.0), Color(0.78, 0.84, 1.0), 0.95, 5.0)
 	lamp.name = "DeskLamp"
 	return desk
@@ -955,6 +869,7 @@ func _build_vendor_counter(node_name: String, at: Vector3, accent: Color,
 					Vector3(0.40 + float(index % 2) * 0.11, 1.04,
 						-0.12 + float(index / 2) * 0.15), draught, 10)
 			Geo.box(counter, Vector3(0.34, 0.2, 0.36), Vector3(0.46, 0.96, -0.02), iron)
+	Geo.bake_parts(counter)
 	var lamp := _lamp(counter, Vector3(0.0, 1.5, 0.0), accent, 0.85, 4.5)
 	lamp.name = "StallLamp"
 	return counter
@@ -976,13 +891,7 @@ func _build_signpost() -> Node3D:
 	return post
 
 func _label(text: String, at: Vector3, color: Color) -> Label3D:
-	var label := Label3D.new()
-	label.text = text
-	label.font_size = 64
-	label.pixel_size = 0.006
-	label.modulate = color
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.no_depth_test = false
+	var label := FolkScript.placard(text, color.lerp(Color("d8c6a6"), 0.50), 0.0048)
 	label.position = at
 	return label
 
@@ -1041,11 +950,17 @@ func _try_interact() -> void:
 
 ## Resolve and use whichever service `point` is next to. Returns `"stash"`,
 ## `"recruiter"`, `"quartermaster"`, `"vendor_orla"`, `"vendor_brann"`,
-## `"vendor_vey"`, `"roguelite_rack"`, `"roguelite_portal"` or `""`, which is
+## `"vendor_vey"`, an armory service, `"roguelite_portal"` or `""`, which is
 ## what a single `G` handler and the regression both drive instead of guessing
 ## at positions.
 func interact_at(peer_id: int, point: Vector3) -> String:
 	var service := service_at(point)
+	if service.begins_with("armory_"):
+		var actor = controller.body_for_peer(peer_id) if is_instance_valid(controller) else null
+		if is_instance_valid(actor) and armory.service_at(actor.global_position) == service:
+			armory.use(actor, service)
+			return service
+		return ""
 	# A counter being used is the one moment a keeper has a body's attention, so
 	# that is when they speak. It goes before the panel opens: the line is the
 	# greeting, the board is the service.
@@ -1054,7 +969,7 @@ func interact_at(peer_id: int, point: Vector3) -> String:
 		"stash":
 			_hide_panels()
 			paperdoll.open(controller.merc_for_peer(peer_id))
-			hud.set_status("The band's kit is open: click a worn slot to take it off.", 4.0)
+			hud.set_status("Choose a worn slot to see what fits it.", 2.5)
 		"recruiter":
 			# The board is the host's: an oath is a gold price on the host's purse
 			# and a body in the host's band, so a guest standing at the desk is
@@ -1079,12 +994,8 @@ func interact_at(peer_id: int, point: Vector3) -> String:
 			_open_vendor(1)
 		"vendor_vey":
 			_open_vendor(2)
-		"roguelite_rack":
-			_open_forge("rack")
-			hud.set_status("THE WEAPON RACK: %d keys. Open steel, then bind the two pieces the run carries." % _meta_keys(), 4.0)
 		"roguelite_portal":
 			_open_forge("portal")
-			hud.set_status("THE START RUN PORTAL: endless levels, a shop before every boss.", 4.0)
 
 	return service
 
@@ -1121,6 +1032,8 @@ func in_square(actor, margin: float = 0.0) -> bool:
 	if actor == null or not is_instance_valid(actor):
 		return false
 	var local: Vector3 = actor.global_position - global_position
+	if absf(local.y) > 8.0:
+		return is_instance_valid(armory) and armory.contains(actor.global_position)
 	return Vector2(local.x, local.z).length() <= _square_reach(margin)
 
 ## Flat metres from a point to the edge of `in_square`'s ring: what the trail's
@@ -1145,30 +1058,30 @@ func close_panels() -> void:
 	_hide_panels()
 
 
+const COUNTERS := ["stash", "recruiter", "quartermaster", "vendor_orla", "vendor_brann", "vendor_vey", "roguelite_portal"]
+
 ## The nearest service whose ring holds `point`, or `""`.
 func service_at(point: Vector3) -> String:
-	var entries: Array[Dictionary] = [
-		{"id": "stash", "point": stash_chest.global_position, "reach": SERVICE_REACH},
-		{"id": "recruiter", "point": recruiter_desk.global_position, "reach": SERVICE_REACH},
-		{"id": "quartermaster", "point": quartermaster_desk.global_position, "reach": SERVICE_REACH},
-		{"id": "vendor_orla", "point": vendor_orla.global_position, "reach": SERVICE_REACH},
-		{"id": "vendor_brann", "point": vendor_brann.global_position, "reach": SERVICE_REACH},
-		{"id": "vendor_vey", "point": vendor_vey.global_position, "reach": SERVICE_REACH},
-		{"id": "roguelite_rack", "point": weapon_rack.global_position, "reach": SERVICE_REACH},
-		{"id": "roguelite_portal", "point": run_portal.global_position, "reach": SERVICE_REACH + 1.0},
-	]
+	if is_instance_valid(armory):
+		var selection: String = armory.service_at(point)
+		if not selection.is_empty():
+			return selection
+	if absf(point.y - global_position.y) > SERVICE_REACH + 1.0:
+		return ""
 	var best := ""
 	var best_distance := INF
-	for entry in entries:
-		var target: Vector3 = entry["point"]
-		var distance := point.distance_to(target)
-		if distance <= float(entry["reach"]) and distance < best_distance:
+	for id: String in COUNTERS:
+		var reach := SERVICE_REACH + (1.0 if id == "roguelite_portal" else 0.0)
+		var distance := point.distance_squared_to(service_point(id))
+		if distance <= reach * reach and distance < best_distance:
 			best_distance = distance
-			best = str(entry["id"])
+			best = id
 	return best
 
 ## Where a service stands, so a caller can walk to it without reading the scene.
 func service_point(service: String) -> Vector3:
+	if service.begins_with("armory_") and is_instance_valid(armory):
+		return armory.service_point(service)
 	match service:
 		"stash":
 			return stash_chest.global_position
@@ -1182,8 +1095,6 @@ func service_point(service: String) -> Vector3:
 			return vendor_brann.global_position
 		"vendor_vey":
 			return vendor_vey.global_position
-		"roguelite_rack":
-			return weapon_rack.global_position if weapon_rack != null else Vector3.ZERO
 		"roguelite_portal":
 			return run_portal.global_position if run_portal != null else Vector3.ZERO
 	return Vector3.ZERO
@@ -1200,10 +1111,14 @@ func _on_paperdoll_changed() -> void:
 ## counter under his nose names the one he is at; the screens themselves are
 ## taught by the keeper who tells him about them.
 ## The crosshair prompt for the counter the body stands at, or "".
-func prompt_line(actor) -> String:
+func prompt_line(actor, service := "") -> String:
 	if actor == null or not is_instance_valid(actor):
 		return ""
-	match service_at(actor.global_position):
+	if service.is_empty():
+		service = service_at(actor.global_position)
+	if service.begins_with("armory_"):
+		return armory.prompt_line(actor)
+	match service:
 		"stash":
 			return "G - shared stash"
 		"recruiter":
@@ -1216,8 +1131,6 @@ func prompt_line(actor) -> String:
 			return "G - Smith Brann"
 		"vendor_vey":
 			return "G - Quartermaster Vey"
-		"roguelite_rack":
-			return "G - WEAPON RACK  ·  %d keys" % _meta_keys()
 		"roguelite_portal":
 			return "G - START RUN PORTAL"
 	return ""
@@ -1256,9 +1169,7 @@ func _panel_open() -> bool:
 ## existing warband (from a save or the camp) is never touched. The world calls
 ## this only when the campaign starts in the town; a camp start has already stood
 ## its prisoners up. The body comes out of `seed_starting_band` carrying the pair
-## the campaign issues, and that is all the town hands over: the square stocks no
-## spares, so the stash stands empty outside a run and every other piece is opened
-## at the Weapon Rack or won off a chest.
+## the campaign issues; additional equipment comes from the hall or the run.
 func seed_warband() -> void:
 	if not warband.roster.is_empty():
 		return

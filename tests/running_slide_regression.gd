@@ -1,6 +1,8 @@
 extends SceneTree
 
 const Actor = preload("res://scripts/warband/warband_body.gd")
+const Run = preload("res://scripts/roguelite/run_player.gd")
+const Spawn = preload("res://scripts/roguelite/blood_spawn.gd")
 const DT := 1.0/60.0
 const FORWARD := Vector2(0,-1)
 var failures := 0
@@ -297,15 +299,140 @@ func combat_and_lifecycle() -> void:
 	actor.revive()
 	check(not actor.slide.active and actor.rig.slide_progress<0.0,"Direct revive of a living slider also resets its movement and pose")
 
+# Freeze AI, not the collision shape or damage receiver. A slain spawn still
+# leaves its normal last_hitter and emits its normal defeated signal.
+func spawn_at(at: Vector3):
+	var mob := Spawn.new()
+	mob.configure({"form": 1, "seed": 31}, 1.0, 1.0, 1.0)
+	mob.position = at
+	scene.add_child(mob)
+	mob.set_physics_process(false)
+	return mob
+
+func paid_slides(run_kit) -> void:
+	await begin_slide()
+	var mob = spawn_at(actor.position + Vector3.FORWARD)
+	var full: float = mob.health
+	await drive(48)
+	check(mob.health == full, "A slide with no damage card crosses without a hit")
+	check(run_kit.take_mod("damage_slide").ok, "First slide card acquired normally")
+	await begin_slide()
+	mob.position = actor.position + Vector3.FORWARD
+	# A remote soul's movement frames are consumed on the host. Holding the
+	# first frame must not advance the slide, and later overlaps must not tick.
+	actor.frame_driven = true
+	var start: Vector3 = actor.position
+	await drive(2)
+	check(actor.position.distance_to(start) < 0.02 and mob.health == full, "No contact from missing remote frames")
+	for i in 48:
+		actor.accept_network_input(Vector2.ZERO, false, 100 + i)
+		await drive(1)
+	check(actor.ack_seq == 147 and mob.health == full - 12 and mob.last_hitter == actor.slot,
+		"Host spends exactly one 12-point contact on the remote soul's slot")
+	actor.frame_driven = false
+	actor.set_crouch(false)
+	await drive(30, FORWARD, true)
+	actor.set_crouch(true)
+	check(actor.slide.active, "A fresh sprint-crouch starts a second slide without a revive")
+	check(run_kit.take_mod("damage_slide").ok, "Second slide card acquired normally")
+	mob.position = actor.position + Vector3.FORWARD
+	var credited: Array[int] = []
+	mob.defeated.connect(func(dead, _reward): credited.append(dead.last_hitter))
+	await drive(30)
+	check(not mob.alive and credited == [actor.slot], "New slide can kill the same body, once, with normal defeat credit")
+	mob.free()
+
+func swept_lane() -> void:
+	await begin_slide()
+	await drive(12) # The actual collider is now fully crouched.
+	var start: Vector3 = actor.position
+	var first = spawn_at(start + Vector3.FORWARD * 1.2)
+	var second = spawn_at(start + Vector3.FORWARD * 2.7)
+	var beyond = spawn_at(start + Vector3.FORWARD * 4.3)
+	var shielded = spawn_at(start + Vector3.FORWARD * 4.04)
+	var wide = spawn_at(start + Vector3(0.85, 0, -2.0))
+	var upper = spawn_at(start + Vector3(0, 1.4, -2.0))
+	var dead = spawn_at(start + Vector3.FORWARD * 1.6)
+	dead.take_damage(100.0, 71)
+	dead.collision_layer = 2 # Even a retained corpse collider is not a target.
+	var party = Actor.new()
+	party.authoritative = true
+	party.position = start + Vector3.FORWARD * 1.4
+	scene.add_child(party)
+	var wall := box(Vector3(6, 3, 0.08), start + Vector3(0, 1.5, -3.9))
+	var ceiling := box(Vector3(4, 0.10, 3), start + Vector3(0, 1.32, -2))
+	var hp: float = second.health
+	await physics_frame
+	# Stress CCD with a five-metre tick. Use the real body integrator: collision
+	# travel stops short of four metres and neither interior target overlaps
+	# the starting or ending capsule. No direct damage callback in the fixture.
+	var audio = root.get_node("Audio")
+	audio.last_event = ""
+	actor._integrate(DT, {"replace": Vector3.FORWARD * 300.0}, [actor])
+	var travelled: float = start.z - actor.position.z
+	check(travelled > 3.4 and travelled < 3.65, "High-speed body stops on the actual thin wall")
+	check(first.health == hp - 24 and second.health == hp - 24, "Both interior contacts pay exactly two acquired stacks")
+	check(audio.last_event == "body", "Paid capsule contact plays the low local body impact")
+	check(beyond.health == hp and shielded.health == hp, "Neither truncated travel nor a hostile shell protruding through the wall can hit")
+	check(wide.health == hp and upper.health == hp, "No inflated radius or vertical damage column above the crouched capsule")
+	check(dead.last_hitter == 71 and party.health == party.max_health, "No payment against corpse or party")
+	for obj in [first, second, beyond, shielded, wide, upper, dead, party, wall, ceiling]:
+		obj.free()
+
+func unpaid_controls(run_kit) -> void:
+	await begin_slide()
+	var start: Vector3 = actor.position
+	var mob = spawn_at(start + Vector3.FORWARD * 0.8)
+	actor.authoritative = false
+	actor.predicting = true
+	for i in 15:
+		await physics_frame
+		actor.update_input(Vector2.ZERO, false)
+		actor.predicted_step(DT, [actor])
+	check(start.z - actor.position.z > 1.0 and mob.health == mob.max_health,
+		"Owning peer physically predicts the slide through the mob without damaging it")
+	actor.predicting = false
+	actor.authoritative = true
+	# A real move last tick can leave a stale floor flag if a stage lifts the
+	# body between inputs. Do not start a slide at the old floor's sprint speed.
+	await relocate()
+	await drive(24, FORWARD, true)
+	actor.position.y += 3.0
+	mob.position = actor.position
+	actor.set_crouch(true)
+	check(not actor.slide.active, "No startup in midair off stale ground contact")
+	await drive(5, FORWARD, true, true)
+	check(not actor.is_on_floor() and mob.health == mob.max_health, "An airborne crouch overlapping a mob never pays")
+	await relocate()
+	var wall := box(Vector3(4, 3, 0.10), actor.position + Vector3(0, 1.5, -1.5))
+	await drive(30, FORWARD, true)
+	mob.position = actor.position
+	actor.set_crouch(true)
+	await drive(4, FORWARD, true, true)
+	check(not actor.slide.active and mob.health == mob.max_health, "Blocked sprint-crouch pays nothing even in overlap")
+	wall.free()
+	await begin_slide()
+	mob.position = actor.position
+	actor.reset_network_frames() # Same reset that detaches a spectator.
+	await drive(3)
+	check(not actor.slide.active and mob.health == mob.max_health, "Released body inherits no slide payment")
+	await begin_slide()
+	mob.position = actor.position
+	run_kit.unbind()
+	await drive(8)
+	check(mob.health == mob.max_health, "Leaving the run discards the card even during a slide")
+	mob.free()
+
 func run() -> void:
 	Engine.physics_ticks_per_second = 60
 	scene = Node3D.new()
 	root.add_child(scene)
 	floor_body = box(Vector3(44,1,44),Vector3(0,-0.5,0))
 	actor = Actor.new()
+	actor.slot = 3 # Nonzero, and intentionally different from the driving peer.
 	actor.authoritative = true
 	scene.add_child(actor)
-	actor.configure(1,"Slide regression",Vector3(0,0,6))
+	actor.configure(7,"Slide regression",Vector3(0,0,6))
 	actor.set_process(false)
 	actor.rig.set_physics_process(false)
 	await deceleration_and_pose()
@@ -314,6 +441,12 @@ func run() -> void:
 	await wall_stop()
 	await headroom_and_cancellation()
 	await combat_and_lifecycle()
+	var run_kit := Run.new()
+	run_kit.bind(actor, null, actor.peer_id, actor.slot, "", "")
+	await paid_slides(run_kit)
+	await swept_lane()
+	await unpaid_controls(run_kit)
+	run_kit.free()
 	print("RUNNING_SLIDE_REGRESSION checks=",checks," failures=",failures)
 	scene.queue_free()
 	await process_frame

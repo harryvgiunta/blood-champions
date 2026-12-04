@@ -3,9 +3,8 @@ extends RefCounted
 ## The one table of one-shots: which built files an event plays, how loud, and
 ## how wide the take-to-take spread is.
 ##
-## `tools/slice_game_audio.py` builds exactly these names. A count here is the
-## number of takes that tool wrote, so adding a window there and a count here is
-## the whole of adding a variant.
+## The forge bank is built by `tools/forge_combat_foley.py` (three mono takes
+## per material); `tools/slice_game_audio.py` supplies the legacy close cuts.
 ##
 ## A row may name its own `dir` (default `DIR`) and a `pool`: `step` for boots
 ## and `voice` for a line somebody says. `VoiceLibrary` registers the spoken
@@ -27,7 +26,7 @@ const ATTENUATION_INVERSE_SQUARE := 1
 ## the voices that want a tail are rowed there - the menu thud and the soul
 ## changing bodies - because a reverb on every contact turns a fight into a hall.
 const EVENTS := {
-	"swing_1h": {"folder": "swing", "stem": "short_whoosh", "count": 13,
+	"swing_1h": {"folder": "forge", "stem": "edge_air", "count": 3,
 		"db": -10.0, "pitch": [0.92, 1.08]},
 	# A dagger's air is a whisper, not a sword's whoosh: the impact below is the
 	# event a stab is heard as, so the flick only says "something moved".
@@ -35,11 +34,13 @@ const EVENTS := {
 		"db": -22.0, "pitch": [1.04, 1.14]},
 	"stab_dagger": {"folder": "swing", "stem": "dagger_whoosh", "count": 6,
 		"db": -26.0, "pitch": [0.9, 1.0]},
-	"swing_2h": {"folder": "swing", "stem": "long_whoosh", "count": 1,
+	"swing_2h": {"folder": "forge", "stem": "heavy_air", "count": 3,
 		"db": -7.0, "pitch": [0.94, 1.04]},
-	"hit_blade": {"folder": "impact", "stem": "slit", "count": 8,
+	"swing_haft": {"folder": "forge", "stem": "heavy_air", "count": 3,
+		"db": -11.0, "pitch": [1.09, 1.18]},
+	"hit_blade": {"folder": "forge", "stem": "edge_land", "count": 3,
 		"db": -3.0, "pitch": [0.96, 1.06]},
-	"hit_blunt": {"folder": "impact", "stem": "blunt", "count": 3,
+	"hit_blunt": {"folder": "forge", "stem": "haft_land", "count": 3,
 		"db": -1.0, "pitch": [0.94, 1.04]},
 	# The stab's own impact is the loud half of the pair: the flick that led to
 	# it is nearly silent, this is a blade going into a body.
@@ -55,8 +56,52 @@ const EVENTS := {
 		"db": -24.0, "pitch": [1.1, 1.2]},
 	"parry": {"folder": "defense", "stem": "parry", "count": 4,
 		"db": -3.0, "pitch": [0.98, 1.06]},
-	"arrow": {"folder": "bow", "stem": "arrow", "count": 1,
+	"arrow": {"folder": "forge", "stem": "bow_loose", "count": 3,
 		"db": -4.0, "pitch": [0.97, 1.05]},
+	"arrow_land": {"folder": "forge", "stem": "edge_land", "count": 3,
+		"db": -9.0, "pitch": [1.07, 1.18], "unit_size": 4.0, "max_distance": 36.0},
+	# A seal opening at the hand is not the missile reaching its mark. The
+	# held ray is one bellows stroke at ignition, not a voice on every tick.
+	"cinder_loose": {"folder": "forge", "stem": "cinder_loose", "count": 3,
+		"db": -6.0, "pitch": [0.93, 1.05]},
+	"cinder_land": {"folder": "forge", "stem": "cinder_land", "count": 3,
+		"db": -3.0, "pitch": [0.9, 1.05]},
+	"marrow": {"folder": "forge", "stem": "marrow", "count": 3,
+		"db": -5.0, "pitch": [0.94, 1.08]},
+	"grave": {"folder": "forge", "stem": "grave", "count": 3,
+		"db": -4.0, "pitch": [0.88, 1.04]},
+	"ray": {"folder": "forge", "stem": "ray", "count": 3,
+		"db": -6.0, "pitch": [0.95, 1.04]},
+	"ward": {"folder": "forge", "stem": "ward", "count": 3,
+		"db": -8.0, "pitch": [0.92, 1.07]},
+	# Brood attacks are close reads. The hiss and rupture carry further so
+	# they still cue a dodge when the body's silhouette is behind the player.
+	"jaw": {"folder": "forge", "stem": "jaw", "count": 3, "db": -10.0,
+		"pitch": [0.91, 1.09], "unit_size": 4.0, "max_distance": 30.0},
+	"claw": {"folder": "forge", "stem": "claw", "count": 3, "db": -10.0,
+		"pitch": [0.93, 1.08], "unit_size": 4.0, "max_distance": 30.0},
+	"body": {"folder": "forge", "stem": "body", "count": 3, "db": -9.0,
+		"pitch": [0.9, 1.05], "unit_size": 4.5, "max_distance": 32.0},
+	"prime": {"folder": "forge", "stem": "prime", "count": 3, "db": -6.0,
+		"pitch": [0.95, 1.04], "max_distance": 46.0},
+	"burst": {"folder": "forge", "stem": "burst", "count": 3, "db": -3.0,
+		"pitch": [0.92, 1.06], "max_distance": 52.0},
+	# These are terminal receipts only. Intact wood, stone and iron have a
+	# small dry knock below; a cache never spills coins because it was tapped.
+	"keg": {"folder": "forge", "stem": "keg", "count": 3, "db": -3.0,
+		"pitch": [0.91, 1.05], "max_distance": 56.0},
+	"water": {"folder": "forge", "stem": "water", "count": 3, "db": -6.0,
+		"pitch": [0.94, 1.08], "max_distance": 40.0},
+	"wind": {"folder": "forge", "stem": "wind", "count": 3, "db": -6.0,
+		"pitch": [0.92, 1.06], "max_distance": 40.0},
+	"coins": {"folder": "forge", "stem": "coins", "count": 3, "db": -7.0,
+		"pitch": [0.94, 1.07], "max_distance": 32.0},
+	"rift": {"folder": "forge", "stem": "rift", "count": 3, "db": -4.0,
+		"pitch": [0.91, 1.04], "max_distance": 50.0},
+	"tap_stone": {"folder": "forge", "stem": "haft_land", "count": 3, "db": -13.0,
+		"pitch": [1.08, 1.18], "unit_size": 3.0, "max_distance": 22.0},
+	"tap_iron": {"folder": "defense", "stem": "clash", "count": 4, "db": -14.0,
+		"pitch": [0.76, 0.85], "unit_size": 3.0, "max_distance": 22.0},
 	# A padlock and its chain being worked open: the camp's four latches. It is
 	# an interaction, so it sits forward of the combat bed and only a few metres
 	# of range - the sound of your own hand at the bars.
@@ -69,7 +114,7 @@ const EVENTS := {
 	# well under everything, because a click is the player's own hand, not an
 	# event in the world.
 	"ui_click": {"folder": "cage", "stem": "cage_latch", "count": 4,
-		"db": -12.0, "pitch": [1.34, 1.48]},
+		"db": -12.0, "pitch": [1.34, 1.48], "bus": "UI"},
 	# The four campaign doors. A blunt take pitched down into the floor and sent
 	# through the reverb bus: the weight of a door closing, not a drum.
 	"menu_thud": {"folder": "impact", "stem": "blunt", "count": 3,

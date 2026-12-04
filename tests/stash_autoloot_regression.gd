@@ -97,27 +97,24 @@ func check_coverage() -> void:
 		check(by_subtype.has(subtype), "a %s exists: %s" % [
 			str(Contracts.WEAPON_LABELS[subtype]), str(by_subtype.get(subtype, "none"))])
 
-# --- what a body lets go of when it falls --------------------------------
+# --- what a body keeps when it falls --------------------------------------
 
-## A body that goes down drops what it was *holding*, into the world, and the piece
-## is not quietly banked: the roster's hands empty, the stash does not grow, and
-## the thing on the ground is a lying object with a name plate - no part of it
-## floating or turning, because that is what a drop is not.
+## A mercenary never drops gear: nothing empties a slot when he goes down or dies,
+## so the roster still answers what he wears and the warband's worth never walks
+## out of the stash. What a piece on the ground *is* - a lying object with a name
+## plate, no part of it floating or turning - still matters for an enemy's drop, so
+## that is the node this check builds.
 func check_gear_drop() -> void:
 	var merc_id: int = _warband.add_mercenary("Dropper")
 	_warband.roster.equip(merc_id, "main", "sword_arming")
 	_warband.roster.equip(merc_id, "off", "shield_buckler")
 	var stash_before: int = _warband.stash.pooled_total()
-	var fell: Array[String] = GearDropScript.strip_hands(_warband, merc_id)
-	check(fell == ["shield_buckler", "sword_arming"],
-		"both hands empty, off hand first, got %s" % str(fell))
 	var gear: Dictionary = _warband.roster.equipped_of(merc_id)
-	check(str(gear.get("main", "")).is_empty() and str(gear.get("off", "")).is_empty(),
-		"the roster is the ground truth and its hands are empty")
+	check(str(gear.get("main", "")) == "sword_arming"
+		and str(gear.get("off", "")) == "shield_buckler",
+		"a mercenary goes down wearing what he wore, got %s" % str(gear))
 	check(_warband.stash.pooled_total() == stash_before,
-		"a dropped piece is on the floor, not in the stash")
-	check(GearDropScript.strip_hands(_warband, merc_id).is_empty(),
-		"a second strip finds nothing to take")
+		"and no piece of his leaves the warband's books")
 
 	var body := Vector3(6.0, 0.0, 6.0)
 	var at: Vector3 = GearDropScript.drop_point(body, Vector3.FORWARD, 0.55)
@@ -132,7 +129,8 @@ func check_gear_drop() -> void:
 	vacuum.name = "DropLoot"
 	root.add_child(vacuum)
 	vacuum.setup(_warband, field)
-	var drop := vacuum.spawn(fell[1], at)
+	# A mob's drop, not a mercenary's: the same piece, put in the dirt on purpose.
+	var drop := vacuum.spawn("sword_arming", at)
 	check(drop != null and is_instance_valid(drop), "the dropped blade is a real node")
 	if drop == null:
 		return
@@ -163,6 +161,8 @@ func check_gear_drop() -> void:
 
 	# Leave the warband exactly as this test found it: the later checks count the
 	# stash and the roster.
+	_warband.roster.unequip(merc_id, "main")
+	_warband.roster.unequip(merc_id, "off")
 	_warband.stash.remove("sword_arming", 1)
 	_warband.roster.remove(merc_id)
 	field.queue_free()

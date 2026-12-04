@@ -4,16 +4,16 @@ extends RefCounted
 ## furniture of Hollowharrow, the settlement the Unholy Forest's tree-horned
 ## wardens keep.
 ##
-## Everything is presentation. Props are merged into as few meshes as possible -
-## one per structure, one world batch for all small doodads - so a full village
-## costs a handful of draw calls. Every collider is registered against the
-## caller's existing solid body so gameplay collision keeps one owner.
+## Each structure is a culling and local-light unit. Within it, compatible opaque
+## paints share submissions without flattening texture, tint or surface finish.
+## Every collider is registered against the caller's existing solid body.
 ##
 ## Builders are deterministic from their seed: the same seed always produces the
 ## same prop, so the village rebuilds identically on every launch.
 
 const Geo = preload("res://scripts/geo.gd")
 const TextureLibrary = preload("res://scripts/world/texture_library.gd")
+const SurfacePalette = preload("res://scripts/world/village_surface_palette.gd")
 
 ## How many hanging-charm shapes `add_hanging` can pick from.
 const HANGING_VARIANTS := 8
@@ -23,6 +23,7 @@ const SIDES: Array[float] = [-1.0, 1.0]
 
 static var _mats: Dictionary = {}
 static var _prims: Dictionary = {}
+static var _surface_palette: SurfacePalette
 
 
 # ---------------------------------------------------------------------------
@@ -104,7 +105,7 @@ static func _cyl_mesh(bottom: float, top: float, height: float, sides: int) -> C
 	mesh.top_radius = top
 	mesh.height = height
 	mesh.radial_segments = maxi(3, sides)
-	mesh.rings = 1
+	mesh.rings = 0 # a straight-sided taper needs only its two end rings
 	_prims[key] = mesh
 	return mesh
 
@@ -178,7 +179,7 @@ class Merged:
 		return mesh
 
 	func commit(host: Node3D, label: String, cast_shadow: bool = true) -> MeshInstance3D:
-		if surfaces.is_empty():
+		if is_empty():
 			return null
 		var node := MeshInstance3D.new()
 		node.name = label
@@ -187,6 +188,39 @@ class Merged:
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 		host.add_child(node)
 		return node
+
+## For architecture built from the village palette. Do not join different halls:
+## on Compatibility the local-light list belongs to the *instance*, not the face.
+class Structure extends Merged:
+	# Separate source charts during assembly, not at draw time. The palette
+	# joins these back into the same two opaque draws for this structure.
+	var panels := Merged.new()
+	var rods := Merged.new()
+	var grains: Dictionary[Material, SurfacePalette.Grain] = {}
+
+	func _init() -> void:
+		if VillageKit._surface_palette == null:
+			VillageKit._surface_palette = SurfacePalette.new(VillageKit.materials())
+
+	func add(mesh: Mesh, local: Transform3D, material: Material) -> void:
+		if mesh is BoxMesh and VillageKit._surface_palette.can_project(material):
+			panels.base = base * group
+			panels.add(mesh, local, material)
+		elif mesh is CylinderMesh and VillageKit._surface_palette.can_wrap(mesh, material):
+			if not grains.has(material):
+				grains[material] = SurfacePalette.Grain.new()
+			rods.base = base * group
+			VillageKit._surface_palette.append_wood_chart(grains[material], mesh, rods.base * local,
+				material as StandardMaterial3D)
+			rods.add(mesh, local, material)
+		else:
+			super.add(mesh, local, material)
+
+	func is_empty() -> bool:
+		return super.is_empty() and panels.is_empty() and rods.is_empty()
+
+	func build_mesh() -> ArrayMesh:
+		return VillageKit._surface_palette.build_mesh(surfaces, panels.surfaces, rods.surfaces, grains)
 
 
 static func _xf(at: Vector3, yaw: float = 0.0, pitch: float = 0.0, roll: float = 0.0, s: float = 1.0) -> Transform3D:
@@ -603,7 +637,7 @@ static func keeper_hut(host: Node3D, mats: Dictionary, solids: StaticBody3D, spe
 	var seed_value := int(spec.get("seed", 1))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
-	var m := Merged.new()
+	var m := Structure.new()
 	var base := host.transform
 	var pitch := float(spec.get("pitch", 0.52))
 	var eave := 3.36 + rng.randf_range(-0.08, 0.20)
@@ -882,7 +916,7 @@ static func wattle_hut(host: Node3D, mats: Dictionary, solids: StaticBody3D,
 		radius: float = 2.2, wall_height: float = 2.35, seed: int = 3) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var m := Merged.new()
+	var m := Structure.new()
 	var base := host.transform
 	var segments := 12
 	var door_half := 0.18
@@ -964,7 +998,12 @@ static func palisade(host: Node3D, mats: Dictionary, solids: StaticBody3D, centr
 		radius: float, gaps: Array, sample: Callable, seed: int = 5) -> int:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var m := Merged.new()
+	# A single AABB around the 44 m ring always submitted the far and near
+	# walls together (32.9k triangles), even with the camera against a post.
+	# Keep each arc's stakes, rails and skulls in the same local light list.
+	var arcs: Array[Structure] = []
+	for i in 8:
+		arcs.append(Structure.new())
 	var circumference := TAU * radius
 	var count := int(circumference / 0.45)
 	var stakes := 0
@@ -973,6 +1012,7 @@ static func palisade(host: Node3D, mats: Dictionary, solids: StaticBody3D, centr
 		var a := TAU * float(i) / float(count)
 		if _gap_blocked(a, gaps):
 			continue
+		var m := arcs[floori(float(i * arcs.size()) / count)]
 		var point := centre + Vector2(sin(a), cos(a)) * radius
 		var ground: Vector3 = sample.call(point.x, point.y)
 		var height := rng.randf_range(2.15, 3.35)
@@ -996,12 +1036,14 @@ static func palisade(host: Node3D, mats: Dictionary, solids: StaticBody3D, centr
 		var p1 := centre + Vector2(sin(a1), cos(a1)) * radius
 		if _gap_blocked(a0, gaps) or _gap_blocked(a1, gaps):
 			continue
+		var m := arcs[floori(float(i * arcs.size()) / count)]
 		var g0: Vector3 = sample.call(p0.x, p0.y)
 		var g1: Vector3 = sample.call(p1.x, p1.y)
 		for rail_y in [1.05, 1.95]:
 			add_beam(m, g0 + Vector3(0.0, rail_y, 0.0), g1 + Vector3(0.0, rail_y, 0.0), 0.05,
 				mats["wicker"], 5)
-	m.commit(host, "VillagePalisade")
+	for i in arcs.size():
+		arcs[i].commit(host, "VillagePalisade" if i == 0 else "PalisadeArc%d" % i)
 	# one collider per ~2.25 m of intact wall, aligned tangentially
 	var step := maxi(1, int(2.25 / 0.45))
 	for i in range(0, count, step):
@@ -1029,7 +1071,7 @@ static func gate(host: Node3D, mats: Dictionary, solids: StaticBody3D, half_widt
 		height: float = 4.6, seed: int = 9) -> int:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var m := Merged.new()
+	var m := Structure.new()
 	var base := host.transform
 	for side in SIDES:
 		var foot := Vector3(side * half_width, 0.0, 0.0)
@@ -1087,7 +1129,7 @@ static func totem(host: Node3D, mats: Dictionary, solids: StaticBody3D, height: 
 		seed: int = 4) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var m := Merged.new()
+	var m := Structure.new()
 	var base := host.transform
 	var sections := maxi(3, int(height / 1.05))
 	var y := 0.0
@@ -1154,7 +1196,7 @@ static func _totem_face(m: Merged, mats: Dictionary, y: float, h: float, r: floa
 static func sacrifice_ground(host: Node3D, mats: Dictionary, solids: StaticBody3D, seed: int = 21) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var m := Merged.new()
+	var m := Structure.new()
 	var base := host.transform
 	# slab on two stone legs
 	add_box(m, Vector3(1.95, 0.22, 0.95), Vector3(0.0, 0.92, 0.0), mats["stone"])
@@ -1226,7 +1268,7 @@ static func sacrifice_ground(host: Node3D, mats: Dictionary, solids: StaticBody3
 static func drying_rack(host: Node3D, mats: Dictionary, solids: StaticBody3D, seed: int = 31) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var m := Merged.new()
+	var m := Structure.new()
 	var base := host.transform
 	var span := 2.15
 	for side in SIDES:
@@ -1249,7 +1291,7 @@ static func drying_rack(host: Node3D, mats: Dictionary, solids: StaticBody3D, se
 
 ## A bound wicker effigy on a stake: straw body, outflung arms, horned skull.
 static func effigy(host: Node3D, mats: Dictionary, solids: StaticBody3D, seed: int = 41) -> void:
-	var m := Merged.new()
+	var m := Structure.new()
 	var base := host.transform
 	add_beam(m, Vector3(0.0, 0.0, 0.0), Vector3(0.04, 2.85, 0.02), 0.075, mats["log_dark"], 6, 0.055)
 	add_post_collider(solids, base, 0.20, 2.6, Vector3.ZERO)
@@ -1349,7 +1391,7 @@ static func skull_stakes(m: Merged, mats: Dictionary, at: Vector3, yaw: float,
 static func trader_frame(host: Node3D, mats: Dictionary, solids: StaticBody3D, seed: int = 61) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var m := Merged.new()
+	var m := Structure.new()
 	var base := host.transform
 	for x in [-2.0, 2.0]:
 		for z in [-1.5, 1.5]:
@@ -1436,7 +1478,7 @@ static func bone_heap(m: Merged, mats: Dictionary, at: Vector3, yaw: float, seed
 static func woodpile(host: Node3D, mats: Dictionary, solids: StaticBody3D, seed: int = 81) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var m := Merged.new()
+	var m := Structure.new()
 	var base := host.transform
 	for row in range(3):
 		for i in range(5):

@@ -34,11 +34,12 @@ static func build(parent: Node3D, style: WorldStyle, ground: Callable, reserved:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	# Support building before the parent enters the tree (headless tests, tools).
-	var origin: Vector3 = parent.global_position if parent.is_inside_tree() else parent.position
-	var center := Vector2(origin.x, origin.z)
+	var placement := parent.global_transform if parent.is_inside_tree() else parent.transform
+	var local := placement.affine_inverse()
+	var center := Vector2(placement.origin.x, placement.origin.z)
 
 	var grass_cfg: Dictionary = style.grass
-	var grass_instances := _collect(rng, grass_cfg, center, ground, reserved, sampler)
+	var grass_instances := _collect(rng, grass_cfg, center, ground, reserved, sampler, local)
 	if not grass_instances.is_empty():
 		var variant_count := maxi(1, int(grass_cfg.get("clump_variants", 3)))
 		var variant_instances: Array = []
@@ -60,7 +61,7 @@ static func build(parent: Node3D, style: WorldStyle, ground: Callable, reserved:
 		counts["grass"] = grass_instances.size()
 
 	var flowers_cfg: Dictionary = style.ground_cover.get("flowers", {})
-	var flower_instances := _collect(rng, flowers_cfg, center, ground, reserved, sampler)
+	var flower_instances := _collect(rng, flowers_cfg, center, ground, reserved, sampler, local)
 	if not flower_instances.is_empty():
 		var range_end := float(flowers_cfg.get("range", 60.0))
 		var material := _fading_material(TextureLibrary.flower_material(), String(flowers_cfg.get("texture", "flowers")), range_end)
@@ -71,7 +72,7 @@ static func build(parent: Node3D, style: WorldStyle, ground: Callable, reserved:
 		counts["flowers"] = flower_instances.size()
 
 	var fern_cfg: Dictionary = style.ground_cover.get("ferns", {})
-	var fern_instances := _collect(rng, fern_cfg, center, ground, reserved, sampler)
+	var fern_instances := _collect(rng, fern_cfg, center, ground, reserved, sampler, local)
 	if not fern_instances.is_empty():
 		var range_end := float(fern_cfg.get("range", 54.0))
 		var material := _fading_material(TextureLibrary.fern_material(), String(fern_cfg.get("texture", "fern")), range_end)
@@ -104,7 +105,7 @@ static func for_area(style: WorldStyle, area: float) -> WorldStyle:
 ## ground, height range, slope above `max_slope`, and the near/far density curve
 ## (disc sampling only - a `sampler` already proposes the shape it wants).
 static func _collect(rng: RandomNumberGenerator, cfg: Dictionary, center: Vector2,
-		ground: Callable, reserved: Callable, sampler: Callable) -> Array[Dictionary]:
+		ground: Callable, reserved: Callable, sampler: Callable, local: Transform3D) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var target := int(cfg.get("count", 0))
 	if target <= 0:
@@ -152,7 +153,7 @@ static func _collect(rng: RandomNumberGenerator, cfg: Dictionary, center: Vector
 		var size := rng.randf_range(scale_range.x, scale_range.y)
 		basis = basis * Basis.IDENTITY.scaled(Vector3(size, size * rng.randf_range(0.85, 1.2), size))
 		result.append({
-			"transform": Transform3D(basis, position),
+			"transform": local * Transform3D(basis, position),
 			"color": tint,
 		})
 	return result

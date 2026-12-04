@@ -264,9 +264,7 @@ var engaged := false
 const BANDAGE_ITEM := "bandage_linen"
 const BANDAGE_SECONDS := 1.8
 ## Health at or below this share is worth a bandage; above it the squad keeps its
-## dressings. Half the pool is deliberately the same number the revive channel
-## hands back (`REVIVE_HEALTH_FRACTION`), so a squadmate that has just been stood
-## up - the one that needs a dressing most - is exactly on the trigger.
+## dressings. A squadmate just revived on a twentieth of its pool qualifies.
 const BANDAGE_HEALTH_SHARE := 0.5
 ## What one bandage closes, as a share of the body's own pool.
 const BANDAGE_HEAL_SHARE := 0.3
@@ -286,9 +284,8 @@ const POCKET_METRES := 0.4
 ## How long the retreat lasts: long enough to clear a trunk's radius and step back
 ## into the open, short enough that a squad in a scrape never looks like it flees.
 const RETREAT_SECONDS := 0.9
-## How clear the field has to be before a squadmate bends over a corpse, and
-## before it will stand over a downed body for five seconds. One rule for both:
-## a body on the floor is only worth walking to when nothing can cut you for it.
+## How clear the field must be before stopping for loot or a dressing. A fallen
+## comrade can't wait for this whole circle to clear; see `_rescue_exposed`.
 const LOOT_CLEAR_METRES := 22.0
 ## How far from the soul an ally will wander to strip the field. A squad that
 ## leaves the escort to fetch a cultist's bow forty metres back up the road is a
@@ -557,14 +554,15 @@ func drive(delta: float) -> void:
 	# The body the squad walks with: the soul's own, or - while the soul watches
 	# a co-op friend in the last body standing - that one.
 	player_body = controller.focus_body()
+	# Only visitors use the armory door. Don't record a footprint upstairs or
+	# send the exterior escort to the x/z projection of an interior stand.
+	if is_instance_valid(player_body) and player_body.has_meta(&"in_armory"):
+		player_body = null
 	_drop_crumb()
 	_update_formation_heading(delta)
 	_note_wounds()
 	var passive := party_mode == Contracts.PARTY_PASSIVE
-	if _rescue_step(delta):
-		# The rescue has already written its rescuer's intent for this frame; the
-		# rest of the squad still gets its turn below.
-		pass
+	_rescue_step(delta) # Writes just one body's intent; the others may screen it.
 	for raw_id in squad_ids:
 		var merc_id := int(raw_id)
 		if not _is_free(merc_id):
@@ -573,7 +571,7 @@ func drive(delta: float) -> void:
 		if actor == null or not is_instance_valid(actor):
 			continue
 		# The soul's own body is the player's business, never the AI's.
-		if actor == player_body:
+		if actor == player_body or actor.has_meta(&"in_armory"):
 			continue
 		# The alley already walking or standing over the soul is not fighting.
 		if merc_id == _rescuer_merc:
@@ -1061,114 +1059,84 @@ func _strip_weapon(actor, merc_id: int, corpse_id: int) -> void:
 
 # --- the rescue ------------------------------------------------------------
 
-## The squad picks a body up. A downed squadmate is not a corpse: with the field
-## clear of hostiles, the nearest ally standing on its feet walks over, stands
-## inside the revival reach and opens the scene's channel on the squad's own hands
-## (`ReviveChannel.ALLY_PEER`). Five seconds later the body stands up on a
-## twentieth of its pool - enough to walk out, not enough to fight on.
-##
-## The body it saves is *any* downed squadmate's, not only the one the soul is
-## inside. The soul hops bodies as soon as it likes, and a downed mercenary whose
-## soul is elsewhere is still the warband's to pick up; when the soul is the body
-## on the floor it is simply first in line.
-##
-## Nothing here is announced and nothing here is a quota: a hostile inside
-## `LOOT_CLEAR_METRES` drops the work instantly, and the mercenary goes back to the
-## fight with the squad. Answers true when the rescue owns this frame.
+## Pick one patient/medic pair, independently of escort orders. A human (host
+## or guest) gets first call; among peers, keep a channel already being held,
+## otherwise send the nearest free hands. The other bodies keep their fight.
 func _rescue_step(delta: float) -> bool:
 	_rescuer_merc = 0
 	if revive == null or controller == null:
 		return false
-	var patient = _rescue_patient()
-	# The channel is only ever open because a body is down and the field is clear;
-	# anything else closes it and the squad goes back to what it was doing.
-	if patient == null:
-		revive.cancel(ReviveChannel.ALLY_PEER)
-		return false
-	if not _clear_of_hostiles((patient as Node3D).global_position):
-		revive.cancel(ReviveChannel.ALLY_PEER)
-		return false
-	var rescuer = _rescue_ally(patient)
+	var patient = null
+	var rescuer = null
+	var best_rank := -1
+	var best_distance := INF
+	for patient_id in squad_ids:
+		var body = controller.body_of(patient_id)
+		if not is_instance_valid(body) or not body.downed or not body.alive:
+			continue
+		# Eligibility excludes occupied bodies from AI *control*. An occupied
+		# casualty is precisely the person calling for help, not an ineligible bot.
+		var occupied := int(body.peer_id) > 0
+		if (not occupied and not _is_free(patient_id)) or _rescue_exposed(body):
+			continue
+		for ally_id in squad_ids:
+			if not _is_free(ally_id):
+				continue
+			var ally = controller.body_of(ally_id)
+			if not is_instance_valid(ally) or not ally.alive or ally.downed \
+					or int(ally.peer_id) != 0 or ally.has_meta(&"in_armory") != body.has_meta(&"in_armory") \
+					or _rescue_exposed(ally):
+				continue
+			var rank := 3 if occupied else 0
+			# Prefer hands that can already touch the patient over a shorter gap
+			# through a wall. Among those, don't switch a hold in progress.
+			if revive.can_revive(ally, body):
+				rank += 1
+				if revive.target_of(ReviveChannel.ALLY_PEER) == body \
+						and revive.actor_of(ReviveChannel.ALLY_PEER) == ally:
+					rank += 1
+			var distance: float = ally.global_position.distance_squared_to(body.global_position)
+			if rank > best_rank or (rank == best_rank and distance < best_distance):
+				best_rank = rank
+				best_distance = distance
+				patient = body
+				rescuer = ally
 	if rescuer == null:
 		revive.cancel(ReviveChannel.ALLY_PEER)
 		return false
 	var merc_id := int(controller.merc_of(rescuer))
 	_rescuer_merc = merc_id
 	var track := _track_for(merc_id, rescuer, delta)
-	var gap: Vector3 = (patient as Node3D).global_position - (rescuer as Node3D).global_position
-	gap.y = 0.0
-	var stand := maxf(0.35, float(revive.reach) - 0.35)
-	if gap.length() > stand:
-		# Walk to the body, stopping inside the reach that opens the channel.
-		_advance(rescuer, (patient as Node3D).global_position, track, stand)
-		revive.cancel(ReviveChannel.ALLY_PEER)
-		return true
-	_hold(rescuer)
-	if revive.channeling(ReviveChannel.ALLY_PEER) \
-			and revive.target_of(ReviveChannel.ALLY_PEER) == patient:
-		return true
-	revive.cancel(ReviveChannel.ALLY_PEER)
-	revive.begin_ally(rescuer, patient)
+	track["engaged"] = false
+	track["threat"] = null
+	# These hands can't finish a personal dressing during somebody else's hold.
+	track["bandaging"] = false
+	track["heal_left"] = 0.0
+	# Use the channel's actual 3D reach and sight line as the arrival test.
+	# Steering has its own stopping tolerance; don't park inside that tolerance
+	# but outside revive reach, or cancel a good hold because the patient crawled.
+	if revive.begin_ally(rescuer, patient):
+		_hold(rescuer)
+	else:
+		_advance(rescuer, patient.global_position, track)
 	return true
 
 
-## The downed squadmate to save: the body the soul is inside if it is on the floor,
-## otherwise the downed body nearest a standing ally. 0 candidates answers null.
-func _rescue_patient():
-	var candidates: Array = []
-	for raw_id in squad_ids:
-		var merc_id := int(raw_id)
-		if not _is_free(merc_id):
+## Loot needs a quiet yard; a rescue needs room for the medic's hands. Only
+## a hostile within striking distance and on this side of cover makes that
+## spot too hot. A distant archer can still interrupt by actually landing a hit.
+func _rescue_exposed(body: Node3D) -> bool:
+	var danger := reach + THREAT_PAD
+	for watcher in watchers:
+		if not is_instance_valid(watcher) or not bool(watcher.get("alive")) or watcher.get("dormant") == true:
 			continue
-		var body = controller.body_of(merc_id)
-		if body == null or not is_instance_valid(body):
+		if body.global_position.distance_squared_to(watcher.global_position) > danger * danger:
 			continue
-		if not bool(body.get("downed")) or not bool(body.get("alive")):
-			continue
-		candidates.append(body)
-	if candidates.is_empty():
-		return null
-	if is_instance_valid(player_body) and candidates.has(player_body):
-		return player_body
-	var best = null
-	var best_distance := INF
-	for body in candidates:
-		for raw_id in squad_ids:
-			var ally = controller.body_of(int(raw_id))
-			if ally == null or not is_instance_valid(ally) or ally == body:
-				continue
-			if not bool(ally.get("alive")) or bool(ally.get("downed")):
-				continue
-			var distance: float = (ally as Node3D).global_position.distance_to(
-				(body as Node3D).global_position)
-			if distance < best_distance:
-				best_distance = distance
-				best = body
-	return best if best != null else candidates[0]
-
-
-## The ally that does the picking up: the nearest free squadmate on its feet, so
-## the body closest to the patient is the one that stops.
-func _rescue_ally(patient):
-	if controller == null:
-		return null
-	var best = null
-	var best_distance := INF
-	for raw_id in squad_ids:
-		var merc_id := int(raw_id)
-		if not _is_free(merc_id):
-			continue
-		var actor = controller.body_of(merc_id)
-		if actor == null or not is_instance_valid(actor) or actor == patient:
-			continue
-		if not bool(actor.get("alive")) or bool(actor.get("downed")):
-			continue
-		var distance: float = (actor as Node3D).global_position.distance_to(
-			(patient as Node3D).global_position)
-		if distance < best_distance:
-			best_distance = distance
-			best = actor
-	return best
+		_shot_query.from = body.global_position + Vector3.UP * 0.7
+		_shot_query.to = watcher.global_position + Vector3.UP * 0.7
+		if body.get_world_3d().direct_space_state.intersect_ray(_shot_query).is_empty():
+			return true
+	return false
 
 
 # --- field medicine --------------------------------------------------------
@@ -1224,6 +1192,8 @@ func _finish_bandage(actor, merc_id: int) -> void:
 	var healed := minf(pool, float(actor.get("health")) + pool * BANDAGE_HEAL_SHARE)
 	actor.health = healed
 	warband.roster.set_health(merc_id, healed)
+	if actor.has_method("show_medicine_completion"):
+		actor.show_medicine_completion("bandage")
 	warband.changed.emit()
 
 
@@ -2197,6 +2167,8 @@ func _separation(actor, merc_id: int) -> Vector3:
 		if not is_instance_valid(other) or not bool(other.get("alive")) or bool(other.get("downed")):
 			continue
 		var delta: Vector3 = here - (other as Node3D).global_position
+		if absf(delta.y) > PERSONAL_SPACE:
+			continue
 		delta.y = 0.0
 		var distance := delta.length()
 		if distance >= PERSONAL_SPACE:

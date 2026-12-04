@@ -122,6 +122,11 @@ var _drawing := false
 ## (an empty quiver) or a guest waiting on the host's phase is not re-sent every
 ## frame. `_resume_draw` is the only reader.
 var _draw_retry := 0.0
+## Whether the held button has already spent this draw's shot. An automatic's
+## cocked piece fires once per draw, and the draw that follows a spent shot is
+## the same held button asking again - so this latch is what keeps a HOLDING
+## phase from firing twice while the hand has not moved. `_resume_draw` owns it.
+var _auto_spent := false
 var _throw_held := false
 ## Which side the next one-handed cut starts from; the locals alternate.
 var _next_swing_side := 1
@@ -207,10 +212,11 @@ func _spawn_body(merc_id: int, spawn: Vector3, authoritative: bool) -> Actor:
 	if _bodies_root == null:
 		return null
 	var actor := Actor.new()
-	# The slot is assigned before the tree sees it: `_ready` reads it for the
-	# label colour and `combat.source_id`, and two bodies sharing a slot would
-	# refuse each other's damage.
-	actor.slot = _spawned.size()
+	# The roster never recycles a merc_id. Derive the damage source from it,
+	# not from the current headcount: dismissal must not hand an in-flight
+	# projectile to a new hire; a late guest must derive the same source.
+	var source := merc_id - 1
+	actor.slot = source if source < 90 else (1 << 30) + source  # 90..99 and 400+ belong to hostiles.
 	actor.name = "Body%02d" % merc_id
 	# Who this mercenary is to look at, decided before the body is in the tree:
 	# the rig bakes the height in before it measures its own legs, so a 2.1 m
@@ -676,9 +682,10 @@ func _step_squad(delta: float) -> void:
 	if not _authoritative:
 		_clock.advance(delta)
 	if camera_rig != null:
-		# The eye keeps a clock of its own on the drawn frame (`PossessionCamera.
-		# _process`); this tick only decides which body it rides.
+		# Capture the start of this tick; only the eye interpolates from it to
+		# the body's actual post-step feet. No simulation transform is written.
 		_update_watch()
+		camera_rig.begin_physics_step()
 	if _spawned.is_empty():
 		return
 	_tick += 1
@@ -793,7 +800,7 @@ func _guest_move(actor: Actor, direction: Vector2, running: bool, point: Variant
 	actor.update_input(direction, running, view)
 	if sync != null:
 		sync.send_move(merc_of(actor), direction, running, point, origin,
-			actor.latest_prediction_seq(), view, actor.input_history())
+			actor.latest_prediction_seq(), view, actor.input_history(), actor.latest_jump_word())
 
 ## The centre ray of the view plus the first thing it hits, which is what the
 ## possessed body aims at. The possessed body itself and nothing else is
@@ -861,13 +868,13 @@ func _aim(actor: Actor, point: Vector3, origin: Variant = null) -> bool:
 ## answer for the pose it produced.
 func apply_move(merc_id: int, direction: Vector2, running: bool, point: Variant = null,
 		origin: Variant = null, seq: int = -1, view: int = -1,
-		history: Array = []) -> bool:
+		history: Array = [], jump: int = 0) -> bool:
 	var actor := body_of(merc_id)
 	if actor == null or not actor.authoritative:
 		return false
 	if typeof(point) == TYPE_VECTOR3:
 		_aim(actor, point, origin)
-	actor.accept_network_input(direction, running, seq, view, history)
+	actor.accept_network_input(direction, running, seq, view, history, jump)
 	return true
 
 ## One validated combat verb on one body. Shared by the local driver and by the
@@ -875,7 +882,7 @@ func apply_move(merc_id: int, direction: Vector2, running: bool, point: Variant 
 func apply_action(merc_id: int, action: String, value: Variant = null,
 		origin: Variant = null, view: int = -1) -> bool:
 	var actor := body_of(merc_id)
-	if actor == null:
+	if actor == null or not actor.authoritative:
 		return false
 	# Every damage-capable verb the host resolves for a peer is judged against
 	# the bodies that peer was looking at, not against the ones that have moved
@@ -910,7 +917,7 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			var hand := str(value.get("hand", "right"))
 			var variant := str(value.get("variant", "overhead"))
 			if typeof(aim) != TYPE_VECTOR3 or hand not in ["left", "right"] \
-					or variant not in ["overhead", "diagonal_left", "diagonal_right", "stab"]:
+					or not actor.rig.accepts_melee_variant(hand, variant):
 				return false
 			if not _aim(actor, aim, origin):
 				return false
@@ -1275,6 +1282,11 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 			elif weapon == "dual":
 				_melee("left", "diagonal_left", sample)
 			else:
+				if event.shift_pressed:
+					var technique: String = actor.rig.player_technique()
+					if not technique.is_empty():
+						_melee("right", technique, sample)
+						return
 				# The locals alternate cut sides, exactly as the arena does.
 				var variant := "diagonal_right" if _next_swing_side >= 0 else "diagonal_left"
 				if _melee("right", variant, sample):
@@ -1303,9 +1315,16 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 ## A held fire button is still an intent. A roll, a hand flip, a skill or a guard
 ## can drop the string mid-draw - `Combat.stop` cancels the draw on purpose, a
 ## committed roll should not carry a nocked arrow - but the player has not let go,
-## so the bow has to come back up by itself. The re-ask is rate limited: a guest
+## so the piece has to come back up by itself. The re-ask is rate limited: a guest
 ## learns its body is drawing only when the host's phase arrives, and a draw that
-## is refused (an empty quiver) must not be asked for every frame.
+## is refused must not be asked for every frame.
+##
+## An automatic is the one piece that also fires on the held button. Its drum
+## feeds and winds the next bolt, so the trigger spends the shot the moment the
+## piece is cocked instead of waiting for the hand to come off; the draw that
+## follows is the same held button asking again. A draw is one shot: the latch is
+## cleared by the phase leaving HOLDING, so the next wind spends the next bolt and
+## a HOLDING phase the hand has stopped moving never fires twice.
 func _resume_draw(delta: float) -> void:
 	_draw_retry = maxf(0.0, _draw_retry - delta)
 	if not _drawing:
@@ -1315,7 +1334,16 @@ func _resume_draw(delta: float) -> void:
 			or bool(actor.get("downed")):
 		_drawing = false
 		return
-	if str(actor.rig.phase) in ["DRAWING", "HOLDING"]:
+	var rig = actor.rig
+	var phase := str(rig.phase)
+	if phase != "HOLDING":
+		_auto_spent = false
+	if rig.is_automatic() and phase == "HOLDING" and not _auto_spent:
+		_auto_spent = true
+		var shot := aim_sample()
+		_act("release", shot["point"], shot["origin"])
+		return
+	if phase in ["DRAWING", "HOLDING"]:
 		return
 	# `can_draw` already refuses an empty quiver, a stagger, a roll still under
 	# way and every phase that is not READY, so it is the only gate: the retry
@@ -1371,6 +1399,6 @@ func _act(action: String, value: Variant, origin: Variant = null) -> bool:
 		arm_lag(actor, -1)
 		return _perform(actor, action, value, origin)
 	actor.predict_action(action, value)
-	if sync != null:
+	if action != "jump" and sync != null:
 		sync.send_action(merc_of(actor), action, value, origin, view_tick())
 	return true

@@ -114,10 +114,11 @@ func arm(item: String) -> bool:
 
 ## One left click on the real possession controller, exactly as the input layer
 ## calls it. Returns whether a swing was running afterwards.
-func click() -> bool:
+func click(shift: bool = false) -> bool:
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
 	press.pressed = true
+	press.shift_pressed = shift
 	controller._mouse_press(press)
 	return bool(rig.is_melee())
 
@@ -378,6 +379,10 @@ func check_far_from_origin() -> void:
 	plate(far)
 	body.position = far + Vector3(0.0, 0.6, 0.0)
 	body.velocity = Vector3.ZERO
+	# The previous contact belongs to the plate 1.15 km away. Do not let
+	# settle_grounded return on that stale tick while gravity is just starting.
+	await physics_frame
+	await physics_frame
 	await settle_grounded()
 	# The eye eases after the body; a walk to the far end of the road keeps them
 	# together, so this check waits for the camera instead of reading a ray that
@@ -392,7 +397,7 @@ func check_far_from_origin() -> void:
 	check(caught < 300, "the eye catches the body down the road (%d frames)" % caught)
 	check(body.global_position.length() > 1000.0,
 		"the body stands past the old origin bound (%.0f m out)" % body.global_position.length())
-	check(bool(combat.grounded), "on the campaign's own road")
+	check(bool(combat.grounded) and body.is_on_floor(), "the new plate supports the player at the distant swing")
 	var sample: Dictionary = controller.aim_sample()
 	var point: Vector3 = sample.get("point", Vector3.ZERO)
 	check(point.length() > 1000.0,
@@ -513,6 +518,20 @@ func run() -> void:
 	await measure_cut("sword_makeshift", 0.75)
 	await measure_cut("club_makeshift", 1.0)
 	await measure_cut("branch_heavy", 1.7)
+	for kit in [["sword_makeshift","rising_return"],["branch_heavy","hewing_cut"]]:
+		check(await arm(kit[0]),"The soul wears %s" % kit[0])
+		var wrong := "rising_return" if kit[1] == "hewing_cut" else "hewing_cut"
+		var forged := {"hand":"right", "variant":wrong,"aim":body.global_position+Vector3.FORWARD}
+		check(not controller.apply_action(controller.merc_for_peer(1),"melee",forged),
+			"The host refuses a technique this grip cannot perform")
+		var ordinary_side: int = controller._next_swing_side
+		check(click(true) and rig.melee_variant("right") == kit[1],
+			"Shift + melee click selects %s" % kit[1])
+		check(not combat.begin_melee("right",kit[1]),"A modified click cannot skip recovery")
+		await wait_hand_idle()
+		check(click() and rig.melee_variant("right") == ("diagonal_right" if ordinary_side >= 0 else "diagonal_left"),
+			"A technique does not consume the next ordinary cut side")
+		await wait_hand_idle()
 	# The wheel-up lunge is the dagger's other clock, and it is the fast one the
 	# prison shank passive shortens; it still has to start on the rig's number.
 	var dressed: bool = await arm("dagger_ironwood")

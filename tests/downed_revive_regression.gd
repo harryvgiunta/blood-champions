@@ -1,6 +1,6 @@
 extends SceneTree
 ## GHOST OF THE WARBAND - the 10% overkill rule, the DOWNED body, the backwards
-## crawl and the human-only five second revive.
+## crawl and the human and squad five-second revive channels.
 ##
 ## Everything here runs on real `ArenaActor` bodies in a real scene tree and goes
 ## through the real damage funnels (`receive_melee` -> `take_damage`), because the
@@ -260,7 +260,7 @@ func run() -> void:
 	check(patient_ai.global_position.distance_to(patient_at) < 0.001,
 		"and the patient held its ground through the whole rescue")
 
-	# --- the human-only five second revive ---------------------------------
+	# --- the human five second revive --------------------------------------
 	var patient = make_actor(11,11,false,Vector3(0,0,52))
 	hit_from_plus_x(patient,100.0)
 	var healer = make_actor(12,1,false,patient.global_position + Vector3(2.0,0,0))
@@ -291,8 +291,7 @@ func run() -> void:
 		"Completion reports the body it stood up")
 	check(_downed_ends == ends_before + 1,"The revive emits downed_ended exactly once")
 
-	# AI never revives: peer 0 is the router's "nobody", and a bot body has no
-	# human holding the key even when it carries a peer id.
+	# Peer zero has no human holding the key. The squad uses its own channel.
 	var ai_patient = make_actor(13,13,false,Vector3(0,0,58))
 	hit_from_plus_x(ai_patient,100.0)
 	var ai_body = make_actor(14,0,true,ai_patient.global_position + Vector3(1.0,0,0))
@@ -306,8 +305,7 @@ func run() -> void:
 	check(not channel.channeling(1),"A refused channel leaves nothing open")
 
 	# The squad's own hands may pick a body up: an ally channel is not a peer, so
-	# the bot refusal does not apply to it - the guard is the field being clear,
-	# which `SquadDrive` owns - and it runs the same continuous five seconds.
+	# the bot refusal does not apply to it, and it runs the same continuous five seconds.
 	var ally_channel = Revive.new()
 	scene.add_child(ally_channel)
 	var ally_patient = make_actor(18,18,false,Vector3(0,0,70))
@@ -325,6 +323,21 @@ func run() -> void:
 		"an ally that walks off loses the rescue like anyone else")
 	ally.global_position = ally_patient.global_position + Vector3(1.2,0,0)
 	check(ally_channel.begin_ally(ally,ally_patient),"and can take it back up")
+	ally_channel.tick(2.0)
+	var wall := box(Vector3(0.12,2,2), (ally.global_position + ally_patient.global_position) * 0.5 + Vector3.UP)
+	await _frames(2)
+	ally_channel.tick(0.1)
+	check(not ally_channel.channeling(Revive.ALLY_PEER) and ally_patient.downed,
+		"a solid wall breaks a channel while the bodies are still within reach")
+	check(not ally_channel.begin_ally(ally, ally_patient), "a wall prevents reopening the ally channel")
+	wall.queue_free()
+	await _frames(2)
+	check(ally_channel.begin_ally(ally,ally_patient), "clear hands can start again")
+	ally_channel.tick(2.0)
+	hit_from_plus_x(ally,5.0)
+	ally_channel.tick(0.1)
+	check(not ally_channel.channeling(Revive.ALLY_PEER), "a hit on the standing medic loses the hold")
+	check(ally_channel.begin_ally(ally,ally_patient), "a fresh hold gets a fresh clock after a hit")
 	for tick in 60:
 		ally_channel.tick(0.1)
 	check(not ally_patient.downed,"five seconds of the squad's hands stands the body up")
@@ -352,6 +365,14 @@ func run() -> void:
 	channel.tick(0.1)
 	check(not channel.channeling(3) and walker_patient.downed,"A downed reviver loses the channel")
 	check(_last_cancel_reason() == Revive.REASON_REVIVER_DOWNED,"The cancel names the downed reviver")
+	var last_healer = make_actor(31,31,false,walker_patient.global_position + Vector3(0,0,1.5))
+	channel.set_bodies([last_healer,walker_patient])
+	check(channel.begin(31,walker_patient), "another standing peer starts their own hold")
+	channel.tick(4.9)
+	hit_from_plus_x(walker_patient,1.0)
+	channel.tick(0.1)
+	check(not walker_patient.alive and not channel.channeling(31) and _last_cancel_reason() == Revive.REASON_DEAD,
+		"even the last tenth cannot stand up a finished patient")
 
 	# --- bleeding out -------------------------------------------------------
 	var bleeder = make_actor(18,18,false,Vector3(0,0,70))

@@ -52,10 +52,6 @@ const SLOT_COUNT := 5
 ## legendary upgrade can buy. Nothing past this is drawn, assigned or fired.
 const MAX_SLOT_COUNT := 10
 const TrinketStats = preload("res://scripts/trinket_stats.gd")
-## Temporary testing cost: every weapon skill spends a trivial stamina sliver
-## so the effect can be exercised back to back. The legacy unarmed charge keeps
-## its original price.
-const TEST_STAMINA_COST := 1.0
 ## Every bow skill plays the bow's own release-and-recover from a full draw
 ## instead of an authored skill clip: the pose is solved down the live crosshair,
 ## so the bow always points where the player is aiming. The whole normal shot is
@@ -390,8 +386,8 @@ const ABILITIES := [
 		"item": "bow_short",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.2,
+		"stamina_cost": 44.0,
+		"cooldown": 4.5,
 		"duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -399,8 +395,8 @@ const ABILITIES := [
 		"animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/barrage.png",
-		"description": "Rapid fire six half-damage arrows with a spread.",
-		"effect": {"kind": "barrage", "damage_scale": 0.5, "shots": 6,
+		"description": "Loose six light arrows on the press in a tight spread.",
+		"effect": {"kind": "barrage", "damage_scale": 0.4, "shots": 6,
 			"spread_degrees": 4.0, "vertical_spread_degrees": 1.4,
 			"arrow_speed_scale": 1.05},
 		"cues": [
@@ -418,8 +414,8 @@ const ABILITIES := [
 		"item": "bow_recurve",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.3,
+		"stamina_cost": 32.0,
+		"cooldown": 4.0,
 		"duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -439,8 +435,8 @@ const ABILITIES := [
 		"item": "bow_long",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.6,
+		"stamina_cost": 32.0,
+		"cooldown": 3.8,
 		"duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -449,7 +445,7 @@ const ABILITIES := [
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/piercing_shot.png",
 		"description": "A heavy arrow that punches through three bodies.",
-		"effect": {"kind": "piercing_shot", "damage_scale": 2.0, "pierce": 3,
+		"effect": {"kind": "piercing_shot", "damage_scale": 1.3, "pierce": 3,
 			"arrow_speed_scale": 1.5},
 		"cues": [{"at": 0.0, "cue": "shot"}],
 	},
@@ -459,8 +455,8 @@ const ABILITIES := [
 		"item": "sword_short",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.1,
+		"stamina_cost": 28.0,
+		"cooldown": 2.5,
 		"duration": 1.0,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -482,8 +478,8 @@ const ABILITIES := [
 		"item": "sword_arming",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.3,
+		"stamina_cost": 38.0,
+		"cooldown": 3.8,
 		"duration": 0.95,
 		"travel_seconds": 0.24,
 		"speed_scale": 4.05,
@@ -511,8 +507,8 @@ const ABILITIES := [
 		"item": "sword_great",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.0,
+		"stamina_cost": 48.0,
+		"cooldown": 5.0,
 		"duration": 0.3166667,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -537,8 +533,8 @@ const ABILITIES := [
 		"item": "dagger_iron",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.4,
+		"stamina_cost": 30.0,
+		"cooldown": 3.5,
 		"duration": 0.9,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -562,22 +558,18 @@ const ABILITIES := [
 		"item": "staff_fire",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 10.0,
+		"stamina_cost": 35.0,
+		"cooldown": 5.0,
 		"duration": 1.2,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
 		"sound": "fire",
-		"animation": "Staff_Fireball_Cast",
+		"animation": "Staff_Fireball_Sling",
 		"lean": -0.04,
 		"icon": "res://assets/ui/abilities/fireball.png",
 		"description": "Hurl a burning orb that bursts in a three-metre blast.",
-		# The starter spell is priced like every other staff skill: the staff's
-		# catalog base times this share, then the rig's spell scale. Forty percent
-		# of the Ember Staff's 50 is the authored 20, and a better staff - or a
-		# robe channel - takes it above that.
 		"effect": {"kind": "projectile", "projectile": "fireball",
-			"damage_scale": 0.4, "radius": 3.0, "speed": 22.0, "pierce": 0},
+			"damage_scale": 0.72, "radius": 3.0, "speed": 22.0, "pierce": 0},
 		"cues": [{"at": 0.50, "cue": "cast"}],
 	},
 	{
@@ -586,8 +578,8 @@ const ABILITIES := [
 		"item": "bow_short",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.2,
+		"stamina_cost": 18.0,
+		"cooldown": 3.5,
 		"duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -613,8 +605,8 @@ const ABILITIES := [
 		"item": "sword_short",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 0.9,
+		"stamina_cost": 14.0,
+		"cooldown": 1.0,
 		"duration": 0.7,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -623,7 +615,7 @@ const ABILITIES := [
 		"lean": 0.02,
 		"icon": "res://assets/ui/abilities/quick_cut.png",
 		"description": "One plain cut across the front arc. The sword's first lesson.",
-		"effect": {"kind": "melee_arc", "damage_scale": 0.5,
+		"effect": {"kind": "melee_arc", "damage_scale": 0.8,
 			"arc_degrees": 90.0, "radius": 1.6, "stagger": 0.0},
 		"cues": [{"at": 0.30, "cue": "arc"}],
 	},
@@ -633,8 +625,8 @@ const ABILITIES := [
 		"item": "sword_great",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.4,
+		"stamina_cost": 24.0,
+		"cooldown": 2.4,
 		"duration": 0.9,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -643,7 +635,7 @@ const ABILITIES := [
 		"lean": -0.04,
 		"icon": "res://assets/ui/abilities/heavy_swing.png",
 		"description": "The greatsword's first lesson: a slow, wide, honest swing.",
-		"effect": {"kind": "melee_arc", "damage_scale": 0.5,
+		"effect": {"kind": "melee_arc", "damage_scale": 0.8,
 			"arc_degrees": 120.0, "radius": 1.9, "stagger": 0.1},
 		"cues": [{"at": 0.38, "cue": "arc"}],
 	},
@@ -653,17 +645,17 @@ const ABILITIES := [
 		"item": "dagger_iron",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 0.7,
+		"stamina_cost": 12.0,
+		"cooldown": 1.0,
 		"duration": 0.55,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
 		"sound": "stab",
-		"animation": "Dagger_Backstab",
+		"animation": "Dagger_Stab",
 		"lean": 0.05,
 		"icon": "res://assets/ui/abilities/quick_stab.png",
 		"description": "A short forward stab. The narrow answer a dagger gets for free.",
-		"effect": {"kind": "melee_arc", "damage_scale": 0.45,
+		"effect": {"kind": "melee_arc", "damage_scale": 0.9,
 			"arc_degrees": 55.0, "radius": 1.3, "stagger": 0.0},
 		"cues": [{"at": 0.22, "cue": "arc"}],
 	},
@@ -673,7 +665,7 @@ const ABILITIES := [
 		"item": "shield_buckler",
 		"slot": 1,
 		"key": "SHIFT + 2",
-		"stamina_cost": TEST_STAMINA_COST,
+		"stamina_cost": 12.0,
 		"cooldown": 1.2,
 		"duration": 0.7,
 		"travel_seconds": 0.0,
@@ -699,7 +691,7 @@ const ABILITIES := [
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
 		"sound": "ward",
-		"animation": "Staff_Fireball_Cast",
+		"animation": "Ward_Focus",
 		"lean": -0.02,
 		"icon": "res://assets/ui/abilities/focus.png",
 		"description": "A small ward every body gets for free: a fifth of each blow paid in stamina.",
@@ -713,18 +705,18 @@ const ABILITIES := [
 		"item": "staff_bone",
 		"slot": 0,
 		"key": "SHIFT + 1",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.4,
+		"stamina_cost": 32.0,
+		"cooldown": 4.5,
 		"duration": 1.15,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
 		"sound": "bone",
-		"animation": "Staff_Bone_Spear_Cast",
+		"animation": "Staff_Bone_Spear_Draw",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/bone_spear.png",
 		"description": "A spectral bone lance that impales three bodies.",
 		"effect": {"kind": "projectile", "projectile": "bone_spear",
-			"damage_scale": 1.8, "radius": 0.0, "speed": 28.0, "pierce": 3},
+			"damage_scale": 1.1, "radius": 0.0, "speed": 28.0, "pierce": 3},
 		"cues": [{"at": 0.46, "cue": "cast"}],
 	},
 	{
@@ -733,8 +725,8 @@ const ABILITIES := [
 		"item": "shield_buckler",
 		"slot": 1,
 		"key": "SHIFT + 2",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.0,
+		"stamina_cost": 22.0,
+		"cooldown": 2.8,
 		"duration": 0.8,
 		"travel_seconds": 0.16,
 		"speed_scale": 0.55,
@@ -754,8 +746,8 @@ const ABILITIES := [
 		"item": "shield_kite",
 		"slot": 1,
 		"key": "SHIFT + 2",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.2,
+		"stamina_cost": 35.0,
+		"cooldown": 4.0,
 		"duration": 1.15,
 		"travel_seconds": 0.48,
 		"speed_scale": 1.65,
@@ -765,7 +757,7 @@ const ABILITIES := [
 		"lean": 0.14,
 		"icon": "res://assets/ui/abilities/shield_charge.png",
 		"description": "Drive forward behind the shield face and bowl them over.",
-		"effect": {"kind": "melee_arc", "damage_scale": 1.6, "arc_degrees": 130.0,
+		"effect": {"kind": "melee_arc", "damage_scale": 1.0, "arc_degrees": 130.0,
 			"radius": 1.8, "stagger": 0.45},
 		"cues": [
 			{"at": 0.34, "cue": "arc"},
@@ -778,8 +770,8 @@ const ABILITIES := [
 		"item": "shield_tower",
 		"slot": 1,
 		"key": "SHIFT + 2",
-		"stamina_cost": TEST_STAMINA_COST,
-		"cooldown": 1.5,
+		"stamina_cost": 40.0,
+		"cooldown": 4.5,
 		"duration": 1.1,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -821,20 +813,20 @@ const ABILITIES := [
 		"item": "",
 		"slot": 2,
 		"key": "SHIFT + 3",
-		"stamina_cost": 8.0,
-		"cooldown": 30.0,
+		"stamina_cost": 30.0,
+		"cooldown": 24.0,
 		"duration": 0.9,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
 		"sound": "ward",
-		"animation": "Staff_Fireball_Cast",
+		"animation": "Ward_Energy_Shield",
 		"lean": -0.03,
 		"icon": "res://assets/ui/abilities/energy_shield.png",
-		"description": "A humming ward for one minute: half of every hit is paid in stamina.",
+		"description": "For nine seconds, the ward absorbs half of each blow at two stamina per damage absorbed.",
 		# The ward is a timed body state, not a beat of damage: `absorb` is the
 		# share of a hit moved onto stamina at `stamina_scale` times the cost.
 		"effect": {"kind": "ward", "absorb": 0.5, "stamina_scale": 2.0,
-			"seconds": 60.0},
+			"seconds": 9.0},
 		"cues": [{"at": 0.42, "cue": "ward"}],
 	},
 	# --- body skills ---------------------------------------------------------
@@ -844,7 +836,7 @@ const ABILITIES := [
 	{
 		"id": "butchers_cut", "name": "BUTCHER'S CUT", "item": "sword_short",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 25.0,
-		"cooldown": 6.0, "duration": 0.6, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 2.8, "duration": 0.6, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Double_Slash",
 		"lean": 0.04,
 		"icon": "res://assets/ui/abilities/butchers_cut.png",
@@ -856,7 +848,7 @@ const ABILITIES := [
 	{
 		"id": "gut_hook", "name": "GUT HOOK", "item": "sword_short",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 30.0,
-		"cooldown": 10.0, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 3.2, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Overhead",
 		"lean": 0.02,
 		"icon": "res://assets/ui/abilities/gut_hook.png",
@@ -868,14 +860,15 @@ const ABILITIES := [
 	{
 		"id": "knife_work", "name": "KNIFE WORK", "item": "dagger_iron",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 20.0,
-		"cooldown": 6.0, "duration": 0.36, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 3.4, "duration": 0.36, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "stab", "animation": "Sword_Double_Slash",
 		"lean": 0.03,
 		"icon": "res://assets/ui/abilities/knife_work.png",
 		"description": "Three fast stabs thrown from the hip.",
-		"effect": {"kind": "melee_arc", "damage_scale": 1.1, "arc_degrees": 70.0,
+		"effect": {"kind": "melee_arc", "damage_scale": 0.8, "arc_degrees": 70.0,
 			"radius": 1.35, "stagger": 0.1},
-		"cues": [{"at": 0.15, "cue": "arc"}],
+		"cues": [{"at": 0.10, "cue": "arc"}, {"at": 0.20, "cue": "arc"},
+			{"at": 0.30, "cue": "arc"}],
 	},
 	{
 		"id": "ground_breaker", "name": "GROUND BREAKER", "item": "sword_great",
@@ -893,8 +886,8 @@ const ABILITIES := [
 		"id": "wide_sweep", "name": "WIDE SWEEP", "item": "sword_great",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 40.0,
 		"cooldown": 8.0, "duration": 0.75, "travel_seconds": 0.0, "speed_scale": 0.0,
-		"sound": "slash", "animation": "Sword_Double_Slash",
-		"lean": 0.10,
+		"sound": "slash", "animation": "Sword_Wide_Sweep",
+		"lean": 0.10, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/wide_sweep.png",
 		"description": "Everything in front of you, all at once.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.8, "arc_degrees": 220.0,
@@ -916,12 +909,12 @@ const ABILITIES := [
 	{
 		"id": "rain_of_ash", "name": "RAIN OF ASH", "item": "bow_short",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 40.0,
-		"cooldown": 18.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 6.5, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "barrage", "animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/rain_of_ash.png",
-		"description": "Eight arrows arced high and dropped into a patch of ground.",
-		"effect": {"kind": "barrage", "damage_scale": 0.4, "shots": 8,
+		"description": "Loose eight shafts in a broad, rising spread.",
+		"effect": {"kind": "barrage", "damage_scale": 0.5, "shots": 8,
 			"spread_degrees": 6.0, "vertical_spread_degrees": 2.0,
 			"arrow_speed_scale": 1.1},
 		"cues": [
@@ -934,19 +927,19 @@ const ABILITIES := [
 	{
 		"id": "skewer", "name": "SKEWER", "item": "bow_long",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 50.0,
-		"cooldown": 14.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 7.5, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "pierce", "animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/skewer.png",
 		"description": "One shaft down the line, through whoever is standing in it.",
-		"effect": {"kind": "piercing_shot", "damage_scale": 0.8, "pierce": 3},
+		"effect": {"kind": "piercing_shot", "damage_scale": 1.9, "pierce": 5},
 		"cues": [{"at": 0.0, "cue": "shot"}],
 	},
 	{
 		"id": "cinder_lance", "name": "CINDER LANCE", "item": "staff_fire",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 45.0,
-		"cooldown": 10.0, "duration": 0.55, "travel_seconds": 0.0, "speed_scale": 0.0,
-		"sound": "fire", "animation": "Staff_Fireball_Cast",
+		"cooldown": 5.5, "duration": 0.55, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"sound": "fire", "animation": "Staff_Cinder_Lance",
 		"lean": 0.02,
 		"icon": "res://assets/ui/abilities/cinder_lance.png",
 		"description": "A lance of fire down the crosshair, straight through a rank.",
@@ -961,13 +954,13 @@ const ABILITIES := [
 		# each **second**, which is why this row's price is read as DPS rather
 		# than as one blow - 50 damage a second off the Ember Staff's 50.
 		"id": "fire_ray", "name": "FIRE RAY", "item": "staff_fire",
-		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 50.0,
-		"cooldown": 18.0, "duration": 1.2, "travel_seconds": 0.0,
+		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 65.0,
+		"cooldown": 12.0, "duration": 2.4, "travel_seconds": 0.0,
 		"speed_scale": 0.0,
-		"sound": "fire", "animation": "Staff_Fireball_Cast",
+		"sound": "fire", "animation": "Staff_Fire_Ray",
 		"lean": -0.02,
 		"icon": "res://assets/ui/abilities/fire_ray.png",
-		"description": "A held ray of fire that burns everything in its line.",
+		"description": "Hold fire on a sixteen-metre line. The burn stops if the channel breaks.",
 		"effect": {"kind": "beam", "damage_scale": 1.0, "range": 16.0,
 			"radius": 0.55, "tick_seconds": 0.2, "stagger": 0.0},
 		"cues": [{"at": 0.0, "cue": "beam"}],
@@ -976,7 +969,7 @@ const ABILITIES := [
 		"id": "grave_bloom", "name": "GRAVE BLOOM", "item": "staff_bone",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 55.0,
 		"cooldown": 14.0, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
-		"sound": "bone", "animation": "Staff_Fireball_Cast",
+		"sound": "bone", "animation": "Staff_Grave_Bloom",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/grave_bloom.png",
 		"description": "A bloom of bone that opens where the aim point lands.",
@@ -988,7 +981,7 @@ const ABILITIES := [
 		"id": "ember_ward", "name": "EMBER WARD", "item": "staff_fire",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 40.0,
 		"cooldown": 20.0, "duration": 0.6, "travel_seconds": 0.0, "speed_scale": 0.0,
-		"sound": "ward", "animation": "Staff_Fireball_Cast",
+		"sound": "ward", "animation": "Staff_Ember_Ward",
 		"lean": -0.03,
 		"icon": "res://assets/ui/abilities/ember_ward.png",
 		"description": "A short ward: four tenths of every blow paid in stamina.",
@@ -998,13 +991,13 @@ const ABILITIES := [
 	{
 		"id": "rebuke", "name": "REBUKE", "item": "shield_buckler",
 		"hitem": "", "slot": 1, "key": "SHIFT + 2", "stamina_cost": 25.0,
-		"cooldown": 10.0, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 5.5, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bash", "animation": "Shield_Bash",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/rebuke.png",
-		"description": "The board's rim comes round, and the last blow goes back.",
-		"effect": {"kind": "melee_arc", "damage_scale": 0.7, "arc_degrees": 90.0,
-			"radius": 2.0, "stagger": 0.3},
+		"description": "Catch the front rank with the rim of the board and stagger it for a second.",
+		"effect": {"kind": "melee_arc", "damage_scale": 1.3, "arc_degrees": 90.0,
+			"radius": 2.0, "stagger": 1.0},
 		"cues": [{"at": 0.32, "cue": "arc"}],
 	},
 	{
@@ -1037,7 +1030,7 @@ const ABILITIES := [
 		"id": "stone_skin", "name": "STONE SKIN", "item": "", "hitem": "",
 		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 30.0,
 		"cooldown": 18.0, "duration": 0.5, "travel_seconds": 0.0, "speed_scale": 0.0,
-		"sound": "ward", "animation": "Staff_Fireball_Cast",
+		"sound": "ward", "animation": "Ward_Stone_Skin",
 		"lean": -0.02,
 		"icon": "res://assets/ui/abilities/stone_skin.png",
 		"description": "A ward off the cord: a third of every blow is paid in stamina.",
@@ -1370,20 +1363,20 @@ static func definition_for(rig, slot: int) -> Dictionary:
 
 
 static func damage_for(definition: Dictionary, rig) -> float:
+	var effect: Dictionary = definition.get("effect", {})
+	if effect.is_empty() or str(effect.get("kind", "")) == "ward":
+		return 0.0 # A dash or a ward never spends a hit from the held weapon.
 	var item := str(definition.get("item", ""))
 	if item.is_empty():
-		# Unarmed charge does no damage; fall back to the held weapon so a
-		# malformed definition cannot become a free heavy hit.
 		item = main_item(rig)
-	var effect: Dictionary = definition.get("effect", {})
 	# A definition may author its own damage instead of a share of the item's, for
 	# a skill whose price is not the piece it is fired from. Every ability in the
 	# kit prices off its item: the base times `damage_scale`, then the rig's
 	# channel (ranged, melee or spell) scales the result.
 	var base := float(effect.get("damage", ITEM_DAMAGE.get(item, 0.0)))
-	var damage := base * float(effect.get("damage_scale", 1.0))
+	var share := float(effect.get("damage_scale", 1.0))
 	if not is_instance_valid(rig):
-		return damage
+		return base * share
 	# Ranged trinkets scale arrows; melee trinkets scale blade skills and the
 	# backstab; robe trinkets scale the staff's spells. The *item* the skill is
 	# fired from decides which of the two ranged channels it rides, because a
@@ -1393,14 +1386,16 @@ static func damage_for(definition: Dictionary, rig) -> float:
 	match str(effect.get("kind", "")):
 		"barrage", "volley", "piercing_shot", "projectile", "beam":
 			if STAFF_ITEMS.has(item):
-				return damage * spell_scale(rig)
-			return damage * ranged_scale(rig) + flat_bonus(rig, "flat_ranged")
+				return base * spell_scale(rig) * share
+			# A flat weld belongs to the weapon. A fractional shaft takes that
+			# same fraction, not a full basic strike's weld on each of six arrows.
+			return (base * ranged_scale(rig) + flat_bonus(rig, "flat_ranged")) * share
 		"melee_arc", "melee_ring", "melee_wave", "backstab":
-			var melee := damage * melee_scale(rig) + flat_bonus(rig, "flat_melee")
+			var melee := (base * melee_scale(rig) + flat_bonus(rig, "flat_melee")) * share
 			if AXE_EFFECTS.has(str(effect.get("kind", ""))) and swings_an_axe(rig):
 				melee *= AXE_ABILITY_SCALE
 			return melee
-	return damage
+	return base * share
 
 
 ## True when the swinging hand holds an axe. The class is the rig's own answer -

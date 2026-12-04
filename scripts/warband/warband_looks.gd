@@ -18,8 +18,7 @@ extends RefCounted
 ##   `eye`          index into the authored iris tones
 ##   `flair`        what he does to the armour he wears (`WarbandFlair.profile_for`)
 ##
-## The tints are sRGB hex; the rig converts them to linear once, because
-## `albedo_color` multiplies in linear space.
+## The tints are sRGB hex, supplied to each material as a source colour.
 
 const LookHash = preload("res://scripts/warband/look_hash.gd")
 const WarbandFlair = preload("res://scripts/warband/warband_flair.gd")

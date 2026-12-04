@@ -1,8 +1,8 @@
 # The Blood Ledger — the shared menu language
 
-Concept gate for the Ghost of the Warband menu overhaul. Nothing in this
-document is wired into the game yet; it is the target the production pass is
-built against.
+The Blood Ledger is the game's shared interface: brass actions, iron frames,
+vellum pages, and the same display and body faces from title to run receipt.
+The older boards below are references, not captures of the current build.
 
 Boards: `media/concept/00_contact_sheet.png` (all nine on one page),
 `01_theme_sheet.png` … `08_altar.png`. The gear board composites
@@ -16,10 +16,19 @@ Every window in the game is the same object at a different size:
 > a forged iron clamp gripping a torn vellum page, titled on the clamp,
 > sealed in wax, with its action plates on the page.
 
-Screens do not invent furniture. The tip plaque, the controls sheet, the warband ledger, the
-gear page, the quick menu and the title all use the same clamp, the same
-header, the same plate rack, the same seal and the same keycaps. Content is
-what changes.
+The departure board uses `LedgerFrame`: an original Briarwood route woodcut,
+the fighter's equipped pair, the actual bank and record, and one focused
+departure button. The title's `hearthstead_plate.png` is an original eclipse
+and waygate illustration (`tools/ui_theme/hearthstead_plate.py`). The release
+crest is drawn in `tools/ui_theme/champions_crest.svg`; `briar_route.svg` is
+its own editable woodcut. All three are original project art under §3 of the
+repository licence. The in-world run receipt stays small and nonblocking.
+
+Chest drafts are the exception to menu pages: engraved three-dimensional signs
+unfold from the open lid on the owner's screen. Their real faces receive the
+click, so a wall blocks selection. Stepping back or cancelling leaves the
+chest available; only the host settling the choice spends it. The stall and
+recruiter keep their ordinary boards.
 
 ## Materials
 

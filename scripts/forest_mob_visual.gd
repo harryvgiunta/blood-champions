@@ -26,6 +26,7 @@ const FOREST_DATA := {
 		"run": "Warden_Run", "attack": "Warden_Attack",
 		"hit": "Warden_Hit", "death": "Warden_Death",
 		"walk_speed": 1.35, "run_speed": 3.60, "run_threshold": 2.10,
+		"walk_stride": 0.92, "run_stride": 1.72,
 		"impact": 0.78, "duration": 1.60,
 		# The warden is the one mob with a vocabulary: an overhead, a sweeping cut
 		# and a lunging thrust, each landing on its own authored frame; a guard it
@@ -65,6 +66,7 @@ const FOREST_DATA := {
 		"run": "Stalker_Run", "attack": "Stalker_Attack",
 		"hit": "Stalker_Hit", "death": "Stalker_Death",
 		"walk_speed": 1.50, "run_speed": 4.90, "run_threshold": 2.20,
+		"walk_stride": 0.86, "run_stride": 1.68,
 		"impact": 0.55, "duration": 1.25,
 		"head_offset": Vector3.ZERO,
 		"head_radius": 0.145, "head_half": 0.100, "organic": false, "hover": 0.0,
@@ -74,6 +76,7 @@ const FOREST_DATA := {
 		"run": "Gallowsroot_Run", "attack": "Gallowsroot_Attack",
 		"hit": "Gallowsroot_Hit", "death": "Gallowsroot_Death",
 		"walk_speed": 1.00, "run_speed": 2.60, "run_threshold": 1.70,
+		"walk_stride": 1.35, "run_stride": 2.40,
 		"impact": 1.05, "duration": 2.10,
 		"head_offset": Vector3.ZERO,
 		"head_radius": 0.300, "head_half": 0.215, "organic": false, "hover": 0.0,

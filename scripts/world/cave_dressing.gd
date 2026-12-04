@@ -157,6 +157,83 @@ static func materials() -> Dictionary:
 
 # --- the rock of a room -----------------------------------------------------
 
+## A room-local packing list. The plan owns a cached stand; seeded cave-ins
+## and prop stones are collected separately, never written into that cache.
+class FormationStand:
+	const AtlasBatch = preload("res://scripts/world/cave_atlas_batch.gd")
+	const WIDTH := 32.0
+	var cells: Dictionary[Vector2i, Dictionary] = {}
+	var material: Material
+
+	func add(mesh: Mesh, at: Transform3D, paint: Material) -> void:
+		material = paint # a stand belongs to exactly one area's formation atlas
+		var cell := Vector2i(floori(at.origin.x / WIDTH), floori(at.origin.z / WIDTH))
+		if not cells.has(cell):
+			cells[cell] = {}
+		var types := cells[cell]
+		if not types.has(mesh):
+			types[mesh] = [] as Array[Transform3D]
+		types[mesh].append(at)
+
+	func include_stand(other: FormationStand) -> void:
+		for cell in other.cells:
+			for mesh: Mesh in other.cells[cell]:
+				for at: Transform3D in other.cells[cell][mesh]:
+					add(mesh, at, other.material)
+
+	func plant(host: Node3D) -> void:
+		var root := Node3D.new()
+		root.name = "Formations"
+		host.add_child(root)
+		for cell in cells:
+			var types := cells[cell]
+			var sparse: Array[Mesh] = []
+			for mesh: Mesh in types:
+				var poses: Array[Transform3D] = types[mesh]
+				if poses.size() <= 3 and AtlasBatch.can_pack(mesh, poses):
+					sparse.append(mesh)
+				else:
+					_instances(root, mesh, poses)
+			if sparse.size() == 1:
+				_instances(root, sparse[0], types[sparse[0]])
+			elif not sparse.is_empty():
+				var batch := AtlasBatch.new()
+				for mesh in sparse:
+					for at: Transform3D in types[mesh]:
+						batch.add(mesh, at)
+				var holder := MeshInstance3D.new()
+				holder.name = "Atlas_%d_%d" % [cell.x, cell.y]
+				holder.mesh = batch.build()
+				holder.material_override = material
+				holder.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				root.add_child(holder)
+
+	func _instances(root: Node3D, mesh: Mesh, poses: Array[Transform3D]) -> void:
+		if poses.size() == 1:
+			var single := MeshInstance3D.new()
+			single.mesh = mesh
+			single.transform = poses[0]
+			single.material_override = material
+			single.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(single)
+			return
+		var multi := MultiMesh.new()
+		multi.transform_format = MultiMesh.TRANSFORM_3D
+		multi.mesh = mesh
+		multi.instance_count = poses.size()
+		var bounds := poses[0] * mesh.get_aabb()
+		for i in poses.size():
+			multi.set_instance_transform(i, poses[i])
+			bounds = bounds.merge(poses[i] * mesh.get_aabb())
+		multi.custom_aabb = bounds.grow(0.05)
+		var holder := MultiMeshInstance3D.new()
+		holder.name = mesh.resource_name
+		holder.multimesh = multi
+		holder.material_override = material
+		holder.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(holder)
+
+
 ## The rock of one room (`Layout.ROOMS` index): its skin - walls, lintels and a
 ## vaulted roof over the collider boxes - and the cave that grows on it:
 ## stalactite clusters and curtains hanging from the roof with their tips clear of
@@ -174,21 +251,20 @@ static func materials() -> Dictionary:
 ## a room that is built on its own instead of as one hall of the floor plan. What
 ## still grows in it is the room's own growth - the same pieces, in the same places,
 ## as the room in the plan below - because the cave is the same cave.
-static func dress_room(node: Node3D, index: int, sealed: bool = false) -> void:
+static func dress_room(node: Node3D, index: int, formations: FormationStand, sealed: bool = false) -> void:
 	var area := str(Layout.ROOMS[index]["area"])
-	var skin := MeshInstance3D.new()
-	skin.name = "Skin"
-	skin.mesh = Rock.skin(index, sealed)
-	skin.material_override = stone(area)["wall"]
-	skin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.add_child(skin)
+	var parent := node
+	for panel in Rock.skin(index, sealed):
+		var skin := MeshInstance3D.new()
+		skin.name = "Skin" if parent == node else "Panel%d" % parent.get_child_count()
+		skin.mesh = panel
+		skin.material_override = stone(area)["wall"]
+		skin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(skin)
+		if parent == node:
+			parent = skin
 	var grown := _grow(index)
-	if grown["mesh"] != null:
-		var formations := MeshInstance3D.new()
-		formations.name = "Formations"
-		formations.mesh = grown["mesh"]
-		formations.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		node.add_child(formations)
+	formations.include_stand(grown["kit"])
 	var solids := StaticBody3D.new()
 	solids.name = "RockSolids"
 	solids.collision_layer = 1
@@ -207,25 +283,64 @@ static func grown_stops(index: int) -> Array:
 	return _grow(index)["stops"]
 
 
-## What grows in a room, from the room's own seed: `{mesh, stops, tips}` - the
-## merged formations, the `[at, radius, tall]` of every piece that stops a body,
-## and the tips water drips from. Grown on first ask and kept.
+## What grows in a room, from its own seed: the instance groups, the `[at,
+## radius, tall]` of each solid piece, and the tips water drips from.
 static func _grow(index: int) -> Dictionary:
 	if _grown.has(index):
 		return _grown[index]
 	var area := str(Layout.ROOMS[index]["area"])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = GROWTH_SEED + index * 7919
-	var grown := {"kit": VillageKit.Merged.new(), "material": CaveKit.formation_material(area),
+	var grown := {"kit": FormationStand.new(), "material": CaveKit.formation_material(area),
 		"stops": [], "clear": _clearings(index), "tips": []}
 	var style: Dictionary = FORMATIONS.get(area, FORMATIONS["mouth"])
 	_roof_rock(grown, index, style, rng)
 	_wall_rock(grown, index, style, rng)
 	_floor_rock(grown, index, style, rng)
-	var kit: VillageKit.Merged = grown["kit"]
-	var out := {"mesh": null if kit.is_empty() else kit.build_mesh(), "stops": grown["stops"], "tips": grown["tips"]}
+	_wall_folds(grown, index)
+	var out := {"kit": grown["kit"], "stops": grown["stops"], "tips": grown["tips"]}
 	_grown[index] = out
 	return out
+
+
+## Two banks of fallen sheets, one long and the other broken short. Most of
+## each boulder is behind the skin. Its broad face leans out over the combat
+## floor only up high; below shoulder height it's bedded in the wall foot.
+static func _wall_folds(grown: Dictionary, index: int) -> void:
+	var room: Dictionary = Layout.ROOMS[index]
+	if room.get("tunnel", false):
+		return
+	var rect: Rect2 = room["rect"]
+	var end_wall := "e" if rect.size.x >= rect.size.y else "s"
+	var rng := RandomNumberGenerator.new()
+	rng.seed = GROWTH_SEED + index * 101
+	var stand: FormationStand = grown["kit"]
+	for bank in 2:
+		var station := 0.23 if bank == 0 else 0.85
+		var mount := Layout.wall_point(str(room["id"]), end_wall, station)
+		var inward: Vector3 = mount["inward"]
+		var along := Vector3.UP.cross(inward)
+		var wall: Vector3 = mount["at"] - inward * 0.05
+		var width := minf(5.2, minf(rect.size.x, rect.size.y) * 0.075)
+		for i in (4 if bank == 0 else 2):
+			var mesh := CaveKit.formation(["BoulderC", "BoulderB", "BoulderA"][i % 3])
+			var shape := mesh.get_aabb()
+			var base := wall + along * ((i - 0.8) * width * 0.76)
+			# Leave each wall lamp's socket exposed.
+			var clear := true
+			for spec in Layout.LIGHTS:
+				if spec["room"] == room["id"] and base.distance_squared_to(_spot(spec)) < (width + 1.5) * (width + 1.5):
+					clear = false
+					break
+			if not clear:
+				continue
+			var height := rng.randf_range(4.8, 9.8) * (0.7 if i == 0 else 1.0)
+			var depth := rng.randf_range(2.2, 3.1)
+			var basis := Basis(along * width, Vector3.UP * height, inward * depth)
+			basis.y += (inward * 0.48 + along * rng.randf_range(-0.24, 0.15)) * height
+			base.y = Floor.height(base.x, base.z) - 0.18
+			base -= inward * (shape.end.z * depth + 0.85)
+			stand.add(mesh, Transform3D(basis, base), grown["material"])
 
 
 ## A piece that stops bodies: a post collider round it on the room's rock.
@@ -286,7 +401,7 @@ static func _roof_rock(grown: Dictionary, index: int, style: Dictionary, rng: Ra
 	var rect: Rect2 = room["rect"]
 	var tunnel := bool(room.get("tunnel", false))
 	var headroom := HEADROOM_TUNNEL if tunnel else HEADROOM
-	var kit: VillageKit.Merged = grown["kit"]
+	var kit: FormationStand = grown["kit"]
 	var material: Material = grown["material"]
 	var clusters := int(round(rect.get_area() * float(style["roof"]) / 10.0 * (0.6 if tunnel else 1.0)))
 	for cluster in clusters:
@@ -305,11 +420,24 @@ static func _roof_rock(grown: Dictionary, index: int, style: Dictionary, rng: Ra
 			size = minf(size, _clearance(spot, roof) / float(HANG[piece]))
 			if size < 0.15:
 				continue
-			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled_local(
-				Vector3(size * rng.randf_range(0.85, 1.2), size, size * rng.randf_range(0.85, 1.2)))
-			kit.add(CaveKit.formation(piece), Transform3D(basis, Vector3(spot.x, roof - 0.02, spot.y)), material)
+			# Consume the original growth rolls even over the bare parts of
+			# the vault: the following wall/floor stops use this same stream.
+			var yaw := rng.randf_range(0.0, TAU)
+			var width := rng.randf_range(0.85, 1.2)
+			var depth := rng.randf_range(0.85, 1.2)
+			var fissure := sin(centre.x * 0.12 + centre.y * 0.081 + 1.8 * sin(centre.y * 0.065))
+			if fissure < 0.18 or cluster % 3 != 0:
+				continue
+			# A heavy central pendant with smaller lobes, then several metres
+			# of empty rock. Keep the tips above any head, even in a way.
+			var drop := minf(size * (1.85 + 0.8 * fissure), (_clearance(spot, roof) - headroom) / float(HANG[piece]))
+			if drop <= 0.1:
+				continue
+			var basis := Basis(Vector3.UP, yaw).scaled_local(Vector3(drop * width * 1.32, drop, drop * depth))
+			var socket := Vector3(spot.x, roof + 0.18, spot.y)
+			kit.add(CaveKit.formation(piece), Transform3D(basis, socket), material)
 			if k == 0:
-				(grown["tips"] as Array).append(Vector3(spot.x, roof - 0.02 - float(HANG[piece]) * size, spot.y))
+				(grown["tips"] as Array).append(socket - Vector3.UP * float(HANG[piece]) * drop)
 	if tunnel:
 		return
 	var runs: Array = Rock.wall_runs(index)
@@ -337,7 +465,7 @@ static func _roof_rock(grown: Dictionary, index: int, style: Dictionary, rng: Ra
 		var tangent: Vector2 = sample["tangent"]
 		var across := Vector3(tangent.x, 0.0, tangent.y)
 		var basis := Basis(across, Vector3.UP, across.cross(Vector3.UP)).scaled_local(Vector3.ONE * size)
-		kit.add(CaveKit.formation("Curtain"), Transform3D(basis, Vector3(at.x, roof - 0.03, at.y)), material)
+		kit.add(CaveKit.formation("Curtain"), Transform3D(basis, Vector3(at.x, roof + 0.18, at.y)), material)
 
 
 ## Along every wall foot: a piece every couple of metres by the area's odds, and a
@@ -384,7 +512,7 @@ static func _wall_piece(grown: Dictionary, index: int, sample: Dictionary, kind:
 		rng: RandomNumberGenerator) -> void:
 	var room: Dictionary = Layout.ROOMS[index]
 	var tunnel := bool(room.get("tunnel", false))
-	var kit: VillageKit.Merged = grown["kit"]
+	var kit: FormationStand = grown["kit"]
 	var material: Material = grown["material"]
 	var point: Vector2 = sample["point"]
 	var dir: Vector2 = sample["dir"]
@@ -455,7 +583,7 @@ static func _floor_rock(grown: Dictionary, index: int, style: Dictionary, rng: R
 	var inner := rect.grow(-2.8)
 	if stands <= 0 or inner.size.x < 1.8 or inner.size.y < 1.8:
 		return
-	var kit: VillageKit.Merged = grown["kit"]
+	var kit: FormationStand = grown["kit"]
 	var material: Material = grown["material"]
 	var pieces := ["StalagmiteSquat", "StalagmiteStump", "StalagmiteTall"]
 	for stand in stands:
@@ -486,7 +614,7 @@ static func _floor_rock(grown: Dictionary, index: int, style: Dictionary, rng: R
 static func _corner(grown: Dictionary, index: int, sample: Dictionary, rng: RandomNumberGenerator) -> void:
 	var point: Vector2 = sample["point"]
 	var dir: Vector2 = sample["dir"]
-	var kit: VillageKit.Merged = grown["kit"]
+	var kit: FormationStand = grown["kit"]
 	var material: Material = grown["material"]
 	var foot := Rock.relief(index, point.x, Floor.height(point.x, point.y) + 0.3, point.y,
 		sample["open"], sample["arch"])
@@ -510,7 +638,7 @@ static func _corner(grown: Dictionary, index: int, sample: Dictionary, rng: Rand
 
 ## A floor piece stood upright at a cave point, turned at random: its foot on the
 ## ground there, whatever the ground is doing.
-static func _stand(kit: VillageKit.Merged, material: Material, piece: String, at: Vector2, size: float,
+static func _stand(kit: FormationStand, material: Material, piece: String, at: Vector2, size: float,
 		rng: RandomNumberGenerator) -> void:
 	var girth := size * rng.randf_range(0.85, 1.15)
 	var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled_local(
@@ -519,7 +647,7 @@ static func _stand(kit: VillageKit.Merged, material: Material, piece: String, at
 
 
 ## A fallen piece laid at a cave point: any yaw, a little tilt, on the ground.
-static func _lay(kit: VillageKit.Merged, material: Material, piece: String, at: Vector2, size: float,
+static func _lay(kit, material: Material, piece: String, at: Vector2, size: float,
 		rng: RandomNumberGenerator) -> void:
 	var basis := (Basis(Vector3.UP, rng.randf_range(0.0, TAU)) * Basis(Vector3.RIGHT, rng.randf_range(-0.14, 0.14))) \
 		.scaled_local(Vector3.ONE * size)
@@ -721,18 +849,21 @@ static func _sconce(node: Node3D, at: Vector3, inward: Vector3, seed_value: int,
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var m := CampKit.Merged.new()
-	CampKit.add_beam(m, Vector3(0.0, 2.05, -0.1), Vector3(0.0, 2.05, 0.30), 0.03, iron["iron"], 5)
-	CampKit.add_ring(m, Vector3(0.0, 2.05, 0.34), 0.0, 0.05, 0.08, iron["iron"], 0.0, 8, 3)
-	CampKit.add_beam(m, Vector3(0.0, 1.75, 0.30), Vector3(0.0, 2.36, 0.40), 0.045, mats["drift_dark"], 6, 0.035)
-	CampKit.add_ball(m, 0.07, Vector3(0.0, 2.38, 0.40), materials()["cold_core"] if cold else mats["fire_core"],
-		Vector3(1.0, 0.6, 1.0), 7, 4)
-	var saved: Transform3D = m.push(Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.40)))
-	FireFx.flame_cards(m, materials()["cold_flame"] if cold else mats["flame"], rng, 0.42, 2.36)
+	# A forked iron saddle and a bound pitch head read as a brand, not a
+	# point lamp in the rock. The back of the fork goes through the skin.
+	CampKit.add_beam(m, Vector3(0.0, 1.68, -0.10), Vector3(0.0, 2.10, 0.48), 0.055, iron["iron"], 6)
+	CampKit.add_beam(m, Vector3(0.0, 2.10, -0.10), Vector3(0.0, 2.10, 0.48), 0.055, iron["iron"], 6)
+	CampKit.add_ring(m, Vector3(0.0, 2.1, 0.48), 0.0, 0.085, 0.12, iron["iron"], 0.0, 8, 3)
+	CampKit.add_beam(m, Vector3(0.0, 1.56, 0.36), Vector3(0.0, 2.70, 0.64), 0.076, mats["drift_dark"], 7, 0.095)
+	CampKit.add_ball(m, 0.14, Vector3(0.0, 2.68, 0.64), materials()["cold_core"] if cold else mats["fire_core"],
+		Vector3(1.0, 0.68, 1.0), 7, 4)
+	var saved: Transform3D = m.push(Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.64)))
+	FireFx.flame_cards(m, materials()["cold_flame"] if cold else mats["flame"], rng, 0.66, 2.65)
 	m.group = saved
 	m.commit(host, "Torch", false)
 	var lamp := FireFlicker.new()
 	lamp.name = "TorchLight"
-	lamp.position = Vector3(0.0, 2.6, 0.62)
+	lamp.position = Vector3(0.0, 2.94, 0.83)
 	lamp.light_color = Color(0.45, 0.72, 1.0) if cold else Color(1.0, 0.58, 0.26)
 	lamp.light_energy = 2.4 if cold else 3.0
 	lamp.omni_range = reach
@@ -799,6 +930,7 @@ static func _fungus(node: Node3D, wall: Vector3, inward: Vector3, seed_value: in
 		m.add(CaveKit.flora("Shelf"), Transform3D(facing.scaled_local(Vector3.ONE * rng.randf_range(0.8, 1.3)), spot), flora)
 	for cluster in 3:
 		var spot := wall + inward * rng.randf_range(0.4, 0.9) + along * rng.randf_range(-1.0, 1.0)
+		spot.y = Floor.height(spot.x, spot.z) - 0.03
 		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled_local(Vector3.ONE * rng.randf_range(0.8, 1.5))
 		m.add(CaveKit.flora("CapCluster"), Transform3D(basis, spot), flora)
 	m.commit(node, "Fungus%d" % seed_value, false)
@@ -945,9 +1077,9 @@ static func prop(node: Node3D, clutter, solids: StaticBody3D, spec: Dictionary,
 		"caps":
 			_caps(clutter, solids, at, int(spec.get("count", 4)), rng)
 		"roots":
-			_roots(clutter, at, spec.get("size", Vector2(6.0, 6.0)), height, rng)
+			_roots(clutter, at, spec.get("size", Vector2(6.0, 6.0)), room_index, rng)
 		"rootpost":
-			_root_post(clutter, solids, at, height, rng)
+			_root_post(clutter, solids, at, height, room_index, rng)
 		"frame":
 			_frame(clutter, at, yaw, height)
 		"post":
@@ -1105,6 +1237,7 @@ static func _caps(m, solids: StaticBody3D, at: Vector3, count: int, rng: RandomN
 		var angle := TAU * float(index) / float(count) + rng.randf_range(-0.4, 0.4)
 		var out := Vector3(cos(angle), 0.0, sin(angle))
 		var foot := at + out * (rng.randf_range(0.0, 0.15) if index == 0 else rng.randf_range(0.3, 0.7))
+		foot.y = Floor.height(foot.x, foot.z) - 0.025
 		var size := rng.randf_range(1.0, 1.15) if index == 0 else rng.randf_range(0.35, 0.85)
 		# Leaning out from the root: turned about the axis across the lean.
 		var lean := Basis(Vector3(-out.z, 0.0, out.x), -rng.randf_range(0.03, 0.08) if index == 0
@@ -1114,6 +1247,7 @@ static func _caps(m, solids: StaticBody3D, at: Vector3, count: int, rng: RandomN
 	for cluster in 3:
 		var angle := rng.randf_range(0.0, TAU)
 		var spot := at + Vector3(cos(angle), 0.0, sin(angle)) * rng.randf_range(0.7, 1.2)
+		spot.y = Floor.height(spot.x, spot.z) - 0.015
 		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled_local(Vector3.ONE * rng.randf_range(1.0, 1.8))
 		m.add(CaveKit.flora("CapCluster"), Transform3D(basis, spot), flora)
 	_cylinder(solids, at, 0.75, 2.4)
@@ -1121,33 +1255,42 @@ static func _caps(m, solids: StaticBody3D, at: Vector3, count: int, rng: RandomN
 
 ## Roots of whatever grows above the hollow, hanging out of the roof over an area.
 ## They end well over a man's head, so they stop nothing.
-static func _roots(m, at: Vector3, size: Vector2, ceiling: float, rng: RandomNumberGenerator) -> void:
+static func _roots(m, at: Vector3, size: Vector2, room_index: int, rng: RandomNumberGenerator) -> void:
 	var bark: Material = VillageKit.materials()["bark"]
-	var count := int(size.x * size.y / 3.5)
-	for index in count:
-		var top := Vector3(at.x + rng.randf_range(-size.x, size.x) * 0.5, at.y + ceiling + 0.1,
-			at.z + rng.randf_range(-size.y, size.y) * 0.5)
-		var end := at.y + rng.randf_range(3.4, maxf(3.5, ceiling - 1.2))
-		var point := top
-		var radius := rng.randf_range(0.05, 0.12)
-		var steps := 3
-		for step in steps:
-			var fall := (top.y - end) / float(steps)
-			var next := point + Vector3(rng.randf_range(-0.35, 0.35), -fall, rng.randf_range(-0.35, 0.35))
-			VillageKit.add_beam(m, point, next, radius, bark, 5, radius * 0.7)
-			point = next
-			radius *= 0.7
+	# The plan scales this bed to 32 x 40 m. Don't scale its hair count by
+	# area: gather thick, forked roots along the two sides of the fault.
+	var knots := clampi(roundi(size.length() / 5.5), 3, 10)
+	for knot in knots:
+		var t := (float(knot) + 0.5) / knots
+		var side := 1.0 if knot % 2 == 0 else -1.0
+		var head := at + Vector3(side * size.x * rng.randf_range(0.27, 0.45), 0.0, (t - 0.5) * size.y)
+		head.y = Rock.roof_height(room_index, head.x, head.z) + 0.4
+		var air := head.y - Floor.height(head.x, head.z)
+		var length := minf(air - HEADROOM, air * rng.randf_range(0.38, 0.74))
+		var radius := rng.randf_range(0.27, 0.47)
+		var elbow := head + Vector3(-side * 1.1, -length * 0.27, 0.85)
+		var fork := head + Vector3(side * 0.52, -length * 0.59, 1.25)
+		VillageKit.add_beam(m, head, elbow, radius, bark, 7, radius * 0.78)
+		VillageKit.add_beam(m, elbow, fork, radius * 0.78, bark, 7, radius * 0.53)
+		for twig in 3:
+			var spread := float(twig - 1)
+			var knee := fork + Vector3(spread * 0.95, -length * rng.randf_range(0.12, 0.22), -0.35)
+			var tip := knee + Vector3(spread * 0.48, -length * rng.randf_range(0.09, 0.18), 0.48)
+			VillageKit.add_beam(m, fork, knee, radius * 0.34, bark, 6, radius * 0.18)
+			VillageKit.add_beam(m, knee, tip, radius * 0.18, bark, 5, 0.015)
 
 
 ## A root as thick as a man that reached the floor and took hold of it.
-static func _root_post(m, solids: StaticBody3D, at: Vector3, ceiling: float, rng: RandomNumberGenerator) -> void:
+static func _root_post(m, solids: StaticBody3D, at: Vector3, ceiling: float, room_index: int,
+		rng: RandomNumberGenerator) -> void:
 	var bark: Material = VillageKit.materials()["bark"]
-	var point := at + Vector3(0.0, ceiling + 0.1, 0.0)
-	var radius := 0.22
+	var rise := Rock.roof_height(room_index, at.x, at.z) - at.y + 0.35
+	var point := at + Vector3.UP * rise
+	var radius := 0.31
 	var steps := 5
 	for step in steps:
 		var next := Vector3(at.x + rng.randf_range(-0.25, 0.25),
-			at.y + ceiling * (1.0 - float(step + 1) / float(steps)),
+			at.y + rise * (1.0 - float(step + 1) / float(steps)),
 			at.z + rng.randf_range(-0.25, 0.25))
 		if step == steps - 1:
 			next = at
@@ -1157,8 +1300,9 @@ static func _root_post(m, solids: StaticBody3D, at: Vector3, ceiling: float, rng
 	# The flare where it grips the stone.
 	for index in 5:
 		var angle := TAU * float(index) / 5.0 + rng.randf_range(-0.3, 0.3)
-		VillageKit.add_beam(m, at + Vector3(0.0, 0.9, 0.0),
-			at + Vector3(cos(angle) * 0.9, 0.02, sin(angle) * 0.9), 0.14, bark, 5, 0.04)
+		var toe := at + Vector3(cos(angle) * 0.85, 0.0, sin(angle) * 0.85)
+		toe.y = Floor.height(toe.x, toe.z) - 0.07
+		VillageKit.add_beam(m, at + Vector3.UP * 0.9, toe, 0.14, bark, 5, 0.04)
 	_cylinder(solids, at, 0.45, ceiling)
 
 

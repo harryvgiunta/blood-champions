@@ -116,6 +116,7 @@ func run() -> void:
 		check(not body.alive, label + " dies")
 		check(body.collision_layer == 0, label + " corpse stops colliding")
 		check(body.collision_mask == 1, label + " corpse still catches the world floor")
+		check(CorpsePhysics.is_limp(body._visual), label + " hands its live rig to the ragdoll")
 		check((body as Node3D).scale.is_equal_approx(Vector3.ONE),
 			label + " corpse root keeps its scale while it is held")
 		if body == pack:
@@ -144,32 +145,28 @@ func run() -> void:
 		"The goat corpse stands on the warband's own 65-bone rig (%d)" % goat_bones)
 	check(CorpsePhysics.is_limp(pack._visual),
 		"A fitted skin's corpse is a limp ragdoll like a ranger's")
-	if watcher_sim != null:
+	if watcher_bones > 0:
 		var first_bone := watcher_sim.get_child(0) as PhysicalBone3D
-		check(first_bone.collision_layer == 0 and first_bone.collision_mask == 1,
+		check(first_bone != null and first_bone.collision_layer == 0 and first_bone.collision_mask == 1,
 			"Corpse bones stop blocking fighters while still colliding with the world")
 
 	# The authored poses are held, not reset by a fake delete.
-	check(pack._visual.is_dead(), "An imported devil enters its corpse ragdoll")
+	check(pack._visual.is_dead(), "A fitted devil enters its corpse ragdoll")
 	check(watcher._visual.is_dead(), "A watcher enters its corpse ragdoll")
 
-	# Corpses obey gravity even when killed in the air: the primitive root and
-	# the rigged limbs both reach the floor instead of hanging at the death spot.
-	var falling_proc = Mob.new()
-	falling_proc.mob_id = "hell_goat"
-	falling_proc.position = Vector3(-9.0, 5.0, 0.0)
-	fixture.add_child(falling_proc)
+	# The root still catches the world even when the fitted rig dies in midair.
+	var falling = Mob.new()
+	falling.mob_id = "hell_goat"
+	falling.position = Vector3(-9.0, 5.0, 0.0)
+	fixture.add_child(falling)
 	await physics_frame
 	await physics_frame
-	falling_proc.take_damage(99999.0, 0, false)
+	falling.take_damage(99999.0, 0, false)
 	await pause(1.6)
-	check(falling_proc.global_position.y < 0.6,
-		"A procedural devil killed in the air falls to the ground")
+	check(falling.global_position.y < 0.6 and falling.is_on_floor(),
+		"A fitted devil killed in the air settles on the floor")
 
 	# --- A killing arrow takes the head with it. ---
-	# Five bodies: one whose headshot is survivable, one killed by a plain blow,
-	# one killed by a headshot, one procedural devil killed by a headshot, and one
-	# replica told about a decapitation by the wire.
 	var spared = Mob.new()
 	spared.mob_id = "hell_goat"
 	spared.position = Vector3(-12.0, 0.12, 0.0)
@@ -182,13 +179,10 @@ func run() -> void:
 	cut.mob_id = "hell_goat"
 	cut.position = Vector3(-18.0, 0.12, 0.0)
 	fixture.add_child(cut)
-	var cut_proc = Mob.new()
-	cut_proc.mob_id = "hell_goat"
-	cut_proc.position = Vector3(-21.0, 0.12, 0.0)
-	fixture.add_child(cut_proc)
 	var beheaded_replica = Mob.new()
 	beheaded_replica.mob_id = "hell_goat"
 	beheaded_replica.position = Vector3(-24.0, 0.12, 0.0)
+	beheaded_replica.mark_replica()
 	fixture.add_child(beheaded_replica)
 	await physics_frame
 	await physics_frame
@@ -204,8 +198,8 @@ func run() -> void:
 	check(plain._visual.find_child("SeveredHead", true, false) == null,
 		"A body kill leaves the head on the corpse")
 	var plain_skeleton := plain._visual.find_child("Skeleton3D", true, false) as Skeleton3D
-	var plain_head := plain_skeleton.find_bone("Head")
-	check(plain_skeleton.get_bone_pose(plain_head).basis.get_scale().x > 0.5,
+	var plain_head := _head_bone(plain_skeleton)
+	check(plain_head >= 0 and plain_skeleton.get_bone_pose(plain_head).basis.get_scale().x > 0.5,
 		"An untouched head bone keeps its volume")
 
 	# The real thing: a live arrow at the head, the blow kills, the head goes.
@@ -220,11 +214,11 @@ func run() -> void:
 	shot.launch(aim + facing * 0.9, -facing, 32.0, 60.0, excluded)
 	await pause(0.3)
 	var cut_skeleton := cut._visual.find_child("Skeleton3D", true, false) as Skeleton3D
-	var cut_head := cut_skeleton.find_bone("Head")
+	var cut_head := _head_bone(cut_skeleton)
 	check(not cut.alive, "The killing headshot kills the body")
-	check(cut_skeleton.get_bone_pose(cut_head).basis.get_scale().x < 0.05,
+	check(cut_head >= 0 and cut_skeleton.get_bone_pose(cut_head).basis.get_scale().x < 0.05,
 		"The corpse keeps a head bone with no volume left")
-	check(cut_skeleton.get_bone_parent(cut_head) >= 0,
+	check(cut_head >= 0 and cut_skeleton.get_bone_parent(cut_head) >= 0,
 		"The stump stays jointed on the neck instead of flying with the head")
 	var flight = cut._visual.find_child("SeveredHead", true, false)
 	check(flight != null, "A killing headshot throws a head into the world")
@@ -247,21 +241,9 @@ func run() -> void:
 		check(not flight.is_physics_processing(),
 			"A head that has come to rest stops being simulated")
 
-	cut_proc.note_arrow_headshot(Vector3(0.0, 0.0, -45.0), 60.0)
-	cut_proc.take_damage(60.0, 0, true)
-	var proc_head: Node3D = cut_proc._visual._head
-	check(cut_proc._visual._severed,
-		"A procedural devil stops posing the head it lost")
-	check(proc_head.get_parent() != null
-			and str(proc_head.get_parent().name) == "SeveredHead",
-		"A procedural devil's head node is cut loose and thrown")
-
-	var death_state := {
-		"p": beheaded_replica.global_position, "y": 0.0, "v": Vector3.ZERO,
-		"g": true, "s": "DEAD", "t": 0.0, "h": 0.0, "a": false,
-		"x": Vector4.ZERO, "k": Vector4(0.0, 0.0, -45.0, 1.0),
-	}
-	beheaded_replica.apply_snapshot(death_state, 1)
+	# Replay the actual lethal arrow's cause, rather than hand-building a packet
+	# which could keep passing after the authority stopped sending the sever.
+	beheaded_replica.apply_snapshot(cut.snapshot(), 1)
 	check(not beheaded_replica.alive, "A replica dies from the death snapshot")
 	check(beheaded_replica._visual.find_child("SeveredHead", true, false) != null,
 		"A replica throws the head its death snapshot names")
@@ -277,11 +259,12 @@ func run() -> void:
 		var body = Mob.new()
 		body.mob_id = slots[index]
 		rest.append([slots[index], body, Vector3(-24.0, 0.12, 10.0 + 3.0 * index)])
-	for index in 2:
-		var species: String = ["ossuary_stalker", "gallowsroot"][index]
+	var forest_species := ["hollow_warden", "ossuary_stalker", "gallowsroot"]
+	for index in forest_species.size():
+		var species: String = forest_species[index]
 		var body = ForestMob.new()
 		body.mob_id = species
-		rest.append([species, body, Vector3(-24.0, 0.12, 22.0 + 3.0 * index)])
+		rest.append([species, body, Vector3(-21.0, 0.12, 10.0 + 3.0 * index)])
 	var watcher_body = CageWatcher.new()
 	watcher_body.mob_id = "hollow_warden"
 	rest.append(["cage_watcher", watcher_body, Vector3(-24.0, 0.12, 28.0)])
@@ -313,10 +296,10 @@ func run() -> void:
 	cleaved.mob_id = "hell_goat"
 	cleaved.position = Vector3(-18.0, 0.12, 12.0)
 	fixture.add_child(cleaved)
-	var cleaved_proc = Mob.new()
-	cleaved_proc.mob_id = "hell_goat"
-	cleaved_proc.position = Vector3(-18.0, 0.12, 18.0)
-	fixture.add_child(cleaved_proc)
+	var cleaved_warden = ForestMob.new()
+	cleaved_warden.mob_id = "hollow_warden"
+	cleaved_warden.position = Vector3(-18.0, 0.12, 18.0)
+	fixture.add_child(cleaved_warden)
 	var stabbed = Mob.new()
 	stabbed.mob_id = "hell_goat"
 	stabbed.position = Vector3(-18.0, 0.12, 24.0)
@@ -326,15 +309,15 @@ func run() -> void:
 	bisected.position = Vector3(-12.0, 0.12, 12.0)
 	fixture.add_child(bisected)
 	var low_cut = Mob.new()
-	low_cut.mob_id = "hell_goat"
+	low_cut.mob_id = "spawn"
 	low_cut.position = Vector3(-12.0, 0.12, 18.0)
 	fixture.add_child(low_cut)
 	await physics_frame
 	await physics_frame
 	cleaved.note_cleave(Vector3(0.0, 0.0, -1.0))
 	cleaved.take_damage(999.0, 0, false)
-	cleaved_proc.note_cleave(Vector3(0.0, 0.0, -1.0))
-	cleaved_proc.take_damage(999.0, 0, false)
+	cleaved_warden.note_cleave(Vector3(0.0, 0.0, -1.0))
+	cleaved_warden.take_damage(999.0, 0, false)
 	stabbed.take_damage(999.0, 0, false)
 	bisected.note_cleave(Vector3(0.0, 0.0, -1.0), "vertical")
 	bisected.take_damage(999.0, 0, false)
@@ -345,7 +328,7 @@ func run() -> void:
 	var cleaved_skeleton := cleaved._visual.find_child("Skeleton3D", true, false) as Skeleton3D
 	var collapsed := 0
 	var solid := 0
-	for index in cleaved_skeleton.get_bone_count():
+	for index in (cleaved_skeleton.get_bone_count() if cleaved_skeleton != null else 0):
 		if cleaved_skeleton.get_bone_pose(index).basis.get_scale().x < 0.05:
 			collapsed += 1
 		else:
@@ -363,8 +346,8 @@ func run() -> void:
 		"The guts spill on the floor under the cut")
 	check(stabbed._visual.find_child("SplitBody", true, false) == null,
 		"A blow that is not a two-handed overhead does not split the body")
-	check(cleaved_proc._visual.find_child("SplitBody", true, false) == null,
-		"A body with no skeleton is not cut in two")
+	check(cleaved_warden._visual.find_child("SplitBody", true, false) != null,
+		"A side chop also splits an upright warden on its native forest rig")
 	var halves_holder = bisected._visual.find_child("SplitBody", true, false)
 	# Two arms, each carrying its own half and the meat its cut face is made of.
 	var halves: int = halves_holder.get_child_count() if halves_holder != null else 0
@@ -422,12 +405,12 @@ func run() -> void:
 			and int(half_vertices[0]) < body_vertices
 			and int(half_vertices[1]) < body_vertices,
 		"Each half carries its own side of the cut, not the whole posed body")
-	check(shared.is_empty() or _coplanar(shared.values()),
+	check(shared.size() >= 3 and _coplanar(shared.values()),
 		"The two halves meet only along the blade's plane")
 	check(bisected._visual.find_child("BodyStump", true, false) == null,
 		"A sliced body is replaced by its halves instead of keeping a stump")
-	check(low_cut._visual.find_child("SplitBody", true, false) == null,
-		"A body with no third of itself to cut is not split")
+	check(not low_cut.alive and low_cut._visual.find_child("SplitBody", true, false) == null,
+		"The low-slung spawn dies but has too little height to bisect")
 	await pause(0.9)
 	if holder != null and is_instance_valid(holder):
 		check((holder as Node3D).global_position.y < 1.2,
@@ -446,9 +429,11 @@ func run() -> void:
 		check(is_instance_valid(body) and body.collision_layer == 0,
 			label + " corpse never re-enables collision")
 	# The ragdoll retires after settling and leaves its baked pose in place.
-	check(not CorpsePhysics.is_limp(pack._visual), "The imported devil ragdoll retires after settling")
-	var goat_head_world := _bone_world(pack._visual, "Head")
-	var goat_pelvis_world := _bone_world(pack._visual, "pelvis")
+	var goat_visual: Node3D = pack._visual if is_instance_valid(pack) else null
+	check(is_instance_valid(goat_visual) and not CorpsePhysics.is_limp(goat_visual),
+		"The fitted goat ragdoll retires after settling")
+	var goat_head_world := _bone_world(goat_visual, "Head")
+	var goat_pelvis_world := _bone_world(goat_visual, "pelvis")
 	check(goat_head_world.y < 0.6 and goat_pelvis_world.y < 0.6,
 		"The goat corpse lies on the ground")
 	var goat_spread := Vector2(goat_head_world.x - goat_pelvis_world.x,
@@ -457,18 +442,19 @@ func run() -> void:
 		"The goat torso topples as one body instead of melting in place")
 
 	await pause(0.4)
-	var held_head := _bone_world(pack._visual, "Head")
+	var held_head := _bone_world(goat_visual, "Head")
 	check(held_head.distance_to(goat_head_world) < 0.05, "The settled limp pose is held for the corpse lifetime")
 
 	# The shared hold dissolves and frees at the end of its clock.
-	var stand_in := Node3D.new()
-	var shrink := Node3D.new()
-	stand_in.name = "CorpseStandIn"
-	stand_in.add_child(shrink)
-	fixture.add_child(stand_in)
-	CorpseHold.hold(stand_in, shrink, 0.15)
-	await pause(1.2)
-	check(not is_instance_valid(stand_in),
+	# Exercise the short clock on one of the actual fallen mobs, after checking
+	# the default hold. Only its visual container dissolves, never the root.
+	if is_instance_valid(falling):
+		CorpseHold.hold(falling, falling._body, 0.15)
+		await pause(0.4)
+		check(is_instance_valid(falling) and falling._body.scale.x < 1.0
+			and falling.scale.is_equal_approx(Vector3.ONE), "The corpse visual shrinks before removal")
+	await pause(0.8)
+	check(not is_instance_valid(falling),
 		"The shared corpse hold dissolves and frees the body when the clock runs out")
 	check(is_instance_valid(fixture), "The fixture survives its own corpse tear-down")
 
@@ -520,12 +506,14 @@ func _head_bone(skeleton: Skeleton3D) -> int:
 
 
 func _bone_world(visual: Node3D, bone_name: String) -> Vector3:
+	if not is_instance_valid(visual):
+		return Vector3.INF
 	var skeleton := visual.find_child("Skeleton3D", true, false) as Skeleton3D
 	if skeleton == null:
-		return Vector3.ZERO
+		return Vector3.INF
 	var bone := skeleton.find_bone(bone_name)
 	if bone < 0:
-		return Vector3.ZERO
+		return Vector3.INF
 	return skeleton.get_global_transform() * skeleton.get_bone_global_pose(bone).origin
 
 

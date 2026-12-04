@@ -33,10 +33,16 @@ func clear() -> void:
 
 # --- pooled storage --------------------------------------------------------
 
+## A personally unlocked armory loan is worn like gear, but never belongs on
+## the sale shelf. All routes off a body (swap, death, re-kit) return here.
+const ARMORY_ISSUE := -2
+
 ## Put copies into the pool. `serial` carries an existing identity back in (a
 ## piece that came off a body), so a relic stays the same weapon when it is taken
 ## off and put down again; -1 mints new ones. Returns the serial added.
 func add(item_id: String, count: int = 1, serial: int = -1) -> int:
+	if serial == ARMORY_ISSUE:
+		return ARMORY_ISSUE
 	item_id = State.migrate_item_id(item_id)
 	if item_id.is_empty() or count <= 0:
 		return 0

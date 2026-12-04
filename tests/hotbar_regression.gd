@@ -21,6 +21,7 @@ const HudScript = preload("res://scripts/warband/warband_hud.gd")
 const MetaScript = preload("res://scripts/roguelite/roguelite_meta.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const ProcEngine = preload("res://scripts/roguelite/proc_engine.gd")
+const RunPlayer = preload("res://scripts/roguelite/run_player.gd")
 
 const ARMOR := {"head": 0, "chest": 0, "hands": 0, "legs": 0, "feet": 0}
 const TEST_SAVE := "user://hotbar_regression_state.json"
@@ -271,7 +272,6 @@ func _check_rig(world: Node3D) -> void:
 			shown += 1
 	check(shown == AbilityRules.SLOT_COUNT,
 		"a five-key bar shows five frames, got %d" % shown)
-	hud.queue_free()
 
 	# A sword hand: the bow skills wait, the sword skill and the any-hand skill
 	# ride, and the stored list is untouched.
@@ -306,20 +306,8 @@ func _check_rig(world: Node3D) -> void:
 		"a staff carries its lance and not a two-hand blade, got %s"
 		% str(_ids(AbilityRules.granted(actor.rig))))
 
-	# A skill that changes key keeps its cooldown: the timer belongs to the skill
-	# id, not to the key the player laid it on.
-	actor.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR, {}, true))
-	actor.rig.set_ability_loadout(["barrage", "triple_volley", "dash"])
-	actor.ability.setup(actor, actor.rig, actor.combat, 5.5)
-	actor.ability._refresh_grants()
-	actor.ability.cooldowns[0] = 3.0
-	actor.rig.set_ability_loadout(["triple_volley", "barrage", "dash"])
-	actor.ability._refresh_grants()
-	check(is_equal_approx(actor.ability.cooldowns[1], 3.0),
-		"a moved skill carries its cooldown to its new key, got %.2f"
-		% actor.ability.cooldowns[1])
-	check(is_equal_approx(actor.ability.cooldowns[0], 0.0),
-		"the skill that took the old key starts ready")
+	_check_cast_prices_and_timers(actor, hud)
+	hud.queue_free()
 
 	# A run upgrade buys the rig another key, and the row grows to it.
 	actor.rig.set("ability_extra_slots", 2)
@@ -336,6 +324,151 @@ func _check_rig(world: Node3D) -> void:
 		["barrage", "dash"], true)
 	check(_same(Array(actor.rig.ability_loadout), ["barrage", "dash"]),
 		"a dressing puts the body's assigned keys on the rig")
+
+
+## Go through the real press, run stacks and tile rather than seeding the slot
+## view: it is a projection for the AI and the HUD, not writable combat state.
+func _check_cast_prices_and_timers(actor, hud) -> void:
+	var runner = actor.ability
+	var rig = actor.rig
+	var bow := State.build_loadout("bow_short", "", ARMOR, {}, true)
+	rig.apply_loadout(bow)
+	rig.set_ability_loadout(["barrage", "triple_volley"])
+	var run := RunPlayer.new()
+	run.bind(actor, null, 1, -1, "bow_twig", "hatchet_makeshift")
+	var barrage := AbilityRules.by_id("barrage")
+	var list_price := float(barrage.stamina_cost)
+	var list_time := float(barrage.cooldown)
+	check(is_equal_approx(runner.stamina_cost_for(barrage), list_price)
+		and is_equal_approx(runner.cooldown_seconds(barrage), list_time),
+		"the unmodified shot costs its catalog price")
+	run.engine.add_mod("light_hands", 4)
+	run.engine.add_mod("quickening", 2)
+	run.engine.add_mod("split_fletching", 1)
+	run.engine.add_mod("echo_cast", 4)
+	var cost: float = runner.stamina_cost_for(barrage)
+	var run_time: float = runner.cooldown_seconds(barrage)
+	check(cost >= ceilf(0.30 * list_price) and cost < list_price
+		and run_time < list_time, "run stacks discount but do not erase the shot price")
+	rig.trinket_stats["cooldown"] = 0.2
+	var seconds: float = runner.cooldown_seconds(barrage)
+	check(is_equal_approx(seconds, run_time * 0.8), "kit and run cooldown discounts both apply")
+	rig.trinket_stats["cooldown"] = 1.0
+	check(is_equal_approx(runner.cooldown_seconds(barrage), maxf(1.0, 0.30 * list_time)),
+		"even 100% cooldown reduction cannot erase the final floor")
+	var ward := AbilityRules.by_id("energy_shield")
+	check(runner.cooldown_seconds(ward) >= float(AbilityRules.ward(ward).seconds) * 1.25,
+		"even a perfect echo kit leaves a gap between uses of one ward")
+	rig.trinket_stats["cooldown"] = 0.2
+
+	actor.stamina = cost - 0.25
+	hud._refresh_skills()
+	var tiles: Array = hud.ability_tiles()
+	check(tiles[0]._cost.text == "−%d" % int(cost) and tiles[0]._cooldown.text == "LOW",
+		"the real tile draws the discounted integer price and its refusal")
+	var rolls: int = run.engine.events
+	var refused: Dictionary = runner.activate(0)
+	check(not bool(refused.ok) and "stamina" in str(refused.message).to_lower()
+		and is_equal_approx(actor.stamina, cost - 0.25) and is_zero_approx(runner.cooldowns[0])
+		and run.engine.events == rolls, "a refused press does not spend, cool down or roll a bonus")
+
+	# Pick the next successful point in the real seeded stream. No probability
+	# assumption in the assertion: six simultaneous barrage cues share that roll.
+	for _attempt in 256:
+		var before: int = run.engine.rng.state
+		if run.ability_recast_roll("bow"):
+			run.engine.rng.state = before
+			break
+	var paid := {"beats": 0, "first": 0, "recast": 0, "split": 0}
+	var record := func(_id: String, _cue: String, _index: int):
+		paid.beats += 1
+		paid.first += int(runner.is_first_cue())
+		paid.recast += int(runner.take_recast())
+		paid.split += int(run.ability_arrow_split("bow"))
+	runner.cue.connect(record)
+	rolls = run.engine.events
+	actor.stamina = cost
+	check(bool(runner.activate(0).ok) and is_zero_approx(actor.stamina),
+		"exact affordability accepts and debits the displayed amount")
+	runner.cue.disconnect(record)
+	check(paid.beats == barrage.cues.size() and paid.first == 1 and paid.recast == 1
+		and paid.split == 1 and run.engine.events == rolls + 1 and not runner.is_first_cue(),
+		"six real beats spend one recast roll, one echo and one split, got %s" % str(paid))
+	check(is_equal_approx(runner.cooldowns[0], seconds) and bool(runner.hud_states()[0].active),
+		"the press starts its priced timer and marks its own tile active")
+	runner.cancel()
+	actor.stamina = actor.max_stamina
+	rig.set_ability_loadout(["triple_volley", "barrage"])
+	var moved: Array = runner.hud_states()
+	check(is_equal_approx(moved[1].cooldown, seconds) and is_zero_approx(moved[0].cooldown)
+		and is_equal_approx(runner.cooldowns[1], seconds), "reorder moves the timer, not the debt")
+	hud._refresh_skills()
+	check(tile_id(tiles[1]) == "barrage" and tiles[1]._cooldown.visible
+		and not tiles[0]._cooldown.visible, "only the new barrage tile shows the countdown")
+	var full: float = actor.stamina
+	refused = runner.activate(1)
+	check(not bool(refused.ok) and "ready in" in str(refused.message)
+		and is_equal_approx(actor.stamina, full) and run.engine.events == rolls + 1,
+		"the moved cooldown refuses even with full stamina; it spends nothing")
+
+	rig.ability_extra_slots = 1
+	rig.set_ability_loadout(["triple_volley", "", "", "", "", "barrage"])
+	check(is_equal_approx(runner.cooldowns[5], seconds), "a skill can carry its debt to the sixth key")
+	rig.ability_extra_slots = 0
+	runner.advance(seconds * 0.25)
+	check(runner.hud_states().size() == 5 and is_zero_approx(runner.cooldowns[5]),
+		"shrink clears the invisible slot, not its skill's clock")
+	rig.ability_extra_slots = 1
+	check(is_equal_approx(runner.cooldowns[5], seconds * 0.75), "a shrunk-off key keeps ticking")
+	rig.set_ability_loadout([])
+	runner.advance(seconds * 0.125)
+	rig.set_ability_loadout(["barrage"])
+	check(is_equal_approx(runner.cooldowns[0], seconds * 0.625), "unassigned time still elapses")
+	rig.apply_loadout(State.build_loadout("sword_short", "", ARMOR, {}, true))
+	runner.advance(seconds * 0.125)
+	check(is_zero_approx(runner.cooldowns[0]), "the sword does not inherit the stowed bow's debt")
+	rig.apply_loadout(bow)
+	hud._refresh_skills()
+	check(is_equal_approx(runner.cooldowns[0], seconds * 0.5) and tile_id(tiles[0]) == "barrage",
+		"a swap back restores the bow's timer without needing a frame first")
+	runner.advance(seconds)
+	check(runner.blocker(0).is_empty(), "the clock eventually expires without another reset")
+	_check_snapshot_timers(actor)
+	run.unbind()
+	run.free()
+
+
+func _check_snapshot_timers(actor) -> void:
+	var runner = actor.ability
+	var rig = actor.rig
+	rig.set_ability_loadout(["barrage", "triple_volley"])
+	# Actual pre-ledger wire order, not data emitted by the current packer.
+	var old := [false, -1, -1, 0.0, 0.0, [3.5, 1.0], Vector3.FORWARD]
+	runner.apply_snapshot(old)
+	rig.set_ability_loadout(["triple_volley", "barrage"])
+	runner.advance(0.5)
+	check(is_equal_approx(runner.cooldowns[0], 0.5) and is_equal_approx(runner.cooldowns[1], 3.0),
+		"legacy slot timers are imported onto their two distinct grants")
+	var packed: Array = runner.pack_snapshot()
+	check(packed.size() == 7 and is_equal_approx(packed[5][1], 3.0) and packed[6] == runner.direction,
+		"legacy readers can still read the slot vector and heading at their wire offsets")
+	# The guest applies the packet's ability block before it dresses the new
+	# kit. The first HUD/AI read must attach these values to the *new* keys.
+	actor.authoritative = false
+	runner.apply_snapshot({"cooldowns": [4.25, 2.5]})
+	rig.set_ability_loadout(["barrage", "triple_volley"])
+	var replica: Array = runner.hud_states()
+	check(replica[0].id == "barrage" and is_equal_approx(replica[0].cooldown, 4.25)
+		and is_equal_approx(replica[1].cooldown, 2.5),
+		"replica imports a legacy slot projection after the incoming grant change")
+	actor.authoritative = true
+	rig.set_ability_loadout([])
+	check(is_zero_approx(runner.cooldowns[0]) and is_zero_approx(runner.cooldowns[1]),
+		"both legacy timers are stowed before reset")
+	runner.reset()
+	rig.set_ability_loadout(["triple_volley", "barrage"])
+	check(is_zero_approx(runner.cooldowns[0]) and is_zero_approx(runner.cooldowns[1]),
+		"an explicit reset clears even the clocks that are off the bar")
 
 
 ## The warband owns the assignment and filters it by the body's current hands and

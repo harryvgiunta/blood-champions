@@ -23,7 +23,7 @@ extends RefCounted
 ## One field for the whole floor, and a function of the point rather than of the
 ## room: two rooms that share a way out agree on the ground exactly along it, so
 ## a doorway has no lip and a body never steps off a cliff it did not choose. It
-## is read by the drawn floor and by its collider (`mesh`, `faces`, which are the
+## is read by the drawn floor and by its collider (`mesh`, `collision`, which are the
 ## same vertices), by the wall skin's foot and its talus (`cave_rock.gd`), by
 ## the dripstone and the lights and props set on it (`cave_dressing.gd`) and by
 ## the crowd's posts the plan keeps clear.
@@ -34,6 +34,9 @@ const Layout = preload("res://scripts/world/cave_plan.gd")
 ## carries is metres across, and the ground a body is stopped by is the very
 ## vertices it is drawn from: what stops a foot is exactly what the eye sees.
 const STEP := 1.0
+## Number of existing grid cells per side of a physics body (12 m at STEP).
+## This partitions contacts, never the samples used to draw or collide the floor.
+const CONTACT_CELLS := 12
 ## The lowest a floor point can lie: under the deepest pit on the deepest rim,
 ## with the whole rock box hung off it (`cave_room.gd`).
 const LOW := -18.0
@@ -87,7 +90,7 @@ static var _level: Array = []
 static var _kept: Array = []
 static var _grids: Dictionary = {}
 static var _meshes: Dictionary = {}
-static var _faces: Dictionary = {}
+static var _contact_shapes: Dictionary[int, Array] = {}
 static var _lows: Dictionary = {}
 
 
@@ -187,31 +190,42 @@ static func mesh(index: int) -> ArrayMesh:
 	return made
 
 
-## The same floor as the physics of the floor: one triangle per triangle of the
-## drawn mesh, so a body stands on the ground it is looking at.
-static func faces(index: int) -> PackedVector3Array:
-	if _faces.has(index):
-		return _faces[index]
+## One native shape per patch, shared by every instance of this room. Partition
+## cells, not vertices: neighbours read their common edge from the same grid,
+## including the last, possibly short, cell. The two triples are mesh()'s
+## indices in the same clockwise order, still in the plan's coordinate frame.
+static func collision(index: int) -> Array[ConcavePolygonShape3D]:
+	if _contact_shapes.has(index):
+		return _contact_shapes[index]
 	var grid := _grid(index)
-	var points: PackedVector3Array = grid["points"]
-	var cols := int(grid["cols"])
-	var rows := int(grid["rows"])
-	var out := PackedVector3Array()
-	out.resize((cols - 1) * (rows - 1) * 6)
-	var at := 0
-	for i in cols - 1:
-		for j in rows - 1:
-			var a := i * rows + j
-			var b := a + rows
-			out[at] = points[a]
-			out[at + 1] = points[a + 1]
-			out[at + 2] = points[b + 1]
-			out[at + 3] = points[a]
-			out[at + 4] = points[b + 1]
-			out[at + 5] = points[b]
-			at += 6
-	_faces[index] = out
-	return out
+	var points: PackedVector3Array = grid.points
+	var rows: int = grid.rows
+	var cells_x: int = grid.cols - 1
+	var cells_z := rows - 1
+	var chunks: Array[ConcavePolygonShape3D] = []
+	for x in range(0, cells_x, CONTACT_CELLS):
+		for z in range(0, cells_z, CONTACT_CELLS):
+			var end_x := mini(x + CONTACT_CELLS, cells_x)
+			var end_z := mini(z + CONTACT_CELLS, cells_z)
+			var faces := PackedVector3Array()
+			faces.resize((end_x - x) * (end_z - z) * 6)
+			var at := 0
+			for i in range(x, end_x):
+				for j in range(z, end_z):
+					var a := i * rows + j
+					var b := a + rows
+					faces[at] = points[a]
+					faces[at + 1] = points[a + 1]
+					faces[at + 2] = points[b + 1]
+					faces[at + 3] = points[a]
+					faces[at + 4] = points[b + 1]
+					faces[at + 5] = points[b]
+					at += 6
+			var shape := ConcavePolygonShape3D.new()
+			shape.set_faces(faces)
+			chunks.append(shape)
+	_contact_shapes[index] = chunks
+	return chunks
 
 
 ## A room's floor vertices on the floor's grid, `cols` columns of `rows` rows,

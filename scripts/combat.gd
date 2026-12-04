@@ -8,6 +8,7 @@ signal defense_resolved(defender_slot: int, position: Vector3, parried: bool)
 
 const Archer = preload("res://scripts/archer.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
+const BladeTrail = preload("res://scripts/blade_trail.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
 const Geo = preload("res://scripts/geo.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
@@ -766,7 +767,7 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 			return false
 	elif rig.weapon not in ["sword","dagger","dual"]:
 		return false
-	if variant not in ["overhead","diagonal_left","diagonal_right","stab"]:
+	if not rig.accepts_melee_variant(key, variant):
 		return false
 	var requested := variant
 	if melee_progress_for(key) < 1.0 - 0.000001 or not rig.can_begin_melee(key):
@@ -877,6 +878,8 @@ func _can_damage_melee(hand: String, state: Dictionary) -> bool:
 ## shooter's frame still takes the blow it saw land.
 func _on_melee_sweep(hand: String, previous_base: Vector3, previous_tip: Vector3,
 		current_base: Vector3, current_tip: Vector3, radius: float) -> void:
+	if is_instance_valid(rig):
+		BladeTrail.sweep(rig, hand, previous_base, previous_tip, current_base, current_tip)
 	var state := _swing_state(hand)
 	if not _can_damage_melee(hand,state) or radius <= 0.0:
 		return
@@ -955,8 +958,7 @@ func _sweep_cleave(hand: String, state: Dictionary) -> void:
 		if not _can_damage_melee(hand,state):
 			return
 		var unit = hit.collider
-		if not is_instance_valid(unit) or not unit.has_method("take_damage") \
-				or unit.get("alive") != true or state.victims.has(unit.get_instance_id()):
+		if not _strikeable(unit) or state.victims.has(unit.get_instance_id()):
 			continue
 		var offset: Vector3 = unit.global_position-actor.global_position
 		offset.y = 0.0
@@ -1049,8 +1051,7 @@ func _sweep_capsule(space: PhysicsDirectSpaceState3D, hand: String, state: Dicti
 		# monopolize the bounded query loop. Victims persist for the whole swing.
 		state.exclude.append(hit.rid)
 		var unit = instance_from_id(hit.collider_id)
-		if not is_instance_valid(unit) or not unit.has_method("take_damage") \
-				or unit.get("alive") != true or state.victims.has(unit.get_instance_id()):
+		if not _strikeable(unit) or state.victims.has(unit.get_instance_id()):
 			continue
 		# A contact the shooter's own frame could not have produced is not a hit:
 		# the body was never under their blade.
@@ -1145,6 +1146,16 @@ func _impact_force(state: Dictionary, at: Vector3, unit: Node3D) -> Vector3:
 		float(state.get("side", 1.0))) * float(state.get("knockback", 1.0))
 
 
+## Scenery accepts a physical contact, not the creature interface (no homing,
+## backstab target, clash, blood, lifesteal or kill). Rewound actors stay actors.
+func _strikeable(unit: Object) -> bool:
+	if not is_instance_valid(unit):
+		return false
+	if unit.has_method("take_damage") or unit.has_method("receive_relic_hit"):
+		return unit.get("alive") == true
+	return unit.has_method("receive_training_hit")
+
+
 func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		at: Vector3, headshot: bool) -> int:
 	var target_combat = unit.get("combat")
@@ -1157,6 +1168,12 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 	# blow is landing on, asked here because this is where the range is known.
 	if is_instance_valid(actor) and actor.has_method("roguelite_proximity"):
 		damage *= maxf(0.0, float(actor.roguelite_proximity(at)))
+	if unit.has_method("receive_training_hit"):
+		unit.call("receive_training_hit", _impact_force(state, at, unit), damage)
+		return DEFENSE_NONE
+	if unit.has_method("receive_relic_hit"):
+		unit.call("receive_relic_hit", damage, source_id)
+		return DEFENSE_NONE
 	var outcome := DEFENSE_NONE
 	# Name the striker before the blow lands so a mob can turn on the ranger
 	# that hit it, even a backstab it never saw coming.
@@ -1178,10 +1195,14 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 			and unit.has_method("note_cleave"):
 		unit.note_cleave(at - actor.global_position,
 			"vertical" if variant == "overhead" else "horizontal")
+	var before: Variant = unit.get("health")
 	if unit.has_method("receive_melee"):
 		outcome = int(unit.receive_melee(damage,source_id,actor.global_position,headshot))
 	else:
 		unit.take_damage(damage,source_id,headshot)
+	if variant != "ability" and before != null and is_instance_valid(rig) and is_instance_valid(unit) \
+			and float(unit.get("health")) < float(before):
+		BladeTrail.landed(rig, hand)
 	if outcome == DEFENSE_PARRY:
 		_block_feedback(unit,at,true,hand)
 	elif outcome == DEFENSE_BLOCK:
@@ -1189,6 +1210,12 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 	elif outcome == DEFENSE_WEAK_BLOCK:
 		_block_feedback(unit,at,false,hand,false)
 	else:
+		if not is_instance_valid(unit):
+			return outcome
+		var paid := damage if before == null else float(before) - float(unit.get("health"))
+		if paid <= 0.0:
+			return outcome
+		var killed_by_contact := _unit_is_dead(unit)
 		# Unmitigated contact: directional spray at the wound and the blade
 		# that opened it. The target's take_damage owns body and floor blood.
 		BloodFx.impact(actor,at,at-actor.global_position,damage,headshot)
@@ -1196,15 +1223,20 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		# A blade opens a body; a club does not. `Sfx` reads the piece that just
 		# spent the blow, so a landed makeshift club thuds instead of cutting and
 		# a dagger's cut stays small.
-		SfxScript.landed(rig, at, hand)
+		# Remote blasts and beam ticks share this damage path, not its foley.
+		if state.get("melee_foley", true):
+			SfxScript.landed(rig, at, hand)
 		if actor.has_method("note_weapon_blood"):
 			actor.note_weapon_blood(damage)
 		# The one edge the receiver cannot see: the bearer's own blow landed.
 		# `AnnointCatalog.Trigger.HIT` procs roll from here, and the wrist is
 		# named because a dual pair keeps two clocks.
 		if actor.has_method("note_attack_landed"):
-			actor.note_attack_landed(unit, hand, damage, bool(state.get("crit", false)))
-		if _unit_is_dead(unit):
+			# Blast and beam ticks use this resolver too. Area damage isn't
+			# another direct weapon contact for Fortune.
+			actor.note_attack_landed(unit, hand, paid, bool(state.get("crit", false)),
+				float(state.get("reach", 0.0)) if state.get("melee_foley", true) else 0.0)
+		if killed_by_contact:
 			# The kill throws blood back over the body that landed it.
 			BloodFx.spatter_kill(actor,rig,at,damage)
 	return outcome
@@ -1246,8 +1278,10 @@ func ability_strike_cleave(radius: float, arc_degrees: float, damage: float,
 func ability_blast(centre: Vector3, radius: float, damage: float,
 		stagger_seconds: float = 0.0) -> int:
 	var victims: Dictionary = {}
-	var struck := _ability_area(centre,radius,damage,stagger_seconds,360.0,true,false,victims)
-	struck += _lag_area_strike(centre,radius,damage,stagger_seconds,360.0,true,false,victims)
+	var struck := _ability_area(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
+		ABILITY_MAX_VICTIMS, false)
+	struck += _lag_area_strike(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
+		ABILITY_MAX_VICTIMS, false)
 	return struck
 
 
@@ -1289,14 +1323,14 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 		"damage": damage, "diagonal": false, "reach": length,
 		"victims": victims, "exclude": excluded, "variant": "ability",
 		"force_origin": origin,
+		"melee_foley": false,
 	}
 	var struck := 0
 	for hit in hits:
 		if struck >= ABILITY_MAX_VICTIMS:
 			break
 		var unit = hit.get("collider")
-		if not is_instance_valid(unit) or not unit.has_method("take_damage") \
-				or unit.get("alive") != true or unit.get_instance_id() == actor.get_instance_id():
+		if not _strikeable(unit) or unit == actor:
 			continue
 		if victims.has(unit.get_instance_id()):
 			continue
@@ -1330,7 +1364,7 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 		stagger_seconds: float, arc_degrees: float, ring: bool,
 		require_sight: bool, victims: Dictionary = {},
-		max_victims: int = ABILITY_MAX_VICTIMS) -> int:
+		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true) -> int:
 	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not damage_enabled:
 		return 0
 	if not is_instance_valid(actor) or actor.get("alive") == false or radius <= 0.0:
@@ -1378,6 +1412,7 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 			"damage": damage, "diagonal": false, "reach": radius,
 			"victims": victims, "exclude": [actor.get_rid()],
 			"variant": "ability", "force_origin": centre,
+			"melee_foley": melee_foley,
 		}
 		_resolve_melee_contact("right",state,candidate,contact,false)
 		struck += 1
@@ -1393,7 +1428,7 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 func _ability_area(centre: Vector3, radius: float, damage: float,
 		stagger_seconds: float, arc_degrees: float, ring: bool,
 		require_sight: bool, victims: Dictionary = {},
-		max_victims: int = ABILITY_MAX_VICTIMS) -> int:
+		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true) -> int:
 	if not damage_enabled or not is_instance_valid(actor) or not is_instance_valid(rig):
 		return 0
 	if actor.get("alive") == false or radius <= 0.0:
@@ -1403,6 +1438,7 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 		"damage": damage, "diagonal": false, "reach": radius,
 		"victims": victims, "exclude": [actor.get_rid()],
 		"variant": "ability", "force_origin": centre,
+		"melee_foley": melee_foley,
 	}
 	var forward: Vector3 = aim_point-actor.global_position
 	forward.y = 0.0
@@ -1427,8 +1463,7 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 		if victims.size() >= max_victims:
 			break
 		var unit = hit.collider
-		if not is_instance_valid(unit) or not unit.has_method("take_damage") \
-				or unit.get("alive") != true or state.victims.has(unit.get_instance_id()):
+		if not _strikeable(unit) or state.victims.has(unit.get_instance_id()):
 			continue
 		var offset: Vector3 = unit.global_position-actor.global_position
 		offset.y = 0.0

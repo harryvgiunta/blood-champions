@@ -559,7 +559,8 @@ func take_dead() -> Array[Dictionary]:
 	for merc_id in dead_ids():
 		var record := find(merc_id)
 		var items: Array[String] = []
-		for entry in worn_entries(merc_id):
+		var worn := worn_entries(merc_id)
+		for entry in worn:
 			items.append(str(entry.get("item", "")))
 		fallen.append({
 			"id": merc_id,
@@ -567,6 +568,7 @@ func take_dead() -> Array[Dictionary]:
 			"health": float(record.get(KEY_HEALTH, 0.0)),
 			"max_health": float(record.get(KEY_MAX_HEALTH, Contracts.BASE_MAX_HEALTH)),
 			"items": items,
+			"worn": worn,
 		})
 		remove(merc_id)
 	return fallen
@@ -722,7 +724,10 @@ func take_worn(merc_id: int, slot_id: String, set_index: int = -1) -> String:
 		item_id = str(pair.get(slot_id, ""))
 		pair[slot_id] = ""
 		sets[set_index] = pair
-		set_manual(merc_id, slot_id, false)
+		# Taking a stowed piece must not unpin a different piece in hand.
+		var active := int(record.get(KEY_ACTIVE_SET, 0))
+		if active == set_index or str((sets[active] as Dictionary).get(slot_id, "")).is_empty():
+			set_manual(merc_id, slot_id, false)
 		_sync_hands(record)
 		return item_id
 	var gear: Dictionary = _sync_hands(record)

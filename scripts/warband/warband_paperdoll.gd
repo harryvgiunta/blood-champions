@@ -263,8 +263,8 @@ func configure(warband) -> void:
 	_detach_source()
 	_warband = warband if warband != null else get_node_or_null("/root/Warband")
 	if _warband != null and _warband.has_signal("changed") \
-			and not _warband.changed.is_connected(_on_warband_changed):
-		_warband.changed.connect(_on_warband_changed)
+			and not _warband.changed.is_connected(refresh_if_open):
+		_warband.changed.connect(refresh_if_open)
 	_ensure_built()
 	refresh()
 
@@ -600,19 +600,17 @@ func set_status(message: String) -> void:
 func status_text() -> String:
 	return _status.text if _status != null else ""
 
-func _on_warband_changed() -> void:
-	# A closed page is repainted by `open()`, and `Warband.changed` is a coarse
-	# event - a pickup, a spare booked - that fires many times a second in a
-	# fight. Repainting the whole sheet for a picture nobody is looking at is pure
-	# frame cost.
+## Both the roster and the live run can signal even when the sheet is shut.
+## Opening already recomposes it from the latest books.
+func refresh_if_open() -> void:
 	if not _open:
 		return
 	refresh()
 
 func _detach_source() -> void:
 	if _warband != null and is_instance_valid(_warband) and _warband.has_signal("changed") \
-			and _warband.changed.is_connected(_on_warband_changed):
-		_warband.changed.disconnect(_on_warband_changed)
+			and _warband.changed.is_connected(refresh_if_open):
+		_warband.changed.disconnect(refresh_if_open)
 
 # --- build -----------------------------------------------------------------
 
@@ -940,9 +938,7 @@ func _build_upgrades_page(root: Control) -> void:
 	_pool_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_pool_box)
 
-## Repaint the pool list. Rebuilt only when the run's taken rows change: 142 rows
-## of labels are a page's content, not a per-frame cost, and the page is only
-## built while it is the one on show.
+## Rebuild only when the run's taken rows change and the page is on show.
 func _sync_upgrades() -> void:
 	if _pool_box == null:
 		return
@@ -952,26 +948,22 @@ func _sync_upgrades() -> void:
 		if raw is Array:
 			for entry in raw:
 				var row: Dictionary = entry
-				taken[str(row.get("id", ""))] = int(row.get("stacks", 1))
+				var id := str(row.get("id", ""))
+				if Mods.ready_of(id):
+					taken[id] = int(row.get("stacks", 1))
 	var signature := "%d|%s" % [selected_merc, str(taken)]
 	if signature == _pool_sig:
 		return
 	_pool_sig = signature
 	_clear_children(_pool_box)
-	var live := 0
-	for row in Mods.all():
-		if Mods.ready_of(str(row.get("id", ""))):
-			live += 1
-	_pool_head.text = "THE UPGRADE POOL  ·  %d LIVE ROWS" % live
+	var live := Mods.live_rows()
+	_pool_head.text = "THE UPGRADE POOL  ·  %d LIVE ROWS" % live.size()
 	if not taken.is_empty():
 		_pool_head.text += "  ·  %d TAKEN THIS RUN" % taken.size()
 	for family in Mods.FAMILIES:
 		var rows: Array = []
-		for row in Mods.all():
-			var id := str(row.get("id", ""))
+		for row in live:
 			if str(row.get("family", "")) != family:
-				continue
-			if not Mods.ready_of(id):
 				continue
 			rows.append(row)
 		if rows.is_empty():
@@ -1138,6 +1130,11 @@ func _apply_slot_row(row: Dictionary, slot: int, worn: String,
 	var text := "%s  /  %s" % [Contracts.slot_label(slot), _item_name(worn)]
 	if bool(row.get("hand", false)) or not run_piece.is_empty():
 		text += "  ·  RUN"
+	# A welded piece says how many rows it carries on the row itself, so armour a
+	# chest welded reads as gear and not as plain class numbers until hovered.
+	var welded := _welded_ids(run_piece)
+	if not welded.is_empty():
+		text += "  ·  +%d" % welded.size()
 	if button.text != text:
 		button.text = text
 	if row.get("text_color", Color.TRANSPARENT) != color:
@@ -1285,6 +1282,8 @@ func sell_piece(slot_id: String, item_id: String) -> Dictionary:
 		if run_owned:
 			return {"ok": false, "message": "That piece is the run's own: it cannot be sold here."}
 		if str(row.get("item_id", "")) == item_id:
+			if _warband.is_armory_issue(selected_merc, slot_id):
+				return {"ok": false, "message": "A personal armory issue cannot be sold."}
 			var returned: String = _warband.unequip_merc(selected_merc, slot_id)
 			if returned.is_empty():
 				return {"ok": false, "message": "That piece will not come off right now."}
@@ -1761,7 +1760,7 @@ func _sync_skills_review() -> void:
 		var rarity := str(definition.get("rarity", row.get("rarity", "")))
 		if not rarity.is_empty():
 			line += "  ·  " + rarity.to_upper()
-		_review_row(_upgrade_box, line, str(definition.get("description", "")))
+		_review_row(_upgrade_box, line, Mods.description_of(id))
 	_upgrade_head.text = "UPGRADES THIS RUN  ·  %d" % total
 
 ## One review row: a name line and the words the table wrote under it. A Label
@@ -1938,16 +1937,28 @@ func _make_corpse_row(item_id: String, count: int = 1) -> Dictionary:
 ## The piece's card, raised beside the pointer. The card is the catalogue's own
 ## (`WarbandItemCard`), so the words on it are the words the item table wrote, and
 ## it is sized to its content between two bounds: a card is never the screen.
-func _hover_item(item_id: String, hint: String) -> void:
+## `piece` is the run's own copy when the row is one a chest welded: its rows are
+## the card's WELDED section, and the id alone would draw the piece bare.
+func _hover_item(item_id: String, hint: String, piece: Dictionary = {}) -> void:
 	if _hover_card == null or item_id.is_empty():
 		return
-	if _hover_id == item_id and _hover_card.visible:
+	var signature := "%s|%s" % [item_id, ",".join(_welded_ids(piece))]
+	if _hover_id == signature and _hover_card.visible:
 		return
-	_hover_id = item_id
+	_hover_id = signature
 	_clear_children(_hover_card)
-	_hover_card.compose(item_id, _warband, hint)
+	_hover_card.compose(item_id, _warband, hint, 1, "", -1, piece)
 	_hover_card.visible = true
 	_place_at_pointer(_hover_card)
+
+## A welded piece's modifier ids, whatever array type the run's table holds.
+static func _welded_ids(piece: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	var raw: Variant = piece.get("mods", [])
+	if raw is Array:
+		for id in raw:
+			out.append(str(id))
+	return out
 
 func _hover_slot(slot_id: String) -> void:
 	if _corpse_active:
@@ -1961,11 +1972,12 @@ func _hover_slot(slot_id: String) -> void:
 	if worn.is_empty():
 		return
 	var hint := USAGE_HINT
+	var won: Variant = row.get("run_piece", {})
 	if bool(row.get("hand", false)):
 		hint = RUN_HANDS_MESSAGE
-	elif not (row.get("run_piece", {}) as Dictionary).is_empty():
+	elif won is Dictionary and not (won as Dictionary).is_empty():
 		hint = RUN_PIECE_MESSAGE
-	_hover_item(worn, hint)
+	_hover_item(worn, hint, won if won is Dictionary else {})
 
 func hide_hover() -> void:
 	_hover_id = ""

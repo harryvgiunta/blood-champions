@@ -131,9 +131,8 @@ static func grass_material() -> ShaderMaterial:
 		return _materials[key]
 	var material := _clump_material("grass_meadow", 0.16, 1.25, 0.14)
 	# A tuft grows out of its own shade and is lit as a mound.
-	material.set_shader_parameter("base_shade", 0.5)
+	material.set_shader_parameter("base_shade", 0.80)
 	material.set_shader_parameter("normal_up", 0.65)
-	material.set_shader_parameter("translucency", 0.35)
 	_materials[key] = material
 	return material
 

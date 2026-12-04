@@ -14,10 +14,9 @@ extends Node3D
 ## up, strikes, guards, staggers and dies - and this node answers the same API
 ## the creature sampler did, so no scene had to change:
 ##
-##   * `set_motion` drives the legs (the rig's own locomotion cycle);
-##   * `set_combat` opens the swing the state machine just committed to, and the
-##     swing's length is stretched onto the mob's own telegraph so the blade is
-##     crossing the target on the frame its damage resolves (`retime_melee`);
+##   * `set_motion` drives the fitted rig's distance-based gait;
+##   * `set_combat` samples the chosen stroke against the mob's windup, strike
+##     and recovery clocks, including a replica joining partway through;
 ##   * `set_poise` raises the authored guard loop and folds the body into the
 ##     crouch a crouch-armed variant rests in;
 ##   * `die` hands the skeleton to the shared ragdoll, exactly as a ranger's
@@ -26,7 +25,7 @@ extends Node3D
 ## Nothing here decides damage, sight, reach or reward. It decides how a body
 ## that has already decided looks while it does it.
 
-const Archer = preload("res://scripts/archer.gd")
+const DevilVisual = preload("res://scripts/devil_mob_visual.gd")
 const CorpsePhysics = preload("res://scripts/corpse_physics.gd")
 const Catalog = preload("res://scripts/player_state.gd")
 const MobLod = preload("res://scripts/mob_lod.gd")
@@ -76,18 +75,14 @@ const SPECIES := {
 ## A watcher is a warden whatever an older scene sets.
 const WARDEN_ID := "hollow_warden"
 
-## The swing vocabulary the camp speaks, mapped onto the rig's authored cuts. The
-## overhead is the plain two-handed chop, the slash is the diagonal cut (the same
-## authored heavy clip, driven by the diagonal arm path) and the stab is the
-## dagger lunge - the three ways a body in this game actually swings.
-const SWINGS := {"overhead": "overhead", "slash": "diagonal_right", "stab": "stab"}
+## Three families of strokes, with a forehand and a backhand path for the sweep.
+const SWINGS := DevilVisual.SWINGS
 
-## Where the Archer's swing opens its strike window (see `Archer._melee_window`:
-## `windup = (duration - cut) * 0.55`), and how far into the mob's strike state
-## its damage resolves (`DevilMob` at `strike * 0.34`). The swing is stretched so
-## those two land together: the blade is crossing the target on the damage frame.
-const BLADE_IMPACT_SHARE := 0.55
-const STRIKE_DAMAGE_SHARE := 0.34
+## Nominal clock of the fitted rig; the sampler maps the actual contact window
+## of each variant onto the strike, rather than treating 55% as every clip's hit.
+const BLADE_IMPACT_SHARE := DevilVisual.BLADE_IMPACT_SHARE
+const STRIKE_DAMAGE_SHARE := DevilVisual.STRIKE_DAMAGE_SHARE
+const SWING_STATES := ["WINDUP", "STRIKE", "RECOVER"]
 
 ## The rig's flinch is a pose, not a clip: `Archer._apply_hit_react_pose` runs for
 ## this long and eases out over 0.42 s.
@@ -116,10 +111,10 @@ var silhouette := 1.0
 var _species := WARDEN_ID
 var _attack := ""
 var _state := ""
-var _state_time := 0.0
-var _speed := 0.0
-var _grounded := true
 var _dead := false
+## Elevation of the ballistic line. Tracking and locking it belongs to the bow
+## controller; this is just the pitch the rig shows on the authority and guest.
+var bow_pitch := 0.0
 var _blocking := false
 var _crouched := false
 var _tint := Color.WHITE
@@ -145,7 +140,7 @@ func _ready() -> void:
 	name = "WatcherVisual"
 	_species = str(mob_id) if SPECIES.has(str(mob_id)) else WARDEN_ID
 	var spec: Dictionary = SPECIES[_species]
-	rig = Archer.new()
+	rig = DevilVisual.FittedRig.new()
 	rig.name = "WatcherRig"
 	# One facing, one quarry: the mob turns this body itself, and the walk cycle
 	# may pose the legs but must not snap it onto its velocity while it circles.
@@ -160,6 +155,7 @@ func _ready() -> void:
 	rig.body_skin = {"path": str(spec["skin"]), "node": str(spec["node"]),
 		"height": _fit() * silhouette}
 	add_child(rig)
+	rig.fit_contacts(_species)
 	_dress_surfaces()
 
 
@@ -179,11 +175,25 @@ func fit_scale() -> float:
 
 # --- the mob surface --------------------------------------------------------
 
+## Use the body's spawn identity, not a process-local instance id: short and
+## long strides vary between packmates without changing their travelled metres.
+func configure_gait(actor_seed: int, speed_scale: float = 1.0) -> void:
+	var walk := float(profile.get("walk_speed", 1.35)) * speed_scale
+	var run := float(profile.get("run_speed", 3.60)) * speed_scale
+	rig.configure_gait(walk, run, lerpf(walk, run, 0.42), actor_seed)
+
+
+func contact_length() -> float:
+	return rig.contact_length(true) if rig.weapon in ["sword", "dagger"] else 0.0
+
+
+func set_support_normal(normal: Vector3) -> void:
+	rig.set_support_normal(normal)
+
+
 ## The legs and the gait. Called on every mob tick; the rig's own physics clock
 ## advances the authored cycle between them.
 func set_motion(velocity: Vector3, grounded: bool) -> void:
-	_speed = Vector2(velocity.x, velocity.z).length()
-	_grounded = grounded
 	if not is_instance_valid(rig):
 		return
 	# A view-paced rig poses from the drawn frame, after this tick, so its turn is
@@ -192,23 +202,31 @@ func set_motion(velocity: Vector3, grounded: bool) -> void:
 	rig.set_locomotion(velocity, grounded)
 
 
-## What the state machine just committed to: a windup opens a swing, a stagger
-## breaks one, and the rest is the rig's own clock finishing the arc.
+## The authority owns the clock, even if the first state received is STRIKE.
 func set_combat(state: String, time: float) -> void:
 	var previous := _state
 	_state = state
-	_state_time = time
+	if not is_instance_valid(rig):
+		return
 	if _dead:
 		return
 	if state == "DEAD":
 		die()
 		return
-	if state == "WINDUP":
-		if previous != "WINDUP":
-			_open_swing()
-	elif state == "STAGGER":
-		if previous != "STAGGER":
-			_flinch()
+	rig.sample_invocation(state, time, profile)
+	if state in SWING_STATES:
+		if rig.weapon == "bow":
+			_sample_bow(state, time)
+		elif rig.weapon in ["sword", "dagger"]:
+			rig.sample_mob_melee(str(SWINGS.get(_attack, "overhead")), state, time,
+				_windup(), float(profile.get("strike", 0.20)), float(profile.get("recover", 0.65)))
+	elif state == "STAGGER" and previous != state:
+		_flinch()
+	elif previous in SWING_STATES:
+		if rig.has_melee("right"):
+			rig.abort_melee("right")
+		if rig.phase in ["DRAWING", "HOLDING"]:
+			rig.cancel_draw()
 
 
 ## A held guard and the crouched rest. Both are stances the rig authors; the
@@ -289,23 +307,38 @@ func _apply_clock() -> void:
 
 # --- the fight --------------------------------------------------------------
 
-## Open the swing the windup just chose: the bow draws, everything else cuts.
-func _open_swing() -> void:
-	if not is_instance_valid(rig):
+## An archer holds until an actual shot is booked (a trunk can still deny it).
+## A skipped windup snapshot can join a draw; recovery without a loose lets
+## the string down rather than inventing a shot or holding forever.
+func _sample_bow(state: String, time: float) -> void:
+	if state == "RECOVER":
+		if rig.phase in ["DRAWING", "HOLDING"]:
+			rig.cancel_draw()
 		return
-	if rig.weapon == "bow":
+	var impact := _windup() + float(profile.get("strike", 0.20)) * STRIKE_DAMAGE_SHARE
+	var elapsed := time if state == "WINDUP" else _windup() + time
+	if rig.phase != "DRAWING" and rig.phase != "HOLDING":
+		if state == "STRIKE" and elapsed >= impact:
+			return # Never re-nock a shaft that already left.
+		rig.finish_recovery()
 		rig.begin_draw()
-		return
-	if rig.begin_melee("right", str(SWINGS.get(_attack, "overhead"))):
-		rig.retime_melee("right", _swing_seconds())
+	# The body supplies elapsed time even between packet corrections. Let it
+	# pull the string, rather than also advancing the bow's player charge clock.
+	rig.charge_frozen = true
+	if rig.phase == "DRAWING":
+		# Joining mid-draw needs the raised shoulder AND the pulled string.
+		rig._phase_time = elapsed
+	rig.draw_amount = clampf(elapsed / maxf(impact, 0.001), 0.0, 1.0)
 
 
-## How long the authored swing must run for its strike window to open on the
-## mob's damage frame.
+func _windup() -> float:
+	return maxf(0.0, float(profile.get("effective_windup", profile.get("windup", 0.55))))
+
+
+## Nominal duration used by the fitted sampler; useful to inspect a live swing.
 func _swing_seconds() -> float:
-	var windup := maxf(0.05, float(profile.get("windup", 0.55)))
-	var strike := maxf(0.05, float(profile.get("strike", 0.20)))
-	return (windup + strike * STRIKE_DAMAGE_SHARE) / BLADE_IMPACT_SHARE
+	return maxf(0.08, (_windup() + float(profile.get("strike", 0.20)) * STRIKE_DAMAGE_SHARE)
+		/ BLADE_IMPACT_SHARE)
 
 
 ## A real blow breaks the swing, the draw and the guard: the body takes the
@@ -316,6 +349,16 @@ func _flinch() -> void:
 	rig.cancel_draw()
 	rig.abort_melee("right")
 	rig.set_hit_react(FLINCH_SECONDS)
+
+
+func cast_origin() -> Vector3:
+	# The club stays in the right hand; a bow leaves the string hand free.
+	rig._update_pose(0.0)
+	return rig.string_hand.global_position if rig.weapon == "bow" else rig.bow_hand.global_position
+
+
+func refresh_strike_pose() -> void:
+	rig._update_pose(0.0)
 
 
 ## Loosed the visual string. The arrow itself belongs to the mob that fired it,
@@ -469,13 +512,13 @@ func _clip_for(variant: String) -> String:
 	if variant in ["diagonal_left", "diagonal_right"]:
 		# `Archer._melee_clip_for`: a diagonal reuses the authored heavy clip.
 		return "Sword_Overhead"
-	if variant == "stab" or rig.weapon == "dagger":
+	if variant == "stab":
 		return "Dagger_Stab"
-	return "Sword_Overhead" if rig.sword_index == 2 else "Sword_Overhead_OneHand"
+	return "Sword_Overhead" if rig.swings_two_handed() else "Sword_Overhead_OneHand"
 
 
 func block_clip() -> String:
-	if is_instance_valid(rig) and rig.weapon == "sword" and rig.sword_index == 2:
+	if is_instance_valid(rig) and rig.swings_two_handed():
 		return "Sword_Block_Loop"
 	return "Sword_Block_Loop_OneHand"
 
@@ -544,7 +587,12 @@ func _height() -> float:
 ## its walk direction.
 func _forward_point() -> Vector3:
 	var forward := -global_basis.z
-	return global_position + forward * FRONT_RANGE + Vector3.UP * (CHEST_HEIGHT * _height())
+	var chest := global_position + Vector3.UP * (CHEST_HEIGHT * _height())
+	if rig.weapon == "bow":
+		# Aim well down the line, not at a point five metres from the chest:
+		# the bow is offset at the shoulder and would visibly converge inward.
+		return chest + (forward * cos(bow_pitch) + Vector3.UP * sin(bow_pitch)) * 40.0
+	return chest + forward * FRONT_RANGE + Vector3.UP * FRONT_RANGE * tan(float(profile.get("pose_pitch", 0.0)))
 
 
 ## Give every surface of the skin the creature's own material, copied so the
@@ -567,11 +615,32 @@ func _dress_surfaces() -> void:
 			var tuned := source.duplicate() as StandardMaterial3D
 			if tuned == null:
 				continue
-			tuned.emission_energy_multiplier = 1.35
+			tuned.albedo_color *= _atlas_gain(source.resource_name)
+			if source.resource_name == "Forest_Ember":
+				tuned.emission_energy_multiplier = 0.65
 			tuned.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			mesh.set_surface_override_material(surface, tuned)
 			_paint.append(tuned)
 			_base.append(tuned.albedo_color)
+			tuned.albedo_color *= _tint
+
+
+## Multipliers on the authored sRGB maps, not flat replacement colours. The
+## warden's grave-cloth is only about RGB(36, 21, 25) before light or dye;
+## pull its woven folds up to faded plum. The other two wear lighter sackcloth
+## over brown hide. Keep the hood cavity and the stalker's sockets black.
+func _atlas_gain(surface_name: String) -> Color:
+	match surface_name:
+		"Forest_Cloth":
+			if _species == WARDEN_ID or _species == "hollow_runt":
+				return Color(3.15, 4.25, 4.0)
+			return Color(1.90, 2.05, 2.06)
+		"Forest_Leather": return Color(1.38, 1.46, 1.52)
+		"Forest_Bark": return Color(1.48, 1.40, 1.32)
+		"Forest_Moss": return Color(1.66, 1.78, 1.46)
+		"Forest_Antler": return Color(1.35, 1.42, 1.48)
+		"Forest_Bone": return Color(1.12, 1.13, 1.14)
+	return Color.WHITE
 
 
 ## One harvested material list per species: the skin's slots are the creature

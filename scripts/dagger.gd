@@ -6,6 +6,7 @@ extends Node3D
 const Geo = preload("res://scripts/geo.gd")
 var blade_length := 0.34
 var dagger_kind := 0
+var contact_tip_z := 0.0
 
 
 func _ready() -> void:
@@ -34,7 +35,8 @@ func _build() -> void:
 		_build_iron()
 	# A dagger is a handful of primitives like any other blade; baked, it is one
 	# draw per material instead of one per part.
-	Geo.bake_parts(self)
+	var model := Geo.bake_parts(self)
+	contact_tip_z = maxf(model.get_aabb().position.z,-0.09-blade_length)
 
 
 func _build_iron() -> void:

@@ -1357,11 +1357,11 @@ TERRAIN_ROCK_STRENGTH = 4.0
 
 
 def make_terrain_grass(w=512, h=512):
-    """Dense lawn seen from above, 4 m tile: albedo + blade-height field.
+    """Combed turf seen from above: broad moss ground with grouped blade strokes.
 
-    Thousands of short tapered blade strokes in four depth layers - a dark
-    shadowed underlayer, two mid layers and sparse light tips - rooted in
-    tussock clumps that radiate in every direction (no lean, no baked light).
+    Four paint passes, from stems to pale tips. Leave the ground between the
+    tussocks visible; filling every gap makes the low camera read grit rather
+    than grass. The wind direction runs in soft eddies across the tile.
     Paint order is depth order, so the height alpha rises with each layer:
     the shader's height blend lets blade tips poke through gaps in the
     neighbouring layer. Dry straw blades gather in patches; clover leaflets
@@ -1371,21 +1371,20 @@ def make_terrain_grass(w=512, h=512):
     broad = fbm(w, h, 5, 5, SEED + 301, octaves=4)
     lush = stretch(fbm(w, h, 9, 9, SEED + 302, octaves=4), 2, 98)
     dry = smoothstep(0.55, 0.72, fbm(w, h, 10, 10, SEED + 304, octaves=3))
-    soil_n = fbm(w, h, 64, 64, SEED + 303, octaves=3)
-
-    base = mix(rgb(36, 40, 22), rgb(58, 58, 34), soil_n)
-    height = 0.04 + 0.10 * soil_n
+    bed = smoothstep(0.26, 0.77, 0.72 * broad + 0.28 * lush)
+    base = mix(rgb(78, 102, 82), rgb(120, 140, 96), bed)
+    height = 0.28 + 0.14 * bed
 
     # (count, length px, width px, base colour, tip colour, h root, h tip)
     layers = [
-        (16000, (5.0, 11.0), (1.5, 2.5), (56, 78, 38), (88, 120, 58), 0.12, 0.34),
-        (14000, (6.0, 13.0), (1.4, 2.4), (86, 118, 58), (124, 160, 78), 0.30, 0.56),
-        (10000, (6.0, 13.0), (1.3, 2.2), (106, 140, 68), (148, 180, 96), 0.48, 0.78),
-        (3500, (5.0, 11.0), (1.1, 2.0), (126, 156, 80), (176, 198, 122), 0.68, 0.98),
+        (2600, (9.0, 20.0), (3.5, 6.0), (78, 101, 81), (95, 124, 94), 0.29, 0.44),
+        (1800, (13.0, 22.0), (3.0, 5.0), (87, 114, 87), (117, 146, 102), 0.37, 0.59),
+        (950, (13.0, 25.0), (2.4, 4.4), (99, 122, 89), (139, 156, 105), 0.46, 0.74),
+        (340, (9.0, 17.0), (1.9, 3.2), (114, 135, 96), (154, 167, 118), 0.60, 0.88),
     ]
-    straw = [((128, 116, 72), (184, 168, 116)), ((116, 110, 66), (168, 158, 106)),
-             ((134, 118, 80), (194, 178, 130))]
-    clumps = rng.uniform(0, w, (1400, 2)).astype(np.float32)
+    straw = [((110, 118, 79), (148, 147, 98)), ((112, 115, 85), (144, 142, 99)),
+             ((119, 123, 87), (157, 152, 105))]
+    clumps = rng.uniform(0, w, (240, 2)).astype(np.float32)
 
     def field_at(f, x, y):
         return float(f[int(y) % h, int(x) % w])
@@ -1435,20 +1434,19 @@ def make_terrain_grass(w=512, h=512):
                     col = _vary((96, 136, 78), rng, 8)
                     items.append(clover_item(lx, ly, r, rot, col, rng.uniform(0.62, 0.76)))
         for _ in range(count):
-            if rng.random() < 0.7:
+            if rng.random() < 0.88:
                 cx, cy = clumps[rng.integers(0, len(clumps))]
-                rad = rng.uniform(0.0, 3.0)
+                rad = rng.uniform(0.0, 9.0)
                 ang = rng.uniform(0, math.tau)
                 x0 = cx + math.cos(ang) * rad
                 y0 = cy + math.sin(ang) * rad
-                ang += rng.normal(0.0, 0.5)
             else:
                 x0, y0 = rng.uniform(0, w), rng.uniform(0, h)
-                ang = rng.uniform(0, math.tau)
+            ang = field_at(broad, x0, y0) * math.tau + rng.normal(0, 0.48)
             ln = rng.uniform(*lr) * (0.8 + 0.4 * field_at(lush, x0, y0))
             wd = rng.uniform(*wr)
             bend = rng.normal(0.0, 0.5)
-            tone = rng.uniform(0.86, 1.12) * (0.92 + 0.16 * field_at(broad, x0, y0))
+            tone = rng.uniform(0.95, 1.04) * (0.96 + 0.08 * field_at(broad, x0, y0))
             if li > 0 and rng.random() < 0.05 + 0.62 * field_at(dry, x0, y0):
                 sb, st = straw[rng.integers(0, len(straw))]
                 c0 = tuple(int(c * tone * (0.75 + 0.1 * li)) for c in sb)
@@ -1461,10 +1459,7 @@ def make_terrain_grass(w=512, h=512):
                                     h0 + jit, h1 + jit))
 
     alb, height = _composite_pair(base, height, _render_pair(w, 3, items))
-    height = wrap_blur(height, 0.45)
-    # Non-directional micro-occlusion: deep gaps between blades go darker.
-    alb *= (0.82 + 0.18 * smoothstep(0.05, 0.55, height))[..., None]
-    height = stretch(height, 0.5, 99.8)
+    height = wrap_blur(height, 0.9)
     return _pack_height(alb, height), to_image(
         normal_from_height(height, TERRAIN_GRASS_STRENGTH), "RGB")
 
@@ -1522,64 +1517,44 @@ def _dirt_relief(size, soil_height, cracks, stones, grains, twigs, ss=2):
 def make_terrain_dirt(w=1024, h=1024):
     """Packed trail dirt: embedded gravel, hairline cracks, twigs and weather.
 
-    The old surface was one stretched fBm mottle with a sprinkle of pale
-    pixels, so at the 5-6 m tile the ground read as flat paint. This authors a
-    real soil instead: two cellular networks cut the ground into clods and
-    peds, an fBm micro-relief is embossed into the albedo, and seeded stones
-    carry their own contact shadow and top light. At 1024 px a texel is 5 mm
-    over the 5 m trail tile, so a pebble is legible underfoot instead of a
-    smudge. All fields wrap and every stone is drawn through the same wrapped
-    overlay, so the tile seam stays structural.
+    Lay clay in broad dragged strokes; leave the interval between gravel
+    clusters quiet. The few raised flints have a broken face rather than a
+    bright rim. Pigment does not carry embossed noise or a baked light.
 
     Returns RGBA 1024 (A = linear height: soil micro-relief, sunken cracks,
     domed stones and grit, raised twigs) and a 512 normal map of it.
     """
-    # structure at three scales: broad ground tone, 40 cm and 5 cm patches,
-    # 1.7 cm grain and sub-centimetre dust. A continuous Voronoi joint net at
-    # two scales read as cracked mud; the trail keeps only its organic cracks
-    # (drawn below), so the surface stays trodden soil rather than a mud flat.
-    broad = fbm(w, h, 4, 4, SEED + 311, octaves=5)
-    mid = fbm(w, h, 13, 13, SEED + 312, octaves=4)
-    grit = fbm(w, h, 96, 96, SEED + 313, octaves=4)
-    fine = fbm(w, h, 300, 300, SEED + 314, octaves=3)
-    micro = fbm(w, h, 700, 700, SEED + 315, octaves=2)
-    damp = smoothstep(0.54, 0.82, fbm(w, h, 3, 3, SEED + 316, octaves=4))
-    dry = smoothstep(0.56, 0.84, fbm(w, h, 7, 7, SEED + 317, octaves=3))
-    packed = smoothstep(0.50, 0.74, fbm(w, h, 5, 5, SEED + 318, octaves=3))
-
-    _ped1, ped2, _ped_ids = cellular(w, h, 72, 72, SEED + 321)
-    peds = (1.0 - smoothstep(0.4, 1.9, ped2 - _ped1)) * 0.18
-
-    height = (0.34 * broad + 0.20 * mid + 0.18 * grit
-              + 0.13 * fine + 0.06 * micro + 0.05 * (1.0 - peds))
-    height = stretch(height, 1, 99)
-
-    soil = mix(rgb(54, 46, 37), rgb(98, 82, 63),
-               smoothstep(0.14, 0.55, height))
-    soil = mix(soil, rgb(140, 119, 93), smoothstep(0.55, 0.86, height) * 0.85)
-    soil = mix(soil, rgb(164, 143, 115), packed * 0.30)
-    # Moisture pulls the tone grey and dark; old dry ground goes ochre, never
-    # the other way round, so the patches read as weather rather than noise.
-    soil = mix(soil, rgb(78, 70, 60), damp * 0.26)
-    soil = mix(soil, rgb(150, 126, 92), dry * 0.20)
-    soil *= (1.0 - 0.03 * peds)[..., None]
-    soil *= (0.90 + 0.20 * grit)[..., None]
-    soil *= (0.94 + 0.12 * micro)[..., None]
-
-    # Emboss the authored height into the albedo: lit crowns, dark pits. This
-    # is what makes 5 mm grain survive the 8-bit quantisation and the mip
-    # chain instead of averaging back into a flat tan.
-    blurred = np.asarray(
-        to_image(np.clip(height, 0.0, 1.0), "L").filter(ImageFilter.GaussianBlur(1.2)),
-        np.float32) / 255.0
-    shade = np.clip(1.0 + (height - blurred) * 3.0, 0.72, 1.22)
-    soil *= shade[..., None]
+    bank = fbm(w, h, 4, 4, SEED + 311, octaves=3)
+    drag = fbm(w, h, 21, 7, SEED + 312, octaves=3)
+    grit = fbm(w, h, 74, 74, SEED + 313, octaves=2)
+    bed = smoothstep(0.30, 0.72, 0.58 * bank + 0.42 * drag)
+    height = 0.15 + 0.62 * bed + 0.13 * drag + 0.10 * grit
+    soil = mix(rgb(122, 108, 99), rgb(163, 137, 105), bed)
+    soil *= (0.975 + 0.05 * grit)[..., None]
 
     rng = np.random.default_rng(SEED + 318)
     shapes: list = []
-    # Geometry recorded alongside the albedo shapes (no extra rng draws, so the
-    # colour stays exactly as authored) and replayed into the height alpha.
+    # Record raised/cut marks separately for the height alpha.
     cracks, stones, grains, twigs = [], [], [], []
+
+    # Flared striations of old silt in the compressed ground. Each stroke
+    # samples its local bed, so it turns the clay rather than lying on top
+    # like a trail of decals.
+    for _ in range(640):
+        x, y = rng.uniform(0, w), rng.uniform(0, h)
+        at = (int(y), int(x))
+        length = rng.uniform(12, 62)
+        width = rng.uniform(1.8, 6.0)
+        angle = math.pi * (0.29 + 0.56 * bank[at]) + rng.normal(0, 0.15)
+        pts = _rot([(0, 0), (0.23 * length, -0.55 * width), (0.71 * length, -width),
+                    (length, -0.76 * width), (0.62 * length, 0.20 * width)], angle, x, y)
+        pigment = rng.uniform(-11, 10)
+        col = tuple(np.clip(soil[at] * 255 + pigment, 0, 255).astype(int))
+
+        def scuff(d, ox, oy, pts=pts, col=col):
+            d.polygon([(px + ox, py + oy) for px, py in pts], fill=(*col, 255))
+
+        shapes.append(scuff)
 
     # Hairline cracks first: stones sit over them, never the other way round.
     for _ in range(30):
@@ -1595,7 +1570,7 @@ def make_terrain_dirt(w=1024, h=1024):
 
         def crack(d, ox, oy, pts=pts, width=width):
             d.line([(x + ox, y + oy) for x, y in pts],
-                   fill=(38, 29, 21, 190), width=width)
+                   fill=(92, 83, 75, 185), width=width)
 
         shapes.append(crack)
         cracks.append((pts, width))
@@ -1618,7 +1593,7 @@ def make_terrain_dirt(w=1024, h=1024):
     for _ in range(42):
         bx, by = scatter()
         specs.append((bx, by, rng.uniform(8.0, 16.0), rng.uniform(6.0, 12.0)))
-    for _ in range(520):
+    for _ in range(340):
         bx, by = scatter()
         specs.append((bx, by, rng.uniform(2.4, 7.5), rng.uniform(2.0, 6.0)))
     palette = [(134, 128, 116), (108, 103, 94), (92, 88, 82),
@@ -1642,34 +1617,14 @@ def make_terrain_dirt(w=1024, h=1024):
         if rng.random() < 0.045:
             quartz = rng.uniform(-10.0, 10.0)
             base_col = (int(168 + quartz), int(160 + quartz), int(144 + quartz))
-        lift = rng.uniform(1.2, 2.8)
-        shadow = (26, 20, 15, 130)
-        dark = tuple(int(c * 0.42) for c in base_col)
-        pale = tuple(min(255, int(c * 1.35 + 16)) for c in base_col)
-        top_pts = [p for p in pts if p[1] < by]
-        low_pts = [p for p in pts if p[1] >= by]
-        flecks = []
-        for _ in range(2):
-            fa = rng.uniform(0.0, math.tau)
-            fr = rng.uniform(0.0, 0.5)
-            flecks.append((bx + math.cos(fa) * rx * fr,
-                           by + math.sin(fa) * ry * fr,
-                           rng.uniform(0.8, 1.8)))
+        # A chip of exposed mineral cuts across one facet. Its orientation
+        # follows the flint, not a painted direction of illumination.
+        face = pts[:len(pts) // 2] + [(bx, by)]
+        mineral = tuple(min(255, c + 13) for c in base_col)
 
-        def stone(d, ox, oy, pts=pts, top_pts=top_pts, low_pts=low_pts,
-                  base_col=base_col, dark=dark, pale=pale, shadow=shadow,
-                  lift=lift, flecks=flecks):
-            d.polygon([(x + ox, y + oy + lift) for x, y in pts], fill=shadow)
-            d.polygon([(x + ox, y + oy) for x, y in pts], fill=(*base_col, 250))
-            for fx, fy, fr in flecks:
-                d.ellipse([fx + ox - fr, fy + oy - fr,
-                           fx + ox + fr, fy + oy + fr], fill=(*dark, 70))
-            if len(top_pts) >= 2:
-                d.line([(x + ox, y + oy) for x, y in top_pts],
-                       fill=(*pale, 110), width=2)
-            if len(low_pts) >= 2:
-                d.line([(x + ox, y + oy) for x, y in low_pts],
-                       fill=(*dark, 180), width=2)
+        def stone(d, ox, oy, pts=pts, face=face, base_col=base_col, mineral=mineral):
+            d.polygon([(x + ox, y + oy) for x, y in pts], fill=(*base_col, 255))
+            d.polygon([(x + ox, y + oy) for x, y in face], fill=(*mineral, 255))
 
         shapes.append(stone)
         stones.append((pts, bx, by, max(rx, ry)))
@@ -1714,7 +1669,7 @@ def make_terrain_dirt(w=1024, h=1024):
     albedo = np.asarray(_overlay(soil, shapes, ss=2), np.float32) / 255.0
     relief = _dirt_relief(w, height, cracks, stones, grains, twigs)
     return _pack_height(albedo, relief), to_image(
-        _normal_half(relief, TERRAIN_DIRT_STRENGTH), "RGB")
+        _normal_half(wrap_blur(relief, 1.15), TERRAIN_DIRT_STRENGTH), "RGB")
 
 
 def make_terrain_litter(w=512, h=512):
@@ -1733,10 +1688,9 @@ def make_terrain_litter(w=512, h=512):
     fine = fbm(w, h, 220, 220, SEED + 354, octaves=2)
     leafy = stretch(fbm(w, h, 6, 6, SEED + 355, octaves=3), 2, 98)
 
-    hum = mix(rgb(54, 45, 32), rgb(88, 73, 52), crumb)
-    hum = mix(hum, rgb(40, 31, 24), smoothstep(0.55, 0.75, broad) * 0.5)
-    hum *= (0.88 + 0.24 * fine)[..., None]
-    height = 0.04 + 0.12 * crumb + 0.04 * fine
+    hum = mix(rgb(98, 89, 74), rgb(132, 116, 84), smoothstep(0.26, 0.74, broad))
+    hum *= (0.98 + 0.04 * crumb)[..., None]
+    height = 0.32 + 0.11 * broad + 0.03 * crumb + 0.01 * fine
 
     items = []
 
@@ -1757,10 +1711,10 @@ def make_terrain_litter(w=512, h=512):
         return _bbox(pts, width + 1.0), fn
 
     # humus crumbs: tiny dark/pale fragments
-    for _ in range(1800):
+    for _ in range(550):
         cx, cy = rng.uniform(0, w), rng.uniform(0, h)
         r = rng.uniform(0.6, 1.6)
-        col = _vary((84, 64, 46) if rng.random() < 0.5 else (28, 22, 17), rng, 8)
+        col = _vary((112, 98, 74) if rng.random() < 0.5 else (79, 73, 62), rng, 6)
         items.append(poly_item(_ellipse_pts(cx, cy, r, r * rng.uniform(0.5, 1.0),
                                             rng.uniform(0, math.pi), 8),
                                (*col, 230), rng.uniform(0.14, 0.24)))
@@ -1799,22 +1753,22 @@ def make_terrain_litter(w=512, h=512):
         col = _vary(needle_cols[rng.integers(0, 4)], rng, 10)
         items.append(line_item(pts, (*col, 235), rng.uniform(*hv_range), 1))
 
-    for _ in range(1500):
+    for _ in range(460):
         needle((0.24, 0.36))
 
     # brown, ochre, rust, grey-brown, dark decayed, pale tan, umber, fawn
-    leaf_cols = [(126, 97, 64), (154, 124, 72), (140, 90, 54), (120, 110, 90),
-                 (80, 67, 50), (168, 142, 92), (106, 86, 60), (134, 106, 76)]
+    leaf_cols = [(140, 111, 80), (157, 130, 82), (147, 102, 72), (131, 118, 95),
+                 (101, 88, 70), (168, 143, 100), (120, 100, 77), (145, 116, 85)]
     leaf_cdf = np.cumsum([0.17, 0.13, 0.12, 0.13, 0.14, 0.08, 0.13, 0.10])
-    n_leaves = 3100
+    n_leaves = 1350
     for k in range(n_leaves):
         x0, y0 = rng.uniform(0, w), rng.uniform(0, h)
-        if rng.random() > 0.55 + 0.45 * float(leafy[int(y0) % h, int(x0) % w]):
+        if rng.random() > 0.06 + 0.94 * smoothstep(0.30, 0.76, leafy[int(y0) % h, int(x0) % w]):
             continue
         if any(_wrap_dist(x0, y0, mx, my, w) < mr * 0.75 for mx, my, mr in mosses) \
                 and rng.random() < 0.85:
             continue
-        ln = rng.uniform(11.0, 22.0) * (1.3 if rng.random() < 0.12 else 1.0)
+        ln = rng.uniform(15.0, 26.0) * (1.3 if rng.random() < 0.12 else 1.0)
         kind = rng.random()
         if kind < 0.30:      # oak-like lobed
             outline = _leaf_outline(ln, ln * 0.30, lobes=rng.integers(3, 5),
@@ -1827,14 +1781,15 @@ def make_terrain_litter(w=512, h=512):
         pts = _rot([(x, y + ln * 0.5) for x, y in outline], ang, x0, y0)
         ci = int(np.searchsorted(leaf_cdf, rng.random() * leaf_cdf[-1]))
         col = np.array(leaf_cols[min(ci, len(leaf_cols) - 1)], np.float32)
-        col = col * rng.uniform(0.86, 1.14) + rng.uniform(-6, 6, 3)
+        col = col * rng.uniform(0.94, 1.06) + rng.uniform(-4, 4, 3)
         col = tuple(int(c) for c in np.clip(col, 0, 255))
         rib = tuple(int(np.clip(c * (1.22 if sum(col) < 300 else 0.78), 0, 255)) for c in col)
-        edge = tuple(int(c * 0.8) for c in col)
+        edge = tuple(int(c * 0.96) for c in col)
         # later leaves lie on earlier ones, so height follows paint order;
         # the blade centre is curled up a little above its rim
         hv = 0.42 + 0.50 * k / n_leaves
-        inner = _rot([(x * 0.55, (y + ln * 0.5) * 0.78) for x, y in outline], ang, x0, y0)
+        # One folded face: paint one side of the midrib, not a dark outline.
+        inner = _rot([(max(x, 0.0), y + ln * 0.5) for x, y in outline], ang, x0, y0)
         rib_pts = _rot([(0.0, -ln * 0.5), (0.0, ln * 0.62)], ang, x0, y0)
         mid_col = tuple(min(255, int(c * 1.05)) for c in col)
 
@@ -1848,7 +1803,7 @@ def make_terrain_litter(w=512, h=512):
             dh.line(q, fill=_hgrey(hv + 0.05), width=1)
         items.append(poly_item(pts, (*edge, 255), hv - 0.03, leaf_detail))
 
-    for _ in range(260):
+    for _ in range(95):
         needle((0.90, 0.96))
 
     for _ in range(26):
@@ -1872,9 +1827,7 @@ def make_terrain_litter(w=512, h=512):
                                    (*col, 255), 0.95, 1))
 
     alb, height = _composite_pair(hum, height, _render_pair(w, 4, items))
-    height = wrap_blur(height, 0.45)
-    alb *= (0.84 + 0.16 * smoothstep(0.05, 0.50, height))[..., None]
-    height = stretch(height, 0.5, 99.8)
+    height = wrap_blur(height, 0.85)
     return _pack_height(alb, height), to_image(
         normal_from_height(height, TERRAIN_LITTER_STRENGTH), "RGB")
 
@@ -1940,12 +1893,12 @@ def make_terrain_rock(w=512, h=512):
     joint = smoothstep(0.2 * gap_w, gap_w, seam)
     shoulder = smoothstep(0.0, 0.40 * cw, seam)
 
-    stone = mix(rgb(116, 116, 110), rgb(158, 156, 146), cellv)
-    stone = mix(stone, rgb(126, 120, 108), value_hash(ids, SEED + 331) * 0.45)
-    stone *= (0.86 + 0.26 * fine)[..., None]
-    gap = mix(rgb(66, 63, 56), rgb(104, 98, 86), grit)
+    stone = mix(rgb(105, 114, 121), rgb(147, 151, 148), cellv)
+    stone = mix(stone, rgb(132, 122, 118), value_hash(ids, SEED + 331) * 0.38)
+    stone *= (0.975 + 0.05 * fine)[..., None]
+    gap = mix(rgb(93, 89, 87), rgb(111, 106, 99), grit)
     base = mix(gap, stone, joint)
-    base *= (0.84 + 0.16 * shoulder)[..., None]
+    base *= (0.95 + 0.05 * shoulder)[..., None]
     base = mix(base, rgb(88, 104, 66), moss * 0.42)
     base = mix(base, rgb(158, 158, 140),
                smoothstep(0.72, 0.85, fbm(w, h, 40, 40, SEED + 325, octaves=2)) * 0.25)
@@ -1954,7 +1907,7 @@ def make_terrain_rock(w=512, h=512):
               + 0.12 * fine + 0.05 * fbm(w, h, 24, 24, SEED + 328, octaves=3))
     height = height * joint + (0.04 + 0.06 * grit) * (1.0 - joint)
     height -= 0.06 * moss
-    height = stretch(wrap_blur(height, 0.6), 0.5, 99.8)
+    height = stretch(wrap_blur(height, 1.15), 0.5, 99.8)
     return _pack_height(base, height), to_image(
         normal_from_height(height, TERRAIN_ROCK_STRENGTH), "RGB")
 

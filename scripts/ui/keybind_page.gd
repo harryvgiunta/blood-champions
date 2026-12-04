@@ -71,7 +71,7 @@ const HEAD_W := 6.0
 ## Two actions on one key (`WHEEL` up and down, `Q`/`E` sidestep) enter the label
 ## on two threads a few pixels apart instead of one doubled line.
 const TWIN_OFFSET := 2.5
-const FOOTNOTE := "Esc closes this page.  Keys are fixed."
+const FOOTNOTE := "Shift + LMB: rising return (one hand) or hewing cut (two hands).    Esc closes this page."
 
 # --- the action table --------------------------------------------------------
 ## Warband keys as the scenes implement them. `[label, key, band]`; every key is

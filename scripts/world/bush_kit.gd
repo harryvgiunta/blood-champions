@@ -45,5 +45,8 @@ static func build_variants(leaves_id: String, seed: int) -> Array[Dictionary]:
 			TreeKit._add_card(st, at, card_right, card_up, half, half, cell, tint,
 				tint * Color(0.84, 0.86, 0.84, 1.0),
 				Vector2(rng.randf(), rng.randf_range(0.0, 0.35)))
+		# A card has four distinct wind/colour/UV vertices, not six. Keep its
+		# original triangles; share their diagonal just as the crown sprays do.
+		st.index()
 		variants.append({"mesh": st.commit(), "height": height + 0.25, "radius": radius})
 	return variants

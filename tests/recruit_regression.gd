@@ -359,13 +359,15 @@ func check_live_world() -> void:
 	check(run != null, "the world owns a run director")
 	if run != null:
 		var held: Dictionary = run.players
-		run.players = {1: null, 2: null, 1003: null, 1007: null}
+		var ally_a: int = run._peer_of_merc(3)
+		var ally_b: int = run._peer_of_merc(7)
+		run.players = {1: null, 1003: null, ally_a: null, ally_b: null}
 		check(run._player_count() == 2,
 			"two souls and two AI bodies are two bodies' worth of island (%d)"
 				% run._player_count())
-		run.players = {1: null, 1003: null}
+		run.players = {1: null, ally_a: null}
 		check(run._player_count() == 1, "and one soul is one (%d)" % run._player_count())
-		run.players = {1003: null}
+		run.players = {ally_a: null}
 		check(run._player_count() == 1, "a table with no human still stands one island")
 		run.players = held
 
@@ -449,10 +451,18 @@ func check_live_world() -> void:
 		sworn.take_damage(float(sworn.max_health) * 3.0, killer)
 		check(not bool(sworn.get("alive")),
 			"a second blow takes the hireling off the field for good")
-		check((game.get("pickups") as Array).size() > floor_before,
-			"his kit drops where he fell")
-		check(int(warband.stash.pooled_count("armor_leather_chest")) == 0,
-			"and does not walk back into the shared stash with the reap")
+		check((game.get("pickups") as Array).size() == floor_before,
+			"and his kit does not hit the ground")
+	# The recruit's kit was sold with the body: it may never reach the stash.
+	var recruit_kit: Dictionary = warband.roster.equipped_of(recruit_id)
+	var recruit_kit_ids: Array[String] = []
+	var recruit_kit_pooled: Dictionary = {}
+	for slot_id in recruit_kit:
+		var held := str(recruit_kit[slot_id])
+		if held.is_empty():
+			continue
+		recruit_kit_ids.append(held)
+		recruit_kit_pooled[held] = int(warband.stash.pooled_count(held))
 	recruit.take_damage(float(recruit.max_health) * 3.0, killer)
 	check(bool(recruit.get("alive")) and bool(recruit.get("downed")),
 		"the same blow puts a recruit on his chest for the same ten seconds")
@@ -467,6 +477,16 @@ func check_live_world() -> void:
 		"the dead recruit is reaped out of the warband")
 	check(not warband.roster.has(sworn_id),
 		"and the hireling the second blow finished goes with him")
+	check(int(warband.stash.pooled_count("armor_leather_chest")) == 1
+			and int(warband.stash.pooled_count("sword_short")) == 1,
+		"the hireling's kit walks back into the shared stash instead")
+	var kept_off_the_books := 0
+	for held in recruit_kit_ids:
+		if int(warband.stash.pooled_count(str(held))) \
+				!= int(recruit_kit_pooled.get(str(held), 0)):
+			kept_off_the_books += 1
+	check(kept_off_the_books == 0,
+		"a recruit's locked kit leaves the field with him (%s)" % str(recruit_kit_ids))
 	var price := int(offer.get("price", 0))
 	check(price > 0 and warband.gold() < 6000, "and the purse paid for the body it lost")
 
@@ -525,7 +545,7 @@ func check_run_board() -> void:
 	var brought = game.controller.body_of(merc_id)
 	check(brought != null, "the island stands the body up on the same press")
 	if brought != null:
-		check(run.players.has(1000 + merc_id),
+		check(run.player_for(brought) != null,
 			"and it carries a run runtime beside the party")
 		# The island is built hundreds of metres above the campaign's wood, and a
 		# body mustered here grounds on the *island's* floor: the campaign's own
@@ -551,7 +571,7 @@ func check_run_board() -> void:
 	if paid != null:
 		paid.pressed.emit()
 	check(not warband.roster.has(merc_id), "and the press pays the name off")
-	check(not run.players.has(1000 + merc_id), "the run runtime goes with him")
+	check(run.run_of_merc(merc_id) == null, "the run runtime goes with him")
 	check(warband.stash.pooled_count(main_piece) == pooled_before,
 		"and his kit never falls into the shared stash")
 	await physics_frame
@@ -577,7 +597,7 @@ func check_run_board() -> void:
 		check(bool(corpse.get("alive")) and bool(corpse.get("downed")),
 			"a lethal blow downs a recruit inside the run like any hireling")
 		check(bool(corpse.expendable), "and the run reads it as one of the band's")
-		var runtime = run.players.get(1000 + doomed)
+		var runtime = run.player_for(corpse)
 		check(runtime != null and not bool(runtime.revive_for_clear()),
 			"the level's clear does not stand a hireling back up")
 		check(bool(corpse.get("downed")), "and he is still on the ground after it")

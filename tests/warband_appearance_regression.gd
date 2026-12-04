@@ -16,11 +16,17 @@ const Looks = preload("res://scripts/warband/warband_looks.gd")
 const Archer = preload("res://scripts/archer.gd")
 const ActorScript = preload("res://scripts/warband/warband_body.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
+const Controller = preload("res://scripts/warband/possession_controller.gd")
+const Band = preload("res://scripts/warband/warband_state.gd")
+const Preview = preload("res://scripts/character_preview.gd")
+const SkinSurface = preload("res://scripts/blood_surface.gd")
+const State = preload("res://scripts/player_state.gd")
 
 const FACES_PATH := "res://assets/characters/warband/ironwood_faces.glb"
 const HAIR_PATH := "res://assets/characters/warband/ironwood_hair.glb"
 const SKIN_PATH := "res://assets/characters/warband/warband_skin_basecolor.png"
 const SHIRT_PATH := "res://assets/characters/warband/warband_shirt_basecolor.png"
+const SHORTS_PATH := "res://assets/characters/warband/warband_shorts_basecolor.png"
 const DEPLOYED_BODIES := 8
 
 var checks := 0
@@ -44,6 +50,7 @@ func run() -> void:
 	await check_rig()
 	await check_untouched_rig()
 	await check_actor()
+	await check_cast()
 	print("WARBAND_APPEARANCE_REGRESSION checks=%d failures=%d" % [checks, failures])
 	quit(0 if failures == 0 else 1)
 
@@ -221,9 +228,50 @@ func check_assets() -> void:
 		var beard_name := str((style as Dictionary).get("name", ""))
 		if beard_name == "None":
 			continue
-		check(hair_names.has("Beard_" + beard_name), "the %s beard is in the asset" % beard_name)
+		for index in Looks.data().faces.size():
+			var face := "Face%d" % (index + 1)
+			var fitted := "Beard_%s_%s" % [beard_name, face]
+			check(hair_names.has(fitted), "%s is fitted to %s" % [beard_name, face])
+			if hair_names.has(fitted):
+				check_fit(hair_root.find_child(fitted, true, false), face_root.find_child(face + "_Skin", true, false), true)
+	for id in Looks.data().hair.size():
+		var p := Looks.profile_for(id + 1)
+		if not str(p.hair_name).is_empty() and hair_names.has(str(p.hair_name)):
+			check_fit(hair_root.find_child(p.hair_name, true, false), face_root.find_child(p.face_name + "_Skin", true, false), false)
 	face_root.free()
 	hair_root.free()
+
+## Distances to the actual warped face triangles in shared bind space. A beard
+## floating off the mouth or a cap displaced from the skull fails even if its
+## name, materials and triangle count are all correct. Longer tips need not be
+## at the roots. Stratify across the exported vertex buffer rather than only
+## testing its first primitive's first triangle.
+func check_fit(part: MeshInstance3D, face: MeshInstance3D, beard: bool) -> void:
+	if face == null:
+		check(false, "no face for fit check: " + str(part.name))
+		return
+	var skin := face.mesh.get_faces()
+	var box := part.mesh.get_aabb()
+	var skull := face.mesh.get_aabb()
+	var eyes_y := float(Looks.data().head.eye_centre[1])
+	if beard:
+		check(box.end.y < eyes_y + 0.012 and box.position.z > skull.get_center().z - 0.050,
+			"%s is on the lower front of the head" % part.name)
+	else:
+		check(box.end.y >= skull.end.y - 0.004 and box.position.z < skull.get_center().z,
+			"%s covers the crown and back" % part.name)
+	var nearest := INF
+	var farthest := 0.0
+	for surface in part.mesh.get_surface_count():
+		var points: PackedVector3Array = part.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+		for sample in mini(16, points.size()):
+			var point := points[int((sample + 0.5) * points.size() / mini(16, points.size()))]
+			var hit := SkinSurface._closest_on_triangles(skin, point)
+			if not hit.is_empty():
+				nearest = minf(nearest, float(hit.distance))
+				farthest = maxf(farthest, float(hit.distance))
+	check(nearest < (0.015 if beard else 0.045) and farthest < (0.065 if beard else 0.10),
+		"%s has roots on its own face and tips near the head (%.1f..%.1f mm)" % [part.name, nearest * 1000, farthest * 1000])
 
 
 # --- the rig ----------------------------------------------------------------
@@ -260,7 +308,7 @@ func check_rig() -> void:
 
 	# Hair and beard.
 	var hair_name := str(profile["hair_name"])
-	var beard_name := str(profile["beard_name"])
+	var beard_name := "%s_%s" % [profile.beard_name, profile.face_name]
 	var visible_hair := 0
 	var visible_beard := 0
 	for node in rig._looks_hair.find_children("*", "MeshInstance3D", true, false):
@@ -270,8 +318,12 @@ func check_rig() -> void:
 			visible_hair += 1
 		elif str(node.name) == beard_name:
 			visible_beard += 1
+		else:
+			check(false, "unselected groom drawn: " + str(node.name))
+		check_groom_material(node, profile)
 	check(visible_hair == 1, "the chosen hairstyle is drawn once")
 	check(visible_beard == 1, "the chosen beard is drawn once")
+	check_head_turn(rig)
 
 	# Tints: the naked set is the body a warband starts in.
 	var naked: int = ArmorData.SET_IDS.find("naked")
@@ -292,16 +344,16 @@ func check_rig() -> void:
 				continue
 			if key == "Naked_Skin":
 				skin_ok = material.albedo_texture == load(SKIN_PATH) \
-					and material.albedo_color.is_equal_approx(Color(profile["skin"]).srgb_to_linear())
+					and material.albedo_color.is_equal_approx(Color(profile["skin"]))
 			if key == "Naked_Shirt":
 				shirt_ok = material.albedo_texture == load(SHIRT_PATH) \
-					and material.albedo_color.is_equal_approx(Color(profile["shirt"]).srgb_to_linear())
+					and _reads_as_dye(material.albedo_color, Color(profile["shirt"]))
 			if key == "Naked_Shorts":
-				shorts_ok = material.albedo_color.is_equal_approx(
-					Color(profile["shorts"]).srgb_to_linear())
-	check(skin_ok, "the skin is tinted from the veiled skin map")
-	check(shirt_ok, "the shirt is dyed from the veiled linen")
-	check(shorts_ok, "the shorts are dyed")
+				shorts_ok = material.albedo_texture == load(SHORTS_PATH) \
+					and _reads_as_dye(material.albedo_color, Color(profile["shorts"]))
+	check(skin_ok, "the field skin keeps the body's own source colour")
+	check(shirt_ok, "the painted shirt keeps its dye and unbleached fibre")
+	check(shorts_ok, "the bound breeches retain their own painted fabric and dye")
 	check(rig._looks_hair.visible, "hair is drawn while the head is bare")
 	rig.set_armor_piece("head", 0)
 	await process_frame
@@ -311,6 +363,91 @@ func check_rig() -> void:
 	check(rig._looks_hair.visible, "hair comes back when the helmet does")
 	rig.queue_free()
 	await process_frame
+
+
+## A lighter dye on flax, not a second gamma conversion or a generic beige
+## shirt on every body. Check the colour family without pinning an art knob.
+func _reads_as_dye(colour: Color, dye: Color) -> bool:
+	var start := Vector3(dye.r, dye.g, dye.b)
+	var flax := Color("eddbbb")
+	var direction := Vector3(flax.r, flax.g, flax.b) - start
+	var actual := Vector3(colour.r, colour.g, colour.b) - start
+	var lift := actual.dot(direction) / maxf(direction.length_squared(), 0.0001)
+	return lift > 0.0 and lift < 0.65 and (actual - lift * direction).length() < 0.02
+
+
+func check_groom_material(part: MeshInstance3D, profile: Dictionary) -> void:
+	for surface in part.mesh.get_surface_count():
+		var source := part.mesh.surface_get_material(surface) as BaseMaterial3D
+		var active := part.get_active_material(surface) as BaseMaterial3D
+		check(source != null and active != null and source != active, "%s has a private dyed surface" % part.name)
+		if source == null or active == null:
+			continue
+		check(active.albedo_color.is_equal_approx(Color(profile.hair_tone)) and active.albedo_texture != null and active.albedo_texture == source.albedo_texture,
+			"%s retains the cut's pigment under the body's own dye" % part.name)
+		check(active.normal_enabled and active.normal_texture != null and active.normal_texture == source.normal_texture and active.roughness_texture == source.roughness_texture,
+			"%s retains the groom's relief and finish" % part.name)
+		check(active.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED and not active.disable_receive_shadows and active.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR,
+			"%s is a lit cutout, not glowing or alpha-sorted" % part.name)
+
+
+## Skin one exported landmark per visible component on the rig it is actually
+## bound to. A second, idle copy of the skeleton cannot pass the turn. Select a
+## peripheral vertex weighted to the head so there is a measurable lever arm.
+func head_marker(part: MeshInstance3D) -> Vector3:
+	var skel := part.get_node_or_null(part.skeleton) as Skeleton3D
+	if skel == null or part.skin == null:
+		return Vector3.INF
+	var arrays := part.mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var joints: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+	var stride := joints.size() / points.size()
+	var best := -1.0
+	var chosen := -1
+	for i in points.size():
+		for j in stride:
+			var k := i * stride + j
+			if weights[k] > 0.99 and part.skin.get_bind_name(joints[k]) == &"Head":
+				var arm := Vector2(points[i].x, points[i].z).length_squared()
+				if arm > best:
+					best = arm
+					chosen = i
+	if chosen < 0:
+		return Vector3.INF
+	var point := Vector3.ZERO
+	for j in stride:
+		var k := chosen * stride + j
+		if weights[k] <= 0:
+			continue
+		var bind := joints[k]
+		var bone := skel.find_bone(part.skin.get_bind_name(bind))
+		if bone < 0:
+			return Vector3.INF
+		point += (skel.get_bone_global_pose(bone) * part.skin.get_bind_pose(bind) * points[chosen]) * weights[k]
+	return skel.to_global(point)
+
+
+func check_head_turn(rig) -> void:
+	var parts := []
+	for group in [rig._looks_face, rig._looks_hair]:
+		if group != null:
+			parts.append_array(group.find_children("*", "MeshInstance3D", true, false))
+	var skel: Skeleton3D = rig.skeleton
+	var head := skel.find_bone("Head")
+	var before := skel.global_transform * skel.get_bone_global_pose(head)
+	var markers := []
+	for part in parts:
+		markers.append(head_marker(part))
+	var pose := skel.get_bone_pose_rotation(head)
+	skel.set_bone_pose_rotation(head, pose * Quaternion(Vector3.UP, 0.52))
+	var delta := skel.global_transform * skel.get_bone_global_pose(head) * before.affine_inverse()
+	for i in parts.size():
+		var at := head_marker(parts[i])
+		var old: Vector3 = markers[i]
+		check(old.is_finite() and at.is_finite() and old.distance_to(at) > 0.004 and at.distance_to(delta * old) < 0.0015,
+			"%s follows the living head through a turn" % parts[i].name)
+	skel.set_bone_pose_rotation(head, pose)
 
 
 # --- a body with no look is untouched ---------------------------------------
@@ -346,7 +483,90 @@ func check_actor() -> void:
 		"the body's rig wears the look")
 	var aim: Vector3 = actor.get_aim_position() - actor.global_position
 	check(absf(aim.y - 1.2 * height) < 0.001, "aim points at the body's own chest")
-	check(actor._label != null and absf(actor._label.position.y - 2.3 * height) < 0.001,
-		"the name plate sits over the body's own head")
+	check(actor._label != null and actor._label.global_position.y > actor.rig.head_hitbox_center().y \
+		and actor._label.global_position.y - actor.global_position.y < 2.4 * height,
+		"the ally's name clears the head without hanging far above the body")
 	holder.queue_free()
 	await process_frame
+
+
+## The hero is the soul's current body, not a different asset. Exercise the
+## real starting band, possession hand-off, non-authoritative snapshot receiver
+## and character preview. A separate in-memory band does not touch saves.
+func check_cast() -> void:
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var band := Band.new()
+	holder.add_child(band)
+	band.seed_starting_band()
+	var hire := band.add_mercenary("Fitted mercenary")
+	var controller := Controller.new()
+	holder.add_child(controller)
+	controller.setup(band, null, holder)
+	var spawn: Array[Vector3] = [Vector3.ZERO, Vector3.RIGHT * 3]
+	var actors := controller.spawn_mercenaries(spawn)
+	var hero_id: int = band.alive_merc_ids()[0]
+	check(actors.size() >= 2 and controller.activate(1, hero_id).get("ok", false), "a soul possesses the actual starting body")
+	var hero = controller.active_actor
+	var merc = controller.body_of(hire)
+	if hero == null or merc == null:
+		check(false, "both field rigs exist")
+		holder.free()
+		return
+	var guest := ActorScript.new()
+	guest.appearance = Looks.profile_for(hero_id)
+	guest.authoritative = false
+	holder.add_child(guest)
+	var preview := Preview.new()
+	holder.add_child(preview)
+	preview.set_bust(true)
+	preview.set_appearance(hero.appearance)
+	for head in [ArmorData.NONE, ArmorData.SET_IDS.find("plate"), ArmorData.NONE]:
+		hero.rig.set_armor_piece("head", head)
+		guest.apply_snapshot(bytes_to_var(var_to_bytes(hero.snapshot())))
+		apply_portrait_kit(preview, band, hero_id, hero.rig.armor_pieces)
+		for rig in [hero.rig, guest.rig, preview.rig]:
+			check_drawn(rig, hero.appearance, head != ArmorData.NONE)
+		check_drawn(merc.rig, Looks.profile_for(hire), false)
+	check(controller.activate(1, hire).get("ok", false) and controller.active_actor == merc,
+		"the soul exchanges bodies; the faces belong to the bodies")
+	preview.set_appearance(merc.appearance)
+	apply_portrait_kit(preview, band, hire, merc.rig.armor_pieces)
+	check_drawn(preview.rig, merc.appearance, false)
+	holder.queue_free()
+	await process_frame
+
+
+## The seat snapshot packs its slots into a wire integer; the HUD and gear
+## page use the paperdoll loadout builder with the actual per-slot dictionary.
+func apply_portrait_kit(preview, band, id: int, armor: Dictionary) -> void:
+	var gear: Dictionary = band.roster.equipped_of(id)
+	var off := str(gear.get("off", ""))
+	preview.apply_kit(State.build_loadout(str(gear.get("main", "")), off, armor, {"off": off}))
+
+
+func check_drawn(rig, profile: Dictionary, helmet: bool) -> void:
+	var expected: Array = []
+	for suffix in ["_Skin", "_Brows", "_Eyes"]:
+		expected.append(str(profile.face_name) + suffix)
+	if not helmet:
+		if not str(profile.hair_name).is_empty():
+			expected.append(str(profile.hair_name))
+		if str(profile.beard_name) not in ["", "Beard_None"]:
+			expected.append(str(profile.beard_name) + "_" + str(profile.face_name))
+	var actual: Array = []
+	for subtree in [rig._looks_face, rig._looks_hair]:
+		if subtree == null:
+			continue
+		for node in subtree.find_children("*", "MeshInstance3D", true, false):
+			if node.is_visible_in_tree():
+				actual.append(str(node.name))
+	expected.sort()
+	actual.sort()
+	check(actual == expected, "body %s headwear=%s draws %s (wanted %s)" % [profile.merc_id, helmet, actual, expected])
+	var helm := false
+	for set_index: int in rig._armor_meshes.head:
+		for mesh in rig._armor_meshes.head[set_index]:
+			if set_index != ArmorData.SET_IDS.find("naked") and mesh.is_visible_in_tree():
+				helm = true
+	check(helm == helmet, "a real head piece, not just a visibility flag, covers the groom")

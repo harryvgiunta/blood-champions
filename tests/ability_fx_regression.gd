@@ -190,14 +190,16 @@ func _check_signatures() -> void:
 		var cues: Array = definition.get("cues", [])
 		for index in cues.size():
 			var beat: Dictionary = cues[index]
-			var before := stage.get_child_count()
+			var before := stage.find_children("*", "MeshInstance3D", true, false).size()
 			var drew := Signatures.cue(stage, rig, definition,
 				str(beat.get("cue", "")), index, Vector3.FORWARD,
 				Vector3(0.0, 0.0, 6.0))
 			check(drew, "%s's %s beat is signed" % [str(id), str(beat.get("cue", ""))])
-			check(stage.get_child_count() > before,
-				"%s's %s beat draws at least one node"
-				% [str(id), str(beat.get("cue", ""))])
+			var after := stage.find_children("*", "MeshInstance3D", true, false).size()
+			if id in ["barrage", "rain_of_ash"] and index > 0:
+				check(after == before, "%s draws one muzzle wake for simultaneous shafts" % id)
+			else:
+				check(after > before, "%s's %s draws world or socket-mounted art" % [id, beat.cue])
 	for id in CONSUMABLES:
 		var kind := "bandage" if str(id) == "bandage" else "potion"
 		var before := stage.get_child_count()

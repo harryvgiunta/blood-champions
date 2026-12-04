@@ -51,44 +51,51 @@ static func batch(parent: Node3D, label: String, mesh: Mesh, material: Material,
 	var safe_label := label if not label.is_empty() else "Scatter"
 	var built := 0
 	for key in keys:
-		var entries: Array[Dictionary] = chunks[key] as Array[Dictionary]
-		if entries.is_empty():
+		var entries: Array[Dictionary] = chunks[key]
+		if not _emit(parent, "%s_%d_%d" % [safe_label, key.x, key.y], mesh, material,
+				entries, visible_end, visible_margin, cast_shadow):
 			continue
-		var multimesh := MultiMesh.new()
-		multimesh.transform_format = MultiMesh.TRANSFORM_3D
-		multimesh.use_colors = true
-		multimesh.mesh = mesh
-		multimesh.instance_count = entries.size()
-		var bounds: AABB = AABB()
-		var has_bounds := false
-		for index in range(entries.size()):
-			var entry: Dictionary = entries[index]
-			var transform_value: Transform3D = entry["transform"]
-			multimesh.set_instance_transform(index, transform_value)
-			multimesh.set_instance_color(index, entry.get("color", Color.WHITE))
-			# Cover every instance in the chunk; the mesh AABB is transformed, so
-			# scaled/rotated instances cannot be frustum-culled early.
-			var instance_bounds: AABB = transform_value * mesh.get_aabb()
-			if has_bounds:
-				bounds = bounds.merge(instance_bounds)
-			else:
-				bounds = instance_bounds
-				has_bounds = true
-		if has_bounds:
-			multimesh.custom_aabb = bounds.grow(0.05)
-
-		var node := MultiMeshInstance3D.new()
-		node.name = "%s_%d_%d" % [safe_label, key.x, key.y]
-		node.multimesh = multimesh
-		node.material_override = material
-		if visible_end > 0.0:
-			node.visibility_range_end = visible_end
-			node.visibility_range_end_margin = maxf(0.0, visible_margin)
-		if not cast_shadow:
-			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		parent.add_child(node)
 		built += 1
 	return built
+
+
+## A bounded stand of one variant: submitting a separate draw for each tree
+## in a mostly empty cell costs more than clipping a few offscreen instances.
+## The caller already has them in deterministic planting order.
+static func cluster(parent: Node3D, label: String, mesh: Mesh, material: Material,
+		instances: Array[Dictionary]) -> void:
+	_emit(parent, label, mesh, material, instances, 0.0, 0.0, true)
+
+
+static func _emit(parent: Node3D, label: String, mesh: Mesh, material: Material,
+		entries: Array[Dictionary], end: float, margin: float, shadows: bool) -> bool:
+	if entries.is_empty() or parent == null or mesh == null:
+		return false
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.use_colors = true
+	multi.mesh = mesh
+	multi.instance_count = entries.size()
+	var local_box := mesh.get_aabb()
+	var bounds := AABB()
+	for i in entries.size():
+		var at: Transform3D = entries[i]["transform"]
+		multi.set_instance_transform(i, at)
+		multi.set_instance_color(i, entries[i].get("color", Color.WHITE))
+		var box := at * local_box
+		bounds = box if i == 0 else bounds.merge(box)
+	multi.custom_aabb = bounds.grow(0.05)
+	var node := MultiMeshInstance3D.new()
+	node.name = label
+	node.multimesh = multi
+	node.material_override = material
+	if end > 0.0:
+		node.visibility_range_end = end
+		node.visibility_range_end_margin = maxf(0.0, margin)
+	if not shadows:
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+	return true
 
 
 static func _instance_before(a: Dictionary, b: Dictionary) -> bool:

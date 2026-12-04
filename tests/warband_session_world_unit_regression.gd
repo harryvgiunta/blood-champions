@@ -86,6 +86,21 @@ class FakeMissile:
 	var velocity := Vector3(0.0, 0.0, -24.0)
 
 
+## Capture the actual authority envelope after a Variant wire round trip. The
+## guest below still uses its normal reliable queue, playout, and body lookup.
+class ShaftHost extends SessionScript:
+	var packets: Array[Dictionary] = []
+
+	func _has_peers() -> bool:
+		return true
+
+	func send_roguelite_event(event: Dictionary) -> void:
+		packets.append(bytes_to_var(var_to_bytes(event)))
+
+	func send_roguelite_to(_peer_id: int, event: Dictionary) -> void:
+		send_roguelite_event(event)
+
+
 class FakeWorld:
 	extends Node3D
 	var guards: Array = []
@@ -130,6 +145,93 @@ func _names_of(entries: Array) -> Array:
 		if typeof(entry) == TYPE_ARRAY and not (entry as Array).is_empty():
 			out.append(str(entry[0]))
 	return out
+
+func _shaft_packets(world: FakeWorld, guest: SessionScript, other: Node3D) -> void:
+	var actor := SessionScript.Body.new()
+	world.add_child(actor)
+	var seats := PossessionController.new()
+	world.add_child(seats)
+	seats._merc_bodies[47] = actor
+	seats._body_mercs[actor] = 47 # Unpossessed merc, not the guest's own body.
+	var sender := ShaftHost.new()
+	root.add_child(sender)
+	sender.controller = seats
+	sender._role = "host"
+	sender.attach_world(world)
+	sender.collect_new_missiles() # The fixture's unrelated missile is already in flight.
+	guest.controller = seats
+	guest._role = "client"
+	var tip := Transform3D(Basis(Vector3.RIGHT, 0.3).scaled(Vector3.ONE * 0.95), Vector3(0.02, 0.04, -0.06))
+	for mode in ["short", "scanned", "special"]:
+		sender.packets.clear()
+		var shaft := SessionScript.ArrowScript.new()
+		if mode == "special": shaft.ability_id = "skewer"
+		world.add_child(shaft)
+		var at := Vector3(0, 1.2, -1)
+		shaft.launch(at, Vector3.FORWARD, 24.0, 0.0, [])
+		var key := -shaft.get_instance_id()
+		var flight: Node3D
+		if mode == "special":
+			check(sender.packets.size() == 1 and sender.packets[0].beat == "launch", "special launch uses its existing stream")
+			if not sender.packets.is_empty():
+				key = int(sender.packets[0].seq)
+				guest.receive_roguelite(sender.packets[0])
+				guest._flush_signs()
+				flight = guest._shaft_mirrors.get(key)
+		elif mode == "scanned":
+			world.projectiles.append(shaft)
+			var births := sender.collect_new_missiles()
+			check(births.size() == 1 and births[0][3] == key, "the ordinary scan carries the contact's unique key")
+			if not births.is_empty():
+				guest.receive_arrow.callv(births[0])
+				flight = guest._shaft_mirrors.get(key)
+			world.projectiles.erase(shaft)
+		sender.packets.clear()
+		shaft.age = 2.25
+		shaft.flying = false
+		shaft.body_embedded.emit(actor, &"spine_02", tip)
+		shaft.impacted.emit(true, at)
+		check(sender.packets.size() == 1, "%s hit publishes precisely one terminal" % mode)
+		if not sender.packets.is_empty():
+			var terminal := sender.packets[0]
+			check(terminal.seq == key and terminal.get("merc") == 47 and NetLimits.fits([terminal]),
+				"%s terminal names the shaft and victim and fits one datagram" % mode)
+			guest.receive_roguelite(terminal)
+			if mode == "short": guest.receive_arrow(at, Vector3.FORWARD, 24, key)
+			guest._flush_signs()
+			var mirror: Variant = guest._shaft_mirrors.get(key)
+			check(is_instance_valid(mirror) and not mirror.flying and mirror.hit_mask == 0 and not mirror.authoritative_damage,
+				"%s terminal seats one harmless mirror, even without its birth" % mode)
+			if is_instance_valid(mirror):
+				check((mode == "short" or flight == mirror) and other.get("flying"),
+					"%s seats only its own flight, not an identical neighbour" % mode)
+				check(actor.is_ancestor_of(mirror) and mirror.get_parent().bone_name == &"spine_02"
+					and mirror.transform.is_equal_approx(tip) and is_equal_approx(mirror.age, 2.25),
+					"%s preserves wearer, bone, scaled local transform, and time spent flying" % mode)
+				sender.packets.clear()
+				shaft.age = 7.5
+				sender._send_retained_embeds(2)
+				check(sender.packets.size() == 1 and is_equal_approx(sender.packets[0].left, 2.5),
+					"late join gets only the remaining life")
+				if not sender.packets.is_empty(): guest.receive_roguelite(sender.packets[0])
+				guest._flush_signs()
+				guest.receive_arrow(at, Vector3.FORWARD, 24, key)
+				check(guest._shaft_mirrors.get(key) == mirror and is_equal_approx(mirror.age, 2.25),
+					"a repeated terminal or delayed birth cannot replace or renew the seat")
+		sender.packets.clear()
+		shaft.free() # Cap eviction before natural expiry.
+		if not sender.packets.is_empty(): guest.receive_roguelite(sender.packets[0])
+		guest._flush_signs()
+		var retired: Node3D = guest._shaft_mirrors.get(key)
+		check(not is_instance_valid(retired) or (retired.is_queued_for_deletion() and not retired.visible),
+			"%s early host eviction retires its guest seat" % mode)
+	sender.detach_scene()
+	sender.free()
+	guest._role = "offline"
+	guest.controller = null
+	seats.free()
+	actor.free()
+
 
 func run() -> void:
 	_remove(WARBAND_SAVE)
@@ -276,14 +378,16 @@ func run() -> void:
 	check(world.spawned.size() == 1, "a repeated loot announcement is ignored")
 
 	var before := world.get_child_count()
-	session.receive_arrow(Vector3(0.0, 1.2, -1.0), Vector3(0.0, 0.0, -1.0), 24.0)
+	var key := -missile.get_instance_id()
+	session.receive_arrow(Vector3(0.0, 1.2, -1.0), Vector3.FORWARD, 24.0, key)
 	check(world.get_child_count() == before + 1, "an arrow announcement spawns one missile")
 	var arrow: Variant = world.get_child(world.get_child_count() - 1)
 	check(arrow != null and not bool(arrow.authoritative_damage),
 		"the guest's arrow can never resolve damage")
 	check(arrow != null and int(arrow.hit_mask) == 0, "the guest's arrow has no hit mask")
-	session.receive_arrow(Vector3(0.0, 1.2, -1.0), Vector3(0.0, 0.0, -1.0), 24.0)
+	session.receive_arrow(Vector3(0.0, 1.2, -1.0), Vector3.FORWARD, 24.0, key)
 	check(world.get_child_count() == before + 1, "a repeated arrow announcement is ignored")
+	_shaft_packets(world, session, arrow)
 
 	# --- the lent warband --------------------------------------------------
 	# A co-op guest plays the host's warband and must come out of the session with

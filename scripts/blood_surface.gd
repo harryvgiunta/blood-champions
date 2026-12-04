@@ -112,6 +112,70 @@ static func nearest_carrier(body: Dictionary, at_world: Vector3) -> Dictionary:
 		return _nearest_primitive(body, at_world)
 	return {}
 
+## A capsule contact is a combat receipt, not a place to hang a shaft. Clip the
+## incoming line against the *posed* garment profiles and seat the point in the
+## first substantial chord. A shot through the daylight between bent limbs may
+## still pay the capsule hit, but leaves no arrow hanging there. All distances
+## in the clipping interval are world metres, even on a scaled mercenary.
+static func shaft_seat(rig: Node3D, at: Vector3, incoming: Vector3) -> Dictionary:
+	var body := body_for(rig)
+	var sk := body.get("skeleton") as Skeleton3D
+	if not is_instance_valid(sk) or incoming.is_zero_approx(): return {}
+	var direction := incoming.normalized()
+	var scale_m := sk.global_basis.y.length()
+	var result := {}
+	var first := INF
+	for carrier: Dictionary in body.bones.values():
+		var pose := sk.global_transform * sk.get_bone_global_pose(int(carrier.index))
+		var inv := pose.affine_inverse()
+		var point := inv * at
+		var ray := inv.basis * direction
+		var axis: Vector3 = carrier.axis
+		var height := point.dot(axis)
+		var pitch := ray.dot(axis)
+		var lo := -0.45 * scale_m # A raised elbow can be in front of the hull.
+		var hi := 0.85 * scale_m
+		if absf(pitch) > 0.00001:
+			var a := (float(carrier.low) - height) / pitch
+			var b := (float(carrier.high) - height) / pitch
+			lo = maxf(lo, minf(a, b))
+			hi = minf(hi, maxf(a, b))
+		elif height < float(carrier.low) or height > float(carrier.high): continue
+		var radial := point - axis * height
+		var lateral := ray - axis * pitch
+		var aa := lateral.length_squared()
+		var bb := radial.dot(lateral)
+		var cc := radial.length_squared() - float(carrier.peak) * float(carrier.peak)
+		if aa > 0.000001:
+			var disc := bb * bb - aa * cc
+			if disc <= 0.0: continue
+			var span := sqrt(disc)
+			lo = maxf(lo, (-bb - span) / aa)
+			hi = minf(hi, (-bb + span) / aa)
+		elif cc >= 0.0: continue
+		if hi <= lo or lo >= first: continue
+		var entry := INF
+		var exit := -INF
+		# The profile has twelve measured axial bands. Look for a continuous
+		# interior, not an outer belt loop or an isolated strand of hair.
+		for sample in 13:
+			var t := lerpf(lo, hi, sample / 12.0)
+			var offset := radial + t * lateral
+			var angle := atan2(offset.dot(carrier.v), offset.dot(carrier.u))
+			var radius := _shell_radius(carrier, height + t * pitch, angle) * 0.78
+			if offset.length_squared() <= radius * radius:
+				entry = minf(entry, t)
+				exit = t
+			elif entry != INF: break
+		if exit - entry < 0.018 * scale_m or entry >= first: continue
+		first = entry
+		var depth := minf(0.095 * scale_m, (exit - entry) * 0.5)
+		var tip := at + direction * (entry + depth)
+		var up := Vector3.RIGHT if absf(direction.y) > 0.98 else Vector3.UP
+		result = {"bone": sk.get_bone_name(int(carrier.index)),
+			"local_tip": inv * Transform3D(Basis.looking_at(direction, up), tip)}
+	return result
+
 ## Converts a world point into the carrier's own space.
 static func to_local(carrier: Dictionary, at_world: Vector3) -> Vector3:
 	if str(carrier.kind) == "bone":

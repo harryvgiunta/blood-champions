@@ -1,14 +1,12 @@
 class_name DemonFire
 extends RefCounted
-## The Hollow's fire: the three spells the goatmen throw and the beam the
-## watcher caster carries, their numbers, and the projectile, cone, burning
-## ground and held ray each one becomes.
+## The Hollow watcher's fire rites: a projectile, cone, burning patch or held
+## ray. Bow watchers can draw the rites that reach their bow ring.
 ##
 ## `devil_mob.gd` owns the clock and the tell - a cast is a third action beside a
 ## swing and a guard, and the windup is what a player answers. This file owns what
 ## a cast is: how far it reaches, how long it takes, what it costs the demon to
-## have spent it, and what it leaves in the world. The two demon overrides name
-## which spells their bodies carry.
+## have spent it, and what it leaves in the world. The wave spec names the rite.
 ##
 ## **Fire is not a melee blow.** Everything here wounds a body through its own
 ## `take_damage`, so the guard, the armour's reduction and the downed rule answer
@@ -16,14 +14,12 @@ extends RefCounted
 ## a raised guard turns: nothing blocks a fireball, a party gets out of its way.
 ##
 ## A spell resolves at the point and down the line it was loosed on - a target
-## that leaves is not chased, which is what makes all three dodgeable. The body
-## that threw it applies the damage (`blast`, `burn`, `breath`), handed to the
-## projectile and the patch as a `Callable`: fire only ever comes out of a living
-## demon's own hands, and a replica's copy of one spawns nothing.
+## that leaves is not chased. The caster owns the damage callbacks; a replica's
+## copy runs no casting AI and spawns no damaging effect.
 ##
-## Every visual is `AbilityFx`'s and every cast is heard with the `fire` cue.
+## The Hollow's rites have their own paint; the held ray shares the staff's art.
 
-const AbilityFx = preload("res://scripts/ability_fx.gd")
+const InfernalRites = preload("res://scripts/vfx/schools/infernal_rites.gd")
 const FireRayScript = preload("res://scripts/fire_ray.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
 
@@ -31,8 +27,6 @@ const SfxScript = preload("res://scripts/audio/sfx.gd")
 ## camp's watchers (90), the trail's cultists (91) and the wilderness (92): the
 ## reduction and the record name an attacker family by number.
 const DAMAGE_SOURCE := 93
-## The one sound a cast makes (`SfxLibrary`), at the body that loosed it.
-const FIRE_CUE := "fire"
 ## How far off its own ground a body may stand and still be inside a blast or a
 ## cone: a step up a stair is still the same fire.
 const VERTICAL_SLACK := 2.4
@@ -80,7 +74,6 @@ const RITE_POOL := ["fire_ray", "fireball", "hellfire_breath", "ember_rain"]
 ## steers it, so a body that has stepped out of the blast is missed and one that
 ## has not is hit; and a demon freed mid-flight hands nothing anywhere.
 class Projectile extends Node3D:
-	const Fx = preload("res://scripts/ability_fx.gd")
 	const Perf = preload("res://scripts/perf_probe.gd")
 
 	var spell: Dictionary = {}
@@ -91,10 +84,10 @@ class Projectile extends Node3D:
 	var aim := Vector3.ZERO
 	## The longest a fireball may stay in the air, whatever the world does to it.
 	var life := 6.0
-	var _trail: CPUParticles3D
+	var world_query: PhysicsRayQueryParameters3D
 
 	func _ready() -> void:
-		_build()
+		InfernalRites.missile(self, velocity)
 
 	func _physics_process(delta: float) -> void:
 		Perf.begin("missile")
@@ -103,34 +96,27 @@ class Projectile extends Node3D:
 
 	func _flight(delta: float) -> void:
 		life -= delta
-		global_position = global_position.move_toward(aim, velocity.length() * delta)
+		var next := global_position.move_toward(aim, velocity.length() * delta)
+		if world_query != null and not next.is_equal_approx(global_position):
+			world_query.from = global_position
+			world_query.to = next
+			var hit := get_world_3d().direct_space_state.intersect_ray(world_query)
+			if not hit.is_empty():
+				aim = Vector3(hit.position) + Vector3(hit.normal) * 0.02
+				_land(hit.normal)
+				return
+		global_position = next
 		if global_position.distance_squared_to(aim) <= 0.0001 or life <= 0.0:
 			_land()
 
-	func _land() -> void:
+	func _land(normal := Vector3.UP) -> void:
 		set_physics_process(false)
 		global_position = aim
-		if is_instance_valid(_trail):
-			_trail.emitting = false
 		if on_land.is_valid():
+			# The casting body supplied this shot's private row; only the art reads normal.
+			spell["normal"] = normal
 			on_land.call(global_position, spell)
 		queue_free()
-
-	func _build() -> void:
-		var shell := SphereMesh.new()
-		shell.radius = 0.26
-		shell.height = 0.52
-		shell.radial_segments = 18
-		shell.rings = 9
-		var orb := MeshInstance3D.new()
-		orb.mesh = shell
-		orb.material_override = Fx.glow_material(Fx.FIRE, 3.2, 0.55)
-		orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(orb)
-		Fx.sprite_flash(self, Vector3.ZERO, Vector2.ONE * 0.62, Fx.FIRE_CORE)
-		add_child(Fx.flash_light(Fx.FIRE, 2.2, 5.0))
-		_trail = Fx.soft_spark_particles(Fx.FIRE, 40, 0.4, 1.8, 0.36, 0.05, false)
-		add_child(_trail)
 
 
 # --- the burning ground -----------------------------------------------------
@@ -140,7 +126,6 @@ class Projectile extends Node3D:
 ## out on its own: the party can walk out of it and the demon that made it can die
 ## beside it, and the patch still puts itself away.
 class Patch extends Node3D:
-	const Fx = preload("res://scripts/ability_fx.gd")
 	## How long the last tick's fire takes to leave the ground, so it goes out
 	## instead of blinking: no damage is dealt once the clock has run out.
 	const FADE := 0.35
@@ -150,20 +135,15 @@ class Patch extends Node3D:
 	var on_tick := Callable()
 	var _left := 3.0
 	var _tick_left := 0.6
-	var _light: OmniLight3D
-	var _glow: StandardMaterial3D
-	var _embers: CPUParticles3D
+	var _paint: Array[ShaderMaterial] = []
 
 	func _ready() -> void:
 		_left = maxf(0.1, float(spell.get("duration", 3.0)))
 		_tick_left = maxf(0.05, float(spell.get("tick", 0.6)))
-		_build()
 
-	## The ground is placed by the helper that made the patch, so the fire only
-	## starts here: the first tick and the ember plume both belong where it stands.
+	## Install the fire and pay its first tick only after placement at the locked target.
 	func start() -> void:
-		if _embers != null:
-			_embers.emitting = true
+		_paint = InfernalRites.patch(self, float(spell.get("radius", 2.0)))
 		_burn()
 
 	func _physics_process(delta: float) -> void:
@@ -184,42 +164,12 @@ class Patch extends Node3D:
 	## ground. `set_physics_process(false)` is the whole of "no more damage".
 	func _expire() -> void:
 		set_physics_process(false)
-		if _embers != null:
-			_embers.emitting = false
 		var tween := create_tween()
 		tween.set_parallel(true)
-		if _light != null:
-			tween.tween_property(_light, "light_energy", 0.0, FADE)
-		if _glow != null:
-			tween.tween_property(_glow, "albedo_color", Color(0.0, 0.0, 0.0, 0.0), FADE)
+		for ink in _paint:
+			tween.tween_property(ink, "shader_parameter/strength", 0.0, FADE).from(1.0)
 		tween.set_parallel(false)
 		tween.tween_callback(queue_free)
-
-	func _build() -> void:
-		var radius := float(spell.get("radius", 2.0))
-		_glow = Fx.glow_material(Fx.FIRE, 1.6, 0.28)
-		var disc := CylinderMesh.new()
-		disc.top_radius = radius
-		disc.bottom_radius = radius
-		disc.height = 0.02
-		disc.radial_segments = 24
-		disc.rings = 1
-		var ground := MeshInstance3D.new()
-		ground.mesh = disc
-		ground.material_override = _glow
-		ground.position = Vector3(0.0, 0.04, 0.0)
-		ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(ground)
-		var embers := Fx.soft_spark_particles(Fx.FIRE, 30, 0.5, 2.4, 0.7, 0.055, false)
-		embers.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-		embers.emission_sphere_radius = radius * 0.8
-		embers.gravity = Vector3(0.0, 2.2, 0.0)
-		embers.emitting = false
-		add_child(embers)
-		_embers = embers
-		_light = Fx.flash_light(Fx.FIRE, 2.6, radius * 2.6)
-		_light.position = Vector3(0.0, 0.5, 0.0)
-		add_child(_light)
 
 
 # --- the table --------------------------------------------------------------
@@ -268,6 +218,25 @@ static func bodies(caster: Node3D) -> Array:
 	return []
 
 
+## Only the explicitly staged sparring field adds cover to these old area
+## spells. A ground patch tests from its burning patch, not its caster's feet.
+static func _behind_cover(caster: Node3D, origin: Vector3, victim: Node3D) -> bool:
+	if not is_instance_valid(caster) or not caster.has_meta(&"admin_practice"):
+		return false
+	var point := victim.global_position + Vector3.UP * 0.75
+	if victim.has_method("get_aim_position"):
+		point = victim.get_aim_position()
+	return cover_clips(caster, origin, point)
+
+
+static func cover_clips(caster: Node3D, origin: Vector3, point: Vector3) -> bool:
+	if origin.distance_squared_to(point) < 0.0001:
+		return false
+	var query := PhysicsRayQueryParameters3D.create(origin, point, 1)
+	query.hit_from_inside = true
+	return not caster.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+
+
 ## One body takes fire. Fire is routed like any other blow that is not a blade:
 ## the body's own `take_damage`, with the demon family as its source.
 static func wound(victim, amount: float, caster: Node3D) -> bool:
@@ -296,10 +265,11 @@ static func wound(victim, amount: float, caster: Node3D) -> bool:
 
 # --- the telegraph ----------------------------------------------------------
 
-## The windup's own light: a coal gathering at the body that loosed it, growing
-## for the whole tell. It takes itself off the screen if the body that owns it
-## never resolves the cast, so an interrupted windup leaves nothing behind.
-static func telegraph(parent: Node3D, at: Vector3, row: Dictionary) -> Node3D:
+## The chest mark and the fixed footprint share one owner. Interrupting the
+## real cast erases both; neither mark can tick or resolve anything.
+static func telegraph(parent: Node3D, at: Vector3, row: Dictionary,
+		feet: Vector3 = Vector3.INF, forward: Vector3 = Vector3.FORWARD,
+		target: Vector3 = Vector3.INF) -> Node3D:
 	if not is_instance_valid(parent):
 		return null
 	var root := Node3D.new()
@@ -307,40 +277,31 @@ static func telegraph(parent: Node3D, at: Vector3, row: Dictionary) -> Node3D:
 	parent.add_child(root)
 	root.global_position = at
 	var seconds := maxf(0.1, float(row.get("windup", 0.5)))
-	var light := AbilityFx.flash_light(AbilityFx.FIRE, 0.5, 3.5 + 2.5 * seconds)
-	root.add_child(light)
-	var core := AbilityFx.sprite_flash(root, Vector3.ZERO, Vector2.ONE * 0.42,
-		AbilityFx.FIRE_CORE)
-	var tint := AbilityFx.sprite_tint(core)
-	var tween := root.create_tween()
-	tween.set_parallel(true)
-	tween.tween_property(light, "light_energy", 3.4, seconds)
-	tween.tween_property(core, "scale", Vector3.ONE * 2.6, seconds)
-	if tint != null:
-		tween.tween_property(tint, "albedo_color",
-			Color(AbilityFx.FIRE.r, AbilityFx.FIRE.g, AbilityFx.FIRE.b, 0.9), seconds)
-	tween.set_parallel(false)
-	tween.tween_callback(root.queue_free)
+	InfernalRites.tell(root, row, seconds, feet, forward, target)
 	return root
 
 
-# --- the three shapes -------------------------------------------------------
+# --- the spell shapes -------------------------------------------------------
 
 ## A fireball from `from` to the point the target stood on when the cast began.
 ## `on_land` is the body's blast; the projectile frees itself once it has handed
 ## the point over, whether the demon that threw it still lives or not.
 static func launch(parent: Node3D, from: Vector3, aim: Vector3, row: Dictionary,
-		on_land: Callable) -> Node3D:
+		on_land: Callable, stop_at_cover := false) -> Node3D:
 	if not is_instance_valid(parent) or row.is_empty():
 		return null
 	var shot := Projectile.new()
 	shot.spell = row
 	shot.on_land = on_land
+	if stop_at_cover:
+		shot.world_query = PhysicsRayQueryParameters3D.new()
+		shot.world_query.collision_mask = 1
+		shot.world_query.hit_from_inside = true
 	shot.aim = aim
 	shot.velocity = (aim - from).normalized() * float(row.get("speed", 12.0))
 	parent.add_child(shot)
 	shot.global_position = from
-	SfxScript.play(FIRE_CUE, from)
+	SfxScript.rite("fireball", "cast", from, true)
 	return shot
 
 
@@ -356,19 +317,15 @@ static func breath(parent: Node3D, origin: Vector3, forward: Vector3, row: Dicti
 			continue
 		if not in_cone(origin, forward, (victim as Node3D).global_position, row):
 			continue
+		if _behind_cover(caster, origin + Vector3.UP, victim):
+			continue
 		if wound(victim, float(row.get("damage", 0.0)), caster):
 			caught += 1
 	if is_instance_valid(parent):
 		var flat := Vector3(forward.x, 0.0, forward.z)
 		if flat.length_squared() > 0.000001:
-			# The cone itself, as fire the eye can still read a beat later: the
-			# crescent opens out to the reach the damage used, so the light and the
-			# hit volume are the same shape.
-			AbilityFx.wave_ripple(parent, origin, flat, reach,
-				float(row.get("arc_degrees", 50.0)), 0.0, AbilityFx.FIRE)
-			AbilityFx.burst(parent, origin + flat.normalized() * (reach * 0.55)
-				+ Vector3.UP * 1.1, AbilityFx.FIRE, 1.3)
-	SfxScript.play(FIRE_CUE, origin)
+			InfernalRites.release(parent, origin, flat, reach, float(row.get("arc_degrees", 50.0)))
+	SfxScript.rite("hellfire_breath", "cast", origin, true)
 	return caught
 
 
@@ -378,8 +335,8 @@ static func breath(parent: Node3D, origin: Vector3, forward: Vector3, row: Dicti
 static func blast(parent: Node3D, at: Vector3, row: Dictionary, caster: Node3D) -> int:
 	var caught := scorch(at, row, caster)
 	if is_instance_valid(parent):
-		AbilityFx.explosion(parent, at, float(row.get("radius", 0.0)))
-	SfxScript.play(FIRE_CUE, at)
+		InfernalRites.release(parent, at, row.get("normal", Vector3.UP), float(row.get("radius", 0.0)))
+	SfxScript.rite("fireball", "impact", at, true)
 	return caught
 
 
@@ -398,6 +355,8 @@ static func scorch(at: Vector3, row: Dictionary, caster: Node3D) -> int:
 		if not is_instance_valid(victim) or not (victim is Node3D):
 			continue
 		if not inside((victim as Node3D).global_position, at, radius):
+			continue
+		if _behind_cover(caster, at + Vector3.UP * 0.12, victim):
 			continue
 		if wound(victim, float(row.get("damage", 0.0)), caster):
 			caught += 1
@@ -418,9 +377,8 @@ static func ember_rain(parent: Node3D, at: Vector3, row: Dictionary,
 	patch.global_position = at
 	# The bloom: the ground catching, once, where it caught - and the first tick,
 	# burned where the patch actually stands rather than at the node's origin.
-	AbilityFx.explosion(parent, at, float(row.get("radius", 2.0)) * 0.55)
 	patch.start()
-	SfxScript.play(FIRE_CUE, at)
+	SfxScript.rite("ember_rain", "impact", at, true)
 	return patch
 
 
@@ -435,17 +393,17 @@ static func ray(parent: Node3D, caster: Node3D, origin: Vector3,
 	var tick := maxf(float(row.get("tick", 0.2)), 0.05)
 	var beam := FireRayScript.new()
 	beam.name = "DemonFireRay"
+	beam.lock_line(origin, forward)
 	parent.add_child(beam)
 	beam.launch(caster, null, null, float(row.get("damage", 5.0)) / tick,
 		float(row.get("duration", 1.2)), tick, float(row.get("range", 14.0)),
 		float(row.get("radius", 0.55)), 0.0)
-	beam.lock_line(origin, forward)
 	beam.set_hold_source(func() -> bool:
 		return is_instance_valid(caster) and caster.get("alive") != false)
 	beam.set_wound_source(func(at_origin: Vector3, direction: Vector3,
 			length: float, width: float, amount: float) -> void:
 		line_scorch(caster, at_origin, direction, length, width, amount))
-	SfxScript.play(FIRE_CUE, origin)
+	SfxScript.rite("fire_ray", "beam", origin, true)
 	return beam
 
 
@@ -470,6 +428,8 @@ static func line_scorch(caster: Node3D, origin: Vector3, direction: Vector3,
 			continue
 		var closest := origin + dir * clampf(along, 0.0, length)
 		if point.distance_to(closest) > radius + LINE_BODY_SLACK:
+			continue
+		if _behind_cover(caster, origin, victim):
 			continue
 		if wound(victim, damage, caster):
 			caught += 1

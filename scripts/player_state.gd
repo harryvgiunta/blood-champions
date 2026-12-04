@@ -12,8 +12,9 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 ## The sealed save container: AES-256 over a binary payload with an HMAC tail.
 const SaveFileScript = preload("res://scripts/save_file.gd")
 
-## A new-game purse large enough to buy any keeper stock outright.
-const STARTING_CREDITS := 99999
+## Enough for two draughts or eight dressings before the first expedition.
+## Applies to fresh purses only; an existing world's balance is never rebased.
+const STARTING_CREDITS := 50
 const DEFAULT_SAVE_PATH := "user://player_state.json"
 
 const ITEMS := {
@@ -86,14 +87,14 @@ const ITEMS := {
 	"bandage_linen": {"name":"Linen Bandage", "short":"Bandage", "kind":"bandage", "index":0, "price":6,
 		"category":"misc", "slot":"", "heal":0.3, "supply":"bandage",
 		"summary":"A strip of boiled linen, folded and tied off",
-		"detail":"Field medicine / not worn / one closes key 9's binding"},
+		"detail":"Field medicine / not worn / Z binds a wound"},
 	# The keepers' other shelf: the two things a body can buy to stay standing.
 	# Both are carried stock, not worn gear and not a stash row - the count is the
 	# warband's (`Warband.supplies`), so a purchase is felt on the health bar.
 	"healing_potion": {"name":"Healing Potion", "short":"Potion", "kind":"potion", "index":1, "price":25,
 		"category":"misc", "slot":"", "heal":50.0, "supply":"potion",
 		"summary":"A stoppered draught, red as an open wound",
-		"detail":"Field medicine / not worn / key 0 drinks one for 50 health"},
+		"detail":"Field medicine / not worn / V drinks one for 50 health"},
 	# Salvage off the briar wolves. They are carried, never worn - the warband
 	# strips a pelt in the field and the shared stash counts it - and they are
 	# what a kill is worth in the wood now that the wolves have no blade to drop.
@@ -144,7 +145,7 @@ const ITEMS := {
 	"xbow_auto": {"name":"Automatic Crossbow", "short":"Auto Xbow", "kind":"bow", "index":5, "price":320,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"A crank-fed repeater that empties a magazine as fast as the hand turns",
-		"detail":"16 damage / very fast / wide spread / 0.5x proc, built to feed chains"},
+		"detail":"16 damage / hold to fire / wide spread / 0.5x proc, built to feed chains"},
 	"throwing_axe": {"name":"Throwing Axe", "short":"Throw Axe", "kind":"sword", "index":5, "price":45,
 		"category":"1h", "grip":"1h", "slot":"main",
 		"summary":"A short-hafted axe balanced to turn end over end",

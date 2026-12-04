@@ -1,0 +1,24 @@
+HEARTHSTEAD PRACTICE DUMMIES — ORIGINAL ART
+
+Required Notice: Copyright © 2026 Harry Giunta — "Ghost of the Warband"
+(IRONWOOD). Source: https://github.com/harryvgiunta/ghost-of-the-warband
+
+The leather pell and rye sheaf figure, fittings, lacing, scored roundels and
+convex sections were authored for this project. There are no downloaded
+meshes, photos, scans or motion clips. Grain, stitched hide and straw use
+this repository's original timber, hide and thatch tiles from
+assets/world/textures (tools/world_textures.py). Pigment and tangent normals
+are embedded; roughness and metallic values are per material.
+
+Rebuild from the repository root with Blender 5.1:
+  blender -b --factory-startup --python-exit-code 1 -P tools/prepare_training_dummies.py
+
+The mesh names beginning Hide_ and Straw_ each form a floor-rooted figure
+in metres, front +Z, up +Y after glTF export. Foot, Bolts and Socket stay in
+place. Spindle, Cuirass, Hood, SleeveL, SleeveR and Trim rock about the
+socket pin at y=0.46. Thread and loose reed ends are visual detail only.
+No pose clips or character skeleton are needed: contact drives the spring.
+
+The shipped art is CC BY-NC-SA 4.0, §3 of LICENSE.md:
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+The deterministic authoring source is project code under §2 of LICENSE.md.

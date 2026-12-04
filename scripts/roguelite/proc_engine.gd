@@ -43,6 +43,7 @@ extends RefCounted
 ## triggers on the host every time.
 
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const ECHO_CHANCES := ["echo_one_chance", "echo_two_chance", "echo_three_chance"]
 
 ## Chance stats and the curve each one rides. `half` is the stack count that
 ## reaches half the cap. A row that names a chance authors only the key: the
@@ -65,6 +66,23 @@ const HYPERBOLIC := {
 	"double_burst_chance": {"cap": 0.55, "half": 3.0},
 	"ability_recast_chance": {"cap": 0.40, "half": 4.0},
 }
+
+## Effective ability bonuses are pooled by family, not by card. Each additional
+## point buys less of the remaining headroom: cap * points / (cap + points).
+## A negative cap means a *reduction* is the benefit (costs and cooldowns).
+## Opposing contributions are costs and are subtracted at face value, last.
+const TAGGED_CAP := {
+	"skill_power": 1.0, "ability_damage_mult": 1.0, "spell_damage_mult": 1.0,
+	"arrow_damage_mult": 1.0, "ability_cooldown_mult": -0.45,
+	"ability_stamina_mult": -0.40, "bow_draw_mult": 0.60,
+	"ability_speed_mult": 0.65, "ability_radius": 0.85, "arrow_homing": 3.0,
+	"passive_block_chance": 0.75, "bleed_chance": 0.50,
+	"whirlwind_chance": 0.35, "extra_arrow_chance": 0.55,
+}
+## Extra bodies and missiles must be whole. One, two, four points earn the
+## first, second, third. The authored base pattern is never reduced.
+const TAGGED_COUNTS := {"ability_cleave": 3, "projectile_bounce": 3,
+	"ability_pierce": 2, "arrow_split": 2}
 
 ## Stats that describe a shape rather than an amount. Two copies of a row must
 ## not double a radius, a duration or a cap.
@@ -113,6 +131,7 @@ var streak := 0
 var _last_hit_at := -100.0
 var _last_heal_at := -100.0
 var _stats: Dictionary = {}
+var _by_family: Dictionary = {}
 var _dirty := true
 
 
@@ -143,10 +162,7 @@ func stacks_of(mod_id: String) -> int:
 
 
 func total_stacks() -> int:
-	var sum := 0
-	for id in stacks:
-		sum += int(stacks[id])
-	return sum
+	return int(stats().get("total_stacks", 0))
 
 
 func has_flag(flag: String) -> bool:
@@ -182,8 +198,10 @@ func stats() -> Dictionary:
 	if not _dirty:
 		return _stats
 	_dirty = false
+	_by_family.clear()
 	var out := {
 		"damage_mult": 0.0, "attack_mult": 0.0, "knockback_mult": 0.0,
+		"compact_damage_factor": 1.0, "compact_rate_factor": 1.0,
 		"proc_coeff_mult": 0.0, "currency_mult": 0.0, "max_hp_flat": 0.0,
 		"max_hp_mult": 0.0, "crit_chance": 0.0, "crit_mult_flat": 0.0,
 		"heal_on_kill": 0.0, "heal_on_clear": 0.0, "heal_on_hit": 0.0,
@@ -208,6 +226,7 @@ func stats() -> Dictionary:
 		"roll_charges": 0.0, "roll_regen": 0.0,
 		"step_distance": 0.0, "step_speed": 0.0, "step_recovery": 0.0,
 		"slide_speed": 0.0,
+		"air_jumps": 0.0, "slide_damage": 0.0,
 		"slide_duration": 0.0, "damage_high_hp_mult": 0.0,
 		"damage_planted_mult": 0.0, "damage_close_mult": 0.0,
 		"damage_far_mult": 0.0, "close_range": 6.0, "far_range": 12.0,
@@ -220,17 +239,26 @@ func stats() -> Dictionary:
 	# Chance stacks are counted first, then curved once. Ten copies of two
 	# different chance mods still land on the same cap for their own key.
 	var chance_stacks := {}
+	var mark_types := {}
+	var total := 0
 	for mod_id in stacks:
 		var count := int(stacks[mod_id])
 		if count <= 0:
 			continue
+		total += count
 		var row: Dictionary = Mods.get_mod(str(mod_id))
 		var row_stats: Dictionary = row.get("stats", {})
 		for key in row_stats:
 			var name := str(key)
+			if name.begins_with("mark_stacks."):
+				mark_types[name.get_slice(".", 1)] = true
 			var value := float(row_stats[key])
 			if HYPERBOLIC.has(name):
 				chance_stacks[name] = float(chance_stacks.get(name, 0.0)) + count
+			elif name == "compact_damage_factor" or name == "compact_rate_factor":
+				# A bargain multiplies the finished hand, not a pool of bonus points.
+				# Taking both opposing bargains therefore leaves 0.75, not 1.0.
+				out[name] = float(out[name]) * pow(value, count)
 			elif name == "wave_damage":
 				# Crescent Wave pays its authored share on the first stack and
 				# widens by its own step on every one after that.
@@ -241,7 +269,17 @@ func stats() -> Dictionary:
 			elif MAX_KEYS.has(name):
 				out[name] = maxf(float(out.get(name, 0.0)), value)
 			else:
+				if name == "damage_mult" and value < 0.0:
+					out["damage_penalty"] = float(out.get("damage_penalty", 0.0)) + value * count
 				out[name] = float(out.get(name, 0.0)) + value * float(count)
+	# These attacks start from flat points, a victim's pool or incoming damage,
+	# not the paid strike. Price them once. Splash, bleed and echoes already
+	# inherit the priced strike; touching their shares would charge twice.
+	if float(out.compact_damage_factor) != 1.0:
+		for key in ["flat_damage", "aura_damage", "slide_damage", "explode_on_kill", "shock_on_hurt"]:
+			out[key] = float(out.get(key, 0.0)) * float(out.compact_damage_factor)
+	out["total_stacks"] = total
+	out["mark_kinds"] = mark_types.size()
 	for key in chance_stacks:
 		var curve: Dictionary = HYPERBOLIC[key]
 		var n := float(chance_stacks[key])
@@ -290,53 +328,63 @@ static func row_matches(family: String, row: Dictionary) -> bool:
 	return false
 
 
-## The same aggregate as `stat`, filtered to the rows that name this ability
-## family. Chance keys ride the same hyperbolic curve; a shape key takes its
-## largest value; everything else sums per stack.
+## Cached alongside the raw body stats; a bow draw and every hit on a ray must
+## not rescan the inventory. Leave stat() raw for costs, loot and non-skill
+## consumers. skill_power is the one damage pool a matching skill actually uses.
 func stat_for(family: String, key: String) -> float:
-	var total := 0.0
-	var chance_stacks := 0.0
-	var largest := 0.0
-	var found := false
-	for mod_id in stacks:
-		var count := int(stacks[mod_id])
-		if count <= 0:
-			continue
-		var row: Dictionary = Mods.get_mod(str(mod_id))
+	if _dirty:
+		stats()
+	if not _by_family.has(family):
+		_by_family[family] = _family_stats(family)
+	return float((_by_family[family] as Dictionary).get(key, 0.0))
+
+
+static func soft_bonus(points: float, cap: float) -> float:
+	return cap * points / (cap + points) if points > 0.0 else 0.0
+
+
+func _family_stats(family: String) -> Dictionary:
+	var out := {}
+	var costs := {}
+	for id in stacks:
+		var row: Dictionary = Mods.get_mod(str(id))
 		if not row_matches(family, row):
 			continue
+		var count := int(stacks[id])
 		var row_stats: Dictionary = row.get("stats", {})
-		if not row_stats.has(key):
-			continue
-		found = true
-		var value := float(row_stats[key])
-		if HYPERBOLIC.has(key):
-			chance_stacks += float(count)
-		elif MAX_KEYS.has(key):
-			largest = maxf(largest, value)
-		else:
-			total += value * float(count)
-	if HYPERBOLIC.has(key):
-		var curve: Dictionary = HYPERBOLIC[key]
-		var n := float(chance_stacks)
-		var cap := float(curve.cap)
-		var half := maxf(float(curve.half), 0.001)
-		return cap * n / (n + half)
-	return largest if MAX_KEYS.has(key) and found else total
+		for key in row_stats:
+			var value := float(row_stats[key])
+			if HYPERBOLIC.has(key):
+				out[key] = float(out.get(key, 0.0)) + count
+			elif MAX_KEYS.has(key):
+				out[key] = maxf(float(out.get(key, 0.0)), value)
+			else:
+				var points := value * count
+				var pool := costs if points * float(TAGGED_CAP.get(key, 1.0)) < 0.0 else out
+				pool[key] = float(pool.get(key, 0.0)) + points
+				if key in ["ability_damage_mult", "arrow_damage_mult", "spell_damage_mult"]:
+					pool["skill_power"] = float(pool.get("skill_power", 0.0)) + points
+	for key in out:
+		var points := float(out[key])
+		if TAGGED_CAP.has(key):
+			var cap := float(TAGGED_CAP[key])
+			out[key] = signf(cap) * soft_bonus(absf(points), absf(cap))
+		elif TAGGED_COUNTS.has(key):
+			var count := int(points >= 1.0) + int(points >= 2.0) + int(points >= 4.0)
+			out[key] = mini(count, int(TAGGED_COUNTS[key]))
+		elif HYPERBOLIC.has(key):
+			var curve: Dictionary = HYPERBOLIC[key]
+			out[key] = float(curve.cap) * points / (points + float(curve.half))
+	for key in costs:
+		out[key] = float(out.get(key, 0.0)) + float(costs[key])
+	return out
 
 
-## One tagged chance. The per-stack rows (shield block, bleed, whirlwind, extra
-## arrow) add linearly to a cap; the rest ride their hyperbolic curve. A crit
-## doubles the chance before the roll.
+## A crit improves the odds but cannot breach the tagged chance's ceiling.
 func chance_for(family: String, key: String, crit: bool = false) -> bool:
 	var chance := stat_for(family, key)
-	match key:
-		"passive_block_chance": chance = minf(0.75, chance)
-		"bleed_chance": chance = minf(0.50, chance)
-		"whirlwind_chance": chance = minf(0.35, chance)
-		"extra_arrow_chance": chance = minf(0.55, chance)
 	if crit:
-		chance = minf(1.0, chance * 2.0)
+		chance = minf(float(TAGGED_CAP.get(key, 1.0)), chance * 2.0)
 	if chance <= 0.0:
 		return false
 	events += 1
@@ -346,15 +394,7 @@ func chance_for(family: String, key: String, crit: bool = false) -> bool:
 ## How many kinds of mark this body's rows can apply. The marks themselves land
 ## in phase 5; the count is what a HUD or a row's own scale reads.
 func mark_kinds() -> int:
-	var kinds := {}
-	for id in stacks:
-		if int(stacks[id]) <= 0:
-			continue
-		for key in (Mods.get_mod(str(id)).get("stats", {})):
-			var name := str(key)
-			if name.begins_with("mark_stacks."):
-				kinds[name.get_slice(".", 1).get_slice(".", 0)] = true
-	return kinds.size()
+	return int(stats().get("mark_kinds", 0))
 
 
 # --- the numbers the controllers read -------------------------------------
@@ -362,24 +402,24 @@ func mark_kinds() -> int:
 ## Weapon damage as a multiplier over the profile's own base. Heavy Caliber,
 ## Glass Cannon, Cursed Arsenal and any future `damage_mult` stack additively.
 func damage_multiplier() -> float:
-	return maxf(0.0, 1.0 + stat("damage_mult"))
+	return maxf(0.0, 1.0 + stat("damage_mult")) * stat("compact_damage_factor")
 
 
 ## The hand's own multiplier, which the bow never reads: Sharp Claws and Iron
 ## Claws buy the hatchet, not the shot.
 func melee_damage_multiplier() -> float:
-	return maxf(0.0, 1.0 + stat("melee_damage_mult"))
+	return maxf(0.0, 1.0 + stat("melee_damage_mult")) * stat("compact_damage_factor")
 
 
 func attack_scale() -> float:
-	return maxf(MIN_ATTACK_SCALE, 1.0 + stat("attack_mult"))
+	return maxf(MIN_ATTACK_SCALE, (1.0 + stat("attack_mult")) * stat("compact_rate_factor"))
 
 
 ## The rate a body's *hand* swings at: the global rate plus the hand's own, so
 ## Blender never speeds the bow up.
 func melee_attack_scale() -> float:
-	return maxf(MIN_ATTACK_SCALE,
-		1.0 + stat("attack_mult") + stat("melee_attack_mult"))
+	return maxf(MIN_ATTACK_SCALE, (1.0 + stat("attack_mult") + stat("melee_attack_mult"))
+		* stat("compact_rate_factor"))
 
 
 func knockback_multiplier() -> float:
@@ -495,7 +535,8 @@ func note_miss() -> void:
 ## A shot leaving the string. Answers the firing controllers with the whole shot
 ## plan: how many projectiles, how far off-axis, how big, how fast, and what each
 ## one carries.
-func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3) -> Dictionary:
+func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3,
+		arrow_power: float = 0.0) -> Dictionary:
 	_shot_times.append(clock)
 	while _shot_times.size() > maxi(1, int(round(stat("windup_cap")))):
 		_shot_times.pop_front()
@@ -508,9 +549,8 @@ func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3) ->
 		"size": maxf(0.1, 1.0 + stat("shot_size")),
 		"speed": maxf(0.2, 1.0 + stat("projectile_speed_mult")),
 		"drop": maxf(0.0, 1.0 + stat("drop_mult")),
-		"damage_scale": damage_multiplier() * windup_multiplier() * streak_multiplier(),
-		# Flat damage is added to each shaft's number after the multipliers rather
-		# than folded into them: Broadhead's point is a point, not a share.
+		"damage_scale": maxf(0.0, 1.0 + stat("damage_mult") + arrow_power)
+			* windup_multiplier() * streak_multiplier() * stat("compact_damage_factor"),
 		"damage_add": stat("flat_damage"),
 		"crit": crit,
 		"crit_mult": float(rolled.mult),
@@ -564,6 +604,8 @@ func on_melee_swing(profile: Dictionary, forward: Vector3) -> Dictionary:
 
 ## A landed blow. `ctx`:
 ## `{kind, target, position, damage, crit, proc, profile, hand, is_melee}`.
+## `fortune_direct` is the host's attestation of a paid direct contact on a
+## surviving hostile, with the attack's `fortune_reach` and `fortune_style`.
 ## Answers the trigger requests that blow earned.
 func on_hit(ctx: Dictionary) -> Array:
 	var out: Array = []
@@ -652,6 +694,19 @@ func on_hit(ctx: Dictionary) -> Array:
 			if chance_for(family, "whirlwind_chance", crit):
 				out.append({"kind": "whirlwind", "position": position,
 					"damage": damage * 0.8, "radius": 2.5, "target": target})
+	# One budget per paid direct contact. Neither crit nor weapon coefficient
+	# changes these linear chances. Zero stacks consume no randomness.
+	if damage > 0.0 and bool(ctx.get("fortune_direct", false)):
+		for tier in range(3, 0, -1):
+			var chance := clampf(stat(ECHO_CHANCES[tier - 1]), 0.0, 1.0)
+			if chance <= 0.0:
+				continue
+			events += 1
+			if rng.randf() < chance:
+				out.append({"kind": "fortune_strikes", "count": tier,
+					"target": target, "damage": damage * 0.60,
+					"style": ctx.fortune_style, "reach": ctx.fortune_reach})
+				break
 	return out
 
 

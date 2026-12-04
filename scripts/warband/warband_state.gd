@@ -73,7 +73,8 @@ const DRESS_SLOTS := ["main", "off", "head", "chest", "hands", "legs", "feet"]
 ## hotbar layout fires every skill from the first free key, a
 ## file without a delve mode goes down an easy Hollow, and a file without hand-set
 ## slots leaves every slot to the arming, as it always did.
-const SAVE_VERSION := 19
+## v20 records the weapon set as part of a worn hand copy's location.
+const SAVE_VERSION := 20
 const DEFAULT_SAVE_PATH := "user://warband_state.json"
 ## The areas a checkpoint may name. A checkpoint is a *place in the campaign*,
 ## not a save slot: the camp is the only place a run starts, so it is never a
@@ -88,8 +89,8 @@ const LENT_MESSAGE := "This is the host's warband: only the host changes its gea
 var roster: WarbandRoster = RosterScript.new()
 var souls: SoulRouter = SoulScript.new()
 var stash: WarbandStash = StashScript.new()
-## Which copy a worn piece is: `"<merc id>:<slot>" -> {item, ordinal}`. The
-## roster stores catalog ids, so the copy is bookkeeping that lives here.
+## Location -> {item, ordinal}. A hand's location includes its weapon set; the
+## `equipped` mirror is not an additional place that can own a copy.
 var worn_copies: Dictionary = {}
 var deployment_cap: int = Contracts.MAX_DEPLOYMENT_CAP
 var save_path := DEFAULT_SAVE_PATH
@@ -275,7 +276,7 @@ const LOCKED_GEAR := "%s's kit is locked: a bought body fights in what it was sw
 ## the kit on a body and the skill assigned to each key, which is part of the same
 ## dressing (`_worn_signatures` compares both).
 const GEAR_VERBS := ["equip", "unequip", "swap_set", "reequip",
-	"hotbar_order", "hotbar_slot", "hand", "grant"]
+	"hotbar_order", "hotbar_slot", "hand"]
 
 ## Where a lent warband's gear verbs go: the co-op session installs a callable
 ## that sends the request to the host. Empty on a host and on a machine with no
@@ -332,12 +333,6 @@ func apply_gear_request(request: Dictionary) -> Dictionary:
 			if args.size() < 3:
 				return {"ok": false, "message": "That is not a gear request."}
 			return equip_hand(int(args[0]), str(args[1]), str(args[2]))
-		"grant":
-			# One piece per unlocked row, whatever a request asks for: the forge
-			# hands over a weapon, it is not a shop a guest can mint from.
-			if args.is_empty():
-				return {"ok": false, "message": "That is not a gear request."}
-			return grant_gear(str(args[0]), 1)
 	return {"ok": false, "message": "That is not a gear request."}
 
 # --- the quiver ------------------------------------------------------------
@@ -571,22 +566,21 @@ func wake_downed() -> Array[int]:
 ## forever - a band that had filled its eight places could never swear another
 ## body because the fallen still counted. The name leaves the roster, the body
 ## leaves the soul router, and everything it was still wearing goes back into the
-## shared stash, so dying costs the man, never the gear - unless he died below:
-## a member of the party below leaves his kit on his corpse (the world takes it
-## off his books as he dies, `world_scene._leave_remains`), and the party gets it
-## back only by looting the body. A hireling is the same bargain and a harder one:
-## his death drops the whole kit at the body (`world_scene.drop_merc_kit`), so the
-## record arrives here empty and the band's man and the steel he wore are both
-## gone until the desk sells another. Returns the fallen records (`[{id, name,
-## health, max_health, items}]`); empty when nobody died.
+## shared stash, so dying costs the man, never the gear: no death puts a mercenary's
+## kit on the ground. A bought recruit's kit is the one exception - it was sold with
+## him and locked to him, so it leaves the field with the body
+## (`WarbandGearDrop.strip_kit`) and the record arrives here empty. Returns the
+## fallen records (`[{id, name, health, max_health, items}]`); empty when nobody
+## died.
 func reap_dead() -> Array[Dictionary]:
 	var fallen := roster.take_dead()
 	if fallen.is_empty():
 		return fallen
 	for entry in fallen:
 		var merc_id := int(entry.get("id", 0))
-		for item_id in entry.get("items", []):
-			stash.add(str(item_id), 1)
+		for wear in entry["worn"]:
+			var item_id := str(wear["item"])
+			stash.add(item_id, 1, _release_claim(merc_id, str(wear["slot"]), item_id, int(wear["set"])))
 		if souls.has_body(merc_id):
 			souls.unregister_body(merc_id)
 		for peer_id in possession.keys():
@@ -902,10 +896,8 @@ func _release_worn(merc_id: int, pool: WarbandStash) -> Array[String]:
 		if roster.take_worn(merc_id, slot_id,
 				int(entry.get("set", -1))) != item_id:
 			continue
-		# The copy comes off the body as itself, exactly as `unequip_merc` and
-		# `_strip_worn` do: a claim left behind is a piece the next equip into this
-		# slot hands to the pool a second time.
-		pool.add(item_id, 1, _release_claim(merc_id, slot_id, item_id))
+		# A stowed hand has a claim independent of the active hand.
+		pool.add(item_id, 1, _release_claim(merc_id, slot_id, item_id, int(entry["set"])))
 		out.append(item_id)
 	return out
 
@@ -983,9 +975,6 @@ func buy_gear(item_id: String) -> Dictionary:
 	var cost := int(item.get("price", 0)) * count
 	if int(item.get("price", 0)) <= 0:
 		return {"ok": false, "message": "That piece has no price.", "item_id": item_id, "cost": 0, "count": 0}
-	if not spend_gold(cost):
-		return {"ok": false, "item_id": item_id, "cost": cost, "count": count,
-			"message": "You need %d gold; you have %d." % [cost, gold()]}
 	# Medicine is the one thing a keeper sells, and it is a count rather than a
 	# row: nothing is worn, nothing is pooled, and the band's healing is the
 	# number the consumable keys spend.
@@ -994,8 +983,10 @@ func buy_gear(item_id: String) -> Dictionary:
 		return {"ok": false, "item_id": item_id, "cost": 0, "count": 0,
 			"message": "No keeper sells %s: steel is opened at the rack, not bought."
 				% str(item.get("name", item_id))}
+	if not spend_gold(cost):
+		return {"ok": false, "item_id": item_id, "cost": cost, "count": count,
+			"message": "You need %d gold; you have %d." % [cost, gold()]}
 	var held := add_supply(supply, count)
-	_notify()
 	return {"ok": true, "item_id": item_id, "cost": cost, "count": count,
 		"supply": supply, "held": held,
 		"message": "Bought %d × %s for %d gold. You carry %d." % [
@@ -1571,11 +1562,8 @@ func dismiss_recruit(merc_id: int) -> Dictionary:
 	return {"ok": true, "merc_id": merc_id,
 		"message": "%s is paid off and gone, kit and all." % merc_name}
 
-## Equip a mercenary from the collective stash. The stash is one pool, so a
-## piece another mercenary is already wearing is a *transfer*, not a refusal:
-## the wearer is stripped and the piece walks across. Without that rule the only
-## dagger in a fresh warband could never be handed from the rescuer to a
-## prisoner, which is exactly what the first scene asks the player to do.
+## Equip a mercenary from the shared stash. With no spare an ordinary piece
+## must move from a real wearer. Only the checked armory may issue a loan.
 ## `announce` false lets a caller that is fitting several pieces in one pass
 ## (`arm_warband`, `dress_recruit`) emit a single `changed` instead of one per
 ## slot; the caller then owns the notify. `manual` says whose hand did it: the
@@ -1585,6 +1573,10 @@ func dismiss_recruit(merc_id: int) -> Dictionary:
 ## into a slot the player pinned.
 func equip_merc(merc_id: int, slot_id: String, item_id: String,
 		announce: bool = true, manual: bool = true) -> Dictionary:
+	return _equip_piece(merc_id, slot_id, item_id, announce, manual, false)
+
+func _equip_piece(merc_id: int, slot_id: String, item_id: String,
+		announce: bool, manual: bool, issue: bool) -> Dictionary:
 	if lent:
 		if ask_gear("equip", [merc_id, slot_id, item_id]):
 			return {"ok": true, "pending": true, "displaced": {}, "message": GEAR_SENT}
@@ -1604,74 +1596,51 @@ func equip_merc(merc_id: int, slot_id: String, item_id: String,
 				_notify()
 		return {"ok": true, "message": "%s is already worn there." % roster.name_of(merc_id),
 			"displaced": {}}
-	var was_wearing := str(gear.get(slot_id, ""))
-	var moved_from := ""
-	var moved_serial := -1
-	var forever := _forever_gear(item_id)
-	if pool.pooled_count(item_id) <= 0 and not forever:
-		var taken := _strip_worn(item_id, pool, manual)
-		if not bool(taken.get("ok", false)):
+	# Resolve the source without touching it. A nonexistent recipient or an
+	# illegal slot must not strip the donor, its pin, or its serial.
+	var serials := pool.serials_of(item_id)
+	var donor := {}
+	if serials.is_empty():
+		donor = _worn_donor(merc_id, item_id, manual)
+		if issue and int(donor.get("merc", -1)) != merc_id:
+			donor = {}
+		if donor.is_empty() and not issue:
 			return {"ok": false, "message": "You do not own that piece yet.", "displaced": {}}
-		moved_from = str(taken.get("from", ""))
-		# The stripped copy comes with the serial it was worn under.
-		moved_serial = int(taken.get("serial", -1))
 	var result := roster.equip(merc_id, slot_id, item_id)
 	if not bool(result.get("ok", false)):
-		# Put the stripped piece back where it came from: a refused equip must
-		# not quietly pocket somebody else's gear.
-		if not moved_from.is_empty():
-			pool.remove(item_id, 1, moved_serial)
 		return result
 	var displaced: Dictionary = result.get("displaced", {})
-	if moved_serial < 0:
-		# A copy off the shelf: take the first free one, by its own serial.
-		var serials: Array = pool.serials_of(item_id)
-		if not serials.is_empty():
-			moved_serial = int(serials[0])
-		elif forever:
-			# The player's ledger is the ownership of an opened piece, so a body
-			# is armed with it wherever another body already carries one: the copy
-			# is minted as this body takes it up and leaves the pool with the body.
-			# Nothing lingers, and a looted copy is still a copy - `_strip_worn`
-			# above is the only way it moves between hands.
-			moved_serial = pool.mint_serial(item_id)
-	# Nothing pooled answers false harmlessly: an unlocked piece was minted, not
-	# taken off a shelf.
-	pool.remove(item_id, 1, moved_serial)
-	# The copy this body was wearing in that slot, if any, goes back to the pool
-	# as itself.
-	var let_go := _release_copy(merc_id, slot_id, was_wearing)
-	if not let_go.is_empty():
-		pool.add(str(let_go.get("item", "")), 1, int(let_go.get("serial", -1)))
-	elif not was_wearing.is_empty():
-		# A copy that was worn before copies had serials (a dress that never
-		# claimed one): the piece itself still comes back to the pool.
-		pool.add(was_wearing, 1)
-	worn_copies["%d:%s" % [merc_id, slot_id]] = {"item": item_id,
-		"ordinal": moved_serial}
+	var serial: int
+	if not serials.is_empty():
+		serial = serials[0]
+		pool.remove(item_id, 1, serial)
+	elif not donor.is_empty():
+		var giver := int(donor["merc"])
+		var slot := str(donor["slot"])
+		var pair := int(donor["set"])
+		# A same-set move can only be a one-hander moving between hands;
+		# neither hand displaces the other. All other donors are independent.
+		roster.take_worn(giver, slot, pair)
+		serial = _release_claim(giver, slot, item_id, pair)
+		if serial == -1:  # Directly issued kit predating its first stash transaction.
+			serial = pool.mint_serial(item_id)
+		result["donor"] = giver
+		result["message"] = "%s taken from %s (%s)." % [result["message"],
+			roster.name_of(giver), Contracts.slot_id_label(slot)]
+	else:
+		serial = StashScript.ARMORY_ISSUE
 	for slot in displaced:
 		# The piece that came off is the pool's again, so the slot it left is the
 		# arming's: a two-hander taking the off hand is not a pinned empty hand.
 		roster.set_manual(merc_id, str(slot), false)
-		# The slot being equipped was released above; releasing it twice would hand
-		# the newly worn copy straight back to the pool.
-		if str(slot) == slot_id:
-			continue
 		var old_id := str(displaced[slot])
-		if old_id.is_empty():
-			continue
-		var off := _release_copy(merc_id, slot, old_id)
-		if off.is_empty():
-			pool.add(old_id, 1)
-		else:
-			pool.add(str(off.get("item", old_id)), 1, int(off.get("serial", -1)))
+		pool.add(old_id, 1, _release_claim(merc_id, slot, old_id))
+	worn_copies[_copy_key(merc_id, slot_id)] = {"item": item_id, "ordinal": serial}
 	# Whose the slot is. A hand on the paperdoll makes it the player's; the band's
 	# own passes leave the question exactly as they found it. (The slot a piece was
 	# stripped out of unpins itself inside `WarbandRoster.take_worn`.)
 	if manual:
 		roster.set_manual(merc_id, slot_id, true)
-	if not moved_from.is_empty():
-		result["message"] = "%s taken from %s." % [str(result.get("message", "")), moved_from]
 	if announce:
 		_notify()
 	return result
@@ -1691,18 +1660,29 @@ func equip_hand(merc_id: int, hand: String, item_id: String) -> Dictionary:
 		if ask_gear("hand", [merc_id, hand, item_id]):
 			return {"ok": true, "pending": true, "displaced": {}, "message": GEAR_SENT}
 		return _lent_refusal({"displaced": {}})
-	var target := 0 if hand == "ranged" else 1
+	return _fit_set(merc_id, 0 if hand == "ranged" else 1, "main", item_id, false, false)
+
+## The armory has verified payment for an issue (or already booked a bought
+## piece into the stash). Select the actual set before fitting and leave it up.
+func fit_armory(merc_id: int, target: int, slot: String, item_id: String, issue: bool) -> Dictionary:
+	if lent:
+		return _lent_refusal()
+	return _fit_set(merc_id, target, slot, item_id, true, issue)
+
+func _fit_set(merc_id: int, target: int, slot: String, item_id: String,
+		activate: bool, issue: bool) -> Dictionary:
 	var active := roster.active_weapon_set(merc_id)
-	roster.select_weapon_set(merc_id, target)
-	var result: Dictionary = equip_merc(merc_id, "main", item_id, false)
-	if active != target:
+	if not roster.select_weapon_set(merc_id, target):
+		return {"ok": false, "message": "No such weapon set."}
+	var result := _equip_piece(merc_id, slot, item_id, false, true, issue)
+	if active != target and (not activate or not result.ok):
 		roster.select_weapon_set(merc_id, active)
 	# One notify for the whole hand-over: the equip's own would have shown the
 	# other set's hands for a frame, and the pair the player wears is the truth.
-	_notify()
-	if bool(result.get("ok", false)):
-		result["message"] = "%s takes the %s hand." % [
-			str(State.ITEMS.get(item_id, {}).get("name", item_id)), hand]
+	if result.ok:
+		_notify()
+		var donor := int(result.get("donor", merc_id))
+		armed.emit([merc_id] if donor == merc_id else [merc_id, donor])
 	return result
 
 ## Forge a piece into the shared stash with no purse and no roll: the rack hands
@@ -1712,9 +1692,6 @@ func equip_hand(merc_id: int, hand: String, item_id: String) -> Dictionary:
 func grant_gear(item_id: String, count: int = 1) -> Dictionary:
 	var id := State.migrate_item_id(item_id)
 	if lent:
-		if ask_gear("grant", [id, count]):
-			return {"ok": true, "pending": true, "item_id": id,
-				"count": count, "message": GEAR_SENT}
 		return _lent_refusal({"item_id": id, "count": 0})
 	if not State.ITEMS.has(id):
 		return {"ok": false, "item_id": id, "count": 0,
@@ -1728,50 +1705,35 @@ func grant_gear(item_id: String, count: int = 1) -> Dictionary:
 	return {"ok": true, "item_id": id, "count": maxi(1, count),
 		"message": "%s is in the shared stash." % display}
 
-## Take one worn copy of `item_id` off whichever mercenary holds it and drop it
-## into `pool`. Returns `{ok, from, serial}` where `from` names the mercenary. Only
-## a body whose gear may move right now is searched
-## (`dressable_ids`): below, a piece is handed between the party's own and never
-## fetched out of the town.
-##
-## Both weapon sets are searched, not just the hands: a piece waiting in the set
-## the body is not carrying is still the warband's to hand over. A slot the player
-## dressed by hand is not, though - `allow_manual` is true only for the player's
-## own press (the paperdoll moving a piece to another body), so an automatic pass
-## can never carry a chosen weapon out of the hands it was put into.
-func _strip_worn(item_id: String, pool: WarbandStash, allow_manual: bool = true) -> Dictionary:
-	var reachable := dressable_ids()
+## A worn personal issue never becomes a saleable copy. Ask before removing
+## it for sale; a real pooled copy of the same item is not the one selected.
+func is_armory_issue(merc_id: int, slot: String, set_index: int = -1) -> bool:
+	var claim: Dictionary = worn_copies.get(_copy_key(merc_id, slot, set_index), {})
+	return int(claim.get("ordinal", -1)) == StashScript.ARMORY_ISSUE
+
+## Find a transferable worn copy, including stowed hands. Prefer moving the
+## recipient's own piece over stripping another body. A hire is never a donor.
+func _worn_donor(recipient: int, item_id: String, allow_manual: bool) -> Dictionary:
+	var other := {}
 	for entry in _worn_entries_all():
 		if str(entry.get("item", "")) != item_id:
 			continue
 		var merc_id := int(entry.get("merc", 0))
-		if not reachable.has(merc_id):
+		if _gear_locked(merc_id):
 			continue
 		var slot_id := str(entry.get("slot", ""))
 		if not allow_manual and roster.is_manual(merc_id, slot_id):
 			continue
-		var label := "%s (%s)" % [roster.name_of(merc_id), Contracts.slot_id_label(slot_id)]
-		if roster.take_worn(merc_id, slot_id, int(entry.get("set", -1))) != item_id:
+		if merc_id == recipient:
+			return entry
+		if roster.is_player(merc_id) or possession.values().has(merc_id):
 			continue
-		# The copy leaves the body with the serial it was wearing: a relic handed
-		# from one body to another is still the same weapon.
-		var let_go := _release_copy(merc_id, slot_id, item_id)
-		var serial := int(let_go.get("serial", -1))
-		pool.add(item_id, 1, serial)
-		return {"ok": true, "from": label, "serial": serial}
-	return {"ok": false, "from": ""}
+		if is_armory_issue(merc_id, slot_id, int(entry["set"])):
+			continue
+		if other.is_empty():
+			other = entry
+	return other
 
-## Whether this piece is the player's forever, whatever the bodies are wearing:
-## a weapon the rack's keys have opened (`Roguelite.is_unlocked`). The ledger is
-## the ownership, so any body may be armed with it and no spare has to sit in the
-## shared stash for it to be worn twice.
-func _forever_gear(item_id: String) -> bool:
-	if item_id.is_empty():
-		return false
-	var meta = get_node_or_null("/root/Roguelite")
-	if meta == null or not meta.has_method("is_unlocked"):
-		return false
-	return bool(meta.is_unlocked(item_id))
 
 ## Every worn piece in the warband, both weapon sets included, as `{merc, slot,
 ## item, set}` records.
@@ -1787,43 +1749,20 @@ func _worn_entries_all() -> Array[Dictionary]:
 
 # --- copies ----------------------------------------------------------------
 
-## Let go of the copy `merc_id` wears in `slot_id` when that claim names this very
-## piece, and answer the serial to put it back under. `-1` when the slot holds no
-## claim of its own - a slot dressed behind the state's back, a claim left by the
-## other weapon set, a piece waiting in the set the hands are not carrying - so
-## the caller mints a copy instead of handing over another weapon's identity.
-func _release_claim(merc_id: int, slot_id: String, item_id: String) -> int:
+func _copy_key(merc_id: int, slot_id: String, set_index: int = -1) -> String:
 	var key := "%d:%s" % [merc_id, slot_id]
-	var held: Variant = worn_copies.get(key, {})
-	if not held is Dictionary:
-		return -1
-	if str((held as Dictionary).get("item", "")) != item_id:
-		# A claim that names another piece is stale: the slot changed hands by a
-		# route that kept no record (a weapon-set swap). Drop it rather than let
-		# it name this piece again on the next take.
-		worn_copies.erase(key)
-		return -1
-	worn_copies.erase(key)
-	return int((held as Dictionary).get("ordinal", -1))
+	if slot_id in RosterScript.HAND_SLOTS:
+		var pair := set_index if set_index >= 0 else roster.active_weapon_set(merc_id)
+		return "%s:%d" % [key, pair]
+	return key
 
-## A copy leaving a body: the slot forgets it and the caller gets the piece and
-## the serial it was worn under, so a weapon handed between bodies is still the
-## same weapon. The caller puts it back; this only lets go. `item_id` is the piece
-## the slot actually held - the claim has to name it, or the slot was dressed
-## behind the record's back and the answer is no claim at all.
-func _release_copy(merc_id: int, slot_id: String, item_id: String) -> Dictionary:
-	var key := "%d:%s" % [merc_id, slot_id]
-	var held: Variant = worn_copies.get(key, {})
-	if not held is Dictionary:
-		worn_copies.erase(key)
-		return {}
-	if str((held as Dictionary).get("item", "")) != item_id:
-		worn_copies.erase(key)
-		return {}
+## Remove the claim for exactly this slot. A body issued kit directly may not
+## have an identity for it yet: -1 asks the stash to mint one on first return.
+func _release_claim(merc_id: int, slot_id: String, item_id: String, set_index: int = -1) -> int:
+	var key := _copy_key(merc_id, slot_id, set_index)
+	var held: Dictionary = worn_copies.get(key, {})
 	worn_copies.erase(key)
-	if item_id.is_empty():
-		return {}
-	return {"item": item_id, "serial": int((held as Dictionary).get("ordinal", -1))}
+	return int(held.get("ordinal", -1)) if held.get("item") == item_id else -1
 
 ## Whether a body's hands already hold something to fight with - the one question
 ## the loot arming asks before it touches anything. A stowed weapon in the other
@@ -1900,8 +1839,7 @@ func unequip_merc(merc_id: int, slot_id: String) -> String:
 	if item_id.is_empty():
 		return ""
 	# The copy comes off the body as itself: its serial returns with the piece.
-	var off := _release_copy(merc_id, slot_id, item_id)
-	field_stash().add(item_id, 1, int(off.get("serial", -1)))
+	field_stash().add(item_id, 1, _release_claim(merc_id, slot_id, item_id))
 	_notify()
 	return item_id
 
@@ -2127,8 +2065,22 @@ func from_dict(data: Dictionary) -> void:
 		for key in saved_copies:
 			var held: Variant = saved_copies[key]
 			if held is Dictionary:
-				worn_copies[str(key)] = {"item": str((held as Dictionary).get("item", "")),
-					"ordinal": int((held as Dictionary).get("ordinal", 0))}
+				var location := str(key)
+				var item_id := str(held.get("item", ""))
+				if int(data.get("version", 0)) < 20:
+					# Older files had one claim per hand. Match it to the pair
+					# wearing that item (prefer the active one if both match).
+					var parts := location.split(":")
+					if parts.size() == 2 and parts[1] in RosterScript.HAND_SLOTS:
+						var merc_id := int(parts[0])
+						var slot := parts[1]
+						var pair := roster.active_weapon_set(merc_id)
+						if roster.weapon_set_pair(merc_id, pair).get(slot) != item_id:
+							pair = 1 - pair
+						if roster.weapon_set_pair(merc_id, pair).get(slot) != item_id:
+							continue
+						location = _copy_key(merc_id, slot, pair)
+				worn_copies[location] = {"item": item_id, "ordinal": int(held.get("ordinal", -1))}
 	# The holds are item ids, not rows in a pool, so they outlive a copy moving
 	# between the stash, a body and the delve inventory. A v9 file has none.
 	# A file written before the keepers sold medicine carries none: an empty pack

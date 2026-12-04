@@ -1,22 +1,42 @@
 # The upgrade pool — Crab Champions, re-cut for the warband
 
-Production record. The pool in this document **is** the pool in
-`scripts/roguelite/mod_catalog.gd`: **173 rows**, four tiers, five families, and
-the tier ladder each loot surface rolls. Every row is tabled below: the first 120
-are the re-cut, family by family and tier by tier; the next 42 are the live
-weapon-family ability upgrades the ability pass added, under *Ability weapon*
-(`family: ability`, `tags` bow/sword/two_hand/dagger/staff/shield/any/melee/
-ranged); and the last 11 are the movement rows the **Speed** chest ships with,
-under *Perk*, three or four a tier. Where a number here is live in that file the
-row is marked **PINNED**, because `tests/roguelite_regression.gd` asserts it.
+The shipping catalog (`scripts/roguelite/mod_catalog.gd`) contains **191 rows**: 69 common, 3 uncommon, 3 rare, 55 epic, 37 legendary and 24 Greed. Of those, 150 can be offered automatically, ten are opt-in compacts, and 31 designs (marks and unfinished verb upgrades) are not offered. The original pool and its balance history follow the current additions below.
 
-Phases 1 to 3 of the plan at the end are landed and the whole regression passes.
-Phases 4 and 5 - the mark ledger and the verb rows' roll / parry / guard hooks -
-are not, so the 31 rows that need them are in the pool and carry `ready: false`:
-they are never offered until their keys are read. The 42 ability rows and the 11
-speed rows are live and carry no gate. That gate, and the **142 live rows** the
-surfaces do offer, are the two places this document and the code could drift, so
-they are pinned by the regression's own census check.
+## Movement and fortune
+
+| Card | Grade / stack cap | What one stack buys |
+| --- | --- | --- |
+| Double Jump | Common / 5 | One more airborne **Space** press before landing. Holding the key spends no extra jump. Shift + Space retains the ground roll. |
+| Damage Slide | Common / 5 | Sprint into a crouch: 12 damage to each hostile the grounded slide actually contacts, once per slide. |
+| Lucky Single | Common / 5 | 8% chance of one follow-up strike on a direct hit. |
+| Lucky Pair | Uncommon / 5 | 5.5% chance of two follow-ups. |
+| Lucky Triple | Rare / 5 | 3.5% chance of three follow-ups. |
+| Salvager's Luck | Uncommon / 10 | 5% chance of a personal card when you break a field relic. |
+| Hunter's Luck | Rare / 10 | 1% chance on a kill; 5% on a Hell Goat, Hell Beast, Gargoyle, Matriarch, elite or boss. |
+| Rich Ground | Rare / 5 | Two more safely spaced relics on future combat floors, room permitting. The party uses its strongest stack. |
+
+Lucky strikes roll highest tier first. The first successful tier wins: at most three hits, 0.12 s apart, each for 60% of the original **paid** damage, with reach and cover rechecked. They cannot chain into another volley. Collect your fortune card with **G**. It grants one legal upgrade for your current kit; it does not pay chest gold or hold a gate closed. Uncommon and Rare are available on the first island. Collector's Bounty moved to Uncommon; its ID, effect and existing stacks are unchanged.
+
+## Greed compacts
+
+Markets and shops rotate two compacts per stop, through all ten in five stops. Signing costs the displayed gold. Leaving costs nothing. Each can be taken **once per body per run**. Compacts never appear as compulsory chest rewards, armor welds, AI picks or personal card drops. These are in addition to the fourteen original Greed rows.
+
+| Compact | Benefit | Cost |
+| --- | --- | --- |
+| Red Ledger | +35% outgoing damage | +35% incoming damage |
+| Lead Lining | +50% maximum HP | −25% movement speed |
+| Banquet Bell | +25% maximum HP | +30% enemies per wave |
+| Riot Oath | +30% outgoing damage | +30% enemies per wave |
+| Slow Hammer | 1.5× damage | 0.5× attack rate |
+| Glass Springs | 1.5× attack rate | 0.5× damage |
+| Miser's Tithe | +50% earned gold | Lose up to 12 gold per paid enemy hit |
+| Hollow Crown | +1 hotbar slot, up to ten | −45% maximum HP |
+| Copper Lungs | +25% movement speed | +50% incoming damage |
+| Black Contract | **None** | −50% earned gold; enemies gain 40% HP |
+
+Weapon rate is attacks per second, not duration. Taking both rate compacts leaves 0.75× damage and 0.75× rate; it does not shorten skill cooldowns. Personal earnings use the earner's rate; an unowned or shared payout uses the human party's mean. Fractional gold carries across receipts for the run. The tithe is a debit, unaffected by earn rate, and cannot overdraw the purse.
+
+## Source and original design
 
 The job was three parts: lift every upgrade off
 [crabchampions.wiki.gg](https://crabchampions.wiki.gg), store it so it can be
@@ -183,8 +203,8 @@ kind an id is instead of treating one as the other. The ability census is
 Our run body's whole verb set is bow draw, melee swing, block/parry, roll, step,
 throw, fireball, bandage, potion, jump. A run body is dressed with a *starter
 ability* (`run_director.gd:_dress_weapon` asks `PlayerState.build_loadout` for
-one): the fireball, a **staff-family** skill priced at 40% of the staff's 50
-base - **20 damage** - on a ten-second clock in `ability_rules.gd`, then scaled
+one): the fireball, a **staff-family** skill with **36 base damage per exposed
+body**, a 3 m blast, 35 stamina and a five-second clock, then scaled
 by the rig's spell channel and by the pool's damage, crit and conditional rows
 (`spell_plan` is the name of that channel). Only hands that fit the staff family
 draw it; the bow and the blade do not. It is why the ability family exists beside it
@@ -193,6 +213,13 @@ run body gets, and the verb rows upgrade those verbs. It is the player's key
 rather than the warband's: the campaign dress gives it to the body a peer is
 inside and to nobody else, because the AI already casts from its own kit and a
 squadmate with a free three-metre blast changes fights nobody asked to change.
+
+Skill cooldowns belong to the skill ID, not its bar slot. Removing the skill
+or switching weapons cannot refresh a cast. Skill haste and power have
+diminishing returns; generic skill power no longer increases ordinary arrows.
+`tools/skill_curve_probe.gd` exercises one real activation of each sampled
+skill with neutral, mid-run and deep-build gear. Its per-target numbers exclude
+extra blast victims, missed shots and proc chains.
 
 ### Nine groups become nine groups
 
@@ -442,7 +469,7 @@ Firepower is. The tier says where it lives.
 ## The pool
 
 The original re-cut was 120 rows: 47 common, 36 epic, 23 legendary, 14 greed. The
-current pool adds 41 ability rows and 11 speed rows for 67/55/36/14. Every re-cut
+pre-compact pool added 42 ability rows and 11 speed rows for 67/55/37/14. Every re-cut
 row names the source row it mirrors and that row's tier; `— (house)` marks a row
 with no source, and there are fifteen of those: our crescent, our parry, our
 dodge, the two bargain rows the old pool already shipped (`bloodthirst`,
@@ -457,8 +484,7 @@ The catalog carries ids, tiers, caps, stats, tags and flags. The `Mirrors` and
 `Tag` columns live here, in the design record, so the code has one fewer field to
 drift.
 
-Share, against the source, for both pools - the 120-row re-cut and the 173 rows
-the catalog carries now:
+Historical comparison before the movement, fortune and compact pass:
 
 | Tier | Source | Re-cut (120) | Pool (173) |
 | --- | ---: | ---: | ---: |
@@ -695,7 +721,7 @@ all four at their caps reads 0.31 and never 0.40.
 | **Critical Sharpshooter** | `crit_sharpshooter` | 6 | PINNED ROW. +12% crit chance; a crit deals 2.0x and rolls its procs twice. | `crit_chance +0.12` | Sharpshooter (C) |
 | **Anti Crit** | `anti_crit` | 4 | +18% damage and -10% crit chance: the trade for a body that never liked dice. | `damage_mult +0.18, crit_chance -0.10` | Anti Crit (C) |
 | **Power Punch** | `power_punch` | 6 | +0.20 to the crit multiplier, so a crit pays 2.2x and then 2.4x. | `crit_mult_flat +0.20` | Power Punch (C) |
-| **Collector's Bounty** | `collectors_bounty` | 8 | EXISTING ROW. +25% gold from every kill, chest and totem. | `currency_mult +0.25` | Paycheck (C) |
+| **Collector's Bounty** (now Uncommon) | `collectors_bounty` | 8 | +25% earned gold per stack. | `currency_mult +0.25` | Paycheck (C) |
 | **Special Delivery** | `special_delivery` | 2 | The stall lays out one more ware. | `shop_offers +1` | Special Delivery (C) |
 | **Streamer Loot** | `streamer_loot` | 4 | +1 luck: the tier roll leans away from common and toward epic, and epic toward legendary. | `luck +1` | Streamer Loot (C) |
 | **Danger Close** | `danger_close` | 5 | +15% damage to bodies inside 6 m. The hatchet's whole world. | `damage_close_mult +0.15, close_range 6` | Danger Close (C) |
@@ -818,7 +844,7 @@ corrected below, against the code that actually shipped.
 | `rapid_fire` | common | common, 10 | Rapid Fire (C) | yes — +0.18 a stack |
 | `crit_sharpshooter` | common | common, 6 | Sharpshooter (C) | yes — 6 stacks is 0.72 |
 | `grim_harvest` | common | common, 8 | Vampire (C) | — |
-| `collectors_bounty` | common | common, 8 | Paycheck (C) | — |
+| `collectors_bounty` | common | uncommon, 8 | Paycheck (C) | Same saved ID and earn factor |
 | `fortified_plate` | common | common, 8 | Fortitude (C) | — |
 | `featherstep` | common | common, 8 | — house | — |
 | `bonus_chest` | epic | epic, 6 | Performance Bonus (E) | — |
@@ -1089,13 +1115,13 @@ rather than edits to old ones:
 
 | Check | What it proves |
 | --- | --- |
-| `_check_pool` census | 173 rows, 67/55/37/14, families 30/11/61/59/12, unique ids, 142 live |
-| `_check_pool` ceiling | every row at its cap reads back the design's own ceiling table (+16.42 damage, +280 HP, +3.59 HP multiplier, +0.32 crit, +2.70 crit multiplier, +4.50 hand, +3.40 throw, +1.20 rate, +2.25 bodies, +7.25 gold, +6 luck, +1.41 speed) |
+| `_check_pool` eligibility | Unique IDs; Uncommon and Rare Luck chests can deal whole hands; the automatic fallback returns nothing when only opt-in compacts remain. |
+| `_check_pool` aggregate | All rows at cap include +3.89 max HP multiplier and +2.85 wave budget; the original flat, critical and movement effects are preserved. |
 | `_check_speed_shelf` | the Speed chest lays out a whole hand at every tier (five common, four epic, four legendary), every one of those cards writes a key the body's own walk, roll, step or slide reads, and a promise on it pays its promised tier |
 | `_check_waves` speed | a Speed card reaches the body's own state machines: Lightfoot's +0.30 m on `DodgeStep.travel`, Long Roll's metre on `DodgeRoll.speed`, Low Slide's +18% on `RunningSlide.duration` |
 | `_check_ladder` shelf | an island-1 weld is commons, and a six-luck weld on island 9 still offers no legendary or greed |
 | `_check_ladder` hoard | a boss's hoard always contains one legendary |
-| `_check_ladder` roll | the three ladder tiers sum to a hundred, luck leans away from common, the legendary share never passes 35 |
+| `_check_ladder` roll | The five standard grades sum to a hundred; luck leans away from common; legendary never exceeds 35%. |
 | `_check_ladder` promise | a legendary promise still lays out three legendaries where the island's ladder holds none, and every body it is dealt to can fill a whole hand |
 | `_check_ladder` stall | a common is 67 and a legendary 137 at level 9 |
 

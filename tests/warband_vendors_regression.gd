@@ -96,7 +96,7 @@ func run() -> void:
 	# Every counter is a service with its own seat, standing inside the market.
 	var points: Dictionary = {
 		"stash": game.service_point("stash"),
-		"roguelite_rack": game.service_point("roguelite_rack"),
+		"armory_enter": game.service_point("armory_enter"),
 		"recruiter": game.service_point("recruiter"),
 		"quartermaster": game.service_point("quartermaster"),
 		"gate": game.service_point("gate"),

@@ -1,7 +1,6 @@
 class_name RogueliteModCatalog
 extends RefCounted
-## The upgrade pool: 161 rows over five families and four tiers, and the ladder
-## that decides which tier a surface may offer.
+## The upgrade pool and the ladder that decides which tier a surface may offer.
 ##
 ## Every row is data. The proc engine reads `stats` and `flags`, so a new mod is
 ## one dictionary here and nothing else - no branch in the engine, no scene code,
@@ -21,13 +20,18 @@ extends RefCounted
 ## pool and in the design record, and it is never offered until its keys are read.
 
 const RARITY_COMMON := "common"
+const RARITY_UNCOMMON := "uncommon"
+const RARITY_RARE := "rare"
 const RARITY_EPIC := "epic"
 const RARITY_LEGENDARY := "legendary"
 const RARITY_GREED := "greed"
-const RARITIES := [RARITY_COMMON, RARITY_EPIC, RARITY_LEGENDARY, RARITY_GREED]
+const STANDARD_TIERS := [RARITY_COMMON, RARITY_UNCOMMON, RARITY_RARE, RARITY_EPIC, RARITY_LEGENDARY]
+const RARITIES := [RARITY_COMMON, RARITY_UNCOMMON, RARITY_RARE, RARITY_EPIC, RARITY_LEGENDARY, RARITY_GREED]
 
 const RARITY_COLOUR := {
 	RARITY_COMMON: Color("cfd8c4"),
+	RARITY_UNCOMMON: Color("8cdb91"),
+	RARITY_RARE: Color("67d6e6"),
 	RARITY_EPIC: Color("9fd0ff"),
 	RARITY_LEGENDARY: Color("f2c862"),
 	RARITY_GREED: Color("e0624f"),
@@ -123,9 +127,9 @@ const WEAPON_TAGS := ["bow", "staff", "sword", "two_hand", "dagger", "shield",
 ## The keys each stat surface reads, exactly as `proc_engine.stats()` names them.
 ## A row is on the surface when it writes one of these keys.
 const CHEST_KEYS := {
-	CHEST_DAMAGE: ["damage_mult", "melee_damage_mult", "flat_damage",
+	CHEST_DAMAGE: ["damage_mult", "compact_damage_factor", "slide_damage", "melee_damage_mult", "flat_damage",
 		"wave_damage", "spell_damage_mult", "throw_damage_mult",
-		"ability_damage_mult", "damage_high_hp_mult", "damage_planted_mult",
+		"ability_damage_mult", "arrow_damage_mult", "damage_high_hp_mult", "damage_planted_mult",
 		"damage_close_mult", "damage_far_mult", "damage_per_hp",
 		"damage_per_gold", "damage_per_kill", "damage_per_island",
 		"damage_per_stack", "damage_per_mark", "damage_on_kill", "aura_damage",
@@ -155,14 +159,15 @@ const CHEST_KEYS := {
 	# both are on this shelf.
 	CHEST_SPEED: ["move_mult", "roll_distance", "roll_speed", "roll_charges",
 		"roll_regen", "step_distance", "step_speed", "step_recovery",
-		"slide_speed", "slide_duration"],
+		"slide_speed", "slide_duration", "air_jumps", "slide_damage"],
 	CHEST_LUCK: ["luck", "drop_chance", "drop_mult", "chest_chance",
 		"chest_offers", "chest_mods", "keep_offer", "extra_chest_kills",
 		"extra_chest_islands", "shop_offers", "shop_discount", "currency_mult",
-		"gold_on_hit", "gold_on_hit_taken", "levelup_per_island"],
+		"gold_on_hit", "gold_on_hit_taken", "levelup_per_island", "echo_one_chance",
+		"echo_two_chance", "echo_three_chance", "relic_card_chance", "mob_card_chance", "relic_extra"],
 	CHEST_CRITICAL: ["crit_chance", "crit_mult_flat", "mega_crit_chance",
 		"mega_crit_mult", "crit_burst", "crit_burst_radius"],
-	CHEST_ATTACK: ["attack_mult", "melee_attack_mult", "attack_on_kill",
+	CHEST_ATTACK: ["attack_mult", "compact_rate_factor", "melee_attack_mult", "attack_on_kill",
 		"attack_per_island", "proc_coeff_mult", "melee_reach", "melee_delay",
 		"knockback_mult", "shot_size", "spread_add", "projectile_speed_mult",
 		"projectile_bounce", "split_shots", "pierce", "pierce_growth",
@@ -246,9 +251,9 @@ static func shelf(surface: String, tier: String,
 		carrier_tags: Array = [], taken: Array = []) -> Array[String]:
 	_ensure()
 	var out: Array[String] = []
-	for row in MODS:
+	for row in _automatic_rows:
 		var id := str(row.id)
-		if str(row.rarity) != tier or not ready_of(id):
+		if str(row.rarity) != tier:
 			continue
 		if taken.has(id):
 			continue
@@ -283,13 +288,9 @@ static func promise(surface: String, tier: String) -> Dictionary:
 static func keeps_promise(pr: Dictionary, hands: Array = []) -> bool:
 	var surface := str(pr.get("surface", ""))
 	var tier := str(pr.get("tier", ""))
-	# A skill promise is kept by the catalog, not by this pool: the skills a body
-	# may still be offered are the ledger's fact, so the per-body check happens
-	# when the chest deals (the director's `_ability_offers`).
-	if surface_payout(surface) == PAYOUT_SKILLS:
-		return true
+	# Skill and payout chests still sell only their original three grades.
 	if not CARD_SURFACES.has(surface):
-		return not surface.is_empty() and surface_payout(surface) != ""
+		return CHEST_SURFACES.has(surface) and PAYOUT_BY_TIER.has(tier)
 	if tier.is_empty():
 		return false
 	if hands.is_empty():
@@ -311,18 +312,30 @@ static func keeps_promise(pr: Dictionary, hands: Array = []) -> bool:
 ## `taken` surfaces are only repeated once the rest of the board is spent.
 static func roll_promise(rng: RandomNumberGenerator, island: int, luck: int,
 		hands: Array = [], elite: bool = false,
-		taken: Array = []) -> Dictionary:
-	var tier := _roll_tier(rng, tier_weights(
-		[RARITY_COMMON, RARITY_EPIC, RARITY_LEGENDARY], luck, island))
+		taken: Array = [], skills_available := true) -> Dictionary:
+	var tier := _roll_tier(rng, tier_weights(STANDARD_TIERS, luck, island))
 	if tier.is_empty():
 		tier = RARITY_COMMON
 	if elite:
 		tier = raise_tier(tier)
-	return promise(_roll_surface(rng, tier, hands, taken), tier)
+	var surface := _roll_surface(rng, tier, hands, taken, skills_available)
+	if surface.is_empty() or taken.has(surface):
+		# A narrow grade may have only the Luck shelf. Carry its parent band
+		# to another door rather than standing two identical Luck promises.
+		var fallback := RARITY_EPIC if elite or tier in [RARITY_RARE, RARITY_EPIC] else RARITY_COMMON
+		var alternative := _roll_surface(rng, fallback, hands, taken, skills_available)
+		if not alternative.is_empty() and (surface.is_empty() or not taken.has(alternative)):
+			surface = alternative
+			tier = fallback
+	return promise(surface, tier)
 
 
-## One step up the ladder: the elite trial's premium on a promise it priced.
+## Elite premiums keep the old common -> epic and epic -> legendary promises.
 static func raise_tier(tier: String) -> String:
+	if tier == RARITY_UNCOMMON:
+		return RARITY_RARE
+	if tier == RARITY_RARE:
+		return RARITY_EPIC
 	return RARITY_EPIC if tier == RARITY_COMMON else RARITY_LEGENDARY
 
 
@@ -330,21 +343,25 @@ static func raise_tier(tier: String) -> String:
 ## promise, weighted, and never one the board already carries while another is
 ## left. A repeat beats a promise the chest cannot keep.
 static func _roll_surface(rng: RandomNumberGenerator, tier: String,
-		hands: Array, taken: Array) -> String:
+		hands: Array, taken: Array, skills_available: bool) -> String:
 	var pool: Array[String] = []
 	var weights: Array[float] = []
 	for surface in CHEST_SURFACES:
+		if surface == CHEST_ABILITY and not skills_available:
+			continue
 		if taken.has(surface) or not keeps_promise(promise(surface, tier), hands):
 			continue
 		pool.append(surface)
 		weights.append(float(CHEST_SURFACE_WEIGHT.get(surface, 1.0)))
 	if pool.is_empty():
 		for surface in CHEST_SURFACES:
+			if surface == CHEST_ABILITY and not skills_available:
+				continue
 			if keeps_promise(promise(surface, tier), hands):
 				pool.append(surface)
 				weights.append(float(CHEST_SURFACE_WEIGHT.get(surface, 1.0)))
 	if pool.is_empty():
-		return CHEST_ATTACK
+		return ""
 	var total := 0.0
 	for weight in weights:
 		total += weight
@@ -465,7 +482,8 @@ const GREED_SHARE := 6.0
 const SHOP_BASE := 22.0
 const SHOP_STEP := 5.0
 const TIER_SURCHARGE := {
-	RARITY_COMMON: 0.0, RARITY_EPIC: 35.0, RARITY_LEGENDARY: 70.0, RARITY_GREED: 45.0,
+	RARITY_COMMON: 0.0, RARITY_UNCOMMON: 12.0, RARITY_RARE: 24.0,
+	RARITY_EPIC: 35.0, RARITY_LEGENDARY: 70.0, RARITY_GREED: 45.0,
 }
 
 ## The whole pool. Rows are grouped by family, then tier, then the order the
@@ -482,8 +500,7 @@ const MODS := [
 	{
 		"id": "steady_draw", "name": "Steady Draw", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
-		"description": "A planted shot lands true: +12% shot damage while both " +
-"feet are still.",
+		"description": "More damage while planted. Conditional damage bonuses stack with diminishing returns.",
 		"stats": {"damage_planted_mult": 0.12}, "flags": {},
 	},
 	{
@@ -901,32 +918,31 @@ const MODS := [
 	{
 		"id": "echo_cast", "name": "Echo Cast", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "A cast sometimes repeats itself: a chance for any " +
-"ability to activate a second time.",
+		"description": "An attack skill can repeat one arrow, spell or strike per activation.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
 		"id": "quickening", "name": "Quickening", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": 5,
-		"description": "Ability cooldowns 7% shorter a stack.",
+		"description": "Shorter skill cooldowns: about 6% alone. Further reductions save less.",
 		"stats": {"ability_cooldown_mult": -0.07}, "flags": {},
 	},
 	{
 		"id": "focused_force", "name": "Focused Force", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": 6,
-		"description": "+10% ability damage.",
+		"description": "About 9% more skill damage alone; further power adds less. Basic attacks are unchanged.",
 		"stats": {"ability_damage_mult": 0.1}, "flags": {},
 	},
 	{
 		"id": "light_hands", "name": "Light Hands", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "Abilities cost 10% less stamina.",
+		"description": "Abilities cost 8% less stamina with one copy, 20% less with four.",
 		"stats": {"ability_stamina_mult": -0.1}, "flags": {},
 	},
 	{
 		"id": "broad_arc", "name": "Broad Arc", "family": FAMILY_ABILITY,
 		"tags": ["melee"], "rarity": RARITY_COMMON, "max_stacks": 3,
-		"description": "A melee ability reaches one more body.",
+		"description": "Cleave more bodies on a melee skill's opening strike (up to three extra).",
 		"stats": {"ability_cleave": 1.0}, "flags": {},
 	},
 	{
@@ -938,7 +954,7 @@ const MODS := [
 	{
 		"id": "duelists_grace", "name": "Duelist's Grace", "family": FAMILY_ABILITY,
 		"tags": ["sword"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "Sword cooldowns 6% shorter a stack.",
+		"description": "Sword skill cooldowns shrink about 5% alone. Stacks share Quickening's curve.",
 		"stats": {"ability_cooldown_mult": -0.06}, "flags": {},
 	},
 	{
@@ -956,13 +972,13 @@ const MODS := [
 	{
 		"id": "quick_hands", "name": "Quick Hands", "family": FAMILY_ABILITY,
 		"tags": ["dagger"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "Dagger cooldowns 7% shorter a stack.",
+		"description": "Dagger skill cooldowns shrink about 6% alone. Stacks share Quickening's curve.",
 		"stats": {"ability_cooldown_mult": -0.07}, "flags": {},
 	},
 	{
 		"id": "arcane_focus", "name": "Arcane Focus", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_COMMON, "max_stacks": 6,
-		"description": "+10% spell damage.",
+		"description": "About 9% more spell damage alone. Spell and ability power share diminishing returns.",
 		"stats": {"spell_damage_mult": 0.1}, "flags": {},
 	},
 	{
@@ -975,25 +991,25 @@ const MODS := [
 	{
 		"id": "double_nock", "name": "Double Nock", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "A chance to loose an extra arrow on the draw.",
+		"description": "A chance for a full-strength extra arrow, once per draw or bow skill.",
 		"stats": {"extra_arrow_chance": 0.1}, "flags": {},
 	},
 	{
 		"id": "quick_draw", "name": "Quick Draw", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": 5,
-		"description": "Bow draw time 10% shorter a stack.",
+		"description": "Draw a bow about 9% faster with one copy, 27% faster with five.",
 		"stats": {"bow_draw_mult": 0.1}, "flags": {},
 	},
 	{
 		"id": "piercing_points", "name": "Piercing Points", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": 3,
-		"description": "Bow shots pass through one more body.",
+		"description": "Bow shots pass through more bodies (up to two extra from ability upgrades).",
 		"stats": {"ability_pierce": 1.0}, "flags": {},
 	},
 	{
 		"id": "long_flight", "name": "Long Flight", "family": FAMILY_ABILITY,
 		"tags": ["ranged"], "rarity": RARITY_COMMON, "max_stacks": 3,
-		"description": "Ranged projectiles fly 15% faster.",
+		"description": "Faster arrows and spells, with diminishing returns.",
 		"stats": {"ability_speed_mult": 0.15}, "flags": {},
 	},
 	{
@@ -1005,74 +1021,74 @@ const MODS := [
 	{
 		"id": "cleaving_steel", "name": "Cleaving Steel", "family": FAMILY_ABILITY,
 		"tags": ["sword"], "rarity": RARITY_EPIC, "max_stacks": 2,
-		"description": "A melee ability reaches one more body a stack.",
+		"description": "Add cleave to a sword skill's opening strike (up to three extra bodies).",
 		"stats": {"ability_cleave": 1.0}, "flags": {},
 	},
 	{
 		"id": "heavy_arc", "name": "Heavy Arc", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_EPIC, "max_stacks": 2,
-		"description": "A two-hand ability reaches one more body a stack.",
+		"description": "Add cleave to a two-hand skill's opening strike (up to three extra bodies).",
 		"stats": {"ability_cleave": 1.0}, "flags": {},
 	},
 	{
 		"id": "momentum", "name": "Momentum", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_EPIC, "max_stacks": 4,
-		"description": "+18% two-hand ability damage.",
+		"description": "About 15% more two-hand skill damage alone. Additional power adds less.",
 		"stats": {"ability_damage_mult": 0.18}, "flags": {},
 	},
 	{
 		"id": "heavy_robes", "name": "Heavy Robes", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "The robe is a trade: -25% melee damage, +10% spell damage.",
+		"description": "More spell power, but every robe takes 25% melee damage even at high stacks.",
 		"stats": {"melee_damage_mult": -0.25, "spell_damage_mult": 0.1},
 		"flags": {},
 	},
 	{
 		"id": "spell_siphon", "name": "Spell Siphon", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "Staff casts have a chance to repeat.",
+		"description": "A staff attack can repeat one spell per activation.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
 		"id": "piercing_hex", "name": "Piercing Hex", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "Spells pierce one more body.",
+		"description": "Spells pierce more bodies (up to two extra from ability upgrades).",
 		"stats": {"ability_pierce": 1.0}, "flags": {},
 	},
 	{
 		"id": "ember_spread", "name": "Ember Spread", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": 4,
-		"description": "Spell blasts are 0.35 m wider a stack.",
+		"description": "Widen existing spell blasts and rays; never more than half their native radius again.",
 		"stats": {"ability_radius": 0.35}, "flags": {},
 	},
 	{
 		"id": "bulwark", "name": "Bulwark", "family": FAMILY_ABILITY,
 		"tags": ["shield"], "rarity": RARITY_EPIC, "max_stacks": 4,
-		"description": "A stronger passive block chance, still capped at 75%.",
+		"description": "A lowered shield can block. Stacks share a chance capped at 75%.",
 		"stats": {"passive_block_chance": 0.05}, "flags": {},
 	},
 	{
 		"id": "shield_force", "name": "Shield Force", "family": FAMILY_ABILITY,
 		"tags": ["shield"], "rarity": RARITY_EPIC, "max_stacks": 4,
-		"description": "+15% shield ability damage.",
+		"description": "About 13% more shield skill damage alone. Additional power adds less.",
 		"stats": {"ability_damage_mult": 0.15}, "flags": {},
 	},
 	{
 		"id": "spiral_shot", "name": "Spiral Shot", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": 2,
-		"description": "Arrows corkscrew in flight and hit 15% harder.",
-		"stats": {"bow_spiral": 1.0, "ability_damage_mult": 0.15}, "flags": {},
+		"description": "Arrows corkscrew and hit harder, on both normal draws and bow skills.",
+		"stats": {"bow_spiral": 1.0, "arrow_damage_mult": 0.15}, "flags": {},
 	},
 	{
 		"id": "split_fletching", "name": "Split Fletching", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "Each shot looses an extra arrow at 25% damage.",
+		"description": "Extra shafts at 25% damage, up to two per draw or bow skill.",
 		"stats": {"arrow_split": 1.0}, "flags": {},
 	},
 	{
 		"id": "bouncing_arrows", "name": "Bouncing Arrows", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "Arrows fold to another body after the first.",
+		"description": "Arrows can bounce farther through a crowd (up to three bonus hops).",
 		"stats": {"projectile_bounce": 1.0}, "flags": {},
 	},
 	{
@@ -1084,43 +1100,43 @@ const MODS := [
 	{
 		"id": "ricochet_rounds", "name": "Ricochet Rounds", "family": FAMILY_ABILITY,
 		"tags": ["ranged"], "rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "Ranged projectiles fold to a second body.",
+		"description": "Ranged projectiles can bounce through a crowd (up to three bonus hops).",
 		"stats": {"projectile_bounce": 1.0}, "flags": {},
 	},
 	{
 		"id": "overcharge", "name": "Overcharge", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
-		"description": "+30% ability damage.",
+		"description": "About 23% more skill damage alone. Shares the same curve as other skill power.",
 		"stats": {"ability_damage_mult": 0.3}, "flags": {},
 	},
 	{
 		"id": "chain_cast", "name": "Chain Cast", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": 4,
-		"description": "A much greater chance for an ability to activate twice.",
+		"description": "Raises the chance to repeat one attack beat, not the whole skill.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
 		"id": "battle_trance", "name": "Battle Trance", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
-		"description": "Ability cooldowns 12% shorter a stack.",
+		"description": "Shorter skill cooldowns: about 9% alone. Further reductions save less.",
 		"stats": {"ability_cooldown_mult": -0.12}, "flags": {},
 	},
 	{
 		"id": "arcane_surge", "name": "Arcane Surge", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_LEGENDARY, "max_stacks": 4,
-		"description": "+22% spell damage.",
+		"description": "About 18% more spell damage alone. Spell and ability power share diminishing returns.",
 		"stats": {"spell_damage_mult": 0.22}, "flags": {},
 	},
 	{
 		"id": "shield_wall", "name": "Shield Wall", "family": FAMILY_ABILITY,
 		"tags": ["shield"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
-		"description": "A large passive block chance, capped at 75%.",
+		"description": "A lowered shield can block. Stacks share a chance capped at 75%.",
 		"stats": {"passive_block_chance": 0.05}, "flags": {},
 	},
 	{
 		"id": "whirlwind_edge", "name": "Whirlwind Edge", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
-		"description": "A large chance for a two-hand hit to whirlwind.",
+		"description": "Two-hand hits can trigger a whirlwind. Stacks improve the chance with diminishing returns.",
 		"stats": {"whirlwind_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1133,20 +1149,20 @@ const MODS := [
 	{
 		"id": "bloodstorm", "name": "Bloodstorm", "family": FAMILY_ABILITY,
 		"tags": ["melee"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
-		"description": "Melee hits bleed and can whirlwind in the same breath.",
+		"description": "Melee hits gain a chance to bleed and a separate chance to whirlwind.",
 		"stats": {"bleed_chance": 0.05, "whirlwind_chance": 0.05}, "flags": {},
 	},
 	{
 		"id": "spellstorm", "name": "Spellstorm", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_LEGENDARY, "max_stacks": 2,
-		"description": "Staff casts repeat and hit 15% harder.",
+		"description": "More spell power and a chance to repeat one attack spell per activation.",
 		"stats": {"ability_recast_chance": 1.0, "spell_damage_mult": 0.15},
 		"flags": {},
 	},
 	{
 		"id": "hunters_focus", "name": "Hunter's Focus", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_LEGENDARY, "max_stacks": 2,
-		"description": "An extra arrow and a chance for one more.",
+		"description": "Adds split shafts (two maximum) and a chance for one full arrow per draw or bow skill.",
 		"stats": {"arrow_split": 1.0, "extra_arrow_chance": 0.1}, "flags": {},
 	},
 	# The bar's own upgrade: one more skill key for this run, held open as a
@@ -1193,8 +1209,7 @@ const MODS := [
 	{
 		"id": "blood_high", "name": "Blood High", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
-		"description": "+20% damage while above 75% health. Reward for a body " +
-"that is not being hit.",
+		"description": "More damage above 75% health, sharing the conditional damage ceiling.",
 		"stats": {"damage_high_hp_mult": 0.2}, "flags": {},
 	},
 	{
@@ -1240,7 +1255,7 @@ const MODS := [
 	},
 	{
 		"id": "collectors_bounty", "name": "Collector's Bounty",
-		"family": FAMILY_PERK, "rarity": RARITY_COMMON, "max_stacks": 8,
+		"family": FAMILY_PERK, "rarity": RARITY_UNCOMMON, "max_stacks": 8,
 		"description": "+25% gold from every kill and chest.",
 		"stats": {"currency_mult": 0.25}, "flags": {},
 	},
@@ -1314,33 +1329,31 @@ const MODS := [
 	{
 		"id": "health_is_power", "name": "Health Is Power", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 4,
-		"description": "+1% damage per 10 HP you are carrying.",
+		"description": "Carried health raises damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_hp": 0.01}, "flags": {},
 	},
 	{
 		"id": "money_is_power", "name": "Money Is Power", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 4,
-		"description": "+1% damage per 100 gold in the purse.",
+		"description": "Gold in the purse raises damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_gold": 0.01}, "flags": {},
 	},
 	{
 		"id": "checklist", "name": "Checklist", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 5,
-		"description": "+1% damage per 20 bodies put down this run.",
+		"description": "Kills raise damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_kill": 0.01}, "flags": {},
 	},
 	{
 		"id": "gemstone", "name": "Gemstone", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 5,
-		"description": "+10% damage for each island already cleared. A run's own " +
-"momentum.",
+		"description": "Cleared islands raise damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_island": 0.1}, "flags": {},
 	},
 	{
 		"id": "collector", "name": "Collector", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "+2% damage per upgrade stack you carry, whatever its " +
-"family.",
+		"description": "Carried upgrade stacks raise damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_stack": 0.02}, "flags": {},
 	},
 	{
@@ -1587,8 +1600,7 @@ const MODS := [
 	{
 		"id": "turbo_ring", "name": "Turbo Ring", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "+3% attack rate for every island cleared, kept for the " +
-"run.",
+		"description": "Each cleared island adds a little less attack rate, toward a +75% ceiling.",
 		"stats": {"attack_per_island": 0.03}, "flags": {},
 	},
 	{
@@ -1642,9 +1654,126 @@ const MODS := [
 		"description": "+120% max HP and -35% movement speed. A door, not a body.",
 		"stats": {"max_hp_mult": 1.2, "move_mult": -0.35}, "flags": {},
 	},
+
+	# Travel and fortune: these cards fit any carrier.
+	{
+		"id": "double_jump", "name": "Double Jump", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": 5,
+		"description": "Press Space again in the air: one extra jump per stack. Landing restores your jumps.",
+		"stats": {"air_jumps": 1.0}, "flags": {},
+	},
+	{
+		"id": "damage_slide", "name": "Damage Slide", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": 5,
+		"description": "A grounded slide deals 12 damage per stack to each enemy you slide into, once per slide.",
+		"stats": {"slide_damage": 12.0}, "flags": {},
+	},
+	{
+		"id": "lucky_single", "name": "Lucky Single", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": 5,
+		"description": "Direct hits: +8% chance of one follow-up strike for 60% damage. Better follow-ups roll first.",
+		"stats": {"echo_one_chance": 0.08}, "flags": {},
+	},
+	{
+		"id": "lucky_pair", "name": "Lucky Pair", "family": FAMILY_PERK,
+		"rarity": RARITY_UNCOMMON, "max_stacks": 5,
+		"description": "Direct hits: +5.5% chance of two follow-up strikes, each for 60% damage. Triples roll first.",
+		"stats": {"echo_two_chance": 0.055}, "flags": {},
+	},
+	{
+		"id": "lucky_triple", "name": "Lucky Triple", "family": FAMILY_PERK,
+		"rarity": RARITY_RARE, "max_stacks": 5,
+		"description": "Direct hits: +3.5% chance of three follow-up strikes, each for 60% damage, instead of singles or pairs.",
+		"stats": {"echo_three_chance": 0.035}, "flags": {},
+	},
+	{
+		"id": "salvagers_luck", "name": "Salvager's Luck", "family": FAMILY_PERK,
+		"rarity": RARITY_UNCOMMON, "max_stacks": 10,
+		"description": "+5% chance per stack to find a personal upgrade card in a relic you break.",
+		"stats": {"relic_card_chance": 0.05}, "flags": {},
+	},
+	{
+		"id": "hunters_luck", "name": "Hunter's Luck", "family": FAMILY_PERK,
+		"rarity": RARITY_RARE, "max_stacks": 10,
+		"description": "Your kills have +1% chance per stack to drop a personal upgrade card; five times that chance on large foes and elites.",
+		"stats": {"mob_card_chance": 0.01}, "flags": {},
+	},
+	{
+		"id": "rich_ground", "name": "Rich Ground", "family": FAMILY_RELIC,
+		"rarity": RARITY_RARE, "max_stacks": 5,
+		"description": "Two extra breakable relics per stack on future combat floors. Only the party's strongest Rich Ground counts.",
+		"stats": {"relic_extra": 2.0}, "flags": {},
+	},
+
+	# Explicit bargains. The separate terms price the stall and compose the
+	# ordinary card description, so its warning is the one in the inventory.
+	{
+		"id": "red_ledger", "name": "Red Ledger", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "+35% outgoing damage", "cost": "+35% damage taken",
+		"stats": {"compact_damage_factor": 1.35, "damage_taken_mult": 0.35}, "flags": {},
+	},
+	{
+		"id": "lead_lining", "name": "Lead Lining", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "+50% max HP", "cost": "−25% movement speed",
+		"stats": {"max_hp_mult": 0.50, "move_mult": -0.25}, "flags": {},
+	},
+	{
+		"id": "banquet_bell", "name": "Banquet Bell", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "+25% max HP", "cost": "+30% enemies per wave",
+		"stats": {"max_hp_mult": 0.25, "enemy_count_mult": 0.30}, "flags": {},
+	},
+	{
+		"id": "riot_oath", "name": "Riot Oath", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "+30% outgoing damage", "cost": "+30% enemies per wave",
+		"stats": {"compact_damage_factor": 1.30, "enemy_count_mult": 0.30}, "flags": {},
+	},
+	{
+		"id": "slow_hammer", "name": "Slow Hammer", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "1.5× damage", "cost": "0.5× attack rate",
+		"stats": {"compact_damage_factor": 1.5, "compact_rate_factor": 0.5}, "flags": {},
+	},
+	{
+		"id": "glass_springs", "name": "Glass Springs", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "1.5× attack rate", "cost": "0.5× damage",
+		"stats": {"compact_rate_factor": 1.5, "compact_damage_factor": 0.5}, "flags": {},
+	},
+	{
+		"id": "misers_tithe", "name": "Miser's Tithe", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "+50% earned gold", "cost": "Lose 12 gold per enemy hit taken",
+		"stats": {"currency_mult": 0.50, "gold_on_hit_taken": 12.0}, "flags": {},
+	},
+	{
+		"id": "hollow_crown", "name": "Hollow Crown", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "+1 hotbar slot (up to 10)", "cost": "−45% max HP",
+		"stats": {"hotbar_slots": 1.0, "max_hp_mult": -0.45}, "flags": {},
+	},
+	{
+		"id": "copper_lungs", "name": "Copper Lungs", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "+25% movement speed", "cost": "+50% damage taken",
+		"stats": {"move_mult": 0.25, "damage_taken_mult": 0.50}, "flags": {},
+	},
+	{
+		"id": "black_contract", "name": "Black Contract", "family": FAMILY_RELIC,
+		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
+		"benefit": "No benefit", "cost": "−50% earned gold; enemies gain 40% HP",
+		"stats": {"currency_mult": -0.50, "enemy_health_mult": 0.40}, "flags": {},
+	},
 ]
 
 static var _by_id: Dictionary = {}
+static var _all_rows: Array[Dictionary] = []
+static var _automatic_rows: Array[Dictionary] = []
+static var _compact_ids: Array[String] = []
+static var _live_rows: Array[Dictionary] = []
 static var _surfaces: Dictionary = {}   # mod id -> Array[String] of chest surfaces
 static var _built := false
 
@@ -1655,15 +1784,45 @@ static func _ensure() -> void:
 	_built = true
 	_by_id.clear()
 	_surfaces.clear()
-	for row in MODS:
+	for template in MODS:
+		var row: Dictionary = template
+		var manual := bool(row.get("manual_offer", false))
+		if manual:
+			row = row.duplicate()
+			row["description"] = "%s. Cost: %s." % [row.benefit, row.cost]
+			row.make_read_only()
+		_all_rows.append(row)
 		var id := str(row.id)
 		_by_id[id] = row
 		_surfaces[id] = _surfaces_for(row)
+		if ready_of(id):
+			_live_rows.append(row)
+			if manual:
+				_compact_ids.append(id)
+			else:
+				_automatic_rows.append(row)
+	_all_rows.make_read_only()
+	_automatic_rows.make_read_only()
+	_compact_ids.make_read_only()
+	_live_rows.make_read_only()
 
 
 static func all() -> Array:
 	_ensure()
-	return MODS
+	return _all_rows
+
+
+## Ready bargains for explicit merchant/admin choice; never a random grant.
+static func compact_ids() -> Array[String]:
+	_ensure()
+	return _compact_ids
+
+
+## The player-facing pool before tier, surface, hand and stack restrictions.
+## `all()` still includes pending designs for saved IDs and the admin console.
+static func live_rows() -> Array[Dictionary]:
+	_ensure()
+	return _live_rows
 
 
 static func get_mod(mod_id: String) -> Dictionary:
@@ -1680,7 +1839,8 @@ static func has(mod_id: String) -> bool:
 ## design's phases 4 and 5 are the two that turn these on, and a card that cannot
 ## act is a bug the player would have to debug.
 static func ready_of(mod_id: String) -> bool:
-	return bool(get_mod(mod_id).get("ready", true))
+	var row := get_mod(mod_id)
+	return not row.is_empty() and bool(row.get("ready", true))
 
 
 static func family_of(mod_id: String) -> String:
@@ -1733,6 +1893,14 @@ static func name_of(mod_id: String) -> String:
 	return str(get_mod(mod_id).get("name", mod_id))
 
 
+## A legacy or admin-granted stack can be inspected even when it isn't a
+## reward. Don't present its design text as a working effect on a held card.
+static func description_of(mod_id: String) -> String:
+	if not ready_of(mod_id):
+		return "Unavailable in the upgrade pool."
+	return str(get_mod(mod_id).get("description", ""))
+
+
 static func max_stacks(mod_id: String) -> int:
 	return maxi(1, int(get_mod(mod_id).get("max_stacks", 1)))
 
@@ -1761,7 +1929,7 @@ static func source_tiers(source: String, island: int) -> Array[String]:
 				out.append(RARITY_EPIC)
 			return out
 		SOURCE_STALL:
-			out.append(RARITY_COMMON)
+			out.append_array([RARITY_COMMON, RARITY_UNCOMMON, RARITY_RARE])
 			out.append(RARITY_EPIC)
 			if island >= 3:
 				out.append(RARITY_LEGENDARY)
@@ -1778,7 +1946,7 @@ static func source_tiers(source: String, island: int) -> Array[String]:
 			# The cache: commons and epics always, a legendary from island 4, greed
 			# from island 2. A gate's chest never rolls this - it promises one
 			# surface at one tier and lays out exactly that.
-			out.append(RARITY_COMMON)
+			out.append_array([RARITY_COMMON, RARITY_UNCOMMON, RARITY_RARE])
 			out.append(RARITY_EPIC)
 			if island >= 4:
 				out.append(RARITY_LEGENDARY)
@@ -1811,9 +1979,15 @@ static func tier_weights(tiers: Array, luck: int, island: int,
 		var pool := common + epic
 		common -= take * (common / pool)
 		epic -= take * (epic / pool)
+	# Split weight only where these grades are actually sold. Thus a weld or
+	# hoard keeps its old odds, and neither Greed nor the ceiling is diluted.
+	var uncommon := common * 0.25 if tiers.has(RARITY_UNCOMMON) else 0.0
+	var rare := epic / 3.0 if tiers.has(RARITY_RARE) else 0.0
 	var raw := {
-		RARITY_COMMON: common,
-		RARITY_EPIC: epic,
+		RARITY_COMMON: common - uncommon,
+		RARITY_UNCOMMON: uncommon,
+		RARITY_RARE: rare,
+		RARITY_EPIC: epic - rare,
 		RARITY_LEGENDARY: legendary,
 		RARITY_GREED: GREED_SHARE if greedy else 0.0,
 	}
@@ -1833,7 +2007,7 @@ static func tier_weights(tiers: Array, luck: int, island: int,
 	# alone has nowhere to put it, and the promise is the ceiling.
 	var held := float(out.get(RARITY_LEGENDARY, 0.0))
 	if held > LUCK_LEGENDARY_CAP:
-		for other in [RARITY_EPIC, RARITY_COMMON, RARITY_GREED]:
+		for other in [RARITY_EPIC, RARITY_RARE, RARITY_UNCOMMON, RARITY_COMMON, RARITY_GREED]:
 			if out.has(other):
 				out[RARITY_LEGENDARY] = LUCK_LEGENDARY_CAP
 				out[other] = float(out[other]) + held - LUCK_LEGENDARY_CAP
@@ -1929,10 +2103,11 @@ static func _roll_tier(rng: RandomNumberGenerator, weights: Dictionary) -> Strin
 static func _pick_in_tier(rng: RandomNumberGenerator, tier: String,
 		taken: Dictionary, carrier_tags: Array = [],
 		chest_surface: String = "") -> String:
+	_ensure()
 	var pool: Array[String] = []
-	for row in MODS:
+	for row in _automatic_rows:
 		var id := str(row.id)
-		if str(row.rarity) != tier or taken.has(id) or not ready_of(id):
+		if str(row.rarity) != tier or taken.has(id):
 			continue
 		if not in_chest_surface(id, chest_surface):
 			continue
@@ -1969,3 +2144,42 @@ static func pick_of_tier(rng: RandomNumberGenerator, tier: String,
 	for id in taken:
 		exclude[str(id)] = true
 	return _pick_in_tier(rng, tier, exclude, carrier_tags)
+
+
+## Every ready row still legal for one body, in the catalog's own order: the ones
+## `taken` does not name and the hands fit. This is the whole pool, with no tier
+## band in front of it - the shelf a guarantee falls back to when the band it was
+## promised has been spent.
+static func _legal_pool(taken: Array, carrier_tags: Array) -> Array[String]:
+	_ensure()
+	var spent: Dictionary = {}
+	for id in taken:
+		spent[str(id)] = true
+	var out: Array[String] = []
+	for row in _automatic_rows:
+		var id := str(row.id)
+		if spent.has(id):
+			continue
+		if not row_fits_carrier(id, carrier_tags):
+			continue
+		out.append(id)
+	return out
+
+
+## One row off the whole pool, any tier, for a guarantee its band cannot keep: a
+## chest's armour welds at least one row, so a body that has maxed every row the
+## weld sells is handed a row its hands can still carry rather than steel.
+static func pick_legal(rng: RandomNumberGenerator, taken: Array = [],
+		carrier_tags: Array = []) -> String:
+	var pool := _legal_pool(taken, carrier_tags)
+	if pool.is_empty():
+		return ""
+	return pool[rng.randi_range(0, pool.size() - 1)]
+
+
+## The same row taken in the catalog's order rather than rolled: the landing half
+## of a guarantee, where two machines have to answer the same row off the same
+## stacks without sharing a generator.
+static func first_legal(taken: Array = [], carrier_tags: Array = []) -> String:
+	var pool := _legal_pool(taken, carrier_tags)
+	return "" if pool.is_empty() else pool[0]

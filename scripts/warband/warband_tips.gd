@@ -51,7 +51,8 @@ func _ready() -> void:
 	layer = LAYER
 	_build()
 	visible = false
-	set_process(true)
+	visibility_changed.connect(func() -> void: set_process(visible))
+	set_process(false)
 
 
 ## Offer a tip once. `keys` is a space-separated token line (`"HOLD G"`,

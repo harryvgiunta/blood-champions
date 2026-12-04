@@ -168,7 +168,7 @@ func set_appearance(profile: Dictionary) -> void:
 	rig.name = "PreviewRanger"
 	rig.appearance = _appearance
 	viewport.add_child(rig)
-	rig.set_physics_process(false)
+	rig.set_physics_process(_active)
 	if not _loadout.is_empty():
 		apply_kit(_loadout)
 	_frame_camera()

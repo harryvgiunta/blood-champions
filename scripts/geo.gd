@@ -37,6 +37,7 @@ static func cylinder(parent: Node3D, bottom: float, top: float, height: float, p
 	mesh.top_radius = top
 	mesh.height = height
 	mesh.radial_segments = sides
+	mesh.rings = 0 # a straight tapered span needs no intermediate rings
 	return mesh_node(parent, mesh, mat, pos)
 
 static func beam(parent: Node3D, a: Vector3, b: Vector3, radius: float, mat: Material, sides: int = 8) -> MeshInstance3D:

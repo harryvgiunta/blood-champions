@@ -4,7 +4,7 @@ extends "res://scripts/warband/cage_watcher.gd"
 ## A watcher is a club-and-shiv ambusher; this one is the same authored body, the
 ## same variant table and the same sampler, with a twig bow in its hand and a
 ## different exchange: it never closes to blade reach. It holds a ring 8-16 m out,
-## draws the `Warden_Attack_Stab` clip as its release, and puts a real `arrow.gd`
+## draws the twig bow, and puts a real `arrow.gd`
 ## shaft through the air with the cinder devil's own lead and drop - the arrow is
 ## spawned through the world's projectile list, so a co-op guest draws the same
 ## flight and only the host resolves the hit. When a body closes inside 6 m it
@@ -26,8 +26,7 @@ extends "res://scripts/warband/cage_watcher.gd"
 const ArrowScript = preload("res://scripts/arrow.gd")
 const TerrainScript = preload("res://scripts/warband/terrain.gd")
 
-## The catalog piece in the hand, and the grip `forest_mob_visual.gd` already
-## authors for a bow on the warden's hand bone.
+## The catalog piece in the rig's bow slot.
 const BOW_ITEM := "bow_twig"
 
 ## The catalog ammunition the corpse gives back: the shafts a hidden archer was
@@ -78,12 +77,16 @@ const ELITE_SPOT_NEAR := 12.0
 const ELITE_SPOT_FAR := 20.0
 
 ## The cinder devil's bow, the one the frontier's own archers fire: 30 m/s with
-## the arrow's own 4 m/s^2 drop, aimed a tenth of a second ahead. The release is
-## the warden's stab clip's hold, stretched so a body can see the draw.
+## the arrow's own 4 m/s^2 drop, aimed a tenth of a second ahead. The string
+## draws over the telegraph; the release is booked only if its lane is clear.
 const ARROW_SPEED := 30.0
 const ARROW_GRAVITY := 4.0
 const LEAD_SECONDS := 0.12
 const DRAW_SECONDS := 0.85
+## A 16-bit loose serial and an 8-bit elevation fit exactly in x.w's float32.
+## Yaw already rides on the body's snapshot; a blocked shot changes no serial.
+const SHOT_MASK := 0xffff
+const MAX_BOW_PITCH := 1.48
 ## The beat between two shafts. Three of these in one band is already a hard
 ## fight; it is the *number* of arrows, not one arrow's damage, that should hurt.
 const COOLDOWN_SECONDS := 3.0
@@ -113,6 +116,7 @@ var elite := false
 var shot_damage := ARROW_DAMAGE
 
 var _retreat := 0.0
+var _bow_pitch := 0.0
 var _has_anchor := false
 ## Seconds left walking to a fresh spot, and the spot itself (elite only).
 var _step := 0.0
@@ -131,6 +135,8 @@ func _ready() -> void:
 	profile["damage"] = ARROW_DAMAGE
 	profile["cooldown"] = COOLDOWN_SECONDS
 	profile["windup"] = DRAW_SECONDS
+	profile["lunge"] = 0.0 # The bow plants through the release; it isn't a thrust.
+	_visual.configure_gait(name.hash(), MOVE_SCALE)
 	profile["sight"] = 40.0
 	profile["strafe"] = 0.55
 	# A runt stays a runt at range: the wood's small body looses a third of a
@@ -323,23 +329,39 @@ func _pick_step() -> void:
 	_step = ELITE_STEP_SECONDS
 
 
-## The draw is the warden's stab clip, held for the whole telegraph.
+## This is a bow commitment, never the blade sampler's stab.
 func _choose_attack() -> void:
-	if is_instance_valid(_visual):
-		_visual.set_attack(SWING_STAB)
+	_commit_attack("bow")
+
+
+## Track during the draw, not after it. Once the base locks the actual body
+## yaw on entry to STRIKE, both the arrow and the held bow use that line.
+func _advance_strike(delta: float) -> void:
+	if state == "WINDUP" and is_instance_valid(_target):
+		var origin := _bow_origin()
+		var aim := _quarry_chest() + _target.velocity * LEAD_SECONDS
+		var flight := origin.distance_to(aim) / ARROW_SPEED
+		aim.y += 0.5 * ARROW_GRAVITY * flight * flight
+		var line := aim - origin
+		var flat := Vector3(line.x, 0.0, line.z)
+		if flat.length_squared() > 0.0001:
+			_face_intent = flat.normalized()
+			_bow_pitch = clampf(atan2(line.y, flat.length()), -MAX_BOW_PITCH, MAX_BOW_PITCH)
+			_visual.bow_pitch = _bow_pitch
+	super(delta)
 
 
 func _windup_seconds() -> float:
-	return DRAW_SECONDS * maxf(0.0, windup_scale)
+	return DRAW_SECONDS * maxf(0.0, windup_scale) / _rank_pace
 
 
 func _cooldown_seconds() -> float:
-	return COOLDOWN_SECONDS * maxf(0.0, swing_gap_scale) / maxf(0.01, difficulty_rate)
+	return COOLDOWN_SECONDS * maxf(0.0, swing_gap_scale) / maxf(0.01, difficulty_rate * _rank_pace)
 
 
 ## What one shaft is worth. The scene's `blow_scale` still weights it.
 func _strike_damage() -> float:
-	return shot_damage * blow_scale
+	return shot_damage * blow_scale * _rank_power
 
 
 ## The release. No `attacked` signal: an arrow owns its own hit, so emitting the
@@ -349,15 +371,13 @@ func _strike_damage() -> float:
 func _resolve_strike() -> void:
 	if not is_instance_valid(_target) or not alive:
 		return
-	var origin := _bow_origin()
+	# The release is once per shaft: solve it even if LOD skipped the last
+	# drawn frame. Normal, runt and boss all leave the very same arrow rest.
+	_visual.rig.refresh_bow_pose()
+	var origin: Vector3 = _visual.rig.get_arrow_origin()
 	if not _shot_lane(origin):
 		return
-	var aim := _target.global_position + Vector3(0.0, 1.0, 0.0) \
-		+ _target.velocity * LEAD_SECONDS
-	var flight := origin.distance_to(aim) / ARROW_SPEED
-	# The arrow falls at 4 m/s^2; lift the aim by what it will drop over flight.
-	aim.y += 0.5 * ARROW_GRAVITY * flight * flight
-	var heading := (aim - origin).normalized()
+	var heading := (_strike_direction * cos(_bow_pitch) + Vector3.UP * sin(_bow_pitch)).normalized()
 	var parent := get_parent()
 	if parent == null:
 		return
@@ -380,14 +400,53 @@ func _resolve_strike() -> void:
 		_pick_step()
 
 
+## A state change to STRIKE is not a loose: a trunk can deny the shot, and a
+## guest must then lower its bow without playing a release. Use the existing
+## fourth component; the other three are owned by the mob's combat snapshot.
+func snapshot() -> Dictionary:
+	var out := super()
+	var action: Vector4 = out.x
+	var elevation := roundi(remap(_bow_pitch, -MAX_BOW_PITCH, MAX_BOW_PITCH, 0.0, 255.0))
+	action.w = ((shots_fired & SHOT_MASK) << 8) | elevation
+	out.x = action
+	return out
+
+
+func apply_snapshot(packet: Dictionary, tick: int = -1) -> void:
+	if _obsolete_sample(tick):
+		return
+	var action: Vector4 = packet.get("x", Vector4.ZERO)
+	var packed := int(action.w)
+	var serial := packed >> 8
+	_bow_pitch = remap(float(packed & 255), 0.0, 255.0, -MAX_BOW_PITCH, MAX_BOW_PITCH)
+	if is_instance_valid(_visual):
+		_visual.bow_pitch = _bow_pitch
+		# Release the previous drawing pose before RECOVER can lower the arm.
+		# First sight of an old serial, repeated packets, and interest re-entry
+		# do not play back historical shots. No projectile is emitted here.
+		if _received_pose and serial != (shots_fired & SHOT_MASK) and not stale and packet.a \
+				and packet.s in ["STRIKE", "RECOVER"]:
+			_visual.release_bow()
+	shots_fired = serial
+	super(packet, tick)
+
+
 ## Where the shaft leaves: the bow the body is holding - its own arrow rest, at
 ## the end of a real draw - or, on a body with no rig answer, chest height a
 ## hand's width ahead of the body on the line the bow would be held.
 func _bow_origin() -> Vector3:
+	if _rank_size != 1.0 and is_instance_valid(_visual.rig.active_bow):
+		return _visual.rig.get_arrow_origin()
 	if is_instance_valid(_visual) and _visual.has_method("bow_origin"):
 		return _visual.bow_origin()
 	return global_position + Vector3(0.0, 1.50 * 0.86 * body_scale(), 0.0) \
 		- global_basis.z * 0.45
+
+
+func _quarry_chest() -> Vector3:
+	if _target.has_method("get_aim_position"):
+		return _target.get_aim_position()
+	return _target.global_position + Vector3.UP
 
 
 ## The bow only looses at what it can see: scenery blocks the line, but a
@@ -397,7 +456,7 @@ func _shot_lane(origin: Vector3) -> bool:
 		return false
 	var query := PhysicsRayQueryParameters3D.new()
 	query.from = origin
-	query.to = _target.global_position + Vector3(0.0, 1.0, 0.0)
+	query.to = _quarry_chest()
 	query.collision_mask = 1
 	query.exclude = [get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
@@ -437,6 +496,6 @@ static func carried_arrows(watcher_id: String, node_name: String) -> int:
 ## The hidden stance: crouched until the ambush is sprung, and crouched again
 ## whenever the bow is re-arming. It stands for the draw itself.
 func _present_crouch() -> bool:
-	if not alive or state == "STAGGER":
+	if not alive or state in ["WINDUP", "STRIKE", "RECOVER", "STAGGER", "CAST"]:
 		return false
 	return not ambush_awake or _attack_cooldown > 0.0

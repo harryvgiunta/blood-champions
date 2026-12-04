@@ -601,6 +601,8 @@ func _check_upgrade_pool() -> void:
 	check(rows == live, "one row per live upgrade, got %d of %d" % [rows, live])
 	var text := _card_text(doll._pool_box)
 	check(text.contains("Broadhead"), "the pool lists a known row")
+	check(text.contains("Spiral Shot") and not text.contains("Fleet Roll"),
+		"the pool lists live family upgrades, not pending verb designs")
 	check(text.contains("SHOT"), "the families have their headings")
 	check(text.contains("PERK") and text.contains("RELIC"),
 		"and every family is in the list")
@@ -619,13 +621,18 @@ func _check_upgrade_pool() -> void:
 	# A run's rows are marked with their stacks, and the census counts them. The
 	# pool is read through the same callable the SKILLS page reads.
 	doll.run_upgrades = func(_merc: int) -> Array:
-		return [{"id": "broadhead", "stacks": 3}]
+		return [{"id": "broadhead", "stacks": 3}, {"id": "fleet_roll", "stacks": 1}]
 	doll.refresh()
 	text = _card_text(doll._pool_box)
 	check(text.contains("TAKEN ×3"),
 		"a row the run carries is marked with its stacks")
 	check(doll._pool_head.text.contains("1 TAKEN THIS RUN"),
 		"and the census counts it, got %s" % doll._pool_head.text)
+	doll.open_page("skills")
+	var owned := _card_text(doll._upgrade_box)
+	check(owned.contains("Fleet Roll") and owned.contains("Unavailable in the upgrade pool.")
+		and not owned.contains(str(Mods.get_mod("fleet_roll").description)),
+		"a forced or legacy stack stays identifiable without promising its design effect")
 	doll.close()
 	doll.queue_free()
 

@@ -14,7 +14,10 @@ var grip: Node3D
 var nock: Node3D
 var arrow_tip: Node3D
 var nocked_arrow: Node3D
-var _limbs: Array[MeshInstance3D] = []
+var _limbs: MultiMesh
+var _limb_buffer := PackedFloat32Array()
+var _radial_scales := PackedFloat32Array()
+static var _arrow_mesh: Mesh
 var _strings: Array[MeshInstance3D] = []
 var _tip_caps: Array[MeshInstance3D] = []
 var _points: PackedVector3Array = PackedVector3Array()
@@ -29,11 +32,15 @@ var _string_half_length := 0.0
 ## on a leather grip, or a stocked, winched crossbow with a bolt on a rail.
 var style := "bow"
 const SEGMENTS: int = 9
-## The crossbow's anchors, in the piece's own frame: the origin is the support
-## hand on the fore-end, -Z is the muzzle and +Y is up. `archer.gd` shoulders the
-## piece off these, so the two models and the two hands are one set of anchors.
+## The stock frame: -Z along the rail, +Y up. The support palm sits against
+## the wrapped bed, not on the bolt. Both crossbows share this furniture.
 const CB_BUTT_Z: float = 0.433
 const CB_TRIGGER := Vector3(0.0, -0.070, 0.171)
+const CB_FOREND := Vector3(-0.026, -0.071, -0.005)
+const CB_TRIGGER_FACE := Vector3(0.0055, -0.088, 0.150)
+const CB_BUTT := Vector3(0.0, -0.062, CB_BUTT_Z)
+const WRAP_RADIUS := 0.034
+const TWIG_WRAP_RADIUS := 0.026
 const CB_NUT_Z: float = 0.02
 const CB_PROD_Z: float = -0.315
 const CB_BOLT_LENGTH: float = 0.62
@@ -92,30 +99,27 @@ func _build_bow() -> void:
 	# single cord wrap keeps it from sliding.
 	if twig:
 		for i in range(4):
-			Geo.cylinder(self, 0.026, 0.026, 0.010, Vector3(0, -0.036 + i * 0.024, 0), cord, 10)
+			Geo.cylinder(grip, TWIG_WRAP_RADIUS, TWIG_WRAP_RADIUS, 0.010, Vector3(0, -0.036 + i * 0.024, 0), cord, 10)
 	else:
-		Geo.cylinder(self, 0.032, 0.032, 0.19, Vector3.ZERO, leather, 10)
+		Geo.cylinder(grip, 0.032, 0.032, 0.19, Vector3.ZERO, leather, 10)
 		for i in range(8):
-			Geo.cylinder(self, 0.034, 0.034, 0.009, Vector3(0, -0.081 + i * 0.023, 0), edge, 10)
-	Geo.box(self, Vector3(0.065, 0.016, 0.047), Vector3(0.017, -0.018, -0.025), edge)
+			Geo.cylinder(grip, WRAP_RADIUS, WRAP_RADIUS, 0.009, Vector3(0, -0.081 + i * 0.023, 0), edge, 10)
+	Geo.box(grip, Vector3(0.065, 0.016, 0.047), Vector3(0.017, -0.018, -0.025), edge)
 	_points.resize((SEGMENTS + 1) * 2)
+	_build_limbs(SEGMENTS, 0.019 if twig else 0.032, 0.009 if twig else 0.013, 0.9, wood)
 	for side in range(2):
-		for j in range(SEGMENTS):
-			var radius: float = lerpf(0.019 if twig else 0.032, 0.009 if twig else 0.013,
-				float(j) / SEGMENTS)
-			var limb := Geo.cylinder(self, radius, radius * 0.9, 1.0, Vector3.ZERO, wood, 6)
-			_limbs.append(limb)
 		_strings.append(Geo.cylinder(self, 0.0026, 0.0026, 1.0, Vector3.ZERO, cord, 5))
 		_tip_caps.append(Geo.sphere(self, 0.021, Vector3.ZERO, edge, Vector3(0.8, 1.4, 0.8)))
 		var collar_y: float = (-1.0 if side == 0 else 1.0) * 0.115
 		if not twig:
-			Geo.cylinder(self, 0.039, 0.036, 0.045, Vector3(0, collar_y, 0), edge, 8)
+			Geo.cylinder(grip, 0.039, 0.036, 0.045, Vector3(0, collar_y, 0), edge, 8)
 	if bow_kind == 1:
 		for side in [-1.0, 1.0]:
-			Geo.box(self, Vector3(0.052, 0.16, 0.018), Vector3(0, side * 0.19, -0.027), edge)
+			Geo.box(grip, Vector3(0.052, 0.16, 0.018), Vector3(0, side * 0.19, -0.027), edge)
 	elif bow_kind == 2:
 		for side in [-1.0, 1.0]:
-			Geo.sphere(self, 0.035, Vector3(0, side * 0.13, -0.025), edge, Vector3(0.8, 1.4, 0.55))
+			Geo.sphere(grip, 0.035, Vector3(0, side * 0.13, -0.025), edge, Vector3(0.8, 1.4, 0.55))
+	Geo.bake_parts(grip)
 	nocked_arrow = create_arrow_visual()
 	nocked_arrow.name = "NockedArrow"
 	add_child(nocked_arrow)
@@ -139,13 +143,12 @@ func _build_bow() -> void:
 ## is blued steel with a box magazine over the receiver, a crank on its side and
 ## a short recurve prod that winds itself.
 ##
-## The origin is the support hand on the fore-end and -Z is the muzzle, which is
-## the frame `archer.gd` shoulders: it puts the firing hand on `CB_TRIGGER` and
-## the butt on the shoulder `CB_BUTT_Z` ahead of it. Everything that does not
-## move is baked into one instance per material; only the prod, the string, the
-## winch and the bolt are their own nodes, and only because they move per frame.
+## The firing palm seats on CB_TRIGGER, the index pad touches CB_TRIGGER_FACE,
+## and the shoulder takes the butt plate. Only the prod, string, winch and bolt
+## move within that frame; the rest bakes into one instance per material.
 func _build_crossbow() -> void:
 	var auto := bow_kind == 5
+	grip.position = CB_FOREND
 	var body := Node3D.new()
 	body.name = "Furniture"
 	var iron := Geo.material(Color("2c3238") if auto else Color("3a4249"), 0.80, 0.30)
@@ -170,7 +173,7 @@ func _build_crossbow() -> void:
 	# place both hands can reach it.
 	Geo.box(body, Vector3(0.072, 0.062, 0.13), Vector3(0.0, -0.030, 0.145), iron)
 	Geo.beam(body, Vector3(0.0, -0.048, 0.160), Vector3(0.0, -0.150, 0.210), 0.022, hide)
-	Geo.box(body, Vector3(0.011, 0.038, 0.010), Vector3(0.0, -0.088, 0.150), steel)
+	Geo.box(body, Vector3(0.011, 0.038, 0.010), CB_TRIGGER_FACE - Vector3(0.0055, 0, 0), steel)
 	for span in [[Vector3(0.024, -0.060, 0.108), Vector3(0.030, -0.116, 0.168)],
 			[Vector3(0.030, -0.116, 0.168), Vector3(-0.030, -0.116, 0.168)],
 			[Vector3(-0.030, -0.116, 0.168), Vector3(-0.024, -0.060, 0.108)]]:
@@ -180,7 +183,7 @@ func _build_crossbow() -> void:
 	# not as the end of a plank.
 	Geo.box(body, Vector3(0.072, 0.062, 0.11), Vector3(0.0, -0.086, 0.368), oak)
 	Geo.box(body, Vector3(0.064, 0.026, 0.10), Vector3(0.0, -0.002, 0.345), oak)
-	Geo.box(body, Vector3(0.086, 0.126, 0.020), Vector3(0.0, -0.062, CB_BUTT_Z), iron)
+	Geo.box(body, Vector3(0.086, 0.126, 0.020), CB_BUTT, iron)
 	Geo.box(body, Vector3(0.020, 0.016, 0.012), Vector3(0.0, 0.020, 0.085), steel)
 	Geo.box(body, Vector3(0.010, 0.028, 0.008), Vector3(0.0, 0.026, -0.425), steel)
 	if auto:
@@ -236,13 +239,11 @@ func _build_crossbow() -> void:
 					Vector3(side * 0.070, -cos(angle) * 0.036, -sin(angle) * 0.036), 0.006, brass, 5)
 		Geo.beam(_mechanism, Vector3(0.078, 0.0, 0.0), Vector3(0.078, 0.048, 0.0), 0.007, brass, 6)
 		Geo.sphere(_mechanism, 0.011, Vector3(0.078, 0.054, 0.0), hide)
+	Geo.bake_parts(_mechanism)
 	var prod := steel if auto else Geo.material(Color("5d6a73"), 0.80, 0.34)
 	var tip := brass if auto else horn
+	_build_limbs(CB_SEGMENTS, 0.014 if auto else 0.024, 0.008 if auto else 0.013, 0.92, prod)
 	for side in 2:
-		for index in CB_SEGMENTS:
-			var radius: float = lerpf(0.014 if auto else 0.024, 0.008 if auto else 0.013,
-				float(index) / CB_SEGMENTS)
-			_limbs.append(Geo.cylinder(self, radius, radius * 0.92, 1.0, Vector3.ZERO, prod, 6))
 		_strings.append(Geo.cylinder(self, 0.0028, 0.0028, 1.0, Vector3.ZERO, cord, 5))
 		_tip_caps.append(Geo.sphere(self, 0.013 if auto else 0.017, Vector3.ZERO, tip,
 			Vector3(1.0, 1.0, 1.5)))
@@ -280,6 +281,18 @@ static func create_bolt_visual() -> Node3D:
 
 static func create_arrow_visual() -> Node3D:
 	var visual := Node3D.new()
+	if _arrow_mesh == null:
+		_arrow_mesh = _build_arrow_model(visual)
+	else:
+		Geo.mesh_node(visual, _arrow_mesh, null)
+	var tip := Node3D.new()
+	tip.name = "ArrowTip"
+	tip.position = Vector3(0, 0, -ARROW_LENGTH)
+	visual.add_child(tip)
+	return visual
+
+
+static func _build_arrow_model(visual: Node3D) -> Mesh:
 	var metal := Geo.material(Color("d3aa63"), 0.48, 0.38)
 	var shaft := Geo.material(Color("dfc89a"))
 	var feather := Geo.material(Color("e8d5a9"))
@@ -292,11 +305,56 @@ static func create_arrow_visual() -> Node3D:
 		vane.rotation.z = i * TAU / 3.0
 		visual.add_child(vane)
 		Geo.box(vane, Vector3(0.003, 0.038, 0.09), Vector3(0, 0.019, -0.075), feather if i != 1 else feather_dark)
-	var tip := Node3D.new()
-	tip.name = "ArrowTip"
-	tip.position = Vector3(0, 0, -ARROW_LENGTH)
-	visual.add_child(tip)
-	return visual
+	return Geo.bake_parts(visual).mesh
+
+## Both sides of a bow (or prod) share one tapered six-sided section. Only its
+## radius varies down the limb; its posed length and frame come from the solve.
+func _build_limbs(count: int, root_radius: float, tip_radius: float, taper: float, material: Material) -> void:
+	var section := CylinderMesh.new()
+	section.bottom_radius = root_radius
+	section.top_radius = root_radius * taper
+	section.height = 1.0
+	section.radial_segments = 6
+	section.rings = 0
+	section.material = material
+	_limbs = MultiMesh.new()
+	_limbs.transform_format = MultiMesh.TRANSFORM_3D
+	_limbs.mesh = section
+	_limbs.instance_count = count * 2
+	_limb_buffer.resize(_limbs.instance_count * 12)
+	_radial_scales.resize(_limbs.instance_count)
+	for i in _limbs.instance_count:
+		_radial_scales[i] = lerpf(root_radius, tip_radius, float(i % count) / count) / root_radius
+	var batch := MultiMeshInstance3D.new()
+	batch.name = "Limbs"
+	batch.multimesh = _limbs
+	add_child(batch)
+
+
+## Pack the same cylinder frame as Geo.place_beam, with its authored radius
+## on X/Z. The full chain goes to the renderer in one buffer write per draw pose.
+func _place_limb(index: int, a: Vector3, b: Vector3) -> void:
+	var span := b - a
+	var up := span.normalized()
+	var side := Vector3.FORWARD if absf(up.x) > 0.95 else Vector3.RIGHT
+	var right := side.cross(up).normalized()
+	var back := right.cross(up).normalized() * _radial_scales[index]
+	right *= _radial_scales[index]
+	var midpoint := (a + b) * 0.5
+	var offset := index * 12
+	_limb_buffer[offset] = right.x
+	_limb_buffer[offset + 1] = span.x
+	_limb_buffer[offset + 2] = back.x
+	_limb_buffer[offset + 3] = midpoint.x
+	_limb_buffer[offset + 4] = right.y
+	_limb_buffer[offset + 5] = span.y
+	_limb_buffer[offset + 6] = back.y
+	_limb_buffer[offset + 7] = midpoint.y
+	_limb_buffer[offset + 8] = right.z
+	_limb_buffer[offset + 9] = span.z
+	_limb_buffer[offset + 10] = back.z
+	_limb_buffer[offset + 11] = midpoint.z
+
 
 func set_draw(value: float) -> void:
 	var next_draw := clampf(value, 0.0, 1.0)
@@ -334,10 +392,11 @@ func set_draw(value: float) -> void:
 			var angle := _rest_angles[index] + bend * (0.4 + 0.6 * (float(index) + 0.5) / SEGMENTS)
 			point += Vector2(cos(angle), sin(angle)) * _rest_lengths[index]
 			_points[base + index + 1] = Vector3(0, point.x * sign_y, point.y)
-			Geo.place_beam(_limbs[side * SEGMENTS + index], _points[base + index], _points[base + index + 1])
+			_place_limb(side * SEGMENTS + index, _points[base + index], _points[base + index + 1])
 		var tip := _points[base + SEGMENTS]
 		Geo.place_beam(_strings[side], tip, nock.position)
 		_tip_caps[side].position = tip
+	_limbs.buffer = _limb_buffer
 
 ## The crossbow's own draw. There is no fingers-on-string solve: the latch runs
 ## on the rail, so what moves is a winch. The latch travels from the prod's line
@@ -358,10 +417,11 @@ func _pose_crossbow() -> void:
 		for index in CB_SEGMENTS:
 			heading += _prod_angle(index, tension)
 			var next := point + Vector3(sign_x * cos(heading), 0.0, -sin(heading)) * _prod_segment()
-			Geo.place_beam(_limbs[base + index], point, next)
+			_place_limb(base + index, point, next)
 			point = next
 		Geo.place_beam(_strings[side], point, latch)
 		_tip_caps[side].position = point
+	_limbs.buffer = _limb_buffer
 	if _mechanism != null:
 		_mechanism.rotation.x = tension * TAU * 2.0
 
@@ -414,6 +474,14 @@ func set_arrow_visible(value: bool) -> void:
 
 func get_grip_position() -> Vector3:
 	return grip.global_position
+
+func get_support_finger_position() -> Vector3:
+	if style == "crossbow":
+		return to_global(Vector3(0.040, -0.054, -0.030)) # Front hide band, opposite the palm.
+	return grip.to_global(Vector3(TWIG_WRAP_RADIUS if bow_kind == 3 else WRAP_RADIUS, 0.035, 0))
+
+func get_hook_offset() -> Vector3:
+	return nock.global_position.direction_to(_tip_caps[1].global_position)*(0.03*global_basis.y.length())
 
 func get_nock_position() -> Vector3:
 	return nock.global_position

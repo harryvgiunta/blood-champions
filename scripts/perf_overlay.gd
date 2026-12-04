@@ -1,10 +1,10 @@
 extends CanvasLayer
 ## Autoload `PerfOverlay`: F12 in any scene - the title, the campaign world, a
 ## standalone area - draws the frame over the game. The headline is fps and the
-## average frame time. Under it: the worst frame and the 1% low of the last 240
-## frames, the renderer's CPU and GPU time and its counters, the physics step,
-## the scene tree and memory, a line from the scene about what it is running,
-## and the timings of the game's major functions as the `Perf` scopes
+## average frame time. Under it: frame pacing over the last 240 frames, the
+## renderer's CPU and GPU time, physics step counts, scene tree and memory
+## counters, a line from the scene about what it is running, and the timings
+## of the game's major functions as the `Perf` scopes
 ## (`perf_probe.gd`) measured them, as a call tree.
 ##
 ## Closed, it costs nothing: its process is off and `Perf.enabled` is false, so
@@ -17,34 +17,32 @@ extends CanvasLayer
 ## scope rows as the window has room for and sums the time of what it left out.
 
 const Perf = preload("res://scripts/perf_probe.gd")
+const FrameDistribution = preload("res://scripts/frame_distribution.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 
-## The engine monitors the window averages, in the order `_sample_monitors`
-## reads them. One array of floats holds seconds and counts alike.
+## Indices into the sums of the engine monitor readings for this refresh.
 const M_RENDER_CPU := 0
 const M_RENDER_GPU := 1
 const M_DRAWS := 2
 const M_PRIMS := 3
 const M_OBJECTS := 4
-const M_PHYSICS := 5
-const M_PAIRS := 6
-const M_ACTIVE := 7
-const M_ISLANDS := 8
-const M_NODES := 9
-const M_ORPHANS := 10
-const M_RESOURCES := 11
-const M_MEMORY := 12
-const M_VRAM := 13
-const M_FRAME := 14
-const MONITORS := 15
+const M_PAIRS := 5
+const M_ACTIVE := 6
+const M_ISLANDS := 7
+const M_NODES := 8
+const M_ORPHANS := 9
+const M_RESOURCES := 10
+const M_MEMORY := 11
+const M_VRAM := 12
+const MONITORS := 13
 
 ## A scene that knows something the engine does not (bodies, mobs, missiles)
 ## joins this group and answers `perf_context() -> PackedStringArray`.
 const CONTEXT_GROUP := &"perf_context"
 ## Wall time between two rebuilds of the text.
 const REFRESH_US := 250000
-## Frames the fps, worst-frame and 1%-low figures are taken over.
-const WINDOW := 240
+## The pacing distribution uses a longer rolling window than the scope table.
+const WINDOW := Perf.WINDOW_FRAMES
 ## Scope rows listed however small the window: below this the table says too
 ## little to be worth the screen.
 const MIN_ROWS := 8
@@ -65,8 +63,6 @@ const BODY_SIZE := roundi(14.0 * SCALE)
 ## The 60 Hz frame with room for vsync jitter (a vsynced 60 fps averages a hair
 ## over 16.67 ms): an average frame slower than 57 fps turns the headline red.
 const BUDGET_MS := 1000.0 / 57.0
-## A frame slower than this is counted as a hitch in the headline block.
-const SLOW_MS := 40.0
 const OVER_BUDGET := Color(0.95, 0.42, 0.34)
 ## The scope column is two spaces a level of nesting, then the name.
 const NAME_WIDTH := 28
@@ -79,7 +75,6 @@ var _body: Label
 ## The last `WINDOW` frame times in microseconds, written round-robin.
 var _frame_us := PackedInt64Array()
 var _next := 0
-var _filled := 0
 var _since_refresh := 0
 ## The engine's own monitors, summed over the window. They are read from
 ## `Performance` once a frame and printed as an average: a single frame's value
@@ -87,9 +82,7 @@ var _since_refresh := 0
 ## nothing about the frame the eye is complaining about.
 var _sum := PackedFloat64Array()
 var _samples := 0
-## Physics steps seen since the last rebuild, counted on the same frames the
-## milliseconds are summed on. Dividing one clock's sum by another clock's count
-## is what let "physics 43.94" sit beside a 28 ms frame.
+## Physics steps between the same idle-frame boundaries as the scope totals.
 var _steps := 0
 var _last_physics_frame := 0
 
@@ -100,7 +93,7 @@ func _init() -> void:
 	# First in the idle phase, so a window's frames run from one idle start to
 	# the next and every callback of a frame lands in the same window.
 	process_priority = -1000
-	_frame_us.resize(WINDOW)
+	_sum.resize(MONITORS)
 	_build()
 	visible = false
 
@@ -138,16 +131,21 @@ func set_open(value: bool) -> void:
 		return
 	Perf.reset()
 	_next = 0
-	_filled = 0
+	_frame_us.clear()
+	_headline.add_theme_color_override("font_color", Ledger.BONE)
+	_headline.text = "measuring..."
+	_body.text = ""
+
+
+## Scopes and monitor samples cover exactly the same completed idle intervals.
+## Keep the rolling pacing distribution (and the probe's recent slow frame).
+func _restart_window() -> void:
+	Perf.restart()
 	_since_refresh = 0
-	_sum.resize(MONITORS)
 	_sum.fill(0.0)
 	_samples = 0
 	_steps = 0
 	_last_physics_frame = Engine.get_physics_frames()
-	_headline.add_theme_color_override("font_color", Ledger.BONE)
-	_headline.text = "measuring..."
-	_body.text = ""
 
 
 ## What each monitor cost or counted since the last rebuild, added up: the
@@ -161,15 +159,9 @@ func _sample_monitors() -> void:
 	_sum[M_DRAWS] += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
 	_sum[M_PRIMS] += Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
 	_sum[M_OBJECTS] += Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)
-	# The monitor reports the frame's whole physics time, so a frame that ran
-	# three steps reports three steps' worth - and a frame that ran none repeats
-	# the last reading, which must not be summed again.
 	var physics_frame := Engine.get_physics_frames()
-	var ran := physics_frame - _last_physics_frame
+	_steps += physics_frame - _last_physics_frame
 	_last_physics_frame = physics_frame
-	if ran > 0:
-		_steps += ran
-		_sum[M_PHYSICS] += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
 	_sum[M_PAIRS] += Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS)
 	_sum[M_ACTIVE] += Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)
 	_sum[M_ISLANDS] += Performance.get_monitor(Performance.PHYSICS_3D_ISLAND_COUNT)
@@ -179,12 +171,6 @@ func _sample_monitors() -> void:
 	_sum[M_MEMORY] += Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
 	_sum[M_VRAM] += Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
 	_samples += 1
-
-
-## Our own scopes, in milliseconds per drawn frame: the half of the frame the
-## game's own functions account for.
-func _scoped_per_frame() -> float:
-	return float(Perf.scoped_us()) / float(maxi(Perf.frames, 1)) / 1000.0
 
 
 func _mean(index: int) -> float:
@@ -199,55 +185,47 @@ func text() -> String:
 func _process(_delta: float) -> void:
 	var spent := Perf.tick()
 	if spent <= 0:
+		# Opening can happen partway through a frame. Discard those partial
+		# scope/step counts now that tick() has established an idle boundary.
+		_restart_window()
 		return
-	_frame_us[_next] = spent
-	_next = (_next + 1) % WINDOW
-	_filled = mini(_filled + 1, WINDOW)
-	_sum[M_FRAME] += float(spent) / 1000.0
+	if _frame_us.size() < WINDOW:
+		_frame_us.append(spent)
+	else:
+		_frame_us[_next] = spent
+		_next = (_next + 1) % WINDOW
 	_sample_monitors()
 	_since_refresh += spent
 	if _since_refresh < REFRESH_US:
 		return
-	_since_refresh = 0
 	_compose()
-	Perf.restart()
+	_restart_window()
 
 
 func _compose() -> void:
-	var samples := _frame_us.slice(0, _filled)
-	samples.sort()
-	var sum := 0
-	for value in samples:
-		sum += value
-	var average := float(sum) / float(samples.size()) / 1000.0
-	var worst := float(samples[samples.size() - 1]) / 1000.0
-	var low := float(samples[mini(samples.size() - 1, int(float(samples.size()) * 0.99))]) / 1000.0
-	_headline.text = "%5.1f fps   %6.2f ms" % [_fps(average), average]
+	var pacing := FrameDistribution.summarize(_frame_us)
+	var average: float = pacing["mean_ms"]
+	_headline.text = "%5.1f fps   %6.2f ms mean   %s" % [pacing["fps"], average, _pacing()]
 	_headline.add_theme_color_override("font_color",
 		OVER_BUDGET if average > BUDGET_MS else Ledger.BONE)
 
 	var window_frames := maxi(Perf.frames, 1)
 	var lines := PackedStringArray()
-	lines.append("frame    %6.2f worst   %6.2f 1%% low (%5.1f fps)   %s" % [
-		worst, low, _fps(low), _pacing()])
+	var p99_ms: float = pacing["p99_ms"] # tick() only records positive durations.
+	lines.append("frame    %.2f worst   %.2f P50   %.2f P95   %.2f P99 (ms)   %.1f fps 1%% low (from P99)" % [
+		pacing["worst_ms"], pacing["p50_ms"], pacing["p95_ms"], p99_ms, 1000.0 / p99_ms])
+	lines.append("pacing   %d frames   %d over 60 Hz budget   %d over 30 Hz budget" % [
+		pacing["frames"], pacing["over_16_67"], pacing["over_33_33"]])
 	lines.append("render   %5.2f cpu %5.2f gpu   %d draws   %.2f M prims   %d objects" % [
 		_mean(M_RENDER_CPU), _mean(M_RENDER_GPU), int(_mean(M_DRAWS)),
 		_mean(M_PRIMS) / 1000000.0, int(_mean(M_OBJECTS))])
-	# The engine's physics monitor was printed here and could not be reconciled
-	# with the frame beside it: at a fixed 200 ms frame it read 1.27 ms at 120
-	# physics ticks and the same at 240, so it is neither a step nor a frame and
-	# dividing it is guesswork. What the frame says is what is left once our own
-	# scopes and the renderer are taken out - the physics server and the engine's
-	# traversal - beside the steps a drawn frame ran.
-	var other := _mean(M_FRAME) - _scoped_per_frame() - _mean(M_RENDER_CPU)
-	lines.append("physics  %5.2f other x%3.1f  %d active   %d pairs   %d islands" % [
-		other, float(_steps) / float(maxi(_samples, 1)),
+	lines.append("physics  %.2f steps/frame   %d active   %d pairs   %d islands" % [
+		float(_steps) / float(maxi(_samples, 1)),
 		int(_mean(M_ACTIVE)), int(_mean(M_PAIRS)), int(_mean(M_ISLANDS))])
 	lines.append("tree     %d nodes   %d orphans   %d resources   %d MB   vram %d MB" % [
 		int(_mean(M_NODES)), int(_mean(M_ORPHANS)), int(_mean(M_RESOURCES)),
 		int(_mean(M_MEMORY)), int(_mean(M_VRAM))])
-	# The frame that hurt, and what was running inside it: the one reading an
-	# average cannot give, and the only one that explains a 1% low.
+	# A recent slow frame with its scopes, distinct from the rolling percentiles.
 	if Perf.worst_frame_us > 0:
 		var inside := PackedStringArray()
 		for row in Perf.worst_rows(4):
@@ -255,22 +233,14 @@ func _compose() -> void:
 			# of `rig.anim` is seven hundred solves, not one expensive one.
 			inside.append("%s %.2f x%d" % [str(row["name"]), float(row["us"]) / 1000.0,
 				int(row.get("calls", 0))])
-		lines.append("slowest  %6.2f ms  %d frames ago  %s" % [
+		lines.append("slow frame  %6.2f ms  %d frames ago  %s" % [
 			float(Perf.worst_frame_us) / 1000.0, Perf.worst_frames_ago,
 			"  ·  ".join(inside)])
-	# How often the frame is over twice the 60 Hz budget: the shape of the drop,
-	# which a mean and a 1% low between them cannot describe.
-	var slow := 0
-	for index in _filled:
-		if float(_frame_us[index]) / 1000.0 > SLOW_MS:
-			slow += 1
-	lines.append("hitches  %d of %d frames over %d ms" % [slow, maxi(_filled, 1),
-		int(SLOW_MS)])
 	for node in get_tree().get_nodes_in_group(CONTEXT_GROUP):
 		if node.has_method("perf_context"):
 			lines.append_array(node.call("perf_context"))
 	lines.append("")
-	lines.append(ROW_FORMAT % ["scope", "ms/frame", "self", "calls", "share"])
+	lines.append(ROW_FORMAT % ["scope (%d frames)" % window_frames, "ms/frame", "self", "calls", "share"])
 
 	# Window sums in microseconds, to milliseconds per drawn frame.
 	var per_frame := 1.0 / float(window_frames) / 1000.0
@@ -323,10 +293,6 @@ func _pacing() -> String:
 	if Engine.max_fps > 0:
 		pacing += "  cap %d" % Engine.max_fps
 	return pacing
-
-
-func _fps(milliseconds: float) -> float:
-	return 1000.0 / maxf(milliseconds, 0.001)
 
 
 func _build() -> void:

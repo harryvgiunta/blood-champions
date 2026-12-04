@@ -191,6 +191,7 @@ func _check_pack_alarm(player: CharacterBody3D) -> void:
 	_clear(neighbour)
 	_clear(distant)
 	_clear(arrow)
+	await _frames(2) # Let the preceding alarm's bodies leave the physics space.
 
 
 ## A mob that sights a ranger wakes its neighbours inside `SHOUT_RADIUS`, so a

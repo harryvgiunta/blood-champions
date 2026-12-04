@@ -40,9 +40,13 @@ extends Node
 
 const NetLimits = preload("res://scripts/net_limits.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
+const Body = preload("res://scripts/warband/warband_body.gd")
 const WarbandState = preload("res://scripts/warband/warband_state.gd")
 const ArrowScript = preload("res://scripts/arrow.gd")
+const ThrownScript = preload("res://scripts/thrown_weapon.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
+const Sounds = preload("res://scripts/audio/sfx.gd")
+const ArmoryWire = preload("res://scripts/warband/armory_session.gd")
 
 ## Every stream below is keyed on the **physics tick**, one per frame at 60 Hz,
 ## and every rate is an exact divisor of that clock: 3 ticks is 20 Hz, 4 is 15,
@@ -133,6 +137,7 @@ var _names: Dictionary = {}
 var _adopted: Dictionary = {}
 var _peer: ENetMultiplayerPeer
 var _signals_wired := false
+var armory_wire := ArmoryWire.new()
 ## The simulation tick this peer last beat on: one heartbeat per tick, whoever
 ## calls it, so a scene that also drives the session cannot double-send.
 var _beat_tick := -1
@@ -141,6 +146,9 @@ var _beat_tick := -1
 ## - ownership, the campaign, loot, gear - never comes through here: a delayed
 ## handshake is a broken handshake, not a slow one.
 var _link = NetReplication.LagQueue.new()
+## The host may be out of earshot. Bound the wire independently of the
+## host's listener and of each guest's final distance/voice budget.
+var _field_sound_budget := Sounds.Chorus.new(6, 120)
 
 ## Send one high-frequency stream, through the simulated link when one is
 ## configured. `peer_id` 0 is the whole party.
@@ -221,6 +229,18 @@ var _mirror_gold := -1
 ## Payload keys a client already spawned, so a repeated announcement is a no-op.
 var _delivered_loot: Dictionary = {}
 var _delivered_arrows: Dictionary = {}
+## Special shafts use ordered launch/redirect/end events, not polling. The
+## high-water mark rejects a replay even after the mirror has been retired.
+var _shaft_seq := 0
+var _last_shaft := 0
+## Positive keys are special launch serials; negative keys are ordinary host
+## instance IDs. No coordinate matching, even for two identical launch lines.
+var _shaft_mirrors: Dictionary = {}
+var _homing_shafts: Dictionary = {} # host: only curves needing course samples
+var _retained_embeds: Dictionary = {} # host: live Arrow -> its terminal packet
+var _delivered_embeds: Dictionary = {} # sparse terminal receipts outlive their mirrors
+var _pending_signs: Array[Dictionary] = []
+var _pending_ends: Dictionary = {} # shaft serial -> known terminal tick
 var _world_watch := false
 
 ## Bind the session to the soul it carries. The controller's own `PossessionSync`
@@ -367,6 +387,10 @@ func join(address: String, port: int, guest_name: String) -> bool:
 	role_changed.emit(_role)
 	return true
 
+## Same G handler for both roles. The room owns the offline path.
+func armory_use(actor, service: String) -> bool:
+	return armory_wire.use(self, actor, service)
+
 ## Give the body back and drop the socket. Safe to call in any role.
 func leave() -> void:
 	var was := _role
@@ -462,6 +486,7 @@ func field_ready() -> void:
 	# moved while its world was building. This peer needs the copy whatever the
 	# last one was, so it is sent rather than marked.
 	_push_warband(true)
+	armory_wire.field_ready(self, sender)
 	_mirror_dirty = true
 	# And the bodies already on the ground: a guest that joins after the fight
 	# still has to be able to search what it sees. The one-shot books are cleared
@@ -470,6 +495,16 @@ func field_ready() -> void:
 	_dead_sent.clear()
 	_sent_loot.clear()
 	_send_corpses()
+	_send_retained_embeds(sender)
+
+
+func _send_retained_embeds(peer_id: int) -> void:
+	for shaft: ArrowScript in _retained_embeds:
+		if not shaft.is_queued_for_deletion() and shaft.age < ArrowScript.STUCK_LIFETIME:
+			var event: Dictionary = _retained_embeds[shaft].duplicate()
+			event.tick = controller.sim_tick()
+			event.left = ArrowScript.STUCK_LIFETIME - shaft.age
+			send_roguelite_to(peer_id, event)
 
 
 ## Host -> every guest: every body still holding something. A late joiner's world
@@ -568,18 +603,23 @@ func _send_gear_request(request: Dictionary) -> bool:
 	gear_request.rpc_id(1, request)
 	return true
 
-## Guest -> host: one gear verb for the shared warband. The host is the only
-## place the kit changes; a guest can do exactly what the host could do, because
-## the request runs through the same verb.
+## Guest -> host: one gear verb for the shared warband. The normal gear rules
+## apply; another player's worn kit is not a source of spare copies.
 @rpc("any_peer", "call_remote", "reliable")
 func gear_request(request: Dictionary) -> void:
 	if _role != "host" or not shared_warband or warband == null:
 		return
-	var result: Dictionary = warband.apply_gear_request(request)
-	if bool(result.get("ok", false)):
-		return
 	var sender := multiplayer.get_remote_sender_id()
-	if sender > 0 and multiplayer.get_peers().has(sender):
+	if controller == null or not _fielded.has(sender): return
+	var args: Variant = request.get("args", [])
+	if request.get("verb") in ["equip", "unequip", "swap_set", "reequip", "hand"]:
+		if not args is Array or args.is_empty() or not args[0] is int: return
+		var merc := int(args[0])
+		if merc != controller.merc_for_peer(sender) and (warband.souls.is_possessed(merc) or warband.roster.is_player(merc)):
+			receive_gear_refusal.rpc_id(sender, "That player's kit is not yours to change.")
+			return
+	var result: Dictionary = warband.apply_gear_request(request)
+	if not bool(result.get("ok", false)):
 		receive_gear_refusal.rpc_id(sender, str(result.get("message", "")))
 
 ## Host -> the one guest whose gear change was refused. Nothing moved on the
@@ -655,11 +695,13 @@ func receive_snapshot(tick: int, entries: Array) -> void:
 			continue
 		var state: Variant = pair[1]
 		var actor := controller.body_of(merc_id)
-		if actor == null or typeof(state) != TYPE_DICTIONARY:
+		if state is Array:
+			state = Body.unpack_body_snapshot(state)
+		if actor == null or not state is Dictionary or not state.has("peer") or not state.has("position"):
 			continue
 		# Possession is reliable; poses are not. A late pose from the previous
 		# rider (or an early one from the next) cannot change the seat or its ack.
-		if int(state.peer) == actor.peer_id:
+		if int(state.peer) == actor.peer_id and armory_wire.accept_pose(self, merc_id, tick, state.position):
 			actor.apply_snapshot(state, tick)
 
 # --- the world beyond the bodies -------------------------------------------
@@ -682,6 +724,8 @@ func attach_world(world_node: Node3D) -> void:
 	_watch_world_tree()
 	_wire_world_guards()
 	_wire_world_loot()
+	if _role == "host" and not is_in_group(Sounds.FIELD_SOUND_SENDERS):
+		add_to_group(Sounds.FIELD_SOUND_SENDERS)
 	if _role == "client":
 		_mark_world_replicas()
 		# A run may already be live: ask the host for its state, its props and
@@ -785,7 +829,7 @@ func collect_new_loot() -> Array:
 		out.append([item_id, (pickup as Node3D).global_position])
 	return out
 
-## Missiles the host has not announced yet, as `[origin, direction, speed]`.
+## New arrow flights as `[origin, direction, speed, key]`, or the longer throw record.
 ## A guest only draws them; the host is the only place a hit is resolved.
 func collect_new_missiles() -> Array:
 	var out: Array = []
@@ -798,6 +842,10 @@ func collect_new_missiles() -> Array:
 	for missile in missile_list:
 		if not is_instance_valid(missile) or not missile is Node3D:
 			continue
+		if missile.is_queued_for_deletion() or missile.get("flying") == false:
+			continue
+		if missile is ArrowScript and (not missile.ability_id.is_empty() or missile.has_meta(&"practice_epoch")):
+			continue # Already carried by the reliable special shaft stream.
 		var key: int = (missile as Node).get_instance_id()
 		if _sent_missiles.has(key):
 			continue
@@ -808,7 +856,17 @@ func collect_new_missiles() -> Array:
 		if speed <= 0.05:
 			continue
 		_sent_missiles[key] = true
-		out.append([(missile as Node3D).global_position, (velocity as Vector3) / speed, speed])
+		var entry := [(missile as Node3D).global_position,(velocity as Vector3)/speed,speed]
+		if missile is ThrownScript:
+			# The first sighting can be a few ticks after birth. Send the
+			# current attitude and flight age so its spin continues, not restarts.
+			entry.append_array([key,missile.weapon,missile.weapon_index,missile.blade_length,
+				missile.gravity_scale,missile.age,missile.global_basis,missile._release_rotation,missile._release_scale])
+			if missile.makeshift_blade:
+				entry.append(true)
+		else:
+			entry.append(-key)
+		out.append(entry)
 	return out
 
 ## Host -> everyone: the mobs a soul could reach. Unreliable, like the body
@@ -854,18 +912,29 @@ func receive_loot(item_id: String, at: Vector3) -> void:
 		# `announced`: the one drop a guest's ground takes is the host's.
 		world.call("spawn_pickup", item_id, at, true)
 
-## Host -> everyone: a shot or a thrown blade. Visual only - a guest's copy can
+## A physical shaft contact or demon spell beat with no matching simulated
+## object on guests. No persistent receipts, loopback or gameplay callbacks.
+func report_field_sound(event: String, at: Vector3) -> void:
+	if _role != "host" or not is_instance_valid(world) or not _has_peers() or not at.is_finite():
+		return
+	if _field_sound_budget.admit(event, at, Time.get_ticks_msec()):
+		_stream(func(): receive_field_sound.rpc(event, at), 0, true)
+
+@rpc("authority", "call_remote", "unreliable")
+func receive_field_sound(event: String, at: Vector3) -> void:
+	if _role == "client" and is_instance_valid(world):
+		Sounds.field_sound(event, at) # Finite point + explicit material allowlist; never re-send.
+
+## Host -> everyone: a shot. Visual only - a guest's copy can
 ## draw the flight but its mask is empty, so it can never resolve a hit.
 @rpc("authority", "call_remote", "unreliable")
-func receive_arrow(origin: Vector3, direction: Vector3, speed: float) -> void:
-	if world == null or speed <= 0.0:
+func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int) -> void:
+	if world == null or speed <= 0.0 or key >= 0:
 		return
 	var heading := direction.normalized()
 	if heading.is_zero_approx():
 		return
-	var key := "%.2f,%.2f,%.2f|%.2f,%.2f,%.2f|%.2f" % [origin.x, origin.y, origin.z,
-		heading.x, heading.y, heading.z, speed]
-	if _delivered_arrows.has(key):
+	if _delivered_arrows.has(key) or _shaft_mirrors.has(key) or _delivered_embeds.has(key):
 		return
 	_remember(_delivered_arrows, key)
 	var arrow := ArrowScript.new()
@@ -873,6 +942,209 @@ func receive_arrow(origin: Vector3, direction: Vector3, speed: float) -> void:
 	arrow.hit_mask = 0
 	world.add_child(arrow)
 	arrow.launch(origin, heading, speed, 0.0, [])
+	_track_shaft(key, arrow)
+
+## The host's sampled throw, drawn with the same mesh, gravity and tumble.
+## No hit query layer, shooter, lodgeable item, callbacks or damage on a guest.
+@rpc("authority", "call_remote", "unreliable")
+func receive_throw(entry: Array) -> void:
+	if world == null or entry.size() not in [12,13] or str(entry[4]) not in ["sword","dagger"]:
+		return
+	var key := "throw:%s" % entry[3]
+	if _delivered_arrows.has(key):
+		return
+	_remember(_delivered_arrows,key)
+	var copy := ThrownScript.new()
+	copy.weapon = str(entry[4])
+	copy.weapon_index = int(entry[5])
+	copy.makeshift_blade = entry.size()==13 and bool(entry[12]) and copy.weapon=="sword" and copy.weapon_index==0
+	copy.blade_length = float(entry[6])
+	copy.gravity_scale = float(entry[7])
+	copy.authoritative_damage = false
+	copy.hit_mask = 0
+	world.add_child(copy)
+	copy.launch(entry[0],entry[1],float(entry[2]),0.0,[])
+	copy.age = float(entry[8])
+	copy.global_basis = entry[9]
+	copy._release_rotation = entry[10]
+	copy._release_scale = entry[11]
+	copy._pose_flight()
+
+## Publish the launch itself, never rediscover a tagged shaft by looking at a
+## scene list later. Identical split/recast copies still get distinct serials.
+func _on_special_launch(shaft: ArrowScript) -> void:
+	if _role != "host" or controller == null or not shaft.flying or shaft.is_queued_for_deletion():
+		return
+	_shaft_seq += 1
+	var key := _shaft_seq
+	shaft.body_embedded.connect(_shaft_embedded.bind(shaft, key), CONNECT_ONE_SHOT)
+	if not _has_peers():
+		return # A retained shaft is still available to a later guest at field_ready.
+	var event := {"t": "shaft_fx", "beat": "launch", "seq": key,
+		"id": shaft.ability_id, "index": shaft.ability_index, "at": shaft.global_position,
+		"velocity": shaft.velocity, "gravity": shaft.gravity_scale, "spiral": shaft.spiral,
+		"tick": controller.sim_tick()}
+	if shaft.has_meta(&"practice_epoch"):
+		event["practice_epoch"] = shaft.get_meta(&"practice_epoch")
+	send_roguelite_event(event)
+	if shaft.homing > 0.0:
+		_homing_shafts[key] = shaft
+	shaft.impacted.connect(_shaft_impact.bind(shaft, key))
+	shaft.tree_exiting.connect(_shaft_exit.bind(shaft, key), CONNECT_ONE_SHOT)
+
+
+## Only a real retained embed emits this, before impacted. It *is* the
+## special's end (not another FX event); an ordinary birth may never arrive.
+func _shaft_embedded(body: Node3D, bone: StringName, local_tip: Transform3D,
+		shaft: ArrowScript, key: int) -> void:
+	if _role != "host" or controller == null or not body is Body or not is_instance_valid(world) \
+			or not world.is_ancestor_of(body):
+		return
+	var merc := controller.merc_of(body)
+	if merc <= 0:
+		return
+	_homing_shafts.erase(key)
+	var event := {"t": "shaft_fx", "beat": "end", "seq": key, "tick": controller.sim_tick(),
+		"merc": merc, "bone": bone, "local_tip": local_tip, "left": ArrowScript.STUCK_LIFETIME - shaft.age,
+		"id": shaft.ability_id, "index": shaft.ability_index}
+	if shaft.has_meta(&"practice_epoch"):
+		event["practice_epoch"] = shaft.get_meta(&"practice_epoch")
+	_retained_embeds[shaft] = event
+	shaft.tree_exiting.connect(_release_embed.bind(shaft, key), CONNECT_ONE_SHOT)
+	send_roguelite_event(event)
+
+
+func _release_embed(shaft: ArrowScript, key: int) -> void:
+	if _retained_embeds.erase(shaft) and shaft.age < ArrowScript.STUCK_LIFETIME and controller != null:
+		_end_shaft(key) # Host cap, field or body removed before natural expiry.
+
+
+func _shaft_impact(_enemy: bool, _at: Vector3, shaft: ArrowScript, key: int) -> void:
+	if shaft.flying:
+		# Only the host knows the outgoing line after a pierce or bounce.
+		send_roguelite_event({"t": "shaft_fx", "beat": "redirect", "seq": key,
+			"at": shaft.global_position, "velocity": shaft.velocity,
+			"tick": controller.sim_tick() if controller != null else 0})
+	elif not _retained_embeds.has(shaft):
+		_end_shaft(key)
+
+
+func _shaft_exit(shaft: ArrowScript, key: int) -> void:
+	if shaft.flying: # timeout/cap/unload, not a contact
+		_end_shaft(key)
+
+
+func _end_shaft(key: int) -> void:
+	_homing_shafts.erase(key)
+	send_roguelite_event({"t": "shaft_fx", "beat": "end", "seq": key,
+		"tick": controller.sim_tick() if controller != null else 0})
+
+
+func _apply_shaft(event: Dictionary) -> void:
+	var key := int(event.seq)
+	var arrow: ArrowScript = _shaft_mirrors.get(key)
+	match str(event.beat):
+		"launch":
+			if key <= _last_shaft:
+				return
+			_last_shaft = key
+			var parent: Node3D = world.effect_root(event) if event.has("practice_epoch") else world
+			if not is_instance_valid(parent):
+				return
+			if _pending_ends.has(key):
+				var view := controller.view_tick() if controller != null else 0
+				if view <= 0 or int(_pending_ends[key]) <= view:
+					return # The whole flight passed before the guest could draw it.
+			var v: Vector3 = event.velocity
+			arrow = ArrowScript.new()
+			arrow.ability_id = str(event.id)
+			arrow.ability_index = int(event.index)
+			arrow.hit_mask = 0
+			arrow.authoritative_damage = false
+			arrow.gravity_scale = float(event.gravity)
+			arrow.spiral = float(event.spiral)
+			parent.add_child(arrow)
+			arrow.launch(event.at, v.normalized(), v.length(), 0.0, [])
+			_track_shaft(key, arrow)
+			arrow.set_meta("course_tick", int(event.tick))
+		"redirect":
+			_apply_course(key, int(event.tick), event.at, event.velocity)
+		"end":
+			_last_shaft = maxi(_last_shaft, key)
+			_pending_ends.erase(key)
+			if key < 0 and not _delivered_arrows.has(key):
+				_remember(_delivered_arrows, key) # Tombstone for a delayed lossy birth.
+			if event.has("merc"):
+				if _delivered_embeds.has(key):
+					return
+				if _seat_shaft(key, arrow, event):
+					_remember(_delivered_embeds, key)
+					return
+			if is_instance_valid(arrow):
+				arrow.hide()
+				arrow.set_physics_process(false)
+				arrow.queue_free()
+
+
+## A terminal is self-contained: late join, loss, or a hit between two birth
+## scans can all leave us with no flying copy. Never launch a replacement.
+func _seat_shaft(key: int, arrow: ArrowScript, event: Dictionary) -> bool:
+	var parent: Node3D = world.effect_root(event) if event.has("practice_epoch") else world
+	var body := controller.body_of(int(event.merc)) if controller != null else null
+	if not is_instance_valid(parent) or not is_instance_valid(body) or not world.is_ancestor_of(body):
+		return false
+	if is_instance_valid(arrow) and not arrow.flying and not arrow.is_queued_for_deletion():
+		return true # A field-ready replay never doubles a seat or renews its life.
+	var late_ticks := maxi(0, controller.view_tick() - int(event.tick))
+	var left := float(event.left) - float(late_ticks) / TICK_HZ
+	if left <= 0.0:
+		return false
+	if not is_instance_valid(arrow) or arrow.is_queued_for_deletion():
+		arrow = ArrowScript.new()
+		arrow.ability_id = str(event.id)
+		arrow.ability_index = int(event.index)
+		arrow.hit_mask = 0
+		arrow.authoritative_damage = false
+		parent.add_child(arrow)
+	if not arrow.seat_mirrored(body, event.bone, event.local_tip, left):
+		arrow.hide()
+		arrow.queue_free()
+		return false
+	_track_shaft(key, arrow) # Seating may reparent and thus leave/re-enter the tree.
+	if parent != world and not parent.is_ancestor_of(arrow):
+		parent.tree_exiting.connect(arrow.queue_free, CONNECT_ONE_SHOT)
+	return true
+
+
+func _track_shaft(key: int, shaft: ArrowScript) -> void:
+	_shaft_mirrors[key] = shaft
+	var forget := _forget_shaft.bind(key, shaft)
+	if not shaft.tree_exiting.is_connected(forget):
+		shaft.tree_exiting.connect(forget, CONNECT_ONE_SHOT)
+
+
+func _forget_shaft(key: int, shaft: ArrowScript) -> void:
+	if _shaft_mirrors.get(key) == shaft:
+		_shaft_mirrors.erase(key)
+
+
+## Steering is host-only. Sample a homing shaft's real course instead of
+## looking for a target on this machine. A late sample starts nothing.
+@rpc("authority", "call_remote", "unreliable")
+func receive_shaft_course(key: int, tick: int, at: Vector3, v: Vector3) -> void:
+	if _role == "client":
+		_apply_course(key, tick, at, v)
+
+
+func _apply_course(key: int, tick: int, at: Vector3, v: Vector3) -> void:
+	var arrow: ArrowScript = _shaft_mirrors.get(key)
+	if not is_instance_valid(arrow) or not arrow.flying or arrow.is_queued_for_deletion() \
+			or tick < int(arrow.get_meta("course_tick")):
+		return
+	arrow.set_meta("course_tick", tick)
+	arrow.global_position = at
+	arrow.velocity = v
+
 
 ## Host -> everyone: a shaft left the party quiver. Mirrored for the same reason a
 ## kill's gold is: the quiver is one ledger, and a guest whose copy never lost a
@@ -919,15 +1191,57 @@ func receive_roguelite(event: Dictionary) -> void:
 func _apply_roguelite_event(event: Dictionary) -> void:
 	if world == null:
 		return
+	if event.get("t") in ["sign_fx", "shaft_fx"]:
+		if _role == "client":
+			# Ordinary flights draw immediately, not on the special playout clock.
+			# Parking their contact behind a sign would let them fly past the wearer.
+			if event.t == "shaft_fx" and int(event.seq) < 0:
+				_apply_shaft(event)
+				return
+			# One reliable batch can contain both launch and terminal. Remember
+			# the terminal before playout so a late batch can't resurrect a shaft.
+			if event.t == "shaft_fx" and event.beat == "end":
+				_pending_ends[int(event.seq)] = int(event.tick)
+			event["deadline"] = Engine.get_physics_frames() + TICK_HZ / 4
+			_pending_signs.append(event)
+		return
 	var run = world.get("roguelite")
 	if run != null and run.has_method("apply_event"):
 		run.apply_event(event)
+
+
+func _flush_signs() -> void:
+	if _pending_signs.is_empty():
+		return
+	var view := controller.view_tick() if controller != null else 0
+	var now := Engine.get_physics_frames()
+	while not _pending_signs.is_empty():
+		var first := _pending_signs[0]
+		if view > 0 and int(first.tick) > view and now < int(first.deadline):
+			break
+		_pending_signs.pop_front()
+		_draw_sign(first)
+
+
+func _draw_sign(event: Dictionary) -> void:
+	if event.t == "shaft_fx":
+		_apply_shaft(event)
+	elif is_instance_valid(world.get("abilities")):
+		world.abilities.apply_sign(event)
 
 
 func send_roguelite_event(event: Dictionary) -> void:
 	if _role != "host":
 		return
 	for peer_id in _guest_ids():
+		if event.get("t") == "armory_dummy" and not armory_wire.sees_room(self, peer_id): continue
+		receive_roguelite.rpc_id(peer_id, event)
+
+
+## An answer to one soul's world-space plaque selection; never hand a private
+## redraw or choice receipt to another player looking at their own chest.
+func send_roguelite_to(peer_id: int, event: Dictionary) -> void:
+	if _role == "host" and _guest_ids().has(peer_id):
 		receive_roguelite.rpc_id(peer_id, event)
 
 
@@ -1183,6 +1497,7 @@ func _physics_process(_delta: float) -> void:
 	if _link.active():
 		_link.drain()
 	if _role == "client":
+		_flush_signs()
 		# A guest keeps no send clock: it predicts its own body and waits for the
 		# host's snapshots. Only its soul id can move under it.
 		_sync_local_peer()
@@ -1450,7 +1765,7 @@ func _send_snapshots() -> void:
 		var actor := controller.body_of(merc_id)
 		if actor == null:
 			continue
-		entries.append([merc_id, actor.snapshot()])
+		entries.append([merc_id, actor.pack_body_snapshot()])
 	if entries.is_empty():
 		return
 	for batch in NetLimits.batches(entries, [tick]):
@@ -1725,7 +2040,18 @@ func _send_missiles() -> void:
 		var origin: Vector3 = entry[0]
 		var heading: Vector3 = entry[1]
 		var speed := float(entry[2])
-		_stream(func(): receive_arrow.rpc(origin, heading, speed), 0, true)
+		if entry.size() > 4:
+			_stream(func(): receive_throw.rpc(entry), 0, true)
+		else:
+			var key := int(entry[3])
+			_stream(func(): receive_arrow.rpc(origin, heading, speed, key), 0, true)
+	if not _homing_shafts.is_empty() and Engine.get_physics_frames() % (2 * MISSILE_SEND_TICKS) == 0:
+		var tick := controller.sim_tick()
+		for key: int in _homing_shafts:
+			var shaft: ArrowScript = _homing_shafts[key]
+			var at := shaft.global_position
+			var v := shaft.velocity
+			_stream(func(): receive_shaft_course.rpc(key, tick, at, v), 0, true)
 
 func _world_guards() -> Array:
 	if world == null:
@@ -1820,6 +2146,15 @@ func _wire_world_guards() -> void:
 func _on_world_node_added(node: Node) -> void:
 	if node == null or not is_instance_valid(node):
 		return
+	if _role == "host" and node is ArrowScript and node.flying and node.authoritative_damage \
+			and is_instance_valid(world) and world.is_ancestor_of(node):
+		if is_instance_valid(node.shooter) and node.shooter.has_meta(&"admin_practice"):
+			node.set_meta(&"practice_epoch", world.roguelite.practice.run_seed)
+		if not node.ability_id.is_empty() or node.has_meta(&"practice_epoch"):
+			node.special_launched.connect(_on_special_launch.bind(node), CONNECT_ONE_SHOT)
+		else:
+			# Observe at birth: a close-range hit can precede the first 20 Hz scan.
+			node.body_embedded.connect(_shaft_embedded.bind(node, -node.get_instance_id()), CONNECT_ONE_SHOT)
 	if _role != "client":
 		return
 	# `node_added` fires before `_ready`, so the group may not be joined yet; the
@@ -1865,15 +2200,28 @@ func _unwatch_world_tree() -> void:
 
 func _detach_world() -> void:
 	_unwatch_world_tree()
+	if is_in_group(Sounds.FIELD_SOUND_SENDERS):
+		remove_from_group(Sounds.FIELD_SOUND_SENDERS)
 	world = null
 	_reset_world_trackers()
 
 func _reset_world_trackers() -> void:
+	armory_wire = ArmoryWire.new()
 	_sent_loot.clear()
 	_sent_missiles.clear()
 	_dead_sent.clear()
 	_delivered_loot.clear()
 	_delivered_arrows.clear()
+	_last_shaft = 0
+	for mirror in _shaft_mirrors.values():
+		if is_instance_valid(mirror):
+			mirror.queue_free()
+	_shaft_mirrors.clear()
+	_homing_shafts.clear()
+	_retained_embeds.clear()
+	_delivered_embeds.clear()
+	_pending_signs.clear()
+	_pending_ends.clear()
 	_mob_live.clear()
 	_mob_sent_by_peer.clear()
 	_mob_sent.clear()
@@ -1882,7 +2230,7 @@ func _reset_world_trackers() -> void:
 
 ## Book a payload that has been spawned, clearing the book when it is full. A
 ## repeat announcement then costs one dictionary lookup.
-func _remember(book: Dictionary, key: String) -> void:
+func _remember(book: Dictionary, key: Variant) -> void:
 	if book.size() >= DELIVERY_BOOK_CAP:
 		book.clear()
 	book[key] = true
@@ -1949,6 +2297,8 @@ func _on_peer_connected(peer_id: int) -> void:
 	peer_joined.emit(peer_id)
 
 func _on_peer_disconnected(peer_id: int) -> void:
+	armory_wire.seen.erase(peer_id)
+	armory_wire.visits.erase(peer_id)
 	_fielded.erase(peer_id)
 	_waiting.erase(peer_id)
 	_release_body_of(peer_id, "That soul left the battle.")

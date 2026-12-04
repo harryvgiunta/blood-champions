@@ -299,7 +299,7 @@ static func plant_wood(parent: Node3D, style: WorldStyle, clearing: Rect2, depth
 		var variant: Dictionary = record["variant"]
 		var species: Dictionary = record["species"]
 		var scale_at := rng.randf_range(0.85, 1.45)
-		var at := TerrainScript.grounded(Vector3(point.x, 0.0, point.y))
+		var at := _grounded_local(parent, Vector3(point.x, 0.0, point.y))
 		var xform := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(
 			Vector3.ONE * scale_at), at)
 		(record["trunks"] as Array[Dictionary]).append({
@@ -357,7 +357,7 @@ static func plant_wood(parent: Node3D, style: WorldStyle, clearing: Rect2, depth
 			(buckets[slot] as Array[Dictionary]).append({
 				"transform": Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(
 					Vector3(scale_at, scale_at * rng.randf_range(0.8, 1.2), scale_at)),
-					TerrainScript.grounded(Vector3(point.x, 0.0, point.y))),
+					_grounded_local(parent, Vector3(point.x, 0.0, point.y))),
 				"color": Color(rng.randf_range(0.62, 0.86), rng.randf_range(0.66, 0.9),
 					rng.randf_range(0.58, 0.82), 1.0),
 			})
@@ -547,6 +547,16 @@ static func _carve(spans: Array, cut: Vector2) -> Array:
 	return out
 
 
+## The planting plan is local to its clearing; the actual terrain is not.
+## Hearthstead is over a kilometre from (0,0). Keep the bark, shrub bases
+## and the collision at their planted XZ, on the height of *that* square.
+static func _grounded_local(parent: Node3D, local: Vector3) -> Vector3:
+	var frame := parent.global_transform if parent.is_inside_tree() else parent.transform
+	var world := frame * local
+	world.y = TerrainScript.height_at(world.x, world.z) + local.y
+	return frame.affine_inverse() * world
+
+
 static func _wall_segment(solids: Node3D, at: Vector3, size: Vector3, yaw: float) -> void:
 	var shape := BoxShape3D.new()
 	shape.size = size
@@ -554,7 +564,7 @@ static func _wall_segment(solids: Node3D, at: Vector3, size: Vector3, yaw: float
 	collision.shape = shape
 	# The wall follows the ground: a segment laid at y = 0 on a rise would leave a
 	# step a body could crawl over, and in a hollow a gap under it.
-	collision.position = TerrainScript.grounded(at)
+	collision.position = _grounded_local(solids, at)
 	collision.rotation.y = yaw
 	solids.add_child(collision)
 

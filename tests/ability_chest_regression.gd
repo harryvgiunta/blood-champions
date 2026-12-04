@@ -56,10 +56,11 @@ func execute() -> void:
 	_remove(TEST_META)
 	_check_catalog()
 	await _open_world()
-	_check_first_chest()
+	await _check_first_chest()
 	_check_kill_cache()
 	_check_gate_promise()
 	_check_no_repeat()
+	await _check_mod_fan()
 	_check_exhausted()
 	game.queue_free()
 	await process_frame
@@ -166,13 +167,60 @@ func _check_first_chest() -> void:
 	check(fitting >= 1,
 		"at least one fits the pair the body is wearing (%d of %d)"
 			% [fitting, offers.size()])
-	# The pick.
-	run._open_chest(serial, body)
-	check(not run._opened.has(serial), "the box waits for its pick")
-	var pick := str(offers[0])
-	var answer: Dictionary = run.choose_draft(1, serial, 0)
-	check(bool(answer.get("ok", false)), "the first skill is taken: %s"
-		% str(answer.get("message", "")))
+	# Walk up on each side of the orbit. Keep the source near the viewport
+	# edge; no Control rect, assumed screen centre or direct grant in this test.
+	var hud = game.roguelite_hud
+	var rig = game.controller.camera_rig
+	var forward: Vector3 = game.controller.view_forward()
+	if is_instance_valid(game.tips):
+		game.tips.hide()
+	var right := forward.cross(Vector3.UP)
+	var pick_index := offers.size() - 1
+	var pick := str(offers[pick_index])
+	for visit in 2:
+		if visit == 1:
+			_key(KEY_X)
+		body.global_position = chest.global_position + right * (2.7 * int(rig.side)) + forward * 0.15
+		rig.follow(body, true)
+		_key(KEY_G)
+		check(hud.draft_count() == offers.size(), "one world plaque for each dealt skill")
+		var until := Time.get_ticks_msec() + 4000
+		var all_visible := false
+		while not all_visible and Time.get_ticks_msec() < until:
+			await process_frame
+			all_visible = true
+			for i in offers.size():
+				if not hud.draft_screen_point(i).is_finite():
+					all_visible = false
+					break
+		check(all_visible, "all three physical faces can be clicked from shoulder %d" % int(rig.side))
+		if not all_visible:
+			return
+		await _capture_shoulder(int(rig.side))
+		if visit == 0:
+			_key(KEY_RIGHT)
+			check(hud.draft_highlighted() == 1, "keyboard advances the lit engraving")
+			var pad := InputEventJoypadButton.new()
+			pad.button_index = JOY_BUTTON_DPAD_LEFT
+			pad.pressed = true
+			root.push_input(pad, true)
+			check(hud.draft_highlighted() == 0, "pad cycles the same hand")
+			_key(KEY_ESCAPE)
+			check(hud.draft_count() == 0 and run.prop_for_serial(serial) == chest,
+				"stepping away releases the pointer and does not spend the chest")
+		else:
+			var point: Vector2 = hud.draft_screen_point(pick_index)
+			var hover := InputEventMouseMotion.new()
+			hover.position = point
+			root.push_input(hover, true)
+			check(hud.draft_highlighted() == pick_index, "projection hovers the actual offered id")
+			for down in [true, false]:
+				var click := InputEventMouseButton.new()
+				click.button_index = MOUSE_BUTTON_LEFT
+				click.pressed = down
+				click.position = point
+				root.push_input(click, true)
+			check(hud.draft_count() == 0, "a paid draft releases its input immediately")
 	check(_run_has(pick), "the skill is this run's from the pick onward (%s)" % pick)
 	check(meta.get("unlocked_abilities") == null,
 		"and nothing about it is written to the player's ledger")
@@ -232,6 +280,101 @@ func _check_first_chest() -> void:
 	check(player.armor.is_empty(), "an ability chest pays no armour (%d slots)"
 		% player.armor.size())
 	check(int(run.keys_earned) == 0, "and no keys")
+
+
+func _key(code: Key) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.pressed = down
+		root.push_input(event, true)
+
+
+## Optional proof on the real renderer. Use an absolute output directory in
+## IRONWOOD_DRAFT_PROOF; a normal headless regression never claims a render.
+func _capture_shoulder(side: int) -> void:
+	var folder := OS.get_environment("IRONWOOD_DRAFT_PROOF")
+	if folder.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("ability-%s.png" % ("right" if side > 0 else "left"))
+	check(root.get_texture().get_image().save_png(path) == OK, "saved actual shoulder view: " + path)
+
+
+## Actual oversized and single-offer deals: Big Chests adds leaves; Faulty
+## Chests stands one unchosen leaf in a new box. No fabricated offer arrays.
+func _check_mod_fan() -> void:
+	var player = run.players[1]
+	player.take_mod("big_chests")
+	player.take_mod("big_chests")
+	player.take_mod("faulty_chests")
+	run.active_contract["chest"]["surface"] = Mods.CHEST_ATTACK
+	run.admin_stand_chests()
+	var chest := _chest()
+	if not is_instance_valid(chest):
+		check(false, "the upgraded box stands")
+		return
+	var serial := int(chest.get_meta("serial"))
+	var hud = game.roguelite_hud
+	var forward: Vector3 = game.controller.view_forward()
+	body.global_position = chest.global_position - forward * 1.8
+	game.controller.camera_rig.follow(body, true)
+	_key(KEY_G)
+	var offers: Array = run._offers_for(serial, 1).duplicate()
+	check(offers.size() > 3 and hud.draft_count() == offers.size(), "Big Chests shows its whole hand")
+	if not await _face_ready(offers.size() - 1):
+		return
+	# Another grant caps the highlighted row after the lid rose. The refusal
+	# must keep the surviving ID/index mapping on this very chest.
+	var stale := str(offers[0])
+	player.engine.add_mod(stale, Mods.max_stacks(stale))
+	_key(KEY_ENTER)
+	var legal: Array = run._offers_for(serial, 1)
+	check(run.prop_for_serial(serial) == chest and not legal.has(stale) and legal.size() > 0
+		and hud.draft_count() == legal.size(), "a stale pick re-deals the legal alternatives without paying")
+	if legal.is_empty() or not await _face_ready(legal.size() - 1):
+		return
+	var chosen := str(legal.back())
+	var before := int(player.engine.stacks_of(chosen))
+	_key(KEY_LEFT) # Wrap onto the final leaf, on the second row.
+	_key(KEY_ENTER)
+	check(int(player.engine.stacks_of(chosen)) == before + 1 and hud.draft_count() == 0,
+		"the last real option is paid on keyboard confirm")
+	chest = _chest()
+	if not is_instance_valid(chest):
+		check(false, "Faulty Chests leaves an unchosen option on the ground")
+		return
+	serial = int(chest.get_meta("serial"))
+	body.global_position = chest.global_position - forward
+	game.controller.camera_rig.follow(body, true)
+	_key(KEY_G)
+	check(hud.draft_count() == 1, "a one-off is still a world sign")
+	body.global_position -= forward * (run.INTERACT_REACH + 1.5)
+	await process_frame
+	await process_frame
+	check(not hud.open_panels() and run.prop_for_serial(serial) == chest, "retreat leaves the lone reward untouched")
+	body.global_position = chest.global_position - forward
+	game.controller.camera_rig.follow(body, true)
+	_key(KEY_G)
+	if not await _face_ready(0):
+		return
+	var pad := InputEventJoypadButton.new()
+	pad.button_index = JOY_BUTTON_A
+	pad.pressed = true
+	root.push_input(pad, true)
+	check(run.prop_for_serial(serial) == null and hud.draft_count() == 0,
+		"gamepad confirmation spends the reopened single-offer chest")
+
+
+func _face_ready(index: int) -> bool:
+	var until := Time.get_ticks_msec() + 4000
+	while Time.get_ticks_msec() < until:
+		if game.roguelite_hud.draft_screen_point(index).is_finite():
+			return true
+		await process_frame
+	check(false, "a real visible face is available for index %d" % index)
+	return false
 
 
 ## A cache a kill pays for is stood a soul, like every other chest a level stands.

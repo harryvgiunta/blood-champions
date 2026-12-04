@@ -21,7 +21,21 @@ extends RefCounted
 
 ## The master switch. The overlay turns it on while it is up; off, every call
 ## below returns before it reads the clock.
-static var enabled := false
+static var enabled := false:
+	set(value):
+		if enabled == value:
+			return
+		enabled = value
+		if enabled:
+			_wall_history.resize(WINDOW_FRAMES)
+			_resize_scope_history()
+		else:
+			# Some callers still read rows() after disabling; release only the
+			# rolling history, not the refresh counters or the scope tree.
+			_wall_history.clear()
+			_us_history.clear()
+			_call_history.clear()
+			_reset_history()
 
 ## The call tree: one slot per scope name under one parent, in the order the
 ## slots were first seen. A slot is never removed, so its index is stable.
@@ -44,14 +58,17 @@ static var _peak := PackedInt64Array()
 static var worst_frame_us := 0
 ## Frames since the slowest one happened, so the overlay can say how old it is.
 static var worst_frames_ago := 0
-## How long a recorded worst frame is kept: the same window the fps figure uses.
+## The same rolling window as the overlay's frame pacing distribution. Each
+## scope gets a contiguous ring with the same write index as the wall times.
+## Discovering a new scope can grow storage without moving older scopes' indices.
 const WINDOW_FRAMES := 240
+static var _wall_history := PackedInt64Array()
+static var _us_history := PackedInt64Array()
+static var _call_history := PackedInt32Array()
+static var _next_frame := 0
+static var _worst_frame := -1
 static var _prev := PackedInt64Array()
-static var _worst := PackedInt64Array()
-## Calls inside that frame, so a stampede (one scope, hundreds of calls) reads
-## differently from one slow call.
 static var _prev_calls := PackedInt32Array()
-static var _worst_calls := PackedInt32Array()
 
 ## The open scopes, innermost last. Parallel packed arrays grown in steps of
 ## sixteen, so a begin/end pair never allocates.
@@ -108,30 +125,40 @@ static func end() -> void:
 ## The overlay calls it once per drawn frame, so the window is in drawn frames
 ## and a physics scope that ran twice in one of them counts twice.
 static func tick() -> int:
-	var now := Time.get_ticks_usec()
+	if not enabled:
+		return 0
+	return _tick_at(Time.get_ticks_usec())
+
+
+static func _tick_at(now: int) -> int:
 	if _depth != 0:
 		imbalanced += 1
 		_depth = 0
 	var spent := now - _last_tick if _last_tick > 0 else 0
 	_last_tick = now
+	var index := _next_frame
 	if spent > 0:
 		frames += 1
 		frame_us += spent
-		# Kept across `restart()`: the scope table is rebuilt every quarter
-		# second, and the frame that stutters lands once every few seconds - a
-		# record that dies with the table can never catch one.
-		worst_frames_ago += 1
+		_next_frame = (index + 1) % WINDOW_FRAMES
+		_wall_history[index] = spent
 		if spent > worst_frame_us:
-			worst_frame_us = spent
-			worst_frames_ago = 0
-			for slot in _worst.size():
-				_worst[slot] = _total[slot] - _prev[slot]
-				_worst_calls[slot] = _calls[slot] - _prev_calls[slot]
-		elif worst_frame_us > 0 and worst_frames_ago > WINDOW_FRAMES:
-			# The frame that hurt has left the window the headline reads.
-			worst_frame_us = 0
-			worst_frames_ago = 0
+			_worst_frame = index
+		elif index == _worst_frame:
+			# We just overwrote the winner. The ring is full; walk oldest to
+			# newest so an equal-duration frame never displaces an older tie.
+			_worst_frame = _next_frame
+			for offset in range(1, WINDOW_FRAMES):
+				var candidate := (_next_frame + offset) % WINDOW_FRAMES
+				if _wall_history[candidate] > _wall_history[_worst_frame]:
+					_worst_frame = candidate
+		worst_frame_us = _wall_history[_worst_frame]
+		worst_frames_ago = (index - _worst_frame + WINDOW_FRAMES) % WINDOW_FRAMES
 	for slot in _prev.size():
+		if spent > 0:
+			var cell := slot * WINDOW_FRAMES + index
+			_us_history[cell] = _total[slot] - _prev[slot]
+			_call_history[cell] = _calls[slot] - _prev_calls[slot]
 		_prev[slot] = _total[slot]
 		_prev_calls[slot] = _calls[slot]
 	return spent
@@ -146,8 +173,7 @@ static func restart() -> void:
 	_peak.fill(0)
 	_prev.fill(0)
 	_prev_calls.fill(0)
-	# `_worst` and `worst_frame_us` deliberately survive a restart: they are the
-	# record of one frame, not a window total.
+	# The rolling frame history deliberately survives the table refresh.
 	frames = 0
 	frame_us = 0
 	imbalanced = 0
@@ -159,11 +185,16 @@ static func restart() -> void:
 static func reset() -> void:
 	_depth = 0
 	_last_tick = 0
-	_worst.fill(0)
-	_worst_calls.fill(0)
+	_reset_history()
+	restart()
+
+
+static func _reset_history() -> void:
+	# Old cells cannot win: every index is rewritten before the first rescan.
+	_next_frame = 0
+	_worst_frame = -1
 	worst_frame_us = 0
 	worst_frames_ago = 0
-	restart()
 
 
 ## The window as a call tree: one dictionary per scope that ran, parents before
@@ -175,17 +206,18 @@ static func rows() -> Array[Dictionary]:
 
 
 ## The scopes of the slowest frame of the window, heaviest first, as
-## `{name, depth, us}`. What the average cannot show: the one frame the eye read
+## `{name, depth, slot, us, calls}`. What the average cannot show: the one frame the eye read
 ## as a stutter, and what was running inside it.
 static func worst_rows(limit: int = 4) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if worst_frame_us <= 0:
 		return out
 	var order: Array[int] = []
-	for slot in _worst.size():
-		if _worst[slot] > 0:
+	for slot in _names.size():
+		if _us_history[slot * WINDOW_FRAMES + _worst_frame] > 0:
 			order.append(slot)
-	order.sort_custom(func(a: int, b: int) -> bool: return _worst[a] > _worst[b])
+	order.sort_custom(func(a: int, b: int) -> bool:
+		return _us_history[a * WINDOW_FRAMES + _worst_frame] > _us_history[b * WINDOW_FRAMES + _worst_frame])
 	# Only roots and their heaviest children: a list of nested duplicates under
 	# a couple of parents says less than the parents themselves.
 	for slot in order:
@@ -199,8 +231,9 @@ static func worst_rows(limit: int = 4) -> Array[Dictionary]:
 				break
 		if nested:
 			continue
+		var cell := slot * WINDOW_FRAMES + _worst_frame
 		out.append({"name": _names[slot], "depth": _depths[slot], "slot": slot,
-			"us": _worst[slot], "calls": _worst_calls[slot]})
+			"us": _us_history[cell], "calls": _call_history[cell]})
 	return out
 
 
@@ -241,12 +274,23 @@ static func _add(name: String, parent: int) -> int:
 	_calls.append(0)
 	_peak.append(0)
 	_prev.append(0)
-	_worst.append(0)
 	_prev_calls.append(0)
-	_worst_calls.append(0)
+	_resize_scope_history()
 	_children[parent + 1][name] = slot
 	_children.append({})
 	return slot
+
+
+static func _resize_scope_history() -> void:
+	var old_cells := _us_history.size()
+	var cells := _names.size() * WINDOW_FRAMES
+	_us_history.resize(cells)
+	_call_history.resize(cells)
+	if _worst_frame >= 0:
+		# A scope discovered mid-window did not run in any earlier frame.
+		for cell in range(old_cells, cells):
+			_us_history[cell] = 0
+			_call_history[cell] = 0
 
 
 static func _append_rows(parent: int, out: Array[Dictionary]) -> void:

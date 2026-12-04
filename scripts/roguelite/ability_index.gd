@@ -48,8 +48,7 @@ static func active_entries() -> Array[Dictionary]:
 	return out
 
 
-## Every ability-family row, in pool order: the 19 verb rows and the 40 live
-## weapon-family rows, each with its `verb` or `tags`.
+## Full ability-family catalog in pool order, including pending verb upgrades.
 static func upgrade_entries() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for row in Mods.all():
@@ -87,11 +86,16 @@ static func entries() -> Array[Dictionary]:
 
 
 static func counts() -> Dictionary:
-	return {
-		"active": active_entries().size(),
-		"upgrade": upgrade_entries().size(),
-		"total": entries().size(),
-	}
+	var active := AbilityRules.catalog_ids().size()
+	var upgrades := 0
+	var live_upgrades := 0
+	for row in Mods.all():
+		if row.family == Mods.FAMILY_ABILITY:
+			upgrades += 1
+			if Mods.ready_of(str(row.id)):
+				live_upgrades += 1
+	return {"active": active, "upgrade": upgrades, "total": active + upgrades,
+		"live_upgrade": live_upgrades}
 
 
 ## One entry by id, whichever kind owns it. Empty for anything neither catalog

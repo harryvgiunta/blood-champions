@@ -95,6 +95,7 @@ func run() -> void:
 	await check_bow()
 	await check_shoulder()
 	await check_quiver()
+	await check_auto_crossbow()
 	await check_throw()
 	await check_archer_drop()
 	await check_band_breaks_off()
@@ -543,6 +544,79 @@ func check_quiver() -> void:
 	# a bow still recovering refuses the throw.
 	await create_timer(1.2).timeout
 	print("RANGED_QUIVER unlimited=1 arrows=%d" % warband.arrows())
+
+
+# --- 8. the automatic crossbow ---------------------------------------------
+
+## The repeater is the armory's automatic, and automatic is a promise about the
+## trigger: a held button keeps loosing bolts as the drum feeds them, and letting
+## go ends the burst. The windlass crossbow is the control - it is held to draw
+## and loosed on the release, so the same held button must not turn it into a
+## machine gun.
+func check_auto_crossbow() -> void:
+	var merc: int = controller.merc_for_peer(1)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+
+	warband.stash.add("xbow_auto", 1)
+	var worn: Dictionary = warband.equip_merc(merc, "main", "xbow_auto")
+	check(bool(worn.get("ok", false)),
+		"the body can wear the automatic crossbow (%s)" % str(worn.get("message", "")))
+	controller.refresh_gear(merc)
+	await settle(4)
+	check(str(body.rig.weapon) == "bow" and bool(body.rig.is_automatic()),
+		"the repeater answers as an automatic in the hands (%s)" % str(body.rig.weapon))
+
+	var shots := [0]
+	body.combat.shot.connect(func(_origin: Vector3, _direction: Vector3, _speed: float,
+			_charge: float) -> void: shots[0] += 1)
+	var before: int = shots[0]
+	controller._mouse_press(press)
+	# One repeater cycle is about 0.46 s (draw, trigger, drum). A second and a
+	# half of held button must put more than one bolt in the air with no release.
+	await create_timer(1.5).timeout
+	var held: int = shots[0] - before
+	check(held >= 2, "a held trigger keeps firing the repeater (%d bolt(s))" % held)
+	controller._mouse_release(release)
+	# The release may still loose the bolt already on the rail; what must not
+	# happen is another draw starting behind it.
+	await create_timer(0.35).timeout
+	var stopped: int = shots[0]
+	await create_timer(0.9).timeout
+	check(shots[0] == stopped,
+		"and letting go ends the burst (%d -> %d)" % [stopped, shots[0]])
+
+	# The windlass keeps the bow's trigger: hold draws, release looses.
+	await create_timer(0.6).timeout
+	warband.stash.add("xbow_heavy", 1)
+	worn = warband.equip_merc(merc, "main", "xbow_heavy")
+	check(bool(worn.get("ok", false)),
+		"the body can wear the windlass crossbow (%s)" % str(worn.get("message", "")))
+	controller.refresh_gear(merc)
+	await settle(4)
+	check(str(body.rig.weapon) == "bow" and not bool(body.rig.is_automatic()),
+		"the windlass is not an automatic (%s)" % str(body.rig.weapon))
+	var heavy_before: int = shots[0]
+	controller._mouse_press(press)
+	await create_timer(1.2).timeout
+	check(shots[0] == heavy_before,
+		"a held windlass crossbow stays a draw, not a burst (%d -> %d)"
+		% [heavy_before, shots[0]])
+	controller._mouse_release(release)
+	await physics_frame
+	await physics_frame
+	check(shots[0] == heavy_before + 1,
+		"and its release still looses the bolt (%d -> %d)"
+		% [heavy_before, shots[0]])
+	# Let the windlass's own launch-and-winch clock finish before the next section
+	# takes the hands; the throw it asks for refuses a bow still recovering.
+	await create_timer(0.9).timeout
+	print("RANGED_AUTO_CROSSBOW held=%d stopped=%d heavy=%d"
+		% [held, stopped - before, heavy_before])
 
 
 # --- 7. what an archer leaves behind ---------------------------------------

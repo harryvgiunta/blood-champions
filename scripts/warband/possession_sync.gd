@@ -78,14 +78,14 @@ func server_apply(peer_id: int, merc_id: int) -> Dictionary:
 ## along, so the host simulates exactly the intents that peer recorded.
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func move_input(merc_id: int, direction: Vector2, running: bool, point: Variant,
-		origin: Variant, seq: int, view: int, history: Array) -> void:
+		origin: Variant, seq: int, view: int, history: Array, jump: int = 0) -> void:
 	if not is_host():
 		return
 	# Across a transfer, a delayed datagram still belongs to the old body.
 	# Never put its sequence (possibly thousands of frames ahead) in the new queue.
 	if merc_id <= 0 or merc_id != _sender_body() or seq < 0 or controller == null:
 		return
-	controller.apply_move(merc_id, direction, running, point, origin, seq, view, history)
+	controller.apply_move(merc_id, direction, running, point, origin, seq, view, history, jump)
 
 ## Client -> host combat verb. Only the host resolves damage, parry or stamina,
 ## so a guest can never invent its own hit - and `view` is the tick that guest
@@ -95,13 +95,13 @@ func action_input(merc_id: int, action: String, value: Variant, origin: Variant,
 		view: int) -> void:
 	if not is_host():
 		return
-	if merc_id <= 0 or merc_id != _sender_body() or controller == null:
+	if action == "jump" or merc_id <= 0 or merc_id != _sender_body() or controller == null:
 		return
 	controller.apply_action(merc_id, action, value, origin, view)
 
 ## This peer's own frame, on its way to the host.
 func send_move(merc_id: int, direction: Vector2, running: bool, point: Variant,
-		origin: Variant, seq: int, view: int, history: Array) -> void:
+		origin: Variant, seq: int, view: int, history: Array, jump: int = 0) -> void:
 	if is_host() or multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return
 	# A move frame travels `unreliable_ordered`, so a real link may lose it and the
@@ -111,7 +111,7 @@ func send_move(merc_id: int, direction: Vector2, running: bool, point: Variant,
 		if multiplayer == null or not multiplayer.has_multiplayer_peer() \
 				or multiplayer.get_peers().is_empty():
 			return
-		move_input.rpc_id(1, merc_id, direction, running, point, origin, seq, view, history)
+		move_input.rpc_id(1, merc_id, direction, running, point, origin, seq, view, history, jump)
 	_link.defer(guarded, true)
 
 func send_action(merc_id: int, action: String, value: Variant, origin: Variant,

@@ -87,7 +87,7 @@ func run() -> void:
 	check_panel()
 
 	_remove_test_save()
-	print("CORPSE_LOOT_OK ", checks)
+	print("CORPSE_LOOT_REGRESSION checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)
 
 # --- helpers ---------------------------------------------------------------

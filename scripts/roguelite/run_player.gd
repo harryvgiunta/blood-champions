@@ -17,12 +17,14 @@ extends Node
 ## the body is planted - because that state lives here and nowhere else.
 
 const EngineScript = preload("res://scripts/roguelite/proc_engine.gd")
+const FortuneStrikes = preload("res://scripts/roguelite/fortune_strikes.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const State = preload("res://scripts/player_state.gd")
 const BodyScript = preload("res://scripts/warband/warband_body.gd")
+const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 
 ## How often the standing bleed of Slippery Slope is applied. One tick per frame
 ## would be a hundred tiny damage numbers; four a second reads as a bleed.
@@ -36,6 +38,7 @@ const PLANTED_SPEED := 0.6
 ## How much of a body's pool one blow may take as a floor, so Bribe and Damage
 ## Seeker can hurt without ever deleting the body outright.
 const MIN_POOL := 25.0
+const SWEEP_EFFECTS := ["melee_arc", "melee_ring", "melee_wave"]
 
 var body = null
 var director = null
@@ -75,6 +78,7 @@ var _damage_window := 0.0
 var _rate_window := 0.0
 ## A deferred melee wound: `{target, left, total, source}` per hit.
 var _wounds: Array = []
+var _fortune := FortuneStrikes.new()
 
 
 func bind(owner_body, run_director, owner_peer: int, owner_merc: int,
@@ -106,11 +110,17 @@ func _set_profiles() -> void:
 
 
 func unbind() -> void:
+	_fortune.clear()
 	if body != null and is_instance_valid(body):
 		body.roguelite = null
 		body.roguelite_hold_downed = false
+		body.max_health = _base_max_health
+		body.health = minf(float(body.health), _base_max_health)
 		if is_instance_valid(body.rig):
 			body.rig.run_rate_scale = 1.0
+			body.rig.run_compact_rate = 1.0
+			body.rig.bow_draw_scale = 1.0
+			body.rig.bow_no_nock = false
 			# The extra keys were the run's: a body back in the square fires the
 			# five the game ships with again.
 			body.rig.ability_extra_slots = 0
@@ -120,9 +130,12 @@ func unbind() -> void:
 
 func _physics_process(delta: float) -> void:
 	if body == null or not is_instance_valid(body):
+		_fortune.clear()
 		return
 	if engine != null:
 		engine.advance(delta)
+	if not _fortune.pending.is_empty():
+		_fortune.advance(self, delta)
 	# Regenerator's window is per level, so the clock restarts when a wave opens
 	# rather than when the last one closed.
 	var live := director != null and bool(director.get("wave_active"))
@@ -139,17 +152,17 @@ func _physics_process(delta: float) -> void:
 	_tick_effects(delta)
 
 
-## The rig reads one rate scale. Which profile it belongs to follows the hands:
-## a bow or a staff is the ranged profile, a blade is the melee one.
+## The inventory can put a sword in the first set and a second sword in the
+## other. Use the equipped set's profile, but the actual rig for family bonuses.
 func _apply_rate() -> void:
 	var rig = body.get("rig")
 	if rig == null or not is_instance_valid(rig):
 		return
-	var profile := melee_profile
+	var profile := melee_profile if _active_slot == "melee" else ranged_profile
 	var weapon := str(rig.get("weapon"))
-	var melee := not (weapon == "bow" or weapon == "staff")
-	if not melee:
-		profile = ranged_profile
+	# The rig renders a staff as a sword with staff_active, not weapon == "staff".
+	var melee := weapon != "bow" and not bool(rig.get("staff_active"))
+	rig.run_compact_rate = engine.stat("compact_rate_factor")
 	var scale: float = engine.melee_attack_scale() if melee else engine.attack_scale()
 	var want: float = scale * timed_rate_multiplier() \
 		* float(profile.get("attack_mult", 1.0))
@@ -264,11 +277,19 @@ func _tick_wounds(step: float) -> void:
 
 # --- the numbers -----------------------------------------------------------
 
+## Also read by the gear refresh before it clamps current HP. A hand swap
+## must not strip a full run pool down to the campaign maximum for one frame.
+func health_pool() -> float:
+	if engine == null:
+		return _base_max_health
+	return maxf(MIN_POOL, _base_max_health * engine.health_factor()
+		+ engine.stat("max_hp_flat") - _pool_debt)
+
+
 func apply_stats() -> void:
 	if body == null or not is_instance_valid(body) or engine == null:
 		return
-	var factor: float = float(engine.health_factor()) + float(engine.stat("max_hp_flat")) / maxf(_base_max_health, 1.0)
-	var pool := maxf(MIN_POOL, _base_max_health * factor - _pool_debt)
+	var pool := health_pool()
 	if absf(float(body.max_health) - pool) > 0.01:
 		body.max_health = pool
 		body.health = minf(float(body.health), pool)
@@ -321,7 +342,9 @@ func conditional_multiplier() -> float:
 	add += engine.stat("damage_per_mark") * float(engine.mark_kinds())
 	if _planted():
 		add += engine.stat("damage_planted_mult")
-	return maxf(0.0, 1.0 + add)
+	# Counters (kills, gold, depth) have no terminal value. They buy a shared
+	# conditional bonus, not unbounded damage for carrying one early card.
+	return 1.0 + EngineScript.soft_bonus(add, 1.0)
 
 
 ## Danger Close and Eagle Eye: the only two rows that need the range to the body
@@ -355,7 +378,7 @@ func timed_damage_multiplier() -> float:
 func timed_rate_multiplier() -> float:
 	if engine == null:
 		return 1.0
-	var add: float = engine.stat("attack_per_island") * float(islands)
+	var add := EngineScript.soft_bonus(engine.stat("attack_per_island") * islands, 0.75)
 	if _rate_window > 0.0:
 		add += engine.stat("attack_on_kill")
 	return maxf(0.0, 1.0 + add)
@@ -545,6 +568,14 @@ func wear_armor(piece: Dictionary) -> Dictionary:
 		for id in raw:
 			if bool(take_mod(str(id)).get("ok", false)):
 				clean["mods"].append(str(id))
+	if clean["mods"].is_empty():
+		# A welded piece never lands bare. If the engine refused every row it
+		# came with, the first row these stacks can still take is welded on in
+		# their place - the catalog's order, not a roll, so a guest mirroring the
+		# host's piece answers the same row off the same stacks.
+		var spare := Mods.first_legal(maxed_mods(), carrier_tags())
+		if not spare.is_empty() and bool(take_mod(spare).get("ok", false)):
+			clean["mods"].append(spare)
 	armor[slot] = clean
 	var rig = body.get("rig") if body != null and is_instance_valid(body) else null
 	if rig != null and is_instance_valid(rig) and rig.has_method("set_armor_piece"):
@@ -554,10 +585,16 @@ func wear_armor(piece: Dictionary) -> Dictionary:
 
 # --- hooks called by the body and the world --------------------------------
 
-## The ability family the body is swinging, read from the hands rather than the
-## catalog id: a staff is staff even though the rig calls its mode "sword", and
-## a two-hander is two_hand even though both hands hold a sword index.
-func melee_family() -> String:
+## Skill hits belong to the performed beat (a shield bash isn't a sword hit).
+## Ordinary dual-wielded swings belong to the wrist that landed the blow.
+func melee_family(hand: String = "right") -> String:
+	var runner = _active_runner()
+	if runner != null:
+		var definition: Dictionary = runner.active_definition
+		var effect: Dictionary = definition.get("effect", {})
+		var kind: String = effect.get("kind", "")
+		if kind in SWEEP_EFFECTS or kind == "backstab":
+			return _effect_family(AbilityRules.type_of(definition), definition)
 	if body == null or not is_instance_valid(body):
 		return "melee"
 	var rig = body.get("rig")
@@ -565,6 +602,12 @@ func melee_family() -> String:
 		return "melee"
 	if bool(rig.get("staff_active")):
 		return "staff"
+	if hand == "left" and rig.has_method("swing_weapon_class"):
+		match str(rig.swing_weapon_class(hand)):
+			"dagger": return "dagger"
+			"greatsword": return "two_hand"
+			"sword", "axe", "blunt": return "sword"
+			_: return "shield" if bool(rig.get("shield_equipped")) else "unarmed"
 	var weapon := str(rig.get("weapon"))
 	if weapon == "bow":
 		return "bow"
@@ -577,16 +620,37 @@ func melee_family() -> String:
 	return "unarmed"
 
 
+## A cord can be worn with any kit. Its Three Strike cuts are generic melee,
+## never sword or staff hits because that happened to be the occupied hand.
+static func _effect_family(family: String, definition: Dictionary) -> String:
+	if family == "any":
+		var effect: Dictionary = definition.get("effect", {})
+		var kind: String = effect.get("kind", "")
+		if kind in SWEEP_EFFECTS or kind == "backstab":
+			return "melee"
+	return family
+
+
 func ability_damage_multiplier(family: String) -> float:
 	if engine == null:
 		return 1.0
-	return maxf(0.0, 1.0 + engine.stat_for(family, "ability_damage_mult"))
+	var runner = _active_runner()
+	var contact := 1.0
+	if runner != null:
+		var definition: Dictionary = runner.active_definition
+		family = _effect_family(family, definition)
+		var effect: Dictionary = definition.get("effect", {})
+		# These cuts pass through on_hit, which pays the withheld share as a
+		# wound. Never pay full contact AND the same deferred damage again.
+		if effect.get("kind", "") in SWEEP_EFFECTS:
+			contact -= engine.stat("melee_delay_share")
+	return maxf(0.0, 1.0 + engine.stat_for(family, "skill_power")) * contact
 
 
 func ability_cooldown_scale(family: String) -> float:
 	if engine == null:
 		return 1.0
-	return maxf(0.1, 1.0 + engine.stat_for(family, "ability_cooldown_mult"))
+	return maxf(0.55, 1.0 + engine.stat_for(family, "ability_cooldown_mult"))
 
 
 func ability_recast_roll(family: String) -> bool:
@@ -596,12 +660,37 @@ func ability_recast_roll(family: String) -> bool:
 func ability_stamina_scale(family: String) -> float:
 	if engine == null:
 		return 1.0
-	return maxf(0.1, 1.0 + engine.stat_for(family, "ability_stamina_mult"))
+	return maxf(0.60, 1.0 + engine.stat_for(family, "ability_stamina_mult"))
+
+
+func _active_runner():
+	var runner = body.get("ability") if is_instance_valid(body) else null
+	return runner if is_instance_valid(runner) and runner.active else null
+
+
+## The scene asks for extras on every cue of a barrage, double cut or wave.
+## Later beats still pay their own pattern, never another upgrade budget.
+func _first_effect() -> bool:
+	var runner = _active_runner()
+	return runner == null or runner.is_first_cue()
 
 
 func ability_cleave(family: String) -> int:
-	return maxi(0, int(round(engine.stat_for(family, "ability_cleave")))) \
-		if engine != null else 0
+	if engine == null:
+		return 0
+	var runner = _active_runner()
+	if runner != null and not runner.is_first_cue():
+		# A travelling thrust shares its victim set across the lane and the
+		# closing strike. Each query needs the same cap on that *one* set.
+		var effect: Dictionary = runner.active_definition.get("effect", {})
+		if not bool(effect.get("path_damage", false)):
+			return 0
+	if runner != null:
+		family = _effect_family(family, runner.active_definition)
+	var extra := int(engine.stat_for(family, "ability_cleave"))
+	# The cue consumer passes the same integer to the strike and its echo.
+	# Split whole bonus bodies between the two rather than doubling them.
+	return extra >> 1 if runner != null and runner.recast_pending else extra
 
 
 func ability_bounces(family: String) -> int:
@@ -625,7 +714,15 @@ func ability_speed_scale(family: String) -> float:
 
 
 func ability_radius(family: String) -> float:
-	return engine.stat_for(family, "ability_radius") if engine != null else 0.0
+	if engine == null:
+		return 0.0
+	var bonus: float = engine.stat_for(family, "ability_radius")
+	var runner = _active_runner()
+	if runner == null or bonus <= 0.0:
+		return bonus
+	# Only widen an existing blast or beam, by at most half its native width.
+	var effect: Dictionary = runner.active_definition.get("effect", {})
+	return minf(bonus, 0.5 * float(effect.get("radius", 0.0)))
 
 
 func ability_spiral(family: String) -> bool:
@@ -634,11 +731,11 @@ func ability_spiral(family: String) -> bool:
 
 func ability_arrow_split(family: String) -> int:
 	return maxi(0, int(round(engine.stat_for(family, "arrow_split")))) \
-		if engine != null else 0
+		if engine != null and _first_effect() else 0
 
 
 func ability_extra_arrow(family: String) -> bool:
-	return engine != null and engine.chance_for(family, "extra_arrow_chance")
+	return engine != null and _first_effect() and engine.chance_for(family, "extra_arrow_chance")
 
 
 func spell_damage_multiplier() -> float:
@@ -666,20 +763,23 @@ func passive_block_roll() -> bool:
 func fire_plan(origin: Vector3, direction: Vector3) -> Dictionary:
 	if engine == null:
 		return {}
-	var plan: Dictionary = engine.on_weapon_fire(ranged_profile, origin, direction)
+	# A regular draw, not a hotbar activation: Spiral Shot works on this
+	# arrow; Focused Force and Overcharge do not.
+	var arrow_power: float = engine.stat_for("bow", "arrow_damage_mult")
+	var plan: Dictionary = engine.on_weapon_fire(ranged_profile, origin, direction, arrow_power)
 	plan["damage_scale"] = float(plan.get("damage_scale", 1.0)) \
-		* conditional_multiplier() * timed_damage_multiplier() \
-		* ability_damage_multiplier("bow")
+		* conditional_multiplier() * timed_damage_multiplier()
 	var base_shots := maxi(1, int(plan.get("shots", 1)))
-	var arrow_split := ability_arrow_split("bow")
-	var extra := 1 if ability_extra_arrow("bow") else 0
+	var arrow_split := int(engine.stat_for("bow", "arrow_split"))
+	var extra := 1 if engine.chance_for("bow", "extra_arrow_chance") else 0
 	plan["split_shots"] = base_shots - 1
 	plan["arrow_split"] = arrow_split
 	plan["shots"] = base_shots + arrow_split + extra
 	plan["pierce"] = int(plan.get("pierce", 0)) + ability_pierce("bow")
 	plan["ricochet"] = int(plan.get("ricochet", 0)) + ability_bounces("bow")
 	plan["homing"] = float(plan.get("homing", 0.0)) + ability_homing("bow")
-	plan["speed"] = float(plan.get("speed", 1.0)) * ability_speed_scale("bow")
+	plan["speed"] = maxf(0.2, 1.0 + engine.stat("projectile_speed_mult")
+		+ engine.stat_for("bow", "ability_speed_mult"))
 	plan["spiral"] = 4.0 if ability_spiral("bow") else 0.0
 	return plan
 
@@ -723,11 +823,18 @@ func spell_plan(base_damage: float, family: String = "staff") -> Dictionary:
 		return {"damage": base_damage, "crit": false, "proc": 1.0}
 	var rolled: Dictionary = engine.roll_crit()
 	var crit := bool(rolled.get("crit", false))
-	var mult := damage_multiplier() * ability_damage_multiplier(family)
-	if family == "staff":
-		mult *= spell_damage_multiplier()
+	# A cast's matching family and spell rows are one pool. Weapon damage
+	# adds to it, never scales it. Keep the first Heavy Caliber whole;
+	# subsequent weapon power (including buffs) approaches +200% in total.
+	var penalty: float = engine.stat("damage_penalty")
+	var power: float = engine.stat("damage_mult") - penalty \
+		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
+	var weapon_bonus := minf(power, 0.35) + EngineScript.soft_bonus(power - 0.35, 1.65)
+	var mult := maxf(0.0, ability_damage_multiplier(family) + weapon_bonus + penalty)
 	return {
-		"damage": base_damage * mult * float(rolled.get("mult", 1.0)),
+		# Price the compact after the soft cap: half damage is half of the
+		# bolt that would have left this particular staff, even on a late floor.
+		"damage": base_damage * mult * float(rolled.get("mult", 1.0)) * engine.stat("compact_damage_factor"),
 		"crit": crit,
 		"proc": float(ranged_profile.get("proc", 1.0)) * proc_multiplier(),
 		"bounces": ability_bounces(family),
@@ -742,47 +849,76 @@ func spell_plan(base_damage: float, family: String = "staff") -> Dictionary:
 ## knows which piece's coefficient it carried.
 func hit_hook(profile: Dictionary = {}) -> Callable:
 	var resolved := profile if not profile.is_empty() else ranged_profile
-	return Callable(self, "projectile_hit").bind(resolved)
+	var style := "thrown" if resolved.get("slot") == Weapons.MELEE else "shaft"
+	var runner = _active_runner()
+	if profile.is_empty() and runner != null:
+		var definition: Dictionary = runner.active_definition
+		if definition.get("effect", {}).get("kind") == "projectile":
+			style = str(definition.get("id"))
+	# Still the same missile after a gate, but no longer this floor's attack.
+	if not is_instance_valid(director) or director.is_client():
+		return Callable()
+	return Callable(self, "projectile_hit").bind(resolved, style, director._floor_serial)
 
 
 ## A ranged projectile landed. Called from the arrow's own damage frame on the
 ## authority only.
 func projectile_hit(target, at: Vector3, damage: float, crit: bool, proc: float,
-		profile: Dictionary = {}) -> void:
-	var resolved := profile if not profile.is_empty() else ranged_profile
-	var ctx := {"kind": "ranged", "target": target, "position": at, "damage": damage,
-		"crit": crit, "proc": proc, "profile": resolved, "is_melee": false}
-	var requests: Array = engine.on_hit(ctx)
-	_execute(requests)
-	if target != null and is_instance_valid(target) and target.get("alive") == false:
-		_kill(ctx)
+		profile: Dictionary, style: String, field: int) -> void:
+	if not is_instance_valid(director) or field != director._floor_serial:
+		return
+	_landed({"kind": "ranged", "target": target, "position": at, "damage": damage,
+		"crit": crit, "proc": proc, "profile": profile, "is_melee": false,
+		"fortune_style": style, "fortune_reach": FortuneStrikes.MISSILE_REACH})
 
 
 ## A melee blow landed. Called by `WarbandBody.note_attack_landed`, which the
 ## shared `Combat` resolver already calls for every cut, cleave and skill arc.
-func melee_hit(target, hand: String, damage: float, crit: bool) -> void:
+func melee_hit(target, hand: String, damage: float, crit: bool, direct_reach: float) -> void:
+	if not is_instance_valid(target) or not is_instance_valid(director) or director.is_client():
+		return
+	var family := melee_family(hand)
 	var ctx := {"kind": "melee", "target": target,
 		"position": target.global_position if target is Node3D else Vector3.ZERO,
 		"damage": damage, "crit": crit, "hand": hand,
-		"family": melee_family(),
+		"family": family,
 		"proc": float(melee_profile.get("proc", 1.0)) * proc_multiplier(),
-		"profile": melee_profile, "is_melee": true}
-	var requests: Array = engine.on_hit(ctx)
-	_execute(requests)
-	if target != null and is_instance_valid(target) and target.get("alive") == false:
+		"profile": melee_profile, "is_melee": true, "fortune_style": family,
+		"fortune_reach": direct_reach}
+	_landed(ctx)
+
+
+func _landed(ctx: Dictionary) -> void:
+	var target = ctx.target
+	if engine == null or ctx.damage <= 0.0 or director.fortune_field(self, target, true) < 0:
+		return
+	if ctx.crit:
+		DamageNumbers.critical(target)
+	# Capture the direct result BEFORE Double Tap or another synchronous
+	# request can finish this body. Only the blow that killed it owns the kill.
+	var died: bool = not target.alive
+	ctx["fortune_direct"] = not died and ctx.fortune_reach > 0.0 and not is_downed()
+	_execute(engine.on_hit(ctx))
+	if died:
 		_kill(ctx)
 
 
 ## A proc's own blow landed. It never rolls another proc, by construction: the
 ## fan-out is one deep.
 func proc_hit(target, died: bool, damage: float) -> void:
-	if died and target != null and is_instance_valid(target):
+	if died and is_instance_valid(director) and director.fortune_field(self, target, true) >= 0:
 		_kill({"kind": "proc", "target": target,
 			"position": target.global_position if target is Node3D else Vector3.ZERO,
 			"damage": damage, "proc": 0.0, "is_melee": false})
 
 
 func _kill(ctx: Dictionary) -> void:
+	var target = ctx.target
+	if not is_instance_valid(target) or target.get("alive") != false or target.has_meta(&"run_kill_booked"):
+		return
+	if "last_hitter" in target and int(target.last_hitter) != int(body.slot):
+		return
+	target.set_meta(&"run_kill_booked", true)
 	kills += 1
 	# A kill is the trigger the temporary rows read: Ring Of Fury and Adrenaline
 	# Amulet both start their window here.
@@ -792,12 +928,9 @@ func _kill(ctx: Dictionary) -> void:
 	# A body that lost its head or was opened in two counts as gibbed; the mob
 	# classes carry that as the killing blow's own note (`_sever` for a head,
 	# `_split` for a body cut in two), never as a boolean.
-	var gibbed := false
-	var target = ctx.get("target")
-	if target != null and is_instance_valid(target):
-		var sever: Variant = target.get("_sever")
-		var split: Variant = target.get("_split")
-		gibbed = (sever is Vector3 and (sever as Vector3) != Vector3.ZERO) or (split is Vector3 and (split as Vector3) != Vector3.ZERO)
+	var sever: Variant = target.get("_sever")
+	var split: Variant = target.get("_split")
+	var gibbed := (sever is Vector3 and (sever as Vector3) != Vector3.ZERO) or (split is Vector3 and (split as Vector3) != Vector3.ZERO)
 	ctx["gibbed"] = gibbed
 	var requests: Array = engine.on_kill(ctx)
 	_execute(requests)
@@ -840,7 +973,7 @@ func _pool_loss(amount: float) -> void:
 		return
 	var floor_pool: float = maxf(MIN_POOL, _base_max_health * MIN_POOL / 100.0)
 	var next: float = maxf(floor_pool, float(body.max_health) - amount)
-	if absf(next - float(body.max_health)) <= 0.001:
+	if next >= float(body.max_health) - 0.001:
 		return
 	_pool_debt += float(body.max_health) - next
 	body.max_health = next
@@ -885,4 +1018,7 @@ func _execute(requests: Array) -> void:
 	if requests.is_empty() or director == null:
 		return
 	for request in requests:
-		director.execute_effect(self, request)
+		if request.get("kind") == "fortune_strikes":
+			_fortune.enqueue(self, request)
+		else:
+			director.execute_effect(self, request)

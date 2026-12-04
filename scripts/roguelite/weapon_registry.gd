@@ -1,7 +1,6 @@
 class_name WeaponUnlockRegistry
 extends RefCounted
-## The roguelite armory: one definition per weapon the Unlock Totem can open and
-## the Weapon Rack can hand out.
+## The roguelite armory: stats, hand and permanent unlock price for every weapon.
 ##
 ## The catalog of *pieces* is `PlayerState.ITEMS` (`bow_short`, `sword_great`,
 ## `axe_makeshift`, ...), and it stays the one source of names, prices and
@@ -92,8 +91,8 @@ const AUTHORED := {
 		"knockback": 0.7, "gore": 0.8, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 4,
 		"description": "A crank-fed repeater: light bolts, wide spread, and the " +
-"fastest trigger in the armory - a click a bolt, and the drum feeds the next. " +
-"Built to feed On-Hit chains. 0.5x proc.",
+"fastest trigger in the armory - hold the button and the drum feeds bolt after " +
+"bolt. Built to feed On-Hit chains. 0.5x proc.",
 	},
 	"axe_makeshift": {
 		"slot": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "throwing_axe",

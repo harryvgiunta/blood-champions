@@ -1,0 +1,31 @@
+FORGE — SOURCE AND PROVENANCE
+
+Applies only to assets/audio/sfx/forge/{stem}_01.ogg through _03.ogg, not
+the legacy sliced recordings in sibling directories. These are original
+procedural compositions for Blood Champions. There are no recorded samples,
+third-party sound clips, downloaded data, pretrained models, or audio from
+other games. Wood, leather, iron, breath, etc. are timbral descriptions.
+
+Reusable source: tools/forge_combat_foley.py contains the complete synthesis
+and performances. It starts with numbers only: noise shaped by moving bands,
+granular friction, damped inharmonic bodies, recirculated noise strings,
+irregular cavity-filtered pulses and short early reflections. Take numbers
+select hand-designed articulations; a per-stem/per-take seed fixes the
+individual particles, excitation and material variation.
+
+Rebuild from the project root with Python, NumPy, SciPy, FFmpeg (libvorbis)
+and ffprobe on PATH:
+
+    python tools/forge_combat_foley.py
+
+manifest.json is written with the Oggs, not estimated in advance. Each cue
+has its performance description, seed, encoded stream duration, decoded
+sample peak, whole-file RMS, peak-to-RMS crest and file SHA-256. Encoders
+and numerical libraries may differ across versions; the manifest identifies
+the build toolchain. No network or runtime synthesis is required.
+
+Add --mosaic to the same command to audition decoded takes at their intended
+relative source levels. Play .runtime/forge/audition.wav; audition.tsv lists
+start times. There are three adjacent takes per gesture, then a longer gap
+before the next gesture. The mosaic and its index are QA only. Runtime loads
+individual 48 kHz mono Vorbis files without a baked pan or long hall tail.

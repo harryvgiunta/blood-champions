@@ -1,6 +1,6 @@
 extends SceneTree
 ## Boots the real world, stands the party on the first island and writes its
-## frames: the Town Hub with the rack and the portal, the rack's page, and the
+## frames: Hearthstead, the walk-in Armory, and the
 ## island under a live wave. Art-direction verification only - this script
 ## changes nothing and the files it writes are gitignored.
 ##
@@ -30,14 +30,14 @@ func _run(scene: Node) -> void:
 	_capture(TOWN_OUT)
 	var town = scene.get("town")
 	if town != null:
-		# A page owns the pointer for it, so the frame behind it is no aim frame.
-		PointerGate.preview_aim = false
-		town._open_forge("rack")
+		var visitor = scene.controller.active_body()
+		visitor.teleport_to(town.service_point("armory_enter"), 0.0)
+		scene._try_interact()
 		for _frame in 20:
 			await process_frame
-		_capture("res://.runtime/capture_rogue_rack.png")
-		town.forge_panel.close_panel()
-		PointerGate.preview_aim = true
+		_capture("res://.runtime/capture_rogue_armory.png")
+		visitor.teleport_to(town.service_point("armory_exit"), 0.0)
+		scene._try_interact()
 	var run = scene.get("roguelite")
 	if run != null:
 		run.start_run()
@@ -89,6 +89,13 @@ func _run(scene: Node) -> void:
 		if scene.get("bodies").size() > 0:
 			var viewer = scene.get("bodies")[0]
 			# Framed from the middle gate's own lintel, wherever the island put it.
+			# Capture the rewarded view, not an empty point on an unclaimed floor.
+			for serial in run._owed_chests.keys():
+				var box: Node3D = run.prop_for_serial(serial)
+				viewer.global_position = box.global_position + Vector3.BACK * 1.8
+				run._open_chest(serial, viewer)
+				if not run._offers_for(serial, 1).is_empty():
+					run.choose_draft(1, serial, 0)
 			var gate_at := Vector3.ZERO
 			for prop in run._props:
 				if is_instance_valid(prop) \
@@ -100,9 +107,9 @@ func _run(scene: Node) -> void:
 		for _frame in 45:
 			await process_frame
 		_capture("res://.runtime/capture_rogue_gates.png")
-		# The island's furniture and the draft window: clear the last island,
-		# walk the body to the chest and open the board it offers.
-		run.level_cleared = true
+		# A fresh reward board for the world-space plaque shot.
+		run._clear_stage_props()
+		run.level_cleared = false
 		run._clear_level()
 		for _frame in 30:
 			await process_frame

@@ -139,11 +139,6 @@ func _emit_error() -> void:
 	push_error("LOGGING_PROBE_ERROR")
 
 
-func _emit_script_error() -> void:
-	var value: Variant = null
-	value.missing_method()
-
-
 func _cleanup_probe_files() -> void:
 	for sid in ["logging_probe_dead", "logging_probe_live", "logging_probe_clean", "logging_probe_foreign"]:
 		for suffix in [".jsonl", ".log", ".meta.json", ".active.json", ".reported.json"]:
@@ -289,7 +284,6 @@ func run() -> void:
 	# Warnings, errors and script errors carry the GDScript stack.
 	_emit_warning()
 	_emit_error()
-	_emit_script_error()
 	var immediate := FileAccess.get_file_as_string(str(info.jsonl_path))
 	check(immediate.contains("LOGGING_PROBE_ERROR"), "An error line is flushed before the next frame")
 	push_error("LOGGING_PROBE_IMMEDIATE")
@@ -307,11 +301,6 @@ func run() -> void:
 	check(not frames.is_empty(), "The error carries structured frames")
 	if not frames.is_empty():
 		check(str(frames[0].get("file", "")).contains("logging_regression.gd"), "The frame names the calling test file")
-	var script_error := _find(records, "msg", "Invalid call. Nonexistent function 'missing_method' in base 'Nil'.")
-	check(script_error.get("sev", "") == "script_error", "A runtime script error is captured")
-	check(int(script_error.get("error_type", -1)) == 2, "The runtime error type is ERROR_TYPE_SCRIPT")
-	check(Array(script_error.get("frames", [])).size() >= 2, "The runtime error stack reaches its caller")
-	check(str(script_error.get("backtrace", "")).contains("_emit_script_error"), "The runtime backtrace names the failing function")
 
 	# The heartbeat marker names the sampled state and the recent errors.
 	log.force_sample()
@@ -448,10 +437,16 @@ func run() -> void:
 			"A session is reported only once")
 
 	# A real clean child writes its clean end record and is not reported.
-	var clean_pid := _spawn_child(["--mode=clean"])
-	check(clean_pid > 0, "The clean child starts")
-	var clean_exited: bool = await _wait_pid(clean_pid, 20.0)
-	check(clean_exited, "The clean child exits")
+	# Exercise the deliberately broken script in its own process. No runtime
+	# error in the parent (or a second fault in the child) is expected.
+	var clean_output: Array = []
+	var child_args := PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script", CHILD, "--", "--mode=clean"])
+	var child_code := OS.execute(OS.get_executable_path(), child_args, clean_output, true)
+	var transcript := "\n".join(clean_output)
+	var pid_line := transcript.find("LOGGING_CLEAN_PID=")
+	var clean_pid := transcript.substr(pid_line).get_slice("\n", 0).trim_prefix("LOGGING_CLEAN_PID=").to_int() if pid_line >= 0 else -1
+	check(child_code == 0 and clean_pid > 0, "The child exits after recording its recoverable script error")
+	check(transcript.count("SCRIPT ERROR:") == 1, "The fixture emitted just the one intentional script error")
 	var clean_sid := _session_for_pid(clean_pid)
 	check(not clean_sid.is_empty(), "The clean child's session is found")
 	if not clean_sid.is_empty():
@@ -462,6 +457,11 @@ func run() -> void:
 			check(str(clean_marker.get("end_reason", "")) == "clean_exit", "The clean marker names the exit")
 		var clean_records := _run_records(log.sessions_dir().path_join(clean_sid + ".jsonl"))
 		check(not clean_records.is_empty(), "The clean child wrote a session")
+		var script_error := _find(clean_records, "msg", "Invalid call. Nonexistent function 'missing_method' in base 'Nil'.")
+		check(script_error.get("sev", "") == "script_error" and int(script_error.get("error_type", -1)) == 2,
+			"The logger recorded the engine's actual script fault and severity")
+		check(Array(script_error.get("frames", [])).size() >= 2 and str(script_error.get("backtrace", "")).contains("_emit_script_error"),
+			"The runtime backtrace reaches the failing call site and its caller")
 		if not clean_records.is_empty():
 			var last_record: Dictionary = clean_records[clean_records.size() - 1]
 			check(str(last_record.get("k", "")) == "session_end", "The clean child ends with session_end")

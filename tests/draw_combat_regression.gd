@@ -11,6 +11,24 @@ var speeds: Array[float] = []
 var rig
 var combat
 
+class ContactMarker extends CharacterBody3D:
+	var alive := true
+	var hits := 0
+	var health := 500.0
+
+	func _ready() -> void:
+		collision_layer = 2
+		collision_mask = 0
+		var shape := CollisionShape3D.new()
+		var sphere := SphereShape3D.new()
+		sphere.radius = 0.09
+		shape.shape = sphere
+		add_child(shape)
+
+	func take_damage(amount: float, _source: int, _headshot: bool) -> void:
+		health -= amount
+		hits += 1
+
 func _initialize() -> void:
 	call_deferred("run")
 
@@ -27,6 +45,54 @@ func advance(seconds: float) -> void:
 		rig.advance_animation(delta)
 		combat.advance(delta)
 		remaining -= delta
+
+## Mark the midpoint of a dry stroke with a small real collider and put its
+## twin at the exact same bearing, below the swept steel. A fan centred on the
+## actor would hit both; a second clip event would count the first one twice.
+func check_measured_contacts(holder: Node3D) -> void:
+	var bearer := ContactMarker.new()
+	holder.add_child(bearer)
+	bearer.collision_layer = 0
+	combat.actor = bearer
+	combat.set_aim(Vector3(0,1.2,-10))
+	rig.set_weapon("sword")
+	for size in [0,2]:
+		rig.set_sword(size)
+		advance(1.25)
+		var variant := "hewing_cut" if size == 2 else "rising_return"
+		check(combat.begin_melee("right",variant),"The authority accepts %s" % variant)
+		var duration: float = rig.melee_seconds("right")
+		advance(duration*0.50)
+		var base: Vector3 = rig.get_blade_base()
+		var at := base.lerp(rig.get_blade_tip(),0.68)
+		advance(duration)
+		var on_edge := ContactMarker.new()
+		var below := ContactMarker.new()
+		on_edge.position = at
+		below.position = Vector3(at.x,0.12,at.z)
+		holder.add_child(on_edge)
+		holder.add_child(below)
+		await physics_frame
+		await physics_frame
+		check(combat.begin_melee("right",variant),"%s can be deliberately repeated" % variant)
+		advance(duration*0.26)
+		check(on_edge.hits == 0,"The chamber has no damage")
+		advance(duration)
+		check(on_edge.hits == 1 and below.hits == 0,
+			"%s sweeps the marked steel once; the collider below it is missed (%d/%d)" % [variant,on_edge.hits,below.hits])
+		check(combat.begin_melee("right",variant),"Begin the guard interrupt")
+		advance(duration*0.15)
+		check(combat.start_block(Vector3.FORWARD,true) and not rig.is_melee(),"Guard takes the hands during the load")
+		advance(duration)
+		combat.stop_block()
+		check(on_edge.hits == 1,"The cancelled stroke cannot spend a future hit")
+		combat.damage_enabled = false
+		check(combat.begin_melee("right",variant),"The same stroke can play presentation only")
+		advance(duration+0.1)
+		check(on_edge.hits == 1,"Replica steel cannot deal damage")
+		combat.damage_enabled = true
+		on_edge.free()
+		below.free()
 
 func run() -> void:
 	var holder := Node3D.new()
@@ -168,6 +234,7 @@ func run() -> void:
 	on_string = string_hand.distance_to(rig.active_bow.get_nock_position())
 	check(on_quiver < 0.10, "and the authored hand is in the quiver at the same beat (%.3f m)" % on_quiver)
 	check(on_string > 0.30, "with the string bare (%.3f m)" % on_string)
+	await check_measured_contacts(holder)
 	holder.queue_free()
 	await process_frame
 	print("DRAW_COMBAT_REGRESSION checks=",checks," failures=",failures)

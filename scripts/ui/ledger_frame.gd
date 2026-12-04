@@ -45,15 +45,18 @@ func _init() -> void:
 func _ready() -> void:
 	_build()
 	_apply()
-	set_process(true)
+	visibility_changed.connect(_update_pointer_clock)
+	_update_pointer_clock()
+
+
+func _update_pointer_clock() -> void:
+	set_process(is_visible_in_tree())
 
 
 func _process(_delta: float) -> void:
 	# A window on screen is a window that owns the pointer: the OS cursor must be
 	# back the moment a menu is up, whatever the scene's input mode was. Hidden
 	# frames cost nothing; a closed menu releases the pointer to the scene again.
-	if not is_visible_in_tree():
-		return
 	if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 

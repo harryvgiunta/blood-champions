@@ -1,302 +1,209 @@
 extends Node3D
-## Short-lived additive ribbon that follows a rig's equipped right-hand blade.
-##
-## `AbilityFx.blade_trail` owns the instance; the ability cues only ask for a
-## duration, so the spin, the double slash and the lunge share one look. The node
-## samples the rig's public blade base/tip every physics frame and keeps a short
-## window of that sweep (SAMPLE_WINDOW), which is drawn as two thin strips near
-## the tip: a narrow bright leading edge and a wider faint halo. Nothing spans
-## base to tip, and the peak alpha is a third of white, so the result reads as a
-## quick steel swish instead of a sail. It reads the rig and never damages,
-## edits or reparents anything on it.
+## A short wake on the outer part of the actual weapon. Normal cuts supply the
+## rig's strike-window substeps; skill cues sample the same hand's sockets.
+## Both routes share one ribbon per hand and never draw a projected damage arc.
 
 const Perf = preload("res://scripts/perf_probe.gd")
+const MAX_TRAILS := 20
+const MAX_SAMPLES := 16
+const WINDOW := 0.078
+const HEAT_SECONDS := 0.085
+const RIGHT_KEY := &"_blade_wake_right"
+const LEFT_KEY := &"_blade_wake_left"
+const STEEL := Color("a4c6d0")
+const HONEY := Color("ffbd67")
+const IVORY := Color("fff4cd")
 
-const SAMPLE_WINDOW := 0.11
-const MAX_SAMPLES := 24
-const LINGER := 0.18
-const TELEPORT_DISTANCE := 2.5
-const CORE_WIDTH := 0.055
-const HALO_WIDTH := 0.17
-const CORE_TINT := Color(0.60, 0.86, 1.0)
-const HEAD_TINT := Color(1.0, 0.87, 0.58)
+static var _material: StandardMaterial3D
+static var _live := 0
 
-static var _dot_texture: Texture2D
-
-var _rig
-var _color := Color("e9f2ff")
-## Which blade this swish follows: the right hand's unless a caller names the
-## off hand (a dual-wield cut trails the hand that threw it).
+var _rig: Node3D
 var _hand := "right"
-var _remaining := 0.0
-var _stopped := 0.0
+var _tint := STEEL
+var _wood := false
+var _skill_left := 0.0
+var _heat := 0.0
 var _clock := 0.0
 var _bases := PackedVector3Array()
 var _tips := PackedVector3Array()
-var _ages := PackedFloat32Array()
-var _mesh := ImmediateMesh.new()
-var _view: MeshInstance3D
-var _sparks: CPUParticles3D
-var _spark_ramp := Gradient.new()
+var _times := PackedFloat32Array()
+var _travel := PackedFloat32Array()
+var _mesh: ImmediateMesh
 
 
-func _ready() -> void:
-	_build_view()
+static func _key(hand: String) -> StringName:
+	return LEFT_KEY if hand == "left" else RIGHT_KEY
 
 
-## Called by AbilityFx right after the node is parented. `hand` names the blade
-## the swish belongs to: a dual pair swings two, and each cut should trail the
-## hand that threw it.
+static func _existing(rig: Node3D, hand: String):
+	if not rig.has_meta(_key(hand)):
+		return null
+	var trail = rig.get_meta(_key(hand))
+	return trail if is_instance_valid(trail) and not trail.is_queued_for_deletion() else null
+
+
+## Called before the resolver looks for victims: a miss still cuts the air,
+## but only a paid contact can give it the brighter, broader leading edge.
+static func sweep(rig: Node3D, hand: String, base_from: Vector3, tip_from: Vector3,
+		base: Vector3, tip: Vector3) -> void:
+	if not rig.is_inside_tree():
+		return
+	var trail = _existing(rig, hand)
+	if trail == null:
+		if _live >= MAX_TRAILS or tip_from.distance_squared_to(tip) < 0.0001:
+			return
+		trail = new()
+		rig.add_child(trail)
+		trail._bind(rig, hand)
+	trail._push(base_from, tip_from)
+	trail._push(base, tip)
+
+
+static func landed(rig: Node3D, hand: String) -> void:
+	var trail = _existing(rig, hand)
+	if trail != null:
+		trail._heat = HEAT_SECONDS
+
+
+## AbilityFx parents the cue before calling start. A second cue renews the
+## existing ribbon instead of stacking another surface over the same steel.
 func start(rig, seconds: float, color: Color, hand: String = "right") -> void:
+	var existing = _existing(rig, hand)
+	var hold := clampf(seconds, 0.05, 3.0)
+	if existing != null:
+		existing._skill_left = maxf(existing._skill_left, hold)
+		existing._tint = STEEL.lerp(color, 0.55)
+		queue_free()
+		return
+	if _live >= MAX_TRAILS:
+		queue_free()
+		return
+	_bind(rig, hand)
+	_skill_left = hold
+	_tint = STEEL.lerp(color, 0.55)
+	_push(rig.get_blade_base(hand), rig.get_blade_tip(hand))
+
+
+func _bind(rig: Node3D, hand: String) -> void:
 	_rig = rig
-	_color = color
-	_hand = "left" if hand == "left" else "right"
-	_remaining = clampf(seconds, 0.05, 3.0)
-	_build_view()
-	_build_sparks()
-	if _sparks != null:
-		_sparks.emitting = _remaining > 0.0
-
-
-func _physics_process(delta: float) -> void:
-	Perf.begin("fx.trail")
-	_follow_blade(delta)
-	Perf.end()
-
-
-func _follow_blade(delta: float) -> void:
-	if not is_instance_valid(_rig) or not _rig.has_method("get_blade_base") \
-			or not _rig.has_method("get_blade_tip"):
-		queue_free()
-		return
-	_clock += delta
-	if _remaining > 0.0:
-		_remaining -= delta
-		_sample()
-		if _remaining <= 0.0:
-			_stopped = 0.0
-	elif _stopped > SAMPLE_WINDOW + LINGER:
-		queue_free()
-		return
-	else:
-		_stopped += delta
-	_prune()
-	_rebuild()
-	_update_sparks()
-
-
-## Glints only while the blade is actually travelling, so a held blade does not
-## keep leaking sparks.
-func _update_sparks() -> void:
-	if not is_instance_valid(_sparks):
-		return
-	var count := _tips.size()
-	if count <= 0:
-		_sparks.emitting = false
-		return
-	_sparks.global_position = _tips[count - 1]
-	var moving := count > 1 and _tips[count - 1].distance_to(_tips[count - 2]) > 0.012
-	_sparks.emitting = moving and _remaining > 0.0
-
-
-func _sample() -> void:
-	var base: Vector3 = _rig.get_blade_base(_hand)
-	var tip: Vector3 = _rig.get_blade_tip(_hand)
-	if not base.is_finite() or not tip.is_finite():
-		return
-	if base.distance_squared_to(tip) < 0.0001:
-		return
-	if _bases.size() > 0 and _bases[_bases.size() - 1].distance_squared_to(base) \
-			> TELEPORT_DISTANCE * TELEPORT_DISTANCE:
-		_bases.clear()
-		_tips.clear()
-		_ages.clear()
-	_bases.append(base)
-	_tips.append(tip)
-	_ages.append(_clock)
-	while _bases.size() > MAX_SAMPLES:
-		_bases.remove_at(0)
-		_tips.remove_at(0)
-		_ages.remove_at(0)
-
-
-func _prune() -> void:
-	var cut := 0
-	while cut < _ages.size() and _clock - _ages[cut] > SAMPLE_WINDOW:
-		cut += 1
-	if cut > 0:
-		_bases = _bases.slice(cut)
-		_tips = _tips.slice(cut)
-		_ages = _ages.slice(cut)
-
-
-## 1.0 for the newest sample, 0.0 once a sample has left the window.
-func _fade(index: int) -> float:
-	return clampf(1.0 - (_clock - _ages[index]) / SAMPLE_WINDOW, 0.0, 1.0)
-
-
-func _rebuild() -> void:
-	_mesh.clear_surfaces()
-	var count := _bases.size()
-	if count < 2:
-		return
-	_surface(count, true)
-	_surface(count, false)
-
-
-## One strip hugging the tip: `core` is the narrow bright edge, otherwise the
-## wider faint halo. Both narrow and dim as samples age, so only a crescent
-## near the current tip survives.
-func _surface(count: int, core: bool) -> void:
-	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for index in count - 1:
-		_strip_quad(index, count, core)
-	_mesh.surface_end()
-
-
-func _strip_quad(index: int, count: int, core: bool) -> void:
-	var fade_a := _fade(index)
-	var fade_b := _fade(index + 1)
-	var inner_a := _inner_point(index, core, fade_a)
-	var outer_a := _outer_point(index, core)
-	var inner_b := _inner_point(index + 1, core, fade_b)
-	var outer_b := _outer_point(index + 1, core)
-	var color_inner_a := _strip_color(fade_a, core, false, index, count)
-	var color_outer_a := _strip_color(fade_a, core, true, index, count)
-	var color_inner_b := _strip_color(fade_b, core, false, index + 1, count)
-	var color_outer_b := _strip_color(fade_b, core, true, index + 1, count)
-	_mesh.surface_set_color(color_inner_a)
-	_mesh.surface_add_vertex(inner_a)
-	_mesh.surface_set_color(color_outer_a)
-	_mesh.surface_add_vertex(outer_a)
-	_mesh.surface_set_color(color_inner_b)
-	_mesh.surface_add_vertex(inner_b)
-	_mesh.surface_set_color(color_outer_b)
-	_mesh.surface_add_vertex(outer_b)
-	_mesh.surface_set_color(color_outer_a)
-	_mesh.surface_add_vertex(outer_a)
-	_mesh.surface_set_color(color_outer_b)
-	_mesh.surface_add_vertex(outer_b)
-	_mesh.surface_set_color(color_inner_b)
-	_mesh.surface_add_vertex(inner_b)
-
-
-## Inner (hilt-side) edge of the strip: pulled in toward the tip as it ages.
-func _inner_point(index: int, core: bool, fade: float) -> Vector3:
-	var base := _bases[index]
-	var tip := _tips[index]
-	var axis := tip - base
-	if axis.length_squared() < 0.000001:
-		return tip
-	var width := (CORE_WIDTH if core else HALO_WIDTH) * (0.30 + 0.70 * fade)
-	return tip - axis.normalized() * width
-
-
-func _outer_point(index: int, core: bool) -> Vector3:
-	var base := _bases[index]
-	var tip := _tips[index]
-	var axis := tip - base
-	if axis.length_squared() < 0.000001:
-		return tip
-	return tip + axis.normalized() * (0.01 if core else 0.03)
-
-
-## Steel-cyan body with a faint gold leading edge on the newest samples. Peak
-## alpha stays well under half so additive stacking never blows out to white.
-func _strip_color(fade: float, core: bool, leading: bool, index: int, count: int) -> Color:
-	var head := clampf(1.0 - float(count - 1 - index) / 3.0, 0.0, 1.0)
-	var tint := CORE_TINT.lerp(HEAD_TINT, 0.42 * head * fade)
-	tint = tint.lerp(_color, 0.25)
-	if core:
-		tint.a = (0.34 if leading else 0.10) * pow(fade, 1.5)
-	else:
-		tint.a = (0.075 if leading else 0.02) * pow(fade, 2.2)
-	return tint
-
-
-func _build_view() -> void:
-	if _view != null:
-		return
+	_hand = hand
+	rig.set_meta(_key(hand), self)
+	_live += 1
+	_wood = rig.has_method("swing_weapon_class") and rig.call("swing_weapon_class", hand) in ["blunt", "staff"]
 	top_level = true
 	global_transform = Transform3D.IDENTITY
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	material.disable_receive_shadows = true
-	_view = MeshInstance3D.new()
-	_view.name = "Ribbon"
-	_view.mesh = _mesh
-	_view.material_override = material
-	_view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_view)
+	if _material == null:
+		_material = StandardMaterial3D.new()
+		_material.vertex_color_use_as_albedo = true
+		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_mesh = ImmediateMesh.new()
+	var view := MeshInstance3D.new()
+	view.name = "Ribbon"
+	view.mesh = _mesh
+	view.material_override = _material
+	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(view)
 
 
-## Small, sparse steel glints flung off the tip while the blade is moving.
-func _build_sparks() -> void:
-	if _sparks != null:
+func _exit_tree() -> void:
+	if _mesh != null:
+		_live -= 1
+		if is_instance_valid(_rig) and _rig.has_meta(_key(_hand)) and _rig.get_meta(_key(_hand)) == self:
+			_rig.remove_meta(_key(_hand))
+
+
+func _push(base: Vector3, tip: Vector3) -> void:
+	if not base.is_finite() or not tip.is_finite() or base.distance_squared_to(tip) < 0.001:
 		return
-	_spark_ramp.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
-	_spark_ramp.colors = PackedColorArray([
-		Color(1.0, 0.99, 0.95, 0.9),
-		Color(_color.r, _color.g, _color.b, 0.45),
-		Color(_color.r * 0.7, _color.g * 0.8, _color.b, 0.0),
-	])
-	_sparks = CPUParticles3D.new()
-	_sparks.name = "TipSparks"
-	_sparks.amount = 10
-	_sparks.lifetime = 0.22
-	_sparks.one_shot = false
-	_sparks.explosiveness = 0.0
-	_sparks.local_coords = false
-	_sparks.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	_sparks.emission_sphere_radius = 0.02
-	_sparks.direction = Vector3.UP
-	_sparks.spread = 180.0
-	_sparks.gravity = Vector3(0.0, -3.4, 0.0)
-	_sparks.initial_velocity_min = 0.25
-	_sparks.initial_velocity_max = 1.1
-	_sparks.damping_min = 0.8
-	_sparks.damping_max = 1.8
-	_sparks.scale_amount_min = 0.5
-	_sparks.scale_amount_max = 1.0
-	_sparks.color_ramp = _spark_ramp
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.075, 0.075)
-	var material := StandardMaterial3D.new()
-	material.albedo_texture = _soft_dot()
-	material.vertex_color_use_as_albedo = true
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	material.billboard_keep_scale = true
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	material.disable_receive_shadows = true
-	quad.material = material
-	_sparks.mesh = quad
-	_sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_sparks.emitting = false
-	add_child(_sparks)
+	var arc := 0.0
+	if not _tips.is_empty():
+		var step := _tips[-1].distance_to(tip)
+		# Do not draw a line through a blink, a weapon swap or an idle hold.
+		if _clock - _times[-1] > WINDOW or step > 1.6 or _bases[-1].distance_squared_to(base) > 1.0:
+			_bases.clear()
+			_tips.clear()
+			_times.clear()
+			_travel.clear()
+		elif step < 0.008:
+			return
+		else:
+			arc = _travel[-1] + step
+	if _tips.size() == MAX_SAMPLES:
+		_bases.remove_at(0)
+		_tips.remove_at(0)
+		_times.remove_at(0)
+		_travel.remove_at(0)
+	_bases.append(base)
+	_tips.append(tip)
+	_times.append(_clock)
+	_travel.append(arc)
 
 
-## Cached radial dot so the glints read as light instead of faceted splinters.
-static func _soft_dot() -> Texture2D:
-	if _dot_texture != null:
-		return _dot_texture
-	var size := 48
-	var image := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	image.fill(Color(1.0, 1.0, 1.0, 0.0))
-	var centre := (float(size) - 1.0) * 0.5
-	for y in size:
-		for x in size:
-			var offset := Vector2(float(x) - centre, float(y) - centre) / centre
-			var radial := clampf(1.0 - offset.length(), 0.0, 1.0)
-			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, radial * radial * (3.0 - 2.0 * radial)))
-	image.generate_mipmaps()
-	_dot_texture = ImageTexture.create_from_image(image)
-	return _dot_texture
+func _process(delta: float) -> void:
+	if not is_instance_valid(_rig) or not _rig.is_inside_tree():
+		queue_free()
+		return
+	if _skill_left > 0.0:
+		_skill_left -= delta
+		_push(_rig.call("get_blade_base", _hand), _rig.call("get_blade_tip", _hand))
+	if (_times.is_empty() or _clock - _times[-1] >= WINDOW) and _skill_left <= 0.0:
+		queue_free()
+		return
+	Perf.begin("fx.trail")
+	_draw_ribbon()
+	Perf.end()
+	_clock += delta
+	_heat = maxf(0.0, _heat - delta)
+
+
+## Two bands share a ridge: a broad wash fading inwards and a very narrow
+## incision at the tip. The tail is clipped *between* samples, so the swish
+## has the same length cap even on a fast cut. No tip particles or lights.
+func _draw_ribbon() -> void:
+	_mesh.clear_surfaces()
+	var last := _tips.size() - 1
+	if last < 1 or _clock - _times[last] >= WINDOW:
+		return
+	var heat := _heat / HEAT_SECONDS
+	var blade_length := _tips[last].distance_to(_bases[last])
+	var length_cap := clampf(blade_length * (0.56 + 0.18 * heat), 0.20, 0.74)
+	# Taper even the first two samples, before the swipe has filled its window.
+	length_cap = minf(length_cap, maxf(_travel[last] - _travel[0], 0.00001))
+	var width := minf(blade_length * 0.29, 0.22) * (0.80 + 0.45 * heat)
+	var tint := Color("b69c7e") if _wood else _tint
+	var hot := tint.lerp(HONEY, 0.42 + 0.45 * heat).lerp(IVORY, 0.40 + 0.36 * heat)
+	var head_life := clampf(1.0 - (_clock - _times[last]) / WINDOW, 0.0, 1.0)
+	var strength := head_life * (0.57 if _wood else 0.80) * (0.81 + 0.19 * heat)
+	for edge in 2:
+		_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for i in range(last, -1, -1):
+			var age := (_clock - _times[i]) / WINDOW
+			var distance_share := (_travel[last] - _travel[i]) / length_cap
+			var tail := maxf(age, distance_share) >= 1.0
+			var tip := _tips[i]
+			var base := _bases[i]
+			if tail:
+				var time_span := _times[i + 1] - _times[i]
+				var t := clampf((_clock - WINDOW - _times[i]) / maxf(time_span, 0.00001), 0.0, 1.0)
+				var arc_span := _travel[i + 1] - _travel[i]
+				t = maxf(t, clampf((_travel[last] - length_cap - _travel[i]) / maxf(arc_span, 0.00001), 0.0, 1.0))
+				tip = tip.lerp(_tips[i + 1], t)
+				base = base.lerp(_bases[i + 1], t)
+			var life := 1.0 - smoothstep(0.0, 1.0, maxf(age, distance_share))
+			var across := (base - tip).normalized() * width * life
+			var light := tint.lerp(hot, life * life)
+			_vertex(tip + across * (0.17 if edge else 1.0), light, strength * life * (0.40 if edge else 0.0))
+			_vertex(tip + across * (0.0 if edge else 0.17), light, strength * life * (1.0 if edge else 0.40))
+			if tail:
+				break
+		_mesh.surface_end()
+
+
+func _vertex(point: Vector3, color: Color, alpha: float) -> void:
+	color.a = alpha
+	_mesh.surface_set_color(color)
+	_mesh.surface_add_vertex(point)

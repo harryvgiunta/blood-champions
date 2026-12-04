@@ -1,48 +1,25 @@
 extends SceneTree
-## The goatman's fire: the three casts the Hollow's demons throw, and the beam
-## its watcher caster carries, on their own cooldowns, through the victim's own
-## `take_damage`.
-##
-## What this owns: the numbers in `demon_fire.gd`'s table; which spells the
-## master and a keeper carry; a fireball that really flies (so it can be walked
-## out of) and blasts for its damage on arrival; a breath that only burns what
-## stands inside its cone; a patch that ticks, stops when the party steps out of
-## it and frees itself; a stagger that takes the windup and the spell with it; a
-## body already on the ground that fire will not finish; a replica that spawns
-## nothing of its own; and the melee the boss already had - the same damage, reach
-## and shut-window rule, unchanged beside the fire.
+## Rehearse the wave's fire on the actual watcher AI, from the spawn order
+## through the tell, release and wound. Only the receiving party records hits.
 
 const DemonFireScript = preload("res://scripts/warband/demon_fire.gd")
-const DevilMob = preload("res://scripts/devil_mob.gd")
+const InfernalMirror = preload("res://scripts/roguelite/infernal_mirror.gd")
+const Director = preload("res://scripts/roguelite/run_director.gd")
+const START := Vector3(0.0, 0.05, 0.0)
 
-## Far outside the town's safe ring: nothing here is protected from a demon.
-const SAFE_OFFSET := Vector3(2000.0, 0.0, 2000.0)
-## The spells parked so a test sees only the one it armed.
-const PARKED := 999.0
-## How long a test waits for one thing to happen (frames at 60 Hz).
-const WATCH_FRAMES := 240
+class Field extends Node3D:
+	var bodies: Array = []
+	var guards: Array = []
 
-var world_root: Node3D
+var world_root: Field
+var director = Director.new()
 var failures := 0
 var checks := 0
 
 
-## What a demon reads off a fighter: is it staggered, is it mid-swing, is its
-## guard up. The test answers all three by hand.
-class Guard extends RefCounted:
-	var stagger_time := 0.0
-	var blocking := false
-	var progress := 1.0
-
-	func melee_progress_for(_hand: String) -> float:
-		return progress
-
-
-## A body to burn. It answers `take_damage` exactly as a warband body does - but
-## here every blow is recorded, so damage that arrived by the wrong road is
-## visible.
+## Every hit is recorded separately: an instant hit, a doubled tick and guest
+## damage must remain distinguishable from the spell doing its proper damage.
 class Target extends CharacterBody3D:
-	var combat := Guard.new()
 	var alive := true
 	var downed := false
 	var health := 100.0
@@ -57,6 +34,9 @@ class Target extends CharacterBody3D:
 
 	func note_attacker(who: Node3D) -> void:
 		attacker = who
+
+	func get_aim_position() -> Vector3:
+		return global_position + Vector3.UP * 1.2
 
 	func total() -> float:
 		var sum := 0.0
@@ -78,20 +58,19 @@ func check(condition: bool, message: String) -> void:
 
 
 func run() -> void:
-	world_root = Node3D.new()
-	world_root.name = "DemonFireTestWorld"
-	root.add_child(world_root)
-	_build_floor()
 	_check_table()
-	await _check_kits()
-	await _check_range()
-	await _check_fireball()
-	await _check_downed()
-	await _check_breath()
-	await _check_embers()
-	await _check_stagger()
-	await _check_replica()
-	await _check_melee_unchanged()
+	# A failed prerequisite returns from its rehearsal. Tear down that whole
+	# field (including sibling effects) before moving on to the next one.
+	for rehearsal in [_check_fireball, _check_wall_fireball, _check_breath, _check_embers, _check_ray,
+			_check_stagger, _check_replica, _check_cavern_boss]:
+		world_root = Field.new()
+		root.add_child(world_root)
+		director.world = world_root
+		_build_floor()
+		await rehearsal.call()
+		world_root.queue_free()
+		await process_frame
+	director.free()
 	print("DEMON_FIRE_REGRESSION checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -142,261 +121,282 @@ func _check_table() -> void:
 		check(str(row.get("shape", "")) in ["projectile", "cone", "hazard", "beam"],
 			"%s is one of the shapes a cast resolves" % spell_id)
 		var reach := float(row.get("range", 0.0))
-		check(DemonFireScript.in_range(row, reach - 0.5)
+		check(DemonFireScript.in_range(row, reach)
 			and not DemonFireScript.in_range(row, reach + 0.5),
 			"%s begins inside its %.0f m and never outside it" % [spell_id, reach])
 
 
-# --- who throws what ------------------------------------------------------
-
-## The master has the whole kit and a keeper the two that answer a party at range;
-## a frontier demon has none at all, which is what makes this an addition.
-func _check_kits() -> void:
-	var keeper = _demon(false, Vector3(40.0, 0.05, 0.0))
-	var kit: Array = keeper.fire_spells()
-	check(kit.size() == 2 and kit.has("fireball") and kit.has("ember_rain"),
-		"a keeper carries the fireball and the embers (%s)" % str(kit))
-	keeper.queue_free()
-	var plain = DevilMob.new()
-	check(plain._fire_kit().is_empty(), "a frontier demon carries no fire")
-	plain.free()
-	await physics_frame
+## The director gives a caster one rite *after* building its rig and orders it
+## to hunt. Never manufacture a kit on a base devil or call _begin_cast by hand.
+func _caster(id: String):
+	var mob = director._build_watcher({"kind": "caster", "species": "hollow_warden",
+		"spell": id}, START, 1.0, 1.0, 1.0, false, true)
+	check(mob.fire_spells() == [id], "the wave caster carries exactly " + id)
+	return mob
 
 
-# --- the fireball ---------------------------------------------------------
-
-## Out of range is no cast: the fireball's 16 m is the demon's own reach for it,
-## however long it can see.
-func _check_range() -> void:
-	var target := _target(Vector3(0.0, 0.0, -24.0))
-	var mob = _demon(true, Vector3(0.0, 0.05, 0.0), target)
-	_arm(mob, "fireball")
-	for frame in 90:
+## Observe the decision, not just a table lookup. The chest coal and ground
+## ring must be there before anything hurts, and persist into the windup.
+func _windup(mob, id: String, frames: int = 30) -> bool:
+	var began := await _wait_until(func() -> bool: return mob.casting(), frames)
+	check(began, "%s starts inside reach (state=%s, kit=%s)" % [id, mob.state, mob.fire_spells()])
+	if not began:
+		return false
+	var row := DemonFireScript.spell(id)
+	check(mob.state == "CAST" and mob.fire_cooldown(id) >= float(row.cooldown) - 0.2,
+		id + " spends its cooldown as the windup opens")
+	var tell: Node3D = mob._cast_tell
+	check(is_instance_valid(tell) and tell.is_visible_in_tree()
+		and not tell.find_children("*", "OmniLight3D", false, false).is_empty()
+		and tell.get_node_or_null("VfxDecal") is MeshInstance3D,
+		id + " warns with a lit coal and a ground ring")
+	for frame in floori(float(row.windup) * Engine.physics_ticks_per_second * 0.75):
 		await physics_frame
-	check(not mob.casting(),
-		"a target 24 m off is outside the fireball's 16 m and no cast begins")
-	check(target.hits.is_empty(), "and nothing is thrown at it")
-	mob.queue_free()
-	target.queue_free()
-	await physics_frame
+	check(mob.casting() and is_instance_valid(tell), id + " holds its tell before release")
+	for body in world_root.bodies:
+		check(body.hits.is_empty(), id + " does no damage during the tell")
+	return true
 
 
-## It winds up, it really flies, and it blasts the point it was loosed at.
 func _check_fireball() -> void:
-	var target := _target(Vector3(0.0, 0.0, -8.0))
-	var mob = _demon(true, Vector3(0.0, 0.05, 0.0), target)
-	var kit: Array = mob.fire_spells()
-	check(kit.size() == 3 and kit.has("hellfire_breath"),
-		"the master carries the whole kit (%s)" % str(kit))
-	_arm(mob, "fireball")
-	check(await _wait_until(func() -> bool: return mob.casting(), WATCH_FRAMES),
-		"a fireball winds up at a target inside its range")
-	check(mob.fire_cooldown("fireball") > 8.0,
-		"and the spell is spent as the tell begins (%.2f s)" % mob.fire_cooldown("fireball"))
-	check(target.hits.is_empty(), "the tell itself lands nothing")
-	check(await _wait_until(func() -> bool: return is_instance_valid(mob._cast_missile),
-			WATCH_FRAMES), "the windup ends in a fireball in the air")
+	var target := _target(Vector3(0, 0, -24))
+	var mob = _caster("fireball")
+	var land := _watch_landing(mob)
+	# The enemy is free to close; only the part of the approach actually
+	# outside 16 m must be quiet. A spent cooldown catches a missed windup.
+	for frame in 24:
+		await physics_frame
+	check(mob.global_position.distance_to(target.position) > 16.0
+		and not mob.casting() and mob.fire_cooldown("fireball") == 0.0,
+		"the quarry is seen but no fireball is spent beyond its reach")
+	if not await _windup(mob, "fireball", 180):
+		return
+	var gap := Vector2(mob.position.x - target.position.x, mob.position.z - target.position.z).length()
+	check(gap <= 16.0 and gap > 15.0, "the charge opens fire at spell range, not club range (%.2f m)" % gap)
+	var impact := target.position
+	var standing := _target(impact + Vector3.RIGHT * 0.6)
+	var downed := _target(impact - Vector3.RIGHT * 0.6)
+	mob.targets.append(standing)
+	mob.targets.append(downed)
+	downed.downed = true
+	target.position.x += 4.0
+	var launched := await _wait_until(func() -> bool: return is_instance_valid(mob._cast_missile), 40)
+	check(launched, "the fireball tell releases a projectile")
+	if not launched:
+		return
 	var shot = mob._cast_missile
-	check(is_equal_approx(shot.velocity.length(), 12.0),
-		"it flies at 12 m/s (%.2f)" % shot.velocity.length())
-	check(target.hits.is_empty(), "and nothing has been hurt while it is still in the air")
-	check(await _wait_until(func() -> bool: return not target.hits.is_empty(),
-			WATCH_FRAMES), "the blast arrives at the target")
-	check(is_equal_approx(target.total(), 18.0),
-		"and takes the fireball's 18 damage (%.2f)" % target.total())
-	check(not target.sources.is_empty()
-		and int(target.sources[0]) == DemonFireScript.DAMAGE_SOURCE,
-		"the blow is booked to the demon family, through `take_damage`")
-	check(target.attacker == mob, "the body knows what burned it")
-	for frame in 3:
+	var start: Vector3 = shot.global_position
+	for frame in 6:
 		await physics_frame
-	check(not is_instance_valid(shot), "the projectile frees itself once it has landed")
-	mob.queue_free()
-	target.queue_free()
+	check(is_instance_valid(shot) and is_equal_approx(shot.velocity.length(), 12.0)
+		and shot.global_position.distance_to(start) > 0.8 and shot.aim.is_equal_approx(impact),
+		"the projectile flies toward the original ground at 12 m/s")
+	check(standing.hits.is_empty(), "no blast while the projectile is still in flight")
+	check(await _wait_until(func() -> bool: return not standing.hits.is_empty(), 100),
+		"the projectile reaches a bystander at maximum cast range")
+	check(standing.hits == [18.0] and standing.sources == [90] and standing.attacker == mob,
+		"the blast books one 18-damage watcher hit at the point aimed at")
+	check(target.hits.is_empty() and downed.hits.is_empty(), "the dodger and the downed body are untouched")
+	_check_landing(land, impact, Vector3.UP)
 	await physics_frame
+	check(not is_instance_valid(shot), "the arrived fireball frees itself")
 
 
-# --- a body already down --------------------------------------------------
+func _check_wall_fireball() -> void:
+	var dummy := _target(Vector3(0, 0, -8))
+	var mob = _caster("fireball")
+	mob.set_meta(&"admin_practice", true)
+	var land := _watch_landing(mob)
+	if not await _windup(mob, "fireball"):
+		return
+	# Insert cover after the lock. The dummy is inside the blast radius, but on
+	# the far side of the face. Its normal is neither flight-reversed nor axis-aligned.
+	var wall := StaticBody3D.new()
+	wall.position = Vector3(0, 1, -7)
+	wall.rotation.y = deg_to_rad(31.0)
+	var box := BoxShape3D.new()
+	box.size = Vector3(4, 3, 0.2)
+	var shape := CollisionShape3D.new()
+	shape.shape = box
+	wall.add_child(shape)
+	world_root.add_child(wall)
+	var launched := await _wait_until(func() -> bool: return is_instance_valid(mob._cast_missile), 40)
+	check(launched, "the locked shot launches despite late cover")
+	if not launched:
+		return
+	var origin: Vector3 = mob._cast_missile.global_position
+	var normal := wall.global_basis.z
+	var face := wall.global_position + normal * box.size.z * 0.5
+	var contact: Vector3 = Plane(normal, face).intersects_segment(origin, dummy.position)
+	check(await _wait_until(func() -> bool: return not land.is_empty(), 60), "fireball lands on practice cover")
+	_check_landing(land, contact + normal * 0.02, normal)
+	check(dummy.hits.is_empty(), "the nearby dummy behind the oblique wall takes no blast")
 
-## Fire is routed like the melee blow the scene books: a body on the ground is out
-## of the fight, so the blaze burns nothing of it and cannot finish it.
-func _check_downed() -> void:
-	var target := _target(Vector3(0.0, 0.0, -6.0))
-	target.downed = true
-	var mob = _demon(true, Vector3(0.0, 0.05, 0.0), target)
-	_arm(mob, "fireball")
-	check(await _wait_until(func() -> bool: return mob.casting(), WATCH_FRAMES),
-		"a fireball still winds up at a body on the ground")
-	for frame in 120:
-		await physics_frame
-	check(target.hits.is_empty(), "and fire never finishes a body that is already down")
-	check(not is_instance_valid(mob._cast_missile), "the shot lands and clears itself")
-	mob.queue_free()
-	target.queue_free()
-	await physics_frame
+
+func _watch_landing(mob) -> Dictionary:
+	var land := {}
+	mob.fire_stage.connect(func(event: Dictionary) -> void:
+		if event.cue == "land":
+			land.merge(event)
+			land.mob = str(mob.name))
+	return land
 
 
-# --- the breath -----------------------------------------------------------
+func _check_landing(land: Dictionary, at: Vector3, normal: Vector3) -> void:
+	check(not land.is_empty() and Vector3(land.at).distance_to(at) < 0.01
+		and Vector3(land.get("normal", Vector3.ZERO)).is_equal_approx(normal),
+		"land receipt preserves the solved point and outward normal")
+	_check_impact_skins(world_root, at, normal)
+	# A fresh receiver only has the land receipt, not the missile or its query.
+	for age: float in [0.0, 0.25]:
+		var guest := Node3D.new()
+		world_root.add_child(guest)
+		var mirror := InfernalMirror.new()
+		mirror.receive(guest, land, age)
+		_check_impact_skins(guest, at, normal)
+		mirror.clear()
+		guest.queue_free()
 
-## The cone burns what stands in it and nothing else - not the body at its side,
-## not the one behind.
+
+func _check_impact_skins(parent: Node3D, at: Vector3, normal: Vector3) -> void:
+	for layer in ["IncandescentCore", "DriftingSulphur"]:
+		var skin := parent.find_child(layer, true, false) as MeshInstance3D
+		check(skin != null and skin.global_position.distance_to(at) < 0.01
+			and skin.global_basis.y.normalized().dot(normal) > 0.9999
+			and absf(skin.global_basis.x.dot(normal)) < 0.001
+			and absf(skin.global_basis.z.dot(normal)) < 0.001,
+			"%s spreads across the contact plane (+Y out)" % layer)
+
+
 func _check_breath() -> void:
-	var front := _target(Vector3(0.0, 0.0, -4.0))
-	var side := _target(Vector3(5.0, 0.0, -1.0))
-	var behind := _target(Vector3(0.0, 0.0, 3.0))
-	var mob = _demon(true, Vector3(0.0, 0.05, 0.0), front)
+	var front := _target(Vector3(0, 0, -6))
+	var mob = _caster("hellfire_breath")
+	var side := _target(Vector3(4, 0, -2))
+	var behind := _target(Vector3(0, 0, 3))
 	mob.targets.append(side)
 	mob.targets.append(behind)
-	_arm(mob, "hellfire_breath")
-	check(await _wait_until(func() -> bool: return mob.casting(), WATCH_FRAMES),
-		"the breath winds up at a body on the cone's line")
-	check(front.hits.is_empty(), "the rear-back lands nothing by itself")
-	check(await _wait_until(func() -> bool: return not front.hits.is_empty(),
-			WATCH_FRAMES), "the cone burns the body in front of it")
-	check(is_equal_approx(front.total(), 14.0),
-		"for the breath's 14 damage (%.2f)" % front.total())
-	for frame in 4:
-		await physics_frame
-	check(side.hits.is_empty(), "a body off to the side of the cone is untouched")
-	check(behind.hits.is_empty(), "and a body behind the demon is untouched")
-	check(not mob.casting(), "the cast resolves at the end of its windup")
-	mob.queue_free()
-	front.queue_free()
-	side.queue_free()
-	behind.queue_free()
-	await physics_frame
+	if not await _windup(mob, "hellfire_breath"):
+		return
+	check(await _wait_until(func() -> bool: return not mob.casting(), 40), "the cone releases")
+	check(front.hits == [14.0] and side.hits.is_empty() and behind.hits.is_empty(),
+		"the breath burns once down its line and nowhere beside or behind it")
 
 
-# --- the embers -----------------------------------------------------------
-
-## The ground blooms where the target stood, ticks, stops the moment the party
-## steps out of it, and frees itself when its clock runs out.
 func _check_embers() -> void:
-	var target := _target(Vector3(0.0, 0.0, -6.0))
-	var mob = _demon(true, Vector3(0.0, 0.05, 0.0), target)
-	_arm(mob, "ember_rain")
-	check(await _wait_until(func() -> bool: return mob.casting(), WATCH_FRAMES),
-		"ember rain winds up with a hand raised")
-	check(target.hits.is_empty(), "the bloom delay lands nothing by itself")
-	check(await _wait_until(func() -> bool: return is_instance_valid(mob._hazard),
-			WATCH_FRAMES), "the patch blooms when the delay runs out")
-	var patch = mob._hazard
-	check(Vector2(patch.global_position.x - target.global_position.x,
-		patch.global_position.z - target.global_position.z).length() < 0.01,
-		"it blooms on the ground the target stood on")
-	check(await _wait_until(func() -> bool: return target.hits.size() >= 3,
-			WATCH_FRAMES), "the patch ticks its damage while the body stands in it")
-	for hit in target.hits:
-		check(is_equal_approx(hit, 6.0), "every tick is the patch's 6 damage (%.2f)" % hit)
-	# Walk out of it: this is the one the party can leave.
-	target.position = Vector3(0.0, 0.0, 4.0)
-	# Two frames for any tick already in this frame's queue to land at the old
-	# ground, then nothing more may burn anybody.
-	for frame in 2:
-		await physics_frame
-	var mark := target.hits.size()
-	for frame in 40:
-		await physics_frame
-	check(target.hits.size() == mark,
-		"a body that walks out of the patch stops burning (%d -> %d)"
-		% [mark, target.hits.size()])
-	check(await _wait_until(func() -> bool: return not is_instance_valid(patch), 400),
-		"the patch frees itself when its clock runs out")
-	check(not is_instance_valid(mob._hazard), "and the demon keeps no orphan of it")
-	mob.queue_free()
-	target.queue_free()
-	await physics_frame
+	var target := _target(Vector3(0, 0, -8))
+	var mob = _caster("ember_rain")
+	if not await _windup(mob, "ember_rain"):
+		return
+	var bloomed := await _wait_until(func() -> bool: return is_instance_valid(mob._hazard), 40)
+	check(bloomed, "the tell ends in a burning patch")
+	if not bloomed:
+		return
+	var patch: Node3D = mob._hazard
+	check(patch.position.is_equal_approx(target.position), "the patch blooms on the threatened ground")
+	check(await _wait_until(func() -> bool: return target.hits.size() >= 3, 90),
+		"the standing body takes the bloom and two more ticks")
+	check(target.hits == [6.0, 6.0, 6.0], "each tick deals the patch's own six damage")
+	target.position.x += 4.0
+	var count := target.hits.size()
+	var pool: WeakRef = weakref(patch)
+	check(await _wait_until(func() -> bool: return pool.get_ref() == null, 180),
+		"the burning ground fades and frees itself")
+	check(target.hits.size() == count, "walking clear stops every remaining tick")
 
 
-# --- the interrupt --------------------------------------------------------
+func _check_ray() -> void:
+	# The other casting role is the bow watcher (also its faction's boss). It
+	# gets only a rite that can reach its bow ring, and books it to family 91.
+	var front := _target(Vector3(0, 0, -8.5))
+	var spec: Dictionary = Director.BOSSES["watchers"].duplicate()
+	spec["spell"] = "fire_ray"
+	var mob = director._build_watcher(spec, START, 1.0, 1.0, 1.0, true)
+	check(spec.kind == "archer" and mob.elite and mob.fire_spells() == ["fire_ray"],
+		"the boss bow watcher carries the ranged rite from its wave")
+	var side := _target(Vector3(3, 0, -10))
+	var beyond := _target(Vector3(0, 0, -19))
+	mob.targets.append(side)
+	mob.targets.append(beyond)
+	if not await _windup(mob, "fire_ray"):
+		return
+	var lit := await _wait_until(func() -> bool: return is_instance_valid(mob.cast_beam()), 40)
+	check(lit, "the ray tell ends in a live beam")
+	if not lit:
+		return
+	var beam: WeakRef = weakref(mob.cast_beam())
+	check(await _wait_until(func() -> bool: return beam.get_ref() == null, 90), "the ray expires")
+	check(front.hits.size() == 6 and is_equal_approx(front.total(), 30.0)
+		and front.sources.all(func(source: int) -> bool: return source == 91)
+		and side.hits.is_empty() and beyond.hits.is_empty(),
+		"the held line pays six ticks but never burns past its reach or beside it")
 
-## A stagger takes the windup, the spell and the fire with it, for each of the
-## three casts.
+
 func _check_stagger() -> void:
-	var target := _target(Vector3(0.0, 0.0, -6.0))
-	var mob = _demon(true, Vector3(0.0, 0.05, 0.0), target)
-	for spell_id in ["fireball", "hellfire_breath", "ember_rain"]:
-		_arm(mob, spell_id)
-		check(await _wait_until(func() -> bool: return mob.casting(), WATCH_FRAMES),
-			"%s winds up before it is staggered" % spell_id)
-		mob.stagger(2.0)
-		check(not mob.casting(), "a stagger drops the %s windup" % spell_id)
-		check(mob.fire_cooldown(spell_id) > 1.0,
-			"and the %s stays spent (%.2f s)" % [spell_id, mob.fire_cooldown(spell_id)])
-		for frame in 30:
+	var target := _target(Vector3(0, 0, -6))
+	for id in DemonFireScript.RITE_POOL:
+		var mob = _caster(id)
+		if not await _windup(mob, id):
+			return
+		var tell: Node3D = mob._cast_tell
+		mob.take_damage(12.0, 0) # A real nonlethal hit above the watcher's stagger threshold.
+		check(mob.state == "STAGGER" and not mob.casting() and mob.fire_cooldown(id) > 0.0,
+			id + " is interrupted without refunding the rite")
+		# Past the release time and the stagger, with the victim still in range.
+		for frame in 45:
 			await physics_frame
-		check(not mob.casting(), "and no new %s begins while the body is staggered" % spell_id)
-		check(target.hits.is_empty(), "an interrupted %s never lands" % spell_id)
-		check(mob._cast_missile == null and mob._hazard == null,
-			"nothing is spawned by an interrupted %s" % spell_id)
-		check(await _wait_until(func() -> bool: return str(mob.state) == "CIRCLE",
-				WATCH_FRAMES), "the body comes back out of the stagger")
-	mob.queue_free()
-	target.queue_free()
-	await physics_frame
+		check(not is_instance_valid(tell) and not is_instance_valid(mob._cast_missile)
+			and not is_instance_valid(mob._hazard) and not is_instance_valid(mob.cast_beam())
+			and target.hits.is_empty(), id + " leaves no tell, cast effect or wound")
+		mob.queue_free()
+		await process_frame
 
 
-# --- the replica ----------------------------------------------------------
-
-## A guest's copy is a drawing of the host's demon: it never winds a cast up and
-## never spawns a fireball or a patch of its own.
 func _check_replica() -> void:
-	var target := _target(Vector3(0.0, 0.0, -6.0))
-	var mob = _demon(true, Vector3(0.0, 0.05, 0.0), target)
-	mob.mark_replica()
-	_arm(mob, "fireball")
-	for frame in 120:
-		await physics_frame
-	check(not mob.casting(), "a replica never winds a cast up")
-	check(mob._cast_missile == null and mob._hazard == null,
-		"and spawns neither a fireball nor a burning patch")
-	check(target.hits.is_empty(), "so nothing burns on the guest's machine")
-	check(mob.fire_cooldown("fireball") <= 0.0, "its spells are the host's to spend")
-	mob.queue_free()
-	target.queue_free()
+	var target := _target(Vector3(0, 0, -6))
+	director._spawn_replica({"name": "GuestCaster", "at": START,
+		"spec": {"kind": "caster", "species": "hollow_warden", "spell": "fireball"}})
+	var mob = world_root.get_node_or_null("GuestCaster")
+	check(mob != null and mob.replica and mob.fire_spells() == ["fireball"],
+		"the guest receives the host caster and rite")
+	if mob == null:
+		return
+	mob.player = target
+	var pose: Dictionary = mob.snapshot()
+	pose.s = "CAST"
+	mob.apply_snapshot(pose, 1)
 	await physics_frame
+	check(mob.state == "CAST" and not mob.casting(), "the guest displays the host windup without arming it")
+	# Give it a target, a ready rite and the same decision state that made the
+	# authority cast. A replica left in CAST forever could pass without a brain gate.
+	pose.s = "CIRCLE"
+	mob.apply_snapshot(pose, 2)
+	for frame in 100:
+		await physics_frame
+	check(mob.state == "CIRCLE" and not mob.casting() and mob.fire_cooldown("fireball") == 0.0,
+		"only a host decision may spend the guest caster's ready rite")
+	check(not is_instance_valid(mob._cast_missile) and not is_instance_valid(mob._hazard)
+		and not is_instance_valid(mob.cast_beam()) and target.hits.is_empty(),
+		"the guest spawns no damaging effect and books no wound")
 
 
-# --- the melee it already had --------------------------------------------
-
-## The fire is an addition: the master's blow, its pool and its ladder are the
-## numbers they were, and a target that offers no window still buys no swing.
-func _check_melee_unchanged() -> void:
-	var target := _target(Vector3(0.0, 0.0, -2.2))
-	var mob = _demon(true, Vector3(0.0, 0.05, 0.0), target)
+func _check_cavern_boss() -> void:
+	var target := _target(Vector3(0, 0, -2.2))
+	# The present cavern boss is a scaled sentinel, not the retired goatman
+	# duelist. Use its actual spawn row and profile, not the old master's 21.
+	var spec: Dictionary = Director.BOSSES["demons"]
+	var mob = director._build_devil(spec, START, 3.1, 1.15, 1.35)
+	check(spec.kind == "devil" and mob.mob_id == "gargoyle" and mob.fire_spells().is_empty(),
+		"the cavern boss is the gargoyle, not a three-spell caster")
 	var blows: Array = []
-	mob.attacked.connect(func(_attacker, amount, _victim) -> void: blows.append(amount))
-	# Every spell parked: what is left is the fight the demon already had.
-	_arm(mob, "")
-	check(is_equal_approx(float(mob.profile.damage), 21.0),
-		"the master's blow is still 21 (%.2f)" % float(mob.profile.damage))
-	check(is_equal_approx(float(mob.profile.reach), 2.35),
-		"its reach is still 2.35 m (%.2f)" % float(mob.profile.reach))
-	check(is_equal_approx(mob.max_health, 400.0),
-		"its pool is still 400 (%.2f)" % mob.max_health)
-	check(int(mob.profile.gold) == 60, "and its prize is still 60 gold")
-	check(bool(mob.duelist) and mob._duel != null, "it still fights the duel ladder")
-	check(is_equal_approx(mob._windup_seconds(), float(mob.profile.windup)),
-		"on the profile's own telegraph (%.2f s)" % mob._windup_seconds())
-	var swings := 0
-	var previous := ""
-	for frame in 180:
-		await physics_frame
-		if str(mob.state) == "WINDUP" and previous != "WINDUP":
-			swings += 1
-		previous = str(mob.state)
-	check(swings == 0, "a shut window still buys it no swing (%d)" % swings)
-	check(not mob.casting() and mob._hazard == null,
-		"and a spent kit throws nothing")
-	# The window opens: the blow is the profile's own damage, unchanged.
-	target.combat.stagger_time = 60.0
-	check(await _wait_until(func() -> bool: return not blows.is_empty(), 400),
-		"an open window takes the master's blow")
-	check(is_equal_approx(float(blows[0]), 21.0),
-		"for its 21 damage (%.2f)" % float(blows[0]))
-	mob.queue_free()
-	target.queue_free()
-	await physics_frame
+	mob.attacked.connect(func(_who, amount, victim) -> void:
+		if victim == target:
+			blows.append(amount))
+	var landed := await _wait_until(func() -> bool: return not blows.is_empty(), 180)
+	check(landed, "the cavern boss lands its melee swing")
+	if landed:
+		var base: Dictionary = mob.PROFILES[spec.species]
+		check(is_equal_approx(float(blows[0]), float(base.damage) * 1.35),
+			"the boss lands the species' blow with the wave's damage scale")
 
 
 # --- the test world -------------------------------------------------------
@@ -420,24 +420,8 @@ func _target(at: Vector3) -> Target:
 	body.collision_mask = 0
 	body.position = at
 	world_root.add_child(body)
+	world_root.bodies.append(body)
 	return body
-
-
-## A devil that casts, built by hand. A target passed here is the local ranger.
-func _demon(boss: bool, at: Vector3, target: Node3D = null):
-	var mob = DevilMob.new()
-	mob.mob_id = "beast"
-	mob.player = target
-	mob.safe_center = SAFE_OFFSET
-	mob.position = at
-	world_root.add_child(mob)
-	return mob
-
-
-## Only the named spell is off cooldown. `""` parks the whole kit.
-func _arm(mob, spell_id: String) -> void:
-	for id in mob.fire_spells():
-		mob._fire_cooldowns[id] = 0.0 if id == spell_id else PARKED
 
 
 ## Frame-waits until `test` answers true, at most `frames` of them.

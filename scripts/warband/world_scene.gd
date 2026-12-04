@@ -2,7 +2,7 @@ extends Node3D
 ## BLOOD CHAMPIONS: the town and the run, in one continuous world.
 ##
 ## Hearthstead is where a game starts: the walled square with its counters, the
-## recruiter's board, the Weapon Rack and the Start Run Portal. The square stands
+## recruiter's board, the Armory and the Start Run Portal. The square stands
 ## on `terrain.gd`'s heightfield, padded flat into a rolling forest floor, and the
 ## portal is the game: every level is fought on an island of its own, stood far
 ## above this ground by `roguelite_stage.gd`.
@@ -85,6 +85,7 @@ const CombatScript = preload("res://scripts/combat.gd")
 const ArcherScript = preload("res://scripts/archer.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const TerrainScript = preload("res://scripts/warband/terrain.gd")
+const GroundShade = preload("res://scripts/world/ground_shade.gd")
 ## The two places the quartermaster's orders happen: the caged soldier strung
 ## down the wood, and three warcamps of watchers near the town wall. Both take the
 ## world the way an area does and build only their own content.
@@ -187,6 +188,7 @@ var flow
 var audio
 var controller
 var camera: Camera3D
+var atmosphere: WorldEnvironmentKit
 var hud
 ## The one ability scene for the campaign: bodies are bound as they are adopted.
 var abilities
@@ -333,7 +335,8 @@ func _note_hitch() -> void:
 	if spent < HITCH_USEC or _hitch_clock < 1.0:
 		return
 	_hitch_clock = 0.0
-	Log.event("hitch", "a frame the player would feel", {
+	var logger := get_node("/root/Log")
+	logger.event("hitch", "a frame the player would feel", {
 		"ms": roundi(float(spent) / 1000.0),
 		"tick": Engine.get_physics_frames(),
 		"fps": roundi(Engine.get_frames_per_second()),
@@ -346,17 +349,16 @@ func _note_hitch() -> void:
 		"draws": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 		"objects": int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
 		"guards": guards.size() if guards != null else 0,
-	}, Log.LEVEL_WARN)
+	}, logger.LEVEL_WARN)
 
 
-func _tick_frame(delta: float) -> void:
+func _tick_frame(_delta: float) -> void:
 	if controller == null:
 		return
 	var panel_open := _panel_open()
 	var wanted := PointerGate.wanted(panel_open)
 	if Input.mouse_mode != wanted:
 		Input.mouse_mode = wanted
-	_tick_revive(delta)
 
 
 ## The F12 overlay's line about this world (`perf_overlay.gd`): what the frame
@@ -425,6 +427,9 @@ func _step_world(delta: float) -> void:
 			_squad_ticks = 0
 			_squad_delta = 0.0
 	controller.physics_step(delta)
+	# Range, obstruction, damage and bleed-out are read from this simulation step,
+	# not a render delta that might cover several steps (or none).
+	_tick_revive(delta)
 	# A replica is a mob the session is showing, not one this machine owns: it is
 	# handed no target, so no local sense ever wakes it behind the host's back.
 	# Every hostile against every body every tick was a hundred distance checks a
@@ -566,7 +571,10 @@ func _build_ground() -> void:
 	# What feet have worn, painted into the ground's own map: the ring of the
 	# town's square.
 	var worn: Array = TownScript.trodden_ground(_town_at)
-	_terrain = TerrainScript.build(self, style, pads, worn)
+	# The paved court is opaque and the pad under it is flat. Clip only faces
+	# wholly beneath its inscribed disc, not the weathered rim or the collider.
+	var radius := minf(TownScript.PAVING_SIZE.x, TownScript.PAVING_SIZE.y) * 0.5 * (1.0 - TownScript.PAVING_RAGGED)
+	_terrain = TerrainScript.build(self, style, pads, worn, Vector3(_town_at.x, _town_at.z, radius))
 	# The net: a slab under the strip's lowest point, as wide and as long as the
 	# field it protects. Nothing that slips through the mesh is ever lost.
 	var net := StaticBody3D.new()
@@ -596,6 +604,9 @@ func _build_camera() -> void:
 	camera.position = Vector3(0.0, 14.0, 30.0)
 	add_child(camera)
 	camera.look_at(Vector3(0.0, 1.0, 0.0))
+	atmosphere = WorldEnvironmentKit.new()
+	atmosphere.name = "CampaignAir"
+	add_child(atmosphere)
 
 
 func _build_soul() -> void:
@@ -672,7 +683,6 @@ func _build_menu() -> void:
 	menu.resumed.connect(_on_menu_resumed)
 	menu.load_requested.connect(_on_menu_load_requested)
 	menu.exit_requested.connect(_on_menu_exit_requested)
-	menu.quit_requested.connect(_on_menu_quit_requested)
 
 
 func _build_loot() -> void:
@@ -730,6 +740,29 @@ func _build_areas() -> void:
 	town.position = _town_at
 	add_child(town)
 	town.embed(self)
+	# Read the stand that TownHub just built, including the gate gap. All
+	# heightfield tiles already share one material private to this terrain.
+	var shade := GroundShade.new("town", TownScript.WALL_RADIUS + TownScript.WOOD_DEPTH + 18.0)
+	var stand := town.get_node("TownWood") as Node3D
+	for child in stand.get_children():
+		var trunk := child as MultiMeshInstance3D
+		if trunk == null or not String(trunk.name).begins_with("Trunk_"):
+			continue
+		# Scatter names the leaf and trunk chunks with the same variant/cell suffix.
+		var leaf_path := NodePath("Leaves_" + String(trunk.name).trim_prefix("Trunk_"))
+		var leaves := stand.get_node_or_null(leaf_path) as MultiMeshInstance3D
+		var batch := trunk.multimesh
+		var box := batch.mesh.get_aabb()
+		if leaves != null:
+			box = box.merge(leaves.multimesh.mesh.get_aabb())
+		for i in batch.instance_count:
+			var pose := batch.get_instance_transform(i)
+			var size_at := pose.basis.y.length()
+			var height := box.end.y * size_at
+			shade.tree(pose.origin, height, height * 0.04,
+				maxf(box.size.x, box.size.z) * 0.5 * size_at, leaves != null)
+	var tile := $Terrain.get_child(0) as MeshInstance3D
+	shade.bind(tile.material_override as ShaderMaterial, stand.global_position)
 
 
 ## The roguelite loop's own node and plate. Built with the other areas so the
@@ -740,13 +773,16 @@ func _build_roguelite() -> void:
 	roguelite.name = "Roguelite"
 	add_child(roguelite)
 	roguelite.setup(self)
+	roguelite.run_started.connect(func() -> void:
+		if tips != null and tips.current_tip() == "first_waygate":
+			tips.hide())
 	# The party list's PAY OFF is the run's own verb when a run is under it: the
 	# director takes the name, the runtime and the body, and a guest's press
 	# travels to the host. In the town the same press stays on the warband.
 	if screen != null:
 		screen.dismisser = roguelite
 	if paperdoll != null:
-		var refresh_page := Callable(paperdoll, "refresh")
+		var refresh_page := Callable(paperdoll, "refresh_if_open")
 		if not roguelite.state_changed.is_connected(refresh_page):
 			roguelite.state_changed.connect(refresh_page)
 	roguelite_hud = RogueliteHudScript.new()
@@ -1209,6 +1245,15 @@ func _projectile_exclude(actor) -> Array[RID]:
 	return excluded
 
 
+## Deferred network art must never outlive the practice field that fired it.
+func effect_root(event: Dictionary) -> Node3D:
+	if not event.has("practice_epoch"):
+		return self
+	if not is_instance_valid(roguelite) or not is_instance_valid(roguelite.practice):
+		return null
+	return roguelite.practice.epoch_root(int(event.practice_epoch))
+
+
 ## Book a missile in the one list and hold the list to its cap.
 func _keep_projectile(missile) -> void:
 	if missile == null:
@@ -1574,8 +1619,7 @@ func spawn_pickup(item_id: String, at: Vector3, announced: bool = false):
 ## the player's unlock, never a piece's.
 func drop_held_weapon(enemy) -> bool:
 	var dropped := false
-	# The off hand first, so the blade is the last thing to hit the dirt - the same
-	# order a warband body lets go in (`WarbandGearDrop.strip_hands`).
+	# The off hand first, so the blade is the last thing to hit the dirt.
 	for off in [true, false]:
 		var item_id: String = GearDropScript.strip_enemy_hand(enemy, off)
 		if item_id.is_empty():
@@ -1593,7 +1637,7 @@ func drop_held_weapon(enemy) -> bool:
 ## world, so the reward cannot be booked twice. The same kill arms one warband
 ## body: a party's kit is won off what it puts down, never issued.
 func _on_enemy_defeated(enemy, reward: int) -> void:
-	if not is_instance_valid(enemy):
+	if not is_instance_valid(enemy) or enemy.has_meta(&"admin_practice"):
 		return
 	# A guest is shown the host's kill: the host pays the shared purse, drops the
 	# steel, books the corpse and the orders, and every piece of that reaches this
@@ -1718,37 +1762,9 @@ func _on_enemy_attack(attacker, amount: float, victim) -> void:
 		attacker.stagger(CombatScript.PARRY_STAGGER)
 
 
-## A warband body on the floor drops what it was holding. The roster is what
-## dresses a body, so emptying the two hand slots *is* the unequip: the piece is
-## not booked into the stash, it is lying beside the body, where a soul can take
-## it back with `K` or an ally can pick it up - and where it stays if nobody does.
-func drop_merc_gear(actor, merc_id: int) -> void:
-	_drop_from(actor, merc_id, GearDropScript.strip_hands(warband, merc_id))
-
-
-## A hireling's death: everything the roster had him dressed in, in the dirt where
-## he fell. His kit is half of what the band spent on him, so `Warband.reap_dead`
-## finds an empty record and nothing walks back into the shared stash. Beside a
-## corpse it is recoverable by the same `K` press anything else on the floor is -
-## a death moves the kit out of the pool of the band's worth and onto the ground.
-func drop_merc_kit(actor, merc_id: int) -> void:
-	_drop_from(actor, merc_id, GearDropScript.strip_kit(warband, merc_id))
-
-
-func _drop_from(actor, merc_id: int, ids: Array[String]) -> void:
-	# The host strips the kit and announces the drop; a guest's roster hears it
-	# in the host's next warband copy.
-	if _client or warband == null or merc_id <= 0 or not is_instance_valid(actor):
-		return
-	if ids.is_empty():
-		return
-	var point: Vector3 = (actor as Node3D).global_position
-	var at := GearDropScript.drop_point(point, GearDropScript.forward_of(actor))
-	for item_id in ids:
-		spawn_pickup(item_id, at)
-	controller.refresh_gear(merc_id)
-
-
+## A warband body on the floor keeps what it holds. A mercenary's kit never leaves
+## him: the roster stays the truth of what he wears, whether he is downed or dead,
+## so nothing of his is ever lying in the dirt for somebody else to take.
 func _on_body_downed(_slot: int, actor, merc_id: int) -> void:
 	# Who the fall belongs to, read once here and before either mode's early
 	# return: a body no soul is inside is the band's hireling and his ten seconds
@@ -1769,11 +1785,9 @@ func _on_body_downed(_slot: int, actor, merc_id: int) -> void:
 	# hireling's ground is never the town's, because his clock is the band's bill.
 	if actor != null and is_instance_valid(actor) and town != null:
 		actor.home_ground = town.in_square(actor) and not actor.expendable
-	# A bought recruit's kit is locked to him: a fall does not disarm him, because
-	# nothing in the game may put a piece back in his hands.
-	if warband != null and warband.roster.is_recruit(merc_id):
-		return
-	drop_merc_gear(actor, merc_id)
+	# A fall empties no slot: a mercenary never lets go of his kit, in the square or
+	# on the island, so there is nothing to put in the dirt here (see
+	# `_on_body_killed`).
 	# The player's own body is a different lesson from a squadmate's: the revive
 	# tip is about somebody else, this one is about what the soul can still do.
 	if controller != null and actor != null and is_instance_valid(actor) \
@@ -1868,24 +1882,18 @@ func _hostile_near(at: Vector3, radius: float) -> bool:
 
 
 func _on_body_killed(_slot: int, _source: int, actor, merc_id: int) -> void:
-	# A hireling's death is the band's bill. A sworn mercenary's kit falls where he
-	# fell, so it is his grave's until somebody walks back to it: the reap that
-	# erases the name then finds an empty record and nothing walks into the shared
-	# stash. A bought recruit's kit was sold with him and locked to him, so it
-	# leaves the field with the body instead - a piece looted off his corpse would
-	# be steel bought for a recruit's price. A soul's body keeps the campaign's own
-	# rule.
-	if actor != null and is_instance_valid(actor) and bool(actor.get("expendable")):
-		if _client or warband == null:
-			return
-		if warband.roster.is_recruit(merc_id):
-			GearDropScript.strip_kit(warband, merc_id)
-			return
-		drop_merc_kit(actor, merc_id)
+	# A death never puts a piece on the ground. A sworn mercenary's kit stays on the
+	# roster's record, so the reap that erases his name books everything he wore
+	# back into the shared stash: dying costs the man, never the gear, and nothing
+	# of his is ever loot lying where he fell. A bought recruit is the one exception
+	# his purchase made - his kit was sold with the body and locked to it, so it
+	# leaves the field with him instead of becoming the band's.
+	if _client or warband == null:
 		return
-	if roguelite != null and roguelite.is_running():
+	if actor == null or not is_instance_valid(actor) or not bool(actor.get("expendable")):
 		return
-	drop_merc_gear(actor, merc_id)
+	if warband.roster.is_recruit(merc_id):
+		GearDropScript.strip_kit(warband, merc_id)
 
 
 func _on_pickup_taken(_pickup) -> void:
@@ -2065,7 +2073,12 @@ func _check_checkpoints() -> void:
 			TerrainScript.grounded(actor.global_position), "ON THE ROAD")
 		return
 	if town != null and town.in_square(actor) and _checkpoint_ahead("town"):
-		_save_checkpoint("town", "town", actor.global_position, "HEARTHSTEAD")
+		var at: Vector3 = actor.global_position
+		if is_instance_valid(town.armory) and town.armory.contains(at):
+			at = town.armory.return_point()
+		_save_checkpoint("town", "town", at, "HEARTHSTEAD")
+		if tips != null:
+			tips.tip("first_waygate", "G", "Open the blue waygate to begin a run.", 6.0)
 
 
 ## Whether writing `id` moves the bookmark forward. An id the order does not
@@ -2077,7 +2090,7 @@ func _checkpoint_ahead(id: String) -> bool:
 func _save_checkpoint(id: String, area: String, position: Vector3, label: String) -> void:
 	warband.save_checkpoint(id, area, position, label)
 	if hud != null:
-		hud.set_status("CHECKPOINT  /  %s" % label, 4.0)
+		hud.set_status("%s  ·  Checkpoint saved" % label.capitalize(), 1.8)
 
 
 ## The wipe's way back. Only a live campaign may change scene (the regression
@@ -2109,6 +2122,11 @@ func _try_interact() -> void:
 	# a portal. A guest's press is a request the host answers.
 	if roguelite != null and roguelite.is_running() and roguelite.interact(actor):
 		return
+	if town != null and is_instance_valid(town.armory) and not (roguelite != null and roguelite.is_running()):
+		var stand: String = town.armory.service_at(actor.global_position)
+		if not stand.is_empty():
+			town.armory.use(actor, stand)
+			return
 	if _client:
 		# Latches, counters and the Hollow's mouth are the host's to work: they
 		# change its world and its warband. A body at this soul's feet is still
@@ -2384,14 +2402,12 @@ func _revive_target():
 
 ## The nearest downed squadmate within reach of one body, or null.
 func _revive_target_for(actor):
-	if actor == null or not is_instance_valid(actor):
+	if revive == null or not is_instance_valid(actor):
 		return null
 	var best = null
-	var best_distance: float = Contracts.REVIVE_REACH
+	var best_distance := INF
 	for body in bodies:
-		if not is_instance_valid(body) or body == actor:
-			continue
-		if not bool(body.get("downed")) or not bool(body.get("alive")):
+		if not revive.can_revive(actor, body):
 			continue
 		var distance: float = actor.global_position.distance_to(body.global_position)
 		if distance <= best_distance:
@@ -2433,7 +2449,8 @@ func _cancel_revive() -> void:
 func _tick_revive(delta: float) -> void:
 	if revive == null:
 		return
-	revive.tick(delta)
+	if not _client:
+		revive.tick(delta)
 	if not _reviving:
 		return
 	if _client:
@@ -2461,7 +2478,10 @@ func _tick_revive(delta: float) -> void:
 func _update_prompt() -> void:
 	if hud == null or controller == null:
 		return
-	if _panel_open() or _reviving:
+	if _panel_open():
+		_write_prompt("") # The open lid already owns G; don't invite a second press.
+		return
+	if _reviving:
 		return
 	var actor = _soul()
 	var text := ""
@@ -2473,25 +2493,17 @@ func _update_prompt() -> void:
 			int(controller.merc_of(fallen))).to_upper())
 		return
 	if roguelite != null and roguelite.is_running():
-		var line := str(roguelite.prompt_line(actor))
-		if line.is_empty():
-			var run_state: Dictionary = roguelite.state()
-			line = "%s  ·  LEVEL %d  ·  ISLAND %d  ·  %d HOSTILES  ·  TAB swaps hands" % [
-				str(run_state.get("biome_name", "")), int(run_state.get("level", 0)),
-				int(run_state.get("island", 1)), int(run_state.get("living", 0))]
-			if bool(run_state.get("market_level", false)):
-				line = "%s  ·  LEVEL %d  ·  MARKET" % [
-					str(run_state.get("biome_name", "")), int(run_state.get("level", 0))]
-			elif bool(run_state.get("shop_level", false)):
-				line = "%s  ·  LEVEL %d  ·  SHOP BEFORE THE BOSS" % [
-					str(run_state.get("biome_name", "")), int(run_state.get("level", 0))]
-			elif bool(run_state.get("cleared", false)):
-				line = "%s  ·  LEVEL %d CLEARED  ·  THE GATES WAIT" % [
-					str(run_state.get("biome_name", "")), int(run_state.get("level", 0))]
-		_write_prompt(line)
+		# The run plate owns the floor, encounter and purse. Only an action or
+		# a destination belongs beside the soul; do not poll the full wire state
+		# just to repeat its counters over the fight.
+		_write_prompt(str(roguelite.prompt_line(actor)))
 		return
-	if text.is_empty() and town != null and town.in_square(actor):
-		text = town.prompt_line(actor)
+	if town != null and town.in_square(actor):
+		var service: String = town.service_at(actor.global_position)
+		if _client and not service.is_empty() and not service.begins_with("armory_"):
+			text = "The host opens the waygate." if service == "roguelite_portal" else "The host tends the town's business."
+		elif not service.is_empty():
+			text = town.prompt_line(actor, service)
 	_write_prompt(text)
 
 
@@ -2599,12 +2611,6 @@ func _on_menu_exit_requested() -> void:
 		tree.change_scene_to_file(TITLE_SCENE)
 
 
-## The menu's QUIT row. The file is written before the process leaves, so the
-## last thing a campaign did is the one thing a reload needs.
-func _on_menu_quit_requested() -> void:
-	if warband != null:
-		warband.save_state()
-	get_tree().quit()
 
 
 # --- the town's readout ----------------------------------------------------

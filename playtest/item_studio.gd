@@ -388,9 +388,9 @@ func _node_world_bounds(node: Node) -> AABB:
 	if node == null:
 		return bounds
 	for child in _walk(node):
-		if not child is MeshInstance3D or not child.is_visible_in_tree():
+		if not (child is MeshInstance3D or child is MultiMeshInstance3D) or not child.is_visible_in_tree():
 			continue
-		var mesh := child as MeshInstance3D
+		var mesh := child as GeometryInstance3D
 		var box := mesh.get_aabb()
 		for index in 8:
 			var corner := box.position + Vector3(

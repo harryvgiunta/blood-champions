@@ -1,6 +1,7 @@
 class_name Sfx
 extends RefCounted
 const ItemPassives = preload("res://scripts/item_passives.gd")
+const Library = preload("res://scripts/audio/sfx_library.gd")
 ## The combat sound vocabulary, resolved from the thing that swung.
 ##
 ## Call sites say what happened ("a blade landed here"), never which file to
@@ -18,11 +19,11 @@ const ItemPassives = preload("res://scripts/item_passives.gd")
 ## Catalog pieces that are blunt: the makeshift club, the whole tree limb, and
 ## both staves. Everything else that cuts or pokes is a blade.
 const BLUNT_ITEMS := ["club_makeshift", "branch_heavy", "staff_fire", "staff_bone"]
-## Catalog pieces that need both hands. The club is one-handed in the table, so
-## it gets the short whoosh and the heavy impact - a swing is a swing.
-const TWO_HAND_ITEMS := ["branch_heavy", "staff_fire", "staff_bone"]
+## Catalog pieces that need both hands. The one-handed club gets a shorter
+## wake from the heavy material rather than a steel edge hissing past.
+const TWO_HAND_ITEMS := ["sword_great", "branch_heavy", "staff_fire", "staff_bone"]
 ## Catalog pieces swung one-handed from a blade that is barely a blade.
-const DAGGER_ITEMS := ["dagger_iron", "dagger_ironwood"]
+const DAGGER_ITEMS := ["dagger_iron", "dagger_ironwood", "dagger_throwing"]
 ## `Archer.shield_variant` of the wooden shield (`State.ITEMS["shield_wood"]`):
 ## the one guard that answers a blow with wood instead of steel.
 const WOODEN_SHIELD := 3
@@ -30,9 +31,76 @@ const WOODEN_SHIELD := 3
 ## guess at a catalog index.
 const UNARMED := {"two_handed": false, "blunt": false, "dagger": false}
 
+## A bounded sliding window, per listener, not a cooldown on a combatant. A
+## roomful of jaws can't spend the entire world pool on one physics step. Two
+## collinear Echo contacts at the same patch also read as one material hit.
+class Chorus:
+	var _times := PackedInt64Array()
+	var _points := PackedVector3Array()
+	var _events := PackedStringArray()
+	var _head := 0
+	var _window: int
+
+	func _init(capacity: int, window_ms: int) -> void:
+		_window = window_ms
+		_times.resize(capacity)
+		_times.fill(-window_ms)
+		_points.resize(capacity)
+		_events.resize(capacity)
+
+	func admit(event: String, at: Vector3, now: int) -> bool:
+		if now - _times[_head] < _window:
+			return false
+		for i in _times.size():
+			if now - _times[i] < _window and _events[i] == event \
+					and _points[i].distance_squared_to(at) < 0.36:
+				return false
+		_times[_head] = now
+		_points[_head] = at
+		_events[_head] = event
+		_head = (_head + 1) % _times.size()
+		return true
+
+static var _brood_moves := Chorus.new(4, 140)
+static var _fuses := Chorus.new(3, 100)
+static var _ruptures := Chorus.new(3, 100)
+static var _spell_hits := Chorus.new(4, 90)
+static var _shaft_hits := Chorus.new(4, 100)
+static var _demon_casts := Chorus.new(3, 100)
+## One host session joins this group while a field is mounted. Offline and
+## on a guest it has no members; Sfx never holds a network/scene reference.
+const FIELD_SOUND_SENDERS := &"field_sound_senders"
+
+## Intact material / terminal receipt. Never fall back to a UI latch.
+const RELICS := {
+	"powder_keg": ["block_wood", "keg"],
+	"life_font": ["tap_stone", "water"],
+	"wind_font": ["tap_stone", "wind"],
+	"guild_cache": ["tap_iron", "coins"],
+	"breach_seal": ["tap_stone", "rift"],
+}
+
+## Each row names only stages that actually sound. The grave seed leaves on
+## the bone channel; soil opens at contact. A ray is silent after ignition.
+const RITES := {
+	"fireball": {"cast": "cinder_loose", "impact": "cinder_land"},
+	"hellfire_breath": {"cast": "cinder_loose"},
+	"ember_rain": {"impact": "cinder_land"},
+	"cinder_lance": {"cast": "cinder_loose", "impact": "cinder_land"},
+	"bone_spear": {"cast": "marrow", "impact": "hit_blade"},
+	"grave_bloom": {"cast": "marrow", "impact": "grave"},
+	"fire_ray": {"beam": "ray"},
+	"ember_ward": {"ward": "ward"},
+	"energy_shield": {"ward": "ward"},
+	"focus": {"ward": "ward"},
+	"stone_skin": {"ward": "ward"},
+}
+
 
 ## Play one loud noise through the manager, at a world point when one is given.
 static func play(event: String, at: Variant = null) -> void:
+	if at is Vector3 and not at.is_finite():
+		return
 	var audio := _audio()
 	if audio == null:
 		return
@@ -40,8 +108,8 @@ static func play(event: String, at: Variant = null) -> void:
 
 
 ## A menu or panel tick: the player's own hand, so it is flat and quiet.
-static func ui_click(at: Variant = null) -> void:
-	play("ui_click", at)
+static func ui_click(_at: Variant = null) -> void:
+	play("ui_click")
 
 
 ## The soul changing bodies. One per real change of mercenary, at the body the
@@ -66,6 +134,9 @@ static func swing(source: Variant, at: Variant = null, hand: String = "right",
 		# A stab is a push, not an arc: it gets the quietest take there is, so
 		# the slit of the impact is what the blow is heard as.
 		play("stab_dagger" if variant == "stab" else "swing_dagger", at)
+		return
+	if bool(kind.get("blunt")) and not bool(kind.get("two_handed")):
+		play("swing_haft", at)
 		return
 	play("swing_2h" if bool(kind.get("two_handed")) else "swing_1h", at)
 
@@ -116,8 +187,88 @@ static func defense(at: Variant = null, parried: bool = false,
 	play("block", at)
 
 
+## The body (or its replica) owns the transition. No sound from polling its
+## pose, and no RPC or scene nodes are created here.
+static func brood(action: String, at: Vector3) -> void:
+	match action:
+		"jaw", "claw", "body": _play_crowd(action, at, _brood_moves)
+		"prime": _play_crowd(action, at, _fuses)
+		"burst": _play_crowd(action, at, _ruptures)
+
+
+static func relic(kind: String, broken: bool, at: Vector3) -> void:
+	if not at.is_finite() or not RELICS.has(kind):
+		return
+	# FieldRelics admits taps and chain breaks per seat; don't put a second
+	# cooldown here that could swallow an already-admitted terminal receipt.
+	var materials: Array = RELICS[kind]
+	play(materials[int(broken)], at)
+
+
+static func rite(ability_id: String, beat: String, at: Vector3, share_demon: bool = false) -> void:
+	if not at.is_finite() or not RITES.has(ability_id):
+		return
+	var event := str(RITES[ability_id].get(beat, ""))
+	if event.is_empty():
+		return
+	if share_demon:
+		# Demon snapshots carry the stance, not the ignition/contact. Staff
+		# seals use their own presentation wire and NEVER take this branch.
+		field_sound(event, at, true)
+		return
+	if beat == "impact":
+		_play_crowd(event, at, _spell_hits)
+	else:
+		play(event, at)
+
+
+static func _play_crowd(event: String, at: Vector3, chorus: Chorus) -> void:
+	if not at.is_finite():
+		return
+	var audio := _audio()
+	if audio == null:
+		return
+	# Don't let an inaudible room consume the whole budget before a near jaw.
+	var view := audio.get_viewport()
+	var ear: Node3D = view.get_audio_listener_3d()
+	if ear == null:
+		ear = view.get_camera_3d()
+	var reach := float(Library.entry(event).get("max_distance", 80.0))
+	if ear != null and ear.global_position.distance_squared_to(at) > reach * reach:
+		return
+	if chorus.admit(event, at, Time.get_ticks_msec()):
+		audio.play_event(event, at)
+
+
 static func arrow(at: Variant = null) -> void:
 	play("arrow", at)
+
+
+static func shaft_contact(at: Vector3, flesh: bool, shield: Object = null) -> void:
+	var event := "arrow_land" if flesh else "tap_stone"
+	if is_instance_valid(shield):
+		event = "block_wood" if shield.get("variant") == WOODEN_SHIELD else "block"
+	field_sound(event, at, true)
+
+
+## Only these performed cues lack their own spectator presentation. The
+## guest's arrow has mask zero; the guest's demons never simulate a spell.
+## Remote calls use the default, so a received sound is never reannounced.
+static func field_sound(event: String, at: Vector3, share: bool = false) -> void:
+	if not at.is_finite():
+		return
+	var budget: Chorus
+	match event:
+		"arrow_land", "tap_stone", "block_wood", "block": budget = _shaft_hits
+		"cinder_land": budget = _spell_hits
+		"cinder_loose", "ray": budget = _demon_casts
+		_: return # No arbitrary event names, UI, or second sound for staff/relic FX.
+	if share:
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null:
+			# Send before the local distance cull: a guest may be nearer the hit.
+			tree.call_group(FIELD_SOUND_SENDERS, &"report_field_sound", event, at)
+	_play_crowd(event, at, budget)
 
 
 static func thrown(at: Variant = null) -> void:

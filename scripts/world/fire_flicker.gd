@@ -23,7 +23,9 @@ func _ready() -> void:
 	_phase = fmod(absf(float(hash(position))), 628.0) * 0.01
 
 
-func _process(delta: float) -> void:
+## The fastest component is 3.1 Hz. Sample the lamp at the simulation's 60 Hz,
+## not once per submitted image; the flame surface still animates every draw.
+func _physics_process(delta: float) -> void:
 	Perf.begin("fx.fire")
 	_clock += delta
 	var wobble := sin(_clock * 7.3 + _phase) * 0.55 \

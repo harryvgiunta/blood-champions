@@ -48,6 +48,7 @@ static func get_theme() -> Theme:
 	_button(theme, "PrimaryButton", "brass")
 	theme.set_color("font_color", "PrimaryButton", BRASS_TEXT)
 	theme.set_color("font_hover_color", "PrimaryButton", BRASS_TEXT)
+	theme.set_color("font_focus_color", "PrimaryButton", BRASS_TEXT)
 	theme.set_color("font_pressed_color", "PrimaryButton", BRASS_TEXT)
 	theme.set_color("font_disabled_color", "PrimaryButton", Color(0.35, 0.33, 0.30))
 	theme.set_font("font", "PrimaryButton", FONT_BODY)

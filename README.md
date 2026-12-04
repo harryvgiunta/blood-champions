@@ -1,7 +1,7 @@
 # Blood Champions
 
 A wave-based action roguelite on the Ironwood engine. You spawn into the walled
-town of Hearthstead, kit up at the Weapon Rack, and step through the Start Run
+town of Hearthstead, kit up inside the Armory, and step through the Start Run
 Portal into an endless run of levels. Every tenth level is a boss. The boss drops
 the keys that open the armory. The run ends when the band does - the record is
 how far you got.
@@ -10,20 +10,38 @@ There is no campaign to name, list or load. **PLAY** opens the one world on this
 machine, resumes its save when there is one, and hosts it; **JOIN GAME** puts a
 friend in the same town. The world is the lobby, and the portal is the game.
 
+**Windows build:** extract `dist/Blood-Champions-win64.zip` and run **Blood Champions.exe** beside its `.pck`. No Godot installation, import, or network download is needed to play the export. From source, run `Play.cmd`.
+
+**First run:** choose **Play**, walk to the blue arch by the fire, press **G**, then select **Enter the Briarwood**. The bow and hatchet are already equipped; **Tab** swaps them. Clear the first wave, claim your skill from the chest, then take a gate.
+
+**To change gear:** walk to the signed Armory hall on the southeast side of the square and press **G** at the door. Walk up to a pedestal to see its item and price. Press **G** there to equip it; the training dummies let you try the weapon before leaving. The nearby blue waygate takes your worn kit into the run.
+
+A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing draught costs 25. Existing saves keep their balance.
+
+[Walk through the Armory, equip a greatsword, strike a dummy and see a mercenary revive the player](media/hearthstead-armory.mp4)
+
+[Bestiary, Double Jump and optional Greed ledger — live gameplay](media/bestiary-and-compacts.mp4)
+
+[Player hair and beard: matched views before and after](media/hearthstead-groom.webp)
+
+[Greatsword idle, guard and cut: matched gameplay views](media/greatsword-grip.webp)
+
+[Spellbook footage](media/spellbook.mp4) · [All fifteen elite attacks](media/elite-encounters.mp4) · [Maw Matriarch birth](media/maw-matriarch.mp4) · [Breakables and field combat](media/field-combat.mp4) · [Run overview](media/gameplay-preview.mp4)
+
 ## The loop
 
 ```
 Hearthstead
-  ├─ Weapon Rack ......... spend keys to open a locked piece; wear it in a hand
+  ├─ Armory .............. gear pedestals, an ability lectern and practice dummies
   ├─ vendors ............. the band's medicine: bandages and healing draughts
   └─ Start Run Portal .... begin level 1
 
 levels 1..5   fight a wave
-level  6      MARKET LEVEL - no enemies: a smaller stall and a reward chest;
-              the gates lead back to the road
+level  6      MARKET LEVEL - the stalls and gates are safe; Blood Spawn hunt
+              around the perimeter
 levels 7..8   fight a wave
-level  9      SHOP LEVEL - no enemies: the full stall, a reward chest and the
-              Weapon Rack stand together; the gates lead to the boss
+level  9      SHOP LEVEL - a protected stall, a reward chest and the
+              travelling armorer stand together; the gates lead to the boss
 level 10      BOSS - the faction's boss, and its escort
 levels 11..  three gates again: the wood, the cave or the pit, as the party picks
 ```
@@ -48,11 +66,13 @@ its own three cards, and nobody can open anybody else's. A harder gate can
 promise a **2X chest** - the same promise twice, so a party of two under a swarm
 gate walks up to four boxes. Every chest pays gold. The chest is the run's only
 growth surface: there is no separate upgrade node, and an AI squadmate takes one
-of its cards at random off the host the moment the level clears. The first of a
-level's main chests to open raises every downed player at half health, and the
-gates unseal once every player has opened their own, so nobody is walked past
-their reward. **Three gates** stand past the chest: each carries a contract with
-a biome, a trial (open, elite or swarm) and the next chest's surface and tier.
+of its cards at random off the host the moment the level clears. Opening the
+first reward chest revives downed players at half health. For a choice, metal
+plaques rise from the lid **in the world**. Click one, or use the arrows and
+Enter (D-pad and A on a controller). Esc/B leaves the box for later. Only
+when the party has **claimed all its floor chests** do the three exit gates
+appear, on trading floors too. Optional loot from enemies needn't be collected.
+Each gate carries a biome, a trial (open, elite or swarm) and the next chest's surface and tier.
 The tier is rolled on the island's own ladder, the elite trial raises it a rung
 and the swarm trial doubles the box, so the three doors are three different
 rewards at three prices. The gate taken is the biome and trial the next level is
@@ -90,31 +110,17 @@ its chest like any other name - and neither comes back once the ten seconds run
 out: the man is gone and the desk is the way to field another. A sworn body's kit
 is the band's, so it falls where he fell and is only a walk back to the corpse
 away; nothing but a better hire ever changes the kit a body was sworn in. There is no
-final level: a wipe ends the run and banks its deepest level on the player's
-ledger.
+final level: when the band falls, it returns to Hearthstead. Each player gets
+a local run ledger with the floor, biome, kills, keys earned, purse and personal
+depth record. Closing it does not pause the party or pay the rewards again.
+
+A living free mercenary can now pick up a downed player, including a co-op guest. The merc must reach the body and hold the five-second rescue. A wall, a hit on the rescuer or an immediate threat interrupts it; a distant enemy no longer prevents the attempt.
 
 ## Upgrades, unlocks, keys
 
-- **Upgrades are for the run.** The chest and the shop are what add them to the
-  body in this run. They stack (the proc engine's linear and hyperbolic
-  curves), and they are gone when the run ends. All **172 rows** - id, tier, cap,
-  effect and the engine key each one writes - are tabled in
-  [docs/upgrade-pool.md](docs/upgrade-pool.md).
-- **Unlocks are for the player; the kit is the inventory's.** The Weapon Rack
-  lists every weapon in the armory, locked or not. Pressing a locked row spends
-  its key price, opens it for this player forever and forges it into the
-  collective stash; an open row wears a piece the stash already holds. Four
-  pieces are free from level one: the war bow and the makeshift hatchet, and the
-  two the arena issues beside them, the ember staff and the makeshift dagger (the
-  ironwood shiv). **No keeper sells steel or plate**: the town's four counters
-  trade in bandages and healing draughts only, bought out of the purse into a
-  count the band carries (`Warband.supplies`) and spends on keys 9 and 0. A
-  dressing is a purchase, not a free heal, so healing is the one thing gold still
-  buys and the only reason to walk up to a counter mid-campaign. **What the body wears is what the run carries.** Each weapon set
-  is one of the run's two hands, classified by the piece itself (a bow or staff
-  is the ranged hand, a blade or dagger the melee hand), so the bow in one set
-  and the blade in the other are exactly the pair the portal takes. Nothing is
-  invented: a body whose kit does not hold a piece fights with what it has, and a
+- **Upgrades are for the run.** There are 191 rows: 150 ready for ordinary selection, ten opt-in Greed compacts, and 31 unfinished designs excluded from play. A **Luck** card can earn follow-up strikes or personal upgrade drops; **Rich Ground** adds safe relic sites to future combat floors. Markets and shops show both sides of a compact before you pay. [Full terms and stacking](docs/upgrade-pool.md).
+- **Weapon unlocks belong to the player.** The Armory displays locked weapons as well as open ones. Its label shows the key price before you select a locked piece. Pay once: the unlock survives a wipe, a reload, and a fresh band. Selecting an open weapon equips it without another key payment. The war bow, makeshift hatchet, ember staff and ironwood shiv start open.
+  Armor and offhands have their own plinths; the band can buy an unowned wearable with gold. Supplies use the medicine economy; a trophy is a specimen, not an equippable weapon. Medicine is **Z** (bandage) or **V** (draught). **What the body wears is what the run carries.** The portal takes both weapon sets and the body's armor. Nothing is invented: a
   weapon sitting in the stash that the player never wears is never carried.
 - **The stash is a run's bag, not a town hoard.** The square hands over no
   spares and no counter fills one, so a fresh warband's collective stash is
@@ -131,36 +137,37 @@ ledger.
   head, chest, hands, legs, feet, main hand and off hand. There is no neck and no
   ring - accessories are the run's upgrades, so nothing worn has to be managed in
   a slot the fight never reads.
-- **Only bosses pay keys, and only the rack's weapon pages spend them.** An
+- **Bosses and Key chests pay keys; weapon unlocks spend them.** An
   elite pays gold. A boss pays `3 + island/2` keys (3 at level 10, 3 at 20,
   4 at 30 ...), and the keys stay banked through a wipe.
 - **Abilities are found in chests, and they are the run's.** An **ABILITY chest**
   stands three combat skills and the soul keeps one **for the length of the
-  island**: it is a rare promise on the gates, and **the first chest of every
+  run**: it is a rare promise on the gates, and **the first chest of every
   island is one**. At least one of its three is a skill the body can perform with
   the pair it is wearing. Nothing about a skill is written to a player file - the
-  set clears when the run ends - so the rack's ABILITY BOOK lists what *this run*
+  set clears when the run ends - so the ABILITY BOOK lists what *this run*
   has opened and toggles it on and off a body whose hands fit one of its
   weapon-family tags; the bar shows the rows the weapon in hand can use. The
   starter Fireball is a `staff` skill and the two consumables are automatic, but
   only a staff draws the Fireball on the bar. The **36 active skills** include
   eight free family starters (Snap Shot, Quick Cut, Heavy Swing, Quick Stab,
   Shield Shove, Fireball, Charge, Focus); the other 28 come out of chests. The
-  **60 ability upgrades** are separate run cards - 19 verb upgrades
-  (throw/roll/guard/parry, still pending) and 41 live family rows - which is what
-  the ability family now pays from a cache, the stall and the hoard.
+  **42 live ability upgrades** are separate run cards. The 19 unfinished verb
+  rows cannot be drafted or bought; the ability family pays live cards from a cache, the stall and the hoard.
   `scripts/roguelite/ability_index.gd` joins both catalogs under one
   `kind`/`category` lookup.
 - **Arrows are unlimited.** There is no quiver to buy, count or empty; a bow is
   never refused.
+  [When an arrow lodges in a fighter](media/arrow-embedding.webp), its tip sits inside the struck garment and
+  follows that bone through turns and crouches. Co-op guests receive that socket;
+  they do not roll a second hit.
 - **Every skill is drawn twice.** Each of the 38 rows in the ability table (the
   36 skills and the two medicines) has its own icon in `assets/ui/abilities/`,
-  and each plays its own signature in the world on the beat that lands it - a
-  lance is a line, a bloom is a flower, a flurry is a stutter. Every upgrade's
-  trigger draws its consequence where it lands, tinted by the rarity of the row
-  that fired it. Fire, smoke, sparks, crescents and wards are painted textures
-  from `assets/vfx/`, not primitives. The pipelines, the cue vocabulary and the
-  verification gates are in [docs/vfx.md](docs/vfx.md).
+  and plays its own signature on the performed beat. Cinder Lance draws molten
+  glass into a single point; Grave Bloom opens a waxy trumpet on the struck
+  surface; a shield bash fractures from the face of the board. Upgrade procs
+  still draw their own consequences, tinted by rarity. See the [live capture
+  cases](docs/vfx.md#staff-and-ward-schools).
 
 ## The three islands
 
@@ -169,6 +176,38 @@ ledger.
 | **The Briarwood** | `TreeKit` / `WorldStyle` wood | Watchers | hollow runts, wardens, high wardens with bows (casting a random fire rite from level 2), and from level 5 a dedicated caster |
 | **The Hollow Beneath** | one fight-sized chamber of the Weeping Hollow's own floor plan (`cave_room.gd`): its rock, roof, dripstone, lights and props | Demons | spawn, hell goats, succubi, beasts, gargoyles |
 | **The Blood Pit** | stone colonnade, gibbets, cages and the camp's witch-work | Blood Clones | ranger clones, warden archers |
+
+All three islands also field **Blood Spawn**. The Gullet is nearly all mouth;
+the Hook has one clawed arm; the Strider runs on four extra legs; the Crown
+has three reaching claws. A gold, swollen sac marks a volatile individual
+in any of the four forms. They charge directly at the band. Sidestep a bite
+after it commits, or lure a volatile into a pack: when its warning ring runs
+out, the blast hurts *every* exposed faction within reach. Killing it during
+the fuse prevents the blast. Hearthstead itself does not hatch a brood.
+
+The ordinary bite alternates with a form-specific attack: the Gullet bucks
+forward, the Hook cuts inward, the Strider rakes sideways, and the Crown
+drops its dorsal hook. Watch the load rather than the colour: the fast and
+slow variants use the same contact cues at different tempos.
+
+Faction elites are **30% larger**, move **12% faster**, have **90% more health**
+and deal **35% more damage** with their basic attacks than their ordinary
+counterparts on the same floor. Each gets three of its faction's five major
+spells. Look for the gaps in radial beams, wait for the suspended ice shards
+to aim before sidestepping, and leave the patch when a black acid cloud forms.
+Bosses get the full five-spell book. The [encounter guide](docs/run.md#elite-encounters)
+lists all fifteen attacks and how to avoid them.
+
+On selected combat floors and boss floors, the **Maw Matriarch** opens her
+mouth and delivers **ten small Blood Spawn**. They crawl out as living enemies;
+killing her during the delivery stops the ones that haven't emerged.
+
+**Breakables are part of combat.** Strike a powder keg to blast nearby bodies
+(your own included); walls block the blast and nearby kegs can chain. Break a
+life or wind fountain to restore health or stamina nearby, or crack the guild
+coffer for party gold. The violet **breach seal** is not an exit: breaking it
+during combat calls a cluster of the island's elites, which count toward the
+clear. Leaving scenery intact never blocks the rewards.
 
 The three stand as gates after every cleared level: the party picks the biome it
 fights next, so the faction is a choice and never a cycle. The level's budget
@@ -200,18 +239,19 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | `Shift` | sprint |
 | `Z` | bandage |
 | `V` | healing potion |
-| `Space` | dodge / jump-roll |
-| Left click | attack (bow draw / melee swing) |
+| `Space`, `Shift` + `Space` | jump; press again in the air with Double Jump. Shift + Space rolls on the ground. |
+| Left click | attack (bow draw / melee swing); hold to keep firing the automatic crossbow |
+| Shift + left click | rising return with a one-handed melee weapon, hewing cut with a two-hander; staff and dual-wield keep their normal controls |
 | `1`..`5` | the five skill keys (`6`..`0` while a run's upgrade has bought more) |
 | Right click | guard, or quick-loot the ground |
 | `TAB` | swap weapon sets in town; swap the ranged and melee hands in a run |
 | `T` | throw the melee piece (throwing weapons have charges) |
-| `G` | interact: the rack, a gate, a chest, a shop |
+| `G` | interact: enter/leave the Armory, select a pedestal, use a gate, chest or shop |
 | `K` | loot a corpse or a drop |
 | `I` | the character screen: GEAR, INVENTORY, SKILLS and UPGRADES |
 | `O` | warband screen |
 | `ESC` | close the open window, then the menu |
-| `F9` | the host's admin console: kill the arena, god mode, grant upgrades, weapons and abilities, jump floors, re-stand the gates and the chest |
+| `F9` | admin console. In **Bestiary**, search a creature, choose a living player's body, supported rank and count, then **Spawn Practice Threats**. Only the host can spawn or dismiss. |
 | `F12` | performance overlay |
 
 ## Running it
@@ -226,6 +266,8 @@ Play.cmd      # opens the game
 `Play.cmd` imports the project first, then launches it. A machine that has never
 played gets a fresh world; `PLAY` makes its one save slot and seeds the starter
 band. Later `PLAY` presses resume that world.
+
+To rebuild the portable game, use Python 3.11+ and run `python tools/build_windows.py --fetch-templates`. The first build fetches the [official Godot 4.7.2 templates](https://github.com/godotengine/godot-builds/releases/tag/4.7.2-stable) and checks their SHA-512. With the matching templates already installed, omit the switch; for an offline build use `--template-pack path/to/Godot_v4.7.2-stable_export_templates.tpz`. The build imports only the runtime tree into a fresh cache and writes the executable, resource pack, game/asset/engine notices and shareable zip under `dist/`.
 
 A save is a **sealed container**, not a text file: the warband, the purse, the
 player's ledger and the campaign index all go through `scripts/save_file.gd` -
@@ -282,8 +324,9 @@ character has fallen watches the party until the run is over.
 ally - lies for ten seconds wherever it fell, the square included, and any second
 blow on it there finishes it. When the ten seconds run out it is dead for good:
 no chest, no clear and no square stands it back up, the roster reaps the name, and
-the desk is the way to field another. A sworn body's kit is left where he fell; a
-bought recruit's kit leaves the field with him.
+the desk is the way to field another. Nothing he wore hits the ground: a
+mercenary's kit goes back into the shared stash when he dies, so the loss is the
+man. A bought recruit's kit stays his and leaves the field with him.
 
 ## Verifying
 
@@ -301,11 +344,72 @@ market at 6, the full shop at 9, the three gates and the biome they pick, the
 boss at 10 and the key it pays, the new depth block at 11, and closing back onto
 the square.
 
-The rest of the suite is:
+Run both regression sets (including the two-process co-op checks) with:
 
 ```powershell
-python tools/run_tests.py
+python tools/run_tests.py --all
 ```
+
+For visual verification, `python tools/armory_rehearsal.py` exercises equipped weapons at both roster height extremes. `python tools/creature_rehearsal.py` exercises the Bestiary's selectable ID/rank combinations. Both save poses, paid-contact samples and host/replica frames under `.runtime/`; use `--metrics-only` (armory) or `--headless` (creatures) to skip the images.
+
+For hair and beard review, `python tools/groom_lookbook.py` captures the dressed heads from the front, three-quarter and rear, plus a head turn, a reversed key light, a helmet and the HUD bust. `--all-fits` covers every shipped face/beard pairing; the shorter default covers every cut and beard. To compare revisions, first capture the old exported game with `--pack PATH_TO_PCK`, then run the imported project with `--compare PATH_TO_OLD_TAKE`. Both runs use disposable profiles; full-resolution images, labeled sheets and the identity manifest stay in `.runtime/groom/`.
+
+### Frame pacing and throughput
+
+**F12** shows mean FPS and frame time, P50/P95/P99, the slowest frame, and how
+many of the last 240 frames missed the 60 and 30 Hz budgets. The call tree and
+renderer counters cover the shorter refresh interval. Close F12 for normal play.
+
+To compare builds, use the **same machine, window size, engine and display
+driver**. Import each project first, then run the same harness on both:
+
+```powershell
+python tools/benchmark.py --output .runtime/before.json
+# After the change:
+python tools/benchmark.py --output .runtime/after.json --compare .runtime/before.json
+```
+
+This opens the real town, Briarwood, Hollow and Blood Pit at 1280×800. Each
+replay uses the same seed, camera pan and timed staff inputs, 150 warm-up ticks
+and 480 measured ticks per scene. Physics stays at 60 Hz; only presentation is
+uncapped. The benchmark uses disposable saves and never captures the pointer.
+The comparison requires **at least 1.8× median FPS in every scene** and no
+regression in median P99 frame time across the three replays. Raw reference
+measurements are in `tools/benchmarks/`; they are not hardware-independent FPS
+targets. Use `--scopes` separately for diagnosis, or `--captures DIR` for an
+untimed PNG of each scene.
+
+The original GTX 1080 / Ryzen 9 9950X workload, with the same faction counts
+before and after, improved **1.82× in town, 2.77× in the Briarwood, 1.91× in
+the Hollow and 1.99× in the Pit**. Median P99 improved in all four areas.
+`gtx1080-before.json` and `gtx1080-after.json` are this historical pair.
+To repeat the original faction load against the baseline, add `--workload faction`:
+the harness excludes the later horde and destructibles, not faction fighters or
+their attacks. The normal `game` replay keeps everything. Do not interpret
+the bigger encounter as a matched speedup. These figures cover warm rendered
+frames, not first load, network latency or minimum hardware.
+
+With the Armory, updated character poses and sculpted spell effects, the same
+desktop replayed the original game (`4618de2`) and the exported Windows pack:
+
+| Area | Median FPS, before → after | Throughput | P99 frame time, before → after |
+| --- | ---: | ---: | ---: |
+| Hearthstead | 463 → 912 | 1.97× | 4.28 → 2.25 ms |
+| Briarwood | 302 → 989 | 3.28× | 7.13 → 2.21 ms |
+| Hollow | 400 → 895 | 2.24× | 6.78 → 2.93 ms |
+| Blood Pit | 467 → 1,085 | 2.33× | 5.86 → 2.16 ms |
+
+Raw [before](tools/benchmarks/gtx1080-volume-before.json) and
+[after](tools/benchmarks/gtx1080-volume.json) replays. In Hearthstead the
+movement collider is unchanged. Smaller render tiles limit which ground is
+lit by each lantern, and triangles wholly beneath the opaque paving aren't
+drawn a second time.
+
+The Hollow culls its wall panels independently so a sconce on one wall need
+not light every vertex around the hall. Repeated stone keeps its imported mesh
+LODs; sparse pieces from the same formation atlas share local 32 m cell draws,
+including the pool rubble and cave-ins. Neither the walkable grid nor the
+encounter changes with the camera.
 
 ## License
 

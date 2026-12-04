@@ -271,6 +271,7 @@ func _check_cave() -> void:
 		check(not room._relief.is_empty(),
 			"%s: the chamber stands its high ground (%d footprints)"
 			% [tag, room._relief.size()])
+		_check_floor_contacts(room, tag)
 		for post in room.party_posts(3):
 			var plan: Vector2 = Vector2(post.x - room.global_position.x,
 				post.z - room.global_position.z) + Vector2(room._offset.x, room._offset.z)
@@ -286,6 +287,59 @@ func _check_cave() -> void:
 		await physics_frame
 	check(rooms.size() == 4,
 		"the four Hollow levels are four different chambers (%s)" % str(rooms.keys()))
+
+
+## Probe the floor alone in the actual lifted stage. A deck or a boulder above
+## the sampled facet is neither a floor hit nor a reason to skip that sample.
+func _check_floor_contacts(room, tag: String) -> void:
+	var shell := room._node.get_node("Shell") as MeshInstance3D
+	var arrays := shell.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var floor_root := room._node.get_node("WalkableFloor") as Node3D
+	var exclude: Array[RID] = []
+	for body: StaticBody3D in room._node.find_children("*", "StaticBody3D", true, false):
+		if not floor_root.is_ancestor_of(body):
+			exclude.append(body.get_rid())
+	var query := PhysicsRayQueryParameters3D.new()
+	query.collision_mask = 1
+	query.exclude = exclude
+	var cells_z := ceili(room._rect.size.y / CaveRoomScript.Floor.STEP)
+	var total := indices.size() / 6
+	var cells: Array[int] = [0, total - 1]
+	for i in 24:
+		cells.append((i * 1031 + 17) % total)
+	var samples := PackedVector3Array()
+	var seam := CaveRoomScript.Floor.CONTACT_CELLS
+	# Four cells belonging to four bodies, plus rays exactly on their common
+	# corner and each seam. Use the render indices, not a resampled height.
+	if seam < cells_z and seam < total / cells_z:
+		for x in range(seam - 1, seam + 1):
+			for z in range(seam - 1, seam + 1):
+				cells.append(x * cells_z + z)
+		var start := (seam * cells_z + seam) * 6
+		var corner := vertices[indices[start]]
+		samples.append(corner)
+		samples.append(corner.lerp(vertices[indices[start + 1]], 0.5))
+		samples.append(corner.lerp(vertices[indices[start + 5]], 0.5))
+	for cell in cells:
+		for face in 2:
+			var a := cell * 6 + face * 3
+			samples.append((vertices[indices[a]] + vertices[indices[a + 1]] + vertices[indices[a + 2]]) / 3.0)
+	var space := shell.get_world_3d().direct_space_state
+	var owners := {}
+	for local_point in samples:
+		var point := shell.to_global(local_point)
+		query.from = point + Vector3.UP * 0.35
+		query.to = point - Vector3.UP * 0.35
+		var hit := space.intersect_ray(query)
+		var body := hit.get("collider") as StaticBody3D
+		var on_floor := body != null and body.get_parent() == floor_root
+		check(on_floor and absf(hit.position.y - point.y) < 0.006,
+			"%s: floor ray at %s expected y=%.4f, hit %s" % [tag, local_point, point.y, hit.get("position")])
+		if on_floor:
+			owners[body] = true
+	check(owners.size() > 1, "%s: floor sweeps reach independent static bodies" % tag)
 
 
 ## The Blood Pit: the arena's ground is the arena's, and nothing here went near it.

@@ -60,8 +60,9 @@ const ARCH_SPREAD := 1.6
 const DRESSED := 0.07
 const DRESSED_NEAR := 0.55
 const DRESSED_FAR := 1.5
-## The roof sheet's grid, in metres.
-const ROOF_STEP := 0.8
+## Broad vault silhouette only; the rock normal map carries the grain. This
+## grid does not define gameplay collision or the floor under the party.
+const ROOF_STEP := 1.8
 ## How far a lintel's soffit tucks back over the lower roof.
 const SOFFIT := 0.35
 ## The roof skin hangs at least this far under the collider box's underside, so the
@@ -81,8 +82,8 @@ static var _vault: FastNoiseLite = null
 
 # --- reading -------------------------------------------------------------------
 
-## The room's skin - its walls, the lintels over its lower ways out and its roof -
-## as one mesh in the cave's frame. Built on first ask and kept.
+## The room's walls, lintels and vault, in plan coordinates. A wall section has
+## its own light list and bounds, not the AABB of the empty hall it surrounds.
 ##
 ## `sealed` closes the room's own ways out: every stretch of its perimeter is
 ## drawn as wall, including the ones the plan cut as an opening into a neighbour,
@@ -90,14 +91,12 @@ static var _vault: FastNoiseLite = null
 ## aim of the mouth and the way's head are dropped, so the wall runs straight
 ## through where a passage used to be - which is what a hall whose ways on have
 ## fallen in looks like. The run's chamber always asks for it.
-static func skin(index: int, sealed: bool = false) -> ArrayMesh:
+static func skin(index: int, sealed: bool = false) -> Array[ArrayMesh]:
 	var key := _key(index, sealed)
 	if _skins.has(key):
 		return _skins[key]
 	_noises()
-	var verts := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var indices := PackedInt32Array()
+	var panels: Array[ArrayMesh] = []
 	var rows := _rows(Floor.low(index) - BURY, ceiling(index))
 	for run in wall_runs(index, sealed):
 		var points: PackedVector2Array = run["points"]
@@ -111,20 +110,44 @@ static func skin(index: int, sealed: bool = false) -> ArrayMesh:
 				var y := rows[j]
 				var push := relief(index, points[i].x, y, points[i].y, open[i], arch[i])
 				grid[i * rows.size() + j] = Vector3(points[i].x + dirs[i].x * push, y, points[i].y + dirs[i].y * push)
-		_sheet(grid, points.size(), rows.size(), verts, normals, indices)
+		# Cut at corners and at most 32 metres along a wall. Keep the whole grid
+		# for central differences: adjoining panels have identical edge normals.
+		var first := 0
+		for i in range(1, points.size()):
+			var end := i == points.size() - 1
+			if end or i - first >= 64 or points[i] - points[i - 1] != points[i + 1] - points[i]:
+				var v := PackedVector3Array()
+				var n := PackedVector3Array()
+				var ix := PackedInt32Array()
+				_sheet(grid, points.size(), rows.size(), v, n, ix, first, i)
+				panels.append(_panel(v, n, ix))
+				first = i
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
 	if not sealed:
 		for lintel in lintels(index):
 			_lintel(index, lintel, verts, normals, indices)
 	_roof(index, verts, normals, indices)
+	panels.append(_panel(verts, normals, indices))
+	_skins[key] = panels
+	return panels
+
+
+static func _panel(verts: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array) -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	_skins[key] = mesh
-	return mesh
+	# This is a visual skin, not the walkable floor. Use Godot's native
+	# error-based index LODs here just as on the imported cave kit. The native
+	# simplifier locks panel borders and considers normals; the original
+	# indices remain the close LOD. Cache once with the room, never on a tick.
+	var surface := ImporterMesh.new()
+	surface.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	surface.generate_lods(0.0, 0.0, [])
+	return surface.get_mesh()
 
 
 ## A mesh cache's key for a room's skin: the room, and whether its ways are shut.
@@ -271,10 +294,17 @@ static func relief(index: int, x: float, y: float, z: float, open: float = INF, 
 	var high := lerpf(WAY_REACH, WAY_REACH if tunnel else HALL_REACH, shape)
 	var reach := lerpf(FOOT_REACH, high, smoothstep(2.0, 3.0, rise))
 	var push := PROUD + reach * (0.5 * broad + 0.5 * mass) + 0.05 * grain
-	# Strata: ledges every metre and a third that wander up and down the wall.
-	var level := y + 0.55 * _vault.get_noise_2d(x * 1.7, z * 1.7)
-	var ledge := pow(maxf(sin(level * TAU / 1.35), 0.0), 8.0)
-	push += ledge * 0.09 * smoothstep(0.4, 1.0, rise)
+	# A few shelves as wide as a wagon instead of evenly spaced little
+	# courses. All the new mass is overhead; the talus foot that locates
+	# wall fixtures and the formation colliders stays exactly where it was.
+	var shoulder := smoothstep(3.8, 6.5, rise) * shape
+	var old_level := y + 0.55 * _vault.get_noise_2d(x * 1.7, z * 1.7)
+	var ledge := pow(maxf(sin(old_level * TAU / 1.35), 0.0), 8.0)
+	push += ledge * 0.09 * smoothstep(0.4, 1.0, rise) * (1.0 - shoulder)
+	if not tunnel and shoulder > 0.0:
+		var break_face := smoothstep(0.33, 0.65, mass + (broad - 0.5) * 0.24)
+		var bedding := smoothstep(-0.48, 0.35, sin(old_level * 0.74 + 5.8 * mass + 0.045 * (x - z)))
+		push += shoulder * break_face * (0.65 + 2.6 * bedding)
 	# The talus skirt at the foot.
 	push += 0.3 * (1.0 - smoothstep(-0.1, 0.65, rise)) * (0.5 + 0.5 * broad)
 	# The cove into the roof: the room's own, so it fades out at a jamb.
@@ -303,7 +333,9 @@ static func roof_height(index: int, x: float, z: float) -> float:
 	var fade := smoothstep(0.0, 1.8, edge)
 	for landing in Layout.LANDINGS:
 		var rope: Vector3 = landing["rope"]
-		fade *= smoothstep(1.0, 2.4, Vector2(x - rope.x, z - rope.z).length())
+		# All vertices of any triangle over the opening must stay flat.
+		var apron := ROOF_STEP * sqrt(2.0)
+		fade *= smoothstep(1.0 + apron, 2.4 + apron, Vector2(x - rope.x, z - rope.z).length())
 	var dome := 0.5 + 0.5 * _vault.get_noise_2d(x, z)
 	var grain := 0.5 + 0.5 * _grain.get_noise_2d(x * 1.3, z * 1.3)
 	return top - UNDER - vault(index) * fade * (0.25 + 0.75 * dome) - 0.12 * fade * grain
@@ -478,16 +510,17 @@ static func _rows(from: float, top: float) -> PackedFloat32Array:
 ## facing the side `cross(along columns, up rows)` points to. Normals by central
 ## differences across the grid.
 static func _sheet(grid: PackedVector3Array, cols: int, rows: int, verts: PackedVector3Array,
-		normals: PackedVector3Array, indices: PackedInt32Array) -> void:
+		normals: PackedVector3Array, indices: PackedInt32Array, first_col: int = 0, last_col: int = -1) -> void:
 	var base := verts.size()
-	for i in cols:
+	var last := cols - 1 if last_col < 0 else last_col
+	for i in range(first_col, last + 1):
 		for j in rows:
 			var du := grid[mini(i + 1, cols - 1) * rows + j] - grid[maxi(i - 1, 0) * rows + j]
 			var dv := grid[i * rows + mini(j + 1, rows - 1)] - grid[i * rows + maxi(j - 1, 0)]
 			var normal := du.cross(dv)
 			verts.append(grid[i * rows + j])
 			normals.append(normal.normalized() if normal.length_squared() > 1e-12 else Vector3.UP)
-	for i in cols - 1:
+	for i in last - first_col:
 		for j in rows - 1:
 			var a := base + i * rows + j
 			var b := a + rows

@@ -72,10 +72,32 @@ var _join_clock := 0.0
 ## True while this node is closing its own session, so the session's goodbye is
 ## not mistaken for the host leaving.
 var _closing := false
+var _quitting := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process(false)
+	if DisplayServer.get_name() != "headless":
+		get_tree().auto_accept_quit = false
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree():
+		quit_game()
+
+## The title button, campaign menu and system close button share one exit.
+## A guest never writes its host's roster to its own save on the way out.
+func quit_game() -> void:
+	if _quitting:
+		return
+	_quitting = true
+	var scene := get_tree().current_scene
+	if scene != null and scene.scene_file_path == WORLD_SCENE:
+		var warband := get_node("/root/Warband")
+		if not warband.lent:
+			warband.save_state()
+	_end_warband_link("quit game")
+	await get_node("/root/Audio").finish_playback()
+	get_tree().quit()
 
 ## JOIN GAME waits on the title until the host's campaign arrives.
 func _process(delta: float) -> void:
@@ -377,15 +399,14 @@ func _paint_warband_banner(note: String = "") -> void:
 	var souls: int = session.peer_count() if session != null else 0
 	var text := ""
 	if role == "host":
-		text = "WARBAND  ·  HOSTING UDP %d  ·  %d soul%s" % [port, souls, "" if souls == 1 else "s"]
+		text = "Host · UDP %d" % port if souls <= 1 else "Host · %d souls · UDP %d" % [souls, port]
 	elif role == "client" and souls >= 2:
 		var address := str(warband_intent.get("address", ""))
-		text = "WARBAND  ·  %s:%d  ·  %d soul%s" % [address, port, souls,
-			"" if souls == 1 else "s"]
+		text = "Guest · %d souls · %s:%d" % [souls, address, port]
 	elif str(warband_intent.get("mode", "")) == "join":
-		text = "WARBAND  ·  joining %s:%d..." % [str(warband_intent.get("address", "")), port]
+		text = "Joining %s:%d…" % [str(warband_intent.get("address", "")), port]
 	elif not warband_intent.is_empty():
-		text = "WARBAND  ·  opening the %s door..." % str(warband_intent.get("mode", ""))
+		text = "Opening session…"
 	banner.show_state(text)
 
 ## The host could not open its socket: it plays on alone, and the strip says why.

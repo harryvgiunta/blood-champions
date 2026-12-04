@@ -16,6 +16,10 @@ const FootstepsScript = preload("res://scripts/audio/footsteps.gd")
 const VoiceLibraryScript = preload("res://scripts/audio/voice_library.gd")
 const VoiceScript = preload("res://scripts/audio/voice.gd")
 const VoiceEmitterScript = preload("res://scripts/audio/voice_emitter.gd")
+const Abilities = preload("res://scripts/warband/warband_abilities.gd")
+const Signatures = preload("res://scripts/ability_signatures.gd")
+const Rules = preload("res://scripts/ability_rules.gd")
+const Session = preload("res://scripts/warband/warband_session.gd")
 
 const TEST_SAVE := "user://audio_settings_test.json"
 
@@ -127,6 +131,8 @@ func run() -> void:
 	_check_library()
 	_check_voices()
 	_check_weapon_reading()
+	_check_field_foley()
+	_check_staff_foley()
 	_check_footsteps()
 	await _check_settings_menu()
 	await _check_quick_menu()
@@ -148,7 +154,7 @@ func _check_buses() -> void:
 	# Two faders plus the room: a missing bus would silently move the wrong
 	# thing, and a reverb that did not return into SFX would escape the effects
 	# slider.
-	for bus in ["Music", "SFX"]:
+	for bus in ["Music", "SFX", "UI"]:
 		var index := AudioServer.get_bus_index(bus)
 		check(index > 0, "%s bus is missing" % bus)
 		check(AudioServer.get_bus_send(index) == "Master", "%s must hang off Master" % bus)
@@ -171,6 +177,12 @@ func _check_volume_and_persistence() -> void:
 		"music bus is not at the slider's level")
 	check(absf(AudioServer.get_bus_volume_db(sfx_bus) - linear_to_db(0.17)) < 0.01,
 		"sfx bus is not at the slider's level")
+	var ui_bus := AudioServer.get_bus_index("UI")
+	check(absf(AudioServer.get_bus_volume_db(ui_bus) - linear_to_db(0.17)) < 0.01,
+		"flat UI effects escaped the effects slider")
+	audio.set_sfx_muted(true)
+	check(AudioServer.is_bus_mute(ui_bus), "muting effects left the UI bus live")
+	audio.set_sfx_muted(false)
 	check(FileAccess.file_exists(TEST_SAVE), "the mix was not written to disk")
 
 	audio.set_music_muted(true)
@@ -255,10 +267,22 @@ func _check_library() -> void:
 			check(ResourceLoader.exists(path), "missing take %s" % path)
 			check(SfxLibraryScript.stream(event, index) is AudioStream,
 				"%s take %d did not load as a stream" % [event, index])
-	# Thirteen whooshes, three thumps, four of each steel sound: the counts the
-	# slicing tool writes and the only reason a swing does not read as a loop.
-	check(int(SfxLibraryScript.entry("swing_1h").get("count")) == 13, "whoosh takes changed")
-	check(int(SfxLibraryScript.entry("hit_blunt").get("count")) == 3, "blunt takes changed")
+	# Exercise the same selector as the mixer: consecutive swings actually
+	# resolve different files, not just different pitch on the same take.
+	for event in SfxLibraryScript.events():
+		var row := SfxLibraryScript.entry(event)
+		if row.get("folder") != "forge":
+			continue
+		check(row.count == 3, "%s must use all three forge takes" % event)
+		var previous := ""
+		for _roll in 8:
+			var index: int = audio._variant_for(event, row.count)
+			var path := SfxLibraryScript.path(event, index)
+			check(path != previous, "%s repeated the same file" % event)
+			previous = path
+			var take := SfxLibraryScript.stream(event, index) as AudioStreamOggVorbis
+			check(take != null and not take.loop and take.get_length() > 0.02,
+				"%s is not a playable one-shot" % path)
 	check(int(SfxLibraryScript.entry("swing_dagger").get("count")) == 6, "dagger takes changed")
 	# Smaller by construction: the flick is a whisper and the stab is quieter
 	# still, because the dagger's impact is the event.
@@ -341,12 +365,18 @@ func _check_weapon_reading() -> void:
 	audio.last_event = ""
 	SfxScript.swing(short, Vector3(1, 0, 2))
 	check(audio.last_event == "swing_1h", "a one-handed swing did not ask for the short whoosh")
+	_heard("edge_air", Vector3(1, 0, 2))
+	SfxScript.swing(club, Vector3(1, 0, 2))
+	_heard("heavy_air", Vector3(1, 0, 2))
 	SfxScript.swing(branch, Vector3(1, 0, 2))
 	check(audio.last_event == "swing_2h", "a two-handed swing did not ask for the long whoosh")
+	_heard("heavy_air", Vector3(1, 0, 2))
 	SfxScript.landed(branch, Vector3(1, 0, 2))
 	check(audio.last_event == "hit_blunt", "a landed branch did not ask for the blunt hit")
+	_heard("haft_land", Vector3(1, 0, 2))
 	SfxScript.landed(short, Vector3(1, 0, 2))
 	check(audio.last_event == "hit_blade", "a landed blade did not ask for the slit")
+	_heard("edge_land", Vector3(1, 0, 2))
 	# A dagger is not a sword swung by a smaller man: it asks for its own takes,
 	# and its landed cut is the same recording held small.
 	SfxScript.swing(dagger, Vector3(1, 0, 2))
@@ -404,14 +434,138 @@ func _check_weapon_reading() -> void:
 
 	SfxScript.ui_click()
 	check(audio.last_event == "ui_click", "a UI click did not ask for the click take")
+	audio.play_event("ui_click", Vector3.ONE)
+	check(audio.last_event_position == null and SfxLibraryScript.entry("ui_click").bus == "UI",
+		"a positional UI request leaked into world combat")
 	SfxScript.body_swap(Vector3(1, 0, 2))
 	check(audio.last_event == "body_swap", "a body swap did not ask for the swap take")
 	SfxScript.pickup(Vector3(1, 0, 2))
 	check(audio.last_event == "pickup", "a pickup did not ask for the pickup take")
 	SfxScript.arrow(Vector3(1, 0, 2))
 	check(audio.last_event == "arrow", "an arrow did not ask for the bow take")
+	_heard("bow_loose", Vector3(1, 0, 2))
+	SfxScript.shaft_contact(Vector3(2, 0, 4), true)
+	_heard("edge_land", Vector3(2, 0, 4))
+	SfxScript.shaft_contact(Vector3(3, 0, 5), false)
+	check(audio.last_event == "tap_stone" and audio.last_event_position == Vector3(3, 0, 5),
+		"a shaft hitting terrain did not spend its own quiet contact")
 	SfxScript.thrown(Vector3(1, 0, 2))
 	check(audio.last_event == "throw", "a thrown blade did not ask for the throw take")
+
+
+func _heard(stem: String, at: Vector3) -> void:
+	var path := SfxLibraryScript.path(str(audio.last_event))
+	check(path == "res://assets/audio/sfx/forge/%s_01.ogg" % stem,
+		"expected %s at %s, got %s" % [stem, at, path])
+	check(audio.last_event_position == at, "%s lost its world position" % stem)
+
+
+func _check_field_foley() -> void:
+	var at := Vector3(4.5, 1.2, 2.0)
+	for action in ["jaw", "claw", "body", "prime", "burst"]:
+		audio.last_event = ""
+		SfxScript.brood(action, at)
+		_heard(action, at)
+	# A tap must sound intact; a terminal receipt at the same point must not
+	# be stolen by the tap's cooldown or mistaken for a UI acknowledgement.
+	SfxScript.relic("powder_keg", false, at)
+	check(audio.last_event == "block_wood" and audio.last_event_position == at,
+		"a tap on intact staves spent the explosion")
+	SfxScript.relic("guild_cache", false, at)
+	check(audio.last_event == "tap_iron", "an intact lock spilled coins")
+	SfxScript.relic("life_font", false, at)
+	check(audio.last_event == "tap_stone", "a font tap spent the water")
+	for pair in [["powder_keg", "keg"], ["life_font", "water"], ["wind_font", "wind"],
+			["guild_cache", "coins"], ["breach_seal", "rift"]]:
+		SfxScript.relic(pair[0], true, at)
+		_heard(pair[1], at)
+	audio.last_event = ""
+	SfxScript.brood("ui_click", at)
+	SfxScript.relic("ui_click", true, at)
+	SfxScript.rite("fire_ray", "tick", at)
+	check(audio.last_event.is_empty(), "an unknown field cue or beam tick reached a voice")
+	var limit := SfxScript.Chorus.new(3, 100)
+	check(limit.admit("jaw", at, 0) and not limit.admit("jaw", at, 1),
+		"a first attack was dropped or its overlapping copy played")
+	check(limit.admit("jaw", at + Vector3.RIGHT, 2) and limit.admit("body", at, 2),
+		"a different position or material lost its slot")
+	check(not limit.admit("claw", at, 99) and limit.admit("claw", at, 100),
+		"the horde budget either overflowed or never re-opened")
+
+
+class MirrorCaster:
+	var rig: Node3D
+	var combat := {"aim_point": Vector3.FORWARD}
+
+
+class MirrorSeats:
+	var caster := MirrorCaster.new()
+
+	func body_of(_merc: int):
+		return caster
+
+
+func _check_staff_foley() -> void:
+	var stage := Node3D.new()
+	root.add_child(stage)
+	stage.position = Vector3(3, 1, 5)
+	var rig := Node3D.new()
+	stage.add_child(rig)
+	var origin := rig.global_position + Vector3.UP * 1.2
+	var contact := origin + Vector3.FORWARD * 6.0
+	# Use the actual performed beat, not just the resolver. The staff fallback
+	# origin on this minimal rig is its foot point plus 1.2 metres.
+	for cue in [["fireball", "cast", "cinder_loose"], ["cinder_lance", "cast", "cinder_loose"],
+			["bone_spear", "cast", "marrow"], ["grave_bloom", "cast", "marrow"],
+			["fire_ray", "beam", "ray"], ["ember_ward", "ward", "ward"]]:
+		audio.last_event = ""
+		var definition := Rules.by_id(cue[0])
+		Signatures.cue(stage, rig, definition, "gather", 0, Vector3.FORWARD, contact)
+		check(audio.last_event.is_empty(), "a staff wind-up played release or impact")
+		Signatures.cue(stage, rig, definition, cue[1], 0, Vector3.FORWARD, contact)
+		_heard(cue[2], rig.global_position if cue[1] == "ward" else origin)
+	# The guest consumes reliable presentation only. Releasing names one
+	# voice; drawing two travelling copies must never re-book it, nor may an
+	# end/timeout sound like a hit. A real contact can outlive its flight.
+	var seats := MirrorSeats.new()
+	seats.caster.rig = rig
+	var mirror := Abilities.new()
+	stage.add_child(mirror)
+	mirror.setup(stage, seats)
+	var event := {"merc": 1, "seq": -1, "id": "fire_ray", "beat": "release",
+		"at": origin, "direction": Vector3.FORWARD}
+	mirror.apply_staff_fx(event)
+	_heard("ray", origin)
+	audio.last_event = ""
+	for seq_id in [1, 2]:
+		mirror.apply_staff_fx({"merc": 1, "seq": seq_id, "id": "fire_ray", "beat": "beam",
+			"aim": contact, "life": 1.0, "reach": 12.0, "radius": 0.55})
+	check(audio.last_event.is_empty(), "standing a mirror ray or its Echo replayed release")
+	mirror.apply_staff_fx({"merc": 1, "seq": 3, "id": "fireball", "beat": "flight",
+		"at": origin, "velocity": Vector3.FORWARD * 22.0})
+	mirror.apply_staff_fx({"merc": 1, "seq": 3, "id": "fireball", "beat": "end"})
+	check(audio.last_event.is_empty(), "missile flight or timeout invented a contact")
+	for pair in [["fireball", "cinder_land"], ["grave_bloom", "grave"], ["bone_spear", "edge_land"]]:
+		mirror.apply_staff_fx({"merc": 1, "seq": 4, "id": pair[0], "beat": "contact",
+			"at": contact, "normal": Vector3.UP, "radius": 0.0})
+		_heard(pair[1], contact)
+	var guest := Session.new()
+	stage.add_child(guest)
+	guest.world = stage
+	guest._role = "client"
+	audio.last_event = ""
+	guest.receive_field_sound("ui_click", contact)
+	guest.receive_field_sound("ray", Vector3.INF)
+	check(audio.last_event.is_empty(), "a remote UI event or non-finite position reached a voice")
+	guest.receive_field_sound("arrow_land", contact)
+	_heard("edge_land", contact)
+	guest.receive_field_sound("ray", origin)
+	_heard("ray", origin)
+	guest._role = "host"
+	audio.last_event = ""
+	guest.receive_field_sound("cinder_loose", origin)
+	check(audio.last_event.is_empty(), "the authority heard its own field receipt again")
+	stage.free()
 
 
 ## The boots: a plant sounds, the same boot cannot machine-gun, and a body that

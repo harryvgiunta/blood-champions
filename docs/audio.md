@@ -1,10 +1,10 @@
 # Audio
 
-One manager, three buses, two beds of music and one table of one-shots.
+One manager owns the music, spatial effects, flat UI and reverb buses.
 
 | Piece | Owns |
 | --- | --- |
-| `scripts/audio/audio_manager.gd` (autoload `Audio`) | the `Music`, `SFX` and `Reverb` buses, the levels and mutes, the persisted mix, the two music beds with their crossfade and the soundtrack's managed loop seam, the 3D/2D one-shot voice pools, and which track the current scene wants |
+| `scripts/audio/audio_manager.gd` (autoload `Audio`) | bus levels/mutes, persisted mix, music crossfades and loop seam, bounded 3D/2D voices |
 | `scripts/audio/sfx_library.gd` | the event table: folder, take count, level in dB, pitch spread and, when an event wants a tail, the bus for every one-shot |
 | `scripts/audio/sfx.gd` | the combat vocabulary: what is blunt, what needs both hands, which guard is wood and which is a knife, and which event a swing, a stab, a landed blow, a guard and a projectile play |
 | `scripts/audio/voice_library.gd` | the voice table: which bodies speak, what each cue is for, how loud, how wide the pitch spread, the chance it fires, its cooldown and the share of the pool a damage cue needs |
@@ -13,10 +13,11 @@ One manager, three buses, two beds of music and one table of one-shots.
 | `scripts/ui/sound_settings_page.gd` | the sound page itself: a level and a mute for each bus, read from and written to `Audio` |
 | `scripts/ui/settings_menu.gd` | the Escape window in the campaign, the title and the sandbox: an index, the SOUND page, a DISPLAY page and the KEYS sheet |
 | `tools/slice_game_audio.py` | the one place that says which window of which recording became which file |
+| `tools/forge_combat_foley.py` | generates 21 original material and spell gestures, three distinct takes each, into `assets/audio/sfx/forge`; no network or samples |
 
 ## Mix
 
-`Master` → `Music`, `SFX`, and `Reverb` → `SFX`. A slider is a `linear_to_db`
+`Music`, `SFX` and `UI` send to `Master`; `Reverb` sends to `SFX`. The flat UI bus mirrors the effects level and mute. A slider is a `linear_to_db`
 write on its bus, so every stream under it follows, including a take that starts
 a moment later; a mute is `AudioServer.set_bus_mute`. Each bus is two lines - the
 title, its percentage and its mute plate on the head line, the slider across the
@@ -39,6 +40,12 @@ touches a player's mix.
 
 Levels in the table are per take; the bus carries the player's share on top, so
 a take's dB is its place in the hierarchy and never the player's setting.
+
+**Audition:** `python tools/forge_combat_foley.py --mosaic` writes a decoded
+listening reel at `.runtime/forge/audition.wav` with take offsets in the TSV.
+The shipped manifest records measured duration, peak, RMS and a hash per take.
+A spell release, impact, ray ignition and ward settling are different events;
+a beam does not make a new impact sound for every damage tick.
 
 ## Music
 

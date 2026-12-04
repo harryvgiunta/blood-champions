@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- The eclipse, the brass waygate, and the drop on the Warband's seal. -->
+  <defs>
+    <linearGradient id="iron" x2="0.85" y2="1"><stop stop-color="#34423e"/><stop offset=".55" stop-color="#192b2a"/><stop offset="1" stop-color="#10191e"/></linearGradient>
+    <linearGradient id="brass" x2=".78" y2="1"><stop stop-color="#fff0b5"/><stop offset=".32" stop-color="#e5bc72"/><stop offset=".75" stop-color="#bb8250"/><stop offset="1" stop-color="#895b3c"/></linearGradient>
+    <linearGradient id="ruby" x1=".15" x2=".85" y2="1"><stop stop-color="#ffbd78"/><stop offset=".4" stop-color="#da6f4f"/><stop offset="1" stop-color="#923e43"/></linearGradient>
+  </defs>
+  <path fill="#0d171a" d="m128 4 90 28 14 27v84c0 41-38 82-104 110-65-28-104-69-104-110V59l14-27z"/>
+  <path fill="url(#brass)" d="m128 9 86 27 12 24v83c0 38-36 77-98 104-62-27-98-66-98-104V60l12-24z"/>
+  <path fill="url(#iron)" d="m128 16 82 25 9 20v82c0 35-34 72-91 97-57-25-91-62-91-97V61l9-20z"/>
+  <path fill="none" stroke="#ba9359" stroke-width="1.4" d="m128 22 77 24 8 16v81c0 31-31 65-85 91-54-26-85-60-85-91V62l8-16z"/>
+  <path fill="#344441" d="m128 25 64 20-64 99-64-99z"/>
+  <path fill="#526463" opacity=".67" d="m128 30 35 13-35 91-35-91z"/>
+  <circle cx="128" cy="66" r="26" fill="#d79c60"/>
+  <circle cx="133" cy="61" r="24" fill="#293a39"/>
+  <path fill="url(#brass)" d="m59 78 15 10 6 20 13 8-9-27 11 7 8 28 12 9-1 13-18-11-2 33-14-10 4-31-17-11zm138 0-15 10-6 20-13 8 9-27-11 7-8 28-12 9 1 13 18-11 2 33 14-10-4-31 17-11z"/>
+  <path fill="url(#ruby)" d="M128 91c-3 28-23 43-23 60 0 14 9 24 23 27 14-3 23-13 23-27 0-17-20-32-23-60z"/>
+  <path fill="#761e34" d="M128 109c3 18 18 31 18 44 0 9-7 18-18 22l5-22z"/>
+  <path fill="#ffcf89" d="m111 151 5-12 5-7-4 18-4 9z"/>
+  <path fill="url(#brass)" d="m71 163 27 12 30 19 30-19 27-12-17 20-40 26-40-26z"/>
+  <path fill="#dac087" d="m128 215 3 4-3 5-3-5z"/>
+</svg>

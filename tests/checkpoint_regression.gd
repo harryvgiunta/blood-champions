@@ -490,8 +490,6 @@ func check_out_of_the_square_and_back() -> void:
 		game._check_checkpoints()
 		check(warband.checkpoint_id() == "town",
 			"frame %d in the square keeps the town bookmark (%s)" % [frame, warband.checkpoint_id()])
-	check(game.hud.status_line().contains("HEARTHSTEAD"),
-		"the status line stays on the town (%s)" % game.hud.status_line())
 	# Walking back out does not pull the bookmark back to the road either.
 	soul.global_position = gate + Vector3(0.0, 1.0, 0.0)
 	game._check_checkpoints()

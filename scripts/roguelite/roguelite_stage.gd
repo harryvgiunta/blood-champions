@@ -22,7 +22,7 @@ extends Node3D
 
 const Geo = preload("res://scripts/geo.gd")
 const RockKit = preload("res://scripts/world/rock_kit.gd")
-const CaveKit = preload("res://scripts/world/cave_kit.gd")
+const PitArt = preload("res://scripts/roguelite/blood_pit_art.gd")
 const TreeKit = preload("res://scripts/world/tree_kit.gd")
 const CampKit = preload("res://scripts/world/camp_kit.gd")
 const FireFx = preload("res://scripts/world/fire_fx.gd")
@@ -32,6 +32,10 @@ const CampDressing = preload("res://scripts/warband/camp_dressing.gd")
 const WorldStyleScript = preload("res://scripts/world/world_style.gd")
 const CaveRoomScript = preload("res://scripts/roguelite/cave_room.gd")
 const Relief = preload("res://scripts/world/stage_relief.gd")
+const GroundShade = preload("res://scripts/world/ground_shade.gd")
+const BriarLandmarks = preload("res://scripts/world/briar_landmarks.gd")
+var _shade: GroundShade # Build-time only; the two ground materials retain the texture.
+var _sky_tint := Color.WHITE
 
 ## Out of sight above the campaign: each stage takes its own height so the corpse
 ## and prop of the last island can never be found on the next. The Hollow's
@@ -142,19 +146,13 @@ static func biome(biome_key: String) -> Dictionary:
 	return BIOMES[0]
 
 
-## The biome row this island is built from: the biome's own, with this variation's
-## share of light and weather folded in, and `_fog_scale` set from it. A copy, so
-## the row every other island reads is never written to.
-func _variation_look(data: Dictionary) -> Dictionary:
-	var rows: Array = VARIATION_AIR.get(str(data.get("id", "")), [])
-	_fog_scale = 1.0
-	if rows.is_empty():
-		return data
-	var look: Dictionary = rows[_variation % rows.size()]
-	var out: Dictionary = data.duplicate()
-	out["light"] = (data.get("light", Color.WHITE) as Color) * look.get("light", Color.WHITE)
+## The variation changes the key and the depth of the haze, not the materials
+## the builders read or the seed shared by host and guests.
+func _set_weather(data: Dictionary) -> void:
+	var rows: Array = VARIATION_AIR.get(str(data.id), [])
+	var look: Dictionary = {} if rows.is_empty() else rows[_variation % rows.size()]
+	_sky_tint = look.get("light", Color.WHITE)
 	_fog_scale = float(look.get("fog", 1.0))
-	return out
 
 
 ## The layout this island's raised ground is stood in: which of the biome's four
@@ -192,7 +190,8 @@ func build(biome_key: String, run_seed: int, index: int, variation: int = 0) -> 
 	stage_index = maxi(0, index)
 	seed_value = run_seed
 	_variation = posmod(variation, 4)
-	var data := _variation_look(biome(biome_key))
+	var data := biome(biome_key)
+	_set_weather(data)
 	radius = float(data.get("radius", 34.0))
 	_rng.seed = int(run_seed) + stage_index * 7919 + str(biome_key).hash() \
 		+ _variation * 104729
@@ -220,9 +219,9 @@ func build(biome_key: String, run_seed: int, index: int, variation: int = 0) -> 
 	if biome_key == "caves":
 		_build_cave_room()
 		return
+	_shade = GroundShade.new(str(data.id), radius + OUTER_DEPTH)
 	_build_floor(data)
 	_build_boundary(data)
-	_build_light(data)
 	match biome_key:
 		"arena":
 			_build_pit(data)
@@ -232,6 +231,7 @@ func build(biome_key: String, run_seed: int, index: int, variation: int = 0) -> 
 			# by `_build_relief` is what stops one being planted there at all.
 			_build_relief()
 			_build_wood(data)
+			BriarLandmarks.plant(self, radius, seed_value)
 	_build_litter(data)
 	_scatter_ground_cover(data)
 
@@ -476,8 +476,7 @@ func gate_yaw(slot: int) -> float:
 	return _cave.gate_yaw(slot) if _cave != null else 0.0
 
 
-## What the eye is inside on this island: the chamber's own air, or nothing (the
-## world's sky) on the two open ones.
+## Only the sealed chamber has local air; open places use their painted sky.
 func air() -> Environment:
 	return _cave.environment if _cave != null else null
 
@@ -495,14 +494,20 @@ func is_chamber() -> bool:
 # --- ground ----------------------------------------------------------------
 
 func _build_floor(data: Dictionary) -> void:
-	# The island's floor is the wood's own ground, not a painted disc: the same
-	# four-layer terrain material the campaign's field and its road use, on a mesh
-	# that carries the wear in its vertex alpha. See `_floor_mesh` and
-	# `_floor_style` for what each biome asks that material for.
+	# The wood blends turf and paths; the flat fighting bowl shades just
+	# two painted layers. Both surfaces receive the same baked ground shade.
 	var floor_mesh := MeshInstance3D.new()
 	floor_mesh.name = "IslandFloor"
 	floor_mesh.mesh = _floor_mesh(data)
-	floor_mesh.material_override = TextureLibrary.terrain_material(_floor_style(data))
+	if biome_id == "arena":
+		var bowl := ShaderMaterial.new()
+		bowl.shader = preload("res://scripts/roguelite/pit_floor.gdshader")
+		bowl.set_shader_parameter("sand", TextureLibrary.texture("terrain_dirt"))
+		bowl.set_shader_parameter("slate", TextureLibrary.texture("terrain_rock"))
+		bowl.set_shader_parameter("brush", TextureLibrary.texture("terrain_noise"))
+		floor_mesh.material_override = bowl
+	else:
+		floor_mesh.material_override = TextureLibrary.terrain_material(_floor_style(data))
 	add_child(floor_mesh)
 	var earth := Geo.material(data.earth, 0.0, 0.94)
 	var solid := StaticBody3D.new()
@@ -621,9 +626,12 @@ func _floor_mesh(data: Dictionary) -> ArrayMesh:
 
 
 func _floor_colour(data: Dictionary, x: float, z: float) -> Color:
-	# A broad value tint, so the field is never one flat green from any angle.
-	var value := 0.95 + 0.09 * _floor_noise(x * 2.7 + 13.0, z * 2.7 - 9.0, 0.9)
-	return Color(value, value, value * 0.98, _floor_wear(data, x, z))
+	# A glaze over metres of ground, not independent bright/dark fan vertices.
+	# Keep the fighting space open in value; cool and quiet the ground at its lip.
+	var bank := smoothstep(0.52, 1.0, Vector2(x, z).length() / radius)
+	var value := lerpf(0.90, 1.0, _floor_noise(x, z, 0.10))
+	return Color(value * (1.0 - 0.23 * bank), value * (1.0 - 0.16 * bank),
+		value * (1.0 - 0.08 * bank), _floor_wear(data, x, z))
 
 
 ## The out-of-bounds band: a flat annulus from the turf's own edge to `outer`,
@@ -632,12 +640,14 @@ func _band_mesh(outer: float) -> ArrayMesh:
 	var spokes := FLOOR_SPOKES
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
 	for ring in 2:
 		var reach := radius if ring == 0 else outer
 		for spoke in spokes:
 			var angle := TAU * float(spoke) / float(spokes)
 			vertices.append(Vector3(cos(angle) * reach, 0.0, sin(angle) * reach))
+			uvs.append(Vector2(cos(angle), sin(angle)) * (0.5 * reach / outer) + Vector2.ONE * 0.5)
 			normals.append(Vector3.UP)
 	for spoke in spokes:
 		var next := (spoke + 1) % spokes
@@ -655,27 +665,27 @@ func _band_mesh(outer: float) -> ArrayMesh:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
 
-## How worn the ground is where feet have been. The wood keeps its litter and is
-## trodden bare around the middle, where every wave lands; the pit is packed sand
-## over stone. Everything between is the shader's own noise, so the wear reads as
-## patches and not as a gradient.
+## Wear is paint only: the central approach through the wood and the scoured
+## fighting floor over the pit's shelves. No second mesh or raised trail.
 func _floor_wear(data: Dictionary, x: float, z: float) -> float:
-	var coarse := _floor_noise(x, z, 0.045)
-	var fine := _floor_noise(x * 1.7 + 31.0, z * 1.7 - 17.0, 0.11)
-	match str(data.get("id", "wilderness")):
-		"arena":
-			return clampf(0.54 + 0.32 * coarse + 0.12 * fine, 0.0, 1.0)
-	# The wood keeps its litter: the leaves and the grass are the floor, and the
-	# earth only shows where feet have worn it - a broad patch here, a trodden
-	# ring where the waves land, never a field of mud.
-	var middle := 1.0 - smoothstep(4.0, 13.0, Vector2(x, z).length())
-	return clampf(0.03 + 0.15 * coarse + 0.10 * fine + 0.20 * middle, 0.0, 1.0)
+	var drift := _floor_noise(x, z, 0.105) - 0.5
+	if str(data.get("id", "wilderness")) == "arena":
+		# Silt in the bowl, chips of exposed bedrock, then a broken outer shelf.
+		var shelf := smoothstep(0.50, 0.92, Vector2(x, z).length() / radius + drift * 0.45)
+		return clampf(0.82 - 0.52 * shelf + 0.42 * drift, 0.0, 1.0)
+	# A winding main tread opens into a clearing where the party lands. Its
+	# shoulders (rather than the entire field) retain a little trampled litter.
+	var spine := 0.13 * z + 2.8 * sin(z * 0.12 + _floor_phase.x)
+	var trail := 1.0 - smoothstep(1.5, 6.3, absf(x - spine) + drift * 2.4)
+	var clearing := 1.0 - smoothstep(3.0, 11.0, Vector2(x, z).length())
+	return clampf(0.12 + 0.74 * maxf(trail, clearing) + 0.18 * drift, 0.0, 1.0)
 
 
 ## A smooth deterministic 0..1 field, seeded once per island. Three offset sines
@@ -687,12 +697,9 @@ func _floor_noise(x: float, z: float, scale: float) -> float:
 	return a * 0.45 + b * 0.35 + c * 0.20
 
 
-## The ground grade for one island. The wood's own night style is the forest floor
-## the campaign walks on - the same `terrain_grass` / `terrain_litter` /
-## `terrain_dirt` / `terrain_rock` set, the same tints - and each biome asks it for
-## a different share of litter and earth. The style gets its own id because
-## `TextureLibrary` caches a terrain material per style id, and the pit's sand is
-## not the road's turf.
+## Island-local grades. The wood exposes turf, leaves and clay; the pit uses
+## that same height blend to let fractured slate protrude through packed silt.
+## Each keeps its own style id for the material cache.
 func _floor_style(data: Dictionary) -> WorldStyle:
 	var key := "island_" + str(data.get("id", "wilderness"))
 	var cached: WorldStyle = _floor_styles.get(key)
@@ -701,28 +708,35 @@ func _floor_style(data: Dictionary) -> WorldStyle:
 	var style: WorldStyle = WorldStyleScript.night()
 	style.id = key
 	var ground: Dictionary = style.ground.duplicate()
+	# Beyond a few body lengths, read the colour masses rather than each leaf.
+	ground["detail_fade"] = Vector2(8.0, 34.0)
+	ground["normal_strength"] = 0.68
+	ground["blend_contrast"] = 0.44
+	ground["blend_softness"] = 0.16
 	match str(data.get("id", "wilderness")):
 		"arena":
-			# The pit is packed sand and straw over broken stone.
-			ground["grass_tint"] = Color(0.66, 0.57, 0.40)
-			ground["grass_dry_tint"] = Color(0.74, 0.64, 0.44)
-			ground["litter_tint"] = Color(0.64, 0.54, 0.39)
-			ground["dirt_tint"] = Color(0.76, 0.64, 0.45)
-			ground["rock_tint"] = Color(0.58, 0.54, 0.47)
-			ground["litter_cover"] = 0.20
-			ground["dry_cover"] = 0.62
-			ground["tile"] = 3.0
-			ground["dirt_tile"] = 4.2
-			ground["detail_strength"] = 0.9
+			# Ash-violet slate against pale worn ochre. On this flat mesh use
+			# the unworn slot for the stone the silt leaves uncovered.
+			ground["grass_texture"] = "terrain_rock"
+			ground["grass_tint"] = Color("9596ad")
+			ground["grass_dry_tint"] = Color("c3adac")
+			ground["rock_tint"] = Color("ac9eae")
+			ground["dirt_tint"] = Color("e0d1ce")
+			ground["litter_cover"] = 0.0
+			ground["dry_cover"] = 0.45
+			ground["tile"] = 5.1
+			ground["dirt_tile"] = 6.8
 		_:
-			# A forest floor: the wood's litter is the point of it, so the leaves
-			# cover more than the road's verge and the tile is smaller, which is
-			# what makes a leaf read as a leaf underfoot.
-			ground["litter_cover"] = 0.48
-			ground["dry_cover"] = 0.34
-			ground["tile"] = 3.6
-			ground["litter_tile"] = 2.8
-			ground["detail_strength"] = 0.75
+			ground["grass_tint"] = Color("b8d8cd")
+			ground["grass_dry_tint"] = Color("e2d7aa")
+			ground["litter_tint"] = Color("dec6aa")
+			ground["dirt_tint"] = Color("e8d5b8")
+			ground["rock_tint"] = Color("abbec4")
+			ground["litter_cover"] = 0.38
+			ground["dry_cover"] = 0.36
+			ground["tile"] = 4.4
+			ground["litter_tile"] = 3.8
+			ground["dirt_tile"] = 6.1
 	style.ground = ground
 	_floor_styles[key] = style
 	return style
@@ -741,6 +755,14 @@ func _scatter_ground_cover(data: Dictionary) -> void:
 	cover.grass = style.grass.duplicate()
 	cover.grass["count"] = roundi(area * float(data.get("grass", 0.3)))
 	cover.grass["range"] = 64.0
+	# The atlas already contains the pigment. Multiplying it by a second
+	# near-black green made the sunlit clay look dotted with black stamps.
+	var pit := biome_id == "arena"
+	cover.grass["radius"] = radius
+	cover.grass["tints"] = [Color("dac38e"), Color("dac99d"), Color("c6b489")] if pit else [
+		Color("bbc6a3"), Color("98b7a9"), Color("d9cc95"), Color("bbc784")]
+	cover.grass["shade_tint"] = Color("a08c73") if pit else Color("81978b")
+	cover.grass["scale"] = Vector2(0.34, 0.67) if pit else Vector2(0.44, 0.90)
 	# A clump's height window is the campaign's field, and this island stands six
 	# hundred metres up in the sky: without its own window every candidate is
 	# rejected as "out of range" and the floor comes back bare.
@@ -752,13 +774,21 @@ func _scatter_ground_cover(data: Dictionary) -> void:
 		cfg["count"] = roundi(area * float(data.get("ferns", 0.04))) \
 			if str(key) == "ferns" else 0
 		cfg["range"] = 64.0
+		cfg["radius"] = radius
+		cfg["tints"] = [Color("99b8a7"), Color("c2cd99")]
+		cfg["shade_tint"] = Color("7b947f")
 		cfg["height_range"] = cover.grass["height_range"]
 		cover.ground_cover[key] = cfg
 	var centre := global_position
 	var inside := func(point: Vector2) -> Vector3:
 		return Vector3(point.x, centre.y, point.y)
 	var outside := func(point: Vector2) -> bool:
-		return Vector2(point.x - centre.x, point.y - centre.z).length() > radius - 2.0
+		var p := point - Vector2(centre.x, centre.z)
+		if p.length() > radius - 2.0 or blocked(p, 0.5):
+			return true
+		if pit:
+			return p.length() < radius * 0.74 # the fight scours the sand clean
+		return _floor_wear(data, p.x, p.y) > 0.53 or _floor_noise(p.x, p.y, 0.24) < 0.36
 	GrassField.build(_dressing, cover, inside, outside, seed_value + 977)
 
 
@@ -790,36 +820,46 @@ func _build_boundary(data: Dictionary) -> void:
 			float(data.wall_height) * 0.5, sin(angle) * (outer + 0.9))
 		shape.rotation.y = -angle
 		solid.add_child(shape)
-	_fog_veil(radius + 0.5, data, 0.40)
-	_fog_veil(radius + 3.4, data, 0.55)
-	_fog_veil(outer + 1.1, data, 0.72)
+	_build_boundary_mist(data)
 
 
-## One sheet of the island's own weather at `at_radius`. Unshaded and double-sided,
-## so the ring reads as fog from either side of it, and thick enough at the far one
-## that the wall behind it is a suggestion.
-func _fog_veil(at_radius: float, data: Dictionary, strength: float) -> void:
-	var fog_mesh := CylinderMesh.new()
-	fog_mesh.top_radius = at_radius
-	fog_mesh.bottom_radius = at_radius
-	fog_mesh.height = float(data.wall_height)
-	fog_mesh.radial_segments = 40
-	fog_mesh.rings = 2
-	fog_mesh.cap_top = false
-	fog_mesh.cap_bottom = false
+## Three banks in one transparent submission. Their crests rise and fall at
+## different bearings; density runs to zero *before* they meet the sky.
+func _build_boundary_mist(data: Dictionary) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var spokes := 64
+	var tint: Color = data.fog
+	for bank in 3:
+		var reach := radius + float([0.5, 3.4, OUTER_DEPTH + 1.1][bank])
+		var first := bank * spokes * 3
+		for i in spokes:
+			var angle := TAU * float(i) / float(spokes)
+			var phase := float(bank) * 1.8 + _floor_phase.x
+			var roll := 0.50 + 0.29 * sin(3.0 * angle + phase) + 0.20 * sin(7.0 * angle - phase)
+			var crest := float(data.wall_height) * (0.44 + 0.53 * roll)
+			var density := (0.19 + 0.07 * bank) * (0.64 + 0.36 * roll) * _fog_scale
+			var foot := Vector3(cos(angle) * reach, -0.45, sin(angle) * reach)
+			for level in 3:
+				var fraction := float(level) * 0.5
+				tint.a = density * (1.0 - fraction) * (1.0 - fraction)
+				st.set_color(tint)
+				st.add_vertex(foot + Vector3.UP * fraction * crest)
+			var a := first + i * 3
+			var b := first + ((i + 1) % spokes) * 3
+			for level in 2:
+				for idx in [a, a + 1, b, b, a + 1, b + 1]:
+					st.add_index(idx + level)
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var fog := MeshInstance3D.new()
 	fog.name = "BoundaryFog"
-	fog.mesh = fog_mesh
-	var fog_material := StandardMaterial3D.new()
-	fog_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fog_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fog_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var tint: Color = data.fog
-	tint.a = clampf(strength * _fog_scale, 0.0, 1.0)
-	fog_material.albedo_color = tint
-	fog_material.disable_receive_shadows = true
-	fog.material_override = fog_material
-	fog.position = Vector3(0.0, float(data.wall_height) * 0.5, 0.0)
+	fog.mesh = st.commit()
+	fog.material_override = material
 	fog.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(fog)
 
@@ -868,27 +908,21 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 					leaves.append({"transform": xform,
 						"color": _pick(species.get("tints", []), Color.WHITE, _rng)})
 				TreeKit.add_trunk_solids(solid, at, variant, scale_at)
-			WorldScatter.batch(_dressing, "Bounds_Trunk_%s_%d" % [species_id, planted],
-				variant["trunk"], TextureLibrary.bark_material(String(variant["bark"])),
-				trunks, 26.0)
+				_shade_tree(at, variant, scale_at)
+			WorldScatter.cluster(_dressing, "Bounds_Trunk_%s_%d" % [species_id, planted],
+				variant["trunk"], TextureLibrary.bark_material(String(variant["bark"])), trunks)
 			if variant.get("leaves") != null and not leaves.is_empty():
-				WorldScatter.batch(_dressing, "Bounds_Leaves_%s_%d" % [species_id, planted],
-					variant["leaves"],
-					TextureLibrary.foliage_material_tuned(String(variant["leaves_texture"]),
-						variant.get("wind", Vector2(0.08, 1.0))),
-					leaves, 26.0)
+				WorldScatter.cluster(_dressing, "Bounds_Leaves_%s_%d" % [species_id, planted],
+					variant["leaves"], TextureLibrary.foliage_material_tuned(
+						String(variant["leaves_texture"]), variant.get("wind", Vector2(0.08, 1.0))), leaves)
 			planted += 1
 
 
-func _build_light(data: Dictionary) -> void:
-	var sun := OmniLight3D.new()
-	sun.name = "IslandLight"
-	sun.light_color = data.light
-	sun.light_energy = 1.5
-	sun.omni_range = radius * 2.4
-	sun.position = Vector3(0.0, float(data.wall_height) - 1.0, 0.0)
-	sun.shadow_enabled = false
-	add_child(sun)
+func apply_lighting(atmosphere: WorldEnvironmentKit) -> void:
+	if _cave != null:
+		atmosphere.indoors(air())
+	else:
+		atmosphere.outdoors(biome_id, _sky_tint, _fog_scale)
 
 
 # --- the two open biomes ---------------------------------------------------
@@ -991,69 +1025,78 @@ func _build_wood(_data: Dictionary) -> void:
 				# The trunk's collider stands where the trunk stands: the tree
 				# itself is a multimesh cell, its bark is this one body.
 				TreeKit.add_trunk_solids(solid, at, variant, scale_at)
-			WorldScatter.batch(_dressing, "Trunk_%s_%d" % [species_id, planted],
-				variant["trunk"], TextureLibrary.bark_material(String(variant["bark"])),
-				trunks, 24.0)
+				_shade_tree(at, variant, scale_at)
+			WorldScatter.cluster(_dressing, "Trunk_%s_%d" % [species_id, planted],
+				variant["trunk"], TextureLibrary.bark_material(String(variant["bark"])), trunks)
 			if variant.get("leaves") != null and not leaves.is_empty():
-				WorldScatter.batch(_dressing, "Leaves_%s_%d" % [species_id, planted],
-					variant["leaves"],
-					TextureLibrary.foliage_material_tuned(String(variant["leaves_texture"]),
-						variant.get("wind", Vector2(0.08, 1.0))),
-					leaves, 24.0)
+				WorldScatter.cluster(_dressing, "Leaves_%s_%d" % [species_id, planted],
+					variant["leaves"], TextureLibrary.foliage_material_tuned(
+						String(variant["leaves_texture"]), variant.get("wind", Vector2(0.08, 1.0))), leaves)
 			planted += 1
 	_scatter_rocks("boulder", roundi(10.0 * _growth()), 0.8, 1.7)
+	_finish_ground_shade()
 
 
 func _build_pit(_data: Dictionary) -> void:
-	# A low stone rim before the fog. It used to be a chamber wall as tall as a
-	# house, which hid the treeline standing behind it: the pit's horizon is the
-	# bound of the island, and the bound is trees.
-	_build_shell(Color(0.20, 0.18, 0.16), 1.9)
-	var stone := Geo.material(Color(0.33, 0.31, 0.28), 0.0, 0.9)
-	var iron := Geo.material(Color(0.22, 0.21, 0.20), 0.55, 0.5)
-	# The ring of dressed stone the pit is fought in: a colonnade, then braziers
-	# between the columns. This is the arena's own architecture, recycled.
+	# The sixteen old contact posts stay where they stood. PitArt builds their
+	# stonework to those footprints; its galleries stand beyond the hard bound.
+	PitArt.new().build(_props, radius, OUTER_DEPTH)
 	var solid := StaticBody3D.new()
 	solid.name = "PitPillars"
 	add_child(solid)
+	var fire := CampKit.Merged.new()
+	var fire_rng := RandomNumberGenerator.new()
+	fire_rng.seed = seed_value + 191
 	var columns := 16
 	for index in columns:
 		var angle := TAU * float(index) / float(columns)
 		var at := Vector3(cos(angle) * (radius - 3.0), 0.0, sin(angle) * (radius - 3.0))
-		Geo.cylinder(_props, 0.62, 0.48, 4.6, at + Vector3(0.0, 2.3, 0.0), stone, 10)
-		Geo.box(_props, Vector3(1.5, 0.42, 1.5), at + Vector3(0.0, 4.75, 0.0), stone)
 		var shape := CollisionShape3D.new()
 		var box := BoxShape3D.new()
 		box.size = Vector3(1.2, 4.8, 1.2)
 		shape.shape = box
 		shape.position = at + Vector3(0.0, 2.4, 0.0)
 		solid.add_child(shape)
+		_shade.column(at, box.size.y, box.size.x * 0.5)
 		if index % 4 == 0:
-			var brazier := Node3D.new()
-			brazier.position = Vector3(cos(angle + 0.14) * (radius - 5.4), 0.0,
+			var bowl_at := Vector3(cos(angle + 0.14) * (radius - 5.4), 0.0,
 				sin(angle + 0.14) * (radius - 5.4))
-			_props.add_child(brazier)
-			Geo.cylinder(brazier, 0.34, 0.26, 1.5, Vector3(0.0, 0.75, 0.0), iron, 8)
-			var flame := Geo.sphere(brazier, 0.34, Vector3(0.0, 1.72, 0.0), iron,
-				Vector3(1.0, 1.5, 1.0))
-			flame.material_override = CaveKit.glow_material(Color(1.0, 0.55, 0.2))
-			flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			fire.group = Transform3D(Basis.IDENTITY, bowl_at)
+			FireFx.flame_cards(fire, TextureLibrary.flame_material(), fire_rng, 1.30, 1.56)
 			var light := OmniLight3D.new()
 			light.light_color = Color(1.0, 0.58, 0.24)
 			light.light_energy = 2.0
 			light.omni_range = 12.0
-			light.position = Vector3(0.0, 1.9, 0.0)
-			brazier.add_child(light)
+			light.position = bowl_at + Vector3.UP * 1.9
+			_props.add_child(light)
+	fire.commit(_props, "BrazierFlames", false)
 	# Broken stones scattered across the floor: cover, not decoration.
 	_scatter_rocks("cobble", 9, 0.7, 1.4)
 	_dress_pit()
+	WorldEnvironmentKit.budget_practicals(self)
+	_finish_ground_shade()
 
 
-## The pit's own furniture, all of it the woodland's own art carried up here: this
-## is a place things are done to people, not a coliseum. Gibbets stand between the
-## columns with their cages swinging over the sand, clootie trees and charm webs
-## hang the wardens' business off the rim, and the floor is littered with the
-## offerings and the blood of whoever lost the last fight.
+func _shade_tree(at: Vector3, variant: Dictionary, scale_at: float) -> void:
+	_shade.tree(at, float(variant.height) * scale_at, float(variant.base_radius) * scale_at,
+		float(variant.radius) * scale_at, variant.leaves != null)
+
+
+func _finish_ground_shade() -> void:
+	# Keep the style cache immutable. The opaque annulus samples the same image
+	# through its AO slot; the turf samples it in its existing terrain pass.
+	var turf := $IslandFloor as MeshInstance3D
+	var mat := turf.material_override.duplicate() as ShaderMaterial
+	turf.material_override = mat
+	var band := $OuterBand.material_override as StandardMaterial3D
+	band.ao_texture = _shade.bind(mat, global_position)
+	band.ao_light_affect = 1.0
+	band.ao_enabled = true
+	_shade = null
+
+
+## The wardens' gallows, clootie trees and offerings stand inside the ruined
+## galleries. Keep their solid footprints and the clear floor between them.
 ##
 ## Everything merges into one mesh per prop (`CampKit`), the colliders are the ones
 ## a body could lean on, and nothing hangs lower than a standing head: the ring is
@@ -1077,15 +1120,19 @@ func _dress_pit() -> void:
 	# Every other column carries a cage off its capital, on a chain, above the
 	# shoulders: the colonnade is where the pit keeps what is left of the last
 	# bodies it took.
+	var hung := CampKit.Merged.new()
 	for index in range(0, 16, 4):
-		var angle := TAU * float(index) / 16.0 + 0.16
-		var host := _prop_host(Vector3(cos(angle) * (radius - 3.0), 0.0,
-			sin(angle) * (radius - 3.0)), rng)
-		var hung := CampKit.Merged.new()
+		var pier_angle := TAU * float(index) / 16.0
+		var pier := Vector3(cos(pier_angle), 0.0, sin(pier_angle)) * (radius - 3.0)
+		var hook := pier + Vector3(-sin(pier_angle), 0.0, cos(pier_angle)) * 1.35
+		hung.group = Transform3D.IDENTITY
+		CampKit.add_beam(hung, pier + Vector3.UP * 4.82, hook + Vector3.UP * 4.86,
+			0.085, iron["iron"], 5)
+		hung.group = Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)), hook)
 		CampKit.add_beam(hung, Vector3(0.0, 4.86, 0.0), Vector3(0.0, 4.42, 0.0), 0.026,
 			mats["rag"], 4)
 		_cage(hung, mats, iron, Vector3(0.0, 4.42, 0.0), rng)
-		hung.commit(host, "ColumnCage")
+	hung.commit(_props, "ColumnCages")
 	# The wardens' string-work and their trees, along the rim either side of them.
 	for index in 3:
 		var angle := TAU * (float(index) + 0.5) / 3.0 - 0.45
@@ -1242,33 +1289,9 @@ func _scatter_rocks(kind: String, copies: int, min_scale: float, max_scale: floa
 	WorldScatter.batch(_dressing, "Rocks_%s" % kind, mesh, stone, instances, 20.0)
 
 
-## The pit's low rim: a wall just behind the fog sheet, so the horizon is the
-## island's bound and the treeline behind it reads as the edge of the world.
-func _build_shell(colour: Color, height: float) -> void:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = colour
-	material.roughness = 0.96
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var wall_mesh := CylinderMesh.new()
-	wall_mesh.top_radius = radius + 1.5
-	wall_mesh.bottom_radius = radius + 1.5
-	wall_mesh.height = maxf(2.0, height)
-	wall_mesh.radial_segments = 56
-	wall_mesh.rings = 3
-	wall_mesh.cap_top = false
-	wall_mesh.cap_bottom = false
-	var wall := MeshInstance3D.new()
-	wall.name = "ChamberWall"
-	wall.mesh = wall_mesh
-	wall.material_override = material
-	wall.position = Vector3(0.0, wall_mesh.height * 0.5, 0.0)
-	wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(wall)
-
-
 func _build_litter(data: Dictionary) -> void:
-	# Enough small stones and bones to keep the floor from reading as graph paper,
-	# at one draw call each.
+	# One small static surface per material, not one submission per pebble.
+	var litter := CampKit.Merged.new()
 	var bone := Geo.material(Color(0.72, 0.66, 0.53), 0.0, 0.75)
 	# A pebble, not a hole: the second litter tone is mid-stone, never near-black,
 	# because a flat dark decal on a lit floor reads as a gap in it.
@@ -1277,12 +1300,10 @@ func _build_litter(data: Dictionary) -> void:
 		var angle := _rng.randf_range(0.0, TAU)
 		var distance := sqrt(_rng.randf()) * (radius - 3.0)
 		var at := Vector3(cos(angle) * distance, 0.02, sin(angle) * distance)
-		var piece := Geo.box(_dressing, Vector3(_rng.randf_range(0.16, 0.4), 0.05,
-			_rng.randf_range(0.1, 0.24)), at,
-			bone if index % 3 == 0 else stone)
-		piece.rotation.y = _rng.randf_range(0.0, TAU)
-		piece.rotation.z = _rng.randf_range(-0.1, 0.1)
-		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var size := Vector3(_rng.randf_range(0.16, 0.4), 0.05, _rng.randf_range(0.1, 0.24))
+		CampKit.add_box(litter, size, at, bone if index % 3 == 0 else stone,
+			_rng.randf_range(0.0, TAU), 0.0, _rng.randf_range(-0.1, 0.1))
+	litter.commit(_dressing, "FloorLitter", false)
 	if str(data.get("id", "wilderness")) == "wilderness":
 		_build_leaf_drifts()
 
@@ -1301,22 +1322,20 @@ func _build_leaf_drifts() -> void:
 	var piles: Array = []
 	for cell_index in cells:
 		piles.append([] as Array[Dictionary])
-	# Small and dark: an autumn leaf under a closed canopy, not a spot of paint.
-	# A drift is many leaves, so the cards are a hand's width and there are more
-	# of them than there are tufts - the count grown with the island, so a bigger
-	# wood is still a wood and not a lawn with four hundred leaves on it.
+	# Finger-length leaves tumble into small drifts, rather than printing
+	# the same black crown-sized silhouette over the forest floor.
 	var cards := roundi(420.0 * _growth())
 	for _index in cards:
 		var angle := _rng.randf_range(0.0, TAU)
 		var distance := sqrt(_rng.randf()) * (radius - 3.0)
-		var size := _rng.randf_range(0.30, 0.78)
+		var size := _rng.randf_range(0.15, 0.37)
 		var basis := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)).scaled(
 			Vector3(size, 1.0, size))
 		var shade := _rng.randf_range(0.75, 1.05)
 		(piles[_rng.randi_range(0, cells - 1)] as Array[Dictionary]).append({
 			"transform": Transform3D(basis, Vector3(cos(angle) * distance, 0.022,
 				sin(angle) * distance)),
-			"color": Color(0.34 * shade, 0.30 * shade, 0.23 * shade)})
+			"color": Color(0.82 * shade, 0.74 * shade, 0.58 * shade)})
 	for cell_index in cells:
 		var instances: Array[Dictionary] = piles[cell_index]
 		if instances.is_empty():

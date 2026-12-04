@@ -34,7 +34,7 @@ func fighter(index: int, at: Vector3):
 	actor.combat.set_motion(Vector3.ZERO,false,true)
 	return actor
 
-func target_at(offset: Vector3, kind: int = 2):
+func target_at(offset: Vector3):
 	var enemy := Mob.new()
 	enemy.mob_id = "hell_goat"
 	enemy.position = attacker.global_position+offset
@@ -201,9 +201,12 @@ func run() -> void:
 	# sword the first of them, the greatsword the first two.
 	var middle: Array = []
 	var outer: Array = []
+	# A cut meets the capsule surface, not its centre. Measure stable surface
+	# distances between the three weapons' 1.8 / 2.1 / 2.5 m reaches.
+	var target_radius := float(Mob.PROFILES.hell_goat.radius)
 	for angle in [-60.0,0.0,60.0]:
-		middle.append(target_on_arc(2.15,angle))
-		outer.append(target_on_arc(2.55,angle))
+		middle.append(target_on_arc(target_radius + 1.95,angle))
+		outer.append(target_on_arc(target_radius + 2.30,angle))
 	await settle()
 	for size in 3:
 		attacker.rig.set_sword(size)
@@ -212,18 +215,16 @@ func run() -> void:
 			attacker.combat.begin_melee("right",variant)
 			step(1.2)
 			var flank := 2 if variant == "diagonal_right" else 0
-			check((middle[flank].health < START_HEALTH) == (size >= 1),"Only arming/greatsword reach the 2.15 m ring")
-			check((outer[flank].health < START_HEALTH) == (size == 2),"Only the greatsword reaches the 2.55 m ring")
+			check((middle[flank].health < START_HEALTH) == (size >= 1),"Only arming/greatsword reach a body 1.95 m from the blade's origin")
+			check((outer[flank].health < START_HEALTH) == (size == 2),"Only the greatsword reaches the outer body at 2.30 m")
 			check(struck(middle)+struck(outer) == [0,1,2][size],
 				"Sword %d %s strikes %d of the ringed bodies, got %d"
 				% [size,variant,[0,1,2][size],struck(middle)+struck(outer)])
 	await clear_targets()
 
-	# Staff reach is measured to the body surface, so the probe distance has to
-	# include the cinder devil's 0.34 m capsule radius. 1.84 - 0.34 = 1.50 m is
-	# the bone staff's limit and just inside the ember staff's 1.60 m.
-	var staff_edge = target_on_arc(1.84,0)
-	var staff_far = target_on_arc(2.22,0)
+	# Halfway between the two shafts' surface reaches, then beyond both.
+	var staff_edge = target_on_arc(target_radius + 1.55,0)
+	var staff_far = target_on_arc(target_radius + 1.88,0)
 	await settle()
 	for staff_index in 2:
 		attacker.rig.set_staff(staff_index,true)

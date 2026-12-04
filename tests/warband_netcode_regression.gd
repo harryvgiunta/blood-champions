@@ -25,6 +25,8 @@ const LagCompensation = preload("res://scripts/lag_compensation.gd")
 const Actor = preload("res://scripts/warband/warband_body.gd")
 const ControllerScript = preload("res://scripts/warband/possession_controller.gd")
 const NetLimits = preload("res://scripts/net_limits.gd")
+const AbilityRules = preload("res://scripts/ability_rules.gd")
+const State = preload("res://scripts/player_state.gd")
 
 const TEST_SAVE := "user://warband_netcode_state.json"
 const WARBAND_SAVE := "user://warband_netcode_warband.json"
@@ -581,14 +583,55 @@ func lag_window_checks() -> void:
 # --- 5. the datagram -------------------------------------------------------
 
 func datagram_checks() -> void:
+	var tick_id: int = controller.sim_tick()
 	var entries: Array = []
+	var named_bytes := 0
 	for body in bodies:
-		if is_instance_valid(body):
-			entries.append([controller.merc_of(body), body.snapshot()])
-	var batches: Array = NetLimits.batches(entries, ["tick"])
+		if not is_instance_valid(body):
+			continue
+		var id: int = controller.merc_of(body)
+		var named: Dictionary = body.snapshot()
+		named_bytes = maxi(named_bytes, var_to_bytes([[id, named]]).size())
+		var packed: Array = body.pack_body_snapshot()
+		check(Actor.unpack_body_snapshot(bytes_to_var(var_to_bytes(packed))) == named,
+			"the body's named values survive ENet serialization, including optional fields")
+		entries.append([id, packed])
+	var batches: Array = NetLimits.batches(entries, [tick_id])
 	var largest := 0
+	var payload := 0
 	for batch in batches:
 		largest = maxi(largest, var_to_bytes(batch).size())
-	check(largest <= NetLimits.PAYLOAD,
-		"one body batch fits a datagram (%d of %d bytes)" % [largest, NetLimits.PAYLOAD])
-	check(batches.size() >= 1, "the batch splitter returns at least one batch")
+		payload = maxi(payload, NetLimits.message_size([tick_id, batch]))
+	print("BODY_WIRE_BYTES named_batch=%d packed_batch=%d rpc_payload=%d" % [named_bytes, largest, payload])
+	check(payload <= NetLimits.PAYLOAD, "body batches fit the full RPC argument budget (%d/%d)" % [payload, NetLimits.PAYLOAD])
+	check(not batches.is_empty(), "the batch splitter returns at least one batch")
+	_busy_datagram(bodies[0], tick_id)
+
+
+func _busy_datagram(body, tick_id: int) -> void:
+	# Not an idle-only sizing check: a real ten-key cast, then a raised guard
+	# while the guest's acknowledgment and a styled ward are in flight.
+	body.revive()
+	body.rig.apply_loadout(State.build_loadout("bow_short", "", {}))
+	body.rig.ability_extra_slots = 5
+	body.rig.set_ability_loadout(["barrage"])
+	body.accept_network_input(Vector2.ZERO, false, 7)
+	body.step(STEP, [body])
+	body.start_ward(AbilityRules.by_id("stone_skin"))
+	check(body.try_ability(0).ok, "the busy snapshot carries an active cast")
+	_check_armed_packet(body, tick_id)
+	body.ability.cancel()
+	body.rig.apply_loadout(State.build_loadout("sword_short", "", {}))
+	body.set_block(true, Vector3.FORWARD)
+	check(body.combat.blocking, "the next snapshot carries a real held guard")
+	_check_armed_packet(body, tick_id)
+
+
+func _check_armed_packet(body, tick_id: int) -> void:
+	var packed: Array = body.pack_body_snapshot()
+	var named := Actor.unpack_body_snapshot(bytes_to_var(var_to_bytes(packed)))
+	check(named == body.snapshot() and named.has("ack") and named.has("wi"),
+		"the full skill/guard, styled ward and flight ACK round-trip together")
+	var payload := NetLimits.message_size([tick_id, [[controller.merc_of(body), packed]]])
+	print("BODY_BUSY_PAYLOAD bytes=%d" % payload)
+	check(payload <= NetLimits.PAYLOAD, "busy fighter fits with tick and array header (%d)" % payload)

@@ -9,8 +9,10 @@ extends CharacterBody3D
 
 signal defeated(enemy: Node3D, reward: int)
 signal attacked(attacker: CharacterBody3D, amount: float, victim: CharacterBody3D)
+signal fire_stage(event: Dictionary)
 
 const Visual = preload("res://scripts/devil_mob_visual.gd")
+const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
@@ -95,6 +97,10 @@ const PROFILES := {
 
 var mob_id := "hell_goat"
 var profile: Dictionary = {}
+var _rank_size := 1.0
+var _rank_pace := 1.0
+var _rank_power := 1.0
+var _rite_left := 0.0
 var kind := 3
 var player: CharacterBody3D
 var targets: Array[CharacterBody3D] = []
@@ -133,7 +139,20 @@ var _stagger_duration := 0.0
 var _attack_cooldown := 0.0
 var _struck := false
 var _strike_direction := Vector3.FORWARD
-var _face_intent := Vector3.FORWARD
+## Wire indices: zero is the original creature's single clip. Keep this list
+## stable; the guest reads a choice, never rolls its own exchange.
+const ATTACK_KEYS := ["", "overhead", "slash", "stab", "diagonal_left", "diagonal_right", "bow"]
+const CLAW_EXCHANGE := ["diagonal_right", "diagonal_left", "overhead"]
+var _stroke_reach := INF
+var _committed_attack := ""
+var _exchange_step := 0
+var _achieved_motion := Vector3.ZERO
+var _replica_poise := 0
+var _surface_target: CharacterBody3D
+var _target_capsule: CapsuleShape3D
+var _remote_floor := Vector3.UP
+var _last_wire_time := 0.0
+var _face_intent := Vector3.ZERO # An unalerted, stationary body has no reason to turn north.
 var _move_intent := Vector3.ZERO
 var _move_speed := 0.0
 var _strafe_dir := 1.0
@@ -173,9 +192,6 @@ var _phase := 0
 ## The physics frame perception last ran in, and the tick time banked for it.
 var _sense_frame := -1
 var _sense_bank := 0.0
-## Seconds left before a committed blow lands: armed by the brain, spent on the
-## physics tick. -1 is no blow in the air.
-var _strike_left := -1.0
 ## Parked by `MobCuller`: no tick, no draw, no state change while it is true.
 var dormant := false
 ## Rested by its owner (`rest`): no brain at all, nothing hidden.
@@ -261,6 +277,7 @@ var _fire_cooldowns: Dictionary = {}
 ## windup is the tell the player answers; a stagger cancels it before it resolves.
 var _cast_spell := ""
 var _cast_left := -1.0
+var _fire_serial := 0
 ## The point and the line the windup was aimed down. A cast lands where the
 ## target stood when it was loosed, and never follows it: that is the dodge.
 var _cast_aim := Vector3.ZERO
@@ -340,6 +357,7 @@ func _ready() -> void:
 	add_to_group(MobSenses.GROUP)
 	_rng.seed = 7919 + int(absf(global_position.x) * 13.0) + int(absf(global_position.z) * 7.0)
 	_strafe_dir = 1.0 if (_rng.randi() & 1) == 0 else -1.0
+	_exchange_step = posmod(_rng.seed, CLAW_EXCHANGE.size())
 	# A pack that meets the same barrier splits around both of its sides.
 	_steering.bias = _strafe_dir
 	# A duelist fights the shared ladder: its own clock in the fight, its temper
@@ -349,7 +367,7 @@ func _ready() -> void:
 		guard_between_swings = true
 		_duel_temper = DUEL_TEMPER.duplicate()
 		_duel_temper["range"] = float(profile.reach)
-		_duel_temper["pad"] = DUEL_CLOSE_PAD
+		_duel_temper["pad"] = 0.0 if Visual.SPECIES.has(mob_id) else DUEL_CLOSE_PAD
 		_duel = DuelBrainScript.new(_strafe_dir)
 	# What this body throws, and when each spell is first ready. A body with no
 	# kit is the frontier's own demon: nothing below is ever reached for it.
@@ -366,6 +384,73 @@ func _ready() -> void:
 	# `node_added` marks a replica before this body has a capsule to hide; the
 	# first state is a packet away, so the hidden copy must be settled here.
 	_apply_shown()
+
+
+## Applied after the species, silhouette, arm and floor dials on both peers.
+## Resize from the finished capsule: a runt isn't a scaled full-size warden.
+func apply_rank(boss: bool) -> void:
+	if not is_node_ready():
+		await ready
+	var size := RankBody.size(boss)
+	if is_equal_approx(size, _rank_size):
+		return
+	var ratio := size / _rank_size
+	var pace_ratio := RankBody.pace(boss) / _rank_pace
+	_rank_size = size
+	_rank_pace = RankBody.pace(boss)
+	_rank_power = RankBody.power(boss)
+	RankBody.resize_capsule(_collision, ratio)
+	for key in ["height", "radius", "reach", "aim"]:
+		profile[key] = float(profile[key]) * ratio
+	for key in ["walk_speed", "run_speed", "lunge"]:
+		profile[key] = float(profile[key]) * pace_ratio
+	if _duel != null:
+		_duel_temper.range = profile.reach
+	_set_rank_visual(size)
+
+
+func _set_rank_visual(size: float) -> void:
+	_visual.set_rank_size(size)
+
+
+func rank_tag_height() -> float:
+	return RankBody.tag_height(self, _collision, head_hitbox_center(), head_hit_profile().y)
+
+
+## The conductor has already committed this line. It supplies only the gesture's
+## target and cue time; it remains the sole owner of the field and its damage.
+func aim_elite_rite(at: Vector3, windup: float) -> void:
+	if replica or not alive:
+		return
+	profile["cast_windup"] = maxf(0.05, windup)
+	profile["cast_style"] = 2
+	var direction := at - global_position
+	var flat := Vector3(direction.x, 0.0, direction.z)
+	if not flat.is_zero_approx():
+		_cast_facing = flat.normalized()
+		_face_intent = _cast_facing
+	profile["pose_pitch"] = clampf(atan2(at.y + 0.9 - _throw_point().y, maxf(flat.length(), 0.1)), -0.8, 0.8)
+
+
+## External spell owns the feet and normal attack selection, not the body.
+## The ordinary CAST state already fits the snapshot and can't deal a blow.
+func hold_elite_rite(seconds: float) -> void:
+	if replica or not alive:
+		return
+	if seconds <= 0.0:
+		if _rite_left > 0.0 and state == "CAST":
+			_enter("CIRCLE")
+		_rite_left = 0.0
+		return
+	if _rite_left <= 0.0 and state not in ["IDLE", "CIRCLE", "RETURN"]:
+		return
+	if _rite_left <= 0.0:
+		_enter("CAST")
+	_rite_left = seconds
+	_move_intent = Vector3.ZERO
+	_move_speed = 0.0
+	velocity.x = 0.0
+	velocity.z = 0.0
 
 
 ## The voice this body speaks with: the profile id, which is also the folder of
@@ -420,6 +505,12 @@ var _charge_time := 0.0
 ## fight than close. The state machine takes over inside it, so a charge is an
 ## arrival and never a new stance. An archer overrides this with its own ring.
 func _charge_reach() -> float:
+	# The run calls hunt() on every new caster. Charging to club reach before
+	# consulting its kit made even a ready fireball open as a melee attack.
+	if _senses.seen:
+		for id in _fire_spells:
+			if fire_cooldown(id) <= 0.0:
+				return float(DemonFireScript.SPELLS[id].range)
 	return maxf(1.0, float(profile.get("reach", 2.2)) * 0.85)
 
 
@@ -450,7 +541,7 @@ func hunting() -> bool:
 
 
 func _physics_process(delta: float) -> void:
-	if resting:
+	if resting or is_queued_for_deletion():
 		return
 	# Three clocks, and only the last one is a decision:
 	#   * every physics tick - a blow already in the air, a corpse settling and
@@ -474,12 +565,37 @@ func _physics_process(delta: float) -> void:
 	# stutter and, once the packets stop, as a mob that runs off on its own. What
 	# is left is presentation: the rig still poses and advances its clips.
 	if replica:
+		# Between packet corrections, sample this phase, never predict the next
+		# attack (or its damage). No animation restarts on a duplicate packet.
+		if state in ["WINDUP", "STRIKE", "RECOVER", "CAST"]:
+			_state_time += delta
 		_advance_presentation()
+		return
+	if _rite_left > 0.0:
+		_state_time += delta
+		# The conductor cancels a staggered windup. After release the field
+		# still owns the feet; let the flinch finish before resuming its pose.
+		if state == "STAGGER" and _state_time >= _stagger_duration:
+			_enter("CAST")
+		_advance_motion(delta)
+		_advance_presentation()
+		if _rite_left <= delta:
+			hold_elite_rite(0.0)
+		else:
+			_rite_left -= delta
 		return
 	_advance_strike(delta)
 	_advance_cast(delta)
 	_advance_motion(delta)
 	_advance_presentation()
+	if state == "STRIKE" and not _struck and _state_time >= float(profile.strike) * 0.34:
+		# Movement and presentation have both reached contact; this is the
+		# sole booking. A dodge, downed quarry or lost shot lane spends it too.
+		_struck = true
+		if is_instance_valid(_target) and _target.get("downed") != true and _is_hostile(_target):
+			if _present_band < 2 and _committed_attack != "bow":
+				_visual.refresh_strike_pose()
+			_resolve_strike()
 	# The physics frame, never the drawn one: `get_process_frames()` counts
 	# rendered frames, so a brain gated on it thinks `fps / THINK_FRAMES` times a
 	# second - 12 at 60 fps, 29 at 144, 4 at 21. Mobs reacted four times faster on
@@ -530,11 +646,15 @@ func _think(delta: float) -> void:
 	if _senses.woke:
 		# The first sighting of a pack's member is the pack's sighting.
 		MobSenses.alert_packmates(self, _senses.target, _senses.last_seen, _wander.group)
-	_target = _senses.target if is_instance_valid(_senses.target) else _resolve_target()
+	# Keep the quarry as well as the line of an announced blow: perception can
+	# acquire a different body behind it, but not hand it this swing.
+	if state != "WINDUP" and state != "STRIKE":
+		_target = _senses.target if is_instance_valid(_senses.target) else _resolve_target()
 	if not is_instance_valid(_target) and not pursuit:
 		_calm_tick(delta)
 		return
-	_state_time += delta
+	if state not in ["WINDUP", "STRIKE", "RECOVER", "CAST"]:
+		_state_time += delta
 	_attack_cooldown = maxf(0.0, _attack_cooldown - delta)
 	# Ghost of the Warband: the brain's guard window rides the cooldown clock.
 	_warband_guard = maxf(0.0, _warband_guard - delta)
@@ -548,7 +668,7 @@ func _think(delta: float) -> void:
 	# its ladder's own window (`_duel_step`) and is left to it.
 	if guard_between_swings and not duelist and _attack_cooldown > 0.30:
 		_warband_guard = maxf(_warband_guard, GUARD_HOLD)
-	var focus := _senses.focus() if pursuit else _target.global_position
+	var focus := _senses.focus() if pursuit or not is_instance_valid(_target) else _target.global_position
 	var to_target := focus - global_position
 	to_target.y = 0.0
 	var distance := to_target.length()
@@ -570,7 +690,6 @@ func _think(delta: float) -> void:
 			_face_intent = direction
 			if state != "CIRCLE":
 				_enter("CIRCLE", false)
-			_turn(delta)
 			_separate()
 			return
 		_charge_time = 0.0
@@ -603,35 +722,19 @@ func _think(delta: float) -> void:
 			# looks where the fire is going, and the cast resolves on its own
 			# clock (`_advance_cast`), not on this one.
 			_face_intent = _cast_facing
-		"WINDUP":
-			_face_intent = direction
-			if _state_time >= _windup_seconds():
-				_strike_direction = direction
-				_face_intent = direction
-				_struck = false
-				_enter("STRIKE")
-		"STRIKE":
+		"WINDUP", "STRIKE":
 			_face_intent = _strike_direction
-			if not _struck and _state_time >= float(profile.strike) * 0.34:
-				_struck = true
-				_strike_left = 0.0
-			if _state_time >= float(profile.strike):
-				_enter("RECOVER")
-				_attack_cooldown = _cooldown_seconds()
 		"RECOVER":
 			var retreat := -direction
 			var tangent := Vector3(-direction.z, 0.0, direction.x) * _strafe_dir
 			_move_intent = _steer((retreat + tangent * 0.65).normalized())
 			_move_speed = float(profile.walk_speed) * 0.75
 			_face_intent = direction
-			if _state_time >= float(profile.recover):
-				_enter("CIRCLE")
 		"STAGGER":
 			if _state_time >= _stagger_duration:
 				_enter("CIRCLE")
 		"DEAD":
 			return
-	_turn(delta)
 	_separate()
 
 
@@ -813,7 +916,8 @@ func _calm_tick(delta: float) -> void:
 	if profile.is_empty():
 		# `_ready` refuses an unknown mob id; never tick a body without a profile.
 		return
-	_state_time += delta
+	if state not in ["WINDUP", "STRIKE", "RECOVER"]:
+		_state_time += delta
 	_attack_cooldown = maxf(0.0, _attack_cooldown - delta)
 	# The guard window is a beat in an exchange, not a state: it runs out even
 	# when there is nothing left to fight. A duelist that loses its quarry must
@@ -826,7 +930,6 @@ func _calm_tick(delta: float) -> void:
 	_move_speed = 0.0
 	_face_intent = Vector3.ZERO
 	_return_home(delta)
-	_turn(delta)
 	if _present_band > 1:
 		# Nothing at this distance can see the pose: skip the cluster pass and
 		# the locomotion presentation entirely.
@@ -840,11 +943,25 @@ func _enter(next_state: String, reset_time := true) -> void:
 	if reset_time:
 		_state_time = 0.0
 	if next_state == "WINDUP":
-		_strike_left = -1.0
+		profile["effective_windup"] = _windup_seconds()
+		# Book the equipped reach with the line and victim, not the render
+		# LOD. A quarry backing out doesn't get clipped by an invisible blade.
+		_stroke_reach = _contact_range()
+		var line := _target.global_position - global_position if is_instance_valid(_target) else -global_basis.z
+		if is_instance_valid(_target):
+			var chest := _target.global_position + Vector3.UP
+			if _target.has_method("get_aim_position"):
+				chest = _target.get_aim_position()
+			var aim := chest - get_aim_position()
+			profile["pose_pitch"] = clampf(atan2(aim.y, maxf(Vector2(aim.x, aim.z).length(), 0.1)), -0.8, 0.8)
+		line.y = 0.0
+		_strike_direction = line.normalized() if line.length_squared() > 0.0001 else -global_basis.z
+		_face_intent = _strike_direction
+		_struck = false
 		# The windup is the only warning a body gives, so the noise belongs to it
 		# rather than to the blow: a player facing away is told anyway.
 		_voice.say("attack")
-	if next_state == "STRIKE":
+	if next_state == "STRIKE" and _committed_attack != "bow":
 		# The committed swing, heard from the body's own hand. `Sfx` reads the
 		# piece the mob carries, so a watcher's club whooshes and a two-handed
 		# piece draws the long arc.
@@ -887,13 +1004,13 @@ func apply_difficulty(life: float, rate: float) -> void:
 	if _authored.is_empty():
 		_authored = {
 			"max_health": max_health,
-			"walk_speed": float(profile.get("walk_speed", 0.0)),
-			"run_speed": float(profile.get("run_speed", 0.0)),
+			"walk_speed": float(profile.get("walk_speed", 0.0)) / _rank_pace,
+			"run_speed": float(profile.get("run_speed", 0.0)) / _rank_pace,
 		}
 	max_health = maxf(1.0, float(_authored["max_health"]) * life)
 	health = max_health
-	profile["walk_speed"] = float(_authored["walk_speed"]) * rate
-	profile["run_speed"] = float(_authored["run_speed"]) * rate
+	profile["walk_speed"] = float(_authored["walk_speed"]) * rate * _rank_pace
+	profile["run_speed"] = float(_authored["run_speed"]) * rate * _rank_pace
 	difficulty_rate = maxf(0.01, rate)
 
 
@@ -921,16 +1038,17 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 	if not _senses.seen:
 		_hunt(delta)
 		return
-	var reach := float(profile.reach)
+	var reach := _contact_range()
+	var commit_range := reach if Visual.SPECIES.has(mob_id) or mob_id == "beast" else reach + DUEL_CLOSE_PAD
 	# Ghost of the Warband: a guarded body refuses to trade (the brain's window,
 	# or a rolled one the body itself braced into).
-	if distance <= reach + 1.15 and _attack_cooldown <= 0.0 and not guard_up():
+	if distance <= commit_range and _attack_cooldown <= 0.0 and not guard_up():
 		_choose_attack()
 		_enter("WINDUP")
 		return
 	var behaviour := str(profile.behaviour)
 	if behaviour == "brute" or behaviour == "sentinel":
-		if distance > reach * 1.30:
+		if distance > minf(reach * 1.30, commit_range):
 			_move_intent = _steer(direction)
 			_move_speed = float(profile.run_speed) if distance > reach * 2.2 else float(profile.walk_speed)
 			_face_intent = _move_intent
@@ -942,7 +1060,7 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 		return
 	var orbit := float(profile.orbit)
 	var closing := _attack_cooldown <= 0.0 and not (warband_passive and _warband_guard > 0.0)
-	var radius := maxf(1.1, reach * 0.82) if closing else orbit
+	var radius := maxf(float(profile.radius) + _quarry_radius(), reach * 0.82) if closing else orbit
 	# Ghost of the Warband: with the gate shut the body holds a ring just outside
 	# its own swing gate, so a far duel reads as a measured circle-and-guard.
 	if warband_passive and not closing:
@@ -984,6 +1102,7 @@ func _duel_step(delta: float) -> bool:
 		return false
 	var to_target := _target.global_position - global_position
 	to_target.y = 0.0
+	_duel_temper.range = _contact_range()
 	var answer: Dictionary = _duel.tick(delta, _duel_temper, {
 		"position": global_position,
 		"target": _target.global_position,
@@ -1011,9 +1130,9 @@ func _duel_step(delta: float) -> bool:
 
 # --- the fire kit -----------------------------------------------------------
 
-## What this body may throw, in the order it tries them. The base demon fights
-## with its hands alone, so an empty kit is every frontier mob and every watcher
-## unchanged; a goatman names its fire in its own profile.
+## Ordinary devils (including the cavern gargoyle) and melee watchers have no
+## rite. A Hollow caster supplies its fallback here; wave specs deal the caster
+## or ranged watcher one spell after spawn.
 func _fire_kit() -> Array[String]:
 	return []
 
@@ -1068,6 +1187,8 @@ func fire_targets() -> Array:
 ## The chest the fire comes out of: the rig's own drawn height, so a fitted
 ## goatman throws from the body it is actually wearing.
 func _throw_point() -> Vector3:
+	if _rank_size != 1.0:
+		return get_aim_position()
 	var chest := 1.12
 	if is_instance_valid(_visual) and _visual.has_method("drawn_height"):
 		chest *= maxf(0.4, float(_visual.drawn_height()))
@@ -1110,7 +1231,14 @@ func _begin_cast(spell_id: String, row: Dictionary, direction: Vector3) -> void:
 	_cast_spell = spell_id
 	_cast_aim = _target.global_position
 	_cast_facing = direction
+	if row.shape == "beam":
+		_cast_aim = _target.get_aim_position() if _target.has_method("get_aim_position") else _target.global_position + Vector3.UP
 	_cast_left = maxf(0.05, float(row.get("windup", 0.5)))
+	_face_intent = direction
+	profile["cast_windup"] = _cast_left
+	profile["cast_style"] = 1 if spell_id == "fireball" else (2 if spell_id == "ember_rain" else 0)
+	var line := _cast_aim - _throw_point()
+	profile["pose_pitch"] = clampf(atan2(line.y, maxf(0.1, Vector2(line.x, line.z).length())), -0.8, 0.8) if row.shape in ["projectile", "beam"] else 0.0
 	_fire_cooldowns[spell_id] = float(row.get("cooldown", 0.0))
 	# The guard comes down for the windup: the tell is the opening, and a body
 	# that reads it gets a free exchange.
@@ -1118,7 +1246,10 @@ func _begin_cast(spell_id: String, row: Dictionary, direction: Vector3) -> void:
 	_enter("CAST")
 	# The noise belongs to the tell rather than to the fire, as a swing's does.
 	_voice.say("attack")
-	_cast_tell = DemonFireScript.telegraph(get_parent() as Node3D, _throw_point(), row)
+	_cast_tell = DemonFireScript.telegraph(get_parent() as Node3D, _throw_point(), row,
+		global_position, _cast_facing, _cast_aim)
+	_fire_serial += 1
+	_fire_sign("begin", spell_id, _throw_point(), _fire_serial)
 
 
 ## Spends a windup on the physics tick, exactly as a blow's countdown is spent: the
@@ -1127,6 +1258,7 @@ func _begin_cast(spell_id: String, row: Dictionary, direction: Vector3) -> void:
 func _advance_cast(delta: float) -> void:
 	if _cast_left < 0.0:
 		return
+	_state_time += delta
 	_cast_left -= delta
 	if _cast_left > 0.0:
 		return
@@ -1138,6 +1270,9 @@ func _advance_cast(delta: float) -> void:
 		# A stagger, a corpse or a hunt took the body off the windup: nothing is
 		# spawned and nothing is burned.
 		return
+	# Evaluate the cue before CIRCLE begins the authored follow-through. The
+	# hand that opens the spell and the origin published on the wire agree.
+	_visual.set_combat("CAST", float(profile.cast_windup))
 	_resolve_cast(spell_id)
 	_enter("CIRCLE")
 	# The body spent a beat on the fire: its arm re-arms from here.
@@ -1153,23 +1288,53 @@ func _resolve_cast(spell_id: String) -> void:
 	var parent := get_parent() as Node3D
 	if row.is_empty() or not is_instance_valid(parent):
 		return
+	# spell() returns a private row; delayed patch/beam ticks retain this blow.
+	row.damage = float(row.damage) * _rank_power
+	var origin := _throw_point()
+	if state == "CAST" and row.shape in ["projectile", "beam"]:
+		origin = _visual.cast_origin()
+		if row.shape == "beam" and not origin.is_equal_approx(_cast_aim):
+			_cast_facing = origin.direction_to(_cast_aim)
+	var at := global_position if row.shape == "cone" else (_cast_aim if row.shape == "hazard" else origin)
+	if row.shape == "hazard" and has_meta(&"admin_practice") and DemonFireScript.cover_clips(self, origin, at + Vector3.UP * 0.12):
+		_fire_sign("end", spell_id, at, _fire_serial)
+		return
+	_fire_sign("release", spell_id, at, _fire_serial)
+	var effect: Node3D
 	match str(row.get("shape", "")):
 		"projectile":
-			_cast_missile = DemonFireScript.launch(parent, _throw_point(), _cast_aim, row,
-				Callable(self, "_fire_blast"))
+			_cast_missile = DemonFireScript.launch(parent, origin, _cast_aim, row,
+				Callable(self, "_fire_blast").bind(_fire_serial), has_meta(&"admin_practice"))
+			effect = _cast_missile
 		"cone":
 			DemonFireScript.breath(parent, global_position, _cast_facing, row, self)
 		"hazard":
 			_hazard = DemonFireScript.ember_rain(parent, _cast_aim, row,
 				Callable(self, "_fire_burn"))
+			effect = _hazard
 		"beam":
-			_cast_ray = DemonFireScript.ray(parent, self, _throw_point(),
+			_cast_ray = DemonFireScript.ray(parent, self, origin,
 				_cast_facing, row)
+			effect = _cast_ray
+	if is_instance_valid(effect):
+		effect.tree_exiting.connect(_fire_sign.bind("end", spell_id, at, _fire_serial), CONNECT_ONE_SHOT)
+	elif row.shape == "cone":
+		_fire_sign("end", spell_id, at, _fire_serial)
+
+
+func _fire_sign(cue: String, spell_id: String, at: Vector3, serial: int, normal := Vector3.UP) -> void:
+	if fire_stage.has_connections() and not replica:
+		var event := {"cue": cue, "cast": serial, "spell": spell_id, "at": at,
+			"feet": global_position, "forward": _cast_facing, "target": _cast_aim}
+		if cue == "land":
+			event["normal"] = normal
+		fire_stage.emit(event)
 
 
 ## A fireball arriving: the blast at the point it landed, out of this body's own
-## hand. The shot only carries the point; the fire is the demon's.
-func _fire_blast(at: Vector3, row: Dictionary) -> void:
+## hand. The shot supplies the point and surface; the fire is the demon's.
+func _fire_blast(at: Vector3, row: Dictionary, serial := 0) -> void:
+	_fire_sign("land", "fireball", at, serial, row.get("normal", Vector3.UP))
 	DemonFireScript.blast(get_parent() as Node3D, at, row, self)
 
 
@@ -1188,6 +1353,7 @@ func _free_tell() -> void:
 ## A windup that never lands: nothing is spawned, nothing is burned, and the tell
 ## comes off the screen. The spell stays spent.
 func _cancel_cast() -> void:
+	if not _cast_spell.is_empty(): _fire_sign("cancel", _cast_spell, _throw_point(), _fire_serial)
 	_cast_left = -1.0
 	_cast_spell = ""
 	_free_tell()
@@ -1237,6 +1403,7 @@ func _hunt(delta: float) -> void:
 ## between - which reads as teleporting, and puts every swing behind it.
 func _advance_motion(delta: float) -> void:
 	Perf.begin("mob.move")
+	_turn(delta)
 	_drive(delta)
 	Perf.end()
 
@@ -1249,11 +1416,15 @@ func _advance_presentation() -> void:
 		return
 	# A replica's physics body is never stepped, so its measured velocity is
 	# meaningless: the run/walk clip has to read the motion the snapshot carried.
-	var motion: Vector3 = velocity if replica else get_real_velocity()
+	var motion: Vector3 = velocity if replica else _achieved_motion
 	var grounded: bool = _replica_grounded if replica else is_on_floor()
+	_visual.set_support_normal(_remote_floor if replica else (get_floor_normal() if grounded else Vector3.UP))
 	_visual.set_motion(motion, grounded)
 	_visual.set_combat(state, _state_time)
-	_visual.set_poise(_present_blocking(), _present_crouch())
+	if replica:
+		_visual.set_poise(bool(_replica_poise & 1), bool(_replica_poise & 2))
+	else:
+		_visual.set_poise(_present_blocking() and state != "CAST", _present_crouch())
 
 
 ## Everything the body can see, on every physics tick. Perception is a raycast
@@ -1272,27 +1443,48 @@ func _advance_senses(delta: float) -> void:
 		_senses.age(delta)
 
 
-## Spends a committed blow's countdown. Called on the physics tick before the
-## brain's budget is consulted, so a blow armed by a coarse brain still lands on
-## the frame the swing's contact is authored for - within one tick, not within
-## one brain.
+## Perception picks a blow at 12 Hz. Once committed, the arm, step, contact
+## and recovery use one 60 Hz clock, independent of the next decision/LOD tick.
 func _advance_strike(delta: float) -> void:
-	if _strike_left < 0.0:
-		return
-	_strike_left -= delta
-	if _strike_left > 0.0:
-		return
-	_strike_left = -1.0
-	_resolve_strike()
+	match state:
+		"WINDUP":
+			_state_time += delta
+			if _state_time >= float(profile.get("effective_windup", _windup_seconds())):
+				# Strike where the visible body actually turned, not at a new
+				# position the opponent reached after seeing the load.
+				_strike_direction = -global_basis.z.normalized()
+				_face_intent = _strike_direction
+				_enter("STRIKE")
+		"STRIKE":
+			_state_time += delta
+			if _struck and _state_time >= float(profile.strike):
+				_enter("RECOVER")
+				_attack_cooldown = _cooldown_seconds()
+		"RECOVER":
+			_state_time += delta
+			if _state_time >= float(profile.recover):
+				_enter("CIRCLE")
 
 
 func _resolve_strike() -> void:
 	var to_target := _target.global_position - global_position
 	to_target.y = 0.0
+	# A sweeping cut covers the front arc; a point driven straight ahead is
+	# narrower. A body dodging past the shoulder isn't hit behind the attacker.
+	if to_target.length_squared() > 0.04 and (not _committed_attack.is_empty() or mob_id == "beast"):
+		var facing := _strike_direction.dot(to_target.normalized())
+		var threshold := 0.0
+		if _committed_attack == "stab" or mob_id == "beast":
+			threshold = 0.72
+		elif _committed_attack == "overhead":
+			threshold = 0.50
+		if facing < threshold:
+			return
 	var spent := _state_time / maxf(0.01, float(profile.strike))
-	var reach := float(profile.reach) * (1.0 + 0.18 * spent)
+	var reach := minf(_stroke_reach, float(profile.reach)) * (1.0 + 0.18 * spent)
 	if to_target.length() <= reach and absf(_target.global_position.y - global_position.y) < 2.4:
 		attacked.emit(self, _strike_damage(), _target)
+
 
 func _resolve_target() -> CharacterBody3D:
 	var nearest := INF
@@ -1351,7 +1543,7 @@ func _eye_height() -> float:
 
 ## Huntable rangers: alive and outside the town's safe ring.
 func _is_hostile(candidate: Node3D) -> bool:
-	if not is_instance_valid(candidate) or candidate.get("alive") == false:
+	if not is_instance_valid(candidate) or candidate == self or candidate.get("alive") == false:
 		return false
 	return not MobSenses.in_safe_ring(safe_center, candidate.global_position)
 
@@ -1404,16 +1596,58 @@ static func _crowd_cell(point: Vector3) -> Vector2i:
 	return Vector2i(floori(point.x / SEPARATION_RADIUS), floori(point.z / SEPARATION_RADIUS))
 
 
+## Cache the actual opposing body's shape, not its radius: a later elite mark
+## or crouch may resize that resource. Never scan a horde to plant one lunge.
+func _quarry_radius() -> float:
+	if not is_instance_valid(_target):
+		return 0.30
+	if _surface_target != _target:
+		_surface_target = _target
+		_target_capsule = null
+		for owner in _target.get_shape_owners():
+			if _target.shape_owner_get_shape_count(owner) > 0:
+				_target_capsule = _target.shape_owner_get_shape(owner, 0) as CapsuleShape3D
+				if _target_capsule != null:
+					break
+	return _target_capsule.radius if _target_capsule != null else 0.30
+
+
+## The old reach is still the hurt window. Approach with the arm the body
+## actually carries; a naked wrist cannot span the length of a tree branch.
+func _contact_range() -> float:
+	var reach := float(profile.reach)
+	var length: float = _visual.contact_length()
+	if length <= 0.0:
+		return reach
+	var radius := _quarry_radius()
+	return minf(reach, maxf(float(profile.radius) + radius + 0.08, length + radius))
+
+
 func _drive(delta: float) -> void:
 	var desired := _move_intent * _move_speed
 	if state == "STRIKE":
 		var spent := clampf(_state_time / maxf(0.01, float(profile.strike)), 0.0, 1.0)
 		desired = _strike_direction * float(profile.lunge) * (1.0 - 0.62 * spent)
+		# Keep the overhead's planted base; the thrust gets the profile's full
+		# step. Unnamed creature attacks retain their authored travel.
+		if _committed_attack == "overhead":
+			desired = Vector3.ZERO
 	elif state == "WINDUP" or state == "STAGGER" or state == "CAST":
 		desired = Vector3.ZERO
 	var control := 26.0 if is_on_floor() else 7.0
 	velocity.x = move_toward(velocity.x, desired.x, control * delta)
 	velocity.z = move_toward(velocity.z, desired.z, control * delta)
+	# A planted thrust sweeps to the near surface, not up the round cap of a
+	# smaller enemy. Keep tangential travel and the ordinary gravity/slope solve.
+	if state in ["WINDUP", "STRIKE"] and is_instance_valid(_target):
+		var to_quarry := _target.global_position - global_position
+		if absf(to_quarry.y) < float(profile.height) * 0.65:
+			to_quarry.y = 0.0
+			var distance := to_quarry.length()
+			if distance > 0.001:
+				var axis := to_quarry / distance
+				var clearance := maxf(0.0, distance - float(profile.radius) - _quarry_radius() - 0.025)
+				velocity -= axis * maxf(0.0, velocity.dot(axis) - clearance / maxf(delta, 0.001))
 	if is_on_floor() and velocity.y <= 0.0:
 		# Zero, not a press: floor snapping keeps the body attached, and a
 		# downward velocity spent a slide of the sweep (half the ground covered).
@@ -1424,16 +1658,15 @@ func _drive(delta: float) -> void:
 	# for a body with no horizontal motion resolves to standing still anyway, and
 	# it is the most expensive thing a mob does per tick - a capsule cast at the
 	# terrain. Half of a stand-off is spent standing or circling on the spot.
-	if not is_on_floor() \
-			or Vector2(velocity.x, velocity.z).length_squared() > 0.0004 \
-			or desired.length_squared() > 0.0004:
-		MobLod.move(self)
+	if MobLod.moving(self):
+		move_and_slide()
+		_achieved_motion = get_real_velocity()
+	else:
+		_achieved_motion = Vector3.ZERO
 
 
-## Which way the body looks, on the clock it decides on. Facing is a decision like
-## any other: turned from the motion tick instead, a body spends five frames
-## swinging round to a point it chose five frames ago, and its sight cone sweeps
-## the room on the way - a wanderer that turns would notice a ranger it never faced.
+## The brain sets the facing intent; the feet and facing both integrate on
+## the motion tick so a raised guard doesn't jump to a new yaw every 5 frames.
 func _turn(delta: float) -> void:
 	if _face_intent.length_squared() > 0.0001 and state != "STAGGER":
 		rotation.y = lerp_angle(rotation.y, atan2(-_face_intent.x, -_face_intent.z),
@@ -1494,20 +1727,29 @@ func warband_guard(seconds: float) -> void:
 ## The swing the windup that is starting will play. A body with one attack says
 ## nothing; a body with several names one and the sampler plays it.
 func _choose_attack() -> void:
-	pass
+	if Visual.SPECIES.has(mob_id):
+		var cut: String = CLAW_EXCHANGE[_exchange_step]
+		_commit_attack("stab" if mob_id == "spawn" and cut == "overhead" else cut)
+		_exchange_step = (_exchange_step + 1) % CLAW_EXCHANGE.size()
+
+
+func _commit_attack(key: String) -> void:
+	_committed_attack = key
+	if is_instance_valid(_visual):
+		_visual.set_attack(key)
 
 
 ## What one landed strike takes off. A body whose arm matters more than its
 ## profile says so here instead of after the blow has been emitted.
 func _strike_damage() -> float:
-	return float(profile.damage)
+	return float(profile.damage) * _rank_power
 
 
 ## The beat between two swings. A scene may own this as a dial - a body that
 ## swings too often is not the same fight as one that does not - and the floor's
 ## difficulty scales it through `difficulty_rate`.
 func _cooldown_seconds() -> float:
-	return float(profile.cooldown) / maxf(0.01, difficulty_rate)
+	return float(profile.cooldown) / maxf(0.01, difficulty_rate * _rank_pace)
 
 
 ## Whether a body at `focus` may be fought: the town's safe ring shuts every
@@ -1532,6 +1774,7 @@ func note_impact(force: Vector3) -> void:
 
 
 func take_damage(amount: float, source_id: int, headshot: bool = false) -> void:
+	DamageNumbers.begin_hit(self)
 	if not alive:
 		return
 	# A headshot is only worth a head, and a chop only worth a split, if this is
@@ -1554,7 +1797,7 @@ func take_damage(amount: float, source_id: int, headshot: bool = false) -> void:
 		applied *= GUARD_REDUCTION
 		turned = true
 	health = maxf(0.0, health - applied)
-	DamageNumbers.spawn(get_parent(), get_aim_position(), applied, "hit", headshot, health <= 0.0)
+	DamageNumbers.spawn(self, get_aim_position(), applied, false, headshot, "SLAIN" if health <= 0.0 else "")
 	BloodFx.wound(self, blood_rig(), get_aim_position(), applied, headshot,
 		health <= 0.0, blood_scale())
 	if health <= 0.0:
@@ -1637,6 +1880,7 @@ func _enter_dead(announce: bool, severed := Vector3.ZERO, damage := 0.0,
 		cleaved := Vector3.ZERO) -> void:
 	Perf.begin("mob.dead")
 	alive = false
+	_rite_left = 0.0
 	state = "DEAD"
 	_struck = true
 	# A demon's fire goes out with it: a windup is dropped, a patch is put out and
@@ -1688,10 +1932,23 @@ func _death_cause() -> Vector4:
 
 
 func snapshot() -> Dictionary:
+	var bits := int(_present_blocking() and state != "CAST") | (int(_present_crouch()) << 1)
+	var windup := float(profile.get("effective_windup", _windup_seconds()))
+	if state == "CAST":
+		windup = float(profile.get("cast_windup", 0.65))
+		bits |= int(profile.get("cast_style", 0)) << 2
+	if state in ["CAST", "WINDUP", "STRIKE", "RECOVER"]:
+		bits |= (roundi(float(profile.get("pose_pitch", 0.0)) * 127.0) & 255) << 4
+	# Two signed 6-bit slope components. Flat is zero, and the complete
+	# action word remains exactly representable by a Vector4 float32.
+	if is_on_floor():
+		var normal := get_floor_normal()
+		bits |= (roundi(normal.x * 31.0) & 63) << 12
+		bits |= (roundi(normal.z * 31.0) & 63) << 18
 	return {
 		"p": global_position,
 		"y": rotation.y,
-		"v": velocity,
+		"v": _achieved_motion if alive else Vector3.ZERO,
 		"g": is_on_floor(),
 		"s": state,
 		"t": _state_time,
@@ -1703,7 +1960,7 @@ func snapshot() -> Dictionary:
 		# The death that took a piece: w = 1 is a head (xyz the arrow's flight),
 		# w = 2 a body opened across, w = 3 one sliced in half (xyz the chop's shove).
 		"k": _death_cause(),
-		"x": Vector4.ZERO,
+		"x": Vector4(ATTACK_KEYS.find(_committed_attack), windup, bits, 0.0),
 	}
 
 
@@ -1746,19 +2003,43 @@ func _replay_tick(delta: float) -> void:
 	rotation.y = sample.yaw
 
 
+func _obsolete_sample(tick: int) -> bool:
+	return tick >= 0 and (tick <= _stream_left or (_received_pose and tick <= _timeline.newest_tick()))
+
+
 ## Presentation-side mirror of the host's mob: the host owns AI, damage and
 ## gold, so a replica only replays the snapshot it was handed.
 func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
-	if tick >= 0 and tick <= _stream_left:
-		# A state from before the host stopped naming this copy: a datagram still
-		# in flight, not news. It must not put a body back on the screen.
-		return
+	if _obsolete_sample(tick):
+		return # Reject the whole sample, not just its transform: no stale wrist, loose or life.
 	var previous_health := health
 	var was_alive := alive
 	var previous_state := self.state
+	var previous_time := _state_time
+	var continuing: bool = _received_pose and not stale and previous_state == state.s and float(state.t) >= _last_wire_time
 	_ingest_pose(state,tick)
 	self.state = state.s
 	_state_time = state.t
+	_last_wire_time = _state_time
+	if continuing and self.state in ["CAST", "WINDUP", "STRIKE", "RECOVER"]:
+		# A delayed in-phase correction can brake, but never run the wrists
+		# backwards. The next phase always takes the host's exact sample.
+		_state_time = maxf(previous_time, _state_time)
+	var action: Vector4 = state.get("x", Vector4.ZERO)
+	var key := int(action.x)
+	if key >= 0 and key < ATTACK_KEYS.size() and _committed_attack != ATTACK_KEYS[key]:
+		_commit_attack(ATTACK_KEYS[key])
+	if self.state == "CAST":
+		profile["cast_windup"] = action.y
+	else:
+		profile["effective_windup"] = action.y
+	var bits := int(action.z)
+	_replica_poise = bits & 3
+	profile["cast_style"] = (bits >> 2) & 3
+	profile["pose_pitch"] = float((((bits >> 4) & 255) ^ 128) - 128) / 127.0
+	var nx := float((((bits >> 12) & 63) ^ 32) - 32) / 31.0
+	var nz := float((((bits >> 18) & 63) ^ 32) - 32) / 31.0
+	_remote_floor = Vector3(nx, sqrt(maxf(0.0, 1.0 - nx * nx - nz * nz)), nz).normalized()
 	# The pool the host scaled this body to: a wave's life rides on it, and a bar
 	# that only knew the authored pool would read a doubled body as half dead.
 	max_health = float(state.get("m", max_health))
@@ -1778,16 +2059,14 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 			mob_wake()
 		_apply_shown()
 	if is_instance_valid(_visual):
-		_visual.set_motion(velocity, state.g)
-		_visual.set_combat(self.state, _state_time)
-		_visual.set_poise(_present_blocking(), _present_crouch())
+		_advance_presentation()
 	# The host commits the swing; the guest hears the windup off the state change
 	# the snapshot carries, which is the authority's own rule one packet late.
 	if previous_state != "WINDUP" and self.state == "WINDUP":
 		_voice.say("attack")
 	if health < previous_health:
 		var applied: float = previous_health - health
-		DamageNumbers.spawn(get_parent(), get_aim_position(), applied, "hit", false, health <= 0.0)
+		DamageNumbers.spawn(self, get_aim_position(), applied, false, false, "SLAIN" if health <= 0.0 else "")
 		BloodFx.wound(self, blood_rig(), get_aim_position(), applied, false,
 			health <= 0.0, blood_scale())
 	if was_alive and not alive:
@@ -1805,6 +2084,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 
 
 func get_aim_position() -> Vector3:
+	if _rank_size != 1.0:
+		return _visual.rank_chest_position()
 	return global_position + Vector3(0.0, float(profile.get("aim", 1.0)), 0.0)
 
 

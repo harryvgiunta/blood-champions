@@ -1,10 +1,10 @@
 class_name ReviveChannel
 extends Node
-## GHOST OF THE WARBAND: one human-held revive channel per reviving peer.
+## GHOST OF THE WARBAND: one revive channel per human peer and one for the squad.
 ##
 ## A downed body stands up after exactly `WarbandContracts.REVIVE_CHANNEL_SECONDS`
-## of continuous channel by a human standing inside `REVIVE_REACH`. "Continuous"
-## is the whole design: walking away, being put down yourself or changing target
+## of continuous channel by the same body standing inside `REVIVE_REACH`, with
+## a clear line to the patient. Losing reach, taking damage, falling or changing bodies
 ## throws the clock away and starts again at zero, so a five second save cannot
 ## be assembled out of short visits.
 ##
@@ -12,9 +12,8 @@ extends Node
 ## opened with `begin()`; the squad's own are keyed by `ALLY_PEER` and opened with
 ## `begin_ally()`. A bot body is still refused as a *peer* - peer `0` is the
 ## router's "nobody" - because a soul has to be the one holding a key, but an ally
-## is allowed to pick a body up: the guard is the field, not the keyboard.
-## `SquadDrive` refuses the rescue while anything hostile is near, so a squad
-## cannot quietly undo the warband's attrition model in the middle of a fight.
+## is allowed to pick a body up. SquadDrive chooses when to leave the fight;
+## neither kind of rescuer gets to skip any part of the physical channel.
 ##
 ## The node holds only the channels: `begin()` opens one, `tick(delta)` advances
 ## every open channel and reports, `progress()` reads one back for a ring or a
@@ -33,6 +32,8 @@ const REASON_OUT_OF_REACH := "out_of_reach"
 const REASON_DEAD := "dead"
 const REASON_REVIVER_DOWNED := "reviver_downed"
 const REASON_REVIVER_LOST := "reviver_lost"
+const REASON_BLOCKED := "blocked"
+const REASON_HURT := "hurt"
 
 ## The bodies this channel may inspect. The reviver's own body is found here by
 ## matching `peer_id`, so a caller never has to hand in two nodes per channel.
@@ -45,10 +46,14 @@ var reach := Contracts.REVIVE_REACH
 ## can never collide with it: `0` stays "nobody inside".
 const ALLY_PEER := -1
 
-## peer -> {target, elapsed, actor?}. One entry per peer: a human has two hands,
-## not two revive channels. An ally channel carries the rescuer's own body, since
-## there is no peer to look it up from.
+## Each channel binds both bodies at the start. Neither a peer swapping seats nor
+## a second merc arriving can inherit the time held by the first pair.
 var _channels: Dictionary = {}
+var _touch_query := PhysicsRayQueryParameters3D.new()
+
+func _init() -> void:
+	_touch_query.collision_mask = 1 # World solids, not the participants' capsules.
+	_touch_query.hit_from_inside = true
 
 func set_bodies(list: Array) -> void:
 	bodies = list
@@ -60,38 +65,24 @@ func begin(reviver_peer: int, target_actor) -> bool:
 	if reviver_peer <= 0:
 		# Peer 0 is the router's "nobody": no body answers to it.
 		return false
-	var reviver = body_of(reviver_peer)
-	if not is_instance_valid(reviver):
-		return false
-	if not can_revive(reviver, target_actor):
-		return false
-	_channels[reviver_peer] = {"target": target_actor, "elapsed": 0.0}
-	return true
+	return _begin(reviver_peer, body_of(reviver_peer), target_actor)
 
 ## Open a channel for the squad's own hands: `rescuer_actor` standing over a downed
-## squadmate. The reach, the downed check and the break rules are the human ones -
-## what differs is who is holding it, and that the caller is responsible for the
-## field being clear (see `SquadDrive._rescue_step`).
+## squadmate. A human-controlled body cannot double as the squad's hands.
 func begin_ally(rescuer_actor, target_actor) -> bool:
-	if not is_instance_valid(rescuer_actor) or not is_instance_valid(target_actor):
+	if not is_instance_valid(rescuer_actor) or int(rescuer_actor.peer_id) != 0:
 		return false
-	# Not `can_revive`: a squadmate IS a bot body, and that check exists to keep a
-	# keyboard-less body from opening a channel for a *soul*. Standing, revivable
-	# and inside the reach are still the rules.
-	if not _standing(rescuer_actor) or not _revivable(target_actor):
+	return _begin(ALLY_PEER, rescuer_actor, target_actor)
+
+func _begin(peer: int, actor, target) -> bool:
+	if not bodies.has(actor) or not bodies.has(target) or not can_revive(actor, target):
+		cancel(peer)
 		return false
-	if rescuer_actor.global_position.distance_to(target_actor.global_position) > reach:
-		return false
-	_channels[ALLY_PEER] = {"target": target_actor, "elapsed": 0.0, "actor": rescuer_actor}
+	if actor_of(peer) == actor and target_of(peer) == target:
+		return true
+	cancel(peer)
+	_channels[peer] = {"actor": actor, "target": target, "elapsed": 0.0, "health": actor.health}
 	return true
-
-
-## The body a channel belongs to: the rescuer itself for an ally channel, the
-## routed body for a human's.
-func _reviver_of(peer: int, channel: Dictionary):
-	if channel.has("actor"):
-		return channel["actor"]
-	return body_of(peer)
 
 ## Advance every open channel. Out-of-reach and downed revivers cancel their own
 ## channel; a completed channel stands the target up through
@@ -105,8 +96,15 @@ func tick(delta: float) -> Dictionary:
 	for peer in _channels.keys():
 		var channel: Dictionary = _channels[peer]
 		var target = channel.target
-		var reviver = _reviver_of(int(peer), channel)
+		var reviver = channel.actor
 		var reason := _break_reason(reviver, target)
+		if reason.is_empty():
+			var owner := 0 if int(peer) == ALLY_PEER else int(peer)
+			if int(reviver.peer_id) != owner or not bodies.has(reviver) or not bodies.has(target):
+				reason = REASON_REVIVER_LOST
+			elif float(reviver.health) < float(channel.health):
+				reason = REASON_HURT
+			channel.health = reviver.health
 		if reason != "":
 			_channels.erase(peer)
 			cancelled.emit(int(peer), target, reason)
@@ -154,6 +152,9 @@ func target_of(reviver_peer: int):
 		return null
 	return _channels[reviver_peer].target
 
+func actor_of(peer: int):
+	return _channels[peer].actor if _channels.has(peer) else null
+
 ## The body a peer's soul is in, as far as this node's body list knows.
 func body_of(peer: int) -> Object:
 	for body in bodies:
@@ -164,13 +165,7 @@ func body_of(peer: int) -> Object:
 ## Whether `reviver` could open a channel on `target` this instant: both alive,
 ## the target downed, and the two bodies inside `reach`.
 func can_revive(reviver, target) -> bool:
-	if not is_instance_valid(reviver) or not is_instance_valid(target):
-		return false
-	if not _standing(reviver):
-		return false
-	if not _revivable(target):
-		return false
-	return reviver.global_position.distance_to(target.global_position) <= reach
+	return _break_reason(reviver, target).is_empty()
 
 ## Why an open channel must break this tick, or "" while it holds.
 func _break_reason(reviver, target) -> String:
@@ -184,11 +179,16 @@ func _break_reason(reviver, target) -> String:
 		return REASON_NOT_DOWNED
 	if reviver.global_position.distance_to(target.global_position) > reach:
 		return REASON_OUT_OF_REACH
+	if not reviver.is_inside_tree() or not target.is_inside_tree() \
+			or reviver.get_world_3d() != target.get_world_3d():
+		return REASON_BLOCKED
+	# Test the actual reach down to a prone body. A tall ray between two standing
+	# heads would let hands pass over a low wall without touching the patient.
+	_touch_query.from = reviver.global_position + Vector3.UP * 0.95
+	_touch_query.to = target.global_position + Vector3.UP * 0.35
+	if not reviver.get_world_3d().direct_space_state.intersect_ray(_touch_query).is_empty():
+		return REASON_BLOCKED
 	return ""
-
-## A body that can be brought back: present, alive and downed.
-static func _revivable(target) -> bool:
-	return is_instance_valid(target) and bool(target.get("alive")) and bool(target.get("downed"))
 
 ## A body on its feet: alive and not downed.
 static func _standing(body) -> bool:

@@ -39,10 +39,13 @@ func run() -> void:
 	state.reset(false)
 	warband.save_path = TEST_SAVE
 	warband.reset_state()
+	# An isolated, fresh armory ledger: only its default rows may issue copies.
+	root.get_node("Roguelite").reset(false)
 
 	check_slots()
 	check_overkill()
-	check_gear_transfer(state, warband)
+	check_gear_transfer(warband)
+	check_armory_copies(warband)
 	check_vendor(state, warband)
 	check_reserve(warband)
 	check_persistence(warband)
@@ -130,41 +133,60 @@ func check_overkill() -> void:
 
 # --- gear hand-offs --------------------------------------------------------
 
-## The stash is one pool: a piece another mercenary wears must be transferable,
-## a piece can move between slots on the same body, and a pickup can snap into a
-## hand when it is the better blade. Nothing in these moves may lose an item.
-func check_gear_transfer(_state, warband) -> void:
+func owned_count(warband, item_id: String) -> int:
+	for row in warband.stash.rows(warband.roster):
+		if row["item_id"] == item_id:
+			return int(row["total"])
+	return 0
+
+func check_gear_transfer(warband) -> void:
 	warband.reset_state()
 	var roster = warband.roster
 	var stash = warband.stash
 	var ash: int = warband.add_mercenary("Ash")
 	var corvin: int = warband.add_mercenary("Corvin")
-	# Only the rescuer's shiv exists: the exact shape of the tutorial.
-	roster.equip(corvin, "main", "dagger_ironwood")
+	# One real, nonstarter dagger. Book it through the stash, not a roster write.
+	var blade := "dagger_iron"
+	var serial: int = stash.add(blade)
+	check(warband.equip_merc(corvin, "main", blade).get("ok") == true,
+		"the giver takes the owned iron dagger from the stash")
 	var before_total: int = warband.total_value()
+	check(owned_count(warband, blade) == 1 and before_total == StashScript.value_of(blade),
+		"there is exactly one priced dagger before the hand-off")
+	var before: Dictionary = warband.to_dict()
+	check(warband.equip_merc(ash, "head", blade).get("ok") == false,
+		"the receiver cannot wear a dagger as a helm")
+	check(warband.to_dict() == before, "a refused hand-off leaves the donor, pin, copy and stash intact")
 
-	var hand: Dictionary = warband.equip_merc(ash, "main", "dagger_ironwood")
+	var hand: Dictionary = warband.equip_merc(ash, "main", blade)
 	check(bool(hand.get("ok", false)), "a worn dagger can be handed to another body: %s"
 		% str(hand.get("message", "")))
-	check(str(roster.equipped_of(ash).get("main", "")) == "dagger_ironwood",
+	check(str(roster.equipped_of(ash).get("main", "")) == blade,
 		"the receiving body now holds it")
 	check(str(roster.equipped_of(corvin).get("main", "")) == "",
 		"the giver no longer wears it")
-	check(warband.total_value() == before_total, "a hand-off loses no value")
+	check(warband.total_value() == before_total and owned_count(warband, blade) == 1,
+		"a hand-off conserves both value and quantity")
 
 	# Moving the same piece between slots on one body is legal too.
-	var moved: Dictionary = warband.equip_merc(ash, "off", "dagger_ironwood")
+	var moved: Dictionary = warband.equip_merc(ash, "off", blade)
 	check(bool(moved.get("ok", false)), "the same dagger moves to the off hand")
 	check(str(roster.equipped_of(ash).get("main", "")) == "",
 		"the main hand is empty after the move")
-	check(str(roster.equipped_of(ash).get("off", "")) == "dagger_ironwood",
+	check(str(roster.equipped_of(ash).get("off", "")) == blade,
 		"the off hand holds it")
+	check(warband.total_value() == before_total and owned_count(warband, blade) == 1,
+		"moving the dagger to off hand conserves both value and quantity")
 
 	# An unowned piece is still refused.
 	var unowned: Dictionary = warband.equip_merc(ash, "main", "sword_great")
 	check(unowned.get("ok") == false, "a piece nobody owns is refused")
-	check(str(roster.equipped_of(ash).get("off", "")) == "dagger_ironwood",
+	check(str(roster.equipped_of(ash).get("off", "")) == blade,
 		"a refused equip leaves the body alone")
+	check(warband.unequip_merc(ash, "off") == blade and stash.serials_of(blade) == [serial],
+		"the exact copy the giver took returns to the shelf")
+	check(warband.equip_merc(ash, "off", blade).get("ok") == true,
+		"the owned dagger goes back on before the next pickup")
 
 	# A pickup only ever *fills* a hand, and only a body with nothing in them is
 	# filled at all.
@@ -208,10 +230,44 @@ func check_gear_transfer(_state, warband) -> void:
 	check(bool(first_bow.get("ok", false)), "an unarmed bow body takes the bow it loots")
 	check(str(roster.equipped_of(bram).get("main", "")) == "bow_short", "the bow is in hand")
 
-# --- souls -----------------------------------------------------------------
+func check_armory_copies(warband) -> void:
+	warband.reset_state()
+	var stash = warband.stash
+	var roster = warband.roster
+	var ash: int = warband.add_mercenary("Ash")
+	var corvin: int = warband.add_mercenary("Corvin")
+	var shiv := "dagger_ironwood"
+	var first: int = stash.add(shiv)
+	check(warband.equip_merc(ash, "main", shiv).get("ok") == true
+		and owned_count(warband, shiv) == 1, "even a free armory piece uses a spare first")
+	check(warband.fit_armory(corvin, 0, "main", shiv, true).get("ok") == true,
+		"a confirmed armory issue equips the second body without a spare")
+	check(roster.equipped_of(ash)["main"] == shiv and roster.equipped_of(corvin)["main"] == shiv
+		and owned_count(warband, shiv) == 2 and stash.pooled_count(shiv) == 0,
+		"a second issued shiv does not strip the first body or leave a spare")
+	check(warband.unequip_merc(ash, "main") == shiv and stash.serials_of(shiv) == [first],
+		"the first body kept the original shiv")
+	check(warband.unequip_merc(corvin, "main") == shiv and stash.serials_of(shiv) == [first],
+		"taking off a personal issue does not turn it into saleable stock")
 
-## `TAB`'s two weapon sets: a body carries two complete pairs and exactly one is
-## in its hands. The swap alternates, the set being left remembers what it held,
+	# Two ordinary copies in the same slot of different sets are not one claim.
+	var blade := "dagger_iron"
+	var stowed: int = stash.add(blade)
+	var active: int = stash.add(blade)
+	check(warband.equip_merc(corvin, "main", blade).get("ok") == true
+		and warband.swap_weapon_set(corvin).get("ok") == true
+		and warband.equip_merc(corvin, "main", blade).get("ok") == true,
+		"both sets are fitted from real spares")
+	warband.from_dict(warband.to_dict())
+	check(warband.equip_merc(ash, "off", blade).get("ok") == true
+		and roster.weapon_set_pair(corvin, 0)["main"] == ""
+		and roster.equipped_of(corvin)["main"] == blade and roster.is_manual(corvin, "main"),
+		"a hand-off from the stowed set leaves the active set alone")
+	check(warband.unequip_merc(ash, "off") == blade and stash.serials_of(blade) == [stowed],
+		"the hand-off carried the stowed copy's serial through a reload")
+	check(warband.unequip_merc(corvin, "main") == blade
+		and stash.serials_of(blade) == [stowed, active], "the active hand kept its own serial")
+
 # --- recruiter -------------------------------------------------------------
 
 ## The town desk sells *bodies*, the way a run's board does: one of each trade,
@@ -279,6 +335,12 @@ func check_vendor(state, warband) -> void:
 		"the kit is where the desk put it")
 	check(warband.roster.hotbar_order_of(merc_id).size() == bar.size(),
 		"and the bar is the card's")
+	var other: int = warband.add_mercenary("Rescued")
+	var helm := str(card["head"])
+	check(warband.equip_merc(other, "head", helm).get("ok") == false
+		and warband.roster.equipped_of(merc_id)["head"] == helm
+		and warband.roster.equipped_of(other)["head"] == "",
+		"an unlocked body cannot take a bought body's gear")
 
 	# The board brings out three more: the row just bought is not for sale again.
 	var remade: Array[Dictionary] = warband.town_board()

@@ -93,6 +93,8 @@ const DATA := {
 		"run": "Beast_Run_Loop", "attack": "Beast_Attack",
 		"hit": "Beast_Hit", "death": "Beast_Death",
 		"walk_speed": 1.40, "run_speed": 3.80, "run_threshold": 2.40,
+		# Both takes are the same wolf trot, exported at 1.35x.
+		"walk_stride": 1.15 * 1.35, "run_stride": 1.15 * 1.35,
 		"impact": 0.82, "duration": 1.60,
 		"head_offset": Vector3.ZERO,
 		"head_radius": 0.38, "head_half": 0.20, "organic": true, "hover": 0.0,
@@ -149,15 +151,13 @@ const SPECIES := {
 	},
 }
 
-## The swing vocabulary a fitted body speaks, mapped onto the rig's authored
-## cuts: the overhead is the two-handed chop (on an empty hand, the slam a devil
-## attacks with), the slash the diagonal cut, the stab the dagger lunge.
-const SWINGS := {"overhead": "overhead", "slash": "diagonal_right", "stab": "stab"}
+## Explicit choices from the controller. The rig solves the two diagonals from
+## opposite chambers on the same heavy clip; `slash` is the older forehand key.
+const SWINGS := {"overhead": "overhead", "diagonal_left": "diagonal_left",
+	"diagonal_right": "diagonal_right", "slash": "diagonal_right", "stab": "stab"}
 
-## Where the rig's swing opens its strike window (see `Archer._melee_window`:
-## `windup = (duration - cut) * 0.55`), and how far into the mob's strike state
-## its damage resolves (`DevilMob` at `strike * 0.34`). The swing is stretched so
-## those two land together: the claw is crossing the target on the damage frame.
+## Nominal rig duration. The actual contact sample is mapped through the
+## selected hand's cut window, not assumed to be 55% into every clip.
 const BLADE_IMPACT_SHARE := 0.55
 const STRIKE_DAMAGE_SHARE := 0.34
 ## The rig's flinch is a pose, not a clip: `Archer._apply_hit_react_pose` runs for
@@ -173,8 +173,504 @@ const CROUCH_AMOUNT := 0.62
 const CHEST_HEIGHT := 1.50
 const FRONT_RANGE := 5.0
 
+## One manual animation player, one pose solve. These hooks feed a mob's gait
+## and strike clock into Archer *before* its terrain, hand and guard solves;
+## nothing samples the skeleton again after those corrections or a ragdoll.
+class FittedRig extends Archer:
+	var _walk_speed := 1.5
+	var _jog_start := 1.8
+	var _jog_full := 2.8
+	var _pace := 1.0
+	var _target_travel := Vector3.ZERO
+	var _filtered_travel := Vector3.ZERO
+	var _move_weight := 0.0
+	var _jog_weight := 0.0
+	var _last_facing := Vector3.ZERO
+	var _gait_source: Array[Transform3D] = []
+	var _sample_pending := false
+	var _sample_state := ""
+	var _guard_release := 0.0
+	var _guard_exit: Array[Quaternion] = []
+	# Baked cue times, not player abilities: sampling these never fires a spell.
+	const INVOCATIONS := ["Staff_Bone_Spear_Draw", "Staff_Fireball_Sling", "Ward_Energy_Shield"]
+	const CUES := [0.46, 0.50, 0.42]
+	var _invocation := 0
+	var _invoke_time := 0.0
+	var _invoke_weight := 0.0
+	var _invoking := false
+	var _contact_pitch := 0.0
+	var _cast_base: Array[Transform3D] = []
+	var _support_normal := Vector3.UP
+	# Extreme sole/talon vertices transformed by each skin's own inverse binds.
+	# Columns: ankle/ball anchor, distal skin joint and its local tip. The
+	# warden's hand is not a devil's finger, and a stalker's toe is ankle-bound.
+	const CONTACTS := {
+		"hell_goat": [Vector3(.0074,.0181,.0949), "ball", Vector3(.0148,.0035,-.0247), "middle_03_r", Vector3(-.0307,.0954,.0221)],
+		"gargoyle": [Vector3(.0074,.0181,.0949), "ball", Vector3(.0148,.0035,-.0247), "middle_03_r", Vector3(-.0368,.1353,.0482)],
+		"spawn": [Vector3(.0032,.1422,.0322), "ball", Vector3(.0266,.1177,-.0321), "middle_04_leaf_r", Vector3(.0264,.1022,-.0040)],
+		"succubus": [Vector3(.0032,.1422,.0322), "ball", Vector3(.0234,.0524,-.0205), "middle_03_r", Vector3(-.0281,.1364,.0264)],
+		"hollow_warden": [Vector3(-.0044,.0941,.0664), "ball", Vector3(-.0008,.0322,-.0240), "hand_r", Vector3(-.0216,.2988,-.0071)],
+		"ossuary_stalker": [Vector3(-.0035,.0573,.0860), "foot", Vector3(-.0089,.1715,.0108), "hand_r", Vector3(.0085,.2284,.0072)],
+		"gallowsroot": [Vector3(-.0036,.1387,.0384), "foot", Vector3(-.0046,.1820,.0103), "hand_r", Vector3(.0082,.3166,.0019)],
+	}
+	var _soles := PackedVector3Array()
+	var _sole_joints := PackedInt32Array()
+	var _talon := Vector3.ZERO
+	var _talon_joint := -1
+	var _arm_span := 0.0
+	var _reverse_steps := false
+	var _stance_angle := 0.0
+	var bare_claws := false
+	var _swing_entry: Array[Quaternion] = []
+	var _swing_offset: Array[Quaternion] = []
+	var _opening_mob_stroke := false
+	var _entry_share := 1.0
+	var _capture_entry_delta := false
+	var _chamber_joints := PackedInt32Array()
+	var _chamber_entry: Array[Transform3D] = []
+
+	func fit_contacts(species: String) -> void:
+		for key in ["spine_01", "spine_02", "spine_03", "neck_01", "Head", "clavicle_l", "clavicle_r"]:
+			_chamber_joints.append(_bones[key])
+		_chamber_entry.resize(_chamber_joints.size())
+		var row: Array = CONTACTS["hollow_warden" if species == "hollow_runt" else species]
+		for side in ["l", "r"]:
+			var mirror := Vector3(-1 if side == "r" else 1, 1, 1)
+			_sole_joints.append(_bones["foot_" + side])
+			_soles.append(Vector3(row[0]) * mirror)
+			_sole_joints.append(_bones[str(row[1]) + "_" + side])
+			# Both extremes on the spawn's wide toes are on the same side.
+			_soles.append(Vector3(row[2]) if species == "spawn" else Vector3(row[2]) * mirror)
+		_talon_joint = _bones[row[3]]
+		_talon = row[4]
+		var elbow := skeleton.get_bone_global_rest(_arms[1][1]).origin
+		_arm_span = elbow.distance_to(skeleton.get_bone_global_rest(_arms[1][0]).origin) + elbow.distance_to(skeleton.get_bone_global_rest(_arms[1][2]).origin)
+
+	func contact_length(armed: bool) -> float:
+		var end := float(profile_for_hand("right").get("length", 0.0)) + 0.09 if armed else 0.24
+		return (_arm_span + end) * _looks_height
+
+	func talon_position() -> Vector3:
+		return _bone_world(_talon_joint) * _talon
+
+	func sole_clearance() -> float:
+		var distance := INF
+		for i in _soles.size():
+			var point := _bone_world(_sole_joints[i]) * _soles[i]
+			distance = minf(distance, (point - global_position).dot(_support_normal) / _support_normal.y)
+		return distance
+
+	func sample_invocation(state: String, elapsed: float, row: Dictionary) -> void:
+		_invoking = state == "CAST"
+		if _invoking:
+			_invocation = clampi(int(row.get("cast_style", 0)), 0, INVOCATIONS.size() - 1)
+			var windup := maxf(0.05, float(row.get("cast_windup", 0.65)))
+			var cue := float(CUES[_invocation])
+			# Carry through the cue, then hold the channel instead of throwing again.
+			_invoke_time = cue * clampf(elapsed / windup, 0.0, 1.0) + clampf(elapsed - windup, 0.0, 0.08)
+			_invoke_weight = smoothstep(0.0, minf(0.16, windup * 0.4), elapsed)
+		elif state in ["STAGGER", "DEAD", "WINDUP", "STRIKE"]:
+			_invoke_weight = 0.0
+		if state in ["CAST", "WINDUP", "STRIKE", "RECOVER"]:
+			_contact_pitch = float(row.get("pose_pitch", 0.0))
+
+	func set_support_normal(normal: Vector3) -> void:
+		_support_normal = normal if normal.y > 0.6 else Vector3.UP
+
+	func _place_feet() -> void:
+		# Use the capsule's actual support plane. No render-thread rays into a
+		# neighbouring fighter; preserve the authored ankle lift above this plane.
+		if _support_normal.y < 0.9999:
+			var turn := Basis(Quaternion(Vector3.UP, _support_normal))
+			for side in 2:
+				var foot := _bone_world(_legs[side][2])
+				var planar := foot.origin - global_position
+				var rise := -(planar.x * _support_normal.x + planar.z * _support_normal.z) / _support_normal.y
+				_solve_limb(_legs[side], foot.origin + Vector3.UP * clampf(rise, -0.24 * _looks_height, 0.24 * _looks_height), turn * foot.basis)
+		if not _soles.is_empty():
+			# Only seat a hovering foot at a standstill. Don't erase either shoe's
+			# authored flight during a stride or follow a ground surface in midair.
+			var down := 0.055 * (1.0 - _move_weight)
+			_model.position.y += clampf(-sole_clearance(), -down * _looks_height, 0.065 * _looks_height)
+
+	func configure_gait(walk_speed: float, run_speed: float, run_threshold: float, actor_seed: int) -> void:
+		_walk_speed = maxf(0.2, walk_speed)
+		_jog_start = maxf(_walk_speed, run_threshold * 0.82)
+		_jog_full = maxf(_jog_start + 0.2, minf(run_speed, run_threshold * 1.23))
+		var bits := hash(actor_seed)
+		_locomotion_phase = float(bits & 65535) / 65536.0
+		_motion_time = _locomotion_phase * 2.5
+		_pace = lerpf(0.95, 1.05, float((bits >> 16) & 65535) / 65535.0)
+
+	func set_blocking(active: bool, forward: Vector3 = Vector3.ZERO) -> void:
+		# The guard clip crossfades; its solved wrists don't. Carry the last
+		# six arm rotations back into the stance, only on a real guard drop.
+		if _blocking and not active and phase == "READY" and _hit_react <= 0.0:
+			_guard_exit.resize(6)
+			for side in 2:
+				for joint in 3:
+					_guard_exit[side * 3 + joint] = skeleton.get_bone_pose_rotation(_arms[side][joint])
+			_guard_release = 1.0
+		elif active:
+			_guard_release = 0.0
+		super.set_blocking(active, forward)
+
+	func set_locomotion(world_velocity: Vector3, grounded: bool, facing: Vector3 = Vector3.INF) -> void:
+		_target_travel = Vector3(world_velocity.x, 0.0, world_velocity.z)
+		# Keep vertical velocity unfiltered for the rig's landing edge.
+		super.set_locomotion(Vector3(_filtered_travel.x, world_velocity.y, _filtered_travel.z), grounded, facing)
+
+	func _advance_motion(delta: float) -> void:
+		if not _invoking and _invoke_weight > 0.0:
+			_invoke_time += delta
+			_invoke_weight = maxf(0.0, _invoke_weight - delta / 0.27)
+		_guard_release = maxf(0.0, _guard_release - delta / 0.16)
+		var forward := -get_parent_node_3d().global_basis.z.normalized()
+		var travel := _target_travel
+		if _blocking:
+			# Guard IK keeps a WORLD direction. Refresh it as the owner turns;
+			# at a standstill let the feet replant under a sustained pivot.
+			face_block(forward)
+			if _grounded and not _last_facing.is_zero_approx() and delta > 0.0:
+				var yaw_rate := absf(_last_facing.signed_angle_to(forward, Vector3.UP)) / delta
+				var pivot_speed := minf(yaw_rate * 0.22 * _looks_height, _walk_speed * 0.48)
+				if pivot_speed > travel.length():
+					travel = forward * pivot_speed
+		_last_facing = forward
+		var braking := travel.dot(_filtered_travel) < _filtered_travel.length_squared()
+		_filtered_travel = _filtered_travel.lerp(travel, 1.0 - exp(-delta * (16.0 if braking else 11.0)))
+		_velocity.x = _filtered_travel.x
+		_velocity.z = _filtered_travel.z
+		var speed := _filtered_travel.length()
+		_move_weight = smoothstep(0.1, _walk_speed * 0.78, speed)
+		_jog_weight = smoothstep(_jog_start, _jog_full, speed)
+		var previous_phase := _locomotion_phase
+		super._advance_motion(delta)
+		if _grounded and slide_progress < 0.0:
+			# Advance by distance, not elapsed time times the latest speed. Match
+			# the blended stride (and the fitted leg length) across both clips.
+			var stride := lerpf(WALK_STRIDE, JOG_STRIDE, _jog_weight)
+			stride = lerpf(stride, float(_profile.clips.crouch_forward.stride), _crouch_amount)
+			if speed > 0.05:
+				var along := _filtered_travel.dot(forward) / speed
+				_reverse_steps = along < (0.12 if _reverse_steps else -0.12)
+			_backpedal = _reverse_steps
+			_locomotion_phase = fposmod(previous_phase + delta * speed * _pace * (-1.0 if _reverse_steps else 1.0) / (stride * _looks_height), 1.0)
+			var facing := forward.signed_angle_to(_filtered_travel.normalized() * (-1.0 if _reverse_steps else 1.0), Vector3.UP) if speed > 0.05 else 0.0
+			_stance_angle = lerpf(_stance_angle, clampf(facing, -0.95, 0.95) * _move_weight, 1.0 - exp(-12.0 * delta))
+
+	func _turn_gait(from: float, to: float, delta: float) -> float:
+		# A side step opens the hips, but never turns them backwards through
+		# shoulders that are still squared up to the opponent.
+		if _reverse_steps:
+			to += PI
+		var yaw := global_rotation.y
+		return super._turn_gait(from, yaw + clampf(angle_difference(yaw, to), -1.05, 1.05), delta)
+
+	func _locomotion_clip(_speed: float) -> String:
+		return "Jog_Fwd_Loop" if _jog_weight >= 0.5 else "Walk_Loop"
+
+	func _sample_body_clip(clip: String, time: float) -> void:
+		if _invoke_weight > 0.0 and phase == "READY" and clip != _display_lower_clip:
+			var cast_clip: String = INVOCATIONS[_invocation]
+			if _invoke_weight >= 1.0:
+				super._sample_body_clip(cast_clip, _invoke_time)
+				return
+			_sample_gait(clip, time)
+			if _cast_base.size() != _bone_count:
+				_cast_base.resize(_bone_count)
+			for joint in _bone_count:
+				_cast_base[joint] = skeleton.get_bone_pose(joint)
+			super._sample_body_clip(cast_clip, _invoke_time)
+			for joint in _bone_count:
+				skeleton.set_bone_pose(joint, _cast_base[joint].interpolate_with(skeleton.get_bone_pose(joint), _invoke_weight))
+			return
+		_sample_gait(clip, time)
+
+	func _sample_gait(clip: String, time: float) -> void:
+		if clip != "Walk_Loop" and clip != "Jog_Fwd_Loop":
+			super._sample_body_clip(clip, time)
+			return
+		var other := ""
+		var weight := 0.0
+		var other_time := 0.0
+		if _move_weight < 1.0:
+			other = "Sword_Idle_OneHand" if weapon == "sword" or weapon == "dagger" else "Idle_Loop"
+			other_time = fposmod(_motion_time, _clip_length(other))
+			weight = 1.0 - _move_weight
+		elif _jog_weight > 0.0 and _jog_weight < 1.0:
+			other = "Jog_Fwd_Loop" if clip == "Walk_Loop" else "Walk_Loop"
+			other_time = _locomotion_clip_time(other)
+			weight = _jog_weight if clip == "Walk_Loop" else 1.0 - _jog_weight
+		if other.is_empty():
+			super._sample_body_clip(clip, time)
+			return
+		# Only the transition band needs a second sample. Blend authored poses
+		# (aligned by Archer's shoe-contact offsets), never the last IK result.
+		super._sample_body_clip(other, other_time)
+		if _gait_source.size() != _bone_count:
+			_gait_source.resize(_bone_count)
+		var legs_only := clip == _display_lower_clip
+		var count := _leg_bones.size() if legs_only else _bone_count
+		for i in count:
+			var bone := _leg_bones[i] if legs_only else i
+			_gait_source[bone] = skeleton.get_bone_pose(bone)
+		super._sample_body_clip(clip, time)
+		for i in count:
+			var bone := _leg_bones[i] if legs_only else i
+			skeleton.set_bone_pose(bone, skeleton.get_bone_pose(bone).interpolate_with(_gait_source[bone], weight))
+
+	func _blend_authored_body() -> void:
+		# Cast already blends from equip on its own network clock. Don't also
+		# hide a near-release sample behind the rig's landing fade on late join.
+		if not _invoking or _invoke_weight < 1.0:
+			super._blend_authored_body()
+
+	func _update_pose(delta: float) -> void:
+		if not _opening_mob_stroke:
+			super._update_pose(delta)
+
+	func _apply_melee_swing_path(hand: String, swing: Dictionary) -> void:
+		super._apply_melee_swing_path(hand, swing)
+		if _entry_share >= 1.0 or hand != "right" or not is_diagonal_swing(hand):
+			return
+		# The procedural coil rebuilds the ribs in their rest frame. Enter it
+		# from the *worn* rib and shoulder frames, before the shared arm solve;
+		# an idle one-hand shoulder is not its bind/T-pose shoulder.
+		for i in _chamber_joints.size():
+			var joint := _chamber_joints[i]
+			var goal := skeleton.get_bone_pose(joint)
+			skeleton.set_bone_pose(joint, _chamber_entry[i].interpolate_with(goal, _entry_share))
+
+	func sample_mob_melee(variant: String, state: String, elapsed: float, windup: float, strike: float, recover: float) -> void:
+		# A late STRIKE packet can open directly on the moving blade. A lone
+		# RECOVER packet cannot invent a blow the guest never saw.
+		if state != "WINDUP" and state != "STRIKE" and state != "RECOVER":
+			return
+		if has_melee("right") and ((state == "WINDUP" and _sample_state != state) or melee_variant("right") != variant):
+			abort_melee("right")
+		_sample_state = state
+		if not has_melee("right"):
+			if state == "RECOVER":
+				return
+			if variant in ["diagonal_left", "diagonal_right"]:
+				for i in _chamber_joints.size():
+					_chamber_entry[i] = skeleton.get_bone_pose(_chamber_joints[i])
+			else:
+				_swing_entry.resize(6)
+				_swing_offset.resize(6)
+				for side in 2:
+					for joint in 3:
+						var idx := _arms[side][joint]
+						_swing_entry[side * 3 + joint] = _bone_world(idx).basis.get_rotation_quaternion() if joint == 2 else skeleton.get_bone_pose_rotation(idx)
+				_capture_entry_delta = true
+			_entry_share = 0.0 if state == "WINDUP" else 1.0
+			# Archer normally poses immediately on the player's press. A mob's
+			# clock (especially a late STRIKE) is not installed until below. Don't
+			# let the shared wrist/edge transport learn a spurious first pose.
+			_opening_mob_stroke = true
+			var opened := begin_melee("right", variant)
+			_opening_mob_stroke = false
+			if not opened:
+				return
+			_right_melee_duration = maxf(0.08, (windup + strike * STRIKE_DAMAGE_SHARE) / BLADE_IMPACT_SHARE)
+		var window := _melee_window("right")
+		_entry_share = smoothstep(0.0, minf(0.18, windup * 0.55), elapsed) if state == "WINDUP" else 1.0
+		# Diagonals unwind early and cross the centre before the other shoulder;
+		# the thrust is almost extended on contact, the chop partway down.
+		var contact := 0.30 if is_diagonal_swing("right") else (0.90 if _right_variant == "stab" else 0.56)
+		var impact := lerpf(window.x, window.y, contact)
+		# Start the chop's descent on the last beat of the warning. Compressing
+		# the whole downswing into .05 s moved the branch 70 cm in one sample.
+		var lead := minf(0.11, windup * 0.32) if variant == "overhead" else 0.0
+		var early := lerpf(window.x, impact, lead / maxf(0.001, lead + strike * STRIKE_DAMAGE_SHARE))
+		match state:
+			"WINDUP":
+				if lead > 0.0 and elapsed > windup - lead:
+					_right_melee_time = lerpf(window.x, early, clampf((elapsed - windup + lead) / lead, 0.0, 1.0))
+				else:
+					_right_melee_time = window.x * clampf(elapsed / maxf(windup - lead, 0.01), 0.0, 1.0)
+			"STRIKE":
+				var t := clampf(elapsed / maxf(strike, 0.01), 0.0, 1.0)
+				if t <= STRIKE_DAMAGE_SHARE:
+					_right_melee_time = lerpf(early, impact, t / STRIKE_DAMAGE_SHARE)
+				else:
+					_right_melee_time = lerpf(impact, window.y, (t - STRIKE_DAMAGE_SHARE) / (1.0 - STRIKE_DAMAGE_SHARE))
+			"RECOVER":
+				_right_melee_time = lerpf(window.y, _right_melee_duration, clampf(elapsed / maxf(recover, 0.01), 0.0, 1.0))
+		_sync_primary_hand()
+		_sample_pending = true
+
+	func _advance_melee_step(delta: float) -> void:
+		if not _sample_pending:
+			super._advance_melee_step(delta)
+			return
+		_sample_pending = false
+		# The newest sample already includes this tick. Advance blend/feet
+		# clocks, not the hand's clock a second time. Between packets the rig
+		# continues normally, still at its own view/LOD solve cadence.
+		_advance_motion(delta)
+		_update_pose(delta)
+
+	func _fit_edge_wrist(arm: int, axis: Vector3, grip: Transform3D, delta: float,
+			contact := Vector3.INF) -> void:
+		if not bare_claws:
+			super._fit_edge_wrist(arm, axis, grip, delta, contact)
+			return
+		# The concealed prop selects the cut; it isn't something the talons
+		# hold. Let the hand extend from the ulna's actual bind frame instead
+		# of rotating the skin around an imaginary hilt at full extension.
+		var joint := _arms[arm][2]
+		var rest := _hand_rest_inverse[arm].transposed().get_rotation_quaternion()
+		var flex := 0.13
+		if has_melee("right"):
+			var window := _melee_window("right")
+			var load := smoothstep(0.0, window.x, _right_melee_time)
+			var drive := smoothstep(window.x, window.y, _right_melee_time)
+			var recover := smoothstep(window.y, _right_melee_duration, _right_melee_time)
+			flex += (0.23 * load - 0.48 * drive) * (1.0 - recover)
+		var pose := rest * Quaternion(Vector3.RIGHT, flex)
+		if _invoke_weight > 0.0:
+			pose = pose.slerp(skeleton.get_bone_pose_rotation(joint), _invoke_weight)
+		skeleton.set_bone_pose_rotation(joint, pose)
+
+	func _balance_ulna_roll(arm: int) -> void:
+		if not bare_claws:
+			super._balance_ulna_roll(arm)
+
+	func _wrap_melee_fingers() -> void:
+		# Keep the fingers keyed by the clip; don't close them around air.
+		if not bare_claws:
+			super._wrap_melee_fingers()
+
+	func _update_hand_contacts() -> void:
+		# Finish the rake on the creature's actual talon, not on the invisible
+		# sword whose clip it borrowed. Swing the forearm and hand together:
+		# no extra axial twist or length is written into the wrist joint.
+		if bare_claws and has_melee("right") and _talon_joint >= 0:
+			var cut := _melee_window("right")
+			var t := _right_melee_time
+			var reach := smoothstep(cut.x * 0.7, cut.x + (cut.y - cut.x) * 0.32, t) * (1.0 - smoothstep(cut.y, _right_melee_duration, t))
+			if reach > 0.001:
+				var forearm := _bone_world(_arms[1][1])
+				var ray := (talon_position() - forearm.origin).normalized()
+				var aim := (-global_basis.z + Vector3.UP * tan(_contact_pitch)).normalized()
+				var arc := _arc(ray, aim)
+				var angle := arc.get_angle()
+				# A modest hinge correction only: retain the authored sweep, even
+				# if this particular claw curls back toward the shoulder.
+				var axis := Vector3(arc.x, arc.y, arc.z)
+				if angle > 0.001 and axis.length_squared() > 1.0e-12:
+					forearm.basis = Basis(axis.normalized(), minf(angle, 0.24) * reach) * forearm.basis
+					_set_bone_world(_arms[1][1], forearm)
+		# Diagonals already solve a parent-space trajectory from the captured
+		# wrist and elbow. Never reapply local rotations over that solved arm.
+		if _entry_share < 1.0 and has_melee("right") and not is_diagonal_swing("right") and not _swing_entry.is_empty():
+			# Inertialize a *fixed* rotation error measured on the first solved
+			# frame. Re-slerping the old arm to a moving target switches arcs as
+			# that pair crosses 180 degrees, even when both poses are smooth.
+			# Fade the hand separately in world space: the two upstream hinge
+			# fades must not wind another half-turn into a metre of blade.
+			for side in 2:
+				var wrist := _arms[side][2]
+				var hand_goal := _bone_world(wrist).basis.get_rotation_quaternion()
+				for joint in 3:
+					var idx := _arms[side][joint]
+					var slot := side * 3 + joint
+					var goal := hand_goal if joint == 2 else skeleton.get_bone_pose_rotation(idx)
+					var settled: Quaternion
+					if _entry_share <= 0.0:
+						# Packet and view clocks can both request the initial sample.
+						# Neither has progressed the chamber, so preserve the actual
+						# carry until the first advancing sample measures its offset.
+						settled = _swing_entry[slot]
+					else:
+						if _capture_entry_delta:
+							_swing_offset[slot] = (_swing_entry[slot] * goal.inverse()).normalized()
+						settled = _swing_offset[slot].slerp(Quaternion.IDENTITY, _entry_share) * goal
+					if joint == 2:
+						var frame := _bone_world(wrist)
+						frame.basis = Basis(settled).scaled_local(frame.basis.get_scale())
+						_set_bone_world(wrist, frame)
+					else:
+						skeleton.set_bone_pose_rotation(idx, settled)
+			if _entry_share > 0.0:
+				_capture_entry_delta = false
+		super._update_hand_contacts()
+
+	# Every pose reaches this hook after the directional cut and guard solves,
+	# but before floor placement. The cut hook itself is diagonal-only; neither
+	# a settling guard nor a straight thrust passes through it.
+	func _apply_hit_react_pose() -> void:
+		super._apply_hit_react_pose()
+		if phase == "READY" and _grounded and not _blocking and _invoke_weight <= 0.0 and not swings_two_handed() and absf(_stance_angle) > 0.001:
+			var hips_turn := _bone_world(_bones.pelvis)
+			var chest := _bone_world(_bones.spine_01)
+			hips_turn.basis = Basis(Vector3.UP, _stance_angle) * hips_turn.basis
+			_set_bone_world(_bones.pelvis, hips_turn)
+			var lifted := _bone_world(_bones.spine_01)
+			lifted.basis = chest.basis
+			_set_bone_world(_bones.spine_01, lifted)
+		if _invoke_weight > 0.0 or has_melee("right"):
+			# Share elevation between the rib cage and gaze, not the wrist.
+			var effort := _invoke_weight
+			if has_melee("right"):
+				var p := melee_progress_for("right")
+				effort = smoothstep(0.0, 0.35, p) * (1.0 - smoothstep(0.72, 1.0, p))
+				if not is_diagonal_swing("right"):
+					# The shoulder opens before a thrust/chop; ribs drive through it
+					# and the head counterturns so the eyes keep the committed line.
+					var window := _melee_window("right")
+					var load := smoothstep(0.0, window.x, _right_melee_time)
+					var drive := smoothstep(window.x, window.y, _right_melee_time)
+					var yaw := (0.15 * load - 0.35 * drive) * (1.0 - smoothstep(window.y, _right_melee_duration, _right_melee_time))
+					var rib := _bone_world(_bones.spine_02)
+					rib.basis = Basis(Vector3.UP, yaw) * rib.basis
+					_set_bone_world(_bones.spine_02, rib)
+					var gaze := _bone_world(_bones.Head)
+					gaze.basis = Basis(Vector3.UP, -0.72 * yaw) * gaze.basis
+					_set_bone_world(_bones.Head, gaze)
+			var pitch := clampf(_contact_pitch, -0.80, 0.80) * effort
+			if absf(pitch) > 0.001:
+				var spine := _bone_world(_bones.spine_01)
+				spine.basis = Basis(global_basis.x, pitch * 0.65) * spine.basis
+				_set_bone_world(_bones.spine_01, spine)
+				var head := _bone_world(_bones.Head)
+				head.basis = Basis(global_basis.x, pitch * 0.25) * head.basis
+				_set_bone_world(_bones.Head, head)
+		if _guard_release > 0.0:
+			if phase == "READY" and _hit_react <= 0.0 and not _blocking and _grounded:
+				var weight := smoothstep(0.0, 1.0, _guard_release)
+				for side in 2:
+					for joint in 3:
+						var bone: int = _arms[side][joint]
+						var authored := skeleton.get_bone_pose_rotation(bone)
+						skeleton.set_bone_pose_rotation(bone, authored.slerp(_guard_exit[side * 3 + joint], weight))
+			else:
+				_guard_release = 0.0 # Never cover a real flinch or the next windup.
+		if not has_melee("right") or _right_variant != "stab" or not _grounded or _crouch_amount > 0.01:
+			return
+		# A standing thrust steps off the rear foot; when the lunge already
+		# travels, the actual moving gait owns the step. Never move the root.
+		var plant := 1.0 - smoothstep(0.10, 0.65, _filtered_travel.length())
+		if plant <= 0.0:
+			return
+		var progress := melee_progress_for("right")
+		var step := smoothstep(0.14, 0.50, progress) * (1.0 - smoothstep(0.65, 1.0, progress))
+		var left := _bone_world(_legs[0][2])
+		var rear := _bone_world(_legs[1][2])
+		var hips := _bone_world(_bones.pelvis)
+		var reach := -global_basis.z * (step * _looks_height * plant)
+		hips.origin += reach * 0.055
+		_set_bone_world(_bones.pelvis, hips)
+		var lift := sin(step * PI) * 0.035 * _looks_height * plant
+		_solve_limb(_legs[0], left.origin + reach * 0.16 + Vector3.UP * lift, left.basis)
+		_solve_limb(_legs[1], rear.origin, rear.basis)
+
+
 var mob_id := "hell_goat"
 var profile: Dictionary = {}
+var _rank_size := 1.0
 
 ## Whether this body wears the warband's rig, and the species whose skin it is.
 var _fitted := false
@@ -215,6 +711,9 @@ var _strike_bone := -1
 var _clip := ""
 var _speed := 0.0
 var _grounded := true
+var _native_neck := -1
+var _native_reverse := false
+var _native_entry: Array[Transform3D] = []
 var _attack_playing := false
 var _combat_state := ""
 var _combat_time := 0.0
@@ -325,6 +824,9 @@ func _build_sampler() -> void:
 		push_error("Mob visual is missing its AnimationPlayer or Skeleton3D: " + mob_id)
 		return
 	_head_bone = _skeleton.find_bone("head")
+	_native_neck = _skeleton.find_bone("neck_01")
+	if _native_neck < 0:
+		_native_neck = _head_bone
 	# The swing's own bones, resolved once: a body whose rig names none of them
 	# simply gets the clip it always had.
 	for key in SWING_COCK:
@@ -334,21 +836,23 @@ func _build_sampler() -> void:
 	# The overlay has to land after the AnimationPlayer has written this frame's
 	# pose, or the clip erases it: a later process priority is later in the frame.
 	process_priority = 20
-	# The limb that lands the blow: hand for the bipeds, front paw for the
-	# quadruped beast, head as the last resort.
+	# The beast's attack is a wolf bite, not a paw swipe.
 	_strike_bone = _skeleton.find_bone("hand_r")
 	if _strike_bone < 0:
-		_strike_bone = _skeleton.find_bone("front_paw_r")
+		_strike_bone = _skeleton.find_bone("jaw")
 	if _strike_bone < 0:
 		_strike_bone = _head_bone
 	for key in ["idle", "walk", "run", "attack", "hit", "death"]:
+		if key == "hit" and not _data.has("hit"):
+			continue # The wolf authors no hit take; never alias a different animation.
 		if not _player.has_animation(str(_data[key])):
 			push_error("Mob visual is missing clip %s for %s" % [_data[key], mob_id])
 			return
 	for key in ["idle", "walk", "run"]:
 		_player.get_animation(str(_data[key])).loop_mode = Animation.LOOP_LINEAR
 	for key in ["attack", "hit", "death"]:
-		_player.get_animation(str(_data[key])).loop_mode = Animation.LOOP_NONE
+		if _data.has(key):
+			_player.get_animation(str(_data[key])).loop_mode = Animation.LOOP_NONE
 	# The optional vocabulary: a body that authors several swings, a guard, a
 	# stagger or a crouch names them in its own table entry. A body that names
 	# none - the Hell beast, the stalker, the root - stays the single-swing mob it
@@ -362,7 +866,8 @@ func _build_sampler() -> void:
 			_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	if has_clip(stagger_clip()):
 		_player.get_animation(stagger_clip()).loop_mode = Animation.LOOP_NONE
-	_hit_duration = _player.get_animation(str(_data["hit"])).length
+	if _data.has("hit"):
+		_hit_duration = _player.get_animation(str(_data["hit"])).length
 	_clip = str(_data["idle"])
 	_player.play(_clip, 0.0)
 	_player.speed_scale = 1.0
@@ -442,7 +947,9 @@ func _build_fitted(spec: Dictionary) -> void:
 	_species = str(mob_id)
 	_spec = spec
 	_data = _data_table().get(mob_id, {})
-	_rig = Archer.new()
+	_rig = FittedRig.new()
+	_rig.configure_gait(float(profile.get("walk_speed", _data.walk_speed)),
+		float(profile.get("run_speed", _data.run_speed)), float(_data.run_threshold), get_instance_id())
 	_rig.name = "DevilRig"
 	# One facing, one quarry: the mob turns this body itself, and the walk cycle
 	# may pose the legs but must not snap it onto its velocity while it circles.
@@ -456,6 +963,7 @@ func _build_fitted(spec: Dictionary) -> void:
 	_rig.body_skin = {"path": str(spec.get("skin", "")),
 		"node": str(spec.get("node", "DevilSkin")), "height": fit_scale()}
 	add_child(_rig)
+	_rig.fit_contacts(_species)
 	_dress_skin()
 	_dress_claws()
 
@@ -475,6 +983,24 @@ func fit_scale() -> float:
 ## The height the body is drawn at, relative to the authored ranger rig.
 func drawn_height() -> float:
 	return _rig.body_scale() if is_instance_valid(_rig) else fit_scale()
+
+
+func set_rank_size(size: float) -> void:
+	_rank_size = size
+	if _fitted:
+		_rig.set_body_height(fit_scale() * size)
+	else:
+		# Scale the sampler, not the gameplay root or a bone's rest transform.
+		scale = Vector3.ONE * size
+
+
+func rank_chest_position() -> Vector3:
+	if _fitted:
+		return _rig._chest.global_position
+	var chest := _skeleton.find_bone("chest")
+	if chest >= 0:
+		return _skeleton.to_global(_skeleton.get_bone_global_pose(chest).origin)
+	return global_position + Vector3.UP * float(profile.aim)
 
 
 ## Every surface of the skin wears the creature's own material, copied so this
@@ -501,13 +1027,38 @@ func _dress_skin() -> void:
 			var tuned := source.duplicate() as StandardMaterial3D
 			if tuned == null:
 				continue
-			tuned.emission_energy_multiplier = 1.35
 			tuned.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			if not fur.is_empty() and str(fur.get("material", "")) == key:
 				_dress_fur(tuned, fur)
+			_balance_devil_surface(tuned, key)
 			mesh.set_surface_override_material(surface, tuned)
 			_paint.append(tuned)
 			_paint_base.append(tuned.albedo_color)
+			tuned.albedo_color *= _tint
+
+
+## The pigments are already in the maps. Scale the diffuse response rather
+## than adding light to the shaded side. In particular the goat's occupied
+## skull texels are around 14/255, almost the same as the strand tile (13/255).
+## Separate worn skull, ridged horn and charcoal coat; sockets stay untouched.
+static func _balance_devil_surface(mat: StandardMaterial3D, key: String) -> void:
+	match key:
+		"Skin_HellGoat": mat.albedo_color *= Color(3.7, 3.6, 3.45)
+		"Bone_HellGoat": mat.albedo_color *= Color(9.8, 9.1, 8.2)
+		"Horn_HellGoat": mat.albedo_color *= Color(6.8, 6.55, 6.30)
+		"Stone_Gargoyle": mat.albedo_color *= Color(1.65, 1.68, 1.75)
+		"HornStone_Gargoyle": mat.albedo_color *= Color(2.25, 2.15, 2.08)
+		"Fur_Beast": mat.albedo_color *= Color(1.6, 1.58, 1.54)
+		"Skin_Succubus", "Skin_Spawn": mat.albedo_color *= Color(1.1, 1.12, 1.15)
+		"Membrane_Succubus": mat.albedo_color *= Color(1.95, 2.7, 2.55)
+		"Leather_Succubus", "Leather_Spawn": mat.albedo_color *= Color(1.46, 1.8, 1.8)
+		"Cloth_Spawn": mat.albedo_color *= Color(2.05, 2.2, 2.25)
+		"Horn_Succubus", "Horn_Spawn", "Horn_Beast": mat.albedo_color *= Color(1.30, 1.32, 1.36)
+		"Metal_Spawn":
+			mat.albedo_color = Color(0.48, 0.45, 0.42)
+			mat.metallic = 0.60 # Oxidised iron keeps some diffuse response in the cave.
+	if mat.emission_enabled:
+		mat.emission_energy_multiplier = 0.72
 
 
 ## The coat: a tiling strand tile where the body's atlas used to be, with hair's
@@ -581,6 +1132,7 @@ static func _source_materials(species_id: String) -> Dictionary:
 func _dress_claws() -> void:
 	if not is_instance_valid(_rig):
 		return
+	_rig.bare_claws = true
 	_rig.set_staff(0, false)
 	_rig.set_off_focus("", 0, false)
 	_rig.set_off_weapon("", 0, false)
@@ -601,6 +1153,7 @@ func _dress_weapon() -> void:
 	if kind.is_empty():
 		_dress_claws()
 		return
+	_rig.bare_claws = false
 	var index := int(item.get("index", 0))
 	_rig.set_staff(0, false)
 	_rig.set_off_focus("", 0, false)
@@ -637,11 +1190,7 @@ func _set_drawn(node: Node3D, drawn: bool) -> void:
 func _clip_for(variant: String) -> String:
 	if not is_instance_valid(_rig):
 		return ""
-	if variant in ["diagonal_left", "diagonal_right"]:
-		return "Sword_Overhead"
-	if variant == "stab" or _rig.weapon == "dagger":
-		return "Dagger_Stab"
-	return "Sword_Overhead" if _rig.sword_index == 2 else "Sword_Overhead_OneHand"
+	return str(_rig._melee_clip_for("right", variant).name)
 
 
 # --- the fitted fight -------------------------------------------------------
@@ -654,38 +1203,28 @@ func _fitted_combat(state: String, time: float) -> void:
 	_state_time = time
 	_combat_state = state
 	_combat_time = time
+	_rig.sample_invocation(state, time, profile)
 	if _dead:
 		return
 	if state == "DEAD":
 		die()
 		return
-	if state == "WINDUP":
-		if previous != "WINDUP":
-			_open_swing()
-	elif state == "STAGGER":
-		if previous != "STAGGER":
+	if state == "STAGGER":
+		if previous != state:
 			_flinch()
-
-
-## Open the swing the windup just chose. The rig's strike window is stretched onto
-## the mob's own telegraph, so the claw is crossing the target on the frame its
-## damage resolves.
-func _open_swing() -> void:
+		return
 	if not is_instance_valid(_rig):
 		return
 	if _rig.weapon == "bow":
-		_rig.begin_draw()
+		if state == "WINDUP" and previous != state:
+			_rig.begin_draw()
 		return
-	if _rig.begin_melee("right", str(SWINGS.get(_attack, "overhead"))):
-		_rig.retime_melee("right", _swing_seconds())
-
-
-## How long the authored swing must run for its strike window to open on the
-## mob's damage frame.
-func _swing_seconds() -> float:
-	var windup := maxf(0.05, float(profile.get("windup", 0.55)))
-	var strike := maxf(0.05, float(profile.get("strike", 0.20)))
-	return (windup + strike * STRIKE_DAMAGE_SHARE) / BLADE_IMPACT_SHARE
+	if state == "WINDUP" or state == "STRIKE" or state == "RECOVER":
+		_rig.sample_mob_melee(str(SWINGS.get(_attack, "overhead")), state, time,
+			float(profile.get("effective_windup", profile.get("windup", 0.45))), float(profile.get("strike", 0.18)),
+			float(profile.get("recover", 0.55)))
+	elif previous in ["WINDUP", "STRIKE", "RECOVER"] and _rig.has_melee("right"):
+		_rig.abort_melee("right")
 
 
 ## A real blow breaks the swing and the guard: the body takes the recoil instead
@@ -703,8 +1242,7 @@ func _flinch() -> void:
 ## direction.
 func _forward_point() -> Vector3:
 	var forward := -global_basis.z
-	return global_position + forward * FRONT_RANGE \
-		+ Vector3.UP * (CHEST_HEIGHT * drawn_height())
+	return global_position + forward * FRONT_RANGE + Vector3.UP * (CHEST_HEIGHT * drawn_height() + FRONT_RANGE * tan(float(profile.get("pose_pitch", 0.0))))
 
 
 ## Range budget, on the same bands every body in the wood uses: past
@@ -744,7 +1282,7 @@ func attack_names() -> Array[String]:
 ## The clip a named swing plays, or "" when the body does not author it.
 func attack_clip(name: String) -> String:
 	if _fitted:
-		return _clip_for(str(SWINGS.get(name, "")))
+		return _clip_for(str(SWINGS[name])) if SWINGS.has(name) else ""
 	var authored: Dictionary = _data.get("attacks", {})
 	return str((authored.get(name, {}) as Dictionary).get("clip", ""))
 
@@ -812,7 +1350,7 @@ func set_poise(blocking: bool, crouched: bool) -> void:
 		_rig.set_cover(false, Vector3.ZERO,
 			CROUCH_AMOUNT if crouched and not blocking else 0.0, false, Vector3.ZERO)
 		return
-	if _attack_playing or _hit_playing:
+	if _attack_playing or _hit_playing or _combat_state == "CAST":
 		return
 	_select_locomotion()
 
@@ -986,7 +1524,10 @@ func _tune_materials() -> void:
 			var material := node.get_active_material(surface)
 			if material is StandardMaterial3D:
 				var tuned := (material as StandardMaterial3D).duplicate() as StandardMaterial3D
-				tuned.emission_energy_multiplier = 1.35
+				if mob_id == "beast":
+					_balance_devil_surface(tuned, material.resource_name)
+				else: # Imported forest creatures keep their own tuning.
+					tuned.emission_energy_multiplier = 1.35
 				tuned.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 				var mat_name := tuned.resource_name.to_lower()
 				var fleshy := mat_name.contains("skin") or mat_name.contains("membrane") \
@@ -998,6 +1539,7 @@ func _tune_materials() -> void:
 				node.set_surface_override_material(surface, tuned)
 				_paint.append(tuned)
 				_paint_base.append(tuned.albedo_color)
+				tuned.albedo_color *= _tint
 
 
 ## Range budget for this body: animation tracks stop past
@@ -1026,6 +1568,11 @@ func set_parked(parked: bool) -> void:
 	_apply_clock()
 
 
+func set_support_normal(normal: Vector3) -> void:
+	if _fitted:
+		_rig.set_support_normal(normal)
+
+
 func set_motion(velocity: Vector3, grounded: bool) -> void:
 	if _fitted:
 		if not is_instance_valid(_rig):
@@ -1035,8 +1582,12 @@ func set_motion(velocity: Vector3, grounded: bool) -> void:
 		_rig.aim_at(_forward_point(), not _rig.view_paced)
 		_rig.set_locomotion(velocity, grounded)
 		return
-	_speed = Vector2(velocity.x, velocity.z).length()
+	# Imported clip speeds are authored in unscaled metres per second.
+	_speed = Vector2(velocity.x, velocity.z).length() / _rank_size
 	_grounded = grounded
+	if _speed > MOVE_THRESHOLD:
+		var along := -global_basis.z.normalized().dot(velocity) / (_speed * _rank_size)
+		_native_reverse = along < (0.12 if _native_reverse else -0.12)
 
 
 func set_combat(state: String, time: float) -> void:
@@ -1054,6 +1605,16 @@ func set_combat(state: String, time: float) -> void:
 	if state == "DEAD":
 		die()
 		return
+	if state == "CAST":
+		# The creature authors its own brace, jaw and neck. Use its load in
+		# place of a human spell take; don't plant a quadruped on two legs.
+		_hit_playing = false
+		_attack_playing = false
+		_clip = str(_data.attack)
+		if previous != "CAST":
+			_start_native_take()
+		_player.speed_scale = 0.0
+		return
 	if state == "STAGGER":
 		if previous != "STAGGER":
 			_attack_playing = false
@@ -1067,16 +1628,54 @@ func set_combat(state: String, time: float) -> void:
 	if state in ["WINDUP", "STRIKE", "RECOVER"]:
 		if _hit_playing:
 			_hit_playing = false
-		if not _attack_playing:
+		if not _attack_playing or _clip != str(_attack_entry()["clip"]):
 			_attack_playing = true
 			_clip = str(_attack_entry()["clip"])
-			_player.speed_scale = 1.0
-			_player.play(_clip, 0.05)
+			_player.speed_scale = 0.0 # Only _seek_attack owns the attack sample.
+			_start_native_take()
 			_snapshot_swing_base()
 		return
 	if _attack_playing:
 		_attack_playing = false
 	_select_locomotion()
+
+
+func _start_native_take() -> void:
+	# seek() supplies the action time; a speed-zero mixer cannot age its
+	# normal crossfade. Blend the actual entry pose over the first few ticks.
+	_native_entry.resize(_skeleton.get_bone_count())
+	for joint in _native_entry.size():
+		_native_entry[joint] = _skeleton.get_bone_pose(joint)
+	_player.play(_clip, 0.0)
+
+
+func _blend_native_entry() -> void:
+	if _native_entry.is_empty():
+		return
+	var w := smoothstep(0.0, 0.09, _combat_time) if _combat_state in ["WINDUP", "CAST"] else 1.0
+	if w >= 1.0:
+		_native_entry.clear()
+		return
+	for joint in _native_entry.size():
+		_skeleton.set_bone_pose(joint, _native_entry[joint].interpolate_with(_skeleton.get_bone_pose(joint), w))
+
+
+func cast_origin() -> Vector3:
+	if _fitted:
+		_rig._update_pose(0.0)
+		return _rig.bow_hand.global_position
+	_animate(0.0)
+	return strike_hand_position()
+
+
+## One synchronous landmark solve on an authoritative payment. A skipped
+## display frame can't leave the fang or held piece in last frame's chamber.
+func refresh_strike_pose() -> void:
+	if _fitted:
+		_rig._update_pose(0.0)
+	elif _attack_playing:
+		_seek_attack()
+		_apply_swing()
 
 
 func die(direction: Vector3 = Vector3.ZERO) -> void:
@@ -1130,8 +1729,8 @@ func head_hit_profile() -> Vector2:
 	if _fitted:
 		# The zone is measured on the creature's own skull and the body is drawn at
 		# the fit scale, so the zone is that measurement times it.
-		return authored * fit_scale()
-	return authored
+		return authored * drawn_height()
+	return authored * _rank_size
 
 
 ## Skinned body the blood field measures: the imported GLB root owns the
@@ -1146,20 +1745,26 @@ func blood_anchor() -> Node3D:
 	return self
 
 
-## World point of the limb that landed the blow, so a claw comes away wet. A
-## fitted body holds no blade: the wrist it swings from is the point.
+func contact_length() -> float:
+	if _fitted:
+		return _rig.contact_length(not _held_item.is_empty())
+	# Rest-space forward extreme of the beast's jaw-bound tooth, not its tail.
+	return 1.397 * _rank_size if mob_id == "beast" else 0.0
+
+
+## The equipped blade or the actual end of the fitted talon that takes blood.
 func strike_hand_position() -> Vector3:
 	if _fitted:
 		if not is_instance_valid(_rig):
 			return global_position
-		var joints: Dictionary = _rig.get_joint_positions()
-		return joints.get("right_wrist", global_position)
+		return _rig.talon_position() if _held_item.is_empty() else _rig.get_blade_tip("right")
 	if _skeleton == null:
 		return global_position
 	var index := _strike_bone if _strike_bone >= 0 else _head_bone
 	if index < 0:
 		return global_position
-	return _skeleton.global_transform * _skeleton.get_bone_global_pose(index).origin
+	var point := Vector3(0.0, 0.3195, -0.0089) if mob_id == "beast" else Vector3.ZERO
+	return _skeleton.global_transform * (_skeleton.get_bone_global_pose(index) * point)
 
 
 func get_clip_name() -> String:
@@ -1195,9 +1800,20 @@ func _animate(delta: float) -> void:
 	if _dead:
 		_advance_death(delta)
 		return
+	if _combat_state == "CAST":
+		var progress := clampf(_combat_time / maxf(0.05, float(profile.get("cast_windup", 0.65))), 0.0, 1.0)
+		_player.seek(float(_data.impact) * lerpf(0.12, 1.0, progress), true)
+		if _native_neck >= 0:
+			var neck := _skeleton.get_bone_global_pose(_native_neck)
+			var axis := (_skeleton.global_basis.inverse() * global_basis.x).normalized()
+			neck.basis = Basis(axis, float(profile.get("pose_pitch", 0.0)) * progress * 0.7) * neck.basis
+			_skeleton.set_bone_global_pose(_native_neck, neck)
+		_blend_native_entry()
+		return
 	if _attack_playing:
 		_seek_attack()
 		_apply_swing()
+		_blend_native_entry()
 		return
 	if _hit_playing:
 		_hit_time += delta
@@ -1212,7 +1828,7 @@ func _animate(delta: float) -> void:
 ## the windup opened.
 func _snapshot_swing_base() -> void:
 	_swing_base.clear()
-	if _skeleton == null:
+	if _attack.is_empty() or _held_item.is_empty() or _skeleton == null:
 		return
 	for bone_name in _swing_bones:
 		var index := int(_swing_bones[bone_name])
@@ -1222,7 +1838,7 @@ func _snapshot_swing_base() -> void:
 ## How far through the swing the body is: 0 at the start of the windup, 1 at the
 ## end of the recovery, with the impact on its own share of the strike window.
 func _swing_phase() -> Dictionary:
-	var windup := maxf(0.01, float(profile.get("windup", 0.45)))
+	var windup := maxf(0.01, float(profile.get("effective_windup", profile.get("windup", 0.45))))
 	var strike := maxf(0.01, float(profile.get("strike", 0.18)))
 	var recover := maxf(0.01, float(profile.get("recover", 0.55)))
 	var impact := windup + strike * SWING_IMPACT_SHARE
@@ -1272,7 +1888,7 @@ func _swing_arc(phase: Dictionary) -> float:
 ## with the swing bones and a named attack arc gets one, the single-swing mobs keep
 ## their authored clip untouched.
 func _apply_swing() -> void:
-	if _swing_bones.is_empty() or _skeleton == null:
+	if _attack.is_empty() or _held_item.is_empty() or _swing_bones.is_empty() or _skeleton == null:
 		return
 	var phase := _swing_phase()
 	if phase.is_empty():
@@ -1307,43 +1923,48 @@ func _seek_attack() -> void:
 	# The clip's own length is the timeline the strike pose is authored on, so a
 	# short lunge and a long sweep each land on their own impact frame.
 	var total := maxf(0.05, _player.get_animation(_clip).length)
-	var windup := maxf(0.05, float(profile.get("windup", 0.45)))
+	var windup := maxf(0.01, float(profile.get("effective_windup", profile.get("windup", 0.45))))
 	var strike := maxf(0.05, float(profile.get("strike", 0.18)))
 	var recover := maxf(0.05, float(profile.get("recover", 0.55)))
-	var post_impact := maxf(0.05, total - impact)
-	var t := impact
-	if _combat_state == "WINDUP":
-		t = impact * clampf(_combat_time / windup, 0.0, 1.0)
-	elif _combat_state == "STRIKE":
-		t = impact + clampf(_combat_time / strike, 0.0, 1.0) * 0.10
+	var before := windup + strike * STRIKE_DAMAGE_SHARE
+	var after := strike * (1.0 - STRIKE_DAMAGE_SHARE) + recover
+	var elapsed := clampf(_combat_time, 0.0, windup)
+	if _combat_state == "STRIKE":
+		elapsed = windup + clampf(_combat_time, 0.0, strike)
 	elif _combat_state == "RECOVER":
-		t = impact + 0.10 + clampf(_combat_time / recover, 0.0, 1.0) * maxf(0.05, post_impact - 0.10)
+		elapsed = windup + strike + clampf(_combat_time, 0.0, recover)
+	var t := impact * elapsed / before if elapsed <= before else impact + (total - impact) * (elapsed - before) / after
 	_player.seek(clampf(t, 0.0, total), true)
 
 
 func _select_locomotion() -> void:
 	var target := str(_data["idle"])
-	var scale := 1.0
+	var rate := 1.0
 	if _blocking:
 		# The guard is a stance, not a step: the authored block loop holds while
 		# the window is open, and the feet are the body's business.
 		target = _block_target()
 	elif _speed > MOVE_THRESHOLD:
-		var threshold := float(_data.get("run_threshold", 2.0))
-		if _speed >= threshold:
-			target = str(_data["run"])
-			scale = clampf(_speed / maxf(0.1, float(_data["run_speed"])), 0.55, 1.9)
-		else:
-			target = str(_data["walk"])
-			scale = clampf(_speed / maxf(0.1, float(_data["walk_speed"])), 0.55, 1.9)
+		var mode := "run" if _speed >= float(_data.run_threshold) else "walk"
+		target = str(_data[mode])
+		rate = _gait_rate(mode, target)
 	elif _crouched:
-		# A crouched body standing still rests low: the crouch IS its idle, and it
-		# stands up for the swing (the attack states take the clip).
 		target = _crouch_target()
 	if _clip != target:
+		var phase := -1.0
+		if (_clip == _data.walk or _clip == _data.run) and (target == _data.walk or target == _data.run):
+			phase = fposmod(_player.current_animation_position / _player.get_animation(_clip).length, 1.0)
 		_clip = target
 		_player.play(target, 0.18)
-	_player.speed_scale = scale
+		if phase >= 0.0:
+			_player.seek(phase * _player.get_animation(target).length, true)
+	_player.speed_scale = rate
+
+
+func _gait_rate(mode: String, clip: String) -> float:
+	var duration := _player.get_animation(clip).length
+	var stride := float(_data.get(mode + "_stride", float(_data[mode + "_speed"]) * duration))
+	return _speed * duration * (-1.0 if _native_reverse else 1.0) / maxf(0.01, stride) if _grounded else 0.0
 
 
 func _advance_death(delta: float) -> void:

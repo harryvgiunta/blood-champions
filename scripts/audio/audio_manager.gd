@@ -1,5 +1,5 @@
 extends Node
-## One audio authority: three buses, two music beds and the one-shot pool.
+## One audio authority: four buses, two music beds and the one-shot pool.
 ##
 ## Music follows the scene. `title.tscn` is the menu theme and every other scene
 ## is the warband's soundtrack, so a scene that forgets to start a track is not
@@ -13,11 +13,9 @@ extends Node
 ## and takes over, and the last seconds of the score dissolve into its first.
 ## Only the menu theme is looped on the stream.
 ##
-## Volume lives on the buses, never on the voices: one slider is one
-## `AudioServer` call and every stream under it follows, including a take that
-## starts a second later. The value is persisted, because a mix a player set is
-## a setting like any other. `Reverb` is a third bus that returns into `SFX`, so
-## an event that asks for its tail still answers to the effects slider.
+## Volume lives on the buses, never on the voices. The effects slider owns
+## both the dry world and the flat UI bus; Reverb returns into SFX. A click
+## does not go through the combat path even when both share the same slider.
 ##
 ## The two streams are big (the soundtrack is a 49 minute master), so a track is
 ## loaded when it is wanted and dropped when the other bed takes over. Nothing
@@ -29,6 +27,7 @@ const Perf = preload("res://scripts/perf_probe.gd")
 
 const BUS_MUSIC := "Music"
 const BUS_SFX := "SFX"
+const BUS_UI := "UI"
 const BUS_REVERB := "Reverb"
 const DEFAULT_SAVE_PATH := "user://audio_settings.json"
 const SAVE_VERSION := 1
@@ -121,6 +120,7 @@ var _recent: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 var _fade: Tween
 var _scene_id := 0
+var _closing_device := false
 
 
 func _ready() -> void:
@@ -193,10 +193,40 @@ func _deliver_tracks() -> void:
 			_arm_track(track, FADE_SECONDS)
 
 
-## Whether there is a device to play into. Everything else - buses, volumes,
-## mutes, the track the manager wants - works without one.
+## AudioServer retires a stopped Ogg playback on the mixer thread, not in
+## AudioStreamPlayer.stop(). Keep the tree alive until those references leave
+## the mixer, without making an unplugged/stalled device hold the game open.
+func finish_playback() -> void:
+	_closing_device = true
+	set_process(false)
+	if _fade != null and _fade.is_valid():
+		_fade.kill()
+	var draining: Array[WeakRef] = []
+	for player in get_children():
+		if not (player is AudioStreamPlayer or player is AudioStreamPlayer3D):
+			continue
+		if player.has_stream_playback():
+			draining.append(weakref(player.get_stream_playback()))
+		player.stop()
+		player.stream = null
+	# Finish any outstanding background reads while the resource loader is up.
+	for track in _loading:
+		ResourceLoader.load_threaded_get(str(TRACKS[track]))
+	_loading.clear()
+	_streams.clear()
+	_resident.clear()
+	var deadline := Time.get_ticks_msec() + 400
+	while not draining.is_empty() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		for i in range(draining.size() - 1, -1, -1):
+			if draining[i].get_ref() == null:
+				draining.remove_at(i)
+
+
+## Whether this session can play into a device. Mixer settings and the name of
+## the desired track remain available without playback.
 func is_available() -> bool:
-	return DisplayServer.get_name() != "headless"
+	return not _closing_device and DisplayServer.get_name() != "headless"
 
 
 # --- volume and mutes ------------------------------------------------------
@@ -418,6 +448,8 @@ func playing_track() -> String:
 func play_event(event: String, at: Variant = null) -> void:
 	if not SfxLibraryScript.has(event):
 		return
+	if event == "ui_click":
+		at = null # Even a generic play_event call must not take a combat voice.
 	last_event = event
 	last_event_position = at
 	if not is_available():
@@ -478,7 +510,7 @@ func play_event(event: String, at: Variant = null) -> void:
 # --- internals -------------------------------------------------------------
 
 func _ensure_buses() -> void:
-	for bus_name in [BUS_MUSIC, BUS_SFX, BUS_REVERB]:
+	for bus_name in [BUS_MUSIC, BUS_SFX, BUS_UI, BUS_REVERB]:
 		if AudioServer.get_bus_index(bus_name) >= 0:
 			continue
 		var index := AudioServer.bus_count
@@ -676,6 +708,7 @@ func _prune_recent(now: float) -> void:
 func _apply_buses() -> void:
 	_set_bus(BUS_MUSIC, music_volume, music_muted)
 	_set_bus(BUS_SFX, sfx_volume, sfx_muted)
+	_set_bus(BUS_UI, sfx_volume, sfx_muted)
 
 
 func _set_bus(bus_name: String, volume: float, muted: bool) -> void:

@@ -1,7 +1,6 @@
 extends RefCounted
-## The one ground the whole world stands on: a deterministic heightfield, one
-## `ArrayMesh` and one trimesh collider, and `height_at()` for everything that is
-## placed on it.
+## The deterministic heightfield the world stands on: frustum-sized render tiles,
+## one trimesh collider and `height_at()` all sample the same grid.
 ##
 ## The campaign used to lie on a single flat box: 420 x 1480 m of y = 0. It is a
 ## drowned wood in hill country now - three octaves of value noise on a fixed seed,
@@ -59,6 +58,9 @@ const ORIGIN := Vector2(-268.0, -1695.0)
 const COLS := 77
 const ROWS := 277
 const CELL := 7.0
+## Cells per render tile. The collision field stays continuous; the camera no
+## longer submits the other end of a two-kilometre strip to draw the square.
+const TILE_CELLS := 24
 ## Three octaves, 190/100/58 m. The sum is normalised to `RELIEF` metres either
 ## side of level, so the wood rises and falls by about a house and a half over a
 ## couple of hundred metres - hill country, walked at ten degrees, not a mountain
@@ -166,23 +168,23 @@ static var _map_texture: ImageTexture = null
 ##
 ## Returns `{triangles, min, max, cell, map}` for the world's readout.
 static func build(parent: Node3D, style: WorldStyle, pads: Array = [],
-		worn: Array = []) -> Dictionary:
+		worn: Array = [], paved_disc := Vector3.ZERO) -> Dictionary:
 	_pads = pads
 	_worn = worn
 	_bake()
 	_bake_ground_map()
-	var mesh := _mesh()
 	var material := TextureLibrary.terrain_material(style).duplicate() as ShaderMaterial
 	material.set_shader_parameter("ground_map", _map_texture)
 	material.set_shader_parameter("ground_map_origin", _map_origin)
 	material.set_shader_parameter("ground_map_size",
 		Vector2(float(_map_width), float(_map_height)) * MAP_TEXEL)
-	var view := MeshInstance3D.new()
-	view.name = "Terrain"
-	view.mesh = mesh
-	view.material_override = material
 	if parent != null:
-		parent.add_child(view)
+		var tiles := Node3D.new()
+		tiles.name = "Terrain"
+		parent.add_child(tiles)
+		for z in range(0, ROWS, TILE_CELLS):
+			for x in range(0, COLS, TILE_CELLS):
+				_draw_tile(tiles, material, x, z, mini(TILE_CELLS, COLS-x), mini(TILE_CELLS, ROWS-z), paved_disc)
 	var body := StaticBody3D.new()
 	body.name = "TerrainBody"
 	body.collision_layer = 1
@@ -799,9 +801,31 @@ static func _texel(i: int, j: int, channel: int) -> float:
 
 # --- the mesh --------------------------------------------------------------
 
-static func _mesh() -> ArrayMesh:
-	var width := COLS + 1
-	var count := width * (ROWS + 1)
+## On Compatibility an instance has one local-light list. Only the occupied
+## market needs smaller tiles: a lamp on the square shouldn't shade a whole
+## 168 m hillside. Shared grid samples at the edges keep normals and UVs exact.
+static func _draw_tile(tiles: Node3D, material: Material, x: int, z: int, w: int, h: int, disc: Vector3) -> void:
+	var origin := ORIGIN + Vector2(x, z) * CELL
+	var extent := Vector2(w, h) * CELL
+	var near_court := disc.z > 0.0 and Rect2(origin, extent).grow(disc.z + 20.0).has_point(Vector2(disc.x, disc.y))
+	if near_court and mini(w, h) > 4:
+		var half_w := w / 2
+		var half_h := h / 2
+		_draw_tile(tiles, material, x, z, half_w, half_h, disc)
+		_draw_tile(tiles, material, x + half_w, z, w-half_w, half_h, disc)
+		_draw_tile(tiles, material, x, z + half_h, half_w, h-half_h, disc)
+		_draw_tile(tiles, material, x + half_w, z + half_h, w-half_w, h-half_h, disc)
+		return
+	var terrain := _mesh(x, z, w, h, disc if near_court else Vector3.ZERO)
+	if terrain == null: return
+	var view := MeshInstance3D.new()
+	view.mesh = terrain
+	view.material_override = material
+	tiles.add_child(view)
+
+static func _mesh(x0: int, z0: int, cols: int, rows: int, cover: Vector3) -> ArrayMesh:
+	var width := cols + 1
+	var count := width * (rows + 1)
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
@@ -809,12 +833,16 @@ static func _mesh() -> ArrayMesh:
 	vertices.resize(count)
 	normals.resize(count)
 	colors.resize(count)
-	for j in ROWS + 1:
+	var paved := PackedByteArray()
+	if cover.z > 0.0: paved.resize(count)
+	for j in rows + 1:
 		for i in width:
-			var x := ORIGIN.x + float(i) * CELL
-			var z := ORIGIN.y + float(j) * CELL
+			var x := ORIGIN.x + float(x0 + i) * CELL
+			var z := ORIGIN.y + float(z0 + j) * CELL
 			var index := j * width + i
-			vertices[index] = Vector3(x, _at(i, j), z)
+			if not paved.is_empty():
+				paved[index] = int(Vector2(x - cover.x, z - cover.y).length_squared() < cover.z * cover.z)
+			vertices[index] = Vector3(x, _at(x0 + i, z0 + j), z)
 			normals[index] = normal_at(x, z)
 			# Vertex colour: a broad value tint the terrain shader multiplies in.
 			# Its alpha stays 0 - the worn ground lives in the half-metre ground
@@ -832,18 +860,21 @@ static func _mesh() -> ArrayMesh:
 					lerpf(skirt.g, stone.g, rock), lerpf(skirt.b, stone.b, rock),
 					color.a)
 			colors[index] = color
-	for j in ROWS:
-		for i in COLS:
+	for j in rows:
+		for i in cols:
 			var a := j * width + i
 			var b := a + 1
 			var c := a + width
 			var d := c + 1
-			indices.append(a)
-			indices.append(b)
-			indices.append(c)
-			indices.append(b)
-			indices.append(d)
-			indices.append(c)
+			if paved.is_empty() or not (paved[a] and paved[b] and paved[c]):
+				indices.append(a)
+				indices.append(b)
+				indices.append(c)
+			if paved.is_empty() or not (paved[b] and paved[d] and paved[c]):
+				indices.append(b)
+				indices.append(d)
+				indices.append(c)
+	if indices.is_empty(): return null
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices

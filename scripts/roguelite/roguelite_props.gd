@@ -162,15 +162,27 @@ static func shop(parent: Node3D, at: Vector3, wares: Array, payload: Dictionary 
 	for side in [-1.0, 1.0]:
 		Geo.cylinder(root, 0.08, 0.08, 2.1,
 			Vector3(float(side) * 1.2, 1.05, -0.5), wood, 6)
-	for index in wares.size():
+	# The counter is only wide enough for three samples. The second book lives
+	# on its own sign, not on another pair of plates floating beside the stall.
+	var sample_count := 0
+	var compacts := false
+	for ware in wares:
+		if bool(ware.get("compact", false)):
+			compacts = true
+		else:
+			sample_count = mini(sample_count + 1, 3)
+	for index in sample_count:
 		var ware: Dictionary = wares[index]
-		var x := (float(index) - float(maxi(1, wares.size()) - 1) * 0.5) * 0.72
+		var x := (float(index) - float(sample_count - 1) * 0.5) * 0.80
 		var colour := _rarity_colour(str(ware.get("rarity", "common")))
 		Geo.sphere(root, 0.16, Vector3(x, 1.26, 0.0), Geo.material(colour, 0.3, 0.3))
 		# The name only: the price is on the card the stall opens, and a plate
 		# narrow enough to stand clear of its neighbour cannot hold both.
 		_plaque(root, str(ware.get("name", "?")), Vector3(x, 1.66, 0.0), colour,
 			str(ware.get("rarity", "common")), 1.10)
+	if compacts:
+		_plaque(root, "GREED COMPACTS", Vector3(0.0, 0.89, 0.52),
+			_rarity_colour(Mods.RARITY_GREED), Mods.RARITY_GREED, 1.85)
 	_plaque(root, str(payload.get("label", "THE SHOP ISLAND")).to_upper(),
 		Vector3(0.0, 2.58, 0.0), Color(0.86, 0.70, 0.35),
 		Mods.RARITY_LEGENDARY, 2.00)
@@ -219,12 +231,11 @@ static func recruiter(parent: Node3D, at: Vector3, hires: Array,
 
 # --- rack ------------------------------------------------------------------
 
-## The shop level's Weapon Rack: the same board the town keeps, so a party can
-## spend the boss key it just earned and take the new piece straight into the
-## next fight.
+## A travelling armorer on the full shop floor. Hearthstead instead displays
+## its pieces on permanent pedestals inside the Armory.
 static func rack(parent: Node3D, at: Vector3, payload: Dictionary = {}) -> Node3D:
 	var root := Node3D.new()
-	root.name = "WeaponRack"
+	root.name = "FieldArmorer"
 	parent.add_child(root)
 	root.global_position = at
 	var wood := Geo.material(Color(0.28, 0.20, 0.13), 0.0, 0.88)
@@ -240,7 +251,7 @@ static func rack(parent: Node3D, at: Vector3, payload: Dictionary = {}) -> Node3
 		var blade := Geo.box(root, Vector3(0.11, 0.5, 0.03),
 			Vector3(x, 2.18, 0.12), steel if index != 1 else iron)
 		blade.rotation.z = 0.12 if index == 0 else (-0.1 if index == 2 else 0.0)
-	_plaque(root, "WEAPON RACK", Vector3(0.0, 2.98, 0.0), Color(0.92, 0.86, 0.68),
+	_plaque(root, "FIELD ARMORER", Vector3(0.0, 2.98, 0.0), Color(0.92, 0.86, 0.68),
 		Mods.RARITY_LEGENDARY, 1.70)
 	tag_prop(root, "rack", payload)
 	return root
@@ -306,6 +317,7 @@ static func _plaque(parent: Node3D, text: String, at: Vector3, colour: Color,
 	parent.add_child(root)
 	var plate := Sprite3D.new()
 	plate.texture = CardArt.plaque(rarity)
+	plate.modulate = CardArt.paint_tint(rarity, true)
 	plate.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	plate.no_depth_test = true
 	plate.render_priority = 2

@@ -2,18 +2,16 @@ class_name TreeKit
 extends RefCounted
 ## Procedural, deterministic tree meshes for the stylised woodland.
 ##
-## Every tree is a tapered tube trunk with real branch geometry plus (for leafy
-## forms) alpha-scissored leaf cards sampled from the 2x2 foliage atlases. Mesh
-## origin sits at the ground, +Y is up. Leaf cards store UV2 = (wind phase,
-## wind weight) and darken toward the crown interior through vertex colour.
+## One bark surface and, on living trees, one canopy surface. The canopy carries
+## solid leaf masses and their cutout fringe together. Vertex colour is pigment,
+## not baked sunlight; UV2 holds foliage kind/phase and bend weight. Ground is y=0.
 ##
 ## Species keys consumed here: `form`, `height`, `trunk`, `crown`, `leaves`,
 ## `wind`, `variants`. See WorldStyle.default_trees(). Adding a species with one
 ## of the four forms needs no changes in this file.
 ##
 ## Budgets (triangles, trunk + leaves): broadleaf 1400, conifer 900, birch 800,
-## snag 700. The current generators sit far under them, leaving room for extra
-## cards/branches when art direction asks for denser silhouettes.
+## snag 700. Branches, silhouette planes and peripheral sprays share that budget.
 
 const BARK_UV_METRES := 2.0
 const TRUNK_SIDES := 8
@@ -55,21 +53,21 @@ static func build_variants(species: Dictionary, seed: int) -> Array[Dictionary]:
 static func _build_one(species: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	var form := String(species.get("form", "broadleaf"))
 	var dims := _dimensions(species, rng, form)
-	var trunk_data := _build_trunk(species, rng, dims, form)
+	var trunk_data := _build_trunk(rng, dims, form)
 	var trunk_mesh: ArrayMesh = trunk_data["mesh"]
 	var tips: Array[Vector3] = trunk_data["tips"]
 	var leaves_mesh: ArrayMesh = null
 	match form:
 		"conifer":
 			leaves_mesh = _conifer_leaves(species, rng, dims)
-		"birch":
-			leaves_mesh = _birch_leaves(species, rng, dims, tips)
+		"birch", "broadleaf":
+			leaves_mesh = _deciduous_leaves(species, rng, dims, tips, form == "birch")
 		"snag":
 			# Dead trees stay bare: the texture contract has no snag foliage, and
 			# the bare branch silhouette is the point of the form.
 			leaves_mesh = null
 		_:
-			leaves_mesh = _broadleaf_leaves(species, rng, dims, tips)
+			leaves_mesh = _deciduous_leaves(species, rng, dims, tips, false)
 
 	var box: AABB = trunk_mesh.get_aabb()
 	if leaves_mesh != null:
@@ -196,7 +194,7 @@ static func _dimensions(species: Dictionary, rng: RandomNumberGenerator, form: S
 	}
 
 
-static func _build_trunk(species: Dictionary, rng: RandomNumberGenerator, dims: Dictionary, form: String) -> Dictionary:
+static func _build_trunk(rng: RandomNumberGenerator, dims: Dictionary, form: String) -> Dictionary:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
@@ -215,247 +213,233 @@ static func _build_trunk(species: Dictionary, rng: RandomNumberGenerator, dims: 
 		var y := _ring_height(ring_index, trunk_height)
 		path.append(_spine_at(y, dims))
 		radii.append(base_radius * _ring_taper(t, form) * _ring_flare(y))
-	_add_tube(st, path, radii, TRUNK_SIDES, true, BARK_UV_METRES, Color.WHITE)
-
-	var branch_count := 3
-	match form:
-		"broadleaf":
-			branch_count = rng.randi_range(3, 5)
-		"conifer":
-			branch_count = 3
-		"birch":
-			branch_count = rng.randi_range(2, 3)
-		"snag":
-			branch_count = rng.randi_range(4, 6)
-
+	# Deadwood is grey heartwood between peat-brown bark strips, not birch white.
+	var bark := Color("897b65") if form == "snag" else Color.WHITE
+	_add_tube(st, path, radii, TRUNK_SIDES, true, BARK_UV_METRES, bark)
 	var tips: Array[Vector3] = []
-	for branch_index in range(branch_count):
-		var angle := TAU * float(branch_index) / float(branch_count) + rng.randf_range(-0.5, 0.5)
-		var outward := Vector3(cos(angle), 0.0, sin(angle))
-		var start_t: float
-		var end := Vector3.ZERO
-		var branch_radius := base_radius * 0.3
-		var branch_y := 0.0
-		var branch_reach := 0.0
-		var branch_length := 0.0
-		match form:
-			"conifer":
-				start_t = rng.randf_range(0.42, 0.7)
-				branch_y = lerpf(crown_base + crown_height * 0.12, height * 0.8, rng.randf())
-				branch_reach = crown_radius * rng.randf_range(0.3, 0.55)
-				end = Vector3(outward.x * branch_reach, branch_y, outward.z * branch_reach)
-				branch_radius = base_radius * 0.15
-			"snag":
-				start_t = rng.randf_range(0.25, 0.82)
-				branch_length = height * rng.randf_range(0.16, 0.34)
-				branch_y = clampf(trunk_height * start_t + rng.randf_range(-0.8, 1.2), 0.6, height * 0.97)
-				end = Vector3(outward.x * branch_length, branch_y, outward.z * branch_length)
-				branch_radius = base_radius * rng.randf_range(0.24, 0.4)
-			"birch":
-				start_t = rng.randf_range(0.5, 0.86)
-				branch_y = clampf(crown_base + crown_height * rng.randf_range(0.2, 0.8), 0.8, height * 0.95)
-				branch_reach = crown_radius * rng.randf_range(0.4, 0.85)
-				end = Vector3(outward.x * branch_reach, branch_y, outward.z * branch_reach)
-				branch_radius = base_radius * rng.randf_range(0.24, 0.36)
-			_:
-				start_t = rng.randf_range(0.45, 0.78)
-				branch_y = clampf(crown_base + crown_height * rng.randf_range(0.1, 0.7), 0.8, height * 0.94)
-				branch_reach = crown_radius * rng.randf_range(0.38, 0.78)
-				end = Vector3(outward.x * branch_reach, branch_y, outward.z * branch_reach)
-				branch_radius = base_radius * rng.randf_range(0.26, 0.4)
-		var start := _spine_at(trunk_height * start_t, dims)
-		var mid := start.lerp(end, 0.5) + Vector3(0.0, rng.randf_range(0.06, 0.35), 0.0)
-		var branch_path := PackedVector3Array([start, mid, end])
-		var branch_radii := PackedFloat32Array([branch_radius, branch_radius * 0.55, maxf(0.012, branch_radius * 0.07)])
-		_add_tube(st, branch_path, branch_radii, BRANCH_SIDES, true, BARK_UV_METRES, Color.WHITE)
+	var rotation := rng.randf_range(0.0, TAU)
+	var count := 3 if form == "birch" else rng.randi_range(4, 5)
+	if form == "conifer":
+		# The swept needle fans grow directly from the full-height leader. No
+		# naked spikes through the first skirt and no hidden interior branches.
+		count = 0
+	for i in count:
+		var angle := rotation + TAU * i / float(count) + rng.randf_range(-0.20, 0.20)
+		var ray := Vector3(cos(angle), 0.0, sin(angle))
+		var side := Vector3(-ray.z, 0.0, ray.x)
+		var level := (float(i) + rng.randf_range(0.1, 0.8)) / float(count)
+		var start := _spine_at(trunk_height * lerpf(0.57, 0.94, level), dims)
+		var end_y := crown_base + crown_height * lerpf(0.24, 0.54, level)
+		var reach := crown_radius * rng.randf_range(0.47, 0.66)
+		var radius := base_radius * lerpf(0.50, 0.28, level)
+		if form == "snag":
+			start = _spine_at(trunk_height * lerpf(0.32, 0.86, level), dims)
+			reach = height * rng.randf_range(0.12, 0.24) * (1.0 - 0.28 * level)
+			end_y = minf(height * 0.95, start.y + reach * rng.randf_range(0.40, 1.1))
+		var end := _spine_at(end_y, dims) + ray * reach
+		# A load-bearing elbow then a rising fork, rather than a straight cone.
+		var elbow := start.lerp(end, 0.48) + side * reach * rng.randf_range(-0.19, 0.19)
+		elbow.y = lerpf(start.y, end_y, 0.24)
+		var split := elbow.lerp(end, 0.57) + side * reach * 0.13
+		_add_tube(st, PackedVector3Array([start, elbow, split, end]),
+			PackedFloat32Array([radius, radius * 0.76, radius * 0.46, radius * 0.22]),
+			BRANCH_SIDES, true, BARK_UV_METRES, bark)
 		tips.append(end)
-
-		# Snags fork: a second gnarly branch from the middle reads as weathered.
-		if form == "snag" and rng.randf() < 0.65:
-			var fork_angle := angle + rng.randf_range(-1.1, 1.1)
-			var fork_out := Vector3(cos(fork_angle), 0.0, sin(fork_angle))
-			var fork_start := mid
-			var fork_end := fork_start + fork_out * (height * rng.randf_range(0.1, 0.2)) + Vector3(0.0, rng.randf_range(-0.4, 0.7), 0.0)
-			fork_end.y = clampf(fork_end.y, 0.5, height * 0.98)
-			var fork_radii := PackedFloat32Array([branch_radius * 0.55, maxf(0.01, branch_radius * 0.12)])
-			var fork_path := PackedVector3Array([fork_start, fork_end])
-			_add_tube(st, fork_path, fork_radii, BRANCH_SIDES, true, BARK_UV_METRES, Color.WHITE)
-			tips.append(fork_end)
+		if form == "snag":
+			var hook := elbow + (ray * 0.23 - side * 0.43) * reach + Vector3.UP * reach * 0.50
+			var break_at := hook + (side * -0.20 + Vector3.UP * 0.11) * reach
+			break_at.y = minf(break_at.y, height * 0.97)
+			_add_tube(st, PackedVector3Array([elbow, hook, break_at]),
+				PackedFloat32Array([radius * 0.65, radius * 0.38, radius * 0.24]),
+				4, true, BARK_UV_METRES, bark)
+	if form == "snag":
+		# The snapped leader is split along the grain, with two unequal lips.
+		var tip := path[-1]
+		var grain := Vector3(cos(rotation), 0.0, sin(rotation))
+		for i in 2:
+			var offset := grain * radii[-1] * (0.39 if i == 0 else -0.51)
+			var lip := tip + offset * 2.2
+			lip.y = lerpf(trunk_height, height, 0.94 if i == 0 else 0.46)
+			_add_tube(st, PackedVector3Array([tip + offset - Vector3.UP * base_radius * 0.25, lip]),
+				PackedFloat32Array([radii[-1] * 0.66, radii[-1] * 0.25]), 4, true,
+				BARK_UV_METRES, Color("aea184"))
+	elif form != "conifer":
+		# Hide the flat trunk cap inside a living leader that actually meets the
+		# central lobe (on rowan the nominal trunk stops low in its crown).
+		var end := _spine_at(crown_base + crown_height * 0.63, dims)
+		var crook := path[-1].lerp(end, 0.48) + Vector3(cos(rotation), 0, sin(rotation)) * base_radius * 0.7
+		_add_tube(st, PackedVector3Array([path[-2].lerp(path[-1], 0.7), crook, end]),
+			PackedFloat32Array([radii[-1] * 1.23, radii[-1] * 0.74, radii[-1] * 0.32]),
+			BRANCH_SIDES, true, BARK_UV_METRES, bark)
 
 	# Bark uses a normal map, so trunks/branches need tangents. UVs are already
 	# present on every vertex; generate_tangents() keeps them untouched.
 	st.generate_tangents()
+	# Share identical tube corners across triangles in each instanced trunk.
+	# Index *after* MikkTSpace so bark seams with different tangents stay split.
+	st.index()
 	return {"mesh": st.commit(), "tips": tips}
 
 
-static func _broadleaf_leaves(species: Dictionary, rng: RandomNumberGenerator, dims: Dictionary, tips: Array[Vector3]) -> ArrayMesh:
-	var leaves_id := String(species.get("leaves", ""))
-	if leaves_id.is_empty():
+## The tips of the scaffold own the side crowns. A high overlapping leader ties
+## them together, so even from underneath there is a ceiling, not a cloud of cards.
+static func _deciduous_leaves(species: Dictionary, rng: RandomNumberGenerator, dims: Dictionary,
+		tips: Array[Vector3], birch: bool) -> ArrayMesh:
+	var atlas := String(species.get("leaves", ""))
+	if atlas.is_empty():
 		return null
-	var height: float = dims["height"]
-	var crown_radius: float = dims["crown_radius"]
-	var crown_height: float = dims["crown_height"]
-	var crown_base: float = dims["crown_base"]
-	var cells := TextureLibrary.cell_count(leaves_id)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	# One central top cluster keeps the crown from opening at the apex; the rest
-	# follow the branch tips so the canopy reads as grown rather than sprayed.
-	var cluster_count := clampi(tips.size() + 1, 3, 5)
-	var centers: Array[Vector3] = []
-	for index in range(cluster_count):
-		var center: Vector3
-		if index == 0:
-			center = Vector3(0.0, height * 0.86, 0.0)
-		elif index - 1 < tips.size():
-			center = tips[index - 1]
-		else:
-			center = Vector3(0.0, height * 0.78, 0.0)
-		center += Vector3(rng.randf_range(-0.18, 0.18), rng.randf_range(-0.1, 0.2), rng.randf_range(-0.18, 0.18)) * crown_radius
-		center.y = clampf(center.y, crown_base + crown_height * 0.15, height * 0.97)
-		centers.append(center)
-
-	var total_cards := rng.randi_range(18, 32)
-	var per_cluster := int(float(total_cards) / float(cluster_count))
-	var cards_left := total_cards - per_cluster * cluster_count
-	for cluster_index in range(cluster_count):
-		var center := centers[cluster_index]
-		var card_count := per_cluster + (1 if cluster_index < cards_left else 0)
-		for card_index in range(card_count):
-			var direction := _random_unit(rng)
-			var offset := Vector3(direction.x, direction.y * 0.75, direction.z) * crown_radius * rng.randf_range(0.15, 0.5)
-			var position := center + offset
-			position.y = clampf(position.y, crown_base + crown_height * 0.08, height * 0.985)
-			var normal := (position - center)
-			if normal.length_squared() < 0.0001:
-				normal = direction
-			normal = _safe_normal(normal.normalized() + Vector3.UP * 0.45, Vector3.UP)
-			var basis := _card_basis(normal, rng.randf_range(0.0, TAU))
-			var size := crown_radius * rng.randf_range(0.38, 0.62)
-			var half_w := size * 0.5
-			var half_h := size * rng.randf_range(0.34, 0.5)
-			var cell := TextureLibrary.atlas_cell(leaves_id, rng.randi_range(0, cells - 1))
-			var interior := 1.0 - clampf(Vector2(position.x, position.z).length() / maxf(crown_radius, 0.001), 0.0, 1.0)
-			var vertical := clampf((position.y - crown_base) / maxf(crown_height, 0.001), 0.0, 1.0)
-			var shade := lerpf(1.0, 0.6, interior * interior) * lerpf(0.86, 1.0, vertical)
-			var top_colour := Color(shade, shade, shade, 1.0)
-			var bottom_colour := Color(shade * 0.92, shade * 0.92, shade * 0.92, 1.0)
-			var phase := rng.randf()
-			var wind_uv := Vector2(phase, clampf(0.25 + 0.75 * vertical, 0.0, 1.0))
-			_add_card(st, position, basis[0], basis[1], half_w, half_h, cell,
-				top_colour, bottom_colour, wind_uv)
+	var h: float = dims.height
+	var r: float = dims.crown_radius
+	var depth: float = dims.crown_height
+	var flex := 1.0 / h
+	var old_leaf := Color("56774e")
+	var new_leaf := Color("92aa5c")
+	if birch:
+		old_leaf = Color("7c995b")
+		new_leaf = Color("b4bd6c")
+	elif atlas == "leaves_amber":
+		old_leaf = Color("ac7546")
+		new_leaf = Color("ddb45e")
+	var lead := _spine_at(h - depth * 0.40, dims)
+	_lobe(st, rng, atlas, lead, r * (0.56 if birch else 0.71), depth * 0.40,
+		old_leaf.lerp(new_leaf, 0.49), new_leaf, flex, birch)
+	for i in tips.size():
+		var tip := tips[i]
+		var ray := (tip - _spine_at(tip.y, dims)).normalized()
+		var side := Vector3(-ray.z, 0.0, ray.x)
+		var size := r * rng.randf_range(0.49, 0.64)
+		var colour := old_leaf.lerp(new_leaf, rng.randf_range(0.08, 0.46))
+		_lobe(st, rng, atlas, tip, size, depth * (0.29 if birch else 0.27),
+			colour, new_leaf, flex, birch)
+		# A secondary fan slips below and beside the main mass, never detached.
+		if i % 2 == 0:
+			var low := tip + size * (ray * 0.44 + side * 0.48 - Vector3.UP * 0.21)
+			_lobe(st, rng, atlas, low, size * 0.72, depth * (0.16 if birch else 0.13),
+				colour, new_leaf, flex, birch)
+	st.index()
 	return st.commit()
 
 
-static func _birch_leaves(species: Dictionary, rng: RandomNumberGenerator, dims: Dictionary, tips: Array[Vector3]) -> ArrayMesh:
-	var leaves_id := String(species.get("leaves", ""))
-	if leaves_id.is_empty():
-		return null
-	var height: float = dims["height"]
-	var crown_radius: float = dims["crown_radius"]
-	var crown_height: float = dims["crown_height"]
-	var crown_base: float = dims["crown_base"]
-	var cells := TextureLibrary.cell_count(leaves_id)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var cluster_count := clampi(maxi(tips.size(), 2), 2, 3)
-	var centers: Array[Vector3] = []
-	for index in range(cluster_count):
-		var center: Vector3
-		if index < tips.size():
-			center = tips[index]
-		else:
-			center = Vector3(0.0, height * 0.86, 0.0)
-		center.y = clampf(center.y, crown_base + crown_height * 0.2, height * 0.97)
-		centers.append(center)
-
-	var total_cards := rng.randi_range(10, 18)
-	var per_cluster := int(float(total_cards) / float(cluster_count))
-	var cards_left := total_cards - per_cluster * cluster_count
-	for cluster_index in range(cluster_count):
-		var center := centers[cluster_index]
-		var card_count := per_cluster + (1 if cluster_index < cards_left else 0)
-		for card_index in range(card_count):
-			var direction := _random_unit(rng)
-			var offset := Vector3(direction.x, direction.y * 0.8, direction.z) * crown_radius * rng.randf_range(0.18, 0.45)
-			var position := center + offset
-			position.y = clampf(position.y, crown_base + crown_height * 0.1, height * 0.985)
-			var normal := (position - center)
-			if normal.length_squared() < 0.0001:
-				normal = direction
-			normal = _safe_normal(normal.normalized() + Vector3.UP * 0.6, Vector3.UP)
-			var basis := _card_basis(normal, rng.randf_range(0.0, TAU))
-			var size := crown_radius * rng.randf_range(0.34, 0.55)
-			var half_w := size * 0.5
-			var half_h := size * rng.randf_range(0.34, 0.52)
-			var cell := TextureLibrary.atlas_cell(leaves_id, rng.randi_range(0, cells - 1))
-			var vertical := clampf((position.y - crown_base) / maxf(crown_height, 0.001), 0.0, 1.0)
-			var shade := lerpf(0.94, 1.0, vertical)
-			var top_colour := Color(shade, shade, shade, 1.0)
-			var bottom_colour := Color(shade * 0.92, shade * 0.92, shade * 0.92, 1.0)
-			var wind_uv := Vector2(rng.randf(), clampf(0.35 + 0.65 * vertical, 0.0, 1.0))
-			_add_card(st, position, basis[0], basis[1], half_w, half_h, cell,
-				top_colour, bottom_colour, wind_uv)
-	return st.commit()
+## A lobe has a sloped cap, an irregular shoulder, and a closed undercut skirt.
+## Real sprays project through the lip; alpha never punches holes in its bulk.
+static func _lobe(st: SurfaceTool, rng: RandomNumberGenerator, atlas: String, center: Vector3,
+		radius: float, lift: float, pigment: Color, flush: Color, flex: float, birch: bool) -> void:
+	var n := 7 if birch else 9
+	var phase := rng.randf_range(0.0, TAU)
+	var axis := Vector3(cos(phase), 0, sin(phase))
+	var tilt := radius * rng.randf_range(-0.18, 0.18)
+	var top := center + Vector3.UP * lift + axis * tilt
+	var bottom := center - Vector3.UP * lift * (0.82 if birch else 0.62) - axis * tilt
+	var shoulders := PackedVector3Array()
+	var rims := PackedVector3Array()
+	for i in n:
+		var angle := phase + TAU * i / float(n) + rng.randf_range(-0.09, 0.09)
+		var radial := Vector3(cos(angle), 0, sin(angle))
+		var stretch := radial * (0.88 if birch else 1.0) + axis * (0.20 * radial.dot(axis))
+		rims.append(center + stretch * radius * rng.randf_range(0.81, 1.06)
+			+ Vector3.UP * lift * rng.randf_range(-0.28, 0.13))
+		shoulders.append(center + stretch * radius * rng.randf_range(0.47, 0.72) + axis * tilt
+			+ Vector3.UP * lift * rng.randf_range(0.56, 0.77))
+	var cells := TextureLibrary.cell_count(atlas)
+	for i in n:
+		var j := (i + 1) % n
+		var cell := TextureLibrary.atlas_cell(atlas, rng.randi_range(0, cells - 1))
+		var lip := rims[i].lerp(rims[j], 0.43)
+		var face := Vector3(lip.x - center.x, 0, lip.z - center.z).normalized()
+		var shoulder := (face + Vector3.UP * 0.68).normalized()
+		var young := pigment.lerp(flush, rng.randf_range(0.14, 0.36))
+		_leaf_panel(st, top, shoulders[i], shoulders[j], shoulder, cell, young, flex)
+		_leaf_panel(st, shoulders[i], rims[i], rims[j], shoulder, cell, pigment, flex)
+		_leaf_panel(st, shoulders[i], rims[j], shoulders[j], shoulder, cell, pigment, flex)
+		_leaf_panel(st, rims[i], bottom, rims[j], (face - Vector3.UP).normalized(), cell, pigment, flex)
+		# A shingled edge: some sprays lie across the cap; others hang past the
+		# rim. Their inner half stays inside the supporting plane as it sways.
+		var crosswise := Vector3(-face.z, 0, face.x)
+		var sweep := face * (0.79 if birch else 0.67) - Vector3.UP * (0.61 if birch else 0.74)
+		var size := radius * rng.randf_range(0.38, 0.57)
+		var at := lip + sweep * size * 0.17
+		_add_card(st, at, crosswise, sweep, size, size * (1.24 if birch else 0.83), cell,
+			Color.WHITE, Color.WHITE, Vector2(0, _bend(at, flex)))
+		if i % 2 == 0:
+			at = shoulders[i].lerp(rims[j], 0.48) + shoulder * size * 0.10
+			_add_card(st, at, crosswise, sweep, size * 0.86, size * 0.74, cell,
+				Color.WHITE, Color.WHITE, Vector2(0, _bend(at, flex)))
 
 
+## A whorl is a continuous pleated mantle: ridges descend from the leader into
+## forked fans and turn under at the last needles. Offset the valleys at each
+## level so sky comes between the boughs, not through the stem.
 static func _conifer_leaves(species: Dictionary, rng: RandomNumberGenerator, dims: Dictionary) -> ArrayMesh:
-	var leaves_id := String(species.get("leaves", ""))
-	if leaves_id.is_empty():
+	var atlas := String(species.get("leaves", ""))
+	if atlas.is_empty():
 		return null
-	var height: float = dims["height"]
-	var crown_radius: float = dims["crown_radius"]
-	var crown_height: float = dims["crown_height"]
-	var crown_base: float = dims["crown_base"]
-	var cells := TextureLibrary.cell_count(leaves_id)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var layer_count := rng.randi_range(5, 7)
-	var layer_phase := rng.randf_range(0.0, TAU)
-	for layer_index in range(layer_count):
-		var t := float(layer_index) / float(maxi(1, layer_count - 1))
-		var y := lerpf(crown_base + crown_height * 0.06, height * 0.9, t)
-		var layer_radius := crown_radius * (pow(1.0 - t, 0.75) * 0.94 + 0.06)
-		var cards := rng.randi_range(6, 8)
-		var card_width := TAU * maxf(layer_radius, 0.35) / float(cards) * 1.12
-		var card_height := (crown_height / float(layer_count)) * rng.randf_range(1.35, 1.75)
-		for card_index in range(cards):
-			var angle := layer_phase + TAU * float(card_index) / float(cards) + rng.randf_range(-0.16, 0.16)
-			var outward := Vector3(cos(angle), 0.0, sin(angle))
-			var position := _spine_at(y, dims) + outward * layer_radius * rng.randf_range(0.72, 0.95)
-			position.y += rng.randf_range(-0.12, 0.12)
-			var normal := _safe_normal(outward * 0.85 + Vector3.UP * 0.4, outward)
-			var card_up := _safe_normal(Vector3.UP * 0.8 - outward * 0.5, Vector3.UP)
-			var right := _safe_normal(card_up.cross(normal), outward.cross(Vector3.UP))
-			# Droop the bough: rotate the card plane about its outward normal a little.
-			var roll := rng.randf_range(-0.35, 0.35)
-			right = right.rotated(normal, roll)
-			card_up = normal.cross(right)
-			var cell := TextureLibrary.atlas_cell(leaves_id, rng.randi_range(0, cells - 1))
-			var shade := lerpf(0.72, 1.0, t) * rng.randf_range(0.94, 1.06)
-			shade = clampf(shade, 0.55, 1.0)
-			var top_colour := Color(shade, shade, shade, 1.0)
-			var bottom_colour := Color(shade * 0.86, shade * 0.86, shade * 0.86, 1.0)
-			var wind_uv := Vector2(rng.randf(), clampf(0.12 + 0.3 * t, 0.0, 1.0))
-			_add_card(st, position, right, card_up, card_width * 0.5, card_height * 0.5, cell,
-				top_colour, bottom_colour, wind_uv)
-
-	# Top spire: narrow crossed cards keep the conifer tip from looking cut off.
-	var spire_height := maxf(0.7, height * 0.11)
-	var spire_width := maxf(0.22, crown_radius * 0.22)
-	for spire_index in range(3):
-		var angle := TAU * float(spire_index) / 3.0 + layer_phase
-		var normal := Vector3(cos(angle), 0.0, sin(angle))
-		var basis := _card_basis(normal, 0.0)
-		var position := _spine_at(height - spire_height * 0.5, dims)
-		var cell := TextureLibrary.atlas_cell(leaves_id, rng.randi_range(0, cells - 1))
-		var colour := Color(0.92, 0.92, 0.92, 1.0)
-		_add_card(st, position, basis[0], basis[1], spire_width * 0.5, spire_height * 0.5, cell,
-			colour, colour * Color(0.9, 0.9, 0.9, 1.0), Vector2(rng.randf(), 0.1))
+	var h: float = dims.height
+	var r: float = dims.crown_radius
+	var depth: float = dims.crown_height
+	var count := 6
+	var step := depth / float(count + 1)
+	var phase := rng.randf_range(0, TAU)
+	var cells := TextureLibrary.cell_count(atlas)
+	for level in count:
+		var y := float(dims.crown_base) + step * level
+		var center := _spine_at(y, dims)
+		var peak := _spine_at(minf(y + step * 2.30, h), dims)
+		var hub := center + Vector3.UP * step * 0.55
+		var radius := r * pow(1.0 - float(level) / count, 0.84)
+		var fans := 8 - floori(level * 0.60)
+		phase += rng.randf_range(0.36, 0.81)
+		var valleys := PackedVector3Array()
+		for i in fans:
+			var angle := phase + TAU * i / float(fans)
+			valleys.append(center + Vector3(cos(angle), 0, sin(angle)) * radius * rng.randf_range(0.49, 0.68)
+				+ Vector3.UP * step * rng.randf_range(0.35, 0.64))
+		for i in fans:
+			var left := valleys[i]
+			var right := valleys[(i + 1) % fans]
+			var angle := phase + TAU * (i + rng.randf_range(0.39, 0.61)) / float(fans)
+			var face := Vector3(cos(angle), 0, sin(angle))
+			var crosswise := Vector3(-face.z, 0, face.x)
+			var ridge := center + face * radius * 0.59 + Vector3.UP * step * rng.randf_range(0.80, 1.08)
+			var tip := center + face * radius * rng.randf_range(0.88, 1.08) + Vector3.UP * step * rng.randf_range(-0.12, 0.18)
+			var cell := TextureLibrary.atlas_cell(atlas, rng.randi_range(0, cells - 1))
+			var col := Color("466b5c").lerp(Color("76965e"), rng.randf_range(0.12, 0.65))
+			var up := (face + Vector3.UP).normalized()
+			_leaf_panel(st, peak, left, ridge, up, cell, col, 1.0 / h)
+			_leaf_panel(st, peak, ridge, right, up, cell, col, 1.0 / h)
+			_leaf_panel(st, ridge, left, tip, up, cell, col, 1.0 / h)
+			_leaf_panel(st, ridge, tip, right, up, cell, col, 1.0 / h)
+			_leaf_panel(st, hub, left, tip, Vector3.DOWN, cell, col, 1.0 / h)
+			_leaf_panel(st, hub, tip, right, Vector3.DOWN, cell, col, 1.0 / h)
+			var sweep := (face * 0.69 - Vector3.UP * 0.72).normalized()
+			var width := radius * PI / float(fans)
+			var at := ridge.lerp(tip, 0.80) + Vector3.UP * width * 0.14
+			_add_card(st, at, crosswise, sweep, width, minf(step * 0.76, radius * 0.56), cell,
+				Color.WHITE, Color.WHITE, Vector2(0, _bend(at, 1.0 / h)))
+	st.index()
 	return st.commit()
+
+
+static func _bend(p: Vector3, inverse_height: float) -> float:
+	return clampf((p.y * inverse_height - 0.22) * 1.18, 0.0, 1.0)
+
+
+## Each flat brush-plane keeps its fold but takes some of its normal from the
+## bough as a whole. UV2.x=2 distinguishes opaque pigment from cutout sprays
+## (and from BushKit/ground foliage, whose phase stays in [0,1]).
+static func _leaf_panel(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, outward: Vector3,
+		cell: Rect2, pigment: Color, flex: float) -> void:
+	var n := (b - a).cross(c - a).normalized()
+	if n.dot(outward) < 0.0:
+		n = -n
+	n = n.lerp(outward, 0.32).normalized()
+	_add_triangle(st, a, b, c, n, n, n, cell.position + cell.size * Vector2(0.50, 0.02),
+		cell.position + cell.size * Vector2(0.01, 0.94), cell.end,
+		Vector2(2, _bend(a, flex)), Vector2(2, _bend(b, flex)), Vector2(2, _bend(c, flex)),
+		pigment, pigment, pigment)
 
 
 static func _add_card(st: SurfaceTool, center: Vector3, right: Vector3, up: Vector3,
@@ -603,31 +587,12 @@ static func _add_tube(st: SurfaceTool, path: PackedVector3Array, radii: PackedFl
 				zero_wind, zero_wind, zero_wind, colour, colour, colour)
 
 
-static func _card_basis(normal: Vector3, roll: float) -> Array[Vector3]:
-	var n := _safe_normal(normal, Vector3.UP)
-	var reference := Vector3.UP
-	if absf(n.dot(reference)) > 0.96:
-		reference = Vector3.FORWARD
-	var right := _safe_normal(reference.cross(n), Vector3.RIGHT)
-	right = right.rotated(n, roll)
-	var up := _safe_normal(n.cross(right), Vector3.UP)
-	return [right, up]
-
-
 static func _spine_at(y: float, dims: Dictionary) -> Vector3:
 	var height: float = dims["height"]
 	var lean: Vector2 = dims["lean"]
 	var t := clampf(y / maxf(height, 0.001), 0.0, 1.0)
 	var curve := pow(t, 1.6)
 	return Vector3(lean.x * curve, y, lean.y * curve)
-
-
-static func _random_unit(rng: RandomNumberGenerator) -> Vector3:
-	for _attempt in range(4):
-		var value := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
-		if value.length_squared() > 0.001:
-			return value.normalized()
-	return Vector3.UP
 
 
 static func _safe_normal(value: Vector3, fallback: Vector3) -> Vector3:

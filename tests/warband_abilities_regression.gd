@@ -12,6 +12,33 @@ const ControllerScript = preload("res://scripts/warband/possession_controller.gd
 const HudScript = preload("res://scripts/warband/warband_hud.gd")
 const AbilitiesScript = preload("res://scripts/warband/warband_abilities.gd")
 const CameraRig = preload("res://scripts/warband/possession_camera.gd")
+const Director = preload("res://scripts/roguelite/run_director.gd")
+const RunPlayerScript = preload("res://scripts/roguelite/run_player.gd")
+const Ink = preload("res://scripts/staff_ink.gd")
+
+## Replace only the socket. Exercise the real sender, director dispatch and
+## receiver; deliberately don't deliver body/ability snapshots ahead of FX.
+class StaffWire extends RefCounted:
+	var peers := 1
+	var sent := 0
+	var pending: Array[Dictionary] = []
+	var guest
+	func role() -> String:
+		return "host"
+	func peer_count() -> int:
+		return peers
+	func send_roguelite_event(event: Dictionary) -> void:
+		sent += 1
+		pending.append(event)
+	func deliver() -> void:
+		for event in pending:
+			guest.apply_event(event)
+		pending.clear()
+
+class StaffScene extends Node3D:
+	var flow: Dictionary
+	var abilities
+	var roguelite
 
 const ARMOR := {"head": 0, "chest": 0, "hands": 0, "legs": 0, "feet": 0}
 
@@ -118,7 +145,8 @@ func run() -> void:
 	_check_hud(world, actor)
 	_check_peek(controller, actor)
 	_check_peek_side(controller, actor, world)
-	_check_ability_node(world, actor, controller)
+	await _check_ability_node(world, actor, controller)
+	await _check_staff_wire(world)
 
 	world.queue_free()
 	print("WARBAND_ABILITIES_REGRESSION checks=", checks, " failures=", failures)
@@ -140,8 +168,7 @@ func _check_number_row(actor) -> void:
 
 	# Shift is not part of this binding: the same press with a held shift still
 	# starts the skill, because the warband never asks for a modifier.
-	actor.ability.cancel()
-	actor.ability.cooldowns[0] = 0.0
+	actor.ability.reset()
 	actor.stamina = actor.max_stamina
 	Input.parse_input_event(key_event(KEY_1, true, true))
 	Input.flush_buffered_events()
@@ -149,8 +176,7 @@ func _check_number_row(actor) -> void:
 	Input.parse_input_event(key_event(KEY_1, false, true))
 	Input.flush_buffered_events()
 	check(shifted, "Shift+1 is the same press, not a requirement")
-	actor.ability.cancel()
-	actor.ability.cooldowns[0] = 0.0
+	actor.ability.reset()
 	actor.stamina = actor.max_stamina
 
 	# The assigned skills sit on the keys the player gave them and the starters
@@ -475,6 +501,8 @@ func _check_ability_node(world: Node3D, actor, controller) -> void:
 	actor.rig.begin_draw()
 	check(str(actor.rig.phase) == "DRAWING",
 		"the bow is drawing before the skill press (%s)" % str(actor.rig.phase))
+	check(not actor.try_ability(0).ok, "stowing the bow through a spell did not refund Barrage")
+	actor.ability.advance(float(AbilityRules.by_id("barrage").cooldown))
 	var drawn: Dictionary = actor.try_ability(0)
 	check(bool(drawn.get("ok", false)),
 		"a bow skill starts while the string is drawn: %s"
@@ -485,7 +513,7 @@ func _check_ability_node(world: Node3D, actor, controller) -> void:
 
 	# The previous shot's own recovery is not a lock on the key either: a bow
 	# skill fires from the bow's beat instead of waiting for it to finish.
-	actor.ability.cooldowns.fill(0.0)
+	actor.ability.reset()
 	actor.stamina = actor.max_stamina
 	actor.rig.phase = "RECOVER"
 	actor.rig._phase_time = 0.12
@@ -498,7 +526,52 @@ func _check_ability_node(world: Node3D, actor, controller) -> void:
 	actor.ability.cancel()
 	_check_starter_venom(world, actor, abilities)
 	await _check_fire_ray(world, actor, abilities)
+	_check_tagged_casts(actor, abilities)
 	abilities.queue_free()
+
+
+## Exercise the actual multi-cue launch path, not just the upgrade accessor.
+func _check_tagged_casts(actor, abilities) -> void:
+	actor.ability.reset()
+	actor.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
+	actor.rig.set_ability_loadout(["rain_of_ash"])
+	var run := RunPlayerScript.new()
+	run.bind(actor, null, 1, -1, "bow_short", "sword_short")
+	run.engine.add_mod("split_fletching", 3)
+	run.engine.add_mod("light_hands", 4)
+	actor.stamina = actor.max_stamina
+	var before: float = actor.stamina
+	var advertised := float(actor.ability.hud_states()[0].stamina_cost)
+	var old_count: int = abilities.missiles().size()
+	check(actor.try_ability(0).ok, "Rain of Ash spends its activation on the host")
+	var shots: Array = abilities.missiles().slice(old_count)
+	var total := 0.0
+	for arrow in shots:
+		total += float(arrow.damage)
+	check(shots.size() == 10 and is_equal_approx(total, 127.5),
+		"eight 15 HP shafts + two quarter shafts per PRESS, got %d for %.2f HP" % [shots.size(), total])
+	check(is_equal_approx(before - actor.stamina, advertised) and advertised == 32.0,
+		"Light Hands spends the HUD's 32 stamina once, not once per arrow")
+	actor.ability.reset()
+	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR, {}, true))
+	actor.rig.set_ability_loadout(["cinder_lance"])
+	run.engine.add_mod("ember_spread", 4)
+	for slot in [0, 1]: # assigned lance, then automatic Fireball
+		var started: Dictionary = actor.try_ability(slot)
+		check(started.ok, "the staff's cast starts")
+		if not started.ok:
+			continue
+		actor.ability.advance(0.51)
+		var spell = abilities.missiles().back()
+		if slot == 0:
+			check(is_zero_approx(spell.blast_radius) and spell.pierce == 4
+				and is_equal_approx(spell.damage, 70.0), "the 70 HP precision lance gains no blast")
+		else:
+			check(spell.blast_radius > 3.0 and spell.pierce == 0
+				and is_equal_approx(spell.damage, 36.0), "the 36 HP starter widens its existing blast")
+		actor.ability.cancel()
+	run.unbind()
+	run.free()
 
 
 ## The starter bow's venom: the shot's own arrow carries the dose, a landed shaft
@@ -511,8 +584,7 @@ func _check_starter_venom(world: Node3D, actor, abilities) -> void:
 	actor.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
 	actor.rig.set_ability_loadout([])
 	actor.rig.starter_ability = AbilityRules.STARTER_GRANT
-	actor.ability.cancel()
-	actor.ability.cooldowns.fill(0.0)
+	actor.ability.reset()
 	actor.stamina = actor.max_stamina
 	actor.combat.grounded = true
 
@@ -553,8 +625,7 @@ func _check_starter_venom(world: Node3D, actor, abilities) -> void:
 			"two doses on one body still pay 25, got %.2f"
 			% (rest - victim.health))
 	abilities._venoms.clear()
-	actor.ability.cancel()
-	actor.ability.cooldowns.fill(0.0)
+	actor.ability.reset()
 	victim.queue_free()
 
 
@@ -563,11 +634,17 @@ func _check_starter_venom(world: Node3D, actor, abilities) -> void:
 ## stops at a wall, and stops the same frame its caster's cast does. The bodies
 ## stand on the mob layer (`2`), which is what the scene's target mask selects.
 func _check_fire_ray(world: Node3D, actor, abilities) -> void:
+	# Previous cases fired real arrows/spells in this world. They are still
+	# flying even after the bookkeeping arrays were cleared: isolate this lane
+	# before seating the three stationary beam targets in it.
+	for child in abilities.get_children():
+		if child is AbilitiesScript.Arrow or child is AbilitiesScript.SpellProjectile:
+			abilities.remove_child(child)
+			child.queue_free()
 	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
 	actor.rig.set_ability_loadout(["fire_ray"])
 	actor.rig.starter_ability = ""
-	actor.ability.cancel()
-	actor.ability.cooldowns.fill(0.0)
+	actor.ability.reset()
 	actor.stamina = actor.max_stamina
 	actor.combat.grounded = true
 	# The world adopts a body against the wood's mobs (layer 2); a squadmate on
@@ -608,9 +685,10 @@ func _check_fire_ray(world: Node3D, actor, abilities) -> void:
 		return
 	var ray = rays[0]
 	ray.set_physics_process(false)
-	# Five ticks of a 50 dps ray at 0.2 s: fifty points off each body in the line.
-	for _tick in 5:
-		ray._physics_process(0.2)
+	# This beam pays its opening dose immediately. Sample the five ticks at
+	# t=0, .2, .4, .6, .8, not the *six* doses through t=1.0 inclusive.
+	for beat in 5:
+		ray._physics_process(0.0 if beat == 0 else 0.2)
 	check(ray.beam_length > 7.0,
 		"the ray reaches down the line (%.2f m)" % float(ray.beam_length))
 	check(absf((300.0 - near.health) - 50.0) < 3.0,
@@ -619,8 +697,10 @@ func _check_fire_ray(world: Node3D, actor, abilities) -> void:
 		"so does the far body in the same line (%.2f)" % (300.0 - far.health))
 	check(is_equal_approx(side.health, 300.0),
 		"a body off the line is not in the beam (%.2f)" % side.health)
-	# The sixth tick ends the cast's 1.2 s clock and the node with it.
-	ray._physics_process(0.2)
+	# The first second is only part of a full channel. At full contact the
+	# 2.4 s hold pays twelve 10-damage doses, not 120 damage each tick.
+	ray._physics_process(1.61)
+	check(absf((300.0 - near.health) - 120.0) < 3.0, "the full held ray pays 120 damage")
 	check(ray.is_queued_for_deletion(), "the ray frees itself at the end of the cast")
 	actor.ability.cancel()
 	await process_frame
@@ -641,7 +721,7 @@ func _check_fire_ray(world: Node3D, actor, abilities) -> void:
 	near.health = 300.0
 	far.health = 300.0
 	side.health = 300.0
-	actor.ability.cooldowns.fill(0.0)
+	actor.ability.reset()
 	actor.stamina = actor.max_stamina
 	actor.combat.grounded = true
 	actor.combat.aim_point = Vector3(0.0, 1.2, -8.0)
@@ -654,15 +734,15 @@ func _check_fire_ray(world: Node3D, actor, abilities) -> void:
 	if not second.is_empty():
 		var wall_ray = second[0]
 		wall_ray.set_physics_process(false)
-		for _tick in 5:
-			wall_ray._physics_process(0.2)
+		for beat in 5:
+			wall_ray._physics_process(0.0 if beat == 0 else 0.2)
 		check(wall_ray.beam_length < 6.0,
 			"the wall caps the ray (%.2f m)" % float(wall_ray.beam_length))
 		check(absf((300.0 - near.health) - 50.0) < 3.0,
 			"the body before the wall still burns (%.2f)" % (300.0 - near.health))
 		check(is_equal_approx(far.health, 300.0),
 			"the body behind the wall does not (%.2f)" % far.health)
-		wall_ray._physics_process(0.2)
+		wall_ray._physics_process(1.61)
 		check(wall_ray.is_queued_for_deletion(),
 			"the wall's ray frees itself too")
 	actor.ability.cancel()
@@ -675,3 +755,191 @@ func _clear_fire_ray_probes(victims: Array, extra: Node) -> void:
 			victim.queue_free()
 	if is_instance_valid(extra):
 		extra.queue_free()
+
+
+## Two directors, one deterministic reliable queue. Both caster rigs occupy the
+## same coordinates, but only the host presses keys. Observe the guest's actual
+## meshes, not just the messages, with a real damageable body in the shot.
+func _staff_scene(world: Node3D, guest: bool, at: Vector3) -> StaffScene:
+	var scene := StaffScene.new()
+	world.add_child(scene)
+	var actor = fighter(scene, 0, at)
+	actor.authoritative = not guest
+	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
+	actor.rig.set_ability_loadout(["cinder_lance", "fire_ray", "ember_ward"])
+	var seats := ControllerScript.new()
+	scene.add_child(seats)
+	seats.auto_simulate = false
+	seats._merc_bodies[71] = actor
+	seats._body_mercs[actor] = 71
+	scene.abilities = AbilitiesScript.new()
+	scene.add_child(scene.abilities)
+	scene.abilities.setup(scene, seats)
+	scene.abilities.bind_body(actor)
+	scene.roguelite = Director.new()
+	scene.add_child(scene.roguelite)
+	scene.roguelite.world = scene
+	scene.roguelite._client = guest
+	return scene
+
+
+## Locate the live, drawable phase in the scene. Different schools no longer
+## share a particular mesh (and a burst is no longer the old ink-plate pyre).
+func _school_phase(parent: Node, id: String, motion: Ink.Motion) -> MeshInstance3D:
+	for child in parent.get_children():
+		if child is Ink and child._id == id and child._motion == motion \
+			and child.is_visible_in_tree() and not child.is_queued_for_deletion() \
+			and child.mesh != null and child.mesh.get_surface_count() > 0:
+			return child
+	return null
+
+
+func _burst_at(parent: Node, radius: float) -> MeshInstance3D:
+	for child in parent.get_children():
+		if child is Ink and child._id == "cinder_lance" and child._motion == Ink.Motion.STRIKE \
+			and child.mesh != null and child.is_visible_in_tree() and is_equal_approx(child.global_basis.x.length(), radius):
+			return child
+	return null
+
+
+func _check_staff_wire(world: Node3D) -> void:
+	var start := Vector3(18, 0, 0)
+	var host := _staff_scene(world, false, start)
+	var guest := _staff_scene(world, true, start)
+	var caster = host.abilities.controller().body_of(71)
+	var replica = guest.abilities.controller().body_of(71)
+	var wire := StaffWire.new()
+	wire.guest = guest.roguelite
+	host.flow = {"session": wire}
+	var victim = fighter(world, 5, start + Vector3.FORWARD * 3.0)
+	victim.collision_layer = 2
+	victim.max_health = 1000.0
+	victim.health = 1000.0
+	var aim: Vector3 = victim.global_position + Vector3.UP * 1.1
+	caster.combat.aim_point = aim
+	replica.combat.aim_point = aim
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(4, 4, 0.4)
+	shape.shape = box
+	wall.add_child(shape)
+	world.add_child(wall)
+	wall.global_position = start + Vector3(0, 2, -6)
+	await physics_frame
+
+	check(caster.try_ability(0).ok, "a solo host can wind up Cinder Lance")
+	caster.ability.cancel()
+	check(wire.sent == 0, "a host with no guests doesn't send staff effects")
+	wire.peers = 2
+	caster.ability.reset()
+	check(caster.try_ability(0).ok, "the shared wind-up starts")
+	wire.deliver()
+	var first := _school_phase(replica.rig, "cinder_lance", Ink.Motion.GATHER)
+	check(is_instance_valid(first) and not replica.ability.active,
+		"the Cinder gather arrives at the replica's staff before its first pose snapshot")
+	caster.ability.reset()
+	# Recast before the first gather's deferred deletion. Its late end must
+	# retire the old seal alone, not the new wind-up of the same school.
+	check(caster.try_ability(0).ok, "a fresh cast follows the interrupted one")
+	await process_frame
+	await process_frame
+	wire.deliver()
+	var gather := _school_phase(replica.rig, "cinder_lance", Ink.Motion.GATHER)
+	check(is_instance_valid(gather) and (not is_instance_valid(first) or not first.visible),
+		"the old gather terminates and the new gather survives its end")
+	caster.ability.advance(0.28)
+	wire.deliver()
+	check(_school_phase(replica.rig, "cinder_lance", Ink.Motion.GATHER) == null \
+		and _school_phase(guest, "cinder_lance", Ink.Motion.RELEASE) != null,
+		"the release replaces the hand's gather with a world-space Cinder seal")
+	var shots: Array = host.abilities.missiles()
+	var bolt = null
+	for child in guest.abilities.get_children():
+		if _school_phase(child, "cinder_lance", Ink.Motion.FLIGHT) != null:
+			bolt = child
+	check(shots.size() == 1 and is_instance_valid(bolt), "a Cinder nib travels on both peers")
+	if shots.size() == 1 and is_instance_valid(bolt):
+		var shot = shots[0]
+		shot.set_physics_process(false)
+		bolt.set_physics_process(false)
+		var at: Vector3 = shot.global_position
+		var v: Vector3 = shot.velocity
+		var before: float = victim.health
+		bolt._physics_process(0.24)
+		check(bolt.global_position.distance_to(at + v * 0.24 + shot.GRAVITY * 0.0288) < 0.01
+			and not bolt.is_queued_for_deletion() and victim.health == before,
+			"guest flight crosses the live victim without a local contact or wound")
+		shot._physics_process(0.18)
+		wire.deliver()
+		check(_school_phase(guest, "cinder_lance", Ink.Motion.STRIKE) != null and bolt.global_position.is_equal_approx(shot.global_position),
+			"the host's pierce leaves a spall and corrects the continuing flight")
+		shot.blast_radius = 2.75 # A run-modified radius, not this school's catalogue zero.
+		shot._physics_process(0.35)
+		var local_mark := _burst_at(host, 2.75)
+		before = victim.health
+		wire.deliver()
+		var mirror_mark := _burst_at(guest, 2.75)
+		check(is_instance_valid(local_mark) and is_instance_valid(mirror_mark)
+			and mirror_mark.global_transform.is_equal_approx(local_mark.global_transform)
+			and is_equal_approx(mirror_mark.global_basis.y.length(), 2.75)
+			and absf(mirror_mark.global_position.z + 5.8) < 0.01,
+			"the wall strike arrives at the host surface, normal and actual blast radius")
+		check(bolt.is_queued_for_deletion() and not bolt.visible and victim.health == before,
+			"true impact retires flight without spending a second blast")
+	caster.ability.cancel()
+
+	check(caster.try_ability(1).ok, "the host opens its held ray")
+	wire.deliver()
+	var braid: MeshInstance3D
+	for child in guest.abilities.get_children():
+		if child.get_script() == AbilitiesScript.FireRay:
+			child._physics_process(1.0 / 60.0)
+			braid = _school_phase(child, "fire_ray", Ink.Motion.RAY)
+	check(is_instance_valid(braid), "the replica draws the ray on the opening beat")
+	if is_instance_valid(braid):
+		var ray = braid.get_parent()
+		var wound_calls := [0]
+		ray.set_wound_source(func(_at, _dir, _length, _radius, _damage): wound_calls[0] += 1)
+		var before: float = victim.health
+		var messages := wire.sent
+		for tick in 12:
+			ray._physics_process(1.0 / 60.0)
+		var spall := _school_phase(ray, "fire_ray", Ink.Motion.FLIGHT)
+		check(is_instance_valid(spall) and absf(spall.global_position.z + 5.8) < 0.01,
+			"the engraving terminates on the wall beyond the unwounded guest victim")
+		var old: Vector3 = ray.beam_direction
+		replica.combat.aim_point = ray.beam_origin + Vector3.RIGHT * 10.0
+		ray._physics_process(1.0 / 60.0)
+		check(old.angle_to(ray.beam_direction) > 0.01 and ray.beam_direction.angle_to(Vector3.RIGHT) > 0.1,
+			"a new snapshot turns the ray smoothly rather than snapping to its endpoint")
+		for tick in 15:
+			ray._physics_process(1.0 / 60.0)
+		check(_school_phase(ray, "fire_ray", Ink.Motion.FLIGHT) == null and wire.sent == messages and victim.health == before
+			and wound_calls[0] == 0,
+			"open air has no contact, additional network samples, or damage ticks")
+		caster.ability.cancel()
+		await process_frame
+		await process_frame
+		wire.deliver()
+		check(not is_instance_valid(ray) or not ray.visible, "an interrupted ray terminates on the guest")
+	caster.ability.reset()
+	check(caster.try_ability(1).ok, "a new ray can follow the cancelled one")
+	wire.deliver()
+	var expiring = null
+	for child in guest.abilities.get_children():
+		if not child.is_queued_for_deletion() and child.get_script() == AbilitiesScript.FireRay:
+			expiring = child
+	if is_instance_valid(expiring):
+		expiring._physics_process(float(AbilityRules.by_id("fire_ray").duration) + 0.1)
+	check(is_instance_valid(expiring) and expiring.is_queued_for_deletion(),
+		"the replica ray expires on its own even before delivery of the host end")
+	caster.ability.cancel()
+	check(caster.try_ability(2).ok, "the ward's host cast starts")
+	caster.ability.advance(0.32)
+	wire.deliver()
+	check(_school_phase(guest, "ember_ward", Ink.Motion.VEST) != null and caster.ward_seconds > 0.0
+		and replica.ward_seconds == 0.0 and not replica.ability.active,
+		"Ember Ward draws its release without starting a second ward or animation")
+	for node in [host, guest, victim, wall]:
+		node.queue_free()

@@ -1,0 +1,24 @@
+Blood Spawn — original creature art
+
+Required Notice: Copyright © 2026 Harry Giunta — "Ghost of the Warband"
+(IRONWOOD). Source: https://github.com/harryvgiunta/ghost-of-the-warband
+
+The four blood-spawn forms, their mesh and pigment data, the shared hide
+atlas and the baked motion atlases are original project assets. No external
+model, scan, photograph, texture, skeleton or motion capture is an input.
+
+The forms' shovel jaw, hooked commissure, split mandible and scalloped crest
+are variations of the project's original mantle mesh. Their scar patterns
+are authored vertex pigment, and their sickle and rake claws grow from the
+existing palm sockets. These details introduce no third-party source art.
+
+Authoritative sources in the repository:
+  tools/blood_spawn_sculpt.py   Rest anatomy, UVs, rig and skin weights.
+  tools/blood_spawn_paint.py    Pigment atlas.
+  tools/prepare_blood_spawn.py  Motion, deformation and runtime export.
+
+The generated art in this directory is licensed under Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0):
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+Credit the project and indicate changes. See LICENSE.md §3 in the repository;
+the authoring scripts are covered separately by §2.

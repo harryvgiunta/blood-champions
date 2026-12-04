@@ -111,13 +111,6 @@ func solids_under(node: Node, found: Array = []) -> Array:
 		solids_under(child, found)
 	return found
 
-func surfaces_of(mesh_instance) -> int:
-	if mesh_instance == null or not (mesh_instance is MeshInstance3D):
-		return 0
-	var mesh: Mesh = mesh_instance.mesh
-	if mesh == null:
-		return 0
-	return mesh.get_surface_count()
 
 ## Every label under `node`: a sign is paint on a board, so a sign prop that still
 ## carries one is a sign that never got made.
@@ -208,6 +201,37 @@ func textured_surfaces(materials: Array) -> int:
 			count += 1
 	return count
 
+## A bound sampler alone is not evidence of paint: the prop must contain
+## vertices selecting that tile, at its authored scale, tint and finish.
+func wears_paint(instance: MeshInstance3D, key: String) -> bool:
+	var source: StandardMaterial3D = VillageKit.materials()[key]
+	var tint := source.albedo_color.to_rgba32()
+	var finish := Vector2(source.metallic, source.roughness)
+	for surface in instance.mesh.get_surface_count():
+		var active := instance.get_active_material(surface)
+		if active == source:
+			return true
+		if not active is ShaderMaterial:
+			continue
+		var batch := active as ShaderMaterial
+		var arrays := instance.mesh.surface_get_arrays(surface)
+		var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var finishes: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+		var paints: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		for i in uvs.size():
+			if paints[i].to_rgba32() != tint or not finishes[i].is_equal_approx(finish):
+				continue
+			var tile := roundi(uvs[i].x)
+			if tile < 0:
+				if source.albedo_texture == null:
+					return true
+				continue
+			if batch.get_shader_parameter("paint%d" % tile) == source.albedo_texture \
+					and is_equal_approx(uvs[i].y, source.uv1_scale.x) \
+					and (not source.normal_enabled or batch.get_shader_parameter("relief%d" % tile) == source.normal_texture):
+				return true
+	return false
+
 func world_aabb(mesh_instance: MeshInstance3D) -> AABB:
 	if mesh_instance == null or mesh_instance.mesh == null:
 		return AABB()
@@ -246,6 +270,17 @@ func check_town() -> void:
 	town = load("res://scenes/town_hub.tscn").instantiate()
 	root.add_child(town)
 	await create_timer(0.7).timeout
+	# Keep the eight plots independently cullable and lit, but not a draw per
+	# paint on every plot. Count submitted surfaces, not container nodes.
+	var building_surfaces := 0
+	for row in TownScript.BUILDINGS:
+		var plot := town.get_node(String(row["name"])) as Node3D
+		for instance in meshes_under(plot):
+			building_surfaces += instance.mesh.get_surface_count()
+	check(building_surfaces <= 48, "eight roofs use %d surfaces (budget 48)" % building_surfaces)
+	var hall := town.get_node("RecruiterHall/RecruiterHallShell") as MeshInstance3D
+	for paint in ["thatch", "thatch_dark", "daub", "bone", "clay", "log_dark"]:
+		check(wears_paint(hall, paint), "the recruiter's hall draws its %s" % paint)
 	var dressing = town.get_node_or_null("TownDressing")
 	check(dressing != null and dressing is Node3D, "the town square builds its dressing")
 	if dressing == null:
@@ -267,13 +302,13 @@ func check_town() -> void:
 			check(booth != null, "%s is built" % label)
 			if booth == null:
 				continue
-			check(surfaces_of(booth) >= 4,
-				"%s merges posts, awning and hanging goods (%d surfaces)" % [label, surfaces_of(booth)])
+			check(wears_paint(booth, "log_dark") and wears_paint(booth, "ochre"),
+				"%s carries lashed crossbars and a marked tally" % label)
 			var box := world_aabb(booth)
 			check(box.size.x > 2.4 and box.size.z > 1.6,
 				"%s frames its desk (%.1f x %.1f m)" % [label, box.size.x, box.size.z])
 			check(box.end.y > 2.2, "%s is a booth, not a table (%.1f m tall)" % [label, box.end.y])
-			check(textured_surfaces(materials_of([booth])) >= 2,
+			check(wears_paint(booth, "timber") and wears_paint(booth, "hide"),
 				"%s is timber and hide from the village kit" % label)
 
 	# The stash under its roof.
@@ -287,7 +322,8 @@ func check_town() -> void:
 		check(box.size.x > 3.0 and box.size.z > 2.0,
 			"the stash roof covers the chest (%.1f x %.1f m)" % [box.size.x, box.size.z])
 		check(box.end.y > 2.2, "the stash roof clears a body's head (%.1f m)" % box.end.y)
-		check(surfaces_of(roof) >= 4, "the stash roof merges posts, hide and stock (%d surfaces)" % surfaces_of(roof))
+		check(wears_paint(roof, "timber") and wears_paint(roof, "hide_dark") and wears_paint(roof, "log"),
+			"the stash roof carries the posts, hide and stock")
 
 	# The fingerpost: real text, and each board really points at what it names.
 	var signpost = dressing.get_node_or_null("Signpost")
@@ -356,8 +392,8 @@ func check_town() -> void:
 			"the fire ring is centred on the campfire (%.2f m off)" % Vector2(centre.x, centre.z).length())
 		check(box.size.x > 4.4 and box.size.z > 4.4,
 			"the ring reaches past the pit (%.1f x %.1f m)" % [box.size.x, box.size.z])
-		check(surfaces_of(ring) >= 3,
-			"the ring merges kerb, benches and rags (%d surfaces)" % surfaces_of(ring))
+		check(wears_paint(ring, "boulder_stone") and wears_paint(ring, "log") and wears_paint(ring, "rag"),
+			"the ring carries its fieldstone kerb, split-log benches and rags")
 	check(town.flame is MeshInstance3D and town.flame.mesh != null,
 		"the scene's own flame is still in the pit")
 	check(town.fire_light is OmniLight3D and town.fire_light.light_energy > 0.0,
@@ -424,7 +460,7 @@ func check_town() -> void:
 	for post in TownScript.SPAWN_POSTS:
 		points.append({"what": "a muster post", "point": post, "reach": 0.0})
 	points.append({"what": "the stash", "point": TownScript.STASH_POINT, "reach": 0.0})
-	points.append({"what": "the weapon rack", "point": TownScript.RACK_POINT, "reach": 0.0})
+	points.append({"what": "the armory threshold", "point": town.to_local(town.service_point("armory_enter")), "reach": 0.0})
 	points.append({"what": "the run portal", "point": TownScript.RUN_PORTAL_POINT, "reach": 0.0})
 	points.append({"what": "the recruiter", "point": TownScript.RECRUITER_POINT, "reach": 0.0})
 	points.append({"what": "the quartermaster", "point": TownScript.QUARTERMASTER_POINT, "reach": 0.0})

@@ -1,0 +1,190 @@
+extends RefCounted
+## Silent guest-side receipt of a Hollow cast. No Caster, Combat, FireRay or
+## damage callback is instantiated. The originating field owns this receiver;
+## clear it before accepting casts belonging to the next field.
+
+const Fire = preload("res://scripts/warband/demon_fire.gd")
+const Art = preload("res://scripts/vfx/schools/infernal_rites.gd")
+const Staff = preload("res://scripts/staff_ink.gd")
+const Ray = preload("res://scripts/fire_ray.gd")
+const ORDER := {"begin": 1, "release": 2, "land": 3, "end": 4, "cancel": 5}
+# Leave room for a patch or a missile from an earlier cast to finish after a
+# new windup. Retain terminal stamps, not just live nodes: a replay of an
+# already-freed effect must not bring back the fire.
+const WINDOW := 8
+var _mobs: Dictionary = {}
+
+
+## A hostile ray is locked, unlike the local player's tracking beam. If the
+## receipt carries a terrain solve, use it verbatim; otherwise do one world-only
+## clip on the next physics tick. A miss has no faux contact disc at max range.
+class LockedRay extends Node3D:
+	var direction := Vector3.FORWARD
+	var reach := 0.0
+	var radius := 0.0
+
+	func draw(line_length: float, wall: bool, normal := Vector3.ZERO) -> void:
+		set_physics_process(false)
+		var frame := Staff.axis(direction)
+		frame.y *= line_length
+		frame.x *= radius / Ray.BASE_RADIUS
+		frame.z *= radius / Ray.BASE_RADIUS
+		var shaft := Art.ray(self)
+		shaft.global_transform = Transform3D(frame, global_position)
+		shaft.visible = true
+		if wall:
+			var tip := Art.ray_contact(self)
+			var surface := Staff.axis(-direction if normal.is_zero_approx() else normal).scaled(Vector3.ONE * (radius / Ray.BASE_RADIUS))
+			tip.global_transform = Transform3D(surface, global_position + direction * line_length)
+
+	func _physics_process(_delta: float) -> void:
+		if is_queued_for_deletion():
+			return
+		var endpoint := global_position + direction * reach
+		var query := PhysicsRayQueryParameters3D.create(global_position, endpoint, 1)
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		if hit.is_empty():
+			draw(reach, false)
+		else:
+			draw(global_position.distance_to(hit.position), true, hit.normal)
+
+
+## mob: stable body name; cast: increasing positive serial on that mob; cue:
+## begin/release/land/end/cancel. `age_seconds` is time since THIS cue, not time
+## since the start of its windup. Every draw cue carries its own spell and world
+## coordinates so a late join need not replay earlier phases to understand it.
+func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> void:
+	var mob := str(event.get("mob", ""))
+	var serial := int(event.get("cast", 0))
+	var cue := str(event.get("cue", ""))
+	var rank := int(ORDER.get(cue, 0))
+	if mob.is_empty() or serial <= 0 or rank == 0 or not is_instance_valid(parent):
+		return
+	var row: Dictionary = Fire.SPELLS.get(str(event.get("spell", "")), {})
+	var at: Vector3 = event.get("at", Vector3.INF)
+	if rank <= 3 and (row.is_empty() or not at.is_finite()):
+		return
+	if not _mobs.has(mob):
+		_mobs[mob] = {"latest": 0, "casts": {}}
+	var state: Dictionary = _mobs[mob]
+	var casts: Dictionary = state.casts
+	if serial <= int(state.latest) - WINDOW:
+		return
+	if serial > int(state.latest):
+		state.latest = serial
+		for stale in casts.keys():
+			if int(stale) <= serial - WINDOW:
+				_retire(casts[stale])
+				casts.erase(stale)
+	var slot: Dictionary = casts.get(serial, {})
+	if rank <= int(slot.get("rank", 0)):
+		return
+	# Natural completion does not snuff out the painted breath/impact tail.
+	# An explicit cancellation (or floor reset) always wins, even after end.
+	if cue != "end" or not bool(slot.get("tail", false)):
+		_retire(slot)
+	slot["rank"] = rank
+	casts[serial] = slot
+	if rank >= 4:
+		return
+	var age := maxf(age_seconds, 0.0)
+	var forward: Vector3 = event.get("forward", Vector3.FORWARD)
+	var target: Vector3 = event.get("target", Vector3.INF)
+	var effect: Node3D
+	match cue:
+		"begin":
+			var windup := float(row.windup)
+			if age < windup:
+				effect = _root(parent, "DemonCastTell", at)
+				Art.tell(effect, row, windup, event.get("feet", Vector3.INF), forward, target, age)
+		"land":
+			if str(row.shape) == "projectile":
+				effect = Art.release(parent, at, event.get("normal", Vector3.UP), float(row.radius), 0.0, age)
+				slot["tail"] = true
+		"release":
+			match str(row.shape):
+				"cone":
+					effect = Art.release(parent, at, forward, float(row.radius), float(row.arc_degrees), age)
+					slot["tail"] = true
+				"projectile":
+					if target.is_finite():
+						effect = _flight(parent, at, target, float(row.speed), age)
+				"hazard":
+					effect = _patch(parent, at, row, age)
+				"beam":
+					effect = _ray(parent, at, forward, row, age, event)
+	slot["node"] = effect
+
+
+func clear() -> void:
+	for state: Dictionary in _mobs.values():
+		for slot: Dictionary in state.casts.values():
+			_retire(slot)
+	_mobs.clear()
+
+
+static func _retire(slot: Dictionary) -> void:
+	if is_instance_valid(slot.get("node")):
+		var node: Node3D = slot.node
+		node.hide()
+		node.queue_free()
+	slot.erase("node")
+	slot.erase("tail")
+
+
+static func _root(parent: Node3D, title: String, at: Vector3) -> Node3D:
+	var root := Node3D.new()
+	root.name = title
+	parent.add_child(root)
+	root.global_position = at
+	return root
+
+
+static func _flight(parent: Node3D, at: Vector3, target: Vector3, speed: float, age: float) -> Node3D:
+	var duration := minf(6.0, at.distance_to(target) / speed)
+	if age >= duration:
+		return null
+	var direction := at.direction_to(target)
+	var root := _root(parent, "MirrorClovenCoal", at + direction * speed * age)
+	Art.missile(root, direction)
+	var t := root.create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	t.tween_property(root, "global_position", at.move_toward(target, speed * duration), duration - age)
+	# Landing is a separate receipt. Never guess a contact or play a second cue.
+	t.tween_callback(root.queue_free)
+	return root
+
+
+static func _patch(parent: Node3D, at: Vector3, row: Dictionary, age: float) -> Node3D:
+	var duration := float(row.duration)
+	var fade := Fire.Patch.FADE
+	if age >= duration + fade:
+		return null
+	var root := _root(parent, "MirrorEmberRain", at)
+	var paint := Art.patch(root, float(row.radius))
+	var remaining_fade := minf(fade, duration + fade - age)
+	var t := root.create_tween()
+	t.tween_interval(maxf(0.0, duration - age))
+	for ink in paint:
+		ink.set_shader_parameter("strength", remaining_fade / fade)
+		t.parallel().tween_property(ink, "shader_parameter/strength", 0.0, remaining_fade).set_delay(maxf(0.0, duration - age))
+	t.tween_callback(root.queue_free)
+	return root
+
+
+static func _ray(parent: Node3D, at: Vector3, heading: Vector3, row: Dictionary, age: float, event: Dictionary) -> Node3D:
+	var remaining := float(row.duration) - age
+	if remaining <= 0.0 or heading.length_squared() < 0.000001:
+		return null
+	var root := LockedRay.new()
+	root.name = "DemonFireRay"
+	root.direction = heading.normalized()
+	root.reach = float(row.range)
+	root.radius = float(row.radius)
+	parent.add_child(root)
+	root.global_position = at
+	if event.has("length"):
+		root.draw(clampf(float(event.length), 0.0, root.reach), bool(event.get("wall", false)), event.get("normal", Vector3.ZERO))
+	var t := root.create_tween()
+	t.tween_interval(remaining)
+	t.tween_callback(root.queue_free)
+	return root

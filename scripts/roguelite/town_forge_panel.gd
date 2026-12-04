@@ -1,30 +1,29 @@
 class_name TownForgePanel
 extends Control
-## The town's run board in two pages: the Weapon Rack and the Start Run Portal.
-##
-## Every weapon the armory holds stands on the rack, locked or not. A row is one
-## press: a locked piece is opened for its key price and bound to the hand that
-## pressed it; an open piece is simply bound. Nothing is rolled - the player picks
-## the weapon they want to earn.
-##
-## The portal page starts the run. The rack stays live during a run's shop level,
-## where the same page re-binds the hands the bodies are actually holding.
+## The waygate's expedition board and the armory's ability book. In town,
+## weapons live on physical plinths; only a run's full field shop offers a
+## compact weapon list. A doorway cannot trade on another counter's behalf.
 
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityIndex = preload("res://scripts/roguelite/ability_index.gd")
 const State = preload("res://scripts/player_state.gd")
+const Ledger = preload("res://scripts/ui/ledger_theme.gd")
+const Frame = preload("res://scripts/ui/ledger_frame.gd")
+const ROUTE: Texture2D = preload("res://assets/ui/briar_route.svg")
 
-const INK := Color(0.94, 0.88, 0.72)
-const MUTED := Color(0.70, 0.64, 0.52)
-const BRASS := Color(0.88, 0.74, 0.44)
-const GOOD := Color(0.66, 0.88, 0.70)
-const BLOOD := Color(0.92, 0.38, 0.30)
-const LOCKED := Color(0.52, 0.46, 0.38)
+const INK := Ledger.INK
+const MUTED := Ledger.INK_MUTED
+const BRASS := Ledger.EMBER
+const GOOD := Ledger.TEAL
+const BLOOD := Ledger.BLOOD
+const LOCKED := Ledger.INK_SOFT
 
 var town = null
-var mode := "rack"
-var _title: Label
+var mode := "portal"
+var _frame: LedgerFrame
+var _scroll: ScrollContainer
+var _pages: Dictionary = {}
 var _subtitle: Label
 var _body: VBoxContainer
 var _message: Label
@@ -32,6 +31,7 @@ var _message: Label
 
 func configure(town_node) -> void:
 	town = town_node
+	theme = Ledger.get_theme()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
@@ -44,28 +44,16 @@ func _build() -> void:
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(shade)
-	var panel := PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	panel.custom_minimum_size = Vector2(760, 560)
-	panel.offset_left = -380
-	panel.offset_right = 380
-	panel.offset_top = -280
-	panel.offset_bottom = 280
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.075, 0.07, 0.062, 0.97)
-	style.border_color = BRASS
-	style.set_border_width_all(2)
-	style.set_corner_radius_all(5)
-	panel.add_theme_stylebox_override("panel", style)
-	add_child(panel)
+	_frame = Frame.new()
+	_frame.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_frame.offset_left = -432
+	_frame.offset_right = 432
+	_frame.offset_top = -344
+	_frame.offset_bottom = 344
+	add_child(_frame)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 10)
-	panel.add_child(column)
-	_title = Label.new()
-	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title.add_theme_color_override("font_color", BRASS)
-	_title.add_theme_font_size_override("font_size", 28)
-	column.add_child(_title)
+	_frame.body.add_child(column)
 	_subtitle = Label.new()
 	_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_subtitle.add_theme_color_override("font_color", MUTED)
@@ -75,26 +63,28 @@ func _build() -> void:
 	var rule := HSeparator.new()
 	column.add_child(rule)
 	var nav := HBoxContainer.new()
+	nav.alignment = BoxContainer.ALIGNMENT_CENTER
 	nav.add_theme_constant_override("separation", 8)
 	column.add_child(nav)
-	for page in [["rack", "WEAPON RACK"], ["abilities", "ABILITY BOOK"],
+	for page in [["rack", "FIELD ARMORER"], ["abilities", "ABILITY BOOK"],
 			["portal", "START RUN"]]:
 		var page_button := Button.new()
 		page_button.text = str(page[1])
-		page_button.focus_mode = Control.FOCUS_NONE
+		page_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		page_button.custom_minimum_size = Vector2(0, 28)
 		page_button.add_theme_font_size_override("font_size", 14)
-		page_button.add_theme_color_override("font_color", MUTED)
 		page_button.pressed.connect(open.bind(str(page[0])))
 		nav.add_child(page_button)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, 368)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	column.add_child(scroll)
+		_pages[str(page[0])] = page_button
+	_scroll = ScrollContainer.new()
+	_scroll.follow_focus = true
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(_scroll)
 	_body = VBoxContainer.new()
 	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_body.add_theme_constant_override("separation", 4)
-	scroll.add_child(_body)
+	_scroll.add_child(_body)
 	_message = Label.new()
 	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_message.add_theme_color_override("font_color", GOOD)
@@ -102,16 +92,26 @@ func _build() -> void:
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_message)
 	var close := Button.new()
-	close.text = "CLOSE  (ESC)"
+	close.text = "Close  ·  Esc"
 	close.pressed.connect(close_panel)
 	column.add_child(close)
 
 
-func open(next_mode: String = "rack") -> void:
+func open(next_mode: String = "portal") -> void:
+	var world = town.get("host") if is_instance_valid(town) else null
+	var run = world.get("roguelite") if is_instance_valid(world) else null
+	var field: bool = is_instance_valid(run) and run.is_running() and run.shop_level and not run.market_level
+	if next_mode == "rack" and not field:
+		return
 	mode = next_mode
+	for page: String in _pages:
+		_pages[page].visible = (page in ["rack", "abilities"]) if field else page == mode
 	visible = true
 	_message.text = ""
 	_refresh()
+	_scroll.scroll_vertical = 0
+	if mode != "portal" and _pages.has(mode):
+		(_pages[mode] as Button).grab_focus()
 
 
 func close_panel() -> void:
@@ -134,21 +134,22 @@ func _refresh() -> void:
 		child.queue_free()
 	var meta = _meta()
 	if meta == null:
-		_title.text = "THE LEDGER IS MISSING"
+		_frame.configure("Ledger unavailable", "scroll")
 		return
+	for page: String in _pages:
+		(_pages[page] as Button).theme_type_variation = &"PrimaryButton" if mode == page else &"Button"
 	match mode:
 		"portal":
-			_title.text = "THE START RUN PORTAL"
-			_subtitle.text = "Endless levels. A shop level stands right before every boss; the boss pays the keys the rack takes."
+			_frame.configure("The Waygate", "banner")
+			_subtitle.text = "Set out from Hearthstead"
 			_portal_rows(meta)
 		"abilities":
-			_title.text = "THE ABILITY BOOK"
-			_subtitle.text = ("Skills are found, not bought: an ABILITY chest pays "
-				+ "one. Equip an open skill on a body whose hands fit its family.")
+			_frame.configure("The Ability Book", "scroll")
+			_subtitle.text = "Find skills in ability chests. Equip them on a fighter whose weapon fits."
 			_ability_rows()
 		_:
-			_title.text = "THE WEAPON RACK"
-			_subtitle.text = "%d keys. Every weapon is here: press a locked row to open it into the stash and wear it." % int(meta.keys)
+			_frame.configure("The Field Armorer", "blade")
+			_subtitle.text = "%d banked keys  ·  Choose a weapon to wear it, or unlock a new one for its listed price." % int(meta.keys)
 			_rack_rows(meta)
 
 
@@ -168,7 +169,7 @@ func _button(text: String, colour: Color, callback: Callable, disabled: bool = f
 	var button := Button.new()
 	button.text = text
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.add_theme_color_override("font_color", colour)
+	button.add_theme_color_override("font_color", Ledger.BONE_DIM if colour == LOCKED else Ledger.BONE)
 	button.add_theme_font_size_override("font_size", 17)
 	button.custom_minimum_size = Vector2(0, 42)
 	button.disabled = disabled
@@ -232,57 +233,25 @@ func _rack_row(meta, slot: String, weapon_id: String, equipped_id: String) -> vo
 			BRASS if affordable else LOCKED, _unlock_and_bind.bind(slot, weapon_id))
 
 
-## Opening a piece is two bookings: the player's ledger pays the keys, and the
-## warband forges the piece into the shared stash - the inventory is the one place
-## a body can then pick it up from.
+## The same transaction decides both a row's price and whether it can be worn.
 func _unlock_and_bind(slot: String, weapon_id: String) -> void:
-	var meta = _meta()
-	if meta == null:
-		return
-	var result: Dictionary = meta.unlock_weapon(weapon_id)
-	if not bool(result.get("ok", false)):
-		_say(str(result.get("message", "")), false)
-		_refresh()
-		return
 	_bind(slot, weapon_id)
 
 
-## Wear the piece in the hand the run carries it in. In a run that is the run
-## director's call - the island's pair is re-read out of the kit and the rig is
-## re-dressed; in the town the warband's own `equip_hand` does it, and the body
-## the square stands up is dressed from the roster as any wardrobe change is.
+## Re-check the field stand on every press: a panel left open after the body
+## moved is not an armory. Guest purchases use the session's personal receipt.
 func _bind(slot: String, weapon_id: String) -> void:
-	var world = town.get("host") if town != null else null
-	if world == null:
-		_say("No world to carry that piece.", false)
-		_refresh()
-		return
-	# A piece the keys have opened is owed to the stash, once: an open row the
-	# ledger has not booked as forged is granted here - the inventory is always
-	# where the hand takes the piece from. A weapon the player has since worn and
-	# sold is not re-minted by pressing the row again.
-	var warband = world.get("warband")
-	var meta = _meta()
-	if warband != null and meta != null and meta.needs_forge(weapon_id):
-		if warband.stash.owns(weapon_id, warband.roster):
-			# A ledger from before the forge already has the piece: book it and
-			# mint no spare.
-			meta.mark_forged(weapon_id)
+	var world = town.host if town != null else null
+	var actor = world.controller.active_body() if world != null and world.controller != null else null
+	var result := {"ok": false, "message": "Approach the field armorer."}
+	if Weapons.slot_of(weapon_id) == slot and world != null and world.roguelite != null \
+			and world.roguelite.at_field_armorer(actor):
+		if world.warband.lent:
+			var session = world.flow.session if world.flow != null else null
+			if session != null and session.armory_use(actor, "field_armory_item:" + weapon_id):
+				result = {"ok": true, "message": "Waiting for the host."}
 		else:
-			var forged: Dictionary = warband.grant_gear(weapon_id)
-			if bool(forged.get("ok", false)):
-				meta.mark_forged(weapon_id)
-	var director = world.get("roguelite")
-	var result: Dictionary
-	if director != null and bool(director.is_running()):
-		result = director.rebind_hand(int(director.local_peer()), slot, weapon_id)
-	else:
-		var context := _ability_context()
-		var held = context.get("warband")
-		if held == null or int(context.get("merc", -1)) <= 0:
-			result = {"ok": false, "message": "No body stands on the rack ground."}
-		else:
-			result = held.equip_hand(int(context["merc"]), slot, weapon_id)
+			result = preload("res://scripts/warband/armory_quartermaster.gd").use(town, actor, weapon_id)
 	_say(str(result.get("message", "")), bool(result.get("ok", false)))
 	_refresh()
 
@@ -343,7 +312,7 @@ func _ability_rows() -> void:
 		equipped, AbilityRules.SLOT_COUNT], MUTED, 30)
 	var index := AbilityIndex.counts()
 	_row("%d active skills in this book  ·  %d ability upgrades live in the pool, not here." % [
-		int(index.active), int(index.upgrade)], MUTED, 28)
+		int(index.active), int(index.live_upgrade)], MUTED, 28)
 	_row("An ABILITY chest stands three skills and keeps one; the first chest of "
 		+ "every island is one. A skill is the run's: the island takes it back when "
 		+ "the band leaves, and no key buys one.", MUTED, 28)
@@ -414,19 +383,45 @@ func _portal_rows(meta) -> void:
 	var pair := _carried(context) if not context.is_empty() else {"ranged": "", "melee": ""}
 	var ranged_def: Dictionary = Weapons.get_weapon(str(pair.get("ranged", "")))
 	var melee_def: Dictionary = Weapons.get_weapon(str(pair.get("melee", "")))
-	_row("CARRYING  ·  %s  |  %s" % [
-		str(ranged_def.get("name", "empty hand")),
-		str(melee_def.get("name", "empty hand"))], INK, 26)
-	_row("The pair the portal carries is the kit the body is wearing: put a weapon " +
-"in its hands on the rack or the character page.", MUTED, 30)
-	_row("Every wave is a level. Every tenth level is a boss, and a shop level " +
-"stands right before it. The deepest band keeps the record.", MUTED, 44)
-	_row("Keys banked: %d  ·  runs fought: %d  ·  best level: %d" % [
-		int(meta.keys), int(meta.runs), int(meta.best_level)], MUTED, 24)
+	var route := TextureRect.new()
+	route.name = "DepartureWoodcut"
+	route.texture = ROUTE
+	route.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	route.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	route.custom_minimum_size.y = 112
+	route.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_body.add_child(route)
+	var place := VBoxContainer.new()
+	place.position = Vector2(24, 21)
+	place.add_theme_constant_override("separation", 0)
+	place.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	route.add_child(place)
+	var stage_label := Label.new()
+	stage_label.text = "FIRST FLOOR   /   WATCHERS"
+	stage_label.add_theme_font_size_override("font_size", 15)
+	stage_label.add_theme_color_override("font_color", Color("e1c190"))
+	place.add_child(stage_label)
+	var biome := Label.new()
+	biome.text = "The Briarwood"
+	biome.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	biome.add_theme_font_size_override("font_size", 36)
+	biome.add_theme_color_override("font_color", Ledger.BONE)
+	place.add_child(biome)
+	_row("Your kit   /   %s   ·   %s" % [str(ranged_def.get("name", "No ranged weapon")),
+		str(melee_def.get("name", "No melee weapon"))], INK, 32)
+	_row("Clear the wave. Open your chest, then choose one of three gates. Defeat a boss every tenth floor to earn armory keys.", MUTED, 52)
+	var record := "First expedition" if int(meta.runs) == 0 else "Best floor %d" % int(meta.best_level)
+	_row("%s   ·   %d banked keys" % [record, int(meta.keys)], GOOD, 28)
 	var world = town.get("host") if town != null else null
 	var director = world.get("roguelite") if world != null else null
 	var busy := director != null and bool(director.is_running())
-	_button("STEP INTO THE PORTAL  ·  BEGIN THE RUN", BRASS, _start_run, busy)
+	var depart := _button("Enter the Briarwood", BRASS, _start_run, busy)
+	depart.name = "Depart"
+	depart.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	depart.theme_type_variation = &"PrimaryButton"
+	depart.remove_theme_color_override("font_color")
+	if not busy:
+		depart.grab_focus()
 	if busy:
 		_row("A run is already live.", BLOOD, 24)
 

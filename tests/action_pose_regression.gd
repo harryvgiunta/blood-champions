@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Archer = preload("res://scripts/archer.gd")
+var support_skin := preload("res://tests/melee_skin_samples.gd").new()
 var failures := 0
 var checks := 0
 
@@ -26,10 +27,11 @@ func _test_chest(joints: Dictionary, _rig: Node3D) -> Vector3:
 	return (joints.left_shoulder+joints.right_shoulder)*0.5
 
 func check_two_hand_grip(rig: Node3D) -> void:
-	var handle_start: Vector3 = rig.active_sword.global_position
-	var handle_end: Vector3 = rig.active_sword.to_global(Vector3(0,0,0.31))
-	var nearest := Geometry3D.get_closest_point_to_segment(rig.bow_hand.global_position,handle_start,handle_end)
-	check(nearest.distance_to(rig.bow_hand.global_position)<0.035,"Greatsword support palm stays on the actual handle, not an unattached pose target")
+	# BowHand is the string weapon's grip marker, not a blade's support
+	# palm. Measure skinned pads against the actual hilt material instead.
+	var touch := support_skin.sample(rig, rig.active_sword, "l")
+	check(touch.x < 0.035 and touch.y < 0.0 and touch.z >= 0.068 and touch.z <= 0.31,
+		"Opposed support pads wrap the real greatsword hilt (gap %.3f, depth %.3f)" % [touch.x, touch.z])
 
 func check_overhead(rig: Node3D, size: int) -> void:
 	rig.set_weapon("sword")
@@ -114,6 +116,8 @@ func check_diagonal(rig: Node3D, size: int, variant: String, hand: String = "rig
 	var exit_forward := 0.0
 	var chain: Array[Dictionary] = []
 	var head_gaze := INF
+	var wrist_fold := 0.0
+	var knuckle: int = rig.skeleton.find_bone("middle_01_l" if hand == "left" else "middle_01_r")
 	for frame in int(ceil(duration*120.0))+1:
 		rig.advance_animation(1.0/120.0)
 		var joints: Dictionary = rig.get_joint_positions()
@@ -145,6 +149,12 @@ func check_diagonal(rig: Node3D, size: int, variant: String, hand: String = "rig
 			load_wrist_up = load_wrist.y-load_shoulder.y
 			load_wrist_forward = (load_wrist-load_shoulder).dot(swing_forward)
 		if time >= window.x and time <= window.y:
+			# A perfectly connected elbow and a tip following the correct arc
+			# can still leave the fingers pointing back up the forearm.
+			var wrist: Vector3 = joints[arm_side+"_wrist"]
+			var forearm: Vector3 = wrist-joints[arm_side+"_elbow"]
+			var palm: Vector3 = rig._bone_world(knuckle).origin-wrist
+			wrist_fold = maxf(wrist_fold,forearm.angle_to(palm))
 			lowest = minf(lowest,tip.y-rig.global_position.y)
 			highest = maxf(highest,tip.y-rig.global_position.y)
 			var left_bend: float = (joints.left_hip-joints.left_knee).angle_to(joints.left_ankle-joints.left_knee)
@@ -191,6 +201,8 @@ func check_diagonal(rig: Node3D, size: int, variant: String, hand: String = "rig
 				"tip":azimuth,
 				"hilt":(joints[arm_side+"_wrist"]-rig.global_position).dot(swing_right),
 			})
+	if size < 2 or dagger or hand == "left":
+		check(wrist_fold < deg_to_rad(110.0),"The striking palm does not fold back over a one-hand cut (%.0f deg, %s %s)" % [rad_to_deg(wrist_fold),hand,variant])
 	check(load_wrist_up>0.18,"The diagonal cocks the wrist above the shoulder before cutting (up %.3f, size %d %s %s)" % [load_wrist_up,size,hand,variant])
 	check(load_tip_forward<0.05,"The diagonal backswing loads the blade behind the body plane (tip %.3f, wrist up %.3f, size %d %s %s)" % [load_tip_forward,load_wrist_up,size,hand,variant])
 	var two_hand_load := size == 2 and hand == "right" and not dagger
@@ -321,6 +333,111 @@ func check_staff_precision(rig: Node3D) -> void:
 			lowest = minf(lowest,minf(base.y,tip.y))
 		check(lowest>(0.0 if variant=="overhead" else 0.5),"The staff %s keeps both shaft ends clear of the floor (lowest %.3f)" % [variant,lowest])
 		check(rig.phase=="READY","The staff %s recovers to ready" % variant)
+
+func check_staff_downward_thrust(rig: Node3D) -> void:
+	var floor_y := 2.0
+	rig.set_ground_sampler(func(_point: Vector3) -> float: return floor_y)
+	rig.set_weapon("sword")
+	rig.set_staff(0,true)
+	for grounded in [true,false]:
+		rig.position.y = floor_y if grounded else floor_y+4.0
+		rig.set_locomotion(Vector3.ZERO,grounded)
+		rig.aim_at(rig.global_position+Vector3(0,-3.5,-1.5))
+		rig.advance_animation(0.5)
+		check(rig.begin_melee("right","stab"),"The staff can thrust down from the ground or in the air")
+		var window: Vector2 = rig._melee_window("right")
+		rig.advance_animation(window.x)
+		var deepest_below_feet := -INF
+		for sample in 5:
+			if sample > 0:
+				rig.advance_animation((window.y-window.x)/4.0)
+			var tip: Vector3 = rig.get_blade_tip("right")
+			var base: Vector3 = rig.get_blade_base("right")
+			check(minf(tip.y,base.y) >= floor_y+0.079,"The downward staff clears the floor during the active thrust")
+			if not grounded:
+				var joints: Dictionary = rig.get_joint_positions()
+				deepest_below_feet = maxf(deepest_below_feet,minf(joints.left_foot.y,joints.right_foot.y)-tip.y)
+				var grip: Transform3D = rig._bone_world(rig._arms[1][2])*rig._sword_grip
+				check(rig.active_staff.global_position.distance_to(grip.origin)<0.002,"The airborne thrust keeps its authored end grip instead of retracting the shaft")
+		if not grounded:
+			check(deepest_below_feet>0.05,"The airborne staff strikes below both soles (%.3f m)" % deepest_below_feet)
+		rig.advance_animation(rig.melee_seconds("right"))
+	rig.set_staff(0,false)
+	rig.set_ground_sampler(Callable())
+	rig.position.y = 0.0
+
+func check_scaled_diagonal(rig: Node3D, height: float) -> void:
+	rig.set_locomotion(Vector3.ZERO,true)
+	rig.aim_at(rig.global_position+Vector3(0,1.2,-10))
+	rig.set_weapon("sword")
+	rig.set_sword(0)
+	rig.set_body_height(height)
+	rig.advance_animation(0.5)
+	var length_world := float(Archer.SWORD_DATA[0].length)*height
+	check(rig.begin_melee("right","diagonal_right"),"The %.2fx ranger starts a shortsword cut" % height)
+	# Include partial takeover, the fully solved strike, release, and the first ready pose.
+	for frame in int(ceil(rig.melee_seconds("right")*120.0))+2:
+		rig.advance_animation(1.0/120.0)
+		var wrist: Transform3D = rig._bone_world(rig._arms[1][2])
+		var span: float = rig.get_blade_base("right").distance_to(rig.get_blade_tip("right"))
+		check(wrist.basis.get_scale().distance_to(Vector3.ONE*height)<0.002,
+			"The %.2fx wrist keeps its world scale at frame %d" % [height,frame])
+		check(absf(span-length_world)<0.002 and rig.active_sword.visible,
+			"The socketed shortsword spans %.3f m, not %.3f m, at frame %d" % [length_world,span,frame])
+
+## Read actual sockets and soles, not timeline keys. A relabelled overhead,
+## an arm-only action or a replica silently falling back to MELEE must fail.
+func check_technique(rig: Archer, replica: Archer, size: int, height: float) -> void:
+	var hew := size == 2
+	var variant := "hewing_cut" if hew else "rising_return"
+	for body in [rig,replica]:
+		body.set_weapon("sword")
+		body.set_sword(size)
+		body.set_body_height(height)
+		body.set_locomotion(Vector3.ZERO,true)
+		body.aim_at(Vector3(0,1.2,-10))
+		body.advance_animation(0.5)
+	check(rig.begin_melee("right",variant),"The equipped grip accepts %s" % variant)
+	var stance := rig.get_joint_positions()
+	var duration := rig.melee_seconds("right")
+	var load_tip := Vector3.ZERO
+	var exit_tip := Vector3.ZERO
+	var max_slip := 0.0
+	var max_reach := 0.0
+	for frame in range(1,101):
+		rig.advance_animation(duration/100.0)
+		replica.advance_animation(duration/100.0)
+		if frame == 1 or frame % 5 == 0:
+			replica.apply_animation_state(rig.pack_animation_state(rig.get_animation_state()))
+		var joints := rig.get_joint_positions()
+		for side in ["left","right"]:
+			var sole: Vector3 = joints[side+"_foot"]
+			max_slip = maxf(max_slip,sole.distance_to(stance[side+"_foot"]))
+		if frame == 32:
+			load_tip = rig.get_blade_tip()
+		if frame == 66:
+			exit_tip = rig.get_blade_tip()
+		if frame in [40,50,60]:
+			check(replica.melee_variant("right") == variant and replica.in_strike_window(),
+				"The packed phase restores %s in contact, not overhead" % variant)
+			check(replica.get_blade_tip().distance_to(rig.get_blade_tip()) < 0.035*height,
+				"%s replica and host show the same physical strike" % variant)
+		if frame >= 32 and frame <= 66:
+			for side in (["left","right"] if hew else ["right"]):
+				var shoulder: Vector3 = joints[side+"_shoulder"]
+				var elbow: Vector3 = joints[side+"_elbow"]
+				var wrist: Vector3 = joints[side+"_wrist"]
+				max_reach = maxf(max_reach,shoulder.distance_to(wrist)/(
+					shoulder.distance_to(elbow)+elbow.distance_to(wrist)))
+			if hew:
+				check_two_hand_grip(rig)
+	var rise := (exit_tip.y-load_tip.y)/height
+	var cross := (exit_tip-load_tip).dot(rig.global_basis.x)/height
+	check(rise < -1.0 and cross > 0.65 if hew else rise > 0.75 and cross < -0.65,
+		"%s %sx: live steel crosses the front on its authored incline (up %.2f, across %.2f)" % [variant,height,rise,cross])
+	check(max_slip < 0.055*height,"%s planted stance, max sole travel %.3f" % [variant,max_slip])
+	check(max_reach < 0.97,"%s keeps bend room in every striking elbow (%.3f)" % [variant,max_reach])
+	check(rig.phase == "READY" and replica.phase == "READY","The technique returns both bodies to carry")
 
 func check_running(rig: Node3D, weapon: String, size: int) -> void:
 	rig.set_weapon(weapon)
@@ -523,6 +640,7 @@ func run() -> void:
 	root.add_child(holder)
 	var rig := Archer.new()
 	holder.add_child(rig)
+	support_skin.bind(rig)
 	rig.set_physics_process(false)
 	rig.aim_at(Vector3(0,1.2,-10))
 	for size in 3:
@@ -562,6 +680,14 @@ func run() -> void:
 	check_guard(rig,2)
 	check_guard(rig,4)
 	check_run_carry(rig)
+	check_staff_downward_thrust(rig)
+	var replica := Archer.new()
+	holder.add_child(replica)
+	replica.set_physics_process(false)
+	for height in [0.86,1.14]:
+		check_scaled_diagonal(rig,height)
+		for size in [0,2]:
+			check_technique(rig,replica,size,height)
 	check_cover_poses(holder)
 	holder.queue_free()
 	await process_frame

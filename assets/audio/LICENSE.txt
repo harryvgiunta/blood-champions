@@ -1,8 +1,10 @@
 IRONWOOD AUDIO — LICENSE AND PROVENANCE
 
-The music and the combat one-shots under assets/audio/sfx were produced by the
-project from the recordings listed in docs/audio.md ("Slicing"). The spoken
-lines under assets/audio/voice are cut from the two Freesound recordings below.
+The original synthesized combat, spell, brood and relic bank is in sfx/forge.
+See sfx/forge/PROVENANCE.txt for its generation recipe; it contains no recordings
+or samples from other games. The legacy combat one-shots are sliced recordings;
+see docs/audio.md ("Slicing"). The spoken lines under assets/audio/voice are cut
+from the two Freesound recordings below.
 
 Both recordings are Creative Commons Attribution 4.0 International (CC BY 4.0):
 https://creativecommons.org/licenses/by/4.0/
@@ -38,7 +40,7 @@ masters from the URLs above, so the tree is reproducible without an account.
 
 THIRD-PARTY SOUND SOURCES — THE ONE-SHOTS
 
-The combat one-shots under assets/audio/sfx are slices of the nine Freesound
+The legacy one-shots outside sfx/forge are slices of the nine Freesound
 recordings listed in docs/audio.md ("Slicing"), which records every window and
 every output file. Two of the nine are licensed CC BY, and the credits below are
 required wherever this game is distributed, a commercial build included:

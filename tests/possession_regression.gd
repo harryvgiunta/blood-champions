@@ -153,6 +153,21 @@ func run() -> void:
 	check_server_apply(warband, controller, merc_ids)
 	await check_live_input(warband, controller, merc_ids)
 	await check_wire_movement(warband, controller, merc_ids)
+	await check_moving_camera(controller, merc_ids[6])
+	# A retired body's arrows keep the retired source even after a new hire
+	# enters a now-shorter field. No live neighbour owns the old shots.
+	var outgoing = controller.body_of(merc_ids[2])
+	if is_instance_valid(outgoing):
+		var old_source: int = outgoing.slot
+		outgoing.queue_free()
+		await process_frame
+		var new_id: int = warband.add_mercenary("Replacement", KITS[2])
+		var recruits: Array = controller.spawn_mercenaries([Vector3(8, 0, 6)] as Array[Vector3], true, [new_id])
+		check(recruits.size() == 1 and int(recruits[0].combat.source_id) != old_source,
+			"a replacement never inherits a dismissed body's impacts")
+		var sources := {}
+		for member in controller.bodies(): sources[int(member.slot)] = true
+		check(sources.size() == controller.bodies().size(), "sources stay unique after a mid-party dismissal")
 
 	_remove_test_save()
 	print("POSSESSION_REGRESSION checks=", checks, " failures=", failures)
@@ -319,8 +334,16 @@ func check_camera(warband, controller, merc_ids: Array[int]) -> void:
 	check(controller.camera_rig.active_body() == target, "a swoop retargets immediately")
 	check(controller.camera_rig.camera.global_position.distance_to(controller.camera_rig.follow_point()) > 0.5,
 		"the swoop has not arrived on its first frame")
+	var arc_start: Vector3 = controller.camera_rig.camera.global_position
+	var arc_end: Vector3 = controller.camera_rig.follow_point()
 	for frame in 14:
 		controller.camera_rig.update(0.035)
+		if frame == 4:
+			check(controller.camera_rig.camera.global_position.distance_to(arc_start.lerp(arc_end, 0.5)) < 0.08,
+				"halfway through a clear swap the eye has crossed half the gap")
+		if frame == 8:
+			check(controller.camera_rig.camera.global_position.distance_to(arc_end) < 0.04 * arc_start.distance_to(arc_end),
+				"the last tenth of the swap is a soft landing, not a catch-up frame")
 	var settled: Vector3 = controller.camera_rig.camera.global_position
 	check(settled.distance_to(controller.camera_rig.follow_point()) <= 1.0,
 		"the swoop ends on the follow point, %.2f m away" % settled.distance_to(controller.camera_rig.follow_point()))
@@ -678,3 +701,81 @@ func check_wire_movement(warband, controller, merc_ids: Array[int]) -> void:
 	check(actor.global_position.distance_to(after_step) < 0.000001,
 		"a second physics_step in the same tick does nothing")
 	controller.auto_simulate = true
+
+## Render both timelines against the real controller's 60 Hz integration. Drive
+## draw time explicitly so a headless machine needn't have a 144 Hz display.
+func check_moving_camera(controller: Controller, merc_id: int) -> void:
+	var rig := controller.camera_rig
+	var body := controller.active_actor
+	var start := Vector3(0, body.global_position.y, -12)
+	var rest_fov := rig.camera.fov
+	controller.input_enabled = false
+	rig.set_process(false)
+	var peaks: Array[float] = []
+	for hz: int in [60, 144]:
+		body.global_position = start
+		body.velocity = Vector3.ZERO
+		rig.yaw = 0.0
+		rig.pitch = PossessionCamera.FOLLOW_PITCH
+		rig.follow(body, true)
+		var resting_offset_z := rig.camera.global_position.z - body.global_position.z
+		var frame := 1
+		var worst_stride_error := 0.0
+		var largest_fov_step := 0.0
+		var last_eye := rig.camera.global_position
+		var last_fov := rig.camera.fov
+		for tick in 120:
+			var sprint := tick < 60
+			var before := body.global_position
+			controller.apply_move(merc_id, Vector2.UP if sprint else Vector2.ZERO, sprint)
+			await physics_frame
+			var step_z := body.global_position.z - before.z
+			while frame * 60 <= (tick + 1) * hz:
+				var fraction := float(frame * 60 - tick * hz) / hz
+				rig._present(1.0 / hz, fraction)
+				var eye := rig.camera.global_position
+				if tick >= 30 and tick < 59:
+					# A sprint at cruise should advance on *every* draw, even
+					# when there are three draws between two capsule positions.
+					var expected := step_z * 60.0 / hz
+					worst_stride_error = maxf(worst_stride_error, absf(eye.z - last_eye.z - expected))
+				largest_fov_step = maxf(largest_fov_step, absf(rig.camera.fov - last_fov))
+				last_eye = eye
+				last_fov = rig.camera.fov
+				frame += 1
+			if tick == 59:
+				check(body.global_position.z < start.z - 4.0, "the camera rode a real ground sprint")
+				peaks.append(rig.camera.fov)
+				var lead_z := rig.camera.global_position.z - body.global_position.z - resting_offset_z
+				check(lead_z < -0.12 and lead_z > -0.4,
+					"the sprint frames a little ground ahead, without trailing the body at %d Hz" % hz)
+				# Warp after simulation, before the next draw. No journey via
+				# the old shoulder, or one-frame FOV reset across the cut.
+				body.global_position.x += 12.0
+				rig._present(1.0 / hz, 0.25)
+				check(absf(rig.camera.global_position.x - last_eye.x - 12.0) < 0.02,
+					"a warp reseeds the eye on its first draw at %d Hz" % hz)
+				check(absf(rig.camera.fov - last_fov) < 0.25, "a warp doesn't pulse the lens")
+				last_eye = rig.camera.global_position
+				last_fov = rig.camera.fov
+		check(worst_stride_error < 0.005, "%d Hz stride error %.4f m" % [hz, worst_stride_error])
+		check(peaks.back() > rest_fov + 2.0 and peaks.back() < rest_fov + 4.5,
+			"sustained sprint widens the adopted lens modestly at %d Hz" % hz)
+		check(absf(rig.camera.fov - rest_fov) < 0.2 and largest_fov_step < 0.25,
+			"the lens opens and settles without pulses at %d Hz" % hz)
+	check(absf(peaks[0] - peaks[1]) < 0.1, "sprint framing agrees at 60 and 144 Hz")
+	# Smaller than CUT_DISTANCE: it is the real blink, not a distance trick,
+	# that tells the follow eye to throw away its pre-integration endpoint.
+	rig.begin_physics_step()
+	var destination := body.global_position+Vector3.RIGHT*0.65
+	body.teleport_to(destination,body.rig.global_rotation.y)
+	rig._present(1.0/144.0,0.1)
+	var blink_error := destination.distance_to(rig._draw_feet)
+	check(blink_error < 0.001,"A 0.65 m blink at interpolation fraction .1 cuts the feet (%.5f m)" % blink_error)
+	rig.rotate_view(0.8, -0.2)
+	var ray := rig.aim_ray()
+	var direction: Vector3 = ray.direction
+	check(direction.dot(-rig._back()) > 0.9999 and rig.camera.global_position.is_equal_approx(ray.origin),
+		"a shot after mouse motion gets the new centre ray without waiting for a draw")
+	rig.set_process(true)
+	controller.input_enabled = true

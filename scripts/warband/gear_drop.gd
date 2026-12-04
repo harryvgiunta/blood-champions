@@ -1,57 +1,41 @@
 class_name WarbandGearDrop
 extends RefCounted
-## What a body lets go of when it goes down, and where it lands.
+## What a fallen enemy lets go of, and the one kit a death takes off the books.
 ##
-## One rule for both sides of a fight: a body that hits the floor drops what it
-## was *holding*. Worn gear stays worn - a shield is strapped on, but it is still
-## in the hand - so the two hand slots empty, the roster is the ground truth for
-## what a body wears, and the piece is put in the world rather than booked into
-## the shared stash. A dropped piece is on the floor, not owned by the warband: it
-## has to be picked back up with `K`, or walked to by a squadmate.
+## A warband body keeps its gear: a mercenary who goes down or dies wears what he
+## wore, the roster is the ground truth for it, and nothing of his ever lies in
+## the dirt (`WorldScene._on_body_killed`). The one kit that leaves with a body is
+## a bought recruit's, which was sold locked to him (`strip_kit`).
 ##
-## Enemies answer the same question through `take_weapon_item()`, which strips the
+## Enemies answer the other question through `take_weapon_item()`, which strips the
 ## model's own hand at the same time, so what a player sees is what a blade on the
 ## dirt is worth.
 
-## The hand slots, in the order a body lets go of them: the off hand first, so a
-## blade is the last thing to leave.
-const DROP_SLOTS := ["off", "main"]
-## Everything the roster can dress a body in, in the order a corpse gives it up:
-## the steel first, then the worn plates. A hireling's death lets go of all of it
-## (`strip_kit`), so the reap that erases his name has nothing left to book back
-## into the shared stash and the kit stays the grave's.
+## Everything the roster can dress a body in, in the order a recruit gives it up:
+## the steel first, then the worn plates. A recruit's kit was sold with the body,
+## so the reap that erases his name must find nothing to book into the shared
+## stash.
 const KIT_SLOTS := ["off", "main", "head", "chest", "hands", "legs", "feet"]
 ## How far off the body a dropped piece lands. Far enough not to be inside the
 ## capsule the corpse leaves behind, close enough to read as "beside it".
 const DROP_OFFSET := 0.55
 
-## Empty a mercenary's hands and answer the pieces that fell, off hand first.
-## Nothing is added to the stash here: the caller puts each piece in the world,
-## and the warband's worth drops by exactly what is lying in the dirt.
-static func strip_hands(warband, merc_id: int) -> Array[String]:
-	return _strip(warband, merc_id, DROP_SLOTS)
-
-## Empty everything a mercenary is dressed in and answer the pieces. The fall's
-## rule is `strip_hands` (a shield is still strapped on); this is the death's, for
-## a body whose loss is the band's: the worn plates leave the record with the
-## steel, so nothing the man was carrying survives him on the books.
+## Empty everything a recruit is dressed in and answer the pieces. Nothing is put
+## in the world and nothing reaches the stash: his kit was the price of the body,
+## and it is the grave's.
 static func strip_kit(warband, merc_id: int) -> Array[String]:
-	return _strip(warband, merc_id, KIT_SLOTS)
-
-static func _strip(warband, merc_id: int, slots: Array) -> Array[String]:
 	var out: Array[String] = []
 	if warband == null or not is_instance_valid(warband) or merc_id <= 0:
 		return out
-	for slot in slots:
+	for slot in KIT_SLOTS:
 		var item_id: String = warband.roster.unequip(merc_id, slot)
 		if not item_id.is_empty():
 			out.append(item_id)
 	return out
 
-## The catalog pieces in a mob's hands, taken out of it - the off hand first, the
-## way a warband body lets go of its own (`strip_hands`). Answers "" entries for a
-## body with empty hands, for one that is already gone, and for a kind of body that
-## does not carry catalog gear at all.
+## The catalog pieces in a mob's hands, taken out of it - the off hand first.
+## Answers "" entries for a body with empty hands, for one that is already gone,
+## and for a kind of body that does not carry catalog gear at all.
 static func strip_enemy_hand(enemy, off: bool) -> String:
 	if not is_instance_valid(enemy):
 		return ""

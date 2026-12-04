@@ -23,7 +23,7 @@ const WORLD_MASK := 1
 const EYE_HEIGHT := 1.65
 ## Default orbit: behind and above the body, close enough to read a blade.
 const FOLLOW_DISTANCE := 4.4
-const FOLLOW_PITCH := 0.26
+const FOLLOW_PITCH := 0.19 # frame the path ahead at rest, not just the fighter's boots
 ## The eye rides a shoulder, not the spine: the frontier's 0.70 m, so the reticle
 ## and the body's own head are never the same point on screen.
 const SHOULDER_OFFSET := 0.70
@@ -57,8 +57,14 @@ const BOOM_OUT_RATE := 3.5
 const MIN_HEIGHT := 0.9
 ## Default length of the body-to-body arc.
 const SWOOP_SECONDS := 0.35
-## How fast the camera closes the last metres of ordinary follow.
-const FOLLOW_RATE := 16.0
+## Larger than ordinary travel in one simulation tick, including a dodge.
+## Don't show the stretch of level crossed by a blink or a respawn.
+const CUT_DISTANCE := 2.0
+## Sustained ground travel opens a little room in front of the fighter. Both
+## effects settle over a fraction of a second, never on a footfall or key edge.
+const SPRINT_LEAD := 0.28
+const SPRINT_FOV := 3.5
+const FRAMING_RATE := 3.5
 ## Ctrl + the wheel: one notch shortens or lengthens the boom by this factor, so
 ## five notches roughly halve or double the distance and a flick of the wheel is
 ## a readable change rather than a crawl.
@@ -90,15 +96,26 @@ var _target: Actor
 var _swooping := false
 ## The current smoothed boom length, -1 until the first frame resolves one.
 var _boom := -1.0
-## The frame delta the last `update()` was given, so `_resolved` can ease on the
-## same clock the caller uses (it is also called from `follow_point()`).
-var _delta := 1.0 / 60.0
+var _prior_feet := Vector3.ZERO
+var _draw_feet := Vector3.ZERO
+var _has_physics_sample := false
+var _last_gait_cut := -1
+var _lead := Vector3.ZERO
+var _rest_fov := 59.0
+var _view_dirty := false
 var _swoop_from := Vector3.ZERO
 var _swoop_left := 0.0
 var _swoop_total := 0.0
 var _query := PhysicsRayQueryParameters3D.new()
+var _obstacle_tick := -1
+var _obstacle_body := RID()
+var _obstacle_from := Vector3.INF
+var _obstacle_to := Vector3.INF
+var _free_length := 0.0
 
 func _ready() -> void:
+	# A watched replica already interpolates itself in _process (priority 0).
+	process_priority = 1
 	_ensure_camera()
 
 ## The eye's own clock: one step per drawn frame, which is what `update` is for.
@@ -120,6 +137,7 @@ func adopt(node: Camera3D) -> void:
 		camera.current = false
 		remove_child(camera)
 		camera.queue_free()
+	_rest_fov = node.fov
 	if node.get_parent() == self:
 		camera = node
 		node.current = true
@@ -141,23 +159,18 @@ func has_target() -> bool:
 ## Ride `body`. `snap` is for the first body of a session and for scene
 ## hand-offs; every later change is an arc, which is the whole idea.
 func follow(body: Actor, snap: bool = false) -> void:
-	_target = body if is_instance_valid(body) else null
-	_swooping = false
-	_ensure_camera()
-	if _target == null:
-		return
-	if snap:
-		_place(_resolved(_shoulder()))
-	else:
+	if not snap:
 		swoop_to(body)
+		return
+	_ride(body)
+	if _target != null:
+		_present_orbit(0.0)
 
 ## Arc from wherever the eye is now to the new body's shoulder in `seconds`,
 ## eased so the move accelerates out of the old body and settles into the new.
 func swoop_to(body: Actor, seconds: float = SWOOP_SECONDS) -> void:
-	_ensure_camera()
-	_target = body if is_instance_valid(body) else null
+	_ride(body)
 	if _target == null:
-		_swooping = false
 		return
 	_swoop_from = _camera_position()
 	_swoop_total = maxf(seconds, 0.001)
@@ -166,7 +179,19 @@ func swoop_to(body: Actor, seconds: float = SWOOP_SECONDS) -> void:
 	# A zero-length request still has to land, and land out of geometry.
 	if seconds <= 0.0:
 		_swooping = false
-		_place(_resolved(_shoulder()))
+		_present_orbit(0.0)
+
+func _ride(body: Actor) -> void:
+	_ensure_camera()
+	_target = body if is_instance_valid(body) else null
+	_swooping = false
+	_has_physics_sample = false
+	_lead = Vector3.ZERO
+	_boom = -1.0
+	if _target != null:
+		_draw_feet = _target.global_position
+		_prior_feet = _draw_feet
+		_last_gait_cut = _target.rig.locomotion_cut if is_instance_valid(_target.rig) else -1
 
 ## Stop riding anything: the soul is between bodies (spectating, dead, no body
 ## left). The camera holds its last frame so the world does not jump.
@@ -210,6 +235,10 @@ func boom_length() -> float:
 func rotate_view(delta_yaw: float, delta_pitch: float) -> void:
 	yaw = wrapf(yaw + delta_yaw, -PI, PI)
 	pitch = clampf(pitch + delta_pitch, LOOK_UP, LOOK_DOWN)
+	# A release in the same input batch must see the turn too. Defer the
+	# occlusion probe until the view is actually read or drawn.
+	_view_dirty = true
+	_look()
 
 ## The arc and the follow both run from here, once per drawn frame.
 ##
@@ -220,42 +249,93 @@ func rotate_view(delta_yaw: float, delta_pitch: float) -> void:
 ## moving between physics steps. Writing it here also puts mouse look on the same
 ## clock as the mouse: `rotate_view` is fed by input events, and the basis that
 ## answers them is built on the next drawn frame instead of the next physics one.
-## The body itself still simulates at 60 Hz, so the easing below (`FOLLOW_RATE`)
-## is what carries the eye across the gaps between its steps.
+## Only the body's translation interpolates. The orbit itself follows the mouse
+## exactly; easing the whole eye would drag it sideways on every turn.
 func update(delta: float) -> void:
-	_delta = clampf(delta, 0.0, 0.1)
+	_present(delta, Engine.get_physics_interpolation_fraction())
+
+## Called by the controller before integration (also for a guest's prediction).
+## Keep the actual transform in the simulation; the endpoint is read live so a
+## correction or teleport after the step is visible on the very next draw.
+func begin_physics_step() -> void:
+	if active_body() == null:
+		return
+	var feet := _target.global_position
+	if _prior_feet.distance_squared_to(feet) > CUT_DISTANCE * CUT_DISTANCE:
+		_cut_to(feet)
+	_prior_feet = feet
+	_has_physics_sample = _target.authoritative or _target.prediction_active()
+
+func _cut_to(feet: Vector3) -> void:
+	_prior_feet = feet
+	_draw_feet = feet
+	_lead = Vector3.ZERO
+	_boom = -1.0
+	_swooping = false
+
+func _present(delta: float, fraction: float) -> void:
 	_ensure_camera()
 	if camera == null:
 		return
 	if active_body() == null:
 		_swooping = false
 		return
-	_offset = lerpf(_offset, float(side) * SHOULDER_OFFSET,
-		1.0 - exp(-SWAP_RATE * clampf(delta, 0.0, 0.1)))
+	var feet := _target.global_position
+	var previous := _prior_feet if _has_physics_sample else _draw_feet
+	# A known blink can be shorter than the catch-all distance threshold.
+	var gait_cut: int = _target.rig.locomotion_cut if is_instance_valid(_target.rig) else -1
+	if gait_cut != _last_gait_cut or previous.distance_squared_to(feet) > CUT_DISTANCE * CUT_DISTANCE:
+		_cut_to(feet)
+	_last_gait_cut = gait_cut
+	_draw_feet = _prior_feet.lerp(feet, clampf(fraction, 0.0, 1.0)) if _has_physics_sample else feet
+	_update_framing(delta)
+	_offset = lerpf(_offset, float(side) * SHOULDER_OFFSET, 1.0 - exp(-SWAP_RATE * delta))
 	if _swooping:
 		_swoop_left = maxf(0.0, _swoop_left - delta)
+		_swooping = _swoop_left > 0.0
+	_present_orbit(delta)
+
+func _update_framing(delta: float) -> void:
+	var travel := Vector3.ZERO
+	if _has_physics_sample and _target._last_running and _target.is_on_floor() \
+			and _target.alive and not _target.downed and not _target.cover.active \
+			and not (_target.roll.active or _target.dodge.active or _target.slide.active or _target.ability.active):
+		# Actual ground covered, not requested velocity: holding sprint into a
+		# wall, climbing back from a teleport, or running on the spot adds no FOV.
+		travel = _target.global_position - _prior_feet
+		travel.y = 0.0
+	var speed := travel.length() / maxf(_target.get_physics_process_delta_time(), 0.0001)
+	var amount := smoothstep(2.0, Actor.WALK_SPEED, speed)
+	var weight := 1.0 - exp(-FRAMING_RATE * delta)
+	_lead = _lead.lerp(travel.normalized() * SPRINT_LEAD * amount, weight)
+	var wanted_fov := _rest_fov + SPRINT_FOV * amount
+	if camera.fov != wanted_fov:
+		camera.fov = wanted_fov if absf(camera.fov - wanted_fov) < 0.001 \
+			else lerpf(camera.fov, wanted_fov, weight)
+
+func _present_orbit(delta: float) -> void:
+	var point := _resolved(_shoulder(), delta)
+	if _swooping:
 		var travelled := 1.0 - (_swoop_left / _swoop_total)
 		var eased := travelled * travelled * (3.0 - 2.0 * travelled)
-		var point := _resolved(_swoop_from.lerp(follow_point(), eased))
-		# Same frame the arc lands, it is already the settled shoulder.
-		if _swoop_left <= 0.0:
-			_swooping = false
-			point = _resolved(_shoulder())
-		_place(point)
-	else:
-		var point := _resolved(_shoulder())
-		_place(_camera_position().lerp(point, 1.0 - exp(-FOLLOW_RATE * delta)))
+		# A crossing has its own distance, not the shoulder's spring length.
+		# Probe it without writing that length back into the next shoulder solve.
+		point = _resolved(_swoop_from.lerp(point, eased), delta, false)
+	_place(point)
 	_look()
+	_view_dirty = false
 
 ## Where the eye settles for the body it rides right now, after occlusion.
 func follow_point() -> Vector3:
-	return _resolved(_shoulder())
+	return _resolved(_shoulder(), 0.0)
 
 ## The centre ray of the view, which is the possessed body's aim. Projected
 ## through the screen centre rather than read off the camera basis, so the ray and
 ## the drawn reticle are the same line by construction - a shoulder offset, a
 ## different viewport or a zoom cannot desync them.
 func aim_ray() -> Dictionary:
+	if _view_dirty and active_body() != null:
+		_present_orbit(0.0)
 	var cam := camera
 	if cam == null or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return {"origin": global_position, "direction": -global_basis.z}
@@ -316,7 +396,7 @@ func _focus_point() -> Vector3:
 	var height := EYE_HEIGHT
 	if body.has_method("body_scale"):
 		height *= float(body.body_scale())
-	return body.global_position + Vector3.UP * height
+	return _draw_feet + Vector3.UP * height
 
 ## The eye's wanted position: the orbit distance back along `back`, then the
 ## shoulder offset across it, before occlusion. The distance is the zoomed boom, so
@@ -324,12 +404,12 @@ func _focus_point() -> Vector3:
 func _shoulder() -> Vector3:
 	var back := _back()
 	var right := Vector3(back.z, 0.0, -back.x).normalized()
-	return _focus_point() + back * boom_length() + right * _offset
+	return _focus_point() + back * boom_length() + right * _offset + _lead
 
 ## Pull a wanted eye position out of geometry. The ray runs from the focus to
 ## the wanted point so a wall between the two shortens the boom instead of
 ## letting the camera see through it.
-func _resolved(wanted: Vector3) -> Vector3:
+func _resolved(wanted: Vector3, delta: float, ease_boom: bool = true) -> Vector3:
 	var body := active_body()
 	if body == null or not is_inside_tree():
 		return wanted
@@ -337,27 +417,38 @@ func _resolved(wanted: Vector3) -> Vector3:
 	if space == null:
 		return wanted
 	var anchor := _focus_point()
-	_query.from = anchor
-	_query.to = wanted
-	_query.collision_mask = WORLD_MASK
-	var excluded: Array[RID] = [body.get_rid()]
-	_query.exclude = excluded
-	var hit := space.intersect_ray(_query)
+	# The world can change every physics tick, and a mouse turn can change the
+	# ray between ticks. Only reuse the answer when *both* are unchanged; the
+	# spring below still advances on every drawn frame.
+	var tick := Engine.get_physics_frames()
 	var wanted_length := anchor.distance_to(wanted)
-	var free_length := wanted_length
-	if not hit.is_empty():
-		free_length = anchor.distance_to(hit.position) - SURFACE_MARGIN
-		free_length = clampf(free_length, MIN_DISTANCE, maxf(MIN_DISTANCE, wanted_length))
-	if _boom < 0.0:
-		_boom = free_length
-	else:
-		var rate := BOOM_IN_RATE if free_length < _boom else BOOM_OUT_RATE
-		_boom = move_toward(_boom, free_length, rate * _delta)
+	if tick != _obstacle_tick or body.get_rid() != _obstacle_body \
+			or anchor != _obstacle_from or wanted != _obstacle_to:
+		_obstacle_tick = tick
+		_obstacle_from = anchor
+		_obstacle_to = wanted
+		if body.get_rid() != _obstacle_body:
+			_obstacle_body = body.get_rid()
+			_query.exclude = [_obstacle_body]
+		_query.from = anchor
+		_query.to = wanted
+		_query.collision_mask = WORLD_MASK
+		var hit := space.intersect_ray(_query)
+		_free_length = wanted_length if hit.is_empty() else clampf(
+			anchor.distance_to(hit.position) - SURFACE_MARGIN, MIN_DISTANCE, maxf(MIN_DISTANCE, wanted_length))
+	var free_length := _free_length
+	if ease_boom:
+		if _boom < 0.0:
+			_boom = free_length
+		else:
+			var rate := BOOM_IN_RATE if free_length < _boom else BOOM_OUT_RATE
+			_boom = move_toward(_boom, free_length, rate * minf(delta, 0.1))
+		free_length = _boom
 	var direction: Vector3 = (wanted - anchor).normalized() if wanted_length > 0.0001 \
 		else Vector3.BACK
-	var point: Vector3 = anchor + direction * _boom
+	var point: Vector3 = anchor + direction * free_length
 	# A boom pulled flat against the ground would look through the body's knees.
-	point.y = maxf(point.y, body.global_position.y + MIN_HEIGHT)
+	point.y = maxf(point.y, _draw_feet.y + MIN_HEIGHT)
 	return _off_body(body, point)
 
 
@@ -370,7 +461,7 @@ func _resolved(wanted: Vector3) -> Vector3:
 ## "through your own legs". The slide is probed against the world at the eye's own
 ## height: standing with a trunk at your back must not push the eye into it.
 func _off_body(body: Actor, point: Vector3) -> Vector3:
-	var feet := body.global_position
+	var feet := _draw_feet
 	var height := EYE_HEIGHT
 	if body.has_method("body_scale"):
 		height *= float(body.body_scale())
@@ -390,7 +481,6 @@ func _off_body(body: Actor, point: Vector3) -> Vector3:
 	_query.from = base + out * 0.10
 	_query.to = base + out * BODY_STANDOFF
 	_query.collision_mask = WORLD_MASK
-	_query.exclude = [body.get_rid()]
 	var space := get_world_3d().direct_space_state
 	if space == null or not space.intersect_ray(_query).is_empty():
 		return point

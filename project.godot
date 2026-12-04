@@ -6,6 +6,10 @@ config/version="0.1.0"
 run/main_scene="res://title.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/description="Blood Champions: spawn into the town, kit up at the rack, and run endless levels. A boss every tenth level pays the keys that open the armory."
+config/icon="res://assets/ui/champions_crest.png"
+boot_splash/bg_color=Color(0.055, 0.09, 0.095, 1)
+boot_splash/image="res://assets/ui/champions_crest.png"
+boot_splash/fullsize=false
 
 [autoload]
 Log="*res://scripts/log.gd"
@@ -34,10 +38,26 @@ window/size/resizable=true
 ; all counted in these ticks, so a 144 Hz client and a 60 Hz host must agree.
 common/physics_ticks_per_second=60
 
+[editor]
+; The 4.7.2 headless importer can corrupt the concurrent audio import queue
+; on a clean checkout. Imports run at setup only, never in the gameplay loop.
+import/use_multiple_threads=false
+
+[threading]
+; These encounters have tens of active bodies, not thousands. Limit the
+; worker fan-out of each small cull/physics job on high-core-count hosts.
+worker_pool/max_threads=4
+
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/default_filters/use_nearest_mipmap_filter=false
-anti_aliasing/quality/msaa_3d=2
+driver/depth_prepass/enable=false
+; Small arena BVHs are cheaper to walk than to fan out across the worker pool.
+limits/spatial_indexer/threaded_cull_minimum_instances=8192
+; Native resolution and mipmapped detail; avoid the extra multisample target
+; and full-screen resolve. Small silhouettes use the imported mesh LODs.
+anti_aliasing/quality/msaa_3d=0
+mesh_lod/lod_change/threshold_pixels=2.0
 environment/defaults/default_clear_color=Color(0.12, 0.19, 0.22, 1)
 

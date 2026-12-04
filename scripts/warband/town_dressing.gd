@@ -18,9 +18,8 @@ extends RefCounted
 ##    something a body would stand in, so the regression can hold every spawn and
 ##    every `G` point clear. Anything that needs to stop a body - a hall, a stake,
 ##    a totem - is built by the scene on the town's one solid body instead.
-## 2. **The village's palette.** Merged `MeshInstance3D`s, one surface per
-##    material, materials from `VillageKit.materials()` - plus `Geo.material()`
-##    for the iron, rope and lit-glass the kits do not carry.
+## 2. **The village's palette.** Each booth or prop is a local mesh. Compatible
+##    village paints share surfaces; the fittings retain their own materials.
 ## 3. **The scene owns the layout.** Counter and stash positions are read off the
 ##    nodes `town_hub.gd` already placed, so a service that moves takes its
 ##    dressing with it. Only the fingerpost and the lanterns are declared here,
@@ -28,6 +27,7 @@ extends RefCounted
 
 const Geo = preload("res://scripts/geo.gd")
 const SignKit = preload("res://scripts/world/sign_kit.gd")
+const Landmark = preload("res://scripts/warband/town_landmarks.gd")
 
 ## Mirrors `town_hub.gd::WALL_RADIUS`: the walkable settlement is inside this
 ## radius, and the regression compares the two so a wall move fails loudly.
@@ -82,6 +82,8 @@ static func build(scene: Node3D) -> Node3D:
 	var own := fittings()
 	_build_counters(root, scene, mats, own)
 	_build_stash_awning(root, scene, mats, own)
+	Landmark.gable_marks(scene)
+	_vendor_aprons(scene, mats)
 	_build_fingerpost(root, mats)
 	_build_fire_ring(root, scene, mats)
 	_build_lanterns(root, mats, own)
@@ -144,6 +146,28 @@ static func _toward(at: Vector3, target: Vector3) -> float:
 	return atan2(-delta.z, delta.x)
 
 
+## Split boards tied edge to edge keep the trader and their wares out of
+## the wet. Low enough to walk across; the floor and the G points stay put.
+static func _apron(m: VillageKit.Structure, mats: Dictionary, width: float, length: float) -> void:
+	var step := length / 9.0
+	for i in 9:
+		var z := (i-4)*step
+		var stagger := sin(i*2.8)*0.026
+		VillageKit.add_box(m, Vector3(width + stagger,0.046,step-0.009),
+			Vector3(stagger,0.020,z), mats["log_dark"] if i%4 == 1 else mats["log"])
+	for side: float in [-1.0, 1.0]:
+		VillageKit.add_box(m, Vector3(0.039,0.009,length-0.06), Vector3(side*width*0.39,0.046,0), mats["rag"])
+
+
+static func _vendor_aprons(scene: Node3D, mats: Dictionary) -> void:
+	var deck := VillageKit.Structure.new()
+	for stall_name: String in ["VendorOrla", "VendorBrann", "VendorVey"]:
+		var stall := scene.get_node(NodePath(stall_name)) as Node3D
+		deck.base = stall.transform.translated_local(Vector3(0,0,-0.14))
+		_apron(deck, mats, 2.60, 2.32)
+	deck.commit(scene, "MarketFootboards", false)
+
+
 # --- the two counters ------------------------------------------------------
 
 ## The recruiter's and the keeper's booths. Each is four posts around the desk
@@ -162,10 +186,11 @@ static func _build_counters(root: Root, scene: Node3D, mats: Dictionary,
 
 
 static func _counter(root: Root, holder: Node3D, desk: Node3D, label: String,
-		mats: Dictionary, own: Dictionary, seed_base: int, steel: bool) -> void:
+		mats: Dictionary, own: Dictionary, seed_base: int, medicine: bool) -> void:
 	var at: Vector3 = desk.position
-	var m := VillageKit.Merged.new()
+	var m := VillageKit.Structure.new()
 	m.base = Transform3D(Basis.IDENTITY, at)
+	_apron(m, mats, 2.72, 2.18)
 	# Four posts, each lashed at the head to the crossbar frame.
 	for x in [-1.30, 1.30]:
 		for z in [-0.80, 0.80]:
@@ -184,24 +209,25 @@ static func _counter(root: Root, holder: Node3D, desk: Node3D, label: String,
 		mats["hide_dark"], 0.0, -0.16, 0.0)
 	VillageKit.add_box(m, Vector3(3.10, 0.05, 0.30), Vector3(0.0, 2.26, 1.02),
 		mats["hide"], 0.0, -0.16, 0.0)
-	# What the booth sells, hanging off the front bar.
+	# A seal on the fascia, level with the awning's edge rather than the
+	# keeper's face. Leave the middle of the counter open beneath it.
+	Landmark.trade_mark(m, Vector3(-0.72,1.99,1.195), 0.96,
+		Landmark.Mark.DRAUGHT if medicine else Landmark.Mark.QUILL)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_base
-	for index in 4:
-		var x := -0.98 + float(index) * 0.65
-		if steel:
-			# Strings of plain blades: this is what the keeper actually trades in.
-			VillageKit.add_beam(m, Vector3(x, 2.19, 1.02),
-				Vector3(x + rng.randf_range(-0.04, 0.04), 1.45, 1.02), 0.012,
-				own["rope"], 3)
-			VillageKit.add_box(m, Vector3(0.07, 0.34, 0.025),
-				Vector3(x, 1.30, 1.02), own["steel"], 0.0, 0.0,
-				rng.randf_range(-0.18, 0.18))
-			VillageKit.add_box(m, Vector3(0.10, 0.06, 0.05),
-				Vector3(x, 1.10, 1.02), mats["iron"], 0.0, 0.0, 0.0)
-		else:
-			VillageKit.add_hanging(m, mats, Vector3(x, 2.19, 1.02),
-				rng.randf_range(-0.35, 0.35), seed_base + index * 13, 0.52)
+	if medicine:
+		# Soft rolls tied with string under the dry side of the canopy. The
+		# quartermaster deals in dressings and draughts, not hanging blades.
+		for i in 3:
+			var x := 0.56 + 0.17*i
+			var z := 0.85 + 0.04*(i%2)
+			VillageKit.add_beam(m, Vector3(x,2.20,z),Vector3(x,1.92,z),0.012,own["rope"],4)
+			VillageKit.add_beam(m, Vector3(x,1.93,z),Vector3(x+0.025,1.67,z),0.077,mats["bone"],8)
+			VillageKit.add_ring(m, Vector3(x+0.011,1.82,z),0,0.074,0.087,mats["rag"],0,8,3)
+	else:
+		for i in 2:
+			VillageKit.add_hanging(m, mats, Vector3(0.57+0.35*i, 2.19, 0.90),
+				rng.randf_range(-0.35, 0.35), seed_base + i * 13, 0.48)
 	# The tally board both keepers keep their names and prices on.
 	VillageKit.add_box(m, Vector3(0.90, 0.54, 0.03), Vector3(0.0, 1.88, -0.82),
 		mats["hide_dark"])
@@ -227,8 +253,9 @@ static func _build_stash_awning(root: Root, scene: Node3D, mats: Dictionary,
 	var holder := _group(root, "StashAwning")
 	var chest := scene.get_node_or_null("StashChest") as Node3D
 	var at: Vector3 = chest.position if chest != null else Vector3(-8.0, 0.0, 4.0)
-	var m := VillageKit.Merged.new()
+	var m := VillageKit.Structure.new()
 	m.base = Transform3D(Basis.IDENTITY, at)
+	_apron(m, mats, 3.36, 2.65)
 	for x in [-1.55, 1.55]:
 		for z in [-1.15, 1.15]:
 			VillageKit.add_beam(m, Vector3(x, -0.05, z), Vector3(x, 2.30, z * 0.94), 0.075,
@@ -245,6 +272,7 @@ static func _build_stash_awning(root: Root, scene: Node3D, mats: Dictionary,
 		mats["hide_dark"], 0.0, 0.20, 0.0)
 	VillageKit.add_box(m, Vector3(3.35, 0.05, 1.30), Vector3(0.0, 2.32, 0.60),
 		mats["hide_dark"], 0.0, -0.20, 0.0)
+	Landmark.trade_mark(m, Vector3(0.91,2.10,1.31), 0.84, Landmark.Mark.SCALES)
 	# A market scale over the chest: the one thing in this square everybody trusts.
 	var hook := Vector3(0.0, 2.40, 0.0)
 	VillageKit.add_beam(m, hook, hook + Vector3(0.0, -0.34, 0.0), 0.012, own["rope"], 3)
@@ -256,10 +284,8 @@ static func _build_stash_awning(root: Root, scene: Node3D, mats: Dictionary,
 			own["rope"], 3)
 		VillageKit.add_ball(m, 0.11, pan, own["steel"], Vector3(1.0, 0.30, 1.0), 8, 4)
 	# Incoming stock: two crates and a sack beside the chest.
-	VillageKit.add_box(m, Vector3(0.86, 0.66, 0.72), Vector3(1.72, 0.33, -0.72),
-		mats["log"], 0.22)
-	VillageKit.add_box(m, Vector3(0.68, 0.54, 0.62), Vector3(1.74, 0.93, -0.68),
-		mats["log_dark"], -0.14)
+	_crate(m, mats, Vector3(1.72, 0.0, -0.72), Vector3(0.86,0.66,0.72), 0.22)
+	_crate(m, mats, Vector3(1.74, 0.66, -0.68), Vector3(0.68,0.54,0.62), -0.14)
 	VillageKit.add_ball(m, 0.34, Vector3(-1.80, 0.30, 0.62), mats["hide"],
 		Vector3(1.0, 1.15, 0.9), 9, 6)
 	m.commit(holder, "StashRoof")
@@ -270,6 +296,23 @@ static func _build_stash_awning(root: Root, scene: Node3D, mats: Dictionary,
 	_record(root, "StashStock", at + Vector3(1.73, 0.0, -0.70), 0.55)
 
 
+## The stack at the entrance gets seen at arm's length: seams between the
+## sawn slats, two runners on the lid and a diagonal cleat across the face.
+static func _crate(m: VillageKit.Structure, mats: Dictionary, at: Vector3, size: Vector3, yaw: float) -> void:
+	var previous := m.push(Transform3D(Basis(Vector3.UP,yaw),at))
+	var half := size*0.5
+	for i in 4:
+		VillageKit.add_box(m, Vector3(size.x, size.y*0.25-0.006, size.z),
+			Vector3(0,(i+0.5)*size.y*0.25,0), mats["log"] if i%3 != 1 else mats["log_dark"])
+	for side: float in [-1.0,1.0]:
+		VillageKit.add_box(m, Vector3(0.062, size.y, size.z+0.026), Vector3(side*half.x*0.78,half.y,0), mats["timber"])
+		VillageKit.add_box(m, Vector3(0.070,0.029,size.z),Vector3(side*half.x*0.78,size.y+0.009,0), mats["timber"])
+	var run := Vector2(size.x*0.74, size.y*0.76)
+	VillageKit.add_box(m, Vector3(run.length(),0.064,0.022),Vector3(0,half.y,half.z+0.015),
+		mats["timber"],0,0,run.angle())
+	m.group = previous
+
+
 # --- the fingerpost --------------------------------------------------------
 
 ## A real fingerpost: a post and three boards, each solved to point at the thing
@@ -277,7 +320,7 @@ static func _build_stash_awning(root: Root, scene: Node3D, mats: Dictionary,
 static func _build_fingerpost(root: Root, mats: Dictionary) -> void:
 	var holder := _group(root, "Signpost")
 	var at := SIGN_POST
-	var m := VillageKit.Merged.new()
+	var m := VillageKit.Structure.new()
 	m.base = Transform3D(Basis.IDENTITY, at)
 	VillageKit.add_ball(m, 0.20, Vector3(0.0, 0.04, 0.0), mats["stone"],
 		Vector3(1.3, 0.4, 1.3), 7, 4)
@@ -293,7 +336,7 @@ static func _build_fingerpost(root: Root, mats: Dictionary) -> void:
 		board.position = at + Vector3(0.0, height, 0.0)
 		board.rotation.y = _toward(at, SIGN_BOARDS[index]["target"])
 		holder.add_child(board)
-		var bm := VillageKit.Merged.new()
+		var bm := VillageKit.Structure.new()
 		# A board that starts at the post and runs out along its own +X.
 		VillageKit.add_box(bm, Vector3(1.62, 0.32, 0.045), Vector3(0.83, 0.0, 0.0),
 			mats["log"])
@@ -315,26 +358,31 @@ static func _build_fingerpost(root: Root, mats: Dictionary) -> void:
 
 # --- the fire --------------------------------------------------------------
 
-## The ring around the fire: a kerb of field stones outside the pit's own, an
-## ash spill, three split-log benches and the wood waiting to go on.
+## One bedded stone kerb holds the fire. The paving shows between the few
+## flat stones set outside it to stand on with a kettle or an armful of wood.
 static func _build_fire_ring(root: Root, scene: Node3D, mats: Dictionary) -> void:
 	var holder := _group(root, "FireRing")
 	var fire := scene.get_node_or_null("Campfire") as Node3D
 	var at: Vector3 = fire.position if fire != null else Vector3.ZERO
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 515
-	var m := VillageKit.Merged.new()
+	var m := VillageKit.Structure.new()
 	m.base = Transform3D(Basis.IDENTITY, at)
-	# Ash carried out past the pit by years of feet and wind. It clears the
-	# square's flagstones by a centimetre, so nothing z-fights under it.
-	VillageKit.add_cyl_disc(m, 2.05, 0.03, Vector3(0.0, 0.088, 0.0), mats["ash"], 18)
-	# The kerb: a second, wider ring of stones outside the fire's own eight.
-	for index in 14:
-		var angle := TAU * float(index) / 14.0 + rng.randf_range(-0.07, 0.07)
-		var radius := 1.62 + rng.randf_range(-0.08, 0.08)
-		VillageKit.add_ball(m, rng.randf_range(0.16, 0.24),
-			Vector3(cos(angle) * radius, 0.09, sin(angle) * radius), mats["boulder_stone"],
-			Vector3(1.25, 0.55, 1.0), 7, 4)
+	var stones: Array[ArrayMesh] = []
+	for i in 3:
+		stones.append(RockKit.mesh("cobble", 515 + i * 41))
+	for i in 18:
+		var angle := TAU * float(i) / 18.0 + rng.randf_range(-0.025, 0.025)
+		var radius := 1.10 + rng.randf_range(-0.055, 0.055)
+		RockKit.add_stone(m, mats["boulder_stone"], stones[i % 3],
+			Vector3(cos(angle)*radius, 0.14, sin(angle)*radius),
+			rng.randf_range(0.22, 0.34), angle+0.3, 0.27, rng.randf_range(-0.17,0.17))
+	var treads := [Vector2(-2.04,0.20), Vector2(-1.48,1.16), Vector2(-0.67,1.78),
+		Vector2(0.26,1.94), Vector2(1.24,1.60), Vector2(2.05,0.61)]
+	for i in treads.size():
+		var p: Vector2 = treads[i]
+		RockKit.add_stone(m, mats["boulder_stone"], stones[i % 3], Vector3(p.x,0.08,p.y),
+			0.43 if i % 2 == 0 else 0.37, 0.7*i, 0.72, 0.08)
 	# Three benches between the muster posts, laid tangent to the fire.
 	for index in BENCH_ANGLES.size():
 		var angle := deg_to_rad(float(BENCH_ANGLES[index]))
@@ -342,14 +390,16 @@ static func _build_fire_ring(root: Root, scene: Node3D, mats: Dictionary) -> voi
 	m.commit(holder, "FireRing")
 	# Firewood, split and stacked where the square keeps it, clear of the seats.
 	# It is its own merge so the ring itself stays centred on the pit.
-	var wood := VillageKit.Merged.new()
+	var wood := VillageKit.Structure.new()
 	wood.base = Transform3D(Basis.IDENTITY, at)
-	for log in 3:
-		var offset := Vector3(0.0, 0.10 + float(log % 2) * 0.19, float(log) * 0.07 - 0.07)
-		VillageKit.add_beam(wood, FIREWOOD + offset + Vector3(-0.42, 0.0, 0.0),
-			FIREWOOD + offset + Vector3(0.42, 0.0, 0.02), 0.085, mats["log"], 6, 0.075)
-	VillageKit.add_ball(wood, 0.16, FIREWOOD + Vector3(0.0, 0.40, 0.0), mats["ash"],
-		Vector3(1.6, 0.5, 1.2), 7, 4)
+	for row in 3:
+		for log_index in 3-row:
+			var z := (log_index - 1.0 + 0.5 * row) * 0.205
+			var centre := FIREWOOD + Vector3(0.0, 0.18 + row * 0.17, z)
+			var a := centre + Vector3(-0.50 + rng.randf_range(-0.08,0.06),0,0)
+			var b := centre + Vector3(0.51 + rng.randf_range(-0.08,0.06),0.02,0.04)
+			VillageKit.add_beam(wood, a, b, 0.113, mats["bark"], 7, 0.103)
+			VillageKit.add_beam(wood, a - Vector3(0.025,0,0), a, 0.093, mats["log"], 7)
 	wood.commit(holder, "Firewood")
 	_record(root, "FireKerb", at, 1.62, false)
 	for index in BENCH_ANGLES.size():
@@ -415,7 +465,7 @@ static func _build_lanterns(root: Root, mats: Dictionary, own: Dictionary) -> vo
 		light.position = lamp
 		light.light_color = Color(1.0, 0.76, 0.44)
 		light.light_energy = 3.2
-		light.omni_range = 15.0
+		light.omni_range = 6.0 # lantern glass stays bright at distance; its spill belongs to the doorway
 		light.omni_attenuation = 1.1
 		light.shadow_enabled = false
 		light.flicker = 0.09

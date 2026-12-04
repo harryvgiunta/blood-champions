@@ -190,7 +190,8 @@ func _apply(collider: Object, at: Vector3) -> void:
 	if collider == null or not (collider is Node):
 		return
 	var unit := collider as Node
-	if not unit.has_method("take_damage"):
+	var relic := unit.has_method("receive_relic_hit")
+	if not relic and not unit.has_method("take_damage"):
 		return
 	if unit == shooter:
 		return
@@ -199,15 +200,18 @@ func _apply(collider: Object, at: Vector3) -> void:
 		return
 	_struck[id] = true
 	var applied := damage * (Hitbox.damage_multiplier(true) if crit else 1.0)
-	if unit.has_method("note_attacker") and is_instance_valid(shooter):
-		unit.note_attacker(shooter)
-	if unit.has_method("note_impact"):
-		unit.note_impact(velocity.normalized() * maxf(velocity.length(), 1.0) * 0.33)
-	unit.take_damage(applied, source_id, false)
-	BloodFx.impact(self, at, velocity.normalized(), applied, false)
-	var died: bool = unit.get("alive") == false
-	if hit_callback.is_valid():
-		hit_callback.call(unit, died, applied)
+	if relic:
+		unit.call("receive_relic_hit", applied, source_id)
+	else:
+		if unit.has_method("note_attacker") and is_instance_valid(shooter):
+			unit.note_attacker(shooter)
+		if unit.has_method("note_impact"):
+			unit.note_impact(velocity.normalized() * maxf(velocity.length(), 1.0) * 0.33)
+		unit.take_damage(applied, source_id, false)
+		BloodFx.impact(self, at, velocity.normalized(), applied, false)
+		var died: bool = unit.get("alive") == false
+		if hit_callback.is_valid():
+			hit_callback.call(unit, died, applied)
 	if kind == "dagger":
 		return
 	if pierce > 0:

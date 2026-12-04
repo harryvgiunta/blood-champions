@@ -49,6 +49,48 @@ func fire(world: Node3D, origin: Vector3, damage: float) -> Node3D:
 	arrow.launch(origin, Vector3.FORWARD, 40.0, damage, excluded)
 	return arrow
 
+## Independent of the cosmetic garment profiles: test the actual drawable
+## triangles. On a retained hit the shaft must cross skin on its way IN, and
+## the tip must not have passed clear out of the far side of that garment.
+func pierced_skin(actor, arrow: Node3D) -> bool:
+	if not is_instance_valid(arrow) or not arrow.is_visible_in_tree(): return false
+	var marker := arrow.find_child("ArrowTip", true, false) as Node3D
+	if marker == null: return false
+	var tip := marker.global_position
+	var line := -marker.global_basis.z.normalized()
+	var sk := actor.rig.skeleton as Skeleton3D
+	for cloth: MeshInstance3D in actor.rig.find_children("*", "MeshInstance3D", true, false):
+		if not cloth.is_visible_in_tree() or cloth.skin == null or cloth.mesh == null: continue
+		if cloth.get_node_or_null(cloth.skeleton) != sk: continue
+		var matrices: Array[Transform3D] = []
+		for j in cloth.skin.get_bind_count():
+			var bone := sk.find_bone(cloth.skin.get_bind_name(j))
+			matrices.append(sk.global_transform * sk.get_bone_global_pose(bone) * cloth.skin.get_bind_pose(j))
+		var has_entry := false
+		var has_exit := false
+		for surf in cloth.mesh.get_surface_count():
+			var a := cloth.mesh.surface_get_arrays(surf)
+			var vertices: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var bones: PackedInt32Array = a[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
+			var indices: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+			var stride := bones.size() / vertices.size()
+			var skin := PackedVector3Array()
+			skin.resize(vertices.size())
+			for i in vertices.size():
+				for k in stride:
+					var slot := i * stride + k
+					if weights[slot] > 0.0: skin[i] += (matrices[bones[slot]] * vertices[i]) * weights[slot]
+			for i in range(0, indices.size(), 3):
+				var hit = Geometry3D.segment_intersects_triangle(tip - line * 0.38, tip + line * 0.45,
+					skin[indices[i]], skin[indices[i+1]], skin[indices[i+2]])
+				if hit == null: continue
+				var distance := line.dot((hit as Vector3) - tip)
+				has_entry = has_entry or distance < -0.008
+				has_exit = has_exit or distance > 0.002
+				if has_entry and has_exit: return true
+	return false
+
 func run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -209,12 +251,24 @@ func run() -> void:
 	shooter_target.rig.advance_animation(STEP)
 	await physics_frame
 	var arrow_head: Vector3 = shooter_target.head_hitbox_center()
-	fire(world, Vector3(arrow_head.x, arrow_head.y, 2), 10.0)
+	var head_shaft := fire(world, Vector3(arrow_head.x, arrow_head.y, 2), 10.0)
 	await create_timer(0.2).timeout
 	check(is_equal_approx(shooter_target.health, 80.0), "An arrow that hits the head zone deals doubled damage")
-	fire(world, Vector3(20, shooter_target.global_position.y + 0.9, 2), 10.0)
+	check(pierced_skin(shooter_target, head_shaft), "The arrowhead is buried in the visible head, not the capsule rim")
+	var body_shaft := fire(world, Vector3(20, shooter_target.global_position.y + 0.9, 2), 10.0)
 	await create_timer(0.2).timeout
 	check(is_equal_approx(shooter_target.health, 70.0), "An arrow that hits the body deals base damage")
+	check(pierced_skin(shooter_target, body_shaft), "The body shaft crosses the actual clothing with its point inside")
+	var upright := head_shaft.global_position
+	shooter_target.rig.set_cover(false, Vector3.UP, 1.0, false, Vector3.ZERO)
+	shooter_target.rotation.y += 0.72
+	shooter_target.rig.advance_animation(0.24)
+	await process_frame
+	await process_frame
+	check(head_shaft.global_position.y < upright.y - 0.30 and pierced_skin(shooter_target, head_shaft),
+		"The retained arrow follows the crouching head and stays embedded after turning")
+	check(pierced_skin(shooter_target, body_shaft) and is_equal_approx(shooter_target.health, 70.0),
+		"Turning and folding the hips neither sheds the body shaft nor applies a second hit")
 
 	# --- Real blade path: place the victim's head on a sampled strike point. ---
 	var attacker = fighter(world, 2, Vector3(-30, 0, 0))

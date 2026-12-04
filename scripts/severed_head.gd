@@ -75,7 +75,13 @@ class Stump extends Node:
 
 	func _ready() -> void:
 		process_priority = 1000
+		process_physics_priority = 1000
 		_skeleton = get_parent() as Skeleton3D
+
+	# Combat rigs solve on physics ticks as well as displayed frames. Under
+	# catch-up or headless play several poses can land before an idle callback.
+	func _physics_process(_delta: float) -> void:
+		enforce()
 
 	func _process(_delta: float) -> void:
 		enforce()

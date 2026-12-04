@@ -24,6 +24,17 @@ func fire(damage: float) -> Node3D:
 func run() -> void:
 	arena = Node3D.new()
 	root.add_child(arena)
+	# This mob integrates gravity even without a player. Give it the same layer-1
+	# ground as the playable field; otherwise it falls out of the arrow's path
+	# while the wall is taking the first shot.
+	var floor_body := StaticBody3D.new()
+	var ground := CollisionShape3D.new()
+	var slab := BoxShape3D.new()
+	slab.size = Vector3(24, 1, 24)
+	ground.shape = slab
+	ground.position.y = -0.5
+	floor_body.add_child(ground)
+	arena.add_child(floor_body)
 	var enemy := Mob.new()
 	enemy.mob_id = "hell_goat"
 	enemy.position = Vector3(0, 0, -3)

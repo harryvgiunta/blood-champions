@@ -31,3 +31,16 @@ a6a4d55 were dedicated to the public domain under CC0 1.0
 (https://creativecommons.org/publicdomain/zero/1.0/) and remain so in those
 copies; that dedication cannot be revoked, and every later change is licensed
 under LICENSE.md. This file records provenance either way.
+
+OUTDOOR SKY PAINTINGS
+skies/hearthstead.png, skies/briarwood.png and skies/blood_pit.png are original
+equirectangular paintings authored for Ghost of the Warband, with no external
+images, scans, reference photos or other source assets. Copyright 2026 Harry
+Giunta. These new paintings are CC BY-NC-SA 4.0 (LICENSE.md, section 3).
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Repaint all three with python tools/paint_skies.py (NumPy 2.4.3 and Pillow
+12.1.1 used for delivery). That independent tool is licensed under LICENSE.md
+section 2. It prints and embeds the direction from the world toward the sun or
+moon for Godot's unrotated PanoramaSkyMaterial. Point the key light's local
+-Z in the opposite direction. The sky PNGs are opaque display-space RGB.

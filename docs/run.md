@@ -1,13 +1,13 @@
 # The run — levels, shops, bosses, keys
 
 A Blood Champions run is one endless line of levels. The town is the lobby and
-the Weapon Rack is where a player decides what to carry; the Start Run Portal is
+the walk-in Armory is where a player decides what to carry; the Start Run Portal is
 where the run begins, and the level's own gates carry it on.
 
 > **Design record:** the Crab Champions-shaped loop — gate contracts, typed
 > chests, trials, and the decisions behind them — is in
 > [run-loop-design.md](run-loop-design.md). The market cadence is now in this
-> file; the gate contracts, typed chests and trials remain proposals. The wider
+> file; the gate contracts, typed chests and trials below are playable. The wider
 > feature research is in [crab-feature-backlog.md](crab-feature-backlog.md).
 >
 > **Pacing note:** our run now has a market at level 6 — after five combat
@@ -22,14 +22,14 @@ where the run begins, and the level's own gates carry it on.
 | `level` | the global level, 1, 2, 3 … |
 | `wave` | the level inside its depth block, 1..10 |
 | `stage_index` | the depth block, 0-based (`(level - 1) / 10`) |
-| `shop_level` | wave 6 or 9 - no enemies; the market at 6 or the full shop at 9 |
-| `market_level` | wave 6 - the smaller market: stall and a reward chest, no Weapon Rack |
+| `shop_level` | wave 6 or 9 — protected stalls; claiming the reward reveals the gates. Perimeter Blood Spawn need not be cleared. |
+| `market_level` | wave 6 - the smaller market: stall and a reward chest, no field armorer |
 | `boss_level` | `level % 10 == 0` - the faction's boss and its escort |
 | `level_cleared` | the wave is dead and the rewards stand on the ground |
 | `active_contract` | the gate the party took: its trial, biome/faction and promised chest |
 
 A depth block is ten levels and one island's worth of ground; the biome is no
-longer a cycle. **Every cleared level stands three gates**, and the one the party
+longer a cycle. **Claiming the floor's chests reveals three gates**, and the one the party
 walks through is the biome it fights next: `wilderness` (watchers), `caves`
 (demons), `arena` (blood clones). Level one opens in the wood because a run needs
 its first door; every door after that is a choice. A gate rebuilds the island
@@ -301,7 +301,7 @@ one.
 | Purse | What it is |
 | --- | --- |
 | `Warband.gold()` | the player's gold, kept in `PlayerState`; the town's vendors, the altar and the island's stall all spend it |
-| `Roguelite.keys` | the ledger's unlock keys; a boss banks them and only the Weapon Rack spends them |
+| `Roguelite.keys` | personal, permanent unlock currency; spend the listed price on a locked weapon at the Armory or field armorer |
 
 A hostile pays **gold and nothing else**. It drops no steel, wears no loot and is
 not searchable: `run_director._on_enemy_defeated` books the kill, pays the
@@ -383,12 +383,11 @@ sword and shield rows; a melee body from the two-hand, sword and dagger rows.
    1.6 s beat. On the wood and the caves the whole queue is posted on the map
    that same frame, spread across it; on the pit the mobs feed in from the queue
    at the live cap.
-2. The queue empties and every mob is dead → `_clear_level` (on the wood and the
-   caves: the map is swept).
+2. The faction queue and the finite Blood Spawn hatch are spent, and every
+   posted enemy is dead → the combat level clears. Trading floors are not gated on the brood.
 3. `_clear_level` pays gold, stands the **contracted chest** (surface and tier
    from the gate taken; a boss leaves its own hoard) and the extra chests - one
-   cluster a few paces wide (`stage.reward_point`) - and then the three gates in a
-   shallow arc one short walk past it (`_gate_point`, 9.5 m, 24° apart). A `2X`
+   cluster a few paces wide (`stage.reward_point`). No portal is created yet. A `2X`
    contract stands the same promise twice. A chest is stood **one a soul**: each
    player gets their own box, wearing their name on its plate, carrying their own
    three cards, and only they can open it (`_stand_chests`).
@@ -396,23 +395,25 @@ sword and shield rows; a melee body from the two-hand, sword and dagger rows.
    takes one, so the chest is both the level's reward and its upgrade choice. A
    Key chest banks its keys and a Gear chest pays a piece a tier on the open, off
    a set floor the tier raises (see [the Gear chest's armour](#the-gear-chests-armour)).
-   The first of the level's main chests to open raises the downed at half health;
-   the gates unseal when every player has opened their own box. The AI bodies take
-   a random row the moment the level clears, and the humans choose when they walk
-   up to their own chest. A gate's press is the host's: it advances one level,
-   fixes the biome, and applies the contract's trial to that level.
+   The first floor reward lid raises the downed at half health. Card and skill
+   offers fan out above the actual chest. Stepping away or cancelling keeps
+   the choice and does not repay the gold. `_owed_chests` tracks each floor
+   reward until the correct soul settles its pick or collects a no-choice
+   payout. Only then do three physical gates appear; disconnected owners don't
+   strand the survivors. Optional kill caches and leftover cards never block
+   travel. The AI bodies take a row at clear; the host chooses the next gate.
 5. After five combat levels, level 6 is the **market**: a smaller stall and a
-   reward chest stand where the wave would, with no Weapon Rack; the three gates
+   reward chest stand where the wave would, with no field armorer; the three gates
    past them lead back to the road at level 7.
-6. Level 9 is the full **shop**: the stall, the Weapon Rack and a reward chest
+6. Level 9 is the full **shop**: the stall, the field armorer and a reward chest
    stand where the wave would, with the three gates past them; each gate leads to
    the boss, in that gate's biome. The stop's chest rolls its own surface and
    tier from the route, so a market or shop level still pays the run.
 7. Both stops stand a **recruiter** on the fourth place of the cluster's ring,
    across from the stall: three bodies for sale, bought for gold (see [the
    recruiter's board](#the-recruiters-board)).
-8. Level 10 is the boss. The boss pays `3 + island / 2` unlock keys; nothing else
-   in the game pays keys.
+8. Level 10 is the boss. The boss pays `3 + island / 2` unlock keys; a Key chest
+   can also bank keys.
 9. The level after a boss crosses into a new depth block: a new island is built
    under the gate taken, the party is moved in, and level 11 begins.
 
@@ -424,8 +425,65 @@ drops it on the death itself, so the hold never keeps a rank over a body that
 has stopped fighting.
 
 There is no final level. A wipe - a live wave with nobody standing - ends the
-run, books the deepest level on the player's ledger, and returns every body to
-Hearthstead.
+run and returns the band to Hearthstead. The host sends the reached floor,
+biome, total kills, keys earned and party purse before teardown. Each seat
+books the result once and compares it to its own previous best. The ledger
+closes locally or on the next run; an admin return to town records no loss.
+
+### Blood Spawn
+
+Every run floor has a separate, finite hatch. It does not spend the faction's
+budget or its random numbers. Packs of three arrive from 4–6 separated nests;
+combat floors budget 24–54 arrivals and usually hatch 12–20 at a time. Bosses
+budget 18, with an ordinary nest cap of six. The market and shop have 12–18 around
+the protected counters. The town is not a run floor.
+
+Slow bodies pursue at 3.25 m/s and fast ones at 5.25 m/s before level tuning.
+A biter commits to a lane: its jaw tests range, height and cover at 60% of the
+clip. The next attack uses the form's own baked contact path: forebody buck,
+inward sickle, lateral rake or hammer-hook. A miss or stagger uses that turn;
+it does not start a fresh attack on the next update. A volatile shows a gold blister and a ground ring for 1.05 s. Its 3.4 m
+rupture hits exposed players, watchers, demons, clones and other Blood Spawn;
+distance reduces damage. Only the host resolves it. Killing the body during
+the tell cancels it. A self-detonation pays no gold.
+
+`python tools/prepare_blood_spawn.py` rebuilds the four original meshes and
+their motion atlases (Python, NumPy and Pillow). Each has seven movements baked
+into 80 poses; contact paths, ranges, mesh counts, source hashes and per-pose bounds
+are in `assets/characters/blood_spawn/blood_spawn.json`. The renderer shares
+one instanced mesh per form. The shader animates the mesh; only the body's
+collision and its state machine decide what it hits.
+
+**Maw Matriarch.** From floor 3, non-trading floors divisible by three and
+boss floors reserve one landing for a 3.2× Gullet. She plants her feet, draws
+her jaw open, and holds it while ten 0.55× nonvolatile Blood Spawn crawl over
+the lip in sequence. Her young come from the same finite floor budget. They
+fight and count toward the clear; killing her early stops the remaining births.
+The special litter can temporarily exceed the ordinary nest's live cap.
+
+### Elite encounters
+
+Relative to the same creature and floor, a faction elite is 1.30× the size,
+1.12× the travel speed, 1.35× the ordinary hit and 1.9× the health. A boss
+uses 1.50 / 1.15 / 1.65 / 3.1 instead; the ranks do not stack. The visual,
+capsule, reach and aim are sized together while the physics root stays at
+unit scale. The Matriarch has its own physiology.
+
+An elite draws three distinct attacks from its faction's school; a boss draws
+all five. No more than two major rites run on a floor at once. There is a
+visible warning before damage. Breaking the caster's windup or killing it
+stops the cast. Guests reconstruct the warning, release and retirement, not
+the hit. Terrain clips the lanes; a character on another storey isn't hit
+just for standing at the same X/Z.
+
+| School | Attacks | What to watch |
+| --- | --- | --- |
+| Watchers | Sunspokes, Rime Javelins, Thorn Stair, Comet Steps, Lantern Cages | Gaps between spokes; shards rise and hang before locking the player's location; staggered doorways and connecting wires. |
+| Demons | Cinder Tempest, Vitriol Cloud, Slag Causeway, Black Bells, Kiln Jaws | Separate flame banks, a fixed acid patch, splitting tread, the moving rim of each bell, and the slot between the jaws. |
+| Clones | Counterwheels, Returning Falx, Glass March, Scissor Gates, Gambler's Tiles | Curved outward and return paths, offset mirage lanes, missing fence panels and alternating marked tiles. |
+
+`elite_rank_regression`, `brood_matriarch_regression` and `elite_rites_regression`
+cover bodies, births, cast windows, cover, evasion and replica ownership.
 
 ## The admin console (`F9`)
 
@@ -441,6 +499,7 @@ a chest pays and a re-stood gate is the gate `_spawn_gates` builds.
 | UPGRADES | Every row in the pool, its family, tier and stacks against its cap, with `INERT` on the rows no subsystem reads yet. A click grants one stack, Shift-click fills to the cap. A row the body's hands do not fit is written anyway: the console is the one place a debug row can be read | `admin_grant_mod` |
 | WEAPONS | Every piece in the armory, its hand and its key price or `OPEN`, and `IN HAND` on the pair the body carries. A click opens the piece on the player's ledger, forges it into the stash and wears it in the hand its class belongs to - on the island through the run's own re-dress, in the square on the roster | `admin_give_weapon` |
 | ABILITIES | Every combat skill, its family, whether it is open and whether it is on the bar, with `HANDS:` on the rows the body's kit cannot perform. A click opens it and puts it on the bar; an already-equipped row is taken off. A skill the hands do not fit still takes its key - the bar draws it when a fitting piece is in the hands | `admin_give_ability` |
+| BESTIARY | Search by name, role or family. Select a living possessed host or guest, rank, and 1–8 threats. They stand on clear connected ground near that body, in town or on the current floor. Dismiss clears training only. They are real opponents but pay no gold, keys, upgrade drops or floor credit. | `admin_spawn_mob`, `admin_clear_spawned` |
 | TRAVEL | `TO HEARTHSTEAD` closes the run without booking a wipe; `NEXT LEVEL` and `NEXT BOSS` jump the counters; a floor box stands the party on any level. A jump across a depth block rebuilds the island, and the floor landed on carries the surface and tier the route rolls for that depth | `admin_goto_town`, `admin_goto_level` |
 
 A re-stood chest is fresh: its books are cleared, so every box is stood again for
@@ -464,6 +523,12 @@ on for `OUTER_DEPTH` (12 m) past it as a darker band with a treeline planted in
 it (`stage.play_radius()`). The fog is three veils deep, so the edge of the fight
 is something a body can see coming; the solid wall is out at the far side of the
 band where nobody stands by accident.
+
+The Briarwood and Blood Pit bake their planted trees and pit columns into one
+256×256 single-channel ground-light texture per island. The turf and outer band
+sample the same field, cast away from the painted sky's key. Hearthstead's
+heightfield uses its own field for the planted treeline; the Hollow uses neither.
+These are static marks on the ground, not shadows on bodies or gameplay cover.
 
 Walking out is allowed, once. A body outside the ring starts its own clock and
 the plate reads `RETURN TO THE FIGHT` with the seconds left (one line a second).
@@ -597,9 +662,8 @@ shoulders would fold a fighter into a crouch mid-fight.
 - the free pieces are fieldable from level one by every player, whatever their
   ledger says: the starters (`bow_long`, `hatchet_makeshift`) and the two the
   arena issues beside them, the ember staff (`staff_fire`) and the makeshift
-  dagger (`dagger_ironwood`, the catalog's ironwood shiv). They owe the stash no
-  copy: a body armed with one mints it as it takes it up;
-- every other weapon is locked until the rack is paid its `unlock_cost`;
+  dagger (`dagger_ironwood`, the catalog's ironwood shiv);
+- other weapons cost their own `unlock_cost` once per player; access is not a tradable spare copy;
 - the key balance is global to the player, not the run;
 - the two hands a run carries are the two weapon sets' worn pieces, read out of
   the warband's inventory;
@@ -614,11 +678,10 @@ quartermaster's desk) sell **medicine and nothing else**: a linen bandage and a
 healing draught, each out of the shared purse and into the band's own pack
 (`Warband.supplies`), where `Z` (bandage) and `V` (draught) spend them
 (`WarbandBody.try_consume` - a key with an empty pack does nothing, and the GEAR
-page counts what is left). There is no
-steel and no plate on any board: `Warband.buy_gear` refuses any catalogue row
-without a `supply`, so a weapon or a piece of armour cannot reach a hand by
-purchase. A piece of steel comes from the rack's unlocks; a piece of armour comes
-out of a run's chest. The square hands over **no spares** either
+page counts what is left). The keepers do not sell steel. Walk into the signed Armory instead:
+its weapon stands use personal keys, and armor/offhand stands equip held stock or sell the wearable
+for its gold price. The two-hand practice lane lets the player try their gear without kill rewards.
+The square hands over **no starting spares**
 (`TownHub.seed_warband` seeds the body's starter pair and nothing else), so a
 fresh warband's collective stash is empty - it holds only what a body gathered
 during play. The character screen (`I`) shows that stash as its INVENTORY page:
@@ -683,13 +746,13 @@ only that guest's box. For an ability, the host also sends the resulting key
 assignment, so a fitting skill appears on the guest's bar; an incompatible
 skill stays unlocked for the run without displacing another key.
 
-The pool is 172 rows over five families and four tiers (`mod_catalog.gd`), and a
+The pool is 191 rows over five families and six grades (`mod_catalog.gd`), and a
 tier is an acquisition rule rather than a colour: a gate spends a *promise* -
 `Mods.roll_promise` settles the surface and the tier, `Mods.deal` lays that tier
 out and nothing else. Only an unpromised shelf rolls the ladder
-(`Mods.roll_shelf`; `SOURCE_CACHE` is commons and epics, a legendary from island
-4, greed from island 2), and a boss's hoard always writes one legendary down.
-The stall sells all four from island 3, at `22 + 5 x level` plus a per-tier
+(`Mods.roll_shelf`; a cache can deal common, uncommon, rare or epic, with legendary from island
+4 and ordinary Greed from island 2). A boss's hoard guarantees one legendary. The ordinary
+stall sells all six grades from island 3, at `22 + 5 x level` plus a per-tier
 surcharge. A piece's welded
 modifiers roll on their own narrower ladder (`SOURCE_WELD`: commons, epics from
 island 2, never a legendary), so a weld can never be the ceiling the chest itself
@@ -720,20 +783,37 @@ rolls and every guest draws the same one from the `armor` event.
 
 The character screen's GEAR page (`I`, `warband_paperdoll.gd`) reads the run's
 armour over the wardrobe for the body inside it: each won slot names its piece
-and level, the row carries a `RUN` mark, and the portrait wears the same set. A
-run slot is read-only - its menu says the piece leaves when the run ends -
-and `WarbandPaperdoll.run_armour` (`world_scene._run_armour_for`,
+and level, the row carries a `RUN` mark and the weld count (`·  +2`), and the
+portrait wears the same set. Hovering a won slot draws the piece's card with a
+`WELDED` section: every row it carries, by name, in its tier's colour, with the
+row's own description (`WarbandItemCard.compose` takes the run's `piece`, so the
+card is the one place the welded rows are read). A run slot is read-only - its
+menu says the piece leaves when the run ends - and
+`WarbandPaperdoll.run_armour` (`world_scene._run_armour_for`,
 `RunDirector.armor_for_merc`) is the one lookup. Closing the run repaints the
 page back to the wardrobe's own kit.
 
-A piece carries **one to three welded modifiers** on a chance that starts at 6%
-on level 1, grows a point a level and caps at 35% (level 30); the second is
-rolled at 25% and two points a level, the third only from level 10. The rows are
+A piece carries **one to three welded modifiers**, and the first is not a roll:
+every piece a chest pays comes welded. Quality buys the rest
+(`ArmorLoot.weld_rank`: the set's rank on the quality ladder plus the promise's
+own rank): the second row is rolled at 30% from makeshift up and gains 18 points
+a rank above it, and the third only opens from rank 4 on - mail, plate, or a
+lesser set a better promise has raised that far - at 10% and 20 points a rank.
+Both are capped at 90%, so no piece becomes a card of its own. The rows are
 ordinary upgrades (`Mods.roll_shelf` on `SOURCE_WELD`, filtered to what the
 body's hands fit and to what it has not maxed), they are taken the moment the
 piece is worn, and the HUD lists them by name like any other row. A replaced
 piece does not unweld what it gave: the run keeps its stacks, exactly as the
 chest's own single mod is never taken back.
+
+A piece is never paid bare. When a body has maxed every row the weld's own band
+sells, `ArmorLoot` falls back to `Mods.pick_legal` - one row off the whole pool
+its hands can still take - rather than to a shelfless roll, which used to hand a
+sword body a bow row that `RunPlayer.wear_armor` then refused, landing the piece
+with no modifier at all. `wear_armor` keeps the same net at the landing: a piece
+whose every row was refused is given the first row those stacks can still take,
+in the catalog's order, so a guest mirroring the host books the same row. Only a
+body that has maxed the entire pool is handed armour with nothing welded on.
 
 ### The hands the page shows
 
@@ -847,11 +927,11 @@ starter.
 
 ### The ability upgrades
 
-The pool's `ability` family is **60 rows**: the 19 old verb upgrades (throw, roll,
-guard, parry) are still pending, and 41 live weapon-family rows upgrade the
+The pool's `ability` family is **61 rows**: the 19 old verb upgrades (throw, roll,
+guard, parry) are still pending, and 42 live weapon-family rows upgrade the
 active skills. Every live row writes a tagged key the ability runtime reads;
 `ProcEngine.stat_for(family, key)` is the one lookup, so a bow row never reaches
-a staff cast. The 41 by tag - every row's id, tier, cap and write keys is in
+a staff cast. The 42 by tag - every row's id, tier, cap and write keys is in
 [`upgrade-pool.md`](upgrade-pool.md) under *Ability weapon*:
 
 | Tag | Upgrades |
@@ -874,8 +954,8 @@ into a whirlwind; **Guardian's Instinct** blocks while the shield is not raised;
 **Quickening** shortens cooldowns; **Spiral Shot**, **Split Fletching**,
 **Double Nock**, **Quick Draw** and **Magical Nock** change the bow itself.
 
-The pool is now **173 rows**: 30 shot, 11 hand, 61 ability, 59 perk, 12 relic.
-**142** are live; the 31 pending rows are the 19 verb upgrades and the 12 mark
+The pool is **191 rows**: 30 shot, 11 hand, 61 ability, 66 perk, 23 relic.
+**160** are live, including ten Greed compacts excluded from automatic grants; the 31 pending rows are the 19 verb upgrades and the 12 mark
 rows. `scripts/roguelite/ability_index.gd` joins the two catalogs: 36 active
 skills + 61 ability upgrades = 97 categorized rows, each with a `kind`
 (`active` / `upgrade`), a `family`, and a `tags` or `verb` category.
@@ -983,11 +1063,11 @@ there finishes him, and the arena's hold does not freeze his clock. When it runs
 out he is dead for good - no chest, no level's clear, no square and no walk-in
 stands him back up, and only a revive channel inside those ten seconds picks him
 up. The roster's reap then erases the name and the desk that sells his like is the
-way to field another. What he was wearing goes with the loss: a sworn hireling's
-kit falls where he fell (`WorldScene.drop_merc_kit`) instead of walking back into
-the shared stash, and a recruit's kit - sold with the body and locked to it -
-leaves the field with him rather than lying there as loot. A body a player's own
-character is inside keeps all of the paragraphs above.
+way to field another. Nothing he wore is dropped: a mercenary never lets go of his
+kit, so the reap books every piece back into the shared stash and dying costs the
+band the man, never the gear. A recruit's kit - sold with the body and locked to
+it - leaves the field with him instead of becoming the band's. A body a player's
+own character is inside keeps all of the paragraphs above.
 
 ## The bars over a hostile
 
@@ -1076,7 +1156,8 @@ digest of every output.
 | `scripts/roguelite/roguelite_hud.gd` | the level plate, upgrade stack, and the draft and shop card boards |
 | `scripts/dodge_roll.gd`, `scripts/dodge_step.gd`, `scripts/running_slide.gd` | the roll, the grounded side step and the sprint slide, each taking the run's Speed keys through `WarbandBody._tune_movement` |
 | `scripts/roguelite/mob_health_bars.gd` | the thin bar and its numbers over a wounded hostile |
-| `scripts/roguelite/town_forge_panel.gd` | the rack, its unlocks and the portal page |
+| `scripts/warband/town_armory.gd`, `armory_quartermaster.gd` | the enterable building, physical selection, personal weapons and wearable transactions |
+| `scripts/roguelite/town_forge_panel.gd` | the waygate, ability book and travelling field armorer |
 
 ## Verifying
 

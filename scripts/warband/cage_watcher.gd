@@ -36,7 +36,7 @@ extends "res://scripts/forest_mob.gd"
 const ArmorData = preload("res://scripts/armor_data.gd")
 ## The item catalog: a variant names catalog pieces and the corpse lists them.
 const Catalog = preload("res://scripts/player_state.gd")
-const Vfx = preload("res://scripts/vfx_library.gd")
+const WeaponTraits = preload("res://scripts/item_passives.gd")
 
 ## The species the wood fields. `mob_id` is the species, and it is what the scene
 ## sets before the body enters the tree; a scene that forgets gets the warden,
@@ -166,21 +166,19 @@ const GUARD_SECONDS := 0.35
 const STAGGER_FLOOR := 6.0
 const STAGGER_SHARE := 0.10
 const STAGGER_SECONDS := 0.60
-## The slack past its reach at which a warden counts as trading - the same band
-## the mob's own attack trigger uses, so a guard roll happens exactly when a
-## swing would have.
-const TRADE_REACH := 1.15
+## The inherited CIRCLE is allowed to initiate a swing within this band. For a
+## watcher it is only an approach band: a committed stroke must actually reach.
+const APPROACH_PAD := 1.15
 
 ## The deterministic variant table. Every entry is a creature: a species, a
 ## paint, a build, a piece in its hand and a way of fighting. `tint` multiplies
 ## the creature's authored surfaces (so a warden keeps its PBR maps and its
 ## antlers are its own colour), `scale` is applied uniformly to the whole body,
-## `main` is always from the makeshift tier, `swing` is the attack it favours -
-## the pool repeats it, so it is a preference and not a rotation - and `guard` is
-## the share of exchanges the body braces through (never 1.0). `armor` and
-## `pieces` are what the corpse carries, and in the first scenario that is the
-## makeshift set or nothing: the slots vary so two watchers are not the same
-## corpse, the tier does not.
+## `main` is always from the makeshift tier. `swing` leads the exchange and
+## returns between other strokes. `guard` is the share of exchanges the body
+## braces through (never 1.0). The corpse carries the `armor` and `pieces`
+## in its row: the makeshift set or nothing. The slots vary so two watchers
+## need not drop the same kit; the tier does not.
 ##
 ## The species are interleaved on purpose: `variant_index_for` walks the table
 ## with a step coprime to its size, so the ordinals a scene hands out in order
@@ -203,7 +201,7 @@ const VARIANTS := [
 		"guard": 0.44, "crouch": true},
 	{"name": "Rustcoat", "species": GALLOWSROOT_ID, "scale": 1.24,
 		"tint": Color(0.96, 0.74, 0.58),
-		"main": "branch_heavy", "swing": SWING_STAB,
+		"main": "branch_heavy", "swing": SWING_OVERHEAD,
 		"armor": "makeshift", "pieces": ["chest", "legs"],
 		"guard": 0.48, "crouch": false},
 	{"name": "Dull Violet", "species": STALKER_ID, "scale": 0.94,
@@ -223,7 +221,7 @@ const VARIANTS := [
 		"guard": 0.62, "crouch": false},
 	{"name": "Violet Bound", "species": GALLOWSROOT_ID, "scale": 1.20,
 		"tint": Color(0.82, 0.74, 0.96),
-		"main": "branch_heavy", "swing": SWING_STAB,
+		"main": "branch_heavy", "swing": SWING_SLASH,
 		"armor": "makeshift", "pieces": ["chest", "legs"],
 		"guard": 0.46, "crouch": false},
 	{"name": "Tallow Sentry", "species": WARDEN_ID, "scale": 1.30,
@@ -317,9 +315,16 @@ var windup_scale := 1.0
 ## The resolved table entry for this body. Read by the regression and by anything
 ## that wants to know what a watcher brought.
 var variant: Dictionary = {}
+## Optional preconstruction pick, within table_for(mob_id). Never hash a
+## display name to force a body, or mutate a variant someone already wears.
+var force_variant_index := -1
 
 var _body_scale := 1.0
 var _variant_slot := 0
+var _swing_cycle: Array = []
+var _cycle_weapon := ""
+var _next_swing := 0
+var _backhand := false
 ## The watcher's own clock for the guard roll: one roll per exchange, cleared by
 ## the swing it opens.
 var _exchange_rolled := false
@@ -371,7 +376,13 @@ func _ready() -> void:
 	# it, so a runt is a third of a pool at level one and a third of a larger one
 	# at level forty - the same share at every scale.
 	health_pool *= maxf(0.05, pool_scale)
+	_visual.configure_gait(name.hash())
+	_backhand = (_variant_slot % 2) != 0
 	_rng.seed = absi(mob_id.hash()) + _variant_slot * 977 + 17
+	if duelist:
+		# The duelist ladder has its own closing gate. Get all the way into
+		# reach there too: its opening may call for a planted chop.
+		_duel_temper["pad"] = 0.0
 	collision_layer = WATCHER_LAYER
 	_shape_body()
 	_stamp_armor_items()
@@ -384,22 +395,6 @@ func _ready() -> void:
 	# A body with no quarry holds its post unless the scene gave it a disc to
 	# walk: the road's chain does, the warcamps and the archers do not.
 	profile["roam"] = patrol_radius
-
-
-## The chest coal is what a demon gets; a watcher's body is broader and darker,
-## and a run's caster or archer can cast from any angle, so every watcher cast
-## also opens a ring on the ground under it. That ring is the part a player
-## reading the fight from behind can see before the spell.
-func _begin_cast(spell_id: String, row: Dictionary, direction: Vector3) -> void:
-	super(spell_id, row, direction)
-	if not is_instance_valid(_cast_tell):
-		return
-	var ring := Vfx.decal(get_parent() as Node3D,
-		global_position + Vector3.UP * 0.02, Vfx.RING, Vector2(3.2, 3.2),
-		Color(1.0, 0.55, 0.20, 0.75),
-		maxf(float(row.get("windup", 0.8)), 0.2), true, 0.8)
-	if ring != null:
-		ring.reparent(_cast_tell, true)
 
 
 # --- the mob surface the scenes call ---------------------------------------
@@ -532,6 +527,8 @@ func gear_items() -> Array[String]:
 ## onto the one rig, so the aim point is a fraction of the rendered height and
 ## not the creature's authored aim height.
 func get_aim_position() -> Vector3:
+	if _rank_size != 1.0:
+		return _visual.rig._chest.global_position
 	return global_position + Vector3(0.0, 1.50 * body_scale(), 0.0)
 
 
@@ -557,6 +554,10 @@ func body_scale() -> float:
 	return _body_scale
 
 
+func _set_rank_visual(size: float) -> void:
+	_visual.set_silhouette(_body_scale * size)
+
+
 # --- the variant -----------------------------------------------------------
 
 ## The table entry for this body, seeded by its id and its ordinal. The camp
@@ -566,6 +567,8 @@ func body_scale() -> float:
 func _pick_variant() -> Dictionary:
 	var table := table_for(mob_id)
 	_variant_slot = variant_index_for(mob_id, name)
+	if force_variant_index >= 0 and force_variant_index < table.size():
+		_variant_slot = force_variant_index
 	var out: Dictionary = (table[_variant_slot % table.size()] as Dictionary).duplicate(true)
 	if not MAKESHIFT_TIER.has(str(out.get("main", ""))):
 		out["main"] = "dagger_ironwood"
@@ -687,20 +690,20 @@ func body_plays(clip: String) -> bool:
 	return is_instance_valid(_visual) and _visual.has_clip(clip)
 
 
-## What a weapon can swing: the club sweeps, the shiv and the limb lunge, and the
-## plain overhead is always in the pool for variety. The variant's favourite is
-## repeated, so the mix is a preference rather than a rotation.
+## The weighted vocabulary of the equipped piece. Blunt heads have two ways
+## to sweep plus the planted chop, never the straight-line point of a shiv.
 static func swing_pool_for(item_id: String, favourite: String) -> Array:
 	var item: Dictionary = Catalog.ITEMS.get(item_id, {})
-	var vocabulary: Array = [SWING_OVERHEAD]
+	var vocabulary: Array
 	match str(item.get("kind", "")):
 		"sword":
-			# The club is swung across the body; the whole limb is heavy enough to
-			# be driven forward instead (catalog index 4 is the two-hander).
-			vocabulary = [SWING_SLASH, SWING_OVERHEAD] if int(item.get("index", 0)) < 4 \
-				else [SWING_STAB, SWING_OVERHEAD]
+			vocabulary = [SWING_SLASH, SWING_OVERHEAD]
+			if WeaponTraits.class_of(item) in ["sword", "greatsword"]:
+				vocabulary.append(SWING_STAB)
 		"dagger":
-			vocabulary = [SWING_STAB, SWING_OVERHEAD]
+			vocabulary = [SWING_STAB, SWING_SLASH, SWING_OVERHEAD]
+		_:
+			return [] # The bow has its own draw; an empty hand has no blade path.
 	var pool: Array = []
 	# The preference is the body's, not the weapon's: a piece it cannot favour -
 	# a forged sword in a shiv-carrier's hand - falls back to the swing the piece
@@ -720,7 +723,14 @@ static func swing_pool_for(item_id: String, favourite: String) -> Array:
 ## only ever for closing the distance or resetting after a swing, never a way to
 ## stand on top of the body it is fighting.
 func _circle(delta: float, distance: float, direction: Vector3) -> void:
-	var in_reach := distance <= float(profile.reach) + TRADE_REACH
+	var reach := _contact_range()
+	var stroke := str(_swing_cycle[_next_swing]) if not _swing_cycle.is_empty() else ""
+	var contact := float(profile.strike) * 0.34
+	# A chop is planted. Even the point only gets the ground it can cover
+	# from rest before contact, not its peak lunge speed for the whole clip.
+	var step := 0.0 if stroke == SWING_OVERHEAD else minf(0.5 * 26.0 * contact * contact,
+		float(profile.lunge) * contact)
+	var in_reach := distance <= reach + step
 	if _attack_cooldown > 0.0:
 		_exchange_rolled = false
 	elif in_reach and not _exchange_rolled:
@@ -731,6 +741,12 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 		if _rng.randf() < guard_chance():
 			brace(GUARD_SECONDS)
 	if not in_reach:
+		if distance <= reach + APPROACH_PAD:
+			# Don't hand this sliver back to the inherited, wider swing gate.
+			_move_intent = _steer(direction)
+			_move_speed = float(profile.walk_speed)
+			_face_intent = direction
+			return
 		super(delta, distance, direction)
 		return
 	# Hold the ground: face the quarry, settle into the guard or the crouch while
@@ -740,40 +756,43 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 	_move_intent = Vector3.ZERO
 	_move_speed = 0.0
 	_face_intent = direction
-	if guard_up() or _attack_cooldown > 0.0:
+	if stroke.is_empty() or guard_up() or _attack_cooldown > 0.0:
 		return
 	_choose_attack()
 	_enter("WINDUP")
 
 
-## One of the three swings, chosen from the variant's pool when the windup starts.
+## Advance only on a real commitment (never on a guard roll, AI tick or replay).
+## The two sweeps pass the body in opposite directions, not just under two names.
 func _choose_attack() -> void:
-	if not is_instance_valid(_visual):
+	if _swing_cycle.is_empty():
 		return
-	var pool := swing_pool()
-	if pool.is_empty():
-		return
-	_visual.set_attack(str(pool[_rng.randi_range(0, pool.size() - 1)]))
+	var key := str(_swing_cycle[_next_swing])
+	_next_swing = (_next_swing + 1) % _swing_cycle.size()
+	if key == SWING_SLASH:
+		key = "diagonal_left" if _backhand else "diagonal_right"
+		_backhand = not _backhand
+	_commit_attack(key)
 
 
 ## What one landed strike takes off: the body's own profile, weighted by the
 ## scene's dial. The scene applies it through the victim's guard.
 func _strike_damage() -> float:
-	return float(profile.get("damage", 0.0)) * blow_scale
+	return float(profile.get("damage", 0.0)) * blow_scale * _rank_power
 
 
 ## The telegraph, stretched for a body that is teaching rather than fighting: a
 ## raised club that hangs for 1.3 s is the window the guard card is written for,
 ## and the wood's own 0.55 s cannot be answered by somebody reading a card.
 func _windup_seconds() -> float:
-	return super() * maxf(0.0, windup_scale)
+	return super() * maxf(0.0, windup_scale) / _rank_pace
 
 
 ## The beat between two swings: the profile's own cycle, stretched by the dial a
 ## wave sets on its own bodies.
 func _cooldown_seconds() -> float:
 	return float(profile.get("cooldown", 1.0)) * maxf(0.0, swing_gap_scale) \
-		/ maxf(0.01, difficulty_rate)
+		/ maxf(0.01, difficulty_rate * _rank_pace)
 
 
 func _present_blocking() -> bool:
@@ -783,7 +802,7 @@ func _present_blocking() -> bool:
 ## A crouch-armed warden rests low while it waits on its swing, and holds the
 ## stance while it is hurt. It stands for the swing itself.
 func _present_crouch() -> bool:
-	if not crouch_armed() or not alive or state == "STAGGER":
+	if not crouch_armed() or not alive or state in ["WINDUP", "STRIKE", "RECOVER", "STAGGER", "CAST"]:
 		return false
 	return _attack_cooldown > 0.0 or health < max_health
 
@@ -850,6 +869,20 @@ func _shape_body() -> void:
 
 
 func _apply_weapon() -> void:
+	if weapon_item != _cycle_weapon:
+		_cycle_weapon = weapon_item
+		_swing_cycle = swing_pool()
+		_next_swing = 0
+		if _swing_cycle.size() == 3:
+			# A blunt weapon alternates chop and sweep. The sweep changes hand
+			# path each time around the cycle.
+			_swing_cycle.remove_at(1)
+		if _swing_cycle.size() == 4:
+			# Favourite, counter, favourite, finisher. No RNG streak (including
+			# across the wrap), and each of the three paths gets its own turn.
+			var counter = _swing_cycle[2]
+			_swing_cycle[2] = _swing_cycle[1]
+			_swing_cycle[1] = counter
 	if is_instance_valid(_visual):
 		_visual.set_held_weapon(weapon_item)
 		_visual.set_held_off(off_item)
@@ -946,7 +979,9 @@ func _spell_candidates() -> Array:
 ## Huntable bodies: alive, and either outside the town's safe ring or the one
 ## that struck this watcher.
 func _is_hostile(candidate: Node3D) -> bool:
-	if not is_instance_valid(candidate) or candidate.get("alive") == false:
+	# The victim's pack cry reaches the body that dealt the blow as well.
+	# It mustn't accept its own identity as a nearer target than the victim.
+	if not is_instance_valid(candidate) or candidate == self or candidate.get("alive") == false:
 		return false
 	if _enraged:
 		return true

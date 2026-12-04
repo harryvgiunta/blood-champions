@@ -33,7 +33,6 @@ const Rock = preload("res://scripts/world/cave_rock.gd")
 const Dressing = preload("res://scripts/world/cave_dressing.gd")
 const CaveKit = preload("res://scripts/world/cave_kit.gd")
 const VillageKit = preload("res://scripts/world/village_kit.gd")
-const TextureLibrary = preload("res://scripts/world/texture_library.gd")
 const Relief = preload("res://scripts/world/stage_relief.gd")
 
 ## The lift every body in the world is spawned clear of its ground by.
@@ -129,7 +128,20 @@ var _party_line := Vector2.ZERO
 var _inward := Vector2(0.0, 1.0)
 var _across := Vector2(1.0, 0.0)
 var _rng := RandomNumberGenerator.new()
-var _cave_ins := 0
+var _stone_stand: Dressing.FormationStand
+
+
+## Divert only the imported breakdown/dripstone from the prop builder. The
+## pool kerb, water, fungi and timber keep their own materials and bounds.
+class RoomProp extends VillageKit.Structure:
+	var stone: Material
+	var stand: Dressing.FormationStand
+
+	func add(mesh: Mesh, local: Transform3D, material: Material) -> void:
+		if material == stone:
+			stand.add(mesh, base * group * local, material)
+		else:
+			super.add(mesh, local, material)
 
 
 # --- the plan -------------------------------------------------------------------
@@ -331,42 +343,57 @@ func build(id: String, seed_value: int = SEED, layout: String = "gallery") -> vo
 	_across = Vector2(-_inward.y, _inward.x)
 	_keep_out = Layout.crowd_keep_out(index)
 	_stops = Dressing.grown_stops(index)
+	_stone_stand = Dressing.FormationStand.new()
 	_build_shell()
 	# The rock skin over the walls and roof, the dripstone and breakdown grown
 	# around it, and the colliders that stand in the way of a body: the plan's own
 	# room dressing, on one room, with every way out closed over.
-	Dressing.dress_room(_node, index, true)
+	Dressing.dress_room(_node, index, _stone_stand, true)
+	_partition_solids(_node.get_node("RockSolids"))
+	_build_brackets()
 	_build_rope()
 	_build_lights()
 	_build_props()
+	_stone_stand.plant(_node)
+	_stone_stand = null
 	_build_relief()
+	# The arch skin has now read its piers from the relief builder's output.
+	_partition_solids(_solids)
+	_node.add_child(_solids)
 	_build_air()
 
 
-## The room's own floor, the roof over it and the rock nearest it, plus every way
-## out shut. One merged mesh for the lot, one collider body under it - the same
-## split the plan makes between what is drawn and what stops a body.
+## Keep the scanned floor and rock skin lit. A single matte backing surface
+## closes the gap if the shoulder camera skims between the relief and collider.
 func _build_shell() -> void:
 	var stone := Dressing.stone(area)
-	_solids = StaticBody3D.new()
+	_solids = _world_body()
 	_solids.name = "Rock"
-	_solids.collision_layer = 1
-	_solids.collision_mask = 0
-	_node.add_child(_solids)
-	var shell := VillageKit.Merged.new()
-	shell.add(Floor.mesh(index), Transform3D.IDENTITY, stone["floor"])
-	# The floor's own physics: the very vertices the room draws, so a foot, an
-	# arrow or a thrown blade stops on the surface under it.
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(Floor.faces(index))
-	var floor_holder := CollisionShape3D.new()
-	floor_holder.shape = shape
-	_solids.add_child(floor_holder)
+	var floor_mesh := MeshInstance3D.new()
+	floor_mesh.name = "Shell"
+	floor_mesh.mesh = Floor.mesh(index)
+	floor_mesh.material_override = stone["floor"]
+	floor_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_node.add_child(floor_mesh)
+	# A body per patch, not many shapes in a single room-sized compound.
+	var floor_root := Node3D.new()
+	floor_root.name = "WalkableFloor"
+	for shape in Floor.collision(index):
+		var body := _world_body()
+		var holder := CollisionShape3D.new()
+		holder.shape = shape
+		body.add_child(holder)
+		floor_root.add_child(body)
+	_node.add_child(floor_root)
+	var backing := VillageKit.Merged.new()
+	var dark := StandardMaterial3D.new()
+	dark.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dark.albedo_color = Color(0.038, 0.058, 0.087)
 	# The rock over the room's ceiling, from the rock's own top down to the room's.
 	var top: float = Rock.ceiling(index)
 	var ceiling := Vector3(_rect.size.x, maxf(0.05, Layout.TOP - top), _rect.size.y)
 	var ceiling_at := Vector3(_rect.get_center().x, (top + Layout.TOP) * 0.5, _rect.get_center().y)
-	VillageKit.add_box(shell, ceiling, ceiling_at, stone["roof"])
+	VillageKit.add_box(backing, ceiling, ceiling_at, dark)
 	_box_collider(ceiling, ceiling_at)
 	# The rock the room is cut into. Every cell of it within the plan's own
 	# `WALL_CELLS` of the room, whether the plan's full floor would have given it
@@ -376,10 +403,10 @@ func _build_shell() -> void:
 		var wall: Rect2 = block
 		var size := Vector3(wall.size.x, tall, wall.size.y)
 		var at := Vector3(wall.get_center().x, (Layout.TOP + Floor.LOW) * 0.5, wall.get_center().y)
-		VillageKit.add_box(shell, size, at, stone["wall"])
+		VillageKit.add_box(backing, size, at, dark)
 		_box_collider(size, at)
+	backing.commit(_node, "RockBacking", false)
 	_seal_the_ways()
-	shell.commit(_node, "Shell", false)
 
 
 ## Every rock cell within `Layout.WALL_CELLS` of the room that is not some room's
@@ -476,7 +503,6 @@ func _seal_the_ways() -> void:
 ## to hide a box face. The pieces a body can walk into carry a collider.
 func _rubble(face: Vector2, out: Vector2, wide: float) -> void:
 	var material := CaveKit.formation_material(area)
-	var kit := VillageKit.Merged.new()
 	var along := Vector2(-out.y, out.x)
 	var pieces := ["BoulderA", "BoulderB", "BoulderC", "Slab", "Talus"]
 	var count := 3 + _rng.randi_range(0, 3)
@@ -487,12 +513,42 @@ func _rubble(face: Vector2, out: Vector2, wide: float) -> void:
 		var spin := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)) \
 			* Basis(Vector3.RIGHT, _rng.randf_range(-0.2, 0.2))
 		var ground := Vector3(flat.x, Floor.height(flat.x, flat.y), flat.y)
-		kit.add(CaveKit.formation(pieces[_rng.randi() % pieces.size()]),
+		_stone_stand.add(CaveKit.formation(pieces[_rng.randi() % pieces.size()]),
 			Transform3D(spin.scaled_local(Vector3.ONE * size), ground), material)
 		if size >= 0.85:
 			VillageKit.add_post_collider(_solids, Transform3D.IDENTITY, 0.5 * size, 0.8 * size, ground)
-	_cave_ins += 1
-	kit.commit(_node, "CaveIn%d" % _cave_ins, false)
+
+
+## A large fan of pale gills and two smaller colonies. The roots follow the
+## wall field; no foliage or new light stands between a bow and its target.
+func _build_brackets() -> void:
+	var faces_x := _inward.x > 0.5
+	var far_wall := "e" if faces_x else "s"
+	var sides := [far_wall, "n" if faces_x else "w", "s" if faces_x else "e"]
+	var stations := [0.58, 0.67, 0.34]
+	var instances: Array[Dictionary] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED + index * 31
+	for colony in sides.size():
+		var mount := Layout.wall_point(room_id, sides[colony], stations[colony])
+		var inward: Vector3 = mount["inward"]
+		var tangent := Vector3.UP.cross(inward)
+		var facing := Basis(tangent, Vector3.UP, inward)
+		# Wall points are already 5 cm proud of the collider face.
+		var root: Vector3 = mount["at"] - inward * 0.05
+		var leader := 3.6 if colony == 0 else 2.4
+		for bracket in (7 if colony == 0 else 3):
+			var spread := sqrt(float(bracket)) * leader * 0.62
+			var angle := 2.40 * bracket + 0.40 * colony
+			var at := root + tangent * (cos(angle) * spread + rng.randf_range(-0.20, 0.20))
+			at.y = Floor.height(at.x, at.z) + 3.6 + sin(angle) * spread * 0.38
+			var size := leader * (1.0 if bracket == 0 else rng.randf_range(0.49, 0.88))
+			at += inward * (Rock.relief(index, at.x, at.y, at.z) - size * 0.11)
+			var basis := facing.rotated(inward, rng.randf_range(-0.24, 0.24)).scaled_local(Vector3(size * 1.28, size, size))
+			instances.append({"transform": Transform3D(basis, at)})
+	WorldScatter.batch(_node, "PearlShelves", CaveKit.flora("Shelf"),
+		CaveKit.flora_material(Color(0.62, 0.84, 0.71), 1.12), instances, 32.0,
+		{"cast_shadow": false, "sort": false})
 
 
 ## The rope down the shaft of a chamber the plan opens - the room the party was
@@ -506,30 +562,89 @@ func _build_rope() -> void:
 
 
 func _build_lights() -> void:
+	# Neutral grazing light models the shoulders against cool distant rock;
+	# the little amber patches below still belong to actual fires.
+	var rake := DirectionalLight3D.new()
+	rake.name = "VaultBounce"
+	var beam := _across + _inward * 0.38
+	rake.basis = Basis.looking_at(Vector3(beam.x, -0.68, beam.y), Vector3.UP)
+	rake.light_color = Color(0.96, 0.89, 0.77)
+	rake.light_energy = 0.77
+	rake.light_specular = 0.18
+	rake.shadow_enabled = false
+	_node.add_child(rake)
+	var needs_torch := true
+	for spec in Layout.LIGHTS:
+		if spec["room"] == room_id and spec["kind"] not in ["witch", "fungus"]:
+			needs_torch = false
+			break
+	var hearth_dressed := false
 	for order in Layout.LIGHTS.size():
 		var spec: Dictionary = Layout.LIGHTS[order]
 		if str(spec["room"]) != room_id:
 			continue
-		Dressing.light(_node, spec, SEED + 11 + order * 13)
+		var light_seed := SEED + 11 + order * 13
+		# In a hall lit only by cold growth, kindle one wall bracket. Keep the
+		# fungus mesh and its luminous gills, trading its lamp rather than adding one.
+		if needs_torch:
+			if spec["kind"] == "fungus":
+				for glow in Dressing.light(_node, spec, light_seed):
+					glow.free()
+			spec = spec.duplicate()
+			spec["kind"] = "sconce"
+			needs_torch = false
+		_localize_lamps(Dressing.light(_node, spec, light_seed))
+		if not hearth_dressed and spec["kind"] in ["fire", "brazier"]:
+			_hearth_rats(spec["at"])
+			hearth_dressed = true
 
 
-## What the plan stands in this room, into one merged prop mesh and a `Solids`
-## body for whatever stops a body - the plan's own split, for one room.
+## Small scale cue at the first hearth. Grounded in its level pad, drawn as
+## one nearby group with the kit's resting/sniffing pose; no bodies or AI.
+func _hearth_rats(hearth: Vector3) -> void:
+	var instances: Array[Dictionary] = []
+	for point: Vector2 in [Vector2(1.65, -0.5), Vector2(1.95, -0.73), Vector2(-1.1, 1.62)]:
+		var x := hearth.x + point.x
+		var z := hearth.z + point.y
+		var at := Vector3(x, Floor.height(x, z), z)
+		var facing := Basis(Vector3.UP, atan2(point.x, point.y) + point.x * 0.31)
+		instances.append({"transform": Transform3D(facing, at)})
+	WorldScatter.batch(_node, "HearthRats", CaveKit.fauna("Rat"), CaveKit.fauna_material(1),
+		instances, 32.0, {"cast_shadow": false, "sort": false, "visible_end": 18.0})
+
+
+## The full delve scales fire energy by PLAN² to reach across several rooms.
+## An isolated chamber wants little islands of light, with cool rock between.
+func _localize_lamps(lamps: Array[Light3D]) -> void:
+	for lamp in lamps:
+		var omni := lamp as OmniLight3D
+		if omni == null:
+			continue
+		omni.omni_range *= 0.34
+		omni.light_energy *= 0.13
+		if omni is FireFlicker:
+			(omni as FireFlicker).base_energy = omni.light_energy
+
+
+## Each fixture owns its bounds and local-light list; its loose atlas stones
+## join the cell's other matching formations. Collision remains the plan's.
 func _build_props() -> void:
-	var clutter := VillageKit.Merged.new()
 	var solids: StaticBody3D = null
 	for order in Layout.PROPS.size():
 		var spec: Dictionary = Layout.PROPS[order]
 		if str(spec["room"]) != room_id:
 			continue
 		if solids == null:
-			solids = StaticBody3D.new()
+			solids = _world_body()
 			solids.name = "Solids"
-			solids.collision_layer = 1
-			solids.collision_mask = 0
-			_node.add_child(solids)
-		Dressing.prop(_node, clutter, solids, spec, SEED + 501 + order * 17)
-	clutter.commit(_node, "Props", false)
+		var clutter := RoomProp.new()
+		clutter.stone = CaveKit.formation_material(area)
+		clutter.stand = _stone_stand
+		_localize_lamps(Dressing.prop(_node, clutter, solids, spec, SEED + 501 + order * 17))
+		clutter.commit(_node, "Prop%d" % order, false)
+	if solids != null:
+		_partition_solids(solids)
+		_node.add_child(solids)
 
 
 ## The chamber's own raised ground: terraces with a span between them, the plinths
@@ -549,7 +664,6 @@ func _build_props() -> void:
 ## standing through the cap - rock through rock, collided where it is drawn.
 func _build_relief() -> void:
 	var stone := Dressing.stone(area)
-	var mats := Dressing.materials()
 	var keep: Array = []
 	for entry in _keep_out:
 		keep.append([entry[0], minf(float(entry[1]), FIXTURE_CLEAR)])
@@ -559,15 +673,86 @@ func _build_relief() -> void:
 	# the relief anyway (`_clear`), so a wider circle here only rules out the middle
 	# of every hall, which is where a bridge belongs.
 	keep.append([_party_line, SPREAD])
+	var first_relief_solid := _solids.get_child_count()
 	_relief = Relief.cave(_node, _solids, _inner, keep,
 		func(x: float, z: float) -> float: return Floor.height(x, z),
-		stone["wall"],
-		# The tops: pale dressed stone. The cave's own rock is a shader tinted for
-		# the area and lit only at the braziers, so a cap cut from the same tone
-		# reads as a black strip on the floor; a bright flagstone reads as what it
-		# is - a made surface to fight on - against the orange.
-		TextureLibrary.paving_material(Color(1.0, 0.95, 0.88)),
-		mats["slab"], SEED + 9109, _relief_layout)
+		stone["wall"], stone["wall"], VillageKit.materials()["timber"], SEED + 9109, _relief_layout)
+	# The shared layout owns the passages and their physics. Read the actual
+	# piers and lintel it built: in the cave, those blocks are eroded stone,
+	# not three paving slabs viewed end-on. Keep one mesh per assembly.
+	for arch in _node.find_children("Relief_Arch_*", "MeshInstance3D", false, false):
+		_cut_stone_arch(arch as MeshInstance3D, first_relief_solid)
+
+
+func _cut_stone_arch(arch: MeshInstance3D, first_solid: int) -> void:
+	var bounds := arch.get_aabb().grow(0.05)
+	var piers: Array[CollisionShape3D] = []
+	var lintel: CollisionShape3D
+	for i in range(first_solid, _solids.get_child_count()):
+		var support := _solids.get_child(i) as CollisionShape3D
+		if support == null or not support.shape is BoxShape3D or not bounds.has_point(support.position):
+			continue
+		var size := (support.shape as BoxShape3D).size
+		if size.y > maxf(size.x, size.z):
+			piers.append(support)
+		else:
+			lintel = support
+	if lintel == null or piers.size() != 2:
+		return
+	var merged := VillageKit.Merged.new()
+	var material := CaveKit.formation_material(area)
+	var cap_size := (lintel.shape as BoxShape3D).size
+	var crown := lintel.position.y + 0.23 * cap_size.y
+	for i in piers.size():
+		var pier := piers[i]
+		var size := (pier.shape as BoxShape3D).size
+		var foot := Floor.height(pier.position.x, pier.position.z) - 0.23
+		# A fractured jamb with one load-bearing face and a fluted shoulder.
+		# Both grow from below grade into the cap.
+		var basis := pier.basis.rotated(Vector3.UP, PI * i)
+		var at := Vector3(pier.position.x, foot, pier.position.z)
+		_fit_formation(merged, "BoulderB", material, at, basis,
+			Vector3(size.x * 0.98, crown - foot, size.z * 1.06))
+		_fit_formation(merged, "Column", material, at + basis.z * size.z * 0.23, basis,
+			Vector3(size.x * 0.84, crown - foot, size.z * 0.64))
+	merged.add(_split_lintel(cap_size), lintel.transform, Dressing.stone(area)["wall"])
+	arch.mesh = merged.build_mesh()
+
+
+## Broken edges but a flat, solid crown. Simply stretching the kit boulder
+## across here leaves the walkable top of the lintel hanging above its mesh.
+func _split_lintel(size: Vector3) -> ArrayMesh:
+	var rim := PackedVector2Array([Vector2(-0.50, -0.24), Vector2(-0.47, -0.50),
+		Vector2(0.48, -0.50), Vector2(0.50, -0.31), Vector2(0.50, 0.43),
+		Vector2(0.45, 0.50), Vector2(-0.48, 0.50), Vector2(-0.50, 0.32)])
+	var upper := PackedVector3Array()
+	var lower := PackedVector3Array()
+	for corner in rim:
+		upper.append(Vector3(corner.x, 0.5, corner.y) * size)
+		lower.append(Vector3(corner.x * 0.95 + 0.012, -0.5,
+			corner.y * 0.74 + corner.x * 0.13) * size)
+	var stone := SurfaceTool.new()
+	stone.begin(Mesh.PRIMITIVE_TRIANGLES)
+	stone.set_smooth_group(-1)
+	for i in rim.size():
+		var j := (i + 1) % rim.size()
+		for point in [Vector3.UP * size.y * 0.5, upper[i], upper[j],
+				Vector3.DOWN * size.y * 0.5, lower[j], lower[i],
+				lower[i], lower[j], upper[j], lower[i], upper[j], upper[i]]:
+			stone.add_vertex(point)
+	stone.generate_normals()
+	return stone.commit()
+
+
+## Anchor a kit piece by the middle of its measured base, not its modelling
+## origin. A buried foot and overlapping crowns make contact on sloped floors.
+func _fit_formation(merged: VillageKit.Merged, piece: String, material: Material, foot: Vector3,
+		frame: Basis, size: Vector3) -> void:
+	var mesh := CaveKit.formation(piece)
+	var box := mesh.get_aabb()
+	var basis := frame.scaled_local(size / box.size)
+	var base := Vector3(box.get_center().x, box.position.y, box.get_center().z)
+	merged.add(mesh, Transform3D(basis, foot - basis * base), material)
 
 
 ## Underground: no sky, a dim ambient that keeps the rock readable between the
@@ -578,28 +763,22 @@ func _build_air() -> void:
 	var look: Dictionary = CaveKit.AREAS.get(area, CaveKit.AREAS["mouth"])
 	environment = Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.012, 0.010, 0.009)
+	environment.background_color = look["fog"]
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = look["ambient"]
 	environment.ambient_light_energy = 1.0
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	environment.fog_enabled = true
 	environment.fog_light_color = look["fog"]
-	environment.fog_light_energy = 0.8
+	environment.fog_light_energy = 1.0
 	environment.fog_sky_affect = 0.0
 	environment.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	# Godot 4.7 resets the density when the mode is written: the density goes last.
 	environment.fog_density = float(look["haze"]) / Layout.SCALE
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	environment.tonemap_exposure = 1.35
-	environment.adjustment_enabled = true
-	environment.adjustment_saturation = 0.95
-	environment.adjustment_contrast = 1.06
-	environment.adjustment_brightness = 1.0
-	environment.glow_enabled = true
-	environment.glow_intensity = 0.5
-	environment.glow_bloom = 0.08
-	environment.glow_hdr_threshold = 1.1
+	environment.tonemap_exposure = 1.12
+	# Lamp halos, fungus and shafts already carry their own soft emissive art.
+	# Keep those localized lights instead of blooming the entire wet floor.
 
 
 # --- the two lines -----------------------------------------------------------
@@ -740,5 +919,38 @@ func _flat_to_world(x: float, z: float) -> Vector3:
 	return to_global(Vector3(x, Floor.height(x, z), z) - _offset)
 
 
+func _world_body() -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	return body
+
+
+## Dressing puts every grown stop on RockSolids; Relief adds assemblies across
+## the hall to Rock. A single body bound encloses the empty space between them.
+## Keep one body per occupied bin, leaving the first bin on the original body.
+## All bodies use the same plan frame: move the holders, not their geometry.
+func _partition_solids(source: StaticBody3D) -> void:
+	var bins: Dictionary[Vector2i, StaticBody3D] = {}
+	const WIDTH := Floor.CONTACT_CELLS * Floor.STEP
+	for child in source.get_children():
+		var holder := child as CollisionShape3D
+		if holder == null:
+			continue
+		var at := holder.position
+		var key := Vector2i(floori(at.x / WIDTH), floori(at.z / WIDTH))
+		if not bins.has(key):
+			bins[key] = source if bins.is_empty() else _world_body()
+		if bins[key] != source:
+			holder.reparent(bins[key], false)
+	for body: StaticBody3D in bins.values():
+		if body != source:
+			source.add_child(body)
+
+
+## Roof, wall runs and door seals already have tight primitive bounds. Keep
+## each as-is: grouping the ceiling with even one low wall encloses the hall.
 func _box_collider(size: Vector3, at: Vector3) -> void:
-	VillageKit.add_collider(_solids, Transform3D.IDENTITY, size, at)
+	var body := _world_body()
+	VillageKit.add_collider(body, Transform3D.IDENTITY, size, at)
+	_solids.add_child(body)

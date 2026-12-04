@@ -25,12 +25,20 @@ const GEM := "Chest_Gem"
 const GEM_SLOT := 3
 const PULSE_HZ := 0.55
 const MODELS := 4
+## Width, springline and half-depth of the authored vault, in model metres.
+const VAULT := {"chest": Vector3(1.24, 0.66, 0.40), "mini": Vector3(0.80, 0.40, 0.26),
+	"elite": Vector3(1.56, 0.78, 0.50)}
+const Slice = preload("res://scripts/roguelite/world_draft_lid.gdshader")
 
 var style := "chest"
 var glow := Color(0.95, 0.74, 0.34)
 var _gem: StandardMaterial3D
 var _lamp: OmniLight3D
 var _clock := 0.0
+var _closed: MeshInstance3D
+var _split: Node3D
+var _hinge: Node3D
+var _lid_motion: Tween
 
 
 func setup(chest_style: String, colour: Color) -> void:
@@ -60,6 +68,7 @@ func setup(chest_style: String, colour: Color) -> void:
 	chosen.position = Vector3.ZERO
 	add_child(chosen)
 	_tint_gem(chosen)
+	_closed = _first_mesh(chosen)
 	_lamp = OmniLight3D.new()
 	_lamp.name = "ChestGlow"
 	_lamp.light_color = glow
@@ -110,6 +119,82 @@ func _first_mesh(node: Node) -> MeshInstance3D:
 		if found != null:
 			return found
 	return null
+
+
+## The GLB is joined, including straps which span the lid seam. Two clipped
+## draws of the original baked surfaces give it a hinge without modifying the
+## imported asset (or cutting triangles on the CPU). Only the reader's chest
+## owns these draws, and only until the lid swings shut.
+func show_draft(open: bool) -> void:
+	if not is_instance_valid(_closed) or (not open and not is_instance_valid(_split)):
+		return
+	if _lid_motion != null:
+		_lid_motion.kill()
+	if open and not is_instance_valid(_split):
+		_build_hinge()
+	_lid_motion = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_lid_motion.tween_property(_hinge, "rotation:x", -1.13 if open else 0.0, 0.34 if open else 0.20)
+	if not open:
+		_lid_motion.tween_callback(_rest_lid)
+
+
+func _rest_lid() -> void:
+	_closed.show()
+	_split.hide()
+	_split.queue_free()
+	_split = null
+	_hinge = null
+
+
+func _build_hinge() -> void:
+	var vault: Vector3 = VAULT[style]
+	_split = Node3D.new()
+	add_child(_split)
+	_split.global_transform = _closed.global_transform
+	_hinge = Node3D.new()
+	_hinge.position = Vector3(0, vault.y, -vault.z)
+	_split.add_child(_hinge)
+	for lid: bool in [false, true]:
+		var part := MeshInstance3D.new()
+		part.mesh = _closed.mesh
+		var parent := _hinge if lid else _split
+		parent.add_child(part)
+		if lid:
+			part.position = -_hinge.position
+		for i in part.mesh.get_surface_count():
+			var baked := _closed.get_active_material(i) as BaseMaterial3D
+			if baked == null:
+				continue
+			var mat := ShaderMaterial.new()
+			mat.shader = Slice
+			mat.set_shader_parameter("seam", vault.y + 0.007)
+			mat.set_shader_parameter("lid", lid)
+			mat.set_shader_parameter("pigment", baked.albedo_texture)
+			mat.set_shader_parameter("tint", baked.albedo_color)
+			mat.set_shader_parameter("relief", baked.normal_texture)
+			if baked is ORMMaterial3D:
+				mat.set_shader_parameter("orm", (baked as ORMMaterial3D).orm_texture)
+			elif baked is StandardMaterial3D:
+				var standard := baked as StandardMaterial3D
+				mat.set_shader_parameter("orm", standard.roughness_texture)
+				mat.set_shader_parameter("metalness", standard.metallic)
+				mat.set_shader_parameter("roughness", standard.roughness)
+			if baked == _gem:
+				mat.set_shader_parameter("gem", glow * 0.4)
+			part.set_surface_override_material(i, mat)
+	# A dark leather liner closes the open underside; the baked box already
+	# includes its own top. Neither introduces a collider or new interaction.
+	var lining := BoxMesh.new()
+	lining.size = Vector3(vault.x * 0.94, 0.012, vault.z * 1.86)
+	var leather := StandardMaterial3D.new()
+	leather.albedo_color = Color("35251d")
+	leather.roughness = 0.92
+	lining.material = leather
+	var liner := MeshInstance3D.new()
+	liner.mesh = lining
+	liner.position.z = vault.z
+	_hinge.add_child(liner)
+	_closed.hide()
 
 
 func _process(delta: float) -> void:

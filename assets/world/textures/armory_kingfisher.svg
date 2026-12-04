@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 256 448" width="256" height="448">
+  <title>Vey's mark: the blade between kingfisher wings</title>
+  <!-- Original Ironwood banner cartoon. Pigments only; shadow and the folds belong to the mesh. -->
+  <defs>
+    <pattern id="damask" width="48" height="54" patternUnits="userSpaceOnUse">
+      <path d="M24 0 48 27 24 54 0 27Z M11 26q9 1 13-13 3 13 13 13-10 3-13 13-4-10-13-13Z" fill="none" stroke="#476873" stroke-width="2"/>
+    </pattern>
+    <g id="wing" stroke="#213947" stroke-width="2.4" stroke-linejoin="round">
+      <path d="M116 226Q83 218 72 195 46 182 29 129q21 24 50 33 21 7 32 30Z" fill="#d5ab68"/>
+      <path d="M103 211Q68 191 47 148q11 32 33 58l15 6Z" fill="#f5d59b"/>
+      <path d="M98 218q-39-9-61-47 19 16 41 23l26 19Z" fill="#e8c185"/>
+      <path d="M98 224q-34-3-52-26 22 11 43 13l15 10Z" fill="#cca06d"/>
+      <path d="M106 227q-21 6-40-8 17 3 27-4Z" fill="#eac58b"/>
+    </g>
+    <g id="bud" fill="#c8a370"><path d="M0-7 3-1 0 6-3-1Z"/><circle cy="10" r="1.8"/></g>
+  </defs>
+  <path fill="#283f4e" d="M0 0h256v448H0z"/>
+  <path fill="url(#damask)" d="M12 0h232v448H12z"/>
+  <path d="M0 0h12v448H0zm244 0h12v448h-12z" fill="#a87d54"/>
+  <path d="M17 0v412l111 27 111-27V0 M23 0v408l105 25 105-25V0" stroke="#dcbd87" stroke-width="2" fill="none"/>
+  <path d="M0 20h256m-256 8h256M15 380l113 31 113-31" fill="none" stroke="#aa895e" stroke-width="3"/>
+  <path d="M128 56 220 191l-92 151-92-151Z" fill="#263d48" stroke="#b49364" stroke-width="2.5"/>
+  <path d="M128 64 213 191l-85 142-85-142Z" fill="none" stroke="#627a79" stroke-width="2"/>
+  <circle cx="128" cy="186" r="66" stroke="#6e817b" stroke-width="2" fill="none"/>
+  <circle cx="128" cy="186" r="60" stroke="#b29970" stroke-width="2" stroke-dasharray="1 7" fill="none"/>
+  <use xlink:href="#wing"/><use xlink:href="#wing" transform="translate(256 0) scale(-1 1)"/>
+  <path d="m128 90 13 50-4 100-9 9-9-9-4-100Z" fill="#eee5c4" stroke="#253c48" stroke-width="2"/>
+  <path d="m128 90 10 50-4 99-6 5Z" fill="#9eaca4"/>
+  <path d="m93 247 10-11 25 4 25-4 10 11-17-2-18 5-18-5Z" fill="#e7c184" stroke="#3c4040" stroke-width="2"/>
+  <path d="m122 248 12 0-2 31h-8Z" fill="#bc855b"/>
+  <path d="m122 251 11 4m-10 1 10 4m-10 1 9 4m-9 0 9 4m-9 0 8 4" fill="none" stroke="#f1d194" stroke-width="2.5"/>
+  <path d="m128 275 8 8-8 12-8-12Z" fill="#e3c08a"/>
+  <use xlink:href="#bud" transform="translate(128 43)"/><use xlink:href="#bud" transform="translate(128 360)"/>
+  <path d="m87 370 41 11 41-11m-72 7 31 9 31-9" stroke="#b99768" stroke-width="2.5" fill="none"/>
+</svg>

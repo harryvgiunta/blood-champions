@@ -414,13 +414,14 @@ func check_keepers() -> void:
 			"the %s keeper cannot be hit" % service)
 		check(keeper.get("combat") == null,
 			"the %s keeper has no combat target mask" % service)
-		# The name over the head, readable through the counter it stands behind.
+		# A name facing the visitor above its keeper, not printed over the hut walls.
 		var plate := keeper.get_node_or_null("Nameplate") as Label3D
 		check(plate != null and plate.text == str(row["name"]),
 			"the %s keeper wears their name" % service)
 		if plate != null:
-			check(plate.no_depth_test and plate.billboard == BaseMaterial3D.BILLBOARD_ENABLED,
-				"the %s nameplate reads over the stall" % service)
+			check(not plate.no_depth_test and plate.billboard == BaseMaterial3D.BILLBOARD_ENABLED
+				and plate.global_position.y > keeper.global_position.y + 1.6,
+				"the %s name faces the visitor above the counter without showing through its hut" % service)
 		# Behind the counter, not in it: the 3 m ring stays a place a body stands.
 		var counter: Vector3 = town.service_point(service)
 		var gap := keeper.global_position.distance_to(counter)
@@ -443,29 +444,30 @@ func check_talk() -> void:
 	check(town.interact_at(1, quartermaster) == "quartermaster",
 		"G at the desk names the quartermaster")
 	check(town.quartermaster.is_open(), "his counter opens on the press")
+	town.quartermaster.close()
 
 
 func check_services() -> void:
 	# Every service the loop owns still resolves from its own point.
 	for service in ["stash", "recruiter", "quartermaster",
 			"vendor_orla", "vendor_brann", "vendor_vey",
-			"roguelite_rack", "roguelite_portal"]:
+			"armory_enter", "roguelite_portal"]:
 		var point: Vector3 = town.service_point(service)
 		check(point != Vector3.ZERO, "%s has a point in the settlement" % service)
 		check(town.service_at(point) == service,
 			"the %s ring resolves to itself (got '%s')" % [service, town.service_at(point)])
 	check(town.service_at(town.global_position) == "", "the fire is still not a service")
 
-	# The rack is where a weapon is opened and bound: G opens its page, and an
-	# open board is an open panel. The altar is out of this game.
 	check(town.service_point("altar") == Vector3.ZERO, "the altar is not a service")
-	var rack: Vector3 = town.service_point("roguelite_rack")
-	check(town.interact_at(1, rack) == "roguelite_rack", "G at the rack names it")
-	check(town.forge_panel.is_open() and town.forge_panel.mode == "rack",
-		"the rack's page opens")
-	check(town.panels_open(), "an open rack counts as an open panel")
-	town.close_panels()
-	check(not town.forge_panel.is_open(), "the rack closes with the rest")
+	var actor = town.controller.active_body(1)
+	var door: Vector3 = town.service_point("armory_enter")
+	actor.teleport_to(door, 0.0)
+	town.interact_at(1, actor.global_position)
+	check(town.armory.contains(actor.global_position) and not town.panels_open(),
+		"G at the frontage takes the possessed body into a walkable room, not a menu")
+	actor.teleport_to(town.service_point("armory_exit"), 0.0)
+	town.interact_at(1, actor.global_position)
+	check(actor.global_position.distance_to(door) < 2.0, "the door leads back to its Hearthstead threshold")
 
 	# The vendors are still three stalls with a keeper each.
 	for index in TownScript.VENDOR_SERVICES.size():
@@ -566,7 +568,7 @@ func town_lights(node: Node = null, found: Array = []) -> Array:
 				inside_stage = true
 				break
 			parent = parent.get_parent()
-		if not inside_stage:
+		if not inside_stage and node.is_visible_in_tree():
 			found.append(node)
 	for child in node.get_children():
 		town_lights(child, found)

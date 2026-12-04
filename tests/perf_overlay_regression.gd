@@ -7,6 +7,7 @@ extends SceneTree
 ## first, because every number on the overlay is read off it.
 
 const Perf = preload("res://scripts/perf_probe.gd")
+const FrameDistribution = preload("res://scripts/frame_distribution.gd")
 
 const WORLD := "res://scenes/warband_world.tscn"
 const TEST_SAVE := "user://perf_overlay_player.json"
@@ -61,9 +62,47 @@ func run() -> void:
 	root.add_child(watch)
 	watch.start()
 
+	_check_distribution()
 	_check_profiler()
+	_check_rolling_hitches()
 	await _check_overlay()
 	_finish()
+
+
+# --- shared frame statistics -------------------------------------------------
+
+func _check_distribution() -> void:
+	var empty := FrameDistribution.summarize(PackedInt64Array())
+	for key in ["frames", "over_16_67", "over_33_33"]:
+		check(typeof(empty.get(key)) == TYPE_INT and empty[key] == 0, "empty count: " + key)
+	for key in ["mean_ms", "fps", "p50_ms", "p95_ms", "p99_ms", "worst_ms"]:
+		check(typeof(empty.get(key)) == TYPE_FLOAT and empty[key] == 0.0, "empty statistic: " + key)
+	var single := FrameDistribution.summarize(PackedInt64Array([12345]))
+	check(single["frames"] == 1 and single["p50_ms"] == 12.345 and single["p95_ms"] == 12.345
+		and single["p99_ms"] == 12.345 and single["worst_ms"] == 12.345, "singleton ranks")
+	var zero := FrameDistribution.summarize(PackedInt64Array([0]))
+	check(zero["frames"] == 1 and zero["fps"] == 0.0, "no elapsed time gives no measured fps")
+
+	var durations := PackedInt64Array([33334, 16666, 33333, 16667])
+	var original := durations.duplicate()
+	var bounds := FrameDistribution.summarize(durations)
+	check(durations == original, "summarizing preserves the caller's frame order")
+	check(bounds["over_16_67"] == 3 and bounds["over_33_33"] == 1,
+		"over-budget counts straddle exact 60 and 30 Hz boundaries, not rounded ms")
+	check(bounds["p50_ms"] == 16.667 and bounds["p95_ms"] == 33.334 and bounds["p99_ms"] == 33.334,
+		"a fractional rank rounds up to the next observed frame, without interpolation")
+	check(absf(bounds["mean_ms"] - 25.0) < 1e-10 and absf(bounds["fps"] - 40.0) < 1e-10,
+		"throughput divides the frame count by total elapsed time, not mean instantaneous fps")
+
+	# Exact rank boundaries catch a floor(p*n) zero-based index (one too high).
+	durations.clear()
+	for i in range(100, 0, -1):
+		durations.append(i)
+	var ranks := FrameDistribution.summarize(durations)
+	check(ranks["frames"] == 100 and ranks["p50_ms"] == 0.050 and ranks["p95_ms"] == 0.095
+		and ranks["p99_ms"] == 0.099 and ranks["worst_ms"] == 0.100, "nearest-rank percentiles")
+	check(absf(ranks["mean_ms"] - 0.0505) < 1e-12
+		and absf(ranks["fps"] - 100000000.0 / 5050.0) < 1e-9, "results retain sub-ms precision")
 
 
 # --- the profiler ----------------------------------------------------------
@@ -111,6 +150,64 @@ func _check_profiler() -> void:
 	Perf.reset()
 
 
+## Supply exactly what end() would have booked and close the frame on a synthetic
+## microsecond clock. This exercises the real tick and refresh arithmetic without
+## asking the scheduler to produce hitches, exact ties or 240 drawn frames.
+func _fake_frame(wall: int, slot: int = -1, us: int = 0, calls: int = 0) -> void:
+	if slot >= 0:
+		Perf._total[slot] += us
+		Perf._calls[slot] += calls
+	Perf._tick_at(Perf._last_tick + wall)
+
+
+func _check_hitch(wall: int, age: int, name: String, us: int, calls: int) -> void:
+	var rows := Perf.worst_rows()
+	check(Perf.worst_frame_us == wall and Perf.worst_frames_ago == age,
+		"expected %d us, %d frames ago; got %d us, %d ago" % [wall, age, Perf.worst_frame_us, Perf.worst_frames_ago])
+	check(rows.size() == 1 and rows[0]["name"] == name and rows[0]["us"] == us and rows[0]["calls"] == calls,
+		"expected only %s at %d us x%d on that frame; got %s" % [name, us, calls, rows])
+
+
+func _check_rolling_hitches() -> void:
+	Perf.enabled = true
+	Perf.reset()
+	check(Perf._tick_at(1000) == 0, "the first idle boundary is not a measured frame")
+	var first := Perf._add("hitch.first", -1)
+	_fake_frame(100, first, 7, 1)
+	_fake_frame(1000, first, 811, 9)
+	Perf.restart()
+	_check_hitch(1000, 0, "hitch.first", 811, 9)
+
+	# The tied runners-up straddle the wrap: the older one has the larger
+	# ring index. A scan in physical rather than chronological order loses it.
+	var second := Perf._add("hitch.second", -1)
+	for _i in range(Perf.WINDOW_FRAMES - 3):
+		_fake_frame(100)
+	_fake_frame(700, second, 531, 6)
+	_fake_frame(700, second, 402, 3)
+	_check_hitch(1000, Perf.WINDOW_FRAMES - 1, "hitch.first", 811, 9)
+	Perf.restart()
+	_fake_frame(100, first, 11, 1)
+	_check_hitch(700, 2, "hitch.second", 531, 6)
+	for _i in range(Perf.WINDOW_FRAMES - 3):
+		_fake_frame(100)
+	_check_hitch(700, Perf.WINDOW_FRAMES - 1, "hitch.second", 531, 6)
+	_fake_frame(100)
+	_check_hitch(700, Perf.WINDOW_FRAMES - 1, "hitch.second", 402, 3)
+
+	Perf.reset()
+	check(Perf.worst_frame_us == 0 and Perf.worst_frames_ago == 0 and Perf.worst_rows().is_empty(),
+		"a reset discards the rolling history, unlike a table refresh")
+	check(Perf._tick_at(2000) == 0, "reset also discards the frame clock")
+	_fake_frame(100, first, 15, 1)
+	_check_hitch(100, 0, "hitch.first", 15, 1)
+	_fake_frame(100, second, 28, 2)
+	_check_hitch(100, 1, "hitch.first", 15, 1)
+	Perf.enabled = false
+	check(Perf.worst_rows().is_empty() and Perf._us_history.is_empty() and Perf._call_history.is_empty(),
+		"closing the profiler releases the per-scope frame history")
+
+
 func _row(rows: Array[Dictionary], name: String, depth: int) -> Dictionary:
 	for row in rows:
 		if str(row["name"]) == name and int(row["depth"]) == depth:
@@ -139,37 +236,39 @@ func _check_overlay() -> void:
 	# Every window is read: a lost `end` anywhere in the world's frame shows in
 	# the window it happened in, and the next window starts clean.
 	var lost := 0
+	var completed_window := false
+	var windows_aligned := true
+	var saw_slow_frame := false
 	var until := Time.get_ticks_msec() + int(MEASURE_SECONDS * 1000.0)
 	while Time.get_ticks_msec() < until:
 		await process_frame
 		lost = maxi(lost, Perf.imbalanced)
+		windows_aligned = windows_aligned and overlay._samples == Perf.frames
+		if Perf.frames == 0 and not overlay.text().begins_with("measuring"):
+			completed_window = true
+			windows_aligned = windows_aligned and overlay._steps == 0 and overlay._sum.count(0.0) == overlay._sum.size()
+			saw_slow_frame = saw_slow_frame or _line_starting(overlay.text(), "slow frame ").contains(" x")
+	check(completed_window and windows_aligned, "scope totals, monitor sums, samples and steps restart together")
+	check(saw_slow_frame, "a recent slow frame names a measured scope and its call count")
 	check(lost == 0, "no scope in the world's frame loses its end (%d frames)" % lost)
 
 	var text: String = overlay.text()
 	var headline := text.get_slice("\n", 0)
 	check(headline.contains("fps") and float(headline.strip_edges().get_slice(" ", 0)) > 0.0,
 		"the headline is a measured frame rate (%s)" % headline)
-	check(text.contains("worst") and text.contains("1% low"), "the frame line carries the worst frame and the 1% low")
+	var frame_line := _line_starting(text, "frame ")
+	check(frame_line.contains("worst") and frame_line.contains("P50") and frame_line.contains("P95")
+		and frame_line.contains("P99") and frame_line.contains("1% low (from P99)"),
+		"the readout lists worst, pacing percentiles and the FPS equivalent of P99")
+	var pacing_line := _line_starting(text, "pacing ")
+	check(pacing_line.contains("frames") and pacing_line.contains("over 60 Hz") and pacing_line.contains("over 30 Hz"),
+		"the rolling distribution lists its sample count and both budget exceedance counts")
 	check(_line_starting(text, "render ").contains("draws"), "the renderer's time and counters are listed")
-	check(_line_starting(text, "physics ").contains("pairs"), "the physics step and its counters are listed")
+	var physics_line := _line_starting(text, "physics ")
+	check(physics_line.contains("steps/frame") and physics_line.contains("pairs") and not physics_line.contains("other"),
+		"physics reports measured steps and counters, not a residual time (%s)" % physics_line)
 	check(_line_starting(text, "world ").contains("bodies"),
 		"the world contributes its own line (%s)" % _line_starting(text, "world "))
-	# The engine's own monitors are an average over the window, and physics is
-	# printed per step: one slow step must not pass itself off as every frame's
-	# cost, and the frame only decides how many steps it pays for.
-	var physics_line := _line_starting(text, "physics ")
-	check(physics_line.contains("other") and physics_line.contains("x"),
-		"the frame's unscripted share is printed beside the steps it ran (%s)" % physics_line)
-	# The frame that hurt, named: what an average cannot show, and the only
-	# reading that explains a 1%% low.
-	var slowest := _line_starting(text, "slowest ")
-	var slow_fields := slowest.strip_edges().split(" ", false)
-	var frame_fields := _line_starting(text, "frame ").strip_edges().split(" ", false)
-	check(slow_fields.size() > 2 and float(slow_fields[1]) > 0.0 and slowest.contains("·"),
-		"the readout names the scopes of the slowest frame (%s)" % slowest)
-	check(float(slow_fields[1]) <= float(frame_fields[1]) + 0.01,
-		"the slowest frame is the one the frame line calls worst (%s vs %s)"
-		% [slow_fields[1], frame_fields[1]])
 	for scope: String in WORLD_SCOPES:
 		var line := _scope_line(text, scope)
 		check(not line.is_empty(), "the readout times %s" % scope)
@@ -190,7 +289,7 @@ func _check_overlay() -> void:
 	_press(KEY_F12)
 	await process_frame
 	check(not overlay.is_open(), "F12 closes the overlay with the menu up")
-	check(not Perf.enabled, "a closed overlay switches the profiler off")
+	check(not Perf.enabled and not overlay.is_processing(), "closed, neither scopes nor frame sampling run")
 	check(game.menu != null and game.menu.is_open(), "and the menu stays where it was")
 	_press(KEY_F12)
 	await process_frame

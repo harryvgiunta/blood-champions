@@ -46,7 +46,7 @@ func _ready() -> void:
 
 
 func compose(title: String, meta: String, body: String, rarity_key: String,
-		family_key: String, value: String = "", count: int = 0) -> void:
+		family_key: String, value: String = "", count: int = 0, emblem: Texture2D = null) -> void:
 	rarity = Art.rarity_key(rarity_key)
 	family = family_key
 	custom_minimum_size = Vector2(WIDTH, HEIGHT)
@@ -64,7 +64,7 @@ func compose(title: String, meta: String, body: String, rarity_key: String,
 	_body.text = body
 	_value.text = value
 	_value.visible = not value.is_empty()
-	_sigil.texture = Art.sigil(family)
+	_sigil.texture = emblem if emblem != null else Art.sigil(family)
 	# A second copy of a row already carried: the number is on the card, because
 	# the plate below the draft is not where a choice is made.
 	if count > 0:
@@ -182,18 +182,5 @@ func _apply_art() -> void:
 	var texture := Art.frame(rarity, _lit)
 	if texture != null:
 		_plate.texture = texture
-	_name.add_theme_color_override("font_color", _rarity_ink())
-	_plate.modulate = Color(1, 1, 1) if not disabled else Color(0.55, 0.55, 0.55)
-
-
-func _rarity_ink() -> Color:
-	match rarity:
-		"legendary":
-			return Color(0.97, 0.81, 0.42)
-		"epic":
-			return Color(0.68, 0.83, 1.0)
-		"greed":
-			return Color(0.96, 0.50, 0.40)
-		"common":
-			return Color(0.86, 0.89, 0.84)
-	return INK
+	_name.add_theme_color_override("font_color", Art.title_colour(rarity, INK))
+	_plate.modulate = Art.paint_tint(rarity) * (Color(0.55, 0.55, 0.55) if disabled else Color.WHITE)

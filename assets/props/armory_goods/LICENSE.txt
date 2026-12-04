@@ -1,0 +1,28 @@
+HEARTHSTEAD ARMORY — SPECIMEN GOODS
+
+Required Notice: Copyright © 2026 Harry Giunta — "Ghost of the Warband"
+(IRONWOOD). Source: https://github.com/harryvgiunta/ghost-of-the-warband
+
+armory_goods.glb contains original static specimen sculptures and fitted trays:
+a tensioned briar pelt, split shank with marrow channel, hunter's fang, corded
+four-clawed paw, warden's phial, rendered tallow, rolled linen, restorative
+flask and the comb that holds the game's existing arrows. No scans, downloads
+or third-party model, image or texture sources were used for these sculptures.
+
+Rebuild from repository root: python tools/prepare_armory_goods.py
+Requires Python 3, NumPy and Pillow; uses the existing glTF packer in
+tools/prepare_field_relics.py. The builder paints a shared 512px pigment,
+ORM and tangent-normal atlas in tile space and writes one opaque surface per
+specimen. +Y is up, +Z the display side, each case sole is at y=0; its own
+local bounds, triangle counts and digest are written to armory_goods.json.
+
+scripts/warband/armory_goods.gd separately presents the shipped ranger and
+makeshift/naked armor GLBs in their bind pose. It leaves their source meshes,
+materials, skins, animation clips and gameplay rigs alone. Existing character
+source notices (including Quaternius) are in assets/characters/LICENSE.txt.
+The bare slots use casts of those real anatomical surfaces rather than new
+armor pieces. No new trinket, medicine, ammo or economy ID is introduced.
+
+Assets: CC BY-NC-SA 4.0, section 3 of LICENSE.md.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+Authoring and runtime scripts are project code under section 2 of LICENSE.md.

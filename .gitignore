@@ -10,3 +10,4 @@ __pycache__/
 !.env.example
 godot_bin/
 *.zip
+/dist/

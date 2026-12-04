@@ -58,7 +58,7 @@ func execute() -> void:
 	_check_catalogues()
 	_check_gates_and_chests()
 	_check_travel()
-	_check_boards()
+	await _check_boards()
 	BodyScript.god_mode = false
 	game.queue_free()
 	await process_frame
@@ -151,16 +151,17 @@ func _check_arena() -> void:
 	check(float(body.health) < before, "a body out of god mode takes the blow (%0.1f)"
 		% float(body.health))
 
-	# The wave. Level one is the wood, which stands its whole crowd on the map the
-	# frame the level opens, so there is no lead to step and no queue to wait on:
-	# the console's kill is the whole of the clear.
-	run.tick(0.05)
+	# The opening map fields the full faction and then hatches a separate pack.
+	# The console must kill both lists and cancel what has not yet hatched.
+	await physics_frame
+	await physics_frame
+	run.tick(0.6)
 	var landed: int = run.live_mobs().size()
 	check(landed >= 4, "the wave stands on the map (%d bodies)" % landed)
-	check(int(run.state().get("roster", 0)) == landed,
-		"and the field is the whole of the level's roster (%d of %d)"
-		% [landed, int(run.state().get("roster", 0))])
-	check(run._queue.is_empty(), "with nothing inbound to wait on")
+	check(int(run.state().get("roster", 0)) == landed - run._blood_live(),
+		"all of the faction roster is standing alongside the brood")
+	check(run._queue.is_empty() and run._blood_live() >= 2 and run._brood_pending() > 0,
+		"the console faces live beasts and a partially hatched brood")
 	# The press itself, through the button the board built: the wiring is the one
 	# thing a direct call cannot prove.
 	game.admin_console.open()
@@ -170,11 +171,13 @@ func _check_arena() -> void:
 	if kill_button != null:
 		kill_button.pressed.emit()
 	check(run.live_mobs().is_empty(), "the press empties the field")
-	check(run._queue.is_empty(), "and the inbound queue with it")
+	check(run._queue.is_empty() and run._brood_pending() == 0, "both inbound queues are empty")
 	check(int(run.total_kills) > kills_before, "the bodies are booked as kills (%d -> %d)"
 		% [kills_before, int(run.total_kills)])
 	run.tick(0.2)
 	check(run.level_cleared, "the level clears with the field empty")
+	run.tick(4.0)
+	check(run.live_mobs().is_empty(), "the cancelled brood stays clear after another spawn beat")
 	var again: Dictionary = run.admin_kill_all()
 	check(not bool(again.get("ok", true)), "a cleared level has nothing left to kill")
 	game.admin_console.close()
@@ -248,9 +251,18 @@ func _check_catalogues() -> void:
 
 
 func _check_gates_and_chests() -> void:
-	check(run.level_cleared, "a cleared level is what stands the gates")
+	check(run.level_cleared and _count_props("portal") == 0, "the clear stands chests before gates")
+	check(not bool(run.admin_stand_gates(false).ok), "an admin re-stand cannot bypass the unclaimed rewards")
+	var boxes := _count_props("chest")
+	check(boxes >= 1, "there is a reward to claim")
+	for serial in run._owed_chests.keys():
+		var chest: Node3D = run.prop_for_serial(serial)
+		body.global_position = chest.global_position + Vector3.BACK
+		run._open_chest(serial, body)
+		if not run._offers_for(serial, 1).is_empty():
+			check(bool(run.choose_draft(1, serial, 0).ok), "the admin's body settles its own reward")
 	var gates := _count_props("portal")
-	check(gates == DirectorScript.GATES.size(), "the clear stood three gates (%d)" % gates)
+	check(gates == DirectorScript.GATES.size(), "settled rewards reveal three gates (%d)" % gates)
 	var labels_before := _gate_labels()
 	var restood: Dictionary = run.admin_stand_gates(false)
 	check(bool(restood.get("ok", false)), "the console re-stands the gates")
@@ -265,12 +277,11 @@ func _check_gates_and_chests() -> void:
 
 	# The chest: re-stood with its own three cards, and rolled onto the promise
 	# the level is now paid by.
-	var boxes := _count_props("chest")
-	check(boxes >= 1, "the clear stood a box a soul (%d)" % boxes)
 	var before_promise := str(run._active_chest_spec().get("surface", "")) + "/" \
 		+ str(run._active_chest_spec().get("tier", ""))
 	var restood_chest: Dictionary = run.admin_stand_chests(false)
 	check(bool(restood_chest.get("ok", false)), "the console re-stands the chest")
+	check(_count_props("portal") == 0, "re-standing the chest withdraws the old gates")
 	check(_count_props("chest") == boxes, "with as many boxes as the promise stands (%d)"
 		% _count_props("chest"))
 	check(_dealt_rows() >= 3, "and a fresh box deals three cards again")
@@ -349,6 +360,209 @@ func _check_boards() -> void:
 	check(not bool(console._filter.visible), "the arena board hides it again")
 	console.close()
 	check(not console.is_open(), "the console shuts")
+	var inks := {}
+	for tier in ["common", "uncommon", "rare", "epic", "legendary", "greed"]:
+		inks[console._rarity_ink(tier)] = tier
+	check(inks.size() == 6, "six catalogue rarities have six distinct inks")
+	await _check_bestiary(console)
+
+
+## Walk the real GUI in the square: keys and pointer events enter the viewport,
+## not the board callbacks. The receipt and the host's field must agree.
+func _check_bestiary(console) -> void:
+	_board_key(KEY_F9)
+	await process_frame
+	await process_frame
+	_board_click(console._tab_buttons.bestiary)
+	await process_frame
+	await process_frame
+	check(console._tab == "bestiary", "pointer opens the F9 Bestiary tab")
+	if console._tab != "bestiary":
+		return
+	var board = console._bestiary
+	var rows: Array = run.admin_mob_catalog()
+	var demo: Dictionary = {}
+	var offered := {}
+	for child in console._list.get_children():
+		if child is Button:
+			offered[str(child.get_meta("mob_id"))] = true
+	check(offered.size() == rows.size(), "one selectable row per director specimen")
+	for row: Dictionary in rows:
+		check(offered.has(row.id), "catalogue exposes %s" % row.id)
+		if demo.is_empty() and row.ranks.has("normal") and row.ranks.has("elite"):
+			demo = row
+	check(not demo.is_empty(), "at least one specimen offers an elite encounter")
+	if demo.is_empty():
+		return
+	check(console._group_select.item_count > 2, "the Bestiary offers family filters")
+	check(board._body.get_selected_id() == 1, "the living host is the initial target")
+	_board_click(console._scroll, MOUSE_BUTTON_WHEEL_DOWN)
+	check(console._scroll.scroll_vertical > 0, "mouse wheel moves the catalogue")
+	_board_click(console._search_box)
+	_board_key(KEY_PAGEUP)
+	check(console._scroll.scroll_vertical == 0, "Page Up returns to the first specimens")
+	var family: OptionButton = console._group_select
+	var chosen := 0
+	for i in range(1, family.item_count):
+		if family.get_item_text(i) == demo.group:
+			chosen = i
+	check(chosen > 0, "the chosen specimen's group is offered")
+	_pick_board_option(family, chosen)
+	var visible_count := 0
+	for child in console._list.get_children():
+		if child is Button:
+			visible_count += 1
+	check(visible_count > 0 and visible_count < rows.size(), "the selected family narrows the catalogue")
+	await process_frame # Let the family popup hand keyboard focus back to the viewport.
+	_board_click(console._search_box)
+	_board_key(KEY_Z, 122)
+	_board_key(KEY_Z, 122)
+	_board_key(KEY_Z, 122)
+	check(console._search_box.text == "zzz", "the no-match query actually entered the search field: %s" % console._search_box.text)
+	_board_click(board._spawn)
+	check(run.admin_spawned_count() == 0, "a click in the edit frame cannot spawn the old preview")
+	await process_frame
+	check(board._spawn.disabled and board._choice.is_empty(), "empty results cannot spawn a stale selection")
+	_board_click(console._search_box)
+	console._search_box.select_all()
+	for letter in str(demo.id):
+		_board_key(letter.to_upper().unicode_at(0), letter.unicode_at(0))
+	await process_frame
+	await process_frame
+	var specimen := _find_button(console._list, str(demo.name))
+	check(specimen != null, "typing the id finds its real catalogue row")
+	if specimen == null:
+		return
+	_board_click(specimen)
+	check(board._choice.id == demo.id and board._description.text == demo.description,
+		"the lit row's description is the preview")
+	var rank_index: int = demo.ranks.find("elite")
+	_pick_board_option(board._rank, rank_index)
+	_pick_board_option(board._count, board._count.get_item_index(2))
+	check(board._preview.text.contains("2 × Elite") and board._preview.text.contains(str(demo.name)),
+		"count and rank reach the encounter preview")
+	var before: int = run.admin_spawned_count()
+	_board_click(board._spawn)
+	check(run.admin_spawned_count() == before + 2,
+		"the spawn click fields both practice threats: %s" % console._status.text)
+	check(board._field.text.contains("%d practice" % (before + 2)), "the field count follows the action")
+	await _capture_bestiary(console)
+	_board_click(board._dismiss)
+	check(run.admin_spawned_count() == 0, "the dismiss click empties only the practice field")
+	var guest_peer := 7
+	var guest_merc: int = game.enlist_player(guest_peer, "Training visitor")
+	game.stand_up_field()
+	var seat: Dictionary = game.controller.activate(guest_peer, guest_merc)
+	check(seat.ok, "a second peer can take its actual field body")
+	if not seat.ok:
+		return
+	await create_timer(0.35).timeout
+	var guest_option: int = board._body.get_item_index(guest_peer)
+	check(guest_option > 0, "the open board picks up a newly possessed guest without reopening")
+	if guest_option <= 0:
+		return
+	_pick_board_option(board._body, guest_option)
+	check(board._preview.text.contains("Guest %d" % guest_peer), "preview identifies the chosen guest")
+	# Possession can outlast the connection for a frame. The host must receive
+	# the selected peer id and refuse it, not silently substitute its own body.
+	_board_click(board._spawn)
+	check(run.admin_spawned_count() == 0 and console._status.text.contains("connected"),
+		"the disconnected visitor's refusal reaches the board: %s" % console._status.text)
+	_pick_board_option(board._body, board._body.get_item_index(1))
+	# No ground under this connected target: never fall back to the origin.
+	var actor = game.controller.body_for_peer(1)
+	var feet: Vector3 = actor.global_position
+	actor.global_position = feet + Vector3.UP * 60.0
+	_board_click(board._spawn)
+	actor.global_position = feet
+	check(run.admin_spawned_count() == 0 and console._status.text.contains("ground")
+		and console._status.get_theme_color("font_color") == console.BLOOD,
+		"unsafe placement has an actionable refusal: %s" % console._status.text)
+	# Lose the target between the live readout and the click: the service's
+	# refusal is visible, and refresh must not substitute a different soul.
+	var merc: int = game.controller.merc_for_peer(1)
+	game.controller.release_local()
+	_board_click(board._spawn)
+	check(console._status.get_theme_color("font_color") == console.BLOOD
+		and console._status.text.contains("body"), "the lost-target refusal is printed in the footer")
+	check(board._spawn.disabled and run.admin_spawned_count() == 0, "losing possession disables spawn")
+	game.controller.activate(1, merc)
+	_board_click(console._search_box)
+	_board_key(KEY_ESCAPE)
+	check(not console.is_open(), "Escape closes with focus inside the search field")
+	# The same real controls under the director's read-only flag; never tick a
+	# fake guest simulation or send a remote admin request.
+	run._client = true
+	console.open()
+	check(console._bestiary._spawn.disabled and console._bestiary._dismiss.disabled,
+		"guests may inspect the Bestiary but both host actions are disabled")
+	console._on_tab("arena")
+	check(_find_button(console._left, "KILL EVERYTHING").disabled,
+		"legacy host switches are disabled for guests too")
+	console.close()
+	run._client = false
+
+
+func _board_click(control: Control, button := MOUSE_BUTTON_LEFT) -> void:
+	var point := control.get_global_transform_with_canvas() * (control.size * 0.5)
+	var hover := InputEventMouseMotion.new()
+	hover.position = point
+	root.push_input(hover, true)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = button
+		event.position = point
+		event.pressed = down
+		root.push_input(event, true)
+
+
+func _board_key(code: Key, unicode := 0) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.unicode = unicode
+		event.pressed = down
+		root.push_input(event, true)
+
+
+func _pick_board_option(box: OptionButton, index: int) -> void:
+	_board_click(box)
+	var menu := box.get_popup()
+	check(menu.visible, "click opens the %s menu" % box.name)
+	if menu.visible:
+		menu.set_focused_item(index)
+		_board_key(KEY_ENTER)
+	check(box.selected == index, "Enter selects the requested %s" % box.name)
+
+
+## Opt in with IRONWOOD_BESTIARY_PROOF=<absolute directory> and a windowed
+## renderer. Capture the actual console, then rehearse a compact viewport.
+func _capture_bestiary(console) -> void:
+	var folder := OS.get_environment("IRONWOOD_BESTIARY_PROOF")
+	if folder.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	DirAccess.make_dir_recursive_absolute(folder)
+	_board_click(console._search_box)
+	console._search_box.select_all()
+	_board_key(KEY_BACKSPACE)
+	var original := root.content_scale_size
+	var window_size := root.size
+	for view in ["ledger", "compact"]:
+		if view == "compact":
+			root.content_scale_size = Vector2i(960, 620)
+			root.size = root.content_scale_size
+		await process_frame
+		await process_frame
+		console._bestiary._dismiss.grab_focus()
+		await RenderingServer.frame_post_draw
+		var path := folder.path_join("bestiary-%s.png" % view)
+		check(root.get_texture().get_image().save_png(path) == OK, "saved the rendered Bestiary: " + path)
+		var frame: Control = console._frame
+		check(console._shell.get_rect().encloses(frame.get_global_rect()), "the %s window fits the viewport" % view)
+	root.content_scale_size = original
+	root.size = window_size
+	await process_frame
+	await process_frame
 
 
 ## The first button under `node` wearing `text`, the way a player finds it: by

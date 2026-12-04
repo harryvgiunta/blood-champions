@@ -5,8 +5,8 @@ extends RefCounted
 ##
 ## `assets/ui/cards/cards.json` is the manifest `tools/build_reward_cards.py`
 ## writes; this reads it once, loads each texture once and hands the HUD a
-## `Texture2D`. A rarity the renderer did not produce falls back to `neutral`, so
-## a new tier needs a new render rather than a blank card.
+## `Texture2D`. The two middle grades tint an existing painted plate until the
+## manifest supplies their own; unknown or absent tiers still wear neutral.
 ##
 ## Nothing here decides what a card *says*: the catalogue owns the words, this
 ## owns only the pictures.
@@ -15,6 +15,8 @@ const DIR := "res://assets/ui/cards/"
 const MANIFEST := DIR + "cards.json"
 const FALLBACK_RARITY := "neutral"
 const FALLBACK_FAMILY := "perk"
+const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const PAINT_BASE := {"uncommon": "common", "rare": "epic"}
 
 static var _frames: Dictionary = {}
 static var _sigils: Dictionary = {}
@@ -69,7 +71,7 @@ static func _texture(path: String) -> Texture2D:
 ## render reuses its idle one, and an unknown rarity falls to `neutral`.
 static func frame(rarity: String, lit: bool) -> Texture2D:
 	_load()
-	var row: Dictionary = _frames.get(rarity, _frames.get(FALLBACK_RARITY, {}))
+	var row: Dictionary = _frames.get(_paint_key(rarity, _frames), {})
 	if row.is_empty():
 		return null
 	return row.get("lit" if lit else "idle", row.get("idle", null))
@@ -90,11 +92,31 @@ static func sigil(family: String) -> Texture2D:
 ## The plate a prop's name stands on, as a world billboard.
 static func plaque(rarity: String) -> Texture2D:
 	_load()
-	return _plaques.get(rarity, _plaques.get(FALLBACK_RARITY, null))
+	return _plaques.get(_paint_key(rarity, _plaques), null)
+
+static func _paint_key(rarity: String, painted: Dictionary) -> String:
+	if painted.has(rarity):
+		return rarity
+	var base := str(PAINT_BASE.get(rarity, FALLBACK_RARITY))
+	return base if painted.has(base) else FALLBACK_RARITY
+
+
+## Multiply the artwork only when borrowing a painted base. A directly
+## rendered grade (including a future exact frame or plaque) needs no tint.
+static func paint_tint(rarity: String, world_plaque: bool = false) -> Color:
+	_load()
+	var painted := _plaques if world_plaque else _frames
+	if PAINT_BASE.has(rarity) and not painted.has(rarity):
+		return Mods.RARITY_COLOUR[rarity]
+	return Color.WHITE
+
+
+static func title_colour(rarity: String, fallback: Color) -> Color:
+	return Mods.RARITY_COLOUR.get(rarity, fallback)
 
 
 ## The rarity a promise is drawn in. A chest with no tier (a cache, a hoard) has
 ## no rarity, and the plate still has to exist.
 static func rarity_key(rarity: String) -> String:
 	_load()
-	return rarity if _frames.has(rarity) else FALLBACK_RARITY
+	return rarity if _frames.has(rarity) or PAINT_BASE.has(rarity) else FALLBACK_RARITY

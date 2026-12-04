@@ -32,22 +32,56 @@ func advance_to(rig: Node3D, desired_phase: String) -> void:
 		rig.advance_animation(1.0 / 60.0)
 	check(false, "Animation must reach " + desired_phase)
 
+## Inspect the transform rows uploaded to the render batch, not the solver's
+## control points. Headless mesh storage retains this bulk buffer as well.
+func check_limb_chain(bow: Bow, segments: int) -> PackedFloat32Array:
+	var batch := bow.get_node("Limbs") as MultiMeshInstance3D
+	var lengths := PackedFloat32Array()
+	var mesh := batch.multimesh
+	var rows := mesh.buffer
+	check(mesh.instance_count == segments * 2 and rows.size() == segments * 24,
+		"both full limbs are in the rendered batch")
+	if rows.size() != segments * 24:
+		return lengths
+	var section := mesh.mesh as CylinderMesh
+	for side in 2:
+		var previous := Vector3(0, 0.004, Bow.CB_PROD_Z) if bow.style == "crossbow" else Vector3.ZERO
+		var previous_radius := INF
+		for joint in segments:
+			var i := (side * segments + joint) * 12
+			var centre := Vector3(rows[i+3], rows[i+7], rows[i+11])
+			var axis := Vector3(rows[i+1], rows[i+5], rows[i+9]) * section.height
+			var radius := Vector3(rows[i], rows[i+4], rows[i+8]).length() * section.bottom_radius
+			check(axis.length() > 0.01 and radius > 0.0 and radius < previous_radius,
+				"the drawn section has length and tapers towards the tip")
+			check((centre - axis * 0.5).distance_to(previous) < 0.0001,
+				"the drawn section meets the previous joint")
+			previous = centre + axis * 0.5
+			previous_radius = radius
+			lengths.append(axis.length())
+		var cord := bow._strings[side].transform
+		check(previous.distance_to(bow._tip_caps[side].position) < 0.0001
+			and previous.distance_to(cord.origin - cord.basis.y * 0.5) < 0.0001,
+			"wood, cap and cord meet at the tip")
+		check((cord.origin + cord.basis.y * 0.5).distance_to(bow.nock.position) < 0.0001,
+			"the cord ends at the nock")
+	return lengths
+
 func check_bows(holder: Node3D) -> void:
-	for kind in 3:
+	for kind in 4:
 		var bow := Bow.new()
 		bow.bow_kind = kind
 		bow.bow_length = Archer.BOW_DATA[kind].length
 		holder.add_child(bow)
 		var cord_length: float = bow._strings[0].basis.y.length()
-		var wood_lengths: Array[float] = []
-		for piece in bow._limbs:
-			wood_lengths.append(piece.basis.y.length())
+		var wood_lengths := check_limb_chain(bow, Bow.SEGMENTS)
 		for draw in [0.2, 0.65, 1.0]:
 			bow.set_draw(draw)
 			for cord in bow._strings:
 				check(absf(cord.basis.y.length() - cord_length) < 0.0001, "Drawing must not stretch the bowstring")
-			for index in bow._limbs.size():
-				check(absf(bow._limbs[index].basis.y.length() - wood_lengths[index]) < 0.0001, "Bending must not stretch wood segments")
+			var lengths := check_limb_chain(bow, Bow.SEGMENTS)
+			for index in mini(wood_lengths.size(), lengths.size()):
+				check(absf(lengths[index] - wood_lengths[index]) < 0.0001, "Bending must not stretch wood segments")
 		bow.free()
 
 ## A crossbow is a gun, not a drawn bow: a prod of fixed-length segments, a
@@ -64,7 +98,6 @@ func check_crossbows(holder: Node3D) -> void:
 		piece.style = str(row.get("style", "bow"))
 		holder.add_child(piece)
 		check(piece.style == "crossbow", "the %s builds a crossbow" % row.name)
-		check(piece._limbs.size() == Bow.CB_SEGMENTS * 2, "the %s's prod is a real chain" % row.name)
 		check(piece.has_node("Furniture/Model"),
 			"the %s's furniture is one baked instance" % row.name)
 		check(piece.get_node_or_null("Winch") != null, "the %s rides its own winch" % row.name)
@@ -73,16 +106,15 @@ func check_crossbows(holder: Node3D) -> void:
 		piece.set_draw(1.0)
 		var cocked_frame: float = piece.get_nock_position().z
 		var bolt_tip: float = piece.get_arrow_origin().z
-		var spans: Array[float] = []
-		for limb in piece._limbs:
-			spans.append((limb as MeshInstance3D).basis.y.length())
+		var spans := check_limb_chain(piece, Bow.CB_SEGMENTS)
 		piece.set_draw(0.0)
 		check(piece.get_nock_position().z < cocked_frame - 0.30,
 			"the %s's latch travels the rail (%.2f m)" % [row.name, cocked_frame - piece.get_nock_position().z])
 		check(absf(bolt_tip - (cocked_frame - Bow.CB_BOLT_LENGTH)) < 0.001,
 			"the %s's bolt rides the latch" % row.name)
-		for index in spans.size():
-			check(absf((piece._limbs[index] as MeshInstance3D).basis.y.length() - spans[index]) < 0.0001,
+		var fired_spans := check_limb_chain(piece, Bow.CB_SEGMENTS)
+		for index in mini(spans.size(), fired_spans.size()):
+			check(absf(fired_spans[index] - spans[index]) < 0.0001,
 				"winding the %s must not stretch its prod" % row.name)
 		piece.free()
 	# The repeater is the armory's fast trigger, and the heavy is the slow one: a
@@ -155,12 +187,133 @@ func check_crossbow_hold(holder: Node3D) -> void:
 	check(piece.nocked_arrow.visible, "with the next bolt already fed")
 	rig.queue_free()
 
+## Measure the equipped meshes against the imported knuckles, not a weapon-name
+## pose table. The catalog's longbow *is* its war bow; there is no seventh row.
+func check_ranged_hands(holder: Node3D) -> void:
+	var actor := preload("res://scripts/warband/warband_body.gd").new()
+	holder.add_child(actor)
+	var rig: Archer = actor.rig
+	var replica := Archer.new()
+	holder.add_child(replica)
+	var eye := preload("res://scripts/warband/possession_camera.gd").new()
+	holder.add_child(eye)
+	eye.pitch = 0.0
+	eye.follow(actor,true)
+	var ids := ["bow_short","bow_recurve","bow_long","bow_twig","xbow_heavy","xbow_auto"]
+	for view in 2:
+		if view == 1:
+			eye.swap()
+		eye.update(1.0)
+		var ray := eye.aim_ray()
+		var aim: Vector3 = ray.origin+ray.direction*14.0
+		check(signf(actor.to_local(ray.origin).x) == eye.side,"The equipped-hand bench is over the selected shoulder")
+		for id: String in ids:
+			var row: Dictionary = preload("res://scripts/player_state.gd").ITEMS[id]
+			rig.set_bow(row.index)
+			replica.set_bow(row.index)
+			for posture in 3:
+				var travel := Vector3(2.5,0.0,-3.0) if posture == 1 else Vector3.ZERO
+				for subject: Archer in [rig,replica]:
+					subject.set_locomotion(travel,true,aim-subject.global_position)
+					subject.set_cover(false,Vector3.FORWARD,1.0 if posture == 2 else 0.0,false,Vector3.ZERO)
+					subject.aim_at(aim)
+					subject.advance_animation(0.25)
+				var label := "%s shoulder %d posture %d" % [id,eye.side,posture]
+				var carry := rig.bow_hand.global_position
+				rig.begin_draw()
+				check(carry.distance_to(rig.bow_hand.global_position) < 0.025,label+" no support-hand pop at press")
+				# Once raised, the hook travels with the cord. A repeater reaches
+				# full charge before a drawn bow has even finished its raise.
+				advance_ranged_smooth(rig,minf(rig.charge_seconds()*0.75,0.50),label+" raise")
+				check_ranged_contact(rig,label+" drawing")
+				rig.advance_animation(rig.charge_seconds())
+				check(rig.phase == "HOLDING",label+" reaches held use")
+				check_ranged_contact(rig,label+" hold")
+				replica.apply_animation_state(rig.pack_animation_state(rig.get_animation_state()))
+				replica.advance_animation(0.18)
+				check_ranged_contact(replica,label+" wire hold")
+				var hand := rig.string_hand.global_position
+				var rail := rig.active_bow.get_arrow_direction()
+				rig.release_string()
+				rig.advance_animation(rig.release_seconds()*0.24)
+				if rig.is_crossbow():
+					check_ranged_contact(rig,label+" kick")
+				rig.advance_animation(rig.release_seconds()*0.76+0.0001)
+				if not rig.is_crossbow():
+					check((hand-rig.string_hand.global_position).dot(rail) > 0.055,label+" fingers leave the snapping cord")
+				advance_ranged_smooth(rig,rig.recover_beat(0.69),label+" retrieval")
+				check_ranged_contact(rig,label+" reload")
+				rig.advance_animation(rig.recover_seconds())
+				check(rig.phase == "READY",label+" completes the existing cycle")
+	eye.free()
+	replica.free()
+	actor.free()
+
+
+## Catch a wrist flipping its roll or a support elbow switching sides between
+## good-looking endpoints. Sample actual bones at physics cadence along the arc.
+func advance_ranged_smooth(rig: Archer, seconds: float, label: String) -> void:
+	var remaining := seconds
+	var peak_turn := 0.0
+	var peak_elbow := 0.0
+	var peak_time := 0.0
+	var peak_side := ""
+	while remaining > 0.000001:
+		var step := minf(remaining,1.0/60.0)
+		var left := rig.bow_hand.global_basis.get_rotation_quaternion()
+		var right := rig.string_hand.global_basis.get_rotation_quaternion()
+		var elbow := rig._bone_world(rig._arms[0][1]).origin
+		rig.advance_animation(step)
+		var l_turn := left.angle_to(rig.bow_hand.global_basis.get_rotation_quaternion())
+		var r_turn := right.angle_to(rig.string_hand.global_basis.get_rotation_quaternion())
+		if maxf(l_turn,r_turn) > peak_turn:
+			peak_time = rig._phase_time
+			peak_side = "support" if l_turn > r_turn else "drawing"
+			peak_turn = maxf(l_turn,r_turn)
+		peak_elbow = maxf(peak_elbow,elbow.distance_to(rig._bone_world(rig._arms[0][1]).origin))
+		remaining -= step
+	check(peak_turn < deg_to_rad(80.0),label+" %s wrist rolls continuously (max %.1f degrees/tick at %.3f s)" % [peak_side,rad_to_deg(peak_turn),peak_time])
+	check(peak_elbow < 0.13,label+" support elbow stays on its bend plane (max %.3f m/tick)" % peak_elbow)
+
+
+func check_ranged_contact(rig: Archer, label: String) -> void:
+	var piece := rig.active_bow
+	var left := rig._bone_world(rig._arms[0][2])
+	var right := rig._bone_world(rig._arms[1][2])
+	check((left*rig._palm_left).distance_to(piece.get_grip_position()) < 0.002,label+" support palm contacts the grip")
+	var right_at := piece.to_global(Bow.CB_TRIGGER) if rig.is_crossbow() else piece.get_nock_position()
+	check((right*rig._palm_right).distance_to(right_at) < 0.012,label+" firing palm contacts the grip or nock")
+	var support_pad := rig._bone_world(rig.skeleton.find_bone("index_04_leaf_l")).origin
+	check(support_pad.distance_to(piece.get_support_finger_position()) < 0.029,label+" support fingers wrap the fitted grip")
+	var pad := rig._bone_world(rig.skeleton.find_bone("index_04_leaf_r")).origin
+	if rig.is_crossbow():
+		check(pad.distance_to(piece.to_global(Bow.CB_TRIGGER_FACE)) < 0.022,label+" index pad reaches metal trigger")
+		var elbow := rig._bone_world(rig._arms[0][1]).origin
+		check(piece.to_local(elbow).y < piece.grip.position.y-0.025,label+" elbow bears the fore-end from below")
+		if rig.phase == "HOLDING":
+			var shoulder := rig._bone_world(rig._arms[1][0]).origin
+			check(shoulder.distance_to(piece.to_global(Bow.CB_BUTT)) < 0.13,label+" plate meets the shoulder pocket")
+	else:
+		var cord := piece._strings[1].global_transform
+		var nearest := Geometry3D.get_closest_point_to_segment(pad,cord*Vector3(0,-0.5,0),cord*Vector3(0,0.5,0))
+		check(nearest.distance_to(pad) < 0.023,label+" index pad hooks the real upper string")
+	for side in 2:
+		var lower := rig._bone_world(rig._arms[side][1])
+		var wrist := left if side == 0 else right
+		var knuckle := rig._bone_world(rig.skeleton.find_bone("middle_01_"+("l" if side == 0 else "r"))).origin
+		var ulna := lower.origin.direction_to(wrist.origin)
+		check(ulna.dot(wrist.origin.direction_to(knuckle)) > 0.80,label+" wrist continues the forearm")
+		var twist := absf(lower.basis.z.slide(ulna).angle_to(wrist.basis.z.slide(ulna)))
+		check(twist < deg_to_rad(68.0),label+" wrist does not take a half-turn at the joint")
+
+
 func run() -> void:
 	var holder := Node3D.new()
 	root.add_child(holder)
 	check_bows(holder)
 	check_crossbows(holder)
 	check_crossbow_hold(holder)
+	check_ranged_hands(holder)
 	var a := Vector3(0.1, 1.2, -0.6)
 	var b := Vector3(0.0, 1.5, -0.42)
 	var beam := Geo.beam(holder, a, b, 0.02, Geo.material(Color.WHITE))

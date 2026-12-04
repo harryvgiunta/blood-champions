@@ -288,8 +288,5 @@ func run() -> void:
 	check(severed_of(cut_source) == null,
 		"A living body's snapshot carries no flight")
 
-	if failures == 0:
-		print("DOWNED_BLEEDOUT_OK %d" % checks)
-	else:
-		print("DOWNED_BLEEDOUT_FAILED %d of %d checks" % [failures,checks])
+	print("DOWNED_BLEEDOUT_REGRESSION checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)

@@ -139,72 +139,79 @@
     },
     {
       "name": "Buzz",
-      "front": 0.048,
-      "side": -0.026,
-      "back": -0.078,
-      "base": 0.0034,
-      "crown": 0.0046,
-      "bump": 0.5
+      "front": 0.042,
+      "side": -0.012,
+      "back": -0.059,
+      "lift": 0.0021,
+      "part": -0.08,
+      "sweep": 0.27,
+      "locks": 0,
+      "seed": 17
     },
     {
       "name": "Crop",
-      "front": 0.058,
-      "side": -0.03,
-      "back": -0.086,
-      "base": 0.0064,
-      "crown": 0.009,
-      "bump": 0.7
+      "front": 0.046,
+      "side": -0.017,
+      "back": -0.061,
+      "lift": 0.01,
+      "part": -0.24,
+      "sweep": -0.44,
+      "locks": 59,
+      "seed": 19
     },
     {
       "name": "Fringe",
-      "front": 0.028,
-      "side": -0.034,
-      "back": -0.088,
-      "base": 0.008,
-      "crown": 0.0108,
-      "bump": 0.8,
+      "front": 0.03,
+      "side": -0.015,
+      "back": -0.057,
+      "lift": 0.017,
+      "part": 0.37,
+      "sweep": -0.81,
+      "locks": 64,
       "seed": 23
     },
     {
       "name": "Widow",
-      "front": 0.078,
-      "side": -0.02,
-      "back": -0.076,
-      "base": 0.0056,
-      "crown": 0.0078,
-      "bump": 0.6,
+      "front": 0.056,
+      "side": -0.011,
+      "back": -0.051,
+      "lift": 0.011,
+      "part": 0.18,
+      "sweep": 0.38,
+      "locks": 53,
       "seed": 31
     },
     {
       "name": "Afro",
-      "front": 0.054,
-      "side": -0.03,
-      "back": -0.092,
-      "base": 0.026,
-      "crown": 0.04,
-      "bump": 2.4,
-      "mass": true,
+      "front": 0.035,
+      "side": -0.017,
+      "back": -0.059,
+      "lift": 0.036,
+      "part": 0.02,
+      "sweep": 0.15,
+      "locks": 0,
       "seed": 53
     },
     {
       "name": "Mop",
-      "front": 0.034,
-      "side": -0.04,
-      "back": -0.1,
-      "base": 0.0125,
-      "crown": 0.0165,
-      "bump": 1.4,
+      "front": 0.027,
+      "side": -0.023,
+      "back": -0.068,
+      "lift": 0.022,
+      "part": -0.2,
+      "sweep": 0.61,
+      "locks": 82,
       "seed": 47
     },
     {
       "name": "Bob",
-      "front": 0.05,
-      "side": -0.048,
-      "back": -0.14,
-      "base": 0.0135,
-      "crown": 0.0185,
-      "fall": 0.016,
-      "bump": 1.2,
+      "front": 0.044,
+      "side": -0.038,
+      "back": -0.071,
+      "lift": 0.015,
+      "part": -0.31,
+      "sweep": -0.27,
+      "locks": 66,
       "seed": 71
     }
   ],
@@ -213,25 +220,16 @@
       "name": "None"
     },
     {
-      "name": "Moustache",
-      "shape": "moustache",
-      "thickness": 0.0045
+      "name": "Moustache"
     },
     {
-      "name": "Stubble",
-      "shape": "full",
-      "thickness": 0.0028,
-      "stubble": true
+      "name": "Stubble"
     },
     {
-      "name": "Chinstrap",
-      "shape": "chinstrap",
-      "thickness": 0.005
+      "name": "Chinstrap"
     },
     {
-      "name": "Full",
-      "shape": "full",
-      "thickness": 0.0065
+      "name": "Full"
     }
   ],
   "tones": {
@@ -310,12 +308,817 @@
       "triangles": 36928
     },
     "ironwood_hair.glb": {
-      "nodes": 78,
-      "meshes": 11,
+      "nodes": 106,
+      "meshes": 39,
       "materials": 5,
-      "images": 5,
-      "bytes": 1172728,
-      "triangles": 35466
+      "images": 15,
+      "bytes": 8506916,
+      "triangles": 154048
+    }
+  },
+  "groom": {
+    "command": "python tools/prepare_warband_looks.py --groom-only",
+    "requires": [
+      "Python 3.10+",
+      "numpy",
+      "Pillow",
+      "ironwood_faces.glb",
+      "ironwood_ranger.glb"
+    ],
+    "fit_source_sha256": "16eddd2e77194730cce3c1dcb9d59e5ebd30bc449c3e58de593a9dee664d70a7",
+    "authors": [
+      "tools/scalp_groom.py",
+      "tools/warband_facial_groom.py"
+    ],
+    "licence": "Shipped derivatives CC BY-NC-SA 4.0; Quaternius CC0 inputs, assets/characters/LICENSE.txt",
+    "basis": "metres, +Y up, +Z forward; Ranger bind-space, rigid Head; no clips",
+    "import": "Embedded images, generated tangents, named skins; retain the imported cutout materials when tinting",
+    "channels": "RGBA sRGB pigment and linear coverage; glTF tangent normal (+Y); linear ORM (AO, roughness, metal=0)",
+    "facial": {
+      "source": "tools/warband_facial_groom.py; original guides and fibre pigment",
+      "fit": "Neutral Ranger triangle barycentrics transferred to each generated face",
+      "bind": "metres; +Y up, +Z forward; Head joint",
+      "seed": 37641,
+      "maps": "sRGB tintable pigment + coverage (MASK); tangent normal; linear ORM, nonmetal"
+    },
+    "textures": [
+      {
+        "image": "Warband_Scalp_Pigment",
+        "size": [
+          1024,
+          512
+        ]
+      },
+      {
+        "image": "Warband_Scalp_Normal",
+        "size": [
+          1024,
+          512
+        ]
+      },
+      {
+        "image": "Warband_Scalp_ORM",
+        "size": [
+          1024,
+          512
+        ]
+      },
+      {
+        "image": "Warband_Beard_Moustache_Pigment",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Moustache_Normal",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Moustache_ORM",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Stubble_Pigment",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Stubble_Normal",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Stubble_ORM",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Chinstrap_Pigment",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Chinstrap_Normal",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Chinstrap_ORM",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Full_Pigment",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Full_Normal",
+        "size": [
+          256,
+          256
+        ]
+      },
+      {
+        "image": "Warband_Beard_Full_ORM",
+        "size": [
+          256,
+          256
+        ]
+      }
+    ],
+    "pieces": {
+      "Hair_Buzz": {
+        "fit": "Face8_Skin",
+        "vertices": 2712,
+        "triangles": 5152,
+        "bounds_m": [
+          [
+            -0.067633,
+            1.647159,
+            -0.098046
+          ],
+          [
+            0.067633,
+            1.78836,
+            0.079046
+          ]
+        ],
+        "min_support_clearance_mm_at_centres_and_edges": 1.1
+      },
+      "Hair_Crop": {
+        "fit": "Face1_Skin",
+        "vertices": 5367,
+        "triangles": 8928,
+        "bounds_m": [
+          [
+            -0.07488,
+            1.639281,
+            -0.105362
+          ],
+          [
+            0.073837,
+            1.798177,
+            0.080294
+          ]
+        ],
+        "min_support_clearance_mm_at_centres_and_edges": 0.902
+      },
+      "Hair_Fringe": {
+        "fit": "Face2_Skin",
+        "vertices": 5592,
+        "triangles": 9248,
+        "bounds_m": [
+          [
+            -0.080924,
+            1.640041,
+            -0.10984
+          ],
+          [
+            0.08256,
+            1.806239,
+            0.095067
+          ]
+        ],
+        "min_support_clearance_mm_at_centres_and_edges": 1.48
+      },
+      "Hair_Widow": {
+        "fit": "Face3_Skin",
+        "vertices": 5097,
+        "triangles": 8544,
+        "bounds_m": [
+          [
+            -0.07393,
+            1.642884,
+            -0.106342
+          ],
+          [
+            0.075441,
+            1.798935,
+            0.082438
+          ]
+        ],
+        "min_support_clearance_mm_at_centres_and_edges": 1.003
+      },
+      "Hair_Afro": {
+        "fit": "Face4_Skin",
+        "vertices": 5957,
+        "triangles": 11520,
+        "bounds_m": [
+          [
+            -0.098493,
+            1.644565,
+            -0.128546
+          ],
+          [
+            0.098611,
+            1.829103,
+            0.109752
+          ]
+        ],
+        "min_support_clearance_mm_at_centres_and_edges": 4.672
+      },
+      "Hair_Mop": {
+        "fit": "Face5_Skin",
+        "vertices": 6402,
+        "triangles": 10400,
+        "bounds_m": [
+          [
+            -0.085561,
+            1.630319,
+            -0.11672
+          ],
+          [
+            0.084733,
+            1.815906,
+            0.095678
+          ]
+        ],
+        "min_support_clearance_mm_at_centres_and_edges": 1.85
+      },
+      "Hair_Bob": {
+        "fit": "Face6_Skin",
+        "vertices": 5682,
+        "triangles": 9376,
+        "bounds_m": [
+          [
+            -0.106968,
+            1.600898,
+            -0.11903
+          ],
+          [
+            0.10357,
+            1.805589,
+            0.082333
+          ]
+        ],
+        "min_support_clearance_mm_at_centres_and_edges": 0.565
+      },
+      "Beard_Moustache_Face1": {
+        "fit": "Face1_Skin",
+        "vertices": 528,
+        "triangles": 896,
+        "bounds_m": [
+          [
+            -0.033407,
+            1.612128,
+            0.0568
+          ],
+          [
+            0.033433,
+            1.636898,
+            0.08267
+          ]
+        ]
+      },
+      "Beard_Moustache_Face2": {
+        "fit": "Face2_Skin",
+        "vertices": 528,
+        "triangles": 896,
+        "bounds_m": [
+          [
+            -0.038744,
+            1.617957,
+            0.057157
+          ],
+          [
+            0.038656,
+            1.637138,
+            0.082449
+          ]
+        ]
+      },
+      "Beard_Moustache_Face3": {
+        "fit": "Face3_Skin",
+        "vertices": 528,
+        "triangles": 896,
+        "bounds_m": [
+          [
+            -0.034752,
+            1.609472,
+            0.056811
+          ],
+          [
+            0.034754,
+            1.636962,
+            0.082363
+          ]
+        ]
+      },
+      "Beard_Moustache_Face4": {
+        "fit": "Face4_Skin",
+        "vertices": 528,
+        "triangles": 896,
+        "bounds_m": [
+          [
+            -0.037411,
+            1.621517,
+            0.057304
+          ],
+          [
+            0.037298,
+            1.637217,
+            0.082478
+          ]
+        ]
+      },
+      "Beard_Moustache_Face5": {
+        "fit": "Face5_Skin",
+        "vertices": 528,
+        "triangles": 896,
+        "bounds_m": [
+          [
+            -0.036517,
+            1.615836,
+            0.057383
+          ],
+          [
+            0.036492,
+            1.636914,
+            0.08418
+          ]
+        ]
+      },
+      "Beard_Moustache_Face6": {
+        "fit": "Face6_Skin",
+        "vertices": 528,
+        "triangles": 896,
+        "bounds_m": [
+          [
+            -0.03639,
+            1.619785,
+            0.056927
+          ],
+          [
+            0.036382,
+            1.637092,
+            0.082178
+          ]
+        ]
+      },
+      "Beard_Moustache_Face7": {
+        "fit": "Face7_Skin",
+        "vertices": 528,
+        "triangles": 896,
+        "bounds_m": [
+          [
+            -0.033964,
+            1.614783,
+            0.056369
+          ],
+          [
+            0.033966,
+            1.637159,
+            0.080301
+          ]
+        ]
+      },
+      "Beard_Moustache_Face8": {
+        "fit": "Face8_Skin",
+        "vertices": 528,
+        "triangles": 896,
+        "bounds_m": [
+          [
+            -0.034543,
+            1.613717,
+            0.057521
+          ],
+          [
+            0.034552,
+            1.636873,
+            0.084793
+          ]
+        ]
+      },
+      "Beard_Stubble_Face1": {
+        "fit": "Face1_Skin",
+        "vertices": 1863,
+        "triangles": 3360,
+        "bounds_m": [
+          [
+            -0.06478,
+            1.576643,
+            -0.000481
+          ],
+          [
+            0.064774,
+            1.671664,
+            0.081112
+          ]
+        ]
+      },
+      "Beard_Stubble_Face2": {
+        "fit": "Face2_Skin",
+        "vertices": 1863,
+        "triangles": 3360,
+        "bounds_m": [
+          [
+            -0.066487,
+            1.578812,
+            -0.000583
+          ],
+          [
+            0.066484,
+            1.671686,
+            0.081173
+          ]
+        ]
+      },
+      "Beard_Stubble_Face3": {
+        "fit": "Face3_Skin",
+        "vertices": 1863,
+        "triangles": 3360,
+        "bounds_m": [
+          [
+            -0.063044,
+            1.575062,
+            -0.0005
+          ],
+          [
+            0.063044,
+            1.671649,
+            0.080483
+          ]
+        ]
+      },
+      "Beard_Stubble_Face4": {
+        "fit": "Face4_Skin",
+        "vertices": 1863,
+        "triangles": 3360,
+        "bounds_m": [
+          [
+            -0.068288,
+            1.580412,
+            -0.00056
+          ],
+          [
+            0.068282,
+            1.671693,
+            0.081568
+          ]
+        ]
+      },
+      "Beard_Stubble_Face5": {
+        "fit": "Face5_Skin",
+        "vertices": 1863,
+        "triangles": 3360,
+        "bounds_m": [
+          [
+            -0.064632,
+            1.578018,
+            -0.000542
+          ],
+          [
+            0.064632,
+            1.671663,
+            0.08251
+          ]
+        ]
+      },
+      "Beard_Stubble_Face6": {
+        "fit": "Face6_Skin",
+        "vertices": 1863,
+        "triangles": 3360,
+        "bounds_m": [
+          [
+            -0.070484,
+            1.57961,
+            -0.000549
+          ],
+          [
+            0.070475,
+            1.671699,
+            0.080658
+          ]
+        ]
+      },
+      "Beard_Stubble_Face7": {
+        "fit": "Face7_Skin",
+        "vertices": 1863,
+        "triangles": 3360,
+        "bounds_m": [
+          [
+            -0.063896,
+            1.577623,
+            -0.000498
+          ],
+          [
+            0.063896,
+            1.671664,
+            0.078873
+          ]
+        ]
+      },
+      "Beard_Stubble_Face8": {
+        "fit": "Face8_Skin",
+        "vertices": 1863,
+        "triangles": 3360,
+        "bounds_m": [
+          [
+            -0.065186,
+            1.57723,
+            -0.000498
+          ],
+          [
+            0.06518,
+            1.671667,
+            0.083402
+          ]
+        ]
+      },
+      "Beard_Chinstrap_Face1": {
+        "fit": "Face1_Skin",
+        "vertices": 1335,
+        "triangles": 2464,
+        "bounds_m": [
+          [
+            -0.063775,
+            1.569119,
+            -0.00053
+          ],
+          [
+            0.063775,
+            1.659785,
+            0.073353
+          ]
+        ]
+      },
+      "Beard_Chinstrap_Face2": {
+        "fit": "Face2_Skin",
+        "vertices": 1335,
+        "triangles": 2464,
+        "bounds_m": [
+          [
+            -0.065571,
+            1.572643,
+            -0.000669
+          ],
+          [
+            0.065571,
+            1.659814,
+            0.073817
+          ]
+        ]
+      },
+      "Beard_Chinstrap_Face3": {
+        "fit": "Face3_Skin",
+        "vertices": 1335,
+        "triangles": 2464,
+        "bounds_m": [
+          [
+            -0.062995,
+            1.56711,
+            -0.000541
+          ],
+          [
+            0.062995,
+            1.659884,
+            0.073211
+          ]
+        ]
+      },
+      "Beard_Chinstrap_Face4": {
+        "fit": "Face4_Skin",
+        "vertices": 1335,
+        "triangles": 2464,
+        "bounds_m": [
+          [
+            -0.065634,
+            1.574771,
+            -0.000646
+          ],
+          [
+            0.065634,
+            1.659767,
+            0.074173
+          ]
+        ]
+      },
+      "Beard_Chinstrap_Face5": {
+        "fit": "Face5_Skin",
+        "vertices": 1335,
+        "triangles": 2464,
+        "bounds_m": [
+          [
+            -0.064387,
+            1.571599,
+            -0.000605
+          ],
+          [
+            0.064387,
+            1.659838,
+            0.073695
+          ]
+        ]
+      },
+      "Beard_Chinstrap_Face6": {
+        "fit": "Face6_Skin",
+        "vertices": 1335,
+        "triangles": 2464,
+        "bounds_m": [
+          [
+            -0.065949,
+            1.573702,
+            -0.000642
+          ],
+          [
+            0.065949,
+            1.659721,
+            0.074013
+          ]
+        ]
+      },
+      "Beard_Chinstrap_Face7": {
+        "fit": "Face7_Skin",
+        "vertices": 1335,
+        "triangles": 2464,
+        "bounds_m": [
+          [
+            -0.0636,
+            1.570919,
+            -0.000545
+          ],
+          [
+            0.0636,
+            1.659828,
+            0.073617
+          ]
+        ]
+      },
+      "Beard_Chinstrap_Face8": {
+        "fit": "Face8_Skin",
+        "vertices": 1335,
+        "triangles": 2464,
+        "bounds_m": [
+          [
+            -0.064086,
+            1.570248,
+            -0.000553
+          ],
+          [
+            0.064086,
+            1.659787,
+            0.073523
+          ]
+        ]
+      },
+      "Beard_Full_Face1": {
+        "fit": "Face1_Skin",
+        "vertices": 2523,
+        "triangles": 4640,
+        "bounds_m": [
+          [
+            -0.066342,
+            1.547023,
+            -0.000858
+          ],
+          [
+            0.066221,
+            1.67169,
+            0.088378
+          ]
+        ]
+      },
+      "Beard_Full_Face2": {
+        "fit": "Face2_Skin",
+        "vertices": 2523,
+        "triangles": 4640,
+        "bounds_m": [
+          [
+            -0.070579,
+            1.552482,
+            -0.000998
+          ],
+          [
+            0.070469,
+            1.671712,
+            0.08899
+          ]
+        ]
+      },
+      "Beard_Full_Face3": {
+        "fit": "Face3_Skin",
+        "vertices": 2523,
+        "triangles": 4640,
+        "bounds_m": [
+          [
+            -0.066848,
+            1.54452,
+            -0.000867
+          ],
+          [
+            0.066835,
+            1.671673,
+            0.087814
+          ]
+        ]
+      },
+      "Beard_Full_Face4": {
+        "fit": "Face4_Skin",
+        "vertices": 2523,
+        "triangles": 4640,
+        "bounds_m": [
+          [
+            -0.069379,
+            1.555391,
+            -0.000976
+          ],
+          [
+            0.069354,
+            1.671719,
+            0.089551
+          ]
+        ]
+      },
+      "Beard_Full_Face5": {
+        "fit": "Face5_Skin",
+        "vertices": 2523,
+        "triangles": 4640,
+        "bounds_m": [
+          [
+            -0.068386,
+            1.550628,
+            -0.000931
+          ],
+          [
+            0.068537,
+            1.671689,
+            0.088825
+          ]
+        ]
+      },
+      "Beard_Full_Face6": {
+        "fit": "Face6_Skin",
+        "vertices": 2523,
+        "triangles": 4640,
+        "bounds_m": [
+          [
+            -0.071132,
+            1.553916,
+            -0.000973
+          ],
+          [
+            0.071102,
+            1.671726,
+            0.089221
+          ]
+        ]
+      },
+      "Beard_Full_Face7": {
+        "fit": "Face7_Skin",
+        "vertices": 2523,
+        "triangles": 4640,
+        "bounds_m": [
+          [
+            -0.066736,
+            1.549679,
+            -0.000872
+          ],
+          [
+            0.066549,
+            1.671689,
+            0.08873
+          ]
+        ]
+      },
+      "Beard_Full_Face8": {
+        "fit": "Face8_Skin",
+        "vertices": 2523,
+        "triangles": 4640,
+        "bounds_m": [
+          [
+            -0.066909,
+            1.54876,
+            -0.00088
+          ],
+          [
+            0.066607,
+            1.671693,
+            0.088602
+          ]
+        ]
+      }
     }
   }
 }

@@ -21,11 +21,18 @@ extends Node
 ## proc.
 
 signal state_changed
+signal run_started
+## Emitted on each participating machine, after teardown. The receipt is the
+## host's account of the fight; the previous record and purse of keys are local.
+signal run_wiped(receipt: Dictionary, previous_best: int, banked_keys: int)
 
 const StageScript = preload("res://scripts/roguelite/roguelite_stage.gd")
+const Practice = preload("res://scripts/roguelite/admin_spawn_service.gd")
+const Wildkin = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 const PlayerScript = preload("res://scripts/roguelite/run_player.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
+const FortuneStrikes = preload("res://scripts/roguelite/fortune_strikes.gd")
 const ProcProjectile = preload("res://scripts/roguelite/proc_projectile.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
@@ -43,6 +50,12 @@ const ArcherScript = preload("res://scripts/warband/watcher_archer.gd")
 const CasterScript = preload("res://scripts/warband/watcher_caster.gd")
 const DemonFireScript = preload("res://scripts/warband/demon_fire.gd")
 const DevilScript = preload("res://scripts/devil_mob.gd")
+const BloodSpawn = preload("res://scripts/roguelite/blood_spawn.gd")
+const Brood = preload("res://scripts/roguelite/blood_spawn_brood.gd")
+const FieldRelics = preload("res://scripts/roguelite/field_relics.gd")
+const Fortune = preload("res://scripts/roguelite/fortune_pickup.gd")
+const EliteConductor = preload("res://scripts/roguelite/elites/elite_conductor.gd")
+const InfernalMirror = preload("res://scripts/roguelite/infernal_mirror.gd")
 const CloneScript = preload("res://scripts/ranger_clone.gd")
 const CloneAi = preload("res://scripts/clone_ai.gd")
 ## The board a shop level's recruiter stands on: who there is to buy, what they
@@ -66,6 +79,7 @@ const SHOP_LEVEL := BOSS_EVERY - 1
 ## The market carries fewer wares than the full shop; both add `shop_offers`.
 const MARKET_WARES := 2
 const SHOP_WARES := 3
+const COMPACTS_PER_STOP := 2
 ## Every stop stands a recruiter: a board of three bodies, one of each archetype,
 ## sold for gold and re-rolled on every level load. A recruit is bought for the
 ## run - it spends no deployment place and adds no pool to the island
@@ -297,7 +311,7 @@ var wave_active := false
 ## The level has been fought out and its rewards stand on the dirt.
 var level_cleared := false
 var boss_level := false
-## A market or the full shop: no mobs, the stall and the shop's chest.
+## A market or the full shop: an optional brood outside the protected stalls.
 ## `market_level` is the light version at level 6; `shop_level` is true for both.
 var shop_level := false
 var market_level := false
@@ -341,16 +355,15 @@ var _gate_salt := 0
 ## Which bodies have already been paid the chest's gold/armour. A choice chest
 ## is opened again by the same body until it picks; the payout happens once.
 var _chest_paid: Dictionary = {}
-## The serials of the level's **main** chests - the contract's promise, once a
-## soul - and the ones a soul has opened. The party is raised on the first, and
-## the gates unseal when the last one is opened, so nobody walks a gate out of a
-## level whose own box they never opened.
-var _main_chests: Array[int] = []
-var _main_open: Dictionary = {}
-## True once this level's first main chest has raised the downed.
+## Outstanding end-of-floor rewards, serial -> actual owner. Opening a lid
+## revives once. Only a settled pick (or a no-choice payout) clears the debt.
+## Wild caches and leftovers were not dealt for this floor and do not gate it.
+var _owed_chests: Dictionary[int, int] = {}
+## True once this level's first reward chest has raised the downed.
 var _level_raised := false
 
 var _rng := RandomNumberGenerator.new()
+var _fortune_rng := RandomNumberGenerator.new()
 var _saved: Dictionary = {}
 var _mobs: Array = []
 ## The bodies this level has already killed. A corpse leaves `_mobs` the frame it
@@ -361,6 +374,16 @@ var _mobs: Array = []
 ## bar over a body that is already a corpse here.
 var corpses: Array = []
 var _mob_specs: Dictionary = {}   # instance id -> spec
+var _mob_events: Dictionary = {}  # name -> live authoritative constructor event
+var _replicas: Dictionary = {}  # label -> node, or null once terminal this floor
+var _brood: Brood
+var practice: Practice
+var field_relics: FieldRelics
+var elite_rites: EliteConductor
+var _fire_mirror := InfernalMirror.new()
+var _fire_live: Dictionary = {} # caster name + cast serial -> most recent live phase
+var _blood_serial := 0  # never advances the faction serial used to outfit clones
+var _floor_serial := 0  # a same-level admin reload is a new field, too
 var _props: Array = []
 var _props_by_serial: Dictionary = {}
 var _opened: Dictionary = {}
@@ -385,7 +408,6 @@ var _spawn_done := 0
 var _retarget_clock := 0.0
 var _serial := 0
 var _mob_serial := 0
-var _killed: Dictionary = {}
 var _down_clock := 0.0
 var _throw_clock: Dictionary = {}  # peer -> seconds
 var _throw_charges: Dictionary = {}  # peer -> charges
@@ -397,6 +419,9 @@ var _zones: Array = []
 var _bleeds: Array = []
 ## Bodies put down since the last Bonus Chests payout.
 var _chest_kills := 0
+## The shared clear has its own remainder; personal scraps follow the runner,
+## not a transient peer number. Two one-gold kills at half rate pay one coin.
+var _gold_remainder: Dictionary = {}
 var _client := false
 ## `{peer: seconds}` - how long each run body has been standing outside the island's
 ## fight ring. Cleared the frame the body comes back in.
@@ -411,6 +436,15 @@ var _outside_notice := 0.0
 func setup(world_node: Node3D) -> void:
 	world = world_node
 	_client = bool(world.get("_client")) if world != null else false
+	field_relics = FieldRelics.new()
+	field_relics.name = "FieldRelics"
+	add_child(field_relics)
+	field_relics.setup(self)
+	elite_rites = EliteConductor.new(self)
+	practice = Practice.new()
+	practice.name = "FieldPractice"
+	add_child(practice)
+	practice.setup(self)
 	if world != null and world.get("controller") != null:
 		world.controller.possession_changed.connect(_on_runner_seated)
 
@@ -529,9 +563,13 @@ func start_run() -> Dictionary:
 	var built := _collect_party()
 	if built.is_empty():
 		return {"ok": false, "message": "No body to put in the run."}
+	var session = _session()
+	if session != null and session.has_signal("peer_left") and not session.peer_left.is_connected(_on_reward_owner_left):
+		session.peer_left.connect(_on_reward_owner_left)
 	run_seed = randi() & 0x7fffffff
 	_rng.seed = run_seed
 	run_active = true
+	run_started.emit()
 	stage_index = 0
 	_variations.clear()
 	wave = 1
@@ -551,6 +589,7 @@ func start_run() -> Dictionary:
 	active_contract = _starter_contract()
 	_route_rng.seed = run_seed
 	_rite_rng.seed = run_seed ^ 0x5bd1e995
+	_fortune_rng.seed = run_seed ^ 0x4672746e
 	_gate_salt = 0
 	_trial_budget_mult = 1.0
 	_trial_live_cap_add = 0
@@ -563,11 +602,11 @@ func start_run() -> Dictionary:
 	# A run's prop serials start at one again: a stale `_opened` from the last run
 	# would spend this run's first chest before it was ever touched.
 	_opened.clear()
-	_killed.clear()
 	_outside.clear()
 	_outside_notice = 0.0
 	_serial = 0
 	_mob_serial = 0
+	_blood_serial = 0
 	# The run holds the skills now: the last run's set is gone before the first
 	# body is dressed, so no island starts with what the last one paid.
 	var warband = world.get("warband") if world != null else null
@@ -576,9 +615,9 @@ func start_run() -> Dictionary:
 	_begin_island(_first_biome(), built)
 	_begin_level()
 	_broadcast_state()
-	var line := "THE RUN OPENS  ·  %s  ·  LEVEL 1" % StageScript.biome(biome_id).name
-	_status(line)
-	return {"ok": true, "message": line}
+	# _begin_level has already announced the encounter. Don't cover the
+	# persistent level ledger with another title for the same transition.
+	return {"ok": true, "message": "The run opens."}
 
 
 func _first_biome() -> String:
@@ -635,6 +674,7 @@ func _warm_every_crowd() -> void:
 ## the boss and its escort. On the wood and the caves the whole wave is posted on
 ## the map at once (`_field_crowd`); on the pit it is queued and fed in.
 func _begin_level() -> void:
+	_floor_serial += 1
 	level = stage_index * LEVELS_PER_ISLAND + wave
 	market_level = wave == MARKET_LEVEL
 	shop_level = market_level or wave == SHOP_LEVEL
@@ -655,9 +695,10 @@ func _begin_level() -> void:
 		# stop's chests arrive.
 		_broadcast_state()
 		var stop_chest := _spawn_shop_level(market_level)
-		var line := "LEVEL %d  ·  SHOP LEVEL  ·  the boss waits beyond the gates" % level
+		_prepare_brood()
+		var line := "Kit up and claim your chest to reveal the boss gates."
 		if market_level:
-			line = "LEVEL %d  ·  MARKET  ·  spend, then the road continues" % level
+			line = "Trade at the stall and claim your chest to reveal the gates."
 		_status(line, 5.0)
 		# The allies pick after the stop's line, exactly as they do after a wave.
 		var stop_payout := str(stop_chest.get("payout", ""))
@@ -665,6 +706,9 @@ func _begin_level() -> void:
 			_draft_ai(str(stop_chest.get("surface", "")), str(stop_chest.get("tier", "")))
 		return
 	wave_active = true
+	# State owns teardown on a guest. Announce the new field BEFORE its first
+	# reliable mob event, or the following state discards the new map sweep.
+	_broadcast_state()
 	var budget := wave_budget()
 	if boss_level:
 		var boss_spec: Dictionary = (BOSSES.get(StageScript.biome(biome_id).faction,
@@ -692,7 +736,7 @@ func _begin_level() -> void:
 		_queue.append(spec)
 		budget -= maxf(0.5, float(spec.cost))
 	_roster = _queue.duplicate()
-	var bodies := _roster.size()
+	_prepare_brood()
 	# The wood and the caves stand the level on the ground it is fought on: every
 	# body of the roster is posted across the map before the level's first drawn
 	# frame, and what clears it is the map, not a queue.
@@ -700,18 +744,30 @@ func _begin_level() -> void:
 		_field_crowd()
 	else:
 		_spawn_clock = spawn_interval(0)
-	var tally := "%d bodies inbound" % bodies
-	if stands_whole_map():
-		tally = "CLEAR THE MAP  ·  %d bodies" % bodies
-	var line := "LEVEL %d  ·  %s" % [level, tally]
-	var trial_label := str(TRIAL_LABEL.get(str(active_contract.get("trial", "")), ""))
-	if trial_label != "" and trial_label != "OPEN":
-		line = "LEVEL %d  ·  %s  ·  %s  ·  %s" % [level, trial_label,
-			str(StageScript.biome(biome_id).name), tally]
-	if boss_level:
-		line = "LEVEL %d  ·  BOSS  ·  %s STIRS" % [level, str(StageScript.biome(biome_id).name)]
-	_status(line)
+	if field_relics != null:
+		field_relics.begin_floor()
+	# The combat plate owns the live count; a birth or rupture changes it.
+	# Don't keep a stale opening faction tally beside the actual total.
+	var order := "Sweep the ground and its nests." if stands_whole_map() else "Hold the pit against the brood."
+	_status("The boss stirs." if boss_level else order)
 	_broadcast_state()
+
+
+func _prepare_brood() -> void:
+	if _client or not is_instance_valid(stage):
+		return
+	var fixtures: Array[Vector3] = []
+	if shop_level:
+		for prop in _props:
+			if is_instance_valid(prop):
+				fixtures.append(prop.global_position)
+		# Reserve safe ground for the exits now, without creating any visible
+		# doorway, label, lamp, collider or interaction before the chests settle.
+		for slot in GATES.size():
+			fixtures.append(stage.gate_point(slot, GATE_FAN, GATE_REACH))
+		fixtures.append_array(stage.entry_posts(maxi(1, players.size())))
+	var seed_value := (run_seed ^ (level * 104729) ^ biome_id.hash()) & 0x7fffffff
+	_brood = Brood.new(seed_value, level, boss_level, shop_level, _party_ground(), fixtures)
 
 
 ## Whether this level stands its whole crowd on the map the frame it opens.
@@ -758,9 +814,8 @@ func _party_ground() -> Array[Vector3]:
 	return out
 
 
-## A shop stop: the town's business standing on the level's own ground. No mobs,
-## no clock, and a player can stand here as long as they like. The full shop at
-## 9 carries the rack; the mid-block market at 6 is the smaller stop.
+## A shop stop stands its business before the optional perimeter hatch. Trading
+## and the gates never depend on clearing it. Only the full shop carries a rack.
 ## Answers the chest promise it stood, so the allies can read their card off it.
 func _spawn_shop_level(market: bool = false) -> Dictionary:
 	var wares := _shop_wares(market)
@@ -800,8 +855,7 @@ func _spawn_shop_level(market: bool = false) -> Dictionary:
 	# twice in the same seed reads the same promise.
 	var chest_slot := 1 if market else 2
 	var promise := _stand_stop_chest(chest_slot, maxi(1, player_peers().size()))
-	# The next level is fought in whichever biome the party walks into.
-	_spawn_gates(level + 1)
+	_reveal_gates_if_ready()
 	return promise
 
 
@@ -820,10 +874,13 @@ func _build_stage() -> void:
 	var variation := int(_variations.get(biome_id, 0))
 	_variations[biome_id] = variation + 1
 	stage.build(biome_id, run_seed, stage_index, variation)
-	# The Hollow's chamber carries its own air - a fog and an ambient light the
-	# open islands do not have; an open island hands the eye the world's sky back.
-	if world != null and world.get("camera") != null:
-		world.camera.environment = stage.air()
+	# The host moves the whole party onto the lift in this call. A guest's
+	# position snapshot arrives separately: let its camera cull the square
+	# until that player's view has actually left town.
+	if not _client and world != null and world.get("town") is Node3D:
+		world.town.hide()
+	if world != null and world.get("atmosphere") != null:
+		stage.apply_lighting(world.atmosphere)
 
 
 ## Bring the whole field onto the island. A body's own world is the campaign's
@@ -850,8 +907,12 @@ func _move_party_in(field: Array) -> void:
 		# The seat to return to is the campaign's, saved on the first island and
 		# never overwritten by an island post on the way through.
 		if not _saved.has(body):
+			var return_at: Vector3 = body.global_position
+			var town = world.get("town") if is_instance_valid(world) else null
+			if is_instance_valid(town) and is_instance_valid(town.armory) and town.armory.contains(return_at):
+				return_at = town.armory.return_point()
 			_saved[body] = {
-				"position": (body as Node3D).global_position,
+				"position": return_at,
 				"bounds": _num(body, "bounds", 31.5),
 				"mask": int(body.combat.target_mask) if body.combat != null else 2,
 				"weapon": str(body.rig.get("weapon")) if body.get("rig") != null else "",
@@ -903,7 +964,6 @@ func _spawn_runners() -> void:
 			players[peer] = run
 			if body.get("combat") != null:
 				body.combat.ammo_gate = Callable()
-			run._active_slot = "ranged" if not str(run.ranged_id).is_empty() else "melee"
 			_apply_hands(run, str(run._active_slot))
 			_throw_charges[peer] = int(Weapons.resolve(run.melee_id).get("throw_charges", 0))
 			_throw_clock[peer] = 0.0
@@ -919,7 +979,16 @@ func _add_runner(body, peer: int, merc: int) -> void:
 	var run = PlayerScript.new()
 	world.add_child(run)
 	run.bind(body, self, peer, merc, ranged, melee)
-	run._active_slot = "ranged" if not ranged.is_empty() else "melee"
+	# Start with the raised set, even in a nonstandard (blade/bow) order.
+	var roster = world.warband.roster
+	var active := int(roster.active_weapon_set(merc))
+	var held: Dictionary = roster.weapon_set_pair(merc, active)
+	var selected := str(held.main) if Weapons.has(str(held.main)) else str(held.off)
+	run._active_slot = Weapons.MELEE if active == 1 else Weapons.RANGED
+	if selected == melee and selected != ranged:
+		run._active_slot = Weapons.MELEE
+	elif selected == ranged and selected != melee:
+		run._active_slot = Weapons.RANGED
 	players[peer] = run
 	if body.get("combat") != null:
 		body.combat.ammo_gate = Callable()
@@ -1013,7 +1082,7 @@ func _apply_hands(run, slot: String) -> void:
 	if run == null or not is_instance_valid(run) or run.body == null:
 		return
 	var weapon_id := str(run.ranged_id) if slot == "ranged" else str(run.melee_id)
-	if _dress_weapon(run.body, run.merc_id, weapon_id):
+	if _dress_weapon(run.body, run.merc_id, weapon_id, slot):
 		run._active_slot = slot
 
 
@@ -1022,7 +1091,7 @@ func _apply_hands(run, slot: String) -> void:
 ## campaign gave the body is still in its ledger when the island is done with it.
 ## An empty `weapon_id` is a bare hand, which is what a body whose kit carries no
 ## piece for that hand really holds.
-func _dress_weapon(body, merc_id: int, weapon_id: String) -> bool:
+func _dress_weapon(body, merc_id: int, weapon_id: String, slot: String = "") -> bool:
 	if body == null or not is_instance_valid(body):
 		return false
 	if not weapon_id.is_empty() and Weapons.resolve(weapon_id).is_empty():
@@ -1043,8 +1112,8 @@ func _dress_weapon(body, merc_id: int, weapon_id: String) -> bool:
 			continue
 		var item_id := str(gear.get(str(armor_slot), ""))
 		pieces[armor_slot] = int((State.ITEMS.get(item_id, {}) as Dictionary).get("set", ArmorData.NONE))
-	var trinkets := {"off": ""}
-	var loadout: Dictionary = State.build_loadout(weapon_id, "", pieces, trinkets, true)
+	var off_id := _roster_offhand(merc_id, Weapons.slot_of(weapon_id) if slot.is_empty() else slot, weapon_id)
+	var loadout := State.build_loadout(weapon_id, off_id, pieces, {"off": off_id}, true)
 	if body.get("rig") != null and body.rig.has_method("apply_loadout"):
 		# The player's equipped abilities ride into the run beside the piece: a
 		# run body is still that mercenary's body, and a hand flip re-dresses it,
@@ -1059,6 +1128,20 @@ func _dress_weapon(body, merc_id: int, weapon_id: String) -> bool:
 	if body.get("combat") != null:
 		body.combat.stop()
 	return true
+
+
+## Match the set carrying this main hand, not the roster's active mirror:
+## TAB on the island is deliberately run-local. Never duplicate a blade that
+## the registry promoted from the off hand into the run's main hand.
+func _roster_offhand(merc_id: int, slot: String, weapon_id: String) -> String:
+	if world == null or world.get("warband") == null:
+		return ""
+	var preferred := 0 if slot == Weapons.RANGED else 1
+	for i in 2:
+		var pair: Dictionary = world.warband.roster.weapon_set_pair(merc_id, (preferred + i) % 2)
+		if str(pair.main) == weapon_id:
+			return str(pair.off)
+	return ""
 
 
 ## What a body wears right now, in the shape the loot's floor reads. The rig is
@@ -1108,7 +1191,7 @@ func swap_hands(body) -> void:
 	# replaced for the rest of the run, but a body still reaches both of them.
 	var next := "melee" if str(run._active_slot) == "ranged" else "ranged"
 	var other := str(run.ranged_id) if next == "ranged" else str(run.melee_id)
-	if other.is_empty():
+	if other.is_empty() and _roster_offhand(run.merc_id, next, other).is_empty():
 		# An empty hand has nothing to put up; the rig stays on the piece it
 		# holds rather than being asked to wear nothing under the other name.
 		_status("The other hand is empty: the body's kit carries one piece.")
@@ -1126,55 +1209,50 @@ func swap_hands(body) -> void:
 	state_changed.emit()
 
 
-## The rack pressed a hand for a body in a live run (a shop level, where the
-## town's business stands on the island). The piece is worn through the warband -
-## the inventory is the one place a carried weapon comes from - and the run then
-## re-reads the pair, so the island holds exactly what the page shows. A guest's
-## request reaches the host through `rebind`.
-func rebind_hand(peer_id: int, slot: String, weapon_id: String) -> Dictionary:
-	if slot != "ranged" and slot != "melee":
-		return {"ok": false, "message": "That is not a hand."}
-	if not Weapons.has(weapon_id) or Weapons.slot_of(weapon_id) != slot:
-		return {"ok": false, "message": "That piece does not belong to that hand."}
-	if _client:
-		send_request({"t": "rebind", "slot": slot, "weapon": weapon_id})
-		return {"ok": true, "pending": true, "message": "The host is changing the hand."}
-	var run = players.get(peer_id)
-	if run == null or not is_instance_valid(run):
-		return {"ok": false, "message": "No body of that peer is in the run."}
-	if bool(run.hands_locked_now()):
-		return {"ok": false, "message": "The hands are locked for this run."}
-	var warband = world.get("warband") if world != null else null
-	if warband == null:
-		return {"ok": false, "message": "There is no warband to draw the piece from."}
-	var result := _wear_hand(run, slot, weapon_id)
-	if not bool(result.get("ok", false)):
-		return {"ok": false, "message": str(result.get("message", ""))}
-	_broadcast({"t": "rebind", "peer": peer_id, "slot": slot, "weapon": weapon_id})
-	return {"ok": true, "message": str(result.get("message", ""))}
+## A field rack row remains usable only within reach of the full shop's rack.
+func at_field_armorer(actor) -> bool:
+	if not run_active or not shop_level or market_level or not is_instance_valid(actor):
+		return false
+	var prop := nearest_prop(actor.global_position, INTERACT_REACH, actor)
+	return is_instance_valid(prop) and Props.prop_kind(prop) == "rack" \
+		and absf(actor.global_position.y - prop.global_position.y) <= 2.0
 
 
-## Wear one piece in one of a run body's hands: the warband moves the copy and
-## the run re-reads the pair it carries, so the island holds exactly what the
-## page shows. Shared by the rack's press (`rebind_hand`) and the admin console's
-## grant, which is why the lock is checked by the caller.
+## The authoritative armory just fitted the real set. Project that exact pair
+## into the runner and guests; neither this nor the replica spends money.
+func show_armory_hand(actor, weapon_id: String) -> void:
+	var run = player_for(actor)
+	var slot := Weapons.slot_of(weapon_id)
+	_sync_worn_pair(run, slot)
+	_broadcast({"t": "rebind", "peer": run.peer_id, "slot": slot, "weapon": weapon_id,
+		"ranged": run.ranged_id, "melee": run.melee_id})
+	state_changed.emit()
+
+
+## Fit the admin grant from the stash, then project the resulting kit exactly
+## as for the armory. No personally unlocked issue happens on this path.
 func _wear_hand(run, slot: String, weapon_id: String) -> Dictionary:
 	var warband = world.get("warband") if world != null else null
 	if warband == null:
 		return {"ok": false, "message": "There is no warband to draw the piece from."}
-	var peer_id := int(run.peer_id)
 	var result: Dictionary = warband.equip_hand(int(run.merc_id), slot, weapon_id)
 	if not bool(result.get("ok", false)):
 		return result
+	_sync_worn_pair(run, slot)
+	return result
+
+func _sync_worn_pair(run, slot: String) -> void:
+	var peer_id := int(run.peer_id)
 	var pair := hand_pair_for(int(run.merc_id))
+	var previous_melee := str(run.melee_id)
 	run.ranged_id = str(pair.get("ranged", ""))
 	run.melee_id = str(pair.get("melee", ""))
 	run._set_profiles()
 	_apply_hands(run, slot)
-	_throw_charges[peer_id] = int(Weapons.resolve(run.melee_id).get("throw_charges", 0))
-	_throw_clock[peer_id] = 0.0
+	if str(run.melee_id) != previous_melee:
+		_throw_charges[peer_id] = int(Weapons.resolve(run.melee_id).get("throw_charges", 0))
+		_throw_clock[peer_id] = 0.0
 	run.apply_stats()
-	return result
 
 
 # --- the frame -------------------------------------------------------------
@@ -1188,15 +1266,30 @@ func tick(delta: float) -> void:
 		_crowd_asked = true
 		_warm_every_crowd()
 	DevilScript.poll_creatures()
+	if practice != null: practice.step(delta)
 	if not run_active:
 		return
 	_tick_throw_regen(delta)
+	if elite_rites != null:
+		elite_rites.step(delta)
 	if _client:
 		state_changed.emit()
 		return
 	_tick_bounds(delta)
 	_tick_zones(delta)
 	_tick_bleeds(delta)
+	if _brood != null and (wave_active or shop_level) and _brood.beat_due(delta):
+		# The pit still measures what its frame can hold. Spend that allowance
+		# on the brood without ever borrowing the faction's one duel slot.
+		var ceiling := _brood.cap
+		if wave_active and biome_id == "arena":
+			ceiling = mini(ceiling, _live_cap())
+		_brood.hatch(stage, ceiling - _blood_live(), _party_ground(), _spawn_spec)
+	if wave_active or shop_level:
+		_retarget_clock += delta
+		if _retarget_clock >= RETARGET_INTERVAL:
+			_retarget_clock = 0.0
+			_retarget_mobs()
 	if level_cleared or shop_level:
 		_tick_down_check(delta)
 		state_changed.emit()
@@ -1211,17 +1304,13 @@ func tick(delta: float) -> void:
 	if not stands_whole_map():
 		_tick_budget(delta)
 	_tick_spawn(delta)
-	_retarget_clock += delta
-	if _retarget_clock >= RETARGET_INTERVAL:
-		_retarget_clock = 0.0
-		_retarget_mobs()
 	_tick_down_check(delta)
 	# A wipe ends the run in that call: the stage is gone, the party is unbound,
 	# and `_clear_level` would stand its props on nothing.
 	if not run_active:
 		state_changed.emit()
 		return
-	if _queue.is_empty() and _live_mobs() == 0:
+	if _queue.is_empty() and _brood_pending() == 0 and _live_mobs() == 0:
 		_clear_wave()
 	state_changed.emit()
 
@@ -1291,7 +1380,7 @@ func _tick_throw_regen(delta: float) -> void:
 		var run = players[peer]
 		if run == null or not is_instance_valid(run):
 			continue
-		var def: Dictionary = Weapons.resolve(run.melee_id)
+		var def: Dictionary = run.melee_profile
 		var regen := float(def.get("throw_regen", 0.0))
 		var cap := int(def.get("throw_charges", 0))
 		if regen <= 0.0 or cap <= 0:
@@ -1311,8 +1400,9 @@ func _tick_down_check(_delta: float) -> void:
 		if not run.is_downed():
 			standing += 1
 	# A cleared island is not a wipe: bodies on the dirt are waiting for the
-	# chest to raise them. Only a live wave with nobody standing ends the run.
-	if standing == 0 and not players.is_empty() and wave_active:
+	# chest to raise them. An uncleared expedition includes a stop where the
+	# whole party has chosen to fight beyond the sanctuary.
+	if standing == 0 and not players.is_empty() and (wave_active or shop_level):
 		_finish_run(false)
 
 
@@ -1444,6 +1534,7 @@ func spawn_interval(index: int) -> float:
 
 func queue_clear() -> void:
 	_queue.clear()
+	_brood = null
 
 
 ## Feed the island one body at a time. The level's first body waits out its lead;
@@ -1453,11 +1544,14 @@ func queue_clear() -> void:
 func _tick_spawn(delta: float) -> void:
 	if _queue.is_empty():
 		return
-	var live := _live_mobs()
+	var live := 0
+	for mob in _mobs:
+		if is_instance_valid(mob) and not (mob is BloodSpawn) and _flag(mob, "alive", true):
+			live += 1
 	if live == 0 and _spawn_done > 0:
 		_spawn_next()
 		return
-	if live >= _live_cap():
+	if live >= (1 if biome_id == "arena" else _live_cap()):
 		return
 	_spawn_clock -= delta
 	if _spawn_clock <= 0.0:
@@ -1489,9 +1583,17 @@ func live_mobs() -> Array:
 func _live_mobs() -> int:
 	var live := 0
 	for mob in _mobs:
-		if is_instance_valid(mob) and _flag(mob, "alive", true) and not _flag(mob, "replica", false):
+		if is_instance_valid(mob) and _flag(mob, "alive", true):
 			live += 1
 	return live
+
+
+func _blood_live() -> int:
+	var count := 0
+	for mob in _mobs:
+		if is_instance_valid(mob) and mob is BloodSpawn and mob.alive:
+			count += 1
+	return count
 
 
 func _retarget_mobs() -> void:
@@ -1503,8 +1605,9 @@ func _retarget_mobs() -> void:
 			continue
 		if "targets" in mob:
 			mob.targets = bodies
-		var nearest = _nearest_body(mob.global_position)
-		if nearest == null or not mob.has_method("hunt"):
+		# Blood spawn select from the whole list themselves, excluding every
+		# protected shop body even if it happens to be the nearest one.
+		if mob is BloodSpawn or not mob.has_method("hunt"):
 			continue
 		# A body already on a quarry is left alone. `hunt` is the order to take one
 		# up (and it re-arms the opening charge), so re-issuing it every beat would
@@ -1512,7 +1615,9 @@ func _retarget_mobs() -> void:
 		# field at all, which is what writing one here used to raise, every beat.
 		if mob.has_method("hunting") and bool(mob.call("hunting")):
 			continue
-		mob.call("hunt", nearest)
+		var nearest = _nearest_body(mob.global_position)
+		if nearest != null:
+			mob.call("hunt", nearest)
 
 
 ## The bodies a typed mob can hold: `devil_mob.gd` declares its quarry list as
@@ -1611,12 +1716,14 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	var life := depth_health() * faction_scale("health")
 	var rate := (1.0 + 0.05 * float(stage_index) + 0.02 * float(wave)) \
 		* faction_scale("rate")
-	if bool(spec.get("elite", false)):
-		life *= 1.9
-		rate *= 1.12
 	if bool(spec.get("boss", false)):
 		life *= 3.1
-		rate *= 1.15
+	elif bool(spec.get("elite", false)):
+		life *= 1.9
+		# The Brood's own configuration owns its scaled physique. Other
+		# families adjust their actual travel and swing cadence in apply_rank.
+		if spec.get("kind") == Brood.KIND:
+			rate *= 1.12
 	# One pool per *soul* in the run: a second human at the table doubles every
 	# hostile's health, so the party's fight is longer, never easier. An AI body
 	# is not a soul - a squadmate hired at the town's desk or a recruit taken on
@@ -1638,6 +1745,10 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	life *= 1.0 + _party_stat("enemy_health_mult")
 	var mob = null
 	match str(spec.get("kind", "watcher")):
+		Brood.KIND:
+			_blood_serial += 1
+			var label := "RogueB_%08x_%04d" % [run_seed, _blood_serial]
+			mob = _build_blood(spec, at, life, rate, enemy_damage, label, false)
 		"devil":
 			mob = _build_devil(spec, at, life, rate, enemy_damage)
 		"archer":
@@ -1652,13 +1763,78 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 		return
 	_mobs.append(mob)
 	_mob_specs[mob.get_instance_id()] = spec
+	if mob.has_signal("fire_stage"):
+		mob.fire_stage.connect(_on_fire_stage.bind(mob))
 	if world != null and world.get("guards") is Array:
 		world.guards.append(mob)
-	_broadcast({"t": "mob", "name": str(mob.name), "spec": spec,
-		"at": mob.global_position, "life": life, "rate": rate,
-		"damage": enemy_damage})
+	var event := {"t": "mob", "name": str(mob.name), "spec": spec,
+		"at": mob.global_position, "life": life, "rate": rate, "damage": enemy_damage,
+		"seed": run_seed, "field": _floor_serial, "serial": _mob_serial}
+	_mob_events[str(mob.name)] = event
+	_broadcast(event)
 	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
 		_mark_elite(mob, bool(spec.get("boss", false)))
+		if elite_rites != null and not mob is BloodSpawn:
+			elite_rites.register(mob, str(StageScript.biome(biome_id).faction), bool(spec.get("boss", false)), level, run_seed)
+
+
+# The marker must exist before _ready/node_added: network and combat hooks may
+# bind there. Never put a practice receipt in the wave's constructor ledger.
+func _attach_mob(root: Node3D, mob, spec: Dictionary) -> void:
+	if spec.has("_name"):
+		mob.name = spec._name
+		if spec.has("variant_index"): mob.force_variant_index = int(spec.variant_index)
+		mob.set_meta(&"admin_practice", true)
+		mob.set_meta(&"admin_spawn_radius", float(spec.get("radius", Brood.BASE_RADIUS * Brood.MINI_SIZE)))
+	root.add_child(mob)
+
+
+func _build_blood(spec: Dictionary, at: Vector3, life: float, rate: float,
+		damage: float, label: String, remote: bool, parent: Node3D = null):
+	var mob := BloodSpawn.new()
+	mob.name = label
+	mob.configure(spec, life, rate, damage)
+	mob.replica = remote
+	var root: Node3D = parent if parent != null else world
+	mob.position = root.to_local(at)
+	_attach_mob(root, mob, spec)
+	if not remote:
+		mob.targets = _body_targets()
+		if parent == null:
+			if mob.matriarch:
+				mob.hatchling_born.connect(_on_hatchling.bind(mob, _floor_serial))
+			mob.ruptured.connect(_on_blood_ruptured)
+			mob.defeated.connect(_on_enemy_defeated)
+		_engage(mob, at)
+	return mob
+
+
+## A birth is an ordinary counted enemy constructor, not ten cosmetic blobs.
+## Never carry a last queued emission across a wipe, clear or island reset.
+func _on_hatchling(spec: Dictionary, at: Vector3, mother: BloodSpawn, field: int) -> void:
+	if _client or not run_active or not wave_active or level_cleared or shop_level or field != _floor_serial \
+		or not is_instance_valid(mother) or not mother.alive or mother.is_queued_for_deletion() \
+		or not _mob_specs.has(mother.get_instance_id()) or not at.is_finite() or _standing_bodies().is_empty():
+		return
+	_spawn_spec(spec, at)
+
+
+## Local tell/release in real combat emits one reliable, presentation-only receipt.
+func _on_fire_stage(event: Dictionary, mob: Node3D) -> void:
+	if _client or not run_active or not _mob_specs.has(mob.get_instance_id()): return
+	var payload := event.merged({"t": "infernal", "mob": String(mob.name), "field": _floor_serial, "seed": run_seed})
+	var key := "%s/%d" % [mob.name, int(event.cast)]
+	if event.cue in ["end", "cancel"]:
+		_fire_live.erase(key)
+	else:
+		_fire_live[key] = [payload, Engine.get_physics_frames()]
+	_broadcast(payload)
+
+
+func _on_blood_ruptured(enemy, at: Vector3, radius: float) -> void:
+	if run_active and not _client and _mob_specs.has(enemy.get_instance_id()):
+		_broadcast({"t": "mob_burst", "name": str(enemy.name), "at": at,
+			"radius": radius, "field": _floor_serial, "seed": run_seed})
 
 
 func _mob_name(prefix: String) -> String:
@@ -1667,7 +1843,7 @@ func _mob_name(prefix: String) -> String:
 
 
 func _build_watcher(spec: Dictionary, at: Vector3, life: float, rate: float,
-		damage_scale: float, is_archer: bool, is_caster: bool = false):
+		damage_scale: float, is_archer: bool, is_caster: bool = false, parent: Node3D = null):
 	var mob
 	if is_caster:
 		mob = CasterScript.new()
@@ -1675,14 +1851,15 @@ func _build_watcher(spec: Dictionary, at: Vector3, life: float, rate: float,
 		mob = ArcherScript.new()
 	else:
 		mob = WatcherScript.new()
-	mob.name = _mob_name("C" if is_caster else "A" if is_archer else "W")
+	mob.name = spec._name if parent != null else _mob_name("C" if is_caster else "A" if is_archer else "W")
 	mob.mob_id = str(spec.get("species", "hollow_warden"))
 	# The wave's scale rides the body's own dial, read in `_ready` after the runt
 	# rule: a runt is a third of a pool at every level, and a warden stays a warden
 	# on the opening island's soft line.
 	mob.pool_scale = maxf(0.05, life)
-	mob.position = at
-	world.add_child(mob)
+	var root: Node3D = parent if parent != null else world
+	mob.position = root.to_local(at)
+	_attach_mob(root, mob, spec)
 	mob.global_position = at
 	mob.home = at
 	# The wave's own rite, after `_ready` has built the kit from its fallback.
@@ -1704,7 +1881,7 @@ func _build_watcher(spec: Dictionary, at: Vector3, life: float, rate: float,
 		mob.host = world
 	# The watcher's dials, after the body exists: the blow it lands and how often.
 	if "blow_scale" in mob:
-		mob.blow_scale = damage_scale * (1.35 if bool(spec.get("elite", false)) else 1.0)
+		mob.blow_scale = damage_scale
 	if "swing_gap_scale" in mob:
 		mob.swing_gap_scale = 1.0 / maxf(rate, 0.05)
 	if "windup_scale" in mob:
@@ -1720,9 +1897,10 @@ func _build_watcher(spec: Dictionary, at: Vector3, life: float, rate: float,
 	# put there, and a caster's hands are empty: arming either took the fight out
 	# of the body the wave paid for.
 	if not is_archer and not is_caster and mob.has_method("arm"):
-		mob.arm(_watcher_arm())
-	mob.defeated.connect(_on_enemy_defeated)
-	if world.has_method("_on_enemy_attack"):
+		if not spec.has("arm"): spec["arm"] = _watcher_arm()
+		mob.arm(spec.arm)
+	if parent == null: mob.defeated.connect(_on_enemy_defeated)
+	if parent == null and world.has_method("_on_enemy_attack"):
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
 	# Every body of the wave is put on the party the frame it lands, melee or bow:
 	# a wave that had to find the player by sight alone stood facing whatever it
@@ -1749,13 +1927,18 @@ func _watcher_arm() -> String:
 
 
 func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
-		damage_scale: float):
-	var mob := DevilScript.new()
-	var label := _mob_name("D")
+		damage_scale: float, parent: Node3D = null):
+	var mob = Wildkin.new() if spec.get("kind") == "native" else DevilScript.new()
+	var label: String = spec._name if parent != null else _mob_name("D")
 	mob.name = label
-	mob.mob_id = str(spec.get("species", "hell_goat"))
-	mob.position = at
-	world.add_child(mob)
+	if mob is Wildkin:
+		mob.configure(spec)
+		mob.host = world
+	else:
+		mob.mob_id = str(spec.get("species", "hell_goat"))
+	var root: Node3D = parent if parent != null else world
+	mob.position = root.to_local(at)
+	_attach_mob(root, mob, spec)
 	# The mob class renames itself in `_ready`; the stream finds a body by name,
 	# so the run's own name has to be the last word.
 	mob.name = label
@@ -1764,8 +1947,8 @@ func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
 	mob.safe_center = NO_SAFE_RING
 	mob.player = _nearest_body(at)
 	mob.targets = _body_targets()
-	mob.defeated.connect(_on_enemy_defeated)
-	if world.has_method("_on_enemy_attack"):
+	if parent == null: mob.defeated.connect(_on_enemy_defeated)
+	if parent == null and world.has_method("_on_enemy_attack"):
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
 	if mob.has_method("apply_difficulty"):
 		mob.apply_difficulty(life, rate)
@@ -1775,27 +1958,32 @@ func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
 	return mob
 
 
-func _build_clone(spec: Dictionary, at: Vector3, life: float, rate: float):
+func _build_clone(spec: Dictionary, at: Vector3, life: float, rate: float, parent: Node3D = null):
 	var mob := CloneScript.new()
-	world.add_child(mob)
-	mob.name = _mob_name("C")
+	var root: Node3D = parent if parent != null else world
+	_attach_mob(root, mob, spec)
+	mob.name = spec._name if parent != null else _mob_name("C")
 	# How hard it fights is the session's dial (`CloneAi`), not the wave's: the
 	# depth already picks the kit and the gate already picks the pool, and the
 	# third hand on this body is the player's own difficulty.
-	mob.ai_tier = CloneAi.current_tier
+	mob.ai_tier = int(spec.get("ai_tier", CloneAi.current_tier))
 	# One depth block above the wave for a boss, never two: the boss is already
 	# three times the pool, and its kit should read as the next block's, not as a
 	# body from twenty levels deeper than the party.
-	mob.configure(_mob_serial, stage_index + 1 + (1 if bool(spec.get("boss", false)) else 0),
-		true, "scene")
+	mob.configure(int(spec.get("slot", _mob_serial)),
+		int(spec.get("depth", stage_index + 1 + int(bool(spec.get("boss", false))))), true, "scene")
+	if is_instance_valid(world.get("abilities")):
+		world.abilities.bind_clone(mob)
 	# What one of its blows is worth: the pit's base, on the same table the pool
 	# and the speed come from. A clone carries a real kit; this is the hand that
 	# holds it, not a second body.
-	mob.damage_scale = faction_scale("damage")
-	mob.spawn_at(at, at.direction_to(stage.global_position + Vector3(0.0, 0.0, 1.0)))
+	mob.damage_scale = faction_scale("damage") if parent == null else float(FACTION_TUNING.clones.damage)
+	var facing := Vector3.FORWARD
+	if is_instance_valid(stage): facing = at.direction_to(stage.global_position + Vector3.BACK)
+	mob.spawn_at(at, facing)
 	mob.targets = _body_targets()
-	mob.defeated.connect(_on_enemy_defeated)
-	if world.has_method("_on_enemy_attack"):
+	if parent == null: mob.defeated.connect(_on_enemy_defeated)
+	if parent == null and world.has_method("_on_enemy_attack"):
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
 	if mob.has_method("apply_difficulty"):
 		mob.apply_difficulty(life, rate)
@@ -1809,19 +1997,39 @@ func _build_clone(spec: Dictionary, at: Vector3, life: float, rate: float):
 ## by name, so the copy must exist before the first state arrives; it runs no AI
 ## and writes nothing but what the wire says.
 func _spawn_replica(event: Dictionary) -> void:
+	var label := str(event.get("name", ""))
+	# Sync is broadcast to every guest. A name belongs to one body for the
+	# lifetime of this field, even after its short corpse has faded.
+	if label.is_empty() or _replicas.has(label):
+		return
+	var mob = _build_replica(event, world)
+	_replicas[label] = mob
+	_mobs.append(mob)
+	if world.get("guards") is Array:
+		world.guards.append(mob)
+
+
+func _build_replica(event: Dictionary, parent: Node3D):
+	var label := str(event.name)
 	var spec: Dictionary = event.get("spec", {})
 	var at: Vector3 = event.get("at", Vector3.ZERO)
 	var mob = null
 	var kind := str(spec.get("kind", "watcher"))
-	if kind == "devil":
-		mob = DevilScript.new()
-		mob.mob_id = str(spec.get("species", "hell_goat"))
-		world.add_child(mob)
+	if kind == Brood.KIND:
+		mob = _build_blood(spec, at, float(event.life), float(event.rate),
+			float(event.damage), label, true, parent)
+	elif kind in ["native", "devil"]:
+		mob = Wildkin.new() if kind == "native" else DevilScript.new()
+		if kind == "native": mob.configure(spec)
+		else: mob.mob_id = str(spec.get("species", "hell_goat"))
+		_attach_mob(parent, mob, spec)
 		mob.global_position = at
 	elif kind == "clone":
 		mob = CloneScript.new()
-		world.add_child(mob)
-		mob.configure(int(event.get("serial", 0)), stage_index + 1, false, "scene")
+		_attach_mob(parent, mob, spec)
+		mob.ai_tier = int(spec.get("ai_tier", CloneAi.current_tier))
+		mob.configure(int(spec.get("slot", event.get("serial", 0))),
+			int(spec.get("depth", stage_index + 1 + int(bool(spec.get("boss", false))))), false, "scene")
 		mob.spawn_at(at)
 	else:
 		if kind == "caster":
@@ -1829,9 +2037,10 @@ func _spawn_replica(event: Dictionary) -> void:
 			# The variant is seeded from the node's own ordinal, so a caster's
 			# name has to be the run's name before `_ready`, exactly as on the
 			# host. Its rite still arrives from the spec below.
-			mob.name = str(event.get("name", _mob_name("R")))
+			mob.name = label
 		else:
 			mob = (ArcherScript.new() if kind == "archer" else WatcherScript.new())
+			mob.name = label
 		# A species is read by `_ready`; a replica must be told before it enters
 		# the tree, exactly as a host spawn is.
 		mob.mob_id = str(spec.get("species", "hollow_warden"))
@@ -1839,36 +2048,37 @@ func _spawn_replica(event: Dictionary) -> void:
 		# health the guest must show, not one it rolls for itself. Both watcher
 		# classes take it as the same dial.
 		mob.pool_scale = maxf(0.1, float(event.get("life", 1.0)))
-		world.add_child(mob)
+		_attach_mob(parent, mob, spec)
 		mob.global_position = at
-	if mob == null:
-		return
-	if kind != "caster":
-		mob.name = str(event.get("name", _mob_name("R")))
+	if kind != "caster" and kind != Brood.KIND:
+		mob.name = label
 	# The rite travels in the spec, so a guest's caster or archer is the host's.
 	if kind == "caster" and mob.has_method("set_caster_spell"):
 		mob.set_caster_spell(str(spec.get("spell", "")))
 	elif kind == "archer" and mob.has_method("set_fire_spell"):
 		mob.set_fire_spell(str(spec.get("spell", "")))
+	elif spec.has("arm") and mob.has_method("arm"):
+		mob.arm(str(spec.arm))
 	if mob.has_method("mark_replica"):
 		mob.mark_replica()
 	else:
 		mob.set("replica", true)
-	if "safe_center" in mob:
+	if kind != Brood.KIND and "safe_center" in mob:
 		mob.safe_center = NO_SAFE_RING
 	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
 		_mark_elite(mob, bool(spec.get("boss", false)))
-	_mobs.append(mob)
-	if world.get("guards") is Array:
-		world.guards.append(mob)
+	if event.has("snapshot"): mob.apply_snapshot(event.snapshot)
+	return mob
 
 
 func _mark_elite(mob, boss: bool) -> void:
 	if mob == null or not is_instance_valid(mob):
 		return
+	if mob.has_method("apply_rank"):
+		mob.apply_rank(boss)
 	var label := Label3D.new()
 	label.name = CorpseHold.RANK_TAG
-	label.text = "BOSS" if boss else "ELITE"
+	label.text = "MAW MATRIARCH" if mob is BloodSpawn and mob.matriarch else ("BOSS" if boss else "ELITE")
 	label.font_size = 64 if boss else 40
 	label.pixel_size = 0.006
 	label.modulate = Color(1.0, 0.42, 0.26) if boss else Color(1.0, 0.78, 0.35)
@@ -1876,7 +2086,7 @@ func _mark_elite(mob, boss: bool) -> void:
 	label.outline_size = 14
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
-	label.position = Vector3(0.0, 3.1 if boss else 2.6, 0.0)
+	label.position.y = float(mob.rank_tag_height()) if mob.has_method("rank_tag_height") else 2.6
 	mob.add_child(label)
 	var light := OmniLight3D.new()
 	light.light_color = Color(1.0, 0.4, 0.2)
@@ -1887,6 +2097,10 @@ func _mark_elite(mob, boss: bool) -> void:
 
 
 func _free_mobs() -> void:
+	if practice != null: practice.close()
+	if elite_rites != null: elite_rites.clear()
+	_fire_mirror.clear()
+	_fire_live.clear()
 	# The field's dead go with the field's living: a corpse belongs to the level
 	# it fell on, and the hold that would have kept it for five minutes is not
 	# worth carrying into the next level's clean ground.
@@ -1898,34 +2112,57 @@ func _free_mobs() -> void:
 		if is_instance_valid(mob):
 			if world != null and world.get("guards") is Array and world.guards.has(mob):
 				world.guards.erase(mob)
+			if mob is BloodSpawn:
+				# queue_free is end-of-frame; a fuse belonging to the old floor
+				# must not get one last physics tick on the new one.
+				if mob.matriarch: mob.cancel_brood()
+				mob.set_physics_process(false)
+				mob.collision_layer = 0
+				mob.collision_mask = 0
 			(mob as Node).queue_free()
 	_mobs.clear()
 	_mob_specs.clear()
+	_mob_events.clear()
+	_replicas.clear()
 
 
 func _on_enemy_defeated(enemy, reward: int) -> void:
-	if _client or not is_instance_valid(enemy):
+	if _client or not run_active or not is_instance_valid(enemy):
 		return
 	var id: int = (enemy as Node).get_instance_id()
-	if _killed.has(id):
+	# Spending the live spec is the receipt. A second signal, or a signal from
+	# a body awaiting deletion after a gate/teardown, has no receipt to spend.
+	if not _mob_specs.has(id):
 		return
-	_killed[id] = true
 	var spec: Dictionary = _mob_specs.get(id, {})
+	if elite_rites != null: elite_rites.forget(enemy)
+	for key: String in _fire_live.keys():
+		var event: Dictionary = _fire_live[key][0]
+		if event.mob == str(enemy.name):
+			event = event.duplicate()
+			event.cue = "cancel"
+			_broadcast(event)
+			_fire_live.erase(key)
+	_mob_specs.erase(id)
+	_mob_events.erase(str(enemy.name))
+	var blood := str(spec.get("kind", "")) == Brood.KIND
+	if blood:
+		_broadcast({"t": "mob_dead", "name": str(enemy.name), "snapshot": enemy.snapshot(),
+			"seed": run_seed, "field": _floor_serial})
 	_mobs.erase(enemy)
 	corpses.append(enemy)
 	if world != null and world.get("guards") is Array and world.guards.has(enemy):
 		world.guards.erase(enemy)
 	total_kills += 1
-	# A kill pays gold and leaves nothing else behind: the hand is empty of loot
-	# and the body is not a container. Gold is the one currency the run spends
-	# (the keys a boss banks are the ledger's, not the purse's), so the wave a
-	# party cuts down is exactly what fills the purse it buys with.
+	# The corpse isn't a container. Its killer's optional personal fortune
+	# roll is separate from the wave's normal income.
 	var killer = _killer_of(enemy)
-	var mult := 1.0
-	if killer != null and is_instance_valid(killer):
-		mult = (killer as Object).currency_multiplier()
-	var gain := int(ceil(maxf(1.0, float(reward)) * 2.5 * mult))
-	_award_gold(gain)
+	if killer != null and not enemy.has_meta(&"admin_practice") and not (blood and enemy.state == "BURST"):
+		Fortune.try_drop(self, killer, "mob_card_chance", Fortune.hunt_scale(spec), enemy.global_position)
+	var gain := ceili(maxf(1.0, float(reward)) * 2.5)
+	if blood:
+		gain = 1 if reward > 0 and enemy.state != "BURST" else 0
+	_earn_gold(gain, killer)
 	# The boss is the only thing in the game that pays unlock keys. Every tenth
 	# level, one more weapon can be earned; an elite pays gold and nothing else.
 	if bool(spec.get("boss", false)):
@@ -1940,7 +2177,7 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	# Bonus Chests pays on a body count, not on the level: a chest every
 	# `extra_chest_kills` kills, dropped where the body fell.
 	var rhythm := int(round(_party_stat("extra_chest_kills")))
-	if rhythm > 0:
+	if rhythm > 0 and gain > 0 and not blood:
 		_chest_kills += 1
 		if _chest_kills >= rhythm:
 			_chest_kills = 0
@@ -1953,15 +2190,53 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 
 func _killer_of(enemy) -> Variant:
 	var last := int(enemy.get("last_hitter")) if "last_hitter" in enemy else -1
+	return _run_of_slot(last)
+
+
+func roll_relic_fortune(source: int, at: Vector3) -> void:
+	Fortune.try_drop(self, _run_of_slot(source), "relic_card_chance", 1.0, at)
+
+
+func _run_of_slot(last: int) -> Variant:
 	if last < 0:
 		return null
+	var found = null
 	for peer in players:
 		var run = players[peer]
-		if run == null or not is_instance_valid(run) or run.body == null:
+		if not is_instance_valid(run) or not is_instance_valid(run.body) or run.body.is_queued_for_deletion():
 			continue
 		if int(run.body.get("slot")) == last:
-			return run
-	return null
+			if found != null:
+				return null # No receipt may be awarded to a guessed owner.
+			found = run
+	return found
+
+
+## An earn factor applies to income, never to a purchase or a landed-hit tithe.
+## A shared receipt (such as the wave clear) uses the human party's mean.
+func _earn_gold(base: float, runner = null) -> int:
+	if base <= 0.0 or _client:
+		return 0
+	var account := 0
+	var factor := 1.0
+	if is_instance_valid(runner):
+		account = runner.get_instance_id()
+		factor = runner.currency_multiplier()
+	else:
+		var sum := 0.0
+		var souls := 0
+		for peer in player_peers():
+			var owner = players.get(peer)
+			if is_instance_valid(owner):
+				sum += float(owner.currency_multiplier())
+				souls += 1
+		if souls > 0:
+			factor = sum / souls
+	var earned := base * maxf(0.0, factor) + float(_gold_remainder.get(account, 0.0))
+	var paid := floori(earned + 0.0000001)
+	_gold_remainder[account] = maxf(0.0, earned - paid)
+	_award_gold(paid)
+	return paid
 
 
 ## The purse every mode spends from. Gold lives in `PlayerState` behind the
@@ -2012,6 +2287,10 @@ func _spawn_prop(kind: String, at: Vector3, payload: Dictionary, serial: int = 0
 			node = Props.recruiter(stage, at, payload.get("hires", []), payload)
 		"rack":
 			node = Props.rack(stage, at, payload)
+		Fortune.KIND:
+			var card := Fortune.new()
+			card.stand(self, at, payload)
+			node = card
 		"portal":
 			# The lintel carries the gate's own name (its faction and biome); the
 			# destination is in the payload and the prompt line.
@@ -2036,6 +2315,8 @@ func _broadcast_prop(node: Node3D, kind: String, payload: Dictionary) -> void:
 
 
 func _clear_stage_props() -> void:
+	if field_relics != null:
+		field_relics.clear_floor()
 	for prop in _props:
 		if is_instance_valid(prop):
 			(prop as Node).queue_free()
@@ -2047,8 +2328,7 @@ func _clear_stage_props() -> void:
 	shop_wares.clear()
 	recruit_board.clear()
 	_chest_paid.clear()
-	_main_chests.clear()
-	_main_open.clear()
+	_owed_chests.clear()
 	_level_raised = false
 	# A standing field belongs to the level that opened it: a new island is a new
 	# set of coordinates and a fresh mob list. A bleed has the same lifetime.
@@ -2069,6 +2349,15 @@ func _starter_contract() -> Dictionary:
 		"trial": TRIAL_OPEN, "trial_params": {},
 		"chest": chest, "label": _contract_label(chest, TRIAL_OPEN), "next_level": 1,
 	}
+
+
+func _skill_promise(promise: Dictionary) -> Dictionary:
+	var tier := str(promise.get("tier", Mods.RARITY_COMMON))
+	if tier == Mods.RARITY_UNCOMMON:
+		tier = Mods.RARITY_COMMON
+	elif tier == Mods.RARITY_RARE:
+		tier = Mods.RARITY_EPIC
+	return Mods.promise(Mods.CHEST_ABILITY, tier)
 
 
 func _trial_params(trial: String) -> Dictionary:
@@ -2122,6 +2411,7 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 	var island := stage_index + 1
 	var luck := _party_luck()
 	var hands := _party_hands()
+	var skill_available := kind == "combat" and _ability_promise_available()
 	var promised: Array = []
 	var out: Array[Dictionary] = []
 	for slot in GATES.size():
@@ -2134,20 +2424,11 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 		if kind == "combat":
 			trial = str(trials[slot])
 			var promise := Mods.roll_promise(_route_rng, island, luck, hands,
-				trial == TRIAL_ELITE, promised)
-			# A box that could pay nothing is not a promise: a run that has paid
-			# every skill it can is never handed a rolled ability surface either,
-			# only the forced one below.
-			if str(promise.get("surface", "")) == Mods.CHEST_ABILITY \
-					and not _ability_promise_available():
-				promise = Mods.promise(Mods.CHEST_ATTACK,
-					str(promise.get("tier", Mods.RARITY_COMMON)))
-			# The first chest on a new island is an ABILITY chest: the door hands
-			# the player a skill before the ground asks for a build. The trial still
-			# prices the tier, so a swarm gate opens a legendary one and an open
-			# gate a common one.
-			if _opens_island(next_level) and _ability_promise_available():
-				promise["surface"] = Mods.CHEST_ABILITY
+				trial == TRIAL_ELITE, promised, skill_available)
+			# The teaching floor is the one deliberate repeat: each route
+			# promises a skill while any remain. The trial still prices it.
+			if _opens_island(next_level) and skill_available:
+				promise = _skill_promise(promise)
 			promised.append(str(promise.get("surface", "")))
 			chest = _contract_chest(trial, promise)
 			label = _contract_label(chest, trial)
@@ -2313,7 +2594,7 @@ func player_peers() -> Array[int]:
 		# A writer with no controller to ask - a harness, a guest whose field is
 		# still building - still stands its boxes for the bodies it has.
 		for peer in players:
-			if int(peer) > 0:
+			if int(peer) > 0 and int(peer) < ALLY_PEER_BASE:
 				out.append(int(peer))
 		out.sort()
 	return out
@@ -2369,9 +2650,8 @@ func _stand_chests(boxes: Array[Dictionary], surface: String, tier: String,
 	var placed := 0
 	for peer in souls:
 		for box in boxes:
-			# `promise` is the contract's surface and tier on the lid and its three
-			# cards in the owner's hand; `main` is the gate seal, which only the
-			# level's own contract boxes hold.
+			# A promise carries the surface/tier and private draft. Every box in
+			# this deal, including no-choice supplies, counts toward the reveal.
 			var main := bool(box.get("main", false))
 			var promise := bool(box.get("promise", main))
 			var payout := str(box.get("payout", Mods.PAYOUT_ROLL))
@@ -2399,8 +2679,7 @@ func _stand_chests(boxes: Array[Dictionary], surface: String, tier: String,
 			_broadcast_prop(chest, "chest", payload)
 			if payload.has("offers") and not (payload["offers"] as Dictionary).is_empty():
 				draft_offers[serial] = payload["offers"]
-			if main:
-				_main_chests.append(serial)
+			_owed_chests[serial] = int(peer)
 
 
 func _apply_contract() -> void:
@@ -2431,7 +2710,7 @@ func _clear_level() -> void:
 		if run == null or not is_instance_valid(run):
 			continue
 		run.stage_clear()
-	_award_gold(12 + 6 * stage_index + 2 * wave)
+	_earn_gold(12 + 6 * stage_index + 2 * wave)
 	# The reward chest is the contract's promise: a chest surface and a tier
 	# chosen at the gate before the fight. A surface of cards lays out three rows
 	# for the soul the box was stood for; a Key chest pays keys and a Gear chest
@@ -2464,15 +2743,8 @@ func _clear_level() -> void:
 	if island_rhythm > 0 and (stage_index + 1) % island_rhythm == 0:
 		boxes.append({"payout": Mods.PAYOUT_ROLL, "style": "mini"})
 	_stand_chests(boxes, surface, tier)
-	# A level whose only reward is a cache still opens its own gates: nothing is
-	# waiting on a box.
-	if _main_chests.is_empty() and not _opened.has("chest"):
-		_opened["chest"] = true
-		_broadcast({"t": "unseal"})
-	# Three gates on: the next level stands behind each of them, and the one the
-	# party takes is the biome it fights there.
-	_spawn_gates(level + 1)
-	_status("LEVEL %d CLEARED  ·  open the chest  ·  three gates wait" % level, 5.0)
+	if not _reveal_gates_if_ready():
+		_status("Floor %d cleared  ·  claim your chest to reveal the gates." % level, 3.5)
 	# The allies choose after the clear line, so their picks are the line the
 	# party reads rather than one the level's own message overwrites. They have
 	# no box of their own: a squadmate reads its card from the host the moment
@@ -2482,9 +2754,49 @@ func _clear_level() -> void:
 	_broadcast_state()
 
 
-## The three gates of a cleared level, one per faction. `next_level` is the level
-## behind all three: the gates differ in what the party fights, never in how far
-## it has got.
+## The first call that observes a settled floor creates the routes. Later
+## picks, late join syncs and duplicate opens cannot create another board.
+func _reveal_gates_if_ready() -> bool:
+	if _client or not run_active or not is_instance_valid(stage) or not (shop_level or level_cleared) \
+			or not _owed_chests.is_empty() or _opened.has("chest"):
+		return false
+	_opened["chest"] = true
+	_spawn_gates(level + 1)
+	_broadcast({"t": "unseal", "field": _floor_serial, "seed": run_seed})
+	_status("Three gates have opened. Choose your route.", 3.0)
+	return true
+
+
+## A disconnected guest can't collect its remaining boxes. Retire those
+## personal rewards without forging an item, crediting gold, or blocking the
+## connected party. A guest joining later is dealt in on the following floor.
+func _on_reward_owner_left(peer_id: int) -> void:
+	if _client or not run_active:
+		return
+	for prop in _props.duplicate():
+		if prop is Fortune and prop.seat == peer_id:
+			prop.discard()
+	var removed := false
+	for serial: int in _owed_chests.keys():
+		if _owed_chests[serial] != peer_id:
+			continue
+		_owed_chests.erase(serial)
+		var prop := prop_for_serial(serial)
+		_props_by_serial.erase(serial)
+		_props.erase(prop)
+		_chest_paid.erase(serial)
+		_users.erase(serial)
+		draft_offers.erase(serial)
+		if prop != null:
+			_broadcast({"t": "prop_gone", "serial": serial})
+			prop.queue_free()
+		removed = true
+	if removed:
+		_reveal_gates_if_ready()
+		_broadcast_state()
+
+
+## Each gate leads to the same next level but a different faction/contract.
 func _spawn_gates(next_level: int) -> void:
 	var contracts := _gate_contracts(next_level)
 	for slot in contracts.size():
@@ -2597,7 +2909,7 @@ func _stand_stop_chest(slot: int, souls: int) -> Dictionary:
 	_route_rng.seed = int(run_seed) ^ (level * 4177)
 	var island := stage_index + 1
 	var promise := Mods.roll_promise(_route_rng, island, _party_luck(),
-		_party_hands())
+		_party_hands(), false, [], _ability_promise_available())
 	var surface := str(promise.get("surface", ""))
 	var tier := str(promise.get("tier", ""))
 	var payout := Mods.surface_payout(surface)
@@ -2736,6 +3048,14 @@ func _shop_wares(market: bool = false) -> Array[Dictionary]:
 			price = maxi(1, int(round(float(price) * (1.0 - discount))))
 		out.append({"id": id, "name": Mods.name_of(id), "price": price,
 			"rarity": tier})
+	# A separate signed ledger, never part of roll_shelf. Rotate through the whole
+	# book in five visits without advancing the gear, chest or hire RNG streams.
+	var compacts := Mods.compact_ids()
+	var stop := floori(float(level - 1) / BOSS_EVERY) * 2 + (0 if market else 1)
+	for slot in mini(COMPACTS_PER_STOP, compacts.size()):
+		var id: String = compacts[posmod(run_seed + stop * COMPACTS_PER_STOP + slot, compacts.size())]
+		out.append({"id": id, "name": Mods.name_of(id), "rarity": Mods.RARITY_GREED,
+			"price": Mods.stall_price(Mods.RARITY_GREED, level), "compact": true})
 	return out
 
 
@@ -2751,11 +3071,42 @@ func _shop_hires() -> Array[Dictionary]:
 
 # --- interaction -----------------------------------------------------------
 
-func nearest_prop(at: Vector3, reach: float = INTERACT_REACH) -> Node3D:
+## A broken breach calls its own little encounter, never a gate or a new
+## wave. The three ordinary elite receipts join the living field: the party
+## still has to beat them before the chest is dealt. No additional boss keys.
+func summon_breach(at: Vector3) -> int:
+	if _client or not run_active or not wave_active or level_cleared or shop_level \
+			or not is_instance_valid(stage) or not is_instance_valid(field_relics):
+		return 0
+	var posts: Array[Vector3] = field_relics.breach_points(at, 3)
+	if posts.size() < 2:
+		return 0
+	var before := _mobs.size()
+	for post in posts:
+		var spec := _pick_spec(true)
+		if spec.is_empty():
+			continue
+		spec["breach"] = true
+		_spawn_spec(spec, post)
+	var stood := _mobs.size() - before
+	if stood > 0:
+		_status("Breach broken  ·  %d elites emerged." % stood, 2.8)
+		_broadcast_state()
+	return stood
+
+
+func prop_for_serial(serial: int) -> Node3D:
+	var prop: Node3D = _props_by_serial.get(serial)
+	return prop if is_instance_valid(prop) and not prop.is_queued_for_deletion() else null
+
+
+func nearest_prop(at: Vector3, reach: float = INTERACT_REACH, actor = null) -> Node3D:
 	var best: Node3D = null
 	var best_distance := reach
 	for prop in _props:
 		if not is_instance_valid(prop):
+			continue
+		if actor != null and prop is Fortune and not prop.owns(actor, local_peer()):
 			continue
 		var distance: float = (prop as Node3D).global_position.distance_to(at)
 		if distance <= best_distance:
@@ -2769,23 +3120,27 @@ func nearest_prop(at: Vector3, reach: float = INTERACT_REACH) -> Node3D:
 func interact(actor) -> bool:
 	if not run_active or actor == null or not is_instance_valid(actor):
 		return false
-	var prop := nearest_prop((actor as Node3D).global_position)
+	var prop := nearest_prop((actor as Node3D).global_position, INTERACT_REACH, actor)
 	if prop == null:
 		return false
 	var kind := Props.prop_kind(prop)
 	if kind.is_empty():
 		return false
 	var serial := int(prop.get_meta("serial", 0))
+	if prop is Fortune:
+		if _client:
+			send_request({"t": "fortune_use", "serial": serial, "field": _floor_serial, "seed": run_seed})
+		else:
+			prop.take(actor, local_peer())
+		return true
 	if _client:
 		var payload := Props.payload_of(prop)
 		# The shop is a local window over host-owned facts: the wares arrived with
 		# the prop, so the guest opens the board here and the press that spends
 		# anything still goes to the host.
 		if kind == "shop":
-			var shop_hud = world.get("roguelite_hud")
-			if shop_hud != null and shop_hud.has_method("open_shop"):
-				shop_hud.open_shop(serial, payload.get("wares", []))
-				return true
+			_open_shop(serial, actor)
+			return true
 		elif kind == "recruiter":
 			# The board is the host's list of bodies for sale, carried with the
 			# prop; the press that spends the gold still goes to the host.
@@ -2851,16 +3206,14 @@ func interact(actor) -> bool:
 func prompt_line(actor) -> String:
 	if not run_active or actor == null or not is_instance_valid(actor):
 		return ""
-	var prop := nearest_prop((actor as Node3D).global_position)
+	var prop := nearest_prop((actor as Node3D).global_position, INTERACT_REACH, actor)
 	if prop == null:
-		if market_level:
-			return "MARKET  ·  spend, then take a gate"
-		if shop_level:
-			return "SHOP LEVEL  ·  spend, kit up, then take a gate"
-		if level_cleared:
-			return "LEVEL %d CLEARED  ·  the gates wait" % level
+		if shop_level or level_cleared:
+			return "Choose a gate." if _opened.has("chest") else "Claim your chest to reveal the exits."
 		return ""
 	match Props.prop_kind(prop):
+		Fortune.KIND:
+			return "G  -  CLAIM YOUR FORTUNE CARD"
 		"chest":
 			var serial := int(prop.get_meta("serial", 0))
 			if _opened.has(serial):
@@ -2876,10 +3229,8 @@ func prompt_line(actor) -> String:
 		"recruiter":
 			return "G  -  THE RECRUITER  ·  %d GOLD" % gold()
 		"rack":
-			return "G  -  THE WEAPON RACK"
+			return "G  -  THE FIELD ARMORER"
 		"portal":
-			if not shop_level and not _opened.has("chest"):
-				return "THE GATES ARE SEALED  ·  open the chest first"
 			var payload := Props.payload_of(prop)
 			return "G  -  TAKE THE GATE TO %s" % str(payload.get("name", "THE NEXT LEVEL"))
 	return ""
@@ -2919,20 +3270,17 @@ func _open_chest(serial: int, actor) -> void:
 	var landed: Dictionary = {}
 	var roll: Array[String] = []
 	var payout_line := ""
-	var unsealed := false
 	if first_pay:
 		paid[peer] = true
 		_chest_paid[serial] = paid
 		if not has_choice and not _claim_use(serial, peer):
 			_status("That chest has already given you its share.", 2.0)
 			return
-		var mult: float = float(run.currency_multiplier())
 		var pay_base := 24
 		if style != "mini":
 			pay_base = 60 if payout == Mods.PAYOUT_HOARD \
 				else 38 + 26 * Mods.tier_rank(tier)
-		var pay := int(round(float(pay_base + 10 * stage_index) * mult))
-		_award_gold(pay)
+		_earn_gold(pay_base + 10 * stage_index, run)
 		var island := stage_index + 1
 		var excluded: Array = []
 		for id in run.engine.stacks:
@@ -2974,23 +3322,8 @@ func _open_chest(serial: int, actor) -> void:
 					cache_count, int(run.luck()), excluded, run.carrier_tags())
 				_take_roll(run, peer, roll, excluded)
 				landed = _roll_and_wear_armor(run, prop, excluded, 0, peer)
-		# A chest is the co-op contract's revive: whoever was on the dirt stands up
-		# at half the pool the first time one of the level's main boxes is opened,
-		# so a party is never stranded by a wave that went wrong. The gates unseal
-		# when the last of those boxes is opened - every soul has had its look - and
-		# a cache a kill paid for seals nothing.
-		unsealed = _note_main_open(serial)
-	if unsealed:
-		var line := "THE CHEST IS OPEN  ·  the gates open"
-		if not landed.is_empty():
-			line = "THE CHEST IS OPEN  ·  %s %s  ·  the gates open" % [
-				ArmorLoot.title_of(landed), ArmorLoot.detail_of(landed)]
-		_status(line, 4.5)
-	elif first_pay and _main_chests.has(serial):
-		_status("%s'S CHEST IS OPEN  ·  %d of %d opened" % [
-			str(payload.get("owner_name", "A SOUL")).to_upper(),
-			_main_open.size(), _main_chests.size()], 4.0)
-	elif not landed.is_empty():
+		_raise_on_first_chest(serial)
+	if not landed.is_empty():
 		_status(ArmorLoot.status_line(landed), 4.5)
 	# A key or a gear chest's own line is the last thing read: it is what it paid.
 	if not payout_line.is_empty():
@@ -3088,6 +3421,7 @@ func _release_if_spent(serial: int, fx_kind: String, prop: Node3D) -> bool:
 		prop = _props_by_serial.get(serial)
 	_opened[serial] = true
 	_users.erase(serial)
+	_chest_paid.erase(serial)
 	draft_offers.erase(serial)
 	if prop != null and is_instance_valid(prop):
 		_props.erase(prop)
@@ -3096,44 +3430,40 @@ func _release_if_spent(serial: int, fx_kind: String, prop: Node3D) -> bool:
 		if fx_kind == "chest":
 			ProcFx.ring(stage, prop.global_position, Color(1.0, 0.8, 0.4), 2.4)
 		prop.queue_free()
+	if _owed_chests.erase(serial):
+		_reveal_gates_if_ready()
 	return true
 
 
-## Book a soul's first press on one of the level's main boxes. The party is raised
-## the first time any of them is opened; the gates unseal on the last, so a soul
-## that has not had its look yet is not walked past. Answers whether this press
-## opened the way on.
-func _note_main_open(serial: int) -> bool:
-	if not _main_chests.has(serial) or _main_open.has(serial):
-		return false
-	_main_open[serial] = true
-	if not _level_raised:
-		_level_raised = true
-		for other_peer in players:
-			var other = players[other_peer]
-			if other != null and is_instance_valid(other) and other.revive_for_clear():
-				_broadcast({"t": "revived", "peer": other_peer})
-	if _main_open.size() < _main_chests.size():
-		return false
-	if _opened.has("chest"):
-		return false
-	_opened["chest"] = true
-	_broadcast({"t": "unseal"})
-	return true
+## The first lid still brings the downed party onto its feet, even when the
+## chooser steps away and finishes its plaques later.
+func _raise_on_first_chest(serial: int) -> void:
+	if _level_raised or not _owed_chests.has(serial):
+		return
+	_level_raised = true
+	for other_peer in players:
+		var other = players[other_peer]
+		if is_instance_valid(other) and other.revive_for_clear():
+			_broadcast({"t": "revived", "peer": other_peer})
 
 
 ## A draft choice, host side. `peer` is the chooser (a guest's request carries
 ## the sender, never a claimed id).
 func choose_draft(peer_id: int, serial: int, index: int) -> Dictionary:
 	if _client:
-		send_request({"t": "choose", "serial": serial, "index": index})
+		var offered := _offers_for(serial, peer_id)
+		if index < 0 or index >= offered.size():
+			return {"ok": false, "message": "That plaque has faded.", "offers": []}
+		send_request({"t": "choose", "serial": serial, "index": index, "id": str(offered[index])})
 		return {"ok": true, "message": "Sent to the host."}
 	var prop: Node3D = _props_by_serial.get(serial)
 	if prop == null or _opened.has(serial):
 		return {"ok": false, "message": "That choice is spent."}
+	if not _can_choose(peer_id, serial, prop):
+		return {"ok": false, "message": "Open your own chest and stay beside it to choose.", "offers": []}
 	var offers := _offers_for(serial, peer_id)
 	if index < 0 or index >= offers.size():
-		return {"ok": false, "message": "That is not one of the offers."}
+		return _refresh_refused_choice(peer_id, serial, "That plaque is no longer on the chest.")
 	var run = players.get(peer_id)
 	if run == null or not is_instance_valid(run):
 		return {"ok": false, "message": "That body is not in this run."}
@@ -3143,16 +3473,63 @@ func choose_draft(peer_id: int, serial: int, index: int) -> Dictionary:
 	var picked := str(offers[index])
 	if not AbilityRules.by_id(picked).is_empty() \
 			and not AbilityRules.is_automatic(picked):
+		if world.warband.is_skill_open(int(run.merc_id), picked):
+			return _refresh_refused_choice(peer_id, serial, "This skill is already in your book.")
 		return _take_ability(peer_id, serial, prop, picked)
 	var result: Dictionary = run.take_mod(picked)
 	if not bool(result.get("ok", false)):
-		return result
+		return _refresh_refused_choice(peer_id, serial, str(result.get("message", "That reward is no longer available.")))
 	_claim_use(serial, peer_id)
 	_broadcast({"t": "mod", "peer": peer_id, "id": picked,
 		"message": str(result.get("message", ""))})
 	_keep_leftovers(peer_id, prop, offers, picked)
 	_release_if_spent(serial, Props.prop_kind(prop), prop)
 	return result
+
+
+func _can_choose(peer: int, serial: int, prop: Node3D) -> bool:
+	var run = players.get(peer)
+	if not is_instance_valid(run) or not is_instance_valid(run.body) or not is_instance_valid(prop):
+		return false
+	var owner := int(Props.payload_of(prop).get("owner", 0))
+	return run_active and Props.prop_kind(prop) == "chest" and (owner == 0 or owner == peer) \
+		and not _opened.has(serial) and not (_users.get(serial, {}) as Dictionary).has(peer) \
+		and (_chest_paid.get(serial, {}) as Dictionary).has(peer) \
+		and run.body.alive and not run.body.downed \
+		and run.body.global_position.distance_to(prop.global_position) <= INTERACT_REACH + 1.0
+
+
+## Gear or a stack may have changed while the plaques were in the air. Keep
+## the remaining genuine choices. An entirely exhausted chest cannot hold a
+## party on an otherwise cleared floor, or pay gold a second time.
+func _refresh_refused_choice(peer: int, serial: int, message: String) -> Dictionary:
+	var prop := prop_for_serial(serial)
+	var legal: Array[String] = []
+	if _can_choose(peer, serial, prop):
+		var run = players[peer]
+		var tags: Array = run.carrier_tags()
+		for raw in _offers_for(serial, peer):
+			var id := str(raw)
+			if not AbilityRules.by_id(id).is_empty():
+				if not AbilityRules.is_automatic(id) and not world.warband.is_skill_open(int(run.merc_id), id):
+					legal.append(id)
+			elif Mods.has(id) and Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) \
+					and int(run.engine.stacks_of(id)) < Mods.max_stacks(id):
+				legal.append(id)
+		_write_offer_row(prop, serial, peer, legal)
+		if legal.is_empty():
+			_claim_use(serial, peer)
+			_release_if_spent(serial, "chest", prop)
+	return {"ok": false, "message": message, "offers": legal}
+
+
+func _write_offer_row(prop: Node3D, serial: int, peer: int, row: Array) -> void:
+	var payload := Props.payload_of(prop)
+	var table: Dictionary = draft_offers.get(serial, payload.get("offers", {}))
+	table[peer] = row
+	draft_offers[serial] = table
+	payload["offers"] = table
+	prop.set_meta("payload", payload)
 
 
 ## Faulty Chests: a card the chooser did not take stays on the ground as its own
@@ -3248,18 +3625,13 @@ func _apply_ability(event: Dictionary) -> void:
 
 
 func _open_shop(serial: int, actor) -> void:
-	var prop: Node3D = _props_by_serial.get(serial)
-	if prop == null:
+	# G only reads the stall. No panel (or another soul's use packet) is never
+	# permission to spend the purse, let alone sign a bargain.
+	if not is_instance_valid(actor) or world.controller.active_body() != actor:
 		return
-	var wares: Array = shop_wares.get(serial, Props.payload_of(prop).get("wares", []))
 	var hud = world.get("roguelite_hud")
-	if hud != null and hud.has_method("open_shop"):
-		hud.open_shop(serial, wares)
-		return
-	# No panel: the first ware is the press.
-	var buyer = player_for(actor)
-	var buyer_peer := int(buyer.peer_id) if buyer != null else local_peer()
-	buy(serial, 0, buyer_peer)
+	if is_instance_valid(hud) and hud.has_method("open_shop") and shop_wares.has(serial):
+		hud.open_shop(serial, shop_wares[serial])
 
 
 ## Open the recruiter's board. The mirror of `_open_shop`: the host reads its own
@@ -3356,41 +3728,76 @@ func dismiss(merc_id: int) -> Dictionary:
 	return result
 
 
-func buy(serial: int, index: int, peer_id: int) -> Dictionary:
+## Bind what the player actually read, including the body inside the soul's ring.
+## The host compares the quote; it never uses its price or merc as authority.
+func shop_quote(ware: Dictionary, peer: int) -> Dictionary:
+	var run = players.get(peer)
+	return {"id": str(ware.get("id", "")), "price": int(ware.get("price", -1)),
+		"merc": int(run.merc_id) if is_instance_valid(run) else -1,
+		"seed": run_seed, "field": _floor_serial}
+
+
+func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary:
 	if _client:
-		send_request({"t": "buy", "serial": serial, "index": index})
+		send_request({"t": "buy", "serial": serial, "index": index, "quote": quote})
 		return {"ok": true, "message": "Sent to the host."}
-	var prop: Node3D = _props_by_serial.get(serial)
-	if prop == null:
+	var prop := prop_for_serial(serial)
+	if not run_active or Props.prop_kind(prop) != "shop":
 		return {"ok": false, "message": "That stall is gone."}
 	var wares: Array = shop_wares.get(serial, [])
 	if index < 0 or index >= wares.size():
 		return {"ok": false, "message": "That is not one of the wares."}
 	var ware: Dictionary = wares[index]
+	if quote != shop_quote(ware, peer_id):
+		return {"ok": false, "message": "That offer or your seat has changed. Read the stall again."}
 	if bool(ware.get("sold", false)):
 		return {"ok": false, "message": "That one is already sold."}
 	var run = players.get(peer_id)
-	if run == null or not is_instance_valid(run):
-		return {"ok": false, "message": "That body is not in this run."}
-	var price := int(ware.get("price", 0))
+	if not is_instance_valid(run) or not is_instance_valid(run.body) or world.controller.body_for_peer(peer_id) != run.body:
+		return {"ok": false, "message": "Only the soul seated in this body can buy for it."}
+	if Array(ware.get("signers", [])).has(int(run.merc_id)):
+		return {"ok": false, "message": "This body has already signed that compact."}
+	if not run.body.alive or run.body.downed or run.body.global_position.distance_to(prop.global_position) > INTERACT_REACH + 0.5:
+		return {"ok": false, "message": "Stand at the stall in your own living body."}
+	var price := int(ware.get("price", -1))
+	if price <= 0 or world.warband == null or world.warband.lent:
+		return {"ok": false, "message": "The stall cannot take payment."}
 	if gold() < price:
 		return {"ok": false, "message": "The stall wants %d gold; the purse holds %d." % [
 			price, gold()]}
 	var result: Dictionary = run.take_mod(str(ware.get("id", "")))
 	if not bool(result.get("ok", false)):
 		return result
-	if world != null and world.get("warband") != null:
-		world.warband.spend_gold(price)
-	gold_mirror = gold()
-	_broadcast({"t": "gold", "total": gold_mirror})
-	ware["sold"] = true
-	wares[index] = ware
-	shop_wares[serial] = wares
-	_broadcast({"t": "sold", "serial": serial, "index": index, "price": price,
-		"peer": peer_id})
-	_broadcast({"t": "mod", "peer": peer_id, "id": str(ware.get("id", "")),
-		"message": str(result.get("message", ""))})
+	_spend_gold(price)
+	var buyer := _peer_name(peer_id)
+	_record_sale(ware, int(run.merc_id), buyer)
+	# Props have their own deep-copied payload. Late joiners must see the sale
+	# without replaying the grant or subtracting the price again.
+	Props.payload_of(prop)["wares"] = wares
+	_broadcast({"t": "sold", "serial": serial, "index": index, "buyer": buyer,
+		"merc": run.merc_id, "id": ware.id, "field": _floor_serial, "seed": run_seed})
+	_broadcast({"t": "mod", "peer": peer_id, "merc": run.merc_id, "id": ware.id,
+		"field": _floor_serial, "seed": run_seed, "message": str(result.get("message", ""))})
+	_refresh_shop_board(serial)
 	return result
+
+
+# Ordinary stock is shared; a compact has a signature line for each body.
+func _record_sale(ware: Dictionary, merc: int, buyer: String) -> void:
+	if bool(ware.get("compact", false)):
+		var signers: Array = ware.get("signers", [])
+		if not signers.has(merc):
+			signers.append(merc)
+		ware["signers"] = signers
+	else:
+		ware["sold"] = true
+		ware["buyer"] = buyer
+
+
+func _refresh_shop_board(serial: int) -> void:
+	var hud = world.get("roguelite_hud")
+	if is_instance_valid(hud) and hud.has_method("refresh_shop"):
+		hud.refresh_shop(serial, shop_wares[serial])
 
 
 ## A gate out of a cleared level or a shop level. The host presses it - the host
@@ -3407,8 +3814,8 @@ func _take_portal(serial: int, actor) -> void:
 	if int(run.peer_id) != local_peer():
 		_status("The host takes the gate.", 2.0)
 		return
-	if not shop_level and not _opened.has("chest"):
-		_status("The gates do not open until the chest is opened.", 3.0)
+	if not _opened.has("chest"):
+		_status("Claim the party's chests first.", 2.5)
 		return
 	if not level_cleared and not shop_level:
 		return
@@ -3440,7 +3847,7 @@ func _merc_for_peer(peer_id: int) -> int:
 func advance_level(chosen_biome: String = "") -> void:
 	if not run_active or _client:
 		return
-	if not (level_cleared or shop_level):
+	if not (level_cleared or shop_level) or not _opened.has("chest"):
 		return
 	var next := level + 1
 	var next_island := int((next - 1) / LEVELS_PER_ISLAND)
@@ -3452,23 +3859,6 @@ func advance_level(chosen_biome: String = "") -> void:
 		_begin_island(target)
 	_begin_level()
 	_broadcast_state()
-	var kind := _kind_for_level(next)
-	if kind == "market":
-		_status("LEVEL %d  ·  MARKET  ·  spend, then the road continues" % next, 4.0)
-	elif kind == "shop":
-		_status("LEVEL %d  ·  SHOP LEVEL  ·  kit up before the boss" % next, 4.0)
-	elif kind == "boss":
-		_status("LEVEL %d  ·  BOSS  ·  %s" % [next,
-			str(StageScript.biome(biome_id).name)], 4.0)
-	else:
-		var trial_label := str(TRIAL_LABEL.get(
-			str(active_contract.get("trial", "")), ""))
-		if trial_label != "" and trial_label != "OPEN":
-			_status("LEVEL %d  ·  %s  ·  %s" % [next, trial_label,
-				str(StageScript.biome(biome_id).name)], 4.0)
-		else:
-			_status("LEVEL %d  ·  %s" % [next,
-				str(StageScript.biome(biome_id).name)], 4.0)
 
 
 # --- ending ----------------------------------------------------------------
@@ -3476,15 +3866,27 @@ func advance_level(chosen_biome: String = "") -> void:
 ## The run ends when the band does. There is no final level: the record is the
 ## level the last body fell on, and the boss key it earned stays banked.
 func _finish_run(_won: bool = false) -> void:
-	if not run_active:
+	if _client or not run_active:
 		return
-	var reached := level
+	var receipt := {"t": "end", "reason": "wipe", "seed": run_seed,
+		"level": level, "biome": biome_id, "kills": total_kills,
+		"keys_earned": keys_earned, "gold": gold()}
+	_broadcast(receipt)
+	_settle_wipe(receipt)
+
+
+func _settle_wipe(receipt: Dictionary) -> void:
 	var meta = get_node_or_null("/root/Roguelite")
-	if meta != null and meta.has_method("note_run"):
-		meta.note_run(reached, total_kills)
-	_broadcast({"t": "end", "won": false, "level": reached})
+	var previous_best := -1
+	var banked_keys := -1
+	if meta != null:
+		previous_best = int(meta.best_level)
+		banked_keys = int(meta.keys)
+		meta.note_run(int(receipt.level), int(receipt.kills))
+	# Keys and gold were paid during play. Acknowledging the page has no
+	# economic or world-side effect, and cannot hold the other seats here.
 	_close_run()
-	_status("THE BAND FALLS AT LEVEL %d  ·  back to Hearthstead" % reached, 6.0)
+	run_wiped.emit(receipt, previous_best, banked_keys)
 
 
 func _close_run() -> void:
@@ -3517,9 +3919,10 @@ func _close_run() -> void:
 	if stage != null and is_instance_valid(stage):
 		stage.queue_free()
 	stage = null
-	# The chamber's air is the stage's; back in the world the eye takes the sky.
-	if world != null and world.get("camera") != null:
-		world.camera.environment = null
+	if world != null and world.get("town") is Node3D:
+		world.town.show()
+	if world != null and world.get("atmosphere") != null:
+		world.atmosphere.outdoors("town")
 	for peer in players:
 		var run = players[peer]
 		if run == null or not is_instance_valid(run):
@@ -3553,8 +3956,8 @@ func _close_run() -> void:
 	_saved.clear()
 	_throw_clock.clear()
 	_throw_charges.clear()
-	_killed.clear()
 	_chest_kills = 0
+	_gold_remainder.clear()
 	var hud = world.get("roguelite_hud") if world != null else null
 	if hud != null and hud.has_method("close_all"):
 		hud.close_all()
@@ -3767,12 +4170,12 @@ func execute_effect(run, effect: Dictionary) -> void:
 		"currency":
 			# A negative amount is the price a greed row charges for a landed
 			# blow: it leaves the shared purse, it is not awarded backwards.
-			var amount: float = float(effect.get("amount", 0.0)) \
-				* run.currency_multiplier()
+			var amount := float(effect.get("amount", 0.0))
 			if amount < 0.0:
-				_spend_gold(int(round(-amount)))
+				amount = -mini(gold(), roundi(-amount))
+				_spend_gold(int(-amount))
 			else:
-				_award_gold(int(round(amount)))
+				amount = _earn_gold(amount, run)
 			ProcFx.gold_glints(world, at, _proc_colour(effect, ProcFx.GOLD),
 				clampf(absf(amount) * 0.2, 0.3, 3.0))
 			_broadcast_fx("gold", at, [], effect, {"power": amount})
@@ -3911,7 +4314,14 @@ func _direct_hit(run, effect: Dictionary) -> void:
 	if damaged <= 0.0:
 		return
 	var source := int(run.body.slot) if run.body != null else -1
+	var before: Variant = target.get("health")
 	target.take_damage(damaged, source, false)
+	if not is_instance_valid(target):
+		return
+	if before != null:
+		damaged = float(before) - float(target.get("health"))
+		if damaged <= 0.0:
+			return
 	var at: Vector3 = (target as Node3D).global_position + Vector3.UP * 1.15
 	ProcFx.double_flash(world, at, _proc_colour(effect, ProcFx.SPARK))
 	_broadcast_fx("double", at, [], effect)
@@ -4263,6 +4673,29 @@ func _spawn_shockwave(run, effect: Dictionary) -> void:
 		[run.body.global_position + forward * 6.0], effect)
 
 
+## A lethal direct hit arrives just after `defeated`. Admit that corpse for
+## its final receipt, never as the target of a new strike.
+func fortune_field(run, target, allow_fallen := false) -> int:
+	if _client or not run_active or not is_instance_valid(stage) or not is_instance_valid(run) \
+			or players.get(run.peer_id) != run or not is_instance_valid(run.body) \
+			or not run.body.authoritative or not is_instance_valid(target) \
+			or target.is_queued_for_deletion() or target.has_meta(&"admin_practice"):
+		return -1
+	if target.get("alive") == true and _mob_specs.has(target.get_instance_id()):
+		return _floor_serial
+	if allow_fallen and target.get("alive") == false and (corpses.has(target) or _mob_specs.has(target.get_instance_id())):
+		return _floor_serial
+	return -1
+
+
+func fortune_fx(style: String, start: Vector3, stop: Vector3, beat: int) -> void:
+	if _client or not run_active or not is_instance_valid(stage):
+		return
+	FortuneStrikes.draw(stage, style, start, stop, beat)
+	_broadcast_fx("fortune_strike", start, [stop], {}, {"style": style, "beat": beat,
+		"seed": run_seed, "field": _floor_serial})
+
+
 ## One effect, as its peers will draw it. `effect` travels for the two fields the
 ## art needs and gameplay never does: the row that fired it (the colour) and
 ## nothing else - damages are the host's, and a guest draws the consequence, not
@@ -4298,14 +4731,17 @@ func _broadcast(event: Dictionary) -> void:
 
 
 func _broadcast_state() -> void:
+	# A late join must see the same exit state as the player who claimed the last plaque.
 	_broadcast({"t": "state", "seed": run_seed, "island": stage_index + 1,
 		"stage": stage_index + 1, "level": level, "wave": wave,
 		"levels_per_island": LEVELS_PER_ISLAND, "biome": biome_id,
 		"faction": str(StageScript.biome(biome_id).faction),
 		"active": wave_active, "cleared": level_cleared,
 		"boss_level": boss_level, "boss": boss_level, "shop_level": shop_level,
+		"market_level": market_level, "field": _floor_serial, "contract": active_contract,
+		"variation": maxi(0, int(_variations.get(biome_id, 1)) - 1),
 		"kind": _kind_for_level(level),
-		"gold": gold(), "living": _live_mobs(), "kills": total_kills})
+		"gold": gold(), "living": _live_mobs(), "kills": total_kills, "gates_open": _opened.has("chest")})
 
 
 func send_request(request: Dictionary) -> void:
@@ -4316,7 +4752,13 @@ func send_request(request: Dictionary) -> void:
 
 ## Host: a guest's request, already attributed by the wire's sender id.
 func handle_request(peer_id: int, request: Dictionary) -> void:
-	if _client or not run_active:
+	if _client: return
+	if request.get("t") in ["armory_use", "armory_receipt"]:
+		var session = _session()
+		if session != null: session.armory_wire.request(session, peer_id, request)
+		return
+	if not run_active:
+		if request.get("t") == "sync" and practice != null: practice.sync_peer(peer_id)
 		return
 	var body = world.controller.body_for_peer(peer_id) if world != null else null
 	match str(request.get("t", "")):
@@ -4328,6 +4770,8 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 			# on it.
 			if run_active:
 				_broadcast_state()
+				if field_relics != null:
+					field_relics.sync_peer()
 				for serial in _props_by_serial:
 					var prop: Node3D = _props_by_serial[serial]
 					if prop != null and is_instance_valid(prop):
@@ -4336,31 +4780,66 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 							"at": prop.global_position,
 							"payload": Props.payload_of(prop)})
 				for mob in _mobs:
-					if not is_instance_valid(mob) or _flag(mob, "replica", false):
+					if not is_instance_valid(mob) or not _mob_events.has(str(mob.name)):
 						continue
-					var spec: Dictionary = _mob_specs.get((mob as Node).get_instance_id(), {})
-					_broadcast({"t": "mob", "name": str((mob as Node).name), "spec": spec,
-						"at": (mob as Node3D).global_position, "life": 1.0, "rate": 1.0,
-						"damage": 1.0})
+					var event: Dictionary = _mob_events[str(mob.name)].duplicate()
+					event["at"] = mob.global_position
+					if mob is BloodSpawn:
+						event["snapshot"] = mob.snapshot()
+					_broadcast(event)
+				if elite_rites != null: elite_rites.sync_peer(peer_id)
+				if practice != null: practice.sync_peer(peer_id)
+				var session = _session()
+				if session != null and session.has_method("send_roguelite_to"):
+					for phase_row: Array in _fire_live.values():
+						var packet: Dictionary = phase_row[0].duplicate()
+						packet["age"] = float(Engine.get_physics_frames() - int(phase_row[1])) / Engine.physics_ticks_per_second
+						session.send_roguelite_to(peer_id, packet)
 		"swap":
 			if body != null:
 				swap_hands(body)
+		"fortune_use":
+			var card := prop_for_serial(int(request.get("serial", 0))) as Fortune
+			if card != null and _current_field(request):
+				card.take(body, peer_id)
 		"use":
-			if body != null:
-				_use_serial(int(request.get("serial", 0)), body, peer_id)
+			var serial := int(request.get("serial", 0))
+			var prop := prop_for_serial(serial)
+			if is_instance_valid(body) and prop != null and body.global_position.distance_to(prop.global_position) <= INTERACT_REACH + 0.5:
+				_use_serial(serial, body, peer_id)
+			else:
+				_reply_to_draft(peer_id, serial, {"ok": false, "offers": [], "message": "Move closer to your chest."})
 		"choose":
-			choose_draft(peer_id, int(request.get("serial", 0)), int(request.get("index", 0)))
+			var serial := int(request.get("serial", 0))
+			var index := int(request.get("index", -1))
+			var offers := _offers_for(serial, peer_id)
+			var answer: Dictionary
+			if index < 0 or index >= offers.size() or str(request.get("id", "")) != str(offers[index]):
+				answer = _refresh_refused_choice(peer_id, serial, "Read the remaining plaques.")
+			else:
+				answer = choose_draft(peer_id, serial, index)
+			_reply_to_draft(peer_id, serial, answer)
 		"buy":
-			buy(int(request.get("serial", 0)), int(request.get("index", 0)), peer_id)
+			var quote: Variant = request.get("quote")
+			if not quote is Dictionary:
+				return
+			var answer := buy(int(request.get("serial", 0)), int(request.get("index", -1)), peer_id, quote)
+			if not bool(answer.ok):
+				var session = _session()
+				if session != null:
+					session.send_roguelite_to(peer_id, {"t": "notice", "text": answer.message, "seconds": 3.5})
 		"hire":
 			hire(int(request.get("serial", 0)), int(request.get("index", 0)), peer_id)
 		"dismiss":
 			dismiss(int(request.get("merc", -1)))
-		"rebind":
-			var slot := str(request.get("slot", ""))
-			var weapon := str(request.get("weapon", ""))
-			if Weapons.has(weapon) and Weapons.slot_of(weapon) == slot:
-				rebind_hand(peer_id, slot, weapon)
+
+
+func _reply_to_draft(peer: int, serial: int, answer: Dictionary) -> void:
+	var session = _session()
+	if session != null and session.has_method("send_roguelite_to"):
+		session.send_roguelite_to(peer, {"t": "draft_reply", "serial": serial, "field": _floor_serial,
+			"seed": run_seed, "ok": bool(answer.get("ok", false)), "offers": answer.get("offers", []),
+			"message": str(answer.get("message", ""))})
 
 
 func _use_serial(serial: int, actor, peer_id: int = 1) -> void:
@@ -4384,6 +4863,43 @@ func _use_serial(serial: int, actor, peer_id: int = 1) -> void:
 ## Guest: a reliable event from the host.
 func apply_event(event: Dictionary) -> void:
 	match str(event.get("t", "")):
+		"armory_field", "armory_offer", "armory_result", "armory_arrival", "armory_dummy":
+			var session = _session()
+			if _client and session != null: session.armory_wire.event(session, event)
+		"practice":
+			if _client and practice != null: practice.receive(event)
+		"elite_rite":
+			if _client and elite_rites != null and _current_field(event): elite_rites.receive(event)
+		"infernal":
+			if _client and _current_field(event) and is_instance_valid(stage):
+				_fire_mirror.receive(stage, event, float(event.get("age", 0.0)))
+		"relic":
+			if _client and field_relics != null and _current_field(event):
+				field_relics.apply_event(event)
+		"fortune_end":
+			if not _client or not _current_field(event):
+				return
+			var serial := int(event.get("serial", 0))
+			var card := prop_for_serial(serial) as Fortune
+			if card != null:
+				card.mirror_end(event)
+			elif serial > 0:
+				_opened[serial] = true # Late constructor is terminal, not a grant.
+		"draft_reply":
+			if not _client or not _current_field(event):
+				return
+			var hud = world.get("roguelite_hud")
+			if not is_instance_valid(hud):
+				return
+			var serial := int(event.get("serial", 0))
+			if bool(event.get("ok", false)):
+				hud.draft_accepted(serial)
+			else:
+				var offers: Array = event.get("offers", [])
+				var prop := prop_for_serial(serial)
+				if prop != null and not offers.is_empty():
+					_write_offer_row(prop, serial, local_peer(), offers)
+				hud.draft_refused(serial, offers, str(event.get("message", "")))
 		"state":
 			_apply_state(event)
 		"prop":
@@ -4405,8 +4921,11 @@ func apply_event(event: Dictionary) -> void:
 			if meta != null:
 				meta.award_keys(int(event.get("amount", 0)), str(event.get("reason", "")))
 		"mob":
-			if _client:
+			if _client and _current_field(event):
 				_spawn_replica(event)
+		"mob_burst", "mob_dead":
+			if _client and _current_field(event):
+				_apply_blood_terminal(event)
 		"hands":
 			var run = players.get(int(event.get("peer", 0)))
 			if run != null and is_instance_valid(run):
@@ -4418,21 +4937,23 @@ func apply_event(event: Dictionary) -> void:
 			var rebind_weapon := str(event.get("weapon", ""))
 			if rebinding != null and is_instance_valid(rebinding) \
 					and Weapons.has(rebind_weapon):
-				if rebind_slot == "ranged":
-					rebinding.ranged_id = rebind_weapon
-				elif rebind_slot == "melee":
-					rebinding.melee_id = rebind_weapon
+				rebinding.ranged_id = str(event.get("ranged", rebind_weapon if rebind_slot == "ranged" else rebinding.ranged_id))
+				rebinding.melee_id = str(event.get("melee", rebind_weapon if rebind_slot == "melee" else rebinding.melee_id))
 				rebinding._set_profiles()
 				_apply_hands(rebinding, rebind_slot)
 		"fx":
 			_apply_fx(event)
+		"staff_fx":
+			if _client and is_instance_valid(world.abilities):
+				world.abilities.apply_staff_fx(event)
 		"revived":
 			var run = players.get(int(event.get("peer", 0)))
 			if run != null and is_instance_valid(run) \
 					and not _flag(run.body, "expendable", false):
 				run.body.revive_from_downed(0.5)
 		"unseal":
-			_opened["chest"] = true
+			if _current_field(event):
+				_opened["chest"] = true
 		"sold":
 			# The ware is the event's whole business: what it cost arrives as the
 			# authoritative total on the `gold` event, so a guest never subtracts a
@@ -4440,32 +4961,55 @@ func apply_event(event: Dictionary) -> void:
 			var serial := int(event.get("serial", 0))
 			var wares: Array = shop_wares.get(serial, [])
 			var index := int(event.get("index", 0))
-			if index >= 0 and index < wares.size():
+			if _current_field(event) and index >= 0 and index < wares.size() and str(wares[index].id) == str(event.get("id", "")):
 				var ware: Dictionary = wares[index]
-				ware["sold"] = true
-				wares[index] = ware
+				_record_sale(ware, int(event.get("merc", -1)), str(event.get("buyer", "")))
+				_refresh_shop_board(serial)
 		"notice":
 			_status(str(event.get("text", "")), float(event.get("seconds", 3.0)))
 		"end":
-			if _client:
-				var meta = get_node_or_null("/root/Roguelite")
-				if meta != null and meta.has_method("note_run"):
-					meta.note_run(int(event.get("level", 0)), total_kills)
+			# An end belongs only to the run this seat joined. Never let a
+			# duplicate book it twice, or a late end close the next island.
+			if not _client or not run_active or int(event.get("seed", -1)) != run_seed:
+				return
+			if event.get("reason") == "wipe":
+				_settle_wipe(event)
+			else:
 				_close_run()
-				_status("THE RUN IS OVER  ·  back to Hearthstead", 5.0)
+
+
+func _current_field(event: Dictionary) -> bool:
+	return run_active and int(event.get("seed", -1)) == run_seed \
+		and int(event.get("field", -1)) == _floor_serial
+
+
+func _apply_blood_terminal(event: Dictionary) -> void:
+	var mob = _replicas.get(str(event.name))
+	if not is_instance_valid(mob) or not (mob is BloodSpawn):
+		return
+	if event.t == "mob_burst":
+		mob.show_burst(event.at, float(event.radius))
+	else:
+		mob.apply_snapshot(event.snapshot)
+		_replicas[str(event.name)] = null
+		_mobs.erase(mob)
+		world.guards.erase(mob)
+		corpses.append(mob)
 
 
 func _apply_state(event: Dictionary) -> void:
 	var was_running := run_active
+	var next_field := int(event.get("field", _floor_serial))
 	run_seed = int(event.get("seed", run_seed))
 	var new_stage := maxi(0, int(event.get("island", int(event.get("stage", 1)))) - 1)
 	var new_level := int(event.get("level", level))
 	var new_biome := str(event.get("biome", biome_id))
-	if not was_running or new_level != level:
+	if not was_running or new_level != level or next_field != _floor_serial:
 		_clear_stage_props()
 		# A new level on the wire is a new field: the last one's bodies, standing
 		# or lying, are replicas of a wave the host has already left behind.
 		_free_mobs()
+	_floor_serial = next_field
 	# Ground is rebuilt when the party moves to a new depth block, when the run
 	# begins, or when a gate changed the biome inside the same block: the dressing
 	# follows the door that was taken, not the island counter.
@@ -4475,11 +5019,14 @@ func _apply_state(event: Dictionary) -> void:
 		stage_index = new_stage
 		biome_id = new_biome
 		run_active = true
+		if not was_running:
+			run_started.emit()
 		# A run that has just begun holds no skill yet, on a guest's copy as much
 		# as on the host's: the picks arrive as `ability` events from here on.
 		var warband = world.get("warband") if world != null else null
 		if not was_running and warband != null:
 			warband.begin_run()
+		_variations[biome_id] = int(event.get("variation", 0))
 		_build_stage()
 		_spawn_runner_replicas()
 	level = new_level
@@ -4489,6 +5036,10 @@ func _apply_state(event: Dictionary) -> void:
 	shop_level = bool(event.get("shop_level", false))
 	market_level = bool(event.get("market_level", false))
 	boss_level = bool(event.get("boss_level", false))
+	if bool(event.get("gates_open", false)):
+		_opened["chest"] = true
+	else:
+		_opened.erase("chest")
 	var contract: Variant = event.get("contract", {})
 	if contract is Dictionary and not (contract as Dictionary).is_empty():
 		active_contract = contract
@@ -4517,6 +5068,8 @@ func _apply_prop(event: Dictionary) -> void:
 	var at: Vector3 = event.get("at", Vector3.ZERO)
 	var kind := str(event.get("kind", ""))
 	var payload: Dictionary = event.get("payload", {})
+	if kind == Fortune.KIND and (not _client or not _current_field(payload) or _opened.has(serial)):
+		return
 	var node := _spawn_prop(kind, at, payload, serial)
 	if node == null:
 		return
@@ -4529,6 +5082,8 @@ func _apply_prop(event: Dictionary) -> void:
 func _apply_prop_gone(event: Dictionary) -> void:
 	var serial := int(event.get("serial", 0))
 	var prop: Node3D = _props_by_serial.get(serial)
+	if not is_instance_valid(prop):
+		return
 	_opened[serial] = true
 	_props_by_serial.erase(serial)
 	_props.erase(prop)
@@ -4545,6 +5100,10 @@ func _apply_prop_gone(event: Dictionary) -> void:
 func _apply_mod(event: Dictionary) -> void:
 	var peer := int(event.get("peer", 0))
 	var run = players.get(peer)
+	if event.has("merc"):
+		if not _current_field(event):
+			return
+		run = run_of_merc(int(event.merc))
 	if run == null or not is_instance_valid(run):
 		return
 	run.take_mod(str(event.get("id", "")))
@@ -4593,6 +5152,9 @@ func _apply_fx(event: Dictionary) -> void:
 	var seconds := float(event.get("seconds", 1.0))
 	var power := float(event.get("power", 1.0))
 	match kind:
+		"fortune_strike":
+			if _client and _current_field(event) and points.size() == 1 and points[0] is Vector3:
+				FortuneStrikes.draw(stage, str(event.get("style", "")), at, points[0], int(event.get("beat", 0)))
 		"arc":
 			if points.is_empty():
 				return
@@ -4686,6 +5248,30 @@ func _spawn_visual_proc(kind: String, origin: Vector3, direction: Vector3,
 # the point - the console exists to reach the states the loop reaches slowly, not
 # to invent states the loop cannot.
 
+func rites_open() -> bool:
+	return run_active and wave_active and not shop_level and is_instance_valid(stage)
+
+
+func admin_mob_catalog() -> Array[Dictionary]:
+	return Practice.Codex.rows()
+
+
+func admin_spawn_mob(id: String, rank: String, peer_id: int, count: int = 1) -> Dictionary:
+	if _client or practice == null: return {"ok": false, "message": "Host field required."}
+	return practice.spawn(id, rank, peer_id, count)
+
+
+func admin_clear_spawned() -> Dictionary:
+	if _client or practice == null: return {"ok": false, "message": "Host field required."}
+	var count := practice.count()
+	practice.close()
+	return {"ok": true, "count": count, "message": "Dismissed %d practice bodies." % count}
+
+
+func admin_spawned_count() -> int:
+	return practice.count() if practice != null else 0
+
+
 ## Every hostile on the field dies at once and the inbound queue is emptied, so
 ## the level clears on the next tick exactly as a finished wave does. On the wood
 ## and the caves the field is the whole wave already: there is no queue to empty.
@@ -4694,18 +5280,17 @@ func admin_kill_all() -> Dictionary:
 		return {"ok": false, "message": "The admin console is the host's."}
 	if not run_active:
 		return {"ok": false, "message": "No run is live."}
-	if not wave_active:
+	if not wave_active and not (shop_level and (_blood_live() > 0 or _brood_pending() > 0)):
 		return {"ok": false, "message": "Nothing is fighting: this level is already clear."}
 	var killed := 0
-	var source := _local_body_slot()
 	for mob in _mobs.duplicate():
 		if not is_instance_valid(mob) or mob.get("alive") == false:
 			continue
 		if not (mob as Object).has_method("take_damage"):
 			continue
-		mob.take_damage(1.0e7, source)
+		mob.take_damage(1.0e7, -1)
 		killed += 1
-	var queued := _queue.size()
+	var queued := _queue.size() + _brood_pending()
 	queue_clear()
 	var line := "ADMIN  ·  %d bodies down  ·  %d inbound emptied" % [killed, queued]
 	_status(line, 3.0)
@@ -4844,6 +5429,8 @@ func admin_stand_gates(roll: bool = false) -> Dictionary:
 		return {"ok": false, "message": "No run is live."}
 	if not (level_cleared or shop_level):
 		return {"ok": false, "message": "Only a cleared level stands gates."}
+	if not _opened.has("chest"):
+		return {"ok": false, "message": "Claim the party's chests before raising gates."}
 	_clear_props_of("portal")
 	if roll:
 		_gate_salt += 1
@@ -4868,6 +5455,7 @@ func admin_stand_chests(roll: bool = false) -> Dictionary:
 		return {"ok": false, "message": "Only a cleared level stands a chest."}
 	if stage == null or not is_instance_valid(stage):
 		return {"ok": false, "message": "There is no island left to stand a box on."}
+	_clear_props_of("portal")
 	_clear_props_of("chest")
 	_clear_chest_books()
 	var spec := _active_chest_spec()
@@ -4886,7 +5474,7 @@ func admin_stand_chests(roll: bool = false) -> Dictionary:
 		style = "elite"
 	elif roll:
 		var promise := Mods.roll_promise(_rng, stage_index + 1, _party_luck(),
-			_party_hands())
+			_party_hands(), false, [], _ability_promise_available())
 		surface = str(promise.get("surface", ""))
 		tier = str(promise.get("tier", ""))
 		payout = Mods.surface_payout(surface)
@@ -4923,12 +5511,13 @@ func admin_goto_level(target: int) -> Dictionary:
 	# open trial, and the surface and tier the route rolls for that depth.
 	_route_rng.seed = (int(run_seed) ^ (next * 4177) ^ (_gate_salt * 104729)) \
 		& 0x7fffffff
+	var skill_available := _ability_promise_available()
 	var promise := Mods.roll_promise(_route_rng, next_island + 1, _party_luck(),
-		_party_hands())
-	if _opens_island(next) and _ability_promise_available():
+		_party_hands(), false, [], skill_available)
+	if _opens_island(next) and skill_available:
 		# The first chest on a new island is an ABILITY chest, a jump included:
 		# the console reaches the loop's states, it does not invent others.
-		promise["surface"] = Mods.CHEST_ABILITY
+		promise = _skill_promise(promise)
 	var chest := {"surface": str(promise.get("surface", "")),
 		"tier": str(promise.get("tier", "")), "mult": 1}
 	active_contract = {
@@ -4955,24 +5544,13 @@ func admin_goto_town() -> Dictionary:
 	if not run_active:
 		return {"ok": true, "message": "Already in Hearthstead."}
 	var reached := level
-	# A guest has to be told the run ended, exactly as a wipe tells it, or its
-	# island would stand while this machine's party walks the square.
-	_broadcast({"t": "end", "won": false, "level": reached})
+	# The guest tears down the island but books no loss. The normal admin
+	# notice below tells both seats why they are back on the square.
+	_broadcast({"t": "end", "reason": "town", "seed": run_seed, "level": reached})
 	_close_run()
 	var line := "ADMIN  ·  back to Hearthstead"
 	_status(line, 4.0)
 	return {"ok": true, "level": reached, "message": line}
-
-
-## The slot this machine's own body fights under, so a console kill books its
-## gold to the body a landing blow would have credited.
-func _local_body_slot() -> int:
-	if world == null or world.get("controller") == null:
-		return 0
-	var body = world.controller.body_of(_merc_for_peer(local_peer()))
-	if body == null or not is_instance_valid(body):
-		return 0
-	return int(body.get("slot"))
 
 
 ## Take every prop of one kind off the island, with the books that go with it: a
@@ -4989,9 +5567,7 @@ func _clear_props_of(kind: String) -> int:
 		_users.erase(serial)
 		_chest_paid.erase(serial)
 		draft_offers.erase(serial)
-		if _main_chests.has(serial):
-			_main_chests.erase(serial)
-		_main_open.erase(serial)
+		_owed_chests.erase(serial)
 		shop_wares.erase(serial)
 		recruit_board.erase(serial)
 		_broadcast({"t": "prop_gone", "serial": serial})
@@ -5006,12 +5582,16 @@ func _clear_chest_books() -> void:
 	_chest_paid.clear()
 	_users.clear()
 	draft_offers.clear()
-	_main_chests.clear()
-	_main_open.clear()
+	_owed_chests.clear()
+	_opened.erase("chest")
 	_level_raised = false
 
 
 # --- reporting -------------------------------------------------------------
+
+func _brood_pending() -> int:
+	return _brood.pending() if _brood != null else 0
+
 
 func state() -> Dictionary:
 	return {
@@ -5031,6 +5611,7 @@ func state() -> Dictionary:
 		"boss_level": boss_level,
 		"shop_level": shop_level,
 		"market_level": market_level,
+		"gates_open": _opened.has("chest"),
 		"contract": active_contract,
 		"trial": str(active_contract.get("trial", "")),
 		"kind": _kind_for_level(level),
@@ -5041,6 +5622,7 @@ func state() -> Dictionary:
 		"party": players.size(),
 		"roster": _roster.size(),
 		"queue": _queue.size(),
+		"brood_pending": _brood_pending(),
 		"local_peer": local_peer(),
 	}
 

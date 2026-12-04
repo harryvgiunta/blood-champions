@@ -220,7 +220,20 @@
     "Shield_Charge": 1.15,
     "Shield_Ground_Slam": 1.1,
     "Dagger_Backstab": 0.9,
-    "Sword_Three_Strike": 0.8
+    "Sword_Three_Strike": 0.8,
+    "Staff_Cinder_Lance": 0.55,
+    "Staff_Fire_Ray": 1.2,
+    "Staff_Grave_Bloom": 0.7,
+    "Staff_Ember_Ward": 0.6,
+    "Staff_Fireball_Sling": 1.2,
+    "Staff_Bone_Spear_Draw": 1.15,
+    "Ward_Focus": 0.5,
+    "Ward_Energy_Shield": 0.9,
+    "Ward_Stone_Skin": 0.5,
+    "Sword_Wide_Sweep": 0.75,
+    "Spear_Sweep_Right": 1.0,
+    "Spear_Sweep_Left": 1.0,
+    "Spear_Overhand": 1.0
   },
   "authoring_fps": 60,
   "gres_height_scale": 0.5092428046251969,
@@ -584,5 +597,116 @@
       "piercing_beats": "A long heavy draw releasing at 0.72 s."
     },
     "qa_renders": ".runtime/ability_anim/<clip>_sheet.png (t=0, 25, 50, 75, 100 %), <clip>_side_sheet.png (right-side profile) and <clip>_strip.png for the reworked sword/dagger clips"
+  },
+  "staff_spell_authoring": {
+    "source": "tools/prepare_staff_spells.py",
+    "keys": "tools/staff_spell_poses.py",
+    "fps": 60,
+    "clips": {
+      "Staff_Cinder_Lance": {
+        "ability": "cinder_lance",
+        "seconds": 0.55,
+        "frames": 34,
+        "cue_seconds": 0.26
+      },
+      "Staff_Fire_Ray": {
+        "ability": "fire_ray",
+        "seconds": 1.2,
+        "frames": 73,
+        "cue_seconds": 0.0
+      },
+      "Staff_Grave_Bloom": {
+        "ability": "grave_bloom",
+        "seconds": 0.7,
+        "frames": 43,
+        "cue_seconds": 0.34
+      },
+      "Staff_Ember_Ward": {
+        "ability": "ember_ward",
+        "seconds": 0.6,
+        "frames": 37,
+        "cue_seconds": 0.3
+      }
+    },
+    "clearance": "tools/staff_spell_clearance.py: 30 mm shaft radius against posed base outfit, 120 Hz plus exact cues"
+  },
+  "invocation_authoring": {
+    "source": "tools/prepare_staff_spells.py",
+    "keys": "tools/staff_spell_poses.py",
+    "fps": 60,
+    "clips": {
+      "Staff_Fireball_Sling": {
+        "ability": "fireball",
+        "seconds": 1.2,
+        "frames": 73,
+        "cue_seconds": 0.5
+      },
+      "Staff_Bone_Spear_Draw": {
+        "ability": "bone_spear",
+        "seconds": 1.15,
+        "frames": 71,
+        "cue_seconds": 0.46
+      },
+      "Ward_Focus": {
+        "ability": "focus",
+        "seconds": 0.5,
+        "frames": 31,
+        "cue_seconds": 0.2
+      },
+      "Ward_Energy_Shield": {
+        "ability": "energy_shield",
+        "seconds": 0.9,
+        "frames": 56,
+        "cue_seconds": 0.42
+      },
+      "Ward_Stone_Skin": {
+        "ability": "stone_skin",
+        "seconds": 0.5,
+        "frames": 31,
+        "cue_seconds": 0.2
+      }
+    },
+    "clearance": "tools/staff_spell_clearance.py: 30 mm shaft radius against posed base outfit, 120 Hz plus exact cues"
+  },
+  "wide_sweep_authoring": {
+    "source": "tools/prepare_wide_sweep.py",
+    "base": "Sword_Idle",
+    "clip": "Sword_Wide_Sweep",
+    "fps": 60,
+    "frames": 46,
+    "cue_seconds": 0.38,
+    "support_depth_m": 0.195
+  },
+  "spear_sweep_authoring": {
+    "Spear_Sweep_Right": {
+      "source": "tools/prepare_wide_sweep.py",
+      "base": "Sword_Idle",
+      "clip": "Spear_Sweep_Right",
+      "fps": 60,
+      "frames": 61,
+      "cue_seconds": 0.47,
+      "support_depth_m": 0.098,
+      "keys": "tools/spear_sweeps.py"
+    },
+    "Spear_Sweep_Left": {
+      "source": "tools/prepare_wide_sweep.py",
+      "base": "Sword_Idle",
+      "clip": "Spear_Sweep_Left",
+      "fps": 60,
+      "frames": 61,
+      "cue_seconds": 0.47,
+      "support_depth_m": 0.098,
+      "keys": "tools/spear_sweeps.py"
+    },
+    "Spear_Overhand": {
+      "source": "tools/prepare_wide_sweep.py",
+      "base": "Sword_Idle",
+      "clip": "Spear_Overhand",
+      "fps": 60,
+      "frames": 61,
+      "cue_seconds": 0.51,
+      "support_depth_m": 0.098,
+      "keys": "tools/spear_sweeps.py"
+    }
   }
 }

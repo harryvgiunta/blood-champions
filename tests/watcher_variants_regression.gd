@@ -33,6 +33,7 @@ const CorpsePhysics = preload("res://scripts/corpse_physics.gd")
 const BloodSurface = preload("res://scripts/blood_surface.gd")
 const BloodField = preload("res://scripts/blood_field.gd")
 const ArrowScript = preload("res://scripts/arrow.gd")
+const HeadZone = preload("res://scripts/hitbox.gd")
 
 const SPECIES := ["hollow_warden", "ossuary_stalker", "gallowsroot"]
 const PER_SPECIES := 4
@@ -324,10 +325,26 @@ func check_bodies() -> void:
 			"the body is built to its species' height (%.3f / %.3f)" % [watcher.body_scale(), expected])
 		check(rig.body_scale() > 0.9 and rig.body_scale() < 1.8,
 			"and the rig carries it (%.3f)" % rig.body_scale())
+		# Some variants crouch while the initial attack cooldown runs. Test
+		# the zone against the live Head in THAT pose, and test standing height
+		# in the actual standing pose (not a crouch against rest-height data).
+		var skel: Skeleton3D = rig.skeleton
+		var neck := skel.find_bone("Head")
+		var skull: Transform3D = skel.global_transform * skel.get_bone_global_pose(neck)
+		check(watcher.head_hitbox_center().distance_to(skull * (Vector3.UP * HeadZone.HUMAN_HEAD_OFFSET)) < 0.002,
+			"the live head volume follows the skinned skull of %s" % watcher.name)
+		var was_crouched: bool = vis._crouched
+		if was_crouched:
+			vis.set_poise(false, false)
+			for tick in 12:
+				rig.advance_animation(1.0 / 60.0)
 		var head: Vector3 = watcher.head_hitbox_center() - watcher.global_position
 		var rest := 1.869 * float(watcher.body_scale())
 		check(head.y / maxf(rest, 0.01) > 0.78,
 			"the head zone rides the rig's own head (%.2f of %.2f m)" % [head.y, rest])
+		if was_crouched:
+			vis.set_poise(false, true)
+			rig.advance_animation(1.0 / 60.0)
 		check(watcher.head_hit_profile().x > 0.3, "with a head's radius (%.2f)"
 			% watcher.head_hit_profile().x)
 		# The pitch: the variant's paint is on the skin's own copies.
@@ -633,35 +650,41 @@ func check_swing() -> void:
 	if not rig.is_melee():
 		watcher.set_physics_process(true)
 		return
-	var swing := float(rig.melee_seconds("right"))
-	var expected := float(vis._swing_seconds())
-	check(absf(swing - expected) < 0.001,
-		"the swing is the mob's telegraph long (%.3f / %.3f)" % [swing, expected])
 	check(rig.melee_variant("right") == "overhead", "the plain swing is the overhead (%s)"
 		% rig.melee_variant("right"))
 	# The blade travels, and it comes down rather than across.
 	var cocked: Vector3 = rig.get_blade_tip("right")
-	var cocked_at := 0.0
+	var at_contact := false
 	var elapsed := 0.0
 	var peak := 0.0
 	var lowest := 999.0
-	while rig.is_melee() and elapsed < swing + 0.5:
+	var loaded_height := -INF
+	var recover := float(watcher.profile.recover)
+	while elapsed <= windup + strike + recover:
+		if elapsed < windup:
+			vis.set_combat("WINDUP", elapsed)
+		elif elapsed < windup + strike:
+			vis.set_combat("STRIKE", elapsed - windup)
+		else:
+			vis.set_combat("RECOVER", elapsed - windup - strike)
 		rig.advance_animation(1.0 / 120.0)
-		elapsed += 1.0 / 120.0
 		var tip: Vector3 = rig.get_blade_tip("right")
 		peak = maxf(peak, tip.distance_to(cocked))
-		lowest = minf(lowest, tip.y)
-		if absf(elapsed - impact_time) <= 1.0 / 120.0:
-			cocked_at = rig.melee_cut_progress("right")
+		if elapsed < windup:
+			loaded_height = maxf(loaded_height, tip.y)
+		elif elapsed <= windup + strike:
+			lowest = minf(lowest, tip.y)
+		if elapsed >= impact_time and elapsed < impact_time + 1.0 / 120.0:
+			var window: Vector2 = rig._melee_window("right")
+			var hand_time := float(rig.melee_cut_progress("right")) * float(rig.melee_seconds("right"))
+			at_contact = hand_time >= window.x - 0.0084 and hand_time <= window.y + 0.0084
+		elapsed += 1.0 / 120.0
 	check(peak >= 0.9, "the piece travels on the swing (%.2f m)" % peak)
-	check(lowest < cocked.y - 0.25,
-		"the head comes down, not across (%.2f -> %.2f)" % [cocked.y, lowest])
-	# The impact lands where the damage does: the strike window opens on the
-	# mob's own frame, within one sample.
-	check(absf(cocked_at - Presenter.BLADE_IMPACT_SHARE) < 0.08,
-		"the strike window opens on the damage frame (%.2f vs %.2f)"
-		% [cocked_at, Presenter.BLADE_IMPACT_SHARE])
-	check(not rig.is_melee(), "and the swing finishes on its own clock")
+	check(lowest < loaded_height - 0.25,
+		"the loaded club comes down during the strike (%.2f -> %.2f)" % [loaded_height, lowest])
+	check(at_contact, "the hand is in its authored strike window on the damage frame")
+	vis.set_combat("CIRCLE", 0.0)
+	check(not rig.is_melee(), "the completed exchange releases the arm")
 	# The other two swings are the rig's other cuts.
 	vis.set_attack("slash")
 	vis.set_combat("CIRCLE", 0.0)
@@ -822,12 +845,13 @@ func check_attack() -> void:
 func check_sampler() -> void:
 	for raw in _samples:
 		var vis = raw._visual
-		check(vis.attack_names() == ["overhead", "slash", "stab"],
-			"the body offers the three swings (%s)" % str(vis.attack_names()))
+		check(vis.attack_names() == ["diagonal_left", "diagonal_right", "overhead", "slash", "stab"],
+			"the body offers both flanks as well as the overhead and stab (%s)" % str(vis.attack_names()))
 		for name in SWING_CLIPS:
 			check(vis.has_clip(str(vis.attack_clip(name))),
 				"%s names a clip the rig carries (%s)" % [name, str(vis.attack_clip(name))])
-		check(str(vis.block_clip()) == BLOCK_CLIP, "the guard loop is %s" % BLOCK_CLIP)
+		var block := "Sword_Block_Loop" if raw._visual.rig.swings_two_handed() else BLOCK_CLIP
+		check(str(vis.block_clip()) == block, "the grip names its own guard loop (%s)" % block)
 		check(str(vis.crouch_clip()) == CROUCH_CLIP, "the stance is %s" % CROUCH_CLIP)
 		check(str(vis.stagger_clip()).is_empty(), "the recoil is a pose, not a clip")
 		var claims: Array = raw.claimed_clips()
@@ -842,9 +866,9 @@ func check_sampler() -> void:
 	var pinned := {
 		"club_makeshift": {"overhead": "Sword_Overhead_OneHand",
 			"slash": "Sword_Overhead", "stab": "Dagger_Stab"},
-		"branch_heavy": {"overhead": "Sword_Overhead_OneHand",
+		"branch_heavy": {"overhead": "Sword_Overhead",
 			"slash": "Sword_Overhead", "stab": "Dagger_Stab"},
-		"dagger_ironwood": {"overhead": "Dagger_Stab",
+		"dagger_ironwood": {"overhead": "Sword_Overhead_OneHand",
 			"slash": "Sword_Overhead", "stab": "Dagger_Stab"},
 	}
 	for item_id: String in pinned:
@@ -897,6 +921,25 @@ func check_sampler() -> void:
 	var walking := walker.get_clip_name()
 	check(walking == "Walk_Loop" or walking == "Jog_Fwd_Loop",
 		"and a moving body walks on the rig's own cycle (%s)" % walking)
+	# Walk and run are blended at matched foot phases, not merely selected
+	# by a threshold. Probe the real rig through acceleration and braking.
+	var gait = walker.rig
+	gait.set_physics_process(false)
+	walker.configure_gait(301)
+	var seed_a := float(gait._locomotion_phase)
+	walker.configure_gait(302)
+	check(absf(seed_a - float(gait._locomotion_phase)) > 0.001, "two actors start on different feet")
+	var mixed := false
+	var max_step := 0.0
+	for tick in 180:
+		var before := float(gait._locomotion_phase)
+		walker.set_motion(Vector3.FORWARD * (4.8 if tick < 60 else 0.0), true)
+		gait.advance_animation(1.0 / 60.0)
+		var step := wrapf(float(gait._locomotion_phase) - before, -0.5, 0.5)
+		max_step = maxf(max_step, absf(step))
+		mixed = mixed or (gait._jog_weight > 0.01 and gait._jog_weight < 0.99)
+	check(mixed and max_step < 0.13, "walk/run share a continuous stride (max phase step %.4f)" % max_step)
+	check(float(gait._move_weight) < 0.001, "stationary feet settle instead of looping in place")
 	walker.queue_free()
 	await process_frame
 

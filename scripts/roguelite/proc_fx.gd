@@ -1255,9 +1255,9 @@ static func _flare_ring(parent: Node3D, colour: Color, alpha: float,
 	material.disable_receive_shadows = true
 	if additive:
 		material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	quad.material = material
 	var instance := MeshInstance3D.new()
 	instance.mesh = quad
+	instance.material_override = material
 	instance.rotation.x = -PI * 0.5
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(instance)
@@ -1281,9 +1281,9 @@ static func _pool(parent: Node3D, colour: Color, alpha: float) -> MeshInstance3D
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	material.disable_receive_shadows = true
-	quad.material = material
 	var instance := MeshInstance3D.new()
 	instance.mesh = quad
+	instance.material_override = material
 	instance.rotation.x = -PI * 0.5
 	instance.position = Vector3.UP * 0.02
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

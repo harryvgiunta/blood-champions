@@ -79,6 +79,8 @@ func setup(host_or_null, at: Vector3, yaw: float) -> void:
 	_ray.collision_mask = 1
 	_ray.collide_with_areas = false
 	rig = Archer.new()
+	rig.sparse_props = true
+	rig.view_paced = true
 	rig.name = "WatchBody"
 	rig.appearance = WarbandLooks.profile_for(LOOK_SEED)
 	add_child(rig)

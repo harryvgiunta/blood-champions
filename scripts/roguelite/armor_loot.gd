@@ -1,7 +1,10 @@
 extends RefCounted
 ## The armour a reward chest pays out: one random slot per body, a set the level's
-## ladder can afford, and a small chance of one to three modifiers welded to the
-## piece.
+## ladder can afford, and one to three modifiers welded to the piece. A piece is
+## never plain: the first row is welded on every roll, and the better the gear -
+## the set it is cut from and the promise it came off - the more rows ride it.
+## The only body that gets a bare piece is one that has maxed every row its hands
+## can still take, where there is nothing left in the pool to weld.
 ##
 ## The roll is pure but for the generator it is handed. The director owns the
 ## run's seed, so the same run and the same chest answer the same piece, and
@@ -30,21 +33,19 @@ const LADDER := [
 	{4: 5.0, 0: 25.0, 1: 45.0, 2: 25.0},
 	{0: 15.0, 1: 45.0, 2: 40.0},
 ]
-## The chance a piece carries any modifiers at all: 6% on level one and a point a
-## level, never past the cap. A larger level is both likelier to be modified and
-## likelier to carry the second and third.
-const MOD_CHANCE_BASE := 0.06
-const MOD_CHANCE_STEP := 0.01
-const MOD_CHANCE_CAP := 0.35
-## The second is rolled from level one at 25% and two points a level; the third
-## only from level ten, on its own roll. Both are capped so a piece never
-## becomes a card of its own.
-const SECOND_BASE := 0.25
-const SECOND_STEP := 0.02
-const THIRD_BASE := 0.08
-const THIRD_STEP := 0.015
-const THIRD_LEVEL := 10
-const EXTRA_CAP := 0.55
+## One row is welded on every piece; quality buys the rest. The second is rolled
+## from the poorest set a chest pays (makeshift, `QUALITY` index 2) and gains a
+## step for each quality rank the piece is worth above it. The third only opens on
+## gear worth an island's best - mail, plate, or a lesser set a better promise has
+## raised that far - and is likelier the better the piece. `EXTRA_CAP` keeps a
+## single piece from ever being a card of its own.
+const WELD_RANK := 2
+const SECOND_CHANCE := 0.30
+const SECOND_STEP := 0.18
+const THIRD_RANK := 4
+const THIRD_CHANCE := 0.10
+const THIRD_STEP := 0.20
+const EXTRA_CAP := 0.90
 ## Steel: the colour of a piece with no tier of its own.
 const STEEL := Color(0.74, 0.78, 0.80)
 
@@ -70,10 +71,19 @@ static func roll(rng: RandomNumberGenerator, level: int, island: int,
 		"level": maxi(1, level),
 		"mods": [],
 	}
-	if rng.randf() >= mod_chance(level):
-		return piece
-	piece["mods"] = Mods.roll_shelf(rng, Mods.SOURCE_WELD, island,
-		modifier_count(rng, level), luck, exclude, carrier_tags)
+	var welded: Array[String] = Mods.roll_shelf(rng, Mods.SOURCE_WELD, island,
+		modifier_count(rng, weld_rank(set_index, floor_add)), luck, exclude,
+		carrier_tags)
+	if welded.is_empty():
+		# A chest's piece is welded unless the body has spent the whole pool: a
+		# body deep enough into a run has maxed every row the weld sells, so the
+		# one row it welds comes off the whole pool its hands can still carry -
+		# never a row it cannot wear, which is what the shelfless fallback used to
+		# hand it: `wear_armor` refused that row and the piece landed bare.
+		var forced := Mods.pick_legal(rng, exclude, carrier_tags)
+		if not forced.is_empty():
+			welded.append(forced)
+	piece["mods"] = welded
 	return piece
 
 
@@ -129,22 +139,26 @@ static func quality_rank(set_index: int) -> int:
 	return QUALITY.find(str(ArmorData.SET_IDS[set_index]))
 
 
-## The chance a piece carries modifiers: 6% at level one, +1% a level, capped.
-static func mod_chance(level: int) -> float:
-	return clampf(MOD_CHANCE_BASE + MOD_CHANCE_STEP * float(maxi(0, level - 1)),
-		0.0, MOD_CHANCE_CAP)
+## How good a piece counts for its weld: the rank of the set it is cut from on the
+## `QUALITY` ladder, plus the promise's own rank (`floor_add`, already one reason
+## the set rolled higher). A piece already floored at the best set is still better
+## when a legendary chest paid it.
+static func weld_rank(set_index: int, floor_add: int = 0) -> int:
+	return maxi(0, quality_rank(set_index) + maxi(0, floor_add))
 
 
-## How many modifiers a piece that rolled any carries: always 1, the second on
-## its own roll, and from level ten the third on one of its own.
-static func modifier_count(rng: RandomNumberGenerator, level: int) -> int:
-	if level >= THIRD_LEVEL and rng.randf() < clampf(
-			THIRD_BASE + THIRD_STEP * float(level - THIRD_LEVEL), 0.0, EXTRA_CAP):
-		return 3
-	if rng.randf() < clampf(SECOND_BASE + SECOND_STEP * float(maxi(0, level - 1)),
-			0.0, EXTRA_CAP):
+## How many rows a piece welds: always one, the second on a roll that the piece's
+## rank raises, and the third only from `THIRD_RANK` on a roll of its own.
+static func modifier_count(rng: RandomNumberGenerator, rank: int) -> int:
+	var second := clampf(SECOND_CHANCE + SECOND_STEP * float(rank - WELD_RANK),
+		0.0, EXTRA_CAP)
+	if rng.randf() >= second:
+		return 1
+	if rank < THIRD_RANK:
 		return 2
-	return 1
+	var third := clampf(THIRD_CHANCE + THIRD_STEP * float(rank - THIRD_RANK),
+		0.0, EXTRA_CAP)
+	return 3 if rng.randf() < third else 2
 
 
 # --- presentation -----------------------------------------------------------

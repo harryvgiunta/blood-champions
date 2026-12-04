@@ -28,6 +28,7 @@ Usage:
 """
 import concurrent.futures
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,7 @@ TESTS = [
     "projectile_regression",
     "melee_roll_regression",
     "action_pose_regression",
+    "melee_grip_regression",
     "arm_clearance_regression",
     "cover_movement_regression",
     "running_slide_regression",
@@ -67,11 +69,34 @@ WARBAND_TESTS = [
     "corpse_loot_regression",
     "warband_ui_regression",
     "watcher_variants_regression",
+    "watcher_exchange_regression",
     "watcher_caster_regression",
     "watcher_archer_casting_regression",
     "town_hub_regression",
     "town_stockade_regression",
+    "training_dummy_regression",
+    "merc_player_rescue_regression",
+    "town_armory_gallery_regression",
+    "armory_exhibits_regression",
+    "armory_goods_regression",
+    "armory_equipment_regression",
     "roguelite_regression",
+    "blood_spawn_regression",
+    "brood_matriarch_regression",
+    "elite_rank_regression",
+    "elite_rites_regression",
+    "field_relics_regression",
+    "air_jump_regression",
+    "fortune_strikes_regression",
+    "fortune_pickup_regression",
+    "greed_compacts_regression",
+    "armory_missing_pose_regression",
+    "admin_spawn_regression",
+    "admin_spawn_posts_regression",
+    "admin_mob_catalog_regression",
+    "native_wildkin_regression",
+    "faction_contacts_regression",
+    "kit_socket_regression",
     "relief_regression",
     "admin_console_regression",
     "ability_chest_regression",
@@ -108,7 +133,7 @@ WARBAND_TESTS = [
     "perf_overlay_regression",
 ]
 ## ENet tests: two real processes on one machine, so they never share the pool.
-SERIAL = ["warband_session_regression", "warband_coop_campaign_regression"]
+SERIAL = ["warband_session_regression", "warband_coop_campaign_regression", "admin_spawn_coop_regression", "armory_coop_regression"]
 ## Tests that walk real game time. A fixed clock lets them run as fast as the CPU
 ## can instead of at the wall clock, which is the difference between 90 s and 40 s;
 ## their assertions are distances and states, not frame counts.
@@ -150,22 +175,38 @@ def run_one(test: str, engine: str, retry: bool = False) -> tuple:
     appdata = Path(tempfile.gettempdir()) / f"ironwood-test-appdata-{test}{suffix}"
     appdata.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env["APPDATA"] = str(appdata)
+    env.update(APPDATA=str(appdata), XDG_DATA_HOME=str(appdata), IRONWOOD_MOUSE_CAPTURE="0")
     args = [engine, "--headless"]
     if test in FIXED_FPS:
         args += ["--fixed-fps", "240"]
+    elif test in ("elite_rites_regression", "brood_matriarch_regression", "blood_spawn_regression",
+                  "admin_mob_catalog_regression", "native_wildkin_regression", "admin_spawn_regression",
+                  "admin_spawn_posts_regression", "air_jump_regression", "fortune_strikes_regression",
+                  "fortune_pickup_regression", "greed_compacts_regression", "armory_missing_pose_regression",
+                  "training_dummy_regression", "merc_player_rescue_regression", "town_armory_gallery_regression",
+                  "armory_exhibits_regression", "armory_goods_regression", "armory_equipment_regression"):
+        args += ["--fixed-fps", "60"]
     args += ["--path", str(ROOT), "--script", f"res://tests/{test}.gd"]
     started = time.time()
     try:
         process = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True,
-                                 timeout=TIMEOUTS.get(test, TIMEOUT))
+                                 encoding="utf-8", errors="replace", timeout=TIMEOUTS.get(test, TIMEOUT))
         output = process.stdout + process.stderr
         code = process.returncode
     except subprocess.TimeoutExpired as error:
-        output = (error.stdout or "") + (error.stderr or "")
+        output = "".join(part.decode("utf-8", "replace") if isinstance(part, bytes) else part
+                         for part in (error.stdout, error.stderr) if part)
         code = 124
     duration = time.time() - started
     lines = [line for line in output.splitlines() if "REGRESSION" in line or "SCRIPT ERROR" in line or "Parse Error" in line]
+    # The Windows console launcher can return zero after the child stopped
+    # without running its final assertions. Require a signed-off rehearsal.
+    if code == 0 and not re.search(r"^\w+_REGRESSION\b[^\r\n]*\bfailures=0\b", output, re.M):
+        code = 1
+        lines.append("No successful regression summary")
+    if code == 0 and "SCRIPT ERROR:" in output:
+        code = 1
+        lines.append("Script error during rehearsal; summary is not sufficient")
     return test, code, duration, lines, output
 
 
@@ -183,24 +224,32 @@ def main() -> int:
     if not Path(engine).exists():
         print(f"Engine not found: {engine}")
         return 2
+    # Time out the actual Windows engine, not the shim that launched it.
+    if engine.endswith("_console.exe"):
+        binary = Path(engine.removesuffix("_console.exe") + ".exe")
+        if binary.is_file():
+            engine = str(binary)
     arguments = list(sys.argv[1:])
     want_base = "--base" in arguments or "--all" in arguments
     want_warband = "--all" in arguments or "--warband" in arguments
     if not want_base and not want_warband:
         want_warband = True
     selected = budget_tests(want_base, want_warband)
+    serial = SERIAL if want_warband else []
     if "--only" in arguments:
         # `--only town_hub_regression,roguelite_regression` runs exactly
         # those, for a change whose blast radius is two tests and not fifty.
         names = arguments[arguments.index("--only") + 1].split(",")
         selected = [name.strip() for name in names if name.strip()]
+        serial = [name for name in SERIAL if name in selected]
+        selected = [name for name in selected if name not in SERIAL]
     started = time.time()
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
         futures = {pool.submit(run_one, test, engine): test for test in selected}
         for future in concurrent.futures.as_completed(futures):
             results.append(future.result())
-    for test in SERIAL:
+    for test in serial:
         results.append(run_one(test, engine))
     failed = [result for result in results if result[1] != 0]
     for test, code, duration, lines, output in sorted(results):
@@ -217,7 +266,7 @@ def main() -> int:
             print("\n".join(result[4].splitlines()[-15:]))
     elapsed = time.time() - started
     over = [result for result in results if result[1] == 124]
-    print(f"TOTAL {elapsed:.1f}s tests={len(selected) + len(SERIAL)} failures={len(remaining)} budget={TOTAL_BUDGET:.0f}s")
+    print(f"TOTAL {elapsed:.1f}s tests={len(results)} failures={len(remaining)} budget={TOTAL_BUDGET:.0f}s")
     if over:
         print("OVER BUDGET (killed at the per-test ceiling): " + ", ".join(sorted(test for test, _, _, _, _ in over)))
         print("The repository rule is that a test fits in a couple of minutes; make the thing it measures cheaper.")

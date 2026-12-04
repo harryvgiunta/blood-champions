@@ -3,30 +3,16 @@ extends CanvasLayer
 ## The in-battle readout for a possession game: the soul you are inside, the band
 ## you can jump into, the purse, and the one prompt that matters right now.
 ##
-## It owns no gameplay state: `set_body()` is called by the scene whenever the
-## soul moves and every value is re-read each frame, so a revive, a loot or a
-## downed body is never a stale label. The tactical screen (O) is
-## `WarbandScreen`; this is the thin layer you read while fighting.
+## It owns no gameplay state. Possession and campaign changes reconcile the
+## plates; combat meters sample live values without rebuilding those plates.
+## The tactical screen (O) is `WarbandScreen`.
 ##
 ## ## Where it sits
 ##
-## The corners are the readout, and each one is one object:
-##
-##   * **Bottom left - the soul.** A bust of the body you are inside, framed by
-##     the ledger's own iron clamp, with his name and state and health over
-##     stamina. Under that plate sits the ten-slot hotbar, one compact tile per
-##     skill the worn kit grants, numbered from 1 to 10. Every fact about the
-##     body you are driving is in that corner and nowhere else.
-##   * **Top right - the band.** Headed by the purse (gold; arrows are unlimited,
-##     so there is no quiver count), then one row per mercenary in the field: the
-##     badge for how he fights, his name, his health and his state. The band's
-##     ledger hangs under it.
-##   * **Centre.** The crosshair, the contextual prompt at the bottom and the two
-##     banners at the top. There is no standing key legend: the controls are
-##     taught by the lesson cards and the tips, not repeated over the fight.
-##
-## The top left and the bottom right belong to the world: `WarbandTips` and the
-## branded sigil tile.
+## The body and its numbered loadout share the bottom left. The roster and
+## its dispositions sit opposite them. During a run, the encounter ledger
+## carries the purse; in town, it rides the band header. The middle is for
+## aiming and real interaction prompts, not a second account of the floor.
 
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Contracts = preload("res://scripts/warband/warband_contracts.gd")
@@ -40,15 +26,13 @@ const Perf = preload("res://scripts/perf_probe.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
 
 const LAYER := 6
-## The soul's plate keeps the width the paperdoll corner always had; the hotbar
-## below it is wider, so the bottom-left column takes the hotbar's measure.
-const PANEL_WIDTH := 244.0
+const PANEL_WIDTH := 244.0  # The band, not the wider vitals and skill dock.
 const MARGIN := 14.0
 const PANEL_PAD := 10
 ## The bust: portrait proportions, framed by `clamp.png` nine-sliced at 14 px. It
 ## is a face for a corner, not a character sheet.
 const PORTRAIT_SIZE := Vector2(66, 82)
-const METER_HEIGHT := 7.0
+const METER_HEIGHT := 10.0
 ## The colours the Blood Ledger already uses, read from the one theme so the HUD
 ## and the screens cannot drift apart.
 const BONE := Ledger.BONE
@@ -61,8 +45,8 @@ const DISPOSITION_INK := Color("b79a68")
 const ALIVE_INK := Color("7fd7c4")
 const DOWNED_INK := Color("e08a3c")
 const DEAD_INK := Color("8a827a")
-const HEALTH_FILL := Color("77241c")
-const STAMINA_FILL := Color("2f6f63")
+const HEALTH_FILL := Color("ae4640")
+const STAMINA_FILL := Color("459082")
 const METER_BACK := Color("14181a")
 const METER_EDGE := Color("46443f")
 ## How a disposition reads on the band rows: the small medallion of the ledger's
@@ -77,17 +61,11 @@ const DISPOSITION_BADGE := {
 ## banner is only the moment.
 const AGGRO_BANNER_SECONDS := 3.5
 const AGGRO_REPEAT_SECONDS := 6.0
-## The hotbar: one compact tile per key, half the measure of the old skill card
-## (40 px with a 26 px icon) so a bar bought up to ten keys still fits under the
-## soul's plate. A tile advertises the plain number row: 1..5, then 6..0 for the
-## keys a run's upgrade bought. The column is always the widest a bar can be, so
-## the soul's plate never shifts when a run upgrade lands mid-fight.
+## A starter hand and its vitals share the same rim. Additional purchased
+## slots extend only the keys, not the length of the health meter.
 const TILE_GAP := 3
-const TILE_SIZE := 40.0
-## The column that holds the plate over the hotbar: the hotbar's own content
-## measure plus the plate's padding, so the two left-align.
-const HOTBAR_WIDTH := TILE_SIZE * AbilityRules.MAX_SLOT_COUNT \
-	+ TILE_GAP * (AbilityRules.MAX_SLOT_COUNT - 1) + PANEL_PAD * 2
+const TILE_SIZE := 58.0
+const SOUL_WIDTH := (TILE_SIZE + TILE_GAP) * AbilityRules.SLOT_COUNT - TILE_GAP + PANEL_PAD * 2
 ## Nothing in the warband is clicked while the pointer is captured, so the
 ## reticle is the only thing that says where the soul is aiming. It is drawn by
 ## `Reticle` below, which carries its own measurements.
@@ -107,13 +85,28 @@ var _health_bar: ProgressBar
 var _stamina_label: Label
 var _stamina_bar: ProgressBar
 ## The bust: a second rig on its own SubViewport, drawn only when the body or its
-## kit changes. `_portrait_sig` is what it is currently dressed in.
+## kit changes. Keep the kit copy returned by the roster, not a formatted key.
 var _portrait = null
 var _portrait_eye: TextureRect
-var _portrait_sig := ""
+var _portrait_merc := -1
+var _portrait_gear: Dictionary = {}
 ## The health state the bust was last tinted for (`_tint_portrait`).
 var _portrait_state := -2
+var _identity: GridContainer
+var _hotbar: PanelContainer
 var _ability_tiles: Array = []
+var _painted_state := -2
+var _chip_styles := {}
+var _health_readout := Vector2(-1, -1)
+var _stamina_readout := Vector2(-1, -1)
+var _live_tiles := 0
+var _grant_states: Array = []
+var _grant_loadout: Array = []
+var _grant_weapon := ""
+var _grant_hands := Vector4i.ZERO # staff, shield, two-handed, has starter
+var _grant_slots := -1
+var _grant_stats: Variant
+var _last_physics_frame := -1
 var _squad_box: VBoxContainer
 ## One row per mercenary on the field, keyed by id and kept across frames: the
 ## rows carry textures now, so a repaint updates them where they stand instead of
@@ -127,6 +120,7 @@ var _party_label: Label
 var _aggro_box: VBoxContainer
 var _aggro_label: Label
 var _aggro_ids: Array[int] = []
+var _aggro_report: Array = []
 var _aggro_names: Dictionary = {}   # merc_id -> the name last reported
 var _aggro_mute: Dictionary = {}    # merc_id -> seconds of quiet left
 var _purse_label: Label
@@ -134,26 +128,28 @@ var _prompt_label: Label
 var _status_label: Label
 var _status_seconds := 0.0
 ## The aim reticle, drawn at the screen centre while the mouse is captured.
-var _reticle: Control
+var _reticle: Reticle
 
 func _ready() -> void:
 	layer = LAYER
 	_build()
-	set_process(true)
+	_on_warband_changed()
+	_refresh_body(true)
 
 func configure(warband) -> void:
+	if is_instance_valid(_warband) and _warband.changed.is_connected(_on_warband_changed):
+		_warband.changed.disconnect(_on_warband_changed)
 	_warband = warband
 	if _warband != null and not _warband.changed.is_connected(_on_warband_changed):
 		_warband.changed.connect(_on_warband_changed)
-	_refresh_purse()
-	_refresh_squad()
-	_refresh_portrait()
+	_on_warband_changed()
 
 
 ## The purse moved or a piece of kit did: the rail and the bust both read the
 ## warband, and the bust re-dresses only if what it shows actually changed.
 func _on_warband_changed() -> void:
 	_refresh_purse()
+	_refresh_squad()
 	_refresh_portrait()
 
 ## The body the local soul is inside. `merc_name` is the roster name; a null
@@ -168,7 +164,7 @@ func set_body(body, merc_name: String = "", merc_id: int = -1) -> void:
 		_merc_name = _warband.roster.name_of(_merc_id)
 	# Paint now: a tutorial card pauses the tree before `_process` ever runs, and
 	# a body panel that reads "No body" behind it is a lie.
-	_refresh_body()
+	_refresh_body(true)
 	_refresh_squad()
 	_refresh_portrait()
 
@@ -179,7 +175,7 @@ func set_body(body, merc_name: String = "", merc_id: int = -1) -> void:
 func set_watching(merc_name: String, holder: String = "") -> void:
 	_watching_name = merc_name
 	_watching_holder = holder
-	_refresh_body()
+	_refresh_body(true)
 
 ## The two body-panel lines, for tests that must not read a private label.
 func body_lines() -> Array[String]:
@@ -190,15 +186,20 @@ func body_lines() -> Array[String]:
 		out.append(_state_label.text)
 	return out
 
-## One line under the crosshair: "HOLD G - PICK UP DORN", "K - loot Shortsword".
+## One contextual action under the aim point: revive, loot, use a gate, etc.
 func set_prompt(text: String) -> void:
-	if _prompt_label != null:
+	if _prompt_label != null and _prompt_label.text != text:
 		_prompt_label.text = text
 		_prompt_label.visible = not text.is_empty()
 
 ## The purse strip's text: the band's gold.
 func purse_line() -> String:
 	return str(_purse_label.text) if _purse_label != null else ""
+
+
+func show_purse(shown: bool) -> void:
+	if _purse_label != null:
+		_purse_label.visible = shown
 
 
 ## The temporary banner's current text, for a test that must not read a private
@@ -214,6 +215,7 @@ func set_status(text: String, seconds: float = 2.5) -> void:
 	_status_label.text = text
 	_status_label.visible = not text.is_empty()
 	_status_seconds = maxf(0.0, seconds)
+	_status_label.modulate.a = 1.0
 
 func _process(delta: float) -> void:
 	Perf.begin("hud")
@@ -222,21 +224,28 @@ func _process(delta: float) -> void:
 	# away. A capture tool sets `PointerGate.preview_aim` to frame that look
 	# without taking the desktop's cursor for it.
 	if _reticle != null:
-		_reticle.visible = PointerGate.aiming() and _body != null
+		_reticle.visible = PointerGate.aiming() and is_instance_valid(_body)
 	if _status_seconds > 0.0:
 		_status_seconds -= delta
+		if _status_seconds < 0.38:
+			_status_label.modulate.a = smoothstep(0.0, 0.38, _status_seconds)
 		if _status_seconds <= 0.0:
 			_status_label.visible = false
 	# A merc's quiet window after its break-off line. Counted here rather than in
 	# `set_aggro` so it runs on the HUD's own clock whatever the world does.
-	for merc_id in _aggro_mute.keys():
-		var left := float(_aggro_mute[merc_id]) - delta
-		if left <= 0.0:
-			_aggro_mute.erase(merc_id)
-		else:
-			_aggro_mute[merc_id] = left
-	_refresh_body()
-	_refresh_squad()
+	if not _aggro_mute.is_empty():
+		for merc_id in _aggro_mute.keys():
+			var left := float(_aggro_mute[merc_id]) - delta
+			if left <= 0.0:
+				_aggro_mute.erase(merc_id)
+			else:
+				_aggro_mute[merc_id] = left
+	var frame := Engine.get_physics_frames()
+	if frame != _last_physics_frame:
+		_last_physics_frame = frame
+		_refresh_body()
+		for merc_id in _rows:
+			_update_row_vitals(_rows[merc_id])
 	Perf.end()
 
 func _build() -> void:
@@ -255,25 +264,32 @@ func _build() -> void:
 	_build_soul_plate(root_control)
 	_build_band_plate(root_control)
 
-	_prompt_label = Label.new()
-	_prompt_label.name = "Prompt"
-	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_prompt_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_prompt_label.position = Vector2(-160, -96)
-	_prompt_label.custom_minimum_size = Vector2(320, 0)
-	_prompt_label.add_theme_font_size_override("font_size", 17)
-	_prompt_label.visible = false
-	root_control.add_child(_prompt_label)
+	_prompt_label = _notice(root_control, "Prompt", 21, BONE)
+	_prompt_label.anchor_left = 0.27
+	_prompt_label.anchor_right = 0.73
+	_prompt_label.anchor_top = 0.65
+	_prompt_label.anchor_bottom = 0.65
+	_prompt_label.offset_left = 0
+	_prompt_label.offset_right = 0
+	_prompt_label.offset_top = 0
+	_prompt_label.offset_bottom = 0
+	_status_label = _notice(root_control, "Status", 20, BONE_DIM)
+	_status_label.anchor_left = 0.32
+	_status_label.anchor_right = 0.68
+	_status_label.offset_left = 0
+	_status_label.offset_right = 0
+	_status_label.offset_top = MARGIN + 3
 
-	_status_label = Label.new()
-	_status_label.name = "Status"
-	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_status_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_status_label.position = Vector2(-180, 74)
-	_status_label.custom_minimum_size = Vector2(360, 0)
-	_status_label.add_theme_font_size_override("font_size", 17)
-	_status_label.visible = false
-	root_control.add_child(_status_label)
+
+func _notice(parent: Control, id: String, font_size: int, ink: Color) -> Label:
+	var label := _text(parent, "", font_size, ink)
+	label.name = id
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_color_override("font_outline_color", Color("211b17"))
+	label.add_theme_constant_override("outline_size", 4)
+	label.visible = false
+	return label
 
 
 # --- the soul's plate ------------------------------------------------------
@@ -290,16 +306,17 @@ func _build_soul_plate(parent: Control) -> void:
 	column.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	column.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	column.offset_left = MARGIN
-	column.offset_right = MARGIN + HOTBAR_WIDTH
+	column.offset_right = MARGIN + SOUL_WIDTH
 	column.offset_top = -MARGIN
 	column.offset_bottom = -MARGIN
+	column.add_theme_constant_override("separation", 1)
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(column)
 
 	var plate := PanelContainer.new()
 	plate.name = "SoulPanel"
 	plate.add_theme_stylebox_override("panel", _plate_style())
-	plate.custom_minimum_size = Vector2(PANEL_WIDTH, 0)
+	plate.custom_minimum_size = Vector2(SOUL_WIDTH, 0)
 	plate.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(plate)
@@ -324,34 +341,42 @@ func _build_soul_plate(parent: Control) -> void:
 	vitals.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.add_child(vitals)
 
+	_identity = GridContainer.new()
+	_identity.columns = 2
+	_identity.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_identity.add_theme_constant_override("h_separation", 6)
+	_identity.add_theme_constant_override("v_separation", 0)
+	vitals.add_child(_identity)
 	_name_label = Label.new()
 	_name_label.name = "Name"
 	_name_label.text = "No body"
 	_name_label.add_theme_font_override("font", Ledger.FONT_DISPLAY)
-	_name_label.add_theme_font_size_override("font_size", 17)
+	_name_label.add_theme_font_size_override("font_size", 23)
 	_name_label.add_theme_color_override("font_color", BONE)
 	_name_label.clip_text = true
 	_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vitals.add_child(_name_label)
+	_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_identity.add_child(_name_label)
 
 	# The state line carries two different things: the one word a living, downed
 	# or dead body is (on the ledger's own chip), or the sentence a soul with no
 	# body has to say. Same label, no chip in the second case.
 	_state_label = Label.new()
 	_state_label.name = "State"
-	_state_label.add_theme_font_size_override("font_size", 9)
+	_state_label.add_theme_font_override("font", Ledger.FONT_BODY)
+	_state_label.add_theme_font_size_override("font_size", 13)
 	_state_label.add_theme_color_override("font_color", ALIVE_INK)
-	_state_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_state_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_state_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vitals.add_child(_state_label)
+	_identity.add_child(_state_label)
 
 	# Health over stamina: the two bars are the same widget in two colours, each
 	# with the number it is spent down to.
-	var health := _meter_row(vitals, "HEALTH", HEALTH_FILL)
+	var health := _meter_row(vitals, "Health", HEALTH_FILL)
 	_health_bar = health[0]
 	_health_label = health[1]
 	_health_bar.name = "Health"
-	var stamina := _meter_row(vitals, "STAMINA", STAMINA_FILL)
+	var stamina := _meter_row(vitals, "Stamina", STAMINA_FILL)
 	_stamina_bar = stamina[0]
 	_stamina_label = stamina[1]
 	_stamina_bar.name = "Stamina"
@@ -366,22 +391,32 @@ func _build_soul_plate(parent: Control) -> void:
 ## reads as five frames.
 func _build_hotbar(parent: Node) -> void:
 	var panel := PanelContainer.new()
+	_hotbar = panel
 	panel.name = "Hotbar"
 	panel.add_theme_stylebox_override("panel", _plate_style())
 	panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(panel)
+	var stack := VBoxContainer.new()
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_theme_constant_override("separation", 2)
+	panel.add_child(stack)
+	var caption := HBoxContainer.new()
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(caption)
+	var title := _text(caption, "Skills  /  stamina cost", 15, BRASS)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_text(caption, "Tab  ·  Swap hands", 15, BONE_DIM)
 	var row := HBoxContainer.new()
 	row.name = "Abilities"
 	row.add_theme_constant_override("separation", TILE_GAP)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.add_child(row)
+	stack.add_child(row)
 	_ability_tiles.clear()
 	for index in AbilityRules.MAX_SLOT_COUNT:
 		var tile = AbilitySlotScript.new()
 		tile.name = "Ability%d" % (index + 1)
 		tile.configure(index, TILE_SIZE)
-		tile.visible = index < AbilityRules.SLOT_COUNT
 		row.add_child(tile)
 		_ability_tiles.append(tile)
 
@@ -449,10 +484,10 @@ func _meter_row(parent: Node, caption: String, fill: Color) -> Array:
 	row.add_theme_constant_override("separation", 5)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(row)
-	var cap := _text(row, caption, 8, MUTED)
-	cap.custom_minimum_size = Vector2(32, 0)
+	var cap := _text(row, caption, 15, BONE_DIM)
+	cap.custom_minimum_size = Vector2(51, 0)
 	var bar := ProgressBar.new()
-	bar.custom_minimum_size = Vector2(36, METER_HEIGHT)
+	bar.custom_minimum_size = Vector2(52, METER_HEIGHT)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.show_percentage = false
@@ -462,8 +497,8 @@ func _meter_row(parent: Node, caption: String, fill: Color) -> Array:
 	bar.add_theme_stylebox_override("background", _meter_trough())
 	bar.add_theme_stylebox_override("fill", _meter_fill(fill))
 	row.add_child(bar)
-	var value := _text(row, "", 9, BONE_DIM)
-	value.custom_minimum_size = Vector2(48, 0)
+	var value := _text(row, "", 16, BONE)
+	value.custom_minimum_size = Vector2(83, 0)
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	return [bar, value]
 
@@ -496,8 +531,7 @@ func _build_band_plate(parent: Control) -> void:
 	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plate.add_child(body)
 
-	# The purse rides the header rail: a bow with no shafts is as raw a number as
-	# the gold, and both are the band's.
+	# Town keeps the purse here. The run ledger shows it alongside banked keys.
 	var rail := PanelContainer.new()
 	rail.name = "PurseRail"
 	rail.add_theme_stylebox_override("panel", _rail_style())
@@ -507,11 +541,11 @@ func _build_band_plate(parent: Control) -> void:
 	head.add_theme_constant_override("separation", 8)
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rail.add_child(head)
-	var title := _text(head, "THE BAND", 9, BRASS)
+	var title := _text(head, "The Warband", 20, BONE)
+	title.add_theme_font_override("font", Ledger.FONT_DISPLAY)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_purse_label = _text(head, "", 12, BONE)
+	_purse_label = _text(head, "", 16, BRASS)
 	_purse_label.name = "Purse"
-	_purse_label.add_theme_font_override("font", Ledger.FONT_DISPLAY)
 	_purse_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	# One row per mercenary on the field. `_refresh_squad` keeps these nodes and
@@ -525,7 +559,7 @@ func _build_band_plate(parent: Control) -> void:
 
 	# How the band picks its fights. It is a state, not a key line: the O screen
 	# is where it is changed.
-	_party_label = _text(body, "", 8, MUTED)
+	_party_label = _text(body, "", 13, BONE_DIM)
 	_party_label.name = "PartyMode"
 	_party_label.visible = false
 
@@ -538,8 +572,9 @@ func _build_band_plate(parent: Control) -> void:
 	body.add_child(_aggro_box)
 	_aggro_label = Label.new()
 	_aggro_label.name = "AggroLine"
-	_aggro_label.add_theme_font_size_override("font_size", 9)
-	_aggro_label.add_theme_color_override("font_color", Color(0.96, 0.71, 0.34))
+	_aggro_label.add_theme_font_override("font", Ledger.FONT_BODY)
+	_aggro_label.add_theme_font_size_override("font_size", 15)
+	_aggro_label.add_theme_color_override("font_color", BRASS)
 	_aggro_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_aggro_label.custom_minimum_size = Vector2(PANEL_WIDTH - 2 * PANEL_PAD, 0)
 	_aggro_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -595,6 +630,7 @@ func _text(parent: Node, text: String, font_size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_override("font", Ledger.FONT_BODY)
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -610,10 +646,15 @@ func stamina_bar() -> ProgressBar:
 func ability_tiles() -> Array:
 	return _ability_tiles.duplicate()
 
-func _refresh_body() -> void:
+func _refresh_body(force: bool = false) -> void:
 	if _name_label == null:
 		return
-	if _body == null or not is_instance_valid(_body):
+	if not is_instance_valid(_body):
+		var last := -1
+		if _watching_name.is_empty() and _warband != null and _merc_id >= 0:
+			last = int(_warband.roster.state_of(_merc_id))
+		if not force and _health_readout.x < 0 and last == _painted_state:
+			return
 		if not _watching_name.is_empty():
 			_name_label.text = "WATCHING  %s" % _watching_name
 			_state_label.text = ("%s is inside  ·  no body is free" % _watching_holder) \
@@ -621,23 +662,20 @@ func _refresh_body() -> void:
 			_paint_state(-1)
 		else:
 			_name_label.text = _merc_name if not _merc_name.is_empty() else "No body"
-			if _warband != null and _merc_id >= 0:
-				var last := int(_warband.roster.state_of(_merc_id))
+			if last >= 0:
 				_state_label.text = Contracts.state_name(last).to_upper()
 				_paint_state(last)
 			else:
 				_state_label.text = "The warband is down"
 				_paint_state(-1)
+		_health_readout = Vector2(-1, -1)
+		_stamina_readout = Vector2(-1, -1)
 		_health_bar.value = 0.0
 		_health_label.text = ""
 		_stamina_bar.value = 0.0
 		_stamina_label.text = ""
-		# No body, no skills: hide every tile rather than leave the pool's last
-		# grants up over a spectator. An empty hotbar still shows its ten frames
-		# for a body that has a soul in it.
-		for tile in _ability_tiles:
-			tile.update_state({})
-			tile.visible = false
+		_resize_hotbar(0)
+		_grant_slots = -1
 		_tint_portrait(-1)
 		return
 	var health: float = float(_body.get("health"))
@@ -645,29 +683,44 @@ func _refresh_body() -> void:
 	var downed: bool = bool(_body.get("downed"))
 	var state := Contracts.HealthState.DOWNED if downed else (
 		Contracts.HealthState.ALIVE if bool(_body.get("alive")) else Contracts.HealthState.DEAD)
-	_name_label.text = _merc_name if not _merc_name.is_empty() else str(_body.get("display_name"))
-	_state_label.text = Contracts.state_name(state).to_upper()
-	_paint_state(state)
-	_health_bar.max_value = max_health
-	_health_bar.value = health
-	_health_label.text = "%d / %d" % [int(round(health)), int(round(max_health))]
-	var stamina: float = float(_body.get("stamina"))
-	var max_stamina: float = maxf(1.0, float(_body.get("max_stamina")))
-	_stamina_bar.max_value = max_stamina
-	_stamina_bar.value = stamina
-	_stamina_label.text = "%d / %d" % [int(round(stamina)), int(round(max_stamina))]
-	_refresh_skills()
+	var title := _merc_name if not _merc_name.is_empty() else str(_body.get("display_name"))
+	if _name_label.text != title:
+		_name_label.text = title
+	if force or state != _painted_state or _health_readout.x < 0:
+		_state_label.text = Contracts.state_name(state).to_upper()
+		_paint_state(state)
+	_health_readout = _update_meter(_health_bar, _health_label, _health_readout,
+		Vector2(health, max_health))
+	_stamina_readout = _update_meter(_stamina_bar, _stamina_label, _stamina_readout,
+		Vector2(float(_body.stamina), maxf(1.0, float(_body.max_stamina))))
+	_refresh_skills(force)
 	_tint_portrait(state)
+
+
+func _update_meter(bar: ProgressBar, label: Label, previous: Vector2, current: Vector2) -> Vector2:
+	if previous != current:
+		if previous.y != current.y:
+			bar.max_value = current.y
+		bar.value = current.x
+		if previous.round() != current.round():
+			label.text = "%d / %d" % [roundi(current.x), roundi(current.y)]
+	return current
 
 
 ## The state line: the ledger's own chip for a body that is alive, downed or
 ## dead, and plain type for the sentence a soul with no body has to read.
 ## `-1` is neither: "no body" is not a health state.
 func _paint_state(state: int) -> void:
-	if _state_label == null:
+	if state == _painted_state:
 		return
+	_painted_state = state
+	# A free soul has a sentence, not a one-word chip. Give the watched
+	# mercenary and the name of their holder separate lines in that case.
+	_identity.columns = 1 if state < 0 else 2
 	if state < 0:
-		_state_label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		if not _chip_styles.has(state):
+			_chip_styles[state] = StyleBoxEmpty.new()
+		_state_label.add_theme_stylebox_override("normal", _chip_styles[state])
 		_state_label.add_theme_color_override("font_color", MUTED)
 		return
 	var ink := ALIVE_INK
@@ -680,36 +733,76 @@ func _paint_state(state: int) -> void:
 			ink = DEAD_INK
 			chip = "dead"
 	_state_label.add_theme_color_override("font_color", ink)
-	_state_label.add_theme_stylebox_override("normal", _chip_style(chip))
+	if not _chip_styles.has(state):
+		_chip_styles[state] = _chip_style(chip)
+	_state_label.add_theme_stylebox_override("normal", _chip_styles[state])
 
-## The hotbar tiles, read from the body's own runner every frame. The row is as
-## long as the body's bar - five keys, or more while a run's upgrade holds them -
-## and a tile past it is hidden, so a bar that shrank hands its frames back
-## instead of advertising keys that fire nothing.
-func _refresh_skills() -> void:
-	if _ability_tiles.is_empty():
+## Resolve the runner's grant/cost snapshot on a kit, assignment, width or run
+## modifier change. In between, only occupied keys have a combat readout.
+func _refresh_skills(force: bool = false) -> void:
+	var runner = _body.get("ability")
+	var rig = runner.rig if is_instance_valid(runner) else null
+	if not is_instance_valid(rig):
+		_reticle.set_sights(false)
+		if force or _grant_slots != -1 or _live_tiles == 0:
+			_grant_slots = -1
+			_paint_grants([])
 		return
-	var runner = _body.get("ability") if _body != null and is_instance_valid(_body) else null
-	var states: Array = []
-	if runner != null and is_instance_valid(runner) and runner.has_method("hud_states"):
-		states = runner.hud_states()
-	var live := maxi(states.size(), AbilityRules.SLOT_COUNT)
-	for index in _ability_tiles.size():
-		var state: Dictionary = states[index] if index < states.size() else {}
-		_ability_tiles[index].update_state(state)
-		# After the paint, not before: an empty compact tile shows itself so a
-		# row of keys keeps its frames, and this is the one place that decides
-		# which frames the row has.
-		_ability_tiles[index].visible = index < live
+	var slots := AbilityRules.slots_for(rig)
+	var weapon := str(rig.weapon)
+	# Use the hand we already sampled, never a second aim ray. Only a change
+	# of sight queues a draw; a running bow/throw clock never does.
+	_reticle.set_sights(_painted_state == Contracts.HealthState.ALIVE and
+		(weapon == "bow" or rig.staff_active or rig.phase == "T_DRAW" or rig.phase == "T_HOLD"))
+	var hands := Vector4i(int(rig.staff_active), int(rig.shield_equipped),
+		int(rig.swings_two_handed()), int(AbilityRules.starter_enabled(rig)))
+	var assigned: Array = rig.ability_loadout
+	var run = _body.get("roguelite")
+	# ProcEngine replaces its aggregate only when stacks change. The runner,
+	# not the HUD, resolves the new per-family stamina costs in that case.
+	var stats: Variant = run.engine.stats() if is_instance_valid(run) and run.engine != null else null
+	if force or slots != _grant_slots or weapon != _grant_weapon or hands != _grant_hands \
+			or assigned != _grant_loadout or not is_same(stats, _grant_stats):
+		_grant_slots = slots
+		_grant_weapon = weapon
+		_grant_hands = hands
+		_grant_loadout = assigned.duplicate()
+		_grant_stats = stats
+		_paint_grants(runner.hud_states())
+		return
+	var stamina := float(_body.stamina)
+	var cooldowns: PackedFloat32Array = runner.cooldowns
+	for index in _grant_states.size():
+		var grant: Dictionary = _grant_states[index]
+		if not grant.is_empty():
+			var remaining := cooldowns[index] if index < cooldowns.size() else 0.0
+			_ability_tiles[index].update_combat(runner.active and grant.id == runner.active_id, remaining,
+				stamina >= float(grant.stamina_cost))
+
+
+func _paint_grants(states: Array) -> void:
+	_grant_states = states
+	_resize_hotbar(maxi(states.size(), AbilityRules.SLOT_COUNT))
+	for index in _live_tiles:
+		_ability_tiles[index].update_state(states[index] if index < states.size() else {})
+
+
+func _resize_hotbar(count: int) -> void:
+	_hotbar.visible = count > 0
+	for index in range(count, _live_tiles):
+		_ability_tiles[index].visible = false
+	_live_tiles = count
 
 func _refresh_squad() -> void:
-	if _squad_box == null or _warband == null:
+	if _squad_box == null:
 		return
-	# The squad is the field: a name waiting in the reserve has no body to show.
+	# Reconcile membership/order only on a campaign or possession change. Keep
+	# live references for health mirroring (it doesn't emit Warband.changed).
 	var ids: Array[int] = []
-	for merc_id in _warband.roster.ids():
-		if not _warband.roster.is_reserve(merc_id):
-			ids.append(merc_id)
+	if _warband != null:
+		for record in _warband.roster.records():
+			if not bool(record.get("reserve", false)):
+				ids.append(int(record.id))
 	# A body that left the field (or was finished) loses its row at once; the
 	# rest are kept and painted where they stand. The rows carry textures now, so
 	# a band taking hits must not rebuild them frame after frame.
@@ -724,12 +817,16 @@ func _refresh_squad() -> void:
 		var merc_id := ids[index]
 		if not _rows.has(merc_id):
 			_rows[merc_id] = _make_row(merc_id)
-		_squad_box.move_child(_rows[merc_id]["root"], index)
-		_apply_row(merc_id)
+		var row: Dictionary = _rows[merc_id]
+		if row.root.get_index() != index:
+			_squad_box.move_child(row.root, index)
+		row.record = _warband.roster.find(merc_id)
+		_apply_row_identity(row, merc_id)
+		_update_row_vitals(row)
 	# How the band picks its fights - the state, not the key: O is where it moves.
-	var mode := str(_warband.get("party_mode")) if _warband.get("party_mode") != null else ""
+	var mode := str(_warband.party_mode) if _warband != null else ""
 	if _party_label != null:
-		_party_label.text = ("PARTY  %s" % mode.to_upper()) if not mode.is_empty() else ""
+		_party_label.text = ("Stance   ·   " + mode.capitalize()) if not mode.is_empty() else ""
 		_party_label.visible = not mode.is_empty()
 
 
@@ -744,7 +841,7 @@ func _make_row(merc_id: int) -> Dictionary:
 
 	var badge := TextureRect.new()
 	badge.name = "Badge"
-	badge.custom_minimum_size = Vector2(18, 18)
+	badge.custom_minimum_size = Vector2(24, 24)
 	badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	badge.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -757,15 +854,15 @@ func _make_row(merc_id: int) -> Dictionary:
 	cell.custom_minimum_size = Vector2(54, 0)
 	cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(cell)
-	var name_label := _text(cell, "", 12, BONE)
+	var name_label := _text(cell, "", 18, BONE)
 	name_label.name = "Title"
 	name_label.add_theme_font_override("font", Ledger.FONT_DISPLAY)
-	var style_label := _text(cell, "", 8, DISPOSITION_INK)
+	var style_label := _text(cell, "", 13, DISPOSITION_INK)
 	style_label.name = "Disposition"
 
 	var bar := ProgressBar.new()
 	bar.name = "Health"
-	bar.custom_minimum_size = Vector2(28, 6)
+	bar.custom_minimum_size = Vector2(28, 8)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.show_percentage = false
@@ -776,42 +873,40 @@ func _make_row(merc_id: int) -> Dictionary:
 	bar.add_theme_stylebox_override("fill", _meter_fill(HEALTH_FILL))
 	root.add_child(bar)
 
-	var state := _text(root, "", 8, BONE_DIM)
+	var state := _text(root, "", 14, BONE_DIM)
 	state.name = "State"
 	state.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	state.custom_minimum_size = Vector2(38, 0)
 	return {"root": root, "badge": badge, "name": name_label, "style": style_label,
-		"bar": bar, "state": state, "signature": ""}
+		"bar": bar, "state": state, "health_state": -1, "percent": -1}
 
 
-## Paint one row from the record. Everything is read off the roster, so the row
-## and the squad's own brain cannot disagree about how a body fights or what it
-## has left; the strings are only rewritten when the fact behind them moves.
-func _apply_row(merc_id: int) -> void:
-	var row: Dictionary = _rows.get(merc_id, {})
-	if row.is_empty():
-		return
-	var record: Dictionary = _warband.roster.find(merc_id)
-	if record.is_empty():
-		return
+func _apply_row_identity(row: Dictionary, merc_id: int) -> void:
+	var record: Dictionary = row.record
+	var name_label: Label = row.name
+	name_label.text = str(record.get("name", "?"))
+	var active := merc_id == _merc_id
+	var badge: TextureRect = row.badge
+	if row.get("active") != active:
+		row.active = active
+		name_label.add_theme_color_override("font_color", BRASS if active else BONE)
+		badge.modulate = Color.WHITE if active else Color(0.86, 0.84, 0.80, 0.86)
+	var style := Contracts.disposition_id(record.get("disposition", ""))
+	if row.get("disposition") != style:
+		row.disposition = style
+		(row.style as Label).text = Contracts.disposition_label(style)
+		badge.texture = Ledger.icon_small(str(DISPOSITION_BADGE.get(style, "blade")))
+
+
+func _update_row_vitals(row: Dictionary) -> void:
+	var record: Dictionary = row.record
 	var state := int(record.get("state", Contracts.HealthState.DEAD))
 	var max_hp := maxf(1.0, float(record.get("max_health", 1.0)))
 	var health := clampf(float(record.get("health", 0.0)), 0.0, max_hp)
-	var percent := int(round(health / max_hp * 100.0))
-	var style := str(_warband.roster.disposition_of(merc_id))
-	var active := merc_id == _merc_id
-	var signature := "%d|%d|%s|%s" % [state, percent, style, active]
-	if signature != str(row.get("signature", "")):
-		row["signature"] = signature
-		var name_label: Label = row["name"]
-		name_label.text = str(record.get("name", "?"))
-		name_label.add_theme_color_override("font_color", BRASS if active else BONE)
-		(row["style"] as Label).text = Contracts.disposition_label(style)
-		var badge: TextureRect = row["badge"]
-		badge.texture = Ledger.icon_small(str(DISPOSITION_BADGE.get(style, "blade")))
-		# The body the soul is inside is the one row that is lit.
-		badge.modulate = Color.WHITE if active else Color(0.86, 0.84, 0.80, 0.86)
-		var state_label: Label = row["state"]
+	var state_label: Label = row.state
+	if state != row.health_state:
+		row.health_state = state
+		row.percent = -1
 		match state:
 			Contracts.HealthState.DOWNED:
 				state_label.text = "DOWNED"
@@ -820,11 +915,17 @@ func _apply_row(merc_id: int) -> void:
 				state_label.text = "DEAD"
 				state_label.add_theme_color_override("font_color", DEAD_INK)
 			_:
-				state_label.text = "%d%%" % percent
 				state_label.add_theme_color_override("font_color", BONE_DIM)
-	var bar: ProgressBar = row["bar"]
-	bar.max_value = max_hp
-	bar.value = health
+	var bar: ProgressBar = row.bar
+	if state == Contracts.HealthState.ALIVE:
+		var percent := roundi(health / max_hp * 100.0)
+		if percent != row.percent:
+			row.percent = percent
+			state_label.text = "%d%%" % percent
+	if bar.max_value != max_hp:
+		bar.max_value = max_hp
+	if bar.value != health:
+		bar.value = health
 
 
 # --- the bust --------------------------------------------------------------
@@ -833,8 +934,7 @@ func _apply_row(merc_id: int) -> void:
 ##
 ## The portrait is a second `Archer` in its own SubViewport, so it is built for
 ## the body currently inside the soul and re-dressed only when that body or its
-## kit changes: `set_body` and `Warband.changed` are the only callers, and the
-## signature below makes the second of those free for a purse or an arrow.
+## kit changes, not when a campaign notification just moved the purse.
 func _refresh_portrait() -> void:
 	if _portrait == null:
 		return
@@ -843,7 +943,7 @@ func _refresh_portrait() -> void:
 		and DisplayServer.get_name() != "headless"
 	if not dress:
 		_portrait.visible = false
-		_portrait_sig = ""
+		_portrait_merc = -1
 		_portrait_state = -2
 		if _portrait_eye != null:
 			_portrait_eye.visible = true
@@ -852,12 +952,10 @@ func _refresh_portrait() -> void:
 	if _portrait_eye != null:
 		_portrait_eye.visible = false
 	var gear: Dictionary = _warband.roster.equipped_of(_merc_id)
-	var signature := "%d|" % _merc_id
-	for slot in Contracts.SLOT_ORDER:
-		signature += "%s," % str(gear.get(slot, ""))
-	if signature == _portrait_sig:
+	if _portrait_merc == _merc_id and _portrait_gear == gear:
 		return
-	_portrait_sig = signature
+	_portrait_merc = _merc_id
+	_portrait_gear = gear
 	var armor := {}
 	for slot in ArmorData.SLOTS:
 		armor[slot] = ArmorData.set_of_item(str(gear.get(slot, "")))
@@ -918,10 +1016,11 @@ func _chip_style(key: String) -> StyleBoxTexture:
 func set_aggro(entries: Array) -> void:
 	if _aggro_label == null:
 		return
-	# The common case, every frame of a walk with nothing fighting: nothing to
-	# paint and nothing was painted. Skipped before any string is built.
-	if entries.is_empty() and _aggro_ids.is_empty() and _aggro_label.text.is_empty():
+	# The world may report the same standing fight for many simulation steps.
+	# The text (including its rounded distance) and the banner are unchanged.
+	if entries == _aggro_report:
 		return
+	_aggro_report = entries.duplicate(true)
 	var engaged: Array[int] = []
 	var named: Dictionary = {}
 	for entry in entries:
@@ -945,7 +1044,7 @@ func set_aggro(entries: Array) -> void:
 	for merc_id in _aggro_ids:
 		if not engaged.has(merc_id):
 			left.append(merc_id)
-	var was_named := _aggro_names.duplicate()
+	var was_named := _aggro_names
 	_aggro_ids = engaged
 	_aggro_names = named
 	_aggro_label.text = _aggro_text(entries, engaged, named)
@@ -1045,21 +1144,24 @@ func _roster_id_for(body) -> int:
 	return -1
 
 
-## The crosshair itself: four arms around a dot, drawn at the centre of whatever
-## the control covers. It is a plain `Control` with its own `_draw`, so it costs a
-## handful of lines a frame and never touches the panels above it.
+## Ranged hands get open sights; melee keeps just the aim bead so a blade's
+## target and a lootable corpse are still addressable. In both cases the
+## centre is exactly the projection used by the possession camera.
 class Reticle extends Control:
-	const RETICLE_ARM := 9.0
-	const RETICLE_GAP := 4.0
-	const RETICLE_WIDTH := 2.0
-	const RETICLE_COLOR := Color(0.93, 0.89, 0.82, 0.92)
-	const RETICLE_DOT := 1.6
+	const INK := Color("181614c8")
+	const IVORY := Color("f3ebd7")
+	var _sights := false
+
+	func set_sights(ranged: bool) -> void:
+		if ranged != _sights:
+			_sights = ranged
+			queue_redraw()
 
 	func _draw() -> void:
-		var centre: Vector2 = size * 0.5
-		var arm := RETICLE_ARM
-		var gap := RETICLE_GAP
-		for axis in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-			draw_line(centre + axis * gap, centre + axis * (gap + arm),
-				RETICLE_COLOR, RETICLE_WIDTH, true)
-		draw_circle(centre, RETICLE_DOT, RETICLE_COLOR)
+		var centre := size * 0.5
+		if _sights:
+			for axis: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				draw_line(centre + axis * 5, centre + axis * 12, INK, 3.0, true)
+				draw_line(centre + axis * 5, centre + axis * 12, IVORY, 1.2, true)
+		draw_circle(centre, 2.8, INK, true, -1.0, true)
+		draw_circle(centre, 1.5, IVORY, true, -1.0, true)

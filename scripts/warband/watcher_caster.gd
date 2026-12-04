@@ -88,7 +88,8 @@ func _pick_variant() -> Dictionary:
 	var out: Dictionary = super._pick_variant()
 	out["name"] = "Hollow Caster"
 	out["tint"] = Color(1.12, 1.00, 1.35)
-	out["scale"] = 0.98
+	# Keep the build of the chosen creature. The violet and club identify the
+	# caster; putting every runt and every root on a 0.98 silhouette erased it.
 	out["main"] = "club_makeshift"
 	out["swing"] = SWING_OVERHEAD
 	out["armor"] = "makeshift"

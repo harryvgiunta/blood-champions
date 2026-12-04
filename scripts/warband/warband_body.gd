@@ -4,6 +4,7 @@ extends CharacterBody3D
 signal fired(slot: int, origin: Vector3, direction: Vector3, speed: float, charge: float)
 signal thrown_weapon(slot: int, origin: Vector3, direction: Vector3, speed: float, charge: float, weapon: String, weapon_index: int)
 signal killed(slot: int, source: int)
+signal consume_completed(kind: String)
 # Ghost of the Warband: a lethal blow that overkills by at most the contract's
 # 10% knocks the body DOWNED instead of killing it. These bracket that state so
 # the HUD, the crawl and the revive channel never have to poll for it.
@@ -26,12 +27,13 @@ const BloodyFeet = preload("res://scripts/bloody_feet.gd")
 const FootstepsScript = preload("res://scripts/audio/footsteps.gd")
 const VoiceEmitterScript = preload("res://scripts/audio/voice_emitter.gd")
 const BleedDrip = preload("res://scripts/warband/bleed_drip.gd")
-const Geo = preload("res://scripts/geo.gd")
+const CONTACT_SHADER = preload("res://scripts/world/shaders/warband_contact.gdshader")
 const DodgeRoll = preload("res://scripts/dodge_roll.gd")
+const AirJump = preload("res://scripts/warband/air_jump_state.gd")
 const DodgeStep = preload("res://scripts/dodge_step.gd")
 const RunningSlide = preload("res://scripts/running_slide.gd")
 const CoverMovement = preload("res://scripts/cover_movement.gd")
-## The colour a body is known by: its name plate and the ring under its feet. The
+## The colour a body is known by: its name plate and the accent under its feet. The
 ## same four are used wherever a player has to tell one body - or one chest - from
 ## another, so "mine is the teal one" is a rule a party learns once.
 const RING_COLOURS := [Color("70c4cb"), Color("e4a75f"), Color("bfa1dc"),
@@ -89,7 +91,11 @@ var weapon_blood := 0.0
 var alive := true
 ## The arena run this body is fighting, when one is on (`RoguelitePlayer`). Null
 ## in the campaign: every hook below is a no-op on the wood's own rules.
-var roguelite = null
+var roguelite = null:
+	set(value):
+		if value != roguelite:
+			roguelite = value
+			_reset_flight()
 ## True once a run's Speed kit has been written into this body's roll, step and
 ## slide, so the campaign's own constants are put back the frame the run ends.
 var _movement_tuned := false
@@ -159,6 +165,11 @@ var is_local := false
 ## one, a word over a kill, and the moans of a body bleeding on the ground.
 var voice_id := "player"
 var _voice: VoiceEmitter
+static var _contact_plane: PlaneMesh
+static var _contact_inks: Dictionary = {}
+var _mark_style := -2
+var _label_hp := -1
+var _label_name := ""
 ## True on the one peer that owns this body over the wire: it integrates its
 ## own movement immediately and reconciles against the host's acknowledgements.
 var predicting := false
@@ -166,6 +177,15 @@ var spawn_point := Vector3.ZERO
 var move_direction := Vector2.ZERO
 var run_requested := false
 var jump_requested := false
+var air := AirJump.new()
+# A guest's key-down goes on one numbered movement frame (and its redundant
+# copies), never also on the independent reliable action channel.
+var _next_jump := AirJump.Edge.NONE
+var _flight_epoch := 0
+var _last_contact_position := Vector3.INF
+var _support := KinematicCollision3D.new()
+var _ack_air := 0
+var _ack_roll := Vector4.ZERO
 var stamina := Stamina.MAX
 var max_stamina := Stamina.MAX
 ## Worn trinket kit and its summed modifiers (see `TrinketStats`).
@@ -177,6 +197,8 @@ var trinket_stats: Dictionary = {}
 var ward_seconds := 0.0
 var ward_absorb := 0.5
 var ward_stamina_scale := 2.0
+const WARD_IDS := ["energy_shield", "focus", "stone_skin", "ember_ward"]
+var _ward_style := 0
 var _exhausted := false
 var consume_kind := ""
 var _consume_elapsed := 0.0
@@ -193,7 +215,8 @@ var input_age := 0.0
 var _body_layer := -1
 var _body_mask := -1
 var _label: Label3D
-var _ground_ring: MeshInstance3D
+var _contact_mark: MeshInstance3D
+var _contact_ray: RayCast3D
 var _received_pose := false
 var _last_snapshot_tick := -1
 var _gear_bits := -1
@@ -337,20 +360,8 @@ func _ready() -> void:
 	add_child(dodge)
 	slide = RunningSlide.new()
 	add_child(slide)
-	_label = Label3D.new()
-	_label.position.y = 2.3 * body_scale()
-	_label.font_size = 36
-	_label.pixel_size = 0.006
-	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_label.no_depth_test = true
-	add_child(_label)
-	_label.modulate = RING_COLOURS[slot % RING_COLOURS.size()]
-	var circle := TorusMesh.new()
-	circle.inner_radius = 0.38
-	circle.outer_radius = 0.43
-	circle.rings = 24
-	circle.ring_segments = 6
-	_ground_ring = Geo.mesh_node(self,circle,Geo.material(RING_COLOURS[slot % RING_COLOURS.size()]),Vector3(0,0.025,0))
+	slide.setup_contacts(collider)
+	_build_body_marks()
 	# Built and parked with the body: the drop carries its own drip, and no scene
 	# has to know that it does.
 	_bleed_drip = BleedDrip.new()
@@ -373,6 +384,10 @@ func configure(owner_id: int, player_name: String, spawn: Vector3) -> void:
 ## the prediction ring all belong to the owner that left. Two machines need
 ## not start their counters anywhere near one another.
 func reset_network_frames() -> void:
+	_reset_flight()
+	# A released body must not finish the old soul's damaging slide.
+	if slide != null:
+		slide.reset()
 	_prediction.clear()
 	_pending_seq = -1
 	_pending_state = {}
@@ -386,11 +401,37 @@ func reset_network_frames() -> void:
 	frame_driven = false
 	view_tick = -1
 
+func _reset_flight() -> void:
+	air.reset()
+	_last_contact_position = Vector3.INF
+	jump_requested = false
+	_next_jump = AirJump.Edge.NONE
+	if roll != null:
+		roll.reset()
+	if authoritative:
+		_flight_epoch += 1
+
+func _flight_word() -> int:
+	return (_flight_epoch << 8) | air.pack()
+
+func _move_flight() -> void:
+	# CharacterBody caches its previous floor inside move_and_slide(). After
+	# restoring an airborne ACK that cached floor may belong to a later tick:
+	# don't let its half-metre slope snap invent a landing below the capsule.
+	var snap := floor_snap_length
+	if not air.grounded and is_on_floor():
+		floor_snap_length = 0.0
+	move_and_slide()
+	floor_snap_length = snap
+	air.after_move(is_on_floor())
+	_last_contact_position = position
+
 ## Stand the body up fresh at its spawn point: full pools, no stance and no
 ## prediction history. `configure()` calls it, and so does a fixture that reuses
 ## a body.
 func revive() -> void:
 	position = spawn_point + Vector3(0,0.08,0)
+	rig.cut_locomotion()
 	_timeline.reset_to(position)
 	_timeline_ready = false
 	_predicted_last = false
@@ -534,6 +575,7 @@ func enter_downed(source_id: int = -1) -> void:
 	if downed or not alive:
 		return
 	health = 0.0
+	_reset_flight()
 	downed = true
 	health_state = WarbandContracts.HealthState.DOWNED
 	downed_seconds = 0.0
@@ -569,6 +611,7 @@ func enter_downed(source_id: int = -1) -> void:
 func revive_from_downed(fraction: float = WarbandContracts.REVIVE_HEALTH_FRACTION) -> void:
 	if not downed or not alive:
 		return
+	_reset_flight()
 	downed = false
 	downed_seconds = 0.0
 	downed_by = -1
@@ -633,6 +676,14 @@ func crawl_step(point: Vector3, speed: float, delta: float) -> void:
 		velocity.x = 0.0
 		velocity.z = 0.0
 		return
+	if not is_on_floor():
+		# A newly placed body has no cached floor yet. A real floor snap
+		# establishes support; it cannot drag a falling body across a gap.
+		if velocity.y < 0.0:
+			return
+		apply_floor_snap()
+		if not is_on_floor():
+			return
 	travel = travel / distance * step_length
 	# `move_and_slide` advances by `velocity * delta`, so the velocity that
 	# produces exactly this frame's step is the step over the frame's delta.
@@ -648,6 +699,7 @@ func crawl_step(point: Vector3, speed: float, delta: float) -> void:
 ## the same way whatever put it down.
 func _die(source_id: int, severed := Vector3.ZERO, damage := 0.0) -> void:
 	health = 0.0
+	_reset_flight()
 	alive = false
 	downed = false
 	downed_seconds = 0.0
@@ -704,10 +756,20 @@ func try_ability(slot: int = 0) -> Dictionary:
 	return ability.activate(slot)
 
 func press_jump(roll_requested: bool) -> void:
-	var grounded := is_on_floor()
-	peek_requested = false
-	if not alive or downed or not cover.prepare_jump():
+	if not alive or downed or consume_kind != "" or combat.stagger_time > 0.0:
 		return
+	# A stage hand-off can move the root between two moves. CharacterBody's
+	# contact flag still describes the old ground until the next collision.
+	if air.grounded and not position.is_equal_approx(_last_contact_position):
+		if not test_move(global_transform, Vector3.DOWN * 0.02, _support) \
+				or _support.get_normal().dot(up_direction) < cos(floor_max_angle):
+			air.reset()
+	_sync_air_capacity()
+	if not air.can_jump() or (air.grounded and roll.active) or roll.takeoff_pending:
+		return
+	if not cover.prepare_jump():
+		return
+	peek_requested = false
 	_exposure_tick = -1
 	# A leap ends the cover latch, the throw and the cover attack, but never the
 	# hands or the guard: a body that jumps with a bow drawn, a skill under way
@@ -715,16 +777,34 @@ func press_jump(roll_requested: bool) -> void:
 	# again on the way down.
 	combat.stop_for_airborne()
 	dodge.reset()
-	jump_requested = roll.press_jump(Vector3(move_direction.x,0,move_direction.y),-rig.global_basis.z,grounded,roll_requested) or jump_requested
-	if jump_requested or roll.active:
-		slide.reset()
-		rig.set_slide(-1.0,Vector3.FORWARD)
+	_arm_takeoff(roll_requested, move_direction, -rig.global_basis.z)
+	slide.reset()
+	rig.set_slide(-1.0,Vector3.FORWARD)
 	if roll.active:
-		jump_requested = false
 		# A committed roll takes the feet: the string is dropped (the controller
 		# brings it back while the button is held) and the guard ends, but a blade
 		# already swinging keeps its clock.
 		combat.stop(true)
+
+func _sync_air_capacity() -> void:
+	if authoritative:
+		air.capacity = clampi(int(roguelite_movement().get("air_jumps", 0)), 0,
+			AirJump.MAX_EXTRA) if roguelite != null else 0
+
+func _arm_takeoff(roll_requested: bool, motion: Vector2, facing: Vector3) -> void:
+	if not air.can_jump():
+		return
+	if air.grounded and roll_requested:
+		if not roll.active:
+			roll.reset()
+			roll.press_jump(Vector3(motion.x, 0, motion.y), facing, air.grounded, true)
+		jump_requested = false
+	elif not (air.grounded and roll.active):
+		# The ground flip carries its original takeoff. A distinct paid kick
+		# can open the tucked body early; neither press buys a second roll.
+		if roll.active:
+			roll.reset()
+		jump_requested = true
 
 func set_block(pressed: bool, forward: Vector3) -> void:
 	if not authoritative or not alive or downed:
@@ -776,6 +856,7 @@ func note_attacker(attacker: Node3D) -> void:
 		struck_by.emit(attacker)
 
 func receive_melee(amount: float, source_id: int, attacker_position: Vector3, headshot: bool = false) -> int:
+	DamageNumbers.begin_hit(self)
 	# The note is this blow's alone: it is spent here whether the blow lands, is
 	# turned, or never resolves at all, so it can never reach a later hit.
 	var strike := _strike_class
@@ -841,10 +922,12 @@ func stagger(seconds: float) -> void:
 func teleport_to(point: Vector3, yaw: float) -> void:
 	if not authoritative:
 		return
+	slide.reset()
 	global_position = point
 	velocity = Vector3.ZERO
 	_timeline.reset_to(point,Vector3.ZERO,yaw)
 	if is_instance_valid(rig):
+		rig.cut_locomotion()
 		rig.global_basis = Basis(Vector3.UP, yaw)
 
 func try_step(direction: Vector3) -> bool:
@@ -934,12 +1017,13 @@ func set_crouch(requested: bool) -> void:
 	if not requested:
 		slide.reset()
 		rig.set_slide(-1.0,Vector3.FORWARD)
-	if not alive or not is_on_floor() or roll.active:
+	if not alive or downed or not is_on_floor() or roll.active:
 		return
 	if requested and ability.active:
 		return
 	if requested and not cover.crouch_requested:
-		var sprinting: bool = run_requested and not _exhausted and stamina > 1 and move_direction.length_squared() > 0.01
+		var sprinting: bool = _last_running and run_requested and not dodge.active and not jump_requested \
+			and not _exhausted and stamina > 1 and move_direction.length_squared() > 0.01
 		if slide.try_start(self,cover,sprinting,roll.active):
 			return
 	cover.crouch_requested = requested
@@ -1026,7 +1110,7 @@ func apply_trinkets(kit: Dictionary) -> void:
 ## the attacker exists in the same call as the victim. The necklace's attack-side
 ## procs (`Trigger.HIT`) roll from here and nowhere else.
 func note_attack_landed(target: Node3D, hand: String = "",
-		landed: float = 0.0, crit: bool = false) -> void:
+		landed: float = 0.0, crit: bool = false, direct_reach: float = 0.0) -> void:
 	# Only the body that owns its own simulation deals damage at all, so only it
 	# may roll an attack-side proc: a replica rolling its own die would lay a
 	# second poison on a body the host already poisoned.
@@ -1036,7 +1120,7 @@ func note_attack_landed(target: Node3D, hand: String = "",
 		return
 	# The arena's on-melee-hit chain: the same landed blow, a second consumer.
 	if roguelite != null:
-		roguelite.melee_hit(target, hand, landed, crit)
+		roguelite.melee_hit(target, hand, landed, crit, direct_reach)
 
 
 ## The arena's reading of one committed cut: the damage the mods make of it, and
@@ -1099,7 +1183,7 @@ func quick_strike(hand: String, rate: float) -> bool:
 	if began:
 		var parent := get_parent() as Node3D
 		if parent != null:
-			AbilityFx.blade_trail(parent, rig, 0.16)
+			AbilityFx.blade_trail(parent, rig, 0.16, AbilityFx.STEEL, hand)
 	return began
 
 
@@ -1108,11 +1192,19 @@ func _sync_trinket_limits() -> void:
 		return
 	trinkets = rig.trinkets.duplicate()
 	trinket_stats = rig.trinket_stats.duplicate()
-	max_health = TrinketStats.max_health(MAX_HEALTH, trinket_stats)
+	max_health = roguelite.health_pool() if roguelite != null \
+		else TrinketStats.max_health(MAX_HEALTH, trinket_stats)
 	max_stamina = TrinketStats.max_stamina(Stamina.MAX, trinket_stats)
 	health = minf(health, max_health)
 	stamina = minf(stamina, max_stamina)
 	combat.stagger_scale = TrinketStats.stagger_scale(trinket_stats)
+
+## Shared by the player's channel and a squadmate's actual completed binding.
+## Only a completion produces a receipt. The receiver never applies a heal.
+func show_medicine_completion(kind: String) -> void:
+	AbilitySignatures.consume(get_parent() as Node3D, rig, kind)
+	consume_completed.emit(kind)
+
 
 ## Start the Energy Shield ward from a successful activation.
 func start_ward(definition: Dictionary) -> void:
@@ -1122,7 +1214,8 @@ func start_ward(definition: Dictionary) -> void:
 	ward_seconds = float(effect.get("seconds", 60.0))
 	ward_absorb = clampf(float(effect.get("absorb", 0.5)), 0.0, 1.0)
 	ward_stamina_scale = maxf(1.0, float(effect.get("stamina_scale", 2.0)))
-	rig.set_ward(true)
+	_ward_style = maxi(0, WARD_IDS.find(definition.get("id", "energy_shield")))
+	rig.set_ward(true, WARD_IDS[_ward_style])
 
 ## Returns the damage that still reaches health after the ward's swap.
 func _absorb_with_ward(applied: float) -> float:
@@ -1156,7 +1249,7 @@ func pay_cost(fraction: float) -> float:
 	if paid <= 0.0:
 		return 0.0
 	health = maxf(0.0, health - paid)
-	DamageNumbers.spawn(get_parent(),global_position,paid,"self" if is_local else "hit",false,false)
+	DamageNumbers.spawn(self, get_aim_position(), paid, is_local)
 	return paid
 
 ## A campaign body dies by the ground, never by the blow: a lethal hit leaves it
@@ -1164,6 +1257,7 @@ func pay_cost(fraction: float) -> float:
 ## a body that does die keeps its corpse where it fell.
 func take_damage(amount: float, source_id: int, headshot: bool = false, react: bool = true,
 		weapon_class: String = "") -> void:
+	DamageNumbers.begin_hit(self)
 	if god_mode:
 		return
 	if not authoritative or not alive or source_id == slot:
@@ -1209,7 +1303,7 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 	# Nothing here re-derives the threshold.
 	var outcome: Dictionary = DownedRules.resolve(health, max_health, applied)
 	health = maxf(0.0, float(outcome.health))
-	DamageNumbers.spawn(get_parent(),global_position,applied,"self" if is_local else "hit",headshot,health <= 0.0)
+	DamageNumbers.spawn(self, get_aim_position(), applied, is_local, headshot, "DOWN" if health <= 0.0 else "")
 	BloodFx.wound(self,rig,get_aim_position(),applied,headshot,health <= 0,1.0)
 	if react:
 		var seconds: float = combat.stagger_from_damage(applied,max_health,strike)
@@ -1299,7 +1393,7 @@ func _advance_consumable(delta: float) -> void:
 				# The channel's last tick is the beat the player was waiting for:
 				# the binding knot closes, the draught goes down. Presentation
 				# only, drawn by the shared signature table against the rig.
-				AbilitySignatures.consume(get_parent() as Node3D, rig, kind)
+				show_medicine_completion(kind)
 				if roguelite != null and roguelite.blocks_passive_healing():
 					return
 				if kind == "bandage":
@@ -1386,6 +1480,13 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		# it stays exactly where it fell, so the squad can stand over it and
 		# hold the revive channel.
 		if authoritative:
+			# A fall or a mid-air knockdown must still reach actual support.
+			# Crawl moves only after landing, so gravity is integrated once.
+			if not is_on_floor():
+				velocity.x = 0.0
+				velocity.z = 0.0
+				velocity.y -= AirJump.GRAVITY * delta
+				move_and_slide()
 			# CrawlToSafety reads this tick's intent after the body step. Leaving
 			# these in the queue both froze the crawl and replayed it as a walk on revive.
 			if _consume_input_frame():
@@ -1425,7 +1526,7 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 			jump_requested = false
 			peek_requested = false
 			combat.stop_block()
-	roll.advance(delta,is_on_floor())
+	roll.advance(delta,air.grounded)
 	dodge.advance(delta,is_on_floor())
 	if authoritative:
 		ability.advance(delta)
@@ -1460,6 +1561,9 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 	else:
 		Perf.begin("body.move")
 		var motion := _resolve_motion(delta,simulation_tick)
+		if predicting and not _prediction.records.is_empty():
+			_prediction.records[-1]["motion"] = motion
+			_prediction.records[-1]["dt"] = delta
 		_integrate(delta,motion,actors)
 		# The model trails a correction by a few frames while the body is exact.
 		# Both the predicting peer and the authority pose their rig here.
@@ -1507,9 +1611,12 @@ func _tune_movement() -> void:
 		slide.duration = RunningSlide.DURATION
 		slide.start_speed = RunningSlide.START_SPEED
 		slide.end_speed = RunningSlide.END_SPEED
+		slide.contact_damage = 0.0
 		return
 	_movement_tuned = true
 	var kit: Dictionary = roguelite_movement()
+	if authoritative:
+		air.capacity = clampi(int(kit.get("air_jumps", 0)), 0, AirJump.MAX_EXTRA)
 	var step_distance := float(kit.get("step_distance", 0.0))
 	var step_speed := float(kit.get("step_speed", 0.0))
 	var step_recovery := float(kit.get("step_recovery", 0.0))
@@ -1533,6 +1640,7 @@ func _tune_movement() -> void:
 	var slide_scale := maxf(0.2, 1.0 + slide_speed)
 	slide.start_speed = RunningSlide.START_SPEED * slide_scale
 	slide.end_speed = RunningSlide.END_SPEED * slide_scale
+	slide.contact_damage = float(kit.get("slide_damage", 0.0))
 
 
 ## Resolve one physics tick's locomotion identically on the host and the owner.
@@ -1582,12 +1690,9 @@ func _resolve_motion(delta: float, simulation_tick: int) -> Dictionary:
 	if dodge.active:
 		var step_velocity: Vector3 = dodge.velocity()
 		committed = step_velocity
-	if roll.active:
-		committed = roll.velocity()
 	var record := {"dir": Vector2(direction.x,direction.z), "speed": walk_speed,
 		"replace": committed, "cap": 0.0,
-		"separation": not was_in_cover and not roll.active,
-		"jump": jump_requested, "takeoff": roll.takeoff_pending}
+		"separation": not was_in_cover}
 	_last_running = running
 	if ability.active:
 		# Committed travel replaces the walk while it lasts. Every other beat of
@@ -1596,12 +1701,15 @@ func _resolve_motion(delta: float, simulation_tick: int) -> Dictionary:
 		var ability_velocity: Vector3 = ability.velocity()
 		if not ability_velocity.is_zero_approx():
 			record["replace"] = ability_velocity
+			record["skill_travel"] = true
 		else:
 			record["cap"] = walk_speed
 	return record
 
-func _integrate(delta: float, record: Dictionary, actors: Array) -> void:
+func _integrate(delta: float, record: Dictionary, actors: Array, replay := false) -> void:
 	var committed: Variant = record.get("replace")
+	if roll.active and not record.get("skill_travel", false):
+		committed = roll.velocity()
 	if committed != null:
 		var fixed: Vector3 = committed
 		velocity.x = fixed.x
@@ -1611,7 +1719,7 @@ func _integrate(delta: float, record: Dictionary, actors: Array) -> void:
 		var walk_speed := float(record.get("speed",WALK_SPEED))
 		velocity.x = move_toward(velocity.x,aim_direction.x*walk_speed,35*delta)
 		velocity.z = move_toward(velocity.z,aim_direction.y*walk_speed,35*delta)
-	if bool(record.get("separation",false)):
+	if bool(record.get("separation",false)) and not roll.active:
 		var separation := _separation_velocity(actors)
 		velocity.x += separation.x
 		velocity.z += separation.z
@@ -1620,24 +1728,27 @@ func _integrate(delta: float, record: Dictionary, actors: Array) -> void:
 		var walked := Vector2(velocity.x,velocity.z).limit_length(cap)
 		velocity.x = walked.x
 		velocity.z = walked.y
-	if bool(record.get("jump",false)):
-		velocity.y = 7.0
-	elif is_on_floor():
-		velocity.y = -1.0
+	if jump_requested and air.can_jump():
+		if not air.grounded and not replay:
+			rig.relaunch_air_pose()
+		velocity.y = air.launch()
+	elif roll.takeoff_pending and air.grounded:
+		velocity.y = AirJump.ROLL_LIFT
 	else:
-		velocity.y -= 20*delta
-	if bool(record.get("takeoff",false)):
-		velocity.y = maxf(velocity.y,6.0)
+		velocity.y = air.falling(velocity.y, delta)
 	jump_requested = false
 	roll.takeoff_pending = false
 	var before := position
-	move_and_slide()
+	_move_flight()
 	if authoritative and ability.active:
 		_sweep_ability_path()
 	position.x = clampf(position.x,-bounds,bounds)
 	position.z = clampf(position.z,-bounds,bounds)
 	var actual := (position-before)/maxf(delta,0.0001)
-	slide.after_move(self,actual)
+	if not replay:
+		if authoritative and alive and not downed and slide.active and slide.contact_damage > 0.0:
+			slide.sweep_contacts(self, before, bounds, slot)
+		slide.after_move(self,actual)
 	_last_motion = actual
 
 ## Draws the model from its pre-correction pose to the corrected one. The body
@@ -1685,14 +1796,19 @@ func _commit_acknowledgement() -> void:
 	ack_seq = _pending_seq
 	ack_position = position
 	ack_velocity = velocity
+	_ack_air = _flight_word()
+	_ack_roll = _roll_baseline()
 	_pending_seq = -1
+
+func _roll_baseline() -> Vector4:
+	return Vector4(roll.direction.x, roll.direction.z, roll.progress, 1.0) if roll.active else Vector4.ZERO
 
 ## Host side of the movement stream: queue the client's simulated frame. The
 ## authority pops exactly one per tick in `_consume_input_frame()`, so the pose
 ## it acknowledges always belongs to the same numbered frame the client
 ## recorded, and the frames behind the newest fill any gap a lost datagram left.
 func accept_network_input(direction: Vector2, running: bool, seq: int = -1, view: int = -1,
-		history: Array = []) -> void:
+		history: Array = [], jump: int = 0) -> void:
 	if not direction.is_finite():
 		return
 	if view >= 0:
@@ -1712,13 +1828,14 @@ func accept_network_input(direction: Vector2, running: bool, seq: int = -1, view
 				continue
 			if not _input_queue.is_empty() and past <= int(_input_queue[-1].seq):
 				continue
-			_queue_input_frame(Vector2(entry[1]),bool(entry[2]),past)
+			_queue_input_frame(Vector2(entry[1]),bool(entry[2]),past,
+				int(entry[3]) if entry.size() >= 4 and typeof(entry[3]) == TYPE_INT else 0)
 		if not _input_queue.is_empty() and seq <= int(_input_queue[-1].seq):
 			return
-	_queue_input_frame(direction,running,seq)
+	_queue_input_frame(direction,running,seq,jump)
 
-func _queue_input_frame(direction: Vector2, running: bool, seq: int) -> void:
-	_input_queue.append({"dir": direction.limit_length(), "run": running, "seq": seq})
+func _queue_input_frame(direction: Vector2, running: bool, seq: int, jump: int) -> void:
+	_input_queue.append({"dir": direction.limit_length(), "run": running, "seq": seq, "jump": jump})
 	while _input_queue.size() > INPUT_QUEUE_LIMIT:
 		# A stalled or saturated stream: keep the freshest frames so the body
 		# follows the input the player is actually holding.
@@ -1737,26 +1854,32 @@ func _consume_input_frame() -> bool:
 ## settle the body, and the walk velocity is preserved so the next frame
 ## continues from the momentum the peer's own body has.
 func _hold_position(delta: float) -> void:
-	velocity.y = -1.0 if is_on_floor() else velocity.y-20.0*delta
+	velocity.y = air.falling(velocity.y,delta)
 	var held_x := velocity.x
 	var held_z := velocity.z
 	velocity.x = 0.0
 	velocity.z = 0.0
-	move_and_slide()
+	var before_y := position.y
+	_move_flight()
 	velocity.x = held_x
 	velocity.z = held_z
 	# The tick covered no ground, so the rig must not keep running on the spot:
 	# the pose presentation below reads this travel, and a held body with a
 	# running gait was the "stuck run" a peer saw on somebody else's body.
-	_last_motion = Vector3.ZERO
+	_last_motion = Vector3.UP * ((position.y - before_y) / maxf(delta, 0.0001))
 
 func _apply_input_frame(frame: Dictionary) -> void:
 	move_direction = frame.dir
 	run_requested = bool(frame.run)
 	input_age = 0.0
+	_apply_jump_word(int(frame.get("jump", 0)))
 	var seq := int(frame.seq)
 	if seq > ack_seq:
 		_pending_seq = seq
+
+func _apply_jump_word(word: int) -> void:
+	if word != 0 and (word >> 2) == _flight_epoch and (word & 3) in [AirJump.Edge.JUMP, AirJump.Edge.ROLL]:
+		press_jump((word & 3) == AirJump.Edge.ROLL)
 
 ## Sample the raw controls once, before sending or simulating them. Numbering
 ## belongs to input, not prediction: cover and the downed crawl still need new
@@ -1772,7 +1895,12 @@ func update_input(direction: Vector2, running: bool, view: int = -1) -> void:
 		# process, even after leaving and re-entering the very same body.
 		if _prediction.next_seq == 0:
 			_prediction.next_seq = Engine.get_physics_frames()
-		_prediction.push({"dir": move_direction, "run": running})
+		var word := ((_flight_epoch << 2) | _next_jump) if _next_jump != AirJump.Edge.NONE else 0
+		_prediction.push({"dir": move_direction, "run": running, "jump": word})
+		_next_jump = AirJump.Edge.NONE
+
+func latest_jump_word() -> int:
+	return int(_prediction.records[-1].jump) if not _prediction.records.is_empty() else 0
 
 func latest_prediction_seq() -> int:
 	return _prediction.latest_seq()
@@ -1786,7 +1914,10 @@ func input_history(count: int = INPUT_REDUNDANCY) -> Array:
 	var start := maxi(0,records.size() - maxi(count,0) - 1)
 	for index in range(start,records.size() - 1):
 		var record: Dictionary = records[index]
-		out.append([int(record.seq),Vector2(record.dir),bool(record.get("run",false))])
+		var entry := [int(record.seq), Vector2(record.dir), bool(record.get("run",false))]
+		if int(record.jump) != 0:
+			entry.append(int(record.jump))
+		out.append(entry)
 	return out
 
 ## Client-side mirror of the locomotion intents: the owning peer applies the
@@ -1799,7 +1930,7 @@ func predict_action(action: String, value: Variant) -> void:
 	match action:
 		"jump":
 			if typeof(value) == TYPE_BOOL:
-				press_jump(value)
+				_next_jump = AirJump.Edge.ROLL if value else AirJump.Edge.JUMP
 		"step":
 			if typeof(value) != TYPE_VECTOR3:
 				return
@@ -1838,14 +1969,22 @@ func _predict_body(delta: float, actors: Array) -> void:
 	var frame: Dictionary = _prediction.records[-1]
 	if frame.has("pos"):
 		return # No new input to predict.
+	if int(frame.jump) != 0:
+		frame["jump_unlocked"] = consume_kind == "" and combat.stagger_time <= 0.0
+		frame["facing"] = -rig.global_basis.z
+	_apply_jump_word(int(frame.get("jump", 0)))
 	step(delta,actors)
 	frame["pos"] = position
+	frame["air"] = _flight_word()
+	frame["vy"] = velocity.y
+	frame["roll"] = _roll_baseline()
 	# The owner's feet are its own: the wire's motion clock is the host's body,
 	# and a host that is holding a frame must not freeze the run this peer is
 	# actually making. Combat and ability clips still read the snapshot.
 	if prediction_active():
 		rig.set_locomotion(_last_motion,is_on_floor() and not roll.active,
 			Vector3(move_direction.x,0.0,move_direction.y))
+		rig.set_roll(roll.progress if roll.active else -1.0, roll.direction)
 
 
 ## True while this peer owns and integrates the body itself. Cover is a
@@ -1883,7 +2022,12 @@ func reconcile(state: Dictionary, actors: Array) -> void:
 	if history.size() < 64:
 		history.append({"ack":ack, "drift":prediction_drift, "predicted":predicted.get("pos",pose),
 			"actual":pose, "latest":_prediction.latest_seq()})
-	if prediction_drift <= reconcile_tolerance():
+	var has_air := block.size() >= 4
+	var sent_roll: Vector4 = block[4] if block.size() >= 5 else Vector4.ZERO
+	var flight_differs := has_air and (int(predicted.get("air", -1)) != int(block[3])
+		or absf(sent_velocity.y - float(predicted.get("vy", 0.0))) > 0.02
+		or not sent_roll.is_equal_approx(predicted.get("roll", Vector4.ZERO)))
+	if prediction_drift <= reconcile_tolerance() and not flight_differs:
 		return
 	prediction_corrections += 1
 	if prediction_drift > RIG_DRAW_LIMIT:
@@ -1891,23 +2035,56 @@ func reconcile(state: Dictionary, actors: Array) -> void:
 		# predicted on the old ground is not a path on the new ground.
 		_anchor_prediction(state)
 		return
-	# Rebase the poses still in flight by the same displacement. Dropping
-	# them would discard the very inputs the host may still need retransmitted.
+	# Keep the unacknowledged input: the host may still need it repeated.
 	if not _rig_drawn_ready:
 		# Anchor the model to the pose it is actually drawn at *before* the body
 		# takes the authority's: anchoring after the shift would hop it.
 		_rig_drawn = rig.global_position
 		_rig_drawn_ready = true
-	position += shift
-	var has_later_pose := false
-	for frame in _prediction.records:
-		if frame.has("pos"):
-			frame.pos = Vector3(frame.pos) + shift
-			has_later_pose = true
-	if not has_later_pose:
+	var before := position
+	if has_air:
+		# Restore exactly what the host spent at ACK; re-evaluate each later
+		# edge from collision. Never replay stamina, contacts, hits or sounds.
+		position = pose
 		velocity = sent_velocity
-	# The model glides over what the body took in one frame.
-	_rig_offset = (_rig_offset - shift).limit_length(RIG_GLIDE_LIMIT)
+		_restore_flight(int(block[3]))
+		roll.reset()
+		if sent_roll.w > 0.5:
+			roll.active = true
+			roll.direction = Vector3(sent_roll.x, 0.0, sent_roll.y)
+			roll.progress = sent_roll.z
+		for frame in _prediction.records:
+			if not frame.has("pos") or not frame.has("motion"):
+				continue
+			var dt := float(frame.dt)
+			var word := int(frame.jump)
+			if word != 0 and (word >> 2) == _flight_epoch and bool(frame.get("jump_unlocked", false)) \
+					and cover._can_stand():
+				_arm_takeoff((word & 3) == AirJump.Edge.ROLL, frame.dir, frame.facing)
+			roll.advance(dt, air.grounded)
+			_integrate(dt, frame.motion, actors, true)
+			frame.pos = position
+			frame.air = _flight_word()
+			frame.vy = velocity.y
+			frame.roll = _roll_baseline()
+		if state.has("air"):
+			air.capacity = (int(state.air) & 255) >> 4
+	else:
+		# A pose-only acknowledgement has no flight state to replay.
+		position += shift
+		var has_later_pose := false
+		for frame in _prediction.records:
+			if frame.has("pos"):
+				frame.pos = Vector3(frame.pos) + shift
+				has_later_pose = true
+		if not has_later_pose:
+			velocity = sent_velocity
+	_rig_offset = (_rig_offset + before - position).limit_length(RIG_GLIDE_LIMIT)
+
+func _restore_flight(word: int) -> void:
+	_flight_epoch = word >> 8
+	air.restore(word & 255)
+	_last_contact_position = position
 
 ## The disagreement worth correcting: a couple of frames of the body's own
 ## travel, so a tick of phase between the peer's frame numbering and the
@@ -1933,10 +2110,15 @@ func _sweep_ability_path() -> void:
 		return
 	if ability.elapsed > ability.travel_seconds + 0.02:
 		return
-	combat.ability_strike(float(effect.get("path_radius", 1.0)),
-		float(effect.get("path_arc_degrees", 180.0)),
-		AbilityRules.damage_for(ability.active_definition,rig),
-		float(effect.get("stagger", 0.0)),false,false,ability.active_victims)
+	var damage := AbilityRules.damage_for(ability.active_definition, rig)
+	var cleave := 0
+	if roguelite != null:
+		var family := AbilityRules.type_of(ability.active_definition)
+		damage *= roguelite.ability_damage_multiplier(family) * roguelite.engine.melee_damage_multiplier()
+		cleave = roguelite.ability_cleave(family)
+	combat.ability_strike_cleave(float(effect.get("path_radius", 1.0)),
+		float(effect.get("path_arc_degrees", 180.0)), damage,
+		float(effect.get("stagger", 0.0)), false, false, ability.active_victims, cleave)
 
 func _separation_velocity(actors: Array) -> Vector3:
 	# Hard fighter capsules would stop centres 0.6 m apart and shove a close
@@ -1969,8 +2151,8 @@ func gear_bits() -> int:
 	return gear_bits_for(rig)
 
 static func gear_bits_for(rig) -> int:
-	# Ten compact bits for the paperdoll presentation that the bow/sword/armor
-	# fields cannot carry: off-hand weapon, staff, focus and shield silhouette.
+	# Bits 0..10 keep the original off-hand, staff, focus and shield layout.
+	# Bits 11..12 preserve the main knife model; old packets select iron (0).
 	var bits := 0
 	if rig.off_weapon_active:
 		bits |= 1
@@ -1986,26 +2168,46 @@ static func gear_bits_for(rig) -> int:
 	bits |= (focus_code & 7) << 5
 	bits |= (int(rig.focus_index) & 1) << 8
 	bits |= (int(rig.shield_variant) & 3) << 9
+	bits |= (int(rig.dagger_index) & 3) << 11
 	return bits
 
-func snapshot() -> Dictionary:
-	var state := {"slot":slot,"peer":peer_id,"position":position,"velocity":velocity,
-		"health":health,"maxh":max_health,"ward":ward_seconds,"alive":alive,"bow":rig.bow_index,"armor":rig.armor_bits() | (ArmorData.SHIELD_BIT if rig.shield_equipped else 0),"sword":rig.sword_index,"weapon":rig.weapon,"gear":gear_bits(),
-		"weapon_blood":weapon_blood,
-		"stamina":stamina,"ability":ability.pack_snapshot(),
-		"animation":rig.pack_animation_state(rig.get_animation_state()),"progress":combat.attack_progress,"movement":combat.movement_mode,
-		"aim":combat.aim_point,"grounded":is_on_floor(),"cover":cover.pack_snapshot()}
-	# Only a body driven by a remote peer carries an acknowledgement: the pose
-	# its owner replays from plus the frame that pose precedes.
-	if ack_seq >= 0:
-		# One positional block, like every other wire value: the acknowledgement
-		# rides inside the clamped datagram beside an already-full snapshot.
-		state["ack"] = [ack_seq, ack_position, ack_velocity]
-	# A corpse that lost its head carries the flight, so a guest throws it too.
-	# A living body sends nothing extra.
-	if not alive and _sever != Vector3.ZERO:
-		state["sever"] = Vector4(_sever.x, _sever.y, _sever.z, 1.0)
+## The named snapshot is the gameplay API. A datagram carries those same
+## values positionally, as the nested animation, ability and cover sheets do.
+## Null optional slots distinguish absence from a legitimate zero value.
+const BODY_WIRE_KEYS := ["slot", "peer", "position", "velocity", "health", "maxh",
+	"ward", "alive", "bow", "armor", "sword", "weapon", "gear", "weapon_blood",
+	"stamina", "ability", "animation", "progress", "movement", "aim", "grounded",
+	"cover", "air", "wi", "ack", "sever"]
+
+func pack_body_snapshot() -> Array:
+	var flight: Variant = null
+	if peer_id != 0:
+		_sync_air_capacity()
+		flight = _flight_word()
+	var ack: Variant = null
+	if ack_seq >= 0 and (_ack_air >> 8) == _flight_epoch:
+		ack = [ack_seq, ack_position, ack_velocity, _ack_air]
+		if _ack_roll.w > 0.5:
+			ack.append(_ack_roll)
+	return [slot, peer_id, position, velocity, health, max_health, ward_seconds,
+		alive, rig.bow_index, rig.armor_bits() | (ArmorData.SHIELD_BIT if rig.shield_equipped else 0),
+		rig.sword_index, rig.weapon, gear_bits(), weapon_blood, stamina, ability.pack_snapshot(),
+		rig.pack_animation_state(rig.get_animation_state()), combat.attack_progress, combat.movement_mode,
+		combat.aim_point, is_on_floor(), cover.pack_snapshot(), flight,
+		_ward_style if ward_seconds > 0.0 and _ward_style != 0 else null, ack,
+		Vector4(_sever.x, _sever.y, _sever.z, 1.0) if not alive and _sever != Vector3.ZERO else null]
+
+static func unpack_body_snapshot(packed: Array) -> Dictionary:
+	if packed.size() != BODY_WIRE_KEYS.size():
+		return {}
+	var state := {}
+	for index in packed.size():
+		if packed[index] != null:
+			state[BODY_WIRE_KEYS[index]] = packed[index]
 	return state
+
+func snapshot() -> Dictionary:
+	return unpack_body_snapshot(pack_body_snapshot())
 
 func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> void:
 	# Unreliable batches can arrive out of order. Filter per body, not per
@@ -2026,6 +2228,16 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	var was_downed := downed
 	alive = state.alive
 	downed = alive and health <= 0.0
+	var word := int(state.get("air", 0))
+	if predicting and state.has("air"):
+		if _flight_epoch != (word >> 8):
+			# A different life/seat/run cannot replay a press from this one.
+			_reset_flight()
+			_restore_flight(word)
+			if had_pose:
+				_anchor_prediction(state)
+		else:
+			air.capacity = (word & 255) >> 4
 	cover.apply_snapshot(state.cover)
 	# Select the pose path with this snapshot's stance, then place any hits
 	# and deaths at that pose rather than at the body's previous location.
@@ -2034,7 +2246,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	max_health = float(state.get("maxh",max_health))
 	ward_seconds = float(state.get("ward",ward_seconds))
 	if is_instance_valid(rig):
-		rig.set_ward(ward_seconds > 0.0)
+		_ward_style = clampi(int(state.get("wi", 0)), 0, WARD_IDS.size() - 1)
+		rig.set_ward(ward_seconds > 0.0, WARD_IDS[_ward_style])
 	stamina = float(state.get("stamina",stamina))
 	ability.apply_snapshot(state.get("ability",{}))
 	weapon_blood = float(state.get("weapon_blood",weapon_blood))
@@ -2042,7 +2255,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	if not authoritative and had_pose and not replaced and weapon_blood-previous_weapon_blood > 0.01:
 		fresh_weapon_blood = weapon_blood-previous_weapon_blood
 	if not authoritative and had_pose and not replaced and previous_health-health > 0.01:
-		DamageNumbers.spawn(get_parent(),global_position,previous_health-health,"self" if is_local else "hit",false,health <= 0.0)
+		DamageNumbers.spawn(self, get_aim_position(), previous_health-health, is_local, false,
+			("DOWN" if alive else "SLAIN") if health <= 0.0 else "")
 		BloodFx.wound(self,rig,get_aim_position(),previous_health-health,false,health <= 0.0,1.0)
 		# The peer that does not simulate this body still has to hear its own
 		# voice: the host applied the blow, the ears are here. A blow that leaves
@@ -2109,6 +2323,9 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		# deliberately stows it.
 		rig.set_off_focus(focus_kind,(gear >> 8) & 1,focus_code != 0)
 		rig.set_shield_variant((gear >> 9) & 3)
+		var knife := (gear >> 11) & 3
+		if rig.dagger_index != knife:
+			rig.set_dagger_index(knife)
 		rig.set_off_weapon(off_kind,(gear >> 2) & 1,off_active)
 	if rig.weapon != str(state.weapon):
 		rig.set_weapon(str(state.weapon))
@@ -2123,7 +2340,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		reset_stance()
 	rig.set_cover(cover.active,cover.normal,cover.crouch_amount,cover.peeking,cover.lean)
 	rig.local_locomotion = prediction_active()
-	rig.set_locomotion(velocity,bool(state.grounded) and Archer.animation_roll(state.animation) < 0)
+	if not rig.local_locomotion:
+		rig.receive_locomotion(velocity,bool(state.grounded) and Archer.animation_roll(state.animation) < 0)
 	rig.apply_animation_state(state.animation)
 	combat.attack_progress = state.progress
 	combat.movement_mode = state.movement
@@ -2173,8 +2391,14 @@ func _ingest_pose(state: Dictionary, tick: int, actors: Array, replaced: bool) -
 		_timeline_ready = true
 		position = target
 		velocity = sent_velocity
+		rig.cut_locomotion()
 		return
+	var restarts: int = _timeline.restarts
 	_timeline.push(_pose_tick(tick),target,sent_velocity,0.0,_pose_now())
+	if _timeline.restarts != restarts:
+		# This is already a timeline cut, not a displacement for the next draw.
+		position = target
+		rig.cut_locomotion()
 	velocity = sent_velocity
 
 ## Cut to a new authoritative baseline while retaining the raw input the host
@@ -2182,6 +2406,8 @@ func _ingest_pose(state: Dictionary, tick: int, actors: Array, replaced: bool) -
 func _anchor_prediction(state: Dictionary) -> void:
 	position = state.position
 	velocity = state.velocity
+	if state.has("air"):
+		_restore_flight(int(state.air))
 	_reset_rig_glide()
 	for frame in _prediction.records:
 		frame.erase("pos")
@@ -2202,12 +2428,96 @@ func _process(delta: float) -> void:
 		_voice.flat = is_local
 		_voice.tick(delta)
 	if not authoritative and _received_pose and not prediction_active():
+		var before := position
 		_timeline.advance(delta)
 		var sample: Dictionary = _timeline.sample()
 		position = sample.pos
 		velocity = sample.vel
+		if alive and not downed:
+			rig.set_playout_travel((position-before)/maxf(delta,0.0001))
 	_tick_downed_presentation(delta)
-	_label.text = "%s  %d" % [display_name,int(health)]
-	_ground_ring.visible = alive
-	_ground_ring.global_position = Vector3(global_position.x,_floor_height(global_position)+0.025,global_position.z)
+	_update_body_marks()
 	Perf.end()
+
+
+func _build_body_marks() -> void:
+	_label = Label3D.new()
+	_label.position.y = 2.12 * body_scale()
+	_label.font_size = 44
+	_label.pixel_size = 0.0038
+	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_label.outline_size = 5
+	_label.outline_modulate = Color("292222")
+	rig.add_child(_label)
+	if _contact_plane == null:
+		_contact_plane = PlaneMesh.new()
+		_contact_plane.size = Vector2(0.81, 0.73)
+	_contact_mark = MeshInstance3D.new()
+	_contact_mark.name = "BootContact"
+	_contact_mark.mesh = _contact_plane
+	_contact_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_contact_mark.hide()
+	add_child(_contact_mark)
+	# The cached physics result has both point and normal, without allocating a
+	# hit Dictionary per draw. Sample the drawn boots, including replica glide.
+	_contact_ray = RayCast3D.new()
+	_contact_ray.position.y = 0.28
+	_contact_ray.target_position = Vector3.DOWN * 1.65
+	_contact_ray.collision_mask = 1
+	rig.add_child(_contact_ray)
+
+
+static func _contact_ink(style: int) -> ShaderMaterial:
+	if not _contact_inks.has(style):
+		var material := ShaderMaterial.new()
+		material.shader = CONTACT_SHADER
+		var ink := Color.TRANSPARENT
+		if style >= 0:
+			ink = RING_COLOURS[style].lerp(Color("aa9872"), 0.24)
+			ink.a = 0.71
+		material.set_shader_parameter(&"ink", ink)
+		_contact_inks[style] = material
+	return _contact_inks[style]
+
+
+func _update_body_marks() -> void:
+	# is_local follows the possession router on this peer. Neither authority
+	# nor being followed by a spectator makes this the viewer's own body.
+	var style := -1 if is_local else posmod(slot, RING_COLOURS.size())
+	if style != _mark_style:
+		_mark_style = style
+		_label.visible = not is_local
+		if style >= 0:
+			_label.modulate = RING_COLOURS[style].lerp(Color("e1d7bb"), 0.55)
+		_contact_mark.material_override = _contact_ink(style)
+	var hp := int(health)
+	if not is_local and (hp != _label_hp or display_name != _label_name):
+		_label_hp = hp
+		_label_name = display_name
+		_label.text = "%s  %d" % [display_name, hp]
+	if _contact_ray.enabled != alive:
+		_contact_ray.enabled = alive
+	if not alive or not _contact_ray.is_colliding():
+		_contact_mark.hide()
+		return
+	var normal := _contact_ray.get_collision_normal()
+	var hit := _contact_ray.get_collision_point()
+	var feet: Vector3 = rig.global_position
+	var offset := feet - hit
+	# A teleport can arrive between physics ticks. Don't carry a patch of the
+	# last island into the new one; the next physics sample will place it.
+	if normal.y < 0.55 or offset.length_squared() > 2.1:
+		_contact_mark.hide()
+		return
+	var gap := offset.dot(normal) / normal.y
+	if gap < -0.16 or gap > 1.32:
+		_contact_mark.hide()
+		return
+	# Stay on the sampled plane between physics poses. The extra clearance is
+	# for Hearthstead's render-only stones (tops 5 cm above its collider).
+	var back: Vector3 = rig.global_basis.x.cross(normal).normalized()
+	var footprint := Basis(normal.cross(back), normal, back)
+	var weight := 1.0 - smoothstep(0.10, 1.34, gap)
+	_contact_mark.global_transform = Transform3D(footprint.scaled(Vector3.ONE * maxf(weight, 0.02)),
+		feet + Vector3.UP * (0.067 - gap))
+	_contact_mark.show()

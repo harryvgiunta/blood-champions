@@ -33,8 +33,9 @@ const BEHIND := 1.1
 const PROFILE_BASE := 101
 ## The name over the head, in metres. Scaled by the look's own height, so a tall
 ## keeper's name clears his hair.
-const NAMEPLATE_HEIGHT := 2.30
-const NAMEPLATE_COLOR := Color(0.96, 0.88, 0.68)
+const NAMEPLATE_HEIGHT := 2.16
+const NAMEPLATE_COLOR := Color("dfcfad")
+const PLACARD_FONT := preload("res://assets/ui/fonts/IMFellEnglish-Regular.ttf")
 
 ## One row per keeper: the service `interact_at` resolves, the word over the head
 ## and the kit they wear. The armament is the counter's own trade - Orla's bows,
@@ -106,6 +107,10 @@ static func _behind(counter_at: Vector3) -> Vector3:
 ## main hand forbids is dropped rather than worn illegally.
 static func _dress(keeper: Keeper, profile: Dictionary, row: Dictionary) -> Node:
 	var rig = Archer.new()
+	# The sparse kit builds a main-hand piece on demand; keep the full rig for
+	# keepers whose shield or second blade needs the off-hand furniture.
+	rig.sparse_props = str(row["off"]).is_empty()
+	rig.view_paced = true
 	rig.name = "KeeperBody"
 	# The look has to be on the rig before it enters the tree: the height it
 	# carries is baked in when the skeleton is measured.
@@ -124,21 +129,49 @@ static func _dress(keeper: Keeper, profile: Dictionary, row: Dictionary) -> Node
 	return rig
 
 
-## The word over the keeper's head. `no_depth_test` because a name behind a
-## counter, a stall awning and a lit hall would otherwise vanish exactly when a
-## player is standing at the counter looking for it.
-static func _nameplate(keeper: Keeper, text: String, profile: Dictionary) -> Label3D:
-	var plate := Label3D.new()
-	plate.name = "Nameplate"
+## Town signs are full words, not offscreen indicators. When a billboard would
+## be sliced in half by the frame, leave the prop (and its G prompt) to speak.
+class Placard extends Label3D:
+	var half_span := Vector2.ZERO
+
+	func _ready() -> void:
+		# Town placards never change copy. Measure once, including their keyline.
+		half_span = (font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+			+ Vector2.ONE * outline_size * 2.0) * (0.5 * pixel_size)
+		process_priority = 100
+
+	func _process(_delta: float) -> void:
+		var viewport := get_viewport()
+		var camera := viewport.get_camera_3d()
+		if camera == null:
+			return
+		var at := global_position
+		if camera.global_position.distance_squared_to(at) > 32.0 * 32.0 or camera.is_position_behind(at):
+			hide()
+			return
+		var axes := camera.get_camera_transform().basis
+		var corner := axes.x * half_span.x + axes.y * half_span.y
+		var frame := viewport.get_visible_rect().grow(-3.0)
+		visible = frame.has_point(camera.unproject_position(at + corner)) \
+			and frame.has_point(camera.unproject_position(at - corner))
+
+
+static func placard(text: String, ink: Color, pixel_scale: float) -> Label3D:
+	var plate := Placard.new()
 	plate.text = text
-	plate.font_size = 44
-	plate.pixel_size = 0.0046
-	plate.modulate = NAMEPLATE_COLOR
-	plate.outline_size = 10
-	plate.outline_modulate = Color(0.06, 0.04, 0.02, 0.9)
+	plate.font = PLACARD_FONT
+	plate.font_size = 48
+	plate.pixel_size = pixel_scale
 	plate.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	plate.no_depth_test = true
-	plate.render_priority = 1
+	plate.modulate = ink
+	plate.outline_size = 5
+	plate.outline_modulate = Color("292322")
+	return plate
+
+
+static func _nameplate(keeper: Keeper, text: String, profile: Dictionary) -> Label3D:
+	var plate := placard(text, NAMEPLATE_COLOR, 0.0039)
+	plate.name = "Nameplate"
 	plate.position = Vector3(0.0, NAMEPLATE_HEIGHT * float(profile.get("height", 1.0)), 0.0)
 	keeper.add_child(plate)
 	return plate

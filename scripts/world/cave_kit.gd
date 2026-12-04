@@ -10,14 +10,15 @@ extends RefCounted
 
 const DIR := "res://assets/world/cave/"
 const ROCK_SHADER: Shader = preload("res://scripts/world/shaders/cave_rock.gdshader")
+const SILT_SHADER: Shader = preload("res://scripts/world/shaders/cave_silt.gdshader")
+const FORMATION_SHADER: Shader = preload("res://scripts/world/shaders/cave_formation.gdshader")
 const FAUNA_SHADER: Shader = preload("res://scripts/world/shaders/cave_fauna.gdshader")
 const GLOW_SHADER: Shader = preload("res://scripts/world/shaders/cave_glow.gdshader")
 const SHAFT_SHADER: Shader = preload("res://scripts/world/shaders/light_shaft.gdshader")
 
-## Metres one tile of each set covers on a wall. The scans are 1.8-3 m tiles; a
-## cave wall reads bigger than a cliff photographed at arm's length, so each is
-## laid a little larger than it was shot.
-const SET_METRES := {"limestone": 3.4, "strata": 4.2, "basalt": 3.9, "silt": 3.0}
+## The wall scan describes metre-scale clefts; the floor scan describes grit
+## between the ledges. They must not print at the same scale from the shoulder.
+const SET_METRES := {"limestone": 6.2, "strata": 7.8, "basalt": 6.7, "silt": 1.15}
 
 ## How each area of the floor is dressed. `set` is the wall rock; `rock` and
 ## `floor` tint the rock and the silt; `formation` tints the dripstone and the
@@ -26,50 +27,50 @@ const SET_METRES := {"limestone": 3.4, "strata": 4.2, "basalt": 3.9, "silt": 3.0
 ## floor (in `growth_tint`), `stain` what the water leaves behind. `fog`, `haze`
 ## (exponential density) and `ambient` are the air the eye breathes there.
 const AREAS := {
-	"mouth": {"set": "limestone", "rock": Color(1.0, 0.96, 0.9), "floor": Color(1.0, 0.95, 0.88),
-		"formation": Color(0.9, 0.86, 0.78), "wet": 0.12, "streaks": 0.45, "growth": 0.0, "pools": 0.0,
+	"mouth": {"set": "limestone", "rock": Color(0.86, 0.83, 0.77), "floor": Color(0.86, 0.83, 0.77),
+		"formation": Color(0.81, 0.83, 0.78), "wet": 0.12, "streaks": 0.45, "growth": 0.0, "pools": 0.0,
 		"stain": Color(0.66, 0.54, 0.42), "growth_tint": Color(0.24, 0.3, 0.18),
-		"fog": Color(0.10, 0.085, 0.07), "haze": 0.016, "ambient": Color(0.48, 0.44, 0.40)},
-	"den": {"set": "limestone", "rock": Color(0.95, 0.86, 0.76), "floor": Color(0.95, 0.86, 0.76),
-		"formation": Color(0.84, 0.75, 0.64), "wet": 0.05, "streaks": 0.3, "growth": 0.0, "pools": 0.0,
+		"fog": Color(0.19, 0.30, 0.40), "haze": 0.042, "ambient": Color(0.57, 0.67, 0.79)},
+	"den": {"set": "limestone", "rock": Color(0.78, 0.77, 0.72), "floor": Color(0.86, 0.81, 0.73),
+		"formation": Color(0.76, 0.74, 0.69), "wet": 0.05, "streaks": 0.3, "growth": 0.0, "pools": 0.0,
 		"stain": Color(0.6, 0.48, 0.36), "growth_tint": Color(0.24, 0.3, 0.18),
-		"fog": Color(0.11, 0.08, 0.06), "haze": 0.018, "ambient": Color(0.50, 0.42, 0.36)},
-	"gallery": {"set": "basalt", "rock": Color(0.92, 1.0, 1.08), "floor": Color(0.82, 0.9, 0.96),
-		"formation": Color(0.66, 0.76, 0.8), "wet": 0.7, "streaks": 0.85, "growth": 0.25, "pools": 0.8,
+		"fog": Color(0.24, 0.27, 0.29), "haze": 0.037, "ambient": Color(0.64, 0.67, 0.70)},
+	"gallery": {"set": "basalt", "rock": Color(0.80, 1.00, 1.00), "floor": Color(0.74, 0.93, 0.99),
+		"formation": Color(0.64, 0.83, 0.88), "wet": 0.7, "streaks": 0.85, "growth": 0.25, "pools": 0.8,
 		"stain": Color(0.5, 0.62, 0.62), "growth_tint": Color(0.12, 0.26, 0.26),
-		"fog": Color(0.045, 0.075, 0.085), "haze": 0.022, "ambient": Color(0.30, 0.42, 0.50)},
-	"ossuary": {"set": "limestone", "rock": Color(1.08, 1.04, 0.97), "floor": Color(1.05, 1.0, 0.93),
-		"formation": Color(1.0, 0.97, 0.9), "wet": 0.04, "streaks": 0.25, "growth": 0.0, "pools": 0.0,
+		"fog": Color(0.14, 0.31, 0.40), "haze": 0.05, "ambient": Color(0.50, 0.69, 0.85)},
+	"ossuary": {"set": "limestone", "rock": Color(0.83, 0.82, 0.77), "floor": Color(0.91, 0.87, 0.81),
+		"formation": Color(0.96, 0.94, 0.90), "wet": 0.04, "streaks": 0.25, "growth": 0.0, "pools": 0.0,
 		"stain": Color(0.7, 0.62, 0.5), "growth_tint": Color(0.24, 0.3, 0.18),
-		"fog": Color(0.11, 0.10, 0.085), "haze": 0.016, "ambient": Color(0.52, 0.49, 0.44)},
-	"garden": {"set": "limestone", "rock": Color(0.93, 1.0, 0.92), "floor": Color(0.9, 0.96, 0.86),
-		"formation": Color(0.86, 0.94, 0.82), "wet": 0.35, "streaks": 0.55, "growth": 0.6, "pools": 0.3,
+		"fog": Color(0.23, 0.31, 0.40), "haze": 0.04, "ambient": Color(0.62, 0.69, 0.83)},
+	"garden": {"set": "limestone", "rock": Color(0.81, 0.97, 0.93), "floor": Color(0.74, 0.88, 0.87),
+		"formation": Color(0.75, 0.89, 0.84), "wet": 0.35, "streaks": 0.55, "growth": 0.6, "pools": 0.3,
 		"stain": Color(0.55, 0.62, 0.46), "growth_tint": Color(0.2, 0.32, 0.14),
-		"fog": Color(0.06, 0.09, 0.07), "haze": 0.02, "ambient": Color(0.36, 0.48, 0.40)},
-	"mere": {"set": "basalt", "rock": Color(0.95, 0.98, 1.06), "floor": Color(0.86, 0.9, 0.96),
-		"formation": Color(0.76, 0.81, 0.86), "wet": 0.55, "streaks": 0.75, "growth": 0.12, "pools": 0.65,
+		"fog": Color(0.14, 0.29, 0.32), "haze": 0.049, "ambient": Color(0.51, 0.70, 0.76)},
+	"mere": {"set": "basalt", "rock": Color(0.86, 0.92, 1.00), "floor": Color(0.78, 0.82, 0.95),
+		"formation": Color(0.76, 0.81, 0.95), "wet": 0.55, "streaks": 0.75, "growth": 0.12, "pools": 0.65,
 		"stain": Color(0.56, 0.6, 0.66), "growth_tint": Color(0.14, 0.24, 0.24),
-		"fog": Color(0.035, 0.045, 0.065), "haze": 0.014, "ambient": Color(0.30, 0.36, 0.48)},
-	"chapel": {"set": "limestone", "rock": Color(1.05, 0.95, 0.83), "floor": Color(1.0, 0.92, 0.8),
-		"formation": Color(0.96, 0.86, 0.72), "wet": 0.05, "streaks": 0.3, "growth": 0.0, "pools": 0.0,
+		"fog": Color(0.16, 0.23, 0.38), "haze": 0.036, "ambient": Color(0.53, 0.61, 0.84)},
+	"chapel": {"set": "limestone", "rock": Color(0.94, 0.92, 1.00), "floor": Color(0.80, 0.87, 0.96),
+		"formation": Color(0.91, 0.89, 0.88), "wet": 0.05, "streaks": 0.3, "growth": 0.0, "pools": 0.0,
 		"stain": Color(0.66, 0.5, 0.36), "growth_tint": Color(0.24, 0.3, 0.18),
-		"fog": Color(0.11, 0.08, 0.05), "haze": 0.016, "ambient": Color(0.52, 0.43, 0.34)},
-	"rooted": {"set": "strata", "rock": Color(0.95, 0.86, 0.74), "floor": Color(0.88, 0.78, 0.64),
-		"formation": Color(0.8, 0.7, 0.56), "wet": 0.25, "streaks": 0.4, "growth": 0.4, "pools": 0.1,
-		"stain": Color(0.5, 0.42, 0.3), "growth_tint": Color(0.22, 0.26, 0.12),
-		"fog": Color(0.085, 0.075, 0.055), "haze": 0.018, "ambient": Color(0.44, 0.40, 0.32)},
-	"workings": {"set": "strata", "rock": Color(1.0, 0.92, 0.8), "floor": Color(0.98, 0.9, 0.78),
-		"formation": Color(0.86, 0.77, 0.63), "wet": 0.05, "streaks": 0.25, "growth": 0.0, "pools": 0.0,
+		"fog": Color(0.22, 0.27, 0.41), "haze": 0.041, "ambient": Color(0.62, 0.64, 0.83)},
+	"rooted": {"set": "strata", "rock": Color(0.85, 0.79, 0.69), "floor": Color(0.84, 0.81, 0.72),
+		"formation": Color(0.76, 0.74, 0.63), "wet": 0.25, "streaks": 0.4, "growth": 0.4, "pools": 0.1,
+		"stain": Color(0.60, 0.40, 0.25), "growth_tint": Color(0.25, 0.31, 0.20),
+		"fog": Color(0.24, 0.29, 0.30), "haze": 0.037, "ambient": Color(0.66, 0.70, 0.72)},
+	"workings": {"set": "strata", "rock": Color(0.80, 0.71, 0.66), "floor": Color(0.85, 0.80, 0.75),
+		"formation": Color(0.77, 0.74, 0.71), "wet": 0.05, "streaks": 0.25, "growth": 0.0, "pools": 0.0,
 		"stain": Color(0.62, 0.48, 0.34), "growth_tint": Color(0.24, 0.3, 0.18),
-		"fog": Color(0.12, 0.10, 0.07), "haze": 0.022, "ambient": Color(0.50, 0.44, 0.36)},
-	"ring": {"set": "strata", "rock": Color(1.02, 0.84, 0.72), "floor": Color(0.90, 0.72, 0.62),
-		"formation": Color(0.82, 0.60, 0.50), "wet": 0.2, "streaks": 0.55, "growth": 0.0, "pools": 0.05,
+		"fog": Color(0.27, 0.24, 0.25), "haze": 0.036, "ambient": Color(0.68, 0.64, 0.65)},
+	"ring": {"set": "strata", "rock": Color(0.76, 0.68, 0.71), "floor": Color(0.83, 0.79, 0.75),
+		"formation": Color(0.81, 0.74, 0.85), "wet": 0.2, "streaks": 0.55, "growth": 0.0, "pools": 0.05,
 		"stain": Color(0.46, 0.22, 0.18), "growth_tint": Color(0.24, 0.3, 0.18),
-		"fog": Color(0.10, 0.045, 0.035), "haze": 0.017, "ambient": Color(0.46, 0.30, 0.27)},
-	"lair": {"set": "strata", "rock": Color(1.05, 0.8, 0.7), "floor": Color(0.95, 0.72, 0.62),
-		"formation": Color(0.86, 0.62, 0.52), "wet": 0.15, "streaks": 0.5, "growth": 0.0, "pools": 0.1,
+		"fog": Color(0.22, 0.23, 0.36), "haze": 0.043, "ambient": Color(0.58, 0.58, 0.78)},
+	"lair": {"set": "strata", "rock": Color(0.77, 0.61, 0.57), "floor": Color(0.84, 0.73, 0.68),
+		"formation": Color(0.84, 0.71, 0.80), "wet": 0.15, "streaks": 0.5, "growth": 0.0, "pools": 0.1,
 		"stain": Color(0.5, 0.24, 0.2), "growth_tint": Color(0.24, 0.3, 0.18),
-		"fog": Color(0.12, 0.05, 0.04), "haze": 0.018, "ambient": Color(0.52, 0.34, 0.30)},
+		"fog": Color(0.28, 0.21, 0.23), "haze": 0.034, "ambient": Color(0.69, 0.60, 0.61)},
 }
 
 static var _textures: Dictionary = {}
@@ -127,8 +128,8 @@ static func _scene(file: String) -> Dictionary:
 
 # --- materials -----------------------------------------------------------------------
 
-## An area's stone for one part of a room: `wall` (and the skins over it), `floor`
-## or `roof`. One shader, the area's set and tints; cached.
+## Cached by area and part. Walls and vaults use triplanar rock; the walkable
+## heightfield uses its natural XZ projection.
 static func rock_material(area: String, part: String) -> ShaderMaterial:
 	var key := "rock:%s:%s" % [area, part]
 	if _materials.has(key):
@@ -136,32 +137,29 @@ static func rock_material(area: String, part: String) -> ShaderMaterial:
 	var spec: Dictionary = AREAS.get(area, AREAS["mouth"])
 	var set_id := str(spec["set"])
 	var material := ShaderMaterial.new()
-	material.shader = ROCK_SHADER
+	material.shader = SILT_SHADER if part == "floor" else ROCK_SHADER
 	material.set_shader_parameter("rock_albedo", texture("cave_%s_albedo" % set_id))
-	material.set_shader_parameter("rock_normal", texture("cave_%s_normal" % set_id))
 	material.set_shader_parameter("rock_orh", texture("cave_%s_orh" % set_id))
 	material.set_shader_parameter("floor_albedo", texture("cave_silt_albedo"))
-	material.set_shader_parameter("floor_normal", texture("cave_silt_normal"))
-	material.set_shader_parameter("floor_orh", texture("cave_silt_orh"))
 	material.set_shader_parameter("noise_texture", TextureLibrary.texture("terrain_noise"))
 	material.set_shader_parameter("rock_tile", 1.0 / float(SET_METRES[set_id]))
 	material.set_shader_parameter("floor_tile", 1.0 / float(SET_METRES["silt"]))
 	material.set_shader_parameter("rock_tint", spec["rock"])
 	material.set_shader_parameter("floor_tint", spec["floor"])
-	material.set_shader_parameter("stain_tint", spec["stain"])
 	material.set_shader_parameter("growth_tint", spec["growth_tint"])
 	material.set_shader_parameter("wetness", float(spec["wet"]))
-	material.set_shader_parameter("streaks", float(spec["streaks"]))
 	material.set_shader_parameter("growth", float(spec["growth"]))
 	match part:
 		"floor":
-			material.set_shader_parameter("floor_mode", 1.0)
-			material.set_shader_parameter("sediment", 1.0)
 			material.set_shader_parameter("pools", float(spec["pools"]))
+			material.set_shader_parameter("floor_orh", texture("cave_silt_orh"))
 		"roof":
+			material.set_shader_parameter("stain_tint", spec["stain"])
 			material.set_shader_parameter("sediment", 0.0)
 			material.set_shader_parameter("streaks", 0.0)
 		_:
+			material.set_shader_parameter("stain_tint", spec["stain"])
+			material.set_shader_parameter("streaks", float(spec["streaks"]))
 			material.set_shader_parameter("sediment", 0.65)
 	_materials[key] = material
 	return material
@@ -209,6 +207,31 @@ static func formation_material(area: String) -> Material:
 	material.albedo_color = spec["formation"]
 	material.roughness = lerpf(1.0, 0.55, float(spec["wet"]))
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# The imported kit shares roughness and metal. Godot may extract AO
+	# separately even though all three channels came from one glTF image.
+	if material.ao_enabled and material.normal_enabled \
+			and material.ao_texture != null and material.roughness_texture != null \
+			and material.roughness_texture == material.metallic_texture \
+			and material.ao_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_RED \
+			and material.roughness_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_GREEN \
+			and material.metallic_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_BLUE \
+			and material.cull_mode == BaseMaterial3D.CULL_DISABLED:
+		var packed := ShaderMaterial.new()
+		packed.shader = FORMATION_SHADER
+		packed.set_shader_parameter("pigment", material.albedo_texture)
+		packed.set_shader_parameter("relief", material.normal_texture)
+		packed.set_shader_parameter("finish", material.roughness_texture)
+		packed.set_shader_parameter("cavities", material.ao_texture)
+		packed.set_shader_parameter("separate_ao", material.ao_texture != material.roughness_texture or material.ao_on_uv2)
+		packed.set_shader_parameter("ao_uv2", material.ao_on_uv2)
+		packed.set_shader_parameter("tint", material.albedo_color)
+		packed.set_shader_parameter("gloss_roughness", material.roughness)
+		packed.set_shader_parameter("metallic", material.metallic)
+		packed.set_shader_parameter("specular", material.metallic_specular)
+		packed.set_shader_parameter("normal_depth", material.normal_scale)
+		packed.set_shader_parameter("ao_light_affect", material.ao_light_affect)
+		_materials[key] = packed
+		return packed
 	_materials[key] = material
 	return material
 

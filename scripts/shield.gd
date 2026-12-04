@@ -12,6 +12,11 @@ const RADIUS := 0.36
 const THICKNESS := 0.06
 ## Buckler, kite, tower, and the lashed planks of the makeshift tier.
 const VARIANT_RADII := [0.26, 0.36, 0.48, 0.34]
+## The hand closes around the raised bar, not the disc centre. Dimensions here
+## belong to the kite; the bar and both mountings scale with the other boards.
+const GRIP_Z := 0.145
+const GRIP_LENGTH := 0.24
+const GRIP_RADIUS := 0.020
 
 var variant := 1
 var _visual: Node3D
@@ -63,7 +68,14 @@ func _build() -> void:
 	var boss_cap := Geo.cylinder(_visual,0.045,0.045,0.035,Vector3(0,0,-0.095),boss,10)
 	boss_cap.rotation.x = PI * 0.5
 	_iron_parts.append(boss_cap)
-	_iron_parts.append(Geo.box(_visual,Vector3(0.08,0.26,0.05),Vector3(0,0,0.075),grain))
+	# All four variants need a handle, including the plank shield. Two returns
+	# bridge the space to the back of the board; there is room for the fingers.
+	var bar := Geo.cylinder(_visual,GRIP_RADIUS,GRIP_RADIUS,GRIP_LENGTH,
+		Vector3(0,0,GRIP_Z),grain,10)
+	bar.name = "GripBar"
+	for end in [-1,1]:
+		Geo.box(_visual,Vector3(0.042,0.032,GRIP_Z-THICKNESS*0.5),
+			Vector3(0,end*GRIP_LENGTH*0.5,(GRIP_Z+THICKNESS*0.5)*0.5),wood)
 	# The makeshift shield: planks off a hut wall, a hide facing, and two lashings
 	# of cord instead of a steel rim.
 	var plank_wood := Geo.material(Color("6a5136"),0.0,0.94)
@@ -109,6 +121,15 @@ func set_variant(index: int) -> void:
 func radius() -> float:
 	return float(VARIANT_RADII[clampi(variant,0,VARIANT_RADII.size()-1)])
 
+func visible_basis() -> Basis:
+	return _visual.global_basis.orthonormalized()
+
+func present_offset(offset: Transform3D) -> void:
+	var factor := radius()/RADIUS
+	_visual.transform = Transform3D(offset.basis.scaled_local(Vector3.ONE*factor),offset.origin)
+
+func grip_depth() -> float:
+	return GRIP_Z*radius()/RADIUS
 
 ## The altar's record of this copy. The face is rebuilt only when the rung moves,
 ## and the studs follow the variant's own radius because they hang off `_visual`.

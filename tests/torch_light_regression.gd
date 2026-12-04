@@ -125,13 +125,15 @@ func _check_world() -> void:
 	check(not torch.flame_visible(), "the flame is gone with the piece")
 	check(warband.stash.pooled_count("torch_hand") == 1, "the torch went back to the pool")
 
-	# A dropped torch is still a torch: put it back in the hand, then drop the
-	# hand's gear on the world path and find the burning brand on the dirt.
+	# A dropped torch is still a torch: put it back in the hand, let the hand go,
+	# put the piece in the dirt, and find the burning brand on the ground.
 	var again: Dictionary = warband.equip_merc(merc_id, "off", "torch_hand")
 	check(bool(again.get("ok", false)), "the torch can be taken up again (%s)"
 		% str(again.get("reason", "")))
 	await create_timer(0.3).timeout
-	game.drop_merc_gear(body, merc_id)
+	var let_go: String = warband.unequip_merc(merc_id, "off")
+	check(let_go == "torch_hand", "the hand gives the torch up (%s)" % let_go)
+	game.spawn_pickup("torch_hand", body.global_position)
 	# Read the drop on the frame it lands: a squadmate in the square walks to it
 	# and takes it, which is the shared stash working as intended and not this
 	# check's business.

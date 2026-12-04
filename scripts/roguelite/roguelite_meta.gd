@@ -10,8 +10,8 @@ extends Node
 ## inventory. A **skill** is not here either: it is opened at game time by a run's
 ## ABILITY chest and clears when the run ends (`Warband.run_skills`), so there is
 ## no player-level ability ledger to write.
-## The rack opens a piece and the warband forges it into the shared stash; the
-## stash is the only place a carried weapon can come from.
+## The armory fits an opened piece from ordinary inventory when available,
+## otherwise as a personal issue that never returns to the band's sale stock.
 ##
 ## The file is versioned and read defensively: an id this build no longer has is
 ## dropped, and a newer file is left alone instead of being half-read.
@@ -36,9 +36,8 @@ const STARTING_KEYS := 0
 
 var keys := STARTING_KEYS
 var unlocked: Array[String] = []
-## The opened pieces the warband has already forged a copy of. The forge is a
-## ledger fact, not a stash one: a piece the player has worn and sold must not be
-## re-minted by pressing its open row again.
+## Historical first-fitting stamps, retained across versions. These entries
+## are neither an inventory nor an entitlement to saleable gear.
 var forged: Array[String] = []
 var runs := 0
 var best_level := 0
@@ -166,14 +165,39 @@ func unlock_weapon(weapon_id: String) -> Dictionary:
 	if keys < price:
 		return {"ok": false, "message": "%s wants %d keys. You carry %d." % [
 			Weapons.display_name(weapon_id), price, keys]}
-	spend_keys(price)
+	# Debit and entitlement are one durable record; listeners must never see
+	# an intermediate balance. Refuse the purchase if it cannot be persisted.
+	keys -= price
 	unlocked.append(weapon_id)
-	save_meta()
+	if not save_meta():
+		keys += price
+		unlocked.erase(weapon_id)
+		return {"ok": false, "message": "Could not save the unlock. No keys spent."}
 	meta_changed.emit()
-	var text := "%s is open. It is forged into the stash." % Weapons.display_name(weapon_id)
+	var text := "%s is permanently open." % Weapons.display_name(weapon_id)
 	announcement.emit(text)
 	return {"ok": true, "id": weapon_id, "name": Weapons.display_name(weapon_id),
 		"message": text}
+
+
+## Only called for a new purchase whose fitting was expressly refused. Prior
+## rights and repeated confirmations must never trigger a refund.
+func refund_armory_unlock(id: String) -> bool:
+	if not unlocked.has(id) or Weapons.is_default(id):
+		return false
+	var cost := unlock_cost_of(id)
+	var was_forged := forged.has(id)
+	unlocked.erase(id)
+	forged.erase(id)
+	keys += cost
+	if not save_meta():
+		keys -= cost
+		unlocked.append(id)
+		if was_forged:
+			forged.append(id)
+		return false
+	meta_changed.emit()
+	return true
 
 
 ## The admin console's grant, and nothing else's: the piece becomes this
@@ -203,7 +227,7 @@ func note_run(level_reached: int, kills: int = 0) -> void:
 
 # --- persistence -----------------------------------------------------------
 
-func save_meta() -> void:
+func save_meta() -> bool:
 	if not SaveFileScript.write(save_path, {
 		"version": SAVE_VERSION,
 		"keys": keys,
@@ -215,6 +239,8 @@ func save_meta() -> void:
 		"lifetime_keys": lifetime_keys,
 	}):
 		push_warning("Roguelite: cannot write %s" % save_path)
+		return false
+	return true
 
 
 func load_meta() -> void:
@@ -223,13 +249,15 @@ func load_meta() -> void:
 		var problem := str(opened.get("problem", ""))
 		if problem != "missing":
 			push_warning("Roguelite: ignoring %s ledger at %s" % [problem, save_path])
-		_ensure_defaults()
+		# A new local profile may have no file yet. Never leave another
+		# profile's balance or entitlements in memory on this branch.
+		reset(false)
 		return
 	var data: Dictionary = opened.get("data", {})
 	if int(data.get("version", 0)) > SAVE_VERSION:
 		# A ledger from a newer build is left as it stands; reading half of it
 		# would quietly spend a player's keys on a weapon this build cannot hold.
-		_ensure_defaults()
+		reset(false)
 		return
 	keys = maxi(0, int(data.get("keys", 0)))
 	runs = maxi(0, int(data.get("runs", 0)))
@@ -266,9 +294,7 @@ func _ensure_defaults() -> void:
 		push_error("Roguelite: free weapons are missing from the registry (%s)"
 			% ", ".join(missing))
 		return
-	# The free pieces are booked as forged from the first boot: they owe no copy
-	# and the rack mints one to whoever takes them up, so nothing is ever minted
-	# twice into the stash.
+	# Free pieces have always started with their first-fitting stamp.
 	for id in Weapons.default_ids():
 		if not forged.has(id):
 			forged.append(str(id))

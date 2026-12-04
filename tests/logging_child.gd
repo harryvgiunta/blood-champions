@@ -22,10 +22,11 @@ func run() -> void:
 		quit(0)
 		return
 	if mode == "clean":
-		print("LOGGING_CLEAN_CHILD")
+		print("LOGGING_CLEAN_PID=", OS.get_process_id())
 		if log != null:
 			log.event("test", "clean child")
 			log.force_sample()
+		_emit_script_error()
 		await process_frame
 		quit(0)
 		return
@@ -36,3 +37,8 @@ func run() -> void:
 	await create_timer(2.5).timeout
 	print("LOGGING_CRASH_CHILD_KILLING")
 	OS.kill(OS.get_process_id())
+
+
+func _emit_script_error() -> void:
+	var value: Variant = null
+	value.missing_method()

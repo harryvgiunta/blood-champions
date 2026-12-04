@@ -1,28 +1,26 @@
 class_name RogueliteHud
 extends CanvasLayer
-## The run's own plate: level, island and party on the top line, the run's
-## upgrade stack down the right, the draft and the shop as the only modal windows.
+## A field ledger for encounter, resources and carried upgrades. Shops use a
+## board; a chest's private hand stands in the island itself.
 ##
-## It reads the director's `state()` and the local player's engine every frame
-## rather than being pushed events, because a HUD that misses one signal is a HUD
-## that lies; the state it reads is the same dictionary the host broadcasts, so a
-## guest's plate is the host's truth.
+## Combat counters read the live run, including changes that don't emit
+## state_changed (spawns, revives and gold drain). Each part of the plate
+## redraws only when its own inputs change.
 ##
-## The two panels are the only places this node takes the mouse. When either is
-## open, `open_panels()` is true and the world keeps the cursor visible.
+## Only a draft or shop board holds the pointer. The wipe receipt lives in the
+## field ledger's corner; its one button dismisses the local copy, not the run.
 
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
-const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
-const AbilityRules = preload("res://scripts/ability_rules.gd")
+const Stage = preload("res://scripts/roguelite/roguelite_stage.gd")
+const Draft = preload("res://scripts/roguelite/world_draft.gd")
+const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
 
 const LAYER := 7
 ## How many carried upgrades the plate lists before it says "and more".
 const MOD_ROWS_SHOWN := 12
-## The draft and the shop are a row of three cards, wrapping onto a second row
-## past that. The card owns its own size (`RogueliteRewardCard`), so the panel is
-## measured from the grid and not from a row height.
+## Shop/recruit stock is a row of three cards, wrapping onto a second row.
 const CARD_COLUMNS := 3
 const CARD_GAP := 14
 const PANEL_CARDS := 1160.0
@@ -30,30 +28,46 @@ const Card = preload("res://scripts/roguelite/reward_card.gd")
 const INK := Color(0.94, 0.88, 0.72)
 const MUTED := Color(0.70, 0.64, 0.52)
 const BRASS := Color(0.85, 0.72, 0.42)
-const BLOOD := Color(0.92, 0.36, 0.28)
-const GOOD := Color(0.66, 0.86, 0.70)
 
 var world = null
 var director = null
 var _root: Control
-var _top: HBoxContainer
+var _top: PanelContainer
 var _island_label: Label
 var _wave_label: Label
 var _party_label: Label
 var _purse_label: Label
 var _luck_label: Label
-var _boss_label: Label
-var _mod_box: VBoxContainer
-var _mod_title: Label
+var _trial_label: Label
+var _mods: RichTextLabel
 var _downed_label: Label
+var _recap: PanelContainer
+var _recap_released_aim := false
 var _overlay: Control
 var _overlay_title: Label
 var _overlay_body: VBoxContainer
 var _overlay_hint: Label
 var _overlay_serial := 0
-var _draft_buttons: Array[Button] = []
+var _shop_open := false
+var _reading_compacts := false
+var _draft: Draft
 var _shop_buttons: Array[Button] = []
-var _last_mods := ""
+var _last_biome := ""
+var _last_level := -1
+var _last_island := -1
+var _last_stop := ""
+var _last_trial := ""
+var _last_double := false
+var _last_alive := -1
+var _last_hostiles := -1
+var _last_mob_slots := -1
+var _last_kills := -1
+var _last_gold := -1
+var _last_keys := -1
+var _last_stats: Variant = null
+var _last_luck := 0
+var _last_physics_frame := -1
+@onready var _meta = get_node_or_null("/root/Roguelite")
 
 
 func setup(world_node: Node3D, director_node) -> void:
@@ -61,6 +75,8 @@ func setup(world_node: Node3D, director_node) -> void:
 	director = director_node
 	layer = LAYER
 	_build()
+	director.run_started.connect(_on_run_started)
+	director.run_wiped.connect(_show_recap)
 
 
 func _build() -> void:
@@ -70,50 +86,71 @@ func _build() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
 
-	_top = HBoxContainer.new()
-	_top.name = "TopLine"
-	# The band's own plate already owns the top centre and the top right; the
-	# run's line sits at the top left, where nothing else is written during a
-	# fight, and never covers the warband's name or its purse.
-	_top.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	_top.alignment = BoxContainer.ALIGNMENT_BEGIN
-	_top.add_theme_constant_override("separation", 18)
+	# Let the ledger shrink as well as grow when a new soul has fewer perks.
+	var corner := VBoxContainer.new()
+	corner.position = Vector2(14, 14)
+	corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(corner)
+	_top = PanelContainer.new()
+	_top.name = "RunLedger"
 	_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_top.offset_left = 16
-	_top.offset_top = 10
-	_root.add_child(_top)
-	_island_label = _top_label("", 19, INK)
-	_wave_label = _top_label("", 19, BRASS)
-	_party_label = _top_label("", 16, MUTED)
-	_purse_label = _top_label("", 17, GOOD)
-	_luck_label = _top_label("", 17, BRASS)
-	_boss_label = _top_label("", 17, BLOOD)
-
-	_mod_box = VBoxContainer.new()
-	_mod_box.name = "Mods"
-	_mod_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_mod_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_mod_box.offset_left = -300
-	_mod_box.offset_right = -14
-	# Below the band's own purse panel, never on top of it.
-	_mod_box.offset_top = 118
-	_mod_box.add_theme_constant_override("separation", 2)
-	_root.add_child(_mod_box)
-	_mod_title = Label.new()
-	_mod_title.text = "UPGRADES"
-	_mod_title.add_theme_color_override("font_color", MUTED)
-	_mod_title.add_theme_font_size_override("font_size", 16)
-	_mod_box.add_child(_mod_title)
+	_top.visible = false
+	_top.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_top.custom_minimum_size.x = 352
+	var iron := Ledger.iron_panel()
+	iron.content_margin_left = 15
+	iron.content_margin_right = 15
+	iron.content_margin_top = 8
+	iron.content_margin_bottom = 9
+	_top.add_theme_stylebox_override("panel", iron)
+	corner.add_child(_top)
+	var ledger := VBoxContainer.new()
+	ledger.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ledger.add_theme_constant_override("separation", 1)
+	_top.add_child(ledger)
+	var folio := _ledger_row(ledger)
+	_wave_label = _ledger_label(folio, 15, BRASS)
+	_wave_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trial_label = _ledger_label(folio, 15, Ledger.BONE_DIM)
+	_island_label = _ledger_label(ledger, 29, Ledger.BONE)
+	_island_label.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	var rule := ColorRect.new()
+	rule.color = Color("786440")
+	rule.custom_minimum_size.y = 1
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ledger.add_child(rule)
+	var counts := _ledger_row(ledger)
+	_party_label = _ledger_label(counts, 17, Ledger.BONE)
+	_party_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_purse_label = _ledger_label(counts, 16, BRASS)
+	_luck_label = _ledger_label(counts, 16, BRASS)
+	_luck_label.hide()
+	# Flow carried names as lines of type, not a second tower across the
+	# battlefield. Only the modifier version repaints this document.
+	_mods = RichTextLabel.new()
+	_mods.name = "Upgrades"
+	_mods.visible = false
+	_mods.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mods.fit_content = true
+	_mods.scroll_active = false
+	_mods.add_theme_font_override("normal_font", Ledger.FONT_BODY)
+	_mods.add_theme_font_size_override("normal_font_size", 16)
+	ledger.add_child(_mods)
 
 	_downed_label = Label.new()
 	_downed_label.name = "Downed"
+	_downed_label.text = "Downed  ·  Spectating until the living clear this floor"
 	_downed_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_downed_label.offset_left = -300
 	_downed_label.offset_right = 300
 	_downed_label.offset_top = -196
 	_downed_label.offset_bottom = -160
 	_downed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_downed_label.add_theme_color_override("font_color", BLOOD)
+	_downed_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_downed_label.add_theme_font_override("font", Ledger.FONT_BODY)
+	_downed_label.add_theme_color_override("font_color", Ledger.BONE)
+	_downed_label.add_theme_color_override("font_outline_color", Color("271418"))
+	_downed_label.add_theme_constant_override("outline_size", 4)
 	_downed_label.add_theme_font_size_override("font_size", 22)
 	_downed_label.visible = false
 	_root.add_child(_downed_label)
@@ -130,7 +167,7 @@ func _build() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	_overlay.add_child(shade)
 	var panel := PanelContainer.new()
-	panel.name = "DraftPanel"
+	panel.name = "ShopPanel"
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	panel.custom_minimum_size = Vector2(620, 340)
 	panel.offset_left = -310
@@ -159,8 +196,7 @@ func _build() -> void:
 	column.add_child(_overlay_hint)
 
 
-## The draft's backdrop: the ledger's iron nine-slice, with room inside its rim
-## for the title, the card board and the hint line.
+## The ledger's iron nine-slice, shared by the shop board and wipe receipt.
 func _panel_skin() -> StyleBoxTexture:
 	var box := StyleBoxTexture.new()
 	box.texture = Ledger.plate_texture("iron", "idle")
@@ -175,85 +211,143 @@ func _panel_skin() -> StyleBoxTexture:
 	return box
 
 
-func _top_label(text: String, size: int, colour: Color) -> Label:
+func _ledger_row(parent: Control) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(row)
+	return row
+
+
+func _ledger_label(parent: Control, size: int, colour: Color, text: String = "") -> Label:
 	var label := Label.new()
 	label.text = text
+	label.add_theme_font_override("font", Ledger.FONT_BODY)
 	label.add_theme_color_override("font_color", colour)
 	label.add_theme_font_size_override("font_size", size)
-	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
-	label.add_theme_constant_override("shadow_offset_x", 1)
-	label.add_theme_constant_override("shadow_offset_y", 1)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_top.add_child(label)
+	parent.add_child(label)
 	return label
 
 
 func _process(_delta: float) -> void:
-	_refresh()
+	# State changes can fire several times during a simulation step. Sample its
+	# final values once for presentation; the modal owns the pointer every draw.
+	var frame := Engine.get_physics_frames()
+	if frame != _last_physics_frame:
+		_last_physics_frame = frame
+		_refresh()
 	if open_panels():
 		PointerGate.release()
 
 
 func _refresh() -> void:
-	if director == null or not is_instance_valid(director):
+	if _top == null:
 		return
-	var running := bool(director.is_running())
-	_top.visible = running
-	_mod_box.visible = running
-	_downed_label.visible = false
+	var running := is_instance_valid(director) and bool(director.is_running())
+	if _top.visible != running:
+		_top.visible = running
+		_show_band_purse(not running)
 	if not running:
+		if _downed_label.visible:
+			_downed_label.hide()
 		return
-	var state: Dictionary = director.state()
-	var level := int(state.get("level", 0))
-	var island := int(state.get("island", 1))
-	_island_label.text = str(state.get("biome_name", ""))
-	var tag := ""
-	if bool(state.get("market_level", false)):
-		tag = "   ·   MARKET"
-	elif bool(state.get("shop_level", false)):
-		tag = "   ·   SHOP BEFORE THE BOSS"
-	elif bool(state.get("boss_level", false)):
-		tag = "   ·   BOSS"
-	var contract: Variant = state.get("contract", {})
-	if contract is Dictionary and not (contract as Dictionary).is_empty():
-		var trial := str((contract as Dictionary).get("trial", ""))
-		if trial != "" and trial != "open":
-			tag += "   ·   " + trial.to_upper()
-		var chest: Variant = (contract as Dictionary).get("chest", {})
-		if chest is Dictionary and int((chest as Dictionary).get("mult", 1)) > 1:
-			tag += "   ·   2X"
-	_wave_label.text = "LEVEL %d   ·   ISLAND %d%s" % [level, island, tag]
-	_party_label.text = "ALIVE %d  ·  HOSTILES %d" % [
-		int(state.get("party", 1)) - _downed_count(), int(state.get("living", 0))]
-	_purse_label.text = "%d GOLD   ·   %d KEYS" % [
-		int(state.get("gold", 0)), _banked_keys()]
+	_refresh_level()
 	var local = _local_player()
-	# Luck is the one number a body buys that changes the loot rather than the
-	# fight, so it is written where the purse is: a plate, not a card.
-	var held_luck: int = int(local.luck()) if local != null and is_instance_valid(local) else 0
-	_luck_label.text = "LUCK %d" % held_luck if held_luck > 0 else ""
-	if bool(state.get("boss_level", false)):
-		_boss_label.text = "BOSS LEVEL"
-		_boss_label.visible = true
-	else:
-		_boss_label.text = ""
-	if local != null and is_instance_valid(local):
-		var line := _mods_line(local)
-		if line != _last_mods:
-			_last_mods = line
-			_write_mods(local)
-		if local.is_downed() and bool(state.get("wave_active", false)):
-			_downed_label.text = "DOWNED  ·  SPECTATING  ·  the living clear the level to raise you"
-			_downed_label.visible = true
-		else:
-			_downed_label.visible = false
+	if _shop_open:
+		var stall: Node3D = director.prop_for_serial(_overlay_serial)
+		if not is_instance_valid(stall) or not is_instance_valid(local) or not is_instance_valid(local.body) \
+				or not local.body.alive or local.body.downed \
+				or local.body.global_position.distance_to(stall.global_position) > director.INTERACT_REACH + 0.5:
+			close_all()
+	var downed := is_instance_valid(local) and bool(director.wave_active) and bool(local.is_downed())
+	if _downed_label.visible != downed:
+		_downed_label.visible = downed
+	var alive := int(director.players.size()) - _downed_count()
+	# The director adds on spawn, erases on defeat, and clears on stage change.
+	# Preserve its count semantics (notably replica exclusion) without walking
+	# the encounter again for a purse, perk or downed-body update.
+	var mob_slots: int = director._mobs.size()
+	var kills: int = director.total_kills
+	var hostiles := _last_hostiles
+	if mob_slots != _last_mob_slots or kills != _last_kills:
+		_last_mob_slots = mob_slots
+		_last_kills = kills
+		hostiles = int(director._live_mobs())
+	if alive != _last_alive or hostiles != _last_hostiles:
+		_last_alive = alive
+		_last_hostiles = hostiles
+		_party_label.text = "%d %s   ·   %d alive" % [hostiles,
+			"hostile" if hostiles == 1 else "hostiles", alive]
+	var gold := int(director.gold())
+	var keys := _banked_keys()
+	if gold != _last_gold or keys != _last_keys:
+		_last_gold = gold
+		_last_keys = keys
+		_purse_label.text = "%d gold   ·   %d %s" % [gold, keys, "key" if keys == 1 else "keys"]
+		if _shop_open and director.shop_wares.has(_overlay_serial):
+			refresh_shop(_overlay_serial, director.shop_wares[_overlay_serial])
+	_refresh_upgrades(local)
+
+
+func _refresh_level() -> void:
+	var biome: String = director.biome_id
+	if biome != _last_biome:
+		_last_biome = biome
+		_island_label.text = str(Stage.biome(biome).name).capitalize()
+	var stop := ""
+	if director.market_level:
+		stop = "Market"
+	elif director.shop_level:
+		stop = "Boss outfitter"
+	elif director.boss_level:
+		stop = "Boss floor"
+	elif director.level_cleared:
+		stop = "Cleared"
+	var contract: Dictionary = director.active_contract
+	var trial := str(contract.get("trial", ""))
+	var chest: Variant = contract.get("chest")
+	var doubled := chest is Dictionary and int(chest.get("mult", 1)) > 1
+	var level: int = director.level
+	var island := int(director.stage_index) + 1
+	if level != _last_level or island != _last_island or stop != _last_stop \
+			or trial != _last_trial or doubled != _last_double:
+		_last_level = level
+		_last_island = island
+		_last_stop = stop
+		_last_trial = trial
+		_last_double = doubled
+		_wave_label.text = "ISLAND %02d   /   FLOOR %02d" % [island, level]
+		var tags := PackedStringArray()
+		if not stop.is_empty():
+			tags.append(stop)
+		if not trial.is_empty() and (stop.is_empty() or trial != "open"):
+			tags.append(trial.capitalize() + " trial")
+		if doubled:
+			tags.append("2× reward")
+		_trial_label.text = "  ·  ".join(tags)
+
+
+func _refresh_upgrades(local) -> void:
+	var engine = local.engine if is_instance_valid(local) else null
+	# stats() returns the same dictionary until add_mod dirties it, including
+	# stack-only gains. A newly seated runner has its own engine and dictionary.
+	var stats: Variant = engine.stats() if engine != null else null
+	if is_same(stats, _last_stats):
+		return
+	_last_stats = stats
+	var luck := int(local.luck()) if engine != null else 0
+	if luck != _last_luck:
+		_last_luck = luck
+		_luck_label.text = "Luck %d" % luck
+		_luck_label.visible = luck > 0
+	_write_mods(engine.mod_list() if engine != null else [])
 
 
 ## The player's banked unlock keys. They are the ledger's, not the run's: a boss
 ## banks them the moment it falls, and they are still there after the wipe.
 func _banked_keys() -> int:
-	var meta = get_node_or_null("/root/Roguelite")
-	return int(meta.keys) if meta != null else 0
+	return int(_meta.keys) if _meta != null else 0
 
 
 func _downed_count() -> int:
@@ -275,115 +369,220 @@ func _local_player():
 	return director.players.get(1)
 
 
-func _mods_line(run) -> String:
-	var parts: PackedStringArray = []
-	for row in run.engine.mod_list():
-		parts.append("%s x%d" % [str(row.get("name", row.get("id", ""))), int(row.get("stacks", 1))])
-	return "|".join(parts)
-
-
-func _write_mods(run) -> void:
-	for child in _mod_box.get_children():
-		if child != _mod_title:
-			_mod_box.remove_child(child)
-			child.queue_free()
-	var count := 0
+func _write_mods(rows: Array) -> void:
+	_mods.clear()
+	_mods.visible = not rows.is_empty()
 	var family := ""
-	# A body can carry rows from five families by the end of an island, so the
-	# list names the family a run of rows belongs to instead of making the player
-	# read the card again to know whether a name is a shot or a hand.
-	for row in run.engine.mod_list():
-		if count >= MOD_ROWS_SHOWN:
-			var more := Label.new()
-			more.text = "…and more"
-			more.add_theme_color_override("font_color", MUTED)
-			more.add_theme_font_size_override("font_size", 15)
-			_mod_box.add_child(more)
-			break
+	for index in mini(rows.size(), MOD_ROWS_SHOWN):
+		var row: Dictionary = rows[index]
 		var held := str(row.get("family", ""))
-		if held != family:
+		if held != family or index == 0:
 			family = held
-			var header := Label.new()
-			header.text = str(Mods.FAMILY_LABEL.get(held, ""))
-			header.add_theme_color_override("font_color", MUTED)
-			header.add_theme_font_size_override("font_size", 13)
-			header.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
-			header.add_theme_constant_override("shadow_offset_x", 1)
-			header.add_theme_constant_override("shadow_offset_y", 1)
-			header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_mod_box.add_child(header)
-		var label := Label.new()
-		label.text = "%s  ×%d" % [str(row.get("name", row.get("id", ""))),
-			int(row.get("stacks", 1))]
-		label.add_theme_color_override("font_color",
-			Mods.RARITY_COLOUR.get(str(row.get("rarity", "common")), INK))
-		label.add_theme_font_size_override("font_size", 17)
-		label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
-		label.add_theme_constant_override("shadow_offset_x", 1)
-		label.add_theme_constant_override("shadow_offset_y", 1)
-		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_mod_box.add_child(label)
-		count += 1
-	if count == 0:
-		var empty := Label.new()
-		empty.text = "no upgrades yet"
-		empty.add_theme_color_override("font_color", MUTED)
-		empty.add_theme_font_size_override("font_size", 15)
-		_mod_box.add_child(empty)
+			if index != 0:
+				_mods.newline()
+			_mods.push_color(BRASS)
+			_mods.add_text(str(Mods.FAMILY_LABEL.get(held, "UPGRADE")) + "   ")
+			_mods.pop()
+		else:
+			_mods.add_text("   ·   ")
+		_mods.push_color(Mods.RARITY_COLOUR.get(str(row.get("rarity", "common")), INK))
+		_mods.add_text(str(row.get("name", row.get("id", ""))))
+		var stacks := int(row.get("stacks", 1))
+		if stacks > 1:
+			_mods.add_text(" ×%d" % stacks)
+		_mods.pop()
+	if rows.size() > MOD_ROWS_SHOWN:
+		_mods.add_text("   +%d more" % (rows.size() - MOD_ROWS_SHOWN))
+
+
+# --- the last page ----------------------------------------------------------
+
+## The host sent the fight's closing figures, not a request to pay anything.
+## This page only exists in town and never joins open_panels(): the warband
+## keeps moving, and anyone may leave the receipt up until the next run.
+func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> void:
+	if director.is_running():
+		return
+	_dismiss_recap()
+	_refresh() # Retire the combat plate now, even on a guest between physics ticks.
+	_recap = PanelContainer.new()
+	_recap.name = "RunRecap"
+	_recap.position = Vector2(14, 14)
+	_recap.custom_minimum_size.x = 424
+	_recap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_recap.theme = Ledger.get_theme()
+	_recap.add_theme_stylebox_override("panel", _panel_skin())
+	_root.add_child(_recap)
+	var page := VBoxContainer.new()
+	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	page.add_theme_constant_override("separation", 5)
+	_recap.add_child(page)
+	_ledger_label(page, 15, BRASS, "HEARTHSTEAD     /     RUN LEDGER")
+	var title := _ledger_label(page, 35, Ledger.BONE, "The band has fallen")
+	title.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	var reached := int(receipt.level)
+	_ledger_label(page, 23, Ledger.BONE, "Floor %d   ·   %s" % [reached,
+		str(Stage.biome(str(receipt.biome)).name).capitalize()])
+	if previous_best >= 0:
+		var record := "Best remains floor %d" % previous_best
+		if reached > previous_best:
+			record = "New depth record   ·   previously floor %d" % previous_best \
+				if previous_best > 0 else "New depth record   ·   first recorded floor"
+		elif reached == previous_best:
+			record = "Depth record tied   ·   floor %d" % reached
+		_ledger_label(page, 18, BRASS, record)
+
+	var totals := GridContainer.new()
+	totals.columns = 2
+	totals.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	totals.add_theme_constant_override("h_separation", 18)
+	totals.add_theme_constant_override("v_separation", 0)
+	page.add_child(HSeparator.new())
+	page.add_child(totals)
+	_recap_row(totals, "Hostiles defeated", int(receipt.kills))
+	_recap_row(totals, "Keys earned by the band", int(receipt.keys_earned))
+	if banked_keys >= 0:
+		_recap_row(totals, "Keys in your bank", banked_keys)
+	_recap_row(totals, "Gold in the party purse", int(receipt.gold))
+	page.add_child(HSeparator.new())
+	_ledger_label(page, 17, Ledger.BONE, "Kept: gold, unspent keys and weapon unlocks.")
+	_ledger_label(page, 17, Ledger.BONE, "Lost: run upgrades, chest armour and run skills.")
+	var guide := "Ready to go again? Press G at the blue waygate."
+	if director.is_client():
+		guide = "Your host can begin the next run at the Start Run Portal."
+	_ledger_label(page, 18, BRASS, guide).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var dismiss := Button.new()
+	dismiss.name = "Dismiss"
+	dismiss.text = "Close ledger   ·   Esc"
+	dismiss.theme_type_variation = &"PrimaryButton"
+	dismiss.focus_mode = Control.FOCUS_NONE
+	# A click re-arms the world's capture. Act on the press, before the pointer
+	# can move to the reticle between the down and up events.
+	dismiss.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	dismiss.pressed.connect(func() -> void:
+		get_viewport().set_input_as_handled()
+		_dismiss_recap())
+	page.add_child(dismiss)
+	# Offer a cursor once, not every frame. Clicking anywhere else still plays
+	# normally; no veil, focus grab or pause, even if the other peer never clicks.
+	_recap_released_aim = PointerGate.armed
+	PointerGate.armed = false
+	PointerGate.release()
+
+
+func _recap_row(grid: GridContainer, caption: String, value: int) -> void:
+	_ledger_label(grid, 18, Ledger.BONE_DIM, caption).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ledger_label(grid, 20, Ledger.BONE, str(value)).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+
+func _on_run_started() -> void:
+	# If the host starts while this guest is still reading, restore the aim
+	# engagement the receipt released. The world's focus/capture policy still
+	# decides whether this window may actually take the mouse.
+	if _recap != null and _recap_released_aim:
+		PointerGate.armed = true
+	_dismiss_recap()
+
+
+func _dismiss_recap() -> void:
+	if _recap != null:
+		_root.remove_child(_recap)
+		_recap.queue_free()
+		_recap = null
+		_recap_released_aim = false
 
 
 # --- the draft and the shop -------------------------------------------------
 
+@warning_ignore("unused_parameter")
 func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
 		hint: String = "The chest offers one upgrade for this run. " +
-		"Choose with the mouse or Escape to step away.",
-		kind: String = "mod", tier: String = "") -> void:
-	_clear_overlay()
-	_overlay_serial = serial
-	_overlay_title.text = title
-	var local = _local_player()
-	var grid := _card_grid()
-	for index in offers.size():
-		var id := str(offers[index])
-		var card = Card.new()
-		if kind == "skill":
-			# An ABILITY chest's card is a skill, not a row: the run holds it from
-			# the pick onward, so the plate is the promise's tier and the emblem is
-			# the ability sigil every skill shares.
-			var definition: Dictionary = AbilityRules.by_id(id)
-			var on_bar := false
-			if local != null and is_instance_valid(local) and world != null \
-					and world.get("warband") != null:
-				on_bar = world.warband.assigned_keys(
-					int(local.merc_id)).has(id)
-			card.compose(str(definition.get("name", id)).capitalize(),
-				"%s  ·  SKILL" % AbilityRules.family_label(definition),
-				str(definition.get("description", "")),
-				tier if not tier.is_empty() else Mods.RARITY_COMMON,
-				"ability", "ON THE BAR" if on_bar else "TAKE")
-		else:
-			var row: Dictionary = Mods.get_mod(id)
-			var carried := 0
-			if local != null and is_instance_valid(local):
-				carried = int(local.engine.stacks_of(id))
-			# The tier is the plate's metal and the name's ink; the family is the
-			# emblem and the line under the name. 161 rows is why a card says which
-			# hand a name belongs to without being read as a sentence.
-			card.compose(str(row.get("name", id)),
-				"%s  ·  %s" % [Mods.family_label_of(id),
-					Mods.rarity_of(id).to_upper()],
-				str(row.get("description", "")), Mods.rarity_of(id),
-				Mods.family_of(id), "", carried)
-		card.pressed.connect(_on_draft_pressed.bind(index))
-		grid.add_child(card)
-		_draft_buttons.append(card)
-	_resize_overlay(_grid_height(offers.size()), PANEL_CARDS)
-	_overlay_hint.text = hint
-	_overlay.visible = true
+		"Choose with the mouse or Escape to step away.", kind: String = "mod", tier: String = "") -> void:
+	if offers.is_empty() or not is_instance_valid(director) or not is_instance_valid(world):
+		return
+	var chest: Node3D = director.prop_for_serial(serial)
+	if Props.prop_kind(chest) != "chest" or not is_instance_valid(world.controller):
+		return
+	var payload := Props.payload_of(chest)
+	var owner := int(payload.get("owner", 0))
+	var peer := int(director.local_peer())
+	var actor = world.controller.active_body()
+	if (owner > 0 and owner != peer) or director._offers_for(serial, peer) != offers \
+			or not is_instance_valid(actor) or not actor.alive or actor.downed \
+			or actor.global_position.distance_to(chest.global_position) > director.INTERACT_REACH + 1.0:
+		return
+	if is_instance_valid(_draft) and _draft.serial == serial:
+		return # Duplicate G / duplicate delivery must not restart a deal.
+	close_all()
+	# Retire intentions already held when G was pressed. Merely swallowing
+	# their release would leave an automatic bow firing or a shield raised.
+	var driver = world.controller
+	if driver._drawing or driver._throw_held:
+		driver._drawing = false
+		driver._throw_held = false
+		driver.act("stop")
+	if actor.combat.blocking or actor.peek_requested:
+		actor.peek_requested = false
+		driver.act("block", {"pressed": false, "forward": Vector3.ZERO})
+	_draft = Draft.new()
+	chest.get_parent().add_child(_draft)
+	_draft.selected.connect(_choose_plaque)
+	_draft.left.connect(_close_draft)
+	_draft.build(director, chest, actor, offers, kind, tier)
+	PointerGate.release()
 
 
-## The board the cards are laid on. One container for both windows, so the draft
-## and the shop stand in the same places on screen.
+## Walkthrough coordinates are local to the playing viewport. An invisible,
+## covered, still-rising or spent leaf cannot masquerade as a click target.
+func draft_screen_point(index: int) -> Vector2:
+	return _draft.screen_point(index) if is_instance_valid(_draft) else Vector2.INF
+
+
+func draft_highlighted() -> int:
+	return _draft.highlighted if is_instance_valid(_draft) else -1
+
+
+func draft_count() -> int:
+	return _draft.cards.size() if is_instance_valid(_draft) else 0
+
+
+func _choose_plaque(index: int) -> void:
+	var serial := _draft.serial
+	var peer := int(director.local_peer())
+	# A row is an ID, not merely a place in an array that may have changed.
+	var current: Array = director._offers_for(serial, peer)
+	if index >= current.size() or str(current[index]) != _draft.cards[index].offer_id:
+		draft_refused(serial, current, "The chest's offers have changed.")
+		return
+	var result: Dictionary = director.choose_draft(peer, serial, index)
+	if not bool(result.get("ok", false)):
+		draft_refused(serial, result.get("offers", director._offers_for(serial, peer)), str(result.get("message", "")))
+	elif not director.is_client():
+		draft_accepted(serial)
+	# A guest's ok only means *sent*. Keep its hand until the host replies or
+	# removes the chest; neither a frame count nor the local inventory is an ack.
+
+
+func draft_accepted(serial: int) -> void:
+	if is_instance_valid(_draft) and _draft.serial == serial and _draft.pending:
+		_close_draft(true)
+
+
+func draft_refused(serial: int, offers: Array, message: String) -> void:
+	if not is_instance_valid(_draft) or _draft.serial != serial:
+		return
+	if not message.is_empty() and is_instance_valid(world.hud):
+		world.hud.set_status(message, 2.5)
+	_draft.refuse(offers)
+
+
+func _close_draft(accepted: bool = false) -> void:
+	if is_instance_valid(_draft):
+		_draft.finish(accepted)
+	_draft = null
+
+
+## Only the two ordinary counter boards use a Control grid.
 func _card_grid() -> GridContainer:
 	var grid := GridContainer.new()
 	grid.name = "Cards"
@@ -403,7 +602,7 @@ func _grid_height(count: int) -> float:
 ## The panel grows with its cards instead of clipping them: three is one row,
 ## and anything past it is another card's height plus the gap.
 func _resize_overlay(body_height: float, width: float) -> void:
-	var panel = _overlay.get_node_or_null("DraftPanel")
+	var panel = _overlay.get_node_or_null("ShopPanel")
 	if panel == null:
 		return
 	var height := clampf(maxf(330.0, body_height + 172.0), 330.0, 900.0)
@@ -414,52 +613,86 @@ func _resize_overlay(body_height: float, width: float) -> void:
 	panel.offset_bottom = height * 0.5
 
 
-func _on_draft_pressed(index: int) -> void:
-	if director == null:
-		return
-	var peer := 1
-	if world != null and world.get("controller") != null:
-		peer = int(world.controller.local_peer_id)
-	director.choose_draft(peer, _overlay_serial, index)
-	close_all()
-
-
 func open_shop(serial: int, wares: Array) -> void:
+	_draw_shop(serial, wares, false)
+
+
+func refresh_shop(serial: int, wares: Array) -> void:
+	if _shop_open and _overlay_serial == serial:
+		_draw_shop(serial, wares, _reading_compacts)
+
+
+func _draw_shop(serial: int, wares: Array, compacts: bool) -> void:
 	_clear_overlay()
 	_overlay_serial = serial
-	var market := bool(director.state().get("market_level", false)) if director != null else false
-	_overlay_title.text = "%s  ·  %d GOLD" % [
-		"THE MARKET" if market else "THE SHOP",
-		int(director.state().get("gold", 0) if director != null else 0)]
+	_shop_open = true
+	_reading_compacts = compacts
+	var purse := int(director.gold())
+	var peer := int(director.local_peer())
+	var runner = _local_player()
+	var stop := "THE MARKET" if director.market_level else "THE SHOP"
+	_overlay_title.text = "%s  ·  %d GOLD" % ["GREED COMPACTS" if compacts else stop, purse]
 	var grid := _card_grid()
+	var compact_count := 0
 	for index in wares.size():
 		var ware: Dictionary = wares[index]
-		var mod_id := str(ware.get("id", ""))
-		var row: Dictionary = Mods.get_mod(mod_id)
+		var is_compact := bool(ware.get("compact", false))
+		if is_compact:
+			compact_count += 1
+		if compacts != is_compact:
+			continue
+		var id := str(ware.id)
+		var row := Mods.get_mod(id)
+		var price := int(ware.price)
+		var owned := int(runner.engine.stacks_of(id)) if is_instance_valid(runner) else 0
+		if is_instance_valid(runner) and Array(ware.get("signers", [])).has(int(runner.merc_id)):
+			owned = maxi(1, owned)
+		var cap := Mods.max_stacks(id)
 		var sold := bool(ware.get("sold", false))
+		var available := is_instance_valid(runner) and not sold and owned < cap and price <= purse
+		var action := "SIGN" if compacts else "BUY"
+		if sold:
+			action = "SOLD"
+		elif owned >= cap:
+			action = "AT CAP"
+		elif price > purse:
+			action = "NEED GOLD"
+		var terms := Mods.description_of(id)
+		var meta := "%s  ·  %s" % [Mods.family_label_of(id), Mods.rarity_of(id).capitalize()]
+		if compacts:
+			meta = "GREED  ·  OWN %d/%d" % [owned, cap]
+			terms = "Gain: %s\nCost: %s" % [row.benefit, row.cost]
 		var card = Card.new()
-		card.compose(str(ware.get("name", "?")),
-			"%s  ·  %s" % [Mods.family_label_of(mod_id),
-				Mods.rarity_of(mod_id).to_upper()],
-			str(row.get("description", "")), Mods.rarity_of(mod_id),
-			Mods.family_of(mod_id), "SOLD" if sold else "%d GOLD" % int(ware.get("price", 0)))
-		card.set_spent(sold)
-		card.pressed.connect(_on_shop_pressed.bind(index))
+		card.compose(str(ware.name), meta, terms, Mods.rarity_of(id), Mods.family_of(id),
+			"%s  ·  %d GOLD" % [action, price])
+		if compacts:
+			# Space for two wrapped terms plus the signature price inside the bevel.
+			card.custom_minimum_size.y += 48.0
+		card.tooltip_text = "%s\n%s" % [terms, "Sold to %s" % ware.get("buyer", "the band") if sold else meta]
+		card.set_spent(not available)
+		card.pressed.connect(_on_shop_pressed.bind(serial, index, director.shop_quote(ware, peer)))
 		grid.add_child(card)
 		_shop_buttons.append(card)
-	_resize_overlay(_grid_height(wares.size()), PANEL_CARDS)
-	_overlay_hint.text = "The party's gold buys the wares; the rack beside the stall takes the boss keys. Escape steps away."
+	if compact_count > 0:
+		var turn := Button.new()
+		turn.name = "TurnLedger"
+		turn.text = "BACK TO WARES" if compacts else "READ OPTIONAL GREED COMPACTS  (%d)" % compact_count
+		turn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		turn.pressed.connect(_draw_shop.bind(serial, wares, not compacts))
+		_overlay_body.add_child(turn)
+	_resize_overlay(_grid_height(grid.get_child_count()) + (96.0 if compacts else 48.0), PANEL_CARDS)
+	_overlay_hint.text = ("Sign one copy for your current body with party gold. Wave and purse terms affect the band. Escape leaves unsigned."
+		if compacts else "Buy with party gold, read a bargain, or press Escape to leave without buying.")
 	_overlay.visible = true
 
 
-func _on_shop_pressed(index: int) -> void:
-	if director == null:
+func _on_shop_pressed(serial: int, index: int, quote: Dictionary) -> void:
+	var result: Dictionary = director.buy(serial, index, director.local_peer(), quote)
+	if not bool(result.ok):
+		_overlay_hint.text = str(result.message)
 		return
-	var peer := 1
-	if world != null and world.get("controller") != null:
-		peer = int(world.controller.local_peer_id)
-	director.buy(_overlay_serial, index, peer)
 	close_all()
+	director._status(str(result.message), 3.5)
 
 
 ## The recruiter's board: three bodies for sale, one card each. The card carries
@@ -470,7 +703,7 @@ func open_recruiter(serial: int, hires: Array) -> void:
 	_clear_overlay()
 	_overlay_serial = serial
 	_overlay_title.text = "THE RECRUITER  ·  %d GOLD" % int(
-		director.state().get("gold", 0) if director != null else 0)
+		director.gold() if director != null else 0)
 	var grid := _card_grid()
 	for index in hires.size():
 		var offer: Dictionary = hires[index]
@@ -546,16 +779,18 @@ func _clear_overlay() -> void:
 	for child in _overlay_body.get_children():
 		_overlay_body.remove_child(child)
 		child.queue_free()
-	_draft_buttons.clear()
+	_close_draft()
 	_shop_buttons.clear()
 	_overlay_serial = 0
+	_shop_open = false
 
 
 func open_panels() -> bool:
-	return _overlay != null and _overlay.visible
+	return is_instance_valid(_draft) or (_overlay != null and _overlay.visible)
 
 
 func close_all() -> void:
+	_dismiss_recap()
 	if _overlay != null:
 		_overlay.visible = false
 	_clear_overlay()
@@ -563,9 +798,17 @@ func close_all() -> void:
 
 func clear_plate() -> void:
 	_top.visible = false
-	_mod_box.visible = false
+	_show_band_purse(true)
 	_downed_label.visible = false
 	close_all()
+
+
+## The guest's gold mirror belongs beside banked keys while a run is up.
+## Outside a run the band header owns that space again.
+func _show_band_purse(shown: bool) -> void:
+	var band = world.get("hud") if is_instance_valid(world) else null
+	if is_instance_valid(band) and band.has_method("show_purse"):
+		band.show_purse(shown)
 
 
 ## Escape, from the world's own handler: close the modal before it falls through
@@ -574,4 +817,11 @@ func close_top() -> bool:
 	if open_panels():
 		close_all()
 		return true
+	if _recap != null:
+		_dismiss_recap()
+		return true
 	return false
+
+
+func _exit_tree() -> void:
+	_close_draft()

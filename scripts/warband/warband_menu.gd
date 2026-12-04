@@ -17,7 +17,6 @@ extends Control
 signal resumed
 signal load_requested
 signal exit_requested
-signal quit_requested
 signal saved(path: String)
 
 const Contracts = preload("res://scripts/warband/warband_contracts.gd")
@@ -521,15 +520,7 @@ func _on_exit_pressed() -> void:
 
 func _on_quit_pressed() -> void:
 	_note("quit")
-	quit_requested.emit()
-	# Deferred: the press finishes unwinding (and the signal reaches the scene)
-	# before the tree is torn down, so a listener can still write state.
-	call_deferred("_quit_now")
-
-
-func _quit_now() -> void:
-	if is_inside_tree():
-		get_tree().quit()
+	get_node("/root/GameFlow").quit_game.call_deferred()
 
 
 # --- helpers ---------------------------------------------------------------

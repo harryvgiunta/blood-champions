@@ -13,6 +13,8 @@ extends Control
 const LedgerThemeScript = preload("res://scripts/ui/ledger_theme.gd")
 const SettingsScript = preload("res://scripts/ui/settings_menu.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
+const HEARTHSTEAD_PLATE := preload("res://assets/ui/hearthstead_plate.png")
+const HOME_KEYS := "Tab  ·  Select      /      Enter  ·  Open      /      Esc  ·  Settings"
 
 const CREAM := Color("eee9db")
 const MUTED := Color("a5b6b7")
@@ -34,11 +36,17 @@ var _status: Label
 ## PLAY: open (or resume) the world and host it for friends.
 var play_button: Button
 var join_button: Button
+var _doors: VBoxContainer
+var _settings_button: Button
+var _footer_hint: Label
+var _focus_ring: StyleBoxFlat
 
 var _join_layer: Control
 var _name_input: LineEdit
 var _address_input: LineEdit
 var _port_input: SpinBox
+var _port_draft: String
+var _port_edited := false
 var _form_error: Label
 
 var crash_notice: Panel
@@ -54,6 +62,7 @@ func _ready() -> void:
 	_build()
 	_build_crash_notice()
 	_build_settings()
+	play_button.grab_focus()
 	# A session that ended under the player (the host left, a join never got an
 	# answer) comes back to this screen; the reason is the first thing it says.
 	var flow := get_node_or_null("/root/GameFlow")
@@ -68,67 +77,111 @@ func _ready() -> void:
 func _build() -> void:
 	theme = LedgerThemeScript.get_theme()
 
-	var backdrop := TextureRect.new()
-	backdrop.name = "Backdrop"
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	backdrop.texture = load("res://assets/ui/title_backdrop.png")
-	backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(backdrop)
-
-	var dim := ColorRect.new()
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.015, 0.012, 0.010, 0.40)
-	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(dim)
-
-	var column := VBoxContainer.new()
-	column.name = "Doors"
-	column.set_anchors_preset(Control.PRESET_CENTER)
-	column.offset_left = -260
-	column.offset_right = 260
-	column.offset_top = -280
-	column.offset_bottom = 280
-	column.alignment = BoxContainer.ALIGNMENT_CENTER
-	column.add_theme_constant_override("separation", 6)
-	add_child(column)
+	_focus_ring = StyleBoxFlat.new()
+	_focus_ring.draw_center = false
+	_focus_ring.border_color = Color("ffdb9a")
+	_focus_ring.set_border_width_all(2)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		_focus_ring.set_expand_margin(side, 2)
+	_build_frontispiece()
+	_doors = VBoxContainer.new()
+	_doors.name = "Doors"
+	add_child(_doors)
+	_region(_doors, 0.065, 0.14, 0.44, 0.86)
+	_doors.alignment = BoxContainer.ALIGNMENT_CENTER
+	_doors.add_theme_constant_override("separation", 10)
 
 	var seal := TextureRect.new()
-	seal.name = "Seal"
-	seal.texture = load(LedgerThemeScript.DIR + "seal.png")
-	seal.custom_minimum_size = Vector2(72, 72)
+	seal.texture = preload("res://assets/ui/theme/seal.png")
+	seal.custom_minimum_size = Vector2(68, 68)
 	seal.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	seal.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	seal.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	column.add_child(seal)
-	_center_label(column, "B L O O D", 22, Color(0.82, 0.75, 0.64))
-	var wordmark := _center_label(column, "CHAMPIONS", 74, Color(0.95, 0.90, 0.80))
+	seal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_doors.add_child(seal)
+	_center_label(_doors, "B L O O D", 30, GOLD)
+	var wordmark := _center_label(_doors, "Champions", 104, CREAM)
 	wordmark.add_theme_font_override("font", LedgerThemeScript.FONT_DISPLAY)
-	var tagline := _center_label(column, "spawn into the town  ·  kit up  ·  run the levels", 19,
-		Color(0.78, 0.70, 0.58))
-	tagline.add_theme_font_override("font", LedgerThemeScript.FONT_ITALIC)
-	var breath := Control.new()
-	breath.custom_minimum_size = Vector2(0, 4)
-	column.add_child(breath)
-	var rule := ColorRect.new()
-	rule.custom_minimum_size = Vector2(500, 1)
-	rule.color = Color(0.58, 0.45, 0.25, 0.55)
+	var rule := HSeparator.new()
+	var hairline := StyleBoxLine.new()
+	hairline.color = Color("846c52")
+	rule.add_theme_stylebox_override("separator", hairline)
+	rule.custom_minimum_size = Vector2(324, 24)
 	rule.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	column.add_child(rule)
-	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 26)
-	column.add_child(gap)
+	_doors.add_child(rule)
 
-	play_button = _plate(column, "PLAY", "PrimaryButton", _play)
+	play_button = _plate(_doors, "PLAY", "PrimaryButton", _play)
 	play_button.tooltip_text = "Spawn into the town and host a game. Friends join on this machine's UDP port."
-	join_button = _plate(column, "JOIN GAME", "", _open_join)
+	join_button = _plate(_doors, "JOIN GAME", "", _open_join)
 	join_button.tooltip_text = "Join a friend's game and spawn in their town."
 
-	_status = _center_label(column, "", 12, LedgerThemeScript.TEAL)
+	var utilities := HBoxContainer.new()
+	utilities.alignment = BoxContainer.ALIGNMENT_CENTER
+	utilities.add_theme_constant_override("separation", 12)
+	_doors.add_child(utilities)
+	_settings_button = _plate(utilities, "Settings", "", _open_settings)
+	_settings_button.custom_minimum_size = Vector2(156, 42)
+	var quit := _plate(utilities, "Quit", "", _quit)
+	quit.custom_minimum_size = Vector2(156, 42)
+	_status = _center_label(_doors, "", 19, TEAL)
+	_status.custom_minimum_size.y = 50
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 	_build_join_layer()
+
+
+## An illustrated ledger spread. All art is static; the two pages share the
+## project's stretching canvas and never start a camera or a particle system.
+func _build_frontispiece() -> void:
+	var heading := _center_label(self, "T H E   B L O O D   L E D G E R", 16, GOLD)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_region(heading, 0.045, 0.031, 0.5, 0.087)
+	var folio := _center_label(self, "FRONTISPIECE     /     I", 16, MUTED)
+	folio.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_region(folio, 0.5, 0.031, 0.955, 0.087)
+	var plate := TextureRect.new()
+	plate.name = "Hearthstead"
+	plate.texture = HEARTHSTEAD_PLATE
+	plate.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	plate.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(plate)
+	_region(plate, 0.465, 0.104, 0.959, 0.83)
+	var legend := _center_label(self, "Fig. I     ·     The run gate at Hearthstead", 23, CREAM)
+	legend.add_theme_font_override("font", LedgerThemeScript.FONT_ITALIC)
+	_region(legend, 0.465, 0.832, 0.959, 0.89)
+	_footer_hint = _center_label(self, HOME_KEYS, 17, MUTED)
+	_footer_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_region(_footer_hint, 0.045, 0.917, 0.955, 0.977)
+
+
+func _region(control: Control, left: float, top: float, right: float, bottom: float) -> void:
+	control.anchor_left = left
+	control.anchor_right = right
+	control.anchor_top = top
+	control.anchor_bottom = bottom
+	control.offset_left = 0
+	control.offset_right = 0
+	control.offset_top = 0
+	control.offset_bottom = 0
+
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color("172629"))
+	# The dark flyleaf cuts across the plate page like the edge of a binding.
+	draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x * 0.50, 0),
+		Vector2(size.x * 0.443, size.y), Vector2(0, size.y)]), Color("141e21"))
+	for y in [size.y * 0.09, size.y * 0.91]:
+		var left := Vector2(size.x * 0.045, y)
+		var right := Vector2(size.x * 0.955, y)
+		draw_line(left, right, Color("79634f"), 1, true)
+		for at in [left, right]:
+			draw_colored_polygon(PackedVector2Array([at + Vector2(-4, 0), at + Vector2(0, -3),
+				at + Vector2(4, 0), at + Vector2(0, 3)]), GOLD)
+
+
+func _quit() -> void:
+	_note("quit", {})
+	get_node("/root/GameFlow").quit_game.call_deferred()
 
 
 func _center_label(parent: Node, text: String, font_size: int, color: Color) -> Label:
@@ -145,9 +198,12 @@ func _center_label(parent: Node, text: String, font_size: int, color: Color) -> 
 func _plate(parent: Node, text: String, variation: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.custom_minimum_size = Vector2(500, 50)
+	button.custom_minimum_size = Vector2(324, 54)
 	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	button.add_theme_font_size_override("font_size", 17)
+	button.add_theme_font_size_override("font_size", 19)
+	button.add_theme_stylebox_override("focus", _focus_ring)
+	button.add_theme_color_override("font_focus_color",
+		LedgerThemeScript.BRASS_TEXT if variation == "PrimaryButton" else LedgerThemeScript.BONE)
 	if not variation.is_empty():
 		button.theme_type_variation = variation
 	button.pressed.connect(action)
@@ -207,33 +263,33 @@ func _build_join_layer() -> void:
 	_join_layer.mouse_filter = Control.MOUSE_FILTER_STOP
 	_join_layer.visible = false
 	add_child(_join_layer)
-	var panel := _form_panel(_join_layer, Vector2(480, 384))
-	_label(panel, "JOIN GAME", Vector2(24, 18), 26, GOLD)
-	var hint := _label(panel,
-		"You spawn in the host's town and run their game with them.",
-		Vector2(24, 54), 11, MUTED)
-	hint.size = Vector2(432, 32)
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_label(panel, "YOUR NAME", Vector2(24, 96), 10, GOLD)
-	_name_input = LineEdit.new()
-	_name_input.position = Vector2(24, 116)
-	_name_input.size = Vector2(432, 40)
+	var panel := Panel.new()
+	_join_layer.add_child(panel)
+	_region(panel, 0.2525, 0.5, 0.2525, 0.5)
+	panel.offset_left = -248
+	panel.offset_right = 248
+	panel.offset_top = -222
+	panel.offset_bottom = 222
+	panel.add_theme_stylebox_override("panel", LedgerThemeScript.iron_panel())
+	_label(panel, "C O - O P", Vector2(32, 24), 16, GOLD)
+	var heading := _label(panel, "Join a warband", Vector2(32, 43), 44, CREAM)
+	heading.add_theme_font_override("font", LedgerThemeScript.FONT_DISPLAY)
+	_label(panel, "Meet your host in Hearthstead.", Vector2(32, 100), 19, MUTED)
+	_label(panel, "YOUR NAME", Vector2(32, 151), 15, GOLD)
+	_name_input = _field(panel, Vector2(32, 178), 432)
 	_name_input.max_length = NAME_LENGTH
-	panel.add_child(_name_input)
-	_label(panel, "HOST ADDRESS", Vector2(24, 168), 10, GOLD)
-	_address_input = LineEdit.new()
-	_address_input.position = Vector2(24, 188)
-	_address_input.size = Vector2(300, 40)
-	panel.add_child(_address_input)
-	_label(panel, "UDP PORT", Vector2(340, 168), 10, GOLD)
-	_port_input = _port_box(panel, Vector2(340, 188))
-	var confirm := _button(panel, "JOIN", Vector2(24, 254), Vector2(214, 44))
+	_label(panel, "HOST ADDRESS", Vector2(32, 240), 15, GOLD)
+	_address_input = _field(panel, Vector2(32, 267), 282)
+	_label(panel, "UDP PORT", Vector2(332, 240), 15, GOLD)
+	_port_input = _port_box(panel, Vector2(332, 267))
+	var confirm := _button(panel, "JOIN", Vector2(32, 371), Vector2(210, 46))
 	confirm.theme_type_variation = "PrimaryButton"
 	confirm.pressed.connect(_confirm_join)
-	var cancel := _button(panel, "CANCEL", Vector2(250, 254), Vector2(206, 44))
+	confirm.add_theme_color_override("font_focus_color", LedgerThemeScript.BRASS_TEXT)
+	var cancel := _button(panel, "CANCEL", Vector2(254, 371), Vector2(210, 46))
 	cancel.pressed.connect(_close_join)
-	_form_error = _label(panel, "", Vector2(24, 312), 11, WARN)
-	_form_error.size = Vector2(432, 54)
+	_form_error = _label(panel, "", Vector2(32, 320), 18, WARN)
+	_form_error.size = Vector2(432, 46)
 	_form_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
@@ -246,6 +302,8 @@ func _open_join() -> void:
 	_address_input.text = DEFAULT_ADDRESS if cache == null else str(cache.address)
 	_set_port(_port_input, clampi(DEFAULT_PORT if cache == null else int(cache.port), MIN_PORT, MAX_PORT))
 	_form_error.text = ""
+	_show_home(false)
+	_footer_hint.text = "Tab  ·  Select      /      Esc  ·  Cancel"
 	_join_layer.visible = true
 	_name_input.grab_focus()
 	_name_input.select_all()
@@ -254,6 +312,16 @@ func _open_join() -> void:
 func _close_join() -> void:
 	_join_layer.visible = false
 	_form_error.text = ""
+	_show_home(true)
+	join_button.grab_focus()
+
+
+func _show_home(shown: bool) -> void:
+	_doors.visible = shown
+	if crash_notice != null:
+		crash_notice.visible = shown
+	if shown:
+		_footer_hint.text = HOME_KEYS
 
 
 ## Connects and waits on this screen: the world opens only once the host answers
@@ -262,11 +330,14 @@ func _confirm_join() -> void:
 	var address := _address_input.text.strip_edges()
 	if address.is_empty():
 		_form_error.text = "Enter the host's address."
+		_address_input.grab_focus()
 		return
 	var port := _typed_port(_port_input)
 	if port < 0:
 		_form_error.text = "Choose a UDP port between %d and %d." % [MIN_PORT, MAX_PORT]
 		_port_input.get_line_edit().grab_focus()
+		if _port_edited:
+			_port_input.get_line_edit().text = _port_draft
 		return
 	_set_port(_port_input, port)
 	var player_name := _clean_name(_name_input.text)
@@ -293,28 +364,22 @@ func _clean_name(text: String) -> String:
 	return DEFAULT_NAME if clean.is_empty() else clean
 
 
-func _form_panel(layer: Control, panel_size: Vector2) -> Panel:
-	var dim := ColorRect.new()
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.012, 0.03, 0.038, 0.8)
-	layer.add_child(dim)
-	var panel := Panel.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER, true)
-	panel.position = -panel_size * 0.5
-	panel.size = panel_size
-	panel.add_theme_stylebox_override("panel", LedgerThemeScript.iron_panel())
-	layer.add_child(panel)
-	return panel
+func _field(parent: Control, at: Vector2, width: float) -> LineEdit:
+	var field := LineEdit.new()
+	field.position = at
+	field.size = Vector2(width, 44)
+	field.add_theme_font_size_override("font_size", 19)
+	field.add_theme_stylebox_override("focus", _focus_ring)
+	parent.add_child(field)
+	return field
 
 
-## The port the field shows, exactly as typed. A SpinBox copies its line edit
-## into `value` only when the line edit loses focus or Enter submits it, and this
-## form's buttons take no focus (`_button`), so a click on JOIN after typing a
-## port read the previous value and dialled the cached port instead. -1 when the
-## field is not a whole number in range, so the form can say so rather than clamp
-## the player's input into a different port behind their back.
+## Tab or a click can commit (and clamp) a SpinBox before JOIN runs. Keep the
+## actual keystrokes through that focus change; never dial a corrected port.
 func _typed_port(box: SpinBox) -> int:
 	var typed := box.get_line_edit().text.strip_edges()
+	if _port_edited:
+		typed = _port_draft.strip_edges()
 	if not typed.is_valid_int():
 		return -1
 	var port := int(typed)
@@ -329,16 +394,30 @@ func _typed_port(box: SpinBox) -> int:
 func _set_port(box: SpinBox, port: int) -> void:
 	box.value = port
 	box.get_line_edit().text = str(port)
+	_port_edited = false
 
 
 func _port_box(parent: Node, position_at: Vector2) -> SpinBox:
 	var box := SpinBox.new()
 	box.position = position_at
-	box.size = Vector2(116, 40)
+	box.size = Vector2(132, 44)
 	box.min_value = MIN_PORT
 	box.max_value = MAX_PORT
 	parent.add_child(box)
+	var field := box.get_line_edit()
+	field.add_theme_font_size_override("font_size", 19)
+	field.add_theme_stylebox_override("focus", _focus_ring)
+	field.text_changed.connect(func(text: String):
+		_port_draft = text
+		_port_edited = true)
+	field.focus_exited.connect(_finish_port_edit, CONNECT_DEFERRED)
 	return box
+
+
+func _finish_port_edit() -> void:
+	if _port_edited and _join_layer.visible:
+		_port_input.get_line_edit().text = _port_draft
+		_port_edited = false
 
 
 func _label(parent: Node, text: String, position_at: Vector2, font_size: int, color: Color) -> Label:
@@ -356,26 +435,43 @@ func _button(parent: Node, text: String, position_at: Vector2, size_at: Vector2)
 	result.text = text
 	result.position = position_at
 	result.size = size_at
-	result.focus_mode = Control.FOCUS_NONE
+	result.add_theme_stylebox_override("focus", _focus_ring)
+	result.add_theme_font_size_override("font_size", 17)
 	parent.add_child(result)
 	return result
 
 
 # --- settings, crash notice, status -----------------------------------------
 
-## The settings window is built last so it sits over the join form; Escape is the
-## only door to it, exactly as it is in the world.
+## The world uses mouse-only index buttons. Enable tabbing on this title's own
+## settings instance, without changing the quick menu or duplicating its pages.
 func _build_settings() -> void:
 	settings = SettingsScript.new()
 	settings.name = "Settings"
 	add_child(settings)
+	for control: Button in settings.find_children("*", "Button", true, false):
+		control.focus_mode = Control.FOCUS_ALL
+		control.add_theme_stylebox_override("focus", _focus_ring)
+	for first: Control in [settings.sound_button, settings.sound_page.music_mute,
+			settings.fullscreen_button, settings.find_child("KeysBack", true, false)]:
+		first.visibility_changed.connect(func():
+			if first.is_visible_in_tree():
+				first.grab_focus())
+	settings.closed.connect(func():
+		_show_home(true)
+		_footer_hint.show()
+		_settings_button.grab_focus())
 
 
 func _open_settings() -> void:
 	if settings == null:
 		return
-	_close_join()
+	if _join_layer.visible:
+		_close_join()
+	_show_home(false)
+	_footer_hint.hide()
 	settings.open()
+	settings.sound_button.grab_focus()
 
 
 ## The logger writes a report for the last unclearly-ended session before the
@@ -390,16 +486,19 @@ func _build_crash_notice() -> void:
 		return
 	_crash_report = reports[0]
 	crash_notice = Panel.new()
-	crash_notice.position = Vector2(872, 626)
-	crash_notice.size = Vector2(496, 190)
+	crash_notice.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	crash_notice.offset_left = -560
+	crash_notice.offset_right = -64
+	crash_notice.offset_top = -280
+	crash_notice.offset_bottom = -90
 	crash_notice.add_theme_stylebox_override("panel", LedgerThemeScript.lacquer_panel())
 	add_child(crash_notice)
-	_label(crash_notice, "PREVIOUS SESSION ENDED UNEXPECTEDLY", Vector2(20, 16), 14, WARN)
-	var detail := _label(crash_notice, "Crash report and session log saved.\nAttach both when reporting the problem.", Vector2(20, 44), 12, MUTED)
+	_label(crash_notice, "PREVIOUS SESSION ENDED UNEXPECTEDLY", Vector2(20, 16), 17, CREAM)
+	var detail := _label(crash_notice, "Crash report and session log saved.\nAttach both when reporting the problem.", Vector2(20, 44), 16, CREAM)
 	detail.size = Vector2(456, 40)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var file_label := _label(crash_notice, str(_crash_report.get("text_path", "")).get_file(), Vector2(20, 94), 11, TEAL)
-	file_label.size = Vector2(456, 18)
+	var file_label := _label(crash_notice, str(_crash_report.get("text_path", "")).get_file(), Vector2(20, 92), 15, CREAM)
+	file_label.size = Vector2(456, 24)
 	file_label.clip_text = true
 	var open_folder := _button(crash_notice, "OPEN CRASH REPORTS", Vector2(20, 124), Vector2(218, 44))
 	open_folder.pressed.connect(log.open_crash_folder)
@@ -412,6 +511,8 @@ func _build_crash_notice() -> void:
 ## taken from the flow at once, so the next title does not repeat a stale reason.
 func _on_notice_posted(text: String) -> void:
 	_set_status(text, WARN)
+	if _join_layer.visible:
+		_form_error.text = text
 	var flow := get_node_or_null("/root/GameFlow")
 	if flow != null:
 		flow.take_notice()
@@ -428,6 +529,14 @@ func _note(message: String, data: Dictionary = {}) -> void:
 	var log := get_node_or_null("/root/Log")
 	if log != null:
 		log.event("menu", message, data)
+
+
+## A focused LineEdit normally consumes Escape to end editing. On this form
+## Escape is the labelled Cancel action, even on the initially selected name.
+func _input(event: InputEvent) -> void:
+	if _join_layer != null and _join_layer.visible and event.is_action_pressed("ui_cancel"):
+		_close_join()
+		get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
