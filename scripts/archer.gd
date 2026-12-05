@@ -121,15 +121,12 @@ const CONSUMABLE_DATA = {
 	"bandage": {"name":"Bandage", "seconds":3.0, "heal":35.0, "heal_seconds":3.0, "clip":"Bandage_Wrap", "phase":"BANDAGE"},
 	"potion": {"name":"Healing potion", "seconds":0.5, "heal":50.0, "heal_seconds":0.0, "clip":"Potion_Drink", "phase":"DRINK"},
 }
-## Two-handed staves reuse the greatsword's clips and its sweep geometry, never
-## its weight: each row names the blow it lands and the clock it swings on, so a
-## retune of the sword does not move a staff. The fire staff is the caster's
-## sidearm - a fifth of a greatsword's blow - and it swings on that clock and no
-## other: its cut, its overhead and its stab all take `seconds`, which is what
-## keeps casting, not swinging, the answer for a body holding it.
+## Staves reuse the greatsword's clips, not its combat numbers. This table
+## prices physical hits (including the character sheet), never staff spells.
+const STAFF_MELEE_WEIGHT := 0.60
 const STAFF_DATA = [
-	{"name":"Ember staff", "length":1.75, "damage":20.0, "seconds":3.0},
-	{"name":"Bone staff", "length":1.60, "damage":50.0, "seconds":3.0},
+	{"name":"Ember staff", "length":1.75, "damage":20.0 * STAFF_MELEE_WEIGHT, "seconds":2.0},
+	{"name":"Bone staff", "length":1.60, "damage":50.0 * STAFF_MELEE_WEIGHT, "seconds":2.0},
 ]
 ## A shield skill presents the disc ahead of the body. These are the minimum
 ## plane distances in front of the chest and head bones: the skinned chest
@@ -2315,7 +2312,10 @@ func melee_base_damage(hand: String = "") -> float:
 	return float(SWORD_DATA[sword_index].damage)
 
 func melee_damage(hand: String = "") -> float:
-	return melee_base_damage(hand)*melee_scale() + flat_bonus("flat_melee")
+	var flat := flat_bonus("flat_melee")
+	if hand != "left" and _staff_shown():
+		flat *= STAFF_MELEE_WEIGHT
+	return melee_base_damage(hand)*melee_scale() + flat
 
 ## The damage one committed swing carries: the hand's own profile scaled by the
 ## body's trinkets and flat welds, then by whatever this piece names for the
@@ -2976,7 +2976,12 @@ func get_animation_state() -> Dictionary:
 	# The idle draw scalar packs left variant (2 bits) and elapsed milliseconds.
 	# Zero elapsed code means inactive; right phase/time remains full precision.
 	var melee_secondary := draw_amount
-	if is_melee():
+	if has_melee("right") and _staff_shown():
+		# The two-handed staff has no left swing to pack. A negative draw
+		# carries its committed duration, including haste or a quick strike
+		# the viewing peer need not have rolled. Time stays elapsed seconds.
+		melee_secondary = -_right_melee_duration
+	elif is_melee():
 		var variant_code := MELEE_VARIANTS.find(_left_variant)
 		var elapsed_code := int(round(_left_melee_time*1000.0))+1 if _left_melee_time >= 0.0 else 0
 		melee_secondary = float((elapsed_code << 2) | variant_code)
@@ -3020,7 +3025,8 @@ func apply_animation_state(state: Variant) -> void:
 	var consume_phase := replicated_phase in ["BANDAGE","DRINK"]
 	_blocking = guard_phase and weapon in ["sword","dagger"]
 	if replicated_phase.begins_with("MELEE"):
-		var packed := int(state.draw)
+		var staff_duration := -float(state.draw) if _staff_shown() else 0.0
+		var packed := 0 if staff_duration > 0.0 else int(state.draw)
 		var incoming_left: String = MELEE_VARIANTS[packed & 3]
 		if incoming_left != _left_variant and (packed >> 2) > 0:
 			_mark_blade_carry(0)
@@ -3050,7 +3056,7 @@ func apply_animation_state(state: Variant) -> void:
 				_mark_blade_carry(1)
 				_swing_stance_valid = false
 			_right_variant = incoming_variant
-			_right_melee_duration = _duration_for("right",_right_variant)
+			_right_melee_duration = staff_duration if staff_duration > 0.0 else _duration_for("right",_right_variant)
 			_right_melee_time = float(state.time)
 			_left_melee_time = float(elapsed_code-1)/1000.0 if elapsed_code > 0 else -1.0
 		_sync_primary_hand()
@@ -3527,11 +3533,14 @@ func _melee_window(hand: String = "") -> Vector2:
 		var hand_seconds := _left_melee_duration if key == "left" else melee_seconds(key)
 		return Vector2(float(clip.strike_start),float(clip.strike_end)) \
 			* (hand_seconds/maxf(float(clip.duration),0.0001))
-	var duration := _right_melee_duration if _right_melee_time >= 0.0 else float(SWORD_DATA[sword_index].seconds)
+	var duration := melee_seconds(key)
 	var cut_seconds := 0.22+0.04*sword_index
-	# Preserve the ordinary window. A quick/ranked blow still needs a real
-	# chamber and recovery when its *whole* clock no longer fits the cut.
-	if not _staff_shown() and cut_seconds >= duration:
+	# A staff's overhead contact was 0.30 of its 3.0 seconds. Scale the
+	# whole gesture, including contact, with the committed staff clock.
+	if _staff_shown():
+		cut_seconds = 0.10 * duration
+	elif cut_seconds >= duration:
+		# Even a quick/ranked blade needs a real chamber and recovery.
 		cut_seconds *= duration/float(SWORD_DATA[sword_index].seconds)
 	var windup := (duration-cut_seconds)*0.55
 	return Vector2(windup,windup+cut_seconds)

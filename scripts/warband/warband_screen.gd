@@ -96,7 +96,6 @@ var _souls_signals: Array = []
 func _ready() -> void:
 	layer = 20
 	visible = _open
-	_ensure_built()
 
 func _exit_tree() -> void:
 	_detach_sources()
@@ -111,7 +110,6 @@ func configure(warband, souls = null) -> void:
 		router = _warband.souls
 	_souls = router
 	_attach_sources()
-	_ensure_built()
 	refresh()
 
 func is_open() -> bool:
@@ -133,7 +131,7 @@ func close() -> void:
 ## Repaint from the live state. Called by `Warband.changed`, by the router on a
 ## body hand-off and by `open()`, so nothing here needs a per-frame tick.
 func refresh() -> void:
-	if not _built:
+	if not _open or not _built:
 		return
 	_sync_rows()
 	_refresh_header()

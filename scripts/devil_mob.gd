@@ -479,12 +479,12 @@ func _visual_script():
 	return Visual
 
 
-## Parse the creatures a run can field, before the first of them walks on. The
-## director asks once, on the first tick the world stands - in the town, seconds
-## before any island - so the GLB each species carries is loaded there instead of
-## on the spawn that first needs it, which used to be a 200-330 ms frame.
 static func warm_creatures(ids: Array) -> void:
-	Visual.warm(Visual.SCENES, ids)
+	for id in ids:
+		if Visual.SPECIES.has(id):
+			Visual.warm_fitted(Visual.SPECIES[id])
+		elif Visual.SCENES.has(id):
+			Visual.warm_native(str(Visual.SCENES[id]))
 
 
 ## Collect the creatures the worker has finished parsing: one call a frame while

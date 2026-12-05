@@ -16,7 +16,7 @@ var replica := false
 var health := 0.0
 var alive := true
 var version := 0
-var _model: Node3D
+var _model: Art.RelicMesh
 var _aim_height := 0.7
 
 
@@ -32,10 +32,10 @@ func configure(id: int, item: String, variation: int, mirror: bool) -> void:
 
 
 func _ready() -> void:
-	_model = Art.mount(self, kind, visual_seed)
+	_model = Art.mount(self, kind, visual_seed) as Art.RelicMesh
 	var hit := CollisionShape3D.new()
-	# Art.mount returns this kind's single mesh, in metres, at the feet.
-	var bounds: AABB = _model.transform * (_model as MeshInstance3D).get_aabb()
+	# The intact batch uses the authored mesh bounds (not the shatter's arcs).
+	var bounds: AABB = _model.transform * _model.multimesh.custom_aabb
 	hit.position = bounds.get_center()
 	_aim_height = hit.position.y
 	if kind in ["guild_cache", "breach_seal"]:

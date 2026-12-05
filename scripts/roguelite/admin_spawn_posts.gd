@@ -9,7 +9,7 @@ const SLOT_GAP := 0.6
 const SKIN := 0.04
 const MAX_REACH := 10.0
 const SERVICES := [&"stash", &"recruiter", &"quartermaster", &"vendor_orla", &"vendor_brann",
-	&"vendor_vey", &"armory_enter", &"roguelite_portal"]
+	&"vendor_vey", &"armory_book", &"roguelite_portal"]
 
 
 ## `radius` and `height` are the actual resolved rank/form envelope, not a taxon
@@ -140,6 +140,8 @@ class Survey:
 				for id: StringName in SERVICES:
 					var extra := 1.0 if id == &"roguelite_portal" else 0.0
 					reserve(town.service_point(id), town.SERVICE_REACH + extra)
+				# Keep the passage free; it is a physical doorway, not a service.
+				reserve(town.armory.threshold_point(), town.SERVICE_REACH)
 		return ""
 
 	func reserve_node(node, gap: float) -> void:

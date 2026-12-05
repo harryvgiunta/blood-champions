@@ -45,6 +45,8 @@ const WARBAND_BANNER := "WarbandBanner"
 
 ## A line for the title: why a join came to nothing, why a session ended.
 signal notice_posted(text: String)
+## Transient status for a committed rendered title door; empty unlocks the menu.
+signal title_entry_changed(text: String)
 
 var active := false
 var last_scene := ""
@@ -73,6 +75,15 @@ var _join_clock := 0.0
 ## not mistaken for the host leaving.
 var _closing := false
 var _quitting := false
+
+# The cached resource belongs to one rendered title visit; the permission to
+# enter belongs to one (shorter-lived) commitment. Neither owns a worker node.
+enum TitleDoor { IDLE, COMMITTED, OPENING }
+var _warm_title: Node
+var _door := TitleDoor.IDLE
+var _door_world: PackedScene
+var _entry_number := 0
+var _world_loading := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -192,8 +203,106 @@ func bind(scene: Node) -> void:
 		return
 	_seat_warband_link(scene)
 
+## The title calls this after its first main-window draw. An immediate door
+## press may claim the same ticket first. Idle preparation touches no game state.
+func warm_title_world(title: Node) -> void:
+	if _quitting or title == null or title == _warm_title or DisplayServer.get_name() == "headless":
+		return
+	if title != get_tree().current_scene or title.scene_file_path != TITLE_SCENE:
+		return
+	_warm_title = title
+	title.tree_exiting.connect(_release_title_world, CONNECT_ONE_SHOT)
+	_queue_title_load()
+
+func _release_title_world() -> void:
+	_warm_title = null
+	_door_world = null
+	if _door != TitleDoor.IDLE:
+		leave_warband()
+
+func _begin_title_entry(message: String) -> void:
+	var title := get_tree().current_scene
+	warm_title_world(title)
+	if title == null or title != _warm_title:
+		return
+	_door = TitleDoor.COMMITTED
+	_entry_number += 1
+	title_entry_changed.emit(message)
+	_queue_title_load() # Reuse the ticket, or retry a failed idle read on commitment.
+
+func _queue_title_load() -> void:
+	if not _world_loading and _door_world == null:
+		_world_loading = true
+		_load_title_world.call_deferred()
+
+func _load_title_world() -> void:
+	if _warm_title == null or _quitting:
+		_world_loading = false
+		return
+	var issued_for := _entry_number
+	var packed: PackedScene
+	if ResourceLoader.load_threaded_request(WORLD_SCENE, "PackedScene") == OK:
+		var status := ResourceLoader.THREAD_LOAD_IN_PROGRESS
+		while status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			await get_tree().process_frame
+			status = ResourceLoader.load_threaded_get_status(WORLD_SCENE)
+		# Collect even a failed terminal request so a later click can retry.
+		if status != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			packed = ResourceLoader.load_threaded_get(WORLD_SCENE) as PackedScene
+	_world_loading = false
+	if _warm_title == null or _quitting:
+		return
+	if packed == null:
+		if _door != TitleDoor.IDLE:
+			if issued_for != _entry_number:
+				# A failed idle/canceled ticket is not this new click's retry.
+				_queue_title_load()
+			else:
+				_title_load_failed()
+		return
+	_door_world = packed
+	if _door == TitleDoor.OPENING:
+		_enter_loaded_world.call_deferred()
+
+func _open_campaign_world() -> void:
+	if _door == TitleDoor.IDLE:
+		goto(WORLD_SCENE)
+		return
+	if _door == TitleDoor.OPENING:
+		return # A newer campaign updated the loan; it does not need a second door.
+	_door = TitleDoor.OPENING
+	if warband_intent.get("mode") == "join":
+		title_entry_changed.emit("Opening Hearthstead…")
+	if _door_world != null:
+		# A warm hit still has main-thread scene construction ahead. Let the
+		# player see the committed status before that work occupies the window.
+		if not RenderingServer.frame_post_draw.is_connected(_enter_loaded_world):
+			RenderingServer.frame_post_draw.connect(_enter_loaded_world, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+
+func _enter_loaded_world() -> void:
+	if _door != TitleDoor.OPENING or _door_world == null or _quitting:
+		return
+	if _warm_title != get_tree().current_scene or _warm_title.is_queued_for_deletion():
+		leave_warband()
+		return
+	var packed := _door_world
+	_door = TitleDoor.IDLE
+	_change_scene(WORLD_SCENE, packed)
+
+
+func _title_load_failed() -> void:
+	_door_world = null
+	active = false
+	_end_warband_link("world load failed")
+	_post_notice("Hearthstead could not be opened. Please try again.")
+
 func goto(path: String) -> void:
-	if path.is_empty() or not ResourceLoader.exists(path):
+	if _door != TitleDoor.IDLE:
+		_end_warband_link("another scene was requested")
+	_change_scene(path)
+
+func _change_scene(path: String, packed: PackedScene = null) -> void:
+	if packed == null and (path.is_empty() or not ResourceLoader.exists(path)):
 		push_warning("GameFlow: %s is not a scene" % path)
 		return
 	var warband := get_node_or_null("/root/Warband")
@@ -212,15 +321,23 @@ func goto(path: String) -> void:
 			_end_warband_link("left the field")
 		else:
 			session.detach_scene()
-	last_scene = path
-	transitions += 1
 	var tree := get_tree()
 	if tree == null:
 		return
 	# A tutorial card may be holding the tree still; the next scene must not
 	# open paused behind it.
 	tree.paused = false
-	tree.call_deferred("change_scene_to_file", path)
+	if packed == null:
+		tree.call_deferred("change_scene_to_file", path)
+	elif tree.change_scene_to_packed(packed) != OK:
+		_title_load_failed()
+		return
+	else:
+		# The title is gone, but world._ready has not necessarily bound yet.
+		# A guest disconnect from this point must route back to title.
+		_warband_scene = path
+	last_scene = path
+	transitions += 1
 
 ## The last line `notice_posted` carried, handed over once: the title shows it
 ## when it opens after a session ended under the player.
@@ -245,10 +362,13 @@ func _post_notice(text: String) -> void:
 ## the first band when there is not. The party always stands in Hearthstead: the
 ## town is the lobby, the rack and the portal.
 func play(port: int, player_name: String) -> void:
+	if _quitting or _door != TitleDoor.IDLE:
+		return
 	var warband := get_node_or_null("/root/Warband")
 	if warband == null:
 		return
 	_end_warband_link("a new game")
+	_begin_title_entry("Loading Hearthstead…")
 	active = true
 	_request_warband({"mode": "host", "address": "127.0.0.1", "port": port,
 		"name": player_name, "scene": WORLD_SCENE})
@@ -256,7 +376,7 @@ func play(port: int, player_name: String) -> void:
 		world_start = "town"
 	else:
 		_fresh_campaign(warband)
-	goto(WORLD_SCENE)
+	_open_campaign_world()
 
 
 ## HOST GAME. `start` is `HOST_NEW` (a fresh naked body at Hearthstead) or
@@ -278,7 +398,10 @@ func host_campaign(port: int, player_name: String, start: String = HOST_NEW) -> 
 ## JOIN GAME. The socket opens here, on the title; the host answers with its
 ## campaign (`_on_campaign_received`), and only then does the world open.
 func join_campaign(address: String, port: int, player_name: String) -> void:
+	if _quitting or _door != TitleDoor.IDLE:
+		return
 	_end_warband_link("another campaign was joined")
+	_begin_title_entry("Joining %s:%d…" % [address, port])
 	_request_warband({"mode": "join", "address": address, "port": port,
 		"name": player_name, "scene": WORLD_SCENE})
 	if not session.join(address, port, player_name):
@@ -348,7 +471,10 @@ func _on_campaign_received(payload: Dictionary) -> void:
 	world_start = "guest"
 	print("WARBAND_FLOW campaign roster=%d bodies=%d" % [warband.roster.count(),
 		(guest_field["bodies"] as Array).size() if guest_field["bodies"] is Array else 0])
-	goto(WORLD_SCENE)
+	# A second campaign during the accepted scene swap just replaces the data
+	# _ready will seat. A subsequent broadcast to an already live world reloads it.
+	if get_tree().current_scene != null or _warband_scene.is_empty():
+		_open_campaign_world()
 
 ## The world that fields the bodies has arrived. Attach the session to its
 ## controller - the bodies are already on the field, so this is the first moment
@@ -449,8 +575,8 @@ func _on_session_ended(reason: String) -> void:
 func _guest_over(reason: String) -> void:
 	var in_world := not _warband_scene.is_empty()
 	print("WARBAND_FLOW guest over (%s)" % reason)
-	_post_notice(reason)
 	_end_warband_link(reason)
+	_post_notice(reason)
 	if in_world:
 		goto(TITLE_SCENE)
 
@@ -459,15 +585,22 @@ func _guest_over(reason: String) -> void:
 ## way out, and a session left holding it would step a corpse between the free
 ## and the next scene's ready.
 func _end_warband_link(reason: String) -> void:
+	var was_waiting := _door != TitleDoor.IDLE
+	if was_waiting:
+		active = false
+		_door = TitleDoor.IDLE
 	_closing = true
 	if session != null:
 		print("WARBAND_FLOW closed (%s)" % reason)
 		session.controller = null
 		session.leave()
+		# Free the canonical RPC path immediately for cancel + same-frame JOIN.
+		remove_child(session)
 		session.queue_free()
 		session = null
 	_closing = false
 	if banner != null:
+		remove_child(banner)
 		banner.queue_free()
 		banner = null
 	_warband_scene = ""
@@ -477,3 +610,5 @@ func _end_warband_link(reason: String) -> void:
 	var warband := get_node_or_null("/root/Warband")
 	if warband != null and bool(warband.get("lent")):
 		warband.end_loan()
+	if was_waiting:
+		title_entry_changed.emit("")

@@ -238,6 +238,8 @@ var _crawls: Array = []
 var projectiles: Array = []
 var _reviving := false
 var _prompt_text := ""
+var _focus_pickup: WarbandPickup
+var _focus_corpse := 0
 ## The player's own body went down while a panel was up: the tip is offered on
 ## the first frame the screen is clear again rather than written over a read.
 var _downed_tip_pending := false
@@ -274,9 +276,7 @@ func _ready() -> void:
 	audio = get_node_or_null("/root/Audio")
 	_client = flow != null and str(flow.warband_role()) == "client"
 	start_area = _wanted_start()
-	# The shared blood art is generated once per process. Left to the first blow
-	# that needs it, the walk over its six images lands inside the damage frame
-	# of a session's first fight; here it lands inside the load.
+	# Set up the shared materials before combat; their textures are baked assets.
 	BloodFx.prewarm()
 	_build_ground()
 	_build_camera()
@@ -401,7 +401,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _step_world(delta: float) -> void:
-	if controller == null:
+	if not is_instance_valid(controller):
+		_update_prompt()
 		return
 	# A soul with no body of its own says whose it is watching.
 	_sync_watch()
@@ -564,17 +565,7 @@ func _input(event: InputEvent) -> void:
 func _build_ground() -> void:
 	var style: WorldStyle = WorldStyle.night()
 	_town_at = TOWN_AT
-	var pads := [
-		{"rect": Rect2(_town_at.x - TOWN_PAD, _town_at.z - TOWN_PAD,
-			TOWN_PAD * 2.0, TOWN_PAD * 2.0), "y": TerrainScript.PAD_Y, "blend": 16.0},
-	]
-	# What feet have worn, painted into the ground's own map: the ring of the
-	# town's square.
-	var worn: Array = TownScript.trodden_ground(_town_at)
-	# The paved court is opaque and the pad under it is flat. Clip only faces
-	# wholly beneath its inscribed disc, not the weathered rim or the collider.
-	var radius := minf(TownScript.PAVING_SIZE.x, TownScript.PAVING_SIZE.y) * 0.5 * (1.0 - TownScript.PAVING_RAGGED)
-	_terrain = TerrainScript.build(self, style, pads, worn, Vector3(_town_at.x, _town_at.z, radius))
+	_terrain = TerrainScript.install(self, style, load("res://assets/world/hearthstead_ground.res"))
 	# The net: a slab under the strip's lowest point, as wide and as long as the
 	# field it protects. Nothing that slips through the mesh is ever lost.
 	var net := StaticBody3D.new()
@@ -689,7 +680,10 @@ func _build_loot() -> void:
 	loot = LootScript.new()
 	loot.name = "Loot"
 	add_child(loot)
-	loot.setup(warband, self)
+	var ground := Node3D.new()
+	ground.name = "GroundDrops"
+	add_child(ground)
+	loot.setup(warband, ground)
 	loot.equip_target = Callable(self, "_loot_owner")
 	# The take-it-all. It lives beside the vacuum because it is the vacuum's other
 	# hand: the same booking path, started by a gesture instead of a key.
@@ -703,6 +697,13 @@ func _build_loot() -> void:
 	loot_feed.name = "LootFeed"
 	add_child(loot_feed)
 	loot.booked.connect(_on_loot_booked)
+	loot.corpse_changed.connect(_on_ground_corpse_changed)
+
+
+func _on_ground_corpse_changed(id: int, remaining: Array) -> void:
+	if id == _focus_corpse and remaining.is_empty():
+		_focus_corpse = 0
+		_write_prompt("")
 
 
 func _on_loot_booked(item_id: String, collector_peer: int) -> void:
@@ -782,7 +783,7 @@ func _build_roguelite() -> void:
 	if screen != null:
 		screen.dismisser = roguelite
 	if paperdoll != null:
-		var refresh_page := Callable(paperdoll, "refresh_if_open")
+		var refresh_page := Callable(paperdoll, "refresh_run_if_open").bind(roguelite)
 		if not roguelite.state_changed.is_connected(refresh_page):
 			roguelite.state_changed.connect(refresh_page)
 	roguelite_hud = RogueliteHudScript.new()
@@ -1357,7 +1358,7 @@ func _guest_field() -> Dictionary:
 
 ## The body this machine's own soul is inside, or null.
 func _soul():
-	return controller.active_body() if controller != null else null
+	return controller.active_actor if is_instance_valid(controller) and is_instance_valid(controller.active_actor) else null
 
 ## The mercenary this machine's own soul is inside, or -1.
 func _soul_merc() -> int:
@@ -1402,25 +1403,12 @@ func _on_world_action(actor, action: String, value) -> bool:
 	return false
 
 
-## A guest's take, answered on the host for the guest's body. `value` names what
-## it wants: `{kind: "drop", item, at}` or `{kind: "corpse", corpse, item}`.
+## The wire names a physical copy (or a corpse record), never a position.
 func _loot_from(actor, value) -> bool:
-	if actor == null or not is_instance_valid(actor) or not value is Dictionary:
+	if not is_instance_valid(actor) or not value is Dictionary or not value.get("id") is int:
 		return false
-	var peer_id := int(actor.get("peer_id"))
-	if peer_id <= 0:
-		return false
-	var kind := str(value.get("kind", ""))
-	var item_id := str(value.get("item", ""))
-	if kind == "drop":
-		var at: Variant = value.get("at", Vector3.ZERO)
-		if typeof(at) != TYPE_VECTOR3:
-			return false
-		return loot_for_peer(peer_id, "drop", 0, item_id, at)
-	if kind == "corpse":
-		var corpse_id := int(value.get("corpse", 0))
-		return loot_for_peer(peer_id, "corpse", corpse_id, item_id, Vector3.ZERO)
-	return false
+	return loot_for_peer(int(actor.peer_id), str(value.get("kind", "")), int(value.id),
+		str(value.get("item", "")))
 
 ## TAB on one body: its mercenary's two weapon sets trade places on the roster
 ## and the rig is dressed from the record.
@@ -1896,7 +1884,11 @@ func _on_body_killed(_slot: int, _source: int, actor, merc_id: int) -> void:
 		GearDropScript.strip_kit(warband, merc_id)
 
 
-func _on_pickup_taken(_pickup) -> void:
+func _on_pickup_taken(pickup) -> void:
+	pickups.erase(pickup)
+	if _focus_pickup == pickup:
+		_focus_pickup = null
+		_write_prompt("")
 	if screen != null:
 		screen.refresh()
 
@@ -2073,10 +2065,7 @@ func _check_checkpoints() -> void:
 			TerrainScript.grounded(actor.global_position), "ON THE ROAD")
 		return
 	if town != null and town.in_square(actor) and _checkpoint_ahead("town"):
-		var at: Vector3 = actor.global_position
-		if is_instance_valid(town.armory) and town.armory.contains(at):
-			at = town.armory.return_point()
-		_save_checkpoint("town", "town", at, "HEARTHSTEAD")
+		_save_checkpoint("town", "town", actor.global_position, "HEARTHSTEAD")
 		if tips != null:
 			tips.tip("first_waygate", "G", "Open the blue waygate to begin a run.", 6.0)
 
@@ -2127,22 +2116,9 @@ func _try_interact() -> void:
 		if not stand.is_empty():
 			town.armory.use(actor, stand)
 			return
-	if _client:
-		# Latches, counters and the Hollow's mouth are the host's to work: they
-		# change its world and its warband. A body at this soul's feet is still
-		# the soul's to search, though, and a drop is still a drop - those two
-		# travel as intents like a swing and land on the host's ground.
-		if loot != null and loot.has_method("corpse_at"):
-			var corpse_id: int = loot.corpse_at(actor.global_position, LOOT_REACH)
-			if corpse_id != 0 and paperdoll.open_corpse(loot, corpse_id):
-				return
-		if _nearest_pickup() != null:
-			_try_loot()
-			return
-		if hud != null:
-			hud.set_status(GUEST_HANDS_TEXT, 3.0)
+	if not _client and town != null and not town.interact_at(controller.local_peer_id, actor.global_position).is_empty():
 		return
-	if town != null and not town.interact_at(controller.local_peer_id, actor.global_position).is_empty():
+	if not _loot_input_ready(actor):
 		return
 	# A fallen body at your feet is a container: `G` opens its character screen. A
 	# body that has already given everything answers false, and the press falls
@@ -2155,7 +2131,10 @@ func _try_interact() -> void:
 	if pickup != null:
 		_try_loot()
 		return
-	_interaction_status()
+	if _client and hud != null:
+		hud.set_status(GUEST_HANDS_TEXT, 3.0)
+	else:
+		_interaction_status()
 
 
 ## A right click on lootable ground is the loot, not the guard - and it is the
@@ -2184,10 +2163,8 @@ func _loot_click(event: InputEvent) -> bool:
 	var mouse := event as InputEventMouseButton
 	if not mouse.pressed:
 		return false
-	if _panel_open() or _reviving or _wiped:
-		return false
 	var actor = _soul()
-	if actor == null or not is_instance_valid(actor):
+	if not _loot_input_ready(actor):
 		return false
 	if mouse.button_index == MOUSE_BUTTON_LEFT:
 		# The left button is the blade's. Empty hands cannot swing, and a click
@@ -2198,9 +2175,7 @@ func _loot_click(event: InputEvent) -> bool:
 		return false
 	if mouse.button_index != MOUSE_BUTTON_RIGHT:
 		return false
-	var sample: Dictionary = controller.aim_sample()
-	var target: Dictionary = loot_hand.target_at(actor, sample.get("point", Vector3.ZERO),
-		sample.get("target", null))
+	var target := _click_target(actor)
 	if target.is_empty():
 		return false
 	if _client:
@@ -2226,33 +2201,19 @@ func _loot_click(event: InputEvent) -> bool:
 func _request_take(target: Dictionary) -> void:
 	var kind := str(target.get("kind", ""))
 	if kind == "corpse":
-		controller.act("loot", {"kind": "corpse", "corpse": int(target.get("corpse_id", 0)),
-			"item": ""})
+		controller.act("loot", {"kind": "corpse_pile", "id": target.corpse_id})
 	elif kind == "drop":
 		var pickup = target.get("pickup")
 		if pickup == null or not is_instance_valid(pickup):
 			return
-		controller.act("loot", {"kind": "drop", "item": str(pickup.item_id),
-			"at": (pickup as Node3D).global_position})
-
-
-## The loot window and the hand ask this for a take the guest resolved itself:
-## the corpse it lists and the drop under its crosshair are the host's rows.
-func request_loot_take(corpse_id: int, item_id: String, at: Vector3,
-		all: bool = false) -> void:
-	if not _client or controller == null:
-		return
-	if corpse_id > 0:
-		controller.act("loot", {"kind": "corpse", "corpse": corpse_id,
-			"item": "" if all else item_id})
-	elif not item_id.is_empty():
-		controller.act("loot", {"kind": "drop", "item": item_id, "at": at})
+		controller.act("loot", {"kind": "drop_pile", "id": pickup.drop_id})
 
 
 ## The corpse screen's request hook (`WarbandPaperdoll.corpse_request`), which
 ## names the take `(corpse_id, item_id, all)`.
 func request_corpse_take(corpse_id: int, item_id: String, all: bool) -> void:
-	request_loot_take(corpse_id, item_id, Vector3.ZERO, all)
+	if _client and controller != null and corpse_id > 0:
+		controller.act("loot", {"kind": "corpse", "id": corpse_id, "item": "" if all else item_id})
 
 
 ## What `G` says when it found nothing to use.
@@ -2264,18 +2225,17 @@ func _interaction_status() -> void:
 
 func _nearest_pickup():
 	var actor = _soul()
-	if actor == null or not is_instance_valid(actor):
-		return null
-	var best = null
-	var best_distance := LOOT_REACH
-	for pickup in pickups:
-		if not is_instance_valid(pickup) or bool(pickup.collected):
-			continue
-		var distance: float = actor.global_position.distance_to(pickup.global_position)
-		if distance <= best_distance and not pickup.blocked_for(controller.local_peer_id):
-			best_distance = distance
-			best = pickup
-	return best
+	return loot_hand.nearest_drop(actor, actor.global_position) if LootHandScript.can_work(actor) else null
+
+
+func _click_target(actor) -> Dictionary:
+	var sample: Dictionary = controller.aim_sample()
+	return loot_hand.target_at(actor, sample.point, sample.target, sample.origin)
+
+
+func _loot_input_ready(actor) -> bool:
+	return is_instance_valid(controller) and controller.input_enabled and not _panel_open() \
+		and not _reviving and not _wiped and LootHandScript.can_work(actor)
 
 
 ## `TAB` is the frontier's quick swap: the body the soul is inside puts away the
@@ -2305,6 +2265,8 @@ func _swap_weapon_set() -> void:
 ## A guest's press is an intent: the piece is on the host's ground and the pool
 ## is the host's, so the host takes it for this soul's body and tells everyone.
 func _try_loot() -> void:
+	if not _loot_input_ready(_soul()):
+		return
 	var pickup = _nearest_pickup()
 	if pickup == null:
 		# A blade thrown into a body is a take too: K pulls the nearest one back
@@ -2317,8 +2279,7 @@ func _try_loot() -> void:
 			hud.set_status("Nothing within reach.", 1.5)
 		return
 	if _client:
-		controller.act("loot", {"kind": "drop", "item": str(pickup.item_id),
-			"at": pickup.global_position})
+		controller.act("loot", {"kind": "quick", "id": pickup.drop_id})
 		if hud != null:
 			hud.set_status("Taking %s..." % str(pickup.label_text()), 1.5)
 		return
@@ -2334,64 +2295,44 @@ func _try_loot() -> void:
 ## router, and the target must be inside that body's reach. Both the drop and the
 ## corpse paths book through the same vacuum and the same shared pool the host's
 ## own presses use, so co-op loot can never cost the warband two pieces.
-func loot_for_peer(peer_id: int, kind: String, corpse_id: int, item_id: String,
-		at: Vector3) -> bool:
+func loot_for_peer(peer_id: int, kind: String, target_id: int, item_id: String = "") -> bool:
 	if _client or controller == null or loot == null or peer_id <= 0:
 		return false
 	var actor = controller.body_for_peer(peer_id)
-	if actor == null or not is_instance_valid(actor) \
-			or not bool(actor.get("alive")) or bool(actor.get("downed")):
+	if target_id <= 0 or not LootHandScript.can_work(actor):
 		return false
-	if kind == "drop":
-		var pickup = _drop_near(at, item_id, LOOT_REACH + 0.75)
-		if pickup == null:
-			return false
-		# `at` travels from the guest and is only a hint: the piece has to be in
-		# *this body's* reach, exactly as the corpse branch demands. Without this a
-		# guest names any drop's position and takes the host's ground from across
-		# the map.
-		if (actor as Node3D).global_position.distance_to(
-				(pickup as Node3D).global_position) > LOOT_REACH + 0.75:
-			return false
-		# A take is a take: the piece goes into the pool (the delve's below, the
-		# town's above) and nothing is dressed onto the body that searched it. `K`
-		# is the armorer's verb, on the press that names a piece.
-		var taken: Dictionary = loot.quick_loot(pickup, peer_id, false)
-		return bool(taken.get("ok", false))
-	if kind != "corpse" or corpse_id <= 0 or not loot.has_corpse(corpse_id):
+	if kind in ["quick", "drop_pile"]:
+		for pickup in pickups:
+			if not is_instance_valid(pickup) or pickup.drop_id != target_id or pickup.collected:
+				continue
+			if actor.global_position.distance_to(pickup.global_position) > LOOT_REACH + 0.75:
+				return false
+			if kind == "drop_pile":
+				return not loot_hand.take_now(actor, {"kind": "drop", "pickup": pickup}, peer_id).is_empty()
+			var taken: Dictionary = loot.quick_loot(pickup, peer_id, true)
+			if taken.ok:
+				controller.refresh_gear(controller.merc_of(actor))
+			return bool(taken.ok)
+		return false
+	var corpse_id := target_id
+	if kind not in ["corpse", "corpse_pile"] or not loot.has_corpse(corpse_id):
 		return false
 	if (actor as Node3D).global_position.distance_to(loot.corpse_position(corpse_id)) \
 			> LOOT_REACH + 0.75:
 		return false
-	# Nothing is dressed onto the taker either way: the pool takes the piece, and
-	# `K` is the verb that wears one.
+	if kind == "corpse_pile":
+		return not loot_hand.take_now(actor, {"kind": "corpse", "corpse_id": corpse_id}, peer_id).is_empty()
 	var result: Dictionary
 	if item_id.is_empty():
-		result = loot.take_all_from_corpse(corpse_id, peer_id, false)
+		result = loot.take_all_from_corpse(corpse_id, peer_id)
 	elif loot.corpse_items(corpse_id).has(item_id):
 		result = loot.take_from_corpse(corpse_id, item_id, peer_id)
+		while result.ok and loot.corpse_items(corpse_id).has(item_id):
+			result = loot.take_from_corpse(corpse_id, item_id, peer_id)
 	else:
 		return false
 	return bool(result.get("ok", false))
 
-
-## The open drop `item_id` names nearest `at`, or null. A guest names a point and
-## a piece, never a node: the host's own node is the one that is taken.
-func _drop_near(at: Vector3, item_id: String, radius: float):
-	if loot == null or not loot.has_method("pickups"):
-		return null
-	var best = null
-	var best_distance := maxf(radius, 0.0)
-	for pickup in loot.pickups():
-		if not is_instance_valid(pickup) or bool(pickup.get("collected")):
-			continue
-		if not item_id.is_empty() and str(pickup.get("item_id")) != item_id:
-			continue
-		var distance: float = (pickup as Node3D).global_position.distance_to(at)
-		if distance <= best_distance:
-			best_distance = distance
-			best = pickup
-	return best
 
 
 # --- revive ----------------------------------------------------------------
@@ -2457,13 +2398,13 @@ func _tick_revive(delta: float) -> void:
 		_guest_revive += delta
 		var share := clampf(_guest_revive / Contracts.REVIVE_CHANNEL_SECONDS, 0.0, 1.0)
 		if hud != null:
-			hud.set_prompt("REVIVING  %d%%" % int(round(share * 100.0)))
+			_write_prompt("REVIVING  %d%%" % int(round(share * 100.0)))
 		if share >= 1.0 or _revive_target() == null:
 			_reviving = false
 		return
 	var progress: float = float(revive.progress(controller.local_peer_id))
 	if hud != null and progress > 0.0:
-		hud.set_prompt("REVIVING  %d%%" % int(round(progress * 100.0)))
+		_write_prompt("REVIVING  %d%%" % int(round(progress * 100.0)))
 	if not revive.channeling(controller.local_peer_id):
 		_reviving = false
 
@@ -2476,19 +2417,25 @@ func _tick_revive(delta: float) -> void:
 ## cards and the tips teach the controls, and nothing on this HUD repeats them
 ## over a fight.
 func _update_prompt() -> void:
-	if hud == null or controller == null:
-		return
-	if _panel_open():
-		_write_prompt("") # The open lid already owns G; don't invite a second press.
-		return
-	if _reviving:
-		return
+	_focus_pickup = null
+	_focus_corpse = 0
 	var actor = _soul()
+	if hud == null or not _loot_input_ready(actor):
+		if is_instance_valid(roguelite):
+			roguelite.clear_item_focus()
+		# The revive channel writes its own progress on this line, but a
+		# missing body, open ledger or wipe must clear it just like a loot hint.
+		if not _reviving or _wiped or not is_instance_valid(controller) \
+				or not controller.input_enabled or _panel_open() or not LootHandScript.can_work(actor):
+			_write_prompt("")
+		return
 	var text := ""
 	# A body on the floor outranks everything else on screen: the one thing a
 	# soul can do for a squadmate is stand over it and hold the key.
 	var fallen = _revive_target()
 	if fallen != null:
+		if roguelite != null:
+			roguelite.clear_item_focus()
 		_write_prompt("HOLD G  ·  PICK UP %s" % warband.roster.name_of(
 			int(controller.merc_of(fallen))).to_upper())
 		return
@@ -2496,15 +2443,50 @@ func _update_prompt() -> void:
 		# The run plate owns the floor, encounter and purse. Only an action or
 		# a destination belongs beside the soul; do not poll the full wire state
 		# just to repeat its counters over the fight.
-		_write_prompt(str(roguelite.prompt_line(actor)))
-		return
-	if town != null and town.in_square(actor):
+		text = str(roguelite.prompt_line(actor))
+	elif town != null and town.in_square(actor):
 		var service: String = town.service_at(actor.global_position)
 		if _client and not service.is_empty() and not service.begins_with("armory_"):
 			text = "The host opens the waygate." if service == "roguelite_portal" else "The host tends the town's business."
 		elif not service.is_empty():
 			text = town.prompt_line(actor, service)
+	if text.is_empty():
+		text = _ground_prompt(actor)
+		if not text.is_empty() and roguelite != null and roguelite.is_running() \
+				and roguelite.nearest_prop(actor.global_position, roguelite.INTERACT_REACH, actor) != null:
+			# A used chest has no next action to advertise but still takes G.
+			_focus_pickup = null
+			_focus_corpse = 0
+			text = ""
 	_write_prompt(text)
+
+
+## RMB resolves at the reticle. G searches at the feet (corpse first); K takes
+## just the nearest loose piece. Offer a verb only for the object it would act on.
+func _ground_prompt(actor) -> String:
+	if loot_hand == null:
+		return ""
+	var near_drop: WarbandPickup = _nearest_pickup()
+	var near_corpse: int = loot.corpse_at(actor.global_position, LOOT_REACH)
+	if near_drop == null and near_corpse == 0:
+		return ""
+	var target := _click_target(actor)
+	var actions := PackedStringArray()
+	if not target.is_empty():
+		actions.append("RMB · Gather")
+	var corpse_id := int(target.get("corpse_id", near_corpse))
+	if corpse_id != 0:
+		_focus_corpse = corpse_id
+		if corpse_id == near_corpse:
+			actions.append("G · Search")
+		return "Remains of %s\n%s" % [loot.corpse_label(corpse_id), "   ".join(actions)]
+	_focus_pickup = target.get("pickup", near_drop)
+	if _focus_pickup == near_drop:
+		actions.append("G / K · Take" if near_corpse == 0 else "K · Take")
+	if not target.get("sighted", false):
+		return "   ".join(actions) # Still in reach, but no item detail behind the player's back.
+	var row: Dictionary = State.ITEMS[_focus_pickup.item_id]
+	return "%s  ·  %s\n%s" % [_focus_pickup.label_text(), row.summary, "   ".join(actions)]
 
 
 ## The one line under the crosshair. Only the prompt is written: it is the world

@@ -72,9 +72,6 @@ func run() -> void:
 		return
 	merc = world.controller.merc_of(body)
 	var fresh: Dictionary = band.to_dict()
-	body.global_position = world.town.armory.service_point("armory_enter")
-	world._try_interact()
-	check(world.town.armory.contains(body.global_position), "G enters the hall")
 	var cost := int(ledger.unlock_cost_of("sword_arming"))
 	ledger.award_keys(cost + 2)
 	point("wolf_pelt")
@@ -150,8 +147,7 @@ func run() -> void:
 	band.save_state()
 	band.from_dict(fresh)
 	check(band.load_state() and main_hand() == "sword_arming" and band.roster.equipped_of(merc).off == "shield_wood", "saved active set and offhand reopen")
-	body.global_position = world.town.armory.service_point("armory_exit")
-	world._try_interact()
+	body.global_position = world.town.service_point("roguelite_portal")
 	var director = world.roguelite
 	var started: Dictionary = director.start_run()
 	check(started.ok and director.level == 1, "stage one opens")
@@ -163,8 +159,6 @@ func run() -> void:
 		director.swap_hands(body)
 		check(body.rig.weapon == "sword" and body.rig.shield_equipped and body.rig.armor_piece("chest") == 2, "TAB restores blade, shield and cuirass together")
 		director._finish_run(false)
-	body.global_position = world.town.armory.service_point("armory_enter")
-	world._try_interact()
 	press("dagger_ironwood")
 	check(main_hand() == "dagger_ironwood" and not band.sell_gear("sword_arming").ok, "save/reload cannot wash an issued serial into sale stock")
 	world.queue_free()

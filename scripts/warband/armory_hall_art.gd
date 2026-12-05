@@ -1,20 +1,22 @@
 extends RefCounted
-## Vey's guildhall. Both faces of the door use the same stone cutting pattern;
-## +Z is the carver's presentation face, -Z the square-facing wall of the hut.
-## Only the shell and its broad collision planes belong here. The gallery owns
-## the stock, practice bodies, service positions and visibility of the room.
+## Vey's guildhall, entered directly from the square through its +Z gable.
+## The flags, approach lights and world solids are permanent architecture;
+## nothing here depends on whether the gallery has put out its stock.
 
 const Kit = preload("res://scripts/world/village_kit.gd")
 const Surfaces = preload("res://scripts/world/texture_library.gd")
 const Geo = preload("res://scripts/geo.gd")
 const LETTER := preload("res://assets/ui/fonts/IMFellEnglish-Regular.ttf")
 const STANDARD := preload("res://assets/world/textures/armory_kingfisher.svg")
-const THRESHOLD := Vector3(0.0, 0.0, -4.85)
+const ENTRY_HALF_WIDTH := 3.30
+const ENTRY_HEIGHT := 4.60
 const SIDES: Array[float] = [-1.0, 1.0]
 const EAVE := 5.85
 const RIDGE := 10.65
+const PAVING_LIFT := 0.035 # town lifts the visible flags above the terrain
 static var _paints: Dictionary = {}
 static var _cloth_mesh: ArrayMesh
+static var _window_mesh: ArrayMesh
 
 
 static func _palette() -> Dictionary:
@@ -38,6 +40,7 @@ static func _palette() -> Dictionary:
 		"pave": Surfaces.paving_material(Color("b9b4a5")),
 		"oak": Surfaces.building_material("timber", Color("ad9472")),
 		"plank": Surfaces.building_material("wood", Color("cab393")),
+		"shingle": Surfaces.building_material("roof", Color("aaa397")),
 		"iron": Geo.material(Color("3c4447"), 0.55, 0.65),
 		"brass": Geo.material(Color("cfa766"), 0.48, 0.53),
 		"ivory": Geo.material(Color("ffe6af"), 0.14, 0.59),
@@ -54,6 +57,7 @@ class Joinery extends Kit.Merged:
 	# Kit appends indexed primitive meshes. Keep hand-drawn triangles together
 	# until indexed: an unindexed run mixed into an indexed bucket is invisible.
 	var blanks: Dictionary = {}
+	var windows: Array[Transform3D] = []
 
 	func build_mesh() -> ArrayMesh:
 		for mat: Material in blanks:
@@ -211,46 +215,12 @@ static func _lantern(m: Joinery, p: Dictionary, at: Vector3, radius: float) -> v
 	m.group = base
 
 
-static func _door(m: Joinery, p: Dictionary, title: String) -> void:
-	# Ten staves sawn to the arch; folded strap hinges, raised centre bead and
-	# loose bronze rings give the two leaves a human-sized handhold.
-	const R := 1.22
-	const SPRING := 1.99
-	const RISE := 0.63
-	_box(m, p.iron, Vector3(0,SPRING*0.5,-0.16), Vector3(2*R+0.04,SPRING,0.18))
-	for i in 10:
-		var x := lerpf(-R,R,i*0.1)+0.006
-		var b := lerpf(-R,R,(i+1)*0.1)-0.006
-		var ya := SPRING+RISE*sqrt(maxf(0.0,1.0-(x/R)*(x/R)))
-		var yb := SPRING+RISE*sqrt(maxf(0.0,1.0-(b/R)*(b/R)))
-		m.cut(p.plank, [Vector2(x,0.02),Vector2(b,0.02),Vector2(b,yb),Vector2(x,ya)],
-			0.024 + (i%3)*0.003, 0.15, 0.018)
-	_arch(m, p.cut, SPRING, R, RISE, 0.29, 0.20, 11)
-	for side in SIDES:
-		for i in 5:
-			var y := 0.196 + i*0.399
-			_box(m, p.cut, Vector3(side*(R+0.145),y,0.04), Vector3(0.295,0.388,0.29))
-		for y: float in [0.51,1.72]:
-			m.cut(p.iron, [Vector2(side*1.21,y-0.065),Vector2(side*0.41,y-0.045),
-				Vector2(side*0.23,y),Vector2(side*0.41,y+0.045),Vector2(side*1.21,y+0.065)],
-				0.083,0.05,0.04)
-			for x: float in [0.49,0.90,1.14]:
-				Kit.add_ball(m,0.033,Vector3(side*x,y,0.082),p.brass,Vector3(1,1,0.55),6,3)
-		_box(m,p.iron,Vector3(side*0.16,1.15,0.064),Vector3(0.14,0.23,0.054))
-		Kit.add_ring(m, Vector3(side*0.16,1.09,0.125), 0,0.072,0.10,p.brass,PI/2,12,5)
-		_box(m,p.cut,Vector3(side*1.37,0.15,0.04),Vector3(0.42,0.30,0.42))
-		_box(m,p.cut,Vector3(side*1.38,SPRING-0.04,0.05),Vector3(0.44,0.14,0.41))
-	# The fascia is broad enough to cover the little helm board sewn to the
-	# old gable. Neither the name nor the crest is a camera-facing nameplate.
-	m.cut(p.oak, [Vector2(-1.76,3.05),Vector2(-1.51,2.93),Vector2(1.51,2.93),
-		Vector2(1.76,3.05),Vector2(1.76,3.75),Vector2(1.53,3.86),
-		Vector2(-1.53,3.86),Vector2(-1.76,3.75)], 0.19,0.28,0.07)
-	m.cut(p.blue, [Vector2(-1.59,3.16),Vector2(-1.48,3.07),Vector2(1.48,3.07),
-		Vector2(1.59,3.16),Vector2(1.59,3.67),Vector2(1.48,3.74),
-		Vector2(-1.48,3.74),Vector2(-1.59,3.67)], 0.214,0.05,0.03)
-	_type(m,p.ivory,title,Vector3(0,3.40,0.241),2.85,0.42)
-	for y: float in [3.10,3.70]:
-		_box(m,p.brass,Vector3(0,y,0.223),Vector3(2.89,0.026,0.025))
+## Size, orientation and placement come from the same stock for both the
+## visible structure and the camera/body sweep. `at` is in the joiner's frame.
+static func _solid_box(m: Joinery, solid: StaticBody3D, mat: Material, at: Vector3,
+		size: Vector3, roll: float = 0.0) -> void:
+	Kit.add_box(m,size,at,mat,0.0,0.0,roll)
+	Kit.add_collider(solid,m.group,size,at,0.0,0.0,roll)
 
 
 static func _body(parent: Node3D, label: String) -> StaticBody3D:
@@ -274,27 +244,48 @@ static func _light(parent: Node3D, label: String, pos: Vector3, colour: Color, p
 	parent.add_child(lamp)
 
 
-static func dress_facade(building: Node3D) -> Vector3:
-	if building.has_node("GuildFront"):
-		return THRESHOLD
-	var p := _palette()
-	var m := Joinery.new()
-	m.group = Transform3D(Basis(Vector3.UP,PI), Vector3(0,0,-3.57))
-	_door(m, p, "ARMORY")
-	_box(m, p.cut, Vector3(0,0.012,0.18), Vector3(2.99,0.076,0.72))
-	for side in SIDES:
-		# Brass-poled livery and two bracket lamps, not a merchant counter.
-		_standard(m,p,Vector3(side*2.53,3.10,0.04),1.05,2.43)
-		var lamp := Vector3(side*1.74,2.01,0.44)
-		_rail(m,p.iron,lamp+Vector3(0,0.54,-0.59),lamp+Vector3.UP*0.51,0.07,0.08)
-		_rail(m,p.iron,lamp+Vector3(0,0.13,-0.52),lamp+Vector3.UP*0.50,0.045,0.052)
-		_rail(m,p.brass,lamp+Vector3.UP*0.29,lamp+Vector3.UP*0.53,0.03,0.03)
-		_lantern(m,p,lamp,0.21)
-	m.commit(building,"GuildFront")
-	var solid := _body(building,"GuildDoorSolid")
-	# Covers the old through-opening and the projecting jambs, not the stoop.
-	Kit.add_collider(solid, Transform3D.IDENTITY, Vector3(3.05,3.14,0.46), Vector3(0,1.57,-3.48))
-	return THRESHOLD
+## The jambs are the ends of the two masonry wings, not a door set in
+## front of a wall. Nothing spans the opening below the lintel, even on
+## the room-facing side; an eye coming off the square sees the gallery.
+static func _entry(m: Joinery, p: Dictionary, solid: StaticBody3D, root: Node3D, half: Vector2) -> void:
+	var frame := m.push(Transform3D(Basis.IDENTITY,Vector3(0,0,half.y)))
+	const JAMB := 0.64
+	var wing_start := ENTRY_HALF_WIDTH+JAMB
+	var wing := half.x - 0.40 - wing_start
+	# The king post and raking braces articulate the broad gable from the square.
+	_box(m,p.oak,Vector3(0,(EAVE+RIDGE)*0.5,0.04),Vector3(0.38,RIDGE-EAVE,0.19))
+	_box(m,p.oak,Vector3(0,EAVE+0.04,0.06),Vector3(2*half.x,0.27,0.22))
+	for s in SIDES:
+		_rail(m,p.oak,Vector3(0,EAVE+0.14,0.07),
+			Vector3(s*half.x*0.52,lerpf(RIDGE,EAVE,0.52)-0.15,0.07),0.26,0.20)
+		_solid_box(m,solid,p.ashlar,Vector3(s*(wing_start+wing*0.5),EAVE*0.5,-0.20),
+			Vector3(wing,EAVE,0.40))
+		# Square jamb; the timber cap projects only above lintel height.
+		var pier_x := s*(ENTRY_HALF_WIDTH+JAMB*0.5)
+		_solid_box(m,solid,p.cut,Vector3(pier_x,EAVE*0.5,-0.20),Vector3(JAMB,EAVE,0.88))
+		_solid_box(m,solid,p.oak,Vector3(pier_x,ENTRY_HEIGHT+0.20,-0.20),Vector3(0.83,0.40,0.96))
+		_standard(m,p,Vector3(s*(ENTRY_HALF_WIDTH+2.38),4.78,0.13),1.46,3.27)
+		var lamp := Vector3(pier_x,3.03,0.78)
+		_rail(m,p.iron,lamp+Vector3(0,0.54,-0.58),lamp+Vector3.UP*0.54,0.08,0.09)
+		_rail(m,p.iron,lamp+Vector3(0,0.16,-0.58),lamp+Vector3.UP*0.54,0.05,0.06)
+		_rail(m,p.brass,lamp+Vector3.UP*0.29,lamp+Vector3.UP*0.54,0.03,0.03)
+		_lantern(m,p,lamp,0.22)
+		_light(root,"PorchWest" if s < 0 else "PorchEast",m.group * lamp,Color("ffc57f"),2.6,8.0)
+		for i in 2:
+			var bay := m.push(Transform3D(Basis.IDENTITY,Vector3(s*(ENTRY_HALF_WIDTH+wing*(0.46+i*0.35)),2.73,0)))
+			m.windows.append(m.group)
+			m.group = bay
+	var lintel := EAVE - ENTRY_HEIGHT
+	_solid_box(m,solid,p.oak,Vector3(0,ENTRY_HEIGHT+lintel*0.5,-0.20),
+		Vector3(2*ENTRY_HALF_WIDTH,lintel,0.82))
+	m.push(Transform3D(Basis.IDENTITY,Vector3(0,ENTRY_HEIGHT+lintel*0.5,0.26)))
+	m.cut(p.blue,[Vector2(-2.83,-0.29),Vector2(-2.65,-0.49),Vector2(2.65,-0.49),
+		Vector2(2.83,-0.29),Vector2(2.83,0.29),Vector2(2.65,0.49),
+		Vector2(-2.65,0.49),Vector2(-2.83,0.29)],0.06,0.13,0.05)
+	_type(m,p.ivory,"ARMORY",Vector3(0,0,0.09),4.55,0.61)
+	for s in SIDES:
+		_box(m,p.brass,Vector3(0,s*0.40,0.071),Vector3(5.13,0.027,0.024))
+	m.group = frame
 
 
 ## Hammerbeam frames. Each raking lower rib changes slope through a pair of
@@ -345,8 +336,8 @@ static func _window(m: Joinery, p: Dictionary) -> void:
 
 ## Shallow work ledges bolted to the masonry. The vise, finishing stone and
 ## blank bars are part of the room, not more inventory to compete for focus.
-static func _bench(m: Joinery, p: Dictionary) -> void:
-	_box(m,p.plank,Vector3(0,0.98,0.20),Vector3(3.36,0.16,0.42))
+static func _bench(m: Joinery, p: Dictionary, solid: StaticBody3D) -> void:
+	_solid_box(m,solid,p.plank,Vector3(0,0.98,0.20),Vector3(3.36,0.16,0.42))
 	for s in SIDES:
 		_rail(m,p.oak,Vector3(s*1.26,0.29,0),Vector3(s*1.26,0.89,0.34),0.11,0.13)
 		_box(m,p.iron,Vector3(s*1.26,0.93,0.22),Vector3(0.09,0.048,0.44))
@@ -359,31 +350,31 @@ static func _bench(m: Joinery, p: Dictionary) -> void:
 	Kit.add_beam(m,Vector3(0.29,1.08,0.22),Vector3(0.29,1.39,0.22),0.023,p.iron,6)
 
 
-static func _aisle(m: Joinery, p: Dictionary, half: Vector2) -> void:
+static func _aisle(m: Joinery, p: Dictionary, half: Vector2, solid: StaticBody3D) -> void:
 	var d := half.y
 	var w := half.x
 	var pitch := 2*(d-0.72)/6.0
 	for s in SIDES:
 		# At either side +Z in this local frame looks into the room.
 		var wall := m.push(Transform3D(Basis(Vector3.UP,-s*PI/2), Vector3(s*(w-0.40),0,0)))
-		_box(m,p.cut,Vector3(0,0.19,0.07),Vector3(2*d-0.80,0.38,0.16))
+		_solid_box(m,solid,p.cut,Vector3(0,0.19,0.07),Vector3(2*d-0.80,0.38,0.16))
 		_box(m,p.oak,Vector3(0,3.64,0.075),Vector3(2*d-0.80,0.14,0.20))
 		for i in 7:
 			var x := -d+0.72+i*pitch
-			_box(m,p.ashlar,Vector3(x,1.85,0.11),Vector3(0.63,3.70,0.36))
-			_box(m,p.cut,Vector3(x,0.24,0.16),Vector3(0.84,0.48,0.51))
-			_box(m,p.oak,Vector3(x,4.68,0.105),Vector3(0.39,2.24,0.32))
+			_solid_box(m,solid,p.ashlar,Vector3(x,1.85,0.11),Vector3(0.63,3.70,0.36))
+			_solid_box(m,solid,p.cut,Vector3(x,0.24,0.16),Vector3(0.84,0.48,0.51))
+			_solid_box(m,solid,p.oak,Vector3(x,4.68,0.105),Vector3(0.39,2.24,0.32))
 			if i == 6:
 				continue
 			var bay := m.push(Transform3D(Basis.IDENTITY, Vector3(x+pitch*0.5,0,0)))
 			for side in SIDES:
 				var reveal := m.push(Transform3D(Basis.IDENTITY, Vector3(side*pitch*0.245,3.91,0.01)))
-				_window(m,p)
+				m.windows.append(m.group)
 				m.group = reveal
 			if i % 2 == 0:
 				_standard(m,p,Vector3(0,3.49,0.11),1.06,2.20)
 			else:
-				_bench(m,p)
+				_bench(m,p,solid)
 			m.group = bay
 		m.group = wall
 
@@ -446,19 +437,19 @@ static func build_room(root: Node3D, half: Vector2) -> void:
 	var d := half.y
 	var floor_size := Vector3(2*w,0.44,2*d)
 	_box(m,p.pave,Vector3.DOWN*0.22,floor_size)
-	Kit.add_collider(solid,Transform3D.IDENTITY,floor_size,Vector3.DOWN*0.22)
+	# These flags are visual only. The town terrain (preview: ground slab)
+	# supports the entire aisle and approach without a seam at the threshold.
 	var rise := RIDGE-EAVE
 	var run := w-0.12
 	var slope := atan2(rise,run)
+	_entry(m,p,solid,root,half)
 	for s in SIDES:
 		var side_at := Vector3(s*(w-0.20),EAVE*0.5,0)
 		var flank := Vector3(0.40,EAVE,2*d)
-		_box(m,p.ashlar,side_at,flank)
-		Kit.add_collider(solid,Transform3D.IDENTITY,flank,side_at)
+		_solid_box(m,solid,p.ashlar,side_at,flank)
 		var end := Vector3(0,EAVE*0.5,s*(d-0.20))
-		var gable := Vector3(2*w-0.80,EAVE,0.40)
-		_box(m,p.ashlar,end,gable)
-		Kit.add_collider(solid,Transform3D.IDENTITY,gable,end)
+		if s < 0:
+			_solid_box(m,solid,p.ashlar,end,Vector3(2*w-0.80,EAVE,0.40))
 		var end_frame := m.push(Transform3D(Basis(Vector3.UP,PI if s > 0.0 else 0.0),end-Vector3.UP*EAVE*0.5))
 		m.cut(p.plank,[Vector2(-w+0.20,EAVE),Vector2(w-0.20,EAVE),Vector2(0,RIDGE)],0.19,0.39,0.0)
 		_box(m,p.oak,Vector3(0,EAVE,0.17),Vector3(2*w-0.40,0.23,0.16))
@@ -475,27 +466,23 @@ static func build_room(root: Node3D, half: Vector2) -> void:
 		var collision := CollisionShape3D.new()
 		collision.shape = plug
 		solid.add_child(collision)
-		var size := Vector3(Vector2(run,rise).length()+0.046,0.30,2*d)
-		var at := Vector3(s*run*0.5,(EAVE+RIDGE)*0.5,0)
-		Kit.add_box(m,size,at,p.plank,0.0,0.0,-s*slope)
-		Kit.add_collider(solid,Transform3D.IDENTITY,size,at,0.0,0.0,-s*slope)
+		# The boarded soffit continues past the masonry; a thin shingle course
+		# sheds over the verge. The camera meets the pitch, not a flat ceiling.
+		var roof_run := run+0.66
+		var length := roof_run/cos(slope)+0.04
+		var at := Vector3(s*roof_run*0.5,RIDGE-tan(slope)*roof_run*0.5,0)
+		_solid_box(m,solid,p.plank,at,Vector3(length,0.30,2*d+1.12),-s*slope)
+		var roof_normal := Vector3(s*sin(slope),cos(slope),0)
+		_solid_box(m,solid,p.shingle,at+roof_normal*0.19,Vector3(length,0.08,2*d+1.12),-s*slope)
 		for i in range(1,5):
 			var k := i*0.20
 			_box(m,p.oak,Vector3(s*run*k,lerpf(RIDGE,EAVE,k)-0.20,0),Vector3(0.21,0.25,2*d-0.78))
 	for i in 7:
 		_truss(m,p,w,lerpf(-d+0.72,d-0.72,i/6.0))
 	_box(m,p.oak,Vector3(0,RIDGE-0.18,0),Vector3(0.34,0.31,2*d-0.80))
-	_aisle(m,p,half)
+	_aisle(m,p,half,solid)
 	_catch_wall(m,p,half,solid)
-	var south := m.push(Transform3D(Basis(Vector3.UP,PI),Vector3(0,0,d-0.47)))
-	_door(m,p,"TO THE SQUARE")
-	for s in SIDES:
-		_standard(m,p,Vector3(s*2.52,4.41,0.09),1.30,2.99)
-		for i in 2:
-			var window := m.push(Transform3D(Basis.IDENTITY,Vector3(s*w*(0.40+i*0.32),3.48,0)))
-			_window(m,p)
-			m.group = window
-	m.group = south
+	_box(m,p.iron,Vector3(0,RIDGE+0.22,0),Vector3(0.34,0.10,2*d+1.15))
 	# A double border and a small brass marquetry compass in the entry bay.
 	# The centre avenue is meant for bodies, not for columns or a display table.
 	for s in SIDES:
@@ -512,6 +499,20 @@ static func build_room(root: Node3D, half: Vector2) -> void:
 		var z := (i-1)*d*0.58
 		_pendant(m,p,z)
 		_light(root,"CoronaLight%d" % (i+1),Vector3(0,4.85,z),Color("ffdbab"),3.1,17.8)
-	# The room is above the town in the same World3D. Never lay a 38m square
-	# sun shadow on the street below; only the items and bodies move in here.
-	m.commit(root,"GuildStoneAndJoinery",false)
+	m.commit(root,"GuildStoneAndJoinery")
+	# Twenty-eight identical lancets. Carve and index one in its local frame,
+	# not every stone of every opening synchronously as the town is created.
+	if _window_mesh == null:
+		var window := Joinery.new()
+		_window(window, p)
+		_window_mesh = window.build_mesh()
+	var windows := MultiMesh.new()
+	windows.transform_format = MultiMesh.TRANSFORM_3D
+	windows.mesh = _window_mesh
+	windows.instance_count = m.windows.size()
+	for i in m.windows.size():
+		windows.set_instance_transform(i, m.windows[i])
+	var lancets := MultiMeshInstance3D.new()
+	lancets.name = "GuildLancets"
+	lancets.multimesh = windows
+	root.add_child(lancets)

@@ -4,7 +4,7 @@ extends Node3D
 
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
-const Art = preload("res://scripts/roguelite/card_art.gd")
+const Specimen = preload("res://scripts/roguelite/reward_specimen.gd")
 const KIND := "fortune"
 const LARGE_SPECIES := ["hell_goat", "beast", "gargoyle"]
 const RETURN_SPEED := 16.0
@@ -55,27 +55,14 @@ func stand(d, at: Vector3, payload: Dictionary) -> void:
 	Props.tag_prop(self, KIND, payload)
 	d.stage.add_child(self)
 	global_position = at
-	var plate := Sprite3D.new()
-	plate.texture = Art.frame(Mods.RARITY_COMMON, true)
-	plate.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	plate.pixel_size = 0.62 / plate.texture.get_width()
-	plate.position.y = 0.66
-	add_child(plate)
-	var seal := Sprite3D.new()
-	seal.texture = Art.sigil(Mods.FAMILY_RELIC)
-	seal.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	seal.pixel_size = 0.36 / seal.texture.get_width()
-	seal.position = plate.position
-	seal.render_priority = 1
-	add_child(seal)
-	var label := Label3D.new()
-	label.font = Props.DISPLAY_FONT
-	label.font_size = 56
-	label.pixel_size = 0.0028
-	label.position.y = 1.18
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.text = "%s · FORTUNE" % str(payload.owner_name).to_upper()
-	add_child(label)
+	var model := Specimen.build("fortune", KIND, Mods.RARITY_COMMON)
+	model.scale = Vector3.ONE * 0.70
+	model.position.y = 0.55
+	add_child(model)
+	var bounds: AABB = model.get_meta("bounds")
+	var detail := Props.focus_detail(self, self, (model.transform * bounds).grow(0.08))
+	detail.add_line("%s · SEALED FORTUNE" % str(payload.owner_name).to_upper(),
+		Vector3.UP * 1.16, Mods.RARITY_COLOUR[Mods.RARITY_COMMON], Mods.RARITY_COMMON, 1.75)
 	set_physics_process(_ai or not d.is_client())
 
 

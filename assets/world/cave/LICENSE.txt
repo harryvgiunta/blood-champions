@@ -45,6 +45,9 @@ WHAT WAS MADE FROM THEM
   cave_fauna.glb: original bat, rat, cave spider and moth meshes, vertex
       coloured; no third-party source.
   textures/cave_web.png: an original web built as curves and rendered in Cycles.
+  hollow_plan.res and sealed/*.res: the original plan raster, den posts and
+      wall/roof geometry and LODs, generated from scripts/world/cave_plan.gd
+      and cave_rock.gd by tools/bake_cave_plan.gd. No new third-party sources.
 
 The files in this directory are licensed under Creative Commons
 Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0),

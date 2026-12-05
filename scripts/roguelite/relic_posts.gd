@@ -9,20 +9,8 @@ const CHAIN_REACH := 5.5
 const MAX_BONUS_POSTS := 10
 
 
-static func plan(director) -> Array[Dictionary]:
-	var survey := _survey(director)
-	if survey == null:
-		return []
-	return survey.layout(clampi(roundi(float(director._party_stat("relic_extra"))), 0, MAX_BONUS_POSTS))
-
-
-static func breach_points(director, at: Vector3, count: int, held: Array[Vector3]) -> Array[Vector3]:
-	if count <= 0 or not at.is_finite():
-		return []
-	var survey := _survey(director)
-	if survey == null or not survey.stage.contains(at):
-		return []
-	return survey.cluster(at, mini(count, 3), held)
+static func bonus_posts(director) -> int:
+	return clampi(roundi(float(director._party_stat("relic_extra"))), 0, MAX_BONUS_POSTS)
 
 
 static func _survey(director) -> Survey:
@@ -43,14 +31,17 @@ class Survey:
 	var ray := PhysicsRayQueryParameters3D.new()
 	var clearance := PhysicsShapeQueryParameters3D.new()
 	var rng := RandomNumberGenerator.new()
+	var layout_seed := 0
 	var box: Rect2
 	var margin: float
 	var hub: Vector2
 	var approach: Vector2
 	var lanes: Array[Vector2] = []  # Each segment begins at the reward hub.
+	var static_lanes := 0
+	var seats := Vector2i.ZERO
 	var party: Array[Vector2] = []
 	var hostiles: Array[Vector2] = []
-	var rocks: Array[Rect2] = []
+	var rock_cells: Dictionary = {}  # Four-metre grid; a probe never walks the whole forest.
 	var candidates: Array[Vector2] = []
 	var occupied: Array[Vector2] = []
 	var rows: Array[Dictionary] = []
@@ -89,14 +80,36 @@ class Survey:
 		clearance.collision_mask = 1 | 2 | 4
 		clearance.collide_with_areas = true
 		clearance.exclude = floor_exclusions
-		rng.seed = int(director.run_seed) ^ (int(director.level) * 104729) ^ stage.biome_id.hash() ^ 0x52454c49
+		layout_seed = int(director.run_seed) ^ (int(director.level) * 104729) ^ stage.biome_id.hash() ^ 0x52454c49
+		rng.seed = layout_seed
 		# The pit's cauldron and burning bowls, unlike its pillars, have no
 		# body. Leave the furnished perimeter alone, not just its colliders.
 		margin = 9.0 if stage.biome_id == "arena" else 2.5
 		box = stage.crowd_box(margin)
 		var entry := stage.entry_posts(1)[0]
 		approach = local_xz(entry + Vector3.FORWARD.rotated(Vector3.UP, stage.entry_yaw()) * 14.0)
-		reserve_services(director, entry)
+		refresh(director)
+		if not chamber:
+			reserve_scattered_rocks()
+		return true
+
+	## Floor RIDs, visual boulders and the cave service solver are static. Keep
+	## them for this field only. A rupture still checks today's party, props,
+	## standing enemies, and physics space, never the opening actor snapshot.
+	func refresh(director) -> void:
+		space = stage.get_world_3d().direct_space_state
+		var composition := Vector2i(director.players.size(), director.player_peers().size())
+		if composition != seats or static_lanes == 0:
+			seats = composition
+			lanes.clear()
+			reserve_services(director, stage.entry_posts(1)[0])
+			static_lanes = lanes.size()
+		lanes.resize(static_lanes)
+		for prop in director._props:
+			if is_instance_valid(prop):
+				lanes.append(local_xz(prop.global_position))
+		party.clear()
+		hostiles.clear()
 		for point: Vector3 in director._party_ground():
 			party.append(local_xz(point))
 		# Opening spawns can still be above their landing place. A volume
@@ -104,9 +117,6 @@ class Survey:
 		for body in director._mobs:
 			if is_instance_valid(body) and body is Node3D and not body.is_queued_for_deletion():
 				hostiles.append(local_xz(body.global_position))
-		if not chamber:
-			reserve_scattered_rocks()
-		return true
 
 	func sample_ground(count: int) -> void:
 		for z in count:
@@ -153,11 +163,12 @@ class Survey:
 	func cluster(at: Vector3, count: int, held: Array[Vector3]) -> Array[Vector3]:
 		var out: Array[Vector3] = []
 		var origin := local_xz(at)
+		occupied.clear()  # Survivors, not the relics present at floor opening.
 		occupied.append(origin)  # Never spawn inside the broken seal, even on fallback.
 		for relic in held:
 			occupied.append(local_xz(relic))
 		var reserved := occupied.size()
-		rng.seed = rng.seed ^ hash(origin)
+		rng.seed = layout_seed ^ hash(origin)
 		var anchor := origin
 		for sweep in 3:
 			var angle := rng.randf_range(0.0, TAU)
@@ -170,24 +181,25 @@ class Survey:
 				anchor = local_xz(out[0])
 		if out.size() >= 2:
 			return out
-		# A melee can occupy the entire local ring. Find the nearest legal
-		# alternate among stage samples, then keep the group together there.
+		# Local ring occupied: sample the already surveyed stage candidates.
+		# No new floor scan, cave random-point solver or 40 x 24 nested search
+		# on a failed kill. Probe at most 12 anchors and 6 neighbours per anchor.
 		var alternatives: Array[Vector2] = []
-		for _i in 40:
-			alternatives.append(local_xz(stage.random_point(rng, margin)))
+		var n := candidates.size()
+		var start := rng.randi_range(0, maxi(0, n - 1))
+		for i in mini(12, n):
+			alternatives.append(candidates[(start + int(i * n / mini(12, n))) % n])
 		alternatives.sort_custom(func(a: Vector2, b: Vector2) -> bool:
 			return a.distance_squared_to(origin) < b.distance_squared_to(origin))
 		for p in alternatives:
-			# A single good foothold is not a cluster. Release only this
-			# attempt's provisional posts before trying the next anchor.
 			occupied.resize(reserved)
 			out.clear()
 			if not try_breach(p, out):
 				continue
-			for i in 24:
+			for i in 6:
 				if out.size() == count:
 					break
-				var heading := Vector2.from_angle(i * TAU / 24.0)
+				var heading := Vector2.from_angle(i * TAU / 6.0)
 				try_breach(p + heading * rng.randf_range(3.7, 6.5), out)
 			if out.size() >= mini(2, count):
 				return out
@@ -212,9 +224,6 @@ class Survey:
 		lanes.append(Vector2.ZERO)
 		for point in stage.entry_posts(maxi(1, director.players.size())):
 			lanes.append(local_xz(point))
-		for prop in director._props:
-			if is_instance_valid(prop):
-				lanes.append(local_xz(prop.global_position))
 		if not stage.is_chamber():
 			hub = Vector2(0.0, stage.radius * 0.34)
 			for slot in 3:
@@ -261,7 +270,17 @@ class Survey:
 			var bounds := multi.mesh.get_aabb()
 			for i in multi.instance_count:
 				var rock := batch.global_transform * multi.get_instance_transform(i) * bounds
-				rocks.append(Rect2(local_xz(rock.position), Vector2(rock.size.x, rock.size.z)).grow(1.4))
+				var rect := Rect2(local_xz(rock.position), Vector2(rock.size.x, rock.size.z)).grow(1.4)
+				var first := rock_cell(rect.position)
+				var last := rock_cell(rect.end)
+				for x in range(first.x, last.x + 1):
+					for z in range(first.y, last.y + 1):
+						var cell := Vector2i(x, z)
+						if not rock_cells.has(cell): rock_cells[cell] = []
+						rock_cells[cell].append(rect)
+
+	func rock_cell(p: Vector2) -> Vector2i:
+		return Vector2i((p / 4.0).floor())
 
 	func eligible(p: Vector2) -> bool:
 		if not box.has_point(p) or not stage.crowd_ground(p, margin):
@@ -279,9 +298,11 @@ class Survey:
 		for hostile in hostiles:
 			if p.distance_squared_to(hostile) < 2.5 * 2.5:
 				return false
-		for rock in rocks:
-			if rock.has_point(p):
-				return false
+		var cell := rock_cell(p)
+		if rock_cells.has(cell):
+			for rock: Rect2 in rock_cells[cell]:
+				if rock.has_point(p):
+					return false
 		return true
 
 	func ground_hit(guess: Vector3) -> Vector3:

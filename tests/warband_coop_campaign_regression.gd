@@ -521,23 +521,20 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		var at: Vector3 = (combat_actor as Node3D).global_position + Vector3(0.8, 0.0, 0.0)
 		drop = world.spawn_pickup("sword_short", at)
 		check(drop != null, "The host drops a piece beside the guest")
-		# A guest names a point and the point is only a hint: the host takes a drop
-		# for a body only when the piece is in *that body's* reach. The guest's
-		# replica knows where every drop lies, so without this a modified client
-		# names a distant piece at its own position and empties the host's ground.
+		# Knowing the host's drop id grants neither its reach nor another copy.
 		var distant_at: Vector3 = at + Vector3(30.0, 0.0, 0.0)
 		var distant = world.spawn_pickup("sword_short", distant_at)
 		check(distant != null, "The host also drops a piece across the field")
 		if distant != null:
-			check(not bool(world.loot_for_peer(guest_peer, "drop", 0, "sword_short",
-				(distant as Node3D).global_position)),
-				"a drop named at its own position but out of the body's reach is refused")
+			check(not bool(world.loot_for_peer(guest_peer, "quick", distant.drop_id)),
+				"an exact drop id outside the guest body's reach is refused")
 			check(is_instance_valid(distant) and not bool(distant.get("collected")),
 				"and that piece stays on the host's ground")
 		report.probe.rpc_id(guest_peer, "drop")
-		var taken := await _wait_until(func(): return drop != null \
-			and is_instance_valid(drop) and bool(drop.get("collected")), 10.0)
+		var taken := await _wait_until(func(): return not is_instance_valid(drop) or drop.collected, 10.0)
 		check(taken, "The guest's K takes the host's drop")
+		var confirmed := await _wait_until(func(): return reports.has("drop"), 5.0)
+		check(confirmed and reports.drop.get("cleared", false), "the guest retires that exact ground copy")
 		# The booking happens on the host, so the guest's own looted list can only
 		# be fed from the wire: the list is how a guest reads what the warband is
 		# winning, and an empty one for a whole session is the "no loot stream"
@@ -998,20 +995,25 @@ func _click_chest_card(tag: String) -> void:
 			and index >= 0 and hud.draft_screen_point(index).is_finite(), 3.0)
 		if can_click:
 			_submit({"tag": tag + "_open"})
-			await _capture_chest("guest-" + tag)
 			await _wait_until(func(): return reports.has(tag + "_ready"), 3.0)
 			picked = str(offers[index])
 			var point: Vector2 = hud.draft_screen_point(index)
 			var hover := InputEventMouseMotion.new()
 			hover.position = point
 			root.push_input(hover, true)
-			check(hud.draft_highlighted() == index, "Guest highlights the projected face it will take")
+			check(hud.draft_highlighted() == index, "Guest inspects its own projected specimen")
+			await _capture_chest("guest-" + tag)
 			for down in [true, false]:
 				var click := InputEventMouseButton.new()
 				click.button_index = MOUSE_BUTTON_LEFT
 				click.pressed = down
 				click.position = point
 				root.push_input(click, true)
+			check(hud.draft_count() == offers.size() and hud._draft.pending and hud.draft_highlighted() == -1,
+				"sending a guest pick locks input and clears its inspection before the host replies")
+			if is_instance_valid(hud._draft):
+				for exhibit in hud._draft.exhibits:
+					check(not exhibit.detail.is_visible_in_tree(), "no stale detail on a pending guest")
 			if await _wait_until(func(): return _chest_for(peer) == null, 3.0):
 				applied = actor.rig.ability_loadout.has(picked) if tag == "skill_chest" \
 					else int(run.player_of_peer(peer).engine.stacks_of(picked)) == 1
@@ -1311,7 +1313,7 @@ func _on_probe(tag: String) -> void:
 		await _wait_until(func(): return _target_corpse(vacuum) > 0, 5.0)
 		var id := _target_corpse(vacuum)
 		if id > 0:
-			world.call("request_loot_take", id, "", Vector3.ZERO, true)
+			world.request_corpse_take(id, "", true)
 		_submit({"kind": "probe", "tag": tag, "corpses": vacuum.corpse_ids().size() if id > 0 else 0,
 			"corpse": id})
 		return
@@ -1323,9 +1325,12 @@ func _on_probe(tag: String) -> void:
 		var arrived := await _wait_until(func():
 			var nearest = world._nearest_pickup()
 			return is_instance_valid(nearest) and nearest.item_id == "sword_short", 5.0)
+		var cleared := false
 		if arrived:
+			var mirror = world._nearest_pickup()
 			world.call("_try_loot")
-		_submit({"kind": "probe", "tag": tag, "near": arrived})
+			cleared = await _wait_until(func(): return not is_instance_valid(mirror) or mirror.collected, 3.0)
+		_submit({"kind": "probe", "tag": tag, "near": arrived, "cleared": cleared})
 		return
 	_submit(_probe_payload(tag))
 

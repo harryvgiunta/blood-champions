@@ -7,6 +7,7 @@ const Actor = preload("res://scripts/warband/warband_body.gd")
 const Mob = preload("res://scripts/devil_mob.gd")
 const Combat = preload("res://scripts/combat.gd")
 const Stamina = preload("res://scripts/stamina.gd")
+const State = preload("res://scripts/player_state.gd")
 const STEP := 1.0 / 240.0
 const START_HEALTH := 500.0
 var failures := 0
@@ -223,16 +224,54 @@ func run() -> void:
 	await clear_targets()
 
 	# Halfway between the two shafts' surface reaches, then beyond both.
+	var staff_near = target_on_arc(1.0,0)
 	var staff_edge = target_on_arc(target_radius + 1.55,0)
 	var staff_far = target_on_arc(target_radius + 1.88,0)
 	await settle()
-	for staff_index in 2:
-		attacker.rig.set_staff(staff_index,true)
+	for id in ["staff_fire", "staff_bone"]:
+		attacker.rig.apply_loadout(State.build_loadout(id, "", {}, {}))
+		var damage := 12.0 if id == "staff_fire" else 30.0
 		reset_swing()
-		attacker.combat.begin_melee("right","diagonal_right")
-		step(1.2)
-		check((staff_edge.health < START_HEALTH) == (staff_index == 0),"The longer ember staff sweeps farther than the bone staff")
+		check(attacker.combat.begin_melee("right","diagonal_right"), "%s sweeps" % id)
+		step(0.59)
+		check(staff_near.health == START_HEALTH, "%s cannot hit before its 0.60 s windup" % id)
+		step(1.40)
+		check(is_equal_approx(staff_near.health, START_HEALTH-damage), "%s lands %.0f once" % [id,damage])
+		check((staff_edge.health < START_HEALTH) == (id == "staff_fire"),"The longer ember staff sweeps farther than the bone staff")
 		check(staff_far.health == START_HEALTH,"Staff length does not grant unlimited cleave reach")
+		check(not attacker.combat.begin_melee("right","diagonal_left"), "%s still recovering at 1.99 s" % id)
+		step(0.01)
+		check(attacker.combat.begin_melee("right","diagonal_left"), "%s takes the next cut at 2.00 s" % id)
+		step(2.0)
+		check(is_equal_approx(staff_near.health, START_HEALTH-2.0*damage), "%s hits again on the return" % id)
+
+	# A boosted Bone staff: formerly (50 * 1.2 + 5) = 65 in 1.5 s;
+	# now 39 in 1.0 s. The guest does not own the host's rate modifiers.
+	attacker.rig.trinket_stats["melee_damage"] = 0.2
+	attacker.rig.trinket_stats["flat_melee"] = 5.0
+	attacker.rig.run_rate_scale = 2.0
+	reset_swing()
+	check(attacker.combat.begin_melee("right", "diagonal_right"), "Boosted Bone staff starts")
+	step(0.20)
+	var replica := Actor.new()
+	world.add_child(replica)
+	replica.configure(1, "Guest view", attacker.global_position)
+	replica.rig.set_physics_process(false)
+	replica.combat.target_mask = 2
+	replica.apply_snapshot(attacker.snapshot())
+	check(replica.rig.staff_active and replica.rig.staff_index == 1 and
+		is_equal_approx(replica.rig.melee_seconds("right"), 1.0) and
+		is_equal_approx(replica.rig.melee_progress_for("right"), 0.20),
+		"Guest draws the equipped Bone staff at the host's committed rate and phase")
+	replica.rig.advance_animation(0.80)
+	check(staff_near.health == START_HEALTH, "The replicated cut does not deal the host's hit")
+	replica.free()
+	step(0.80)
+	check(is_equal_approx(staff_near.health, START_HEALTH-39.0), "Boosts preserve the staff's hit ratio")
+	check(attacker.combat.begin_melee("right", "stab"), "Boosted staff can thrust again at 1.0 s")
+	reset_swing()
+	attacker.rig.run_rate_scale = 1.0
+	attacker.rig.apply_trinkets({})
 	attacker.rig.set_staff(0,false)
 	await clear_targets()
 

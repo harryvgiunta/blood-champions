@@ -20,6 +20,7 @@ const TEST_META := "user://ability_chest_meta.json"
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
+const Specimen = preload("res://scripts/roguelite/reward_specimen.gd")
 const DirectorScript = preload("res://scripts/roguelite/run_director.gd")
 const State = preload("res://scripts/player_state.gd")
 const PlayerScript = preload("res://scripts/roguelite/run_player.gd")
@@ -55,6 +56,7 @@ func execute() -> void:
 	_remove(TEST_WARBAND)
 	_remove(TEST_META)
 	_check_catalog()
+	_check_specimens()
 	await _open_world()
 	await _check_first_chest()
 	_check_kill_cache()
@@ -69,6 +71,49 @@ func execute() -> void:
 	_remove(TEST_META)
 	print("ABILITY_CHEST_REGRESSION checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)
+
+
+## Draft, shop and unopened fortune displays scale the same local frame.
+func _check_specimens() -> void:
+	var profiles := {}
+	for pair: Array in [["skill", "triple_volley"], ["skill", "shield_slam"], ["mod", "broadhead"],
+			["mod", "rich_ground"], ["skill", "ember_ward"], ["skill", "charge"], ["mod", "sticky_charge"],
+			["mod", "ring_of_precision"], ["mod", "field_dressing"], ["fortune", ""]]:
+		var sample := Specimen.build(pair[1], pair[0], Mods.RARITY_COMMON)
+		var field_kind: String = {"rich_ground": "guild_cache", "ember_ward": "breach_seal",
+			"charge": "wind_font", "sticky_charge": "powder_keg"}.get(pair[1], "")
+		if not field_kind.is_empty():
+			var bodies := sample.find_children("*", "MeshInstance3D", true, false)
+			check(bodies.size() == 1 and bodies[0].mesh == Specimen.FieldArt.specimen_mesh(field_kind),
+				"the offer keeps its authored field mesh, never a live vessel or sealed fallback: " + field_kind)
+		var bounds := AABB()
+		var first := true
+		for part: MeshInstance3D in sample.find_children("*", "MeshInstance3D", true, false):
+			check(part.mesh != null and not part.mesh is PlaneMesh and not part.mesh is QuadMesh,
+				"%s is sculpted, not a textured plane" % str(pair))
+			var pose := part.transform
+			var p := part.get_parent() as Node3D
+			while p != sample:
+				pose = p.transform * pose
+				p = p.get_parent() as Node3D
+			var box := pose * part.get_aabb()
+			bounds = box if first else bounds.merge(box)
+			first = false
+		check(bounds.has_volume() and bounds.get_center().length() < 0.01
+			and absf(bounds.get_longest_axis_size() - 1.0) < 0.01, "%s has a centred metre frame" % str(pair))
+		check(sample.find_children("*", "Sprite3D", true, false).is_empty()
+			and sample.find_children("*", "CollisionObject3D", true, false).is_empty(),
+			"a display adds neither a card nor a gameplay body")
+		profiles[bounds.size.snapped(Vector3.ONE * 0.05)] = true
+		if pair[0] == "fortune":
+			var twin := Specimen.build("sealed", "fortune", Mods.RARITY_COMMON)
+			var original: MeshInstance3D = sample.find_children("*", "MeshInstance3D", true, false)[0]
+			var copy: MeshInstance3D = twin.find_children("*", "MeshInstance3D", true, false)[0]
+			check(twin != sample and original.mesh == copy.mesh and original.get_active_material(0) == copy.get_active_material(0)
+				and twin.get_meta("bounds").is_equal_approx(bounds), "sealed fortunes share art and framing, never a live node")
+			twin.free()
+		sample.free()
+	check(profiles.size() >= 5, "the shaft, volley, board, bandage, ring and sealed fortune have distinct profiles")
 
 
 ## The catalog's half: the surface, its payout, its rarity next to the key's, and
@@ -129,6 +174,9 @@ func _check_first_chest() -> void:
 			% str(contract.get("chest", {}).get("surface", "")))
 	check(str(contract.get("chest", {}).get("tier", "")) == Mods.RARITY_COMMON,
 		"of commons")
+	# The two fixed shoulder approaches test real occlusion; do not reroll the
+	# surrounding scenery and dead wave on every rehearsal of the same views.
+	seed(414)
 	var start: Dictionary = run.start_run()
 	check(bool(start.get("ok", false)), "the portal opens a run: %s"
 		% str(start.get("message", "")))
@@ -183,7 +231,7 @@ func _check_first_chest() -> void:
 		body.global_position = chest.global_position + right * (2.7 * int(rig.side)) + forward * 0.15
 		rig.follow(body, true)
 		_key(KEY_G)
-		check(hud.draft_count() == offers.size(), "one world plaque for each dealt skill")
+		check(hud.draft_count() == offers.size(), "one world specimen for each dealt skill")
 		var until := Time.get_ticks_msec() + 4000
 		var all_visible := false
 		while not all_visible and Time.get_ticks_msec() < until:
@@ -193,33 +241,38 @@ func _check_first_chest() -> void:
 				if not hud.draft_screen_point(i).is_finite():
 					all_visible = false
 					break
-		check(all_visible, "all three physical faces can be clicked from shoulder %d" % int(rig.side))
+		check(all_visible, "all three solids can be clicked from shoulder %d" % int(rig.side))
 		if not all_visible:
 			return
-		await _capture_shoulder(int(rig.side))
+		_hover(hud.draft_screen_point(0))
+		_check_reading(hud, 0, "reading the first skill")
+		await _capture_draft("ability-%s" % ("right" if int(rig.side) > 0 else "left"))
 		if visit == 0:
 			_key(KEY_RIGHT)
-			check(hud.draft_highlighted() == 1, "keyboard advances the lit engraving")
+			_check_reading(hud, 1, "keyboard advances the inspection")
 			var pad := InputEventJoypadButton.new()
 			pad.button_index = JOY_BUTTON_DPAD_LEFT
 			pad.pressed = true
 			root.push_input(pad, true)
-			check(hud.draft_highlighted() == 0, "pad cycles the same hand")
+			_check_reading(hud, 0, "pad cycles the same hand")
+			var point: Vector2 = hud.draft_screen_point(0)
+			_click(point, true)
+			_hover(Vector2(-1, -1))
+			_check_reading(hud, -1, "leaving the viewport clears all detail immediately")
+			await _capture_draft("ability-no-focus")
+			_hover(point)
+			_click(point, false)
+			check(hud.draft_count() == offers.size(), "a release after losing its press does not pay")
+			await _check_cover(hud, point)
 			_key(KEY_ESCAPE)
 			check(hud.draft_count() == 0 and run.prop_for_serial(serial) == chest,
 				"stepping away releases the pointer and does not spend the chest")
 		else:
 			var point: Vector2 = hud.draft_screen_point(pick_index)
-			var hover := InputEventMouseMotion.new()
-			hover.position = point
-			root.push_input(hover, true)
-			check(hud.draft_highlighted() == pick_index, "projection hovers the actual offered id")
-			for down in [true, false]:
-				var click := InputEventMouseButton.new()
-				click.button_index = MOUSE_BUTTON_LEFT
-				click.pressed = down
-				click.position = point
-				root.push_input(click, true)
+			_hover(point)
+			_check_reading(hud, pick_index, "projection reads the actual offered id")
+			_click(point, true)
+			_click(point, false)
 			check(hud.draft_count() == 0, "a paid draft releases its input immediately")
 	check(_run_has(pick), "the skill is this run's from the pick onward (%s)" % pick)
 	check(meta.get("unlocked_abilities") == null,
@@ -282,6 +335,53 @@ func _check_first_chest() -> void:
 	check(int(run.keys_earned) == 0, "and no keys")
 
 
+func _hover(point: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = point
+	root.push_input(event, true)
+
+
+func _click(point: Vector2, pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = pressed
+	event.position = point
+	root.push_input(event, true)
+
+
+func _check_reading(hud, selected: int, message: String) -> void:
+	check(hud.draft_highlighted() == selected, message)
+	for i in hud.draft_count():
+		var plates: Array = hud._draft.exhibits[i].find_children("*", "Sprite3D", true, false)
+		check(plates.size() == 1 and not plates[0].no_depth_test and plates[0].is_visible_in_tree() == (i == selected),
+			message + ": only the inspected specimen has a visible, depth-tested plate")
+		var labels: Array = hud._draft.exhibits[i].find_children("*", "Label3D", true, false)
+		check(not labels.is_empty(), "a specimen has an inscription to inspect")
+		for label: Label3D in labels:
+			check(label.is_visible_in_tree() == (i == selected), message + ": only the inspected inscription is visible")
+
+
+func _check_cover(hud, point: Vector2) -> void:
+	var camera := root.get_camera_3d()
+	var cover := StaticBody3D.new()
+	cover.collision_layer = 2 # In the draft's cover mask; not landscape for the camera boom.
+	cover.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	var stone := SphereShape3D.new()
+	stone.radius = 0.38
+	shape.shape = stone
+	cover.add_child(shape)
+	game.add_child(cover)
+	cover.global_position = camera.project_ray_origin(point) + camera.project_ray_normal(point) * 1.1
+	await physics_frame
+	await physics_frame
+	await process_frame
+	_check_reading(hud, -1, "moving cover takes the detail away from a stationary pointer")
+	_key(KEY_ENTER)
+	check(hud.draft_count() > 0, "a covered pointer cannot confirm a stale inspection")
+	cover.queue_free()
+
+
 func _key(code: Key) -> void:
 	for down in [true, false]:
 		var event := InputEventKey.new()
@@ -292,14 +392,14 @@ func _key(code: Key) -> void:
 
 ## Optional proof on the real renderer. Use an absolute output directory in
 ## IRONWOOD_DRAFT_PROOF; a normal headless regression never claims a render.
-func _capture_shoulder(side: int) -> void:
+func _capture_draft(view: String) -> void:
 	var folder := OS.get_environment("IRONWOOD_DRAFT_PROOF")
 	if folder.is_empty() or DisplayServer.get_name() == "headless":
 		return
 	await RenderingServer.frame_post_draw
 	DirAccess.make_dir_recursive_absolute(folder)
-	var path := folder.path_join("ability-%s.png" % ("right" if side > 0 else "left"))
-	check(root.get_texture().get_image().save_png(path) == OK, "saved actual shoulder view: " + path)
+	var path := folder.path_join(view + ".png")
+	check(root.get_texture().get_image().save_png(path) == OK, "saved actual draft view: " + path)
 
 
 ## Actual oversized and single-offer deals: Big Chests adds leaves; Faulty
@@ -328,6 +428,11 @@ func _check_mod_fan() -> void:
 	# Another grant caps the highlighted row after the lid rose. The refusal
 	# must keep the surviving ID/index mapping on this very chest.
 	var stale := str(offers[0])
+	if not await _face_ready(0):
+		return
+	_hover(hud.draft_screen_point(0))
+	_check_reading(hud, 0, "the larger mod hand exposes just one inscription")
+	await _capture_draft("mod-oversized")
 	player.engine.add_mod(stale, Mods.max_stacks(stale))
 	_key(KEY_ENTER)
 	var legal: Array = run._offers_for(serial, 1)
@@ -349,7 +454,7 @@ func _check_mod_fan() -> void:
 	body.global_position = chest.global_position - forward
 	game.controller.camera_rig.follow(body, true)
 	_key(KEY_G)
-	check(hud.draft_count() == 1, "a one-off is still a world sign")
+	check(hud.draft_count() == 1, "a one-off is still a world specimen")
 	body.global_position -= forward * (run.INTERACT_REACH + 1.5)
 	await process_frame
 	await process_frame
@@ -373,7 +478,7 @@ func _face_ready(index: int) -> bool:
 		if game.roguelite_hud.draft_screen_point(index).is_finite():
 			return true
 		await process_frame
-	check(false, "a real visible face is available for index %d" % index)
+	check(false, "a real visible specimen is available for index %d" % index)
 	return false
 
 

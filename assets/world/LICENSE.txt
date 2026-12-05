@@ -44,3 +44,8 @@ Repaint all three with python tools/paint_skies.py (NumPy 2.4.3 and Pillow
 section 2. It prints and embeds the direction from the world toward the sun or
 moon for Godot's unrotated PanoramaSkyMaterial. Point the key light's local
 -Z in the opposite direction. The sky PNGs are opaque display-space RGB.
+
+HEARTHSTEAD GROUND
+hearthstead_ground.res is the original heightfield, wear map, render tiles and
+collision geometry from scripts/warband/terrain.gd, baked offline by
+tools/bake_town_ground.gd. No external source data. CC BY-NC-SA 4.0 (§3).

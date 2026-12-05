@@ -215,7 +215,7 @@ func _handle_hit(hit: Dictionary) -> void:
 		# proc, or kill. The stuck arrow keeps its normal expiry.
 		flying = false
 		if authoritative_damage:
-			collider.call("receive_training_hit", velocity, damage)
+			collider.call("receive_training_hit", velocity, _filtered(collider, hit.position))
 		var anchor: Node3D = collider.training_anchor(int(hit.shape))
 		reparent(anchor, true)
 		_visual_elapsed = VISUAL_BLEND_SECONDS

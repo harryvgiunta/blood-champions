@@ -182,6 +182,9 @@ var _warband = null
 var _built := false
 var _open := false
 var _corpse_active := false
+var _run_source = null
+var _run_probe := {}
+var _last_run_inputs := {}
 ## The pieces the body carries, re-read from the vacuum on every repaint.
 var _corpse_ids: Array[String] = []
 
@@ -253,7 +256,6 @@ var _icon_cache: Dictionary = {}
 func _ready() -> void:
 	layer = 25
 	visible = _open
-	_ensure_built()
 
 func _exit_tree() -> void:
 	_detach_source()
@@ -265,7 +267,6 @@ func configure(warband) -> void:
 	if _warband != null and _warband.has_signal("changed") \
 			and not _warband.changed.is_connected(refresh_if_open):
 		_warband.changed.connect(refresh_if_open)
-	_ensure_built()
 	refresh()
 
 func is_open() -> bool:
@@ -279,7 +280,7 @@ func is_open() -> bool:
 func open(merc_id: int = -1) -> void:
 	_ensure_built()
 	if _corpse_active:
-		clear_corpse()
+		clear_corpse(false) # select_merc below paints the actual target once.
 	_open = true
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -350,19 +351,21 @@ func show_corpse(new_corpse_id: int, ids: Array[String]) -> void:
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	page = PAGE_GEAR
+	preview.set_active(false)
 	close_menu()
 	hide_hover()
 	refresh_corpse()
 
 ## Leave the corpse screen and go back to dressing mercenaries.
-func clear_corpse() -> void:
+func clear_corpse(repaint := true) -> void:
 	if not _corpse_active:
 		return
 	_corpse_active = false
 	corpse_id = 0
 	_corpse_ids.clear()
 	corpse_rows.clear()
-	refresh()
+	if repaint:
+		refresh()
 
 ## Whether the screen is showing a body instead of the warband.
 func showing_corpse() -> bool:
@@ -455,7 +458,7 @@ func select_merc(merc_id: int, announce: bool = true) -> void:
 ## anywhere else (a loot take, the band's arming, the rack) shows up here without
 ## reopening.
 func refresh() -> void:
-	if not _built:
+	if not _open or not _built:
 		return
 	if _corpse_active:
 		refresh_corpse()
@@ -465,18 +468,22 @@ func refresh() -> void:
 		return
 	if selected_merc <= 0 or not _can_dress(selected_merc):
 		selected_merc = controlled_merc if _can_dress(controlled_merc) else _first_merc_id()
+	if is_instance_valid(_run_source):
+		_run_inputs_changed() # Remember exactly what an explicit repaint draws.
 	_paint_mode()
 	_paint_header()
-	_refresh_slots()
+	_refresh_slots() # Slot actions/cards read this model even off the gear tab.
 	_refresh_preview()
-	_refresh_stats()
-	_sync_inventory()
-	_sync_hotbar()
-	_sync_skills_review()
-	# The pool page is 142 rows of labels: it is built only while it is on show,
-	# and only when the run's taken rows have moved.
-	if page == PAGE_UPGRADES:
-		_sync_upgrades()
+	match page:
+		PAGE_GEAR:
+			_refresh_stats()
+		PAGE_INVENTORY:
+			_sync_inventory()
+		PAGE_SKILLS:
+			_sync_hotbar()
+			_sync_skills_review()
+		PAGE_UPGRADES:
+			_sync_upgrades()
 
 ## The pool this screen shows and dresses from: the field stash.
 func _pool() -> WarbandStash:
@@ -600,12 +607,51 @@ func set_status(message: String) -> void:
 func status_text() -> String:
 	return _status.text if _status != null else ""
 
-## Both the roster and the live run can signal even when the sheet is shut.
-## Opening already recomposes it from the latest books.
+## Warband.changed is a real ledger edit, not a clock: paint it immediately.
 func refresh_if_open() -> void:
 	if not _open:
 		return
 	refresh()
+
+## The director also emits on ordinary host and guest physics ticks. Compare
+## the source ledgers, not mod_list() (a sorted list of display dictionaries)
+## or a composed page. Only a change needs a snapshot of mutable book contents.
+func refresh_run_if_open(director) -> void:
+	_run_source = director
+	if not _open or _corpse_active or _warband == null:
+		return
+	if not _run_inputs_changed():
+		return
+	if page == PAGE_INVENTORY:
+		_paint_header() # The inventory grid itself only reads the warband stash.
+		_refresh_slots()
+	else:
+		refresh()
+
+func _run_inputs_changed() -> bool:
+	var run = _run_source.run_of_merc(selected_merc)
+	var owns_body := is_instance_valid(run)
+	_run_probe.merc = selected_merc
+	_run_probe.page = page
+	_run_probe.live = _run_source.is_running()
+	_run_probe.ranged = run.ranged_id if owns_body else null
+	_run_probe.melee = run.melee_id if owns_body else null
+	_run_probe.hand = run._active_slot if owns_body else null
+	_run_probe.armor = run.armor if owns_body else null # header worth on every tab
+	_run_probe.off = _held_offhand(run.body) if owns_body and page == PAGE_GEAR else null
+	_run_probe.mods = run.engine.stacks if owns_body and run.engine != null \
+		and page in [PAGE_SKILLS, PAGE_UPGRADES] else null
+	if _run_probe == _last_run_inputs:
+		return false
+	_last_run_inputs = _run_probe.duplicate(true)
+	return true
+
+## A run's 'off' row names the alternate main weapon, not a left-hand prop.
+## The dressed rig already records the actual off-hand id selected by the run.
+func _held_offhand(body) -> String:
+	if not is_instance_valid(body) or not is_instance_valid(body.get("rig")):
+		return ""
+	return str(body.rig.trinkets.get("off", ""))
 
 func _detach_source() -> void:
 	if _warband != null and is_instance_valid(_warband) and _warband.has_signal("changed") \
@@ -697,9 +743,6 @@ func _ensure_built() -> void:
 		_page_stack.add_child(page_root)
 		_pages[page_id] = page_root
 	_build_gear_page(_pages[PAGE_GEAR])
-	_build_inventory_page(_pages[PAGE_INVENTORY])
-	_build_skills_page(_pages[PAGE_SKILLS])
-	_build_upgrades_page(_pages[PAGE_UPGRADES])
 
 	_status = _label(column, "", 12, TEAL)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -753,7 +796,6 @@ func _build_gear_page(root: Control) -> void:
 	preview.offset_right = -6
 	preview.offset_bottom = -6
 	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	preview.built.connect(_refresh_preview)
 	_stage.add_child(preview)
 
 	var right := VBoxContainer.new()
@@ -1104,7 +1146,8 @@ func _refresh_slots() -> void:
 			bare["item_id"] = ""
 			bare["run_piece"] = {}
 			bare["hand"] = false
-			_apply_slot_row(bare, slot, "")
+			if page == PAGE_GEAR:
+				_apply_slot_row(bare, slot, "")
 		return
 	var gear: Dictionary = _warband.roster.equipped_of(selected_merc)
 	var run_pieces := _run_pieces()
@@ -1121,7 +1164,8 @@ func _refresh_slots() -> void:
 		row["item_id"] = worn
 		row["run_piece"] = won
 		row["hand"] = owned
-		_apply_slot_row(row, slot, worn, won)
+		if page == PAGE_GEAR:
+			_apply_slot_row(row, slot, worn, won)
 
 func _apply_slot_row(row: Dictionary, slot: int, worn: String,
 		run_piece: Dictionary = {}) -> void:
@@ -1307,10 +1351,12 @@ func _on_sell_pressed() -> void:
 func _refresh_preview() -> void:
 	if preview == null:
 		return
-	if _corpse_active or _warband == null or selected_merc <= 0 \
-			or not _warband.roster.has(selected_merc):
+	if not _open or page != PAGE_GEAR or _corpse_active or _warband == null \
+			or selected_merc <= 0 or not _warband.roster.has(selected_merc):
+		preview.hide()
 		preview.set_active(false)
 		return
+	preview.show()
 	var gear: Dictionary = _warband.roster.equipped_of(selected_merc)
 	var armor := {}
 	var run_pieces := _run_pieces()
@@ -1318,20 +1364,17 @@ func _refresh_preview() -> void:
 		var won: Dictionary = run_pieces.get(slot, {})
 		armor[slot] = int(won.get("set", ArmorData.NONE)) if not won.is_empty() \
 			else ArmorData.set_of_item(str(gear.get(slot, "")))
-	var worn := {"off": str(gear.get("off", ""))}
+	# In town both hands come from the roster. On the island the second row
+	# is the alternate main; never draw it as the shield/focus/second blade.
 	var hands := _owned_hands()
 	var main_id := str(gear.get("main", ""))
 	var off_id := str(gear.get("off", ""))
 	if not hands.is_empty():
 		main_id = str(hands.get("main", ""))
-		off_id = ""
-		worn["off"] = ""
-	var loadout := State.build_loadout(main_id, off_id, armor, worn)
-	preview.set_appearance(Looks.profile_for(selected_merc))
-	preview.apply_kit(loadout)
-	# Dressed on every repaint, open or shut, but only an open screen renders and
-	# poses its stage.
-	preview.set_active(_open and page == PAGE_GEAR)
+		off_id = _held_offhand(_warband.souls.body_node(selected_merc))
+	var loadout := State.build_loadout(main_id, off_id, armor, {"off": off_id})
+	preview.present(Looks.profile_for(selected_merc), loadout)
+	preview.set_active(true)
 
 ## Repaint the body's numbers: the pools it fights with, the guard its kit adds,
 ## and what the main hand lands.
@@ -1805,6 +1848,17 @@ func _note_style() -> StyleBoxFlat:
 ## still carries and the numbers column becomes its pockets. The tabs and the
 ## portrait go; one screen, one job.
 func _paint_mode() -> void:
+	# The gear/corpse controls are the shared shell. Mount other pages only
+	# when visited; opening GEAR never constructs a hidden bar of skill tiles.
+	var active_page: Control = _pages[page]
+	if active_page.get_child_count() == 0:
+		match page:
+			PAGE_INVENTORY:
+				_build_inventory_page(active_page)
+			PAGE_SKILLS:
+				_build_skills_page(active_page)
+			PAGE_UPGRADES:
+				_build_upgrades_page(active_page)
 	_tab_row.visible = not _corpse_active
 	_stage.visible = not _corpse_active
 	_stats_box.visible = not _corpse_active
@@ -1970,6 +2024,7 @@ func _hover_slot(slot_id: String) -> void:
 	var row: Dictionary = slot_rows.get(slot_id, {})
 	var worn := str(row.get("item_id", ""))
 	if worn.is_empty():
+		hide_hover()
 		return
 	var hint := USAGE_HINT
 	var won: Variant = row.get("run_piece", {})

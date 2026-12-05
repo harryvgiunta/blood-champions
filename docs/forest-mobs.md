@@ -328,11 +328,16 @@ What the tool does, in order:
 4. Weights are the creature's own, renamed onto ranger bones (fans onto the
    thighs, claws onto the proximal finger bones, crown onto the head), limited to
    four influences and renormalised.
+5. `tools/watcher_faces.py` replaces the rigid face parts, not the hood, with a
+   fitted shell on `Head`: smoke-dark horn for the warden and runt, chipped
+   bone for the stalker, and split wood for Gallowsroot. Socket recesses and
+   mask share the existing head material slot and a pair of 512px pigment and
+   normal sheets. The warden's ember slits sit behind the brow, not on it.
 
 Each skin is one joined skinned mesh with the creature's material slots and **no
-embedded images** - `scripts/warband/watcher_visual.gd` copies the creature
-GLB's own PBR materials per body and multiplies the variant's tint into them, so
-the atlases exist once on disk and two wardens are still two colours.
+embedded images**. `scripts/warband/watcher_visual.gd` copies the forest materials
+per body, binds the two mask maps to `Forest_Void`, and applies the variant tint.
+Native forest mobs keep their original meshes and materials.
 
 ```powershell
 python tools/build_watcher_skins.py all
@@ -351,9 +356,9 @@ live bodies against the rig.
 
 | Skin | Triangles | Bones | Deforming bones | Bind height | Vertices |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Hollow warden | 30,234 | 65 | 22 | 3.76 m | 23,279 |
-| Ossuary stalker | 49,214 | 65 | 22 | 2.48 m | 33,835 |
-| Gallowsroot | 46,538 | 65 | 22 | 2.90 m | 33,591 |
+| Hollow warden | 28,470 | 65 | 22 | 3.76 m | 22,069 |
+| Ossuary stalker | 45,064 | 65 | 22 | 2.48 m | 31,106 |
+| Gallowsroot | 39,378 | 65 | 22 | 2.90 m | 27,367 |
 
 Measured from the exported GLBs. The height is the creature's own (the antler
 crown included, not in the collision capsule) and the runtime reproduces it

@@ -16,11 +16,12 @@ import tempfile
 from run_tests import ROOT, engine_path
 
 
-def capture(project, size, scopes, captures, encounter, pack=None):
+def capture(project, size, scopes, captures, encounter, pack=None, activation=False):
     with tempfile.TemporaryDirectory(prefix="blood-frames-") as tmp:
         report = Path(tmp) / "frames.json"
         env = {**os.environ, "APPDATA": tmp, "XDG_DATA_HOME": tmp, "BC_FRAME_REPORT": str(report),
                "BC_FRAME_CAPTURES": str(captures.resolve()) if captures else "",
+               "BC_FRAME_ACTIVATION": str(int(activation)),
                "BC_FRAME_WORKLOAD": encounter,
                "BC_FRAME_SCOPES": str(int(scopes)), "IRONWOOD_MOUSE_CAPTURE": "0"}
         engine = Path(engine_path()).resolve()
@@ -29,13 +30,14 @@ def capture(project, size, scopes, captures, encounter, pack=None):
             binary = engine.with_name(engine.name.removesuffix("_console.exe") + ".exe")
             if binary.is_file():
                 engine = binary
+        # Use this checkout's driver for *both* sides, even if the imported
+        # baseline or shipped pack contains an older copy (or none at all).
+        driver = shutil.copy(ROOT / "tools/frame_benchmark.gd", tmp)
         if pack:
             # Match the shipped resources, not a similarly named loose file in
             # the checkout. Only the measurement driver lives outside the pack.
-            driver = shutil.copy(ROOT / "tools/frame_benchmark.gd", tmp)
             source = ["--path", tmp, "--main-pack", str(pack)]
         else:
-            driver = "res://tools/frame_benchmark.gd"
             source = ["--path", str(project.resolve())]
         args = [str(engine), *source, "--windowed", "--resolution", size,
                 "--disable-vsync", "--max-fps", "0", "--script", driver, "--", "--no-mouse-capture"]
@@ -58,12 +60,26 @@ def capture(project, size, scopes, captures, encounter, pack=None):
             if row["frames"] < 1 or row["draws"] <= 0 or row["physics_ticks"] < result["sample_ticks"]:
                 raise SystemExit(f"Incomplete rendered sample: {name}: {row}")
             print(f"  {name:12} {row['fps']:7.1f} FPS  p95 {row['p95_ms']:6.2f}  p99 {row['p99_ms']:6.2f} ms", flush=True)
+        if activation:
+            entries = result.get("activation", {})
+            if set(entries) != {"town", "wilderness", "caves", "arena"}:
+                raise SystemExit("Incomplete activation report")
+            print("  Activation (wall ms; first frame includes build; tails exclude it):")
+            for name in ("town", "wilderness", "caves", "arena"):
+                entry = entries[name]
+                frames = entry["frame_intervals_us"]
+                tail = entry["warmup_tail"]
+                if (len(frames) < 2 or tail["frames"] != len(frames) - 1
+                        or not 0 <= entry["build_end_to_next_frame_us"] <= frames[0] - entry["build_us"]):
+                    raise SystemExit(f"Incomplete activation sample: {name}")
+                print(f"  {name:12} build {entry['build_us'] / 1000:7.2f}  first {frames[0] / 1000:7.2f}"
+                      f"  warm p99 {tail['p99_ms']:6.2f}  worst {tail['worst_ms']:6.2f}", flush=True)
         return result
 
 
 def signature(r):
     return [r[k] for k in ("version", "engine", "gpu", "cpu", "renderer", "display", "size", "vsync",
-                            "max_fps", "physics_hz", "seed", "warm_ticks", "sample_ticks", "scopes")]
+                            "max_fps", "physics_hz", "seed", "warm_ticks", "sample_ticks", "scopes")] + ["activation" in r]
 
 
 def workload(r):
@@ -75,7 +91,7 @@ def workload(r):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--project", type=Path, default=ROOT, help="Imported project with the same benchmark harness")
+    source.add_argument("--project", type=Path, default=ROOT, help="Imported game project to replay with this driver")
     source.add_argument("--pack", type=Path, help="Benchmark an exported PCK from an empty project directory")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--compare", type=Path, help="Fail if any scene gains less than 80%% FPS or has worse p99")
@@ -84,6 +100,8 @@ def main():
     parser.add_argument("--workload", choices=["game", "faction"], default="game",
                         help="game: shipping encounters; faction: reproduce the pre-horde baseline without added content")
     parser.add_argument("--captures", type=Path, help="Save one PNG per scene, outside the timing interval")
+    parser.add_argument("--activation", action="store_true",
+                        help="Align builds to frame boundaries and report unscored activation and warm-up spikes")
     parser.add_argument("--scopes", action="store_true", help="Enable game call-tree profiling (compare like for like)")
     args = parser.parse_args()
     if args.compare and args.output.resolve() == args.compare.resolve():
@@ -105,7 +123,7 @@ def main():
     runs = []
     for i in range(args.runs):
         print(f"Replay {i + 1}/{args.runs}", flush=True)
-        replay = capture(args.project, args.size, args.scopes, None, args.workload, pack)
+        replay = capture(args.project, args.size, args.scopes, None, args.workload, pack, args.activation)
         if pack:
             replay["pck_sha256"] = pack_hash
         runs.append(replay)

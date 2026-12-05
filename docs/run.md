@@ -273,9 +273,9 @@ arrows by the same 0.55 and performs its item skill on the same 8 s cadence. Wha
 disposition (`tank`/`melee`/`bow`) still owns is behaviour - the shield it advances
 behind, the ground it gives, the skill it reaches for first - and never a clock.
 
-The fire staff a deep clone carries is a caster's sidearm in its hand as in a
-ranger's - `STAFF_DATA` gives it **20** damage on a **3 s** clock of its own, and
-every staff swing (the cut, the overhead and the stab alike) runs on that clock.
+Staff melee uses the same `STAFF_DATA` for the band and its rivals: an Ember Staff
+hits for **12**, a Bone Staff for **30**. Both have a **2 s** base swing, including
+recovery. These are shaft strikes, not the staff's spell damage or cast rate.
 
 Every hostile's pool is multiplied by the number of **human souls** in the run
 (`RunDirector._player_count`, the peers below `ALLY_PEER_BASE`; a body the AI
@@ -678,15 +678,24 @@ quartermaster's desk) sell **medicine and nothing else**: a linen bandage and a
 healing draught, each out of the shared purse and into the band's own pack
 (`Warband.supplies`), where `Z` (bandage) and `V` (draught) spend them
 (`WarbandBody.try_consume` - a key with an empty pack does nothing, and the GEAR
-page counts what is left). The keepers do not sell steel. Walk into the signed Armory instead:
-its weapon stands use personal keys, and armor/offhand stands equip held stock or sell the wearable
-for its gold price. The two-hand practice lane lets the player try their gear without kill rewards.
+page counts what is left). The keepers do not sell steel. Walk east between Brann and Vey
+into the Armory; its open doorway connects the square directly to the aisles. Its weapon
+stands use personal keys, and armor/offhand stands equip held stock or sell wearables for
+gold. Each practice dummy shows confirmed damage over the last two seconds divided by two;
+a hit on one does not affect the other's reading, or earn kill rewards.
 The square hands over **no starting spares**
 (`TownHub.seed_warband` seeds the body's starter pair and nothing else), so a
 fresh warband's collective stash is empty - it holds only what a body gathered
 during play. The character screen (`I`) shows that stash as its INVENTORY page:
 a grid of the game's own rendered item icons, a hover card for the words, and a
 right-click menu whose one action is SELL.
+
+The armory mounts the stand nearest the local eye first, one per draw. The
+30 hand specimens in `assets/props/armory_hands/` store the loose and mounted
+versions separately, so a pickup or chest never acquires the display fork.
+Regenerate them from the equipped models after changing a hand or mount:
+`Godot --headless --path . --script res://tools/bake_armory_hands.gd`.
+`armory_exhibits_regression` compares these meshes to the equipped geometry.
 
 ### Worn slots
 
@@ -1100,9 +1109,13 @@ prop asked for, tints the stone and its lamp to the promise's tier and breathes
 them, so a legendary promise is readable from the entry line. Presentation only:
 the director still owns the reward.
 
-**The cards** (`assets/ui/cards/`, `python tools/build_reward_cards.py`): the
-draft and the shop are one row of three `RogueliteRewardCard`s
-(`scripts/roguelite/reward_card.gd`), not rows of `Button.text`. A card is the
+**The draft** (`world_draft.gd`): the lid presents glowing, rotating models of the
+offers. Point at a model or use the arrow keys/D-pad to inspect it. Only the
+highlighted model shows a detail plaque. Click or press Enter/A to take that offer;
+Esc/B closes it without spending the chest. The other players do not see your draft.
+
+**The shop cards** (`assets/ui/cards/`, `python tools/build_reward_cards.py`):
+the counter menu uses `RogueliteRewardCard` (`scripts/roguelite/reward_card.gd`). A card is the
 rarity's rendered plate (9-sliced, 48 px border, edge strips averaged so a
 stretched edge never smears) under the family's rendered sigil, with the name in
 the display face, the hand and tier in small caps, the catalogue's description
@@ -1121,11 +1134,10 @@ primitive gate's it replaced - posts on x = ±1.30, lintel at 3.4 m, an opening
 not move. The sheet is not in the GLB: its colour is the biome's promise, so
 `scripts/roguelite/gate_visual.gd` lays a quad in the opening and owns the lamp.
 
-**The plaques.** Every prop hangs its name on a rendered plate
-(`RogueliteProps._plaque`): the tier's `plaque_<rarity>.png` as a camera
-billboard with the words laid over it in the display face, the type scaled to fit
-its bar. A chest's plate is a little wider than the box it names; a gate's is two
-plates, the biome over the contract.
+**In-world signs.** The chest's owner and the gate's biome and contract still
+have signs you can read on approach. Shop samples, sealed fortunes and chest
+choices are objects, not signs: their inscriptions appear on focus. The same
+tier artwork (`plaque_<rarity>.png`) backs the contextual details.
 
 Rebuild either pipeline with its command, then reimport (`--headless --editor
 --path . --import`). Both manifests carry the Blender version, the seed and the
@@ -1148,12 +1160,12 @@ digest of every output.
 | `scripts/world/cave_floor.gd` | the cave floor's surface and its collider |
 | `scripts/world/cave_rock.gd` | the rock skin, lintels and vaulted roof over a room |
 | `scripts/world/cave_dressing.gd` | the dripstone, fungus, ropes, lights and props a room is dressed with |
-| `scripts/roguelite/roguelite_props.gd` | chest, shop, rack, the three gate styles, and the plate every prop hangs its name on |
+| `scripts/roguelite/roguelite_props.gd` | chest, shop, rack, gate signs and focused wares |
 | `scripts/roguelite/chest_visual.gd` | the imported chest: variant, tier-tinted stone and lamp |
 | `scripts/roguelite/gate_visual.gd` | the imported gate: variant, the biome's sheet and its lamp |
 | `scripts/roguelite/reward_card.gd` | one upgrade or ware as a card |
 | `scripts/roguelite/card_art.gd` | the card manifest: rarity frames, family sigils, world plaques |
-| `scripts/roguelite/roguelite_hud.gd` | the level plate, upgrade stack, and the draft and shop card boards |
+| `scripts/roguelite/roguelite_hud.gd`, `world_draft.gd`, `reward_specimen.gd` | the run HUD, shop board, world-space choice and 3D reward models |
 | `scripts/dodge_roll.gd`, `scripts/dodge_step.gd`, `scripts/running_slide.gd` | the roll, the grounded side step and the sprint slide, each taking the run's Speed keys through `WarbandBody._tune_movement` |
 | `scripts/roguelite/mob_health_bars.gd` | the thin bar and its numbers over a wounded hostile |
 | `scripts/warband/town_armory.gd`, `armory_quartermaster.gd` | the enterable building, physical selection, personal weapons and wearable transactions |

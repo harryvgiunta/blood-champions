@@ -149,8 +149,22 @@
   ],
   "runtime_height": 2.4752,
   "source_height": 2.4752,
-  "mesh_triangles": 49214,
-  "mesh_vertices": 33835,
+  "face_bind_gltf_metres": {
+    "bone": "Head",
+    "bounds_min": [
+      -0.0906,
+      1.6529,
+      -0.0217
+    ],
+    "bounds_max": [
+      0.0906,
+      1.8323,
+      0.1251
+    ],
+    "triangles": 316
+  },
+  "mesh_triangles": 45064,
+  "mesh_vertices": 31106,
   "max_influences": 4,
   "materials": [
     "Forest_Leather",
@@ -161,11 +175,16 @@
     "Forest_Moss"
   ],
   "materials_from": "res://assets/characters/forest/ironwood_ossuary_stalker.glb",
+  "face_material": {
+    "surface": "Forest_Void",
+    "albedo": "watcher_masks_albedo.png",
+    "normal": "watcher_masks_normal.png"
+  },
   "embedded_images": 0,
-  "source": "Original procedural work: the shipped ironwood_ossuary_stalker.glb mesh, UVs and material slots refitted onto ironwood_ranger.glb's skeleton by tools/prepare_watcher_skins.py. No third-party model, texture or motion.",
+  "source": "Original procedural forest costume refitted by tools/prepare_watcher_skins.py; Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
   "source_sha256": {
     "ironwood_ossuary_stalker.glb": "f5a4ea5e2d5688b53d36b20f773bbfc6a321afe4842f1e73429f38cb2b924f36",
-    "ironwood_ranger.glb": "18b22d36e30d4cc286b786035c694d3c389715bdfc9003faa12be1217060fb5c"
+    "ironwood_ranger.glb": "b553fcdc0b3071ea770bdcbb846ae3261ecac88d0bfb27747644ff1ed2e51912"
   },
   "reproducer": "python tools/build_watcher_skins.py ossuary_stalker"
 }

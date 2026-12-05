@@ -1,8 +1,8 @@
 extends Node3D
 ## The campaign's first town: a stockade settlement on the north road.
 ##
-## It is the loop's home end. A leaning stake ring stands on the field with one
-## gap cut for the road, an antler gate in the gap, and the settlement behind it:
+## It is the loop's home end. A leaning stake ring stands on the field with the
+## antler gate to the road and an open east passage to the guildhall:
 ## stick longhouses with their backs to the stakes, round wattle dwellings, an
 ## open stall, the wardens' offering ground, and a fire in the middle of it all.
 ## The five sworn mercenaries stand around that fire as real `WarbandBody` bodies
@@ -47,6 +47,7 @@ const GuardScript = preload("res://scripts/warband/town_guard.gd")
 const DressingScript = preload("res://scripts/warband/town_dressing.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const ForgePanelScript = preload("res://scripts/roguelite/town_forge_panel.gd")
+const ArmoryScript = preload("res://scripts/warband/town_armory.gd")
 
 ## How close a body must stand to the chest, the desks and the run's two fixtures.
 const SERVICE_REACH := 3.0
@@ -62,12 +63,16 @@ const GATE_HEIGHT := 4.6
 const SIGN_BOARD_X := 2.7
 const GATE_SEED := 19
 const WALL_SEED := 7719
-## The angles the stake ring is cut at: the road in on the +Z axis, and two
-## shoulders either side of it so the whole gate frame stands in the clear rather
-## than among the last stakes.
-const GATE_GAPS := [-0.05, 0.0, 0.05]
-## How far a body may stray from the fire in the standalone square.
-const BODY_BOUNDS := 20.0
+## The hall's +Z face looks west across the stockade into the passage between
+## Brann's counter and Vey's longhouse. Leave the original north road alone.
+const ARMORY_DOOR_X := WALL_RADIUS + 1.0
+const ARMORY_LANE_Z := -3.0
+const ARMORY_PLOT := Rect2(ARMORY_DOOR_X, ARMORY_LANE_Z - ArmoryScript.HALF.x,
+	ArmoryScript.HALF.y * 2.0, ArmoryScript.HALF.x * 2.0)
+const GATE_GAPS := [-0.05, 0.0, 0.05, atan2(WALL_RADIUS, ARMORY_LANE_Z)]
+## Standalone bodies use an origin-centred square clamp. It must include the
+## gallery's far firing line and leave the whole capsule on supported ground.
+const BODY_BOUNDS := ARMORY_DOOR_X + ArmoryScript.HALF.y * 2.0 + 2.0
 ## How deep the wood the settlement is cut into runs outside its walls.
 const WOOD_DEPTH := 20.0
 const TOWN_WOOD_SEED := 7717
@@ -366,6 +371,8 @@ static func trodden_ground(at: Vector3) -> Array:
 	return [
 		{"point": at, "radius": WALL_RADIUS - 2.0, "strength": 0.8},
 		{"points": road, "half_width": NORTH_GATE_HALF * 0.6, "strength": 0.9},
+		{"points": PackedVector3Array([at + Vector3(8, 0, ARMORY_LANE_Z),
+			at + Vector3(ARMORY_DOOR_X, 0, ARMORY_LANE_Z)]), "half_width": 2.3, "strength": 0.95},
 	]
 
 func _build_ground() -> void:
@@ -376,10 +383,8 @@ func _build_ground() -> void:
 		var ground := StaticBody3D.new()
 		ground.name = "Ground"
 		add_child(ground)
-		# A town standing alone also owns the road outside its own gate: the
-		# watch needs ground to shoot at, and the wood is planted out to the same
-		# depth the world's treeline runs.
-		var span := (WALL_RADIUS + WOOD_DEPTH) * 2.0
+		# Cover the entire preview's movement clamp, including the east annex.
+		var span := (BODY_BOUNDS + 1.0) * 2.0
 		var slab := BoxShape3D.new()
 		slab.size = Vector3(span, 0.6, span)
 		var shape := CollisionShape3D.new()
@@ -406,10 +411,8 @@ func _build_solids() -> void:
 	_solids.collision_mask = 0
 	add_child(_solids)
 
-## The town is a stockade: a full ring of leaning stakes with one gap cut where
-## the road comes in, and the gate hung in it. It is the whole difference between
-## a square and a settlement, and it keeps the world's own field under it rather
-## than a second flat floor.
+## Cut the road gate and the smaller east passage out of both stakes and
+## collision. The same stake planner owns the rails across either gap.
 func _build_wall() -> void:
 	var ring := Node3D.new()
 	ring.name = "Palisade"
@@ -520,9 +523,8 @@ func _build_litter() -> void:
 	VillageKit.bone_heap(m, mats, Vector3(-3.3, 0.0, 8.5), 0.9, 4423)
 	m.commit(self, "TownLitter")
 
-## The wood the settlement is cut into: the same treeline the clearing has, with
-## one gap where the road comes in. The ring is a circle inscribed in the plot,
-## so the planner can never plant a trunk inside the stakes.
+## Gaps in the wood planner cut both plantings and its outer collision wall.
+## Keep crowns off the hall roof and trunks out of the open entrance.
 func _build_wood() -> void:
 	var solids := StaticBody3D.new()
 	solids.name = "TownWoodCollision"
@@ -533,7 +535,7 @@ func _build_wood() -> void:
 		(NORTH_GATE_HALF + 1.5) * 2.0, WOOD_DEPTH + 12.0)
 	wood = ClearingScript.plant_wood(self, WorldStyle.night(),
 		Rect2(-WALL_RADIUS, -WALL_RADIUS, WALL_RADIUS * 2.0, WALL_RADIUS * 2.0),
-		WOOD_DEPTH, [mouth], [], TOWN_WOOD_SEED, solids, "TownWood")
+		WOOD_DEPTH, [mouth, ARMORY_PLOT.grow(3.0)], [], TOWN_WOOD_SEED, solids, "TownWood")
 
 func _build_campfire() -> void:
 	var fire := Node3D.new()
@@ -713,18 +715,15 @@ func _build_services() -> void:
 	DressingScript.build(self)
 
 
-## The ironmonger's hall on the southeast side opens onto a full-scale inner
-## gallery. Its threshold is on the square, not the middle of a solid hut.
+## A single building on the actual east plot, not a shopfront on Vey's hut.
 func _build_armory() -> void:
-	var hall := get_node(^"VeyArmoury") as Node3D
-	var entrance := Marker3D.new()
-	entrance.name = "ArmoryThreshold"
-	entrance.position = load("res://scripts/warband/armory_hall_art.gd").dress_facade(hall)
-	hall.add_child(entrance)
-	armory = load("res://scripts/warband/town_armory.gd").new()
+	var centre := ARMORY_PLOT.get_center()
+	armory = ArmoryScript.new()
+	armory.position = Vector3(centre.x, ArmoryScript.Hall.PAVING_LIFT, centre.y)
+	armory.rotation.y = -PI / 2.0
 	armory.name = "ArmoryGallery"
 	add_child(armory)
-	armory.setup(self, entrance)
+	armory.setup(self)
 
 
 ## The Start Run Portal: a stone arch with a sheet of the next run's own light.
@@ -1034,17 +1033,16 @@ func in_square(actor, margin: float = 0.0) -> bool:
 	var local: Vector3 = actor.global_position - global_position
 	if absf(local.y) > 8.0:
 		return is_instance_valid(armory) and armory.contains(actor.global_position)
-	return Vector2(local.x, local.z).length() <= _square_reach(margin)
+	return metres_to_square(actor.global_position) <= maxf(0.0, margin)
 
-## Flat metres from a point to the edge of `in_square`'s ring: what the trail's
-## objective counts down, so it reaches zero where the town's own lines begin.
+## Both the market ring and the annex are town ground. Their footprints overlap
+## at the open threshold; the road beyond the original north gate is unchanged.
 func metres_to_square(point: Vector3) -> float:
-	var local: Vector3 = point - global_position
-	return maxf(Vector2(local.x, local.z).length() - _square_reach(), 0.0)
-
-## The square's ring: the wall plus a stride, widened by `margin`.
-func _square_reach(margin: float = 0.0) -> float:
-	return WALL_RADIUS + 2.0 + maxf(margin, 0.0)
+	var local := to_local(point)
+	var feet := Vector2(local.x, local.z)
+	var to_ring := maxf(feet.length() - (WALL_RADIUS + 2.0), 0.0)
+	var nearest := feet.clamp(ARMORY_PLOT.position, ARMORY_PLOT.end)
+	return minf(to_ring, feet.distance_to(nearest))
 
 
 ## Whether one of the square's panels is open (the world owns the input, the

@@ -21,6 +21,19 @@ var capture_dir := ""
 var profile := false
 var workload := "game"
 var samples := {}
+var activation := {}
+var boundaries_us := PackedInt64Array()
+
+# Start the synchronous build on an idle boundary. Stamp this boundary too:
+# interval zero must span the first render, not start *after* it. Only the
+# optional diagnostic replay aligns transitions; historical pacing is unchanged.
+func _align_activation() -> void:
+	boundaries_us = PackedInt64Array()
+	process_frame.connect(_stamp_boundary)
+	await process_frame
+
+func _stamp_boundary() -> void:
+	boundaries_us.append(Time.get_ticks_usec())
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -54,9 +67,14 @@ func _run() -> void:
 	state.reset(false)
 	warband.reset_state()
 	meta.reset(false)
+	var record_activation := OS.get_environment("BC_FRAME_ACTIVATION") == "1" and capture_dir.is_empty()
+	if record_activation:
+		await _align_activation()
 	seed(SEED)
+	var build_start_us := Time.get_ticks_usec()
 	game = load(WORLD).instantiate()
 	root.add_child(game)
+	var build_end_us := Time.get_ticks_usec()
 	body = game.controller.active_body(1)
 	if not is_instance_valid(body) or root.get_camera_3d() == null:
 		push_error("Benchmark world did not seat a player and camera")
@@ -80,18 +98,25 @@ func _run() -> void:
 	# pass. The scored pass measures the same path that plays with F12 closed.
 	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), profile)
 	for area: String in AREAS:
+		if record_activation and area != "town":
+			await _align_activation()
 		match area:
 			"town": entry_yaw = game.controller.camera_rig.yaw
 			"wilderness":
 				seed(SEED) # start_run rolls its seed from the global generator
-				if not director.start_run().ok:
+				build_start_us = Time.get_ticks_usec()
+				var opened: Dictionary = director.start_run() # includes the Briarwood build
+				build_end_us = Time.get_ticks_usec()
+				if not opened.ok:
 					push_error("Benchmark run did not open")
 					quit(1)
 					return
 			_:
 				director.wave = 2
+				build_start_us = Time.get_ticks_usec()
 				director._begin_island(area)
 				director._begin_level()
+				build_end_us = Time.get_ticks_usec()
 		if area != "town":
 			# Only the benchmark may reconstruct the pre-horde encounter. The
 			# normal game and default replay keep every actor and destructible.
@@ -113,6 +138,11 @@ func _run() -> void:
 			continue
 		for frame in 8:
 			await process_frame
+		if record_activation:
+			process_frame.disconnect(_stamp_boundary)
+			activation[area] = {"build_us": build_end_us - build_start_us,
+				"build_end_to_next_frame_us": boundaries_us[1] - build_end_us,
+				"boundaries_us": boundaries_us}
 		samples[area] = await _measure()
 		print("FRAME_SAMPLE ", area, " ", samples[area].fps, " fps, p99 ", samples[area].p99_ms, " ms")
 	physics_frame.disconnect(_drive)
@@ -130,6 +160,19 @@ func _run() -> void:
 		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps,
 		"physics_hz": Engine.physics_ticks_per_second, "seed": director.run_seed,
 		"warm_ticks": WARM_TICKS, "sample_ticks": SAMPLE_TICKS, "scopes": profile, "areas": samples}
+	if record_activation:
+		# Reduce only after all warm and scored intervals. Keep ordered raw deltas
+		# so a late first-use spike is visible even when p99 misses it.
+		for entry: Dictionary in activation.values():
+			var marks: PackedInt64Array = entry.boundaries_us
+			var intervals := PackedInt64Array()
+			intervals.resize(marks.size() - 1)
+			for i in intervals.size():
+				intervals[i] = marks[i + 1] - marks[i]
+			entry.erase("boundaries_us")
+			entry["frame_intervals_us"] = Array(intervals)
+			entry["warmup_tail"] = Stats.summarize(intervals.slice(1))
+		report["activation"] = activation
 	var file := FileAccess.open(OS.get_environment("BC_FRAME_REPORT"), FileAccess.WRITE)
 	if file == null:
 		push_error("Could not write frame report")

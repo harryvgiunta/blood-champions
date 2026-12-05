@@ -31,13 +31,23 @@ func _run(scene: Node) -> void:
 	var town = scene.get("town")
 	if town != null:
 		var visitor = scene.controller.active_body()
-		visitor.teleport_to(town.service_point("armory_enter"), 0.0)
-		scene._try_interact()
+		var square: Vector3 = visitor.global_position
+		var orbit = scene.controller.camera_rig
+		var yaw: float = orbit.yaw
+		orbit.yaw = town.armory.global_rotation.y
+		visitor.teleport_to(town.armory.threshold_point() + town.armory.global_basis.z * 8.0, orbit.yaw)
+		orbit.follow(visitor, true)
+		for _frame in 20:
+			await process_frame
+		_capture("res://.runtime/capture_rogue_armory_approach.png")
+		visitor.teleport_to(town.armory.to_global(Vector3(0, 0, 14)), orbit.yaw)
+		orbit.follow(visitor, true)
 		for _frame in 20:
 			await process_frame
 		_capture("res://.runtime/capture_rogue_armory.png")
-		visitor.teleport_to(town.service_point("armory_exit"), 0.0)
-		scene._try_interact()
+		visitor.teleport_to(square, yaw)
+		orbit.yaw = yaw
+		orbit.follow(visitor, true)
 	var run = scene.get("roguelite")
 	if run != null:
 		run.start_run()
@@ -107,24 +117,40 @@ func _run(scene: Node) -> void:
 		for _frame in 45:
 			await process_frame
 		_capture("res://.runtime/capture_rogue_gates.png")
-		# A fresh reward board for the world-space plaque shot.
+		# A fresh reward chest for the world-space item selection shot.
 		run._clear_stage_props()
 		run.level_cleared = false
 		run._clear_level()
 		for _frame in 30:
 			await process_frame
-		var chest = null
+		var chest: Node3D
 		for prop in run._props:
-			if is_instance_valid(prop) and str(prop.get_meta("roguelite_prop", "")) == "chest":
+			if is_instance_valid(prop) and str(prop.get_meta("roguelite_prop", "")) == "chest" \
+					and not run._offers_for(int(prop.get_meta("serial")), run.local_peer()).is_empty():
 				chest = prop
 				break
-		if chest != null and scene.get("bodies").size() > 0:
-			var player_body = scene.get("bodies")[0]
-			player_body.global_position = chest.global_position + Vector3(0.0, 0.0, 2.6)
+		var player_body = scene.controller.active_body()
+		if chest != null and is_instance_valid(player_body):
+			var forward: Vector3 = scene.controller.view_forward()
+			player_body.global_position = chest.global_position - forward * 1.8
+			scene.controller.camera_rig.follow(player_body, true)
 			run._open_chest(int(chest.get_meta("serial")), player_body)
-			for _frame in 20:
+			var hud = scene.get("roguelite_hud")
+			var until := Time.get_ticks_msec() + 4000
+			while not hud.draft_screen_point(0).is_finite() and Time.get_ticks_msec() < until:
 				await process_frame
-			_capture("res://.runtime/capture_rogue_draft.png")
+			var point: Vector2 = hud.draft_screen_point(0)
+			if point.is_finite():
+				var hover := InputEventMouseMotion.new()
+				hover.position = point
+				root.push_input(hover, true)
+				await RenderingServer.frame_post_draw
+				if hud.draft_highlighted() == 0:
+					_capture("res://.runtime/capture_rogue_draft.png")
+				else:
+					push_error("Draft capture lost the selected specimen")
+			else:
+				push_error("Draft capture has no visible reward to inspect")
 	quit()
 
 

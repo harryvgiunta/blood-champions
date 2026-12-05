@@ -12,6 +12,8 @@ const AbilityFx = preload("res://scripts/ability_fx.gd")
 const Aura = preload("res://scripts/roguelite/proc_aura.gd")
 const Vfx = preload("res://scripts/vfx_library.gd")
 const Discharge = preload("res://scripts/vfx/proc_discharge.gd")
+const Goods = preload("res://scripts/warband/armory_goods.gd")
+const Radiance = preload("res://scripts/world/item_radiance.gd")
 
 const BLOOD := Color(0.95, 0.22, 0.16)
 const SPARK := Color(1.0, 0.72, 0.36)
@@ -82,36 +84,27 @@ static func flare(parent: Node3D, at: Vector3, colour: Color = SPARK,
 	tween.chain().tween_callback(node.queue_free)
 
 
-## A chest's payout leaving the lid: the piece rises on a short arc, hangs with
-## its name over it for a beat, then flies into the body that owns it. The host
-## draws it when it rolls the piece and every guest draws it from the same small
-## event, so the presentation is not a second table on the wire.
+## Gear is already granted. Show the actual slot leaving the lid, not a second
+## (unclaimable) choice or a plaque. Both peers render the same catalog ID.
 static func loot_pop(parent: Node3D, from: Vector3, hover: Vector3, to: Vector3,
-		title: String, detail: String, colour: Color) -> void:
+		item_id: String, colour: Color) -> void:
 	if parent == null or not is_instance_valid(parent):
 		return
+	var piece := Goods.build(item_id)
+	if piece == null:
+		return
+	Radiance.apply(piece, colour, {})
+	for child in piece.get_children():
+		if child is GeometryInstance3D:
+			child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var node := Node3D.new()
 	node.name = "LootPop"
 	parent.add_child(node)
 	node.top_level = true
 	node.global_position = from
-	var shell := Geo.box(node, Vector3(0.36, 0.40, 0.06), Vector3.ZERO,
-		Geo.material(colour, 0.4, 0.3))
-	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var rim := Geo.box(node, Vector3(0.42, 0.46, 0.03), Vector3(0.0, 0.0, -0.04),
-		Geo.material(Color(0.06, 0.06, 0.07), 0.2, 0.5))
-	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var light := OmniLight3D.new()
-	light.light_color = colour
-	light.light_energy = 1.4
-	light.omni_range = 4.0
-	node.add_child(light)
-	_billboard(node, title, Vector3(0.0, 0.66, 0.0), colour, 32)
-	_billboard(node, detail, Vector3(0.0, 0.40, 0.0), Color(0.94, 0.90, 0.80), 24)
-	# The piece turns on its own clock while the pop hangs; the labels do not
-	# turn with it, because a name read upside down is not a name.
-	var spin := shell.create_tween()
-	spin.tween_property(shell, "rotation:y", TAU, 1.3)
+	node.add_child(piece)
+	var spin := piece.create_tween()
+	spin.tween_property(piece, "rotation:y", TAU, 1.3)
 	var tween := node.create_tween()
 	tween.tween_property(node, "global_position", hover, 0.30) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -119,24 +112,7 @@ static func loot_pop(parent: Node3D, from: Vector3, hover: Vector3, to: Vector3,
 	tween.tween_property(node, "global_position", to, 0.34) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
 	tween.parallel().tween_property(node, "scale", Vector3.ONE * 0.3, 0.34)
-	tween.parallel().tween_property(light, "light_energy", 0.0, 0.34)
 	tween.tween_callback(node.queue_free)
-
-
-static func _billboard(parent: Node3D, text: String, at: Vector3, colour: Color,
-		size: int = 28) -> Label3D:
-	var label := Label3D.new()
-	label.text = text
-	label.font_size = size
-	label.pixel_size = 0.004
-	label.modulate = colour
-	label.outline_modulate = Color(0.03, 0.03, 0.04, 0.92)
-	label.outline_size = 10
-	label.position = at
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.no_depth_test = true
-	parent.add_child(label)
-	return label
 
 
 # --- Proc effect kit -------------------------------------------------------

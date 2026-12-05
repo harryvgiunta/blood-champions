@@ -83,6 +83,18 @@ wired).
 - The imports keep **mipmaps on** and `detect_3d/compress_to=0`: a flipbook
   quad is seen at every distance, and block compression eats the soft edges.
 
+Combat stains are separate from the particle sheets. `assets/vfx/blood/` holds
+the three ground splats, three cloth soaks, death pool and footprint that used
+to be rasterized on world entry. Rebuild the original seeded images with
+`Godot --headless --path . --script res://tools/bake_blood.gd`. They use
+lossless, mipmapped imports with straight alpha (CC BY-NC-SA 4.0, LICENSE.md §3).
+
+On a displayed title, `staff_ink_warmup.gd` draws one live effect stage at a
+time into a private 64×64 viewport. The common staff and hostile fire paths
+get their first mesh and shader draws before combat. A quick Play never waits
+for this; an interrupted pass resumes on the next visit. `--verbose` logs
+the individual draw receipts. Headless and direct-world boots skip this pass.
+
 ## 3. Ability signatures
 
 `scripts/ability_signatures.gd` dispatches actual performed cues to `scripts/vfx/schools/`.

@@ -7,10 +7,11 @@ const Art = preload("res://scripts/roguelite/breakable_art.gd")
 const Posts = preload("res://scripts/roguelite/relic_posts.gd")
 const Effects = preload("res://scripts/roguelite/relic_effects.gd")
 const Sfx = preload("res://scripts/audio/sfx.gd")
+const Sounds = preload("res://scripts/audio/sfx_library.gd")
 const MAX_IGNITIONS := 4  # Including the first keg, across the entire chain.
 
 var director
-var _root: Node3D
+var _root: Art.Shatters
 var _live: Dictionary = {}    # serial -> body; only survivors are replayable
 var _spent: Dictionary = {}   # terminal even if a duplicate constructor arrives
 var _seed := -1
@@ -21,6 +22,7 @@ var _next_hit_sound := 0
 var _break_window := 0
 var _break_count := 0
 var _survey_frame := 0
+var _survey: Posts.Survey  # Host only; static footing is shared by all this floor's seals.
 
 
 func _ready() -> void:
@@ -51,10 +53,13 @@ func _physics_process(_delta: float) -> void:
 	if Engine.get_physics_frames() < _survey_frame:
 		return
 	set_physics_process(false)
-	if _closed or not _same_floor() or not _combat_floor() or not director.wave_active:
+	if _survey != null or _closed or not _same_floor() or not _combat_floor() or not director.wave_active:
 		return
 	var serial := 0
-	for post in Posts.plan(director):
+	_survey = Posts._survey(director)
+	if _survey == null:
+		return
+	for post in _survey.layout(Posts.bonus_posts(director)):
 		serial += 1
 		var body := _mount(serial, post.kind, post.at)
 		body.struck.connect(_on_hit)
@@ -75,9 +80,6 @@ func _open() -> void:
 	_seed = director.run_seed
 	_field = director._floor_serial
 	_closed = false
-	_root = Node3D.new()
-	_root.name = "FieldRelics%d" % _field
-	director.stage.add_child(_root)
 
 
 func clear_floor() -> void:
@@ -90,6 +92,7 @@ func clear_floor() -> void:
 			body.retire()
 	_live.clear()
 	_spent.clear()
+	_survey = null
 	if is_instance_valid(_root):
 		_root.hide()
 		_root.queue_free()
@@ -97,11 +100,24 @@ func clear_floor() -> void:
 
 
 func _mount(serial: int, kind: String, at: Vector3) -> Body:
+	# An unseen terminal is only a tombstone. Do not instantiate the library
+	# or any draw handles until this peer actually has a fixture to show.
+	if _root == null:
+		_root = Art.shatter_pool()
+		_root.name = "FieldRelics%d" % _field
+		director.stage.add_child(_root)
 	var body := Body.new()
 	body.configure(serial, kind, (_seed ^ (_field * 317) ^ (serial * 6151)) & 0x7fffffff,
 		director.is_client())
 	body.position = _root.to_local(at)
 	_root.add_child(body)
+	_root.reserve()
+	# Each design has three short break takes. Use the mixer's existing cache
+	# so a cold terminal never opens an Ogg on the contact thread.
+	if DisplayServer.get_name() != "headless":
+		var cue: String = Sfx.RELICS[kind][1]
+		for take in int(Sounds.entry(cue).get("count", 1)):
+			Sounds.stream(cue, take)
 	_live[serial] = body
 	return body
 
@@ -140,9 +156,12 @@ func _on_hit(body: Body, damage: float, source: int) -> void:
 	_retire(body)
 	director._broadcast(event)
 	director.roll_relic_fortune(source, event.at)
+	if first:
+		director.begin_blast_rewards()
 	Effects.resolve(self, event.kind, event.at, source)
 	if first:
 		_chain_left = -1
+		director.end_blast_rewards()
 
 
 func _retire(body: Body) -> void:
@@ -150,7 +169,7 @@ func _retire(body: Body) -> void:
 	_live.erase(body.serial)
 	_spent[body.serial] = true
 	body.retire()
-	Art.shatter(_root, at, body.kind, body.visual_seed)
+	_root.play(at, body.kind, body.visual_seed)
 	_sound(body.kind, true, at)
 
 
@@ -191,12 +210,14 @@ func chain_kegs(origin: Vector3, source: int) -> void:
 ## registering and counting its new enemies; a relic never edits the roster.
 func breach_points(at: Vector3, count: int) -> Array[Vector3]:
 	if director.is_client() or _closed or not _same_floor() or not _combat_floor() \
-			or director.level_cleared or not director.wave_active:
+			or director.level_cleared or not director.wave_active or _survey == null \
+			or not at.is_finite() or not director.stage.contains(at) or count <= 0:
 		return []
 	var held: Array[Vector3] = []
 	for other in _live.values():
 		held.append(other.global_position)
-	return Posts.breach_points(director, at, clampi(count, 0, 3), held)
+	_survey.refresh(director)
+	return _survey.cluster(at, mini(count, 3), held)
 
 
 ## Same reliable channel as state. Each packet describes the remaining state,

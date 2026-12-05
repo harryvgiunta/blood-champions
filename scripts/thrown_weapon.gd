@@ -208,7 +208,7 @@ func _fly(delta: float) -> void:
 			_land(hit, start, end, not collider.has_method("receive_training_hit"))
 		if collider.has_method("receive_training_hit"):
 			if authoritative_damage:
-				collider.call("receive_training_hit", velocity, damage)
+				collider.call("receive_training_hit", velocity, _filtered(hit.position))
 			reparent(collider.training_anchor(int(hit.shape)), true)
 			impacted.emit(false, hit.position)
 			return

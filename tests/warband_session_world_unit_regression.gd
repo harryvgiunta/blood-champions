@@ -117,8 +117,13 @@ class FakeWorld:
 	## Every `spawn_pickup` this peer was asked for, so a repeat is countable.
 	var spawned: Array = []
 
-	func spawn_pickup(item_id: String, at: Vector3, announced: bool = false) -> void:
-		spawned.append([item_id, at, announced])
+	func spawn_pickup(item_id: String, at: Vector3, announced: bool = false) -> WarbandPickup:
+		var pickup := WarbandPickup.new()
+		pickup.setup(item_id)
+		add_child(pickup)
+		pickup.global_position = at
+		spawned.append([item_id, at, announced, pickup])
+		return pickup
 
 
 # --- harness ---------------------------------------------------------------
@@ -370,12 +375,24 @@ func run() -> void:
 		"and a world that keeps its own fallen is still read")
 
 	# --- the guest's handlers ----------------------------------------------
-	session.receive_loot("sword_iron", Vector3(3.0, 0.0, -2.0))
+	var spot := Vector3(3.0, 0.0, -2.0)
+	session.receive_loot("sword_short", spot, 71)
 	check(world.spawned.size() == 1, "a loot announcement spawns one drop")
 	check(world.spawned.size() == 1 and bool(world.spawned[0][2]),
 		"the drop is spawned as the host's announcement, the one kind a guest's ground takes")
-	session.receive_loot("sword_iron", Vector3(3.0, 0.0, -2.0))
+	session.receive_loot("sword_short", spot, 71)
 	check(world.spawned.size() == 1, "a repeated loot announcement is ignored")
+	session.receive_loot("sword_short", spot, 72, 37, 0.5)
+	check(world.spawned.size() == 2, "identical drops at one point are two physical copies")
+	check(world.spawned[1][3].blocked_for(37) and not world.spawned[1][3].blocked_for(1),
+		"the mirror's focus respects the owner's remaining drop lock, not another player's")
+	session.receive_drop_taken(72)
+	session.receive_drop_taken(72)
+	check(world.spawned[1][3].collected and not world.spawned[0][3].collected,
+		"a repeated removal never collects the surviving twin")
+	session.receive_loot("sword_short", spot, 73)
+	check(world.spawned.size() == 3 and not world.spawned[2][3].collected,
+		"a fresh drop at the same spot is not suppressed by a stale receipt")
 
 	var before := world.get_child_count()
 	var key := -missile.get_instance_id()

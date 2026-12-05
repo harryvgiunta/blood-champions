@@ -10,8 +10,8 @@ a whole-body skin for that skeleton:
     Watcher_OssuaryStalker  the fitted tunic, bone mask, bracers, lashed antlers
     Watcher_Gallowsroot     the long coat, bark plates, wooden mask, branch crown
 
-Nothing is remodelled. The creature's own vertices, UVs and material slots are
-carried across; only where they sit and which bones they follow changes:
+The fitted costume keeps its source UVs, materials and bind. Its face alone is
+recut in the fitted skin, not in the forest mob shared with the frontier:
 
 1.  Both GLBs are imported. The creature is turned to the ranger's facing and
     scaled by ``1 / fit_scale``, where ``fit_scale`` is the creature's neck
@@ -35,10 +35,13 @@ carried across; only where they sit and which bones they follow changes:
 4.  Weights are the creature's own, renamed onto ranger bones (the fans onto
     the thighs, the claws onto the proximal finger bones, the crown onto the
     head), limited to four influences and renormalised.
+5.  Replace the fitted mask, socket inserts and void bowl with the Watcher
+    shell in ``watcher_faces.py``. The shared mask atlas supplies its carved
+    surfaces; the jaw and sockets follow Head with the original neck fit.
 
 The skin is exported without images: its surfaces keep the creature's material
-names, and ``scripts/archer.gd`` dresses them with the shipped creature GLB's
-own materials at runtime, so the PBR atlases exist once on disk.
+names, and ``scripts/warband/watcher_visual.gd`` dresses them with the shipped
+creature GLB's own materials at runtime, so the PBR atlases exist once on disk.
 
 Usage (Blender 5.1+):
     blender --background --python-exit-code 1 --python tools/prepare_watcher_skins.py -- \
@@ -63,6 +66,9 @@ import bpy
 from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+from watcher_faces import FACE_NORMAL, FACE_PAINT, bake_face_atlas, replace_face
+
 RANGER = ROOT / "assets" / "characters" / "ironwood_ranger.glb"
 FOREST = ROOT / "assets" / "characters" / "forest"
 OUTPUT = ROOT / "assets" / "characters" / "watchers"
@@ -628,16 +634,18 @@ def glb_document(path: Path) -> dict:
 
 
 def write_metadata(species: str, path: Path, source: Path, creature: Creature,
-                   fits: dict[str, Fit], skin: bpy.types.Object, fitted: np.ndarray,
-                   points: np.ndarray, mapped: np.ndarray, ranger_names: list[str]) -> dict:
+                   fits: dict[str, Fit], skin: bpy.types.Object,
+                   points: np.ndarray, mapped: np.ndarray, ranger_names: list[str], face: dict) -> dict:
     document = glb_document(path)
     skin_doc = document["skins"][0]
     nodes = document["nodes"]
     joints = [nodes[index].get("name", "") for index in skin_doc["joints"]]
     triangles = sum(len(polygon.vertices) - 2 for polygon in skin.data.polygons)
     scale = creature.fit_scale
-    lo = fitted.min(axis=0)
-    hi = fitted.max(axis=0)
+    positions = [document["accessors"][p["attributes"]["POSITION"]]
+                 for p in document["meshes"][0]["primitives"]]
+    lo = np.min([a["min"] for a in positions], axis=0)
+    hi = np.max([a["max"] for a in positions], axis=0)
     used = [ranger_names[column] for column in np.nonzero(mapped.sum(axis=0) > 0.0)[0]]
     stretch = {name: round(fit.stretch, 4) for name, fit in sorted(fits.items())
                if abs(fit.stretch - 1.0) > 1.0e-6}
@@ -657,20 +665,21 @@ def write_metadata(species: str, path: Path, source: Path, creature: Creature,
         "fit_scale_rule": "creature neck_01 head height / ranger neck_01 head height",
         "bind": "ranger rest with clavicle, upper arm, forearm and hand turned onto the creature's rest arms",
         "segment_stretch": stretch,
-        # Blender Z-up armature space -> glTF/Godot Y-up: (x, y, z) -> (x, z, -y).
-        "bind_bounds_min": [round(float(lo[0]), 4), round(float(lo[2]), 4), round(float(-hi[1]), 4)],
-        "bind_bounds_max": [round(float(hi[0]), 4), round(float(hi[2]), 4), round(float(-lo[1]), 4)],
-        "runtime_height": round(float(hi[2]) * scale, 4),
+        "bind_bounds_min": lo.round(4).tolist(),
+        "bind_bounds_max": hi.round(4).tolist(),
+        "runtime_height": round(float(hi[1]) * scale, 4),
         "source_height": round(float(points[:, 2].max()) * scale, 4),
+        "face_bind_gltf_metres": face,
         "mesh_triangles": triangles,
         "mesh_vertices": len(skin.data.vertices),
         "max_influences": MAX_INFLUENCES,
         "materials": [material.name for material in skin.data.materials if material is not None],
         "materials_from": "res://assets/characters/forest/" + source.name,
+        "face_material": {"surface": "Forest_Void", "albedo": FACE_PAINT, "normal": FACE_NORMAL},
         "embedded_images": len(document.get("images", [])),
-        "source": "Original procedural work: the shipped " + source.name + " mesh, UVs and "
-                  "material slots refitted onto ironwood_ranger.glb's skeleton by "
-                  "tools/prepare_watcher_skins.py. No third-party model, texture or motion.",
+        "source": "Original procedural forest costume refitted by tools/prepare_watcher_skins.py; "
+                  "Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using "
+                  "the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
         "source_sha256": {source.name: sha256(source), RANGER.name: sha256(RANGER)},
         "reproducer": f"python tools/build_watcher_skins.py {species}",
     }
@@ -801,12 +810,21 @@ def build(species: str, captures: bool) -> dict:
     mapped = map_weights(weights, creature, spec["skirt"], ranger_names)
     rig = build_export_rig(ranger, basis)
     skin = build_skin(creature, rig, spec["node"], fitted, normals, mapped, ranger_names)
+    face = replace_face(species, skin, creature, fits["head"], normals)
     export(rig, skin, output)
-    metadata = write_metadata(species, output, source, creature, fits, skin, fitted, points,
-                              mapped, ranger_names)
+    metadata = write_metadata(species, output, source, creature, fits, skin, points,
+                              mapped, ranger_names, face)
     log("EXPORTED", output, "tris", metadata["mesh_triangles"], "bones", metadata["bone_count"],
         "height", metadata["runtime_height"])
     if captures:
+        # Workbench captures sample the active image node; dress the copy only,
+        # leaving both the exported slot name and comparison creature intact.
+        slot = skin.material_slots["Forest_Void"]
+        slot.material = slot.material.copy()
+        nodes = slot.material.node_tree.nodes
+        paint = nodes.new("ShaderNodeTexImage")
+        paint.image = bpy.data.images.load(str(OUTPUT / FACE_PAINT))
+        nodes.active = paint
         capture(species, ranger, rig, skin, creature)
     return metadata
 
@@ -818,6 +836,8 @@ def main() -> None:
     for species in wanted:
         if species not in SPECIES:
             raise SystemExit(f"unknown watcher species {species}")
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    bake_face_atlas(OUTPUT)
     results = {species: build(species, captures) for species in wanted}
     log("DONE", json.dumps({name: {"tris": meta["mesh_triangles"], "scale": meta["fit_scale"],
                                    "height": meta["runtime_height"]}

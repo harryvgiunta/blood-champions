@@ -554,10 +554,6 @@ func drive(delta: float) -> void:
 	# The body the squad walks with: the soul's own, or - while the soul watches
 	# a co-op friend in the last body standing - that one.
 	player_body = controller.focus_body()
-	# Only visitors use the armory door. Don't record a footprint upstairs or
-	# send the exterior escort to the x/z projection of an interior stand.
-	if is_instance_valid(player_body) and player_body.has_meta(&"in_armory"):
-		player_body = null
 	_drop_crumb()
 	_update_formation_heading(delta)
 	_note_wounds()
@@ -571,7 +567,7 @@ func drive(delta: float) -> void:
 		if actor == null or not is_instance_valid(actor):
 			continue
 		# The soul's own body is the player's business, never the AI's.
-		if actor == player_body or actor.has_meta(&"in_armory"):
+		if actor == player_body:
 			continue
 		# The alley already walking or standing over the soul is not fighting.
 		if merc_id == _rescuer_merc:
@@ -1084,7 +1080,7 @@ func _rescue_step(delta: float) -> bool:
 				continue
 			var ally = controller.body_of(ally_id)
 			if not is_instance_valid(ally) or not ally.alive or ally.downed \
-					or int(ally.peer_id) != 0 or ally.has_meta(&"in_armory") != body.has_meta(&"in_armory") \
+					or int(ally.peer_id) != 0 \
 					or _rescue_exposed(ally):
 				continue
 			var rank := 3 if occupied else 0

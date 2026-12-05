@@ -8,6 +8,7 @@ const PIN := Vector3(0, 0.46, 0)
 const PARTS := ["Foot", "Socket", "Bolts", "Spindle", "Cuirass", "Hood", "SleeveL", "SleeveR", "Trim"]
 const DAMPING := 5.8
 const FREQUENCY := 15.0
+const DPS_SECONDS := 2
 
 ## Set before add_child: 0 is the heavy hide pell, 1 the taller sheaf man.
 var style := 0
@@ -16,6 +17,15 @@ var _moving: Array[CollisionShape3D] = []
 # In local pin space: pitch (rad), axial travel (m), roll (rad).
 var _displacement := Vector3.ZERO
 var _speed := Vector3.ZERO
+# One damage bucket per physics tick. Multiple contacts on one tick share a
+# bucket, including hits from different players; different pells share nothing.
+var _buckets := PackedFloat64Array()
+var _bucket := 0
+var _ticks_left := 0
+var _window_damage := 0.0
+var _meter := Label3D.new()
+var _dps_tenths := 0
+var _revision := 0
 static var _meshes: Dictionary[String, Mesh] = {}
 static var _hulls: Dictionary[String, Shape3D] = {}
 
@@ -24,6 +34,17 @@ func _ready() -> void:
 	collision_layer = 2
 	collision_mask = 0
 	set_physics_process(false)
+	_buckets.resize(DPS_SECONDS * Engine.physics_ticks_per_second)
+	_meter.name = "DpsMeter"
+	_meter.position.y = 2.46
+	_meter.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_meter.pixel_size = 0.005
+	_meter.font_size = 56
+	_meter.outline_size = 10
+	_meter.modulate = Color("ffe5a8")
+	_meter.outline_modulate = Color("231914")
+	_meter.text = "0.0 DPS"
+	add_child(_meter) # Attached to the foot, not the rocking spindle.
 	_pivot = Node3D.new()
 	_pivot.name = "SocketPin"
 	_pivot.position = PIN
@@ -73,24 +94,80 @@ func training_anchor(shape_index: int) -> Node3D:
 
 
 ## Entered only by a solved combat contact. Neither a camera aim nor a button
-## press dispatches this. The network wire only ever enters show_practice_hit.
+## press dispatches this. Replicas only draw the host's presentation receipt.
 func receive_training_hit(direction: Vector3, amount: float) -> void:
 	if not direction.is_finite() or not is_finite(amount) or amount <= 0.0:
 		return
 	if not is_multiplayer_authority():
 		return
-	var flow := get_node_or_null("/root/GameFlow")
-	var session = flow.get("session") if flow != null else null
+	var session = _session()
 	if is_instance_valid(session) and session.role() == "client":
 		return
 	# At the centre of a radial impact there is no invented lateral push:
 	# the stuffing compresses vertically against its socket instead.
 	var heading := direction.normalized() if not direction.is_zero_approx() else Vector3.DOWN
 	var strength := clampf(sqrt(amount / 80.0), 0.12, 1.0)
+	_buckets[_bucket] += amount
+	_window_damage += amount
+	_ticks_left = _buckets.size()
+	_set_dps(roundi(_window_damage * 10.0 / DPS_SECONDS))
 	show_practice_hit(heading, strength)
-	if is_instance_valid(session) and session.role() == "host":
-		session.send_roguelite_event({"t":"armory_dummy", "dummy":str(name),
-			"direction":heading, "strength":strength})
+	_publish_meter(session, heading, strength)
+
+
+func _session():
+	var flow := get_node_or_null("/root/GameFlow")
+	return flow.get("session") if flow != null else null
+
+
+func _set_dps(tenths: int) -> void:
+	if _dps_tenths != tenths:
+		_dps_tenths = tenths
+		_meter.text = "%.1f DPS" % (tenths * 0.1)
+
+
+## Absolute, ordered readings: snapshotting a late join does not replay a hit,
+## and neither packet timing nor a guest's predicted flight prices a blow.
+func practice_meter_packet(world_id: int) -> Dictionary:
+	return {"t":"armory_dummy", "world":world_id, "dummy":str(name),
+		"revision":_revision, "dps_tenths":_dps_tenths}
+
+
+func _publish_meter(session, heading := Vector3.ZERO, strength := 0.0) -> void:
+	_revision += 1
+	if not is_instance_valid(session) or session.role() != "host":
+		return
+	var receipt := practice_meter_packet(session.world.get_instance_id())
+	if strength > 0.0:
+		receipt.direction = heading
+		receipt.strength = strength
+	session.send_roguelite_event(receipt)
+
+
+func apply_practice_receipt(packet: Dictionary) -> void:
+	if not packet.get("revision") is int or packet.revision <= _revision \
+			or not packet.get("dps_tenths") is int or packet.dps_tenths < 0:
+		return
+	_revision = packet.revision
+	_set_dps(packet.dps_tenths)
+	if packet.has("direction"):
+		show_practice_hit(packet.direction, packet.strength)
+
+
+func _advance_meter() -> void:
+	if _ticks_left == 0:
+		return
+	_ticks_left -= 1
+	_bucket = (_bucket + 1) % _buckets.size()
+	var expired := _buckets[_bucket]
+	if expired == 0.0:
+		return
+	_buckets[_bucket] = 0.0
+	_window_damage = maxf(0.0, _window_damage - expired) if _ticks_left > 0 else 0.0
+	var tenths := roundi(_window_damage * 10.0 / DPS_SECONDS)
+	if tenths != _dps_tenths:
+		_set_dps(tenths)
+		_publish_meter(_session()) # An expiry is silent; it can't kick the spindle.
 
 
 func show_practice_hit(direction: Vector3, strength: float) -> void:
@@ -106,6 +183,10 @@ func show_practice_hit(direction: Vector3, strength: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_advance_meter()
+	if _speed == Vector3.ZERO and _displacement == Vector3.ZERO:
+		set_physics_process(_ticks_left > 0)
+		return
 	# Closed-form damped spring: a second hit adds momentum to the existing
 	# swing rather than teleporting the model back to its windup pose.
 	var decay := exp(-DAMPING * delta)
@@ -117,7 +198,7 @@ func _physics_process(delta: float) -> void:
 	if _speed.length_squared() < 0.000016 and _displacement.length_squared() < 0.00000016:
 		_speed = Vector3.ZERO
 		_displacement = Vector3.ZERO
-		set_physics_process(false)
+		set_physics_process(_ticks_left > 0)
 	var tilt := Basis.from_euler(Vector3(_displacement.x, 0, _displacement.z))
 	_pivot.transform = Transform3D(tilt, PIN + Vector3.UP * _displacement.y)
 	var posed := Transform3D(tilt, _pivot.position - tilt * PIN)

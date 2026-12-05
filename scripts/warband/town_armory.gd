@@ -1,21 +1,19 @@
 extends Node3D
-## A second floor in the same World3D, not a scene switch. Rendering follows the
-## local eye. Solids remain in the world regardless of whose eye can see them.
+## The guildhall shares Hearthstead's ground. The shell, fixtures and collision
+## are permanent on every peer; only dressing the individual stands is staged.
 
 const State = preload("res://scripts/player_state.gd")
 const Registry = preload("res://scripts/roguelite/weapon_registry.gd")
 const Armor = preload("res://scripts/armor_data.gd")
 const Hall = preload("res://scripts/warband/armory_hall_art.gd")
 const Exhibits = preload("res://scripts/warband/armory_exhibits.gd")
+const Radiance = preload("res://scripts/world/item_radiance.gd")
 const Quartermaster = preload("res://scripts/warband/armory_quartermaster.gd")
 const Dummy = preload("res://scripts/warband/training_dummy.gd")
 const Geo = preload("res://scripts/geo.gd")
 const Tex = preload("res://scripts/world/texture_library.gd")
 const TYPE = preload("res://assets/ui/fonts/IMFellEnglish-Regular.ttf")
-const ROOM_AT := Vector3(0, 256, 0)
 const HALF := Vector2(19, 19)
-const LANDING := Vector3(0, 0.05, 14)
-const EXIT_POINT := Vector3(0, 0, 17.3)
 const LECTERN := Vector3(-6, 0, 14.35)
 const FRONT := Vector3(0, 0, 1.55)
 const FIRST_X := 2.75
@@ -25,8 +23,8 @@ const LAST_Z := -8.4
 const COLUMNS := 8
 const TOP := 0.84
 const FOOT_REACH := 0.93
-const DOOR_REACH := 1.15
 const FLOOR_SLOP := 0.48
+const DRESS_DISTANCE := 22.0 # metres from the nearest face, not the centre
 const ITEM := "armory_item:"
 const ZONE_MELEE := "EDGE & HAFT"
 const ZONE_BOW := "BOWYER"
@@ -35,9 +33,7 @@ const ZONE_FOCUS := "FOCUS & FLAME"
 const ZONE_STORES := "FIELD STORES"
 
 var town
-var entrance: Node3D
 var _planned := false
-var _built := false
 # Signed column and row -> full service word. These two lookups are the only
 # catalog work in the proximity path, including in a completely full hall.
 var _grid: Dictionary = {}
@@ -45,26 +41,25 @@ var _feet: Dictionary = {}
 var _stands: Dictionary = {}
 var _rows: Array = []
 var _pitch_z := 0.0
-var _visitors: Array = []
-var _plinths: Dictionary = {}
-var _capsule: CapsuleShape3D
-var _landing_query: PhysicsShapeQueryParameters3D
+var _stock: Node3D
+var _unmounted: Array[String] = []
+static var _plinths: Dictionary[String, Mesh] = {} # three fixed styles
+var _exhibit_palette := {}
 var _los: PhysicsRayQueryParameters3D
 var _focus: Node3D
+var _focus_name: Label3D
+var _focus_detail: Label3D
 var _focused := ""
 var _last_reader := 0
 var _next_read := 0
 var _caption := ""
 
-func setup(host_town, marker: Node3D) -> void:
+func setup(host_town) -> void:
 	town = host_town
-	entrance = marker
-	position = ROOM_AT
-	hide()
-	set_physics_process(false)
+	_build_fixtures()
 
 
-## Valid even before the gallery is furnished (late join / camera / save).
+## Geometric only. No visit registration, camera cuts or body ownership.
 func contains(point: Vector3) -> bool:
 	var p := to_local(point)
 	if p.y < -0.15 or absf(p.x) > HALF.x - .4 or absf(p.z) > HALF.y - .4:
@@ -72,8 +67,8 @@ func contains(point: Vector3) -> bool:
 	return p.y < lerpf(Hall.RIDGE, Hall.EAVE, absf(p.x) / HALF.x) - .15
 
 
-func return_point() -> Vector3:
-	return entrance.global_position
+func threshold_point() -> Vector3:
+	return to_global(Vector3(0, 0, HALF.y))
 
 
 func _row_of(id: String) -> Dictionary:
@@ -147,8 +142,6 @@ func _plan() -> void:
 ## question can plan the numbered bays but must never instantiate their art.
 func service_point(service: String) -> Vector3:
 	match service:
-		"armory_enter": return return_point()
-		"armory_exit": return to_global(EXIT_POINT)
 		"armory_book": return to_global(LECTERN + FRONT)
 	if service.begins_with(ITEM):
 		_plan()
@@ -163,15 +156,9 @@ static func _near(feet: Vector3, at: Vector3, reach: float) -> bool:
 
 
 func service_at(point: Vector3) -> String:
-	if not is_instance_valid(entrance):
-		return ""
-	if _near(point, return_point(), DOOR_REACH):
-		return "armory_enter"
 	var feet := to_local(point)
 	if absf(feet.y) > FLOOR_SLOP or absf(feet.x) > HALF.x or absf(feet.z) > HALF.y:
 		return ""
-	if _near(feet, EXIT_POINT, DOOR_REACH):
-		return "armory_exit"
 	if _near(feet, LECTERN + FRONT, FOOT_REACH):
 		return "armory_book"
 	_plan()
@@ -186,12 +173,12 @@ func service_at(point: Vector3) -> String:
 	return ""
 
 
-func prepare_room() -> void:
-	if _built:
-		return
-	_built = true
+func _build_fixtures() -> void:
 	_plan()
 	Hall.build_room(self, HALF)
+	_stock = Node3D.new()
+	_stock.name = "GuildStock"
+	add_child(_stock)
 	var solids := StaticBody3D.new()
 	solids.name = "ExhibitPlinths"
 	solids.collision_layer = 1
@@ -211,13 +198,18 @@ func prepare_room() -> void:
 	_focus = Node3D.new()
 	_focus.name = "SelectedPlaque"
 	add_child(_focus)
-	var gilt := Geo.material(Color("f1cf8b"), 0.3, 0.48)
-	for side in [-1, 1]:
-		var bracket := Geo.box(_focus, Vector3(.035, .12, .025), Vector3(side*.765, .52, .621), gilt)
-		bracket.rotation.z = side * .23
+	# One visiting reader, one plate. No plate or text draws on idle stands.
+	var plate := Node3D.new()
+	_focus.add_child(plate)
+	plate.position = Vector3(0, .48, .66)
+	plate.rotation.x = -.24
+	Geo.box(plate, Vector3(1.54, .38, .035), Vector3.ZERO, Geo.material(Color("ad8a4f"), .55, .5))
+	Geo.box(plate, Vector3(1.50, .34, .012), Vector3(0, 0, .018), Geo.material(Color("302922"), .24, .7))
+	_focus_name = _letter(plate, "", Vector3(0, .095, .03), .0026)
+	_focus_detail = _letter(plate, "", Vector3(0, -.066, .03), .00175)
+	_focus_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_focus_detail.width = 1.43 / _focus_detail.pixel_size
 	_focus.hide()
-	set_physics_process(true)
-	_sync_view()
 
 
 func _build_row(row: Dictionary, solids: StaticBody3D, slab: Shape3D) -> void:
@@ -226,7 +218,7 @@ func _build_row(row: Dictionary, solids: StaticBody3D, slab: Shape3D) -> void:
 		style = "reliquary"
 	var bench := Node3D.new()
 	bench.name = str(row.zone).validate_node_name() + "_" + str(_rows.find(row))
-	add_child(bench)
+	_stock.add_child(bench)
 	var mesh := _plinth(style)
 	# One instanced array per bench, not a fresh set of wood and steel draws at every plinth.
 	var inst := MultiMesh.new()
@@ -248,12 +240,44 @@ func _build_row(row: Dictionary, solids: StaticBody3D, slab: Shape3D) -> void:
 		stand.position = base
 		bench.add_child(stand)
 		_stands[service] = stand
-		var specimen := Exhibits.build(id)
-		specimen.position = Vector3.UP * TOP
-		stand.add_child(specimen)
-		_letter(stand, str(_row_of(id).get("name", id)), Vector3(0, .50, .615), .0018)
+		_unmounted.append(service)
 	var title := _letter(bench, str(row.zone), Vector3(row.side * 6.3, .023, row.z + 2.48), .0040)
 	title.rotation.x = -PI / 2.0
+
+
+## The expensive part is the specimen (a baked hand model or imported goods),
+## not the shared plinth. Keep gameplay ready even when the host is elsewhere.
+func _mount(service: String) -> void:
+	var stand: Node3D = _stands[service]
+	var specimen := Exhibits.build(service.trim_prefix(ITEM))
+	if specimen == null:
+		return # the catalog builder has reported the missing visual
+	Radiance.apply(specimen, Color("e4bd80"), _exhibit_palette)
+	specimen.position = Vector3.UP * TOP
+	stand.add_child(specimen)
+
+
+## One live mount per draw, nearest first even after a camera/seat change. If
+## its asset is still loading, leave it queued; the fixture is already usable.
+func _dress_nearest(eye: Vector3) -> void:
+	var nearest := 0
+	var best := INF
+	for i in _unmounted.size():
+		var foot: Vector3 = _feet[_unmounted[i]]
+		var distance := eye.distance_squared_to(foot)
+		if distance < best:
+			nearest = i
+			best = distance
+	var service := _unmounted[nearest]
+	if Exhibits.ready_to_mount(service.trim_prefix(ITEM)):
+		_unmounted.remove_at(nearest)
+		_mount(service)
+
+
+## Deterministic full dressing for tools which survey every exhibit at once.
+func prepare_room() -> void:
+	while not _unmounted.is_empty():
+		_mount(_unmounted.pop_back())
 
 
 func _plinth(style: String) -> Mesh:
@@ -283,7 +307,6 @@ func _plinth(style: String) -> Mesh:
 			Geo.box(model,Vector3(1.34,.065,.91),Vector3(0,.235,0),steel)
 	Geo.box(model,Vector3(1.60,.11,1.14),Vector3(0,.645,0),trim)
 	Geo.box(model,Vector3(1.65,.14,1.20),Vector3(0,TOP-.07,0),oak)
-	Geo.box(model,Vector3(1.51,.19,.034),Vector3(0,.51,.58),trim)
 	var skin := Geo.bake_parts(model).mesh
 	_plinths[style] = skin
 	model.free()
@@ -373,8 +396,6 @@ func prompt_line(actor) -> String:
 	var service := service_at(actor.global_position)
 	_focus_on(service)
 	match service:
-		"armory_enter": return "G — Enter the Armory"
-		"armory_exit": return "G — Return to Hearthstead"
 		"armory_book": return "G — Read the Ability Book"
 	if not service.begins_with(ITEM):
 		return ""
@@ -397,6 +418,10 @@ func _focus_on(service: String) -> void:
 	_focus.visible = is_instance_valid(stand)
 	if _focus.visible:
 		_focus.global_position = stand.global_position
+		var id := service.trim_prefix(ITEM)
+		var row := _row_of(id)
+		_focus_name.text = str(row.get("name", id))
+		_focus_detail.text = str(row.get("summary", ""))
 
 
 func use(actor, service: String) -> bool:
@@ -410,7 +435,6 @@ func use(actor, service: String) -> bool:
 	if not actor.authoritative:
 		return false
 	match service:
-		"armory_enter", "armory_exit": return travel(actor, service)
 		"armory_book":
 			town._open_forge("abilities")
 			return true
@@ -422,120 +446,20 @@ func use(actor, service: String) -> bool:
 	return false
 
 
-func travel(actor, service: String) -> bool:
-	if service not in ["armory_enter", "armory_exit"] or not can_use(actor, service) or not actor.authoritative:
-		return false
-	var entering := service == "armory_enter"
-	if entering:
-		prepare_room()
-	var base := to_global(LANDING) if entering else return_point() + Vector3.UP * .06
-	var yaw := global_rotation.y if entering else entrance.global_rotation.y
-	var destination := _free_landing(actor, base, yaw)
-	if not destination.is_finite():
-		return false
-	sync_arrival(actor, destination, yaw)
-	return true
-
-
-## Peers can cross in either order and linger at the threshold. Don't stack a
-## second capsule on the first, and never move the one already there.
-func _free_landing(actor, base: Vector3, yaw: float) -> Vector3:
-	if _landing_query == null:
-		_capsule = CapsuleShape3D.new()
-		_capsule.radius = .39
-		_capsule.height = 1.84
-		_landing_query = PhysicsShapeQueryParameters3D.new()
-		_landing_query.shape = _capsule
-		_landing_query.collision_mask = 1 | 2 | 4
-	_landing_query.exclude = [actor.get_rid()]
-	var side := Basis(Vector3.UP, yaw).x
-	var forward := Basis(Vector3.UP, yaw) * Vector3.FORWARD
-	for off in [Vector2.ZERO, Vector2(-1.02, 0), Vector2(1.02, 0), Vector2(0, 1.05), Vector2(-1.02,1.05), Vector2(1.02,1.05)]:
-		var point: Vector3 = base + side * off.x + forward * off.y
-		_landing_query.transform = Transform3D(Basis.IDENTITY, point + Vector3.UP * .96)
-		if get_world_3d().direct_space_state.intersect_shape(_landing_query, 1).is_empty():
-			return point
-	return Vector3.INF
-
-
-## Reliable, host-supplied carry. A replica doesn't call teleport_to (that
-## method is intentionally authority-only), but it must cut the old prediction
-## history just like the owner. Neither spawn point nor roster ownership moves.
-func sync_arrival(actor, point: Vector3, yaw: float) -> void:
-	if not is_instance_valid(actor):
+func _process(_delta: float) -> void:
+	if _stock == null or not is_visible_in_tree():
 		return
-	if contains(point):
-		prepare_room()
-		actor.set_meta(&"in_armory", true)
-		if not _visitors.has(actor):
-			_visitors.append(actor)
-	else:
-		_visitors.erase(actor)
-		if actor.has_meta(&"in_armory"):
-			actor.remove_meta(&"in_armory")
-	actor.reset_stance()
-	actor.velocity = Vector3.ZERO
-	if actor.authoritative:
-		actor.teleport_to(point, yaw)
-	else:
-		actor.global_position = point
-		# A nonpredicting replica samples its timeline between packets even
-		# after the handshake has invalidated the stream's readiness flag.
-		actor._timeline.reset_to(actor.position, Vector3.ZERO, yaw)
-		actor.rig.global_basis = Basis(Vector3.UP, yaw)
-		actor.rig.cut_locomotion()
-	var driven: bool = actor.frame_driven
-	actor.reset_network_frames()
-	actor.frame_driven = driven
-	actor.reset_physics_interpolation()
-	var rider = town.controller.focus_body() if town.controller != null else null
-	if rider == actor:
-		var camera = town.controller.camera_rig
-		if camera != null:
-			camera.yaw = yaw
-			camera.follow(actor, true)
-			camera.camera.reset_physics_interpolation()
-	_sync_view(false)
-
-
-func _sync_view(cut_camera := true) -> void:
-	var rider = town.controller.focus_body() if town.controller != null else null
-	var show_room := is_instance_valid(rider) and contains(rider.global_position)
-	if show_room and _focus != null and _focus.visible and not _near(to_local(rider.global_position), _feet[_focused], FOOT_REACH):
-		_focus_on("")
-	if visible == show_room:
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
 		return
-	visible = show_room
-	_focus_on("")
-	# Possession can change across floors without a doorway press. Never fly
-	# the shoulder camera through 256 m of empty sky during that hand-off.
-	if cut_camera and is_instance_valid(rider) and town.controller.camera_rig != null:
-		town.controller.camera_rig.follow(rider, true)
-
-
-func _physics_process(_delta: float) -> void:
-	_sync_view()
-	for i in range(_visitors.size()-1, -1, -1):
-		var actor = _visitors[i]
-		if not is_instance_valid(actor):
-			_visitors.remove_at(i)
-			continue
-		if not contains(actor.global_position):
-			# A fall/knock through a shell should recover, but a run, respawn or
-			# admin transfer to a different area already owns that body's pose.
-			var p := to_local(actor.global_position)
-			if actor.authoritative and absf(p.y) < 14 and absf(p.x) < HALF.x + 5 and absf(p.z) < HALF.y + 5:
-				var recovery := _free_landing(actor, return_point() + Vector3.UP*.06, entrance.global_rotation.y)
-				if recovery.is_finite():
-					sync_arrival(actor, recovery, entrance.global_rotation.y)
-				continue
-			if actor.has_meta(&"in_armory"):
-				actor.remove_meta(&"in_armory")
-			_visitors.remove_at(i)
-			continue
-		# A possession switch, disconnect or release gives the old body back to
-		# its squad. Leave every occupied visitor exactly where its player is.
-		if actor.authoritative and actor.peer_id <= 0:
-			var back := _free_landing(actor, return_point() + Vector3.UP*.06, entrance.global_rotation.y)
-			if back.is_finite():
-				sync_arrival(actor, back, entrance.global_rotation.y)
+	var eye := to_local(camera.global_position)
+	var gap := Vector3(maxf(absf(eye.x) - HALF.x, 0), maxf(absf(eye.y) - Hall.RIDGE, 0), maxf(absf(eye.z) - HALF.y, 0))
+	# A spectator and a split party each see the stock near their own camera.
+	# Hide only the fine stock at distance, never the building or its lights.
+	_stock.visible = gap.length_squared() <= (DRESS_DISTANCE + 8) ** 2
+	if not _unmounted.is_empty() and gap.length_squared() <= DRESS_DISTANCE ** 2:
+		_dress_nearest(eye)
+	if not _focused.is_empty():
+		var rider = town.controller.focus_body() if town.controller != null else null
+		if not is_instance_valid(rider) or service_at(rider.global_position) != _focused:
+			_focus_on("")

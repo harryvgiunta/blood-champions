@@ -13,6 +13,7 @@ extends Control
 const LedgerThemeScript = preload("res://scripts/ui/ledger_theme.gd")
 const SettingsScript = preload("res://scripts/ui/settings_menu.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
+const StaffInkWarmup = preload("res://scripts/vfx/staff_ink_warmup.gd")
 const HEARTHSTEAD_PLATE := preload("res://assets/ui/hearthstead_plate.png")
 const HOME_KEYS := "Tab  ·  Select      /      Enter  ·  Open      /      Esc  ·  Settings"
 
@@ -71,7 +72,16 @@ func _ready() -> void:
 		if not notice.is_empty():
 			_set_status(notice, WARN)
 		flow.notice_posted.connect(_on_notice_posted)
+		flow.title_entry_changed.connect(_on_title_entry_changed)
+		if DisplayServer.get_name() != "headless":
+			RenderingServer.frame_post_draw.connect(_warm_world, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 	print("BLOOD_CHAMPIONS_MENU_READY")
+	StaffInkWarmup.start(self)
+
+
+func _warm_world() -> void:
+	if is_visible_in_tree():
+		get_node("/root/GameFlow").warm_title_world(self)
 
 
 func _build() -> void:
@@ -181,7 +191,7 @@ func _draw() -> void:
 
 func _quit() -> void:
 	_note("quit", {})
-	get_node("/root/GameFlow").quit_game.call_deferred()
+	get_node("/root/GameFlow").quit_game()
 
 
 func _center_label(parent: Node, text: String, font_size: int, color: Color) -> Label:
@@ -228,6 +238,8 @@ func _enter_score() -> void:
 ## it - and the port is the one this machine last hosted on, so a friend who
 ## joined yesterday can join the same way today.
 func _play() -> void:
+	if play_button.disabled:
+		return
 	var flow := get_node_or_null("/root/GameFlow")
 	if flow == null:
 		_set_status("The game is unavailable.", WARN)
@@ -247,11 +259,15 @@ func _play() -> void:
 	var port := DEFAULT_PORT if cache == null else int(cache.host_port)
 	if cache != null:
 		cache.remember_host(player_name, port)
-	_enter_score()
 	_set_status("Hosting on UDP %d. Friends JOIN on this port." % port)
 	print("BLOOD_CHAMPIONS_MENU_PLAY port=%d name=%s slot=%s" % [port, player_name, id])
 	_note("menu_play", {"port": port, "name": player_name, "slot": id})
 	flow.play(port, player_name)
+	if play_button.disabled:
+		# Start the score at the hand-off, not while a cancelable door is open.
+		tree_exiting.connect(_enter_score, CONNECT_ONE_SHOT)
+	else:
+		_enter_score()
 
 
 # --- JOIN GAME --------------------------------------------------------------
@@ -297,6 +313,8 @@ func _build_join_layer() -> void:
 ## `_ready` froze the name, address and port at whatever the app started with,
 ## so a session that joined somewhere else kept offering dead values.
 func _open_join() -> void:
+	if join_button.disabled:
+		return
 	var cache := get_node_or_null("/root/NetCache")
 	_name_input.text = DEFAULT_NAME if cache == null else str(cache.player_name)
 	_address_input.text = DEFAULT_ADDRESS if cache == null else str(cache.address)
@@ -327,6 +345,8 @@ func _show_home(shown: bool) -> void:
 ## Connects and waits on this screen: the world opens only once the host answers
 ## with its warband, and a refusal comes back through `notice_posted`.
 func _confirm_join() -> void:
+	if join_button.disabled:
+		return
 	var address := _address_input.text.strip_edges()
 	if address.is_empty():
 		_form_error.text = "Enter the host's address."
@@ -464,6 +484,9 @@ func _build_settings() -> void:
 
 
 func _open_settings() -> void:
+	if play_button.disabled:
+		_cancel_entry()
+		return
 	if settings == null:
 		return
 	if _join_layer.visible:
@@ -507,9 +530,31 @@ func _build_crash_notice() -> void:
 	_note("menu_crash_notice", {"session_id": str(_crash_report.get("session_id", "")), "reports": reports.size()})
 
 
+## While the title is the waiting room, neither door can be pressed twice.
+## Keep a mouse and a keyboard way out, as well as the normal Quit button.
+func _on_title_entry_changed(message: String) -> void:
+	var busy := not message.is_empty()
+	play_button.disabled = busy
+	join_button.disabled = busy
+	_settings_button.text = "Cancel" if busy else "Settings"
+	_footer_hint.text = "Esc  ·  Cancel" if busy else HOME_KEYS
+	if busy:
+		_set_status(message)
+	elif tree_exiting.is_connected(_enter_score):
+		tree_exiting.disconnect(_enter_score)
+
+
+func _cancel_entry() -> void:
+	get_node("/root/GameFlow").leave_warband()
+	_set_status("Entry canceled.")
+	play_button.grab_focus()
+
+
 ## A join that came to nothing while the title stood. The line is shown here and
 ## taken from the flow at once, so the next title does not repeat a stale reason.
 func _on_notice_posted(text: String) -> void:
+	if play_button.disabled:
+		_on_title_entry_changed("")
 	_set_status(text, WARN)
 	if _join_layer.visible:
 		_form_error.text = text
@@ -534,6 +579,10 @@ func _note(message: String, data: Dictionary = {}) -> void:
 ## A focused LineEdit normally consumes Escape to end editing. On this form
 ## Escape is the labelled Cancel action, even on the initially selected name.
 func _input(event: InputEvent) -> void:
+	if play_button != null and play_button.disabled and event.is_action_pressed("ui_cancel"):
+		_cancel_entry()
+		get_viewport().set_input_as_handled()
+		return
 	if _join_layer != null and _join_layer.visible and event.is_action_pressed("ui_cancel"):
 		_close_join()
 		get_viewport().set_input_as_handled()

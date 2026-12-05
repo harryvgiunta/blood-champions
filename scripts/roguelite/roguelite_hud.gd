@@ -526,7 +526,7 @@ func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
 		driver.act("block", {"pressed": false, "forward": Vector3.ZERO})
 	_draft = Draft.new()
 	chest.get_parent().add_child(_draft)
-	_draft.selected.connect(_choose_plaque)
+	_draft.selected.connect(_choose_specimen)
 	_draft.left.connect(_close_draft)
 	_draft.build(director, chest, actor, offers, kind, tier)
 	PointerGate.release()
@@ -543,15 +543,15 @@ func draft_highlighted() -> int:
 
 
 func draft_count() -> int:
-	return _draft.cards.size() if is_instance_valid(_draft) else 0
+	return _draft.exhibits.size() if is_instance_valid(_draft) else 0
 
 
-func _choose_plaque(index: int) -> void:
+func _choose_specimen(index: int) -> void:
 	var serial := _draft.serial
 	var peer := int(director.local_peer())
 	# A row is an ID, not merely a place in an array that may have changed.
 	var current: Array = director._offers_for(serial, peer)
-	if index >= current.size() or str(current[index]) != _draft.cards[index].offer_id:
+	if index >= current.size() or str(current[index]) != _draft.exhibits[index].offer_id:
 		draft_refused(serial, current, "The chest's offers have changed.")
 		return
 	var result: Dictionary = director.choose_draft(peer, serial, index)

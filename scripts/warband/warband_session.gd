@@ -704,7 +704,7 @@ func receive_snapshot(tick: int, entries: Array) -> void:
 			continue
 		# Possession is reliable; poses are not. A late pose from the previous
 		# rider (or an early one from the next) cannot change the seat or its ack.
-		if int(state.peer) == actor.peer_id and armory_wire.accept_pose(self, merc_id, tick, state.position):
+		if int(state.peer) == actor.peer_id:
 			actor.apply_snapshot(state, tick)
 
 # --- the world beyond the bodies -------------------------------------------
@@ -807,8 +807,7 @@ static func _accept_mob_tick(guard: Node, tick: int) -> bool:
 	guard.set_meta(&"warband_stream_tick", tick)
 	return true
 
-## Pickups the host has not announced yet, as `[item_id, position]`. The instance
-## id is booked here so a pickup that stays on the ground is sent exactly once.
+## Unannounced physical copies as [catalog id, immutable command point, host id].
 func collect_new_loot() -> Array:
 	var out: Array = []
 	if world == null:
@@ -829,7 +828,12 @@ func collect_new_loot() -> Array:
 		if item_id.is_empty():
 			continue
 		_sent_loot[key] = true
-		out.append([item_id, (pickup as Node3D).global_position])
+		var lock_peer := 0
+		var remaining := 0.0
+		if pickup is WarbandPickup:
+			lock_peer = pickup.dropper_peer
+			remaining = pickup.lock_remaining()
+		out.append([item_id, (pickup as Node3D).global_position, key, lock_peer, remaining])
 	return out
 
 ## New arrow flights as `[origin, direction, speed, key]`, or the longer throw record.
@@ -905,16 +909,14 @@ func receive_mob_leaves(tick: int, names: Array) -> void:
 ## Host -> everyone: a piece of loot hit the ground. Reliable, because a drop
 ## that is missed is a piece the guest can never see or take.
 @rpc("authority", "call_remote", "reliable")
-func receive_loot(item_id: String, at: Vector3) -> void:
-	if world == null or item_id.is_empty():
+func receive_loot(item_id: String, at: Vector3, drop_id: int, lock_peer: int = 0, remaining: float = 0.0) -> void:
+	if world == null or drop_id <= 0 or _delivered_loot.has(drop_id):
 		return
-	var key := "%s@%.2f,%.2f,%.2f" % [item_id, at.x, at.y, at.z]
-	if _delivered_loot.has(key):
-		return
-	_remember(_delivered_loot, key)
-	if world.has_method("spawn_pickup"):
-		# `announced`: the one drop a guest's ground takes is the host's.
-		world.call("spawn_pickup", item_id, at, true)
+	var pickup = world.spawn_pickup(item_id, at, true)
+	if is_instance_valid(pickup):
+		pickup.drop_id = drop_id
+		pickup.mirror_lock(lock_peer, remaining)
+		_delivered_loot[drop_id] = pickup
 
 ## A physical shaft contact or demon spell beat with no matching simulated
 ## object on guests. No persistent receipts, loopback or gameplay callbacks.
@@ -1337,7 +1339,6 @@ func send_roguelite_event(event: Dictionary) -> void:
 	if _role != "host":
 		return
 	for peer_id in _guest_ids():
-		if event.get("t") == "armory_dummy" and not armory_wire.sees_room(self, peer_id): continue
 		receive_roguelite.rpc_id(peer_id, event)
 
 
@@ -1390,27 +1391,13 @@ func receive_corpse_items(corpse_id: int, items: Array) -> void:
 		return
 	vacuum.call("set_corpse_items", corpse_id, items)
 
-## Host -> everyone: a drop left the ground where `at` names it.
+## Reliable and ordered with the spawn. Never guess which twin left the pile.
 @rpc("authority", "call_remote", "reliable")
-func receive_drop_taken(item_id: String, at: Vector3) -> void:
-	var vacuum = world.get("loot") if world != null else null
-	if vacuum == null or not vacuum.has_method("pickups"):
-		return
-	# One take is one node: a second identical drop lying beside the first is
-	# still on the ground on the host, so only the nearest match goes here.
-	var best = null
-	var best_distance := 3.0
-	for pickup in vacuum.call("pickups"):
-		if not is_instance_valid(pickup) or bool(pickup.get("collected")):
-			continue
-		if str(pickup.get("item_id")) != item_id:
-			continue
-		var distance: float = (pickup as Node3D).global_position.distance_to(at)
-		if distance <= best_distance:
-			best_distance = distance
-			best = pickup
-	if best != null:
-		best.collect()
+func receive_drop_taken(drop_id: int) -> void:
+	var pickup = _delivered_loot.get(drop_id)
+	_delivered_loot.erase(drop_id)
+	if is_instance_valid(pickup):
+		pickup.collect()
 
 ## Tell the peers about a body the scene just registered.
 func report_corpse(corpse_id: int) -> void:
@@ -1441,10 +1428,10 @@ func _on_loot_corpse_changed(corpse_id: int, items: Array) -> void:
 
 ## Host: any drop taken, by any soul, leaves every screen at the same time. The
 ## guest that took it has already had its press answered; this is the removal.
-func _on_loot_drop_taken(item_id: String, at: Vector3) -> void:
-	if _role != "host" or not _has_peers():
-		return
-	receive_drop_taken.rpc(item_id, at)
+func _on_loot_drop_taken(drop_id: int) -> void:
+	_sent_loot.erase(drop_id)
+	if _role == "host" and _has_peers():
+		receive_drop_taken.rpc(drop_id)
 
 ## Bind the world's one vacuum to this peer. The guest only receives; the host
 ## only sends, so the same signal cannot bounce twice.
@@ -2136,7 +2123,7 @@ func _push_corpse_list(lists: Array, owner) -> void:
 
 func _send_loot() -> void:
 	for entry in collect_new_loot():
-		receive_loot.rpc(str(entry[0]), entry[1])
+		receive_loot.rpc(str(entry[0]), entry[1], int(entry[2]), int(entry[3]), float(entry[4]))
 
 func _send_missiles() -> void:
 	for entry in collect_new_missiles():
@@ -2409,7 +2396,7 @@ func _on_peer_connected(peer_id: int) -> void:
 
 func _on_peer_disconnected(peer_id: int) -> void:
 	armory_wire.seen.erase(peer_id)
-	armory_wire.visits.erase(peer_id)
+	armory_wire.offers.erase(peer_id)
 	_fielded.erase(peer_id)
 	_waiting.erase(peer_id)
 	_release_body_of(peer_id, "That soul left the battle.")

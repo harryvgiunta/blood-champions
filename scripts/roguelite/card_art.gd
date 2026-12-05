@@ -21,6 +21,7 @@ const PAINT_BASE := {"uncommon": "common", "rare": "epic"}
 static var _frames: Dictionary = {}
 static var _sigils: Dictionary = {}
 static var _plaques: Dictionary = {}
+static var _textures: Dictionary = {} # filename -> loaded texture
 static var _margin := 48
 static var _loaded := false
 
@@ -41,30 +42,19 @@ static func _load() -> void:
 		return
 	var data: Dictionary = parsed
 	_margin = int(data.get("frame_margin", _margin))
-	for rarity in (data.get("frames", {}) as Dictionary):
-		var states: Dictionary = (data["frames"] as Dictionary)[rarity]
-		var pair := {}
-		for state in states:
-			var path := DIR + str((states[state] as Dictionary).get("file", ""))
-			var texture := _texture(path)
-			if texture != null:
-				pair[str(state)] = texture
-		if not pair.is_empty():
-			_frames[str(rarity)] = pair
-	for family in (data.get("sigils", {}) as Dictionary):
-		var texture := _texture(DIR + str((data["sigils"] as Dictionary)[family].get("file", "")))
-		if texture != null:
-			_sigils[str(family)] = texture
-	for rarity in (data.get("plaques", {}) as Dictionary):
-		var texture := _texture(DIR + str((data["plaques"] as Dictionary)[rarity].get("file", "")))
-		if texture != null:
-			_plaques[str(rarity)] = texture
+	_frames = data.get("frames", {})
+	_sigils = data.get("sigils", {})
+	_plaques = data.get("plaques", {})
 
 
-static func _texture(path: String) -> Texture2D:
-	if not ResourceLoader.exists(path):
+static func _texture(row: Dictionary) -> Texture2D:
+	var file := str(row.get("file", ""))
+	if file.is_empty():
 		return null
-	return load(path) as Texture2D
+	if not _textures.has(file):
+		var path := DIR + file
+		_textures[file] = load(path) as Texture2D if ResourceLoader.exists(path) else null
+	return _textures[file]
 
 
 ## The card's plate. `lit` is the state under the pointer; a rarity with no lit
@@ -72,9 +62,13 @@ static func _texture(path: String) -> Texture2D:
 static func frame(rarity: String, lit: bool) -> Texture2D:
 	_load()
 	var row: Dictionary = _frames.get(_paint_key(rarity, _frames), {})
-	if row.is_empty():
-		return null
-	return row.get("lit" if lit else "idle", row.get("idle", null))
+	var texture := _texture(row.get("lit", {})) if lit else null
+	if texture == null:
+		texture = _texture(row.get("idle", {}))
+	if texture == null:
+		var neutral: Dictionary = _frames.get(FALLBACK_RARITY, {})
+		texture = _texture(neutral.get("lit" if lit else "idle", neutral.get("idle", {})))
+	return texture
 
 
 ## The 9-slice border, in texture pixels and in drawn pixels alike.
@@ -86,13 +80,15 @@ static func margin() -> int:
 ## A family's emblem, drawn on the card's field beside its name.
 static func sigil(family: String) -> Texture2D:
 	_load()
-	return _sigils.get(family, _sigils.get(FALLBACK_FAMILY, null))
+	var texture := _texture(_sigils.get(family, {}))
+	return texture if texture != null else _texture(_sigils.get(FALLBACK_FAMILY, {}))
 
 
 ## The plate a prop's name stands on, as a world billboard.
 static func plaque(rarity: String) -> Texture2D:
 	_load()
-	return _plaques.get(_paint_key(rarity, _plaques), null)
+	var texture := _texture(_plaques.get(_paint_key(rarity, _plaques), {}))
+	return texture if texture != null else _texture(_plaques.get(FALLBACK_RARITY, {}))
 
 static func _paint_key(rarity: String, painted: Dictionary) -> String:
 	if painted.has(rarity):

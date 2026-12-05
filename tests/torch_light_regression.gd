@@ -153,6 +153,64 @@ func _check_world() -> void:
 				% ground_light.light_energy)
 			check(ground_light.omni_range >= MIN_RANGE,
 				"the ground torch reaches as far (%.1f m)" % ground_light.omni_range)
+	_check_ground_focus(body)
+
+
+## Drive the live local eye, input and prompt on an empty stretch, without
+## yielding a frame to the squad's autonomous sweep between gestures.
+func _check_ground_focus(body) -> void:
+	var at: Vector3 = body.global_position + Vector3.UP * 40.0
+	body.global_position = at
+	var near_drop: WarbandPickup = game.spawn_pickup("bandage_linen", at + Vector3.LEFT * 0.45)
+	var sighted: WarbandPickup = game.spawn_pickup("shield_kite", at + Vector3.RIGHT * 2.0)
+	var camera: Camera3D = game.controller.camera_rig.camera
+	var eye := at + Vector3(0.0, 2.0, 3.0)
+	camera.look_at_from_position(eye, near_drop.global_position)
+	game._update_prompt()
+	check(game.prompt_text().contains(near_drop.label_text()), "the ray details the near linen, not the shield")
+	camera.look_at_from_position(eye, sighted.global_position)
+	game._update_prompt()
+	var hint: String = game.prompt_text()
+	check(hint.contains(sighted.label_text()) and hint.contains("RMB") and not hint.contains("G / K")
+		and not hint.contains(near_drop.label_text()), "the farther shield is the click, not the nearest-piece key")
+	game._open_menu()
+	game._update_prompt()
+	game._try_loot()
+	check(game.prompt_text().is_empty() and not near_drop.collected, "an open ledger owns both focus and keys")
+	game.menu.close()
+	game.controller.active_actor = null
+	game._update_prompt()
+	check(game.prompt_text().is_empty(), "a loose soul cannot inherit a watched body's loot focus")
+	game.controller.active_actor = body
+	camera.look_at_from_position(eye, eye + Vector3.BACK)
+	game._update_prompt()
+	check(not game.prompt_text().contains(sighted.label_text()) and not game.prompt_text().contains(near_drop.label_text()),
+		"looking away hides item detail even inside quick-take reach")
+	camera.look_at_from_position(eye, sighted.global_position)
+	game._update_prompt()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_RIGHT
+	click.pressed = true
+	var count: int = warband.stash.pooled_count(sighted.item_id)
+	check(game._loot_click(click) and sighted.collected and not near_drop.collected,
+		"the highlighted shield, not the nearer bandage outside its pile, answers RMB")
+	check(warband.stash.pooled_count(sighted.item_id) == count + 1 and game.prompt_text().is_empty(),
+		"a click books once without dressing and clears the detail immediately")
+	var remains := Node3D.new()
+	game.add_child(remains)
+	remains.global_position = at
+	var held: Array[String] = ["wolf_bone"]
+	var id: int = game.loot.register_remains(remains, held, "Test Warden")
+	camera.look_at_from_position(eye, eye + Vector3.BACK)
+	game._update_prompt()
+	check(game.prompt_text().contains("Test Warden") and game.prompt_text().contains("Search"),
+		"G at a corpse names the remains, not the loose piece beside them")
+	game._try_interact()
+	check(game.paperdoll.showing_corpse() and not near_drop.collected, "G opens that corpse rather than taking its neighbour")
+	game.paperdoll.close()
+	game.loot.forget_corpse(id)
+	game._try_loot()
+	check(near_drop.collected, "the nearest-piece key takes the remaining linen")
 
 
 func _finish() -> void:

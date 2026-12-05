@@ -980,18 +980,18 @@ func _open_world() -> void:
 
 func _check_town() -> void:
 	var saved_at: Vector3 = body.global_position
-	for service in ["armory_enter", "roguelite_portal"]:
+	for service in ["armory_book", "roguelite_portal"]:
 		var point: Vector3 = game.town.service_point(service)
 		check(point != Vector3.ZERO, "the square has a %s" % service)
 		check(game.town.service_at(point) == service, "and it resolves as its own service (%s)" % service)
 		body.global_position = point
 		check(not game.town.prompt_line(body).is_empty(), "the approach identifies its action")
-		check(point.distance_to(game.town.global_position) < 40.0,
-			"the %s stands inside the wall" % service)
+		check(game.town.in_square(body) and absf(point.y - saved_at.y) < 0.25,
+			"the %s stands on Hearthstead's playable ground" % service)
 	body.global_position = saved_at
-	check(game.town.service_point("armory_enter").distance_to(
+	check(game.town.armory.threshold_point().distance_to(
 		game.town.service_point("roguelite_portal")) > 3.0,
-		"the two fixtures have room between them")
+		"the armory approach stays clear of the waygate")
 	# The totem is gone from the square, and so is the altar's annoint page.
 	check(game.town.service_point("roguelite_totem") == Vector3.ZERO,
 		"the square has no unlock totem")
@@ -1034,13 +1034,7 @@ func _check_town() -> void:
 	# the suite expects, and the test's sword leaves the pool.
 	game.warband.equip_hand(merc_in_square, "ranged", "bow_long")
 	game.warband.stash.remove("sword_arming", 1)
-	# Walk the real assembly: outside G enters the building, not the old list.
-	body.teleport_to(game.town.service_point("armory_enter"), 0.0)
-	game._try_interact()
-	check(game.town.armory.contains(body.global_position) and not game.town.forge_panel.is_open(),
-		"the door admits the same controlled body without opening a weapon menu")
-	if not game.town.armory.contains(body.global_position):
-		return
+	# The stands are town services, accessible without an entry interaction.
 	_use_armory_item("xbow_heavy")
 	check(game.warband.stash.owns("xbow_heavy", game.warband.roster),
 		"the opened piece is the warband's own")
@@ -1092,9 +1086,7 @@ func _check_town() -> void:
 	check(saw_live_count, "the book doesn't count the 19 pending verbs as available")
 	game.town.forge_panel.close_panel()
 	check(not game.town.forge_panel.is_open(), "which closes again")
-	body.teleport_to(game.town.service_point("armory_exit"), 0.0)
-	game._try_interact()
-	check(not game.town.armory.contains(body.global_position), "the same soul leaves on the exterior ground")
+	check(game.controller.active_body() == body, "reading the lectern never replaces the visitor")
 	body.global_position = saved_at
 
 
@@ -1254,6 +1246,13 @@ func _check_run_kit() -> void:
 	game.paperdoll._on_slot_pressed(slot)
 	check(str(game.warband.roster.equipped_of(merc).get(slot, "")) == roster_worn,
 		"clicking the run's piece never strips the wardrobe")
+	game.paperdoll.open_page("skills")
+	var first_skill: Node = game.paperdoll._book_box.get_child(0)
+	run.state_changed.emit()
+	run.state_changed.emit()
+	check(game.paperdoll._book_box.get_child(0) == first_skill,
+		"ordinary director pulses preserve the open skills review rows")
+	game.paperdoll.open_page("gear")
 	game.paperdoll.close()
 
 
@@ -1921,6 +1920,9 @@ func _check_rewards() -> void:
 	check(bool(bought.get("ok", false)), "the stall sells a ware")
 	check(run.gold() == purse_before - 10, "and takes its price in gold")
 	check(int(game.warband.gold()) == run.gold(), "from the shared purse")
+	check(not (shop.get_node("Samples/Ware0") as Node3D).is_visible_in_tree()
+		and (shop.get_node("Samples/Ware1") as Node3D).is_visible_in_tree(),
+		"only the sample whose sale landed leaves the counter")
 
 
 ## The authored model stands on the prop's own origin: every plaque, the chest's
@@ -2061,6 +2063,25 @@ func _check_unsigned_ledger() -> void:
 	var runner = run.player_of_peer(1)
 	var held := int(runner.engine.total_stacks())
 	body.global_position = stall.global_position + Vector3.BACK * 0.8
+	# Aim the playing eye across the real counter without moving the body. G is
+	# still the stall menu, but only the ware the reticle inspects gets a price.
+	var eye := root.get_camera_3d()
+	var previous := eye.global_transform
+	var first := stall.get_node("Samples/Ware0") as Node3D
+	var second := stall.get_node("Samples/Ware1") as Node3D
+	var a := first.get_node("FocusDetail") as Node3D
+	var b := second.get_node("FocusDetail") as Node3D
+	var from := stall.global_position + Vector3(0, 1.6, 1.15)
+	eye.look_at_from_position(from, first.global_position)
+	game._update_prompt()
+	check(a.is_visible_in_tree() and not b.is_visible_in_tree(), "only the first sample has its quote")
+	eye.look_at(second.global_position)
+	game._update_prompt()
+	check(not a.is_visible_in_tree() and b.is_visible_in_tree(), "aim crosses to the second quote")
+	eye.look_at(from + Vector3.BACK)
+	game._update_prompt()
+	check(not a.is_visible_in_tree() and not b.is_visible_in_tree(), "looking off the wares clears the quote")
+	eye.global_transform = previous
 	var hud = game.roguelite_hud
 	check(run.interact(body) and hud._shop_open, "G opens a shop, not a purchase")
 	var turn: Button = hud._overlay_body.get_node_or_null("TurnLedger")

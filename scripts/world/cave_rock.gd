@@ -36,6 +36,8 @@ extends RefCounted
 
 const Layout = preload("res://scripts/world/cave_plan.gd")
 const Floor = preload("res://scripts/world/cave_floor.gd")
+const SkinData = preload("res://scripts/world/cave_skin_data.gd")
+const SKIN_DIR := "res://assets/world/cave/sealed"
 
 ## The skin starts this far under the lowest ground a room's walls stand on and
 ## ends this far over its roof.
@@ -95,6 +97,25 @@ static func skin(index: int, sealed: bool = false) -> Array[ArrayMesh]:
 	var key := _key(index, sealed)
 	if _skins.has(key):
 		return _skins[key]
+	var id := str(Layout.ROOMS[index].id)
+	var panels: Array[ArrayMesh]
+	if sealed and Layout.has_baked_skin(id):
+		# Only this room's sealed skin, including its native LOD indices. No
+		# room materials, transforms, formation instances or bodies are shared.
+		var data := load(skin_path(id)) as SkinData
+		panels = data.panels
+	else:
+		# Open corridors and rooms outside the fighting pool use the source.
+		panels = bake_skin(index, sealed)
+	_skins[key] = panels
+	return panels
+
+
+static func skin_path(id: String) -> String:
+	return SKIN_DIR.path_join(id + ".res")
+
+
+static func bake_skin(index: int, sealed: bool) -> Array[ArrayMesh]:
 	_noises()
 	var panels: Array[ArrayMesh] = []
 	var rows := _rows(Floor.low(index) - BURY, ceiling(index))
@@ -106,10 +127,16 @@ static func skin(index: int, sealed: bool = false) -> Array[ArrayMesh]:
 		var grid := PackedVector3Array()
 		grid.resize(points.size() * rows.size())
 		for i in points.size():
+			# The vertical samples share a footprint. Read its ground, nearby
+			# wall mounts and strata offset once, not once per 45 cm of height.
+			var p := points[i]
+			var ground := Floor.height(p.x, p.y)
+			var dressed := _dressed(p.x, p.y)
+			var strata := _strata_offset(p.x, p.y)
 			for j in rows.size():
 				var y := rows[j]
-				var push := relief(index, points[i].x, y, points[i].y, open[i], arch[i])
-				grid[i * rows.size() + j] = Vector3(points[i].x + dirs[i].x * push, y, points[i].y + dirs[i].y * push)
+				var push := _wall_relief(index, p.x, y, p.y, open[i], arch[i], ground, dressed, strata)
+				grid[i * rows.size() + j] = Vector3(p.x + dirs[i].x * push, y, p.y + dirs[i].y * push)
 		# Cut at corners and at most 32 metres along a wall. Keep the whole grid
 		# for central differences: adjoining panels have identical edge normals.
 		var first := 0
@@ -130,7 +157,6 @@ static func skin(index: int, sealed: bool = false) -> Array[ArrayMesh]:
 			_lintel(index, lintel, verts, normals, indices)
 	_roof(index, verts, normals, indices)
 	panels.append(_panel(verts, normals, indices))
-	_skins[key] = panels
 	return panels
 
 
@@ -283,10 +309,19 @@ static func lintels(index: int) -> Array:
 ## a hall is not level: a wall's foot in a deep hollow carries its skirt there.
 static func relief(index: int, x: float, y: float, z: float, open: float = INF, arch: float = INF) -> float:
 	_noises()
+	return _wall_relief(index, x, y, z, open, arch, Floor.height(x, z), _dressed(x, z), _strata_offset(x, z))
+
+
+static func _strata_offset(x: float, z: float) -> float:
+	return 0.55 * _vault.get_noise_2d(x * 1.7, z * 1.7)
+
+
+static func _wall_relief(index: int, x: float, y: float, z: float, open: float, arch: float,
+		ground: float, dressed: float, strata: float) -> float:
 	var room: Dictionary = Layout.ROOMS[index]
 	var top := ceiling(index)
 	var tunnel := bool(room.get("tunnel", false))
-	var rise := y - Floor.height(x, z)
+	var rise := y - ground
 	var shape := smoothstep(0.0, JAMB_BLEND, open)
 	var broad := 0.5 + 0.5 * _field.get_noise_3d(x, y * 0.75, z)
 	var mass := 0.5 + 0.5 * _mass.get_noise_3d(x, y * 0.6, z)
@@ -298,7 +333,7 @@ static func relief(index: int, x: float, y: float, z: float, open: float = INF, 
 	# courses. All the new mass is overhead; the talus foot that locates
 	# wall fixtures and the formation colliders stays exactly where it was.
 	var shoulder := smoothstep(3.8, 6.5, rise) * shape
-	var old_level := y + 0.55 * _vault.get_noise_2d(x * 1.7, z * 1.7)
+	var old_level := y + strata
 	var ledge := pow(maxf(sin(old_level * TAU / 1.35), 0.0), 8.0)
 	push += ledge * 0.09 * smoothstep(0.4, 1.0, rise) * (1.0 - shoulder)
 	if not tunnel and shoulder > 0.0:
@@ -317,7 +352,6 @@ static func relief(index: int, x: float, y: float, z: float, open: float = INF, 
 		var head := smoothstep(arch - ARCH_RISE, arch, y) * (1.0 - smoothstep(arch + 0.3, arch + 1.8, y))
 		push += ARCH_PUSH * near * head * (0.75 + 0.5 * grain)
 	# Dressed back round anything mounted on the wall.
-	var dressed := _dressed(x, z)
 	return lerpf(PROUD + DRESSED, push, dressed) if dressed < 1.0 else push
 
 

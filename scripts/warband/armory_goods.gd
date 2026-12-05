@@ -18,13 +18,43 @@ const LEATHER := {
 
 # Each entry contains Mesh resources, never a node. Libraries load on demand.
 static var _libraries: Dictionary = {}
+static var _requests: Dictionary[String, bool] = {}
+static var _joined: Dictionary[String, ArrayMesh] = {}
 static var _tailored: Dictionary = {}
 static var _bronze: StandardMaterial3D
+
+static func _sheet_for(item: Dictionary) -> String:
+	if item.category != "armor":
+		return GOODS
+	match Armor.SET_IDS[int(item["set"])]:
+		"makeshift": return MAKESHIFT
+		"naked": return RANGER if item.slot == "head" else NAKED
+	return RANGER
+
+# Live dressing polls instead of blocking inside load() on the first specimen
+# from a new sheet. Synchronous callers (prepare_room, a direct loot request)
+# can finish the very same request in _library. At most four fixed sheet IDs.
+static func ready_to_mount(item_id: String) -> bool:
+	var item: Dictionary = Catalog.ITEMS.get(item_id, {})
+	if item.is_empty() or item.slot in ["main", "off"]:
+		return true
+	var path := _sheet_for(item)
+	if _libraries.has(path):
+		return true
+	if not _requests.has(path):
+		if ResourceLoader.load_threaded_request(path, "PackedScene") != OK:
+			return true # let the ordinary builder report the missing sheet
+		_requests[path] = true
+	return ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS
 
 static func _library(path: String) -> Dictionary:
 	if _libraries.has(path):
 		return _libraries[path]
-	var sheet := load(path) as PackedScene
+	var sheet: PackedScene
+	if _requests.erase(path):
+		sheet = ResourceLoader.load_threaded_get(path) as PackedScene
+	else:
+		sheet = load(path) as PackedScene
 	if sheet == null:
 		push_error("Armory goods: missing " + path)
 		return {}
@@ -56,6 +86,8 @@ static func _tailor(source: Mesh, part: String, slot: String, bare: bool) -> Mes
 	if _tailored.has(part):
 		return _tailored[part]
 	var result := ArrayMesh.new()
+	var left := Basis(Vector3.UP, PI * 0.43)
+	var right := Basis(Vector3.UP, -PI * 0.43)
 	for s in source.get_surface_count():
 		var mat := source.surface_get_material(s)
 		if bare and slot in ["chest", "legs"] and mat != null and mat.resource_name.contains("Skin"):
@@ -75,7 +107,7 @@ static func _tailor(source: Mesh, part: String, slot: String, bare: bool) -> Mes
 				# proximal forearm vertices inside that cuff, away from view.
 				if bare and absf(v[i].x) < 0.70:
 					v[i] = Vector3(h * 0.70, 1.445, -0.068)
-				var turn := Basis(Vector3.UP, -h * PI * 0.43)
+				var turn := left if h < 0.0 else (right if h > 0.0 else Basis.IDENTITY)
 				v[i] = turn * (v[i] - Vector3(h * 0.69, 1.44, -0.062)) + Vector3(h * 0.13, 0, 0)
 				normals[i] = turn * normals[i]
 				if not tangents.is_empty():
@@ -106,15 +138,11 @@ static func _armor(root: Node3D, item: Dictionary) -> bool:
 	var bare := set_name == "naked"
 	var cast := bare and slot in ["head", "feet", "hands"]
 	var parts: Array = ["Armor_%s_%s" % [set_name.capitalize(), slot.capitalize()]]
-	var path := RANGER
+	var path := _sheet_for(item)
 	if set_name == "leather":
 		parts = LEATHER[slot]
-	elif set_name == "makeshift":
-		path = MAKESHIFT
 	elif bare and slot == "head":
 		parts = ["Ranger_Head_SuperHero_Male", "Ranger_Head_Eyes"]
-	elif bare:
-		path = NAKED
 	var library := _library(path)
 	for part: String in parts:
 		var mesh: Mesh = library.get(part)
@@ -128,7 +156,8 @@ static func _armor(root: Node3D, item: Dictionary) -> bool:
 
 # Keep independently imported surfaces shared. Only pieces repeating the same
 # material need baking (e.g. earthen cast eyes, two belts, three real shafts).
-static func _batch(root: Node3D) -> void:
+static func _batch(root: Node3D, item_id: String) -> void:
+	var cached: ArrayMesh = _joined.get(item_id)
 	var uses := {}
 	for child: MeshInstance3D in root.get_children():
 		for s in child.mesh.get_surface_count():
@@ -143,6 +172,9 @@ static func _batch(root: Node3D) -> void:
 				break
 		if not repeated:
 			continue
+		if cached != null:
+			child.free()
+			continue
 		for s in child.mesh.get_surface_count():
 			var mat := child.get_active_material(s)
 			var surface: SurfaceTool = tools.get(mat)
@@ -152,12 +184,15 @@ static func _batch(root: Node3D) -> void:
 				tools[mat] = surface
 			surface.append_from(child.mesh, s, child.transform)
 		child.free()
-	if not tools.is_empty():
+	if cached != null:
+		_mount(root, "JoinedFittings", cached)
+	elif not tools.is_empty():
 		var merged := ArrayMesh.new()
 		for mat: Material in tools:
 			var surface: SurfaceTool = tools[mat]
 			surface.set_material(mat)
 			surface.commit(merged)
+		_joined[item_id] = merged
 		_mount(root, "JoinedFittings", merged)
 
 static func _frame(root: Node3D, envelope: Vector3, max_scale: float) -> void:
@@ -208,5 +243,5 @@ static func build(item_id: String) -> Node3D:
 				shaft.rotation.y = -PI * 0.5
 				shaft.position = Vector3(-Bow.ARROW_LENGTH * 0.5, 0.118 + i * 0.09, 0.125 - i * 0.12)
 		_frame(root, Vector3(1.0, 0.87, 0.66), 2.0)
-	_batch(root)
+	_batch(root, item_id)
 	return root

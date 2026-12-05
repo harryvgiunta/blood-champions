@@ -31,11 +31,10 @@ const BODY_RADIUS := 0.45
 const WOLF_OUTSIDE := 8.0
 ## Seconds of frames the watch is given to notice, draw, and loose.
 const WATCH_SECONDS := 3.0
-## The town may own this many lamps and no more: the fire, the three stall lamps,
-## the two desk lamps, the altar's, the dressing's four lanterns, the expedition
-## gate's two, the two gate braziers and the offering ground's. The town added
-## three of them (the braziers and the offering); the rest were already here.
-const LIGHT_BUDGET := 17
+## The exterior budget includes the two porch lamps. Only three chandeliers
+## belong to the adjoining hall; item glow must not add a light per stand.
+const EXTERIOR_LIGHT_BUDGET := 17
+const GALLERY_LIGHT_BUDGET := 3
 
 var town
 var warband
@@ -219,15 +218,14 @@ func check_ring() -> void:
 	var mesh := town.get_node_or_null("Palisade/VillagePalisade") as MeshInstance3D
 	check(mesh != null and mesh.mesh != null, "the palisade is one merged mesh")
 
-	# The one gap in the ring is the road in: a body walks through the middle of
-	# it, and the lane is wider than a man's shoulders.
+	# The north gap is the wood road; the eastern opening leads to the Armory.
 	check(clear_line(Vector3(0.0, 1.0, 18.0), Vector3(0.0, 1.0, 26.0)),
 		"the gate line is open at the centre")
 	check(clear_line(Vector3(1.7, 1.0, 18.0), Vector3(1.7, 1.0, 26.0)),
 		"the lane is open a stride to the east of the centre")
 	check(clear_line(Vector3(-1.7, 1.0, 18.0), Vector3(-1.7, 1.0, 26.0)),
 		"the lane is open a stride to the west of the centre")
-	# Everywhere else the ring is a wall.
+	# Away from either opening, the stockade is still a wall.
 	check(not clear_line(Vector3(12.0, 1.0, 12.0), Vector3(17.0, 1.0, 17.0)),
 		"the ring closes on the north-east diagonal")
 	check(not clear_line(Vector3(-12.0, 1.0, -12.0), Vector3(-17.0, 1.0, -17.0)),
@@ -451,7 +449,7 @@ func check_services() -> void:
 	# Every service the loop owns still resolves from its own point.
 	for service in ["stash", "recruiter", "quartermaster",
 			"vendor_orla", "vendor_brann", "vendor_vey",
-			"armory_enter", "roguelite_portal"]:
+			"armory_book", "roguelite_portal"]:
 		var point: Vector3 = town.service_point(service)
 		check(point != Vector3.ZERO, "%s has a point in the settlement" % service)
 		check(town.service_at(point) == service,
@@ -460,14 +458,10 @@ func check_services() -> void:
 
 	check(town.service_point("altar") == Vector3.ZERO, "the altar is not a service")
 	var actor = town.controller.active_body(1)
-	var door: Vector3 = town.service_point("armory_enter")
+	var door: Vector3 = town.armory.threshold_point()
 	actor.teleport_to(door, 0.0)
-	town.interact_at(1, actor.global_position)
-	check(town.armory.contains(actor.global_position) and not town.panels_open(),
-		"G at the frontage takes the possessed body into a walkable room, not a menu")
-	actor.teleport_to(town.service_point("armory_exit"), 0.0)
-	town.interact_at(1, actor.global_position)
-	check(actor.global_position.distance_to(door) < 2.0, "the door leads back to its Hearthstead threshold")
+	check(town.interact_at(1, actor.global_position).is_empty() and not town.panels_open()
+		and actor.global_position.is_equal_approx(door), "the open doorway is not a service or a transfer")
 
 	# The vendors are still three stalls with a keeper each.
 	for index in TownScript.VENDOR_SERVICES.size():
@@ -577,8 +571,12 @@ func town_lights(node: Node = null, found: Array = []) -> Array:
 
 func check_lights() -> void:
 	var lights := town_lights()
-	check(lights.size() <= LIGHT_BUDGET,
-		"the town stays inside its light budget (%d of %d)" % [lights.size(), LIGHT_BUDGET])
+	var interior := 0
+	for lamp: OmniLight3D in lights:
+		if town.armory.is_ancestor_of(lamp) and town.armory.contains(lamp.global_position):
+			interior += 1
+	check(lights.size() - interior <= EXTERIOR_LIGHT_BUDGET and interior <= GALLERY_LIGHT_BUDGET,
+		"light budgets: %d exterior, %d interior" % [lights.size() - interior, interior])
 	var hot := 0
 	var shadowed := 0
 	for light in lights:

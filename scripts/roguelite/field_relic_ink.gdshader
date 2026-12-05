@@ -11,18 +11,105 @@ uniform float hurt = 0.0;
 uniform float shock = 0.0;
 uniform float signature = 0.0;
 uniform float crown_height = 1.2;
-uniform bool airborne_soot = false;
+uniform float flight_age = -1.0;
+uniform float eye_yaw = 0.0;
+varying flat int airborne_soot;
 varying vec3 rest;
 
 float tooth(float t) { return 1.0 - 4.0 * abs(fract(t) - 0.5); }
+
+// Axis-angle rotation, with GLSL's column-major matrix layout.
+mat3 turn(vec3 a, float theta) {
+	float c = cos(theta), s = sin(theta), k = 1.0 - c;
+	return mat3(vec3(c+a.x*a.x*k, a.y*a.x*k+a.z*s, a.z*a.x*k-a.y*s),
+		vec3(a.x*a.y*k-a.z*s, c+a.y*a.y*k, a.z*a.y*k+a.x*s),
+		vec3(a.x*a.z*k+a.y*s, a.y*a.z*k-a.x*s, c+a.z*a.z*k));
+}
+
+// Flight codes are breakable_art.Flight. The immutable instance buffer gives
+// each chip an angular slot and two random samples. A burst changes ONE clock.
+void flight(int mode, vec3 sample_data, inout vec3 point, inout vec3 normal,
+		inout vec3 tangent, inout vec3 binormal) {
+	float a = signature + TAU * sample_data.x;
+	float u = sample_data.y, v = sample_data.z;
+	float weight = mix(0.68, 1.24, u);
+	float delay = 0.07 * v;
+	if (mode == 2) delay = 0.27 * v;
+	if (mode == 5 || mode == 6) delay = mix(0.08, 0.23, v);
+	if (mode == 7) delay = 0.19 * v;
+	if (mode == 9) delay = 0.0;
+	float t = max(0.0, flight_age - delay);
+	float s = clamp(t / (1.65 - delay), 0.0, 1.0);
+	float radius = 0.0, y = 1.19;
+	vec3 extent = vec3(weight);
+	vec3 up = vec3(0., 1., 0.), right = vec3(1., 0., 0.);
+	vec3 axis = normalize(vec3(cos(a), 0.41 + 0.22*sin(a), sin(a)));
+	float spin = mix(4.2, 9.7, v) * (u < 0.5 ? -1.0 : 1.0);
+	mat3 rot;
+	if (mode == 9) { // eye-facing iris
+		float gape = smoothstep(0., 0.23, s) * (1.0 - smoothstep(0.66, 0.98, s));
+		extent = vec3(0.014 + 0.74*gape, 0.08 + 1.13*sqrt(gape), 0.9);
+		rot = turn(up, eye_yaw) * turn(vec3(0., 0., 1.), 0.15*sin(5.4*s));
+	} else if (mode == 8) { // shale recoils then folds into the wound
+		float recoil = sin(PI * smoothstep(0., 0.45, s)), fold = smoothstep(0.19, 0.81, s);
+		radius = (0.46 + recoil*(0.27 + 0.27*weight)) * (1.0-fold);
+		rot = turn(axis, a+spin*t);
+		a += fold*3.23;
+		y = mix(mix(0.25, 2.62, v) + 0.22*recoil, 1.19, fold);
+		extent *= (1.0-fold)*1.4;
+	} else if (mode == 2) { // opaque rising plume
+		radius = 0.14 + s*weight*0.69;
+		rot = turn(axis, a+spin*t);
+		a += s*0.8;
+		y = 0.50 + s*(1.55+weight*0.59);
+		extent *= (0.15 + smoothstep(0., 0.53, s)) * (1.0 - smoothstep(0.52, 0.96, s));
+	} else if (mode == 5 || mode == 6) { // healing leaves / spiralling gust
+		bool gust = mode == 6;
+		float wave = smoothstep(0., gust ? 0.93 : 0.79, s);
+		radius = gust ? 0.12 + 5.33*wave : 0.29 + 3.55*wave;
+		a += gust ? 1.81*wave : 0.;
+		y = (gust ? 0.32 : 0.12) + 0.55*sin(PI*wave) + 0.15*weight;
+		extent *= gust ? 0.63+1.15*sin(PI*s) : 2.2*sin(PI*s);
+		rot = turn(up, gust ? -a : a) * turn(right, gust ? 0.21*sin(a) : 0.92*wave);
+	} else { // a ballistic flight, one bounce, then weight on the ground
+		float foot = mix(0.62, 1.01, v);
+		float vy = mode == 7 ? mix(3.4, 5.7, u) : mix(2.3, 4.3, u);
+		if (mode == 1) vy *= 1.3;
+		float touch = (vy + sqrt(vy*vy + 26.0*foot)) / 13.0;
+		float fall = min(t, touch), after = max(t-touch, 0.0), bounce = min(after, 0.28);
+		float reach = mix(1.1, 2.8, v) * (mode == 0 ? 1.5 : (mode == 1 ? 1.65 : 1.0));
+		radius = 0.10 + reach*(fall + 0.52*bounce);
+		y = max(0., foot + vy*fall - 6.5*fall*fall) + 6.5*bounce*(0.28-bounce);
+		float angle = a + spin*t*(mode == 7 ? 2. : 1.);
+		if (mode == 1 || mode == 4) {
+			extent *= 1.0 - smoothstep(0., 0.20, after);
+			rot = turn(axis, angle);
+		} else {
+			float settle = smoothstep(0., 0.28, after);
+			y += mode == 7 ? 0.032 : 0.11;
+			rot = turn(up, a*settle) * turn(right, mode == 7 ? 0. : 1.34*settle)
+				* turn(axis, (1.0-settle)*angle);
+		}
+	}
+	extent = max(vec3(0.0002), extent * ((1.0-smoothstep(0.78, 1.0, s))*smoothstep(0., 0.04, t)));
+	point = rot*(point*extent) + vec3(cos(a)*radius, y, sin(a)*radius);
+	normal = rot*normalize(normal/extent);
+	tangent = rot*normalize(tangent*extent);
+	binormal = rot*normalize(binormal*extent);
+}
 
 void vertex() {
 	rest = VERTEX;
 	float k = shock * clamp(VERTEX.y / crown_height, 0.0, 1.0);
 	VERTEX.xz += 0.035 * k * vec2(cos(signature), sin(signature));
-	if (airborne_soot) {
+	int mode = int(round(INSTANCE_CUSTOM.x));
+	airborne_soot = (mode == 2 && flight_age >= 0.0) ? 1 : 0;
+	if (airborne_soot != 0) {
 		float puff = sin(11.7 * rest.x + rest.y * 4.6 + TIME) * cos(8.1 * rest.z - 0.7 * TIME);
 		VERTEX *= 1.0 + 0.16 * puff;
+	}
+	if (flight_age >= 0.0) {
+		flight(mode, INSTANCE_CUSTOM.yzw, VERTEX, NORMAL, TANGENT, BINORMAL);
 	}
 }
 
@@ -68,7 +155,7 @@ void fragment() {
 		color = mix(color, vec3(0.065, 0.035, 0.05), edge * 0.96);
 		glow = glow * (1.0 - edge) + seam_ink.rgb * thread * (0.22 + 0.45 * hurt + shock);
 	}
-	if (airborne_soot) {
+	if (airborne_soot != 0) {
 		// Gentle internal light and rolling curls; still opaque, without a
 		// stack of sorted, overlapping transparency cards.
 		float eddy = sin(23.0 * rest.y + 8.0 * rest.z + TIME) * cos(16.0 * rest.x - TIME);

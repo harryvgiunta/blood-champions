@@ -90,6 +90,10 @@ const SEED := 6607
 ## middle and a stride, not its extent.
 const FIXTURE_CLEAR := 4.0
 
+## Plan-space wall boxes, not bodies. Only indexed by the authored room whose
+## neighbours determine its ring: a new seed or lift cannot add an entry.
+static var _wall_rings: Dictionary[int, Array] = {}
+
 ## The room this chamber was built from (`Layout.ROOMS` id), or "".
 var room_id := ""
 ## The area of the floor it belongs to (`Layout.AREAS` key).
@@ -414,6 +418,8 @@ func _build_shell() -> void:
 ## rock colliders use, read from this room's side of the plan instead of the
 ## floor's.
 func _ring_rects() -> Array[Rect2]:
+	if _wall_rings.has(index):
+		return _wall_rings[index]
 	var cells := Layout.cells_of(_rect).grow(Layout.WALL_CELLS)
 	var cols := cells.size.x
 	var rows := cells.size.y
@@ -457,6 +463,8 @@ func _ring_rects() -> Array[Rect2]:
 					used[base + dx] = 1
 			out.append(_cell_rect(cells.position.x + col, cells.position.y + row, width, depth))
 			col += width
+	out.make_read_only()
+	_wall_rings[index] = out
 	return out
 
 

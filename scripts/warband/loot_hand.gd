@@ -80,10 +80,10 @@ func try_click(actor, point: Vector3, aim_target: Variant = null) -> bool:
 ## What a press at `point` would take, without taking it: `{kind, corpse_id,
 ## pickup}` for the nearest body with something left on it, else the nearest open
 ## drop, or `{}`.
-func target_at(actor, point: Vector3, aim_target: Variant = null) -> Dictionary:
+func target_at(actor, point: Vector3, aim_target: Variant = null, origin: Variant = null) -> Dictionary:
 	if _loot == null or not is_instance_valid(_loot):
 		return {}
-	if not _can_work(actor):
+	if not can_work(actor):
 		return {}
 	if _aims_at_a_living_body(aim_target):
 		return {}
@@ -93,15 +93,30 @@ func target_at(actor, point: Vector3, aim_target: Variant = null) -> Dictionary:
 	# the click crouched and worked the ground instead of swinging, which is the
 	# report "I cannot attack any more".
 	var body_at: Vector3 = (actor as Node3D).global_position
-	var corpse_id: int = _loot.corpse_at(point, _reach)
+	var peer_id := _local_peer()
+	# A directly sighted piece wins before proximity guesses about the pile.
+	# A live combat target still owns the click; the segment ends at world cover.
+	if origin is Vector3:
+		var aimed: WarbandPickup
+		var depth := INF
+		for drop in world.pickups:
+			if not is_instance_valid(drop) or drop.collected or drop.blocked_for(peer_id) \
+					or body_at.distance_to(drop.global_position) > _reach:
+				continue
+			var hit: float = drop.aim_depth(origin, point)
+			if hit < depth:
+				depth = hit
+				aimed = drop
+		if aimed != null:
+			return {"kind": KIND_DROP, "corpse_id": 0, "pickup": aimed, "sighted": true}
+	var corpse_id: int = _loot.corpse_at(point, _reach, body_at)
 	# A body already emptied is ground, not a container: it must never shadow the
 	# blade that fell beside it, or a right click on that weapon would take the
 	# empty corpse and nothing would come up.
-	if corpse_id != 0 and not _loot.corpse_items(corpse_id).is_empty() \
-			and body_at.distance_to(_loot.corpse_position(corpse_id)) <= _reach:
+	if corpse_id != 0:
 		return {"kind": KIND_CORPSE, "corpse_id": corpse_id, "pickup": null}
-	var pickup: WarbandPickup = _drop_at(point)
-	if pickup != null and body_at.distance_to(pickup.global_position) <= _reach:
+	var pickup := nearest_drop(actor, point)
+	if pickup != null:
 		return {"kind": KIND_DROP, "corpse_id": 0, "pickup": pickup}
 	return {}
 
@@ -112,37 +127,45 @@ func target_at(actor, point: Vector3, aim_target: Variant = null) -> Dictionary:
 ## is the armorer, and `K` is the verb that dresses a piece.
 ##
 ## Answers what came up, in booking order; empty when there was nothing to take.
-func take_now(actor, target: Dictionary) -> Array[String]:
+func take_now(actor, target: Dictionary, peer_id: int = 0) -> Array[String]:
 	var ids: Array[String] = []
 	if _is_client():
 		return ids
-	if target.is_empty() or not _can_work(actor) or _loot == null:
+	if target.is_empty() or not can_work(actor) or _loot == null:
 		return ids
+	if peer_id <= 0:
+		peer_id = _local_peer()
 	var anchor := Vector3.ZERO
 	var kind := str(target.get("kind", ""))
 	if kind == KIND_CORPSE:
 		var corpse_id := int(target.get("corpse_id", 0))
+		if not _loot.has_corpse(corpse_id):
+			return ids
 		anchor = _loot.corpse_position(corpse_id)
-		var taken: Dictionary = _loot.take_all_from_corpse(corpse_id, _local_peer(), false)
+		var taken: Dictionary = _loot.take_all_from_corpse(corpse_id, peer_id, false)
 		for entry in taken.get("ids", []):
 			ids.append(str(entry))
 	elif kind == KIND_DROP and target.get("pickup") != null and is_instance_valid(target.get("pickup")):
-		anchor = (target.get("pickup") as Node3D).global_position
+		var first: WarbandPickup = target.pickup
+		if first.collected or first.blocked_for(peer_id):
+			return ids
+		anchor = first.global_position
 	else:
 		return ids
 	for pickup in _loot.pickups():
-		if not is_instance_valid(pickup) or pickup.collected or pickup.blocked_for(_local_peer()):
+		if not is_instance_valid(pickup) or pickup.collected or pickup.blocked_for(peer_id):
 			continue
 		if pickup.global_position.distance_to(anchor) > PILE_RADIUS:
 			continue
-		var result: Dictionary = _loot.quick_loot(pickup, _local_peer(), false)
+		var result: Dictionary = _loot.quick_loot(pickup, peer_id, false)
 		if bool(result.get("ok", false)):
 			ids.append(str(result.get("item_id", "")))
 	if ids.is_empty():
 		return ids
-	_summary = SummaryScript.describe(ids)
-	if _hud != null and is_instance_valid(_hud) and _hud.has_method("set_status"):
-		_hud.set_status(_summary, SUMMARY_SECONDS)
+	if peer_id == _local_peer():
+		_summary = SummaryScript.describe(ids)
+		if _hud != null and is_instance_valid(_hud) and _hud.has_method("set_status"):
+			_hud.set_status(_summary, SUMMARY_SECONDS)
 	return ids
 
 
@@ -167,13 +190,18 @@ func _aims_at_a_living_body(target: Variant) -> bool:
 
 ## The nearest open drop to `point` inside the reach, or null. A drop locked
 ## against this peer by its own dropper is not offered.
-func _drop_at(point: Vector3) -> WarbandPickup:
+func nearest_drop(actor, point: Vector3) -> WarbandPickup:
+	if not can_work(actor):
+		return null
 	var best: WarbandPickup = null
 	var best_distance := maxf(_reach, 0.0)
-	for pickup in _loot.pickups():
+	var peer_id := _local_peer()
+	for pickup in world.pickups:
 		if not is_instance_valid(pickup) or pickup.collected:
 			continue
-		if pickup.blocked_for(_local_peer()):
+		if pickup.blocked_for(peer_id):
+			continue
+		if actor.global_position.distance_to(pickup.global_position) > _reach:
 			continue
 		var distance: float = pickup.global_position.distance_to(point)
 		if distance <= best_distance:
@@ -185,10 +213,9 @@ func _drop_at(point: Vector3) -> WarbandPickup:
 ## A live warband body: one that can search the ground. Anything without the
 ## crouch (a mob, a prop, a corpse) is not a hand that loots, and a downed body is
 ## somebody else's problem.
-func _can_work(actor) -> bool:
-	if actor == null or not is_instance_valid(actor):
-		return false
-	if not (actor as Object).has_method("set_crouch"):
+static func can_work(actor) -> bool:
+	if not is_instance_valid(actor) or not actor is Node3D or not actor.is_inside_tree() \
+			or actor.is_queued_for_deletion() or not actor.has_method("set_crouch"):
 		return false
 	if bool(actor.get("downed")) or actor.get("alive") == false:
 		return false

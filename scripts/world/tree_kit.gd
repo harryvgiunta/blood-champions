@@ -38,11 +38,13 @@ const BUDGETS := {
 }
 
 
-## Builds `species.variants` distinct meshes. Same species + seed always yields
-## identical vertex data (RandomNumberGenerator, seeded per variant).
-static func build_variants(species: Dictionary, seed: int) -> Array[Dictionary]:
+## Each variant has its own seed. Callers that plant only a prefix can skip
+## building the remaining meshes without changing any of the planted trees.
+static func build_variants(species: Dictionary, seed: int, limit: int = -1) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var variant_count := maxi(1, int(species.get("variants", 3)))
+	if limit >= 0:
+		variant_count = mini(variant_count, limit)
 	for index in range(variant_count):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = seed + index * 104729

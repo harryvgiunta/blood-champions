@@ -460,7 +460,7 @@ func check_town() -> void:
 	for post in TownScript.SPAWN_POSTS:
 		points.append({"what": "a muster post", "point": post, "reach": 0.0})
 	points.append({"what": "the stash", "point": TownScript.STASH_POINT, "reach": 0.0})
-	points.append({"what": "the armory threshold", "point": town.to_local(town.service_point("armory_enter")), "reach": 0.0})
+	points.append({"what": "the armory threshold", "point": town.to_local(town.armory.threshold_point()), "reach": 0.0})
 	points.append({"what": "the run portal", "point": TownScript.RUN_PORTAL_POINT, "reach": 0.0})
 	points.append({"what": "the recruiter", "point": TownScript.RECRUITER_POINT, "reach": 0.0})
 	points.append({"what": "the quartermaster", "point": TownScript.QUARTERMASTER_POINT, "reach": 0.0})

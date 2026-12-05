@@ -44,18 +44,18 @@ func _build_tome() -> void:
 func _build_skull() -> void:
 	var bone := Geo.material(Color("d9cdb0"),0.05,0.55)
 	var dark := Geo.material(Color("1d1915"))
-	var soul: Color = SOUL.get(focus_kind, Color(0,0,0,0))
+	var soul := _soul_material(SOUL[focus_kind]) if SOUL.has(focus_kind) else null
 	Geo.sphere(self,0.080,Vector3(0,0.01,-0.19),bone,Vector3(0.95,1.0,1.0))
 	Geo.box(self,Vector3(0.085,0.050,0.070),Vector3(0,0.06,-0.16),bone)
 	Geo.box(self,Vector3(0.070,0.055,0.060),Vector3(0,0.02,-0.12),bone)
 	for side in [-1,1]:
 		Geo.sphere(self,0.020,Vector3(0.030*side,0.015,-0.255),dark)
-		if SOUL.has(focus_kind):
-			Geo.sphere(self,0.013,Vector3(0.030*side,0.016,-0.258),_soul_material(soul))
+		if soul != null:
+			Geo.sphere(self,0.013,Vector3(0.030*side,0.016,-0.258),soul)
 	Geo.box(self,Vector3(0.075,0.018,0.030),Vector3(0,0.075,-0.245),dark)
 	Geo.cylinder(self,0.022,0.022,0.09,Vector3(0,0.10,-0.19),bone,8).rotation.x = PI*0.5
-	if SOUL.has(focus_kind):
-		Geo.sphere(self,0.016,Vector3(0,0.062,-0.252),_soul_material(soul))
+	if soul != null:
+		Geo.sphere(self,0.016,Vector3(0,0.062,-0.252),soul)
 	# The altar's ward is set on the bone itself, walked over the front of the
 	# cranium: a caged skull reads as a prop, a marked one as a relic.
 
@@ -63,7 +63,6 @@ func _soul_material(color: Color) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.emission_enabled = true
-	mat.emission = color
-	mat.emission_energy_multiplier = 2.6
+	# Unshaded draws the albedo directly; its hidden lit-emission controls
+	# are not serialized. Eyes and brow keep this same paint on rig and rack.
 	return mat

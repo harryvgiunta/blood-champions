@@ -886,10 +886,10 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 		var species: Dictionary = style.species_by_id(str(species_id))
 		if species.is_empty():
 			continue
-		var variants := TreeKit.build_variants(species, seed_value + 617 + planted * 41)
+		var variants := TreeKit.build_variants(species, seed_value + 617 + planted * 41, 2)
 		# Two builds of each species and a dozen of each: enough trees to read as a
 		# treeline from inside the ring, spaced far enough apart to walk out between.
-		for variant in variants.slice(0, 2):
+		for variant in variants:
 			var trunks: Array[Dictionary] = []
 			var leaves: Array[Dictionary] = []
 			# Seven trees a variant round the small ring - and the pit's ring is

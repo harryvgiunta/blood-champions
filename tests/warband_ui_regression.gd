@@ -209,12 +209,17 @@ func _check_paperdoll() -> void:
 	var doll = DollScript.new()
 	doll.configure(warband)
 	root.add_child(doll)
+	check(doll.find_children("*", "SubViewport", true, false).is_empty(),
+		"a configured, closed character sheet has not mounted a spare stage")
 	doll.open(first)
 	var notices := [0]
 	doll.changed.connect(func() -> void: notices[0] += 1)
 	check(doll.is_open(), "open() opens the character screen")
 	check(doll.current_page() == "gear", "and it opens on the gear page")
 	check(doll.selected_merc == first, "the page opens on the asked-for mercenary")
+	var rig = doll.preview.rig
+	check(rig.active_bow == null and rig.active_sword == null and rig.active_dagger == null,
+		"first open on empty hands does not construct three unused weapon families")
 	check(doll.title_label.text == "ALDOUS",
 		"the header names the body, got %s" % doll.title_label.text)
 	check(doll.slot_rows.size() == Contracts.SLOT_ORDER.size(),
@@ -331,6 +336,48 @@ func _check_paperdoll() -> void:
 		"and so does the bandage count, got %s" % doll._medicine_values["bandage"].text)
 	check(String(doll._stat_values["worth"].text).ends_with("G"),
 		"the kit's worth is on the page")
+	# Repaints of the same body must leave its pose alone. The signal comes
+	# from the real rig's equip setters, not from a counter in the preview.
+	var equips := [0]
+	rig.loadout_changed.connect(func() -> void: equips[0] += 1)
+	doll.refresh()
+	check(doll.preview.rig == rig and equips[0] == 0,
+		"a repaint with the same look and kit does not re-equip the ranger")
+	doll.close()
+	warband.stash.add("staff_bone", 1)
+	warband.equip_merc(first, "main", "staff_bone")
+	check(not rig.is_physics_processing() and equips[0] == 0,
+		"a closed sheet neither poses nor equips its stage")
+	doll.open(first)
+	var staff: Node3D = rig.active_staff
+	check(doll.preview.rig == rig and rig.is_physics_processing() and
+		is_instance_valid(rig.active_staff) and rig.active_staff.visible and rig.staff_index == 1,
+		"first frame of a reopen carries the newly worn bone staff on the same rig")
+	warband.stash.add("sword_makeshift", 1)
+	warband.equip_merc(first, "main", "sword_short")
+	warband.equip_merc(first, "off", "sword_makeshift")
+	check(rig.weapon == "dual" and is_instance_valid(rig.active_off_weapon) and
+		rig.active_off_weapon.visible and rig.active_off_weapon.skin == "makeshift",
+		"the sparse stage carries two distinct blades with the off-hand's own skin")
+	warband.stash.add("focus_tome", 1)
+	warband.equip_merc(first, "off", "focus_tome")
+	check(is_instance_valid(rig.active_focus) and rig.active_focus.visible and is_instance_valid(staff) and not staff.visible,
+		"a worn focus replaces the second blade without drawing the old staff")
+	warband.stash.add("armor_makeshift_head", 1)
+	warband.equip_merc(first, "head", "armor_makeshift_head")
+	var helm_mesh := rig.find_child("Armor_Makeshift_Head", true, false) as MeshInstance3D
+	check(helm_mesh != null and helm_mesh.is_visible_in_tree() and helm_mesh.skin != null
+		and helm_mesh.get_node_or_null(helm_mesh.skeleton) == rig.skeleton,
+		"a newly equipped external helm draws on the preview's own skeleton")
+	doll.close()
+	doll.open(other)
+	check(doll.preview.rig.appearance.merc_id == other and doll.preview.rig.active_sword.sword_kind == 1,
+		"opening on the other body immediately shows its own look and arming sword")
+	doll.close()
+	doll.open(first)
+	check(doll.preview.rig.appearance.merc_id == first and doll.preview.rig.active_focus.visible
+		and doll.preview.rig.armor_piece("head") == ArmorData.SET_IDS.find("makeshift"),
+		"returning to the first body restores its focus and helmet in the opening frame")
 	doll.close()
 	check(not doll.is_open(), "close() closes the screen")
 	check(doll.get("_bench_button") == null and doll.get("_bench_layer") == null,

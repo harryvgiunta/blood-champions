@@ -35,17 +35,17 @@ extends RefCounted
 ## basin starts `SWAMP_INNER` metres off the centre line, clear of the torch posts
 ## - so the route stays exactly the route while the ground beside it goes wet.
 ##
-## What feet have done to it is painted, not modelled: `build()` bakes the worn
+## What feet have done to it is painted, not modelled: `bake()` paints the worn
 ## lines and spots it is handed - the lane, the corridor, the camp's yard, the
 ## ruts, the town's ring - and the swamp's mud into a half-metre ground map
 ## (`wear_at()`, `wet_at()`), and the terrain shader height-blends dirt into the
 ## grass and litter by it. No disc of dirt is ever laid on top of the ground.
 ##
-## It is static state, because a world has exactly one ground: `build()` bakes the
-## grid and every area samples it afterwards. Unbuilt (a standalone preview scene),
-## `height_at()` answers 0.0 - the flat floor those previews still build.
+## `install()` mounts the baked resources and publishes their samples. Before
+## installation a standalone preview gets its own flat floor (`height_at()` = 0).
 
 const TextureLibrary = preload("res://scripts/world/texture_library.gd")
+const Bake = preload("res://scripts/warband/terrain_bake.gd")
 
 ## The strip the world occupies. `x` is the strip's west edge, `y` its near edge.
 ## It is sized off the trail the world builds: the lane runs 1,375 m south from the
@@ -154,10 +154,10 @@ static var _map := PackedByteArray()
 static var _map_width := 0
 static var _map_height := 0
 static var _map_origin := Vector2.ZERO
-static var _map_texture: ImageTexture = null
 
 
-## Bake the field under `parent` and build its mesh and collider.
+## Author the fixed town field for tools/bake_town_ground.gd. The tiles, exact
+## collision triangles and CPU height/wear samples ship in one resource.
 ##
 ## `pads` is the flat ground: `{rect: Rect2 (x/z), y: float, blend: float}`.
 ## `worn` is what feet have worn, painted into the ground map the terrain shader
@@ -165,37 +165,60 @@ static var _map_texture: ImageTexture = null
 ## `{points: PackedVector3Array, half_width: float}` or a spot `{point: Vector3,
 ## radius: float}`; both take an optional `strength` (peak wear, default
 ## `WEAR_STRENGTH`) and `wet` (peak wetness, default 0).
-##
-## Returns `{triangles, min, max, cell, map}` for the world's readout.
-static func build(parent: Node3D, style: WorldStyle, pads: Array = [],
-		worn: Array = [], paved_disc := Vector3.ZERO) -> Dictionary:
+static func bake(pads: Array, worn: Array, paved_disc: Vector3) -> Bake:
 	_pads = pads
 	_worn = worn
 	_bake()
 	_bake_ground_map()
+	var data := Bake.new()
+	data.heights = _heights
+	data.low = _low
+	data.high = _high
+	data.swamp = _swamp
+	data.wear = _map
+	data.wear_origin = _map_origin
+	data.wear_size = Vector2i(_map_width, _map_height)
+	for z in range(0, ROWS, TILE_CELLS):
+		for x in range(0, COLS, TILE_CELLS):
+			_bake_tile(data.tiles, x, z, mini(TILE_CELLS, COLS-x), mini(TILE_CELLS, ROWS-z), paved_disc)
+	data.ground = ConcavePolygonShape3D.new()
+	data.ground.set_faces(_faces())
+	return data
+
+
+static func install(parent: Node3D, style: WorldStyle, data: Bake) -> Dictionary:
+	_heights = data.heights
+	_low = data.low
+	_high = data.high
+	_swamp = data.swamp
+	_map = data.wear
+	_map_origin = data.wear_origin
+	_map_width = data.wear_size.x
+	_map_height = data.wear_size.y
+	_built = true
+	var image := Image.create_from_data(_map_width, _map_height, false, Image.FORMAT_RG8, _map)
+	image.generate_mipmaps()
 	var material := TextureLibrary.terrain_material(style).duplicate() as ShaderMaterial
-	material.set_shader_parameter("ground_map", _map_texture)
+	material.set_shader_parameter("ground_map", ImageTexture.create_from_image(image))
 	material.set_shader_parameter("ground_map_origin", _map_origin)
 	material.set_shader_parameter("ground_map_size",
 		Vector2(float(_map_width), float(_map_height)) * MAP_TEXEL)
-	if parent != null:
-		var tiles := Node3D.new()
-		tiles.name = "Terrain"
-		parent.add_child(tiles)
-		for z in range(0, ROWS, TILE_CELLS):
-			for x in range(0, COLS, TILE_CELLS):
-				_draw_tile(tiles, material, x, z, mini(TILE_CELLS, COLS-x), mini(TILE_CELLS, ROWS-z), paved_disc)
+	var tiles := Node3D.new()
+	tiles.name = "Terrain"
+	parent.add_child(tiles)
+	for tile in data.tiles:
+		var view := MeshInstance3D.new()
+		view.mesh = tile
+		view.material_override = material
+		tiles.add_child(view)
 	var body := StaticBody3D.new()
 	body.name = "TerrainBody"
 	body.collision_layer = 1
 	body.collision_mask = 0
-	if parent != null:
-		parent.add_child(body)
+	parent.add_child(body)
 	var shape := CollisionShape3D.new()
 	shape.name = "TerrainShape"
-	var concave := ConcavePolygonShape3D.new()
-	concave.set_faces(_faces())
-	shape.shape = concave
+	shape.shape = data.ground
 	body.add_child(shape)
 	return {"triangles": COLS * ROWS * 2, "cell": CELL, "min": _low, "max": _high,
 		"map": Vector2i(_map_width, _map_height)}
@@ -614,9 +637,6 @@ static func _bake_ground_map() -> void:
 		elif mark.has("point"):
 			_paint_spot(mark["point"], float(mark.get("radius", 3.0)), strength, wet)
 	_paint_swamp()
-	var image := Image.create_from_data(_map_width, _map_height, false, Image.FORMAT_RG8, _map)
-	image.generate_mipmaps()
-	_map_texture = ImageTexture.create_from_image(image)
 
 
 ## The box the map has to cover: every worn line and spot at its widest, the
@@ -804,24 +824,21 @@ static func _texel(i: int, j: int, channel: int) -> float:
 ## On Compatibility an instance has one local-light list. Only the occupied
 ## market needs smaller tiles: a lamp on the square shouldn't shade a whole
 ## 168 m hillside. Shared grid samples at the edges keep normals and UVs exact.
-static func _draw_tile(tiles: Node3D, material: Material, x: int, z: int, w: int, h: int, disc: Vector3) -> void:
+static func _bake_tile(tiles: Array[ArrayMesh], x: int, z: int, w: int, h: int, disc: Vector3) -> void:
 	var origin := ORIGIN + Vector2(x, z) * CELL
 	var extent := Vector2(w, h) * CELL
 	var near_court := disc.z > 0.0 and Rect2(origin, extent).grow(disc.z + 20.0).has_point(Vector2(disc.x, disc.y))
 	if near_court and mini(w, h) > 4:
 		var half_w := w / 2
 		var half_h := h / 2
-		_draw_tile(tiles, material, x, z, half_w, half_h, disc)
-		_draw_tile(tiles, material, x + half_w, z, w-half_w, half_h, disc)
-		_draw_tile(tiles, material, x, z + half_h, half_w, h-half_h, disc)
-		_draw_tile(tiles, material, x + half_w, z + half_h, w-half_w, h-half_h, disc)
+		_bake_tile(tiles, x, z, half_w, half_h, disc)
+		_bake_tile(tiles, x + half_w, z, w-half_w, half_h, disc)
+		_bake_tile(tiles, x, z + half_h, half_w, h-half_h, disc)
+		_bake_tile(tiles, x + half_w, z + half_h, w-half_w, h-half_h, disc)
 		return
 	var terrain := _mesh(x, z, w, h, disc if near_court else Vector3.ZERO)
-	if terrain == null: return
-	var view := MeshInstance3D.new()
-	view.mesh = terrain
-	view.material_override = material
-	tiles.add_child(view)
+	if terrain != null:
+		tiles.append(terrain)
 
 static func _mesh(x0: int, z0: int, cols: int, rows: int, cover: Vector3) -> ArrayMesh:
 	var width := cols + 1

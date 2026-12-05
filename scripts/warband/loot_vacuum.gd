@@ -32,9 +32,8 @@ signal corpse_registered(corpse_id: int)
 ## A body's list of pieces changed, so a co-op guest's copy can be told without
 ## shipping the whole corpse every time. Fires after the piece has left the body.
 signal corpse_changed(corpse_id: int, items: Array)
-## A drop left the ground, with where it lay: the one announcement that lets a
-## guest's own copy of the drop go away at the same instant the host's does.
-signal drop_taken(item_id: String, at: Vector3)
+## Exact physical copy removed, including a sweep or a scene clearing its drops.
+signal drop_taken(drop_id: int)
 
 const StashScript = preload("res://scripts/warband/town_stash_model.gd")
 const State = preload("res://scripts/player_state.gd")
@@ -87,6 +86,8 @@ func spawn(item_id: String, at: Vector3, armed: bool = true, dropper_peer: int =
 		push_warning("WarbandLoot: no node can host a drop")
 		return null
 	var pickup := WarbandPickup.new()
+	pickup.drop_id = pickup.get_instance_id()
+	pickup.taken.connect(_on_drop_taken)
 	# `at` is a world command/replication point, even under a turned stage.
 	pickup.top_level = true
 	pickup.setup(item_id)
@@ -98,6 +99,10 @@ func spawn(item_id: String, at: Vector3, armed: bool = true, dropper_peer: int =
 	pickup.global_transform = Transform3D(Basis.IDENTITY, at)
 	_spawned.append(pickup)
 	return pickup
+
+func _on_drop_taken(pickup: WarbandPickup) -> void:
+	_spawned.erase(pickup)
+	drop_taken.emit(pickup.drop_id)
 
 ## A human takes one drop instantly. There is no distance check here: the caller
 ## already decided the body under the crosshair reaches it. `dress` false books
@@ -120,7 +125,6 @@ func quick_loot(pickup: WarbandPickup, collector_peer: int = 1, dress: bool = tr
 	var at := pickup.global_position
 	_book_piece(stash, item_id, collector_peer)
 	pickup.collect()
-	drop_taken.emit(item_id, at)
 	SfxScript.pickup(at)
 	_notify_warband()
 	var message := _dress_message(item_id, collector_peer if dress else 0)
@@ -203,6 +207,7 @@ func register_corpse(enemy) -> int:
 	var corpse_id := _next_corpse_id
 	_next_corpse_id += 1
 	_corpses[corpse_id] = {"id": corpse_id, "enemy": enemy, "items": ids}
+	enemy.tree_exiting.connect(forget_corpse.bind(corpse_id), CONNECT_ONE_SHOT)
 	corpse_registered.emit(corpse_id)
 	return corpse_id
 
@@ -222,6 +227,7 @@ func register_remains(body: Node3D, items: Array[String], label: String) -> int:
 	_next_corpse_id += 1
 	_corpses[corpse_id] = {"id": corpse_id, "enemy": body, "items": items.duplicate(),
 		"label": label, "remains": true}
+	body.tree_exiting.connect(forget_corpse.bind(corpse_id), CONNECT_ONE_SHOT)
 	corpse_registered.emit(corpse_id)
 	return corpse_id
 
@@ -296,11 +302,13 @@ func set_corpse_items(corpse_id: int, items: Array) -> void:
 		return
 	record["items"] = held
 	_corpses[corpse_id] = record
+	corpse_changed.emit(corpse_id, held.duplicate())
 
 
 ## The body is nobody's now: the host has forgotten it, or the last piece left.
 func drop_corpse(corpse_id: int) -> void:
-	_corpses.erase(corpse_id)
+	if _corpses.erase(corpse_id):
+		corpse_changed.emit(corpse_id, [])
 
 
 ## Whether this body is a fallen comrade rather than a hostile: the squad never
@@ -353,11 +361,25 @@ func corpse_value(corpse_id: int) -> int:
 	return _value_of(corpse_items(corpse_id))
 
 ## The nearest body with something left on it inside `reach`, or 0 for none.
-func corpse_at(point: Vector3, reach: float) -> int:
+func corpse_at(point: Vector3, reach: float, body_at: Variant = null) -> int:
 	var best := 0
 	var best_distance := maxf(reach, 0.0)
-	for corpse_id in corpse_ids():
-		var distance := point.distance_to(corpse_position(corpse_id))
+	# Focus asks every physics frame: no sorted copy of the registry on the
+	# hot path. Empty corpses stay records, not interactive targets.
+	for corpse_id in _corpses:
+		var record: Dictionary = _corpses[corpse_id]
+		if (record.items as Array).is_empty():
+			continue
+		var at: Vector3
+		if record.get("remote", false):
+			at = record.at
+		elif is_instance_valid(record.enemy) and record.enemy.is_inside_tree():
+			at = record.enemy.global_position
+		else:
+			continue
+		if body_at is Vector3 and at.distance_to(body_at) > reach:
+			continue
+		var distance := point.distance_to(at)
 		if distance <= best_distance:
 			best_distance = distance
 			best = corpse_id

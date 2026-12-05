@@ -53,32 +53,43 @@ func _run() -> void:
 	for id in Registry.all_ids():
 		if not ids.has(id): ids.append(id)
 	ids.sort()
-	var entrance: Vector3 = town.service_point("armory_enter")
+	var entrance: Vector3 = room.threshold_point()
+	var outward: Vector3 = room.global_basis.z.normalized()
+	var approach := entrance + outward * 12.0
+	var inside := entrance - outward * 8.0
 	var foot: Vector3 = town.service_point("armory_item:bow_long")
-	check(room.contains(foot) and not room.contains(entrance), "room address and threshold resolve before furnishing")
-	check(room.get_child_count() == 0 and not room.visible, "neither route lookup nor a town frame builds exhibits")
-	check(not room.use(actor, "armory_enter"), "cannot open the door from the spawn fire")
-	# Move from the square side of the entrance to the real shell's foot point.
-	var facade: Node3D = town.get_node("VeyArmoury")
-	actor.global_position = entrance - facade.global_basis.z * 1.65 + Vector3.UP*.045
-	check(_walk(entrance), "unobstructed physical approach to the exterior door")
-	var anchor: Vector3 = actor.get("spawn_point")
-	check(room.use(actor, "armory_enter"), "G at the threshold carries the existing actor")
+	check(room.contains(foot) and not room.contains(approach) and room.contains(inside), "the open threshold separates the square from the benches")
+	check(absf(entrance.y - town.global_position.y) < .15 and town.to_local(approach).length() < town.WALL_RADIUS, "the approach starts within the stockade on the hall's ground level")
+	check(town.service_at(entrance).is_empty(), "crossing the doorway has no G action")
+	# Stage on the square side of the stakes, then drive normal walking input.
+	# The controller still steps every body, gravity, collisions and its camera.
+	town.controller.input_enabled = false
+	town.controller.camera_rig.yaw = room.global_rotation.y
+	actor.global_position = approach + Vector3.UP * .04
 	await physics_frame
-	await physics_frame
-	check(room.visible and room.contains(actor.global_position) and actor.get("spawn_point") == anchor, "visible local gallery; return/revive post remains on safe ground")
-	check(town.camera.global_position.distance_to(actor.global_position) < 12, "carried camera is in the room, not moving through the sky")
-	if not room.visible or not room.contains(actor.global_position):
+	await process_frame
+	await process_frame
+	check(_sees_front(entrance), "the current shoulder camera can see the solid, drawn hall from the square")
+	var entered := await _stride(actor, inside)
+	check(entered and room.contains(actor.global_position), "the same living body walks from the square through the opening")
+	if not entered:
 		_finish()
 		return
-	var count: int = room.get_child_count(true)
+	await process_frame
+	await process_frame
+	check(room.contains(town.camera.global_position) and town.controller.active_body(1) == actor, "the ridden shoulder and body both came through the door")
+	# Give the normal approach streamer a draw per item. Do not furnish the
+	# hall explicitly before measuring what the visitor actually gets.
+	for frame in ids.size() + 2:
+		await process_frame
+	var furnished := get_node_count()
 	room.prepare_room()
-	check(room.get_child_count(true) == count, "preparing the room twice leaves the scene intact")
+	check(get_node_count() == furnished, "the approaching eye already furnished the hall; preparing again adds nothing")
 	# An independently created planner must yield the same positions even if
 	# the first lookup is for the opposite end of the catalog.
 	var plan := Gallery.new()
 	town.add_child(plan)
-	plan.setup(town, room.entrance)
+	plan.transform = room.transform
 	for i in range(ids.size() - 1, -1, -1):
 		var verb: String = "armory_item:" + str(ids[i])
 		check(plan.service_point(verb).is_equal_approx(room.service_point(verb)), "deterministic foot position: " + verb)
@@ -102,7 +113,8 @@ func _run() -> void:
 		check(box.has_volume() and box.get_longest_axis_size() > .045, "visible solid geometry: " + id)
 		var pivot: Vector3 = specimen.global_position
 		check(absf(box.position.y-pivot.y) < .009 and Vector2(box.get_center().x-pivot.x,box.get_center().z-pivot.z).length() < .015, "centred on real lowest point: " + id)
-		check(box.size.x <= 1.41 and box.size.y <= 2.06 and box.size.z <= 1.01, "no specimen overhangs its case: " + id)
+		var case_box: AABB = room.global_transform.affine_inverse() * box
+		check(case_box.size.x <= 1.41 and case_box.size.y <= 2.06 and case_box.size.z <= 1.01, "no specimen overhangs its case: " + id)
 		var support := _ray(pivot + Vector3.UP*.055, pivot - Vector3.UP*.09)
 		check(not support.is_empty() and absf(support.position.y - box.position.y) < .015, "stands on physical pedestal: " + id)
 		for earlier in solids:
@@ -116,8 +128,10 @@ func _run() -> void:
 		if not bounds.has(id): continue
 		var verb := "armory_item:" + id
 		var at: Vector3 = room.service_point(verb)
-		var aisle := Vector3(room.global_position.x, at.y, at.z)
-		check(_walk(Vector3(aisle.x, at.y, actor.global_position.z)) and _walk(aisle) and _walk(at), "walk to " + id + " without colliding or crossing a floor gap")
+		var local_at: Vector3 = room.to_local(at)
+		var aisle: Vector3 = room.to_global(Vector3(0, 0, local_at.z))
+		var turn: Vector3 = room.to_global(Vector3(0, 0, room.to_local(actor.global_position).z))
+		check(_walk(turn) and _walk(aisle) and _walk(at), "walk to " + id + " without colliding or crossing a floor gap")
 		check(room.can_use(actor, verb), "physical reach, possession and clear G at " + id)
 		check(not room.prompt_line(actor).is_empty(), "nearby selection hint: " + id)
 		check(room.service_at(at+Vector3.UP*1.15).is_empty(), "no selection over another floor: " + id)
@@ -136,7 +150,7 @@ func _run() -> void:
 	shape.shape = panel
 	blocker.add_child(shape)
 	town.add_child(blocker)
-	blocker.global_position = actor.global_position + Vector3(0, 1.05, -.75)
+	blocker.global_transform = Transform3D(room.global_basis, actor.global_position + room.global_basis * Vector3(0, 1.05, -.75))
 	await physics_frame
 	await physics_frame
 	var blocked: String = room.service_at(actor.global_position)
@@ -148,35 +162,72 @@ func _run() -> void:
 		var dummy: Node3D = room.get_node_or_null(dummy_id)
 		check(is_instance_valid(dummy), "planted range target " + dummy_id)
 		if dummy != null:
-			var strike := _ray(dummy.global_position + Vector3(0,1.14,5.3),dummy.global_position + Vector3(0,1.14,-.45), 1 | 2)
+			var strike := _ray(dummy.to_global(Vector3(0,1.14,5.3)), dummy.to_global(Vector3(0,1.14,-.45)), 1 | 2)
 			check(not strike.is_empty() and (strike.collider == dummy or dummy.is_ancestor_of(strike.collider)), "open lane hits actual effigy " + dummy_id)
 			check(room.service_at(dummy.global_position).is_empty(), "range target is not a shop service")
-	await _split_floor(entrance)
+	await _independent_walks(approach)
 	_finish()
 
 
-func _split_floor(door: Vector3) -> void:
+func _independent_walks(approach: Vector3) -> void:
 	if other == null: return
-	other.global_position = door + Vector3.UP*.04
-	check(room.travel(other,"armory_enter"), "second visitor crosses the authority's door")
-	var held: Vector3 = other.global_position
-	var departure: Vector3 = room.service_point("armory_exit")
-	actor.global_position = departure + Vector3.UP*.04
-	check(room.use(actor,"armory_exit"), "local visitor leaves through the south door")
-	await physics_frame
-	await physics_frame
-	check(not room.visible and not room.contains(actor.global_position), "render gallery only for inside local eye")
-	check(room.contains(other.global_position) and other.global_position.distance_to(held)<.3 and town.controller.active_body(2)==other, "one exit never moves or unseats the other soul")
-	var floor_hit := _ray(held+Vector3.UP*.4,held-Vector3.UP*.5)
-	check(not floor_hit.is_empty() and absf(floor_hit.position.y - room.global_position.y) < .10, "floor collision persists in hidden room")
-	check(town.camera.global_position.distance_to(actor.global_position) < 12, "camera returns with this body's transfer")
-	# Simulate a peer leaving the seat while still inside. Its body now belongs
-	# to AI, not to anyone else's eye; it must wind up on the square as itself.
+	var aisle: Vector3 = room.to_global(Vector3(0, 0, room.to_local(actor.global_position).z))
+	check(await _stride(actor, aisle), "the local visitor walks back to the centre aisle")
+	other.global_position = approach + Vector3.UP * .04
+	var bay: Vector3 = room.to_global(Vector3(1.6, 0, 14))
+	check(await _stride(other, room.to_global(Vector3(0, 0, 14))), "the second visitor walks in independently")
+	check(await _stride(other, bay), "the second visitor steps clear of the shared doorway")
+	var held := other.global_position
+	check(room.contains(held), "the second visitor is standing in the hall")
+	check(await _stride(actor, approach), "the local visitor walks back through the opening to the square")
+	await process_frame
+	await process_frame
+	check(not room.contains(actor.global_position) and not room.contains(town.camera.global_position) and _sees_front(room.threshold_point()), "the same shoulder sees the hall from outside again")
+	check(town.controller.active_body(2) == other and other.global_position.distance_to(held) < .3, "one visitor leaving never moves or unseats the other")
+	var floor_hit := _ray(held + Vector3.UP * .4, held - Vector3.UP * .5)
+	check(not floor_hit.is_empty() and absf(floor_hit.position.y - room.global_position.y) < .10, "the other visitor is still on the hall floor")
 	town.controller._release_peer(2, "disconnected")
 	await physics_frame
 	await physics_frame
-	check(not room.contains(other.global_position) and other.global_position.distance_to(door) < 2.1, "abandoned body returned to ground-level door")
-	check(town.controller.active_body(1)==actor and not actor.has_meta(&"in_armory") and not other.has_meta(&"in_armory"), "no leaked room ownership after exit and release")
+	check(room.contains(other.global_position) and other.global_position.distance_to(held) < .3, "releasing the second seat leaves its body where it stood")
+
+
+func _sees_front(door: Vector3) -> bool:
+	var eye: Camera3D = town.get_viewport().get_camera_3d()
+	var facade: Vector3 = door + room.global_basis * Vector3(0, 5.4, -.6)
+	if eye == null or eye != town.camera or not eye.is_position_in_frustum(facade): return false
+	var hit := _ray(eye.global_position, facade)
+	if hit.is_empty() or not room.is_ancestor_of(hit.collider): return false
+	for mesh: MeshInstance3D in room.find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == null or not mesh.is_visible_in_tree(): continue
+		if mesh.get_aabb().grow(.15).has_point(mesh.to_local(hit.position)): return true
+	return false
+
+
+## The host consumes one ordinary movement frame per physics tick. Observe
+## those ticks: arriving on the right side alone would also pass after a warp.
+func _stride(walker: WarbandBody, destination: Vector3) -> bool:
+	var previous := walker.global_position
+	var distance := previous.distance_to(destination)
+	var frames := ceili((distance / 3.0 + 1.0) * Engine.physics_ticks_per_second)
+	var reached := false
+	for frame in frames:
+		var delta := destination - walker.global_position
+		var planar := Vector2(delta.x, delta.z)
+		if planar.length() < .12:
+			reached = true
+			break
+		walker.accept_network_input((planar / .65).limit_length(), false)
+		await physics_frame
+		var feet := walker.global_position
+		if feet.distance_to(previous) > .24 or absf(feet.y - destination.y) > .2: break
+		var ground := _ray(feet + Vector3.UP * .15, feet - Vector3.UP * .2)
+		if ground.is_empty() or ground.normal.y < .85: break
+		if walker == actor and (town.controller.active_body(1) != actor or town.camera.global_position.distance_to(feet) > 8): break
+		previous = feet
+	walker.accept_network_input(Vector2.ZERO, false)
+	await physics_frame
+	return reached
 
 
 func _measure(specimen: Node3D) -> AABB:

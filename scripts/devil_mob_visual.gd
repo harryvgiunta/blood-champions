@@ -229,6 +229,12 @@ class FittedRig extends Archer:
 	var _chamber_joints := PackedInt32Array()
 	var _chamber_entry: Array[Transform3D] = []
 
+	# Archer owns the actual mesh-to-skeleton binding. Its load(path) below is a
+	# cache hit, even for the first body to arrive ahead of the town worker.
+	func _attach_body_skin() -> void:
+		if CrowdFiles.take(str(body_skin.get("path", "")), "PackedScene") is PackedScene:
+			super()
+
 	func fit_contacts(species: String) -> void:
 		for key in ["spine_01", "spine_02", "spine_03", "neck_01", "Head", "clavicle_l", "clavicle_r"]:
 			_chamber_joints.append(_bones[key])
@@ -686,21 +692,76 @@ var _state_time := 0.0
 var _band := -1
 var _near := true
 var _parked := false
-## One harvested set of creature materials per species, per process: a skin ships
-## no images, so the atlases come from the creature's own GLB and are copied (and
-## painted) per body.
-static var _sources: Dictionary = {}
-## One loaded copy of each tile the fitted bodies wear, per process.
-static var _tiles: Dictionary = {}
-## The creatures themselves, parsed once and kept: path -> `PackedScene`. A devil's
-## GLB is 87 to 327 ms of load on the owner's machine and 0.1 ms to instantiate, so
-## a scene that is allowed to fall out of the resource cache when its last body
-## dies is paid for again - in the middle of a wave, on every island - and that is
-## the hitch every spawn used to carry. Held here it is paid once, at the island's
-## stand (`warm`), and never again in a fight.
-static var _resident: Dictionary = {}
-## Paths a worker thread has been asked for and not yet handed over.
-static var _waiting: Dictionary = {}
+## One read-only palette per source GLB. Watchers address the first mesh by
+## slot; devils address materials across the creature by their authored names.
+class SourcePalette:
+	var slots: Array[StandardMaterial3D] = []
+	var named: Dictionary[String, StandardMaterial3D] = {}
+
+static var _palettes: Dictionary[String, SourcePalette] = {}
+
+## Main-thread bookkeeping for imported resources, not instances. The queue is
+## ordered by first use; one worker at a time leaves room for the rest of town.
+class CrowdFiles:
+	static var held := {}
+	static var queued: Dictionary[String, String] = {} # path -> type, insertion order
+	static var active := ""
+	static var declined := {}
+
+	static func enqueue(path: String, hint: String) -> void:
+		if path.is_empty() or held.has(path) or path == active or queued.has(path) or declined.has(path):
+			return
+		queued[path] = hint
+
+	static func poll() -> void:
+		if not active.is_empty():
+			var status := ResourceLoader.load_threaded_get_status(active)
+			if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				return
+			_collect(status)
+		if queued.is_empty():
+			return
+		for path in queued:
+			active = path
+			break
+		var hint: String = queued[active]
+		queued.erase(active)
+		# Another reader (e.g. a native forest mob) may already own this GLB.
+		var cached := ResourceLoader.get_cached_ref(active)
+		if cached != null:
+			held[active] = cached
+			active = ""
+		elif ResourceLoader.load_threaded_request(active, hint) != OK:
+			_decline()
+
+	static func _collect(status: int) -> void:
+		# A failed request still has a threaded ticket to release; an invalid one
+		# does not. Never call get on a progressing request from poll().
+		if status != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			var result := ResourceLoader.load_threaded_get(active)
+			if result != null:
+				held[active] = result
+				active = ""
+				return
+		_decline()
+
+	static func _decline() -> void:
+		push_warning("Could not prefetch crowd resource: " + active)
+		declined[active] = true
+		active = ""
+
+	static func take(path: String, hint: String) -> Resource:
+		if path.is_empty():
+			return null
+		if path == active:
+			# Demand only: join this body's ticket, not the rest of the queue.
+			_collect(ResourceLoader.load_threaded_get_status(path))
+		if not held.has(path):
+			queued.erase(path)
+			# A declined prefetch gets one ordinary load on actual use, never in
+			# poll. Cache even a null demand result so broken files cannot loop.
+			held[path] = ResourceLoader.load(path, hint)
+		return held[path]
 
 var _data: Dictionary
 var _instance: Node3D
@@ -884,57 +945,31 @@ func _data_table() -> Dictionary:
 	return DATA
 
 
-## A creature's packed scene, loaded once and held for the session.
+## Used by native skeleton/clip readers and fitted material-source readers.
 static func resident(path: String) -> PackedScene:
-	if _resident.has(path):
-		return _resident[path]
-	var packed := load(path) as PackedScene
-	_resident[path] = packed
-	return packed
+	return CrowdFiles.take(path, "PackedScene") as PackedScene
 
 
-## Parse every creature in `scenes` for the ids in `ids`, on a worker thread, and
-## keep them. `load()` is a 87-327 ms block on the main thread - a visible freeze
-## wherever it happens - so an island does not load its crowd, it *asks* for it
-## (`RunDirector.start_run`) and collects the answer a frame at a time (`poll`).
-## A species already held or already asked for is not asked again.
-static func warm(scenes: Dictionary, ids: Array) -> void:
-	for raw in ids:
-		var key := str(raw)
-		if not scenes.has(key):
-			continue
-		var path := str(scenes[key])
-		if _resident.has(path) or _waiting.has(path):
-			continue
-		var error := ResourceLoader.load_threaded_request(path, "PackedScene")
-		if error != OK:
-			_resident[path] = load(path)
-			continue
-		_waiting[path] = true
+static func warm_fitted(spec: Dictionary) -> void:
+	CrowdFiles.enqueue(str(spec.skin), "PackedScene")
+	CrowdFiles.enqueue(str(spec.materials), "PackedScene")
+	var fur: Dictionary = spec.get("fur", {})
+	for key in ["albedo", "normal"]:
+		if fur.has(key):
+			CrowdFiles.enqueue(str(fur[key]), "Texture2D")
 
 
-## Collect whatever the worker has finished: one scene a call, because taking one
-## off the worker is where the main thread pays for it (its resources are built
-## here), and five scenes at once is one hitch worth five.
+static func warm_native(path: String) -> void:
+	CrowdFiles.enqueue(path, "PackedScene")
+
+
 static func poll() -> void:
-	if _waiting.is_empty():
-		return
-	for path in _waiting.keys():
-		var status := ResourceLoader.load_threaded_get_status(path)
-		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			continue
-		_waiting.erase(path)
-		if status != ResourceLoader.THREAD_LOAD_LOADED:
-			push_error("Mob scene would not load: " + str(path))
-			continue
-		_resident[path] = ResourceLoader.load_threaded_get(path)
-		return
+	CrowdFiles.poll()
 
 
-## How many creatures are still being parsed: the one figure that says whether the
-## warming is finished, for anything that wants to wait for it.
+## Unique files still queued or in flight, not the number of bodies or species.
 static func waiting() -> int:
-	return _waiting.size()
+	return CrowdFiles.queued.size() + int(not CrowdFiles.active.is_empty())
 
 
 # --- the fitted body --------------------------------------------------------
@@ -1013,7 +1048,7 @@ func _dress_skin() -> void:
 	_paint_base.clear()
 	if not is_instance_valid(_rig):
 		return
-	var sources := _source_materials(_species)
+	var sources := source_palette(str(_spec.materials)).named
 	var fur: Dictionary = _spec.get("fur", {})
 	for mesh in _rig.skin_meshes():
 		if mesh == null or mesh.mesh == null:
@@ -1082,44 +1117,51 @@ func _dress_fur(tuned: StandardMaterial3D, fur: Dictionary) -> void:
 	tuned.uv1_scale = Vector3(tiles, tiles, 1.0)
 
 
-## One shared texture per path: sixty bodies wear the same two tiles, and a load
-## per body would be sixty copies of the same 512 square.
+## Shared imported texture; use the same ticket as the town prefetched.
 static func _tile(path: String) -> Texture2D:
-	if path.is_empty():
-		return null
-	if _tiles.has(path):
-		return _tiles[path] as Texture2D
-	var loaded: Texture2D = null
-	if ResourceLoader.exists(path):
-		loaded = load(path) as Texture2D
-	if loaded == null:
-		push_error("Missing devil fur tile: " + path)
-	_tiles[path] = loaded
-	return loaded
+	return CrowdFiles.take(path, "Texture2D") as Texture2D
 
 
-## One harvested material list per species: the skin's surfaces are the creature
-## mesh's surfaces under the same names, because the skin *is* that mesh.
-static func _source_materials(species_id: String) -> Dictionary:
-	if _sources.has(species_id):
-		return _sources[species_id] as Dictionary
-	var out := {}
-	var path := str((SPECIES[species_id] as Dictionary).get("materials", ""))
-	if not path.is_empty() and ResourceLoader.exists(path):
-		var packed := load(path) as PackedScene
-		if packed != null:
-			var instance := packed.instantiate() as Node3D
-			for node in instance.find_children("*", "MeshInstance3D", true, false):
-				var mesh := node as MeshInstance3D
-				if mesh.mesh == null:
-					continue
-				for surface in mesh.mesh.get_surface_count():
-					var material := mesh.get_active_material(surface) as StandardMaterial3D
-					if material != null and not material.resource_name.is_empty():
-						out[material.resource_name] = material
-			instance.free()
-	_sources[species_id] = out
-	return out
+## Read the imported mesh and active-material precedence from the packed scene
+## state. No temporary creature, skeleton, animation player or render instances.
+static func source_palette(path: String) -> SourcePalette:
+	if _palettes.has(path):
+		return _palettes[path]
+	var palette := SourcePalette.new()
+	_palettes[path] = palette
+	var packed := resident(path)
+	if packed == null:
+		return palette
+	var state := packed.get_state()
+	var first_mesh := true
+	for node in state.get_node_count():
+		if state.get_node_type(node) != &"MeshInstance3D":
+			continue
+		var mesh: Mesh
+		var whole: Material
+		var surfaces: Dictionary[int, Material] = {}
+		for prop in state.get_node_property_count(node):
+			var key := String(state.get_node_property_name(node, prop))
+			if key == "mesh":
+				mesh = state.get_node_property_value(node, prop) as Mesh
+			elif key == "material_override":
+				whole = state.get_node_property_value(node, prop) as Material
+			elif key.begins_with("surface_material_override/"):
+				surfaces[int(key.get_slice("/", 1))] = state.get_node_property_value(node, prop) as Material
+		if mesh != null:
+			for slot in mesh.get_surface_count():
+				var active := whole
+				if active == null:
+					active = surfaces.get(slot)
+				if active == null:
+					active = mesh.surface_get_material(slot)
+				var mat := active as StandardMaterial3D
+				if first_mesh:
+					palette.slots.append(mat)
+				if mat != null and not mat.resource_name.is_empty():
+					palette.named[mat.resource_name] = mat
+		first_mesh = false
+	return palette
 
 
 # --- the claw in the hand ---------------------------------------------------

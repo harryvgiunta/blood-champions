@@ -60,6 +60,30 @@ func attack(id: String, kind: String) -> Vector3:
 	var damage := float(missile.damage) if is_instance_valid(missile) else 0.0
 	return Vector3(charge, ticks_to("READY"), damage)
 
+## The staff occupies the run's ranged slot but the ordinary buttons still
+## swing it. Price these through the equipped host body, before any compact.
+func staff_inputs() -> void:
+	# The test stepped onto the island without rendering a camera frame.
+	game.controller.camera_rig.follow(body, true)
+	for id in ["staff_fire", "staff_bone"]:
+		equip(id)
+		var damage := 12.0 if id == "staff_fire" else 30.0
+		for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			var press := InputEventMouseButton.new()
+			press.button_index = button
+			press.pressed = true
+			game.controller._mouse_press(press)
+			var state: Dictionary = body.combat._swing_state("right")
+			var variant := str(state.get("variant", ""))
+			var expected := ["diagonal_left", "diagonal_right"]
+			if button != MOUSE_BUTTON_LEFT:
+				expected = ["stab"] if button == MOUSE_BUTTON_WHEEL_UP else ["overhead"]
+			check(body.rig.has_melee("right") and variant in expected,
+				"%s: mouse input %d commits its swing" % [id, button])
+			near(float(state.damage), damage, "%s %s hit" % [id, variant])
+			near(ticks_to("READY"), 120, "%s %s: 120 ticks, formerly 180" % [id, variant])
+
+
 func hand_sample() -> Dictionary:
 	return {"staff swing": attack("staff_fire", "swing"), "axe swing": attack("hatchet_makeshift", "swing"),
 		"throw": attack("dagger_throwing", "throw"), "bow": attack("bow_twig", "draw"),
@@ -178,6 +202,8 @@ func execute() -> void:
 		run = director.players[1]
 		body = run.body
 		var pool := float(body.max_health)
+		if first == "glass_springs":
+			staff_inputs()
 		# Get beyond the staff soft cap's linear region before buying a trade.
 		grant("heavy_caliber", 3)
 		grant("broadhead", 3)

@@ -1,8 +1,6 @@
 extends SubViewportContainer
-## The paperdoll's live mercenary: a second Archer rendered into its own
-## SubViewport and dressed from the same `PlayerState.build_loadout()` shape the
-## world rig uses. It never takes input and never joins the gameplay tree's
-## collision or network state.
+## An isolated stage for a mercenary's bust or standing figure. Neither the
+## viewport nor a rig is needed until a consumer actually has somebody to show.
 
 const Archer = preload("res://scripts/archer.gd")
 
@@ -42,17 +40,16 @@ var _built := false
 var _bust := false
 var _flash := 0
 var _active := false
-## The kit and the look the stage is showing, kept so a rig rebuilt for a new
-## body can be dressed with the same gear it was already wearing.
-var _loadout: Dictionary = {}
+var _requested := false
+var _loadout := {"weapon": "bow", "bow": 1} # Undressed, standalone lookbook pose.
 var _appearance: Dictionary = {}
-## the same worked steel the body in the world does.
 
 func _ready() -> void:
 	stretch = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_build()
-	set_process(true)
+	set_process(false)
+	if _requested:
+		present(_appearance, _loadout)
 
 
 ## Render the frames a one-shot still owes and stop again. A portrait of a man who
@@ -62,8 +59,10 @@ func _process(_delta: float) -> void:
 	if _flash <= 0:
 		return
 	_flash -= 1
-	if _flash == 0 and not _active:
-		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if _flash == 0:
+		set_process(false)
+		if not _active:
+			viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 
 func _build() -> void:
@@ -86,16 +85,8 @@ func _build() -> void:
 	viewport.add_child(camera)
 	camera.current = true
 	_add_lights()
-	_add_stage()
-	rig = Archer.new()
-	rig.name = "PreviewRanger"
-	viewport.add_child(rig)
-	rig.set_physics_process(false)
-	_frame_camera()
-	built.emit()
-
-
-signal built
+	if not _bust:
+		_add_stage()
 
 
 func _add_lights() -> void:
@@ -147,37 +138,50 @@ func _add_stage() -> void:
 	viewport.add_child(platform)
 
 
+## Commit both inputs together: a handoff never dresses the next body in the
+## previous one's kit. Standalone callers can still change either input alone.
+func present(profile: Dictionary, loadout: Dictionary) -> void:
+	var replace := rig == null or profile != _appearance
+	if not replace and loadout == _loadout:
+		return
+	_requested = true
+	if profile != _appearance:
+		_appearance = profile.duplicate(true)
+	if loadout != _loadout:
+		_loadout = loadout.duplicate(true)
+	if not is_inside_tree():
+		return
+	_build()
+	if replace:
+		if rig != null:
+			rig.free()
+		rig = PreviewRig.new()
+		rig.sparse_props = true
+		rig.appearance = _appearance
+		rig.set_armor_pieces(_loadout.get("armor", {}))
+		viewport.add_child(rig)
+		rig.set_process(false)
+		rig.set_physics_process(_active)
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if _active \
+			else SubViewport.UPDATE_DISABLED
+	rig.dress(_loadout)
+	_frame_camera()
+
+
 func apply_kit(loadout: Dictionary) -> void:
-	if not _built:
-		return
-	_loadout = loadout
-	rig.apply_loadout(loadout)
-	_frame_camera()
+	present(_appearance, loadout)
 
 
-## Put one mercenary's body on the stage. The height a look carries is baked into
-## the rig before the rig measures its own legs, so a different look means a
-## different rig; the kit it was wearing is dressed again on the new one.
 func set_appearance(profile: Dictionary) -> void:
-	if not _built or profile == _appearance:
-		return
-	_appearance = profile.duplicate()
-	if rig != null and is_instance_valid(rig):
-		rig.queue_free()
-	rig = Archer.new()
-	rig.name = "PreviewRanger"
-	rig.appearance = _appearance
-	viewport.add_child(rig)
-	rig.set_physics_process(_active)
-	if not _loadout.is_empty():
-		apply_kit(_loadout)
-	_frame_camera()
+	present(profile, _loadout)
 
 
 func set_active(active: bool) -> void:
+	_active = active
 	if not _built:
 		return
-	_active = active
+	_flash = 0
+	set_process(false)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active \
 		else SubViewport.UPDATE_DISABLED
 	rig.set_physics_process(active)
@@ -190,6 +194,8 @@ func set_bust(on: bool) -> void:
 	if _bust == on:
 		return
 	_bust = on
+	if _built and not on and platform == null:
+		_add_stage()
 	_frame_camera()
 
 
@@ -197,6 +203,7 @@ func flash(frames: int = 3) -> void:
 	if not _built:
 		return
 	_flash = maxi(frames, 1)
+	set_process(true)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
 
@@ -241,3 +248,107 @@ func _head_half_height() -> float:
 	if rig != null and is_instance_valid(rig) and rig.has_method("head_hit_profile"):
 		return float((rig.head_hit_profile() as Vector2).y)
 	return 0.14
+
+
+## Keep Archer's legality, sockets, groom, armour flair and idle pose solver.
+## Its session loadout normally prepares backup weapons and solves after each
+## setter. A stage only ever displays the final pair, never those handoffs.
+class PreviewRig extends Archer:
+	var _dressing := true # The first pose is the dressed one, not a throwaway neutral.
+	var _mounted_sets := {}
+
+	# These two external sets, like the fitted heads, are in ranger armature
+	# space. Use Archer's shared named mesh/skin library; don't add another
+	# imported skeleton to each stage just to repoint its skins to ours.
+	func _attach_external_armor() -> void:
+		_mount_set("naked") # Skin and cloth must exist before the look is tinted.
+
+	func _mount_set(set_name: String) -> void:
+		if _mounted_sets.has(set_name):
+			return
+		_mounted_sets[set_name] = true
+		var spec: Dictionary = EXTERNAL_ARMOR[set_name]
+		var sheet := load(str(spec.scene)) as PackedScene
+		if sheet == null:
+			push_error("Missing preview armour: " + str(spec.scene))
+			return
+		var pieces: Dictionary = spec.pieces
+		var set_index := ArmorData.SET_IDS.find(set_name)
+		var fitted := _looks_instance(sheet, pieces.values())
+		for slot: String in pieces:
+			var part := fitted.get_node_or_null(str(pieces[slot])) as MeshInstance3D
+			if part != null:
+				# Heads are non-casting overlays; these are the body itself.
+				part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				_armor_meshes[slot][set_index].append(part)
+
+	func _apply_armor_visibility() -> void:
+		for index: int in armor_pieces.values():
+			if index >= 0 and EXTERNAL_ARMOR.has(ArmorData.SET_IDS[index]):
+				_mount_set(ArmorData.SET_IDS[index])
+		super._apply_armor_visibility()
+
+	func set_armor_pieces(pieces: Dictionary) -> void:
+		if pieces != armor_pieces:
+			super.set_armor_pieces(pieces)
+
+	func dress(kit: Dictionary) -> void:
+		# Let the same loadout transaction as the world resolve legality and
+		# choose both hands. Its calls to prepare session backup weapons must
+		# not forge those weapons here (the three factories below).
+		_dressing = true
+		apply_loadout(kit)
+		_dressing = false
+		if weapon == "bow":
+			_ensure_bow(bow_index)
+			active_bow = _bows[bow_index]
+		elif _staff_shown():
+			_staffs.resize(STAFF_DATA.size())
+			if _staffs[staff_index] == null:
+				var staff := Staff.new()
+				staff.staff_kind = staff_index
+				staff.blade_length = float(STAFF_DATA[staff_index].length)
+				add_child(staff)
+				_staffs[staff_index] = staff
+			active_staff = _staffs[staff_index]
+		elif weapon in ["sword", "dual"]:
+			_ensure_sword(sword_index)
+			active_sword = _swords[sword_index]
+			_set_blade_skin(active_sword, sword_skin if sword_index == 0 else "")
+		if weapon == "dagger" or (weapon == "dual" and off_weapon_kind == "dagger"):
+			if active_dagger == null:
+				active_dagger = _make_dagger(off_weapon_index if weapon == "dual" else dagger_index)
+			_sync_dagger_model()
+		if weapon == "dual":
+			if off_weapon_kind == "sword":
+				_off_swords.resize(2)
+				if _off_swords[off_weapon_index] == null:
+					_off_swords[off_weapon_index] = _make_sword(off_weapon_index)
+				_set_blade_skin(_off_swords[off_weapon_index],
+					"makeshift" if kit.get("off") == "sword_makeshift" else "")
+			active_off_weapon = _off_weapon_mesh()
+		if focus_active and _focus_supported():
+			if not _focus_items.has(focus_kind):
+				var focus := FocusItem.new()
+				focus.focus_kind = focus_kind
+				add_child(focus)
+				_focus_items[focus_kind] = focus
+			active_focus = _focus_items[focus_kind]
+		_update_pose(0.0)
+
+	func _make_bow(index: int) -> Bow:
+		return null if _dressing else super._make_bow(index)
+
+	func _make_sword(index: int) -> Node3D:
+		return null if _dressing else super._make_sword(index)
+
+	func _make_dagger(index: int) -> Dagger:
+		return null if _dressing else super._make_dagger(index)
+
+	func _update_pose(delta: float) -> void:
+		if not _dressing:
+			super._update_pose(delta)
+
+	func _sync_weapon_visibility() -> void:
+		if not _dressing:
+			super._sync_weapon_visibility()

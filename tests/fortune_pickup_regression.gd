@@ -136,11 +136,26 @@ func check_projectile() -> void:
 	check(d.prop_for_serial(serial) == card and hero.engine.total_stacks() == before,
 		"different owner, false body and out-of-reach owner refused")
 	hero.body.global_position = card.global_position
+	var eye := root.get_camera_3d()
+	var previous := eye.global_transform
+	var seal := card.global_position + Vector3.UP * 0.55
+	eye.look_at_from_position(seal + Vector3.BACK * 1.6, seal)
+	game._update_prompt()
+	var detail := card.get_node("FocusDetail") as Node3D
+	check(detail.is_visible_in_tree() and game.prompt_text().contains("FORTUNE"),
+		"the local focus shows the same sealed reward G can open")
+	hero.body.global_position += Vector3.RIGHT * 8.0
+	game._update_prompt()
+	check(not detail.is_visible_in_tree(), "leaving reach clears the seal's detail")
+	hero.body.global_position = card.global_position
+	game._update_prompt()
 	var use := {"t": "fortune_use", "serial": serial, "seed": d.run_seed, "field": d._floor_serial - 1}
 	d.handle_request(hero.peer_id, use)
 	check(d.prop_for_serial(serial) == card, "previous field cannot collect this serial")
 	mirror(card)
 	game._try_interact()
+	check(not detail.is_visible_in_tree(), "consuming hides the item and its detail immediately")
+	eye.global_transform = previous
 	use.field = d._floor_serial
 	d.handle_request(hero.peer_id, use)
 	check(hero.engine.total_stacks() == before + 1 and ally.engine.total_stacks() == other
@@ -167,6 +182,10 @@ func mirror(card: Card) -> void:
 	guest.apply_event(spawn)
 	guest.apply_event(spawn)
 	check(guest._props.size() == 1 and runner.engine.total_stacks() == 0, "late sync is a drawing, not a grant")
+	var mirrored := guest.prop_for_serial(serial)
+	if mirrored != null:
+		check(not (mirrored.get_node("FocusDetail") as Node3D).is_visible_in_tree(),
+			"a replay spawns the seal, never a different peer's focused plaque")
 	var end := {"t": "fortune_end", "serial": serial, "seed": d.run_seed, "field": d._floor_serial,
 		"id": "lightfoot", "message": "Lightfoot"}
 	guest.apply_event(end)

@@ -3,15 +3,13 @@ extends RefCounted
 ## The interactive furniture of an island: reward chests, the shop and the biome
 ## portals.
 ##
-## Every prop is procedural (`Geo` primitives), carries its own `Label3D` so a
-## player never has to read the HUD to know what they are walking up to, and
-## stores its payload in metadata so the director can answer an interaction
-## without a second table. Nothing here decides a reward: the node is the door,
-## the director is the roll.
+## Props carry the payload the director rolled. Navigation and service names
+## stay visible; a reward's detail is local to the player inspecting it.
 
 const Geo = preload("res://scripts/geo.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const CardArt = preload("res://scripts/roguelite/card_art.gd")
+const Specimen = preload("res://scripts/roguelite/reward_specimen.gd")
 const ChestVisual = preload("res://scripts/roguelite/chest_visual.gd")
 const GateVisual = preload("res://scripts/roguelite/gate_visual.gd")
 ## The plaque's name is set in the ledger's display face, like every other
@@ -54,10 +52,8 @@ static func payload_of(node) -> Dictionary:
 ## line. A chest stood with an `offers` table opens a draft of three for the body
 ## it was stood for, exactly as it opens its lid.
 ##
-## A co-op level stands one chest a player, so the payload also names its owner
-## (`owner_name`, `owner_colour`) and the box wears that name over the promise: a
-## party has to be able to tell whose box it is walking up to from the entry
-## line, without reading the HUD.
+## A co-op level stands one chest per player; focusing it shows its promise and
+## owner's name together, without crowding the other boxes or the open draft.
 static func chest(parent: Node3D, at: Vector3, style: String = "chest",
 		payload: Dictionary = {}) -> Node3D:
 	var root := Node3D.new()
@@ -90,14 +86,17 @@ static func chest(parent: Node3D, at: Vector3, style: String = "chest",
 	# The plate is a little wider than the box it names, not wider than the
 	# player: a sign that eats the screen is not a sign.
 	var plate: float = {"mini": 1.15, "elite": 2.00}.get(style, 1.70)
-	_plaque(root, text, Vector3(0.0, top + 0.42, 0.0), glow, tier, plate)
+	var vault: Vector3 = ChestVisual.VAULT.get(style, ChestVisual.VAULT["chest"])
+	var detail := focus_detail(root, root, AABB(Vector3(-vault.x * 0.5, 0, -vault.z),
+		Vector3(vault.x, top, vault.z * 2.0)).grow(0.09))
+	detail.add_line(text, Vector3(0.0, top + 0.42, 0.0), glow, tier, plate)
 	# Whose box it is, on its own plate above the promise. Only a chest stood for
 	# a name wears one: the mini caches a kill drops belong to whoever reaches
 	# them.
 	var owner := str(payload.get("owner_name", ""))
 	if not owner.is_empty():
 		var ink: Variant = payload.get("owner_colour", INK)
-		_plaque(root, owner.to_upper(), Vector3(0.0, top + 1.02, 0.0),
+		detail.add_line(owner.to_upper(), Vector3(0.0, top + 1.02, 0.0),
 			ink if ink is Color else INK, "", 1.10)
 	tag_prop(root, "chest", payload.merged({"style": style}, true))
 	return root
@@ -153,7 +152,6 @@ static func shop(parent: Node3D, at: Vector3, wares: Array, payload: Dictionary 
 	root.global_position = at
 	var wood := Geo.material(Color(0.28, 0.20, 0.13), 0.0, 0.88)
 	var cloth := Geo.material(Color(0.24, 0.30, 0.28), 0.0, 0.94)
-	var gold := Geo.material(Color(0.86, 0.70, 0.35), 0.55, 0.35)
 	Geo.box(root, Vector3(2.4, 0.14, 1.0), Vector3(0.0, 1.05, 0.0), wood)
 	for side in [-1.0, 1.0]:
 		Geo.cylinder(root, 0.10, 0.10, 1.05,
@@ -162,24 +160,35 @@ static func shop(parent: Node3D, at: Vector3, wares: Array, payload: Dictionary 
 	for side in [-1.0, 1.0]:
 		Geo.cylinder(root, 0.08, 0.08, 2.1,
 			Vector3(float(side) * 1.2, 1.05, -0.5), wood, 6)
-	# The counter is only wide enough for three samples. The second book lives
-	# on its own sign, not on another pair of plates floating beside the stall.
-	var sample_count := 0
+	# Only three ordinary samples fit on the counter. Other stock and optional
+	# signatures remain available through the unchanged G shop menu.
+	var samples := Node3D.new()
+	samples.name = "Samples"
+	root.add_child(samples)
+	var indices: Array[int] = []
 	var compacts := false
-	for ware in wares:
-		if bool(ware.get("compact", false)):
+	for index in wares.size():
+		if bool(wares[index].get("compact", false)):
 			compacts = true
-		else:
-			sample_count = mini(sample_count + 1, 3)
-	for index in sample_count:
+		elif indices.size() < 3:
+			indices.append(index)
+	for i in indices.size():
+		var index := indices[i]
 		var ware: Dictionary = wares[index]
-		var x := (float(index) - float(sample_count - 1) * 0.5) * 0.80
-		var colour := _rarity_colour(str(ware.get("rarity", "common")))
-		Geo.sphere(root, 0.16, Vector3(x, 1.26, 0.0), Geo.material(colour, 0.3, 0.3))
-		# The name only: the price is on the card the stall opens, and a plate
-		# narrow enough to stand clear of its neighbour cannot hold both.
-		_plaque(root, str(ware.get("name", "?")), Vector3(x, 1.66, 0.0), colour,
-			str(ware.get("rarity", "common")), 1.10)
+		if bool(ware.get("sold", false)):
+			continue # Late join: leave the empty slot where the host sold it.
+		var tier := str(ware.get("rarity", Mods.RARITY_COMMON))
+		var sample := Node3D.new()
+		sample.name = "Ware%d" % index
+		sample.position = Vector3((i - (indices.size() - 1) * 0.5) * 0.78, 1.48, 0.06)
+		samples.add_child(sample)
+		var object := Specimen.build(str(ware.id), "mod", tier)
+		object.scale = Vector3.ONE * 0.64
+		sample.add_child(object)
+		var bounds: AABB = object.get_meta("bounds")
+		var detail := focus_detail(sample, root, (object.transform * bounds).grow(0.07))
+		var text := "%s  ·  %s  ·  %d GOLD" % [str(ware.name), tier.capitalize(), int(ware.price)]
+		detail.add_line(text, Vector3.UP * 0.46, _rarity_colour(tier), tier, 2.2)
 	if compacts:
 		_plaque(root, "GREED COMPACTS", Vector3(0.0, 0.89, 0.52),
 			_rarity_colour(Mods.RARITY_GREED), Mods.RARITY_GREED, 1.85)
@@ -305,6 +314,45 @@ static func gate_glow(biome_id: String) -> Color:
 
 # --- helpers ---------------------------------------------------------------
 
+## Hit volumes live with the models, never on the camera-facing lettering.
+## Only the local soul's interaction selection may show a detail group.
+class ItemDetail extends Node3D:
+	var bounds: AABB
+	var _lines: Array[Callable] = []
+
+	func add_line(text: String, at: Vector3, ink: Color, tier: String, width: float) -> void:
+		_lines.append(RogueliteProps._plaque.bind(self, text, at, ink, tier, width))
+
+	func reveal() -> void:
+		# A drop changes hands without allocating any sign at all unless this
+		# viewport actually inspects it. Re-selecting does not re-build the text.
+		for draw_line in _lines:
+			draw_line.call()
+		_lines.clear()
+		show()
+
+
+static func focus_detail(parent: Node3D, prop: Node3D, bounds: AABB) -> ItemDetail:
+	var detail := ItemDetail.new()
+	detail.name = "FocusDetail"
+	detail.bounds = bounds
+	detail.hide()
+	parent.add_child(detail)
+	if not prop.has_meta(&"item_details"):
+		prop.set_meta(&"item_details", [])
+	var details: Array = prop.get_meta(&"item_details")
+	details.append(detail)
+	return detail
+
+
+static func update_stock(shop_root: Node3D, wares: Array) -> void:
+	for i in wares.size():
+		if bool(wares[i].get("sold", false)):
+			var sample := shop_root.get_node_or_null("Samples/Ware%d" % i) as Node3D
+			if sample != null:
+				sample.hide()
+
+
 ## The plate a prop hangs its name on: the tier's rendered plaque standing as a
 ## camera billboard, with the words laid over it in the display face. `width` is
 ## the plate's width in metres; the type is scaled to fit inside it, so a long
@@ -316,6 +364,7 @@ static func _plaque(parent: Node3D, text: String, at: Vector3, colour: Color,
 	root.position = at
 	parent.add_child(root)
 	var plate := Sprite3D.new()
+	plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	plate.texture = CardArt.plaque(rarity)
 	plate.modulate = CardArt.paint_tint(rarity, true)
 	plate.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -324,6 +373,7 @@ static func _plaque(parent: Node3D, text: String, at: Vector3, colour: Color,
 	plate.pixel_size = width / 1024.0
 	root.add_child(plate)
 	var label := Label3D.new()
+	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	label.text = text
 	label.font = DISPLAY_FONT
 	label.font_size = 64

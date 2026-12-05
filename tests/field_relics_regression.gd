@@ -12,6 +12,7 @@ const Arrow = preload("res://scripts/arrow.gd")
 const Bolt = preload("res://scripts/spell_projectile.gd")
 const Posts = preload("res://scripts/roguelite/relic_posts.gd")
 const PREFIX := "user://field_relics_test_"
+const Art = preload("res://scripts/roguelite/breakable_art.gd")
 var failures := 0
 var game
 var director
@@ -63,10 +64,15 @@ func run() -> void:
 			if not kinds.has(body.kind):
 				kinds[body.kind] = body
 			check(not director.live_mobs().has(body), "a relic is not a live mob")
+			check(body._model.multimesh.use_colors, "the intact ink preserves the mesh's vertex pigment")
 	check(kinds.size() == 5 and not director.live_mobs().is_empty(),
 		"all five kinds are reachable on the live first floor")
 	if kinds.size() == 5:
 		actor = game.bodies[0]
+		if "--relic-break-frames" in OS.get_cmdline_user_args():
+			await benchmark_breaks()
+			finish()
+			return
 		await occlusion(kinds.powder_keg.global_position + Vector3.UP * 25.0)
 		cache(kinds.guild_cache)
 		fonts(kinds.life_font, kinds.wind_font)
@@ -80,13 +86,27 @@ func run() -> void:
 		director.tick(0.016)
 		check(director.level_cleared, "untouched relics do not hold the reward chests")
 		var purse: int = director.gold()
+		var silent := 0
 		for body in ledger._live.values():
 			if body.kind == "breach_seal":
-				body.receive_relic_hit(10000, actor.slot)
-		check(director.live_mobs().is_empty() and director.gold() == purse,
+				silent += 1
+				var direction := Vector3(0, -0.4, -1).normalized()
+				var arrow := Arrow.new()
+				arrow.source_id = actor.slot
+				game.add_child(arrow)
+				arrow.launch(body.get_aim_position() - direction * 2.4, direction, 32.0, 500.0, [])
+				var started := Time.get_ticks_usec()
+				arrow._fly(0.1)
+				print("FIELD_RELIC_SPENT_SEAL_CONTACT_US=", Time.get_ticks_usec() - started)
+				check(not body.alive and not arrow.flying, "a shaft really broke the cleared seal")
+		check(silent > 0 and director.live_mobs().is_empty() and director.gold() == purse,
 			"a spent rift cannot buy another fight or a payout")
 		await cave_breach()
 	await rich_ground()
+	finish()
+
+
+func finish() -> void:
 	director._close_run()
 	for suffix in ["player.json", "band.json", "meta.json"]:
 		if FileAccess.file_exists(PREFIX + suffix):
@@ -96,6 +116,9 @@ func run() -> void:
 
 
 func cache(body: Body) -> void:
+	var pool := ledger._root
+	var handles := pool.find_children("*", "MultiMeshInstance3D", true, false).size()
+	var living: int = director.live_mobs().size()
 	var purse: int = director.gold()
 	var kills: int = director.total_kills
 	var at := body.get_aim_position()
@@ -113,11 +136,22 @@ func cache(body: Body) -> void:
 	bolt.kind = "bone"
 	game.add_child(bolt)
 	bolt.launch(start, direction, 32.0, 100.0, [], 1 | 2, true, start, 0.0)
+	var started := Time.get_ticks_usec()
 	bolt._fly(0.1)
+	print("FIELD_RELIC_CACHE_CONTACT_US=", Time.get_ticks_usec() - started)
 	check(not body.alive and body.collision_layer == 0, "a point spell breaks the collider immediately")
 	body.receive_relic_hit(100, actor.slot)  # second contact in the same physics beat
 	check(director.gold() == purse + Effects.CACHE_GOLD and director.total_kills == kills,
 		"one real shared purse booking, not a hostile reward")
+	var burst := pool.slots[0]
+	check(director.live_mobs().size() == living and burst.visible and burst.age == 0.0,
+		"the coffer shows one shatter, never an encounter")
+	check(pool.slots.size() <= Art.BURST_LIMIT and burst.draws[0].multimesh.instance_count == 24
+		and burst.draws[1].multimesh.instance_count == 6 and burst.draws[2].multimesh == null
+		and pool.find_children("*", "MultiMeshInstance3D", true, false).size() == handles,
+		"one real bolt uses pre-existing handles for the mint and broken plate")
+	check(burst.draws[0].multimesh.use_colors and burst.draws[1].multimesh.use_colors,
+		"compatibility shatters supply colour alongside the flight's instance data")
 	mirror(spawn, hit, ledger._receipt("break", body))
 
 
@@ -139,16 +173,84 @@ func mirror(spawn: Dictionary, hit: Dictionary, terminal: Dictionary) -> void:
 	var body: Body = guest._live[spawn.id]
 	body.receive_relic_hit(10000, 0)
 	check(body.health == hit.hp and body.alive, "no stale heal or replica damage")
+	var prepared := guest._root.slots[0]
+	var started := Time.get_ticks_usec()
 	guest.apply_event(terminal)
+	print("FIELD_RELIC_CACHE_REPLICA_US=", Time.get_ticks_usec() - started)
+	check(prepared.visible and prepared.draws[0].multimesh == ledger._root.slots[0].draws[0].multimesh,
+		"the live terminal draws already mounted shared geometry on its own replica clock")
+	prepared._process(Art.LIFETIME)
 	guest.apply_event(terminal)
 	guest.apply_event(spawn)
-	check(guest._live.is_empty(), "terminal is permanent for this serial")
+	check(guest._live.is_empty() and not prepared.visible and not prepared.is_processing(),
+		"even after the burst expires, retries cannot resurrect it or the prop")
 	guest.clear_floor()
 	replica._floor_serial += 1
 	guest.apply_event(spawn)
 	check(guest._live.is_empty(), "a previous field cannot repopulate the next")
+	guest.apply_event(terminal.merged({"field": replica._floor_serial}, true))
+	check(guest._root == null and guest._spent.has(terminal.id),
+		"an unseen terminal records its receipt without touching any presentation")
+	# More simultaneous terminals than visual slots: spend *every* serial,
+	# play the admitted bursts and never allocate a ninth set of draw handles.
+	for i in Art.BURST_LIMIT + 2:
+		var stamp := {"field": replica._floor_serial, "id": 100 + i}
+		guest.apply_event(spawn.merged(stamp, true))
+		guest.apply_event(terminal.merged(stamp, true))
+	check(guest._root.slots.size() == Art.BURST_LIMIT and guest._live.is_empty()
+		and guest._root.slots.all(func(slot): return slot.visible), "saturation limits art, not receipts")
 	replica.stage.queue_free()
 	replica.free()
+
+
+## Real-display replay: the intact target is on camera before a pre-launched
+## shaft sweeps it. Frame intervals include draw and the subsequent 20 frames,
+## not just the script timer. No damage, spawns or effects are mocked out.
+func benchmark_breaks() -> void:
+	if DisplayServer.get_name() == "headless":
+		check(false, "--relic-break-frames needs a rendered viewport")
+		return
+	var camera := Camera3D.new()
+	game.add_child(camera)
+	camera.make_current()
+	for kind: String in ["life_font", "guild_cache", "breach_seal"]:
+		if kind == "breach_seal":
+			director.admin_kill_all()
+			director.tick(0.016)
+			check(director.level_cleared, "time the silent seal, not elite construction")
+		var timed := 0
+		for id in ledger._live.keys():
+			var target: Body = ledger._live.get(id)
+			if target == null or target.kind != kind:
+				continue
+			var at := target.get_aim_position()
+			camera.global_position = at + Vector3(0.0, 1.35, 4.4)
+			camera.look_at(at)
+			var shaft := Arrow.new()
+			shaft.source_id = actor.slot
+			game.add_child(shaft)
+			var direction := Vector3(0, -0.4, -1).normalized()
+			shaft.launch(at - direction * 2.4, direction, 32.0, 500.0, [])
+			shaft.set_physics_process(false)
+			for i in 10: await RenderingServer.frame_post_draw
+			var samples := PackedInt64Array()
+			var previous := Time.get_ticks_usec()
+			var contact := 0
+			for frame in 26:
+				if frame == 5:
+					var start := Time.get_ticks_usec()
+					shaft._fly(0.1)
+					contact = Time.get_ticks_usec() - start
+					check(is_instance_valid(target) and not target.alive and not shaft.flying, "shaft hit " + kind)
+				await RenderingServer.frame_post_draw
+				var now := Time.get_ticks_usec()
+				samples.append(now - previous)
+				previous = now
+			print("RELIC_FRAME_US kind=", kind, " id=", id, " contact=", contact, " kill_index=5 frames=", samples)
+			shaft.queue_free()
+			timed += 1
+		check(timed > 0, "timed a live " + kind)
+	camera.queue_free()
 
 
 func fonts(life: Body, wind: Body) -> void:
@@ -174,7 +276,31 @@ func blast(keg: Body) -> void:
 	var mob = director.live_mobs()[0]
 	mob.global_position = at + Vector3.FORWARD * 1.6
 	mob.health = 300.0
+	var victims: Array = director.live_mobs().slice(1, 3)
+	check(victims.size() == 2, "two real casualties for the chained payout")
+	var payout := [0]
+	for i in victims.size():
+		var victim = victims[i]
+		victim.global_position = at + Vector3.BACK * 1.5 + Vector3.RIGHT * (i * 0.9)
+		victim.health = 1.0
+	# Count every actual casualty, including one already near the paired keg.
+	var foes: Array = director.live_mobs()
+	var note_defeat := func(unit, value):
+		if unit is Director.BloodSpawn:
+			payout[0] += int(value > 0 and unit.state != "BURST")
+		else:
+			payout[0] += ceili(maxf(1.0, value) * 2.5)
+	for foe in foes: foe.defeated.connect(note_defeat)
+	var purse: int = director.gold()
+	var saves := [0]
+	var note := func(): saves[0] += 1
+	var state := root.get_node("PlayerState")
+	state.connect(&"changed", note)
 	keg.receive_relic_hit(1000, actor.slot)
+	state.disconnect(&"changed", note)
+	for foe in foes: foe.defeated.disconnect(note_defeat)
+	check(payout[0] > 0 and not victims.any(func(v): return v.alive) and saves[0] == 1
+		and director.gold() == purse + payout[0], "multiple real deaths settle the entire purse once")
 	check(actor.health < actor.max_health and mob.health < 300,
 		"a visible keg victim is wounded regardless of faction, including its breaker")
 	var ignited := standing.filter(func(item): return not item.alive).size()
@@ -261,7 +387,7 @@ func rich_ground() -> void:
 	for i in 3: await physics_frame
 	var survey = Posts._survey(director)
 	var base: Array = survey.layout(0)
-	var rich := Posts.plan(director)
+	var rich := Posts._survey(director).layout(Posts.bonus_posts(director))
 	check(rich.size() == base.size() + 10 and rich.slice(0, base.size()) == base,
 		"five stacks add ten safe sites without rerolling the ordinary supply (%d -> %d)" % [base.size(), rich.size()])
 	ledger._physics_process(1.0 / 60.0)
@@ -274,3 +400,34 @@ func rich_ground() -> void:
 		for j in range(i):
 			check(item.global_position.distance_to(rich[j].at) >= Posts.WALK_GAP - 0.02, "the bonus site leaves walking room")
 	check(kinds.size() == Posts.KINDS.size(), "a rich floor grows a mix of all five kinds")
+	await blocked_breach()
+
+
+func blocked_breach() -> void:
+	# The other silent seal: live encounter, but no safe elite footprint. A
+	# real layer-2 blocker covers the pit (and cannot fake a layer-1 floor).
+	var blocker := StaticBody3D.new()
+	blocker.collision_layer = 2
+	blocker.collision_mask = 0
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(300, 12, 300)
+	var hull := CollisionShape3D.new()
+	hull.shape = shape
+	blocker.add_child(hull)
+	director.stage.add_child(blocker)
+	blocker.global_position = director.stage.middle()
+	await physics_frame
+	await physics_frame
+	var before: int = director.live_mobs().size()
+	var count := 0
+	for seal in ledger._live.values():
+		if seal.kind != "breach_seal": continue
+		var started := Time.get_ticks_usec()
+		seal.receive_relic_hit(1e4, actor.slot)
+		print("FIELD_RELIC_BLOCKED_SEAL_US=", Time.get_ticks_usec() - started)
+		seal.receive_relic_hit(1e4, actor.slot)
+		check(not seal.alive and seal.version == 1, "a failed placement still spends exactly one seal")
+		count += 1
+	check(count >= 2 and director.wave_active and director.live_mobs().size() == before,
+		"repeated blocked ruptures do not create illegal elites or clear the floor")
+	blocker.queue_free()

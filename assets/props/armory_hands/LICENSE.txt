@@ -1,0 +1,22 @@
+HEARTHSTEAD ARMORY — HAND SPECIMENS
+
+Required Notice: Copyright © 2026 Harry Giunta — "Ghost of the Warband"
+(IRONWOOD). Source: https://github.com/harryvgiunta/ghost-of-the-warband
+
+Each .res is a Godot MeshLibrary for one equipment catalog ID. Mesh 0 is
+loose, mesh 1 is mounted. Both are static, Y-up, +Z display-facing, with
+the equipment pose in metres before stand framing. The rack additionally
+cants shields and has an iron display fork except on the focus pieces.
+
+Source: the game's own sword, dagger, staff, bow, shield, focus and torch
+constructors and their original materials; no external models acquired.
+The bow limbs use the equipped piece's CPU pose, and the torch uses the
+project flame shader with its motion frozen. The geometry is not a rig.
+
+To regenerate, import the project with its managed Godot 4.7.2 editor, then
+from the project root run the managed Godot binary with:
+  --headless --path . --script res://tools/bake_armory_hands.gd
+
+Assets: CC BY-NC-SA 4.0, section 3 of LICENSE.md.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+Authoring and runtime scripts are project code under section 2 of LICENSE.md.

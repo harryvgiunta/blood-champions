@@ -145,8 +145,22 @@
   ],
   "runtime_height": 2.8954,
   "source_height": 2.8954,
-  "mesh_triangles": 46538,
-  "mesh_vertices": 33591,
+  "face_bind_gltf_metres": {
+    "bone": "Head",
+    "bounds_min": [
+      -0.1057,
+      1.6125,
+      -0.053
+    ],
+    "bounds_max": [
+      0.1057,
+      1.8134,
+      0.1407
+    ],
+    "triangles": 244
+  },
+  "mesh_triangles": 39378,
+  "mesh_vertices": 27367,
   "max_influences": 4,
   "materials": [
     "Forest_Leather",
@@ -159,11 +173,16 @@
     "Forest_Moss"
   ],
   "materials_from": "res://assets/characters/forest/ironwood_gallowsroot.glb",
+  "face_material": {
+    "surface": "Forest_Void",
+    "albedo": "watcher_masks_albedo.png",
+    "normal": "watcher_masks_normal.png"
+  },
   "embedded_images": 0,
-  "source": "Original procedural work: the shipped ironwood_gallowsroot.glb mesh, UVs and material slots refitted onto ironwood_ranger.glb's skeleton by tools/prepare_watcher_skins.py. No third-party model, texture or motion.",
+  "source": "Original procedural forest costume refitted by tools/prepare_watcher_skins.py; Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
   "source_sha256": {
     "ironwood_gallowsroot.glb": "4a5e09949357204668029ab23adc69a43c4b4bfc3ba5fae81255a4633c5ca1e2",
-    "ironwood_ranger.glb": "18b22d36e30d4cc286b786035c694d3c389715bdfc9003faa12be1217060fb5c"
+    "ironwood_ranger.glb": "b553fcdc0b3071ea770bdcbb846ae3261ecac88d0bfb27747644ff1ed2e51912"
   },
   "reproducer": "python tools/build_watcher_skins.py gallowsroot"
 }

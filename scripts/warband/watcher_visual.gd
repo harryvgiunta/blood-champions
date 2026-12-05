@@ -30,6 +30,8 @@ const CorpsePhysics = preload("res://scripts/corpse_physics.gd")
 const Catalog = preload("res://scripts/player_state.gd")
 const MobLod = preload("res://scripts/mob_lod.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
+const MASK_PAINT = preload("res://assets/characters/watchers/watcher_masks_albedo.png")
+const MASK_NORMAL = preload("res://assets/characters/watchers/watcher_masks_normal.png")
 
 ## The watcher species, by the mob id a scene sets: the skin the fit tool
 ## exported, the creature GLB whose PBR atlases it borrows (the skin ships no
@@ -130,10 +132,6 @@ var _band := -1
 var _near := true
 var _parked := false
 
-## One harvested set of creature materials per species, per process: the skin
-## ships no images, so the atlases come from the creature's own GLB and are
-## copied (and tinted) per body.
-static var _sources: Dictionary = {}
 
 
 func _ready() -> void:
@@ -598,7 +596,7 @@ func _forward_point() -> Vector3:
 ## Give every surface of the skin the creature's own material, copied so the
 ## tint is this body's.
 func _dress_surfaces() -> void:
-	var sources := _source_materials(_species)
+	var sources := DevilVisual.source_palette(str(SPECIES[_species].materials)).slots
 	_paint.clear()
 	_base.clear()
 	if not is_instance_valid(rig):
@@ -618,6 +616,18 @@ func _dress_surfaces() -> void:
 			tuned.albedo_color *= _atlas_gain(source.resource_name)
 			if source.resource_name == "Forest_Ember":
 				tuned.emission_energy_multiplier = 0.65
+			elif source.resource_name == "Forest_Void":
+				# The fitter reserves this head-only surface for the carved mask
+				# and its sockets. Never change the bark on a coat to dress a face.
+				tuned.albedo_color = Color.WHITE
+				tuned.albedo_texture = MASK_PAINT
+				tuned.normal_enabled = true
+				tuned.normal_texture = MASK_NORMAL
+				tuned.normal_scale = 0.80
+				tuned.roughness_texture = null
+				tuned.roughness = 0.94
+				tuned.metallic_specular = 0.18
+				tuned.emission_enabled = false
 			tuned.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			mesh.set_surface_override_material(surface, tuned)
 			_paint.append(tuned)
@@ -642,23 +652,3 @@ func _atlas_gain(surface_name: String) -> Color:
 		"Forest_Bone": return Color(1.12, 1.13, 1.14)
 	return Color.WHITE
 
-
-## One harvested material list per species: the skin's slots are the creature
-## mesh's slots, in the same order, because the skin *is* that mesh.
-static func _source_materials(species_id: String) -> Array:
-	if _sources.has(species_id):
-		return _sources[species_id]
-	var out: Array = []
-	var path := str((SPECIES[species_id] as Dictionary).get("materials", ""))
-	if not path.is_empty() and ResourceLoader.exists(path):
-		var packed := load(path) as PackedScene
-		if packed != null:
-			var instance := packed.instantiate() as Node3D
-			var found := instance.find_children("*", "MeshInstance3D", true, false)
-			var mesh_node := found[0] as MeshInstance3D if not found.is_empty() else null
-			if mesh_node != null and mesh_node.mesh != null:
-				for surface in mesh_node.mesh.get_surface_count():
-					out.append(mesh_node.get_active_material(surface))
-			instance.free()
-	_sources[species_id] = out
-	return out

@@ -90,6 +90,8 @@ var _portrait = null
 var _portrait_eye: TextureRect
 var _portrait_merc := -1
 var _portrait_gear: Dictionary = {}
+var _portrait_source = null
+var _portrait_pending := false
 ## The health state the bust was last tinted for (`_tint_portrait`).
 var _portrait_state := -2
 var _identity: GridContainer
@@ -156,6 +158,13 @@ func _on_warband_changed() -> void:
 ## body means the soul is between bodies (spectating a wipe).
 func set_body(body, merc_name: String = "", merc_id: int = -1) -> void:
 	_body = body
+	var source = body.get("rig") if is_instance_valid(body) and DisplayServer.get_name() != "headless" else null
+	if source != _portrait_source:
+		if is_instance_valid(_portrait_source):
+			_portrait_source.loadout_changed.disconnect(_queue_run_portrait)
+		_portrait_source = source if is_instance_valid(source) and source.has_signal("loadout_changed") else null
+		if _portrait_source != null:
+			_portrait_source.loadout_changed.connect(_queue_run_portrait)
 	_merc_id = merc_id
 	_merc_name = merc_name
 	if body != null and merc_id < 0:
@@ -444,7 +453,7 @@ func _build_portrait() -> Control:
 	_portrait.offset_bottom = -4
 	_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_portrait.visible = false
-	_portrait.built.connect(_refresh_portrait)
+	_portrait.set_bust(true)
 	frame.add_child(_portrait)
 
 	# No body to show: the theme's own eye, since a soul watching a friend is
@@ -930,6 +939,19 @@ func _update_row_vitals(row: Dictionary) -> void:
 
 # --- the bust --------------------------------------------------------------
 
+## A run can swap hands or fit an island piece without changing the wardrobe.
+## A dress emits several setter signals before the run commits its active hand;
+## sample the finished kit once, never paint the intermediate poses.
+func _queue_run_portrait() -> void:
+	if not _portrait_pending and is_instance_valid(_body) and is_instance_valid(_body.get("roguelite")):
+		_portrait_pending = true
+		_finish_run_portrait.call_deferred()
+
+func _finish_run_portrait() -> void:
+	_portrait_pending = false
+	_refresh_portrait()
+
+
 ## Dress the bust, or put it away when the soul has no body to show.
 ##
 ## The portrait is a second `Archer` in its own SubViewport, so it is built for
@@ -952,6 +974,12 @@ func _refresh_portrait() -> void:
 	if _portrait_eye != null:
 		_portrait_eye.visible = false
 	var gear: Dictionary = _warband.roster.equipped_of(_merc_id)
+	var run = _body.get("roguelite")
+	if is_instance_valid(run) and is_instance_valid(_portrait_source):
+		gear["main"] = run.melee_id if run._active_slot == "melee" else run.ranged_id
+		gear["off"] = _portrait_source.trinkets.get("off", "")
+		for slot in run.armor:
+			gear[slot] = run.armor[slot].get("item_id", "")
 	if _portrait_merc == _merc_id and _portrait_gear == gear:
 		return
 	_portrait_merc = _merc_id
@@ -959,14 +987,11 @@ func _refresh_portrait() -> void:
 	var armor := {}
 	for slot in ArmorData.SLOTS:
 		armor[slot] = ArmorData.set_of_item(str(gear.get(slot, "")))
-	# The trinkets ride the same three ids the gear page hands the live stage, so
-	# the man in the HUD wears what the man on the page wears.
+	# The held focus shares its off-hand id with the standing stage.
 	var worn := {"off": str(gear.get("off", ""))}
 	var loadout := State.build_loadout(str(gear.get("main", "")), str(gear.get("off", "")),
 		armor, worn)
-	_portrait.set_appearance(Looks.profile_for(_merc_id))
-	_portrait.set_bust(true)
-	_portrait.apply_kit(loadout)
+	_portrait.present(Looks.profile_for(_merc_id), loadout)
 	_portrait.flash()
 
 

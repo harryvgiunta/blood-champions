@@ -14,7 +14,7 @@ friend in the same town. The world is the lobby, and the portal is the game.
 
 **First run:** choose **Play**, walk to the blue arch by the fire, press **G**, then select **Enter the Briarwood**. The bow and hatchet are already equipped; **Tab** swaps them. Clear the first wave, claim your skill from the chest, then take a gate.
 
-**To change gear:** walk to the signed Armory hall on the southeast side of the square and press **G** at the door. Walk up to a pedestal to see its item and price. Press **G** there to equip it; the training dummies let you try the weapon before leaving. The nearby blue waygate takes your worn kit into the run.
+**To change gear:** walk east from the hearth, between Brann and Vey, and straight through the signed Armory entrance. No keypress or loading screen. Approach a glowing specimen to see its name, description and equip price; press **G** at its pedestal to choose it. The two dummies at the back each show damage per second over the last two seconds.
 
 A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing draught costs 25. Existing saves keep their balance.
 
@@ -23,6 +23,8 @@ A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing drau
 [Bestiary, Double Jump and optional Greed ledger — live gameplay](media/bestiary-and-compacts.mp4)
 
 [Player hair and beard: matched views before and after](media/hearthstead-groom.webp)
+
+[Watchers: matched portraits and field view before and after](media/watcher-heads.webp)
 
 [Greatsword idle, guard and cut: matched gameplay views](media/greatsword-grip.webp)
 
@@ -67,9 +69,10 @@ promise a **2X chest** - the same promise twice, so a party of two under a swarm
 gate walks up to four boxes. Every chest pays gold. The chest is the run's only
 growth surface: there is no separate upgrade node, and an AI squadmate takes one
 of its cards at random off the host the moment the level clears. Opening the
-first reward chest revives downed players at half health. For a choice, metal
-plaques rise from the lid **in the world**. Click one, or use the arrows and
-Enter (D-pad and A on a controller). Esc/B leaves the box for later. Only
+first reward chest revives downed players at half health. When you open a choice chest,
+glowing 3D items rise from its lid. Point at one, or highlight it with the arrow keys
+or D-pad, to see its name and effect. Click or press Enter/A to take it; Esc/B leaves
+the box for later. Only
 when the party has **claimed all its floor chests** do the three exit gates
 appear, on trading floors too. Optional loot from enemies needn't be collected.
 Each gate carries a biome, a trial (open, elite or swarm) and the next chest's surface and tier.
@@ -246,7 +249,7 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | Right click | guard, or quick-loot the ground |
 | `TAB` | swap weapon sets in town; swap the ranged and melee hands in a run |
 | `T` | throw the melee piece (throwing weapons have charges) |
-| `G` | interact: enter/leave the Armory, select a pedestal, use a gate, chest or shop |
+| `G` | interact: select an Armory pedestal, read the lectern, use a gate, chest or shop |
 | `K` | loot a corpse or a drop |
 | `I` | the character screen: GEAR, INVENTORY, SKILLS and UPGRADES |
 | `O` | warband screen |
@@ -389,6 +392,31 @@ measurements are in `tools/benchmarks/`; they are not hardware-independent FPS
 targets. Use `--scopes` separately for diagnosis, or `--captures DIR` for an
 untimed PNG of each scene.
 
+For a freeze on entry rather than a low average FPS, add `--activation` to
+**both** runs. The separate `activation` report times synchronous setup and
+the complete first visible frame for town, the opening run, the Hollow, and
+the Pit. The first frame **includes** setup; don't add the two. Ordered wall
+times and the worst subsequent warm-up frame are retained, even for a spike
+too rare to move P99. This replay enters the world directly, not via Play:
+it does not include time spent loading or pre-rendering effects on the title.
+
+On the GTX 1080 / Ryzen 9 9950X at 1280×800, the median first rendered
+frame across three fresh-process `--activation` replays changed as follows:
+
+| Entry | Before | After |
+| --- | ---: | ---: |
+| Hearthstead (direct world boot) | 5,189 ms | 5,020 ms |
+| Briarwood | 513 ms | 276 ms |
+| Hollow | 1,037 ms | 526 ms |
+| Blood Pit | 152 ms | 149 ms |
+
+[Raw before](tools/benchmarks/gtx1080-entry-before.json) · [Raw after](tools/benchmarks/gtx1080-entry-after.json).
+These are transition improvements, not a blanket FPS gain: warm Hollow P99
+went from 5.37 to 6.23 ms, and the Pit's adaptive crowd varied between runs.
+The normal title also starts reading Hearthstead after its first draw and
+keeps Play/Join cancelable during the read. World instantiation still takes
+place on the main thread.
+
 The original GTX 1080 / Ryzen 9 9950X workload, with the same faction counts
 before and after, improved **1.82× in town, 2.77× in the Briarwood, 1.91× in
 the Hollow and 1.99× in the Pit**. Median P99 improved in all four areas.
@@ -420,6 +448,12 @@ not light every vertex around the hall. Repeated stone keeps its imported mesh
 LODs; sparse pieces from the same formation atlas share local 32 m cell draws,
 including the pool rubble and cave-ins. Neither the walkable grid nor the
 encounter changes with the camera.
+
+The fixed plan and sealed wall/roof meshes now ship baked; only the chosen
+chamber's panels are loaded at entry. After editing the plan or rock recipe,
+run `Godot --headless --path . --script res://tools/bake_cave_plan.gd`.
+Append `-- --check` to compare the shipped cells, posts and panels (including
+their LOD buffers) against a fresh bake without overwriting them.
 
 ## License
 

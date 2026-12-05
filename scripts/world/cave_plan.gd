@@ -704,13 +704,26 @@ static func _scaled_spots(source: Array) -> Array:
 	return out
 
 
+const PlanData = preload("res://scripts/world/cave_plan_data.gd")
+const BAKED_PLAN := "res://assets/world/cave/hollow_plan.res"
+static var _baked: PlanData
 static var _raster := PackedInt32Array()
-static var _cols := 0
-static var _rows := 0
+static var _cols := ceili(BOUNDS.size.x / CELL)
+static var _rows := ceili(BOUNDS.size.y / CELL)
 static var _doors: Array = []
 static var _room_doors: Array = []
 ## `den id -> den_members()`, built on first ask.
 static var _crowds: Dictionary = {}
+
+
+static func _plan_data() -> PlanData:
+	if _baked == null:
+		_baked = load(BAKED_PLAN) as PlanData
+	return _baked
+
+
+static func has_baked_skin(id: String) -> bool:
+	return id in _plan_data().sealed_rooms
 
 
 # --- the plan ------------------------------------------------------------------
@@ -753,8 +766,21 @@ static func den_members(den: Dictionary) -> Array:
 		return _crowds[key]
 	var authored: Array = den["members"]
 	var out: Array = authored.duplicate()
-	var index := room_index(str(den["room"]))
+	var melee := _crowdable(authored)
+	var extra: PackedVector3Array = _plan_data().extra_posts[key]
+	for i in extra.size():
+		var source: Dictionary = melee[i % melee.size()]
+		out.append({"species": source["species"], "at": extra[i], "face": source["face"]})
 	_crowds[key] = out
+	return out
+
+
+## Offline source for tools/bake_cave_plan.gd. The fight never runs the
+## full-plan maximin search to find the floor's static keep-outs.
+static func bake_extra_posts(den: Dictionary) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var authored: Array = den["members"]
+	var index := room_index(str(den["room"]))
 	if index < 0 or authored.is_empty():
 		return out
 	var melee := _crowdable(authored)
@@ -784,7 +810,7 @@ static func den_members(den: Dictionary) -> Array:
 	gaps.fill(INF)
 	for row in authored:
 		_narrow(gaps, spots, row["at"])
-	var want := melee.size() * den_crowd(den) + (authored.size() - melee.size())
+	var want := melee.size() * (den_crowd(den) - 1)
 	while out.size() < want:
 		var best := -1
 		for spot_index in spots.size():
@@ -792,9 +818,8 @@ static func den_members(den: Dictionary) -> Array:
 				best = spot_index
 		if best < 0 or gaps[best] < CROWD_SPACING:
 			break
-		var source: Dictionary = melee[(out.size() - authored.size()) % melee.size()]
 		var at := Vector3(spots[best].x, 0.0, spots[best].y)
-		out.append({"species": source["species"], "at": at, "face": source["face"]})
+		out.append(at)
 		_narrow(gaps, spots, at)
 	return out
 
@@ -859,21 +884,23 @@ static func wall_point(room_id: String, side: String, along: float) -> Dictionar
 # --- the raster ------------------------------------------------------------------
 
 ## Every half-metre cell of `BOUNDS`, row by row: the index of the room whose floor
-## it is, or -1 for rock. Built once from `ROOMS`; every room's edges sit on the
-## grid, so a cell is wholly floor or wholly rock.
+## it is, or -1 for rock. Baked from `ROOMS`; every room's edges sit on the grid.
 static func raster() -> PackedInt32Array:
-	if not _raster.is_empty():
-		return _raster
-	_cols = int(ceil(BOUNDS.size.x / CELL))
-	_rows = int(ceil(BOUNDS.size.y / CELL))
-	_raster.resize(_cols * _rows)
-	_raster.fill(-1)
+	if _raster.is_empty():
+		_raster = _plan_data().cells
+	return _raster
+
+
+static func bake_cells() -> PackedInt32Array:
+	var grid := PackedInt32Array()
+	grid.resize(_cols * _rows)
+	grid.fill(-1)
 	for index in ROOMS.size():
 		var cells := _cells_of(ROOMS[index]["rect"])
 		for z in range(cells.position.y, cells.end.y):
 			for x in range(cells.position.x, cells.end.x):
-				_raster[z * _cols + x] = index
-	return _raster
+				grid[z * _cols + x] = index
+	return grid
 
 
 ## A room's rectangle in cells, clipped to the raster.
@@ -887,16 +914,16 @@ static func _cells_of(rect: Rect2) -> Rect2i:
 
 ## A room's rectangle in raster cells.
 static func cells_of(rect: Rect2) -> Rect2i:
-	raster()
 	return _cells_of(rect)
 
 
 ## The room whose floor a raster cell is, or -1 for rock (off the raster is rock).
 static func cell_room(x: int, z: int) -> int:
-	var grid := raster()
+	if _raster.is_empty():
+		raster()
 	if x < 0 or z < 0 or x >= _cols or z >= _rows:
 		return -1
-	return grid[z * _cols + x]
+	return _raster[z * _cols + x]
 
 
 ## A raster lattice point - a cell's corner - in the cave's frame (x/z).

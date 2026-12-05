@@ -22,6 +22,8 @@ func _check(ok: bool, message: String) -> void:
 func _run() -> void:
 	rig = Ranger.new()
 	root.add_child(rig)
+	_check_patterns("xbow_heavy", false) # reward first, then the gallery
+	_check_patterns("sword_short", true) # gallery first, then a ground drop
 	for id: String in State.ITEMS:
 		var exhibit := Exhibits.build(id)
 		_check(exhibit != null, id + ": missing exhibit")
@@ -44,6 +46,27 @@ func _run() -> void:
 	await process_frame
 	print("ARMORY_EXHIBITS_REGRESSION failures=%d" % failures)
 	quit(int(failures != 0))
+
+# Either consumer may load the per-ID asset first. Both use its original
+# material resources; overrides and the rack's fork remain independent.
+func _check_patterns(id: String, rack_first: bool) -> void:
+	var row: Dictionary = State.ITEMS[id]
+	var first := Exhibits.build_hand(id, row, rack_first) as MeshInstance3D
+	var other := Exhibits.build_hand(id, row, not rack_first) as MeshInstance3D
+	var repeat := Exhibits.build_hand(id, row, rack_first) as MeshInstance3D
+	var rack := first if rack_first else other
+	var loose := other if rack_first else first
+	_check(first != repeat and first.mesh == repeat.mesh, id + ": repeated hand rebuilt instead of instancing")
+	_check(rack.mesh != loose.mesh and rack.mesh.get_surface_count() == loose.mesh.get_surface_count() + 1, id + ": fork leaked or lost")
+	for s in loose.mesh.get_surface_count():
+		_check(rack.mesh.surface_get_material(s) == loose.mesh.surface_get_material(s), id + ": the authored forms no longer share their paint")
+	var paint := StandardMaterial3D.new()
+	first.set_surface_override_material(0, paint)
+	_check(first.get_active_material(0) == paint and repeat.get_active_material(0) == repeat.mesh.surface_get_material(0), id + ": display override escaped its instance")
+	first.set_surface_override_material(0, null)
+	first.free()
+	other.free()
+	repeat.free()
 
 func _static_vertices(n: Node, parent: Transform3D, bounds: Array[Vector3], id: String) -> void:
 	_check(n.get_class() in ["Node3D", "MeshInstance3D"] and n.get_script() == null, id + ": live or non-model component " + n.get_class())
@@ -170,7 +193,7 @@ func _sample(node: Node3D, parent: Transform3D, result: Dictionary, buffer: Pack
 func _measure(mesh: Mesh, s: int, mat: Material, at: Transform3D, book: Dictionary) -> void:
 	var key := "default"
 	if mat is StandardMaterial3D:
-		key = "%s/%.2f/%.2f/%s" % [mat.albedo_color.to_html(), mat.metallic, mat.roughness, mat.emission_enabled]
+		key = "%s/%.2f/%.2f/%s/%d" % [mat.albedo_color.to_html(), mat.metallic, mat.roughness, mat.emission_enabled, mat.shading_mode]
 	elif mat is ShaderMaterial:
 		key = mat.shader.resource_path
 	if not book.has(key):

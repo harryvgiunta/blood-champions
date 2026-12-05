@@ -7,6 +7,7 @@ extends RefCounted
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const Save = preload("res://scripts/save_file.gd")
 const QM = preload("res://scripts/warband/armory_quartermaster.gd")
+const PRACTICE_TARGETS := ["PracticeHide", "PracticeStraw"]
 const ITEM := "armory_item:"
 const FIELD := "field_armory_item:"
 const MOVED := "Stand beside the exhibit in your living body."
@@ -14,10 +15,8 @@ const MOVED := "Stand beside the exhibit in your living body."
 var sequence := 0
 var world_tag := 0 # delivered by the host after field_ready on this world
 var pending := {} # guest: its own deliberate G, never a command to buy from the host
-var visits := {} # host: peer -> one unspent, unpredictable stand challenge
+var offers := {} # host: peer -> one unspent, unpredictable stand challenge
 var seen := {} # high-water mark, not an ever-growing receipt book
-var cut := {} # merc -> host tick; a delayed pre-door snapshot cannot undo a door
-var room_ready := false
 
 func _gallery(s):
 	var town = s.world.get("town") if is_instance_valid(s.world) else null
@@ -38,7 +37,7 @@ func _present(s, peer: int, actor, service: String) -> bool:
 	var d = s.world.roguelite
 	if service.begins_with(FIELD):
 		return Weapons.has(_item(service)) and d != null and d.run_active and d.at_field_armorer(actor)
-	return not service.is_empty() and (d == null or not d.run_active) \
+	return (service == "armory_book" or service.begins_with(ITEM)) and (d == null or not d.run_active) \
 		and gallery.can_use(actor, service)
 
 func _field(s) -> Vector2i:
@@ -78,16 +77,9 @@ func _reply(s, peer: int, n: int, ok: bool, message: String) -> void:
 		s.send_roguelite_to(peer, {"t": "armory_result", "world": s.world.get_instance_id(), "n": n, "ok": ok, "message": message})
 
 func _perform(s, peer: int, actor, service: String, n: int) -> void:
-	var gallery = _gallery(s)
 	var town = s.world.town
 	var result: Dictionary
 	match service:
-		"armory_enter", "armory_exit":
-			if not gallery.travel(actor, service):
-				_reply(s, peer, n, false, MOVED)
-				return
-			s.send_roguelite_event(_arrival(s, actor))
-			_reply(s, peer, n, true, "Entered the Armory." if service == "armory_enter" else "Left the Armory.")
 		"armory_book":
 			if peer == 1: town._open_forge("abilities")
 			_reply(s, peer, n, true, "The Ability Book.")
@@ -117,7 +109,7 @@ func request(s, peer: int, packet: Dictionary) -> void:
 	if packet.t == "armory_use":
 		if n <= int(seen.get(peer, 0)): return
 		seen[peer] = n
-		visits.erase(peer)
+		offers.erase(peer)
 		var service: String = packet.service if packet.get("service") is String else ""
 		if service.length() > 96 or not packet.get("field") is Vector2i or packet.field != _field(s) \
 				or not packet.get("merc") is int or not _present(s, peer, actor, service) \
@@ -136,12 +128,12 @@ func request(s, peer: int, packet: Dictionary) -> void:
 			return
 		var ticket := {"n": n, "peer": peer, "merc": s.controller.merc_of(actor), "service": service,
 			"world": s.world.get_instance_id(), "field": _field(s), "salt": Crypto.new().generate_random_bytes(20)}
-		visits[peer] = ticket
+		offers[peer] = ticket
 		s.send_roguelite_to(peer, {"t": "armory_offer", "ticket": ticket})
 	elif packet.t == "armory_receipt":
-		var ticket: Dictionary = visits.get(peer, {})
+		var ticket: Dictionary = offers.get(peer, {})
 		if ticket.is_empty() or ticket.n != n: return
-		visits.erase(peer) # consume before any callbacks, even on refusal
+		offers.erase(peer) # consume before any callbacks, even on refusal
 		if ticket.field != _field(s) or not _present(s, peer, actor, ticket.service) \
 				or not actor.authoritative or s.controller.merc_of(actor) != ticket.merc \
 				or not packet.get("proof") is PackedByteArray or packet.proof.size() != Save.TAG_BYTES \
@@ -208,47 +200,23 @@ func event(s, packet: Dictionary) -> void:
 					and _present(s, s.controller.local_peer_id, s.controller.active_body(), order.service):
 				s.world.town._open_forge("abilities")
 			_notice(s, str(order.get("reason", packet.message)))
-		"armory_arrival":
-			var gallery = _gallery(s)
-			if packet.get("world") != world_tag or gallery == null or s.controller == null or s.world.roguelite.run_active: return
-			if gallery.contains(packet.at):
-				gallery.prepare_room()
-				room_ready = true
-			var actor = s.controller.body_of(int(packet.merc))
-			if actor != null:
-				cut[packet.merc] = packet.tick
-				gallery.sync_arrival(actor, packet.at, packet.yaw)
 		"armory_dummy":
 			var gallery = _gallery(s)
-			if sees_room(s, s.controller.local_peer_id) and packet.get("dummy") in ["PracticeHide", "PracticeStraw"]:
+			if gallery != null and packet.get("world") == world_tag and packet.get("dummy") in PRACTICE_TARGETS:
 				var dummy = gallery.get_node_or_null(str(packet.dummy))
-				if dummy != null: dummy.show_practice_hit(packet.direction, packet.strength)
+				if dummy != null: dummy.apply_practice_receipt(packet)
 
-func _arrival(s, actor) -> Dictionary:
-	return {"t": "armory_arrival", "world": s.world.get_instance_id(), "merc": s.controller.merc_of(actor),
-		"at": actor.global_position, "yaw": actor.rig.global_rotation.y, "tick": Engine.get_physics_frames()}
-
-func sees_room(s, peer: int) -> bool:
-	if s.controller == null: return false
-	var actor = s.controller.body_for_peer(peer)
+## A field-ready guest sees the current meters without a fake impact. Normal
+## reliable hit/expiry receipts carry the same revision and absolute value.
+func send_dummy_meters(s, peer: int) -> void:
 	var gallery = _gallery(s)
-	return is_instance_valid(actor) and gallery != null and gallery.contains(actor.global_position)
+	for fixture: String in PRACTICE_TARGETS:
+		var dummy = gallery.get_node_or_null(fixture)
+		if dummy != null:
+			s.send_roguelite_to(peer, dummy.practice_meter_packet(s.world.get_instance_id()))
 
 func field_ready(s, peer: int) -> void:
 	var gallery = _gallery(s)
 	if gallery == null: return
 	s.send_roguelite_to(peer, {"t": "armory_field", "world": s.world.get_instance_id()})
-	for actor in s.controller.bodies():
-		if is_instance_valid(actor) and gallery.contains(actor.global_position):
-			s.send_roguelite_to(peer, _arrival(s, actor))
-
-## Field-ready and travel RPCs are reliable; snapshots are not ordered with
-## them. Even the *first* interior pose of a late join has physical ground.
-func accept_pose(s, merc: int, tick: int, point: Vector3) -> bool:
-	if tick <= int(cut.get(merc, -1)): return false
-	if not room_ready:
-		var gallery = _gallery(s)
-		if gallery != null and gallery.contains(point):
-			gallery.prepare_room()
-			room_ready = true
-	return true
+	send_dummy_meters(s, peer)

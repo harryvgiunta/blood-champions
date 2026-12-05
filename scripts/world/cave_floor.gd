@@ -49,6 +49,7 @@ const KNOB := 0.11
 const PIT_DEEP := 1.35
 const HUMP_HIGH := 0.9
 const PIT_PER := 46.0
+const MAX_PATCH_REACH := 4.4
 ## A pit in a way out is smaller and shallower than one in a hall.
 const WAY_SCALE := 0.72
 ## How flat the ground is dressed round a landing or a piece of the plan, how far
@@ -82,12 +83,8 @@ static var _knobs: FastNoiseLite = null
 ## Bucket point -> the features a height there has to read.
 static var _features: Dictionary = {}
 static var _pads: Dictionary = {}
-## Every pad as filed, for the clearance test the basins are cut against.
-static var _pads_flat: Array = []
 ## Pads waiting for their ground to be read (`_file_pads`).
 static var _level: Array = []
-## Point kept off the pits: `[centre, reach]`, a den's own posts and the ropes.
-static var _kept: Array = []
 static var _grids: Dictionary = {}
 static var _meshes: Dictionary = {}
 static var _contact_shapes: Dictionary[int, Array] = {}
@@ -290,17 +287,17 @@ static func _build() -> void:
 	_knobs = _noise(9133, 0.31, 2)
 	_features.clear()
 	_pads.clear()
-	_pads_flat.clear()
 	_level.clear()
-	_kept.clear()
+	# Temporary broad phase for basin rejection, not part of the height field.
+	var keep := {}
 	_place_pads()
-	_place_kept()
+	_place_kept(keep)
 	# A pad dresses its ground to the height under its own middle, read before
 	# anything is dressed; and it is filed before the basins are cut, so no pit
 	# opens under a landing, a light, a prop or a pool.
-	_file_pads()
+	_file_pads(keep)
 	for index in Layout.ROOMS.size():
-		_scatter(index)
+		_scatter(index, keep)
 
 
 ## Everything the plan stands on the floor is dressed flat: a shaft's ring and its
@@ -334,19 +331,19 @@ static func _place_pads() -> void:
 
 
 ## What no basin may swallow: the posts a den's bodies stand on, and the ropes.
-static func _place_kept() -> void:
+static func _place_kept(keep: Dictionary) -> void:
 	for den in Layout.DENS:
 		for post in Layout.den_members(den):
 			var at: Vector3 = post["at"]
-			_kept.append([Vector2(at.x, at.z), KEEP_CLEAR])
+			_keep_clear(keep, Vector2(at.x, at.z), KEEP_CLEAR)
 	for entry in Layout.LANDINGS:
 		var rope: Vector3 = entry["rope"]
-		_kept.append([Vector2(rope.x, rope.z), KEEP_CLEAR])
+		_keep_clear(keep, Vector2(rope.x, rope.z), KEEP_CLEAR)
 
 
 ## The basins and the mounds over one room's floor: half of them hollow, none of
 ## them under a den's post, a rope, a landing, a light or a prop.
-static func _scatter(index: int) -> void:
+static func _scatter(index: int, keep: Dictionary) -> void:
 	var room: Dictionary = Layout.ROOMS[index]
 	var rect: Rect2 = room["rect"]
 	var inner := rect.grow(-1.7)
@@ -359,27 +356,31 @@ static func _scatter(index: int) -> void:
 	for patch in int(rect.get_area() / PIT_PER):
 		var p := Vector2(rng.randf_range(inner.position.x, inner.end.x),
 			rng.randf_range(inner.position.y, inner.end.y))
-		var reach: float = minf(rng.randf_range(1.9, 4.4), narrow * 0.34)
+		var reach: float = minf(rng.randf_range(1.9, MAX_PATCH_REACH), narrow * 0.34)
 		var deep: float = minf(rng.randf_range(0.45, PIT_DEEP), reach * 0.45)
 		if way:
 			reach *= WAY_SCALE
 			deep = minf(deep * WAY_SCALE, 0.6)
-		if reach < 1.1 or not _open_for(p, reach):
+		if reach < 1.1 or not _open_for(keep, p, reach):
 			continue
 		var hollow := rng.randf() < 0.62
 		_add(_features, [PIT if hollow else HUMP, p.x, p.y, reach, reach,
 			deep if hollow else minf(deep * 0.66, HUMP_HIGH), 0])
 
 
-## Whether a patch of this reach may be cut at a point: clear of everything the
-## floor is dressed for, of every post a body starts on and of the ropes.
-static func _open_for(p: Vector2, reach: float) -> bool:
-	for f in _pads_flat:
-		if p.distance_to(Vector2(f[PX], f[PZ])) < reach + maxf(float(f[RX]), float(f[RZ])) + 0.8:
-			return false
-	for entry in _kept:
-		if p.distance_to(entry[0]) < reach + float(entry[1]):
-			return false
+## Index every bucket that could meet this exclusion, even for the widest
+## basin centred in a neighbouring room. The exact test (including the pad's
+## extra margin) still decides whether to consume the next RNG draw.
+static func _keep_clear(keep: Dictionary, point: Vector2, radius: float, margin: float = 0.0) -> void:
+	_file_in_buckets(keep, [point, radius, margin], point.x, point.y, MAX_PATCH_REACH + radius + margin)
+
+
+static func _open_for(keep: Dictionary, p: Vector2, reach: float) -> bool:
+	var nearby = keep.get(Vector2i(floori(p.x / BUCKET), floori(p.y / BUCKET)))
+	if nearby != null:
+		for entry in nearby:
+			if p.distance_to(entry[0]) < reach + float(entry[1]) + float(entry[2]):
+				return false
 	return true
 
 
@@ -392,27 +393,31 @@ static func _pad(p: Vector2, reach: Vector2, drop: float, square: bool) -> void:
 ## File every pad at the height of the ground under its own middle, `drop` under
 ## it: a pool's pan is cut below the floor round it, everything else is dressed to
 ## the floor itself.
-static func _file_pads() -> void:
+static func _file_pads(keep: Dictionary) -> void:
 	for entry in _level:
 		var p: Vector2 = entry[0]
 		var reach: Vector2 = entry[1]
 		var f := [PAD, p.x, p.y, reach.x, reach.y, _base(p.x, p.y) - float(entry[2]),
 			1 if bool(entry[3]) else 0]
 		_add(_pads, f)
-		_pads_flat.append(f)
+		_keep_clear(keep, p, maxf(reach.x, reach.y), 0.8)
 	_level.clear()
 
 
 static func _add(source: Dictionary, f: Array) -> void:
 	var reach := maxf(float(f[RX]), float(f[RZ]))
-	var from := Vector2i(floori((float(f[PX]) - reach) / BUCKET), floori((float(f[PZ]) - reach) / BUCKET))
-	var to := Vector2i(floori((float(f[PX]) + reach) / BUCKET), floori((float(f[PZ]) + reach) / BUCKET))
+	_file_in_buckets(source, f, float(f[PX]), float(f[PZ]), reach)
+
+
+static func _file_in_buckets(source: Dictionary, entry: Array, x_at: float, z_at: float, reach: float) -> void:
+	var from := Vector2i(floori((x_at - reach) / BUCKET), floori((z_at - reach) / BUCKET))
+	var to := Vector2i(floori((x_at + reach) / BUCKET), floori((z_at + reach) / BUCKET))
 	for z in range(from.y, to.y + 1):
 		for x in range(from.x, to.x + 1):
 			var key := Vector2i(x, z)
 			if not source.has(key):
 				source[key] = []
-			(source[key] as Array).append(f)
+			(source[key] as Array).append(entry)
 
 
 ## Props whose feet are not on the floor at all: they hang from the roof.

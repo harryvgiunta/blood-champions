@@ -323,6 +323,8 @@ var total_kills := 0
 var keys_earned := 0
 var draft_offers: Dictionary = {} # serial -> {peer_id: Array[String]}
 var shop_wares: Dictionary = {}   # serial -> Array[Dictionary]
+var _focused_detail: Props.ItemDetail
+var _focus_cover := PhysicsRayQueryParameters3D.new()
 ## The recruiter's board each stop stood: serial -> Array[Dictionary] of
 ## `RecruitCatalog.offer` rows. Rolled with the stall's rack, on the level load.
 var recruit_board: Dictionary = {} # serial -> Array[Dictionary]
@@ -422,6 +424,10 @@ var _chest_kills := 0
 ## The shared clear has its own remainder; personal scraps follow the runner,
 ## not a transient peer number. Two one-gold kills at half rate pay one coin.
 var _gold_remainder: Dictionary = {}
+## One synchronous powder chain can kill a crowd. Keep every killer's scaled
+## receipt, but seal the purse file and send the resulting field state once.
+var _blast_gold := -1
+var _blast_casualty := false
 var _client := false
 ## `{peer: seconds}` - how long each run body has been standing outside the island's
 ## fight ring. Cleared the frame the body comes back in.
@@ -436,6 +442,8 @@ var _outside_notice := 0.0
 func setup(world_node: Node3D) -> void:
 	world = world_node
 	_client = bool(world.get("_client")) if world != null else false
+	_warm_every_crowd()
+	DevilScript.poll_creatures()
 	field_relics = FieldRelics.new()
 	field_relics.name = "FieldRelics"
 	add_child(field_relics)
@@ -648,25 +656,24 @@ func _begin_island(new_biome: String, field: Array = []) -> void:
 	state_changed.emit()
 
 
-## Ask for every creature this run's gates can field, on the first tick the world
-## stands.
-## A species' GLB is 87-327 ms to load on the owner's machine and 0.1 ms to
-## instantiate, so a wave that met them one at a time paid a hitch per species in
-## the middle of the fight - and paid it again on every island, because a scene
-## whose last body had died fell out of the cache. The ask is a worker thread's
-## (`devil_mob_visual.gd`), so the town opens on the frame it always did and
-## `tick` collects the scenes as they land, long before a body needs one.
+## First the opening wood (melee, bow and caster can all share a skin), then
+## the demon pool in table order. Never walk the admin catalogue or instantiate
+## a body to discover its resources. Boss-only rows follow their faction.
 func _warm_every_crowd() -> void:
-	var ids: Array = []
+	const WatcherVisual = preload("res://scripts/warband/watcher_visual.gd")
+	if _crowd_asked:
+		return
+	_crowd_asked = true
 	for faction in FACTIONS:
-		for row in FACTIONS[faction]:
-			if str(row.get("kind", "")) == "devil":
-				ids.append(str(row.get("species", "")))
-		var boss: Dictionary = BOSSES.get(str(faction), {})
-		if str(boss.get("kind", "")) == "devil":
-			ids.append(str(boss.get("species", "")))
-	if not ids.is_empty():
-		DevilScript.warm_creatures(ids)
+		var devils: Array[String] = []
+		for row: Dictionary in FACTIONS[faction] + [BOSSES.get(faction, {})]:
+			var species := str(row.get("species", ""))
+			match str(row.get("kind", "")):
+				"watcher", "archer", "caster":
+					if WatcherVisual.SPECIES.has(species):
+						DevilScript.Visual.warm_fitted(WatcherVisual.SPECIES[species])
+				"devil": devils.append(species)
+		DevilScript.warm_creatures(devils)
 
 
 ## Begin the level the run's counters currently name. A combat level rolls its
@@ -907,12 +914,8 @@ func _move_party_in(field: Array) -> void:
 		# The seat to return to is the campaign's, saved on the first island and
 		# never overwritten by an island post on the way through.
 		if not _saved.has(body):
-			var return_at: Vector3 = body.global_position
-			var town = world.get("town") if is_instance_valid(world) else null
-			if is_instance_valid(town) and is_instance_valid(town.armory) and town.armory.contains(return_at):
-				return_at = town.armory.return_point()
 			_saved[body] = {
-				"position": return_at,
+				"position": body.global_position,
 				"bounds": _num(body, "bounds", 31.5),
 				"mask": int(body.combat.target_mask) if body.combat != null else 2,
 				"weapon": str(body.rig.get("weapon")) if body.get("rig") != null else "",
@@ -1161,10 +1164,8 @@ func _worn_armor(run) -> Dictionary:
 	return worn
 
 
-## The piece leaving the chest: up out of the lid, a beat hanging with its name
-## over it, then into the body that opened the chest. Presentation only - the
-## piece is already on the run when this is called - and a guest draws the same
-## pop from the host's `armor` event.
+## The catalog piece leaving the chest. Presentation only: it is already worn,
+## and guests draw the same flight from the host's `armor` event.
 func _pop_armor(piece: Dictionary, from: Vector3, run) -> void:
 	var to := from
 	var hover := from + Vector3.UP * 1.35
@@ -1177,8 +1178,7 @@ func _pop_armor(piece: Dictionary, from: Vector3, run) -> void:
 		if toward.length_squared() > 0.001:
 			hover += toward.normalized() * 0.35
 	ProcFx.loot_pop(stage if is_instance_valid(stage) else world,
-		from + Vector3.UP * 0.72, hover, to, ArmorLoot.title_of(piece),
-		ArmorLoot.detail_of(piece), ArmorLoot.colour_of(piece))
+		from + Vector3.UP * 0.72, hover, to, str(piece.get("item_id", "")), ArmorLoot.colour_of(piece))
 
 
 ## TAB inside a run. The campaign's swap is a roster verb; an arena run's swap is
@@ -1258,12 +1258,9 @@ func _sync_worn_pair(run, slot: String) -> void:
 # --- the frame -------------------------------------------------------------
 
 func tick(delta: float) -> void:
-	# The crowds are asked for on the first tick the world stands - in the town,
-	# seconds before a run - and collected a scene a frame while this frame is
-	# being drawn (`devil_mob_visual.gd`). Both are a flag read once nothing is in
-	# flight, and neither ever blocks on a file.
+	# Drain in town and on guests, before either early return. A caller that
+	# drives the director without setup still gets the same one-time plan.
 	if not _crowd_asked:
-		_crowd_asked = true
 		_warm_every_crowd()
 	DevilScript.poll_creatures()
 	if practice != null: practice.step(delta)
@@ -2135,6 +2132,7 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	if not _mob_specs.has(id):
 		return
 	var spec: Dictionary = _mob_specs.get(id, {})
+	_mob_specs.erase(id)
 	if elite_rites != null: elite_rites.forget(enemy)
 	for key: String in _fire_live.keys():
 		var event: Dictionary = _fire_live[key][0]
@@ -2143,7 +2141,6 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 			event.cue = "cancel"
 			_broadcast(event)
 			_fire_live.erase(key)
-	_mob_specs.erase(id)
 	_mob_events.erase(str(enemy.name))
 	var blood := str(spec.get("kind", "")) == Brood.KIND
 	if blood:
@@ -2162,7 +2159,7 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	var gain := ceili(maxf(1.0, float(reward)) * 2.5)
 	if blood:
 		gain = 1 if reward > 0 and enemy.state != "BURST" else 0
-	_earn_gold(gain, killer)
+	_earn_gold(gain, killer, true)
 	# The boss is the only thing in the game that pays unlock keys. Every tenth
 	# level, one more weapon can be earned; an elite pays gold and nothing else.
 	if bool(spec.get("boss", false)):
@@ -2182,10 +2179,29 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 		if _chest_kills >= rhythm:
 			_chest_kills = 0
 			_spawn_wild_chest((enemy as Node3D).global_position)
+	if _blast_gold >= 0:
+		_blast_casualty = true
+		return
 	state_changed.emit()
 	# The living count and the purse are on the state: a kill is exactly the
 	# moment a guest's plate has to hear about them.
 	_broadcast_state()
+
+
+func begin_blast_rewards() -> void:
+	_blast_gold = 0
+	_blast_casualty = false
+
+
+func end_blast_rewards() -> void:
+	var payment := _blast_gold
+	var changed := _blast_casualty
+	_blast_gold = -1
+	_blast_casualty = false
+	_award_gold(payment)
+	if changed and run_active:
+		state_changed.emit()
+		_broadcast_state()
 
 
 func _killer_of(enemy) -> Variant:
@@ -2214,7 +2230,7 @@ func _run_of_slot(last: int) -> Variant:
 
 ## An earn factor applies to income, never to a purchase or a landed-hit tithe.
 ## A shared receipt (such as the wave clear) uses the human party's mean.
-func _earn_gold(base: float, runner = null) -> int:
+func _earn_gold(base: float, runner = null, casualty := false) -> int:
 	if base <= 0.0 or _client:
 		return 0
 	var account := 0
@@ -2235,7 +2251,10 @@ func _earn_gold(base: float, runner = null) -> int:
 	var earned := base * maxf(0.0, factor) + float(_gold_remainder.get(account, 0.0))
 	var paid := floori(earned + 0.0000001)
 	_gold_remainder[account] = maxf(0.0, earned - paid)
-	_award_gold(paid)
+	if casualty and _blast_gold >= 0:
+		_blast_gold += paid
+	else:
+		_award_gold(paid)
 	return paid
 
 
@@ -2246,7 +2265,7 @@ func gold() -> int:
 	if _client:
 		return gold_mirror
 	if world != null and world.get("warband") != null:
-		return int(world.warband.gold())
+		return int(world.warband.gold()) + maxi(0, _blast_gold)
 	return 0
 
 
@@ -2315,6 +2334,7 @@ func _broadcast_prop(node: Node3D, kind: String, payload: Dictionary) -> void:
 
 
 func _clear_stage_props() -> void:
+	clear_item_focus()
 	if field_relics != null:
 		field_relics.clear_floor()
 	for prop in _props:
@@ -2789,6 +2809,7 @@ func _on_reward_owner_left(peer_id: int) -> void:
 		draft_offers.erase(serial)
 		if prop != null:
 			_broadcast({"t": "prop_gone", "serial": serial})
+			prop.hide()
 			prop.queue_free()
 		removed = true
 	if removed:
@@ -3101,26 +3122,80 @@ func prop_for_serial(serial: int) -> Node3D:
 
 
 func nearest_prop(at: Vector3, reach: float = INTERACT_REACH, actor = null) -> Node3D:
-	var best: Node3D = null
-	var best_distance := reach
-	for prop in _props:
-		if not is_instance_valid(prop):
+	return _resolve_prop(at, reach, actor, null, false)
+
+
+func clear_item_focus() -> void:
+	if is_instance_valid(_focused_detail):
+		_focused_detail.hide()
+	_focused_detail = null
+
+
+## Both the hint and the G press resolve the same object on THIS viewport. A
+## ray on an in-reach specimen outranks proximity; with no hit, G retains its
+## nearest-service/box behaviour but does not light a plaque behind the player.
+func _local_prop(actor, present: bool) -> Node3D:
+	if not run_active or _props.is_empty() or not is_instance_valid(actor) or not actor.alive or actor.downed \
+			or not is_instance_valid(world) or not is_instance_valid(world.controller) \
+			or world.controller.active_body() != actor:
+		clear_item_focus()
+		return null
+	return _resolve_prop(actor.global_position, INTERACT_REACH, actor, get_viewport().get_camera_3d(), present)
+
+
+func _resolve_prop(at: Vector3, reach: float, actor, camera: Camera3D, present: bool) -> Node3D:
+	var closest: Node3D
+	var closest_sq := reach * reach
+	var aimed: Node3D
+	var detail: Props.ItemDetail
+	var origin := Vector3.ZERO
+	var ray := Vector3.ZERO
+	var depth := INF
+	for prop: Node3D in _props:
+		if not is_instance_valid(prop) or prop.is_queued_for_deletion() or not prop.is_visible_in_tree():
 			continue
-		if actor != null and prop is Fortune and not prop.owns(actor, local_peer()):
+		var distance := prop.global_position.distance_squared_to(at)
+		if distance > reach * reach or (actor != null and prop is Fortune and not prop.owns(actor, local_peer())):
 			continue
-		var distance: float = (prop as Node3D).global_position.distance_to(at)
-		if distance <= best_distance:
-			best_distance = distance
-			best = prop
-	return best
+		if distance <= closest_sq:
+			closest_sq = distance
+			closest = prop
+		if camera == null or not prop.has_meta(&"item_details"):
+			continue
+		if ray == Vector3.ZERO:
+			var centre := camera.get_viewport().get_visible_rect().get_center()
+			origin = camera.project_ray_origin(centre)
+			ray = camera.project_ray_normal(centre)
+		for candidate: Props.ItemDetail in prop.get_meta(&"item_details"):
+			if not candidate.get_parent_node_3d().is_visible_in_tree():
+				continue # sold sample
+			var hit: Variant = candidate.bounds.intersects_ray(candidate.to_local(origin), candidate.global_basis.inverse() * ray)
+			if hit is Vector3:
+				var t := ray.dot(candidate.to_global(hit) - origin)
+				if t > camera.near and t < depth:
+					depth = t
+					aimed = prop
+					detail = candidate
+	if aimed != null:
+		_focus_cover.from = origin
+		_focus_cover.to = origin + ray * (depth - 0.01)
+		_focus_cover.collision_mask = 1 | 2 # world and hostiles, not the shoulder-view actor
+		if not camera.get_world_3d().direct_space_state.intersect_ray(_focus_cover).is_empty():
+			aimed = null
+			detail = null
+	if present and (not is_instance_valid(_focused_detail) or _focused_detail != detail):
+		clear_item_focus()
+		_focused_detail = detail
+		if detail != null:
+			detail.reveal()
+	return aimed if aimed != null else closest
 
 
 ## `G` on the island. True when the press belonged to the arena; the world's own
 ## loot, cages and town services are then never reached.
 func interact(actor) -> bool:
-	if not run_active or actor == null or not is_instance_valid(actor):
-		return false
-	var prop := nearest_prop((actor as Node3D).global_position, INTERACT_REACH, actor)
+	var prop := _local_prop(actor, false)
+	clear_item_focus()
 	if prop == null:
 		return false
 	var kind := Props.prop_kind(prop)
@@ -3204,9 +3279,9 @@ func interact(actor) -> bool:
 
 
 func prompt_line(actor) -> String:
-	if not run_active or actor == null or not is_instance_valid(actor):
+	var prop := _local_prop(actor, true)
+	if not run_active or not is_instance_valid(actor) or not actor.alive or actor.downed:
 		return ""
-	var prop := nearest_prop((actor as Node3D).global_position, INTERACT_REACH, actor)
 	if prop == null:
 		if shop_level or level_cleared:
 			return "Choose a gate." if _opened.has("chest") else "Claim your chest to reveal the exits."
@@ -3429,6 +3504,7 @@ func _release_if_spent(serial: int, fx_kind: String, prop: Node3D) -> bool:
 		_broadcast({"t": "prop_gone", "serial": serial, "fx": fx_kind})
 		if fx_kind == "chest":
 			ProcFx.ring(stage, prop.global_position, Color(1.0, 0.8, 0.4), 2.4)
+		prop.hide()
 		prop.queue_free()
 	if _owed_chests.erase(serial):
 		_reveal_gates_if_ready()
@@ -3436,7 +3512,7 @@ func _release_if_spent(serial: int, fx_kind: String, prop: Node3D) -> bool:
 
 
 ## The first lid still brings the downed party onto its feet, even when the
-## chooser steps away and finishes its plaques later.
+## chooser steps away and finishes its draft later.
 func _raise_on_first_chest(serial: int) -> void:
 	if _level_raised or not _owed_chests.has(serial):
 		return
@@ -3453,7 +3529,7 @@ func choose_draft(peer_id: int, serial: int, index: int) -> Dictionary:
 	if _client:
 		var offered := _offers_for(serial, peer_id)
 		if index < 0 or index >= offered.size():
-			return {"ok": false, "message": "That plaque has faded.", "offers": []}
+			return {"ok": false, "message": "That offer has faded.", "offers": []}
 		send_request({"t": "choose", "serial": serial, "index": index, "id": str(offered[index])})
 		return {"ok": true, "message": "Sent to the host."}
 	var prop: Node3D = _props_by_serial.get(serial)
@@ -3463,7 +3539,7 @@ func choose_draft(peer_id: int, serial: int, index: int) -> Dictionary:
 		return {"ok": false, "message": "Open your own chest and stay beside it to choose.", "offers": []}
 	var offers := _offers_for(serial, peer_id)
 	if index < 0 or index >= offers.size():
-		return _refresh_refused_choice(peer_id, serial, "That plaque is no longer on the chest.")
+		return _refresh_refused_choice(peer_id, serial, "That reward is no longer on the chest.")
 	var run = players.get(peer_id)
 	if run == null or not is_instance_valid(run):
 		return {"ok": false, "message": "That body is not in this run."}
@@ -3499,7 +3575,7 @@ func _can_choose(peer: int, serial: int, prop: Node3D) -> bool:
 		and run.body.global_position.distance_to(prop.global_position) <= INTERACT_REACH + 1.0
 
 
-## Gear or a stack may have changed while the plaques were in the air. Keep
+## Gear or a stack may have changed while the rewards were in the air. Keep
 ## the remaining genuine choices. An entirely exhausted chest cannot hold a
 ## party on an otherwise cleared floor, or pay gold a second time.
 func _refresh_refused_choice(peer: int, serial: int, message: String) -> Dictionary:
@@ -3795,6 +3871,9 @@ func _record_sale(ware: Dictionary, merc: int, buyer: String) -> void:
 
 
 func _refresh_shop_board(serial: int) -> void:
+	var shop := prop_for_serial(serial)
+	if shop != null:
+		Props.update_stock(shop, shop_wares[serial])
 	var hud = world.get("roguelite_hud")
 	if is_instance_valid(hud) and hud.has_method("refresh_shop"):
 		hud.refresh_shop(serial, shop_wares[serial])
@@ -4731,7 +4810,7 @@ func _broadcast(event: Dictionary) -> void:
 
 
 func _broadcast_state() -> void:
-	# A late join must see the same exit state as the player who claimed the last plaque.
+	# A late join must see the same exit state as the player who claimed the last reward.
 	_broadcast({"t": "state", "seed": run_seed, "island": stage_index + 1,
 		"stage": stage_index + 1, "level": level, "wave": wave,
 		"levels_per_island": LEVELS_PER_ISLAND, "biome": biome_id,
@@ -4815,7 +4894,7 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 			var offers := _offers_for(serial, peer_id)
 			var answer: Dictionary
 			if index < 0 or index >= offers.size() or str(request.get("id", "")) != str(offers[index]):
-				answer = _refresh_refused_choice(peer_id, serial, "Read the remaining plaques.")
+				answer = _refresh_refused_choice(peer_id, serial, "Choose one of the remaining rewards.")
 			else:
 				answer = choose_draft(peer_id, serial, index)
 			_reply_to_draft(peer_id, serial, answer)
@@ -4863,7 +4942,7 @@ func _use_serial(serial: int, actor, peer_id: int = 1) -> void:
 ## Guest: a reliable event from the host.
 func apply_event(event: Dictionary) -> void:
 	match str(event.get("t", "")):
-		"armory_field", "armory_offer", "armory_result", "armory_arrival", "armory_dummy":
+		"armory_field", "armory_offer", "armory_result", "armory_dummy":
 			var session = _session()
 			if _client and session != null: session.armory_wire.event(session, event)
 		"practice":
@@ -5087,8 +5166,8 @@ func _apply_prop_gone(event: Dictionary) -> void:
 	_opened[serial] = true
 	_props_by_serial.erase(serial)
 	_props.erase(prop)
-	if prop != null and is_instance_valid(prop):
-		prop.queue_free()
+	prop.hide()
+	prop.queue_free()
 	var kind := str(event.get("fx", ""))
 	if is_instance_valid(stage):
 		match kind:
@@ -5571,6 +5650,7 @@ func _clear_props_of(kind: String) -> int:
 		shop_wares.erase(serial)
 		recruit_board.erase(serial)
 		_broadcast({"t": "prop_gone", "serial": serial})
+		(prop as Node3D).hide()
 		(prop as Node).queue_free()
 		removed += 1
 	return removed

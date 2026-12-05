@@ -5,17 +5,19 @@ extends Node3D
 signal selected(index: int)
 signal left
 
-const Plaque = preload("res://scripts/roguelite/world_draft_plaque.gd")
+const Offer = preload("res://scripts/roguelite/world_draft_offer.gd")
 const Chest = preload("res://scripts/roguelite/chest_visual.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const REVEAL := 0.42
 const STAGGER := 0.046
 const COLUMNS := 3
-const STEP := Vector2(2.76, 1.18)
+const STEP := Vector2(1.72, 1.30)
+const CAPTION_HEIGHT := 1.43
+const SIGHT_POINTS := [Vector2.ZERO, Vector2(-0.38, 0.32), Vector2(0.38, 0.32), Vector2(0.38, -0.32), Vector2(-0.38, -0.32)]
 
 var serial: int
-var cards: Array[Plaque] = []
-var highlighted := 0
+var exhibits: Array[Offer] = []
+var highlighted := -1
 var pending := false
 var _source: Node3D
 var _actor: Node3D
@@ -24,7 +26,11 @@ var _age := 0.0
 var _lid_height := 0.0
 var _pressed := -1
 var _closing := false
-var _owned_signs: Array[Node3D] = []
+var _key_index := 0
+var _using_pointer := false
+var _pointer := Vector2.INF
+var _chosen := -1
+var _caption := Transform3D.IDENTITY
 var _kind: String
 var _tier: String
 var _cover := PhysicsRayQueryParameters3D.new()
@@ -42,28 +48,25 @@ func build(director, source: Node3D, actor: Node3D, offers: Array, kind: String,
 	_lid_height = float(Chest.TOPS.get(Props.payload_of(source).get("style", "chest"), 0.91))
 	if model != null:
 		model.show_draft(true)
-	# Whose box this is already did its job at approach. Its old always-on-top
-	# nameplates mustn't paint over the actual, depth-tested signs in the fan.
-	for child in source.get_children():
-		if child is Node3D and child != model and child.visible and child.get_child_count() > 0 \
-				and child.get_child(0) is Sprite3D:
-			_owned_signs.append(child)
-			child.hide()
+	get_window().mouse_exited.connect(_pointer_left)
+	get_window().focus_exited.connect(_focus_lost)
 	_deal(offers)
 	_layout(0.0)
 
 
 func _deal(offers: Array) -> void:
-	for card in cards:
-		card.hide()
-		card.queue_free()
-	cards.clear()
+	_set_highlight(-1)
+	for exhibit in exhibits:
+		exhibit.hide()
+		exhibit.queue_free()
+	exhibits.clear()
 	for id in offers:
-		var card := Plaque.new()
-		card.build(str(id), _kind, _tier, cards.size(), offers.size())
-		add_child(card)
-		cards.append(card)
-	highlighted = 0
+		var exhibit := Offer.new()
+		exhibit.build(str(id), _kind, _tier, exhibits.size(), offers.size())
+		add_child(exhibit)
+		exhibits.append(exhibit)
+	_key_index = 0
+	_chosen = -1
 	_pressed = -1
 
 
@@ -97,27 +100,29 @@ func _process(delta: float) -> void:
 
 func _layout(delta: float) -> void:
 	var cam := get_viewport().get_camera_3d()
-	if not is_instance_valid(cam) or cards.is_empty():
+	if not is_instance_valid(cam) or exhibits.is_empty():
+		_set_highlight(-1)
 		hide()
 		return
 	var mouth := _source.global_position + Vector3.UP * _lid_height
 	var origin := mouth + Vector3.UP * 1.48
 	visible = not cam.is_position_behind(origin)
 	if not visible:
+		_set_highlight(-1)
 		return
 	var eye := cam.get_camera_transform()
 	var depth := -cam.to_local(origin).z
 	var rect := get_viewport().get_visible_rect()
-	var cols := mini(COLUMNS, cards.size())
-	var rows := ceili(float(cards.size()) / cols)
+	var cols := mini(COLUMNS, exhibits.size())
+	var rows := ceili(float(exhibits.size()) / cols)
 	# Fit an asymmetrical hand near the shoulder-view edge by growing INWARD,
 	# not by pinning a sign to a screen coordinate. The metre-scale cap also
 	# prevents distant signs following the camera or becoming enormous.
 	var projected := cam.unproject_position(origin)
 	var metre := cam.unproject_position(origin + eye.basis.x).distance_to(projected)
-	var hand_size := Vector2(cols * STEP.x, rows * STEP.y + 0.30)
+	var hand_size := Vector2(maxf(cols * STEP.x, Offer.PLATE_SIZE.x + 0.12), rows * STEP.y + CAPTION_HEIGHT + 0.24)
 	var s := minf(1.12, minf(rect.size.x * 0.82 / hand_size.x,
-		rect.size.y * 0.43 / hand_size.y) / maxf(1.0, metre))
+		rect.size.y * 0.51 / hand_size.y) / maxf(1.0, metre))
 	var half_hand := hand_size * (0.5 * metre * s)
 	var low := rect.position + rect.size * Vector2(0.04, 0.09) + half_hand
 	var high := rect.end - rect.size * Vector2(0.04, 0.21) - half_hand
@@ -125,22 +130,30 @@ func _layout(delta: float) -> void:
 	# Only make room for the outer leaves. An off-camera chest stays off-camera.
 	var shift := (safe - projected).limit_length(half_hand.length())
 	var centre := cam.project_position(projected + shift, maxf(cam.near, depth))
-	for i in cards.size():
-		var card := cards[i]
+	var models_y := CAPTION_HEIGHT * 0.5
+	_caption = Transform3D(eye.basis.scaled(Vector3.ONE * s),
+		centre + eye.basis.y * (models_y - rows * STEP.y * 0.5 - 0.28) * s)
+	for i in exhibits.size():
+		var exhibit := exhibits[i]
 		var row := floori(float(i) / cols)
-		var row_count := mini(cols, cards.size() - row * cols)
+		var row_count := mini(cols, exhibits.size() - row * cols)
 		var lane := float(i % cols) - (row_count - 1.0) * 0.5
 		var amount := clampf((_age - _delay(i)) / REVEAL, 0.0, 1.0)
 		var lifted := 1.0 - pow(1.0 - amount, 3.0)
-		var focus := lerpf(card.focus, float(i == highlighted), 1.0 - exp(-delta * 16.0))
-		var up := (float(rows - 1) * 0.5 - row) * STEP.y + absf(lane) * 0.14 + focus * 0.06
+		exhibit.focus = lerpf(exhibit.focus, float(i == highlighted), 1.0 - exp(-delta * 16.0))
+		var up := models_y + (float(rows - 1) * 0.5 - row) * STEP.y + absf(lane) * 0.08
 		var leaf := centre + eye.basis.x * (lane * STEP.x * s) + eye.basis.y * (up * s)
-		card.global_position = mouth.lerp(leaf, lifted) + eye.basis.z * (focus * 0.07 * s)
+		exhibit.global_position = mouth.lerp(leaf, lifted) + eye.basis.z * (exhibit.focus * 0.07 * s)
 		var cant := -lane * lerpf(0.30, 0.035, lifted)
 		var basis_3d := eye.basis.rotated(eye.basis.z, cant)
-		card.global_basis = basis_3d.scaled(Vector3.ONE * s * lerpf(0.03, 1.0, lifted) * (1.0 + focus * 0.025))
-		card.visible = amount > 0.001
-		card.light(focus, i == highlighted)
+		# A slow turn shows the relief of a shield or the edge of a blade. The
+		# picking box turns with its object; the inscription still faces the eye.
+		basis_3d = basis_3d.rotated(eye.basis.y, 0.24 * sin(_age * 0.85 + i))
+		exhibit.global_basis = basis_3d.scaled(Vector3.ONE * s * lerpf(0.03, 1.0, lifted) * (1.0 + exhibit.focus * 0.08))
+		exhibit.visible = amount > 0.001
+	# A stationary pointer can lose its object to cover, camera motion or a
+	# redeal. Test it against the finished layout, not yesterday's centres.
+	_refresh_focus()
 
 
 func _delay(index: int) -> float:
@@ -148,21 +161,22 @@ func _delay(index: int) -> float:
 
 
 func _ready_to_pick(index: int) -> bool:
-	return not _closing and not pending and visible and index >= 0 and index < cards.size() \
+	return not _closing and not pending and visible and index >= 0 and index < exhibits.size() \
 		and _age >= REVEAL + _delay(index)
 
 
-## Local viewport pixels; INF if the sign isn't pickable. Prefer its face
-## centre, then the other readable parts of that SAME face if shoulder cover
-## clips the centre. Not an alternate way to select a reward.
+## Local viewport pixels on this specimen, never its inscription. Prefer
+## its centre but allow an exposed edge if the shoulder covers the middle.
 func screen_point(index: int) -> Vector2:
 	if not _ready_to_pick(index):
 		return Vector2.INF
 	var cam := get_viewport().get_camera_3d()
 	if not is_instance_valid(cam):
 		return Vector2.INF
-	for spot: Vector2 in [Vector2.ZERO, Vector2(-0.8, 0.2), Vector2(0.8, 0.2), Vector2(0.7, -0.3), Vector2(-0.7, -0.3)]:
-		var at := cards[index].to_global(Vector3(spot.x, spot.y, 0))
+	var exhibit := exhibits[index]
+	var box := exhibit.pick_box
+	for spot: Vector2 in SIGHT_POINTS:
+		var at := exhibit.to_global(box.get_center() + Vector3(spot.x * box.size.x, spot.y * box.size.y, 0))
 		if cam.is_position_in_frustum(at):
 			var point := cam.unproject_position(at)
 			if _pick(point) == index:
@@ -172,26 +186,23 @@ func screen_point(index: int) -> Vector2:
 
 func _pick(point: Vector2) -> int:
 	var cam := get_viewport().get_camera_3d()
-	if not is_instance_valid(cam) or not get_viewport().get_visible_rect().has_point(point):
+	if not point.is_finite() or not is_instance_valid(cam) or not get_viewport().get_visible_rect().has_point(point):
 		return -1
 	var start := cam.project_ray_origin(point)
 	var ray := cam.project_ray_normal(point)
 	var nearest := INF
 	var best := -1
-	for i in cards.size():
+	for i in exhibits.size():
 		if not _ready_to_pick(i):
 			continue
-		var card := cards[i]
-		var normal := card.global_basis.z.normalized()
-		var denom := ray.dot(normal)
-		if denom >= -0.001:
+		var exhibit := exhibits[i]
+		var local_ray := exhibit.global_basis.inverse() * ray
+		var hit: Variant = exhibit.pick_box.intersects_ray(exhibit.to_local(start), local_ray)
+		if hit == null:
 			continue
-		var distance := (card.global_position - start).dot(normal) / denom
-		if distance <= cam.near or distance >= nearest:
-			continue
-		var local_hit := card.to_local(start + ray * distance)
-		# Inside the engraved rails (the transparent margins aren't buttons).
-		if absf(local_hit.x) < Plaque.SIZE.x * 0.456 and absf(local_hit.y) < Plaque.SIZE.y * 0.458:
+		var at := exhibit.to_global(hit)
+		var distance := (at - start).dot(ray)
+		if distance > 0.0 and distance < nearest and cam.is_position_in_frustum(at):
 			nearest = distance
 			best = i
 	if best >= 0:
@@ -206,16 +217,13 @@ func _input(event: InputEvent) -> void:
 	if _closing:
 		return
 	if event is InputEventMouseMotion:
-		var i := _pick(event.position)
-		if i >= 0:
-			highlighted = i
+		_aim_pointer(event.position)
 	elif event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			var i := _pick(event.position)
+			_aim_pointer(event.position)
+			var i := highlighted
 			if event.pressed:
 				_pressed = i
-				if i >= 0:
-					highlighted = i
 			elif i >= 0 and i == _pressed:
 				_pressed = -1
 				_choose(i)
@@ -247,13 +255,62 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+func _aim_pointer(point: Vector2) -> void:
+	_using_pointer = true
+	_pointer = point
+	_refresh_focus()
+
+
+func _pointer_left() -> void:
+	if _using_pointer:
+		_aim_pointer(Vector2.INF)
+
+
+func _focus_lost() -> void:
+	_aim_pointer(Vector2.INF)
+
+
+func _refresh_focus() -> void:
+	if pending or _closing:
+		_set_highlight(-1)
+	elif _using_pointer:
+		_set_highlight(_pick(_pointer))
+	else:
+		_set_highlight(_key_index if screen_point(_key_index).is_finite() else -1)
+
+
+func _set_highlight(index: int) -> void:
+	if highlighted != index:
+		if highlighted >= 0:
+			exhibits[highlighted].detail.hide()
+			exhibits[highlighted].focus_ring.hide()
+		highlighted = index
+		_pressed = -1
+		if index >= 0:
+			exhibits[index].detail.show()
+			exhibits[index].focus_ring.show()
+	if index >= 0:
+		exhibits[index].detail.global_transform = _caption
+
+
 func _cycle(step: int) -> void:
-	if not pending:
-		highlighted = posmod(highlighted + step, cards.size())
+	if pending or exhibits.is_empty():
+		return
+	var start := highlighted if highlighted >= 0 else (-1 if step > 0 else 0)
+	_using_pointer = false
+	_pressed = -1
+	for n in exhibits.size():
+		var next := posmod(start + (n + 1) * step, exhibits.size())
+		if screen_point(next).is_finite():
+			_key_index = next
+			_set_highlight(next)
+			return
+	_set_highlight(-1)
 
 
 func _confirm() -> void:
-	if screen_point(highlighted).is_finite():
+	_refresh_focus()
+	if highlighted >= 0:
 		_choose(highlighted)
 
 
@@ -264,12 +321,14 @@ func _choose(index: int) -> void:
 		left.emit()
 		return
 	pending = true
-	highlighted = index
+	_chosen = index
+	_set_highlight(-1)
 	selected.emit(index)
 
 
 func finish(accepted: bool) -> void:
 	_closing = true
+	_set_highlight(-1)
 	set_process(false)
 	set_process_input(false)
 	_restore_chest()
@@ -279,11 +338,11 @@ func finish(accepted: bool) -> void:
 		return
 	# The grant has already happened; this beat has NO gameplay callback.
 	var motion := create_tween().set_parallel().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	for i in cards.size():
-		var card := cards[i]
-		var target := card.position + (Vector3.UP * 0.55 if i == highlighted else Vector3.DOWN * 0.25)
-		motion.tween_property(card, "position", target, 0.24)
-		motion.tween_property(card, "scale", Vector3.ONE * 0.015, 0.24 if i == highlighted else 0.16)
+	for i in exhibits.size():
+		var exhibit := exhibits[i]
+		var target := exhibit.position + (Vector3.UP * 0.55 if i == _chosen else Vector3.DOWN * 0.25)
+		motion.tween_property(exhibit, "position", target, 0.24)
+		motion.tween_property(exhibit, "scale", Vector3.ONE * 0.015, 0.24 if i == _chosen else 0.16)
 	motion.chain().tween_callback(queue_free)
 
 
@@ -292,10 +351,6 @@ func _restore_chest() -> void:
 		var model := _source.get_node_or_null("Model") as Chest
 		if model != null:
 			model.show_draft(false)
-	for label in _owned_signs:
-		if is_instance_valid(label):
-			label.show()
-	_owned_signs.clear()
 	_source = null
 
 

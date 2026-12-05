@@ -11,6 +11,7 @@ const StashScript = preload("res://scripts/warband/town_stash_model.gd")
 const LootScript = preload("res://scripts/warband/loot_vacuum.gd")
 const PickupScript = preload("res://scripts/warband/warband_pickup.gd")
 const GearDropScript = preload("res://scripts/warband/gear_drop.gd")
+const Shield = preload("res://scripts/shield.gd")
 
 const TEST_SAVE := "user://stash_autoloot_state.json"
 
@@ -64,6 +65,7 @@ func run() -> void:
 	_loot.setup(warband, _field)
 
 	check_drops_and_quick_loot()
+	check_catalog_models()
 	await check_gear_drop()
 	await check_dropper_lock()
 	check_no_survivors()
@@ -101,8 +103,8 @@ func check_coverage() -> void:
 
 ## A mercenary never drops gear: nothing empties a slot when he goes down or dies,
 ## so the roster still answers what he wears and the warband's worth never walks
-## out of the stash. What a piece on the ground *is* - a lying object with a name
-## plate, no part of it floating or turning - still matters for an enemy's drop, so
+## out of the stash. What a piece on the ground *is* - the actual catalog mesh,
+## no idle nameplate, no floating or turning - still matters for an enemy's drop, so
 ## that is the node this check builds.
 func check_gear_drop() -> void:
 	var merc_id: int = _warband.add_mercenary("Dropper")
@@ -185,6 +187,7 @@ func _check_deck_contacts(field: Node3D, vacuum: WarbandLoot) -> void:
 	var empty := deck.origin + Vector3(12.0, 0.0, 0.0)
 	_add_slab(field, Transform3D(Basis.IDENTITY, empty + Vector3.DOWN * 8.0), Vector3(4, 0.1, 4))
 	await _frames(2)
+	var shield_depth := _held_shield_depth("shield_tower")
 	for id: String in ["sword_great", "shield_tower"]:
 		for lip: bool in [false, true]:
 			# At the lip the pivot is OUTSIDE the top collider: its ray sees the
@@ -198,40 +201,65 @@ func _check_deck_contacts(field: Node3D, vacuum: WarbandLoot) -> void:
 			check(drop.global_position.distance_to(at) < 0.0001, context + ": command point moved")
 			var first := _part_transform(drop)
 			check(first.is_equal_approx(_part_transform(replica)), context + ": mirrored pose diverged")
+			check(drop._rest_local.basis.y.dot(deck.basis.y) > 0.999,
+				context + ": the whole modeled piece follows the supported plane, not a level pivot")
 			var nearest := INF
-			var left := INF
-			var right := -INF
+			var lowest := INF
+			var highest := -INF
 			for part in drop.get_children():
-				if part is Label3D:
-					check(part.global_basis.is_equal_approx(Basis.IDENTITY)
-						and part.billboard == BaseMaterial3D.BILLBOARD_ENABLED
-						and (deck.affine_inverse() * part.global_position).y > 0.30,
-						context + ": nameplate is not upright and clear of the steel")
+				check(not part is Label3D, context + ": no standing loot signage")
 				if not part is MeshInstance3D:
 					continue
 				var relative: Transform3D = deck.affine_inverse() * part.global_transform
 				for vertex in part.mesh.get_faces():
 					var p: Vector3 = relative * vertex
+					lowest = minf(lowest, p.y)
+					highest = maxf(highest, p.y)
 					if absf(p.x) > half_width + 0.001:
 						continue # An unsupported end may overhang.
 					nearest = minf(nearest, p.y)
-					if p.y < 0.02:
-						left = minf(left, p.x)
-						right = maxf(right, p.x)
 			check(nearest >= -0.003 and nearest < 0.012,
 				context + ": lowest supported vertex is %f m from the slab" % nearest)
-			check(right - left > (0.10 if lip else 0.42),
-				context + ": no separated contacts along the incline")
+			# The tower's boss and raised rear grip survive the drop. Along the
+			# slab normal its entire thickness, including the overhanging rim,
+			# should equal the held shield's face-to-back extent, not a proxy cap.
+			var thickness := highest - lowest
+			if id == "shield_tower":
+				check(absf(thickness - shield_depth) < 0.001, "%s: thickness %.4f, held %.4f" % [context, thickness, shield_depth])
+			else:
+				check(thickness < 0.32, context + ": the blade must lie flat on the slab")
 			await _frames(3)
 			check(not drop.is_physics_processing() and first.is_equal_approx(_part_transform(drop)),
 				context + ": resting drop must not tick or drift")
 			drop.collect()
 			replica.collect()
 	var void_drop := vacuum.spawn("shield_tower", empty)
+	var low := INF
 	await _frames(2)
-	check(absf(_part_transform(void_drop).origin.y - empty.y) < 0.05
+	for child: MeshInstance3D in void_drop.find_children("*", "MeshInstance3D", true, false):
+		for vertex in child.mesh.get_faces():
+			low = minf(low, (child.global_transform * vertex).y)
+	check(absf(low - empty.y) < 0.05
 		and not void_drop.is_physics_processing(), "a void drop parks rather than seeking a remote floor")
 	void_drop.collect()
+
+func _held_shield_depth(id: String) -> float:
+	# Measure the equipment itself in its native facing, independently of the
+	# exhibit constructor, drop fit and slab pose being exercised above.
+	var board := Shield.new()
+	board.variant = int(StateScript.ITEMS[id].index)
+	root.add_child(board)
+	board.set_active(true)
+	var front := INF
+	var rear := -INF
+	for part: MeshInstance3D in board.find_children("*", "MeshInstance3D", true, false):
+		if part.is_visible_in_tree():
+			for vertex in part.mesh.get_faces():
+				var depth: float = (part.global_transform * vertex).z
+				front = minf(front, depth)
+				rear = maxf(rear, depth)
+	board.free()
+	return rear - front
 
 func _add_slab(field: Node3D, top: Transform3D, size: Vector3) -> void:
 	var body := StaticBody3D.new()
@@ -247,6 +275,29 @@ func _add_slab(field: Node3D, top: Transform3D, size: Vector3) -> void:
 
 # --- drops and the instant pick -------------------------------------------
 
+## Exercise every catalog branch, including multisurface armor and loose goods
+## cut from their cases. Only immutable geometry/material resources are shared.
+func check_catalog_models() -> void:
+	for id: String in StateScript.ITEMS:
+		var a := PickupScript.new()
+		a.setup(id)
+		var meshes := a.find_children("*", "MeshInstance3D", true, false)
+		check(not meshes.is_empty(), "%s has a three-dimensional catalog model" % id)
+		check(a.find_children("*", "CollisionObject3D", true, false).is_empty()
+			and a.find_children("*", "Label3D", true, false).is_empty(), "%s has no gameplay proxy or standing sign" % id)
+		if id != "torch_hand" and not meshes.is_empty():
+			var b := PickupScript.new()
+			b.setup(id)
+			var part := meshes[0] as MeshInstance3D
+			var twin := b.get_child(0) as MeshInstance3D
+			check(part.mesh == twin.mesh and part.mesh.get_surface_count() > 0
+				and part.get_active_material(0) == twin.get_active_material(0), "%s shares its immutable surfaces" % id)
+			var pbr := part.get_active_material(0) as BaseMaterial3D
+			if pbr != null and pbr.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED:
+				check(pbr.emission_enabled, "%s remains visible in shade" % id)
+			b.free()
+		a.free()
+
 func check_drops_and_quick_loot() -> void:
 	var index := 0
 	for item_id in DROP_IDS:
@@ -261,9 +312,10 @@ func check_drops_and_quick_loot() -> void:
 		check(pickup.item_id == item_id, "%s keeps its catalog id" % item_id)
 		check(pickup.armed, "%s starts as open loot" % item_id)
 		check(pickup.label_text() == str(StateScript.ITEMS[item_id]["name"]),
-			"%s wears its catalog name" % item_id)
+			"%s can name itself when focused" % item_id)
 		check(_has_mesh(pickup), "%s has a visible mesh" % item_id)
-		check(_has_label(pickup), "%s has a visible label" % item_id)
+		check(pickup.find_children("*", "Label3D", true, false).is_empty(),
+			"%s does not advertise a permanent label" % item_id)
 	check(_loot.describe().begins_with("drops=5"),
 		"the vacuum sees all five drops, got %s" % _loot.describe())
 
@@ -364,10 +416,14 @@ func check_sweep() -> void:
 	var far := _loot.spawn("dagger_iron", Vector3(500.0, 0.0, 0.0))
 	check(far != null, "a drop far off the battlefield exists")
 
+	var retired: Array[int] = []
+	_loot.drop_taken.connect(func(id: int) -> void: retired.append(id))
 	var result := _loot.sweep([survivor])
 	check(bool(result.get("ok", false)), "a sweep with a survivor standing succeeds")
 	check(int(result.get("collected", 0)) == 4,
 		"the sweep gathers the remaining four, got %d" % int(result.get("collected", 0)))
+	check(retired.size() == 4 and not retired.has(far.drop_id),
+		"a sweep tells guests exactly which four physical copies left")
 	var expected: Array[String] = []
 	for item_id in DROP_IDS:
 		if item_id != QUICK_TAKE:
@@ -572,11 +628,11 @@ func _has_mesh(pickup: WarbandPickup) -> bool:
 
 ## How far above the drop's own origin its highest part stands.
 func _tallest_part(pickup: WarbandPickup) -> float:
-	# The name plate floats on purpose; the piece under it does not.
 	var top := 0.0
 	for child in pickup.get_children():
-		if child is Node3D and not (child is Label3D):
-			top = maxf(top, (child as Node3D).global_position.y - pickup.global_position.y)
+		if child is MeshInstance3D:
+			for vertex in child.mesh.get_faces():
+				top = maxf(top, (child.global_transform * vertex).y - pickup.global_position.y)
 	return top
 
 
@@ -590,10 +646,3 @@ func _part_transform(pickup: WarbandPickup) -> Transform3D:
 func _frames(count: int) -> void:
 	for _i in count:
 		await physics_frame
-
-
-func _has_label(pickup: WarbandPickup) -> bool:
-	for child in pickup.get_children():
-		if child is Label3D and not (child as Label3D).text.is_empty():
-			return true
-	return false
