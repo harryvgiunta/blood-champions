@@ -10,6 +10,7 @@ var victim
 var clock := 0.0
 var sweep_count := 0
 var recording := false
+var contacts := 0
 var samples: Array[Dictionary] = []
 
 func _initialize() -> void:
@@ -56,6 +57,7 @@ func fighter(parent: Node3D, index: int, position_at: Vector3):
 func start_swing() -> bool:
 	clock = 0.0
 	sweep_count = 0
+	contacts = 0
 	return attacker.combat.begin_melee()
 
 func settle_bodies() -> void:
@@ -70,6 +72,7 @@ func run() -> void:
 	root.add_child(world)
 	attacker = fighter(world, 0, Vector3.ZERO)
 	victim = fighter(world, 1, Vector3(20, 0, 0))
+	victim.struck_by.connect(func(_source: Node3D): contacts += 1)
 	var off_blade = fighter(world, 2, Vector3(-20, 0, 0))
 	attacker.rig.melee_sweep.connect(observe_sweep)
 	attacker.rig.set_weapon("sword")
@@ -97,9 +100,16 @@ func run() -> void:
 		var contact := blade_base.lerp(blade_tip, 0.65)
 		# ArenaActor's real capsule has its center 0.9 m above its origin.
 		contact_position = contact - Vector3(0, 0.9, 0)
+		# Put the first two capsules' head bands above the entire paid arc
+		# to make them unambiguous body hits. The third stays centred under
+		# the descending greatsword to exercise an actual headshot as well.
+		if size < 2:
+			var top := -INF
+			for sample in samples:
+				top = maxf(top, maxf(maxf(sample.base.y, sample.tip.y), maxf(sample.previous_base.y, sample.previous_tip.y)) + sample.radius)
+			var head_low: float = victim.head_hitbox_center().y - victim.global_position.y - victim.head_hit_profile().y
+			contact_position.y = maxf(contact_position.y, top + 0.03 - head_low)
 		victim.position = contact_position
-		# The greatsword's vertical cut crosses the head zone; the one-handed
-		# cuts contact the chest. Use enough health for either multiplier.
 		var headshot_multiplier := 2.0 if size == 2 else 1.0
 		var start_health := 200.0
 		victim.health = start_health
@@ -121,7 +131,7 @@ func run() -> void:
 		check(sweep_count == 0 and victim.health == start_health, "Windup cannot damage a target on the future blade path")
 		check(not attacker.combat.begin_melee(), "Click spam cannot restart a sword swing")
 		advance(last_contact_time + STEP - clock)
-		check(is_equal_approx(victim.health, start_health - [30.0, 38.0, 50.0][size] * headshot_multiplier), "Actual blade contact damages an opposing collider exactly once per swing")
+		check(contacts == 1 and is_equal_approx(victim.health, start_health - [30.0, 38.0, 50.0][size] * headshot_multiplier), "Actual blade contact damages an opposing collider exactly once per swing")
 		check(off_blade.health == 100.0, "A nearby actor entirely off the blade path is not damaged")
 		var active_samples := sweep_count
 		victim.health = start_health
@@ -134,7 +144,7 @@ func run() -> void:
 		# One deliberately coarse animation step crosses windup, strike, and
 		# recovery; the real rig must emit every chronological contact sample.
 		step(duration + STEP)
-		check(is_equal_approx(victim.health, start_health - [30.0, 38.0, 50.0][size] * headshot_multiplier), "A coarse animation step cannot skip blade contact or retain last swing's victim exclusion")
+		check(contacts == 1 and is_equal_approx(victim.health, start_health - [30.0, 38.0, 50.0][size] * headshot_multiplier), "A coarse animation step cannot skip blade contact or retain last swing's victim exclusion")
 		check(off_blade.health == 100.0, "Coarse stepping does not invent off-blade hits")
 	if not samples.is_empty():
 		# A thin world-layer sheet bisects the source-to-contact path. Its

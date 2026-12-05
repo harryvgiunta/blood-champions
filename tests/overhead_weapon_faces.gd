@@ -4,7 +4,7 @@ extends RefCounted
 ## over the unit supporting planes of the head. Negative f is penetration in
 ## metres; outside, f is a conservative separation (not a Euclidean corner
 ## distance). A face whose three vertices all clear can still cut the crown.
-const HeadSolid = preload("res://tests/overhead_head_solid.gd")
+const HeadSolid = preload("./overhead_head_solid.gd")
 const PRECISION := 0.0001 # 0.1 mm termination of the triangle minimisation
 class Batch:
 	var faces := PackedVector3Array()

@@ -143,12 +143,21 @@ on the other and finishes facing the original target. Meridian Fall chambers
 both legs over the body's actual jump, then compresses on landing. The normal
 bow solve still owns the line from the nock to the crosshair during recoil.
 
-The grounded greatsword and heavy-branch overhead uses `Sword_High_Chop`: the
-hands lift the guard in front of the brow, then drop it through the existing
-weapon window. Ground Breaker, Fault Stamp and Executioner use the same stroke
-with the contact key mapped to each skill's own cue. The precision hew has
-its own planted, cross-body stroke, and Gut Hook rises from below. Throws
-and one-handed overheads keep their original motions.
+The greatsword and heavy branch use `Sword_High_Chop`: the guard lifts in
+front of the brow and the pommel drops clear of the cowl. Ground Breaker,
+Fault Stamp and Executioner map its contact key to their own cue. The
+player's one-handed wheel-down uses `Sword_Shoulder_Chop` beside the temple,
+leaving the other shoulder free for a second blade. The precision hew and
+Gut Hook keep their own strokes. Throws keep their original release motion.
+
+Ordinary high cuts route the held piece around the posed head, including the
+guard and butt. During a roll, occupied hands carry the weapon alongside the
+turning shoulders rather than following the unarmed tuck. Neither correction
+moves the damage window. To inspect a real second-click chop, set
+`IRONWOOD_OVERHEAD_CASE=hatchet-backhand` and `IRONWOOD_OVERHEAD_PROOF` to a
+writable directory, then run `godot --path . --script res://tests/overhead_clearance_regression.gd`
+with a display. It saves a full-body view, a close-up of the head and the
+player’s shoulder view at closest approach.
 
 `python tools/prepare_strike_choreography.py` rebuilds only that section of
 the shipped GLB and its measured JSON; `--output .runtime/preview/ranger.glb`
