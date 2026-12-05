@@ -138,6 +138,12 @@ func _check_textures() -> void:
 	check(flame_material.particles_anim_h_frames == Vfx.FLAME_FRAMES,
 		"fire walks all %d flame frames" % Vfx.FLAME_FRAMES)
 	check(flame.anim_speed_max > 0.0, "the flame flipbook animates")
+	var other := Vfx.flame_particles(Color.DEEP_SKY_BLUE, 5, 2.0, 3.0, 0.3, 0.1)
+	var big := (flame.mesh as QuadMesh).size.x * flame.scale_amount_max
+	var small := (other.mesh as QuadMesh).size.x * other.scale_amount_max
+	check(is_equal_approx(big / small, 3.0) and flame.color != other.color,
+		"simultaneous blue and amber flames retain their own tint and physical size")
+	other.free()
 	flame.queue_free()
 	var sparks := Vfx.spark_burst(Color(1, 0.7, 0.3), 12, 2.0, 6.0, 0.4, 0.05)
 	var spark_material := (sparks.mesh as QuadMesh).material as StandardMaterial3D

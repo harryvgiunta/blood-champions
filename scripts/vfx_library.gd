@@ -34,6 +34,9 @@ const SPARK_ROWS := 4
 
 static var _textures: Dictionary = {}
 static var _dots: Texture2D
+## Tint, growth and metre scale belong to the emitter. The three painted sheets
+## each need only one unit quad and material, even across overlapping impacts.
+static var _particle_cards: Dictionary[String, QuadMesh] = {}
 
 
 ## One texture, loaded once. Answers null when the file is absent, which every
@@ -132,7 +135,7 @@ static func decal(parent: Node3D, at: Vector3, name: String, size: Vector2,
 static func flame_particles(colour: Color, amount: int, speed_min: float,
 		speed_max: float, lifetime: float, size: float,
 		one_shot: bool = true) -> CPUParticles3D:
-	return _flipbook(FLAME, FLAME_FRAMES, 1, colour, amount, speed_min, speed_max,
+	return _flipbook(FLAME, colour, amount, speed_min, speed_max,
 		lifetime, size, one_shot, Vector3(0.0, 2.4, 0.0), 24.0)
 
 
@@ -140,11 +143,8 @@ static func flame_particles(colour: Color, amount: int, speed_min: float,
 ## nothing to a scene; it hides what is behind it).
 static func smoke_particles(colour: Color, amount: int, lifetime: float,
 		size: float = 0.6) -> CPUParticles3D:
-	var particles := _flipbook(SMOKE, SMOKE_FRAMES, 1, colour, amount, 0.3, 1.1,
+	return _flipbook(SMOKE, colour, amount, 0.3, 1.1,
 		lifetime, size, true, Vector3(0.2, 0.9, 0.2), 8.0)
-	particles.mesh.material.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
-	particles.mesh.material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
-	return particles
 
 
 ## Sparks: the 4x4 atlas, a different tile per particle, so a burst carries
@@ -166,8 +166,9 @@ static func spark_burst(colour: Color, amount: int, speed_min: float,
 	particles.initial_velocity_max = speed_max
 	particles.damping_min = 0.4
 	particles.damping_max = 1.5
-	particles.scale_amount_min = 0.5
-	particles.scale_amount_max = 1.5
+	var span := maxf(size, 0.01) * 3.0
+	particles.scale_amount_min = 0.5 * span
+	particles.scale_amount_max = 1.5 * span
 	particles.angular_velocity_min = -220.0
 	particles.angular_velocity_max = 220.0
 	var ramp := Gradient.new()
@@ -178,29 +179,19 @@ static func spark_burst(colour: Color, amount: int, speed_min: float,
 		Color(colour.r * 0.55, colour.g * 0.30, colour.b * 0.20, 0.0),
 	])
 	particles.color_ramp = ramp
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE * maxf(size, 0.01) * 3.0
-	var material := quad_material(texture(SPARK), colour, true, false)
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	material.vertex_color_use_as_albedo = true
-	material.particles_anim_h_frames = SPARK_COLUMNS
-	material.particles_anim_v_frames = SPARK_ROWS
-	material.particles_anim_loop = false
-	quad.material = material
-	particles.mesh = quad
+	particles.color = colour
+	particles.mesh = _particle_card(SPARK)
 	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if "anim_offset_min" in particles:
-		particles.anim_offset_min = 0.0
-		particles.anim_offset_max = 0.99
+	particles.anim_offset_min = 0.0
+	particles.anim_offset_max = 0.99
 	return particles
 
 
 ## The shared flipbook emitter. Godot animates `particles_anim_*` frames from the
 ## material, and `anim_speed_*` from the node, so one sheet and one material
 ## covers every size of flame the game asks for.
-static func _flipbook(sheet: String, h_frames: int, v_frames: int, colour: Color,
-		amount: int, speed_min: float, speed_max: float, lifetime: float,
-		size: float, one_shot: bool, drift: Vector3,
+static func _flipbook(sheet: String, colour: Color, amount: int, speed_min: float,
+		speed_max: float, lifetime: float, size: float, one_shot: bool, drift: Vector3,
 		anim_speed: float) -> CPUParticles3D:
 	var particles := CPUParticles3D.new()
 	particles.amount = clampi(amount, 1, 96)
@@ -217,8 +208,9 @@ static func _flipbook(sheet: String, h_frames: int, v_frames: int, colour: Color
 	particles.initial_velocity_max = speed_max
 	particles.damping_min = 0.6
 	particles.damping_max = 1.8
-	particles.scale_amount_min = 0.65
-	particles.scale_amount_max = 1.45
+	var span := maxf(size, 0.02) * 2.0
+	particles.scale_amount_min = 0.65 * span
+	particles.scale_amount_max = 1.45 * span
 	var ramp := Gradient.new()
 	ramp.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
 	ramp.colors = PackedColorArray([
@@ -227,20 +219,26 @@ static func _flipbook(sheet: String, h_frames: int, v_frames: int, colour: Color
 		Color(colour.r * 0.6, colour.g * 0.4, colour.b * 0.35, 0.0),
 	])
 	particles.color_ramp = ramp
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE * maxf(size, 0.02) * 2.0
-	var material := quad_material(texture(sheet), colour, true, false)
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	material.vertex_color_use_as_albedo = true
-	material.particles_anim_h_frames = h_frames
-	material.particles_anim_v_frames = v_frames
-	material.particles_anim_loop = true
-	quad.material = material
-	particles.mesh = quad
+	particles.color = colour
+	particles.mesh = _particle_card(sheet)
 	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if "anim_speed_min" in particles:
-		particles.anim_speed_min = anim_speed * 0.8
-		particles.anim_speed_max = anim_speed * 1.25
-	if "anim_offset_max" in particles:
-		particles.anim_offset_max = 0.99
+	particles.anim_speed_min = anim_speed * 0.8
+	particles.anim_speed_max = anim_speed * 1.25
+	particles.anim_offset_max = 0.99
 	return particles
+
+
+static func _particle_card(sheet: String) -> QuadMesh:
+	var card: QuadMesh = _particle_cards.get(sheet)
+	if card == null:
+		card = QuadMesh.new()
+		card.size = Vector2.ONE
+		var paint := quad_material(texture(sheet), Color.WHITE, sheet != SMOKE)
+		paint.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		paint.vertex_color_use_as_albedo = true
+		paint.particles_anim_h_frames = SPARK_COLUMNS if sheet == SPARK else (SMOKE_FRAMES if sheet == SMOKE else FLAME_FRAMES)
+		paint.particles_anim_v_frames = SPARK_ROWS if sheet == SPARK else 1
+		paint.particles_anim_loop = sheet != SPARK
+		card.material = paint
+		_particle_cards[sheet] = card
+	return card

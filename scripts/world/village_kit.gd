@@ -22,7 +22,8 @@ const HANGING_VARIANTS := 8
 const SIDES: Array[float] = [-1.0, 1.0]
 
 static var _mats: Dictionary = {}
-static var _prims: Dictionary = {}
+static var _unit_box := BoxMesh.new()
+static var _spheres: Dictionary[Vector2i, SphereMesh] = {}
 static var _surface_palette: SurfacePalette
 
 
@@ -81,60 +82,19 @@ static func _glow(albedo: Color, emission: Color, energy: float) -> StandardMate
 
 
 # ---------------------------------------------------------------------------
-# primitive cache (one mesh per distinct parameter set, shared by every prop)
+# shared topology (dimensions are applied when baking into the structure)
 # ---------------------------------------------------------------------------
 
-static func _box_mesh(size: Vector3) -> BoxMesh:
-	var key := "b%.3f,%.3f,%.3f" % [size.x, size.y, size.z]
-	var cached: Mesh = _prims.get(key)
-	if cached != null:
-		return cached as BoxMesh
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	_prims[key] = mesh
-	return mesh
-
-
-static func _cyl_mesh(bottom: float, top: float, height: float, sides: int) -> CylinderMesh:
-	var key := "c%.3f,%.3f,%.3f,%d" % [bottom, top, height, sides]
-	var cached: Mesh = _prims.get(key)
-	if cached != null:
-		return cached as CylinderMesh
-	var mesh := CylinderMesh.new()
-	mesh.bottom_radius = bottom
-	mesh.top_radius = top
-	mesh.height = height
-	mesh.radial_segments = maxi(3, sides)
-	mesh.rings = 0 # a straight-sided taper needs only its two end rings
-	_prims[key] = mesh
-	return mesh
-
-
-static func _sphere_mesh(radius: float, segments: int, rings: int) -> SphereMesh:
-	var key := "s%.3f,%d,%d" % [radius, segments, rings]
-	var cached: Mesh = _prims.get(key)
-	if cached != null:
-		return cached as SphereMesh
-	var mesh := SphereMesh.new()
-	mesh.radius = radius
-	mesh.height = radius * 2.0
-	mesh.radial_segments = maxi(4, segments)
-	mesh.rings = maxi(2, rings)
-	_prims[key] = mesh
-	return mesh
-
-
-static func _ring_mesh(inner: float, outer: float, rings: int, segments: int) -> TorusMesh:
-	var key := "t%.3f,%.3f,%d,%d" % [inner, outer, rings, segments]
-	var cached: Mesh = _prims.get(key)
-	if cached != null:
-		return cached as TorusMesh
-	var mesh := TorusMesh.new()
-	mesh.inner_radius = inner
-	mesh.outer_radius = outer
-	mesh.rings = maxi(3, rings)
-	mesh.ring_segments = maxi(3, segments)
-	_prims[key] = mesh
+static func _unit_sphere(segments: int, rings: int) -> SphereMesh:
+	var topology := Vector2i(maxi(4, segments), maxi(2, rings))
+	var mesh: SphereMesh = _spheres.get(topology)
+	if mesh == null:
+		mesh = SphereMesh.new()
+		mesh.radius = 1.0
+		mesh.height = 2.0
+		mesh.radial_segments = topology.x
+		mesh.rings = topology.y
+		_spheres[topology] = mesh
 	return mesh
 
 
@@ -148,6 +108,37 @@ class Merged:
 	var base := Transform3D.IDENTITY
 	var group := Transform3D.IDENTITY
 	var surfaces: Dictionary = {}
+	# A tapered beam needs its real slope for the normals and its wood chart.
+	# Keep those exact-sized sources only while assembling this structure; the
+	# final ArrayMesh owns its vertices. Seeded lengths must not accumulate
+	# across an endless run. The same is true of a hoop's two radii.
+	var _rods: Dictionary[Vector4, CylinderMesh] = {}
+	var _hoops: Dictionary[Vector4, TorusMesh] = {}
+
+	func rod(bottom: float, top: float, height: float, sides: int) -> CylinderMesh:
+		var key := Vector4(bottom, top, height, maxi(3, sides))
+		var mesh: CylinderMesh = _rods.get(key)
+		if mesh == null:
+			mesh = CylinderMesh.new()
+			mesh.bottom_radius = bottom
+			mesh.top_radius = top
+			mesh.height = height
+			mesh.radial_segments = maxi(3, sides)
+			mesh.rings = 0
+			_rods[key] = mesh
+		return mesh
+
+	func hoop(inner: float, outer: float, rings: int, segments: int) -> TorusMesh:
+		var key := Vector4(inner, outer, maxi(3, rings), maxi(3, segments))
+		var mesh: TorusMesh = _hoops.get(key)
+		if mesh == null:
+			mesh = TorusMesh.new()
+			mesh.inner_radius = inner
+			mesh.outer_radius = outer
+			mesh.rings = maxi(3, rings)
+			mesh.ring_segments = maxi(3, segments)
+			_hoops[key] = mesh
+		return mesh
 
 	## Enters a local frame (position + rotation + uniform scale), returning the
 	## frame to restore with `group = ...`.
@@ -231,7 +222,7 @@ static func _xf(at: Vector3, yaw: float = 0.0, pitch: float = 0.0, roll: float =
 
 static func add_box(m: Merged, size: Vector3, at: Vector3, material: Material,
 		yaw: float = 0.0, pitch: float = 0.0, roll: float = 0.0) -> void:
-	m.add(_box_mesh(size), _xf(at, yaw, pitch, roll), material)
+	m.add(_unit_box, _xf(at, yaw, pitch, roll).scaled_local(size), material)
 
 
 ## A tapered rod from `a` to `b`; `tip` is the radius at `b`.
@@ -246,25 +237,25 @@ static func add_beam(m: Merged, a: Vector3, b: Vector3, radius: float, material:
 	var side := up.cross(hint).normalized()
 	var forward := side.cross(up).normalized()
 	var basis := Basis(side, up, forward)
-	m.add(_cyl_mesh(radius, radius if tip < 0.0 else tip, length, sides),
+	m.add(m.rod(radius, radius if tip < 0.0 else tip, length, sides),
 		Transform3D(basis, (a + b) * 0.5), material)
 
 
 static func add_ball(m: Merged, radius: float, at: Vector3, material: Material,
 		squash: Vector3 = Vector3.ONE, segments: int = 8, rings: int = 5) -> void:
-	m.add(_sphere_mesh(radius, segments, rings), _xf(at, 0.0, 0.0, 0.0, 1.0).scaled_local(squash), material)
+	m.add(_unit_sphere(segments, rings), Transform3D(Basis.from_scale(squash * radius), at), material)
 
 
 static func add_cone(m: Merged, radius: float, height: float, at: Vector3, material: Material,
 		sides: int = 9, taper: float = 0.03, lean: Vector2 = Vector2.ZERO) -> void:
-	m.add(_cyl_mesh(radius, radius * taper, height, sides), _xf(at, 0.0, lean.y, lean.x), material)
+	m.add(m.rod(radius, radius * taper, height, sides), _xf(at, 0.0, lean.y, lean.x), material)
 
 
 ## `pitch` 0 lays the band flat (a rim, a binding, a painted band); PI * 0.5
 ## stands the hoop up in the yaw plane (a hook, a snare, a hanging ring).
 static func add_ring(m: Merged, at: Vector3, yaw: float, inner: float, outer: float,
 		material: Material, pitch: float = 0.0, rings: int = 14, segments: int = 5) -> void:
-	m.add(_ring_mesh(inner, outer, rings, segments), _xf(at, yaw, pitch), material)
+	m.add(m.hoop(inner, outer, rings, segments), _xf(at, yaw, pitch), material)
 
 
 # --- collision helpers -----------------------------------------------------
@@ -620,7 +611,7 @@ static func great_pit(host: Node3D, mats: Dictionary, solids: StaticBody3D,
 
 
 static func add_cyl_disc(m: Merged, radius: float, height: float, at: Vector3, material: Material, sides: int = 16) -> void:
-	m.add(_cyl_mesh(radius, radius, height, sides), _xf(at), material)
+	m.add(m.rod(radius, radius, height, sides), _xf(at), material)
 
 
 # ---------------------------------------------------------------------------
@@ -1168,7 +1159,7 @@ static func totem(host: Node3D, mats: Dictionary, solids: StaticBody3D, height: 
 
 static func add_cyl_section(m: Merged, radius: float, height: float, at: Vector3,
 		material: Material, yaw: float, top_ratio: float = 0.96) -> void:
-	m.add(_cyl_mesh(radius, radius * top_ratio, height, 9), _xf(at, yaw), material)
+	m.add(m.rod(radius, radius * top_ratio, height, 9), _xf(at, yaw), material)
 
 
 ## One carved warden face on a totem section. `facing` is -1 for the front (-Z)
@@ -1427,7 +1418,7 @@ static func trader_frame(host: Node3D, mats: Dictionary, solids: StaticBody3D, s
 ## A chopping block with the axe left in it and a scatter of bone chips.
 static func chopping_block(m: Merged, mats: Dictionary, at: Vector3, yaw: float) -> void:
 	var saved := m.push(_xf(at, yaw, 0.0, 0.0, 1.0))
-	m.add(_cyl_mesh(0.42, 0.38, 0.58, 10), _xf(Vector3(0.0, 0.29, 0.0)), mats["log"])
+	m.add(m.rod(0.42, 0.38, 0.58, 10), _xf(Vector3(0.0, 0.29, 0.0)), mats["log"])
 	add_ring(m, Vector3(0.0, 0.55, 0.0), 0.0, 0.36, 0.42, mats["log_dark"], 0.0, 12, 4)
 	add_beam(m, Vector3(0.02, 0.55, 0.0), Vector3(0.24, 1.05, -0.14), 0.035, mats["log_dark"], 5, 0.03)
 	add_box(m, Vector3(0.30, 0.22, 0.035), Vector3(0.14, 0.62, -0.02), mats["iron"], 0.5, 0.0, 0.2)
