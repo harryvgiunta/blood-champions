@@ -25,7 +25,7 @@ same file produces the same pixels on every machine.
 Usage:
     python tools/icon_forge.py                # all icons
     python tools/icon_forge.py --only fireball,dash
-    python tools/icon_forge.py --sheet        # plus an 8x5 contact sheet
+    python tools/icon_forge.py --sheet        # plus a contact sheet
     python tools/icon_forge.py --preview 26   # plus a 26 px legibility strip
 """
 from __future__ import annotations
@@ -374,6 +374,25 @@ MATERIALS = {
         "bevel": 18.0, "depth": 0.85,
     },
 }
+
+# Inlays for the Armory rites. Retain the forge's grain and lighting response,
+# but give feather, silk, mineral and bronze their own colour under that light.
+MATERIALS.update({
+    "pinion": {**MATERIALS["teal_dark"], "body": (0.06, 0.46, 0.76),
+               "edge": (0.52, 0.91, 1.0), "core": (0.015, 0.16, 0.34)},
+    "bronze": {**MATERIALS["brass_dark"], "body": (0.73, 0.37, 0.15),
+               "edge": (1.0, 0.78, 0.48), "core": (0.31, 0.13, 0.05)},
+    "rose_silk": {**MATERIALS["blood"], "body": (0.91, 0.30, 0.48),
+                  "edge": (1.0, 0.83, 0.84), "core": (0.55, 0.09, 0.23)},
+    "amberwood": {**MATERIALS["ash"], "body": (0.84, 0.42, 0.11),
+                  "edge": (1.0, 0.78, 0.32), "core": (0.43, 0.19, 0.04)},
+    "quartz": {**MATERIALS["bone"], "body": (0.71, 0.52, 0.86),
+               "edge": (0.96, 0.89, 1.0), "core": (0.35, 0.24, 0.49),
+               "rough": 0.38, "grain": 0.035},
+    "nacre": {**MATERIALS["bone"], "body": (0.82, 0.94, 0.93),
+              "edge": (1.0, 0.94, 0.86), "core": (0.48, 0.52, 0.66),
+              "rough": 0.31, "grain": 0.025},
+})
 
 
 class Layer:
@@ -1052,6 +1071,15 @@ def skewer():
     return layers
 
 
+@icon("twin_nock")
+def twin_nock():
+    layers = plate("gold")
+    # Keep daylight between the two nocks as well as the fanned heads.
+    layers += arrow_kit((0.22, 0.71), (0.60, 0.13), 1.65, shaft="gold")
+    layers += arrow_kit((0.32, 0.81), (0.88, 0.35), 1.65, shaft="gold")
+    return layers
+
+
 # --- sword and dagger ------------------------------------------------------
 
 @icon("quick_cut")
@@ -1078,6 +1106,34 @@ def double_slash():
                          span=0.075, grip_length=0.11, grip_width=0.032, wraps=3)
     layers += lower
     layers += upper
+    return layers
+
+
+@icon("crosscut")
+def crosscut():
+    layers = plate("steel")
+    # The warm back blade stays visible on both sides of the cold front edge.
+    for tip, base, metal in (((0.20, 0.18), (0.64, 0.65), "brass_dark"),
+                             ((0.80, 0.18), (0.36, 0.65), "steel")):
+        sword, _ = blade_kit(tip, base, 0.068, family=metal, span=0.095,
+                             fuller=False, grip_length=0.16, grip_width=0.032)
+        layers += sword
+    return layers
+
+
+@icon("needle_rush")
+def needle_rush():
+    layers = plate("teal")
+    trails = sdf_union(poly((0.13, 0.47), (0.52, 0.37), (0.60, 0.41)),
+                       poly((0.17, 0.75), (0.53, 0.61), (0.58, 0.63)))
+    layers.append(Layer(trails, "teal", bevel=12))
+    # A low single-edged knife, with a black grip and one upturned quillon.
+    layers.append(Layer(cap((0.20, 0.62), (0.43, 0.55), 0.035), "leather"))
+    layers.append(Layer(disc((0.20, 0.62), 0.042), "gold", bevel=14))
+    layers.append(Layer(poly((0.42, 0.50), (0.94, 0.39), (0.72, 0.51),
+                             (0.45, 0.59)), "steel"))
+    layers.append(Layer(poly((0.36, 0.45), (0.42, 0.48), (0.49, 0.60),
+                             (0.44, 0.63), (0.39, 0.54)), "gold", bevel=16))
     return layers
 
 
@@ -1214,6 +1270,25 @@ def ground_breaker():
                             bevel=8, alpha=0.9, bloom=False))
     for x, y, r in ((0.28, 0.86, 0.032), (0.70, 0.88, 0.026), (0.50, 0.92, 0.020)):
         layers.append(Layer(disc((x, y), r), "stone", bevel=12))
+    return layers
+
+
+@icon("fault_stamp")
+def fault_stamp():
+    layers = plate("ember")
+    # Offset stone lips expose a fork of molten ground at the contact point.
+    layers.append(Layer(poly((0.16, 0.69), (0.50, 0.61), (0.84, 0.66),
+                             (0.70, 0.78), (0.51, 0.89), (0.31, 0.78)), "ember"))
+    for slab in (((0.09, 0.67), (0.46, 0.64), (0.33, 0.71), (0.39, 0.76), (0.22, 0.80)),
+                 ((0.44, 0.72), (0.52, 0.66), (0.63, 0.73), (0.53, 0.74), (0.51, 0.91)),
+                 ((0.58, 0.65), (0.89, 0.61), (0.79, 0.77), (0.59, 0.84), (0.70, 0.72))):
+        layers.append(Layer(poly(*slab), "stone", bevel=20))
+    layers.append(Layer(taper((0.62, 0.14), (0.50, 0.55), 0.048, 0.036), "leather"))
+    layers.append(Layer(cap((0.56, 0.23), (0.64, 0.25), 0.016), "gold"))
+    layers.append(Layer(poly((0.36, 0.43), (0.66, 0.50), (0.60, 0.66),
+                             (0.32, 0.60), (0.30, 0.54)), "steel_dark", bevel=32))
+    layers.append(Layer(poly((0.48, 0.45), (0.54, 0.47), (0.50, 0.64),
+                             (0.44, 0.62)), "gold", bevel=14))
     return layers
 
 
@@ -1358,6 +1433,22 @@ def bone_spear():
         layers.append(Layer(barbs, "bone", bevel=14))
     layers.append(Layer(arc((0.60, 0.48), 0.26, 0.020, 150, 390), "teal", bevel=10,
                         alpha=0.7))
+    return layers
+
+
+@icon("splinter_bolt")
+def splinter_bolt():
+    layers = plate("bone")
+    # The point is one broken tusk: the loose flakes follow its torn heel.
+    layers.append(Layer(taper((0.22, 0.82), (0.57, 0.43), 0.012, 0.084),
+                        "teal_dark", bevel=18))
+    point = poly((0.83, 0.14), (0.69, 0.52), (0.52, 0.69), (0.54, 0.56),
+                 (0.38, 0.66), (0.45, 0.48), (0.39, 0.49), (0.54, 0.34))
+    layers.append(Layer(point, "bone", bevel=32,
+                        grooves=[taper((0.47, 0.58), (0.75, 0.25), 0.011, 0.002)]))
+    flakes = sdf_union(poly((0.38, 0.39), (0.32, 0.58), (0.19, 0.65), (0.26, 0.49)),
+                       poly((0.65, 0.65), (0.59, 0.77), (0.43, 0.86), (0.50, 0.72)))
+    layers.append(Layer(flakes, "bone", bevel=17))
     return layers
 
 
@@ -1528,6 +1619,23 @@ def shield_slam():
     return layers
 
 
+@icon("rim_hook")
+def rim_hook():
+    layers = plate("gold")
+    shield = poly((0.42, 0.18), (0.67, 0.29), (0.65, 0.59), (0.57, 0.73),
+                  (0.42, 0.86), (0.24, 0.70), (0.17, 0.55), (0.16, 0.29))
+    layers.append(Layer(shield, "teal_dark", bevel=36))
+    layers.append(Layer(sdf_subtract(shield, shield - U(0.040)), "gold", bevel=16))
+    # Carry the right rim into a curled talon; keep its notch open at HUD size.
+    hook = poly((0.42, 0.86), (0.57, 0.61), (0.62, 0.43), (0.72, 0.44),
+                (0.80, 0.37), (0.81, 0.29), (0.73, 0.25), (0.86, 0.21),
+                (0.91, 0.30), (0.90, 0.43), (0.78, 0.56), (0.69, 0.59), (0.62, 0.73))
+    layers.append(Layer(hook, "steel", bevel=22))
+    layers.append(Layer(disc((0.42, 0.48), 0.105), "brass_dark", bevel=24))
+    layers.append(Layer(disc((0.42, 0.48), 0.064), "gold", bevel=22))
+    return layers
+
+
 @icon("rebuke")
 def rebuke():
     layers = plate("gold")
@@ -1610,6 +1718,228 @@ def healing_potion():
     return layers
 
 
+# --- Armory rites -----------------------------------------------------------
+
+def contour(start, *segments):
+    """Closed die outline. Each segment is a corner (x,y) or a quadratic
+    (control x,y, end x,y); sample in design space before the forge's EDT.
+    """
+    points = [start]
+    for segment in segments:
+        if len(segment) == 2:
+            points.append(segment)
+        else:
+            x, y = points[-1]
+            cx, cy, ex, ey = segment
+            for i in range(1, 21):
+                t = i / 20
+                s = 1 - t
+                points.append((s*s*x + 2*s*t*cx + t*t*ex,
+                               s*s*y + 2*s*t*cy + t*t*ey))
+    return poly(*points)
+
+
+@icon("heron_flight")
+def heron_flight():
+    # A kingfisher's pinion fans out of the back of an upright recurve.
+    wing = contour((.54,.65), (.36,.61,.16,.28), (.30,.39,.39,.41),
+                   (.27,.28,.24,.16), (.40,.33,.48,.36), (.39,.18,.40,.10),
+                   (.55,.30,.60,.32), (.65,.43,.60,.55))
+    coverts = contour((.54,.62), (.44,.55,.36,.42), (.48,.48), (.41,.34),
+                      (.54,.43), (.49,.28), (.63,.39,.61,.47))
+    bow = contour((.69,.14), (.75,.18,.71,.25), (.67,.32,.68,.42),
+                  (.70,.50,.62,.59), (.54,.66,.53,.76), (.52,.86,.42,.88),
+                  (.38,.87), (.46,.82,.46,.75), (.47,.64,.55,.54),
+                  (.62,.46,.62,.39), (.60,.30,.66,.23), (.70,.19,.69,.14))
+    return plate("pinion") + [Layer(cap((.69,.16),(.415,.865),.011), "bone"),
+            Layer(wing, "pinion"), Layer(coverts, "teal"), Layer(bow, "gold"),
+            Layer(taper((.552,.612),(.628,.51),.029,.027), "bronze")]
+
+
+@icon("belfry_bolt")
+def belfry_bolt():
+    roof = contour((.16,.40), (.33,.34,.49,.12), (.65,.33,.84,.40),
+                   (.77,.425), (.22,.425))
+    bell = contour((.31,.62), (.39,.55,.39,.47), (.40,.36,.50,.36),
+                   (.60,.36,.61,.47), (.61,.54,.69,.62), (.72,.65),
+                   (.51,.69,.29,.65))
+    jambs = sdf_union(box((.245,.555),.029,.17), box((.755,.555),.029,.17))
+    quarrel = poly((.14,.73),(.26,.73),(.32,.76),(.66,.74),(.63,.69),
+                   (.87,.74),(.67,.84),(.68,.79),(.32,.81),(.24,.85),(.15,.85),(.21,.79))
+    return plate("bronze") + [Layer(jambs, "brass_dark"), Layer(roof, "bronze"),
+            Layer(disc((.50,.655),.053), "gold"), Layer(bell, "bronze"),
+            Layer(cap((.32,.636),(.675,.636),.018), "gold"), Layer(quarrel, "steel"),
+            Layer(poly((.67,.75),(.87,.74),(.67,.84)), "steel_dark", bevel=10)]
+
+
+@icon("silk_reprise")
+def silk_reprise():
+    # The thread passes behind the sabre and returns across its face. Three
+    # breaks on the far side expose the ground like the back of a running stitch.
+    loop = sdf_subtract(ellipse((.51,.46),.345,.19,-.30),
+                        ellipse((.51,.46),.309,.154,-.30))
+    for x, y in ((.27,.37),(.42,.28),(.60,.26)):
+        loop = sdf_subtract(loop, box((x,y),.021,.065,-.22))
+    sabre = contour((.30,.70), (.52,.52,.67,.23), (.72,.16,.74,.11),
+                    (.73,.40,.55,.57), (.46,.64,.35,.73))
+    tail = contour((.78,.49), (.77,.62,.66,.70), (.54,.80,.65,.86),
+                   (.44,.81,.59,.68), (.70,.60,.72,.52))
+    grip, wires, pommel = wrapped_grip((.32,.71),(.23,.835),.029,3)
+    guard = contour((.20,.65), (.27,.66,.35,.69), (.41,.72,.46,.70),
+                    (.44,.80,.36,.76), (.27,.73,.20,.65))
+    return plate("rose_silk") + [Layer(tail, "rose_silk"), Layer(loop, "rose_silk"),
+            Layer(grip, "leather"), Layer(np.maximum.reduce(wires), "rose_silk"), Layer(pommel, "gold"),
+            Layer(sabre, "steel"), Layer(guard, "gold"),
+            Layer(np.minimum(loop, box((.52,.68),.26,.11)), "rose_silk")]
+
+
+@icon("meridian_fall")
+def meridian_fall():
+    # A dial seen in perspective, with the midnight meridian cleft apart.
+    split = poly((.48,.37),(.56,.35),(.54,.55),(.58,.63),(.51,.85),
+                 (.44,.85),(.49,.65),(.45,.57))
+    face = sdf_subtract(ellipse((.50,.62),.37,.205), split)
+    ticks = []
+    for a in (10, 36, 62, 117, 145, 172, 207, 235, 300, 330):
+        c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
+        ticks.append(cap((.50+.32*c,.62+.166*s),(.50+.25*c,.62+.12*s),.011))
+    gnomon = poly((.23,.62),(.37,.33),(.42,.63),(.37,.65))
+    sword = poly((.465,.36),(.55,.36),(.55,.63),(.51,.71),(.469,.63))
+    return plate("brass_dark") + [Layer(face, "gold", grooves=ticks),
+            Layer(gnomon, "bronze"), Layer(poly((.23,.62),(.37,.33),(.37,.65)), "gold"),
+            Layer(cap((.507,.16),(.507,.37),.028), "leather"),
+            Layer(disc((.507,.146),.043), "gold"), Layer(sword, "steel"),
+            Layer(poly((.509,.38),(.55,.36),(.55,.63),(.51,.71)), "steel_dark"),
+            Layer(poly((.35,.33),(.44,.33),(.51,.35),(.58,.33),(.66,.33),
+                       (.64,.385),(.51,.40),(.37,.385)), "steel")]
+
+
+@icon("amber_hew")
+def amber_hew():
+    crack = poly((.51,.42),(.61,.41),(.53,.59),(.55,.66),(.41,.87),
+                 (.35,.86),(.46,.65),(.44,.60))
+    c = (.47,.64)
+    endgrain = sdf_subtract(ellipse(c,.33,.215,-.10), crack)
+    rings = []
+    for r in (.79,.51,.25):
+        center = (.445+.025*r,.65-.01*r)
+        rings.append(sdf_subtract(ellipse(center,.33*r,.215*r,-.10),
+                                  ellipse(center,.33*r-.015,.215*r-.014,-.10)))
+    axe = contour((.38,.26), (.48,.30,.55,.27), (.62,.25,.67,.18),
+                  (.76,.22,.83,.34), (.76,.45,.62,.52),
+                  (.61,.43,.54,.39), (.47,.365,.38,.37))
+    bit = contour((.67,.18), (.76,.22,.83,.34), (.76,.45,.62,.52),
+                  (.68,.43,.735,.34), (.72,.25,.67,.18))
+    return plate("amberwood") + [Layer(endgrain, "amberwood"),
+            Layer(np.minimum(endgrain, np.maximum.reduce(rings)), "bronze", bevel=6),
+            Layer(taper((.24,.79),(.51,.24),.032,.025), "leather"),
+            Layer(axe, "steel_dark"), Layer(bit, "steel"),
+            Layer(box((.46,.32),.023,.047,.40), "gold")]
+
+
+@icon("cairn_choir")
+def cairn_choir():
+    # A suspended chord: three progressively smaller stones, with daylight
+    # between them. The top stone is the strike point of the raised cudgel.
+    layers = plate("quartz")
+    club = contour((.83,.58), (.85,.60,.81,.63), (.77,.64,.74,.59),
+                   (.60,.41), (.55,.38,.53,.35), (.46,.27,.56,.19),
+                   (.63,.14,.67,.23), (.68,.30,.64,.35), (.70,.45,.83,.58))
+    layers.extend([Layer(club, "amberwood"),
+                   Layer(poly((.55,.35),(.64,.30),(.65,.35),(.585,.39)), "bronze"),
+                   Layer(sdf_union(arc((.43,.43),.215,.014,174,223),
+                                   arc((.43,.43),.28,.019,175,217)), "nacre")])
+    for x, y, w, h in ((.48,.753,.255,.082), (.45,.565,.181,.073),
+                        (.43,.402,.107,.068)):
+        stone = poly((x-w,y+.12*h),(x-.58*w,y-.84*h),(x+.22*w,y-h),
+                     (x+.89*w,y-.47*h),(x+w,y+.37*h),(x+.45*w,y+.83*h),
+                     (x-.57*w,y+h))
+        facet = poly((x-w,y+.12*h),(x-.58*w,y-.84*h),(x+.22*w,y-h),
+                     (x+.06*w,y-.15*h),(x-.62*w,y+.28*h))
+        layers.extend([Layer(stone, "quartz"), Layer(facet, "nacre", bevel=8)])
+    return layers
+
+
+@icon("moth_stitch")
+def moth_stitch():
+    # A specimen wing: scalloped hindwing, scalloped eyespot, translucent
+    # coloured cells. The pin disappears under the membrane and exits below.
+    wing = contour((.36,.72), (.31,.44,.68,.18), (.77,.12,.84,.15),
+                   (.83,.28,.79,.41), (.78,.48,.72,.52), (.78,.54,.72,.62),
+                   (.66,.70,.60,.68), (.56,.79,.49,.75), (.42,.76,.32,.84))
+    mantle = contour((.37,.70), (.38,.45,.70,.22), (.76,.17,.82,.16),
+                     (.72,.32,.68,.40), (.54,.45,.37,.70))
+    cell = contour((.42,.68), (.50,.52,.71,.46), (.68,.55,.59,.60),
+                   (.52,.59,.42,.68))
+    eye = ellipse((.583,.647),.063,.043,-.55)
+    vein = taper((.38,.735),(.68,.38),.014,.006)
+    point = poly((.245,.265),(.292,.238),(.63,.825),(.646,.887),(.59,.84))
+    upper = np.minimum(point, box((.38,.34),.23,.168))
+    return plate("quartz") + [Layer(point, "steel"), Layer(wing, "quartz", grooves=[vein]),
+            Layer(mantle, "nacre"), Layer(cell, "teal"), Layer(eye, "pinion"),
+            Layer(ellipse((.586,.641),.032,.017,-.55), "nacre"), Layer(upper, "steel"),
+            Layer(disc((.261,.245),.053), "gold")]
+
+
+@icon("reedwake")
+def reedwake():
+    # Two bent reed blades recoil away from the iron point. The wake below
+    # repeats their fork in reverse; the javelin cuts the scene crosswise.
+    left = contour((.50,.71), (.48,.55,.38,.48), (.28,.37,.26,.18),
+                   (.38,.27,.44,.41), (.48,.49,.52,.52))
+    right = contour((.54,.59), (.55,.39,.63,.27), (.70,.20,.75,.16),
+                    (.70,.34,.64,.43), (.61,.49,.56,.61))
+    stalk = poly((.46,.73),(.48,.55),(.52,.59),(.56,.54),(.55,.72),(.51,.77))
+    wake = contour((.12,.64), (.29,.68,.49,.78), (.57,.79,.84,.63),
+                   (.73,.77,.52,.85), (.30,.80,.12,.64))
+    spear = poly((.13,.61),(.61,.436),(.575,.40),(.87,.34),
+                 (.665,.51),(.646,.475),(.15,.655))
+    return plate("teal_dark") + [Layer(wake, "teal"),
+            Layer(sdf_union(left, right), "rot"), Layer(stalk, "teal_dark"),
+            Layer(spear, "amberwood"), Layer(poly((.575,.40),(.87,.34),(.665,.51),
+                   (.61,.445)), "steel"), Layer(poly((.61,.445),(.87,.34),(.665,.51)),
+                   "steel_dark", bevel=9)]
+
+
+@icon("orrery_seed")
+def orrery_seed():
+    c = (.50,.475)
+    meridian = sdf_subtract(ellipse(c,.23,.325,.38), ellipse(c,.201,.294,.38))
+    equator = sdf_subtract(ellipse(c,.385,.123,-.43), ellipse(c,.353,.094,-.43))
+    cradle = contour((.23,.57), (.30,.82,.53,.76), (.72,.70,.74,.49),
+                     (.80,.54), (.77,.78,.58,.81), (.53,.83), (.55,.86),
+                     (.66,.89), (.36,.89), (.43,.84), (.44,.81), (.26,.82,.20,.63))
+    pearl = disc(c,.149)
+    eclipse = np.minimum(pearl, disc((.568,.448),.141))
+    # Restore only the near half of the tilted equator in front of the pearl.
+    near = np.minimum(equator, poly((.12,.65),(.88,.30),(.94,.88),(.12,.88)))
+    return plate("brass_dark") + [Layer(cradle, "bronze"), Layer(meridian, "gold"),
+            Layer(equator, "brass_dark"), Layer(pearl, "nacre"),
+            Layer(eclipse, "lacquer", bevel=14), Layer(near, "gold"),
+            Layer(disc((.615,.192),.033), "bronze")]
+
+
+@icon("tidegate")
+def tidegate():
+    # The gate is also the escutcheon: a raised grille above an enamelled
+    # shield point. The negative curl cut into the crest is larger than a slot.
+    shield = contour((.22,.30), (.50,.33,.78,.30), (.77,.56),
+                     (.77,.74,.50,.88), (.23,.75,.23,.56))
+    slots = np.maximum.reduce([box((x,.45),.035,.12) for x in (.32,.44,.56,.68)])
+    shield = sdf_subtract(shield, slots)
+    lintel = poly((.19,.30),(.23,.23),(.33,.23),(.34,.27),(.44,.27),(.44,.21),
+                  (.56,.21),(.56,.27),(.66,.27),(.67,.23),(.77,.23),(.81,.30),
+                  (.77,.35),(.23,.35))
+    pool = contour((.267,.57), (.38,.62,.48,.55), (.65,.41,.737,.50),
+                   (.78,.70,.50,.835), (.31,.74,.267,.57))
+    crest = contour((.26,.56), (.38,.61,.47,.525), (.61,.37,.726,.48),
+                    (.75,.51,.745,.56), (.69,.48,.623,.54),
+                    (.57,.61,.69,.625), (.58,.73,.46,.65), (.38,.60,.30,.635))
+    return plate("brass_dark") + [Layer(shield, "gold"), Layer(lintel, "bronze"),
+            Layer(pool, "pinion"), Layer(crest, "nacre"),
+            Layer(sdf_union(disc((.245,.303),.018), disc((.755,.303),.018)), "gold")]
+
+
 # --- the forge --------------------------------------------------------------
 
 def build(name: str) -> list[Layer]:
@@ -1639,6 +1969,9 @@ ICON_AURA = {
     "rebuke": FAMILY_AURA["gold"], "charge": FAMILY_AURA["teal"],
     "dash": FAMILY_AURA["teal"], "bandage": FAMILY_AURA["bone"],
     "healing_potion": FAMILY_AURA["blood"],
+    "twin_nock": FAMILY_AURA["gold"], "crosscut": FAMILY_AURA["steel"],
+    "fault_stamp": FAMILY_AURA["ember"], "needle_rush": FAMILY_AURA["teal"],
+    "splinter_bolt": FAMILY_AURA["bone"], "rim_hook": FAMILY_AURA["gold"],
 }
 
 

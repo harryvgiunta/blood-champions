@@ -273,6 +273,16 @@ func _check_rig(world: Node3D) -> void:
 	check(shown == AbilityRules.SLOT_COUNT,
 		"a five-key bar shows five frames, got %d" % shown)
 
+	# A local profile change can precede a fresh gear dress. A new crossbow
+	# must not still show (or fire) a learned wood-bow discipline in that gap.
+	actor.rig.starter_choices = {"bow": "heron_flight"}
+	hud._refresh_skills()
+	check(tile_id(tiles[2]) == "heron_flight", "the wood bow shows its chosen discipline")
+	actor.rig.set_bow(int(State.ITEMS.xbow_heavy.index))
+	hud._refresh_skills()
+	check(tile_id(tiles[2]) == "snap_shot" and actor.ability.definition(2).id == "snap_shot",
+		"the new bow profile drops Heron Flight in both HUD and runner")
+
 	# A sword hand: the bow skills wait, the sword skill and the any-hand skill
 	# ride, and the stored list is untouched.
 	actor.rig.apply_loadout(State.build_loadout("sword_short", "", ARMOR, {}, true))

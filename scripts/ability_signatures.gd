@@ -22,14 +22,27 @@ const ACTIONS := {
 	"lunge_thrust": Steel, "spin_slash": Steel, "three_strike": Steel,
 	"shield_shove": Aegis, "shield_bash": Aegis, "shield_charge": Aegis, "shield_slam": Aegis, "rebuke": Aegis,
 	"charge": Gale, "dash": Gale, "focus": Sanctum, "energy_shield": Sanctum, "stone_skin": Sanctum,
+	"heron_flight": preload("res://scripts/vfx/schools/heron_flight.gd"),
+	"belfry_bolt": preload("res://scripts/vfx/schools/belfry_bolt.gd"),
+	"silk_reprise": preload("res://scripts/vfx/schools/silk_reprise.gd"),
+	"meridian_fall": preload("res://scripts/vfx/schools/meridian_fall.gd"),
+	"amber_hew": preload("res://scripts/vfx/schools/amber_hew.gd"),
+	"cairn_choir": preload("res://scripts/vfx/schools/cairn_choir.gd"),
+	"moth_stitch": preload("res://scripts/vfx/schools/moth_stitch.gd"),
+	"reedwake": preload("res://scripts/vfx/schools/reedwake.gd"),
+	"tidegate": preload("res://scripts/vfx/schools/tidegate.gd"),
 }
 const MEDICINE_IDS := {"bandage": "bandage", "potion": "healing_potion"}
 
 static func signature_ids() -> Array:
-	return ACTIONS.keys() + Staff.SEALS.keys() + MEDICINE_IDS.values()
+	var ids: Array = []
+	for id in Rules.catalog_ids():
+		if has_signature(id): ids.append(id)
+	return ids + MEDICINE_IDS.values()
 
 static func has_signature(id: String) -> bool:
-	return ACTIONS.has(id) or Staff.SEALS.has(id) or id in ["bandage", "healing_potion"]
+	var art := Rules.signature_id(id)
+	return ACTIONS.has(art) or Staff.SEALS.has(art) or id in MEDICINE_IDS.values()
 
 static func missing_signatures() -> Array[String]:
 	var out: Array[String] = []
@@ -41,16 +54,17 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 		index: int, forward: Vector3, aim: Vector3 = Vector3.INF) -> bool:
 	if not is_instance_valid(parent) or not is_instance_valid(rig): return false
 	var id := str(definition.get("id", ""))
+	var art := str(definition.get("signature", id))
 	var heading := Vector3(forward.x, 0.0, forward.z)
 	if heading.is_zero_approx(): heading = -rig.global_basis.z
 	heading = heading.normalized()
-	if ACTIONS.has(id):
-		ACTIONS[id].cue(parent, rig, definition, cue_name, index, heading, aim)
+	if ACTIONS.has(art):
+		ACTIONS[art].cue(parent, rig, definition, cue_name, index, heading, aim)
 		return true
-	if not Staff.SEALS.has(id): return false
+	if not Staff.SEALS.has(art): return false
 	# The release happens at the head. No target art until the actual ray or
 	# missile meets something; echoes and expiry must not manufacture a hit.
-	var expected := "beam" if id == "fire_ray" else ("ward" if id == "ember_ward" else "cast")
+	var expected := "beam" if art == "fire_ray" else ("ward" if art == "ember_ward" else "cast")
 	if cue_name != expected: return false
 	var at: Vector3 = rig.cast_origin() if rig.has_method("cast_origin") else rig.global_position + Vector3.UP * 1.2
 	Staff.release(parent, rig, id, at, aim - at if aim.is_finite() and not aim.is_equal_approx(at) else heading)

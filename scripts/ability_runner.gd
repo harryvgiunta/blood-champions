@@ -50,6 +50,7 @@ var _wire_slots: Variant
 var _wire_clock := 0.0
 var _grants: Array = []
 var _grant_loadout: Array = []
+var _grant_starters: Dictionary = {}
 var _grant_weapon := ""
 var _grant_hands := Vector4i.ZERO
 var _staff_cast := false
@@ -240,6 +241,20 @@ func advance(delta: float) -> void:
 		_finish()
 
 
+## A wood bow and a crossbow both say "bow". The slot and HUD caches need
+## the profile actually raised, even on a pose change without a new loadout.
+func grant_hand_key() -> Vector4i:
+	var main: int = rig.sword_index
+	if rig.staff_active:
+		main = -1 - int(rig.staff_index)
+	elif rig.weapon == "bow":
+		main = rig.bow_index
+	elif rig.weapon == "dagger":
+		main = rig.dagger_index
+	return Vector4i(main, int(rig.shield_variant) if rig.shield_equipped else -1,
+		int(rig.swings_two_handed()), int(AbilityRules.starter_enabled(rig)))
+
+
 ## Grant resolution allocates definitions and scratch arrays, so only do it on
 ## a kit/width/assignment change. Compare contents to catch in-place reorders.
 func _refresh_grants(tick: bool = false) -> void:
@@ -247,15 +262,16 @@ func _refresh_grants(tick: bool = false) -> void:
 		return
 	var slots := AbilityRules.slots_for(rig)
 	var weapon: String = rig.weapon
-	var hands := Vector4i(int(rig.staff_active), int(rig.shield_equipped),
-		int(rig.sword_index), int(AbilityRules.starter_enabled(rig)))
+	var hands := grant_hand_key()
 	var assigned: Array = rig.ability_loadout
+	var starters: Dictionary = rig.starter_choices
 	var changed := slots != _grants.size() or weapon != _grant_weapon or hands != _grant_hands \
-		or assigned != _grant_loadout
+		or assigned != _grant_loadout or starters != _grant_starters
 	if changed:
 		_grant_weapon = weapon
 		_grant_hands = hands
 		_grant_loadout = assigned.duplicate()
+		_grant_starters = starters.duplicate()
 		_grants = AbilityRules.granted(rig)
 		for slot in _slot_indices.size():
 			_slot_indices[slot] = AbilityRules.index_of(str(_grants[slot].id)) \

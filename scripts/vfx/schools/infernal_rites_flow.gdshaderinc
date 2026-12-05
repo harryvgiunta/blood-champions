@@ -93,8 +93,10 @@ void move_skin(inout vec3 p, vec2 tag, vec3 pigment, float clock, float veil, ve
 		vec2 offset = p.xz - foot;
 		if (kind == STEAM) {
 			volume = spread * (1.0 - smoothstep(0.035, 0.27, landed)) * lit;
-			p.xz = foot + offset * (0.54 + spread * 0.47);
-			p.y += min(landed, 0.27) * 1.73;
+			// Collapse spent/before-birth vapour, not a full transparent shell
+			// still running the fragment shader at each empty rain station.
+			p.xz = foot + offset * volume * strength;
+			p.y = p.y * volume + min(landed, 0.27) * 1.73;
 			keep *= volume;
 		} else {
 			volume = lit * (1.0 - smoothstep(0.15, 0.27, landed)) * strength;
@@ -145,4 +147,10 @@ float clinker(vec3 p) {
 	vec4 xy = n + vec4(0.0, 1.0, 47.0, 48.0);
 	vec4 z = mix(kiln_hash(xy), kiln_hash(xy + 131.0), f.z);
 	return mix(mix(z.x,z.y,f.x), mix(z.z,z.w,f.x), f.y);
+}
+
+// One broad noise sample bends this continuous ridge. No second or third
+// eight-corner noise lookup just to put fine strata on a moving silhouette.
+float folded_strata(vec3 p, float pore) {
+	return abs(fract(dot(p, vec3(0.38, -0.61, 0.31)) + pore * 1.31) * 2.0 - 1.0);
 }

@@ -2112,7 +2112,7 @@ func _try_interact() -> void:
 	if roguelite != null and roguelite.is_running() and roguelite.interact(actor):
 		return
 	if town != null and is_instance_valid(town.armory) and not (roguelite != null and roguelite.is_running()):
-		var stand: String = town.armory.service_at(actor.global_position)
+		var stand: String = town.armory.service_at(actor.global_position, actor)
 		if not stand.is_empty():
 			town.armory.use(actor, stand)
 			return
@@ -2445,7 +2445,7 @@ func _update_prompt() -> void:
 		# just to repeat its counters over the fight.
 		text = str(roguelite.prompt_line(actor))
 	elif town != null and town.in_square(actor):
-		var service: String = town.service_at(actor.global_position)
+		var service: String = town.service_at(actor.global_position, actor)
 		if _client and not service.is_empty() and not service.begins_with("armory_"):
 			text = "The host opens the waygate." if service == "roguelite_portal" else "The host tends the town's business."
 		elif not service.is_empty():
@@ -2624,8 +2624,8 @@ var fire_light:
 		return town.fire_light if town != null else null
 
 
-func service_at(point: Vector3) -> String:
-	return town.service_at(point) if town != null else ""
+func service_at(point: Vector3, actor = null) -> String:
+	return town.service_at(point, actor) if town != null else ""
 
 
 func service_point(service: String) -> Vector3:

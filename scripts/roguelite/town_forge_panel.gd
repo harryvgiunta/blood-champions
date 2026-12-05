@@ -331,8 +331,16 @@ func _ability_rows() -> void:
 		var description := str(entry.get("description", ""))
 		if bool(entry.get("automatic", false)):
 			var automatic := "STARTER" if AbilityRules.is_starter(id) else "UNARMED"
-			if not bool(entry.get("fits", false)):
-				automatic += "  ·  NEEDS " + requirement
+			if bool(entry.get("study", false)):
+				automatic += "  ·  CHOSEN" if entry.equipped else "  ·  CHOOSE AT STARTER RITES"
+			elif not bool(entry.get("fits", false)):
+				# Combat tags are deliberately broader than study membership. Give
+				# one real piece as an example, not a misleading "NEEDS SWORD".
+				var example: Dictionary = State.ITEMS.get(AbilityRules.base_item_of(definition), {})
+				if AbilityRules.is_valid_item_starter(example, id):
+					automatic += "  ·  OTHER KIT (e.g. %s)" % example.name
+				else:
+					automatic += "  ·  NEEDS " + requirement
 			var label := _row("  %s  ·  %s  ·  %s" % [display, family, automatic], MUTED, 28)
 			label.tooltip_text = description
 			continue

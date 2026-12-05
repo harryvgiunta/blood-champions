@@ -52,7 +52,6 @@ var _route_paint: ShaderMaterial
 var _piece_paint: ShaderMaterial
 var _pieces: MultiMesh
 var _vapour: MultiMesh
-var _vapour_paint: ShaderMaterial
 var _forward: Vector3
 var _side: Vector3
 var _reach: float
@@ -77,7 +76,7 @@ func _on_build() -> void:
 		_make_routes()
 		_piece_paint = _paint(0)
 		_pieces = _batch(Art.surface(rite), _piece_paint, _tracks.size(), true)
-		_make_vapour(_tracks.size(), true)
+		_vapour = _batch(Art.vapour(), _paint(3), _tracks.size(), true)
 		_draw_tracks(age)
 	elif not _panes.is_empty():
 		_draw_tiles(age)
@@ -218,6 +217,7 @@ func _paint(motif: int) -> ShaderMaterial:
 	if motif in [1,3]:
 		paint.shader = AIR
 		paint.set_shader_parameter(&"smoke", motif == 3)
+		paint.set_shader_parameter(&"panel", rite == "scissor_gates")
 	else:
 		paint.shader = SILVERING
 		paint.set_shader_parameter(&"motif", motif)
@@ -240,11 +240,6 @@ func _batch(mesh: Mesh, paint: ShaderMaterial, count: int, custom: bool) -> Mult
 	add_child(node)
 	return mm
 
-func _make_vapour(count: int, custom: bool) -> void:
-	_vapour_paint = _paint(3)
-	_vapour = _batch(Art.vapour(), _vapour_paint, count, custom)
-	_vapour.visible_instance_count = 0
-
 func _make_routes() -> void:
 	var pen := Atelier.Pen.new()
 	for tr in _tracks:
@@ -261,6 +256,10 @@ func _make_routes() -> void:
 		# each bend; no chord interpolation across the falx's apex.
 		var last_edge := Vector3.ZERO
 		for i in p.size()-1:
+			# Knot 18 is the falx's shared hook. A throw clipped before it
+			# shows only the outbound silver; do not split a shortened path in half.
+			if rite == "returning_falx":
+				ink = Art.FOIL if i < 18 else Color(1.0, 0.37, 0.47)
 			var along := (p[i+1] - p[i]).slide(Vector3.UP).normalized()
 			var edge := Vector3.UP.cross(along) * width
 			if i == 0: last_edge = edge
@@ -326,7 +325,7 @@ func _draw_tracks(t: float) -> void:
 			basis = basis.scaled(Vector3.ONE*lerpf(0.60,1.0,smoothstep(-windup,-0.04,local_time)))
 		var charge := smoothstep(-windup,0.0,local_time)
 		_pieces.set_instance_transform(n, Transform3D(basis, at))
-		_pieces.set_instance_custom_data(n, Color(charge,closing,key,smoothstep(-0.08,0.17,local_time)))
+		_pieces.set_instance_custom_data(n, Color(charge,closing,key,float(local_time >= 0.0 and t <= end)))
 		if closing > 0.0:
 			var pivot := at + (Vector3.UP*(0.67 if rite=="scissor_gates" else 0.94) if tr.grounded else Vector3.ZERO)
 			var breadth := tr.radius*(0.42 if rite=="scissor_gates" else 0.99)
@@ -377,9 +376,6 @@ func _cast_tiles() -> void:
 			if pane != null:
 				_panes.append(pane)
 				groups[pane.group] += 1
-	if not _panes.is_empty():
-		_make_vapour(_panes.size(), false)
-	var vapour_index := 0
 	for group in 2:
 		var paint := _paint(2)
 		paint.set_shader_parameter(&"pips", group+1)
@@ -392,8 +388,6 @@ func _cast_tiles() -> void:
 			var x := _side * TILE_RADIUS + Vector3.UP * (TILE_RADIUS*pane.slope.x)
 			var z := -_forward * TILE_RADIUS - Vector3.UP * (TILE_RADIUS*pane.slope.y)
 			mm.set_instance_transform(i, Transform3D(Basis(x, Vector3.UP*TILE_RADIUS, z), pane.foot-origin+Vector3.UP*0.09))
-			_vapour.set_instance_transform(vapour_index, Transform3D(Basis.IDENTITY.scaled(Vector3(0.94,0.59,0.94)),pane.foot-origin+Vector3.UP*0.29))
-			vapour_index += 1
 			i += 1
 
 func _lay_pane(at: Vector3, group: int) -> Pane:
@@ -418,19 +412,23 @@ func _lay_pane(at: Vector3, group: int) -> Pane:
 
 func _draw_tiles(t: float) -> void:
 	var closing := smoothstep(3.0*BEAT+HOT, duration, t)
-	_vapour.visible_instance_count = _panes.size() if closing > 0.0 else 0
-	_vapour_paint.set_shader_parameter(&"tile_close", closing)
 	for group in _pane_paints.size():
 		var flip := 0.0
 		var heat := 0.0
+		var struck := false
 		for beat in range(group, 4, 2):
 			var dt := t - beat*BEAT
+			struck = struck or (dt >= 0.0 and dt <= HOT)
 			var settle := 1.0 - smoothstep(HOT, HOT+0.22, dt)
 			flip = maxf(flip, smoothstep(-0.31, 0.0, dt) * settle)
-			heat = maxf(heat, smoothstep(-1.15, -0.12, dt) * settle)
+			# The next face catches the light on approach; only the booked
+			# contact window gets the fully silvered striking face.
+			if dt < 0.0 and (beat == 0 or dt >= -BEAT):
+				heat = maxf(heat, 0.24 + 0.76*smoothstep(-0.68, -0.06, dt))
 		var paint := _pane_paints[group]
 		paint.set_shader_parameter(&"flip", flip)
 		paint.set_shader_parameter(&"heat", heat)
+		paint.set_shader_parameter(&"struck", struck)
 		paint.set_shader_parameter(&"dissolve", closing)
 		paint.set_shader_parameter(&"seconds", t)
 

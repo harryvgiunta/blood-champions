@@ -26,7 +26,7 @@ const KIND_ACTIVE := "active"
 const KIND_UPGRADE := "upgrade"
 
 
-## The 36 skills the Ability Book lists, in catalog order.
+## The skills the Ability Book lists, in catalog order.
 static func active_entries() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for id in AbilityRules.catalog_ids():

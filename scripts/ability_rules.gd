@@ -71,6 +71,15 @@ const STARTER_BY_FAMILY := {
 	TYPE_UNARMED: "charge",
 	TYPE_ANY: "focus",
 }
+## Only equipment has a choice. Charge and Focus remain unconditional defaults.
+const ALTERNATE_BY_FAMILY := {
+	TYPE_BOW: "twin_nock",
+	TYPE_SWORD: "crosscut",
+	TYPE_TWO_HAND: "fault_stamp",
+	TYPE_DAGGER: "needle_rush",
+	TYPE_STAFF: "splinter_bolt",
+	TYPE_SHIELD: "rim_hook",
+}
 ## The marker a player body carries so `granted` lays its family starters. An AI
 ## body without it gets no starter; the bare-hand Charge is its own fallback.
 const STARTER_GRANT := "family"
@@ -143,6 +152,22 @@ const ABILITY_FAMILIES := {
 	"rebuke": [TYPE_SHIELD],
 	"three_strike": [TYPE_ANY],
 	"stone_skin": [TYPE_ANY],
+	"twin_nock": [TYPE_BOW],
+	"crosscut": [TYPE_SWORD],
+	"fault_stamp": [TYPE_TWO_HAND],
+	"needle_rush": [TYPE_DAGGER],
+	"splinter_bolt": [TYPE_STAFF],
+	"rim_hook": [TYPE_SHIELD],
+	"heron_flight": [TYPE_BOW],
+	"belfry_bolt": [TYPE_BOW],
+	"silk_reprise": [TYPE_SWORD],
+	"meridian_fall": [TYPE_TWO_HAND],
+	"amber_hew": [TYPE_SWORD],
+	"cairn_choir": [TYPE_SWORD, TYPE_TWO_HAND],
+	"moth_stitch": [TYPE_DAGGER],
+	"reedwake": [TYPE_TWO_HAND],
+	"orrery_seed": [TYPE_STAFF],
+	"tidegate": [TYPE_SHIELD],
 }
 ## The family tags an ability wears. Definitions without a row - a consumable,
 ## a test stub - ride every kit. The returned copy is safe for a caller to sort or
@@ -202,11 +227,45 @@ static func requirement_label(definition: Dictionary) -> String:
 	return " or ".join(labels)
 
 
+## The original pair belongs to the family, even on rigs without a catalog item.
+static func starter_options(family: String) -> Array[String]:
+	var out: Array[String] = []
+	if ALTERNATE_BY_FAMILY.has(family):
+		out.append(STARTER_BY_FAMILY[family])
+		out.append(ALTERNATE_BY_FAMILY[family])
+	return out
+
+
+## The armory adds the specialty for this particular equipment profile. The
+## index is scoped to the starter family: bow 4 is a crossbow, two-hand 4 a limb.
+static func starter_options_for_item(item: Dictionary) -> Array[String]:
+	var family := starter_family_for_item(item)
+	var out := starter_options(family)
+	var specialty := _specialty_for(family, item)
+	if not specialty.is_empty():
+		out.append(specialty)
+	return out
+
+
+static func _specialty_for(family: String, item: Dictionary) -> String:
+	var profiles: Dictionary = _specialties.get(family, {})
+	return profiles.get(item.get("index"), "")
+
+
+static func is_valid_item_starter(item: Dictionary, id: String) -> bool:
+	var family := starter_family_for_item(item)
+	return is_valid_starter_choice(family, id) \
+		or (not id.is_empty() and id == _specialty_for(family, item))
+
+
+static func is_valid_starter_choice(family: String, id: String) -> bool:
+	return ALTERNATE_BY_FAMILY.has(family) and (
+		id == STARTER_BY_FAMILY[family] or id == ALTERNATE_BY_FAMILY[family])
+
+
 static func is_starter(id: String) -> bool:
-	for starter in STARTER_BY_FAMILY.values():
-		if str(starter) == id:
-			return true
-	return false
+	return STARTER_BY_FAMILY.find_key(id) != null or ALTERNATE_BY_FAMILY.find_key(id) != null \
+		or by_id(id).has("starter_profiles")
 
 
 ## The bare-hand fallback and the consumables are automatic; they are not on
@@ -269,12 +328,14 @@ static func rig_fits_family(family: String, rig) -> bool:
 	return false
 
 
-## Do any of an ability's family tags fit the rig? Tags are alternatives, so a
-## row shared by two families is usable from either kit.
+## Ordinary tags are alternatives. A specialty also needs its actual weapon
+## profile (including for AI that rolls directly from the whole catalog).
 static func fits_rig(definition: Dictionary, rig) -> bool:
 	for family in families_of(definition):
 		if rig_fits_family(family, rig):
-			return true
+			if not definition.has("starter_profiles") or is_valid_item_starter(
+					_rig_starter_item(rig, family), str(definition.id)):
+				return true
 	return false
 
 
@@ -314,8 +375,11 @@ static func fits_any_family(families: Array, main: Dictionary, off: Dictionary) 
 	return false
 
 
-## Does this ability fit a catalog kit? True when any of its tags fits.
+## A roster record has no live pose; use the same specialty check on its worn row.
 static func fits_gear(definition: Dictionary, main: Dictionary, off: Dictionary) -> bool:
+	if definition.has("starter_profiles"):
+		var hand := off if type_of(definition) == TYPE_SHIELD else main
+		return is_valid_item_starter(hand, str(definition.id))
 	return fits_any_family(families_of(definition), main, off)
 
 
@@ -331,9 +395,13 @@ const ITEM_DAMAGE := {
 	"bow_short": 30.0,
 	"bow_recurve": 38.0,
 	"bow_long": 50.0,
+	"xbow_heavy": 45.0,
 	"sword_short": 30.0,
 	"sword_arming": 38.0,
 	"sword_great": 50.0,
+	"axe_makeshift": 14.0,
+	"branch_heavy": 15.0,
+	"javelin_iron": 24.0,
 	"dagger_iron": 14.0,
 	"staff_fire": 50.0,
 	"staff_bone": 50.0,
@@ -1069,20 +1137,225 @@ const ABILITIES := [
 		"icon": "res://assets/ui/abilities/healing_potion.png",
 		"description": "Drink a healing potion: 50 health at once.",
 	},
+	# Append only: the rig and runner replicate the index, including the two
+	# consumables above. The signature selects art, never a skill or its clock.
+	{
+		"id": "twin_nock", "name": "TWIN NOCK", "item": "bow_short",
+		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 22.0,
+		"cooldown": 3.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"sound": "volley", "animation": "Bow_Triple_Volley", "signature": "triple_volley",
+		"lean": 0.0, "icon": "res://assets/ui/abilities/twin_nock.png",
+		"description": "Loose two shafts together, one to each side of the crosshair.",
+		"effect": {"kind": "volley", "damage_scale": 0.55, "shots": 2,
+			"spread_degrees": 3.0, "vertical_spread_degrees": 0.0, "arrow_speed_scale": 1.0},
+		"cues": [{"at": 0.0, "cue": "volley"}],
+	},
+	{
+		"id": "crosscut", "name": "CROSSCUT", "item": "sword_short",
+		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 20.0,
+		"cooldown": 2.0, "duration": 0.75, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"sound": "slash", "animation": "Sword_Double_Slash", "signature": "double_slash",
+		"lean": 0.04, "icon": "res://assets/ui/abilities/crosscut.png",
+		"description": "Cut across the body and back again. Both cuts can catch the same foe.",
+		"effect": {"kind": "melee_arc", "damage_scale": 0.58,
+			"arc_degrees": 80.0, "radius": 1.55, "stagger": 0.0},
+		"cues": [{"at": 0.195, "cue": "arc"}, {"at": 0.39, "cue": "arc"}],
+	},
+	{
+		"id": "fault_stamp", "name": "FAULT STAMP", "item": "sword_great",
+		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 30.0,
+		"cooldown": 3.8, "duration": 0.82, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"sound": "slam", "animation": "Sword_Overhead", "signature": "ground_breaker",
+		"lean": 0.06, "icon": "res://assets/ui/abilities/fault_stamp.png",
+		"description": "Strike the ground at your feet to stagger foes on every side.",
+		"effect": {"kind": "melee_ring", "damage_scale": 0.55,
+			"arc_degrees": 360.0, "radius": 2.0, "stagger": 0.36, "require_sight": true},
+		"cues": [{"at": 0.49, "cue": "ring"}],
+	},
+	{
+		"id": "needle_rush", "name": "NEEDLE RUSH", "item": "dagger_iron",
+		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 18.0,
+		"cooldown": 2.2, "duration": 0.50, "travel_seconds": 0.16, "speed_scale": 1.5,
+		"aim": true, "sound": "stab", "animation": "Dagger_Stab", "signature": "quick_stab",
+		"lean": 0.08, "icon": "res://assets/ui/abilities/needle_rush.png",
+		"description": "Step down the crosshair and drive the point straight ahead.",
+		"effect": {"kind": "melee_arc", "damage_scale": 1.2,
+			"arc_degrees": 40.0, "radius": 1.2, "stagger": 0.08},
+		"cues": [{"at": 0.22, "cue": "arc"}],
+	},
+	{
+		"id": "splinter_bolt", "name": "SPLINTER BOLT", "item": "staff_bone",
+		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 24.0,
+		"cooldown": 3.2, "duration": 0.70, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"sound": "bone", "animation": "Staff_Bone_Spear_Draw", "signature": "bone_spear",
+		"lean": 0.0, "icon": "res://assets/ui/abilities/splinter_bolt.png",
+		"description": "Send a splinter through the first foe and into the next. No blast.",
+		"effect": {"kind": "projectile", "projectile": "bone_spear", "damage_scale": 0.64,
+			"speed": 34.0, "radius": 0.0, "pierce": 1},
+		"cues": [{"at": 0.28, "cue": "cast"}],
+	},
+	{
+		"id": "rim_hook", "name": "RIM HOOK", "item": "shield_buckler",
+		"slot": 1, "key": "SHIFT + 2", "stamina_cost": 17.0,
+		"cooldown": 2.6, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"sound": "bash", "animation": "Shield_Bash", "signature": "shield_bash",
+		"lean": 0.07, "icon": "res://assets/ui/abilities/rim_hook.png",
+		"description": "Catch a foe with the shield rim. A narrower blow with a longer stagger.",
+		"effect": {"kind": "melee_arc", "damage_scale": 0.75,
+			"arc_degrees": 48.0, "radius": 1.4, "stagger": 0.65},
+		"cues": [{"at": 0.22, "cue": "arc"}],
+	},
+	# A specialty lists the PlayerState profile indices within its starter family.
+	# `item` is the damage price and the actual kit worn in rehearsal.
+	{
+		"id": "heron_flight", "name": "HERON FLIGHT", "item": "bow_recurve",
+		"starter_profiles": [0, 1, 2, 3], "slot": 0, "key": "SHIFT + 1",
+		"stamina_cost": 26.0, "cooldown": 3.4, "duration": BOW_SHOT_SECONDS,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
+		"sound": "barrage", "animation": "Bow_Barrage",
+		"icon": "res://assets/ui/abilities/heron_flight.png",
+		"description": "Loose three light arrows in succession, tracing a shallow fan.",
+		"effect": {"kind": "barrage", "damage_scale": 0.35, "shots": 3,
+			"spread_degrees": 2.5, "arrow_speed_scale": 1.05},
+		"cues": [{"at": 0.0, "cue": "shot"}, {"at": 0.09, "cue": "shot"},
+			{"at": 0.18, "cue": "shot"}],
+	},
+	{
+		"id": "belfry_bolt", "name": "BELFRY BOLT", "item": "xbow_heavy",
+		"starter_profiles": [4, 5], "slot": 0, "key": "SHIFT + 1",
+		"stamina_cost": 27.0, "cooldown": 4.0, "duration": BOW_SHOT_SECONDS,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
+		"sound": "pierce", "animation": "Bow_Piercing_Shot",
+		"icon": "res://assets/ui/abilities/belfry_bolt.png",
+		"description": "Send one heavy bolt through the front rank and into the next.",
+		"effect": {"kind": "piercing_shot", "damage_scale": 0.92,
+			"pierce": 1, "arrow_speed_scale": 1.35},
+		"cues": [{"at": 0.0, "cue": "shot"}],
+	},
+	{
+		"id": "silk_reprise", "name": "SILK REPRISE", "item": "sword_arming",
+		"starter_profiles": [0, 1], "slot": 0, "key": "SHIFT + 1",
+		"stamina_cost": 22.0, "cooldown": 2.8, "duration": 0.80,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.03,
+		"sound": "slash", "animation": "Sword_Double_Slash",
+		"icon": "res://assets/ui/abilities/silk_reprise.png",
+		"description": "Brush the guard aside with a light cut, then turn the edge back hard.",
+		"effect": {"kind": "melee_wave", "damage_scale": 1.0, "radius": 1.75,
+			"arc_degrees": 76.0, "stagger": 0.12, "victims_per_wave": 2,
+			"wave_scales": [0.32, 0.85], "wave_sides": [1.0, -1.0]},
+		"cues": [{"at": 0.20, "cue": "wave"}, {"at": 0.42, "cue": "wave"}],
+	},
+	{
+		"id": "meridian_fall", "name": "MERIDIAN FALL", "item": "sword_great",
+		"starter_profiles": [2], "slot": 0, "key": "SHIFT + 1",
+		"stamina_cost": 32.0, "cooldown": 3.8, "duration": 1.02,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.04,
+		"sound": "slam", "animation": "Sword_Overhead",
+		"icon": "res://assets/ui/abilities/meridian_fall.png",
+		"description": "Raise the greatsword high and drop its weight across the front rank.",
+		"effect": {"kind": "melee_arc", "damage_scale": 1.15, "radius": 2.25,
+			"arc_degrees": 115.0, "stagger": 0.30},
+		"cues": [{"at": 0.48, "cue": "arc"}],
+	},
+	{
+		"id": "amber_hew", "name": "AMBER HEW", "item": "axe_makeshift",
+		"starter_profiles": [5], "slot": 0, "key": "SHIFT + 1",
+		"stamina_cost": 27.0, "cooldown": 3.5, "duration": 0.96,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.05,
+		"sound": "slam", "animation": "Sword_Overhead_OneHand",
+		"icon": "res://assets/ui/abilities/amber_hew.png",
+		"description": "Hook the axe head across their line and bring it down to break their footing.",
+		"effect": {"kind": "melee_arc", "damage_scale": 1.30, "radius": 1.95,
+			"arc_degrees": 125.0, "stagger": 0.72},
+		"cues": [{"at": 0.52, "cue": "arc"}],
+	},
+	{
+		"id": "cairn_choir", "name": "CAIRN CHOIR", "item": "branch_heavy",
+		"starter_profiles": [3, 4], "slot": 0, "key": "SHIFT + 1",
+		"stamina_cost": 28.0, "cooldown": 3.9, "duration": 0.92,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.06,
+		"sound": "slam", "animation": "Sword_Overhead",
+		"icon": "res://assets/ui/abilities/cairn_choir.png",
+		"description": "Strike the earth. Two close aftershocks rattle exposed foes on every side.",
+		"effect": {"kind": "melee_ring", "damage_scale": 0.85, "radius": 2.15,
+			"arc_degrees": 360.0, "stagger": 0.20, "require_sight": true},
+		"cues": [{"at": 0.42, "cue": "ring"}, {"at": 0.68, "cue": "ring"}],
+	},
+	{
+		"id": "moth_stitch", "name": "MOTH STITCH", "item": "dagger_iron",
+		"starter_profiles": [0, 1, 2], "slot": 0, "key": "SHIFT + 1",
+		"stamina_cost": 16.0, "cooldown": 1.8, "duration": 0.44,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.06,
+		"sound": "stab", "animation": "Dagger_Stab",
+		"icon": "res://assets/ui/abilities/moth_stitch.png",
+		"description": "Slip the point in and out twice through the same narrow opening.",
+		"effect": {"kind": "melee_arc", "damage_scale": 0.82, "radius": 1.35,
+			"arc_degrees": 36.0, "stagger": 0.05},
+		"cues": [{"at": 0.12, "cue": "arc"}, {"at": 0.24, "cue": "arc"}],
+	},
+	{
+		"id": "reedwake", "name": "REEDWAKE", "item": "javelin_iron",
+		"starter_profiles": [6], "slot": 0, "key": "SHIFT + 1",
+		"stamina_cost": 23.0, "cooldown": 2.9, "duration": 0.68,
+		"travel_seconds": 0.18, "speed_scale": 1.65, "aim": true, "lean": 0.08,
+		"sound": "lunge", "animation": "Sword_Lunge_Thrust",
+		"icon": "res://assets/ui/abilities/reedwake.png",
+		"description": "Step down the crosshair and thrust to the full reach of the shaft.",
+		"effect": {"kind": "melee_arc", "damage_scale": 1.32, "radius": 2.85,
+			"arc_degrees": 30.0, "stagger": 0.23},
+		"cues": [{"at": 0.0, "cue": "dash"}, {"at": 0.23, "cue": "arc"}],
+	},
+	{
+		"id": "orrery_seed", "name": "ORRERY SEED", "item": "staff_fire",
+		"starter_profiles": [0, 1], "slot": 0, "key": "SHIFT + 1",
+		"stamina_cost": 31.0, "cooldown": 4.6, "duration": 0.86,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": -0.03,
+		"sound": "fire", "animation": "Staff_Fireball_Sling",
+		"icon": "res://assets/ui/abilities/orrery_seed.png",
+		"description": "Cast a turning seed through one body. Its next impact opens a small starburst.",
+		"effect": {"kind": "projectile", "projectile": "orrery_seed", "damage_scale": 0.60,
+			"speed": 17.0, "pierce": 1, "radius": 2.4},
+		"cues": [{"at": 0.36, "cue": "cast"}],
+	},
+	{
+		"id": "tidegate", "name": "TIDEGATE", "item": "shield_kite",
+		"starter_profiles": [0, 1, 2, 3], "slot": 1, "key": "SHIFT + 2",
+		"stamina_cost": 21.0, "cooldown": 3.3, "duration": 0.64,
+		"travel_seconds": 0.20, "speed_scale": 0.95, "aim": true, "lean": 0.10,
+		"sound": "bash", "animation": "Shield_Bash",
+		"icon": "res://assets/ui/abilities/tidegate.png",
+		"description": "Step into the line and sweep it back with the broad face of the shield.",
+		"effect": {"kind": "melee_arc", "damage_scale": 0.85, "radius": 1.7,
+			"arc_degrees": 138.0, "stagger": 0.72},
+		"cues": [{"at": 0.26, "cue": "arc"}],
+	},
 ]
 
 static var _icon_cache: Dictionary = {}
 static var _starter_grants_cache: Dictionary = {}
 static var _by_id: Dictionary = {}
+static var _specialties: Dictionary = {} # starter family -> catalog profile index -> ability id
 
 
 static func _static_init() -> void:
 	for ability: Dictionary in ABILITIES:
 		_by_id[str(ability.id)] = ability
+		if ability.has("starter_profiles"):
+			for family in families_of(ability):
+				if not _specialties.has(family):
+					_specialties[family] = {}
+				for profile in ability.starter_profiles:
+					_specialties[family][profile] = ability.id
 
 
 static func by_id(id: String) -> Dictionary:
 	return _by_id.get(id, {})
+
+
+## ID-only presentation events resolve the same art as the performed definition.
+## Costs, damage, grants and wire indices always belong to the original id.
+static func signature_id(id: String) -> String:
+	return str(by_id(id).get("signature", id))
 
 
 ## A melee skill swings the equipped blade, so it can only be performed
@@ -1176,34 +1449,52 @@ static func starter_families(rig) -> Array[String]:
 	return out
 
 
+## A catalog item has one starter family, even though a two-hander also fits
+## sword-tagged chest skills. Axes, clubs and javelins use their catalog grip.
+static func starter_family_for_item(item: Dictionary) -> String:
+	var category := str(item.get("category", ""))
+	match str(item.get("kind", "")):
+		"bow": return TYPE_BOW if category == "bow" else ""
+		"staff": return TYPE_STAFF if category == "staff" else ""
+		"dagger": return TYPE_DAGGER if category == "1h" else ""
+		"shield": return TYPE_SHIELD if category == "shield" else ""
+		"sword":
+			if category == "1h": return TYPE_SWORD
+			if category == "2h": return TYPE_TWO_HAND
+	return ""
+
+
 ## The same answer for a roster record with no body: the catalog rows.
-static func starter_ids_for_gear(main: Dictionary, off: Dictionary) -> Array[String]:
-	var families: Array[String] = []
-	var category := str(main.get("category", ""))
-	var kind := str(main.get("kind", ""))
+static func starter_ids_for_gear(main: Dictionary, off: Dictionary, choices: Dictionary = {}) -> Array[String]:
+	var ids: Array[String] = []
+	var primary := starter_family_for_item(main)
 	if main.is_empty():
-		families.append(TYPE_UNARMED)
-	elif category == "bow":
-		families.append(TYPE_BOW)
-	elif kind == "dagger":
-		families.append(TYPE_DAGGER)
-	elif category == "staff":
-		families.append(TYPE_STAFF)
-	elif kind == "sword":
-		families.append(TYPE_TWO_HAND if category == "2h" else TYPE_SWORD)
-	if str(off.get("category", "")) == "shield":
-		families.append(TYPE_SHIELD)
-	families.append(TYPE_ANY)
-	return starter_ids_for_families(families)
+		ids.append(STARTER_BY_FAMILY[TYPE_UNARMED])
+	elif not primary.is_empty() and primary != TYPE_SHIELD:
+		ids.append(_starter_pick(primary, choices.get(primary), main))
+	if starter_family_for_item(off) == TYPE_SHIELD:
+		ids.append(_starter_pick(TYPE_SHIELD, choices.get(TYPE_SHIELD), off))
+	ids.append(STARTER_BY_FAMILY[TYPE_ANY])
+	return ids
 
 
-static func starter_ids_for_families(families: Array) -> Array[String]:
-	var out: Array[String] = []
-	for family in families:
-		var id := str(STARTER_BY_FAMILY.get(str(family), ""))
-		if not id.is_empty() and not out.has(id):
-			out.append(id)
-	return out
+## Only a real matching item can extend the family pair. A stale pick, an
+## unknown family choice or a legacy body without item identity gets its default.
+static func _starter_pick(family: String, choice: Variant, item: Dictionary) -> String:
+	if choice is String and not choice.is_empty():
+		if is_valid_starter_choice(family, choice):
+			return choice
+		if starter_family_for_item(item) == family and choice == _specialty_for(family, item):
+			return choice
+	return STARTER_BY_FAMILY.get(family, "")
+
+
+## Archer resolves its held catalog ID against the current pose and index. Do
+## not reconstruct it from the mode: that would turn a crossbow into a longbow.
+static func _rig_starter_item(rig, family: String) -> Dictionary:
+	if is_instance_valid(rig) and rig.has_method("starter_item_for_family"):
+		return rig.starter_item_for_family(family)
+	return {}
 
 
 ## A player body carries the marker `PlayerState.build_loadout` writes; an AI
@@ -1222,7 +1513,13 @@ static func starter_grants(rig) -> Array:
 	var out: Array = []
 	if not starter_enabled(rig):
 		return out
-	for id in starter_ids_for_families(starter_families(rig)):
+	var choices: Variant = rig.get("starter_choices")
+	for family in starter_families(rig):
+		var choice: Variant = choices.get(family) if choices is Dictionary else null
+		var item: Dictionary = {}
+		if choice is String and not is_valid_starter_choice(family, choice):
+			item = _rig_starter_item(rig, family)
+		var id := _starter_pick(family, choice, item)
 		var definition := by_id(id)
 		if definition.is_empty():
 			continue

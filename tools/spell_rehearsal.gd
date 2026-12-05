@@ -212,6 +212,11 @@ func _shoot(id: String, view: String) -> void:
 	var actor := _spawn(start, 0)
 	take.caster = actor
 	actor.rig.apply_loadout(State.build_loadout(main, off, ARMOUR, {}, true))
+	# The starter is a separate choice on the dressed weapon, not a chest
+	# assignment. Select the matching option when rehearsing that lesson.
+	if Rules.is_starter(id) and id != str(Rules.STARTER_BY_FAMILY.get(family, "")):
+		var item: Dictionary = State.ITEMS[off if family == Rules.TYPE_SHIELD else main]
+		actor.rig.starter_choices[Rules.starter_family_for_item(item)] = id
 	actor.rig.set_ability_loadout([id] if Rules.is_unlockable(id) else [])
 	actor.rig.global_rotation.y = 0.0
 	if actor.rig.skeleton == null or not Rules.fits_rig(def, actor.rig):
@@ -226,6 +231,7 @@ func _shoot(id: String, view: String) -> void:
 		var distance := 4.0 if id == "backstab" else 1.2
 		if id == "lunge_thrust": distance = 5.4
 		if id == "shield_charge": distance = 3.7
+		if id == "reedwake": distance = 3.2
 		take.other = _spawn(start + Vector3.FORWARD * distance, 1)
 		take.other.rig.apply_loadout(State.build_loadout("sword_arming", "", OTHER_ARMOUR))
 		take.other.rig.global_rotation.y = PI
@@ -338,6 +344,10 @@ func _shoot(id: String, view: String) -> void:
 				if age >= (15 if bow else peak_age + (20 if id == "grave_bloom" else 10)): _snap("after")
 		else:
 			if tick >= maxi(1, roundi(first * HZ * 0.70)): _snap("gather" if first > 0 else "opening")
+			# Catch the first performed stroke separately from the return. A
+			# still taken only after the last cue cannot show the two faces.
+			if cues.size() > 1 and tick >= roundi(first * HZ) + 3 and tick < roundi(last * HZ):
+				_snap("first_stroke")
 			if not row.events.is_empty() and tick >= roundi(last * HZ) + 6:
 				if kind != "ward" or actor.ward_seconds > 0.0: _snap("peak")
 			var after_tick := roundi(last * HZ) + (32 if kind == "ward" else 16)

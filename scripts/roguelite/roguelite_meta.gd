@@ -283,6 +283,7 @@ func load_meta() -> void:
 			if Weapons.has(id) and not forged.has(id):
 				forged.append(id)
 	_ensure_defaults()
+	meta_changed.emit() # Mounted weapon seals follow the newly read personal file.
 
 
 func _ensure_defaults() -> void:

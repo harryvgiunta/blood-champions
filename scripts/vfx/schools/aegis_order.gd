@@ -15,7 +15,7 @@ const SHEAR := Color(0.90, 0.64, 0.37, 1.0)
 
 static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: String,
 		index: int, forward: Vector3, _aim: Vector3) -> void:
-	var id := String(definition.get("id", ""))
+	var id := str(definition.get("signature", definition.id))
 	if cue_name != ("ring" if id == "shield_slam" else "arc"):
 		return
 	if index != 0 and not (id == "shield_charge" and index == 1):

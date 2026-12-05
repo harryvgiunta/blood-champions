@@ -74,7 +74,8 @@ const DRESS_SLOTS := ["main", "off", "head", "chest", "hands", "legs", "feet"]
 ## file without a delve mode goes down an easy Hollow, and a file without hand-set
 ## slots leaves every slot to the arming, as it always did.
 ## v20 records the weapon set as part of a worn hand copy's location.
-const SAVE_VERSION := 20
+## v21 adds per-mercenary, per-item starter overrides. Missing means default.
+const SAVE_VERSION := 21
 const DEFAULT_SAVE_PATH := "user://warband_state.json"
 ## The areas a checkpoint may name. A checkpoint is a *place in the campaign*,
 ## not a save slot: the camp is the only place a run starts, so it is never a
@@ -1025,6 +1026,78 @@ func sell_gear(item_id: String, share: float = 0.6) -> Dictionary:
 	return {"ok": true, "item_id": id, "price": payout,
 		"message": "Sold %s for %d gold." % [display, payout]}
 
+# --- weapon starters --------------------------------------------------------
+
+func _run_rig(merc_id: int) -> Node:
+	if not run_open:
+		return null
+	var actor := souls.body_node(merc_id)
+	return actor.get("rig") if is_instance_valid(actor) and actor.get("roguelite") != null else null
+
+
+## A run flips its own hands without switching the roster's active set. Read
+## the dress, not a bow/sword mesh index (several catalog pieces share one).
+func _skill_hands(merc_id: int) -> Dictionary:
+	var rig = _run_rig(merc_id)
+	var pair := {"main": rig.held_main_id, "off": rig.held_off_id} if rig != null \
+		else roster.weapon_set_pair(merc_id, roster.active_weapon_set(merc_id))
+	# A shield by itself, or behind a bow/staff/two-hander, is not raised.
+	if State.ITEMS.get(pair.off, {}).get("category") == "shield" \
+			and State.ITEMS.get(pair.main, {}).get("category") != "1h":
+		pair.off = ""
+	return pair
+
+
+func _starter_hand_family(weapon_id: String, main_id: String, off_id: String) -> String:
+	var row: Dictionary = State.ITEMS.get(weapon_id, {})
+	var family := AbilityRules.starter_family_for_item(row)
+	if weapon_id == main_id and EquipmentRules.allowed(row, "main"):
+		return family
+	if weapon_id == off_id and family == AbilityRules.TYPE_SHIELD \
+			and State.ITEMS.get(main_id, {}).get("category") == "1h":
+		return family
+	return ""
+
+
+## Project only the exact dressed pieces. No override means Rules supplies
+## that family's default; Focus and the unarmed fallback never need an entry.
+func starter_choices(merc_id: int, main_id: String, off_id: String) -> Dictionary:
+	var choices := {}
+	var picks := roster.starter_picks_of(merc_id)
+	for weapon_id: String in [main_id, off_id]:
+		if picks.has(weapon_id):
+			var family := _starter_hand_family(weapon_id, main_id, off_id)
+			if not family.is_empty():
+				choices[family] = picks[weapon_id]
+	return choices
+
+
+## A free player preference, not a gear purchase or a key assignment. The
+## walk-up owns reach, personal access and the soul; state checks the kit.
+func choose_starter(merc_id: int, weapon_id: String, ability_id: String) -> Dictionary:
+	if lent:
+		return _lent_refusal()
+	if run_open or not roster.is_alive(merc_id) or roster.is_reserve(merc_id):
+		return {"ok": false, "message": "Choose a starter on a living, deployed body in town."}
+	var pair := _skill_hands(merc_id)
+	var family := _starter_hand_family(weapon_id, pair.main, pair.off)
+	if family.is_empty() or not AbilityRules.is_valid_item_starter(State.ITEMS[weapon_id], ability_id):
+		return {"ok": false, "message": "That starter does not belong to the held weapon."}
+	var picks := roster.starter_picks_of(merc_id)
+	var normal: String = AbilityRules.STARTER_BY_FAMILY[family]
+	if picks.get(weapon_id, normal) != ability_id:
+		if ability_id == normal:
+			picks.erase(weapon_id)
+		else:
+			picks[weapon_id] = ability_id
+		roster.find(merc_id)[RosterScript.KEY_STARTER_PICKS] = picks
+		save_state()
+		armed.emit([merc_id])
+		_notify()
+	return {"ok": true, "weapon": weapon_id, "ability": ability_id,
+		"message": "Starter: %s." % str(AbilityRules.by_id(ability_id).name).capitalize()}
+
+
 # --- the run's skills -------------------------------------------------------
 #
 # A skill is opened at game time and cleared with the run. The run director is
@@ -1143,11 +1216,18 @@ func ability_loadout(merc_id: int) -> Array[String]:
 ## list, so neither can disagree with the run about what a body holds.
 func ability_book(merc_id: int) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	var gear := roster.equipped_of(merc_id) if roster.has(merc_id) else {}
+	var gear := _skill_hands(merc_id)
 	var main_row: Dictionary = State.ITEMS.get(str(gear.get("main", "")), {})
 	var off_row: Dictionary = State.ITEMS.get(str(gear.get("off", "")), {})
 	var equipped := assigned_keys(merc_id)
 	var opened := run_skill_ids(merc_id)
+	var starters := AbilityRules.starter_ids_for_gear(main_row, off_row,
+		starter_choices(merc_id, gear.main, gear.off))
+	# Starter membership is narrower than a combat tag: a club's study also
+	# carries SWORD, but is not offered by a shortsword. Chest skills keep tags.
+	var studies := AbilityRules.starter_options_for_item(main_row)
+	if off_row.get("category") == "shield":
+		studies.append_array(AbilityRules.starter_options_for_item(off_row))
 	for id in AbilityRules.catalog_ids():
 		var definition := AbilityRules.by_id(id)
 		if definition.is_empty():
@@ -1163,8 +1243,9 @@ func ability_book(merc_id: int) -> Array[Dictionary]:
 			"cooldown": float(definition.get("cooldown", 0.0)),
 			"open": automatic or opened.has(id),
 			"automatic": automatic,
-			"fits": AbilityRules.fits_gear(definition, main_row, off_row),
-			"equipped": equipped.has(id),
+			"study": studies.has(id),
+			"fits": (studies.has(id) or starters.has(id)) if automatic else AbilityRules.fits_gear(definition, main_row, off_row),
+			"equipped": starters.has(id) if automatic else equipped.has(id),
 		})
 	return out
 
@@ -1230,11 +1311,11 @@ func toggle_ability(merc_id: int, ability_id: String) -> Dictionary:
 ## record may have no body at all (a reserve, a name the scene never spawned) and
 ## the character screen still has to draw the keys that body would fire.
 func hotbar_kit(merc_id: int) -> Array[String]:
-	var slots := AbilityRules.SLOT_COUNT
+	var slots := AbilityRules.slots_for(_run_rig(merc_id))
 	var out: Array[String] = []
 	for _index in slots:
 		out.append("")
-	var gear := roster.equipped_of(merc_id)
+	var gear := _skill_hands(merc_id)
 	var main_id := str(gear.get("main", ""))
 	var off_id := str(gear.get("off", ""))
 	var main_row: Dictionary = State.ITEMS.get(main_id, {})
@@ -1257,7 +1338,8 @@ func hotbar_kit(merc_id: int) -> Array[String]:
 	# The body's own family starters fill the first free keys. The roster cannot
 	# tell an AI seat from the player's, so the page draws every starter its hands
 	# earn and the rig decides whether to grant them.
-	for id in AbilityRules.starter_ids_for_gear(main_row, off_row):
+	var choices := starter_choices(merc_id, main_id, off_id)
+	for id in AbilityRules.starter_ids_for_gear(main_row, off_row, choices):
 		if seen.has(id):
 			continue
 		var free := out.find("")
@@ -1274,8 +1356,7 @@ func hotbar_kit(merc_id: int) -> Array[String]:
 
 ## The keys exactly as the HUD draws them: the assigned skills on the keys the
 ## player gave them, the family starters behind them, "" for a key that fires
-## nothing. A run's extra keys are the body's, not the roster's, so this row is
-## always the five the game ships with.
+## nothing. Without a run rig the record has the game's five base keys.
 func hotbar_layout(merc_id: int) -> Array[String]:
 	return hotbar_kit(merc_id)
 
@@ -1367,7 +1448,7 @@ func set_hotbar_slot(merc_id: int, slot: int, ability_id: String) -> Dictionary:
 			return {"ok": false, "slot": slot, "order": [],
 				"message": "%s is not open: an ABILITY chest pays it in a run."
 					% str(definition.get("name", id)).capitalize()}
-		var gear := roster.equipped_of(merc_id)
+		var gear := _skill_hands(merc_id)
 		var main_row: Dictionary = State.ITEMS.get(str(gear.get("main", "")), {})
 		var off_row: Dictionary = State.ITEMS.get(str(gear.get("off", "")), {})
 		if not AbilityRules.fits_gear(definition, main_row, off_row):

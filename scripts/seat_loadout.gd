@@ -96,8 +96,9 @@ static func apply(rig, loadout: Dictionary,
 		# the caller's own reading of whether a *player* is inside this body: the
 		# starter spell is the player's key, not a squadmate's.
 		var pieces: Dictionary = ArmorData.unpack(int(armor) & ArmorData.PIECE_MASK) if armor_ok else rig.armor_pieces.duplicate()
-		rig.apply_loadout(State.build_loadout(main,off,pieces,worn,
-			starter_ability))
+		var kit := State.build_loadout(main, off, pieces, worn, starter_ability)
+		kit["starter_choices"] = loadout.get("starter_choices", {}) if starter_ability else {}
+		rig.apply_loadout(kit)
 		return
 	# A kit that omits the hands still carries its worn trinkets.
 	rig.apply_trinkets(worn)

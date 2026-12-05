@@ -13,12 +13,16 @@ const Combat = preload("res://scripts/combat.gd")
 const Stamina = preload("res://scripts/stamina.gd")
 
 const KITS := [
-	["bow_short", "", ["barrage", "triple_volley", "rain_of_ash"]],
-	["staff_fire", "", ["fireball", "cinder_lance", "fire_ray"]],
-	["sword_short", "dagger_iron", ["double_slash", "three_strike"]],
-	["dagger_iron", "", ["knife_work"]],
-	["sword_great", "", ["spin_slash", "executioner"]],
-	["sword_short", "shield_kite", ["shield_charge", "rebuke", "energy_shield"]],
+	["bow_short", "", ["twin_nock", "heron_flight", "barrage", "triple_volley", "rain_of_ash"]],
+	["xbow_heavy", "", ["belfry_bolt"]],
+	["staff_fire", "", ["fireball", "splinter_bolt", "orrery_seed", "cinder_lance", "fire_ray"]],
+	["sword_short", "dagger_iron", ["crosscut", "silk_reprise", "double_slash", "three_strike"]],
+	["dagger_iron", "", ["needle_rush", "moth_stitch", "knife_work"]],
+	["sword_great", "", ["fault_stamp", "meridian_fall", "spin_slash", "executioner"]],
+	["axe_makeshift", "", ["amber_hew"]],
+	["club_makeshift", "", ["cairn_choir"]],
+	["javelin_iron", "", ["reedwake"]],
+	["sword_short", "shield_kite", ["rim_hook", "tidegate", "shield_charge", "rebuke", "energy_shield"]],
 ]
 
 var failed := false
@@ -105,6 +109,10 @@ func _print_basic(body, run, hand: String) -> void:
 
 func _sample(body, target, effects, id: String) -> void:
 	body.ability.reset()
+	if Rules.is_starter(id):
+		var row := Rules.by_id(id)
+		var item: Dictionary = State.ITEMS.get(body.rig.held_off_id if Rules.type_of(row) == Rules.TYPE_SHIELD else body.rig.held_main_id, {})
+		body.rig.starter_choices[Rules.starter_family_for_item(item)] = id
 	body.rig.set_ability_loadout([] if Rules.is_starter(id) else [id])
 	body.stamina = body.max_stamina
 	target.health = target.max_health

@@ -5,15 +5,14 @@ uniform bool impression = false;
 uniform float rise = 1.0;
 uniform float phase = 1.0;
 uniform float spent = 0.0;
-varying vec3 parcel;
+varying float parcel_height;
 varying float inhale;
-varying float settled;
 
 void vertex() {
-	parcel = VERTEX;
+	parcel_height = VERTEX.y;
 	float t = impression ? phase : rise;
 	float s = UV2.x + 0.11 * (1.0 - UV.x);
-	settled = smoothstep(s, s + 0.66, t);
+	float settled = smoothstep(s, s + 0.66, t);
 	float load = sin(PI * smoothstep(0.0, 0.41, t));
 	float felt = clamp((phase - 0.10 * UV.x) / 0.9, 0.0, 1.0);
 	inhale = sin(PI * smoothstep(0.0, 0.94, felt));
@@ -39,19 +38,20 @@ float cloud(vec2 p) {
 
 void fragment() {
 	float u = UV.x;
-	vec2 flow = vec2(u*3.4 + 0.38*inhale, parcel.y*10.0 + UV2.y);
-	float fold = cloud(flow);
-	float density = 0.68 * fold + 0.32 * cloud(flow * 2.63 + vec2(0.7, fold));
+	vec2 flow = vec2(u*2.8 + 0.38*inhale, parcel_height*7.2 + UV2.y);
+	float density = cloud(flow);
 	float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float path = smoothstep(0.005, 0.76, facing);
-	float ends = smoothstep(0.0, 0.29, u) * (1.0 - smoothstep(0.76, 1.0, u));
-	float pocket = 0.35 + 0.65*smoothstep(0.14, 0.85, density);
-	float wet = (impression ? 0.14 : 0.28) + 0.27*inhale;
+	float ends = smoothstep(0.0, 0.17, u) * (1.0 - smoothstep(0.89, 1.0, u));
+	// A loaded upper lip and a pale wash share one broad brushstroke.
+	float lip = smoothstep(0.04, 0.63, sin(TAU*UV.y) + 0.38*(density-0.5));
+	float wet = (impression ? 0.39 : 0.66) + 0.15*inhale;
 	float fade = impression ? smoothstep(0.0, 0.14, phase) * (1.0 - smoothstep(0.61, 1.0, phase)) : 1.0;
-	ALBEDO = mix(vec3(0.055, 0.23, 0.235), vec3(0.56, 0.81, 0.70), density * path);
-	EMISSION = vec3(0.095, 0.24, 0.21) * pocket * (0.66 + 0.55 * inhale);
+	vec3 ink = mix(vec3(0.014, 0.074, 0.092), vec3(0.34, 0.76, 0.67), lip);
+	ALBEDO = ink * (0.68 + 0.32*density);
+	EMISSION = ink * (0.12 + 0.37*lip + 0.15*inhale);
 	ROUGHNESS = 0.89;
 	SPECULAR = 0.12;
 	// The side wall doesn't vanish when the eye moves off the face.
-	ALPHA = wet*fade*ends*pocket*(0.77 + 0.23*path)*(1.0-smoothstep(0.09, 1.0, spent));
+	ALPHA = wet*fade*ends*(0.69 + 0.31*density)*(0.85 + 0.15*path)*(1.0-smoothstep(0.09, 1.0, spent));
 }

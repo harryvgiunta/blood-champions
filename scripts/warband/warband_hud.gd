@@ -104,8 +104,9 @@ var _stamina_readout := Vector2(-1, -1)
 var _live_tiles := 0
 var _grant_states: Array = []
 var _grant_loadout: Array = []
+var _grant_starters: Dictionary = {}
 var _grant_weapon := ""
-var _grant_hands := Vector4i.ZERO # staff, shield, two-handed, has starter
+var _grant_hands := Vector4i.ZERO
 var _grant_slots := -1
 var _grant_stats: Variant
 var _last_physics_frame := -1
@@ -763,19 +764,20 @@ func _refresh_skills(force: bool = false) -> void:
 	# of sight queues a draw; a running bow/throw clock never does.
 	_reticle.set_sights(_painted_state == Contracts.HealthState.ALIVE and
 		(weapon == "bow" or rig.staff_active or rig.phase == "T_DRAW" or rig.phase == "T_HOLD"))
-	var hands := Vector4i(int(rig.staff_active), int(rig.shield_equipped),
-		int(rig.swings_two_handed()), int(AbilityRules.starter_enabled(rig)))
+	var hands: Vector4i = runner.grant_hand_key()
 	var assigned: Array = rig.ability_loadout
+	var starters: Dictionary = rig.starter_choices
 	var run = _body.get("roguelite")
 	# ProcEngine replaces its aggregate only when stacks change. The runner,
 	# not the HUD, resolves the new per-family stamina costs in that case.
 	var stats: Variant = run.engine.stats() if is_instance_valid(run) and run.engine != null else null
 	if force or slots != _grant_slots or weapon != _grant_weapon or hands != _grant_hands \
-			or assigned != _grant_loadout or not is_same(stats, _grant_stats):
+			or assigned != _grant_loadout or starters != _grant_starters or not is_same(stats, _grant_stats):
 		_grant_slots = slots
 		_grant_weapon = weapon
 		_grant_hands = hands
 		_grant_loadout = assigned.duplicate()
+		_grant_starters = starters.duplicate()
 		_grant_stats = stats
 		_paint_grants(runner.hud_states())
 		return

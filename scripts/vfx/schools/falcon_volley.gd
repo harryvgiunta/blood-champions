@@ -25,7 +25,7 @@ class Wake extends MeshInstance3D:
 static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: String,
 		index: int, forward: Vector3, aim: Vector3) -> void:
 	if index != 0 or not is_instance_valid(rig) or not is_instance_valid(parent): return
-	var style := int(FAMILY.get(definition.get("id", ""), -1))
+	var style := int(FAMILY.get(definition.get("signature", definition.id), -1))
 	if style < 0 or cue_name != ("volley" if style == VOLLEY else "shot"): return
 	var tip := rig.global_position + Vector3.UP * 1.26
 	if rig.has_method(&"get_arrow_origin"): tip = rig.call(&"get_arrow_origin")
@@ -59,12 +59,15 @@ static func flight(node: Node3D, id: String, index: int) -> void:
 		carrier.add_child(feather)
 		# Arrow builds its visual in _ready, then launch() sets velocity, on
 		# both host and mirror. Read that receipt once, NOT a catalog speed.
-		_open_flight.call_deferred(node, feather, int(FAMILY[id]), index)
+		_open_flight.call_deferred(node.get_instance_id(), feather.get_instance_id(), int(FAMILY[id]), index)
 		return
 
 
-static func _open_flight(node: Node3D, feather: Wake, style: int, index: int) -> void:
-	if not is_instance_valid(node) or not is_instance_valid(feather): return
+static func _open_flight(shot_id: int, wake_id: int, style: int, index: int) -> void:
+	# An immediate impact or floor change can retire the shaft before idle.
+	var node := instance_from_id(shot_id) as Node3D
+	var feather := instance_from_id(wake_id) as Wake
+	if node == null or feather == null or node.is_queued_for_deletion(): return
 	var velocity: Vector3 = node.get(&"velocity")
 	var speed := velocity.length()
 	if speed < 0.001 or not node.get(&"flying"):

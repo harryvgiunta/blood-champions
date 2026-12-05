@@ -15,7 +15,7 @@ the player's authored movement is baked into the existing Ranger GLB.
 `tools/icon_forge.py` is the only source of `assets/ui/abilities/*.png`.
 
 ```
-python tools/icon_forge.py                  # all 38 icons at 256 px
+python tools/icon_forge.py                  # all 54 icons at 256 px
 python tools/icon_forge.py --only fireball,dash --master
 python tools/icon_forge.py --sheet --preview 26
 ```
@@ -35,13 +35,14 @@ flat one.
   metalness, grain direction, specular and rim strength, emissive and ink. A new
   material is one dictionary entry.
 - **A shared ground.** Every icon sits on the same lacquer disc with a
-  family-coloured rim and a low family glow: one set rather than 38 drawings.
+  family-coloured rim and a low family glow.
   The disc is inset so the hotbar's own frame still shows around it.
 - **Boldness is a size decision.** Every mark is at least ~3.5% of the canvas
   wide, because the hotbar shows icons at 26 px. Details that only exist at
   256 px are kept for the 96 px card; nothing load-bearing is thin.
-- **The set is the catalog.** 36 combat skills plus the bandage and the healing
-  potion: 38 icons, one file per ability, no file used twice.
+- **The set is the catalog.** 52 combat skills plus the bandage and the healing
+  potion: 54 icons, one file per ability, no file used twice. The Armory's
+  starter pedestals display the same glyph as the hotbar.
 
 `AbilityRules.icon_texture(id)` answers `null` for a row with no file and
 `ability_slot.gd` then draws the skill's acronym; that fallback is for a peeled
@@ -125,6 +126,22 @@ and overhand strokes: `python tools/prepare_wide_sweep.py` bakes all four action
 on the shipped Ranger. The spear uses its 98 mm rear station; the greatsword
 uses its longer hilt. The caller owns the strike window and samples the steel.
 
+### Weapon disciplines
+
+Each of the ten disciplines has its own carved icon, mesh and animated material.
+`weapon_impression.gd` samples the fitted blade or the replicated pose once per
+beat. Heron Flight opens a pinion at the nock for each paid arrow; Belfry Bolt
+rings one bronze bell at the stock. Their wakes ride the actual shafts and stop
+with them. The Orrery's brass arcs gather at the staff, shed one tooth on a
+pierce, and open a slotted rosette on the real contact plane. No school resolves
+a hit or starts a second cast on the viewing peer.
+
+To rehearse the full set at its actual speed from both lenses:
+
+```sh
+python tools/spell_rehearsal.py --ids heron_flight,belfry_bolt,silk_reprise,meridian_fall,amber_hew,cairn_choir,moth_stitch,reedwake,orrery_seed,tidegate
+```
+
 ### Staff and ward schools
 
 Fireball, Bone Spear, Focus, Energy Shield and Stone Skin now have individual
@@ -148,10 +165,14 @@ swept positions and unfurls over the first three metres of travel instead of
 appearing behind the hand at full length. A ricochet starts a fresh wake;
 a guest cuts to the host's corrected line. Only a real contact leaves
 a mark, sized from that missile's blast radius. A pierce or bounce leaves a
-small splinter and a short chip sound, not a second blast. The held beam
-stretches between its solved endpoints and caps only a wall.
-Timed wards attach to the actual body state: mica-like shield panes, shale
-plates, drawn-in ink or copper feather pauldrons according to the skill.
+small splinter and a short chip sound, not a second blast. Fire Ray draws its
+moving pulse and copper edges on one opaque surface: it needs no depth-buffer
+read or translucent sheath. Only a solved wall hit gets a weld.
+
+Timed wards leave the front of the body open. From behind, look for two ink
+strokes (Focus), three mica arches (Energy Shield), layered shale (Stone Skin)
+or a copper feather hem (Ember Ward). Hidden mounts stop following the skeleton;
+settled wards check the body's remaining time at 5 Hz, then fade per frame.
 
 In co-op, the host sends staff presentation beats through the director's
 `staff_fx` event. The guest attaches the gather to the seated ranger, draws
@@ -166,11 +187,11 @@ the cast clock differs. The isolated cue lookbook cannot show flight or hits.
 
 | Cast | Frames to compare | What should read |
 | --- | --- | --- |
-| Fireball | Gather → flight → actual wall blast | A small leading ember draws out two unequal wakes. A low front spreads along the struck face, seen through gaps in the molten streaks. |
+| Fireball | Gather → flight → actual wall blast | A bright ember with a dark rim leads a forked wake. A raised, hollow front expands along the struck face without covering the target. |
 | Cinder Lance | Release → pierce → wall | A ruby point trails two threads. A continuing hit leaves a short nick; a stop opens curved fractures. |
 | Bone Spear | Gather → flight → impact | An ivory point leads two swept tails. A continuing hit sheds a hooked sliver; a terminal hit plants the point and opens forked cuts. |
-| Grave Bloom | Flight → contact → +0.6 s | Silk trails a pointed seed. Roots spread from the fixed impact, and the calyx opens around a dark throat and pale anthers. |
-| Fire Ray | Wall → open air → wall → interrupt | A bright pulse runs down a narrow core. A shallow weld branches on the wall, vanishes in air and starts cold on recontact. |
+| Grave Bloom | Flight → contact → +0.6 s | Three trailing fibres spread behind a blunt seed. A pale front runs along the roots before the petals open around a dark throat. |
+| Fire Ray | Wall → open air → wall → interrupt | White-gold pulses travel along a narrow copper core. The dark-rimmed weld vanishes in air and starts cold on recontact. |
 | Ember Ward | Gather → vest → expiration | Heat runs from wrist to shoulder through the copper plates. The open front keeps the target visible. |
 
 Retained ordinary and skill arrows use the victim's posed garment profiles, not
@@ -225,14 +246,14 @@ floor on both sides.
 
 | Gate | Command |
 | --- | --- |
-| Icons (38, unique, 256 px), texture set, flipbook wiring, and that every one-shot frees itself | `Godot --headless --path . --script res://tests/ability_fx_regression.gd` |
+| Icons (unique, 256 px), texture set, flipbook wiring, and that every one-shot frees itself | `Godot --headless --path . --script res://tests/ability_fx_regression.gd` |
 | The bar, the ledger and the consumables | `hotbar_regression`, `ability_upgrades_regression` |
 | The arena's procs, host and guest paths | `roguelite_regression`, `warband_abilities_regression` |
 | Arrow point inside deformed head/body while standing, turning and crouching; mirrored shaft identity, retained life and eviction | `hitbox_regression`, `warband_session_world_unit_regression` |
 | Icons by eye, at 256 and at 26 | `python tools/icon_forge.py --sheet --preview 26` |
 | Textures by eye | `python tools/fx_textures.py --sheet` |
 | Effects by eye | `tools/ui_theme/capture_fx.gd` renders one frame per effect from a fixed camera; `tools/ui_theme/capture_hud.gd` captures the live HUD |
-| Live gameplay, both lenses | `python tools/spell_rehearsal.py` renders the 36 skills and 2 medicines through their equipped actors; `--ids fireball,grave_bloom,fire_ray --views three_quarter --movie` records a short film with the live mix. |
+| Live gameplay, both lenses | `python tools/spell_rehearsal.py` renders the equipped skills and medicines, including the chosen starter. `--ids twin_nock,crosscut,fault_stamp,needle_rush,splinter_bolt,rim_hook` isolates the six alternatives. |
 
 For a matched build comparison, run the same rehearsal with `--pack PATH_TO_PCK`
 and the same IDs, view and window size. The exported game runs against an empty

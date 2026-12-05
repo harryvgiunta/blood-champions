@@ -47,21 +47,21 @@ static func _blank(p: Atelier.Pen, rim: PackedVector3Array, axis: Vector3, depth
 		var b := rim[(i+1)%rim.size()]
 		var u := a.lerp(c, bevel)
 		var v := b.lerp(c, bevel)
-		p.quad(a-front*0.45, b-front*0.45, b+front*0.45, a+front*0.45, ink.darkened(0.19), tag)
-		p.quad(a+front*0.45, b+front*0.45, v+front, u+front, ink, tag)
-		p.quad(b-front*0.45, a-front*0.45, u-front, v-front, ink, tag)
+		# Both bevels meet at the cut rim; no third strip of wall between them.
+		p.quad(a, b, v+front, u+front, ink, tag)
+		p.quad(b, a, u-front, v-front, ink.darkened(0.12), tag)
 		p.tri(u+front, v+front, c+front*1.24, ink, tag)
 		p.tri(v-front, u-front, c-front*1.24, ink, tag)
 
 static func _wheel(p: Atelier.Pen) -> void:
-	_form(p, Vector3.ZERO, [Vector4(-0.118,0.085,0.085,0), Vector4(-0.094,0.27,0.27,0), Vector4(-0.057,0.405,0.405,0), Vector4(-0.019,0.486,0.486,0), Vector4(0.019,0.486,0.486,0), Vector4(0.057,0.405,0.405,0), Vector4(0.094,0.27,0.27,0), Vector4(0.118,0.085,0.085,0)], 24, BOTTLE, Vector2(0,0.12))
+	_form(p, Vector3.ZERO, [Vector4(-0.118,0.085,0.085,0), Vector4(-0.080,0.34,0.34,0), Vector4(-0.019,0.486,0.486,0), Vector4(0.019,0.486,0.486,0), Vector4(0.080,0.34,0.34,0), Vector4(0.118,0.085,0.085,0)], 18, BOTTLE, Vector2(0,0.12))
 	# Four broad clamps bite over the ground edge. Their backs and bellies
 	# bulge beyond the crown; the scallops between them expose the lens.
 	for i in 4:
 		var turn := Basis(Vector3.UP, i*PI*0.5)
 		var shell: Array[PackedVector3Array] = []
-		for j in 7:
-			var u := j/6.0
+		for j in 5:
+			var u := j/4.0
 			var a := -0.58+1.15*u
 			var d := turn * Vector3(cos(a),0,sin(a))
 			var h := 0.046+0.035*sin(PI*u)
@@ -74,8 +74,8 @@ static func _falx(p: Atelier.Pen) -> void:
 	# One swept wedge, not a drawing of two crescents. The thickest part is
 	# near the heel; the inner grind almost meets at the recurved toe.
 	var prev := PackedVector3Array()
-	for j in 25:
-		var u := j/24.0
+	for j in 19:
+		var u := j/18.0
 		var a := lerpf(-2.24,2.07,u)
 		var d := Vector3(sin(a),0,cos(a))
 		var spine := Vector3(sin(a)*0.79,0.025*sin(PI*u),cos(a)*0.52-0.08)
@@ -84,14 +84,14 @@ static func _falx(p: Atelier.Pen) -> void:
 		var ring := PackedVector3Array()
 		for k: Vector2 in [Vector2(0,0.35),Vector2(0.16,1),Vector2(0.56,0.82),Vector2(1,0.045),Vector2(1,-0.045),Vector2(0.56,-0.82),Vector2(0.16,-1),Vector2(0,-0.35)]:
 			ring.append(spine - d*(width*k.x) + Vector3.UP*(h*k.y))
-		var tag := Vector2(0,0.12+0.17*floorf(j/6.1))
+		var tag := Vector2(0,0.12+0.17*floorf(u*3.95))
 		if j > 0:
 			for i in 8:
 				var next := (i+1)%8
-				var metal := i in [2,3,4] or j in [4,5]
+				var metal := i in [2,3,4] or j in [3,4]
 				var tint := SILVER if i in [2,3,4] else (BRONZE if metal else (DEEP if i==7 else BOTTLE))
 				p.quad(prev[i],ring[i],ring[next],prev[next],tint,Vector2(1.0 if metal else 0.0,tag.y))
-		if j == 0 or j == 24:
+		if j == 0 or j == 18:
 			for k in range(1,7):
 				if j == 0: p.tri(ring[0],ring[k],ring[k+1],SILVER,tag)
 				else: p.tri(ring[0],ring[k+1],ring[k],SILVER,tag)
@@ -115,8 +115,8 @@ static func _duellist(p: Atelier.Pen) -> void:
 
 static func _mantle(p: Atelier.Pen) -> void:
 	var courses: Array[PackedVector3Array] = []
-	for k in 6:
-		var t := k/5.0
+	for k in 4:
+		var t := k/3.0
 		var ring := PackedVector3Array()
 		# Both surfaces of the cloth have the SAME pleats, closing into
 		# a scalloped thick hem. The folds turn back around the shoulders.
@@ -156,16 +156,17 @@ static func _diamond(o: Vector3, r: float) -> PackedVector3Array:
 	return PackedVector3Array([o+Vector3.RIGHT*r,o+Vector3.FORWARD*r,o+Vector3.LEFT*r,o+Vector3.BACK*r])
 
 static func _lozenge(p: Atelier.Pen) -> void:
-	# A full-footprint solid die bed remains in place when the inset turns
-	# edge-on. Foil shows BETWEEN the nine cushions on each face.
-	_blank(p,_diamond(Vector3.ZERO,1.0),Vector3.UP,0.043,0.079,DEEP,Vector2(0,0))
-	_blank(p,_diamond(Vector3.ZERO,0.848),Vector3.UP,0.053,0.056,BRONZE,Vector2(1,0.14))
-	for side: float in [-1.0,1.0]:
-		for i in range(-1,2):
-			for j in range(-1,2):
-				var o := Vector3((i+j)*0.272,0.060*side,(i-j)*0.272)
-				var tint := BOTTLE if (i+j)%2==0 else PALE
-				_blank(p,_diamond(o,0.259),Vector3.UP,0.048,0.20,tint,Vector2(0,0.22+0.075*((i+1)*3+j+1)))
+	# A bevelled open setting traces the footprint even with the seal
+	# edge-on. A resting lens doesn't fill the setting: the dirt shows.
+	var outer := _diamond(Vector3.ZERO,1.0)
+	var top := _diamond(Vector3.UP*0.043,0.80)
+	var base := _diamond(Vector3.DOWN*0.043,0.80)
+	for i in 4:
+		var j := (i+1)%4
+		p.quad(outer[i],outer[j],top[j],top[i],DEEP,Vector2.ZERO)
+		p.quad(top[i],top[j],base[j],base[i],BRONZE,Vector2(1,0))
+		p.quad(outer[j],outer[i],base[i],base[j],DEEP,Vector2.ZERO)
+	_blank(p,_diamond(Vector3.ZERO,0.848),Vector3.UP,0.088,0.15,BOTTLE,Vector2(0,0.52))
 
 static func vapour() -> Mesh:
 	return Atelier.mesh(&"mirror/crucible_smoke", _smoke)
@@ -174,14 +175,14 @@ static func _smoke(p: Atelier.Pen) -> void:
 	# One folded curl of furnace smoke; its envelope contracts into the
 	# endpoint rather than spilling splinters into a neighbouring lane.
 	var rings: Array[PackedVector3Array] = []
-	for j in 13:
-		var u := j/12.0
+	for j in 9:
+		var u := j/8.0
 		var a := u*4.6
 		var r := (1.0-u)*0.43
 		var o := Vector3(cos(a)*r,u-0.5,sin(a)*r)
 		var ring := PackedVector3Array()
-		for i in 9:
-			var b := TAU*i/9.0
+		for i in 6:
+			var b := TAU*i/6.0
 			var w := 0.025 + 0.32*sin(PI*u)
 			ring.append(o + Vector3(cos(b)*w,-0.16*w*cos(b-a),sin(b)*w))
 		rings.append(ring)

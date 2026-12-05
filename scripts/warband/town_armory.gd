@@ -10,6 +10,9 @@ const Exhibits = preload("res://scripts/warband/armory_exhibits.gd")
 const Radiance = preload("res://scripts/world/item_radiance.gd")
 const Quartermaster = preload("res://scripts/warband/armory_quartermaster.gd")
 const Dummy = preload("res://scripts/warband/training_dummy.gd")
+const Plasma = preload("res://scripts/warband/armory_plasma.gd")
+const StarterBay = preload("res://scripts/warband/armory_starter_bay.gd")
+const Rules = preload("res://scripts/ability_rules.gd")
 const Geo = preload("res://scripts/geo.gd")
 const Tex = preload("res://scripts/world/texture_library.gd")
 const TYPE = preload("res://assets/ui/fonts/IMFellEnglish-Regular.ttf")
@@ -26,6 +29,9 @@ const FOOT_REACH := 0.93
 const FLOOR_SLOP := 0.48
 const DRESS_DISTANCE := 22.0 # metres from the nearest face, not the centre
 const ITEM := "armory_item:"
+const STARTER := "armory_starter:"
+# A small shared ward palette, rather than one shader material per exhibit.
+const WARD_TINTS := [Color("699ff0"), Color("c484eb"), Color("49d3be"), Color("f29b72")]
 const ZONE_MELEE := "EDGE & HAFT"
 const ZONE_BOW := "BOWYER"
 const ZONE_GUARD := "SHIELD WALL"
@@ -33,6 +39,15 @@ const ZONE_FOCUS := "FOCUS & FLAME"
 const ZONE_STORES := "FIELD STORES"
 
 var town
+var starter_bay: StarterBay
+var _ledger: RogueliteMeta
+var _field_bounds: Dictionary[String, AABB] = {}
+var _fields: Dictionary[String, MeshInstance3D] = {}
+var _shown_main := ""
+var _shown_shield := ""
+var _shown_choices := {}
+# Immutable service/slot plans by catalog item; never cache a visitor's access.
+var _rites_by_item := {}
 var _planned := false
 # Signed column and row -> full service word. These two lookups are the only
 # catalog work in the proximity path, including in a completely full hall.
@@ -50,12 +65,15 @@ var _focus: Node3D
 var _focus_name: Label3D
 var _focus_detail: Label3D
 var _focused := ""
+var _focused_rite_foot := Vector3.INF
 var _last_reader := 0
 var _next_read := 0
 var _caption := ""
 
 func setup(host_town) -> void:
 	town = host_town
+	_ledger = get_node("/root/Roguelite") as RogueliteMeta
+	_ledger.meta_changed.connect(_on_meta_changed)
 	_build_fixtures()
 
 
@@ -143,6 +161,10 @@ func _plan() -> void:
 func service_point(service: String) -> Vector3:
 	match service:
 		"armory_book": return to_global(LECTERN + FRONT)
+	if service.begins_with(STARTER):
+		var slot := _starter_slot(service)
+		if slot >= 0:
+			return to_global(StarterBay.base(slot) + FRONT)
 	if service.begins_with(ITEM):
 		_plan()
 		if _feet.has(service):
@@ -155,12 +177,25 @@ static func _near(feet: Vector3, at: Vector3, reach: float) -> bool:
 	return height >= -.12 and height <= FLOOR_SLOP and Vector2(feet.x-at.x, feet.z-at.z).length_squared() <= reach * reach
 
 
-func service_at(point: Vector3) -> String:
+func service_at(point: Vector3, actor = null) -> String:
 	var feet := to_local(point)
 	if absf(feet.y) > FLOOR_SLOP or absf(feet.x) > HALF.x or absf(feet.z) > HALF.y:
 		return ""
 	if _near(feet, LECTERN + FRONT, FOOT_REACH):
 		return "armory_book"
+	# Only ask for a visitor's hands at the rites, never in the stock lookup
+	# (or on the far side of town). Default to this machine's seat, not its camera.
+	if absf(feet.z - (StarterBay.BAY_Z + FRONT.z)) <= FOOT_REACH:
+		if actor == null and town != null and town.controller != null:
+			actor = town.controller.active_body()
+		if _can_study(actor):
+			for shield: bool in [false, true]:
+				var id := _study_item(actor, shield)
+				if id.is_empty():
+					continue
+				for row in _rite_plan(id):
+					if _near(feet, StarterBay.base(row.slot) + FRONT, FOOT_REACH):
+						return row.service
 	_plan()
 	var col := roundi((absf(feet.x) - FIRST_X) / PITCH_X)
 	if col < 0 or col >= COLUMNS:
@@ -189,6 +224,10 @@ func _build_fixtures() -> void:
 	for row: Dictionary in _rows:
 		_build_row(row, solids, slab)
 	_build_book(solids, slab)
+	starter_bay = StarterBay.new()
+	starter_bay.name = "StarterRites"
+	add_child(starter_bay)
+	starter_bay.setup()
 	for index in 2:
 		var dummy := Dummy.new()
 		dummy.name = "PracticeHide" if index == 0 else "PracticeStraw"
@@ -255,6 +294,34 @@ func _mount(service: String) -> void:
 	Radiance.apply(specimen, Color("e4bd80"), _exhibit_palette)
 	specimen.position = Vector3.UP * TOP
 	stand.add_child(specimen)
+	var id := service.trim_prefix(ITEM)
+	if Registry.has(id) and not Registry.is_default(id):
+		# Bounds are measured in the exhibit root's space. The field belongs to
+		# the stand, as a sibling, leaving the entire baked hierarchy untouched.
+		_field_bounds[id] = specimen.transform * (specimen.get_meta("display_bounds") as AABB)
+		_sync_field(id)
+
+
+func weapon_field(id: String) -> MeshInstance3D:
+	return _fields.get(id)
+
+
+func _sync_field(id: String) -> void:
+	var locked := not _ledger.is_unlocked(id)
+	var field := weapon_field(id)
+	if field == null and locked:
+		field = Plasma.shell(_field_bounds[id], WARD_TINTS[id.hash() % WARD_TINTS.size()])
+		_stands[ITEM + id].add_child(field)
+		_fields[id] = field
+	if field != null:
+		field.visible = locked
+
+
+func _on_meta_changed() -> void:
+	for id: String in _field_bounds:
+		_sync_field(id)
+	_next_read = 0
+	_refresh_bay()
 
 
 ## One live mount per draw, nearest first even after a camera/seat change. If
@@ -371,11 +438,117 @@ func _local(actor) -> bool:
 	return town.controller != null and town.controller.active_body() == actor
 
 
+## The gallery has one local display but a host may be validating a different
+## soul at precisely the same lectern. None of these queries redraws it.
+func _can_study(actor) -> bool:
+	return _controlled(actor) and is_instance_valid(actor.rig) \
+		and (_local(actor) or (actor.authoritative and not town.warband.lent)) \
+		and not (town.host != null and town.host.roguelite != null and town.host.roguelite.is_running())
+
+
+func _study_item(actor, shield: bool) -> String:
+	var rig = actor.rig
+	var id := str(rig.held_off_id if shield else rig.held_main_id)
+	var item: Dictionary = State.ITEMS.get(id, {})
+	var family := Rules.starter_family_for_item(item)
+	if family.is_empty() or (family == Rules.TYPE_SHIELD) != shield \
+			or rig.starter_item_for_family(family).is_empty():
+		return ""
+	if not shield and not Registry.has(id):
+		return ""
+	# Shields are ordinary gear unless the registry itself lists them. A
+	# remote request has already been gated by the visitor's personal ledger.
+	if _local(actor) and Registry.has(id) and not _ledger.is_unlocked(id):
+		return ""
+	return id
+
+
+## Both the physical footprint and the visible row come from this item plan.
+## Never derive an option from a broad ability tag (axes and clubs share one).
+func _rite_plan(id: String) -> Array[Dictionary]:
+	if _rites_by_item.has(id):
+		return _rites_by_item[id]
+	var plan: Array[Dictionary] = []
+	var item: Dictionary = State.ITEMS.get(id, {})
+	var shield := Rules.starter_family_for_item(item) == Rules.TYPE_SHIELD
+	if not shield and not Registry.has(id):
+		return plan
+	var options := Rules.starter_options_for_item(item)
+	for index in options.size():
+		var slot := StarterBay.slot_for(shield, index)
+		if slot >= 0:
+			var ability: String = options[index]
+			plan.append({"weapon": id, "ability": ability, "slot": slot,
+				"service": STARTER + id + ":" + ability})
+	_rites_by_item[id] = plan
+	return plan
+
+
+## Decode catalog identities, not local rows: a host and a guest with entirely
+## different hands must agree on the point at which the press took place.
+func _starter_slot(service: String) -> int:
+	var words := service.split(":")
+	if words.size() != 3 or words[0] != "armory_starter":
+		return -1
+	for row in _rite_plan(words[1]):
+		if row.ability == words[2]:
+			return row.slot
+	return -1
+
+
+func starter_rows(actor) -> Array[Dictionary]:
+	if not _can_study(actor):
+		return []
+	return _starter_rows(_study_item(actor, false), _study_item(actor, true), actor.rig.starter_choices)
+
+
+func _starter_rows(main: String, shield: String, choices: Dictionary) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for id: String in [main, shield]:
+		if id.is_empty():
+			continue
+		var item: Dictionary = State.ITEMS[id]
+		var plan := _rite_plan(id)
+		if plan.is_empty():
+			continue
+		var pick: Variant = choices.get(Rules.starter_family_for_item(item))
+		var chosen: String = pick if pick is String and Rules.is_valid_item_starter(item, pick) else plan[0].ability
+		for place in plan:
+			var row := place.duplicate()
+			row["selected"] = row.ability == chosen
+			rows.append(row)
+	return rows
+
+
+func _refresh_bay() -> void:
+	var actor = town.controller.active_body() if town.controller != null else null
+	var studying := is_instance_valid(actor) and contains(actor.global_position) and _can_study(actor)
+	var main := _study_item(actor, false) if studying else ""
+	var shield := _study_item(actor, true) if studying else ""
+	var choices: Dictionary = actor.rig.starter_choices if studying else {}
+	if _shown_main == main and _shown_shield == shield and _shown_choices == choices:
+		return
+	_shown_main = main
+	_shown_shield = shield
+	_shown_choices = choices.duplicate()
+	starter_bay.show_rows(_starter_rows(main, shield, choices))
+
+
+func choose_starter(actor, service: String) -> Dictionary:
+	if not service.begins_with(STARTER) or not can_use(actor, service) or not actor.authoritative or town.warband.lent:
+		return {"ok": false, "message": "Approach a matching Starter Rite in your living body."}
+	var words := service.split(":")
+	var result: Dictionary = town.warband.choose_starter(town.controller.merc_of(actor), words[1], words[2])
+	if _local(actor) and result.get("ok", false):
+		_refresh_bay()
+	return result
+
+
 ## Use re-reads the actual body's feet; never trust a point or item in a packet.
 ## The service footprint is strictly in the open front aisle. The eye trace on
 ## action additionally refuses a use across world geometry (including the door).
 func can_use(actor, service: String) -> bool:
-	if service.is_empty() or not _controlled(actor) or service_at(actor.global_position) != service:
+	if service.is_empty() or not _controlled(actor) or service_at(actor.global_position, actor) != service:
 		return false
 	if town.host != null and town.host.roguelite != null and town.host.roguelite.is_running():
 		return false
@@ -383,25 +556,31 @@ func can_use(actor, service: String) -> bool:
 		_los = PhysicsRayQueryParameters3D.new()
 		_los.collision_mask = 1
 	_los.from = actor.global_position + Vector3.UP * 1.28
-	_los.to = service_point(service) + Vector3.UP * 1.22
-	if service.begins_with(ITEM) or service == "armory_book":
-		_los.to -= global_basis.z * FRONT.z
+	_los.to = service_point(service) + Vector3.UP * 1.22 - global_basis.z * FRONT.z
 	return get_world_3d().direct_space_state.intersect_ray(_los).is_empty()
 
 
 func prompt_line(actor) -> String:
+	if not _local(actor):
+		return ""
 	if not _controlled(actor):
 		_focus_on("")
 		return ""
-	var service := service_at(actor.global_position)
+	var service := service_at(actor.global_position, actor)
 	_focus_on(service)
 	match service:
 		"armory_book": return "G — Read the Ability Book"
+	if service.begins_with(STARTER):
+		var words := service.split(":")
+		return "G — Choose %s for %s · Free Starter Rite" % [Rules.by_id(words[2]).name, State.ITEMS[words[1]].name]
 	if not service.begins_with(ITEM):
 		return ""
 	var now := Time.get_ticks_msec()
 	if now >= _next_read or _last_reader != actor.get_instance_id():
-		_caption = Quartermaster.caption(town, actor, service.trim_prefix(ITEM))
+		var id := service.trim_prefix(ITEM)
+		_caption = Quartermaster.caption(town, actor, id)
+		if Registry.has(id):
+			_caption += " · Visit Starter Rites at the back of the hall for a free lesson."
 		_last_reader = actor.get_instance_id()
 		_next_read = now + 175
 	return _caption
@@ -411,6 +590,8 @@ func _focus_on(service: String) -> void:
 	if _focused == service:
 		return
 	_focused = service
+	if service.begins_with(STARTER):
+		_focused_rite_foot = StarterBay.base(_starter_slot(service)) + FRONT
 	_next_read = 0
 	if not is_instance_valid(_focus):
 		return
@@ -427,6 +608,11 @@ func _focus_on(service: String) -> void:
 func use(actor, service: String) -> bool:
 	if not can_use(actor, service) or not _local(actor):
 		return false
+	# A swap between reading a prompt and pressing G must not silently take
+	# a different weapon's lesson from under the same pair of feet.
+	if service.begins_with(STARTER) and _focused.begins_with(STARTER) and _focused != service \
+			and _near(to_local(actor.global_position), _focused_rite_foot, FOOT_REACH):
+		return false
 	_next_read = 0
 	if town.host != null and town.host.flow != null:
 		var session = town.host.flow.session
@@ -438,6 +624,11 @@ func use(actor, service: String) -> bool:
 		"armory_book":
 			town._open_forge("abilities")
 			return true
+	if service.begins_with(STARTER):
+		var result := choose_starter(actor, service)
+		if town.hud != null:
+			town.hud.set_status(str(result.message), 2.8)
+		return bool(result.ok)
 	if service.begins_with(ITEM):
 		var result: Dictionary = Quartermaster.use(town, actor, service.trim_prefix(ITEM))
 		if town.hud != null:
@@ -459,7 +650,16 @@ func _process(_delta: float) -> void:
 	_stock.visible = gap.length_squared() <= (DRESS_DISTANCE + 8) ** 2
 	if not _unmounted.is_empty() and gap.length_squared() <= DRESS_DISTANCE ** 2:
 		_dress_nearest(eye)
+	if gap.is_zero_approx() or starter_bay.visible:
+		_refresh_bay()
 	if not _focused.is_empty():
-		var rider = town.controller.focus_body() if town.controller != null else null
-		if not is_instance_valid(rider) or service_at(rider.global_position) != _focused:
+		var rider = town.controller.active_body() if town.controller != null else null
+		if not is_instance_valid(rider):
+			_focus_on("")
+		elif _focused.begins_with(STARTER):
+			# Keep the last shown word until the HUD reads a new one or the
+			# visitor leaves. A dress notification is not an acknowledgement.
+			if not _near(to_local(rider.global_position), _focused_rite_foot, FOOT_REACH):
+				_focus_on("")
+		elif service_at(rider.global_position, rider) != _focused:
 			_focus_on("")

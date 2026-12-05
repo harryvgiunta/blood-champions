@@ -1,116 +1,84 @@
 shader_type spatial;
-render_mode cull_back, shadows_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode unshaded, cull_back, shadows_disabled;
 #include "res://scripts/vfx/schools/sunbreak_flow.gdshaderinc"
 
 uniform int part = 0;
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
 uniform float clock_offset = 0.0;
 uniform float wall_age = 0.0;
-uniform vec4 crust : source_color = vec4(0.15, 0.107, 0.16, 1.0);
-uniform vec4 oxide : source_color = vec4(0.51, 0.145, 0.078, 1.0);
-uniform vec4 flame : source_color = vec4(0.97, 0.393, 0.075, 1.0);
-uniform vec4 honey : source_color = vec4(1.0, 0.826, 0.47, 1.0);
+uniform vec4 slag : source_color = vec4(0.30, 0.095, 0.060, 1.0);
+uniform vec4 copper : source_color = vec4(0.89, 0.31, 0.065, 1.0);
+uniform vec4 gold : source_color = vec4(1.0, 0.65, 0.16, 1.0);
+uniform vec4 white_hot : source_color = vec4(1.0, 0.95, 0.72, 1.0);
 
-varying vec3 rest;
-varying vec3 gas_normal;
-varying float pressure;
+varying float metres;
+varying float accent;
+varying vec3 radial_view;
+varying vec3 axis_view;
 
-mat2 turn(float a) {
-	return mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a)));
-}
-
-vec3 flame_front(vec2 spoke, float y, vec3 stream, vec4 packet, float front) {
-	float roll = 2.9 * packet.a + 1.35 * packet.r + 0.45 * front;
-	vec2 bank = turn(roll) * spoke;
-	// Two folded tongues share a triangular throat. They shear away from
-	// each other rather than inflating the entire circumference in unison.
-	float wing = bank.x * bank.x * (0.60 + 0.36 * bank.x);
-	float crease = bank.y * (1.0 - 4.0 * bank.x * bank.x);
-	// A fine hot filament within the wider optical mixing layer. Pinch the
-	// socket end in metres so it doesn't present a blunt cap to the shoulder.
-	float radius = stream.x * (0.18 + 0.27 * wing + 0.075 * crease + 0.12 * packet.g);
-	radius *= mix(0.31,1.0,smoothstep(0.0,0.18,y)) * (1.0 + 0.31 * front * wing);
-	vec2 cross_section = stream.yz + radius * spoke;
-	return vec3(cross_section.x, y, cross_section.y);
+vec3 fire_color(float h) {
+	vec3 c = mix(slag.rgb, copper.rgb, smoothstep(0.13, 0.46, h));
+	c = mix(c, gold.rgb, smoothstep(0.45, 0.71, h));
+	return mix(c, white_hot.rgb, smoothstep(0.70, 0.96, h));
 }
 
 void vertex() {
-	float clock = burn_age + clock_offset;
-	rest = VERTEX;
-	gas_normal = vec3(0.0, 1.0, 0.0);
-	pressure = 0.0;
+	metres = 0.0;
+	accent = 0.0;
+	radial_view = vec3(0.0);
+	axis_view = normalize(MODELVIEW_MATRIX[1].xyz);
 	if (part == 0) {
 		float span = length(MODEL_MATRIX[1].xyz);
-		float y = VERTEX.y * span;
+		metres = VERTEX.y * span;
+		float nozzle = 1.0 - smoothstep(0.12, 0.45, metres);
+		float tip = 1.0 - smoothstep(0.0, 0.34, span - metres);
+		float wave = metres * 2.8 - burn_age * 7.0 + clock_offset;
+		vec2 curl = vec2(sin(wave), cos(wave));
 		vec2 spoke = VERTEX.xz;
-		float front = release_front(y);
-		vec4 packet = parcel(y, clock);
-		vec3 stream = stream_at(y, span, packet, front);
-		vec3 pos = flame_front(spoke, y, stream, packet, front);
-		vec3 across = flame_front(turn(0.055) * spoke, y, stream, packet, front) - pos;
-		float next_y = min(span, y + 0.016);
-		vec4 next_packet = parcel(next_y, clock);
-		float next_front = release_front(next_y);
-		vec3 along = flame_front(spoke, next_y, stream_at(next_y, span, next_packet, next_front), next_packet, next_front) - pos;
-		vec3 n = cross(along, across);
-		n = dot(n, n) > 0.00000000001 ? normalize(n) : vec3(spoke.x, 0.0, spoke.y);
-		float sx = max(length(MODEL_MATRIX[0].xyz), 0.001);
-		mat3 axes = mat3(normalize(MODELVIEW_MATRIX[0].xyz),
-			MODELVIEW_MATRIX[1].xyz / max(0.00001, span), normalize(MODELVIEW_MATRIX[2].xyz));
-		gas_normal = axes * vec3(n.x / sx, n.y, n.z / sx);
-		VERTEX.xz = pos.xz;
-		rest = pos;
-		pressure = packet.r;
+		radial_view = normalize(MODELVIEW_MATRIX[0].xyz) * spoke.x
+			+ normalize(MODELVIEW_MATRIX[2].xyz) * spoke.y;
+		// Flatten one flank and let the thread wander between its anchors.
+		// No lengthwise displacement: even the smallest solved sliver fits.
+		float radius = (0.065 + 0.023 * heat_stroke(metres) + 0.012 * curl.x) * (1.0 - 0.93 * tip);
+		radius *= 1.0 - 0.42 * nozzle;
+		vec2 drift = curl * (0.027 * (1.0 - nozzle) * (1.0 - tip));
+		VERTEX.xz = (drift + radius * spoke * vec2(1.0, 0.75 + 0.16 * curl.y))
+			* mix(0.16, 1.0, smoothstep(0.0, 0.29, span));
+		accent = max(nozzle, tip);
 	} else if (part == 1) {
-		// The backwash squats and bulges, then gets sucked through the socket.
-		float swell = smoothstep(0.0, 0.28, phase) - smoothstep(0.29, 0.82, phase);
-		float draw = 1.0 - smoothstep(0.43, 1.0, phase);
-		VERTEX.xz = turn(0.58 * phase) * VERTEX.xz * (0.68 + 0.46 * swell) * draw;
-		NORMAL.xz = turn(0.58 * phase) * NORMAL.xz;
-		VERTEX.y *= (1.10 - 0.33 * swell) * draw;
-		pressure = swell;
+		float flare = smoothstep(0.0, 0.22, phase) * (1.0 - smoothstep(0.30, 0.92, phase));
+		float draw = 1.0 - smoothstep(0.44, 1.0, phase);
+		VERTEX.xz *= (0.71 + 0.48 * flare) * draw;
+		VERTEX.y *= draw;
+		accent = flare;
 	} else {
-		float soak = smoothstep(0.0, 0.30, wall_age);
-		float retreat = smoothstep(0.32, 0.84, wall_age);
-		float feed = smoothstep(0.065,0.29,length(rest.xz));
-		float spread = 0.40 + 0.60*soak - 0.16*retreat*feed;
-		VERTEX.xz *= spread;
-		pressure = sin(clock*5.1-rest.x*5.0);
-		// A film runs down a wall but never slides off the contact plane.
+		// Only the contact node carries this pool. Recontact starts with a
+		// small coal again, not a bloom inferred from overall cast age.
+		float soak = smoothstep(0.0, 0.32, wall_age);
+		float lobe = smoothstep(0.16, 0.40, length(VERTEX.xz));
 		vec2 down = -vec2(normalize(MODEL_MATRIX[0].xyz).y, normalize(MODEL_MATRIX[2].xyz).y);
-		VERTEX.xz += down*feed*soak*(0.093-0.034*retreat+0.009*pressure);
-		VERTEX.y += UV.x*0.004*pressure*soak;
+		VERTEX.xz = VERTEX.xz * (0.64 + 0.36 * soak) + down * (0.065 * lobe * soak);
+		accent = soak * (0.84 + 0.16 * sin(burn_age * 12.0 + clock_offset));
 	}
 }
 
 void fragment() {
-	float clock = burn_age + clock_offset;
 	float heat;
 	if (part == 0) {
-		NORMAL = normalize(gas_normal);
-		vec2 lane = vec2(rest.y * 0.19 - clock * 0.47 + rest.x * 0.36,
-			rest.z * 0.83 + rest.x * 0.36 + pressure * 0.47);
-		vec4 flow = texture(flow_field, lane);
-		float throat = 1.0 - smoothstep(0.44, 1.40, rest.y);
-		float ridge = smoothstep(0.06, 0.82, abs(dot(NORMAL, VIEW)));
-		heat = 0.56 + 0.19 * ridge + 0.39 * (flow.g - 0.50) + 0.22 * (pressure - 0.50);
-		heat += 0.14 * throat + 0.24 * release_front(rest.y);
+		// Shade across the projected section, not against a world light.
+		// The rear face reads as a hot pin inside a copper rim even end-on.
+		vec3 across = VIEW - axis_view * dot(axis_view, VIEW);
+		float ridge = abs(dot(radial_view, across)) * inversesqrt(max(0.0001, dot(across, across)));
+		float pin = 1.0 - smoothstep(0.15, 0.88, dot(radial_view, radial_view));
+		ridge = max(smoothstep(0.37, 0.92, ridge), pin);
+		heat = 0.28 + 0.40 * ridge + 0.28 * heat_stroke(metres) + 0.23 * accent * ridge;
 	} else if (part == 1) {
-		heat = 0.38 + 0.34 * UV.x + 0.13 * pressure;
+		heat = 0.23 + 0.54 * UV.x + 0.21 * accent;
 	} else {
-		// The fine runnels glow first at the feed. As the wall heats, the
-		// melt moves out and back, leaving narrow oxide tips, not a black disk.
-		vec4 pits = texture(flow_field,rest.xz*1.74+vec2(0.17,0.41));
-		float radial = length(rest.xz) + 0.023*(pits.g-0.5);
-		float reach = 0.045 + 0.245*smoothstep(0.0,0.32,wall_age) - 0.13*smoothstep(0.32,0.84,wall_age);
-		float wet = 1.0-smoothstep(0.38*reach,reach+0.033,radial);
-		heat = 0.20 + 0.13*pits.r + 0.61*wet + 0.095*UV.x + 0.025*pressure;
+		// The oxide rim is opaque against bright stone; the hot interior
+		// stays legible in darkness without a light, alpha pass or glow.
+		float pool = smoothstep(0.28 - 0.13 * accent, 0.89 - 0.30 * accent, UV.x);
+		heat = 0.16 + 0.22 * UV.x + (0.35 + 0.30 * accent) * pool;
 	}
-	vec3 ember = mix(crust.rgb, oxide.rgb, smoothstep(0.06, 0.39, heat));
-	vec3 fire = mix(ember, flame.rgb, smoothstep(0.34, 0.66, heat));
-	vec3 pigment = mix(fire, honey.rgb, smoothstep(0.59, 0.94, heat));
-	ALBEDO = pigment * mix(0.72, 0.53, heat);
-	EMISSION = pigment * smoothstep(0.16, 0.9, heat) * 0.63;
-	ROUGHNESS = part == 2 ? mix(0.94, 0.57, heat) : 0.92;
-	SPECULAR = part == 2 ? 0.32 : 0.07;
+	ALBEDO = fire_color(heat);
 }

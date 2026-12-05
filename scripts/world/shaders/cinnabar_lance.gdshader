@@ -1,8 +1,8 @@
 shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
-// Opaque ruby glass. Sample two depths of a folded internal stria through
-// a bent ray, not the scene colour. No transparent shell or reflection pass.
+// Opaque ruby glass: a dark back cut and one bright fold under the lip.
+// The fold shifts across the face with the eye; no scene read or extra pass.
 uniform int beat = 2; // gather, pontil release, flight, continuing nick, stop, burst
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
 uniform vec4 wine : source_color = vec4(.21, .038, .086, 1.0);
@@ -10,10 +10,9 @@ uniform vec4 ruby : source_color = vec4(.77, .068, .16, 1.0);
 uniform vec4 carnelian : source_color = vec4(.96, .225, .124, 1.0);
 uniform vec4 apricot : source_color = vec4(1.0, .59, .31, 1.0);
 
-varying vec3 stock;
+varying float station;
 varying float piece;
-varying vec3 along_view;
-varying vec3 across_view;
+varying float rear_facet;
 
 vec2 turn(vec2 v, float a) {
 	float s = sin(a);
@@ -22,9 +21,11 @@ vec2 turn(vec2 v, float a) {
 }
 
 void vertex() {
-	stock = VERTEX;
+	vec3 stock = VERTEX;
 	bool thread = UV2.y > .5;
 	piece = UV2.x;
+	// The shoulder-facing bevel of the drawn glass, not the whole blade.
+	rear_facet = clamp(-NORMAL.y * 4.5, 0.0, 1.0);
 	if (beat == 0 || beat == 2) {
 		// For flight the leading station is always on the solved trajectory;
 		// the only displacement is BEHIND it, on the two drawn threads.
@@ -42,10 +43,7 @@ void vertex() {
 		NORMAL = normalize(NORMAL);
 		VERTEX.xz = breadth*turn(stock.xz, twist);
 		VERTEX.y = nose + (stock.y - .275)*pull;
-		// Axes in the same space as the fragment view vector, including roll.
-		vec2 cheek = turn(vec2(1.0, 0.0), twist);
-		across_view = normalize(mat3(MODELVIEW_MATRIX)*vec3(cheek.x, 0.0, cheek.y));
-		along_view = normalize(MODELVIEW_MATRIX[1].xyz);
+		station = clamp((stock.y + 1.12) / 1.395, 0.0, 1.0);
 	} else if (beat == 1) {
 		// The roots barely move while the two fine ends whip apart, stretch
 		// down the cast line and recoil. No detached heel spinning in place.
@@ -55,12 +53,15 @@ void vertex() {
 		VERTEX.xz = turn(stock.xz, twist)*(.77 + .57*snap)*left;
 		VERTEX.y = stock.y*(.58 + .72*snap)*left;
 		NORMAL.xz = turn(NORMAL.xz, twist);
+	} else if (beat == 3) {
+		// Show the full nick on the receipt frame; pinch it shut while the
+		// bolt continues. A pass never grows into the fan of a stopped shot.
+		VERTEX *= 1.0 - smoothstep(.12, .53, phase);
+		VERTEX.y += .003;
 	} else {
-		// These cuts stay rooted to the receipt, not the caster or a guessed
-		// floor. Roll each fresh face into view root-first; the small nick is
-		// already cold while the terminal fan is still opening.
+		// Terminal cuts peel open root-first on the struck plane.
 		float u = UV.x;
-		float p = beat == 3 ? min(1.0, phase*1.85) : phase;
+		float p = phase;
 		float delay = .018*piece + .11*u;
 		float open = smoothstep(delay, delay + .31, p);
 		float left = 1.0 - smoothstep(.64, 1.0, p);
@@ -83,48 +84,25 @@ void fragment() {
 	vec3 light_in_glass;
 	float rough;
 	if ((beat == 0 || beat == 2) && UV2.y < .5) {
-		float u = clamp((stock.y + 1.25)/1.525, 0.0, 1.0);
-		float heel = 1.0 - smoothstep(.10,.37,u);
-		float shoulder = smoothstep(.16,.38,u)*(1.0-smoothstep(.62,.87,u));
-		float clock = beat == 2 ? TIME : .26*phase;
-		// Approximate thickness along the bent ray. The near and far red
-		// inclusions shift relative to one another as the eye circles the lip.
-		vec3 ray = refract(-VIEW, n, .64);
-		vec3 diagonal = across_view + .63*cross(across_view, along_view);
-		vec2 slope = vec2(dot(ray, along_view), dot(ray, diagonal));
-		float path = (.032 + .21*shoulder + .09*heel) / max(.72, -dot(ray,n));
-		vec2 surface = vec2(stock.y, stock.x + .63*stock.z);
-		vec2 deep_layer = surface + slope*path;
-		vec2 near_layer = surface + slope*(.27*path);
-		float vein = sin(13.0*deep_layer.x + 16.0*deep_layer.y - 8.0*clock);
-		float fold = sin(18.0*near_layer.y - 6.0*near_layer.x + 3.9*clock);
-		float focus = smoothstep(.32, .90, .61*vein + .39*fold);
-		// A soft, slower fold in the viscous pontil; no hot axial core.
-		float clot = .5 + .5*sin(7.0*deep_layer.x + 9.0*deep_layer.y - 1.6*clock);
-		float ridge = 1.0-smoothstep(.025,.14,min(abs(UV.y-.25),abs(UV.y-.71)));
-		float seam = shoulder * (.36 + .64*focus) * ridge;
-		float heat = shoulder*(.19 + .69*focus) + .10*rim;
-		// The longer path back out from the deep layer absorbs more orange.
-		heat *= exp2(-2.1*path);
-		pigment = mix(wine.rgb, ruby.rgb, mix(.57 + .36*shoulder, .10 + .16*clot, heel));
-		pigment = mix(pigment, carnelian.rgb, heat);
-		pigment = mix(pigment, apricot.rgb, seam*(.46 + .42*rim));
-		light_in_glass = pigment*(.11 + .16*shoulder) + carnelian.rgb*(.31*heat)
-			+ apricot.rgb*seam*(.29 + .17*rim);
-		// A single hot incision continues the raised lip all the way to the
-		// point. The broader face stays ruby, separate from the orange wake.
-		float nib = smoothstep(.62, .95, u)*(.36 + .64*ridge);
-		pigment = mix(pigment, carnelian.rgb, .64*nib);
-		light_in_glass += apricot.rgb*(.55*nib);
-		rough = .19 + .10*heel + .045*clot;
+		// One wide wine cheek, one ruby cheek. The lip is broad enough to
+		// catch on the rear shoulder as well as the taper; no tiny veins.
+		float cheek = smoothstep(.05, .23, UV.y) * (1.0 - smoothstep(.36, .66, UV.y));
+		float bevel = 1.0 - smoothstep(.035, .15, abs(UV.y - .25));
+		float point = smoothstep(.53, .96, station);
+		float undercut = abs(UV.y - (.35 + .16 * facing - .13 * station));
+		float fold = 1.0 - smoothstep(.03, .17, undercut);
+		float lip = max(bevel * (.44 + .32 * rim + .24 * point), rear_facet * (.45 + .55 * cheek));
+		pigment = mix(wine.rgb, ruby.rgb, .23 + .58 * cheek + .16 * fold);
+		pigment = mix(pigment, carnelian.rgb, .32 * fold + .47 * point);
+		pigment = mix(pigment, apricot.rgb, lip);
+		light_in_glass = pigment * (.14 + .16 * cheek) + apricot.rgb * (.68 * lip + .26 * point);
+		rough = .28 - .12 * cheek;
 	} else if (beat <= 2) {
 		// Heat drawn into long fibres, darkening to wine at their fine ends.
-		float flow = beat == 2 ? TIME*7.0 : phase*4.8;
-		float gleam = .5 + .5*cos(7.0*UV.x - flow + 1.9*piece);
-		float heat = (1.0 - smoothstep(.30, 1.0, UV.x))*(.54 + .35*gleam);
-		pigment = mix(ruby.rgb, carnelian.rgb, .18 + .70*heat);
-		light_in_glass = carnelian.rgb*(.27 + .52*heat) + apricot.rgb*(.22*gleam*rim);
-		rough = .22;
+		float heat = (1.0 - smoothstep(.10, .91, UV.x)) * (1.0 - .52 * piece);
+		pigment = mix(wine.rgb, carnelian.rgb, .19 + .54 * heat);
+		light_in_glass = pigment * (.10 + .28 * heat) + ruby.rgb * .09 * rim;
+		rough = .26;
 	} else {
 		float p = beat == 3 ? min(1.0, phase*1.85) : phase;
 		float fresh = 1.0 - smoothstep(.035, .31, abs(UV.y - .25));

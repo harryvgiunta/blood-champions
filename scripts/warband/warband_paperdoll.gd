@@ -1666,7 +1666,7 @@ func _sync_hotbar() -> void:
 			% body_name if not body_name.is_empty() else "Click a key to put a skill on it. ") \
 			+ "A skill is opened in play: an ABILITY chest stands three and keeps one, " \
 			+ "and the run takes the set back when the band leaves. " \
-			+ "The family starters its hands earn fill the first free keys and are not assignable. " \
+			+ "Choose a weapon starter at the Armory’s Starter Rites. It fills the first free key. " \
 			+ "Medicine is not on the bar: bandage is Z, potion is V."
 	# A repaint can move a skill off the key the pointer is resting on: the card
 	# is reworded where it stands instead of being left describing the last one.
@@ -2069,7 +2069,11 @@ func _key_hint(index: int, id: String) -> String:
 	if id.is_empty():
 		return "Click to put a skill this run has opened on this key."
 	if AbilityRules.is_automatic(id):
-		return "A family starter: the hands earn it, it fills the first free key, and it is not assignable."
+		# The key already holds the chosen rite of the exact equipped piece.
+		# Charge and Focus are the two unconditional starters, not choices.
+		if AbilityRules.type_of(AbilityRules.by_id(id)) not in [AbilityRules.TYPE_ANY, AbilityRules.TYPE_UNARMED]:
+			return "Change this weapon’s starter at the Starter Rites pedestals in the Armory."
+		return "This body skill fills a free key automatically."
 	if str(hotbar_order_id(index)) == id:
 		return "Click to take it off this key."
 	return "Click for the skills this run can put on this key."

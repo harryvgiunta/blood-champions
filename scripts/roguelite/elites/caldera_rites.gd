@@ -31,6 +31,7 @@ class Piece:
 	var foot: Vector3
 	var axis: Vector3
 	var beat: int
+	var hot := false
 	var drawing: MeshInstance3D
 	var tell: MeshInstance3D
 
@@ -51,6 +52,7 @@ var _cuts: Array[Piece] = []
 var _tolls: Array[Toll] = []
 var _clapper: AudioStreamPlayer3D
 var _pigment: ShaderMaterial
+var _hot_pigment: ShaderMaterial
 var _direction: Vector3
 var _across: Vector3
 var _patch: Vector3
@@ -63,6 +65,11 @@ var _cloud_depth: float
 func _on_build() -> void:
 	_pigment = ShaderMaterial.new()
 	_pigment.shader = Ink
+	# Sections in different ranks can be live and charred on the same frame.
+	# Share two paints per cast; never copy a material per segment or per beat.
+	if rite in ["cinder_tempest", "slag_causeway", "kiln_jaws"]:
+		_hot_pigment = _pigment.duplicate()
+		_hot_pigment.set_shader_parameter(&"contact_hot", true)
 	_direction = (target - origin).slide(Vector3.UP).normalized()
 	if _direction.is_zero_approx():
 		_direction = facing.slide(Vector3.UP).normalized()
@@ -80,6 +87,8 @@ func _on_build() -> void:
 
 func _on_step(previous: float, now: float) -> void:
 	_pigment.set_shader_parameter(&"seconds", now)
+	if _hot_pigment:
+		_hot_pigment.set_shader_parameter(&"seconds", now)
 	match rite:
 		"cinder_tempest": _light_fronts(previous, now)
 		"vitriol_cloud": _shower(previous, now)
@@ -106,6 +115,14 @@ func _new_cut(a: Vector3, b: Vector3, beat: int) -> Piece:
 	cut.beat = beat
 	_cuts.append(cut)
 	return cut
+
+func _paint_cut(cut: Piece, hot: bool) -> void:
+	if cut.hot == hot:
+		return
+	cut.hot = hot
+	cut.drawing.material_override = _hot_pigment if hot else _pigment
+	if cut.tell:
+		cut.tell.material_override = cut.drawing.material_override
 
 # X follows the surface from a to b. Shearing instead of pitching keeps fire
 # and teeth upright and preserves their claimed width in the horizontal plane.
@@ -147,6 +164,7 @@ func _light_fronts(previous: float, now: float) -> void:
 	for cut in _cuts:
 		var beat := cut.beat * FRONT_GAP
 		var t := now - beat
+		_paint_cut(cut, t >= 0.0 and t <= FRONT_LIVE)
 		cut.tell.visible = t < FRONT_LIVE + 0.16
 		cut.drawing.visible = t >= -0.25 and t < FRONT_LIVE + 0.17
 		if cut.drawing.visible:
@@ -229,6 +247,7 @@ func _split_stones(previous: float, now: float) -> void:
 	for cut in _cuts:
 		var beat := cut.beat * SLAB_GAP
 		var t := now - beat
+		_paint_cut(cut, t >= 0.0 and t <= SLAB_LIVE)
 		var lift := smoothstep(-0.022,0.098,t)
 		var rebound := 1.0 - 0.17*smoothstep(0.10,0.19,t)
 		var wake := 0.25 + 0.27*smoothstep(-0.54,-0.14,t) - 0.14*smoothstep(-0.14,-0.025,t)
@@ -387,6 +406,7 @@ func _strike_jaws(previous: float, now: float) -> void:
 	for cut in _cuts:
 		var beat := cut.beat * JAW_GAP
 		var t := now - beat
+		_paint_cut(cut, t >= 0.0 and t <= JAW_CLOSE)
 		var before := clampf((previous - beat) / JAW_CLOSE,0.0,1.0)
 		var close := clampf(t / JAW_CLOSE,0.0,1.0)
 		var slide := close * close * (1.0 - smoothstep(JAW_CLOSE+0.10,JAW_CLOSE+0.42,t))

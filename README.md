@@ -14,7 +14,11 @@ friend in the same town. The world is the lobby, and the portal is the game.
 
 **First run:** choose **Play**, walk to the blue arch by the fire, press **G**, then select **Enter the Briarwood**. The bow and hatchet are already equipped; **Tab** swaps them. Clear the first wave, claim your skill from the chest, then take a gate.
 
-**To change gear:** walk east from the hearth, between Brann and Vey, and straight through the signed Armory entrance. No keypress or loading screen. Approach a glowing specimen to see its name, description and equip price; press **G** at its pedestal to choose it. The two dummies at the back each show damage per second over the last two seconds.
+**To change gear:** walk east from the hearth, between Brann and Vey, into the Armory. A cloudy plasma field covers each weapon your personal ledger hasn’t unlocked. Press **G** at its stand to pay the listed key price and equip it; the field lifts. Open weapons cost no keys to equip.
+
+**To change your starter:** wield the weapon and walk to **Starter Rites** at the back of the Armory. Cyan and amber offer the family's default and alternate; the **amethyst DISCIPLINE** pedestal offers a technique for the weapon itself. A longbow gets Heron Flight; a crossbow gets Belfry Bolt. Press **G** to choose for free. The crowned technique goes on your bar. A fitted shield has its own three choices. Each mercenary remembers the pick for each weapon.
+
+[Watch all ten weapon disciplines in combat](media/weapon-disciplines.mp4) · [Icons and in-game effects](media/weapon-disciplines.webp) · [See a weapon unlock](media/armory-starter-rites.webp)
 
 A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing draught costs 25. Existing saves keep their balance.
 
@@ -34,7 +38,7 @@ A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing drau
 
 ```
 Hearthstead
-  ├─ Armory .............. gear pedestals, an ability lectern and practice dummies
+  ├─ Armory .............. gear, Starter Rites, ability lectern and practice dummies
   ├─ vendors ............. the band's medicine: bandages and healing draughts
   └─ Start Run Portal .... begin level 1
 
@@ -150,11 +154,9 @@ A living free mercenary can now pick up a downed player, including a co-op guest
   the pair it is wearing. Nothing about a skill is written to a player file - the
   set clears when the run ends - so the ABILITY BOOK lists what *this run*
   has opened and toggles it on and off a body whose hands fit one of its
-  weapon-family tags; the bar shows the rows the weapon in hand can use. The
-  starter Fireball is a `staff` skill and the two consumables are automatic, but
-  only a staff draws the Fireball on the bar. The **36 active skills** include
-  eight free family starters (Snap Shot, Quick Cut, Heavy Swing, Quick Stab,
-  Shield Shove, Fireball, Charge, Focus); the other 28 come out of chests. The
+  weapon-family tags; the bar shows the rows the weapon in hand can use.
+  The **52 active skills** include eight original starters, six family alternatives,
+  ten weapon disciplines and 28 skills found in chests. Medicines are separate. The
   **42 live ability upgrades** are separate run cards. The 19 unfinished verb
   rows cannot be drafted or bought; the ability family pays live cards from a cache, the stall and the hoard.
   `scripts/roguelite/ability_index.gd` joins both catalogs under one
@@ -171,9 +173,8 @@ A living free mercenary can now pick up a downed player, including a co-op guest
   [Watch and hear the four projectile spells](media/staff-casts.mp4).
   Left-click melee uses the shaft itself: a swing past the target at the wrong
   height misses, and hitting a wall draws the staff back without a sword shove.
-- **Every skill is drawn twice.** Each of the 38 rows in the ability table (the
-  36 skills and the two medicines) has its own icon in `assets/ui/abilities/`,
-  and plays its own signature on the performed beat. Cinder Lance draws molten
+- **Every skill is drawn twice.** Each of the 52 combat skills and both medicines
+  has its own icon in `assets/ui/abilities/` and a visible cue in the world. Cinder Lance draws molten
   glass into a single point; Grave Bloom opens a waxy trumpet on the struck
   surface; a shield bash fractures from the face of the board. Upgrade procs
   still draw their own consequences, tinted by rarity. See the [live capture

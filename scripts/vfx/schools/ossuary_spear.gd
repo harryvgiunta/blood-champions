@@ -13,13 +13,13 @@ const SPLIT := Color(0, 1, 0)
 const POWDER := Color(0, 0, 0)
 const TIP_Y := 2.12
 # Heel, length, half breadth, keel. Short, oblique seats beneath a long point.
-const LEAVES := [Vector4(0.0, 0.45, 0.076, 0.045), Vector4(0.28, 0.53, 0.107, 0.063),
-	Vector4(0.64, 0.53, 0.138, 0.081), Vector4(0.99, 0.52, 0.164, 0.095),
-	Vector4(1.32, TIP_Y - 1.32, 0.159, 0.087)]
+const LEAVES := [Vector4(0.0, 0.45, 0.062, 0.042), Vector4(0.28, 0.53, 0.090, 0.058),
+	Vector4(0.64, 0.53, 0.127, 0.074), Vector4(0.99, 0.52, 0.173, 0.090),
+	Vector4(1.32, TIP_Y - 1.32, 0.242, 0.136)]
 # Root, length, radial reach, half breadth. The two trails differ in reach
 # and handedness so there is daylight between them from the shoulder too.
-const LONG_VANE := Vector4(1.23, 1.88, 0.36, 0.050)
-const SHORT_VANE := Vector4(0.96, 1.38, 0.28, 0.043)
+const LONG_VANE := Vector4(1.23, 1.88, 0.42, 0.063)
+const SHORT_VANE := Vector4(0.96, 1.38, 0.32, 0.049)
 const HOOK := Vector4(0.93, 0.42, 0.235, 0.046)
 static var _flight_paint: ShaderMaterial
 
@@ -46,8 +46,8 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	# The GPU changes pivot but not the solved transform. Bound each sign,
 	# including the deployed tail, instead of culling at the rest mesh.
 	match beat:
-		Beat.FLIGHT: node.custom_aabb = AABB(Vector3(-0.48, -2.85, -0.48), Vector3(0.96, 2.87, 0.96))
-		Beat.GATHER: node.custom_aabb = AABB(Vector3(-0.52, -0.85, -0.52), Vector3(1.04, 1.1, 1.04))
+		Beat.FLIGHT: node.custom_aabb = AABB(Vector3(-0.60, -2.85, -0.60), Vector3(1.20, 2.87, 1.20))
+		Beat.GATHER: node.custom_aabb = AABB(Vector3(-0.76, -0.85, -0.76), Vector3(1.52, 1.1, 1.52))
 		Beat.RELEASE, Beat.CONTACT: node.custom_aabb = AABB(Vector3(-0.65, -0.65, -0.65), Vector3.ONE * 1.3)
 		Beat.BURST: node.custom_aabb = AABB(Vector3(-1.0, -0.18, -1.0), Vector3(2.0, 1.85, 2.0))
 	if beat == Beat.FLIGHT:
@@ -74,28 +74,28 @@ static func _paint(beat: Beat) -> ShaderMaterial:
 static func _column(pen) -> void:
 	for i in LEAVES.size():
 		_leaf(pen, i)
-	_quill(pen, LONG_VANE, -0.72, 1.26, LAMINA)
-	_quill(pen, SHORT_VANE, 2.55, -0.93, LAMINA)
+	_quill(pen, LONG_VANE, -0.87, 0.73, LAMINA)
+	_quill(pen, SHORT_VANE, 2.74, -0.54, LAMINA)
 
 
-# A shallow S and twisting arris keep the rear view from looking down a pipe.
+# The seats arch up behind the point: even looking along +Y their stepped
+# heels form a spine, rather than five pale caps on the same screen pixel.
 static func _axis(y: float) -> Vector3:
 	var u := clampf(y / TIP_Y, 0.0, 1.0)
-	return Vector3(0.095 * sin(TAU * u) * (1.0 - u), y, 0.074 * sin(PI * u))
+	return Vector3(0.12 * sin(TAU * u) * (1.0 - u), y, 0.215 * sin(PI * u))
 
 
-# A closed lenticular section, not a tube: broad lit cheek, narrow arris,
-# chamfer at each cutting edge. The heel leans over the preceding tongue.
-const SECTION := [Vector2(1.0, 0.04), Vector2(0.72, 0.54), Vector2(0.12, 1.0),
-	Vector2(-0.71, 0.54), Vector2(-1.0, 0.02), Vector2(-0.67, -0.36),
-	Vector2(0.05, -0.70), Vector2(0.73, -0.38)]
+# Broad cheek, raised arris, undercut and opposing cutting edges. Six
+# corners suffice; the oblique heel, not an extra bevel, defines the joint.
+const SECTION := [Vector2(1.0, 0.02), Vector2(0.22, 1.0), Vector2(-0.72, 0.54),
+	Vector2(-1.0, 0.02), Vector2(-0.23, -0.73), Vector2(0.69, -0.38)]
 
 static func _leaf(pen, i: int) -> void:
 	var leaf: Vector4 = LEAVES[i]
 	var rings: Array[PackedVector3Array] = []
 	var yaw := -0.54 + i * 0.39
-	for p: Vector2 in [Vector2(0.0, 0.57), Vector2(0.15, 1.0), Vector2(0.42, 0.91),
-			Vector2(0.72, 0.66), Vector2(1.0, 0.34)]:
+	for p: Vector2 in [Vector2(0.0, 0.54), Vector2(0.16, 1.0),
+			Vector2(0.55, 0.84), Vector2(1.0, 0.34)]:
 		var ring := PackedVector3Array()
 		var radius := p.y
 		if i == LEAVES.size() - 1:
@@ -120,8 +120,10 @@ static func _leaf(pen, i: int) -> void:
 static func _quill(pen, shape: Vector4, bearing: float, curl: float, ink: Color) -> void:
 	var rings: Array[PackedVector3Array] = []
 	var root := _axis(shape.x)
-	for j in 10:
-		var t := float(j) / 9.0
+	# Keep the curl in the long trailing strips. A hook only needs four spans.
+	var spans := 6 if shape.y > 1.0 else 4
+	for j in spans + 1:
+		var t := float(j) / spans
 		var angle := bearing + curl * t * t
 		var radial := Vector3(cos(angle), 0.0, sin(angle))
 		var side := Vector3(-radial.z, 0.0, radial.x)
@@ -140,8 +142,8 @@ static func _socket(pen) -> void:
 
 
 static func _flick(pen) -> void:
-	# The very same hook as the middle leaf, rebased at the solved contact.
-	_quill(pen, Vector4(0.0, HOOK.y, HOOK.z, HOOK.w), 1.82, -0.64, EDGE)
+	# One splinter rebased at the entry, with enough cheek to flash end-on.
+	_quill(pen, Vector4(0.0, HOOK.y, HOOK.z, 0.080), 1.82, -0.64, EDGE)
 
 
 static func _crush(pen) -> void:
@@ -163,11 +165,11 @@ static func _crush(pen) -> void:
 		pen.ribbon(PackedVector3Array([fork, fork + dir * 0.14 + side * 0.11]),
 			PackedFloat32Array([0.017, 0.002]), Vector3.UP, SPLIT, timing)
 	# Angular dust from those cuts, one bounded surface and no emitter.
-	for i in 7:
+	for i in 3:
 		var angle := TAU * fposmod(i * 0.382, 1.0)
 		var dir := Vector3(cos(angle), 0, sin(angle))
 		var side := Vector3.UP.cross(dir)
-		var size := 0.016 + 0.018 * fposmod(i * 0.73, 1.0)
+		var size := 0.024 + 0.017 * fposmod(i * 0.73, 1.0)
 		var a := dir * size * 2.8
 		var b := -dir * size + side * size
 		var c := -dir * size - side * size * 0.5

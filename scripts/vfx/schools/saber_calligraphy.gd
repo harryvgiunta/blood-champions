@@ -36,7 +36,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	if cue_name != "arc" or not is_instance_valid(rig) or not is_instance_valid(parent):
 		return
 	var cut: int
-	match str(definition.get("id", "")):
+	match str(definition.get("signature", definition.id)):
 		"quick_cut": cut = Cut.NICK
 		"double_slash": cut = Cut.FORE if index % 2 == 0 else Cut.BACK
 		"butchers_cut": cut = Cut.CLEAVER

@@ -161,7 +161,7 @@ func _on_cue(id: String, cue: String, index: int, actor) -> void:
 	if not bow and not (id == "backstab" and cue == "blink"):
 		var heading: Vector3 = runner.direction if cue == "dash" else forward.normalized()
 		_present(actor, definition, cue, index, heading, aim)
-	if StaffInk.SEALS.has(id):
+	if StaffInk.SEALS.has(definition.get("signature", id)):
 		_send_release(actor, id, aim, forward, false)
 	elif cue == "ward":
 		# Focus, Stone Skin and Energy Shield don't open a staff seal. Spend
@@ -431,7 +431,7 @@ func _open_beam(actor, runner, definition: Dictionary, damage: float) -> void:
 func _present(actor, definition: Dictionary, cue: String, index: int,
 		heading: Vector3, aim: Vector3) -> void:
 	AbilitySignatures.cue(_fx_parent(), actor.rig, definition, cue, index, heading, aim)
-	if not StaffInk.SEALS.has(str(definition.id)):
+	if not StaffInk.SEALS.has(definition.get("signature", definition.id)):
 		_send_sign(actor, definition, cue, index, heading, aim, false)
 
 
@@ -451,7 +451,7 @@ func _on_clone_sign(definition: Dictionary, cue: String, index: int,
 		heading: Vector3, aim: Vector3, actor) -> void:
 	if actor.replica:
 		return
-	if StaffInk.SEALS.has(str(definition.id)):
+	if StaffInk.SEALS.has(definition.get("signature", definition.id)):
 		_send_release(actor, str(definition.id), aim, heading, true)
 	else:
 		_send_sign(actor, definition, cue, index, heading, aim, true)
@@ -483,9 +483,11 @@ func _send_sign(actor, definition: Dictionary, cue: String, index: int,
 		if int(event.merc) <= 0:
 			return
 	var family := AbilityRules.type_of(definition)
-	if family in [AbilityRules.TYPE_SHIELD, AbilityRules.TYPE_TWO_HAND] and actor is CharacterBody3D:
-		var up: Vector3 = actor.get_floor_normal() if actor.is_on_floor() else Vector3.UP
-		event["up"] = up.normalized() if up.y > 0.5 else Vector3.UP
+	if (family in [AbilityRules.TYPE_SHIELD, AbilityRules.TYPE_TWO_HAND] or definition.id == "cairn_choir") and actor is CharacterBody3D:
+		var up: Vector3 = actor.get_floor_normal() if actor.is_on_floor() else Vector3.ZERO
+		# A cairn only rises from supported ground. For a leaping strike the
+		# guest draws the hand accent, not a ring of stones hanging in the air.
+		event["up"] = up.normalized() if up.y > 0.5 else (Vector3.ZERO if definition.id == "cairn_choir" else Vector3.UP)
 	if family == AbilityRules.TYPE_BOW:
 		event["tip"] = rig.get_arrow_origin()
 		event["nock"] = rig.active_bow.get_nock_position()
@@ -609,7 +611,7 @@ func apply_sign(event: Dictionary) -> void:
 # --- staff presentation wire ------------------------------------------------
 
 func _gather_staff(id: String, definition: Dictionary, actor, clone: bool) -> void:
-	if not StaffInk.SEALS.has(id):
+	if not StaffInk.SEALS.has(definition.get("signature", id)):
 		return
 	var seal := StaffInk.gather(actor.rig, actor.ability, definition)
 	if seal != null:
@@ -733,7 +735,8 @@ func apply_staff_fx(event: Dictionary) -> void:
 					_remember_staff(key, ray)
 		"flight":
 			var spell := SpellProjectile.new()
-			spell.mirror_school = id
+			spell.mirror_school = AbilityRules.signature_id(id)
+			spell.kind = str(AbilityRules.by_id(id).get("effect", {}).get("projectile", spell.kind))
 			(parent if training else self).add_child(spell)
 			var v: Vector3 = event.velocity
 			spell.launch(event.at, v.normalized(), v.length(), 0.0, [], 0, false,
@@ -742,7 +745,7 @@ func apply_staff_fx(event: Dictionary) -> void:
 		"contact":
 			# A true impact stands even if the flight has expired or the caster
 			# has left the field. Only the authority knows its normal and radius.
-			StaffInk.contact(parent, id, event.at, event.normal, event.radius, event.has("resume"))
+			StaffInk.contact(parent, AbilityRules.signature_id(id), event.at, event.normal, event.radius, event.has("resume"))
 			if event.has("resume"):
 				if is_instance_valid(node):
 					node.resume_flight(event.resume, event.velocity, event.at)
@@ -836,6 +839,7 @@ func _melee(actor, runner, definition: Dictionary, cue: String, _index: int,
 	var radius := float(effect.get("radius", 1.7))
 	var arc := float(effect.get("arc_degrees", 360.0))
 	var ring := str(effect.get("kind", "")) == "melee_ring" or arc >= 359.0
+	var require_sight := bool(effect.get("require_sight", not ring))
 	# The greatsword's wind-up and the lunge's takeoff are presentation only: the
 	# blade gathers speed before the ring cue spends the hit, and the thrust cue,
 	# not the dash, is the blow.
@@ -855,12 +859,12 @@ func _melee(actor, runner, definition: Dictionary, cue: String, _index: int,
 			* run.engine.melee_damage_multiplier()
 		extra = run.ability_cleave(family)
 	runner.combat.ability_strike_cleave(radius, arc, strike_damage,
-		float(effect.get("stagger", 0.0)), ring, not ring, victims, extra)
+		float(effect.get("stagger", 0.0)), ring, require_sight, victims, extra)
 	# Echo Cast pays a second beat at the same reach, through a fresh victim set
 	# so the recast is a real second cut and not a no-op against the first one.
 	if runner.take_recast():
 		runner.combat.ability_strike_cleave(radius, arc, strike_damage * 0.8,
-			float(effect.get("stagger", 0.0)), ring, not ring, {}, extra)
+			float(effect.get("stagger", 0.0)), ring, require_sight, {}, extra)
 
 
 

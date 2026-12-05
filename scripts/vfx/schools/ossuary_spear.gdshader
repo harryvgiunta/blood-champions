@@ -10,7 +10,7 @@ uniform vec4 amber : source_color = vec4(1.0, 0.58, 0.15, 1.0);
 uniform float tip_y = 2.12;
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
 uniform int beat = 0; // flight, gather, release, contact, burst
-varying vec3 rest;
+varying float along;
 varying float shade;
 
 vec2 turn(vec2 v, float a) {
@@ -26,12 +26,15 @@ vec3 hinge(vec3 v, vec2 radial, float angle) {
 }
 
 void vertex() {
-	rest = VERTEX;
-	shade = smoothstep(-0.1, 0.85, -NORMAL.y) * 0.65 + smoothstep(0.1, 0.96, -NORMAL.z) * 0.28;
-	float p = clamp(phase, 0.0, 1.0);
-	float u = clamp(rest.y / tip_y, 0.0, 1.0);
-	float a = TAU * UV2.y;
-	vec2 out_dir = vec2(cos(a), sin(a));
+	vec3 rest = VERTEX;
+	shade = clamp(-0.69 * NORMAL.y - 0.31 * NORMAL.z, 0.0, 1.0);
+	float p = phase;
+	along = clamp(rest.y / tip_y, 0.0, 1.0);
+	vec2 out_dir = vec2(0.0);
+	if (beat >= 2) {
+		float a = TAU * UV2.y;
+		out_dir = vec2(cos(a), sin(a));
+	}
 	if (beat == 0) {
 		// No phase, TIME or spawn tween. Even a short echo has a sharp point
 		// at its parent and a continuous wake entirely behind it.
@@ -41,7 +44,7 @@ void vertex() {
 		// tighten about the nock. Don't put a second spear out in front of it.
 		float pull = smoothstep(0.02, 0.72, p);
 		float cinch = smoothstep(0.63, 1.0, p);
-		float twist = (1.0 - u) * (1.45 - 1.22 * pull);
+		float twist = (1.0 - along) * (1.45 - 1.22 * pull);
 		float width = 0.32 + 0.86 * pull - 0.50 * cinch;
 		float lengthwise = 0.085 + 0.17 * pull;
 		VERTEX.xz = turn(rest.xz, twist) * width;
@@ -63,13 +66,13 @@ void vertex() {
 	} else if (beat == 3) {
 		// One hooked sliver rolls off the entry face. No shaft, deceleration,
 		// fissures or debris on a continuing pierce (or bounce).
-		float flick = smoothstep(0.0, 0.58, p);
+		float flick = smoothstep(0.0, 0.44, p);
 		VERTEX.yz = -VERTEX.yz;
 		NORMAL.yz = -NORMAL.yz;
 		out_dir.y = -out_dir.y;
 		VERTEX = hinge(VERTEX, out_dir, -0.93 * flick);
 		NORMAL = hinge(NORMAL, out_dir, -0.93 * flick);
-		VERTEX *= 0.62 * (1.0 - smoothstep(0.21, 0.65, p));
+		VERTEX *= 0.68 * (1.0 - smoothstep(0.19, 0.54, p));
 		VERTEX.xz += out_dir * 0.15 * flick;
 		VERTEX.y += 0.025 + 0.10 * sin(PI * flick);
 	} else if (COLOR.r > 0.5) {
@@ -85,7 +88,7 @@ void vertex() {
 		NORMAL.yz = -NORMAL.yz;
 		VERTEX = hinge(VERTEX, out_dir, bend);
 		NORMAL = hinge(NORMAL, out_dir, bend);
-		float remnant = 1.0 - smoothstep(shaving ? 0.49 : 0.23, shaving ? 0.93 : 0.68, p);
+		float remnant = 1.0 - smoothstep(shaving ? 0.49 : 0.39, shaving ? 0.93 : 0.81, p);
 		VERTEX *= remnant;
 		VERTEX.y += seat * (1.0 - 0.80 * roll);
 	} else if (COLOR.g > 0.5) {
@@ -103,31 +106,31 @@ void vertex() {
 }
 
 void fragment() {
-	float p = clamp(phase, 0.0, 1.0);
-	float along = clamp(rest.y / tip_y, 0.0, 1.0);
-	// A brief glint walks up the loaded arris. In flight the forward lip
-	// stays pale; ochre at the trailing seams separates the five leaves.
-	float pulse = 1.0 - smoothstep(0.04, 0.24, abs(along - p));
-	float charge = beat == 0 ? 0.29 + 0.42 * along : (beat == 1 ? pulse : 1.0 - smoothstep(0.13, 0.75, p));
-	float heel = (1.0 - smoothstep(0.01, 0.20, UV.x)) * (1.0 - COLOR.b);
-	float recess = clamp(heel * 0.63 + shade * 0.49, 0.0, 1.0);
-	float stripe = dot(rest.xz, vec2(81.0, 49.0)) + 1.8 * sin(8.0 * rest.y);
-	float grain = sin(stripe) * (1.0 - smoothstep(0.60, 2.8, fwidth(stripe)));
-	float seam = 1.0 - smoothstep(0.02, 0.14, abs(UV.y - 0.25 - 0.045 * sin(PI * UV.x)));
-	float polish = max(COLOR.b, max(seam, 0.60 * COLOR.g));
-	float lit = charge * (0.68 * seam + 0.23 * heel);
-	vec3 bone = mix(shell.rgb, edge.rgb, polish * 0.80);
-	ALBEDO = mix(mix(bone, hollow.rgb, recess), amber.rgb, 0.45 * lit) * (1.0 + 0.038 * grain);
-	ROUGHNESS = mix(0.58, 0.29, polish) + 0.11 * recess;
-	SPECULAR = 0.44;
-	AO = 1.0 - 0.37 * recess;
-	float rim = pow(1.0 - clamp(dot(normalize(NORMAL), VIEW), 0.0, 1.0), 3.0);
-	EMISSION = bone * (0.055 + 0.16 * rim) * (1.0 - recess) + amber.rgb * lit * 0.42;
+	float p = phase;
 	if (beat == 4 && COLOR.r < 0.5) {
 		bool cut = COLOR.g > 0.5;
 		float hot = 1.0 - smoothstep(0.21, 0.80, p);
 		ALBEDO = mix(cut ? hollow.rgb : shell.rgb * 0.74, amber.rgb, hot * (cut ? 0.46 : 0.65));
 		EMISSION = amber.rgb * hot * (cut ? 0.21 : 0.40);
 		ROUGHNESS = 0.91;
+	} else {
+		// The value break follows the actual cutting edge. Save the palest
+		// cortex for the point; show the darker backs of the two peeled fins.
+		float arris = 1.0 - smoothstep(.04, .22, abs(UV.y - .17));
+		float underside = smoothstep(.40, .59, UV.y) * (1.0 - smoothstep(.82, 1.0, UV.y));
+		float heel = (1.0 - smoothstep(.04, .30, UV.x)) * (1.0 - max(COLOR.b, COLOR.g));
+		float recess = clamp(max(.83 * heel, .53 * underside) + .39 * shade + .22 * COLOR.g, 0.0, .95);
+		float polish = max(COLOR.b, arris);
+		vec3 cortex = mix(shell.rgb, edge.rgb, .61 * polish + .37 * along);
+		float charge = beat == 1 ? 1.0 - smoothstep(.04, .24, abs(along - p)) :
+			(beat == 0 ? .18 + .45 * along : 1.0 - smoothstep(.13, .75, p));
+		float gleam = polish * charge * (1.0 - recess);
+		ALBEDO = mix(mix(cortex, hollow.rgb, recess), amber.rgb, .20 * gleam);
+		// In a dark den the cortex is still a pale, stepped shaft. Reserve
+		// the warmest line for the arris and leave the recesses unlit.
+		float ivory = beat == 0 ? (.39 + .41 * polish) * (1.0 - .72 * recess) : .075 * (1.0 - recess);
+		EMISSION = cortex * ivory + amber.rgb * .23 * gleam;
+		ROUGHNESS = .62 + .16 * recess - .32 * polish;
+		SPECULAR = .44;
 	}
 }

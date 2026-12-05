@@ -92,6 +92,7 @@ const RITES := {
 	"cinder_lance": {"cast": "lance_loose", "pass": "lance_chip", "impact": "lance_stop"},
 	"bone_spear": {"cast": "marrow", "pass": "bone_chip", "impact": "bone_break"},
 	"grave_bloom": {"cast": "grave_seed", "pass": "bone_chip", "impact": "grave"},
+	"orrery_seed": {"cast": "lance_loose", "pass": "tap_iron", "impact": "rift"},
 	"fire_ray": {"beam": "ray"},
 	"ember_ward": {"ward": "ember_fold"},
 	"energy_shield": {"ward": "ward"},

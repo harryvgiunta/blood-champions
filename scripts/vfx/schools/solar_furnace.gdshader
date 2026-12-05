@@ -1,18 +1,15 @@
 shader_type spatial;
-render_mode cull_back, shadows_disabled, specular_disabled;
+render_mode unshaded, cull_back, shadows_disabled;
 
 // Only dense fuel writes depth. The leading deposit concentrates the light;
 // the cooler intake and folded-back muzzle lip frame it against bright ground.
-uniform sampler2D flow_map : repeat_enable, filter_linear_mipmap;
 uniform int beat = 2; // gather, release, flight
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
-uniform vec4 char_color : source_color = vec4(0.24, 0.14, 0.13, 1.0);
-uniform vec4 oxide : source_color = vec4(0.63, 0.22, 0.065, 1.0);
-uniform vec4 copper : source_color = vec4(1.0, 0.37, 0.045, 1.0);
-uniform vec4 kernel : source_color = vec4(1.0, 0.88, 0.59, 1.0);
+uniform vec4 char_color : source_color = vec4(0.24, 0.065, 0.055, 1.0);
+uniform vec4 oxide : source_color = vec4(0.68, 0.19, 0.035, 1.0);
+uniform vec4 copper : source_color = vec4(1.0, 0.45, 0.065, 1.0);
+uniform vec4 kernel : source_color = vec4(1.0, 0.94, 0.73, 1.0);
 
-varying vec3 skin;
-varying float age;
 varying float cooled;
 varying float inside_wash;
 
@@ -23,10 +20,9 @@ vec2 turn(vec2 v, float a) {
 
 void vertex() {
 	vec3 v = VERTEX, n = NORMAL;
-	skin = v;
 	float p = phase, u = UV.x, seed = UV.y;
 	float jacket = COLOR.r;
-	age = beat == 2 ? TIME : p;
+	float age = beat == 2 ? TIME : p;
 	cooled = 0.0;
 	// The inner face receives light from the chamber, not from the viewer.
 	inside_wash = dot(n, normalize(vec3(-v.x, 0.09-v.y*0.10, -v.z) + vec3(0.0001)));
@@ -40,9 +36,10 @@ void vertex() {
 		// keep their momentum while their roots wind tight against the seed.
 		float fill = smoothstep(0.0,0.44,p);
 		float draw = smoothstep(0.24+0.18*u,0.94+0.05*u,p);
-		float volume = mix(0.20,1.0,fill)*mix(1.0,0.80,draw);
-		float intake = mix(1.0,1.14-0.45*draw,jacket);
-		stretch = vec3(volume*intake,volume*(1.0-0.27*draw),volume*intake);
+		// Keep the seed as the hooks close; don't shrink the whole tell away.
+		float volume = mix(0.31,1.0,fill);
+		float intake = mix(1.0,1.16-0.46*draw,jacket);
+		stretch = vec3(volume*intake,volume*(1.0-0.20*draw),volume*intake);
 		twist = jacket*(0.83*u + draw*(1.65-0.85*u));
 		shift.y = draw*(0.075+0.055*u*jacket);
 	} else if (beat == 1) {
@@ -71,22 +68,18 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 q = vec2(skin.x+0.71*skin.z,skin.y-0.32*skin.z)*1.27;
-	vec2 stream = vec2(0.048,0.23)*age;
-	vec4 fold = texture(flow_map,q*0.65+stream);
-	float cell = fold.r*0.63 + fold.g*0.37;
-	float facing = clamp(dot(normalize(NORMAL),VIEW),0.0,1.0);
-	float fringe = COLOR.r*(0.37+0.25*UV.x);
-	float depth = (0.74+0.26*facing)*(1.0-fringe);
-	if (beat == 2) {
-		depth *= 1.06-0.38*smoothstep(0.44,1.0,UV.x);
-	} else if (beat == 0) {
-		depth *= 0.74+0.26*smoothstep(0.19,0.87,phase);
-	}
-	float hot = clamp((depth + (cell-0.5)*0.48 + inside_wash*0.05)*(1.0-cooled),0.0,1.0);
-	vec3 bed = mix(char_color.rgb,oxide.rgb,smoothstep(0.0,0.32,hot));
-	vec3 fire = mix(copper.rgb,kernel.rgb,smoothstep(0.55,0.95,hot));
-	ALBEDO = bed*(0.48+0.25*cell);
-	ROUGHNESS = 1.0;
-	EMISSION = mix(bed*0.18,fire*1.24,smoothstep(0.16,0.94,hot));
+	// One broad incandescent face and a charred silhouette, not fine noise
+	// that disappears when the missile is only a few pixels across.
+	float face = clamp(dot(normalize(NORMAL),VIEW),0.0,1.0);
+	float axial = beat == 2 ? 1.0-UV.x : UV.x;
+	// The shoulder sees the back of the coal. Keep a broad pilot there too;
+	// the outer grazing band still reads as char against sunlit paving.
+	float chamber = beat == 2 ? smoothstep(0.08,0.60,face)*(0.89+0.11*axial)
+		: smoothstep(0.30,0.80,face)*(0.77+0.23*axial);
+	float intake = 0.14+0.30*face+0.29*max(0.0,inside_wash)*(1.0-UV.x);
+	float heat = mix(chamber,intake,COLOR.r)*(1.0-cooled);
+	if (beat == 0) { heat *= 0.83+0.17*smoothstep(0.10,0.75,phase); }
+	vec3 bed = mix(char_color.rgb,oxide.rgb,smoothstep(0.04,0.43,heat));
+	vec3 fire = mix(copper.rgb,kernel.rgb,smoothstep(0.52,0.85,heat));
+	ALBEDO = mix(bed,fire,smoothstep(0.27,0.70,heat));
 }

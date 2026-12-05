@@ -19,6 +19,7 @@ const FocusItem = preload("res://scripts/focus_item.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const StateCatalog = preload("res://scripts/player_state.gd")
 const TrinketStats = preload("res://scripts/trinket_stats.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
 const EnergyShield = preload("res://scripts/energy_shield.gd")
@@ -336,6 +337,11 @@ func set_ability_loadout(ids: Variant) -> void:
 ## and empty for a mob, a clone or a caged soldier. `AbilityRules.granted` puts
 ## it after the equipped list and before the consumables.
 var starter_ability := ""
+## Catalog identities from the dress, not inferred from shared mesh indices.
+var held_main_id := ""
+var held_off_id := ""
+## Family -> starter id, already projected onto those exact hands.
+var starter_choices: Dictionary = {}
 var _ward: EnergyShield
 var skeleton: Skeleton3D
 var _phase_time := 0.0
@@ -1660,6 +1666,29 @@ func set_weapon(value: String) -> bool:
 	_sync_weapon_visibility()
 	return true
 
+## A starter is studied on the catalog piece named by the dress, not guessed
+## from its model. Check the live grip and profile too: a local weapon key or
+## a malformed replicated loadout can leave the named piece stowed.
+func starter_item_for_family(family: String) -> Dictionary:
+	var board := family == AbilityRules.TYPE_SHIELD
+	var item: Dictionary = StateCatalog.ITEMS.get(held_off_id if board else held_main_id, {})
+	if item.is_empty() or AbilityRules.starter_family_for_item(item) != family \
+			or not AbilityRules.rig_fits_family(family, self):
+		return {}
+	var index := int(item.get("index", -1))
+	match family:
+		AbilityRules.TYPE_BOW: return item if bow_index == index and not staff_active else {}
+		AbilityRules.TYPE_DAGGER: return item if dagger_index == index and not staff_active else {}
+		AbilityRules.TYPE_STAFF: return item if staff_index == index and weapon == "sword" else {}
+		AbilityRules.TYPE_SWORD, AbilityRules.TYPE_TWO_HAND:
+			return item if sword_index == index and swings_two_handed() == (family == AbilityRules.TYPE_TWO_HAND) else {}
+		AbilityRules.TYPE_SHIELD:
+			if shield_variant != index or not can_equip_shield():
+				return {}
+			var primary := AbilityRules.TYPE_DAGGER if weapon == "dagger" else AbilityRules.TYPE_SWORD
+			return item if not starter_item_for_family(primary).is_empty() else {}
+	return {}
+
 func apply_loadout(loadout: Dictionary) -> void:
 	# Session hand-off from PlayerState.loadout(): armor, main mode, off item
 	# and the matching pose. Pure presentation; every setter keeps its own
@@ -1667,6 +1696,10 @@ func apply_loadout(loadout: Dictionary) -> void:
 	var mode := str(loadout.get("weapon",""))
 	var main_id := str(loadout.get("main",""))
 	var off_id := str(loadout.get("off",""))
+	held_main_id = main_id
+	held_off_id = off_id
+	var choices: Variant = loadout.get("starter_choices")
+	starter_choices = {}
 	apply_trinkets(loadout.get("trinkets",{}))
 	# The one skill a body has whether or not the player equipped anything. It is
 	# a field of its own so a loadout rewrite cannot drop it, and it stays empty
@@ -1720,6 +1753,13 @@ func apply_loadout(loadout: Dictionary) -> void:
 	# hand-off with the paperdoll's main-hand staff.
 	if staff_value >= 0:
 		set_staff(staff_value,true)
+	# Seats can arrive over the wire. Keep only legal picks for the finished
+	# pose; a stray family or malformed value must not survive this dressing.
+	if not starter_ability.is_empty() and choices is Dictionary and not choices.is_empty():
+		for family in AbilityRules.starter_families(self):
+			var pick: Variant = choices.get(family)
+			if pick is String and AbilityRules.is_valid_item_starter(starter_item_for_family(family), pick):
+				starter_choices[family] = pick
 	_update_pose(0.0)
 	_sync_weapon_visibility()
 

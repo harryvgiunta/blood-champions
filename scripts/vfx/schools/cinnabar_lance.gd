@@ -8,15 +8,14 @@ enum Beat { GATHER, RELEASE, FLIGHT, CONTACT, WALL, BURST }
 const BEATS := {&"gather": Beat.GATHER, &"release": Beat.RELEASE, &"flight": Beat.FLIGHT,
 	&"contact": Beat.CONTACT, &"wall": Beat.WALL, &"burst": Beat.BURST}
 
-# Axial station, half-breadth, half-depth and sweep of a single drawn nib.
-# The two threads start inside its narrow heel, then part in the slipstream.
+# Sweep the shoulder to one side of the solved point: from the nock the
+# two don't eclipse one another. The raised cheek is part of the same nib.
 const STATIONS := [
-	Vector4(-1.12, .009, .007, -.055), Vector4(-.96, .034, .021, -.046),
-	Vector4(-.82, .060, .039, -.020), Vector4(-.66, .118, .070, .018),
-	Vector4(-.52, .143, .082, .029), Vector4(-.36, .124, .070, .023),
-	Vector4(-.15, .081, .048, .010), Vector4(.04, .048, .029, .004),
-	Vector4(.19, .019, .012, .001), Vector4(.275, .001, .001, .0)]
-const SIDES := 12
+	Vector4(-1.12, .010, .008, .13), Vector4(-.91, .047, .031, .15),
+	Vector4(-.64, .17, .096, .20), Vector4(-.51, .186, .102, .215),
+	Vector4(-.24, .118, .064, .139), Vector4(.03, .060, .034, .055),
+	Vector4(.275, .001, .001, .0)]
+const SIDES := 8
 static var _flight_glass: ShaderMaterial
 
 
@@ -30,8 +29,8 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	else:
 		node.mesh = Atelier.mesh(StringName("cinnabar_lance/" + String(stage)), _draw.bind(beat))
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Flight has no per-cast clock: only the glass striae and loose threads
-	# flow on shader TIME. Never give the driver a shared material to mutate.
+	# Only the drawn threads stir on TIME. Never give the driver a shared
+	# material to mutate, or move the point off the projectile's solve.
 	node.extra_cull_margin = .32
 	if beat == Beat.FLIGHT:
 		if _flight_glass == null:
@@ -79,17 +78,23 @@ static func _body(pen) -> void:
 	for station: Vector4 in STATIONS:
 		rings.append(_section(station))
 	pen.loft(rings, Color.WHITE)
+	var heel := Vector3.ZERO
+	for corner in rings[1]:
+		heel += corner
+	heel /= SIDES
 	for id in 2:
 		var path := PackedVector3Array()
 		var widths := PackedFloat32Array()
 		var sign_x := 1.0 if id == 0 else -1.0
-		for j in 10:
-			var u := float(j) / 9.0
-			var bow := sin(PI * u)
-			path.append(Vector3(-.016 + sign_x * (.18 * bow + .087 * u),
-				-.75 - u * (1.05 if id == 0 else .79), .094 * sin(4.6 * u + id) * u))
-			widths.append(lerpf(.026 if id == 0 else .018, .001, u))
-		pen.tube(path, widths, 5, Color.WHITE, Vector2(id, 1.0))
+		# Both fibres pull from the heel toward different rear quadrants,
+		# not across the point. One stays short, leaving an open notch.
+		for j in 7:
+			var u := float(j) / 6.0
+			var flare := sin(1.85 * u)
+			path.append(Vector3(heel.x + sign_x * (.21 if id == 0 else .14) * flare,
+				lerpf(heel.y, -1.80 if id == 0 else -1.54, u), heel.z + sign_x * .22 * flare))
+			widths.append(lerpf(.040 if id == 0 else .030, .002, u))
+		pen.tube(path, widths, 4, Color.WHITE, Vector2(id, 1.0))
 
 
 # Pontil strings recoil at the socket; no second projectile is left there.
@@ -98,13 +103,13 @@ static func _release(pen) -> void:
 		var path := PackedVector3Array()
 		var radii := PackedFloat32Array()
 		var angle := 1.2 + 2.65 * id
-		for j in 11:
-			var u := float(j) / 10.0
+		for j in 7:
+			var u := float(j) / 6.0
 			var bow := sin(PI * u)
 			var offset := Vector2.from_angle(angle + .85 * u) * (.025 + .135 * bow)
 			path.append(Vector3(offset.x, -.13 + (.94 - .22 * id) * u, offset.y))
 			radii.append((.010 + .027 * bow) * (1.0 - .97 * u))
-		pen.tube(path, radii, 5, Color.WHITE, Vector2(id, 1.0))
+		pen.tube(path, radii, 4, Color.WHITE, Vector2(id, 1.0))
 
 
 # Conchoidal cuts, not a pile of ejected rocks. A narrow raised ridge
@@ -112,8 +117,10 @@ static func _release(pen) -> void:
 static func _cut(pen, id: int, bearing: float, bend: float, reach: float,
 		rise: float, width: float) -> void:
 	var rings: Array[PackedVector3Array] = []
-	for j in 11:
-		var u := float(j) / 10.0
+	# The nick is only a few pixels long; reserve the full curve for a stop.
+	var spans := 3 if reach < .25 else 6
+	for j in spans + 1:
+		var u := float(j) / spans
 		var bow := sin(PI * u)
 		var radial := Vector3(cos(bearing + bend * u), 0, sin(bearing + bend * u))
 		var side := Vector3(-radial.z, 0, radial.x)
@@ -130,7 +137,7 @@ static func _draw(pen, beat: int) -> void:
 			_release(pen)
 		Beat.CONTACT:
 			# A single fleck of hot glass where the tip nicked the surface.
-			_cut(pen, 0, -.48, .68, .16, .085, .026)
+			_cut(pen, 0, -.48, .42, .22, .085, .045)
 		Beat.WALL:
 			_cut(pen, 0, .25, -.56, .40, .19, .041)
 			_cut(pen, 1, 2.06, .88, .32, .12, .029)

@@ -9,12 +9,14 @@ uniform bool gate = false;
 uniform float seconds = -1.0;
 uniform float flip = 0.0;
 uniform float heat = 0.0;
+uniform bool struck = false;
 uniform float dissolve = 0.0;
 uniform int pips = 1;
 varying vec3 blank;
 varying vec3 inner_ray;
 varying float anneal;
 varying float closing;
+varying float released;
 
 mat2 turn(float a) {
 	return mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)));
@@ -27,14 +29,18 @@ void vertex() {
 	float phase = INSTANCE_CUSTOM.z * TAU;
 	anneal = 1.0;
 	closing = dissolve;
+	released = INSTANCE_CUSTOM.w;
 	float centre = 0.0;
 	if (motif == 2) {
 		if (UV2.y > 0.01) {
+			float size = mix(0.60,1.0,max(heat,flip));
+			VERTEX.xz *= size;
+			NORMAL = normalize(vec3(NORMAL.x,size*NORMAL.y,NORMAL.z));
 			float a = flip * PI;
 			VERTEX.xy = turn(a) * VERTEX.xy;
 			NORMAL.xy = turn(a) * NORMAL.xy;
 			eye.xy = turn(-a) * eye.xy;
-			VERTEX.y += 0.177 + 0.831*sin(a) + 0.012*sin(seconds*3.9);
+			VERTEX.y += 0.177 + size*0.831*sin(a) + 0.012*sin(seconds*3.9);
 		}
 	} else {
 		anneal = INSTANCE_CUSTOM.x;
@@ -69,6 +75,11 @@ void vertex() {
 				eye.xy = turn(-cant)*eye.xy;
 				VERTEX.y = 0.12+(VERTEX.y-0.12)*(0.95+0.043*spring);
 			}
+			// A low stack of leaves during the tell, a standing wall only
+			// when this particular row releases. Keep its booked width.
+			float height = mix(0.49 + 0.17*anneal, 1.0, max(released,step(0.001,closing)));
+			VERTEX.y *= height;
+			NORMAL = normalize(vec3(NORMAL.x,NORMAL.y/height,NORMAL.z));
 		}
 	}
 	inner_ray = refract(-eye, cut_normal,0.665);
@@ -99,21 +110,44 @@ void fragment() {
 	float pool = 0.5+0.5*cos(stria-seconds*3.6);
 	float caustic = smoothstep(0.65,1.0,pool) * (0.55+0.45*cos(ray.y*8.0+stria*0.7+seconds));
 	vec3 pigment = COLOR.rgb;
+	float inlay = 0.0;
+	float lit = released;
+	vec3 silver = vec3(0.74,0.86,0.81);
 	if (motif == 2) {
-		vec3 hot = mix(vec3(0.33,0.035,0.061),vec3(0.80,0.21,0.12),COLOR.g);
-		pigment = mix(pigment, mix(hot, vec3(0.78,0.53,0.24),metal),heat*0.94);
-		float d = (pips == 1) ? length(blank.xz) : min(length(blank.xz-vec2(0.272)),length(blank.xz+vec2(0.272)));
-		if (UV2.y>0.18) {
-			float pip = 1.0-smoothstep(0.078,0.090+fwidth(d),d);
-			pigment = mix(pigment, vec3(0.90,0.73,0.44),pip);
-			metal = max(metal,pip);
+		// The waiting set is dark glass with foil pips. The next set
+		// turns to show its edge; on contact the broad face is light and
+		// its pips read in reverse. The setting stays put through the flip.
+		lit = float(struck);
+		float rim = abs(blank.x)+abs(blank.z);
+		bool bed = UV2.y < 0.01;
+		float border = bed ? smoothstep(0.89,0.97,rim) : smoothstep(0.68,0.79,rim);
+		float pip = 0.0;
+		if (!bed) {
+			vec2 pip_at = (pips == 1) ? vec2(0.0) : vec2((blank.x+blank.z > 0.0) ? 0.24 : -0.24);
+			float d = length(blank.xz-pip_at);
+			pip = 1.0-smoothstep(0.132,0.140+fwidth(d),d);
 		}
+		pigment = mix(pigment*0.51,vec3(0.36,0.11,0.065),heat);
+		pigment = mix(pigment,vec3(0.89,0.47,0.21),lit);
+		pigment = mix(pigment,vec3(0.15,0.25,0.26),border*(1.0-lit));
+		inlay = max(border*(0.16+0.52*max(heat,lit)),pip);
+		if (struck) { silver = mix(vec3(0.98,0.85,0.58),vec3(0.046,0.035,0.042),pip); }
+	} else {
+		// Silver catches the cut across a moving pane's shoulder, or
+		// in the wheel clamps, blade grind and marcher's armour. Keep
+		// the dark bottle glass beside it, not a glow around the shape.
+		float cut = gate ? lens*smoothstep(0.75,1.17,blank.y) : 0.0;
+		inlay = max(cut,metal)*(0.19+0.70*released);
+		silver = mix(silver,vec3(0.88,0.61,0.37),smoothstep(0.05,0.28,COLOR.r-COLOR.b));
 	}
+	pigment = mix(pigment,silver,inlay);
+	metal = max(metal,0.62*inlay);
 	float satin = sin(dot(blank,vec3(17.0,9.0,-23.0)));
 	ALBEDO = pigment*(0.73+0.27*anneal)*(1.0-lens*0.20*grazing)*(1.0-closing*0.65);
 	METALLIC = 0.74*metal;
 	ROUGHNESS = clamp(0.22 + metal*(0.105+0.04*satin) + cloth*0.58 + 0.045*(1.0-pool),0.13,0.90);
 	SPECULAR = mix(0.57,0.25,cloth);
-	vec3 tint = (motif==2) ? mix(vec3(0.15,0.44,0.48),vec3(0.89,0.27,0.12),heat) : mix(vec3(0.14,0.45,0.48),vec3(0.60,0.17,0.10),smoothstep(0.05,0.24,pigment.r-pigment.g));
-	EMISSION = (tint*(0.063+caustic*0.42)*lens + pigment*(0.055+0.045*grazing))*(1.0-closing);
+	vec3 tint = mix(vec3(0.14,0.45,0.48),vec3(0.89,0.27,0.12),motif == 2 ? max(lit,heat) : 0.0);
+	EMISSION = (tint*(0.037+caustic*(0.17+0.27*lit))*lens*(1.0-inlay)
+		+ pigment*(0.045+0.042*grazing+0.34*inlay+0.14*lit))*(1.0-closing);
 }

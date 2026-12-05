@@ -854,7 +854,7 @@ func hit_hook(profile: Dictionary = {}) -> Callable:
 	if profile.is_empty() and runner != null:
 		var definition: Dictionary = runner.active_definition
 		if definition.get("effect", {}).get("kind") == "projectile":
-			style = str(definition.get("id"))
+			style = AbilityRules.signature_id(str(definition.id))
 	# Still the same missile after a gate, but no longer this floor's attack.
 	if not is_instance_valid(director) or director.is_client():
 		return Callable()

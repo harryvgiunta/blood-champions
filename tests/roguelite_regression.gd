@@ -380,15 +380,16 @@ func _check_cave_rooms() -> void:
 		check(halls > 0, "the Hollow keeps a fight chamber in %s" % str(area))
 
 
-## The two catalogs that use the word "ability" are joined by one index, not
-## confused: 36 active skills, 61 ability upgrades, 97 rows, unique ids.
+## The book must contain every playable technique, with no ID collision between
+## the active catalog and the separate set of upgrades.
 func _check_ability_index() -> void:
 	var active := AbilityIndex.active_entries()
 	var upgrades := AbilityIndex.upgrade_entries()
 	var all_entries := AbilityIndex.entries()
-	check(active.size() == 36, "the active ability catalog holds 36 (%d)" % active.size())
+	var listed: Array = active.map(func(row): return str(row.id))
+	for id in AbilityRules.catalog_ids():
+		check(listed.has(id), "the Ability Book includes " + id)
 	check(upgrades.size() == 61, "the ability upgrade set holds 61 (%d)" % upgrades.size())
-	check(all_entries.size() == 97, "the merged index holds 97 (%d)" % all_entries.size())
 	var census := AbilityIndex.counts()
 	check(int(census.upgrade) == upgrades.size() and int(census.live_upgrade) == 42,
 		"the book distinguishes available upgrades from the full design catalog")

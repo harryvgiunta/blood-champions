@@ -191,12 +191,12 @@ and none is hyperbolic where the downside is money or health.
 | keys | keys | unchanged: boss-only income, rack-only spend |
 | elemental stacks (fire, ice, lightning, poison, arcane) | **marks** (burn, chill, storm, bleed, hex) | see below |
 
-The `ability` family is not the active ability catalog. The **36 active skills**
-(Barrage, Fireball, Fire Ray, the shields, the wards, and eight free family
-starters) live in `ability_rules.gd` and are opened **by the run**, one ABILITY
-chest pick at a time, and cleared when it ends (`Warband.run_skills`); the ability
-rows are run upgrades. `scripts/roguelite/ability_index.gd` joins the
-two catalogs - 36 active + 61 ability upgrades = 97 - so a lookup can say which
+The `ability` family is not the active ability catalog. Of the **52 active
+skills** in `ability_rules.gd`, 28 are opened by ABILITY chests and cleared
+when the run ends (`Warband.run_skills`). Weapon starters are chosen in the
+Armory; Focus and unarmed Charge need no choice. The ability rows here are
+run upgrades. `scripts/roguelite/ability_index.gd` joins the two catalogs —
+52 active + 61 ability upgrades = 113 — so a lookup can say which
 kind an id is instead of treating one as the other. The ability census is
 **63 common / 51 epic / 33 legendary / 14 greed**.
 
@@ -640,7 +640,7 @@ whatever its hands fit - which is the trade the row's text names.
 
 All 41 are live: the `ready: false` gate is the verb rows and the mark rows, not
 this half. They were authored against the active-skill catalog
-([`run.md`](run.md), *The 36 active abilities*) rather than the wiki crossing, so
+([`run.md`](run.md#the-52-active-abilities)) rather than the wiki crossing, so
 their last column is the tag and not a source row. Four of the keys are chance
 keys with a flat cap rather than a hyperbolic curve - `bleed_chance` .50,
 `whirlwind_chance` .35, `extra_arrow_chance` .55, `passive_block_chance` .75 - so

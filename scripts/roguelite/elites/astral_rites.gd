@@ -199,7 +199,8 @@ func _ice_step(previous: float, now: float) -> void:
 			# All tips have reached their perches by -0.65 and stay there.
 			dir = dir.slerp(_axis, 0.58 * smoothstep(-0.88, -0.34, now))
 			if lift > 0.005:
-				_stamp(_primary, tip, _shaft(dir, lift, lift))
+				# Keep the point pinned; the compressed heel opens only on this shard's release.
+				_stamp(_primary, tip, _shaft(dir, 0.84 * lift, lift))
 			continue
 		var t1 := now - shard.delay
 		var t0 := maxf(0, previous - shard.delay)
@@ -243,7 +244,9 @@ func _sow_stair() -> void:
 func _stair_step(previous: float, now: float) -> void:
 	for stroke in _strokes:
 		var t := now - stroke.beat
-		var grown := 0.15 + 0.85 * smoothstep(0.0, 0.17, t)
+		# A shallow bud lifts on the approaching row only. Keep the doorway bare.
+		var bud := lerpf(0.15, 0.27, smoothstep(-0.44, 0.0, t))
+		var grown := lerpf(bud, 1.0, smoothstep(0.0, 0.17, t))
 		grown *= 1.0 - smoothstep(0.72, 1.1, t)
 		if grown > 0.01:
 			# Shear the entire bay to the height difference; both roots stay
@@ -282,7 +285,9 @@ func _comet_step(previous: float, now: float) -> void:
 		var t := now - fall.impact
 		var fade := 1.0 - smoothstep(0.18, 0.55, t)
 		if fade > 0.005:
-			var raised := (0.34 + 1.4 * smoothstep(-0.035, 0.08, t)) * fade
+			# Only the next basin banks up before its impact; do not expand the footprint.
+			var bank := lerpf(0.34, 0.57, smoothstep(-0.32, -0.035, t))
+			var raised := lerpf(bank, 1.74, smoothstep(-0.035, 0.08, t)) * fade
 			var frame := fall.surface.scaled_local(Vector3(CRATER_RADIUS, raised, CRATER_RADIUS))
 			_stamp(_primary, fall.foot + Vector3.UP * 0.065, frame)
 		if t >= -0.32 and t <= 0.12:

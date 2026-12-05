@@ -78,14 +78,16 @@ void fragment() {
 	float rough = 0.65, metal = 0.0;
 	if (stock == 1 || stock == 8) {
 		bool sun = stock == 1;
-		float wave = metres*2.2 - rite_age*(sun ? 8.3 : 6.1);
-		float caustic = smoothstep(0.51,0.96,sin(wave + 7.0*cut.x + 1.2*sin(0.62*wave-cut.z*6.0)));
-		float section = smoothstep(-0.16,0.135,cut.z+0.025*sin(wave));
-		vec3 lower = sun ? vec3(0.40,0.135,0.043) : vec3(0.24,0.13,0.25);
-		vec3 upper = sun ? vec3(1.0,0.80,0.42) : vec3(0.98,0.78,0.83);
-		tone = mix(lower,tone,0.21+0.71*section);
-		tone = mix(tone,upper,caustic*(0.16+0.48*section));
-		glow = tone * (0.22+0.31*section+caustic*0.14) * (0.65+0.35*pressure);
+		// The narrow tell has spaced catches on a continuous dark strand. Its
+		// upper fold fills with light only at full gauge (per X, not per cast).
+		float hot = smoothstep(0.51,0.94,pressure);
+		float catch_light = smoothstep(0.38,0.79,cos(metres*3.5 + cut.x*2.5));
+		float lip = smoothstep(-0.13,0.10,cut.z);
+		float lit = lip * mix(0.78*catch_light,0.93,hot);
+		vec3 lower = sun ? vec3(0.28,0.087,0.022) : vec3(0.17,0.062,0.17);
+		vec3 upper = sun ? vec3(1.0,0.83,0.40) : vec3(1.0,0.81,0.94);
+		tone = mix(mix(lower,tone,0.22+0.60*lip),upper,lit);
+		glow = tone*(0.23+0.65*lit);
 		rough = sun ? 0.21 : 0.26;
 		metal = sun ? 0.18 : 0.29;
 	} else if (stock == 2) {
@@ -95,20 +97,28 @@ void fragment() {
 		vec3 behind = cut + depth*ray;
 		float slab = smoothstep(-0.06,0.10,behind.x+0.031*sin(behind.y*13.0+behind.z*4.0));
 		tone = mix(vec3(0.10,0.34,0.46),tone,0.23+slab*0.69);
-		vec2 air = pocket(cut,ray,vec3(-0.030,-0.94,0.022),vec3(0.068,0.143,0.052));
-		air = max(air,pocket(cut,ray,vec3(0.053,-0.67,-0.010),vec3(0.037,0.062,0.035)));
+		vec2 air = pocket(cut,ray,vec3(-0.030,-0.94,0.022),vec3(0.076,0.17,0.056));
 		tone = mix(tone,vec3(0.16,0.46,0.52),air.x*0.64);
 		tone += vec3(0.49,0.68,0.62)*air.y;
-		float frost = smoothstep(0.68,0.98,sin(behind.y*16.0+behind.z*5.0+ray.x*1.6));
-		tone = mix(tone,vec3(0.76,0.94,0.97),0.20*frost+UV2.y*0.29);
-		glow = tone*0.21;
-		rough = 0.14+0.19*frost;
+		// Keep a cold, bright bevel on the suspended point. As each heel
+		// opens to flight length the white cutting face runs back to its shoulder.
+		float loose = smoothstep(0.85,0.99,pressure);
+		float bevel = smoothstep(-0.62-0.45*loose,-0.26,cut.y+0.37*cut.x);
+		tone = mix(tone,vec3(0.82,0.98,1.0),bevel*(0.60+0.29*loose));
+		glow = tone*(0.17+bevel*(0.28+0.46*loose));
+		rough = 0.15+0.15*bevel;
 	} else if (stock == 3 || stock == 4) {
 		float grain = sin(34.0*cut.x + 13.0*cut.z - 5.0*cut.y + 2.2*sin(5.0*cut.y+12.0*cut.x));
 		float cleft = smoothstep(0.31,0.95,grain);
 		tone *= 1.06-0.37*cleft;
 		tone += vec3(0.082,0.12,0.032)*(1.0-cleft)*smoothstep(0.12,0.83,cut.y);
-		glow = (stock == 4 ? tone*0.31 : tone*0.12);
+		// The split in the low root marks this bay; the tall crown, not a
+		// connecting ground bar, carries the accent once the row opens.
+		float split = UV2.y < 0.01 ? smoothstep(0.05,0.16,cut.y) : 0.0;
+		split *= 1.0-smoothstep(0.27,0.72,pressure);
+		if (stock == 4) { split = smoothstep(0.35,0.9,pressure); }
+		tone = mix(tone,vec3(0.93,0.77,0.36),0.75*split);
+		glow = tone*((stock == 4 ? 0.31 : 0.12)+0.49*split);
 		rough = 0.89-0.13*cleft;
 	} else if (stock == 5 || stock == 6) {
 		float c = sin(8.0*cut.x+3.8*cut.y+2.1*sin(6.0*cut.z));
@@ -117,9 +127,10 @@ void fragment() {
 			tone *= 0.74+0.46*crust;
 			// Heat collects along the lower face of a basalt scale, and at
 			// the shoulders of overturned earth, not in a halo on every edge.
-			float heat = UV2.y > 0.5 ? 0.35+0.51*(1.0-crust) : smoothstep(0.064,0.32,cut.y)*(0.67+pressure*0.21);
-			tone = mix(tone,vec3(0.74,0.29,0.10),heat*0.61);
-			glow = vec3(0.54,0.14,0.034)*heat;
+			float bank = smoothstep(0.34,1.35,pressure);
+			float heat = UV2.y > 0.5 ? 0.35+0.51*(1.0-crust) : smoothstep(0.08,0.26,cut.y)*(0.28+0.72*bank);
+			tone = mix(tone,vec3(0.98,0.49,0.15),heat*0.72);
+			glow = vec3(0.70,0.22,0.036)*heat;
 			rough = 0.84;
 		} else {
 			tone = mix(tone,vec3(1.0,0.72,0.29),0.2+0.52*crust);

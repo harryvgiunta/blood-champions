@@ -13,7 +13,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 		_index: int, forward: Vector3, _aim: Vector3) -> void:
 	if not is_instance_valid(parent) or not is_instance_valid(rig):
 		return
-	var id := str(definition.get("id", ""))
+	var id := str(definition.get("signature", definition.id))
 	if cue_name != ("ring" if id == "ground_breaker" else "arc"):
 		return
 	var heading := Vector3(forward.x, 0.0, forward.z)

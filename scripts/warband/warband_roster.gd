@@ -56,6 +56,9 @@ const KEY_DISPOSITION := "disposition"
 ## does not erase the place the player gave it. `[]` means the bar is the starter
 ## spell, the consumables and nothing else.
 const KEY_HOTBAR := "hotbar_order"
+## Only non-default starter picks, keyed by the exact catalog item, not the
+## family, weapon set or copy ordinal. Stowing or selling it keeps the pick.
+const KEY_STARTER_PICKS := "starter_picks"
 ## True when this body is a *player's own character* rather than a name the
 ## recruiter swore: a co-op guest brings one, and it is the soul's body for as
 ## long as the two play together. The band's deployment cap counts the oaths the
@@ -114,6 +117,7 @@ static func make_record(merc_id: int, merc_name: String,
 		KEY_RESERVE: false,
 		KEY_DISPOSITION: Contracts.DEFAULT_DISPOSITION,
 		KEY_HOTBAR: [],
+		KEY_STARTER_PICKS: {},
 		KEY_MANUAL: [],
 		KEY_PLAYER: false,
 		KEY_RECRUIT: false,
@@ -164,6 +168,23 @@ static func sanitise_hotbar(value: Variant) -> Array[String]:
 	while not out.is_empty() and str(out[out.size() - 1]).is_empty():
 		out.resize(out.size() - 1)
 	return out
+
+static func sanitise_starter_picks(value: Variant) -> Dictionary:
+	var picks := {}
+	if not value is Dictionary:
+		return picks
+	for key in value:
+		if not key is String or not value[key] is String:
+			continue
+		var weapon := State.migrate_item_id(key)
+		# The current spelling is authoritative if a file contains both.
+		if key != weapon and value.has(weapon):
+			continue
+		var item: Dictionary = State.ITEMS.get(weapon, {})
+		if AbilityRules.is_valid_item_starter(item, value[key]) \
+				and value[key] != AbilityRules.STARTER_BY_FAMILY[AbilityRules.starter_family_for_item(item)]:
+			picks[weapon] = value[key]
+	return picks
 
 # --- reading ---------------------------------------------------------------
 
@@ -364,6 +385,7 @@ func add_record(record: Dictionary) -> int:
 	# A record written before the keys could be rearranged carries no layout:
 	# the kit's own order, which is exactly what an empty list means.
 	copy[KEY_HOTBAR] = sanitise_hotbar(copy.get(KEY_HOTBAR, []))
+	copy[KEY_STARTER_PICKS] = sanitise_starter_picks(copy.get(KEY_STARTER_PICKS))
 	# A record written before the player could set a piece by hand carries no
 	# pins: every slot is the arming's, as it always was.
 	copy[KEY_MANUAL] = sanitise_manual(copy.get(KEY_MANUAL, []))
@@ -449,6 +471,10 @@ func set_hotbar_order(merc_id: int, order: Array) -> bool:
 		return false
 	record[KEY_HOTBAR] = sanitise_hotbar(order)
 	return true
+
+## Return a detached map: callers projecting one kit must not change its book.
+func starter_picks_of(merc_id: int) -> Dictionary:
+	return sanitise_starter_picks(find(merc_id).get(KEY_STARTER_PICKS))
 
 func set_health(merc_id: int, hp: float) -> void:
 	var record := find(merc_id)

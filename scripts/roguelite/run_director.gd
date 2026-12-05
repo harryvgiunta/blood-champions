@@ -1089,6 +1089,16 @@ func _apply_hands(run, slot: String) -> void:
 		run._active_slot = slot
 
 
+## A roster/host snapshot or a possession change refreshes the same live run
+## body in its *raised* hand. Neither the run engine nor its clocks are reset.
+func refresh_runner_gear(body) -> bool:
+	var run = player_for(body) if run_active else null
+	if run == null:
+		return false
+	_apply_hands(run, str(run._active_slot))
+	return true
+
+
 ## Put one weapon in a body's hands while keeping everything else it wears. The
 ## roster is never written: a run's weapons are the run's, and the piece the
 ## campaign gave the body is still in its ledger when the island is done with it.
@@ -1117,6 +1127,8 @@ func _dress_weapon(body, merc_id: int, weapon_id: String, slot: String = "") -> 
 		pieces[armor_slot] = int((State.ITEMS.get(item_id, {}) as Dictionary).get("set", ArmorData.NONE))
 	var off_id := _roster_offhand(merc_id, Weapons.slot_of(weapon_id) if slot.is_empty() else slot, weapon_id)
 	var loadout := State.build_loadout(weapon_id, off_id, pieces, {"off": off_id}, true)
+	if world != null and world.get("warband") != null and int(body.peer_id) > 0:
+		loadout["starter_choices"] = world.warband.starter_choices(merc_id, weapon_id, off_id)
 	if body.get("rig") != null and body.rig.has_method("apply_loadout"):
 		# The player's equipped abilities ride into the run beside the piece: a
 		# run body is still that mercenary's body, and a hand flip re-dresses it,

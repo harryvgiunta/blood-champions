@@ -1834,8 +1834,9 @@ func _worn_signatures(target: WarbandState) -> Dictionary:
 func _dressing_signature(target: WarbandState, merc_id: int) -> String:
 	# The row a body fires from is the run's while an island is live and the
 	# record's otherwise; `assigned_keys` is the one answer for both.
-	return "%s|%s" % [str(target.roster.equipped_of(merc_id)),
-		str(target.assigned_keys(merc_id))]
+	# Starter changes leave both the equipment and the pinned keys untouched.
+	return "%s|%s|%s" % [str(target.roster.equipped_of(merc_id)),
+		str(target.assigned_keys(merc_id)), str(target.roster.starter_picks_of(merc_id))]
 
 func _redress(target: WarbandState, before: Dictionary) -> void:
 	if controller == null:

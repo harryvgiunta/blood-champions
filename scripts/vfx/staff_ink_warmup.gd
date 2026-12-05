@@ -4,7 +4,7 @@ extends SubViewport
 ## Each row is one draw of a dressed stage, not an ability or a cast timeline.
 const ITEMS := [ # school, stage, minimum visible surface draws
 	["solar_furnace", &"flight", 2], # Leading ember and split exhaust.
-	["sunbreak_ray", &"ray", 2], # Folded core plus depth-reading shear.
+	["sunbreak_ray", &"ray", 1], # The pulse and both edges share the opaque shaft.
 	["solar_furnace", &"burst", 2], # Skimming front and molten runoff.
 	["solar_furnace", &"gather", 1], ["solar_furnace", &"release", 1],
 	["sunbreak_ray", &"release", 1], ["sunbreak_ray", &"tip", 1],
@@ -15,6 +15,7 @@ const ITEMS := [ # school, stage, minimum visible surface draws
 	# this mesh with flight; Ward shares its opening bud with the vest cue.
 	["cinnabar_lance", &"gather", 1], ["ossuary_spear", &"gather", 1],
 	["mourning_bloom", &"gather", 1], ["ember_mantle", &"gather", 1],
+	["orrery_seed", &"flight", 1], ["orrery_seed", &"burst", 1],
 ]
 
 static var _next := 0

@@ -926,7 +926,7 @@ func _check_staff_wire(world: Node3D) -> void:
 		ray._process(0.12)
 		ray._process(0.08)
 		if is_instance_valid(spall):
-			var weld := spall.get_surface_override_material(0) as ShaderMaterial
+			var weld := spall.get_active_material(0) as ShaderMaterial
 			check(float(weld.get_shader_parameter(&"wall_age")) >= 0.12 - 0.0001,
 				"the guest weld heats while that wall is under the ray")
 		var old: Vector3 = ray.beam_direction
@@ -946,7 +946,7 @@ func _check_staff_wire(world: Node3D) -> void:
 		check(is_instance_valid(cold), "the guest beam can reach the wall again")
 		if is_instance_valid(cold):
 			ray._process(0.01)
-			var weld := cold.get_surface_override_material(0) as ShaderMaterial
+			var weld := cold.get_active_material(0) as ShaderMaterial
 			check(is_zero_approx(float(weld.get_shader_parameter(&"wall_age")))
 				and float(weld.get_shader_parameter(&"burn_age")) >= 0.19,
 				"recontact begins a cold weld, not a second release pulse")

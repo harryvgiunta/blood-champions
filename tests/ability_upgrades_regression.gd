@@ -1,7 +1,5 @@
 extends SceneTree
-## The ability layer after the family pass: eight free starters, 40 tagged
-## ability upgrades, and the engine reads that make those rows real. Pure
-## systems only: no world, no mobs, no run director.
+## Weapon starters, tagged upgrades and the combat paths that consume them.
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
@@ -79,9 +77,32 @@ func _run() -> void:
 func _check_starters() -> void:
 	check(AbilityRules.STARTER_BY_FAMILY.size() == 8,
 		"eight families carry a free starter")
-	check(AbilityRules.catalog_ids().size() == 36,
-		"36 active skills: 29 base + 6 new family starters + Fire Ray (%d)"
-		% AbilityRules.catalog_ids().size())
+	# The original two choices are shared by a family. The third belongs to
+	# the actual implement: a crossbow must not inherit a wood bow's pinions.
+	var disciplines := {}
+	for weapon in RunPlayerScript.Weapons.all_ids():
+		var item: Dictionary = State.ITEMS[weapon]
+		var family := AbilityRules.starter_family_for_item(item)
+		var options := AbilityRules.starter_options_for_item(item)
+		check(options.size() == 3 and options[0] != options[1] and options.find(options[2]) == 2,
+			"%s offers a distinct default, alternate and discipline" % weapon)
+		if options.size() != 3: continue
+		disciplines[options[2]] = true
+		for i in range(1, options.size()):
+			var chosen := {}
+			chosen[family] = options[i]
+			var grants := AbilityRules.starter_ids_for_gear(item, {}, chosen)
+			check(grants == [options[i], "focus"] and AbilityRules.fits_gear(AbilityRules.by_id(options[i]), item, {})
+				and not AbilityRules.is_unlockable(options[i]), "%s replaces just its family starter with %s" % [weapon, options[i]])
+	for item in [State.ITEMS.bow_short, State.ITEMS.javelin_iron, State.ITEMS.club_makeshift, State.ITEMS.sword_arming]:
+		var family := AbilityRules.starter_family_for_item(item)
+		var own := AbilityRules.starter_options_for_item(item)
+		for other in disciplines:
+			if own.has(other): continue
+			var wrong := {}
+			wrong[family] = other
+			check(not AbilityRules.is_valid_item_starter(item, other) and AbilityRules.starter_ids_for_gear(item, {}, wrong) == [own[0], "focus"],
+				"a stale %s does not change %s's default technique" % [other, item.name])
 	check(AbilityRules.unlockable_ids().size() == 28,
 		"the 28 purchased skills are unchanged")
 	for family in AbilityRules.STARTER_BY_FAMILY:

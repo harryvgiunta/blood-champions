@@ -7,12 +7,14 @@ const Ossuary = preload("res://scripts/vfx/schools/ossuary_spear.gd")
 const Bloom = preload("res://scripts/vfx/schools/mourning_bloom.gd")
 const Sunbreak = preload("res://scripts/vfx/schools/sunbreak_ray.gd")
 const Mantle = preload("res://scripts/vfx/schools/ember_mantle.gd")
+const Rules = preload("res://scripts/ability_rules.gd")
 const Sounds = preload("res://scripts/audio/sfx.gd")
+const Orrery = preload("res://scripts/vfx/schools/orrery_seed.gd")
 
 enum Motion { FLIGHT, GATHER, RELEASE, STRIKE, VEST, RAY }
 const SEALS := {"fireball": Furnace, "cinder_lance": Lance, "bone_spear": Ossuary,
-	"grave_bloom": Bloom, "fire_ray": Sunbreak, "ember_ward": Mantle}
-const FLIGHTS := {"fireball": Furnace, "cinder_lance": Lance, "bone_spear": Ossuary, "grave_bloom": Bloom}
+	"grave_bloom": Bloom, "fire_ray": Sunbreak, "ember_ward": Mantle, "orrery_seed": Orrery}
+const FLIGHTS := {"fireball": Furnace, "cinder_lance": Lance, "bone_spear": Ossuary, "grave_bloom": Bloom, "orrery_seed": Orrery}
 var _pigments: Array[ShaderMaterial] = []
 var _motion: Motion
 var _life := 0.0
@@ -20,13 +22,15 @@ var _age := 0.0
 var _rig: Node3D
 var _runner: Node
 var _replica_gather := false
-var _id := ""
+var _id := "" # Canonical school of this impression (also used by the rehearsal).
+var _cast_id := "" # Activation identity, not the school's art selector.
 
 
 static func gather(rig: Node3D, runner, definition: Dictionary,
 		replica: bool = false) -> MeshInstance3D:
 	var id := str(definition.get("id", ""))
-	if not SEALS.has(id) or not is_instance_valid(rig):
+	var school := str(definition.get("signature", id))
+	if not SEALS.has(school) or not is_instance_valid(rig):
 		return null
 	var cues: Array = definition.get("cues", [])
 	if cues.is_empty():
@@ -35,7 +39,8 @@ static func gather(rig: Node3D, runner, definition: Dictionary,
 	if lead <= 0.0: # Fire Ray opens on the key itself.
 		return null
 	var node = new()
-	node._setup(id, &"gather", Motion.GATHER)
+	node._setup(school, &"gather", Motion.GATHER)
+	node._cast_id = id
 	node._runner = runner
 	node._replica_gather = replica
 	node._rig = rig
@@ -53,6 +58,7 @@ static func release(parent: Node3D, rig: Node3D, id: String, origin: Vector3,
 		direction: Vector3) -> void:
 	# This release runs once on the authority's performed cue and once on a
 	# guest's reliable release. Flight/beam packets (including Echo) are quiet.
+	id = Rules.signature_id(id)
 	var beat := "ward" if id == "ember_ward" else ("beam" if id == "fire_ray" else "cast")
 	Sounds.rite(id, beat, rig.global_position if beat == "ward" else origin)
 	var node = new()
@@ -153,7 +159,7 @@ func _process(delta: float) -> void:
 			# The reliable gather may precede the first ABILITY snapshot.
 			_age += delta
 		else:
-			if not _runner.get("active") or _runner.get("active_id") != _id:
+			if not _runner.get("active") or _runner.get("active_id") != _cast_id:
 				queue_free()
 				return
 			_age = float(_runner.get("elapsed"))

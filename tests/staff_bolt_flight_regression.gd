@@ -67,6 +67,7 @@ func run() -> void:
 	close_aim()
 	await clone_cast()
 	await bone_lane()
+	await orrery_lane()
 	await around_corner(false)
 	await around_corner(true)
 	await burst(false)
@@ -205,6 +206,7 @@ func cast(id: String, mods: Array) -> Bolt:
 	actor.ability.reset()
 	var item := "staff_bone" if id == "bone_spear" else "staff_fire"
 	actor.rig.apply_loadout(State.build_loadout(item, "", ARMOR, {}, true))
+	if id == "orrery_seed": actor.rig.starter_choices = {"staff": id}
 	# Fireball is the automatic slot following the equipped fire rite.
 	actor.rig.set_ability_loadout(["cinder_lance" if id == "fireball" else id])
 	player.bind(actor, director, 1, 1, item, "")
@@ -332,6 +334,24 @@ func burst(wall_first: bool) -> void:
 	check(marks.size() == 2 and blasts.size() == 1 and marks.back().at == blasts[0]
 		and bodies == [true, not wall_first] and is_equal_approx(marks.back().radius, shot.blast_radius)
 		and not marks.back().continues, "the terminal wall or body is the sole blast centre")
+	clear_lane()
+
+func orrery_lane() -> void:
+	var shot := cast("orrery_seed", [])
+	if not shot: return
+	var at := shot.global_position
+	var first := target(at + Vector3.RIGHT * 0.3)
+	var second := target(at + Vector3.RIGHT * 1.0)
+	var near := target(at + Vector3(1, 0, 1.4))
+	var outside := target(at + Vector3(1, 0, 3.5))
+	await physics_frame
+	await physics_frame
+	shot._fly(0.12)
+	check(shot._school == "orrery_seed" and marks.size() == 2 and marks[0].continues and is_zero_approx(marks[0].radius)
+		and not marks[1].continues and is_equal_approx(marks[1].radius, shot.blast_radius) and blasts.size() == 1,
+		"the seed slips one body with a nick, then its second contact opens the orrery")
+	check(first.paid_once(shot.damage) and second.paid_once(shot.damage) and near.paid_once(shot.damage) and outside.injuries.is_empty(),
+		"the blast pays nearby bodies but does not double-book the one already pierced")
 	clear_lane()
 
 func lonely_point_and_mirror() -> void:

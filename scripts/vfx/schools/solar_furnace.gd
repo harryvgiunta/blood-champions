@@ -28,7 +28,6 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	else:
 		var mat := ShaderMaterial.new()
 		mat.shader = Gas if beat >= Beat.CONTACT else Paint
-		mat.set_shader_parameter(&"flow_map", FlowMap)
 		mat.resource_name = "Skimming pressure lip" if beat >= Beat.CONTACT else "Drawn ember"
 		mat.set_shader_parameter(&"beat", beat)
 		node.material_override = mat
@@ -53,11 +52,11 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 		if gas == null:
 			gas = ShaderMaterial.new()
 			gas.shader = Gas
-			gas.set_shader_parameter(&"flow_map", FlowMap)
 			gas.set_shader_parameter(&"beat", beat)
 			gas.set_shader_parameter(&"runoff", not flight)
 			gas.resource_name = "Split exhaust" if flight else "Molten runoff"
 			if flight:
+				gas.set_shader_parameter(&"flow_map", FlowMap)
 				_wake_paint = gas
 		veil.material_override = gas
 		node.add_child(veil)
@@ -76,15 +75,15 @@ class FurnaceSkin:
 	func bake(beat: int) -> ArrayMesh:
 		match beat:
 			Beat.GATHER:
-				_plume(Vector3(0,-0.10,0), Vector3(-0.06,0.02,0), Vector3(0.04,0.16,0),
-					Vector3(0,0.24,0), 0.105,0.085,0.27,false)
+				_plume(Vector3(0,-0.12,0), Vector3(-0.035,0.02,0), Vector3(0.035,0.18,0),
+					Vector3(0,0.27,0), 0.153,0.135,0.27,false)
 				# Two hooked intake folds approach the seed across open air.
 				for i in 2:
 					var arm := Vector3(cos(2.8*i),0.0,sin(2.8*i))
 					var curl := arm.cross(Vector3.UP)
-					_plume(arm*0.035 + Vector3.UP*0.14, arm*0.58 + Vector3.UP*0.25,
-						arm*0.44 + curl*0.35 - Vector3.UP*0.16,
-						arm*0.12 + curl*0.24 - Vector3.UP*(0.28+i*0.08), 0.082,0.055,0.13+i*0.41)
+					_plume(arm*0.075 + Vector3.UP*0.095, arm*0.64 + Vector3.UP*0.24,
+						arm*0.51 + curl*0.30 - Vector3.UP*0.17,
+						arm*0.17 + curl*0.27 - Vector3.UP*(0.28+i*0.08), 0.088,0.065,0.13+i*0.41)
 			Beat.RELEASE:
 				_plume(Vector3(0,-0.09,0),Vector3(-0.045,0.25,0.02),Vector3(0.065,0.79,-0.02),
 					Vector3(0.035,1.03,0.02),0.135,0.105,0.33,false)
@@ -93,42 +92,46 @@ class FurnaceSkin:
 			Beat.FLIGHT:
 				# Start at the leading point. The luminous deposit sits forward of
 				# the fork; no opaque geometry extends down either exhaust lane.
-				_plume(Vector3(0,0.31,0),Vector3(-0.028,0.23,0.035),Vector3(0.04,0.05,0),
-					Vector3(-0.035,-0.19,-0.018),0.155,0.119,0.27,false)
+				_plume(Vector3(0,0.35,0),Vector3(-0.016,0.29,0.018),Vector3(0.018,0.07,0),
+					Vector3(-0.02,-0.16,-0.012),0.233,0.197,0.27,false)
 			Beat.CONTACT, Beat.BURST:
 				_pressure_lip()
 		var labels := ["Inhaling hooks", "Uncorking jet", "Leading ember", "Contact lip", "Skimming pressure lip"]
 		var bounds := AABB(Vector3(-0.70,-0.57,-0.70),Vector3(1.40,2.20,1.40))
+		if beat == Beat.FLIGHT:
+			bounds = AABB(Vector3(-0.32,-0.20,-0.32),Vector3(0.64,0.58,0.64))
 		if beat >= Beat.CONTACT:
-			bounds = AABB(Vector3(-1.0,0,-1.0),Vector3(2.0,0.15,2.0))
+			bounds = AABB(Vector3(-1.0,0,-1.0),Vector3(2.0,0.20,2.0))
 		return _finish(labels[beat],bounds)
 
 	func wake() -> ArrayMesh:
 		# Different runs and bends give both the shoulder and broadside views
 		# a slit of daylight. Both lanes are batched into a single surface.
-		_plume(Vector3(-0.02,0.17,0),Vector3(0.24,-0.21,-0.05),
-			Vector3(0.42,-1.48,0.26),Vector3(-0.16,-2.74,0.17),0.196,0.125,0.18)
-		_plume(Vector3(0,0.10,-0.025),Vector3(-0.27,-0.03,-0.32),
-			Vector3(-0.38,-1.06,-0.22),Vector3(0.035,-1.97,-0.05),0.145,0.091,0.79)
-		return _finish("Forked slipstream", AABB(Vector3(-0.8,-3.05,-0.8),Vector3(1.6,3.55,1.6)))
+		_plume(Vector3(0.11,0.12,0),Vector3(0.36,-0.18,-0.08),
+			Vector3(0.42,-1.36,0.24),Vector3(0.19,-2.40,0.25),0.159,0.106,0.18)
+		_plume(Vector3(-0.095,0.085,-0.045),Vector3(-0.35,-0.09,-0.28),
+			Vector3(-0.34,-0.99,-0.25),Vector3(-0.20,-1.99,-0.13),0.132,0.087,0.79)
+		return _finish("Forked slipstream", AABB(Vector3(-0.80,-2.62,-0.80),Vector3(1.60,2.94,1.60)))
 
 	func runoff() -> ArrayMesh:
-		for i in 7:
-			var a := TAU*i/7.0 + 0.17*sin(4.2*i)
+		# Four low splashes kick off the strike point. Unequal reaches and a
+		# raised heel keep the first beat legible edge-on, without filling the rim.
+		for i in 4:
+			var a := TAU*i/4.0 + 0.26*sin(4.2*i)
 			var r := Vector3(cos(a),0,sin(a))
 			var swirl := r.cross(Vector3.UP)
-			var reach := 0.65 + 0.22*sin(2.3*i)
-			_plume(r*0.035+Vector3.UP*0.04, r*0.27+swirl*0.07+Vector3.UP*0.06,
-				r*0.46-swirl*0.08+Vector3.UP*0.035, r*reach-swirl*0.14+Vector3.UP*0.023,
-				0.052,0.021,float(i)/7.0)
-		return _finish("Splayed molten seams",AABB(Vector3(-1.0,0,-1.0),Vector3(2.0,0.15,2.0)))
+			var reach := 0.53 + 0.16*sin(2.3*i)
+			_plume(r*0.025+Vector3.UP*0.057, r*0.13+swirl*0.08+Vector3.UP*0.22,
+				r*0.35-swirl*0.055+Vector3.UP*0.09, r*reach-swirl*0.12+Vector3.UP*0.023,
+				0.061,0.045,float(i)/4.0)
+		return _finish("Splayed molten seams",AABB(Vector3(-0.8,0,-0.8),Vector3(1.6,0.20,1.6)))
 
 	func _pressure_lip() -> void:
 		# Closed low annulus, not a flattened solid disk. UV.x walks from the
 		# wispy inner apron to the leading edge, also round the underside.
-		const SIDES := 60
-		const SECTION := [Vector2(0.62,0.018),Vector2(0.74,0.045),Vector2(0.87,0.074),
-			Vector2(0.95,0.052),Vector2(1.0,0.015),Vector2(0.94,0.007),Vector2(0.74,0.009)]
+		const SIDES := 40
+		const SECTION := [Vector2(0.70,0.014),Vector2(0.85,0.080),Vector2(0.91,0.132),
+			Vector2(0.97,0.056),Vector2(0.99,0.012),Vector2(0.84,0.009)]
 		for row: Vector2 in SECTION:
 			for k in SIDES:
 				var a := TAU*k/SIDES
@@ -137,7 +140,7 @@ class FurnaceSkin:
 				var r := row.x*(0.964 + 0.018*fold + 0.017*eddy)
 				points.append(Vector3(cos(a)*r, row.y*(0.77+0.55*eddy), sin(a)*r))
 				normals.append(Vector3.ZERO)
-				flow.append(Vector2(inverse_lerp(0.62,1.0,row.x),eddy))
+				flow.append(Vector2(inverse_lerp(0.70,0.99,row.x),eddy))
 				mantle.append(Color.WHITE)
 		for j in SECTION.size():
 			var ring := j*SIDES
@@ -152,8 +155,8 @@ class FurnaceSkin:
 	# coincident UV seam, or axis along which an entire lap vanishes.
 	func _plume(a: Vector3,b: Vector3,c: Vector3,d: Vector3,width: float,depth: float,
 			s: float, jacket := true) -> void:
-		const ROWS := 13
-		const SIDES := 14
+		const ROWS := 10
+		const SIDES := 10
 		var start := points.size()
 		var tangent := (b-a).normalized()
 		var right := tangent.cross(Vector3.UP if absf(tangent.y)<0.8 else Vector3.FORWARD).normalized()

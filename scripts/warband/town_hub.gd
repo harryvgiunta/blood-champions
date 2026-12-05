@@ -953,10 +953,10 @@ func _try_interact() -> void:
 ## what a single `G` handler and the regression both drive instead of guessing
 ## at positions.
 func interact_at(peer_id: int, point: Vector3) -> String:
-	var service := service_at(point)
+	var actor = controller.body_for_peer(peer_id) if is_instance_valid(controller) else null
+	var service := service_at(point, actor)
 	if service.begins_with("armory_"):
-		var actor = controller.body_for_peer(peer_id) if is_instance_valid(controller) else null
-		if is_instance_valid(actor) and armory.service_at(actor.global_position) == service:
+		if is_instance_valid(actor) and armory.service_at(actor.global_position, actor) == service:
 			armory.use(actor, service)
 			return service
 		return ""
@@ -1059,9 +1059,9 @@ func close_panels() -> void:
 const COUNTERS := ["stash", "recruiter", "quartermaster", "vendor_orla", "vendor_brann", "vendor_vey", "roguelite_portal"]
 
 ## The nearest service whose ring holds `point`, or `""`.
-func service_at(point: Vector3) -> String:
+func service_at(point: Vector3, actor = null) -> String:
 	if is_instance_valid(armory):
-		var selection: String = armory.service_at(point)
+		var selection: String = armory.service_at(point, actor)
 		if not selection.is_empty():
 			return selection
 	if absf(point.y - global_position.y) > SERVICE_REACH + 1.0:
@@ -1113,7 +1113,7 @@ func prompt_line(actor, service := "") -> String:
 	if actor == null or not is_instance_valid(actor):
 		return ""
 	if service.is_empty():
-		service = service_at(actor.global_position)
+		service = service_at(actor.global_position, actor)
 	if service.begins_with("armory_"):
 		return armory.prompt_line(actor)
 	match service:

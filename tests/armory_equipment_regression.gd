@@ -1,6 +1,7 @@
 extends SceneTree
 ## Real interaction/roster/rig/runner regression. Isolated campaign, purse and
 ## personal files; neither this nor `--script` may write the player's ledger.
+const Rules = preload("res://scripts/ability_rules.gd")
 
 const QM = preload("res://scripts/warband/armory_quartermaster.gd")
 const Meta = preload("res://scripts/roguelite/roguelite_meta.gd")
@@ -44,6 +45,34 @@ func press(id: String) -> void:
 func main_hand() -> String:
 	return str(band.roster.equipped_of(merc).main)
 
+func bar() -> Array[String]:
+	var ids: Array[String] = []
+	for slot in Rules.slots_for(body.rig):
+		ids.append(str(body.ability.definition(slot).get("id", "")))
+	return ids
+
+func learn(weapon: String, ability: String) -> void:
+	var gallery = world.town.armory
+	var service := "armory_starter:%s:%s" % [weapon, ability]
+	var at: Vector3 = gallery.service_point(service)
+	check(at.is_finite() and gallery.service_at(at, body) == service,
+		"a wielded %s offers %s at a real stand" % [weapon, ability])
+	if not at.is_finite(): return
+	body.global_position = at
+	body.velocity = Vector3.ZERO
+	world._try_interact()
+	check(bar().has(ability), "the equipped body can fire the chosen " + ability)
+	# The hand itself has not changed. Its HUD must invalidate the old skill
+	# tile as well as the runner's grant, including its new icon and price.
+	world.hud._refresh_skills()
+	var slot := bar().find(ability)
+	check(slot >= 0 and world.hud.ability_tiles()[slot]._icon.texture == Rules.icon_texture(ability),
+		"the visible hotbar shows the technique just selected")
+
+func field_visible(id: String) -> bool:
+	var field: MeshInstance3D = world.town.armory.weapon_field(id)
+	return is_instance_valid(field) and field.visible and not field.is_queued_for_deletion()
+
 func run() -> void:
 	clean()
 	var purse = root.get_node("PlayerState")
@@ -74,6 +103,9 @@ func run() -> void:
 	var fresh: Dictionary = band.to_dict()
 	var cost := int(ledger.unlock_cost_of("sword_arming"))
 	ledger.award_keys(cost + 2)
+	world.town.armory.prepare_room()
+	check(field_visible("sword_arming") and not field_visible("bow_long") and not field_visible("armor_plate_chest"),
+		"only unopened weapon specimens carry a lock field")
 	point("wolf_pelt")
 	check(not QM.use(world.town, body, "sword_arming").ok, "wrong pedestal refused")
 	point("sword_arming")
@@ -82,16 +114,29 @@ func run() -> void:
 	band.roster.set_kit_locked(merc, false)
 	press("sword_arming")
 	check(main_hand() == "sword_arming" and band.roster.active_weapon_set(merc) == 1 and body.rig.weapon == "sword", "G immediately wears a melee unlock")
+	check(not field_visible("sword_arming"), "the key purchase removes the weapon field")
+	learn("sword_arming", "crosscut")
+	check(not bar().has("quick_cut") and bar().has("focus") and ledger.keys == 2,
+		"a free lesson replaces the sword starter but leaves the body skill")
+	press("hatchet_makeshift")
+	check(bar().has("quick_cut") and not bar().has("crosscut"), "another weapon in the same family retains its own starter")
+	learn("hatchet_makeshift", "amber_hew")
+	check(not band.choose_starter(merc, "hatchet_makeshift", "silk_reprise").ok and bar().has("amber_hew"),
+		"an axe refuses the sword discipline even though both have the same family")
 	press("sword_arming")
 	check(ledger.keys == 2 and ledger.is_unlocked("sword_arming"), "one permanent debit for repeated G")
 	press("dagger_ironwood")
 	check(main_hand() == "dagger_ironwood" and body.rig.weapon == "dagger", "free blade equips from an empty shelf")
+	check(not bar().has("crosscut") and bar().has("quick_stab"), "the dagger does not inherit a sword lesson")
+	var stale := "armory_starter:sword_arming:crosscut"
+	check(not world.town.armory.use(body, stale), "the other weapon's pedestal cannot change this kit")
 	var before := int(band.gold())
 	check(not band.sell_gear("sword_arming").ok and band.gold() == before, "swapping an issued piece cannot fund the purse")
 	# A previously nonexistent personal file must NOT inherit the ledger A
 	# left in memory. The host campaign, even while wearing the piece, isn't a key.
 	ledger.save_path = B
 	ledger.load_meta()
+	check(field_visible("sword_arming"), "swapping personal ledgers reseals a formerly open exhibit")
 	check(not ledger.is_unlocked("sword_arming") and ledger.keys == 0, "fresh local profile has no borrowed keys")
 	point("sword_arming")
 	check(not QM.use(world.town, body, "sword_arming").ok and main_hand() == "dagger_ironwood", "second player is not lent first player's purchase")
@@ -136,6 +181,14 @@ func run() -> void:
 	press("bow_long")
 	press("shield_wood")
 	check(main_hand() == "sword_arming" and body.rig.shield_equipped and band.roster.active_weapon_set(merc) == 1, "shield raises the compatible melee set, preserving the bow")
+	band.roster.set_kit_locked(merc, true)
+	learn("sword_arming", "crosscut")
+	learn("sword_arming", "quick_cut")
+	check(not band.roster.starter_picks_of(merc).has("sword_arming") and not bar().has("crosscut"), "choosing the stock lesson removes the override")
+	learn("sword_arming", "silk_reprise")
+	band.roster.set_kit_locked(merc, false)
+	learn("shield_wood", "tidegate")
+	check(bar().has("silk_reprise") and not bar().has("shield_shove"), "each hand keeps its own discipline")
 	before = band.gold()
 	var held := int(band.supply_count("potion"))
 	press("wolf_pelt")
@@ -147,6 +200,8 @@ func run() -> void:
 	band.save_state()
 	band.from_dict(fresh)
 	check(band.load_state() and main_hand() == "sword_arming" and band.roster.equipped_of(merc).off == "shield_wood", "saved active set and offhand reopen")
+	check(band.roster.starter_picks_of(merc).get("sword_arming") == "silk_reprise" and band.roster.starter_picks_of(merc).get("shield_wood") == "tidegate",
+		"a campaign reload preserves this mercenary's exact weapon and shield disciplines")
 	body.global_position = world.town.service_point("roguelite_portal")
 	var director = world.roguelite
 	var started: Dictionary = director.start_run()
@@ -154,10 +209,13 @@ func run() -> void:
 	if started.ok:
 		var runner = director.player_for(body)
 		check(runner._active_slot == "melee" and runner.melee_id == "sword_arming" and body.rig.shield_equipped and body.rig.armor_piece("chest") == 2, "stage one wears the selected blade, fitted shield and armor")
+		check(bar().has("silk_reprise") and bar().has("tidegate"), "the two chosen disciplines open the island with the kit")
 		director.swap_hands(body)
 		check(runner.ranged_id == "bow_long" and body.rig.weapon == "bow" and not body.rig.shield_equipped, "TAB raises carried bow without shield")
+		check(bar().has("snap_shot") and not bar().has("silk_reprise") and not bar().has("tidegate"), "stowed disciplines are not casts on the bow")
 		director.swap_hands(body)
 		check(body.rig.weapon == "sword" and body.rig.shield_equipped and body.rig.armor_piece("chest") == 2, "TAB restores blade, shield and cuirass together")
+		check(bar().has("silk_reprise") and bar().has("tidegate"), "TAB back restores the choices, not the catalog defaults")
 		director._finish_run(false)
 	press("dagger_ironwood")
 	check(main_hand() == "dagger_ironwood" and not band.sell_gear("sword_arming").ok, "save/reload cannot wash an issued serial into sale stock")

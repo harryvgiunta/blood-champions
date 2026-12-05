@@ -12,7 +12,7 @@ const ARRIVE := 3
 static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: String,
 		index: int, forward: Vector3, _aim: Vector3) -> void:
 	if not is_instance_valid(parent) or not is_instance_valid(rig): return
-	var id := str(definition.get("id", ""))
+	var id := str(definition.get("signature", definition.id))
 	if id == "backstab" and cue_name in ["blink", "reentry"]:
 		var opening := cue_name == "reentry"
 		var mesh := Atelier.mesh(&"veil_knives/peel" if opening else &"veil_knives/gather",

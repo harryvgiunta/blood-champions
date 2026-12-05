@@ -88,8 +88,10 @@ static func _sun(p: Studio.Pen) -> void:
 	var cap := Geometry2D.triangulate_polygon(profile)
 	var last := PackedVector3Array()
 	var tag := Vector2(Stock.SUN,0)
-	for j in 35:
-		var t := j / 34.0
+	# Sixteen spans hold the two turns of the lip even on a full-length spoke.
+	const SPANS := 16
+	for j in SPANS + 1:
+		var t := float(j) / SPANS
 		var end := 0.48+0.52*smoothstep(0.0,0.059,minf(t,1.0-t))
 		var fold := sin(TAU*t*1.8+0.75*sin(8.0*t))
 		var ring := PackedVector3Array()
@@ -100,7 +102,7 @@ static func _sun(p: Studio.Pen) -> void:
 			var n := (i+1)%profile.size()
 			var ink := GOLD.lightened(0.31) if i < 3 else GOLD.darkened(0.38 if i == 3 or i >= 8 else 0.08)
 			if j > 0: p.quad(last[i],ring[i],ring[n],last[n],ink,tag)
-		if j == 0 or j == 34:
+		if j == 0 or j == SPANS:
 			for k in range(0,cap.size(),3):
 				var a := ring[cap[k]]
 				var b := ring[cap[k+1]]
@@ -163,11 +165,13 @@ static func _briar(p: Studio.Pen) -> void:
 static func _crater(p: Studio.Pen) -> void:
 	_billet(p, [Vector3.DOWN*0.06,Vector3.UP*0.026,Vector3.UP*0.045],
 			[Vector2(0.96,0.96),Vector2(0.985,0.985),Vector2(0.91,0.91)], 27, LAVA.darkened(0.34),Vector2(Stock.MELT,0),0.0)
-	for i in 17:
-		var a := TAU*i/17.0
-		var b := TAU*(i+1)/17.0
-		var l := _radial(a+0.009)
-		var r := _radial(b-0.011)
+	# Fewer, wider shields leave visible fissures rather than hairline slivers.
+	const PLATES := 11
+	for i in PLATES:
+		var a := TAU*i/PLATES
+		var b := TAU*(i+1)/PLATES
+		var l := _radial(a+0.030)
+		var r := _radial(b-0.030)
 		var m := _radial(lerpf(a,b,0.45))
 		var h := 0.24 + 0.10*sin(i*2.12)
 		var inner := m*(0.09+0.09*cos(i*1.7)) + Vector3.UP*0.062
@@ -268,8 +272,9 @@ static func _thread(p: Studio.Pen) -> void:
 	# the wicks, then gathering into overlapping folds between the posts.
 	var path := PackedVector3Array()
 	var cuts := PackedVector2Array()
-	for j in 23:
-		var t := j/22.0
+	const SPANS := 12
+	for j in SPANS + 1:
+		var t := float(j) / SPANS
 		var knuckle := 0.5 + 0.5*cos(3.0*TAU*t+0.81*sin(t*TAU))
 		path.append(Vector3(0.011*sin(t*TAU),t,-0.034*sin(t*PI)))
 		cuts.append(Vector2(0.125+0.090*knuckle,0.163-0.058*knuckle))

@@ -160,6 +160,11 @@ same `fire_ray.gd` node the player's spell spawns: a fixed 14 m line, 5 damage
 every 0.2 s for 1.2 s (30 to every party body still standing in it), booked to
 the camp's own damage family (90).
 
+A pale border marks the threatened ground during windup. For the beam, the
+floor line projects the aim from the windup socket up to cover; the released
+beam still solves from the posed hand. Ember Rain changes from a moving warning
+stroke to a bed of glowing cracks while the patch can still burn.
+
 `FACTION_TUNING` is the base; the depth curve is one multiplier on top of it, so
 the same gate gets harder as the party goes deeper and no gate is secretly a
 harder island at the same level. Demons are the heavy faction - a beast carries
@@ -478,9 +483,9 @@ just for standing at the same X/Z.
 
 | School | Attacks | What to watch |
 | --- | --- | --- |
-| Watchers | Sunspokes, Rime Javelins, Thorn Stair, Comet Steps, Lantern Cages | Gaps between spokes; shards rise and hang before locking the player's location; staggered doorways and connecting wires. |
-| Demons | Cinder Tempest, Vitriol Cloud, Slag Causeway, Black Bells, Kiln Jaws | Separate flame banks, a fixed acid patch, splitting tread, the moving rim of each bell, and the slot between the jaws. |
-| Clones | Counterwheels, Returning Falx, Glass March, Scissor Gates, Gambler's Tiles | Curved outward and return paths, offset mirage lanes, missing fence panels and alternating marked tiles. |
+| Watchers | Sunspokes, Rime Javelins, Thorn Stair, Comet Steps, Lantern Cages | Spaced highlights mark the waiting spokes and wires; the active line has a continuous bright edge. Ice shards hang before they lock on. |
+| Demons | Cinder Tempest, Vitriol Cloud, Slag Causeway, Black Bells, Kiln Jaws | The hot banks and jaws cool back to char. Leave the raised lip of the acid patch and watch for the pale moving rim of each bell. |
+| Clones | Counterwheels, Returning Falx, Glass March, Scissor Gates, Gambler's Tiles | The falx leaves on a solid track and returns on a notched one. Look for missing gate panels and for tile faces that flip from dark with light pips to light with dark pips. |
 
 `elite_rank_regression`, `brood_matriarch_regression` and `elite_rites_regression`
 cover bodies, births, cast windows, cover, evasion and replica ownership.
@@ -696,6 +701,14 @@ versions separately, so a pickup or chest never acquires the display fork.
 Regenerate them from the equipped models after changing a hand or mount:
 `Godot --headless --path . --script res://tools/bake_armory_hands.gd`.
 `armory_exhibits_regression` compares these meshes to the equipped geometry.
+
+Cloudy plasma covers weapons that **this visitor** has not unlocked. Unlocking a
+weapon drops its field. With a weapon in hand, walk to **Starter Rites** at the
+back of the gallery. Cyan and amber offer the family's two techniques. The
+amethyst **Discipline** pedestal is specific to the implement: swap a club for
+an axe and Cairn Choir becomes Amber Hew. Press **G** at a pedestal to select
+it for free. The crown and CHOSEN inscription mark the selection. A fitted
+shield has an independent bank. Each mercenary remembers each weapon's pick.
 
 ### Worn slots
 
@@ -915,24 +928,37 @@ A skill may wear more than one family tag; it is on the bar when any one of its
 tags fits the hands. `any` is the wildcard the body skills wear, so it shares
 those skills with every weapon family.
 
-### The 36 active abilities
+### The 52 active abilities
 
-The Ability Book lists these skills, grouped by the family that performs them.
-**Eight are free starters** - one per family, marked `*` - and are automatic:
-no chest ever offers one, and the hands earn them. The other 28 are opened by
-ABILITY chests. A body that fits more than one family draws each fitting
-starter.
+Each weapon offers two family starters (`*`) and one [weapon discipline](#weapon-disciplines).
+Choose one at Starter Rites. Focus and unarmed Charge remain automatic. The other
+28 skills are run rewards; a chest never consumes a pick on a starter.
 
 | Family | Abilities |
 | --- | --- |
 | `unarmed` | Charge* |
-| `bow` | Snap Shot*, Barrage, Triple Fan Volley, Long Piercing Shot, Rain of Ash, Skewer |
-| `sword` | Quick Cut*, Double Slash, Lunging Thrust, Butcher's Cut, Gut Hook |
-| `two_hand` | Heavy Swing*, Spinning AOE Spin, Ground Breaker, Wide Sweep, Executioner |
-| `dagger` | Quick Stab*, Backstab, Knife Work |
-| `staff` | Fireball*, Bone Spear, Cinder Lance, Fire Ray, Grave Bloom, Ember Ward |
-| `shield` | Shield Shove*, Headbutt, Shield Charge, Ground Shield Slam, Rebuke |
+| `bow` | Snap Shot* / Twin Nock*, Barrage, Triple Fan Volley, Long Piercing Shot, Rain of Ash, Skewer |
+| `sword` | Quick Cut* / Crosscut*, Double Slash, Lunging Thrust, Butcher's Cut, Gut Hook |
+| `two_hand` | Heavy Swing* / Fault Stamp*, Spinning AOE Spin, Ground Breaker, Wide Sweep, Executioner |
+| `dagger` | Quick Stab* / Needle Rush*, Backstab, Knife Work |
+| `staff` | Fireball* / Splinter Bolt*, Bone Spear, Cinder Lance, Fire Ray, Grave Bloom, Ember Ward |
+| `shield` | Shield Shove* / Rim Hook*, Headbutt, Shield Charge, Ground Shield Slam, Rebuke |
 | `any` | Focus*, Dash, Energy Shield, Three Strike, Stone Skin |
+
+#### Weapon disciplines
+
+| Held implement | Amethyst pedestal | What the key does |
+| --- | --- | --- |
+| Bow | Heron Flight | Three successive, feather-trailed arrows in a shallow fan. |
+| Crossbow | Belfry Bolt | One accelerated quarrel that pierces the first body in line. |
+| One-handed sword or cleaver | Silk Reprise | A light opening cut followed by a stronger return; each wave can reach two bodies. |
+| Greatsword | Meridian Fall | A broad, heavy downward cut across the front rank. |
+| Axe or hatchet | Amber Hew | A close, hooking chop with a heavy stagger. |
+| Club or heavy branch | Cairn Choir | Two radial impacts; cover blocks the shock. |
+| Dagger or throwing knife | Moth Stitch | Two narrow punctures in quick succession. |
+| Iron javelin | Reedwake | Step into a long, narrow thrust without throwing the weapon. |
+| Staff | Orrery Seed | The seed passes through one foe, then unfolds into a blast on its stopping hit. |
+| Shield | Tidegate | Surge forward and stagger foes in a broad arc ahead of the board. |
 
 ### The ability upgrades
 
@@ -965,8 +991,8 @@ into a whirlwind; **Guardian's Instinct** blocks while the shield is not raised;
 
 The pool is **191 rows**: 30 shot, 11 hand, 61 ability, 66 perk, 23 relic.
 **160** are live, including ten Greed compacts excluded from automatic grants; the 31 pending rows are the 19 verb upgrades and the 12 mark
-rows. `scripts/roguelite/ability_index.gd` joins the two catalogs: 36 active
-skills + 61 ability upgrades = 97 categorized rows, each with a `kind`
+rows. `scripts/roguelite/ability_index.gd` joins the two catalogs: 52 active
+skills + 61 ability upgrades = 113 categorized rows, each with a `kind`
 (`active` / `upgrade`), a `family`, and a `tags` or `verb` category.
 `AbilityIndex.find(id)` answers which kind owns an id; ids never collide. The
 Ability Book reads the active half; the chest's draft and the card read the

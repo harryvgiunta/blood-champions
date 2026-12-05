@@ -317,8 +317,22 @@ func _check_ray() -> void:
 	var beyond := _target(Vector3(0, 0, -19))
 	mob.targets.append(side)
 	mob.targets.append(beyond)
+	# The target is in the open, but the same lane would cross a wall just
+	# behind it. A full-range warning would tell a sheltered player to dodge.
+	var wall := StaticBody3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(6, 5, 0.2)
+	var shape := CollisionShape3D.new()
+	shape.shape = box
+	wall.add_child(shape)
+	wall.position = Vector3(0, 2, -11)
+	world_root.add_child(wall)
 	if not await _windup(mob, "fire_ray"):
 		return
+	var warning := (mob._cast_tell as Node3D).get_node_or_null("VfxDecal") as MeshInstance3D
+	check(warning != null and warning.is_visible_in_tree() and _on_beam_mark(warning, front.position)
+		and not _on_beam_mark(warning, side.position) and not _on_beam_mark(warning, Vector3(0, 0, -12.5)),
+		"the beam warns the locked lane up to cover, not the safe flank or the ground behind the wall")
 	var lit := await _wait_until(func() -> bool: return is_instance_valid(mob.cast_beam()), 40)
 	check(lit, "the ray tell ends in a live beam")
 	if not lit:
@@ -329,6 +343,12 @@ func _check_ray() -> void:
 		and front.sources.all(func(source: int) -> bool: return source == 91)
 		and side.hits.is_empty() and beyond.hits.is_empty(),
 		"the held line pays six ticks but never burns past its reach or beside it")
+
+
+func _on_beam_mark(mark: MeshInstance3D, feet: Vector3) -> bool:
+	var p := mark.to_local(Vector3(feet.x, mark.global_position.y, feet.z))
+	var bounds := mark.get_aabb()
+	return bounds.position.x <= p.x and p.x <= bounds.end.x and bounds.position.z <= p.z and p.z <= bounds.end.z
 
 
 func _check_stagger() -> void:

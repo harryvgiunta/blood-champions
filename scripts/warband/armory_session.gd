@@ -10,6 +10,7 @@ const QM = preload("res://scripts/warband/armory_quartermaster.gd")
 const PRACTICE_TARGETS := ["PracticeHide", "PracticeStraw"]
 const ITEM := "armory_item:"
 const FIELD := "field_armory_item:"
+const STARTER := "armory_starter:"
 const MOVED := "Stand beside the exhibit in your living body."
 
 var sequence := 0
@@ -25,6 +26,7 @@ func _gallery(s):
 func _item(service: String) -> String:
 	if service.begins_with(ITEM): return service.substr(ITEM.length())
 	if service.begins_with(FIELD): return service.substr(FIELD.length())
+	if service.begins_with(STARTER): return service.get_slice(":", 1)
 	return ""
 
 func _present(s, peer: int, actor, service: String) -> bool:
@@ -37,8 +39,8 @@ func _present(s, peer: int, actor, service: String) -> bool:
 	var d = s.world.roguelite
 	if service.begins_with(FIELD):
 		return Weapons.has(_item(service)) and d != null and d.run_active and d.at_field_armorer(actor)
-	return (service == "armory_book" or service.begins_with(ITEM)) and (d == null or not d.run_active) \
-		and gallery.can_use(actor, service)
+	return (service == "armory_book" or service.begins_with(ITEM) or service.begins_with(STARTER)) \
+		and (d == null or not d.run_active) and gallery.can_use(actor, service)
 
 func _field(s) -> Vector2i:
 	var d = s.world.roguelite
@@ -88,7 +90,9 @@ func _perform(s, peer: int, actor, service: String, n: int) -> void:
 			if item.is_empty():
 				_reply(s, peer, n, false, MOVED)
 				return
-			if peer == 1:
+			if service.begins_with(STARTER):
+				result = town.armory.choose_starter(actor, service)
+			elif peer == 1:
 				result = QM.use(town, actor, item)
 			else:
 				result = QM.use_remote(town, actor, item, peer)
@@ -120,12 +124,13 @@ func request(s, peer: int, packet: Dictionary) -> void:
 		if not Weapons.has(item) or Weapons.is_default(item):
 			_perform(s, peer, actor, service, n)
 			return
-		# The stand, living possession, affordability of shared kit etc. are
-		# checked before the guest is ever invited to touch its keys.
-		var allowed: Dictionary = QM.remote_check(s.world.town, actor, item, peer)
-		if not allowed.get("ok", false):
-			_reply(s, peer, n, false, str(allowed.get("message", MOVED)))
-			return
+		# Only item exhibits fit or sell kit. A starter station has already
+		# checked the held weapon and ability at this body's feet via _present.
+		if not service.begins_with(STARTER):
+			var allowed: Dictionary = QM.remote_check(s.world.town, actor, item, peer)
+			if not allowed.get("ok", false):
+				_reply(s, peer, n, false, str(allowed.get("message", MOVED)))
+				return
 		var ticket := {"n": n, "peer": peer, "merc": s.controller.merc_of(actor), "service": service,
 			"world": s.world.get_instance_id(), "field": _field(s), "salt": Crypto.new().generate_random_bytes(20)}
 		offers[peer] = ticket
@@ -161,7 +166,8 @@ func _offer(s, ticket: Dictionary) -> void:
 	var proof := PackedByteArray()
 	var meta = s.get_node("/root/Roguelite")
 	if _field(s) == pending.field and _present(s, peer, actor, pending.service) and s.controller.merc_of(actor) == pending.merc:
-		if not meta.is_unlocked(item):
+		# A starter offer can attest to an existing right, never purchase one.
+		if not pending.service.begins_with(STARTER) and not meta.is_unlocked(item):
 			var opened: Dictionary = meta.unlock_weapon(item)
 			if opened.get("ok", false): pending.bought = item
 			else: pending.reason = opened.get("message", "The ledger refused the purchase.")

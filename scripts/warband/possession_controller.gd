@@ -286,6 +286,7 @@ func _apply_gear(actor: Actor, merc_id: int) -> void:
 		"sword": sword_index,
 		"armor": ArmorData.pack(pieces),
 		"trinkets": {"off": off_id},
+		"starter_choices": _warband.starter_choices(merc_id, main_id, off_id),
 	}
 	# The player's equipped ability list rides beside the kit. The rig filters it
 	# by the hands it is about to hold, so a stowed weapon's skills wait; the
@@ -375,7 +376,7 @@ func _peer_driven(actor: Actor) -> bool:
 ## gear, `refresh_gear()` is what puts the new kit on the body.
 func seat_loadout(merc_id: int) -> Dictionary:
 	var loadout: Dictionary = _loadouts.get(merc_id, {})
-	return loadout.duplicate()
+	return loadout.duplicate(true)
 
 ## Re-read a mercenary's roster kit and put it on the live body. Pickups, the
 ## paperdoll and the recruiter all change the roster while a scene is running;
@@ -385,6 +386,12 @@ func refresh_gear(merc_id: int) -> bool:
 	var actor := body_of(merc_id)
 	if actor == null or not is_instance_valid(actor):
 		return false
+	# TAB on the island is run-local. A key edit or host mirror must refresh
+	# the raised run hand, not silently flip back to the town's active set.
+	if _warband.run_open and is_instance_valid(actor.roguelite):
+		var director = actor.roguelite.get("director")
+		if is_instance_valid(director) and director.refresh_runner_gear(actor):
+			return true
 	_apply_gear(actor, merc_id)
 	return true
 
@@ -494,6 +501,10 @@ func _wire(peer_id: int, merc_id: int) -> void:
 		return
 	_dress(actor, peer_id)
 	_peer_actors[peer_id] = actor
+	if previous != actor:
+		if is_instance_valid(previous) and previous.alive:
+			refresh_gear(merc_of(previous))
+		refresh_gear(merc_id)
 	if peer_id == local_peer_id:
 		var was_watching := watching() != null
 		active_actor = actor
@@ -555,6 +566,8 @@ func _release_peer(peer_id: int, reason: String) -> void:
 	if previous != null:
 		_detach(previous)
 	_peer_actors.erase(peer_id)
+	if is_instance_valid(previous) and previous.alive:
+		refresh_gear(merc_of(previous))
 	_last_merc.erase(peer_id)
 	if peer_id == local_peer_id:
 		active_actor = null

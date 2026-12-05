@@ -26,8 +26,8 @@ static func _sac(b: Atelier.Pen, toe: Vector3, spine: Vector3, wide: Vector3,
 		deep: Vector3, lean: Vector3, seed: float, heat: float, skin: KilnPart = KilnPart.SAC) -> void:
 	var rings: Array[PackedVector3Array] = []
 	var small := wide.length_squared() < 0.017
-	var steps := 7 if small else 12
-	var sides := 10 if small else 16
+	var steps := 4 if small else 8
+	var sides := 8 if small else 12
 	for j in steps + 1:
 		var t := float(j) / steps
 		var belly := pow(maxf(sin(PI * pow(t, 0.78)), 0.0), 0.62) * (1.13 - 0.45 * t)
@@ -92,11 +92,13 @@ static func _gather(b: Atelier.Pen, key: String, fume: bool) -> void:
 # are tiny rather than singular so the loft has useful normals at every view.
 static func _cloud(b: Atelier.Pen, centre: Vector3, span: Vector3, seed: float, heat: float, part: KilnPart) -> void:
 	var rings: Array[PackedVector3Array] = []
-	for j in 11:
-		var lat := lerpf(-1.55, 1.55, j * 0.1)
+	var steps := 4 if part == KilnPart.STEAM else 6
+	var sides := 8 if part == KilnPart.STEAM else 10
+	for j in steps + 1:
+		var lat := lerpf(-1.55, 1.55, float(j) / steps)
 		var ring := PackedVector3Array()
-		for k in 14:
-			var a := k * TAU / 14.0
+		for k in sides:
+			var a := k * TAU / sides
 			var n := Vector3(cos(lat) * cos(a), sin(lat), cos(lat) * sin(a))
 			var fold := 1.0 + 0.12 * sin(n.x * 4.2 + seed * 12.0) * cos(n.y * 4.8 - n.z * 2.3)
 			ring.append(centre + n * span * fold)
@@ -107,9 +109,10 @@ static func _cloud(b: Atelier.Pen, centre: Vector3, span: Vector3, seed: float, 
 static func _entrained(b: Atelier.Pen, half_arc: float) -> void:
 	# The farthest stations get the broadest rolls. Keep their lateral room
 	# proportional to aperture and leave the terrain outside the cone clear.
-	for i in 13:
+	const STATIONS := 9
+	for i in STATIONS:
 		var seed := fposmod(0.17 + i * 0.618034, 1.0)
-		var reach := 0.12 + 0.75 * (i + 0.5) / 13.0
+		var reach := 0.12 + 0.75 * (i + 0.5) / STATIONS
 		var room := sin(half_arc) * reach
 		var centre := Vector3(room * (seed - 0.5) * 0.96, lerpf(1.11, 0.73, reach), -reach)
 		_cloud(b, centre, Vector3(room * 0.38, 0.14 + 0.36 * reach, 0.07 + 0.06 * reach),
@@ -120,14 +123,14 @@ static func _entrained(b: Atelier.Pen, half_arc: float) -> void:
 static func _jet(b: Atelier.Pen, half_arc: float) -> void:
 	var rings: Array[PackedVector3Array] = []
 	var seed := 0.4
-	for j in 29:
-		var t := j / 28.0
+	for j in 19:
+		var t := j / 18.0
 		var r := 0.021 + 0.95 * t
 		var z_height := lerpf(1.12, 0.47, smoothstep(0.10, 0.85, t))
 		var body := 0.18 + 0.81 * pow(maxf(0.0, sin(PI * t)), 0.53)
 		var ring := PackedVector3Array()
-		for k in 16:
-			var a := TAU * k / 16.0
+		for k in 12:
+			var a := TAU * k / 12.0
 			var roll := 1.0 + 0.18 * cos(a * 3.0 + 7.8 * t + seed) + 0.12 * sin(t * 25.0 - 1.8 * sin(a) + seed * 7.0)
 			var angle := (sin(a) * 0.42 * body * roll + 0.06 * sin(t * 6.0)) * half_arc
 			angle = clampf(angle, -half_arc, half_arc)
@@ -138,11 +141,12 @@ static func _jet(b: Atelier.Pen, half_arc: float) -> void:
 
 
 static func _rain(b: Atelier.Pen, fume: bool) -> void:
-	for i in 16:
+	const COLUMNS := 12
+	for i in COLUMNS:
 		var seed := fposmod(0.13 + i * 0.618034, 1.0)
 		var rad := Vector3(cos(i * 2.40), 0, sin(i * 2.40))
 		var tangent := Vector3(-rad.z, 0, rad.x)
-		var station := rad * (sqrt((i + 0.42) / 16.0) * 0.85)
+		var station := rad * (sqrt((i + 0.42) / COLUMNS) * 0.85)
 		var size := 0.035 + seed * 0.025
 		if fume:
 			# Short exhalation of steam at the same station and on the same
@@ -172,13 +176,13 @@ static func _surge(b: Atelier.Pen, fume: bool) -> void:
 
 static func _ray_skin(b: Atelier.Pen, fume: bool) -> void:
 	var rings: Array[PackedVector3Array] = []
-	for j in 49:
-		var t := j / 48.0
+	for j in 25:
+		var t := j / 24.0
 		var ring := PackedVector3Array()
 		var size := (0.24 + 0.08 * smoothstep(0.0, 0.18, t) + 0.033 * sin(t * 22.0)) * (1.21 if fume else 0.47)
 		size *= 1.0 - 0.70 * smoothstep(0.95, 1.0, t)
-		for k in 16:
-			var a := TAU * k / 16.0
+		for k in 12:
+			var a := TAU * k / 12.0
 			var folds := 0.90 + 0.18 * cos(3.0 * a - 7.3 * t) + 0.12 * sin(2.0 * a + t * 22.0)
 			ring.append(Vector3(size * cos(a) * folds + 0.04 * sin(t * 18.0), t,
 				size * 0.79 * sin(a) * folds + 0.055 * sin(t * 13.0)))
@@ -288,12 +292,77 @@ static func ray_contact(parent: Node3D) -> MeshInstance3D:
 	return _lay(parent, "SlagFurrow", _page("contact"), _still(PAINT, &"slag"))
 
 
-static func _floor(parent: Node3D, at: Vector3, basis: Basis, radius: float, paint: ShaderMaterial) -> void:
+# The shared two-triangle canvas is cropped to the shape's local metre bounds.
+# Paint gets the same coordinates as the transform, so it never draws a halo
+# on the safe side. All floor paint sorts below the fire and above opaque rock.
+static func _canvas_mesh() -> PlaneMesh:
 	if _canvas == null:
 		_canvas = PlaneMesh.new()
 		_canvas.size = Vector2(2, 2)
-	var ground := _lay(parent, "VfxDecal", _canvas, paint)
-	ground.global_transform = Transform3D(basis.scaled(Vector3(radius, 1, radius)), at + Vector3.UP * 0.043)
+	return _canvas
+
+
+static func _floor(parent: Node3D, at: Vector3, basis: Basis, radius: float, paint: ShaderMaterial, arc := -1.0) -> void:
+	var extent := Vector2.ONE * radius
+	var centre_z := 0.0
+	if arc >= 0.0:
+		var slack := minf(radius, 0.35) # in_cone includes the caster's feet.
+		var rear := maxf(slack, -radius * cos(arc))
+		extent = Vector2(maxf(slack, radius * sin(minf(PI * 0.5, arc))), (radius + rear) * 0.5)
+		centre_z = rear - extent.y
+		paint.set_shader_parameter("sector", true)
+		paint.set_shader_parameter("side_normal", Vector2(cos(arc), sin(arc)))
+	paint.set_shader_parameter("extent", extent)
+	paint.set_shader_parameter("centre_z", centre_z)
+	paint.set_shader_parameter("radius", radius)
+	var ground := _lay(parent, "VfxDecal", _canvas_mesh(), paint)
+	var frame := basis * Basis.from_scale(Vector3(extent.x, 1, extent.y))
+	ground.global_transform = Transform3D(frame, at + basis.z * centre_z + Vector3.UP * 0.043)
+
+
+# A begin receipt has a locked target, NOT the release socket or solved wall
+# contact. Only project the present socket's world-clipped line. One physics
+# read (also safe for network receipts outside a physics tick), no live aim,
+# hit effects, damage callback or ownership of the actual beam.
+class BeamStencil extends MeshInstance3D:
+	var socket: Vector3
+	var endpoint: Vector3
+	var floor_y: float
+	var half_width: float
+
+	func _physics_process(_delta: float) -> void:
+		set_physics_process(false)
+		var query := PhysicsRayQueryParameters3D.create(socket, endpoint, 1)
+		query.hit_from_inside = true
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		var stop: Vector3 = hit.get("position", endpoint)
+		var along := Vector3(stop.x - socket.x, 0.0, stop.z - socket.z)
+		var half_length := along.length() * 0.5
+		if half_length < 0.001: return
+		var paint := material_override as ShaderMaterial
+		paint.set_shader_parameter("extent", Vector2(half_width, half_length))
+		var frame := Basis.looking_at(along.normalized(), Vector3.UP) * Basis.from_scale(Vector3(half_width, 1, half_length))
+		global_transform = Transform3D(frame, Vector3(socket.x, floor_y + 0.043, socket.z) + along * 0.5)
+		visible = true
+
+
+static func _beam_floor(root: Node3D, feet: Vector3, target: Vector3, row: Dictionary, paint: ShaderMaterial) -> void:
+	var socket := root.global_position
+	if not target.is_finite() or socket.is_equal_approx(target): return
+	var guide := BeamStencil.new()
+	guide.name = "VfxDecal"
+	guide.mesh = _canvas_mesh()
+	guide.material_override = paint
+	guide.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	guide.socket = socket
+	guide.endpoint = socket + socket.direction_to(target) * float(row.range)
+	guide.floor_y = feet.y
+	# The wound checks body centres against the beam plus 0.5 m of flesh
+	# (DemonFire.LINE_BODY_SLACK); chalk marks where a *body* can leave.
+	guide.half_width = float(row.radius) + 0.5
+	guide.visible = false
+	paint.set_shader_parameter("lane", true)
+	root.add_child(guide)
 
 
 static func _phase(tween: Tween, paint: ShaderMaterial, seconds: float) -> void:
@@ -320,15 +389,18 @@ static func tell(root: Node3D, row: Dictionary, seconds: float, feet: Vector3, f
 	root.add_child(lamp)
 	var ash := _paint(EARTH)
 	ash.set_shader_parameter("tell", true)
+	ash.render_priority = -1 # Charging marks remain readable over a live bed.
 	var radius := float(row.get("radius", 1.0))
-	var mark := feet if shape in ["cone", "beam"] else target
-	if shape == "cone":
-		ash.set_shader_parameter("sector", true)
-		ash.set_shader_parameter("half_arc", deg_to_rad(float(row.get("arc_degrees", 50.0))) * 0.5)
-		ash.set_shader_parameter("foot_slack", 0.35 / maxf(radius, 0.001))
-	if mark.is_finite():
-		# Mark the beam's source only, never guess where its terrain clip lies.
-		_floor(root, mark, _flat(forward), radius, ash)
+	if shape == "beam":
+		if feet.is_finite(): _beam_floor(root, feet, target, row, ash)
+	elif shape == "cone":
+		if feet.is_finite():
+			var arc := -1.0 # No flat heading: in_cone covers the full disc.
+			if Vector2(forward.x, forward.z).length_squared() >= 0.000001:
+				arc = deg_to_rad(clampf(float(row.get("arc_degrees", 50.0)), 0.0, 360.0)) * 0.5
+			_floor(root, feet, _flat(forward), radius, ash, arc)
+	elif target.is_finite():
+		_floor(root, target, Basis.IDENTITY, radius, ash)
 	var t := root.create_tween().set_parallel(true)
 	_phase(t, wash, seconds)
 	_phase(t, haze, seconds)
@@ -353,8 +425,9 @@ static func _field(root: Node3D, at: Vector3, basis: Basis, radius: float, key: 
 		skin.global_transform = Transform3D(basis * Basis.from_scale(Vector3(radius, 1, radius)), at)
 		skin.custom_aabb = AABB(Vector3(-1.04, -0.1, -1.04), Vector3(2.08, 4.20, 2.08))
 	if key == "rain":
-		# Feet can still leave this live patch: retain a subdued, exact limit.
+		# First tick is immediate: the hot bed is live even before drops land.
 		var earth := _paint(EARTH)
+		earth.render_priority = -2
 		_floor(root, at, basis, radius, earth)
 		paints.append(earth)
 	return paints
