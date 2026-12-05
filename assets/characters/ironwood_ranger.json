@@ -233,7 +233,24 @@
     "Sword_Wide_Sweep": 0.75,
     "Spear_Sweep_Right": 1.0,
     "Spear_Sweep_Left": 1.0,
-    "Spear_Overhand": 1.0
+    "Spear_Overhand": 1.0,
+    "Sword_Silk_Reprise": 0.800000011920929,
+    "Sword_Amber_Hew": 0.9599999785423279,
+    "Dagger_Moth_Stitch": 0.4399999976158142,
+    "Sword_Undercut": 0.699999988079071,
+    "Sword_Meridian_Fall": 1.0199999809265137,
+    "Sword_Cairn_Choir": 0.9200000166893005,
+    "Sword_Reedwake": 0.6800000071525574,
+    "Shield_Tidegate": 0.6399999856948853,
+    "Sword_High_Chop": 1.0,
+    "Sword_Cross_Hew": 1.0,
+    "Bow_Heron_Flight": 0.25999999046325684,
+    "Bow_Belfry_Bolt": 0.25999999046325684,
+    "Staff_Orrery_Seed": 0.8600000143051147,
+    "Sword_Quick_Cut": 0.699999988079071,
+    "Sword_Heavy_Swing": 0.8999999761581421,
+    "Dagger_Quick_Stab": 0.550000011920929,
+    "Shield_Shove": 0.699999988079071
   },
   "authoring_fps": 60,
   "gres_height_scale": 0.5092428046251969,
@@ -707,6 +724,2027 @@
       "cue_seconds": 0.51,
       "support_depth_m": 0.098,
       "keys": "tools/spear_sweeps.py"
+    }
+  },
+  "strike_choreography_authoring": {
+    "source": "tools/prepare_strike_choreography.py",
+    "fps": 60,
+    "clips": {
+      "Sword_Silk_Reprise": {
+        "id": "silk_reprise",
+        "keys": "tools/strike_light_keys.py",
+        "base": "Sword_Idle_OneHand",
+        "duration": 0.800000011920929,
+        "fps": 60,
+        "frames": 50,
+        "cue_seconds": [
+          0.2,
+          0.42
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.20000000298023224,
+            "sole_y_m": {
+              "l": 0.00018422652373544825,
+              "r": 0.00011325125540146558
+            },
+            "pelvis_m": [
+              0.10992,
+              0.742549,
+              -0.007747
+            ],
+            "ankles_m": {
+              "l": [
+                0.171232,
+                0.090651,
+                0.23881
+              ],
+              "r": [
+                -0.149844,
+                0.090875,
+                -0.318845
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.569684,
+                1.126663,
+                0.16191
+              ],
+              "r": [
+                0.086599,
+                1.067869,
+                0.364131
+              ]
+            },
+            "right_grip_m": [
+              0.107296,
+              1.135249,
+              0.364644
+            ],
+            "socket_axis": [
+              0.085832,
+              0.173648,
+              0.98106
+            ]
+          },
+          {
+            "seconds": 0.41999998688697815,
+            "sole_y_m": {
+              "l": -2.6211175006753823e-05,
+              "r": 8.860241575499653e-05
+            },
+            "pelvis_m": [
+              0.10992,
+              0.691549,
+              0.026253
+            ],
+            "ankles_m": {
+              "l": [
+                0.197995,
+                0.090651,
+                0.234971
+              ],
+              "r": [
+                -0.157408,
+                0.090875,
+                -0.222473
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.308444,
+                1.010567,
+                0.498689
+              ],
+              "r": [
+                -0.089823,
+                1.111275,
+                0.419667
+              ]
+            },
+            "right_grip_m": [
+              -0.026613,
+              1.142394,
+              0.421843
+            ],
+            "socket_axis": [
+              0.085251,
+              0.207912,
+              0.974425
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 5.959374814064025e-16,
+            "bone": "hand_r",
+            "seconds": 0.35
+          },
+          "sole_height_error_m": {
+            "value": 0.0003403125546087016,
+            "bone": "foot_r",
+            "seconds": 0.31666666666666665
+          },
+          "ankle_target_error_m": {
+            "value": 3.7853558335037716e-16,
+            "bone": "foot_l",
+            "seconds": 0.38333333333333336
+          },
+          "tread_planar_error_m": {
+            "value": 0.007479327922574213,
+            "bone": "foot_r",
+            "seconds": 0.31666666666666665
+          },
+          "local_frame_step_deg": {
+            "value": 39.169570878736614,
+            "bone": "upperarm_l",
+            "seconds": 0.38333333333333336
+          }
+        },
+        "grip": "steel",
+        "depth_m": 0.0
+      },
+      "Sword_Amber_Hew": {
+        "id": "amber_hew",
+        "keys": "tools/strike_light_keys.py",
+        "base": "Sword_Idle_OneHand",
+        "duration": 0.9599999785423279,
+        "fps": 60,
+        "frames": 60,
+        "cue_seconds": [
+          0.52
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.5199999809265137,
+            "sole_y_m": {
+              "l": 0.0001842265237354604,
+              "r": 0.04900000000000011
+            },
+            "pelvis_m": [
+              0.11092,
+              0.669549,
+              -0.019747
+            ],
+            "ankles_m": {
+              "l": [
+                0.135761,
+                0.090651,
+                0.132374
+              ],
+              "r": [
+                -0.207288,
+                0.158485,
+                0.039958
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.501694,
+                0.977473,
+                -0.04449
+              ],
+              "r": [
+                0.19245,
+                1.031488,
+                0.367928
+              ]
+            },
+            "right_grip_m": [
+              0.194801,
+              1.10403,
+              0.379764
+            ],
+            "socket_axis": [
+              -0.156339,
+              0.034899,
+              0.987087
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 4.941739743737033e-16,
+            "bone": "hand_r",
+            "seconds": 0.9
+          },
+          "sole_height_error_m": {
+            "value": 0.00029155906209735183,
+            "bone": "foot_r",
+            "seconds": 0.7166666666666667
+          },
+          "ankle_target_error_m": {
+            "value": 4.484050470211362e-16,
+            "bone": "foot_l",
+            "seconds": 0.7333333333333333
+          },
+          "tread_planar_error_m": {
+            "value": 0.009722808567308174,
+            "bone": "foot_l",
+            "seconds": 0.31666666666666665
+          },
+          "local_frame_step_deg": {
+            "value": 31.590096162564866,
+            "bone": "upperarm_l",
+            "seconds": 0.5166666666666667
+          }
+        },
+        "grip": "hide",
+        "depth_m": 0.0
+      },
+      "Dagger_Moth_Stitch": {
+        "id": "moth_stitch",
+        "keys": "tools/strike_light_keys.py",
+        "base": "Sword_Idle_OneHand",
+        "duration": 0.4399999976158142,
+        "fps": 60,
+        "frames": 30,
+        "cue_seconds": [
+          0.12,
+          0.24
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.11999999731779099,
+            "sole_y_m": {
+              "l": -0.00028619037287282156,
+              "r": -2.6756820001132275e-06
+            },
+            "pelvis_m": [
+              -0.04308,
+              0.619549,
+              -0.024747
+            ],
+            "ankles_m": {
+              "l": [
+                0.211473,
+                0.090651,
+                0.094022
+              ],
+              "r": [
+                -0.274647,
+                0.090875,
+                -0.150719
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.344139,
+                1.100726,
+                0.169626
+              ],
+              "r": [
+                -0.121602,
+                0.989101,
+                0.438498
+              ]
+            },
+            "right_grip_m": [
+              -0.077973,
+              1.035935,
+              0.438995
+            ],
+            "socket_axis": [
+              0.241333,
+              0.069756,
+              0.967932
+            ]
+          },
+          {
+            "seconds": 0.23999999463558197,
+            "sole_y_m": {
+              "l": -0.0002685664903416783,
+              "r": -3.575674547100921e-06
+            },
+            "pelvis_m": [
+              -0.05208,
+              0.599549,
+              0.017253
+            ],
+            "ankles_m": {
+              "l": [
+                0.183937,
+                0.090651,
+                0.09881
+              ],
+              "r": [
+                -0.305009,
+                0.090875,
+                -0.185446
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.326914,
+                1.011767,
+                0.00348
+              ],
+              "r": [
+                -0.023257,
+                0.958856,
+                0.502338
+              ]
+            },
+            "right_grip_m": [
+              0.018401,
+              1.006771,
+              0.494216
+            ],
+            "socket_axis": [
+              0.285983,
+              0.207912,
+              0.935407
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 4.577566798522237e-16,
+            "bone": "hand_l",
+            "seconds": 0.4166666666666667
+          },
+          "sole_height_error_m": {
+            "value": 0.00028619037287282156,
+            "bone": "foot_l",
+            "seconds": 0.12
+          },
+          "ankle_target_error_m": {
+            "value": 4.687735131751618e-16,
+            "bone": "foot_l",
+            "seconds": 0.35
+          },
+          "tread_planar_error_m": {
+            "value": 0.00793310803573616,
+            "bone": "foot_l",
+            "seconds": 0.18333333333333332
+          },
+          "local_frame_step_deg": {
+            "value": 33.49503297620023,
+            "bone": "lowerarm_l",
+            "seconds": 0.016666666666666666
+          }
+        },
+        "grip": "slim",
+        "depth_m": 0.0
+      },
+      "Sword_Undercut": {
+        "id": "gut_hook",
+        "keys": "tools/strike_light_keys.py",
+        "base": "Sword_Idle_OneHand",
+        "duration": 0.699999988079071,
+        "fps": 60,
+        "frames": 44,
+        "cue_seconds": [
+          0.34
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.3400000035762787,
+            "sole_y_m": {
+              "l": 0.00010136446717056227,
+              "r": 1.3964523981613297e-16
+            },
+            "pelvis_m": [
+              0.09092,
+              0.716549,
+              -0.038747
+            ],
+            "ankles_m": {
+              "l": [
+                0.232973,
+                0.090651,
+                0.168197
+              ],
+              "r": [
+                -0.181886,
+                0.161003,
+                -0.290405
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.539524,
+                1.051374,
+                0.124668
+              ],
+              "r": [
+                0.047701,
+                1.027687,
+                0.380085
+              ]
+            },
+            "right_grip_m": [
+              0.09308,
+              1.081422,
+              0.37539
+            ],
+            "socket_axis": [
+              0.100967,
+              0.258819,
+              0.960634
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 4.803900036285107e-16,
+            "bone": "hand_l",
+            "seconds": 0.36666666666666664
+          },
+          "sole_height_error_m": {
+            "value": 0.00018422652373567203,
+            "bone": "foot_l",
+            "seconds": 0.48333333333333334
+          },
+          "ankle_target_error_m": {
+            "value": 4.1191555942998253e-16,
+            "bone": "foot_l",
+            "seconds": 0.34
+          },
+          "tread_planar_error_m": {
+            "value": 0.0044725678464220915,
+            "bone": "foot_r",
+            "seconds": 0.18333333333333332
+          },
+          "local_frame_step_deg": {
+            "value": 12.17939768253444,
+            "bone": "hand_r",
+            "seconds": 0.4
+          }
+        },
+        "grip": "steel",
+        "depth_m": 0.0
+      },
+      "Sword_Meridian_Fall": {
+        "id": "meridian_fall",
+        "keys": "tools/strike_heavy_keys.py",
+        "base": "Sword_Idle",
+        "duration": 1.0199999809265137,
+        "fps": 60,
+        "frames": 64,
+        "cue_seconds": [
+          0.48
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.47999998927116394,
+            "sole_y_m": {
+              "l": -9.565364039038071e-11,
+              "r": 1.554766510848682e-10
+            },
+            "pelvis_m": [
+              -0.031,
+              0.761765,
+              0.004
+            ],
+            "ankles_m": {
+              "l": [
+                0.089669,
+                0.110807,
+                -0.200943
+              ],
+              "r": [
+                -0.10502,
+                0.09425,
+                0.181857
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.080696,
+                1.254795,
+                0.322352
+              ],
+              "r": [
+                0.005252,
+                1.1906,
+                0.5396
+              ]
+            },
+            "right_grip_m": [
+              0.05276,
+              1.242669,
+              0.540339
+            ],
+            "socket_axis": [
+              0.051192,
+              0.207912,
+              0.976807
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 3.7238012298709097e-16,
+            "bone": "hand_l",
+            "seconds": 0.1
+          },
+          "rear_grip_error_m": {
+            "value": 5.978733960281817e-16,
+            "bone": "hand_l",
+            "seconds": 0.4
+          },
+          "sole_height_error_m": {
+            "value": 0.0023885405821581773,
+            "bone": "foot_r",
+            "seconds": 0.35
+          },
+          "ankle_target_error_m": {
+            "value": 6.022064500884365e-16,
+            "bone": "foot_r",
+            "seconds": 0.08333333333333333
+          },
+          "tread_planar_error_m": {
+            "value": 0.008169415682191785,
+            "bone": "foot_r",
+            "seconds": 0.3
+          },
+          "local_frame_step_deg": {
+            "value": 18.33808117540629,
+            "bone": "hand_l",
+            "seconds": 0.45
+          }
+        },
+        "grip": "steel",
+        "depth_m": 0.195
+      },
+      "Sword_Cairn_Choir": {
+        "id": "cairn_choir",
+        "keys": "tools/strike_heavy_keys.py",
+        "base": "Sword_Idle",
+        "duration": 0.9200000166893005,
+        "fps": 60,
+        "frames": 59,
+        "cue_seconds": [
+          0.42,
+          0.68
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.41999998688697815,
+            "sole_y_m": {
+              "l": 1.9190378452993428e-16,
+              "r": 2.6527224080558076e-10
+            },
+            "pelvis_m": [
+              -0.039,
+              0.745765,
+              0.0
+            ],
+            "ankles_m": {
+              "l": [
+                0.065274,
+                0.132008,
+                -0.201655
+              ],
+              "r": [
+                -0.117144,
+                0.099018,
+                0.180456
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.088797,
+                1.188462,
+                0.277634
+              ],
+              "r": [
+                0.075469,
+                1.012271,
+                0.443894
+              ]
+            },
+            "right_grip_m": [
+              0.144791,
+              1.039149,
+              0.425151
+            ],
+            "socket_axis": [
+              0.575898,
+              -0.559193,
+              0.59636
+            ]
+          },
+          {
+            "seconds": 0.6800000071525574,
+            "sole_y_m": {
+              "l": 2.1892076042598352e-10,
+              "r": 2.652723247228289e-10
+            },
+            "pelvis_m": [
+              -0.029,
+              0.712765,
+              0.0
+            ],
+            "ankles_m": {
+              "l": [
+                0.084562,
+                0.157571,
+                -0.193954
+              ],
+              "r": [
+                -0.117144,
+                0.099018,
+                0.180456
+              ]
+            },
+            "palms_m": {
+              "l": [
+                -0.038867,
+                1.143504,
+                0.414632
+              ],
+              "r": [
+                -0.11442,
+                0.915163,
+                0.446501
+              ]
+            },
+            "right_grip_m": [
+              -0.081357,
+              0.950923,
+              0.505725
+            ],
+            "socket_axis": [
+              -0.048457,
+              -0.71934,
+              0.692966
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 4.0125770192081414e-16,
+            "bone": "hand_r",
+            "seconds": 0.5166666666666667
+          },
+          "rear_grip_error_m": {
+            "value": 6.335327934766281e-16,
+            "bone": "hand_l",
+            "seconds": 0.0
+          },
+          "sole_height_error_m": {
+            "value": 0.002032130021950733,
+            "bone": "foot_r",
+            "seconds": 0.35
+          },
+          "ankle_target_error_m": {
+            "value": 6.556428628355768e-16,
+            "bone": "foot_r",
+            "seconds": 0.23333333333333334
+          },
+          "tread_planar_error_m": {
+            "value": 0.006306261703195277,
+            "bone": "foot_r",
+            "seconds": 0.35
+          },
+          "local_frame_step_deg": {
+            "value": 38.86472142547535,
+            "bone": "hand_l",
+            "seconds": 0.65
+          }
+        },
+        "grip": "branch",
+        "depth_m": 0.19
+      },
+      "Sword_Reedwake": {
+        "id": "reedwake",
+        "keys": "tools/strike_heavy_keys.py",
+        "base": "Sword_Idle",
+        "duration": 0.6800000071525574,
+        "fps": 60,
+        "frames": 43,
+        "cue_seconds": [
+          0.0,
+          0.23
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.0,
+            "sole_y_m": {
+              "l": -1.0645337018187762e-05,
+              "r": 2.652721894143978e-10
+            },
+            "pelvis_m": [
+              0.0,
+              0.849765,
+              -0.043
+            ],
+            "ankles_m": {
+              "l": [
+                0.071779,
+                0.090241,
+                -0.232781
+              ],
+              "r": [
+                -0.085525,
+                0.099018,
+                0.096319
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.037222,
+                1.134072,
+                0.283715
+              ],
+              "r": [
+                -0.13293,
+                1.099602,
+                0.26654
+              ]
+            },
+            "right_grip_m": [
+              -0.093783,
+              1.155222,
+              0.294502
+            ],
+            "socket_axis": [
+              -0.730278,
+              0.62932,
+              0.2658
+            ]
+          },
+          {
+            "seconds": 0.23000000417232513,
+            "sole_y_m": {
+              "l": 4.809040518236052e-10,
+              "r": 2.6527266624651324e-10
+            },
+            "pelvis_m": [
+              -0.042,
+              0.729765,
+              0.031
+            ],
+            "ankles_m": {
+              "l": [
+                0.08826,
+                0.173261,
+                -0.215919
+              ],
+              "r": [
+                -0.120074,
+                0.099018,
+                0.232278
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.14764,
+                1.210522,
+                0.47104
+              ],
+              "r": [
+                0.06054,
+                1.098516,
+                0.572545
+              ]
+            },
+            "right_grip_m": [
+              0.107483,
+              1.153822,
+              0.584612
+            ],
+            "socket_axis": [
+              0.01745,
+              0.017452,
+              0.999695
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 3.587481965580831e-16,
+            "bone": "hand_r",
+            "seconds": 0.3333333333333333
+          },
+          "rear_grip_error_m": {
+            "value": 7.108895957933346e-16,
+            "bone": "hand_l",
+            "seconds": 0.3333333333333333
+          },
+          "sole_height_error_m": {
+            "value": 0.0018367190217334316,
+            "bone": "foot_r",
+            "seconds": 0.15
+          },
+          "ankle_target_error_m": {
+            "value": 5.284504157781969e-16,
+            "bone": "foot_r",
+            "seconds": 0.5666666666666667
+          },
+          "tread_planar_error_m": {
+            "value": 0.006202145988135478,
+            "bone": "foot_r",
+            "seconds": 0.15
+          },
+          "local_frame_step_deg": {
+            "value": 34.377445889662205,
+            "bone": "hand_l",
+            "seconds": 0.016666666666666666
+          }
+        },
+        "grip": "hide",
+        "depth_m": 0.098
+      },
+      "Shield_Tidegate": {
+        "id": "tidegate",
+        "keys": "tools/strike_heavy_keys.py",
+        "base": "Shield_Bash",
+        "duration": 0.6399999856948853,
+        "fps": 60,
+        "frames": 41,
+        "cue_seconds": [
+          0.26
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.25999999046325684,
+            "sole_y_m": {
+              "l": 0.0001248063582158336,
+              "r": -7.112366251504909e-17
+            },
+            "pelvis_m": [
+              0.045317,
+              0.826572,
+              -0.017394
+            ],
+            "ankles_m": {
+              "l": [
+                0.28352,
+                0.090695,
+                0.202199
+              ],
+              "r": [
+                -0.168024,
+                0.16329,
+                -0.282161
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.292451,
+                1.20715,
+                0.179851
+              ],
+              "r": [
+                -0.192135,
+                0.971228,
+                -0.311781
+              ]
+            },
+            "right_grip_m": [
+              -0.166451,
+              0.94169,
+              -0.25316
+            ],
+            "socket_axis": [
+              -0.222828,
+              0.693234,
+              0.685401
+            ],
+            "source_phase": 0.35
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "sole_height_error_m": {
+            "value": 0.0007323711242728653,
+            "bone": "foot_l",
+            "seconds": 0.21666666666666667
+          },
+          "ankle_target_error_m": {
+            "value": 4.712321323804737e-16,
+            "bone": "foot_r",
+            "seconds": 0.6333333333333333
+          },
+          "tread_planar_error_m": {
+            "value": 0.009522742038656398,
+            "bone": "foot_l",
+            "seconds": 0.21666666666666667
+          },
+          "local_frame_step_deg": {
+            "value": 56.302713344374745,
+            "bone": "lowerarm_l",
+            "seconds": 0.016666666666666666
+          }
+        },
+        "arm_source": "Shield_Bash",
+        "source_time": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.08,
+            0.14
+          ],
+          [
+            0.15,
+            0.22
+          ],
+          [
+            0.19,
+            0.25
+          ],
+          [
+            0.26,
+            0.35
+          ],
+          [
+            0.33,
+            0.46
+          ],
+          [
+            0.43,
+            0.57
+          ],
+          [
+            0.53,
+            0.76
+          ],
+          [
+            0.64,
+            1.0
+          ]
+        ]
+      },
+      "Sword_High_Chop": {
+        "id": "grounded_overhead",
+        "keys": "tools/strike_heavy_keys.py",
+        "base": "Sword_Idle",
+        "duration": 1.0,
+        "fps": 60,
+        "frames": 62,
+        "cue_seconds": [
+          0.52
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.5199999809265137,
+            "sole_y_m": {
+              "l": -5.729040896199078e-11,
+              "r": 2.652723750298097e-10
+            },
+            "pelvis_m": [
+              -0.046,
+              0.755765,
+              0.021
+            ],
+            "ankles_m": {
+              "l": [
+                0.068105,
+                0.14003,
+                -0.197441
+              ],
+              "r": [
+                -0.118042,
+                0.099018,
+                0.208666
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.016741,
+                1.24616,
+                0.335614
+              ],
+              "r": [
+                -0.050592,
+                1.204581,
+                0.560884
+              ]
+            },
+            "right_grip_m": [
+              -0.003563,
+              1.256701,
+              0.554526
+            ],
+            "socket_axis": [
+              0.08289,
+              0.309017,
+              0.947437
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 3.433175098891678e-16,
+            "bone": "hand_r",
+            "seconds": 0.36666666666666664
+          },
+          "rear_grip_error_m": {
+            "value": 5.661048867003676e-16,
+            "bone": "hand_l",
+            "seconds": 0.9
+          },
+          "sole_height_error_m": {
+            "value": 0.00021480730560874753,
+            "bone": "foot_l",
+            "seconds": 0.8333333333333334
+          },
+          "ankle_target_error_m": {
+            "value": 5.125396027766235e-16,
+            "bone": "foot_r",
+            "seconds": 0.8833333333333333
+          },
+          "tread_planar_error_m": {
+            "value": 0.006747054180859816,
+            "bone": "foot_r",
+            "seconds": 0.6333333333333333
+          },
+          "local_frame_step_deg": {
+            "value": 14.228105519648565,
+            "bone": "hand_l",
+            "seconds": 0.45
+          }
+        },
+        "grip": "steel",
+        "depth_m": 0.195
+      },
+      "Sword_Cross_Hew": {
+        "id": "hewing_cut",
+        "keys": "tools/strike_heavy_keys.py",
+        "base": "Sword_Idle",
+        "duration": 1.0,
+        "fps": 60,
+        "frames": 63,
+        "cue_seconds": [
+          0.32,
+          0.66
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.3199999928474426,
+            "sole_y_m": {
+              "l": -7.892826925819107e-05,
+              "r": 2.7931790561042114e-10
+            },
+            "pelvis_m": [
+              0.027,
+              0.812765,
+              -0.066
+            ],
+            "ankles_m": {
+              "l": [
+                0.058118,
+                0.090241,
+                -0.224968
+              ],
+              "r": [
+                -0.09359,
+                0.099624,
+                0.095692
+              ]
+            },
+            "palms_m": {
+              "l": [
+                -0.015934,
+                1.317092,
+                0.22753
+              ],
+              "r": [
+                0.112912,
+                1.42415,
+                0.397667
+              ]
+            },
+            "right_grip_m": [
+              0.104033,
+              1.463499,
+              0.339862
+            ],
+            "socket_axis": [
+              0.458924,
+              0.848048,
+              0.26496
+            ]
+          },
+          {
+            "seconds": 0.6600000262260437,
+            "sole_y_m": {
+              "l": -9.508363475914383e-11,
+              "r": 4.131663633184096e-10
+            },
+            "pelvis_m": [
+              -0.05,
+              0.725765,
+              0.035
+            ],
+            "ankles_m": {
+              "l": [
+                0.09078,
+                0.1117,
+                -0.228391
+              ],
+              "r": [
+                -0.070849,
+                0.10535,
+                0.102777
+              ]
+            },
+            "palms_m": {
+              "l": [
+                -0.272932,
+                1.13611,
+                0.420409
+              ],
+              "r": [
+                -0.411354,
+                0.960327,
+                0.33705
+              ]
+            },
+            "right_grip_m": [
+              -0.435022,
+              0.989074,
+              0.3969
+            ],
+            "socket_axis": [
+              -0.855363,
+              -0.5,
+              0.135476
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 3.424750116624316e-16,
+            "bone": "hand_r",
+            "seconds": 0.16666666666666666
+          },
+          "rear_grip_error_m": {
+            "value": 5.495323605393213e-16,
+            "bone": "hand_l",
+            "seconds": 0.13333333333333333
+          },
+          "sole_height_error_m": {
+            "value": 9.322698657181216e-05,
+            "bone": "foot_l",
+            "seconds": 0.2833333333333333
+          },
+          "ankle_target_error_m": {
+            "value": 4.359922998299628e-16,
+            "bone": "foot_r",
+            "seconds": 0.016666666666666666
+          },
+          "tread_planar_error_m": {
+            "value": 0.006525482131709928,
+            "bone": "foot_r",
+            "seconds": 0.66
+          },
+          "local_frame_step_deg": {
+            "value": 13.513229930533972,
+            "bone": "hand_l",
+            "seconds": 0.55
+          }
+        },
+        "grip": "steel",
+        "depth_m": 0.195
+      },
+      "Bow_Heron_Flight": {
+        "id": "heron_flight",
+        "keys": "tools/strike_ranged_keys.py",
+        "base": "Idle_Loop",
+        "duration": 0.25999999046325684,
+        "fps": 60,
+        "frames": 19,
+        "cue_seconds": [
+          0.0,
+          0.09,
+          0.18
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.0,
+            "sole_y_m": {
+              "l": 9.45177909005418e-05,
+              "r": -0.0001862716339570726
+            },
+            "pelvis_m": [
+              -0.010683,
+              0.891572,
+              -0.083394
+            ],
+            "ankles_m": {
+              "l": [
+                0.213893,
+                0.090695,
+                0.08898
+              ],
+              "r": [
+                -0.146211,
+                0.090467,
+                -0.323222
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.305762,
+                0.888375,
+                0.008226
+              ],
+              "r": [
+                -0.31326,
+                0.939594,
+                -0.153526
+              ]
+            },
+            "right_grip_m": [
+              -0.266701,
+              0.898525,
+              -0.120146
+            ],
+            "socket_axis": [
+              0.097823,
+              0.479369,
+              0.872144
+            ]
+          },
+          {
+            "seconds": 0.09000000357627869,
+            "sole_y_m": {
+              "l": 0.00022803301700332658,
+              "r": -3.122502256758253e-16
+            },
+            "pelvis_m": [
+              0.042317,
+              0.876572,
+              -0.067394
+            ],
+            "ankles_m": {
+              "l": [
+                0.213893,
+                0.090695,
+                0.08898
+              ],
+              "r": [
+                -0.164467,
+                0.148933,
+                -0.29511
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.378664,
+                0.910815,
+                0.05788
+              ],
+              "r": [
+                -0.217843,
+                0.896529,
+                -0.178659
+              ]
+            },
+            "right_grip_m": [
+              -0.170847,
+              0.859518,
+              -0.141374
+            ],
+            "socket_axis": [
+              -0.069125,
+              0.437629,
+              0.896495
+            ]
+          },
+          {
+            "seconds": 0.18000000715255737,
+            "sole_y_m": {
+              "l": 1.5324662918855814e-09,
+              "r": -0.00030369977971157064
+            },
+            "pelvis_m": [
+              -0.038683,
+              0.875572,
+              -0.090394
+            ],
+            "ankles_m": {
+              "l": [
+                0.20276,
+                0.159017,
+                0.128915
+              ],
+              "r": [
+                -0.146211,
+                0.090467,
+                -0.323222
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.261763,
+                0.848479,
+                -0.021916
+              ],
+              "r": [
+                -0.359397,
+                0.948585,
+                -0.14886
+              ]
+            },
+            "right_grip_m": [
+              -0.314288,
+              0.903284,
+              -0.119167
+            ],
+            "socket_axis": [
+              0.176997,
+              0.443551,
+              0.878598
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "sole_height_error_m": {
+            "value": 0.00036550267271377376,
+            "bone": "foot_r",
+            "seconds": 0.03333333333333333
+          },
+          "ankle_target_error_m": {
+            "value": 4.849289084079041e-16,
+            "bone": "foot_r",
+            "seconds": 0.2
+          },
+          "tread_planar_error_m": {
+            "value": 0.007307096338264378,
+            "bone": "foot_r",
+            "seconds": 0.03333333333333333
+          },
+          "local_frame_step_deg": {
+            "value": 17.06580380159019,
+            "bone": "calf_l",
+            "seconds": 0.016666666666666666
+          }
+        }
+      },
+      "Bow_Belfry_Bolt": {
+        "id": "belfry_bolt",
+        "keys": "tools/strike_ranged_keys.py",
+        "base": "Idle_Loop",
+        "duration": 0.25999999046325684,
+        "fps": 60,
+        "frames": 17,
+        "cue_seconds": [
+          0.0
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.0,
+            "sole_y_m": {
+              "l": 0.0002109690071798731,
+              "r": -0.00010125000045298205
+            },
+            "pelvis_m": [
+              0.013317,
+              0.894572,
+              -0.067394
+            ],
+            "ankles_m": {
+              "l": [
+                0.213893,
+                0.090695,
+                0.08898
+              ],
+              "r": [
+                -0.146211,
+                0.090467,
+                -0.323222
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.338929,
+                0.900799,
+                0.023386
+              ],
+              "r": [
+                -0.278544,
+                0.935824,
+                -0.148299
+              ]
+            },
+            "right_grip_m": [
+              -0.231133,
+              0.89525,
+              -0.115517
+            ],
+            "socket_axis": [
+              0.064752,
+              0.450525,
+              0.890412
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "sole_height_error_m": {
+            "value": 0.0009991487155453088,
+            "bone": "foot_l",
+            "seconds": 0.05
+          },
+          "ankle_target_error_m": {
+            "value": 4.646469054731874e-16,
+            "bone": "foot_r",
+            "seconds": 0.21666666666666667
+          },
+          "tread_planar_error_m": {
+            "value": 0.007537666498553295,
+            "bone": "foot_r",
+            "seconds": 0.06666666666666667
+          },
+          "local_frame_step_deg": {
+            "value": 11.375772619742024,
+            "bone": "calf_r",
+            "seconds": 0.016666666666666666
+          }
+        }
+      },
+      "Staff_Orrery_Seed": {
+        "id": "orrery_seed",
+        "keys": "tools/strike_ranged_keys.py",
+        "base": "Sword_Block_Loop",
+        "duration": 0.8600000143051147,
+        "fps": 60,
+        "frames": 54,
+        "cue_seconds": [
+          0.36
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.36000001430511475,
+            "sole_y_m": {
+              "l": 2.1891894980835547e-10,
+              "r": 2.6527653207777946e-10
+            },
+            "pelvis_m": [
+              -0.032,
+              0.773765,
+              0.005
+            ],
+            "ankles_m": {
+              "l": [
+                0.068952,
+                0.157571,
+                -0.180576
+              ],
+              "r": [
+                -0.085525,
+                0.099018,
+                0.096319
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.393113,
+                1.18914,
+                0.4104
+              ],
+              "r": [
+                -0.461043,
+                1.258496,
+                0.499858
+              ]
+            },
+            "right_grip_m": [
+              -0.450845,
+              1.25558,
+              0.504855
+            ],
+            "socket_axis": [
+              0.058761,
+              0.110579,
+              0.992129
+            ],
+            "source_phase": 0.4166666666666667
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "sole_height_error_m": {
+            "value": 4.258123928770757e-05,
+            "bone": "foot_l",
+            "seconds": 0.21666666666666667
+          },
+          "ankle_target_error_m": {
+            "value": 5.57362090592517e-16,
+            "bone": "foot_l",
+            "seconds": 0.4
+          },
+          "tread_planar_error_m": {
+            "value": 0.006374367844501369,
+            "bone": "foot_r",
+            "seconds": 0.45
+          },
+          "local_frame_step_deg": {
+            "value": 35.20323768073359,
+            "bone": "lowerarm_r",
+            "seconds": 0.3333333333333333
+          }
+        },
+        "grip": "staff",
+        "depth_m": 0.0,
+        "arm_source": "Staff_Fireball_Sling",
+        "source_time": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.12,
+            0.13333333333333333
+          ],
+          [
+            0.23,
+            0.2833333333333334
+          ],
+          [
+            0.295,
+            0.3541666666666667
+          ],
+          [
+            0.36,
+            0.4166666666666667
+          ],
+          [
+            0.445,
+            0.5
+          ],
+          [
+            0.63,
+            0.675
+          ],
+          [
+            0.86,
+            1.0
+          ]
+        ]
+      },
+      "Sword_Quick_Cut": {
+        "id": "quick_cut",
+        "keys": "tools/strike_starter_keys.py",
+        "base": "Sword_Idle_OneHand",
+        "duration": 0.699999988079071,
+        "fps": 60,
+        "frames": 43,
+        "cue_seconds": [
+          0.3
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.30000001192092896,
+            "sole_y_m": {
+              "l": 0.00018422652373531814,
+              "r": -8.153200337090993e-17
+            },
+            "pelvis_m": [
+              0.11292,
+              0.728549,
+              -0.015747
+            ],
+            "ankles_m": {
+              "l": [
+                0.236686,
+                0.090651,
+                0.189821
+              ],
+              "r": [
+                -0.17924,
+                0.145227,
+                -0.301832
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.537293,
+                0.962007,
+                0.228866
+              ],
+              "r": [
+                0.08436,
+                1.020495,
+                0.411439
+              ]
+            },
+            "right_grip_m": [
+              0.112978,
+              1.084783,
+              0.415525
+            ],
+            "socket_axis": [
+              0.03456,
+              0.139173,
+              0.989665
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 5.026748538604307e-16,
+            "bone": "hand_r",
+            "seconds": 0.25
+          },
+          "sole_height_error_m": {
+            "value": 0.00018422652373573448,
+            "bone": "foot_l",
+            "seconds": 0.35
+          },
+          "ankle_target_error_m": {
+            "value": 4.552252871008668e-16,
+            "bone": "foot_l",
+            "seconds": 0.45
+          },
+          "tread_planar_error_m": {
+            "value": 0.0040550373859267715,
+            "bone": "foot_l",
+            "seconds": 0.18333333333333332
+          },
+          "local_frame_step_deg": {
+            "value": 18.57223835657802,
+            "bone": "lowerarm_r",
+            "seconds": 0.23333333333333334
+          }
+        },
+        "grip": "steel",
+        "depth_m": 0.0
+      },
+      "Sword_Heavy_Swing": {
+        "id": "heavy_swing",
+        "keys": "tools/strike_starter_keys.py",
+        "base": "Sword_Idle",
+        "duration": 0.8999999761581421,
+        "fps": 60,
+        "frames": 56,
+        "cue_seconds": [
+          0.38
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.3799999952316284,
+            "sole_y_m": {
+              "l": -1.0813411234142367e-10,
+              "r": 2.6527240603799185e-10
+            },
+            "pelvis_m": [
+              -0.042,
+              0.792765,
+              0.032
+            ],
+            "ankles_m": {
+              "l": [
+                0.068625,
+                0.13669,
+                -0.200568
+              ],
+              "r": [
+                -0.121371,
+                0.099018,
+                0.219479
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.015662,
+                1.217112,
+                0.316298
+              ],
+              "r": [
+                -0.066492,
+                1.184711,
+                0.538132
+              ]
+            },
+            "right_grip_m": [
+              -0.014265,
+              1.231857,
+              0.533859
+            ],
+            "socket_axis": [
+              0.066342,
+              0.309017,
+              0.94874
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 4.480290709917824e-16,
+            "bone": "hand_l",
+            "seconds": 0.5333333333333333
+          },
+          "rear_grip_error_m": {
+            "value": 6.758924343478424e-16,
+            "bone": "hand_l",
+            "seconds": 0.8833333333333333
+          },
+          "sole_height_error_m": {
+            "value": 8.063591220927938e-05,
+            "bone": "foot_l",
+            "seconds": 0.23333333333333334
+          },
+          "ankle_target_error_m": {
+            "value": 5.151632230046717e-16,
+            "bone": "foot_r",
+            "seconds": 0.35
+          },
+          "tread_planar_error_m": {
+            "value": 0.0062663841208460015,
+            "bone": "foot_r",
+            "seconds": 0.23333333333333334
+          },
+          "local_frame_step_deg": {
+            "value": 22.749060185424415,
+            "bone": "hand_r",
+            "seconds": 0.6833333333333333
+          }
+        },
+        "grip": "steel",
+        "depth_m": 0.195
+      },
+      "Dagger_Quick_Stab": {
+        "id": "quick_stab",
+        "keys": "tools/strike_starter_keys.py",
+        "base": "Sword_Idle_OneHand",
+        "duration": 0.550000011920929,
+        "fps": 60,
+        "frames": 35,
+        "cue_seconds": [
+          0.22
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.2199999988079071,
+            "sole_y_m": {
+              "l": 0.0001396583759084892,
+              "r": 5.204170427930421e-17
+            },
+            "pelvis_m": [
+              0.08492,
+              0.698549,
+              -0.027747
+            ],
+            "ankles_m": {
+              "l": [
+                0.217973,
+                0.090651,
+                0.200197
+              ],
+              "r": [
+                -0.184367,
+                0.169568,
+                -0.283759
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.50973,
+                1.001769,
+                0.191035
+              ],
+              "r": [
+                -0.023002,
+                1.054934,
+                0.451093
+              ]
+            },
+            "right_grip_m": [
+              0.020151,
+              1.101544,
+              0.459003
+            ],
+            "socket_axis": [
+              0.017322,
+              0.121869,
+              0.992395
+            ]
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "palm_target_error_m": {
+            "value": 4.761112836873094e-16,
+            "bone": "hand_r",
+            "seconds": 0.05
+          },
+          "sole_height_error_m": {
+            "value": 0.0004704036343424131,
+            "bone": "foot_l",
+            "seconds": 0.05
+          },
+          "ankle_target_error_m": {
+            "value": 4.0125770192081414e-16,
+            "bone": "foot_l",
+            "seconds": 0.1
+          },
+          "tread_planar_error_m": {
+            "value": 0.004993678478632221,
+            "bone": "foot_l",
+            "seconds": 0.15
+          },
+          "local_frame_step_deg": {
+            "value": 20.097849754563093,
+            "bone": "hand_r",
+            "seconds": 0.016666666666666666
+          }
+        },
+        "grip": "slim",
+        "depth_m": 0.0
+      },
+      "Shield_Shove": {
+        "id": "shield_shove",
+        "keys": "tools/strike_starter_keys.py",
+        "base": "Shield_Bash",
+        "duration": 0.699999988079071,
+        "fps": 60,
+        "frames": 43,
+        "cue_seconds": [
+          0.3
+        ],
+        "cue_samples": [
+          {
+            "seconds": 0.30000001192092896,
+            "sole_y_m": {
+              "l": 0.00022799440260295144,
+              "r": 2.732189474663471e-16
+            },
+            "pelvis_m": [
+              0.079317,
+              0.841572,
+              0.022606
+            ],
+            "ankles_m": {
+              "l": [
+                0.259471,
+                0.090695,
+                0.211768
+              ],
+              "r": [
+                -0.182615,
+                0.154172,
+                -0.306018
+              ]
+            },
+            "palms_m": {
+              "l": [
+                0.387216,
+                1.216279,
+                -0.032049
+              ],
+              "r": [
+                -0.309085,
+                1.0187,
+                0.025513
+              ]
+            },
+            "right_grip_m": [
+              -0.249159,
+              0.983504,
+              0.037293
+            ],
+            "socket_axis": [
+              0.447241,
+              0.589457,
+              0.672693
+            ],
+            "source_phase": 0.365
+          }
+        ],
+        "measurements": {
+          "extra_pelvis_seating_m": {
+            "value": 0.0,
+            "bone": "pelvis",
+            "seconds": 0.0
+          },
+          "sole_height_error_m": {
+            "value": 0.0012170639774721284,
+            "bone": "foot_l",
+            "seconds": 0.08333333333333333
+          },
+          "ankle_target_error_m": {
+            "value": 4.335559509131367e-16,
+            "bone": "foot_r",
+            "seconds": 0.48333333333333334
+          },
+          "tread_planar_error_m": {
+            "value": 0.008300074511818032,
+            "bone": "foot_l",
+            "seconds": 0.08333333333333333
+          },
+          "local_frame_step_deg": {
+            "value": 56.28113235646247,
+            "bone": "lowerarm_l",
+            "seconds": 0.016666666666666666
+          }
+        },
+        "arm_source": "Shield_Bash",
+        "source_time": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.16,
+            0.19
+          ],
+          [
+            0.23,
+            0.255
+          ],
+          [
+            0.3,
+            0.365
+          ],
+          [
+            0.39,
+            0.53
+          ],
+          [
+            0.58,
+            0.81
+          ],
+          [
+            0.7,
+            1.0
+          ]
+        ]
+      }
     }
   }
 }

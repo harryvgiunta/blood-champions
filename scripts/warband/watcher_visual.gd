@@ -512,7 +512,7 @@ func _clip_for(variant: String) -> String:
 		return "Sword_Overhead"
 	if variant == "stab":
 		return "Dagger_Stab"
-	return "Sword_Overhead" if rig.swings_two_handed() else "Sword_Overhead_OneHand"
+	return "Sword_High_Chop" if rig.swings_two_handed() else "Sword_Overhead_OneHand"
 
 
 func block_clip() -> String:

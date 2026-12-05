@@ -860,31 +860,29 @@ func check_sampler() -> void:
 				"the body really carries the clip it claims (%s)" % str(clip))
 		check(vis.has_clip(IDLE_CLIP), "and the rig's own idle (%s)" % IDLE_CLIP)
 
-	# The catalog piece decides which authored cut plays: a club's overhead is the
-	# one-hand chop, its sweep is the authored heavy clip, and every lunge is the
-	# dagger's stab - which is also the whole vocabulary of a shiv.
-	var pinned := {
-		"club_makeshift": {"overhead": "Sword_Overhead_OneHand",
-			"slash": "Sword_Overhead", "stab": "Dagger_Stab"},
-		"branch_heavy": {"overhead": "Sword_Overhead",
-			"slash": "Sword_Overhead", "stab": "Dagger_Stab"},
-		"dagger_ironwood": {"overhead": "Sword_Overhead_OneHand",
-			"slash": "Sword_Overhead", "stab": "Dagger_Stab"},
-	}
-	for item_id: String in pinned:
+	# A catalog weapon needs the stroke its presenter advertises, not merely
+	# a string that happens to be present in the animation library. Watch the
+	# equipped club, branch and shiv on the actual windup / contact clock.
+	for item_id: String in ["club_makeshift", "branch_heavy", "dagger_ironwood"]:
 		var probe = Presenter.new()
 		probe.mob_id = "hollow_warden"
 		probe.profile = WatcherScript.WATCHER_PROFILES["hollow_warden"]
 		root.add_child(probe)
 		await process_frame
 		probe.set_held_weapon(item_id)
-		var table: Dictionary = pinned[item_id]
-		for swing: String in table:
-			check(str(probe.attack_clip(swing)) == str(table[swing]),
-				"%s's %s plays %s (%s)" % [item_id, swing, str(table[swing]),
-					str(probe.attack_clip(swing))])
-			check(probe.has_clip(str(table[swing])),
-				"and the rig carries %s" % str(table[swing]))
+		probe.rig.set_physics_process(false)
+		for swing: String in ["overhead", "stab"]:
+			probe.set_attack(swing)
+			probe.set_combat("WINDUP", 0.0)
+			probe.rig.advance_animation(1.0 / 60.0)
+			var start_tip: Vector3 = probe.rig.get_blade_tip("right")
+			probe.set_combat("STRIKE", float(probe.profile.strike) * Presenter.STRIKE_DAMAGE_SHARE)
+			probe.rig.advance_animation(1.0 / 60.0)
+			check(probe.rig.in_strike_window("right") and probe.get_clip_name() == probe.attack_clip(swing)
+				and start_tip.distance_to(probe.rig.get_blade_tip("right")) > 0.10,
+				"%s shows its advertised %s on the damaging frame" % [item_id, swing])
+			probe.set_combat("CIRCLE", 0.0)
+			probe.rig.advance_animation(0.25)
 		probe.queue_free()
 		await process_frame
 

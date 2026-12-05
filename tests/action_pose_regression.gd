@@ -70,6 +70,12 @@ func check_overhead(rig: Node3D, size: int) -> void:
 	check(highest_pelvis-lowest_pelvis>0.015,"Heavy attack transfers body weight instead of moving only the hands")
 	check(rig.phase=="READY","The complete authored windup, strike and recovery return to ready")
 
+func sole_mark(rig: Node3D, side: int, tread: bool) -> Vector3:
+	var mirror := 1.0 if side == 0 else -1.0
+	if tread:
+		return rig._bone_world(rig._leg_bones[side*5+3]) * Vector3(-0.062*mirror, 0.048, -0.018)
+	return rig._bone_world(rig._legs[side][2]) * Vector3(-0.026*mirror, 0.029, 0.086)
+
 func check_diagonal(rig: Node3D, size: int, variant: String, hand: String = "right", dagger: bool = false) -> float:
 	rig.set_weapon("sword")
 	rig.set_sword(size)
@@ -81,9 +87,14 @@ func check_diagonal(rig: Node3D, size: int, variant: String, hand: String = "rig
 	rig.set_locomotion(Vector3.ZERO,true)
 	rig.advance_animation(0.4)
 	check(rig.begin_melee(hand,variant),"The %s %s diagonal cut starts" % [hand,variant])
-	var stance_left: Vector3 = rig.get_joint_positions().left_foot
-	var stance_right: Vector3 = rig.get_joint_positions().right_foot
-	var foot_drift := 0.0
+	# The rear heel rolls. Its travel is not slippage: the front sole and
+	# rear tread must hold their own starting marks while it rises.
+	var rear := 1 if (Vector3(rig.get_joint_positions().right_ankle) - Vector3(rig.get_joint_positions().left_ankle)).dot(rig.global_basis.z) > 0.0 else 0
+	var front_heel := sole_mark(rig, 1-rear, false)
+	var rear_ball := sole_mark(rig, rear, true)
+	var heel_start := sole_mark(rig, rear, false).y
+	var heel_lift := 0.0
+	var plant_slip := 0.0
 	var lean_low := INF
 	var lean_high := -INF
 	var carry_forward: Vector3 = -rig.global_basis.z
@@ -164,11 +175,8 @@ func check_diagonal(rig: Node3D, size: int, variant: String, hand: String = "rig
 			finish_stance = absf((joints.left_foot-joints.right_foot).dot(-rig.global_basis.z))
 			if size == 2 and hand == "right" and not dagger:
 				check_two_hand_grip(rig)
-			var left_drift: Vector3 = joints.left_foot-stance_left
-			left_drift.y = 0.0
-			var right_drift: Vector3 = joints.right_foot-stance_right
-			right_drift.y = 0.0
-			foot_drift = maxf(foot_drift,maxf(left_drift.length(),right_drift.length()))
+			plant_slip = maxf(plant_slip, maxf(sole_mark(rig, 1-rear, false).distance_to(front_heel), sole_mark(rig, rear, true).distance_to(rear_ball)))
+			heel_lift = maxf(heel_lift, sole_mark(rig, rear, false).y - heel_start)
 			var torso_lean := atan2((_test_chest(joints,rig)-hips).dot(swing_forward),(_test_chest(joints,rig)-hips).y)
 			lean_low = minf(lean_low,torso_lean)
 			lean_high = maxf(lean_high,torso_lean)
@@ -245,7 +253,8 @@ func check_diagonal(rig: Node3D, size: int, variant: String, hand: String = "rig
 	check(head_gaze>0.62,"The head keeps the target in view instead of dropping through the strike (gaze %.2f, size %d %s %s)" % [head_gaze,size,hand,variant])
 	check(pelvis_high-pelvis_low>0.10,"Diagonal body motion lowers and raises the hips, rather than making an idle-sized bob")
 	check(bent_knees,"The active stroke is driven through flexed knees, not locked upright legs")
-	check(foot_drift<0.06,"The feet stay planted in the stance they started in instead of stepping through the cut (%.2f m, size %d %s %s)" % [foot_drift,size,hand,variant])
+	check(plant_slip < 0.035, "The lead sole and rear tread keep their marks during the paid cut (%.3f m, size %d %s %s)" % [plant_slip,size,hand,variant])
+	check(heel_lift > 0.045, "The rear heel lifts through the drive (%.3f m, size %d %s %s)" % [heel_lift,size,hand,variant])
 	check(lean_low>-0.06,"The strike never leans the torso backwards (low %.0f deg, size %d %s %s)" % [rad_to_deg(lean_low),size,hand,variant])
 	check(lean_high>deg_to_rad(4.0),"The strike drives the chest forward over the stance (high %.0f deg, size %d %s %s)" % [rad_to_deg(lean_high),size,hand,variant])
 	check((driven_hips-loaded_hips).dot(-rig.global_basis.z)>0.02,"The hips shift weight forward from the loaded leg through the cut")

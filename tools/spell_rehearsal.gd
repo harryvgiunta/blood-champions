@@ -61,12 +61,15 @@ var first_born := -1
 var flight: Node3D
 var range_shot := false
 var debug_ui := false
+var motion_view := false
+var motion_start := Vector3.ZERO
 var frame_no := -1
 var error := ""
 var wall := Vector3.ZERO
 
 func _initialize() -> void:
 	RenderingServer.frame_post_draw.connect(func(): frame_no += 1)
+	node_added.connect(_mask_motion_ink)
 	call_deferred("_run")
 
 func _run() -> void:
@@ -81,7 +84,7 @@ func _run() -> void:
 	var ids := Rules.catalog_ids()
 	ids.append_array(["bandage", "healing_potion"])
 	ids = _selection("IRONWOOD_REHEARSAL_IDS", ids)
-	var possible_views: Array[String] = ["three_quarter", "shoulder"]
+	var possible_views: Array[String] = ["three_quarter", "shoulder", "motion"]
 	var views := _selection("IRONWOOD_REHEARSAL_VIEWS", possible_views)
 	if not error.is_empty() or DirAccess.make_dir_recursive_absolute(out) != OK:
 		push_error("Bad capture configuration: " + error)
@@ -197,7 +200,10 @@ func _shoot(id: String, view: String) -> void:
 		var speed := float(bow_profile.speed) * float(def.effect.get("arrow_speed_scale", 1.0))
 		lane_z = wall.z + maxf(6.4, 1.6 + speed * 6.0 / HZ)
 	var start := stage.floor_point(Vector2(0, lane_z if range_shot else -8.5))
+	motion_view = view == "motion"
+	motion_start = start
 	row = {"id": id, "view": view, "main": main, "off": off, "samples": [], "events": []}
+	if motion_view: row["pose_track"] = []
 	first_born = -1
 	flight = null
 	tick_at_contact = -1
@@ -237,6 +243,7 @@ func _shoot(id: String, view: String) -> void:
 		take.other.rig.global_rotation.y = PI
 		take.other.combat.set_aim(start + Vector3.UP * 1.4)
 		take.aim = take.other.global_position + Vector3.UP * 1.15
+		if motion_view: take.other.hide() # The target still receives every normal cue/contact.
 	if bow: take.pack.add_arrows(10)
 	receiver = Receiver.new()
 	take.add_child(receiver)
@@ -291,6 +298,12 @@ func _shoot(id: String, view: String) -> void:
 		_frame_camera()
 		await RenderingServer.frame_post_draw
 		var tick := Engine.get_physics_frames() - at_press
+		if motion_view:
+			_record_pose(actor, tick)
+			var span := channel if not dose.is_empty() else float(def.duration)
+			for timing: Vector2 in [Vector2(0.12, 0), Vector2(0.30, 1), Vector2(0.50, 2), Vector2(0.72, 3), Vector2(0.92, 4)]:
+				if tick >= maxi(1, roundi(timing.x * span * HZ)):
+					_snap(["load", "drive", "contact_pose", "follow", "recover"][int(timing.y)])
 		if not dose.is_empty():
 			if tick >= roundi(channel * HZ * 0.32): _snap("gather")
 			if tick >= roundi(channel * HZ * 0.78): _snap("peak")
@@ -368,7 +381,8 @@ func _shoot(id: String, view: String) -> void:
 			if id == "backstab" and start.distance_to(actor.global_position) < 2.0: error = "Blink failed"
 			# Leave a clean tail on real-time/Movie Maker segments. Don't restart
 			# a body halfway through its active animation just because a still landed.
-			if error.is_empty() and (actor.ability.active or tick < opened_at + 12):
+			var finish := ceili(float(def.duration) * HZ) + 9 if motion_view else 0
+			if error.is_empty() and (actor.ability.active or tick < maxi(opened_at + 12, finish)):
 				await process_frame
 				continue
 			row["end_draw"] = frame_no
@@ -376,8 +390,38 @@ func _shoot(id: String, view: String) -> void:
 		await process_frame
 	error = "Timed out at ticks=%d, events=%s, samples=%s" % [Engine.get_physics_frames()-at_press, row.events, captured.keys()]
 
+## Leave the arena, equipment, hit decisions and clocks alone. Only hide
+## the painted meshes so the fighter cannot be carried by a flash of art.
+func _mask_motion_ink(node: Node) -> void:
+	if not motion_view or not node is MeshInstance3D: return
+	var mat := (node as MeshInstance3D).material_override as ShaderMaterial
+	if mat != null and mat.shader != null and mat.shader.resource_path.begins_with("res://scripts/vfx/schools/"):
+		(node as MeshInstance3D).layers = 0
+
+func _record_pose(actor: Body, tick: int) -> void:
+	var j: Dictionary = actor.rig.get_joint_positions()
+	var hips: Vector3 = (j.right_hip + j.left_hip) * 0.5
+	var hip_line: Vector3 = j.right_hip - j.left_hip
+	var shoulders: Vector3 = j.right_shoulder - j.left_shoulder
+	var track: Array = row.pose_track
+	if not track.is_empty() and tick == track.back()[0]: return
+	# Metres relative to the take's original floor; yaw angles stay in radians
+	# (unwrap adjacent samples before measuring the axeman's full revolution).
+	var hip := hips - motion_start
+	var left: Vector3 = j.left_foot - motion_start
+	var right: Vector3 = j.right_foot - motion_start
+	track.append([tick, actor.global_position.y - motion_start.y, hip.x, hip.y, hip.z,
+		atan2(hip_line.z, hip_line.x), atan2(shoulders.z, shoulders.x),
+		left.x, left.y, left.z, right.x, right.y, right.z, actor.is_on_floor()])
+
 func _frame_camera() -> void:
 	if not side_eye.current: return
+	if motion_view:
+		# A fixed broadside lens and floor line: do not ride the jump, yaw
+		# with the spin, or dolly to the VFX when a missile strikes the wall.
+		var focus := motion_start + Vector3(0.0, 1.28, -0.48 if row.id in ["tidegate", "reedwake"] else 0.0)
+		side_eye.look_at_from_position(focus + Vector3(3.85, 0.22, 1.25), focus)
+		return
 	var feet := take.caster.global_position
 	var focus := feet + Vector3(0, 1.12, -0.50 if is_instance_valid(take.other) else 0.0)
 	var offset := Vector3(3.3, 1.45, -2.45)

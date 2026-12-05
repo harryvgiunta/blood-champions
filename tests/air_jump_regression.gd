@@ -4,6 +4,8 @@ extends SceneTree
 const Actor = preload("res://scripts/warband/warband_body.gd")
 const Controller = preload("res://scripts/warband/possession_controller.gd")
 const RunPlayer = preload("res://scripts/roguelite/run_player.gd")
+const Abilities = preload("res://scripts/warband/warband_abilities.gd")
+const State = preload("res://scripts/player_state.gd")
 const DT := 1.0 / 60.0
 
 var world := Node3D.new()
@@ -55,6 +57,7 @@ func run() -> void:
 	root.add_child(world)
 	box(Vector3(0, -0.5, 0), Vector3(32, 1, 32))
 	box(Vector3(-8, 2.65, 0), Vector3(3, 0.2, 3))
+	box(Vector3(8, 2.04, 0), Vector3(3, 0.2, 3)) # Upright capsule fits, strike hop doesn't.
 	host.authoritative = true
 	world.add_child(host)
 	host.configure(2, "Boots", Vector3.ZERO)
@@ -71,6 +74,7 @@ func run() -> void:
 	ceiling_and_roll()
 	life_boundaries()
 	network_flight()
+	await discipline_jump()
 	run_kit.unbind()
 	settle()
 	host.position.x = 20.0 # Same height as the old floor, but beyond its edge.
@@ -256,4 +260,127 @@ func network_flight() -> void:
 	check(guest.air.spent == 3 and guest.position.distance_to(host.position) < 0.015
 		and absf(guest.velocity.y - host.velocity.y) < 0.01,
 		"A budget-only correction evaluates the original denied press without a new key-down")
+	guest.free()
+
+func start_meridian() -> void:
+	var cast := host.try_ability(0)
+	check(cast.ok and host.ability.active_id == "meridian_fall", "The actual greatsword discipline starts")
+
+func discipline_jump() -> void:
+	settle()
+	var kit := State.build_loadout("sword_great", "", {}, {}, true)
+	kit["starter_choices"] = {"two_hand": "meridian_fall"}
+	host.rig.apply_loadout(kit)
+	host.rig.set_ability_loadout([])
+	var abilities := Abilities.new()
+	world.add_child(abilities)
+	abilities.setup(world, controls)
+	abilities.bind_body(host)
+	var victim := Actor.new()
+	victim.authoritative = true
+	victim.slot = host.slot + 1
+	world.add_child(victim)
+	victim.configure(3, "Target", Vector3(0, 0, -1.4))
+	victim.rig.set_physics_process(false)
+	await physics_frame
+	host.combat.aim_point = victim.get_aim_position()
+	var hit_times: Array[float] = []
+	victim.struck_by.connect(func(_who):
+		hit_times.append(host.ability.elapsed)
+		check(host.is_on_floor(), "The damaging arc lands after the capsule, not at the apex"))
+	start_meridian()
+	var floor_y := host.position.y
+	var apex := floor_y
+	var launches := 0
+	var land_time := 0.0
+	var budget: int = host.air.capacity
+	for frame in 64:
+		var on_floor := host.is_on_floor()
+		if frame == 8:
+			check(not host.try_ability(0).ok, "Repeating the key does not restart the cast")
+		tick()
+		apex = maxf(apex, host.position.y)
+		if on_floor and not host.is_on_floor():
+			launches += 1
+			check(frame == 8 and absf(host.velocity.y - 3.2) <= 20.0 * DT,
+				"Only the first tick crossing 0.14 launches the capsule")
+		if not host.is_on_floor():
+			check(host.air.spent == 0 and host.air.capacity == budget and host.rig.position.is_zero_approx(),
+				"The rig rises with the collider without spending or granting an air jump")
+		elif not on_floor:
+			land_time = host.ability.elapsed
+	check(launches == 1 and apex - floor_y > 0.20 and apex - floor_y < 0.30
+		and land_time >= 0.44 and land_time < 0.48, "One small ballistic arc returns to support before impact")
+	check(hit_times.size() == 1 and hit_times[0] >= 0.48 and hit_times[0] < 0.48 + DT
+		and victim.health < victim.max_health, "Exactly one authoritative blow, on the authored damage beat")
+	abilities.free()
+	victim.free()
+
+	settle()
+	start_meridian()
+	tick(8)
+	host.ability.cancel()
+	tick()
+	check(host.is_on_floor(), "Canceling on the last windup frame leaves no queued lift")
+	settle(Vector3(8, 0, 0))
+	start_meridian()
+	tick(9)
+	check(host.is_on_floor(), "A low roof skips the hop without canceling the strike")
+	host.position.x = 0.0
+	tick()
+	check(host.is_on_floor() and host.ability.active, "Stepping clear after the beat cannot retry it")
+	settle()
+	start_meridian()
+	tick(8)
+	host.position.x = 20.0
+	tick()
+	check(not host.is_on_floor() and host.velocity.y < 0.0, "The old floor cannot launch a body over a gap")
+	settle()
+	start_meridian()
+	tick(8)
+	space()
+	tick()
+	check(host.velocity.y > 6.0, "A manual ground jump wins the strike's takeoff frame")
+	settle()
+	space()
+	tick(8)
+	start_meridian()
+	tick(8)
+	var vy := host.velocity.y
+	tick()
+	check(absf(host.velocity.y - (vy - 20.0 * DT)) < 0.01 and host.air.spent == 0,
+		"A cast in flight crosses the beat under gravity, without a second launch")
+	space()
+	tick()
+	check(host.velocity.y > 5.0 and host.air.spent == 1, "An intentional air kick still works during the strike")
+	network_meridian()
+
+func network_meridian() -> void:
+	settle()
+	start_meridian()
+	var guest := Actor.new()
+	world.add_child(guest)
+	guest.rig.set_physics_process(false)
+	guest.predicting = true
+	guest.configure(2, "Guest", Vector3.ZERO)
+	guest.apply_snapshot(host.snapshot(), 1)
+	var verdict := {}
+	for frame in 13:
+		guest.update_input(Vector2.ZERO, false)
+		guest.predicted_step(DT, [guest])
+		# No movement frame on the takeoff tick. The host's cast and collision
+		# still advance, and the next numbered ACK includes the real flight.
+		if frame != 8:
+			host.accept_network_input(Vector2.ZERO, false, guest.latest_prediction_seq())
+		tick()
+		if frame == 8:
+			check(host.velocity.y > 2.8 and guest.is_on_floor(), "Only the host launches on a held frame")
+		if frame == 9:
+			verdict = host.snapshot()
+	guest.reconcile(verdict, [guest])
+	check(guest.prediction_corrections == 1 and guest.position.distance_to(host.position) < 0.01
+		and absf(guest.velocity.y - host.velocity.y) < 0.01 and guest.air.spent == 0,
+		"The owner replays ordinary gravity from the airborne ACK, not a second cast impulse")
+	guest.reconcile(verdict, [guest])
+	check(guest.prediction_corrections == 1, "A duplicate airborne verdict is inert")
 	guest.free()

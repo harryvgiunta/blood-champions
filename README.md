@@ -20,6 +20,8 @@ friend in the same town. The world is the lobby, and the portal is the game.
 
 [Watch all ten weapon disciplines in combat](media/weapon-disciplines.mp4) · [Icons and in-game effects](media/weapon-disciplines.webp) · [See a weapon unlock](media/armory-starter-rites.webp)
 
+[Compare the old and new strike footwork](media/strike-footwork.mp4) · [Greatsword overhead: helmet clearance](media/overhead-clearance.webp)
+
 A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing draught costs 25. Existing saves keep their balance.
 
 [Walk through the Armory, equip a greatsword, strike a dummy and see a mercenary revive the player](media/hearthstead-armory.mp4)

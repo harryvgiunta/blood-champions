@@ -47,7 +47,8 @@ def main():
     env = os.environ.copy()
     prefix = "IRONWOOD_REHEARSAL_"
     arg.add_argument("--ids", default=env.get(prefix + "IDS", ""), help="comma-separated ability IDs (default: all)")
-    arg.add_argument("--views", default=env.get(prefix + "VIEWS", "three_quarter,shoulder"))
+    arg.add_argument("--views", default=env.get(prefix + "VIEWS", "three_quarter,shoulder"),
+                     help="three_quarter, shoulder, or motion (fixed full-body lens, no skill ink; records joint travel)")
     arg.add_argument("--out", type=Path, default=Path(env.get(prefix + "OUT") or ROOT / ".runtime/spell_rehearsal"),
                      help="parent for new take folder")
     arg.add_argument("--pack", type=Path, help="rehearse an exported PCK in isolation instead of the working game")

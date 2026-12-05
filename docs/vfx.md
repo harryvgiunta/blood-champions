@@ -136,6 +136,27 @@ with them. The Orrery's brass arcs gather at the staff, shed one tooth on a
 pierce, and open a slotted rosette on the real contact plane. No school resolves
 a hit or starts a second cast on the viewing peer.
 
+The ten discipline performances and the four default melee lessons have
+dedicated 60 Hz clips on the Ranger. The hip, chest, feet and hands are keyed
+on the runner's clock. Amber Hew turns on a planted boot, catches its weight
+on the other and finishes facing the original target. Meridian Fall chambers
+both legs over the body's actual jump, then compresses on landing. The normal
+bow solve still owns the line from the nock to the crosshair during recoil.
+
+The grounded greatsword and heavy-branch overhead uses `Sword_High_Chop`: the
+hands lift the guard in front of the brow, then drop it through the existing
+weapon window. Ground Breaker, Fault Stamp and Executioner use the same stroke
+with the contact key mapped to each skill's own cue. The precision hew has
+its own planted, cross-body stroke, and Gut Hook rises from below. Throws
+and one-handed overheads keep their original motions.
+
+`python tools/prepare_strike_choreography.py` rebuilds only that section of
+the shipped GLB and its measured JSON; `--output .runtime/preview/ranger.glb`
+writes a separate pair. The four `tools/strike_*_keys.py` files are the source.
+To inspect the fighter instead of the spell, add `--views motion --movie` to
+the rehearsal below. The fixed camera records the actor's feet, hip line, chest
+line and capsule height beside the gameplay cues in `manifest.json`.
+
 To rehearse the full set at its actual speed from both lenses:
 
 ```sh

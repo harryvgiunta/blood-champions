@@ -85,7 +85,7 @@ class Pose:
         self.orient(bone, Rot.from_euler('yxz', [yaw, pitch, roll], degrees=True) * self.world(bone)[1])
 
 
-def limb(pose, rest, chain, end, pole, end_rotation, rolls=None, grip_frame=None):
+def limb(pose, rest, chain, end, pole, end_rotation, rolls=None, grip_frame=None, *, extension_margin=.003):
     """Two-link solve preserving the authored hinge frames, not just endpoint aim."""
     a, b, c = chain
     old_a, old_b, old_c = (rest.world(j) for j in chain)
@@ -93,7 +93,7 @@ def limb(pose, rest, chain, end, pole, end_rotation, rolls=None, grip_frame=None
     root = pose.world(a)[0]
     d = unit(end-root)
     length1, length2 = np.linalg.norm(u), np.linalg.norm(v)
-    length = np.clip(np.linalg.norm(end-root), abs(length1-length2)+.001, length1+length2-.003)
+    length = np.clip(np.linalg.norm(end-root), abs(length1-length2)+.001, length1+length2-extension_margin)
     along = (length1**2 - length2**2 + length**2) / (2*length)
     elbow = root + along*d + np.sqrt(max(0., length1**2 - along**2))*unit(pole-d*np.dot(d, pole))
     endpoint = root + length*d
@@ -109,7 +109,7 @@ def limb(pose, rest, chain, end, pole, end_rotation, rolls=None, grip_frame=None
         source = unit(grip_frame.apply(rest.t[c]))
         dest = unit(endpoint-elbow)
         forearm = Rot.from_quat(np.r_[np.cross(source, dest), 1+source@dest]) * grip_frame
-    elif c.startswith('hand'):
+    elif c.startswith('hand') and end_rotation is not None:
         # Share pronation along the forearm instead of twisting it all at the
         # wrist. Extract only the twist about its length, never alter the elbow.
         delta = end_rotation * (forearm * rest.r[c]).inv()
@@ -121,7 +121,7 @@ def limb(pose, rest, chain, end, pole, end_rotation, rolls=None, grip_frame=None
         rolls[c] = twist
         forearm = Rot.from_rotvec(axis * np.clip(twist, -1.10, 1.10)) * forearm
     pose.orient(b, forearm)
-    pose.orient(c, end_rotation)
+    pose.orient(c, forearm * rest.r[c] if end_rotation is None else end_rotation)
     return np.linalg.norm(endpoint-end)
 
 
@@ -438,6 +438,8 @@ def main():
     # owner validates and pops it before either staff section can be rebuilt.
     # Import here: the melee baker itself uses the pose/export helpers above.
     from prepare_wide_sweep import pop_heavy_section, append_heavy_section
+    from prepare_strike_choreography import pop_strike_section, append_strike_section
+    strikes = pop_strike_section(doc, binary, meta)
     heavy = pop_heavy_section(doc, binary)
     # Our new suffix never aliases an earlier author's clip name, sampler or
     # binary view. Pop it first; the entire old GLB is now the append base.
@@ -472,6 +474,8 @@ def main():
     calibration = Pose(doc, binary, 'Staff_Grave_Bloom')
     meta['invocation_authoring'] = append_section(INVOCATIONS, invocation_marker, invocation_start, calibration)
     append_heavy_section(doc, binary, meta, heavy)
+    if strikes:
+        append_strike_section(doc, binary, meta, strikes)
     replace(MODEL, lambda tmp: write_glb(tmp, doc, binary))
     if meta != json.loads(metadata.read_text(encoding='utf-8')):
         replace(metadata, lambda tmp: tmp.write_text(json.dumps(meta, indent=2)+'\n', encoding='utf-8'))

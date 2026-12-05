@@ -1528,8 +1528,9 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 			combat.stop_block()
 	roll.advance(delta,air.grounded)
 	dodge.advance(delta,is_on_floor())
+	var strike_lift := 0.0
 	if authoritative:
-		ability.advance(delta)
+		strike_lift = _advance_ability(delta)
 		_tick_ward(delta)
 	if ability.active:
 		# A skill is done with the hands: the walk, the sprint and the leap stay
@@ -1557,10 +1558,12 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		# every invented frame comes back as a correction that yanks its owner
 		# forward. A body this scene drives itself (the host's own body, a
 		# squad body, a fixture) has no frame stream and simulates every tick.
-		_hold_position(delta)
+		_hold_position(delta, strike_lift)
 	else:
 		Perf.begin("body.move")
 		var motion := _resolve_motion(delta,simulation_tick)
+		if strike_lift > 0.0:
+			motion["strike_lift"] = strike_lift
 		if predicting and not _prediction.records.is_empty():
 			_prediction.records[-1]["motion"] = motion
 			_prediction.records[-1]["dt"] = delta
@@ -1593,6 +1596,31 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 	_bloody_feet.update(delta,self,rig)
 	_footsteps.update(delta,self,rig,is_local)
 	Perf.end()
+
+## Only the host advances the cast. A missed beat is never queued for a later
+## landing, and the owner replays from the resulting air/velocity ACK, not a cue.
+func _advance_ability(delta: float) -> float:
+	var before: float = ability.elapsed
+	var serial: int = ability.activation_serial
+	ability.advance(delta)
+	if not ability.active or ability.activation_serial != serial or not ability.active_definition.has("strike_leap"):
+		return 0.0
+	var leap: Dictionary = ability.active_definition.strike_leap
+	var at := float(leap.at)
+	if before >= at or ability.elapsed < at:
+		return 0.0
+	if not air.grounded or not is_on_floor() or jump_requested or roll.active or dodge.active \
+			or cover.active or cover.crouched or cover.crouch_requested or cover.crouch_amount > 0.0:
+		return 0.0
+	# Last tick's contact can belong to a vanished platform or a pre-handoff
+	# position. Test the capsule here, including clearance under a low lintel.
+	var speed := float(leap.speed)
+	if not test_move(global_transform, Vector3.DOWN * 0.02, _support) \
+			or _support.get_normal().dot(up_direction) < cos(floor_max_angle) \
+			or test_move(global_transform, Vector3.UP * (speed * speed / (2.0 * AirJump.GRAVITY))):
+		return 0.0
+	# The impulse is at the authored instant, not the end of this physics tick.
+	return maxf(0.0, speed - AirJump.GRAVITY * (float(ability.elapsed) - at))
 
 ## The run's Speed kit, written into the three movement state machines once a
 ## frame: the roll's speed, the side step's travel and recovery, and the slide's
@@ -1744,6 +1772,8 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 		velocity.y = air.launch()
 	elif roll.takeoff_pending and air.grounded:
 		velocity.y = AirJump.ROLL_LIFT
+	elif record.has("strike_lift"):
+		velocity.y = float(record.strike_lift)
 	else:
 		velocity.y = air.falling(velocity.y, delta)
 	jump_requested = false
@@ -1863,8 +1893,8 @@ func _consume_input_frame() -> bool:
 ## A tick with no client frame: keep the pose. Gravity and the floor still
 ## settle the body, and the walk velocity is preserved so the next frame
 ## continues from the momentum the peer's own body has.
-func _hold_position(delta: float) -> void:
-	velocity.y = air.falling(velocity.y,delta)
+func _hold_position(delta: float, strike_lift: float) -> void:
+	velocity.y = strike_lift if strike_lift > 0.0 else air.falling(velocity.y,delta)
 	var held_x := velocity.x
 	var held_z := velocity.z
 	velocity.x = 0.0

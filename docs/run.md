@@ -952,8 +952,8 @@ Choose one at Starter Rites. Focus and unarmed Charge remain automatic. The othe
 | Bow | Heron Flight | Three successive, feather-trailed arrows in a shallow fan. |
 | Crossbow | Belfry Bolt | One accelerated quarrel that pierces the first body in line. |
 | One-handed sword or cleaver | Silk Reprise | A light opening cut followed by a stronger return; each wave can reach two bodies. |
-| Greatsword | Meridian Fall | A broad, heavy downward cut across the front rank. |
-| Axe or hatchet | Amber Hew | A close, hooking chop with a heavy stagger. |
+| Greatsword | Meridian Fall | Spring from solid ground and bring the greatsword down across the front rank. The hop does not spend an air jump. |
+| Axe or hatchet | Amber Hew | Pivot through a full turn, plant, and hook nearby foes for a heavy stagger. |
 | Club or heavy branch | Cairn Choir | Two radial impacts; cover blocks the shock. |
 | Dagger or throwing knife | Moth Stitch | Two narrow punctures in quick succession. |
 | Iron javelin | Reedwake | Step into a long, narrow thrust without throwing the weapon. |

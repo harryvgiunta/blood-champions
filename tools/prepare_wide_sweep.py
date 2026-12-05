@@ -58,19 +58,20 @@ ROLL = curve([
 ])
 
 
-def close_fingers(carry, doc, hide):
-    """Bake STEEL or HIDE pad flexion from the shipped melee_hand_contact fit."""
+def close_fingers(carry, doc, grip_size, sides=('r', 'l')):
+    """Bake pad flexion from the shipped melee_hand_contact fit."""
     bind = carry.clone()
     bind.r = bind.bind.copy()
     nodes = {n['name']: n for n in doc['nodes']}
     # For each metacarpal, accumulate bend in the palm frame, not joint Euler space.
-    if hide:
-        curls = [(42, 32, 46), (37, 41, 48), (32, 41, 42), (16, 45, 33)]
-        opposition = ((-106, -32, 68), (26, 11, -59))
-    else:
-        curls = [(45, 34, 50), (39, 45, 52), (32, 45, 47), (17, 48, 35)]
-        opposition = ((-101, -28, 71), (27, 9, -57))
-    for side, sign in (('r', 1), ('l', -1)):
+    curls, opposition = {
+        'slim': ([(51,42,62), (39,55,64), (30,57,59), (12,65,42)], ((-86,-21,79), (29,4,-56))),
+        'steel': ([(45,34,50), (39,45,52), (32,45,47), (17,48,35)], ((-101,-28,71), (27,9,-57))),
+        'hide': ([(42,32,46), (37,41,48), (32,41,42), (16,45,33)], ((-106,-32,68), (26,11,-59))),
+        'branch': ([(39,30,43), (36,38,45), (31,38,39), (15,42,31)], ((-112,-36,65), (24,12,-60))),
+    }[grip_size]
+    for side in sides:
+        sign = 1 if side == 'r' else -1
         palm = bind.world('hand_'+side)[1].inv()
         for digit, flex in zip(('index', 'middle', 'ring', 'pinky', 'thumb'), [*curls, None]):
             parent = Rot.identity()
@@ -92,7 +93,7 @@ def close_fingers(carry, doc, hide):
 
 def bake(doc, binary, meta, name, spec):
     rest = Pose(doc, binary, 'Sword_Idle')
-    close_fingers(rest, doc, hide=name in SPEAR_SWEEPS)
+    close_fingers(rest, doc, 'hide' if name in SPEAR_SWEEPS else 'steel')
     grip = spec['grip']
     socket = Rot.from_quat(meta['sword_grip']['rotation'])
     mirror = np.diag([-1., 1., 1.])
@@ -204,9 +205,13 @@ def main():
     metadata = MODEL.with_suffix('.json')
     meta = json.loads(metadata.read_text(encoding='utf-8'))
     doc, binary = read_glb(MODEL)
+    from prepare_strike_choreography import pop_strike_section, append_strike_section
+    strikes = pop_strike_section(doc, binary, meta)
     pop_heavy_section(doc, binary)
     start = len(binary)
     append_heavy_section(doc, binary, meta)
+    if strikes:
+        append_strike_section(doc, binary, meta, strikes)
     replace(MODEL, lambda tmp: write_glb(tmp, doc, binary))
     if meta != json.loads(metadata.read_text(encoding='utf-8')):
         replace(metadata, lambda tmp: tmp.write_text(json.dumps(meta, indent=2)+'\n', encoding='utf-8'))

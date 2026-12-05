@@ -174,6 +174,15 @@ the five invocation clips in their marked suffix. --rebuild-original-four also
 rebuilds the four earlier staff gestures. Other clips, mesh, skins and textures stay intact.
 Reimport the existing Ranger GLB in Godot after rebuilding it.
 
+The ten weapon disciplines, four ordinary melee lessons, grounded high chop,
+cross-body hew and rising undercut are original choreography on the shipped Ranger. The
+editable keys are tools/strike_{light,heavy,ranged,starter}_keys.py. From the
+repository root, `python tools/prepare_strike_choreography.py` (NumPy and SciPy)
+rebuilds the marked strike section after the wide sweep and spear clips. No new
+model, texture or external motion capture was used. The adjacent JSON records
+the source of any reused arm gesture, stance, cue frames and measurements of the
+posed boots and grips. These clips ship with the Ranger under CC BY-NC-SA 4.0.
+
 Cover_Lean_Left, Cover_Lean_Right and Cover_Lean_Top are original local additive
 cover poses authored reproducibly by tools/prepare_character.py, not renamed
 source attacks. All begin at the identical retargeted Idle_Loop frame zero.
