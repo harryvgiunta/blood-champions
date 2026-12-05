@@ -38,7 +38,6 @@ var beam_origin := Vector3.ZERO
 var beam_direction := Vector3.FORWARD
 var beam_length := 0.0
 var beam_hit := Vector3.ZERO
-var _ink_length := 0.0
 var _touches_wall := false
 var _wall_normal := Vector3.UP
 var _burn_age := 0.0
@@ -70,12 +69,13 @@ var _locked_direction := Vector3.FORWARD
 
 
 func _ready() -> void:
+	_ray.hit_from_inside = true
 	_ink = Infernal.ray(self) if _locked else StaffInk.ray(self)
 	set_process(not _locked) # The hostile ray has its own optical treatment.
 
 
 func _process(delta: float) -> void:
-	if not _ink.visible:
+	if not _ink.visible and not _touches_wall:
 		return # No ink or hot mark before the first solved line.
 	(_ink as StaffInk).set_ray_heat(_burn_age)
 	if _touches_wall:
@@ -105,6 +105,10 @@ func launch(owner_actor, owner_combat, owner_rig, dps: float, life: float,
 	_excluded.clear()
 	if is_instance_valid(caster) and caster is CollisionObject3D:
 		_excluded.append(caster.get_rid())
+	_ray.exclude = _excluded
+	if not _locked:
+		_solve_line()
+		_draw() # Publish the real muzzle for the opening flash; no damage until a tick.
 
 
 ## Do not wait for an ability snapshot (or advance the replica's runner).
@@ -121,6 +125,9 @@ func launch_mirror(actor, aim: Vector3, life: float, beam_reach: float,
 	_mirror_aim = aim
 	if actor is CollisionObject3D:
 		_excluded.append(actor.get_rid())
+	_ray.exclude = _excluded
+	_solve_line()
+	_draw()
 
 
 ## Hand a non-player caster its two answers. Both are optional: the player's
@@ -226,35 +233,36 @@ func _solve_line(delta: float = 0.0) -> void:
 		direction = direction.normalized()
 		if _mirror and _ink.visible and delta > 0.0:
 			direction = beam_direction.slerp(direction, 1.0 - exp(-24.0 * delta)).normalized()
-	var length := _wall_length(origin, direction)
+		# A staff head can already be on the far side of thin cover. Test the
+		# socket's approach first; only the last exposed sliver reaches the wall.
+		if is_instance_valid(caster) and caster.has_method("get_aim_position"):
+			var chest: Vector3 = caster.get_aim_position()
+			var arm := origin - chest
+			var span := arm.length()
+			if span > 0.001:
+				_cast_segment(chest, arm / span, span)
+				if _touches_wall:
+					beam_origin = beam_hit.move_toward(chest, 0.02)
+					beam_length = beam_origin.distance_to(beam_hit)
+					return
+	_cast_segment(origin, direction, reach)
+
+
+## One solved segment supplies both the visible endpoints and the wound tick.
+func _cast_segment(origin: Vector3, direction: Vector3, span: float) -> void:
 	beam_origin = origin
 	beam_direction = direction
-	# Preserve the combat line's historical minimum, not a fictitious visual
-	# impact 30 cm through the wall when the socket is right against it.
-	beam_length = clampf(length, 0.3, reach)
-	_ink_length = length
-	beam_hit = origin + direction * length
-
-
-## How far the line runs before the world stops it. Both the player's live ray
-## and a mob's frozen one ask this, so a wall ends either at the same place.
-func _wall_length(origin: Vector3, direction: Vector3) -> float:
-	var length := reach
+	beam_length = span
+	beam_hit = origin + direction * span
 	_touches_wall = false
-	var world := get_world_3d()
-	var space: PhysicsDirectSpaceState3D = world.direct_space_state \
-		if world != null else null
-	if space != null:
-		_ray.from = origin
-		_ray.to = origin + direction * reach
-		_ray.collision_mask = 1
-		_ray.exclude = _excluded
-		var hit := space.intersect_ray(_ray)
-		if not hit.is_empty():
-			_touches_wall = true
-			_wall_normal = hit.normal if not (hit.normal as Vector3).is_zero_approx() else -direction
-			length = origin.distance_to(hit.position)
-	return length
+	_ray.from = origin
+	_ray.to = beam_hit
+	var hit := get_world_3d().direct_space_state.intersect_ray(_ray)
+	if not hit.is_empty():
+		_touches_wall = true
+		_wall_normal = hit.normal if not (hit.normal as Vector3).is_zero_approx() else -direction
+		beam_hit = hit.position
+		beam_length = origin.distance_to(beam_hit)
 
 
 # --- presentation ----------------------------------------------------------
@@ -262,12 +270,13 @@ func _wall_length(origin: Vector3, direction: Vector3) -> float:
 ## Stretch the unit-length engraving between the same endpoints the tick uses.
 ## Nothing spawns at maximum range: an unobstructed ray ends in open air.
 func _draw() -> void:
-	var axis := StaffInk.axis(beam_direction)
-	axis.y *= _ink_length
-	axis.x *= radius / BASE_RADIUS
-	axis.z *= radius / BASE_RADIUS
-	_ink.global_transform = Transform3D(axis, beam_origin)
-	_ink.visible = true
+	_ink.visible = beam_length > 0.0001
+	if _ink.visible:
+		var axis := StaffInk.axis(beam_direction)
+		axis.y *= beam_length
+		axis.x *= radius / BASE_RADIUS
+		axis.z *= radius / BASE_RADIUS
+		_ink.global_transform = Transform3D(axis, beam_origin)
 	if _touches_wall:
 		if _wall_ink == null:
 			_wall_ink = Infernal.ray_contact(self) if _locked else StaffInk.ray_contact(self)

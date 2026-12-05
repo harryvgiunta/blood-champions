@@ -135,6 +135,15 @@ func _on_cue(id: String, cue: String, index: int, actor) -> void:
 		return
 	var effect: Dictionary = definition.get("effect", {})
 	var damage: float = AbilityRules.damage_for(definition, rig)
+	# A staff release belongs on the obstruction-tested line, not blindly on
+	# a head that might already be sticking through a wall.
+	match str(effect.get("kind", "")):
+		"projectile":
+			_launch_spell(actor, runner, definition, damage)
+			return
+		"beam":
+			_open_beam(actor, runner, definition, damage)
+			return
 	# The beat's own art first, from the shared signature table: every skill draws
 	# its own shape on the line the scene has already solved, before the damage
 	# branch below spends the hit. A skill with no signature is reported by
@@ -165,10 +174,6 @@ func _on_cue(id: String, cue: String, index: int, actor) -> void:
 	match str(effect.get("kind", "")):
 		"barrage", "volley", "piercing_shot":
 			_fire_arrows(actor, runner, definition, cue, index, damage)
-		"projectile":
-			_launch_spell(actor, runner, definition, damage)
-		"beam":
-			_open_beam(actor, runner, definition, damage)
 		"backstab":
 			_backstab(actor, runner, cue, index, damage)
 		"melee_arc", "melee_ring":
@@ -320,11 +325,11 @@ func _take_arrow() -> bool:
 func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void:
 	var effect: Dictionary = definition.get("effect", {})
 	var rig = actor.rig
-	var origin: Vector3 = rig.cast_origin()
-	var aim: Vector3 = runner.combat.aim_point
-	var direction := aim - origin
-	if direction.length_squared() < 0.0001:
-		direction = -rig.global_basis.z
+	var excluded: Array[RID] = [actor.get_rid()]
+	var ray := SpellProjectile.cast_ray(actor, runner.combat.aim_point, excluded,
+		TARGET_MASK, runner.combat.launch_direction)
+	StaffInk.release(_fx_parent(), rig, str(definition.id), ray.at, ray.direction)
+	_send_release_ray(actor, str(definition.id), ray.at, ray.direction, false)
 	var family := AbilityRules.type_of(definition)
 	var run = actor.get("roguelite")
 	var spell_damage := damage
@@ -358,10 +363,7 @@ func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void
 			if run.director != null:
 				spell.bounce_provider = Callable(run.director, "bounce_target")
 		add_child(spell)
-		var excluded: Array[RID] = []
-		if actor is CollisionObject3D:
-			excluded.append(actor.get_rid())
-		spell.launch(origin, direction, speed, spell_damage,
+		spell.launch(ray.at, ray.direction, speed, spell_damage,
 			excluded, spell.hit_mask, true, rig.global_position,
 			radius, pierce)
 		spell.source_rig = rig
@@ -410,6 +412,9 @@ func _open_beam(actor, runner, definition: Dictionary, damage: float) -> void:
 			float(effect.get("tick_seconds", 0.2)),
 			float(effect.get("range", 16.0)), maxf(radius, 0.05),
 			float(effect.get("stagger", 0.0)))
+		if _copy == 0:
+			StaffInk.release(_fx_parent(), rig, str(definition.id), ray.beam_origin, ray.beam_direction)
+			_send_release_ray(actor, str(definition.id), ray.beam_origin, ray.beam_direction, false)
 		_track_beam(ray)
 		# A reset and second press of the same key need not leave a physics
 		# frame between the two. Retire this activation's ray on its own end.
@@ -615,15 +620,20 @@ func _gather_staff(id: String, definition: Dictionary, actor, clone: bool) -> vo
 
 
 func _send_release(actor, id: String, aim: Vector3, heading: Vector3, clone: bool) -> void:
+	var origin: Vector3 = actor.rig.cast_origin()
+	var direction := aim - origin
+	_send_release_ray(actor, id, origin, direction if direction.length_squared() > 0.00001 else heading, clone)
+
+
+func _send_release_ray(actor, id: String, at: Vector3, direction: Vector3, clone: bool) -> void:
 	var header := _staff_header(actor, id, false, clone)
 	if not header.is_empty():
-		var origin: Vector3 = actor.rig.cast_origin()
-		var direction := aim - origin
-		_staff_send(header, "release", {"at": origin,
-			"direction": direction if direction.length_squared() > 0.00001 else heading})
+		_staff_send(header, "release", {"at": at, "direction": direction})
 
 
 func _wire_flight(spell, actor, clone: bool) -> void:
+	if clone:
+		_send_release_ray(actor, str(actor.ability.active_id), spell.global_position, spell.velocity.normalized(), true)
 	var header := _staff_header(actor, str(actor.ability.active_id), true, clone)
 	if not header.is_empty():
 		_staff_send(header, "flight", {"at": spell.global_position, "velocity": spell.velocity})
@@ -735,8 +745,7 @@ func apply_staff_fx(event: Dictionary) -> void:
 			StaffInk.contact(parent, id, event.at, event.normal, event.radius, event.has("resume"))
 			if event.has("resume"):
 				if is_instance_valid(node):
-					node.global_position = event.resume
-					node.velocity = event.velocity
+					node.resume_flight(event.resume, event.velocity, event.at)
 			else:
 				_retire_staff(node)
 		"end":

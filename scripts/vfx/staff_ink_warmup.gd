@@ -3,9 +3,9 @@ extends SubViewport
 ## schools (and thus their mesh/shader caches) survive a trip out of the menu.
 ## Each row is one draw of a dressed stage, not an ability or a cast timeline.
 const ITEMS := [ # school, stage, minimum visible surface draws
-	["solar_furnace", &"flight", 2], # Chamber plus transparent exhaust.
+	["solar_furnace", &"flight", 2], # Leading ember and split exhaust.
 	["sunbreak_ray", &"ray", 2], # Folded core plus depth-reading shear.
-	["solar_furnace", &"burst", 2], # Pressure bed plus lifting char.
+	["solar_furnace", &"burst", 2], # Skimming front and molten runoff.
 	["solar_furnace", &"gather", 1], ["solar_furnace", &"release", 1],
 	["sunbreak_ray", &"release", 1], ["sunbreak_ray", &"tip", 1],
 	# Watcher fireballs and locked beams use different art from the staff.

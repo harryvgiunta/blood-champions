@@ -12,6 +12,7 @@ uniform vec4 flesh : source_color = vec4(0.91, 0.63, 0.52, 1.0);
 uniform vec4 myrtle : source_color = vec4(0.15, 0.27, 0.22, 1.0);
 uniform vec4 bloom_wax : source_color = vec4(0.52, 0.62, 0.46, 1.0);
 uniform vec4 saffron : source_color = vec4(0.89, 0.54, 0.20, 1.0);
+uniform vec4 ghost_silk : source_color = vec4(0.77, 0.89, 0.81, 1.0);
 
 varying float lobe_face;
 varying float desiccate;
@@ -46,6 +47,16 @@ void vertex() {
 		float cinch = smoothstep(0.20, 0.95, phase);
 		float turn = gather ? -0.85*(1.0-cinch) : 3.7*TIME;
 		float wobble = gather ? 0.16*(1.0-cinch) : 0.23*sin(turn*0.78);
+		if (part == 7) {
+			// Gather reels in the trailing fibre; flight pays it back out.
+			// Delay rotation down its length, not at its weld on the heel.
+			float tuck = gather ? mix(0.61, 0.29, cinch) : 1.0;
+			p.y = -0.142 + (p.y + 0.142)*tuck;
+			n.y /= tuck;
+			float drag = t * (gather ? -cinch : -2.0 + 0.42*sin(turn - 6.0*t + 4.0*k));
+			p.xz = rotate_plane(p.xz, drag);
+			n.xz = rotate_plane(n.xz, drag);
+		}
 		p.xy = rotate_plane(p.xy, wobble);
 		n.xy = rotate_plane(n.xy, wobble);
 		float spin = turn + loose * (gather ? 0.29*(1.0-cinch) : -0.20+0.08*sin(2.0*turn+k*6.0));
@@ -61,19 +72,21 @@ void vertex() {
 			p += down * (0.044*loose);
 		}
 	} else if (stage_id == 1) {
-		// Shed three valves backwards. They peel away instead of supplying a
-		// second seed at the staff once the actual projectile has departed.
-		float peel = smoothstep(0.012 + 0.10*k, 0.58 + 0.10*k, phase);
-		p = mix(CUSTOM0.xyz, p, peel);
-		n = normalize(mix(CUSTOM1.xyz, n, peel));
-		float turn = 0.47 * peel;
-		p.xz = rotate_plane(p.xz, turn);
-		n.xz = rotate_plane(n.xz, turn);
-		vec3 landing = vec3(cos(17.0*k), 0.0, sin(17.0*k)) * 0.28;
-		p = mix(p, landing, smoothstep(0.50+0.12*k, 1.0, phase));
-		p += down*(0.21*phase*phase);
-		p.y += 0.11 - 0.24*phase;
-		desiccate = smoothstep(0.42, 1.0, phase);
+		// The release writes two leaf-thin strokes toward the departing seed.
+		// The heel disappears first, leaving no second pod at the socket.
+		float flick = smoothstep(0.0, 0.46+0.12*k, phase);
+		float spent = smoothstep(0.06+0.49*t, 0.46+0.53*t, phase);
+		vec3 spine = CUSTOM0.xyz;
+		vec3 section = p - spine;
+		p = spine + section*(1.0-spent);
+		float stretch = mix(0.16, 1.0, flick);
+		p.y *= stretch;
+		n.y /= stretch;
+		float snap = (0.31-0.61*t)*flick;
+		p.xz = rotate_plane(p.xz, snap);
+		n.xz = rotate_plane(n.xz, snap);
+		p += down*(0.12*t*phase*phase);
+		desiccate = spent;
 	} else {
 		bool puncture = stage_id == 3;
 		float late = smoothstep(0.52 + 0.08*k, 0.97, phase);
@@ -83,16 +96,15 @@ void vertex() {
 			// The blade first grows tucked against the cracked seed. Its claw
 			// swings out before the rolled lip uncocks about the second joint.
 			vec2 radial = vec2(cos(CUSTOM1.w), sin(CUSTOM1.w));
-			float swing = smoothstep(0.13+0.08*k, 0.37+0.09*k, phase);
-			float uncurl = smoothstep(0.24+0.09*k, 0.47+0.10*k, phase);
-			float roll = smoothstep(0.51,0.73,t) * (1.46*(1.0-uncurl) - 0.20*late);
+			float swing = smoothstep(0.13+0.08*k, 0.39+0.10*k, phase);
+			float uncurl = smoothstep(0.21+0.12*k+0.10*t, 0.44+0.10*k+0.10*t, phase);
+			float roll = smoothstep(0.51,0.73,t) * (1.58*(1.0-uncurl) - 0.34*late);
 			float hinge = 0.89*(1.0-swing) - 0.085*late;
 			p = CUSTOM1.xyz + pitch(p-CUSTOM1.xyz, radial, roll);
 			p = CUSTOM0.xyz + pitch(p-CUSTOM0.xyz, radial, hinge);
 			n = pitch(n, radial, roll+hinge);
-			float grow = smoothstep(0.11+0.045*k,0.36+0.06*k,phase);
-			p *= mix(0.115,1.0,grow);
-			p.y += 0.025*(1.0-grow);
+			float grow = smoothstep(0.09+0.08*k+0.09*t, 0.28+0.07*k+0.11*t,phase);
+			p = CUSTOM0.xyz + (p-CUSTOM0.xyz)*mix(0.045,1.0,grow);
 		} else if (part == 1 || part == 2) {
 			// Hold the actual capsule against the plane, flatten, THEN part
 			// the valves. A continuing shot leaves just the puncture scales.
@@ -101,12 +113,15 @@ void vertex() {
 			p = mix(CUSTOM0.xyz*pressed, p, split);
 			n = normalize(mix(normalize(CUSTOM1.xyz/pressed), n, split));
 		} else if (part == 3) {
-			// Tangent-plane extent is the authoritative blast radius at full dig.
-			float dig = smoothstep(0.10+0.045*k, 0.28+0.06*k, phase);
-			p.xz *= mix(0.033, 1.0, dig);
-			p.y *= mix(0.15, 1.0, dig);
+			// A moving growth front, measured in tangent-plane radius. Forks
+			// sprout as the parent reaches them, and wither in place tip-first.
+			float front = smoothstep(0.045,0.42,phase)*(1.0-smoothstep(0.79,1.0,phase));
+			float reach = length(CUSTOM0.xz);
+			float bud = smoothstep(reach-0.105,reach,front);
+			p = CUSTOM0.xyz + (p-CUSTOM0.xyz)*bud;
+			p.y += 0.08*bud*(1.0-bud);
 		} else {
-			float rise = smoothstep(0.155, 0.40, phase);
+			float rise = smoothstep(0.155+0.05*k, 0.41+0.07*k, phase);
 			p *= mix(0.14, 1.0, rise);
 			p.y += 0.018*(1.0-rise);
 			if (part == 5) {
@@ -125,7 +140,7 @@ void vertex() {
 		float settle = smoothstep(puncture ? 0.58 : 0.81, 1.0, phase);
 		// Spent grains stay on their falling/landing path rather than being
 		// pulled back uphill into the shrinking receptacle.
-		if (part != 5) {
+		if (part != 3 && part != 5) {
 			p *= 1.0 - settle;
 			p.y -= 0.025*settle;
 		}
@@ -139,6 +154,7 @@ void fragment() {
 	int part = int(UV2.y + 0.5);
 	vec3 dye;
 	vec3 scatter = vec3(0.0);
+	vec3 afterlight = vec3(0.0);
 	float rough = 0.61;
 	if (part == 0) {
 		// Coordinates follow the flesh through the fold. Each valve has its
@@ -195,7 +211,17 @@ void fragment() {
 	} else if (part == 3) {
 		dye = mix(myrtle.rgb, black_cherry.rgb, 0.23 + 0.43*k);
 		dye = mix(dye, bloom_wax.rgb, 0.11 + 0.22*t);
+		float sap = (1.0-smoothstep(0.01,0.08,abs(phase-(0.08+0.31*t))))*(1.0-t);
+		dye = mix(dye, ghost_silk.rgb, 0.32*sap);
 		rough = 0.81;
+	} else if (part == 7) {
+		// Light runs as sap down one continuous fibre, never detached beads.
+		float rib = pow(abs(lobe_face), 4.0);
+		float thread = 0.5+0.5*cos(6.0*t - (stage_id == 2 ? 3.7*TIME : 4.3*phase) + 3.0*k);
+		dye = mix(mix(damson.rgb, foxglove.rgb, k), ghost_silk.rgb, 0.28+0.46*rib+0.24*t);
+		afterlight = ghost_silk.rgb*(0.10+0.39*thread)*rib;
+		scatter = ghost_silk.rgb*0.37;
+		rough = 0.49;
 	} else if (part == 6) {
 		// The tube's UV runs over its rim and back down the inner wall.
 		float rim = 1.0-smoothstep(0.015,0.30,abs(t-0.49));
@@ -215,4 +241,5 @@ void fragment() {
 	ROUGHNESS = mix(rough, 0.84, desiccate*0.89);
 	SPECULAR = mix(0.43, 0.29, desiccate);
 	BACKLIGHT = scatter*(1.0-desiccate);
+	EMISSION = afterlight*(1.0-desiccate);
 }

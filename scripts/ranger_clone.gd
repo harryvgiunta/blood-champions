@@ -41,6 +41,7 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const AbilitySignatures = preload("res://scripts/ability_signatures.gd")
 const SpellProjectile = preload("res://scripts/spell_projectile.gd")
+const StaffInk = preload("res://scripts/staff_ink.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 
 ## The catalog measures the blade on a ranger. The enlarged clone carries
@@ -1252,7 +1253,7 @@ func _cast_slot() -> int:
 ## One performed beat, resolved from the definition the runner is holding so a
 ## hand swapped mid-skill can never leave the wrong effect behind.
 func _on_ability_cue(id: String, cue: String, index: int) -> void:
-	if not alive or replica or ability == null or not ability.active:
+	if not authoritative or not alive or replica or ability == null or not ability.active:
 		return
 	if str(ability.active_id) != id:
 		return
@@ -1262,6 +1263,9 @@ func _on_ability_cue(id: String, cue: String, index: int) -> void:
 	var effect: Dictionary = definition.get("effect", {})
 	var aim: Vector3 = _cast_aim if _cast_aim != Vector3.ZERO \
 		else rig.global_position - rig.global_basis.z
+	if str(effect.get("kind", "")) == "projectile":
+		_cast_spell(definition, aim)
+		return
 	if str(effect.get("kind", "")) in ["barrage", "volley", "piercing_shot"] and rig.weapon == "bow":
 		rig.aim_at(aim)
 		rig.refresh_bow_pose()
@@ -1271,8 +1275,6 @@ func _on_ability_cue(id: String, cue: String, index: int) -> void:
 	match str(effect.get("kind", "")):
 		"barrage", "volley", "piercing_shot":
 			_cast_arrows(definition, index)
-		"projectile":
-			_cast_spell(definition)
 		"melee_arc", "melee_ring":
 			_cast_blade(definition, cue)
 		"melee_wave":
@@ -1388,14 +1390,15 @@ func _cast_arrows(definition: Dictionary, index: int) -> void:
 
 ## Fireball / bone spear / lance: a real orb, authoritative, and its blast is
 ## resolved here because a clone's `Combat` owns no target set of its own.
-func _cast_spell(definition: Dictionary) -> void:
+func _cast_spell(definition: Dictionary, aim: Vector3) -> void:
 	var effect: Dictionary = definition.get("effect", {})
-	var origin: Vector3 = rig.cast_origin()
-	var direction := _cast_aim - origin
-	if direction.length_squared() < 0.0001:
-		direction = -rig.global_basis.z
 	var damage := _cast_damage(definition)
 	var mask := 1 | 4 | 8
+	var excluded: Array[RID] = [get_rid()]
+	if is_instance_valid(rig.active_shield):
+		excluded.append(rig.active_shield.get_rid())
+	var ray := SpellProjectile.cast_ray(self, aim, excluded, mask)
+	StaffInk.release(_fx_parent(), rig, str(definition.id), ray.at, ray.direction)
 	var spell := SpellProjectile.new()
 	spell.kind = str(effect.get("projectile", "fireball"))
 	spell.hit_mask = mask
@@ -1403,8 +1406,8 @@ func _cast_spell(definition: Dictionary) -> void:
 	spell.source_id = combat.source_id
 	spell.authoritative_damage = true
 	get_parent().add_child(spell)
-	spell.launch(origin, direction.normalized(), float(effect.get("speed", 22.0)),
-		damage, [get_rid()], mask, true, global_position,
+	spell.launch(ray.at, ray.direction, float(effect.get("speed", 22.0)),
+		damage, excluded, mask, true, global_position,
 		float(effect.get("radius", 3.0)), int(effect.get("pierce", 0)))
 	spell_released.emit(spell)
 	spell.set_meta("clone_blast_damage", damage)

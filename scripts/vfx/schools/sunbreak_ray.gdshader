@@ -26,9 +26,10 @@ vec3 flame_front(vec2 spoke, float y, vec3 stream, vec4 packet, float front) {
 	// each other rather than inflating the entire circumference in unison.
 	float wing = bank.x * bank.x * (0.60 + 0.36 * bank.x);
 	float crease = bank.y * (1.0 - 4.0 * bank.x * bank.x);
-	float radius = stream.x * (0.30 + 0.42 * wing + 0.12 * crease + 0.18 * packet.g);
-	// The shock unfurls a single folded flank, never a torus or a second head.
-	radius *= 1.0 + 0.38 * front * wing;
+	// A fine hot filament within the wider optical mixing layer. Pinch the
+	// socket end in metres so it doesn't present a blunt cap to the shoulder.
+	float radius = stream.x * (0.18 + 0.27 * wing + 0.075 * crease + 0.12 * packet.g);
+	radius *= mix(0.31,1.0,smoothstep(0.0,0.18,y)) * (1.0 + 0.31 * front * wing);
 	vec2 cross_section = stream.yz + radius * spoke;
 	return vec3(cross_section.x, y, cross_section.y);
 }
@@ -71,18 +72,14 @@ void vertex() {
 	} else {
 		float soak = smoothstep(0.0, 0.30, wall_age);
 		float retreat = smoothstep(0.32, 0.84, wall_age);
-		float spread = UV2.y < 0.5 ? 0.40 + 0.60 * soak : 0.53 + 0.51 * soak - 0.31 * retreat;
+		float feed = smoothstep(0.065,0.29,length(rest.xz));
+		float spread = 0.40 + 0.60*soak - 0.16*retreat*feed;
 		VERTEX.xz *= spread;
-		pressure = sin(clock * 5.1 - UV2.x - rest.x * 5.0);
-		if (UV2.y > 1.5) {
-			// Project gravity onto the received surface, without inventing a
-			// down direction for floors/ceilings. Never shed a world particle.
-			vec2 down = -vec2(normalize(MODEL_MATRIX[0].xyz).y, normalize(MODEL_MATRIX[2].xyz).y);
-			float feed = smoothstep(0.075, 0.35, length(rest.xz));
-			VERTEX.xz += down * feed * soak * (0.140 - 0.058 * retreat + 0.024 * pressure);
-		} else if (UV2.y > 0.5) {
-			VERTEX.y += 0.010 * UV.x * pressure * soak;
-		}
+		pressure = sin(clock*5.1-rest.x*5.0);
+		// A film runs down a wall but never slides off the contact plane.
+		vec2 down = -vec2(normalize(MODEL_MATRIX[0].xyz).y, normalize(MODEL_MATRIX[2].xyz).y);
+		VERTEX.xz += down*feed*soak*(0.093-0.034*retreat+0.009*pressure);
+		VERTEX.y += UV.x*0.004*pressure*soak;
 	}
 }
 
@@ -96,19 +93,18 @@ void fragment() {
 		vec4 flow = texture(flow_field, lane);
 		float throat = 1.0 - smoothstep(0.44, 1.40, rest.y);
 		float ridge = smoothstep(0.06, 0.82, abs(dot(NORMAL, VIEW)));
-		heat = 0.61 + 0.17 * ridge + 0.31 * (flow.g - 0.50) + 0.16 * (pressure - 0.50);
-		heat += 0.17 * throat + 0.20 * release_front(rest.y);
+		heat = 0.56 + 0.19 * ridge + 0.39 * (flow.g - 0.50) + 0.22 * (pressure - 0.50);
+		heat += 0.14 * throat + 0.24 * release_front(rest.y);
 	} else if (part == 1) {
 		heat = 0.38 + 0.34 * UV.x + 0.13 * pressure;
 	} else {
-		// A thermal boundary runs out across the wet rock, then recedes. The
-		// dark baked footprint stays wider than the bright liquid feed.
-		vec4 pits = texture(flow_field, rest.xz * 1.36 + vec2(0.17, 0.41));
-		float radial = length(rest.xz * vec2(2.68, 3.34)) + (pits.g - 0.5) * 0.24;
-		float edge = 0.29 + 0.64 * smoothstep(0.0, 0.29, wall_age) - 0.50 * smoothstep(0.31, 0.83, wall_age);
-		float wet = 1.0 - smoothstep(edge - 0.15, edge + 0.04, radial);
-		heat = 0.10 + pits.r * 0.14 + wet * (UV2.y < 0.5 ? 0.34 : 0.63);
-		heat += (UV2.y > 0.5 ? 0.10 : 0.04) * UV.x + 0.035 * pressure;
+		// The fine runnels glow first at the feed. As the wall heats, the
+		// melt moves out and back, leaving narrow oxide tips, not a black disk.
+		vec4 pits = texture(flow_field,rest.xz*1.74+vec2(0.17,0.41));
+		float radial = length(rest.xz) + 0.023*(pits.g-0.5);
+		float reach = 0.045 + 0.245*smoothstep(0.0,0.32,wall_age) - 0.13*smoothstep(0.32,0.84,wall_age);
+		float wet = 1.0-smoothstep(0.38*reach,reach+0.033,radial);
+		heat = 0.20 + 0.13*pits.r + 0.61*wet + 0.095*UV.x + 0.025*pressure;
 	}
 	vec3 ember = mix(crust.rgb, oxide.rgb, smoothstep(0.06, 0.39, heat));
 	vec3 fire = mix(ember, flame.rgb, smoothstep(0.34, 0.66, heat));

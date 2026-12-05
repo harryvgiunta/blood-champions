@@ -357,8 +357,10 @@ func check_staff_downward_thrust(rig: Node3D) -> void:
 			if not grounded:
 				var joints: Dictionary = rig.get_joint_positions()
 				deepest_below_feet = maxf(deepest_below_feet,minf(joints.left_foot.y,joints.right_foot.y)-tip.y)
-				var grip: Transform3D = rig._bone_world(rig._arms[1][2])*rig._sword_grip
-				check(rig.active_staff.global_position.distance_to(grip.origin)<0.002,"The airborne thrust keeps its authored end grip instead of retracting the shaft")
+				var heel := rig.get_blade_base("right") as Vector3
+				var rear := rig.active_staff.to_local(rig.string_hand.global_position) as Vector3
+				check(Vector2(rear.x,rear.y).length()<0.035 and rear.z < -0.09 and heel.distance_to(rig.string_hand.global_position)<0.22,
+					"The airborne thrust drives from the actual heel, not a sword grip outside the mesh")
 		if not grounded:
 			check(deepest_below_feet>0.05,"The airborne staff strikes below both soles (%.3f m)" % deepest_below_feet)
 		rig.advance_animation(rig.melee_seconds("right"))

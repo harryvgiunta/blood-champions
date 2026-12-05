@@ -742,6 +742,19 @@ func _check_fire_ray(world: Node3D, actor, abilities) -> void:
 			"the body before the wall still burns (%.2f)" % (300.0 - near.health))
 		check(is_equal_approx(far.health, 300.0),
 			"the body behind the wall does not (%.2f)" % far.health)
+		# Move the same wall between the caster and the staff head. Even if the
+		# tip projects beyond it, neither the jet nor its damage may start there.
+		var chest: Vector3 = actor.get_aim_position()
+		var head: Vector3 = actor.rig.cast_origin()
+		box.size = Vector3.ONE * 0.12
+		wall.global_position = chest.lerp(head, 0.55)
+		await physics_frame
+		await physics_frame
+		var before: float = near.health
+		wall_ray._physics_process(0.2)
+		check(wall_ray._touches_wall and wall_ray.beam_length < 0.03
+			and wall_ray.beam_hit.distance_to(wall.global_position) <= 0.11
+			and near.health == before, "a wall crossing the staff stops the held ray at its near face")
 		wall_ray._physics_process(1.61)
 		check(wall_ray.is_queued_for_deletion(),
 			"the wall's ray frees itself too")
@@ -867,9 +880,9 @@ func _check_staff_wire(world: Node3D) -> void:
 		var v: Vector3 = shot.velocity
 		var before: float = victim.health
 		bolt._physics_process(0.24)
-		check(bolt.global_position.distance_to(at + v * 0.24 + shot.GRAVITY * 0.0288) < 0.01
+		check(bolt.global_position.distance_to(at + v * 0.24) < 0.01
 			and not bolt.is_queued_for_deletion() and victim.health == before,
-			"guest flight crosses the live victim without a local contact or wound")
+			"guest flight crosses the live victim on the host's line without a local contact or wound")
 		shot._physics_process(0.18)
 		wire.deliver()
 		check(_school_phase(guest, "cinder_lance", Ink.Motion.STRIKE) != null and bolt.global_position.is_equal_approx(shot.global_position),

@@ -8,21 +8,16 @@ enum Beat { GATHER, RELEASE, FLIGHT, CONTACT, WALL, BURST }
 const BEATS := {&"gather": Beat.GATHER, &"release": Beat.RELEASE, &"flight": Beat.FLIGHT,
 	&"contact": Beat.CONTACT, &"wall": Beat.WALL, &"burst": Beat.BURST}
 
-# Forming stations along the pull: axial station, half breadth, half depth,
-# lateral sweep. The broken-off heel is round, not a second spear point.
+# Axial station, half-breadth, half-depth and sweep of a single drawn nib.
+# The two threads start inside its narrow heel, then part in the slipstream.
 const STATIONS := [
-	Vector4(-1.25, .024, .022, -.106), Vector4(-1.22, .067, .061, -.100),
-	Vector4(-1.15, .104, .089, -.085), Vector4(-1.07, .112, .096, -.061),
-	Vector4(-.98, .092, .079, -.025), Vector4(-.89, .128, .103, .000),
-	Vector4(-.80, .162, .137, .024), Vector4(-.69, .191, .155, .036),
-	Vector4(-.57, .207, .155, .043), Vector4(-.44, .193, .128, .035),
-	Vector4(-.29, .164, .104, .022), Vector4(-.14, .126, .077, .011),
-	Vector4(.00, .081, .048, .006), Vector4(.11, .045, .027, .009),
-	Vector4(.22, .017, .010, .006), Vector4(.275, .002, .002, .000)]
-const MANTLE := 0.05
-const FOLD := 0.30
-const CUT := 0.58
-const MELT := 0.92
+	Vector4(-1.12, .009, .007, -.055), Vector4(-.96, .034, .021, -.046),
+	Vector4(-.82, .060, .039, -.020), Vector4(-.66, .118, .070, .018),
+	Vector4(-.52, .143, .082, .029), Vector4(-.36, .124, .070, .023),
+	Vector4(-.15, .081, .048, .010), Vector4(.04, .048, .029, .004),
+	Vector4(.19, .019, .012, .001), Vector4(.275, .001, .001, .0)]
+const SIDES := 12
+static var _flight_glass: ShaderMaterial
 
 
 static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMaterial]:
@@ -30,32 +25,30 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	if not BEATS.has(stage):
 		return driven
 	var beat: int = BEATS[stage]
-	var motif := &"body" if beat == Beat.GATHER or beat == Beat.FLIGHT else stage
-	node.mesh = Atelier.mesh(StringName("cinnabar_lance/" + String(motif)), _draw.bind(beat))
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# The released heel is baked behind the origin, then drawn back to it.
-	node.extra_cull_margin = 1.28 if beat == Beat.RELEASE else (1.0 if beat == Beat.BURST else .65)
-	var material := ShaderMaterial.new()
-	material.shader = Glass
-	material.set_shader_parameter("beat", beat)
-	node.material_override = material
-	if beat == Beat.FLIGHT:
-		# One finite optical clock, independent even for simultaneous casts.
-		# The projectile (not this clock) owns its transform and expiry.
-		if node.is_inside_tree():
-			_unwind(node, material)
-		else:
-			node.ready.connect(_unwind.bind(node, material), CONNECT_ONE_SHOT)
+	if beat == Beat.GATHER or beat == Beat.FLIGHT:
+		node.mesh = Atelier.mesh(&"cinnabar_lance/body", _body)
 	else:
+		node.mesh = Atelier.mesh(StringName("cinnabar_lance/" + String(stage)), _draw.bind(beat))
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Flight has no per-cast clock: only the glass striae and loose threads
+	# flow on shader TIME. Never give the driver a shared material to mutate.
+	node.extra_cull_margin = .32
+	if beat == Beat.FLIGHT:
+		if _flight_glass == null:
+			_flight_glass = _glass(beat)
+		node.material_override = _flight_glass
+	else:
+		var material := _glass(beat)
+		node.material_override = material
 		driven.append(material)
 	return driven
 
 
-static func _unwind(node: MeshInstance3D, material: ShaderMaterial) -> void:
-	# Five seconds is the projectile's outer lifetime. Its initial .36 s is
-	# the draw; afterwards the skin is still but the interior keeps flowing.
-	material.set_shader_parameter(&"flight_seconds", 0.0)
-	node.create_tween().tween_property(material, ^"shader_parameter/flight_seconds", 5.0, 5.0)
+static func _glass(beat: int) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = Glass
+	material.set_shader_parameter(&"beat", beat)
+	return material
 
 
 # One closed cross-section. The near cheek climbs gently up to a raised lip,
@@ -66,8 +59,8 @@ static func _section(station: Vector4) -> PackedVector3Array:
 	var u := (station.x + 1.25) / 1.525
 	var shoulder := smoothstep(.19, .39, u) * (1.0 - smoothstep(.52, .78, u))
 	var roll := -.82 + 1.62 * smoothstep(.07, .85, u)
-	for i in 24:
-		var v := i / 24.0
+	for i in SIDES:
+		var v := float(i) / SIDES
 		var angle := TAU * v
 		var lip := smoothstep(.035, .25, v) * (1.0 - smoothstep(.25, .33, v))
 		var counter := smoothstep(.56, .71, v) * (1.0 - smoothstep(.71, .80, v))
@@ -81,49 +74,72 @@ static func _section(station: Vector4) -> PackedVector3Array:
 	return loop
 
 
-static func _pull(pen, heel_only: bool) -> void:
+static func _body(pen) -> void:
 	var rings: Array[PackedVector3Array] = []
-	for i in (6 if heel_only else STATIONS.size()):
-		rings.append(_section(STATIONS[i]))
+	for station: Vector4 in STATIONS:
+		rings.append(_section(station))
 	pen.loft(rings, Color.WHITE)
+	for id in 2:
+		var path := PackedVector3Array()
+		var widths := PackedFloat32Array()
+		var sign_x := 1.0 if id == 0 else -1.0
+		for j in 10:
+			var u := float(j) / 9.0
+			var bow := sin(PI * u)
+			path.append(Vector3(-.016 + sign_x * (.18 * bow + .087 * u),
+				-.75 - u * (1.05 if id == 0 else .79), .094 * sin(4.6 * u + id) * u))
+			widths.append(lerpf(.026 if id == 0 else .018, .001, u))
+		pen.tube(path, widths, 5, Color.WHITE, Vector2(id, 1.0))
 
 
-# A cleaved hunk: one rounded oxidised back, a stepped bevel on a fresh
-# interior and a blunt foot. Coordinates in the tangent plane of the strike.
-static func _spall(pen, id: int, wide: float, long_side: float, thick: float) -> void:
-	var outline := [Vector2(-.78, -.82), Vector2(.44, -1.0), Vector2(.94, -.44),
-		Vector2(.70, .22), Vector2(.28, 1.05), Vector2(-.52, .66), Vector2(-.92, .02)]
-	var lower := PackedVector3Array()
-	var lip := PackedVector3Array()
-	var upper := PackedVector3Array()
-	for p: Vector2 in outline:
-		var xz := Vector2(p.x * wide, p.y * long_side).rotated(.38 + 1.76 * id)
-		lower.append(Vector3(xz.x * .83, -.72 * thick, xz.y * .83))
-		lip.append(Vector3(xz.x, thick * (.16 + .31 * p.x), xz.y))
-		upper.append(Vector3(xz.x * .75, thick * (.78 - .31 * p.y), xz.y * .73))
-	var crown := Vector3(-.09 * wide, thick * 1.27, .09 * long_side)
-	var sole := Vector3.DOWN * thick * .73
-	for i in outline.size():
-		var j := (i + 1) % outline.size()
-		pen.tri(crown, upper[j], upper[i], Color.WHITE, Vector2(id, MANTLE))
-		pen.quad(lip[i], upper[i], upper[j], lip[j], Color.WHITE, Vector2(id, FOLD if i > 2 else CUT))
-		pen.quad(lower[i], lip[i], lip[j], lower[j], Color.WHITE, Vector2(id, MELT if i < 3 else CUT))
-		pen.tri(sole, lower[i], lower[j], Color.WHITE, Vector2(id, CUT))
+# Pontil strings recoil at the socket; no second projectile is left there.
+static func _release(pen) -> void:
+	for id in 2:
+		var path := PackedVector3Array()
+		var radii := PackedFloat32Array()
+		var angle := 1.2 + 2.65 * id
+		for j in 11:
+			var u := float(j) / 10.0
+			var bow := sin(PI * u)
+			var offset := Vector2.from_angle(angle + .85 * u) * (.025 + .135 * bow)
+			path.append(Vector3(offset.x, -.13 + (.94 - .22 * id) * u, offset.y))
+			radii.append((.010 + .027 * bow) * (1.0 - .97 * u))
+		pen.tube(path, radii, 5, Color.WHITE, Vector2(id, 1.0))
+
+
+# Conchoidal cuts, not a pile of ejected rocks. A narrow raised ridge
+# between two thin cheeks catches the light as the cut peels toward its tip.
+static func _cut(pen, id: int, bearing: float, bend: float, reach: float,
+		rise: float, width: float) -> void:
+	var rings: Array[PackedVector3Array] = []
+	for j in 11:
+		var u := float(j) / 10.0
+		var bow := sin(PI * u)
+		var radial := Vector3(cos(bearing + bend * u), 0, sin(bearing + bend * u))
+		var side := Vector3(-radial.z, 0, radial.x)
+		var centre := radial * (reach * u) + Vector3.UP * (.006 + rise * (.68 * bow + .35 * u))
+		var w := width * (.012 + bow * (1.26 - .60 * u))
+		rings.append(PackedVector3Array([centre - side * w, centre + Vector3.UP * w * .62,
+			centre + side * w * .73, centre - Vector3.UP * w * .15]))
+	pen.loft(rings, Color.WHITE, Vector2(id, 0.0), false)
 
 
 static func _draw(pen, beat: int) -> void:
 	match beat:
-		Beat.GATHER, Beat.FLIGHT, Beat.RELEASE:
-			_pull(pen, beat == Beat.RELEASE)
+		Beat.RELEASE:
+			_release(pen)
 		Beat.CONTACT:
-			_spall(pen, 1, .021, .062, .016)
-			_spall(pen, 2, .017, .043, .012)
-		Beat.WALL, Beat.BURST:
-			# Not evenly spaced rays or an area decal. The heavy heel wedges;
-			# fracture throws the faster, smaller siblings to its broken side.
-			var size := 1.32 if beat == Beat.BURST else 1.0
-			_spall(pen, 0, .093 * size, .138 * size, .046 * size)
-			_spall(pen, 1, .064 * size, .108 * size, .041 * size)
-			_spall(pen, 2, .040 * size, .092 * size, .032 * size)
-			_spall(pen, 3, .048 * size, .068 * size, .031 * size)
-			_spall(pen, 4, .029 * size, .080 * size, .023 * size)
+			# A single fleck of hot glass where the tip nicked the surface.
+			_cut(pen, 0, -.48, .68, .16, .085, .026)
+		Beat.WALL:
+			_cut(pen, 0, .25, -.56, .40, .19, .041)
+			_cut(pen, 1, 2.06, .88, .32, .12, .029)
+			_cut(pen, 2, 4.0, .63, .21, .10, .020)
+		Beat.BURST:
+			# Reach is in receipt-radius units. Long cuts mark the limit;
+			# unequal shorter cuts keep plenty of the ground visible.
+			_cut(pen, 0, .25, -.49, .99, .18, .047)
+			_cut(pen, 1, 1.68, .82, .73, .13, .037)
+			_cut(pen, 2, 2.96, -.61, .96, .22, .041)
+			_cut(pen, 3, 4.30, .50, .87, .15, .036)
+			_cut(pen, 4, 5.45, -.25, .58, .09, .025)

@@ -16,6 +16,23 @@ var world: Node3D
 var attacker
 var targets: Array = []
 
+# Small physical contacts: unlike a two-metre mob capsule they distinguish
+# the shaft the player sees from a body-height sector at the same bearing.
+class StaffMark extends StaticBody3D:
+	var paid := 0.0
+	func _ready() -> void:
+		collision_layer = 2
+		collision_mask = 0
+		var sphere := SphereShape3D.new()
+		sphere.radius = 0.025
+		var shape := CollisionShape3D.new()
+		shape.shape = sphere
+		add_child(shape)
+	func receive_training_hit(_force: Vector3, damage: float) -> void:
+		paid += damage
+	func get_aim_position() -> Vector3:
+		return global_position
+
 func _initialize() -> void:
 	call_deferred("run")
 
@@ -87,6 +104,94 @@ func struck(bodies: Array) -> int:
 		if enemy.health < START_HEALTH:
 			count += 1
 	return count
+
+func staff_mark(at: Vector3) -> StaffMark:
+	var mark := StaffMark.new()
+	world.add_child(mark)
+	mark.global_position = at
+	return mark
+
+## Sample the *drawn mesh*, not get_blade_tip or a combat length. Put one
+## marker in the crown and a second just past it for one live physics sample.
+func check_staff_contacts(id: String, damage: float) -> void:
+	var staff: Node3D = attacker.rig.active_staff
+	var bounds := (staff.get_node("Model") as MeshInstance3D).get_aabb()
+	for variant in ["diagonal_right","diagonal_left","overhead","stab"]:
+		reset_swing()
+		step(0.3)
+		check(attacker.combat.begin_melee("right",variant),"%s starts %s" % [id,variant])
+		var live: Vector2 = attacker.rig._melee_window("right")
+		step(lerpf(live.x,live.y,0.7))
+		var head := staff.to_global(Vector3(0,0,bounds.position.z+0.025))
+		for palm in [attacker.rig.string_hand,attacker.rig.bow_hand]:
+			var clasp := staff.to_local(palm.global_position)
+			check(Vector2(clasp.x,clasp.y).length() < 0.04 and clasp.z > bounds.position.z and clasp.z < bounds.end.z,
+				"%s %s: both palms meet the finite shaft at contact" % [id,variant])
+		var mark := staff_mark(head)
+		var beyond := staff_mark(staff.to_global(Vector3(0,0,bounds.position.z-0.17)))
+		var beside := staff_mark(head+staff.global_basis.x.normalized()*0.45)
+		# Same station from the heel for both pieces, between the two crowns.
+		var edge: StaffMark
+		if variant == "stab":
+			edge = staff_mark(staff.to_global(Vector3(0,0,-1.89)))
+		await settle()
+		step(STEP)
+		check(is_equal_approx(mark.paid,damage) and beyond.paid == 0.0 and beside.paid == 0.0,
+			"%s %s touches its actual crown, not air beside or beyond it" % [id,variant])
+		if edge != null:
+			check(is_equal_approx(edge.paid,damage if id == "staff_fire" else 0.0),
+				"Only the longer ember crown reaches the far thrust station")
+			edge.free()
+		mark.free()
+		beyond.free()
+		beside.free()
+		step(2.0)
+
+## A near, thin wall across the thrust: the crown itself stops on this side,
+## not just the victim's damage receipt. Measure the unblocked control first
+## so an attack that never extended would not pass.
+func check_staff_wall() -> void:
+	reset_swing()
+	step(0.4)
+	var staff: Node3D = attacker.rig.active_staff
+	var tip_z := (staff.get_node("Model") as MeshInstance3D).get_aabb().position.z
+	var crown := Vector3(0,0,tip_z)
+	var carry_z := staff.to_global(crown).z
+	attacker.combat.begin_melee("right","stab")
+	step(attacker.rig._melee_window("right").y)
+	var extended := staff.to_global(crown)
+	var wall_z := lerpf(carry_z,extended.z,0.65)
+	check(extended.z < carry_z-0.4,"The reference thrust extends toward the wall lane")
+	step(2.0)
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	wall.collision_mask = 0
+	var box := BoxShape3D.new()
+	box.size = Vector3(6,6,0.02)
+	var collider := CollisionShape3D.new()
+	collider.shape = box
+	wall.add_child(collider)
+	world.add_child(wall)
+	wall.global_position = Vector3(extended.x,extended.y,wall_z)
+	var behind := staff_mark(extended)
+	await settle()
+	attacker.combat.begin_melee("right","stab")
+	var lowest_z := INF
+	var furthest_step := 0.0
+	var previous := staff.to_global(crown)
+	for tick in 120:
+		step(1.0/60.0)
+		var current := staff.to_global(crown)
+		lowest_z = minf(lowest_z,current.z)
+		furthest_step = maxf(furthest_step,current.distance_to(previous))
+		previous = current
+	check(lowest_z >= wall_z and lowest_z < wall_z+0.25 and behind.paid == 0.0,
+		"A thrust approaches and stops at a thin wall; neither crown nor damage passes through")
+	check(furthest_step < 0.25,"The blocked shaft retracts without popping back to the carry")
+	check(attacker.combat.begin_melee("right","stab"),"Wall contact spends exactly the staff's full clock")
+	reset_swing()
+	wall.free()
+	behind.free()
 
 func run() -> void:
 	world = Node3D.new()
@@ -223,7 +328,7 @@ func run() -> void:
 				% [size,variant,[0,1,2][size],struck(middle)+struck(outer)])
 	await clear_targets()
 
-	# Halfway between the two shafts' surface reaches, then beyond both.
+	# Middle grip: neither sweeping head reaches as far as a thrust from the heel.
 	var staff_near = target_on_arc(1.0,0)
 	var staff_edge = target_on_arc(target_radius + 1.55,0)
 	var staff_far = target_on_arc(target_radius + 1.88,0)
@@ -237,7 +342,7 @@ func run() -> void:
 		check(staff_near.health == START_HEALTH, "%s cannot hit before its 0.60 s windup" % id)
 		step(1.40)
 		check(is_equal_approx(staff_near.health, START_HEALTH-damage), "%s lands %.0f once" % [id,damage])
-		check((staff_edge.health < START_HEALTH) == (id == "staff_fire"),"The longer ember staff sweeps farther than the bone staff")
+		check(staff_edge.health == START_HEALTH,"The middle-gripped sweep cannot hit at end-grip reach")
 		check(staff_far.health == START_HEALTH,"Staff length does not grant unlimited cleave reach")
 		check(not attacker.combat.begin_melee("right","diagonal_left"), "%s still recovering at 1.99 s" % id)
 		step(0.01)
@@ -274,6 +379,11 @@ func run() -> void:
 	attacker.rig.apply_trinkets({})
 	attacker.rig.set_staff(0,false)
 	await clear_targets()
+	for id in ["staff_fire","staff_bone"]:
+		attacker.rig.apply_loadout(State.build_loadout(id,"",{},{}))
+		await check_staff_contacts(id,12.0 if id == "staff_fire" else 30.0)
+	await check_staff_wall()
+	attacker.rig.set_staff(0,false)
 
 	# The dagger's reach first, alone, so no nearer body can spend its one strike.
 	attacker.rig.set_weapon("dagger")
@@ -339,7 +449,7 @@ func run() -> void:
 		reset_swing()
 		check(attacker.combat.begin_melee("right","diagonal_right"),"%s starts a diagonal" % str(kit))
 		step(1.2)
-		var blow: float = START_HEALTH-float(targets[39].health)
+		var blow: float = 12.0 if kit.get("staff",false) else START_HEALTH-float(targets[39].health)
 		var single := blow > 0.0
 		for enemy in targets:
 			if enemy.health < START_HEALTH and not is_equal_approx(enemy.health,START_HEALTH-blow):
@@ -399,6 +509,26 @@ func run() -> void:
 	defender.rig.set_sword(0)
 	defender.rig.set_weapon("sword")
 	await settle()
+	# A staff and a sword are two different pieces even though both use the
+	# sword input. Freeze the defender's steel in contact and land a thrust:
+	# this is a hit, not a sword clash launching both capsules backwards.
+	attacker.rig.apply_loadout(State.build_loadout("staff_fire","",{},{}))
+	reset_swing()
+	defender.combat.target_mask = 0
+	defender.combat.set_aim(attacker.global_position+Vector3.UP)
+	defender.combat.begin_melee("right","overhead")
+	defender.rig.advance_animation(defender.rig._melee_window("right").x+STEP)
+	attacker.combat.begin_melee("right","stab")
+	step(2.0)
+	check(defender.health < 100.0 and attacker.velocity.slide(Vector3.UP).is_zero_approx()
+		and defender.velocity.slide(Vector3.UP).is_zero_approx(),
+		"A staff thrust into a swinging opponent lands without the sword-clash shove")
+	defender.combat.abort_melee_to_neutral()
+	defender.combat.target_mask = 4
+	defender.combat.stagger_time = 0.0
+	defender.rig.set_hit_react(0.0)
+	defender.health = 100.0
+	attacker.rig.set_sword(0)
 	reset_swing()
 	defender.stamina = Stamina.MAX
 	defender.combat.start_block(Vector3.BACK)

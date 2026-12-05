@@ -1,7 +1,6 @@
 extends Node3D
-## Procedural two-handed staff. Geometry runs down the weapon's -Z axis from
-## the grip origin so the sword grip transform and blade endpoints apply
-## unchanged. Kind 0 is the ember staff, kind 1 the bone staff.
+## Two-handed staff. The heel is at SHAFT_START; the head runs down local -Z.
+## The actor seats this whole rigid mesh at the current station between its palms.
 
 const Geo = preload("res://scripts/geo.gd")
 ## Limits of the physical shaft, shared with the grounded carry socket.
@@ -9,6 +8,7 @@ const SHAFT_START := -0.09
 const SHAFT_RADIUS := 0.030
 var staff_kind := 0
 var blade_length := 1.75
+var contact_tip_z := 0.0
 
 func _ready() -> void:
 	_build()
@@ -49,4 +49,4 @@ func _build() -> void:
 		Geo.box(self,Vector3(0.075,0.045,0.055),Vector3(0,0.0,bottom-0.09),bone)
 		for side in [-1,1]:
 			Geo.sphere(self,0.018,Vector3(0.030*side,0.012,bottom-0.075),dark)
-	Geo.bake_parts(self)
+	contact_tip_z = Geo.bake_parts(self).get_aabb().position.z

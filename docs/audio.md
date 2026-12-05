@@ -13,7 +13,7 @@ One manager owns the music, spatial effects, flat UI and reverb buses.
 | `scripts/ui/sound_settings_page.gd` | the sound page itself: a level and a mute for each bus, read from and written to `Audio` |
 | `scripts/ui/settings_menu.gd` | the Escape window in the campaign, the title and the sandbox: an index, the SOUND page, a DISPLAY page and the KEYS sheet |
 | `tools/slice_game_audio.py` | the one place that says which window of which recording became which file |
-| `tools/forge_combat_foley.py` | generates 21 original material and spell gestures, three distinct takes each, into `assets/audio/sfx/forge`; no network or samples |
+| `tools/forge_combat_foley.py` | generates 32 original material and spell gestures, three distinct takes each, into `assets/audio/sfx/forge`; no network or samples |
 
 ## Mix
 
@@ -44,8 +44,36 @@ a take's dB is its place in the hierarchy and never the player's setting.
 **Audition:** `python tools/forge_combat_foley.py --mosaic` writes a decoded
 listening reel at `.runtime/forge/audition.wav` with take offsets in the TSV.
 The shipped manifest records measured duration, peak, RMS and a hash per take.
-A spell release, impact, ray ignition and ward settling are different events;
-a beam does not make a new impact sound for every damage tick.
+
+### Staff and spell one-shots
+
+| School | Performed release | Continuing contact | Terminal contact |
+| --- | --- | --- | --- |
+| Fireball | bellows and embers (`cinder_loose`) | hot slit (`lance_chip`) | ember blast (`cinder_land`) |
+| Cinder Lance | narrow air jet (`lance_loose`) | hot slit (`lance_chip`) | point snapping off with a metallic hiss (`lance_stop`) |
+| Bone Spear | hollow joint chatter (`marrow`) | tip tick (`bone_chip`) | shaft fracturing into splinters (`bone_break`) |
+| Grave Bloom | seed drawn down a bore (`grave_seed`) | tip tick (`bone_chip`) | earth and clods opening (`grave`) |
+| Fire Ray | one ignition (`ray`) | — | — |
+
+Ember Ward zips sparks into a brass clasp (`ember_fold`); Energy Shield draws
+crossed threads (`ward`); Focus locks two taut strings (`focus_lock`); Stone Skin
+closes with interlocking plates (`stone_lock`). Each plays once at the caster
+on activation. An ordinary staff swing instead plays `staff_air` at commitment
+and `staff_knock` on a landed blow; its guard still sounds like wood.
+
+All use the existing world SFX pool. Take and pitch vary locally. The two chip
+events are quieter and cull at 23–24 m; their two-slot/90 ms budget is separate
+from the four terminal slots, so a row of pierces can't mask the stop. Nearby
+copies of the same contact are coalesced. Only the authority's solved contact
+or its reliable guest receipt chooses pass versus stop. Wind-up, interruption,
+flight, expiry and beam ticks have no cue; spawning an Echo is not a second
+release. Staff beats never go on the demon field-sound channel: its existing
+`cinder_loose`, `cinder_land` and `ray` event names remain unchanged.
+
+The school takes are original seeded synthesis, not sampled material. Rebuild
+with Python, NumPy, SciPy and FFmpeg/ffprobe (`libvorbis`) using the audition
+command above (omit `--mosaic` for assets alone). Ship the Ogg sources and their
+non-looping `.ogg.import` files; let Godot build its local import cache.
 
 ## Music
 
@@ -147,9 +175,11 @@ inside 20 ms are one contact reported twice and play once.
 | `swing_1h` | 13 | any one-handed weapon commits a swing (`Combat.begin_melee`, `DevilMob`/`Enemy` on the frame they enter `STRIKE`) |
 | `swing_dagger` | 6 | the same, with a dagger in the swinging hand (main hand, or the off hand of a dual pair) and any variant but `stab`: a faint whisper under the impact |
 | `stab_dagger` | 6 | the same, with a dagger and the `stab` variant: the quietest take in the table, because the push itself is not the event |
-| `swing_2h` | 1 | the same, for a greatsword, the heavy branch or a staff |
+| `swing_2h` | 3 | a greatsword or heavy branch commits a swing |
+| `staff_air` | 3 | a staff commits a melee swing |
 | `hit_blade` | 8 | a melee blow that was not blocked or parried landed (`Combat._resolve_melee_contact`, and each scene's mob-to-ranger handler) |
-| `hit_blunt` | 3 | the same, with a club, a branch or a staff in the swinging hand |
+| `hit_blunt` | 3 | the same, with a club or a branch in the swinging hand |
+| `staff_knock` | 3 | an unblocked staff blow lands |
 | `hit_dagger` | 8 | the same, cut by a dagger: the slit takes, pitched down and at the top of the impact hierarchy |
 | `block` | 4 | a blow landed on a held guard with nothing else to say - a metal shield or an empty hand (`Combat._block_feedback`, the arena's replicated `_defense_event`) |
 | `block_wood` | 3 | the same, against a wooden shield (`Archer.shield_variant == 3`) or a club/branch/staff in the defender's hand: the blunt take, low and quiet |

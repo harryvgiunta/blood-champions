@@ -402,6 +402,92 @@ def rift(b, k):
     b.grit(d*.25,d*.72,(23,33,17)[k],(670,4100),.013,.43)
 
 
+def lance_loose(b, k):
+    # A pinched air jet lifts, then slips free. No furnace bass or ash.
+    d = (.152, .181, .129)[k]
+    b.rub(0, d, (630, 1840, 3450, 1260), .56, apex=.57, width=1.46, rough=32)
+    b.rub(d*.49, d*.64, (2810, 1650, 480), .28, apex=.17, width=1.32)
+    b.string(d*.53, .044, (921, 782, 1032)[k], .089, loss=.91)
+
+
+def lance_chip(b, k):
+    # A thin slit, not a miniature explosion: no low mass and no long tail.
+    d = (.052, .064, .042)[k]
+    b.rub(0, d, (3480, 2190, 1460), .42, apex=.16, width=1.6)
+    b.grit(.004, d*.52, (3, 4, 2)[k], (2600, 6800), .005, .40)
+
+
+def lance_stop(b, k):
+    # Brittle hot point strikes, rings and spits off cooling scales.
+    b.grain(0, .011, 1300, 8500, .71)
+    b.hit(.001, 'iron', (587, 470, 690)[k], .031, .35)
+    b.rub(.009, (.107, .135, .086)[k], (3900, 2240, 690), .34, apex=.16)
+    b.grit(.017, .096, (9, 13, 7)[k], (1480, 5700), .009, .40)
+
+
+def bone_chip(b, k):
+    b.hit(0, 'bone', (871, 723, 946)[k], .009, .49)
+    b.grain(.001, .009, 870, 5200, .44)
+    b.rub(.005, (.034, .044, .029)[k], (1250, 760), .24, apex=.21)
+
+
+def bone_break(b, k):
+    # Load-bearing shaft fractures; separated high splinters follow the snap.
+    b.hit(0, 'bone', (238, 195, 283)[k], .029, .65, bend=.13)
+    b.grain(0, .020, 720, 8600, .81)
+    for j, at in enumerate(((.018, .057, .094), (.023, .049, .087, .120), (.014, .042))[k]):
+        b.hit(at, 'bone', (510+132*j)*b.r.uniform(.91, 1.12), .016, .34/(1+j*.6))
+        b.grain(at, .008, 1650, 6400, .35/(1+j*.5))
+
+
+def grave_seed(b, k):
+    # A low vacuum draw ends in one dry seed dropping into the bore.
+    d = (.139, .168, .118)[k]
+    b.throat(0, d, 78, 53, [(239, .69, 2.8), (619, .45, 3.4)], .40, apex=.73)
+    b.grit(.006, d*.78, (9, 13, 7)[k], (540, 2160), .009, .28, falling=False)
+    b.hit(d*.83, 'wood', (317, 261, 379)[k], .019, .35)
+
+
+def ember_fold(b, k):
+    # Sparks zip inward in two arcs; a warm clasp closes the mantle.
+    d = (.205, .236, .178)[k]
+    for start, hz in ((0, 1900), (d*.32, 2950)):
+        b.rub(start, d*.60, (hz, hz*1.42, 770), .34, apex=.57)
+        b.grit(start, d*.60, (11, 15, 8)[k], (2050, 6800), .008, .43, falling=False)
+    b.hit(d*.86, 'brass', (256, 217, 299)[k], .032, .37)
+
+
+def focus_lock(b, k):
+    # Two fine strings drawn into consonance; clear of the mantle's crackle.
+    hz = (628, 573, 676)[k]
+    b.rub(0, .073, (680, 1730), .16, apex=.72, width=1.35)
+    b.string(.043, .132, hz, .32, loss=.981)
+    b.string((.075, .094, .066)[k], .117, hz*1.5, .22, loss=.975)
+
+
+def stone_lock(b, k):
+    times = ((0, .042, .087), (0, .027, .064, .107), (0, .062))[k]
+    for j, at in enumerate(times):
+        b.hit(at, 'rock', (263, 224, 308)[k]/(1+j*.27), .023, .42+j*.07)
+        b.grit(at, .035, 6+j, (380, 2930), .012, .29)
+    b.rub(times[-1], .065, (880, 330, 160), .27, apex=.19)
+
+
+def staff_air(b, k):
+    # Flex and grip pass the listener before the lighter tip whistles past.
+    d = (.143, .179, .124)[k]
+    b.rub(0, d*.76, (280, 840, 430), .32, apex=.50, rough=44)
+    b.rub(d*.31, d*.78, (860, 2460, 790), .45, apex=.53, width=1.49, rough=31)
+    b.hit(.007, 'cane', (288, 239, 348)[k], .012, .11)
+
+
+def staff_knock(b, k):
+    b.hit(0, 'cane', (217, 182, 267)[k], .031, .56)
+    b.grain(.001, .011, 910, 5600, .54)
+    b.hit(.004, 'hide', (122, 104, 152)[k], .023, .26)
+    b.hit((.029, .044, .021)[k], 'wood', 376, .013, .13)
+
+
 # Delivery order is also the audition order. Peak targets reserve extra room
 # for simultaneous events: a breath is not as loud as a landed blow.
 BANK = (
@@ -426,6 +512,17 @@ BANK = (
     (wind, -8, ('two plumes over an open bore', 'low three-plume exhale', 'single high ether plume')),
     (coins, -7, ('five discs / rolling finish', 'eight low discs scattering', 'three bright coins together')),
     (rift, -5, ('four slabs grind apart', 'deep five-stage fault', 'three sharp shear cracks')),
+    (lance_loose, -7, ('narrow jet slipping free', 'long low vent', 'short high vent')),
+    (lance_chip, -11, ('three bright scales', 'four trailing scales', 'double flash')),
+    (lance_stop, -6, ('hot point snaps', 'low long hiss', 'fast ringing strike')),
+    (bone_chip, -11, ('light point tick', 'scraping glance', 'sharp short tick')),
+    (bone_break, -5, ('three loose splinters', 'heavy four-part fracture', 'short double split')),
+    (grave_seed, -7, ('dry seed drawn in', 'deep slow draw', 'short pinched draw')),
+    (ember_fold, -7, ('sparks into brass clasp', 'deep long wrap', 'short bright wrap')),
+    (focus_lock, -9, ('paired taut filaments', 'separated low filaments', 'tight high filaments')),
+    (stone_lock, -7, ('three interlocking plates', 'four overlapping plates', 'two broad plates')),
+    (staff_air, -9, ('swept pole and whistling tip', 'long flexing sweep', 'short tip flick')),
+    (staff_knock, -6, ('hollow cane knock', 'low butt and rebound', 'short sharp tip strike')),
 )
 
 

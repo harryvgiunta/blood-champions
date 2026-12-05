@@ -164,6 +164,13 @@ A living free mercenary can now pick up a downed player, including a co-op guest
   [When an arrow lodges in a fighter](media/arrow-embedding.webp), its tip sits inside the struck garment and
   follows that bone through turns and crouches. Co-op guests receive that socket;
   they do not roll a second hit.
+- **Staff bolts fly along the reticle line.** The shot leaves the posed staff
+  head at its own speed. If that head crosses a wall, the bolt strikes the near
+  face; a held Fire Ray stops there too. A pierce makes a short chip rather
+  than sounding like another explosion.
+  [Watch and hear the four projectile spells](media/staff-casts.mp4).
+  Left-click melee uses the shaft itself: a swing past the target at the wrong
+  height misses, and hitting a wall draws the staff back without a sword shove.
 - **Every skill is drawn twice.** Each of the 38 rows in the ability table (the
   36 skills and the two medicines) has its own icon in `assets/ui/abilities/`,
   and plays its own signature on the performed beat. Cinder Lance draws molten
@@ -416,6 +423,12 @@ went from 5.37 to 6.23 ms, and the Pit's adaptive crowd varied between runs.
 The normal title also starts reading Hearthstead after its first draw and
 keeps Play/Join cancelable during the read. World instantiation still takes
 place on the main thread.
+
+The staff pass also measured resource allocation independently of FPS. Building
+Hearthstead retained 3,113 village source meshes before and 12 after: sized
+rods and hoops now live only as long as the structure being assembled. A batch
+of 180 spark, flame and smoke emitters apiece used 540 quad meshes and 540
+materials before; it now uses three of each, with independent tint and scale.
 
 The original GTX 1080 / Ryzen 9 9950X workload, with the same faction counts
 before and after, improved **1.82× in town, 2.77× in the Briarwood, 1.91× in

@@ -9,6 +9,8 @@ const Player = preload("res://scripts/roguelite/run_player.gd")
 const Director = preload("res://scripts/roguelite/run_director.gd")
 const State = preload("res://scripts/player_state.gd")
 const Bolt = preload("res://scripts/spell_projectile.gd")
+const Controller = preload("res://scripts/warband/possession_controller.gd")
+const Clone = preload("res://scripts/ranger_clone.gd")
 const ARMOR := {"head": 0, "chest": 0, "hands": 0, "legs": 0, "feet": 0}
 const STEP := 1.0 / 60.0
 
@@ -59,6 +61,11 @@ func run() -> void:
 	abilities.setup(world, null)
 	abilities.bind_body(actor)
 	world.add_child(lane)
+	await reticle_cast()
+	await blocked_muzzle(false)
+	await blocked_muzzle(true)
+	close_aim()
+	await clone_cast()
 	await bone_lane()
 	await around_corner(false)
 	await around_corner(true)
@@ -70,6 +77,129 @@ func run() -> void:
 	world.free()
 	print("STAFF_BOLT_FLIGHT_REGRESSION failures=", failures)
 	quit(int(failures != 0))
+
+func equip_starter() -> void:
+	actor.ability.reset()
+	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR, {}, true))
+	actor.rig.set_ability_loadout([])
+	actor.stamina = actor.max_stamina
+	actor.combat.clear_camera_ray()
+
+func wind_starter() -> void:
+	var started := actor.try_ability(0)
+	check(started.ok and actor.ability.active_id == "fireball", "a plain equipped staff grants Fireball")
+	actor.rig.advance_animation(.49)
+
+func release_starter() -> Bolt:
+	var before := abilities.missiles().size()
+	actor.ability.advance(.51)
+	check(abilities.missiles().size() == before + 1, "the starter cue releases once")
+	if abilities.missiles().size() != before + 1:
+		return null
+	var shot: Bolt = abilities.missiles().back()
+	observe(shot)
+	return shot
+
+func reticle_cast() -> void:
+	equip_starter()
+	var controller := Controller.new()
+	controller.active_actor = actor
+	controller._bodies_root = world
+	var camera := Controller.CameraRig.new()
+	world.add_child(camera)
+	camera.set_process(false)
+	camera.pitch = -.06
+	camera.follow(actor, true)
+	controller.camera_rig = camera
+	var ray := camera.aim_ray()
+	var dummy := target(ray.origin + ray.direction * 27.0)
+	await physics_frame
+	await physics_frame
+	var reticle := controller.aim_sample()
+	check(reticle.target == dummy, "the offset shoulder camera actually picks the narrow target")
+	controller._aim(actor, reticle.point, reticle.origin)
+	wind_starter()
+	var shot := release_starter()
+	if shot:
+		check(shot.global_position.distance_to(actor.rig.cast_origin()) < .001
+			and is_equal_approx(shot.velocity.length(), 22.0), "the open shot leaves the posed head at authored speed")
+		for _i in 100:
+			shot._fly(STEP)
+			if not shot.flying: break
+		check(blasts.size() == 1 and blasts[0].distance_to(reticle.point) < .015
+			and dummy.paid_once(shot.damage), "the starter lands on the reticle, not below it")
+	controller.free()
+	camera.free()
+	clear_lane()
+
+func blocked_muzzle(blocking_unit: bool) -> void:
+	equip_starter()
+	var chest := actor.get_aim_position()
+	var far := target(chest + Vector3.FORWARD * 14.0)
+	actor.combat.set_aim(far.global_position)
+	wind_starter()
+	actor.rig.aim_at(far.global_position)
+	var head: Vector3 = actor.rig.cast_origin()
+	var middle := chest.lerp(head, .55)
+	var blocker: StaticBody3D = Target.new() if blocking_unit else StaticBody3D.new()
+	blocker.collision_layer = 2 if blocking_unit else 1
+	solid(blocker, middle, Vector3.ONE * .12)
+	await physics_frame
+	await physics_frame
+	var shot := release_starter()
+	if shot:
+		check((shot.global_position - middle).dot(head - chest) < 0.0,
+			"the release is on the caster side of the intervening collider")
+		shot._fly(STEP)
+		check(not shot.flying and bodies == [blocking_unit] and blasts.size() == 1
+			and blasts[0].distance_to(middle) <= .11 and far.injuries.is_empty(),
+			"the first swept hit owns the close contact: body=%s" % blocking_unit)
+	clear_lane()
+
+func close_aim() -> void:
+	equip_starter()
+	# Point on the caster-depth plane, with the staff extended beyond it:
+	# this produced a bolt travelling from its head back through the caster.
+	actor.combat.set_aim(actor.get_aim_position())
+	wind_starter()
+	var shot := release_starter()
+	if shot:
+		check(shot.global_position.distance_to(actor.get_aim_position()) < .001 and
+			shot.velocity.normalized().dot(-actor.rig.global_basis.z.normalized()) > .999,
+			"a degenerate near aim retracts and fires forward, never through the caster")
+		shot.queue_free()
+
+func clone_cast() -> void:
+	var clone := Clone.new()
+	clone.auto_ai = false
+	clone.position = Vector3(25, 30, -20)
+	world.add_child(clone)
+	clone.rig.set_physics_process(false)
+	clone.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
+	clone.rig.set_ability_loadout(["cinder_lance"])
+	clone.combat.grounded = true
+	var victim := target(clone.get_aim_position() + Vector3.FORWARD * 20.0)
+	victim.collision_layer = 4 # Hostile clone's mask, not the party bolt mask.
+	clone._cast_aim = victim.global_position
+	var released: Array[Bolt] = []
+	clone.spell_released.connect(func(spell): released.append(spell))
+	var started: Dictionary = clone.ability.activate(0)
+	check(started.ok, "the clone commits its equipped staff skill")
+	await physics_frame
+	await physics_frame
+	clone.ability.advance(.51)
+	check(released.size() == 1, "one host clone cue produces one physical bolt")
+	if released.size() == 1:
+		var shot := released[0]
+		observe(shot)
+		shot._fly(1.0)
+		check(victim.paid_once(shot.damage), "a clone hits its committed point on the party layer")
+		clone.replica = true
+		clone.ability.cue.emit("cinder_lance", "cast", 0)
+		check(released.size() == 1, "a replica cue does not issue a second clone bolt")
+		shot.queue_free()
+	clone.free()
+	clear_lane()
 
 func cast(id: String, mods: Array) -> Bolt:
 	actor.ability.reset()
@@ -145,10 +275,10 @@ func bone_lane() -> void:
 	if marks.size() == 2:
 		check(marks[0].continues and marks[1].continues and marks[0].at.x < marks[1].at.x,
 			"pierce surfaces are in travel order")
-		check(shot.global_position.distance_to(from + v * STEP + Bolt.GRAVITY * (0.5 * STEP * STEP)) < .0001
-			and shot.velocity.is_equal_approx(v + Bolt.GRAVITY * STEP)
+		check(shot.global_position.distance_to(from + v * STEP) < .0001
+			and shot.velocity.is_equal_approx(v)
 			and shot.global_position.is_equal_approx(marks[1].resume) and shot.velocity.is_equal_approx(marks[1].outgoing),
-			"the last mark corrects a mirror to the full-tick ballistic pose, gravity paid once")
+			"the last mark resumes the mirror at the end of the full directed sweep")
 	shot._fly(STEP)
 	check(not shot.flying and bodies == [true, true, false] and blasts.is_empty(),
 		"a point lance stops at the wall without announcing a blast")
@@ -218,14 +348,33 @@ func lonely_point_and_mirror() -> void:
 	shot._fly(STEP)
 	check(not shot.flying and a.paid_once(11) and bodies == [true] and marks.size() == 1 and blasts.is_empty(),
 		"a zero-radius terminal with an unspendable hop pays just the point injury")
-	var guest := Bolt.new()
-	guest.mirror_school = "cinder_lance"
-	world.add_child(guest)
-	guest.launch(at, Vector3.RIGHT, 24, 11, [], 3, false, at, 0, 0, true)
+	abilities.apply_staff_fx({"beat": "flight", "id": "cinder_lance", "merc": 1, "seq": 7,
+		"at": at, "velocity": Vector3.RIGHT * 24.0})
+	var guest: Bolt = abilities._staff_mirrors[Vector2i(1, 7)]
 	observe(guest)
 	guest._fly(STEP)
+	var skin := guest.get_node(^"SpellVisual") as MeshInstance3D
+	var solved := guest.global_position
+	guest._draw_between(0.5)
+	check(skin.global_position.distance_to(at.lerp(solved, 0.5)) < .0001 and guest.global_position == solved,
+		"an intermediate draw moves the skin, never the simulated tip")
+	var half_span := skin.scale.y
+	guest._draw_between(1.0)
+	check(half_span > 0.0 and half_span < 0.1 and is_equal_approx(skin.scale.y, 2.0 * half_span),
+		"the wake grows over the drawn distance instead of appearing behind the hand at full length")
 	check(guest.flying and guest.global_position.x > a.global_position.x and a.paid_once(11),
 		"the mirror flies through local collision without predicting a hit")
+	var resume := at + Vector3.BACK
+	var outgoing := Vector3.UP * 24.0
+	abilities.apply_staff_fx({"beat": "contact", "id": "cinder_lance", "merc": 1, "seq": 7,
+		"at": a.global_position, "normal": Vector3.LEFT, "radius": 0.0,
+		"resume": resume, "velocity": outgoing})
+	guest._draw_between(0.0)
+	check(skin.global_position.is_equal_approx(resume) and skin.global_basis.y.normalized().dot(Vector3.UP) > .99,
+		"a host correction immediately cuts both the visible pivot and its heading")
+	guest._fly(STEP)
+	check(guest.global_position.distance_to(resume + outgoing * STEP) < .0001
+		and guest.velocity == outgoing and a.paid_once(11), "guest resumes the host's outgoing ray without paying a hit")
 	guest._fly(5.0)
 	check(guest.is_queued_for_deletion() and guest.flying and marks.is_empty() and blasts.is_empty() and bodies.is_empty(),
 		"expiry is a quiet end, never an invented impact")

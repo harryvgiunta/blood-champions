@@ -71,12 +71,13 @@ static func release(parent: Node3D, rig: Node3D, id: String, origin: Vector3,
 		node.global_transform = Transform3D(axis(direction), origin)
 
 
-static func flight(parent: Node3D, id: String) -> void:
+static func flight(parent: Node3D, id: String) -> MeshInstance3D:
 	var node = new()
 	node._setup(id, &"flight", Motion.FLIGHT)
 	node.name = "SpellVisual"
 	parent.add_child(node)
 	node.basis = axis(Vector3.FORWARD)
+	return node
 
 
 static func ray(parent: Node3D) -> MeshInstance3D:
@@ -101,7 +102,7 @@ static func contact(parent: Node3D, id: String, at: Vector3, outward: Vector3,
 		return
 	# A solved collision on the owner or its reliable contact on the mirror;
 	# never the speculative flight, expiry, or one of the beam damage ticks.
-	Sounds.rite(id, "impact", at)
+	Sounds.rite(id, "pass" if continues else "impact", at)
 	var node = new()
 	var mark := &"burst" if radius > 0.0 else &"contact"
 	if not continues and radius <= 0.0:

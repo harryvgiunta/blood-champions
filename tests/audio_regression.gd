@@ -335,8 +335,8 @@ func _check_weapon_reading() -> void:
 		"a club must read as a one-handed blunt")
 	check(SfxScript.kind_of(branch) == {"two_handed": true, "blunt": true, "dagger": false},
 		"a tree branch must read as a two-handed blunt")
-	check(SfxScript.kind_of(staff) == {"two_handed": true, "blunt": true, "dagger": false},
-		"a staff must read as a two-handed blunt")
+	check(SfxScript.kind_of(staff) == {"two_handed": true, "blunt": true, "dagger": false, "staff": true},
+		"a staff must keep its own material while guarding as a two-handed blunt")
 
 	# The dagger is its own reading, in the main hand and behind a sword.
 	var dagger := StubRig.new()
@@ -374,6 +374,12 @@ func _check_weapon_reading() -> void:
 	SfxScript.landed(branch, Vector3(1, 0, 2))
 	check(audio.last_event == "hit_blunt", "a landed branch did not ask for the blunt hit")
 	_heard("haft_land", Vector3(1, 0, 2))
+	SfxScript.swing(staff, Vector3(1, 0, 2))
+	_heard("staff_air", Vector3(1, 0, 2))
+	var staff_mob := StubMob.new()
+	staff_mob.weapon_item = "staff_bone"
+	SfxScript.landed(staff_mob, Vector3(1, 0, 2))
+	_heard("staff_knock", Vector3(1, 0, 2))
 	SfxScript.landed(short, Vector3(1, 0, 2))
 	check(audio.last_event == "hit_blade", "a landed blade did not ask for the slit")
 	_heard("edge_land", Vector3(1, 0, 2))
@@ -505,6 +511,13 @@ class MirrorSeats:
 		return caster
 
 
+class FieldSoundProbe extends Node:
+	var reports: Array[String] = []
+
+	func report_field_sound(event: String, _at: Vector3) -> void:
+		reports.append(event)
+
+
 func _check_staff_foley() -> void:
 	var stage := Node3D.new()
 	root.add_child(stage)
@@ -513,11 +526,14 @@ func _check_staff_foley() -> void:
 	stage.add_child(rig)
 	var origin := rig.global_position + Vector3.UP * 1.2
 	var contact := origin + Vector3.FORWARD * 6.0
+	var wire := FieldSoundProbe.new()
+	stage.add_child(wire)
+	wire.add_to_group(SfxScript.FIELD_SOUND_SENDERS)
 	# Use the actual performed beat, not just the resolver. The staff fallback
 	# origin on this minimal rig is its foot point plus 1.2 metres.
-	for cue in [["fireball", "cast", "cinder_loose"], ["cinder_lance", "cast", "cinder_loose"],
-			["bone_spear", "cast", "marrow"], ["grave_bloom", "cast", "marrow"],
-			["fire_ray", "beam", "ray"], ["ember_ward", "ward", "ward"]]:
+	for cue in [["fireball", "cast", "cinder_loose"], ["cinder_lance", "cast", "lance_loose"],
+			["bone_spear", "cast", "marrow"], ["grave_bloom", "cast", "grave_seed"],
+			["fire_ray", "beam", "ray"], ["ember_ward", "ward", "ember_fold"]]:
 		audio.last_event = ""
 		var definition := Rules.by_id(cue[0])
 		Signatures.cue(stage, rig, definition, "gather", 0, Vector3.FORWARD, contact)
@@ -545,22 +561,36 @@ func _check_staff_foley() -> void:
 		"at": origin, "velocity": Vector3.FORWARD * 22.0})
 	mirror.apply_staff_fx({"merc": 1, "seq": 3, "id": "fireball", "beat": "end"})
 	check(audio.last_event.is_empty(), "missile flight or timeout invented a contact")
-	for pair in [["fireball", "cinder_land"], ["grave_bloom", "grave"], ["bone_spear", "edge_land"]]:
+	for pair in [["cinder_lance", "lance_chip"], ["bone_spear", "bone_chip"]]:
+		mirror.apply_staff_fx({"merc": 1, "seq": 4, "id": pair[0], "beat": "contact",
+			"at": contact, "normal": Vector3.UP, "radius": 0.0, "resume": contact,
+			"velocity": Vector3.FORWARD * 22.0})
+		_heard(pair[1], contact)
+	for pair in [["fireball", "cinder_land"], ["grave_bloom", "grave"],
+			["cinder_lance", "lance_stop"], ["bone_spear", "bone_break"]]:
 		mirror.apply_staff_fx({"merc": 1, "seq": 4, "id": pair[0], "beat": "contact",
 			"at": contact, "normal": Vector3.UP, "radius": 0.0})
 		_heard(pair[1], contact)
+	for pair in [["energy_shield", "ward"], ["stone_skin", "stone_lock"], ["focus", "focus_lock"]]:
+		mirror.apply_staff_fx({"merc": 1, "seq": -2, "id": pair[0], "beat": "ward", "at": origin})
+		_heard(pair[1], origin)
+	check(wire.reports.is_empty(), "a performed or mirrored staff cue also sent a field sound")
+	SfxScript.rite("hellfire_breath", "cast", contact, true)
+	check(wire.reports == ["cinder_loose"], "a demon release lost its allowlisted field receipt")
 	var guest := Session.new()
 	stage.add_child(guest)
 	guest.world = stage
 	guest._role = "client"
 	audio.last_event = ""
 	guest.receive_field_sound("ui_click", contact)
+	guest.receive_field_sound("lance_loose", contact)
 	guest.receive_field_sound("ray", Vector3.INF)
 	check(audio.last_event.is_empty(), "a remote UI event or non-finite position reached a voice")
 	guest.receive_field_sound("arrow_land", contact)
 	_heard("edge_land", contact)
 	guest.receive_field_sound("ray", origin)
 	_heard("ray", origin)
+	check(wire.reports == ["cinder_loose"], "a received field sound was reannounced")
 	guest._role = "host"
 	audio.last_event = ""
 	guest.receive_field_sound("cinder_loose", origin)

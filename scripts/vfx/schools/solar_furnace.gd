@@ -1,12 +1,12 @@
 extends RefCounted
-## Closed, smooth pressure volumes. Local +Y is travel or the struck normal.
-## A depth-writing chamber under one translucent, back-face-culled wake or veil.
+## +Y is travel, or the struck normal. Only the ember and socket folds are
+## dense fuel; exhaust and the expanding footprint leave the world visible.
 const Paint := preload("res://scripts/vfx/schools/solar_furnace.gdshader")
 const Gas := preload("res://scripts/vfx/schools/solar_gas.gdshader")
 const FlowMap := preload("res://assets/world/textures/terrain_noise.png")
 static var _wake: ArrayMesh
 static var _wake_paint: ShaderMaterial
-static var _soot: ArrayMesh
+static var _runoff: ArrayMesh
 enum Beat { GATHER, RELEASE, FLIGHT, CONTACT, BURST }
 const BEATS := {&"gather": Beat.GATHER, &"release": Beat.RELEASE, &"flight": Beat.FLIGHT,
 	&"contact": Beat.CONTACT, &"burst": Beat.BURST}
@@ -27,9 +27,9 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 		node.material_override = _flight_paint
 	else:
 		var mat := ShaderMaterial.new()
-		mat.shader = Paint
+		mat.shader = Gas if beat >= Beat.CONTACT else Paint
 		mat.set_shader_parameter(&"flow_map", FlowMap)
-		mat.resource_name = "Pressure kernel and cooling rust"
+		mat.resource_name = "Skimming pressure lip" if beat >= Beat.CONTACT else "Drawn ember"
 		mat.set_shader_parameter(&"beat", beat)
 		node.material_override = mat
 		if beat == Beat.FLIGHT:
@@ -39,23 +39,24 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	if beat == Beat.BURST or beat == Beat.FLIGHT:
 		var flight := beat == Beat.FLIGHT
 		var veil := MeshInstance3D.new()
-		veil.name = "EntrainedWake" if flight else "LiftingChar"
+		veil.name = "EntrainedWake" if flight else "RadialRunoff"
 		if flight:
 			if _wake == null:
 				_wake = FurnaceSkin.new().wake()
 			veil.mesh = _wake
 		else:
-			if _soot == null:
-				_soot = FurnaceSkin.new().smoke()
-			veil.mesh = _soot
+			if _runoff == null:
+				_runoff = FurnaceSkin.new().runoff()
+			veil.mesh = _runoff
 		veil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var gas := _wake_paint if flight else null
 		if gas == null:
 			gas = ShaderMaterial.new()
 			gas.shader = Gas
 			gas.set_shader_parameter(&"flow_map", FlowMap)
-			gas.set_shader_parameter(&"wake", flight)
-			gas.resource_name = "Rolling exhaust" if flight else "Entrained ash"
+			gas.set_shader_parameter(&"beat", beat)
+			gas.set_shader_parameter(&"runoff", not flight)
+			gas.resource_name = "Split exhaust" if flight else "Molten runoff"
 			if flight:
 				_wake_paint = gas
 		veil.material_override = gas
@@ -74,71 +75,77 @@ class FurnaceSkin:
 
 	func bake(beat: int) -> ArrayMesh:
 		match beat:
-			Beat.GATHER, Beat.FLIGHT:
-				# Asymmetric folded combustion chamber, solid through the nose.
-				_plume(Vector3(0.06,-0.39,0.05), Vector3(-0.09,-0.22,0.04),
-					Vector3(0.09,0.19,-0.04), Vector3(-0.035,0.31,0.01), 0.29,0.28,0.27,false)
-				if beat == Beat.GATHER:
-					# Off-axis packets lie across the chamber; their backs fold in first.
-					for i in 3:
-						var arm := Vector3(cos(2.2*i),0.0,sin(2.2*i))
-						var curl := arm.cross(Vector3.UP)
-						_plume(arm*0.08 + Vector3.UP*0.20, arm*0.44 + Vector3.UP*0.08,
-							arm*0.41 + curl*0.18 - Vector3.UP*0.22,
-							arm*0.21 + curl*0.32 - Vector3.UP*(0.23+i*0.09), 0.16,0.14,0.12+i*0.31)
+			Beat.GATHER:
+				_plume(Vector3(0,-0.10,0), Vector3(-0.06,0.02,0), Vector3(0.04,0.16,0),
+					Vector3(0,0.24,0), 0.105,0.085,0.27,false)
+				# Two hooked intake folds approach the seed across open air.
+				for i in 2:
+					var arm := Vector3(cos(2.8*i),0.0,sin(2.8*i))
+					var curl := arm.cross(Vector3.UP)
+					_plume(arm*0.035 + Vector3.UP*0.14, arm*0.58 + Vector3.UP*0.25,
+						arm*0.44 + curl*0.35 - Vector3.UP*0.16,
+						arm*0.12 + curl*0.24 - Vector3.UP*(0.28+i*0.08), 0.082,0.055,0.13+i*0.41)
 			Beat.RELEASE:
-				_plume(Vector3(0,-0.15,0),Vector3(-0.06,0.06,0.01),Vector3(0.1,0.44,-0.03),
-					Vector3(0.04,0.79,0.10),0.20,0.17,0.33,false)
-				_plume(Vector3(0,0.32,0),Vector3(-0.28,0.19,0.06),Vector3(-0.25,-0.14,0.12),
-					Vector3(-0.08,-0.26,0.21),0.14,0.11,0.71)
+				_plume(Vector3(0,-0.09,0),Vector3(-0.045,0.25,0.02),Vector3(0.065,0.79,-0.02),
+					Vector3(0.035,1.03,0.02),0.135,0.105,0.33,false)
+				_plume(Vector3(0,0.16,0),Vector3(-0.29,0.12,0.05),Vector3(-0.25,-0.23,0.11),
+					Vector3(-0.11,-0.36,0.17),0.080,0.050,0.71)
+			Beat.FLIGHT:
+				# Start at the leading point. The luminous deposit sits forward of
+				# the fork; no opaque geometry extends down either exhaust lane.
+				_plume(Vector3(0,0.31,0),Vector3(-0.028,0.23,0.035),Vector3(0.04,0.05,0),
+					Vector3(-0.035,-0.19,-0.018),0.155,0.119,0.27,false)
 			Beat.CONTACT, Beat.BURST:
-				_front(false)
-		var labels := ["Inhaling furnace", "Uncorking vent", "Convective comet", "Pressure bruise", "Corrugated pressure bed"]
-		var bounds := AABB(Vector3(-0.9,-1.95,-0.9), Vector3(1.8,3.0,1.8))
-		if beat == Beat.CONTACT or beat == Beat.BURST:
-			bounds = AABB(Vector3(-1.02,0,-1.02),Vector3(2.04,1.02,2.04))
+				_pressure_lip()
+		var labels := ["Inhaling hooks", "Uncorking jet", "Leading ember", "Contact lip", "Skimming pressure lip"]
+		var bounds := AABB(Vector3(-0.70,-0.57,-0.70),Vector3(1.40,2.20,1.40))
+		if beat >= Beat.CONTACT:
+			bounds = AABB(Vector3(-1.0,0,-1.0),Vector3(2.0,0.15,2.0))
 		return _finish(labels[beat],bounds)
 
-	# One continuous off-axis exhaust sleeve. It replaces three intersecting
-	# solid tails; the entire flight still uses fewer triangles than before.
 	func wake() -> ArrayMesh:
-		_plume(Vector3(-0.035,0.27,0.01), Vector3(-0.13,-0.10,0.04),
-			Vector3(0.54,-0.80,0.18), Vector3(0.09,-1.62,0.22), 0.335,0.30,0.46)
-		return _finish("Sheared exhaust sleeve", AABB(Vector3(-0.9,-1.95,-0.9),Vector3(1.8,3.0,1.8)))
+		# Different runs and bends give both the shoulder and broadside views
+		# a slit of daylight. Both lanes are batched into a single surface.
+		_plume(Vector3(-0.02,0.17,0),Vector3(0.24,-0.21,-0.05),
+			Vector3(0.42,-1.48,0.26),Vector3(-0.16,-2.74,0.17),0.196,0.125,0.18)
+		_plume(Vector3(0,0.10,-0.025),Vector3(-0.27,-0.03,-0.32),
+			Vector3(-0.38,-1.06,-0.22),Vector3(0.035,-1.97,-0.05),0.145,0.091,0.79)
+		return _finish("Forked slipstream", AABB(Vector3(-0.8,-3.05,-0.8),Vector3(1.6,3.55,1.6)))
 
-	func smoke() -> ArrayMesh:
-		_front(true)
-		return _finish("Entraining gas envelope",AABB(Vector3(-1.01,0,-1.01),Vector3(2.02,1.01,2.02)))
+	func runoff() -> ArrayMesh:
+		for i in 7:
+			var a := TAU*i/7.0 + 0.17*sin(4.2*i)
+			var r := Vector3(cos(a),0,sin(a))
+			var swirl := r.cross(Vector3.UP)
+			var reach := 0.65 + 0.22*sin(2.3*i)
+			_plume(r*0.035+Vector3.UP*0.04, r*0.27+swirl*0.07+Vector3.UP*0.06,
+				r*0.46-swirl*0.08+Vector3.UP*0.035, r*reach-swirl*0.14+Vector3.UP*0.023,
+				0.052,0.021,float(i)/7.0)
+		return _finish("Splayed molten seams",AABB(Vector3(-1.0,0,-1.0),Vector3(2.0,0.15,2.0)))
 
-	# A single corrugated flame head. The toroidal shoulder swells past the
-	# narrower lip beneath; its crest arrives at different heights and radii
-	# around the face. No individual fingers peel off into eggs at full spread.
-	func _front(envelope: bool) -> void:
-		const ROWS := 18
-		const SIDES := 52
-		for j in ROWS+1:
-			var phi := PI*j/ROWS
-			var radial := sin(phi)
-			var height := (1.0-cos(phi))*0.5
-			var pole := j == 0 or j == ROWS
-			for k in (1 if pole else SIDES):
+	func _pressure_lip() -> void:
+		# Closed low annulus, not a flattened solid disk. UV.x walks from the
+		# wispy inner apron to the leading edge, also round the underside.
+		const SIDES := 60
+		const SECTION := [Vector2(0.62,0.018),Vector2(0.74,0.045),Vector2(0.87,0.074),
+			Vector2(0.95,0.052),Vector2(1.0,0.015),Vector2(0.94,0.007),Vector2(0.74,0.009)]
+		for row: Vector2 in SECTION:
+			for k in SIDES:
 				var a := TAU*k/SIDES
-				var n := Vector3(cos(a)*radial,-cos(phi),-sin(a)*radial)
-				var eddy := sin(3.0*a + 4.7*height + 0.9*sin(2.0*a+phi))
-				var crest := 0.5 + 0.5*cos(5.0*a - 6.6*height + 1.3*eddy)
-				var lip := 0.10*sin(3.0*phi+eddy) + 0.065*cos(6.0*phi+1.5*eddy)
-				var width := 0.70 + radial*(0.115*eddy+0.16*crest + lip)
-				var v := Vector3(n.x*width,0.028 + height*(0.41+radial*(0.11*eddy+0.16*crest)),n.z*width)
-				v.x += height*(0.072+0.024*n.z)
-				v.z += height*height*0.092
-				# A compact raised heart. Gas, not solid fuel, owns the shoulders.
-				if not envelope:
-					v *= Vector3(0.54,0.76,0.54)
-				points.append(v)
+				var fold := sin(3.0*a + 0.54*sin(5.0*a))
+				var eddy := 0.5 + 0.5*sin(7.0*a + 1.2*fold)
+				var r := row.x*(0.964 + 0.018*fold + 0.017*eddy)
+				points.append(Vector3(cos(a)*r, row.y*(0.77+0.55*eddy), sin(a)*r))
 				normals.append(Vector3.ZERO)
-				flow.append(Vector2(height,0.5 + radial*(0.22*eddy+0.14*(crest-0.5))))
+				flow.append(Vector2(inverse_lerp(0.62,1.0,row.x),eddy))
 				mantle.append(Color.WHITE)
-		_close_rings(0,ROWS,SIDES)
+		for j in SECTION.size():
+			var ring := j*SIDES
+			var next := ((j+1)%SECTION.size())*SIDES
+			for k in SIDES:
+				var q := (k+1)%SIDES
+				_face(ring+k,ring+q,next+k)
+				_face(ring+q,next+q,next+k)
 
 	# Lathe a pressure cell on a bent spine; two displaced shoulders roll into
 	# a narrow waist. End poles are single vertices; there is no open sheet,
@@ -158,7 +165,7 @@ class FurnaceSkin:
 			tangent = a.bezier_derivative(b,c,d,u).normalized()
 			right = right.slide(tangent).normalized()
 			var up := tangent.cross(right)
-			var radius := sin(lat) * (1.14-0.32*u + 0.17*sin(10.8*u+4.4*s))
+			var radius := sin(lat) * (1.24-0.78*u + 0.14*sin(10.8*u+4.4*s))
 			var pole := j == 0 or j == ROWS
 			for k in (1 if pole else SIDES):
 				var angle := TAU*k/SIDES

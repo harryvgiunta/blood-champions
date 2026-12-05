@@ -1,9 +1,10 @@
 extends RefCounted
-## A night-blooming capsule. One opaque surface per cue. The impact mesh
-## carries a hollow nectary and five independently jointed perianth blades.
+## One seed with trailing arils; a continuing puncture leaves husk, not a flower.
+## On a terminal the caller scales this local tangent plane by the solved radius.
 const HUSK_SHADER := preload("res://scripts/vfx/schools/mourning_bloom.gdshader")
 const STAGES := [&"gather", &"release", &"flight", &"contact", &"burst"]
-enum Part { COROLLA, SEPAL, KERNEL, ROOT, STAMEN, POLLEN, NECTARY }
+enum Part { COROLLA, SEPAL, KERNEL, ROOT, STAMEN, POLLEN, NECTARY, SILK }
+const VALVES := [0, 2, 3, 5, 6]
 static var _meshes: Dictionary = {}
 static var _flight_skin: ShaderMaterial
 
@@ -18,8 +19,12 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 		_meshes[key] = _build(key)
 	node.mesh = _meshes[key]
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Local bounds include recoil, lagging bracts and gravity on wall impacts.
-	node.custom_aabb = AABB(Vector3(-1.05, -0.24, -1.05), Vector3(2.1, 1.40, 2.1)) if stage == &"burst" else AABB(Vector3(-0.66, -0.63, -0.66), Vector3(1.32, 1.44, 1.32))
+	# Include the shader's roll and the full arils behind the flight axis.
+	match stage:
+		&"flight", &"gather": node.custom_aabb = AABB(Vector3(-0.85, -2.25, -0.85), Vector3(1.7, 3.15, 1.7))
+		&"release": node.custom_aabb = AABB(Vector3(-0.65, -0.40, -0.65), Vector3(1.30, 1.96, 1.30))
+		&"burst": node.custom_aabb = AABB(Vector3(-1.05, -0.24, -1.05), Vector3(2.1, 1.40, 2.1))
+		&"contact": node.custom_aabb = AABB(Vector3(-0.4, -0.1, -0.4), Vector3(0.8, 0.44, 0.8))
 	var skin: ShaderMaterial
 	if stage == &"flight" and _flight_skin != null:
 		skin = _flight_skin
@@ -51,7 +56,7 @@ class Loom:
 		var around := points[r * sides + (c + 1) % sides] - points[r * sides + (c + sides - 1) % sides]
 		return along.cross(around).normalized()
 
-	func solid(open: PackedVector3Array, folded: PackedVector3Array, sides: int, part: int, k: float, bearing := 0.0) -> void:
+	func solid(open: PackedVector3Array, folded: PackedVector3Array, sides: int, part: int, k: float, bearing := 0.0, spine := PackedVector3Array()) -> void:
 		var start := count
 		var rows := floori(float(open.size()) / sides)
 		var morph := not folded.is_empty()
@@ -76,6 +81,12 @@ class Loom:
 				if part == Part.COROLLA:
 					st.set_custom(0, Color(claw.x, claw.y, claw.z, sin(angle)))
 					st.set_custom(1, Color(knuckle.x, knuckle.y, knuckle.z, bearing))
+				elif not spine.is_empty():
+					# A station can narrow right down to its own fibre as growth
+					# passes; it needn't travel into/out of the flower's centre.
+					var mid := spine[r]
+					st.set_custom(0, Color(mid.x, mid.y, mid.z, sin(angle)))
+					st.set_custom(1, Color(0, 0, 0, 0))
 				else:
 					st.set_custom(0, Color(f.x, f.y, f.z, sin(angle)))
 					st.set_custom(1, Color(nf.x, nf.y, nf.z, 0.0))
@@ -106,16 +117,17 @@ static func _build(stage: StringName) -> ArrayMesh:
 	match stage:
 		&"flight":
 			_kernel(loom, false)
-			for i in 8: _sepal(loom, i, stage)
+			for i in VALVES: _sepal(loom, i, stage)
+			for i in 3: _silk(loom, i, false)
 		&"release":
-			for i in range(5, 8): _sepal(loom, i, stage)
+			for i in 2: _silk(loom, i, true)
 		&"contact":
 			# Only a pinched pair of scales left in the puncture, no blast footprint.
 			for i in 2: _sepal(loom, i, stage)
 		&"burst":
 			for i in 6: _root(loom, i)
 			_kernel(loom, true)
-			for i in 8: _sepal(loom, i, stage)
+			for i in VALVES: _sepal(loom, i, stage)
 			_nectary(loom)
 			for i in 5: _corolla(loom, i)
 			for i in 5: _stamen(loom, i)
@@ -127,18 +139,18 @@ static func _build(stage: StringName) -> ArrayMesh:
 static func _kernel(loom: Loom, planted: bool) -> void:
 	var flesh := PackedVector3Array()
 	var folded := PackedVector3Array()
-	for j in 13:
-		var t := j / 12.0
-		var waist := pow(maxf(0.0, sin(PI * pow(t, 0.81))), 0.61)
-		for c in 20:
-			var a := TAU * c / 20.0
+	for j in 11:
+		var t := j / 10.0
+		var waist := pow(maxf(0.0, sin(PI * t)), 0.69) * (1.15 - 0.73*t)
+		for c in 14:
+			var a := TAU * c / 14.0
 			var rad := (0.007 + (0.173 + 0.037 * cos(a + 0.6) + 0.024 * cos(a * 3.0 - t * 1.5)) * waist)
-			var p := _ray(a) * rad + Vector3(0.11 * t * t - 0.045, -0.21 + 0.61 * t, -0.035 * waist)
+			var p := _ray(a) * rad + Vector3(0.095*t*t - 0.032, -0.205 + 0.86*t, -0.032*waist)
 			if planted:
 				folded.append(p * 0.30 + Vector3.UP * 0.06)
 				p = Vector3(p.x * 0.83, (p.y + 0.21) * 0.15, p.z * 0.83)
 			flesh.append(p)
-	loom.solid(flesh, folded, 20, Part.KERNEL, 0.30)
+	loom.solid(flesh, folded, 14, Part.KERNEL, 0.30)
 
 
 # Waxy sepals spiral over the seed's belly. A long spoon on one flank and a
@@ -153,35 +165,30 @@ static func _sepal(loom: Loom, i: int, stage: StringName) -> void:
 	for j in 13:
 		var t := j / 12.0
 		var swell := pow(maxf(0.0, sin(PI * t)), 0.7)
-		for c in 12:
-			var q := TAU * c / 12.0
+		for c in 10:
+			var q := TAU * c / 10.0
 			var s := cos(q)
-			var a := bearing + 0.78 * t + s * (0.06 + 0.76 * swell)
+			var a := bearing + 0.92*t + s*(0.016 + 0.53*swell)
 			var rib := sin(q) * (0.006 + 0.033 * swell)
-			var r := 0.06 + (0.14 + 0.045 * k) * swell + 0.064 * t - rib
-			var h := -0.235 + (0.43 + k * 0.17) * t + 0.045 * s * swell
+			var r := 0.065 + (0.11 + 0.032*k)*swell + 0.028*t - rib
+			var h := -0.215 + (0.55 + k*0.15)*t + 0.031*s*swell
 			var pod := _ray(a) * r + Vector3(0.075 * t * t - 0.043, h, -0.047 * swell)
 			if outer:
 				# A squat second row cups the heel below the long spiralled clasps.
 				pod += _ray(a) * (0.012 + 0.035 * swell + 0.037 * t)
 				pod.y = -0.246 + (h + 0.235) * 0.59
 			var p := pod
-			match stage:
-				&"release":
-					folded.append(pod)
-					var tilt := Vector2(0.26 + 0.09*PI*cos(PI*t), -0.20 - 0.10*k + 0.075*PI*cos(PI*t)).normalized()
-					p = _ray(a - 0.40*t) * (0.12 + 0.26*t + 0.09*swell - rib*tilt.y)
-					p.y = 0.05 - (0.20 + 0.10*k)*t + 0.075*swell + rib*tilt.x
-				&"contact", &"burst":
-					var pierce := stage == &"contact"
-					folded.append(pod * (0.48 if pierce else 0.31) + Vector3.UP * (0.085 if pierce else 0.064))
-					var tilt := Vector2(0.36 + 0.09*k, 0.055 + (0.11 + 0.035*k)*PI*cos(PI*t)).normalized()
-					p = _ray(bearing + 0.18*t + s*(0.055+0.46*swell)) * (0.048 + (0.36+0.09*k)*t - rib*tilt.y)
-					p.y = 0.022 + (0.11+0.035*k)*swell + 0.055*t + rib*tilt.x + 0.018*s*s*swell
-					if outer: p *= Vector3(0.71, 0.65, 0.71)
-					if pierce: p *= Vector3(0.52, 1.25, 0.52)
+			if stage == &"contact" or stage == &"burst":
+				var pierce := stage == &"contact"
+				folded.append(pod * (0.48 if pierce else 0.31) + Vector3.UP * (0.085 if pierce else 0.064))
+				var tilt := Vector2(0.36 + 0.09*k, 0.055 + (0.11 + 0.035*k)*PI*cos(PI*t)).normalized()
+				var span := 0.22 if pierce else 0.46
+				p = _ray(bearing + 0.23*t + s*(0.012+span*swell)) * (0.048 + (0.36+0.09*k)*t - rib*tilt.y)
+				p.y = 0.022 + (0.11+0.035*k)*swell + 0.055*t + rib*tilt.x + 0.018*s*s*swell
+				if outer: p *= Vector3(0.71, 0.65, 0.71)
+				if pierce: p *= Vector3(0.66, 0.84, 0.66)
 			flesh.append(p)
-	loom.solid(flesh, folded, 12, Part.SEPAL, k)
+	loom.solid(flesh, folded, 10, Part.SEPAL, k)
 
 
 # A continuous fluted tube, not a disc painted on the flower. Travel up its
@@ -194,13 +201,13 @@ static func _nectary(loom: Loom) -> void:
 		Vector2(0.106,0.164), Vector2(0.065,0.119), Vector2(0.040,0.112)])
 	for station in profile:
 		var lip := smoothstep(0.15, 0.30, station.y)
-		for c in 48:
-			var a := TAU * c / 48.0
+		for c in 32:
+			var a := TAU * c / 32.0
 			var fold := cos(5.0*a + 0.8*lip + 0.47*sin(2.0*a))
 			var p := _ray(a) * station.x * (1.0 + lip*(0.066*fold + 0.042*cos(a)))
 			p.y = station.y + lip * (0.039*sin(a) + 0.016*fold - 0.029*pow(maxf(0.0,-fold),4.0))
 			flesh.append(p)
-	loom.solid(flesh, PackedVector3Array(), 48, Part.NECTARY, 0.5)
+	loom.solid(flesh, PackedVector3Array(), 32, Part.NECTARY, 0.5)
 
 
 # Two taller standards, two reflexed wings and a low apron leave windows
@@ -213,9 +220,9 @@ static func _corolla(loom: Loom, i: int) -> void:
 	var radial := _ray(bearing)
 	var side := radial.cross(Vector3.UP)
 	var rise := 0.35 if standard else (0.18 if i == 4 else 0.25)
-	var reach := 0.49 + 0.10*k + (0.08 if i == 4 else 0.0)
-	for j in 25:
-		var t := j / 24.0
+	var reach := 0.55 + 0.10*k + (0.12 if i == 4 else 0.0)
+	for j in 17:
+		var t := j / 16.0
 		var belly := pow(maxf(0.0, sin(PI*pow(t, 1.11))), 0.79)
 		var turn := maxf(0.0, (t - 0.64) / 0.36)
 		var r := 0.087 + reach*t - (0.042 + 0.045*k)*turn*turn
@@ -224,15 +231,15 @@ static func _corolla(loom: Loom, i: int) -> void:
 		var dh := rise*2.34*cos(2.34*t) + (0.076 if standard else 0.0) - 0.212*turn/0.36
 		var face := (Vector3.UP*dr - radial*dh).normalized()
 		var mid := radial*r + Vector3.UP*h + side*(0.042 + 0.031*k)*t*t
-		var width := 0.015 + (0.16 + 0.042*k)*belly + 0.018*t
-		for c in 24:
-			var q := TAU*c/24.0
+		var width := 0.006 + (0.135 + 0.043*k)*belly + 0.011*(1.0-t)
+		for c in 16:
+			var q := TAU*c/16.0
 			var s := cos(q)
 			var ridge := (0.038*s*s + 0.026*s*sin(3.4*t+i) - 0.018*exp(-18.0*s*s))*belly
 			var hem := 0.014*sin(7.1*s + 4.3*t + i)*smoothstep(0.49,0.87,t)*s*s
 			var thickness := 0.0035 + 0.017*(1.0-t)*belly
 			flesh.append(mid + side*(s*width) + face*(ridge + hem + thickness*sin(q)))
-	loom.solid(flesh, PackedVector3Array(), 24, Part.COROLLA, k, bearing)
+	loom.solid(flesh, PackedVector3Array(), 16, Part.COROLLA, k, bearing)
 
 
 # Frame-transported solid used for flattened soil buttresses and the crowned
@@ -253,7 +260,29 @@ static func _limb(loom: Loom, path: PackedVector3Array, widths: PackedFloat32Arr
 				point.x = footprint.x
 				point.z = footprint.y
 			flesh.append(point)
-	loom.solid(flesh, PackedVector3Array(), sides, part, k)
+	if part == Part.SILK or part == Part.ROOT:
+		loom.solid(flesh, PackedVector3Array(), sides, part, k, 0.0, path)
+	else:
+		loom.solid(flesh, PackedVector3Array(), sides, part, k)
+
+
+# The aril is a single leaf-thin, two-sided solid from heel to whisker. Three
+# unequal lengths leave daylight between the flights even viewed end-on.
+static func _silk(loom: Loom, i: int, shed: bool) -> void:
+	var path := PackedVector3Array()
+	var widths := PackedFloat32Array()
+	var k := float(i) * 0.46
+	var bearing := 0.64 + i*(3.32 if shed else 2.16)
+	for j in 17:
+		var t := j/16.0
+		var bow := sin(PI*t)
+		var reach := (0.11 + 0.26*bow + 0.02*t) if shed else (0.028 + (0.19+0.06*k)*bow + 0.16*t)
+		var p := _ray(bearing + (0.96+1.3*k)*t + 0.66*bow) * reach
+		p.y = (-0.09 + (1.42-0.81*k)*t) if shed else (-0.142 - (1.94-1.12*k)*t)
+		if not shed: p += Vector3(-0.032, 0.0, -0.012)*(1.0-t)
+		path.append(p)
+		widths.append(0.0015 + (1.0-t)*(0.02 + (0.074-0.023*k)*bow))
+	_limb(loom, path, widths, 0.22, Part.SILK, k, 8)
 
 
 static func _root(loom: Loom, i: int) -> void:

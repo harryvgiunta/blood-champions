@@ -299,6 +299,10 @@ var active_off_weapon: Node3D
 var active_focus: Node3D
 var staff_index := 0
 var staff_active := false
+## Combat supplies the scenery query; previews need only the same pose solver.
+var staff_obstructed := Callable()
+var _staff_contact_time := -1.0
+var _staff_clear_time := 0.0
 ## The off hand defaults to the dagger so the established dual-wield mode keeps
 ## its visible left-hand weapon until a loadout replaces it.
 var off_weapon_kind := "dagger"
@@ -1634,9 +1638,7 @@ func set_weapon(value: String) -> bool:
 		# Pressing the sword key while a staff supplies this same "sword" mode
 		# must still hand the session back to the actual sword.
 		if value == "sword" and staff_active:
-			staff_active = false
-			_sync_weapon_visibility()
-			_update_pose(0.0)
+			set_staff(staff_index,false)
 		return true
 	_clear_melee()
 	if phase not in ["RELEASE","RECOVER","T_RELEASE","T_RECOVER"]:
@@ -1722,6 +1724,8 @@ func apply_loadout(loadout: Dictionary) -> void:
 	_sync_weapon_visibility()
 
 func set_staff(index: int, active: bool) -> void:
+	if is_melee() and (active != staff_active or (active and index != staff_index)):
+		end_melee()
 	staff_index = clampi(index,0,STAFF_DATA.size()-1)
 	staff_active = active
 	active_staff = _staffs[staff_index] if not _staffs.is_empty() else null
@@ -2447,6 +2451,8 @@ func melee_radius(hand: String = "") -> float:
 		return (0.035 + 0.011 * off_weapon_index) if off_weapon_kind == "sword" else 0.022
 	if weapon == "dagger":
 		return 0.022
+	if _staff_shown():
+		return Staff.SHAFT_RADIUS*active_staff.global_basis.z.length()
 	return 0.035 + 0.011 * sword_index
 
 func begin_draw() -> void:
@@ -2860,6 +2866,8 @@ func is_blocking() -> bool:
 
 func in_strike_window(hand: String = "") -> bool:
 	if hand in ["left","right"]:
+		if hand == "right" and _staff_contact_time >= 0.0:
+			return false # The clock is still running, but the staff is recoiling.
 		var time := _left_melee_time if hand == "left" else _right_melee_time
 		if time < 0.0:
 			return false
@@ -3231,7 +3239,7 @@ func get_blade_base(hand: String = "") -> Vector3:
 	if weapon == "dagger" and is_instance_valid(active_dagger):
 		return active_dagger.to_global(Vector3(0,0,-0.09))
 	if _staff_shown() and is_instance_valid(active_staff):
-		return active_staff.to_global(Vector3(0,0,-0.09))
+		return active_staff.to_global(Vector3(0,0,Staff.SHAFT_START))
 	if not is_instance_valid(active_sword):
 		return get_joint_positions()["right_wrist"]
 	return active_sword.to_global(Vector3(0,0,-0.09))
@@ -3245,7 +3253,7 @@ func get_blade_tip(hand: String = "") -> Vector3:
 	if weapon == "dagger" and is_instance_valid(active_dagger):
 		return active_dagger.to_global(Vector3(0,0,(active_dagger as Dagger).contact_tip_z))
 	if _staff_shown() and is_instance_valid(active_staff):
-		return active_staff.to_global(Vector3(0,0,-float(STAFF_DATA[staff_index].length)-0.09))
+		return active_staff.to_global(Vector3(0,0,(active_staff as Staff).contact_tip_z))
 	if not is_instance_valid(active_sword):
 		return get_joint_positions()["right_wrist"]
 	return active_sword.to_global(Vector3(0,0,(active_sword as Sword).contact_tip_z))
@@ -3356,7 +3364,7 @@ func advance_animation(delta: float) -> void:
 		var previous_right := _right_melee_time
 		var left_window := _melee_window("left") if previous_left >= 0.0 else Vector2.ZERO
 		var right_window := _melee_window("right") if previous_right >= 0.0 else Vector2.ZERO
-		var fitted := sample != INF and not _staff_shown()
+		var fitted := sample != INF
 		if fitted and previous_left >= 0.0:
 			step = _blade_sample_step(previous_left,left_window,step)
 		if fitted and previous_right >= 0.0:
@@ -3378,7 +3386,7 @@ func advance_animation(delta: float) -> void:
 			if _live_blade_sample(previous_left,_left_melee_time,left_window,fitted):
 				melee_sweep.emit("left",previous_left_base,previous_left_tip,
 					get_blade_base("left"),get_blade_tip("left"),melee_radius("left"))
-		if previous_right >= 0.0 and _right_melee_time >= 0.0:
+		if previous_right >= 0.0 and _right_melee_time >= 0.0 and _staff_contact_time < 0.0:
 			if _live_blade_sample(previous_right,_right_melee_time,right_window,fitted):
 				melee_sweep.emit("right",previous_right_base,previous_right_tip,
 					get_blade_base("right"),get_blade_tip("right"),melee_radius("right"))
@@ -3883,8 +3891,35 @@ func _blend_authored_body() -> void:
 
 func _update_pose(delta: float) -> void:
 	Perf.begin("rig.pose")
-	_solve_pose(delta)
+	if _built and _staff_shown() and has_melee("right") and staff_obstructed.is_valid():
+		_pose_staff_against_world(delta)
+	else:
+		_staff_contact_time = -1.0
+		_staff_clear_time = 0.0
+		_solve_pose(delta)
 	Perf.end()
+
+## The clock still spends the full attack. Only its pose runs back along the
+## clear part of the stroke when either end hits scenery. This moves both hands
+## with the rigid shaft, not the actor's capsule or just the rendered mesh.
+func _pose_staff_against_world(delta: float) -> void:
+	var clock := _right_melee_time
+	if _staff_contact_time < 0.0:
+		var heel := get_blade_base("right")
+		var head := get_blade_tip("right")
+		_solve_pose(delta)
+		if not staff_obstructed.call(heel,head,get_blade_base("right"),get_blade_tip("right"),melee_radius("right")):
+			_staff_clear_time = clock
+			return
+		_staff_contact_time = clock
+		delta = 0.0 # the attempted pose already advanced the authored blends
+	var left := maxf(0.001,_right_melee_duration-_staff_contact_time)
+	var recover := smoothstep(0.0,left,clock-_staff_contact_time)
+	_right_melee_time = _staff_clear_time*(1.0-recover)
+	_phase_time = _right_melee_time
+	_solve_pose(delta)
+	_right_melee_time = clock
+	_phase_time = clock
 
 func _solve_pose(delta: float) -> void:
 	if not _built:
@@ -3951,6 +3986,7 @@ func _solve_pose(delta: float) -> void:
 	var authored_grasp := spear_cut or (ability and ability_offhand_authored and swings_two_handed())
 	var diagonal_body := not spear_cut and is_diagonal_swing(_melee_hand)
 	var staff_sweep := diagonal_body and _staff_shown()
+	var staff_thrust := _staff_shown() and has_melee("right") and _right_variant == "stab"
 	var diagonal_id := 0
 	if diagonal_body:
 		diagonal_id = (1 if _melee_hand == "right" else 3)+(1 if melee_variant(_melee_hand) == "diagonal_left" else 0)
@@ -4023,7 +4059,7 @@ func _solve_pose(delta: float) -> void:
 			else:
 				clip = "Spear_Sweep_Right" if _right_variant == "diagonal_right" else "Spear_Sweep_Left"
 				time = melee_progress_for("right") * _clip_length(clip)
-		elif staff_sweep:
+		elif staff_sweep or staff_thrust:
 			# The middle grip leaves and returns to this exact carry. Keep its
 			# planted stance under the torso turn instead of mirroring chop legs.
 			clip = "Sword_Block_Loop" if _grounded else "Sword_Idle"
@@ -4253,7 +4289,9 @@ func _solve_pose(delta: float) -> void:
 		_set_bone_world(_bones.Head,head)
 	if weapon == "dual" and not consuming and not (ability and ability_offhand_authored):
 		_pose_dual_arms(moving)
-	if _right_melee_time >= 0.0 and _right_variant == "stab":
+	if staff_thrust:
+		_pose_staff_thrust()
+	elif _right_melee_time >= 0.0 and _right_variant == "stab":
 		_aim_thrust()
 	if staff_sweep:
 		_pose_staff_sweep(cut)
@@ -4364,6 +4402,8 @@ func _solve_pose(delta: float) -> void:
 				_balance_ulna_roll(0)
 		if _short_return >= 0.0:
 			_return_short_arm()
+		if _staff_shown() and has_melee("right") and _right_variant == "overhead":
+			_fit_staff_support()
 		_update_hand_contacts()
 		_wrap_melee_fingers()
 		var right_hand := _bone_world(_arms[1][2])
@@ -4497,8 +4537,8 @@ func _begin_kit_transition(delta: float) -> void:
 	if shield_equipped:
 		key = 10 + (1 if _blocking else (2 if phase == "ABILITY" else 0))
 	elif _staff_shown():
-		# The sweep keeps the carry clasp; it has no independent kit fade.
-		key = 20 + (1 if _blocking else (2 if is_ability() else (3 if is_melee() and not is_diagonal_swing("right") else 0)))
+		# Sweep and thrust leave from and return to the coupled carry itself.
+		key = 20 + (1 if _blocking else (2 if is_ability() else (3 if has_melee("right") and _right_variant == "overhead" else 0)))
 	elif phase.begins_with("T_"):
 		# Raising any piece (also the branch or greatsword) has to take the
 		# actual support hand from carry into its authored throw chamber.
@@ -4584,11 +4624,6 @@ func _relieve_staff_sling_roll() -> void:
 ## head's azimuth/elevation, then place both wrists inside their common reach.
 ## No previous-frame state: a guest can evaluate any sample of the cut.
 func _pose_staff_sweep(swing: Dictionary) -> void:
-	var weight := float(swing.load)*(1.0-float(swing.release))
-	if weight < 1.0:
-		_fit_staff_support()
-		if weight <= 0.0:
-			return
 	var right := global_basis.x.normalized()
 	var forward := -global_basis.z.normalized()
 	var side := float(swing.side)
@@ -4597,6 +4632,30 @@ func _pose_staff_sweep(swing: Dictionary) -> void:
 	var pitch := float(swing.blade_pitch)
 	var heading := forward*cos(yaw)+right*sin(yaw)
 	var axis := heading*cos(pitch)+Vector3.UP*sin(pitch)
+	var offset := right*(side*lerpf(0.07,-0.10,drive)) + forward*(0.32+0.14*sin(PI*drive)+0.06*drive) \
+		+Vector3.UP*lerpf(0.11,-0.19,drive)
+	_seat_staff(offset,axis,drive,float(swing.load)*(1.0-float(swing.release)))
+
+func _pose_staff_thrust() -> void:
+	var window := _melee_window("right")
+	var drive := smoothstep(window.x,window.y,_right_melee_time)
+	var weight := smoothstep(0.0,window.x,_right_melee_time) \
+		*(1.0-smoothstep(window.y,_right_melee_duration,_right_melee_time))
+	var shoulders := (_bone_world(_arms[0][0]).origin+_bone_world(_arms[1][0]).origin)*0.5
+	var chamber := global_basis*Vector3(0.12,-0.14,-0.22)
+	var axis := (_aim_point-shoulders-chamber*_looks_height).normalized()
+	if axis.is_zero_approx():
+		axis = -global_basis.z
+	# Chamber on the aim line; extend *during* contact, not during the load.
+	_seat_staff(chamber+axis*(0.32*drive),axis,drive,weight)
+
+func _seat_staff(offset_from_shoulders: Vector3, axis: Vector3, drive: float, weight: float) -> void:
+	if weight < 1.0:
+		_fit_staff_support()
+		if weight <= 0.0:
+			return
+	var right := global_basis.x.normalized()
+	var forward := -global_basis.z.normalized()
 	var main := _bone_world(_arms[1][2])
 	var support := _bone_world(_arms[0][2])
 	var rs := _bone_world(_arms[1][0]).origin
@@ -4604,9 +4663,7 @@ func _pose_staff_sweep(swing: Dictionary) -> void:
 	var re := _bone_world(_arms[1][1]).origin
 	var le := _bone_world(_arms[0][1]).origin
 	var scale_m := main.basis.z.length()
-	var pivot := (rs+ls)*0.5
-	var centre := pivot+scale_m*(right*(side*lerpf(0.07,-0.10,drive))
-		+forward*(0.32+0.14*sin(PI*drive)+0.06*drive)+Vector3.UP*lerpf(0.11,-0.19,drive))
+	var centre := (rs+ls)*0.5+scale_m*offset_from_shoulders
 	var span := lerpf(STAFF_SUPPORT_SPAN,0.29,weight)*scale_m
 	var handle := main*_sword_grip
 	var carry_axis := -handle.basis.z.normalized()
@@ -5047,6 +5104,9 @@ func _return_short_arm() -> void:
 		skeleton.set_bone_pose_rotation(arm[i], parent.inverse() * turn if i == 0 else turn)
 
 func _mark_blade_carry(arm: int) -> void:
+	if arm == 1:
+		_staff_clear_time = 0.0
+		_staff_contact_time = -1.0
 	if not _built or _staff_shown():
 		_swing_start_valid[arm] = false
 		return
@@ -5608,18 +5668,17 @@ func _aim_thrust() -> void:
 	var along := (hand.origin-shoulder).dot(direction)
 	var elbow := _bone_world(_arms[1][1]).origin
 	var arm_reach := shoulder.distance_to(elbow)+elbow.distance_to(hand.origin)
-	var blade_length := float(STAFF_DATA[staff_index].length) if _staff_shown() else float(SWORD_DATA[sword_index].length)
+	var blade_length := float(SWORD_DATA[sword_index].length)
 	if weapon == "dagger":
 		blade_length = float(dagger_profile(dagger_index).length)
-	if body_skin.is_empty() and not _staff_shown() and not swings_two_handed() and _swing_start_valid[1]:
+	if body_skin.is_empty() and not swings_two_handed() and _swing_start_valid[1]:
 		_pose_short_thrust(shoulder, direction, offset.length(), blade_length, arm_reach)
 		return
 	var aim_along := offset.length()-blade_length-0.09
 	var window := _melee_window("right")
 	var thrust := smoothstep(window.x*0.6,window.y,_right_melee_time)
 	along = lerpf(along,clampf(aim_along,along,arm_reach-0.01),thrust)
-	if not _staff_shown():
-		along = maxf(along,arm_reach*0.38)
+	along = maxf(along,arm_reach*0.38)
 	var up := Vector3.UP
 	if absf(direction.dot(up)) > 0.98:
 		up = global_basis.x
@@ -5630,22 +5689,14 @@ func _aim_thrust() -> void:
 	var weight := smoothstep(0.0,window.x,_right_melee_time) \
 		* (1.0-smoothstep(window.y,melee_seconds("right"),_right_melee_time))
 	var target := hand.origin.lerp(shoulder+direction*along,weight)
-	# The long shaft chambers and retracts along the aim line. Following
-	# the dagger clip's wrist pitch on the way back dives the staff head
-	# between the feet while the hand is still sliding to its middle grip.
-	var aim_weight := 1.0 if _staff_shown() else weight
-	var basis := _turn_toward(hand.basis,aim_basis*_sword_grip.basis.inverse(),aim_weight)
-	if not _staff_shown():
-		basis = Basis(direction,_anatomical_roll(direction,basis,target-elbow)*weight)*basis
-		if swings_two_handed():
-			_pose_heavy_thrust(hand,basis,target,direction,shoulder,elbow,arm_reach,weight,thrust)
-			return
-		# The clip's elbow is a poor pole for an aimed wrist: in a short
-		# chamber it can lie directly on the shoulder->target line.
-		var bent := global_basis.x*0.9-global_basis.y*0.65-global_basis.z*0.10
-		_solve_limb(_arms[1],target,basis,bent)
-	else:
-		_solve_limb(_arms[1],target,basis)
+	var basis := _turn_toward(hand.basis,aim_basis*_sword_grip.basis.inverse(),weight)
+	basis = Basis(direction,_anatomical_roll(direction,basis,target-elbow)*weight)*basis
+	if swings_two_handed():
+		_pose_heavy_thrust(hand,basis,target,direction,shoulder,elbow,arm_reach,weight,thrust)
+		return
+	# The clip's elbow can lie directly on the shoulder->target line.
+	var bent := global_basis.x*0.9-global_basis.y*0.65-global_basis.z*0.10
+	_solve_limb(_arms[1],target,basis,bent)
 
 ## The idle sword wrist sits ~.44 m behind the root. A short point cannot
 ## cross from there to someone's ribs in three ticks without snapping the
@@ -6968,44 +7019,27 @@ func _staff_mesh_offset(grip: Transform3D) -> float:
 	# support hand is ahead of this one along the physical -Z shaft.
 	var length := float(STAFF_DATA[staff_index].length)
 	var middle := length*0.5+0.25
-	if not is_melee():
-		# A grounded swap can be half-way from a crouch or a low one-hand
-		# carry when this long shaft appears. Slide the grip along it only as
-		# far as its real heel/head require. Never alter a spell's muzzle.
-		if _grounded and phase == "READY":
-			var rise := grip.basis.z.y
-			var gap := grip.origin.y-global_position.y-0.045
-			if rise < -0.001:
-				return clampf(-Staff.SHAFT_START-gap/rise,0.0,middle)
-			if rise > 0.001:
-				return clampf(length-Staff.SHAFT_START+0.12-gap/rise,middle,length)
-		return middle
-	var variant := melee_variant("right")
-	if variant not in ["overhead","stab"]:
-		return middle
-	# The authored overhead and thrust finish with the sword hand low or
-	# ahead of the chest. A centred shaft would put its lower half through
-	# the floor or the head, so the staff slides to an end grip for those two
-	# precision attacks and returns to the middle on recovery.
-	var duration := melee_seconds("right")
-	var time := maxf(_right_melee_time,0.0)
-	var slide := smoothstep(0.0,minf(0.40,duration*0.38),time)
-	var restore := smoothstep(duration*0.78,duration,time)
-	# The heavy chop has both palms on the hilt; leave shaft for the rear
-	# hand. Its low head can require more slide to clear the soles. The
-	# thrust keeps its original extension; it does not use the chop grip.
-	var end_offset := 0.09+GUARD_SUPPORT_DEPTH if variant == "overhead" else 0.0
-	var offset := lerpf(middle,end_offset,slide*(1.0-restore))
-	# The root is a floor reference only while the body is standing on it.
+	if not is_melee() and phase != "READY":
+		return middle # Authored cast and its muzzle.
+	var offset := middle
+	if has_melee("right") and melee_variant("right") in ["overhead","stab"]:
+		# The 9 cm in front of the mesh origin isn't a handle. Leave a
+		# hand's breadth of actual wood behind the driving palm.
+		var duration := melee_seconds("right")
+		var slide := smoothstep(0.0,minf(0.40,duration*0.38),_right_melee_time)
+		var restore := smoothstep(duration*0.78,duration,_right_melee_time)
+		offset = lerpf(middle,-Staff.SHAFT_START+GUARD_SUPPORT_DEPTH,slide*(1.0-restore))
 	if not _grounded:
 		return offset
+	# Apply the same clearance on both sides of the READY/melee boundary;
+	# changing grip station on the press would teleport the ends of the bar.
 	var rise := grip.basis.z.y
 	var gap := grip.origin.y-global_position.y-0.08
 	if rise > 0.001:
-		offset = maxf(offset,length+0.09-gap/rise)
+		offset = maxf(offset,-(active_staff as Staff).contact_tip_z-gap/rise)
 	elif rise < -0.001:
-		offset = minf(offset,0.09-gap/rise)
-	return clampf(offset,0.0,length+0.09)
+		offset = minf(offset,-Staff.SHAFT_START-gap/rise)
+	return clampf(offset,-Staff.SHAFT_START,length-Staff.SHAFT_START)
 
 ## The world socket of the off hand, for a prop that is not a weapon - a burning
 ## brand. The grip point is the authored, mirrored off-hand grip in the left-hand

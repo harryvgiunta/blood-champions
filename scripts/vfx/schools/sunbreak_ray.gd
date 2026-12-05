@@ -38,7 +38,6 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 static func _build(stage: StringName) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var base := 0
 	if stage == &"ray":
 		# One joined skin. The shoulder sees into its pleated cross-section,
 		# not down a stack of convex end faces. Use finer sampling at the mouth.
@@ -50,7 +49,7 @@ static func _build(stage: StringName) -> ArrayMesh:
 				var angle := TAU * k / 16.0
 				ring.append(Vector3(cos(angle), t * (0.28 + 0.72 * t), sin(angle)))
 			rings.append(ring)
-		_skin(st, 0, rings, Vector2.ZERO)
+		_skin(st, rings)
 	elif stage == &"release":
 		# A backwash folding INTO the mouth. Nothing on this one-shot projects
 		# forward: it cannot herald a contact behind a wall at point-blank range.
@@ -64,18 +63,11 @@ static func _build(stage: StringName) -> ArrayMesh:
 				var fold := 1.0 + 0.22 * sin(3.0 * a - j * 0.47) + 0.09 * cos(2.0 * a)
 				lip.append(Vector3(cos(a) * r * fold, y, sin(a) * r * fold))
 			lips.append(lip)
-		_skin(st, 0, lips, Vector2.ZERO)
+		_skin(st, lips)
 	else:
-		# Pitted vitrified face, still-hot weld and three unequal rivulets.
-		# The rivulets are drawn down the actual contact plane in the shader.
-		base = _blister(st, base, -0.4, 0.0, 0.002, 0.017,
-			Vector2(0.40, 0.30), 0.62, 0.0)
-		base = _blister(st, base, 0.35, 0.017, 0.015, 0.050,
-			Vector2(0.23, 0.16), 0.28, 1.0)
-		for i in 3:
-			base = _blister(st, base, -PI * 0.5 + (i - 1) * 0.66, 0.154,
-				0.012, 0.032, Vector2(0.17 - 0.023 * i, 0.039 + 0.007 * i),
-				0.29 * i, 2.0)
+		# One shallow splash with narrow runnels growing out of the same weld.
+		# No second opaque button sitting in front of the beam endpoint.
+		_weld(st)
 	var mesh := st.commit()
 	if stage == &"ray":
 		st = SurfaceTool.new()
@@ -92,28 +84,28 @@ static func _build(stage: StringName) -> ArrayMesh:
 
 
 
-static func _blister(st: SurfaceTool, base: int, angle: float, offset: float,
-		y: float, height: float, radii: Vector2, seed: float, role: float) -> int:
+static func _weld(st: SurfaceTool) -> void:
+	const SECTION := [Vector2(0.03,0.002), Vector2(0.98,0.003), Vector2(1.0,0.008),
+		Vector2(0.63,0.017), Vector2(0.31,0.020), Vector2(0.11,0.027), Vector2(0.02,0.029)]
+	const SIDES := 52
 	var rings: Array[PackedVector3Array] = []
-	var forward := Vector2(cos(angle), sin(angle))
-	for j in 6:
-		var t := float(j) / 5.0
-		var profile: float = [0.08, 0.92, 1.00, 0.74, 0.44, 0.06][j]
+	for row: Vector2 in SECTION:
 		var ring := PackedVector3Array()
-		for k in 20:
-			var a := TAU * k / 20.0
-			var grit := 0.085 * sin(a * 3.0 + seed * 9.0) + 0.072 * cos(a * 5.0 + seed)
-			var r := profile * (1.0 + grit)
-			var c := forward * (offset + radii.x * (cos(a) * r + 0.17 * t))
-			c += Vector2(-forward.y, forward.x) * radii.y * sin(a) * r
-			ring.append(Vector3(c.x, y + height * t * (0.87 + grit), c.y))
+		for k in SIDES:
+			var a := TAU*k/SIDES
+			var feed := pow(maxf(0.0,cos(a+1.62)),15.0)
+			var fork := pow(maxf(0.0,cos(a-0.48)),11.0)
+			var spur := pow(maxf(0.0,cos(a-2.65)),9.0)
+			var r := row.x*(0.093+0.275*feed+0.159*fork+0.127*spur)
+			var bend := a+row.x*0.29*sin(a-0.54)
+			ring.append(Vector3(cos(bend)*r,row.y,sin(bend)*r))
 		rings.append(ring)
-	return _skin(st, base, rings, Vector2(seed, role))
+	_skin(st, rings)
 
 
 # Smooth side normals from the actual neighbouring cross-sections. Both caps
 # are triangulated inside the tiny end rings; no camera-facing surfaces.
-static func _skin(st: SurfaceTool, base: int, rings: Array[PackedVector3Array], mark: Vector2) -> int:
+static func _skin(st: SurfaceTool, rings: Array[PackedVector3Array]) -> void:
 	var sides := rings[0].size()
 	var last := rings.size() - 1
 	for j in rings.size():
@@ -122,18 +114,16 @@ static func _skin(st: SurfaceTool, base: int, rings: Array[PackedVector3Array], 
 			var along := rings[mini(j + 1, last)][k] - rings[maxi(0, j - 1)][k]
 			st.set_normal(along.cross(across).normalized())
 			st.set_uv(Vector2(float(j) / last, 0.0))
-			st.set_uv2(mark)
 			st.add_vertex(rings[j][k])
 			if j == last: continue
-			var p := base + j * sides + k
-			var q := base + j * sides + (k + 1) % sides
+			var p := j * sides + k
+			var q := j * sides + (k + 1) % sides
 			_tri(st, p, q, p + sides)
 			_tri(st, q, q + sides, p + sides)
 	for k in range(1, sides - 1):
-		_tri(st, base, base + k + 1, base + k)
-		var top := base + last * sides
+		_tri(st, 0, k + 1, k)
+		var top := last * sides
 		_tri(st, top, top + k, top + k + 1)
-	return base + rings.size() * sides
 
 
 static func _tri(st: SurfaceTool, a: int, b: int, c: int) -> void:

@@ -30,6 +30,7 @@ const WOODEN_SHIELD := 3
 ## What a weapon reads as when nothing else can say: an empty answer, not a
 ## guess at a catalog index.
 const UNARMED := {"two_handed": false, "blunt": false, "dagger": false}
+const STAFF := {"two_handed": true, "blunt": true, "dagger": false, "staff": true}
 
 ## A bounded sliding window, per listener, not a cooldown on a combatant. A
 ## roomful of jaws can't spend the entire world pool on one physics step. Two
@@ -65,6 +66,8 @@ static var _brood_moves := Chorus.new(4, 140)
 static var _fuses := Chorus.new(3, 100)
 static var _ruptures := Chorus.new(3, 100)
 static var _spell_hits := Chorus.new(4, 90)
+# Several grazes down one lane must not spend the terminal impact's slots.
+static var _spell_passes := Chorus.new(2, 90)
 static var _shaft_hits := Chorus.new(4, 100)
 static var _demon_casts := Chorus.new(3, 100)
 ## One host session joins this group while a field is mounted. Offline and
@@ -80,20 +83,20 @@ const RELICS := {
 	"breach_seal": ["tap_stone", "rift"],
 }
 
-## Each row names only stages that actually sound. The grave seed leaves on
-## the bone channel; soil opens at contact. A ray is silent after ignition.
+## Stages are performed once, never inferred from a flight. A continuing
+## contact sheds a sliver of heat or bone; the terminal hit spends the mass.
 const RITES := {
-	"fireball": {"cast": "cinder_loose", "impact": "cinder_land"},
+	"fireball": {"cast": "cinder_loose", "pass": "lance_chip", "impact": "cinder_land"},
 	"hellfire_breath": {"cast": "cinder_loose"},
 	"ember_rain": {"impact": "cinder_land"},
-	"cinder_lance": {"cast": "cinder_loose", "impact": "cinder_land"},
-	"bone_spear": {"cast": "marrow", "impact": "hit_blade"},
-	"grave_bloom": {"cast": "marrow", "impact": "grave"},
+	"cinder_lance": {"cast": "lance_loose", "pass": "lance_chip", "impact": "lance_stop"},
+	"bone_spear": {"cast": "marrow", "pass": "bone_chip", "impact": "bone_break"},
+	"grave_bloom": {"cast": "grave_seed", "pass": "bone_chip", "impact": "grave"},
 	"fire_ray": {"beam": "ray"},
-	"ember_ward": {"ward": "ward"},
+	"ember_ward": {"ward": "ember_fold"},
 	"energy_shield": {"ward": "ward"},
-	"focus": {"ward": "ward"},
-	"stone_skin": {"ward": "ward"},
+	"focus": {"ward": "focus_lock"},
+	"stone_skin": {"ward": "stone_lock"},
 }
 
 
@@ -135,6 +138,9 @@ static func swing(source: Variant, at: Variant = null, hand: String = "right",
 		# the slit of the impact is what the blow is heard as.
 		play("stab_dagger" if variant == "stab" else "swing_dagger", at)
 		return
+	if kind.get("staff", false):
+		play("staff_air", at)
+		return
 	if bool(kind.get("blunt")) and not bool(kind.get("two_handed")):
 		play("swing_haft", at)
 		return
@@ -147,6 +153,8 @@ static func landed(source: Variant, at: Variant = null, hand: String = "right") 
 	var kind := kind_of(source, hand)
 	if bool(kind.get("dagger")):
 		play("hit_dagger", at)
+	elif kind.get("staff", false):
+		play("staff_knock", at)
 	elif bool(kind.get("blunt")):
 		play("hit_blunt", at)
 	else:
@@ -218,6 +226,8 @@ static func rite(ability_id: String, beat: String, at: Vector3, share_demon: boo
 		return
 	if beat == "impact":
 		_play_crowd(event, at, _spell_hits)
+	elif beat == "pass":
+		_play_crowd(event, at, _spell_passes)
 	else:
 		play(event, at)
 
@@ -281,7 +291,8 @@ static func footstep(foot: Vector3, local: bool) -> void:
 	play("footstep" if local else "footstep_far", foot)
 
 
-## What a body is swinging: `{"two_handed": bool, "blunt": bool, "dagger": bool}`.
+## Hand-specific weapon traits. A staff is blunt for defence, but its lighter
+## swept shaft and hollow knock are not a club's attack material.
 ##
 ## Three shapes reach this: the ranger rig (`Archer`, which knows its own catalog
 ## index and which hand holds what), a mob with a catalog piece in hand
@@ -296,6 +307,8 @@ static func kind_of(source: Variant, hand: String = "right") -> Dictionary:
 	if item.is_empty() and source.get("weapon_item") != null:
 		item = str(source.get("weapon_item"))
 	if not item.is_empty():
+		if item in ["staff_fire", "staff_bone"]:
+			return STAFF
 		return {
 			"two_handed": item in TWO_HAND_ITEMS,
 			"blunt": item in BLUNT_ITEMS,
@@ -308,7 +321,7 @@ static func kind_of(source: Variant, hand: String = "right") -> Dictionary:
 		if blade_class == "dagger":
 			return {"two_handed": false, "blunt": false, "dagger": true}
 		if blade_class == "staff":
-			return {"two_handed": true, "blunt": true, "dagger": false}
+			return STAFF
 		if blade_class == "blunt":
 			# The club and the whole tree limb. The class is read per hand, so an
 			# off-hand club is heard as wood beside a main-hand blade.
@@ -316,13 +329,14 @@ static func kind_of(source: Variant, hand: String = "right") -> Dictionary:
 				and bool(source.swings_two_handed()), "blunt": true, "dagger": false}
 	if not source.has_method("swings_two_handed"):
 		return UNARMED
-	var staff := bool(source.get("staff_active")) if source.get("staff_active") != null else false
+	if source.get("staff_active") == true:
+		return STAFF
 	var index := 0
 	if source.get("sword_index") != null:
 		index = int(source.get("sword_index"))
 	return {
-		"two_handed": bool(source.swings_two_handed()) or staff,
-		"blunt": staff or ItemPassives.is_blunt_index(index),
+		"two_handed": bool(source.swings_two_handed()),
+		"blunt": ItemPassives.is_blunt_index(index),
 		"dagger": false,
 	}
 

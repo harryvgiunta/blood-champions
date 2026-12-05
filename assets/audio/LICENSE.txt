@@ -6,6 +6,13 @@ or samples from other games. The legacy combat one-shots are sliced recordings;
 see docs/audio.md ("Slicing"). The spoken lines under assets/audio/voice are cut
 from the two Freesound recordings below.
 
+The school and staff extensions (lance_loose, lance_chip, lance_stop, bone_chip,
+bone_break, grave_seed, ember_fold, focus_lock, stone_lock, staff_air and
+staff_knock; three takes each) are original synthesized Forge performances,
+not Freesound derivatives. tools/forge_combat_foley.py renders them from seeded
+noise, strings and resonant bodies; sfx/forge/manifest.json records their seeds
+and hashes. They use the project's CC BY-NC-SA 4.0 asset license.
+
 Both recordings are Creative Commons Attribution 4.0 International (CC BY 4.0):
 https://creativecommons.org/licenses/by/4.0/
 CC BY 4.0 permits copying, modifying and redistributing the work, including

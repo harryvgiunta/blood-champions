@@ -14,10 +14,13 @@ const BloodFx = preload("res://scripts/blood_fx.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
-const GRAVITY := Vector3(0.0, -1.6, 0.0)
 # Above the combined authored pierce and hop budgets. At the cap stop at the
 # last swept point, never advance blindly through the rest of a crowded lane.
 const MAX_CONTACTS_PER_TICK := 16
+# All four flight skins stream less than three metres behind their pivot.
+# Pay out that length from the socket/last turn instead of drawing it through
+# the caster on the release frame. Independent of cast speed and render Hz.
+const WAKE_METRES := 3.0
 enum Leg { STOP, PIERCE, BOUNCE }
 
 var kind := "fireball"
@@ -44,13 +47,18 @@ var source_rig
 var shooter: Node3D
 var attacker_position := Vector3.ZERO
 var visual_only := false
-## Set before add_child only for the reliable staff mirror: its flight uses the
-## same gravity but never queries local collisions or enters a hit callback.
+## A reliable staff mirror travels along the host's ray; it never queries local
+## collisions or enters a hit callback.
 var mirror_school := ""
 var _query := PhysicsRayQueryParameters3D.new()
 var _excluded: Array[RID] = []
 var _victims: Dictionary = {}
 var _school := "fireball"
+var _skin: MeshInstance3D
+var _draw_from := Vector3.ZERO # local offset to the start of the last swept leg
+var _wake_start := Vector3.ZERO
+var _wake_metres := 0.0
+var _opening := true
 
 
 func _ready() -> void:
@@ -65,20 +73,60 @@ func _ready() -> void:
 		_school = mirror_school
 	if not StaffInk.FLIGHTS.has(_school):
 		_school = "fireball"
-	StaffInk.flight(self, _school)
+	_skin = StaffInk.flight(self, _school)
+	set_process(DisplayServer.get_name() != "headless")
 	_query.collision_mask = hit_mask
 	_query.hit_from_inside = true
+
+
+## A cast converges from the posed staff head to the first point on the reticle
+## ray. Only the caster solves this; guests receive the resulting at/velocity.
+static func cast_ray(caster, aim: Vector3, exclusions: Array[RID], mask: int,
+		sight: Vector3 = Vector3.ZERO) -> Dictionary:
+	var rig = caster.rig
+	rig.aim_at(aim) # The release cue can precede the rig's own pose step.
+	var head: Vector3 = rig.cast_origin()
+	var chest: Vector3 = caster.get_aim_position()
+	var space: PhysicsDirectSpaceState3D = caster.get_world_3d().direct_space_state
+	var check := PhysicsRayQueryParameters3D.create(chest, head, mask, exclusions)
+	check.hit_from_inside = true
+	if chest.distance_squared_to(head) > 0.000001:
+		var hit := space.intersect_ray(check)
+		if not hit.is_empty():
+			# The head has poked into or past cover (or a body). Start just
+			# before the entry face and let the normal swept hit path own it.
+			var entry: Vector3 = hit.position
+			return {"at": entry.move_toward(chest, 0.02), "direction": chest.direction_to(head)}
+	var from_chest := aim - chest
+	if sight.is_zero_approx():
+		sight = from_chest.normalized()
+		if sight.is_zero_approx():
+			sight = -rig.global_basis.z.normalized()
+	var direction := aim - head
+	var retract := direction.dot(sight) <= 0.001 or direction.dot(from_chest) <= 0.0
+	if not retract and direction.dot(chest - head) > 0.0:
+		# A clear but side-on socket can also aim *through* its owner's body
+		# to a nearby mark across the other shoulder. Inspect the actual body,
+		# not a fixed yaw limit that would reject clear steep or lateral casts.
+		check.from = head
+		check.to = aim
+		check.collision_mask = caster.collision_layer
+		check.exclude = []
+		retract = space.intersect_ray(check).get("collider") == caster
+	if retract:
+		# Pull the muzzle back rather than firing back across the caster.
+		head = chest
+		direction = from_chest if from_chest.dot(sight) > 0.001 else sight
+	return {"at": head, "direction": direction.normalized()}
 
 
 func launch(origin: Vector3, direction: Vector3, launch_speed: float,
 		launch_damage: float, exclusions: Array[RID], mask: int,
 		authoritative: bool, caster_position: Vector3 = Vector3.ZERO,
 		radius: float = 3.0, pierce_count: int = 0, only_visual: bool = false) -> void:
-	global_position = origin
 	var aim := direction.normalized()
 	if aim.length_squared() < 0.5:
 		aim = Vector3.FORWARD
-	velocity = aim * launch_speed
 	damage = launch_damage
 	blast_radius = radius
 	pierce = pierce_count
@@ -90,7 +138,45 @@ func launch(origin: Vector3, direction: Vector3, launch_speed: float,
 	_query.collision_mask = mask
 	_excluded = exclusions.duplicate()
 	_query.exclude = _excluded
-	look_at(global_position + aim, Vector3.RIGHT if absf(aim.y) > 0.999 else Vector3.UP)
+	resume_flight(origin, aim * launch_speed)
+
+
+## Spawn or reliable guest correction. Cut directly to this contact's outgoing
+## line: blending across the old and new trajectories can draw through a wall.
+func resume_flight(at: Vector3, outgoing: Vector3, contact_at: Vector3 = Vector3.INF) -> void:
+	if not contact_at.is_finite() or not outgoing.is_equal_approx(velocity):
+		_wake_start = contact_at if contact_at.is_finite() else at
+		_opening = true
+	global_position = at
+	velocity = outgoing
+	_face_flight()
+	_draw_from = Vector3.ZERO
+	_wake_metres = _wake_start.distance_to(at)
+	_draw_between(1.0)
+
+
+func _face_flight() -> void:
+	if not velocity.is_zero_approx():
+		var aim := velocity.normalized()
+		global_basis = Basis.looking_at(aim, Vector3.RIGHT if absf(aim.y) > 0.999 else Vector3.UP)
+
+
+func _process(_delta: float) -> void:
+	_draw_between(Engine.get_physics_interpolation_fraction())
+
+
+func _draw_between(fraction: float) -> void:
+	# The root is the simulated tip. Only its mesh moves between solved points;
+	# no forward prediction, extra contact query, or transform on the wire.
+	var offset := _draw_from * (1.0 - clampf(fraction, 0.0, 1.0))
+	_skin.position = offset
+	if _opening:
+		# +Z is back along this leg. Width opens before length so the ember
+		# is visible as it emerges, without a full-length tail behind the hand.
+		var t := clampf((_wake_metres - offset.z) / WAKE_METRES, 0.0, 1.0)
+		var width := lerpf(0.10, 1.0, smoothstep(0.0, 0.55, t))
+		_skin.scale = Vector3(width, maxf(0.005, t), width)
+		_opening = t < 1.0
 
 
 func _physics_process(delta: float) -> void:
@@ -105,10 +191,12 @@ func _fly(delta: float) -> void:
 	# Expiry isn't a contact. Only sweep the fraction the bolt is still alive.
 	var remaining := minf(delta, maxf(0.0, 5.0 - age))
 	age += delta
-	var end := global_position + (velocity + GRAVITY * (0.5 * remaining)) * remaining
+	# Staff rites are directed magic, not thrown shafts. The swept segment
+	# is the same ray we aimed; travel time still comes from the rite's speed.
+	var draw_start := global_position
+	var end := draw_start + velocity * remaining
 	if visual_only or not mirror_school.is_empty():
 		global_position = end
-		velocity += GRAVITY * remaining
 	else:
 		var space := get_world_3d().direct_space_state
 		var pending_at := Vector3.INF
@@ -121,7 +209,6 @@ func _fly(delta: float) -> void:
 			var hit := space.intersect_ray(_query)
 			if hit.is_empty():
 				global_position = end
-				velocity += GRAVITY * remaining
 				break
 			# Report the previous mark before solving the next contact. If no
 			# further body intervenes the last mark instead carries the exact
@@ -131,24 +218,26 @@ func _fly(delta: float) -> void:
 			var length := global_position.distance_to(end)
 			var fraction := clampf(global_position.distance_to(hit.position) / length,
 				0.0, 1.0) if length > 0.0 else 0.0
-			var spent := remaining * fraction
-			velocity += GRAVITY * spent
+			remaining *= 1.0 - fraction
 			global_position = hit.position
-			remaining -= spent
 			var leg := _handle_hit(hit)
 			if leg == Leg.STOP:
 				return
 			pending_at = hit.position
 			pending_normal = hit.normal
+			draw_start = hit.position # The contact print is already visible.
 			if leg == Leg.BOUNCE:
-				end = global_position + (velocity + GRAVITY * (0.5 * remaining)) * remaining
+				_wake_start = draw_start
+				_opening = true
+				_face_flight()
+				end = global_position + velocity * remaining
 			# A pierce retains this sweep's endpoint. No unswept exit nudge:
 			# even a thin wall touching the far side of a body owns its hit.
 		if pending_at.is_finite():
 			_contact(pending_at, pending_normal, 0.0)
-	if velocity.length_squared() > 0.000001:
-		var aim := velocity.normalized()
-		look_at(global_position + aim, Vector3.RIGHT if absf(aim.y) > 0.999 else Vector3.UP)
+	_draw_from = to_local(draw_start)
+	if _opening:
+		_wake_metres = _wake_start.distance_to(global_position)
 	if age >= 5.0 or global_position.y < -30.0:
 		queue_free()
 

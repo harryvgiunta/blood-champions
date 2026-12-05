@@ -241,6 +241,7 @@ func setup(archer: Node3D, initial_aim: Vector3) -> void:
 	rig.melee_started.connect(_on_melee_started)
 	rig.melee_sweep.connect(_on_melee_sweep)
 	rig.loadout_changed.connect(_on_loadout_changed)
+	rig.staff_obstructed = _staff_obstructed
 	_melee_query.shape = _melee_shape
 	_melee_query.margin = 0.001
 	_cleave_query.shape = _cleave_shape
@@ -833,13 +834,17 @@ func _on_melee_started(hand: String) -> void:
 		# Big Claws buys reach, and it is bought for this hand alone: the cost of
 		# the row is paid on the cut it widens.
 		extra_reach = maxf(0.0, float(swing.get("reach", 0.0)))
-	state.diagonal = rig.is_diagonal_swing(hand)
+	state.staff = hand == "right" and rig.swing_weapon_class(hand) == "staff"
+	# The middle-gripped shaft counterweights behind the hands; a body-height
+	# sword sector hits neither at the height nor along the arc those ends trace.
+	state.diagonal = rig.is_diagonal_swing(hand) and not state.staff
+	state.staff_bonus = extra_reach if state.staff and rig.is_diagonal_swing(hand) else 0.0
 	state.reach = rig.melee_reach(hand) + extra_reach
 	state.half_angle = rig.melee_half_angle(hand)
 	state.variant = rig.melee_variant(hand)
 	# Whether the piece in the main hand is swung with both: a two-handed
 	# overhead that kills is the one cut that takes a body in two.
-	state.two_handed = hand == "right" and rig.swings_two_handed()
+	state.two_handed = hand == "right" and not state.staff and rig.swings_two_handed()
 	state.side = 1.0 if rig.melee_variant(hand) == "diagonal_right" else -1.0
 	state.cut = 0.0
 	state.max_victims = _swing_victim_cap(hand)
@@ -883,6 +888,10 @@ func _on_melee_sweep(hand: String, previous_base: Vector3, previous_tip: Vector3
 	var state := _swing_state(hand)
 	if not _can_damage_melee(hand,state) or radius <= 0.0:
 		return
+	# Only a purchased reach bonus projects beyond the visible crown.
+	if state.staff_bonus > 0.0:
+		previous_tip += (previous_tip-previous_base).normalized()*float(state.staff_bonus)
+		current_tip += (current_tip-current_base).normalized()*float(state.staff_bonus)
 	_sweep_blade(hand,state,previous_base,previous_tip,current_base,current_tip,radius)
 	_lag_melee_strike(hand,state,current_base,current_tip,radius)
 
@@ -892,7 +901,7 @@ func _sweep_blade(hand: String, state: Dictionary, previous_base: Vector3, previ
 	# the body the cut was aimed at, so a cut thrown mid-roll resolves as the same
 	# front-arc cleave a diagonal cut uses. Without this the swing animates and
 	# touches nothing, which is worse than refusing the press.
-	if state.diagonal or (is_instance_valid(rig) and rig._roll_progress >= 0.0):
+	if state.diagonal or (not state.staff and is_instance_valid(rig) and rig._roll_progress >= 0.0):
 		_sweep_cleave(hand,state)
 		return
 	# Precision attacks still follow the blade. Daggers retain their short
@@ -927,6 +936,27 @@ func _sweep_blade(hand: String, state: Dictionary, previous_base: Vector3, previ
 		_sweep_capsule(space,hand,state,base_from,tip_from,base_to,tip_to,radius)
 		if not _can_damage_melee(hand,state):
 			return
+
+## World-only broad phase for the rig, including its chamber and recovery. The
+## capsule between the two mean endpoints, expanded by half the greater end's
+## travel, encloses the entire short step (including rotation and initial overlap).
+## World contact is independent of authority, victims and the damage window.
+func _staff_obstructed(a: Vector3, b: Vector3, c: Vector3, d: Vector3, radius: float) -> bool:
+	if not is_instance_valid(actor) or not actor.is_inside_tree():
+		return false
+	var start := (a+c)*0.5
+	var end := (b+d)*0.5
+	var axis := (end-start).normalized()
+	if axis.is_zero_approx():
+		return false
+	var tangent := axis.cross(Vector3.RIGHT if absf(axis.x) < 0.9 else Vector3.FORWARD).normalized()
+	_melee_shape.radius = radius+0.5*maxf(a.distance_to(c),b.distance_to(d))
+	_melee_shape.height = start.distance_to(end)+2.0*_melee_shape.radius
+	_melee_query.transform = Transform3D(Basis(tangent,axis,tangent.cross(axis)),(start+end)*0.5)
+	_melee_query.motion = Vector3.ZERO
+	_melee_query.collision_mask = 1
+	_melee_query.exclude = _swing_state("right").exclude
+	return not actor.get_world_3d().direct_space_state.intersect_shape(_melee_query,1).is_empty()
 
 func _sweep_cleave(hand: String, state: Dictionary) -> void:
 	# Sweep a body-height sector in the same direction and active interval as
@@ -1066,8 +1096,10 @@ func _sweep_capsule(space: PhysicsDirectSpaceState3D, hand: String, state: Dicti
 		_melee_sight_query.exclude = state.exclude
 		if not space.intersect_ray(_melee_sight_query).is_empty():
 			continue
-		var headshot := Hitbox.blade_headshot(unit,base_from,tip_from,radius) \
-			or Hitbox.blade_headshot(unit,base_to,tip_to,radius)
+		# A diagonal still pays one ordinary blow, just as it did in the
+		# assisted sector. Precision strokes keep the shared headshot rule.
+		var headshot: bool = not rig.is_diagonal_swing(hand) and (Hitbox.blade_headshot(unit,base_from,tip_from,radius) \
+			or Hitbox.blade_headshot(unit,base_to,tip_to,radius))
 		_resolve_melee_contact(hand,state,unit,hit.point,headshot)
 	if world_fraction < 1.0:
 		# An authored animation may continue beyond a wall; it must not resume
@@ -1079,7 +1111,7 @@ func _sweep_capsule(space: PhysicsDirectSpaceState3D, hand: String, state: Dicti
 ## and damage numbers behave exactly as they do for a present-time hit.
 func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vector3,
 		radius: float) -> void:
-	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not damage_enabled:
+	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not _can_damage_melee(hand,state):
 		return
 	var tick := lag_tick - lag_ticks
 	var space := actor.get_world_3d().direct_space_state
@@ -1513,6 +1545,10 @@ func _can_clash_with(unit: Node, target_combat) -> bool:
 	var other_rig = target_combat.rig
 	if not is_instance_valid(other_rig) or other_rig.weapon != "sword" \
 			or not other_rig.in_strike_window():
+		return false
+	# A staff uses the sword input mode, not the blade-on-blade bounce. Test
+	# both ends: which physics sample noticed the contact first is immaterial.
+	if rig.swing_weapon_class("right") == "staff" or other_rig.swing_weapon_class("right") == "staff":
 		return false
 	if rig.weapon != "sword" or not rig.in_strike_window():
 		return false

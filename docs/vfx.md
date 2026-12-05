@@ -78,6 +78,8 @@ wired).
   the emitter's `anim_speed_*`, so one sheet serves every size of flame.
 - **Atlas particles** set `particles_anim_*` to 4x4 with a random
   `anim_offset`, so a single burst carries embers, glints, ash and chips at once.
+  Each sheet shares one unit quad and material. Size, tint and colour ramp
+  belong to the emitter; a larger blast doesn't upload another quad.
 - **Smoke mixes; fire and sparks add.** Smoke that added light would look like
   fog lit from inside.
 - The imports keep **mipmaps on** and `detect_3d/compress_to=0`: a flipbook
@@ -139,10 +141,15 @@ the physics system remains responsible for moving the shot and finding contact.
 
 In the warband, the staff-head gather reads the runner's elapsed time and its
 first cue, follows `cast_origin()`, and disappears on release, cancellation or
-reset. Only the cue opens the seal. The missile carries its own travelling
-art; only a real contact leaves a mark, sized from that missile's blast radius.
-A pierce or bounce leaves a small splinter, not a second blast. The held beam
-stretches a thermal skin between its solved endpoints and caps only a wall.
+reset. Only a performed cue opens the seal. Bolts fly straight from the posed
+staff head to the reticle point. If the shaft crosses cover, the shot meets the
+near face instead of starting on the far side. The skin interpolates between
+swept positions and unfurls over the first three metres of travel instead of
+appearing behind the hand at full length. A ricochet starts a fresh wake;
+a guest cuts to the host's corrected line. Only a real contact leaves
+a mark, sized from that missile's blast radius. A pierce or bounce leaves a
+small splinter and a short chip sound, not a second blast. The held beam
+stretches between its solved endpoints and caps only a wall.
 Timed wards attach to the actual body state: mica-like shield panes, shale
 plates, drawn-in ink or copper feather pauldrons according to the skill.
 
@@ -159,11 +166,11 @@ the cast clock differs. The isolated cue lookbook cannot show flight or hits.
 
 | Cast | Frames to compare | What should read |
 | --- | --- | --- |
-| Fireball | Gather → flight → actual wall blast | A bright kernel leads one amber sleeve. At impact the kernel flattens against the face, then contracts while the ash spreads. |
-| Cinder Lance | Release → pierce → wall | The ruby shoulder and dark heel travel as one piece. A continuing hit chips the edge; the terminal sheds heavier glass. |
-| Bone Spear | Gather → flight → impact | Five overlapping ivory sections read as one long point. A continuing hit loses a barb; the terminal folds against the struck face. |
-| Grave Bloom | Flight → contact → +0.6 s | The seed compresses against the face, then the calyx splits. Curled petals frame the dark throat and pale anthers. |
-| Fire Ray | Wall → open air → wall → interrupt | One bright pulse runs down the jet. The weld vanishes in air and starts cold on recontact, without restarting the pulse. |
+| Fireball | Gather → flight → actual wall blast | A small leading ember draws out two unequal wakes. A low front spreads along the struck face, seen through gaps in the molten streaks. |
+| Cinder Lance | Release → pierce → wall | A ruby point trails two threads. A continuing hit leaves a short nick; a stop opens curved fractures. |
+| Bone Spear | Gather → flight → impact | An ivory point leads two swept tails. A continuing hit sheds a hooked sliver; a terminal hit plants the point and opens forked cuts. |
+| Grave Bloom | Flight → contact → +0.6 s | Silk trails a pointed seed. Roots spread from the fixed impact, and the calyx opens around a dark throat and pale anthers. |
+| Fire Ray | Wall → open air → wall → interrupt | A bright pulse runs down a narrow core. A shallow weld branches on the wall, vanishes in air and starts cold on recontact. |
 | Ember Ward | Gather → vest → expiration | Heat runs from wrist to shoulder through the copper plates. The open front keeps the target visible. |
 
 Retained ordinary and skill arrows use the victim's posed garment profiles, not
