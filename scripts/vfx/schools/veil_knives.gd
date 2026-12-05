@@ -15,8 +15,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	var id := str(definition.get("signature", definition.id))
 	if id == "backstab" and cue_name in ["blink", "reentry"]:
 		var opening := cue_name == "reentry"
-		var mesh := Atelier.mesh(&"veil_knives/peel" if opening else &"veil_knives/gather",
-			_mantle.bind(opening))
+		var mesh := Atelier.mesh(&"veil_knives/peel" if opening else &"veil_knives/gather")
 		var fit := _fitting(rig)
 		# Travel is known on departure only. Reentry's forward is facing,
 		# not velocity; don't blow the hem toward the target on that basis.
@@ -32,12 +31,12 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 		const ROLL := [-0.58, 0.81, -0.14]
 		var beat := clampi(index, 0, 2)
 		at.basis *= Basis(Vector3.BACK, ROLL[beat])
-		_impress(parent, at, Atelier.mesh(&"veil_knives/bellows", _bellows), PLEAT, 0.18 if beat < 2 else 0.22)
+		_impress(parent, at, Atelier.mesh(&"veil_knives/bellows"), PLEAT, 0.18 if beat < 2 else 0.22)
 	else:
 		if id == "backstab":
 			at.basis *= Basis(Vector3.BACK, -0.68)
 			at = at.scaled_local(Vector3(0.86, 0.84, 0.79))
-		_impress(parent, at, Atelier.mesh(&"veil_knives/intake", _intake), PUNCTURE, 0.23)
+		_impress(parent, at, Atelier.mesh(&"veil_knives/intake"), PUNCTURE, 0.23)
 
 static func _impress(parent: Node3D, at: Transform3D, mesh: Mesh, motif: int, life: float,
 		world_slip := Vector3.ZERO) -> void:

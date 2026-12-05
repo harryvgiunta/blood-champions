@@ -1,16 +1,15 @@
 extends RefCounted
 ## +Y is travel, or the struck normal. Only the ember and socket folds are
 ## dense fuel; exhaust and the expanding footprint leave the world visible.
+const Atelier := preload("res://scripts/vfx/atelier.gd")
 const Paint := preload("res://scripts/vfx/schools/solar_furnace.gdshader")
 const Gas := preload("res://scripts/vfx/schools/solar_gas.gdshader")
 const FlowMap := preload("res://assets/world/textures/terrain_noise.png")
-static var _wake: ArrayMesh
 static var _wake_paint: ShaderMaterial
-static var _runoff: ArrayMesh
 enum Beat { GATHER, RELEASE, FLIGHT, CONTACT, BURST }
 const BEATS := {&"gather": Beat.GATHER, &"release": Beat.RELEASE, &"flight": Beat.FLIGHT,
 	&"contact": Beat.CONTACT, &"burst": Beat.BURST}
-static var _meshes := {}
+const PAGES := [&"furnace/0", &"furnace/1", &"furnace/2", &"furnace/3", &"furnace/4"]
 static var _flight_paint: ShaderMaterial
 
 
@@ -19,9 +18,7 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	if not BEATS.has(stage):
 		return driven
 	var beat: int = BEATS[stage]
-	if not _meshes.has(beat):
-		_meshes[beat] = FurnaceSkin.new().bake(beat)
-	node.mesh = _meshes[beat]
+	node.mesh = Atelier.mesh(PAGES[beat])
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if beat == Beat.FLIGHT and _flight_paint != null:
 		node.material_override = _flight_paint
@@ -39,14 +36,7 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 		var flight := beat == Beat.FLIGHT
 		var veil := MeshInstance3D.new()
 		veil.name = "EntrainedWake" if flight else "RadialRunoff"
-		if flight:
-			if _wake == null:
-				_wake = FurnaceSkin.new().wake()
-			veil.mesh = _wake
-		else:
-			if _runoff == null:
-				_runoff = FurnaceSkin.new().runoff()
-			veil.mesh = _runoff
+		veil.mesh = Atelier.mesh(&"furnace/wake" if flight else &"furnace/runoff")
 		veil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var gas := _wake_paint if flight else null
 		if gas == null:

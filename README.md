@@ -379,6 +379,40 @@ For hair and beard review, `python tools/groom_lookbook.py` captures the dressed
 many of the last 240 frames missed the 60 and 30 Hz budgets. The call tree and
 renderer counters cover the shorter refresh interval. Close F12 for normal play.
 
+For **a single bad combat frame**, use the cold-cast gate rather than average FPS:
+
+```powershell
+python tools/cast_hitch.py --skills fireball fire_ray piercing_shot quick_cut
+```
+
+Each skill gets a fresh process and disposable saves. The replay presses **Play** on the
+first title draw, seats the host, and measures a real numbered cast into a live body at
+60 Hz, from the frame before the press through a second after the last hit or recovery.
+It repeats after the real cooldown. A missed hit, missing cue, or **any** cast frame over
+25 ms fails. `--baseline PATH` compares an imported project or PCK with the same driver;
+`--out DIR` keeps ordered timings, worst phase, damage, idle reference and Play-to-world
+time. First cast means first in the process, not a reset of the OS or driver disk cache.
+Use `--phases` in a separate diagnostic replay to distinguish physics work,
+cue calls, idle work and renderer submission within a slow interval.
+
+Two other replays separate steady play from loading a different floor:
+
+```powershell
+python tools/benchmark.py --via-play --runs 1 --hitch-ms 33.33 --output .runtime/playing.json
+python tools/benchmark.py --gates --runs 1 --hitch-ms 33.33 --output .runtime/gates.json
+```
+
+The first checks every measured frame in four areas. The second times the actual
+start portal, changed biome, retained ground, Pit gate and return to town. It gates
+**both** the slowest frame through activation and the slowest frame after it, not
+just how quickly the button returned. Use `--scopes` separately for diagnosis.
+Run wall-time tests serially on a quiet display; raw intervals are machine-specific.
+
+The town buildings and armory goods keep their finished meshes in the export. After
+changing their recipes, run `tools/bake_town_buildings.gd` and `tools/bake_armory_goods.gd`
+with `Godot --headless --path . --script res://tools/<baker>.gd`. Cast art and fitted
+hit surfaces have separate [bake commands](docs/vfx.md#2-the-painted-effects-textures).
+
 To compare builds, use the **same machine, window size, engine and display
 driver**. Import each project first, then run the same harness on both:
 
@@ -468,11 +502,20 @@ LODs; sparse pieces from the same formation atlas share local 32 m cell draws,
 including the pool rubble and cave-ins. Neither the walkable grid nor the
 encounter changes with the camera.
 
-The fixed plan and sealed wall/roof meshes now ship baked; only the chosen
-chamber's panels are loaded at entry. After editing the plan or rock recipe,
-run `Godot --headless --path . --script res://tools/bake_cave_plan.gd`.
-Append `-- --check` to compare the shipped cells, posts and panels (including
-their LOD buffers) against a fresh bake without overwriting them.
+The Hollow ships the fixed plan, height features and sealed chamber geometry
+baked. Only the selected chamber needs its floor mesh/contact patches, wall
+panels and formation draws; the draws reuse the kit's original textures. After
+changing the plan or cave recipe, regenerate in order with the imported project:
+
+```
+Godot --headless --path . --script res://tools/bake_cave_floors.gd
+Godot --headless --path . --script res://tools/bake_cave_plan.gd
+Godot --headless --path . --script res://tools/bake_cave_stands.gd
+```
+
+Append `-- --check` to compare each artifact with its recipe without writing
+it. The stand comparison includes dense poses, sparse vertex/LOD buffers and
+the posts and drip tips from the same growth stream.
 
 ## License
 

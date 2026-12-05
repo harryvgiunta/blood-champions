@@ -264,6 +264,9 @@ func _ready() -> void:
 	_body.name = "CloneBody"
 	add_child(_body)
 	rig = CloneRig.new()
+	# configure() dresses both authority and replica with the issued kit, including
+	# the bow/blade pair the brain can swap between. Don't construct the armoury.
+	rig.sparse_props = true
 	rig.name = "RangerRig"
 	_body.add_child(rig)
 	rig.set_ground_sampler(_floor_height)

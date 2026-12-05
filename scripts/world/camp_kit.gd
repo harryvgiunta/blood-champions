@@ -33,19 +33,41 @@ static var _prims: Dictionary = {}
 ## The camp's one material set: sun-bleached driftwood, damp twigs, dry brush,
 ## scraps of hide, bone, river stone and the ochre they daub on everything.
 static func materials() -> Dictionary:
-	if not _mats.is_empty():
-		return _mats
+	if _mats.is_empty():
+		_make_materials(Callable())
+	return _mats
+
+
+static func materials_paced(pace: Callable) -> Dictionary:
+	if _mats.is_empty():
+		await _make_materials(pace)
+	return _mats
+
+
+static func _make_materials(pace: Callable) -> void:
 	var m: Dictionary = {}
 	m["drift"] = TextureLibrary.building_material("wood", Color("a89e8a"))
 	m["drift_dark"] = TextureLibrary.building_material("wood", Color("857b68"))
+	if pace.is_valid():
+		await pace.call()
 	m["twig"] = TextureLibrary.building_material("timber", Color("9a8054"))
 	m["twig_dark"] = TextureLibrary.building_material("timber", Color("6f5b40"))
+	if pace.is_valid():
+		await pace.call()
 	m["bark"] = TextureLibrary.bark_material_tinted("bark_dead", Color("6f6653"))
+	if pace.is_valid():
+		await pace.call()
 	m["thatch"] = TextureLibrary.building_material("thatch", Color("b59a63"))
 	m["thatch_dark"] = TextureLibrary.building_material("thatch", Color("7f6b45"))
+	if pace.is_valid():
+		await pace.call()
 	m["hide"] = TextureLibrary.building_material("hide", Color("a8875f"))
 	m["hide_dark"] = TextureLibrary.building_material("hide", Color("7c6144"))
+	if pace.is_valid():
+		await pace.call()
 	m["bone"] = TextureLibrary.building_material("bone", Color("b6ab8d"))
+	if pace.is_valid():
+		await pace.call()
 	m["stone"] = TextureLibrary.granite_material(Color("8a8070"))
 	m["boulder_stone"] = TextureLibrary.boulder_material(Color("b6b2a6"))
 	m["ash"] = Geo.material(Color("2f2925"), 0.0, 0.96)
@@ -59,8 +81,8 @@ static func materials() -> Dictionary:
 	m["ember"] = _glow(Color("ff8a3c"), Color("ff5a12"), 1.5)
 	m["fire_core"] = _glow(Color("ff9a4a"), Color("ff6a1c"), 1.15)
 	m["flame"] = TextureLibrary.flame_material()
-	_mats = m
-	return m
+	if _mats.is_empty():
+		_mats = m
 
 
 static func _glow(albedo: Color, emission: Color, energy: float) -> StandardMaterial3D:

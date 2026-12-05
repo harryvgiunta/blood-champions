@@ -1,17 +1,17 @@
 extends RefCounted
-## Cached, indexed strokes for school-specific meshes. Geometry is built on
-## first use only. Each school owns its pigment, shape, pose and optical motion.
-static var _meshes: Dictionary[StringName, ArrayMesh] = {}
+## The shared vertex data is resident before the first live cue. No gameplay
+## lookup may run a sculptor, perform I/O or generate an upload from arrays.
+const BANK := preload("res://assets/vfx/cast_meshes.res")
+static var _meshes: Dictionary = BANK.get_meta(&"meshes")
 
-static func mesh(key: StringName, draw: Callable) -> ArrayMesh:
-	var ready: ArrayMesh = _meshes.get(key)
-	if ready != null:
-		return ready
+static func mesh(key: StringName) -> ArrayMesh:
+	return _meshes[key]
+
+## Offline only: tools/bake_cast_meshes.gd serializes each finished stroke.
+static func sculpt(draw: Callable) -> ArrayMesh:
 	var pen := Pen.new()
 	draw.call(pen)
-	var surface := pen.finish()
-	_meshes[key] = surface
-	return surface
+	return pen.finish()
 
 ## A finite, world-placed impression. Never move the caster, run a collision
 ## query or invent a contact. Only the caller-supplied private paint is clocked.

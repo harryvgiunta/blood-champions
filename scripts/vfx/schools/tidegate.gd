@@ -43,7 +43,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	material.set_shader_parameter(&"hub", Vector2(hub.x, hub.z))
 	material.set_shader_parameter(&"reach", reach)
 	material.set_shader_parameter(&"half_arc", deg_to_rad(clampf(float(effect.get("arc_degrees", 130.0)), 24.0, 156.0)) * 0.5)
-	var mark := Atelier.flash(parent, Transform3D(booked, hinge), Atelier.mesh(&"tidegate/sluice", _gate), material, 0.58)
+	var mark := Atelier.flash(parent, Transform3D(booked, hinge), Atelier.mesh(&"tidegate/sluice"), material, 0.58)
 	mark.extra_cull_margin = reach + radius
 
 # Radius 1 on the construction drawing is the booked front, not one metre.

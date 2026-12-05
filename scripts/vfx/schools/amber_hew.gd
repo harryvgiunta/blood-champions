@@ -47,7 +47,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	mat.set_shader_parameter(&"wrist", wrist)
 	mat.set_shader_parameter(&"reach", radius)
 	mat.set_shader_parameter(&"edge_y", clampf(edge.y, .40, 1.90))
-	var mark := Atelier.flash(parent, at, Atelier.mesh(&"amber_hew/hewn_fan", _hewn_fan), mat, .43)
+	var mark := Atelier.flash(parent, at, Atelier.mesh(&"amber_hew/hewn_fan"), mat, .43)
 	var span := radius + wrist.length() + .80
 	mark.custom_aabb = AABB(-Vector3.ONE * span, Vector3.ONE * span * 2.0)
 

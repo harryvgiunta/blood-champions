@@ -28,6 +28,7 @@ const Rock = preload("res://scripts/world/cave_rock.gd")
 const CampDressing = preload("res://scripts/warband/camp_dressing.gd")
 const VillageKit = preload("res://scripts/world/village_kit.gd")
 const TextureLibrary = preload("res://scripts/world/texture_library.gd")
+const FormationData = preload("res://scripts/world/cave_formation_data.gd")
 
 ## The fungus each area grows: the colour its gills glow and the light it gives.
 const FUNGUS := {
@@ -175,16 +176,36 @@ class FormationStand:
 			types[mesh] = [] as Array[Transform3D]
 		types[mesh].append(at)
 
-	func include_stand(other: FormationStand) -> void:
+	func include_stand(other: FormationStand, pace: Callable) -> bool:
 		for cell in other.cells:
 			for mesh: Mesh in other.cells[cell]:
 				for at: Transform3D in other.cells[cell][mesh]:
 					add(mesh, at, other.material)
+				if pace.is_valid() and not await pace.call(): return false
+		return true
 
-	func plant(host: Node3D) -> void:
+	static func _root(host: Node3D) -> Node3D:
 		var root := Node3D.new()
 		root.name = "Formations"
 		host.add_child(root)
+		return root
+
+	func plant(host: Node3D, pace := Callable()) -> bool:
+		var root := _root(host)
+		return await visit_groups(_instances.bind(root, material), _atlas.bind(root, material), pace)
+
+	static func mount(host: Node3D, data: FormationData, paint: Material, pace := Callable()) -> bool:
+		var root := _root(host)
+		for draw in data.draws:
+			if draw.has("cell"):
+				_atlas(draw.cell, draw.mesh, root, paint)
+			else:
+				_instances(CaveKit.formation(draw.piece), draw.poses, root, paint)
+			if pace.is_valid() and not await pace.call(): return false
+		return true
+
+	## One partition/order for both the source path and the offline writer.
+	func visit_groups(instances: Callable, atlas: Callable, pace := Callable()) -> bool:
 		for cell in cells:
 			var types := cells[cell]
 			var sparse: Array[Mesh] = []
@@ -193,27 +214,37 @@ class FormationStand:
 				if poses.size() <= 3 and AtlasBatch.can_pack(mesh, poses):
 					sparse.append(mesh)
 				else:
-					_instances(root, mesh, poses)
+					instances.call(mesh, poses)
+					if pace.is_valid() and not await pace.call(): return false
 			if sparse.size() == 1:
-				_instances(root, sparse[0], types[sparse[0]])
+				instances.call(sparse[0], types[sparse[0]])
 			elif not sparse.is_empty():
 				var batch := AtlasBatch.new()
 				for mesh in sparse:
 					for at: Transform3D in types[mesh]:
 						batch.add(mesh, at)
-				var holder := MeshInstance3D.new()
-				holder.name = "Atlas_%d_%d" % [cell.x, cell.y]
-				holder.mesh = batch.build()
-				holder.material_override = material
-				holder.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				root.add_child(holder)
+						if pace.is_valid() and not await pace.call(): return false
+				var atlas_mesh := await batch.build(pace)
+				if atlas_mesh == null: return false
+				atlas.call(cell, atlas_mesh)
+			if pace.is_valid() and not await pace.call(): return false
+		return true
 
-	func _instances(root: Node3D, mesh: Mesh, poses: Array[Transform3D]) -> void:
+	static func _atlas(cell: Vector2i, mesh: ArrayMesh, root: Node3D, paint: Material) -> void:
+		var holder := MeshInstance3D.new()
+		holder.name = "Atlas_%d_%d" % [cell.x, cell.y]
+		holder.mesh = mesh
+		holder.material_override = paint
+		holder.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(holder)
+
+	# Nested pose lists in a serialized draw dictionary load as plain Arrays.
+	static func _instances(mesh: Mesh, poses: Array, root: Node3D, paint: Material) -> void:
 		if poses.size() == 1:
 			var single := MeshInstance3D.new()
 			single.mesh = mesh
 			single.transform = poses[0]
-			single.material_override = material
+			single.material_override = paint
 			single.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(single)
 			return
@@ -221,7 +252,7 @@ class FormationStand:
 		multi.transform_format = MultiMesh.TRANSFORM_3D
 		multi.mesh = mesh
 		multi.instance_count = poses.size()
-		var bounds := poses[0] * mesh.get_aabb()
+		var bounds: AABB = poses[0] * mesh.get_aabb()
 		for i in poses.size():
 			multi.set_instance_transform(i, poses[i])
 			bounds = bounds.merge(poses[i] * mesh.get_aabb())
@@ -229,7 +260,7 @@ class FormationStand:
 		var holder := MultiMeshInstance3D.new()
 		holder.name = mesh.resource_name
 		holder.multimesh = multi
-		holder.material_override = material
+		holder.material_override = paint
 		holder.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(holder)
 
@@ -251,7 +282,8 @@ class FormationStand:
 ## a room that is built on its own instead of as one hall of the floor plan. What
 ## still grows in it is the room's own growth - the same pieces, in the same places,
 ## as the room in the plan below - because the cave is the same cave.
-static func dress_room(node: Node3D, index: int, formations: FormationStand, sealed: bool = false) -> void:
+static func dress_room(node: Node3D, index: int, formations: FormationStand, sealed: bool = false,
+		prepared: FormationData = null, pace := Callable()) -> bool:
 	var area := str(Layout.ROOMS[index]["area"])
 	var parent := node
 	for panel in Rock.skin(index, sealed):
@@ -263,17 +295,28 @@ static func dress_room(node: Node3D, index: int, formations: FormationStand, sea
 		parent.add_child(skin)
 		if parent == node:
 			parent = skin
-	var grown := _grow(index)
-	formations.include_stand(grown["kit"])
+		if pace.is_valid() and not await pace.call(): return false
+	var stops: Array
+	var tips: Array
+	if prepared != null:
+		stops = prepared.stops
+		tips = prepared.tips
+	else:
+		var grown := _grow(index)
+		if not await formations.include_stand(grown["kit"], pace): return false
+		stops = grown["stops"]
+		tips = grown["tips"]
 	var solids := StaticBody3D.new()
 	solids.name = "RockSolids"
 	solids.collision_layer = 1
 	solids.collision_mask = 0
 	node.add_child(solids)
-	for stop in grown["stops"]:
+	for stop in stops:
 		_cylinder(solids, stop[0], float(stop[1]), float(stop[2]))
+		if pace.is_valid() and not await pace.call(): return false
 	if float(CaveKit.AREAS.get(area, {}).get("wet", 0.0)) >= 0.3:
-		_drips(node, grown["tips"], index)
+		_drips(node, tips, index)
+	return true
 
 
 ## What grows in a room that stops a body: `[at, radius, tall]` per piece, in the
@@ -286,21 +329,29 @@ static func grown_stops(index: int) -> Array:
 ## What grows in a room, from its own seed: the instance groups, the `[at,
 ## radius, tall]` of each solid piece, and the tips water drips from.
 static func _grow(index: int) -> Dictionary:
+	if not _grown.has(index):
+		prepare_growth(index, Callable())
+	return _grown[index]
+
+
+## Publish only a complete stand. A cancelled chamber leaves no partial recipe
+## in the shared cache, and every resumed loop retains its own RNG stream.
+static func prepare_growth(index: int, pace: Callable) -> bool:
 	if _grown.has(index):
-		return _grown[index]
+		return true
 	var area := str(Layout.ROOMS[index]["area"])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = GROWTH_SEED + index * 7919
 	var grown := {"kit": FormationStand.new(), "material": CaveKit.formation_material(area),
 		"stops": [], "clear": _clearings(index), "tips": []}
 	var style: Dictionary = FORMATIONS.get(area, FORMATIONS["mouth"])
-	_roof_rock(grown, index, style, rng)
-	_wall_rock(grown, index, style, rng)
-	_floor_rock(grown, index, style, rng)
+	if not await _roof_rock(grown, index, style, rng, pace): return false
+	if not await _wall_rock(grown, index, style, rng, pace): return false
+	if not await _floor_rock(grown, index, style, rng, pace): return false
 	_wall_folds(grown, index)
 	var out := {"kit": grown["kit"], "stops": grown["stops"], "tips": grown["tips"]}
 	_grown[index] = out
-	return out
+	return true
 
 
 ## Two banks of fallen sheets, one long and the other broken short. Most of
@@ -396,7 +447,7 @@ static func _near_rope(at: Vector2, reach: float) -> bool:
 
 ## Stalactite clusters over the whole roof, every tip above `HEADROOM`, and in a
 ## hall curtains hung along the wall heads.
-static func _roof_rock(grown: Dictionary, index: int, style: Dictionary, rng: RandomNumberGenerator) -> void:
+static func _roof_rock(grown: Dictionary, index: int, style: Dictionary, rng: RandomNumberGenerator, pace: Callable) -> bool:
 	var room: Dictionary = Layout.ROOMS[index]
 	var rect: Rect2 = room["rect"]
 	var tunnel := bool(room.get("tunnel", false))
@@ -405,6 +456,7 @@ static func _roof_rock(grown: Dictionary, index: int, style: Dictionary, rng: Ra
 	var material: Material = grown["material"]
 	var clusters := int(round(rect.get_area() * float(style["roof"]) / 10.0 * (0.6 if tunnel else 1.0)))
 	for cluster in clusters:
+		if cluster % 8 == 0 and pace.is_valid() and not await pace.call(): return false
 		var centre := Vector2(rng.randf_range(rect.position.x + 0.6, rect.end.x - 0.6),
 			rng.randf_range(rect.position.y + 0.6, rect.end.y - 0.6))
 		if _near_rope(centre, 2.4):
@@ -439,7 +491,7 @@ static func _roof_rock(grown: Dictionary, index: int, style: Dictionary, rng: Ra
 			if k == 0:
 				(grown["tips"] as Array).append(socket - Vector3.UP * float(HANG[piece]) * drop)
 	if tunnel:
-		return
+		return true
 	var runs: Array = Rock.wall_runs(index)
 	var metres := 0.0
 	for run in runs:
@@ -466,11 +518,12 @@ static func _roof_rock(grown: Dictionary, index: int, style: Dictionary, rng: Ra
 		var across := Vector3(tangent.x, 0.0, tangent.y)
 		var basis := Basis(across, Vector3.UP, across.cross(Vector3.UP)).scaled_local(Vector3.ONE * size)
 		kit.add(CaveKit.formation("Curtain"), Transform3D(basis, Vector3(at.x, roof + 0.18, at.y)), material)
+	return true
 
 
 ## Along every wall foot: a piece every couple of metres by the area's odds, and a
 ## cluster in each of a hall's own corners.
-static func _wall_rock(grown: Dictionary, index: int, style: Dictionary, rng: RandomNumberGenerator) -> void:
+static func _wall_rock(grown: Dictionary, index: int, style: Dictionary, rng: RandomNumberGenerator, pace: Callable) -> bool:
 	var tunnel := bool(Layout.ROOMS[index].get("tunnel", false))
 	var weights := {"spires": float(style["spires"]), "flowstone": float(style["flowstone"]),
 		"breakdown": float(style["breakdown"]), "talus": float(style["talus"])}
@@ -493,6 +546,8 @@ static func _wall_rock(grown: Dictionary, index: int, style: Dictionary, rng: Ra
 			if not corner and rng.randf() < float(style["wall"]) * (0.7 if tunnel else 1.0):
 				_wall_piece(grown, index, sample, _pick(weights, rng), rng)
 			s += step * rng.randf_range(0.7, 1.35)
+			if pace.is_valid() and not await pace.call(): return false
+	return true
 
 
 static func _pick(weights: Dictionary, rng: RandomNumberGenerator) -> String:
@@ -574,19 +629,20 @@ static func _wall_piece(grown: Dictionary, index: int, sample: Dictionary, kind:
 ## lower - with the wet flowstone the water leaves banked at its foot. A stand
 ## taller than a knee stops bodies; a snub of stone
 ## stops nobody. Ways out keep their middle clear: a passage is not a hall.
-static func _floor_rock(grown: Dictionary, index: int, style: Dictionary, rng: RandomNumberGenerator) -> void:
+static func _floor_rock(grown: Dictionary, index: int, style: Dictionary, rng: RandomNumberGenerator, pace: Callable) -> bool:
 	var room: Dictionary = Layout.ROOMS[index]
 	var rect: Rect2 = room["rect"]
 	if bool(room.get("tunnel", false)):
-		return
+		return true
 	var stands := int(round(rect.get_area() * float(style.get("floor", 0.0)) / 10.0))
 	var inner := rect.grow(-2.8)
 	if stands <= 0 or inner.size.x < 1.8 or inner.size.y < 1.8:
-		return
+		return true
 	var kit: FormationStand = grown["kit"]
 	var material: Material = grown["material"]
 	var pieces := ["StalagmiteSquat", "StalagmiteStump", "StalagmiteTall"]
 	for stand in stands:
+		if stand % 8 == 0 and pace.is_valid() and not await pace.call(): return false
 		var at := Vector2(rng.randf_range(inner.position.x, inner.end.x),
 			rng.randf_range(inner.position.y, inner.end.y))
 		if _near_rope(at, 2.6) or not _is_clear(grown["clear"], at, 1.3):
@@ -607,6 +663,7 @@ static func _floor_rock(grown: Dictionary, index: int, style: Dictionary, rng: R
 				Vector3.ONE * main * rng.randf_range(0.75, 1.15))
 			kit.add(CaveKit.formation("Flowstone"), Transform3D(across,
 				_at_ground(at) - Vector3(0.0, 0.03, 0.0)), material)
+	return true
 
 
 ## A hall's own corner: a stand of dripstone round a tall spire, flowstone banked

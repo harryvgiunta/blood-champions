@@ -20,23 +20,23 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	match stage:
 		&"gather":
 			beat = Beat.GATHER
-			node.mesh = Atelier.mesh(&"orrery_seed/cradle", _cradle)
+			node.mesh = Atelier.mesh(&"orrery_seed/cradle")
 			node.custom_aabb = AABB(Vector3.ONE * -0.90, Vector3.ONE * 1.80)
 		&"release":
 			beat = Beat.RELEASE
-			node.mesh = Atelier.mesh(&"orrery_seed/escape", _escape)
+			node.mesh = Atelier.mesh(&"orrery_seed/escape")
 			node.custom_aabb = AABB(Vector3.ONE * -1.0, Vector3.ONE * 2.0)
 		&"flight":
 			beat = Beat.FLIGHT
-			node.mesh = Atelier.mesh(&"orrery_seed/traveller", _traveller)
+			node.mesh = Atelier.mesh(&"orrery_seed/traveller")
 			node.custom_aabb = AABB(Vector3(-0.60, -2.90, -0.60), Vector3(1.20, 2.91, 1.20))
 		&"contact":
 			beat = Beat.CONTACT
-			node.mesh = Atelier.mesh(&"orrery_seed/pallet", _nick)
+			node.mesh = Atelier.mesh(&"orrery_seed/pallet")
 			node.custom_aabb = AABB(Vector3(-0.40, -0.05, -0.40), Vector3(0.80, 0.47, 0.80))
 		&"burst":
 			beat = Beat.BURST
-			node.mesh = Atelier.mesh(&"orrery_seed/astrolabe", _rosette)
+			node.mesh = Atelier.mesh(&"orrery_seed/astrolabe")
 			node.custom_aabb = AABB(Vector3(-1.0, 0.0, -1.0), Vector3(2.0, 0.30, 2.0))
 		_:
 			return driven

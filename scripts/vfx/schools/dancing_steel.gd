@@ -3,6 +3,7 @@ extends RefCounted
 ## the material, sockets and clock belong to the single performed beat.
 const Atelier := preload("res://scripts/vfx/atelier.gd")
 const AIR := preload("res://scripts/vfx/schools/dancing_steel.gdshader")
+const FOLD_KEYS := [&"dancing_steel/fold_0", &"dancing_steel/fold_1", &"dancing_steel/fold_2"]
 
 static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: String,
 		index: int, forward: Vector3, _aim: Vector3) -> void:
@@ -30,7 +31,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 				wake.source = rig
 				wake.travel_time = float(definition["travel_seconds"])
 				wake.ink = mat
-				wake.mesh = Atelier.mesh(&"dancing_steel/shoulder_banks", _banks)
+				wake.mesh = Atelier.mesh(&"dancing_steel/shoulder_banks")
 				wake.material_override = mat
 				wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				wake.extra_cull_margin = float(effect["dash_distance"]) + 1.6
@@ -45,7 +46,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 				at.origin = right + blade * 0.28
 				mat.set_shader_parameter(&"stroke", 1)
 				mat.set_shader_parameter(&"fall_axis", at.basis.inverse() * Vector3.DOWN)
-				surface = Atelier.mesh(&"dancing_steel/thrust_spill", _spill)
+				surface = Atelier.mesh(&"dancing_steel/thrust_spill")
 				span = minf(span, 0.29)
 		"spin_slash":
 			var tip := _tip(rig, "right", right, forward)
@@ -58,9 +59,9 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 			at.basis = at.basis.scaled_local(Vector3(reach / 2.9, 1, reach / 2.9))
 			mat.set_shader_parameter(&"stroke", 2)
 			if cue_name == "wind":
-				surface = Atelier.mesh(&"dancing_steel/loaded_lip", _roller.bind(true))
+				surface = Atelier.mesh(&"dancing_steel/loaded_lip")
 			elif cue_name == "ring":
-				surface = Atelier.mesh(&"dancing_steel/breaker", _roller.bind(false))
+				surface = Atelier.mesh(&"dancing_steel/breaker")
 				span += 0.11 # Free spin-down of displaced dust, not another sector hit.
 		"three_strike":
 			if cue_name == "wave":
@@ -75,8 +76,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 				mat.set_shader_parameter(&"stroke", 3)
 				mat.set_shader_parameter(&"reach", reach / 2.4)
 				mat.set_shader_parameter(&"sector", deg_to_rad(float(effect["arc_degrees"]) * 0.5))
-				surface = Atelier.mesh(StringName("dancing_steel/fold_%d" % index),
-					_fold.bind(index, side, float(effect["wave_scales"][index])))
+				surface = Atelier.mesh(FOLD_KEYS[index])
 	if surface != null:
 		var mark := Atelier.flash(parent, at, surface, mat, span)
 		mark.extra_cull_margin = reach + 0.6

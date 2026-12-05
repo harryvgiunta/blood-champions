@@ -10,6 +10,11 @@ const Geo = preload("res://scripts/geo.gd")
 ## Which kinds are not steel by default. The catalog's `index` is the key, so a
 ## club is a club because it is item index 3, not because a caller said so.
 const NATURAL_FAMILY := {3: "club", 4: "branch", 5: "axe", 6: "spear"}
+## A Model node belongs to one blade (including instance material overrides).
+## Its baked surfaces are immutable and identical across hands and missiles.
+## Replica missiles can specify a length; bound the cache of distinct fits.
+const CACHE_LIMIT := 32
+static var _meshes: Dictionary[Array, Mesh] = {}
 var blade_length := 0.8
 var sword_kind := 0
 var skin := ""
@@ -29,8 +34,7 @@ func set_skin(value: String) -> void:
 	_build()
 
 
-## The altar's record of this copy, pushed by the rig that draws it. Only a change
-## of rung rebuilds the blade.
+## Discard the previous model and its per-copy attachments on a skin change.
 func _clear() -> void:
 	for child in get_children():
 		remove_child(child)
@@ -42,6 +46,15 @@ func _build() -> void:
 	var family := skin
 	if family.is_empty():
 		family = str(NATURAL_FAMILY.get(sword_kind, ""))
+	var key := [family, sword_kind, blade_length]
+	var cached: Mesh = _meshes.get(key)
+	if cached != null:
+		var view := MeshInstance3D.new()
+		view.name = "Model"
+		view.mesh = cached
+		add_child(view)
+		contact_tip_z = maxf(cached.get_aabb().position.z, -0.09 - blade_length)
+		return
 	match family:
 		"makeshift":
 			_build_makeshift()
@@ -59,6 +72,9 @@ func _build() -> void:
 	# surface per material, the whole blade is four or five. Nothing on a held
 	# blade moves on its own, so nothing is lost but the draws.
 	var model := Geo.bake_parts(self)
+	if _meshes.size() >= CACHE_LIMIT:
+		_meshes.erase(_meshes.keys()[0])
+	_meshes[key] = model.mesh
 	contact_tip_z = maxf(model.get_aabb().position.z,-0.09-blade_length)
 
 

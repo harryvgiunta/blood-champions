@@ -13,6 +13,8 @@ extends RefCounted
 ## parent, or one world-wide field by leaving it at the origin.
 
 const MAX_ATTEMPTS_PER_INSTANCE := 8
+const _ATTEMPT_SLICE := 64
+const _PARTITION_SLICE := 128
 const SLOPE_SAMPLE := 0.65
 ## A grass clump is four bent cards: a wider, softer tuft than three flat boards,
 ## and lit by the shader as a mound rather than as planes.
@@ -28,6 +30,15 @@ const GRASS_BEND := 0.42
 ## shape, and `reserved`, height and slope still reject.
 static func build(parent: Node3D, style: WorldStyle, ground: Callable, reserved: Callable, seed: int,
 		sampler: Callable = Callable()) -> Dictionary:
+	# With no pace callback the shared builder never suspends. Dynamic dispatch
+	# keeps this entry point synchronous for typed GDScript callers.
+	return build_paced.call(parent, style, ground, reserved, seed, sampler, Callable())
+
+
+## As build(), but await pace() at work boundaries. False cancels and returns
+## an empty dictionary; the caller owns any chunks already under parent.
+static func build_paced(parent: Node3D, style: WorldStyle, ground: Callable, reserved: Callable, seed: int,
+		sampler: Callable, pace: Callable = Callable()) -> Dictionary:
 	var counts := {"grass": 0, "flowers": 0, "ferns": 0, "chunks": 0}
 	if parent == null or style == null or not ground.is_valid():
 		return counts
@@ -39,13 +50,17 @@ static func build(parent: Node3D, style: WorldStyle, ground: Callable, reserved:
 	var center := Vector2(placement.origin.x, placement.origin.z)
 
 	var grass_cfg: Dictionary = style.grass
-	var grass_instances := _collect(rng, grass_cfg, center, ground, reserved, sampler, local)
+	var grass_instances: Array[Dictionary] = []
+	if not await _collect_into(grass_instances, rng, grass_cfg, center, ground, reserved, sampler, local, pace):
+		return {}
 	if not grass_instances.is_empty():
 		var variant_count := maxi(1, int(grass_cfg.get("clump_variants", 3)))
 		var variant_instances: Array = []
 		for variant in range(variant_count):
 			variant_instances.append([] as Array[Dictionary])
 		for index in range(grass_instances.size()):
+			if index % _PARTITION_SLICE == 0 and pace.is_valid() and not await pace.call():
+				return {}
 			(variant_instances[index % variant_count] as Array[Dictionary]).append(grass_instances[index])
 		var range_end := float(grass_cfg.get("range", 72.0))
 		var material := _fading_material(TextureLibrary.grass_material(), String(grass_cfg.get("texture", "grass_meadow")), range_end)
@@ -54,32 +69,51 @@ static func build(parent: Node3D, style: WorldStyle, ground: Callable, reserved:
 			var instances: Array[Dictionary] = variant_instances[variant]
 			if instances.is_empty():
 				continue
+			if pace.is_valid() and not await pace.call():
+				return {}
 			var mesh := _clump_mesh(String(grass_cfg.get("texture", "grass_meadow")), variant,
 				GRASS_CARDS, 0.55, 0.52, 0.12, GRASS_BEND)
-			counts["chunks"] += WorldScatter.batch(parent, "Grass_%d" % variant, mesh, material,
-				instances, chunk_size, {"visible_end": range_end, "cast_shadow": false})
+			var built := await WorldScatter.batch_paced(parent, "Grass_%d" % variant, mesh, material,
+				instances, chunk_size, {"visible_end": range_end, "cast_shadow": false}, pace)
+			if built < 0:
+				return {}
+			counts["chunks"] += built
 		counts["grass"] = grass_instances.size()
 
 	var flowers_cfg: Dictionary = style.ground_cover.get("flowers", {})
-	var flower_instances := _collect(rng, flowers_cfg, center, ground, reserved, sampler, local)
+	var flower_instances: Array[Dictionary] = []
+	if not await _collect_into(flower_instances, rng, flowers_cfg, center, ground, reserved, sampler, local, pace):
+		return {}
 	if not flower_instances.is_empty():
+		if pace.is_valid() and not await pace.call():
+			return {}
 		var range_end := float(flowers_cfg.get("range", 60.0))
 		var material := _fading_material(TextureLibrary.flower_material(), String(flowers_cfg.get("texture", "flowers")), range_end)
 		var mesh := _clump_mesh(String(flowers_cfg.get("texture", "flowers")), 0, 3, 0.36, 0.4, 0.18)
-		counts["chunks"] += WorldScatter.batch(parent, "Flowers", mesh, material,
+		var built := await WorldScatter.batch_paced(parent, "Flowers", mesh, material,
 			flower_instances, float(flowers_cfg.get("chunk_size", 16.0)),
-			{"visible_end": range_end, "cast_shadow": false})
+			{"visible_end": range_end, "cast_shadow": false}, pace)
+		if built < 0:
+			return {}
+		counts["chunks"] += built
 		counts["flowers"] = flower_instances.size()
 
 	var fern_cfg: Dictionary = style.ground_cover.get("ferns", {})
-	var fern_instances := _collect(rng, fern_cfg, center, ground, reserved, sampler, local)
+	var fern_instances: Array[Dictionary] = []
+	if not await _collect_into(fern_instances, rng, fern_cfg, center, ground, reserved, sampler, local, pace):
+		return {}
 	if not fern_instances.is_empty():
+		if pace.is_valid() and not await pace.call():
+			return {}
 		var range_end := float(fern_cfg.get("range", 54.0))
 		var material := _fading_material(TextureLibrary.fern_material(), String(fern_cfg.get("texture", "fern")), range_end)
 		var mesh := _clump_mesh(String(fern_cfg.get("texture", "fern")), 1, 3, 0.95, 0.5, 0.85)
-		counts["chunks"] += WorldScatter.batch(parent, "Ferns", mesh, material,
+		var built := await WorldScatter.batch_paced(parent, "Ferns", mesh, material,
 			fern_instances, float(fern_cfg.get("chunk_size", 16.0)),
-			{"visible_end": range_end, "cast_shadow": false})
+			{"visible_end": range_end, "cast_shadow": false}, pace)
+		if built < 0:
+			return {}
+		counts["chunks"] += built
 		counts["ferns"] = fern_instances.size()
 
 	return counts
@@ -107,9 +141,16 @@ static func for_area(style: WorldStyle, area: float) -> WorldStyle:
 static func _collect(rng: RandomNumberGenerator, cfg: Dictionary, center: Vector2,
 		ground: Callable, reserved: Callable, sampler: Callable, local: Transform3D) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
+	_collect_into.call(result, rng, cfg, center, ground, reserved, sampler, local, Callable())
+	return result
+
+
+static func _collect_into(result: Array[Dictionary], rng: RandomNumberGenerator, cfg: Dictionary,
+		center: Vector2, ground: Callable, reserved: Callable, sampler: Callable, local: Transform3D,
+		pace: Callable) -> bool:
 	var target := int(cfg.get("count", 0))
 	if target <= 0:
-		return result
+		return true
 	var radius := maxf(1.0, float(cfg.get("radius", 110.0)))
 	var tints: Array = cfg.get("tints", [])
 	var shade_tint: Color = cfg.get("shade_tint", Color("6f8b4e"))
@@ -117,9 +158,12 @@ static func _collect(rng: RandomNumberGenerator, cfg: Dictionary, center: Vector
 	var falloff: Vector2 = cfg.get("density_falloff", Vector2(1.0, 0.55))
 	var max_slope := float(cfg.get("max_slope", 30.0))
 	var height_range: Vector2 = cfg.get("height_range", Vector2(-1000.0, 4000.0))
-	var attempts := target * MAX_ATTEMPTS_PER_INSTANCE
-	while result.size() < target and attempts > 0:
-		attempts -= 1
+	for attempt in range(target * MAX_ATTEMPTS_PER_INSTANCE):
+		if result.size() >= target:
+			break
+		# Count attempts, not accepts: a fully reserved field still yields.
+		if attempt % _ATTEMPT_SLICE == 0 and pace.is_valid() and not await pace.call():
+			return false
 		var point: Vector2
 		# Normalised radial distance: denser near the build centre, thinner out
 		# at world edge. Scenes tune this with `density_falloff`.
@@ -141,7 +185,9 @@ static func _collect(rng: RandomNumberGenerator, cfg: Dictionary, center: Vector
 		var density := lerpf(falloff.x, falloff.y, smoothstep(0.35, 1.0, radial))
 		if rng.randf() > density:
 			continue
-		if _slope_degrees(ground, point) > max_slope:
+		# The steepest possible sample (including a missing neighbour) is 90°.
+		# A caller accepting that slope only needs the placement probe above.
+		if max_slope < 90.0 and _slope_degrees(ground, point) > max_slope:
 			continue
 		var tint := Color.WHITE
 		if not tints.is_empty():
@@ -156,7 +202,7 @@ static func _collect(rng: RandomNumberGenerator, cfg: Dictionary, center: Vector
 			"transform": local * Transform3D(basis, position),
 			"color": tint,
 		})
-	return result
+	return true
 
 
 static func _slope_degrees(ground: Callable, point: Vector2) -> float:

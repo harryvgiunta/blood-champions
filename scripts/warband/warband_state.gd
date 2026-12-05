@@ -184,7 +184,7 @@ func gold() -> int:
 	return int(state.credits) if state != null else 0
 
 ## False (and nothing spent) when the purse cannot cover it.
-func spend_gold(amount: int) -> bool:
+func spend_gold(amount: int, combat_receipt: bool = false) -> bool:
 	if amount <= 0:
 		return true
 	if lent:
@@ -192,15 +192,23 @@ func spend_gold(amount: int) -> bool:
 	var state := get_node_or_null("/root/PlayerState")
 	if state == null or int(state.credits) < amount:
 		return false
-	state.add_credits(-amount)
+	state.add_credits(-amount, combat_receipt)
 	return true
 
-func award_gold(amount: int) -> void:
+func award_gold(amount: int, combat_receipt: bool = false) -> void:
 	if amount == 0 or lent:
 		return
 	var state := get_node_or_null("/root/PlayerState")
 	if state != null:
-		state.add_credits(amount)
+		state.add_credits(amount, combat_receipt)
+
+## SAVE, checkpoints and scene handoffs are synchronous campaign fences. A
+## separate test/preview warband doesn't own the active campaign's purse.
+func _flush_owned_purse() -> bool:
+	if not is_inside_tree() or self != get_node_or_null("/root/Warband"):
+		return true
+	var state := get_node_or_null("/root/PlayerState")
+	return state == null or state.flush_purse()
 
 # --- the co-op loan ----------------------------------------------------------
 
@@ -209,6 +217,8 @@ func award_gold(amount: int) -> void:
 ## host's purse. The host sends it again whenever its warband changes, so this is
 ## also how the lent copy keeps up.
 func lend(data: Dictionary, gold_amount: int) -> void:
+	if not lent:
+		_flush_owned_purse() # The host's lent total never enters PlayerState.
 	lent = true
 	_lent_gold = maxi(0, gold_amount)
 	from_dict(data)
@@ -2201,18 +2211,20 @@ func from_dict(data: Dictionary) -> void:
 
 ## `GameFlow.goto()` and every scene's `_exit_tree()` call this, so the file is
 ## written with the roster as the world last mirrored it.
-func save_state() -> void:
+func save_state() -> bool:
 	# A lent warband is the host's: writing it here would put somebody else's
 	# campaign over this machine's own save.
-	if lent:
-		return
+	if lent or not _flush_owned_purse():
+		return false
 	if not SaveFileScript.write(save_path, to_dict()):
 		push_warning("Warband: cannot write %s" % save_path)
+		return false
+	return true
 
 func load_state() -> bool:
 	# Reading this machine's file into a lent warband would swap the host's
 	# campaign for the guest's in the middle of a session.
-	if lent:
+	if lent or not _flush_owned_purse():
 		return false
 	var opened: Dictionary = SaveFileScript.inspect(save_path)
 	if not bool(opened.get("ok", false)):

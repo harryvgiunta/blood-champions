@@ -6,6 +6,7 @@ const Atelier = preload("res://scripts/vfx/atelier.gd")
 const VANES = preload("res://scripts/vfx/schools/falcon_volley.gdshader")
 enum { BARRAGE, VOLLEY, ASH }
 const FAMILY := {"barrage": BARRAGE, "triple_volley": VOLLEY, "rain_of_ash": ASH}
+const FOLD_KEYS := [&"falcon_volley/fold/0", &"falcon_volley/fold/1", &"falcon_volley/fold/2"]
 const DEEP := [Color("40646a"), Color("654456"), Color("48434a")]
 const LIGHT := [Color("a4b8ae"), Color("ce9273"), Color("ae9992")]
 # Travel before the launch plume loses coherence; time a parcel of air spends
@@ -108,7 +109,7 @@ static func _paint(style: int, breadth: float, span: float) -> ShaderMaterial:
 
 
 static func _mesh(style: int) -> ArrayMesh:
-	return Atelier.mesh(StringName("falcon_volley/fold/%d" % style), _sculpt.bind(style))
+	return Atelier.mesh(FOLD_KEYS[style])
 
 
 # Cross-section of ONE side of the vane: proud shaft ridge, cambered outer

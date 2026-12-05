@@ -354,9 +354,15 @@ const VENDORS := [
 ]
 
 var credits := STARTING_CREDITS
-var save_path := DEFAULT_SAVE_PATH
+var _purse_dirty := false
+var save_path := DEFAULT_SAVE_PATH:
+	set(path):
+		if path != save_path and flush_purse():
+			save_path = path
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_physics_process(false)
 	# Script-mode regressions must not read or overwrite a player's real purse.
 	if DisplayServer.get_name() == "headless" and OS.get_cmdline_args().has("--script"):
 		save_path = "user://player_state_test.json"
@@ -436,8 +442,25 @@ func _note(message: String, data: Dictionary = {}) -> void:
 	if log != null:
 		log.event("state", message, data)
 
+## Only combat receipts wait for the next physics step. No balances or paths
+## are captured in a delayed callback: a fence always seals the *current* total.
+func _physics_process(_delta: float) -> void:
+	flush_purse()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		flush_purse()
+
+func _exit_tree() -> void:
+	flush_purse()
+
+func flush_purse() -> bool:
+	return not _purse_dirty or save_state()
+
 ## A new campaign starts with the starting purse.
 func reset(persist: bool = true) -> void:
+	if not persist and not flush_purse():
+		return # A memory-only reset must not discard an earned balance.
 	_note("reset", {"persist": persist, "path": save_path})
 	credits = STARTING_CREDITS
 	if persist:
@@ -445,27 +468,38 @@ func reset(persist: bool = true) -> void:
 	else:
 		changed.emit()
 
-func add_credits(amount: int) -> void:
+func add_credits(amount: int, combat_receipt: bool = false) -> void:
 	if amount == 0:
 		return
 	credits = maxi(0, credits + amount)
-	_commit()
+	_commit(combat_receipt)
 
-func _commit() -> void:
+func _commit(combat_receipt: bool = false) -> void:
+	_purse_dirty = true
+	if combat_receipt:
+		set_physics_process(true)
 	changed.emit()
-	save_state()
+	if not combat_receipt:
+		flush_purse()
 
-func save_state() -> void:
+func save_state() -> bool:
+	# On failure keep the dirty balance, but don't retry/log at 60 Hz. The
+	# next receipt, explicit save or lifecycle fence will attempt it again.
+	set_physics_process(false)
 	if not SaveFileScript.write(save_path, {"credits": credits}):
 		_note("save_failed", {"path": save_path})
 		push_warning("Could not write player state to %s" % save_path)
-		return
+		return false
+	_purse_dirty = false
 	_note("save", {"path": save_path, "credits": credits})
+	return true
 
 ## Only the purse is read back; any other key an older file carries is ignored.
 ## A file this build will not open - missing, unreadable, or sealed and edited -
 ## falls back to the starting purse rather than to whatever half parsed.
 func load_state() -> void:
+	if not flush_purse():
+		return
 	var opened: Dictionary = SaveFileScript.inspect(save_path)
 	if not bool(opened.get("ok", false)):
 		var problem := str(opened.get("problem", ""))

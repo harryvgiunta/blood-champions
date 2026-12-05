@@ -17,7 +17,7 @@ class Host extends "res://scripts/roguelite/run_director.gd":
 	var messages: Array[Dictionary] = []
 	var credits := 0
 	var income := 0
-	func _award_gold(amount: int) -> void:
+	func _award_gold(amount: int, _combat_receipt: bool) -> void:
 		income += amount
 	func _broadcast(event: Dictionary) -> void:
 		messages.append(event)

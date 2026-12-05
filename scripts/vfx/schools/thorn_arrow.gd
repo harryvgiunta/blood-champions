@@ -5,6 +5,8 @@ const Lacquer = preload("res://scripts/vfx/schools/thorn_arrow.gdshader")
 const Air = preload("res://scripts/vfx/schools/thorn_arrow_air.gdshader")
 
 const IDS := ["snap_shot", "piercing_shot", "skewer"]
+const STRING_KEYS := [&"thorn_arrow/snap_shot/string", &"thorn_arrow/piercing_shot/string", &"thorn_arrow/skewer/string"]
+const SHAFT_KEYS := [&"thorn_arrow/snap_shot/shaft", &"thorn_arrow/piercing_shot/shaft", &"thorn_arrow/skewer/shaft"]
 const LIVES := [0.32, 0.29, 0.45]
 const UNWIND := [0.15, 0.19, 0.28]
 
@@ -68,8 +70,7 @@ static func _ink(kind: int, persistent: bool) -> ShaderMaterial:
 
 
 static func _mesh(kind: int, persistent: bool) -> ArrayMesh:
-	var key := StringName("thorn_arrow/%s/%s" % [IDS[kind], "shaft" if persistent else "string"])
-	return Atelier.mesh(key, _draw.bind(kind, persistent))
+	return Atelier.mesh(SHAFT_KEYS[kind] if persistent else STRING_KEYS[kind])
 
 
 # Axial sections are in ArrowTip space (+Z towards the nock). Pigment is

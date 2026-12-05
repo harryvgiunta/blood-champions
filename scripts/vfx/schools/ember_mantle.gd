@@ -1,10 +1,12 @@
 extends RefCounted
 ## Ember Ward: a bud of beaten copper opens a short, shingled shoulder cape.
-## All geometry is cached in metres. The open gorget leaves the hands clear.
+## Geometry is prepared in metres. The open gorget leaves the hands clear.
+const Atelier := preload("res://scripts/vfx/atelier.gd")
 const ENAMEL := preload("res://scripts/vfx/schools/ember_mantle.gdshader")
 const Fit := preload("res://scripts/vfx/schools/sanctum_wards.gd")
 enum Beat { GATHER, RELEASE, VEST, WORN, BRACER, REREBRACE }
-static var _meshes: Dictionary = {}
+const PAGES := {Beat.GATHER: &"ember_mantle/bud", Beat.WORN: &"ember_mantle/cape",
+	Beat.BRACER: &"ember_mantle/bracer", Beat.REREBRACE: &"ember_mantle/rerebrace"}
 
 
 static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMaterial]:
@@ -63,22 +65,7 @@ static func _material(beat: int) -> ShaderMaterial:
 
 static func _install(node: MeshInstance3D, beat: int, paint: ShaderMaterial) -> void:
 	var shape := Beat.GATHER if beat in [Beat.RELEASE, Beat.VEST] else beat
-	if not _meshes.has(shape):
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var base := 0
-		if shape in [Beat.BRACER, Beat.REREBRACE]:
-			base = _sleeve(surface, base, shape == Beat.REREBRACE)
-		elif shape == Beat.GATHER:
-			base = _bud(surface, base)
-		else:
-			base = _cape(surface, base)
-		surface.generate_normals()
-		var plated := surface.commit()
-		if shape == Beat.GATHER:
-			plated.custom_aabb = AABB(Vector3(-0.38, -0.25, -0.38), Vector3(0.76, 0.70, 0.76))
-		_meshes[shape] = plated
-	node.mesh = _meshes[shape]
+	node.mesh = Atelier.mesh(PAGES[shape])
 	node.material_override = paint
 	if beat == Beat.VEST:
 		# Release carries only the spent bud, not a second following garment.
@@ -88,6 +75,22 @@ static func _install(node: MeshInstance3D, beat: int, paint: ShaderMaterial) -> 
 	elif shape in [Beat.BRACER, Beat.REREBRACE]:
 		node.extra_cull_margin = 0.035
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+static func _build(shape: int) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if shape in [Beat.BRACER, Beat.REREBRACE]:
+		_sleeve(surface, 0, shape == Beat.REREBRACE)
+	elif shape == Beat.GATHER:
+		_bud(surface, 0)
+	else:
+		_cape(surface, 0)
+	surface.generate_normals()
+	var plated := surface.commit()
+	if shape == Beat.GATHER:
+		plated.custom_aabb = AABB(Vector3(-0.38, -0.25, -0.38), Vector3(0.76, 0.70, 0.76))
+	return plated
 
 
 static func _bud(surface: SurfaceTool, base: int) -> int:

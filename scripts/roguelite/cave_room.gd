@@ -34,6 +34,7 @@ const Dressing = preload("res://scripts/world/cave_dressing.gd")
 const CaveKit = preload("res://scripts/world/cave_kit.gd")
 const VillageKit = preload("res://scripts/world/village_kit.gd")
 const Relief = preload("res://scripts/world/stage_relief.gd")
+const FormationData = preload("res://scripts/world/cave_formation_data.gd")
 
 ## The lift every body in the world is spawned clear of its ground by.
 const SPAWN_LIFT := 0.12
@@ -93,6 +94,8 @@ const FIXTURE_CLEAR := 4.0
 ## Plan-space wall boxes, not bodies. Only indexed by the authored room whose
 ## neighbours determine its ring: a new seed or lift cannot add an entry.
 static var _wall_rings: Dictionary[int, Array] = {}
+## Keep the last mounted stand warm across a teardown, not every room in the plan.
+static var _last_stand: FormationData
 
 ## The room this chamber was built from (`Layout.ROOMS` id), or "".
 var room_id := ""
@@ -133,6 +136,10 @@ var _inward := Vector2(0.0, 1.0)
 var _across := Vector2(1.0, 0.0)
 var _rng := RandomNumberGenerator.new()
 var _stone_stand: Dressing.FormationStand
+var _prepared: FormationData
+## A phase with a void interface records whether its checkpoint cancelled it.
+var _build_pace := Callable()
+var _phase_ok := true
 
 
 ## Divert only the imported breakdown/dripstone from the prop builder. The
@@ -143,7 +150,8 @@ class RoomProp extends VillageKit.Structure:
 
 	func add(mesh: Mesh, local: Transform3D, material: Material) -> void:
 		if material == stone:
-			stand.add(mesh, base * group * local, material)
+			if stand != null: # otherwise already in the prepared cell
+				stand.add(mesh, base * group * local, material)
 		else:
 			super.add(mesh, local, material)
 
@@ -324,20 +332,38 @@ func play_radius() -> float:
 ## stage's origin: the rock, the floor and a body's post are all read in the cave's
 ## own frame and offset once, here.
 func build(id: String, seed_value: int = SEED, layout: String = "gallery") -> void:
+	build_paced(id, seed_value, layout, Callable())
+
+
+## Build in plan order; the caller owns the frame budget and the partial room
+## on cancellation. Without a checkpoint the same recipe runs to completion inline.
+## `pace(true)` requests a real frame while a chosen kit import is in flight.
+func build_paced(id: String, seed_value: int, layout: String, pace: Callable = Callable()) -> bool:
+	_build_pace = pace
+	_phase_ok = true
+	var complete := await _build_room(id, seed_value, layout, pace)
+	_build_pace = Callable()
+	return complete
+
+
+func _build_room(id: String, seed_value: int, layout: String, pace: Callable) -> bool:
 	room_id = id
 	_relief_layout = layout
 	index = Layout.room_index(id)
 	if index < 0:
 		push_error("cave room: the Hollow has no room '%s'" % id)
-		return
+		return false
 	_rng = RandomNumberGenerator.new()
 	_rng.seed = seed_value
 	var room: Dictionary = Layout.ROOMS[index]
 	area = str(room["area"])
+	var kit_reads := CaveKit.begin_room_load(area)
+	if pace.is_valid() and not await pace.call(): return false
 	_rect = room["rect"]
 	_inner = _rect.grow(-WALL_MARGIN)
 	var middle := _rect.get_center()
 	_offset = Vector3(middle.x, Floor.height(middle.x, middle.y), middle.y)
+	if pace.is_valid() and not await pace.call(): return false
 	_node = Node3D.new()
 	_node.name = "Room"
 	_node.position = -_offset
@@ -346,49 +372,99 @@ func build(id: String, seed_value: int = SEED, layout: String = "gallery") -> vo
 	_inward = (middle - _party_line).normalized()
 	_across = Vector2(-_inward.y, _inward.x)
 	_keep_out = Layout.crowd_keep_out(index)
-	_stops = Dressing.grown_stops(index)
-	_stone_stand = Dressing.FormationStand.new()
-	_build_shell()
+	if pace.is_valid() and not await pace.call(): return false
+	_prepared = _formations_for(seed_value)
+	if pace.is_valid() and not await pace.call(): return false
+	# Do other setup during I/O, but never join an unfinished GLB/texture
+	# ticket from a paced build. The stage owns both the frame and its lifetime.
+	if pace.is_valid():
+		while CaveKit.room_load_pending(kit_reads):
+			if not await pace.call(true): return false
+	if _prepared == null:
+		if not await Dressing.prepare_growth(index, pace): return false
+		_stops = Dressing.grown_stops(index)
+		_stone_stand = Dressing.FormationStand.new()
+	else:
+		_stops = _prepared.stops
+	await _build_shell()
+	if not _phase_ok: return false
 	# The rock skin over the walls and roof, the dripstone and breakdown grown
 	# around it, and the colliders that stand in the way of a body: the plan's own
 	# room dressing, on one room, with every way out closed over.
-	Dressing.dress_room(_node, index, _stone_stand, true)
-	_partition_solids(_node.get_node("RockSolids"))
+	if not await Dressing.dress_room(_node, index, _stone_stand, true, _prepared, pace): return false
+	if not await _partition_solids(_node.get_node("RockSolids"), pace): return false
 	_build_brackets()
+	if pace.is_valid() and not await pace.call(): return false
 	_build_rope()
-	_build_lights()
-	_build_props()
-	_stone_stand.plant(_node)
-	_stone_stand = null
-	_build_relief()
+	if pace.is_valid() and not await pace.call(): return false
+	if not await _build_lights(pace): return false
+	await _build_props()
+	if not _phase_ok: return false
+	await _plant_formations()
+	if not _phase_ok: return false
+	await _build_relief()
+	if not _phase_ok: return false
 	# The arch skin has now read its piers from the relief builder's output.
-	_partition_solids(_solids)
-	_node.add_child(_solids)
+	if not await _partition_solids(_solids, pace): return false
+	_node.move_child(_solids, -1)
 	_build_air()
+	return true
+
+
+func _formations_for(seed_value: int) -> FormationData:
+	# Noncanonical cave-ins have different cell membership and dense/sparse
+	# thresholds. Keep the original source path for those callers.
+	if seed_value != SEED or not Layout.has_baked_skin(room_id):
+		return null
+	var path := FormationData.DIR.path_join(room_id + ".res")
+	if _last_stand == null or _last_stand.resource_path != path:
+		_last_stand = load(path) as FormationData
+	return _last_stand
+
+
+func _plant_formations() -> void:
+	_phase_ok = await _mount_formations(_build_pace)
+
+
+func _mount_formations(pace: Callable) -> bool:
+	if _prepared != null:
+		return await Dressing.FormationStand.mount(_node, _prepared, CaveKit.formation_material(area), pace)
+	if not await _stone_stand.plant(_node, pace): return false
+	_stone_stand = null
+	return true
 
 
 ## Keep the scanned floor and rock skin lit. A single matte backing surface
 ## closes the gap if the shoulder camera skims between the relief and collider.
 func _build_shell() -> void:
+	_phase_ok = await _mount_shell(_build_pace)
+
+
+func _mount_shell(pace: Callable) -> bool:
 	var stone := Dressing.stone(area)
+	if pace.is_valid() and not await pace.call(): return false
 	_solids = _world_body()
 	_solids.name = "Rock"
+	# Own bodies before any yield; entering the tree is part of the mount cost.
+	_node.add_child(_solids)
 	var floor_mesh := MeshInstance3D.new()
 	floor_mesh.name = "Shell"
 	floor_mesh.mesh = Floor.mesh(index)
 	floor_mesh.material_override = stone["floor"]
 	floor_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_node.add_child(floor_mesh)
+	if pace.is_valid() and not await pace.call(): return false
 	# A body per patch, not many shapes in a single room-sized compound.
 	var floor_root := Node3D.new()
 	floor_root.name = "WalkableFloor"
+	_node.add_child(floor_root)
 	for shape in Floor.collision(index):
 		var body := _world_body()
 		var holder := CollisionShape3D.new()
 		holder.shape = shape
 		body.add_child(holder)
 		floor_root.add_child(body)
-	_node.add_child(floor_root)
+		if pace.is_valid() and not await pace.call(): return false
 	var backing := VillageKit.Merged.new()
 	var dark := StandardMaterial3D.new()
 	dark.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -403,28 +479,32 @@ func _build_shell() -> void:
 	# `WALL_CELLS` of the room, whether the plan's full floor would have given it
 	# to this room or to a neighbour: here there is no neighbour to draw it.
 	var tall := Layout.TOP - Floor.LOW
-	for block in _ring_rects():
+	if not await _prepare_ring(pace): return false
+	for block in _wall_rings[index]:
 		var wall: Rect2 = block
 		var size := Vector3(wall.size.x, tall, wall.size.y)
 		var at := Vector3(wall.get_center().x, (Layout.TOP + Floor.LOW) * 0.5, wall.get_center().y)
 		VillageKit.add_box(backing, size, at, dark)
 		_box_collider(size, at)
+		if pace.is_valid() and not await pace.call(): return false
 	backing.commit(_node, "RockBacking", false)
-	_seal_the_ways()
+	if pace.is_valid() and not await pace.call(): return false
+	return await _seal_the_ways(pace)
 
 
 ## Every rock cell within `Layout.WALL_CELLS` of the room that is not some room's
 ## own floor, merged greedily into the fewest boxes - the same merge the plan's
 ## rock colliders use, read from this room's side of the plan instead of the
 ## floor's.
-func _ring_rects() -> Array[Rect2]:
+func _prepare_ring(pace: Callable) -> bool:
 	if _wall_rings.has(index):
-		return _wall_rings[index]
+		return true
 	var cells := Layout.cells_of(_rect).grow(Layout.WALL_CELLS)
 	var cols := cells.size.x
 	var rows := cells.size.y
 	if cols <= 0 or rows <= 0:
-		return []
+		_wall_rings[index] = [] as Array[Rect2]
+		return true
 	var open := PackedByteArray()
 	open.resize(cols * rows)
 	for row in rows:
@@ -433,6 +513,7 @@ func _ring_rects() -> Array[Rect2]:
 			# is left open here and shut by `_seal_the_ways`.
 			open[row * cols + col] = 0 if Layout.cell_room(cells.position.x + col,
 				cells.position.y + row) < 0 else 1
+		if pace.is_valid() and not await pace.call(): return false
 	var used := PackedByteArray()
 	used.resize(cols * rows)
 	var out: Array[Rect2] = []
@@ -463,9 +544,10 @@ func _ring_rects() -> Array[Rect2]:
 					used[base + dx] = 1
 			out.append(_cell_rect(cells.position.x + col, cells.position.y + row, width, depth))
 			col += width
+		if pace.is_valid() and not await pace.call(): return false
 	out.make_read_only()
 	_wall_rings[index] = out
-	return out
+	return true
 
 
 ## A run of raster cells as a rectangle in the cave's frame.
@@ -481,12 +563,10 @@ func _cell_rect(x: int, z: int, width: int, depth: int) -> Rect2:
 ## collapsed, not as a room with a box bricked into each door. Nothing is drawn
 ## here at all: what a hole in a wall needs is what stops a body, which is a
 ## collider, and the rubble that came down with it lying inside at its foot.
-func _seal_the_ways() -> void:
-	var doors := Layout.doors()
+func _seal_the_ways(pace: Callable) -> bool:
 	var tall := Layout.TOP - Floor.LOW
 	var middle := _rect.get_center()
-	for door_index in Layout.doors_of(index):
-		var door: Dictionary = doors[door_index]
+	for door: Dictionary in Layout.room_openings(index):
 		var mid: Vector2 = door["mid"]
 		var wide := float(door["width"]) + SEAL_JAMB * 2.0
 		# A way out is cut in a wall that faces along one axis: a vertical face
@@ -502,6 +582,8 @@ func _seal_the_ways() -> void:
 			+ Vector3(out.x, 0.0, out.y) * (SEAL_THICK * 0.5 + 0.05)
 		_box_collider(size, at)
 		_rubble(mid, out, float(door["width"]))
+		if pace.is_valid() and not await pace.call(): return false
+	return true
 
 
 ## The rubble at a sealed way's foot: the chips and slabs that came down with the
@@ -510,7 +592,7 @@ func _seal_the_ways() -> void:
 ## wall, carried on across the opening (`cave_rock.gd`), so nothing here is drawn
 ## to hide a box face. The pieces a body can walk into carry a collider.
 func _rubble(face: Vector2, out: Vector2, wide: float) -> void:
-	var material := CaveKit.formation_material(area)
+	var material := CaveKit.formation_material(area) if _stone_stand != null else null
 	var along := Vector2(-out.y, out.x)
 	var pieces := ["BoulderA", "BoulderB", "BoulderC", "Slab", "Talus"]
 	var count := 3 + _rng.randi_range(0, 3)
@@ -521,8 +603,12 @@ func _rubble(face: Vector2, out: Vector2, wide: float) -> void:
 		var spin := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)) \
 			* Basis(Vector3.RIGHT, _rng.randf_range(-0.2, 0.2))
 		var ground := Vector3(flat.x, Floor.height(flat.x, flat.y), flat.y)
-		_stone_stand.add(CaveKit.formation(pieces[_rng.randi() % pieces.size()]),
-			Transform3D(spin.scaled_local(Vector3.ONE * size), ground), material)
+		# Consume the same piece roll even if its draw is baked: the next
+		# piece (and its collider) must see exactly the original stream.
+		var piece: String = pieces[_rng.randi() % pieces.size()]
+		if _stone_stand != null:
+			_stone_stand.add(CaveKit.formation(piece),
+				Transform3D(spin.scaled_local(Vector3.ONE * size), ground), material)
 		if size >= 0.85:
 			VillageKit.add_post_collider(_solids, Transform3D.IDENTITY, 0.5 * size, 0.8 * size, ground)
 
@@ -569,7 +655,7 @@ func _build_rope() -> void:
 		Dressing.rope(_node, landing, Rock.roof_height(index, rope.x, rope.z))
 
 
-func _build_lights() -> void:
+func _build_lights(pace: Callable) -> bool:
 	# Neutral grazing light models the shoulders against cool distant rock;
 	# the little amber patches below still belong to actual fires.
 	var rake := DirectionalLight3D.new()
@@ -598,13 +684,17 @@ func _build_lights() -> void:
 			if spec["kind"] == "fungus":
 				for glow in Dressing.light(_node, spec, light_seed):
 					glow.free()
+				if pace.is_valid() and not await pace.call(): return false
 			spec = spec.duplicate()
 			spec["kind"] = "sconce"
 			needs_torch = false
 		_localize_lamps(Dressing.light(_node, spec, light_seed))
+		if pace.is_valid() and not await pace.call(): return false
 		if not hearth_dressed and spec["kind"] in ["fire", "brazier"]:
 			_hearth_rats(spec["at"])
 			hearth_dressed = true
+			if pace.is_valid() and not await pace.call(): return false
+	return true
 
 
 ## Small scale cue at the first hearth. Grounded in its level pad, drawn as
@@ -637,6 +727,10 @@ func _localize_lamps(lamps: Array[Light3D]) -> void:
 ## Each fixture owns its bounds and local-light list; its loose atlas stones
 ## join the cell's other matching formations. Collision remains the plan's.
 func _build_props() -> void:
+	_phase_ok = await _mount_props(_build_pace)
+
+
+func _mount_props(pace: Callable) -> bool:
 	var solids: StaticBody3D = null
 	for order in Layout.PROPS.size():
 		var spec: Dictionary = Layout.PROPS[order]
@@ -645,14 +739,18 @@ func _build_props() -> void:
 		if solids == null:
 			solids = _world_body()
 			solids.name = "Solids"
+			_node.add_child(solids)
 		var clutter := RoomProp.new()
 		clutter.stone = CaveKit.formation_material(area)
 		clutter.stand = _stone_stand
 		_localize_lamps(Dressing.prop(_node, clutter, solids, spec, SEED + 501 + order * 17))
+		if pace.is_valid() and not await pace.call(): return false
 		clutter.commit(_node, "Prop%d" % order, false)
+		if pace.is_valid() and not await pace.call(): return false
 	if solids != null:
-		_partition_solids(solids)
-		_node.add_child(solids)
+		if not await _partition_solids(solids, pace): return false
+		_node.move_child(solids, -1)
+	return true
 
 
 ## The chamber's own raised ground: terraces with a span between them, the plinths
@@ -671,6 +769,10 @@ func _build_props() -> void:
 ## terrace is inside its stone and invisible, and one taller than it is drawn
 ## standing through the cap - rock through rock, collided where it is drawn.
 func _build_relief() -> void:
+	_phase_ok = await _mount_relief(_build_pace)
+
+
+func _mount_relief(pace: Callable) -> bool:
 	var stone := Dressing.stone(area)
 	var keep: Array = []
 	for entry in _keep_out:
@@ -682,14 +784,19 @@ func _build_relief() -> void:
 	# of every hall, which is where a bridge belongs.
 	keep.append([_party_line, SPREAD])
 	var first_relief_solid := _solids.get_child_count()
+	var timber: Material = VillageKit.materials()["timber"]
+	if pace.is_valid() and not await pace.call(): return false
 	_relief = Relief.cave(_node, _solids, _inner, keep,
 		func(x: float, z: float) -> float: return Floor.height(x, z),
-		stone["wall"], stone["wall"], VillageKit.materials()["timber"], SEED + 9109, _relief_layout)
+		stone["wall"], stone["wall"], timber, SEED + 9109, _relief_layout)
+	if pace.is_valid() and not await pace.call(): return false
 	# The shared layout owns the passages and their physics. Read the actual
 	# piers and lintel it built: in the cave, those blocks are eroded stone,
 	# not three paving slabs viewed end-on. Keep one mesh per assembly.
 	for arch in _node.find_children("Relief_Arch_*", "MeshInstance3D", false, false):
 		_cut_stone_arch(arch as MeshInstance3D, first_relief_solid)
+		if pace.is_valid() and not await pace.call(): return false
+	return true
 
 
 func _cut_stone_arch(arch: MeshInstance3D, first_solid: int) -> void:
@@ -873,22 +980,36 @@ func _clear_gap(at: Vector2, taken: Array, gap: float) -> bool:
 func _settle_prop(at: Vector2, taken: Array, gap: float) -> Vector2:
 	if _clear_gap(at, taken, gap):
 		return at
+	# Index the existing 1 m lattice by its offsets from the inner corner.
+	# Usually the winner is a few cells away. Once its distance is within
+	# the search radius no unvisited cell can beat *or tie* it. Scan each
+	# window in the original x/z order, including the first <= 1 m rule.
+	var origin := _inner.position
+	var last_x := floori(_inner.end.x - origin.x)
+	var last_z := floori(_inner.end.y - origin.y)
+	var cx := at.x - origin.x
+	var cz := at.y - origin.y
+	var radius := 2.0
 	var best := at
-	var best_gap := INF
-	var x := _inner.position.x
-	while x <= _inner.end.x:
-		var z := _inner.position.y
-		while z <= _inner.end.y:
-			var spot := Vector2(x, z)
-			if _clear_gap(spot, taken, gap):
+	while true:
+		var x0 := maxi(0, floori(cx - radius))
+		var z0 := maxi(0, floori(cz - radius))
+		var x1 := mini(last_x, ceili(cx + radius))
+		var z1 := mini(last_z, ceili(cz + radius))
+		best = at
+		var best_gap := INF
+		for x in range(x0, x1 + 1):
+			for z in range(z0, z1 + 1):
+				var spot := Vector2(origin.x + x, origin.y + z)
 				var reach := spot.distance_to(at)
-				if reach < best_gap:
-					best_gap = reach
+				if reach < best_gap and _clear_gap(spot, taken, gap):
 					best = spot
-					if best_gap <= 1.0:
+					best_gap = reach
+					if reach <= 1.0:
 						return best
-			z += 1.0
-		x += 1.0
+		if best_gap <= radius or (x0 == 0 and z0 == 0 and x1 == last_x and z1 == last_z):
+			break
+		radius *= 2.0
 	return best
 
 
@@ -938,7 +1059,7 @@ func _world_body() -> StaticBody3D:
 ## the hall to Rock. A single body bound encloses the empty space between them.
 ## Keep one body per occupied bin, leaving the first bin on the original body.
 ## All bodies use the same plan frame: move the holders, not their geometry.
-func _partition_solids(source: StaticBody3D) -> void:
+func _partition_solids(source: StaticBody3D, pace: Callable) -> bool:
 	var bins: Dictionary[Vector2i, StaticBody3D] = {}
 	const WIDTH := Floor.CONTACT_CELLS * Floor.STEP
 	for child in source.get_children():
@@ -949,11 +1070,12 @@ func _partition_solids(source: StaticBody3D) -> void:
 		var key := Vector2i(floori(at.x / WIDTH), floori(at.z / WIDTH))
 		if not bins.has(key):
 			bins[key] = source if bins.is_empty() else _world_body()
+			if bins[key] != source:
+				source.add_child(bins[key])
 		if bins[key] != source:
 			holder.reparent(bins[key], false)
-	for body: StaticBody3D in bins.values():
-		if body != source:
-			source.add_child(body)
+		if pace.is_valid() and not await pace.call(): return false
+	return true
 
 
 ## Roof, wall runs and door seals already have tight primitive bounds. Keep

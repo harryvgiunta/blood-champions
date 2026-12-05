@@ -45,7 +45,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	var cues: Array = definition.get("cues", [])
 	if index == 0 and cues.size() >= 2:
 		life = minf(life, float(cues[1].at) - float(cues[0].at))
-	var mark := Atelier.flash(parent, at, Atelier.mesh(&"moth_stitch/membrane", _wing), paint, life)
+	var mark := Atelier.flash(parent, at, Atelier.mesh(&"moth_stitch/membrane"), paint, life)
 	mark.extra_cull_margin = .15
 
 static func _point(i: int, s: float) -> Vector3:

@@ -42,6 +42,14 @@ var _trial_label: Label
 var _mods: RichTextLabel
 var _downed_label: Label
 var _recap: PanelContainer
+var _recap_floor: Label
+var _recap_record: Label
+var _recap_kills: Label
+var _recap_earned: Label
+var _recap_bank_caption: Label
+var _recap_bank: Label
+var _recap_gold: Label
+var _recap_guide: Label
 var _recap_released_aim := false
 var _overlay: Control
 var _overlay_title: Label
@@ -194,6 +202,7 @@ func _build() -> void:
 	_overlay_hint.add_theme_color_override("font_color", MUTED)
 	_overlay_hint.add_theme_font_size_override("font_size", 15)
 	column.add_child(_overlay_hint)
+	_build_recap()
 
 
 ## The ledger's iron nine-slice, shared by the shop board and wipe receipt.
@@ -397,16 +406,12 @@ func _write_mods(rows: Array) -> void:
 
 # --- the last page ----------------------------------------------------------
 
-## The host sent the fight's closing figures, not a request to pay anything.
-## This page only exists in town and never joins open_panels(): the warband
-## keeps moving, and anyone may leave the receipt up until the next run.
-func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> void:
-	if director.is_running():
-		return
-	_dismiss_recap()
-	_refresh() # Retire the combat plate now, even on a guest between physics ticks.
+## Build the last page with the HUD, including its themed button and plate.
+## Settling a wipe only fills in the figures and reveals the existing page.
+func _build_recap() -> void:
 	_recap = PanelContainer.new()
 	_recap.name = "RunRecap"
+	_recap.hide()
 	_recap.position = Vector2(14, 14)
 	_recap.custom_minimum_size.x = 424
 	_recap.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -420,17 +425,8 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	_ledger_label(page, 15, BRASS, "HEARTHSTEAD     /     RUN LEDGER")
 	var title := _ledger_label(page, 35, Ledger.BONE, "The band has fallen")
 	title.add_theme_font_override("font", Ledger.FONT_DISPLAY)
-	var reached := int(receipt.level)
-	_ledger_label(page, 23, Ledger.BONE, "Floor %d   ·   %s" % [reached,
-		str(Stage.biome(str(receipt.biome)).name).capitalize()])
-	if previous_best >= 0:
-		var record := "Best remains floor %d" % previous_best
-		if reached > previous_best:
-			record = "New depth record   ·   previously floor %d" % previous_best \
-				if previous_best > 0 else "New depth record   ·   first recorded floor"
-		elif reached == previous_best:
-			record = "Depth record tied   ·   floor %d" % reached
-		_ledger_label(page, 18, BRASS, record)
+	_recap_floor = _ledger_label(page, 23, Ledger.BONE)
+	_recap_record = _ledger_label(page, 18, BRASS)
 
 	var totals := GridContainer.new()
 	totals.columns = 2
@@ -439,18 +435,17 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	totals.add_theme_constant_override("v_separation", 0)
 	page.add_child(HSeparator.new())
 	page.add_child(totals)
-	_recap_row(totals, "Hostiles defeated", int(receipt.kills))
-	_recap_row(totals, "Keys earned by the band", int(receipt.keys_earned))
-	if banked_keys >= 0:
-		_recap_row(totals, "Keys in your bank", banked_keys)
-	_recap_row(totals, "Gold in the party purse", int(receipt.gold))
+	_recap_kills = _recap_row(totals, "Hostiles defeated")
+	_recap_earned = _recap_row(totals, "Keys earned by the band")
+	_recap_bank_caption = _ledger_label(totals, 18, Ledger.BONE_DIM, "Keys in your bank")
+	_recap_bank_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_recap_bank = _recap_value(totals)
+	_recap_gold = _recap_row(totals, "Gold in the party purse")
 	page.add_child(HSeparator.new())
 	_ledger_label(page, 17, Ledger.BONE, "Kept: gold, unspent keys and weapon unlocks.")
 	_ledger_label(page, 17, Ledger.BONE, "Lost: run upgrades, chest armour and run skills.")
-	var guide := "Ready to go again? Press G at the blue waygate."
-	if director.is_client():
-		guide = "Your host can begin the next run at the Start Run Portal."
-	_ledger_label(page, 18, BRASS, guide).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_recap_guide = _ledger_label(page, 18, BRASS)
+	_recap_guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var dismiss := Button.new()
 	dismiss.name = "Dismiss"
 	dismiss.text = "Close ledger   ·   Esc"
@@ -463,6 +458,35 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 		get_viewport().set_input_as_handled()
 		_dismiss_recap())
 	page.add_child(dismiss)
+
+
+## The host sent the fight's closing figures, not a request to pay anything.
+## This page never joins open_panels(): the warband keeps moving.
+func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> void:
+	if director.is_running():
+		return
+	_refresh() # Retire the combat plate even on a guest between physics ticks.
+	var reached := int(receipt.level)
+	_recap_floor.text = "Floor %d   ·   %s" % [reached, str(Stage.biome(str(receipt.biome)).name).capitalize()]
+	_recap_record.visible = previous_best >= 0
+	if previous_best >= 0:
+		var record := "Best remains floor %d" % previous_best
+		if reached > previous_best:
+			record = "New depth record   ·   previously floor %d" % previous_best \
+				if previous_best > 0 else "New depth record   ·   first recorded floor"
+		elif reached == previous_best:
+			record = "Depth record tied   ·   floor %d" % reached
+		_recap_record.text = record
+	_recap_kills.text = str(int(receipt.kills))
+	_recap_earned.text = str(int(receipt.keys_earned))
+	_recap_bank_caption.visible = banked_keys >= 0
+	_recap_bank.visible = banked_keys >= 0
+	_recap_bank.text = str(banked_keys)
+	_recap_gold.text = str(int(receipt.gold))
+	_recap_guide.text = "Your host can begin the next run at the Start Run Portal." if director.is_client() \
+		else "Ready to go again? Press G at the blue waygate."
+	_recap.reset_size()
+	_recap.show()
 	# Offer a cursor once, not every frame. Clicking anywhere else still plays
 	# normally; no veil, focus grab or pause, even if the other peer never clicks.
 	_recap_released_aim = PointerGate.armed
@@ -470,26 +494,30 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	PointerGate.release()
 
 
-func _recap_row(grid: GridContainer, caption: String, value: int) -> void:
+func _recap_row(grid: GridContainer, caption: String) -> Label:
 	_ledger_label(grid, 18, Ledger.BONE_DIM, caption).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ledger_label(grid, 20, Ledger.BONE, str(value)).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	return _recap_value(grid)
+
+
+func _recap_value(grid: GridContainer) -> Label:
+	var amount := _ledger_label(grid, 20, Ledger.BONE)
+	amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	return amount
 
 
 func _on_run_started() -> void:
 	# If the host starts while this guest is still reading, restore the aim
 	# engagement the receipt released. The world's focus/capture policy still
 	# decides whether this window may actually take the mouse.
-	if _recap != null and _recap_released_aim:
+	if _recap_released_aim:
 		PointerGate.armed = true
 	_dismiss_recap()
 
 
 func _dismiss_recap() -> void:
 	if _recap != null:
-		_root.remove_child(_recap)
-		_recap.queue_free()
-		_recap = null
-		_recap_released_aim = false
+		_recap.hide()
+	_recap_released_aim = false
 
 
 # --- the draft and the shop -------------------------------------------------
@@ -817,7 +845,7 @@ func close_top() -> bool:
 	if open_panels():
 		close_all()
 		return true
-	if _recap != null:
+	if _recap != null and _recap.visible:
 		_dismiss_recap()
 		return true
 	return false

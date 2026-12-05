@@ -13,7 +13,6 @@ extends Control
 const LedgerThemeScript = preload("res://scripts/ui/ledger_theme.gd")
 const SettingsScript = preload("res://scripts/ui/settings_menu.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
-const StaffInkWarmup = preload("res://scripts/vfx/staff_ink_warmup.gd")
 const HEARTHSTEAD_PLATE := preload("res://assets/ui/hearthstead_plate.png")
 const HOME_KEYS := "Tab  ·  Select      /      Enter  ·  Open      /      Esc  ·  Settings"
 
@@ -76,7 +75,6 @@ func _ready() -> void:
 		if DisplayServer.get_name() != "headless":
 			RenderingServer.frame_post_draw.connect(_warm_world, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 	print("BLOOD_CHAMPIONS_MENU_READY")
-	StaffInkWarmup.start(self)
 
 
 func _warm_world() -> void:

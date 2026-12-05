@@ -33,10 +33,16 @@ const SPARK_COLUMNS := 4
 const SPARK_ROWS := 4
 
 static var _textures: Dictionary = {}
-static var _dots: Texture2D
+const SOFT_DOT := preload("res://assets/vfx/soft_dot.res")
 ## Tint, growth and metre scale belong to the emitter. The three painted sheets
 ## each need only one unit quad and material, even across overlapping impacts.
 static var _particle_cards: Dictionary[String, QuadMesh] = {}
+
+## Resolve optional sheets when this library is loaded, not on a contact or
+## the first emitter in a volley. Missing sheets keep the same dot fallback.
+static func _static_init() -> void:
+	for sheet: String in [FLAME, SMOKE, SPARK, CRESCENT, GLINT, RING, RUNES, SPLAT]:
+		texture(sheet)
 
 
 ## One texture, loaded once. Answers null when the file is absent, which every
@@ -55,21 +61,7 @@ static func texture(name: String) -> Texture2D:
 ## A soft white dot: the fallback when a sheet is missing, and the sprite the
 ## smoke-free effects still use for flashes.
 static func dot() -> Texture2D:
-	if _dots != null:
-		return _dots
-	var size := 64
-	var image := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	image.fill(Color(1.0, 1.0, 1.0, 0.0))
-	var centre := (float(size) - 1.0) * 0.5
-	for y in size:
-		for x in size:
-			var offset := Vector2(float(x) - centre, float(y) - centre) / centre
-			var radial := clampf(1.0 - offset.length(), 0.0, 1.0)
-			var alpha := radial * radial * (3.0 - 2.0 * radial)
-			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha * alpha))
-	image.generate_mipmaps()
-	_dots = ImageTexture.create_from_image(image)
-	return _dots
+	return SOFT_DOT
 
 
 ## A soft, additive sprite material for a plain quad. `flat` pins the quad in the

@@ -19,46 +19,38 @@ const ARCH_STONES := 11
 const INLAY_OFFSETS := [0.0, 0.18, 0.71]
 const INLAY_WIDTHS := [0.12, 0.48, 0.14]
 
-static var _meshes: Dictionary = {}
 var _st := SurfaceTool.new()
 var _frame := Transform3D.IDENTITY
 
 
-func build(host: Node3D, radius: float, outer_depth: float) -> void:
-	var key := Vector2(radius, outer_depth)
-	if not _meshes.has(key):
-		_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var spacing := TAU / PIERS
-		var reach := radius - 3.0
-		for i in PIERS:
-			var angle := spacing * i
-			# The existing contact boxes are axis-aligned, even on the diagonals.
-			_frame = Transform3D(Basis.IDENTITY, _polar(angle, reach))
-			_pier(i)
-			if i % 2 == 0:
-				_frame = _toward_ring(angle + spacing * 0.5, reach * cos(spacing * 0.5))
-				_rib(reach * sin(spacing * 0.5), i / 2)
-			if i % 4 == 0:
-				_frame = _toward_ring(angle + 0.14, radius - 5.4)
-				_cresset()
-		_frame = Transform3D.IDENTITY
-		_seating(radius + outer_depth + 2.4)
-		_inlay(radius - 8.4)
-		_frame = _toward_ring(-PI * 0.5 - 0.14, radius + outer_depth + 13.0)
-		_votive_blade()
-		var mat := ShaderMaterial.new()
-		mat.shader = PAINT
-		mat.set_shader_parameter("grain", GRAIN)
-		_st.set_material(mat)
-		_st.index()
-		_meshes[key] = _st.commit()
-	var node := MeshInstance3D.new()
-	node.name = "PaintedAmphitheatre"
-	node.mesh = _meshes[key]
-	# The arch stones take the parent's key, but do not add a stadium-sized
-	# caster to every shadow cascade and brazier lamp.
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	host.add_child(node)
+## Authoring recipe for tools/bake_blood_pit.gd. The stadium has one footprint
+## for every run; no part of this triangulation depends on the fight seed.
+func make_mesh(radius: float, outer_depth: float) -> ArrayMesh:
+	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var spacing := TAU / PIERS
+	var reach := radius - 3.0
+	for i in PIERS:
+		var angle := spacing * i
+		# The existing contact boxes are axis-aligned, even on the diagonals.
+		_frame = Transform3D(Basis.IDENTITY, _polar(angle, reach))
+		_pier(i)
+		if i % 2 == 0:
+			_frame = _toward_ring(angle + spacing * 0.5, reach * cos(spacing * 0.5))
+			_rib(reach * sin(spacing * 0.5), i / 2)
+		if i % 4 == 0:
+			_frame = _toward_ring(angle + 0.14, radius - 5.4)
+			_cresset()
+	_frame = Transform3D.IDENTITY
+	_seating(radius + outer_depth + 2.4)
+	_inlay(radius - 8.4)
+	_frame = _toward_ring(-PI * 0.5 - 0.14, radius + outer_depth + 13.0)
+	_votive_blade()
+	var mat := ShaderMaterial.new()
+	mat.shader = PAINT
+	mat.set_shader_parameter("grain", GRAIN)
+	_st.set_material(mat)
+	_st.index()
+	return _st.commit()
 
 
 static func _polar(a: float, r: float, y: float = 0.0) -> Vector3:

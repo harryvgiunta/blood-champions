@@ -6,6 +6,7 @@ extends SceneTree
 const Stats = preload("res://scripts/frame_distribution.gd")
 const Body = preload("res://scripts/warband/warband_body.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
+const Entry = preload("replay_entry.gd")
 const WORLD := "res://scenes/warband_world.tscn"
 const SEED := 982451653
 const WARM_TICKS := 150
@@ -23,6 +24,7 @@ var workload := "game"
 var samples := {}
 var activation := {}
 var boundaries_us := PackedInt64Array()
+var hitch_us := 0
 
 # Start the synchronous build on an idle boundary. Stamp this boundary too:
 # interval zero must span the first render, not start *after* it. Only the
@@ -45,6 +47,7 @@ func _run() -> void:
 		return
 	capture_dir = OS.get_environment("BC_FRAME_CAPTURES")
 	profile = OS.get_environment("BC_FRAME_SCOPES") == "1"
+	hitch_us = roundi(OS.get_environment("BC_FRAME_HITCH_MS").to_float() * 1000.0)
 	workload = OS.get_environment("BC_FRAME_WORKLOAD")
 	if workload.is_empty(): workload = "game"
 	if workload not in ["game", "faction"]:
@@ -72,8 +75,19 @@ func _run() -> void:
 		await _align_activation()
 	seed(SEED)
 	var build_start_us := Time.get_ticks_usec()
-	game = load(WORLD).instantiate()
-	root.add_child(game)
+	var via_play := OS.get_environment("BC_FRAME_PLAY") == "1"
+	var door_receipt := {}
+	if via_play:
+		door_receipt = await Entry.play(self)
+		game = door_receipt.get("world")
+		if game == null:
+			push_error("Play did not deliver the benchmark world")
+			quit(1)
+			return
+		door_receipt.erase("world")
+	else:
+		game = load(WORLD).instantiate()
+		root.add_child(game)
 	var build_end_us := Time.get_ticks_usec()
 	body = game.controller.active_body(1)
 	if not is_instance_valid(body) or root.get_camera_3d() == null:
@@ -146,10 +160,13 @@ func _run() -> void:
 		samples[area] = await _measure()
 		print("FRAME_SAMPLE ", area, " ", samples[area].fps, " fps, p99 ", samples[area].p99_ms, " ms")
 	physics_frame.disconnect(_drive)
+	if via_play:
+		flow.leave_warband()
 	if not capture_dir.is_empty():
 		print("FRAME_CAPTURES_OK")
 		game.queue_free()
 		await process_frame
+		await root.get_node("Audio").finish_playback()
 		quit()
 		return
 	var report := {"version": 2, "engine": Engine.get_version_info().string,
@@ -160,6 +177,10 @@ func _run() -> void:
 		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps,
 		"physics_hz": Engine.physics_ticks_per_second, "seed": director.run_seed,
 		"warm_ticks": WARM_TICKS, "sample_ticks": SAMPLE_TICKS, "scopes": profile, "areas": samples}
+	if via_play:
+		report["play_to_world"] = door_receipt
+	if hitch_us > 0:
+		report["hitch_budget_us"] = hitch_us
 	if record_activation:
 		# Reduce only after all warm and scored intervals. Keep ordered raw deltas
 		# so a late first-use spike is visible even when p99 misses it.
@@ -182,6 +203,7 @@ func _run() -> void:
 	file.close()
 	game.queue_free()
 	await process_frame
+	await root.get_node("Audio").finish_playback()
 	quit()
 
 func _drive() -> void:
@@ -210,6 +232,7 @@ func _measure() -> Dictionary:
 	var bodies: Array = game.roguelite.live_mobs()
 	var crowd := bodies.size()
 	var brood := _brood_count(bodies)
+	var spikes: Array[Dictionary] = []
 	casts = 0
 	Perf.reset()
 	Perf.enabled = profile
@@ -228,6 +251,12 @@ func _measure() -> Dictionary:
 			gpu += RenderingServer.viewport_get_measured_render_time_gpu(rid)
 			cpu += RenderingServer.viewport_get_measured_render_time_cpu(rid)
 			Perf.tick()
+		if hitch_us > 0 and us[-1] > hitch_us:
+			var row := {"tick": Engine.get_physics_frames() - start_tick, "frame_us": us[-1],
+				"casts": casts, "ability": body.ability.active_id, "guards": game.guards.size()}
+			if profile and Perf.worst_frames_ago == 0:
+				row["scopes"] = Perf.worst_rows()
+			spikes.append(row)
 	var ran := Engine.get_physics_frames() - start_tick
 	start_tick = -1
 	Perf.enabled = false
@@ -236,6 +265,8 @@ func _measure() -> Dictionary:
 		"physics_ticks": ran, "casts": casts, "mobs_at_start": crowd,
 		"mobs_at_end": game.roguelite.live_mobs().size(), "brood_at_start": brood,
 		"brood_at_end": _brood_count(game.roguelite.live_mobs())})
+	if hitch_us > 0:
+		result["hitches"] = spikes
 	if profile:
 		result["render_gpu_ms"] = gpu / us.size()
 		result["render_cpu_ms"] = cpu / us.size()

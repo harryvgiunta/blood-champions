@@ -8,6 +8,7 @@ extends RefCounted
 ## misses one loses only a flash.
 
 const Geo = preload("res://scripts/geo.gd")
+const Atelier = preload("res://scripts/vfx/atelier.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const Aura = preload("res://scripts/roguelite/proc_aura.gd")
 const Vfx = preload("res://scripts/vfx_library.gd")
@@ -44,13 +45,16 @@ static func ring(parent: Node3D, at: Vector3, colour: Color = BLOOD,
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.albedo_color = Color(colour.r, colour.g, colour.b, 0.55)
-	var torus := TorusMesh.new()
-	torus.inner_radius = maxf(0.55, size * 0.9)
-	torus.outer_radius = maxf(0.62, size)
-	torus.rings = 24
-	torus.ring_segments = 8
 	var instance := MeshInstance3D.new()
-	instance.mesh = torus
+	var outer := maxf(0.62, size)
+	if size >= 0.62:
+		instance.mesh = Atelier.mesh(&"proc_ring")
+	else:
+		# The original inner and outer clamps meet at different sizes. Only
+		# this short interval needs a change of tube width, not just scale.
+		instance.mesh = Atelier.mesh(&"proc_ring_min")
+		instance.set_blend_shape_value(0, inverse_lerp(0.55, 0.62 * 0.9, maxf(0.55, size * 0.9)))
+	instance.scale = Vector3.ONE * outer
 	instance.material_override = material
 	instance.rotation.x = PI * 0.5
 	instance.position = Vector3(0.0, 0.08, 0.0)
@@ -58,7 +62,7 @@ static func ring(parent: Node3D, at: Vector3, colour: Color = BLOOD,
 	node.add_child(instance)
 	var tween := node.create_tween()
 	tween.set_parallel(true)
-	tween.tween_property(instance, "scale", Vector3.ONE * 2.6, hold)
+	tween.tween_property(instance, "scale", Vector3.ONE * (outer * 2.6), hold)
 	tween.tween_property(material, "albedo_color", Color(colour.r, colour.g, colour.b, 0.0), hold)
 	tween.chain().tween_callback(node.queue_free)
 
@@ -75,11 +79,12 @@ static func flare(parent: Node3D, at: Vector3, colour: Color = SPARK,
 	node.global_position = at
 	var material := Geo.material(colour, 0.0, 0.4)
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var sphere := Geo.sphere(node, size, Vector3.ZERO, material)
+	var sphere := Geo.mesh_node(node, Atelier.mesh(&"proc_sphere"), material)
+	sphere.scale = Vector3.ONE * size
 	sphere.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var tween := node.create_tween()
 	tween.set_parallel(true)
-	tween.tween_property(sphere, "scale", Vector3.ONE * 0.1, 0.2)
+	tween.tween_property(sphere, "scale", Vector3.ONE * (size * 0.1), 0.2)
 	tween.tween_property(sphere, "transparency", 1.0, 0.2)
 	tween.chain().tween_callback(node.queue_free)
 
@@ -153,8 +158,7 @@ static func arc_blade(parent: Node3D, from: Vector3, to: Vector3,
 	blade_material.emission_energy_multiplier = 1.6
 	# Long across the flight line and thin through it, so spinning about the
 	# local Z is the blade turning edge-on and back, not a drill.
-	var blade := Geo.box(root, Vector3(0.95, 0.04, 0.30), Vector3.ZERO,
-		blade_material)
+	var blade := Geo.mesh_node(root, Atelier.mesh(&"proc_arc_blade"), blade_material)
 	blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for index in 4:
 		var dash := _streak(root, 0.62 - 0.06 * index, 0.10, colour, Vector3.BACK)
@@ -249,8 +253,10 @@ static func bomb_charge(parent: Node3D, at: Vector3, radius: float,
 	var reach := clampf(radius, 0.8, 6.0)
 	var fuse := maxf(delay, 0.12)
 	var orb_material := AbilityFx.glow_material(colour, 2.2, 0.95)
-	var orb := Geo.sphere(root, clampf(reach * 0.17, 0.16, 0.44), Vector3.UP * 0.30,
-		orb_material)
+	var orb_radius := clampf(reach * 0.17, 0.16, 0.44)
+	var sphere := Atelier.mesh(&"proc_sphere")
+	var orb := Geo.mesh_node(root, sphere, orb_material, Vector3.UP * 0.30)
+	orb.scale = Vector3.ONE * orb_radius
 	orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var stud_material := Geo.material(Color(colour.r * 0.28, colour.g * 0.28,
 		colour.b * 0.28), 0.35, 0.45)
@@ -259,7 +265,10 @@ static func bomb_charge(parent: Node3D, at: Vector3, radius: float,
 	stud_material.emission_energy_multiplier = 1.1
 	stud_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var studs := MeshInstance3D.new()
-	studs.mesh = _stud_ring_mesh(clampf(reach * 0.5, 0.35, 1.4), 8)
+	# Only the distance of each foot from the centre changes. A blend
+	# between the two collar fits translates the studs without scaling them.
+	studs.mesh = Atelier.mesh(&"proc_bomb_studs")
+	studs.set_blend_shape_value(0, inverse_lerp(0.35, 1.4, clampf(reach * 0.5, 0.35, 1.4)))
 	studs.material_override = stud_material
 	studs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(studs)
@@ -273,8 +282,9 @@ static func bomb_charge(parent: Node3D, at: Vector3, radius: float,
 	var fuse_material := AbilityFx.sprite_tint(fuse_spark)
 	fuse_spark.scale = Vector3.ONE * 0.7
 	var shell_material := AbilityFx.glow_material(colour, 2.6, 0.42)
-	var shell := Geo.sphere(root, reach * 0.44, Vector3.UP * 0.42, shell_material)
-	shell.scale = Vector3.ONE * 0.01
+	var shell_radius := reach * 0.44
+	var shell := Geo.mesh_node(root, sphere, shell_material, Vector3.UP * 0.42)
+	shell.scale = Vector3.ONE * (shell_radius * 0.01)
 	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var core := _soft_sprite(root, Vector2.ONE * reach * 0.9,
 		Color(1.0, 0.98, 0.9, 0.0), Vector3.UP * 0.42)
@@ -315,12 +325,12 @@ static func bomb_charge(parent: Node3D, at: Vector3, radius: float,
 	var beat := minf(0.30, fuse * 0.45)
 	var pulses := 0
 	while spent + beat < fuse and pulses < 40:
-		tween.tween_property(orb, "scale", Vector3.ONE * 1.3, beat * 0.4)
+		tween.tween_property(orb, "scale", Vector3.ONE * (orb_radius * 1.3), beat * 0.4)
 		tween.parallel().tween_property(orb_material, "emission_energy_multiplier",
 			6.5, beat * 0.4)
 		tween.parallel().tween_property(fuse_spark, "scale", Vector3.ONE * 1.6,
 			beat * 0.4)
-		tween.tween_property(orb, "scale", Vector3.ONE, beat * 0.6)
+		tween.tween_property(orb, "scale", Vector3.ONE * orb_radius, beat * 0.6)
 		tween.parallel().tween_property(orb_material, "emission_energy_multiplier",
 			2.0, beat * 0.6)
 		tween.parallel().tween_property(fuse_spark, "scale", Vector3.ONE * 0.7,
@@ -330,11 +340,11 @@ static func bomb_charge(parent: Node3D, at: Vector3, radius: float,
 		pulses += 1
 	tween.tween_interval(maxf(fuse - spent, 0.0))
 	tween.set_parallel(true)
-	tween.tween_property(shell, "scale", Vector3.ONE, 0.26) \
+	tween.tween_property(shell, "scale", Vector3.ONE * shell_radius, 0.26) \
 		.set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 	tween.tween_property(shell_material, "albedo_color",
 		Color(colour.r, colour.g, colour.b, 0.0), 0.32)
-	tween.tween_property(orb, "scale", Vector3.ONE * 0.2, 0.2)
+	tween.tween_property(orb, "scale", Vector3.ONE * (orb_radius * 0.2), 0.2)
 	tween.tween_property(orb_material, "albedo_color",
 		Color(colour.r, colour.g, colour.b, 0.0), 0.2)
 	tween.tween_property(fuse_material, "albedo_color",
@@ -373,8 +383,9 @@ static func blast_front(parent: Node3D, at: Vector3, radius: float,
 	ring.scale = Vector3(0.3, 1.0, 0.3)
 	var ring_material := ring.material_override as StandardMaterial3D
 	var dome_material := AbilityFx.glow_material(colour, 1.7, 0.34)
-	var dome := Geo.sphere(root, reach * 0.55, Vector3.UP * 0.02, dome_material)
-	dome.scale = Vector3(0.2, 0.15, 0.2)
+	var dome_radius := reach * 0.55
+	var dome := Geo.mesh_node(root, Atelier.mesh(&"proc_sphere"), dome_material, Vector3.UP * 0.02)
+	dome.scale = Vector3(0.2, 0.15, 0.2) * dome_radius
 	dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _seed_at(at, 17)
@@ -401,7 +412,7 @@ static func blast_front(parent: Node3D, at: Vector3, radius: float,
 		.set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 	tween.tween_property(ring_material, "albedo_color",
 		Color(colour.r, colour.g, colour.b, 0.0), 0.30)
-	tween.tween_property(dome, "scale", Vector3(1.0, 0.32, 1.0), 0.24) \
+	tween.tween_property(dome, "scale", Vector3(1.0, 0.32, 1.0) * dome_radius, 0.24) \
 		.set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 	tween.tween_property(dome_material, "albedo_color",
 		Color(colour.r, colour.g, colour.b, 0.0), 0.28)
@@ -485,15 +496,14 @@ static func spike_ring(parent: Node3D, at: Vector3, radius: float,
 		var direction := Vector3(cos(angle), 0.0, sin(angle))
 		var height := rng.randf_range(0.9, 1.35)
 		var foot := direction * reach * 0.82
-		var spike := Geo.cylinder(root, 0.12, 0.0, height, Vector3.ZERO,
-			spike_material, 5)
+		var spike := Geo.mesh_node(root, Atelier.mesh(&"proc_spike"), spike_material)
 		spike.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		spike.position = foot + Vector3.UP * 0.005
 		spike.rotation = Vector3(0.0, angle, rng.randf_range(-0.12, 0.12))
-		spike.scale = Vector3(1.0, 0.02, 1.0)
+		spike.scale = Vector3(1.0, height * 0.02, 1.0)
 		var beat := spike.create_tween()
 		beat.tween_interval(0.04 * float(index))
-		beat.tween_property(spike, "scale", Vector3.ONE, 0.12) \
+		beat.tween_property(spike, "scale", Vector3(1.0, height, 1.0), 0.12) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		beat.parallel().tween_property(spike, "position",
 			foot + Vector3.UP * (height * 0.5), 0.12)
@@ -526,7 +536,7 @@ static func shockwave_arc(parent: Node3D, origin: Vector3, forward: Vector3,
 	flat = flat.normalized()
 	var root := _root(parent, "ProcShockwaveArc", origin)
 	var facing := Basis.looking_at(flat, Vector3.UP)
-	var arc_mesh := AbilityFx.arc_ribbon_mesh(120.0, 26, 0.58, true)
+	var arc_mesh := Atelier.mesh(&"proc_shockwave_arc")
 	var wall_material := AbilityFx.ribbon_material(colour)
 	# The wall stands on end: the ribbon's own plane is local XZ, so local X is the
 	# swing's side, local -Z is world up and local Y faces down the line. Laid flat
@@ -594,22 +604,30 @@ static func whirl_vortex(parent: Node3D, at: Vector3, radius: float,
 	var forward_material := AbilityFx.ribbon_material(colour)
 	var back_material := AbilityFx.ribbon_material(colour.lightened(0.22))
 	var sheet_a := MeshInstance3D.new()
-	sheet_a.mesh = _spiral_mesh(1.0, 1.35, lift, 44)
+	sheet_a.mesh = Atelier.mesh(&"proc_spiral_forward")
 	sheet_a.material_override = forward_material
-	sheet_a.scale = Vector3(0.25, 0.35, 0.25)
+	sheet_a.scale = Vector3(0.25, 0.35 * lift, 0.25)
+	sheet_a.position.y = 0.06 * 0.35
 	sheet_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(sheet_a)
 	var sheet_b := MeshInstance3D.new()
-	sheet_b.mesh = _spiral_mesh(-1.0, 1.35, lift, 44)
+	sheet_b.mesh = Atelier.mesh(&"proc_spiral_back")
 	sheet_b.material_override = back_material
-	sheet_b.scale = Vector3(0.25, 0.35, 0.25)
+	sheet_b.scale = sheet_a.scale
+	sheet_b.position.y = sheet_a.position.y
 	sheet_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(sheet_b)
 	var tween := root.create_tween()
 	tween.set_parallel(true)
-	tween.tween_property(sheet_a, "scale", Vector3(reach, 1.0, reach), 0.50) \
+	# Original sheet y = (0.06 + lift * profile) * animated Y scale.
+	# Translate the fixed intercept on the same easing curve as the lift.
+	tween.tween_property(sheet_a, "position:y", 0.06, 0.50) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tween.tween_property(sheet_b, "scale", Vector3(reach, 1.0, reach), 0.50) \
+	tween.tween_property(sheet_b, "position:y", 0.06, 0.50) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(sheet_a, "scale", Vector3(reach, lift, reach), 0.50) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(sheet_b, "scale", Vector3(reach, lift, reach), 0.50) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tween.tween_property(sheet_a, "rotation:y", TAU * 0.8, 0.55)
 	tween.tween_property(sheet_b, "rotation:y", -TAU * 0.8, 0.55)
@@ -858,8 +876,8 @@ static func level_pillar(parent: Node3D, at: Vector3, colour: Color) -> void:
 	ring.scale = Vector3(0.4, 1.0, 0.4)
 	var ring_material := ring.material_override as StandardMaterial3D
 	var column_material := AbilityFx.glow_material(colour, 3.0, 0.38)
-	var column := Geo.cylinder(root, 0.32, 0.62, 6.0, Vector3.UP * 3.0,
-		column_material, 10)
+	var column := Geo.mesh_node(root, Atelier.mesh(&"proc_level_column"), column_material,
+		Vector3.UP * 3.0)
 	column.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# A cylinder's origin is its centre, so the shaft rises by lifting the centre
 	# while the height grows: scaling alone would stretch it out of the floor and
@@ -1078,8 +1096,6 @@ static func _flare_ring(parent: Node3D, colour: Color, alpha: float,
 	# the hot inner edge that a smooth primitive cannot, and one quad is cheaper
 	# than forty-eight torus segments. `thickness` is kept for the call sites that
 	# sized the old band; the paint owns the band width now.
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE * 2.0
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = Vfx.texture(Vfx.RING)
 	material.albedo_color = Color(colour.r, colour.g, colour.b, alpha)
@@ -1094,7 +1110,7 @@ static func _flare_ring(parent: Node3D, colour: Color, alpha: float,
 	if additive:
 		material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	var instance := MeshInstance3D.new()
-	instance.mesh = quad
+	instance.mesh = Atelier.mesh(&"proc_floor_card")
 	instance.material_override = material
 	instance.rotation.x = -PI * 0.5
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1107,8 +1123,6 @@ static func _flare_ring(parent: Node3D, colour: Color, alpha: float,
 static func _pool(parent: Node3D, colour: Color, alpha: float) -> MeshInstance3D:
 	# A splat, not a cylinder: a bleeding body leaves an irregular mark with
 	# satellite drops, and the painted sheet has that shape in it already.
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE * 2.0
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = Vfx.texture(Vfx.SPLAT)
 	material.albedo_color = Color(colour.r, colour.g, colour.b, alpha)
@@ -1120,7 +1134,7 @@ static func _pool(parent: Node3D, colour: Color, alpha: float) -> MeshInstance3D
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	material.disable_receive_shadows = true
 	var instance := MeshInstance3D.new()
-	instance.mesh = quad
+	instance.mesh = Atelier.mesh(&"proc_floor_card")
 	instance.material_override = material
 	instance.rotation.x = -PI * 0.5
 	instance.position = Vector3.UP * 0.02
@@ -1198,71 +1212,3 @@ static func _seed_at(at: Vector3, salt: int) -> int:
 	var hashed := absf(at.x * 13.0) * 977.0 + absf(at.z * 7.0) * 613.0 \
 		+ absf(at.y * 5.0) * 379.0 + float(salt) * 101.0
 	return int(hashed)
-
-
-## The charge's collar: eight low faceted studs on one surface. One draw instead
-## of eight nodes, which is what leaves the budget for the shell it detonates
-## into.
-static func _stud_ring_mesh(ring_radius: float, count: int) -> ArrayMesh:
-	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var indices := PackedInt32Array()
-	for index in count:
-		var angle := TAU * float(index) / float(count)
-		var direction := Vector3(cos(angle), 0.0, sin(angle))
-		var side := Vector3(-direction.z, 0.0, direction.x)
-		var foot := direction * ring_radius
-		var half := side * 0.075
-		var out := direction * 0.075
-		var base := vertices.size()
-		vertices.append(foot - half - out)
-		vertices.append(foot + half - out)
-		vertices.append(foot + half + out)
-		vertices.append(foot - half + out)
-		vertices.append(foot + direction * 0.02 + Vector3.UP * 0.24)
-		for _corner in 5:
-			normals.append(direction)
-		for corner in 4:
-			indices.append_array([base + corner, base + (corner + 1) % 4, base + 4])
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
-
-
-## One spiral sheet for the vortex: a band that climbs as it widens, its vertex
-## alpha fading toward the rim. `hand` flips the winding, so two of these turned
-## against each other read as a spiral and its reflection rather than as the same
-## sheet twice.
-static func _spiral_mesh(hand: float, turns: float, lift: float,
-		segments: int) -> ArrayMesh:
-	var vertices := PackedVector3Array()
-	var colors := PackedColorArray()
-	var indices := PackedInt32Array()
-	for index in segments + 1:
-		var t := float(index) / float(segments)
-		var angle := TAU * turns * t * hand
-		var direction := Vector3(cos(angle), 0.0, sin(angle))
-		var radius := 0.18 + 0.82 * t
-		var fade := pow(clampf(1.0 - t, 0.0, 1.0), 0.7)
-		var base_y := 0.06 + lift * t
-		var top_y := base_y + lift * 0.55 * (1.0 - t * 0.5)
-		vertices.append(direction * radius + Vector3.UP * base_y)
-		colors.append(Color(1.0, 1.0, 1.0, fade * 0.10))
-		vertices.append(direction * radius + Vector3.UP * top_y)
-		colors.append(Color(1.0, 1.0, 1.0, fade * 0.85))
-	for index in segments:
-		var base := index * 2
-		indices.append_array([base, base + 1, base + 2, base + 1, base + 3, base + 2])
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh

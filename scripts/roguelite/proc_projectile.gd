@@ -14,6 +14,7 @@ extends Node3D
 ## be an unbounded fan-out, so the fan-out is exactly one deep by construction.
 
 const Geo = preload("res://scripts/geo.gd")
+const Atelier = preload("res://scripts/vfx/atelier.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 
@@ -280,8 +281,10 @@ func _detonate() -> void:
 
 
 func _detonated_visual() -> void:
-	var flash := Geo.sphere(self, maxf(radius, 1.0) * 0.5, Vector3.ZERO,
+	var flash_radius := maxf(radius, 1.0) * 0.5
+	var flash := Geo.mesh_node(self, Atelier.mesh(&"proc_sphere"),
 		Geo.material(Color(0.9, 0.18, 0.12), 0.0, 0.4))
+	flash.scale = Vector3.ONE * flash_radius
 	flash.name = "BombFlash"
 	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var light := OmniLight3D.new()
@@ -291,7 +294,7 @@ func _detonated_visual() -> void:
 	add_child(light)
 	var tween := create_tween()
 	tween.set_parallel(true)
-	tween.tween_property(flash, "scale", Vector3.ONE * 2.4, 0.22)
+	tween.tween_property(flash, "scale", Vector3.ONE * (flash_radius * 2.4), 0.22)
 	tween.tween_property(light, "light_energy", 0.0, 0.26)
 
 
@@ -357,11 +360,12 @@ func _make_dagger() -> Node3D:
 	root.name = "ProcDagger"
 	var iron := Geo.material(Color(0.62, 0.65, 0.67), 0.55, 0.36)
 	var hide := Geo.material(Color(0.26, 0.18, 0.12), 0.0, 0.9)
-	var blade := Geo.box(root, Vector3(0.06, 0.012, 0.34), Vector3(0.0, 0.0, -0.17), iron)
+	var blade := Geo.mesh_node(root, Atelier.mesh(&"proc_dagger_blade"), iron, Vector3(0.0, 0.0, -0.17))
 	blade.name = "Blade"
-	Geo.box(root, Vector3(0.05, 0.03, 0.12), Vector3(0.0, 0.0, 0.06), hide)
-	var glow := Geo.sphere(root, 0.055, Vector3(0.0, 0.0, -0.33),
-		Geo.material(Color(0.95, 0.36, 0.24), 0.0, 0.3))
+	Geo.mesh_node(root, Atelier.mesh(&"proc_dagger_grip"), hide, Vector3(0.0, 0.0, 0.06))
+	var glow := Geo.mesh_node(root, Atelier.mesh(&"proc_sphere"),
+		Geo.material(Color(0.95, 0.36, 0.24), 0.0, 0.3), Vector3(0.0, 0.0, -0.33))
+	glow.scale = Vector3.ONE * 0.055
 	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return root
 
@@ -370,7 +374,7 @@ func _make_splinter() -> Node3D:
 	var root := Node3D.new()
 	root.name = "ProcSplinter"
 	var bone := Geo.material(Color(0.86, 0.78, 0.64), 0.0, 0.55)
-	var shaft := Geo.box(root, Vector3(0.028, 0.028, 0.42), Vector3(0.0, 0.0, -0.21), bone)
+	Geo.mesh_node(root, Atelier.mesh(&"proc_splinter_shaft"), bone, Vector3(0.0, 0.0, -0.21))
 	return root
 
 
@@ -383,12 +387,12 @@ func _make_wave() -> Node3D:
 	blood.emission_energy_multiplier = 1.4
 	# A crescent built from three overlapping blades of wind: wide in the middle,
 	# thinning to points at either end.
-	var middle := Geo.box(root, Vector3(2.1, 0.16, 0.10), Vector3(0.0, 0.0, 0.0), blood)
+	var middle := Geo.mesh_node(root, Atelier.mesh(&"proc_wave_middle"), blood)
 	middle.name = "Wave"
 	middle.rotation.x = 0.0
 	for side in [-1.0, 1.0]:
-		var tip := Geo.box(root, Vector3(0.9, 0.10, 0.08),
-			Vector3(float(side) * 1.35, 0.0, 0.25), blood)
+		var tip := Geo.mesh_node(root, Atelier.mesh(&"proc_wave_tip"), blood,
+			Vector3(float(side) * 1.35, 0.0, 0.25))
 		tip.rotation.y = float(side) * 0.42
 	return root
 
@@ -400,10 +404,11 @@ func _make_bomb() -> Node3D:
 	meat.emission_enabled = true
 	meat.emission = Color(0.75, 0.10, 0.06)
 	meat.emission_energy_multiplier = 2.2
-	Geo.sphere(root, 0.20, Vector3.ZERO, meat)
+	var sphere := Atelier.mesh(&"proc_sphere")
+	Geo.mesh_node(root, sphere, meat).scale = Vector3.ONE * 0.20
 	for index in 4:
-		var spike := Geo.sphere(root, 0.07,
-			Vector3(cos(TAU * index / 4.0) * 0.24, 0.06, sin(TAU * index / 4.0) * 0.24),
-			meat)
+		var spike := Geo.mesh_node(root, sphere, meat,
+			Vector3(cos(TAU * index / 4.0) * 0.24, 0.06, sin(TAU * index / 4.0) * 0.24))
+		spike.scale = Vector3.ONE * 0.07
 		spike.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return root

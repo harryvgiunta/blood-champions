@@ -30,16 +30,16 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	match stage:
 		&"gather", &"flight":
 			beat = Beat.GATHER if stage == &"gather" else Beat.FLIGHT
-			node.mesh = Atelier.mesh(&"ossuary_spear/column", _column)
+			node.mesh = Atelier.mesh(&"ossuary_spear/column")
 		&"release":
 			beat = Beat.RELEASE
-			node.mesh = Atelier.mesh(&"ossuary_spear/socket", _socket)
+			node.mesh = Atelier.mesh(&"ossuary_spear/socket")
 		&"contact":
 			beat = Beat.CONTACT
-			node.mesh = Atelier.mesh(&"ossuary_spear/collar", _flick)
+			node.mesh = Atelier.mesh(&"ossuary_spear/collar")
 		&"burst":
 			beat = Beat.BURST
-			node.mesh = Atelier.mesh(&"ossuary_spear/fracture", _crush)
+			node.mesh = Atelier.mesh(&"ossuary_spear/fracture")
 		_:
 			return driven
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

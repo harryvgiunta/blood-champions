@@ -7,6 +7,20 @@ const HIDE_SHADER := preload("res://scripts/world/shaders/blood_spawn.gdshader")
 const CONTACT_SHADER := preload("res://scripts/world/shaders/warband_contact.gdshader")
 const STORE_KEY := &"_blood_spawn_draws"
 
+# The imports belong to the encounter, not a synchronous request made by the
+# first animal of each shape. Only the instance buffers belong to a draw store.
+const FORM_SCENES: Array[PackedScene] = [preload(ART + "form_0.glb"), preload(ART + "form_1.glb"),
+	preload(ART + "form_2.glb"), preload(ART + "form_3.glb")]
+const POSES: Array[Texture2D] = [preload(ART + "poses_0.png"), preload(ART + "poses_1.png"),
+	preload(ART + "poses_2.png"), preload(ART + "poses_3.png")]
+const PAINT = preload(ART + "hide.png")
+
+class FormArt:
+	var mesh: ArrayMesh
+	var material: ShaderMaterial
+
+static var _art: Array[FormArt] = []
+
 # Values are also the clip IDs in blood_spawn.gdshader.
 enum Clip { IDLE, CHASE, BITE, FUSE, HIT, DEAD, STROKE }
 
@@ -392,31 +406,35 @@ static func bind_body(body: Node3D, form: int, volatile_body: bool, phase_seed: 
 	return handle
 
 
-static func _make_form(form: int) -> DrawBatch:
-	var scene := load(ART + "form_%d.glb" % form) as PackedScene
-	var paint := load(ART + "hide.png") as Texture2D
-	var poses := load(ART + "poses_%d.png" % form) as Texture2D
-	if scene == null or paint == null or poses == null:
-		push_error("Missing Blood Spawn mesh, pigment or VAT for form %d" % form)
-		return null
+static func _static_init() -> void:
+	for form in FORM_SCENES.size():
+		_art.append(_prepare_form(form))
+
+
+static func _prepare_form(form: int) -> FormArt:
+	var poses := POSES[form]
 	if poses.get_width() != 256 or poses.get_height() % 80 != 0:
 		push_error("Blood Spawn VAT %d needs 80 vertical slices, each 256 pixels wide" % form)
 		return null
-	var root := scene.instantiate()
-	var meshes := root.find_children("*", "MeshInstance3D", true, false)
-	if root is MeshInstance3D:
-		meshes.append(root)
+	var state := FORM_SCENES[form].get_state()
+	var frames: Dictionary[NodePath, Transform3D] = {}
 	var source: ArrayMesh
 	var to_body := Transform3D.IDENTITY
-	if meshes.size() == 1:
-		var part := meshes[0] as MeshInstance3D
-		source = part.mesh as ArrayMesh
-		var node: Node = part
-		while node != null:
-			if node is Node3D:
-				to_body = (node as Node3D).transform * to_body
-			node = node.get_parent()
-	root.free() # retain only the mesh, never a GLB node per animal
+	for node in state.get_node_count():
+		var local := Transform3D.IDENTITY
+		var part: ArrayMesh
+		for prop in state.get_node_property_count(node):
+			match state.get_node_property_name(node, prop):
+				&"transform": local = state.get_node_property_value(node, prop)
+				&"mesh": part = state.get_node_property_value(node, prop) as ArrayMesh
+		var frame: Transform3D = frames.get(state.get_node_path(node, true), Transform3D.IDENTITY) * local
+		frames[state.get_node_path(node)] = frame
+		if part != null:
+			if source != null:
+				push_error("Multiple meshes in Blood Spawn form %d" % form)
+				return null
+			source = part
+			to_body = frame
 	if source == null or source.get_surface_count() != 1:
 		push_error("Blood Spawn form %d must import as one mesh with one surface" % form)
 		return null
@@ -431,9 +449,25 @@ static func _make_form(form: int) -> DrawBatch:
 	material.shader = HIDE_SHADER
 	material.set_shader_parameter("mesh_to_body", to_body)
 	material.set_shader_parameter("normal_to_body", to_body.basis.inverse().transposed())
-	material.set_shader_parameter("hide_paint", paint)
+	material.set_shader_parameter("hide_paint", PAINT)
 	material.set_shader_parameter("poses", poses)
+	var art := FormArt.new()
+	art.mesh = mesh
+	art.material = material
+	return art
+
+
+## Shared presentation only; the warmup and every store use the same VAT
+## mesh/paint pair. Instance transform and attack clocks remain store-local.
+static func form_art(form: int) -> FormArt:
+	return _art[form]
+
+
+static func _make_form(form: int) -> DrawBatch:
+	var art := form_art(form)
+	if art == null:
+		return null
 	var batch := DrawBatch.new()
 	batch.name = "BloodSpawnForm%d" % form
-	batch.setup(mesh, material, true)
+	batch.setup(art.mesh, art.material, true)
 	return batch

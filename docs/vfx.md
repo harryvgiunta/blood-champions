@@ -92,11 +92,20 @@ to be rasterized on world entry. Rebuild the original seeded images with
 `Godot --headless --path . --script res://tools/bake_blood.gd`. They use
 lossless, mipmapped imports with straight alpha (CC BY-NC-SA 4.0, LICENSE.md §3).
 
-On a displayed title, `staff_ink_warmup.gd` draws one live effect stage at a
-time into a private 64×64 viewport. The common staff and hostile fire paths
-get their first mesh and shader draws before combat. A quick Play never waits
-for this; an interrupted pass resumes on the next visit. `--verbose` logs
-the individual draw receipts. Headless and direct-world boots skip this pass.
+`combat_warmup.gd` draws the combat programs, landscape programs, hit materials
+and damage-number glyphs **behind the opaque title in the main window** while
+Hearthstead loads. This prepares the actual window's render target and font scale,
+not only a texture viewport. The renderer sees daylight and the Hollow's fogged lighting
+before a skill uses them. Play and Join remain cancelable. Warming uses no combat
+actors, sounds, damage or RNG. Headless and direct-world launches skip the title
+pass. `tools/cast_hitch.py` measures the actual immediate-Play path.
+
+Static spell and weapon-effect vertices are in `assets/vfx/cast_meshes.res`.
+When a sculpture changes, regenerate it with `Godot --headless --path . --script
+res://tools/bake_cast_meshes.gd`. The corresponding soft-dot and noise sheets use
+`tools/bake_cast_sprites.gd`. Animation clocks and solved contacts are still live.
+After changing a garment, bind skeleton or fitted skin, regenerate its hit-surface
+data with `tools/bake_blood_profiles.gd` (the same headless invocation).
 
 ## 3. Ability signatures
 

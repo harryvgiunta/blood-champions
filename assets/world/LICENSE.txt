@@ -49,3 +49,10 @@ HEARTHSTEAD GROUND
 hearthstead_ground.res is the original heightfield, wear map, render tiles and
 collision geometry from scripts/warband/terrain.gd, baked offline by
 tools/bake_town_ground.gd. No external source data. CC BY-NC-SA 4.0 (§3).
+
+HEARTHSTEAD BUILDINGS
+hearthstead_buildings.res records the eight plots from TownHub.BUILDINGS using
+the original VillageKit seeded geometry, surface palette and collider recipes.
+After importing the project, regenerate changes to these sources with:
+Godot --headless --path . --script res://tools/bake_town_buildings.gd
+The shells share the world texture sources above. CC BY-NC-SA 4.0 (§3).

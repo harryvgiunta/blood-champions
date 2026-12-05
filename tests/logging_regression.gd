@@ -390,8 +390,20 @@ func run() -> void:
 			break
 	if foreign_pid > 0:
 		_write_probe_session("logging_probe_foreign", foreign_pid, false)
-	var created: Array = log.scan_for_crashes()
-	check(_has_entry(created, "logging_probe_dead"), "A dead unclean session becomes a crash report")
+	# Cross the real minute boundary with a stale session on disk. Looking up
+	# foreign PIDs and archiving a log must not consume this gameplay frame.
+	log._last_scan_msec = Time.get_ticks_msec() - log.SCAN_MS
+	var scan_start := Time.get_ticks_usec()
+	log._heartbeat(0.0)
+	var heartbeat_us := Time.get_ticks_usec() - scan_start
+	var created: Array = log.pending_crash_reports()
+	check(not _has_entry(created, "logging_probe_dead"),
+		"Periodic crash forensics must yield the frame before publication (heartbeat %d us)" % heartbeat_us)
+	var deadline := Time.get_ticks_msec() + 12000
+	while not _has_entry(created, "logging_probe_dead") and Time.get_ticks_msec() < deadline:
+		await process_frame
+		created = log.pending_crash_reports()
+	check(_has_entry(created, "logging_probe_dead"), "A background scan still publishes the crash report")
 	check(not _has_entry(created, "logging_probe_live"), "A live process is never reported as crashed")
 	check(not _has_entry(created, "logging_probe_clean"), "A clean marker is never reported as crashed")
 	if foreign_pid > 0:

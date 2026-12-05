@@ -1,11 +1,13 @@
 extends RefCounted
 ## One seed with trailing arils; a continuing puncture leaves husk, not a flower.
 ## On a terminal the caller scales this local tangent plane by the solved radius.
+const Atelier := preload("res://scripts/vfx/atelier.gd")
 const HUSK_SHADER := preload("res://scripts/vfx/schools/mourning_bloom.gdshader")
 const STAGES := [&"gather", &"release", &"flight", &"contact", &"burst"]
 enum Part { COROLLA, SEPAL, KERNEL, ROOT, STAMEN, POLLEN, NECTARY, SILK }
 const VALVES := [0, 2, 3, 5, 6]
-static var _meshes: Dictionary = {}
+const PAGES := {&"flight": &"bloom/flight", &"release": &"bloom/release",
+	&"contact": &"bloom/contact", &"burst": &"bloom/burst"}
 static var _flight_skin: ShaderMaterial
 
 
@@ -15,9 +17,7 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	if mode < 0:
 		return driven
 	var key := &"flight" if stage == &"gather" else stage
-	if not _meshes.has(key):
-		_meshes[key] = _build(key)
-	node.mesh = _meshes[key]
+	node.mesh = Atelier.mesh(PAGES[key])
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Include the shader's roll and the full arils behind the flight axis.
 	match stage:

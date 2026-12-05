@@ -115,6 +115,9 @@ var _beat_msec := 0
 var _settled_markers: Dictionary = {}
 
 var _pending_reports: Array = []
+## Only the minute scan runs off-thread. It reads files/processes, not the
+## scene tree. The main thread publishes its result and owns the report UI.
+var _scan_thread: Thread
 
 
 func _ready() -> void:
@@ -164,6 +167,8 @@ func _heartbeat(_delta: float) -> void:
 	if not enabled or not _started:
 		return
 	_beat_msec = Time.get_ticks_msec()
+	if _scan_thread != null and not _scan_thread.is_alive():
+		_collect_scan()
 	if _beat_msec - _last_sample_msec >= SAMPLE_MS:
 		_last_sample_msec = _beat_msec
 		Perf.begin("log.sample")
@@ -171,15 +176,18 @@ func _heartbeat(_delta: float) -> void:
 		Perf.end()
 	if _beat_msec - _last_scan_msec >= SCAN_MS:
 		_last_scan_msec = _beat_msec
-		Perf.begin("log.scan")
-		scan_for_crashes()
-		Perf.end()
+		if _scan_thread == null:
+			_scan_thread = Thread.new()
+			if _scan_thread.start(_find_crashes, Thread.PRIORITY_LOW) != OK:
+				_scan_thread = null
+				push_warning("Could not start the periodic crash scan")
 
 
 func _exit_tree() -> void:
 	if not enabled or _stopping:
 		return
 	_stopping = true
+	_collect_scan() # Finish archiving before retention or logger shutdown.
 	_stop_watchdog()
 	_ended_unix = Time.get_unix_time_from_system()
 	_write_record("session_end", {
@@ -1048,6 +1056,32 @@ func _build_environment() -> Dictionary:
 ## unclean one into a crash report. Safe to call repeatedly; a reported marker is
 ## flagged so it is never reported twice.
 func scan_for_crashes() -> Array:
+	# Boot and explicit scans retain their synchronous result. Never run two
+	# scanners over the same markers or drop the result of an in-flight scan.
+	var created := _collect_scan()
+	var fresh := _find_crashes()
+	_publish_reports(fresh)
+	created.append_array(fresh)
+	return created
+
+
+func _collect_scan() -> Array:
+	if _scan_thread == null:
+		return []
+	var created: Array = _scan_thread.wait_to_finish()
+	_scan_thread = null
+	_publish_reports(created)
+	return created
+
+
+func _publish_reports(entries: Array) -> void:
+	for entry: Dictionary in entries:
+		_pending_reports.push_front(entry)
+		print("IRONWOOD_CRASH_REPORT ", ProjectSettings.globalize_path(entry.text_path),
+			" session=", entry.session_id, " reason=", entry.reason)
+
+
+func _find_crashes() -> Array:
 	var created: Array = []
 	if not enabled:
 		return created
@@ -1286,8 +1320,6 @@ func _report_session(sid: String, marker: Dictionary, marker_name: String, reaso
 		"detected_iso": str(report.detected_iso),
 		"summary": _report_summary(report),
 	}
-	_pending_reports.push_front(entry)
-	print("IRONWOOD_CRASH_REPORT ", ProjectSettings.globalize_path(text_path), " session=", sid, " reason=", reason)
 	return entry
 
 

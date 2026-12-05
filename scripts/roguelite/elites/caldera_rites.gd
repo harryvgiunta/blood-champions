@@ -2,7 +2,6 @@ extends "res://scripts/roguelite/elites/elite_rite.gd"
 ## Five committed workings. Placement and contacts are world-space; only the
 ## final mesh transforms are relative to this (possibly lifted) cast root.
 const Atelier = preload("res://scripts/vfx/atelier.gd")
-const Art = preload("res://scripts/roguelite/elites/caldera_rites_mesh.gd")
 const Ink = preload("res://scripts/roguelite/elites/caldera_rites.gdshader")
 const BOOK := {
 	"cinder_tempest": {"label":"Cinder Tempest", "windup":1.05, "duration":2.05, "range":8.2},
@@ -96,10 +95,10 @@ func _on_step(previous: float, now: float) -> void:
 		"black_bells": _ring_bells(previous, now)
 		"kiln_jaws": _strike_jaws(previous, now)
 
-func _stamp(label: String, key: StringName, draw: Callable, foot: Vector3) -> MeshInstance3D:
+func _stamp(label: String, key: StringName, foot: Vector3) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.name = label
-	node.mesh = Atelier.mesh(key, draw)
+	node.mesh = Atelier.mesh(key)
 	node.material_override = _pigment
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(node)
@@ -155,9 +154,9 @@ func _lay_fronts() -> void:
 			if not _reachable(origin, center) or not _reachable(center, a) or not _reachable(center, b) or absf(b.y - a.y) > 1.4:
 				continue
 			var cut := _new_cut(a, b, rank)
-			cut.drawing = _stamp("Eruption", &"caldera/front", Art.front, cut.foot)
+			cut.drawing = _stamp("Eruption", &"caldera/front", cut.foot)
 			cut.drawing.custom_aabb = cut.drawing.mesh.get_aabb().grow(0.24)
-			cut.tell = _stamp("StokedBank", &"caldera/bank", Art.bank, cut.foot)
+			cut.tell = _stamp("StokedBank", &"caldera/bank", cut.foot)
 			cut.tell.basis = _across_basis(a,b)
 
 func _light_fronts(previous: float, now: float) -> void:
@@ -195,16 +194,16 @@ func _gather_cloud() -> void:
 		return
 	_cloud_depth = minf(1.0, (crown - _patch.y) * 0.23)
 	_cloud_y = crown - _cloud_depth * 1.04
-	_cloud = _stamp("SquallShelf", &"caldera/cloud", Art.cloud, _patch)
+	_cloud = _stamp("SquallShelf", &"caldera/cloud", _patch)
 	_cloud.custom_aabb = _cloud.mesh.get_aabb().grow(0.12)
-	_border = _stamp("EtchedAcidRim", &"caldera/acid", Art.acid_mark, _patch)
+	_border = _stamp("EtchedAcidRim", &"caldera/acid", _patch)
 	var e := floor_at(_patch + Vector3.RIGHT * SHOWER_RADIUS)
 	var w := floor_at(_patch + Vector3.LEFT * SHOWER_RADIUS)
 	var n := floor_at(_patch + Vector3.BACK * SHOWER_RADIUS)
 	var s := floor_at(_patch + Vector3.FORWARD * SHOWER_RADIUS)
 	var grade := Basis((e-w)/(2.0*SHOWER_RADIUS),Vector3.UP,(n-s)/(2.0*SHOWER_RADIUS))
 	_border.basis = grade
-	_rain = _stamp("VitriolDownpour", &"caldera/rain", Art.rain, _patch)
+	_rain = _stamp("VitriolDownpour", &"caldera/rain", _patch)
 	_rain.basis = grade
 	var fall_height := maxf(0.12, _cloud_y - _patch.y - _cloud_depth * 0.39)
 	_pigment.set_shader_parameter(&"fall_height", fall_height)
@@ -241,7 +240,7 @@ func _lay_stones() -> void:
 		if not _reachable(a,b) or absf(a.y - b.y) > 1.35:
 			break
 		var cut := _new_cut(a,b,i)
-		cut.drawing = _stamp("ScoriaTread", &"caldera/stone", Art.stone, cut.foot)
+		cut.drawing = _stamp("ScoriaTread", &"caldera/stone", cut.foot)
 
 func _split_stones(previous: float, now: float) -> void:
 	for cut in _cuts:
@@ -270,14 +269,14 @@ func _hang_bells() -> void:
 		var bell := Toll.new()
 		bell.foot = foot
 		bell.beat = i
-		bell.tower = _stamp("StandingResonator", &"caldera/bell", Art.bell, foot)
+		bell.tower = _stamp("StandingResonator", &"caldera/bell", foot)
 		# Each tower has one independently posed shell/clapper pair; the twenty
 		# travelling chords still use the one cast-wide material.
 		bell.tower.material_override = _pigment.duplicate()
 		bell.tower.custom_aabb = bell.tower.mesh.get_aabb().grow(0.49)
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = Atelier.mesh(&"caldera/chime", Art.chime)
+		mm.mesh = Atelier.mesh(&"caldera/chime")
 		mm.instance_count = CHORDS
 		mm.visible_instance_count = 0
 		if not _clapper:
@@ -398,8 +397,8 @@ func _set_jaws() -> void:
 			if not _reachable(patch,a) or not _reachable(a,b) or absf(a.y - b.y) > 1.35:
 				continue
 			var cut := _new_cut(a,b,beat)
-			cut.drawing = _stamp("FurnaceJaw", &"caldera/jaw", Art.jaw, a)
-			cut.tell = _stamp("RatchetTracks", &"caldera/tracks", Art.tracks, a)
+			cut.drawing = _stamp("FurnaceJaw", &"caldera/jaw", a)
+			cut.tell = _stamp("RatchetTracks", &"caldera/tracks", a)
 			cut.tell.basis = Basis(b - a,Vector3.UP,cut.axis.cross(Vector3.UP))
 
 func _strike_jaws(previous: float, now: float) -> void:

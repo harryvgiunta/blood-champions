@@ -350,16 +350,20 @@ func _filtered(at: Vector3) -> float:
 
 ## A body the thrower's frame put under this swept blade, resolved now.
 func _lag_historical_hit(from: Vector3, to: Vector3) -> bool:
-	var tick: int = lag_comp.latest_tick() - lag_ticks
-	for candidate in lag_comp.candidates(tick):
+	var frame: Dictionary = lag_comp.frame_for(lag_comp.latest_tick() - lag_ticks)
+	if frame.is_empty():
+		return false
+	var nodes: Array = frame.nodes
+	for row in nodes.size():
+		var candidate = nodes[row]
 		if not is_instance_valid(candidate) or not candidate.has_method("take_damage"):
 			continue
 		if candidate.get("alive") != true or candidate.has_meta("ironwood_player"):
 			continue
 		if _query.exclude.has(candidate.get_rid()) \
-				or not lag_comp.segment_hits(candidate.get_instance_id(),tick,from,to,0.05):
+				or not lag_comp.segment_hits_row(frame,row,from,to,0.05):
 			continue
-		var point: Vector3 = lag_comp.position_at(candidate.get_instance_id(),tick)
+		var point: Vector3 = frame.pos[row]
 		if not point.is_finite():
 			continue
 		global_position = to

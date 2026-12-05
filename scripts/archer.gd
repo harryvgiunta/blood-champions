@@ -273,6 +273,9 @@ var dagger_index := 0
 ## Model family for the held blade: "" is forged steel, "makeshift" is the
 ## salvage cleaver. Clubs and branches pick their own mesh from `sword_kind`.
 var sword_skin := ""
+## Hand setters pass through intermediate modes while resolving a loadout.
+## Only the final visible pair needs its blade surfaces fitted.
+var _changing_kit := false
 var armor_pieces := {"head":ArmorData.NONE, "chest":ArmorData.NONE, "hands":ArmorData.NONE,
 	"legs":ArmorData.NONE, "feet":ArmorData.NONE}
 var weapon := "bow"
@@ -742,6 +745,7 @@ func _ready() -> void:
 		if not body_skin.is_empty():
 			_attach_body_skin()
 		_update_pose(0.0)
+		set_process(view_paced)
 		return
 	for index in BOW_DATA.size():
 		var bow := Bow.new()
@@ -1449,18 +1453,32 @@ func _build_weapon_visuals() -> void:
 		off.visible = false
 		_off_swords.append(off)
 	for index in STAFF_DATA.size():
-		var staff := Staff.new()
-		staff.staff_kind = index
-		staff.blade_length = float(STAFF_DATA[index].length)
-		add_child(staff)
-		staff.visible = false
-		_staffs.append(staff)
+		_ensure_staff(index)
 	for kind in ["tome", "skull", "skull_life", "skull_death"]:
-		var focus := FocusItem.new()
-		focus.focus_kind = kind
-		add_child(focus)
-		focus.visible = false
-		_focus_items[kind] = focus
+		_ensure_focus(kind)
+
+## Sparse clones can be issued either of these families too. Keep the same
+## slots and models as the hero without baking pieces the kit cannot equip.
+func _ensure_staff(index: int) -> void:
+	if _staffs.is_empty():
+		_staffs.resize(STAFF_DATA.size())
+	if _staffs[index] != null:
+		return
+	var staff := Staff.new()
+	staff.staff_kind = index
+	staff.blade_length = float(STAFF_DATA[index].length)
+	staff.visible = false
+	add_child(staff)
+	_staffs[index] = staff
+
+func _ensure_focus(kind: String) -> void:
+	if _focus_items.has(kind):
+		return
+	var focus := FocusItem.new()
+	focus.focus_kind = kind
+	focus.visible = false
+	add_child(focus)
+	_focus_items[kind] = focus
 
 func set_bow(index: int) -> void:
 	cancel_consumable()
@@ -1537,7 +1555,7 @@ func set_sword(index: int) -> void:
 		return
 	_ensure_sword(sword_index)
 	active_sword = _swords[sword_index]
-	_set_blade_skin(active_sword, sword_skin if sword_index == 0 else "")
+	_fit_held_blade_skins()
 	_sync_weapon_visibility()
 	_update_pose(0.0)
 	loadout_changed.emit()
@@ -1617,18 +1635,24 @@ func _ensure_sword(index: int) -> void:
 ## salvage cleaver is class-equivalent to the iron piece it replaces.
 func set_blade_skins(sword_family: String) -> void:
 	sword_skin = sword_family
-	if not _built:
+	_fit_held_blade_skins()
+
+
+func _fit_held_blade_skins() -> void:
+	if not _built or _changing_kit:
 		return
-	for index in _swords.size():
-		_set_blade_skin(_swords[index], sword_skin if index == 0 else "")
+	if weapon in ["sword", "dual"] and sword_index == 0 and not _staff_shown():
+		_set_blade_skin(active_sword, sword_skin)
+	if weapon == "dual" and off_weapon_active and off_weapon_kind == "sword" and off_weapon_index == 0:
+		_set_blade_skin(active_off_weapon, "makeshift" if held_off_id == "sword_makeshift" else "")
 
 
-## The blade scripts own set_skin(); the rig only holds Node3D references, so
-## this is a dynamic call rather than a typed one.
+## A stowed replica of the short blade may still wear its previous family.
+## Keep the actual Model (and its instance overrides) when nothing changed.
 func _set_blade_skin(node: Node3D, family: String) -> void:
-	if node == null or not is_instance_valid(node):
-		return
-	node.call("set_skin", family)
+	var blade := node as Sword
+	if blade != null and blade.skin != family:
+		blade.set_skin(family)
 
 func set_weapon(value: String) -> bool:
 	cancel_consumable()
@@ -1708,6 +1732,7 @@ func apply_loadout(loadout: Dictionary) -> void:
 	var mode := str(loadout.get("weapon",""))
 	var main_id := str(loadout.get("main",""))
 	var off_id := str(loadout.get("off",""))
+	_changing_kit = true
 	held_main_id = main_id
 	held_off_id = off_id
 	var choices: Variant = loadout.get("starter_choices")
@@ -1718,8 +1743,6 @@ func apply_loadout(loadout: Dictionary) -> void:
 	# for every body dressed without it (a mob, a clone).
 	starter_ability = str(loadout.get("starter", ""))
 	set_blade_skins("makeshift" if main_id == "sword_makeshift" else "")
-	if not _off_swords.is_empty():
-		_set_blade_skin(_off_swords[0],"makeshift" if off_id == "sword_makeshift" else "")
 	var staff_value := int(loadout.get("staff",-1))
 	var bow_value := int(loadout.get("bow",0))
 	var sword_value := int(loadout.get("sword",0))
@@ -1772,6 +1795,8 @@ func apply_loadout(loadout: Dictionary) -> void:
 			var pick: Variant = choices.get(family)
 			if pick is String and AbilityRules.is_valid_item_starter(starter_item_for_family(family), pick):
 				starter_choices[family] = pick
+	_changing_kit = false
+	_fit_held_blade_skins()
 	_update_pose(0.0)
 	_sync_weapon_visibility()
 
@@ -1780,9 +1805,12 @@ func set_staff(index: int, active: bool) -> void:
 		end_melee()
 	staff_index = clampi(index,0,STAFF_DATA.size()-1)
 	staff_active = active
+	if sparse_props and _built and staff_active:
+		_ensure_staff(staff_index)
 	active_staff = _staffs[staff_index] if not _staffs.is_empty() else null
 	if not _built:
 		return
+	_fit_held_blade_skins()
 	_sync_weapon_visibility()
 	_update_pose(0.0)
 	loadout_changed.emit()
@@ -1801,6 +1829,7 @@ func set_off_weapon(kind: String, index: int, active: bool) -> void:
 		_sync_primary_hand()
 	if not _built:
 		return
+	_fit_held_blade_skins()
 	_sync_weapon_visibility()
 	_update_pose(0.0)
 	loadout_changed.emit()
@@ -1809,6 +1838,8 @@ func set_off_focus(kind: String, index: int, active: bool) -> void:
 	focus_kind = kind if kind in ["tome","skull","skull_life","skull_death"] else ""
 	focus_index = clampi(index,0,3)
 	focus_active = active and not focus_kind.is_empty()
+	if sparse_props and _built and focus_active:
+		_ensure_focus(focus_kind)
 	active_focus = _focus_items.get(focus_kind,null) if focus_active else null
 	if focus_active and weapon == "dual":
 		_clear_melee()
@@ -6911,9 +6942,15 @@ func _update_shield_pose() -> void:
 			guard = forward
 		guard = guard.normalized()
 		var center := chest+guard*reach+Vector3.UP*0.02-right*0.08
-		# Yaw supplies the rim's right axis even looking straight up; switching
-		# look-at's up hint at the pole turned the handle 180° in one frame.
-		_fit_shield_hand(Basis(right,right.cross(guard).normalized(),-guard),center)
+		# The route owns the guard ray; the feet can still face the strike.
+		# Preserve -Z exactly and project the rim into the plane of the board.
+		# Body right also stays well defined looking straight up or down.
+		var rim := right.slide(guard)
+		if rim.length_squared() < 0.000001:
+			var up_hint := Vector3.UP if absf(guard.y) < 0.9 else Vector3.FORWARD
+			rim = guard.cross(up_hint)
+		rim = rim.normalized()
+		_fit_shield_hand(Basis(rim, rim.cross(guard), -guard), center)
 	else:
 		# A carried shield hangs flat against the outside of the left forearm
 		# with its boss facing out. Centering it on the wrist with the face

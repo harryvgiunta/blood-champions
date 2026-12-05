@@ -15,6 +15,11 @@ One manager owns the music, spatial effects, flat UI and reverb buses.
 | `tools/slice_game_audio.py` | the one place that says which window of which recording became which file |
 | `tools/forge_combat_foley.py` | generates 32 original material and spell gestures, three distinct takes each, into `assets/audio/sfx/forge`; no network or samples |
 
+On a device-enabled launch the manager prepares the finite one-shot bank before
+the title accepts input. A release, hit or voice line selects a resident take;
+aliases share the imported stream, not a playing voice. Music uses its separate
+threaded load and crossfade. Headless runs do not prepare the playback bank.
+
 ## Mix
 
 `Music`, `SFX` and `UI` send to `Master`; `Reverb` sends to `SFX`. The flat UI bus mirrors the effects level and mute. A slider is a `linear_to_db`

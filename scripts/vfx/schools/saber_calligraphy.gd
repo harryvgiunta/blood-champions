@@ -28,7 +28,7 @@ const DUST_SECTION := [Vector2(-.84,-.68), Vector2(-.34,-1.03), Vector2(.36,-.86
 	Vector2(.21,1.0), Vector2(-.29,.78), Vector2(-.46,.22), Vector2(-.76,-.10)]
 const FACET_SECTION := [Vector2(-.52,-.80), Vector2(.36,-1.0), Vector2(.93,-.28),
 	Vector2(.45,.88), Vector2(-.30,1.0), Vector2(-.78,.24)]
-static var _packets: Dictionary[int, ArrayMesh] = {}
+const PACKET_KEYS := [&"saber/0", &"saber/1", &"saber/2", &"saber/3", &"saber/4"]
 
 
 static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: String,
@@ -83,9 +83,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 		mat.set_shader_parameter(CONTROL_NAMES[i], p - wrist)
 	mat.set_shader_parameter(&"trail", SECTIONS[cut].w)
 	mat.set_shader_parameter(&"weight", 1.0 if cut == Cut.CLEAVER else (0.0 if cut == Cut.NICK else 0.42))
-	if not _packets.has(cut):
-		_packets[cut] = _packet(cut)
-	var node := Atelier.flash(parent, Transform3D(frame, grip), _packets[cut], mat, SECONDS[cut])
+	var node := Atelier.flash(parent, Transform3D(frame, grip), Atelier.mesh(PACKET_KEYS[cut]), mat, SECONDS[cut])
 	var span := radius + wrist.length() + 0.50
 	node.custom_aabb = AABB(Vector3.ONE * -span, Vector3.ONE * (2.0 * span))
 

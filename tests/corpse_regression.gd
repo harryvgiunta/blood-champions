@@ -326,10 +326,17 @@ func run() -> void:
 	stabbed.take_damage(999.0, 0, false)
 	bisected.note_cleave(Vector3(0.0, 0.0, -1.0), "vertical")
 	bisected.take_damage(999.0, 0, false)
+	check(bisected._visual.find_child("HeldCutPose", true, false) != null,
+		"Overhead contact immediately freezes the lethal body")
 	low_cut.note_cleave(Vector3(0.0, 0.0, -1.0), "vertical")
 	low_cut.take_damage(999.0, 0, false)
 	await physics_frame
 	await physics_frame
+	# A synthetic physics tick needn't take a real tick's worth of CPU time.
+	# Observe the same worker publication as the renderer, with a wall deadline.
+	var deadline := Time.get_ticks_msec() + 2000
+	while bisected._visual.find_child("HeldCutPose", true, false) != null and Time.get_ticks_msec() < deadline:
+		await process_frame
 	var cleaved_skeleton := cleaved._visual.find_child("Skeleton3D", true, false) as Skeleton3D
 	var collapsed := 0
 	var solid := 0
@@ -528,7 +535,8 @@ func _check_loose_piece_sweeps() -> void:
 	piece.mesh = mesh
 	torso.add_child(piece)
 	var body_script := preload("res://scripts/severed_body.gd")
-	body_script._fall(torso, torso.global_transform, piece, Vector3.RIGHT, 82.0, 0.0, 0.0)
+	body_script._fall(torso, torso.global_transform, piece, Vector3.RIGHT, 82.0, 0.0, 0.0,
+		Vector3(-0.25, -0.8, 0.2))
 	for tick in 75:
 		await physics_frame
 	var height := torso.global_position.y - floor_top.y

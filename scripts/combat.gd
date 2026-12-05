@@ -1113,7 +1113,9 @@ func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vect
 		radius: float) -> void:
 	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not _can_damage_melee(hand,state):
 		return
-	var tick := lag_tick - lag_ticks
+	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks)
+	if frame.is_empty():
+		return
 	var space := actor.get_world_3d().direct_space_state
 	var forward: Vector3 = aim_point-actor.global_position
 	forward.y = 0.0
@@ -1130,7 +1132,9 @@ func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vect
 		var angle_to: float = state.side * lerpf(state.half_angle,-state.half_angle,cut)
 		low = maxf(-PI*0.5,minf(angle_from,angle_to)-CLEAVE_ANGLE_PADDING)
 		high = minf(PI*0.5,maxf(angle_from,angle_to)+CLEAVE_ANGLE_PADDING)
-	for candidate in lag_rewind.candidates(tick):
+	var nodes: Array = frame.nodes
+	for row in nodes.size():
+		var candidate = nodes[row]
 		if _swing_spent(state):
 			return
 		if not is_instance_valid(candidate) or not candidate.has_method("take_damage"):
@@ -1139,7 +1143,7 @@ func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vect
 			continue
 		if state.victims.has(candidate.get_instance_id()) or state.exclude.has(candidate.get_rid()):
 			continue
-		var historical: Vector3 = lag_rewind.position_at(candidate.get_instance_id(),tick)
+		var historical: Vector3 = frame.pos[row]
 		if not historical.is_finite():
 			continue
 		if state.diagonal:
@@ -1150,7 +1154,7 @@ func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vect
 			var angle := atan2(offset.dot(right),offset.dot(forward))
 			if angle < low or angle > high:
 				continue
-		elif not lag_rewind.segment_hits(candidate.get_instance_id(),tick,base,tip,radius):
+		elif not lag_rewind.segment_hits_row(frame,row,base,tip,radius):
 			continue
 		var contact: Vector3 = historical+Vector3.UP*1.1
 		_melee_sight_query.from = actor.global_position + Vector3(0, 1.1, 0)
@@ -1403,7 +1407,9 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 		return 0
 	if not is_instance_valid(actor) or actor.get("alive") == false or radius <= 0.0:
 		return 0
-	var tick := lag_tick - lag_ticks
+	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks)
+	if frame.is_empty():
+		return 0
 	var space := actor.get_world_3d().direct_space_state
 	var forward: Vector3 = aim_point-actor.global_position
 	forward.y = 0.0
@@ -1414,7 +1420,9 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 	var right := forward.cross(Vector3.UP)
 	var half := deg_to_rad(clampf(arc_degrees,0.0,360.0))*0.5
 	var struck := 0
-	for candidate in lag_rewind.candidates(tick):
+	var nodes: Array = frame.nodes
+	for row in nodes.size():
+		var candidate = nodes[row]
 		if victims.size() >= max_victims:
 			break
 		if not is_instance_valid(candidate) or not candidate.has_method("take_damage"):
@@ -1423,10 +1431,10 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 			continue
 		if victims.has(candidate.get_instance_id()) or candidate.get_rid() == actor.get_rid():
 			continue
-		var historical: Vector3 = lag_rewind.position_at(candidate.get_instance_id(),tick)
+		var historical: Vector3 = frame.pos[row]
 		if not historical.is_finite():
 			continue
-		if not lag_rewind.sphere_hits(candidate.get_instance_id(),tick,centre,radius):
+		if not lag_rewind.sphere_hits_row(frame,row,centre,radius):
 			continue
 		if not ring and arc_degrees < 359.5:
 			var offset: Vector3 = historical-actor.global_position

@@ -18,10 +18,8 @@ const HOT_WHITE := Color("fff6e4")
 ## burst genuinely engulfs the ranger at both ends of the blink.
 const BLINK_PUFFS := 130
 
-## Cached procedural sprites. Both are generated once from fixed seeds so every
-## peer that triggers an effect gets the same image.
-static var _smoke_texture: Texture2D
-static var _dot_texture: Texture2D
+## Original mipmapped billboards, baked by tools/bake_cast_sprites.gd.
+const SMOKE_BLOB := preload("res://assets/vfx/soft_smoke.res")
 
 
 ## Deterministic yaw/pitch offset for one shot of a burst. Every peer derives
@@ -497,53 +495,13 @@ static func ground_shockwave(parent: Node3D, origin: Vector3, radius: float) -> 
 # pixelated quads at HUD distance. Everything below is a camera-facing quad on a
 # cached procedural sprite instead.
 
-## Cached soft radial dot for sparks and flash cores. Deterministic and 1:1 safe.
+## Proc cores and Vfx's missing-sheet fallback use the same soft radial dot.
 static func soft_dot_texture() -> Texture2D:
-	if _dot_texture != null:
-		return _dot_texture
-	var size := 64
-	var image := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	image.fill(Color(1.0, 1.0, 1.0, 0.0))
-	var centre := (float(size) - 1.0) * 0.5
-	for y in size:
-		for x in size:
-			var offset := Vector2(float(x) - centre, float(y) - centre) / centre
-			var radial := clampf(1.0 - offset.length(), 0.0, 1.0)
-			var alpha := radial * radial * (3.0 - 2.0 * radial)
-			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha * alpha))
-	image.generate_mipmaps()
-	_dot_texture = ImageTexture.create_from_image(image)
-	return _dot_texture
+	return Vfx.dot()
 
 
-## Cached soft smoke sprite: a radial falloff warped by fixed-seed noise so the
-## billboards have an uneven, cloudy silhouette instead of a visible circle.
 static func smoke_texture() -> Texture2D:
-	if _smoke_texture != null:
-		return _smoke_texture
-	var size := 128
-	var image := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	image.fill(Color(1.0, 1.0, 1.0, 0.0))
-	var noise := FastNoiseLite.new()
-	noise.seed = 0x5106E
-	noise.frequency = 0.055
-	noise.fractal_octaves = 3
-	noise.fractal_gain = 0.55
-	var centre := (float(size) - 1.0) * 0.5
-	for y in size:
-		for x in size:
-			var offset := Vector2(float(x) - centre, float(y) - centre) / centre
-			var radial := clampf(1.0 - offset.length(), 0.0, 1.0)
-			if radial <= 0.0:
-				continue
-			var grain := (noise.get_noise_2d(float(x), float(y)) + 1.0) * 0.5
-			var edge := smoothstep(0.0, 1.0, radial)
-			var alpha := clampf(edge * (0.34 + 0.96 * grain), 0.0, 1.0)
-			var shade := 0.78 + 0.22 * grain
-			image.set_pixel(x, y, Color(shade, shade, shade, alpha))
-	image.generate_mipmaps()
-	_smoke_texture = ImageTexture.create_from_image(image)
-	return _smoke_texture
+	return SMOKE_BLOB
 
 
 ## Sprite material for plain quads. A QuadMesh carries no COLOR attribute, so

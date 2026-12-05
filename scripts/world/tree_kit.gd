@@ -42,14 +42,21 @@ const BUDGETS := {
 ## building the remaining meshes without changing any of the planted trees.
 static func build_variants(species: Dictionary, seed: int, limit: int = -1) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
+	fill_variants(result, species, seed, limit, Callable())
+	return result
+
+
+static func fill_variants(result: Array[Dictionary], species: Dictionary, seed: int,
+		limit: int, pace: Callable) -> void:
 	var variant_count := maxi(1, int(species.get("variants", 3)))
 	if limit >= 0:
 		variant_count = mini(variant_count, limit)
 	for index in range(variant_count):
+		if pace.is_valid():
+			await pace.call()
 		var rng := RandomNumberGenerator.new()
 		rng.seed = seed + index * 104729
 		result.append(_build_one(species, rng))
-	return result
 
 
 static func _build_one(species: Dictionary, rng: RandomNumberGenerator) -> Dictionary:

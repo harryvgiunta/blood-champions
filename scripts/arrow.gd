@@ -430,16 +430,20 @@ func _filtered(_target, at: Vector3) -> float:
 ## A body the shooter's frame put under this swept shaft, resolved now. The
 ## first such body takes the impact exactly like a present-time hit would.
 func _lag_historical_hit(from: Vector3, to: Vector3, step: float, fall: Vector3) -> bool:
-	var tick: int = lag_comp.latest_tick() - lag_ticks
-	for candidate in lag_comp.candidates(tick):
+	var frame: Dictionary = lag_comp.frame_for(lag_comp.latest_tick() - lag_ticks)
+	if frame.is_empty():
+		return false
+	var nodes: Array = frame.nodes
+	for row in nodes.size():
+		var candidate = nodes[row]
 		if not is_instance_valid(candidate) or not candidate.has_method("take_damage"):
 			continue
 		if candidate.get("alive") != true or candidate.has_meta("ironwood_player"):
 			continue
 		if _exclude.has(candidate.get_rid()) \
-				or not lag_comp.segment_hits(candidate.get_instance_id(),tick,from,to,0.02):
+				or not lag_comp.segment_hits_row(frame,row,from,to,0.02):
 			continue
-		var point: Vector3 = lag_comp.position_at(candidate.get_instance_id(),tick)
+		var point: Vector3 = frame.pos[row]
 		if not point.is_finite():
 			continue
 		# History tests a full capsule and reports its feet, not a surface

@@ -5,18 +5,20 @@ extends WorldEnvironment
 ## the cave. Local fires still light the people and stone immediately beside them.
 
 const OUTDOORS := {
-	"town": {"sky": "hearthstead", "toward": Vector3(-0.312956, 0.275637, -0.908891),
+	"town": {"sky": preload("res://assets/world/skies/hearthstead.png"), "toward": Vector3(-0.312956, 0.275637, -0.908891),
 		"key": Color("ffdfa9"), "energy": 0.99, "fill": Color("adbdc8"),
 		"ambient": 0.80, "haze": Color("a4b0ac"), "depth": Vector2(32, 145)},
-	"wilderness": {"sky": "briarwood", "toward": Vector3(0.354197, 0.325568, -0.876670),
+	"wilderness": {"sky": preload("res://assets/world/skies/briarwood.png"), "toward": Vector3(0.354197, 0.325568, -0.876670),
 		"key": Color("fff1cc"), "energy": 0.90, "fill": Color("b3c6d1"),
 		"ambient": 0.84, "haze": Color("7b9695"), "depth": Vector2(18, 146)},
-	"arena": {"sky": "blood_pit", "toward": Vector3(-0.217286, 0.258819, -0.941169),
+	"arena": {"sky": preload("res://assets/world/skies/blood_pit.png"), "toward": Vector3(-0.217286, 0.258819, -0.941169),
 		"key": Color("ffce9e"), "energy": 1.04, "fill": Color("c5b6c9"),
 		"ambient": 0.78, "haze": Color("927584"), "depth": Vector2(18, 116)},
 }
 
-var _skies: Dictionary[String, Sky] = {}
+## A private staging viewport applies its selected biome instead of the town.
+var initial_place := "town"
+static var _skies: Dictionary[String, Sky] = {} # Immutable panoramas, also used by the loading eye.
 var _key := DirectionalLight3D.new()
 
 func _ready() -> void:
@@ -26,25 +28,31 @@ func _ready() -> void:
 	# contact shadows; re-rendering a forest into a moving map costs a full pass.
 	_key.shadow_enabled = false
 	add_child(_key)
-	outdoors("town")
+	if not initial_place.is_empty():
+		outdoors(initial_place)
 
 func indoors(air: Environment) -> void:
 	_key.hide()
 	environment = air
 
-func outdoors(place: String, tint: Color = Color.WHITE, haze_scale: float = 1.0) -> void:
-	var look: Dictionary = OUTDOORS[place]
+static func sky_for(place: String) -> Sky:
 	if not _skies.has(place):
 		var paint := PanoramaSkyMaterial.new()
-		paint.panorama = load("res://assets/world/skies/%s.png" % look.sky) as Texture2D
+		paint.panorama = OUTDOORS[place].sky
 		var sky := Sky.new()
 		sky.sky_material = paint
 		sky.radiance_size = Sky.RADIANCE_SIZE_64
-		sky.process_mode = Sky.PROCESS_MODE_QUALITY
+		# Reflections and ambient sky light are disabled here. Don't generate
+		# every radiance roughness layer on the first frame of a new sky.
+		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		_skies[place] = sky
+	return _skies[place]
+
+func outdoors(place: String, tint: Color = Color.WHITE, haze_scale: float = 1.0) -> void:
+	var look: Dictionary = OUTDOORS[place]
 	var air := Environment.new()
 	air.background_mode = Environment.BG_SKY
-	air.sky = _skies[place]
+	air.sky = sky_for(place)
 	# A matte fill holds local colour in shade; the painted sky is the
 	# background, not a second specular pass over cloth and skin.
 	air.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR

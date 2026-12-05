@@ -1976,6 +1976,17 @@ func _relative(node: Node, ancestor: Node) -> Transform3D:
 	return out
 
 
+func _gate_ready() -> bool:
+	var deadline := Time.get_ticks_msec() + 30000
+	while run.is_preparing() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	if run.is_preparing():
+		check(false, "Timed out waiting for live gate activation")
+		quit(1)
+		return false
+	return true
+
+
 func _check_portal() -> void:
 	# The dead of level one lie on its ground until another level begins: a gate
 	# press is a new level's ground, and no corpse should walk through it.
@@ -1995,6 +2006,7 @@ func _check_portal() -> void:
 	body.global_position = gate.global_position + Vector3(0.0, 0.0, 2.0)
 	check(run.nearest_prop(body.global_position) == gate, "the gate is the prop in reach")
 	check(run.interact(body), "the gate takes the press")
+	if not await _gate_ready(): return
 	check(run.level == before_level + 1, "the gate takes the next level")
 	check(run.stage_index == before_island, "and the same depth block keeps its number")
 	check(run.biome_id == "caves", "the gate taken is the biome fought (%s)" % run.biome_id)
@@ -2213,6 +2225,7 @@ func _check_shop_and_boss() -> void:
 	check(all_combat, "the market's gates lead back to combat")
 	check(not run._props_by_serial.has(market_serial), "and the market's chest is spent")
 	run._take_portal(int(market_gates[0].get_meta("serial")), body)
+	if not await _gate_ready(): return
 	check(run.level == 7 and run.wave_active and not run.shop_level
 		and not run.market_level,
 		"the market's gate opens level 7's wave")
@@ -2266,8 +2279,9 @@ func _check_shop_and_boss() -> void:
 	game.town.forge_panel.close_panel()
 	# Take the demons' gate: the boss level begins in the caves, and its roster
 	# carries that faction's boss. The caves stand their whole crowd, so the queue
-	# is spent by the time this returns - the roster is where the roll is read.
+	# is spent at activation - the roster is where the roll is read.
 	run._take_portal(int(_gate("caves").get_meta("serial")), body)
+	if not await _gate_ready(): return
 	check(run.level == 10 and run.boss_level, "level 10 is the boss")
 	check(run.biome_id == "caves", "and it is fought in the biome of the gate taken")
 	check(run.stage_index == 0, "the boss closes the first island")
@@ -2311,6 +2325,7 @@ func _check_shop_and_boss() -> void:
 	var out := _gate("arena")
 	check(out != null, "the clones' gate stands past the boss")
 	run._take_portal(int(out.get_meta("serial")), body)
+	if not await _gate_ready(): return
 	check(run.level == 11 and run.stage_index == 1, "level 11 stands on island 2")
 	check(run.biome_id == "arena", "and the biome is the gate taken (%s)" % run.biome_id)
 	check(str(run.state().get("faction", "")) == "clones", "with the clones behind it")
@@ -2707,11 +2722,49 @@ func _check_bounds() -> void:
 func _check_close() -> void:
 	var town_point: Vector3 = game.town.global_position
 	var runs_before: int = int(meta.runs)
-	run._finish_run(false)
+	var keys_before := int(meta.keys)
+	var gold_before := int(run.gold())
+	var kills_before := int(meta.lifetime_kills)
+	var kills := int(run.total_kills)
+	var merc := int(game.controller.merc_of(body))
+	var gear: Dictionary = game.warband.roster.equipped_of(merc).duplicate()
+	var hud: RogueliteHud = game.roguelite_hud
+	# A cold receipt used to build and theme an entire control tree in the
+	# last hit. It should already exist, but not own Escape or the pointer.
+	var page: Control = hud._root.find_child("RunRecap", false, false) as Control
+	check(is_instance_valid(page) and not page.visible and not hud.close_top(),
+		"the receipt is ready before the wipe, without taking input")
+	for runner in run.players.values():
+		runner.body.enter_downed(1)
+	check(body.downed and not body.expendable, "the seated fighter really fell")
+	body.rig.ability_extra_slots = 1
+	var late_dresses: Array[int] = []
+	var on_late_dress := func() -> void: late_dresses.append(1)
+	game.warband.armed.connect(func(ids: Array) -> void:
+		check(ids.has(merc) and body.roguelite == null and body.rig.ability_extra_slots == 0,
+			"the campaign dresses the unbound rig with its normal slot count")
+		# The controller has consumed armed; no second manual dress may follow.
+		body.rig.loadout_changed.connect(on_late_dress), CONNECT_ONE_SHOT)
+	run._tick_down_check(0.0)
+	check(body.rig.loadout_changed.is_connected(on_late_dress) and late_dresses.is_empty(),
+		"armed alone restores the campaign kit")
+	if body.rig.loadout_changed.is_connected(on_late_dress):
+		body.rig.loadout_changed.disconnect(on_late_dress)
+	check(body.alive and not body.downed and body.health > 0 and game.controller.active_body() == body,
+		"return revives the real body without changing its seat or waiting a frame")
+	check(body.rig.held_main_id == gear.get("main", "") and body.rig.held_off_id == gear.get("off", ""),
+		"the roster's active hands, not the island hands, return")
+	for slot in ArmorData.SLOTS:
+		check(body.rig.armor_piece(slot) == int(State.ITEMS.get(gear.get(slot, ""), {}).get("set", ArmorData.NONE)),
+			"the live rig restores its roster armour in " + slot)
+	check(is_instance_valid(page) and page.is_visible_in_tree() and not hud.open_panels(),
+		"the same receipt is visible and non-modal on return")
+	check(int(meta.keys) == keys_before and int(run.gold()) == gold_before
+		and int(meta.lifetime_kills) == kills_before + kills, "the receipt records kills without repaying keys or gold")
 	check(not run.is_running(), "the run closes")
 	check(run.stage == null, "the island is gone")
 	# The chest's kit went with the run: the page is the wardrobe's again.
-	var merc := int(game.controller.merc_of(body))
+	check(hud.close_top() and not hud.close_top(), "Escape dismisses only the local receipt, once")
 	game.paperdoll.open(merc)
 	check(str(game.paperdoll.slot_rows.get("chest", {}).get("item_id", ""))
 		== str(game.warband.roster.equipped_of(merc).get("chest", "")),

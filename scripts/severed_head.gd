@@ -16,6 +16,11 @@ extends Node3D
 const Bow = preload("res://scripts/bow.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const CorpsePhysics = preload("res://scripts/corpse_physics.gd")
+const Perf = preload("res://scripts/perf_probe.gd")
+const Surface = preload("res://scripts/sever_surface.gd")
+const Partition = preload("res://scripts/sever_partition.gd")
+const Inputs = preload("res://scripts/sever_inputs.gd")
+const FITTED = preload("res://assets/vfx/sever_inputs.res")
 
 const WORLD_MASK := 1
 const GRAVITY := 17.0
@@ -39,11 +44,6 @@ const REST_FRAMES := 3
 ## A head that has left its neck is a point, not a head: the corpse's bone keeps
 ## its joint and loses its volume.
 const STUMP_SCALE := 0.001
-## A triangle belongs to the head when its corners average at least this much of
-## it. The ring the neck keeps is drawn with the head, so the piece carries a torn
-## edge instead of a clean cut through the skin, while a body triangle that only
-## grazes the head at one corner stays on the corpse.
-const HEAD_SHARE := 0.5
 const MIN_RADIUS := 0.09
 const MAX_RADIUS := 0.30
 
@@ -53,10 +53,170 @@ var _base := Basis.IDENTITY
 var _spin := Basis.IDENTITY
 var _tumble := Vector3.ZERO
 var _void_y := -30.0
-## Head triangles solved per mesh surface (`_head_faces`): the split is a property
-## of the bind, not of the pose, so every beheading after the first one of a rig
-## reuses it instead of walking the whole body again.
-static var _faces := {}
+## Only file-backed mesh *inputs* are shared. A new pose palette, output arrays,
+## material selection and rigid mesh belong to each victim, even within a tick.
+static var _sources := {}
+static var _subsets := {}
+
+
+class CutMesh extends MeshInstance3D:
+	var lowest := Vector3.INF
+	var seam := PackedVector3Array()
+
+
+## Immutable packed inputs for the worker. The render hold uses the source
+## meshes and separate, frozen render-server palettes; no live rig is retained.
+class SurfaceJob:
+	var input: Dictionary
+	var palette: Array[Transform3D]
+	var into: Transform3D
+	var plane: Vector3
+	var bisect: bool
+	var result: Array
+
+	func solve() -> void:
+		var arrays := Surface.pose(input, palette, into)
+		if bisect:
+			result = Partition.partition(arrays, plane)
+		else:
+			var order: PackedInt32Array = input.get("first", PackedInt32Array())
+			result = [{"arrays": arrays, "lowest": Surface.lowest_vertex(arrays, order)}]
+
+
+## No AnimationPlayer, scripts, bone modifiers or physics skeleton. These are
+## plain draw instances of the *original* material surfaces. Their only bone
+## source is an immutable palette belonging to this victim.
+class FrozenLayer extends MeshInstance3D:
+	var palette_rid := RID()
+
+	func _ready() -> void:
+		if palette_rid.is_valid():
+			RenderingServer.instance_attach_skeleton(get_instance(), palette_rid)
+
+
+class FrozenPose extends Node3D:
+	var local_bounds := AABB()
+	var palettes: Array[RID] = []
+
+	func freeze_palette(poses: Array[Transform3D]) -> RID:
+		var rid := RenderingServer.skeleton_create()
+		RenderingServer.skeleton_allocate_data(rid, poses.size(), false)
+		for i in poses.size():
+			RenderingServer.skeleton_bone_set_transform(rid, i, poses[i])
+		palettes.append(rid)
+		return rid
+
+	func include_layer(source: MeshInstance3D, into: Transform3D, palette: RID) -> void:
+		var layer := FrozenLayer.new()
+		layer.skeleton = NodePath()
+		layer.mesh = source.mesh
+		layer.transform = into
+		layer.layers = source.layers
+		layer.cast_shadow = source.cast_shadow
+		layer.transparency = source.transparency
+		layer.material_override = source.material_override
+		layer.material_overlay = source.material_overlay
+		for b in source.get_blend_shape_count():
+			layer.set_blend_shape_value(b, source.get_blend_shape_value(b))
+		for param in RenderingServer.instance_geometry_get_shader_parameter_list(source.get_instance()):
+			layer.set_instance_shader_parameter(param.name, source.get_instance_shader_parameter(param.name))
+		for s in source.mesh.get_surface_count():
+			var mat := source.get_surface_override_material(s)
+			if mat != null:
+				layer.set_surface_override_material(s, mat)
+		layer.palette_rid = palette
+		add_child(layer)
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_PREDELETE:
+			for rid in palettes:
+				RenderingServer.free_rid(rid)
+
+
+class SideRequest:
+	var jobs: Array[SurfaceJob] = []
+	var materials: Array[Material] = []
+	var bisect: bool
+	var held: FrozenPose
+	var _task := -1
+
+	func freeze(tree: SceneTree) -> void:
+		# A worker only receives the plane and packed CPU inputs. It does not
+		# draw, read a mesh, look up a bone or post callbacks into a dying scene.
+		# Don't occupy every pool thread: the live world also uses them for
+		# physics and culling. The authored hold allows one low-priority item
+		# per cut, not a fork/join barrier in another subsystem's next frame.
+		_task = WorkerThreadPool.add_task(_clip.bind(jobs), false, "Clip held pose")
+		var root := tree.root
+		var collector := root.get_node_or_null("CutTaskCollector") as TaskCollector
+		if collector == null:
+			collector = TaskCollector.new()
+			collector.name = "CutTaskCollector"
+			collector.process_mode = Node.PROCESS_MODE_ALWAYS
+			root.add_child(collector, false, Node.INTERNAL_MODE_BACK)
+		collector.pending.append(self)
+		collector.set_process(true)
+
+	static func _clip(work: Array[SurfaceJob]) -> void:
+		for job in work:
+			job.solve()
+
+	func ready() -> bool:
+		if _task < 0:
+			return true
+		if not WorkerThreadPool.is_task_completed(_task):
+			return false
+		_reap()
+		return true
+
+	func _reap() -> void:
+		if _task >= 0:
+			WorkerThreadPool.wait_for_task_completion(_task)
+			_task = -1
+
+	func publish() -> Array:
+		if not ready():
+			return [] # Never block a physics or draw frame waiting for clipping.
+		var pieces := [null, null] if bisect else [null]
+		for i in jobs.size():
+			var result := jobs[i].result
+			for side in result.size():
+				var surface: Dictionary = result[side]
+				if surface.is_empty():
+					continue
+				var piece: CutMesh = pieces[side]
+				if piece == null:
+					piece = CutMesh.new()
+					piece.name = "GoreHalf" if bisect else "GorePiece"
+					piece.mesh = ArrayMesh.new()
+					pieces[side] = piece
+				var mesh := piece.mesh as ArrayMesh
+				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface.arrays, [], {}, Inputs.custom_flags(surface.arrays))
+				mesh.surface_set_material(mesh.get_surface_count() - 1, materials[i])
+				var low: Vector3 = surface.lowest
+				if low.y < piece.lowest.y:
+					piece.lowest = low
+				if bisect:
+					piece.seam.append_array(surface.seam)
+		return pieces
+
+
+## Owns task handles independently of individual corpse/level lifetimes. Only
+## engine shutdown drains unfinished work. Scene changes never wait for it.
+class TaskCollector extends Node:
+	var pending: Array[SideRequest] = []
+
+	func _process(_delta: float) -> void:
+		for i in range(pending.size() - 1, -1, -1):
+			if pending[i].ready():
+				pending.remove_at(i)
+		if pending.is_empty():
+			set_process(false)
+
+	func _exit_tree() -> void:
+		for request in pending:
+			request._reap()
+		pending.clear()
 
 
 ## An unscaled sweep proxy, independent of the rig's (possibly scaled) visual
@@ -346,521 +506,184 @@ func _build_head(visual: Node3D, skeleton: Skeleton3D, bone: int,
 	for index in skeleton.get_bone_count():
 		if _is_ancestor_of(skeleton, bone, index):
 			owned[index] = true
-	return build_piece(visual, skeleton, frame, owned, skeleton.get_bone_name(bone))
+	return build_piece(visual, skeleton, frame, owned)
 
 
-## Every body piece this file cuts is the same operation: the rig's own skinned
-## surfaces, posed once at the death frame, reduced to the triangles that belong
-## to `owned` (a set of bone indices) and written in `frame`'s space. `tag` names
-## the split in the cache, because the triangle set depends on which bones own it.
+## The head and side chop keep complete triangles by their three corners' bind
+## ownership. The overhead clips the actual death pose against the blade plane.
 static func build_piece(visual: Node3D, skeleton: Skeleton3D, frame: Transform3D,
-		owned: Dictionary, tag: String) -> MeshInstance3D:
-	var into_frame := frame.affine_inverse() * skeleton.get_global_transform()
-	var mesh := ArrayMesh.new()
-	for node in visual.find_children("*", "MeshInstance3D", true, false):
-		var instance := node as MeshInstance3D
-		if not instance.visible or not skins_to(instance, skeleton):
-			continue
-		var skin := instance.skin
-		for surface in instance.mesh.get_surface_count():
-			var faces := faces_for(instance.mesh, skin, surface, skeleton, owned, tag)
-			if faces.is_empty():
-				continue
-			var arrays := instance.mesh.surface_get_arrays(surface)
-			var vertices = arrays[Mesh.ARRAY_VERTEX]
-			var bones = arrays[Mesh.ARRAY_BONES]
-			var weights = arrays[Mesh.ARRAY_WEIGHTS]
-			if vertices == null or bones == null or weights == null:
-				continue
-			var per: int = bones.size() / vertices.size()
-			var raw_normal = arrays[Mesh.ARRAY_NORMAL]
-			var raw_uv = arrays[Mesh.ARRAY_TEX_UV]
-			var raw_uv2 = arrays[Mesh.ARRAY_TEX_UV2]
-			var raw_color = arrays[Mesh.ARRAY_COLOR]
-			var raw_tangent = arrays[Mesh.ARRAY_TANGENT]
-			var posed := {}
-			var order: Array = []
-			for vertex in faces:
-				var id := int(vertex)
-				if posed.has(id):
-					continue
-				posed[id] = order.size()
-				order.append(pose_vertex(skin, skeleton, bones, weights, per,
-					vertices, raw_normal, raw_uv, raw_uv2, raw_color,
-					raw_tangent, id, into_frame))
-			var tool := SurfaceTool.new()
-			tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-			for entry in order:
-				var data: Array = entry
-				if raw_normal != null:
-					tool.set_normal(data[1])
-				if raw_uv != null:
-					tool.set_uv(data[2])
-				if raw_uv2 != null:
-					tool.set_uv2(data[3])
-				if raw_color != null:
-					tool.set_color(data[4])
-				if raw_tangent != null:
-					tool.set_tangent(data[5])
-				tool.add_vertex(data[0])
-			# The piece is a small mesh with a lot of shared corners, so the
-			# indices go in after the vertices: the tool pays per attribute set,
-			# and a corner does not need posing three times.
-			for vertex in faces:
-				tool.add_index(int(posed[int(vertex)]))
-			mesh = tool.commit(mesh)
-			mesh.surface_set_material(mesh.get_surface_count() - 1,
-				instance.get_active_material(surface))
-	var piece := MeshInstance3D.new()
-	piece.name = "GorePiece"
-	piece.mesh = mesh
-	piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	return piece
+		owned: Dictionary) -> CutMesh:
+	return _extract(visual, skeleton, frame, owned, Vector3.ZERO, false)[0]
 
 
-## Every vertex of one surface, posed the way `pose_vertex` poses one, in three
-## packed arrays. The bind's limb and its posed transform are resolved once per
-## bind and reused across the surface: a body's ninety-five thousand vertices
-## read the same thirty-odd bones, and asking the skin for each of them per corner
-## is what a two-handed kill used to spend its whole frame on.
-static func _posed_surface(skinned: bool, skin: Skin, skeleton: Skeleton3D,
-		arrays: Array, count: int, per: int, into: Transform3D) -> Dictionary:
-	var vertices = arrays[Mesh.ARRAY_VERTEX]
-	var raw_normal = arrays[Mesh.ARRAY_NORMAL]
-	var raw_tangent = arrays[Mesh.ARRAY_TANGENT]
-	var basis := into.basis
-	var points := PackedVector3Array()
-	points.resize(count)
-	var normals := PackedVector3Array()
-	normals.resize(count)
-	var tangents := PackedVector3Array()
-	tangents.resize(count)
-	if skinned:
-		var bones = arrays[Mesh.ARRAY_BONES]
-		var weights = arrays[Mesh.ARRAY_WEIGHTS]
-		var limbs := {}
-		var xforms := {}
-		for vertex in count:
-			var point := Vector3.ZERO
-			var normal := Vector3.ZERO
-			var tangent := Vector3.ZERO
-			var corner := vertex * 4
-			var at: Vector3 = vertices[vertex]
-			for influence in per:
-				var slot := vertex * per + influence
-				var weight: float = weights[slot]
-				if weight <= 0.0001:
-					continue
-				var bind := int(bones[slot])
-				var limb: int = limbs.get(bind, -2)
-				if limb == -2:
-					limb = bind_bone(skin, skeleton, bind)
-					limbs[bind] = limb
-				if limb < 0:
-					continue
-				var limb_pose: Transform3D
-				if xforms.has(bind):
-					limb_pose = xforms[bind]
-				else:
-					limb_pose = skeleton.get_bone_global_pose(limb) * skin.get_bind_pose(bind)
-					xforms[bind] = limb_pose
-				point += (limb_pose * at) * weight
-				if raw_normal != null:
-					normal += (limb_pose.basis * (raw_normal[vertex] as Vector3)) * weight
-				if raw_tangent != null:
-					tangent += Vector3(raw_tangent[corner], raw_tangent[corner + 1],
-						raw_tangent[corner + 2]) * weight
-			points[vertex] = into * point
-			normals[vertex] = (basis * normal).normalized() if raw_normal != null else Vector3.UP
-			tangents[vertex] = (basis * tangent).normalized() if raw_tangent != null else Vector3.RIGHT
-	else:
-		for vertex in count:
-			points[vertex] = into * (vertices[vertex] as Vector3)
-			normals[vertex] = (basis * (raw_normal[vertex] as Vector3)).normalized() \
-				if raw_normal != null else Vector3.UP
-			if raw_tangent != null:
-				var corner := vertex * 4
-				tangents[vertex] = (basis * Vector3(raw_tangent[corner],
-					raw_tangent[corner + 1], raw_tangent[corner + 2])).normalized()
-			else:
-				tangents[vertex] = Vector3.RIGHT
-	return {"points": points, "normals": normals, "tangents": tangents}
-
-
-## A corner this close to the blade's plane is written on it: a crossing found
-## inside a tenth of a millimetre is a corner of the cut, not a sliver of face.
-const PLANE_EPSILON := 0.0001
-
-
-## One half of one surface while it is built: only the corners its own triangles
-## use, and one corner per edge the blade crossed, shared by both triangles that
-## meet on it - so a cut ring is one ring and a corner is written once per half.
-## The posed arrays are read in place; nothing here copies the body's pose.
-class HalfPiece:
-	## A triangle the clip has squeezed onto a line is no triangle.
-	const FLAT := 0.000000000001
-	var posed_points := PackedVector3Array()
-	var posed_normals := PackedVector3Array()
-	var posed_tangents := PackedVector3Array()
-	var handedness := PackedFloat32Array()
-	var raw_uvs = null
-	var raw_uv2s = null
-	var raw_colors = null
-	var points := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var tangents := PackedVector3Array()
-	var handed := PackedFloat32Array()
-	var uvs := PackedVector2Array()
-	var uv2s := PackedVector2Array()
-	var colors := PackedColorArray()
-	var faces := PackedInt32Array()
-	var _whole := {}
-	var _seam := {}
-
-	## A corner the posed body already has.
-	func whole(id: int) -> int:
-		var slot: int = _whole.get(id, -1)
-		if slot < 0:
-			slot = _add(id, posed_points[id], posed_normals[id], posed_tangents[id],
-				_uv(id, id, 0.0), _uv2(id, id, 0.0), _color(id, id, 0.0))
-			_whole[id] = slot
-		return slot
-
-	## Where the edge `a`-`b` meets the blade, `along` the way from `a` to `b`: the
-	## corner the cut ring is made of, at the pose the two corners were solved to.
-	func seam(a: int, b: int, along: float) -> int:
-		var key := Vector2i(mini(a, b), maxi(a, b))
-		var slot: int = _seam.get(key, -1)
-		if slot >= 0:
-			return slot
-		var forwards := a <= b
-		var from := a if forwards else b
-		var to := b if forwards else a
-		var t := along if forwards else 1.0 - along
-		var normal := posed_normals[from].lerp(posed_normals[to], t)
-		var tangent := posed_tangents[from].lerp(posed_tangents[to], t)
-		if normal.length_squared() > 0.000001:
-			normal = normal.normalized()
-		else:
-			normal = posed_normals[from]
-		if tangent.length_squared() > 0.000001:
-			tangent = tangent.normalized()
-		else:
-			tangent = posed_tangents[from]
-		slot = _add(from, posed_points[from].lerp(posed_points[to], t), normal,
-			tangent, _uv(from, to, t), _uv2(from, to, t), _color(from, to, t))
-		_seam[key] = slot
-		return slot
-
-	## One triangle of the half. A crossing that has left it flat is dropped, so a
-	## cut never leaves a degenerate face or a normal solved out of nothing.
-	func face(a: int, b: int, c: int) -> void:
-		if (points[b] - points[a]).cross(points[c] - points[a]).length_squared() < FLAT:
-			return
-		faces.append(a)
-		faces.append(b)
-		faces.append(c)
-
-	func _add(source: int, point: Vector3, normal: Vector3, tangent: Vector3,
-			uv: Vector2, uv2: Vector2, color: Color) -> int:
-		points.append(point)
-		normals.append(normal)
-		tangents.append(tangent)
-		handed.append(handedness[source])
-		uvs.append(uv)
-		uv2s.append(uv2)
-		colors.append(color)
-		return points.size() - 1
-
-	func _uv(from: int, to: int, along: float) -> Vector2:
-		if raw_uvs == null:
-			return Vector2.ZERO
-		var first: Vector2 = raw_uvs[from]
-		var second: Vector2 = raw_uvs[to]
-		return first.lerp(second, along)
-
-	func _uv2(from: int, to: int, along: float) -> Vector2:
-		if raw_uv2s == null:
-			return Vector2.ZERO
-		var first: Vector2 = raw_uv2s[from]
-		var second: Vector2 = raw_uv2s[to]
-		return first.lerp(second, along)
-
-	func _color(from: int, to: int, along: float) -> Color:
-		if raw_colors == null:
-			return Color.WHITE
-		var first: Color = raw_colors[from]
-		var second: Color = raw_colors[to]
-		return first.lerp(second, along)
-
-
-## A body cut clean through by a plane into two halves. Every surface the body is
-## drawn with is posed once at the death frame, and every triangle of it is clipped
-## against the plane through the frame's own origin along `normal`: what lies on a
-## half's side is that half's, what straddles is cut on the plane and each half
-## keeps its own part of it, and what lies beyond is dropped - so the two halves
-## together are the body exactly once, and the blade's plane is the only place a
-## corner of it is in both. Returns `[positive, negative]` meshes, either of which
-## may be empty. The vertices are written in `frame`, so each half can be turned
-## over rigidly on its own.
 static func build_sides(visual: Node3D, skeleton: Skeleton3D, frame: Transform3D,
 		normal: Vector3) -> Array:
-	var to_frame := frame.affine_inverse()
-	var into_frame := to_frame * skeleton.get_global_transform()
-	# The blade's plane, in the frame the corners are written in: the body is cut
-	# along its own middle, not along a world axis it may have been turned off.
-	var plane := (to_frame.basis * normal).normalized()
-	var meshes: Array = [ArrayMesh.new(), ArrayMesh.new()]
-	for node in visual.find_children("*", "MeshInstance3D", true, false):
-		var instance := node as MeshInstance3D
-		if not instance.visible or instance.mesh == null:
-			continue
-		# Blood laid on the body is a decal, not a layer of it: cutting a soak in
-		# two would paint the same stain onto both halves.
-		if instance.has_meta("blood_stain"):
-			continue
-		# A body can be drawn by more than the skinned skeleton: a baked static
-		# layer (the ranger's own body under a creature's skin) is cut too, in its
-		# own space, or it would stand whole beside the halves as a second antler.
-		var skinned := skins_to(instance, skeleton)
-		if not skinned and instance.skin != null:
-			continue
-		var skin := instance.skin
-		var into_static := to_frame * instance.global_transform
-		for surface in instance.mesh.get_surface_count():
-			var arrays := instance.mesh.surface_get_arrays(surface)
-			# A surface that answers no vertex array draws nothing to cut: a
-			# primitive proxy or an unset mesh contributes no triangles to either
-			# half instead of erroring the whole cut.
-			if arrays.is_empty():
-				continue
-			var vertices = arrays[Mesh.ARRAY_VERTEX]
-			var bones = arrays[Mesh.ARRAY_BONES]
-			var weights = arrays[Mesh.ARRAY_WEIGHTS]
-			if vertices == null or vertices.size() < 3:
-				continue
-			if skinned and (bones == null or weights == null
-					or bones.is_empty() or weights.is_empty()):
-				continue
-			var count: int = vertices.size()
-			var per: int = 0
-			if skinned:
-				per = bones.size() / maxi(count, 1)
-			var raw_normal = arrays[Mesh.ARRAY_NORMAL]
-			var raw_uv = arrays[Mesh.ARRAY_TEX_UV]
-			var raw_uv2 = arrays[Mesh.ARRAY_TEX_UV2]
-			var raw_color = arrays[Mesh.ARRAY_COLOR]
-			var raw_tangent = arrays[Mesh.ARRAY_TANGENT]
-			# Every vertex of the body is posed once, on the frame of a kill: the
-			# pass is the whole cost of a cut, so it keeps the two things a vertex
-			# loop otherwise pays for every corner twice - the bind's limb and its
-			# posed transform - and holds the result in packed arrays instead of a
-			# dictionary of six-element arrays.
-			var posed := _posed_surface(skinned, skin, skeleton, arrays, count, per,
-				into_frame if skinned else into_static)
-			var points: PackedVector3Array = posed["points"]
-			var normals: PackedVector3Array = posed["normals"]
-			var tangents: PackedVector3Array = posed["tangents"]
-			# One pass prepares both halves: the side of the blade each corner sits
-			# on, and the handedness its tangent arrives with.
-			var across := PackedFloat32Array()
-			across.resize(count)
-			var handedness := PackedFloat32Array()
-			handedness.resize(count)
-			for vertex in count:
-				across[vertex] = plane.dot(points[vertex])
-				handedness[vertex] = float(raw_tangent[vertex * 4 + 3]) \
-					if raw_tangent != null else 1.0
-			var order := PackedInt32Array()
-			var indices = arrays[Mesh.ARRAY_INDEX]
-			if indices == null:
-				order.resize(count)
-				for vertex in count:
-					order[vertex] = vertex
-			else:
-				order = indices
-			for half in 2:
-				var keep := 1.0 if half == 0 else -1.0
-				var half_piece := HalfPiece.new()
-				half_piece.posed_points = points
-				half_piece.posed_normals = normals
-				half_piece.posed_tangents = tangents
-				half_piece.handedness = handedness
-				half_piece.raw_uvs = raw_uv
-				half_piece.raw_uv2s = raw_uv2
-				half_piece.raw_colors = raw_color
-				for corner in range(0, order.size() - 2, 3):
-					var a := int(order[corner])
-					var b := int(order[corner + 1])
-					var c := int(order[corner + 2])
-					var da: float = keep * across[a]
-					var db: float = keep * across[b]
-					var dc: float = keep * across[c]
-					var lowest: float = minf(da, minf(db, dc))
-					var highest: float = maxf(da, maxf(db, dc))
-					# Flat in the blade's plane: that is the cut, not a half of it.
-					if lowest >= -PLANE_EPSILON and highest <= PLANE_EPSILON:
-						continue
-					if lowest >= 0.0:
-						half_piece.face(half_piece.whole(a), half_piece.whole(b),
-							half_piece.whole(c))
-						continue
-					if highest <= 0.0:
-						continue
-					# The blade crossed this triangle: each half keeps the part on
-					# its own side, closed by a fresh edge lying in the plane.
-					var cut := PackedInt32Array()
-					var ids := [a, b, c]
-					var sides := [da, db, dc]
-					for edge in 3:
-						var next: int = (edge + 1) % 3
-						var here: float = sides[edge]
-						var there: float = sides[next]
-						if here >= 0.0:
-							cut.append(half_piece.whole(int(ids[edge])))
-						if (here > 0.0 and there < 0.0) or (here < 0.0 and there > 0.0):
-							cut.append(half_piece.seam(int(ids[edge]), int(ids[next]),
-								here / (here - there)))
-					for fan in range(1, cut.size() - 1):
-						half_piece.face(cut[0], cut[fan], cut[fan + 1])
-				if half_piece.faces.is_empty():
-					continue
-				var tool := SurfaceTool.new()
-				tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-				for slot in half_piece.points.size():
-					if raw_normal != null:
-						tool.set_normal(half_piece.normals[slot])
-					if raw_uv != null:
-						tool.set_uv(half_piece.uvs[slot])
-					if raw_uv2 != null:
-						tool.set_uv2(half_piece.uv2s[slot])
-					if raw_color != null:
-						tool.set_color(half_piece.colors[slot])
-					if raw_tangent != null:
-						var tangent: Vector3 = half_piece.tangents[slot]
-						tool.set_tangent(Plane(tangent.x, tangent.y, tangent.z,
-							half_piece.handed[slot]))
-					tool.add_vertex(half_piece.points[slot])
-				for index in half_piece.faces:
-					tool.add_index(index)
-				var target: ArrayMesh = meshes[half]
-				target = tool.commit(target)
-				target.surface_set_material(target.get_surface_count() - 1,
-					instance.get_active_material(surface))
-				meshes[half] = target
-	var pieces: Array = []
-	for index in 2:
-		var mesh: ArrayMesh = meshes[index]
-		if mesh.get_surface_count() == 0:
-			pieces.append(null)
-			continue
-		var piece := MeshInstance3D.new()
-		piece.name = "GoreHalf"
-		piece.mesh = mesh
-		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		pieces.append(piece)
+	return _extract(visual, skeleton, frame, {}, (frame.basis.inverse() * normal).normalized(), true)
+
+
+static func _extract(visual: Node3D, skeleton: Skeleton3D, frame: Transform3D,
+		owned: Dictionary, plane: Vector3, bisect: bool) -> Array:
+	Perf.begin("sever.extract")
+	var request := _capture(visual, skeleton, frame, owned, plane, bisect)
+	for job in request.jobs:
+		job.solve()
+	var pieces := request.publish()
+	Perf.end()
 	return pieces
 
 
-## The triangles of one surface that belong to the head. Which triangles those
-## are does not depend on the pose, only on the bind, so the split is solved once
-## per mesh and reused: a ranger's body is ninety-five thousand vertices, and
-## walking them again on every beheading is a frame a kill cannot pay for.
-static func faces_for(mesh: ArrayMesh, skin: Skin, surface: int,
-		skeleton: Skeleton3D, owned: Dictionary, tag: String) -> PackedInt32Array:
-	var key := "%d:%d:%s" % [mesh.get_instance_id(), surface, tag]
-	if _faces.has(key):
-		return _faces[key]
-	var arrays := mesh.surface_get_arrays(surface)
-	if arrays.is_empty():
-		return PackedInt32Array()
-	var vertices = arrays[Mesh.ARRAY_VERTEX]
-	var bones = arrays[Mesh.ARRAY_BONES]
-	var weights = arrays[Mesh.ARRAY_WEIGHTS]
-	if vertices == null or bones == null or weights == null:
-		return PackedInt32Array()
-	var count: int = vertices.size()
-	var per: int = bones.size() / maxi(count, 1)
-	var share := PackedFloat32Array()
-	share.resize(count)
-	for vertex in count:
-		var total := 0.0
-		for influence in per:
-			var slot := vertex * per + influence
-			var weight: float = weights[slot]
-			if weight <= 0.0001:
+## Capture mesh/material references and current skin matrices on the main
+## thread. Only the CPU partition job actually bakes full posed arrays.
+static func capture_sides(visual: Node3D, skeleton: Skeleton3D, frame: Transform3D,
+		normal: Vector3) -> SideRequest:
+	Perf.begin("sever.extract")
+	var plane := (frame.basis.inverse() * normal).normalized()
+	var preview := FrozenPose.new()
+	var request := _capture(visual, skeleton, frame, {}, plane, true, preview)
+	if request.jobs.is_empty():
+		preview.free()
+		Perf.end()
+		return null
+	request.freeze(visual.get_tree())
+	Perf.end()
+	return request
+
+
+static func _capture(visual: Node3D, skeleton: Skeleton3D, frame: Transform3D,
+		owned: Dictionary, plane: Vector3, bisect: bool, preview: FrozenPose = null) -> SideRequest:
+	var request := SideRequest.new()
+	request.bisect = bisect
+	request.held = preview
+	var to_frame := frame.affine_inverse()
+	var into_rig := to_frame * skeleton.global_transform
+	# All scene and current-pose reads finish before the asynchronous handoff.
+	var palettes := {}
+	var bounds := AABB(Vector3.INF, Vector3.ZERO)
+	var shown := visual.is_visible_in_tree()
+	for node: MeshInstance3D in visual.find_children("*", "MeshInstance3D", true, false):
+		if node.mesh == null or node.has_meta("blood_stain") or not node.visible:
+			continue
+		# Mesh.visible alone includes equipment beneath an invisible carrier
+		# (e.g. the goat's packed-away TravelCase). Don't draw it in the cut.
+		if shown and not node.is_visible_in_tree():
+			continue
+		var skinned := skins_to(node, skeleton)
+		if not skinned and (not bisect or node.skin != null):
+			continue # Rigid equipment has its own world transform. Foreign skins don't.
+		var poses: Array[Transform3D] = []
+		var mask := PackedByteArray()
+		var gpu := RID()
+		var into := into_rig if skinned else to_frame * node.global_transform
+		if skinned:
+			if not palettes.has(node.skin):
+				var entry := _palette(node.skin, skeleton, owned, into_rig.basis, preview != null)
+				if preview != null:
+					entry.append(preview.freeze_palette(entry[2]))
+				palettes[node.skin] = entry
+			poses = palettes[node.skin][0]
+			mask = palettes[node.skin][1]
+			if poses.is_empty() or (not bisect and not mask.has(1)):
 				continue
-			if owned.has(bind_bone(skin, skeleton, int(bones[slot]))):
-				total += weight
-		share[vertex] = total
-	var order := PackedInt32Array()
-	var indices = arrays[Mesh.ARRAY_INDEX]
-	if indices == null:
-		order.resize(count)
-		for vertex in count:
-			order[vertex] = vertex
-	else:
-		order = indices
-	var faces := PackedInt32Array()
-	for corner in range(0, order.size() - 2, 3):
-		var a := int(order[corner])
-		var b := int(order[corner + 1])
-		var c := int(order[corner + 2])
-		# A triangle belongs to the head when most of it does: the seam ring the
-		# neck keeps comes with it, and a body triangle that only grazes the head
-		# at one corner stays behind.
-		if share[a] + share[b] + share[c] < HEAD_SHARE * 3.0:
-			continue
-		faces.append(a)
-		faces.append(b)
-		faces.append(c)
-	if _faces.size() > 96:
-		_faces.clear()
-	_faces[key] = faces
-	return faces
+			if preview != null:
+				gpu = palettes[node.skin][3]
+		Perf.begin("sever.inputs")
+		var sources := _surface_inputs(node.mesh)
+		Perf.end()
+		var first_job := request.jobs.size()
+		for s in sources.size():
+			var row: Dictionary = sources[s]
+			if not bisect and not row.is_empty():
+				Perf.begin("sever.select")
+				row = _owned_input(node.mesh, s, row, mask)
+				Perf.end()
+			if row.is_empty() or (skinned and row.binds.is_empty()):
+				continue
+			var job := SurfaceJob.new()
+			job.input = row
+			job.palette = poses
+			job.into = into
+			job.plane = plane
+			job.bisect = bisect
+			request.jobs.append(job)
+			request.materials.append(node.get_active_material(s))
+			if preview != null:
+				bounds = Inputs.include_bounds(bounds, row, poses, into)
+		if preview != null and request.jobs.size() > first_job:
+			preview.include_layer(node, into, gpu)
+	if preview != null:
+		preview.local_bounds = bounds
+	return request
 
 
-## One vertex of the head, skinned at the lethal pose and written in the head's
-## frame: position, normal, uv, uv2, colour and tangent.
-static func pose_vertex(skin: Skin, skeleton: Skeleton3D, bones, weights, per: int,
-		vertices, raw_normal, raw_uv, raw_uv2, raw_color, raw_tangent,
-		vertex: int, into_frame: Transform3D) -> Array:
-	var point := Vector3.ZERO
-	var normal := Vector3.ZERO
-	var tangent := Vector3.ZERO
-	# Tangents arrive as four floats each: x, y, z and the handedness.
-	var corner := vertex * 4
-	var handedness := 1.0
-	if raw_tangent != null:
-		handedness = raw_tangent[corner + 3]
-	for influence in per:
-		var slot := vertex * per + influence
-		var weight: float = weights[slot]
-		if weight <= 0.0001:
-			continue
-		var bind := int(bones[slot])
+static func _palette(skin: Skin, skeleton: Skeleton3D, owned: Dictionary, basis: Basis,
+		freeze: bool) -> Array:
+	var poses: Array[Transform3D] = []
+	var draw: Array[Transform3D] = []
+	var mask := PackedByteArray()
+	poses.resize(skin.get_bind_count())
+	mask.resize(poses.size())
+	if freeze:
+		draw.resize(poses.size())
+	var linear := Transform3D(basis, Vector3.ZERO)
+	var zero := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3.ZERO)
+	for bind in poses.size():
 		var limb := bind_bone(skin, skeleton, bind)
-		if limb < 0:
-			continue
-		var skinning := skeleton.get_bone_global_pose(limb) * skin.get_bind_pose(bind)
-		point += (skinning * (vertices[vertex] as Vector3)) * weight
-		if raw_normal != null:
-			normal += (skinning.basis * (raw_normal[vertex] as Vector3)) * weight
-		if raw_tangent != null:
-			tangent += Vector3(raw_tangent[corner], raw_tangent[corner + 1],
-				raw_tangent[corner + 2]) * weight
-	var basis := into_frame.basis
-	var out_point := into_frame * point
-	var out_normal := (basis * normal).normalized() if raw_normal != null else Vector3.UP
-	var out_tangent := (basis * tangent).normalized() if raw_tangent != null else Vector3.RIGHT
-	return [
-		out_point,
-		out_normal,
-		(raw_uv[vertex] as Vector2) if raw_uv != null else Vector2.ZERO,
-		(raw_uv2[vertex] as Vector2) if raw_uv2 != null else Vector2.ZERO,
-		(raw_color[vertex] as Color) if raw_color != null else Color.WHITE,
-		Plane(out_tangent.x, out_tangent.y, out_tangent.z, handedness),
-	]
+		if limb >= 0 and limb < skeleton.get_bone_count():
+			var bone := skeleton.get_bone_global_pose(limb) * skin.get_bind_pose(bind)
+			poses[bind] = linear * bone
+			if freeze:
+				draw[bind] = bone
+			mask[bind] = int(owned.has(limb))
+		else:
+			poses[bind] = zero
+			if freeze:
+				draw[bind] = zero
+	return [poses, mask, draw]
+
+
+static func _owned_input(mesh: Mesh, surface: int, row: Dictionary, mask: PackedByteArray) -> Dictionary:
+	# The fitted head is just a fixed subset of bind triangles. The palette,
+	# not this table, determines where its vertices actually are at contact.
+	if row.has("head_mask") and row.head_mask == mask:
+		return row if row.get("whole_head", false) else row.head
+	if not _sources.has(mesh.get_instance_id()):
+		return Surface.select(row, mask)
+	var key := "%d:%d:%s" % [mesh.get_instance_id(), surface, mask.hex_encode()]
+	if not _subsets.has(key):
+		if _subsets.size() >= 96:
+			_subsets.erase(_subsets.keys()[0])
+		_subsets[key] = Surface.select(row, mask)
+	return _subsets[key]
+
+
+## Godot needs a CPU copy for the cut. Imported rest meshes can serve many
+## actors; runtime meshes/props can change, and never enter the shared table.
+static func _surface_inputs(mesh: Mesh) -> Array:
+	var shared := mesh is ArrayMesh and mesh.resource_path.contains(".glb::")
+	var id := mesh.get_instance_id()
+	if shared and _sources.has(id):
+		return _sources[id]
+	var sources := []
+	if shared:
+		var baked: Array = FITTED.lookup(mesh)
+		if not baked.is_empty():
+			_cache_sources(id, baked)
+			return baked
+	for s in mesh.get_surface_count():
+		if mesh is ArrayMesh and (mesh as ArrayMesh).surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+			sources.append({})
+		else:
+			var format := (mesh as ArrayMesh).surface_get_format(s) if mesh is ArrayMesh else 0
+			sources.append(Inputs.prepare(mesh.surface_get_arrays(s), format))
+	if shared:
+		_cache_sources(id, sources)
+	return sources
+
+
+static func _cache_sources(id: int, sources: Array) -> void:
+	if _sources.size() >= 48:
+		_sources.erase(_sources.keys()[0])
+	_sources[id] = sources
 
 
 static func bind_bone(skin: Skin, skeleton: Skeleton3D, bind: int) -> int:

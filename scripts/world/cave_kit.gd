@@ -5,10 +5,12 @@ extends RefCounted
 ## `python tools/build_cave_kit.py` in Blender from CC0 Poly Haven scans), and the
 ## look each area of the cave dresses them in.
 ##
-## Everything is loaded once and cached; nothing here runs per frame. A missing
+## Imports are polled only while their threaded tickets are outstanding. A missing
 ## file is a loud error naming the rebuild command, never a silent stand-in.
 
 const DIR := "res://assets/world/cave/"
+const FORMATIONS := "cave_formations.glb"
+const FLORA := "cave_flora.glb"
 const ROCK_SHADER: Shader = preload("res://scripts/world/shaders/cave_rock.gdshader")
 const SILT_SHADER: Shader = preload("res://scripts/world/shaders/cave_silt.gdshader")
 const FORMATION_SHADER: Shader = preload("res://scripts/world/shaders/cave_formation.gdshader")
@@ -77,6 +79,80 @@ static var _textures: Dictionary = {}
 static var _scenes: Dictionary = {}
 static var _materials: Dictionary = {}
 static var _reported: Dictionary = {}
+static var _requests: Dictionary = {}
+static var _arrived: Dictionary[String, Resource] = {}
+
+
+## While the party is choosing a gate, start just the shared imports. Once
+## its actual chamber is known, add that rock's maps, not the whole cave kit.
+static func begin_room_load(area := "") -> Array[String]:
+	var pending: Array[String] = []
+	for file: String in [FORMATIONS, FLORA]:
+		if not _scenes.has(file):
+			_request(DIR + file, "PackedScene", pending)
+	var sets := ["silt"]
+	if not area.is_empty():
+		sets.append(AREAS.get(area, AREAS["mouth"])["set"])
+	for set_id: String in sets:
+		for map: String in ["albedo", "orh"]:
+			var id := "cave_%s_%s" % [set_id, map]
+			if not _textures.has(id):
+				_request(_texture_path(id), "Texture2D", pending)
+	# The reader may disappear with a cancelled gate. Reap its tickets even
+	# if there is no longer a director or chamber to poll them.
+	var tree := Engine.get_main_loop() as SceneTree
+	if not pending.is_empty() and tree != null and not tree.process_frame.is_connected(_reap_room_loads):
+		tree.process_frame.connect(_reap_room_loads)
+	return pending
+
+
+static func _request(path: String, type_hint: String, pending: Array[String]) -> void:
+	if _requests.has(path):
+		pending.append(path)
+		return
+	if _arrived.has(path) or ResourceLoader.has_cached(path) or not ResourceLoader.exists(path):
+		return
+	if ResourceLoader.load_threaded_request(path, type_hint) == OK:
+		_requests[path] = true
+		pending.append(path)
+
+
+static func room_load_pending(paths: Array[String]) -> bool:
+	for path in paths:
+		if _requests.has(path): return true
+	return false
+
+
+## Keep finished tickets usable without reacquiring them at the door. If the
+## party took another route, only the two models and silt maps stay primed.
+static func poll_room_loads() -> void:
+	if _requests.is_empty(): return
+	for path: String in _requests.keys():
+		var state := ResourceLoader.load_threaded_get_status(path)
+		if state == ResourceLoader.THREAD_LOAD_IN_PROGRESS: continue
+		_requests.erase(path)
+		if state == ResourceLoader.THREAD_LOAD_LOADED:
+			_arrived[path] = ResourceLoader.load_threaded_get(path)
+		elif state == ResourceLoader.THREAD_LOAD_FAILED:
+			ResourceLoader.load_threaded_get(path)
+
+
+static func _reap_room_loads() -> void:
+	poll_room_loads()
+	if _requests.is_empty():
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null and tree.process_frame.is_connected(_reap_room_loads):
+			tree.process_frame.disconnect(_reap_room_loads)
+
+
+static func _load_path(path: String) -> Resource:
+	if _arrived.has(path):
+		var result := _arrived[path]
+		_arrived.erase(path)
+		return result
+	if _requests.erase(path):
+		return ResourceLoader.load_threaded_get(path)
+	return load(path) if ResourceLoader.exists(path) else null
 
 
 # --- meshes ------------------------------------------------------------------------
@@ -85,14 +161,14 @@ static var _reported: Dictionary = {}
 ## `BoulderA` ... see `cave_kit.json`): floor pieces stand on their origin, roof
 ## pieces hang from it. Empty when the kit is missing.
 static func formation(piece: String) -> Mesh:
-	return _mesh("cave_formations.glb", "Formation_" + piece)
+	return _mesh(FORMATIONS, "Formation_" + piece)
 
 
 ## A fungus piece by name: `CapGiant` (about 2.6 m to the cap's crown) and
 ## `CapCluster` stand on their origin; a `Shelf` (three brackets) has its back on
 ## the origin's XY plane and grows out along +Z.
 static func flora(piece: String) -> Mesh:
-	return _mesh("cave_flora.glb", "Flora_" + piece)
+	return _mesh(FLORA, "Flora_" + piece)
 
 
 ## A fauna mesh by name (`Bat`, `Rat`, `Spider`, `Moth`), facing -Z.
@@ -113,7 +189,7 @@ static func _scene(file: String) -> Dictionary:
 		return _scenes[file]
 	var out := {}
 	var path := DIR + file
-	var packed: PackedScene = load(path) if ResourceLoader.exists(path) else null
+	var packed := _load_path(path) as PackedScene
 	if packed == null:
 		_report("CaveKit: missing %s. Rebuild with: python tools/build_cave_kit.py" % path)
 	else:
@@ -171,7 +247,7 @@ static func flora_material(glow: Color, energy: float) -> Material:
 	var key := "flora:%s:%.2f" % [glow.to_html(false), energy]
 	if _materials.has(key):
 		return _materials[key]
-	var source: Material = _scene("cave_flora.glb").get("Flora_CapGiant", {}).get("material")
+	var source: Material = _scene(FLORA).get("Flora_CapGiant", {}).get("material")
 	var material: StandardMaterial3D = null
 	if source is StandardMaterial3D:
 		material = (source as StandardMaterial3D).duplicate()
@@ -196,7 +272,7 @@ static func formation_material(area: String) -> Material:
 	var key := "formation:%s" % area
 	if _materials.has(key):
 		return _materials[key]
-	var source: Material = _scene("cave_formations.glb").get("Formation_StalagmiteTall", {}).get("material")
+	var source: Material = _scene(FORMATIONS).get("Formation_StalagmiteTall", {}).get("material")
 	var material: StandardMaterial3D = null
 	if source is StandardMaterial3D:
 		material = (source as StandardMaterial3D).duplicate()
@@ -296,11 +372,15 @@ static func web_material() -> StandardMaterial3D:
 
 # --- textures ---------------------------------------------------------------------------
 
+static func _texture_path(id: String) -> String:
+	return DIR + "textures/" + id + ".png"
+
+
 static func texture(id: String) -> Texture2D:
 	if _textures.has(id):
 		return _textures[id]
-	var path := DIR + "textures/" + id + ".png"
-	var tex: Texture2D = load(path) if ResourceLoader.exists(path) else null
+	var path := _texture_path(id)
+	var tex := _load_path(path) as Texture2D
 	if tex == null:
 		_report("CaveKit: missing texture %s. Rebuild with: python tools/build_cave_kit.py" % path)
 		tex = TextureLibrary.texture("")

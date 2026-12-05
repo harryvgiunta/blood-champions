@@ -190,12 +190,14 @@ func bind(id: String) -> bool:
 	var index := find(id)
 	if index < 0:
 		return false
+	var purse := get_node_or_null("/root/PlayerState")
+	if purse != null and not purse.flush_purse():
+		return false # Keep both books bound to the old campaign on failure.
 	active = id
 	slots[index]["played"] = _stamp()
 	var warband := get_node_or_null("/root/Warband")
 	if warband != null:
 		warband.save_path = warband_path(id)
-	var purse := get_node_or_null("/root/PlayerState")
 	if purse != null:
 		purse.save_path = purse_path(id)
 		# The purse belongs to the campaign - two campaigns are two wallets, and

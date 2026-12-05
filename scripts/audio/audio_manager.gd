@@ -23,6 +23,7 @@ extends Node
 ## every event testable with no device to play into.
 
 const SfxLibraryScript = preload("res://scripts/audio/sfx_library.gd")
+const VoiceLibraryScript = preload("res://scripts/audio/voice_library.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
 const BUS_MUSIC := "Music"
@@ -144,6 +145,11 @@ func _ready() -> void:
 	_scene_id = 0
 	_sync_scene_music()
 	_warm_tracks()
+	# Paid before the title can accept input, even on an immediate PLAY. Only
+	# the small, finite one-shot catalog belongs here; the scores stay threaded.
+	if is_available():
+		VoiceLibraryScript.ensure()
+		SfxLibraryScript.prepare_bank()
 
 
 func _process(_delta: float) -> void:

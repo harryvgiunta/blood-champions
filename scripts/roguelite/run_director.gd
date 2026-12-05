@@ -26,7 +26,9 @@ signal run_started
 ## host's account of the fight; the previous record and purse of keys are local.
 signal run_wiped(receipt: Dictionary, previous_best: int, banked_keys: int)
 
+const Perf = preload("res://scripts/perf_probe.gd")
 const StageScript = preload("res://scripts/roguelite/roguelite_stage.gd")
+const GatePreparation = preload("res://scripts/roguelite/gate_preparation.gd")
 const Practice = preload("res://scripts/roguelite/admin_spawn_service.gd")
 const Wildkin = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 const PlayerScript = preload("res://scripts/roguelite/run_player.gd")
@@ -293,6 +295,23 @@ const GATE_FAN := 0.4189
 
 var world = null
 var stage = null
+# A door is an uncommitted reservation, never a second gameplay field. The
+# ticket names this host decision, including on a guest still building it.
+var _next_ticket := 0
+var _stage_ticket := 0
+var _door: Dictionary = {}
+var _work: GatePreparation
+var _built := false
+var _encounter_sent := false
+var _held: Array[Dictionary] = [] # reliable receipts from the first blocked state onward
+var _loading: Label
+var _primed: Dictionary = {} # label -> detached, readied map-sweep body
+var _opening: Dictionary = {} # unspent wave roll, RNG stamps and party reservation
+var _guest_assembling := false
+var _requester := 0
+var _hint_expires := 0
+const MAX_GATE_RECEIPTS := 8192
+const RITE_SALT := 0x5bd1e995
 var players: Dictionary = {}      # peer_id -> RoguelitePlayer
 var run_active := false
 var run_seed := 0
@@ -561,6 +580,240 @@ func party_size() -> int:
 ## island, stands level one under their feet and sends its wave. A guest's press
 ## is a request to the host.
 func start_run() -> Dictionary:
+	return _start(false)
+
+
+func request_start_run() -> Dictionary:
+	return _start(true)
+
+
+func is_preparing() -> bool:
+	return not _door.is_empty()
+
+
+# The floor serial increases across runs, including same-ground levels. Zero
+# is the campaign. Pose datagrams must not carry bodies across this boundary.
+func pose_field() -> int:
+	return _floor_serial if run_active else 0
+
+
+func _request_door(biome: String, chosen_seed: int, index: int, target: int,
+		variation: int, contract: Dictionary) -> void:
+	_next_ticket += 1
+	var plan := {"t": "gate_prepare", "ticket": _next_ticket, "biome": biome,
+		"seed": chosen_seed, "index": index, "level": target, "variation": variation}
+	_broadcast(plan)
+	_prepare(plan, contract)
+
+
+func _prepare(plan: Dictionary, contract: Dictionary = {}) -> void:
+	_door = plan
+	_built = false
+	_hint_expires = Time.get_ticks_msec() + 30000
+	var session = _session()
+	if session != null:
+		if session.has_signal("role_changed") and not session.role_changed.is_connected(_door_role_changed):
+			session.role_changed.connect(_door_role_changed)
+		if session.has_signal("peer_left") and not session.peer_left.is_connected(_door_peer_left):
+			session.peer_left.connect(_door_peer_left)
+	_work = GatePreparation.new()
+	add_child(_work)
+	_show_loading()
+	var job := _work
+	await job.prepare(plan.biome, plan.seed, plan.index, plan.variation)
+	if job != _work or not is_inside_tree() or world.is_queued_for_deletion():
+		return
+	_built = true
+	if _client:
+		# State may arrive before or after our last local build frame. Never
+		# hold the host, and never rebuild synchronously to catch it.
+		_mount_guest_if_ready()
+		return
+	await _prepare_crowd(plan, contract, job)
+	if job != _work:
+		return
+	var party := _collect_party()
+	var starting: bool = plan.level == 1
+	if party.is_empty() or (starting and run_active) or (not starting and (
+			not run_active or level + 1 != plan.level or run_seed != plan.seed
+			or not (level_cleared or shop_level) or not _opened.has("chest"))):
+		_cancel_door()
+		return
+	_stage_ticket = plan.ticket
+	if starting:
+		_open_run(plan.seed, party, job.stage)
+	else:
+		_enter_level(plan.level, plan.index, plan.biome, contract, true, job.stage)
+	_broadcast_gate_open()
+	_release_door()
+
+
+# This fence follows the last reliable opening prop or mob, not merely the
+# first state. A fast guest and a slow guest mount the exact same encounter.
+func _broadcast_gate_open() -> void:
+	if _stage_ticket != 0:
+		_broadcast({"t": "gate_open", "ticket": _stage_ticket, "seed": run_seed})
+
+# Shape and dress each exact body on the private ground, then take it out of
+# the tree immediately: no AI/pose clock, collision, group query or packet can
+# see a half-formed wave. Its first live step is still after _field_crowd.
+func _prepare_crowd(plan: Dictionary, contract: Dictionary, job: GatePreparation) -> void:
+	var step := posmod(int(plan.level) - 1, LEVELS_PER_ISLAND) + 1
+	if plan.biome not in MAP_SWEEP_BIOMES or step in [MARKET_LEVEL, SHOP_LEVEL]:
+		return
+	var dice := RandomNumberGenerator.new()
+	var rites := RandomNumberGenerator.new()
+	if plan.level == 1:
+		dice.seed = plan.seed
+		rites.seed = plan.seed ^ RITE_SALT
+	else:
+		dice.state = _rng.state
+		rites.state = _rite_rng.state
+	var params: Dictionary = contract.get("trial_params", {})
+	var budget := _budget_at(plan.index, step, float(params.get("budget_mult", 1.0)))
+	var extra := int(params.get("extra_elites", 0))
+	var party := _collect_party()
+	var skip := job.stage.entry_posts(party.size())
+	_opening = {"dice": dice.state, "rites": rites.state, "budget": budget, "extra": extra, "skip": skip}
+	var rolls := _roll_wave(plan.level, plan.biome, budget, extra, dice, rites)
+	var posts := _crowd_posts(job.stage, plan.seed, plan.level, rolls.size(), skip)
+	_opening.merge({"rolls": rolls, "after_dice": dice.state, "after_rites": rites.state, "posts": posts})
+	var serial := 0 if plan.level == 1 else _mob_serial
+	job.phase = "Mustering"
+	await job._next_frame()
+	for i in rolls.size():
+		var spec := rolls[i]
+		var label := _wave_label(_prefix_for(spec.kind), plan.index, serial + i + 1)
+		var mob = _birth_sweep(spec, label, posts[i], 1.0, job.stage)
+		if spec.kind == "watcher":
+			# The real spawn still consumes the same arm roll. Staging the rig's
+			# hand now avoids a second weapon submission on the opening frame.
+			mob.arm(_watcher_arm(dice))
+		_primed[label] = [mob, spec.kind, mob.mob_id, posts[i]]
+		await job._draw_reserved(mob)
+	for i in party.size():
+		if is_instance_valid(party[i]): await job._draw_reserved(party[i], skip[i])
+
+
+
+func _mount_guest_if_ready() -> void:
+	if not _built or not _encounter_sent or _held.is_empty() or _guest_assembling:
+		return
+	_guest_assembling = true
+	var job := _work
+	job.phase = "Mustering"
+	var first: Dictionary = _held[0]
+	# All initial mob receipts precede the fence. More live receipts may be
+	# appended meanwhile; they follow this opening batch during replay.
+	var opening_count := _held.size()
+	await job._next_frame()
+	for i in opening_count:
+		var e := _held[i]
+		if e.t != "mob" or e.get("field") != first.field or e.get("seed") != first.seed or _primed.has(e.name):
+			continue
+		var mob = _build_replica(e, job.stage)
+		_primed[e.name] = [mob]
+		await job._draw_reserved(mob)
+	if not _primed.is_empty() and _door.biome in MAP_SWEEP_BIOMES:
+		var party := _collect_party()
+		var seats := job.stage.entry_posts(party.size())
+		for i in party.size():
+			if is_instance_valid(party[i]): await job._draw_reserved(party[i], seats[i])
+	var receipts := _held
+	_held = []
+	_stage_ticket = _door.ticket
+	_apply_state(receipts[0], _work.stage)
+	var ready_bodies := _primed
+	_primed = {}
+	_release_door()
+	for index in range(1, receipts.size()):
+		var e := receipts[index]
+		if e.t == "mob" and _current_field(e) and ready_bodies.has(e.name):
+			var mob = ready_bodies[e.name][0]
+			ready_bodies.erase(e.name)
+			world.add_child(mob)
+			mob.global_position = e.at
+			_register_replica(e.name, mob)
+		else:
+			apply_event(e)
+	for row in ready_bodies.values():
+		row[0].queue_free()
+
+
+func _door_role_changed(_role: String) -> void:
+	_cancel_door()
+
+
+func _door_peer_left(peer: int) -> void:
+	if peer == _requester:
+		_cancel_door()
+
+
+func _cancel_door() -> void:
+	if not is_preparing():
+		return
+	if not _client and is_instance_valid(world) and is_inside_tree():
+		_broadcast({"t": "gate_cancel", "ticket": _door.ticket, "seed": _door.seed})
+	_release_door()
+
+
+func _release_door() -> void:
+	# On commit the stage was reparented; on cancellation it dies with its
+	# private space. A later completion cannot claim this or any newer job.
+	for row in _primed.values():
+		row[0].queue_free()
+	_primed.clear()
+	_opening.clear()
+	_guest_assembling = false
+	_encounter_sent = false
+	_door = {}
+	_held.clear()
+	_requester = 0
+	_built = false
+	if is_instance_valid(_work):
+		_work.queue_free()
+	_work = null
+	if is_instance_valid(_loading):
+		_loading.hide()
+	set_process(false)
+
+
+func _exit_tree() -> void:
+	_release_door()
+
+
+func _show_loading() -> void:
+	if not is_instance_valid(_loading):
+		var layer := CanvasLayer.new()
+		layer.layer = 30
+		add_child(layer)
+		_loading = Label.new()
+		layer.add_child(_loading)
+		_loading.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+		_loading.offset_top = 44
+		_loading.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_loading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_loading.add_theme_constant_override("outline_size", 5)
+	_loading.show()
+	set_process(true)
+	_process(0.0)
+
+
+func _process(_delta: float) -> void:
+	if not is_preparing():
+		set_process(false)
+		return
+	# A hint can precede its state; keep at most one, for a bounded time. A
+	# late authoritative state contains everything needed to restart it.
+	if _client and _built and _held.is_empty() and Time.get_ticks_msec() >= _hint_expires:
+		_cancel_door()
+		return
+	_loading.text = "%s  ·  %s" % [StageScript.biome(_door.biome).name,
+		"Waiting for the gate" if _client and _built and not _guest_assembling else _work.phase]
+
+func _start(live: bool) -> Dictionary:
+	if is_preparing():
+		return {"ok": false, "message": "The gate is already opening."}
 	if run_active:
 		return {"ok": false, "message": "A run is already live."}
 	if _client:
@@ -571,10 +824,19 @@ func start_run() -> Dictionary:
 	var built := _collect_party()
 	if built.is_empty():
 		return {"ok": false, "message": "No body to put in the run."}
+	var chosen_seed := randi() & 0x7fffffff
+	if live:
+		_request_door(_first_biome(), chosen_seed, 0, 1, 0, {})
+	else:
+		_open_run(chosen_seed, built, null)
+	return {"ok": true, "message": "The run opens."}
+
+
+func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void:
 	var session = _session()
 	if session != null and session.has_signal("peer_left") and not session.peer_left.is_connected(_on_reward_owner_left):
 		session.peer_left.connect(_on_reward_owner_left)
-	run_seed = randi() & 0x7fffffff
+	run_seed = chosen_seed
 	_rng.seed = run_seed
 	run_active = true
 	run_started.emit()
@@ -596,7 +858,7 @@ func start_run() -> Dictionary:
 	_chest_paid.clear()
 	active_contract = _starter_contract()
 	_route_rng.seed = run_seed
-	_rite_rng.seed = run_seed ^ 0x5bd1e995
+	_rite_rng.seed = run_seed ^ RITE_SALT
 	_fortune_rng.seed = run_seed ^ 0x4672746e
 	_gate_salt = 0
 	_trial_budget_mult = 1.0
@@ -620,12 +882,9 @@ func start_run() -> Dictionary:
 	var warband = world.get("warband") if world != null else null
 	if warband != null:
 		warband.begin_run()
-	_begin_island(_first_biome(), built)
+	_begin_island(_first_biome(), built, prepared)
 	_begin_level()
 	_broadcast_state()
-	# _begin_level has already announced the encounter. Don't cover the
-	# persistent level ledger with another title for the same transition.
-	return {"ok": true, "message": "The run opens."}
 
 
 func _first_biome() -> String:
@@ -637,7 +896,7 @@ func _first_biome() -> String:
 ## Stand a new island under the party: the biome changes, the bodies move in and
 ## a fresh runtime takes the rack's pair. The level itself is begun separately,
 ## so a shop level and a boss level use the same ground.
-func _begin_island(new_biome: String, field: Array = []) -> void:
+func _begin_island(new_biome: String, field: Array = [], prepared: RogueliteStage = null) -> void:
 	biome_id = new_biome
 	# A new island is a new edge: nothing counted outside the last one applies.
 	_outside.clear()
@@ -650,7 +909,7 @@ func _begin_island(new_biome: String, field: Array = []) -> void:
 	queue_clear()
 	_clear_stage_props()
 	_free_mobs()
-	_build_stage()
+	_build_stage(prepared)
 	_move_party_in(field if not field.is_empty() else _collect_party())
 	_spawn_runners()
 	state_changed.emit()
@@ -717,31 +976,13 @@ func _begin_level() -> void:
 	# reliable mob event, or the following state discards the new map sweep.
 	_broadcast_state()
 	var budget := wave_budget()
-	if boss_level:
-		var boss_spec: Dictionary = (BOSSES.get(StageScript.biome(biome_id).faction,
-			BOSSES["watchers"]) as Dictionary).duplicate(true)
-		# The boss archer is an archer: from level two it carries a rite too.
-		_queue.append(_assign_rite(boss_spec))
-		budget -= 10.0
-	# Elites from the second level of an island on: a heavier body every other
-	# wave, and the boss level's escort always carries one.
-	if wave >= 2 and not boss_level:
-		var elite_spec := _pick_spec(true)
-		if not elite_spec.is_empty():
-			_queue.append(elite_spec)
-			budget -= float(elite_spec.cost)
-	for _extra in _trial_extra_elites:
-		var extra_spec := _pick_spec(true)
-		if extra_spec.is_empty():
-			break
-		_queue.append(extra_spec)
-		budget -= float(extra_spec.cost)
-	while budget > 0.0:
-		var spec := _pick_spec(false)
-		if spec.is_empty():
-			break
-		_queue.append(spec)
-		budget -= maxf(0.5, float(spec.cost))
+	if not _opening.is_empty() and _opening.dice == _rng.state and _opening.rites == _rite_rng.state \
+			and _opening.budget == budget and _opening.extra == _trial_extra_elites:
+		_rng.state = _opening.after_dice
+		_rite_rng.state = _opening.after_rites
+		_queue = _opening.rolls
+	else:
+		_queue = _roll_wave(level, biome_id, budget, _trial_extra_elites, _rng, _rite_rng)
 	_roster = _queue.duplicate()
 	_prepare_brood()
 	# The wood and the caves stand the level on the ground it is fought on: every
@@ -758,6 +999,32 @@ func _begin_level() -> void:
 	var order := "Sweep the ground and its nests." if stands_whole_map() else "Hold the pit against the brood."
 	_status("The boss stirs." if boss_level else order)
 	_broadcast_state()
+
+
+# Both the private entry and a direct tool roll exactly this roster. Preview
+# dice are independent: cancelling a door cannot spend the live field's RNG.
+func _roll_wave(at_level: int, biome: String, budget: float, extra: int,
+		dice: RandomNumberGenerator, rites: RandomNumberGenerator) -> Array[Dictionary]:
+	var rolled: Array[Dictionary] = []
+	var step := posmod(at_level - 1, LEVELS_PER_ISLAND) + 1
+	if step == BOSS_EVERY:
+		var boss: Dictionary = BOSSES[StageScript.biome(biome).faction].duplicate(true)
+		rolled.append(_draw_rite(boss, at_level, rites))
+		budget -= 10.0
+	elif step >= 2:
+		extra += 1
+	for _i in extra:
+		var elite := _draw_spec(true, at_level, biome, dice, rites)
+		if not elite.is_empty():
+			rolled.append(elite)
+			budget -= float(elite.cost)
+	while budget > 0.0:
+		var spec := _draw_spec(false, at_level, biome, dice, rites)
+		if spec.is_empty():
+			break
+		rolled.append(spec)
+		budget -= maxf(0.5, float(spec.cost))
+	return rolled
 
 
 func _prepare_brood() -> void:
@@ -789,19 +1056,28 @@ func _field_crowd() -> void:
 	var count := _queue.size()
 	if count == 0:
 		return
-	_crowd_rng.seed = int(run_seed) * 31 + level
-	var posts: Array[Vector3] = []
-	if stage != null and is_instance_valid(stage):
-		posts = stage.spread_points(_crowd_rng, count, _party_ground(), MAP_SWEEP_MARGIN,
-			MAP_SWEEP_PARTY_CLEAR)
+	var skip := _party_ground()
+	var posts: Array[Vector3]
+	if not _opening.is_empty() and _opening.posts.size() == count and _opening.skip == skip:
+		posts = _opening.posts
+	else:
+		posts = _crowd_posts(stage, run_seed, level, count, skip)
 	for index in count:
 		var spec: Dictionary = _queue[index]
-		var at: Vector3 = posts[index] if index < posts.size() else \
-			(stage.random_point(_crowd_rng, 6.0) if stage != null else Vector3.ZERO)
-		_spawn_spec(spec, at)
+		_spawn_spec(spec, posts[index])
 	_queue.clear()
 	_spawn_done = count
 	_spawn_clock = 0.0
+
+
+func _crowd_posts(ground, chosen_seed: int, target: int, count: int, skip: Array[Vector3]) -> Array[Vector3]:
+	_crowd_rng.seed = chosen_seed * 31 + target
+	var posts: Array[Vector3] = []
+	if is_instance_valid(ground):
+		posts = ground.spread_points(_crowd_rng, count, skip, MAP_SWEEP_MARGIN, MAP_SWEEP_PARTY_CLEAR)
+	while posts.size() < count:
+		posts.append(ground.random_point(_crowd_rng, 6.0) if ground != null else Vector3.ZERO)
+	return posts
 
 
 ## The ground the party is already standing on when a level opens, which no body
@@ -866,21 +1142,27 @@ func _spawn_shop_level(market: bool = false) -> Dictionary:
 	return promise
 
 
-func _build_stage() -> void:
+func _build_stage(prepared: RogueliteStage = null) -> void:
 	if stage != null and is_instance_valid(stage):
 		stage.queue_free()
-	stage = StageScript.new()
-	stage.name = "RogueliteIsland"
-	stage.stage_index = stage_index
-	stage.position = StageScript.centre_for(stage_index)
-	world.add_child(stage)
+	if prepared == null:
+		_stage_ticket = 0
+		stage = StageScript.new()
+		stage.name = "RogueliteIsland"
+		stage.stage_index = stage_index
+		stage.position = StageScript.centre_for(stage_index)
+		world.add_child(stage)
+	else:
+		stage = prepared
+		stage.reparent(world, false)
 	# Which of the biome's four levels this island is. The count is per biome and
 	# only ever climbs, so a party that crosses into the same ground twice stands
 	# on a different one of the four until they have seen them all, and then round
 	# again - not the same level with a new seed.
 	var variation := int(_variations.get(biome_id, 0))
 	_variations[biome_id] = variation + 1
-	stage.build(biome_id, run_seed, stage_index, variation)
+	if prepared == null:
+		stage.build(biome_id, run_seed, stage_index, variation)
 	# The host moves the whole party onto the lift in this call. A guest's
 	# position snapshot arrives separately: let its camera cull the square
 	# until that player's view has actually left town.
@@ -1275,6 +1557,7 @@ func tick(delta: float) -> void:
 	if not _crowd_asked:
 		_warm_every_crowd()
 	DevilScript.poll_creatures()
+	CaveKit.poll_room_loads()
 	if practice != null: practice.step(delta)
 	if not run_active:
 		return
@@ -1421,17 +1704,26 @@ func _tick_down_check(_delta: float) -> void:
 ## it grows every wave, and co-op scales the whole thing by +50% for every player
 ## past the first: two bodies do not fight the same wave.
 func wave_budget() -> float:
-	var base := LEVEL_BUDGET * pow(ISLAND_GROWTH, float(maxi(0, stage_index)))
-	var growth := pow(WAVE_GROWTH, float(maxi(0, wave - 1)))
+	return _budget_at(stage_index, wave, _trial_budget_mult)
+
+
+func _budget_at(index: int, step: int, trial_mult: float) -> float:
+	var base := LEVEL_BUDGET * pow(ISLAND_GROWTH, float(maxi(0, index)))
+	var growth := pow(WAVE_GROWTH, float(maxi(0, step - 1)))
 	var party := 1.0 + 0.5 * float(maxi(0, party_size() - 1))
 	# The greed rows that buy bodies are paid for in bodies: Rising Star, Up The
 	# Ante and Juggernaut all add to the wave's own budget.
 	return base * growth * party * (1.0 + _party_stat("enemy_count_mult")) \
-		* _trial_budget_mult
+		* trial_mult
 
 
 func _pick_spec(force_elite: bool) -> Dictionary:
-	var faction := str(StageScript.biome(biome_id).faction)
+	return _draw_spec(force_elite, level, biome_id, _rng, _rite_rng)
+
+
+func _draw_spec(force_elite: bool, at_level: int, biome: String,
+		dice: RandomNumberGenerator, rites: RandomNumberGenerator) -> Dictionary:
+	var faction := str(StageScript.biome(biome).faction)
 	var pool: Array = FACTIONS.get(faction, FACTIONS["watchers"])
 	var rows: Array[Dictionary] = []
 	var total := 0.0
@@ -1439,13 +1731,13 @@ func _pick_spec(force_elite: bool) -> Dictionary:
 		var row: Dictionary = (raw as Dictionary).duplicate(true)
 		# A row may open later than the island does: the Hollow's caster first
 		# walks at level five, whatever gate the party took to get there.
-		if level < int(row.get("min_level", 0)):
+		if at_level < int(row.get("min_level", 0)):
 			continue
 		rows.append(row)
 		total += float(row.get("weight", 1.0))
 	if rows.is_empty():
 		return {}
-	var roll := _rng.randf_range(0.0, total)
+	var roll := dice.randf_range(0.0, total)
 	var chosen: Dictionary = rows[rows.size() - 1]
 	for row in rows:
 		roll -= float(row.get("weight", 1.0))
@@ -1456,7 +1748,7 @@ func _pick_spec(force_elite: bool) -> Dictionary:
 	if force_elite:
 		chosen["elite"] = true
 		chosen["cost"] = float(chosen.get("cost", 2.0)) * 1.6
-	return _assign_rite(chosen)
+	return _draw_rite(chosen, at_level, rites)
 
 
 ## Roll the fire rite a casting body carries, on the authority, into the spec:
@@ -1465,11 +1757,15 @@ func _pick_spec(force_elite: bool) -> Dictionary:
 ## wave already answers a bow with a spell. A spec that is neither, or is below
 ## its level, is returned untouched.
 func _assign_rite(spec: Dictionary) -> Dictionary:
+	return _draw_rite(spec, level, _rite_rng)
+
+
+func _draw_rite(spec: Dictionary, at_level: int, dice: RandomNumberGenerator) -> Dictionary:
 	var spell_level := 0
 	match str(spec.get("kind", "")):
 		"caster": spell_level = 5
 		"archer": spell_level = 2
-	if spell_level <= 0 or level < spell_level:
+	if spell_level <= 0 or at_level < spell_level:
 		return spec
 	var rites: Array = DemonFireScript.RITE_POOL
 	# An archer holds a ring 8-16 m out. A rite that reaches less than its own
@@ -1483,7 +1779,7 @@ func _assign_rite(spec: Dictionary) -> Dictionary:
 				ranged.append(rite)
 		if not ranged.is_empty():
 			rites = ranged
-	spec["spell"] = str(rites[_rite_rng.randi_range(0, rites.size() - 1)])
+	spec["spell"] = str(rites[dice.randi_range(0, rites.size() - 1)])
 	return spec
 
 
@@ -1848,27 +2144,63 @@ func _on_blood_ruptured(enemy, at: Vector3, radius: float) -> void:
 
 func _mob_name(prefix: String) -> String:
 	_mob_serial += 1
-	return "Rogue%s_%02d_%04d" % [prefix, stage_index, _mob_serial]
+	return _wave_label(prefix, stage_index, _mob_serial)
+
+
+func _wave_label(prefix: String, index: int, serial: int) -> String:
+	return "Rogue%s_%02d_%04d" % [prefix, index, serial]
+
+
+func _prefix_for(kind: String) -> String:
+	match kind:
+		"devil", "native": return "D"
+		"caster": return "C"
+		"archer": return "A"
+	return "W"
+
+
+func _birth_sweep(spec: Dictionary, label: String, at: Vector3, life: float, parent: Node3D,
+		kind: String = ""):
+	if kind.is_empty():
+		kind = spec.get("kind", "watcher")
+	var species := str(spec.get("species", "hell_goat" if kind == "devil" else "hollow_warden"))
+	var row: Array = _primed.get(label, []) if parent == world else []
+	var mob
+	# If a seat, weapon mod or spawn serial changed while the door was open,
+	# the committed roll wins. Never post a mismatched body on its behalf.
+	if row.size() == 4 and row[1] == kind and row[2] == species and row[3].is_equal_approx(at):
+		mob = row[0]
+		_primed.erase(label)
+		if "pool_scale" in mob:
+			mob.pool_scale = maxf(0.05, life)
+			mob.health_pool *= mob.pool_scale # private _ready ran at unit pool
+			mob.max_health = maxf(mob.health_pool, 1.0)
+			mob.health = mob.max_health
+	else:
+		match kind:
+			"caster": mob = CasterScript.new()
+			"archer": mob = ArcherScript.new()
+			"devil": mob = DevilScript.new()
+			"native": mob = Wildkin.new()
+			_: mob = WatcherScript.new()
+		if mob is Wildkin:
+			mob.configure(spec)
+			mob.host = world
+		else:
+			mob.mob_id = species
+		if "pool_scale" in mob:
+			mob.pool_scale = maxf(0.05, life)
+	mob.name = label
+	mob.position = parent.to_local(at)
+	_attach_mob(parent, mob, spec)
+	return mob
 
 
 func _build_watcher(spec: Dictionary, at: Vector3, life: float, rate: float,
 		damage_scale: float, is_archer: bool, is_caster: bool = false, parent: Node3D = null):
-	var mob
-	if is_caster:
-		mob = CasterScript.new()
-	elif is_archer:
-		mob = ArcherScript.new()
-	else:
-		mob = WatcherScript.new()
-	mob.name = spec._name if parent != null else _mob_name("C" if is_caster else "A" if is_archer else "W")
-	mob.mob_id = str(spec.get("species", "hollow_warden"))
-	# The wave's scale rides the body's own dial, read in `_ready` after the runt
-	# rule: a runt is a third of a pool at every level, and a warden stays a warden
-	# on the opening island's soft line.
-	mob.pool_scale = maxf(0.05, life)
-	var root: Node3D = parent if parent != null else world
-	mob.position = root.to_local(at)
-	_attach_mob(root, mob, spec)
+	var kind := "caster" if is_caster else "archer" if is_archer else "watcher"
+	var label: String = spec._name if parent != null else _mob_name(_prefix_for(kind))
+	var mob = _birth_sweep(spec, label, at, life, parent if parent != null else world, kind)
 	mob.global_position = at
 	mob.home = at
 	# The wave's own rite, after `_ready` has built the kit from its fallback.
@@ -1907,7 +2239,8 @@ func _build_watcher(spec: Dictionary, at: Vector3, life: float, rate: float,
 	# of the body the wave paid for.
 	if not is_archer and not is_caster and mob.has_method("arm"):
 		if not spec.has("arm"): spec["arm"] = _watcher_arm()
-		mob.arm(spec.arm)
+		if mob.weapon_item != spec.arm:
+			mob.arm(spec.arm)
 	if parent == null: mob.defeated.connect(_on_enemy_defeated)
 	if parent == null and world.has_method("_on_enemy_attack"):
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
@@ -1930,24 +2263,16 @@ func _engage(mob, at: Vector3) -> void:
 	mob.hunt(target)
 
 
-func _watcher_arm() -> String:
+func _watcher_arm(dice: RandomNumberGenerator = null) -> String:
 	var arms := ["club_makeshift", "axe_makeshift", "sword_short", "dagger_iron"]
-	return str(arms[_rng.randi_range(0, arms.size() - 1)])
+	return str(arms[(dice if dice != null else _rng).randi_range(0, arms.size() - 1)])
 
 
 func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
 		damage_scale: float, parent: Node3D = null):
-	var mob = Wildkin.new() if spec.get("kind") == "native" else DevilScript.new()
 	var label: String = spec._name if parent != null else _mob_name("D")
-	mob.name = label
-	if mob is Wildkin:
-		mob.configure(spec)
-		mob.host = world
-	else:
-		mob.mob_id = str(spec.get("species", "hell_goat"))
-	var root: Node3D = parent if parent != null else world
-	mob.position = root.to_local(at)
-	_attach_mob(root, mob, spec)
+	var kind := "native" if spec.get("kind") == "native" else "devil"
+	var mob = _birth_sweep(spec, label, at, life, parent if parent != null else world, kind)
 	# The mob class renames itself in `_ready`; the stream finds a body by name,
 	# so the run's own name has to be the last word.
 	mob.name = label
@@ -2012,6 +2337,10 @@ func _spawn_replica(event: Dictionary) -> void:
 	if label.is_empty() or _replicas.has(label):
 		return
 	var mob = _build_replica(event, world)
+	_register_replica(label, mob)
+
+
+func _register_replica(label: String, mob) -> void:
 	_replicas[label] = mob
 	_mobs.append(mob)
 	if world.get("guards") is Array:
@@ -2171,7 +2500,7 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	var gain := ceili(maxf(1.0, float(reward)) * 2.5)
 	if blood:
 		gain = 1 if reward > 0 and enemy.state != "BURST" else 0
-	_earn_gold(gain, killer, true)
+	_earn_gold(gain, killer, GoldReceipt.CASUALTY)
 	# The boss is the only thing in the game that pays unlock keys. Every tenth
 	# level, one more weapon can be earned; an elite pays gold and nothing else.
 	if bool(spec.get("boss", false)):
@@ -2210,7 +2539,7 @@ func end_blast_rewards() -> void:
 	var changed := _blast_casualty
 	_blast_gold = -1
 	_blast_casualty = false
-	_award_gold(payment)
+	_award_gold(payment, true)
 	if changed and run_active:
 		state_changed.emit()
 		_broadcast_state()
@@ -2240,9 +2569,11 @@ func _run_of_slot(last: int) -> Variant:
 	return found
 
 
+enum GoldReceipt { REWARD, CONTACT, CASUALTY }
+
 ## An earn factor applies to income, never to a purchase or a landed-hit tithe.
 ## A shared receipt (such as the wave clear) uses the human party's mean.
-func _earn_gold(base: float, runner = null, casualty := false) -> int:
+func _earn_gold(base: float, runner = null, receipt := GoldReceipt.REWARD) -> int:
 	if base <= 0.0 or _client:
 		return 0
 	var account := 0
@@ -2263,10 +2594,10 @@ func _earn_gold(base: float, runner = null, casualty := false) -> int:
 	var earned := base * maxf(0.0, factor) + float(_gold_remainder.get(account, 0.0))
 	var paid := floori(earned + 0.0000001)
 	_gold_remainder[account] = maxf(0.0, earned - paid)
-	if casualty and _blast_gold >= 0:
+	if receipt == GoldReceipt.CASUALTY and _blast_gold >= 0:
 		_blast_gold += paid
 	else:
-		_award_gold(paid)
+		_award_gold(paid, receipt != GoldReceipt.REWARD)
 	return paid
 
 
@@ -2281,7 +2612,7 @@ func gold() -> int:
 	return 0
 
 
-func _award_gold(amount: int) -> void:
+func _award_gold(amount: int, combat_receipt: bool) -> void:
 	if amount <= 0:
 		return
 	# The world's own funnel is the one place a kill is paid, so the campaign's
@@ -2290,7 +2621,7 @@ func _award_gold(amount: int) -> void:
 	# than the delta, so a lost or reordered event cannot leave two peers
 	# counting different purses.
 	if world != null and world.has_method("_pay_kill"):
-		world.call("_pay_kill", amount)
+		world.call("_pay_kill", amount, combat_receipt)
 	gold_mirror = gold()
 	_broadcast({"t": "gold", "total": gold_mirror})
 
@@ -2323,6 +2654,8 @@ func _spawn_prop(kind: String, at: Vector3, payload: Dictionary, serial: int = 0
 			card.stand(self, at, payload)
 			node = card
 		"portal":
+			if payload.get("biome") == "caves" and biome_id != "caves":
+				CaveKit.begin_room_load()
 			# The lintel carries the gate's own name (its faction and biome); the
 			# destination is in the payload and the prompt line.
 			node = Props.portal(stage, at, str(payload.get("biome", biome_id)),
@@ -3896,6 +4229,8 @@ func _refresh_shop_board(serial: int) -> void:
 ## refused here rather than teleporting the table. The gate taken is the biome
 ## the next level is fought in.
 func _take_portal(serial: int, actor) -> void:
+	if _client or is_preparing():
+		return
 	var prop: Node3D = _props_by_serial.get(serial)
 	if prop == null:
 		return
@@ -3911,10 +4246,7 @@ func _take_portal(serial: int, actor) -> void:
 	if not level_cleared and not shop_level:
 		return
 	var payload := Props.payload_of(prop)
-	var contract: Variant = payload.get("contract", {})
-	if contract is Dictionary and not (contract as Dictionary).is_empty():
-		active_contract = contract
-	advance_level(str(payload.get("biome", biome_id)))
+	_advance(str(payload.get("biome", biome_id)), payload.get("contract", {}), true)
 
 
 func _peer_label(peer_id: int) -> String:
@@ -3936,7 +4268,11 @@ func _merc_for_peer(peer_id: int) -> int:
 ## it. A new depth block is new ground whatever the gate says, because the island
 ## itself moves.
 func advance_level(chosen_biome: String = "") -> void:
-	if not run_active or _client:
+	_advance(chosen_biome, {}, false)
+
+
+func _advance(chosen_biome: String, contract: Dictionary, live: bool) -> void:
+	if not run_active or _client or is_preparing():
 		return
 	if not (level_cleared or shop_level) or not _opened.has("chest"):
 		return
@@ -3944,10 +4280,20 @@ func advance_level(chosen_biome: String = "") -> void:
 	var next_island := int((next - 1) / LEVELS_PER_ISLAND)
 	var target := chosen_biome if not chosen_biome.is_empty() else biome_id
 	var moved := next_island != stage_index or target != biome_id
+	if live and moved:
+		_request_door(target, run_seed, next_island, next, int(_variations.get(target, 0)), contract)
+	else:
+		_enter_level(next, next_island, target, contract, moved, null)
+
+
+func _enter_level(next: int, next_island: int, target: String, contract: Dictionary,
+		moved: bool, prepared: RogueliteStage) -> void:
+	if not contract.is_empty():
+		active_contract = contract
 	wave = int((next - 1) % LEVELS_PER_ISLAND) + 1
 	stage_index = next_island
 	if moved:
-		_begin_island(target)
+		_begin_island(target, [], prepared)
 	_begin_level()
 	_broadcast_state()
 
@@ -3976,17 +4322,18 @@ func _settle_wipe(receipt: Dictionary) -> void:
 		meta.note_run(int(receipt.level), int(receipt.kills))
 	# Keys and gold were paid during play. Acknowledging the page has no
 	# economic or world-side effect, and cannot hold the other seats here.
+	Perf.begin("wipe.restore")
 	_close_run()
+	Perf.end()
+	Perf.begin("wipe.recap")
 	run_wiped.emit(receipt, previous_best, banked_keys)
+	Perf.end()
 
 
 func _close_run() -> void:
+	_cancel_door()
+	_stage_ticket = 0
 	run_active = false
-	# Every skill the run opened goes with it, and the bodies are dressed again so
-	# no rig keeps firing one on the square.
-	var warband = world.get("warband") if world != null else null
-	if warband != null:
-		warband.end_run()
 	wave_active = false
 	level_cleared = false
 	shop_level = false
@@ -4039,12 +4386,14 @@ func _close_run() -> void:
 			body.combat.target_mask = int(spot.get("mask", 2))
 		if body.has_method("accept_network_input"):
 			body.accept_network_input(Vector2.ZERO, false)
-		var merc := _merc_of(body)
-		if merc > 0 and world != null and world.get("controller") != null:
-			world.controller.refresh_gear(merc)
 		if world != null and world.has_method("_wire_projectiles"):
 			world._wire_projectiles(body)
 	_saved.clear()
+	# end_run's armed signal dresses the whole roster synchronously. Do it once,
+	# after unbind has removed every runner's extra keys and run stat overrides.
+	var warband = world.get("warband") if world != null else null
+	if warband != null:
+		warband.end_run()
 	_throw_clock.clear()
 	_throw_charges.clear()
 	_chest_kills = 0
@@ -4264,9 +4613,9 @@ func execute_effect(run, effect: Dictionary) -> void:
 			var amount := float(effect.get("amount", 0.0))
 			if amount < 0.0:
 				amount = -mini(gold(), roundi(-amount))
-				_spend_gold(int(-amount))
+				_spend_gold(int(-amount), true)
 			else:
-				amount = _earn_gold(amount, run)
+				amount = _earn_gold(amount, run, GoldReceipt.CONTACT)
 			ProcFx.gold_glints(world, at, _proc_colour(effect, ProcFx.GOLD),
 				clampf(absf(amount) * 0.2, 0.3, 3.0))
 			_broadcast_fx("gold", at, [], effect, {"power": amount})
@@ -4615,11 +4964,11 @@ func _spawn_wild_chest(at: Vector3) -> void:
 
 ## A greed row's price in gold: it leaves the shared purse, and the plate reads
 ## the new total rather than a delta.
-func _spend_gold(amount: int) -> void:
+func _spend_gold(amount: int, combat_receipt: bool = false) -> void:
 	if amount <= 0:
 		return
 	if world != null and world.get("warband") != null:
-		world.warband.spend_gold(amount)
+		world.warband.spend_gold(amount, combat_receipt)
 		gold_mirror = gold()
 		_broadcast({"t": "gold", "total": gold_mirror})
 
@@ -4831,6 +5180,7 @@ func _broadcast_state() -> void:
 		"boss_level": boss_level, "boss": boss_level, "shop_level": shop_level,
 		"market_level": market_level, "field": _floor_serial, "contract": active_contract,
 		"variation": maxi(0, int(_variations.get(biome_id, 1)) - 1),
+		"gate_ticket": _stage_ticket,
 		"kind": _kind_for_level(level),
 		"gold": gold(), "living": _live_mobs(), "kills": total_kills, "gates_open": _opened.has("chest")})
 
@@ -4848,13 +5198,18 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 		var session = _session()
 		if session != null: session.armory_wire.request(session, peer_id, request)
 		return
+	if request.get("t") == "start":
+		var actor = world.controller.body_for_peer(peer_id) if world != null else null
+		if is_instance_valid(actor) and actor.alive and not actor.downed and world.town != null \
+				and world.town.service_at(actor.global_position, actor) == "roguelite_portal":
+			if request_start_run().ok:
+				_requester = peer_id
+		return
 	if not run_active:
 		if request.get("t") == "sync" and practice != null: practice.sync_peer(peer_id)
 		return
 	var body = world.controller.body_for_peer(peer_id) if world != null else null
 	match str(request.get("t", "")):
-		"start":
-			start_run()
 		"sync":
 			# A guest that joined under a live run is owed the whole picture:
 			# which island, which wave, what is standing on it and what is lying
@@ -4886,6 +5241,7 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 						var packet: Dictionary = phase_row[0].duplicate()
 						packet["age"] = float(Engine.get_physics_frames() - int(phase_row[1])) / Engine.physics_ticks_per_second
 						session.send_roguelite_to(peer_id, packet)
+				_broadcast_gate_open() # late join: fence its full replay as well
 		"swap":
 			if body != null:
 				swap_hands(body)
@@ -4952,7 +5308,65 @@ func _use_serial(serial: int, actor, peer_id: int = 1) -> void:
 
 
 ## Guest: a reliable event from the host.
+func _receive_door(event: Dictionary) -> bool:
+	var kind := str(event.get("t", ""))
+	# An end may outrun a slow renderer, including the first island's very
+	# first draw. Book that host receipt once; don't build a world already gone.
+	if kind == "end" and is_preparing() and event.get("seed") == _door.seed:
+		var joined := not _held.is_empty()
+		for pending in _held:
+			if pending.t == "keys":
+				get_node("/root/Roguelite").award_keys(int(pending.amount), str(pending.reason))
+		_cancel_door()
+		if joined and not run_active and event.get("reason") == "wipe":
+			_settle_wipe(event)
+			return true
+	if kind == "gate_open" and _door.get("ticket") == event.get("ticket") and _door.get("seed") == event.get("seed"):
+		_encounter_sent = true
+		_mount_guest_if_ready()
+		return true
+	if not _held.is_empty():
+		# Only a blocked state opens this FIFO. Preserve its order even across
+		# a second door. A broken stream cannot grow an unlimited replay log.
+		if _held.size() >= MAX_GATE_RECEIPTS:
+			_cancel_door()
+			var session = _session()
+			if session != null:
+				session.leave()
+			push_error("Gate receipt backlog exceeded the session limit.")
+		else:
+			_held.append(event)
+		return true
+	match kind:
+		"gate_prepare":
+			if event.ticket > _next_ticket:
+				_cancel_door()
+				_next_ticket = event.ticket
+				_prepare(event)
+			return true
+		"gate_cancel":
+			if event.get("ticket") == _door.get("ticket") and event.get("seed") == _door.get("seed"):
+				_cancel_door()
+			return true
+		"state":
+			var ticket := int(event.get("gate_ticket", 0))
+			if ticket == 0 or (ticket == _stage_ticket and run_active and event.seed == run_seed):
+				return false # synchronous tools, or a state for the mounted ground
+			if ticket != int(_door.get("ticket", 0)) or _door.get("seed") != event.seed:
+				# Late join / expired hint: the reliable state is self-contained.
+				_cancel_door()
+				_next_ticket = maxi(_next_ticket, ticket)
+				_prepare({"ticket": ticket, "seed": event.seed, "index": int(event.island) - 1,
+					"level": event.level, "biome": event.biome, "variation": event.variation})
+			_held.append(event)
+			_mount_guest_if_ready()
+			return true
+	return false
+
+
 func apply_event(event: Dictionary) -> void:
+	if _client and _receive_door(event):
+		return
 	match str(event.get("t", "")):
 		"armory_field", "armory_offer", "armory_result", "armory_dummy":
 			var session = _session()
@@ -5088,7 +5502,7 @@ func _apply_blood_terminal(event: Dictionary) -> void:
 		corpses.append(mob)
 
 
-func _apply_state(event: Dictionary) -> void:
+func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 	var was_running := run_active
 	var next_field := int(event.get("field", _floor_serial))
 	run_seed = int(event.get("seed", run_seed))
@@ -5104,7 +5518,7 @@ func _apply_state(event: Dictionary) -> void:
 	# Ground is rebuilt when the party moves to a new depth block, when the run
 	# begins, or when a gate changed the biome inside the same block: the dressing
 	# follows the door that was taken, not the island counter.
-	var rebuild := not was_running or new_stage != stage_index \
+	var rebuild := prepared != null or not was_running or new_stage != stage_index \
 		or not is_instance_valid(stage) or new_biome != biome_id
 	if rebuild:
 		stage_index = new_stage
@@ -5118,7 +5532,7 @@ func _apply_state(event: Dictionary) -> void:
 		if not was_running and warband != null:
 			warband.begin_run()
 		_variations[biome_id] = int(event.get("variation", 0))
-		_build_stage()
+		_build_stage(prepared)
 		_spawn_runner_replicas()
 	level = new_level
 	wave = int(event.get("wave", wave))
@@ -5593,6 +6007,7 @@ func admin_goto_level(target: int) -> Dictionary:
 		return {"ok": false, "message": "No run is live. Open one at the portal first."}
 	if world == null or world.get("controller") == null:
 		return {"ok": false, "message": "There is no world to stand a party in."}
+	_cancel_door()
 	var next := clampi(int(target), 1, 9999)
 	var next_island := int((next - 1) / LEVELS_PER_ISLAND)
 	wave = int((next - 1) % LEVELS_PER_ISLAND) + 1
@@ -5632,6 +6047,7 @@ func admin_goto_level(target: int) -> Dictionary:
 func admin_goto_town() -> Dictionary:
 	if _client:
 		return {"ok": false, "message": "The admin console is the host's."}
+	_cancel_door()
 	if not run_active:
 		return {"ok": true, "message": "Already in Hearthstead."}
 	var reached := level
@@ -5647,6 +6063,8 @@ func admin_goto_town() -> Dictionary:
 ## Take every prop of one kind off the island, with the books that go with it: a
 ## re-stood gate and a re-stood chest must not leave a spent serial behind.
 func _clear_props_of(kind: String) -> int:
+	if kind == "portal":
+		_cancel_door() # The chosen gate's serial/contract is being withdrawn.
 	var removed := 0
 	for prop in _props.duplicate():
 		if not is_instance_valid(prop) or Props.prop_kind(prop) != kind:

@@ -7,6 +7,8 @@ const QUARRY = preload("res://scripts/vfx/schools/hammer_quarry.gdshader")
 const SILT = preload("res://scripts/vfx/schools/hammer_quarry_silt.gdshader")
 
 enum { WHEEL, FAULT, SWEEP, CLEFT }
+const ROCK_KEYS := [&"quarry/wheel", &"quarry/fault", &"quarry/sweep", &"quarry/cleft"]
+const SILT_KEYS := [&"quarry/wheel/silt", &"quarry/fault/silt", &"quarry/sweep/silt", &"quarry/cleft/silt"]
 
 
 static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: String,
@@ -37,16 +39,16 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	match id:
 		"heavy_swing":
 			at = _reach(at, effect, 1.9)
-			_blow(parent, at, &"quarry/wheel", _wheel, _kick_dust, WHEEL, 0.52)
+			_blow(parent, at, WHEEL, 0.52)
 		"ground_breaker":
 			at = _reach(at, effect, 3.0)
-			_blow(parent, at, &"quarry/fault", _fault, _fault_dust, FAULT, 0.84)
+			_blow(parent, at, FAULT, 0.84)
 		"wide_sweep":
 			at = _reach(at, effect, 2.7)
-			_blow(parent, at, &"quarry/sweep", _swept_grit, _pressure, SWEEP, 0.66)
+			_blow(parent, at, SWEEP, 0.66)
 		"executioner":
 			at = _reach(at, effect, 2.2)
-			_blow(parent, at, &"quarry/cleft", _cleft, _vent, CLEFT, 0.78)
+			_blow(parent, at, CLEFT, 0.78)
 
 
 static func _reach(at: Transform3D, effect: Dictionary, standard: float) -> Transform3D:
@@ -82,13 +84,12 @@ static func _strike_yaw(rig: Node3D, at: Transform3D, limit: float) -> float:
 
 
 
-static func _blow(parent: Node3D, at: Transform3D, key: StringName, rock: Callable,
-		dust: Callable, kind: int, seconds: float) -> void:
+static func _blow(parent: Node3D, at: Transform3D, kind: int, seconds: float) -> void:
 	for skin in 2:
 		var mat := ShaderMaterial.new()
 		mat.shader = QUARRY if skin == 0 else SILT
 		mat.set_shader_parameter(&"kind", kind)
-		var mesh := Atelier.mesh(key, rock) if skin == 0 else Atelier.mesh(StringName(str(key) + "/silt"), dust)
+		var mesh := Atelier.mesh(ROCK_KEYS[kind] if skin == 0 else SILT_KEYS[kind])
 		var mark := Atelier.flash(parent, at, mesh, mat, seconds)
 		# Shader-displaced bounds, in the same floor frame as the sculpture.
 		var radius := 3.1 if kind == FAULT or kind == SWEEP else 2.45

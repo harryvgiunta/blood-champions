@@ -84,7 +84,7 @@ static func _paint(beat: int, shaft: bool) -> ShaderMaterial:
 
 
 static func _mesh(shaft: bool) -> ArrayMesh:
-	return Atelier.mesh(&"heron/split_quills" if shaft else &"heron/nock_shell", _draw.bind(shaft))
+	return Atelier.mesh(&"heron/split_quills" if shaft else &"heron/nock_shell")
 
 
 static func _draw(pen: Atelier.Pen, shaft: bool) -> void:

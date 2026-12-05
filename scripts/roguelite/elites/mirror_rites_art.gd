@@ -13,11 +13,11 @@ const SILVER := Color(0.55, 0.63, 0.66)
 
 static func surface(id: String) -> Mesh:
 	match id:
-		"counterwheels": return Atelier.mesh(&"mirror/wheel", _wheel)
-		"returning_falx": return Atelier.mesh(&"mirror/falx", _falx)
-		"glass_march": return Atelier.mesh(&"mirror/duellist", _duellist)
-		"scissor_gates": return Atelier.mesh(&"mirror/palisade", _palisade)
-		"gambler_tiles": return Atelier.mesh(&"mirror/lozenge", _lozenge)
+		"counterwheels": return Atelier.mesh(&"mirror/wheel")
+		"returning_falx": return Atelier.mesh(&"mirror/falx")
+		"glass_march": return Atelier.mesh(&"mirror/duellist")
+		"scissor_gates": return Atelier.mesh(&"mirror/palisade")
+		"gambler_tiles": return Atelier.mesh(&"mirror/lozenge")
 	return null
 
 # A section specifies height, transverse radii and fore/aft displacement.
@@ -169,7 +169,7 @@ static func _lozenge(p: Atelier.Pen) -> void:
 	_blank(p,_diamond(Vector3.ZERO,0.848),Vector3.UP,0.088,0.15,BOTTLE,Vector2(0,0.52))
 
 static func vapour() -> Mesh:
-	return Atelier.mesh(&"mirror/crucible_smoke", _smoke)
+	return Atelier.mesh(&"mirror/crucible_smoke")
 
 static func _smoke(p: Atelier.Pen) -> void:
 	# One folded curl of furnace smoke; its envelope contracts into the

@@ -749,10 +749,19 @@ func _target_corpse(vacuum) -> int:
 ## result on both machines, including the run-only key row for a fitting skill.
 func _check_guest_chests(peer: int) -> void:
 	var run = world.roguelite
-	var started: Dictionary = run.start_run()
-	check(bool(started.ok), "The party enters the run")
-	if not started.ok:
-		return
+	var guest = world.controller.body_for_peer(peer)
+	var trail_seat: Vector3 = guest.global_position
+	guest.teleport_to(world.town.service_point("roguelite_portal") + Vector3.RIGHT * 2, 0.0)
+	# The guest sends the real start request twice, then pumps only the wire:
+	# the host must finish without that guest contributing even one build frame.
+	report.probe.rpc_id(peer, "slow_gate_start")
+	var pending := await _wait_until(func(): return run.is_preparing(), 8.0)
+	check(pending, "The host accepted one preparation from the guest")
+	var first_hint: Dictionary = run._door.duplicate(true)
+	var opened := await _wait_until(func(): return run.run_active and not run.is_preparing(), 15.0)
+	check(opened, "The host completed the seated guest's portal request without waiting for its renderer")
+	report.probe.rpc_id(peer, "resume_gate:%d" % run.pose_field())
+	if not opened or not await _check_linked_floor(peer, 1): return
 	# Let the real stage reach physics and the first extra pack hatch. Re-send
 	# the late-join constructor log over ENet to an already participating guest:
 	# a sync must neither duplicate a beast nor lose its rolled form/pace/pool.
@@ -821,12 +830,15 @@ func _check_guest_chests(peer: int) -> void:
 		if not is_instance_valid(actor):
 			return
 		var host_body = world.controller.active_body()
-		var view: Vector3 = world.controller.view_forward()
-		# Both stand at the box, not *in* its mesh. The guest has room to
-		# open the lid while the host sees it from the opposite shoulder.
-		actor.global_position = chest.global_position - 1.5 * view - 0.7 * view.cross(Vector3.UP)
-		host_body.global_position = chest.global_position - 2.6 * view + 1.3 * view.cross(Vector3.UP)
-		report.probe.rpc_id(peer, tag)
+		# The watching host cannot stand between the guest's shoulder and the
+		# projected cards: WorldDraft._pick includes bodies even after G pays.
+		var turn := _chest_approach(chest)
+		check(turn >= 0, "No clear shoulder view of the guest's chest")
+		if turn < 0: return
+		var yaw := turn * TAU / 8.0
+		actor.teleport_to(_chest_stand(chest, yaw), yaw)
+		host_body.teleport_to(chest.global_position + Vector3.LEFT.rotated(Vector3.UP, yaw) * 4.5, yaw - PI / 2)
+		report.probe.rpc_id(peer, "%s:%d:%d" % [tag, serial, turn])
 		await _wait_until(func(): return reports.has(tag + "_open") or reports.has(tag), 6.0)
 		check(reports.has(tag + "_open") and world.roguelite_hud.draft_count() == 0,
 			"The guest's open lid draws no private signs in the host's view")
@@ -861,8 +873,106 @@ func _check_guest_chests(peer: int) -> void:
 	await _wait_until(func(): return reports.has("gates_open"), 4.0)
 	check(_gate_count() == 3 and int(reports.get("gates_open", {}).get("gates", -1)) == 3,
 		"both seats see exactly three new physical doors after the last pick")
+	# Cross through the paid cave gate and then take it again. Fast-forward
+	# only the second clear/payment; both handoffs go through the use request.
+	for next_level in [2, 3]:
+		var retained: bool = next_level == 3
+		if retained:
+			run._free_mobs()
+			run.queue_clear()
+			run.wave_active = false
+			run.level_cleared = true
+			run._reveal_gates_if_ready()
+		var previous_stage: int = run.stage.get_instance_id()
+		for prop in run._props:
+			if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == "caves":
+				soul.global_position = prop.global_position + Vector3.RIGHT
+				run.handle_request(1, {"t": "use", "serial": prop.get_meta("serial")})
+				break
+		if not retained: check(run.is_preparing(), "The connected host prepares the chosen cave")
+		var crossed := await _wait_until(func(): return not run.is_preparing() and run.level == next_level, 12.0)
+		check(crossed and run.biome_id == "caves" and (run.stage.get_instance_id() == previous_stage) == retained,
+			"Host did not activate the chosen Hollow contract on the correct ground")
+		if not crossed or not await _check_linked_floor(peer, next_level): return
+	check(reports["linked_floor:1"].stage_id != reports["linked_floor:2"].stage_id and
+		reports["linked_floor:2"].stage_id == reports["linked_floor:3"].stage_id,
+		"The guest must replace the wood but keep its actual chamber on the next floor")
+	# Replay the actual first hint over the reliable link long after it has
+	# been consumed. It cannot open another private wood on the live cave.
+	flow.session.send_roguelite_to(peer, first_hint)
+	report.probe.rpc_id(peer, "old_gate_hint")
+	await _wait_until(func(): return reports.has("old_gate_hint"), 4.0)
+	check(reports.get("old_gate_hint", {}).get("stage_id", 0) == reports["linked_floor:3"].stage_id,
+		"An obsolete preparation ticket reopened a consumed gate")
 	await _check_guest_compact(peer)
 	run.admin_goto_town()
+	guest.teleport_to(trail_seat, 0.0)
+
+## Compare the live mirrors before requesting any late-join re-sync. Extra
+## Blood Spawn have their own birth clock and a separate assertion below.
+func _linked_floor() -> Dictionary:
+	var run: RunDirector = world.roguelite
+	var stage := run.stage as RogueliteStage
+	if not is_instance_valid(stage): return {}
+	var crowd := PackedStringArray()
+	var mobs: Array = run._replicas.values() if run._client else run._mobs
+	for mob in mobs:
+		if is_instance_valid(mob) and not mob is RunDirector.BloodSpawn:
+			crowd.append("%s|%s|%s|%s" % [mob.name, mob.get_script().resource_path,
+				mob.get("mob_id"), mob.has_node(RunDirector.CorpseHold.RANK_TAG)])
+	crowd.sort()
+	return {"seed": stage.seed_value, "index": stage.stage_index, "biome": stage.biome_id,
+		"variation": stage._variation, "level": run.level, "field": run.pose_field(),
+		"room": stage._cave.room_id if stage.is_chamber() else "", "crowd": crowd,
+		"contract": run.active_contract.duplicate(true)}
+
+func _check_linked_floor(peer: int, level: int) -> bool:
+	var expected := _linked_floor()
+	check(expected.crowd.size() == world.roguelite._roster.size() and not expected.crowd.is_empty(),
+		"Host presented the entire faction roster at activation")
+	var tag := "linked_floor:%d" % level
+	report.probe.rpc_id(peer, tag)
+	var arrived := await _wait_until(func(): return reports.has(tag), 12.0)
+	var reply: Dictionary = reports.get(tag, {})
+	var ok: bool = arrived and reply.get("floor") == expected and reply.get("failures", -1) == 0
+	check(ok, "Guest did not activate the exact prepared floor and ordered constructors: expected %s, got %s" % [expected, reply])
+	return ok
+
+## Called deferred, outside an RPC handler: with no SceneTree frames the
+## staged build cannot finish. ENet still delivers the actual prepare, state
+## and constructors, then the host's reliable delimiter on the same channel.
+func _slow_gate_start() -> void:
+	var run: RunDirector = world.roguelite
+	check(run.request_start_run().get("ok", false), "Guest start press reached the request path")
+	run.request_start_run()
+	var until := Time.get_ticks_msec() + 15000
+	while not reports.has("resume_gate") and Time.get_ticks_msec() < until:
+		root.multiplayer.poll()
+		OS.delay_msec(1)
+	check(reports.has("resume_gate") and run.is_preparing() and not run.run_active
+		and run.pose_field() == 0 and not is_instance_valid(run.stage) and run._replicas.is_empty(),
+		"Slow guest applied a state or constructor before it had ground")
+	var plan: Dictionary = run._door
+	var state_receipt: Dictionary = {} if run._held.is_empty() else run._held.front()
+	check(plan.get("t") == "gate_prepare" and state_receipt.get("t") == "state" and run._encounter_sent
+		and plan.get("biome") == "wilderness" and plan.get("level") == 1 and plan.get("index") == 0
+		and plan.get("variation") == 0 and plan.get("seed", -1) == state_receipt.get("seed", -2)
+		and plan.get("ticket", -1) == state_receipt.get("gate_ticket", -2),
+		"Linked guest did not receive the prepared ticket, matching state, and encounter fence in order")
+	_reject_off_field_pose(int(reports.get("resume_gate", -1)), RogueliteStage.centre_for(0))
+
+func _reject_off_field_pose(field: int, wrong_position: Vector3) -> void:
+	var body = world.controller.body_for_peer(_own_peer())
+	if not is_instance_valid(body):
+		check(false, "Lost guest seat during the field change")
+		return
+	var position: Vector3 = body.global_position
+	var previous_tick: int = body._last_snapshot_tick
+	var pose: Dictionary = body.snapshot()
+	pose.position = wrong_position
+	flow.session.receive_snapshot(previous_tick + 1, [[_own_merc(), pose]], field)
+	check(body._last_snapshot_tick == previous_tick and body.global_position == position,
+		"Off-field pose was ingested by the seated guest")
 
 ## Visit the first actual stop in this seed selling the intentionally bad deal.
 ## Do not inject it into a chest or grant its id. The two processes exercise
@@ -966,14 +1076,33 @@ func _chest_for(peer: int) -> Node3D:
 			return prop
 	return null
 
-func _click_chest_card(tag: String) -> void:
+func _chest_stand(chest: Node3D, yaw: float) -> Vector3:
+	return chest.global_position + (Vector3.BACK * 2.2 + Vector3.LEFT * PossessionCamera.SHOULDER_OFFSET).rotated(Vector3.UP, yaw)
+
+func _chest_approach(chest: Node3D) -> int:
+	var space := chest.get_world_3d().direct_space_state
+	for turn in 8:
+		var yaw := turn * TAU / 8.0
+		var back := Vector3.BACK.rotated(Vector3.UP, yaw)
+		var eye := chest.global_position + back * (2.2 + PossessionCamera.FOLLOW_DISTANCE) + Vector3.UP * 3.1
+		var lid := chest.global_position + Vector3.UP * 2.4
+		if space.intersect_ray(PhysicsRayQueryParameters3D.create(eye, lid, 1 | 2)).is_empty():
+			return turn
+	return -1
+
+func _click_chest_card(tag: String, serial: int, turn: int) -> void:
 	var peer := _own_peer()
 	var run = world.roguelite
+	var yaw := turn * TAU / 8.0
+	var camera: PossessionCamera = world.controller.camera_rig
+	camera.rotate_view(yaw - camera.yaw, 0.33 - camera.pitch)
 	var in_reach := await _wait_until(func():
 		var chest := _chest_for(peer)
 		var body = world.controller.active_body()
-		return is_instance_valid(chest) and is_instance_valid(body) \
-			and run.nearest_prop(body.global_position) == chest, 3.0)
+		if not is_instance_valid(chest) or chest.get_meta("serial") != serial or not is_instance_valid(body):
+			return false
+		var error: Vector3 = body.global_position - _chest_stand(chest, yaw)
+		return Vector2(error.x, error.z).length() < 0.6 and run._local_prop(body, false) == chest, 3.0)
 	var picked := ""
 	var applied := false
 	if in_reach:
@@ -993,6 +1122,8 @@ func _click_chest_card(tag: String) -> void:
 					break
 		var can_click := await _wait_until(func(): return hud.draft_count() == offers.size() \
 			and index >= 0 and hud.draft_screen_point(index).is_finite(), 3.0)
+		check(can_click, "%s: unusable projected offer (serial=%d, hand=%s, offers=%s, index=%d, drawn=%d, eye=%s, feet=%s)" % [
+			tag, serial, actor.rig.weapon, offers, index, hud.draft_count(), camera.camera.global_position, actor.global_position])
 		if can_click:
 			_submit({"tag": tag + "_open"})
 			await _wait_until(func(): return reports.has(tag + "_ready"), 3.0)
@@ -1017,6 +1148,8 @@ func _click_chest_card(tag: String) -> void:
 			if await _wait_until(func(): return _chest_for(peer) == null, 3.0):
 				applied = actor.rig.ability_loadout.has(picked) if tag == "skill_chest" \
 					else int(run.player_of_peer(peer).engine.stacks_of(picked)) == 1
+	else:
+		check(false, "%s: guest seat never reached and resolved chest %d" % [tag, serial])
 	_submit({"tag": tag, "id": picked, "applied": applied, "blood_live": run._blood_live(), "gates": _gate_count()})
 
 func _capture_chest(tag: String) -> void:
@@ -1109,7 +1242,7 @@ func _client_run() -> void:
 	warband.add_mercenary("Own Man")
 	warband.save_state()
 	check(FileAccess.file_exists(client_save), "The guest's own campaign was written")
-	var own_text := FileAccess.get_file_as_string(client_save)
+	var own_bytes := FileAccess.get_file_as_bytes(client_save)
 
 	flow.active = true
 	flow.join_campaign("127.0.0.1", port, "Guest")
@@ -1137,7 +1270,7 @@ func _client_run() -> void:
 	check(bool(warband.lent), "The guest plays the host's lent warband")
 	check(warband.roster.count() >= SQUAD_NAMES.size(),
 		"The guest fields the host's roster (%d)" % warband.roster.count())
-	check(FileAccess.get_file_as_string(client_save) == own_text,
+	check(FileAccess.get_file_as_bytes(client_save) == own_bytes,
 		"The borrowed warband never touches the guest's own save")
 	var bodies: Array = world.get("bodies") if world.get("bodies") is Array else []
 	check(bodies.size() >= SQUAD_NAMES.size(),
@@ -1222,6 +1355,24 @@ func _on_probe(tag: String) -> void:
 	if world == null or not is_instance_valid(world):
 		_submit({"kind": "error", "tag": tag, "detail": "the guest has no world"})
 		return
+	if tag == "old_gate_hint":
+		var run: RunDirector = world.roguelite
+		_submit({"tag": tag, "stage_id": run.stage.get_instance_id() if not run.is_preparing() and is_instance_valid(run.stage) else 0})
+		return
+	if tag == "slow_gate_start":
+		_slow_gate_start.call_deferred()
+		return
+	if tag.begins_with("resume_gate:"):
+		reports["resume_gate"] = tag.get_slice(":", 1).to_int()
+		return
+	if tag.begins_with("linked_floor:"):
+		var level := tag.get_slice(":", 1).to_int()
+		var run: RunDirector = world.roguelite
+		await _wait_until(func(): return run.level == level and not run.is_preparing(), 10.0)
+		_reject_off_field_pose(0 if level == 1 else run.pose_field() - 1, TRAIL_POINT)
+		_submit({"tag": tag, "floor": _linked_floor(),
+			"stage_id": run.stage.get_instance_id() if is_instance_valid(run.stage) else 0})
+		return
 	if tag == "seat":
 		await _wait_until(func(): return _own_merc() > 0, 5.0)
 	elif tag == "watch":
@@ -1260,8 +1411,8 @@ func _on_probe(tag: String) -> void:
 	elif tag in ["skill_chest_ready", "mod_chest_ready"]:
 		reports[tag] = true
 		return
-	elif tag in ["skill_chest", "mod_chest"]:
-		await _click_chest_card(tag)
+	elif tag.get_slice(":", 0) in ["skill_chest", "mod_chest"]:
+		await _click_chest_card(tag.get_slice(":", 0), tag.get_slice(":", 1).to_int(), tag.get_slice(":", 2).to_int())
 		return
 	elif tag == "late":
 		# The band's new body arrives with the host's warband copy and its

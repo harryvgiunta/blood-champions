@@ -12,6 +12,11 @@ const MOSS := Color("858b4e")
 const LEAF := Color("acaa57")
 const COPPER := Color("c29546")
 
+# Only the current run's local mesh and its final RNG draw. The lift and the
+# radius affect placement, not geometry; no stage node is retained.
+static var _last_seed: int
+static var _mesh: ArrayMesh
+static var _bearing: float
 
 class Batch:
 	var points := PackedVector3Array()
@@ -34,7 +39,19 @@ class Batch:
 		return mesh
 
 
-static func plant(stage: Node3D, radius: float, seed_value: int) -> void:
+static func plant(stage: Node3D, radius: float, seed_value: int, pace: Callable = Callable()) -> void:
+	if _mesh == null or seed_value != _last_seed:
+		await _grow(seed_value, pace)
+	var oak := MeshInstance3D.new()
+	oak.name = "BriarWindthrow"
+	oak.mesh = _mesh
+	# Entry is (0, .62r) facing -Z. Local X is tangent to the rim.
+	oak.rotation.y = -_bearing
+	oak.position = Vector3(sin(_bearing), 0.0, -cos(_bearing)) * (radius + 6.1)
+	stage.add_child(oak)
+
+
+static func _grow(seed_value: int, pace: Callable) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value ^ 0x42524941
 	var st := Batch.new()
@@ -48,28 +65,32 @@ static func plant(stage: Node3D, radius: float, seed_value: int) -> void:
 	_erratic(st, rng, Vector3(1.9, -0.3, 0.9), Vector3(3.6, 2.7, 2.0))
 	_erratic(st, rng, Vector3(5.5, -0.3, -0.1), Vector3(2.3, 1.7, 1.6))
 	_erratic(st, rng, Vector3(-6.7, -0.3, 0.5), Vector3(2.8, 1.8, 1.9))
+	if pace.is_valid():
+		await pace.call()
 
 	# Crown masses stay at the ends of surviving boughs, not a sphere around
 	# the trunk. The split spear of bare wood between them stays sky-backed.
 	_crown(st, rng, Vector3(9.9, 15.7, 0.0), 4.4, LEAF)
+	if pace.is_valid():
+		await pace.call()
 	_crown(st, rng, Vector3(6.4, 18.4, -1.3), 3.5, COPPER)
+	if pace.is_valid():
+		await pace.call()
 	_crown(st, rng, Vector3(1.6, 21.6, -1.1), 3.2, LEAF)
+	if pace.is_valid():
+		await pace.call()
 	_crown(st, rng, Vector3(-6.8, 12.0, 0.4), 2.9, LEAF.darkened(0.10))
+	if pace.is_valid():
+		await pace.call()
 	for foot: Vector3 in [Vector3(-6.3, 0.03, 2.1), Vector3(3.8, 0.04, 2.4)]:
 		for j in 7:
 			var a := j * TAU / 7.0 + rng.randf_range(-0.18, 0.18)
 			_spray(st, foot, Vector3(cos(a), 0.75, sin(a)), rng.randf_range(1.2, 2.0),
 				Color("839652"))
 
-	var oak := MeshInstance3D.new()
-	oak.name = "BriarWindthrow"
-	oak.mesh = st.finish(mat)
-	# Entry is (0, .62r) facing -Z. Hang the snag just right of the vanishing
-	# point. Local X is tangent to the rim; +Z points back toward the fight.
-	var bearing := 0.31 + rng.randf_range(-0.025, 0.025)
-	oak.rotation.y = -bearing
-	oak.position = Vector3(sin(bearing), 0.0, -cos(bearing)) * (radius + 6.1)
-	stage.add_child(oak)
+	_mesh = st.finish(mat)
+	_bearing = 0.31 + rng.randf_range(-0.025, 0.025)
+	_last_seed = seed_value
 
 
 static func _old_oak(st: Batch) -> void:

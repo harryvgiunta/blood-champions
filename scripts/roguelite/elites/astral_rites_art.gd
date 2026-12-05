@@ -11,33 +11,31 @@ const SAP := Color(0.74, 0.63, 0.30)
 const SCORIA := Color(0.25, 0.17, 0.19)
 const LAVA := Color(0.97, 0.40, 0.095)
 const OPAL := Color(0.88, 0.54, 0.78)
-static var _veil: ArrayMesh
 static var _vapour: StandardMaterial3D
 
 static func sun() -> Mesh:
-	return Studio.mesh(&"watcher_ast_sun", _sun)
+	return Studio.mesh(&"watcher_ast_sun")
 
 static func sun_stop() -> Mesh:
-	return Studio.mesh(&"watcher_ast_stop", _sun_stop)
+	return Studio.mesh(&"watcher_ast_stop")
 
 static func ice() -> Mesh:
-	return Studio.mesh(&"watcher_ast_ice", _ice)
+	return Studio.mesh(&"watcher_ast_ice")
 
 static func ice_spall() -> Mesh:
-	return Studio.mesh(&"watcher_ast_spall", _ice_spall)
+	return Studio.mesh(&"watcher_ast_spall")
 
 static func briar() -> Mesh:
-	return Studio.mesh(&"watcher_ast_briar", _briar)
+	return Studio.mesh(&"watcher_ast_briar")
 
 static func crater() -> Mesh:
-	return Studio.mesh(&"watcher_ast_crater", _crater)
+	return Studio.mesh(&"watcher_ast_crater")
 
 static func meteor() -> Mesh:
-	return Studio.mesh(&"watcher_ast_meteor", _meteor)
+	return Studio.mesh(&"watcher_ast_meteor")
 
 static func mantle() -> Mesh:
-	if _veil == null: _veil = _mantle()
-	return _veil
+	return Studio.mesh(&"watcher_ast_mantle")
 
 static func mantle_paint() -> Material:
 	if _vapour == null:
@@ -48,10 +46,10 @@ static func mantle_paint() -> Material:
 	return _vapour
 
 static func lantern() -> Mesh:
-	return Studio.mesh(&"watcher_ast_lantern", _lantern)
+	return Studio.mesh(&"watcher_ast_lantern")
 
 static func thread() -> Mesh:
-	return Studio.mesh(&"watcher_ast_thread", _thread)
+	return Studio.mesh(&"watcher_ast_thread")
 
 static func _radial(a: float) -> Vector3:
 	return Vector3(cos(a), 0, sin(a))

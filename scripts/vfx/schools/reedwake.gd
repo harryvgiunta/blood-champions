@@ -28,7 +28,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	paint.set_shader_parameter(&"shaft_length", span)
 	paint.set_shader_parameter(&"cast_axis", at.basis.transposed() * heading)
 	var wake := Impression.new()
-	wake.mesh = Atelier.mesh(&"reedwake/intake" if loaded else &"reedwake/parting", _banks.bind(loaded))
+	wake.mesh = Atelier.mesh(&"reedwake/intake" if loaded else &"reedwake/parting")
 	wake.paint = paint
 	wake.material_override = paint
 	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

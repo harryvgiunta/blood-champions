@@ -108,6 +108,13 @@ it first. `13` is half of the tuned `26`: a level is **half the fight it was
 tuned as**, and `LEVEL_LENGTH` in `run_director.gd` scales the bodies and the
 waits together, so the clock halves with the count as well.
 
+A live gate prepares only the chosen island, in a private physics/render world,
+while the previous ground stays usable. The loading line reports progress. The
+host changes the party's ground only after the new geometry and opening roster
+are ready. A guest finishes its own preparation; it does not hold up the host or
+apply a new-floor position against old colliders. A gate within the same biome
+and depth block keeps the existing ground. This changes loading, not the wave budget.
+
 The budget buys the level's bodies - about five at level one - and how the level
 puts them on the ground is the gate's business (`MAP_SWEEP_BIOMES`):
 
@@ -434,6 +441,11 @@ run and returns the band to Hearthstead. The host sends the reached floor,
 biome, total kills, keys earned and party purse before teardown. Each seat
 books the result once and compares it to its own previous best. The ledger
 closes locally or on the next run; an admin return to town records no loss.
+The return is synchronous: after revive and unbind, `Warband.end_run()` dresses
+the field once from the roster. The HUD fills an existing, non-modal receipt;
+it does not load the ledger skin or build the page on the last hit. In the
+frame profiler, `wipe.restore` covers town and body restoration, and `wipe.recap`
+covers delivery of the receipt, including the HUD's signal handler.
 
 ### Blood Spawn
 

@@ -22,7 +22,7 @@ extends Node3D
 
 const Geo = preload("res://scripts/geo.gd")
 const RockKit = preload("res://scripts/world/rock_kit.gd")
-const PitArt = preload("res://scripts/roguelite/blood_pit_art.gd")
+const PIT_SHELL := "res://assets/world/blood_pit_amphitheatre.res"
 const TreeKit = preload("res://scripts/world/tree_kit.gd")
 const CampKit = preload("res://scripts/world/camp_kit.gd")
 const FireFx = preload("res://scripts/world/fire_fx.gd")
@@ -36,6 +36,14 @@ const GroundShade = preload("res://scripts/world/ground_shade.gd")
 const BriarLandmarks = preload("res://scripts/world/briar_landmarks.gd")
 var _shade: GroundShade # Build-time only; the two ground materials retain the texture.
 var _sky_tint := Color.WHITE
+
+## A soft CPU budget: stop between authored operations, never inside an engine
+## resource load/upload. Only the isolated gate build installs a frame clock.
+const SLICE_USEC := 3000
+signal _geometry_frame
+var _build_view: SubViewport
+var _build_space: RID
+var _deadline_usec: int
 
 ## Out of sight above the campaign: each stage takes its own height so the corpse
 ## and prop of the last island can never be found on the next. The Hollow's
@@ -120,6 +128,12 @@ var _variation := 0
 ## are drawn at the biome's strengths times this.
 var _fog_scale := 1.0
 
+## Templates, not placements: the boundary and the interior use six recipes
+## from the night style. The next run evicts all six, including their meshes.
+static var _tree_seed: int
+static var _tree_templates: Dictionary = {}
+static var _pit_shell_mesh: ArrayMesh
+
 ## What each variation does to its biome's light and to the thickness of its
 ## weather. A level is a place: the four levels of one biome share its palette but
 ## not its sky, so a party can tell at a glance which one it has walked into. The
@@ -186,6 +200,50 @@ static func centre_for(index: int) -> Vector3:
 ## variation is handed round rather than rolled, so the same run that walks into
 ## the Briarwood twice fights two different Briarwoods.
 func build(biome_key: String, run_seed: int, index: int, variation: int = 0) -> void:
+	_build_geometry(biome_key, run_seed, index, variation)
+
+
+## The caller owns the private viewport (and discards it to cancel). Do not
+## move this node to the live world until this await completes. Unlike awaiting
+## SceneTree.process_frame directly, the resume signal belongs to the stage;
+## freeing the viewport drops the wait instead of continuing on a dead room.
+func build_staged(biome_key: String, run_seed: int, index: int, variation: int = 0) -> void:
+	_build_view = get_viewport() as SubViewport
+	assert(_build_view != null and get_world_3d() != get_tree().root.find_world_3d(),
+		"Staged geometry requires a private World3D")
+	_build_space = get_world_3d().space
+	# The gate may originate in input or physics. Begin on the idle clock too,
+	# so the first presented interval never contains two build budgets.
+	await _checkpoint(true)
+	await _build_geometry(biome_key, run_seed, index, variation)
+	_build_view = null
+	_build_space = RID()
+
+
+func _pace() -> Callable:
+	return _checkpoint if _build_view != null else Callable()
+
+
+func _checkpoint(force_frame: bool = false) -> bool:
+	if _build_view != null and (force_frame or Time.get_ticks_usec() >= _deadline_usec):
+		get_tree().process_frame.connect(_resume_build, CONNECT_ONE_SHOT)
+		await _geometry_frame
+	return true
+
+
+func _resume_build() -> void:
+	if not is_inside_tree() or get_viewport() != _build_view or get_world_3d().space != _build_space:
+		return
+	var owner_node: Node = self
+	while owner_node != null:
+		if owner_node.is_queued_for_deletion():
+			return
+		owner_node = owner_node.get_parent()
+	_deadline_usec = Time.get_ticks_usec() + SLICE_USEC
+	_geometry_frame.emit()
+
+
+func _build_geometry(biome_key: String, run_seed: int, index: int, variation: int) -> void:
 	biome_id = biome_key
 	stage_index = maxi(0, index)
 	seed_value = run_seed
@@ -217,23 +275,29 @@ func build(biome_key: String, run_seed: int, index: int, variation: int = 0) -> 
 	# its own ground, rock, roof, lights and props, so the island's floor, treeline
 	# and ground cover belong to the two open islands only.
 	if biome_key == "caves":
-		_build_cave_room()
+		await _build_cave_room()
 		return
 	_shade = GroundShade.new(str(data.id), radius + OUTER_DEPTH)
-	_build_floor(data)
-	_build_boundary(data)
+	await _build_floor(data)
+	await _checkpoint()
+	await _build_boundary(data)
+	await _checkpoint()
 	match biome_key:
 		"arena":
-			_build_pit(data)
+			await _build_pit(data)
 		_:
 			# The wood's own high ground first, then its trees: a trunk planted out of
 			# a terrace's stone is a tree in a rock, and the reservation handed back
 			# by `_build_relief` is what stops one being planted there at all.
-			_build_relief()
-			_build_wood(data)
-			BriarLandmarks.plant(self, radius, seed_value)
-	_build_litter(data)
-	_scatter_ground_cover(data)
+			await _build_relief()
+			await _checkpoint()
+			await _build_wood(data)
+			await _checkpoint()
+			await BriarLandmarks.plant(self, radius, seed_value, _pace())
+	await _checkpoint()
+	await _build_litter(data)
+	await _checkpoint()
+	await _scatter_ground_cover(data)
 
 
 ## One authored chamber of the Hollow, stood as the island: every way on shut, so
@@ -246,7 +310,7 @@ func _build_cave_room() -> void:
 	if picked.is_empty():
 		push_error("cave island: the plan has no room to fight in")
 		return
-	room.build(picked, CaveRoomScript.SEED, str(_layout()))
+	await room.build_paced(picked, CaveRoomScript.SEED, str(_layout()), _pace())
 	_cave = room
 	radius = room.play_radius()
 
@@ -496,18 +560,24 @@ func is_chamber() -> bool:
 func _build_floor(data: Dictionary) -> void:
 	# The wood blends turf and paths; the flat fighting bowl shades just
 	# two painted layers. Both surfaces receive the same baked ground shade.
-	var floor_mesh := MeshInstance3D.new()
-	floor_mesh.name = "IslandFloor"
-	floor_mesh.mesh = _floor_mesh(data)
+	var surface := _floor_mesh(data)
+	await _checkpoint()
+	var floor_material: Material
 	if biome_id == "arena":
 		var bowl := ShaderMaterial.new()
 		bowl.shader = preload("res://scripts/roguelite/pit_floor.gdshader")
 		bowl.set_shader_parameter("sand", TextureLibrary.texture("terrain_dirt"))
+		await _checkpoint()
 		bowl.set_shader_parameter("slate", TextureLibrary.texture("terrain_rock"))
+		await _checkpoint()
 		bowl.set_shader_parameter("brush", TextureLibrary.texture("terrain_noise"))
-		floor_mesh.material_override = bowl
+		floor_material = bowl
 	else:
-		floor_mesh.material_override = TextureLibrary.terrain_material(_floor_style(data))
+		floor_material = await TextureLibrary.terrain_material_paced(_floor_style(data), _pace())
+	var floor_mesh := MeshInstance3D.new()
+	floor_mesh.name = "IslandFloor"
+	floor_mesh.mesh = surface
+	floor_mesh.material_override = floor_material
 	add_child(floor_mesh)
 	var earth := Geo.material(data.earth, 0.0, 0.94)
 	var solid := StaticBody3D.new()
@@ -535,6 +605,7 @@ func _build_floor(data: Dictionary) -> void:
 	band_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	band.material_override = band_material
 	add_child(band)
+	await _checkpoint()
 	# The lip: one unlit stone drum under the turf, out of sight except at the
 	# edge, so the island reads as a broken-off piece of the world rather than a
 	# disc in the sky.
@@ -759,6 +830,8 @@ func _scatter_ground_cover(data: Dictionary) -> void:
 	# near-black green made the sunlit clay look dotted with black stamps.
 	var pit := biome_id == "arena"
 	cover.grass["radius"] = radius
+	# The lift is a plane. Neighbouring height probes cannot reject a clump.
+	cover.grass["max_slope"] = 90.0
 	cover.grass["tints"] = [Color("dac38e"), Color("dac99d"), Color("c6b489")] if pit else [
 		Color("bbc6a3"), Color("98b7a9"), Color("d9cc95"), Color("bbc784")]
 	cover.grass["shade_tint"] = Color("a08c73") if pit else Color("81978b")
@@ -775,6 +848,7 @@ func _scatter_ground_cover(data: Dictionary) -> void:
 			if str(key) == "ferns" else 0
 		cfg["range"] = 64.0
 		cfg["radius"] = radius
+		cfg["max_slope"] = 90.0
 		cfg["tints"] = [Color("99b8a7"), Color("c2cd99")]
 		cfg["shade_tint"] = Color("7b947f")
 		cfg["height_range"] = cover.grass["height_range"]
@@ -789,7 +863,7 @@ func _scatter_ground_cover(data: Dictionary) -> void:
 		if pit:
 			return p.length() < radius * 0.74 # the fight scours the sand clean
 		return _floor_wear(data, p.x, p.y) > 0.53 or _floor_noise(p.x, p.y, 0.24) < 0.36
-	GrassField.build(_dressing, cover, inside, outside, seed_value + 977)
+	await GrassField.build_paced(_dressing, cover, inside, outside, seed_value + 977, Callable(), _pace())
 
 
 ## The edge of the island, and the reason a body can see it coming.
@@ -802,7 +876,8 @@ func _scatter_ground_cover(data: Dictionary) -> void:
 ## `RunDirector` is what answers for it: a warning, then the middle of the map and
 ## a share of the body's life.
 func _build_boundary(data: Dictionary) -> void:
-	_plant_bounds()
+	await _plant_bounds()
+	await _checkpoint()
 	var solid := StaticBody3D.new()
 	solid.name = "IslandWall"
 	add_child(solid)
@@ -874,7 +949,23 @@ func _plant_bounds() -> void:
 	solid.collision_layer = 1
 	solid.collision_mask = 0
 	add_child(solid)
-	_plant_bounds_wood(solid)
+	await _plant_bounds_wood(solid)
+
+
+func _tree_variants(species: Dictionary, offset: int, limit: int = -1) -> Array[Dictionary]:
+	if _tree_seed != seed_value:
+		_tree_seed = seed_value
+		_tree_templates.clear()
+	var key := [species.id, offset, limit]
+	if _tree_templates.has(key):
+		return _tree_templates[key]
+	var variants: Array[Dictionary] = []
+	await TreeKit.fill_variants(variants, species, seed_value + offset, limit, _pace())
+	# Don't publish a partial recipe, or pollute a different run's cache if a
+	# second world started building during the yield.
+	if _tree_seed == seed_value:
+		_tree_templates[key] = variants
+	return variants
 
 
 ## The wood's line: dead snags and briar pines, the two species that read as a
@@ -886,7 +977,7 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 		var species: Dictionary = style.species_by_id(str(species_id))
 		if species.is_empty():
 			continue
-		var variants := TreeKit.build_variants(species, seed_value + 617 + planted * 41, 2)
+		var variants := await _tree_variants(species, 617 + planted * 41, 2)
 		# Two builds of each species and a dozen of each: enough trees to read as a
 		# treeline from inside the ring, spaced far enough apart to walk out between.
 		for variant in variants:
@@ -896,6 +987,7 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 			# still small, so its treeline is the seven it was planted with. The
 			# wood's line follows the ring's length and not the island's area.
 			for _copy in maxi(7, roundi(7.0 * sqrt(_growth()))):
+				await _checkpoint()
 				var angle := _rng.randf_range(0.0, TAU)
 				var distance := radius + _rng.randf_range(1.0, OUTER_DEPTH - 2.0)
 				var at := Vector3(cos(angle) * distance, 0.0, sin(angle) * distance)
@@ -916,6 +1008,7 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 					variant["leaves"], TextureLibrary.foliage_material_tuned(
 						String(variant["leaves_texture"]), variant.get("wind", Vector2(0.08, 1.0))), leaves)
 			planted += 1
+			await _checkpoint()
 
 
 func apply_lighting(atmosphere: WorldEnvironmentKit) -> void:
@@ -942,12 +1035,15 @@ func _build_relief() -> void:
 	solid.collision_layer = 1
 	solid.collision_mask = 0
 	add_child(solid)
-	_relief_sites = Relief.wood(self, solid, radius, _relief_keep(),
-		# The village kit's own stone and timber: the wood's high ground is the same
-		# rock the treeline's rocks and the camp's posts are cut from.
-		TextureLibrary.granite_material(Color(0.54, 0.50, 0.44)),
-		TextureLibrary.paving_material(Color(0.60, 0.56, 0.50)),
-		TextureLibrary.building_material("timber", Color("82735c")),
+	# The village kit's own stone and timber. A cold material can load both a
+	# colour and a normal map; don't collect all three pairs into one slice.
+	var granite := TextureLibrary.granite_material(Color(0.54, 0.50, 0.44))
+	await _checkpoint()
+	var paving := TextureLibrary.paving_material(Color(0.60, 0.56, 0.50))
+	await _checkpoint()
+	var timber := TextureLibrary.building_material("timber", Color("82735c"))
+	await _checkpoint()
+	_relief_sites = Relief.wood(self, solid, radius, _relief_keep(), granite, paving, timber,
 		seed_value + 4231, _layout())
 
 
@@ -996,7 +1092,7 @@ func _build_wood(_data: Dictionary) -> void:
 		var species: Dictionary = style.species_by_id(str(species_id))
 		if species.is_empty():
 			continue
-		var variants := TreeKit.build_variants(species, seed_value + planted * 31 + 11)
+		var variants := await _tree_variants(species, planted * 31 + 11)
 		for variant in variants:
 			var trunks: Array[Dictionary] = []
 			var leaves: Array[Dictionary] = []
@@ -1005,6 +1101,7 @@ func _build_wood(_data: Dictionary) -> void:
 			# instead of thinning to a fourth of it.
 			var copies := maxi(2, roundi(4.0 * _growth()))
 			for _copy in copies:
+				await _checkpoint()
 				var angle := _rng.randf_range(0.0, TAU)
 				var distance := sqrt(_rng.randf()) * (radius - 5.0)
 				var at := Vector3(cos(angle) * distance, 0.0, sin(angle) * distance)
@@ -1033,14 +1130,22 @@ func _build_wood(_data: Dictionary) -> void:
 					variant["leaves"], TextureLibrary.foliage_material_tuned(
 						String(variant["leaves_texture"]), variant.get("wind", Vector2(0.08, 1.0))), leaves)
 			planted += 1
+			await _checkpoint()
 	_scatter_rocks("boulder", roundi(10.0 * _growth()), 0.8, 1.7)
 	_finish_ground_shade()
 
 
 func _build_pit(_data: Dictionary) -> void:
-	# The sixteen old contact posts stay where they stood. PitArt builds their
-	# stonework to those footprints; its galleries stand beyond the hard bound.
-	PitArt.new().build(_props, radius, OUTER_DEPTH)
+	# The seed-independent stadium is indexed offline; lights, contact posts
+	# and fight dressing below are still built at their original positions.
+	var shell := MeshInstance3D.new()
+	shell.name = "PaintedAmphitheatre"
+	if _pit_shell_mesh == null:
+		_pit_shell_mesh = load(PIT_SHELL) as ArrayMesh
+	shell.mesh = _pit_shell_mesh
+	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_props.add_child(shell)
+	await _checkpoint()
 	var solid := StaticBody3D.new()
 	solid.name = "PitPillars"
 	add_child(solid)
@@ -1049,6 +1154,7 @@ func _build_pit(_data: Dictionary) -> void:
 	fire_rng.seed = seed_value + 191
 	var columns := 16
 	for index in columns:
+		await _checkpoint()
 		var angle := TAU * float(index) / float(columns)
 		var at := Vector3(cos(angle) * (radius - 3.0), 0.0, sin(angle) * (radius - 3.0))
 		var shape := CollisionShape3D.new()
@@ -1072,7 +1178,8 @@ func _build_pit(_data: Dictionary) -> void:
 	fire.commit(_props, "BrazierFlames", false)
 	# Broken stones scattered across the floor: cover, not decoration.
 	_scatter_rocks("cobble", 9, 0.7, 1.4)
-	_dress_pit()
+	await _checkpoint()
+	await _dress_pit()
 	WorldEnvironmentKit.budget_practicals(self)
 	_finish_ground_shade()
 
@@ -1104,7 +1211,7 @@ func _finish_ground_shade() -> void:
 func _dress_pit() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 5501
-	var mats := CampKit.materials()
+	var mats := await CampKit.materials_paced(_pace())
 	var solid := StaticBody3D.new()
 	solid.name = "PitDressing"
 	solid.collision_layer = 1
@@ -1114,6 +1221,7 @@ func _dress_pit() -> void:
 	# Gibbets between the columns: two forked posts, a crossbar, and the cage under
 	# it. They stand at the rim, clear of the fighting ground in the middle.
 	for index in 3:
+		await _checkpoint()
 		var angle := TAU * (float(index) + 0.5) / 3.0 + 0.35
 		var at := Vector3(cos(angle) * (radius - 4.4), 0.0, sin(angle) * (radius - 4.4))
 		_gibbet(_prop_host(at, rng), mats, iron, solid, rng)
@@ -1122,6 +1230,7 @@ func _dress_pit() -> void:
 	# bodies it took.
 	var hung := CampKit.Merged.new()
 	for index in range(0, 16, 4):
+		await _checkpoint()
 		var pier_angle := TAU * float(index) / 16.0
 		var pier := Vector3(cos(pier_angle), 0.0, sin(pier_angle)) * (radius - 3.0)
 		var hook := pier + Vector3(-sin(pier_angle), 0.0, cos(pier_angle)) * 1.35
@@ -1133,15 +1242,19 @@ func _dress_pit() -> void:
 			mats["rag"], 4)
 		_cage(hung, mats, iron, Vector3(0.0, 4.42, 0.0), rng)
 	hung.commit(_props, "ColumnCages")
+	await _checkpoint()
 	# The wardens' string-work and their trees, along the rim either side of them.
 	for index in 3:
+		await _checkpoint()
 		var angle := TAU * (float(index) + 0.5) / 3.0 - 0.45
 		var at := Vector3(cos(angle) * (radius - 4.8), 0.0, sin(angle) * (radius - 4.8))
 		CampKit.rag_tree(_prop_host(at, rng), mats, solid, 761 + index * 53)
 	for index in 2:
+		await _checkpoint()
 		var angle := -PI * 0.5 + (0.85 if index == 0 else -0.85)
 		var at := Vector3(cos(angle) * (radius - 5.6), 0.0, sin(angle) * (radius - 5.6))
 		CampKit.wicker_effigy(_prop_host(at, rng), mats, solid, 811 + index * 29)
+	await _checkpoint()
 	var web_angle := PI * 0.5 + 0.32
 	CampKit.charm_web(_prop_host(Vector3(cos(web_angle) * (radius - 5.2), 0.0,
 		sin(web_angle) * (radius - 5.2)), rng), mats, solid, 3.4, 2.0, 877)
@@ -1149,6 +1262,7 @@ func _dress_pit() -> void:
 	# stakes is a single mesh and not thirty.
 	var clutter := CampKit.Merged.new()
 	for index in 7:
+		await _checkpoint()
 		var angle := TAU * (float(index) + 0.25) / 7.0
 		var distance := radius - rng.randf_range(6.0, 8.5)
 		var at := Vector3(cos(angle) * distance, 0.0, sin(angle) * distance)
@@ -1163,6 +1277,7 @@ func _dress_pit() -> void:
 			_:
 				CampKit.skull_stakes(clutter, mats, at, yaw, 3, 0.7, 1009 + index)
 	clutter.commit(self, "PitClutter", false)
+	await _checkpoint()
 	# The offering stone and its skull ring, on the entry side where a party walks
 	# in and can see what kind of host the pit is.
 	var offering_angle := PI * 0.5 + 0.9
@@ -1174,6 +1289,7 @@ func _dress_pit() -> void:
 	CampKit.add_collider(solid, Transform3D.IDENTITY, Vector3(1.5, 0.8, 1.1),
 		offering_at + Vector3(0.0, 0.4, 0.0))
 	offering.commit(self, "PitOffering")
+	await _checkpoint()
 	# A cauldron over coals, burning cold: the one light at the edge of the ring,
 	# and the wrong colour for it.
 	var cauldron_angle := -PI * 0.5 - 1.0
@@ -1191,6 +1307,7 @@ func _dress_pit() -> void:
 	glow.omni_range = 9.0
 	glow.position = Vector3(0.0, 1.4, 0.0)
 	cauldron.add_child(glow)
+	await _checkpoint()
 	# The blood of the last fight, laid flat on the sand where the waves met.
 	var stains := CampKit.Merged.new()
 	var variants := CampDressing.stain_materials()
@@ -1305,7 +1422,7 @@ func _build_litter(data: Dictionary) -> void:
 			_rng.randf_range(0.0, TAU), 0.0, _rng.randf_range(-0.1, 0.1))
 	litter.commit(_dressing, "FloorLitter", false)
 	if str(data.get("id", "wilderness")) == "wilderness":
-		_build_leaf_drifts()
+		await _build_leaf_drifts()
 
 
 ## Fallen leaves in drifts, out of the foliage atlas the wood's own trees are
@@ -1326,6 +1443,8 @@ func _build_leaf_drifts() -> void:
 	# the same black crown-sized silhouette over the forest floor.
 	var cards := roundi(420.0 * _growth())
 	for _index in cards:
+		if _index % 128 == 0:
+			await _checkpoint()
 		var angle := _rng.randf_range(0.0, TAU)
 		var distance := sqrt(_rng.randf()) * (radius - 3.0)
 		var size := _rng.randf_range(0.15, 0.37)
@@ -1340,9 +1459,9 @@ func _build_leaf_drifts() -> void:
 		var instances: Array[Dictionary] = piles[cell_index]
 		if instances.is_empty():
 			continue
-		WorldScatter.batch(_dressing, "LeafDrift_%d" % cell_index,
+		await WorldScatter.batch_paced(_dressing, "LeafDrift_%d" % cell_index,
 			_leaf_card(TextureLibrary.atlas_cell(leaves_id, cell_index)),
-			material, instances, 48.0, {"cast_shadow": false})
+			material, instances, 48.0, {"cast_shadow": false}, _pace())
 
 
 ## One atlas cell laid flat: four vertices, two triangles, the cell's own rect as

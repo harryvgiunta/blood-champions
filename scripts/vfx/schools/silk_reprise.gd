@@ -30,7 +30,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	paint.set_shader_parameter(&"entry_side", side)
 	paint.set_shader_parameter(&"reverse_face", index == 1)
 	var heavy := index == 1
-	var mesh := Atelier.mesh(&"silk_reprise/reverse" if heavy else &"silk_reprise/bight", _cut.bind(heavy))
+	var mesh := Atelier.mesh(&"silk_reprise/reverse" if heavy else &"silk_reprise/bight")
 	var life := 0.34 if heavy else 0.29
 	var cues: Array = definition.get("cues", [])
 	if index + 1 < cues.size():

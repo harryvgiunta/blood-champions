@@ -172,7 +172,10 @@ const EVENTS := {
 ## so a voice registers the same row shape an event does and the one mixer below
 ## plays both.
 static var _registered: Dictionary = {}
-static var _cache: Dictionary = {}
+## Indexed takes for each event. The arrays hold the canonical resources by
+## strong reference; rows sharing a path keep the same stream, not copies.
+static var _takes: Dictionary = {}
+static var _prepared := false
 
 
 ## Add one event the const table does not carry. Re-registering the same name
@@ -182,9 +185,9 @@ static func register(event: String, row: Dictionary) -> void:
 	if event.is_empty() or row.is_empty():
 		return
 	_registered[event] = row
-	for key in _cache.keys():
-		if str(key).begins_with(event + "#"):
-			_cache.erase(key)
+	_takes.erase(event)
+	if _prepared:
+		_fill_row(event)
 
 
 static func has(event: String) -> bool:
@@ -205,19 +208,56 @@ static func path(event: String, index: int = 0) -> String:
 		row.get("stem", ""), take + 1]
 
 
-## The loaded take, cached. A missing file returns null and the event is silent
-## rather than fatal: audio never takes a scene down.
-static func stream(event: String, index: int = 0) -> AudioStream:
-	var key := "%s#%d" % [event, clampi(index, 0, int(entry(event).get("count", 1)) - 1)]
-	if _cache.has(key):
-		return _cache[key]
-	var file := path(event, index)
+## Walk only declared rows and their take counts, never the asset directory.
+## Do not select a variant or start a voice during setup: the first actual
+## cue must get the same take policy, pitch and player as any other.
+static func prepare_bank() -> void:
+	if _prepared:
+		return
+	for event in events():
+		_fill_row(event)
+	_prepared = true
+
+
+static func _slots(event: String) -> Array[AudioStream]:
+	if not _takes.has(event):
+		var slots: Array[AudioStream] = []
+		slots.resize(int(entry(event).get("count", 1)))
+		_takes[event] = slots
+	return _takes[event]
+
+
+static func _fill_row(event: String) -> void:
+	var slots := _slots(event)
+	for i in slots.size():
+		if slots[i] == null:
+			slots[i] = _read_take(path(event, i))
+
+
+static func _read_take(file: String) -> AudioStream:
+	# Aliases (near/far steps, material hits, etc.) reuse the canonical path.
+	var resident := ResourceLoader.get_cached_ref(file) as AudioStream
+	if resident != null:
+		return resident
 	if not ResourceLoader.exists(file):
 		push_warning("SfxLibrary: missing one-shot %s" % file)
 		return null
-	var loaded := load(file) as AudioStream
-	_cache[key] = loaded
-	return loaded
+	return load(file) as AudioStream
+
+
+static func stream(event: String, index: int = 0) -> AudioStream:
+	if not has(event):
+		return null
+	var slots := _slots(event)
+	if slots.is_empty():
+		return null
+	var take := clampi(index, 0, slots.size() - 1)
+	# Headless asset audits may explicitly request individual streams without
+	# opening a device or preparing the bank. Live cues only read their slot,
+	# including a null slot if setup already diagnosed a missing delivery.
+	if not _prepared and slots[take] == null:
+		slots[take] = _read_take(path(event, take))
+	return slots[take]
 
 
 static func events() -> Array:

@@ -35,7 +35,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	paint.set_shader_parameter(&"span", clampf(run * 0.95, 0.35, reach))
 	paint.set_shader_parameter(&"rise", clampf(tip.distance_to(blade.origin) * 0.90, 0.87, 1.46))
 	paint.set_shader_parameter(&"clearance", maxf(0.05, axle.y - rig.global_position.y - 0.12))
-	var dial := Atelier.flash(parent, frame, Atelier.mesh(&"meridian_fall/sector", _instrument), paint, 0.46)
+	var dial := Atelier.flash(parent, frame, Atelier.mesh(&"meridian_fall/sector"), paint, 0.46)
 	dial.extra_cull_margin = reach + 1.5
 
 ## Angular station (X), radius as fraction of the limb (Y), relief in metres

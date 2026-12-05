@@ -161,10 +161,26 @@ static func fern_material() -> ShaderMaterial:
 ## terrain) duplicates this and sets `ground_map`/`ground_map_origin`/
 ## `ground_map_size`; without one the dirt comes from the mesh's vertex alpha.
 static func terrain_material(style: WorldStyle) -> ShaderMaterial:
-	var style_id := "default" if style == null else style.id
-	var key := "terrain:" + style_id
-	if _materials.has(key):
-		return _materials[key]
+	var key := _terrain_key(style)
+	if not _materials.has(key):
+		_make_terrain_material(style, key, Callable())
+	return _materials[key]
+
+
+## A cold island opens nine real textures. Keep each resource load indivisible,
+## not the entire material, and publish it to the shared cache only when complete.
+static func terrain_material_paced(style: WorldStyle, pace: Callable) -> ShaderMaterial:
+	var key := _terrain_key(style)
+	if not _materials.has(key):
+		await _make_terrain_material(style, key, pace)
+	return _materials[key]
+
+
+static func _terrain_key(style: WorldStyle) -> String:
+	return "terrain:" + ("default" if style == null else style.id)
+
+
+static func _make_terrain_material(style: WorldStyle, key: String, pace: Callable) -> void:
 	var ground: Dictionary = {} if style == null else style.ground
 	var material := ShaderMaterial.new()
 	material.shader = TERRAIN_SHADER
@@ -172,7 +188,11 @@ static func terrain_material(style: WorldStyle) -> ShaderMaterial:
 			["dirt", "terrain_dirt"], ["rock", "terrain_rock"]]:
 		var id := String(ground.get("%s_texture" % entry[0], entry[1]))
 		material.set_shader_parameter("%s_texture" % entry[0], texture(id))
+		if pace.is_valid():
+			await pace.call()
 		material.set_shader_parameter("%s_normal" % entry[0], _normal_texture(id))
+		if pace.is_valid():
+			await pace.call()
 	material.set_shader_parameter("noise_texture",
 		texture(String(ground.get("noise_texture", "terrain_noise"))))
 	for tint in ["grass_tint", "grass_dry_tint", "litter_tint", "dirt_tint", "rock_tint"]:
@@ -182,8 +202,8 @@ static func terrain_material(style: WorldStyle) -> ShaderMaterial:
 			["blend_softness", 0.1], ["normal_strength", 1.0], ["detail_strength", 1.0]]:
 		material.set_shader_parameter(entry[0], float(ground.get(entry[0], entry[1])))
 	material.set_shader_parameter("detail_fade", ground.get("detail_fade", Vector2(70.0, 140.0)))
-	_materials[key] = material
-	return material
+	if not _materials.has(key):
+		_materials[key] = material
 
 
 ## Flat arena floor shader (grass + macro variation, no dirt/rock blend).

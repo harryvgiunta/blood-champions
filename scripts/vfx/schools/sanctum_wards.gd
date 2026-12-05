@@ -222,9 +222,9 @@ static func _material(id: String) -> ShaderMaterial:
 
 static func _mesh(id: String) -> ArrayMesh:
 	match id:
-		"focus": return Atelier.mesh(&"sanctum/bellows", _breath)
-		"stone_skin": return Atelier.mesh(&"sanctum/cleavage", _stone)
-		"energy_shield": return Atelier.mesh(&"sanctum/vault", _glass)
+		"focus": return Atelier.mesh(&"sanctum/bellows")
+		"stone_skin": return Atelier.mesh(&"sanctum/cleavage")
+		"energy_shield": return Atelier.mesh(&"sanctum/vault")
 	return null
 
 

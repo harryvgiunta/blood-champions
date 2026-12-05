@@ -71,7 +71,7 @@ func add(mesh: Mesh, at: Transform3D) -> void:
 		"stretch": maxf(scale.x, maxf(scale.y, scale.z)), "count": count})
 	_levels = maxi(_levels, count)
 
-func build() -> ArrayMesh:
+func build(pace := Callable()) -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _points
@@ -96,6 +96,7 @@ func build() -> ArrayMesh:
 			var base: int = p.base
 			for i in ix.size():
 				indices[start + i] = base + ix[i]
+			if pace.is_valid() and not await pace.call(): return null
 		if level < 0:
 			arrays[Mesh.ARRAY_INDEX] = indices
 		else:

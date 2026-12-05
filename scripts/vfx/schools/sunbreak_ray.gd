@@ -2,17 +2,16 @@ extends RefCounted
 ## The ray node gives us a radius-scaled frame with local Y spanning the two
 ## solved endpoints. Author the flow in metres; never stretch a muzzle flare
 ## or a whole train of cells to fit a nearby wall.
+const Atelier := preload("res://scripts/vfx/atelier.gd")
 const Brush := preload("res://scripts/vfx/schools/sunbreak_ray.gdshader")
-static var _meshes: Dictionary = {}
+const PAGES := {&"ray": &"sunbreak/ray", &"release": &"sunbreak/release", &"tip": &"sunbreak/tip"}
 
 
 static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMaterial]:
 	var driven: Array[ShaderMaterial] = []
-	if stage not in [&"ray", &"release", &"tip"]:
+	if not PAGES.has(stage):
 		return driven
-	if not _meshes.has(stage):
-		_meshes[stage] = _build(stage)
-	node.mesh = _meshes[stage]
+	node.mesh = Atelier.mesh(PAGES[stage])
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var paint := ShaderMaterial.new()
 	paint.shader = Brush

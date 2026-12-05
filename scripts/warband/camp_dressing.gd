@@ -30,7 +30,7 @@ extends RefCounted
 
 const Geo = preload("res://scripts/geo.gd")
 const TerrainScript = preload("res://scripts/warband/terrain.gd")
-const BloodFx = preload("res://scripts/blood_fx.gd")
+const BloodPalette = preload("res://scripts/blood_palette.gd")
 
 ## The pocket this dressing is laid out inside. Mirrors `cage_escape.gd`'s
 ## `YARD_HALF_WIDTH` / `YARD_FRONT` / `YARD_BACK`; the regression compares them.
@@ -148,9 +148,9 @@ static func metal() -> Dictionary:
 static func stain_materials() -> Array[StandardMaterial3D]:
 	if not _stains.is_empty():
 		return _stains
-	for variant in BloodFx.SPLAT_VARIANTS:
+	for variant in BloodPalette.SPLAT_VARIANTS:
 		var material := StandardMaterial3D.new()
-		material.albedo_texture = BloodFx.splat_texture(variant)
+		material.albedo_texture = BloodPalette.splat_texture(variant)
 		# The splat carries its own dark red; the tint keeps it blood, not paint.
 		material.albedo_color = Color(1.0, 0.4, 0.38)
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

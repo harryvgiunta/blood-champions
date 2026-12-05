@@ -117,6 +117,10 @@ func run() -> void:
 	check(second != first, "a second campaign is a second folder (%s)" % second)
 	check(str(slots.name_of(second)) == "Alex 2",
 		"a repeated name takes a number (%s)" % str(slots.name_of(second)))
+	warband.award_gold(4, true)
+	check(warband.spend_gold(5) and _purse(first_purse) == 4320,
+		"an immediate purchase seals the price and preceding combat income together")
+	warband.award_gold(1, true) # Owed to c1, even when c2 is bound before the tick.
 	check(bool(slots.bind(second)), "binding the second campaign works")
 	check(int(state.credits) == int(state.STARTING_CREDITS),
 		"a campaign with no purse of its own starts on the starting purse (%d)" % int(state.credits))
@@ -150,10 +154,18 @@ func run() -> void:
 	# called the same thing now, so the file name alone would say nothing.
 	var menu = load("res://scripts/warband/warband_menu.gd").new()
 	root.add_child(menu)
+	var second_balance := int(state.credits) + 7
+	warband.award_gold(7, true)
 	check(menu.save_game(), "the in-world save writes the bound campaign")
+	check(_purse(str(slots.purse_path(second))) == second_balance,
+		"the menu's SAVE seals pending combat gold before reporting success")
 	check(menu.status_text().contains("Alex 2"),
 		"the save line names the campaign (%s)" % menu.status_text())
 	menu.queue_free()
+	warband.spend_gold(1, true)
+	state.load_state()
+	check(int(state.credits) == second_balance - 1,
+		"a same-step load cannot erase the latest combat debit")
 
 	# Binding an earlier campaign reads its purse back: two campaigns, two walls.
 	check(bool(slots.bind(first)), "binding an earlier campaign works")

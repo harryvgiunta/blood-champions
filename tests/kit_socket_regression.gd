@@ -106,11 +106,10 @@ func dress(main: String, off: String = "") -> void:
 	snapshot()
 
 func snapshot() -> void:
-	# Exactly the campaign receive_snapshot arguments: tick, batch of
-	# [merc_id, body.snapshot()]. Include the tick and both array headers.
+	# The campaign envelope: tick, batch, mounted field.
 	var entries := [[1,host.snapshot()]]
-	var batch: Array = NetLimits.batches(entries,[tick])[0]
-	var packet := var_to_bytes([tick,batch])
+	var batch: Array = NetLimits.batches(entries,[tick, 1])[0]
+	var packet := var_to_bytes([tick,batch,1])
 	check(packet.size()<=NetLimits.PAYLOAD,"Equipped body fits the RPC payload: %d bytes" % packet.size())
 	var wire: Array = bytes_to_var(packet)
 	guest.apply_snapshot(wire[1][0][1],int(wire[0]))

@@ -1656,10 +1656,10 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 ## Book a reward into the shared purse and let the strip above it hear about it.
 ## `Warband` is the one funnel - it writes the same `PlayerState` credits every
 ## mode spends - but it announces nothing itself, so the purse is repainted here.
-func _pay_kill(reward: int) -> void:
+func _pay_kill(reward: int, combat_receipt: bool = true) -> void:
 	if reward <= 0 or warband == null:
 		return
-	warband.award_gold(reward)
+	warband.award_gold(reward, combat_receipt)
 	# The strip reads `warband.gold()` and only repaints when it is told to; the
 	# purse lives in `PlayerState`, so `award_gold` announces nothing by itself.
 	if hud != null and hud.has_method("_refresh_purse"):

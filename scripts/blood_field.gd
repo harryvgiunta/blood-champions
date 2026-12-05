@@ -6,7 +6,7 @@ extends Node3D
 ## they take their own budget and live for the corpse's five minutes. Created
 ## lazily by `BloodFx.field_for`.
 
-const BloodFx = preload("res://scripts/blood_fx.gd")
+const Palette = preload("res://scripts/blood_palette.gd")
 const BloodSurface = preload("res://scripts/blood_surface.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
@@ -18,6 +18,7 @@ const PATCH_RINGS := 2
 ## enough to read as a flat colour stain, not a 3D card.
 const BODY_RINGS := 3
 const BODY_SEGMENTS := 3
+const BODY_PATCH_VERTICES := (BODY_RINGS + 1) * (BODY_SEGMENTS + 1)
 const MAX_BURSTS := 14
 const MAX_BODY_STAINS := 10
 const MAX_WEAPON_STAINS := 8
@@ -29,14 +30,16 @@ const MAX_WEAPON_STAINS := 8
 const MAX_POOLS := 60
 const GROUND_MASK := 1
 const PATCH_LIFT := 0.012
+const PROJECTION_ABOVE := 0.9
+const PROJECTION_BELOW := 0.75
 ## Death pools cover a whole body, so they use a denser conformed grid than the
 ## spatter patches; a coarse grid would clip through terrain humps at this size.
 const POOL_RINGS := 4
 const POOL_SEGMENTS := 16
 
 var max_surface_stains := 160
-var lifetime := BloodFx.LIFETIME
-var pool_lifetime := BloodFx.POOL_LIFETIME
+var lifetime := Palette.LIFETIME
+var pool_lifetime := Palette.POOL_LIFETIME
 var _stains: Array[Dictionary] = []
 ## Visible-armor signature per rig: when the cloth underneath changes, the stains
 ## measured against the old surface are dropped instead of floating off it.
@@ -44,6 +47,10 @@ var _body_signatures: Dictionary = {}
 var _bursts: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
 var _query := PhysicsRayQueryParameters3D.new()
+var _clearance := PhysicsShapeQueryParameters3D.new()
+var _clearance_box := BoxShape3D.new()
+static var _flat_splat: ArrayMesh
+static var _flat_pool: ArrayMesh
 ## Distinct owner key for pools so `_enforce_cap` counts them separately from
 ## the surface spatter. Never a tree node.
 var _pool_owner := RefCounted.new()
@@ -53,6 +60,9 @@ var _pools: Array[Dictionary] = []
 
 func _ready() -> void:
 	_rng.seed = 0xB100D
+	_clearance_box.margin = 0.0
+	_clearance.shape = _clearance_box
+	_clearance.collision_mask = GROUND_MASK
 	set_process(true)
 
 func _process(delta: float) -> void:
@@ -76,7 +86,7 @@ func impact(at: Vector3, direction: Vector3, amount: float, headshot: bool) -> v
 	if not hit.is_empty():
 		var normal: Vector3 = hit.normal
 		if absf(normal.y) < 0.72:
-			_spawn_patch(hit.position, normal, 0.20 + weight * 0.006, false)
+			_spawn_patch(hit, 0.20 + weight * 0.006, false)
 	_fling(at, dir, weight, headshot)
 
 ## Flung droplets: short rays away from the contact, each leaving a small patch
@@ -96,8 +106,7 @@ func _fling(at: Vector3, direction: Vector3, amount: float, headshot: bool) -> v
 	var below := _ray(at, at + Vector3.DOWN * (0.9 + minf(amount, 40.0) * 0.01),
 		GROUND_MASK)
 	if not below.is_empty():
-		var floor_normal: Vector3 = below.normal
-		_spawn_patch(below.position, floor_normal, radius * 0.62, false)
+		_spawn_patch(below, radius * 0.62, false)
 	var count := 3
 	if amount >= 20.0:
 		count += 1
@@ -112,8 +121,7 @@ func _fling(at: Vector3, direction: Vector3, amount: float, headshot: bool) -> v
 			GROUND_MASK)
 		if hit.is_empty():
 			continue
-		var normal: Vector3 = hit.normal
-		_spawn_patch(hit.position, normal, radius * _rng.randf_range(0.45, 1.0), false)
+		_spawn_patch(hit, radius * _rng.randf_range(0.45, 1.0), false)
 
 ## A head coming off: the neck throws a fountain rather than a splash. Two wide
 ## bursts - one up and along the shaft, one down the shot - and a ring of soaks
@@ -137,8 +145,7 @@ func arterial(at: Vector3, direction: Vector3, amount: float, scale: float = 1.0
 			GROUND_MASK)
 		if hit.is_empty():
 			continue
-		_spawn_patch(hit.position, hit.normal,
-			clampf(0.09 + weight * 0.0045, 0.12, 0.42) * size_scale, false)
+		_spawn_patch(hit, clampf(0.09 + weight * 0.0045, 0.12, 0.42) * size_scale, false)
 	# Flung as well as sprayed: the fall from a fountain marks the ground it
 	# lands on, and two fans reach further than one.
 	_fling(at, Vector3.UP, weight, true)
@@ -207,8 +214,12 @@ func stain_weapon(anchor: Node3D, amount: float, scale: float) -> void:
 	var droplet_count := 2
 	if amount >= 30.0:
 		droplet_count += 1
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Every drop is the same sphere. Upload only these instance transforms,
+	# not a freshly read-back and re-triangulated copy for every contact.
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = Palette.blot_mesh()
+	batch.instance_count = droplet_count + 1
 	for index in droplet_count:
 		var side := 1.0 if index % 2 == 0 else -1.0
 		var normal := thin_axis * side
@@ -219,7 +230,7 @@ func stain_weapon(anchor: Node3D, amount: float, scale: float) -> void:
 			+ wide_axis * side_offset * lateral \
 			+ normal * surface
 		var size := Vector3(radius, radius * 0.22, radius * _rng.randf_range(0.8, 1.5))
-		tool.append_from(BloodFx.blot_mesh(), 0,
+		batch.set_instance_transform(index,
 			Transform3D(_basis_from_y(normal) * Basis.from_scale(size), position))
 	# A narrow, short smear: a thin dragged cut, not a thick coating.
 	var smear_length := blade_length * _rng.randf_range(0.12, 0.22)
@@ -232,15 +243,12 @@ func stain_weapon(anchor: Node3D, amount: float, scale: float) -> void:
 		tip * blade_length * _rng.randf_range(0.16, 0.34) \
 			+ wide_axis * _rng.randf_range(0.15, 0.5) * lateral * smear_side \
 			+ smear_normal * surface)
-	tool.append_from(BloodFx.blot_mesh(), 0, smear)
-	var mesh := tool.commit()
-	if mesh == null or mesh.get_surface_count() == 0:
-		return
-	var node := MeshInstance3D.new()
+	batch.set_instance_transform(droplet_count, smear)
+	var node := MultiMeshInstance3D.new()
 	node.name = "BloodCoating"
 	node.set_meta("blood_stain", "coating")
-	node.mesh = mesh
-	node.material_override = BloodFx.blot_material()
+	node.multimesh = batch
+	node.material_override = Palette.blot_material()
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	anchor.add_child(node)
@@ -282,8 +290,8 @@ func advance(delta: float) -> void:
 			continue
 		stain.age = float(stain.age) + delta
 		var remaining := float(stain.life) - float(stain.age)
-		if remaining <= BloodFx.FADE_SECONDS:
-			_apply_fade(stain, clampf(remaining / BloodFx.FADE_SECONDS, 0.0, 1.0))
+		if remaining <= Palette.FADE_SECONDS:
+			_apply_fade(stain, clampf(remaining / Palette.FADE_SECONDS, 0.0, 1.0))
 		if remaining <= 0.0:
 			(node as Node).queue_free()
 			_release_attachment(node as Node)
@@ -387,7 +395,7 @@ func footprint(at: Vector3, direction: Vector3, strength: float) -> void:
 	patch.mesh = mesh
 	# Per-instance material so each step carries its own alpha: the first steps
 	# in a pool are dense, later ones wipe off as the blood runs out.
-	var mat := BloodFx.footprint_material().duplicate()
+	var mat := Palette.footprint_material().duplicate()
 	mat.albedo_color.a = clampf(0.35 + strength * 0.65, 0.15, 1.0)
 	patch.material_override = mat
 	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -497,7 +505,8 @@ func _stain_body(rig: Node3D, at: Vector3, amount: float, headshot: bool,
 	var half_up := minf(base * _rng.randf_range(0.90, 1.10), limit.x * 0.7)
 	var half_wide := minf(base * _rng.randf_range(0.75, 1.0), limit.y * 0.65)
 	if BloodSurface.add_patch(tool, carrier, center, down, half_up,
-			half_wide, BODY_RINGS, BODY_SEGMENTS, _rng.randf() * TAU, lift):
+			half_wide, BODY_RINGS, BODY_SEGMENTS, _rng.randf() * TAU, lift,
+			placed * BODY_PATCH_VERTICES):
 		placed += 1
 	# Small extra soaks that overlap the main one, so the union reads as one
 	# irregular splash rather than a ring of separate discs.
@@ -519,7 +528,8 @@ func _stain_body(rig: Node3D, at: Vector3, amount: float, headshot: bool,
 		if BloodSurface.add_patch(tool, carrier, sat_at, down,
 				sat * _rng.randf_range(0.85, 1.10),
 				sat * _rng.randf_range(0.70, 1.0),
-				BODY_RINGS, BODY_SEGMENTS, _rng.randf() * TAU, lift):
+				BODY_RINGS, BODY_SEGMENTS, _rng.randf() * TAU, lift,
+				placed * BODY_PATCH_VERTICES):
 			placed += 1
 	if placed == 0:
 		tool.clear()
@@ -531,7 +541,7 @@ func _stain_body(rig: Node3D, at: Vector3, amount: float, headshot: bool,
 	node.name = "BloodSoak"
 	node.set_meta("blood_stain", "wound")
 	node.mesh = mesh
-	node.material_override = BloodFx.soak_material(_rng.randi() % BloodFx.SPLAT_VARIANTS)
+	node.material_override = Palette.soak_material(_rng.randi() % Palette.SPLAT_VARIANTS)
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	anchor.add_child(node)
@@ -573,13 +583,13 @@ func stain_projectile(anchor: Node3D, amount: float) -> void:
 	var side := 1.0 if _rng.randf() < 0.5 else -1.0
 	var normal := thin_axis * side
 	var smear_center: Vector3 = shaft * length * _rng.randf_range(0.70, 0.88)
-	_wrap_shaft(tool, smear_center, normal, wide_axis, shaft, shaft_radius,
-		smear_length * 0.5, shaft_radius * 0.9)
+	var first := _wrap_shaft(tool, smear_center, normal, wide_axis, shaft, shaft_radius,
+		smear_length * 0.5, shaft_radius * 0.9, 0)
 	for index in 2:
 		var speck_side := 1.0 if _rng.randf() < 0.5 else -1.0
-		_wrap_shaft(tool, smear_center + shaft * _rng.randf_range(-0.02, 0.02),
+		first = _wrap_shaft(tool, smear_center + shaft * _rng.randf_range(-0.02, 0.02),
 			thin_axis * speck_side, wide_axis, shaft,
-			shaft_radius * _rng.randf_range(0.5, 0.9), 0.004, 0.0035)
+			shaft_radius * _rng.randf_range(0.5, 0.9), 0.004, 0.0035, first)
 	var mesh := tool.commit()
 	if mesh == null or mesh.get_surface_count() == 0:
 		return
@@ -587,7 +597,7 @@ func stain_projectile(anchor: Node3D, amount: float) -> void:
 	node.name = "BloodSmear"
 	node.set_meta("blood_stain", "coating")
 	node.mesh = mesh
-	node.material_override = BloodFx.soak_material(_rng.randi() % BloodFx.SPLAT_VARIANTS)
+	node.material_override = Palette.soak_material(_rng.randi() % Palette.SPLAT_VARIANTS)
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	anchor.add_child(node)
@@ -597,12 +607,10 @@ func stain_projectile(anchor: Node3D, amount: float) -> void:
 ## Lays a small textured band around a thin shaft so the stain curves with it.
 func _wrap_shaft(tool: SurfaceTool, center: Vector3, normal: Vector3,
 		across: Vector3, axis: Vector3, radius: float, half_length: float,
-		half_wide: float) -> void:
+		half_wide: float, first: int) -> int:
 	# A band, never a full wrap: a shaft painted right round reads as goo.
 	var rings := 2
 	var segments := 2
-	var band := SurfaceTool.new()
-	band.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for row in rings + 1:
 		var along := float(row) / float(rings) * 2.0 - 1.0
 		for column in segments + 1:
@@ -611,34 +619,33 @@ func _wrap_shaft(tool: SurfaceTool, center: Vector3, normal: Vector3,
 			var direction := (normal * cos(turn) + across * sin(turn)).normalized()
 			var point: Vector3 = center + axis * (along * half_length) \
 				+ direction * (radius + 0.0015)
-			band.set_normal(direction)
-			band.set_uv(Vector2(along * 0.5 + 0.5, sideways * 0.5 + 0.5))
-			band.add_vertex(point)
+			tool.set_normal(direction)
+			tool.set_uv(Vector2(along * 0.5 + 0.5, sideways * 0.5 + 0.5))
+			tool.add_vertex(point)
 	var stride := segments + 1
 	for row in rings:
 		for column in segments:
-			var a := row * stride + column
+			var a := first + row * stride + column
 			var b := a + 1
 			var c := a + stride
 			var d := c + 1
-			band.add_index(a)
-			band.add_index(c)
-			band.add_index(b)
-			band.add_index(b)
-			band.add_index(c)
-			band.add_index(d)
-	var built := band.commit()
-	if built != null and built.get_surface_count() > 0:
-		tool.append_from(built, 0, Transform3D())
+			tool.add_index(a)
+			tool.add_index(c)
+			tool.add_index(b)
+			tool.add_index(b)
+			tool.add_index(c)
+			tool.add_index(d)
+	return first + (rings + 1) * stride
+
 func _anchor_bounds(anchor: Node3D) -> AABB:
 	var combined := AABB()
 	var first := true
+	var inverse := anchor.global_transform.affine_inverse()
 	for node in anchor.find_children("*", "MeshInstance3D", true, false):
 		var mesh_node := node as MeshInstance3D
-		if mesh_node == null or mesh_node.mesh == null:
+		if mesh_node == null or mesh_node.mesh == null or mesh_node.has_meta("blood_stain"):
 			continue
-		var local: AABB = anchor.global_transform.affine_inverse() \
-			* mesh_node.global_transform * mesh_node.get_aabb()
+		var local: AABB = inverse * mesh_node.global_transform * mesh_node.get_aabb()
 		if first:
 			combined = local
 			first = false
@@ -691,7 +698,7 @@ func _ground_patch(at: Vector3, radius: float, spread: float) -> void:
 	var normal: Vector3 = hit.normal
 	if normal.y < 0.42:
 		return
-	_spawn_patch(hit.position, normal, radius, false)
+	_spawn_patch(hit, radius, false)
 
 ## Blood pooling under a corpse: a main pool wide enough to read around the
 ## body's silhouette, then two lobes draining out from under the body. Pools
@@ -702,7 +709,7 @@ func _spawn_pool(at: Vector3, scale: float) -> void:
 		GROUND_MASK)
 	if hit.is_empty() or (hit.normal as Vector3).y < 0.35:
 		return
-	_grow_pool(hit.position, hit.normal, 0.74 * scale, 0.28, 1.1, true)
+	_grow_pool(hit, 0.74 * scale, 0.28, 1.1, true)
 	# The lobes creep out past the corpse so the pool is visible from above the
 	# body, the way blood keeps running out of a body that has stopped moving.
 	for index in 2:
@@ -713,36 +720,41 @@ func _spawn_pool(at: Vector3, scale: float) -> void:
 			at + Vector3(0.0, -3.0, 0.0) + offset, GROUND_MASK)
 		if lobe.is_empty() or (lobe.normal as Vector3).y < 0.35:
 			continue
-		_grow_pool(lobe.position, lobe.normal,
+		_grow_pool(lobe,
 			_rng.randf_range(0.20, 0.30) * scale, 0.30,
 			_rng.randf_range(1.8, 3.2), false)
 
-func _grow_pool(center: Vector3, normal: Vector3, radius: float,
-		start_scale: float, seconds: float, creep: bool) -> MeshInstance3D:
-	var pool := _spawn_patch(center, normal, radius, true)
-	pool.scale = Vector3.ONE * start_scale
+func _grow_pool(hit: Dictionary, radius: float, start_scale: float,
+		seconds: float, creep: bool) -> MeshInstance3D:
+	var pool := _spawn_patch(hit, radius, true, 1.18 if creep else 1.0)
+	var full_size := pool.scale
+	pool.scale = full_size * start_scale
 	var tween := pool.create_tween()
-	tween.tween_property(pool, "scale", Vector3.ONE, seconds) \
+	tween.tween_property(pool, "scale", full_size, seconds) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if creep:
-		tween.tween_property(pool, "scale", Vector3.ONE * 1.18, 12.0) \
+		tween.tween_property(pool, "scale", full_size * 1.18, 12.0) \
 			.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_pools.append({"node": pool, "position": center, "radius": radius})
+	_pools.append({"node": pool, "position": hit.position, "radius": radius})
 	return pool
 
-func _spawn_patch(center: Vector3, normal: Vector3, radius: float,
-		pool: bool) -> MeshInstance3D:
-	var variant := _rng.randi() % BloodFx.SPLAT_VARIANTS
-	var mesh := _conform_patch(center, normal, radius,
-		variant * 37 + _rng.randi() % 97,
-		POOL_RINGS if pool else PATCH_RINGS,
-		POOL_SEGMENTS if pool else PATCH_SEGMENTS)
+func _spawn_patch(hit: Dictionary, radius: float, pool: bool,
+		growth: float = 1.0) -> MeshInstance3D:
+	var center: Vector3 = hit.position
+	var normal: Vector3 = hit.normal
+	var variant := _rng.randi() % Palette.SPLAT_VARIANTS
+	var phase_seed := variant * 37 + _rng.randi() % 97
 	var patch := MeshInstance3D.new()
 	patch.name = "BloodPool" if pool else "BloodSplat"
 	patch.set_meta("blood_stain", "pool" if pool else "splat")
-	patch.mesh = mesh
-	patch.material_override = BloodFx.pool_material() if pool \
-		else BloodFx.patch_material(variant)
+	if _clear_flat_floor(hit, radius * growth):
+		patch.mesh = _flat_disk(pool)
+	else:
+		patch.mesh = _radial_mesh(center, normal, radius, phase_seed, pool, true)
+	if patch.mesh == _flat_splat or patch.mesh == _flat_pool:
+		patch.scale = Vector3(radius, 1.0, radius)
+	patch.material_override = Palette.pool_material() if pool \
+		else Palette.patch_material(variant)
 	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	patch.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	patch.position = center
@@ -753,18 +765,65 @@ func _spawn_patch(center: Vector3, normal: Vector3, radius: float,
 		_register_stain(patch, null, "patch", max_surface_stains, lifetime)
 	return patch
 
-## Builds a small radial patch whose vertices are dropped onto the real surface
-## so blood follows slopes and steps instead of clipping through the ground.
-func _conform_patch(center: Vector3, normal: Vector3, radius: float,
-		phase_seed: int, rings: int = PATCH_RINGS,
-		segments: int = PATCH_SEGMENTS) -> ArrayMesh:
+## The lifted island's IslandGround is a single box, offset on its body. A
+## level centre normal alone says nothing about the rest of a stain: its rim
+## can cross the edge, or catch a stair, boulder or even a thin overhang.
+func _clear_flat_floor(hit: Dictionary, radius: float) -> bool:
+	var normal: Vector3 = hit.normal
+	if not normal.is_equal_approx(Vector3.UP):
+		return false
+	var body := hit.collider as StaticBody3D
+	if body == null or PhysicsServer3D.body_get_shape_count(hit.rid) != 1:
+		return false # Never exclude unexamined sibling shapes on a compound body.
+	var owner_id := body.shape_find_owner(hit.shape)
+	var box := body.shape_owner_get_shape(owner_id, 0) as BoxShape3D
+	if box == null:
+		return false
+	var pose := body.global_transform * body.shape_owner_get_transform(owner_id)
+	if not pose.basis.y.is_equal_approx(Vector3.UP) \
+			or not pose.basis.is_conformal() or not is_equal_approx(pose.basis.x.length_squared(), 1.0):
+		return false
+	var center: Vector3 = hit.position
+	var local := pose.affine_inverse() * center
+	var half := box.size * 0.5
+	# Stay off rounded physics edges as well as the mathematical edge.
+	var reach := radius + box.margin
+	if absf(local.y - half.y) > 0.001 or absf(local.x) + reach >= half.x \
+			or absf(local.z) + reach >= half.z:
+		return false
+	# One overlap covers every projection ray's path down to the known floor.
+	# Do not cache clearance: props can move even when the floor never does.
+	_clearance_box.size = Vector3(2.0 * radius, PROJECTION_ABOVE + PATCH_LIFT, 2.0 * radius)
+	_clearance.transform = Transform3D(Basis.IDENTITY,
+		center + Vector3.UP * ((PROJECTION_ABOVE - PATCH_LIFT) * 0.5))
+	_clearance.exclude = [hit.rid]
+	return get_world_3d().direct_space_state.intersect_shape(_clearance, 1).is_empty()
+
+func _flat_disk(pool: bool) -> ArrayMesh:
+	if pool:
+		if _flat_pool == null:
+			_flat_pool = _radial_mesh(Vector3.ZERO, Vector3.UP, 1.0, 0, true, false)
+		return _flat_pool
+	if _flat_splat == null:
+		_flat_splat = _radial_mesh(Vector3.ZERO, Vector3.UP, 1.0, 0, false, false)
+	return _flat_splat
+
+## Both paths have the same radial silhouette, UV axes and surface lift. Only
+## the conformed path drops each vertex onto the actual floor or wall.
+func _radial_mesh(center: Vector3, normal: Vector3, radius: float, phase_seed: int,
+		pool: bool, project: bool) -> ArrayMesh:
+	var rings := POOL_RINGS if pool else PATCH_RINGS
+	var segments := POOL_SEGMENTS if pool else PATCH_SEGMENTS
 	var up := normal.normalized()
 	var side := up.cross(Vector3.FORWARD)
 	if side.length_squared() < 0.001:
 		side = up.cross(Vector3.RIGHT)
 	side = side.normalized()
 	var back := side.cross(up).normalized()
-	var phase := float(phase_seed % 628) * 0.01
+	# Unknown horizontal terrain still gets every projection ray. Sample the
+	# template's own vertices so the exact same disk can be used if all agree.
+	var all_level := project and up.is_equal_approx(Vector3.UP)
+	var phase := 0.0 if all_level else float(phase_seed % 628) * 0.01
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -780,15 +839,21 @@ func _conform_patch(center: Vector3, normal: Vector3, radius: float,
 			var angle := TAU * float(segment) / float(segments) + phase
 			var tangent := side * cos(angle) + back * sin(angle)
 			var target := center + tangent * radius * fraction
-			var hit := _ray(target + up * 0.9, target - up * 0.75, GROUND_MASK)
-			var point := target
-			if not hit.is_empty():
-				point = (hit.position as Vector3) + up * PATCH_LIFT
-			else:
-				point += up * PATCH_LIFT
+			var point := target + up * PATCH_LIFT
+			if project:
+				var hit := _ray(target + up * PROJECTION_ABOVE, target - up * PROJECTION_BELOW, GROUND_MASK)
+				if not hit.is_empty():
+					point = (hit.position as Vector3) + up * PATCH_LIFT
+					if all_level and (absf((hit.position as Vector3).y - center.y) > 0.0005 \
+							or not (hit.normal as Vector3).is_equal_approx(Vector3.UP)):
+						all_level = false
+				else:
+					all_level = false
 			vertices.append(point - center)
 			normals.append(up)
 			uvs.append(Vector2(0.5, 0.5) + Vector2(cos(angle), sin(angle)) * 0.5 * fraction)
+	if all_level:
+		return _flat_disk(pool)
 	var first_ring := ring_starts[0]
 	for segment in segments:
 		indices.append(0)
@@ -821,7 +886,6 @@ func _ray(from: Vector3, to: Vector3, mask: int) -> Dictionary:
 	_query.from = from
 	_query.to = to
 	_query.collision_mask = mask
-	_query.exclude = []
 	return get_world_3d().direct_space_state.intersect_ray(_query)
 
 # --- spray -----------------------------------------------------------------
@@ -847,8 +911,8 @@ func _spawn_burst(at: Vector3, direction: Vector3, amount: float, scale: float,
 	# the spray uses pebble-to-marble droplets that read at combat distance.
 	burst.scale_amount_min = 0.005 * scale
 	burst.scale_amount_max = 0.012 * scale
-	burst.mesh = BloodFx.drop_mesh()
-	burst.material_override = BloodFx.drop_material()
+	burst.mesh = Palette.drop_mesh()
+	burst.material_override = Palette.drop_material()
 	burst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	burst.color = Color(1.0, 1.0, 1.0, 1.0)
 	burst.local_coords = false

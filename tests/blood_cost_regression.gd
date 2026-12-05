@@ -1,14 +1,7 @@
 extends SceneTree
-## The garment measurement under body blood, on real watcher rigs.
-##
-## Measuring a body's cloth is the one cold cost a landed blow used to pay: eight
-## watchers in one lunge lane measured eight bodies inside that frame. The
-## measurement is now per *visible shell* - the cloth and armature a body wears -
-## so a camp of seven identical watchers pays for one, and the profiles are
-## rest-space numbers bound to each rig's own skeleton on the way out. This owns
-## that share: identical bodies measure once, a measured body never measures
-## again, a body that changes what it wears is measured again, and a rig with no
-## armature still measures its own primitives.
+## Real watcher rigs compose baked cloth panels by visible shell. A camp
+## shares its composition, not its live skeleton; changing kit selects a new
+## composition without walking vertices. Primitives remain per-body.
 
 const WatcherScript = preload("res://scripts/warband/cage_watcher.gd")
 const BloodSurface = preload("res://scripts/blood_surface.gd")
@@ -70,12 +63,14 @@ func _watchers() -> Array:
 
 
 func _check_share(mobs: Array) -> void:
-	var before := BloodSurface.measurements
+	var before := BloodSurface.shell_compositions
+	var measured_before := BloodSurface.measurements
 	var bodies: Array = []
 	for mob in mobs:
 		bodies.append(BloodSurface.body_for(mob.blood_rig()))
-	var spent := BloodSurface.measurements - before
-	check(spent == 1, "%d identical bodies share one garment measurement (measured %d)"
+	var spent := BloodSurface.shell_compositions - before
+	check(BloodSurface.measurements == measured_before, "first worn shell reads baked geometry")
+	check(spent == 1, "%d identical bodies share one visible shell (composed %d)"
 		% [BODIES, spent])
 	var measured := 0
 	for body: Dictionary in bodies:
@@ -88,7 +83,8 @@ func _check_share(mobs: Array) -> void:
 ## A shell is one species' cloth: another species wearing a skin whose nodes carry
 ## the same names is a different shell, and must be measured on its own.
 func _check_species(mobs: Array) -> void:
-	var before := BloodSurface.measurements
+	var before := BloodSurface.shell_compositions
+	var measured_before := BloodSurface.measurements
 	var other := WatcherScript.new()
 	other.name = "CostStalker"
 	other.mob_id = WatcherScript.SPECIES_IDS[1]
@@ -100,9 +96,10 @@ func _check_species(mobs: Array) -> void:
 	check(not (body.get("bones", {}) as Dictionary).is_empty(),
 		"the other species is measured too")
 	var mine: Dictionary = BloodSurface.body_for(mobs[0].blood_rig())
-	check(BloodSurface.measurements == before + 1,
-		"a different species is its own shell (%d measurements)"
-		% [BloodSurface.measurements - before])
+	check(BloodSurface.shell_compositions == before + 1,
+		"a different species is its own shell (%d compositions)"
+		% [BloodSurface.shell_compositions - before])
+	check(BloodSurface.measurements == measured_before, "second species also has baked panels")
 	check(mine.bones.values()[0].skeleton != body.bones.values()[0].skeleton,
 		"and its profiles are bound to its own armature, not the warden's")
 
@@ -142,12 +139,14 @@ func _check_rebind(mobs: Array) -> void:
 
 func _check_repeat(mobs: Array) -> void:
 	var before := BloodSurface.measurements
+	var composed := BloodSurface.shell_compositions
 	for _round in 3:
 		for mob in mobs:
 			BloodSurface.body_for(mob.blood_rig())
 	check(BloodSurface.measurements == before,
 		"a measured body is never measured again (%d new)"
 		% [BloodSurface.measurements - before])
+	check(BloodSurface.shell_compositions == composed, "a repeated hit does not recompose the shell")
 
 
 ## What a body wears is what is measured: hiding a cloth surface is a different
@@ -158,16 +157,17 @@ func _check_invalidation(mobs: Array) -> void:
 	check(cloth != null, "the watcher has a skinned cloth surface")
 	if cloth == null:
 		return
-	var before := BloodSurface.measurements
+	var before := BloodSurface.shell_compositions
+	var measured_before := BloodSurface.measurements
 	cloth.visible = false
 	BloodSurface.body_for(rig)
-	check(BloodSurface.measurements == before + 1,
-		"a body whose cloth changed is measured again (%d new)"
-		% [BloodSurface.measurements - before])
+	check(BloodSurface.shell_compositions == before + 1,
+		"changed cloth selects a new composition (%d new)"
+		% [BloodSurface.shell_compositions - before])
 	cloth.visible = true
 	BloodSurface.body_for(rig)
-	check(BloodSurface.measurements == before + 1,
-		"a shell already measured is reused, not measured again")
+	check(BloodSurface.shell_compositions == before + 1, "restoring cloth reuses the previous shell")
+	check(BloodSurface.measurements == measured_before, "an outfit swap never measures the vertices")
 
 
 ## A rig with no armature - a primitive-built body - has no shell to share and

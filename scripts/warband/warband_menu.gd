@@ -259,8 +259,7 @@ func save_game() -> bool:
 		set_status("No warband file is configured.")
 		_note("save_skipped")
 		return false
-	warband.save_state()
-	if not FileAccess.file_exists(path):
+	if not warband.save_state():
 		set_status("The ledger could not be written.")
 		_note("save_failed", {"path": path})
 		return false

@@ -64,8 +64,7 @@ static func _down(visual: Node3D, skeleton: Skeleton3D, root: Vector3, head: Vec
 	if owned.is_empty():
 		return null
 	var frame := Transform3D(skeleton.get_global_transform().basis.orthonormalized(), cut)
-	var piece := SeveredHead.build_piece(visual, skeleton, frame, owned,
-		"cut:" + _tag(skeleton, owned))
+	var piece := SeveredHead.build_piece(visual, skeleton, frame, owned)
 	if piece == null or piece.mesh == null or piece.mesh.get_surface_count() == 0:
 		return null
 	var holder := _holder(visual, frame)
@@ -74,7 +73,7 @@ static func _down(visual: Node3D, skeleton: Skeleton3D, root: Vector3, head: Vec
 	# collapse happens before the ragdoll is built from the lethal pose.
 	_stump(skeleton, owned, cut)
 	_wound(visual, cut, push, damage)
-	_fall(holder, frame, piece, push, TOPPLE_DEGREES, 0.0, 0.0)
+	_fall(holder, frame, piece, push, TOPPLE_DEGREES, 0.0, 0.0, piece.lowest)
 	return holder
 
 
@@ -90,16 +89,39 @@ static func _apart(visual: Node3D, skeleton: Skeleton3D, root: Vector3,
 	var middle := Vector3(root.x, root.y + 1.0, root.z)
 	var frame := Transform3D(skeleton.get_global_transform().basis.orthonormalized(),
 		middle)
-	var halves := SeveredHead.build_sides(visual, skeleton, frame, normal)
-	if halves[0] == null and halves[1] == null:
+	var request := SeveredHead.capture_sides(visual, skeleton, frame, normal)
+	if request == null:
 		return null
 	# Every layer the corpse was drawing goes - the skinned body, the static one
 	# under it, the props - or a whole head would stand beside the cut pieces.
 	for node in visual.find_children("*", "MeshInstance3D", true, false):
 		(node as MeshInstance3D).visible = false
 	var holder := _holder(visual, frame)
+	var held := request.held
+	held.name = "HeldCutPose"
+	holder.add_child(held)
+	var bounds := held.local_bounds
+	var pending := PendingCut.new()
+	pending.request = request
+	pending.install_halves = _install_halves
+	pending.held = held
+	pending.normal = normal
+	pending.center = bounds.get_center()
+	pending.void_y = minf(-30.0, frame.origin.y - 30.0)
+	var box := BoxShape3D.new()
+	box.size = bounds.size.max(Vector3.ONE * 0.02)
+	pending.attach(holder, box, Transform3D(frame.basis, frame * pending.center))
+	_wound(visual, middle, push, damage)
+	return holder
+
+
+static func _install_halves(holder: Node3D, normal: Vector3, halves: Array,
+		elapsed: float, velocity: Vector3, last_tick: int) -> void:
+	# Both arms start at exactly the *current* held transform. Mesh, seam and
+	# lowest vertex stay in the capture's local frame throughout the transfer.
+	var frame := holder.global_transform
 	for half in 2:
-		var piece: MeshInstance3D = halves[half]
+		var piece: SeveredHead.CutMesh = halves[half]
 		if piece == null:
 			continue
 		var side := normal if half == 0 else -normal
@@ -118,54 +140,65 @@ static func _apart(visual: Node3D, skeleton: Skeleton3D, root: Vector3,
 		# cut in two falls; it does not keep standing there in two pieces.
 		_fall(arm, frame, piece, side,
 			93.0 if half == 0 else 87.0, 0.12 if half == 0 else 0.19,
-			-0.06 if half == 0 else 0.05)
-	_wound(visual, middle, push, damage)
-	return holder
+			-0.06 if half == 0 else 0.05, piece.lowest, elapsed, velocity, last_tick)
+
+
+## Only this body advances gravity before publication. Both callbacks poll on
+## the main thread; workers never retain the visual, the split or its proxy.
+class PendingCut extends SeveredHead.WorldMotion:
+	var request: SeveredHead.SideRequest
+	var install_halves: Callable
+	var held: SeveredHead.FrozenPose
+	var normal: Vector3
+	var center: Vector3
+	var void_y: float
+	var elapsed := 0.0
+	var last_tick := -1
+
+	func _physics_process(delta: float) -> void:
+		var holder := get_parent() as Node3D
+		advance(delta, 0.0)
+		elapsed += delta
+		last_tick = Engine.get_physics_frames()
+		holder.global_position = global_position - global_basis * center
+		if global_position.y < void_y:
+			holder.queue_free()
+		elif request != null:
+			_poll(holder)
+		elif at_rest():
+			queue_free()
+
+	func _process(_delta: float) -> void:
+		_poll(get_parent() as Node3D)
+
+	func _poll(holder: Node3D) -> void:
+		if holder.is_queued_for_deletion() or holder.get_parent().is_queued_for_deletion() \
+				or request == null or not request.ready():
+			return
+		var halves := request.publish()
+		request = null
+		set_process(false)
+		if halves.is_empty() or (halves[0] == null and halves[1] == null):
+			return # Keep drawing and dropping the captured body, never an empty holder.
+		install_halves.call(holder, normal, halves, elapsed, velocity, last_tick)
+		held.free()
+		set_physics_process(false)
+		queue_free()
+		holder.remove_child(self)
 
 
 ## The cut face of one half: the meat the blade went through, filled in the plane
 ## from where the piece's own triangles meet it - the outline of the section, not
 ## a box around the half, or the face is a billboard where the body used to be.
-static func _section(piece: MeshInstance3D, frame: Transform3D, side: Vector3) -> void:
+static func _section(piece: SeveredHead.CutMesh, frame: Transform3D, side: Vector3) -> void:
 	var local := frame.basis.inverse() * side
 	if local.length_squared() < 0.001:
 		return
 	local = local.normalized()
-	var points := PackedVector3Array()
-	var mesh := piece.mesh
-	for surface in mesh.get_surface_count():
-		var arrays := mesh.surface_get_arrays(surface)
-		var vertices = arrays[Mesh.ARRAY_VERTEX]
-		if vertices == null:
-			continue
-		var count: int = vertices.size()
-		var triangles: PackedInt32Array
-		var indices = arrays[Mesh.ARRAY_INDEX]
-		if indices == null:
-			triangles.resize(count)
-			for vertex in count:
-				triangles[vertex] = vertex
-		else:
-			triangles = indices
-		for corner in range(0, triangles.size() - 2, 3):
-			var a: Vector3 = vertices[triangles[corner]]
-			var b: Vector3 = vertices[triangles[corner + 1]]
-			var c: Vector3 = vertices[triangles[corner + 2]]
-			var da := local.dot(a)
-			var db := local.dot(b)
-			var dc := local.dot(c)
-			if (da > 0.0 and db > 0.0 and dc > 0.0) \
-					or (da < 0.0 and db < 0.0 and dc < 0.0):
-				continue
-			# The two edges this triangle loses to the blade, in the plane.
-			for pair in [[a, da, b, db], [b, db, c, dc], [c, dc, a, da]]:
-				var p0: Vector3 = pair[0]
-				var d0: float = pair[1]
-				var p1: Vector3 = pair[2]
-				var d1: float = pair[3]
-				if (d0 > 0.0 and d1 > 0.0) or (d0 < 0.0 and d1 < 0.0) or is_equal_approx(d0, d1):
-					continue
-				points.append(p0.lerp(p1, d0 / (d0 - d1)))
+	# Exact intersections from clipping, before the mesh is even uploaded. Never
+	# re-download each half and intersect its quantized triangles with the plane.
+	var points := piece.seam
+	piece.seam = PackedVector3Array()
 	if points.size() < 3:
 		return
 	# Order the crossings around the middle of the section and fill it with a fan.
@@ -179,25 +212,35 @@ static func _section(piece: MeshInstance3D, frame: Transform3D, side: Vector3) -
 	if axis_b.length_squared() < 0.001:
 		axis_b = Vector3.RIGHT
 	axis_b = axis_b.normalized()
-	var ordered: Array = Array(points)
-	ordered.sort_custom(func(left, right):
-		var la := atan2(left.dot(axis_a), left.dot(axis_b))
-		var ra := atan2(right.dot(axis_a), right.dot(axis_b))
-		return la < ra)
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Compute the angle once per crossing, not twice for every sort comparison.
+	var ordered: Array[Vector2] = []
+	var vertices := PackedVector3Array([centre - local * 0.02])
+	var indices := PackedInt32Array()
+	for index in points.size():
+		ordered.append(Vector2(atan2(points[index].dot(axis_a), points[index].dot(axis_b)), index))
+	ordered.sort()
 	for index in ordered.size():
-		var next: Vector3 = ordered[(index + 1) % ordered.size()]
-		for vertex in [centre, ordered[index] as Vector3, next]:
-			tool.set_normal(local)
-			tool.add_vertex(vertex - local * 0.02)
+		vertices.append(points[int(ordered[index].y)] - local * 0.02)
+		indices.append(0)
+		indices.append(index + 1)
+		indices.append((index + 1) % ordered.size() + 1)
+	var normals := PackedVector3Array()
+	normals.resize(vertices.size())
+	normals.fill(local)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var meat := StandardMaterial3D.new()
 	meat.albedo_color = Color("3a1214")
 	meat.roughness = 0.5
 	meat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var slab := MeshInstance3D.new()
 	slab.name = "CutFace"
-	slab.mesh = tool.commit()
+	slab.mesh = mesh
 	slab.material_override = meat
 	piece.add_child(slab)
 
@@ -215,7 +258,8 @@ static func _holder(visual: Node3D, frame: Transform3D) -> Node3D:
 ## through the world on physics ticks, rather than pinning every vertex to
 ## the height of a ray taken once at the cut (even if it missed the floor).
 static func _fall(holder: Node3D, frame: Transform3D, piece: MeshInstance3D,
-		force: Vector3, degrees: float, delay: float, lean: float) -> void:
+		force: Vector3, degrees: float, delay: float, lean: float, lowest: Vector3,
+		elapsed: float = 0.0, velocity: Vector3 = Vector3.ZERO, last_tick: int = -1) -> void:
 	var push := Vector3(force.x, 0.0, force.z)
 	if push.length_squared() < 0.001:
 		push = Vector3.FORWARD
@@ -227,21 +271,17 @@ static func _fall(holder: Node3D, frame: Transform3D, piece: MeshInstance3D,
 	var bounds := piece.get_aabb()
 	var fall := Topple.new()
 	fall.center = bounds.get_center()
-	fall.arm = frame.basis * (fall.center - _lowest_point(piece))
+	fall.arm = frame.basis * (fall.center - lowest)
 	fall.start_basis = frame.basis
 	fall.axis = axis
 	fall.void_y = minf(-30.0, frame.origin.y - 30.0)
+	fall.clock = elapsed - delay
+	fall.full = deg_to_rad(degrees)
+	fall.velocity = velocity
+	fall.last_tick = last_tick
 	var box := BoxShape3D.new()
 	box.size = bounds.size.max(Vector3.ONE * 0.02)
 	fall.attach(holder, box, Transform3D(frame.basis, frame * fall.center))
-	var full := deg_to_rad(degrees)
-	var tween := fall.create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
-	if delay > 0.0:
-		tween.tween_interval(delay)
-	tween.tween_property(fall, "angle", full * 0.45, 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tween.tween_property(fall, "angle", full, 0.30).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tween.tween_property(fall, "angle", full * 0.96, 0.13).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tween.tween_callback(fall.finish_turn)
 
 
 class Topple extends SeveredHead.WorldMotion:
@@ -250,15 +290,35 @@ class Topple extends SeveredHead.WorldMotion:
 	var arm := Vector3.ZERO # world offset from hinge to center at the cut
 	var start_basis := Basis.IDENTITY
 	var axis := Vector3.RIGHT
-	var angle := 0.0
+	var clock := 0.0 # Physics seconds since this half's authored release.
+	var full := 0.0
+	var last_tick := -1
 	var applied := 0.0
-	var turning := true
 	var void_y := -30.0
 
-	func finish_turn() -> void:
-		turning = false
+	# Same authored quad-in, quad-in, sine-out rock as the side chop. Sampling
+	# one physics clock means publishing a late mesh never restarts its delay.
+	func target_angle() -> float:
+		if clock < 0.0:
+			return 0.0
+		if clock < 0.20:
+			var t := clock / 0.20
+			return full * 0.45 * t * t
+		if clock < 0.50:
+			var t := (clock - 0.20) / 0.30
+			return full * (0.45 + 0.55 * t * t)
+		return full * (1.0 - 0.04 * sin(clampf((clock - 0.50) / 0.13, 0.0, 1.0) * PI * 0.5))
 
 	func _physics_process(delta: float) -> void:
+		# A physics poll can publish while the tree is dispatching this tick.
+		# The shared sweep already spent it; don't apply gravity or time twice.
+		var tick := Engine.get_physics_frames()
+		if last_tick == tick:
+			return
+		last_tick = tick
+		clock += delta
+		var angle := target_angle()
+		var blocked := false
 		var holder := get_parent() as Node3D
 		if angle != applied:
 			var next := move_toward(applied, angle, MAX_TURN_STEP)
@@ -271,33 +331,16 @@ class Topple extends SeveredHead.WorldMotion:
 			var hit := move_and_collide(swing, false, SKIN, true)
 			if hit != null and absf(hit.get_normal().y) < 0.5 and swing.dot(hit.get_normal()) < 0.0:
 				global_transform = before
+				blocked = true
 			else:
 				applied = next
 		advance(delta, 0.0)
 		holder.global_transform = Transform3D(global_basis, global_position - global_basis * center)
 		if global_position.y < void_y:
 			holder.queue_free()
-		elif not turning and at_rest():
+		elif clock >= 0.63 and (applied == angle or blocked) and at_rest():
 			set_physics_process(false)
 			queue_free() # Only the held mesh remains.
-
-
-## The piece's lowest vertex in its own frame - where it touches the floor.
-static func _lowest_point(piece: MeshInstance3D) -> Vector3:
-	var lowest := Vector3.ZERO
-	var found := false
-	var mesh := piece.mesh
-	for surface in mesh.get_surface_count():
-		var arrays := mesh.surface_get_arrays(surface)
-		var vertices = arrays[Mesh.ARRAY_VERTEX]
-		if vertices == null:
-			continue
-		for vertex in vertices.size():
-			var point: Vector3 = vertices[vertex]
-			if not found or point.y < lowest.y:
-				lowest = point
-				found = true
-	return lowest
 
 
 ## The bones that own everything above the cut: every bone whose origin is above
@@ -320,14 +363,6 @@ static func _upper_bones(skeleton: Skeleton3D, cut_y: float) -> Dictionary:
 				owned[index] = true
 				changed = true
 	return owned
-
-
-static func _tag(skeleton: Skeleton3D, owned: Dictionary) -> String:
-	var names: Array[String] = []
-	for index in owned:
-		names.append(skeleton.get_bone_name(int(index)))
-	names.sort()
-	return ",".join(names)
 
 
 ## The corpse's stump: every bone the piece took collapses onto the cut, so the

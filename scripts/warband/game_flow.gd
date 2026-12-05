@@ -34,6 +34,7 @@ const JOIN_TIMEOUT_SECONDS := 20.0
 
 const WarbandSessionScript := preload("res://scripts/warband/warband_session.gd")
 const WarbandBannerScript := preload("res://scripts/warband/warband_banner.gd")
+const CombatWarmup = preload("res://scripts/vfx/combat_warmup.gd")
 ## Where the warband's socket lives. The flow is the one node that survives a
 ## hand-off, so it owns the session: a session created by the title screen would
 ## be freed with the title screen, and every peer would drop at the exact moment
@@ -84,6 +85,7 @@ var _door := TitleDoor.IDLE
 var _door_world: PackedScene
 var _entry_number := 0
 var _world_loading := false
+var _combat_warmup: Node3D
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -101,6 +103,8 @@ func quit_game() -> void:
 	if _quitting:
 		return
 	_quitting = true
+	if is_instance_valid(_combat_warmup):
+		_combat_warmup.queue_free()
 	var scene := get_tree().current_scene
 	if scene != null and scene.scene_file_path == WORLD_SCENE:
 		var warband := get_node("/root/Warband")
@@ -108,6 +112,11 @@ func quit_game() -> void:
 			warband.save_state()
 	_end_warband_link("quit game")
 	await get_node("/root/Audio").finish_playback()
+	# An immediate Quit can interrupt the threaded world read. Leave the
+	# resource loader alive until its owner collects the ticket; otherwise
+	# shutdown can unload the importer while it is still parsing scripts.
+	while _world_loading:
+		await get_tree().process_frame
 	get_tree().quit()
 
 ## JOIN GAME waits on the title until the host's campaign arrives.
@@ -211,6 +220,11 @@ func warm_title_world(title: Node) -> void:
 	if title != get_tree().current_scene or title.scene_file_path != TITLE_SCENE:
 		return
 	_warm_title = title
+	# A directly launched world, preview, or canceled/abandoned scene must
+	# never do a title's worth of driver linking during live play.
+	if not CombatWarmup.finished and not is_instance_valid(_combat_warmup):
+		_combat_warmup = CombatWarmup.new()
+		title.add_child(_combat_warmup)
 	title.tree_exiting.connect(_release_title_world, CONNECT_ONE_SHOT)
 	_queue_title_load()
 
@@ -284,6 +298,12 @@ func _enter_loaded_world() -> void:
 		return
 	if _warm_title != get_tree().current_scene or _warm_title.is_queued_for_deletion():
 		leave_warband()
+		return
+	# Disk preparation and renderer preparation run concurrently. Keep drawing
+	# the cancelable title if the first real driver links are still pending.
+	if is_instance_valid(_combat_warmup) and _combat_warmup.is_inside_tree():
+		if not _combat_warmup.tree_exited.is_connected(_enter_loaded_world):
+			_combat_warmup.tree_exited.connect(_enter_loaded_world, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 		return
 	var packed := _door_world
 	_door = TitleDoor.IDLE

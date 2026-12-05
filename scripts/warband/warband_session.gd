@@ -677,8 +677,10 @@ func campaign_payload() -> Dictionary:
 ## Host -> everyone. Unreliable: the next snapshot supersedes this one, and the
 ## entries were already split to fit a single datagram each.
 @rpc("authority", "call_remote", "unreliable")
-func receive_snapshot(tick: int, entries: Array) -> void:
-	if controller == null:
+func receive_snapshot(tick: int, entries: Array, field: int = 0) -> void:
+	# This datagram can overtake the reliable door receipt, or arrive late
+	# after a wipe. The next 20 Hz sample replaces it on the matching ground.
+	if controller == null or field != _pose_field():
 		return
 	_sync_local_peer()
 	# The guest's playout clock: every arrival names a tick of the host's
@@ -1847,6 +1849,10 @@ func _redress(target: WarbandState, before: Dictionary) -> void:
 				and _dressing_signature(target, merc_id) != str(before[key]):
 			controller.refresh_gear(merc_id)
 
+func _pose_field() -> int:
+	var run = world.get("roguelite") if is_instance_valid(world) else null
+	return run.pose_field() if run != null else 0
+
 ## Every body, named by the simulation tick it was stepped on - the number a
 ## guest's action names back and the host rewinds to (`arm_lag`).
 func _send_snapshots() -> void:
@@ -1859,8 +1865,9 @@ func _send_snapshots() -> void:
 		entries.append([merc_id, actor.pack_body_snapshot()])
 	if entries.is_empty():
 		return
-	for batch in NetLimits.batches(entries, [tick]):
-		_stream(func(): receive_snapshot.rpc(tick, batch), 0, true)
+	var field := _pose_field()
+	for batch in NetLimits.batches(entries, [tick, field]):
+		_stream(func(): receive_snapshot.rpc(tick, batch, field), 0, true)
 
 # --- internals: the world --------------------------------------------------
 

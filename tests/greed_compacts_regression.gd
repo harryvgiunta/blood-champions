@@ -170,6 +170,37 @@ func health_and_economy() -> void:
 	check(minimum >= run.MIN_POOL, "stacked HP costs leave a playable pool")
 	near(body.max_health, minimum, "a hit at the pool floor can neither shrink nor inflate it")
 
+## Several landed blows can pay or charge the one purse in the same step. Count
+## *observable replacements* of its sealed file, not clock time or log messages.
+## Each seal has a fresh nonce, so this also catches a rewrite of the same total.
+func purse_burst(state) -> void:
+	var expected := int(director.gold())
+	state.save_state()
+	var previous := FileAccess.get_file_as_bytes(state.save_path)
+	check(not previous.is_empty(), "pacing probe starts with a written purse")
+	var seals := 0
+	for amount: int in [3, -2, 1, -3, 8, -2]:
+		director.execute_effect(run, {"kind": "currency", "amount": amount})
+		expected += amount
+		check(int(state.credits) == expected and director.gold() == expected,
+			"the next blow or purchase sees the new balance immediately")
+		var current := FileAccess.get_file_as_bytes(state.save_path)
+		if current != previous:
+			seals += 1
+		previous = current
+	check(seals <= 1, "one combat burst rewrote the purse %d times before yielding (budget 1)" % seals)
+	# No explicit save yet: coalescing must still make the payout durable by
+	# the next completed simulation step, even with no further purse mutation.
+	await physics_frame
+	await physics_frame
+	check(int(SaveFile.read(state.save_path).get("credits", -1)) == expected,
+		"an otherwise quiet purse still autosaves the completed burst")
+	# A save pressed inside the next burst is a fence, not another dirty flag.
+	director.execute_effect(run, {"kind": "currency", "amount": 1})
+	state.save_state()
+	check(int(SaveFile.read(state.save_path).get("credits", -1)) == expected + 1,
+		"explicit save returns with the latest balance readable, without a frame")
+
 func execute() -> void:
 	var state = root.get_node("PlayerState")
 	var warband = root.get_node("Warband")
@@ -203,6 +234,7 @@ func execute() -> void:
 		body = run.body
 		var pool := float(body.max_health)
 		if first == "glass_springs":
+			await purse_burst(state)
 			staff_inputs()
 		# Get beyond the staff soft cap's linear region before buying a trade.
 		grant("heavy_caliber", 3)

@@ -75,6 +75,26 @@ $Godot = '.\\.runtime\\godot\\Godot_v4.7.2-stable_win64_console.exe'
 & $Godot --headless --path . --script res://tests/devil_mobs_regression.gd
 ```
 
+The four **fitted** devil skins also have an immutable CPU-side cut table,
+`assets/vfx/sever_inputs.res`. After changing a fitted GLB or its import settings,
+regenerate it with `& $Godot --path . --rendering-method gl_compatibility --script res://tools/bake_sever_inputs.gd`.
+It contains bind-space material surfaces, nonzero skin influences and head-owned
+indices, not preposed corpses. Other rigs and runtime props use their own mesh data.
+On an overhead kill the first visible frame is the full rigid mesh frozen from
+that victim's lethal pose. During the authored pause before the halves tip,
+workers clip those same packed vertices; the main thread publishes the caps and
+continues the falls without waiting on unfinished work. Head and side chops
+publish their owned triangles synchronously.
+Use `tests/lethal_contact_probe.gd` with a renderer and one fresh process per
+route (`head`, `horizontal`, `overhead`). For a gameplay gate, point `APPDATA`
+and `BC_LETHAL_PROFILE` at the same disposable profile directory, then run
+`& $Godot --path . --resolution 640x360 --disable-vsync --max-fps 60 --script res://tests/lethal_contact_probe.gd -- overhead --title-ready --budget-ms 16.67`.
+This presses Play, keeps the seated world running, checks the whole same-tick
+pair and measures the subsequent active frames through publication and rest.
+Omit `--title-ready` and the budget for a direct cold diagnostic (also pays for
+first-draw assets normally prepared at the title). `sever_geometry_regression.gd`
+checks posed attributes and the cut plane; `corpse_regression.gd` checks held physics.
+
 ## Shipped budgets
 
 Heights and footprints are measured from the imported GLB. The head zone is a
@@ -189,7 +209,7 @@ runtime carries only values glTF cannot express.
 - `PROFILES` carries a per-mob `"blood"` scale (spawn 0.55, succubus 0.95,
   goat 1.05, gargoyle 1.20, beast 1.35) that sizes the soak, the floor
   spatter and the death pool. A lethal hit adds a growing pool plus two
-  draining lobes under the falling body; pools live for `BloodFx.POOL_LIFETIME`
+  draining lobes under the falling body; pools live for `blood_palette.gd`'s `POOL_LIFETIME`
   (300 s, the same clock as the corpse) in their own 60-pool budget, so the
   60-second spatter recycling never erases them.
 - These mobs fight with natural weapons, so `blood_weapon_anchor()` is absent

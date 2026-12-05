@@ -6,7 +6,20 @@ const Atelier := preload("res://scripts/vfx/atelier.gd")
 const PAINT := preload("res://scripts/vfx/schools/infernal_rites.gdshader")
 const EARTH := preload("res://scripts/vfx/schools/infernal_rites_floor.gdshader")
 const FUME := preload("res://scripts/vfx/schools/infernal_rites_fume.gdshader")
-static var _pages: Dictionary = {}
+# Each pair holds the core and its separate fume skin. The slag gouge stands alone.
+const PAGES := {
+	"projectile": [&"infernal/tell/projectile", &"infernal/tell/projectile/fume"],
+	"hazard": [&"infernal/tell/hazard", &"infernal/tell/hazard/fume"],
+	"cone": [&"infernal/tell/cone", &"infernal/tell/cone/fume"],
+	"beam": [&"infernal/tell/beam", &"infernal/tell/beam/fume"],
+	"flight": [&"infernal/flight", &"infernal/flight/fume"],
+	"shaft": [&"infernal/shaft", &"infernal/shaft/fume"],
+	"contact": [&"infernal/contact"],
+	"rain": [&"infernal/rain", &"infernal/rain/fume"],
+	"impact": [&"infernal/impact", &"infernal/impact/fume"],
+}
+# Full aperture in degrees, as booked by DemonFire.SPELLS on host and mirror.
+const BREATH_PAGES := {50: [&"infernal/breath/50", &"infernal/breath/50/fume"]}
 static var _canvas: PlaneMesh
 static var _steady: Dictionary = {}
 
@@ -212,27 +225,28 @@ static func _gouge(b: Atelier.Pen) -> void:
 
 
 static func _page(key: String, fume := false, half_arc := 0.0) -> ArrayMesh:
-	var cache_key := "%s/%s/%s" % [key, fume, half_arc]
-	if not _pages.has(cache_key):
-		var b := Atelier.Pen.new()
-		match key:
-			"breath":
-				# A compact, dark cuff of entrained grit stays at the mouth while
-				# the hot centre outruns it. Its root sits inside the foot slack.
-				var girth := 0.024 if fume else 0.019
-				_sac(b, Vector3(0, 1.09, -0.006), Vector3(0, 0.06, -0.106), Vector3.RIGHT * girth,
-					Vector3.UP * (girth * 8.0), Vector3(0.004, 0.033, -0.016), 0.17, 0.46, KilnPart.THROAT)
-				if fume:
-					_entrained(b, half_arc)
-				else:
-					_jet(b, half_arc)
-			"rain": _rain(b, fume)
-			"impact": _surge(b, fume)
-			"shaft": _ray_skin(b, fume)
-			"contact": _gouge(b)
-			_: _gather(b, key, fume)
-		_pages[cache_key] = b.finish()
-	return _pages[cache_key]
+	if key == "breath":
+		return Atelier.mesh(BREATH_PAGES[roundi(rad_to_deg(half_arc) * 2.0)][int(fume)])
+	return Atelier.mesh(PAGES[key][int(fume)])
+
+
+static func _draw(b: Atelier.Pen, key: String, fume: bool, half_arc: float) -> void:
+	match key:
+		"breath":
+			# A compact, dark cuff of entrained grit stays at the mouth while
+			# the hot centre outruns it. Its root sits inside the foot slack.
+			var girth := 0.024 if fume else 0.019
+			_sac(b, Vector3(0, 1.09, -0.006), Vector3(0, 0.06, -0.106), Vector3.RIGHT * girth,
+				Vector3.UP * (girth * 8.0), Vector3(0.004, 0.033, -0.016), 0.17, 0.46, KilnPart.THROAT)
+			if fume:
+				_entrained(b, half_arc)
+			else:
+				_jet(b, half_arc)
+		"rain": _rain(b, fume)
+		"impact": _surge(b, fume)
+		"shaft": _ray_skin(b, fume)
+		"contact": _gouge(b)
+		_: _gather(b, key, fume)
 
 
 static func _paint(shader: Shader) -> ShaderMaterial:

@@ -1,4 +1,5 @@
-extends RefCounted
+class_name CaveFloor
+extends Resource
 ## The Weeping Hollow's floor as a surface: the ground the party walks on.
 ##
 ## The plan (`cave_plan.gd`) says where the floor is; this says how high it is.
@@ -29,6 +30,9 @@ extends RefCounted
 ## the crowd's posts the plan keeps clear.
 
 const Layout = preload("res://scripts/world/cave_plan.gd")
+const FloorData = preload("res://scripts/world/cave_floor_data.gd")
+const FLOOR_DIR := "res://assets/world/cave/floors"
+const FIELD_PATH := "res://assets/world/cave/hollow_field.res"
 
 ## The grid the floor is drawn and collided on, in metres. Every shape the field
 ## carries is metres across, and the ground a body is stopped by is the very
@@ -78,16 +82,16 @@ const AMOUNT := 5
 const SQUARE := 6
 enum { PIT, HUMP, PAD }
 
-static var _hills: FastNoiseLite = null
-static var _knobs: FastNoiseLite = null
-## Bucket point -> the features a height there has to read.
-static var _features: Dictionary = {}
-static var _pads: Dictionary = {}
-## Pads waiting for their ground to be read (`_file_pads`).
-static var _level: Array = []
-static var _grids: Dictionary = {}
-static var _meshes: Dictionary = {}
-static var _contact_shapes: Dictionary[int, Array] = {}
+var _hills := _noise(9109, 0.055, 2)
+var _knobs := _noise(9133, 0.31, 2)
+## The complete sparse, ordered field. No room clipping: neighbours and points
+## outside the plan read the very same buckets as in the source recipe.
+@export_storage var features: Dictionary = {}
+@export_storage var pads: Dictionary = {}
+## Transient scratch used only while baking the field.
+var _level: Array = []
+static var _field: CaveFloor
+static var _rooms: Dictionary[int, FloorData] = {}
 static var _lows: Dictionary = {}
 
 
@@ -97,10 +101,15 @@ static var _lows: Dictionary = {}
 ## minus the plan's fall, plus whatever the floor does there. This is the one
 ## height everything that stands, walks or grows below asks for.
 static func height(x: float, z: float) -> float:
-	_build()
+	if _field == null:
+		_field = load(FIELD_PATH) as CaveFloor
+	return _field.sample(x, z)
+
+
+func sample(x: float, z: float) -> float:
 	var h := _base(x, z)
 	var cell := Vector2i(floori(x / BUCKET), floori(z / BUCKET))
-	var pits = _features.get(cell)
+	var pits = features.get(cell)
 	if pits != null:
 		for f in pits:
 			var t := _reach(f, x, z)
@@ -108,9 +117,9 @@ static func height(x: float, z: float) -> float:
 				var edge := 1.0 - t * t
 				var amount := edge * edge * float(f[AMOUNT])
 				h += -amount if int(f[KIND]) == PIT else amount
-	var pads = _pads.get(cell)
-	if pads != null:
-		for f in pads:
+	var levels = pads.get(cell)
+	if levels != null:
+		for f in levels:
 			var t := _reach(f, x, z)
 			if t < 1.0:
 				h = lerpf(h, float(f[AMOUNT]), 1.0 - smoothstep(PAD_RIM, 1.0, t))
@@ -145,12 +154,45 @@ static func low(index: int) -> float:
 
 # --- the drawn and collided floor -----------------------------------------------
 
-## A room's floor as one mesh, in the cave's frame, facing up. Built on first ask
-## and kept: every descent after the first draws the same ground.
+## Both accessors share the selected chamber resource. Only the caller binds
+## materials, bodies and the transform into the room instance's frame.
 static func mesh(index: int) -> ArrayMesh:
-	if _meshes.has(index):
-		return _meshes[index]
+	return _room_data(index).mesh
+
+
+static func collision(index: int) -> Array[ConcavePolygonShape3D]:
+	return _room_data(index).tiles
+
+
+static func floor_path(id: String) -> String:
+	return FLOOR_DIR.path_join(id + ".res")
+
+
+static func _room_data(index: int) -> FloorData:
+	if not _rooms.has(index):
+		var id := str(Layout.ROOMS[index].id)
+		var path := floor_path(id)
+		if ResourceLoader.exists(path) or Layout.has_baked_skin(id):
+			_rooms[index] = load(path) as FloorData
+		else:
+			# Open passages outside the fightable pool have no geometry bake.
+			if _field == null:
+				_field = load(FIELD_PATH) as CaveFloor
+			_rooms[index] = _field.bake_room(index)
+	return _rooms[index]
+
+
+## Source path, independent of the runtime resource cache. Both native assets
+## use one transient grid (including the last, possibly short, cells).
+func bake_room(index: int) -> FloorData:
 	var grid := _grid(index)
+	var data := FloorData.new()
+	data.mesh = _make_mesh(grid)
+	data.tiles = _make_tiles(grid)
+	return data
+
+
+static func _make_mesh(grid: Dictionary) -> ArrayMesh:
 	var points: PackedVector3Array = grid["points"]
 	var cols := int(grid["cols"])
 	var rows := int(grid["rows"])
@@ -183,7 +225,6 @@ static func mesh(index: int) -> ArrayMesh:
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var made := ArrayMesh.new()
 	made.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	_meshes[index] = made
 	return made
 
 
@@ -191,10 +232,7 @@ static func mesh(index: int) -> ArrayMesh:
 ## cells, not vertices: neighbours read their common edge from the same grid,
 ## including the last, possibly short, cell. The two triples are mesh()'s
 ## indices in the same clockwise order, still in the plan's coordinate frame.
-static func collision(index: int) -> Array[ConcavePolygonShape3D]:
-	if _contact_shapes.has(index):
-		return _contact_shapes[index]
-	var grid := _grid(index)
+static func _make_tiles(grid: Dictionary) -> Array[ConcavePolygonShape3D]:
 	var points: PackedVector3Array = grid.points
 	var rows: int = grid.rows
 	var cells_x: int = grid.cols - 1
@@ -221,7 +259,6 @@ static func collision(index: int) -> Array[ConcavePolygonShape3D]:
 			var shape := ConcavePolygonShape3D.new()
 			shape.set_faces(faces)
 			chunks.append(shape)
-	_contact_shapes[index] = chunks
 	return chunks
 
 
@@ -229,9 +266,7 @@ static func collision(index: int) -> Array[ConcavePolygonShape3D]:
 ## column-major. z runs *down* the rows: `dv` is -z, so `du.cross(dv)` turns up
 ## and the faces are wound the way `_sheet` winds them in `cave_rock.gd` - the
 ## floor is looked at from above, the roof from below.
-static func _grid(index: int) -> Dictionary:
-	if _grids.has(index):
-		return _grids[index]
+func _grid(index: int) -> Dictionary:
 	var rect: Rect2 = Layout.ROOMS[index]["rect"]
 	var xs := _axis(rect.position.x, rect.end.x)
 	var zs := _axis(rect.position.y, rect.end.y)
@@ -242,10 +277,8 @@ static func _grid(index: int) -> Dictionary:
 	points.resize(cols * rows)
 	for i in cols:
 		for j in rows:
-			points[i * rows + j] = Vector3(xs[i], height(xs[i], zs[j]), zs[j])
-	var grid := {"points": points, "cols": cols, "rows": rows}
-	_grids[index] = grid
-	return grid
+			points[i * rows + j] = Vector3(xs[i], sample(xs[i], zs[j]), zs[j])
+	return {"points": points, "cols": cols, "rows": rows}
 
 
 ## The columns of a room's floor: its own two edges exactly, and the floor's grid
@@ -266,7 +299,7 @@ static func _axis(from: float, to: float) -> PackedFloat32Array:
 
 ## The ground before anything stands on it: the plan's fall, the broad swells and
 ## the broken stone. What the pads dress and the pits and mounds add is not in it.
-static func _base(x: float, z: float) -> float:
+func _base(x: float, z: float) -> float:
 	return Layout.descent(x, z) + HILL * _hills.get_noise_2d(x, z) + KNOB * _knobs.get_noise_2d(x, z)
 
 
@@ -280,14 +313,9 @@ static func _reach(f: Array, x: float, z: float) -> float:
 	return sqrt(dx * dx + dz * dz)
 
 
-static func _build() -> void:
-	if _hills != null:
-		return
-	_hills = _noise(9109, 0.055, 2)
-	_knobs = _noise(9133, 0.31, 2)
-	_features.clear()
-	_pads.clear()
-	_level.clear()
+## Offline source. Never consult the serialized field, chamber or den posts:
+## changing the plan and rebaking cannot copy stale data back into the bake.
+func bake_field() -> void:
 	# Temporary broad phase for basin rejection, not part of the height field.
 	var keep := {}
 	_place_pads()
@@ -302,7 +330,7 @@ static func _build() -> void:
 
 ## Everything the plan stands on the floor is dressed flat: a shaft's ring and its
 ## rope, every light and prop with a footprint, and a pool's pan.
-static func _place_pads() -> void:
+func _place_pads() -> void:
 	for entry in Layout.LANDINGS:
 		var centre: Vector3 = entry["centre"]
 		_pad(Vector2(centre.x, centre.z), Vector2(4.2, 4.2), 0.0, false)
@@ -333,8 +361,10 @@ static func _place_pads() -> void:
 ## What no basin may swallow: the posts a den's bodies stand on, and the ropes.
 static func _place_kept(keep: Dictionary) -> void:
 	for den in Layout.DENS:
-		for post in Layout.den_members(den):
+		for post in den.members:
 			var at: Vector3 = post["at"]
+			_keep_clear(keep, Vector2(at.x, at.z), KEEP_CLEAR)
+		for at in Layout.bake_extra_posts(den):
 			_keep_clear(keep, Vector2(at.x, at.z), KEEP_CLEAR)
 	for entry in Layout.LANDINGS:
 		var rope: Vector3 = entry["rope"]
@@ -343,7 +373,7 @@ static func _place_kept(keep: Dictionary) -> void:
 
 ## The basins and the mounds over one room's floor: half of them hollow, none of
 ## them under a den's post, a rope, a landing, a light or a prop.
-static func _scatter(index: int, keep: Dictionary) -> void:
+func _scatter(index: int, keep: Dictionary) -> void:
 	var room: Dictionary = Layout.ROOMS[index]
 	var rect: Rect2 = room["rect"]
 	var inner := rect.grow(-1.7)
@@ -364,7 +394,7 @@ static func _scatter(index: int, keep: Dictionary) -> void:
 		if reach < 1.1 or not _open_for(keep, p, reach):
 			continue
 		var hollow := rng.randf() < 0.62
-		_add(_features, [PIT if hollow else HUMP, p.x, p.y, reach, reach,
+		_add(features, [PIT if hollow else HUMP, p.x, p.y, reach, reach,
 			deep if hollow else minf(deep * 0.66, HUMP_HIGH), 0])
 
 
@@ -386,20 +416,20 @@ static func _open_for(keep: Dictionary, p: Vector2, reach: float) -> bool:
 
 ## A pad the floor is to be dressed with, filed once the ground it dresses to is
 ## known (`_file_pads`).
-static func _pad(p: Vector2, reach: Vector2, drop: float, square: bool) -> void:
+func _pad(p: Vector2, reach: Vector2, drop: float, square: bool) -> void:
 	_level.append([p, Vector2(maxf(reach.x, 0.6), maxf(reach.y, 0.6)), drop, square])
 
 
 ## File every pad at the height of the ground under its own middle, `drop` under
 ## it: a pool's pan is cut below the floor round it, everything else is dressed to
 ## the floor itself.
-static func _file_pads(keep: Dictionary) -> void:
+func _file_pads(keep: Dictionary) -> void:
 	for entry in _level:
 		var p: Vector2 = entry[0]
 		var reach: Vector2 = entry[1]
 		var f := [PAD, p.x, p.y, reach.x, reach.y, _base(p.x, p.y) - float(entry[2]),
 			1 if bool(entry[3]) else 0]
-		_add(_pads, f)
+		_add(pads, f)
 		_keep_clear(keep, p, maxf(reach.x, reach.y), 0.8)
 	_level.clear()
 

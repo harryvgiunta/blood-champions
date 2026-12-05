@@ -712,6 +712,7 @@ static var _cols := ceili(BOUNDS.size.x / CELL)
 static var _rows := ceili(BOUNDS.size.y / CELL)
 static var _doors: Array = []
 static var _room_doors: Array = []
+static var _openings: Dictionary[int, Array] = {}
 ## `den id -> den_members()`, built on first ask.
 static var _crowds: Dictionary = {}
 
@@ -848,9 +849,8 @@ static func _narrow(gaps: PackedFloat32Array, spots: Array[Vector2], at: Vector3
 ## own chamber (`cave_room.gd`), which builds one room of it and nothing else.
 static func crowd_keep_out(index: int) -> Array:
 	var out: Array = []
-	var list := doors()
-	for door_index in doors_of(index):
-		out.append([list[door_index]["mid"], CROWD_DOOR])
+	for opening: Dictionary in room_openings(index):
+		out.append([opening["mid"], CROWD_DOOR])
 	var room_id := str(ROOMS[index]["id"])
 	for spec in LIGHTS + PROPS:
 		if str(spec["room"]) != room_id or OVERHEAD_PROPS.has(str(spec["kind"])):
@@ -932,6 +932,25 @@ static func lattice(x: int, z: int) -> Vector2:
 
 
 # --- the ways between rooms ------------------------------------------------------
+
+## Only this chamber's neighbours. In doors() a room first meets each lower
+## index as `b`, then each higher one as `a`: preserve that order and argument
+## order exactly, since each opening advances the sealed rubble RNG.
+static func room_openings(index: int) -> Array:
+	if _openings.has(index):
+		return _openings[index]
+	var out: Array = []
+	for other in ROOMS.size():
+		if other == index:
+			continue
+		var a := mini(index, other)
+		var b := maxi(index, other)
+		var opening := _opening(ROOMS[a]["rect"], ROOMS[b]["rect"])
+		if not opening.is_empty():
+			out.append(opening)
+	_openings[index] = out
+	return out
+
 
 ## One entry per pair of rooms that share an edge: `{a, b, mid, width}`, `mid` the
 ## middle of the opening (cave-local x/z) and `width` its length in metres.

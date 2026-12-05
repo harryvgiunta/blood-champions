@@ -156,12 +156,21 @@ func candidates(tick: int) -> Array:
 
 ## Swept blade against a historical capsule.
 func segment_hits(instance_id: int, tick: int, from: Vector3, to: Vector3, thickness: float) -> bool:
-	var capsule := capsule_at(instance_id,tick)
-	if capsule.is_empty():
+	var frame := frame_for(tick)
+	if frame.is_empty():
 		return false
+	var row := _index_of(frame,instance_id)
+	return row >= 0 and segment_hits_row(frame,row,from,to,thickness)
+
+
+## Sweeps already have the row from iterating frame.nodes. Use its matching
+## recorded geometry directly; neither the tick nor the body needs a search.
+func segment_hits_row(frame: Dictionary, row: int, from: Vector3, to: Vector3, thickness: float) -> bool:
 	tests += 1
-	var reach := float(capsule.radius) + maxf(thickness,0.0)
-	var points := Geometry3D.get_closest_points_between_segments(from,to,capsule.a,capsule.b)
+	var centre: Vector3 = frame.pos[row] + frame.offset[row]
+	var axis := Vector3.UP * float(frame.axis[row])
+	var reach := float(frame.radius[row]) + maxf(thickness,0.0)
+	var points := Geometry3D.get_closest_points_between_segments(from,to,centre-axis,centre+axis)
 	var hit := points.size() == 2 and points[0].distance_to(points[1]) <= reach
 	if hit:
 		accepts += 1
@@ -170,12 +179,19 @@ func segment_hits(instance_id: int, tick: int, from: Vector3, to: Vector3, thick
 
 ## Radial skill or blast against a historical capsule.
 func sphere_hits(instance_id: int, tick: int, centre: Vector3, radius: float) -> bool:
-	var capsule := capsule_at(instance_id,tick)
-	if capsule.is_empty():
+	var frame := frame_for(tick)
+	if frame.is_empty():
 		return false
+	var row := _index_of(frame,instance_id)
+	return row >= 0 and sphere_hits_row(frame,row,centre,radius)
+
+
+func sphere_hits_row(frame: Dictionary, row: int, centre: Vector3, radius: float) -> bool:
 	tests += 1
-	var point := Geometry3D.get_closest_point_to_segment(centre,capsule.a,capsule.b)
-	var hit := point.distance_to(centre) <= float(capsule.radius) + radius
+	var origin: Vector3 = frame.pos[row] + frame.offset[row]
+	var axis := Vector3.UP * float(frame.axis[row])
+	var point := Geometry3D.get_closest_point_to_segment(centre,origin-axis,origin+axis)
+	var hit := point.distance_to(centre) <= float(frame.radius[row]) + radius
 	if hit:
 		accepts += 1
 	return hit

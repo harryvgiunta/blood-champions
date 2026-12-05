@@ -2,11 +2,10 @@ extends RefCounted
 ## Only the completed dose dresses the patient. The channel's roll and bottle
 ## stay in Archer's right-hand socket; neither is instantiated here.
 
+const Atelier := preload("res://scripts/vfx/atelier.gd")
 const SURFACE := preload("res://scripts/vfx/schools/apothecary.gdshader")
 const Armor := preload("res://scripts/armor_data.gd")
 const WIND := 2.42 * TAU
-static var _linen: ArrayMesh
-static var _cordial: ArrayMesh
 
 
 static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: String,
@@ -20,7 +19,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	piece.linen = id == "bandage"
 	piece.name = "CinchLinen" if piece.linen else "LastSwallow"
 	piece.rig = rig
-	piece.mesh = _binding() if piece.linen else _last_sip()
+	piece.mesh = Atelier.mesh(&"apothecary/linen" if piece.linen else &"apothecary/cordial")
 	piece.ink = ShaderMaterial.new()
 	piece.ink.shader = SURFACE
 	piece.material_override = piece.ink
@@ -34,8 +33,6 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 ## laps the preceding turn. A raised return on each selvedge, an asymmetric
 ## compression crease and the cut end all have side walls, even edge-on.
 static func _binding() -> ArrayMesh:
-	if _linen != null:
-		return _linen
 	var s := SurfaceTool.new()
 	s.begin(Mesh.PRIMITIVE_TRIANGLES)
 	const STATIONS := 112
@@ -68,8 +65,7 @@ static func _binding() -> ArrayMesh:
 		_quad(s, k, k + 1, stride - k - 2, stride - k - 1)
 		_quad(s, end + k, end + stride - k - 1, end + stride - k - 2, end + k + 1)
 	s.generate_normals()
-	_linen = s.commit()
-	return _linen
+	return s.commit()
 
 
 static func _quad(s: SurfaceTool, a: int, b: int, c: int, d: int) -> void:
@@ -84,8 +80,6 @@ static func _quad(s: SurfaceTool, a: int, b: int, c: int, d: int) -> void:
 ## A shallow, lopsided spoon of cordial: rolled contact lip, concave surface
 ## and heavier hanging belly. The 17 mm lip matches HealingPotion's neck.
 static func _last_sip() -> ArrayMesh:
-	if _cordial != null:
-		return _cordial
 	var s := SurfaceTool.new()
 	s.begin(Mesh.PRIMITIVE_TRIANGLES)
 	const PROFILE := [Vector2(0.000, -0.011), Vector2(0.006, -0.010), Vector2(0.014, -0.006),
@@ -112,8 +106,7 @@ static func _last_sip() -> ArrayMesh:
 					s.add_index(b0 + SECTORS)
 					s.add_index(a0 + SECTORS)
 	s.generate_normals()
-	_cordial = s.commit()
-	return _cordial
+	return s.commit()
 
 
 class Dressing extends MeshInstance3D:

@@ -422,15 +422,16 @@ func _portal_rows(meta) -> void:
 	_row("%s   ·   %d banked keys" % [record, int(meta.keys)], GOOD, 28)
 	var world = town.get("host") if town != null else null
 	var director = world.get("roguelite") if world != null else null
-	var busy := director != null and bool(director.is_running())
-	var depart := _button("Enter the Briarwood", BRASS, _start_run, busy)
+	var loading := director != null and bool(director.is_preparing())
+	var busy := loading or (director != null and bool(director.is_running()))
+	var depart := _button("Opening the gate…" if loading else "Enter the Briarwood", BRASS, _start_run, busy)
 	depart.name = "Depart"
 	depart.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	depart.theme_type_variation = &"PrimaryButton"
 	depart.remove_theme_color_override("font_color")
 	if not busy:
 		depart.grab_focus()
-	if busy:
+	if busy and not loading:
 		_row("A run is already live.", BLOOD, 24)
 
 
@@ -441,7 +442,7 @@ func _start_run() -> void:
 	var director = world.get("roguelite")
 	if director == null:
 		return
-	var result: Dictionary = director.start_run()
+	var result: Dictionary = director.request_start_run()
 	_message.text = str(result.get("message", ""))
 	_message.add_theme_color_override("font_color",
 		GOOD if bool(result.get("ok", false)) else BLOOD)

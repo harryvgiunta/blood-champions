@@ -97,6 +97,7 @@ func run() -> void:
 	await frame_tick_checks()
 	await prediction_checks()
 	await lag_history_checks()
+	lag_sweep_work_checks()
 	await lag_window_checks()
 	datagram_checks()
 
@@ -503,6 +504,43 @@ func prediction_checks() -> void:
 
 
 # --- 4. the rewind ---------------------------------------------------------
+
+## Count real history selections, not elapsed time. All geometry, including
+## the lookup that this counter observes, still comes from the shipped history.
+class SweepHistory extends LagCompensation:
+	var selections := 0
+
+	func frame_for(tick: int) -> Dictionary:
+		selections += 1
+		return super(tick)
+
+
+func lag_sweep_work_checks() -> void:
+	var saved = controller.lag_history
+	var history := SweepHistory.new()
+	var caster = bodies[0]
+	var target = bodies[2]
+	var now: int = controller.sim_tick()
+	# Only the older frame has a target under the blast. The other bodies
+	# are real candidates too, but looking them up must not rescan the history.
+	var current: Vector3 = target.global_position
+	target.global_position = Vector3(20.0, 0.1, 0.0)
+	var centre: Vector3 = target.get_aim_position()
+	history.record(now - 1, bodies)
+	target.global_position = current
+	history.record(now, bodies)
+	controller.lag_history = history
+	controller.arm_lag(caster, -1)
+	check(caster.combat.ability_blast(centre, 0.75, 0.0, 0.0) == 0 and history.selections == 0,
+		"a host-local blast misses the old pose without consulting history")
+	controller.arm_lag(caster, now - 1)
+	check(caster.combat.ability_blast(centre, 0.75, 0.0, 0.0) == 1,
+		"the same guest blast hits exactly the body in its historical footprint")
+	check(history.selections <= 1,
+		"one guest blast selects its historical frame at most once (%d selections)" % history.selections)
+	controller.lag_history = saved
+	controller.arm_lag(caster, -1)
+
 
 func lag_history_checks() -> void:
 	var history = LagCompensation.new()

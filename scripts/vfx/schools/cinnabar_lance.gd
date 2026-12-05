@@ -7,6 +7,8 @@ const Glass = preload("res://scripts/world/shaders/cinnabar_lance.gdshader")
 enum Beat { GATHER, RELEASE, FLIGHT, CONTACT, WALL, BURST }
 const BEATS := {&"gather": Beat.GATHER, &"release": Beat.RELEASE, &"flight": Beat.FLIGHT,
 	&"contact": Beat.CONTACT, &"wall": Beat.WALL, &"burst": Beat.BURST}
+const PAGES := [&"cinnabar_lance/body", &"cinnabar_lance/release", &"cinnabar_lance/body",
+	&"cinnabar_lance/contact", &"cinnabar_lance/wall", &"cinnabar_lance/burst"]
 
 # Sweep the shoulder to one side of the solved point: from the nock the
 # two don't eclipse one another. The raised cheek is part of the same nib.
@@ -24,10 +26,7 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	if not BEATS.has(stage):
 		return driven
 	var beat: int = BEATS[stage]
-	if beat == Beat.GATHER or beat == Beat.FLIGHT:
-		node.mesh = Atelier.mesh(&"cinnabar_lance/body", _body)
-	else:
-		node.mesh = Atelier.mesh(StringName("cinnabar_lance/" + String(stage)), _draw.bind(beat))
+	node.mesh = Atelier.mesh(PAGES[beat])
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Only the drawn threads stir on TIME. Never give the driver a shared
 	# material to mutate, or move the point off the projectile's solve.

@@ -1,6 +1,7 @@
 extends RefCounted
-## One immutable conductor mesh for this receipt (including its forks and contact
-## beads). The shader opens it in order; it never has to rebuild a moving mesh.
+## One conductor mesh per receipt: contact positions determine even the vertex
+## count and fork placement, so no fixed bank page or endpoint cache fits it.
+## Once solved, the shader opens it in order without rebuilding the mesh.
 const INK := preload("res://scripts/vfx/proc_discharge.gdshader")
 const MAX_LINKS := 9 # Blood Arc: 3 + its six stacks.
 const HOP_SECONDS := 0.055

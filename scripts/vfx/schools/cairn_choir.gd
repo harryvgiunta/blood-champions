@@ -38,14 +38,14 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 		# quartz tongues stays at the received hand; no imaginary floor mark.
 		mat.set_shader_parameter(&"grip_only", true)
 		var at := Pose.blade_frame(rig, forward)
-		var accent := Atelier.flash(parent, at, Atelier.mesh(&"cairn_choir/clapper", _clapper), mat,
+		var accent := Atelier.flash(parent, at, Atelier.mesh(&"cairn_choir/clapper"), mat,
 			.23 if index == 0 else .36)
 		accent.custom_aabb = AABB(Vector3(-.52,-.40,-.62), Vector3(1.04,.98,1.12))
 		return
 	var at := Pose.floor_frame(rig, forward)
 	var scale_xz := radius / BOOKED_RADIUS
 	at = at.scaled_local(Vector3(scale_xz, 1.0, scale_xz))
-	var bed := Atelier.flash(parent, at, Atelier.mesh(&"cairn_choir/slate_rows", _rows), mat,
+	var bed := Atelier.flash(parent, at, Atelier.mesh(&"cairn_choir/slate_rows"), mat,
 		.25 if index == 0 else .58)
 	bed.custom_aabb = AABB(Vector3(-2.22,-.68,-2.22), Vector3(4.44,1.58,4.44))
 

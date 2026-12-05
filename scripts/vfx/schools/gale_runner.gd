@@ -2,10 +2,10 @@ extends RefCounted
 ## The dust follows displaced ground, not the dash heading or intended speed.
 ## One cached skin bends over the last few metres; the two foot scuffs stay put.
 
+const Atelier := preload("res://scripts/vfx/atelier.gd")
 const INK = preload("res://scripts/vfx/schools/gale_runner.gdshader")
 const KNOTS := 12
 const STEP := 0.24
-static var _skins: Dictionary = {}
 
 
 static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: String,
@@ -16,15 +16,12 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	if not is_instance_valid(rig) or not is_instance_valid(parent) or not rig.is_inside_tree():
 		return
 	var heavy := id == "charge"
-	if not _skins.has(id):
-		_skins[id] = _sculpt(heavy, false)
-		_skins[id + "_scuff"] = _sculpt(heavy, true)
 	var wake := Wake.new()
 	wake.name = "PressureBow" if heavy else "HeelSlipstream"
 	wake.top_level = true
 	wake.visible = false
-	wake.mesh = _skins[id]
-	wake.scuff = _skins[id + "_scuff"]
+	wake.mesh = Atelier.mesh(&"gale_runner/charge" if heavy else &"gale_runner/dash")
+	wake.scuff = Atelier.mesh(&"gale_runner/charge_scuff" if heavy else &"gale_runner/dash_scuff")
 	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	wake.custom_aabb = AABB(Vector3(-3.5, -3.0, -3.5), Vector3(7.0, 7.0, 7.0))
 	wake.ink = ShaderMaterial.new()

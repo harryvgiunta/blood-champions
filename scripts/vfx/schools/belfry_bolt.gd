@@ -37,7 +37,7 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 		line = tip.direction_to(aim)
 	var up := Vector3.BACK if absf(line.y) > 0.99 else Vector3.UP
 	var pose := Transform3D(Basis.looking_at(line, up), seat.lerp(tip, 0.26))
-	var mark := Atelier.flash(parent, pose, Atelier.mesh(&"belfry_bolt/mouth", _mouth), _paint(), STOCK_LIFE)
+	var mark := Atelier.flash(parent, pose, Atelier.mesh(&"belfry_bolt/mouth"), _paint(), STOCK_LIFE)
 	mark.custom_aabb = mark.mesh.get_aabb().grow(0.28)
 
 
@@ -53,7 +53,7 @@ static func flight(arrow: Node3D, id: String, index: int) -> void:
 	arrow.set_meta(RECEIPT, true)
 	var shoes := Shoes.new()
 	shoes.name = &"BelfryCompressionShoes"
-	shoes.mesh = Atelier.mesh(&"belfry_bolt/shoes", _shoes)
+	shoes.mesh = Atelier.mesh(&"belfry_bolt/shoes")
 	shoes.custom_aabb = shoes.mesh.get_aabb().grow(0.16)
 	shoes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := _paint()

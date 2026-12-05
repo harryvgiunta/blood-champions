@@ -49,11 +49,12 @@ already on disk:
 1. A running session rewrites its marker with a fresh beat every sample.
 2. A clean exit writes a `session_end` record and the same marker with
    `"clean": true`.
-3. Every launch (and every 60 s) scans the other session markers. A marker that
-   is not clean, has no companion `.reported.json`, and is not the current
-   session is investigated.
-4. An OS process table (`tasklist` on Windows, `ps` on Unix) is read once for the
-   scan. Godot's own `OS.is_process_running` only answers for processes created
+3. Launch scans the other session markers before the title displays crash reports.
+   During play the minute scan runs on a low-priority worker. Only a completed
+   report is published to the main thread; shutdown finishes archiving before pruning.
+   An unclean, previously unreported marker from another session is investigated.
+4. An OS process table (`tasklist` on Windows, `ps` on Unix) is read at most once,
+   only for candidates with a stale heartbeat. Godot's own `OS.is_process_running` only answers for processes created
    by the same `OS` object, so it cannot see a second game instance; the process
    table is what keeps a host and a client from reporting each other. If the
    table cannot be read, the scan falls back to requiring a heartbeat older than

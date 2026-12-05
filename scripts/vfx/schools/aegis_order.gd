@@ -39,14 +39,14 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	var at := Transform3D(face.basis.scaled_local(Vector3.ONE * fit), face.origin)
 	match id:
 		"shield_shove":
-			_flash(parent, at, &"aegis/piston", _piston, Stroke.PISTON, 0.34)
+			_flash(parent, at, &"aegis/piston", Stroke.PISTON, 0.34)
 		"shield_bash":
-			_flash(parent, at, &"aegis/split_boss", _split_boss, Stroke.FRACTURE, 0.42)
+			_flash(parent, at, &"aegis/split_boss", Stroke.FRACTURE, 0.42)
 		"shield_charge":
 			# The prow follows the board through actual travel, never extrudes
 			# behind it. The second receipt sheds it into the world, even on a stop.
 			var running := index == 0
-			_flash(carrier if running else parent, at, &"aegis/bow_wave", _bow_wave,
+			_flash(carrier if running else parent, at, &"aegis/bow_wave",
 				Stroke.BOW if running else Stroke.BREAKER, 0.24 if running else 0.30)
 		"shield_slam":
 			var ground := _ground(rig, heading)
@@ -58,13 +58,13 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 			ground.origin = rim - up * (rim - ground.origin).dot(up)
 			var effect: Dictionary = definition.get("effect", {})
 			ground.basis = ground.basis.scaled_local(Vector3.ONE * float(effect.get("radius", 2.9)))
-			_flash(parent, ground, &"aegis/heaving_fault", _heaving_fault, Stroke.FAULT, 0.65)
+			_flash(parent, ground, &"aegis/heaving_fault", Stroke.FAULT, 0.65)
 		"rebuke":
 			var upper := Vector3.UP.slide(face.basis.z).normalized()
 			at.origin += upper * radius * 0.80
 			# Pitch/roll of the rim sets the birth point; gravity defines the vault.
 			at.basis = facing.scaled_local(Vector3.ONE * fit)
-			_flash(parent, at, &"aegis/vault", _vault, Stroke.VAULT, 0.43)
+			_flash(parent, at, &"aegis/vault", Stroke.VAULT, 0.43)
 
 static func _ground(rig: Node3D, heading: Vector3) -> Transform3D:
 	var normal := Vector3.UP
@@ -76,11 +76,11 @@ static func _ground(rig: Node3D, heading: Vector3) -> Transform3D:
 	var up := normal.normalized() if normal.is_finite() and normal.y > 0.5 else Vector3.UP
 	return Transform3D(Basis.looking_at(heading.slide(up).normalized(), up), rig.global_position)
 
-static func _flash(host: Node3D, at: Transform3D, key: StringName, draw: Callable, stroke: Stroke, seconds: float) -> void:
+static func _flash(host: Node3D, at: Transform3D, key: StringName, stroke: Stroke, seconds: float) -> void:
 	var material := ShaderMaterial.new()
 	material.shader = Foundry
 	material.set_shader_parameter(&"stroke", stroke)
-	var mark := Atelier.flash(host, at, Atelier.mesh(key, draw), material, seconds)
+	var mark := Atelier.flash(host, at, Atelier.mesh(key), material, seconds)
 	mark.extra_cull_margin = 1.5
 
 # A short ram with a worn steel skirt and a glazed, bread-loaf-shaped pressure
