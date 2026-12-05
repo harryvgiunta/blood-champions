@@ -429,6 +429,9 @@ Hearthstead retained 3,113 village source meshes before and 12 after: sized
 rods and hoops now live only as long as the structure being assembled. A batch
 of 180 spark, flame and smoke emitters apiece used 540 quad meshes and 540
 materials before; it now uses three of each, with independent tint and scale.
+Across three matched 1280×800 faction replays against `36331df134`, median
+FPS changed by −1.4% to +0.7% depending on the area; this was a reduction in
+allocation, not a general FPS gain. [Checkpoint replays](tools/benchmarks/gtx1080-staff-flow-before.json) · [Updated replays](tools/benchmarks/gtx1080-staff-flow-after.json).
 
 The original GTX 1080 / Ryzen 9 9950X workload, with the same faction counts
 before and after, improved **1.82× in town, 2.77× in the Briarwood, 1.91× in
