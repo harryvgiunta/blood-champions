@@ -22,6 +22,14 @@ these files published up to commit a6a4d55 were distributed under CC0 1.0 and
 remain so in those copies; that dedication cannot be revoked. Every later change
 is licensed under LICENSE.md.
 
+SUPPLEMENTAL RANGER ACTIONS
+
+assets/characters/action_performances.res is a derivative AnimationLibrary for
+the shipped Ranger. Its 55 performances sample the source clips credited below,
+with newly authored body, limb and grip keys from tools/action_direction/poses/.
+tools/bake_action_performances.gd regenerates it; no additional downloads,
+meshes or source licenses. The shipped library is CC BY-NC-SA 4.0, LICENSE.md §3.
+
 CREATORS AND PRIMARY SOURCES
 
 Quaternius — Modular Character Outfits - Fantasy [Standard]
@@ -489,6 +497,13 @@ content. Runtime outputs (CC BY-NC-SA 4.0, LICENSE.md section 3):
   Hollow warden skin    28,470 tris  65 bones  0 embedded images  fit 1.1312  height 3.76 m
   Ossuary stalker skin  45,064 tris  65 bones  0 embedded images  fit 1.0260  height 2.48 m
   Gallowsroot skin      39,378 tris  65 bones  0 embedded images  fit 1.1444  height 2.90 m
+
+Watcher directional gait library (CC BY-NC-SA 4.0, LICENSE.md section 3):
+  assets/characters/watchers/watcher_locomotion.res
+  tools/bake_watcher_locomotion.gd takes the standing upper-body pose from the
+  shipped Ranger's Idle_Loop and authors three new contact-keyed skeletal gaits
+  on the same rig. No additional third-party model or motion capture. Rebuild
+  command, distances and contact windows: docs/forest-mobs.md, Watcher skins.
 
 Authored clips (60 Hz baked, in-place, stationary root):
   <Mob>_Idle / Walk / Run   loop; loop modes are applied by the runtime

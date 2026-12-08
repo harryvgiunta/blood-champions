@@ -66,9 +66,6 @@ func _on_build() -> void:
 		"thorn_stair": _sow_stair()
 		"comet_steps": _mark_falls()
 		"lantern_cages": _hang_lamps()
-	# A restored active cast still receives the release point before we solve
-	# the trajectories. Do not fire on construction.
-	_on_step(-windup, -windup)
 
 func _on_release() -> void:
 	if rite == "rime_javelins":
@@ -151,7 +148,7 @@ func _sun_step(previous: float, now: float) -> void:
 		var dir := stroke.a.direction_to(stroke.b)
 		var reached := minf(span, maxf(now, 0.0) * 65.0)
 		if now < 0.0:
-			var tension := smoothstep(-windup, 0, now)
+			var tension := smoothstep(-authored_windup, 0, now)
 			_stamp(_primary, stroke.a, _shaft(dir, span, 0.26 + 0.14 * tension))
 		elif reached > 0.001:
 			var burn := 1.0 - smoothstep(0.62, duration, now)
@@ -192,7 +189,7 @@ func _ice_step(previous: float, now: float) -> void:
 	if now >= 0.0 and not _ice_aim_set: _lock_ice()
 	for shard in _shards:
 		if now < shard.delay:
-			var lift := smoothstep(-windup, -0.65, now)
+			var lift := smoothstep(-authored_windup, -0.65, now)
 			var tip := shard.ground.lerp(shard.perch, lift)
 			var dir := Vector3.UP
 			# Cock the head toward the bearing, not the player's moving body.
@@ -325,7 +322,7 @@ func _hang_lamps() -> void:
 				_strokes.append(Stroke.new(a, b, bay * 0.92))
 
 func _lantern_step(previous: float, now: float) -> void:
-	var arrival := 0.18 + 0.82 * smoothstep(-windup, -0.88, now)
+	var arrival := 0.18 + 0.82 * smoothstep(-authored_windup, -0.88, now)
 	var collapse := 1.0 - smoothstep(1.36, duration, now)
 	if collapse > 0.01:
 		for post in _lamps:

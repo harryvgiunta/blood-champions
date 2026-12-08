@@ -7,6 +7,8 @@ signal clash(position: Vector3)
 signal defense_resolved(defender_slot: int, position: Vector3, parried: bool)
 
 const Archer = preload("res://scripts/archer.gd")
+const AirJump = preload("res://scripts/warband/air_jump_state.gd")
+const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const BladeTrail = preload("res://scripts/blade_trail.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
@@ -148,6 +150,8 @@ var right_melee_progress := 1.0
 var _left_swing_seconds := float(Archer.dagger_profile(0).seconds)
 var _right_swing_seconds := 1.0
 var _swings: Dictionary = {}
+var _chop_takeoff_pending := false
+var _chop_landing_pending := false
 ## Rig seconds at the last write of each hand's recovery copy (see `_recovery_elapsed`).
 var _recovery_stamp := {"left":0.0, "right":0.0}
 
@@ -406,8 +410,7 @@ func start_block(forward: Vector3, interrupt: bool = false) -> bool:
 			stop_block()
 			return false
 		return true
-	if stagger_time > 0.0 or rig.weapon not in ["sword","dagger"] \
-			or rig._roll_progress >= 0.0:
+	if stagger_time > 0.0 or not rig.can_guard() or rig._roll_progress >= 0.0:
 		return false
 	if is_instance_valid(actor) and actor.get("alive") == false:
 		return false
@@ -628,6 +631,8 @@ func stop(keep_swings: bool = false) -> void:
 	# into a roll, or a roll committed mid-cut, takes the body's footing and
 	# nothing else. The blade already swinging keeps its clock and its contact.
 	if not keep_swings:
+		_chop_takeoff_pending = false
+		_chop_landing_pending = false
 		for hand in ["left","right"]:
 			var state := _swing_state(hand)
 			state.active = false
@@ -813,7 +818,47 @@ func _sound_point() -> Vector3:
 		return rig.global_position
 	return Vector3.ZERO
 
+## Only a movement authority calls these. The press arms one beat on the
+## actual swing clock, not a timer that survives a guard/swap or roof denial.
+func strike_lift(cast_speed: float, dt: float, allowed: bool, support: KinematicCollision3D) -> float:
+	var speed := cast_speed
+	var normal := false
+	if _chop_takeoff_pending:
+		if not rig.is_heavy_overhead():
+			_chop_takeoff_pending = false
+		else:
+			var window: Vector2 = rig.chop_flight_window()
+			var before: float = rig.chop_clock()
+			if before + dt >= window.x:
+				_chop_takeoff_pending = false
+				speed = AirJump.strike_speed(before, window.y, dt)
+				normal = true
+	if speed <= 0.0 or not allowed or not AirJump.can_lift(actor, support, speed, dt):
+		if normal and rig.is_greatsword_overhead(): ActionInk.cancel_load(rig, ActionInk.ORDINARY)
+		return 0.0
+	_chop_landing_pending = normal
+	return speed
+
+func after_strike_move(strike_flight: bool, landed: bool) -> void:
+	if not _chop_landing_pending:
+		return
+	if not strike_flight or not rig.is_heavy_overhead():
+		_chop_landing_pending = false
+	elif landed:
+		_chop_landing_pending = false
+		var world_parent := actor.get_parent() as Node3D
+		if world_parent != null and rig.is_greatsword_overhead():
+			ActionInk.cancel_load(rig, ActionInk.ORDINARY)
+			ActionInk.beat(world_parent, rig, ActionInk.ORDINARY, "land", 0, -rig.global_basis.z)
+		actor.emit_signal(&"overhead_landed")
+
+
 func _on_melee_started(hand: String) -> void:
+	if hand == "right":
+		_chop_takeoff_pending = rig.is_heavy_overhead()
+		_chop_landing_pending = false
+		if rig.is_greatsword_overhead() and is_instance_valid(actor) and actor.get("authoritative") == true:
+			ActionInk.prepare(actor.get_parent() as Node3D, rig, ActionInk.ORDINARY, null, -rig.global_basis.z)
 	var state := _swing_state(hand)
 	state.active = true
 	state.blocked = false
@@ -883,8 +928,6 @@ func _can_damage_melee(hand: String, state: Dictionary) -> bool:
 ## shooter's frame still takes the blow it saw land.
 func _on_melee_sweep(hand: String, previous_base: Vector3, previous_tip: Vector3,
 		current_base: Vector3, current_tip: Vector3, radius: float) -> void:
-	if is_instance_valid(rig):
-		BladeTrail.sweep(rig, hand, previous_base, previous_tip, current_base, current_tip)
 	var state := _swing_state(hand)
 	if not _can_damage_melee(hand,state) or radius <= 0.0:
 		return
@@ -1288,15 +1331,16 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 func ability_strike(radius: float, arc_degrees: float, damage: float,
 		stagger_seconds: float = 0.0, ring: bool = false,
 		require_sight: bool = true, victims: Dictionary = {},
-		max_victims: int = ABILITY_MAX_VICTIMS, extra_victims: int = 0) -> int:
+		max_victims: int = ABILITY_MAX_VICTIMS, extra_victims: int = 0,
+		on_contact: Callable = Callable()) -> int:
 	if not is_instance_valid(actor):
 		return 0
 	var cap := clampi(max_victims + maxi(0, extra_victims), 1,
 		ABILITY_MAX_VICTIMS + 6)
 	var struck := _ability_area(actor.global_position+Vector3.UP*0.95,radius,damage,
-		stagger_seconds,arc_degrees,ring,require_sight,victims,cap)
+		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact)
 	struck += _lag_area_strike(actor.global_position+Vector3.UP*0.95,radius,damage,
-		stagger_seconds,arc_degrees,ring,require_sight,victims,cap)
+		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact)
 	return struck
 
 
@@ -1304,9 +1348,9 @@ func ability_strike(radius: float, arc_degrees: float, damage: float,
 ## row says "one more body", so the extra is added after the skill's own ceiling.
 func ability_strike_cleave(radius: float, arc_degrees: float, damage: float,
 		stagger_seconds: float, ring: bool, require_sight: bool,
-		victims: Dictionary, extra_victims: int) -> int:
+		victims: Dictionary, extra_victims: int, on_contact: Callable = Callable()) -> int:
 	return ability_strike(radius, arc_degrees, damage, stagger_seconds, ring,
-		require_sight, victims, ABILITY_MAX_VICTIMS, extra_victims)
+		require_sight, victims, ABILITY_MAX_VICTIMS, extra_victims, on_contact)
 
 ## A blast centred away from the caster (a fireball burst). Sight is ignored:
 ## the explosion owns the space it fills. One blast is one attack: the present
@@ -1402,7 +1446,8 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 		stagger_seconds: float, arc_degrees: float, ring: bool,
 		require_sight: bool, victims: Dictionary = {},
-		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true) -> int:
+		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true,
+		on_contact: Callable = Callable()) -> int:
 	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not damage_enabled:
 		return 0
 	if not is_instance_valid(actor) or actor.get("alive") == false or radius <= 0.0:
@@ -1457,6 +1502,7 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 			"melee_foley": melee_foley,
 		}
 		_resolve_melee_contact("right",state,candidate,contact,false)
+		if on_contact.is_valid(): on_contact.call(contact, contact.direction_to(centre))
 		struck += 1
 		if stagger_seconds > 0.0:
 			var target_combat = candidate.get("combat")
@@ -1470,7 +1516,8 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 func _ability_area(centre: Vector3, radius: float, damage: float,
 		stagger_seconds: float, arc_degrees: float, ring: bool,
 		require_sight: bool, victims: Dictionary = {},
-		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true) -> int:
+		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true,
+		on_contact: Callable = Callable()) -> int:
 	if not damage_enabled or not is_instance_valid(actor) or not is_instance_valid(rig):
 		return 0
 	if actor.get("alive") == false or radius <= 0.0:
@@ -1523,6 +1570,7 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 				continue
 		state.exclude.append(hit.rid)
 		var outcome := _resolve_melee_contact("right",state,unit,contact,false)
+		if on_contact.is_valid(): on_contact.call(contact, contact.direction_to(centre))
 		hit_count += 1
 		if outcome == DEFENSE_NONE and stagger_seconds > 0.0:
 			var target_combat = unit.get("combat")
@@ -1732,7 +1780,7 @@ func advance(delta: float) -> void:
 	update_aim()
 
 func update_aim() -> void:
-	if rig.phase in ["RELEASE","RECOVER","T_RELEASE","T_RECOVER"]:
+	if rig.phase in ["RELEASE","RECOVER","T_RELEASE","T_RECOVER"] and not rig.repeater_shouldered():
 		return
 	# Aim is a world-space point from the camera ray, never a tracked unit or
 	# a compensated ballistic solution. Gravity acts after the arrow is released.

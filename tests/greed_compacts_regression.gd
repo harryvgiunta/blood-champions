@@ -28,7 +28,7 @@ func grant(id: String, count := 1) -> void:
 
 func equip(id: String) -> void:
 	var result: Dictionary = director.admin_give_weapon(run.peer_id, id)
-	check(bool(result.ok) and (run.ranged_id if run._active_slot == "ranged" else run.melee_id) == id, "equipped " + id)
+	check(bool(result.ok) and run.active_weapon_id() == id, "equipped " + id)
 
 func ticks_to(phase: String) -> int:
 	var ticks := 0
@@ -60,8 +60,8 @@ func attack(id: String, kind: String) -> Vector3:
 	var damage := float(missile.damage) if is_instance_valid(missile) else 0.0
 	return Vector3(charge, ticks_to("READY"), damage)
 
-## The staff occupies the run's ranged slot but the ordinary buttons still
-## swing it. Price these through the equipped host body, before any compact.
+## Ordinary buttons still swing a staff. Price the swings through the equipped
+## host body, before any compact.
 func staff_inputs() -> void:
 	# The test stepped onto the island without rendering a camera frame.
 	game.controller.camera_rig.follow(body, true)

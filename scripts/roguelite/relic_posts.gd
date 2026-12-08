@@ -41,7 +41,6 @@ class Survey:
 	var seats := Vector2i.ZERO
 	var party: Array[Vector2] = []
 	var hostiles: Array[Vector2] = []
-	var rock_cells: Dictionary = {}  # Four-metre grid; a probe never walks the whole forest.
 	var candidates: Array[Vector2] = []
 	var occupied: Array[Vector2] = []
 	var rows: Array[Dictionary] = []
@@ -89,12 +88,10 @@ class Survey:
 		var entry := stage.entry_posts(1)[0]
 		approach = local_xz(entry + Vector3.FORWARD.rotated(Vector3.UP, stage.entry_yaw()) * 14.0)
 		refresh(director)
-		if not chamber:
-			reserve_scattered_rocks()
 		return true
 
-	## Floor RIDs, visual boulders and the cave service solver are static. Keep
-	## them for this field only. A rupture still checks today's party, props,
+	## Floor RIDs and the cave service solver are static. Keep them for
+	## this field only. A rupture still checks today's party, props,
 	## standing enemies, and physics space, never the opening actor snapshot.
 	func refresh(director) -> void:
 		space = stage.get_world_3d().direct_space_state
@@ -208,7 +205,7 @@ class Survey:
 	func try_breach(p: Vector2, out: Array[Vector3]) -> bool:
 		if free_distance_sq(p) < WALK_GAP * WALK_GAP or not eligible(p):
 			return false
-		var at := feet(p)
+		var at := feet(p, true)
 		if not at.is_finite():
 			return false
 		occupied.append(p)
@@ -260,28 +257,6 @@ class Survey:
 		if not lanes.has(p):
 			lanes.append(p)
 
-	func reserve_scattered_rocks() -> void:
-		# The wood's boulders and pit cobbles are batched meshes, not shapes.
-		for node in stage.get_node("Dressing").get_children():
-			if not (node is MultiMeshInstance3D and str(node.name).begins_with("Rocks_")):
-				continue
-			var batch := node as MultiMeshInstance3D
-			var multi := batch.multimesh
-			var bounds := multi.mesh.get_aabb()
-			for i in multi.instance_count:
-				var rock := batch.global_transform * multi.get_instance_transform(i) * bounds
-				var rect := Rect2(local_xz(rock.position), Vector2(rock.size.x, rock.size.z)).grow(1.4)
-				var first := rock_cell(rect.position)
-				var last := rock_cell(rect.end)
-				for x in range(first.x, last.x + 1):
-					for z in range(first.y, last.y + 1):
-						var cell := Vector2i(x, z)
-						if not rock_cells.has(cell): rock_cells[cell] = []
-						rock_cells[cell].append(rect)
-
-	func rock_cell(p: Vector2) -> Vector2i:
-		return Vector2i((p / 4.0).floor())
-
 	func eligible(p: Vector2) -> bool:
 		if not box.has_point(p) or not stage.crowd_ground(p, margin):
 			return false
@@ -298,11 +273,6 @@ class Survey:
 		for hostile in hostiles:
 			if p.distance_squared_to(hostile) < 2.5 * 2.5:
 				return false
-		var cell := rock_cell(p)
-		if rock_cells.has(cell):
-			for rock: Rect2 in rock_cells[cell]:
-				if rock.has_point(p):
-					return false
 		return true
 
 	func ground_hit(guess: Vector3) -> Vector3:
@@ -313,11 +283,16 @@ class Survey:
 			return Vector3.INF
 		return hit.position
 
-	func feet(p: Vector2) -> Vector3:
+	func feet(p: Vector2, encounter_member := false) -> Vector3:
 		var at := ground_hit(stage.floor_point(p))
 		if not at.is_finite() or not stage.contains(at):
 			return Vector3.INF
-		clearance.transform.origin = at + Vector3.UP * 1.65
+		var foot := stage.mob_foot(p) if encounter_member else at
+		var hull := clearance.shape as CylinderShape3D
+		# Check the *final* raised post at ranked height. The shorter survey
+		# for a relic still starts exactly on the centre ray's floor hit.
+		hull.height = 4.6 if encounter_member else 3.3
+		clearance.transform.origin = foot + Vector3.UP * hull.height * 0.5
 		if not space.intersect_shape(clearance, 1).is_empty():
 			return Vector3.INF
 		if stage.is_chamber():
@@ -327,7 +302,7 @@ class Survey:
 				var edge := ground_hit(at + side * 0.85)
 				if not edge.is_finite() or absf(edge.y - at.y) > 0.18:
 					return Vector3.INF
-		return at
+		return foot
 
 	func free_distance_sq(p: Vector2) -> float:
 		var distance := INF

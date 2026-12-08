@@ -131,9 +131,9 @@ func _init(floor_seed: int, level: int, boss: bool, shop: bool,
 				var p := safe_center.lerp(point, float(i) / steps)
 				if not safe_posts.has(p):
 					safe_posts.append(p)
-	var body := CapsuleShape3D.new()
-	body.radius = 0.60
-	body.height = 1.3
+	var body := CylinderShape3D.new()
+	body.radius = BASE_RADIUS + 0.10
+	body.height = BASE_HEIGHT
 	_clearance.shape = body
 	if _maw_pending:
 		var giant := CylinderShape3D.new()
@@ -169,19 +169,15 @@ func _feet(stage, local: Vector2, party: Array[Vector3], static_only := false, g
 			or floor_hit.normal.y < 0.72 or absf(floor_hit.position.y - at.y) > 0.55:
 		return Vector3.INF
 	at = floor_hit.position + Vector3.UP * 0.10
-	if giant:
-		var shell := _adult_clearance.shape as CylinderShape3D
-		var tilt: float = Vector3(floor_hit.normal.x, 0.0, floor_hit.normal.z).length() / floor_hit.normal.y
-		at.y += shell.radius * tilt
-		_adult_clearance.transform.origin = at + Vector3.UP * shell.height * 0.5
-		if not space.intersect_shape(_adult_clearance, 1).is_empty():
-			return Vector3.INF
-		return at
-	_clearance.transform.origin = at + Vector3.UP * 0.69
-	# Nest selection is deterministic against the stage. The actual hatch also
-	# tests moving colliders, including faction bodies that walked onto a nest.
-	_clearance.collision_mask = 1 if static_only else (1 | 2 | 4)
-	if not space.intersect_shape(_clearance, 1).is_empty():
+	var query := _adult_clearance if giant else _clearance
+	var shell := query.shape as CylinderShape3D
+	# A capsule query narrows at its sole; blood bodies do not. Check the
+	# actual flat rim on slopes as well as against shoulders and other hatches.
+	var tilt: float = Vector3(floor_hit.normal.x, 0.0, floor_hit.normal.z).length() / floor_hit.normal.y
+	at.y += shell.radius * tilt
+	query.transform.origin = at + Vector3.UP * shell.height * 0.5
+	query.collision_mask = 1 if static_only else (1 | 2 | 4)
+	if not space.intersect_shape(query, 1).is_empty():
 		return Vector3.INF
 	return at
 

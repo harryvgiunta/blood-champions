@@ -60,7 +60,7 @@ const EVENTS := {
 		"db": -24.0, "pitch": [1.1, 1.2]},
 	"parry": {"folder": "defense", "stem": "parry", "count": 4,
 		"db": -3.0, "pitch": [0.98, 1.06]},
-	"arrow": {"folder": "forge", "stem": "bow_loose", "count": 3,
+	"arrow": {"folder": "bow", "stem": "arrow", "count": 1,
 		"db": -4.0, "pitch": [0.97, 1.05]},
 	"arrow_land": {"folder": "forge", "stem": "edge_land", "count": 3,
 		"db": -9.0, "pitch": [1.07, 1.18], "unit_size": 4.0, "max_distance": 36.0},

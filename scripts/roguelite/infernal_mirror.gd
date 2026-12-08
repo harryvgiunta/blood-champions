@@ -93,7 +93,7 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 	var effect: Node3D
 	match cue:
 		"begin":
-			var windup := float(row.windup)
+			var windup := float(event.get("windup", row.windup))
 			if age < windup:
 				effect = _root(parent, "DemonCastTell", at)
 				Art.tell(effect, row, windup, event.get("feet", Vector3.INF), forward, target, age)

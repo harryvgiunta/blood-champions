@@ -1,6 +1,7 @@
 extends RefCounted
 ## Rank changes the finished body, not its species, loadout, life or authority.
 ## Both families use the same factors; all distances here are in body-local metres.
+const WINDUP_SCALE := 0.45 # ranked rite and native spell tells; never effect duration
 
 static func size(boss: bool) -> float:
 	return 1.50 if boss else 1.30

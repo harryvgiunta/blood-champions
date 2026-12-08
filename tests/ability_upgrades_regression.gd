@@ -164,9 +164,9 @@ func _check_tagged_stats() -> void:
 		"Echo Cast reaches a bow")
 	check(engine.stat_for("staff", "ability_recast_chance") > 0.0,
 		"and a staff")
-	check(engine.stat_for("sword", "ability_cooldown_mult") < 0.0,
-		"Duelist's Grace reaches a sword")
-	check(is_zero_approx(engine.stat_for("bow", "ability_cooldown_mult")),
+	check(engine.stat_for("sword", "ability_stamina_mult") < 0.0,
+		"Duelist's Grace discounts sword skills")
+	check(is_zero_approx(engine.stat_for("bow", "ability_stamina_mult")),
 		"but not a bow")
 	check(engine.stat_for("sword", "bleed_chance") > 0.0,
 		"Serrated Edge reaches a sword")
@@ -237,8 +237,8 @@ func _check_run_plans() -> void:
 		caster.engine.add_mod(id, 1)
 	check(caster.ability_damage_multiplier("bow") > 1.0,
 		"Focused Force raises bow ability damage")
-	check(caster.ability_cooldown_scale("bow") < 1.0,
-		"Quickening shortens the cooldown")
+	check(caster.ability_stamina_scale("bow") < 1.0,
+		"Quickening reduces the stamina price of the shot")
 	check(caster.ability_arrow_split("bow") == 2,
 		"Split Fletching adds two shafts")
 	check(caster.ability_bounces("bow") == 2,
@@ -252,7 +252,7 @@ func _check_run_plans() -> void:
 	check(int(plan.get("shots", 1)) >= 3,
 		"the fire plan counts them (%d)" % int(plan.get("shots", 1)))
 	check(bool(plan.get("spiral", false)), "the fire plan carries the spiral")
-	check(int(plan.get("ricochet", 0)) == int(caster.ranged_profile.get("ricochet", 0)) + 2,
+	check(int(plan.get("ricochet", 0)) == int(caster.active_profile().get("ricochet", 0)) + 2,
 		"the fire plan adds the family hops once")
 	var spell: Dictionary = caster.spell_plan(20.0, "staff")
 	check(float(spell.get("damage", 0.0)) > 20.0,
@@ -290,10 +290,10 @@ func _check_stack_curves() -> void:
 	caster.engine.add_mod("heavy_caliber")
 	check(is_equal_approx(float(caster.spell_plan(100.0, "staff").damage), previous + 35.0),
 		"general weapon power is additive, not a second multiplier on the upgrade")
-	for id in ["quickening", "light_hands", "bloodletting", "whirling_fury", "guardians_instinct", "echo_cast"]:
+	for id in ["light_hands", "quickening", "battle_trance", "bloodletting", "whirling_fury", "guardians_instinct", "echo_cast"]:
 		var key: String = Mods.get_mod(id).stats.keys()[0]
 		var family := "shield" if id == "guardians_instinct" else "two_hand"
-		previous = 0.0
+		previous = absf(caster.engine.stat_for(family, key))
 		last_gain = INF
 		for rank in Mods.max_stacks(id):
 			caster.engine.add_mod(id)
@@ -302,12 +302,17 @@ func _check_stack_curves() -> void:
 			check(gain > 0.0 and gain < last_gain, "%s rank %d gives less additional benefit" % [id, rank + 1])
 			previous = value
 			last_gain = gain
-	caster.engine.add_mod("battle_trance", 3)
+		if id == "light_hands":
+			check(is_equal_approx(caster.ability_stamina_scale("dagger"), 0.8), "four Light Hands alone pay 80% of cost")
 	caster.engine.add_mod("duelists_grace", 4)
-	check(caster.ability_cooldown_scale("sword") > 0.55
-		and caster.ability_cooldown_scale("sword") < caster.ability_cooldown_scale("bow"),
-		"overlapping cooldown rows respect both tag and floor")
-	check(is_equal_approx(caster.ability_stamina_scale("dagger"), 0.8), "four Light Hands still pay 80% of cost")
+	var generic_price := float(caster.ability_stamina_scale("bow"))
+	check(caster.ability_stamina_scale("sword") > 0.60
+		and caster.ability_stamina_scale("sword") < generic_price,
+		"sword and generic cost reductions share the stamina floor")
+	caster.engine.add_mod("quick_hands", 4)
+	check(caster.ability_stamina_scale("dagger") < generic_price
+		and is_equal_approx(caster.ability_stamina_scale("bow"), generic_price),
+		"Quick Hands saves stamina on the dagger, not on a shot")
 	caster.free()
 
 

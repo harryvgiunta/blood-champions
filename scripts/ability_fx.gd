@@ -714,19 +714,13 @@ static func _smoke_tint(index: int, mode: int) -> Color:
 
 # --- Ability cues -----------------------------------------------------------
 
-## Real blade ribbon for the spin, the double slash and the lunge. The trail
-## follows the rig's equipped blade for `seconds` and frees itself. It is
-## presentation only: no damage, no authority, no changes to the rig. `hand`
-## picks the blade - the right one unless a dual-wield cut names the off hand.
+## A timed accent on the equipped hand's pose-sampled wake; it cannot open
+## a stroke by itself or keep drawing into guard/recovery.
 static func blade_trail(parent: Node3D, rig, seconds: float, color: Color = STEEL,
 		hand: String = "right") -> void:
 	if not is_instance_valid(parent) or not is_instance_valid(rig):
 		return
-	if not rig.has_method("get_blade_base") or not rig.has_method("get_blade_tip"):
-		return
-	var trail = BladeTrail.new()
-	parent.add_child(trail)
-	trail.start(rig, seconds, color, hand)
+	BladeTrail.pigment(rig, hand, seconds, color)
 
 
 ## Backstab blink beat. With `dark` it is the engulfing burst: a near-black cloud

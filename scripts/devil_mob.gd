@@ -100,10 +100,13 @@ var profile: Dictionary = {}
 var _rank_size := 1.0
 var _rank_pace := 1.0
 var _rank_power := 1.0
-var _rite_left := 0.0
+var _rite_held := false
 var kind := 3
 var player: CharacterBody3D
 var targets: Array[CharacterBody3D] = []
+## A director-issued order tracks a party member, not a sighting. Sight
+## still decides whether a weapon or spell can be used at this position.
+var wave_pursuit := false
 var replica := false
 ## Buffered server states for the replica's delayed render.
 var _timeline = NetReplication.mob_timeline()
@@ -434,19 +437,16 @@ func aim_elite_rite(at: Vector3, windup: float) -> void:
 
 ## External spell owns the feet and normal attack selection, not the body.
 ## The ordinary CAST state already fits the snapshot and can't deal a blow.
-func hold_elite_rite(seconds: float) -> void:
-	if replica or not alive:
+func hold_elite_rite(active: bool) -> void:
+	if replica or not alive or active == _rite_held:
 		return
-	if seconds <= 0.0:
-		if _rite_left > 0.0 and state == "CAST":
-			_enter("CIRCLE")
-		_rite_left = 0.0
+	if not active:
+		_rite_held = false
+		if state == "CAST": _enter("CIRCLE")
 		return
-	if _rite_left <= 0.0 and state not in ["IDLE", "CIRCLE", "RETURN"]:
-		return
-	if _rite_left <= 0.0:
-		_enter("CAST")
-	_rite_left = seconds
+	if state not in ["IDLE", "CIRCLE", "RETURN"]: return
+	_rite_held = true
+	_enter("CAST")
 	_move_intent = Vector3.ZERO
 	_move_speed = 0.0
 	velocity.x = 0.0
@@ -520,14 +520,17 @@ func _charge_reach() -> float:
 ## watchers override it with their own wake rule; the charge window below is this
 ## file's, and every family inherits it.
 func hunt(target: Node3D) -> void:
-	if not alive or not is_instance_valid(target) or target.get("alive") == false:
+	if replica or not alive or not is_instance_valid(target) or target.get("alive") == false or target.get("downed") == true:
 		return
 	var body := target as CharacterBody3D
 	if body == null:
 		return
+	if wave_pursuit and not _is_hostile(body):
+		return
 	mob_wake()
 	player = body
-	_target = body
+	if state not in ["WINDUP", "STRIKE"]:
+		_target = body
 	_charge_time = CHARGE_SECONDS
 	# A blow is not needed to start the pursuit: being pointed at a quarry is the
 	# sighting, and it is what turns the body onto it (`_face_intent`).
@@ -537,6 +540,8 @@ func hunt(target: Node3D) -> void:
 ## True while this body has a pursuit of its own. The squad's re-target asks this
 ## before re-arming a hunt, so a devil already running somebody down is left alone.
 func hunting() -> bool:
+	if wave_pursuit:
+		return alive and is_instance_valid(player) and _is_hostile(player)
 	return alive and _senses.aggressive()
 
 
@@ -571,18 +576,10 @@ func _physics_process(delta: float) -> void:
 			_state_time += delta
 		_advance_presentation()
 		return
-	if _rite_left > 0.0:
+	if _rite_held:
 		_state_time += delta
-		# The conductor cancels a staggered windup. After release the field
-		# still owns the feet; let the flinch finish before resuming its pose.
-		if state == "STAGGER" and _state_time >= _stagger_duration:
-			_enter("CAST")
 		_advance_motion(delta)
 		_advance_presentation()
-		if _rite_left <= delta:
-			hold_elite_rite(0.0)
-		else:
-			_rite_left -= delta
 		return
 	_advance_strike(delta)
 	_advance_cast(delta)
@@ -635,22 +632,29 @@ func _think(delta: float) -> void:
 		return
 	var nearest := _nearest_ranger()
 	_cull_presentation(_present_distance(nearest))
-	var budget := _lod.slice(nearest, delta, not _senses.aggressive())
+	# Preserve the deep decision budget without letting wilderness dormancy
+	# turn a distant wave into a statue.
+	var ordered := wave_pursuit and hunting()
+	var budget := _lod.slice(minf(nearest, MobLod.DORMANT_DISTANCE - 1.0) if ordered else nearest,
+		delta, not ordered and not _senses.aggressive())
 	if budget <= 0.0:
 		return
 	delta = budget
 	# Sight, not proximity, decides whether this mob is in a fight - and sight is
 	# already spent every tick by `_advance_senses`, so a brain this coarsely
 	# budgeted never misses a sighting a per-frame brain would have made.
-	var pursuit := _senses.aggressive()
+	var pursuit := ordered if wave_pursuit else _senses.aggressive()
 	if _senses.woke:
 		# The first sighting of a pack's member is the pack's sighting.
 		MobSenses.alert_packmates(self, _senses.target, _senses.last_seen, _wander.group)
 	# Keep the quarry as well as the line of an announced blow: perception can
 	# acquire a different body behind it, but not hand it this swing.
 	if state != "WINDUP" and state != "STRIKE":
-		_target = _senses.target if is_instance_valid(_senses.target) else _resolve_target()
-	if not is_instance_valid(_target) and not pursuit:
+		if wave_pursuit:
+			_target = player if ordered else null
+		else:
+			_target = _senses.target if is_instance_valid(_senses.target) else _resolve_target()
+	if not is_instance_valid(_target) and not pursuit and (not wave_pursuit or state in ["IDLE", "RETURN", "CIRCLE"]):
 		_calm_tick(delta)
 		return
 	if state not in ["WINDUP", "STRIKE", "RECOVER", "CAST"]:
@@ -669,6 +673,8 @@ func _think(delta: float) -> void:
 	if guard_between_swings and not duelist and _attack_cooldown > 0.30:
 		_warband_guard = maxf(_warband_guard, GUARD_HOLD)
 	var focus := _senses.focus() if pursuit or not is_instance_valid(_target) else _target.global_position
+	if wave_pursuit:
+		focus = player.global_position if ordered else global_position
 	var to_target := focus - global_position
 	to_target.y = 0.0
 	var distance := to_target.length()
@@ -676,16 +682,24 @@ func _think(delta: float) -> void:
 	# Town peace: a ranger inside the safe ring is never hunted, alerted or not.
 	var aggro := pursuit and _aggro_allowed(focus)
 	_charge_time = maxf(0.0, _charge_time - delta)
-	# The opening charge. A body that was just put on the island runs at the
-	# party from the frame it is placed: straight at it, at its run speed, instead
-	# of sizing it up from orbit distance. Only a body still choosing where to
-	# stand charges - a swing, a stagger or a cast owns its own clock - and the
-	# charge ends inside this body's own preferred range so the fight is normal
-	# the moment it arrives.
-	if aggro and _charge_time > 0.0 and state in ["IDLE", "RETURN", "CIRCLE"]:
-		var want := _charge_reach()
-		if distance > want:
-			_move_intent = _steer(direction)
+	# A local hunt gets an opening charge. A wave keeps its order: every time
+	# it loses fighting ground it runs again, without restarting an exchange.
+	if aggro and state in ["IDLE", "RETURN", "CIRCLE"] and (wave_pursuit or _charge_time > 0.0):
+		var close: bool
+		if wave_pursuit:
+			var sighted := _senses.seen and _senses.target == _target
+			close = not sighted or not _wave_weapon_in_range(distance)
+			if close and sighted and not _fire_spells.is_empty():
+				# Consult the actual cast gate (cooldown, brace, range, existing
+				# hazard), not the range printed on an unavailable spell.
+				if state != "CIRCLE": _enter("CIRCLE", false)
+				_cast_step(distance, direction)
+				if casting(): return
+		else:
+			close = distance > _charge_reach()
+		if close:
+			var goal := focus if wave_pursuit or _senses.seen or _senses.hunt > 0.0 else Vector3.INF
+			_move_intent = _steer(direction, goal)
 			_move_speed = float(profile.run_speed)
 			_face_intent = direction
 			if state != "CIRCLE":
@@ -803,7 +817,7 @@ func _present_distance(nearest: float) -> float:
 ## mid-leap would hang in the air until a ranger walked back. A replica runs no
 ## AI at all, so it parks on distance alone.
 func _may_sleep() -> bool:
-	return not _senses.aggressive() and is_on_floor()
+	return not (wave_pursuit and hunting()) and not _senses.aggressive() and is_on_floor()
 
 
 ## Parked: the body keeps its position, health, pack, gold and corpse, and
@@ -1217,13 +1231,22 @@ func _cast_step(distance: float, direction: Vector3) -> void:
 	for spell_id in _fire_spells:
 		if fire_cooldown(spell_id) > 0.0:
 			continue
-		var row: Dictionary = DemonFireScript.spell(spell_id)
-		if not DemonFireScript.in_range(row, distance):
+		var row: Dictionary = DemonFireScript.SPELLS[spell_id]
+		var gap := global_position.distance_to(_target.global_position) if wave_pursuit else distance
+		if not DemonFireScript.in_range(row, gap):
 			continue
 		# One patch at a time per body: the ground is a place, not a rhythm.
 		if str(row.get("shape", "")) == "hazard" and is_instance_valid(_hazard):
 			continue
-		_begin_cast(spell_id, row, direction)
+		if wave_pursuit:
+			var aim := _target.global_position + Vector3.UP * 0.12
+			if row.shape == "beam" or row.shape == "cone":
+				aim = _target.get_aim_position() if _target.has_method("get_aim_position") else _target.global_position + Vector3.UP
+			if row.shape == "cone" and not DemonFireScript.in_cone(global_position, direction, _target.global_position, row):
+				continue
+			if DemonFireScript.cover_clips(self, _throw_point(), aim):
+				continue
+		_begin_cast(spell_id, DemonFireScript.spell(spell_id), direction)
 		return
 
 
@@ -1234,6 +1257,9 @@ func _begin_cast(spell_id: String, row: Dictionary, direction: Vector3) -> void:
 	if row.shape == "beam":
 		_cast_aim = _target.get_aim_position() if _target.has_method("get_aim_position") else _target.global_position + Vector3.UP
 	_cast_left = maxf(0.05, float(row.get("windup", 0.5)))
+	if _rank_size != 1.0:
+		_cast_left *= RankBody.WINDUP_SCALE
+		row.windup = _cast_left # private spell row: the local tell follows the actual release
 	_face_intent = direction
 	profile["cast_windup"] = _cast_left
 	profile["cast_style"] = 1 if spell_id == "fireball" else (2 if spell_id == "ember_rain" else 0)
@@ -1275,8 +1301,9 @@ func _advance_cast(delta: float) -> void:
 	_visual.set_combat("CAST", float(profile.cast_windup))
 	_resolve_cast(spell_id)
 	_enter("CIRCLE")
-	# The body spent a beat on the fire: its arm re-arms from here.
-	_attack_cooldown = _cooldown_seconds()
+	# Ordinary casters spend an exchange on fire. A ranked caster returns
+	# to its own weapon clock immediately; the spell cooldown was paid above.
+	if _rank_size == 1.0: _attack_cooldown = _cooldown_seconds()
 
 
 ## The spell lands where the windup remembered it and down the line it reared back
@@ -1326,6 +1353,7 @@ func _fire_sign(cue: String, spell_id: String, at: Vector3, serial: int, normal 
 	if fire_stage.has_connections() and not replica:
 		var event := {"cue": cue, "cast": serial, "spell": spell_id, "at": at,
 			"feet": global_position, "forward": _cast_facing, "target": _cast_aim}
+		if cue == "begin" and _rank_size != 1.0: event["windup"] = _cast_left
 		if cue == "land":
 			event["normal"] = normal
 		fire_stage.emit(event)
@@ -1382,13 +1410,13 @@ func _hunt(delta: float) -> void:
 	var offset := focus - global_position
 	offset.y = 0.0
 	if offset.length() > MobSenses.ARRIVE_DISTANCE:
-		_move_intent = _steer(offset.normalized())
+		_move_intent = _steer(offset.normalized(), focus if _senses.hunt > 0.0 else Vector3.INF)
 		_move_speed = float(profile.run_speed)
 		_face_intent = _move_intent
 		return
 	if _senses.hunt > 0.0 and is_instance_valid(_senses.target):
 		# Enraged and standing on the quarry: keep pressing until it is seen.
-		_move_intent = _steer((_senses.target.global_position - global_position).normalized())
+		_move_intent = _steer((_senses.target.global_position - global_position).normalized(), _senses.target.global_position)
 		_move_speed = float(profile.run_speed)
 		_face_intent = _move_intent
 		return
@@ -1436,8 +1464,11 @@ func _advance_senses(delta: float) -> void:
 	var nearest := _nearest_ranger()
 	if nearest <= _sight_range():
 		Perf.begin("mob.senses")
-		_senses.step(self, _candidates(), delta, _sight_range(),
-			_eye_height(), Callable(self, "_is_hostile"))
+		_senses.step(self, _candidates(), delta, _sight_range(), _eye_height(), _is_hostile)
+		if wave_pursuit and _senses.seen:
+			# A nearer standing party member in sight is a real fight here.
+			# Keep it as the next movement goal without redirecting a booked blow.
+			player = _senses.target
 		Perf.end()
 	else:
 		_senses.age(delta)
@@ -1482,6 +1513,8 @@ func _resolve_strike() -> void:
 			return
 	var spent := _state_time / maxf(0.01, float(profile.strike))
 	var reach := minf(_stroke_reach, float(profile.reach)) * (1.0 + 0.18 * spent)
+	if wave_pursuit and not _wave_melee_lane(reach, 2.4):
+		return
 	if to_target.length() <= reach and absf(_target.global_position.y - global_position.y) < 2.4:
 		attacked.emit(self, _strike_damage(), _target)
 
@@ -1545,6 +1578,9 @@ func _eye_height() -> float:
 func _is_hostile(candidate: Node3D) -> bool:
 	if not is_instance_valid(candidate) or candidate == self or candidate.get("alive") == false:
 		return false
+	if wave_pursuit and (not targets.has(candidate) or candidate.is_queued_for_deletion()
+			or candidate.get("downed") == true or (candidate.has_method("is_downed") and candidate.call("is_downed"))):
+		return false
 	return not MobSenses.in_safe_ring(safe_center, candidate.global_position)
 
 
@@ -1565,6 +1601,11 @@ func _separate() -> void:
 					push += offset / gap * (SEPARATION_RADIUS - gap)
 	if push.length_squared() > 0.0001:
 		if _move_intent.length_squared() > 0.0001:
+			if _steering.detouring():
+				# The pack can still yield to the body in front, but a
+				# shoulder push must not turn a cleared lane back into bark.
+				_move_speed *= clampf(1.0 + push.dot(_move_intent), 0.55, 1.0)
+				return
 			_move_intent = (_move_intent + push * 0.85).normalized()
 		else:
 			_move_intent = push.normalized()
@@ -1623,6 +1664,26 @@ func _contact_range() -> float:
 	return minf(reach, maxf(float(profile.radius) + radius + 0.08, length + radius))
 
 
+## The closing run ends at a usable weapon, not at the body's orbit radius.
+## Bows and the Cinder's travelling attack have their own gates.
+func _wave_weapon_in_range(distance: float) -> bool:
+	return distance <= float(profile.reach) and _wave_melee_lane(_contact_range(), 2.4)
+
+
+## A visible head beyond a lip is not a reachable body. Check the actual
+## distance and striking lane; across a change of level, also test for a
+## deck between the two sets of feet. Small ordinary slopes need no extra ray.
+func _wave_melee_lane(reach: float, height: float) -> bool:
+	var feet := _target.global_position
+	var rise := absf(feet.y - global_position.y)
+	if rise >= height or global_position.distance_squared_to(feet) > reach * reach:
+		return false
+	if rise > floor_snap_length and DemonFireScript.cover_clips(self,
+			global_position + Vector3.UP * 0.15, feet + Vector3.UP * 0.15):
+		return false
+	return not DemonFireScript.cover_clips(self, get_aim_position(), feet + Vector3.UP)
+
+
 func _drive(delta: float) -> void:
 	var desired := _move_intent * _move_speed
 	if state == "STRIKE":
@@ -1673,8 +1734,8 @@ func _turn(delta: float) -> void:
 			minf(delta * float(profile.turn), 1.0))
 
 
-func _steer(direction: Vector3) -> Vector3:
-	return _steering.steer(self, direction, float(profile.height) * 0.45)
+func _steer(direction: Vector3, goal := Vector3.INF) -> Vector3:
+	return _steering.steer(self, direction, _collision.position.y, float(profile.radius), goal)
 
 
 func stagger(seconds: float) -> void:
@@ -1880,7 +1941,7 @@ func _enter_dead(announce: bool, severed := Vector3.ZERO, damage := 0.0,
 		cleaved := Vector3.ZERO) -> void:
 	Perf.begin("mob.dead")
 	alive = false
-	_rite_left = 0.0
+	_rite_held = false
 	state = "DEAD"
 	_struck = true
 	# A demon's fire goes out with it: a windup is dropped, a patch is put out and
@@ -1913,9 +1974,9 @@ func _enter_dead(announce: bool, severed := Vector3.ZERO, damage := 0.0,
 		# asks the killer for a line.
 		VoiceScript.kill_quip(last_hitter)
 		Perf.end()
-	# Hold the authored death pose for the shared five minutes, then dissolve.
+	# Keep the settled body intact for the shared five minutes.
 	Perf.begin("corpse.hold")
-	CorpseHold.hold(self, _body)
+	CorpseHold.hold(self)
 	Perf.end()
 	Perf.end()
 
@@ -2058,7 +2119,9 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 		if dormant:
 			mob_wake()
 		_apply_shown()
-	if is_instance_valid(_visual):
+	# DEAD isn't another combat sample. Only the receipt below may hand off
+	# the last displayed pose, after severing, regardless of presentation LOD.
+	if alive and is_instance_valid(_visual):
 		_advance_presentation()
 	# The host commits the swing; the guest hears the windup off the state change
 	# the snapshot carries, which is the authority's own rule one packet late.
@@ -2070,10 +2133,6 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 		BloodFx.wound(self, blood_rig(), get_aim_position(), applied, false,
 			health <= 0.0, blood_scale())
 	if was_alive and not alive:
-		# The host strips a body before it becomes a container, so its record and
-		# its drop hold the blade once. The guest's copy empties the same hand.
-		if replica and has_method("take_weapon_item"):
-			call("take_weapon_item")
 		var cause: Vector4 = state.get("k", Vector4.ZERO)
 		_cleave_kind = "vertical" if cause.w > 2.5 else "horizontal"
 		_enter_dead(false,
@@ -2081,6 +2140,10 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 				else Vector3.ZERO,
 			0.0,
 			Vector3(cause.x, cause.y, cause.z) if cause.w > 1.5 else Vector3.ZERO)
+		# Clear the replica's copy of the kit after the pose is pinned, just as
+		# on the authority. Taking it earlier can solve an empty-handed stance.
+		if replica and has_method("take_weapon_item"):
+			call("take_weapon_item")
 
 
 func get_aim_position() -> Vector3:

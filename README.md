@@ -14,13 +14,20 @@ friend in the same town. The world is the lobby, and the portal is the game.
 
 **First run:** choose **Play**, walk to the blue arch by the fire, press **G**, then select **Enter the Briarwood**. The bow and hatchet are already equipped; **Tab** swaps them. Clear the first wave, claim your skill from the chest, then take a gate.
 
+After three quiet seconds on the ground, your character lowers their weapon.
+Moving or attacking brings it back into play immediately; there's no draw delay.
+
 **To change gear:** walk east from the hearth, between Brann and Vey, into the Armory. A cloudy plasma field covers each weapon your personal ledger hasn’t unlocked. Press **G** at its stand to pay the listed key price and equip it; the field lifts. Open weapons cost no keys to equip.
+
+Either set can hold any unlocked weapon. Equipping replaces **the weapon in hand**, not the one in the other set. To carry a bow and a staff from the starter kit, leave the bow in Set 1, press **Tab** to raise the hatchet, then equip the staff. The field armorer follows the same rule.
 
 **To change your starter:** wield the weapon and walk to **Starter Rites** at the back of the Armory. Cyan and amber offer the family's default and alternate; the **amethyst DISCIPLINE** pedestal offers a technique for the weapon itself. A longbow gets Heron Flight; a crossbow gets Belfry Bolt. Press **G** to choose for free. The crowned technique goes on your bar. A fitted shield has its own three choices. Each mercenary remembers the pick for each weapon.
 
 [Watch all ten weapon disciplines in combat](media/weapon-disciplines.mp4) · [Icons and in-game effects](media/weapon-disciplines.webp) · [See a weapon unlock](media/armory-starter-rites.webp)
 
 [Compare the old and new strike footwork](media/strike-footwork.mp4) · [Head clearance during moving, rolling and dual-wielded chops](media/overhead-clearance.webp)
+
+[Watch the rebuilt performances against the previous edition](media/ability-performances.mp4) · [Individual films and stills](media/ability-performances/) · [Chapter index and gameplay receipts](media/ability-performances.json). Each of the 52 combat skills has its own body performance, as do both medicines and the ordinary greatsword overhead. [Motion and effects briefs](tools/action_direction/briefs.json).
 
 A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing draught costs 25. Existing saves keep their balance.
 
@@ -54,6 +61,8 @@ level 10      BOSS - the faction's boss, and its escort
 levels 11..  three gates again: the wood, the cave or the pit, as the party picks
 ```
 
+On a boss floor, defeat the **faction boss** to win. Its remaining escort and unborn brood clear without paying extra kills. Each player's keys are banked immediately; claim the party's hoards to open the three gates to the next floor.
+
 A cleared level drops a reward chest that keeps the gate's promise: a **chest
 surface** and a **tier** were chosen at the gate, and every body takes what that
 surface pays.
@@ -76,9 +85,9 @@ gate walks up to four boxes. Every chest pays gold. The chest is the run's only
 growth surface: there is no separate upgrade node, and an AI squadmate takes one
 of its cards at random off the host the moment the level clears. Opening the
 first reward chest revives downed players at half health. When you open a choice chest,
-glowing 3D items rise from its lid. Point at one, or highlight it with the arrow keys
-or D-pad, to see its name and effect. Click or press Enter/A to take it; Esc/B leaves
-the box for later. Only
+glowing 3D items rise from its lid. Look at one with the crosshair to read its
+name and effect, then confirm with **G**, **left click** or **pad A**. Esc/B
+leaves the box for later. Only
 when the party has **claimed all its floor chests** do the three exit gates
 appear, on trading floors too. Optional loot from enemies needn't be collected.
 Each gate carries a biome, a trial (open, elite or swarm) and the next chest's surface and tier.
@@ -152,11 +161,13 @@ A living free mercenary can now pick up a downed player, including a co-op guest
 - **Abilities are found in chests, and they are the run's.** An **ABILITY chest**
   stands three combat skills and the soul keeps one **for the length of the
   run**: it is a rare promise on the gates, and **the first chest of every
-  island is one**. At least one of its three is a skill the body can perform with
-  the pair it is wearing. Nothing about a skill is written to a player file - the
-  set clears when the run ends - so the ABILITY BOOK lists what *this run*
+  island is one**. On **floor 1**, every offer works with at least one of that player's two weapon sets. A short eligible pool gives fewer choices, never an unusable filler. Later ability chests can also offer skills for weapons you don't yet carry. Nothing about a skill is written to a player file; the
+  set clears when the run ends, so the ABILITY BOOK lists what *this run*
   has opened and toggles it on and off a body whose hands fit one of its
   weapon-family tags; the bar shows the rows the weapon in hand can use.
+  A compass marks chests you can claim. Press **G** at the chest, aim the
+  crosshair at an offer, then press and release **G**, **left click** or **pad A**
+  on that offer to take it. **Esc** or **pad B** leaves it unspent.
   The **52 active skills** include eight original starters, six family alternatives,
   ten weapon disciplines and 28 skills found in chests. Medicines are separate. The
   **42 live ability upgrades** are separate run cards. The 19 unfinished verb
@@ -165,6 +176,9 @@ A living free mercenary can now pick up a downed player, including a co-op guest
   `kind`/`category` lookup.
 - **Arrows are unlimited.** There is no quiver to buy, count or empty; a bow is
   never refused.
+  Arrow skills leave short streaks along the actual shafts’ paths, including
+  each arrow in a fan. The repeating crossbow shoulders once while the trigger
+  is held; each bolt recoils without replaying the whole raising animation.
   [When an arrow lodges in a fighter](media/arrow-embedding.webp), its tip sits inside the struck garment and
   follows that bone through turns and crouches. Co-op guests receive that socket;
   they do not roll a second hit.
@@ -197,6 +211,9 @@ in any of the four forms. They charge directly at the band. Sidestep a bite
 after it commits, or lure a volatile into a pack: when its warning ring runs
 out, the blast hurts *every* exposed faction within reach. Killing it during
 the fuse prevents the blast. Hearthstead itself does not hatch a brood.
+Blocked followers look for an open flank instead of pushing straight into the
+spawn ahead. Their walk/run cycle plays at 40% of its former rate; their speed,
+charge distance and attack windows are unchanged.
 
 The ordinary bite alternates with a form-specific attack: the Gullet bucks
 forward, the Hook cuts inward, the Strider rakes sideways, and the Crown
@@ -208,15 +225,15 @@ and deal **35% more damage** with their basic attacks than their ordinary
 counterparts on the same floor. Each gets three of its faction's five major
 spells. Look for the gaps in radial beams, wait for the suspended ice shards
 to aim before sidestepping, and leave the patch when a black acid cloud forms.
-Bosses get the full five-spell book. The [encounter guide](docs/run.md#elite-encounters)
+Bosses get the full five-spell book. Elite and boss windups are shorter: once a spell launches, its caster can chase and attack while the effect runs its full course. The [encounter guide](docs/run.md#elite-encounters)
 lists all fifteen attacks and how to avoid them.
 
 On selected combat floors and boss floors, the **Maw Matriarch** opens her
 mouth and delivers **ten small Blood Spawn**. They crawl out as living enemies;
 killing her during the delivery stops the ones that haven't emerged.
 
-**Breakables are part of combat.** Strike a powder keg to blast nearby bodies
-(your own included); walls block the blast and nearby kegs can chain. Break a
+**Breakables are part of combat.** A powder keg deals 35 base damage to nearby
+enemies and 16 to party members, including its breaker. Walls block the blast; nearby kegs can chain. Break a
 life or wind fountain to restore health or stamina nearby, or crack the guild
 coffer for party gold. The violet **breach seal** is not an exit: breaking it
 during combat calls a cluster of the island's elites, which count toward the
@@ -252,12 +269,13 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | `Shift` | sprint |
 | `Z` | bandage |
 | `V` | healing potion |
-| `Space`, `Shift` + `Space` | jump; press again in the air with Double Jump. Shift + Space rolls on the ground. |
+| `Space` | jump; press again in midair for a second jump. Hold a `WASD` direction to launch that way, or release the movement keys to jump straight up. Landing restores your air jumps. |
+| `Shift` + `Space` | roll on the ground; in midair, use an available air jump instead. |
 | Left click | attack (bow draw / melee swing); hold to keep firing the automatic crossbow |
 | Shift + left click | rising return with a one-handed melee weapon, hewing cut with a two-hander; staff and dual-wield keep their normal controls |
 | `1`..`5` | the five skill keys (`6`..`0` while a run's upgrade has bought more) |
 | Right click | guard, or quick-loot the ground |
-| `TAB` | swap weapon sets in town; swap the ranged and melee hands in a run |
+| `TAB` | swap between your two weapon sets, in town or on a run |
 | `T` | throw the melee piece (throwing weapons have charges) |
 | `G` | interact: select an Armory pedestal, read the lectern, use a gate, chest or shop |
 | `K` | loot a corpse or a drop |
@@ -266,6 +284,8 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | `ESC` | close the open window, then the menu |
 | `F9` | admin console. In **Bestiary**, search a creature, choose a living player's body, supported rank and count, then **Spawn Practice Threats**. Only the host can spawn or dismiss. |
 | `F12` | performance overlay |
+
+Skills that spend stamina have no cooldown. Once the current action finishes, you can use the skill again if you can pay for it. Bandages and healing potions keep their own timers.
 
 Crouch during a sprint to slide. A slope changes the distance, not the slide's
 duration: uphill costs momentum, and downhill carries it farther. A wall or an
@@ -388,7 +408,7 @@ python tools/cast_hitch.py --skills fireball fire_ray piercing_shot quick_cut
 Each skill gets a fresh process and disposable saves. The replay presses **Play** on the
 first title draw, seats the host, and measures a real numbered cast into a live body at
 60 Hz, from the frame before the press through a second after the last hit or recovery.
-It repeats after the real cooldown. A missed hit, missing cue, or **any** cast frame over
+It repeats when the skill is ready. A missed hit, missing cue, or **any** cast frame over
 25 ms fails. `--baseline PATH` compares an imported project or PCK with the same driver;
 `--out DIR` keeps ordered timings, worst phase, damage, idle reference and Play-to-world
 time. First cast means first in the process, not a reset of the OS or driver disk cache.

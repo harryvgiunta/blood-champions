@@ -1,37 +1,10 @@
 extends RefCounted
-## Named, performed beats only. Travel and damage are owned by their physical
-## actors; each school is a presentation with its own silhouette and material.
+## Dispatch a performed action by catalog id. Physical carriers and persistent
+## body states own their separate lifetimes.
 const Rules = preload("res://scripts/ability_rules.gd")
 const Staff = preload("res://scripts/staff_ink.gd")
-const Falcon = preload("res://scripts/vfx/schools/falcon_volley.gd")
-const Thorn = preload("res://scripts/vfx/schools/thorn_arrow.gd")
-const Saber = preload("res://scripts/vfx/schools/saber_calligraphy.gd")
-const Quarry = preload("res://scripts/vfx/schools/hammer_quarry.gd")
-const Veil = preload("res://scripts/vfx/schools/veil_knives.gd")
-const Steel = preload("res://scripts/vfx/schools/dancing_steel.gd")
-const Aegis = preload("res://scripts/vfx/schools/aegis_order.gd")
-const Gale = preload("res://scripts/vfx/schools/gale_runner.gd")
-const Sanctum = preload("res://scripts/vfx/schools/sanctum_wards.gd")
+const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 const Medicine = preload("res://scripts/vfx/schools/apothecary.gd")
-const ACTIONS := {
-	"barrage": Falcon, "triple_volley": Falcon, "rain_of_ash": Falcon,
-	"snap_shot": Thorn, "piercing_shot": Thorn, "skewer": Thorn,
-	"quick_cut": Saber, "double_slash": Saber, "butchers_cut": Saber, "gut_hook": Saber,
-	"heavy_swing": Quarry, "ground_breaker": Quarry, "wide_sweep": Quarry, "executioner": Quarry,
-	"quick_stab": Veil, "knife_work": Veil, "backstab": Veil,
-	"lunge_thrust": Steel, "spin_slash": Steel, "three_strike": Steel,
-	"shield_shove": Aegis, "shield_bash": Aegis, "shield_charge": Aegis, "shield_slam": Aegis, "rebuke": Aegis,
-	"charge": Gale, "dash": Gale, "focus": Sanctum, "energy_shield": Sanctum, "stone_skin": Sanctum,
-	"heron_flight": preload("res://scripts/vfx/schools/heron_flight.gd"),
-	"belfry_bolt": preload("res://scripts/vfx/schools/belfry_bolt.gd"),
-	"silk_reprise": preload("res://scripts/vfx/schools/silk_reprise.gd"),
-	"meridian_fall": preload("res://scripts/vfx/schools/meridian_fall.gd"),
-	"amber_hew": preload("res://scripts/vfx/schools/amber_hew.gd"),
-	"cairn_choir": preload("res://scripts/vfx/schools/cairn_choir.gd"),
-	"moth_stitch": preload("res://scripts/vfx/schools/moth_stitch.gd"),
-	"reedwake": preload("res://scripts/vfx/schools/reedwake.gd"),
-	"tidegate": preload("res://scripts/vfx/schools/tidegate.gd"),
-}
 const MEDICINE_IDS := {"bandage": "bandage", "potion": "healing_potion"}
 
 static func signature_ids() -> Array:
@@ -41,8 +14,7 @@ static func signature_ids() -> Array:
 	return ids + MEDICINE_IDS.values()
 
 static func has_signature(id: String) -> bool:
-	var art := Rules.signature_id(id)
-	return ACTIONS.has(art) or Staff.SEALS.has(art) or id in MEDICINE_IDS.values()
+	return ActionInk.has_id(id)
 
 static func missing_signatures() -> Array[String]:
 	var out: Array[String] = []
@@ -50,27 +22,93 @@ static func missing_signatures() -> Array[String]:
 		if not has_signature(id): out.append(id)
 	return out
 
+## Equal authored release times mean one pull of the string, regardless of
+## the number of paid shafts. Never fold beats merely in the same render tick.
+static func folded_bow(definition: Dictionary, index: int) -> bool:
+	if index <= 0 or Rules.type_of(definition) != Rules.TYPE_BOW: return false
+	var cues: Array = definition.get("cues", [])
+	return index < cues.size() and cues[index].at == cues[index - 1].at
+
+## Only a named contact page opts into target ink. The shield boss has one
+## additional, non-geometric receipt for the wielding player's camera.
+static func contact_event(id: String, index: int) -> String:
+	if id == "shield_bash": return "boss_contact"
+	# These three slams have an impact@earth page for supported ground at the
+	# caster's stroke. Don't fire it a second time on every body in the arc.
+	if id in ["ground_breaker", "fault_stamp", "meridian_fall"]: return ""
+	var event := "hit" if id == "shield_charge" else "impact"
+	return event if ActionInk.has_event(id, event, index) else ""
+
+static func consume_start(parent: Node3D, rig: Node3D, kind: String) -> void:
+	if MEDICINE_IDS.has(kind) and is_instance_valid(parent):
+		ActionInk.consume_start(parent, rig, MEDICINE_IDS[kind])
+
+## Reliable receipts and pose snapshots take different paths. An older pose
+## arriving after the release must not rekindle a wind-up on that same rig.
+static func note_receipt(rig: Node3D, id: String, tick: int) -> void:
+	if tick >= int(rig.get_meta(&"ink_receipt_tick", -1)):
+		rig.set_meta(&"ink_receipt_id", id)
+		rig.set_meta(&"ink_receipt_tick", tick)
+
+## A replica's pose already carries the action and its committed clock. Watch
+## accepted pose edges only: never run a second activation, replay a late load,
+## or infer a release/impact from a pose. Bows prepare only on a paid sign.
+static func observe_pose(parent: Node3D, rig: Node3D, tick: int) -> void:
+	var id := ""
+	var clock := 0.0
+	var can_load := false
+	if rig.is_greatsword_overhead():
+		id = ActionInk.ORDINARY
+		clock = rig.chop_clock()
+		can_load = clock < rig.chop_flight_window().x
+	elif rig.is_consuming():
+		id = MEDICINE_IDS.get(rig.consumable_kind, "")
+		clock = rig._phase_time
+		can_load = not id.is_empty()
+	elif rig.is_ability():
+		id = rig.ability_id
+		clock = rig._phase_time
+		var definition := Rules.by_id(id)
+		var cues: Array = definition.get("cues", [])
+		can_load = not cues.is_empty() and Rules.type_of(definition) != Rules.TYPE_BOW
+		if can_load:
+			can_load = clock < float(cues[0].at) or float(cues[0].at) == 0.0
+	var previous := str(rig.get_meta(&"ink_pose_id", ""))
+	var restart := not id.is_empty() and id == previous and clock + 0.01 < float(rig.get_meta(&"ink_pose_time", 0.0))
+	if previous != id or restart:
+		if tick >= 0 and tick <= int(rig.get_meta(&"ink_receipt_tick", -1)) and rig.get_meta(&"ink_receipt_id", "") == id:
+			can_load = false
+		if not previous.is_empty(): ActionInk.cancel_load(rig, previous)
+		if can_load:
+			if rig.is_consuming(): consume_start(parent, rig, rig.consumable_kind)
+			else: ActionInk.prepare(parent, rig, id, null, -rig.global_basis.z)
+		rig.set_meta(&"ink_pose_id", id)
+	if not id.is_empty(): rig.set_meta(&"ink_pose_time", clock)
+
 static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: String,
 		index: int, forward: Vector3, aim: Vector3 = Vector3.INF) -> bool:
 	if not is_instance_valid(parent) or not is_instance_valid(rig): return false
 	var id := str(definition.get("id", ""))
 	var art := str(definition.get("signature", id))
-	var heading := Vector3(forward.x, 0.0, forward.z)
+	var heading := forward.normalized()
 	if heading.is_zero_approx(): heading = -rig.global_basis.z
-	heading = heading.normalized()
-	if ACTIONS.has(art):
-		ACTIONS[art].cue(parent, rig, definition, cue_name, index, heading, aim)
-		return true
-	if not Staff.SEALS.has(art): return false
+	if folded_bow(definition, index): return true # Acknowledged, no second muzzle.
+	if not Staff.SEALS.has(art):
+		ActionInk.cancel_load(rig, id)
+		return ActionInk.beat(parent, rig, id, cue_name, index, heading, aim)
 	# The release happens at the head. No target art until the actual ray or
 	# missile meets something; echoes and expiry must not manufacture a hit.
 	var expected := "beam" if art == "fire_ray" else ("ward" if art == "ember_ward" else "cast")
 	if cue_name != expected: return false
+	ActionInk.cancel_load(rig, id)
 	var at: Vector3 = rig.cast_origin() if rig.has_method("cast_origin") else rig.global_position + Vector3.UP * 1.2
 	Staff.release(parent, rig, id, at, aim - at if aim.is_finite() and not aim.is_equal_approx(at) else heading)
 	return true
 
 static func consume(parent: Node3D, rig: Node3D, kind: String) -> bool:
 	if not MEDICINE_IDS.has(kind) or not is_instance_valid(parent) or not is_instance_valid(rig): return false
-	Medicine.cue(parent, rig, Rules.by_id(MEDICINE_IDS[kind]), "complete", 0, -rig.global_basis.z, Vector3.INF)
+	var id := str(MEDICINE_IDS[kind])
+	ActionInk.cancel_load(rig, id)
+	Medicine.cue(parent, rig, Rules.by_id(id), "complete", 0, -rig.global_basis.z, Vector3.INF)
+	ActionInk.beat(parent, rig, id, "complete", 0, -rig.global_basis.z)
 	return true

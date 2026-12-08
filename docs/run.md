@@ -25,7 +25,7 @@ where the run begins, and the level's own gates carry it on.
 | `shop_level` | wave 6 or 9 — protected stalls; claiming the reward reveals the gates. Perimeter Blood Spawn need not be cleared. |
 | `market_level` | wave 6 - the smaller market: stall and a reward chest, no field armorer |
 | `boss_level` | `level % 10 == 0` - the faction's boss and its escort |
-| `level_cleared` | the wave is dead and the rewards stand on the ground |
+| `level_cleared` | the objective is complete (wave swept or faction boss defeated) and the rewards stand on the ground |
 | `active_contract` | the gate the party took: its trial, biome/faction and promised chest |
 
 A depth block is ten levels and one island's worth of ground; the biome is no
@@ -56,7 +56,7 @@ it acts on, so Glass Cannon is a Damage chest's and a Health chest's at once.
 | `weapons` | rows tagged with a weapon family (bow, staff, sword, two_hand, dagger, shield, melee, ranged) | cards |
 | `damage` | the damage keys: `damage_mult`, `melee_damage_mult`, `flat_damage`, the conditional and counter multipliers, splashes and bursts | cards |
 | `health` | max HP, heals, lifesteal, regen, damage taken, dodge, block | cards |
-| `stamina` | the cost/charge economy: ability stamina and cooldowns, the guard's price, the roll's charges, the throw's own kit, movement | cards |
+| `stamina` | skill stamina costs and recasts, the guard's price, the roll's charges, the throw's own kit, movement | cards |
 | `speed` | the body's own travel: `move_mult`, the roll's `roll_distance` / `roll_speed` / `roll_charges` / `roll_regen`, the side step's `step_distance` / `step_speed` / `step_recovery`, the slide's `slide_speed` / `slide_duration` | cards |
 | `luck` | luck, drops, chests, shop and gold | cards |
 | `critical` | crit chance, crit multiplier, mega crit, crit bursts | cards |
@@ -81,9 +81,7 @@ and the body keeps one.
 upgrades (the throw/roll/guard/parry kit and the weapon kit) stopped being a
 promise and arrive off a cache, the stall and the hoard instead. Its three offers
 are skills **this run has not opened** - never a starter, never a consumable -
-and at least one of them is one the body can perform with the pair it is
-wearing (`AbilityRules.fits_gear`, read over the run's own two hands), so the
-choice is never a dead card. The pick is the **run's**, not the player's: it is
+and **on floor 1 every offer fits** at least one of that recipient's real weapon sets, including its offhand. Later ability chests keep one compatible choice when available and can offer other families. The pick is the **run's**, not the player's: it is
 banked in `Warband.run_skills` (one record per body, cleared by `begin_run` /
 `end_run`) and nothing about a skill is written to a player file - `Roguelite`
 owns keys, weapons and the record, and a skill is none of them. A run that has
@@ -270,7 +268,7 @@ brain and the blow, never the pool, the kit or the rig.
   (`melee_arc`, `melee_ring`, `melee_wave`, `barrage`, `volley`,
   `piercing_shot`, `projectile`) on a hand that fits the skill (`fits_rig`), never
   a ward, a backstab or a travelling lunge. `AbilityRunner` owns the beat - its
-  cooldown, its stamina, its pose and its cue clock - and the clone owns what a
+  stamina cost, its pose and its cue clock - and the clone owns what a
   beat does: a blade beat is announced through `attacked` on the same road as its
   sword, so the ranger's guard, armour and blood stay the world's business, while
   an arrow is a real shaft and a spell a real orb, both authoritative. A ground
@@ -395,8 +393,9 @@ sword and shield rows; a melee body from the two-hand, sword and dagger rows.
    1.6 s beat. On the wood and the caves the whole queue is posted on the map
    that same frame, spread across it; on the pit the mobs feed in from the queue
    at the live cap.
-2. The faction queue and the finite Blood Spawn hatch are spent, and every
-   posted enemy is dead → the combat level clears. Trading floors are not gated on the brood.
+2. On an ordinary combat floor, spend the faction queue and finite Blood Spawn hatch and defeat the posted enemies. A crowded floor waits for a clear spawn rather than placing two bodies on the same post. Trading floors are not gated on the brood. On a boss floor, defeating the faction boss ends the encounter without clearing every add.
+
+   Wave mobs keep pursuing a standing party member when they lose sight. On the high road and tower spans, they use the ramps to reach the same level as their quarry. If a hunter stops gaining ground, it can follow a wall away from the player to get out of a pocket, or scramble over a shallow pit lip with clear headroom and a walkable landing. Attacks still need a usable position; reaching the spot directly below a player on a bridge is not melee contact.
 3. `_clear_level` pays gold, stands the **contracted chest** (surface and tier
    from the gate taken; a boss leaves its own hoard) and the extra chests - one
    cluster a few paces wide (`stage.reward_point`). No portal is created yet. A `2X`
@@ -424,17 +423,14 @@ sword and shield rows; a melee body from the two-hand, sword and dagger rows.
 7. Both stops stand a **recruiter** on the fourth place of the cluster's ring,
    across from the stall: three bodies for sale, bought for gold (see [the
    recruiter's board](#the-recruiters-board)).
-8. Level 10 is the boss. The boss pays `3 + island / 2` unlock keys; a Key chest
-   can also bank keys.
+8. Defeating the floor boss banks `3 + floor(stage_index / 2)` unlock keys per player and stands each owner's hoard. Surviving escorts and pending births leave without extra kill income. The gates still wait for the party's floor chests.
 9. The level after a boss crosses into a new depth block: a new island is built
    under the gate taken, the party is moved in, and level 11 begins.
 
 Nothing dead follows the party: `_begin_level` clears the field through
 `_free_mobs`, which frees the living **and** the corpses they left, so a
 five-minute corpse lies for the level it fell on and never into the next one.
-An elite's `ELITE`/`BOSS` tag is not part of that corpse - `CorpseHold`
-drops it on the death itself, so the hold never keeps a rank over a body that
-has stopped fighting.
+The ragdoll keeps the creature's live size through the fall and the settled pose; the shared hold removes it intact at expiry. `CorpseHold` drops the `ELITE`/`BOSS` tag on death, not when the corpse expires.
 
 There is no final level. A wipe - a live wave with nobody standing - ends the
 run and returns the band to Hearthstead. The host sends the reached floor,
@@ -488,8 +484,7 @@ unit scale. The Matriarch has its own physiology.
 
 An elite draws three distinct attacks from its faction's school; a boss draws
 all five. No more than two major rites run on a floor at once. There is a
-visible warning before damage. Breaking the caster's windup or killing it
-stops the cast. Guests reconstruct the warning, release and retirement, not
+short, interruptible warning before damage. Ranked casters use 45% of the ordinary windup. On release the caster can move and use its weapon again; the spell keeps its authored duration and footprint. Killing the caster retires its rite. Guests reconstruct the warning, release and retirement, not
 the hit. Terrain clips the lanes; a character on another storey isn't hit
 just for standing at the same X/Z.
 
@@ -851,18 +846,9 @@ body that has maxed the entire pool is handed armour with nothing welded on.
 
 ### The hands the page shows
 
-The inventory is the one source of truth, and the run reads it directly. The
-body's two weapon sets are the run's two hands: each set offers its main hand, or
-its off hand when the main is bare, and `WeaponUnlockRegistry.hand_pair(roster,
-merc)` classifies the pieces by what they are - a bow or staff is the ranged hand,
-a blade or dagger the melee hand. A kit that does not fill both classes still
-carries what it has, and a bare hand stays bare; no default pair is ever invented.
+The run carries the roster's two weapon sets **in order**. `WeaponUnlockRegistry.hand_pair` returns a weapon ID per set, promoting a weapon from the off hand only if the main is bare. Shields and other offhands stay with their own set. Each set has its own attack profile and throw charges; arrows already in flight retain the profile that fired them.
 
-While a run owns the body, `WarbandPaperdoll.hands_for`
-(`world_scene._hands_for`) answers `{main, off, slot, source}` with that same pair:
-`main` is the piece the hand is holding (`_active_slot`) and `off` the other one
-`TAB` reaches. The row carries a `RUN` mark, and its menu says the run's hands are
-the body's kit: `TAB` on the island brings the other piece up.
+The portal raises the set held in town (or the occupied set if the selected one is empty). `TAB` in a run changes which set is raised without rewriting the roster. The gear page shows that set's actual main and off hand; **TAB · STOWED** shows the other set.
 
 Outside a run the hand rows are the roster's own worn kit, as any other slot is:
 the square's body holds the piece its hands carry, and `TAB` swaps the two weapon
@@ -872,11 +858,7 @@ roster on the same frame, so what the page shows is what the body holds. A hand
 row inside a run is read-only: the pair comes from the kit, and `TAB` brings the
 other piece up.
 
-The rack writes the same inventory. Its ranged page wears the piece in the body's
-first weapon set and its melee page in the second (`Warband.equip_hand`); an
-opened row the stash does not hold yet is forged into it first (`Warband.grant_gear`),
-and a piece the warband does not own is refused like any slot press. There is
-no separate loadout ledger to fall out of step with what the player wears.
+Both the town stands and the field armorer replace the weapon in the **raised set**, regardless of family. The ranged and melee rack headings group stock; they do not select a destination. A personal unlock authorizes an issue, not a saleable spare. Armor and offhand legality are unchanged: a two-handed weapon clears its own offhand, not the other set's.
 
 ## Abilities
 
@@ -887,10 +869,7 @@ island** - the set lives in `Warband.run_skills`, `RunDirector.start_run` opens 
 empty and `_close_run` clears it, so the next run fields the family starters
 again. That chest is rare on the gates and it is **the first chest of every
 island** - the run opens by handing the player a skill before a wave asks them to
-build a hand around one, and each new depth block starts the same way. At least
-one of the three always fits the pair the body is wearing, so the choice is never
-a dead card; the other two may be for hands the body does not carry yet, which is
-also a reason to change them.
+build a hand around one, and each new depth block starts with an ability chest. Only floor 1 restricts the entire deal to the recipient's two weapon sets. It offers up to three distinct usable skills; if none remain, that chest can still be collected and cannot hold the gates shut.
 
 The rack's `ABILITY BOOK` page no longer prices anything: it lists the skills this
 run has opened, and it puts one on the body's bar (or takes it off) - in town,
@@ -946,6 +925,8 @@ Each weapon offers two family starters (`*`) and one [weapon discipline](#weapon
 Choose one at Starter Rites. Focus and unarmed Charge remain automatic. The other
 28 skills are run rewards; a chest never consumes a pick on a starter.
 
+Every stamina-priced skill, including wards, has **zero cooldown**. Finish the current action and press the key again; each successful cast spends stamina. Bandages and healing potions cost no stamina and retain their 9 s and 12 s timers.
+
 | Family | Abilities |
 | --- | --- |
 | `unarmed` | Charge* |
@@ -998,7 +979,7 @@ Some examples: **Echo Cast** can make a Fireball cast again down the same line;
 a projectile fold to a second body; **Whirling Fury** can turn a two-hand hit
 into a whirlwind; **Guardian's Instinct** blocks while the shield is not raised;
 **Serrated Edge** opens a bleed; **Arcane Focus** raises spell damage;
-**Quickening** shortens cooldowns; **Spiral Shot**, **Split Fletching**,
+**Quickening** reduces the stamina spent per skill; **Spiral Shot**, **Split Fletching**,
 **Double Nock**, **Quick Draw** and **Magical Nock** change the bow itself.
 
 The pool is **191 rows**: 30 shot, 11 hand, 61 ability, 66 perk, 23 relic.
@@ -1147,10 +1128,11 @@ prop asked for, tints the stone and its lamp to the promise's tier and breathes
 them, so a legendary promise is readable from the entry line. Presentation only:
 the director still owns the reward.
 
-**The draft** (`world_draft.gd`): the lid presents glowing, rotating models of the
-offers. Point at a model or use the arrow keys/D-pad to inspect it. Only the
-highlighted model shows a detail plaque. Click or press Enter/A to take that offer;
-Esc/B closes it without spending the chest. The other players do not see your draft.
+**The draft** (`world_draft.gd`): a compass locates chests this player can open.
+Press **G** in reach. The offers rise above the lid and stay in the world; look
+at a specimen with the character's crosshair to read it. Press and release **G**,
+**left click** or **pad A** on that same specimen to take it. Esc, Tab or pad B
+closes the draft without spending the chest. Other players do not see your draft.
 
 **The shop cards** (`assets/ui/cards/`, `python tools/build_reward_cards.py`):
 the counter menu uses `RogueliteRewardCard` (`scripts/roguelite/reward_card.gd`). A card is the
@@ -1174,8 +1156,10 @@ not move. The sheet is not in the GLB: its colour is the biome's promise, so
 
 **In-world signs.** The chest's owner and the gate's biome and contract still
 have signs you can read on approach. Shop samples, sealed fortunes and chest
-choices are objects, not signs: their inscriptions appear on focus. The same
-tier artwork (`plaque_<rarity>.png`) backs the contextual details.
+choices are objects, not signs: their inscriptions appear on focus, and their
+plate and lettering ignore depth so the opener's own body — standing in that
+reading space at point blank — never hides the words. The same tier artwork
+(`plaque_<rarity>.png`) backs the contextual details.
 
 Rebuild either pipeline with its command, then reimport (`--headless --editor
 --path . --import`). Both manifests carry the Blender version, the seed and the

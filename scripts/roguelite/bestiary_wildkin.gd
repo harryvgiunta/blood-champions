@@ -150,6 +150,19 @@ func _charge_reach() -> float:
 	return 12.0 if weapon == "bow" else super()
 
 
+func _wave_weapon_in_range(distance: float) -> bool:
+	if not LEGACY_PROFILES.has(mob_id):
+		return super(distance)
+	if mob_id == "wolf":
+		return _wave_melee_lane(1.65 * _rank_size, 1.7 * _rank_size)
+	if weapon == "bow":
+		# Inside the bow's near limit its ordinary step makes firing room.
+		return global_position.distance_to(_target.global_position) <= float(profile.reach) and _clear_lane(_visual.bow_origin())
+	if distance < 8.0 and is_on_floor() and not guard_up() and _attack_cooldown <= 0.0 and _pack_has_slot():
+		return _wave_melee_lane(8.0, 1.25 * _rank_size)
+	return _wave_melee_lane(float(profile.reach), 1.25 * _rank_size)
+
+
 func _choose_attack() -> void:
 	if mob_id == "hollow_warden":
 		_commit_attack(WARDEN_EXCHANGE[_exchange_step])
@@ -248,6 +261,10 @@ func _drive(delta: float) -> void:
 	super(delta)
 	if end_move:
 		var was_leap := state == "LEAP"
+		if wave_pursuit and (not is_instance_valid(_target) or not _senses.seen
+				or not _wave_melee_lane(float(profile.reach), 1.25 * _rank_size)):
+			_enter("CIRCLE")
+			return
 		if (was_leap or state == "DIVE") and weapon != "bow" and is_instance_valid(_target) and _is_hostile(_target) and _attack_cooldown <= 0.0 and _pack_has_slot():
 			_leap_attack = was_leap
 			_enter("WINDUP")
@@ -257,6 +274,7 @@ func _drive(delta: float) -> void:
 
 func _clear_lane(origin: Vector3) -> bool:
 	var query := PhysicsRayQueryParameters3D.create(origin, _target.global_position + Vector3.UP, 1, [get_rid()])
+	query.hit_from_inside = wave_pursuit
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
 
@@ -266,6 +284,8 @@ func _resolve_strike() -> void:
 		return
 	var line := _target.global_position - global_position
 	if weapon != "bow":
+		if wave_pursuit and not _wave_melee_lane(float(profile.reach), (1.7 if mob_id == "wolf" else 1.25) * _rank_size):
+			return
 		if Vector2(line.x, line.z).length() >= float(profile.reach) or absf(line.y) >= (1.7 if mob_id == "wolf" else 1.25) * _rank_size:
 			return
 		if mob_id == "cinder_devil" and (_strike_direction.dot(Vector3(line.x, 0.0, line.z).normalized()) < 0.15 or not _clear_lane(get_aim_position())):

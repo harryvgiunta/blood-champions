@@ -10,6 +10,7 @@ extends SceneTree
 const TOWN_OUT := "res://.runtime/capture_rogue_town.png"
 const ISLAND_OUT := "res://.runtime/capture_rogue_island.png"
 const PointerGate = preload("res://scripts/pointer_gate.gd")
+const RewardAim = preload("res://tools/reward_aim_driver.gd")
 
 
 func _initialize() -> void:
@@ -27,6 +28,8 @@ func _initialize() -> void:
 func _run(scene: Node) -> void:
 	for _frame in 90:
 		await process_frame
+	if is_instance_valid(scene.tips):
+		scene.tips.hide()
 	_capture(TOWN_OUT)
 	var town = scene.get("town")
 	if town != null:
@@ -102,10 +105,15 @@ func _run(scene: Node) -> void:
 			# Capture the rewarded view, not an empty point on an unclaimed floor.
 			for serial in run._owed_chests.keys():
 				var box: Node3D = run.prop_for_serial(serial)
-				viewer.global_position = box.global_position + Vector3.BACK * 1.8
-				run._open_chest(serial, viewer)
-				if not run._offers_for(serial, 1).is_empty():
-					run.choose_draft(1, serial, 0)
+				if not await _open_and_aim(scene, box, 0):
+					quit(1)
+					return
+				if scene.roguelite_hud.draft_open():
+					RewardAim.key(scene, KEY_G)
+				if is_instance_valid(run.prop_for_serial(serial)):
+					push_error("Gate capture did not settle chest %d" % serial)
+					quit(1)
+					return
 			var gate_at := Vector3.ZERO
 			for prop in run._props:
 				if is_instance_valid(prop) \
@@ -129,29 +137,30 @@ func _run(scene: Node) -> void:
 					and not run._offers_for(int(prop.get_meta("serial")), run.local_peer()).is_empty():
 				chest = prop
 				break
-		var player_body = scene.controller.active_body()
-		if chest != null and is_instance_valid(player_body):
-			var forward: Vector3 = scene.controller.view_forward()
-			player_body.global_position = chest.global_position - forward * 1.8
-			scene.controller.camera_rig.follow(player_body, true)
-			run._open_chest(int(chest.get_meta("serial")), player_body)
-			var hud = scene.get("roguelite_hud")
-			var until := Time.get_ticks_msec() + 4000
-			while not hud.draft_screen_point(0).is_finite() and Time.get_ticks_msec() < until:
-				await process_frame
-			var point: Vector2 = hud.draft_screen_point(0)
-			if point.is_finite():
-				var hover := InputEventMouseMotion.new()
-				hover.position = point
-				root.push_input(hover, true)
-				await RenderingServer.frame_post_draw
-				if hud.draft_highlighted() == 0:
-					_capture("res://.runtime/capture_rogue_draft.png")
-				else:
-					push_error("Draft capture lost the selected specimen")
-			else:
-				push_error("Draft capture has no visible reward to inspect")
+		if chest == null or not await _open_and_aim(scene, chest, 1):
+			push_error("Draft capture has no second reward under the reticle")
+			quit(1)
+			return
+		if not scene.roguelite_hud.draft_open():
+			push_error("Capture needs a choice chest, not an immediate payout")
+			quit(1)
+			return
+		await RenderingServer.frame_post_draw
+		_capture("res://.runtime/capture_rogue_draft.png")
+		RewardAim.key(scene, KEY_G)
 	quit()
+
+
+func _open_and_aim(scene, chest: Node3D, index: int) -> bool:
+	var body = scene.controller.active_body()
+	var rig: PossessionCamera = scene.controller.camera_rig
+	var serial := int(chest.get_meta("serial"))
+	body.teleport_to(chest.global_position - scene.controller.view_forward() * 2.5, rig.yaw)
+	rig.follow(body, true)
+	RewardAim.key(scene, KEY_G)
+	if scene.roguelite.prop_for_serial(serial) == null:
+		return true # Immediate payout (key, gear or hoard); no draft to aim.
+	return await RewardAim.aim(scene, index)
 
 
 func _capture(path: String) -> void:

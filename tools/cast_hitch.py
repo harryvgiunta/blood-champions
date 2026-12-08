@@ -5,7 +5,7 @@
   python tools/cast_hitch.py --skills fireball fire_ray piercing_shot quick_cut --candidate game.pck
 
 One fresh process/profile per skill and source, serially. In each process: press the real title's
-Play, enter its world, then a seeded arena and dressed actors, idle, first numbered cast, cooldown and repeat.
+Play, enter its world, then a seeded arena and dressed actors, idle, first numbered cast, recovery and repeat.
 'First' means first activation in that process, NOT an empty GPU driver/OS filesystem cache.
 The 60 FPS cap is real-time, not --fixed-fps. Default 25 ms allows half a nominal 60 Hz frame
 of slack. Every candidate cast interval must meet the budget, including the press interval and

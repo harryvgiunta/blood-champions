@@ -1305,11 +1305,8 @@ func _kite_step(actor, track: Dictionary, profile: Dictionary, direction: Vector
 ## does not call on at all, and no rank at all is `ABILITY_OTHER`: used when
 ## nothing preferred fits, so an anointed piece is never dead weight.
 ##
-## The cadence on top of each skill's own cooldown is the tier's `cast_gap`, and
-## whether the body performs a skill at all is its `casts`: without them the squad
-## would be a magic show - every weapon skill costs a sliver and re-arms in a
-## second, and eight bodies firing on every frame they were free would read as a
-## formation of casters rather than fighters.
+## The tier's `casts` and `cast_gap` govern the squad's willingness to use skills.
+## A paid skill being affordable again is not an order to cast it.
 func _cast_step(actor, track: Dictionary, profile: Dictionary, watcher, direction: Vector3,
 		distance: float) -> bool:
 	if float(track.get("cast_lock", 0.0)) > 0.0:

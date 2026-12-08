@@ -30,6 +30,7 @@ extends RefCounted
 ## and a rectangle of cave rock without knowing which is which.
 
 const VillageKit = preload("res://scripts/world/village_kit.gd")
+const Walkway = preload("res://scripts/mob_walkway.gd")
 
 ## The lamp a tower deck carries, made once for the process and shared by every
 ## deck every level stands.
@@ -455,8 +456,13 @@ static func crossing(site: Site, centre: Vector2, axis: Vector2) -> void:
 	_plane(site, m, a_edge, top_a, b_edge, top_b, SPAN_WIDTH, SLAB)
 	_rails(site, m, a_edge, top_a, b_edge, top_b, SPAN_WIDTH)
 	# A ramp off each deck's outer side: the two of them are the way up.
-	climb(site, m, a - along * deck.x * 0.5, -along, top_a)
-	climb(site, m, b + along * deck.x * 0.5, along, top_b)
+	var a_head := a - along * deck.x * 0.5
+	var b_head := b + along * deck.x * 0.5
+	var a_foot := climb(site, m, a_head, -along, top_a)
+	var b_foot := climb(site, m, b_head, along, top_b)
+	Walkway.install(site.host, [a_foot, Vector3(a_head.x, top_a, a_head.y),
+		Vector3(a_edge.x, top_a, a_edge.y), Vector3(b_edge.x, top_b, b_edge.y),
+		Vector3(b_head.x, top_b, b_head.y), b_foot], [RAMP_WIDTH, deck.y, SPAN_WIDTH, deck.y, RAMP_WIDTH])
 	# Pilasters on the corners nearest the span: they mark the deck's edge without
 	# closing it, so a body can still step off on the four open sides.
 	for end in [[a, top_a], [b, top_b]]:
@@ -481,7 +487,11 @@ static func tower(site: Site, centre: Vector2, axis: Vector2 = Vector2.RIGHT) ->
 	var yaw := -axis.normalized().angle()
 	var out := _turn(Vector2.RIGHT, yaw)
 	var top := _post_deck(site, m, centre, yaw, [Vector2.RIGHT])
-	climb(site, m, centre + out * (TWIN_DECK * 0.5), out, top)
+	var head := centre + out * (TWIN_DECK * 0.5)
+	var foot := climb(site, m, head, out, top)
+	var end := centre - out * (TWIN_DECK * 0.5)
+	Walkway.install(site.host, [foot, Vector3(head.x, top, head.y), Vector3(end.x, top, end.y)],
+		[RAMP_WIDTH, TWIN_DECK], false)
 	m.commit(site.host, site.label("Tower"))
 	site.claim(centre, TWIN_DECK * 0.5 + TOWER_TOP * RAMP_RUN * 0.7)
 	site.claim(centre + out * (TWIN_DECK * 0.5 + TOWER_TOP * RAMP_RUN * 0.5),
@@ -503,10 +513,17 @@ static func twins(site: Site, centre: Vector2, axis: Vector2) -> void:
 	# ramp. The two decks and the span between them are one road in the air.
 	var top_a := _post_deck(site, m, a, yaw, [Vector2.RIGHT, Vector2.LEFT])
 	var top_b := _post_deck(site, m, b, yaw, [Vector2.RIGHT, Vector2.LEFT])
-	_plane(site, m, a + along * half, top_a, b - along * half, top_b, SPAN_WIDTH, SLAB)
-	_rails(site, m, a + along * half, top_a, b - along * half, top_b, SPAN_WIDTH)
-	climb(site, m, a - along * half, -along, top_a)
-	climb(site, m, b + along * half, along, top_b)
+	var a_edge := a + along * half
+	var b_edge := b - along * half
+	var a_head := a - along * half
+	var b_head := b + along * half
+	_plane(site, m, a_edge, top_a, b_edge, top_b, SPAN_WIDTH, SLAB)
+	_rails(site, m, a_edge, top_a, b_edge, top_b, SPAN_WIDTH)
+	var a_foot := climb(site, m, a_head, -along, top_a)
+	var b_foot := climb(site, m, b_head, along, top_b)
+	Walkway.install(site.host, [a_foot, Vector3(a_head.x, top_a, a_head.y),
+		Vector3(a_edge.x, top_a, a_edge.y), Vector3(b_edge.x, top_b, b_edge.y),
+		Vector3(b_head.x, top_b, b_head.y), b_foot], [RAMP_WIDTH, TWIN_DECK, SPAN_WIDTH, TWIN_DECK, RAMP_WIDTH])
 	m.commit(site.host, site.label("Twins"))
 	site.claim(a, half + TOWER_TOP * RAMP_RUN * 0.7)
 	site.claim(b, half + TOWER_TOP * RAMP_RUN * 0.7)
@@ -694,22 +711,23 @@ static func block(site: Site, m: VillageKit.Merged, centre: Vector2, size: Vecto
 ## sunk half a metre into the ground, so the bottom of a ramp reads as a threshold
 ## and never as a lip a body has to jump.
 static func climb(site: Site, m: VillageKit.Merged, edge: Vector2, outward: Vector2,
-		head_y: float) -> void:
+		head_y: float) -> Vector3:
 	var rise := head_y - site.height(edge.x, edge.y)
 	if rise < 0.4:
-		return
+		return Vector3.INF
 	var dir := outward.normalized()
 	var foot := edge + dir * (rise * RAMP_RUN)
 	var ground := site.height(foot.x, foot.y)
 	var run := (edge - foot).length()
 	if run < 0.5:
-		return
+		return Vector3.INF
 	var slope := (head_y - ground) / run
 	var sunk := 0.7
 	# The extension goes *past* the foot and under the floor: an offcut of slab
 	# buried at the bottom of the ramp, never a ramp cut short of its own run -
 	# which is what makes a slope steeper than the one it was authored as.
 	_plane(site, m, foot + dir * sunk, ground - slope * sunk, edge, head_y, RAMP_WIDTH, SLAB)
+	return Vector3(foot.x, ground, foot.y)
 
 
 ## A slab whose top face runs from `a` at `a_y` to `b` at `b_y`: the piece a body

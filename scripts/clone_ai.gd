@@ -40,9 +40,8 @@ extends RefCounted
 ##                 from `Medium` up rolls one when its kit is issued (see
 ##                 `ranger_clone._roll_ability`); `Very Easy` and `Easy` never do,
 ##                 so the shallow half of the pit is a plain duellist's fight.
-##   cast_gap      seconds between performances, on top of the skill's own
-##                 cooldown. The skill is the one the clone rolled, so this is how
-##                 *willing* the brain is, not how often the piece can fire.
+##   cast_gap      seconds the brain waits before attempting another skill,
+##                 independent of the cast's duration and stamina price.
 ##
 ## `Hard` is the authored body and the one the pit shipped with, except for
 ## `swing_gap`, which is a quarter longer than the old fixed 0.85 s: four bodies

@@ -65,8 +65,9 @@ func run() -> void:
 	controls.auto_simulate = false
 	world.add_child(controls)
 	controls.active_actor = host
-	run_kit.bind(host, null, 2, 1, "", "")
 	await physics_frame
+	flight(0) # Town: no run kit or perk.
+	run_kit.bind(host, null, 2, 1, "", "")
 	for stacks in range(6):
 		if stacks > 0:
 			check(run_kit.engine.add_mod("double_jump"), "The run accepts stack %d" % stacks)
@@ -75,6 +76,9 @@ func run() -> void:
 	life_boundaries()
 	network_flight()
 	await discipline_jump()
+	heavy_skills()
+	wheel_chop()
+	await clone_slam()
 	run_kit.unbind()
 	settle()
 	host.position.x = 20.0 # Same height as the old floor, but beyond its edge.
@@ -98,18 +102,29 @@ func flight(stacks: int) -> void:
 		tick()
 		check(host.velocity.y < before, "Held Space does not fire an air jump")
 		before = host.velocity.y
-	for n in stacks:
+	var charges := 1 + stacks
+	var headings := [Vector2.RIGHT, Vector2(-1, -1), Vector2.ZERO]
+	var cardinal_speed := 0.0
+	for n in charges:
+		var heading: Vector2 = headings[n % headings.size()]
+		host.accept_network_input(heading, false)
 		space(false, n % 2 == 1) # Holding sprint does not turn a paid kick into a second roll.
 		tick()
 		check(host.velocity.y > before + 0.5 and not host.roll.active,
-			"Press %d/%d delivers a real new impulse" % [n + 1, stacks])
+			"Press %d/%d delivers a real new impulse" % [n + 1, charges])
+		var flat := Vector2(host.velocity.x, host.velocity.z)
+		if n == 0:
+			cardinal_speed = flat.length()
+			check(cardinal_speed >= Actor.WALK_SPEED, "The air jump launches sideways immediately")
+		check(flat.is_equal_approx(heading.normalized() * cardinal_speed),
+			"The kick replaces momentum: equal speed on diagonals, no drift on neutral")
 		tick(8)
 		before = host.velocity.y
 	for modifier in [false, true]:
 		space(false, modifier)
 		tick()
 		check(host.velocity.y < before and not host.roll.active,
-			"Neither Space nor Shift+Space buys a free lift after %d charges" % stacks)
+			"Neither Space nor Shift+Space buys a free lift after %d charges" % charges)
 		before = host.velocity.y
 	tick(120)
 	check(host.is_on_floor() and absf(host.position.y) < 0.02, "Gravity returns the capsule to support")
@@ -118,7 +133,7 @@ func flight(stacks: int) -> void:
 	before = host.velocity.y
 	space()
 	tick()
-	check((host.velocity.y > before) == (stacks > 0), "Actual landing refills this card, not an extra ground jump")
+	check(host.velocity.y > before and host.air.spent == 1, "Landing restores the airborne jump")
 
 func ceiling_and_roll() -> void:
 	settle(Vector3(-8, 0, 0))
@@ -170,7 +185,7 @@ func life_boundaries() -> void:
 	tick(8)
 	run_kit.unbind()
 	run_kit.bind(host, null, 2, 1, "", "")
-	run_kit.engine.add_mod("double_jump", 2)
+	run_kit.engine.add_mod("double_jump") # Two air jumps: one innate, one from the card.
 	before = host.velocity.y
 	space()
 	tick()
@@ -211,14 +226,15 @@ func network_flight() -> void:
 	host.position.x += 0.38
 	var verdict := {}
 	for frame in 15:
+		var direction := Vector2(-0.6, 0.8) if frame == 10 else Vector2.ZERO
 		if frame == 10:
 			guest.predict_action("jump", false)
-		guest.update_input(Vector2.ZERO, false)
+		guest.update_input(direction, false)
 		seq = guest.latest_prediction_seq()
 		redundant = guest.input_history()
 		var word := guest.latest_jump_word()
-		host.accept_network_input(Vector2.ZERO, false, seq, -1, redundant, word)
-		host.accept_network_input(Vector2.ZERO, false, seq, -1, redundant, word)
+		host.accept_network_input(direction, false, seq, -1, redundant, word)
+		host.accept_network_input(direction, false, seq, -1, redundant, word)
 		tick()
 		guest.predicted_step(DT, [guest])
 		if frame == 7:
@@ -226,8 +242,8 @@ func network_flight() -> void:
 	check(guest.air.spent == 1 and host.air.spent == 1, "Duplicate datagrams cannot duplicate an air charge")
 	guest.reconcile(verdict, [guest])
 	check(guest.prediction_corrections == 1 and guest.position.distance_to(host.position) < 0.015
-		and absf(guest.velocity.y - host.velocity.y) < 0.01 and guest.air.spent == 1,
-		"Rewind of a real ACK replays the pending kick once, at its original frame")
+		and guest.velocity.distance_to(host.velocity) < 0.01 and guest.air.spent == 1,
+		"Rewind replays the pending kick once with its original heading, even after WASD is released")
 	guest.reconcile(verdict, [guest])
 	check(guest.prediction_corrections == 1, "A repeated ACK is not another replay")
 	for n in 2:
@@ -302,15 +318,15 @@ func discipline_jump() -> void:
 		apex = maxf(apex, host.position.y)
 		if on_floor and not host.is_on_floor():
 			launches += 1
-			check(frame == 8 and absf(host.velocity.y - 3.2) <= 20.0 * DT,
+			check(frame == 8 and host.velocity.y > 9.0 and host.velocity.y < 10.5,
 				"Only the first tick crossing 0.14 launches the capsule")
 		if not host.is_on_floor():
 			check(host.air.spent == 0 and host.air.capacity == budget and host.rig.position.is_zero_approx(),
 				"The rig rises with the collider without spending or granting an air jump")
 		elif not on_floor:
 			land_time = host.ability.elapsed
-	check(launches == 1 and apex - floor_y > 0.20 and apex - floor_y < 0.30
-		and land_time >= 0.44 and land_time < 0.48, "One small ballistic arc returns to support before impact")
+	check(launches == 1 and apex - floor_y > 0.70 and apex - floor_y < 1.0
+		and land_time >= 0.44 and land_time < 0.48, "One full-height ballistic arc returns to support before impact")
 	check(hit_times.size() == 1 and hit_times[0] >= 0.48 and hit_times[0] < 0.48 + DT
 		and victim.health < victim.max_health, "Exactly one authoritative blow, on the authored damage beat")
 	abilities.free()
@@ -374,13 +390,139 @@ func network_meridian() -> void:
 			host.accept_network_input(Vector2.ZERO, false, guest.latest_prediction_seq())
 		tick()
 		if frame == 8:
-			check(host.velocity.y > 2.8 and guest.is_on_floor(), "Only the host launches on a held frame")
+			check(host.velocity.y > 9.0 and guest.is_on_floor(), "Only the host launches on a held frame")
 		if frame == 9:
 			verdict = host.snapshot()
 	guest.reconcile(verdict, [guest])
 	check(guest.prediction_corrections == 1 and guest.position.distance_to(host.position) < 0.01
-		and absf(guest.velocity.y - host.velocity.y) < 0.01 and guest.air.spent == 0,
-		"The owner replays ordinary gravity from the airborne ACK, not a second cast impulse")
+		and absf(guest.velocity.y - host.velocity.y) < 0.01 and guest.air.spent == 0
+		and guest.air.capacity == host.air.capacity and guest.air.strike_flight,
+		"The owner replays strike gravity from the airborne ACK, not a second cast impulse or extra kick")
 	guest.reconcile(verdict, [guest])
 	check(guest.prediction_corrections == 1, "A duplicate airborne verdict is inert")
 	guest.free()
+
+func heavy_skills() -> void:
+	for id: String in ["heavy_swing", "ground_breaker", "executioner", "fault_stamp", "wide_sweep"]:
+		settle()
+		var starter := id in ["heavy_swing", "fault_stamp"]
+		var kit := State.build_loadout("sword_great", "", {}, {}, starter)
+		if starter: kit["starter_choices"] = {"two_hand": id}
+		host.rig.apply_loadout(kit)
+		host.rig.set_ability_loadout([] if starter else [id])
+		if not host.try_ability(0).ok or host.ability.active_id != id:
+			check(false, "Failed to start equipped " + id)
+			continue
+		var fired: Array[float] = []
+		var listen := func(_id, _cue, _index):
+			fired.append(host.ability.elapsed)
+			check(host.is_on_floor(), id + " pays on support")
+		host.ability.cue.connect(listen)
+		var origin := host.position
+		var apex := 0.0
+		var launches := 0
+		var at := float(host.ability.active_definition.cues[0].at)
+		var landed := 0.0
+		for frame in 65:
+			var grounded := host.is_on_floor()
+			tick()
+			if grounded and not host.is_on_floor(): launches += 1
+			if not grounded and host.is_on_floor(): landed = (frame + 1) * DT
+			apex = maxf(apex, host.position.y - origin.y)
+		host.ability.cue.disconnect(listen)
+		check(fired.size() == 1 and absf(fired[0] - at) <= DT, id + " retains its single paid beat")
+		check(Vector2(host.position.x - origin.x, host.position.z - origin.z).length() < 0.01, id + " gains no forward travel")
+		if id == "wide_sweep":
+			check(launches == 0 and apex < 0.01, "Wide Sweep stays planted")
+		else:
+			check(launches == 1 and apex >= 0.65 and apex <= 1.0 and landed < at and at - landed < 0.04,
+				"%s: one leap, apex %.3f m, landing %.3f vs cue %.3f" % [id, apex, landed, at])
+
+func mouse(button: MouseButton) -> void:
+	var press := InputEventMouseButton.new()
+	press.button_index = button
+	press.pressed = true
+	controls._mouse_press(press)
+
+func wheel_chop() -> void:
+	var landings: Array[float] = []
+	var listen := func(): landings.append(host.rig._right_melee_time)
+	host.overhead_landed.connect(listen)
+	for mode: String in ["wheel", "branch", "haste", "roof", "cancel", "click"]:
+		settle(Vector3(8, 0, 0) if mode == "roof" else Vector3.ZERO)
+		var item := "branch_heavy" if mode == "branch" else "sword_great"
+		host.rig.apply_loadout(State.build_loadout(item, "", {}))
+		var rate: float = host.rig.run_rate_scale
+		if mode == "haste": host.rig.run_rate_scale = 2.0
+		mouse(MOUSE_BUTTON_LEFT if mode == "click" else MOUSE_BUTTON_WHEEL_DOWN)
+		check(host.rig.has_melee("right") and (host.rig.is_diagonal_swing("right") if mode == "click" else host.rig.is_heavy_overhead()),
+			mode + ": possession input started the intended ordinary cut")
+		var contact: float = host.rig._melee_window("right").x
+		var floor_y := host.position.y
+		var apex := 0.0
+		var launches := 0
+		landings.clear()
+		for frame in ceili(host.rig.melee_seconds("right") / DT) + 2:
+			var grounded := host.is_on_floor()
+			tick()
+			if frame == 0 and mode != "click":
+				var clip := "Sword_High_Chop" if mode == "branch" else "performance/greatsword_overhead"
+				check(host.rig.current_clip() == clip, item + ": wheel cut uses the equipped weapon's take")
+			apex = maxf(apex, host.position.y - floor_y)
+			if grounded and not host.is_on_floor():
+				launches += 1
+				if mode == "cancel": host.combat.stop()
+				if mode == "haste":
+					var copy := preload("res://scripts/archer.gd").new()
+					world.add_child(copy)
+					copy.apply_loadout(State.build_loadout(item, "", {}))
+					copy.receive_locomotion(host.velocity, false)
+					copy.apply_animation_state(host.rig.pack_animation_state(host.rig.get_animation_state()))
+					check(copy.is_heavy_overhead() and absf(copy._melee_window("right").x - contact) < 0.001,
+						"A copy without the host's haste chambers and lands on the same hand clock")
+					check(copy.current_clip() == "performance/greatsword_overhead" and is_equal_approx(
+						copy._player.current_animation_position, host.rig._player.current_animation_position),
+						"Haste replica is on the same physical key at takeoff")
+					copy.free()
+			if mode == "roof" and frame * DT > contact - 0.14:
+				host.position.x = 0.0 # past the missed beat, just before the stroke
+		host.rig.run_rate_scale = rate
+		if mode in ["wheel", "branch", "haste", "cancel"]:
+			check(launches == 1 and apex > 0.65 and apex < 1.0 and host.is_on_floor(), mode + ": one real capsule arc settles normally")
+		else:
+			check(launches == 0 and apex < 0.01, mode + ": no deferred jump or cosmetic landing")
+		if mode in ["wheel", "branch", "haste"]:
+			check(landings.size() == 1 and landings[0] <= contact and contact - landings[0] <= 0.05,
+				"Only a supported wheel-down landing announces the ordinary ground accent")
+		else:
+			check(landings.is_empty(), mode + ": no normal impact accent")
+	host.overhead_landed.disconnect(listen)
+
+func clone_slam() -> void:
+	var clone := preload("res://scripts/ranger_clone.gd").new()
+	world.add_child(clone)
+	clone.configure(3, 35, true, "direct")
+	clone.spawn_at(Vector3(4, 0.08, 0))
+	clone.auto_ai = false
+	clone.rig.set_physics_process(false)
+	clone.rig.apply_loadout(State.build_loadout("sword_great", "", {}))
+	clone.ability_id = "ground_breaker"
+	clone.rig.set_ability_loadout([clone.ability_id])
+	await physics_frame
+	for i in 30:
+		clone._apply_motion(DT, Vector3.ZERO)
+		clone.rig.advance_animation(DT)
+	var start: Dictionary = clone.ability.activate(0)
+	check(start.ok and clone.ability.active_id == "ground_breaker", "A clone can be issued the ground breaker")
+	var floor_y := clone.position.y
+	var apex := 0.0
+	var landed := 0.0
+	for i in 56:
+		var grounded := clone.is_on_floor()
+		clone.step(DT, [])
+		clone.rig.advance_animation(DT)
+		apex = maxf(apex, clone.position.y - floor_y)
+		if not grounded and clone.is_on_floor(): landed = (i + 1) * DT
+	check(apex > 0.65 and apex < 1.0 and landed >= 0.38 and landed < 0.42,
+		"The stationary clone actually leaves its floor and lands at the shared cue")
+	clone.free()

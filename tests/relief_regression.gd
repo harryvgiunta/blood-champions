@@ -26,6 +26,7 @@ const StageScript = preload("res://scripts/roguelite/roguelite_stage.gd")
 const CaveRoomScript = preload("res://scripts/roguelite/cave_room.gd")
 const CaveLayout = preload("res://scripts/world/cave_plan.gd")
 const Geo = preload("res://scripts/geo.gd")
+const Wildkin = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 
 var checks := 0
 var failures := 0
@@ -129,7 +130,41 @@ func _check_pieces() -> void:
 	check(foot < 0.35, "and reaches the floor (%.2f)" % foot)
 	check(site.claims.size() == 3,
 		"the crossing names its three footprints (%d)" % site.claims.size())
+	await _check_bridge_pursuit(host, solids)
 	host.queue_free()
+
+
+func _check_bridge_pursuit(host: Node3D, solids: StaticBody3D) -> void:
+	VillageKit.add_collider(solids, Transform3D.IDENTITY, Vector3(80, 1, 80), Vector3.DOWN * 0.5)
+	var quarry := WarbandBody.new()
+	host.add_child(quarry)
+	quarry.configure(1, "Bridge quarry", Vector3.UP * (Relief.DECK_TOP + 0.03))
+	var wolf := Wildkin.new()
+	wolf.configure({"species": "wolf"})
+	wolf.wave_pursuit = true
+	wolf.targets.append(quarry)
+	wolf.safe_center = Vector3.INF
+	wolf.position = Vector3.UP * 0.03 # directly under the quarry, with open floor below the bridge
+	host.add_child(wolf)
+	wolf.hunt(quarry)
+	var climbed := false
+	var descended := false
+	for up in [true, false]:
+		if not up:
+			quarry.global_position = Vector3(0, 0.03, 2.0)
+		var used_ramp := false
+		for tick in 20 * Engine.physics_ticks_per_second:
+			await physics_frame
+			if absf(wolf.position.x) > Relief.GAP * 0.5 + Relief.DECK_LONG \
+					and wolf.position.y > 0.4 and wolf.position.y < Relief.DECK_TOP - 0.4:
+				used_ramp = true
+			if used_ramp and absf(wolf.position.y - quarry.position.y) < 0.25 \
+					and wolf.position.distance_to(quarry.position) < 1.8:
+				if up: climbed = true
+				else: descended = true
+				break
+		check(climbed if up else descended,
+			"hunter takes the ramp %s to the quarry, not its X/Z on the wrong storey (ended at %s)" % ["up" if up else "down", wolf.position])
 
 
 ## The two pieces the variations lean on: the mound a body climbs a jump at a

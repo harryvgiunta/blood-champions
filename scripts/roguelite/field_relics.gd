@@ -214,10 +214,14 @@ func breach_points(at: Vector3, count: int) -> Array[Vector3]:
 			or not at.is_finite() or not director.stage.contains(at) or count <= 0:
 		return []
 	var held: Array[Vector3] = []
-	for other in _live.values():
-		held.append(other.global_position)
+	reserve_live_posts(held)
 	_survey.refresh(director)
 	return _survey.cluster(at, mini(count, 3), held)
+
+
+func reserve_live_posts(posts: Array[Vector3]) -> void:
+	for other in _live.values():
+		posts.append(other.global_position)
 
 
 ## Same reliable channel as state. Each packet describes the remaining state,

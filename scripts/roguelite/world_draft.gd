@@ -8,11 +8,15 @@ signal left
 const Offer = preload("res://scripts/roguelite/world_draft_offer.gd")
 const Chest = preload("res://scripts/roguelite/chest_visual.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
+const PointerGate = preload("res://scripts/pointer_gate.gd")
 const REVEAL := 0.42
 const STAGGER := 0.046
 const COLUMNS := 3
 const STEP := Vector2(1.72, 1.30)
 const CAPTION_HEIGHT := 1.43
+const DISPLAY_SCALE := 0.86
+const PAD_TURN_RATE := 2.3 # radians/second at full deflection
+const PAD_DEADZONE := 0.17
 const SIGHT_POINTS := [Vector2.ZERO, Vector2(-0.38, 0.32), Vector2(0.38, 0.32), Vector2(0.38, -0.32), Vector2(-0.38, -0.32)]
 
 var serial: int
@@ -26,9 +30,10 @@ var _age := 0.0
 var _lid_height := 0.0
 var _pressed := -1
 var _closing := false
-var _key_index := 0
-var _using_pointer := false
-var _pointer := Vector2.INF
+var _pressed_with := &""
+var _stand := Transform3D.IDENTITY
+var _stick := Vector2.ZERO
+var _pad := -1
 var _chosen := -1
 var _caption := Transform3D.IDENTITY
 var _kind: String
@@ -48,7 +53,21 @@ func build(director, source: Node3D, actor: Node3D, offers: Array, kind: String,
 	_lid_height = float(Chest.TOPS.get(Props.payload_of(source).get("style", "chest"), 0.91))
 	if model != null:
 		model.show_draft(true)
-	get_window().mouse_exited.connect(_pointer_left)
+	# Lay out the hand ONCE, across the far rim as seen by its opener. Leaving
+	# the centre beyond the rim matters at point blank: the shoulder ray orbits
+	# the body, and can never point straight through its own pivot.
+	var toward := actor.global_position - source.global_position
+	toward.y = 0.0
+	if toward.length_squared() < 0.01:
+		toward = -director.world.controller.view_forward()
+	toward = toward.normalized()
+	_stand = Transform3D(Basis(Vector3.UP.cross(toward), Vector3.UP, toward),
+		source.global_position - toward * 1.0 + Vector3.UP * (_lid_height + 1.48))
+	var pads := Input.get_connected_joypads()
+	if not pads.is_empty():
+		_pad = pads[0]
+		_stick = Vector2(Input.get_joy_axis(_pad, JOY_AXIS_RIGHT_X), Input.get_joy_axis(_pad, JOY_AXIS_RIGHT_Y))
+	Input.joy_connection_changed.connect(_pad_connection_changed)
 	get_window().focus_exited.connect(_focus_lost)
 	_deal(offers)
 	_layout(0.0)
@@ -65,7 +84,7 @@ func _deal(offers: Array) -> void:
 		exhibit.build(str(id), _kind, _tier, exhibits.size(), offers.size())
 		add_child(exhibit)
 		exhibits.append(exhibit)
-	_key_index = 0
+	_pressed_with = &""
 	_chosen = -1
 	_pressed = -1
 
@@ -85,6 +104,7 @@ func _in_reach() -> bool:
 		return false
 	var world = _director.world
 	return is_instance_valid(world) and is_instance_valid(world.controller) \
+		and not world._panel_open() \
 		and _director.prop_for_serial(serial) == _source and world.controller.active_body() == _actor \
 		and bool(_actor.get("alive")) and not bool(_actor.get("downed")) \
 		and _actor.global_position.distance_to(_source.global_position) <= _director.INTERACT_REACH + 1.0
@@ -94,6 +114,10 @@ func _process(delta: float) -> void:
 	if not _in_reach():
 		left.emit()
 		return
+	var strength := _stick.length()
+	if strength > PAD_DEADZONE:
+		var turn := _stick.normalized() * remap(minf(strength, 1.0), PAD_DEADZONE, 1.0, 0.0, 1.0) * PAD_TURN_RATE * delta
+		_director.world.controller.camera_rig.rotate_view(-turn.x, turn.y)
 	_age += delta
 	_layout(delta)
 
@@ -105,34 +129,14 @@ func _layout(delta: float) -> void:
 		hide()
 		return
 	var mouth := _source.global_position + Vector3.UP * _lid_height
-	var origin := mouth + Vector3.UP * 1.48
-	visible = not cam.is_position_behind(origin)
-	if not visible:
-		_set_highlight(-1)
-		return
-	var eye := cam.get_camera_transform()
-	var depth := -cam.to_local(origin).z
-	var rect := get_viewport().get_visible_rect()
+	show()
+	var centre := _stand.origin
+	var face := cam.get_camera_transform().basis
 	var cols := mini(COLUMNS, exhibits.size())
 	var rows := ceili(float(exhibits.size()) / cols)
-	# Fit an asymmetrical hand near the shoulder-view edge by growing INWARD,
-	# not by pinning a sign to a screen coordinate. The metre-scale cap also
-	# prevents distant signs following the camera or becoming enormous.
-	var projected := cam.unproject_position(origin)
-	var metre := cam.unproject_position(origin + eye.basis.x).distance_to(projected)
-	var hand_size := Vector2(maxf(cols * STEP.x, Offer.PLATE_SIZE.x + 0.12), rows * STEP.y + CAPTION_HEIGHT + 0.24)
-	var s := minf(1.12, minf(rect.size.x * 0.82 / hand_size.x,
-		rect.size.y * 0.51 / hand_size.y) / maxf(1.0, metre))
-	var half_hand := hand_size * (0.5 * metre * s)
-	var low := rect.position + rect.size * Vector2(0.04, 0.09) + half_hand
-	var high := rect.end - rect.size * Vector2(0.04, 0.21) - half_hand
-	var safe := projected.clamp(low, high)
-	# Only make room for the outer leaves. An off-camera chest stays off-camera.
-	var shift := (safe - projected).limit_length(half_hand.length())
-	var centre := cam.project_position(projected + shift, maxf(cam.near, depth))
 	var models_y := CAPTION_HEIGHT * 0.5
-	_caption = Transform3D(eye.basis.scaled(Vector3.ONE * s),
-		centre + eye.basis.y * (models_y - rows * STEP.y * 0.5 - 0.28) * s)
+	_caption = Transform3D(face.scaled(Vector3.ONE * DISPLAY_SCALE),
+		centre + Vector3.UP * (models_y - rows * STEP.y * 0.5 - 0.28) * DISPLAY_SCALE)
 	for i in exhibits.size():
 		var exhibit := exhibits[i]
 		var row := floori(float(i) / cols)
@@ -142,17 +146,16 @@ func _layout(delta: float) -> void:
 		var lifted := 1.0 - pow(1.0 - amount, 3.0)
 		exhibit.focus = lerpf(exhibit.focus, float(i == highlighted), 1.0 - exp(-delta * 16.0))
 		var up := models_y + (float(rows - 1) * 0.5 - row) * STEP.y + absf(lane) * 0.08
-		var leaf := centre + eye.basis.x * (lane * STEP.x * s) + eye.basis.y * (up * s)
-		exhibit.global_position = mouth.lerp(leaf, lifted) + eye.basis.z * (exhibit.focus * 0.07 * s)
+		var leaf := centre + (_stand.basis.x * lane * STEP.x + Vector3.UP * up) * DISPLAY_SCALE
+		exhibit.global_position = mouth.lerp(leaf, lifted)
 		var cant := -lane * lerpf(0.30, 0.035, lifted)
-		var basis_3d := eye.basis.rotated(eye.basis.z, cant)
+		var basis_3d := face.rotated(face.z, cant)
 		# A slow turn shows the relief of a shield or the edge of a blade. The
 		# picking box turns with its object; the inscription still faces the eye.
-		basis_3d = basis_3d.rotated(eye.basis.y, 0.24 * sin(_age * 0.85 + i))
-		exhibit.global_basis = basis_3d.scaled(Vector3.ONE * s * lerpf(0.03, 1.0, lifted) * (1.0 + exhibit.focus * 0.08))
+		basis_3d = basis_3d.rotated(face.y, 0.24 * sin(_age * 0.85 + i))
+		exhibit.global_basis = basis_3d.scaled(Vector3.ONE * DISPLAY_SCALE * lerpf(0.03, 1.0, lifted) * (1.0 + exhibit.focus * 0.08))
 		exhibit.visible = amount > 0.001
-	# A stationary pointer can lose its object to cover, camera motion or a
-	# redeal. Test it against the finished layout, not yesterday's centres.
+	# Cover, camera motion or a redeal can change the object under the reticle.
 	_refresh_focus()
 
 
@@ -190,6 +193,10 @@ func _pick(point: Vector2) -> int:
 		return -1
 	var start := cam.project_ray_origin(point)
 	var ray := cam.project_ray_normal(point)
+	return _ray_hit(cam, start, ray)
+
+
+func _ray_hit(cam: Camera3D, start: Vector3, ray: Vector3) -> int:
 	var nearest := INF
 	var best := -1
 	for i in exhibits.size():
@@ -202,7 +209,7 @@ func _pick(point: Vector2) -> int:
 			continue
 		var at := exhibit.to_global(hit)
 		var distance := (at - start).dot(ray)
-		if distance > 0.0 and distance < nearest and cam.is_position_in_frustum(at):
+		if distance > cam.near and distance < nearest and cam.is_position_in_frustum(at):
 			nearest = distance
 			best = i
 	if best >= 0:
@@ -217,66 +224,72 @@ func _input(event: InputEvent) -> void:
 	if _closing:
 		return
 	if event is InputEventMouseMotion:
-		_aim_pointer(event.position)
+		# Use the same relative look as possession, never event.position. The
+		# rig's aim_ray flushes even an orbit changed in this very input batch.
+		_director.world.controller.mouse_look(event)
+		if _pressed >= 0:
+			_refresh_focus()
+	elif event is InputEventKey:
+		if not event.echo:
+			match event.keycode:
+				KEY_G:
+					_confirm_edge(&"interact", event.pressed)
+				KEY_ESCAPE, KEY_TAB:
+					if event.pressed:
+						left.emit()
+				KEY_X:
+					return # The normal shoulder-swap key.
+				KEY_I, KEY_O, KEY_F9:
+					if event.pressed:
+						left.emit()
+					return # The world opens its usual pointer-operated panel.
 	elif event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			_aim_pointer(event.position)
-			var i := highlighted
-			if event.pressed:
-				_pressed = i
-			elif i >= 0 and i == _pressed:
+			if event.pressed and PointerGate.enabled and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+				# A previously unengaged window may take the mouse only after
+				# this click. Engagement is not a vote for a reward.
+				PointerGate.handle_input(event)
+				PointerGate.capture()
 				_pressed = -1
-				_choose(i)
 			else:
-				_pressed = -1
-	elif event is InputEventJoypadButton and event.pressed:
-		match event.button_index:
-			JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_LEFT_SHOULDER:
-				_cycle(-1)
-			JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_RIGHT_SHOULDER:
-				_cycle(1)
-			JOY_BUTTON_A:
-				_confirm()
-			JOY_BUTTON_B:
-				left.emit()
-	elif event is InputEventKey:
-		if event.is_action_pressed("ui_cancel"):
+				_confirm_edge(&"mouse", event.pressed)
+	elif event is InputEventJoypadButton:
+		if event.button_index == JOY_BUTTON_A:
+			_confirm_edge(&"pad", event.pressed)
+		elif event.button_index == JOY_BUTTON_B and event.pressed:
 			left.emit()
-		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up"):
-			_cycle(-1)
-		elif event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down"):
-			_cycle(1)
-		elif event.is_action_pressed("ui_accept"):
-			_confirm()
-		elif event.keycode == KEY_X:
-			return # The same signs can be inspected from either shoulder.
+	elif event is InputEventJoypadMotion:
+		if event.axis == JOY_AXIS_RIGHT_X or event.axis == JOY_AXIS_RIGHT_Y:
+			if event.device != _pad:
+				_stick = Vector2.ZERO
+			_pad = event.device
+			if event.axis == JOY_AXIS_RIGHT_X:
+				_stick.x = event.axis_value
+			else:
+				_stick.y = event.axis_value
 	else:
 		return
 	get_viewport().set_input_as_handled()
 
 
-func _aim_pointer(point: Vector2) -> void:
-	_using_pointer = true
-	_pointer = point
-	_refresh_focus()
-
-
-func _pointer_left() -> void:
-	if _using_pointer:
-		_aim_pointer(Vector2.INF)
+func _pad_connection_changed(device: int, connected: bool) -> void:
+	if not connected and device == _pad:
+		_stick = Vector2.ZERO
+		_pressed = -1
 
 
 func _focus_lost() -> void:
-	_aim_pointer(Vector2.INF)
+	if not _closing:
+		left.emit()
 
 
 func _refresh_focus() -> void:
-	if pending or _closing:
+	var cam := get_viewport().get_camera_3d()
+	if pending or _closing or not is_instance_valid(cam):
 		_set_highlight(-1)
-	elif _using_pointer:
-		_set_highlight(_pick(_pointer))
-	else:
-		_set_highlight(_key_index if screen_point(_key_index).is_finite() else -1)
+		return
+	var ray: Dictionary = _director.world.controller.camera_rig.aim_ray()
+	_set_highlight(_ray_hit(cam, ray.origin, ray.direction))
 
 
 func _set_highlight(index: int) -> void:
@@ -293,25 +306,17 @@ func _set_highlight(index: int) -> void:
 		exhibits[index].detail.global_transform = _caption
 
 
-func _cycle(step: int) -> void:
-	if pending or exhibits.is_empty():
-		return
-	var start := highlighted if highlighted >= 0 else (-1 if step > 0 else 0)
-	_using_pointer = false
-	_pressed = -1
-	for n in exhibits.size():
-		var next := posmod(start + (n + 1) * step, exhibits.size())
-		if screen_point(next).is_finite():
-			_key_index = next
-			_set_highlight(next)
-			return
-	_set_highlight(-1)
-
-
-func _confirm() -> void:
+func _confirm_edge(binding: StringName, down: bool) -> void:
 	_refresh_focus()
-	if highlighted >= 0:
-		_choose(highlighted)
+	if down:
+		_pressed = highlighted
+		_pressed_with = binding
+	elif _pressed_with == binding:
+		var index := _pressed
+		_pressed = -1
+		_pressed_with = &""
+		if index >= 0 and index == highlighted:
+			_choose(index)
 
 
 func _choose(index: int) -> void:

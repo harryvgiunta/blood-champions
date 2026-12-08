@@ -10,6 +10,7 @@ signal ink_contact(at: Vector3, normal: Vector3, radius: float, continues: bool,
 		resume: Vector3, outgoing: Vector3)
 
 const StaffInk = preload("res://scripts/staff_ink.gd")
+const Ribbon = preload("res://scripts/vfx/flight_ribbon.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
@@ -17,13 +18,18 @@ const Perf = preload("res://scripts/perf_probe.gd")
 # Above the combined authored pierce and hop budgets. At the cap stop at the
 # last swept point, never advance blindly through the rest of a crowded lane.
 const MAX_CONTACTS_PER_TICK := 16
-# All four flight skins stream less than three metres behind their pivot.
+# The authored flight skins stream less than three metres behind their pivot.
 # Pay out that length from the socket/last turn instead of drawing it through
 # the caster on the release frame. Independent of cast speed and render Hz.
 const WAKE_METRES := 3.0
 enum Leg { STOP, PIERCE, BOUNCE }
 
 var kind := "fireball"
+## Set before add_child on a performed cast, including Echo and guest copies.
+## This selects art only: e.g. splinter_bolt still sweeps as bone_spear.
+var performance_id := ""
+## Sampled synchronously by the contact wire; never inferred from guest terrain.
+var contact_terrain := false
 var velocity := Vector3.ZERO
 var flying := true
 var age := 0.0
@@ -54,7 +60,9 @@ var _query := PhysicsRayQueryParameters3D.new()
 var _excluded: Array[RID] = []
 var _victims: Dictionary = {}
 var _school := "fireball"
+var _performed := false
 var _skin: MeshInstance3D
+var _trail: Ribbon.Streak
 var _draw_from := Vector3.ZERO # local offset to the start of the last swept leg
 var _wake_start := Vector3.ZERO
 var _wake_metres := 0.0
@@ -62,18 +70,23 @@ var _opening := true
 
 
 func _ready() -> void:
-	# Cinder Lance deliberately uses the fireball simulation. Read the active
-	# spell for its skin, never retag `kind` or change how it pays a hit.
 	_school = "grave_bloom" if kind == "bone" else kind
-	if kind == "fireball" and is_instance_valid(shooter):
+	if not performance_id.is_empty():
+		_school = performance_id
+		_performed = true
+	elif not mirror_school.is_empty():
+		_school = mirror_school
+		_performed = true
+	elif kind == "fireball" and is_instance_valid(shooter):
+		# Older untagged bolts share the fireball simulation with Lance.
+		# Infer its native skin only; an active runner is not a cue receipt.
 		var casting = shooter.get("ability")
 		if is_instance_valid(casting) and str(casting.get("active_id")) == "cinder_lance":
 			_school = "cinder_lance"
-	if not mirror_school.is_empty():
-		_school = mirror_school
 	if not StaffInk.FLIGHTS.has(_school):
 		_school = "fireball"
-	_skin = StaffInk.flight(self, _school)
+		_performed = false
+	_skin = StaffInk.flight(self, _school, _performed)
 	set_process(DisplayServer.get_name() != "headless")
 	_query.collision_mask = hit_mask
 	_query.hit_from_inside = true
@@ -138,14 +151,23 @@ func launch(origin: Vector3, direction: Vector3, launch_speed: float,
 	_query.collision_mask = mask
 	_excluded = exclusions.duplicate()
 	_query.exclude = _excluded
+	if DisplayServer.get_name() != "headless":
+		var colors: Array = StaffInk.FLIGHTS[_school]
+		_trail = Ribbon.take(get_parent(), colors[0], colors[1], Ribbon.Style.SPELL, 0, _school)
 	resume_flight(origin, aim * launch_speed)
+	# A near bolt grazes the scenery with the same colour as its wake. Attach
+	# to the interpolated skin: a bounced/retired bolt can't leave a bare lamp.
+	StaffInk.ActionInk.carried_light(_skin, _skin.global_position, StaffInk.FLIGHTS[_school][0], 2.15, 2.2)
 
 
 ## Spawn or reliable guest correction. Cut directly to this contact's outgoing
 ## line: blending across the old and new trajectories can draw through a wall.
 func resume_flight(at: Vector3, outgoing: Vector3, contact_at: Vector3 = Vector3.INF) -> void:
-	if not contact_at.is_finite() or not outgoing.is_equal_approx(velocity):
+	if not contact_at.is_finite() or not outgoing.is_equal_approx(velocity) or not _on_ray(_wake_start, at, outgoing):
 		_wake_start = contact_at if contact_at.is_finite() else at
+		# A correction may teleport the copy rather than advance it along the
+		# reported ray. Never draw a sideways chord from the old collision.
+		if not _on_ray(_wake_start, at, outgoing): _wake_start = at
 		_opening = true
 	global_position = at
 	velocity = outgoing
@@ -153,6 +175,30 @@ func resume_flight(at: Vector3, outgoing: Vector3, contact_at: Vector3 = Vector3
 	_draw_from = Vector3.ZERO
 	_wake_metres = _wake_start.distance_to(at)
 	_draw_between(1.0)
+
+
+static func _on_ray(start: Vector3, at: Vector3, heading: Vector3) -> bool:
+	var delta := at - start
+	var forward := heading.normalized()
+	var along := forward.dot(delta)
+	return along >= -0.001 and (delta - forward * along).length_squared() < 0.0004
+
+
+# The terminal packet already contains the host's hit point. If this copy led
+# the collision, trim to it. With no receipt, retire the air quietly.
+func end_wake(at: Vector3 = Vector3.INF) -> void:
+	if not is_instance_valid(_trail): return
+	if at.is_finite():
+		if _on_ray(_wake_start, at, velocity):
+			_trail.straight_leg(_wake_start, at, velocity.length())
+		else:
+			_trail.clear_history()
+	_trail.finish(at.is_finite())
+	_trail = null
+
+
+func _exit_tree() -> void:
+	end_wake()
 
 
 func _face_flight() -> void:
@@ -170,12 +216,16 @@ func _draw_between(fraction: float) -> void:
 	# no forward prediction, extra contact query, or transform on the wire.
 	var offset := _draw_from * (1.0 - clampf(fraction, 0.0, 1.0))
 	_skin.position = offset
+	if _trail != null:
+		_trail.straight_leg(_wake_start, _skin.global_position, velocity.length())
 	if _opening:
 		# +Z is back along this leg. Width opens before length so the ember
 		# is visible as it emerges, without a full-length tail behind the hand.
 		var t := clampf((_wake_metres - offset.z) / WAKE_METRES, 0.0, 1.0)
 		var width := lerpf(0.10, 1.0, smoothstep(0.0, 0.55, t))
-		_skin.scale = Vector3(width, maxf(0.005, t), width)
+		var length_scale := maxf(0.005, t)
+		# The offline page points down -Z; the unperformed native sculpture uses +Y.
+		_skin.scale = Vector3(width, width, length_scale) if _performed else Vector3(width, length_scale, width)
 		_opening = t < 1.0
 
 
@@ -239,6 +289,7 @@ func _fly(delta: float) -> void:
 	if _opening:
 		_wake_metres = _wake_start.distance_to(global_position)
 	if age >= 5.0 or global_position.y < -30.0:
+		hide()
 		queue_free()
 
 
@@ -247,6 +298,12 @@ func _handle_hit(hit: Dictionary) -> Leg:
 	var unit := not collider.has_method("is_shield") and (
 		collider.has_method("take_damage") or collider.has_method("receive_melee"))
 	var enemy_hit := unit and collider.has_method("take_damage")
+	# Classify this solved hit before a victim's own hit reaction can remove it.
+	# Normal alone is not enough: a head, board, or practice pell is not a floor.
+	var floor_hit: bool = _school == "grave_bloom" and not unit and collider is StaticBody3D \
+		and (collider.collision_layer & 1) != 0 and hit.normal.y >= 0.5 \
+		and not collider.has_method("is_shield") and not collider.has_method("receive_training_hit") \
+		and not collider.has_method("receive_relic_hit")
 	var leg := Leg.STOP
 	if authoritative_damage and unit and not _victims.has(collider.get_instance_id()):
 		var incoming := velocity
@@ -273,9 +330,11 @@ func _handle_hit(hit: Dictionary) -> Leg:
 		impacted.emit(enemy_hit, hit.position)
 		return leg
 	flying = false
+	hide()
+	end_wake(hit.position)
 	if authoritative_damage:
 		impacted.emit(enemy_hit, hit.position)
-		_contact(hit.position, hit.normal, blast_radius)
+		_contact(hit.position, hit.normal, blast_radius, floor_hit)
 		if blast_radius > 0.0:
 			detonated.emit(hit.position, velocity.normalized())
 	queue_free()
@@ -329,10 +388,11 @@ func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amou
 
 ## WarbandAbilities is a plain Node, not a spatial root. Leave the print in
 ## the nearest world-space ancestor so freeing the missile cannot erase it.
-func _contact(at: Vector3, outward: Vector3, radius: float) -> void:
+func _contact(at: Vector3, outward: Vector3, radius: float, terrain := false) -> void:
 	var world := get_parent()
 	while world != null and not world is Node3D:
 		world = world.get_parent()
-	StaffInk.contact(world as Node3D, _school, at, outward, radius, flying)
+	contact_terrain = terrain
+	StaffInk.contact(world as Node3D, _school, at, outward, radius, flying, terrain, _performed)
 	if ink_contact.has_connections():
 		ink_contact.emit(at, outward, radius, flying, global_position, velocity)

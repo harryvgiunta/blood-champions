@@ -634,24 +634,16 @@ func _run_inputs_changed() -> bool:
 	_run_probe.merc = selected_merc
 	_run_probe.page = page
 	_run_probe.live = _run_source.is_running()
-	_run_probe.ranged = run.ranged_id if owns_body else null
-	_run_probe.melee = run.melee_id if owns_body else null
-	_run_probe.hand = run._active_slot if owns_body else null
+	_run_probe.weapons = run.weapon_ids if owns_body else null
+	_run_probe.set_index = run.active_set if owns_body else null
 	_run_probe.armor = run.armor if owns_body else null # header worth on every tab
-	_run_probe.off = _held_offhand(run.body) if owns_body and page == PAGE_GEAR else null
+	_run_probe.offhands = run.offhand_ids if owns_body and page == PAGE_GEAR else null
 	_run_probe.mods = run.engine.stacks if owns_body and run.engine != null \
 		and page in [PAGE_SKILLS, PAGE_UPGRADES] else null
 	if _run_probe == _last_run_inputs:
 		return false
 	_last_run_inputs = _run_probe.duplicate(true)
 	return true
-
-## A run's 'off' row names the alternate main weapon, not a left-hand prop.
-## The dressed rig already records the actual off-hand id selected by the run.
-func _held_offhand(body) -> String:
-	if not is_instance_valid(body) or not is_instance_valid(body.get("rig")):
-		return ""
-	return str(body.rig.trinkets.get("off", ""))
 
 func _detach_source() -> void:
 	if _warband != null and is_instance_valid(_warband) and _warband.has_signal("changed") \
@@ -815,6 +807,7 @@ func _build_gear_page(root: Control) -> void:
 			"health": "HEALTH", "stamina": "STAMINA", "head_guard": "HEAD GUARD",
 			"body_guard": "BODY GUARD", "main_hand": "MAIN HAND",
 		}[key]))
+	_stat_row(_stats_box, "stowed", "TAB · STOWED")
 	_stat_row(_stats_box, "worth", "KIT WORTH")
 	# The medicine is the band's, counted where the body's own numbers are: it is
 	# the one stock the player spends on this body, and the gear page is where a
@@ -1364,14 +1357,9 @@ func _refresh_preview() -> void:
 		var won: Dictionary = run_pieces.get(slot, {})
 		armor[slot] = int(won.get("set", ArmorData.NONE)) if not won.is_empty() \
 			else ArmorData.set_of_item(str(gear.get(slot, "")))
-	# In town both hands come from the roster. On the island the second row
-	# is the alternate main; never draw it as the shield/focus/second blade.
 	var hands := _owned_hands()
-	var main_id := str(gear.get("main", ""))
-	var off_id := str(gear.get("off", ""))
-	if not hands.is_empty():
-		main_id = str(hands.get("main", ""))
-		off_id = _held_offhand(_warband.souls.body_node(selected_merc))
+	var main_id := str(hands.get("main", gear.get("main", "")))
+	var off_id := str(hands.get("off", gear.get("off", "")))
 	var loadout := State.build_loadout(main_id, off_id, armor, {"off": off_id})
 	preview.present(Looks.profile_for(selected_merc), loadout)
 	preview.set_active(true)
@@ -1410,6 +1398,12 @@ func _refresh_stats() -> void:
 	if not hands.is_empty():
 		main_id = str(hands.get("main", ""))
 	_set_stat("main_hand", _weapon_line(main_id))
+	var runner = _run_source.run_of_merc(selected_merc) if is_instance_valid(_run_source) else null
+	if is_instance_valid(runner):
+		var other := 1 - int(runner.active_set)
+		_set_stat("stowed", _warband.roster.hand_pair_label(runner.weapon_ids[other], runner.offhand_ids[other]))
+	else:
+		_set_stat("stowed", _warband.roster.weapon_set_label(selected_merc, 1 - _warband.roster.active_weapon_set(selected_merc)))
 	_set_stat("worth", "%d G" % _kit_value(gear, run_pieces, hands))
 	for kind in ["potion", "bandage"]:
 		var label: Label = _medicine_values.get(kind)

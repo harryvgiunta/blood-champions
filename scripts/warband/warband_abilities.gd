@@ -16,6 +16,7 @@ extends Node
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const AbilitySignatures = preload("res://scripts/ability_signatures.gd")
+const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 const StaffInk = preload("res://scripts/staff_ink.gd")
 const Sounds = preload("res://scripts/audio/sfx.gd")
 const Archer = preload("res://scripts/archer.gd")
@@ -23,6 +24,9 @@ const Arrow = preload("res://scripts/arrow.gd")
 const SpellProjectile = preload("res://scripts/spell_projectile.gd")
 const FireRay = preload("res://scripts/fire_ray.gd")
 const BackstabAbility = preload("res://scripts/backstab_ability.gd")
+const SIGN_JOINTS := ["left_wrist", "right_wrist", "left_elbow", "right_elbow", "left_foot", "right_foot", "left_shoulder", "right_shoulder"]
+const SIGN_FEET := ["left_foot", "right_foot"]
+const SIGN_SHOULDERS := ["left_shoulder", "right_shoulder"]
 
 ## World plus bodies: a shot stops on terrain and on the wood's mobs, the same
 ## pair the possession camera's crosshair ray aims through.
@@ -55,8 +59,8 @@ var _beams: Array = []
 ## rather than stacked, and ticked by this node so a dose outlives the
 ## activation that laid it.
 var _venoms: Array = []
-## Negative sequence: the caster's wind-up. Positive: one released missile or
-## ray (including a separate Echo Cast copy). No transform stream is needed.
+## Positive sequence per released missile or ray (including Echo Cast). The
+## release identifies the caster's activation by its negative sequence.
 var _next_staff_object := 0
 var _staff_mirrors: Dictionary = {}
 var _sign_serial := 0
@@ -94,6 +98,8 @@ func bind_body(actor) -> void:
 	runner.activated.connect(_on_activated.bind(actor))
 	if actor.has_signal("consume_completed"):
 		actor.connect("consume_completed", _on_consume_completed.bind(actor))
+	if actor.has_signal("overhead_landed"):
+		actor.connect("overhead_landed", _on_overhead_land.bind(actor, false))
 	_bodies.append(actor)
 
 
@@ -188,14 +194,16 @@ func _on_cue(id: String, cue: String, index: int, actor) -> void:
 ## The preflight for the one skill that moves the body: resolve the body behind
 ## which the dagger will land and keep it on the actor. An empty crosshair drops
 ## any target from a previous activation instead of blinking behind a corpse.
-func _on_activated(_id: String, definition: Dictionary, actor) -> void:
+func _on_activated(id: String, definition: Dictionary, actor) -> void:
 	if not _can_act(actor):
 		return
 	if actor.has_meta("backstab_target"):
 		actor.remove_meta("backstab_target")
 	var effect: Dictionary = definition.get("effect", {})
 	var kind := str(effect.get("kind", ""))
-	_gather_staff(_id, definition, actor, false)
+	# Instant bows prepare on the first paid shaft, never on an empty quiver.
+	if AbilityRules.type_of(definition) != AbilityRules.TYPE_BOW:
+		ActionInk.prepare(_fx_parent(), actor.rig, id, actor.ability, actor.ability.direction)
 	if kind != "backstab":
 		return
 	var target := _backstab_target(actor)
@@ -276,7 +284,9 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 		var pattern_index := index if kind == "barrage" else shot
 		var offsets: Vector2 = AbilityFx.shot_offsets(definition, pattern_index)
 		var direction := AbilityFx.rotate_direction(base, offsets.x, offsets.y)
-		if shot == 0:
+		if shot == 0 and not AbilitySignatures.folded_bow(definition, index):
+			if index == 0:
+				ActionInk.prepare(_fx_parent(), rig, str(definition.id), runner, base.normalized())
 			_present(actor, definition, cue, index, base.normalized(), aim)
 		var arrow_damage := base_damage
 		# Split Fletching pays 25% for the extra shafts; an extra arrow from
@@ -328,6 +338,7 @@ func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void
 	var excluded: Array[RID] = [actor.get_rid()]
 	var ray := SpellProjectile.cast_ray(actor, runner.combat.aim_point, excluded,
 		TARGET_MASK, runner.combat.launch_direction)
+	ActionInk.cancel_load(rig, str(definition.id))
 	StaffInk.release(_fx_parent(), rig, str(definition.id), ray.at, ray.direction)
 	_send_release_ray(actor, str(definition.id), ray.at, ray.direction, false)
 	var family := AbilityRules.type_of(definition)
@@ -350,6 +361,7 @@ func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void
 	var copies := 1 + (1 if runner.take_recast() else 0)
 	for _copy in copies:
 		var spell := SpellProjectile.new()
+		spell.performance_id = str(definition.id)
 		spell.kind = str(effect.get("projectile", "fireball"))
 		spell.hit_mask = TARGET_MASK
 		spell.shooter = actor
@@ -413,25 +425,35 @@ func _open_beam(actor, runner, definition: Dictionary, damage: float) -> void:
 			float(effect.get("range", 16.0)), maxf(radius, 0.05),
 			float(effect.get("stagger", 0.0)))
 		if _copy == 0:
-			StaffInk.release(_fx_parent(), rig, str(definition.id), ray.beam_origin, ray.beam_direction)
-			_send_release_ray(actor, str(definition.id), ray.beam_origin, ray.beam_direction, false)
+			ActionInk.cancel_load(rig, str(definition.id))
+			ray.open_ink(ray.beam_origin, ray.beam_direction)
 		_track_beam(ray)
 		# A reset and second press of the same key need not leave a physics
 		# frame between the two. Retire this activation's ray on its own end.
-		runner.finished.connect(ray._stop.unbind(1), CONNECT_ONE_SHOT)
+		runner.finished.connect(_on_beam_finished.bind(runner, ray), CONNECT_ONE_SHOT)
 		var header := _staff_header(actor, str(definition.id), true)
 		if not header.is_empty():
 			_staff_send(header, "beam", {"aim": body_combat.aim_point,
-				"life": life, "reach": ray.reach, "radius": ray.radius})
-			ray.tree_exiting.connect(_staff_send.bind(header, "end"), CONNECT_ONE_SHOT)
+				"life": life, "reach": ray.reach, "radius": ray.radius,
+				"opening": _copy == 0, "at": ray.beam_origin,
+				"direction": ray.beam_direction, "tick": _controller.sim_tick()})
+			ray.tree_exiting.connect(_on_beam_exit.bind(ray, header), CONNECT_ONE_SHOT)
+
+
+func _on_beam_finished(_id: String, runner, ray) -> void:
+	if is_instance_valid(ray): ray._stop(not runner.finished_normally)
+
+
+func _on_beam_exit(ray, header: Dictionary) -> void:
+	_staff_send(header, "end", {"interrupted": ray.interrupted})
 
 
 # --- performed signs (party, squad and hostile clones) --------------------
 
 func _present(actor, definition: Dictionary, cue: String, index: int,
 		heading: Vector3, aim: Vector3) -> void:
-	AbilitySignatures.cue(_fx_parent(), actor.rig, definition, cue, index, heading, aim)
-	if not StaffInk.SEALS.has(definition.get("signature", definition.id)):
+	var drew := AbilitySignatures.cue(_fx_parent(), actor.rig, definition, cue, index, heading, aim)
+	if drew and not StaffInk.SEALS.has(definition.get("signature", definition.id)):
 		_send_sign(actor, definition, cue, index, heading, aim, false)
 
 
@@ -443,18 +465,30 @@ func bind_clone(actor) -> void:
 	var listener := _on_clone_sign.bind(actor)
 	if not actor.sign_performed.is_connected(listener):
 		actor.sign_performed.connect(listener)
-		actor.ability.activated.connect(_gather_staff.bind(actor, true))
+		actor.sign_contact.connect(_on_clone_contact.bind(actor))
 		actor.spell_released.connect(_wire_flight.bind(actor, true))
+		actor.overhead_landed.connect(_on_overhead_land.bind(actor, true))
+
+
+# Only the authority's completed downstroke can send this sign. The ordinary
+# input is not a catalog ability and cannot grant a guest a jump or a hit.
+func _on_overhead_land(actor, clone: bool) -> void:
+	if not actor.rig.is_greatsword_overhead(): return
+	var heading: Vector3 = -actor.rig.global_basis.z
+	_send_sign(actor, {"id": ActionInk.ORDINARY}, "land", 0, heading, actor.rig.global_position + heading, clone)
 
 
 func _on_clone_sign(definition: Dictionary, cue: String, index: int,
 		heading: Vector3, aim: Vector3, actor) -> void:
-	if actor.replica:
-		return
-	if StaffInk.SEALS.has(definition.get("signature", definition.id)):
-		_send_release(actor, str(definition.id), aim, heading, true)
-	else:
+	# Clone missiles report their release from spell_released, at the solved
+	# muzzle. They never need a second sign from the casting pose.
+	if not actor.replica and not StaffInk.SEALS.has(definition.get("signature", definition.id)):
 		_send_sign(actor, definition, cue, index, heading, aim, true)
+
+
+func _on_clone_contact(id: String, cue: String, index: int, at: Vector3, normal: Vector3, actor) -> void:
+	if not actor.replica:
+		_send_sign(actor, {"id": id}, cue, index, normal, at, true, true)
 
 
 func _on_consume_completed(kind: String, actor) -> void:
@@ -466,14 +500,12 @@ func _on_consume_completed(kind: String, actor) -> void:
 
 
 func _send_sign(actor, definition: Dictionary, cue: String, index: int,
-		heading: Vector3, aim: Vector3, clone: bool) -> void:
+		heading: Vector3, aim: Vector3, clone: bool, contact: bool = false) -> void:
 	var director = _staff_director()
 	if director == null or not is_instance_valid(_controller):
 		return
-	var rig = actor.rig
 	var event := {"t": "sign_fx", "id": str(definition.id), "cue": cue,
-		"index": index, "pose": rig.global_transform, "direction": heading, "aim": aim,
-		"tick": _controller.sim_tick()}
+		"index": index, "tick": _controller.sim_tick()}
 	if clone:
 		event["clone"] = str(actor.name)
 		if actor.has_meta(&"admin_practice"):
@@ -482,17 +514,49 @@ func _send_sign(actor, definition: Dictionary, cue: String, index: int,
 		event["merc"] = _controller.merc_of(actor)
 		if int(event.merc) <= 0:
 			return
+	if contact:
+		event["at"] = aim
+		event["normal"] = heading
+		if str(definition.id) in ["executioner","amber_hew"]:
+			event["right"] = [actor.rig.get_blade_base("right"),actor.rig.get_blade_tip("right")]
+	else:
+		event["pose"] = actor.rig.global_transform
+		event["direction"] = heading
+		event["aim"] = aim
+		_stamp_sockets(event, actor, definition, cue)
+	_sign_serial += 1
+	event["seq"] = _sign_serial
+	director._broadcast(event)
+
+
+func _stamp_sockets(event: Dictionary, actor, definition: Dictionary, cue: String) -> void:
+	if cue == "complete": return # The actual receiving wrist wears the dressing.
+	var rig = actor.rig
 	var family := AbilityRules.type_of(definition)
-	if (family in [AbilityRules.TYPE_SHIELD, AbilityRules.TYPE_TWO_HAND] or definition.id == "cairn_choir") and actor is CharacterBody3D:
+	if actor is CharacterBody3D:
 		var up: Vector3 = actor.get_floor_normal() if actor.is_on_floor() else Vector3.ZERO
-		# A cairn only rises from supported ground. For a leaping strike the
-		# guest draws the hand accent, not a ring of stones hanging in the air.
-		event["up"] = up.normalized() if up.y > 0.5 else (Vector3.ZERO if definition.id == "cairn_choir" else Vector3.UP)
+		event["up"] = up.normalized() if up.y > 0.5 else Vector3.ZERO
+	# A signed shot already has its muzzle and nock. Only the few bows that
+	# actually dress the feet or shoulders need anything from the skeleton.
+	var keys := SIGN_JOINTS
+	if family == AbilityRules.TYPE_BOW:
+		match str(definition.id):
+			"heron_flight", "triple_volley", "skewer": keys = SIGN_FEET
+			"piercing_shot": keys = SIGN_SHOULDERS
+			_: keys = []
+	if not keys.is_empty() and rig.has_method("get_joint_positions"):
+		var joints: Dictionary = rig.get_joint_positions()
+		var signed_joints := {}
+		for key in keys:
+			if joints.has(key): signed_joints[key] = joints[key]
+		if family != AbilityRules.TYPE_BOW and rig.has_method("head_hitbox_center"):
+			signed_joints["head"] = rig.head_hitbox_center()
+		event["joints"] = signed_joints
 	if family == AbilityRules.TYPE_BOW:
 		event["tip"] = rig.get_arrow_origin()
 		event["nock"] = rig.active_bow.get_nock_position()
 	elif family in [AbilityRules.TYPE_SWORD, AbilityRules.TYPE_TWO_HAND, AbilityRules.TYPE_DAGGER] \
-			or str(definition.id) == "three_strike":
+			or str(definition.id) in ["three_strike", ActionInk.ORDINARY]:
 		for hand in ["right", "left"]:
 			if not str(rig.swing_weapon_class(hand)).is_empty():
 				event[hand] = [rig.get_blade_base(hand), rig.get_blade_tip(hand)]
@@ -506,9 +570,6 @@ func _send_sign(actor, definition: Dictionary, cue: String, index: int,
 			var face := board.get_node_or_null(^"Visual") as Node3D
 			event["board"] = (face if face != null else board).global_transform.orthonormalized()
 			event["radius"] = board.call("radius")
-	_sign_serial += 1
-	event["seq"] = _sign_serial
-	director._broadcast(event)
 
 
 ## Short-lived pose sample for world-space impressions. A delayed/interpolated
@@ -568,19 +629,39 @@ func apply_sign(event: Dictionary) -> void:
 		# The dressing follows the receiving arm, not a point on the floor. A
 		# despawned patient has no arm to dress; never create another patient.
 		if is_instance_valid(rig):
+			AbilitySignatures.note_receipt(rig, id, int(event.get("tick", -1)))
 			AbilitySignatures.consume(parent, rig, "potion" if id == "healing_potion" else id)
 		return
 	var definition := AbilityRules.by_id(id)
-	if definition.is_empty():
+	var landing := id == ActionInk.ORDINARY and cue == "land"
+	if event.has("at") and event.has("normal"):
+		if cue == "boss_contact" and id == "shield_bash":
+			_kick_bash(actor)
+		elif cue == AbilitySignatures.contact_event(id, int(event.index)) and not cue.is_empty():
+			var edge: Vector3 = event.right[1] if event.has("right") else Vector3.INF
+			ActionInk.impact(parent, id, event.at, event.normal, cue, 1.0, false, int(event.index), edge)
 		return
+	if definition.is_empty() and not landing:
+		return
+	if is_instance_valid(rig):
+		AbilitySignatures.note_receipt(rig, id, int(event.get("tick", -1)))
+		if AbilityRules.type_of(definition) == AbilityRules.TYPE_BOW and int(event.index) == 0 and rig.is_ability() and rig.ability_id == id:
+			ActionInk.prepare(parent, rig, id, null, event.direction)
+		ActionInk.cancel_load(rig, id)
 	var sample := SignPose.new()
 	sample.event = event
+	if event.has("joints"): sample.set_meta(&"sign_joints", event.joints)
+	if event.has("nock"): sample.active_bow = sample
 	if event.has("up"):
 		sample.set_meta("sign_floor_up", event.up)
 	if is_instance_valid(rig):
 		sample.set_meta("sign_source_rig", rig)
 	(rig if is_instance_valid(rig) else parent).add_child(sample)
 	sample.global_transform = event.pose
+	if landing:
+		ActionInk.beat(parent, sample, id, cue, 0, event.direction, event.aim)
+		sample.queue_free()
+		return
 	var board: SignBoard
 	if event.has("board"):
 		board = SignBoard.new()
@@ -589,36 +670,12 @@ func apply_sign(event: Dictionary) -> void:
 		sample.add_child(board)
 		board.global_transform = event.board
 	AbilitySignatures.cue(parent, sample, definition, cue, int(event.index), event.direction, event.aim)
-	# The moving charge follows the painted board, including its presentation
-	# offset from the blocker. Never move a replica to the sending pose.
-	if board != null and is_instance_valid(rig):
-		var live_board := rig.get_node_or_null(^"Shield") as Node3D
-		if live_board != null:
-			var face := live_board.get_node_or_null(^"Visual") as Node3D
-			for piece in board.get_children():
-				piece.reparent(face if face != null else live_board, false)
-	# Only travel or pieces parented to the sampled pose need it to survive
-	# this frame. Keep the initial offset constant: a catch-up tween would
-	# paint a wake even on a body standing still.
-	if cue == "dash" or id == "shield_charge":
-		var life := sample.create_tween()
-		life.tween_interval(3.5)
-		life.tween_callback(sample.queue_free)
-	else:
-		sample.queue_free()
+	# ActionInk retains world samples or follows sign_source_rig; no proxy
+	# weapon or runner outlives this dispatch.
+	sample.queue_free()
 
 
 # --- staff presentation wire ------------------------------------------------
-
-func _gather_staff(id: String, definition: Dictionary, actor, clone: bool) -> void:
-	if not StaffInk.SEALS.has(definition.get("signature", id)):
-		return
-	var seal := StaffInk.gather(actor.rig, actor.ability, definition)
-	if seal != null:
-		var header := _staff_header(actor, id, false, clone)
-		if not header.is_empty():
-			_staff_send(header, "gather")
-			seal.tree_exiting.connect(_staff_send.bind(header, "end"), CONNECT_ONE_SHOT)
 
 
 func _send_release(actor, id: String, aim: Vector3, heading: Vector3, clone: bool) -> void:
@@ -630,16 +687,17 @@ func _send_release(actor, id: String, aim: Vector3, heading: Vector3, clone: boo
 func _send_release_ray(actor, id: String, at: Vector3, direction: Vector3, clone: bool) -> void:
 	var header := _staff_header(actor, id, false, clone)
 	if not header.is_empty():
-		_staff_send(header, "release", {"at": at, "direction": direction})
+		_staff_send(header, "release", {"at": at, "direction": direction, "tick": _controller.sim_tick()})
 
 
 func _wire_flight(spell, actor, clone: bool) -> void:
+	var id := str(spell.performance_id)
 	if clone:
-		_send_release_ray(actor, str(actor.ability.active_id), spell.global_position, spell.velocity.normalized(), true)
-	var header := _staff_header(actor, str(actor.ability.active_id), true, clone)
+		_send_release_ray(actor, id, spell.global_position, spell.velocity.normalized(), true)
+	var header := _staff_header(actor, id, true, clone)
 	if not header.is_empty():
 		_staff_send(header, "flight", {"at": spell.global_position, "velocity": spell.velocity})
-		spell.ink_contact.connect(_staff_contact.bind(header))
+		spell.ink_contact.connect(_staff_contact.bind(header, spell))
 		spell.tree_exiting.connect(_staff_flight_exit.bind(spell, header), CONNECT_ONE_SHOT)
 
 
@@ -684,8 +742,9 @@ func _staff_send(header: Dictionary, beat: String, fields: Dictionary = {}) -> v
 
 
 func _staff_contact(at: Vector3, normal: Vector3, radius: float, continues: bool,
-		resume: Vector3, outgoing: Vector3, header: Dictionary) -> void:
+		resume: Vector3, outgoing: Vector3, header: Dictionary, spell) -> void:
 	var fields := {"at": at, "normal": normal, "radius": radius}
+	if spell.contact_terrain: fields["terrain"] = true
 	if continues:
 		fields["resume"] = resume
 		fields["velocity"] = outgoing
@@ -712,7 +771,7 @@ func apply_staff_fx(event: Dictionary) -> void:
 	match str(event.beat):
 		"ward":
 			Sounds.rite(id, "ward", event.at)
-		"gather", "release", "beam":
+		"release", "beam":
 			var actor = null
 			if event.has("clone"):
 				actor = parent.get_node_or_null(NodePath(str(event.clone)))
@@ -721,20 +780,22 @@ func apply_staff_fx(event: Dictionary) -> void:
 			if not is_instance_valid(actor) or not is_instance_valid(actor.rig):
 				return
 			match str(event.beat):
-				"gather":
-					var seal := StaffInk.gather(actor.rig, actor.ability, AbilityRules.by_id(id), true)
-					if seal != null:
-						_remember_staff(key, seal)
 				"release":
-					_retire_staff(node)
+					AbilitySignatures.note_receipt(actor.rig, id, int(event.get("tick", -1)))
+					ActionInk.cancel_load(actor.rig, id)
 					StaffInk.release(parent, actor.rig, id, event.at, event.direction)
 				"beam":
 					var ray := FireRay.new()
 					(parent if training else self).add_child(ray)
 					ray.launch_mirror(actor, event.aim, event.life, event.reach, event.radius)
+					if bool(event.get("opening", false)):
+						AbilitySignatures.note_receipt(actor.rig, id, int(event.get("tick", -1)))
+						ActionInk.cancel_load(actor.rig, id)
+						ray.open_ink(event.at, event.direction)
 					_remember_staff(key, ray)
 		"flight":
 			var spell := SpellProjectile.new()
+			spell.performance_id = id
 			spell.mirror_school = AbilityRules.signature_id(id)
 			spell.kind = str(AbilityRules.by_id(id).get("effect", {}).get("projectile", spell.kind))
 			(parent if training else self).add_child(spell)
@@ -745,14 +806,18 @@ func apply_staff_fx(event: Dictionary) -> void:
 		"contact":
 			# A true impact stands even if the flight has expired or the caster
 			# has left the field. Only the authority knows its normal and radius.
-			StaffInk.contact(parent, AbilityRules.signature_id(id), event.at, event.normal, event.radius, event.has("resume"))
+			StaffInk.contact(parent, id, event.at, event.normal, event.radius, event.has("resume"), bool(event.get("terrain", false)))
 			if event.has("resume"):
 				if is_instance_valid(node):
 					node.resume_flight(event.resume, event.velocity, event.at)
 			else:
+				if is_instance_valid(node): node.end_wake(event.at)
 				_retire_staff(node)
 		"end":
-			_retire_staff(node)
+			if is_instance_valid(node) and node is FireRay:
+				node._stop(bool(event.get("interrupted", false)))
+			else:
+				_retire_staff(node)
 
 
 func _remember_staff(key: Variant, node: Node3D) -> void:
@@ -833,7 +898,7 @@ func _backstab_target(actor) -> Node3D:
 ## The blade beats. The hit itself goes through the body's own combat so blocks,
 ## armour, blood and damage numbers are the authored swing's; the art is
 ## `AbilitySignatures`, drawn on the same cue before this function spends the hit.
-func _melee(actor, runner, definition: Dictionary, cue: String, _index: int,
+func _melee(actor, runner, definition: Dictionary, cue: String, index: int,
 		damage: float) -> void:
 	var effect: Dictionary = definition.get("effect", {})
 	var radius := float(effect.get("radius", 1.7))
@@ -858,14 +923,30 @@ func _melee(actor, runner, definition: Dictionary, cue: String, _index: int,
 		strike_damage *= run.ability_damage_multiplier(family) \
 			* run.engine.melee_damage_multiplier()
 		extra = run.ability_cleave(family)
+	var id := str(definition.id)
+	var event := AbilitySignatures.contact_event(id, index)
+	var contact := Callable() if event.is_empty() else _on_melee_contact.bind(actor, id, event, index)
 	runner.combat.ability_strike_cleave(radius, arc, strike_damage,
-		float(effect.get("stagger", 0.0)), ring, require_sight, victims, extra)
+		float(effect.get("stagger", 0.0)), ring, require_sight, victims, extra, contact)
 	# Echo Cast pays a second beat at the same reach, through a fresh victim set
 	# so the recast is a real second cut and not a no-op against the first one.
 	if runner.take_recast():
 		runner.combat.ability_strike_cleave(radius, arc, strike_damage * 0.8,
-			float(effect.get("stagger", 0.0)), ring, require_sight, {}, extra)
+			float(effect.get("stagger", 0.0)), ring, require_sight, {}, extra, contact)
 
+func _on_melee_contact(at: Vector3, normal: Vector3, actor, id: String, cue: String, index: int) -> void:
+	if cue == "boss_contact":
+		_kick_bash(actor)
+	else:
+		var edge: Vector3 = actor.rig.get_blade_tip("right") if id in ["executioner","amber_hew"] else Vector3.INF
+		ActionInk.impact(_fx_parent(), id, at, normal, cue, 1.0, false, index, edge)
+	_send_sign(actor, {"id": id}, cue, index, normal, at, false, true)
+
+
+func _kick_bash(actor) -> void:
+	if is_instance_valid(actor) and actor.get("is_local") == true and is_instance_valid(_controller):
+		var camera = _controller.get("camera_rig")
+		if is_instance_valid(camera): camera.kick_on_contact(actor)
 
 
 # --- the three-strike wave -------------------------------------------------
@@ -1033,7 +1114,7 @@ func _track_beam(ray: Node) -> void:
 	while _beams.size() > MAX_BEAMS:
 		var oldest = _beams.pop_front()
 		if is_instance_valid(oldest):
-			oldest.queue_free()
+			oldest._stop(true)
 
 
 func _prune_beams() -> void:

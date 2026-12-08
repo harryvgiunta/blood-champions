@@ -1,0 +1,447 @@
+{
+  "scope": "52 catalog combat abilities, both medicines, and the ordinary two-hand overhead.",
+  "baseline_audit": "The preliminary art audit filmed the frozen working game with an invulnerable training partner. Its draw numbers refer to that audit, not the edited film. The final A/B takes instead use a possessed roster body, an equipped press, and a damageable standing partner or a real pier.",
+  "chapters": "ability-energy-review.json",
+  "actions": [
+    {
+      "id": "greatsword_overhead",
+      "before": "The ordinary wheel-down attack never lifts the capsule from the floor; the target takes one 50-damage blow.",
+      "direction": "A fork of loose grit jumps off the actual landing, ahead of the boots.",
+      "review": "In the matched still the old fighter stays planted with the sword raised; the new fighter has both boots visibly off the arena floor and the two-handed blade above the hood. On the descent a pale trail follows the tip. The boots catch in a bent stance, a pale jagged mark spreads across the dirt, and the blade crosses the standing partner. Both fighters and the raised tip stay in frame on both sides.",
+      "gameplay_check": "Same ordinary overhead press at tick 0. Before: 0.000 m apex; one 50-damage hit at tick 97. After: capsule takes off at tick 69, peaks at 0.769 m at tick 77, lands at tick 87, and deals one 50-damage hit at tick 90. Both partners go from 1000 to 950 HP. Forward travel 0.0 m, projectile launches 0, wall hits 0, stamina 1000 before and after press, and ward 0 s on both sides.",
+      "passed": true
+    },
+    {
+      "id": "charge",
+      "before": "One dash cue at draw 17, tick 0; both hand slots are empty. At draw 24 the hood is pitched ahead of the hips and one heel is tucked up. A pale wedge and rounded clods trail the boots; the ground ahead is clear.",
+      "direction": "On push-off, rake two boot-width furrows straight back from the soles. Let grit peel off their outer lips in low arcs and fall into the existing dust. Leave the space ahead of the leading knee untouched.",
+      "review": "Both panels show the whole runner from the planted stance through the stop at the arena rim. In the peak still, two separate bright grooves extend back from the push-off site in the after panel; the before panel shows only dust at the boots. The grooves fade as the runner pulls away, with no burst at the finish.",
+      "gameplay_check": "Both manifests verify one dash at draw 45, tick 0. Each spends 10 stamina (1000 to 990) and travels 12.454153 m forward (11 m intended). Both record zero struck, paid ticks, launches and wall hits; no hit was lost.",
+      "passed": true
+    },
+    {
+      "id": "barrage",
+      "before": "The shortbow stays at arm's length. All six shafts leave on draw 99; in the flight still their pale wakes overlap into one bright diagonal, with bare paving under the bow.",
+      "direction": "At the single string snap, rake loose grit away from the bow-side boot in a low hand-fan. Leave dark paving between its ribs: they start together, diverge under the arrows and fall out at ankle height. A brief pale edge on the bow arm ties the fan to the release.",
+      "review": "At the shortbow release, the before paving stays bare; the after shows a low mint fan with forked pale edges just ahead of the archer's boots. It opens under the departing shafts and clears as the archer settles. Both panels keep the whole archer, arrow flight and receiving pier in frame.",
+      "gameplay_check": "Both final takes: six launches at tick 0, six masonry contacts at tick 6, zero actors struck and no paid damage ticks. Stamina fell from 1000 to 956 in each; forward travel and apex were both 0 m.",
+      "passed": true
+    },
+    {
+      "id": "triple_volley",
+      "before": "At draw 142 the pale wakes nearly merge before the three shafts separate at their tips. Dirt beneath the recurve's lower limb reads still; the flight already has plenty of light.",
+      "direction": "On the single string snap, comb three short grooves into the dirt ahead of the bow-side boot. Keep the middle groove on aim and let the outer two peel apart. Grains skip ankle-high along the lips, then drop; leave clear air between the fan and the arrows.",
+      "review": "Both panels show the full archer raise the recurve and release into the same pale shaft trails. In the still and cut frames 18–32, only AFTER shows short bright streaks spreading low ahead of the bow-side boot, followed by a small tan dust puff. It clears by frame 39 without covering the flight or suggesting another impact.",
+      "gameplay_check": "Both manifests verify one slot-0 press at draw 45: stamina 1000 to 968, one volley cue and three shafts together at tick 0. Each logs one masonry contact at tick 6 (draw 51), zero actors struck and no paid damage ticks. The tracked shaft continues to z = -91.47 m at tick 51 in both; caster forward travel and apex are both 0 m.",
+      "passed": true
+    },
+    {
+      "id": "piercing_shot",
+      "before": "One dark arrowhead leads the long, forked white wake across the ring. The bow is still extended at flight (draw 182); the sand at the archer's boots stays quiet. Shaft and shot coincide at tick 0; the pier contact is five ticks later.",
+      "direction": "As the longbow string snaps forward, rake two short parallel furrows backward from the draw-side heel. A thin lip of grit lifts to ankle height and settles in the grooves; ahead of the grip, leave the air to the arrow alone.",
+      "review": "Both panels keep the whole archer, bow and pier in view. At release (live frame 18), two pale grooves start behind the after archer's heels; the same patch of sand is quiet before. By frame 24 the grooves extend back while the single shaft meets the stone pier in both panels. At frame 32 the grooves are fading as the bow lowers.",
+      "gameplay_check": "Both presses at draw 45 spent 32 stamina (1000 to 968), launched one shaft at tick 0, and registered one masonry contact at tick 6 (draw 51). The shaft advanced from z=-14.549 to -27.400 in both takes. Both report 0 actors struck and no paid damage ticks.",
+      "passed": true
+    },
+    {
+      "id": "double_slash",
+      "before": "Two arc cues at draws 234 and 250, sixteen frames apart. The caster's feet stay spread: the short sword drops from beside the hood to waist height on the first cut and folds upright beside the face on the return. At peak a pale fleck reads between the fighters; the dirt by the caster's boots looks still.",
+      "direction": "Score the two cuts as a brush and a back-brush in the dirt. On the first arc, rake a narrow crescent from the sword-side boot across the front of the stance. On the return arc, peel grains back along its lip just as the first furrow fades. Keep the bright ridge below shin height so the wrist reversal carries the upper silhouette.",
+      "review": "At the crossing of the swords, the after view shows a pale blue-white sweep beside the blade and a low ochre curl lifting off the dirt between the fighters' boots. The before view shows the same swing over bare dirt. The curl clears by recovery; the sword hand, partner and both fighters' feet stay in frame on both sides.",
+      "gameplay_check": "Both manifests verify 2 of 2 hits: tick 15 (draw 60) paid 20.25, and tick 31 (draw 76) paid 20.25. Partner HP went 1000 → 979.75 → 959.5 on both runs. Both spent 28 stamina, with 0 launches, 0 wall hits and 0 m forward or vertical travel.",
+      "passed": true
+    },
+    {
+      "id": "lunge_thrust",
+      "before": "Dash at tick 0: pale banks peel off the shoulders while the arming sword stays across the waist. Arc at tick 25: the caster is already past the armored figure; a silver fold follows the point into open air at peak. The dirt under the stride stays quiet.",
+      "direction": "Let the dash press two straight furrows into the dirt under the stride. At the planted thrust, carry the sword-side furrow a little farther in line with the point; roll grit off its lip at ankle height. Leave clear air between that line and the silver blade fold.",
+      "review": "Both panels show the dash from its start, the sword reaching the standing partner and the blade extending past them. At the plant, frame 51 shows two separate cyan, white-edged grooves on the After side with bare dirt between them; Before has only the pale blade wake. The grooves are gone by recovery (frame 75).",
+      "gameplay_check": "Both manifests record dash on tick 0, one paid 51.3 hit on tick 10 (draw 55, partner HP 1000 to 948.7), and arc on tick 25 with no second payment. Forward travel matches at 5.677 m; stamina goes from 1000 to 962 in each take. Zero launches and wall hits on both sides.",
+      "passed": true
+    },
+    {
+      "id": "spin_slash",
+      "before": "Wind (draw 377) lifts the two-handed greatsword; by 382 the caster has turned their back. Ring fires once at 383. At the 391 peak the blade lies across the waist and a wide pale fold hangs to screen left, while the dirt beneath the turn barely reads.",
+      "direction": "Let the planted boot drag a short comma into the dirt on wind. On ring, carry that scuff around the pivot behind the blade as a broken crescent of ochre grit. Bank the grains on its outer lip, no higher than the shin; leave the sector ahead of the edge clean so the steel visibly leads the turn.",
+      "review": "At comparison frame 27 a pale blue-green trail follows the greatsword as it sweeps left, while a short ochre arc forms beside the caster's boot. By frame 34 both panels show the broad gray air fold, but only AFTER shows broken, grit-edged crescents turning across the dirt. The floor clears by guard at frame 57. Both panels keep the caster, blade and standing partner in frame.",
+      "gameplay_check": "Both takes pressed slot 0 on draw 45 and spent 48 stamina (1000 to 952). Wind at tick 3 did no damage; ring at tick 9 (draw 54) paid exactly one hit for 52.5 HP, taking the partner from 1000 to 947.5. Both receipts are verified, with zero launches, zero wall hits and 0.0 m forward travel.",
+      "passed": true
+    },
+    {
+      "id": "backstab",
+      "before": "At blink (draw 432), the crouched ranger changes places abruptly: by 436 a grey fold hangs at the vacated spot and another sits on the shoulder behind the mail-clad fighter. At stab (450), the bodies already overlap; by peak (457) the ranger leans in, rear heel lifted, and the dagger hand is hard to separate from the mail. The ground scarcely registers either beat.",
+      "direction": "Make the sand pucker like the shoulder cloth. On blink, curl one short fold of grit inward at the vacated heel and leave the intervening floor untouched. On the single dagger drive, repeat that pinch behind the planted boot: a low crescent of grains rolls onto its pale edge and falls flat, on the caster side of the two silhouettes.",
+      "review": "Both panels keep the caster and standing partner in frame from the crouch through the blink and recovery. The dark fold at the vacated spot is present in both. On the dagger drive, only the after panel shows a thin pale arc curling low behind the rear boot; it breaks into violet haze and clears as the caster straightens. It does not cross the partner or read as a second strike.",
+      "gameplay_check": "Before and after: blink at tick 12 (draw 57), 5.0 m forward travel. One required hit and one paid stab at tick 30 (draw 75): 21 damage, partner HP 1000 to 979. Stamina 1000 to 970 on press; zero launches and zero wall hits in both takes.",
+      "passed": true
+    },
+    {
+      "id": "fireball",
+      "before": "The caster bends both knees with the lit staff head drawn behind the hood, then swings it through to point at the pier. The bolt detaches cleanly; by peak the wide gold rim is at the pier, beside an already-burning brazier.",
+      "direction": "On the forward snap of the fire staff, kick a low wedge of grit backward from the casting-side heel. Let the innermost grains catch a hot copper edge and skip over the paving; keep the wedge below the knees and the space ahead of the staff clear for the bolt.",
+      "review": "Both views keep the caster's head, staff and boots in frame through the release and recovery. Only the after view shows a low copper fan sweeping back across the paving behind the heel and bright curved streaks around the flying bolt. The fan fades at the caster; the expanding rim appears at the pier in both views.",
+      "gameplay_check": "Both final takes spend 35 stamina (1000 to 965), launch one bolt at tick 30 and record one wall hit at tick 44. Release and flight positions match, as does pier contact at (0.046, 621.469, -27.400). Both record 0 bodies struck, no paid damage ticks and 0 m caster displacement.",
+      "passed": true
+    },
+    {
+      "id": "snap_shot",
+      "before": "At draw 584 the shortbow looses one shaft. Two ticks later its brown fletching sits between two bright cream streaks; the bow arm is still extended. The shaft stops at the pier on tick 5.",
+      "direction": "Let the string hand's backward flick register in the grit at the archer's heel: two close grooves rake straight back less than a stride. Their straw-lit lips lift a few grains to boot height, then fall flat as the bow lowers. Leave the space in front of the grip clear for the real arrow.",
+      "review": "Two separate pale grit tracks kick back from the archer's heel as the string hand recoils; the ground stays bare there in the before panel. Both panels keep the archer in frame from hood to boots. The bright shaft clears the bow and reaches the pier just left of the brazier flame. When its wake fades, the lodged shaft is still visible.",
+      "gameplay_check": "Both takes: stamina 1000 to 982; one shaft and shot index 0 at draw 45 (tick 0), one pier contact at draw 51 (tick 6) at the same world position. One launch, one wall hit, zero bodies struck and no paid damage ticks on either side.",
+      "passed": true
+    },
+    {
+      "id": "quick_cut",
+      "before": "At draw 638 the short sword points screen-left across the green fighter's chest. By 649 the wrist has crossed and the blade points screen-right, briefly lost against the taller guard. The feet stay split; the only receipt is arc 0 at draw 641 (tick 17).",
+      "direction": "On that wrist snap, lift one narrow shaving of arena grit from beside the sword-side boot. Let its silver lip skim across the front of the stance in the same direction as the edge; the tail crumbles at ankle height. Leave the crossed blades clear above it.",
+      "review": "The still and comparison frame 45 show the same short-sword cut with both fighters fully in frame. Only the after side has a pale blue puff edged with short bright streaks between the lead boots. It stays below the sword hand and is gone by frame 56; both blades remain visible through recovery at frame 72.",
+      "gameplay_check": "Both takes: slot 0 pressed at draw 45 with sword_short and an empty off hand. Arc 0 and struck_by_caster occur at draw 62, tick 17. Exactly one required hit paid 18 damage (partner HP 1000 to 982); stamina 1000 to 986. Zero launches, wall hits or forward travel.",
+      "passed": true
+    },
+    {
+      "id": "heavy_swing",
+      "before": "At draw 702 the green fighter has both hands at the chest and the greatsword high to screen left. The only cue is arc at 707 (tick 22). By peak 715 the blade is foreshortened and the line of lifted stones at the mailed fighter's feet reads more clearly than the cut.",
+      "direction": "Let the descending slab of steel peel one low crescent of packed dirt from beside the wielder's leading boot. Roll the grit across the front of the stance with the high-to-low cut; a thin sunlit lip tips over and falls flat before the sword comes back up. Leave open air above the shins and leave the existing stones visible.",
+      "review": "In the matched still the baseline fighter draws the greatsword up with boots planted; the after fighter has clear air under both boots with the blade overhead. In the cut, both complete the chop in frame. At frame 46 the baseline kicks stones past the partner's boots; after keeps those stones, with a pale curved blade wake above them and two low curls of gold grit at the lead boot. By replay frame 235 the blade wake has cleared and grit is settling beyond the partner.",
+      "gameplay_check": "Both pressed slot 0 at draw 45 with sword_great and no off-hand item, spending 24 stamina (1000 to 976). Each paid one 30-damage hit at tick 22 / draw 67, taking the standing partner from 1000 to 970 HP. Baseline apex 0 m; after took off at tick 3, reached 0.745 m at tick 11 and landed at tick 21, before the hit. Both recorded 0 m forward travel, 0 projectile launches and 0 wall hits.",
+      "passed": true
+    },
+    {
+      "id": "quick_stab",
+      "before": "One arc at draw 771 (tick 13). At the three-quarter peak the hooded fighter's right-hand iron dagger runs almost horizontally beneath the empty fist; a small grey fold hangs beyond the hands. The sand by the forward boot stays quiet.",
+      "direction": "As the knife shoots out, comb two short parallel furrows into the sand on the dagger side of the stance. A cold nickel glint runs along their lips; the displaced grit hops barely ankle-high and drops back into the grooves as the hand retracts. Leave the space around the steel clear.",
+      "review": "Both panels keep the dagger hand, standing partner and both fighters' feet in frame from gather through recovery. On the single jab, two low blue-green marks appear in the after panel: one beside the lead boot, the other farther forward, with sand visible between them. Their pale edges subside as the knife retracts. The before panel shows the same blade-height fold but no ground marks.",
+      "gameplay_check": "Both takes: one required hit, one verified strike at draw 58 / tick 13 on arc index 0. Partner HP 1000 to 990.55 (9.45 damage); stamina 1000 to 988. Forward travel and apex both 0 m; zero launches and wall hits.",
+      "passed": true
+    },
+    {
+      "id": "shield_shove",
+      "before": "At gather the buckler is upright by the ranger's chest. On the single arc (draw 827, tick 17) the shield shoulder comes forward; at peak the rim overlaps the opponent's raised blade, with a teal stroke partly hidden behind the helmet. The arming sword stays across the body and the sand under the shove barely changes.",
+      "direction": "Let the buckler press a shallow convex lip into the sand ahead of the shield-side boot. Its middle advances first; grains slip out at the two ends and drop as the elbow recoils. Keep the lip below the shin so the upright rim, not the sword or a second shield graphic, leads the shove.",
+      "review": "Both panels keep the ranger and standing partner in frame from guard through the buckler press and recovery. Both show the teal stroke at shield height. Only the after panel shows a second, low mint crescent curling over the ground between the ranger's lead boot and the partner's feet. It fades as the buckler returns to guard.",
+      "gameplay_check": "Both takes: slot 1 pressed on draw 45; 1 of 1 required hits paid on draw 62 (tick 17), partner HP 1000.0 to 994.6. Stamina 1000 to 988. No launches or wall hits; forward travel and apex both 0.0 m.",
+      "passed": true
+    },
+    {
+      "id": "focus",
+      "before": "The only event is ward at draw 883, tick 12. At peak the empty gauntlet is tucked by the cheek, the short sword stands upright in front of the face, and two pale hooked forms bracket the waist. The dirt by the boots gives no clear cue that the ward has set.",
+      "direction": "Give the raised empty hand a single intake of breath: on ward, a narrow curl of loose grit draws in from the open-hand side toward the planted boot. Its inner lip lifts to shin height, catches the mint edge, then drops. Leave the sword side open and the existing waist hooks above it.",
+      "review": "Both panels show the full caster gathering behind the upright short sword and lowering it into guard. Before, the mint hooks stay at the waist and the dirt is still. After, narrow mint streaks curl across the dirt just ahead of the boots, tighten beside the shin and disappear while the waist ward is still visible. Neither the blade tip nor the feet leave frame.",
+      "gameplay_check": "Both receipts match: press at draw 45, one ward at draw 57 (tick 12). Stamina 1000 to 992; ward 0 to 3.9833 s at first active sample, absorb 0.20, stamina scale 1.2. Zero struck, paid ticks, launches, wall hits, forward travel or apex on either side; no attack damage was expected.",
+      "passed": true
+    },
+    {
+      "id": "bone_spear",
+      "before": "The gather bunches pale teeth at the staff head. At the single cast the staff drops by the hip and the empty hand stays extended. The white streak reaches the pier; by peak only a small bone remnant reads there, with little movement at the boots.",
+      "direction": "As the lance leaves, rake two close, straight furrows backward through the grit beneath the lowered shaft, as if its butt dragged a fork across the paving. Catch the raised lips in ivory for a beat; let grains hop behind the staff-side heel and settle below the knee. Keep the pointing hand and forward flight lane clear.",
+      "review": "The still and cut frames 49–53 show two separate ivory-edged grit tracks skidding backward from the staff-side heel. A broken ring travels forward at the lance tip. Neither effect is present before. Both panels keep the caster, boots and lowered staff in frame through release; at frame 58 the trail reaches the pier beside the brazier, and at frame 63 the bone remnant is visible there as the tracks fade.",
+      "gameplay_check": "Identical verified receipts: slot 0 press at draw 45; stamina 1000 to 968; one cast and one launch at tick 27, one masonry contact at tick 39 at the same position. Both recorded 0 actors struck, no paid damage ticks, and 0 m forward travel or apex.",
+      "passed": true
+    },
+    {
+      "id": "shield_bash",
+      "before": "One arc at draw 1038. At peak the raised bronze buckler effect fills the right side of the overlapping bodies; the arming sword stays legible across them. The bronze plates part in recovery, but the sand beneath barely moves.",
+      "direction": "On the arc, press a short convex lip into the sand beneath the projected lower rim of the buckler. Bow it forward from the shield foot, lift a few grains off the lip, then let them fall back into the crease as the plates part. Keep the wake below the knees and clear of the sword.",
+      "review": "Both fighters stay fully in frame as the caster steps in and the bronze buckler arc opens. Only the after side shows short curved ridges in the sand between the boots, followed by an ankle-high ochre puff that fades as the buckler plates separate. The sword and contact pose remain visible on both sides.",
+      "gameplay_check": "Both takes record one arc and one paid hit on tick 15 (draw 60): 20.25 damage, partner HP 1000 to 979.75. Forward travel is 0.560 m on each, stamina falls from 1000 to 978, and neither records a launch or wall hit.",
+      "passed": true
+    },
+    {
+      "id": "shield_charge",
+      "before": "At the first arc (draw 1110) the kite shield leads the pass; the first-stroke still shows a folded metal prow just beyond its face. By peak (1132), after the second arc at 1124, the fighter is past the opponent, sword level, with the teal-and-silver breaker behind the shield shoulder. The sand below stays quiet.",
+      "direction": "Give the shield a keel in the sand: on the first arc a low convex ridge gathers beneath the leading rim, its centre pushed forward and grains spilling sideways at both ends. On the second arc let that lip peel away and settle where the fighter passed. Keep the crest below the knee so the metal prow and level sword stay distinct.",
+      "review": "Both panels keep the full fighter in frame from approach through recovery. The metal prow is visible at shield height in both. Only the after panel shows a low teal bow wave with pale curved ridges sweeping across the sand beside the planted foot; it clears by recovery.",
+      "gameplay_check": "Both takes paid 13.5 damage at tick 20 and 13.5 at tick 34 (partner HP 1000 → 986.5 → 973). Both spent 35 stamina and moved 4.714 m forward, with two arc cues, zero launches and zero wall hits.",
+      "passed": true
+    },
+    {
+      "id": "shield_slam",
+      "before": "The tower shield stands above the hood at gather. At peak the caster is folded low, the shield nearly edge-on and the arming sword still crosswise. The row records one ring at draw 1208 (tick 30); by draw 1225 the existing slabs hide much of the ground.",
+      "direction": "On the single downward beat, pinch a band of dirt flat beneath the falling shield rim. Let it spread around the caster in broken brass-lit arcs: grains hop once, barely boot-high, then settle between the rising slabs. Leave the rear arc open and the sword silhouette clear.",
+      "review": "Both panels keep the caster in frame from the raised tower shield through the drop and recovery. At contact, the before panel shows bare dirt beneath the crouched caster; the after panel adds a broken gold arc and a spray of low, bright grains around the planted boot. The slabs rise in both panels, and the arc clears without a second strike.",
+      "gameplay_check": "Both manifests verify one required hit and one paid hit at draw 75, tick 30, coincident with the single ring cue. Partner HP falls from 1000.0 to 970.3 (29.7 damage); caster stamina falls from 1000.0 to 960.0. Both record zero launches, zero wall hits and 0.0 m forward travel.",
+      "passed": true
+    },
+    {
+      "id": "dash",
+      "before": "One dash cue at draw 1263 (tick 0). By draw 1270 the hood is pitched forward, one boot is tucked up behind and two pale scuffs trail the feet. The short sword rides upright beside the hood; the empty hand does not strike.",
+      "direction": "Make the push-off bite into the sand: two narrow, straight heel furrows shoot back from the launch patch. Their sunlit lips lift a few grains to boot height and crumble there as the runner pulls clear. Keep the space ahead of the sword clean.",
+      "review": "At frame 16 both panes show the whole runner, sword and clear sand behind the heels. At frames 21 and 28 only the after pane shows two separate pale streaks kicking back from the push-off as the runner strides diagonally away. The marks stay at the starting patch and fade; by frame 96 both runners reach the same arena edge fully in view.",
+      "gameplay_check": "Both manifests verify one dash at draw 45, tick 0: 12.454 m forward (11.0 m intended), stamina 1000 to 990, 0 struck, no paid ticks, 0 launches and 0 wall hits. No damage receipt was lost.",
+      "passed": true
+    },
+    {
+      "id": "energy_shield",
+      "before": "The short sword comes up from a low diagonal to stand beside the face. The empty left palm turns out; faint glass panes bracket the belt. The only event is ward (draw 1370, tick 25); nothing strikes the guard.",
+      "direction": "On ward, let the heel of the raised palm seem to press a hollow bow into the sand just beyond the lead boot. Grains bank along its convex lip and lift in two narrow glass-edged folds, highest on the palm side. Let them slump back below the knee while the sword stays upright and the worn panes remain visible.",
+      "review": "Both panels keep the boots and sword tip in frame as the caster braces and raises the short sword. Before, the pale ward panes show at the waist but the ground stays still. After, two bright mint arcs bow across the dirt ahead of the lead boot, with a spray of fine grains at their outer edge and a pale rim in the air around the torso. The ground arcs fade as the sword lowers; the torso rim remains.",
+      "gameplay_check": "Identical verified receipts: press at draw 45 costs 30 stamina (1000 to 970); one ward cue at draw 70, tick 25. Ward time rises from 0 to 8.9833 s, with absorb 0.5 and stamina scale 2.0. Both record no paid damage ticks, 0 struck, 0 launches, 0 wall hits and 0 m forward or upward travel.",
+      "passed": true
+    },
+    {
+      "id": "butchers_cut",
+      "before": "The green caster gathers with the short sword pointing down. At peak the blade is upright in front of the hood, then lowers to guard. The dirt by the caster's boots barely changes. There is only one arc receipt (draw 1439, tick 17).",
+      "direction": "On that arc, bunch a short bank of ochre grit ahead of the sword-side boot. Let its leading lip curl inward across the stance like the toe of a hook, roll a few grains over the lip at ankle height, then drop them in place. Keep the space above the knees clear so the rising blade finishes the gesture.",
+      "review": "Both panels show the red-hooded swordsman bring the short sword up and recover, with both fighters visible head to boot. At the raised-blade beat, the after panel shows a pale sweep above the crossed weapons and a hooked ochre crest lifting from the dirt between the fighters' boots. The same patch stays flat before. The crest clears as the sword lowers.",
+      "gameplay_check": "Both takes: one arc and one struck_by_caster at draw 62, tick 17. The single paid hit took the partner from 1000 to 979.75 HP (20.25 damage); stamina went from 1000 to 975. No launches, forward travel or wall hits in either take.",
+      "passed": true
+    },
+    {
+      "id": "gut_hook",
+      "before": "At gather the short sword points down past the caster's right boot. One arc fires on draw 1497; by peak (1504) the hilt is at chest height and the blade points up across the defender's silhouette. The dirt beside the sword boot looks still.",
+      "direction": "On that arc, peel a palm-wide shaving of ochre dust from just ahead of the sword boot. Curl its lip inward and lift it edge-first to belt height behind the rising steel; let the grains slip out of the fold as the wrist settles. Keep the space above the hilt clear.",
+      "review": "Both panels show the whole fighter lowering the short sword, cutting upward and returning to guard. Only the after panel shows a thin curved wake on the upswing and an ochre puff between the fighters' boots, with bright grains lifting toward the partner's knee. The dust clears in recovery without hiding the sword hand.",
+      "gameplay_check": "Before and after each register one arc and one paid hit at draw 65 (tick 20): partner HP 1000 to 968.5, damage 31.5. Both spend 30 stamina, with zero launches and zero forward travel.",
+      "passed": true
+    },
+    {
+      "id": "knife_work",
+      "before": "Three arc cues fall on draws 1544, 1550 and 1555. At first stroke a folded grey flash sits beside the raised knife hand; by peak the dagger is back across the belt. The dirt at the caster's boots gives little sense of the triplet.",
+      "direction": "Give each wrist snap a short scuff in the dirt just ahead of the knife-side boot. A thin crescent of grit tips onto its bright edge, curls inward and drops; let the next scuff cut across the settling grains. Keep all three below the knee so the iron blade and its folded flash carry the upper beat.",
+      "review": "In the matched still and cut frame 42, both knife hands show the same folded silver flash, but only the after side lifts a blue-grey puff with fine pale streaks off the dirt between the fighters' lead boots. By frame 54 the hand is back at the belt and the puff has cleared. Both panels keep the caster and partner in frame from hood to boots.",
+      "gameplay_check": "Both takes pressed slot 0 on draw 45 with dagger_iron and an empty off hand. All three arcs paid 8.4 HP each on draws 51, 57 and 62 (ticks 6, 12 and 17): partner HP 1000 to 991.6 to 983.2 to 974.8, 25.2 damage in each take. Both spent 20 stamina, with zero launches, wall hits or forward travel.",
+      "passed": true
+    },
+    {
+      "id": "ground_breaker",
+      "before": "The green fighter raises one greatsword nearly upright in both hands. At draw 1617 (tick 25) there is one ring cue. By peak the grip is low and broad ochre plates are already lifting across the foreground; their origin is harder to see than their rim.",
+      "direction": "At the bottom of the chop, pinch the dirt just ahead of the lead boot into a short crease aligned with the blade. Let it fork outward under the rising plates: thin seam lips catch the light, roll a few grains sideways, then settle. Leave a wedge of still dirt behind the heels so the direction of the chop survives the radial response.",
+      "review": "Before, the caster stays planted through the greatsword chop. After, both boots clear the dirt during the lift and land before the ring fires. A bright streak follows the descending blade; pale branching seams spread from the boots between the original upturned slabs, then fade as the blade returns to guard. The caster and standing partner remain in frame in both panels.",
+      "gameplay_check": "Both takes: one ring and one paid hit at tick 25 (draw 70); partner HP 1000 to 955, stamina 1000 to 920. Before: 0 m apex. After: takeoff tick 5, apex 0.777 m at tick 13, landing tick 23. Both: 0 m forward travel, 0 launches, 0 wall hits.",
+      "passed": true
+    },
+    {
+      "id": "wide_sweep",
+      "before": "The green fighter gathers the greatsword in both hands with its point far to screen left. There is one arc (tick 22, draw 1684). At peak the blade is foreshortened against the guard; the dust reads most clearly beyond the guard's right boot as the sword comes upright.",
+      "direction": "On that arc, start a low fold of ochre grit beneath the outstretched blade. Carry its bright lip sideways across the fighter's front like a windrow pushed by the sword's flat. Let grains spill off the far end at ankle height, leaving the windup side bare again; keep both grips and the rising blade clear.",
+      "review": "Both panels show the red fighter sweep the greatsword across the standing partner and recover, with heads, blades and feet in frame. Before, a few stones and a faint dust curl follow the swing. After, a bright crescent follows the blade at waist height, and curved bands of ochre grit spread past the partner's boots as the blade comes back up.",
+      "gameplay_check": "Both manifests record one arc and one paid hit at tick 22 (draw 67): partner HP 1000 to 970, stamina 1000 to 960 on press. Both verified 1 of 1 required hits, 0 launches, 0 wall hits and 0 m forward travel.",
+      "passed": true
+    },
+    {
+      "id": "executioner",
+      "before": "The green fighter raises the greatsword in both hands until its tip leaves the gather frame. There is just one arc (draw 1753, tick 27). By peak the hands are at belt level and the point slopes down to screen right; the large dark cleft and loose stones read later, beneath the opponent.",
+      "direction": "Keep the lift quiet. On the arc, press a narrow wedge of ochre dust flat ahead of the caster’s lead boot. Let grains peel ankle-high off the two margins, like grit squeezed aside by the descending blade. Leave the middle bare so the sword and its later black cleft carry the weight.",
+      "review": "The matched still shows both greatswords raised in full: before, the caster stays planted; after, both boots clear the ground. In the cut, the after downswing sends a short amber fan through the gap between the fighters' feet (frame 58). It has faded by frame 68 while the same dark stone cleft remains on both sides. Both fighters stay in frame through recovery.",
+      "gameplay_check": "Both pressed slot 0 at draw 45, spent 60 stamina (1000 to 940), and paid exactly one 82.5-damage arc at draw 72 / tick 27 (partner HP 1000 to 917.5). Caster apex changed from 0 to 0.810 m: takeoff tick 7, apex 16, landing 26, one tick before payment. Both recorded 0 m forward travel, 0 launches and 0 wall hits.",
+      "passed": true
+    },
+    {
+      "id": "rain_of_ash",
+      "before": "At draw 1802 the shortbow arm is still extended. The eight simultaneous shafts read in this view as one pale wedge with dark fletching; the paving between the bow and the wedge is quiet.",
+      "direction": "Give the single string snap a footprint: just ahead of the bow-side boot, press loose ash flat, then rake it forward in diverging fingers. Let the outer lips lift a few grains and settle while the arrows climb. Keep clear paving between the fingers and clear air above the shins.",
+      "review": "On the loose, pale forks spread across the paving just ahead of the archer's boots on the after side. They break into fine dust as the bow lowers, then clear. The before side has the same bright airborne wedge but no sweep on the ground. The full archer, bow and release stay in frame on both sides.",
+      "gameplay_check": "Both manifests record the same slot-0 press at draw 45: stamina 1000 to 960, eight shaft launches at tick 0, six masonry contacts at tick 6 at identical positions, zero bodies struck and no paid damage ticks. Pose tracks and sampled missile positions match.",
+      "passed": true
+    },
+    {
+      "id": "skewer",
+      "before": "One longbow loose: shaft and shot coincide at tick 0. In the flight still a hooked head leads two pale streaks across the arena rim; the ground at the archer's boots is quiet. The only recorded contact is the pier at tick 5.",
+      "direction": "At string release, rake two short parallel grooves backward from the planted boots, as if the bow's kick had dragged a fork through the grit. Roll a low lip of ochre grains to the heel end of each groove and let it fall; keep the bright forward shaft alone above knee height.",
+      "review": "Both panels keep the entire archer, draw elbow and bow in view as the bright shaft crosses the arena rim and reaches the face of the pier. Only the after panel shows two separate trails of pale grit kicking back from the boots, opposite the shot. Both trails fit inside the frame and fall away while the archer lowers the bow.",
+      "gameplay_check": "Both manifests: 1000 to 950 stamina, 1 launch on tick 0, 1 masonry hit on tick 6 at z = -27.4, 0 actors struck and no paid damage ticks. No hit was lost or added.",
+      "passed": true
+    },
+    {
+      "id": "cinder_lance",
+      "before": "At draw 1894 the caster levels the fire staff and releases one bolt. In flight its pale core and curled red edges read above the paving; by the peak the staff is upright again and only a red sliver remains at the pier.",
+      "direction": "On that forward jab, comb grit straight back past the planted heel in two low parallel wakes, as if the staff's thrust had kicked the paving dust loose. Let the lips catch ember light briefly, then settle before the staff stands upright. Keep the forward lane clear for the lance.",
+      "review": "Frame 35 shows the whole caster and the bolt leaving the staff tip in both panels. At frame 40, only AFTER shows two separate ember-edged dust grooves sliding back from the boots and a pale arc ahead of the bolt. At frame 46 the lance ends visibly on the left pier, above its plinth and clear of the thin trunk and brazier in both panels.",
+      "gameplay_check": "Both presses spend 45 stamina (1000 to 955). Each has one cast and one launch at tick 15, followed by one masonry contact at tick 27 at the same position (z = -27.4 m). Both record 0 actors struck, no paid damage ticks and 0 m caster travel or apex.",
+      "passed": true
+    },
+    {
+      "id": "fire_ray",
+      "before": "At beam birth the caster sights along the level Ember Staff. In the capped still the knees are bent beneath it; a narrow yellow filament ends in a hot lip on the pillar, but the paving behind the heels looks quiet.",
+      "direction": "On the beam cue, let the rear heel take the load: rake two straight tracks of grit backward from the planted boots, parallel to the shaft. Catch the forward boot rim with reflected fire; keep the lifted grains below the shins so the staff-to-wall line stays clean. One shove into the brace, not a kick on every burn tick.",
+      "review": "Both panels show the whole caster, the ray leaving the staff, crossing the standing partner and stopping in a bright spot on the pier. In live frames 26 and 31 the after panel alone shows two separate streaks of grit sliding back from the planted boots. They fade by frame 37 while the ray still burns; by frame 61 the ray and its contact light are gone.",
+      "gameplay_check": "Both takes: one launch, four paid hits of 7.5 at ticks 0, 12, 24 and 36; partner HP 1000 to 970, stamina 1000 to 935, forward travel and apex both 0 m. Both rays capped at 5.0395 m on tick 28, then uncapped to 16 m and interrupted on tick 40. No lost damage ticks.",
+      "passed": true
+    },
+    {
+      "id": "grave_bloom",
+      "before": "A furled bud hides the hood as the bone staff lies across the body. The staff tips upright on the single cast; the bud flies up on two pale streamers. The large veined flower opens at the pier, not under the caster.",
+      "direction": "As the shaft comes upright and sheds the bud, let the paving behind the staff heel blush plum. Low ridges peel back from that point like sepals folding away from a stem; roll grit over their bone-pale lips, then let it fall behind the boots. Keep the forward lane clear for the rising bud.",
+      "review": "In the flight still and live frame 45, a low fan of pink veins opens on the paving behind the caster's boots, and a pale pink curl rims the airborne bud. Neither is present before. Both panels keep the full caster and staff in frame. By frame 73 the heel fan has faded as the bud catches the pier; by frame 100 the large purple petals have opened against the same masonry on both sides.",
+      "gameplay_check": "Both manifests: press draw 45, stamina 1000 to 945, one cast and one launch at tick 20, one pier contact at tick 46 at (0.018, 623.924, -27.400). Blast radius 4 m; one wall hit, zero actors struck and no paid damage ticks on either side. Caster forward travel and apex both 0 m.",
+      "passed": true
+    },
+    {
+      "id": "ember_ward",
+      "before": "One ward cue at draw 2139 (tick 17). Both hands fold the fire staff up across the chest; at peak its banded head sits above the hood and the boots are still planted. The dirt in front of the boots stays quiet.",
+      "direction": "On ward, press a shallow convex crease into the dirt just ahead of the lead boot. Curl its staff-side lip up like a cupped palm catching coals; let a few lit grains roll back against the shin and darken. Keep the hot line below the knees so the raised staff and worn mantle stay distinct.",
+      "review": "Both casts start with the staff low, raise it above the hood, and settle back into guard. The staff head and both boots stay in frame. Only the after take draws two narrow gold curves on the dirt ahead of the lead boot and lifts orange dust and bright grains off their lip. By cut frame 86 the dust is gone; the gold light still brackets the worn mantle. Nothing travels to a target.",
+      "gameplay_check": "Both manifests record one ward cue at draw 62, tick 17. Stamina goes from 1000 to 960 in both. The ward timer rises from 0 to 5.9833 s with absorb 0.4 and stamina scale 2.0. No paid damage ticks, bodies struck, launches, wall hits or forward travel on either side. These takes verify ward activation, not absorption of an incoming blow.",
+      "passed": true
+    },
+    {
+      "id": "rebuke",
+      "before": "The arming sword stays across the body while the buckler comes up. One arc at draw 2211 (tick 19) sends a bronze-backed teal curl up off the upper rim; it is still opening at draw 2228 as the hand lowers. The dirt under the board barely reads.",
+      "direction": "At the arc, rake a short crescent into the dirt directly under the raised buckler. Let the leading lip lift a thin comb of grit forward and curl it back down, like the rim shaving a loose layer off the floor. Leave a gap on the sword side and keep the bronze-teal vault alone above the knees.",
+      "review": "Both panels keep the caster and standing partner in frame from brace through recovery. The same teal curl rises off the buckler in both. Only the after panel shows a short mint-coloured fan of streaks sweeping the dirt between their boots at contact; it fades as the shield lowers.",
+      "gameplay_check": "Both presses at draw 45 spent 25 stamina. Each arc at draw 64 (tick 19) registered exactly one hit for 17.55: partner HP 1000 to 982.45. Both recorded zero launches, zero wall hits and 0.0 m forward travel.",
+      "passed": true
+    },
+    {
+      "id": "three_strike",
+      "before": "The three wave cues fall on draws 2259, 2274 and 2288. The first stroke shows one blade high and the other sweeping across. At peak both blades are back in front of the green hood; a pale folded wave hangs beyond the opponent on screen right, while the dirt at the caster's boots is quiet.",
+      "direction": "On the short sword's cue, peel a low crescent of grit from beside the right boot. Answer from the left boot with the arming sword. When both blades cut together, curl the two lips of dirt into one low forward ridge; let the grains spill off its crest instead of launching another blade wave.",
+      "review": "Before, a pale blade wake passes the partner while the ground between the fighters stays quiet. After, a teal fold follows the swords through the air and a separate blue-white crescent rolls low across the dirt between their boots. Both clear by recovery. Both panels keep the caster, blades and standing partner in frame through the cuts.",
+      "gameplay_check": "Both takes recorded three wave/strike pairs at ticks 9, 24 and 38 (draws 54, 69 and 83). They paid 12.6, 12.6 and 27.0 damage: partner HP 1000.0 -> 987.4 -> 974.8 -> 947.8. Both spent 35 stamina, with zero launches, forward travel, apex or wall hits.",
+      "passed": true
+    },
+    {
+      "id": "stone_skin",
+      "before": "At draw 2336 (tick 12) there is one ward cue. By peak the short sword has lowered from a diagonal to belt height, the off hand is empty, and the dirt under the boots still looks undisturbed. The later stance opens as the grey shoulder plates build.",
+      "direction": "As the knees take the weight, pinch the dirt at the lead sole. Two short shale seams lift their facing lips like wedged plates, catch a thin mica glint, then bed down with a few falling grains. Keep the lift below the shin so the blade and growing shoulder plates carry the silhouette.",
+      "review": "Both cuts keep the boots, hood and sword tip in frame as the caster bends the knees, lowers the short sword and raises it back to guard. Only the after shows a pale jagged seam spreading over the dirt ahead of the boots. It fades as the stance resets; a warm broken rim remains at the stone-clad shoulders.",
+      "gameplay_check": "Both manifests record one ward at draw 57, tick 12. Stamina drops from 1000 to 970; ward time goes from 0 to 4.9833 s, with 0.33 absorb and 1.6 stamina scale. Both record 0 struck, 0 launches, 0 wall hits, no paid hit ticks and 0 m forward travel or apex. This is a self-ward, not a missed strike.",
+      "passed": true
+    },
+    {
+      "id": "twin_nock",
+      "before": "In the flight still (draw 2391), the shortbow is still extended. Two pale wakes run so close together that their tails merge above the red court stripe; the grit at the archer's boots stays flat.",
+      "direction": "On the single string snap, rake two short parallel furrows forward from beneath the bow hand. Leave a strip of untouched dirt between them. Grit hops off both leading lips together and falls back at ankle height, well below the shafts.",
+      "review": "At release (cut frame 18), two pale streaks appear beside the forward boot only in After. In the flight still and at frame 25 they skim forward with a strip of bare dirt between them, well below the shafts. Both panels show the entire archer and the arrow trails reaching the masonry above the brazier. By frame 49 the ground streaks have cleared and the two lodged shafts remain visible.",
+      "gameplay_check": "Both takes: one volley, two simultaneous launches at draw 45, two masonry contacts at draw 51 (tick 6), 0 actors struck and no paid damage ticks. Stamina fell from 1000 to 978 in each. Forward travel and apex were both 0 m.",
+      "passed": true
+    },
+    {
+      "id": "crosscut",
+      "before": "The two arc cues are twelve frames apart (draws 2439 and 2451). In the first-stroke still the short sword points down across the green coat; at peak it is back upright beside the hood. Both boots stay spread on the dirt, which barely registers the reversal.",
+      "direction": "Let the outbound cut comb a shallow crescent of ochre grit across the dirt just ahead of the sword-side boot. As the blade comes back up, rake a shorter counterstroke across the fading outer lip, tipping the grains back over it. Keep the scissor mark below the shins so the real blade carries the high part of the gesture.",
+      "review": "Both panes keep the short sword, the caster's boots and the standing partner in frame through the cut and return to guard. In the after pane a pale blue-white sweep follows the raised blade while a separate ochre crescent kicks up grit between the fighters' boots. The crescent clears by recovery; the same patch of dirt stays quiet before.",
+      "gameplay_check": "Both manifests record the same slot-0 press on draw 45 and the same two paid arc hits: 13.05 at tick 11 (draw 56), then 13.05 at tick 23 (draw 68). Partner HP: 1000.00 → 986.95 → 973.90. Stamina: 1000 → 980. No launch or forward travel in either take.",
+      "passed": true
+    },
+    {
+      "id": "fault_stamp",
+      "before": "Both hands lift the greatsword straight above the brow. At peak the blade is low past the opponent's legs; a broken collar of ochre slabs already stands in front of the caster and spreads in recovery. There is just one ring cue (draw 2521, tick 29).",
+      "direction": "Keep the lift quiet. On the chop, pinch the dirt dark beneath the landing boot, then split it outwards like a flagstone loaded in the middle. Thin sunlit lips run ahead of the existing slabs; a few grains hop ankle-high and settle in their wake. Leave the blade and the gaps between slabs clear.",
+      "review": "The matched still shows the before caster lifting the greatsword with boots planted; after, both boots clear the ground with the sword above the brow. In motion a pale trail follows the descending blade. On contact, a low gold rim with branching seams spreads out from the boots around the original upturned slabs, then fades. Both chops and both fighters remain visible.",
+      "gameplay_check": "Each take records one ring and one paid hit at tick 29 (draw 74): 20.625 damage, partner HP 1000 to 979.375; stamina 1000 to 970. Before apex was 0 m. After took off at tick 8, peaked at 0.881 m at tick 17 and landed at tick 27. Both measured 0 m forward travel, 0 launches and 0 wall hits.",
+      "passed": true
+    },
+    {
+      "id": "needle_rush",
+      "before": "At the gather the green hood overlaps the mail dummy. By the peak the caster has stepped clear to screen right, folded over the lead knee, with one fine dagger point projecting beyond the gauntlet. The sand under that step is almost still. The take records one arc at draw 2574, not a hit cue.",
+      "direction": "On that single cue, pinch two close, straight furrows into the sand from the planting boot along the dagger line. Let the outer lips shed a few amber grains at ankle height, then fall flat as the hand draws back. Leave clear air around the iron point.",
+      "review": "Both panels keep the caster fully in frame, to the left of the partner. The dagger starts low, the leading arm drives into the mail as the rear boot lifts, then the hand pulls back into the gap. Only the after panel shows two separated pale marks in the sand at the plant and amber grit around the boots. They clear as the caster recovers.",
+      "gameplay_check": "Identical verified receipts: press at draw 45, one arc and one paid hit at draw 58 (tick 13), partner HP 1000 to 987.4, stamina 1000 to 982. Forward travel was 1.71667 m on both sides, with zero launches and zero wall hits.",
+      "passed": true
+    },
+    {
+      "id": "splinter_bolt",
+      "before": "At the single bolt/cast on draw 2627 the free hand points downrange while the bone staff lies low across the hips. In flight the broad ivory point and its pale streamers already read clearly. By peak the staff is tipping back up; the remaining flecks are at the pier, not at the caster’s feet.",
+      "direction": "As the splinter slips free, let the paving under the trailing staff butt take the recoil: two short parallel scratches rake backward past the heel, kicking an ankle-high comb of ochre grit off their ends. Catch the staff-side boot rim in ivory for that snap; let the grit drop before the shaft comes upright. Keep the forward lane empty for the real bolt.",
+      "review": "Both panels show the full caster release the splinter from the low staff toward the upper left. In the after flight frame, two separate ochre streaks kick back behind the heel and a pale arc outlines the bolt tip. At contact the ivory trail ends on the exposed face of the left pier, clear of the brazier; a small cluster of chips remains there after the trail clears.",
+      "gameplay_check": "Both manifests: press at draw 45; stamina 1000 to 976; one launch at draw 61 (tick 16); identical release and flight positions; one pier contact at draw 71 (tick 26), at (0.0494, 621.4305, -27.4000). Zero actors struck and no paid damage ticks in either take. Caster forward travel and apex both 0 m; blast radius 0.",
+      "passed": true
+    },
+    {
+      "id": "rim_hook",
+      "before": "At gather the buckler is tucked by the hood; at peak it is out ahead of the left shoulder, nearly edge-on beside the bronze plates. The arming sword stays across the chest. The manifest records just one arc, at draw 2691.",
+      "direction": "On that arc, pinch a short crescent into the dirt under the advancing buckler. Curl its far tip back toward the lead boot like a hooked shaving; let a few grains skip off the lip and settle before the shield returns. Leave clear air around the blade and the bronze plates.",
+      "review": "Both panels show the full caster lean in behind the buckler and return to guard, with the arming sword held across the body. Only the after panel shows a low ochre puff with short bright scratches between the lead boot and the partner's feet on the hook. It fades during recovery without masking the shield or suggesting a second blow.",
+      "gameplay_check": "Both takes record one arc and one paid hit at tick 13 (draw 58): partner HP 1000 to 989.875, damage 10.125. Stamina 1000 to 983 in each. Neither take records a launch, wall hit, or forward travel.",
+      "passed": true
+    },
+    {
+      "id": "heron_flight",
+      "before": "In the three-quarter flight frame, the white quill at the recurve and the turquoise shaft with its long pale wake read clearly against the floor. The grit beside the archer's lead boot is still. Three shafts leave five ticks apart.",
+      "direction": "On each loose, comb a narrow tongue of grit forward from below the bow hand. Let its ribs part like flight feathers skimming the floor: the tips turn out, briefly lift the grains to ankle height, then drop them. Keep the pale edge below the bow so the shaft carries the brightest stroke.",
+      "review": "In the flight still, only the after panel shows a low turquoise fan with pale flecks just ahead of the lead boot. In the cut it spreads over the dirt and fades as the archer lowers the recurve. Both panels keep the archer in frame from head to boots and show the pale arrow wakes above the fan.",
+      "gameplay_check": "Both verified takes spent 26 stamina (1000 to 974), launched three shafts at ticks 0, 5 and 10, and recorded masonry contacts at ticks 6, 11 and 17 at identical positions. Both recorded 3 wall hits, 0 actors struck and no paid damage ticks.",
+      "passed": true
+    },
+    {
+      "id": "belfry_bolt",
+      "before": "At flight (draw 2779) one quarrel is already halfway across the frame with two pale streaks behind it. The ranger still has the heavy crossbow level; the dirt at the boots is quiet.",
+      "direction": "On the single stock-bell cue, let the kick travel down the braced heel. One broken bronze arc lifts a lip of grit behind the boots like a bell rim pressed into the dirt; the grains settle while the quarrel continues forward.",
+      "review": "Both panels now show the shooter from head to boots, with the crossbow aimed diagonally up-left at the arch pier. In live frames 18–24 the single bright shaft crosses to that pier. Only the after panel shows a short bronze crescent opening in the dirt behind the rear boot on release; the crescent widens behind the shooter as the shaft reaches the masonry.",
+      "gameplay_check": "Before and after: 1000 to 973 stamina, one shaft and one launch at draw 45 (tick 0), one masonry contact at draw 51 (tick 6), z = -27.40 m. Both report zero bodies struck, no paid damage ticks, and zero forward movement or apex. No recorded outcome was lost.",
+      "passed": true
+    },
+    {
+      "id": "silk_reprise",
+      "before": "Wave 0 (draw 2829) lifts the arming sword; a loose pink fold crosses the opponent's mail. Wave 1 (2842) reverses it. By peak (2849) the blade points low to the caster's right and the satin reads as a collar; the dirt beside the caster's boots barely registers the reversal.",
+      "direction": "Let the rising brush comb a thin crescent of grit off the sword-side toe. On the harder return, pull that slack back across the same patch: the grains bunch into a short pale ridge, flick to ankle height and drop. Keep the fold on the dirt, below the existing satin.",
+      "review": "Both panels show the arming sword brush past the partner's guard and reverse low. In the after still, a pale-edged blue arc follows the low blade, with a separate pink curl at boot height between the fighters. At clip frame 53 the arc has thinned and pink haze lingers over the dirt; by frame 68 it has cleared. Both fighters and the sword tips stay in frame.",
+      "gameplay_check": "Both takes: slot 0 pressed on draw 45, stamina 1000 to 978. Wave 0 paid 9.12 on tick 12 (draw 57); wave 1 paid 24.225 on tick 25 (draw 70). Partner HP: 1000 to 990.88 to 966.655. Two of two required hits, zero launches, zero wall hits and zero forward travel in each.",
+      "passed": true
+    },
+    {
+      "id": "meridian_fall",
+      "before": "The fighter gathers with both hands high on the greatsword. There is one arc (index 0, tick 28, draw 2912). At peak the hilt is down at the belt and the point extends low past the guard; the upright brass sector still hangs above the cut.",
+      "direction": "As the edge drops, press a narrow lane into the loose grit just ahead of the lead boot. Peel two low lips of dust away from that lane like the leaves of a book opening flat. Catch brass light on the rolling grains, then let them settle below the blade and dial.",
+      "review": "The apex still shows both boots and the raised greatsword in each panel, with visibly more clearance under the fighter on the right. In motion, the after blade draws a pale curved wake down past the standing partner; a low ochre fan opens on the dirt and fades while the original brass dial completes its sweep. Both fighters remain in frame from takeoff through recovery.",
+      "gameplay_check": "Both took off at tick 8 and landed at tick 27 with 0.0 m forward travel. The apex rose from 0.251 m at tick 16 to 0.827 m at tick 17. Both spent 32 stamina and paid exactly one required hit on arc 0 at tick 28 (draw 73): 43.125 damage, partner HP 1000 to 956.875. Both recorded zero launches and zero wall hits.",
+      "passed": true
+    },
+    {
+      "id": "amber_hew",
+      "before": "At gather the caster turns away with one knee up and the makeshift axe head above the hood. At peak the axe hangs low on screen-left, but the broad amber shaving still reads at shoulder height behind the opponent. The ground beneath the swing stays quiet.",
+      "direction": "On the single arc, let the turning stance plane up a low crescent of dirt on the axe side. Start with a narrow furrow, roll its outer lip over like a thick wood shaving, then let the grit spill back into the groove as the haft levels. Keep the amber shaving above it unobstructed.",
+      "review": "Both panels show the full caster gathering, hewing and returning to guard. The amber axe shaving crosses the partner in both. Only the after panel has a thin pale curve sweeping past the caster's lowered axe and a low, grit-edged amber crescent rolling across the dirt. It clears without hiding the recovery.",
+      "gameplay_check": "Both manifests record the same slot-0 press at draw 45 with axe_makeshift and an empty off hand. Each records one arc and one paid strike at draw 76, tick 31: 27.3 damage, partner HP 1000.0 to 972.7. Stamina fell from 1000.0 to 973.0 in both; no launches or wall hits.",
+      "passed": true
+    },
+    {
+      "id": "cairn_choir",
+      "before": "The caster raises the heavy branch in both hands, then lowers it between the fighters. On the two ring cues (draws 3067 and 3082), dark, quartz-striped slate stands up around the boots; at peak the slabs are distinct but the earth between them looks still.",
+      "direction": "Let the descending branch read like a clapper: on each ring, grit lifts on edge in short concentric ridges between the slate rows, then tips flat behind the outward pulse. Leave gaps of plain dirt between ridges. Keep the crest below the shins so the low branch and the existing pale seams stay visible on the echo.",
+      "review": "Both panels show the red-hooded caster lift the heavy branch in two hands, drop into a low stance and return to guard without leaving frame. Before, dark slate tips up in patches around the boots. After, a pale arc follows the downswing; a low green-white ripple spreads between the slabs, fades, then spreads again while the branch is still low. The added light clears before the slate settles.",
+      "gameplay_check": "Both live manifests verify 2 of 2 required hits. Ring 0 at tick 25 (draw 70) and ring 1 at tick 40 (draw 85) each paid 9.5625 HP: partner 1000 -> 990.4375 -> 980.875 in both takes. Stamina fell from 1000 to 972 in each; both recorded 0 launches, 0 m forward travel and 0 m apex.",
+      "passed": true
+    },
+    {
+      "id": "moth_stitch",
+      "before": "The dagger_iron caster drops low. On the first stroke a plum wing opens between the fighters; by the peak it has pinched down to a pale, broken thread. The sand beneath the knife gives no corresponding beat. The two arc cues are only seven frames apart (3126 and 3133).",
+      "direction": "Treat the knife like a needle and the sand like cloth. The first extension combs a pair of close, shallow grooves forward beside the caster's lead boot. On the second cue the same grooves catch light again, lifting a few grains along their lips like raised stitches. Keep them below the shin; the folding wing remains the bright mark at hand height.",
+      "review": "Both panels keep the caster, dagger and standing partner in frame through the two jabs and withdrawal. At cut frame 24 a pale curved streak follows the striking hand on the after side. At frames 27–38 two separate lilac streaks with bright tips run low from beside the lead boot toward the partner; sand remains visible between them in the comparison still. The before side has the same violet wing at hand height but no marks on the sand. Both ground streaks have faded by frame 50.",
+      "gameplay_check": "Both takes pressed slot 0 at draw 45 with dagger_iron and no off-hand item, spending 16 stamina. Both paid 8.61 HP at tick 7 (draw 52) and 8.61 HP at tick 14 (draw 59): partner HP 1000.00 to 991.39 to 982.78, 2/2 required hits. Forward travel and apex were 0.0 m, with no launches, wall hits or ward time in either take.",
+      "passed": true
+    },
+    {
+      "id": "reedwake",
+      "before": "Dash at tick 0 closes the gap; arc at tick 13 is a straight thrust with the iron javelin still in hand. At peak its green wake and pale tips cross the mail silhouette at shoulder height; the dirt below the caster shows little of the step.",
+      "direction": "As the boot drives forward, press two short parallel furrows into the dirt beneath the haft. On extension, roll a lip of grit outward from each furrow like water parted by a reed. Keep the strip between them bare and the highest grains below the shin so the iron point reads above them.",
+      "review": "Both panels keep the caster and partner in frame from approach through contact and recovery. As the held javelin extends, the after panel shows two separate teal crests on the dirt: one visible between the caster's legs and one beyond the lead boot, with bare ground between them. They clear as the caster returns to guard. The before panel shows only the wake on the shaft.",
+      "gameplay_check": "Both manifests record the dash at tick 0, 1.99167 m forward travel, and one required and paid arc hit at tick 13 (draw 58): partner HP 1000.00 to 976.24, 23.76 damage. Both spend 23 stamina, with zero launches and zero wall hits.",
+      "passed": true
+    },
+    {
+      "id": "orrery_seed",
+      "before": "At gather the blue seed sits in gold jaws behind the caster's shoulder. The staff swings level; a single ringed seed clears the tip with two pale streamers. The floor under the staff shows no matching twist. At peak the gold leaves are already open against the pier.",
+      "direction": "On the staff's forward snap, let the grit behind the planted heel skid a quarter turn the other way, as if the floor caught the axle's torque. Lift its brass-lit outer lip to shin height, then let the grains drop into the curved scuff. Keep the front of the stance open so the departing seed reads alone.",
+      "review": "Both panels show the full caster releasing a single ringed seed toward the left pier. In the still and at movie frame 52, only the after panel shows a blue crescent with bright grain trails curling behind the boots and a broken white arc ahead of the seed. The brazier is clear of the strike: frame 61 shows the first gold mark on bare masonry, and frame 77 shows the rosette open around that mark on both sides.",
+      "gameplay_check": "Both verified takes spend 31 stamina (1000 to 969), launch once at draw 66 / tick 21, and register one pier contact at draw 83 / tick 38. Release and flight positions match, as does the contact point (0.041, 621.478, -27.400 m). Both record 0 actors struck and no paid damage ticks: this is a masonry hit.",
+      "passed": true
+    },
+    {
+      "id": "tidegate",
+      "before": "The single arc (draw 3323) opens a white-crested teal sluice on copper ribs. At peak only a short wedge clears the overlapping bodies to screen left; by draw 3341 it is broad, but the dirt below it is still. The arming sword is visible across the body, not the source of the crest.",
+      "direction": "As the planted step turns the kite shield broadside, push a low convex lip through the grit below its face. Let the middle lead, then roll a few pale grains toward the shield-side tip as the copper ribs spread above it. Leave open dirt behind the boots; keep the lip below the knees.",
+      "review": "In both panels the caster steps in and the shield opens its ribbed teal crest. At contact the before panel shows bare dirt by the boots; the after panel shows a low teal wash with two pale curved edges sweeping along the dirt to screen right. It clears in recovery. Both fighters stay in frame from approach through recovery.",
+      "gameplay_check": "Both takes: slot 1 pressed at draw 45 with sword_arming/shield_kite; stamina 1000 to 979. Arc 0 at draw 60 (tick 15) paid the single required hit for 11.475 damage, partner HP 1000 to 988.525. Forward travel 1.391665 m in both; no launches or wall hits.",
+      "passed": true
+    },
+    {
+      "id": "bandage",
+      "before": "At gather and peak the feet stay planted. The ranger looks down at a strip of pale cloth between overlapping hands at chest height. There is no blade swing; the short sword is back in guard in the after frame.",
+      "direction": "Echo the last pull on the wrap: a loose hook of grit on the dirt beneath the working hands draws tight toward the boots, its linen-bright edge briefly taut before the grains settle. Leave the cloth and returning blade clear above it.",
+      "review": "Both panels keep the whole ranger in frame as the hands work the wrap and the short sword comes back to guard. At completion, only the after panel shows a pale crescent of grit curling across the dirt beside the forward boot. It fades without covering the hands or blade.",
+      "gameplay_check": "Both presses are at draw 45. Both takes record one completed_bandage and channel_end at draw 225 (tick 180): 40 to 76 HP, +36 healed. Neither records a strike, paid hit tick, launch, wall hit or forward travel.",
+      "passed": true
+    },
+    {
+      "id": "healing_potion",
+      "before": "At peak (draw 3602) the right gauntlet is tucked under the mouth, the left hand hangs low and both boots stay planted. The dose completes at 3608, before channel_end at 3609; by 3615 the short sword is back across the body and the collar catches warm light.",
+      "direction": "Let the last swallow release one small breath: open two shallow folds of dust between the boot toes like the lips of the vial. Lift a few grains over the folds, then let them fall into the same prints as the sword returns. Keep the amber edge below the shins so the lit collar still leads the eye.",
+      "review": "Both panels keep the hood, drinking hand and boots in frame as the right hand rises to the mouth, lowers and returns to short-sword guard. Only the after panel shows a low amber fan opening in the dirt just ahead of the lead boot at completion. Its bright ridges break into grains and fade while the drinker stays planted; the ground is quiet during the sip.",
+      "gameplay_check": "Both manifests record completed_potion and channel_end at draw 75, tick 30. Each verified heal is 50 HP (40 to 90). Neither take records a paid hit, launch, wall hit or forward travel.",
+      "passed": true
+    }
+  ]
+}

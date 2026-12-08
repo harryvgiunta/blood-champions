@@ -18,6 +18,7 @@ extends SceneTree
 ## `-- --coop-client <port> <savepath>`.
 
 const WORLD_SCENE := "res://scenes/warband_world.tscn"
+const RewardAim = preload("res://tools/reward_aim_driver.gd")
 const DollScript = preload("res://scripts/warband/warband_paperdoll.gd")
 const Watcher = preload("res://scripts/warband/cage_watcher.gd")
 const DUMMY_NAME := "CoopDummy"
@@ -745,7 +746,7 @@ func _target_corpse(vacuum) -> int:
 				return int(id)
 	return 0
 
-## The guest reads the replicated offers and clicks its own card. Check the
+## The guest aims at one of its replicated offers and confirms that choice. Check the
 ## result on both machines, including the run-only key row for a fitting skill.
 func _check_guest_chests(peer: int) -> void:
 	var run = world.roguelite
@@ -830,8 +831,9 @@ func _check_guest_chests(peer: int) -> void:
 		if not is_instance_valid(actor):
 			return
 		var host_body = world.controller.active_body()
+		var observer_bar := _visible_hotbar()
 		# The watching host cannot stand between the guest's shoulder and the
-		# projected cards: WorldDraft._pick includes bodies even after G pays.
+		# rewards: the centre ray still respects characters and world cover.
 		var turn := _chest_approach(chest)
 		check(turn >= 0, "No clear shoulder view of the guest's chest")
 		if turn < 0: return
@@ -852,7 +854,8 @@ func _check_guest_chests(peer: int) -> void:
 		var picked := str(reply.get("id", ""))
 		check(int(reply.get("blood_live", -1)) == 0, "no living replica survives the clear")
 		check(offers.has(picked) and bool(reply.get("applied", false)),
-			"The guest sees the reward it clicked (%s: %s)" % [tag, reply])
+			"The guest sees the reward it aimed at (%s: %s)" % [tag, reply])
+		check(_visible_hotbar() == observer_bar, "a guest reward leaves the observing host's hotbar alone")
 		var runner = run.player_of_peer(peer)
 		check(is_instance_valid(runner), "The guest still has a run player for the reward")
 		if not is_instance_valid(runner):
@@ -1090,7 +1093,20 @@ func _chest_approach(chest: Node3D) -> int:
 			return turn
 	return -1
 
-func _click_chest_card(tag: String, serial: int, turn: int) -> void:
+## Read the drawn keys and icons, not a prediction from the roster.
+func _visible_hotbar() -> Array[String]:
+	var ids: Array[String] = []
+	for tile in world.hud.ability_tiles():
+		if not tile.is_visible_in_tree():
+			continue
+		var id := str(tile._definition.get("id", ""))
+		var key := str((ids.size() + 1) % 10)
+		var drawn: bool = not id.is_empty() and tile._key.is_visible_in_tree() and tile._key.text == key \
+			and tile._icon.is_visible_in_tree() and tile._icon.texture != null
+		ids.append(id if drawn and tile._icon.texture == Skills.icon_texture(id) else "")
+	return ids
+
+func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 	var peer := _own_peer()
 	var run = world.roguelite
 	var yaw := turn * TAU / 8.0
@@ -1108,7 +1124,9 @@ func _click_chest_card(tag: String, serial: int, turn: int) -> void:
 	if in_reach:
 		var chest := _chest_for(peer)
 		var actor = world.controller.active_body()
-		world._try_interact()
+		var locator: Control = world.roguelite_hud.find_child("ChestLocator", true, false)
+		RewardAim.PointerGate.preview_aim = true # the ENet child never takes the host desktop's pointer
+		RewardAim.key(world, KEY_G)
 		var hud = world.roguelite_hud
 		var offers: Array = run.offers_of(Props.payload_of(chest), peer)
 		var index := offers.size() - 1
@@ -1120,34 +1138,37 @@ func _click_chest_card(tag: String, serial: int, turn: int) -> void:
 						State.ITEMS.get(kit.get("off"), {})):
 					index = i
 					break
-		var can_click := await _wait_until(func(): return hud.draft_count() == offers.size() \
-			and index >= 0 and hud.draft_screen_point(index).is_finite(), 3.0)
-		check(can_click, "%s: unusable projected offer (serial=%d, hand=%s, offers=%s, index=%d, drawn=%d, eye=%s, feet=%s)" % [
-			tag, serial, actor.rig.weapon, offers, index, hud.draft_count(), camera.camera.global_position, actor.global_position])
-		if can_click:
+		var opened := await _wait_until(func(): return hud.draft_count() == offers.size() and index >= 0, 3.0)
+		check(opened, "%s: guest could not open serial %d (offers=%s index=%d, drawn=%d, feet=%s)" % [
+			tag, serial, offers, index, hud.draft_count(), actor.global_position])
+		if opened:
 			_submit({"tag": tag + "_open"})
 			await _wait_until(func(): return reports.has(tag + "_ready"), 3.0)
+		if opened and await RewardAim.aim(world, index):
 			picked = str(offers[index])
-			var point: Vector2 = hud.draft_screen_point(index)
-			var hover := InputEventMouseMotion.new()
-			hover.position = point
-			root.push_input(hover, true)
-			check(hud.draft_highlighted() == index, "Guest inspects its own projected specimen")
+			check(hud.draft_highlighted() == index and world.hud._reticle.is_visible_in_tree(),
+				"guest's centre ray inspects its own specimen")
 			await _capture_chest("guest-" + tag)
-			for down in [true, false]:
-				var click := InputEventMouseButton.new()
-				click.button_index = MOUSE_BUTTON_LEFT
-				click.pressed = down
-				click.position = point
-				root.push_input(click, true)
+			RewardAim.click(world, true)
+			RewardAim.click(world, false)
 			check(hud.draft_count() == offers.size() and hud._draft.pending and hud.draft_highlighted() == -1,
 				"sending a guest pick locks input and clears its inspection before the host replies")
 			if is_instance_valid(hud._draft):
 				for exhibit in hud._draft.exhibits:
 					check(not exhibit.detail.is_visible_in_tree(), "no stale detail on a pending guest")
+				# A second complete confirm reaches the pending state, not the host book.
+				RewardAim.key(world, KEY_G)
 			if await _wait_until(func(): return _chest_for(peer) == null, 3.0):
-				applied = actor.rig.ability_loadout.has(picked) if tag == "skill_chest" \
-					else int(run.player_of_peer(peer).engine.stacks_of(picked)) == 1
+				await process_frame
+				check(is_instance_valid(locator) and not locator.is_visible_in_tree(),
+					"the guest has no unpaid locator while the host still has its own chest")
+				if tag == "skill_chest":
+					applied = await _wait_until(func(): return actor.rig.ability_loadout.has(picked) \
+						and _visible_hotbar().has(picked), 2.0)
+					if applied:
+						await _capture_chest("guest-granted-skill")
+				else:
+					applied = int(run.player_of_peer(peer).engine.stacks_of(picked)) == 1
 	else:
 		check(false, "%s: guest seat never reached and resolved chest %d" % [tag, serial])
 	_submit({"tag": tag, "id": picked, "applied": applied, "blood_live": run._blood_live(), "gates": _gate_count()})
@@ -1412,7 +1433,7 @@ func _on_probe(tag: String) -> void:
 		reports[tag] = true
 		return
 	elif tag.get_slice(":", 0) in ["skill_chest", "mod_chest"]:
-		await _click_chest_card(tag.get_slice(":", 0), tag.get_slice(":", 1).to_int(), tag.get_slice(":", 2).to_int())
+		await _aim_chest_reward(tag.get_slice(":", 0), tag.get_slice(":", 1).to_int(), tag.get_slice(":", 2).to_int())
 		return
 	elif tag == "late":
 		# The band's new body arrives with the host's warband copy and its

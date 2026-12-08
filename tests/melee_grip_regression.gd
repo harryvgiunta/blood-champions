@@ -162,7 +162,7 @@ func action(id: String, kit: String) -> void:
 	rig.advance_animation(0.3)
 	var definition := Skills.by_id(id)
 	rig.begin_ability(definition,Vector3.FORWARD)
-	check(rig.phase == "ABILITY" and rig.ability_clip == definition.animation,id+" plays its equipped skill clip")
+	check(rig.phase == "ABILITY" and rig.current_clip() == "performance/" + id,id+" plays its equipped skill clip")
 	var m := fresh()
 	for frame in SAMPLES:
 		rig.advance_animation(float(definition.duration)/SAMPLES)

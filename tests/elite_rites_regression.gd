@@ -66,7 +66,7 @@ func play() -> void:
 	for school in ["watchers", "demons", "clones"]:
 		var spec := {"kind":"watcher", "species":"hollow_warden", "elite":true}
 		if school == "demons": spec = {"kind":"devil", "species":"hell_goat", "elite":true}
-		elif school == "clones": spec = {"kind":"clone", "elite":true}
+		elif school == "clones": spec = {"kind":"clone", "elite":true, "ai_tier":0, "slot":2}
 		run._spawn_spec(spec, feet)
 		caster = run._mobs.back()
 		# Test the earned rarity, not a prop whose script just paints a pattern.
@@ -77,8 +77,10 @@ func play() -> void:
 			await rehearse(id)
 			hero.health = hero.max_health
 		if school == "watchers":
-			await dodge_and_cover()
 			await replica_receipts()
+			await dodge_and_cover()
+		else:
+			await fight_through("black_bells" if school == "demons" else "gambler_tiles")
 		run._free_mobs()
 		await physics_frame
 	await native_rotation()
@@ -118,18 +120,28 @@ func rehearse(id: String) -> void:
 	var peak: float = {"rime_javelins":0.23,"vitriol_cloud":0.34,"comet_steps":0.85,"thorn_stair":0.76,
 		"cinder_tempest":0.77,"gambler_tiles":0.86,"returning_falx":0.92,"black_bells":0.62}.get(id, 0.46)
 	var leaks := false
+	var released_at := -1.0
+	var elapsed := 0.0
 	for frame in 370:
 		await physics_frame
 		run.elite_rites.step(DT)
+		elapsed = (frame + 1) * DT
+		if cast.released and released_at < 0.0:
+			released_at = elapsed
+			check(caster.get("state") == "CIRCLE", id + " hands back the actor on the release tick")
 		if cast.is_queued_for_deletion(): break
 		if not cast.released and hero.health < before: leaks = true
-		if not warn and cast.age >= -0.35:
+		if not warn and not cast.released and cast.age >= -cast.windup * 0.30:
 			warn = true
 			await capture(id + "_warning")
 		if not strike and cast.age >= peak:
 			strike = true
 			await capture(id + "_active")
 	check(warn and strike and not leaks, id + " has a real, harmless reaction window")
+	check(released_at >= 0.4 and released_at <= 0.67, "%s actually released after %.3f s" % [id, released_at])
+	var designed: float = Conductor.school_for(id).BOOK[id].duration
+	check(absf(elapsed - released_at - designed) <= DT + 0.0001,
+		"%s stayed live %.3f s after release (designed %.3f)" % [id, elapsed - released_at, designed])
 	check(run.elite_rites._live.is_empty() and hero.health < before and hero.alive,
 		"%s wounds the player on its paid route and retires (%.1f -> %.1f)" % [id, before, hero.health])
 	if id in ["sunspokes","rime_javelins","returning_falx","counterwheels"]:
@@ -173,10 +185,14 @@ func dodge_and_cover() -> void:
 	wall.queue_free()
 	await physics_frame
 	prepare()
+	var removed = run.elite_rites.begin(caster, hero, "comet_steps")
+	check(run.elite_rites.begin(caster, hero, "sunspokes") == null, "one planting actor cannot open two warnings")
+	removed.free()
+	check(run.elite_rites._live.is_empty() and caster.get("state") == "CIRCLE", "removing a warning releases its actor")
 	var loading = run.elite_rites.begin(caster, hero, "comet_steps")
 	caster.stagger(0.8)
 	run.elite_rites.step(DT)
-	check(loading.is_queued_for_deletion() and run.elite_rites._live.is_empty() and hero.health == hero.max_health,
+	check(loading.is_queued_for_deletion() and run.elite_rites._live.is_empty() and hero.health == hero.max_health and caster.get("state") == "STAGGER",
 		"stagger cancels a committed warning without a comet landing")
 
 func replica_receipts() -> void:
@@ -192,12 +208,18 @@ func replica_receipts() -> void:
 	guest._replicas[str(caster.name)] = caster
 	guest.elite_rites = Conductor.new(guest)
 	var cast = run.elite_rites.begin(caster, hero, "vitriol_cloud")
+	guest.apply_event(run.elite_rites._packet(cast, "begin"))
+	guest.elite_rites.step(cast.windup + 0.2)
+	check(not guest.elite_rites._live[cast.serial].released, "guest waits at the end of the short tell for authority")
+	run.elite_rites.step(cast.windup)
+	guest.apply_event(run.elite_rites._packet(cast, "release"))
+	check(guest.elite_rites._live[cast.serial].released, "guest releases on the host cue")
+	guest.elite_rites.clear() # late interest: reconstruct from only the host's current sample
+	run.elite_rites.step(0.25)
 	var event: Dictionary = run.elite_rites._packet(cast, "sync")
-	event.released = true
-	event.age = 0.51
 	guest.apply_event(event)
 	guest.apply_event(event)
-	check(guest.elite_rites._live.size() == 1 and guest.elite_rites._live[cast.serial].age >= 0.51,
+	check(guest.elite_rites._live.size() == 1 and is_equal_approx(guest.elite_rites._live[cast.serial].age, cast.age),
 		"an active spell sync reconstructs the cloud at age without duplicating it")
 	guest.elite_rites.step(0.95)
 	check(hero.health == hero.max_health, "a guest may render acid rain but cannot spend a dose")
@@ -212,6 +234,56 @@ func replica_receipts() -> void:
 	guest.free()
 	run.elite_rites.forget(caster)
 
+## Step both production physics paths once per tick. No manual movement,
+## forced STRIKE or synthetic attack signal. The rune remains on the ground
+## while the hunter closes and books a separate weapon contact on the hero.
+func fight_through(id: String) -> void:
+	prepare()
+	hero.global_position = feet + Vector3.FORWARD * 4.6
+	caster.hunt(hero)
+	caster.set_physics_process(false)
+	var cast = run.elite_rites.begin(caster, hero, id)
+	if not is_instance_valid(cast):
+		check(false, "could not begin " + id)
+		return
+	var mark: Transform3D = cast.global_transform
+	var hits: Array[float] = []
+	var on_blow := func(source, damage, victim):
+		if source == caster and victim == hero and damage > 0.0: hits.append(cast.age)
+	caster.attacked.connect(on_blow)
+	var planted := true
+	var anchored := true
+	var close_by := 0.0
+	var first_move := -1.0
+	var field_hit := false
+	for frame in 260:
+		await physics_frame
+		run.elite_rites.step(DT)
+		if cast.is_queued_for_deletion(): break
+		caster._physics_process(DT)
+		var advance := (caster.global_position - feet).dot(Vector3.FORWARD)
+		if not cast.released:
+			planted = planted and absf(advance) < 0.05
+		else:
+			anchored = anchored and cast.global_transform.is_equal_approx(mark)
+			close_by = maxf(close_by, advance)
+			if first_move < 0.0 and advance > 0.05: first_move = cast.age
+			for victims: Dictionary in cast._receipts.values():
+				if victims.has(hero): field_hit = true
+			if not hits.is_empty() and field_hit: break
+	caster.attacked.disconnect(on_blow)
+	check(planted and anchored and first_move >= 0.0 and first_move < 0.4 and close_by > 0.65,
+		"%s stayed anchored; ordinary AI closed %.2f m, first motion at +%.3f s" % [id, close_by, first_move])
+	check(field_hit and not hits.is_empty() and hits[0] >= 0.0 and hits[0] < cast.duration,
+		"%s damaged its marked ground and its caster landed ordinary melee at ages %s" % [id, hits])
+	print("ELITE_FIGHT ", id, " first_move_s=", first_move, " advance_m=", close_by, " melee_at_s=", hits, " field_hit=", field_hit)
+	if not cast.is_queued_for_deletion() and cast.age + DT < cast.duration:
+		caster.stagger(0.8)
+		var after_strike: float = cast.age
+		run.elite_rites.step(DT)
+		check(run.elite_rites._live.has(cast.serial) and cast.age > after_strike, "a flinch after release does not cancel " + id)
+	hero.health = hero.max_health
+
 func native_rotation() -> void:
 	run.biome_id = "arena"
 	run._spawn_spec({"kind":"clone","elite":true}, feet)
@@ -224,7 +296,14 @@ func native_rotation() -> void:
 		if not run.elite_rites._live.is_empty():
 			var cast = run.elite_rites._live.values()[0]
 			check(cast.caster == champ and cast.rite in Conductor.Mirror.BOOK, "a living clone performs its own dealt rite")
-			fired = true
+			var started: float = run.elite_rites._clock
+			var rule: Dictionary = Conductor.Mirror.BOOK[cast.rite]
+			check(is_equal_approx(run.elite_rites._members[champ].ready - started, rule.windup + rule.duration + 6.0)
+				and is_equal_approx(run.elite_rites._next_cast - started, maxf(1.5, rule.windup + 0.6)),
+				"shorter commitment does not shorten the mob or field cooldown")
+			# Kill during the paid field, not before the first release.
+			run.elite_rites.step(cast.windup)
+			fired = cast.released and run.elite_rites._live.has(cast.serial)
 			break
 	check(fired, "a naturally engaged elite chooses special attacks as well as its normal weapon")
 	run.admin_kill_all()

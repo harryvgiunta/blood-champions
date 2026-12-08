@@ -416,10 +416,13 @@ func mob_wake() -> void:
 ## Commit to a body and charge it. Called on spawn, by `squad_drive.retarget` for
 ## a watcher that has calmed, and by the camp when the lesson turns.
 func hunt(target: Node3D) -> void:
-	if not alive or not is_instance_valid(target) or target.get("alive") == false:
+	if replica or not alive or not is_instance_valid(target) or target.get("alive") == false or target.get("downed") == true:
 		return
 	var body := target as CharacterBody3D
 	if body == null:
+		return
+	if wave_pursuit:
+		super(target)
 		return
 	mob_wake()
 	player = body
@@ -437,6 +440,8 @@ func hunt(target: Node3D) -> void:
 ## True while this watcher has a live pursuit: awake, with a standing quarry
 ## inside the wood's own sight range.
 func hunting() -> bool:
+	if wave_pursuit:
+		return super()
 	if not alive or not _awake:
 		return false
 	var target := _live_target()
@@ -450,7 +455,7 @@ func hunting() -> bool:
 ## even when the striker is standing in the safe ring.
 func note_attacker(attacker: Node3D) -> void:
 	super(attacker)
-	if not alive or not is_instance_valid(attacker):
+	if not alive or not is_instance_valid(attacker) or (wave_pursuit and not _is_hostile(attacker)):
 		return
 	_enraged = true
 	var body := attacker as CharacterBody3D
@@ -979,6 +984,8 @@ func _spell_candidates() -> Array:
 ## Huntable bodies: alive, and either outside the town's safe ring or the one
 ## that struck this watcher.
 func _is_hostile(candidate: Node3D) -> bool:
+	if wave_pursuit:
+		return super(candidate)
 	# The victim's pack cry reaches the body that dealt the blow as well.
 	# It mustn't accept its own identity as a nearer target than the victim.
 	if not is_instance_valid(candidate) or candidate == self or candidate.get("alive") == false:

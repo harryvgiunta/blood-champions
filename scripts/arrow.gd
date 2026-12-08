@@ -86,13 +86,17 @@ var _visual_start := Vector3.ZERO
 var _spawn_position := Vector3.ZERO
 var _visual_elapsed := VISUAL_BLEND_SECONDS
 var _has_visual_start := false
+var _streak: ArrowPlumage.Ribbon.Streak
+var _flight_page: Node3D
+var _page_start := Vector3.INF
+var _page_span := 1.0
+var _streak_world := Vector3.ZERO
+var _skill_spill: OmniLight3D
 
 func _ready() -> void:
 	_visual = Bow.create_arrow_visual()
 	_visual.position.z = Bow.ARROW_LENGTH
 	add_child(_visual)
-	if not ability_id.is_empty():
-		ArrowPlumage.attach(self, ability_id, ability_index)
 	_query.collision_mask = hit_mask
 
 func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: float, excluded: Array[RID], visual_start: Vector3 = Vector3.INF, pierce_count: int = 0) -> void:
@@ -110,11 +114,58 @@ func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: floa
 	_has_visual_start = visual_start.is_finite()
 	_visual_elapsed = 0.0
 	_place_visual()
+	# Unlike _ready, launch is never called for a guest's contact-only seat.
+	if ArrowPlumage.PALETTE.has(ability_id) and flying:
+		# Bow's visual origin is at the nock. Seat the offline -Z-forward page
+		# on the displayed tip, so the whole shaft makes the same rest blend.
+		var seat := Transform3D(Basis.IDENTITY, Vector3.FORWARD * Bow.ARROW_LENGTH)
+		_flight_page = ArrowPlumage.ActionInk.mount(_visual, ability_id, "flight", seat, ability_index)
+		if _flight_page != null:
+			# The authored tail must emerge from the rest, not start several
+			# metres inside the archer. Read the baked (motion-inclusive) bounds once.
+			for piece in _flight_page.get_children():
+				if piece is MeshInstance3D and piece.mesh != null:
+					_page_span = maxf(_page_span, piece.mesh.get_aabb().end.z * global_basis.z.length())
+			_page_start = _displayed_tip()
+			_place_visual()
+		_streak = ArrowPlumage.streak(get_parent(), ability_id, ability_index)
+		if _streak != null: _record_flight(_displayed_tip())
+		# One flash of moving light per salvo, not a separate lamp per feather.
+		if ability_index == 0:
+			_skill_spill = ArrowPlumage.ActionInk.carried_light(_visual, _displayed_tip(), ArrowPlumage.tint(ability_id, 0), 1.55, 1.8)
+		flight_stopped.connect(_finish_streak, CONNECT_ONE_SHOT)
 	# The bow lets go here, on every machine that owns an arrow: the live one on
 	# the authority and the replica that draws the same shot on a guest.
 	SfxScript.arrow(origin)
 	if authoritative_damage and (not ability_id.is_empty() or has_meta(&"practice_epoch")):
 		special_launched.emit()
+
+func _record_flight(tip: Vector3) -> void:
+	_streak_world = global_position
+	_streak.sample(tip, age)
+
+func _restart_wake(at: Vector3) -> void:
+	if _streak == null and _flight_page == null: return
+	_visual_elapsed = VISUAL_BLEND_SECONDS # The new leg no longer leaves the rest.
+	if _flight_page != null: _page_start = at
+	if _streak != null:
+		_streak.clear_history()
+		_record_flight(at)
+
+func _finish_streak(linger := true) -> void:
+	if is_instance_valid(_flight_page):
+		_flight_page.hide()
+		_flight_page.queue_free()
+		_flight_page = null
+	if is_instance_valid(_streak): _streak.finish(linger)
+	_streak = null
+	if is_instance_valid(_skill_spill):
+		_skill_spill.hide()
+		_skill_spill.queue_free()
+		_skill_spill = null
+
+func _exit_tree() -> void:
+	_finish_streak(not flying) # Despawn, cap eviction or floor teardown is not a contact.
 
 func _physics_process(delta: float) -> void:
 	Perf.begin("missile")
@@ -122,6 +173,12 @@ func _physics_process(delta: float) -> void:
 	Perf.end()
 
 func _fly(delta: float) -> void:
+	if flying and not authoritative_damage and (_streak != null or _flight_page != null):
+		# A confirmed guest redirect may change the direction at precisely
+		# our predicted point. Neither the old sleeve nor nock blend survives.
+		if _streak_world.distance_squared_to(global_position) > 0.0001 or \
+				(not velocity.is_zero_approx() and not (-global_basis.z.normalized()).is_equal_approx(velocity.normalized())):
+			_restart_wake(global_position)
 	age += delta
 	_visual_elapsed = minf(_visual_elapsed + delta,VISUAL_BLEND_SECONDS)
 	if not flying:
@@ -138,6 +195,7 @@ func _fly(delta: float) -> void:
 	if not authoritative_damage or hit_mask == 0:
 		# A mirror integrates the host's course; it never judges a contact.
 		global_position += velocity * remaining + fall * (0.5 * remaining * remaining)
+		if _streak != null: _record_flight(_displayed_tip())
 		velocity += fall * remaining
 	else:
 		var contacts := 0
@@ -159,6 +217,7 @@ func _fly(delta: float) -> void:
 					hit = {}
 			if hit.is_empty():
 				global_position = next
+				if _streak != null: _record_flight(_displayed_tip())
 				velocity += fall * step
 				if step < remaining: velocity.y = 0.0 # Exactly the apex; no residual upward substep.
 				remaining -= step
@@ -176,6 +235,7 @@ func _fly(delta: float) -> void:
 	_face(velocity)
 	_place_visual()
 	if age > 8.0 or global_position.y < -30.0:
+		_finish_streak(false)
 		queue_free()
 
 # Solve the time to the swept contact plane under constant acceleration.
@@ -209,6 +269,7 @@ func _face(direction: Vector3) -> void:
 
 func _handle_hit(hit: Dictionary) -> void:
 	global_position = hit.position
+	if _streak != null: _record_flight(hit.position)
 	var collider: Object = hit.collider
 	if collider.has_method("receive_training_hit"):
 		# A pell catches even a piercing shaft. No body receipt, blood, heal,
@@ -373,6 +434,7 @@ func _try_bounce(hit: Dictionary) -> bool:
 	flying = true
 	velocity = direction.normalized() * maxf(velocity.length(), 12.0)
 	_face(velocity)
+	_restart_wake(at)
 	homing_target = target
 	impacted.emit(true, at)
 	return true
@@ -451,6 +513,7 @@ func _lag_historical_hit(from: Vector3, to: Vector3, step: float, fall: Vector3)
 		var centre := point + Vector3.UP * 1.1
 		velocity += fall * _contact_time(from, to, centre, Vector3.ZERO, step, fall)
 		global_position = to
+		if _streak != null: _record_flight(Geometry3D.get_closest_point_to_segment(centre, from, to) if from != to else to)
 		flying = false
 		visible = false
 		if authoritative_damage:
@@ -489,13 +552,23 @@ func _note_headshot(collider: Object) -> void:
 	if is_instance_valid(collider) and collider.has_method("note_arrow_headshot"):
 		collider.note_arrow_headshot(velocity, damage)
 
-func _place_visual() -> void:
-	if not is_instance_valid(_visual):
-		return
+func _displayed_tip() -> Vector3:
 	var tip := global_position
 	if _has_visual_start and _visual_elapsed < VISUAL_BLEND_SECONDS:
 		var blend := smoothstep(0.0,1.0,_visual_elapsed / VISUAL_BLEND_SECONDS)
 		tip += (_visual_start - _spawn_position) * (1.0 - blend)
-	# The visual mesh's own tip sits ARROW_LENGTH behind its origin, so place
-	# its origin that far ahead along the actual flight axis.
+	return tip
+
+func _place_visual() -> void:
+	if not is_instance_valid(_visual):
+		return
+	var tip := _displayed_tip()
+	# The visual tip sits ARROW_LENGTH down local -Z from its nock.
 	_visual.global_transform = Transform3D(global_basis,tip + global_basis.z * Bow.ARROW_LENGTH)
+	_streak_world = global_position
+	if _page_start.is_finite() and _flight_page != null:
+		var travel := (tip - _page_start).dot(-global_basis.z.normalized())
+		var t := clampf(travel / _page_span, 0.005, 1.0)
+		var width := lerpf(0.16, 1.0, smoothstep(0.0, 0.45, t))
+		_flight_page.scale = Vector3(width, width, t)
+		if t >= 1.0: _page_start = Vector3.INF

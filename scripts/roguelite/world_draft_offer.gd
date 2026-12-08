@@ -70,6 +70,12 @@ func build(id: String, kind: String, chest_tier: String, index: int, count: int)
 	plate.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	plate.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Close to a box the opener's own body stands in this reading space, and a
+	# third-person shoulder covers the middle of it. The inscription is read, not
+	# hidden: it ignores depth and draws over the island, exactly as the props'
+	# own plaques (`roguelite_props._plaque`) do.
+	plate.no_depth_test = true
+	plate.render_priority = 2
 	detail.add_child(plate)
 	_stamp(str(row.get("name", id)), Ledger.FONT_DISPLAY, 0.27, 0.0, Ledger.BONE)
 	var family := Skills.family_label(row) if skill else Mods.family_label_of(id)
@@ -77,7 +83,7 @@ func build(id: String, kind: String, chest_tier: String, index: int, count: int)
 	var words := "Gain: %s\nCost: %s" % [row.benefit, row.cost] if row.get("manual_offer", false) else str(row.get("description", ""))
 	var lines := _wrap(words, 0.166)
 	_stamp(lines, Ledger.FONT_BODY, 0.166, -0.51, Ledger.BONE, 2)
-	_stamp("ENTER / A  TAKE     ·     ESC / B  BACK", Ledger.FONT_BODY, 0.13, -0.79, colour)
+	_stamp("G / LMB / A  TAKE     ·     ESC / B  BACK", Ledger.FONT_BODY, 0.13, -0.79, colour)
 
 
 static func _halo(colour: Color) -> QuadMesh:
@@ -132,5 +138,7 @@ func _stamp(words: String, font: Font, em: float, y: float, ink: Color, max_line
 	label.modulate = ink
 	label.outline_modulate = Color("150f12")
 	label.outline_size = 10
+	label.no_depth_test = true
+	label.render_priority = 3 # Over the plate it is stamped on, never under it.
 	label.position.y = y
 	detail.add_child(label)

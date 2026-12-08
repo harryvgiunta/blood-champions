@@ -1,0 +1,218 @@
+extends SceneTree
+## Three rolled floor-ten encounters. The lethal path is the world's bow-release
+## wiring -> moving Arrow -> target hurtbox -> casualty signal, not a call to
+## take_damage, a health edit, a forced wave clear or an empty battlefield.
+const Director = preload("res://scripts/roguelite/run_director.gd")
+const Props = preload("res://scripts/roguelite/roguelite_props.gd")
+const WORLD := "res://scenes/warband_world.tscn"
+const SAVE := "user://boss_outcome_%s.json"
+const GUEST := 1234567890
+var world
+var run: Director
+var meta
+var failures := 0
+
+func _initialize() -> void:
+	call_deferred("execute")
+
+func expect(ok: bool, line: String) -> void:
+	if not ok:
+		failures += 1
+		push_error("BOSS_OUTCOME: " + line)
+
+func gates() -> int:
+	var count := 0
+	for prop in run._props:
+		if Props.prop_kind(prop) == "portal": count += 1
+	return count
+
+# Advance only the normal draw/re-nock clocks between range shots. The bow's
+# own release supplies its muzzle, velocity and damage; physics flies the shot.
+func bow_phase(shooter, phase_name: String) -> bool:
+	for _i in 180:
+		if shooter.rig.phase == phase_name: return true
+		shooter.rig.advance_animation(1.0 / 60.0)
+		shooter.combat.advance(1.0 / 60.0)
+	return false
+
+func fight(biome: String, peer: int) -> void:
+	# Stand on the actual encounter, without playing nine unrelated floors.
+	run._enter_level(10, 0, biome, {}, biome != run.biome_id or run.stage_index != 0, null)
+	await physics_frame
+	await physics_frame
+	run.tick(6.0) # the pit queues its duellist; all three gates have a live brood
+	var boss
+	for mob in run.live_mobs():
+		if run._mob_specs[mob.get_instance_id()].get("boss", false):
+			boss = mob
+			break
+	expect(is_instance_valid(boss) and run.wave_active and run.boss_level, biome + ": faction boss took the field")
+	if not is_instance_valid(boss): return
+	expect(run._brood_pending() > 0 or run._live_mobs() > 1, biome + ": the objective is not an empty field")
+	var shooter = run.players[peer].body
+	# The armory grant is unique across the band. Rowan needs a second real
+	# pooled copy, not permission to take the host's already-worn shortbow.
+	if peer == GUEST: world.warband.stash.add("bow_short", 1)
+	run.admin_give_weapon(peer, "bow_short")
+	var player = run.players[peer]
+	var worn: Dictionary = world.warband.roster.weapon_set_pair(player.merc_id, player.active_set)
+	var equipped: bool = worn.main == "bow_short" and player.active_weapon_id() == "bow_short" and shooter.rig.weapon == "bow"
+	expect(equipped, biome + ": starter bow is in the shooter's raised set")
+	if not equipped: return
+	if peer == GUEST:
+		var host = run.players[1].body
+		host.enter_downed()
+		expect(host.alive and host.downed and not boss._target_alive(host), "the clone drops a downed quarry while the guest fights")
+	var kills := run.total_kills
+	var keys := run.keys_earned
+	var bank := int(meta.keys)
+	var own_kills := int(run.players[peer].kills)
+	var observed_wound := false
+	var pool := float(boss.health)
+	var gold_before := run.gold()
+	var bounty := Director.CloneScript.GOLD if biome == "arena" else int(boss.profile.gold)
+	# Isolate the killer and its income: the escort is still alive, has its
+	# normal colliders and is still owed/registered when the boss falls.
+	for _beat in 150:
+		if not boss.alive: break
+		for mob in run.live_mobs():
+			if mob != boss: mob.set_physics_process(false)
+		var aim: Vector3 = boss.get_aim_position()
+		# Pick a clear, short firing lane using the same terrain/body mask as
+		# the real shaft. This works in a room corner as well as on the wood.
+		for side in 12:
+			var from := aim + Vector3.BACK.rotated(Vector3.UP, TAU * side / 12.0) * 3.5
+			var ray := PhysicsRayQueryParameters3D.create(from, aim, 1 | 2)
+			var hit := boss.get_world_3d().direct_space_state.intersect_ray(ray) as Dictionary
+			if hit.get("collider") != boss: continue
+			shooter.global_position = from - Vector3.UP * 1.3
+			shooter.combat.set_aim(hit.position)
+			shooter.combat.set_camera_ray(from, from.direction_to(aim))
+			if bow_phase(shooter, "READY") and shooter.combat.begin_draw() and bow_phase(shooter, "HOLDING"):
+				shooter.combat.release_draw()
+			break
+		await physics_frame
+		await physics_frame
+		await physics_frame
+		if not is_instance_valid(boss) or not run.run_active:
+			expect(false, biome + ": encounter ended before the killing shot")
+			return
+		if boss.alive and float(boss.health) < pool: observed_wound = true
+	expect(observed_wound and not boss.alive and boss.health == 0 and boss.last_hitter == shooter.slot,
+		biome + ": ordinary paid hits wound and then kill the boss")
+	if boss.alive: return
+	await physics_frame
+	await physics_frame
+	expect(run.run_active and run.level_cleared and not run.wave_active and run.corpses.has(boss), biome + ": clear, not wipe")
+	expect(run._queue.is_empty() and run._brood_pending() == 0 and run.live_mobs().is_empty() and run._mob_events.is_empty(),
+		biome + ": no stranded escort, births, or late-join constructors")
+	expect(run.total_kills == kills + 1 and int(run.players[peer].kills) == own_kills + 1, biome + ": the kill belongs only to the shooter")
+	expect(run.keys_earned == keys + 3 and int(meta.keys) == bank + 3, biome + ": one banked boss bounty")
+	expect(run.gold() == gold_before + ceili(2.5 * bounty) + 32, biome + ": only boss casualty and floor gold; no escort income")
+	world.roguelite_hud._refresh_level()
+	expect("Boss defeated" in world.roguelite_hud._trial_label.text, biome + ": durable visible outcome")
+	var debts := run._owed_chests.duplicate()
+	var gold := run.gold()
+	run.tick(20.0)
+	expect(run.gold() == gold and run.keys_earned == keys + 3 and debts == run._owed_chests, biome + ": no second payout or deal")
+	expect(debts.size() >= (2 if peer == GUEST else 1) and gates() == 0, biome + ": hoards stand before exits")
+	run.advance_level("wilderness")
+	expect(run.level == 10, biome + ": travel refused while a soul is owed")
+	var claim_order := debts.keys()
+	# Recover the host on the first living owner's lid, not on the kill.
+	if peer == GUEST:
+		expect(run.players[1].body.downed, "defeat did not bypass the first-lid revive")
+		claim_order.reverse()
+	for serial: int in claim_order:
+		var owner := int(debts[serial])
+		var box := run.prop_for_serial(serial)
+		var actor = run.players[owner].body
+		if peer == GUEST:
+			var stranger = run.players[1 if owner == GUEST else GUEST].body
+			stranger.global_position = box.global_position + Vector3.RIGHT
+			run._open_chest(serial, stranger)
+			expect(run._owed_chests.has(serial), "another seat cannot spend the boss hoard")
+		actor.global_position = box.global_position + Vector3.BACK
+		run._open_chest(serial, actor)
+		if not run._offers_for(serial, owner).is_empty(): run.choose_draft(owner, serial, 0)
+		expect(not run._owed_chests.has(serial), "owner settled their reward")
+		if peer == GUEST: expect(not run.players[1].body.downed, "the first real claim revives the host")
+		if not run._owed_chests.is_empty(): expect(gates() == 0, "one unclaimed reward still seals travel")
+	expect(gates() == 3, biome + ": exactly three routes after claims")
+	run.advance_level("wilderness")
+	expect(run.level == 11 and run.stage_index == 1 and not run.boss_level, biome + ": next depth is playable")
+
+# A guest writes its own bank only for a new, live-field receipt. The host
+# has already exercised the economic producer with real arrow casualties.
+func guest_receipts() -> void:
+	var guest := Director.new()
+	root.add_child(guest)
+	guest._client = true
+	guest.run_active = true
+	guest.run_seed = 781
+	guest._floor_serial = 10
+	var award := {"t": "keys", "seed": 781, "field": 10, "earned": 3, "amount": 3, "reason": "level 10 boss falls"}
+	var bank := int(meta.keys)
+	guest.apply_event(award)
+	guest.apply_event(award)
+	expect(int(meta.keys) == bank + 3 and guest.keys_earned == 3, "guest banks a replayed bounty once")
+	award.earned = 6
+	guest._floor_serial += 1
+	guest.apply_event(award)
+	guest.run_active = false
+	award.field = guest._floor_serial
+	guest.apply_event(award)
+	expect(int(meta.keys) == bank + 3, "stale field and torn-down guests cannot bank a bounty")
+	guest.queue_free()
+
+func execute() -> void:
+	var state = root.get_node("PlayerState")
+	var band = root.get_node("Warband")
+	meta = root.get_node("Roguelite")
+	state.save_path = SAVE % "state"
+	state.reset(false)
+	band.save_path = SAVE % "band"
+	band.reset_state()
+	meta.save_path = SAVE % "meta"
+	meta.reset(false)
+	var flow = root.get_node("GameFlow")
+	flow.active = false
+	flow.world_start = "town"
+	world = load(WORLD).instantiate()
+	root.add_child(world)
+	current_scene = world
+	for _frame in 1800:
+		if world.controller != null and not world.bodies.is_empty(): break
+		await physics_frame
+	run = world.roguelite
+	seed(48011)
+	expect(is_instance_valid(run) and run.start_run().ok, "the real world starts a run")
+	if is_instance_valid(run) and run.run_active:
+		await fight("wilderness", 1)
+		run.admin_goto_town()
+		seed(48012)
+		run.start_run()
+		await fight("caves", 1)
+		run.admin_goto_town()
+		seed(48013)
+		run.start_run()
+		var merc := int(band.add_mercenary("Rowan"))
+		for _i in 4: await physics_frame
+		world.controller.activate(GUEST, merc)
+		expect(run.players.has(GUEST), "remote shooter is seated in the host's simulation")
+		if run.players.has(GUEST): await fight("arena", GUEST)
+		if run.run_active:
+			run.admin_goto_level(20)
+			var bank := int(meta.keys)
+			for player in run.players.values(): player.body.enter_downed()
+			run.tick(0.02)
+			expect(not run.run_active and not run.level_cleared and run._owed_chests.is_empty()
+				and int(meta.keys) == bank, "a boss-floor party wipe leaves no bounty or hoards")
+	guest_receipts()
+	world.queue_free()
+	await process_frame
+	for kind in ["meta", "state", "band"]:
+		var path := SAVE % kind
+		if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	print("BOSS_OUTCOME_REGRESSION failures=", failures)
+	quit(1 if failures else 0)

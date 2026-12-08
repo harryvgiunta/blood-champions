@@ -68,8 +68,7 @@ func _report() -> void:
 			var off := str(kit[1])
 			caster.rig.apply_loadout(State.build_loadout(main, off, {}, {}, true))
 			var run := Run.new()
-			var ranged := Run.Weapons.slot_of(main) == Run.Weapons.RANGED
-			run.bind(caster, null, 1, -1, main if ranged else "", "" if ranged else main)
+			run.bind(caster, null, 1, -1, main, "")
 			if stage != "base":
 				for id in ["focused_force", "quickening", "light_hands"]:
 					run.engine.add_mod(id, 100 if stage == "deep" else (1 if id == "light_hands" else 2))
@@ -96,7 +95,7 @@ func _print_basic(body, run, hand: String) -> void:
 	if rig.weapon == "bow":
 		var plan: Dictionary = run.fire_plan(Vector3.ZERO, Vector3.FORWARD)
 		var damage := Combat.damage_for(rig.bow_index, 1.0, rig.ranged_scale(), rig.flat_bonus("flat_ranged"))
-		damage *= float(plan.damage_scale) * float(run.ranged_profile.damage_mult)
+		damage *= float(plan.damage_scale) * float(run.active_profile().damage_mult)
 		var cycle: float = rig.charge_seconds() + rig.release_seconds() + rig.recover_seconds()
 		print("  full draw: %.2f HP / %.3f s = %.2f DPS" % [damage, cycle, damage / cycle])
 		return
@@ -151,4 +150,4 @@ func _sample(body, target, effects, id: String) -> void:
 	# A cast locks the hands and stops stamina regeneration until it ends.
 	var cycle := maxf(duration, cooldown)
 	var sustained := maxf(cycle, duration + cost / Stamina.REGEN_PER_SECOND)
-	print("  %s: %.2f HP/press, %.2f s CD, %.0f stamina, %.2f CD DPS, %.2f sustainable DPS" % [id, payload, cooldown, cost, payload / cycle, payload / sustained])
+	print("  %s: %.2f HP/press, %.2f s CD, %.0f stamina, %.2f burst DPS, %.2f sustainable DPS" % [id, payload, cooldown, cost, payload / cycle, payload / sustained])

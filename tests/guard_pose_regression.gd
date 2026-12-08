@@ -45,7 +45,6 @@ const MIN_CLEAR := 0.10
 var checks := 0
 var failures := 0
 var rig
-var body: MeshInstance3D
 var vertices: PackedVector3Array
 var indices: PackedInt32Array
 var weights: PackedFloat32Array
@@ -72,27 +71,73 @@ func run() -> void:
 	rig = Archer.new()
 	holder.add_child(rig)
 	rig.set_physics_process(false)
-	body = rig.find_child("Male_Ranger_Body",true,false) as MeshInstance3D
-	var arrays := body.mesh.surface_get_arrays(0)
+	bind_surface(rig.find_child("Male_Ranger_Body",true,false), 0)
+	for kit in KITS:
+		dress(str(kit[0]),int(kit[1]),bool(kit[2]))
+		for look in LOOKS:
+			check_guard(str(kit[0]),int(kit[1]),bool(kit[2]),look)
+	rig.set_staff(false,0)
+	check_armored_carry()
+	holder.queue_free()
+	await process_frame
+	print("GUARD_POSE_REGRESSION checks=",checks," failures=",failures)
+	quit(0 if failures == 0 else 1)
+
+func bind_surface(piece: MeshInstance3D, surface: int) -> void:
+	var arrays := piece.mesh.surface_get_arrays(surface)
 	vertices = arrays[Mesh.ARRAY_VERTEX]
 	indices = arrays[Mesh.ARRAY_INDEX]
 	weights = arrays[Mesh.ARRAY_WEIGHTS]
 	joints = arrays[Mesh.ARRAY_BONES]
 	influences = joints.size()/vertices.size()
 	skinned.resize(vertices.size())
-	for index in body.skin.get_bind_count():
-		bind_bones.append(rig.skeleton.find_bone(body.skin.get_bind_name(index)))
-		binds.append(body.skin.get_bind_pose(index))
+	bind_bones.clear()
+	binds.clear()
+	transforms.clear()
+	for i in piece.skin.get_bind_count():
+		bind_bones.append(rig.skeleton.find_bone(piece.skin.get_bind_name(i)))
+		binds.append(piece.skin.get_bind_pose(i))
 		transforms.append(Transform3D.IDENTITY)
-	for kit in KITS:
-		dress(str(kit[0]),int(kit[1]),bool(kit[2]))
-		for look in LOOKS:
-			check_guard(str(kit[0]),int(kit[1]),bool(kit[2]),look)
-	rig.set_staff(false,0)
-	holder.queue_free()
-	await process_frame
-	print("GUARD_POSE_REGRESSION checks=",checks," failures=",failures)
-	quit(0 if failures == 0 else 1)
+
+## Finger contact alone can't catch a hilt buried in the wearer's waist.
+## Test the crossguard as well as the handle and blade against worn plate.
+func check_armored_carry() -> void:
+	rig.set_armor(Archer.ArmorData.SET_IDS.find("plate"))
+	var plate := rig.find_child("Armor_Plate_Chest",true,false) as MeshInstance3D
+	check(plate != null and plate.is_visible_in_tree(), "Ready pose wears the actual breastplate")
+	if plate == null: return
+	for height in [0.86, 1.14]:
+		rig.set_body_height(height)
+		for kind in [0, 1]:
+			dress("sword", kind, false)
+			var sword: Node3D = rig.active_sword
+			var model := sword.get_node("Model") as MeshInstance3D
+			var quillons := [Vector3.ZERO, Vector3.ZERO]
+			for s in model.mesh.get_surface_count():
+				var points: PackedVector3Array = model.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+				for point in points:
+					if point.x < quillons[0].x: quillons[0] = point
+					if point.x > quillons[1].x: quillons[1] = point
+			var crossing := 0
+			var side := INF
+			var rise := INF
+			for frame in 4:
+				rig.advance_animation(0.13)
+				var j: Dictionary = rig.get_joint_positions()
+				var middle: Vector3 = (j.left_shoulder + j.right_shoulder) * 0.5
+				side = minf(side, (sword.global_position - middle).dot(rig.global_basis.x) / height)
+				rise = minf(rise, -sword.global_basis.z.normalized().y)
+				var pommel := model.to_global(Vector3.BACK * model.get_aabb().end.z)
+				var guard_l := model.to_global(quillons[0])
+				var guard_r := model.to_global(quillons[1])
+				for s in plate.mesh.get_surface_count():
+					bind_surface(plate, s)
+					skin_body()
+					crossing += weapon_embedded(pommel, rig.get_blade_tip("right"))
+					crossing += weapon_embedded(guard_l, guard_r)
+			var label := "Sword %d, plate at %.2f" % [kind,height]
+			check(crossing == 0, "%s: pommel, crossguard and blade must clear the armor (%d intersections)" % [label,crossing])
+			check(side > 0.20 and rise > 0.40, "%s: ready steel is raised on the sword side, not level from the belt (%.3f m out, %.3f up)" % [label,side,rise])
 
 func dress(weapon: String, index: int, staff: bool) -> void:
 	rig.set_staff(false,0)

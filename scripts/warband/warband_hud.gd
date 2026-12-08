@@ -130,7 +130,8 @@ var _purse_label: Label
 var _prompt_label: Label
 var _status_label: Label
 var _status_seconds := 0.0
-## The aim reticle, drawn at the screen centre while the mouse is captured.
+## A pad can inspect the world hand without an OS mouse capture.
+var draft_aiming := false
 var _reticle: Reticle
 
 func _ready() -> void:
@@ -229,12 +230,9 @@ func set_status(text: String, seconds: float = 2.5) -> void:
 
 func _process(delta: float) -> void:
 	Perf.begin("hud")
-	# The reticle belongs to the aiming body, so it is up exactly while the player
-	# holds the pointer: a panel opens, the cursor comes back, the crosshair goes
-	# away. A capture tool sets `PointerGate.preview_aim` to frame that look
-	# without taking the desktop's cursor for it.
+	# One optical centre for the possessed eye, the live draft and capture tools.
 	if _reticle != null:
-		_reticle.visible = PointerGate.aiming() and is_instance_valid(_body)
+		_reticle.visible = (draft_aiming or PointerGate.aiming()) and is_instance_valid(_body)
 	if _status_seconds > 0.0:
 		_status_seconds -= delta
 		if _status_seconds < 0.38:
@@ -416,7 +414,7 @@ func _build_hotbar(parent: Node) -> void:
 	stack.add_child(caption)
 	var title := _text(caption, "Skills  /  stamina cost", 15, BRASS)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_text(caption, "Tab  ·  Swap hands", 15, BONE_DIM)
+	_text(caption, "Tab  ·  Swap sets", 15, BONE_DIM)
 	var row := HBoxContainer.new()
 	row.name = "Abilities"
 	row.add_theme_constant_override("separation", TILE_GAP)
@@ -978,7 +976,7 @@ func _refresh_portrait() -> void:
 	var gear: Dictionary = _warband.roster.equipped_of(_merc_id)
 	var run = _body.get("roguelite")
 	if is_instance_valid(run) and is_instance_valid(_portrait_source):
-		gear["main"] = run.melee_id if run._active_slot == "melee" else run.ranged_id
+		gear["main"] = run.active_weapon_id()
 		gear["off"] = _portrait_source.trinkets.get("off", "")
 		for slot in run.armor:
 			gear[slot] = run.armor[slot].get("item_id", "")

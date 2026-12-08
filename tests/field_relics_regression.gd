@@ -75,6 +75,7 @@ func run() -> void:
 			return
 		await occlusion(kinds.powder_keg.global_position + Vector3.UP * 25.0)
 		cache(kinds.guild_cache)
+		single_blast(kinds.powder_keg.global_position + Vector3.UP * 20.0)
 		fonts(kinds.life_font, kinds.wind_font)
 		blast(kinds.powder_keg)
 		var before: int = director.live_mobs().size()
@@ -266,6 +267,29 @@ func fonts(life: Body, wind: Body) -> void:
 	wind.receive_relic_hit(1000, actor.slot)
 	check(actor.stamina == actor.max_stamina and actor.health == 20.0,
 		"wind fills only stamina to its own maximum")
+
+
+## Isolate a single explosion from the seeded chain, using real recipients
+## and no intervening tick (no regen, AI movement or collateral hits).
+func single_blast(at: Vector3) -> void:
+	var mob := Director.BloodSpawn.new()
+	mob.configure({"form": 0}, 5.0, 1.0, 1.0)
+	director.stage.add_child(mob)
+	director._mobs.append(mob)
+	var player_at: Vector3 = actor.global_position
+	var player_hp: float = actor.health
+	mob.global_position = at + Vector3.RIGHT
+	mob.health = 100.0
+	actor.global_position = at + Vector3.LEFT
+	actor.health = actor.max_health
+	Effects._detonate(director, at, actor.slot)
+	check(is_equal_approx(mob.health, 65.0), "one keg deals 35 base damage to an enemy")
+	check(is_equal_approx(actor.max_health - actor.health, 16.0 * (1.0 - actor.rig.damage_reduction(false))),
+		"one keg deals 16 to the party before armor")
+	director._mobs.erase(mob)
+	mob.free()
+	actor.global_position = player_at
+	actor.health = player_hp
 
 
 func blast(keg: Body) -> void:

@@ -20,6 +20,8 @@ const ARMOUR := {"head": 0, "chest": 0, "hands": 1, "legs": 0, "feet": 0}
 const OTHER_ARMOUR := {"head": 2, "chest": 1, "hands": 1, "legs": 1, "feet": 1}
 const NO_NEIGHBOURS := []
 const Band = preload("res://scripts/warband/warband_state.gd")
+const Soul = preload("res://scripts/warband/possession_controller.gd")
+const OVERHEAD := "greatsword_overhead"
 const HZ := 60
 
 # Exactly one owner steps the real player clock, before the rig/flight clocks.
@@ -30,6 +32,7 @@ class Take extends Node3D:
 	var orbit: Shoulder
 	var aim := Vector3.ZERO
 	var pack: Band
+	var soul: Soul
 
 	func spend_arrow() -> bool:
 		return pack.take_arrows(1) == 1
@@ -39,6 +42,7 @@ class Take extends Node3D:
 			return
 		orbit.begin_physics_step()
 		caster.combat.set_aim(aim)
+		if soul != null: caster.accept_network_input(Vector2.ZERO, false)
 		caster.step(delta, NO_NEIGHBOURS, Engine.get_physics_frames())
 		if other != null:
 			other.step(delta, NO_NEIGHBOURS, Engine.get_physics_frames())
@@ -66,6 +70,9 @@ var motion_start := Vector3.ZERO
 var frame_no := -1
 var error := ""
 var wall := Vector3.ZERO
+var energy_review := false
+var partner_hp := 0.0
+var press_feet := Vector3.ZERO
 
 func _initialize() -> void:
 	RenderingServer.frame_post_draw.connect(func(): frame_no += 1)
@@ -81,10 +88,14 @@ func _run() -> void:
 		push_error("Use python tools/spell_rehearsal.py: rendered viewport and isolated user profile required")
 		await _finish(2)
 		return
+	energy_review = OS.get_environment("IRONWOOD_REHEARSAL_ENERGY") == "1"
 	var ids := Rules.catalog_ids()
 	ids.append_array(["bandage", "healing_potion"])
+	if energy_review: ids.append(OVERHEAD)
+	var catalog := ids.duplicate()
 	ids = _selection("IRONWOOD_REHEARSAL_IDS", ids)
 	var possible_views: Array[String] = ["three_quarter", "shoulder", "motion"]
+	if energy_review: possible_views.assign(["energy"])
 	var views := _selection("IRONWOOD_REHEARSAL_VIEWS", possible_views)
 	if not error.is_empty() or DirAccess.make_dir_recursive_absolute(out) != OK:
 		push_error("Bad capture configuration: " + error)
@@ -109,7 +120,7 @@ func _run() -> void:
 	world.add_child(side_eye)
 	side_eye.fov = 48.0
 	wall = stage.global_position + Vector3(0, 1.5, -stage.radius + 3.0)
-	Body.god_mode = true # training partner accepts targeting but loses no health
+	Body.god_mode = not energy_review
 	if debug_ui:
 		overlay = Label.new()
 		root.add_child(overlay)
@@ -135,7 +146,7 @@ func _run() -> void:
 		await _finish(1)
 		return
 	file.store_string(JSON.stringify({"fps": HZ, "seed": SEED, "stage": "Blood Pit",
-		"resolution": [root.size.x, root.size.y], "takes": rows}, "\t"))
+		"catalog": catalog, "resolution": [root.size.x, root.size.y], "takes": rows}, "\t"))
 	file.close()
 	print("REHEARSAL_OK ", out)
 	await _finish(0)
@@ -177,8 +188,50 @@ func _spawn(at: Vector3, slot: int) -> Body:
 			body._label.layers = 0
 	return body
 
+## The roster owns this body's hands, free starter choice and earned bar. The
+## controller validates the transfer and every press; Take alone owns physics.
+func _seat(id: String, family: String, main: String, off: String, start: Vector3) -> Body:
+	var band := take.pack
+	var gear := {"main": main, "off": off}
+	for piece in ARMOUR:
+		gear[piece] = ("armor_mail_" if piece == "hands" else "armor_leather_") + str(piece)
+	var merc := band.add_mercenary("Champion", gear)
+	if Rules.is_starter(id) and id != str(Rules.STARTER_BY_FAMILY.get(family, "")):
+		var chosen := band.choose_starter(merc, off if family == Rules.TYPE_SHIELD else main, id)
+		if not chosen.get("ok", false):
+			error = "Starter assignment refused: " + str(chosen)
+			return null
+	band.begin_run()
+	if Rules.is_unlockable(id):
+		band.note_run_skill(merc, id)
+		var book := band.set_hotbar_order(merc, [id])
+		if not book.get("ok", false) or id not in band.ability_loadout(merc):
+			error = "Training or hotbar assignment refused: " + str(book)
+			return null
+	take.soul = Soul.new()
+	take.soul.input_enabled = false
+	take.soul.auto_simulate = false
+	take.soul.camera_rig = orbit
+	take.add_child(take.soul)
+	take.soul.setup(band, null, take)
+	take.soul.spawn_mercenaries([start], true, [merc])
+	var seated := take.soul.activate(take.soul.local_peer_id, merc)
+	var actor := take.soul.active_body()
+	if not seated.get("ok", false) or actor == null or take.soul.merc_of(actor) != merc:
+		error = "Could not possess the trained body: " + str(seated)
+		return null
+	actor.combat.target_mask = 2
+	actor._label.layers = 0
+	row["merc_id"] = merc
+	row["peer_id"] = take.soul.local_peer_id
+	return actor
+
 func _shoot(id: String, view: String) -> void:
 	var def := Rules.by_id(id)
+	var ordinary := energy_review and id == OVERHEAD
+	if ordinary:
+		# Camera and shot metadata only. Never register this row or feed it to the runner.
+		def = {"name": "Greatsword overhead", "item": "sword_great", "duration": 0.0}
 	var family := Rules.type_of(def)
 	var kind := str(def.get("effect", {}).get("kind", ""))
 	var dose := str(def.get("consume", ""))
@@ -189,7 +242,7 @@ func _shoot(id: String, view: String) -> void:
 	if family == Rules.TYPE_SHIELD:
 		off = main
 		main = "sword_arming"
-	elif family == Rules.TYPE_ANY:
+	elif family == Rules.TYPE_ANY and not ordinary:
 		main = "sword_short"
 		if id == "three_strike": off = "sword_arming"
 	# Leave six real physics steps after the socket, including the fastest
@@ -203,6 +256,10 @@ func _shoot(id: String, view: String) -> void:
 	motion_view = view == "motion"
 	motion_start = start
 	row = {"id": id, "view": view, "main": main, "off": off, "samples": [], "events": []}
+	if energy_review:
+		row["outcome"] = {"struck": 0, "paid_ticks": [], "launches": 0, "wall_hits": 0,
+			"forward_m": 0.0, "apex_m": 0.0, "ward_peak_s": 0.0, "verified": false}
+		row["pose_track"] = []
 	if motion_view: row["pose_track"] = []
 	first_born = -1
 	flight = null
@@ -215,17 +272,17 @@ func _shoot(id: String, view: String) -> void:
 	take.pack = root.get_node("Warband")
 	take.orbit = orbit
 	world.add_child(take)
-	var actor := _spawn(start, 0)
+	var actor := _seat(id, family, main, off, start) if energy_review else _spawn(start, 0)
+	if actor == null: return
 	take.caster = actor
-	actor.rig.apply_loadout(State.build_loadout(main, off, ARMOUR, {}, true))
-	# The starter is a separate choice on the dressed weapon, not a chest
-	# assignment. Select the matching option when rehearsing that lesson.
-	if Rules.is_starter(id) and id != str(Rules.STARTER_BY_FAMILY.get(family, "")):
-		var item: Dictionary = State.ITEMS[off if family == Rules.TYPE_SHIELD else main]
-		actor.rig.starter_choices[Rules.starter_family_for_item(item)] = id
-	actor.rig.set_ability_loadout([id] if Rules.is_unlockable(id) else [])
+	if not energy_review:
+		actor.rig.apply_loadout(State.build_loadout(main, off, ARMOUR, {}, true))
+		if Rules.is_starter(id) and id != str(Rules.STARTER_BY_FAMILY.get(family, "")):
+			var item: Dictionary = State.ITEMS[off if family == Rules.TYPE_SHIELD else main]
+			actor.rig.starter_choices[Rules.starter_family_for_item(item)] = id
+		actor.rig.set_ability_loadout([id] if Rules.is_unlockable(id) else [])
 	actor.rig.global_rotation.y = 0.0
-	if actor.rig.skeleton == null or not Rules.fits_rig(def, actor.rig):
+	if actor.rig.skeleton == null or (not ordinary and not Rules.fits_rig(def, actor.rig)):
 		error = "Rig or equipped kit does not fit the definition"
 		return
 	take.aim = wall if range_shot else start + Vector3(0, 1.3, -12)
@@ -233,16 +290,27 @@ func _shoot(id: String, view: String) -> void:
 		# Open the four-metre flower high on the real 4.8 m pier instead of
 		# burying its lowest petals below the stage's floor.
 		take.aim += Vector3.UP * 2.65
-	if Rules.is_melee(def):
+	if Rules.is_melee(def) or ordinary or (energy_review and kind == "beam"):
 		var distance := 4.0 if id == "backstab" else 1.2
 		if id == "lunge_thrust": distance = 5.4
 		if id == "shield_charge": distance = 3.7
 		if id == "reedwake": distance = 3.2
+		if energy_review:
+			# Put the guard inside both strikes, but ahead of the driving
+			# shoulder. Neither angle nor a damage radius stages a second hit.
+			if id == "shield_charge": distance = 4.95
+			if id == "needle_rush": distance = 2.38
+			if id == "tidegate": distance = 1.9
+			if kind == "beam": distance = 3.5
 		take.other = _spawn(start + Vector3.FORWARD * distance, 1)
 		take.other.rig.apply_loadout(State.build_loadout("sword_arming", "", OTHER_ARMOUR))
 		take.other.rig.global_rotation.y = PI
 		take.other.combat.set_aim(start + Vector3.UP * 1.4)
-		take.aim = take.other.global_position + Vector3.UP * 1.15
+		if kind != "beam": take.aim = take.other.global_position + Vector3.UP * 1.15
+		if energy_review:
+			take.other.max_health = 1000.0
+			take.other.health = take.other.max_health
+			take.other.struck_by.connect(_on_struck)
 		if motion_view: take.other.hide() # The target still receives every normal cue/contact.
 	if bow: take.pack.add_arrows(10)
 	receiver = Receiver.new()
@@ -258,18 +326,45 @@ func _shoot(id: String, view: String) -> void:
 	else: side_eye.make_current()
 	if debug_ui: overlay.text = "%s   /   %s" % [def.name, view]
 	_frame_camera()
-	for warm in 18:
+	if energy_review:
+		# A short cut from black outside the edit bounds gives the AVI its own
+		# observable time origin, independent of splash/driver startup frames.
+		var curtain := ColorRect.new()
+		root.add_child(curtain)
+		curtain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		curtain.color = Color.BLACK
+		for lead in 6: await RenderingServer.frame_post_draw
+		curtain.hide()
+		curtain.queue_free()
+		row["start_draw"] = frame_no + 1
+	for warm in (40 if energy_review else 18):
 		await physics_frame
 	if not actor.is_on_floor():
 		error = "No floor under caster"
 		return
 	at_press = Engine.get_physics_frames()
 	row["press_draw"] = frame_no + 1
-	if dose.is_empty():
+	if energy_review:
+		press_feet = actor.global_position
+		row.outcome["stamina_before"] = actor.stamina
+		row.outcome["ward_before_s"] = actor.ward_seconds
+		if take.other != null:
+			partner_hp = take.other.health
+			row.outcome["partner_hp_before"] = partner_hp
+	if ordinary:
+		if not take.soul.act("melee", {"hand": "right", "variant": "overhead", "aim": take.aim}) \
+				or not actor.rig.has_melee("right") or actor.ability.active:
+			error = "Ordinary right-hand overhead refused"
+			return
+		def.duration = actor.rig.melee_seconds("right")
+		row["input"] = "melee:right:overhead"
+		_event("overhead_press")
+	elif dose.is_empty():
 		var slot := -1
 		for i in Rules.slots_for(actor.rig):
 			if actor.ability.definition(i).get("id", "") == id: slot = i
-		var receipt := actor.try_ability(slot)
+		var receipt := {"ok": take.soul.act("ability", slot)} if energy_review else actor.try_ability(slot)
+		if energy_review: row["pressed_slot"] = slot
 		if not receipt.get("ok", false):
 			error = "Ability refused: " + str(receipt)
 			return
@@ -282,9 +377,12 @@ func _shoot(id: String, view: String) -> void:
 		actor.consume_completed.connect(func(kind_used: String):
 			row["completed_dose"] = kind_used
 			_event("completed_" + kind_used))
-		if not actor.try_consume(dose):
+		if energy_review: row.outcome["hp_before"] = actor.health
+		var used := take.soul.act("consume", dose) if energy_review else actor.try_consume(dose)
+		if not used:
 			error = "Body refused stocked medicine"
 			return
+	if energy_review: row.outcome["stamina_after_press"] = actor.stamina
 	var cues: Array = def.get("cues", [])
 	var first := 0.0 if cues.is_empty() else float(cues[0].at)
 	var last := 0.0 if cues.is_empty() else float(cues.back().at)
@@ -294,10 +392,13 @@ func _shoot(id: String, view: String) -> void:
 	var opened_at := -1
 	# A missing cue, ground, missile, impact, cap or interrupt fails the take.
 	# Never await a gameplay signal forever or substitute an idle screenshot.
-	for _frame in 300:
+	for _frame in (540 if energy_review else 300):
 		_frame_camera()
 		await RenderingServer.frame_post_draw
 		var tick := Engine.get_physics_frames() - at_press
+		if energy_review:
+			if not captured.has("press"): _snap("press")
+			_review_frame(actor, tick)
 		if motion_view:
 			_record_pose(actor, tick)
 			var span := channel if not dose.is_empty() else float(def.duration)
@@ -319,7 +420,7 @@ func _shoot(id: String, view: String) -> void:
 			if not beams.is_empty():
 				var ray: Ray = beams[0]
 				if ray._touches_wall and is_instance_valid(ray._wall_ink) and ray._wall_ink.visible \
-						and absf(ray.beam_hit.z - wall.z) < 1.4 and tick >= first_born + 10 and not swung:
+						and absf(ray.beam_hit.z - wall.z) < 1.4 and tick >= first_born + (28 if energy_review else 10) and not swung:
 					_event("capped", {"length": ray.beam_length})
 					_snap("capped")
 					# Slew past the pier (not straight up into empty sky). The same
@@ -355,6 +456,10 @@ func _shoot(id: String, view: String) -> void:
 				var peak_age := 36 if id == "grave_bloom" else (16 if id == "fireball" else 11)
 				if not bow and age >= peak_age: _snap("peak")
 				if age >= (15 if bow else peak_age + (20 if id == "grave_bloom" else 10)): _snap("after")
+		elif ordinary:
+			if actor.rig.melee_progress_for("right") >= 0.30: _snap("opening")
+			if not row.outcome.paid_ticks.is_empty(): _snap("peak")
+			if not actor.rig.has_melee("right"): _snap("after")
 		else:
 			if tick >= maxi(1, roundi(first * HZ * 0.70)): _snap("gather" if first > 0 else "opening")
 			# Catch the first performed stroke separately from the return. A
@@ -385,6 +490,19 @@ func _shoot(id: String, view: String) -> void:
 			if error.is_empty() and (actor.ability.active or tick < maxi(opened_at + 12, finish)):
 				await process_frame
 				continue
+			if energy_review and error.is_empty():
+				# Observe full healing (including a band's gradual dressing), not just a completion puff.
+				if not dose.is_empty() and actor._heal_remaining > 0.01:
+					await process_frame
+					continue
+				if not row.has("action_end_draw"):
+					row["action_end_draw"] = frame_no
+					_verify_review(actor, def, kind, dose, ordinary)
+					if not error.is_empty(): return
+				if frame_no < int(row.action_end_draw) + 30:
+					await process_frame
+					continue
+				_snap("tail")
 			row["end_draw"] = frame_no
 			return
 		await process_frame
@@ -393,9 +511,13 @@ func _shoot(id: String, view: String) -> void:
 ## Leave the arena, equipment, hit decisions and clocks alone. Only hide
 ## the painted meshes so the fighter cannot be carried by a flash of art.
 func _mask_motion_ink(node: Node) -> void:
+	if energy_review and node is Node3D:
+		# Silence only hit receipts and gore, never the lesson's own ink or the target reaction.
+		if node is Label3D or node.name in [&"BloodField", &"BloodCoating", &"BloodSoak", &"BloodSmear", &"BloodSpray"]:
+			(node as Node3D).hide()
 	if not motion_view or not node is MeshInstance3D: return
 	var mat := (node as MeshInstance3D).material_override as ShaderMaterial
-	if mat != null and mat.shader != null and mat.shader.resource_path.begins_with("res://scripts/vfx/schools/"):
+	if mat != null and mat.shader != null and mat.shader.resource_path.begins_with("res://scripts/vfx/"):
 		(node as MeshInstance3D).layers = 0
 
 func _record_pose(actor: Body, tick: int) -> void:
@@ -414,8 +536,132 @@ func _record_pose(actor: Body, tick: int) -> void:
 		atan2(hip_line.z, hip_line.x), atan2(shoulders.z, shoulders.x),
 		left.x, left.y, left.z, right.x, right.y, right.z, actor.is_on_floor()])
 
+func _on_struck(attacker: Node3D) -> void:
+	if attacker != take.caster:
+		error = "Partner struck by a body other than the possessed caster"
+		return
+	row.outcome.struck += 1
+	_event("struck_by_caster", {"partner_hp_before": take.other.health})
+
+func _review_frame(actor: Body, tick: int) -> void:
+	_record_pose(actor, tick)
+	var evidence: Dictionary = row.outcome
+	if rig_owns_action(actor) and not evidence.has("performance_clip"):
+		evidence.performance_clip = actor.rig.current_clip()
+	var feet := actor.global_position - press_feet
+	evidence.forward_m = maxf(evidence.forward_m, -feet.z)
+	evidence.ward_peak_s = maxf(evidence.ward_peak_s, actor.ward_seconds)
+	if feet.y > float(evidence.apex_m):
+		evidence.apex_m = feet.y
+		evidence["apex_tick"] = tick
+		evidence["apex_draw"] = frame_no
+	if not actor.is_on_floor() and not evidence.has("takeoff_tick"):
+		evidence["takeoff_tick"] = tick
+	elif actor.is_on_floor() and evidence.has("takeoff_tick") and not evidence.has("landing_tick"):
+		evidence["landing_tick"] = tick
+		evidence["landing_draw"] = frame_no
+		_snap("landing")
+	if not actor.is_on_floor() and float(evidence.apex_m) > 0.04 and feet.y < float(evidence.apex_m) - 0.001:
+		_snap("apex")
+	if take.other != null:
+		var hp := take.other.health
+		if hp < partner_hp:
+			evidence.paid_ticks.append({"tick": tick, "draw": frame_no, "paid": partner_hp - hp, "hp": hp})
+			_snap("paid_contact")
+		partner_hp = hp
+
+func rig_owns_action(actor: Body) -> bool:
+	return actor.rig.is_ability() or actor.rig.is_melee() or actor.rig.is_consuming()
+
+func _verify_review(actor: Body, def: Dictionary, kind: String, dose: String, ordinary: bool) -> void:
+	var e: Dictionary = row.outcome
+	var effect: Dictionary = def.get("effect", {})
+	var cues: Array = def.get("cues", [])
+	if not actor.alive or actor.downed or take.soul.active_body() != actor or Body.god_mode:
+		error = "Lost live authority or possession"
+	elif int(row.press_draw) - int(row.start_draw) < 30 or row.samples[0].draw != row.press_draw:
+		error = "Missing pre-roll or press frame"
+	elif not ordinary and dose.is_empty() and (row.pressed_slot < 0 or e.stamina_after_press >= e.stamina_before):
+		error = "Equipped key did not pay its stamina price"
+	if not error.is_empty(): return
+	if take.other != null:
+		var hits := 0
+		for beat: Dictionary in cues:
+			if beat.cue in ["arc", "ring", "wave", "stab"]: hits += 1
+		if ordinary: hits = 1
+		if kind == "beam": hits = 2 # At least two distinct paid physics ticks while held on the pier.
+		e["required_hits"] = hits
+		e["partner_hp_after"] = take.other.health
+		if hits == 0 or int(e.struck) < hits or e.paid_ticks.size() < hits or take.other.health >= float(e.partner_hp_before) \
+				or not take.other.alive or take.other.downed:
+			error = "Partner did not stay standing and pay every expected blow: " + str(e)
+	if range_shot:
+		var births := int(effect.get("shots", 1)) if kind in ["volley", "barrage"] else 1
+		if int(e.launches) != births or (kind != "beam" and int(e.wall_hits) < 1):
+			error = "Missing launched missile(s) or live masonry impact: " + str(e)
+	if kind == "ward":
+		e["ward_absorb"] = actor.ward_absorb
+		e["ward_stamina_scale"] = actor.ward_stamina_scale
+		if float(e.ward_before_s) > 0.0 or float(e.ward_peak_s) <= 0.0 or not is_equal_approx(actor.ward_absorb, float(effect.absorb)):
+			error = "Ward never opened with its equipped definition"
+	var intended: float = actor.ability.base_speed * float(def.get("speed_scale", 0.0)) * float(def.get("travel_seconds", 0.0))
+	if intended > 0.0:
+		e["intended_travel_m"] = intended
+		if float(e.forward_m) < intended * 0.72: error = "Body failed to cover its committed lane: " + str(e)
+	if def.has("strike_leap") and \
+			(float(e.apex_m) < 0.04 or not e.has("landing_tick")):
+		error = "No measurable takeoff, apex and landing"
+	if not dose.is_empty():
+		e["hp_after"] = actor.health
+		e["healed"] = actor.health - float(e.hp_before)
+		if row.get("completed_dose") != dose or float(e.healed) + 0.02 < float(ActorRig.CONSUMABLE_DATA[dose].heal):
+			error = "Medicine failed to complete and deliver the heal: " + str(e)
+	if ordinary and (actor.ability.activation_serial != 0 or not actor.rig.swings_two_handed()):
+		error = "Not an ordinary two-hand cut"
+	e.verified = error.is_empty()
+
 func _frame_camera() -> void:
 	if not side_eye.current: return
+	if energy_review:
+		var lane := float({"charge": 12.5, "dash": 12.5, "lunge_thrust": 6.0, "shield_charge": 5.0,
+			"backstab": 5.2, "reedwake": 3.5, "needle_rush": 2.3, "tidegate": 2.0}.get(row.id, 1.1))
+		# For missiles keep the whole lane in view *in perspective* rather
+		# than making the archer a tiny figure at the edge of a broadside shot.
+		if range_shot:
+			var near_eye := motion_start + Vector3(-3.15,2.12,3.55)
+			var mark := motion_start + Vector3(0,1.25,-2.75)
+			if row.id == "grave_bloom": mark.y += 0.65
+			side_eye.look_at_from_position(near_eye,mark)
+			return
+		if row.id in ["charge","dash"]:
+			# Truck with the stride at constant height. The court markings and
+			# the static eye height retain an honest reference for travel.
+			var point := take.caster.global_position + Vector3(0,1.02,-0.65)
+			side_eye.look_at_from_position(point+Vector3(-4.85,1.02,2.45),point)
+			return
+		var focus := motion_start + Vector3(0, 1.48, -lane * 0.5)
+		var eye := Vector3(1.0, 0.17, 0.28).normalized()
+		var reach := maxf(4.9, (lane + 3.8) / (2.0 * tan(deg_to_rad(side_eye.fov * 0.5)) * root.size.aspect()))
+		# Lock both versions to the same floor line. Leave space above the
+		# *raised tip* at apex as well as under the boots at landing.
+		if row.id in [OVERHEAD, "heavy_swing", "meridian_fall", "executioner", "fault_stamp", "ground_breaker"]:
+			focus.y += 0.35
+			reach = maxf(reach, 5.65)
+		if row.id in ["rim_hook","shield_charge","shield_shove","shield_bash","rebuke","shield_slam","tidegate"]:
+			eye = Vector3(-1,0.27,0.48).normalized()
+			if row.id == "shield_slam": reach = 5.4
+		elif row.id in ["focus","ember_ward","energy_shield","stone_skin","bandage"]:
+			eye = Vector3(-0.90,0.24,-0.88).normalized()
+			focus = motion_start + Vector3.UP * 1.12
+			reach = 3.60 if row.id == "bandage" else 4.15
+		elif row.id == "healing_potion":
+			eye = Vector3(1.0,0.12,-0.68).normalized()
+			focus = motion_start+Vector3.UP*1.18
+			reach = 3.55
+		elif row.id in ["crosscut","three_strike","needle_rush","knife_work","moth_stitch"]:
+			eye = Vector3(0.96,0.38,0.63).normalized()
+		side_eye.look_at_from_position(focus + eye * reach, focus)
+		return
 	if motion_view:
 		# A fixed broadside lens and floor line: do not ride the jump, yaw
 		# with the spin, or dolly to the VFX when a missile strikes the wall.
@@ -446,15 +692,22 @@ func _frame_camera() -> void:
 
 func _event(beat: String, fields: Dictionary = {}) -> void:
 	var event := {"beat": beat, "tick": Engine.get_physics_frames() - at_press, "draw": frame_no}
+	if energy_review and Engine.is_in_physics_frame(): event.draw = frame_no + 1
 	event.merge(fields)
 	row.events.append(event)
 
 func _on_cue(_id: String, beat: String, index: int) -> void:
+	if energy_review and _id != row.id: error = "Unexpected cue from " + _id
+	if energy_review:
+		var cues: Array = Rules.by_id(_id).get("cues", [])
+		if index != int(row.get("cue_count", 0)) or index >= cues.size() or cues[index].cue != beat:
+			error = "Unexpected runner beat/index for " + _id
 	row["cue_count"] = int(row.get("cue_count", 0)) + 1
 	_event(beat, {"index": index})
 
 func _on_missile(node: Node) -> void:
 	if not (node is Arrow or node is Bolt or node is Ray): return
+	if energy_review: row.outcome.launches += 1
 	if first_born < 0:
 		first_born = Engine.get_physics_frames() - at_press
 		flight = node as Node3D
@@ -463,9 +716,11 @@ func _on_missile(node: Node) -> void:
 		node.connect("impacted", _on_contact)
 
 func _on_contact(_unit: bool, point: Vector3) -> void:
+	if energy_review and (_unit or point.y < stage.global_position.y + 0.08): return
 	# The real pier is a 1.2 m square solid around the painted column. Edge
 	# shafts of a wide fan can miss; accept only an actual hit on the pier.
 	if absf(point.z - wall.z) > 0.68 or absf(point.x - wall.x) > 0.68: return
+	if energy_review: row.outcome.wall_hits += 1
 	if tick_at_contact < 0: tick_at_contact = Engine.get_physics_frames() - at_press
 	impact_point = point
 	if flight is Bolt: row["blast_radius"] = (flight as Bolt).blast_radius

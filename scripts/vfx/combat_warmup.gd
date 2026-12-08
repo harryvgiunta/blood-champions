@@ -7,6 +7,9 @@ extends Node3D
 const Blood = preload("res://scripts/blood_palette.gd")
 const Figures = preload("res://scripts/damage_numbers.gd")
 const Brood = preload("res://scripts/roguelite/blood_spawn_visual.gd")
+const Ribbon = preload("res://scripts/vfx/flight_ribbon.gd")
+const SteelWake = preload("res://scripts/vfx/steel_wake.gd")
+const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 const Atelier = preload("res://scripts/vfx/atelier.gd")
 const SCHOOL_DIR := "res://scripts/vfx/schools"
 const ELITE_DIR := "res://scripts/roguelite/elites"
@@ -68,6 +71,9 @@ func _ready() -> void:
 			if file.ends_with(".gdshader"):
 				_paths.append(directory.path_join(file))
 	_paths.append_array(EXTRAS)
+	_paths.append(Ribbon.STREAK.resource_path) # Actual strip layout in daylight and Hollow fog.
+	_paths.append(SteelWake.PROGRAM.resource_path)
+	_paths.append(ActionInk.PROGRAM.resource_path)
 	var combat := _paths.duplicate()
 	for program: String in OUTDOOR:
 		_paths.append("res://scripts/world/shaders/%s.gdshader" % program)
@@ -143,6 +149,17 @@ func _process(_delta: float) -> void:
 			queue_free()
 			return
 		_resident[_paths[_next]] = shader
+		if shader == Ribbon.STREAK:
+			_surface(Ribbon.streak_material(), false, Ribbon.streak_mesh())
+			return
+		if shader == SteelWake.PROGRAM:
+			_surface(SteelWake.wake_material(), false, SteelWake.wake_mesh())
+			return
+		if shader == ActionInk.PROGRAM:
+			var paint := ActionInk.paint()
+			paint.set_shader_parameter(&"phase", 0.33)
+			_surface(paint, false, ActionInk.pages("quick_cut", "arc")[0].mesh)
+			return
 		if shader == Brood.HIDE_SHADER:
 			var form := Brood.form_art(0)
 			_surface(form.material, true, form.mesh) # Valid VAT indices and actual vertex layout.

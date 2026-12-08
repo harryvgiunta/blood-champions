@@ -81,8 +81,6 @@ func _on_build() -> void:
 		"slag_causeway": _lay_stones()
 		"black_bells": _hang_bells()
 		"kiln_jaws": _set_jaws()
-	# Start in the real windup pose even on the frame the node is attached.
-	_on_step(-windup, -windup)
 
 func _on_step(previous: float, now: float) -> void:
 	_pigment.set_shader_parameter(&"seconds", now)
@@ -212,7 +210,7 @@ func _gather_cloud() -> void:
 func _shower(previous: float, now: float) -> void:
 	if not _cloud:
 		return
-	var gather := smoothstep(-windup, -0.12, now)
+	var gather := smoothstep(-authored_windup, -0.12, now)
 	var clear := 1.0 - smoothstep(2.04,2.38,now)
 	var mass := (0.16 + 0.84 * gather) * maxf(clear,0.015)
 	var beat := fposmod(now, SHOWER_GAP)
@@ -330,7 +328,7 @@ func _ring_bells(previous: float, now: float) -> void:
 				_clapper.position = bell.foot - origin + Vector3.UP
 				_clapper.pitch_scale = 0.67 - 0.085 * bell.beat
 				_clapper.play()
-		var raise := smoothstep(-windup,-windup + 0.34,now)
+		var raise := smoothstep(-authored_windup,-authored_windup + 0.34,now)
 		var fade := 1.0 - smoothstep(BELL_TRAVEL,BELL_TRAVEL + 0.26,t)
 		var live := maxf(0.0,t)
 		var wind := smoothstep(-0.54,-0.16,t)
@@ -409,12 +407,12 @@ func _strike_jaws(previous: float, now: float) -> void:
 		var before := clampf((previous - beat) / JAW_CLOSE,0.0,1.0)
 		var close := clampf(t / JAW_CLOSE,0.0,1.0)
 		var slide := close * close * (1.0 - smoothstep(JAW_CLOSE+0.10,JAW_CLOSE+0.42,t))
-		var preview := smoothstep(-0.72, -0.30, t) if cut.beat != 0 else smoothstep(-windup,-0.30,t)
+		var preview := smoothstep(-0.72, -0.30, t) if cut.beat != 0 else smoothstep(-authored_windup,-0.30,t)
 		var load := smoothstep(-0.23,-0.025,t)*(1.0-smoothstep(0.0,0.15,t))
 		var rock := sin(maxf(t-JAW_CLOSE,0.0)*32.0)*exp(-12.0*maxf(t-JAW_CLOSE,0.0))
 		var stand := (0.10+0.90*preview-0.18*load-0.15*rock)*(1.0-smoothstep(JAW_CLOSE+0.12,JAW_CLOSE+0.44,t))
-		cut.drawing.visible = stand > 0.012 and t >= -windup
-		cut.tell.visible = t >= -windup and t <= JAW_CLOSE
+		cut.drawing.visible = stand > 0.012 and t >= -authored_windup
+		cut.tell.visible = t >= -authored_windup and t <= JAW_CLOSE
 		cut.drawing.position = cut.a.lerp(cut.b,slide) - origin
 		cut.drawing.basis = Basis(cut.axis,Vector3.UP * maxf(0.012,stand),cut.axis.cross(Vector3.UP))
 		if not mirror and _during(previous,now,beat,JAW_CLOSE):

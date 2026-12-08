@@ -2,6 +2,9 @@ extends Node3D
 ## A rite is a committed place, not a second AI. The host chooses both endpoints;
 ## the guest paints those samples and cannot select targets or spend damage.
 const SOURCE_ID := 95
+# Book times choreograph the complete warning (lift, aim, light) and space
+# out casts. Only the negative, pre-release part plays at this faster tempo.
+const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 const Blast = preload("res://scripts/roguelite/blood_spawn_blast.gd")
 
 var rite := ""
@@ -9,7 +12,9 @@ var origin := Vector3.ZERO
 var target := Vector3.ZERO
 var facing := Vector3.FORWARD
 var seed_value := 0
-var windup := 1.0
+var authored_windup := 1.0
+var windup: float:
+	get: return authored_windup * RankBody.WINDUP_SCALE
 var duration := 1.0
 var age := 0.0
 var mirror := false
@@ -34,10 +39,13 @@ func _on_build() -> void: pass
 func _on_release() -> void: pass
 func _on_step(_previous: float, _now: float) -> void: pass
 
+func _effect_time(seconds: float) -> float:
+	return seconds / RankBody.WINDUP_SCALE if seconds < 0.0 else seconds
+
 func sample(now: float) -> void:
 	var previous := age
 	age = clampf(now, -windup, duration)
-	_on_step(previous, age)
+	_on_step(_effect_time(previous), _effect_time(age))
 
 func release(fixed_target: Vector3) -> void:
 	if released: return
@@ -46,7 +54,7 @@ func release(fixed_target: Vector3) -> void:
 	var previous := age
 	age = 0.0
 	_on_release()
-	_on_step(previous, 0.0)
+	_on_step(_effect_time(previous), 0.0)
 
 func targets() -> Array:
 	if mirror or not released or is_queued_for_deletion() or not is_instance_valid(director) \

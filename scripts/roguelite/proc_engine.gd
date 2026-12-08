@@ -69,11 +69,11 @@ const HYPERBOLIC := {
 
 ## Effective ability bonuses are pooled by family, not by card. Each additional
 ## point buys less of the remaining headroom: cap * points / (cap + points).
-## A negative cap means a *reduction* is the benefit (costs and cooldowns).
+## A negative cap means a reduction is the benefit (e.g. skill stamina cost).
 ## Opposing contributions are costs and are subtracted at face value, last.
 const TAGGED_CAP := {
 	"skill_power": 1.0, "ability_damage_mult": 1.0, "spell_damage_mult": 1.0,
-	"arrow_damage_mult": 1.0, "ability_cooldown_mult": -0.45,
+	"arrow_damage_mult": 1.0,
 	"ability_stamina_mult": -0.40, "bow_draw_mult": 0.60,
 	"ability_speed_mult": 0.65, "ability_radius": 0.85, "arrow_homing": 3.0,
 	"passive_block_chance": 0.75, "bleed_chance": 0.50,

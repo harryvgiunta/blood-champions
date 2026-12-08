@@ -77,9 +77,6 @@ func _on_build() -> void:
 		_piece_paint = _paint(0)
 		_pieces = _batch(Art.surface(rite), _piece_paint, _tracks.size(), true)
 		_vapour = _batch(Art.vapour(), _paint(3), _tracks.size(), true)
-		_draw_tracks(age)
-	elif not _panes.is_empty():
-		_draw_tiles(age)
 
 func _on_step(previous: float, now: float) -> void:
 	if not _tracks.is_empty():
@@ -322,8 +319,8 @@ func _draw_tracks(t: float) -> void:
 			if rite == "returning_falx":
 				bank = _hand*(0.48 + 2.65*spin_clock + 0.21*sin(t*4.0))
 			basis = tr.art_frame * Basis(Vector3.FORWARD,bank) * Basis(Vector3.RIGHT,0.26*sin(3.2*t+key*TAU)) * Basis(Vector3.UP,tr.spin*spin_clock+key*TAU)
-			basis = basis.scaled(Vector3.ONE*lerpf(0.60,1.0,smoothstep(-windup,-0.04,local_time)))
-		var charge := smoothstep(-windup,0.0,local_time)
+			basis = basis.scaled(Vector3.ONE*lerpf(0.60,1.0,smoothstep(-authored_windup,-0.04,local_time)))
+		var charge := smoothstep(-authored_windup,0.0,local_time)
 		_pieces.set_instance_transform(n, Transform3D(basis, at))
 		_pieces.set_instance_custom_data(n, Color(charge,closing,key,float(local_time >= 0.0 and t <= end)))
 		if closing > 0.0:

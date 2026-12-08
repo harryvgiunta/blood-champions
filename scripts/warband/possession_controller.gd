@@ -122,11 +122,11 @@ var _drawing := false
 ## (an empty quiver) or a guest waiting on the host's phase is not re-sent every
 ## frame. `_resume_draw` is the only reader.
 var _draw_retry := 0.0
-## Whether the held button has already spent this draw's shot. An automatic's
-## cocked piece fires once per draw, and the draw that follows a spent shot is
-## the same held button asking again - so this latch is what keeps a HOLDING
-## phase from firing twice while the hand has not moved. `_resume_draw` owns it.
-var _auto_spent := false
+## A repeater sends two reliable button edges, never a request per bolt based
+## on a guest's out-of-date phase. Only the host owns this set of held bodies.
+var _held_repeaters: Dictionary[Actor, bool] = {}
+## Kind of the local press, not the gear that happens to be worn at button-up.
+var _repeater_press := false
 var _throw_held := false
 ## Which side the next one-handed cut starts from; the locals alternate.
 var _next_swing_side := 1
@@ -509,7 +509,9 @@ func _wire(peer_id: int, merc_id: int) -> void:
 		var was_watching := watching() != null
 		active_actor = actor
 		watched = null
-		_drawing = false
+		if previous != actor or not _repeater_press:
+			_drawing = false
+			_repeater_press = false
 		_throw_held = false
 		if camera_rig != null:
 			# The first body of a session snaps; every later body is an arc, and
@@ -547,6 +549,7 @@ func _dress(actor: Actor, peer_id: int) -> void:
 func _detach(actor: Actor) -> void:
 	if not is_instance_valid(actor):
 		return
+	_end_repeater(actor)
 	actor.is_local = false
 	actor.predicting = false
 	actor.peer_id = 0
@@ -572,6 +575,7 @@ func _release_peer(peer_id: int, reason: String) -> void:
 	if peer_id == local_peer_id:
 		active_actor = null
 		_drawing = false
+		_repeater_press = false
 		_throw_held = false
 		if camera_rig != null:
 			camera_rig.clear()
@@ -606,6 +610,7 @@ func _on_body_state_changed(body_id: int, state: int) -> void:
 ## where it is and refuses everybody else: `[`/`]`, F1..F3 and a click on the
 ## warband screen cannot put a second soul into a body that is already on the floor.
 func _on_body_downed_state(_slot: int, actor: Actor) -> void:
+	_end_repeater(actor)
 	var merc_id := merc_of(actor)
 	if merc_id <= 0 or _warband == null:
 		return
@@ -652,6 +657,7 @@ func _eject(peer_id: int, reason: String) -> void:
 	_release_peer(peer_id, reason)
 
 func _on_body_exiting(actor: Actor) -> void:
+	_held_repeaters.erase(actor)
 	var merc_id := merc_of(actor)
 	if merc_id > 0:
 		_merc_bodies.erase(merc_id)
@@ -714,6 +720,8 @@ func _step_squad(delta: float) -> void:
 				continue
 			body.combat.lag_tick = _tick
 			body.combat.lag_rewind = lag_history
+			if body != actor and _held_repeaters.has(body):
+				_step_repeater(body)
 			body.step(delta, _spawned, _tick)
 		# Recorded after the bodies moved, so frame `_tick` is what a peer that
 		# acts on `_tick` was looking at.
@@ -908,6 +916,15 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 		return false
 	var combat = actor.combat
 	match action:
+		"repeater_down":
+			if actor.downed or not actor.rig.is_automatic() or typeof(value) != TYPE_VECTOR3 \
+					or not _aim(actor, value, origin):
+				return false
+			_held_repeaters[actor] = true
+			return _step_repeater(actor)
+		"repeater_up":
+			_end_repeater(actor)
+			return true
 		"draw":
 			if typeof(value) != TYPE_VECTOR3:
 				return false
@@ -1009,6 +1026,7 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			var outcome: Variant = actor.try_ability(index)
 			return typeof(outcome) == TYPE_DICTIONARY and bool(outcome.get("ok", false))
 		"stop":
+			_end_repeater(actor)
 			combat.stop()
 			return true
 		"nock":
@@ -1140,21 +1158,23 @@ func _unhandled_input(event: InputEvent) -> void:
 func _input(event: InputEvent) -> void:
 	if not input_enabled:
 		return
-	if active_actor == null:
-		# A watching soul still owns its eye: it looks around the body it rides.
-		if watching() != null and event is InputEventMouseMotion \
-				and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and camera_rig != null:
-			camera_rig.rotate_view(-event.relative.x * 0.004, event.relative.y * 0.004)
+	if event is InputEventMouseMotion:
+		mouse_look(event)
 		return
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		if camera_rig != null:
-			camera_rig.rotate_view(-event.relative.x * 0.004, event.relative.y * 0.004)
-	elif event is InputEventMouseButton and not event.pressed:
+	if active_actor == null:
+		return
+	if event is InputEventMouseButton and not event.pressed:
 		_mouse_release(event)
 	elif event is InputEventKey and event.keycode == KEY_T and not event.pressed and _throw_held:
 		_throw_held = false
 		var sample := aim_sample()
 		_act("throw_release", sample["point"], sample["origin"])
+
+## Possession and its in-world reward inspection steer the very same eye.
+func mouse_look(event: InputEventMouseMotion) -> void:
+	if input_enabled and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and camera_rig != null \
+			and (active_actor != null or watching() != null):
+		camera_rig.rotate_view(-event.relative.x * 0.004, event.relative.y * 0.004)
 
 ## Soul-level hotkeys. These work even with no body, because that is how a
 ## spectator gets back into one. One key per place on the field, so the keys are
@@ -1287,7 +1307,8 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 				# string can come up. Holding through a shot is how a player
 				# keeps firing, and it must never need a second click.
 				_drawing = true
-				if not _act("draw", sample["point"], sample["origin"]) \
+				_repeater_press = actor.rig.is_automatic()
+				if not _act("repeater_down" if _repeater_press else "draw", sample["point"], sample["origin"]) \
 						and actor.combat.quiver_empty():
 					# A press that silently does nothing reads as a broken button,
 					# so an empty quiver is said out loud once per press.
@@ -1331,31 +1352,25 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 ## so the piece has to come back up by itself. The re-ask is rate limited: a guest
 ## learns its body is drawing only when the host's phase arrives, and a draw that
 ## is refused must not be asked for every frame.
-##
-## An automatic is the one piece that also fires on the held button. Its drum
-## feeds and winds the next bolt, so the trigger spends the shot the moment the
-## piece is cocked instead of waiting for the hand to come off; the draw that
-## follows is the same held button asking again. A draw is one shot: the latch is
-## cleared by the phase leaving HOLDING, so the next wind spends the next bolt and
-## a HOLDING phase the hand has stopped moving never fires twice.
 func _resume_draw(delta: float) -> void:
 	_draw_retry = maxf(0.0, _draw_retry - delta)
 	if not _drawing:
 		return
 	var actor := active_actor
+	if _repeater_press:
+		if not is_instance_valid(actor) or not actor.alive or actor.downed or not actor.rig.is_automatic() or not input_enabled:
+			_drawing = false
+			_repeater_press = false
+			_act("repeater_up", null)
+		elif actor.authoritative and _held_repeaters.has(actor):
+			_step_repeater(actor)
+		return
 	if actor == null or not is_instance_valid(actor) or not actor.alive \
 			or bool(actor.get("downed")):
 		_drawing = false
 		return
 	var rig = actor.rig
 	var phase := str(rig.phase)
-	if phase != "HOLDING":
-		_auto_spent = false
-	if rig.is_automatic() and phase == "HOLDING" and not _auto_spent:
-		_auto_spent = true
-		var shot := aim_sample()
-		_act("release", shot["point"], shot["origin"])
-		return
 	if phase in ["DRAWING", "HOLDING"]:
 		return
 	# `can_draw` already refuses an empty quiver, a stagger, a roll still under
@@ -1369,6 +1384,36 @@ func _resume_draw(delta: float) -> void:
 	_act("draw", sample["point"], sample["origin"])
 
 
+## Spend the authoritative phase, not a snapshot of it. The cover gate can
+## queue a release while waiting for exposure; it freezes charge until spent.
+func _step_repeater(actor: Actor) -> bool:
+	var rig = actor.rig
+	if not actor.alive or actor.downed or not rig.is_automatic():
+		_end_repeater(actor)
+		return false
+	if rig.phase == "HOLDING" and not rig.charge_frozen:
+		arm_lag(actor, actor.view_tick if actor != active_actor else -1)
+		actor.update_combat_cover_side()
+		actor.combat.release_draw()
+		return true
+	if rig.phase == "READY" and actor.combat.can_draw():
+		actor.update_combat_cover_side()
+		if actor.combat.begin_draw():
+			# begin_draw captured the actual lowered stock before the held span.
+			rig.set_repeater_held(true)
+			return true
+	return false
+
+func _end_repeater(actor: Actor) -> void:
+	if not _held_repeaters.erase(actor):
+		return
+	actor.rig.set_repeater_held(false)
+	# Button-up must also retire a cover-delayed release and a partial feed.
+	# A bolt already out keeps both its release and recovery clocks.
+	if actor.rig.phase in ["DRAWING", "HOLDING"]:
+		actor.combat.stop()
+
+
 func _mouse_release(event: InputEventMouseButton) -> void:
 	var actor := active_actor
 	if event.button_index == MOUSE_BUTTON_RIGHT:
@@ -1377,6 +1422,10 @@ func _mouse_release(event: InputEventMouseButton) -> void:
 		actor.peek_requested = false
 	if event.button_index == MOUSE_BUTTON_LEFT and _drawing:
 		_drawing = false
+		if _repeater_press:
+			_repeater_press = false
+			_act("repeater_up", null)
+			return
 		var sample := aim_sample()
 		_act("release", sample["point"], sample["origin"])
 	elif event.button_index == MOUSE_BUTTON_RIGHT and actor.rig.weapon != "dual":

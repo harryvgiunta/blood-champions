@@ -149,7 +149,7 @@ func _refresh() -> void:
 			_ability_rows()
 		_:
 			_frame.configure("The Field Armorer", "blade")
-			_subtitle.text = "%d banked keys  ·  Choose a weapon to wear it, or unlock a new one for its listed price." % int(meta.keys)
+			_subtitle.text = "%d banked keys  ·  Choosing a weapon replaces the one in hand. TAB swaps sets." % int(meta.keys)
 			_rack_rows(meta)
 
 
@@ -178,39 +178,41 @@ func _button(text: String, colour: Color, callback: Callable, disabled: bool = f
 	return button
 
 
-## The pair a body is carrying, read straight out of the inventory: the same
-## `Weapons.hand_pair` the run itself uses, so the rack, the character page and
-## the island can never name three different weapons.
-func _carried(context: Dictionary) -> Dictionary:
-	var warband = context.get("warband")
-	if warband == null:
-		return {"ranged": "", "melee": ""}
-	return Weapons.hand_pair(warband.roster, int(context.get("merc", -1)))
+func _input(event: InputEvent) -> void:
+	if visible and mode == "rack" and event is InputEventKey and event.keycode == KEY_TAB and event.pressed and not event.echo:
+		get_viewport().set_input_as_handled()
+		_swap_rack_set()
+
+
+func _swap_rack_set() -> void:
+	var world = town.host
+	var actor = world.controller.active_body()
+	if world.roguelite.at_field_armorer(actor):
+		world.roguelite.swap_hands(actor)
+		_refresh()
 
 
 func _rack_rows(meta) -> void:
 	var context := _ability_context()
-	if context.is_empty():
+	var run = town.host.roguelite.run_of_merc(int(context.get("merc", -1)))
+	if run == null:
 		_row("No body stands on the rack ground.", MUTED, 28)
 		return
-	var pair := _carried(context)
-	var ranged_id := str(pair.get("ranged", ""))
-	var melee_id := str(pair.get("melee", ""))
-	var ranged_def: Dictionary = Weapons.get_weapon(ranged_id)
-	var melee_def: Dictionary = Weapons.get_weapon(melee_id)
+	var pair: Array = run.weapon_ids
+	var raised := int(run.active_set)
 	_row("BODY  ·  %s" % str(context["name"]), BRASS, 26)
-	_row("RANGED  ·  %s" % str(ranged_def.get("name", "empty hand")), BRASS, 24)
-	_row(str(ranged_def.get("description", "")) if not ranged_def.is_empty() \
-		else "No bow or staff in this body's kit: the rack hands one over.", MUTED, 30)
-	_row("MELEE  ·  %s" % str(melee_def.get("name", "empty hand")), BRASS, 24)
-	_row(str(melee_def.get("description", "")) if not melee_def.is_empty() \
-		else "No blade in this body's kit: the rack hands one over.", MUTED, 30)
+	for index in pair.size():
+		var label: String = context.warband.roster.hand_pair_label(pair[index], run.offhand_ids[index])
+		if index == raised:
+			_row("IN HAND  ·  SET %d  ·  %s" % [index + 1, label], BRASS, 24)
+		else:
+			_button("Raise Set %d  ·  %s  [TAB]" % [index + 1, label], INK, _swap_rack_set)
 	_row("THE RANGED RACK", MUTED, 24)
 	for id in Weapons.ids_for_slot(Weapons.RANGED):
-		_rack_row(meta, Weapons.RANGED, str(id), ranged_id)
+		_rack_row(meta, Weapons.RANGED, str(id), pair[raised])
 	_row("THE MELEE RACK", MUTED, 24)
 	for id in Weapons.ids_for_slot(Weapons.MELEE):
-		_rack_row(meta, Weapons.MELEE, str(id), melee_id)
+		_rack_row(meta, Weapons.MELEE, str(id), pair[raised])
 
 
 ## One piece on the rack: open and equipped, open, or locked with its price. The
@@ -256,6 +258,12 @@ func _bind(slot: String, weapon_id: String) -> void:
 	_refresh()
 
 
+func field_reply(message: String, ok: bool) -> void:
+	if visible and mode == "rack":
+		_say(message, ok)
+		_refresh()
+
+
 func _say(text: String, good: bool) -> void:
 	_message.text = text
 	_message.add_theme_color_override("font_color", GOOD if good else BLOOD)
@@ -281,6 +289,8 @@ func _ability_context() -> Dictionary:
 	if merc <= 0:
 		return {}
 	var gear: Dictionary = warband.roster.equipped_of(merc)
+	if is_instance_valid(world.roguelite) and world.roguelite.is_running():
+		gear.merge(world.roguelite.hands_for_merc(merc), true)
 	return {"warband": warband, "merc": merc,
 		"name": str(warband.roster.name_of(merc)), "gear": gear}
 
@@ -388,9 +398,10 @@ func _toggle_ability(merc_id: int, ability_id: String) -> void:
 
 func _portal_rows(meta) -> void:
 	var context := _ability_context()
-	var pair := _carried(context) if not context.is_empty() else {"ranged": "", "melee": ""}
-	var ranged_def: Dictionary = Weapons.get_weapon(str(pair.get("ranged", "")))
-	var melee_def: Dictionary = Weapons.get_weapon(str(pair.get("melee", "")))
+	var labels := PackedStringArray(["Unarmed", "Unarmed"])
+	if not context.is_empty():
+		for index in labels.size():
+			labels[index] = context.warband.roster.weapon_set_label(context.merc, index)
 	var route := TextureRect.new()
 	route.name = "DepartureWoodcut"
 	route.texture = ROUTE
@@ -415,8 +426,7 @@ func _portal_rows(meta) -> void:
 	biome.add_theme_font_size_override("font_size", 36)
 	biome.add_theme_color_override("font_color", Ledger.BONE)
 	place.add_child(biome)
-	_row("Your kit   /   %s   ·   %s" % [str(ranged_def.get("name", "No ranged weapon")),
-		str(melee_def.get("name", "No melee weapon"))], INK, 32)
+	_row("Your kit   /   Set 1: %s   ·   Set 2: %s" % [labels[0], labels[1]], INK, 32)
 	_row("Clear the wave. Open your chest, then choose one of three gates. Defeat a boss every tenth floor to earn armory keys.", MUTED, 52)
 	var record := "First expedition" if int(meta.runs) == 0 else "Best floor %d" % int(meta.best_level)
 	_row("%s   ·   %d banked keys" % [record, int(meta.keys)], GOOD, 28)

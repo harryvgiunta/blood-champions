@@ -61,10 +61,12 @@ const OUTER_DEPTH := 12.0
 ## with the island's own area (`_growth`), so a bigger island is as thick with them
 ## as the small one was and not four times emptier.
 const AUTHORED_RADIUS := 34.0
-## How far off a terrace's stone a body of a level's whole crowd is posted. The
-## island's trees and boulders are dressed around those footprints, so this is the
-## one place a body put down at the level's opening would stand inside scenery.
-const CROWD_CLEARANCE := 1.6
+const Footprints = preload("res://scripts/roguelite/spawn_footprints.gd")
+## Ordinary faction posts must fit even the largest ranked capsule (Gargoyle:
+## 0.70 m radius at 1.50 boss scale). The Maw has its own larger hatch probe.
+const MOB_RADIUS := 1.10
+const CROWD_CLEARANCE := Footprints.CLEARANCE
+var _spawn_solids := Footprints.new()
 ## How fine the island's turf is cut: nine rings of ninety-six spokes is 1,632
 ## triangles, and every ring is a little over three metres wide, so the wear the
 ## shader reads reads as patches instead of as a smear.
@@ -270,6 +272,7 @@ func _build_geometry(biome_key: String, run_seed: int, index: int, variation: in
 	_cave_rewards.clear()
 	_cave_gates.clear()
 	_relief_sites.clear()
+	_spawn_solids.cells.clear()
 	# The Hollow Beneath is not a ring of turf under a lid: it is one room of the
 	# Weeping Hollow's own floor plan, cut out and shut (`cave_room.gd`). It brings
 	# its own ground, rock, roof, lights and props, so the island's floor, treeline
@@ -352,20 +355,31 @@ func middle() -> Vector3:
 	return floor_point(Vector2.ZERO)
 
 
-func random_point(rng: RandomNumberGenerator, margin: float = 4.0) -> Vector3:
+func random_point(rng: RandomNumberGenerator, margin: float = 4.0,
+		skip: Array[Vector3] = []) -> Vector3:
+	# The timed queue shares its dice with loot and equipment. Spend the same
+	# two placement rolls on a pit beat, however many candidates it rejects.
+	var angle := rng.randf_range(0.0, TAU)
+	var distance := sqrt(rng.randf()) * maxf(1.0, radius - margin)
+	var at := Vector2.from_angle(angle) * distance
+	if crowd_ground(at, margin):
+		var foot := mob_foot(at)
+		var clear := true
+		for other in skip:
+			if Vector2(other.x - foot.x, other.z - foot.z).length_squared() < 3.2 * 3.2:
+				clear = false
+				break
+		if clear: return foot
+	var search := RandomNumberGenerator.new()
+	search.state = rng.state
+	var posts := spread_points(search, 1, skip, margin, 5.5)
+	return posts[0] if not posts.is_empty() else Vector3.INF
+
+
+func mob_foot(at: Vector2) -> Vector3:
 	if _cave != null:
-		return floor_point(_cave.random_local(rng, margin))
-	var reach := maxf(1.0, radius - margin)
-	for _attempt in 24:
-		var angle := rng.randf_range(0.0, TAU)
-		var distance := sqrt(rng.randf()) * reach
-		var at := Vector2(cos(angle) * distance, sin(angle) * distance)
-		# A wave arriving inside a terrace's stone is a body stuck in a wall for the
-		# rest of the level: the relief's footprints are the one place it cannot be.
-		if blocked(at, 1.2):
-			continue
-		return floor_point(at)
-	return floor_point(Vector2.ZERO)
+		return global_position + Vector3(at.x, _cave.spawn_height(at, MOB_RADIUS), at.y)
+	return floor_point(at)
 
 
 ## The posts a level's whole crowd stands on, when the level stands its whole crowd
@@ -398,23 +412,28 @@ func spread_points(rng: RandomNumberGenerator, count: int,
 	var gap := sqrt(maxf(1.0, box.get_area()) / float(count)) * 0.62
 	var posts: Array[Vector2] = []
 	for _pass in 3:
-		posts = _crowd_pass(rng, count, box, margin, held, keep_off, gap)
+		posts = _crowd_pass(rng, count, box, margin, held, keep_off, maxf(gap, MOB_RADIUS * 2.0))
 		if posts.size() >= count:
 			break
 		gap *= 0.5
 	if posts.size() < count:
-		posts = _crowd_pass(rng, count, box, margin, held, keep_off * 0.6, 0.0)
-	if posts.is_empty():
-		posts.append(Vector2.ZERO)
-	# What is left over is stacked around what the ground could take: a body the
-	# level never stands is a body it never clears.
-	var spare := posts.size()
-	while posts.size() < count:
-		var around: Vector2 = posts[posts.size() % spare]
-		posts.append(around + Vector2(rng.randf_range(-0.7, 0.7),
-			rng.randf_range(-0.7, 0.7)))
+		# Tight quarters can relax the tactical spacing, not the bodies' widths.
+		# Fill any remaining holes systematically: never synthesize an unchecked
+		# point by jittering another post. Excess roster entries stay in the queue.
+		var tight_margin := minf(margin, 1.6)
+		box = crowd_box(tight_margin)
+		var z := box.position.y
+		while z < box.end.y and posts.size() < count:
+			var x := box.position.x
+			while x < box.end.x and posts.size() < count:
+				var at := Vector2(x, z)
+				if crowd_ground(at, tight_margin) and _apart(at, held, maxf(3.2, keep_off * 0.6)) \
+						and _apart(at, posts, MOB_RADIUS * 2.0):
+					posts.append(at)
+				x += MOB_RADIUS
+			z += MOB_RADIUS
 	for at in posts:
-		out.append(floor_point(at))
+		out.append(mob_foot(at))
 	return out
 
 
@@ -424,8 +443,7 @@ func spread_points(rng: RandomNumberGenerator, count: int,
 func _crowd_pass(rng: RandomNumberGenerator, count: int, box: Rect2, margin: float,
 		held: Array[Vector2], keep_off: float, gap: float) -> Array[Vector2]:
 	var posts: Array[Vector2] = []
-	var gap_sq := gap * gap
-	var keep_sq := keep_off * keep_off
+	keep_off = maxf(3.2, keep_off)
 	for _attempt in count * 64:
 		if posts.size() >= count:
 			break
@@ -433,21 +451,17 @@ func _crowd_pass(rng: RandomNumberGenerator, count: int, box: Rect2, margin: flo
 			rng.randf_range(box.position.y, box.end.y))
 		if not crowd_ground(at, margin):
 			continue
-		var taken := false
-		for post in posts:
-			if post.distance_squared_to(at) < gap_sq:
-				taken = true
-				break
-		if taken:
-			continue
-		for post in held:
-			if post.distance_squared_to(at) < keep_sq:
-				taken = true
-				break
-		if taken:
-			continue
-		posts.append(at)
+		if _apart(at, posts, gap) and _apart(at, held, keep_off):
+			posts.append(at)
 	return posts
+
+
+func _apart(at: Vector2, others: Array[Vector2], gap: float) -> bool:
+	var gap_sq := gap * gap
+	for other in others:
+		if at.distance_squared_to(other) < gap_sq:
+			return false
+	return true
 
 
 ## The ground a level's whole crowd is spread through, in the stage's own frame:
@@ -467,7 +481,7 @@ func crowd_ground(at: Vector2, margin: float) -> bool:
 		return _cave.crowd_ground(at, margin)
 	if at.length() > maxf(2.0, radius - margin):
 		return false
-	return not blocked(at, CROWD_CLEARANCE)
+	return not _spawn_solids.blocks(at) and not blocked(at, CROWD_CLEARANCE)
 
 
 ## Where the party stands when the portal drops them on a fresh island: a line on
@@ -1000,6 +1014,7 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 					leaves.append({"transform": xform,
 						"color": _pick(species.get("tints", []), Color.WHITE, _rng)})
 				TreeKit.add_trunk_solids(solid, at, variant, scale_at)
+				_spawn_solids.add_shape(solid.get_child(-1) as CollisionShape3D)
 				_shade_tree(at, variant, scale_at)
 			WorldScatter.cluster(_dressing, "Bounds_Trunk_%s_%d" % [species_id, planted],
 				variant["trunk"], TextureLibrary.bark_material(String(variant["bark"])), trunks)
@@ -1045,6 +1060,8 @@ func _build_relief() -> void:
 	await _checkpoint()
 	_relief_sites = Relief.wood(self, solid, radius, _relief_keep(), granite, paving, timber,
 		seed_value + 4231, _layout())
+	for holder: CollisionShape3D in solid.get_children():
+		_spawn_solids.add_shape(holder)
 
 
 ## The ground the run's own fixtures already stand on, as `[point, radius]` in the
@@ -1122,6 +1139,7 @@ func _build_wood(_data: Dictionary) -> void:
 				# The trunk's collider stands where the trunk stands: the tree
 				# itself is a multimesh cell, its bark is this one body.
 				TreeKit.add_trunk_solids(solid, at, variant, scale_at)
+				_spawn_solids.add_shape(solid.get_child(-1) as CollisionShape3D)
 				_shade_tree(at, variant, scale_at)
 			WorldScatter.cluster(_dressing, "Trunk_%s_%d" % [species_id, planted],
 				variant["trunk"], TextureLibrary.bark_material(String(variant["bark"])), trunks)
@@ -1163,6 +1181,7 @@ func _build_pit(_data: Dictionary) -> void:
 		shape.shape = box
 		shape.position = at + Vector3(0.0, 2.4, 0.0)
 		solid.add_child(shape)
+		_spawn_solids.add_shape(shape)
 		_shade.column(at, box.size.y, box.size.x * 0.5)
 		if index % 4 == 0:
 			var bowl_at := Vector3(cos(angle + 0.14) * (radius - 5.4), 0.0,
@@ -1307,6 +1326,8 @@ func _dress_pit() -> void:
 	glow.omni_range = 9.0
 	glow.position = Vector3(0.0, 1.4, 0.0)
 	cauldron.add_child(glow)
+	for holder: CollisionShape3D in solid.get_children():
+		_spawn_solids.add_shape(holder)
 	await _checkpoint()
 	# The blood of the last fight, laid flat on the sand where the waves met.
 	var stains := CampKit.Merged.new()
@@ -1400,9 +1421,11 @@ func _scatter_rocks(kind: String, copies: int, min_scale: float, max_scale: floa
 		var angle := _rng.randf_range(0.0, TAU)
 		var distance := _rng.randf_range(radius * 0.35, radius - 4.0)
 		var scale_at := _rng.randf_range(min_scale, max_scale)
-		instances.append({"transform": Transform3D(
-			Basis(Vector3.UP, _rng.randf_range(0.0, TAU)) .scaled(Vector3(scale_at, scale_at * 0.7, scale_at)),
-			Vector3(cos(angle) * distance, 0.0, sin(angle) * distance))})
+		var transform_at := Transform3D(
+			Basis(Vector3.UP, _rng.randf_range(0.0, TAU)).scaled(Vector3(scale_at, scale_at * 0.7, scale_at)),
+			Vector3(cos(angle) * distance, 0.0, sin(angle) * distance))
+		instances.append({"transform": transform_at})
+		_spawn_solids.add_bounds(transform_at * mesh.get_aabb())
 	WorldScatter.batch(_dressing, "Rocks_%s" % kind, mesh, stone, instances, 20.0)
 
 

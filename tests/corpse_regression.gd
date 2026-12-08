@@ -2,7 +2,7 @@ extends SceneTree
 ## Corpse regression: every mob kind keeps its corpse where it fell for the
 ## shared five-minute default instead of vanishing after a few seconds, falls
 ## under gravity, settles into a held pose, stops blocking collision, and still
-## dissolves and frees through the one shared hold path when its clock runs out.
+## retires at its original size, and frees when the shared clock runs out.
 
 var failures := 0
 var checks := 0
@@ -12,6 +12,103 @@ var checks := 0
 ## own clock and with its own report, instead of being terminated by the runner
 ## with no failing check in the log.
 const BUDGET_SECONDS := 60.0
+## Rendered: Godot --path . --resolution 1280x720 --script res://tests/corpse_regression.gd -- --scale-gallery
+## The same measured actors are photographed alive, falling and settled.
+var gallery := false
+
+
+## Measure two actual vertices weighted entirely to the same bind. Their world
+## separation is independent of posture (unlike a whole-body vertical AABB).
+## Sample inside skeleton_updated: between frames Godot restores the unmodified
+## animation pose, which would conceal a scale bug in the falling skin.
+class SkinMeasure:
+	var sk: Skeleton3D
+	var part: MeshInstance3D
+	var bone := -1
+	var span := Vector3.ZERO
+	var live := 0.0
+	var max_error := 0.0
+	var frames := 0
+
+	func attach(body: Node3D) -> void:
+		sk = preload("res://scripts/corpse_physics.gd").skeleton_in(body)
+		if sk == null:
+			return
+		for mesh: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
+			if not mesh.is_visible_in_tree() or not preload("res://scripts/severed_head.gd").skins_to(mesh, sk):
+				continue
+			for surface in mesh.mesh.get_surface_count():
+				var data := mesh.mesh.surface_get_arrays(surface)
+				if data.is_empty() or data[Mesh.ARRAY_BONES] == null:
+					continue
+				var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+				var binds: PackedInt32Array = data[Mesh.ARRAY_BONES]
+				var weights: PackedFloat32Array = data[Mesh.ARRAY_WEIGHTS]
+				var lanes := binds.size() / points.size()
+				var first := {}
+				for i in range(0, points.size(), 4):
+					var j := i * lanes
+					if weights[j] < 0.99999:
+						continue
+					var bind := binds[j]
+					if not first.has(bind):
+						first[bind] = points[i]
+						continue
+					var delta: Vector3 = points[i] - first[bind]
+					var axis := mesh.skin.get_bind_pose(bind).basis * delta
+					var name_key := mesh.skin.get_bind_name(bind)
+					var id := sk.find_bone(name_key) if not name_key.is_empty() else mesh.skin.get_bind_bone(bind)
+					if id < 0:
+						continue
+					var length_m := (sk.global_basis * sk.get_bone_global_pose(id).basis * axis).length()
+					if length_m > live:
+						part = mesh
+						bone = id
+						span = axis
+						live = length_m
+		if bone >= 0:
+			sk.skeleton_updated.connect(sample)
+
+	func relative_error() -> float:
+		if bone < 0 or not part.is_visible_in_tree():
+			return INF
+		var actual := (sk.global_basis * sk.get_bone_global_pose(bone).basis * span).length()
+		return absf(actual / live - 1.0)
+
+	func sample() -> void:
+		if sk.has_meta("corpse_ragdoll"):
+			max_error = maxf(max_error, relative_error())
+			frames += 1
+
+
+func _setup_gallery(stage: Node3D) -> void:
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 12.0
+	camera.position = Vector3(2.0, 12.0, 21.0)
+	stage.add_child(camera)
+	camera.look_at(Vector3(1.5, 1.0, 2.0))
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55.0, 20.0, 0.0)
+	sun.shadow_enabled = true
+	stage.add_child(sun)
+	var ground := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(60.0, 60.0)
+	ground.mesh = plane
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.32, 0.32, 0.32)
+	ground.material_override = material
+	stage.add_child(ground)
+
+
+func _photo(phase_name: String) -> void:
+	await RenderingServer.frame_post_draw
+	var folder := ProjectSettings.globalize_path("res://.runtime/corpse-scale")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var image := root.get_texture().get_image()
+	check(image != null and image.save_png(folder.path_join(phase_name + ".png")) == OK,
+		"Writes the " + phase_name + " scale fixture")
 
 
 func _initialize() -> void:
@@ -47,8 +144,6 @@ func run() -> void:
 
 	check(is_equal_approx(CorpseHold.SECONDS, 300.0),
 		"A corpse lies in the world for five minutes by default")
-	check(CorpseHold.DISSOLVE_SECONDS > 0.0 and CorpseHold.DISSOLVE_SECONDS < 2.0,
-		"The corpse frees itself through a short dissolve, never a pop")
 
 	# Attack-style force: a right diagonal sends the victim left across the
 	# blade travel, its mirror sends it right, overhead pushes away and an
@@ -86,6 +181,9 @@ func run() -> void:
 	floor_body.add_child(floor_shape)
 	fixture.add_child(floor_body)
 	await physics_frame
+	gallery = OS.get_cmdline_user_args().has("--scale-gallery")
+	if gallery:
+		_setup_gallery(fixture)
 
 	var pack = Mob.new()
 	pack.mob_id = "hell_goat"
@@ -97,6 +195,12 @@ func run() -> void:
 	beast.mob_id = "beast"
 	var watcher = ForestMob.new()
 	watcher.mob_id = "hollow_warden"
+	var runt = CageWatcher.new()
+	runt.mob_id = "hollow_runt"
+	runt.force_variant_index = 1
+	var boss = CageWatcher.new()
+	boss.mob_id = "gallowsroot"
+	var clone := preload("res://scripts/ranger_clone.gd").new()
 	pack.note_impact(Vector3(1.0, 0.0, 0.0))
 	var corpses := [
 		["Hellish goat man", pack, Vector3(-6.0, 0.12, 0.0)],
@@ -104,24 +208,42 @@ func run() -> void:
 		["Succubus", succubus, Vector3(3.0, 0.12, 0.0)],
 		["Beast", beast, Vector3(6.0, 0.12, 0.0)],
 		["Hollow warden", watcher, Vector3(9.0, 0.12, 0.0)],
+		["Runt", runt, Vector3(-4.0, 0.12, 4.0)],
+		["Boss watcher", boss, Vector3(0.0, 0.12, 4.0)],
+		["Elite clone", clone, Vector3(4.0, 0.12, 4.0)],
 	]
 	for entry in corpses:
 		var body = entry[1]
 		body.position = entry[2]
 		fixture.add_child(body)
+	clone.configure(1, 3, true, "scene")
+	boss.apply_rank(true)
+	beast.apply_rank(false)
+	clone.apply_rank(false)
 	await physics_frame
 	await physics_frame
+	if gallery:
+		await _photo("alive")
+	# A photo resumes after draw, whereas physics_frame fires at the *start*
+	# of a step. Start every kill on the physics clock so one complete step
+	# flushes its deferred collision changes before they are asserted.
+	await physics_frame
+	var probes: Array[SkinMeasure] = []
 
 	for entry in corpses:
 		var label := str(entry[0])
 		var body = entry[1]
 		check(body.alive, label + " starts alive")
+		var probe := SkinMeasure.new()
+		probe.attach(body._body)
+		check(probe.live > 0.025, label + " supplies a measurable patch of visible skin")
+		probes.append(probe)
 		body.take_damage(99999.0, 0, false)
 		await physics_frame
 		check(not body.alive, label + " dies")
 		check(body.collision_layer == 0, label + " corpse stops colliding")
 		check(body.collision_mask == 1, label + " corpse still catches the world floor")
-		check(CorpsePhysics.is_limp(body._visual), label + " hands its live rig to the ragdoll")
+		check(CorpsePhysics.is_limp(body._body), label + " hands its live rig to the ragdoll")
 		check((body as Node3D).scale.is_equal_approx(Vector3.ONE),
 			label + " corpse root keeps its scale while it is held")
 		if body == pack:
@@ -136,6 +258,9 @@ func run() -> void:
 					and (goat_pelvis_body.linear_velocity.x > 0.05
 						or goat_pelvis_body.angular_velocity.z < -0.05),
 				"A killing blow's force drives the corpse along its direction")
+	if gallery:
+		await pause(0.18)
+		await _photo("falling")
 	# Rigged mobs hand their skeleton to the shared ragdoll.
 	check(CorpsePhysics.is_limp(watcher._visual), "A watcher corpse is a physical ragdoll")
 	var watcher_sim := watcher._visual.find_child("CorpseRagdoll", true, false) as PhysicalBoneSimulator3D
@@ -440,6 +565,15 @@ func run() -> void:
 			label + " corpse stays in the scene instead of being unparented")
 		check(is_instance_valid(body) and body.collision_layer == 0,
 			label + " corpse never re-enables collision")
+	if gallery:
+		await _photo("settled")
+	for index in probes.size():
+		var probe := probes[index]
+		var label := str(corpses[index][0])
+		check(probe.frames > 1 and probe.max_error < 0.02,
+			"%s falling skin: %.1f%% size change (%d final poses)" % [label, 100.0 * probe.max_error, probe.frames])
+		check(is_instance_valid(probe.sk) and probe.sk.has_meta("corpse_limp_pose") and probe.relative_error() < 0.02,
+			label + " settled skin has the same dimensions as in life")
 	# The ragdoll retires after settling and leaves its baked pose in place.
 	var goat_visual: Node3D = pack._visual if is_instance_valid(pack) else null
 	check(is_instance_valid(goat_visual) and not CorpsePhysics.is_limp(goat_visual),
@@ -457,17 +591,15 @@ func run() -> void:
 	var held_head := _bone_world(goat_visual, "Head")
 	check(held_head.distance_to(goat_head_world) < 0.05, "The settled limp pose is held for the corpse lifetime")
 
-	# The shared hold dissolves and frees at the end of its clock.
-	# Exercise the short clock on one of the actual fallen mobs, after checking
-	# the default hold. Only its visual container dissolves, never the root.
-	if is_instance_valid(falling):
-		CorpseHold.hold(falling, falling._body, 0.15)
-		await pause(0.4)
-		check(is_instance_valid(falling) and falling._body.scale.x < 1.0
-			and falling.scale.is_equal_approx(Vector3.ONE), "The corpse visual shrinks before removal")
-	await pause(0.8)
-	check(not is_instance_valid(falling),
-		"The shared corpse hold dissolves and frees the body when the clock runs out")
+	# Check every last visible frame, not just the intact root at removal.
+	var retiring := probes.back() as SkinMeasure
+	CorpseHold.hold(clone, 0.15)
+	var retire_error := 0.0
+	while is_instance_valid(clone):
+		retire_error = maxf(retire_error, retiring.relative_error())
+		await process_frame
+	check(retire_error < 0.02, "Retiring an elite keeps the skin intact until removal")
+	check(not is_instance_valid(clone), "The short hold frees the actual fallen mob")
 	check(is_instance_valid(fixture), "The fixture survives its own corpse tear-down")
 
 	fixture.queue_free()

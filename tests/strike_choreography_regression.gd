@@ -49,7 +49,7 @@ func _start(id: String, item: String, choices: Dictionary, recruit: int, walking
 		actor.set_physics_process(false)
 		actor.set_ground_sampler(func(_p: Vector3) -> float: return START.y)
 		actor.apply_loadout(kit)
-		actor.set_ability_loadout([])
+		actor.set_ability_loadout([id] if id == "dash" else [])
 		actor.set_cover(false, Vector3.ZERO, 1.0 if walking else 0.0, false, Vector3.ZERO)
 		actor.set_locomotion(Vector3.FORWARD * (1.7 if walking else 0.0), true, Vector3.FORWARD)
 		actor.advance_animation(0.35)
@@ -269,6 +269,33 @@ func _meridian() -> void:
 	check(beats.size() == 1 and samples >= 8 and floor_error < 0.04 and drift < 0.045,
 		"Meridian: two grounded soles hold the landing through compression (%d frames, floor %.3f, drift %.3f m)" % [samples, floor_error, drift])
 
+func _high_chop() -> void:
+	if not _start("heavy_swing", "sword_great", {}, 189): return
+	var loaded_edge := Vector3.ZERO
+	var loaded_hips := 0.0
+	var caught := false
+	var tucked := 0
+	for frame in 54:
+		var t := (frame + 1) * DT
+		var airborne := t >= 0.06 and t < 0.36
+		var v := Vector3.UP * (3.0 if t < 0.21 else -3.0) if airborne else Vector3.ZERO
+		rig.set_locomotion(v, not airborne)
+		peer.set_locomotion(v, not airborne)
+		_step()
+		var j := rig.get_joint_positions()
+		var edge := (rig.get_blade_tip() - rig.get_blade_base()).normalized()
+		if airborne and minf(_boot(rig, 0).y, _boot(rig, 1).y) > 0.055:
+			tucked += 1
+		if frame == 21:
+			loaded_edge = edge
+			loaded_hips = _hips(j).y
+			_snapshot("Heavy Swing: loaded above the floor")
+		if frame == 47:
+			caught = loaded_edge.angle_to(edge) > deg_to_rad(55) and loaded_hips - _hips(j).y > 0.045 * height
+			_snapshot("Heavy Swing: weight caught below the loaded hips")
+	check(tucked >= 3 and caught and beats.size() == 1,
+		"Heavy Swing folds both legs, swings the blade and bends into a lower catch on one paid beat")
+
 func _quick_cut() -> void:
 	if not _start("quick_cut", "sword_short", {}, 189): return
 	var windup: Array[Dictionary] = []
@@ -327,10 +354,47 @@ func _heron(walking: bool) -> Vector3:
 		"Heron: hips counter-shift between looses, even as the bow tracks a new elevation (%.3f m)" % _flat(shift).length())
 	return Vector3(shift.x, contact[2].y, shift.z)
 
+func _dash_floor(at: Vector3) -> float:
+	return START.y + (at.z-START.z)*0.16
+
+func _dash_brake(item: String, recruit: int) -> void:
+	if not _start("dash", item, {}, recruit): return
+	var heading := -rig.global_basis.z
+	for actor: Archer in [rig, peer]: actor.set_ground_sampler(_dash_floor)
+	var low := INF
+	var high := -INF
+	var trailing := INF
+	for frame in 95:
+		var speed := lerpf(11.0,2.0,smoothstep(0.72,0.95,frame*DT))
+		body.global_position += heading*speed*DT
+		body.position.y = _dash_floor(body.global_position)
+		rig.set_locomotion(heading*speed,true)
+		_step()
+		if frame < 75: continue
+		peer.global_position = rig.global_position
+		peer.receive_locomotion(heading*speed,true)
+		peer.apply_animation_state(rig.pack_animation_state(rig.get_animation_state()))
+		for actor: Archer in [rig,peer]:
+			check(actor.current_clip() == "performance/dash" and is_equal_approx(actor._player.current_animation_position,(frame+1)*DT),
+				item+": brake stays on the paid performance clock")
+			var tip := actor.get_blade_tip("right")
+			var gap := tip.y-_dash_floor(tip)
+			low = minf(low,gap)
+			high = maxf(high,gap)
+			trailing = minf(trailing,(actor.active_sword.global_position-tip).dot(heading))
+	check(low >= 0.04 and high <= 0.12 and trailing > 0.25*height,
+		"%s: measured tip trails the hilt %.3f m and skims the slope at %.3f..%.3f m" % [item,trailing,low,high])
+	print("DASH_BRAKE ",item," gap=",low,"..",high," trail=",trailing)
+
 func run() -> void:
+	for item in ["sword_short","sword_arming","sword_great"]:
+		_dash_brake(item,15 if item == "sword_great" else 189)
+		_end()
 	_amber()
 	_end()
 	_meridian()
+	_end()
+	_high_chop()
 	_end()
 	_quick_cut()
 	_end()

@@ -3,6 +3,7 @@ extends SceneTree
 ## player's capsule, arms and bursts in reach of a watcher, demon, clone and kin.
 ## A wall shelters a fifth body. Crossing interest twice must not detonate again.
 const Spawn = preload("res://scripts/roguelite/blood_spawn.gd")
+const PoseProbe = preload("res://tools/creature_pose_probe.gd")
 const Ranger = preload("res://scripts/warband/warband_body.gd")
 const Watcher = preload("res://scripts/warband/cage_watcher.gd")
 const Demon = preload("res://scripts/devil_mob.gd")
@@ -68,11 +69,12 @@ func solid(at: Vector3, size: Vector3) -> StaticBody3D:
 	field.add_child(body)
 	return body
 
-func blob(form: int, unstable: bool, swift: bool, at: Vector3):
+func blob(form: int, unstable: bool, swift: bool, at: Vector3, fixed_seed := -1):
 	var body := Spawn.new()
 	count += 1
 	body.name = "BloodSpawn_%d" % count
-	body.configure({"kind":"blood_spawn","form":form,"volatile":unstable,"fast":swift,"seed":count},1.0,1.0,1.0)
+	body.configure({"kind":"blood_spawn","form":form,"volatile":unstable,"fast":swift,
+		"seed": count if fixed_seed < 0 else fixed_seed}, 1.0, 1.0, 1.0)
 	body.position = at
 	field.add_child(body)
 	return body
@@ -95,6 +97,105 @@ func fallen(_body, _reward) -> void:
 
 func erupted(_body, _at, _radius) -> void:
 	detonations += 1
+
+# Render the old distance clock on a second, otherwise identical physical body.
+# This reference exists only in the regression, never as a production toggle.
+class PreviousGait extends Spawn:
+	func _advance_gait(metres: float) -> void:
+		_stride = fposmod(_stride + metres / (0.64 * body_size), 1.0)
+
+func cadence_studio() -> Camera3D:
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 2.6
+	field.add_child(camera)
+	camera.position = Vector3(-1.2, 2.2, -4.2)
+	camera.look_at(Vector3.UP * 0.35)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-52, 145, 0)
+	field.add_child(sun)
+	var floor_mesh := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(8, 68)
+	var paving := StandardMaterial3D.new()
+	paving.albedo_color = Color(0.25, 0.28, 0.31)
+	plane.material = paving
+	floor_mesh.mesh = plane
+	floor_mesh.position.y = -0.01
+	field.add_child(floor_mesh)
+	var stripe := BoxMesh.new()
+	stripe.size = Vector3(6, 0.01, 0.025)
+	for metre in range(-31, 3):
+		var mark := MeshInstance3D.new()
+		mark.mesh = stripe
+		mark.position.z = metre
+		field.add_child(mark)
+	var caption := Label.new()
+	caption.name = "CadenceCaption"
+	caption.text = "Before (100%)                    After (40%)     |     1 m marks"
+	caption.position = Vector2(16, 12)
+	field.add_child(caption)
+	return camera
+
+func cadence_route(swift: bool, camera: Camera3D) -> void:
+	var spec := {"form": 2, "fast": swift, "seed": 953}
+	var host := Spawn.new()
+	var before := PreviousGait.new()
+	var guest := Spawn.new()
+	var seats: Array[Spawn] = [before, host, guest]
+	var targets_here: Array[Witness] = []
+	for i in 2:
+		var actor := seats[i]
+		actor.configure(spec, 1, 1, 1)
+		actor.position = Vector3(1.05 if i == 0 else -1.05, 0.03, 0)
+		field.add_child(actor)
+		var target := Witness.new()
+		target.position = actor.position + Vector3.FORWARD * 30
+		field.add_child(target)
+		targets_here.append(target)
+		follow(actor, target)
+	check(is_equal_approx(host.snapshot().q.x, 953.0 / 997.0), "cadence preserves the absolute seeded phase")
+	# A late join in its own world, then 15 Hz packets into real guest playout.
+	var remote := SubViewport.new()
+	remote.own_world_3d = true
+	field.add_child(remote)
+	guest.replica = true
+	guest.configure(spec, 1, 1, 1)
+	remote.add_child(guest)
+	var start_z := PackedFloat64Array([0, 0, 0])
+	var last := PackedFloat64Array([0, 0, 0])
+	var cycles := PackedFloat64Array([0, 0, 0])
+	var chase_only := true
+	for tick in 205:
+		await physics_frame
+		if camera != null: camera.position.z = host.position.z - 4.2
+		if tick >= 60 and tick % 4 == 0:
+			guest.apply_snapshot(host.snapshot(), tick)
+			if tick == 60:
+				check(is_equal_approx(guest._handle._pose.g, host._handle._pose.g), "late join adopts host gait without rescaling")
+		if tick < 84: continue # settled, at full speed, both guest timeline endpoints populated
+		for i in seats.size():
+			var actor := seats[i]
+			var pose: Color = actor._handle._skin.target_pose # submitted MultiMesh endpoint
+			chase_only = chase_only and pose.r == Spawn.Visual.Clip.CHASE
+			if tick == 84:
+				start_z[i] = actor.position.z
+			else:
+				cycles[i] += wrapf(pose.g - last[i], -0.5, 0.5)
+			last[i] = pose.g
+	var speed := 5.25 if swift else 3.25
+	check(chase_only, "all measured VAT samples are locomotion")
+	for i in seats.size():
+		var metres := start_z[i] - seats[i].position.z
+		var rate := 1.0 if i == 0 else 0.4
+		if i != 2:
+			check(absf(metres - 2.0 * speed) < 0.002, "retained %.2f m/s for two seconds" % speed)
+		else:
+			check(metres > speed, "guest really traversed the lane")
+		check(absf(cycles[i] - metres * rate / 0.64) < 0.001, "%.2f m/s seat %d: %.5f cycles over %.5f m" % [speed, i, cycles[i], metres])
+	print("BLOOD_CADENCE speed=", speed, " m/s, before/after/guest cycles=", cycles)
+	for node in [before, host, remote, targets_here[0], targets_here[1]]: node.queue_free()
+	await frames(2)
 
 func pace_and_bite() -> void:
 	var slow_target = ranger(Vector3(-13,0.03,-12))
@@ -300,6 +401,67 @@ func ranked_encounters() -> void:
 	for target in targets: target.queue_free()
 	await frames(2)
 
+func corpse_points(body: Spawn) -> Dictionary:
+	# Decode incisor, striking tip and sole texels from the submitted draw,
+	# including compression. A correctly sized slot alone can't prove this.
+	var points := {}
+	var played := {}
+	PoseProbe.new(body)._vat(points, played)
+	check(played.get("vat", {}).get("clip", "") == "death" and points.size() == 4,
+		"form %d displays four addressed landmarks in the death VAT" % body.form)
+	return points
+
+func scaled_corpses() -> void:
+	var slope := solid(Vector3(0, 4, 26), Vector3(12, 0.4, 10))
+	slope.rotation.z = deg_to_rad(22.0)
+	for row in [[{"form":0, "matriarch":true}, 3.2], [{"form":1, "rank":"elite"}, 1.3],
+			[{"form":2, "rank":"boss"}, 1.5], [{"form":3, "hatchling":true}, 0.55]]:
+		var spec: Dictionary = row[0]
+		var size: float = row[1]
+		var host := Spawn.new()
+		host.configure(spec, 1, 1, 1)
+		host.position = slope.position + Vector3.UP * 1.6
+		field.add_child(host)
+		for _tick in 60:
+			await physics_frame
+			if host.is_on_floor(): break
+		check(host.contact_normal().dot(slope.basis.y) > 0.995 and host._squash > 0.5,
+			"lethal landing loads the mantle on the measured slope")
+		host.set_physics_process(false)
+		var foot := host.global_position - Vector3.UP * host.contact_drop()
+		var unit: Spawn = blob(host.form, false, false, Vector3(-24, 2, 26))
+		unit.set_physics_process(false)
+		var guest := Spawn.new()
+		guest.replica = true
+		guest.configure(spec, 1, 1, 1)
+		field.add_child(guest)
+		guest.set_physics_process(false)
+		host.take_damage(10000, 0)
+		unit.take_damage(10000, 0)
+		# A first sighting *during* the compression. After that both seats
+		# own their death playback; no more packets to mask a stuck squash.
+		host._physics_process(0.05)
+		unit._physics_process(0.05)
+		guest.apply_snapshot(host.snapshot())
+		var witness := corpse_points(host)
+		var replay := corpse_points(guest)
+		for key in witness:
+			check(replay.has(key) and witness[key].distance_to(replay[key]) < 0.002,
+				"first terminal packet places the %.2fx %s on the host's mantle" % [size, key])
+		for step: float in [0.20, 0.25, 0.35]: # mid-collapse, last slice, hold
+			for body: Spawn in [host, unit, guest]: body._physics_process(step)
+			var authored := corpse_points(unit)
+			for body: Spawn in [host, guest]:
+				var points := corpse_points(body)
+				for key in authored:
+					var expected := foot + slope.basis * (unit.to_local(authored[key]) * size)
+					check(points.has(key) and expected.distance_to(points[key]) < 0.005,
+						"%.2fx %s at %.2fs, replica=%s: expected %s got %s" % [
+							size, key, body._age, body.replica, expected, points.get(key)])
+		for body: Spawn in [host, unit, guest]: body.queue_free()
+		await frames(2)
+	slope.queue_free()
+
 func support_and_edge() -> void:
 	var slope := solid(Vector3(26, 3.5, -19), Vector3(10, 0.4, 7))
 	slope.rotation.z = deg_to_rad(22.0)
@@ -347,6 +509,144 @@ func support_and_edge() -> void:
 	for actor in [slope, grounded, cliff, quarry, runner, top, base]: actor.queue_free()
 	await frames(2)
 
+func climb_basin_exit() -> void:
+	var toe := Vector3(-17, 0, 18)
+	var ramp := solid(toe, Vector3(6, 0.4, 8))
+	ramp.rotation.x = deg_to_rad(38.0)
+	ramp.position = toe - ramp.basis * Vector3(0, 0.2, 4)
+	var hunter: Spawn = blob(1, false, true, toe + Vector3(0, 0.04, 0.8))
+	var quarry := Witness.new()
+	quarry.position = ramp.to_global(Vector3(0, 0.2, -2))
+	field.add_child(quarry)
+	await frames(24)
+	# Feet are still on the flat bottom; the far end of a full-speed brake
+	# lane is already 0.78 m above that plane. It isn't a missing floor.
+	check(hunter.is_on_floor() and hunter._ground_ahead(Vector3.FORWARD, 1.8),
+		"a continuous 38-degree exit supports the whole braking lane")
+	follow(hunter, quarry)
+	for tick in 240:
+		await physics_frame
+		if hunter.state == "BITE": break
+	check(hunter.position.y > 2.0 and hunter.state == "BITE", "chase climbs from the basin bottom to a strike")
+	for actor in [hunter, quarry, ramp]: actor.queue_free()
+	await frames(2)
+
+func crowd_pass() -> void:
+	# A stationary live lead, followed nose-to-tail by two real pursuers. The
+	# control has the same pace and posting, but no lead. A third lane closes
+	# only the even seed's preferred (+X) shoulder with solid cover.
+	var origin := Vector3(0, 0.03, -22)
+	var gate := origin + Vector3.RIGHT * 9.0
+	var open := origin + Vector3.LEFT * 9.0
+	var fixtures: Array[Node] = []
+	for x in [-3.4, 3.4]:
+		fixtures.append(solid(origin + Vector3(x, 1, -2), Vector3(0.25, 2, 15)))
+	fixtures.append(solid(gate + Vector3(0.85, 1, -2), Vector3(0.25, 2, 15)))
+	var leads: Array[Spawn] = [blob(0, false, false, origin), blob(0, false, false, gate)]
+	var hunters: Array[Spawn] = [blob(1, false, false, origin + Vector3.BACK * 1.40, 42),
+		blob(2, false, false, origin + Vector3.BACK * 2.47, 42),
+		blob(1, false, false, gate + Vector3.BACK * 1.40, 42),
+		blob(1, false, false, open + Vector3.BACK * 1.40, 42)]
+	var quarry: Array[Witness] = []
+	for centre: Vector3 in [origin, gate, open]:
+		var target := Witness.new()
+		target.position = centre + Vector3.FORWARD * 7.5
+		field.add_child(target)
+		quarry.append(target)
+	for i in hunters.size(): follow(hunters[i], quarry[maxi(0, i - 1)])
+	var prev := PackedVector3Array()
+	for hunter in hunters: prev.append(hunter.position)
+	var crossing := PackedFloat32Array([INF, INF, INF, INF]) # at lead depth, not peak sway
+	var touched := [false, false, false, false]
+	var reached := [false, false, false, false]
+	var max_step := 0.0
+	var min_gap := INF
+	var safe_feet := true
+	var control_drift := 0.0
+	var trace := OS.get_cmdline_user_args().has("--crowd-trace")
+	for tick in 320:
+		await physics_frame
+		for i in hunters.size():
+			var hunter := hunters[i]
+			var at := hunter.position
+			var x := at.x - (open.x if i == 3 else (gate.x if i == 2 else origin.x))
+			max_step = maxf(max_step, Spawn._flat(at - prev[i]).length())
+			prev[i] = at
+			if at.z <= origin.z and not is_finite(crossing[i]): crossing[i] = x
+			if hunter.state == "BITE": reached[i] = true
+			for j in hunter.get_slide_collision_count():
+				var hit := hunter.get_slide_collision(j)
+				for k in hit.get_collision_count():
+					if hit.get_collider(k) is Spawn and absf(hit.get_normal(k).y) < 0.5:
+						touched[i] = true
+			safe_feet = safe_feet and at.y > -0.02 and at.y < 0.19
+			if i == 3:
+				control_drift = maxf(control_drift, absf(x))
+			else:
+				var lead := leads[int(i == 2)]
+				min_gap = minf(min_gap, Spawn._flat(at - lead.position).length())
+				safe_feet = safe_feet and (x <= 0.85 - 0.125 - Spawn.RADIUS + 0.025 if i == 2
+					else absf(x) <= 3.4 - 0.125 - Spawn.RADIUS + 0.025)
+		min_gap = minf(min_gap, Spawn._flat(hunters[0].position - hunters[1].position).length())
+		if trace and tick % 6 == 0: print("BLOOD_CROWD_TRACE tick=", tick, " feet=", prev)
+		if not reached.has(false): break
+	check(touched == [true, true, true, false], "only blocked hunters made real side contact with kin: %s" % [touched])
+	check(is_finite(crossing[0]) and is_finite(crossing[1]) and crossing[0] * crossing[1] < 0.0
+		and minf(absf(crossing[0]), absf(crossing[1])) > Spawn.RADIUS * 1.8,
+		"queued hunters passed opposite shoulders at lead depth: %s" % [crossing])
+	check(is_finite(crossing[2]) and crossing[2] < -Spawn.RADIUS * 1.8,
+		"closing the preferred shoulder left a useful pass on the other side")
+	check(not reached.has(false) and control_drift < 0.05,
+		"every hunter reacquired and committed at the far end; no open-floor sidestep: %s" % [reached])
+	check(min_gap > Spawn.RADIUS * 1.9 and max_step < 0.12 and safe_feet,
+		"passes stay on the floor and outside cover, without crossing or skipping bodies")
+	print("BLOOD_CROWD crossing_x=", crossing, " min_gap_m=", min_gap, " max_step_m=", max_step,
+		" control_drift_m=", control_drift, " reached=", reached)
+	for nodes in [hunters, leads, quarry, fixtures]:
+		for node in nodes: node.queue_free()
+	await frames(2)
+
+func blocked_approaches() -> void:
+	var centre := Vector3(18, 0.02, 18)
+	# Two minis physically fit on opposite sides of the slat, but their
+	# centre gap is already less than the bite's braking distance.
+	var wall := solid(centre + Vector3.UP, Vector3(2.0, 2.0, 0.02))
+	var hunter := Spawn.new()
+	var quarry := Spawn.new()
+	for mini: Spawn in [hunter, quarry]:
+		mini.configure({"hatchling":true}, 1, 1, 1)
+		mini.position = centre + Vector3.BACK * (0.28 if mini == hunter else -0.28)
+		field.add_child(mini)
+	follow(hunter, quarry)
+	var flank := 0.0
+	for tick in 300:
+		await physics_frame
+		flank = maxf(flank, absf(hunter.position.x - centre.x))
+		if hunter.state == "BITE": break
+	check(flank >= 1.0 and hunter.state == "BITE", "a close blocked bite rounds the slat before committing")
+	for actor in [hunter, quarry, wall]: actor.queue_free()
+	await frames(2)
+
+	# There is no collider at the shop: the steering lanes, not a wall slide,
+	# must lead around its inflated perimeter to an eligible fuse post.
+	var volatile_hunter := Spawn.new()
+	volatile_hunter.configure({"volatile":true, "safe_center":centre, "safe_radius":1.0}, 1, 1, 1)
+	volatile_hunter.position = centre + Vector3.BACK * 7.0
+	var witness := Witness.new()
+	witness.position = centre + Vector3.FORWARD * 7.0
+	field.add_child(volatile_hunter)
+	field.add_child(witness)
+	follow(volatile_hunter, witness)
+	var nearest := INF
+	for tick in 600:
+		await physics_frame
+		nearest = minf(nearest, Spawn._flat(volatile_hunter.position - centre).length())
+		if volatile_hunter.state == "FUSE": break
+	check(nearest >= 1.0 + Spawn.BLAST_RADIUS and volatile_hunter.state == "FUSE",
+		"a volatile rounds protected shop ground and arms on the far side")
+	for actor in [volatile_hunter, witness]: actor.queue_free()
+	await frames(2)
+
 func wall_and_practice_blast() -> void:
 	var wall := solid(Vector3(-28, 1.5, 2), Vector3(2.8, 3, 0.35))
 	var quarry := Witness.new()
@@ -386,6 +686,35 @@ func run() -> void:
 	root.add_child(field)
 	current_scene = field
 	solid(Vector3(0,-0.5,0),Vector3(80,1,80))
+	var cadence_only := OS.get_cmdline_user_args().has("--cadence-only")
+	var combined := OS.get_cmdline_user_args().has("--cadence-and-crowd")
+	if cadence_only or combined or not OS.get_cmdline_user_args().has("--crowd-only"):
+		var camera := cadence_studio() if (cadence_only or combined) and DisplayServer.get_name() != "headless" else null
+		for swift in [false, true]: await cadence_route(swift, camera)
+		if combined:
+			if camera != null:
+				var centre := Vector3(0, 0, -24.5)
+				camera.size = 7.8
+				camera.position = centre + Vector3(7, 11, 1)
+				camera.look_at(centre)
+				(field.get_node("CadenceCaption") as Label).text = "40% gait   |   Head-on split and reacquisition   |   1 m marks"
+				var marker := Label3D.new()
+				marker.text = "QUARRY"
+				marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				marker.position = Vector3(0, 1.0, -29.5)
+				field.add_child(marker)
+			await crowd_pass()
+		if cadence_only or combined:
+			field.queue_free()
+			await process_frame
+			print("BLOOD_CADENCE_REGRESSION checks=", checks, " failures=", failures)
+			quit(0 if failures == 0 else 1)
+			return
+	await crowd_pass()
+	if OS.get_cmdline_user_args().has("--crowd-only"):
+		print("BLOOD_CROWD_REGRESSION checks=", checks, " failures=", failures)
+		quit(0 if failures == 0 else 1)
+		return
 	# A low blob on the left has line of sight. The body directly on the
 	# opposite side of the right-hand wall does not, despite being nearer.
 	solid(Vector3(1.12,1.35,0),Vector3(0.16,2.7,3.2))
@@ -452,7 +781,10 @@ func run() -> void:
 	check(detonations == 1 and hero.health == after,"killing the armed blob prevents the pending blast")
 	await pace_and_bite()
 	await ranked_encounters()
+	await scaled_corpses()
 	await support_and_edge()
+	await climb_basin_exit()
+	await blocked_approaches()
 	await wall_and_practice_blast()
 	for form in 4:
 		for swift in [false, true]: call_deferred("duel", form, swift)

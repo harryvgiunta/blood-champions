@@ -12,7 +12,8 @@ signal cue(id: String, cue: String, index: int)
 signal finished(id: String)
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
-## Floors apply after *both* the kit and run reductions, not to each in isolation.
+const AirJump = preload("res://scripts/warband/air_jump_state.gd")
+## Discounts cannot erase a positive stamina price or an authored free-action timer.
 const MIN_PRICE_SHARE := 0.30
 const MIN_COOLDOWN_SECONDS := 1.0
 const MIN_STAMINA := 2.0
@@ -25,6 +26,9 @@ var base_speed := 5.5
 var active := false
 ## Distinguishes interrupted/restarted casts of the same spell for attached FX.
 var activation_serial := 0
+## Reason for the last finished signal; the ability clock has already been
+## cleared when presentation listeners retire its held beam.
+var finished_normally := false
 var active_id := ""
 var active_slot := -1
 var active_definition: Dictionary = {}
@@ -196,8 +200,8 @@ func _blocker(definition: Dictionary, slot: int, cost: float) -> String:
 ## agree even when a fractional run discount would round the label down.
 func stamina_cost_for(definition: Dictionary) -> float:
 	var base := float(definition.get("stamina_cost", 0.0))
-	if definition.is_empty() or AbilityRules.CONSUMABLE_IDS.has(definition.id):
-		return 0.0  # Medicine isn't a combat grant and has no stamina price.
+	if base <= 0.0:
+		return 0.0
 	var mult := 1.0
 	var run = actor.get("roguelite") if actor != null and is_instance_valid(actor) else null
 	if run != null and run.has_method("ability_stamina_scale"):
@@ -206,17 +210,25 @@ func stamina_cost_for(definition: Dictionary) -> float:
 
 
 func cooldown_seconds(definition: Dictionary) -> float:
-	var mult := AbilityRules.cooldown_scale(rig)
-	var run = actor.get("roguelite") if is_instance_valid(actor) else null
-	if run != null and run.has_method("ability_cooldown_scale"):
-		mult *= float(run.ability_cooldown_scale(AbilityRules.type_of(definition)))
-	var minimum := MIN_COOLDOWN_SECONDS
-	var ward := AbilityRules.ward(definition)
-	if not ward.is_empty():
-		# A recovery window even on a perfect echo kit: at most 80% uptime
-		# from repeating the same ward, before the stamina spent on impact.
-		minimum = maxf(minimum, float(ward.seconds) * 1.25)
-	return maxf(minimum, float(definition.cooldown) * maxf(MIN_PRICE_SHARE, mult))
+	if float(definition.get("stamina_cost", 0.0)) > 0.0:
+		return 0.0
+	var base := maxf(0.0, float(definition.get("cooldown", 0.0)))
+	var scale := maxf(MIN_PRICE_SHARE, AbilityRules.cooldown_scale(rig))
+	return maxf(minf(base, MIN_COOLDOWN_SECONDS), base * scale)
+
+
+## Movement consumers advance the same runner once. A missed or cancelled
+## takeoff is never owed on a later frame; cue/damage authority is unchanged.
+func advance_with_lift(delta: float) -> float:
+	var before := elapsed
+	var serial := activation_serial
+	advance(delta)
+	if not active or serial != activation_serial or not active_definition.has("strike_leap"):
+		return 0.0
+	var at := float(active_definition.strike_leap)
+	if before < at and elapsed >= at:
+		return AirJump.strike_speed(before, float(active_definition.cues[0].at), delta)
+	return 0.0
 
 
 func advance(delta: float) -> void:
@@ -238,7 +250,7 @@ func advance(delta: float) -> void:
 	if elapsed >= duration:
 		if rig.is_ability():
 			rig.cancel_ability()
-		_finish()
+		_finish(true)
 
 
 ## A wood bow and a crossbow both say "bow". The slot and HUD caches need
@@ -281,7 +293,8 @@ func _refresh_grants(tick: bool = false) -> void:
 		# visible timers on first use, after the rig knows its new hands.
 		for slot in mini(slots, _wire_slots.size()):
 			var index := _slot_indices[slot]
-			if index >= 0:
+			# Older peers may send positive timers for stamina-priced skills.
+			if index >= 0 and cooldown_seconds(_grants[slot]) > 0.0:
 				_ready_at[index] = _wire_clock + maxf(0.0, float(_wire_slots[slot]))
 		_wire_slots = null
 		changed = true
@@ -469,7 +482,7 @@ func apply_snapshot(state: Variant) -> void:
 			_refresh_grants()
 
 
-func _finish() -> void:
+func _finish(completed := false) -> void:
 	if not active:
 		return
 	var ended := active_id
@@ -485,4 +498,5 @@ func _finish() -> void:
 	_cue_index = 0
 	recast_pending = false
 	_emitting_first_effect = false
+	finished_normally = completed
 	finished.emit(ended)

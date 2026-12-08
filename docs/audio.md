@@ -190,7 +190,7 @@ inside 20 ms are one contact reported twice and play once.
 | `block_wood` | 3 | the same, against a wooden shield (`Archer.shield_variant == 3`) or a club/branch/staff in the defender's hand: the blunt take, low and quiet |
 | `block_dagger` | 4 | the same, against a dagger: a bright tink with nothing behind it |
 | `parry` | 4 | a blow was parried, and on a blade-vs-blade clash (`Combat._resolve_clash`) |
-| `arrow` | 1 | an arrow launches (`Arrow.launch`, on every peer that owns one) |
+| `arrow` | 1 | Bows and crossbows play the original EverHeat release (`sfx/bow/arrow_01.ogg`) at the shaft's launch position. Impacts keep their separate material sounds. |
 | `footstep` | 12 | the body this machine is inside puts its boot down (`Footsteps.update`, every fighter body and the frontier ranger) |
 | `footstep_far` | 12 | any *other* body's boot: the same takes, quiet and close-range |
 | `cage_latch` | 4 | the soul cuts a cage latch (`CageEscape.interact`; never inside `open_latch`, which a resumed campaign calls four times) |

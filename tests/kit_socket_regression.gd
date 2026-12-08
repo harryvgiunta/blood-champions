@@ -160,7 +160,8 @@ func board(id: String, direction: Vector3) -> void:
 		snapshot()
 		var a: Vector3 = host.rig.to_local(host.rig.get_joint_positions().left_elbow)
 		var b: Vector3 = guest.rig.to_local(guest.rig.get_joint_positions().left_elbow)
-		check(a.distance_to(host_elbow)<0.25 and b.distance_to(guest_elbow)<0.25,id+" elbow traces a continuous guard-to-bash arc")
+		check(a.distance_to(host_elbow)<0.25 and b.distance_to(guest_elbow)<0.25,
+			"%s elbow traces a continuous guard-to-bash arc at %.3fs, pitch %.2f: host %s -> %s, guest %s -> %s" % [id,host.rig._phase_time,direction.y,host_elbow,a,guest_elbow,b])
 		host_elbow = a
 		guest_elbow = b
 		to_cue -= dt
@@ -204,27 +205,39 @@ func staff(id: String, direction: Vector3) -> void:
 		# apart; sample each physics key, including that short bracer wind.
 		var keys := maxi(8,ceili(float(definition.duration)*60)) if skill=="fireball" else 8
 		var step := float(definition.duration)/float(keys)
+		var gather := {}
 		for frame in range(1,keys):
 			host.rig.advance_animation(step)
 			guest.rig.advance_animation(step)
 			snapshot()
 			var rig = host.rig
-			check(rig._display_clip==definition.animation,skill+" retains its authored animation")
+			for r in [rig, guest.rig]:
+				check(r.current_clip() == "performance/" + skill and is_equal_approx(r._player.current_animation_position, float(frame) / keys),
+					skill+" samples the equipped performance at the cast beat")
+				if skill == "fire_ray":
+					check_shaft(r.active_staff, r.bow_hand.global_position, skill+" supporting palm at key "+str(frame))
+				if skill == "ember_ward":
+					# Model lateral +X is the casting (left) side. Subtract the
+					# sternum so moving the whole caster cannot count as a fan.
+					var fan: Vector3 = r.skeleton.global_basis.inverse() * (r.bow_hand.global_position-r._bone_world(r._bones.spine_03).origin)
+					if frame == keys/4:
+						gather[r] = fan
+					elif frame == keys/2:
+						check(fan.x > 0.18 and fan.x-Vector3(gather[r]).x > 0.25,
+							"Ember Ward's free palm fans out past the chest from the gathered shoulder")
 			check_shaft(rig.active_staff,rig.string_hand.global_position,skill+" casting hand")
 			if skill=="fireball":
 				for body in [host,guest]:
 					var r = body.rig
 					var ulna: int = r._arms[1][1]
 					var deviation: float = r.skeleton.get_bone_pose_rotation(ulna).angle_to(r.skeleton.get_bone_rest(ulna).basis.get_rotation_quaternion())
-					check(deviation<deg_to_rad(172.0),"The fireball winds over the bracer without inverting the forearm")
+					check(deviation<deg_to_rad(172.0),"The fireball winds over the bracer without inverting the forearm (key %d, %.1f degrees)" % [frame, rad_to_deg(deviation)])
 			if frame==floori(keys*0.5):
 				for body in [host,guest]:
 					var r = body.rig
 					var head: Vector3 = r.active_staff.to_local(r.cast_origin())
 					check(head.distance_to(Vector3(0,0,Staff.SHAFT_START-r.active_staff.blade_length))<0.001,skill+" cue originates inside the actual staff head")
-					if skill in ["fire_ray","ember_ward"]:
-						check_shaft(r.active_staff,r.bow_hand.global_position,skill+" authored supporting palm")
-					else:
+					if skill != "fire_ray":
 						var free: Vector3 = r.active_staff.to_local(r.bow_hand.global_position)
 						check(Vector2(free.x,free.y).length()>0.07,skill+" retains the open casting hand")
 		host.rig.advance_animation(step*1.1)

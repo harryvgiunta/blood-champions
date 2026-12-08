@@ -50,10 +50,14 @@ var _left := 0.0
 var _dealt := 0.0
 var _tick_clock := 0.0
 var _stopped := false
+var _solved := false
+var _opened := false
+var interrupted := false # Authoritative end reason, carried by the beam end receipt.
 var _excluded: Array[RID] = []
 var _ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.UP, 1)
 var _ink: MeshInstance3D
 var _wall_ink: MeshInstance3D
+var _ember_light: OmniLight3D
 ## A mob owns no `AbilityRunner` and no `Combat`: these two providers let a cast
 ## outside the player's kit drive the same ray. `hold` answers whether the ray
 ## may keep burning; `wound` applies one tick. A player's ray leaves both empty
@@ -77,11 +81,12 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not _ink.visible and not _touches_wall:
 		return # No ink or hot mark before the first solved line.
-	(_ink as StaffInk).set_ray_heat(_burn_age)
 	if _touches_wall:
 		(_wall_ink as StaffInk).set_ray_heat(_burn_age, _wall_age)
 		_wall_age += delta
 	_burn_age += delta
+	if is_instance_valid(_ember_light):
+		_ember_light.light_energy = 2.75 + 0.42 * sin(12.5 * _burn_age) + 0.24 * sin(19.7 * _burn_age)
 
 
 ## Hand the ray its body and its numbers. Called once, after `add_child`, so
@@ -109,6 +114,15 @@ func launch(owner_actor, owner_combat, owner_rig, dps: float, life: float,
 	if not _locked:
 		_solve_line()
 		_draw() # Publish the real muzzle for the opening flash; no damage until a tick.
+
+
+## Echoes use the same optical solve but don't replay the performed opening.
+## All its pieces, including the floor brace, belong to this cast on each peer.
+func open_ink(at: Vector3, direction: Vector3) -> void:
+	if _locked or _stopped or _opened or not _solved: return
+	_opened = true
+	StaffInk.release(self, rig, ability_id, at, direction)
+	_ember_light = StaffInk.ActionInk.carried_light(self, beam_origin, Color("ff9349"), 2.7, 2.75)
 
 
 ## Do not wait for an ability snapshot (or advance the replica's runner).
@@ -157,7 +171,7 @@ func _physics_process(delta: float) -> void:
 	if _mirror:
 		_left -= delta
 		if _left <= 0.0 or not is_instance_valid(caster) or not is_instance_valid(rig):
-			_stop()
+			_stop(_left > 0.0)
 			return
 		_solve_line(delta)
 		_draw()
@@ -183,7 +197,7 @@ func _physics_process(delta: float) -> void:
 			combat.ability_beam(beam_origin, beam_direction, beam_length,
 				radius, damage_per_second * step, stagger)
 	if is_zero_approx(_left):
-		_stop()
+		_stop(false)
 
 
 ## The cast is still the live one: a staggered, dead or swapped body has already
@@ -270,30 +284,55 @@ func _cast_segment(origin: Vector3, direction: Vector3, span: float) -> void:
 ## Stretch the unit-length engraving between the same endpoints the tick uses.
 ## Nothing spawns at maximum range: an unobstructed ray ends in open air.
 func _draw() -> void:
+	_solved = true
+	if not _locked:
+		# The opening page rides this *unit* live muzzle, not a stretched
+		# beam or yesterday's snapshot aim. Its brace uses the actual rig.
+		var facing := Basis.looking_at(beam_direction, Vector3.RIGHT if absf(beam_direction.y) > 0.999 else Vector3.UP)
+		global_transform = Transform3D(facing, beam_origin)
 	_ink.visible = beam_length > 0.0001
 	if _ink.visible:
-		var axis := StaffInk.axis(beam_direction)
-		axis.y *= beam_length
-		axis.x *= radius / BASE_RADIUS
-		axis.z *= radius / BASE_RADIUS
-		_ink.global_transform = Transform3D(axis, beam_origin)
+		var thickness := radius / BASE_RADIUS
+		if _locked:
+			# Hostile infernal geometry is native +Y, not a player performance.
+			var frame := StaffInk.axis(beam_direction).scaled_local(Vector3(thickness, beam_length, thickness))
+			_ink.global_transform = Transform3D(frame, beam_origin)
+		else:
+			# Offline ray is normalized from z=0 to -1. Only its longitudinal
+			# axis pays the solved length; its cross section stays in metres.
+			_ink.transform = Transform3D(Basis.from_scale(Vector3(thickness, thickness, beam_length)), Vector3.ZERO)
 	if _touches_wall:
+		var first_contact := _wall_ink == null
 		if _wall_ink == null:
 			_wall_ink = Infernal.ray_contact(self) if _locked else StaffInk.ray_contact(self)
 		var contact := StaffInk.axis(_wall_normal).scaled(Vector3.ONE * (radius / BASE_RADIUS))
 		_wall_ink.global_transform = Transform3D(contact, beam_hit)
 		_wall_ink.visible = true
+		if first_contact and not _locked:
+			# The wall fitting owns the light. A free ray hides it, just like
+			# the weld: full length in empty air is never a contact point.
+			StaffInk.ActionInk.carried_light(_wall_ink, beam_hit + _wall_normal * 0.16, Color("ffac57"), 2.6, 2.8)
 	else:
 		_wall_age = 0.0
 		if _wall_ink != null:
 			_wall_ink.visible = false
 
 
-func _stop() -> void:
+func _stop(was_interrupted := true) -> void:
 	if _stopped:
 		return
 	_stopped = true
-	hide()
+	interrupted = was_interrupted
 	set_process(false)
 	set_physics_process(false)
+	if _opened and interrupted:
+		# One world-fixed remnant, at the last exposed muzzle even if the
+		# performer turned or was interrupted between physics frames.
+		var world := get_parent()
+		while world != null and not world is Node3D:
+			world = world.get_parent()
+		if world is Node3D and not world.is_queued_for_deletion():
+			StaffInk.ActionInk.beat(world, self, ability_id,
+				"interrupt", 0, beam_direction, beam_origin + beam_direction, beam_origin)
+	hide()
 	queue_free()

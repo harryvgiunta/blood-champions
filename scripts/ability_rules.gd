@@ -27,17 +27,11 @@ extends RefCounted
 ## own two keys (`Z`/`V`), so medicine never costs a skill a slot. `granted` is the
 ## one layout every HUD, runner and network replica reads.
 ##
-## A skill is performed with the hands, never the feet: the walk, the sprint and
-## the leap stay the player's for its whole duration, on the ground and in the
-## air. `travel_seconds` is the one window that commits the owner to a step; for
-## the rest of the skill the legs layer the normal locomotion cycle under the
-## authored upper body.
-##
-## A bow skill never follows the bow's own rules: the key is the shot. Its arrows
-## leave on the press and the rig performs the bow's *own* release-and-recover,
-## solved down the live crosshair and compressed into `BOW_SHOT_SECONDS`, so the
-## bow always points at the aim instead of an authored clip's fixed direction.
-## There is no wind-up, no nock and no draw to wait for.
+## The action clip is presentation. Uncommitted movement remains under player
+## control; a travel window or strike_leap moves the capsule through physics.
+## The equipped key performs a separately keyed body and weapon gesture on
+## both peers. Bow looses still solve the real reticle on the press, not an
+## invented draw time or baked missile path.
 ##
 ## `aim` decides where a committed step goes: the dash turns the body onto the
 ## live crosshair and travels down that line instead of the heading the key was
@@ -52,10 +46,8 @@ const SLOT_COUNT := 5
 ## legendary upgrade can buy. Nothing past this is drawn, assigned or fired.
 const MAX_SLOT_COUNT := 10
 const TrinketStats = preload("res://scripts/trinket_stats.gd")
-## Every bow skill plays the bow's own release-and-recover from a full draw
-## instead of an authored skill clip: the pose is solved down the live crosshair,
-## so the bow always points where the player is aiming. The whole normal shot is
-## mapped into this window, which makes it the speed of a snapped shot.
+## Budget for a performed bow gesture: instant first release, then recoil and
+## recovery over the braced stance. Later authored looses share this window.
 const BOW_SHOT_SECONDS := 0.26
 ## The free starter skill each weapon family carries. A body with hands that fit
 ## more than one family - a sword and a board, a one-handed sword - draws each
@@ -426,6 +418,8 @@ const AXE_ABILITY_SCALE := 2.0
 ## own lesson and stays dagger-priced however the other hand is filled.
 const AXE_EFFECTS := ["melee_arc", "melee_ring", "melee_wave"]
 
+## Stamina-priced skills can repeat as soon as their action ends; only free
+## actions have a separate cooldown.
 const ABILITIES := [
 	{
 		"id": "charge",
@@ -434,7 +428,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 10.0,
-		"cooldown": 2.5,
+		"cooldown": 0.0,
 		"duration": 1.0,
 		"travel_seconds": 1.0,
 		"speed_scale": 2.0,
@@ -455,7 +449,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 44.0,
-		"cooldown": 4.5,
+		"cooldown": 0.0,
 		"duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -483,7 +477,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 32.0,
-		"cooldown": 4.0,
+		"cooldown": 0.0,
 		"duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -504,7 +498,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 32.0,
-		"cooldown": 3.8,
+		"cooldown": 0.0,
 		"duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -524,7 +518,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 28.0,
-		"cooldown": 2.5,
+		"cooldown": 0.0,
 		"duration": 1.0,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -547,7 +541,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 38.0,
-		"cooldown": 3.8,
+		"cooldown": 0.0,
 		"duration": 0.95,
 		"travel_seconds": 0.24,
 		"speed_scale": 4.05,
@@ -576,7 +570,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 48.0,
-		"cooldown": 5.0,
+		"cooldown": 0.0,
 		"duration": 0.3166667,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -602,7 +596,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 30.0,
-		"cooldown": 3.5,
+		"cooldown": 0.0,
 		"duration": 0.9,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -627,7 +621,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 35.0,
-		"cooldown": 5.0,
+		"cooldown": 0.0,
 		"duration": 1.2,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -647,7 +641,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 18.0,
-		"cooldown": 3.5,
+		"cooldown": 0.0,
 		"duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -674,7 +668,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 14.0,
-		"cooldown": 1.0,
+		"cooldown": 0.0,
 		"duration": 0.7,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -694,12 +688,12 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 24.0,
-		"cooldown": 2.4,
+		"cooldown": 0.0,
 		"duration": 0.9,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
 		"sound": "slam",
-		"animation": "Sword_Heavy_Swing",
+		"animation": "Sword_High_Chop", "strike_leap": 0.06,
 		"full_body_strike": true, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/heavy_swing.png",
 		"description": "The greatsword's first lesson: a slow, wide, honest swing.",
@@ -714,7 +708,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 12.0,
-		"cooldown": 1.0,
+		"cooldown": 0.0,
 		"duration": 0.55,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -734,7 +728,7 @@ const ABILITIES := [
 		"slot": 1,
 		"key": "SHIFT + 2",
 		"stamina_cost": 12.0,
-		"cooldown": 1.2,
+		"cooldown": 0.0,
 		"duration": 0.7,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -754,7 +748,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 8.0,
-		"cooldown": 18.0,
+		"cooldown": 0.0,
 		"duration": 0.5,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -774,7 +768,7 @@ const ABILITIES := [
 		"slot": 0,
 		"key": "SHIFT + 1",
 		"stamina_cost": 32.0,
-		"cooldown": 4.5,
+		"cooldown": 0.0,
 		"duration": 1.15,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -794,7 +788,7 @@ const ABILITIES := [
 		"slot": 1,
 		"key": "SHIFT + 2",
 		"stamina_cost": 22.0,
-		"cooldown": 2.8,
+		"cooldown": 0.0,
 		"duration": 0.8,
 		"travel_seconds": 0.16,
 		"speed_scale": 0.55,
@@ -815,7 +809,7 @@ const ABILITIES := [
 		"slot": 1,
 		"key": "SHIFT + 2",
 		"stamina_cost": 35.0,
-		"cooldown": 4.0,
+		"cooldown": 0.0,
 		"duration": 1.15,
 		"travel_seconds": 0.48,
 		"speed_scale": 1.65,
@@ -839,7 +833,7 @@ const ABILITIES := [
 		"slot": 1,
 		"key": "SHIFT + 2",
 		"stamina_cost": 40.0,
-		"cooldown": 4.5,
+		"cooldown": 0.0,
 		"duration": 1.1,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -861,7 +855,7 @@ const ABILITIES := [
 		"slot": 2,
 		"key": "SHIFT + 3",
 		"stamina_cost": 10.0,
-		"cooldown": 2.5,
+		"cooldown": 0.0,
 		"duration": 1.0,
 		"travel_seconds": 1.0,
 		"speed_scale": 2.0,
@@ -882,7 +876,7 @@ const ABILITIES := [
 		"slot": 2,
 		"key": "SHIFT + 3",
 		"stamina_cost": 30.0,
-		"cooldown": 24.0,
+		"cooldown": 0.0,
 		"duration": 0.9,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
@@ -904,7 +898,7 @@ const ABILITIES := [
 	{
 		"id": "butchers_cut", "name": "BUTCHER'S CUT", "item": "sword_short",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 25.0,
-		"cooldown": 2.8, "duration": 0.6, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.6, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Double_Slash",
 		"lean": 0.04,
 		"icon": "res://assets/ui/abilities/butchers_cut.png",
@@ -916,7 +910,7 @@ const ABILITIES := [
 	{
 		"id": "gut_hook", "name": "GUT HOOK", "item": "sword_short",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 30.0,
-		"cooldown": 3.2, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Undercut", "full_body_strike": true,
 		"icon": "res://assets/ui/abilities/gut_hook.png",
 		"description": "One narrow cut straight up under the ribs.",
@@ -927,7 +921,7 @@ const ABILITIES := [
 	{
 		"id": "knife_work", "name": "KNIFE WORK", "item": "dagger_iron",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 20.0,
-		"cooldown": 3.4, "duration": 0.36, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.36, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "stab", "animation": "Sword_Double_Slash",
 		"lean": 0.03,
 		"icon": "res://assets/ui/abilities/knife_work.png",
@@ -940,8 +934,9 @@ const ABILITIES := [
 	{
 		"id": "ground_breaker", "name": "GROUND BREAKER", "item": "sword_great",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 80.0,
-		"cooldown": 12.0, "duration": 0.85, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.85, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
+		"strike_leap": 0.09,
 		"icon": "res://assets/ui/abilities/ground_breaker.png",
 		"description": "The haft comes down on the ground and the ring goes out.",
 		"effect": {"kind": "melee_ring", "damage_scale": 1.2, "arc_degrees": 360.0,
@@ -951,7 +946,7 @@ const ABILITIES := [
 	{
 		"id": "wide_sweep", "name": "WIDE SWEEP", "item": "sword_great",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 40.0,
-		"cooldown": 8.0, "duration": 0.75, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.75, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Wide_Sweep",
 		"lean": 0.10, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/wide_sweep.png",
@@ -963,8 +958,9 @@ const ABILITIES := [
 	{
 		"id": "executioner", "name": "EXECUTIONER", "item": "sword_great",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 60.0,
-		"cooldown": 15.0, "duration": 0.9, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.9, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
+		"strike_leap": 0.12,
 		"icon": "res://assets/ui/abilities/executioner.png",
 		"description": "A deliberate overhead that ends a wounded body.",
 		"effect": {"kind": "melee_arc", "damage_scale": 2.2, "arc_degrees": 60.0,
@@ -974,7 +970,7 @@ const ABILITIES := [
 	{
 		"id": "rain_of_ash", "name": "RAIN OF ASH", "item": "bow_short",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 40.0,
-		"cooldown": 6.5, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "barrage", "animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/rain_of_ash.png",
@@ -992,7 +988,7 @@ const ABILITIES := [
 	{
 		"id": "skewer", "name": "SKEWER", "item": "bow_long",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 50.0,
-		"cooldown": 7.5, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "pierce", "animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/skewer.png",
@@ -1003,7 +999,7 @@ const ABILITIES := [
 	{
 		"id": "cinder_lance", "name": "CINDER LANCE", "item": "staff_fire",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 45.0,
-		"cooldown": 5.5, "duration": 0.55, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.55, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "fire", "animation": "Staff_Cinder_Lance",
 		"lean": 0.02,
 		"icon": "res://assets/ui/abilities/cinder_lance.png",
@@ -1020,7 +1016,7 @@ const ABILITIES := [
 		# than as one blow - 50 damage a second off the Ember Staff's 50.
 		"id": "fire_ray", "name": "FIRE RAY", "item": "staff_fire",
 		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 65.0,
-		"cooldown": 12.0, "duration": 2.4, "travel_seconds": 0.0,
+		"cooldown": 0.0, "duration": 2.4, "travel_seconds": 0.0,
 		"speed_scale": 0.0,
 		"sound": "fire", "animation": "Staff_Fire_Ray",
 		"lean": -0.02,
@@ -1033,7 +1029,7 @@ const ABILITIES := [
 	{
 		"id": "grave_bloom", "name": "GRAVE BLOOM", "item": "staff_bone",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 55.0,
-		"cooldown": 14.0, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bone", "animation": "Staff_Grave_Bloom",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/grave_bloom.png",
@@ -1045,7 +1041,7 @@ const ABILITIES := [
 	{
 		"id": "ember_ward", "name": "EMBER WARD", "item": "staff_fire",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 40.0,
-		"cooldown": 20.0, "duration": 0.6, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.6, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "ward", "animation": "Staff_Ember_Ward",
 		"lean": -0.03,
 		"icon": "res://assets/ui/abilities/ember_ward.png",
@@ -1056,7 +1052,7 @@ const ABILITIES := [
 	{
 		"id": "rebuke", "name": "REBUKE", "item": "shield_buckler",
 		"hitem": "", "slot": 1, "key": "SHIFT + 2", "stamina_cost": 25.0,
-		"cooldown": 5.5, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bash", "animation": "Shield_Bash",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/rebuke.png",
@@ -1068,7 +1064,7 @@ const ABILITIES := [
 	{
 		"id": "three_strike", "name": "THREE STRIKE", "item": "sword_short",
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 35.0,
-		"cooldown": 8.0, "duration": 0.8, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.8, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Three_Strike",
 		# The clip authors its own weight shift and lean, and both of its wrists:
 		# `Sword_Three_Strike` is the one clip where a dual pair swings two
@@ -1094,7 +1090,7 @@ const ABILITIES := [
 	{
 		"id": "stone_skin", "name": "STONE SKIN", "item": "", "hitem": "",
 		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 30.0,
-		"cooldown": 18.0, "duration": 0.5, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.5, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "ward", "animation": "Ward_Stone_Skin",
 		"lean": -0.02,
 		"icon": "res://assets/ui/abilities/stone_skin.png",
@@ -1107,7 +1103,7 @@ const ABILITIES := [
 	# The two consumables. They are not the kit's and not on the bar at all:
 	# nothing is worn to grant them, so they are fired from the body's own two
 	# keys (`Z` and `V`) and never take a hotbar slot from a skill. The body owns
-	# the channel; the runner owns the key and the cooldown.
+	# both their channel and their per-medicine clock.
 	{
 		"id": "bandage",
 		"name": "BANDAGE",
@@ -1139,7 +1135,7 @@ const ABILITIES := [
 	{
 		"id": "twin_nock", "name": "TWIN NOCK", "item": "bow_short",
 		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 22.0,
-		"cooldown": 3.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "volley", "animation": "Bow_Triple_Volley", "signature": "triple_volley",
 		"lean": 0.0, "icon": "res://assets/ui/abilities/twin_nock.png",
 		"description": "Loose two shafts together, one to each side of the crosshair.",
@@ -1150,7 +1146,7 @@ const ABILITIES := [
 	{
 		"id": "crosscut", "name": "CROSSCUT", "item": "sword_short",
 		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 20.0,
-		"cooldown": 2.0, "duration": 0.75, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.75, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Double_Slash", "signature": "double_slash",
 		"lean": 0.04, "icon": "res://assets/ui/abilities/crosscut.png",
 		"description": "Cut across the body and back again. Both cuts can catch the same foe.",
@@ -1161,8 +1157,9 @@ const ABILITIES := [
 	{
 		"id": "fault_stamp", "name": "FAULT STAMP", "item": "sword_great",
 		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 30.0,
-		"cooldown": 3.8, "duration": 0.82, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.82, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true, "signature": "ground_breaker",
+		"strike_leap": 0.15,
 		"icon": "res://assets/ui/abilities/fault_stamp.png",
 		"description": "Strike the ground at your feet to stagger foes on every side.",
 		"effect": {"kind": "melee_ring", "damage_scale": 0.55,
@@ -1172,7 +1169,7 @@ const ABILITIES := [
 	{
 		"id": "needle_rush", "name": "NEEDLE RUSH", "item": "dagger_iron",
 		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 18.0,
-		"cooldown": 2.2, "duration": 0.50, "travel_seconds": 0.16, "speed_scale": 1.5,
+		"cooldown": 0.0, "duration": 0.50, "travel_seconds": 0.16, "speed_scale": 1.5,
 		"aim": true, "sound": "stab", "animation": "Dagger_Stab", "signature": "quick_stab",
 		"lean": 0.08, "icon": "res://assets/ui/abilities/needle_rush.png",
 		"description": "Step down the crosshair and drive the point straight ahead.",
@@ -1183,7 +1180,7 @@ const ABILITIES := [
 	{
 		"id": "splinter_bolt", "name": "SPLINTER BOLT", "item": "staff_bone",
 		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 24.0,
-		"cooldown": 3.2, "duration": 0.70, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.70, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bone", "animation": "Staff_Bone_Spear_Draw", "signature": "bone_spear",
 		"lean": 0.0, "icon": "res://assets/ui/abilities/splinter_bolt.png",
 		"description": "Send a splinter through the first foe and into the next. No blast.",
@@ -1194,7 +1191,7 @@ const ABILITIES := [
 	{
 		"id": "rim_hook", "name": "RIM HOOK", "item": "shield_buckler",
 		"slot": 1, "key": "SHIFT + 2", "stamina_cost": 17.0,
-		"cooldown": 2.6, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
+		"cooldown": 0.0, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bash", "animation": "Shield_Bash", "signature": "shield_bash",
 		"lean": 0.07, "icon": "res://assets/ui/abilities/rim_hook.png",
 		"description": "Catch a foe with the shield rim. A narrower blow with a longer stagger.",
@@ -1207,7 +1204,7 @@ const ABILITIES := [
 	{
 		"id": "heron_flight", "name": "HERON FLIGHT", "item": "bow_recurve",
 		"starter_profiles": [0, 1, 2, 3], "slot": 0, "key": "SHIFT + 1",
-		"stamina_cost": 26.0, "cooldown": 3.4, "duration": BOW_SHOT_SECONDS,
+		"stamina_cost": 26.0, "cooldown": 0.0, "duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
 		"sound": "barrage", "animation": "Bow_Heron_Flight", "full_body_strike": true,
 		"icon": "res://assets/ui/abilities/heron_flight.png",
@@ -1220,7 +1217,7 @@ const ABILITIES := [
 	{
 		"id": "belfry_bolt", "name": "BELFRY BOLT", "item": "xbow_heavy",
 		"starter_profiles": [4, 5], "slot": 0, "key": "SHIFT + 1",
-		"stamina_cost": 27.0, "cooldown": 4.0, "duration": BOW_SHOT_SECONDS,
+		"stamina_cost": 27.0, "cooldown": 0.0, "duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
 		"sound": "pierce", "animation": "Bow_Belfry_Bolt", "full_body_strike": true,
 		"icon": "res://assets/ui/abilities/belfry_bolt.png",
@@ -1232,7 +1229,7 @@ const ABILITIES := [
 	{
 		"id": "silk_reprise", "name": "SILK REPRISE", "item": "sword_arming",
 		"starter_profiles": [0, 1], "slot": 0, "key": "SHIFT + 1",
-		"stamina_cost": 22.0, "cooldown": 2.8, "duration": 0.80,
+		"stamina_cost": 22.0, "cooldown": 0.0, "duration": 0.80,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "slash", "animation": "Sword_Silk_Reprise",
 		"icon": "res://assets/ui/abilities/silk_reprise.png",
@@ -1245,9 +1242,9 @@ const ABILITIES := [
 	{
 		"id": "meridian_fall", "name": "MERIDIAN FALL", "item": "sword_great",
 		"starter_profiles": [2], "slot": 0, "key": "SHIFT + 1",
-		"stamina_cost": 32.0, "cooldown": 3.8, "duration": 1.02,
+		"stamina_cost": 32.0, "cooldown": 0.0, "duration": 1.02,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true, "offhand_authored": true,
-		"strike_leap": {"at": 0.14, "speed": 3.2},
+		"strike_leap": 0.14,
 		"sound": "slam", "animation": "Sword_Meridian_Fall",
 		"icon": "res://assets/ui/abilities/meridian_fall.png",
 		"description": "Spring off the ground and bring the greatsword down across the front rank.",
@@ -1258,7 +1255,7 @@ const ABILITIES := [
 	{
 		"id": "amber_hew", "name": "AMBER HEW", "item": "axe_makeshift",
 		"starter_profiles": [5], "slot": 0, "key": "SHIFT + 1",
-		"stamina_cost": 27.0, "cooldown": 3.5, "duration": 0.96,
+		"stamina_cost": 27.0, "cooldown": 0.0, "duration": 0.96,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "slam", "animation": "Sword_Amber_Hew",
 		"icon": "res://assets/ui/abilities/amber_hew.png",
@@ -1270,7 +1267,7 @@ const ABILITIES := [
 	{
 		"id": "cairn_choir", "name": "CAIRN CHOIR", "item": "branch_heavy",
 		"starter_profiles": [3, 4], "slot": 0, "key": "SHIFT + 1",
-		"stamina_cost": 28.0, "cooldown": 3.9, "duration": 0.92,
+		"stamina_cost": 28.0, "cooldown": 0.0, "duration": 0.92,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true, "offhand_authored": true,
 		"sound": "slam", "animation": "Sword_Cairn_Choir",
 		"icon": "res://assets/ui/abilities/cairn_choir.png",
@@ -1282,7 +1279,7 @@ const ABILITIES := [
 	{
 		"id": "moth_stitch", "name": "MOTH STITCH", "item": "dagger_iron",
 		"starter_profiles": [0, 1, 2], "slot": 0, "key": "SHIFT + 1",
-		"stamina_cost": 16.0, "cooldown": 1.8, "duration": 0.44,
+		"stamina_cost": 16.0, "cooldown": 0.0, "duration": 0.44,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "stab", "animation": "Dagger_Moth_Stitch",
 		"icon": "res://assets/ui/abilities/moth_stitch.png",
@@ -1294,7 +1291,7 @@ const ABILITIES := [
 	{
 		"id": "reedwake", "name": "REEDWAKE", "item": "javelin_iron",
 		"starter_profiles": [6], "slot": 0, "key": "SHIFT + 1",
-		"stamina_cost": 23.0, "cooldown": 2.9, "duration": 0.68,
+		"stamina_cost": 23.0, "cooldown": 0.0, "duration": 0.68,
 		"travel_seconds": 0.18, "speed_scale": 1.65, "aim": true, "full_body_strike": true, "offhand_authored": true,
 		"sound": "lunge", "animation": "Sword_Reedwake",
 		"icon": "res://assets/ui/abilities/reedwake.png",
@@ -1306,7 +1303,7 @@ const ABILITIES := [
 	{
 		"id": "orrery_seed", "name": "ORRERY SEED", "item": "staff_fire",
 		"starter_profiles": [0, 1], "slot": 0, "key": "SHIFT + 1",
-		"stamina_cost": 31.0, "cooldown": 4.6, "duration": 0.86,
+		"stamina_cost": 31.0, "cooldown": 0.0, "duration": 0.86,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "fire", "animation": "Staff_Orrery_Seed",
 		"icon": "res://assets/ui/abilities/orrery_seed.png",
@@ -1318,7 +1315,7 @@ const ABILITIES := [
 	{
 		"id": "tidegate", "name": "TIDEGATE", "item": "shield_kite",
 		"starter_profiles": [0, 1, 2, 3], "slot": 1, "key": "SHIFT + 2",
-		"stamina_cost": 21.0, "cooldown": 3.3, "duration": 0.64,
+		"stamina_cost": 21.0, "cooldown": 0.0, "duration": 0.64,
 		"travel_seconds": 0.20, "speed_scale": 0.95, "aim": true, "full_body_strike": true,
 		"sound": "bash", "animation": "Shield_Tidegate",
 		"icon": "res://assets/ui/abilities/tidegate.png",
@@ -1703,7 +1700,7 @@ static func swings_an_axe(rig) -> bool:
 	return str(rig.swing_weapon_class("right")) == "axe"
 
 
-## The echo trinkets shorten every skill's cooldown.
+## Only actions with an authored cooldown can benefit from the echo stat.
 static func cooldown_scale(rig) -> float:
 	if not is_instance_valid(rig):
 		return 1.0

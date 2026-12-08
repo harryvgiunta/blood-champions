@@ -68,10 +68,10 @@ static func start_limp(visual: Node3D, fall: Vector3 = Vector3.ZERO,
 	simulator.name = "CorpseRagdoll"
 	skeleton.add_child(simulator)
 	var made: Array[PhysicalBone3D] = []
-	for entry in candidates:
-		var physical := _build_bone(entry)
+	for index in candidates:
+		var physical := _build_bone(skeleton, index)
 		simulator.add_child(physical)
-		physical.bone_name = str(entry[0])
+		physical.bone_name = skeleton.get_bone_name(index)
 		made.append(physical)
 	if made.is_empty():
 		simulator.queue_free()
@@ -349,18 +349,14 @@ static func _bind_bone(skin: Skin, bind: int, skeleton: Skeleton3D) -> int:
 ## (`upperarm_l` / `upper_arm_l` / `upper_fore_l`), so each limb accepts its
 ## authored variants. Fingers, jaws and robe cloth stay children of these
 ## physical bones and follow them limp.
-static func _candidates(skeleton: Skeleton3D) -> Array:
-	var out: Array = []
+static func _candidates(skeleton: Skeleton3D) -> PackedInt32Array:
+	var out := PackedInt32Array()
 	for index in skeleton.get_bone_count():
 		if out.size() >= MAX_BONES:
 			break
 		if not _is_candidate(skeleton, index):
 			continue
-		var bone_name := skeleton.get_bone_name(index)
-		var children := skeleton.get_bone_children(index)
-		var offset := skeleton.get_bone_pose(children[0]).origin
-		var half := offset.length() * 0.5
-		out.append([bone_name, index, offset, half])
+		out.append(index)
 	return out
 
 
@@ -370,7 +366,10 @@ static func _is_candidate(skeleton: Skeleton3D, index: int) -> bool:
 	var children := skeleton.get_bone_children(index)
 	if children.is_empty():
 		return false
-	return skeleton.get_bone_pose(children[0]).origin.length() >= 0.016
+	# A sever can leave a nonzero child offset beneath a collapsed parent.
+	var offset := skeleton.get_bone_pose(children[0]).origin
+	var world_basis := skeleton.global_basis * skeleton.get_bone_global_pose(index).basis
+	return offset.length() >= 0.016 and (world_basis * offset).length() >= 0.008
 
 
 static func _wanted(lower: String) -> bool:
@@ -463,18 +462,13 @@ static func _add_torso_shapes(simulator: PhysicalBoneSimulator3D,
 		if children.is_empty():
 			continue
 		var offset := skeleton.get_bone_pose(children[0]).origin
-		var half := offset.length() * 0.5
-		if half < 0.008:
+		var bone_world := skeleton.global_transform * skeleton.get_bone_global_pose(index)
+		if (bone_world.basis * offset).length() < 0.016:
 			continue
-		var radius := _radius_for(lower, half)
-		var capsule := CapsuleShape3D.new()
-		capsule.height = maxf(half * 2.0, radius * 2.0)
-		capsule.radius = radius
-		var collision := CollisionShape3D.new()
-		collision.shape = capsule
-		var body_pose := skeleton.get_global_transform() \
-			* skeleton.get_bone_global_pose(index) * _body_transform(offset, half)
-		collision.transform = root_pose.affine_inverse() * body_pose
+		var local_frame := _body_transform(offset, offset.length() * 0.5)
+		var world_frame := (bone_world * local_frame).orthonormalized()
+		var collision := _segment_capsule(lower, offset, bone_world.basis)
+		collision.transform = root_pose.affine_inverse() * world_frame * collision.transform
 		pelvis_body.add_child(collision)
 
 
@@ -491,26 +485,23 @@ static func _body_transform(offset: Vector3, half: float) -> Transform3D:
 	return Transform3D(basis, basis * Vector3(0.0, 0.0, -half))
 
 
-static func _build_bone(entry: Array) -> PhysicalBone3D:
-	var bone_name := str(entry[0])
+## Physics integrates a rigid, unit-scale frame in world metres. body_offset is
+## the full affine mapping from the (possibly scaled) skinned bone to that frame:
+## the simulator multiplies by its inverse when it writes the bone back. If the
+## offset contains just a rotation, the first physics tick loses the fit/rank
+## scale, and the same mistake gets baked permanently at settle.
+static func _build_bone(skeleton: Skeleton3D, index: int) -> PhysicalBone3D:
+	var bone_name := skeleton.get_bone_name(index)
 	var lower := bone_name.to_lower()
-	var offset: Vector3 = entry[2]
-	var half: float = entry[3]
-	var radius := _radius_for(lower, half)
-	var capsule := CapsuleShape3D.new()
-	capsule.height = maxf(half * 2.0, radius * 2.0)
-	capsule.radius = radius
-	var collision := CollisionShape3D.new()
-	collision.shape = capsule
-	collision.transform = Transform3D(
-		Basis(Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0),
-			Vector3(0.0, -1.0, 0.0)), Vector3.ZERO)
+	var offset := skeleton.get_bone_pose(skeleton.get_bone_children(index)[0]).origin
+	var bone_world := skeleton.global_transform * skeleton.get_bone_global_pose(index)
+	var body_offset := _body_transform(offset, offset.length() * 0.5)
+	body_offset.basis = bone_world.basis.inverse() * (bone_world.basis * body_offset.basis).orthonormalized()
 	var physical := PhysicalBone3D.new()
 	physical.name = "CorpseBone_" + bone_name
-	physical.add_child(collision)
-	physical.body_offset = _body_transform(offset, half)
-	physical.joint_offset = Transform3D(Basis.IDENTITY,
-		Vector3(0.0, 0.0, half))
+	physical.add_child(_segment_capsule(lower, offset, bone_world.basis))
+	physical.body_offset = body_offset
+	physical.joint_offset = Transform3D(Basis.IDENTITY, body_offset.affine_inverse().origin)
 	# Layer 0: a corpse never blocks a ranger, arrow or another mob. Mask 1:
 	# it still collides with the terrain that catches it.
 	physical.collision_layer = 0
@@ -522,6 +513,20 @@ static func _build_bone(entry: Array) -> PhysicalBone3D:
 	physical.angular_damp_mode = PhysicalBone3D.DAMP_MODE_REPLACE
 	physical.angular_damp = 0.25
 	return physical
+
+
+static func _segment_capsule(lower: String, offset: Vector3, bone_basis: Basis) -> CollisionShape3D:
+	var length_m := (bone_basis * offset).length()
+	var size_ratio := length_m / offset.length()
+	var radius := _radius_for(lower, offset.length() * 0.5) * size_ratio
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = radius
+	capsule.height = maxf(length_m, radius * 2.0)
+	var collision := CollisionShape3D.new()
+	collision.shape = capsule
+	# body_offset looks down -Z; the capsule's long axis is Y.
+	collision.transform = Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3.ZERO)
+	return collision
 
 
 static func _poll(simulator: PhysicalBoneSimulator3D, skeleton: Skeleton3D,
@@ -560,21 +565,18 @@ static func _on_poll(timer: Timer, simulator: PhysicalBoneSimulator3D,
 ## Bakes the rigid bodies' last world pose into the skeleton, then retires them.
 ## Without the bake the renderer would snap back to the paused animation pose.
 static func _freeze(simulator: PhysicalBoneSimulator3D, skeleton: Skeleton3D) -> void:
-	var targets := {}
+	var into_rig := skeleton.global_transform.affine_inverse()
+	# Children were constructed in skeleton order, as in the live modifier.
+	# Applying globals parent-first also updates the nonphysical spine/shoulder
+	# links between the pelvis and the arms before a local pose is computed.
 	for child in simulator.get_children():
 		if child is PhysicalBone3D:
 			var physical := child as PhysicalBone3D
 			var bone_id := physical.get_bone_id()
 			if bone_id < 0:
 				continue
-			targets[bone_id] = skeleton.get_global_transform().affine_inverse() \
-				* (physical.global_transform * physical.body_offset.affine_inverse())
-	for bone_id in targets.keys():
-		var parent := skeleton.get_bone_parent(bone_id)
-		var parent_pose := Transform3D.IDENTITY
-		if parent >= 0:
-			parent_pose = targets.get(parent, skeleton.get_bone_global_pose(parent))
-		skeleton.set_bone_pose(bone_id, parent_pose.affine_inverse() * targets[bone_id])
+			skeleton.set_bone_global_pose(bone_id, into_rig * physical.global_transform \
+				* physical.body_offset.affine_inverse())
 	skeleton.force_update_all_bone_transforms()
 	simulator.physical_bones_stop_simulation()
 	skeleton.set_meta("corpse_limp_pose", true)

@@ -219,19 +219,20 @@ func _check_catalogues() -> void:
 		check(int(player.engine.stacks_of(inert)) == 1, "and the engine holds the stack")
 		check(str(forced.get("message", "")).contains("forced"), "the line says it was forced")
 
-	# Weapons: opened on the player's own ledger, and worn in the hand the piece's
-	# class belongs to.
+	# Grants use the raised set even when the new weapon has another family.
 	check(Weapons.has("sword_short"), "the shortsword is in the armory")
 	check(not meta.is_unlocked("sword_short"), "and starts locked")
+	var stowed_id := str(player.weapon_ids[1 - player.active_set])
 	var steel: Dictionary = run.admin_give_weapon(1, "sword_short")
 	check(bool(steel.get("ok", false)), "the console opens and wears a weapon: %s"
 		% str(steel.get("message", "")))
 	check(meta.is_unlocked("sword_short"), "the piece is open on the player's ledger")
-	check(str(player.melee_id) == "sword_short", "the run carries it in the melee hand")
+	check(player.active_weapon_id() == "sword_short", "the granted sword replaces the weapon in hand")
 	check(str(body.rig.weapon) != "bow", "and the body is holding steel")
 	var bow: Dictionary = run.admin_give_weapon(1, "bow_short")
 	check(bool(bow.get("ok", false)), "a bow opens too")
-	check(str(player.ranged_id) == "bow_short", "and takes the ranged hand")
+	check(player.active_weapon_id() == "bow_short" and player.weapon_ids[1 - player.active_set] == stowed_id,
+		"the granted bow replaces that same sword and leaves the stowed set intact")
 	check(str(body.rig.weapon) == "bow", "which puts the bow back in the body's hands")
 	check(meta.is_unlocked("bow_short"), "the bow is open as well")
 
@@ -311,6 +312,13 @@ func _check_travel() -> void:
 		"level 3 is back on the first island (%d/%d)" % [int(run.level), int(run.stage_index)])
 	var boss: Dictionary = run.admin_goto_level(10)
 	check(int(run.level) == 10 and bool(run.boss_level), "level 10 opens a boss")
+	run._enter_level(10, 0, "arena", {}, true, null)
+	check(not run._queue.is_empty() and run._live_mobs() == 0, "the pit boss has not arrived yet")
+	var bank := int(meta.keys)
+	check(bool(run.admin_kill_all().ok), "the arena clear handles a still-inbound boss")
+	run.tick(0.05)
+	check(run.level_cleared and meta.keys == bank + 3 and not run._owed_chests.is_empty(),
+		"even a pre-arrival clear pays through the actual boss and leaves a hoard")
 	var town: Dictionary = run.admin_goto_town()
 	check(bool(town.get("ok", false)), "the console walks the party home")
 	check(not run.is_running(), "the run closes")

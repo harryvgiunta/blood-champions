@@ -14,9 +14,11 @@ signal defeated(enemy: Node3D, reward: int)
 signal attacked(attacker: CharacterBody3D, amount: float, victim: Node3D)
 signal arrow_fired(origin: Vector3, direction: Vector3, speed: float, damage: float)
 signal sign_performed(definition: Dictionary, cue: String, index: int, heading: Vector3, aim: Vector3)
+signal sign_contact(id: String, event: String, index: int, at: Vector3, normal: Vector3)
 signal spell_released(spell: Node3D)
 signal died(clone)
 signal struck(target, amount: float, position: Vector3, outcome)
+signal overhead_landed
 
 const Archer = preload("res://scripts/archer.gd")
 const Combat = preload("res://scripts/combat.gd")
@@ -37,9 +39,11 @@ const MobWander = preload("res://scripts/mob_wander.gd")
 const MobLod = preload("res://scripts/mob_lod.gd")
 const CloneAi = preload("res://scripts/clone_ai.gd")
 const AbilityRunner = preload("res://scripts/ability_runner.gd")
+const AirJump = preload("res://scripts/warband/air_jump_state.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const AbilitySignatures = preload("res://scripts/ability_signatures.gd")
+const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 const SpellProjectile = preload("res://scripts/spell_projectile.gd")
 const StaffInk = preload("res://scripts/staff_ink.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
@@ -146,10 +150,10 @@ var ai_tier := -1
 var _ai: Dictionary = CloneAi.profile(CloneAi.DEFAULT_TIER)
 ## The item skill this body rolled for itself when its kit was issued (empty
 ## below `Medium`, where the tier performs nothing), and the runner that owns the
-## beat: the cooldown, the stamina, the committed pose and the cue clock.
+## beat: the stamina, the committed pose and the cue clock.
 var ability_id := ""
 var ability
-## The brain's own wait between performances, beside the skill's cooldown.
+## The brain's own wait between attempts, not a skill cooldown.
 var _cast_wait := 0.0
 ## Seconds left on a decided performance: while it runs the hands keep off the
 ## blade so the stance the skill needs can arrive.
@@ -169,6 +173,9 @@ var last_hitter := -1
 var stamina := Stamina.MAX
 var state := "IDLE"
 var targets: Array = []
+## The director owns the wave roster. Its order survives the frontier's
+## awareness radius and leash, but doesn't grant a usable shot through rock.
+var wave_pursuit := false
 var fallback_target
 var home := Vector3.ZERO
 var aggro_range := 30.0
@@ -207,6 +214,8 @@ var _move_speed := 0.0
 var _facing_intent := Vector3.ZERO
 var _achieved_velocity := Vector3.ZERO
 var _guard_push := Vector3.ZERO
+var _strike_flight := false
+var _strike_support := KinematicCollision3D.new()
 var _net_grounded := true
 var _net_position := Vector3.ZERO
 var _received_pose := false
@@ -218,7 +227,7 @@ var _collider: CollisionShape3D
 var _rank_size := 1.0
 var _rank_pace := 1.0
 var _rank_power := 1.0
-var _rite_left := 0.0
+var _rite_held := false
 var _shape: CapsuleShape3D
 var _query := PhysicsRayQueryParameters3D.new()
 var _floor_query := PhysicsRayQueryParameters3D.new()
@@ -288,6 +297,7 @@ func _ready() -> void:
 	add_child(ability)
 	ability.setup(self, rig, combat, 5.8)
 	ability.cue.connect(_on_ability_cue)
+	ability.activated.connect(_on_ability_activated)
 	var cover := CoverMovement.new()
 	add_child(cover)
 	cover.setup(self,_collider)
@@ -318,27 +328,24 @@ func rank_tag_height() -> float:
 	return RankBody.tag_height(self, _collider, head_hitbox_center(), head_hit_profile().y)
 
 
-func hold_elite_rite(seconds: float) -> void:
-	if replica or not authoritative or not alive:
+func hold_elite_rite(active: bool) -> void:
+	if replica or not authoritative or not alive or active == _rite_held:
 		return
-	if seconds <= 0.0:
-		if _rite_left > 0.0:
-			_set_rite_stance(false)
-			if state == "RITE":
-				_enter_state("CIRCLE")
-		_rite_left = 0.0
+	if not active:
+		_rite_held = false
+		_set_rite_stance(false)
+		if state == "RITE": _enter_state("CIRCLE")
 		return
-	if _rite_left <= 0.0:
-		if state not in ["CIRCLE", "IDLE", "RETURN", "GUARD"] or combat.stagger_time > 0.0:
-			return
-		# A ready-state decision can precede a numbered shot/sweep by one tick.
-		# Disarm it before handing the feet to the external windup.
-		_swing_pending = false
-		combat.stop()
-		dodge.reset()
-		_enter_state("RITE")
-		_set_rite_stance(true)
-	_rite_left = seconds
+	if state not in ["CIRCLE", "IDLE", "RETURN", "GUARD"] or combat.stagger_time > 0.0:
+		return
+	# A ready-state decision can precede a numbered shot/sweep by one tick.
+	# Disarm it before handing the feet to the external windup.
+	_swing_pending = false
+	combat.stop()
+	dodge.reset()
+	_rite_held = true
+	_enter_state("RITE")
+	_set_rite_stance(true)
 	_move_intent = Vector3.ZERO
 	_move_speed = 0.0
 	velocity.x = 0.0
@@ -351,21 +358,14 @@ func _set_rite_stance(active: bool) -> void:
 
 
 func _step_rite_hold(delta: float) -> bool:
-	if _rite_left <= 0.0:
+	if not _rite_held:
 		return false
 	if combat.stagger_time > 0.0:
 		_enter_state("STAGGER")
 		_set_rite_stance(false)
 		combat.advance(delta)
-	elif state == "STAGGER":
-		_enter_state("RITE")
-		_set_rite_stance(true)
 	_state_time += delta
 	_apply_motion(delta, _facing_intent)
-	if _rite_left <= delta:
-		hold_elite_rite(0.0)
-	else:
-		_rite_left -= delta
 	return true
 
 
@@ -398,6 +398,7 @@ func configure(id: int, next_depth: int, is_authoritative: bool, mode: String = 
 	_death_handled = false
 	_impact_force = Vector3.ZERO
 	_swing_pending = false
+	_strike_flight = false
 	_swing_count = 0
 	_reset_footwork()
 	_target = null
@@ -465,6 +466,7 @@ func spawn_at(point: Vector3, facing: Vector3 = Vector3.ZERO) -> void:
 	_death_handled = false
 	_impact_force = Vector3.ZERO
 	_swing_pending = false
+	_strike_flight = false
 	_swing_count = 0
 	_reset_footwork()
 	_threat_clock = 0.0
@@ -632,7 +634,7 @@ func _present_distance(nearest: float) -> float:
 ## keep running, and one parked mid-air would hang there. A replica runs no AI
 ## at all, so it parks on distance alone.
 func _may_sleep() -> bool:
-	return not _senses.aggressive() and is_on_floor()
+	return not (wave_pursuit and hunting()) and not _senses.aggressive() and is_on_floor()
 
 
 ## Parked: the clone keeps its loadout, health, patrol and corpse, and loses its
@@ -690,7 +692,9 @@ func apply_difficulty(life: float, _rate: float = 1.0) -> void:
 ## that hands it a quarry seats it in the roster the brain walks and wakes the
 ## body: from there the chase, the guard and the swing are the brain's own.
 func hunt(target: Node3D) -> void:
-	if not alive or not is_instance_valid(target) or target.get("alive") == false:
+	if replica or not authoritative or not alive or not _target_alive(target):
+		return
+	if wave_pursuit and not targets.has(target):
 		return
 	mob_wake()
 	fallback_target = target
@@ -818,9 +822,11 @@ func _physics_process(delta: float) -> void:
 		return
 	var nearest := _nearest_ranger()
 	_cull_presentation(_present_distance(nearest))
-	var budget := _lod.slice(nearest, delta, not _senses.aggressive())
-	if is_finite(nearest) and nearest >= MobLod.DORMANT_DISTANCE:
+	var ordered := wave_pursuit and not targets.is_empty()
+	if not ordered and is_finite(nearest) and nearest >= MobLod.DORMANT_DISTANCE:
 		return
+	var budget := _lod.slice(minf(nearest, MobLod.DORMANT_DISTANCE - 1.0) if ordered else nearest,
+		delta, not ordered and not _senses.aggressive())
 	dodge.advance(delta,is_on_floor())
 	if budget > 0.0:
 		_step_ai(budget,targets)
@@ -852,7 +858,9 @@ func _step_ai(delta: float, candidates: Array) -> void:
 	# A body with no skill has nothing for the runner to clock: `advance` rebuilds
 	# the grant row every tick, and a pit of eight of them is eight rows a frame
 	# spent on a bar nobody will press.
-	if not ability_id.is_empty():
+	# A jumping strike advances beside its actual capsule each physics frame,
+	# not in banked AI slices. The rest of the brain keeps its own budget.
+	if not ability_id.is_empty() and not ability.active_definition.has("strike_leap"):
 		ability.advance(delta)
 	_cast_wait = maxf(0.0,_cast_wait - delta)
 	if _cast_intent > 0.0:
@@ -886,6 +894,8 @@ func _step_ai(delta: float, candidates: Array) -> void:
 	_move_intent = Vector3.ZERO
 	_move_speed = 0.0
 	if not _engaged(_target):
+		if wave_pursuit and rig.phase in ["DRAWING", "HOLDING"]:
+			rig.cancel_draw()
 		_target = null
 		if combat.blocking:
 			combat.stop_block()
@@ -899,6 +909,9 @@ func _step_ai(delta: float, candidates: Array) -> void:
 			_move_speed = _pace(4.2 if outside else 2.6)
 		_facing_intent = _move_intent
 		return
+	if wave_pursuit and combat.stagger_time > 0.0:
+		_enter_state("STAGGER")
+		return
 	var to_target: Vector3 = _target.global_position - global_position
 	to_target.y = 0.0
 	var distance := to_target.length()
@@ -907,6 +920,8 @@ func _step_ai(delta: float, candidates: Array) -> void:
 		combat.set_aim(_aim_point(_target,distance))
 	_facing_intent = direction
 	var threat: bool = _target_attacking(_target) and distance <= float(rig.melee_reach("right")) + 0.9
+	if threat and wave_pursuit:
+		threat = _wave_melee_lane(_target, float(rig.melee_reach("right")) + 0.9)
 	if not threat:
 		_guard_answered_swing = false
 		_step_answered_swing = false
@@ -944,8 +959,9 @@ func _step_ai(delta: float, candidates: Array) -> void:
 		_committed_footwork()
 		_enter_state("STRIKE" if _swing_pending else "RECOVER")
 		return
-	var want_bow := distance > BLADE_RANGE
-	if _try_ability(distance):
+	var fight_gap: float = global_position.distance_to(_target.global_position) if wave_pursuit else distance
+	var want_bow: bool = fight_gap > BLADE_RANGE and (not wave_pursuit or not combat.quiver_empty())
+	if _try_ability(fight_gap):
 		_enter_state("CAST")
 		_move_intent = Vector3.ZERO
 		_move_speed = 0.0
@@ -996,15 +1012,30 @@ func _apply_motion(delta: float, facing_direction: Vector3) -> void:
 		var control := 26.0 if is_on_floor() else 8.0
 		velocity.x = move_toward(velocity.x,desired.x,control * delta)
 		velocity.z = move_toward(velocity.z,desired.z,control * delta)
-	if is_on_floor() and velocity.y <= 0.0:
+	var cast_speed := 0.0
+	if ability.active and ability.active_definition.has("strike_leap"):
+		cast_speed = ability.advance_with_lift(delta)
+	var lift: float = combat.strike_lift(cast_speed, delta, not dodge.active and not _rite_held \
+		and combat.stagger_time <= 0.0, _strike_support)
+	if lift > 0.0:
+		velocity.y = lift
+		_strike_flight = true
+	elif is_on_floor() and velocity.y <= 0.0:
 		velocity.y = 0.0
 	elif not is_on_floor():
-		velocity.y -= 18.0 * delta
+		velocity.y -= (AirJump.STRIKE_GRAVITY if _strike_flight else 18.0) * delta
 	if facing_direction.length_squared() > 0.0001:
 		basis = Basis(Vector3.UP,lerp_angle(rotation.y,atan2(-facing_direction.x,-facing_direction.z),
 			minf(delta * 10.0 * float(_ai.turn),1.0)))
 	var before := global_position
-	MobLod.move(self)
+	var was_grounded := is_on_floor()
+	if _strike_flight:
+		move_and_slide() # A stationary AI normally skips a floor move; takeoff cannot.
+	else:
+		MobLod.move(self)
+	combat.after_strike_move(_strike_flight, not was_grounded and is_on_floor())
+	if is_on_floor():
+		_strike_flight = false
 	position.x = clampf(position.x,-bounds,bounds)
 	position.z = clampf(position.z,-bounds,bounds)
 	_achieved_velocity = (global_position - before) / maxf(delta,0.0001)
@@ -1047,12 +1078,24 @@ func _pace(base: float) -> float:
 	return base * float(_ai.speed) * _rank_pace
 
 
+func _run_to_quarry(direction: Vector3) -> void:
+	_move_intent = _steer(direction, _target.global_position)
+	_move_speed = _pace(5.8)
+
+
 ## The bow is a walking weapon here: the clone closes the gap between shots
 ## instead of orbiting at range, and only plants its feet while the string is
 ## drawn. A ranger who holds a corridor cannot be circled forever.
 func _bow_step(distance: float, direction: Vector3) -> void:
+	if wave_pursuit and rig.phase == "READY":
+		# The tier's old engagement range is still its shooting range. Beyond
+		# that, or with either eyes or arrow rest behind cover, run to a lane.
+		if global_position.distance_to(_target.global_position) > aggro_range * float(_ai.sight) \
+				or not _has_sight(_target) or not _clear_shot_from(rig.get_arrow_origin(), _target):
+			_run_to_quarry(direction)
+			return
 	if distance < BOW_MIN_RANGE:
-		_move_intent = -direction
+		_move_intent = _steer(-direction)
 		_move_speed = _pace(5.4)
 	elif rig.draw_amount > 0.0 or rig.phase in ["DRAWING","HOLDING"]:
 		var tangent := Vector3(-direction.z,0.0,direction.x) * 0.35
@@ -1061,9 +1104,9 @@ func _bow_step(distance: float, direction: Vector3) -> void:
 		_move_intent = _steer(tangent)
 		_move_speed = _pace(1.4)
 	else:
-		_move_intent = _steer(direction)
+		_move_intent = _steer(direction, _target.global_position)
 		_move_speed = _pace(4.6)
-	if combat.can_draw() and _cast_intent <= 0.0 and _has_sight(_target):
+	if combat.can_draw() and _cast_intent <= 0.0 and (wave_pursuit or _has_sight(_target)):
 		combat.begin_draw()
 	elif rig.draw_amount >= 0.92 and rig.phase in ["DRAWING","HOLDING"]:
 		combat.release_draw()
@@ -1071,14 +1114,13 @@ func _bow_step(distance: float, direction: Vector3) -> void:
 
 func _blade_step(distance: float, direction: Vector3) -> void:
 	var reach: float = rig.melee_reach("right")
-	if distance > reach * 0.80:
-		_move_intent = _steer(direction)
-		_move_speed = _pace(5.8)
+	if distance > reach * 0.80 or (wave_pursuit and not _wave_melee_lane(_target, reach * 0.80)):
+		_run_to_quarry(direction)
 	else:
 		var tangent := Vector3(-direction.z,0.0,direction.x) * 0.55
 		if clone_id % 2 != 0:
 			tangent = -tangent
-		_move_intent = tangent
+		_move_intent = _steer(tangent) * tangent.length()
 		_move_speed = _pace(2.6)
 		if _attack_cooldown <= 0.0 and _cast_intent <= 0.0 \
 				and combat.attack_progress >= 0.999 and not combat.blocking \
@@ -1138,7 +1180,9 @@ func _resolve_melee() -> void:
 	if not _target_alive(victim):
 		return
 	var to_target: Vector3 = victim.global_position - global_position
-	if absf(to_target.y) >= _shape.height or not _has_sight(victim):
+	if wave_pursuit and (not targets.has(victim) or not _wave_melee_lane(victim, float(rig.melee_reach("right")) + 0.45)):
+		return
+	if not wave_pursuit and (absf(to_target.y) >= _shape.height or not _has_sight(victim)):
 		return
 	to_target.y = 0.0
 	if to_target.length() > rig.melee_reach("right") + 0.45:
@@ -1174,7 +1218,7 @@ func _outgoing_scale() -> float:
 
 # --- the skill it rolled ---------------------------------------------------
 #
-# `AbilityRunner` owns *when*: the cooldown, the stamina, the committed pose, the
+# `AbilityRunner` owns *when*: the stamina, the committed pose, the
 # rig's own clip and the cue clock. This body owns *what a beat does*, exactly as
 # `WarbandAbilities` does for a ranger - but with the pit's targets and the pit's
 # roads. A blade beat is announced through `attacked`, so the ranger's guard,
@@ -1195,7 +1239,14 @@ func _try_ability(distance: float) -> bool:
 	var definition := AbilityRules.by_id(ability_id)
 	if definition.is_empty() or distance > _cast_reach(definition):
 		return false
-	if not _has_sight(_target):
+	var kind := str(definition.get("effect", {}).get("kind", ""))
+	if wave_pursuit and kind in ["melee_arc", "melee_ring", "melee_wave"]:
+		if not _wave_melee_lane(_target, _cast_reach(definition)):
+			return false
+	elif not _has_sight(_target):
+		return false
+	if wave_pursuit and kind in ["barrage", "volley", "piercing_shot"] and rig.weapon == "bow" \
+			and not _clear_shot_from(rig.get_arrow_origin(), _target):
 		return false
 	var slot := _cast_slot()
 	if slot < 0:
@@ -1205,9 +1256,7 @@ func _try_ability(distance: float) -> bool:
 		return false
 	if combat.blocking:
 		return false
-	# A skill still on its own clock is not worth a stance: the reserve below holds
-	# the blade still, and a spent piece would park the fight for its whole
-	# cooldown. Wait out what is left of it and swing in the meantime.
+	# Only free skills can have a timer. Don't reserve a stance to wait for one.
 	if slot < ability.cooldowns.size() and float(ability.cooldowns[slot]) > 0.0:
 		_cast_wait = minf(3.0, float(ability.cooldowns[slot]))
 		return false
@@ -1253,6 +1302,11 @@ func _cast_slot() -> int:
 	return -1
 
 
+func _on_ability_activated(id: String, definition: Dictionary) -> void:
+	if authoritative and not replica and AbilityRules.type_of(definition) != AbilityRules.TYPE_BOW:
+		ActionInk.prepare(_fx_parent(), rig, id, ability, ability.direction)
+
+
 ## One performed beat, resolved from the definition the runner is holding so a
 ## hand swapped mid-skill can never leave the wrong effect behind.
 func _on_ability_cue(id: String, cue: String, index: int) -> void:
@@ -1269,17 +1323,22 @@ func _on_ability_cue(id: String, cue: String, index: int) -> void:
 	if str(effect.get("kind", "")) == "projectile":
 		_cast_spell(definition, aim)
 		return
-	if str(effect.get("kind", "")) in ["barrage", "volley", "piercing_shot"] and rig.weapon == "bow":
+	var bow := str(effect.get("kind", "")) in ["barrage", "volley", "piercing_shot"]
+	if bow:
+		if rig.weapon != "bow": return
 		rig.aim_at(aim)
 		rig.refresh_bow_pose()
-	AbilitySignatures.cue(_fx_parent(), rig, definition, cue, index,
-		_cast_forward(), aim)
-	sign_performed.emit(definition, cue, index, _cast_forward(), aim)
+		if index == 0: ActionInk.prepare(_fx_parent(), rig, id, ability, ability.direction)
+	var heading := _cast_forward()
+	if bow: heading = rig.get_arrow_origin().direction_to(aim)
+	if not AbilitySignatures.folded_bow(definition, index) and AbilitySignatures.cue(
+			_fx_parent(), rig, definition, cue, index, heading, aim):
+		sign_performed.emit(definition, cue, index, heading, aim)
 	match str(effect.get("kind", "")):
 		"barrage", "volley", "piercing_shot":
 			_cast_arrows(definition, index)
 		"melee_arc", "melee_ring":
-			_cast_blade(definition, cue)
+			_cast_blade(definition, cue, index)
 		"melee_wave":
 			_cast_wave(definition, cue, index)
 
@@ -1314,7 +1373,7 @@ func _cast_damage(definition: Dictionary) -> float:
 
 ## A blade beat: an arc in front or a ring around, whoever the roster has inside
 ## it. The wind-up and the dash are presentation - the ring and the thrust cut.
-func _cast_blade(definition: Dictionary, cue: String) -> void:
+func _cast_blade(definition: Dictionary, cue: String, index: int) -> void:
 	if cue == "wind" or cue == "dash":
 		return
 	var effect: Dictionary = definition.get("effect", {})
@@ -1322,8 +1381,20 @@ func _cast_blade(definition: Dictionary, cue: String) -> void:
 	var arc := float(effect.get("arc_degrees", 360.0))
 	var ring := str(effect.get("kind", "")) == "melee_ring" or arc >= 359.0
 	var damage := _cast_damage(definition)
+	var id := str(definition.id)
+	var event := AbilitySignatures.contact_event(id, index)
 	for victim in _beat_victims(global_position, radius, arc, ring):
-		_land_beat(victim, damage)
+		var contact := Callable()
+		if not event.is_empty() and event != "boss_contact": # No camera rides a clone.
+			var at: Vector3 = victim.get_aim_position() if victim.has_method("get_aim_position") else victim.global_position
+			contact = _show_blade_contact.bind(id, event, index, at, at.direction_to(global_position + Vector3.UP * 0.95))
+		_land_beat(victim, damage, contact)
+
+
+func _show_blade_contact(id: String, event: String, index: int, at: Vector3, normal: Vector3) -> void:
+	var edge: Vector3 = rig.get_blade_tip("right") if id in ["executioner","amber_hew"] else Vector3.INF
+	ActionInk.impact(_fx_parent(), id, at, normal, event, 1.0, false, index, edge)
+	sign_contact.emit(id, event, index, at, normal)
 
 
 ## The reach of a ground beat. The definition authors the shape, but a skill is
@@ -1401,8 +1472,10 @@ func _cast_spell(definition: Dictionary, aim: Vector3) -> void:
 	if is_instance_valid(rig.active_shield):
 		excluded.append(rig.active_shield.get_rid())
 	var ray := SpellProjectile.cast_ray(self, aim, excluded, mask)
+	ActionInk.cancel_load(rig, str(definition.id))
 	StaffInk.release(_fx_parent(), rig, str(definition.id), ray.at, ray.direction)
 	var spell := SpellProjectile.new()
+	spell.performance_id = str(definition.id)
 	spell.kind = str(effect.get("projectile", "fireball"))
 	spell.hit_mask = mask
 	spell.shooter = self
@@ -1426,7 +1499,7 @@ func _on_clone_spell_detonated(centre: Vector3, _direction: Vector3, spell) -> v
 	var damage := float(spell.get_meta("clone_blast_damage", 0.0))
 	if radius <= 0.0 or damage <= 0.0:
 		return
-	for victim in _beat_victims(centre, radius, 360.0, true, spell._victims):
+	for victim in _beat_victims(centre, radius, 360.0, true, spell._victims, false):
 		_land_beat(victim, damage)
 
 
@@ -1434,7 +1507,7 @@ func _on_clone_spell_detonated(centre: Vector3, _direction: Vector3, spell) -> v
 ## shape around `centre`. A beat is a swing's cousin, so it reads the same roster
 ## the blade does instead of sweeping the world for bodies it never engaged.
 func _beat_victims(centre: Vector3, radius: float, arc: float, ring: bool,
-		already_contacted: Dictionary = {}) -> Array:
+		already_contacted: Dictionary = {}, melee := true) -> Array:
 	var out: Array = []
 	var seen := {}
 	var forward := _cast_forward()
@@ -1452,6 +1525,8 @@ func _beat_victims(centre: Vector3, radius: float, arc: float, ring: bool,
 		offset.y = 0.0
 		if offset.length() > radius:
 			continue
+		if wave_pursuit and melee and not _wave_melee_lane(candidate, radius):
+			continue
 		if not ring and half < PI - 0.01 and offset.length_squared() > 0.0001:
 			if absf(atan2(offset.dot(right),offset.dot(forward))) > half:
 				continue
@@ -1463,17 +1538,30 @@ func _beat_victims(centre: Vector3, radius: float, arc: float, ring: bool,
 ## Put one beat's damage on one body, down the road this clone already uses: the
 ## frontier and the pit resolve the live ranger's guard and armour from `attacked`,
 ## the delve's direct mode strikes the actor and reports through `struck`.
-func _land_beat(victim, damage: float) -> void:
+func _land_beat(victim, damage: float, contact: Callable = Callable()) -> void:
 	if damage <= 0.0 or not _target_alive(victim):
 		return
 	if attack_mode == "scene":
+		# Practice and frontier scenes can still refuse the target (e.g. an
+		# intervening wall). Don't treat emitting a request as a booked hit.
+		var witness := Callable()
+		if contact.is_valid() and victim.has_signal("struck_by"):
+			witness = contact.unbind(1)
+			victim.connect("struck_by", witness, CONNECT_ONE_SHOT)
 		attacked.emit(self, damage, victim)
+		if witness.is_valid() and is_instance_valid(victim) and victim.is_connected("struck_by", witness):
+			victim.disconnect("struck_by", witness)
 		return
 	var outcome := Combat.DEFENSE_NONE
+	var resolved := true
 	if victim.has_method("receive_melee"):
 		outcome = int(victim.receive_melee(damage, combat.source_id, global_position, false))
 	elif victim.has_method("take_damage"):
 		victim.take_damage(damage, combat.source_id)
+	else:
+		resolved = false
+	if resolved and contact.is_valid():
+		contact.call()
 	struck.emit(victim, damage, global_position, outcome)
 
 
@@ -1547,7 +1635,7 @@ func stagger(seconds: float) -> void:
 	if not alive:
 		return
 	mob_wake()
-	if _rite_left > 0.0:
+	if _rite_held:
 		_enter_state("STAGGER")
 		_set_rite_stance(false)
 	_swing_pending = false
@@ -1616,7 +1704,7 @@ func apply_snapshot(snapshot_state: Dictionary, tick: int = -1) -> void:
 	alive = living
 	var was_planting := state == "RITE"
 	state = str(snapshot_state.get("state",snapshot_state.get("s",state)))
-	if was_planting != (state == "RITE"):
+	if alive and was_planting != (state == "RITE"):
 		_set_rite_stance(state == "RITE")
 	_state_time = float(snapshot_state.get("time",snapshot_state.get("t",_state_time)))
 	var weapon := str(snapshot_state.get("weapon",""))
@@ -1632,6 +1720,7 @@ func apply_snapshot(snapshot_state: Dictionary, tick: int = -1) -> void:
 			rig.cut_locomotion()
 		rig.receive_locomotion(next_velocity,_net_grounded)
 		rig.apply_animation_state(snapshot_state.anim)
+		AbilitySignatures.observe_pose(_fx_parent(), rig, tick)
 	if had_pose and previous_health - health > 0.01:
 		BloodFx.wound(self,blood_rig(),get_aim_position(),previous_health - health,
 			false,health <= 0.0,blood_scale())
@@ -1655,7 +1744,13 @@ func _die(announce: bool) -> void:
 	if _death_handled:
 		return
 	_death_handled = true
-	hold_elite_rite(0.0)
+	# Preserve the frame that was struck, before the rite, guard, swing and
+	# ability cancellations request a return to ready. A parked replica also
+	# needs to show its corpse when the camera returns; dead rigs don't LOD.
+	if is_instance_valid(rig):
+		rig.enter_corpse_pose()
+	mob_wake()
+	hold_elite_rite(false)
 	alive = false
 	_enter_state("DEAD")
 	_swing_pending = false
@@ -1668,23 +1763,16 @@ func _die(announce: bool) -> void:
 	combat.stop()
 	ability.cancel()
 	dodge.reset()
-	if is_instance_valid(rig):
-		rig.set_step(-1.0,Vector3.FORWARD)
-		rig.set_hit_react(0.0)
-		# Stop the Archer's physics-clock animation and hide its loose props
-		# before its skeleton is handed to the ragdoll; snapshots only mirror
-		# state on dead replicas.
-		rig.enter_corpse_pose()
 	var limp = CorpsePhysics.start_limp(_body, fall_dir) if is_instance_valid(_body) else null
 	var fall: Tween
 	if limp != null:
 		fall = create_tween()
 		fall.tween_interval(0.5)
-		CorpseHold.append(fall,self,_body)
+		CorpseHold.append(fall,self)
 	elif is_instance_valid(_body):
 		fall = create_tween()
 		fall.tween_property(_body,"rotation:z",PI * 0.47,0.5)
-		CorpseHold.append(fall,self,_body)
+		CorpseHold.append(fall,self)
 	if announce:
 		defeated.emit(self,GOLD)
 		died.emit(self)
@@ -1708,6 +1796,8 @@ func _nearest(candidates: Array):
 func _within_aggro(candidate) -> bool:
 	if not is_instance_valid(candidate):
 		return false
+	if wave_pursuit:
+		return targets.has(candidate)
 	# A landed blow is a fight the clone cannot lose by distance: it walks the
 	# whole way to whoever hit it, past the aggro range and past its leash.
 	if _senses.aggressive() and candidate == _senses.target:
@@ -1725,14 +1815,11 @@ func _engaged(candidate) -> bool:
 
 
 func _target_alive(candidate) -> bool:
-	if not is_instance_valid(candidate):
+	# Warband bodies stay alive while downed. Neither a last-known quarry
+	# nor a committed attack beat may keep hitting the body on the floor.
+	if not is_instance_valid(candidate) or candidate.is_queued_for_deletion() or candidate.get("alive") == false or candidate.get("downed") == true:
 		return false
-	if candidate.has_method("is_downed"):
-		return not candidate.is_downed()
-	var flag = candidate.get("alive")
-	if flag == null:
-		return true
-	return bool(flag)
+	return not (candidate.has_method("is_downed") and candidate.is_downed())
 
 
 func _target_attacking(candidate) -> bool:
@@ -1760,16 +1847,37 @@ func _aim_point(candidate, distance: float) -> Vector3:
 	return point
 
 
+## A second storey can be inside the blade's planar circle with a head in
+## plain sight. A cut needs its actual reach and no floor between the bodies.
+func _wave_melee_lane(candidate, reach: float) -> bool:
+	var feet: Vector3 = candidate.global_position
+	var rise := absf(feet.y - global_position.y)
+	if rise >= _shape.height or global_position.distance_squared_to(feet) > reach * reach:
+		return false
+	if rise > floor_snap_length:
+		_query.from = global_position + Vector3.UP * 0.15
+		_query.to = feet + Vector3.UP * 0.15
+		_query.hit_from_inside = true
+		if not get_world_3d().direct_space_state.intersect_ray(_query).is_empty():
+			return false
+	return _has_sight(candidate)
+
+
 func _has_sight(candidate) -> bool:
 	if not is_instance_valid(candidate):
 		return false
-	_query.from = global_position + Vector3.UP * (1.35 * _rank_size)
+	return _clear_shot_from(global_position + Vector3.UP * (1.35 * _rank_size), candidate)
+
+
+func _clear_shot_from(origin: Vector3, candidate) -> bool:
+	_query.hit_from_inside = wave_pursuit
+	_query.from = origin
 	_query.to = candidate.global_position + Vector3(0,1.1,0)
 	return get_world_3d().direct_space_state.intersect_ray(_query).is_empty()
 
 
-func _steer(direction: Vector3) -> Vector3:
-	return _steering.steer(self,direction,0.9 * _rank_size)
+func _steer(direction: Vector3, goal := Vector3.INF) -> Vector3:
+	return _steering.steer(self,direction,_collider.position.y,_shape.radius,goal)
 
 
 ## A landed blow names its striker before it applies damage. The clone takes up

@@ -7,7 +7,7 @@ extends CanvasLayer
 ## state_changed (spawns, revives and gold drain). Each part of the plate
 ## redraws only when its own inputs change.
 ##
-## Only a draft or shop board holds the pointer. The wipe receipt lives in the
+## Only the shop and recruiter boards hold the pointer. The wipe receipt lives in the
 ## field ledger's corner; its one button dismisses the local copy, not the run.
 
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
@@ -15,6 +15,7 @@ const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Stage = preload("res://scripts/roguelite/roguelite_stage.gd")
 const Draft = preload("res://scripts/roguelite/world_draft.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
+const ChestLocator = preload("res://scripts/roguelite/chest_locator.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
 
 const LAYER := 7
@@ -32,6 +33,7 @@ const BRASS := Color(0.85, 0.72, 0.42)
 var world = null
 var director = null
 var _root: Control
+var _locator: ChestLocator
 var _top: PanelContainer
 var _island_label: Label
 var _wave_label: Label
@@ -93,6 +95,9 @@ func _build() -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
+	_locator = ChestLocator.new()
+	_root.add_child(_locator)
+	_locator.setup(director)
 
 	# Let the ledger shrink as well as grow when a new soul has fewer perks.
 	var corner := VBoxContainer.new()
@@ -258,11 +263,13 @@ func _refresh() -> void:
 		_top.visible = running
 		_show_band_purse(not running)
 	if not running:
+		_locator.clear_target()
 		if _downed_label.visible:
 			_downed_label.hide()
 		return
 	_refresh_level()
 	var local = _local_player()
+	_locator.refresh(world, local, draft_open())
 	if _shop_open:
 		var stall: Node3D = director.prop_for_serial(_overlay_serial)
 		if not is_instance_valid(stall) or not is_instance_valid(local) or not is_instance_valid(local.body) \
@@ -310,13 +317,13 @@ func _refresh_level() -> void:
 	elif director.shop_level:
 		stop = "Boss outfitter"
 	elif director.boss_level:
-		stop = "Boss floor"
+		stop = "Boss defeated" if director.level_cleared else "Boss floor"
 	elif director.level_cleared:
 		stop = "Cleared"
 	var contract: Dictionary = director.active_contract
 	var trial := str(contract.get("trial", ""))
 	var chest: Variant = contract.get("chest")
-	var doubled := chest is Dictionary and int(chest.get("mult", 1)) > 1
+	var doubled := chest is Dictionary and int(chest.get("mult", 1)) > 1 and not bool(director.boss_level)
 	var level: int = director.level
 	var island := int(director.stage_index) + 1
 	if level != _last_level or island != _last_island or stop != _last_stop \
@@ -525,7 +532,7 @@ func _dismiss_recap() -> void:
 @warning_ignore("unused_parameter")
 func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
 		hint: String = "The chest offers one upgrade for this run. " +
-		"Choose with the mouse or Escape to step away.", kind: String = "mod", tier: String = "") -> void:
+		"Aim and press G to choose, or Escape to step away.", kind: String = "mod", tier: String = "") -> void:
 	if offers.is_empty() or not is_instance_valid(director) or not is_instance_valid(world):
 		return
 	var chest: Node3D = director.prop_for_serial(serial)
@@ -557,7 +564,6 @@ func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
 	_draft.selected.connect(_choose_specimen)
 	_draft.left.connect(_close_draft)
 	_draft.build(director, chest, actor, offers, kind, tier)
-	PointerGate.release()
 
 
 ## Walkthrough coordinates are local to the playing viewport. An invisible,
@@ -814,7 +820,11 @@ func _clear_overlay() -> void:
 
 
 func open_panels() -> bool:
-	return is_instance_valid(_draft) or (_overlay != null and _overlay.visible)
+	return _overlay != null and _overlay.visible
+
+
+func draft_open() -> bool:
+	return is_instance_valid(_draft)
 
 
 func close_all() -> void:
@@ -842,7 +852,7 @@ func _show_band_purse(shown: bool) -> void:
 ## Escape, from the world's own handler: close the modal before it falls through
 ## to the game menu. True when it consumed the press.
 func close_top() -> bool:
-	if open_panels():
+	if draft_open() or open_panels():
 		close_all()
 		return true
 	if _recap != null and _recap.visible:

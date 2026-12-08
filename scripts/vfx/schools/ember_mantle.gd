@@ -30,6 +30,9 @@ static func mantle(node: MeshInstance3D) -> void:
 	var rig := carrier.get_parent_node_3d() if carrier != null else null
 	var paint := _material(Beat.WORN)
 	var coat := Fit.Worn.new()
+	coat.school = "ember_ward"
+	# The cape is foot-relative; the page is chest-relative like the other vests.
+	coat.chest_offset = Vector3.UP * Fit.CHEST_HEIGHT
 	Fit.fit_chest(node, rig, coat)
 	coat.position -= coat.basis.y * Fit.CHEST_HEIGHT
 	_install(coat, Beat.WORN, paint)

@@ -160,6 +160,12 @@ func _charge_reach() -> float:
 	return ELITE_HOLD_NEAR if elite else HOLD_NEAR
 
 
+## A wave bow needn't run all the way to the inner ring. It can fight as
+## soon as the actual bow lane clears, including after leaving its post.
+func _wave_weapon_in_range(_distance: float) -> bool:
+	return global_position.distance_to(_target.global_position) <= (ELITE_HOLD_FAR if elite else HOLD_FAR) and _shot_lane(_bow_origin())
+
+
 ## The group's post. Held as both the roam home and the leash centre.
 func set_anchor(point: Vector3) -> void:
 	anchor = point
@@ -259,7 +265,7 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 	_face_intent = facing
 	# A squad that runs off down the trail is not chased: its own post is the
 	# whole of its territory.
-	if _has_anchor:
+	if _has_anchor and not wave_pursuit:
 		var home_offset := anchor - global_position
 		home_offset.y = 0.0
 		if home_offset.length() > (ELITE_LEASH if elite else LEASH):
@@ -320,12 +326,15 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 ## inside the body's own leash. A lone archer that stood where it loosed was a
 ## turret; the arena's clone walks off its shot and the wood's does now as well.
 func _pick_step() -> void:
-	if not _has_anchor:
+	if not _has_anchor and not wave_pursuit:
 		return
 	var angle := _rng.randf_range(0.0, TAU)
 	var radius := _rng.randf_range(ELITE_SPOT_NEAR, ELITE_SPOT_FAR)
-	_step_to = TerrainScript.grounded(Vector3(anchor.x + cos(angle) * radius, 0.0,
-		anchor.z + sin(angle) * radius))
+	var offset := Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+	if wave_pursuit and is_instance_valid(_target):
+		_step_to = _target.global_position + offset
+	else:
+		_step_to = TerrainScript.grounded(anchor + offset)
 	_step = ELITE_STEP_SECONDS
 
 
@@ -458,6 +467,7 @@ func _shot_lane(origin: Vector3) -> bool:
 	query.from = origin
 	query.to = _quarry_chest()
 	query.collision_mask = 1
+	query.hit_from_inside = wave_pursuit
 	query.exclude = [get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
@@ -465,7 +475,7 @@ func _shot_lane(origin: Vector3) -> bool:
 ## A lost sighting is not a licence to cross the map: the walk home is clamped to
 ## the group's post, and only inside it does the base pursuit hunt.
 func _hunt(delta: float) -> void:
-	if _has_anchor:
+	if _has_anchor and not wave_pursuit:
 		var home_offset := anchor - global_position
 		home_offset.y = 0.0
 		if home_offset.length() > LEASH:

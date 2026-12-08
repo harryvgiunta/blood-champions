@@ -24,7 +24,7 @@ extends Node3D
 ## plan's coordinates are offsets inside `_node`, so the floor, the skin, the props
 ## and a body's post are authored at the plan's coordinates and never moved by
 ## hand. The stage asks this node for every point it needs (`party_posts`,
-## `random_local`, `reward_local`, `gate_local`), so the run never has to know the
+## `crowd_ground`, `reward_local`, `gate_local`), so the run never has to know the
 ## plan.
 
 const Layout = preload("res://scripts/world/cave_plan.gd")
@@ -35,6 +35,7 @@ const CaveKit = preload("res://scripts/world/cave_kit.gd")
 const VillageKit = preload("res://scripts/world/village_kit.gd")
 const Relief = preload("res://scripts/world/stage_relief.gd")
 const FormationData = preload("res://scripts/world/cave_formation_data.gd")
+const Footprints = preload("res://scripts/roguelite/spawn_footprints.gd")
 
 ## The lift every body in the world is spawned clear of its ground by.
 const SPAWN_LIFT := 0.12
@@ -121,6 +122,7 @@ var _keep_out: Array = []
 ## What already stops a body in the room: `[at, radius, tall]` for every formation
 ## grown tall enough to stop one.
 var _stops: Array = []
+var _spawn_solids := Footprints.new() # Same plan frame as the built colliders.
 ## The chamber's own raised ground - the terraces, the span between them and the
 ## plinths up to them (`stage_relief.gd`) - as `[point, radius]` in the plan's
 ## frame that no post, prop or gate may be put inside.
@@ -252,19 +254,6 @@ func gate_yaw(slot: int) -> float:
 	return _yaw_towards(_rect.get_center() - _gate_plan(slot))
 
 
-## A body's post somewhere in the chamber, `margin` metres in from its own walls,
-## clear of everything the plan stands and grows: a wave's arrival.
-func random_local(rng: RandomNumberGenerator, margin: float = 4.0) -> Vector2:
-	var inset := minf(margin, minf(_inner.size.x, _inner.size.y) * 0.25)
-	var box := _inner.grow(-inset)
-	for _attempt in 40:
-		var at := Vector2(rng.randf_range(box.position.x, box.end.x),
-			rng.randf_range(box.position.y, box.end.y))
-		if _clear(at, []):
-			return _local(at)
-	return _local(_party_line)
-
-
 ## The chamber's floor as the box a level's whole crowd is spread through,
 ## `margin` metres in from the rock, in the stage's own frame. The room is a
 ## rectangle, so its inset is the ground there is; a margin bigger than the room
@@ -277,8 +266,17 @@ func crowd_box(margin: float) -> Rect2:
 
 ## Whether a point of the stage's frame is floor a body can be posted on: inside
 ## the rock and clear of the plan's own furniture and raised ground.
-func crowd_ground(point: Vector2, pad: float = 0.0) -> bool:
-	return _clear_gap(point + _rect.get_center(), [], POST_GAP + pad)
+func crowd_ground(point: Vector2, margin: float = 0.0) -> bool:
+	if not crowd_box(margin).has_point(point): return false
+	var plan := _plan(point)
+	if _spawn_solids.blocks(plan): return false
+	# The plan's fixture circles already include CROWD_CLEAR. Relief circles
+	# describe the stone itself: leave space for the whole ranked capsule.
+	for entry in _keep_out:
+		if plan.distance_to(entry[0]) < float(entry[1]): return false
+	for entry in _relief:
+		if plan.distance_to(entry[0]) < float(entry[1]) + Footprints.CLEARANCE: return false
+	return true
 
 
 ## Where a reward prop stands: `slot` of `of` round an anchor on the party's half
@@ -318,6 +316,22 @@ func rim_local(index: int, count: int, inset: float) -> Vector2:
 func height_at(x: float, z: float) -> float:
 	var plan := _plan(Vector2(x, z))
 	return Floor.height(plan.x, plan.y) - _offset.y
+
+
+## Bound the actual contact triangles beneath the new body. The analytic
+## height at its centre can be below a facet, particularly on a pit's rim.
+## Every triangle in the footprint lies below its highest grid vertex.
+func spawn_height(local: Vector2, radius: float) -> float:
+	var uv := (_plan(local) - _rect.position) / Floor.STEP
+	var pad := Vector2.ONE * (radius / Floor.STEP)
+	var low := Vector2i((uv - pad).floor())
+	var high := Vector2i((uv + pad).ceil())
+	var highest := -INF
+	for x in range(low.x, high.x + 1):
+		for z in range(low.y, high.y + 1):
+			var p := _rect.position + Vector2(x, z) * Floor.STEP
+			highest = maxf(highest, Floor.height(p.x, p.y))
+	return highest - _offset.y + SPAWN_LIFT
 
 
 ## The chamber's reach, for anything that wants one number: the shortest way from
@@ -1066,6 +1080,7 @@ func _partition_solids(source: StaticBody3D, pace: Callable) -> bool:
 		var holder := child as CollisionShape3D
 		if holder == null:
 			continue
+		_spawn_solids.add_shape(holder)
 		var at := holder.position
 		var key := Vector2i(floori(at.x / WIDTH), floori(at.z / WIDTH))
 		if not bins.has(key):

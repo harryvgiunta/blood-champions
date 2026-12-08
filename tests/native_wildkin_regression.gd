@@ -100,6 +100,31 @@ func gait(actor: Wildkin, copy: Wildkin, info: Dictionary, size: float, directio
 			"%s %s: %s @ %.4f; expected %s @ %.4f for %.3f m/s" % ["replica" if mob.replica else "host", direction, view.get_clip_name(), view._player.speed_scale, authored.name, rate, travel.length()])
 
 
+func anatomy_spans(mob: Wildkin) -> Dictionary:
+	# Unlike a standing height or an AABB, these rigid segments keep their
+	# lengths when the jaw opens, a foot folds or the whole body rolls over.
+	var skel: Skeleton3D = mob._visual._skeleton
+	var tips := ["jaw", "front_toes_l", "hind_toes_r"] if mob.mob_id == "wolf" else ["jaw", "finger_l_2", "toe_r"]
+	var spans := {}
+	for tip: String in tips:
+		var child := skel.find_bone(tip)
+		var parent := skel.get_bone_parent(child) if child >= 0 else -1
+		check(parent >= 0, "missing native landmark: " + tip)
+		if parent >= 0:
+			var a := skel.to_global(skel.get_bone_global_pose(parent).origin)
+			var b := skel.to_global(skel.get_bone_global_pose(child).origin)
+			spans[tip] = a.distance_to(b)
+	return spans
+
+
+func check_anatomy(mob: Wildkin, unit: Dictionary, size: float, phase: String) -> void:
+	var spans := anatomy_spans(mob)
+	for tip in spans:
+		var expected := float(unit[tip]) * size
+		check(expected > 0.01 and absf(spans[tip] - expected) < 0.003,
+			"%s replica=%s %s span: %.4f m, expected %.4f m" % [phase, mob.replica, tip, spans[tip], expected])
+
+
 func pair(species: String, arm: String) -> void:
 	var spec := {"species":species, "weapon":arm}
 	var actor := make(spec, false)
@@ -141,6 +166,7 @@ func pair(species: String, arm: String) -> void:
 	actor.player = quarry
 	actor._target = quarry
 	var height := float(actor.profile.height)
+	var unit_spans := anatomy_spans(actor)
 	for rank in ["normal", "elite", "boss"]:
 		label = "%s/%s/%s" % [species, arm, rank]
 		var size := 1.0
@@ -149,6 +175,7 @@ func pair(species: String, arm: String) -> void:
 			for mob in [actor, copy]:
 				mob.apply_rank(rank == "boss")
 		check(actor.scale.is_equal_approx(Vector3.ONE) and is_equal_approx(actor._collision.shape.height, height * size) and visual.scale.is_equal_approx(Vector3.ONE * size), "rank didn't scale shell and model separately")
+		for mob in [actor, copy]: check_anatomy(mob, unit_spans, size, "living")
 		actor.state = "CIRCLE"
 		# The previous exchange leaves a live quarry in the lane and may leave
 		# a retreating Cinder running its clip backwards. Test definite forward
@@ -217,8 +244,14 @@ func pair(species: String, arm: String) -> void:
 		var duration := float(info.clips.death.duration)
 		view._animate(duration * 0.5)
 		check(view.get_clip_name() == info.clips.death.name and absf(float(view._player.current_animation_position) - duration * 0.5) < 0.025, "death not sampled before ragdoll")
+		check_anatomy(mob, unit_spans, 1.50, "mid-collapse")
 		view._animate(duration)
 		check(view._death_held and view._skeleton.has_meta("corpse_ragdoll"), "no handoff of collapsed skeleton")
+		check_anatomy(mob, unit_spans, 1.50, "limp handoff")
+	# Physical bones must actually have driven the visible skeleton, not just
+	# registered a simulator while the last keyed frame is still displayed.
+	for _tick in 6: await physics_frame
+	for mob in [actor, copy]: check_anatomy(mob, unit_spans, 1.50, "limp")
 	check(reward == 0 and remote_contacts == 0, "practice death paid, or replica booked a contact")
 	actor.free()
 	copy.free()

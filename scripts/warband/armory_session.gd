@@ -126,13 +126,15 @@ func request(s, peer: int, packet: Dictionary) -> void:
 			return
 		# Only item exhibits fit or sell kit. A starter station has already
 		# checked the held weapon and ability at this body's feet via _present.
+		var target_set := -1
 		if not service.begins_with(STARTER):
 			var allowed: Dictionary = QM.remote_check(s.world.town, actor, item, peer)
 			if not allowed.get("ok", false):
 				_reply(s, peer, n, false, str(allowed.get("message", MOVED)))
 				return
+			target_set = int(allowed.target)
 		var ticket := {"n": n, "peer": peer, "merc": s.controller.merc_of(actor), "service": service,
-			"world": s.world.get_instance_id(), "field": _field(s), "salt": Crypto.new().generate_random_bytes(20)}
+			"world": s.world.get_instance_id(), "field": _field(s), "set": target_set, "salt": Crypto.new().generate_random_bytes(20)}
 		offers[peer] = ticket
 		s.send_roguelite_to(peer, {"t": "armory_offer", "ticket": ticket})
 	elif packet.t == "armory_receipt":
@@ -145,13 +147,19 @@ func request(s, peer: int, packet: Dictionary) -> void:
 				or packet.proof != _seal(ticket):
 			_reply(s, peer, n, false, MOVED)
 			return
+		if ticket.set >= 0:
+			# TAB while a purchase was pending must not replace a different weapon.
+			var quote := QM.remote_check(s.world.town, actor, _item(ticket.service), peer)
+			if not quote.ok or quote.target != ticket.set:
+				_reply(s, peer, n, false, "Weapon set changed; choose again.")
+				return
 		_perform(s, peer, actor, ticket.service, n)
 
 ## Scoped proof of an existing durable unlock, not a client-supplied item,
 ## balance or grant. Same integrity boundary as SaveFile (a peer-hosted game,
 ## not anti-cheat against reverse engineering the distributed executable).
 func _seal(ticket: Dictionary) -> PackedByteArray:
-	var facts := ["BC/armory/owned/1", ticket.world, ticket.peer, ticket.n, ticket.merc, ticket.service, ticket.field, ticket.salt]
+	var facts := ["BC/armory/owned/2", ticket.world, ticket.peer, ticket.n, ticket.merc, ticket.service, ticket.field, ticket.set, ticket.salt]
 	return Crypto.new().hmac_digest(HashingContext.HASH_SHA256, Save.MAC_KEY_HEX.hex_decode(), var_to_bytes(facts))
 
 func _offer(s, ticket: Dictionary) -> void:
@@ -205,6 +213,8 @@ func event(s, packet: Dictionary) -> void:
 			if packet.ok and order.service == "armory_book" and s.controller != null \
 					and _present(s, s.controller.local_peer_id, s.controller.active_body(), order.service):
 				s.world.town._open_forge("abilities")
+			if order.service.begins_with(FIELD) and is_instance_valid(s.world.town.forge_panel):
+				s.world.town.forge_panel.field_reply(str(order.get("reason", packet.message)), packet.ok)
 			_notice(s, str(order.get("reason", packet.message)))
 		"armory_dummy":
 			var gallery = _gallery(s)

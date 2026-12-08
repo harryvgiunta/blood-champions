@@ -503,12 +503,9 @@ func _build_upgrades() -> void:
 func _build_weapons() -> void:
 	var warband = _warband()
 	var merc := _merc()
-	var worn: Dictionary = {}
-	if warband != null and merc > 0:
-		worn = warband.roster.equipped_of(merc)
 	var run = _local_run()
-	var in_hand := [str(run.ranged_id), str(run.melee_id)] if run != null \
-		else [str(worn.get("main", "")), str(worn.get("off", ""))]
+	var in_hand: Array = run.weapon_ids if run != null else Weapons.hand_pair(
+		warband.roster if warband != null else null, merc)
 	var meta = _meta()
 	var needle := _search.strip_edges().to_lower()
 	for id in Weapons.all_ids():
@@ -527,7 +524,7 @@ func _build_weapons() -> void:
 		var line := "%s   ·   %s   ·   %s   ·   %s" % [name, slot.to_upper(),
 			str(def.get("rarity", "common")).to_upper(), state]
 		if in_hand.has(id):
-			line += "   ·   IN HAND"
+			line += "   ·   EQUIPPED"
 		_list_button(line, _rarity_ink(str(def.get("rarity", "common"))),
 			_give_weapon.bind(id))
 

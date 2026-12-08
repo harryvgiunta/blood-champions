@@ -1,0 +1,1642 @@
+{
+  "file": "ability-energy-review.mp4",
+  "fps": 60,
+  "frames": 15561,
+  "duration_s": 259.35,
+  "capture": {
+    "seed": 38171,
+    "stage": "Blood Pit",
+    "fps": 60,
+    "resolution": [
+      960,
+      540
+    ]
+  },
+  "view": "energy",
+  "chapters": [
+    {
+      "id": "greatsword_overhead",
+      "title": "Greatsword Overhead",
+      "group": "Heavy forms",
+      "file": "ability-energy/greatsword_overhead.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 0,
+      "end_frame_exclusive": 228,
+      "seek_s": 0.0,
+      "still": "ability-energy/stills/greatsword_overhead.webp",
+      "still_frame": 95,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            50.0
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.7686767578125,
+          "landing_tick": 87,
+          "paid_damage": [
+            50.0
+          ]
+        }
+      },
+      "press_frame": 18,
+      "replay_frame": null
+    },
+    {
+      "id": "heavy_swing",
+      "title": "Heavy Swing",
+      "group": "Heavy forms",
+      "file": "ability-energy/heavy_swing.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 228,
+      "end_frame_exclusive": 534,
+      "seek_s": 3.8,
+      "still": "ability-energy/stills/heavy_swing.webp",
+      "still_frame": 257,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            30.0
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.74462890625,
+          "landing_tick": 21,
+          "paid_damage": [
+            30.0
+          ]
+        }
+      },
+      "press_frame": 246,
+      "replay_frame": 330
+    },
+    {
+      "id": "meridian_fall",
+      "title": "Meridian Fall",
+      "group": "Heavy forms",
+      "file": "ability-energy/meridian_fall.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 534,
+      "end_frame_exclusive": 864,
+      "seek_s": 8.9,
+      "still": "ability-energy/stills/meridian_fall.webp",
+      "still_frame": 569,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.2506103515625,
+          "landing_tick": 27,
+          "paid_damage": [
+            43.125
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.827392578125,
+          "landing_tick": 27,
+          "paid_damage": [
+            43.125
+          ]
+        }
+      },
+      "press_frame": 552,
+      "replay_frame": 644
+    },
+    {
+      "id": "ground_breaker",
+      "title": "Ground Breaker",
+      "group": "Heavy forms",
+      "file": "ability-energy/ground_breaker.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 864,
+      "end_frame_exclusive": 1161,
+      "seek_s": 14.4,
+      "still": "ability-energy/stills/ground_breaker.webp",
+      "still_frame": 895,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            45.0
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.77667236328125,
+          "landing_tick": 23,
+          "paid_damage": [
+            45.0
+          ]
+        }
+      },
+      "press_frame": 882,
+      "replay_frame": 963
+    },
+    {
+      "id": "executioner",
+      "title": "Executioner",
+      "group": "Heavy forms",
+      "file": "ability-energy/executioner.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 1161,
+      "end_frame_exclusive": 1467,
+      "seek_s": 19.35,
+      "still": "ability-energy/stills/executioner.webp",
+      "still_frame": 1195,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            82.5
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.8095703125,
+          "landing_tick": 26,
+          "paid_damage": [
+            82.5
+          ]
+        }
+      },
+      "press_frame": 1179,
+      "replay_frame": 1263
+    },
+    {
+      "id": "wide_sweep",
+      "title": "Wide Sweep",
+      "group": "Heavy forms",
+      "file": "ability-energy/wide_sweep.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 1467,
+      "end_frame_exclusive": 1746,
+      "seek_s": 24.45,
+      "still": "ability-energy/stills/wide_sweep.webp",
+      "still_frame": 1514,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            30.0
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            30.0
+          ]
+        }
+      },
+      "press_frame": 1485,
+      "replay_frame": 1560
+    },
+    {
+      "id": "spin_slash",
+      "title": "Spinning AoE Spin",
+      "group": "Heavy forms",
+      "file": "ability-energy/spin_slash.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 1746,
+      "end_frame_exclusive": 1971,
+      "seek_s": 29.1,
+      "still": "ability-energy/stills/spin_slash.webp",
+      "still_frame": 1780,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            52.5
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            52.5
+          ]
+        }
+      },
+      "press_frame": 1764,
+      "replay_frame": 1821
+    },
+    {
+      "id": "fault_stamp",
+      "title": "Fault Stamp",
+      "group": "Heavy forms",
+      "file": "ability-energy/fault_stamp.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 1971,
+      "end_frame_exclusive": 2265,
+      "seek_s": 32.85,
+      "still": "ability-energy/stills/fault_stamp.webp",
+      "still_frame": 2006,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            20.625
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.88067626953125,
+          "landing_tick": 27,
+          "paid_damage": [
+            20.625
+          ]
+        }
+      },
+      "press_frame": 1989,
+      "replay_frame": 2069
+    },
+    {
+      "id": "cairn_choir",
+      "title": "Cairn Choir",
+      "group": "Heavy forms",
+      "file": "ability-energy/cairn_choir.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 2265,
+      "end_frame_exclusive": 2583,
+      "seek_s": 37.75,
+      "still": "ability-energy/stills/cairn_choir.webp",
+      "still_frame": 2330,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            9.5625,
+            9.5625
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            9.5625,
+            9.5625
+          ]
+        }
+      },
+      "press_frame": 2283,
+      "replay_frame": 2371
+    },
+    {
+      "id": "amber_hew",
+      "title": "Amber Hew",
+      "group": "Heavy forms",
+      "file": "ability-energy/amber_hew.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 2583,
+      "end_frame_exclusive": 2901,
+      "seek_s": 43.05,
+      "still": "ability-energy/stills/amber_hew.webp",
+      "still_frame": 2638,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            27.3
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            27.3
+          ]
+        }
+      },
+      "press_frame": 2601,
+      "replay_frame": 2689
+    },
+    {
+      "id": "reedwake",
+      "title": "Reedwake",
+      "group": "Heavy forms",
+      "file": "ability-energy/reedwake.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 2901,
+      "end_frame_exclusive": 3168,
+      "seek_s": 48.35,
+      "still": "ability-energy/stills/reedwake.webp",
+      "still_frame": 2939,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 1.99167060852051,
+          "paid_damage": [
+            23.76
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 1.99167060852051,
+          "paid_damage": [
+            23.76
+          ]
+        }
+      },
+      "press_frame": 2919,
+      "replay_frame": 2990
+    },
+    {
+      "id": "quick_cut",
+      "title": "Quick Cut",
+      "group": "Blade work",
+      "file": "ability-energy/quick_cut.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 3168,
+      "end_frame_exclusive": 3438,
+      "seek_s": 52.8,
+      "still": "ability-energy/stills/quick_cut.webp",
+      "still_frame": 3210,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            18.0
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            18.0
+          ]
+        }
+      },
+      "press_frame": 3186,
+      "replay_frame": 3258
+    },
+    {
+      "id": "crosscut",
+      "title": "Crosscut",
+      "group": "Blade work",
+      "file": "ability-energy/crosscut.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 3438,
+      "end_frame_exclusive": 3717,
+      "seek_s": 57.3,
+      "still": "ability-energy/stills/crosscut.webp",
+      "still_frame": 3485,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            13.05,
+            13.05
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            13.05,
+            13.05
+          ]
+        }
+      },
+      "press_frame": 3456,
+      "replay_frame": 3531
+    },
+    {
+      "id": "double_slash",
+      "title": "Double Slash",
+      "group": "Blade work",
+      "file": "ability-energy/double_slash.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 3717,
+      "end_frame_exclusive": 4041,
+      "seek_s": 61.95,
+      "still": "ability-energy/stills/double_slash.webp",
+      "still_frame": 3772,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            20.25,
+            20.25
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            20.25,
+            20.25
+          ]
+        }
+      },
+      "press_frame": 3735,
+      "replay_frame": 3825
+    },
+    {
+      "id": "silk_reprise",
+      "title": "Silk Reprise",
+      "group": "Blade work",
+      "file": "ability-energy/silk_reprise.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 4041,
+      "end_frame_exclusive": 4329,
+      "seek_s": 67.35,
+      "still": "ability-energy/stills/silk_reprise.webp",
+      "still_frame": 4090,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            9.12,
+            24.225
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            9.12,
+            24.225
+          ]
+        }
+      },
+      "press_frame": 4059,
+      "replay_frame": 4137
+    },
+    {
+      "id": "lunge_thrust",
+      "title": "Lunging Thrust",
+      "group": "Blade work",
+      "file": "ability-energy/lunge_thrust.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 4329,
+      "end_frame_exclusive": 4644,
+      "seek_s": 72.15,
+      "still": "ability-energy/stills/lunge_thrust.webp",
+      "still_frame": 4378,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 5.67666244506836,
+          "paid_damage": [
+            51.3
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 5.67666244506836,
+          "paid_damage": [
+            51.3
+          ]
+        }
+      },
+      "press_frame": 4347,
+      "replay_frame": 4434
+    },
+    {
+      "id": "butchers_cut",
+      "title": "Butcher’s Cut",
+      "group": "Blade work",
+      "file": "ability-energy/butchers_cut.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 4644,
+      "end_frame_exclusive": 4896,
+      "seek_s": 77.4,
+      "still": "ability-energy/stills/butchers_cut.webp",
+      "still_frame": 4686,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            20.25
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            20.25
+          ]
+        }
+      },
+      "press_frame": 4662,
+      "replay_frame": 4728
+    },
+    {
+      "id": "gut_hook",
+      "title": "Gut Hook",
+      "group": "Blade work",
+      "file": "ability-energy/gut_hook.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 4896,
+      "end_frame_exclusive": 5166,
+      "seek_s": 81.6,
+      "still": "ability-energy/stills/gut_hook.webp",
+      "still_frame": 4940,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            31.5
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            31.5
+          ]
+        }
+      },
+      "press_frame": 4914,
+      "replay_frame": 4986
+    },
+    {
+      "id": "three_strike",
+      "title": "Three Strike",
+      "group": "Blade work",
+      "file": "ability-energy/three_strike.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 5166,
+      "end_frame_exclusive": 5475,
+      "seek_s": 86.1,
+      "still": "ability-energy/stills/three_strike.webp",
+      "still_frame": 5228,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 3,
+          "paid_damage": [
+            12.6,
+            12.6,
+            27.0
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 3,
+          "paid_damage": [
+            12.6,
+            12.6,
+            27.0
+          ]
+        }
+      },
+      "press_frame": 5184,
+      "replay_frame": 5269
+    },
+    {
+      "id": "quick_stab",
+      "title": "Quick Stab",
+      "group": "Blade work",
+      "file": "ability-energy/quick_stab.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 5475,
+      "end_frame_exclusive": 5718,
+      "seek_s": 91.25,
+      "still": "ability-energy/stills/quick_stab.webp",
+      "still_frame": 5512,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            9.45000000000005
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            9.45000000000005
+          ]
+        }
+      },
+      "press_frame": 5493,
+      "replay_frame": 5556
+    },
+    {
+      "id": "needle_rush",
+      "title": "Needle Rush",
+      "group": "Blade work",
+      "file": "ability-energy/needle_rush.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 5718,
+      "end_frame_exclusive": 5955,
+      "seek_s": 95.3,
+      "still": "ability-energy/stills/needle_rush.webp",
+      "still_frame": 5755,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 1.71666717529297,
+          "paid_damage": [
+            12.6
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 1.71666717529297,
+          "paid_damage": [
+            12.6
+          ]
+        }
+      },
+      "press_frame": 5736,
+      "replay_frame": 5797
+    },
+    {
+      "id": "knife_work",
+      "title": "Knife Work",
+      "group": "Blade work",
+      "file": "ability-energy/knife_work.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 5955,
+      "end_frame_exclusive": 6204,
+      "seek_s": 99.25,
+      "still": "ability-energy/stills/knife_work.webp",
+      "still_frame": 5997,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 3,
+          "paid_damage": [
+            8.39999999999998,
+            8.39999999999998,
+            8.39999999999998
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 3,
+          "paid_damage": [
+            8.39999999999998,
+            8.39999999999998,
+            8.39999999999998
+          ]
+        }
+      },
+      "press_frame": 5973,
+      "replay_frame": 6038
+    },
+    {
+      "id": "moth_stitch",
+      "title": "Moth Stitch",
+      "group": "Blade work",
+      "file": "ability-energy/moth_stitch.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 6204,
+      "end_frame_exclusive": 6441,
+      "seek_s": 103.4,
+      "still": "ability-energy/stills/moth_stitch.webp",
+      "still_frame": 6242,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            8.61000000000001,
+            8.61000000000001
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 2,
+          "paid_damage": [
+            8.61000000000001,
+            8.61000000000001
+          ]
+        }
+      },
+      "press_frame": 6222,
+      "replay_frame": 6283
+    },
+    {
+      "id": "backstab",
+      "title": "Backstab",
+      "group": "Blade work",
+      "file": "ability-energy/backstab.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 6441,
+      "end_frame_exclusive": 6747,
+      "seek_s": 107.35,
+      "still": "ability-energy/stills/backstab.webp",
+      "still_frame": 6495,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.002685546875,
+          "forward_m": 5.0,
+          "paid_damage": [
+            21.0
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.002685546875,
+          "forward_m": 5.0,
+          "paid_damage": [
+            21.0
+          ]
+        }
+      },
+      "press_frame": 6459,
+      "replay_frame": 6543
+    },
+    {
+      "id": "shield_shove",
+      "title": "Shield Shove",
+      "group": "Shield work",
+      "file": "ability-energy/shield_shove.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 6747,
+      "end_frame_exclusive": 7017,
+      "seek_s": 112.45,
+      "still": "ability-energy/stills/shield_shove.webp",
+      "still_frame": 6789,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            5.39999999999998
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            5.39999999999998
+          ]
+        }
+      },
+      "press_frame": 6765,
+      "replay_frame": 6837
+    },
+    {
+      "id": "shield_bash",
+      "title": "Headbutt",
+      "group": "Shield work",
+      "file": "ability-energy/shield_bash.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 7017,
+      "end_frame_exclusive": 7305,
+      "seek_s": 116.95,
+      "still": "ability-energy/stills/shield_bash.webp",
+      "still_frame": 7057,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 0.560003280639648,
+          "paid_damage": [
+            20.25
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 0.560003280639648,
+          "paid_damage": [
+            20.25
+          ]
+        }
+      },
+      "press_frame": 7035,
+      "replay_frame": 7113
+    },
+    {
+      "id": "shield_charge",
+      "title": "Shield Charge",
+      "group": "Shield work",
+      "file": "ability-energy/shield_charge.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 7305,
+      "end_frame_exclusive": 7656,
+      "seek_s": 121.75,
+      "still": "ability-energy/stills/shield_charge.webp",
+      "still_frame": 7364,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 2,
+          "apex_m": 0.00067138671875,
+          "forward_m": 4.71418285369873,
+          "paid_damage": [
+            13.5,
+            13.5
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 2,
+          "apex_m": 0.00067138671875,
+          "forward_m": 4.71418285369873,
+          "paid_damage": [
+            13.5,
+            13.5
+          ]
+        }
+      },
+      "press_frame": 7323,
+      "replay_frame": 7422
+    },
+    {
+      "id": "shield_slam",
+      "title": "Ground Shield Slam",
+      "group": "Shield work",
+      "file": "ability-energy/shield_slam.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 7656,
+      "end_frame_exclusive": 7998,
+      "seek_s": 127.6,
+      "still": "ability-energy/stills/shield_slam.webp",
+      "still_frame": 7710,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            29.7
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            29.7
+          ]
+        }
+      },
+      "press_frame": 7674,
+      "replay_frame": 7770
+    },
+    {
+      "id": "rim_hook",
+      "title": "Rim Hook",
+      "group": "Shield work",
+      "file": "ability-energy/rim_hook.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 7998,
+      "end_frame_exclusive": 8259,
+      "seek_s": 133.3,
+      "still": "ability-energy/stills/rim_hook.webp",
+      "still_frame": 8035,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            10.125
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            10.125
+          ]
+        }
+      },
+      "press_frame": 8016,
+      "replay_frame": 8085
+    },
+    {
+      "id": "tidegate",
+      "title": "Tidegate",
+      "group": "Shield work",
+      "file": "ability-energy/tidegate.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 8259,
+      "end_frame_exclusive": 8520,
+      "seek_s": 137.65,
+      "still": "ability-energy/stills/tidegate.webp",
+      "still_frame": 8299,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 1.39166450500488,
+          "paid_damage": [
+            11.475
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "apex_m": 0.00067138671875,
+          "forward_m": 1.39166450500488,
+          "paid_damage": [
+            11.475
+          ]
+        }
+      },
+      "press_frame": 8277,
+      "replay_frame": 8346
+    },
+    {
+      "id": "rebuke",
+      "title": "Rebuke",
+      "group": "Shield work",
+      "file": "ability-energy/rebuke.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 8520,
+      "end_frame_exclusive": 8781,
+      "seek_s": 142.0,
+      "still": "ability-energy/stills/rebuke.webp",
+      "still_frame": 8563,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            17.55
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 1,
+          "paid_damage": [
+            17.55
+          ]
+        }
+      },
+      "press_frame": 8538,
+      "replay_frame": 8607
+    },
+    {
+      "id": "snap_shot",
+      "title": "Snap Shot",
+      "group": "Bow & crossbow",
+      "file": "ability-energy/snap_shot.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 8781,
+      "end_frame_exclusive": 8991,
+      "seek_s": 146.35,
+      "still": "ability-energy/stills/snap_shot.webp",
+      "still_frame": 8801,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 8799,
+      "replay_frame": 8851
+    },
+    {
+      "id": "piercing_shot",
+      "title": "Long Piercing Shot",
+      "group": "Bow & crossbow",
+      "file": "ability-energy/piercing_shot.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 8991,
+      "end_frame_exclusive": 9201,
+      "seek_s": 149.85,
+      "still": "ability-energy/stills/piercing_shot.webp",
+      "still_frame": 9011,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 9009,
+      "replay_frame": 9061
+    },
+    {
+      "id": "skewer",
+      "title": "Skewer",
+      "group": "Bow & crossbow",
+      "file": "ability-energy/skewer.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 9201,
+      "end_frame_exclusive": 9411,
+      "seek_s": 153.35,
+      "still": "ability-energy/stills/skewer.webp",
+      "still_frame": 9221,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 9219,
+      "replay_frame": 9271
+    },
+    {
+      "id": "twin_nock",
+      "title": "Twin Nock",
+      "group": "Bow & crossbow",
+      "file": "ability-energy/twin_nock.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 9411,
+      "end_frame_exclusive": 9621,
+      "seek_s": 156.85,
+      "still": "ability-energy/stills/twin_nock.webp",
+      "still_frame": 9431,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 2,
+          "wall_hits": 2
+        },
+        "after": {
+          "verified": true,
+          "launches": 2,
+          "wall_hits": 2
+        }
+      },
+      "press_frame": 9429,
+      "replay_frame": 9481
+    },
+    {
+      "id": "triple_volley",
+      "title": "Triple Fan Volley",
+      "group": "Bow & crossbow",
+      "file": "ability-energy/triple_volley.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 9621,
+      "end_frame_exclusive": 9831,
+      "seek_s": 160.35,
+      "still": "ability-energy/stills/triple_volley.webp",
+      "still_frame": 9641,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 3,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 3,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 9639,
+      "replay_frame": 9691
+    },
+    {
+      "id": "barrage",
+      "title": "Barrage",
+      "group": "Bow & crossbow",
+      "file": "ability-energy/barrage.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 9831,
+      "end_frame_exclusive": 10041,
+      "seek_s": 163.85,
+      "still": "ability-energy/stills/barrage.webp",
+      "still_frame": 9851,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 6,
+          "wall_hits": 6
+        },
+        "after": {
+          "verified": true,
+          "launches": 6,
+          "wall_hits": 6
+        }
+      },
+      "press_frame": 9849,
+      "replay_frame": 9901
+    },
+    {
+      "id": "rain_of_ash",
+      "title": "Rain Of Ash",
+      "group": "Bow & crossbow",
+      "file": "ability-energy/rain_of_ash.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 10041,
+      "end_frame_exclusive": 10251,
+      "seek_s": 167.35,
+      "still": "ability-energy/stills/rain_of_ash.webp",
+      "still_frame": 10061,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 8,
+          "wall_hits": 6
+        },
+        "after": {
+          "verified": true,
+          "launches": 8,
+          "wall_hits": 6
+        }
+      },
+      "press_frame": 10059,
+      "replay_frame": 10111
+    },
+    {
+      "id": "heron_flight",
+      "title": "Heron Flight",
+      "group": "Bow & crossbow",
+      "file": "ability-energy/heron_flight.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 10251,
+      "end_frame_exclusive": 10461,
+      "seek_s": 170.85,
+      "still": "ability-energy/stills/heron_flight.webp",
+      "still_frame": 10271,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 3,
+          "wall_hits": 3
+        },
+        "after": {
+          "verified": true,
+          "launches": 3,
+          "wall_hits": 3
+        }
+      },
+      "press_frame": 10269,
+      "replay_frame": 10321
+    },
+    {
+      "id": "belfry_bolt",
+      "title": "Belfry Bolt",
+      "group": "Bow & crossbow",
+      "file": "ability-energy/belfry_bolt.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 10461,
+      "end_frame_exclusive": 10671,
+      "seek_s": 174.35,
+      "still": "ability-energy/stills/belfry_bolt.webp",
+      "still_frame": 10481,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 10479,
+      "replay_frame": 10531
+    },
+    {
+      "id": "fireball",
+      "title": "Fireball",
+      "group": "Staff work",
+      "file": "ability-energy/fireball.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 10671,
+      "end_frame_exclusive": 11031,
+      "seek_s": 177.85,
+      "still": "ability-energy/stills/fireball.webp",
+      "still_frame": 10725,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 10689,
+      "replay_frame": 10791
+    },
+    {
+      "id": "cinder_lance",
+      "title": "Cinder Lance",
+      "group": "Staff work",
+      "file": "ability-energy/cinder_lance.mp4",
+      "driver_sha256": "f033cb949206085a3fd7451e0f88c7ed59e3066e2610e392b5b57566df04bc31",
+      "start_frame": 11031,
+      "end_frame_exclusive": 11322,
+      "seek_s": 183.85,
+      "still": "ability-energy/stills/cinder_lance.webp",
+      "still_frame": 11069,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 11049,
+      "replay_frame": 11128
+    },
+    {
+      "id": "fire_ray",
+      "title": "Fire Ray",
+      "group": "Staff work",
+      "file": "ability-energy/fire_ray.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 11322,
+      "end_frame_exclusive": 11625,
+      "seek_s": 188.7,
+      "still": "ability-energy/stills/fire_ray.webp",
+      "still_frame": 11368,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "struck": 4,
+          "launches": 1,
+          "paid_damage": [
+            7.5,
+            7.5,
+            7.5,
+            7.5
+          ]
+        },
+        "after": {
+          "verified": true,
+          "struck": 4,
+          "launches": 1,
+          "paid_damage": [
+            7.5,
+            7.5,
+            7.5,
+            7.5
+          ]
+        }
+      },
+      "press_frame": 11340,
+      "replay_frame": 11423
+    },
+    {
+      "id": "grave_bloom",
+      "title": "Grave Bloom",
+      "group": "Staff work",
+      "file": "ability-energy/grave_bloom.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 11625,
+      "end_frame_exclusive": 12078,
+      "seek_s": 193.75,
+      "still": "ability-energy/stills/grave_bloom.webp",
+      "still_frame": 11676,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 11643,
+      "replay_frame": 11776
+    },
+    {
+      "id": "bone_spear",
+      "title": "Bone Spear",
+      "group": "Staff work",
+      "file": "ability-energy/bone_spear.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 12078,
+      "end_frame_exclusive": 12429,
+      "seek_s": 201.3,
+      "still": "ability-energy/stills/bone_spear.webp",
+      "still_frame": 12129,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 12096,
+      "replay_frame": 12195
+    },
+    {
+      "id": "splinter_bolt",
+      "title": "Splinter Bolt",
+      "group": "Staff work",
+      "file": "ability-energy/splinter_bolt.mp4",
+      "driver_sha256": "f033cb949206085a3fd7451e0f88c7ed59e3066e2610e392b5b57566df04bc31",
+      "start_frame": 12429,
+      "end_frame_exclusive": 12717,
+      "seek_s": 207.15,
+      "still": "ability-energy/stills/splinter_bolt.webp",
+      "still_frame": 12468,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 12447,
+      "replay_frame": 12525
+    },
+    {
+      "id": "orrery_seed",
+      "title": "Orrery Seed",
+      "group": "Staff work",
+      "file": "ability-energy/orrery_seed.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 12717,
+      "end_frame_exclusive": 13041,
+      "seek_s": 211.95,
+      "still": "ability-energy/stills/orrery_seed.webp",
+      "still_frame": 12763,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        },
+        "after": {
+          "verified": true,
+          "launches": 1,
+          "wall_hits": 1
+        }
+      },
+      "press_frame": 12735,
+      "replay_frame": 12825
+    },
+    {
+      "id": "ember_ward",
+      "title": "Ember Ward",
+      "group": "Staff work",
+      "file": "ability-energy/ember_ward.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 13041,
+      "end_frame_exclusive": 13338,
+      "seek_s": 217.35,
+      "still": "ability-energy/stills/ember_ward.webp",
+      "still_frame": 13083,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "ward_peak_s": 5.98333333333333,
+          "ward_absorb": 0.4
+        },
+        "after": {
+          "verified": true,
+          "ward_peak_s": 5.98333333333333,
+          "ward_absorb": 0.4
+        }
+      },
+      "press_frame": 13059,
+      "replay_frame": 13140
+    },
+    {
+      "id": "charge",
+      "title": "Charge",
+      "group": "Movement & wards",
+      "file": "ability-energy/charge.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 13338,
+      "end_frame_exclusive": 13671,
+      "seek_s": 222.3,
+      "still": "ability-energy/stills/charge.webp",
+      "still_frame": 13362,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "apex_m": 0.00067138671875,
+          "forward_m": 12.4541530609131
+        },
+        "after": {
+          "verified": true,
+          "apex_m": 0.00067138671875,
+          "forward_m": 12.4541530609131
+        }
+      },
+      "press_frame": 13356,
+      "replay_frame": 13449
+    },
+    {
+      "id": "dash",
+      "title": "Dash",
+      "group": "Movement & wards",
+      "file": "ability-energy/dash.mp4",
+      "driver_sha256": "f8b79cf12b25dde0cac8f81276921d1898ecc1871e2b09b1073f95a312aad7b2",
+      "start_frame": 13671,
+      "end_frame_exclusive": 14004,
+      "seek_s": 227.85,
+      "still": "ability-energy/stills/dash.webp",
+      "still_frame": 13695,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "apex_m": 0.00067138671875,
+          "forward_m": 12.4541530609131
+        },
+        "after": {
+          "verified": true,
+          "apex_m": 0.00067138671875,
+          "forward_m": 12.4541530609131
+        }
+      },
+      "press_frame": 13689,
+      "replay_frame": 13782
+    },
+    {
+      "id": "focus",
+      "title": "Focus",
+      "group": "Movement & wards",
+      "file": "ability-energy/focus.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 14004,
+      "end_frame_exclusive": 14283,
+      "seek_s": 233.4,
+      "still": "ability-energy/stills/focus.webp",
+      "still_frame": 14040,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "ward_peak_s": 3.98333333333333,
+          "ward_absorb": 0.2
+        },
+        "after": {
+          "verified": true,
+          "ward_peak_s": 3.98333333333333,
+          "ward_absorb": 0.2
+        }
+      },
+      "press_frame": 14022,
+      "replay_frame": 14097
+    },
+    {
+      "id": "energy_shield",
+      "title": "Energy Shield",
+      "group": "Movement & wards",
+      "file": "ability-energy/energy_shield.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 14283,
+      "end_frame_exclusive": 14601,
+      "seek_s": 238.05,
+      "still": "ability-energy/stills/energy_shield.webp",
+      "still_frame": 14332,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "ward_peak_s": 8.98333333333333,
+          "ward_absorb": 0.5
+        },
+        "after": {
+          "verified": true,
+          "ward_peak_s": 8.98333333333333,
+          "ward_absorb": 0.5
+        }
+      },
+      "press_frame": 14301,
+      "replay_frame": 14389
+    },
+    {
+      "id": "stone_skin",
+      "title": "Stone Skin",
+      "group": "Movement & wards",
+      "file": "ability-energy/stone_skin.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 14601,
+      "end_frame_exclusive": 14880,
+      "seek_s": 243.35,
+      "still": "ability-energy/stills/stone_skin.webp",
+      "still_frame": 14637,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "ward_peak_s": 4.98333333333333,
+          "ward_absorb": 0.33
+        },
+        "after": {
+          "verified": true,
+          "ward_peak_s": 4.98333333333333,
+          "ward_absorb": 0.33
+        }
+      },
+      "press_frame": 14619,
+      "replay_frame": 14694
+    },
+    {
+      "id": "bandage",
+      "title": "Bandage",
+      "group": "Field medicine",
+      "file": "ability-energy/bandage.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 14880,
+      "end_frame_exclusive": 15288,
+      "seek_s": 248.0,
+      "still": "ability-energy/stills/bandage.webp",
+      "still_frame": 15084,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "healed": 35.9999999999997
+        },
+        "after": {
+          "verified": true,
+          "healed": 35.9999999999997
+        }
+      },
+      "press_frame": 14898,
+      "replay_frame": null
+    },
+    {
+      "id": "healing_potion",
+      "title": "Healing Potion",
+      "group": "Field medicine",
+      "file": "ability-energy/healing_potion.mp4",
+      "driver_sha256": "39737197c6baab89407006fb35564fed3c29935d19b51f10d9199158e5b9ca9e",
+      "start_frame": 15288,
+      "end_frame_exclusive": 15561,
+      "seek_s": 254.8,
+      "still": "ability-energy/stills/healing_potion.webp",
+      "still_frame": 15342,
+      "receipts": {
+        "before": {
+          "verified": true,
+          "healed": 50.0
+        },
+        "after": {
+          "verified": true,
+          "healed": 50.0
+        }
+      },
+      "press_frame": 15306,
+      "replay_frame": 15379
+    }
+  ]
+}

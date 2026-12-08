@@ -6,6 +6,7 @@ const Atelier = preload("res://scripts/vfx/atelier.gd")
 const INK = preload("res://scripts/vfx/schools/sanctum_wards_ink.gdshader")
 const SHALE = preload("res://scripts/vfx/schools/sanctum_wards_shale.gdshader")
 const GLASS = preload("res://scripts/vfx/schools/sanctum_wards_glass.gdshader")
+const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 const BEATS := {"focus": 0.52, "stone_skin": 0.46, "energy_shield": 0.59}
 const RISE := {"focus": 0.68, "stone_skin": 0.72, "energy_shield": 0.96}
 const TAIL := {"focus": 0.64, "stone_skin": 0.49, "energy_shield": 0.37, "ember_ward": 0.58}
@@ -20,6 +21,9 @@ class Worn extends MeshInstance3D:
 	var tail := 0.0
 	var spent := 0.0
 	var wake: Timer
+	var school := ""
+	var chest_offset := Vector3.ZERO
+	var vest_seat: Node3D
 
 	func watch(source: Node, seconds: float) -> void:
 		set_process(false)
@@ -33,6 +37,16 @@ class Worn extends MeshInstance3D:
 
 	func set_awake(active: bool) -> void:
 		set_process(false)
+		if active and vest_seat == null:
+			# The fitted form converts the import to local +Y up, -Z forward.
+			# Keep this origin on the spine, but draw the page in absolute metres:
+			# the palm-forward wall offset is IN the page, not a second socket.
+			vest_seat = Node3D.new()
+			vest_seat.name = &"WardInkSeat"
+			vest_seat.position = chest_offset
+			vest_seat.set_disable_scale(true)
+			add_child(vest_seat)
+			ActionInk.mount(vest_seat, school, "vest")
 		if wake == null: return
 		wake.stop()
 		if active:
@@ -131,6 +145,7 @@ static func mantle(node: MeshInstance3D, id: String) -> void:
 	var carrier := node.get_parent_node_3d()
 	var rig := carrier.get_parent_node_3d() if carrier != null else null
 	var form := Worn.new()
+	form.school = id
 	fit_chest(node, rig, form)
 	node.set_meta(&"ward_form", form)
 	form.mesh = _mesh(id)

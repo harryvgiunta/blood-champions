@@ -80,6 +80,9 @@ func step(delta: float) -> void:
 			var rule: Dictionary = school_for(cast.rite).BOOK[cast.rite]
 			if rule.get("lock_at_release", false) and _alive(cast.quarry):
 				fixed = cast.quarry.global_position
+			# The field is now independent. Hand back the actor on this edge,
+			# not on the last damage beat or a second timer in the mob brain.
+			if cast.caster.has_method("hold_elite_rite"): cast.caster.hold_elite_rite(false)
 			cast.release(fixed)
 			_send(cast, "release")
 			_sound(cast)
@@ -96,7 +99,7 @@ func step(delta: float) -> void:
 			continue
 		if _clock < float(member.ready) or not _can_open(mob): continue
 		var nearest = director._nearest_body(mob.global_position)
-		if not is_instance_valid(nearest): continue
+		if not _alive(nearest): continue
 		var ids: Array = member.ids
 		# A close-range skill shouldn't starve the rest of a long-range book.
 		for offset in ids.size():
@@ -106,12 +109,11 @@ func step(delta: float) -> void:
 			var d: Vector3 = nearest.global_position - mob.global_position
 			if d.length_squared() > pow(float(rule.range), 2) or absf(d.y) > 5.0: continue
 			if not _clear_view(mob, nearest): break
-			var cast := begin(mob, nearest, id, member.power)
-			if cast != null:
-				member.turn = (n + 1) % ids.size()
-				member.ready = _clock + cast.windup + cast.duration + (4.0 if member.boss else 6.0)
-				_next_cast = _clock + maxf(1.5, cast.windup + 0.6)
-				return
+			var cast := _open(mob, nearest, id, member.power)
+			member.turn = (n + 1) % ids.size()
+			member.ready = _clock + cast.authored_windup + cast.duration + (4.0 if member.boss else 6.0)
+			_next_cast = _clock + maxf(1.5, cast.authored_windup + 0.6)
+			return
 
 func _alive(node) -> bool:
 	return is_instance_valid(node) and node.is_inside_tree() and not node.is_queued_for_deletion() \
@@ -139,6 +141,10 @@ func begin(mob: Node3D, victim: Node3D, id: String, multiplier := 1.0) -> Rite:
 	var school = school_for(id)
 	if director.is_client() or school == null or not director.rites_open() \
 		or _live.size() >= MAX_ACTIVE or not _alive(mob) or not _alive(victim): return null
+	if not _can_open(mob): return null
+	return _open(mob, victim, id, multiplier)
+
+func _open(mob: Node3D, victim: Node3D, id: String, multiplier: float) -> Rite:
 	_serial += 1
 	var at := mob.global_position
 	var dir := victim.global_position - at
@@ -149,7 +155,7 @@ func begin(mob: Node3D, victim: Node3D, id: String, multiplier := 1.0) -> Rite:
 	cast.power = multiplier
 	cast.quarry = victim
 	if mob.has_method("aim_elite_rite"): mob.aim_elite_rite(cast.target, cast.windup)
-	if mob.has_method("hold_elite_rite"): mob.hold_elite_rite(cast.windup + cast.duration)
+	if mob.has_method("hold_elite_rite"): mob.hold_elite_rite(true)
 	_send(cast, "begin")
 	return cast
 
@@ -164,7 +170,7 @@ func _stand(seq: int, id: String, mob: Node3D, at: Vector3, fixed: Vector3, dire
 	cast.origin = at
 	cast.target = fixed
 	cast.facing = direction
-	cast.windup = data.windup
+	cast.authored_windup = data.windup
 	cast.duration = data.duration
 	cast.age = -cast.windup
 	cast.director = director
@@ -172,6 +178,7 @@ func _stand(seq: int, id: String, mob: Node3D, at: Vector3, fixed: Vector3, dire
 	cast.mirror = remote
 	director.stage.add_child(cast)
 	_live[seq] = cast
+	cast.tree_exiting.connect(_unregister.bind(cast, not remote), CONNECT_ONE_SHOT)
 	cast.sample(cast.age)
 	return cast
 
@@ -182,13 +189,19 @@ func _sound(cast: Rite) -> void:
 
 func _retire(cast: Rite, notify: bool) -> void:
 	if not is_instance_valid(cast): return
-	if notify: _send(cast, "end")
-	if not cast.mirror and is_instance_valid(cast.caster) and cast.caster.has_method("hold_elite_rite"):
-		cast.caster.hold_elite_rite(0.0)
-	_live.erase(cast.serial)
-	if cast.mirror: _spent[cast.serial] = true
+	_unregister(cast, notify)
 	cast.hide()
 	cast.queue_free()
+
+# Also release a planted actor if the stage or effect is removed externally.
+# A queued, already-retired field must not clear a subsequent warning's hold.
+func _unregister(cast: Rite, notify: bool) -> void:
+	if _live.get(cast.serial) != cast: return
+	_live.erase(cast.serial)
+	if notify: _send(cast, "end")
+	if not cast.released and not cast.mirror and is_instance_valid(cast.caster) and cast.caster.has_method("hold_elite_rite"):
+		cast.caster.hold_elite_rite(false)
+	if cast.mirror: _spent[cast.serial] = true
 
 func _packet(cast: Rite, op: String) -> Dictionary:
 	return {"t":"elite_rite", "field":director._floor_serial, "seed":director.run_seed, "op":op,

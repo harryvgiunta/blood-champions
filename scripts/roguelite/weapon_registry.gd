@@ -246,57 +246,18 @@ static func ids_for_slot(slot: String) -> Array[String]:
 	return out
 
 
-## The two weapons a body's kit carries into a run, read straight off the
-## inventory: each weapon set offers its main hand, or its off hand when the main
-## is bare, and this registry's own slot decides which piece is the ranged hand.
-## There is no ledger and no default pair behind it - a body whose kit holds
-## nothing carries nothing - so the town's worn kit and the island's hands cannot
-## disagree. Answers `{ranged, melee}`, an item id per hand and "" for a bare one.
-static func hand_pair(roster, merc_id: int) -> Dictionary:
-	var out := {"ranged": "", "melee": ""}
+## One attacking piece per physical set, in roster order. An eligible off-hand
+## weapon leads only its own otherwise bare set. Shields are worn, not weapons.
+static func hand_pair(roster, merc_id: int) -> Array[String]:
+	var out: Array[String] = ["", ""]
 	if roster == null or merc_id <= 0:
 		return out
-	var sets: Array = []
 	for index in 2:
 		var pair: Dictionary = roster.weapon_set_pair(merc_id, index)
-		var carried: Array[String] = []
-		for slot in ["main", "off"]:
-			var id := str(pair.get(slot, ""))
-			if not id.is_empty() and has(id):
-				carried.append(id)
-		sets.append(carried)
-	var used: Dictionary = {}
-	# Each hand takes its own class from its own set first, so a kit with a bow in
-	# set 2 and a blade in set 1 still reads right.
-	for slot in ["ranged", "melee"]:
-		var order: Array = [0, 1] if slot == "ranged" else [1, 0]
-		for index in order:
-			var carried: Array = sets[index]
-			for position in carried.size():
-				var key := "%d:%d" % [index, position]
-				if used.has(key) or slot_of(str(carried[position])) != slot:
-					continue
-				out[slot] = str(carried[position])
-				used[key] = true
-				break
-			if not str(out[slot]).is_empty():
-				break
-	# A kit that does not fill both classes still carries what it has: the spare
-	# piece takes the empty hand rather than vanishing from the run.
-	for slot in ["ranged", "melee"]:
-		if not str(out[slot]).is_empty():
-			continue
-		var order: Array = [0, 1] if slot == "ranged" else [1, 0]
-		for index in order:
-			var carried: Array = sets[index]
-			for position in carried.size():
-				var key := "%d:%d" % [index, position]
-				if used.has(key):
-					continue
-				out[slot] = str(carried[position])
-				used[key] = true
-				break
-			if not str(out[slot]).is_empty():
+		for wrist in ["main", "off"]:
+			var id := str(pair.get(wrist, ""))
+			if has(id):
+				out[index] = id
 				break
 	return out
 

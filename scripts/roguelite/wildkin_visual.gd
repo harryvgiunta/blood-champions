@@ -14,6 +14,9 @@ var _lean := Vector2.ZERO
 var _support := Vector3.UP
 var _wound_left := 0.0
 var _death_force := Vector3.ZERO
+var _death_time := 0.0
+var _death_held := false
+var _death_entry_basis := Basis.IDENTITY
 
 
 func _scenes() -> Dictionary:
@@ -138,8 +141,14 @@ func die(direction: Vector3 = Vector3.ZERO) -> void:
 	_attack_playing = false
 	_death_time = 0.0
 	_death_force = direction
-	_instance.basis = Basis.IDENTITY
-	_sample_once(str(_data.death), 0.0)
+	# A far-away actor can have an inactive mixer. Spend just this last clip
+	# on the manual sampler; a parked gait must not turn into a standing corpse.
+	_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	_player.active = true
+	_clip = str(_data.death)
+	_start_native_take() # the worn pose, not the idle pose the clip starts in
+	_death_entry_basis = _instance.basis
+	_advance_death(0.0)
 	if is_instance_valid(_held):
 		_held.hide()
 
@@ -150,7 +159,11 @@ func _advance_death(delta: float) -> void:
 	_death_time += delta
 	var duration := _player.get_animation(_clip).length
 	_sample_once(_clip, _death_time)
+	var entry := smoothstep(0.0, 0.09, _death_time)
+	_blend_native_entry(entry)
+	_instance.basis = _death_entry_basis.slerp(Basis.IDENTITY, entry)
 	if _death_time >= duration:
 		_death_held = true
 		_player.pause()
+		set_process(false)
 		CorpsePhysics.start_limp(self, _death_force)

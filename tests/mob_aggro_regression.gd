@@ -13,6 +13,9 @@ const ForestMob = preload("res://scripts/forest_mob.gd")
 const Arrow = preload("res://scripts/arrow.gd")
 const MobSenses = preload("res://scripts/mob_senses.gd")
 const Backstab = preload("res://scripts/backstab_ability.gd")
+const Watcher = preload("res://scripts/warband/cage_watcher.gd")
+const Wildkin = preload("res://scripts/roguelite/bestiary_wildkin.gd")
+const BloodSpawn = preload("res://scripts/roguelite/blood_spawn.gd")
 
 ## Far outside the town's safe ring: these mobs are free to hunt.
 const SAFE_OFFSET := Vector3(1000.0, 0.0, 1000.0)
@@ -52,6 +55,16 @@ func run() -> void:
 	await _check_hit_from_anywhere(player)
 	await _check_backstab_from_behind(player)
 	await _check_safe_ring(player)
+	_clear(player)
+	await _frames(2)
+	var quarry := WarbandBody.new()
+	world_root.add_child(quarry)
+	quarry.configure(1, "Quarry", Vector3(0, 0, -6))
+	await _check_wolf_trunk_pursuit(quarry)
+	await _check_watcher_low_flowstone_pursuit(quarry)
+	await _check_blood_spire_edge_pursuit(quarry)
+	await _check_pocket_escape(quarry)
+	await _check_pit_escape(quarry)
 	print("MOB_AGGRO_REGRESSION checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -284,6 +297,143 @@ func _check_safe_ring(player: CharacterBody3D) -> void:
 	check(not bool(mob._senses.aggressive()), "a ranger inside the safe ring is never hunted")
 	check(str(mob.state) in ["IDLE", "RETURN"], "the mob stays peaceful in town")
 	_clear(mob)
+
+
+## One seeded ironoak from the woodland kit, including its actual flared footprint.
+func _check_wolf_trunk_pursuit(quarry: WarbandBody) -> void:
+	var variants := TreeKit.build_variants(WorldStyle.frontier().species_by_id("ironoak"), 4242, 1)
+	var bark := _pursuit_solid()
+	TreeKit.add_trunk_solids(bark, Vector3.ZERO, variants[0], 1.2)
+	var wolf := Wildkin.new()
+	wolf.configure({"species": "wolf"})
+	wolf.safe_center = SAFE_OFFSET
+	await _walk_around("wildkin / head-on ironoak", wolf, bark, quarry)
+
+
+## CaveDressing._wall_piece's solid flowstone: at size 1 its top is 0.8 m,
+## below the 2.20 m warden profile's old 0.99 m centre probe, but not its knees.
+func _check_watcher_low_flowstone_pursuit(quarry: WarbandBody) -> void:
+	var rock := _pursuit_solid()
+	VillageKit.add_post_collider(rock, Transform3D.IDENTITY, 0.55, 0.8, Vector3.ZERO)
+	var watcher := Watcher.new()
+	watcher.name = "PursuitWatcher3"
+	watcher.mob_id = Watcher.WARDEN_ID
+	watcher.safe_center = SAFE_OFFSET
+	await _walk_around("watcher / low flowstone", watcher, rock, quarry)
+
+
+## CaveDressing._floor_rock's solid StalagmiteTall at size 1. The spire misses
+## the centre line by 0.12 m, well inside this spawn's 0.47 m cylinder. Blood
+## has its own CHASE/_pursuit, not the devil family's charge state machine.
+func _check_blood_spire_edge_pursuit(quarry: WarbandBody) -> void:
+	var rock := _pursuit_solid()
+	VillageKit.add_post_collider(rock, Transform3D.IDENTITY, 0.32, 2.2, Vector3(0.44, 0, 0))
+	var blood := BloodSpawn.new()
+	blood.configure({"form": 0, "seed": 17}, 1.0, 1.0, 1.0)
+	await _walk_around("blood spawn / grazing stalagmite", blood, rock, quarry)
+
+
+## The open end faces *away* from the ranger. A short ray back towards the
+## ranger clears long before the mob has actually passed the lip of the U.
+func _check_pocket_escape(quarry: WarbandBody) -> void:
+	var back := _wall(Vector3(0, 1.5, -2), Vector3(7.5, 3, 0.5))
+	var left := _wall(Vector3(-3.5, 1.5, 2.5), Vector3(0.5, 3, 9))
+	var right := _wall(Vector3(3.5, 1.5, 2.5), Vector3(0.5, 3, 9))
+	var wolf := Wildkin.new()
+	wolf.configure({"species": "wolf"})
+	wolf.safe_center = SAFE_OFFSET
+	wolf.wave_pursuit = true
+	wolf.targets.append(quarry)
+	wolf.position = Vector3(0, 0.03, 0)
+	world_root.add_child(wolf)
+	wolf.hunt(quarry)
+	var cleared_lip := false
+	var reached := false
+	for tick in 16 * Engine.physics_ticks_per_second:
+		await physics_frame
+		cleared_lip = cleared_lip or wolf.position.z > 7.0
+		if wolf.position.distance_to(quarry.position) < 2.0:
+			reached = true
+			break
+	check(cleared_lip and reached,
+		"a wave hunter runs out of a dead end and returns around the wall to the ranger (ended at %s)" % wolf.position)
+	for body in [wolf, left, right, back]:
+		_clear(body)
+	await _frames(2)
+
+
+## No ramp or horizontal exit: the hunter has to clear the lip with its own
+## physics body. The landing is a metre above the well's floor.
+func _check_pit_escape(quarry: WarbandBody) -> void:
+	var top := _wall(Vector3(0, 0.5, -5), Vector3(12, 1, 7.8))
+	var back := _wall(Vector3(0, 0.5, 3), Vector3(12, 1, 3.8))
+	var left := _wall(Vector3(-3, 0.5, 0), Vector3(3.8, 1, 2.2))
+	var right := _wall(Vector3(3, 0.5, 0), Vector3(3.8, 1, 2.2))
+	quarry.global_position = Vector3(0, 1.04, -6)
+	var wolf := Wildkin.new()
+	wolf.configure({"species": "wolf"})
+	wolf.wave_pursuit = true
+	wolf.targets.append(quarry)
+	wolf.safe_center = SAFE_OFFSET
+	wolf.position = Vector3.UP * 0.03
+	world_root.add_child(wolf)
+	wolf.hunt(quarry)
+	var reached := false
+	for tick in 8 * Engine.physics_ticks_per_second:
+		await physics_frame
+		if wolf.is_on_floor() and wolf.position.y > 0.96 and wolf.position.distance_to(quarry.position) < 2.0:
+			reached = true
+			break
+	check(reached, "a hunter trapped below a walkable lip climbs out and reaches the quarry (ended at %s)" % wolf.position)
+	for body in [wolf, left, right, top, back]:
+		_clear(body)
+	await _frames(2)
+
+
+func _pursuit_solid() -> StaticBody3D:
+	var solid := StaticBody3D.new()
+	solid.collision_layer = 1
+	solid.collision_mask = 0
+	world_root.add_child(solid)
+	return solid
+
+
+## Let the wave's hunt order drive the actual body. No prescribed velocity,
+## per-tick retarget, teleport, or synthetic calls to steer/move_and_slide.
+func _walk_around(label: String, mob, solid: StaticBody3D, quarry: WarbandBody) -> void:
+	mob.position = Vector3(0, 0.03, 4.5)
+	world_root.add_child(mob)
+	mob.hunt(quarry)
+	var holder := solid.get_child(0) as CollisionShape3D
+	var cylinder := holder.shape as CylinderShape3D
+	var center := Vector2(holder.global_position.x, holder.global_position.z)
+	var body_shape: Shape3D = mob.shape_owner_get_shape(mob.get_shape_owners()[0], 0)
+	var radius := cylinder.radius + float(body_shape.get("radius"))
+	# On this straight approach z=0 is the obstacle plane. A body driving
+	# straight into it first touches at this z, even on the off-axis course.
+	var first_contact_z := center.y + sqrt(radius * radius - center.x * center.x)
+	var early_detour := false
+	var nearest_gap := INF
+	var max_foot_error := 0.0
+	var reached := false
+	for tick in 8 * Engine.physics_ticks_per_second:
+		await physics_frame
+		var at: Vector3 = mob.global_position
+		var flat := Vector2(at.x, at.z)
+		nearest_gap = minf(nearest_gap, flat.distance_to(center) - radius)
+		max_foot_error = maxf(max_foot_error, absf(at.y))
+		if at.z > first_contact_z + 0.05 and absf(at.x) > 0.04:
+			early_detour = true
+		if at.distance_to(quarry.global_position) < 2.25:
+			reached = true
+			break
+	check(early_detour, label + ": the body takes a side before physics can push it off the obstacle")
+	check(nearest_gap >= -0.025 and max_foot_error < 0.15,
+		"%s: the shell clears the solid without climbing or falling (gap %.3f m, foot error %.3f m)" % [label, nearest_gap, max_foot_error])
+	check(reached, "%s: passes the far side and closes on the quarry within 8 s (ended at %s)" % [label, mob.global_position])
+	_clear(mob)
+	_clear(solid)
+	await _frames(2)
 
 
 # --- helpers ---------------------------------------------------------------

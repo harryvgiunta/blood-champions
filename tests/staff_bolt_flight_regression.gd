@@ -11,6 +11,7 @@ const State = preload("res://scripts/player_state.gd")
 const Bolt = preload("res://scripts/spell_projectile.gd")
 const Controller = preload("res://scripts/warband/possession_controller.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
+const Rules = preload("res://scripts/ability_rules.gd")
 const ARMOR := {"head": 0, "chest": 0, "hands": 0, "legs": 0, "feet": 0}
 const STEP := 1.0 / 60.0
 
@@ -73,6 +74,7 @@ func run() -> void:
 	await burst(false)
 	await burst(true)
 	await lonely_point_and_mirror()
+	if DisplayServer.get_name() != "headless": await drawn_mirrors()
 	player.free()
 	director.free()
 	world.free()
@@ -378,9 +380,9 @@ func lonely_point_and_mirror() -> void:
 	guest._draw_between(0.5)
 	check(skin.global_position.distance_to(at.lerp(solved, 0.5)) < .0001 and guest.global_position == solved,
 		"an intermediate draw moves the skin, never the simulated tip")
-	var half_span := skin.scale.y
+	var half_span := skin.scale.z # The baked missile's longitudinal axis is -Z.
 	guest._draw_between(1.0)
-	check(half_span > 0.0 and half_span < 0.1 and is_equal_approx(skin.scale.y, 2.0 * half_span),
+	check(half_span > 0.0 and half_span < 0.1 and is_equal_approx(skin.scale.z, 2.0 * half_span),
 		"the wake grows over the drawn distance instead of appearing behind the hand at full length")
 	check(guest.flying and guest.global_position.x > a.global_position.x and a.paid_once(11),
 		"the mirror flies through local collision without predicting a hit")
@@ -390,7 +392,7 @@ func lonely_point_and_mirror() -> void:
 		"at": a.global_position, "normal": Vector3.LEFT, "radius": 0.0,
 		"resume": resume, "velocity": outgoing})
 	guest._draw_between(0.0)
-	check(skin.global_position.is_equal_approx(resume) and skin.global_basis.y.normalized().dot(Vector3.UP) > .99,
+	check(skin.global_position.is_equal_approx(resume) and (-skin.global_basis.z).normalized().dot(Vector3.UP) > .99,
 		"a host correction immediately cuts both the visible pivot and its heading")
 	guest._fly(STEP)
 	check(guest.global_position.distance_to(resume + outgoing * STEP) < .0001
@@ -408,3 +410,79 @@ func lonely_point_and_mirror() -> void:
 		and bodies.is_empty() and marks.is_empty() and blasts.is_empty(),
 		"a host hitch cannot invent a terminal receipt beyond the bolt's remaining lifetime")
 	clear_lane()
+
+# Exercise the receiver, including the aliases whose simulation kind is not
+# their school. Isolate the swept air in the real framebuffer: neither the
+# sculpted bolt nor a seal at the socket can supply these coloured pixels.
+func drawn_mirrors() -> void:
+	var eye := Camera3D.new()
+	world.add_child(eye)
+	var start := Vector3(0, 10, 0)
+	eye.look_at_from_position(start + Vector3(2, 0, 18), start + Vector3.RIGHT * 2.0)
+	eye.cull_mask = 1 << 19
+	eye.make_current()
+	for id in Rules.catalog_ids():
+		var effect: Dictionary = Rules.by_id(id).get("effect", {})
+		if effect.get("kind") != "projectile": continue
+		var speed := float(effect.speed)
+		var header := {"merc": 1, "seq": 100 + Rules.index_of(id), "id": id}
+		abilities.apply_staff_fx(header.merged({"beat": "flight", "at": start, "velocity": Vector3.RIGHT * speed}))
+		var bolt: Bolt = abilities._staff_mirrors[Vector2i(1, header.seq)]
+		bolt.set_physics_process(false)
+		bolt.set_process(false)
+		bolt._fly(0.24)
+		bolt._draw_between(0.75)
+		var tip := bolt._skin.global_position
+		var recipes := Bolt.StaffInk.ActionInk.pages(id, "flight")
+		var pieces := bolt._skin.find_children("*", "MeshInstance3D", true, false)
+		check(bolt.performance_id == id and not recipes.is_empty() and not pieces.is_empty() \
+			and pieces[0].mesh == recipes[0].mesh, "%s uses its exact paid page, not a simulation alias" % id)
+		var ink := bolt._trail
+		check(ink != null, "%s mirror has a swept trail" % id)
+		if ink == null:
+			bolt.free()
+			continue
+		ink.layers = eye.cull_mask
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		var scale2 := Vector2(image.get_size()) / root.get_visible_rect().size
+		var bins := 0
+		for i in range(2, 8):
+			var mid := start.lerp(tip, i * 0.1)
+			var pixel := Vector2i(eye.unproject_position(mid) * scale2)
+			var clear := Vector2i(eye.unproject_position(mid + Vector3.UP * 1.8) * scale2)
+			var c := image.get_pixelv(pixel)
+			var bg := image.get_pixelv(clear)
+			if maxf(absf(c.r - bg.r), maxf(absf(c.g - bg.g), absf(c.b - bg.b))) > 0.045: bins += 1
+		check(bins >= 4, "%s replica draws coloured air down the interpolated leg" % id)
+		# This copy led the server. Cut to its shorter perpendicular leg, then
+		# trim even that to the final contact before the image fades in place.
+		var turn := start.lerp(tip, 0.5)
+		var stop := turn + Vector3.UP * 0.2
+		abilities.apply_staff_fx(header.merged({"beat": "contact", "at": turn, "normal": Vector3.LEFT,
+			"radius": 0.0, "resume": turn + Vector3.UP * 0.4, "velocity": Vector3.UP * speed}))
+		var base := float(effect.radius)
+		var radius := base * 1.35 if base > 0.0 else 0.0
+		abilities.apply_staff_fx(header.merged({"beat": "contact", "at": stop, "normal": Vector3.DOWN, "radius": radius}))
+		var mark := _impression(id, "impact", stop + Vector3.DOWN * 0.017)
+		check(mark != null and is_equal_approx(mark.global_basis.y.length(), 1.35 if base > 0.0 else 1.0),
+			"%s terminal footprint changes only by the paid radius ratio" % id)
+		mark = _impression(id, "pass", turn + Vector3.LEFT * 0.017)
+		check(mark != null and is_equal_approx(mark.global_basis.y.length(), 1.0), "%s pass stays unit-sized" % id)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var verts: PackedVector3Array = ink.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		check(ink.to_global((verts[0] + verts[1]) * 0.5).distance_to(turn) < 0.002 and
+			ink.to_global((verts[-1] + verts[-2]) * 0.5).distance_to(stop) < 0.002,
+			"%s terminal air stays between the confirmed turn and stop, not the overshoot" % id)
+		ink.layers = 1
+	eye.free()
+
+
+func _impression(id: String, event: String, at: Vector3) -> MeshInstance3D:
+	for recipe: Dictionary in Bolt.StaffInk.ActionInk.pages(id, event):
+		for mesh: MeshInstance3D in get_nodes_in_group(Bolt.StaffInk.ActionInk.ACTIVE):
+			if mesh.is_visible_in_tree() and mesh.mesh == recipe.mesh and mesh.global_position.distance_to(at) < 0.001:
+				return mesh
+	return null

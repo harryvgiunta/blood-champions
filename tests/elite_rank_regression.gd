@@ -13,6 +13,8 @@ const Hitbox = preload("res://scripts/hitbox.gd")
 var failures := 0
 var strike_amount := 0.0
 
+var corpses: Array[Dictionary] = []
+var fields: Array[Node3D] = []
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -32,6 +34,29 @@ func run() -> void:
 	pair(Bowman, "hollow_warden")
 	pair(Caster, "hollow_warden")
 	pair(Clone, "ranger_clone")
+	# All pairs fall concurrently. Check after the simulator bakes the pose,
+	# not just while the skin still has the original animation underneath it.
+	var floor_body := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(240, 1, 60)
+	shape.shape = box
+	floor_body.position = Vector3(80, -0.5, 0)
+	floor_body.add_child(shape)
+	root.add_child(floor_body)
+	for _poll in 40:
+		await create_timer(0.25).timeout
+		if corpses.all(func(row): return row.skeleton.has_meta("corpse_limp_pose")):
+			break
+	for row in corpses:
+		var skeleton: Skeleton3D = row.skeleton
+		check(skeleton.has_meta("corpse_limp_pose"), row.note + " didn't settle")
+		var span := _skull_span(row)
+		check(absf(span / float(row.live_span) - 1.0) < 0.015,
+			"%s settled skull: %.4f m living, %.4f m held" % [row.note, row.live_span, span])
+	for field in fields:
+		field.free()
+	floor_body.free()
 	print("ELITE_RANK_REGRESSION failures=%d" % failures)
 	quit(1 if failures else 0)
 
@@ -69,6 +94,8 @@ func blow(mob) -> float:
 
 func pair(script: Script, species: String) -> void:
 	var field := Node3D.new()
+	field.position.x = fields.size() * 19.0
+	fields.append(field)
 	root.add_child(field)
 	var normal = spawn(field, script, species, -12.0)
 	var ranked = spawn(field, script, species, 0.0)
@@ -131,7 +158,94 @@ func pair(script: Script, species: String) -> void:
 			ranked._equip_mode("sword")
 		strike(ranked, copy, base_reach * 1.4, base_blow * 1.65)
 	plant(ranked, copy)
-	field.free()
+	normal.free()
+	death_pair(ranked, copy, species)
+
+
+func death_pair(actor, copy, species: String) -> void:
+	copy.apply_snapshot(actor.snapshot(), 700)
+	var probes := []
+	for mob in [actor, copy]:
+		var rig = mob.rig if mob is Clone else mob._visual.rig if mob is Watcher else mob._visual._rig
+		var sk: Skeleton3D = rig.skeleton if rig != null else mob._visual._skeleton
+		if rig != null:
+			# Put a non-neutral solve on the skeleton. Cancelling a cut, hit or
+			# draw into READY before the fall would move these landmarks.
+			rig.set_hit_react(0.23)
+		var row := _skull_probe(mob, sk)
+		var note := species + (" guest" if mob == copy else " host")
+		check(not row.is_empty(), note + " missing rigid visible skull vertices")
+		if row.is_empty():
+			continue
+		row.note = note
+		row.live_span = _skull_span(row)
+		row.hand = sk.find_bone("hand_r") if rig != null else sk.find_bone("front_paw_r")
+		row.hand_at_hit = mob.to_local(sk.to_global(sk.get_bone_global_pose(row.hand).origin))
+		probes.append(row)
+		corpses.append(row)
+	# Exercise a hidden clone and a small devil on a guest; keep the armed
+	# watchers visible to cover their disarm in the very same death receipt.
+	if copy is Clone or species == "spawn":
+		copy.mob_lod_sweep(200.0, 200.0)
+		check(not copy.visible, species + " guest fixture was not parked")
+	actor.take_damage(99999.0, 0)
+	copy.apply_snapshot(actor.snapshot(), 701)
+	for row in probes:
+		var sk: Skeleton3D = row.skeleton
+		var mob: Node3D = row.mob
+		check(mob.visible and sk.has_meta("corpse_ragdoll"), row.note + " missing corpse handoff")
+		check(absf(_skull_span(row) / float(row.live_span) - 1.0) < 0.005,
+			row.note + " skull resized on the death receipt")
+		var hand := mob.to_local(sk.to_global(sk.get_bone_global_pose(row.hand).origin))
+		check(hand.distance_to(row.hand_at_hit) < 0.004, row.note + " resampled the lethal pose")
+
+
+## Two distant vertices driven rigidly by the head, from the mesh this actor
+## really draws. Use its inverse bind, not a ranger-sized test socket: the
+## beast has its own skull and the fitted skins have their own bind frames.
+func _skull_probe(mob: Node3D, sk: Skeleton3D) -> Dictionary:
+	var head := sk.find_bone("Head")
+	if head < 0:
+		head = sk.find_bone("head")
+	if head < 0:
+		return {}
+	for mesh: MeshInstance3D in mob.find_children("*", "MeshInstance3D", true, false):
+		if mesh.skin == null or not mesh.is_visible_in_tree() or mesh.get_node_or_null(mesh.skeleton) != sk:
+			continue
+		var bind := -1
+		for j in mesh.skin.get_bind_count():
+			if mesh.skin.get_bind_name(j) == sk.get_bone_name(head):
+				bind = j
+				break
+		if bind < 0:
+			continue
+		for surface in mesh.mesh.get_surface_count():
+			var arrays := mesh.mesh.surface_get_arrays(surface)
+			if arrays[Mesh.ARRAY_BONES] == null or arrays[Mesh.ARRAY_WEIGHTS] == null:
+				continue
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var joints: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			var stride := joints.size() / verts.size()
+			var first := Vector3.INF
+			for v in verts.size():
+				for k in stride:
+					var slot := v * stride + k
+					if joints[slot] != bind or weights[slot] < 0.99999:
+						continue
+					if not first.is_finite():
+						first = verts[v]
+					elif first.distance_squared_to(verts[v]) > 0.0036:
+						var inverse_bind := mesh.skin.get_bind_pose(bind)
+						return {"mob":mob, "skeleton":sk, "head":head,
+							"a":inverse_bind * first, "b":inverse_bind * verts[v]}
+	return {}
+
+
+func _skull_span(row: Dictionary) -> float:
+	var sk: Skeleton3D = row.skeleton
+	var frame := sk.global_transform * sk.get_bone_global_pose(row.head)
+	return (frame * Vector3(row.a)).distance_to(frame * Vector3(row.b))
 
 
 func drive(mob) -> float:
@@ -189,14 +303,14 @@ func strike(mob, target, gap: float, expected: float) -> void:
 func plant(mob, copy) -> void:
 	mob.state = "CIRCLE"
 	mob.velocity = Vector3(3.0, 0.0, 2.0)
-	mob.hold_elite_rite(1.0)
+	mob.hold_elite_rite(true)
 	mob._physics_process(1.0 / 60.0)
 	check(mob.state in ["CAST", "RITE"] and mob.velocity.x == 0.0 and mob.velocity.z == 0.0 and mob.velocity.y < 0.0, "rite did not plant a falling caster")
-	copy.hold_elite_rite(1.0)
-	check(copy._rite_left == 0.0, "replica took control of an external action")
+	copy.hold_elite_rite(true)
+	check(not copy._rite_held, "replica took control of an external action")
 	mob.stagger(0.4)
 	check(mob.state == "STAGGER", "rite masked the normal stagger")
 	mob._physics_process(1.0 / 60.0)
 	check(mob.velocity.x == 0.0 and mob.velocity.z == 0.0, "stagger released a still-active cast's feet")
-	mob.hold_elite_rite(0.0) # conductor cancels a staggered windup, not its flinch
-	check(mob._rite_left == 0.0 and mob.state == "STAGGER", "releasing channel cancelled the stagger")
+	mob.hold_elite_rite(false) # conductor cancels a staggered windup, not its flinch
+	check(not mob._rite_held and mob.state == "STAGGER", "releasing channel cancelled the stagger")

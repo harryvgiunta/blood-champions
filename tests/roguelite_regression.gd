@@ -15,6 +15,7 @@ const TEST_STATE := "user://roguelite_regression_state.json"
 const TEST_WARBAND := "user://roguelite_regression_warband.json"
 const TEST_META := "user://roguelite_regression_meta.json"
 
+const RewardAim = preload("res://tools/reward_aim_driver.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const ProcEngineScript = preload("res://scripts/roguelite/proc_engine.gd")
@@ -123,7 +124,7 @@ func execute() -> void:
 	_check_faction_opening()
 	await _check_ability_in_hand()
 	await _check_waves()
-	_check_rewards()
+	await _check_rewards()
 	_check_kept_offers()
 	_check_prop_models()
 	_check_run_kit()
@@ -1002,11 +1003,8 @@ func _check_town() -> void:
 	# The kit is the run's: the square holds the body's own hands, and the pair
 	# the portal will carry is read straight out of the inventory.
 	var merc_in_square := int(game.controller.merc_of(body))
-	var pair: Dictionary = run.hand_pair_for(merc_in_square)
-	check(str(pair.get("ranged", "")) == "bow_long",
-		"the starter body carries its war bow (%s)" % str(pair.get("ranged", "")))
-	check(str(pair.get("melee", "")) == "hatchet_makeshift",
-		"and its makeshift hatchet (%s)" % str(pair.get("melee", "")))
+	var pair: Array = run.hand_pair_for(merc_in_square)
+	check(pair == ["bow_long", "hatchet_makeshift"], "the starter body carries its bow and hatchet in roster order")
 	check(str(body.rig.weapon) == "bow", "the square holds the kit's own bow")
 	check(int(body.rig.bow_index) == 2, "and it is the longbow's own piece")
 	# A piece in the inventory is the piece the run carries: wear the arming
@@ -1025,11 +1023,9 @@ func _check_town() -> void:
 		"the page wears the stashed arming sword")
 	check(str(body.rig.weapon) == "sword", "and the body in the square holds it")
 	check(int(body.rig.sword_index) == 1, "as the arming sword's own piece")
-	var worn_pair: Dictionary = run.hand_pair_for(merc_in_square)
-	check(str(worn_pair.get("ranged", "")) == "sword_arming",
-		"the pair the portal carries is the inventory's sword (%s)" % str(worn_pair.get("ranged", "")))
-	check(str(worn_pair.get("melee", "")) == "hatchet_makeshift",
-		"beside the hatchet still in the other hand")
+	var worn_pair: Array = run.hand_pair_for(merc_in_square)
+	check(worn_pair == ["sword_arming", "hatchet_makeshift"],
+		"both one-handed weapons stay in their own sets at the portal")
 	game.paperdoll.close()
 	# The starter bow goes back so the rack below binds into the kit the rest of
 	# the suite expects, and the test's sword leaves the pool.
@@ -1042,10 +1038,8 @@ func _check_town() -> void:
 	check(meta.forged.has("xbow_heavy") and not meta.needs_forge("xbow_heavy"),
 		"and the forge is booked once")
 	check(str(game.warband.roster.weapon_set_pair(merc_in_square, 0).get("main", ""))
-		== "xbow_heavy", "the pedestal put its item in the body's ranged set")
-	var bound_pair: Dictionary = run.hand_pair_for(merc_in_square)
-	check(str(bound_pair.get("ranged", "")) == "xbow_heavy",
-		"the portal's pair reads it out of the kit")
+		== "xbow_heavy", "the pedestal put its item in the raised set")
+	check(run.hand_pair_for(merc_in_square)[0] == "xbow_heavy", "the portal reads it out of the kit")
 
 	var banked: int = meta.keys
 	_use_armory_item("xbow_heavy")
@@ -1058,15 +1052,17 @@ func _check_town() -> void:
 	_use_armory_item("staff_fire")
 	check(int(meta.keys) == keys_before_free, "and spends no key opening it")
 	check(str(game.warband.roster.weapon_set_pair(merc_in_square, 0).get("main", ""))
-		== "staff_fire", "the staff is the body's ranged hand")
-	check(str(run.hand_pair_for(merc_in_square).get("ranged", "")) == "staff_fire",
-		"and the portal carries it into the first level")
+		== "staff_fire", "the staff replaces the raised crossbow")
+	check(run.hand_pair_for(merc_in_square) == ["staff_fire", "hatchet_makeshift"],
+		"the portal carries that staff without losing the hatchet")
+	game._swap_weapon_set()
 	_use_armory_item("dagger_ironwood")
-	check(str(run.hand_pair_for(merc_in_square).get("melee", "")) == "dagger_ironwood",
-		"and the run's melee hand is the dagger")
+	check(run.hand_pair_for(merc_in_square) == ["staff_fire", "dagger_ironwood"],
+		"the dagger replaces the hatchet after TAB")
 	check(int(meta.keys) == keys_before_free, "with no key spent on either")
 	# Leave holding the crossbow for the following run; set 2 keeps its axe.
 	_use_armory_item("hatchet_makeshift")
+	game._swap_weapon_set()
 	_use_armory_item("xbow_heavy")
 	body.teleport_to(game.town.service_point("armory_book"), 0.0)
 	game._try_interact()
@@ -1130,20 +1126,15 @@ func _check_run() -> void:
 	check(run.players.size() >= 1, "the body has a run runtime")
 	var player = run.players.get(1)
 	check(player != null and is_instance_valid(player), "the runtime is bound to peer 1")
-	check(str(player.ranged_id) == "xbow_heavy", "the kit's ranged hand rides into the run")
-	check(str(player.melee_id) == "hatchet_makeshift", "and the melee hand beside it")
+	check(player.weapon_ids == ["xbow_heavy", "hatchet_makeshift"] and player.active_set == 0,
+		"the run carries both sets and raises the one held at the portal")
 	check(int(body.rig.bow_index) == 4, "the heavy crossbow is in the rig's hand")
 	# The page reads the hand the body is holding, not the wardrobe's: the run's
 	# pair is on it and the page's own TAB brings the other hand up with the rig.
 	var page_merc := int(game.controller.merc_of(body))
 	game.paperdoll.open(page_merc)
-	check(str(game.paperdoll.slot_rows.get("main", {}).get("item_id", "")) == str(player.ranged_id),
-		"the character page shows the hand the run put up")
-	check(str(game.paperdoll.slot_rows.get("off", {}).get("item_id", "")) == str(player.melee_id),
-		"and the other one TAB reaches")
-	check(str(game.paperdoll.slot_rows.get("off", {}).get("item_id", ""))
-		== str(game.warband.roster.weapon_set_pair(page_merc, 1).get("main", "")),
-		"which is the piece the inventory holds for that hand")
+	check(game.paperdoll.slot_rows["main"].item_id == "xbow_heavy" and game.paperdoll.slot_rows["off"].item_id == "",
+		"the page shows the two-handed crossbow, not the stowed hatchet as an off-hand")
 	# The pair belongs to the run: a slot press cannot change a hand out from
 	# under the island, and the page says so instead of offering the swap.
 	var run_main_before := str(game.warband.roster.equipped_of(page_merc).get("main", ""))
@@ -1153,16 +1144,16 @@ func _check_run() -> void:
 		"a slot press cannot change the hand a run is carrying")
 	check(not game.paperdoll._menu_box.visible,
 		"and the page offers no alternatives for a hand the run owns")
-	check(str(player.ranged_id) == "xbow_heavy", "and the run's pair is untouched")
+	check(player.active_weapon_id() == "xbow_heavy", "and the run's pair is untouched")
 	game.warband.stash.remove("sword_short", 1)
 	# The island's own TAB is what brings the other hand up; the page reads it.
 	game._swap_weapon_set()
-	check(str(game.paperdoll.slot_rows.get("main", {}).get("item_id", "")) == str(player.melee_id),
+	check(game.paperdoll.slot_rows["main"].item_id == "hatchet_makeshift",
 		"the island's TAB brings the other hand up")
 	check(str(body.rig.weapon) != "bow", "and the rig is holding it")
 	game._swap_weapon_set()
-	check(str(game.paperdoll.slot_rows.get("main", {}).get("item_id", "")) == str(player.ranged_id),
-		"swapping back returns the ranged hand")
+	check(game.paperdoll.slot_rows["main"].item_id == "xbow_heavy",
+		"swapping back returns the crossbow")
 	game.paperdoll.close()
 	check(body.bounds > 1000.0, "the island lifts the world's bound")
 	check(body.global_position.y > 600.0, "the body stands on the island, not in the wood")
@@ -1295,17 +1286,17 @@ func _check_ability_in_hand() -> void:
 	var def := AbilityRules.by_id("fireball")
 	var cost: float = body.ability.hud_states()[0].stamina_cost
 	var cooldown: float = body.ability.cooldown_seconds(def)
-	body.stamina = maxf(float(body.stamina), cost)
+	body.stamina = maxf(float(body.stamina), 2.0 * cost)
 	var before: float = body.stamina
 	var old_missiles: Array = game.abilities.missiles()
 	var cast: Dictionary = body.try_ability(0)
 	check(bool(cast.ok), "a staff run body can press its starter: %s" % str(cast.get("message", "")))
 	if cast.ok:
-		check(body.rig.is_ability() and body.rig.ability_clip == def.animation,
+		check(body.rig.is_ability() and body.rig.current_clip() == "performance/fireball",
 			"the press commits the real Fireball pose")
 		check(is_equal_approx(cost, 35.0) and is_equal_approx(before - body.stamina, cost)
-			and is_equal_approx(cooldown, 5.0) and is_equal_approx(body.ability.cooldowns[0], cooldown),
-			"the host spends the displayed 35 stamina and starts the five-second clock")
+			and is_zero_approx(cooldown) and is_zero_approx(body.ability.cooldowns[0]),
+			"the host spends the displayed 35 stamina without starting a cooldown")
 		body.ability.advance(0.49)
 		check(game.abilities.missiles().size() == old_missiles.size(), "no projectile before release")
 		body.ability.advance(0.02)
@@ -1323,6 +1314,9 @@ func _check_ability_in_hand() -> void:
 				ball._physics_process(1.0 / 60.0)
 			check(not ball.flying and is_equal_approx(target.max_health - target.health, 72.0),
 				"the authoritative projectile lands and its blast spends the doubled damage once")
+		body.ability.advance(float(def.duration) - body.ability.elapsed)
+		check(bool(body.try_ability(0).ok) and is_equal_approx(before - body.stamina, 2.0 * cost),
+			"Fireball can start again as its cast ends and charges a second 35 stamina")
 	body.ability.cancel()
 	body.combat.aim_point = old_aim
 	target.free()
@@ -1455,17 +1449,19 @@ func _check_waves() -> void:
 	var newest = game.projectiles[game.projectiles.size() - 1]
 	check(int(newest.get("pierce")) >= 1, "the heavy crossbow's pierce rides the arrow")
 	check(absf(float(newest.get("proc_coeff")) - 1.5) < 0.001, "and its proc coefficient")
+	run.swap_hands(body)
 	var throw_before: int = game.projectiles.size()
-	var charged_before: int = int(run._throw_charges.get(1, 0))
+	var charged_before: int = player.throw_charges[player.active_set]
 	var thrown_ok: bool = run.throw_weapon(body, body.global_position + Vector3.UP * 1.4,
 		Vector3.FORWARD, 26.0, 1.0, "sword", 5)
 	check(thrown_ok, "the director owns a run body's throw")
 	check(game.projectiles.size() == throw_before + 1, "a throwing blade leaves the hand")
-	check(int(run._throw_charges.get(1, 0)) == charged_before - 1, "and spends a charge")
+	check(player.throw_charges[player.active_set] == charged_before - 1, "and spends a charge from the raised hatchet")
 	var waves_before := _count_procs("ProcWave")
 	var swing: Dictionary = player.melee_swing(Vector3.FORWARD)
 	check(swing.has("crit"), "a swing answers its crit")
 	check(_count_procs("ProcWave") > waves_before, "a melee swing throws its crescent")
+	run.swap_hands(body)
 	# A level is not clear while a body is still owed. The pit is the gate that
 	# queues its crowd, but the rule is the director's and this is the wood
 	# reading it: one queued spec over an empty field, and the queue gives that
@@ -1616,14 +1612,6 @@ func _check_rewards() -> void:
 	var saved_level: int = run.level
 	run.advance_level("caves")
 	check(run.level == saved_level, "there is no route past a sealed floor")
-	# Downed, then the chest's contract.
-	body.health = 0.0
-	body.enter_downed(1)
-	check(bool(body.downed), "a lethal wave puts the body on the dirt")
-	body.take_damage(50.0, 1)
-	check(bool(body.alive), "a held body cannot be finished")
-	run.tick(0.2)
-	check(bool(body.alive), "and it does not bleed out while the run holds it")
 	var chest_serial := int(chest.get_meta("serial"))
 	var chest_owner := int(Props.payload_of(chest).get("owner", 0))
 	check(chest_owner == 1, "the box is stood for the soul that owns it (%d)" % chest_owner)
@@ -1665,7 +1653,9 @@ func _check_rewards() -> void:
 		"at the rarity it promised (%d off)" % rescued_off)
 	# The chest is the level's one source: everything it takes is taken here.
 	var player = run.players.get(1)
-	body.global_position = chest.global_position + Vector3.BACK * 1.6
+	body.teleport_to(chest.global_position + Vector3.BACK * 2.5, 0.0)
+	game.controller.camera_rig.follow(body, true)
+	RewardAim.face(game, 0.0, 0.12)
 	check(not bool(run.choose_draft(1, chest_serial, 0).ok), "an unopened box cannot be spent")
 	run._open_chest(chest_serial, body)
 	check(not run._opened.has(chest_serial), "the chest waits for its pick")
@@ -1684,8 +1674,7 @@ func _check_rewards() -> void:
 		"an ability surface pays a skill")
 	check(str(chest_payload.get("offer_kind", "")) == "skill",
 		"and its draft is drawn as a skill")
-	var worn_main: Dictionary = State.ITEMS.get(str(player.ranged_id), {})
-	var worn_off: Dictionary = State.ITEMS.get(str(player.melee_id), {})
+	var pair: Array = player.weapon_ids
 	var warband_live = game.warband
 	var run_merc := int(player.merc_id)
 	check(warband_live.run_skill_ids(run_merc).is_empty()
@@ -1698,25 +1687,27 @@ func _check_rewards() -> void:
 			"an ability chest only offers skills (%s)" % str(id))
 		check(not warband_live.run_skill_ids(run_merc).has(str(id)),
 			"and only skills this run has not opened (%s)" % str(id))
-		if AbilityRules.fits_gear(definition, worn_main, worn_off):
+		if AbilityRules.fits_gear(definition, State.ITEMS[pair[0]], {}) or AbilityRules.fits_gear(definition, State.ITEMS[pair[1]], {}):
 			fitting += 1
-	check(fitting >= 1,
-		"at least one offer fits the pair the body is wearing (%d of %d)"
-			% [fitting, chest_offers.size()])
+	check(fitting == chest_offers.size(),
+		"every opening offer fits the crossbow or the hatchet (%d of %d)" % [fitting, chest_offers.size()])
 	# A skill pick: the skill is the run's, the bar is the body's.
 	var pick := str(chest_offers[0])
 	body.global_position += Vector3.BACK * 6.0
 	check(not bool(run.choose_draft(1, chest_serial, 0).ok), "a chooser out of reach spends nothing")
-	body.global_position = chest.global_position + Vector3.BACK * 1.6
-	check(run.choose_draft(1, chest_serial, 0).get("ok", false),
-		"the chest's first skill is taken")
+	body.teleport_to(chest.global_position + Vector3.BACK * 2.5, 0.0)
+	game.controller.camera_rig.follow(body, true)
+	# Above, exercise the authority directly: a client could ask despite
+	# being out of reach. The successful claim must come from the actual eye.
+	if await RewardAim.aim(game, 0):
+		RewardAim.key(game, KEY_G)
+	check(run.prop_for_serial(chest_serial) == null, "confirming the aimed skill spends the chest")
 	check(warband_live.is_skill_open(run_merc, pick),
 		"the skill is open for this run from the pick onward (%s)" % pick)
 	check(meta.get("unlocked_abilities") == null,
 		"and nothing about it is written to the player's ledger")
 	var bar: Array = game.warband.assigned_keys(int(player.merc_id))
-	var fits_pick: bool = AbilityRules.fits_gear(AbilityRules.by_id(pick),
-		worn_main, worn_off)
+	var fits_pick: bool = AbilityRules.fits_rig(AbilityRules.by_id(pick), body.rig)
 	check(bar.has(pick),
 		"and it takes a key whatever the hands hold (%s, fits=%s)"
 			% [pick, str(fits_pick)])
@@ -1725,11 +1716,9 @@ func _check_rewards() -> void:
 		if str((grant as Dictionary).get("id", "")) == pick:
 			drawn_pick = true
 	check(drawn_pick == fits_pick,
-		"the bar draws it exactly when the carried pair fits it (%s, fits=%s)"
+		"the bar draws it exactly when the raised set fits it (%s, fits=%s)"
 			% [pick, str(fits_pick)])
 	check(run._opened.has(chest_serial), "the chest opens on its pick")
-	check(not bool(body.downed) and float(body.health) > 0.0,
-		"the chest wakes a downed body at half the pool")
 	check(run._opened.has("chest"), "the chest unseals the portal")
 	var gates := _gates()
 	check(gates.size() == 3, "three gates stand on the cleared level (%d)" % gates.size())
@@ -1874,10 +1863,10 @@ func _check_rewards() -> void:
 	run._open_chest(gear_serial, body)
 	check(opener.armor.size() == slots_after,
 		"a spent chest cannot be milked for a second set")
-	run._apply_hands(opener, "melee")
+	run._apply_hands(opener, 1)
 	check(int(body.rig.armor_piece(gear_slot)) == int(gear_piece.get("set", -1)),
 		"a hand swap keeps the Gear chest's piece on the body")
-	run._apply_hands(opener, "ranged")
+	run._apply_hands(opener, 0)
 	# The Key chest: the one surface that pays the meta currency.
 	var keys_before: int = int(run.keys_earned)
 	var key_payload := {"surface": Mods.CHEST_KEY, "tier": Mods.RARITY_EPIC,
@@ -2254,10 +2243,16 @@ func _check_shop_and_boss() -> void:
 	check(all_boss, "and every one of them leads to the boss")
 	# The rack opens mid-run, and a press wears the piece the stash can hold: the
 	# run's hand is then the inventory's piece, not a ledger's id.
+	var shop_player = run.players.get(1)
+	var town_set := int(game.warband.roster.active_weapon_set(shop_player.merc_id))
+	if shop_player.active_set != town_set:
+		run.swap_hands(body)
+	var stowed_weapon := str(shop_player.weapon_ids[town_set])
 	body.teleport_to(_prop_of("rack").global_position + Vector3.BACK * 0.8, 0.0)
 	check(run.interact(body), "G at the full shop's field armorer opens its board")
 	check(game.town.forge_panel.mode == "rack", "the shop rack opens the board")
-	var shop_player = run.players.get(1)
+	RewardAim.key(game, KEY_TAB) # the focused shop must swap sets, not just focus the next button
+	check(shop_player.active_set == 1 - town_set, "TAB at the open rack selects the other set to replace")
 	var axe_name := Weapons.display_name("axe_makeshift")
 	var axe_row = null
 	for child in game.town.forge_panel._body.get_children():
@@ -2272,8 +2267,9 @@ func _check_shop_and_boss() -> void:
 	check(game.warband.stash.owns("axe_makeshift", game.warband.roster),
 		"the opened axe is in the inventory")
 	check(not meta.needs_forge("axe_makeshift"), "and its forge is booked once")
-	check(shop_player != null and str(shop_player.melee_id) == "axe_makeshift",
-		"and the run's melee hand is the piece the inventory holds")
+	check(shop_player.active_weapon_id() == "axe_makeshift" and shop_player.active_set != town_set
+		and shop_player.weapon_ids[town_set] == stowed_weapon,
+		"the field rack replaced the raised weapon, not the one last held in town")
 	check(str(run.hands_for_merc(int(shop_player.merc_id)).get("main", "")) == "axe_makeshift",
 		"which is the hand the page is told the run is holding")
 	game.town.forge_panel.close_panel()
@@ -2300,24 +2296,30 @@ func _check_shop_and_boss() -> void:
 	var fuses := {}
 	for _round in 60:
 		run.tick(2.5)
-		for mob in run._mobs.duplicate():
-			if is_instance_valid(mob) and mob.get("alive") != false:
-				if mob.is_in_group("blood_spawn"):
-					boss_blood += 1
-					if mob.matriarch: mothers += 1
-					forms[mob.form] = true
-					speeds[mob.fast] = true
-					fuses[mob.volatile_body] = true
+		for mob in run.live_mobs():
+			if mob.is_in_group("blood_spawn"):
+				boss_blood += 1
+				if mob.matriarch: mothers += 1
+				forms[mob.form] = true
+				speeds[mob.fast] = true
+				fuses[mob.volatile_body] = true
 				mob.take_damage(4096.0, 1)
 		run.tick(0.2)
-		if run.level_cleared:
+		if run._brood_pending() == 0 and run._blood_live() == 0:
 			break
-	check(run.level_cleared, "the boss level clears")
 	check(mothers == 1 and boss_blood + 10 * mothers == 18,
 		"the killed-before-birth matriarch takes her ten reserved young with her (%d born, %d mothers)" % [boss_blood, mothers])
 	check(forms.size() == 4 and speeds.size() == 2 and fuses.size() == 2,
 		"the real hatch fields all four forms, both paces and volatile individuals")
-	check(int(meta.keys) > keys_before, "the boss pays unlock keys (%d)" % int(meta.keys))
+	check(not run.level_cleared and int(meta.keys) == keys_before, "the brood is not the floor boss")
+	check(run.live_mobs().size() > 1, "the boss still has an escort")
+	for mob in run.live_mobs():
+		if run._mob_specs[mob.get_instance_id()].get("boss", false):
+			mob.take_damage(4096.0, 1)
+			break
+	run.tick(0.2)
+	check(run.level_cleared and run.live_mobs().is_empty(), "the boss alone clears its level")
+	check(int(meta.keys) == keys_before + 3, "the level-ten boss banks three unlock keys")
 	# The level after the boss is a new depth block, and the gate taken decides
 	# what stands on it.
 	for serial in run._owed_chests.keys():
@@ -2448,9 +2450,22 @@ func _check_double_chest() -> void:
 		check(run.draft_offers.has(int(foreign.get_meta("serial"))),
 			"and the box keeps its own owner's draft")
 	check(_gates().is_empty(), "neither soul's unopened reward can reveal a gate")
+	# A standing soul opens its own chest; the party member still on the
+	# ground is raised by that first lid, before they claim their own.
+	var fallen = run.players[guest_peer].body
+	fallen.health = 0.0
+	fallen.enter_downed(1)
+	fallen.take_damage(50.0, 1)
+	run.tick(0.2)
+	check(fallen.alive and fallen.downed, "the downed guest is held for the chest")
+	run._open_chest(foreign.get_meta("serial"), fallen)
+	check(not run._level_raised and not run._chest_paid.has(foreign.get_meta("serial")),
+		"a downed guest cannot pay or open a chest for their own revive")
 	for serial in run._owed_chests.keys():
 		if int(run._owed_chests[serial]) == 1:
 			_claim_test_chest(run.prop_for_serial(serial), 1)
+	check(not fallen.downed and is_equal_approx(fallen.health, fallen.max_health * 0.5),
+		"a living opener's first lid raises the downed guest at half health")
 	check(_gates().is_empty(), "the host cannot reveal the gates past a guest's boxes")
 	# Disconnect partway through a two-box contract: keep the guest's first
 	# purchase, retire only its outstanding personal box, never pay the host.
@@ -2472,6 +2487,10 @@ func _claim_test_chest(chest: Node3D, peer: int) -> void:
 	run._open_chest(serial, actor)
 	if not run._offers_for(serial, peer).is_empty():
 		check(bool(run.choose_draft(peer, serial, 0).ok), "the owner takes a remaining plaque")
+		# The fixture calls the authority directly, so complete the local UI
+		# half too before another input (TAB at the rack) is injected this tick.
+		if peer == run.local_peer() and game.roguelite_hud.draft_open():
+			game.roguelite_hud.close_all()
 
 
 ## Every chest standing on the level that wears a contract: the level's main boxes.

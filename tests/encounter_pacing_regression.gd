@@ -47,6 +47,10 @@ func run() -> void:
 		director._begin_level()
 		check_arrival(director, game.controller.active_body(1))
 		check_first_forms(director)
+		for mob in director.live_mobs():
+			if mob is Clone:
+				await check_displaced_clone(mob, game.controller.active_body(1))
+				break
 		director._close_run()
 	else:
 		check(false, "could not start the benchmark's solo run")
@@ -130,6 +134,29 @@ func check_arrival(director: RunDirector, hero: CharacterBody3D) -> void:
 	check(clone.held_weapon_id() in Clone.DEPTH_KIT[0].main and clone.rig.held_main_id == clone.held_weapon_id()
 		and visible_mesh(hand, false), "the clone arrives already wearing its issued weapon")
 	check(peak <= MAX_TRANSIENT_PARTS, "one Pit arrival threw away %d primitive parts in one tick (budget %d)" % [peak, MAX_TRANSIENT_PARTS])
+
+
+## After the timed constructor sample: a shove beyond the wilderness leash,
+## draw distance and origin clamp must not park (or snap) the island's duellist.
+func check_displaced_clone(clone: Clone, hero: CharacterBody3D) -> void:
+	var start := hero.global_position + Vector3.RIGHT * 210.0
+	var shelf := StaticBody3D.new()
+	var slab := BoxShape3D.new()
+	slab.size = Vector3(24, 1, 6)
+	var shape := CollisionShape3D.new()
+	shape.shape = slab
+	shelf.add_child(shape)
+	root.add_child(shelf)
+	shelf.global_position = start + Vector3.DOWN * 0.5
+	clone.global_position = start + Vector3.UP * 0.05
+	for _frame in 90:
+		await physics_frame
+		if start.x - clone.global_position.x > 2.0: break
+	var progress := start.x - clone.global_position.x
+	check(progress > 2.0 and progress < 3.0 and clone.is_on_floor()
+		and -clone.velocity.x >= 0.9 * clone._pace(5.8),
+		"the lifted pit clone runs back on its own feet (travel %.2f, velocity %s)" % [progress, clone.velocity])
+	shelf.queue_free()
 
 
 func visible_mesh(holder: Node3D, require_skin: bool) -> bool:

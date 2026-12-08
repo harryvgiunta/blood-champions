@@ -1,0 +1,222 @@
+{
+  "amber_hew": {
+    "motion": "Hooking axe upswing followed by falling weight, balanced pivot. Original clip already makes a full revolution: keep its grounded pivot invariants around planted heel.",
+    "vfx": "Igniting molten-amber ribbon widens along the upswing into a blazing crescent smear on the down-chop; heavy impact triggers a radial shockwave ring, scorched ground crack decal, and a shower of heavy drifting embers and stone chips."
+  },
+  "reedwake": {
+    "motion": "Javelin fencer: lance from the rear hip, drive aligned torso over lead knee, trail heel drags back, recover upright. Two-handed support.",
+    "vfx": "Spiraling wind-and-reed slipstream coils tightly around the shaft during the rear-hip load, erupting into a razor-sharp supersonic vapor cone and trailing emerald-silver wake ribbons along the thrust line, with a kicked-up dust plume off the dragging heel."
+  },
+  "quick_cut": {
+    "motion": "Low guard -> high-diagonal across the body with a short planted passing step; crisp arrest past the target, no overhead or tiny wrist snap.",
+    "vfx": "High-contrast silver-white steel smear with a bright hot core snaps across the diagonal, shedding a tight fan of metallic sparks at the apex and a sharp air-shear flash at the crisp arrest point."
+  },
+  "crosscut": {
+    "motion": "Two visibly crossing diagonals: step across into lead hip, switch shoulder & swing back on opposite plane. Distinguish from double slash.",
+    "vfx": "Carve two glowing, lingering X-shaped slash ribbons in midair—first stroke bright steel-blue, second stroke hotter white-gold—with a dramatic spark-burst and brief chromatic air-ripple right where the two planes intersect."
+  },
+  "double_slash": {
+    "motion": "Wide first forehand loads BACKHAND; two real weight transfers and opposite follow-throughs match two paid cuts.",
+    "vfx": "Broad, heavy sweeping blade-trails that wrap wide around the torso—first arc kicks up swirling ground dust and wide ember sparks, while the heavier backhand return flares wider and brighter with a trailing wind-gust ribbon and impact air-distortion."
+  },
+  "silk_reprise": {
+    "motion": "Small exterior brush in a tall stance then a deep counter with pronounced opposite hip and chest load. Recover on the rear heel.",
+    "vfx": "First brush leaves a delicate, luminous translucent silk-ribbon whisper and fine glint motes; the deep counter erupts into a sweeping, dramatic crimson-and-ivory ribbon arc with a sudden rush of wind-petals and a sharp steel-flash on the rear-heel recovery."
+  },
+  "lunge_thrust": {
+    "motion": "Rapier-line lunge: rear boot kicks out, long torso from heel to point, lead knee brakes travel before withdrawing blade; keep kick on original swept lane.",
+    "vfx": "Burst of dirt and gravel at the rear-boot kick, a piercing needle-beam of compressed white light shooting past the blade tip with stacked sonic shock-rings along the swept lane, and a trailing streak of white-hot sparks as the lead knee brakes."
+  },
+  "butchers_cut": {
+    "motion": "Draw-cut: hook in with the elbow high, pull back to the opposite hip while rolling shoulder through, arrest low; not a generic horizontal bat.",
+    "vfx": "Visceral, heavy serrated red-iron slash trail that thickens as the blade rips backward across the body, tearing off dense sparks, dark iron-dust wisps, and a violent low-angle ground-skimming air wave at the arrest."
+  },
+  "gut_hook": {
+    "motion": "Leg-driven undercut: squat to bring hilt low beside right boot, rise under ribs, finishing above shoulder, retract along the outside.",
+    "vfx": "Ground-level dust shock erupts as the hilt drops by the boot, then a ferocious upward-ripping crimson-gold crescent tears skyward with rising embers, vertical air-distortion, and a sharp spark-snap at the over-shoulder finish."
+  },
+  "three_strike": {
+    "motion": "Two hands independent: right cut, mirrored left cut, closing both on third; choose torso & lead shoe per beat. Keep both steel contacts.",
+    "vfx": "Escalating three-beat light choreography—crisp twin-tone silver and amber arcs on beats one and two, culminating in a synchronized twin-blade scissor flash on beat three with a blinding cross-flare, heavy spark shower, and concussive air-pop."
+  },
+  "quick_stab": {
+    "motion": "Dagger jab from close to belt, single shoulder dart and fast retraction, low staggered stance. Do not mime a sword arc.",
+    "vfx": "Zero arc smear—emit a razor-thin, needle-bright directional glint spike and a tight forward spark-pinch right off the tip with a tiny crisp air-puncture ring that snaps shut on retraction."
+  },
+  "needle_rush": {
+    "motion": "Duelist sprints in then drops underneath other blade, lead shoulder and point carry forward, feet stop the body as point withdraws.",
+    "vfx": "Low aerodynamic speed-lines and dust-skid streaks trail the sprint, collapsing into a razor-focused cyan-white piercing lance at the drop-in with a heavy gravel-spray braking cloud as the feet plant."
+  },
+  "knife_work": {
+    "motion": "THREE actual alternating-height stabs, not one borrowed slash. Use Dagger_Quick_Stab/source_time for 3 puncture/wrist returns and elbow at ticks .10/.20/.30 s.",
+    "vfx": "Three distinct, staccato directional puncture-flashes at staggered heights synced to .10/.20/.30 s—each firing a sharp micro-shock ring, needle-glint streak, and tight burst of hot steel sparks so every hit reads as a separate lethal strike."
+  },
+  "moth_stitch": {
+    "motion": "Two short darting jabs at staggered heights with an elbow fold and a small slip of the head between them; retraction on the second.",
+    "vfx": "Ghostly pale-gold and violet moth-dust afterimages linger on the head-slip, while the two jabs stitch luminous silken thread-lines and shimmering wing-scale sparks between the staggered impact points before snapping taut on retraction."
+  },
+  "backstab": {
+    "motion": "Hidden blade: turn into cloak shoulder before blink, pivot at arrival, coil to the outside then full forward punch on the one real stab. Do not bridge teleport.",
+    "vfx": "Dark ink-smoke vortex and violet shadow-embers swallow the departure without leaving a bridge trail; arrival snaps in with a cold shadow-ripple, building to a blinding crimson-and-obsidian lethal cross-burst and deep shock-ring on the single punch-stab."
+  },
+  "shield_shove": {
+    "motion": "Board from shoulder to broad flat-face press, hips push into the lead shoe, rebound guarded. Sword is counterweight, not attacking.",
+    "vfx": "Broad, flat kinetic pressure-wave projects off the entire shield face with crisp brass rim-sparks, an expanding air-refraction dome, and a forward fan of dust kicked up from the lead-shoe drive."
+  },
+  "shield_bash": {
+    "motion": "Drive a compact head-and-boss blow from crouch; rear boot leaves heel, climactic head/board thrust, recoil right away rather than a blade swing.",
+    "vfx": "Concentrated concussive shock-ring detonates directly from the central shield boss—bright white-gold impact star, flying iron sparks, micro-screen-shake impulse, and a sharp burst of compressed air."
+  },
+  "shield_charge": {
+    "motion": "Shoulder-first battering ram run, shield arm forward, two rolling weight loads on real contacts then braking step.",
+    "vfx": "Bow-wave of roaring wind-ribbons and amber kinetic streaks wraps the advancing shield; each of the two contact beats triggers a heavy impact shock-pulse and spark spray, finishing in a dramatic plowing gravel-and-dust wake on the braking step."
+  },
+  "shield_slam": {
+    "motion": "Raise full tower board well above shoulder, drop body and board together, catch weight on deep outside knee then wrench free.",
+    "vfx": "Glowing golden gravity-streaks trail the plummeting tower shield; ground impact unleashes a massive seismic crater decal, double concentric shockwave rings, flying rock debris, and a billowing vertical dust column."
+  },
+  "rim_hook": {
+    "motion": "Buckler edge snares then yanks sideways; let hips follow the left elbow back, sword remains tucked. A hooked motion, not bash reused.",
+    "vfx": "Sharp metallic catch-spark flares on the buckler rim, followed by a violent, curved whip-ribbon of torn air and screeching orange iron-sparks pulled sideways along the yank arc."
+  },
+  "tidegate": {
+    "motion": "Wide sideways board sweep with an advancing foot, across and outward like opening a heavy gate, hold planted beat after.",
+    "vfx": "Huge sweeping wall of translucent gale-force air and swirling sea-foam/dust ribbons pushes outward across a wide arc, leaving turbulent eddying gusts and a resonant ground ripple during the planted hold."
+  },
+  "rebuke": {
+    "motion": "Parry-like upward rim pop and counter step, chest retracts then pivots behind board edge; no second hit.",
+    "vfx": "Instantaneous high-intensity golden-white parry star-flare and crisp ringing shock-halo pop off the upper shield rim, deflecting a fan of bright sparks upward with a brief heat-shimmer barrier."
+  },
+  "snap_shot": {
+    "motion": "Hip-shot, recoil open at string elbow, rolling lead toe; stays instantly responsive on key.",
+    "vfx": "Crisp bowstring twang-ripple and tight silver-white tracer streak snap out immediately with zero windup clutter, leaving a clean spiral of air-wisps and a tiny spark flick off the arrow rest."
+  },
+  "piercing_shot": {
+    "motion": "Longbow cant with deep, low anchored draw shoulder, full-body back-driving recoil and slow reset, head stays down line.",
+    "vfx": "Intense condensed energy coils along the drawn shaft during anchor; release fires a blinding white-gold rail-beam tracer with stacked Mach-cone shock rings, heavy back-blast wind tearing past the archer, and lingering ionized embers."
+  },
+  "skewer": {
+    "motion": "Javelin-like straight longbow release, drive into front knee and recoil into opposite shoulder; distinguish piercing shot.",
+    "vfx": "Heavy barbed-iron kinetic aura spirals around the arrow like a drill; release launches a thick, roaring crimson-orange corkscrew wake and shredded air-ribbons with an aggressive forward dust-kick off the front knee."
+  },
+  "twin_nock": {
+    "motion": "Paired release, slight cant and roll through both shoulders in one snap; do not mime a second paid draw.",
+    "vfx": "Twin braided silver-and-cyan light ribbons whip off the bowstring in unison, splitting into two parallel high-contrast spiral contrails with a crisp dual-ring muzzle ripple."
+  },
+  "triple_volley": {
+    "motion": "Wide fan from braced spread feet and an opened, rocking chest, bow hand levels and quiets. One simultaneous release.",
+    "vfx": "Three luminous fan-spread arrow wakes erupt from a single wide crescent air-burst across the bow limbs, painting three diverging golden-white ribbons and a dramatic burst of wind-driven dust around the braced boots."
+  },
+  "barrage": {
+    "motion": "Compressed string machine: whole body dips hard into one multi-arrow burst, arrested shoulder rebound, elbows collected.",
+    "vfx": "Rapid-fire Gatling-like flash strobes at the bow grip, unleashing a dense storm of overlapping luminous tracer streaks, fluttering fletching-sparks, and a churning cloud of bowstring-snap air ripples."
+  },
+  "rain_of_ash": {
+    "motion": "High pitched delivery and falling-throat finish, aim still genuinely on reticle (angle from upper-body line, not firing skywards).",
+    "vfx": "Arrowhead ignites into a smoldering coal-core on draw; release sends a roaring plume of glowing embers, dark volcanic ash, and a trailing smoky orange comet-arc that rains drifting cinders along the flight path."
+  },
+  "heron_flight": {
+    "motion": "Three springy looses, shoulders and hips hand off distinctly across the three beats. Keep later-snapshot aim/real shoe plants.",
+    "vfx": "Each of the three beats unleashes a graceful, luminous pale-jade and white wind-vortex arrow trail accompanied by drifting spectral feather-motes and crisp foot-plant wind rings."
+  },
+  "belfry_bolt": {
+    "motion": "Crossbow stock braces against shoulder, barrel recoils into collar, torso catches and eases forward. No imaginary bowstring draw.",
+    "vfx": "Violent mechanical iron-spark discharge and sharp gunpowder-like muzzle shock-ring blast from the crossbow rail, launching a screaming molten-iron bolt trail with heavy black-smoke wisps and metallic recoil heat."
+  },
+  "fireball": {
+    "motion": "Palms collect a furnace weight, staff scoops from OUTSIDE hip then throws like a heavy shot-put through a tripping front knee.",
+    "vfx": "Roaring unstable solar-magma sphere swells between the palms, pulling swirling embers and heat-distortion inward before launching a massive billowing fire-comet with a wide arc of dripping flame, dense dark smoke, and blinding orange rim-light."
+  },
+  "cinder_lance": {
+    "motion": "Staff as a branding iron: tip retracts and plunges out in one clean line, lead leg braces the recoil; not Fireball pose.",
+    "vfx": "Staff tip superheats to blinding white-orange like forged steel; the plunge fires a razor-straight, spear-thin plasma lance ringed by concentric heat-shimmer collars and a fierce shower of welding sparks."
+  },
+  "fire_ray": {
+    "motion": "Beam instantly live: plant wide, shoulders fighting a sustained pressure, transfer weight from one heel to the other; interruption removes everything.",
+    "vfx": "Instantaneous roaring pillar of white-core, crimson-edged solar fire locks from the staff—casting heavy flickering orange light, backdraft ember-streams whipping past the caster, and scorching ground cracks beneath the braced boots; snaps cleanly to smoke on interrupt."
+  },
+  "grave_bloom": {
+    "motion": "Undertaker raises a heavy seed with a crooked shoulder, opens the free hand into the release and backs away from its weight.",
+    "vfx": "Pulsing obsidian-and-sickly-emerald necrotic pod drips heavy grave-mist and ash as it rises; release blooms into a dramatic swirling cloud of luminous spectral spores, dark petal-shreds, and creeping ground fog."
+  },
+  "bone_spear": {
+    "motion": "Staff drawn back alongside ear then cast as a harpoon with purposeful free-hand counterweight. Keep staff clear of face.",
+    "vfx": "Jagged ivory bone-shards violently snap together in midair around the cast line with a flash of pale-teal necromantic flame, launching a serrated marrow-white harpoon trailing rattling bone splinters and cold spectral mist."
+  },
+  "splinter_bolt": {
+    "motion": "Snap a brittle twig with opposite wrist and flick staff-side elbow; compact sideways recoil, not a full Bone Spear throw.",
+    "vfx": "Sharp crackling burst of pale-bone shards and teal spark-flashes snaps directly at the wrist-break, firing a tight, high-velocity volley of razor bone-needles with crisp whistling air-streaks."
+  },
+  "orrery_seed": {
+    "motion": "Wind a crank with the free hand while leaning over the staff, then torsion wheels the body upright and pitches the seed out.",
+    "vfx": "Interlocking glowing brass astrolabe rings and starlight gears spin up faster with each crank turn, chiming with golden celestial sparks before hurling a blazing miniature sun-orb trailed by orbiting arcane runes."
+  },
+  "ember_ward": {
+    "motion": "Gather heat across chest from palm to shoulder; brace visibly and fan the mantle open, then drop into a protected stance.",
+    "vfx": "Swirling ribbons of hearth-fire coil across the chest and burst outward into a dramatic, shimmering cloak of molten embers, rising heat-haze, and a glowing hexagonal cinder-shell that pulses steadily as the stance locks."
+  },
+  "charge": {
+    "motion": "Unarmed linebacker: shoulders inclined as legs churn, arms pump and one elbow braces in front, exit widens into a braking stance. Preserve actual travel.",
+    "vfx": "Heavy kinetic wind-tunnel cones wrap the lowered shoulders, pounding footsteps erupt into rhythmic dirt-and-spark plumes, and the braking exit kicks up a dramatic twin-trench skid cloud."
+  },
+  "dash": {
+    "motion": "Directional runner: low fencer-like skid with sword trailing (not a rigid Sprint_Loop); long opening stride, heel catch. Actual travel owns feet.",
+    "vfx": "Instantaneous burst of crisp directional speed-lines and translucent wind-afterimages, with the trailing sword tip carving a bright stream of ground-skimming sparks into a sharp dust-spray on the heel catch."
+  },
+  "focus": {
+    "motion": "Controlled low inhale, collecting open hand near sternum, step into narrow centered stance and exhale behind sword.",
+    "vfx": "Surrounding ambient dust and serene pale-gold light motes draw smoothly inward toward the sternum on the inhale, then exhale as a calm, razor-crisp aura wave that runs down the sword blade in a brilliant tempering glint."
+  },
+  "energy_shield": {
+    "motion": "Brace with lifted palm then push out a real wall of force with torso and shoulder, weight settles behind palm not empty floor.",
+    "vfx": "Luminous cyan-gold arcane lattice snaps into existence off the palm, surging forward as a thick refractive force-wall with rippling hexagonal energy waves, bright edge-sparks, and a grounded radial floor-ring."
+  },
+  "stone_skin": {
+    "motion": "Curl arms in, squat and take on weight across shoulder blades; deliberate widening stance and slow rock upright like donning heavy armour.",
+    "vfx": "Jagged slabs of glowing-veined basalt and granite erupt along the limbs and shoulders with crunching dust plumes, settling into a heavy cracked-earth shock-ring and falling pebbles as the caster rocks upright."
+  },
+  "bandage": {
+    "motion": "Lower into a braced stance, expose the forearm and pull the wrap tight with shoulder/back; preserve real linen attachment. Not magical breath.",
+    "vfx": "Grounded, tactile realism—fine airborne linen-dust motes and subtle warm sunlit-amber relief pulses right at the tightening wrap, with a faint crisp cinch-glint as the knot pulls taut (no spell-aura fog)."
+  },
+  "healing_potion": {
+    "motion": "Reach for vial, tip head and ribs back on the swig, short stagger as it goes down and fold back to guard. Keep bottle at mouth.",
+    "vfx": "Ruby-crimson glass vial glows warmly as it tips; on the gulp, a rich surge of golden-rose vitality motes and shimmering warm light ripples upward from the chest through the shoulders, fading cleanly as the guard snaps back."
+  },
+  "greatsword_overhead": {
+    "motion": "Coil both knees into a heel-loaded crouch; pull the hilt up past the brow before takeoff. At apex fold the trailing leg and hold the high point. Drop the chest and steel as one on descent, catch deep, lever the heavy blade back up. Keep the paid blade sweep and real capsule hop.",
+    "vfx": "A wind-cut along the full falling steel culminates in a short bright edge strike and a dark wedge of displaced stone on supported landing, not a circle around the boots."
+  },
+  "heavy_swing": {
+    "motion": "Deep rear hip load, lift both hands by the crown, vault into a broad oblique chop. Land through a bent leading knee, shoulder carries through to the outside, heavy low recovery.",
+    "vfx": "A broad ochre after-edge stretches from hilt to tip during descent, splits into wedges and tumbling grit on the caught blow."
+  },
+  "ground_breaker": {
+    "motion": "Sink into both hips, bring the two-handed blade high in flight, spear the ground with falling shoulders, fold over the hilt then wrench it out.",
+    "vfx": "A narrow bright downstroke splits open a jagged ground fault: chunks overturn along the forward seam and a dirty vertical plume chases the crack."
+  },
+  "fault_stamp": {
+    "motion": "Short spring with a tight hilt, tuck lead knee then stamp heel and steel down together. Stay braced for the rebound; no long executioner pause.",
+    "vfx": "A compact stone piston at the planted edge buckles staggered ground plates; spars and iron sparks jump upward and fall back, without a lingering magic circle."
+  },
+  "executioner": {
+    "motion": "Slow, square lift behind the crown at apex; hold the loaded two-hand silhouette, then a guillotine-straight drop to one knee. Pause at the bottom before shouldering it back up.",
+    "vfx": "A blood-red blade-width guillotine veil with a white cutting edge descends vertically; impact spits two opposing jets of sparks and dust from the cleft."
+  },
+  "meridian_fall": {
+    "motion": "Load on the outside foot then vault, both knees chambered with sword drawn over the head. Hang in profile, carve a steep meridian from crown to ground, compress both knees on landing and stand into guard.",
+    "vfx": "A long teal-and-brass vertical arc marks the fall through open air; an amber fault travels downrange from the planted edge and sheds dial-like brass slivers."
+  },
+  "wide_sweep": {
+    "motion": "Plant a wide base and drop one shoulder. Lead with the hips, drive the two-hand blade in a waist-high horizontal pass well beyond the target, brake against the rear leg. Do not jump or reverse into a second hit.",
+    "vfx": "A broad silver crescent with a charcoal trailing bank sweeps at belt height; the outward end breaks into streaming airborne grit."
+  },
+  "spin_slash": {
+    "motion": "Coil low over a pivot boot, drive a single full-body turn with the blade extended at belt level, catch the rear boot and shoulder the steel. One ring beat, one revolution.",
+    "vfx": "Separated inner and outer blade wakes make one swept turbine at the steel height; release jets of glint and turbulent wind at the braking shoulder, not a flat floor circle."
+  },
+  "cairn_choir": {
+    "motion": "Set both hands on the haft and stand a deliberate backswing on the rear heel. Rock the club down, absorb the first blow, then lift and check its short rebound into a second resonant earth pulse. Keep both impacts comprehensible.",
+    "vfx": "A chipped basalt head sheds lit mineral fragments on the blow; two distinct rows of stone teeth leap in succession with ochre dust caught between them."
+  }
+}

@@ -265,8 +265,8 @@ func _start(rig: Archer, action: String) -> Dictionary:
 	if def.is_empty() or def.cues.is_empty():
 		return {}
 	rig.begin_ability(def,Vector3.FORWARD)
-	# Don't inadvertently validate the missing-animation fallback sprint.
-	if not rig.is_ability() or rig.ability_id != action or rig.ability_clip != str(def.animation):
+	# Measure the blade and helmet of the played performance, not its source.
+	if not rig.is_ability() or rig.ability_id != action or rig.current_clip() != "performance/" + action:
 		return {}
 	return {"duration": float(def.duration),"window": Vector2(float(def.cues[0].at),float(def.cues[-1].at)),"skill": true}
 

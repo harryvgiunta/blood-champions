@@ -62,7 +62,8 @@ func run() -> void:
 	# A failed prerequisite returns from its rehearsal. Tear down that whole
 	# field (including sibling effects) before moving on to the next one.
 	for rehearsal in [_check_fireball, _check_wall_fireball, _check_breath, _check_embers, _check_ray,
-			_check_stagger, _check_replica, _check_cavern_boss]:
+			_check_ranked_embers, _check_stagger, _check_replica, _check_cavern_boss,
+			_check_lost_quarry, _check_displaced_archer, _check_bridge_exchange]:
 		world_root = Field.new()
 		root.add_child(world_root)
 		director.world = world_root
@@ -304,6 +305,43 @@ func _check_embers() -> void:
 	check(target.hits.size() == count, "walking clear stops every remaining tick")
 
 
+func _check_ranked_embers() -> void:
+	var target := _target(Vector3(0, 0, -4.6))
+	var mob = _caster("ember_rain")
+	mob.apply_rank(false)
+	var cues := {}
+	var blows: Array[Vector3] = []
+	mob.fire_stage.connect(func(event: Dictionary) -> void:
+		if event.cue in ["begin", "release"]:
+			cues[event.cue] = Engine.get_physics_frames()
+			if event.cue == "begin":
+				cues.tell = event.merged({"mob": str(mob.name)})
+				cues.weapon_left = mob._attack_cooldown)
+	mob.attacked.connect(func(_source, amount, victim):
+		if amount > 0.0 and victim == target and is_instance_valid(mob._hazard) and not mob._hazard.is_queued_for_deletion():
+			blows.append(mob.global_position))
+	var lit := await _wait_until(func(): return cues.has("release"), 100)
+	check(lit and cues.has("begin"), "ranked watcher's ordinary spell casts on its own AI")
+	if not lit or not cues.has("begin"): return
+	var elapsed := float(int(cues.release) - int(cues.begin)) / Engine.physics_ticks_per_second
+	check(elapsed >= 0.4 and elapsed < 0.6 and absf(elapsed - float(cues.tell.windup)) <= 1.01 / Engine.physics_ticks_per_second,
+		"native ranked windup took %.3f s and publishes the same tell to peers" % elapsed)
+	check(mob._attack_cooldown <= float(cues.weapon_left) + 0.001 and mob.fire_cooldown("ember_rain") > 12.5,
+		"native release spends its own spell cooldown, not a fresh melee recovery")
+	var guest := Node3D.new()
+	world_root.add_child(guest)
+	var mirror := InfernalMirror.new()
+	mirror.receive(guest, cues.tell, elapsed + 0.02)
+	check(guest.get_child_count() == 0, "late native begin does not paint the obsolete longer warning")
+	mirror.clear()
+	var planted: Vector3 = mob.global_position
+	var patch: Node3D = mob._hazard
+	var hit := await _wait_until(func(): return not blows.is_empty(), 175)
+	check(hit and planted.distance_to(blows[0]) > 0.5 and not target.hits.is_empty() and is_instance_valid(patch)
+		and patch.global_position.is_equal_approx(target.global_position),
+		"ranked caster closes and lands a normal club blow during its grounded, damaging ember rain")
+
+
 func _check_ray() -> void:
 	# The other casting role is the bow watcher (also its faction's boss). It
 	# gets only a rite that can reach its bow ring, and books it to family 91.
@@ -417,6 +455,81 @@ func _check_cavern_boss() -> void:
 		var base: Dictionary = mob.PROFILES[spec.species]
 		check(is_equal_approx(float(blows[0]), float(base.damage) * 1.35),
 			"the boss lands the species' blow with the wave's damage scale")
+
+
+## Sight has already retired the opening hunt. Moving the quarry out of
+## view must change the mob's course, even before the next director beat.
+func _check_lost_quarry() -> void:
+	var first := _target(Vector3(0, 0, -6))
+	var mob = director._build_devil({"species": "hell_goat"}, START, 1.0, 1.0, 1.0)
+	if not await _wait_until(func(): return mob._senses.seen, 45):
+		check(false, "the wave goat first sees the nearby ranger")
+		return
+	var x: float = mob.position.x
+	first.position = Vector3(x + 65.0, 0, 0)
+	check(await _wait_until(func():
+		return mob.position.x > x + 1.0 and mob.velocity.x > 0.9 * float(mob.profile.run_speed), 100),
+		"after a sighting the goat runs at the ranger's new position, not the old sighting")
+	# Downed warband bodies still have alive=true. The director must replace
+	# this quarry even though the goat still has positive pursuit memory.
+	first.downed = true
+	var second := _target(Vector3(x - 65.0, 0, 0))
+	director._mobs.append(mob)
+	director._retarget_mobs()
+	check(mob.player == second and await _wait_until(func():
+		return mob.velocity.x < -0.9 * float(mob.profile.run_speed), 100),
+		"a still-living downed quarry yields the chase to the standing party member")
+	director._mobs.erase(mob)
+
+
+func _check_displaced_archer() -> void:
+	var ranger := _target(Vector3(0, 0, -10))
+	var bow = director._build_watcher({"species": "hollow_warden"}, START, 1.0, 1.0, 1.0, true)
+	if not await _wait_until(func(): return bow.shots_fired > 0, 240):
+		check(false, "the wave archer first looses from its original post")
+		return
+	var shots: int = bow.shots_fired
+	bow.global_position = Vector3(30, 0.05, 0)
+	ranger.position = Vector3(30, 0, -12)
+	# The ranger's head is visible above this slab. The bow-to-chest lane
+	# ends below its lip, so mere sight and range aren't a firing position.
+	var wall := StaticBody3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(8, 1.36, 0.2)
+	var shape := CollisionShape3D.new()
+	shape.shape = box
+	wall.add_child(shape)
+	wall.position = ranger.position + Vector3(0, 0.68, 0.55)
+	world_root.add_child(wall)
+	check(await _wait_until(func():
+		return bow._senses.seen and bow.position.z < -1.0 and -bow.velocity.z > 0.9 * float(bow.profile.run_speed), 100) and bow.shots_fired == shots,
+		"a displaced wave bow runs to clear its blocked shot instead of returning to its post")
+	wall.queue_free()
+	check(await _wait_until(func(): return bow.shots_fired > shots, 300),
+		"the same archer looses again once the new lane is open")
+
+
+## The quarry gets onto a low deck *after* the tell. Both its head and the
+## planar gap are still good; neither authorizes a hit through the deck.
+func _check_bridge_exchange() -> void:
+	var ranger := _target(Vector3(0, 0, -1.8))
+	var mob = director._build_devil(Director.BOSSES.demons, START, 1.0, 1.0, 1.0)
+	mob.attacked.connect(func(_who, amount, victim): victim.take_damage(amount, 0))
+	if not await _wait_until(func(): return mob.state == "WINDUP", 120):
+		check(false, "the gargoyle commits its ordinary swing on level ground")
+		return
+	var deck := StaticBody3D.new()
+	var slab := BoxShape3D.new()
+	slab.size = Vector3(2.0, 0.2, 1.2)
+	var shape := CollisionShape3D.new()
+	shape.shape = slab
+	deck.add_child(shape)
+	deck.position = ranger.position + Vector3.UP * 0.9
+	world_root.add_child(deck)
+	ranger.position.y += 1.0
+	check(await _wait_until(func(): return mob.state == "RECOVER", 120)
+		and mob._senses.seen and ranger.hits.is_empty(),
+		"the gargoyle spends the committed swing without hitting onto another floor")
 
 
 # --- the test world -------------------------------------------------------

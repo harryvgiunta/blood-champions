@@ -25,6 +25,9 @@ var _router: SoulRouter
 ## The high-frequency uplink: what this soul sends to the host, held for the
 ## simulated link when one was asked for (`NetReplication.requested_link`).
 var _link = NetReplication.LagQueue.new()
+## Simulated jitter can reorder due times before packets even reach ENet.
+## A reliable action still has to leave in order (not button-up, then down).
+var _reliable_actions: Array[Callable] = []
 
 func setup(warband_node: WarbandState, possession_controller = null) -> void:
 	warband = warband_node
@@ -34,6 +37,7 @@ func setup(warband_node: WarbandState, possession_controller = null) -> void:
 	# One direction of a simulated link: this peer's intents take `lag` seconds to
 	# leave, and the host's answers take it to come back, which is a round trip.
 	var asked := NetReplication.requested_link()
+	_reliable_actions.clear()
 	_link.configure(asked.x, asked.y, asked.z)
 
 
@@ -123,7 +127,15 @@ func send_action(merc_id: int, action: String, value: Variant, origin: Variant,
 				or multiplayer.get_peers().is_empty():
 			return
 		action_input.rpc_id(1, merc_id, action, value, origin, view)
-	_link.defer(guarded)
+	if _link.active():
+		_reliable_actions.append(guarded)
+		_link.defer(_send_next_action)
+	else:
+		guarded.call()
+
+func _send_next_action() -> void:
+	var send: Callable = _reliable_actions.pop_front()
+	send.call()
 
 func _sender_body() -> int:
 	if _router == null or multiplayer == null:

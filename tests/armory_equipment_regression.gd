@@ -101,6 +101,18 @@ func run() -> void:
 		return
 	merc = world.controller.merc_of(body)
 	var fresh: Dictionary = band.to_dict()
+	# Starting with the bow up, TAB and fit a staff into the hatchet's set.
+	world._swap_weapon_set()
+	press("staff_fire")
+	check(main_hand() == "staff_fire" and band.roster.weapon_set_pair(merc, 0).main == "bow_long" and body.rig.staff_active,
+		"the staff replaces the raised hatchet without displacing the bow")
+	world._swap_weapon_set()
+	check(main_hand() == "bow_long" and body.rig.weapon == "bow", "TAB brings the original bow back")
+	press("staff_fire")
+	check(main_hand() == "staff_fire" and band.roster.weapon_set_pair(merc, 1).main == "staff_fire",
+		"equipping an open weapon never strips the stowed set, even for the same item")
+	press("bow_long")
+	world._swap_weapon_set()
 	var cost := int(ledger.unlock_cost_of("sword_arming"))
 	ledger.award_keys(cost + 2)
 	world.town.armory.prepare_room()
@@ -151,6 +163,7 @@ func run() -> void:
 	ledger.save_path = A
 	ledger.load_meta()
 	band.from_dict(fresh)
+	world._swap_weapon_set() # choose the set to replace; leave the starter bow stowed
 	press("sword_arming")
 	check(main_hand() == "sword_arming" and ledger.keys == 2, "first player's durable right arms a fresh band for free")
 	band.spend_gold(band.gold())
@@ -178,7 +191,7 @@ func run() -> void:
 	point("shield_kite")
 	check(not QM.use(world.town, body, "shield_kite").ok and band.roster.equipped_of(peer_merc).off == "shield_kite", "no theft from another player's worn slot")
 	band.roster.remove(peer_merc)
-	press("bow_long")
+	world._swap_weapon_set() # bow up: the shield must seek the other, compatible set
 	press("shield_wood")
 	check(main_hand() == "sword_arming" and body.rig.shield_equipped and band.roster.active_weapon_set(merc) == 1, "shield raises the compatible melee set, preserving the bow")
 	band.roster.set_kit_locked(merc, true)
@@ -208,10 +221,10 @@ func run() -> void:
 	check(started.ok and director.level == 1, "stage one opens")
 	if started.ok:
 		var runner = director.player_for(body)
-		check(runner._active_slot == "melee" and runner.melee_id == "sword_arming" and body.rig.shield_equipped and body.rig.armor_piece("chest") == 2, "stage one wears the selected blade, fitted shield and armor")
+		check(runner.active_set == 1 and runner.active_weapon_id() == "sword_arming" and body.rig.shield_equipped and body.rig.armor_piece("chest") == 2, "stage one wears the selected blade, fitted shield and armor")
 		check(bar().has("silk_reprise") and bar().has("tidegate"), "the two chosen disciplines open the island with the kit")
 		director.swap_hands(body)
-		check(runner.ranged_id == "bow_long" and body.rig.weapon == "bow" and not body.rig.shield_equipped, "TAB raises carried bow without shield")
+		check(runner.active_weapon_id() == "bow_long" and body.rig.weapon == "bow" and not body.rig.shield_equipped, "TAB raises carried bow without shield")
 		check(bar().has("snap_shot") and not bar().has("silk_reprise") and not bar().has("tidegate"), "stowed disciplines are not casts on the bow")
 		director.swap_hands(body)
 		check(body.rig.weapon == "sword" and body.rig.shield_equipped and body.rig.armor_piece("chest") == 2, "TAB restores blade, shield and cuirass together")

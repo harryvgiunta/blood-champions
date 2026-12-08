@@ -198,6 +198,7 @@ class FittedRig extends Archer:
 	var _invoke_time := 0.0
 	var _invoke_weight := 0.0
 	var _invoking := false
+	var _action_owns_stance := false
 	var _contact_pitch := 0.0
 	var _cast_base: Array[Transform3D] = []
 	var _support_normal := Vector3.UP
@@ -266,7 +267,11 @@ class FittedRig extends Archer:
 			distance = minf(distance, (point - global_position).dot(_support_normal) / _support_normal.y)
 		return distance
 
+	func _allows_equipped_rest() -> bool:
+		return not bare_claws and not _action_owns_stance and _invoke_weight <= 0.0 and _guard_release <= 0.0
+
 	func sample_invocation(state: String, elapsed: float, row: Dictionary) -> void:
+		_action_owns_stance = state in ["CAST", "WINDUP", "STRIKE", "RECOVER", "STAGGER", "DEAD"]
 		_invoking = state == "CAST"
 		if _invoking:
 			_invocation = clampi(int(row.get("cast_style", 0)), 0, INVOCATIONS.size() - 1)
@@ -332,17 +337,27 @@ class FittedRig extends Archer:
 			_invoke_weight = maxf(0.0, _invoke_weight - delta / 0.27)
 		_guard_release = maxf(0.0, _guard_release - delta / 0.16)
 		var forward := -get_parent_node_3d().global_basis.z.normalized()
+		if _blocking:
+			face_block(forward)
+		var next_phase := _advance_fitted_gait(delta, forward)
+		_last_facing = forward
+		super._advance_motion(delta) # Common landing, lean and air clocks.
+		if _grounded and slide_progress < 0.0:
+			_backpedal = _reverse_steps
+			_locomotion_phase = next_phase
+
+	# The ordinary fitted devil rolls a forward take backwards and opens its hips.
+	# A watcher has authored facing-relative steps instead; only this part differs.
+	func _advance_fitted_gait(delta: float, forward: Vector3) -> float:
 		var travel := _target_travel
 		if _blocking:
 			# Guard IK keeps a WORLD direction. Refresh it as the owner turns;
 			# at a standstill let the feet replant under a sustained pivot.
-			face_block(forward)
 			if _grounded and not _last_facing.is_zero_approx() and delta > 0.0:
 				var yaw_rate := absf(_last_facing.signed_angle_to(forward, Vector3.UP)) / delta
 				var pivot_speed := minf(yaw_rate * 0.22 * _looks_height, _walk_speed * 0.48)
 				if pivot_speed > travel.length():
 					travel = forward * pivot_speed
-		_last_facing = forward
 		var braking := travel.dot(_filtered_travel) < _filtered_travel.length_squared()
 		_filtered_travel = _filtered_travel.lerp(travel, 1.0 - exp(-delta * (16.0 if braking else 11.0)))
 		_velocity.x = _filtered_travel.x
@@ -350,8 +365,6 @@ class FittedRig extends Archer:
 		var speed := _filtered_travel.length()
 		_move_weight = smoothstep(0.1, _walk_speed * 0.78, speed)
 		_jog_weight = smoothstep(_jog_start, _jog_full, speed)
-		var previous_phase := _locomotion_phase
-		super._advance_motion(delta)
 		if _grounded and slide_progress < 0.0:
 			# Advance by distance, not elapsed time times the latest speed. Match
 			# the blended stride (and the fitted leg length) across both clips.
@@ -360,10 +373,10 @@ class FittedRig extends Archer:
 			if speed > 0.05:
 				var along := _filtered_travel.dot(forward) / speed
 				_reverse_steps = along < (0.12 if _reverse_steps else -0.12)
-			_backpedal = _reverse_steps
-			_locomotion_phase = fposmod(previous_phase + delta * speed * _pace * (-1.0 if _reverse_steps else 1.0) / (stride * _looks_height), 1.0)
 			var facing := forward.signed_angle_to(_filtered_travel.normalized() * (-1.0 if _reverse_steps else 1.0), Vector3.UP) if speed > 0.05 else 0.0
 			_stance_angle = lerpf(_stance_angle, clampf(facing, -0.95, 0.95) * _move_weight, 1.0 - exp(-12.0 * delta))
+			return fposmod(_locomotion_phase + delta * speed * _pace * (-1.0 if _reverse_steps else 1.0) / (stride * _looks_height), 1.0)
+		return _locomotion_phase
 
 	func _turn_gait(from: float, to: float, delta: float) -> float:
 		# A side step opens the hips, but never turns them backwards through
@@ -382,7 +395,7 @@ class FittedRig extends Archer:
 			if _invoke_weight >= 1.0:
 				super._sample_body_clip(cast_clip, _invoke_time)
 				return
-			_sample_gait(clip, time)
+			_sample_gait(clip, time, _move_weight)
 			if _cast_base.size() != _bone_count:
 				_cast_base.resize(_bone_count)
 			for joint in _bone_count:
@@ -391,19 +404,19 @@ class FittedRig extends Archer:
 			for joint in _bone_count:
 				skeleton.set_bone_pose(joint, _cast_base[joint].interpolate_with(skeleton.get_bone_pose(joint), _invoke_weight))
 			return
-		_sample_gait(clip, time)
+		_sample_gait(clip, time, _move_weight)
 
-	func _sample_gait(clip: String, time: float) -> void:
+	func _sample_gait(clip: String, time: float, move_weight: float) -> void:
 		if clip != "Walk_Loop" and clip != "Jog_Fwd_Loop":
 			super._sample_body_clip(clip, time)
 			return
 		var other := ""
 		var weight := 0.0
 		var other_time := 0.0
-		if _move_weight < 1.0:
+		if move_weight < 1.0:
 			other = "Sword_Idle_OneHand" if weapon == "sword" or weapon == "dagger" else "Idle_Loop"
 			other_time = fposmod(_motion_time, _clip_length(other))
-			weight = 1.0 - _move_weight
+			weight = 1.0 - move_weight
 		elif _jog_weight > 0.0 and _jog_weight < 1.0:
 			other = "Jog_Fwd_Loop" if clip == "Walk_Loop" else "Walk_Loop"
 			other_time = _locomotion_clip_time(other)
@@ -783,8 +796,6 @@ var _hit_playing := false
 var _hit_time := 0.0
 var _hit_duration := 0.5
 var _dead := false
-var _death_time := 0.0
-var _death_held := false
 var _hover_time := 0.0
 ## The named swing the next windup plays ("" is the body's single attack).
 var _attack := ""
@@ -1588,6 +1599,8 @@ func _tune_materials() -> void:
 ## `MobLod.ANIMATE_DISTANCE`, the shadow pass past `MobLod.SHADOW_DISTANCE`.
 ## Called only when the band flips, never per frame.
 func set_distance(distance: float) -> void:
+	if _dead:
+		return # LOD must neither park a collapse nor restart a pinned mixer.
 	if not _fitted:
 		MobLod.present(_instance, _player, distance)
 		return
@@ -1691,10 +1704,9 @@ func _start_native_take() -> void:
 	_player.play(_clip, 0.0)
 
 
-func _blend_native_entry() -> void:
+func _blend_native_entry(w: float) -> void:
 	if _native_entry.is_empty():
 		return
-	var w := smoothstep(0.0, 0.09, _combat_time) if _combat_state in ["WINDUP", "CAST"] else 1.0
 	if w >= 1.0:
 		_native_entry.clear()
 		return
@@ -1729,9 +1741,6 @@ func die(direction: Vector3 = Vector3.ZERO) -> void:
 		_blocking = false
 		_crouched = false
 		if is_instance_valid(_rig):
-			_rig.cancel_draw()
-			_rig.abort_melee("right")
-			_rig.set_hit_react(0.0)
 			_rig.enter_corpse_pose()
 			Perf.begin("corpse.limp")
 			CorpsePhysics.start_limp(_rig, direction)
@@ -1742,11 +1751,9 @@ func die(direction: Vector3 = Vector3.ZERO) -> void:
 	_dead = true
 	_attack_playing = false
 	_hit_playing = false
-	_death_time = 0.0
-	# The authored death pose gives way to the shared ragdoll. Pausing the
-	# player first pins the lethal pose the physical bones are built from.
-	_death_held = true
-	_clip = str(_data["death"])
+	# No authored collapse on this path: the imported player and the overlay
+	# both release the frame the body was actually showing (including at LOD).
+	set_process(false)
 	_player.pause()
 	CorpsePhysics.start_limp(self, direction)
 
@@ -1830,18 +1837,15 @@ func _process(delta: float) -> void:
 
 
 func _animate(delta: float) -> void:
-	if _player == null:
+	if _dead or _player == null:
 		return
 	_hover_time += delta
 	if _instance != null:
 		var hover := float(_data.get("hover", 0.0))
 		if hover > 0.0:
-			var target_height := 0.0 if _dead else hover + sin(_hover_time * 2.2) * 0.025
+			var target_height := hover + sin(_hover_time * 2.2) * 0.025
 			_instance.position.y = lerpf(_instance.position.y, target_height,
 				minf(1.0, delta * 8.0))
-	if _dead:
-		_advance_death(delta)
-		return
 	if _combat_state == "CAST":
 		var progress := clampf(_combat_time / maxf(0.05, float(profile.get("cast_windup", 0.65))), 0.0, 1.0)
 		_player.seek(float(_data.impact) * lerpf(0.12, 1.0, progress), true)
@@ -1850,12 +1854,12 @@ func _animate(delta: float) -> void:
 			var axis := (_skeleton.global_basis.inverse() * global_basis.x).normalized()
 			neck.basis = Basis(axis, float(profile.get("pose_pitch", 0.0)) * progress * 0.7) * neck.basis
 			_skeleton.set_bone_global_pose(_native_neck, neck)
-		_blend_native_entry()
+		_blend_native_entry(smoothstep(0.0, 0.09, _combat_time))
 		return
 	if _attack_playing:
 		_seek_attack()
 		_apply_swing()
-		_blend_native_entry()
+		_blend_native_entry(smoothstep(0.0, 0.09, _combat_time) if _combat_state == "WINDUP" else 1.0)
 		return
 	if _hit_playing:
 		_hit_time += delta
@@ -2007,14 +2011,3 @@ func _gait_rate(mode: String, clip: String) -> float:
 	var duration := _player.get_animation(clip).length
 	var stride := float(_data.get(mode + "_stride", float(_data[mode + "_speed"]) * duration))
 	return _speed * duration * (-1.0 if _native_reverse else 1.0) / maxf(0.01, stride) if _grounded else 0.0
-
-
-func _advance_death(delta: float) -> void:
-	if _death_held:
-		return
-	_death_time += delta
-	var duration := _player.get_animation(str(_data["death"])).length
-	if _death_time >= duration:
-		_death_held = true
-		_player.seek(duration, true)
-		_player.pause()

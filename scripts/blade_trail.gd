@@ -1,209 +1,144 @@
-extends Node3D
-## A short wake on the outer part of the actual weapon. Normal cuts supply the
-## rig's strike-window substeps; skill cues sample the same hand's sockets.
-## Both routes share one ribbon per hand and never draw a projected damage arc.
+extends RefCounted
+## Select the fitted piece and the *driving* part of its action. There is only
+## one renderer per wrist, shared by performed poses and confirmed contacts.
+const Wake = preload("res://scripts/vfx/steel_wake.gd")
+const Dagger = preload("res://scripts/dagger.gd")
+const Sword = preload("res://scripts/sword.gd")
+const Staff = preload("res://scripts/staff.gd")
+const Rules = preload("res://scripts/ability_rules.gd")
+const RIGHT := ^"SteelWakeRight"
+const LEFT := ^"SteelWakeLeft"
+static var enabled := DisplayServer.get_name() != "headless"
 
-const Perf = preload("res://scripts/perf_probe.gd")
-const MAX_TRAILS := 20
-const MAX_SAMPLES := 16
-const WINDOW := 0.078
-const HEAT_SECONDS := 0.085
-const RIGHT_KEY := &"_blade_wake_right"
-const LEFT_KEY := &"_blade_wake_left"
-const STEEL := Color("a4c6d0")
-const HONEY := Color("ffbd67")
-const IVORY := Color("fff4cd")
+static func _existing(rig: Node3D, hand: String) -> Wake:
+	return rig.get_node_or_null(LEFT if hand == "left" else RIGHT) as Wake
 
-static var _material: StandardMaterial3D
-static var _live := 0
+static func _take(rig: Node3D, hand: String) -> Wake:
+	var wake := _existing(rig, hand)
+	if wake != null: return wake
+	var eye := rig.get_viewport().get_camera_3d()
+	if eye == null or eye.global_position.distance_squared_to(rig.global_position) > Wake.DRAW_RANGE * Wake.DRAW_RANGE: return null
+	wake = Wake.new()
+	wake.name = &"SteelWakeLeft" if hand == "left" else &"SteelWakeRight"
+	rig.add_child(wake)
+	return wake
 
-var _rig: Node3D
-var _hand := "right"
-var _tint := STEEL
-var _wood := false
-var _skill_left := 0.0
-var _heat := 0.0
-var _clock := 0.0
-var _bases := PackedVector3Array()
-var _tips := PackedVector3Array()
-var _times := PackedFloat32Array()
-var _travel := PackedFloat32Array()
-var _mesh: ImmediateMesh
+static func close(rig: Node3D, hand: String, hard := false) -> void:
+	var wake := _existing(rig, hand)
+	if wake == null: return
+	if hard: wake.stop()
+	else: wake.beat = -1 # let the last moving steel evaporate without joining the next cut
 
+## Read the selected clip key, not a damage timer. A high chop can be held
+## through the apex of a leap and still sweep from behind the crown (.36)
+## through contact (.52) to the low brake (.66) before the hands recover.
+static func _high_chop_beat(source_time: float) -> int:
+	return 0 if source_time >= 0.35 and source_time <= 0.685 else -1
 
-static func _key(hand: String) -> StringName:
-	return LEFT_KEY if hand == "left" else RIGHT_KEY
+static func _skill_beat(rig, hand: String) -> int:
+	# These performances supply the complete moving edge or point. A wide
+	# generic wake turns a puncture into a slash and masks the second wrist.
+	if rig.ability_id in ["crosscut","double_slash","silk_reprise","three_strike","butchers_cut","gut_hook",
+			"quick_stab","knife_work","needle_rush","moth_stitch","backstab","reedwake","lunge_thrust","executioner"]: return -1
+	if not rig.ability_source.begins_with("Sword_") and not rig.ability_source.begins_with("Dagger_"): return -1
+	if hand == "left" and (rig.weapon != "dual" or rig.ability_id != "three_strike"): return -1
+	var p: float = rig.ability_progress()
+	# Named leaps are baked on the cast timeline. These are the chamber and
+	# low-brake keys on each take, not seconds in the old one-second high chop.
+	match rig.ability_id:
+		"heavy_swing": return 0 if p >= 0.215 and p <= 0.655 else -1
+		"ground_breaker": return 0 if p >= 0.248 and p <= 0.688 else -1
+		"fault_stamp": return 0 if p >= 0.399 and p <= 0.670 else -1
+		"executioner": return 0 if p >= 0.292 and p <= 0.737 else -1
+		"meridian_fall": return 0 if p >= 0.31 and p <= 0.61 else -1
+		"spin_slash": return 0 if p >= 0.09 and p <= 0.88 else -1
+		"amber_hew": return 0 if p >= 0.12 and p <= 0.70 else -1
+	var def := Rules.by_id(rig.ability_id)
+	if def.is_empty(): return -1
+	var duration := float(def.duration)
+	var at := p * duration
+	var best := -1
+	var distance := INF
+	var cues: Array = def.cues
+	for i in cues.size():
+		var cue: Dictionary = cues[i]
+		if cue.cue not in ["arc", "wave", "stab", "ring"]: continue
+		var gap := at - float(cue.at)
+		if gap < -minf(0.18, duration * 0.21) or gap > minf(0.15, duration * 0.17): continue
+		if absf(gap) < distance:
+			distance = absf(gap)
+			best = i
+	if rig.ability_id == "three_strike" and rig.weapon == "dual":
+		if (hand == "left" and best == 0) or (hand == "right" and best == 1): return -1
+	return best
 
-
-static func _existing(rig: Node3D, hand: String):
-	if not rig.has_meta(_key(hand)):
-		return null
-	var trail = rig.get_meta(_key(hand))
-	return trail if is_instance_valid(trail) and not trail.is_queued_for_deletion() else null
-
-
-## Called before the resolver looks for victims: a miss still cuts the air,
-## but only a paid contact can give it the brighter, broader leading edge.
-static func sweep(rig: Node3D, hand: String, base_from: Vector3, tip_from: Vector3,
-		base: Vector3, tip: Vector3) -> void:
-	if not rig.is_inside_tree():
+static func pose(rig, hand: String) -> void:
+	var cut := -1
+	var time := 0.0
+	var skill := ""
+	var key := ""
+	if rig.has_melee(hand):
+		time = rig._left_melee_time if hand == "left" else rig._right_melee_time
+		if hand == "right" and rig._display_clip in ["Sword_High_Chop", rig.GREAT_OVERHEAD]:
+			cut = _high_chop_beat(rig._display_time)
+		else:
+			var span: Vector2 = rig._melee_window(hand)
+			if time >= span.x - 0.00001 and time <= span.y + 0.00001 \
+					and not (hand == "right" and rig._staff_contact_time >= 0.0): cut = 0
+		key = rig.melee_variant(hand)
+	elif rig.phase == "ABILITY":
+		cut = _skill_beat(rig, hand)
+		time = rig._phase_time
+		skill = rig.ability_id
+		key = skill
+	if cut < 0:
+		close(rig, hand)
 		return
-	var trail = _existing(rig, hand)
-	if trail == null:
-		if _live >= MAX_TRAILS or tip_from.distance_squared_to(tip) < 0.0001:
-			return
-		trail = new()
-		rig.add_child(trail)
-		trail._bind(rig, hand)
-	trail._push(base_from, tip_from)
-	trail._push(base, tip)
-
+	var held: Node3D = rig.blood_weapon_anchor(hand)
+	if held == null or not held.is_visible_in_tree():
+		close(rig, hand, true)
+		return
+	var wake := _take(rig, hand)
+	if wake == null: return
+	var base: Vector3 = rig.get_blade_base(hand)
+	var tip: Vector3 = rig.get_blade_tip(hand)
+	var inner := base.lerp(tip, 0.53 if skill.is_empty() else 0.28)
+	var wood := held is Staff
+	var heavy: bool = rig.swings_two_handed() or wood
+	# Most weapons' physical socket already ends in the visible point. On
+	# hafted pieces mark just the striking head, not a glowing metre of haft.
+	if held is Staff:
+		inner = tip.move_toward(base, 0.20)
+	elif held is Sword:
+		var sword := held as Sword
+		match sword.sword_kind:
+			3, 4:
+				wood = true
+				if sword.sword_kind == 4: tip += held.global_basis * Vector3(0.045, 0.02, 0.015)
+				inner = tip.move_toward(base, 0.18 if sword.sword_kind == 3 else 0.28)
+			5:
+				# The bright face of Sword._build_axe, offset to the leading side.
+				var z := -0.08 - sword.blade_length * 0.82
+				inner = held.to_global(Vector3(0.10, 0, z + 0.08))
+				tip = held.to_global(Vector3(0.10, 0, z - 0.08))
+			6: inner = tip.move_toward(base, 0.35)
+	elif held is Dagger:
+		wood = (held as Dagger).dagger_kind >= 1
+	# A point driven straight down its own axis sweeps no area on a pure
+	# centreline strip. Pick the nearer shoulder of the point on its actual
+	# local blade face: the cross-section stays attached even on a thrust.
+	if key in ["stab", "quick_stab", "needle_rush", "backstab", "reedwake", "lunge_thrust", "moth_stitch"]:
+		inner += held.global_basis.x * (0.012 if held is Dagger else 0.025)
+	wake.sample(held, key, cut, time, inner, tip, rig.global_position, skill, wood, heavy)
 
 static func landed(rig: Node3D, hand: String) -> void:
-	var trail = _existing(rig, hand)
-	if trail != null:
-		trail._heat = HEAT_SECONDS
+	var wake := _existing(rig, hand)
+	if wake != null: wake.accent()
 
-
-## AbilityFx parents the cue before calling start. A second cue renews the
-## existing ribbon instead of stacking another surface over the same steel.
-func start(rig, seconds: float, color: Color, hand: String = "right") -> void:
-	var existing = _existing(rig, hand)
-	var hold := clampf(seconds, 0.05, 3.0)
-	if existing != null:
-		existing._skill_left = maxf(existing._skill_left, hold)
-		existing._tint = STEEL.lerp(color, 0.55)
-		queue_free()
-		return
-	if _live >= MAX_TRAILS:
-		queue_free()
-		return
-	_bind(rig, hand)
-	_skill_left = hold
-	_tint = STEEL.lerp(color, 0.55)
-	_push(rig.get_blade_base(hand), rig.get_blade_tip(hand))
-
-
-func _bind(rig: Node3D, hand: String) -> void:
-	_rig = rig
-	_hand = hand
-	rig.set_meta(_key(hand), self)
-	_live += 1
-	_wood = rig.has_method("swing_weapon_class") and rig.call("swing_weapon_class", hand) in ["blunt", "staff"]
-	top_level = true
-	global_transform = Transform3D.IDENTITY
-	if _material == null:
-		_material = StandardMaterial3D.new()
-		_material.vertex_color_use_as_albedo = true
-		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_mesh = ImmediateMesh.new()
-	var view := MeshInstance3D.new()
-	view.name = "Ribbon"
-	view.mesh = _mesh
-	view.material_override = _material
-	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(view)
-
-
-func _exit_tree() -> void:
-	if _mesh != null:
-		_live -= 1
-		if is_instance_valid(_rig) and _rig.has_meta(_key(_hand)) and _rig.get_meta(_key(_hand)) == self:
-			_rig.remove_meta(_key(_hand))
-
-
-func _push(base: Vector3, tip: Vector3) -> void:
-	if not base.is_finite() or not tip.is_finite() or base.distance_squared_to(tip) < 0.001:
-		return
-	var arc := 0.0
-	if not _tips.is_empty():
-		var step := _tips[-1].distance_to(tip)
-		# Do not draw a line through a blink, a weapon swap or an idle hold.
-		if _clock - _times[-1] > WINDOW or step > 1.6 or _bases[-1].distance_squared_to(base) > 1.0:
-			_bases.clear()
-			_tips.clear()
-			_times.clear()
-			_travel.clear()
-		elif step < 0.008:
-			return
-		else:
-			arc = _travel[-1] + step
-	if _tips.size() == MAX_SAMPLES:
-		_bases.remove_at(0)
-		_tips.remove_at(0)
-		_times.remove_at(0)
-		_travel.remove_at(0)
-	_bases.append(base)
-	_tips.append(tip)
-	_times.append(_clock)
-	_travel.append(arc)
-
-
-func _process(delta: float) -> void:
-	if not is_instance_valid(_rig) or not _rig.is_inside_tree():
-		queue_free()
-		return
-	if _skill_left > 0.0:
-		_skill_left -= delta
-		_push(_rig.call("get_blade_base", _hand), _rig.call("get_blade_tip", _hand))
-	if (_times.is_empty() or _clock - _times[-1] >= WINDOW) and _skill_left <= 0.0:
-		queue_free()
-		return
-	Perf.begin("fx.trail")
-	_draw_ribbon()
-	Perf.end()
-	_clock += delta
-	_heat = maxf(0.0, _heat - delta)
-
-
-## Two bands share a ridge: a broad wash fading inwards and a very narrow
-## incision at the tip. The tail is clipped *between* samples, so the swish
-## has the same length cap even on a fast cut. No tip particles or lights.
-func _draw_ribbon() -> void:
-	_mesh.clear_surfaces()
-	var last := _tips.size() - 1
-	if last < 1 or _clock - _times[last] >= WINDOW:
-		return
-	var heat := _heat / HEAT_SECONDS
-	var blade_length := _tips[last].distance_to(_bases[last])
-	var length_cap := clampf(blade_length * (0.56 + 0.18 * heat), 0.20, 0.74)
-	# Taper even the first two samples, before the swipe has filled its window.
-	length_cap = minf(length_cap, maxf(_travel[last] - _travel[0], 0.00001))
-	var width := minf(blade_length * 0.29, 0.22) * (0.80 + 0.45 * heat)
-	var tint := Color("b69c7e") if _wood else _tint
-	var hot := tint.lerp(HONEY, 0.42 + 0.45 * heat).lerp(IVORY, 0.40 + 0.36 * heat)
-	var head_life := clampf(1.0 - (_clock - _times[last]) / WINDOW, 0.0, 1.0)
-	var strength := head_life * (0.57 if _wood else 0.80) * (0.81 + 0.19 * heat)
-	for edge in 2:
-		_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-		for i in range(last, -1, -1):
-			var age := (_clock - _times[i]) / WINDOW
-			var distance_share := (_travel[last] - _travel[i]) / length_cap
-			var tail := maxf(age, distance_share) >= 1.0
-			var tip := _tips[i]
-			var base := _bases[i]
-			if tail:
-				var time_span := _times[i + 1] - _times[i]
-				var t := clampf((_clock - WINDOW - _times[i]) / maxf(time_span, 0.00001), 0.0, 1.0)
-				var arc_span := _travel[i + 1] - _travel[i]
-				t = maxf(t, clampf((_travel[last] - length_cap - _travel[i]) / maxf(arc_span, 0.00001), 0.0, 1.0))
-				tip = tip.lerp(_tips[i + 1], t)
-				base = base.lerp(_bases[i + 1], t)
-			var life := 1.0 - smoothstep(0.0, 1.0, maxf(age, distance_share))
-			var across := (base - tip).normalized() * width * life
-			var light := tint.lerp(hot, life * life)
-			_vertex(tip + across * (0.17 if edge else 1.0), light, strength * life * (0.40 if edge else 0.0))
-			_vertex(tip + across * (0.0 if edge else 0.17), light, strength * life * (1.0 if edge else 0.40))
-			if tail:
-				break
-		_mesh.surface_end()
-
-
-func _vertex(point: Vector3, color: Color, alpha: float) -> void:
-	color.a = alpha
-	_mesh.surface_set_color(color)
-	_mesh.surface_add_vertex(point)
+static func pigment(rig: Node3D, hand: String, seconds: float, color: Color) -> void:
+	if not enabled or not rig.is_inside_tree() or not rig.has_method("has_melee"): return
+	if not rig.call("has_melee", hand) and not rig.call("is_ability"): return
+	var held: Node3D = rig.call("blood_weapon_anchor", hand)
+	if held == null or not held.is_visible_in_tree(): return
+	var wake := _take(rig, hand)
+	if wake != null: wake.tint(color, clampf(seconds, 0.05, 3.0))

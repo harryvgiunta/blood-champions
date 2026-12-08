@@ -356,6 +356,8 @@ func _tick_frame(_delta: float) -> void:
 	if controller == null:
 		return
 	var panel_open := _panel_open()
+	if hud != null:
+		hud.draft_aiming = not panel_open and roguelite_hud != null and roguelite_hud.draft_open()
 	var wanted := PointerGate.wanted(panel_open)
 	if Input.mouse_mode != wanted:
 		Input.mouse_mode = wanted
@@ -2419,6 +2421,11 @@ func _tick_revive(delta: float) -> void:
 func _update_prompt() -> void:
 	_focus_pickup = null
 	_focus_corpse = 0
+	if roguelite_hud != null and roguelite_hud.draft_open():
+		roguelite.clear_item_focus()
+		# The focused specimen already carries its own take and leave bindings.
+		_write_prompt("" if roguelite_hud.draft_highlighted() >= 0 else "Aim at a reward   ·   Esc / B  Leave")
+		return
 	var actor = _soul()
 	if hud == null or not _loot_input_ready(actor):
 		if is_instance_valid(roguelite):

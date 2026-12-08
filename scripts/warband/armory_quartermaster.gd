@@ -46,10 +46,11 @@ static func _quote(town, actor, id: String, peer: int) -> Dictionary:
 	if item.is_empty():
 		return _no("No such exhibit.")
 	var director = world.roguelite
+	var runner = null
 	if director != null and director.is_running():
 		if not Weapons.has(id) or not director.at_field_armorer(actor):
 			return _no("Approach the field armorer.")
-		var runner = director.player_for(actor)
+		runner = director.player_for(actor)
 		if runner == null or runner.hands_locked_now():
 			return _no("The hands are locked for this run.")
 	elif town.armory == null or town.armory.service_at(actor.global_position) != "armory_item:" + id:
@@ -72,11 +73,11 @@ static func _quote(town, actor, id: String, peer: int) -> Dictionary:
 		var slot := Gear.auto_slot(item, worn)
 		if not Gear.allowed(item, slot):
 			return _no("No fitting slot.")
-		var target := int(band.roster.active_weapon_set(merc))
+		# TAB in a run is local to the runner; the roster can still mirror the
+		# set the mercenary left town wearing. Fit the set actually in hand.
+		var target := int(runner.active_set) if runner != null else int(band.roster.active_weapon_set(merc))
 		var weapon := Weapons.has(id)
-		if weapon:
-			target = 0 if Weapons.slot_of(id) == Weapons.RANGED else 1
-		elif slot == "off" and Gear.two_handed(State.ITEMS.get(worn.main, {})):
+		if not weapon and slot == "off" and Gear.two_handed(State.ITEMS.get(worn.main, {})):
 			# A shield should not evict a bow. Take up the other set when it
 			# has a free forearm; refuse before charging when neither does.
 			target = 1 - target
@@ -89,7 +90,7 @@ static func _quote(town, actor, id: String, peer: int) -> Dictionary:
 		plan["slot"] = slot
 		plan["target"] = target
 		plan.issue = weapon
-		plan["message"] = "Equipped" if fitted and target == band.roster.active_weapon_set(merc) else "Equip · no cost"
+		plan["message"] = "Equipped" if fitted else ("Equip in Set %d · no cost" % (target + 1) if weapon else "Equip · no cost")
 		if weapon and peer == 0:
 			var ledger = town.get_node_or_null("/root/Roguelite")
 			if ledger == null:

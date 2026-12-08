@@ -25,6 +25,7 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const Signatures = preload("res://scripts/ability_signatures.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
 const Vfx = preload("res://scripts/vfx_library.gd")
+const Ink = preload("res://scripts/vfx/action_ink.gd")
 
 ## The two automatic rows of the bar: consumables, not combat skills.
 const CONSUMABLES := ["bandage", "healing_potion"]
@@ -62,6 +63,7 @@ func run() -> void:
 	_check_icons()
 	_check_textures()
 	_check_coverage()
+	if DisplayServer.get_name() != "headless": await _booked_support()
 	_check_signatures()
 	_check_proc_effects()
 	await _settle()
@@ -185,26 +187,23 @@ func _check_coverage() -> void:
 
 # --- signatures ------------------------------------------------------------
 
-## Walk the real cue table and make every beat draw. The rig is a bare `Node3D`
-## on purpose: a signature may read the rig's own helpers when they exist, and
-## must never require them, because the same code runs against replicas and
-## harnesses.
+## Exercise every public cue without a simulation (a guest cannot be asked
+## to run gameplay a second time). Server-only processes have no optical work.
 func _check_signatures() -> void:
 	for id in AbilityRules.catalog_ids():
 		var definition: Dictionary = AbilityRules.by_id(str(id))
 		var cues: Array = definition.get("cues", [])
 		for index in cues.size():
 			var beat: Dictionary = cues[index]
-			var before := stage.find_children("*", "MeshInstance3D", true, false).size()
+			var parts := Ink.pages(str(id), str(beat.cue), index)
 			var drew := Signatures.cue(stage, rig, definition,
 				str(beat.get("cue", "")), index, Vector3.FORWARD,
 				Vector3(0.0, 0.0, 6.0))
 			check(drew, "%s's %s beat is signed" % [str(id), str(beat.get("cue", ""))])
-			var after := stage.find_children("*", "MeshInstance3D", true, false).size()
-			if id in ["barrage", "rain_of_ash"] and index > 0:
-				check(after == before, "%s draws one muzzle wake for simultaneous shafts" % id)
+			if Signatures.folded_bow(definition,index):
+				check(parts.is_empty(), "%s's same-tick shafts share one performed muzzle" % id)
 			else:
-				check(after > before, "%s's %s draws world or socket-mounted art" % [id, beat.cue])
+				check(not parts.is_empty(), "%s has geometry for the performed %s:%d" % [id, beat.cue, index])
 	for id in CONSUMABLES:
 		var kind := "bandage" if str(id) == "bandage" else "potion"
 		var before := stage.get_child_count()
@@ -215,6 +214,44 @@ func _check_signatures() -> void:
 	# A skill that is not a signature at all must be refused, not guessed at.
 	check(not Signatures.cue(stage, rig, {"id": "not_a_skill"}, "arc", 0,
 		Vector3.FORWARD), "an unknown id draws nothing")
+
+
+# A supported shield slam breaks terrain. In midair it has only its board,
+# never a crater at the moving body's feet. Each receipt stays where booked.
+func _booked_support() -> void:
+	var eye := Camera3D.new()
+	stage.add_child(eye)
+	eye.look_at_from_position(rig.position + Vector3(3, 2, 2), rig.position)
+	eye.make_current()
+	var earth := StaticBody3D.new()
+	var collider := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(6, 0.2, 6)
+	collider.shape = box
+	earth.add_child(collider)
+	stage.add_child(earth)
+	earth.rotation.z = 0.21
+	var up := earth.basis.y
+	earth.position = rig.position - up * 0.10
+	await physics_frame
+	await physics_frame
+	var slam := AbilityRules.by_id("shield_slam")
+	Signatures.cue(stage, rig, slam, "ring", 0, Vector3.FORWARD)
+	var terrain: MeshInstance3D
+	for impression: MeshInstance3D in get_nodes_in_group(Ink.ACTIVE):
+		if impression.mesh.resource_name == "shield_slam/ring@terrain": terrain = impression
+	check(terrain != null, "The supported tower board dislodges earth")
+	if terrain != null:
+		var place := terrain.global_transform
+		check(place.basis.y.dot(up) > 0.999, "The crater sits in the sloping receiving plane")
+		rig.position.y += 2.0
+		var n := get_node_count_in_group(Ink.ACTIVE)
+		Signatures.cue(stage, rig, slam, "ring", 0, Vector3.FORWARD)
+		check(get_node_count_in_group(Ink.ACTIVE) == n+1 and terrain.global_transform == place,
+			"A raised board carries its air without creating or moving earth in space")
+		rig.position.y -= 2.0
+	earth.free()
+	eye.free()
 
 
 # --- proc effects ----------------------------------------------------------

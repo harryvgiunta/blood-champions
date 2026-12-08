@@ -6,7 +6,7 @@ The shipping catalog (`scripts/roguelite/mod_catalog.gd`) contains **191 rows**:
 
 | Card | Grade / stack cap | What one stack buys |
 | --- | --- | --- |
-| Double Jump | Common / 5 | One more airborne **Space** press before landing. Holding the key spends no extra jump. Shift + Space retains the ground roll. |
+| Double Jump | Common / 5 | Adds one air jump per stack on top of the one every fighter starts with. Each fresh **Space** press uses the current WASD direction, or goes straight up with no direction held. Landing restores all jumps. |
 | Damage Slide | Common / 5 | Sprint into a crouch: 12 damage to each hostile the grounded slide actually contacts, once per slide. |
 | Lucky Single | Common / 5 | 8% chance of one follow-up strike on a direct hit. |
 | Lucky Pair | Uncommon / 5 | 5.5% chance of two follow-ups. |
@@ -204,7 +204,7 @@ Our run body's whole verb set is bow draw, melee swing, block/parry, roll, step,
 throw, fireball, bandage, potion, jump. A run body is dressed with a *starter
 ability* (`run_director.gd:_dress_weapon` asks `PlayerState.build_loadout` for
 one): the fireball, a **staff-family** skill with **36 base damage per exposed
-body**, a 3 m blast, 35 stamina and a five-second clock, then scaled
+body**, a 3 m blast, 35 stamina and no cooldown, then scaled
 by the rig's spell channel and by the pool's damage, crit and conditional rows
 (`spell_plan` is the name of that channel). Only hands that fit the staff family
 draw it; the bow and the blade do not. It is why the ability family exists beside it
@@ -214,9 +214,9 @@ rather than the warband's: the campaign dress gives it to the body a peer is
 inside and to nobody else, because the AI already casts from its own kit and a
 squadmate with a free three-metre blast changes fights nobody asked to change.
 
-Skill cooldowns belong to the skill ID, not its bar slot. Removing the skill
-or switching weapons cannot refresh a cast. Skill haste and power have
-diminishing returns; generic skill power no longer increases ordinary arrows.
+Stamina-priced skills can be used again as soon as the action finishes. Cost
+discounts share a diminishing-returns curve and round up to whole stamina.
+Generic skill power does not increase ordinary arrows.
 `tools/skill_curve_probe.gd` exercises one real activation of each sampled
 skill with neutral, mid-run and deep-build gear. Its per-target numbers exclude
 extra blast victims, missed shots and proc chains.
@@ -334,7 +334,7 @@ rewards at three prices.
 | Weapons | rows tagged with a weapon family (bow, staff, sword, two_hand, dagger, shield, melee, ranged) | 12 | 15 | 7 | cards |
 | Damage | the damage keys: `damage_mult`, `melee_damage_mult`, `flat_damage`, the conditional and counter multipliers, the splashes and the bursts | 14 | 13 | 5 | cards |
 | Health | max HP, heals, lifesteal, regen, damage taken, dodge, block | 9 | 3 | 1 | cards |
-| Stamina | the cost/charge economy: ability stamina and cooldowns, the guard's price, the roll's charges, the throw's kit, movement | 7 | 2 | 6 | cards |
+| Stamina | skill stamina costs and recasts, the guard's price, the roll's charges, the throw's kit, movement | 7 | 2 | 6 | cards |
 | Speed | the body's own travel: the walk's scale, the roll's distance, speed and charges, the side step's travel, speed and recovery, the sprint slide's speed and length | 5 | 4 | 4 | cards |
 | Luck | luck, drops, chests, shop and gold | 5 | 4 | 6 | cards |
 | Critical | crit chance, crit multiplier, mega crit, crit bursts | 3 | 3 | 0 | cards |
@@ -654,15 +654,15 @@ all four at their caps reads 0.31 and never 0.40.
 | Upgrade | `id` | Max | Per stack | Writes | Tag |
 | --- | --- | ---: | --- | --- | --- |
 | **Echo Cast** | `echo_cast` | 4 | A cast sometimes repeats itself: a chance for any ability to activate a second time. | `ability_recast_chance cap .40 half 4` | `any` |
-| **Quickening** | `quickening` | 5 | Ability cooldowns 7% shorter a stack. | `ability_cooldown_mult -0.07` | `any` |
+| **Quickening** | `quickening` | 5 | About 6% lower skill stamina cost with one copy. | `ability_stamina_mult -0.07` | `any` |
 | **Focused Force** | `focused_force` | 6 | +10% ability damage. | `ability_damage_mult +0.10` | `any` |
-| **Light Hands** | `light_hands` | 4 | Abilities cost 10% less stamina. | `ability_stamina_mult -0.10` | `any` |
+| **Light Hands** | `light_hands` | 4 | About 8% lower skill stamina cost with one copy; 20% with four alone. | `ability_stamina_mult -0.10` | `any` |
 | **Broad Arc** | `broad_arc` | 3 | A melee ability reaches one more body. | `ability_cleave +1` | `melee` |
 | **Bloodletting** | `bloodletting` | 5 | Melee hits have a chance to open a bleed. | `bleed_chance +0.05 (cap .50)` | `melee` |
-| **Duelist's Grace** | `duelists_grace` | 4 | Sword cooldowns 6% shorter a stack. | `ability_cooldown_mult -0.06` | `sword` |
+| **Duelist's Grace** | `duelists_grace` | 4 | About 5% lower sword skill stamina cost with one copy. | `ability_stamina_mult -0.06` | `sword` |
 | **Serrated Edge** | `serrated_edge` | 4 | Sword hits have a chance to bleed. | `bleed_chance +0.05 (cap .50)` | `sword` |
 | **Opening Vein** | `opening_vein` | 4 | Dagger hits have a chance to bleed. | `bleed_chance +0.05 (cap .50)` | `dagger` |
-| **Quick Hands** | `quick_hands` | 4 | Dagger cooldowns 7% shorter a stack. | `ability_cooldown_mult -0.07` | `dagger` |
+| **Quick Hands** | `quick_hands` | 4 | About 6% lower dagger skill stamina cost with one copy. | `ability_stamina_mult -0.07` | `dagger` |
 | **Arcane Focus** | `arcane_focus` | 6 | +10% spell damage. | `spell_damage_mult +0.10` | `staff` |
 | **Guardian's Instinct** | `guardians_instinct` | 5 | A shield blocks attacks even when not raised, up to 75%. | `passive_block_chance +0.05 (cap .75)` | `shield` |
 | **Double Nock** | `double_nock` | 4 | A chance to loose an extra arrow on the draw. | `extra_arrow_chance +0.10 (cap .55)` | `bow` |
@@ -696,7 +696,7 @@ all four at their caps reads 0.31 and never 0.40.
 | --- | --- | ---: | --- | --- | --- |
 | **Overcharge** | `overcharge` | 3 | +30% ability damage. | `ability_damage_mult +0.30` | `any` |
 | **Chain Cast** | `chain_cast` | 4 | A much greater chance for an ability to activate twice. | `ability_recast_chance cap .40 half 4` | `any` |
-| **Battle Trance** | `battle_trance` | 3 | Ability cooldowns 12% shorter a stack. | `ability_cooldown_mult -0.12` | `any` |
+| **Battle Trance** | `battle_trance` | 3 | About 9% lower skill stamina cost with one copy. | `ability_stamina_mult -0.12` | `any` |
 | **Widened Bar** | `widened_bar` | 5 | One more skill key for this run, up to ten. The key waits empty until a skill is put on it. | `hotbar_slots +1 (ceiling 5) ` | `any` |
 | **Arcane Surge** | `arcane_surge` | 4 | +22% spell damage. | `spell_damage_mult +0.22` | `staff` |
 | **Shield Wall** | `shield_wall` | 3 | A large passive block chance, capped at 75%. | `passive_block_chance +0.05 (cap .75)` | `shield` |

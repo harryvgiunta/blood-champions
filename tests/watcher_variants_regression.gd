@@ -913,8 +913,9 @@ func check_sampler() -> void:
 		"and the body comes down with it (%.2f -> %.2f)"
 		% [standing_head, walker.head_hitbox_center().y])
 	walker.set_poise(false, false)
-	for frame in 4:
-		walker.set_motion(Vector3(2.0, 0.0, 0.0), true)
+	# This is the ordinary forward walk; watcher_motion measures signed travel.
+	for frame in 16:
+		walker.set_motion(Vector3.FORWARD * 2.0, true)
 		await physics_frame
 	var walking := walker.get_clip_name()
 	check(walking == "Walk_Loop" or walking == "Jog_Fwd_Loop",

@@ -96,6 +96,7 @@ var _last_gait_cut := -1
 var _lead := Vector3.ZERO
 var _rest_fov := 59.0
 var _view_dirty := false
+var _contact_roll := 0.0
 var _swoop_from := Vector3.ZERO
 var _swoop_left := 0.0
 var _swoop_total := 0.0
@@ -107,6 +108,13 @@ var _obstacle_start := Transform3D.IDENTITY
 var _obstacle_to := Vector3.INF
 var _free_length := 0.0
 var _start_clear := false
+
+
+## A small, damped twist about the optical axis. Never translate the eye or
+## yaw/pitch the reticle away from the ray on which the blow was booked.
+func kick_on_contact(actor: Node3D) -> void:
+	if actor == active_body() and is_instance_valid(camera) and camera.current:
+		_contact_roll = 0.14
 
 func _ready() -> void:
 	_query.collision_mask = WORLD_MASK
@@ -287,6 +295,7 @@ func _present(delta: float, fraction: float) -> void:
 	_last_gait_cut = gait_cut
 	_draw_feet = _prior_feet.lerp(feet, clampf(fraction, 0.0, 1.0)) if _has_physics_sample else feet
 	_update_framing(delta)
+	_contact_roll = maxf(0.0, _contact_roll - delta)
 	_offset = lerpf(_offset, float(side) * SHOULDER_OFFSET, 1.0 - exp(-SWAP_RATE * delta))
 	if _swooping:
 		_swoop_left = maxf(0.0, _swoop_left - delta)
@@ -376,6 +385,9 @@ func _look() -> void:
 	if camera == null:
 		return
 	camera.global_basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch)
+	if _contact_roll > 0.0:
+		var t := 1.0 - _contact_roll / 0.14
+		camera.global_basis *= Basis(Vector3.BACK, sin(TAU * t) * (1.0-t) * 0.010)
 
 
 ## The unit vector from the body's focus out to the eye's shoulder.

@@ -13,12 +13,14 @@ const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
 const Senses = preload("res://scripts/mob_senses.gd")
+const MobSteering = preload("res://scripts/mob_steering.gd")
 const Brood = preload("res://scripts/roguelite/blood_spawn_brood.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 
 const RADIUS := Brood.BASE_RADIUS
 const HEIGHT := Brood.BASE_HEIGHT
 const STRIDE_METRES := 0.64
+const GAIT_PLAYBACK_RATE := 0.40
 const GRAVITY := 22.0
 const BITE_START := 1.70
 const ATTACK_HEIGHT := 0.98
@@ -135,6 +137,7 @@ var _blast_damage := 46.0
 var _age := 0.0
 var _hit_seconds := HIT_SECONDS
 var _retry := 0.0
+var _blocked_quarry: Node3D # A failed strike line, throttled by _retry.
 var _stride := 0.0
 var _squash := 0.0
 var _prey: Node3D
@@ -146,9 +149,16 @@ var _pending_impact := Vector3.ZERO
 var _achieved := Vector3.ZERO
 # Exceptional contacts only: a crowd mate one fell ON is not walkable terrain.
 var _supports: Array[CharacterBody3D] = []
+var _steering := MobSteering.new()
 var _wall := Vector3.ZERO
 var _wall_tangent := Vector3.ZERO
 var _wall_left := 0.0
+# A jam is evidence from the last real sweep, not a list of nearby actors.
+var _kin_blocker: CharacterBody3D
+var _pass_side := Vector3.ZERO
+var _pass_goal := 0.0
+var _pass_until := 0.0
+var _pass_after := 0.0
 var _ledge_probe := 0.0
 var _ledge_dir := Vector3.ZERO
 var _foot_ray := PhysicsRayQueryParameters3D.new()
@@ -188,6 +198,8 @@ func configure(spec: Dictionary, life: float, rate: float, damage_scale: float) 
 		_mother_name = str(spec["mother"])
 		state = "CRAWL"
 	phase_seed = int(spec.get("seed", 0))
+	_steering.bias = 1.0 if posmod(phase_seed, 2) == 0 else -1.0
+	_steering.gravity = GRAVITY
 	_ledge_probe = float(posmod(phase_seed, 6)) / 60.0
 	_foot_ray.collision_mask = 1
 	safe_center = spec.get("safe_center", Vector3.ZERO)
@@ -195,6 +207,7 @@ func configure(spec: Dictionary, life: float, rate: float, damage_scale: float) 
 	var extra: PackedVector3Array = spec.get("safe_posts", PackedVector3Array())
 	_sanctuaries = extra.duplicate()
 	_sanctuaries.append(safe_center)
+	_steering.lane_allowed = _shop_lane_allowed if safe_radius > 0.0 else Callable()
 	var pace := clampf(rate, 0.65, 1.5)
 	max_health = (22.0 if fast else 28.0) * maxf(0.05, life)
 	if matriarch:
@@ -313,14 +326,18 @@ func _protected(at: Vector3, padding := 0.0) -> bool:
 	return false
 
 
-func _shop_fraction(step: Vector3) -> float:
+func _shop_lane_allowed(at: Vector3, step: Vector3) -> bool:
+	return _shop_fraction(at, step) >= 1.0
+
+
+func _shop_fraction(at: Vector3, step: Vector3) -> float:
 	# Clip the *same* horizontal segment at the first inflated disc it enters.
 	# Projecting a new direction off one desk could send it into the next one.
 	var radius := safe_radius + (BLAST_RADIUS if volatile_body else RADIUS * body_size) + 0.03
 	var length2 := step.length_squared()
 	var fraction := 1.0
 	for post in _sanctuaries:
-		var radial := _flat(global_position - post)
+		var radial := _flat(at - post)
 		var inward := -radial.dot(step)
 		if inward <= 0.0:
 			continue
@@ -365,6 +382,10 @@ func _pick_quarry() -> void:
 
 
 func _enter(next: String) -> void:
+	if state == "CHASE":
+		_kin_blocker = null
+		_pass_side = Vector3.ZERO
+		_pass_after = 0.0
 	if state == "FUSE" and next != "FUSE":
 		_clear_warning()
 	if state == "BITE" or state == "STROKE":
@@ -381,6 +402,10 @@ func _clear_warning() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Impact compression releases on the same clock through the collapse;
+	# a fatal landing must not squash the baked corpse for its entire hold.
+	if not replica or not alive:
+		_squash = move_toward(_squash, 0.0, 4.8 * delta)
 	if not alive:
 		_age += delta
 		_present()
@@ -393,7 +418,6 @@ func _physics_process(delta: float) -> void:
 		return
 	_age += delta
 	_retry = maxf(0.0, _retry - delta)
-	_squash = move_toward(_squash, 0.0, 4.8 * delta)
 	if state == "CRAWL":
 		_crawl_out(delta)
 		_present()
@@ -448,10 +472,17 @@ func _physics_process(delta: float) -> void:
 	_present()
 
 
-func _in_reach(body: Node3D, reach: float) -> bool:
-	var diff := body.global_position - global_position
-	return absf(diff.y) <= ATTACK_HEIGHT * body_size and _flat(diff).length_squared() <= reach * reach \
-		and Blast.clear_line(get_world_3d().direct_space_state, get_aim_position(), Blast.aim_of(body))
+func _strike_post() -> bool:
+	if _retry > 0.0 and _blocked_quarry == player:
+		return false
+	if absf(player.global_position.y - global_position.y) <= ATTACK_HEIGHT * body_size \
+			and not _protected(global_position, BLAST_RADIUS if volatile_body else RADIUS * body_size) \
+			and Blast.clear_line(get_world_3d().direct_space_state, get_aim_position(), Blast.aim_of(player)):
+		_blocked_quarry = null
+		return true
+	_blocked_quarry = player
+	_retry = maxf(_retry, 0.22) # Don't retest the same covered post every tick.
+	return false
 
 
 func _melee_hit(body: Node3D) -> void:
@@ -645,7 +676,7 @@ func _crawl_out(delta: float) -> void:
 	_achieved = step / delta
 	if _flat(step).length_squared() > 0.000001:
 		_turn_into(step, delta)
-	_stride = fposmod(_stride + _flat(step).length() / (STRIDE_METRES * body_size), 1.0)
+	_advance_gait(_flat(step).length())
 	if hit != null or p >= 1.0:
 		# Raised cover can stop a newborn, never tunnel it. Restore normal
 		# crowd collision, gravity and combat after the committed exit.
@@ -668,8 +699,34 @@ func _ground_ahead(direction: Vector3, travel: float) -> bool:
 	projected.y -= _ground_drop + step.dot(n) / n.y
 	_foot_ray.from = projected + Vector3.UP * 0.48
 	_foot_ray.to = projected - Vector3.UP * 0.48
-	var floor_hit := get_world_3d().direct_space_state.intersect_ray(_foot_ray)
-	return not floor_hit.is_empty() and floor_hit.normal.y >= cos(floor_max_angle)
+	var space := get_world_3d().direct_space_state
+	var floor_hit := space.intersect_ray(_foot_ray)
+	var walkable := cos(floor_max_angle)
+	if not floor_hit.is_empty() and floor_hit.normal.y >= walkable:
+		return true
+	# At a basin toe or crest, the floor can leave the old tangent plane.
+	# Walk short samples from the actual sole; a deeper endpoint ray alone
+	# would also accept the bottom of a cliff as the next step.
+	var count := maxi(1, ceili(travel / 0.30))
+	var stride := step / float(count)
+	var window := Vector3.UP * (stride.length() * tan(floor_max_angle) + 0.04)
+	var at := global_position - Vector3.UP * _ground_drop
+	for i in count:
+		at += stride
+		_foot_ray.from = at + window
+		_foot_ray.to = at - window
+		floor_hit = space.intersect_ray(_foot_ray)
+		if floor_hit.is_empty() or floor_hit.normal.y < walkable:
+			return false
+		var next_normal: Vector3 = floor_hit.normal
+		var old_rise := -stride.dot(n) / n.y
+		var new_rise := -stride.dot(next_normal) / next_normal.y
+		var rise: float = floor_hit.position.y - at.y
+		if rise < minf(old_rise, new_rise) - 0.04 or rise > maxf(old_rise, new_rise) + 0.04:
+			return false # A discontinuity between supports, not a walkable bend.
+		at.y = floor_hit.position.y
+		n = next_normal
+	return true
 
 
 func _skirt_wall(normal: Vector3, incoming: Vector3) -> void:
@@ -683,6 +740,60 @@ func _skirt_wall(normal: Vector3, incoming: Vector3) -> void:
 	_wall_left = 0.72
 
 
+func _open_flank(side: Vector3, travel: float) -> bool:
+	var step := side * travel
+	if safe_radius > 0.0 and not _shop_lane_allowed(global_position, step):
+		return false
+	if not _ground_ahead(side, travel + RADIUS * body_size):
+		return false
+	# Test the actual hurt cylinder against the live lane (kin, quarry, cover).
+	# Follow the support plane with a little sole clearance so a floor contact
+	# isn't mistaken for a blocked flank. This cast never moves the body.
+	var n := contact_normal()
+	step.y = -step.dot(n) / n.y
+	var from := global_transform
+	from.origin.y += 0.04
+	return not test_move(from, step)
+
+
+func _crowd_direction(direct: Vector3) -> Vector3:
+	if not _pass_side.is_zero_approx():
+		if _age < _pass_until and global_position.dot(_pass_side) < _pass_goal:
+			return _pass_side
+		_pass_side = Vector3.ZERO
+		_ledge_probe = 0.0 # back to the quarry, on newly checked ground
+	if _age < _pass_after or not is_instance_valid(_kin_blocker):
+		return direct
+	# At cylinder contact the centre gap is the sum of both actual radii,
+	# including a ranked lead or a littermate. Clear that much laterally
+	# before turning in; a lost contact on the first free tick isn't a pass.
+	var offset := _flat(global_position - _kin_blocker.global_position)
+	var away := offset.normalized()
+	var side := Vector3.UP.cross(away)
+	var bearing := side.dot(direct)
+	if absf(bearing) <= 0.12:
+		# A lead already peeling away has first use of that shoulder. Two
+		# followers with identical seeds need not file into the same opening.
+		var crossing := side.dot(_kin_blocker.get_real_velocity())
+		bearing = -crossing if absf(crossing) > 0.08 else (1.0 if posmod(phase_seed, 2) == 0 else -1.0)
+	if bearing < 0.0:
+		side = -side
+	var travel := offset.length() + RADIUS * body_size * 0.5
+	_pass_after = _age + 0.22 + 0.02 * posmod(phase_seed, 5)
+	# Prefer the shorter tangent, use the stable seed only for a head-on
+	# tie, and never pick an occupied side just because it won the tie.
+	for attempt in 2:
+		var lane := (side + away * 0.025).normalized()
+		if _open_flank(lane, travel):
+			_pass_side = lane
+			_pass_goal = global_position.dot(lane) + travel
+			_pass_until = _age + 0.55 + 1.7 * travel / _speed
+			_ledge_probe = 0.0
+			return lane
+		side = -side
+	return direct
+
+
 func _pursuit(delta: float) -> Vector3:
 	var offset := _flat(player.global_position - global_position)
 	var distance := offset.length()
@@ -690,15 +801,17 @@ func _pursuit(delta: float) -> Vector3:
 	var reach := _reach(ARM_REACH if volatile_body else (BITE_START if jaw else _stroke.approach))
 	var direction := offset.normalized()
 	var facing := -basis.z
-	# The lead hand is not on the facial midline. Present its shoulder to the
-	# quarry *before* the tell; after commitment neither feet nor yaw track it.
-	var shouldering := not volatile_body and not jaw and form != 0 and distance <= reach
-	var aim_yaw := _stroke.shoulder_yaw if shouldering else 0.0
-	var aligned := distance < 0.01 or facing.dot(direction.rotated(Vector3.UP, aim_yaw)) > 0.991
-	if matriarch and not _brood_spent and _retry <= 0.0 and is_on_floor() and _supports.is_empty() and distance <= 14.0:
+	var planted := is_on_floor() and _supports.is_empty()
+	if matriarch and not _brood_spent and _retry <= 0.0 and planted and distance <= 14.0:
 		if _start_brood(offset, delta):
 			return Vector3.ZERO
-	if shouldering and is_on_floor() and _supports.is_empty():
+	# Only square up (or set the lead shoulder) at a real striking post.
+	# A quarry can be a metre away on the other side of a wall or overhead.
+	var posted := planted and distance <= reach and _strike_post()
+	var shouldering := posted and not volatile_body and not jaw and form != 0
+	var aim_yaw := _stroke.shoulder_yaw if shouldering else 0.0
+	var aligned := distance < 0.01 or facing.dot(direction.rotated(Vector3.UP, aim_yaw)) > 0.991
+	if shouldering:
 		# A large hand can finish beyond a quarry pressed against its chest.
 		# Try one short physical backstep, not an enlarged contact capsule (a
 		# cornered animal can still miss; never back off a ledge or wait forever).
@@ -711,43 +824,45 @@ func _pursuit(delta: float) -> Vector3:
 				_set_foot_left -= delta
 				_turn_into(direction.rotated(Vector3.UP, aim_yaw), delta)
 				return -direction * minf(1.65, shortfall / delta)
-	if is_on_floor() and _supports.is_empty() and distance <= reach and _retry <= 0.0 and (volatile_body or aligned):
-		_retry = 0.22  # A wall across the last metre needn't be ray-tested at 60 Hz.
-		if not _protected(global_position, RADIUS * body_size) and _in_reach(player, reach):
-			if volatile_body and not _protected(global_position, BLAST_RADIUS):
-				_attempt += 1
-				_enter("FUSE")
-				_sound_attempt()
-				_warning = Fx.warning(self, BLAST_RADIUS, FUSE_SECONDS)
-				return Vector3.ZERO
-			elif not volatile_body:
-				_prey = player
-				_heading = offset.normalized() if distance > 0.001 else -basis.z
-				basis = Basis(Vector3.UP, atan2(-_heading.x, -_heading.z) + aim_yaw)
-				_charge_left = clampf(distance - 0.65 * body_size, 0.0, 1.05 * body_size)
-				if _charge_left > 0.1 and not _ground_ahead(_heading, _charge_left + 0.15 * body_size):
-					_charge_left = 0.0 # Snap in place, never launch into a void.
-				_launched = false
-				_snapped = false
-				_attempt += 1
-				_enter("BITE" if jaw else "STROKE")
-				_sound_attempt()
-				return Vector3.ZERO
+	if posted and _retry <= 0.0 and (volatile_body or aligned):
+		_retry = 0.22
+		_attempt += 1
+		if volatile_body:
+			_enter("FUSE")
+			_sound_attempt()
+			_warning = Fx.warning(self, BLAST_RADIUS, FUSE_SECONDS)
+			return Vector3.ZERO
+		_prey = player
+		_heading = direction if distance > 0.001 else -basis.z
+		basis = Basis(Vector3.UP, atan2(-_heading.x, -_heading.z) + aim_yaw)
+		_charge_left = clampf(distance - 0.65 * body_size, 0.0, 1.05 * body_size)
+		if _charge_left > 0.1 and not _ground_ahead(_heading, _charge_left + 0.15 * body_size):
+			_charge_left = 0.0 # Snap in place, never launch into a void.
+		_launched = false
+		_snapped = false
+		_enter("BITE" if jaw else "STROKE")
+		_sound_attempt()
+		return Vector3.ZERO
 	# Decelerate before overrunning a stationary quarry, not after crossing it.
 	var room := maxf(0.0, distance - _reach(0.7))
+	if planted and distance <= reach and not posted:
+		room = INF # Radial separation says nothing about the length of this detour.
 	var pace := minf(_speed, sqrt(2.0 * _accel * room))
 	_wall_left = maxf(_wall_left - delta, 0.0)
-	if _wall_left > 0.0 and direction.dot(_wall) < -0.1:
-		# Against a real static flank, follow the shorter tangent. A head-on
-		# pack splits by seed, rather than swivelling to depenetration jitter.
-		direction = (_wall_tangent + 0.08 * _wall).normalized()
-		aim_yaw = 0.0 # Face the escape tangent, not the quarry through the wall.
-	elif distance <= reach:
-		# Turn toward a nearby quarry even when forward travel has run out.
+	if posted:
+		_pass_side = Vector3.ZERO
 		pace *= maxf(0.0, facing.dot(direction))
+	elif planted:
+		direction = _crowd_direction(facing if direction.is_zero_approx() else direction)
+		# Kin get their own swept pass. For terrain, route towards the live foot,
+		# using the last contact normal only if steering sees no detour.
+		if _pass_side.is_zero_approx():
+			direction = _steering.steer(self, direction, HEIGHT * body_size * 0.5, RADIUS * body_size, player.global_position)
+			if not _steering.detouring() and _wall_left > 0.0 and direction.dot(_wall) < -0.1:
+				direction = (_wall_tangent + 0.08 * _wall).normalized()
 	if not direction.is_zero_approx():
 		_turn_into(direction.rotated(Vector3.UP, aim_yaw), delta)
-	if pace > 0.0 and is_on_floor() and _supports.is_empty():
+	if pace > 0.0 and planted:
 		_ledge_probe -= delta
 		if _ledge_probe <= 0.0:
 			_ledge_probe = 0.10
@@ -782,6 +897,10 @@ func _lunge(delta: float) -> Vector3:
 	return _heading * minf(6.2 * body_size, _charge_left / delta)
 
 
+func _advance_gait(metres: float) -> void:
+	_stride = fposmod(_stride + metres * GAIT_PLAYBACK_RATE / (STRIDE_METRES * body_size), 1.0)
+
+
 func _move(wanted: Vector3, delta: float) -> void:
 	var planar := _flat(velocity)
 	if state == "BITE" or state == "STROKE" or state == "FUSE":
@@ -793,7 +912,7 @@ func _move(wanted: Vector3, delta: float) -> void:
 	if not _supports.is_empty():
 		planar = planar.move_toward(_shed_supports(), 35.0 * delta)
 	if safe_radius > 0.0:
-		planar *= _shop_fraction(planar * delta)
+		planar *= _shop_fraction(global_position, planar * delta)
 	velocity.x = planar.x
 	velocity.z = planar.z
 	velocity.y = maxf(velocity.y - GRAVITY * delta, -24.0)
@@ -809,13 +928,26 @@ func _move(wanted: Vector3, delta: float) -> void:
 	if up.y > 0.65:
 		_ground_drop = RADIUS * body_size * _flat(up).length() / up.y
 	var tread := travelled.length() if up.y > 0.65 else step.length()
-	_stride = fposmod(_stride + tread / (STRIDE_METRES * body_size), 1.0)
+	_advance_gait(tread)
 	if state == "BITE" or state == "STROKE":
 		_charge_left = maxf(0.0, _charge_left - maxf(0.0, step.dot(_heading)))
+	_kin_blocker = null
+	var opposition := 0.3
+	var lost_drive := state == "CHASE" and wanted.dot(_achieved) < 0.55 * wanted.length_squared()
 	for i in get_slide_collision_count():
 		var contact := get_slide_collision(i)
 		var normal := contact.get_normal()
 		var impact := -incoming.dot(normal)
+		if lost_drive:
+			# One sweep can report the floor first and a shoulder second.
+			for j in contact.get_collision_count():
+				var face := contact.get_normal(j)
+				var opposed := -wanted.dot(face)
+				if absf(face.y) >= 0.5 or opposed <= opposition: continue
+				var kin := contact.get_collider(j) as CharacterBody3D
+				if kin != null and kin.is_in_group(&"blood_spawn"):
+					opposition = opposed
+					_kin_blocker = kin
 		if impact > 1.2:
 			_squash = maxf(_squash, clampf(impact / 6.0, 0.0, 1.0))
 		if normal.y > 0.68:
@@ -888,13 +1020,14 @@ func take_damage(amount: float, source_id: int, headshot := false) -> void:
 		_pending_impact = Vector3.ZERO
 
 
-func _finish(terminal: String) -> void:
+func _finish(terminal: String, elapsed := 0.0) -> void:
 	alive = false
 	health = 0.0
 	_release_mother()
 	velocity = Vector3.ZERO
 	_achieved = Vector3.ZERO
 	_enter(terminal)
+	_age = elapsed
 	collision_layer = 0
 	collision_mask = 0
 	visible = true
@@ -1005,7 +1138,12 @@ func apply_snapshot(snap: Dictionary, tick := -1) -> void:
 		if incoming == "BURST":
 			show_burst(at, BLAST_RADIUS)
 		else:
-			_finish("DEAD")
+			# The terminal packet can be this guest's first sight of the body.
+			# Place the scaled VAT on the host's support, not the last live pose.
+			_replica_normal = snap.n
+			_ground_drop = float(snap.get("g", 0.0))
+			_squash = q.y
+			_finish("DEAD", maxf(0.0, float(snap.t)))
 		return
 	collision_layer = 2
 	collision_mask = 0
@@ -1074,5 +1212,5 @@ func _replay(delta: float) -> void:
 	basis = Basis(Vector3.UP, float(sample.yaw))
 	_sample_replica_pose()
 	var tread := travel.length() if _replica_normal.y > 0.65 else _flat(travel).length()
-	_stride = fposmod(_stride + tread / (STRIDE_METRES * body_size), 1.0)
+	_advance_gait(tread)
 	_present()

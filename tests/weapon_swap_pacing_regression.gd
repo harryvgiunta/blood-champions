@@ -77,7 +77,7 @@ func swap_cleaver() -> void:
 	var runner := Runner.new()
 	runner.bind(body, director, 1, 1, "bow_long", "sword_makeshift")
 	director.players[1] = runner
-	director._apply_hands(runner, "ranged")
+	director._apply_hands(runner, 0)
 	# Warm both item families. A selector may legitimately populate a lazy
 	# cache on first wear; it must not re-forge the same asset every TAB.
 	var first_tab := Time.get_ticks_usec()

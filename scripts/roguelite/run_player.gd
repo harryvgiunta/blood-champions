@@ -45,10 +45,13 @@ var director = null
 var peer_id := 1
 var merc_id := -1
 var engine
-var ranged_id := ""
-var melee_id := ""
-var ranged_profile: Dictionary = {}
-var melee_profile: Dictionary = {}
+## Physical roster order. A shield-only set has an empty weapon id and profile.
+var weapon_ids: Array[String] = ["", ""]
+var offhand_ids: Array[String] = ["", ""]
+var active_set := 0
+var _profiles: Array[Dictionary] = [{}, {}]
+var throw_charges: Array[int] = [0, 0]
+var _throw_clocks: Array[float] = [0.0, 0.0]
 var kills := 0
 ## Islands finished. Gemstone and Turbo Ring read it, and Level Up pays it out.
 var islands := 0
@@ -60,8 +63,6 @@ var hands_locked := false
 ## then - `run_director._dress_weapon` merges this table over it. The run owns
 ## these; the campaign's armour is never written.
 var armor: Dictionary = {}
-## Which slot the body is holding: `"ranged"` or `"melee"`. TAB flips it.
-var _active_slot := "ranged"
 
 var _base_max_health := 100.0
 ## Pool taken for the rest of the run by Damage Seeker. It is subtracted from the
@@ -82,15 +83,14 @@ var _fortune := FortuneStrikes.new()
 
 
 func bind(owner_body, run_director, owner_peer: int, owner_merc: int,
-		ranged_weapon: String, melee_weapon: String) -> void:
+		first_weapon: String, second_weapon: String, raised_set: int = 0) -> void:
 	body = owner_body
 	director = run_director
 	peer_id = maxi(1, owner_peer)
 	merc_id = owner_merc
 	name = "RoguelitePlayer%d" % peer_id
-	ranged_id = ranged_weapon
-	melee_id = melee_weapon
-	_set_profiles()
+	set_weapons([first_weapon, second_weapon])
+	active_set = clampi(raised_set, 0, 1)
 	if body != null:
 		body.roguelite = self
 		body.roguelite_hold_downed = true
@@ -102,11 +102,62 @@ func bind(owner_body, run_director, owner_peer: int, owner_merc: int,
 	apply_stats()
 
 
-func _set_profiles() -> void:
-	# An empty hand has an empty profile: the run reads what the body's kit
-	# carries, and never invents a starter the inventory does not hold.
-	ranged_profile = Weapons.resolve(ranged_id)
-	melee_profile = Weapons.resolve(melee_id)
+## Rebinding an unchanged piece must not refill its throws or lose an in-flight
+## projectile's profile. Even two copies of one piece have independent clocks.
+func set_weapons(ids: Array[String]) -> void:
+	for index in 2:
+		if weapon_ids[index] == ids[index]:
+			continue
+		weapon_ids[index] = ids[index]
+		_profiles[index] = Weapons.resolve(ids[index])
+		throw_charges[index] = int(_profiles[index].get("throw_charges", 0))
+		_throw_clocks[index] = 0.0
+
+
+func active_weapon_id() -> String:
+	return weapon_ids[active_set]
+
+
+func active_profile() -> Dictionary:
+	return _profiles[active_set]
+
+
+func set_usable(index: int) -> bool:
+	return not weapon_ids[index].is_empty() or not offhand_ids[index].is_empty()
+
+
+func spend_throw() -> bool:
+	if int(active_profile().get("throw_charges", 0)) == 0:
+		return true  # A normal throw uses the rig's own cadence.
+	if throw_charges[active_set] <= 0:
+		return false
+	throw_charges[active_set] -= 1
+	return true
+
+
+func regen_throws(delta: float) -> void:
+	for index in 2:
+		var cap := int(_profiles[index].get("throw_charges", 0))
+		var regen := float(_profiles[index].get("throw_regen", 0.0))
+		if throw_charges[index] >= cap or regen <= 0.0:
+			continue
+		_throw_clocks[index] += delta
+		if _throw_clocks[index] >= regen:
+			var restored := floori(_throw_clocks[index] / regen)
+			throw_charges[index] = mini(cap, throw_charges[index] + restored)
+			_throw_clocks[index] = fmod(_throw_clocks[index], regen) if throw_charges[index] < cap else 0.0
+
+
+## A chest may offer skills for either usable set, but cannot combine a main
+## from one set with the other's shield (or treat the stowed blade as a shield).
+func fits_carried_gear(definition: Dictionary) -> bool:
+	for index in 2:
+		if index != active_set and not set_usable(index):
+			continue
+		if AbilityRules.fits_gear(definition, State.ITEMS.get(weapon_ids[index], {}),
+				State.ITEMS.get(offhand_ids[index], {})):
+			return true
+	return false
 
 
 func unbind() -> void:
@@ -158,7 +209,7 @@ func _apply_rate() -> void:
 	var rig = body.get("rig")
 	if rig == null or not is_instance_valid(rig):
 		return
-	var profile := melee_profile if _active_slot == "melee" else ranged_profile
+	var profile := active_profile()
 	var weapon := str(rig.get("weapon"))
 	# The rig renders a staff as a sword with staff_active, not weapon == "staff".
 	var melee := weapon != "bow" and not bool(rig.get("staff_active"))
@@ -647,12 +698,6 @@ func ability_damage_multiplier(family: String) -> float:
 	return maxf(0.0, 1.0 + engine.stat_for(family, "skill_power")) * contact
 
 
-func ability_cooldown_scale(family: String) -> float:
-	if engine == null:
-		return 1.0
-	return maxf(0.55, 1.0 + engine.stat_for(family, "ability_cooldown_mult"))
-
-
 func ability_recast_roll(family: String) -> bool:
 	return engine != null and engine.chance_for(family, "ability_recast_chance")
 
@@ -766,7 +811,7 @@ func fire_plan(origin: Vector3, direction: Vector3) -> Dictionary:
 	# A regular draw, not a hotbar activation: Spiral Shot works on this
 	# arrow; Focused Force and Overcharge do not.
 	var arrow_power: float = engine.stat_for("bow", "arrow_damage_mult")
-	var plan: Dictionary = engine.on_weapon_fire(ranged_profile, origin, direction, arrow_power)
+	var plan: Dictionary = engine.on_weapon_fire(active_profile(), origin, direction, arrow_power)
 	plan["damage_scale"] = float(plan.get("damage_scale", 1.0)) \
 		* conditional_multiplier() * timed_damage_multiplier()
 	var base_shots := maxi(1, int(plan.get("shots", 1)))
@@ -799,7 +844,8 @@ func note_shot_impact(enemy_hit: bool, _at: Vector3) -> void:
 func melee_swing(forward: Vector3) -> Dictionary:
 	if engine == null:
 		return {"crit": false, "damage_scale": 1.0}
-	var out: Dictionary = engine.on_melee_swing(melee_profile, forward)
+	var profile := active_profile()
+	var out: Dictionary = engine.on_melee_swing(profile, forward)
 	out["damage_scale"] = float(out.get("damage_scale", 1.0)) \
 		* conditional_multiplier() * timed_damage_multiplier()
 	# The swing's own effects - the crescent - leave at the moment the cut is
@@ -808,7 +854,7 @@ func melee_swing(forward: Vector3) -> Dictionary:
 	# The profile's own weight rides the knockback too: a javelin throws a body
 	# further than a knife even before a single Heavy Caliber is taken.
 	out["knockback"] = float(out.get("knockback", 1.0)) \
-		* float(melee_profile.get("gore", 1.0))
+		* float(profile.get("gore", 1.0))
 	out["reach"] = melee_reach()
 	out["wound_delay"] = wound_delay()
 	_execute(out.get("requests", []))
@@ -836,7 +882,7 @@ func spell_plan(base_damage: float, family: String = "staff") -> Dictionary:
 		# bolt that would have left this particular staff, even on a late floor.
 		"damage": base_damage * mult * float(rolled.get("mult", 1.0)) * engine.stat("compact_damage_factor"),
 		"crit": crit,
-		"proc": float(ranged_profile.get("proc", 1.0)) * proc_multiplier(),
+		"proc": float(active_profile().get("proc", 1.0)) * proc_multiplier(),
 		"bounces": ability_bounces(family),
 		"pierce": ability_pierce(family),
 		"speed": ability_speed_scale(family),
@@ -848,7 +894,7 @@ func spell_plan(base_damage: float, family: String = "staff") -> Dictionary:
 ## The projectile's `on_hit` for a run body: one callable per profile, so a blow
 ## knows which piece's coefficient it carried.
 func hit_hook(profile: Dictionary = {}) -> Callable:
-	var resolved := profile if not profile.is_empty() else ranged_profile
+	var resolved := profile if not profile.is_empty() else active_profile()
 	var style := "thrown" if resolved.get("slot") == Weapons.MELEE else "shaft"
 	var runner = _active_runner()
 	if profile.is_empty() and runner != null:
@@ -878,12 +924,13 @@ func melee_hit(target, hand: String, damage: float, crit: bool, direct_reach: fl
 	if not is_instance_valid(target) or not is_instance_valid(director) or director.is_client():
 		return
 	var family := melee_family(hand)
+	var profile := active_profile()
 	var ctx := {"kind": "melee", "target": target,
 		"position": target.global_position if target is Node3D else Vector3.ZERO,
 		"damage": damage, "crit": crit, "hand": hand,
 		"family": family,
-		"proc": float(melee_profile.get("proc", 1.0)) * proc_multiplier(),
-		"profile": melee_profile, "is_melee": true, "fortune_style": family,
+		"proc": float(profile.get("proc", 1.0)) * proc_multiplier(),
+		"profile": profile, "is_melee": true, "fortune_style": family,
 		"fortune_reach": direct_reach}
 	_landed(ctx)
 

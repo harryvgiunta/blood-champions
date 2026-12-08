@@ -6,8 +6,8 @@ const Blast = preload("res://scripts/roguelite/blood_spawn_blast.gd")
 
 const KEG_RADIUS := 5.5
 const KEG_LIFT := 0.65
-const KEG_ENEMY_DAMAGE := 70.0
-const KEG_PARTY_DAMAGE := 32.0
+const KEG_ENEMY_DAMAGE := 35.0
+const KEG_PARTY_DAMAGE := 16.0
 const LIFE_RADIUS := 4.0
 const LIFE_HEAL := 35.0
 const WIND_RADIUS := 6.0

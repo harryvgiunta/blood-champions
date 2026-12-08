@@ -74,7 +74,7 @@ func _run() -> void:
 	var idle := await _idle_reference()
 	var casts := []
 	for attempt in 2:
-		# The same actors, caches, receiver and real cooldown; no hidden cast.
+		# The same actors, caches and receiver; repeat only after the real action ends.
 		var deadline := Time.get_ticks_msec() + 30000
 		while not actor.ability.blocker(hot_slot).is_empty() and Time.get_ticks_msec() < deadline:
 			await physics_frame

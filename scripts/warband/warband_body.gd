@@ -5,6 +5,7 @@ signal fired(slot: int, origin: Vector3, direction: Vector3, speed: float, charg
 signal thrown_weapon(slot: int, origin: Vector3, direction: Vector3, speed: float, charge: float, weapon: String, weapon_index: int)
 signal killed(slot: int, source: int)
 signal consume_completed(kind: String)
+signal overhead_landed
 # Ghost of the Warband: a lethal blow that overkills by at most the contract's
 # 10% knocks the body DOWNED instead of killing it. These bracket that state so
 # the HUD, the crawl and the revive channel never have to poll for it.
@@ -423,6 +424,8 @@ func _move_flight() -> void:
 		floor_snap_length = 0.0
 	move_and_slide()
 	floor_snap_length = snap
+	if authoritative:
+		combat.after_strike_move(air.strike_flight, not air.grounded and is_on_floor())
 	air.after_move(is_on_floor())
 	_last_contact_position = position
 
@@ -788,8 +791,8 @@ func press_jump(roll_requested: bool) -> void:
 
 func _sync_air_capacity() -> void:
 	if authoritative:
-		air.capacity = clampi(int(roguelite_movement().get("air_jumps", 0)), 0,
-			AirJump.MAX_EXTRA) if roguelite != null else 0
+		var bonus := int(roguelite_movement().get("air_jumps", 0)) if roguelite != null else 0
+		air.set_bonus_jumps(bonus)
 
 func _arm_takeoff(roll_requested: bool, motion: Vector2, facing: Vector3) -> void:
 	if not air.can_jump():
@@ -836,7 +839,7 @@ func _flush_block_request(delta: float) -> void:
 	if combat.blocking or _block_request_left <= 0.0:
 		_block_request_left = 0.0
 		return
-	if rig.weapon not in ["sword","dagger"] or stamina < Stamina.GUARD_MIN:
+	if not rig.can_guard() or stamina < Stamina.GUARD_MIN:
 		_block_request_left = 0.0
 		return
 	if combat.stagger_time > 0.0 or rig._roll_progress >= 0.0:
@@ -1350,6 +1353,7 @@ func try_consume(kind: String) -> bool:
 	consume_kind = kind
 	_consume_elapsed = 0.0
 	consume_ready[kind] = _consume_cooldown(kind)
+	AbilitySignatures.consume_start(get_parent() as Node3D, rig, kind)
 	return true
 
 
@@ -1530,7 +1534,11 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 	dodge.advance(delta,is_on_floor())
 	var strike_lift := 0.0
 	if authoritative:
-		strike_lift = _advance_ability(delta)
+		var cast_speed: float = ability.advance_with_lift(delta)
+		var can_lift: bool = air.grounded and not jump_requested and not roll.active and not dodge.active \
+			and not slide.active and not cover.active and not cover.crouched and not cover.crouch_requested \
+			and cover.crouch_amount <= 0.0 and combat.stagger_time <= 0.0
+		strike_lift = combat.strike_lift(cast_speed, delta, can_lift, _support)
 		_tick_ward(delta)
 	if ability.active:
 		# A skill is done with the hands: the walk, the sprint and the leap stay
@@ -1597,31 +1605,6 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 	_footsteps.update(delta,self,rig,is_local)
 	Perf.end()
 
-## Only the host advances the cast. A missed beat is never queued for a later
-## landing, and the owner replays from the resulting air/velocity ACK, not a cue.
-func _advance_ability(delta: float) -> float:
-	var before: float = ability.elapsed
-	var serial: int = ability.activation_serial
-	ability.advance(delta)
-	if not ability.active or ability.activation_serial != serial or not ability.active_definition.has("strike_leap"):
-		return 0.0
-	var leap: Dictionary = ability.active_definition.strike_leap
-	var at := float(leap.at)
-	if before >= at or ability.elapsed < at:
-		return 0.0
-	if not air.grounded or not is_on_floor() or jump_requested or roll.active or dodge.active \
-			or cover.active or cover.crouched or cover.crouch_requested or cover.crouch_amount > 0.0:
-		return 0.0
-	# Last tick's contact can belong to a vanished platform or a pre-handoff
-	# position. Test the capsule here, including clearance under a low lintel.
-	var speed := float(leap.speed)
-	if not test_move(global_transform, Vector3.DOWN * 0.02, _support) \
-			or _support.get_normal().dot(up_direction) < cos(floor_max_angle) \
-			or test_move(global_transform, Vector3.UP * (speed * speed / (2.0 * AirJump.GRAVITY))):
-		return 0.0
-	# The impulse is at the authored instant, not the end of this physics tick.
-	return maxf(0.0, speed - AirJump.GRAVITY * (float(ability.elapsed) - at))
-
 ## The run's Speed kit, written into the three movement state machines once a
 ## frame: the roll's speed, the side step's travel and recovery, and the slide's
 ## clock and speed. A body with no run behind it keeps its own constants, and one
@@ -1644,7 +1627,7 @@ func _tune_movement() -> void:
 	_movement_tuned = true
 	var kit: Dictionary = roguelite_movement()
 	if authoritative:
-		air.capacity = clampi(int(kit.get("air_jumps", 0)), 0, AirJump.MAX_EXTRA)
+		air.set_bonus_jumps(int(kit.get("air_jumps", 0)))
 	var step_distance := float(kit.get("step_distance", 0.0))
 	var step_speed := float(kit.get("step_speed", 0.0))
 	var step_recovery := float(kit.get("step_recovery", 0.0))
@@ -1735,6 +1718,7 @@ func _resolve_motion(delta: float, simulation_tick: int) -> Dictionary:
 	return record
 
 func _integrate(delta: float, record: Dictionary, actors: Array, replay := false) -> void:
+	var launching := jump_requested and air.can_jump()
 	var committed: Variant = record.get("replace")
 	if roll.active and not record.get("skill_travel", false):
 		committed = roll.velocity()
@@ -1742,6 +1726,12 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 		var fixed: Vector3 = committed
 		velocity.x = fixed.x
 		velocity.z = fixed.z
+	elif launching and not air.grounded:
+		# Replace momentum once, from this frame's camera-relative WASD. A
+		# neutral press brakes straight up; replay uses the same recorded dir.
+		var kick: Vector2 = record.dir * AirJump.LATERAL_KICK_SPEED
+		velocity.x = kick.x
+		velocity.z = kick.y
 	else:
 		var direction: Vector2 = record.dir
 		var walk_speed := float(record.get("speed", WALK_SPEED))
@@ -1766,7 +1756,7 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 		var walked := Vector2(velocity.x,velocity.z).limit_length(cap)
 		velocity.x = walked.x
 		velocity.z = walked.y
-	if jump_requested and air.can_jump():
+	if launching:
 		if not air.grounded and not replay:
 			rig.relaunch_air_pose()
 		velocity.y = air.launch()
@@ -1774,6 +1764,7 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 		velocity.y = AirJump.ROLL_LIFT
 	elif record.has("strike_lift"):
 		velocity.y = float(record.strike_lift)
+		air.strike_flight = true
 	else:
 		velocity.y = air.falling(velocity.y, delta)
 	jump_requested = false
@@ -1894,6 +1885,8 @@ func _consume_input_frame() -> bool:
 ## settle the body, and the walk velocity is preserved so the next frame
 ## continues from the momentum the peer's own body has.
 func _hold_position(delta: float, strike_lift: float) -> void:
+	if strike_lift > 0.0:
+		air.strike_flight = true
 	velocity.y = strike_lift if strike_lift > 0.0 else air.falling(velocity.y,delta)
 	var held_x := velocity.x
 	var held_z := velocity.z
@@ -2108,7 +2101,7 @@ func reconcile(state: Dictionary, actors: Array) -> void:
 			frame.vy = velocity.y
 			frame.roll = _roll_baseline()
 		if state.has("air"):
-			air.capacity = (int(state.air) & 255) >> 4
+			air.capacity = AirJump.packed_capacity(int(state.air))
 	else:
 		# A pose-only acknowledgement has no flight state to replay.
 		position += shift
@@ -2279,7 +2272,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 			if had_pose:
 				_anchor_prediction(state)
 		else:
-			air.capacity = (word & 255) >> 4
+			air.capacity = AirJump.packed_capacity(word)
 	cover.apply_snapshot(state.cover)
 	# Select the pose path with this snapshot's stance, then place any hits
 	# and deaths at that pose rather than at the body's previous location.
@@ -2385,6 +2378,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	if not rig.local_locomotion:
 		rig.receive_locomotion(velocity,bool(state.grounded) and Archer.animation_roll(state.animation) < 0)
 	rig.apply_animation_state(state.animation)
+	if not authoritative and alive and not downed:
+		AbilitySignatures.observe_pose(get_parent() as Node3D, rig, tick)
 	combat.attack_progress = state.progress
 	combat.movement_mode = state.movement
 	combat.aim_point = state.aim

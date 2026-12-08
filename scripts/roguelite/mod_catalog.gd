@@ -139,11 +139,11 @@ const CHEST_KEYS := {
 		"regen_hp_per_s", "regen_window", "damage_taken_mult",
 		"mark_damage_taken_mult", "dodge_chance", "passive_block_chance",
 		"guard_cost_mult"],
-	# Stamina is the pool and what spends it: the ability buttons' cooldowns and
-	# recasts, the guard's price, the roll's charges and the throw's own kit. It
+	# Stamina is the pool and what spends it: skill costs and recasts,
+	# the guard's price, the roll's charges and the throw's own kit. It
 	# is the widest shelf of the card surfaces because our run body spends stamina
 	# on every verb it has.
-	CHEST_STAMINA: ["ability_stamina_mult", "ability_cooldown_mult",
+	CHEST_STAMINA: ["ability_stamina_mult",
 		"ability_recast_chance", "guard_cost_mult", "roll_charges", "roll_regen",
 		"roll_refund_throw", "roll_repel", "roll_blades", "roll_blade_scale",
 		"roll_distance", "move_mult", "parry_refund", "parry_window_add",
@@ -924,8 +924,8 @@ const MODS := [
 	{
 		"id": "quickening", "name": "Quickening", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": 5,
-		"description": "Shorter skill cooldowns: about 6% alone. Further reductions save less.",
-		"stats": {"ability_cooldown_mult": -0.07}, "flags": {},
+		"description": "Skills cost about 6% less stamina with one copy. Further discounts save less.",
+		"stats": {"ability_stamina_mult": -0.07}, "flags": {},
 	},
 	{
 		"id": "focused_force", "name": "Focused Force", "family": FAMILY_ABILITY,
@@ -954,8 +954,8 @@ const MODS := [
 	{
 		"id": "duelists_grace", "name": "Duelist's Grace", "family": FAMILY_ABILITY,
 		"tags": ["sword"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "Sword skill cooldowns shrink about 5% alone. Stacks share Quickening's curve.",
-		"stats": {"ability_cooldown_mult": -0.06}, "flags": {},
+		"description": "Sword skills cost about 5% less stamina with one copy. Stacks share the skill-cost curve.",
+		"stats": {"ability_stamina_mult": -0.06}, "flags": {},
 	},
 	{
 		"id": "serrated_edge", "name": "Serrated Edge", "family": FAMILY_ABILITY,
@@ -972,8 +972,8 @@ const MODS := [
 	{
 		"id": "quick_hands", "name": "Quick Hands", "family": FAMILY_ABILITY,
 		"tags": ["dagger"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "Dagger skill cooldowns shrink about 6% alone. Stacks share Quickening's curve.",
-		"stats": {"ability_cooldown_mult": -0.07}, "flags": {},
+		"description": "Dagger skills cost about 6% less stamina with one copy. Stacks share the skill-cost curve.",
+		"stats": {"ability_stamina_mult": -0.07}, "flags": {},
 	},
 	{
 		"id": "arcane_focus", "name": "Arcane Focus", "family": FAMILY_ABILITY,
@@ -1118,8 +1118,8 @@ const MODS := [
 	{
 		"id": "battle_trance", "name": "Battle Trance", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
-		"description": "Shorter skill cooldowns: about 9% alone. Further reductions save less.",
-		"stats": {"ability_cooldown_mult": -0.12}, "flags": {},
+		"description": "Skills cost about 9% less stamina with one copy. Further discounts save less.",
+		"stats": {"ability_stamina_mult": -0.12}, "flags": {},
 	},
 	{
 		"id": "arcane_surge", "name": "Arcane Surge", "family": FAMILY_ABILITY,
@@ -1659,7 +1659,7 @@ const MODS := [
 	{
 		"id": "double_jump", "name": "Double Jump", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
-		"description": "Press Space again in the air: one extra jump per stack. Landing restores your jumps.",
+		"description": "Gain one more air jump per stack. Tap Space with WASD to redirect, or alone to jump straight up. Landing restores all jumps.",
 		"stats": {"air_jumps": 1.0}, "flags": {},
 	},
 	{

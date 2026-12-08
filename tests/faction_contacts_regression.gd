@@ -174,7 +174,7 @@ func channel(role: Script, rank: int) -> void:
 	var line := Vector3(0.0, 0.30, -1.0).normalized()
 	var tell := 0.85
 	host.aim_elite_rite(line * 6.0 + Vector3.UP, tell)
-	host.hold_elite_rite(2.0)
+	host.hold_elite_rite(true)
 	var idle: Vector3 = rig._bone_world(rig._arms[0][2]).origin
 	var packet: Dictionary = host.snapshot()
 	packet.g = true

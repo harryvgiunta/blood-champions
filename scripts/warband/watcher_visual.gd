@@ -26,6 +26,7 @@ extends Node3D
 ## that has already decided looks while it does it.
 
 const DevilVisual = preload("res://scripts/devil_mob_visual.gd")
+const WatcherRig = preload("res://scripts/warband/watcher_fitted_rig.gd")
 const CorpsePhysics = preload("res://scripts/corpse_physics.gd")
 const Catalog = preload("res://scripts/player_state.gd")
 const MobLod = preload("res://scripts/mob_lod.gd")
@@ -131,6 +132,7 @@ var _band := -1
 ## hall poses every other frame, one at arm's length every frame.
 var _near := true
 var _parked := false
+var _mob # Optional for a detached visual; gameplay parents it under DevilMob._body.
 
 
 
@@ -138,7 +140,10 @@ func _ready() -> void:
 	name = "WatcherVisual"
 	_species = str(mob_id) if SPECIES.has(str(mob_id)) else WARDEN_ID
 	var spec: Dictionary = SPECIES[_species]
-	rig = DevilVisual.FittedRig.new()
+	var actor := get_parent().get_parent()
+	if actor is CharacterBody3D and "replica" in actor:
+		_mob = actor
+	rig = WatcherRig.new()
 	rig.name = "WatcherRig"
 	# One facing, one quarry: the mob turns this body itself, and the walk cycle
 	# may pose the legs but must not snap it onto its velocity while it circles.
@@ -173,8 +178,8 @@ func fit_scale() -> float:
 
 # --- the mob surface --------------------------------------------------------
 
-## Use the body's spawn identity, not a process-local instance id: short and
-## long strides vary between packmates without changing their travelled metres.
+## Use the spawn identity, not a process-local instance id, for the starting
+## foot. Bodies keep different phases without changing the baked stride length.
 func configure_gait(actor_seed: int, speed_scale: float = 1.0) -> void:
 	var walk := float(profile.get("walk_speed", 1.35)) * speed_scale
 	var run := float(profile.get("run_speed", 3.60)) * speed_scale
@@ -197,6 +202,7 @@ func set_motion(velocity: Vector3, grounded: bool) -> void:
 	# A view-paced rig poses from the drawn frame, after this tick, so its turn is
 	# taken there (`Archer._process`); solving it here would be thrown away.
 	rig.aim_at(_forward_point(), not rig.view_paced)
+	rig.read_playout = _mob != null and _mob.replica
 	rig.set_locomotion(velocity, grounded)
 
 
@@ -252,9 +258,6 @@ func die(direction: Vector3 = Vector3.ZERO) -> void:
 	_crouched = false
 	if not is_instance_valid(rig):
 		return
-	rig.cancel_draw()
-	rig.abort_melee("right")
-	rig.set_hit_react(0.0)
 	rig.enter_corpse_pose()
 	Perf.begin("corpse.limp")
 	CorpsePhysics.start_limp(rig, direction)
@@ -295,7 +298,7 @@ func set_parked(parked: bool) -> void:
 func _apply_clock() -> void:
 	if not is_instance_valid(rig) or _dead:
 		return
-	rig.set_physics_process(not _parked and _band < 2)
+	rig.set_gait_clock(not _parked and _band < 2)
 	# Past the shadow band the body is a figure across a room - a den asleep
 	# next door, a hunter still closing - and keeps its authored cycle on the mid
 	# tick budget's clock. Every blow and shot lands inside 30 m, on the full one.
@@ -424,7 +427,7 @@ func shield_up() -> bool:
 
 
 func _dress_off() -> void:
-	if not is_instance_valid(rig):
+	if _dead or not is_instance_valid(rig):
 		return
 	var item: Dictionary = Catalog.ITEMS.get(_held_off, {})
 	if str(item.get("kind", "")) != "shield":
@@ -435,7 +438,7 @@ func _dress_off() -> void:
 
 
 func _dress_weapon() -> void:
-	if not is_instance_valid(rig):
+	if _dead or not is_instance_valid(rig):
 		return
 	var item: Dictionary = Catalog.ITEMS.get(_held_item, {})
 	var kind := str(item.get("kind", ""))

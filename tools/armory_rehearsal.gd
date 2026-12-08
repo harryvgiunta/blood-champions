@@ -295,9 +295,7 @@ func _setup(item: Dictionary) -> void:
 			lanes[side].roguelite = dir
 			var player := Player.new()
 			take.add_child(player)
-			var ranged := Rack.slot_of(row.main) == Rack.RANGED
-			player._active_slot = Rack.RANGED if ranged else Rack.MELEE
-			player.bind(actor, dir, 1, int(look.merc_id), row.main if ranged else "", "" if ranged else row.main)
+			player.bind(actor, dir, 1, int(look.merc_id), row.main, "")
 			dir.players[1] = player
 			if side == 1: player.set_physics_process(false)
 		actors.append(actor)
@@ -472,7 +470,7 @@ func _rehearse(item: Dictionary) -> void:
 		_fail("effect not on skill cue")
 	if action == "throw":
 		var cap := int(Rack.get_weapon(row.main).throw_charges)
-		var charges := int(lanes[0].roguelite._throw_charges.get(1, cap))
+		var charges := int(lanes[0].roguelite.players[1].throw_charges[0])
 		row.events.charges_after = charges
 		if charges != cap - 1: _fail("throw did not spend the registered charge")
 	row.end_tick = tick

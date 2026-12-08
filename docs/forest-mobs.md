@@ -366,3 +366,36 @@ exactly: `Archer.body_scale()` is `fit_scale x variant silhouette`, and
 `tests/watcher_variants_regression` asserts that a body earns the material it
 dresses with, that the ranger's own meshes are hidden under the skin, and that
 the head zone rides the rig's head.
+
+### Watcher directional steps
+
+`assets/characters/watchers/watcher_locomotion.res` is a second AnimationLibrary
+for the watcher's AnimationPlayer, not a replacement for the Ranger GLB. Mount it
+as `watcher`; each clip contains a full pose on the same 65 bones. Left and right
+are the **actor's** sides when facing gameplay −Z, not the imported model's axes.
+
+| Player clip | Actor travel | Metres per full cycle¹ | Peak sole clearance¹ |
+| --- | --- | ---: | ---: |
+| `watcher/Watcher_Side_Left` | −X | 0.640 | 0.088 m |
+| `watcher/Watcher_Side_Right` | +X | 0.640 | 0.088 m |
+| `watcher/Watcher_Backstep` | +Z (walk backward) | 0.900 | 0.104 m |
+
+¹ Unscaled Ranger metres. The baker measures stride from the evaluated support
+ankle's travel divided by its stance fraction, and clearance at the Ranger boot
+landmarks. Multiply stride by `body_scale()` for the fitted watcher's metres.
+Each clip loops in 1.0 s, baked at 60 Hz; phase 0 is left touchdown and 0.50
+is right touchdown. Each foot supports for 60% of the cycle: left 0.00–0.60,
+right 0.50–1.00 and 0.00–0.10. Swing clearance peaks at 0.80 (L) and 0.30 (R).
+The root stays still. The pelvis transfers weight as the knees flex and the
+stance foot counter-travels at constant speed; advance phase by distance, not
+by elapsed time at an assumed speed.
+
+Rebuild from the project root with the managed Godot 4.7.2 console executable
+(or `GODOT_PATH`), using the shipped `ironwood_ranger.glb` and its tracked import
+settings. On a clean checkout, import first. No Blender or downloads required:
+
+```powershell
+$godot = if ($env:GODOT_PATH) { $env:GODOT_PATH } else { '.\.runtime\godot\Godot_v4.7.2-stable_win64_console.exe' }
+& $godot --headless --editor --path . --import
+& $godot --headless --path . --script res://tools/bake_watcher_locomotion.gd
+```

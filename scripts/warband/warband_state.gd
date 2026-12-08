@@ -646,8 +646,7 @@ func _issue_starting_arms(merc_id: int) -> void:
 	equip_merc(merc_id, "main", STARTING_RANGED, false, false)
 	if str(roster.equipped_of(merc_id).get("main", "")) != STARTING_RANGED:
 		return
-	# Set 2 is the melee hand: swap onto it, put the axe there, and come back to
-	# the bow so the body walks out of the fire holding the ranged piece.
+	# Start with the hatchet stowed; neither set is reserved for a weapon type.
 	roster.swap_weapon_set(merc_id)
 	field_stash().add(STARTING_MELEE, 1)
 	equip_merc(merc_id, "main", STARTING_MELEE, false, false)
@@ -1051,9 +1050,9 @@ func _skill_hands(merc_id: int) -> Dictionary:
 	var rig = _run_rig(merc_id)
 	var pair := {"main": rig.held_main_id, "off": rig.held_off_id} if rig != null \
 		else roster.weapon_set_pair(merc_id, roster.active_weapon_set(merc_id))
-	# A shield by itself, or behind a bow/staff/two-hander, is not raised.
+	# A lone shield is raised; only a two-handed main occupies its forearm.
 	if State.ITEMS.get(pair.off, {}).get("category") == "shield" \
-			and State.ITEMS.get(pair.main, {}).get("category") != "1h":
+			and EquipmentRules.two_handed(State.ITEMS.get(pair.main, {})):
 		pair.off = ""
 	return pair
 
@@ -1064,7 +1063,7 @@ func _starter_hand_family(weapon_id: String, main_id: String, off_id: String) ->
 	if weapon_id == main_id and EquipmentRules.allowed(row, "main"):
 		return family
 	if weapon_id == off_id and family == AbilityRules.TYPE_SHIELD \
-			and State.ITEMS.get(main_id, {}).get("category") == "1h":
+			and not EquipmentRules.two_handed(State.ITEMS.get(main_id, {})):
 		return family
 	return ""
 
@@ -1691,11 +1690,9 @@ func _equip_piece(merc_id: int, slot_id: String, item_id: String,
 	# illegal slot must not strip the donor, its pin, or its serial.
 	var serials := pool.serials_of(item_id)
 	var donor := {}
-	if serials.is_empty():
+	if serials.is_empty() and not issue:
 		donor = _worn_donor(merc_id, item_id, manual)
-		if issue and int(donor.get("merc", -1)) != merc_id:
-			donor = {}
-		if donor.is_empty() and not issue:
+		if donor.is_empty():
 			return {"ok": false, "message": "You do not own that piece yet.", "displaced": {}}
 	var result := roster.equip(merc_id, slot_id, item_id)
 	if not bool(result.get("ok", false)):
@@ -1736,22 +1733,19 @@ func _equip_piece(merc_id: int, slot_id: String, item_id: String,
 		_notify()
 	return result
 
-## Wear one piece in the hand the run carries it in. The inventory's two weapon
-## sets are the run's two hands: `"ranged"` is set 1 and `"melee"` set 2. The
-## piece comes out of the shared pool - or off whichever body already wears it -
-## exactly as a paperdoll press does, so a body can never carry a weapon the
-## inventory does not own. The pair the player had in hand is put back afterwards;
-## only the set that was bound is changed.
-func equip_hand(merc_id: int, hand: String, item_id: String) -> Dictionary:
-	if hand != "ranged" and hand != "melee":
-		return {"ok": false, "message": "That is not a hand.", "displaced": {}}
+## Fit ordinary stash gear into the raised set. A run can raise a different
+## set from the one last worn in town; only its director supplies that index.
+func equip_hand(merc_id: int, family: String, item_id: String, set_index: int = -1) -> Dictionary:
+	if family.is_empty() or WeaponUnlockRegistry.slot_of(item_id) != family:
+		return {"ok": false, "message": "Not a weapon of that type.", "displaced": {}}
 	if roster.find(merc_id).is_empty():
 		return {"ok": false, "message": "No such mercenary.", "displaced": {}}
 	if lent:
-		if ask_gear("hand", [merc_id, hand, item_id]):
+		if set_index == -1 and ask_gear("hand", [merc_id, family, item_id]):
 			return {"ok": true, "pending": true, "displaced": {}, "message": GEAR_SENT}
 		return _lent_refusal({"displaced": {}})
-	return _fit_set(merc_id, 0 if hand == "ranged" else 1, "main", item_id, false, false)
+	var target := roster.active_weapon_set(merc_id) if set_index == -1 else set_index
+	return _fit_set(merc_id, target, "main", item_id, false, false)
 
 ## The armory has verified payment for an issue (or already booked a bought
 ## piece into the stash). Select the actual set before fitting and leave it up.
