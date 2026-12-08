@@ -50,14 +50,22 @@ static func note_receipt(rig: Node3D, id: String, tick: int) -> void:
 		rig.set_meta(&"ink_receipt_id", id)
 		rig.set_meta(&"ink_receipt_tick", tick)
 
-## A replica's pose already carries the action and its committed clock. Watch
-## accepted pose edges only: never run a second activation, replay a late load,
-## or infer a release/impact from a pose. Bows prepare only on a paid sign.
-static func observe_pose(parent: Node3D, rig: Node3D, tick: int) -> void:
+## A spell can outlive its visible gesture. Its replicated runner clock still
+## owns the wind-up; snapshots never replay a release or activate a second cast.
+static func observe_pose(parent: Node3D, rig: Node3D, tick: int, runner: Node = null) -> void:
 	var id := ""
 	var clock := 0.0
 	var can_load := false
-	if rig.is_greatsword_overhead():
+	var spell := is_instance_valid(runner) and bool(runner.casting_spell)
+	if spell or rig.is_ability():
+		id = runner.active_id if spell else rig.ability_id
+		clock = runner.elapsed if spell else rig._phase_time
+		var definition: Dictionary = runner.active_definition if spell else Rules.by_id(id)
+		var cues: Array = definition.get("cues", [])
+		can_load = not cues.is_empty() and Rules.type_of(definition) != Rules.TYPE_BOW
+		if can_load:
+			can_load = clock < float(cues[0].at) or float(cues[0].at) == 0.0
+	elif rig.is_greatsword_overhead():
 		id = ActionInk.ORDINARY
 		clock = rig.chop_clock()
 		can_load = clock < rig.chop_flight_window().x
@@ -65,14 +73,6 @@ static func observe_pose(parent: Node3D, rig: Node3D, tick: int) -> void:
 		id = MEDICINE_IDS.get(rig.consumable_kind, "")
 		clock = rig._phase_time
 		can_load = not id.is_empty()
-	elif rig.is_ability():
-		id = rig.ability_id
-		clock = rig._phase_time
-		var definition := Rules.by_id(id)
-		var cues: Array = definition.get("cues", [])
-		can_load = not cues.is_empty() and Rules.type_of(definition) != Rules.TYPE_BOW
-		if can_load:
-			can_load = clock < float(cues[0].at) or float(cues[0].at) == 0.0
 	var previous := str(rig.get_meta(&"ink_pose_id", ""))
 	var restart := not id.is_empty() and id == previous and clock + 0.01 < float(rig.get_meta(&"ink_pose_time", 0.0))
 	if previous != id or restart:
@@ -80,8 +80,8 @@ static func observe_pose(parent: Node3D, rig: Node3D, tick: int) -> void:
 			can_load = false
 		if not previous.is_empty(): ActionInk.cancel_load(rig, previous)
 		if can_load:
-			if rig.is_consuming(): consume_start(parent, rig, rig.consumable_kind)
-			else: ActionInk.prepare(parent, rig, id, null, -rig.global_basis.z)
+			if not spell and rig.is_consuming(): consume_start(parent, rig, rig.consumable_kind)
+			else: ActionInk.prepare(parent, rig, id, runner if spell else null, runner.direction if spell else -rig.global_basis.z)
 		rig.set_meta(&"ink_pose_id", id)
 	if not id.is_empty(): rig.set_meta(&"ink_pose_time", clock)
 

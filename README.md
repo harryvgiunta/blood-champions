@@ -285,7 +285,9 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | `F9` | admin console. In **Bestiary**, search a creature, choose a living player's body, supported rank and count, then **Spawn Practice Threats**. Only the host can spawn or dismiss. |
 | `F12` | performance overlay |
 
-Skills that spend stamina have no cooldown. Once the current action finishes, you can use the skill again if you can pay for it. Bandages and healing potions keep their own timers.
+Staff spells and wards can be cast on the move. Keep sprinting, jump, roll, slide, or sidestep during the wind-up; you can also cast while guarding or swinging. Bolts leave the staff toward the reticle, and Fire Ray follows it as you move.
+
+Only one hotbar skill can run at a time. Skills that spend stamina have no cooldown: once the skill finishes, you can use it again if you can pay for it. Bandages and healing potions keep their own timers.
 
 Crouch during a sprint to slide. A slope changes the distance, not the slide's
 duration: uphill costs momentum, and downhill carries it farther. A wall or an

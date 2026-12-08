@@ -784,10 +784,8 @@ func press_jump(roll_requested: bool) -> void:
 	slide.reset()
 	rig.set_slide(-1.0,Vector3.FORWARD)
 	if roll.active:
-		# A committed roll takes the feet: the string is dropped (the controller
-		# brings it back while the button is held) and the guard ends, but a blade
-		# already swinging keeps its clock.
-		combat.stop(true)
+		# The roll drops a draw or guard, not a swing or an ongoing spell.
+		combat.stop_for_action(true)
 
 func _sync_air_capacity() -> void:
 	if authoritative:
@@ -844,7 +842,7 @@ func _flush_block_request(delta: float) -> void:
 		return
 	if combat.stagger_time > 0.0 or rig._roll_progress >= 0.0:
 		return
-	if rig.phase != "READY" or rig.is_melee() or rig.is_ability() or rig.is_consuming():
+	if not rig.hands_ready_for_action():
 		_block_request_left = 0.0
 		return
 	if combat.start_block(_block_request,true):
@@ -936,7 +934,7 @@ func teleport_to(point: Vector3, yaw: float) -> void:
 func try_step(direction: Vector3) -> bool:
 	if not authoritative and not predicting:
 		return false
-	if not alive or combat.stagger_time > 0.0 or ability.active:
+	if not alive or combat.stagger_time > 0.0 or ability.locks_actions():
 		return false
 	var planar := Vector3(direction.x,0.0,direction.z)
 	if planar.length_squared() < 0.0001:
@@ -947,7 +945,7 @@ func try_step(direction: Vector3) -> bool:
 		leave_cover()
 	if not dodge.try_step(planar,is_on_floor(),roll.active):
 		return false
-	combat.stop()
+	combat.stop_for_action()
 	slide.reset()
 	rig.set_slide(-1.0,Vector3.FORWARD)
 	stamina = maxf(0.0,stamina-DodgeStep.STAMINA_COST)
@@ -1022,7 +1020,7 @@ func set_crouch(requested: bool) -> void:
 		rig.set_slide(-1.0,Vector3.FORWARD)
 	if not alive or downed or not is_on_floor() or roll.active:
 		return
-	if requested and ability.active:
+	if requested and ability.locks_actions():
 		return
 	if requested and not cover.crouch_requested:
 		var sprinting: bool = _last_running and run_requested and not dodge.active and not jump_requested \
@@ -1034,15 +1032,15 @@ func set_crouch(requested: bool) -> void:
 func toggle_cover(preferred_direction: Vector3) -> void:
 	if cover.active:
 		leave_cover()
-	elif alive and not downed and is_on_floor() and not roll.active and not ability.active and cover.try_enter(preferred_direction):
+	elif alive and not downed and is_on_floor() and not roll.active and not ability.locks_actions() and cover.try_enter(preferred_direction):
 		slide.reset()
 		rig.set_slide(-1.0,Vector3.FORWARD)
 		_exposure_tick = -1
 		jump_requested = false
-		combat.stop()
+		combat.stop_for_action()
 
 func leave_cover() -> void:
-	combat.stop()
+	combat.stop_for_action()
 	cover.exit()
 	_exposure_tick = -1
 	peek_requested = false
@@ -1337,14 +1335,14 @@ func try_consume(kind: String) -> bool:
 		return false
 	if float(consume_ready.get(kind, 0.0)) > 0.0:
 		return false
-	if combat.stagger_time > 0.0 or not is_on_floor() or roll.active or slide.active or ability.active:
+	if combat.stagger_time > 0.0 or not is_on_floor() or roll.active or slide.active or ability.locks_actions():
 		return false
 	# A dressing and a draught are bought, not free: the band's stock is the gate
 	# and the channel spends one of it. The squad's own field bandaging is a
 	# different thing entirely and never comes out of this pack.
 	if consumable_stock(kind) <= 0:
 		return false
-	combat.stop()
+	combat.stop_for_action()
 	if not rig.begin_consumable(kind):
 		return false
 	var stock = _supplies()
@@ -1540,10 +1538,8 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 			and cover.crouch_amount <= 0.0 and combat.stagger_time <= 0.0
 		strike_lift = combat.strike_lift(cast_speed, delta, can_lift, _support)
 		_tick_ward(delta)
-	if ability.active:
-		# A skill is done with the hands: the walk, the sprint and the leap stay
-		# the player's for its duration. Only the peek and the slide belong to
-		# the stance the skill overwrites.
+	if ability.locks_actions():
+		# Physical skills take the stance. A spell doesn't drop a peek or slide.
 		peek_requested = false
 		slide.reset()
 	if input_age > 0.65:
@@ -1664,13 +1660,13 @@ func _resolve_motion(delta: float, simulation_tick: int) -> Dictionary:
 	# knits back (13/s), so guarding is a timed trade, never a resting stance. The
 	# blow the guard actually stops is charged again in `receive_melee`.
 	var stamina_rate: float = 0.0
-	if ability.active:
+	if ability.locks_actions():
 		stamina_rate = 0.0
 	elif combat.blocking:
 		stamina_rate = -Stamina.GUARD_DRAIN_PER_SECOND
 	elif running or slide.active:
 		stamina_rate = -Stamina.SPRINT_DRAIN_PER_SECOND
-	else:
+	elif not ability.casting_spell:
 		stamina_rate = Stamina.REGEN_PER_SECOND * TrinketStats.stamina_regen(trinket_stats)
 	stamina = clampf(stamina + delta * stamina_rate,0,max_stamina)
 	if combat.blocking and stamina <= 0.0:
@@ -1705,7 +1701,7 @@ func _resolve_motion(delta: float, simulation_tick: int) -> Dictionary:
 		"replace": committed, "cap": 0.0,
 		"separation": not was_in_cover}
 	_last_running = running
-	if ability.active:
+	if ability.locks_actions():
 		# Committed travel replaces the walk while it lasts. Every other beat of
 		# a skill leaves the feet to the player: the walk target caps the
 		# residual travel instead of gliding a lane past the authored distance.
@@ -2379,7 +2375,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		rig.receive_locomotion(velocity,bool(state.grounded) and Archer.animation_roll(state.animation) < 0)
 	rig.apply_animation_state(state.animation)
 	if not authoritative and alive and not downed:
-		AbilitySignatures.observe_pose(get_parent() as Node3D, rig, tick)
+		AbilitySignatures.observe_pose(get_parent() as Node3D, rig, tick, ability)
 	combat.attack_progress = state.progress
 	combat.movement_mode = state.movement
 	combat.aim_point = state.aim

@@ -867,10 +867,13 @@ func _check_staff_wire(world: Node3D) -> void:
 	check(not replica.ability.active and (not rendered or _page(guest, "cinder_lance", "load") == null),
 		"the cancelled pose retires the first gather without a release or flight")
 	caster.ability.reset()
+	caster.set_block(true, Vector3.FORWARD)
 	# Recast before the first gather's deferred deletion. Its late end must
 	# retire the old seal alone, not the new wind-up of the same school.
 	check(caster.try_ability(0).ok, "a fresh cast follows the interrupted one")
 	replica.apply_snapshot(caster.snapshot(), 3)
+	check(caster.combat.blocking and replica.combat.blocking and replica.ability.active_id == "cinder_lance",
+		"a cast begun behind a raised staff keeps the guard and wind-up on both peers")
 	await process_frame
 	await process_frame
 	wire.deliver()
@@ -927,6 +930,7 @@ func _check_staff_wire(world: Node3D) -> void:
 		check(bolt.is_queued_for_deletion() and not bolt.visible and victim.health == before,
 			"true impact retires flight without spending a second blast")
 	caster.ability.cancel()
+	caster.set_block(false, Vector3.FORWARD)
 	replica.apply_snapshot(caster.snapshot(), 4) # No active Cinder pose when the held ray arrives.
 
 	check(caster.try_ability(1).ok, "the host opens its held ray")

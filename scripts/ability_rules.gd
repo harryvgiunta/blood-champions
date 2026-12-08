@@ -309,7 +309,7 @@ static func rig_fits_family(family: String, rig) -> bool:
 		TYPE_DAGGER:
 			return weapon == "dagger"
 		TYPE_STAFF:
-			return bool(rig.get("staff_active"))
+			return weapon == "sword" and bool(rig.get("staff_active"))
 		TYPE_SHIELD:
 			return bool(rig.get("shield_equipped"))
 		TYPE_TWO_HAND:
@@ -409,6 +409,7 @@ const SHIELD_ITEMS := ["shield_buckler", "shield_kite", "shield_tower"]
 ## blade clip over the whole skeleton, so the stance has to be upright before
 ## they start; a cast can layer over a crouch, a cut cannot.
 const MELEE_EFFECTS := ["melee_arc", "melee_ring", "melee_wave", "backstab"]
+const SPELL_EFFECTS := ["projectile", "beam", "ward"]
 ## A blade skill performed with an axe pays double. The hafted head carries
 ## weight a sword's edge does not, which is the same reason the piece lands for
 ## double when it is thrown (`ItemPassives.throw_scale`); the class, never the
@@ -1357,6 +1358,12 @@ static func signature_id(id: String) -> String:
 ## standing: the crouch overlay would replace the authored clip's arms.
 static func is_melee(definition: Dictionary) -> bool:
 	return MELEE_EFFECTS.has(str(definition.get("effect", {}).get("kind", "")))
+
+
+## These effects run on the cast clock, independently of the body's current
+## action. A bow loose, a melee strike and committed travel still own it.
+static func is_spell(definition: Dictionary) -> bool:
+	return definition.has("effect") and SPELL_EFFECTS.has(definition.effect.get("kind"))
 
 
 ## Skills that cannot be performed from a crouch. A blade swings over the whole

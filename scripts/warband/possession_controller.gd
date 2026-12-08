@@ -1373,10 +1373,8 @@ func _resume_draw(delta: float) -> void:
 	var phase := str(rig.phase)
 	if phase in ["DRAWING", "HOLDING"]:
 		return
-	# `can_draw` already refuses an empty quiver, a stagger, a roll still under
-	# way and every phase that is not READY, so it is the only gate: the retry
-	# clock exists to keep a guest from sending an action every frame while it
-	# waits for the host's phase to come back.
+	# The combat gate knows whether the hands are available. Rate limit the
+	# retry while a guest waits for the host's phase to come back.
 	if _draw_retry > 0.0 or not actor.combat.can_draw():
 		return
 	_draw_retry = DRAW_RESUME_RETRY
@@ -1396,7 +1394,7 @@ func _step_repeater(actor: Actor) -> bool:
 		actor.update_combat_cover_side()
 		actor.combat.release_draw()
 		return true
-	if rig.phase == "READY" and actor.combat.can_draw():
+	if actor.combat.can_draw():
 		actor.update_combat_cover_side()
 		if actor.combat.begin_draw():
 			# begin_draw captured the actual lowered stock before the held span.
@@ -1411,7 +1409,7 @@ func _end_repeater(actor: Actor) -> void:
 	# Button-up must also retire a cover-delayed release and a partial feed.
 	# A bolt already out keeps both its release and recovery clocks.
 	if actor.rig.phase in ["DRAWING", "HOLDING"]:
-		actor.combat.stop()
+		actor.combat.stop_for_action()
 
 
 func _mouse_release(event: InputEventMouseButton) -> void:

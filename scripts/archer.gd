@@ -649,6 +649,10 @@ var ability_clip := ""
 ## The catalog source describes the kind of tool contact, not what is played.
 var ability_source := ""
 var ability_duration := 1.0
+## Only the authority runner's optional gesture lends the hands back. Direct
+## begin_ability performances (pose tools and committed skills) stay exclusive.
+var _spell_pose := false
+var _spell_tracks_aim := false
 ## Bow skills use the bow's live grip, loose and aim solve, even when the
 ## body and stepping feet come from a discipline-specific clip.
 var ability_bow := false
@@ -1339,8 +1343,9 @@ func _build_consumable_props() -> void:
 func begin_consumable(kind: String) -> bool:
 	if not CONSUMABLE_DATA.has(kind):
 		return false
-	if phase != "READY" or _roll_progress >= 0.0 or is_melee():
+	if not hands_ready_for_action() or _roll_progress >= 0.0 or is_melee():
 		return false
+	_yield_spell_pose()
 	consumable_kind = kind
 	phase = str(CONSUMABLE_DATA[kind].phase)
 	_phase_time = 0.0
@@ -1364,6 +1369,34 @@ func cancel_consumable() -> void:
 
 func is_consuming() -> bool:
 	return phase in ["BANDAGE","DRINK"]
+
+## Borrow the pose, not the hands or the locomotion clock. The runner may
+## offer it again after a guard, evade or cut, already partway through a cue.
+func show_spell_pose(definition: Dictionary, direction: Vector3, elapsed: float) -> void:
+	if not _built or phase != "READY" or not AbilityRules.is_spell(definition):
+		return
+	if _blocking or is_melee() or repeater_shouldered() or downed_pose or _ragdoll_owns_pose \
+			or _roll_progress >= 0.0 or _step_progress >= 0.0 or slide_progress >= 0.0 \
+			or _slide_weight > 0.0 or _cover_active or _hit_react > 0.0:
+		return
+	if elapsed >= float(definition.duration):
+		return
+	_set_ability_definition(definition, int(definition.get("slot", 0)), AbilityRules.index_of(str(definition.id)), true)
+	phase = "ABILITY"
+	_phase_time = maxf(elapsed, 0.0)
+	if Vector2(direction.x, direction.z).length_squared() > 0.000001:
+		global_basis = Basis(Vector3.UP, atan2(-direction.x, -direction.z))
+	_update_pose(0.0)
+
+func is_spell_pose() -> bool:
+	return phase == "ABILITY" and _spell_pose
+
+func hands_ready_for_action() -> bool:
+	return phase == "READY" or is_spell_pose()
+
+func _yield_spell_pose() -> void:
+	if is_spell_pose():
+		_reset_ability_state() # The incoming action will solve the pose itself.
 
 func begin_ability(definition: Dictionary, direction: Vector3) -> void:
 	if not _built or definition.is_empty():
@@ -1402,7 +1435,9 @@ func begin_ability(definition: Dictionary, direction: Vector3) -> void:
 	_update_pose(0.0)
 
 ## The same catalog row drives the owning body and the packed replica.
-func _set_ability_definition(definition: Dictionary, slot: int, index: int) -> void:
+func _set_ability_definition(definition: Dictionary, slot: int, index: int, spell_pose: bool = false) -> void:
+	_spell_pose = spell_pose
+	_spell_tracks_aim = spell_pose and definition.effect.kind in ["projectile", "beam"]
 	ability_slot = slot
 	ability_index = index
 	ability_id = str(definition.get("id", ""))
@@ -1453,6 +1488,8 @@ func cancel_ability() -> void:
 	_update_pose(0.0)
 
 func _reset_ability_state() -> void:
+	_spell_pose = false
+	_spell_tracks_aim = false
 	phase = "READY"
 	_phase_time = 0.0
 	ability_id = ""
@@ -2342,15 +2379,16 @@ func can_begin_melee(hand: String) -> bool:
 	if hand == "left":
 		if weapon != "dual" or _left_melee_time >= 0.0:
 			return false
-		return phase == "READY" or (phase.begins_with("MELEE") and phase != "MELEE_L")
+		return hands_ready_for_action() or (phase.begins_with("MELEE") and phase != "MELEE_L")
 	if weapon not in ["sword","dagger","dual"] or _right_melee_time >= 0.0:
 		return false
-	return phase == "READY" or phase == "MELEE_L"
+	return hands_ready_for_action() or phase == "MELEE_L"
 
 func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 	var key := "left" if hand == "left" else "right"
 	if not can_begin_melee(key) or not accepts_melee_variant(key,variant):
 		return false
+	_yield_spell_pose()
 	# A second hand joining an overlapping dual cut keeps the stance it inherited.
 	if not is_melee():
 		_swing_stance_valid = false
@@ -2600,8 +2638,9 @@ func melee_radius(hand: String = "") -> float:
 	return 0.035 + 0.011 * sword_index
 
 func begin_draw() -> void:
-	if weapon != "bow" or phase != "READY" or _roll_progress >= 0.0:
+	if weapon != "bow" or not hands_ready_for_action() or _roll_progress >= 0.0:
 		return
+	_yield_spell_pose()
 	_rest_draw_from = _rest_weight
 	if is_automatic() and not repeater_shouldered():
 		_repeater_from_yaw = _body_yaw
@@ -2614,8 +2653,9 @@ func begin_draw() -> void:
 	_update_pose(0.0)
 
 func begin_throw() -> bool:
-	if staff_active or weapon not in ["sword","dagger","dual"] or phase != "READY" or _roll_progress >= 0.0:
+	if staff_active or weapon not in ["sword","dagger","dual"] or not hands_ready_for_action() or _roll_progress >= 0.0:
 		return false
+	_yield_spell_pose()
 	draw_amount = 0.0
 	charge_frozen = false
 	phase = "T_DRAW"
@@ -2970,6 +3010,7 @@ func set_roll(progress: float, direction: Vector3) -> void:
 	var idle := progress < 0.0 and _roll_progress < 0.0
 	_roll_progress = progress
 	if progress >= 0.0:
+		_yield_spell_pose()
 		global_basis = Basis(Vector3.UP,atan2(-direction.x,-direction.z))
 	if not idle:
 		_update_pose(0.0)
@@ -2986,6 +3027,7 @@ func set_step(progress: float, direction: Vector3) -> void:
 	var idle := progress < 0.0 and _step_progress < 0.0
 	_step_progress = clampf(progress,0.0,1.0) if progress >= 0.0 else -1.0
 	if _step_progress >= 0.0:
+		_yield_spell_pose()
 		var planar := Vector3(direction.x,0.0,direction.z)
 		if not planar.is_zero_approx():
 			_step_direction = planar.normalized()
@@ -3000,6 +3042,7 @@ func set_step(progress: float, direction: Vector3) -> void:
 func set_slide(progress: float, direction: Vector3) -> void:
 	slide_progress = clampf(progress,0.0,1.0) if progress >= 0.0 else -1.0
 	if slide_progress >= 0.0:
+		_yield_spell_pose()
 		var planar := Vector3(direction.x,0.0,direction.z)
 		if not planar.is_zero_approx():
 			_slide_direction = planar.normalized()
@@ -3010,6 +3053,8 @@ func set_slide(progress: float, direction: Vector3) -> void:
 
 func set_cover(active: bool, outward: Vector3, crouch_amount: float, peeking: bool, lean: Vector3) -> void:
 	_cover_active = active
+	if active:
+		_yield_spell_pose()
 	_cover_normal = outward
 	_cover_lean = lean if active else Vector3.ZERO
 	_crouch_amount = clampf(crouch_amount,0.0,1.0)
@@ -3023,6 +3068,7 @@ func can_guard() -> bool:
 func set_blocking(active: bool, forward: Vector3 = Vector3.ZERO) -> void:
 	_blocking = active and can_guard()
 	if _blocking:
+		_yield_spell_pose()
 		face_block(forward)
 	_update_pose(0.0)
 
@@ -3118,7 +3164,8 @@ func set_locomotion(world_velocity: Vector3, grounded: bool, facing: Vector3 = V
 	_velocity = world_velocity
 	_grounded = grounded
 	var heading := facing if facing.is_finite() else world_velocity
-	if not heading_locked and not _cover_active and not _blocking and not is_consuming() and phase == "READY" and _roll_progress < 0.0 and slide_progress < 0.0 and _step_progress < 0.0 and _step_facing_hold <= 0.0 and Vector2(heading.x,heading.z).length_squared() > 0.01:
+	var follows_travel := phase == "READY" or (is_spell_pose() and not _spell_tracks_aim)
+	if not heading_locked and not _cover_active and not _blocking and not is_consuming() and follows_travel and _roll_progress < 0.0 and slide_progress < 0.0 and _step_progress < 0.0 and _step_facing_hold <= 0.0 and Vector2(heading.x,heading.z).length_squared() > 0.01:
 		# A quick step keeps the original facing; its travel is applied by the
 		# hips and shoulders below instead of snapping the whole body sideways.
 		global_basis = Basis(Vector3.UP,atan2(-heading.x,-heading.z))
@@ -3271,7 +3318,7 @@ func apply_animation_state(state: Variant) -> void:
 		var incoming_slot := maxi((packed & 3)-1,0)
 		var incoming_index := (packed >> 2)-1
 		var definition := AbilityRules.by_index(incoming_index)
-		_set_ability_definition(definition, incoming_slot, incoming_index)
+		_set_ability_definition(definition, incoming_slot, incoming_index, AbilityRules.is_spell(definition))
 		phase = "ABILITY"
 		_phase_time = float(state.time)
 		draw_amount = 0.0
@@ -4314,7 +4361,7 @@ func _solve_pose(delta: float) -> void:
 	var heavy_thrust := has_melee("right") and _right_variant == "stab" and swings_two_handed() and not _staff_shown()
 	arm_overlay = (arm_overlay or heavy_thrust) and not roll_grip
 	var action := is_melee() or drawing or throwing or guarding or _cover_active or consuming or moving_ability
-	var layer_lower_body := action and (not ability or moving_ability) and (moving or (guarding and _landing_weight > 0.0))
+	var layer_lower_body := action and (not ability or moving_ability) and (moving or ((guarding or _spell_pose) and _grounded and _landing_weight > 0.0))
 	var spear_cut := weapon == "sword" and not _staff_shown() and sword_index == 6 and has_melee("right") \
 		and (_right_variant == "overhead" or is_diagonal_swing("right"))
 	var high_chop := is_heavy_overhead()
@@ -4362,7 +4409,7 @@ func _solve_pose(delta: float) -> void:
 		lower_weight = 1.0 - smoothstep(0.66 if moving else 0.78,0.80 if moving else 1.0,ability_progress())
 	elif running_skill and layer_lower_body:
 		lower_weight = 0.82 # In free flight there is no ground stride to advance.
-	elif ability and layer_lower_body:
+	elif ability and not _spell_pose and layer_lower_body:
 		lower_weight = _strike_stride_weight(speed, not _grounded) if moving or not _grounded else 0.0
 		if lower_weight <= 0.0:
 			lower_clip = ""
@@ -4526,7 +4573,9 @@ func _solve_pose(delta: float) -> void:
 		_display_drawing = drawing
 		_display_diagonal = diagonal_id
 	_display_time = time
-	_display_full_body = full_body or great_overhead or (high_chop and lower_clip == "Sword_Meridian_Fall")
+	# A spell in motion borrows the entire gait, including its pelvis. Its
+	# torso and arms still come from the authored performance above it.
+	_display_full_body = (full_body and not _spell_pose) or great_overhead or (high_chop and lower_clip == "Sword_Meridian_Fall")
 	_display_lower_weight = lower_weight
 	# A blade skill or dash is performed standing. A replicated crouch that has
 	# not finished clearing yet must not cover its authored clip.
@@ -4536,7 +4585,7 @@ func _solve_pose(delta: float) -> void:
 	var leaning := _cover_active and not _cover_lean.is_zero_approx() and _roll_progress < 0.0
 	if leaning:
 		_sample_cover_lean()
-	if crouching and not full_body:
+	if crouching and (not full_body or _spell_pose):
 		var crouch_moving := moving or (sliding and slide_progress < 0.0 and speed > 0.1)
 		var crouch_clip := str(_profile.clips.crouch_forward.name if crouch_moving else _profile.clips.crouch_idle.name)
 		var crouch_time := _locomotion_clip_time(crouch_clip) if crouch_moving else fposmod(_motion_time,_clip_length(crouch_clip))
@@ -4597,7 +4646,7 @@ func _solve_pose(delta: float) -> void:
 	if crouching:
 		if drawing and archery < 1.0:
 			_blend_bow_crouch_upper(_crouch_amount*(1.0-archery))
-		_apply_cover_crouch(drawing or is_melee() or throwing or coupled_carry or _blocking or weapon == "dual" or consuming, full_body)
+		_apply_cover_crouch(drawing or is_melee() or throwing or coupled_carry or _blocking or weapon == "dual" or consuming or _spell_pose, full_body and not _spell_pose)
 	# The gait legs may change direction under a fixed aim, but never turn a
 	# committed action's plant. At a stop unwind with the lower-body crossfade.
 	var settling_legs := action and not moving and _lower_blend_time < BLEND_SECONDS
@@ -6195,12 +6244,11 @@ func _two_hand_wrist_target(target: Vector3, primary: Vector3, primary_radius: f
 	var radius := sqrt(maxf(0.0,primary_radius*primary_radius-along*along))
 	return centre+radial.normalized()*radius
 
-## A bow skill rides the live crosshair on every pose solve, so the release the
-## player sees is the line the arrow leaves on. A dash, lunge or shield charge
-## locks its line at the activation and must never re-solve, or its committed
-## travel would curve with the mouse.
+## Shots and projected spells turn toward the crosshair independently of the
+## feet. A replicated spell already received that yaw with its action clock.
+## A committed charge, on the other hand, keeps its original line.
 func _ability_tracks_aim() -> bool:
-	return phase == "ABILITY" and weapon == "bow" and ability_bow
+	return phase == "ABILITY" and ((weapon == "bow" and ability_bow) or (_spell_tracks_aim and not _pose_from_snapshots))
 
 func _ability_needs_standing() -> bool:
 	return phase == "ABILITY" and AbilityRules.needs_standing(AbilityRules.by_id(ability_id))
@@ -7529,6 +7577,15 @@ func _update_bow_pose(drawing: bool) -> void:
 	var carry_grip: Vector3 = left*_palm_left
 	var carry_contact: Vector3 = right*_palm_right
 	var bow_basis := left.basis*_bow_grip_basis
+	if _spell_pose:
+		# The cast moves the arms; the bow rides the keyed support palm. In
+		# particular a crossbow's normal two-hand stock fit must not pin them.
+		var grip_at := carry_grip - bow_basis * Bow.CB_FOREND if is_crossbow() else carry_grip
+		active_bow.global_transform = Transform3D(bow_basis, grip_at)
+		active_bow.set_draw(0.0)
+		active_bow.set_arrow_visible(false)
+		_update_hand_contacts()
+		return
 	# `Basis.slerp` interpolates a rotation and refuses a scaled basis, and the
 	# watcher rigs wear their variant's scale - the cave's archers are the same
 	# hollow warden bodies drawn at 1.0-1.3 (the wood's trail archers walk the same

@@ -24,6 +24,8 @@ var rig
 var combat
 var base_speed := 5.5
 var active := false
+## A paid spell keeps its clock even when another action takes the visible pose.
+var casting_spell := false
 ## Distinguishes interrupted/restarted casts of the same spell for attached FX.
 var activation_serial := 0
 ## Reason for the last finished signal; the ability clock has already been
@@ -117,6 +119,7 @@ func activate(slot: int = 0) -> Dictionary:
 	active_id = str(definition.id)
 	active_slot = slot
 	active_definition = definition
+	casting_spell = AbilityRules.is_spell(definition)
 	_staff_cast = family == AbilityRules.TYPE_STAFF
 	_first_effect_index = _first_effect_cue(definition)
 	active_victims.clear()
@@ -130,7 +133,10 @@ func activate(slot: int = 0) -> Dictionary:
 	# owner applies it so the reward and the bubble cannot disagree.
 	if actor != null and is_instance_valid(actor) and actor.has_method("start_ward"):
 		actor.start_ward(definition)
-	rig.begin_ability(definition, direction)
+	if casting_spell:
+		rig.show_spell_pose(definition, direction, elapsed)
+	else:
+		rig.begin_ability(definition, direction)
 	activated.emit(active_id, definition)
 	_emit_due_cues()
 	return {"ok": true, "definition": definition}
@@ -167,28 +173,24 @@ func _blocker(definition: Dictionary, slot: int, cost: float) -> String:
 	var ability_name := str(definition.name).capitalize()
 	if active:
 		return "Already using %s." % ability_name
-	if actor.get("alive") == false:
+	if actor.get("alive") == false or actor.get("downed") == true:
 		return "You are down."
-	# A skill is performed with the hands, not the feet: a body at a run or in
-	# the air keeps its blade, its staff and its bow. A stagger, a guard, cover
-	# and a committed roll/step/slide still hold the key back.
 	if is_instance_valid(combat) and combat.stagger_time > 0.0:
 		return "Recover your footing before using %s." % ability_name
-	if is_instance_valid(combat) and combat.blocking:
-		return "Drop your guard before using %s." % ability_name
-	if is_instance_valid(combat) and is_instance_valid(combat.cover) and combat.cover.active:
-		return "Leave cover before using %s." % ability_name
-	if float(rig._roll_progress) >= 0.0 or float(rig.slide_progress) >= 0.0 \
-			or float(rig._step_progress) >= 0.0:
-		return "Finish the movement before using %s." % ability_name
-	# A bow skill never waits on the string: it can be started while the bow is
-	# drawn, held, or still settling from a shot. The key is the shot, so the
-	# activation fires at once and the unfinished draw is dropped.
-	var phase := str(rig.phase)
-	var bow_ready := AbilityRules.type_of(definition) == AbilityRules.TYPE_BOW \
-		and phase in ["DRAWING", "HOLDING", "RELEASE", "RECOVER"]
-	if (phase != "READY" and not bow_ready) or rig.is_consuming():
-		return "Finish the current action before using %s." % ability_name
+	if not AbilityRules.is_spell(definition):
+		if is_instance_valid(combat) and combat.blocking:
+			return "Drop your guard before using %s." % ability_name
+		if is_instance_valid(combat) and is_instance_valid(combat.cover) and combat.cover.active:
+			return "Leave cover before using %s." % ability_name
+		if float(rig._roll_progress) >= 0.0 or float(rig.slide_progress) >= 0.0 \
+				or float(rig._step_progress) >= 0.0:
+			return "Finish the movement before using %s." % ability_name
+		# A bow skill fires on the key, even from a draw or a recovering shot.
+		var phase := str(rig.phase)
+		var bow_ready := AbilityRules.type_of(definition) == AbilityRules.TYPE_BOW \
+			and phase in ["DRAWING", "HOLDING", "RELEASE", "RECOVER"]
+		if (phase != "READY" and not bow_ready) or rig.is_consuming():
+			return "Finish the current action before using %s." % ability_name
 	if _slot_remaining[slot] > 0.0:
 		return "%s ready in %.1f s." % [ability_name, _slot_remaining[slot]]
 	if float(actor.stamina) < cost:
@@ -236,15 +238,17 @@ func advance(delta: float) -> void:
 	_refresh_grants(true)
 	if not active:
 		return
-	if is_instance_valid(rig) and _staff_cast \
-			and not bool(rig.staff_active):
+	if _staff_cast and not AbilityRules.rig_fits_family(AbilityRules.TYPE_STAFF, rig):
 		cancel()
 		return
-	if not is_instance_valid(rig) or not rig.is_ability() \
+	if not is_instance_valid(rig) or (not casting_spell and not rig.is_ability()) \
 			or (is_instance_valid(combat) and combat.stagger_time > 0.0) \
 			or actor.get("alive") == false:
-		_finish()
+		cancel()
 		return
+	# Rejoin at the current beat when the hands become free, not at wind-up.
+	if casting_spell and rig.phase == "READY" and elapsed + delta < duration:
+		rig.show_spell_pose(active_definition, direction, elapsed)
 	elapsed += delta
 	_emit_due_cues()
 	if elapsed >= duration:
@@ -376,6 +380,10 @@ func take_recast() -> bool:
 	return true
 
 
+func locks_actions() -> bool:
+	return active and not casting_spell
+
+
 func velocity() -> Vector3:
 	return direction * speed if active and elapsed <= travel_seconds else Vector3.ZERO
 
@@ -454,6 +462,7 @@ func apply_snapshot(state: Variant) -> void:
 	elapsed = float(state.get("time", 0.0))
 	duration = float(state.get("duration", 0.0))
 	_staff_cast = active and AbilityRules.type_of(active_definition) == AbilityRules.TYPE_STAFF
+	casting_spell = active and AbilityRules.is_spell(active_definition)
 	_first_effect_index = _first_effect_cue(active_definition) if active else -1
 	if active and not active_definition.is_empty():
 		# Rebuild the travel window a replica never computed itself: the same
@@ -487,6 +496,7 @@ func _finish(completed := false) -> void:
 		return
 	var ended := active_id
 	active = false
+	casting_spell = false
 	active_id = ""
 	active_slot = -1
 	active_definition = {}

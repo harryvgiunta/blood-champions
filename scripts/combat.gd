@@ -339,7 +339,7 @@ func can_draw() -> bool:
 	# A leap is not a reason to lower the bow: the string is drawn with the arms,
 	# so a body running or in the air keeps shooting. Only a roll, a stagger or a
 	# spent quiver keeps it down.
-	return rig.weapon == "bow" and rig.phase == "READY" \
+	return rig.weapon == "bow" and rig.hands_ready_for_action() \
 		and rig._roll_progress < 0.0 and stagger_time <= 0.0 and not quiver_empty()
 
 ## True when the gate itself is the reason the string will not come up, so a
@@ -358,7 +358,7 @@ func begin_draw() -> bool:
 func can_throw() -> bool:
 	# Thrown steel answers the same rule as the bow: the hand is free in the air.
 	return rig.weapon in ["sword","dagger","dual"] \
-		and rig.phase == "READY" and rig._roll_progress < 0.0 \
+		and rig.hands_ready_for_action() and rig._roll_progress < 0.0 \
 		and stagger_time <= 0.0 and melee_progress >= 1.0-0.000001
 
 func begin_throw() -> bool:
@@ -375,11 +375,11 @@ func release_throw() -> void:
 			or _release_pending:
 		return
 	if _cover_attack and not _cover_attached():
-		stop()
+		stop_for_action()
 		return
 	if _cover_attack and _cover_attached():
 		if not grounded or rig._roll_progress >= 0.0 or not cover.can_peek(cover_side):
-			stop()
+			stop_for_action()
 			return
 		_cover_attack = true
 		if not _can_release_from_cover():
@@ -414,13 +414,12 @@ func start_block(forward: Vector3, interrupt: bool = false) -> bool:
 		return false
 	if is_instance_valid(actor) and actor.get("alive") == false:
 		return false
-	if interrupt and (rig.phase != "READY" or rig.is_melee() or rig.is_ability() \
-			or rig.is_consuming()):
-		# The player asked to defend while the arms were busy. `stop` ends the cut,
-		# the skill, the draw and the drink and clears the swing states with it, so
-		# the interrupted cut never delivers the blows it was still owed; the
-		# recovery tail of a released throw is closed by the rig.
-		stop()
+	if rig.is_ability() and not rig.is_spell_pose() and not interrupt:
+		return false
+	if interrupt and (not rig.hands_ready_for_action() or rig.is_melee() or rig.is_consuming()):
+		# A reflex guard closes the ordinary hand action, even a released
+		# throw's recovery. A spell running behind that hand is unaffected.
+		stop_for_action()
 		rig.finish_recovery()
 	blocking = true
 	block_time = 0.0
@@ -572,6 +571,7 @@ static func blunt_stagger(amount: float, max_health: float, weapon_class: String
 
 func stagger(seconds: float) -> void:
 	stagger_time = maxf(stagger_time,seconds)
+	_interrupt_spell()
 	stop_block()
 	for hand in ["left","right"]:
 		var state := _swing_state(hand)
@@ -592,11 +592,11 @@ func release_draw() -> void:
 	if rig.phase not in ["DRAWING", "HOLDING"] or _release_pending:
 		return
 	if _cover_attack and not _cover_attached():
-		stop()
+		stop_for_action()
 		return
 	if _cover_attack and _cover_attached():
 		if not grounded or rig._roll_progress >= 0.0 or not cover.can_peek(cover_side):
-			stop()
+			stop_for_action()
 			return
 		_cover_attack = true
 		if not _can_release_from_cover():
@@ -618,9 +618,22 @@ func _release_archer() -> void:
 
 func _on_loadout_changed() -> void:
 	if _cover_attack:
-		stop()
+		stop_for_action()
 
-func stop(keep_swings: bool = false) -> void:
+## An explicit interrupt applies even if another pose has taken the hands.
+func stop() -> void:
+	_interrupt_spell()
+	stop_for_action()
+
+func _interrupt_spell() -> void:
+	if not is_instance_valid(actor):
+		return
+	var runner = actor.get("ability")
+	if is_instance_valid(runner) and runner.casting_spell:
+		runner.cancel()
+
+## Release the current hands/pose without cancelling detached spell gameplay.
+func stop_for_action(keep_swings: bool = false) -> void:
 	clear_camera_ray()
 	_cover_attack = false
 	_auto_exposure = false
@@ -641,8 +654,7 @@ func stop(keep_swings: bool = false) -> void:
 			state.exclude.clear()
 	stop_block()
 	rig.cancel_draw()
-	# A full stop ends the blade as well: a cancel is a cancel. The one caller
-	# that only means "the feet moved" passes `keep_swings` (`press_jump`'s roll).
+	# A roll keeps the paid cut; hand transitions normally end it.
 	if not keep_swings and rig.is_melee():
 		rig.end_melee()
 	if rig.is_ability():
@@ -710,7 +722,7 @@ func _try_cover_release(delta: float) -> void:
 	update_aim()
 	if _pending_throw:
 		if not _cover_throw_clear():
-			stop()
+			stop_for_action()
 			return
 		_release_pending = false
 		_pending_throw = false
@@ -722,7 +734,7 @@ func _try_cover_release(delta: float) -> void:
 		_shaft_grace += maxf(delta,0.0)
 		if _shaft_grace < SHAFT_SETTLE_GRACE:
 			return
-		stop()
+		stop_for_action()
 		return
 	_shaft_grace = 0.0
 	_release_pending = false
@@ -788,7 +800,7 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 			cover.exit()
 			rig.set_cover(false,Vector3.ZERO,cover.crouch_amount,false,Vector3.ZERO)
 	else:
-		stop()
+		stop_for_action()
 		if _cover_attached():
 			cover.exit()
 			# Clear the visual constraint before the first swing pose, without moving or standing the body.
@@ -1751,16 +1763,17 @@ func advance(delta: float) -> void:
 		else:
 			block_time += delta
 	if _cover_attack:
-		if not _cover_attached() or not grounded or rig._roll_progress >= 0.0 \
-				or (is_instance_valid(actor) and actor.get("alive") == false):
+		if is_instance_valid(actor) and actor.get("alive") == false:
 			stop()
+		elif not _cover_attached() or not grounded or rig._roll_progress >= 0.0:
+			stop_for_action()
 		elif rig.phase in ["RECOVER","READY","T_RECOVER"]:
 			_cover_attack = false
 			_auto_exposure = false
 			_release_pending = false
 			_pending_throw = false
 		elif (_auto_exposure or _release_pending) and not cover.can_peek(cover_side):
-			stop()
+			stop_for_action()
 		elif _release_pending:
 			if not _can_release_from_cover():
 				_auto_exposure = true
