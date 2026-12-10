@@ -135,12 +135,32 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 	check(world.roguelite.start_run().ok and world.roguelite.players[peer].active_weapon_id() == "staff_fire",
 		"floor one starts on the visiting player's raised staff")
 	if not await _probe_guest(peer, "armory_run"): return
+	var carried: Array = world.roguelite.players[peer].weapon_ids.duplicate()
+	check(world.roguelite.admin_goto_level(9).ok, "guest reaches the full shop")
+	_stage(guest, world.roguelite.stage.reward_point(1, 4, 3.2))
+	if not await _probe_guest(peer, "armory_no_field"): return
+	check(world.roguelite.players[peer].weapon_ids == carried and not flow.session.armory_wire.offers.has(peer),
+		"removed field purchase requests cannot replace either guest weapon")
 	check(world.roguelite.admin_goto_town().ok and guest.global_position.is_equal_approx(before_run),
 		"The visitor returns to its own exhibit, not a shared doorway")
 	if not await _probe_guest(peer, "armory_return"): return
 	check(warband.fit_armory(merc, 0, "main", "bow_long", true).ok, "Visitor takes the free longbow")
 	_stage(guest, hall.service_point(FREE_PICK))
 	if not await _probe_guest(peer, "armory_free_pick"): return
+	_stage(guest, hall.service_point("armory_item:hatchet_makeshift"))
+	if not await _probe_guest(peer, "armory_dual_main"): return
+	_stage(guest, hall.service_point("armory_item:dagger_ironwood"))
+	if not await _probe_guest(peer, "armory_dual_free"): return
+	check(warband.roster.equipped_of(merc).main == "hatchet_makeshift" \
+		and warband.roster.equipped_of(merc).off == "dagger_ironwood" and guest.rig.weapon == "dual",
+		"the host fits the visiting player's chosen offhand without changing its main")
+	_stage(guest, hall.service_point("armory_item:sword_arming"))
+	if not await _probe_guest(peer, "armory_dual_buy"): return
+	check(warband.roster.equipped_of(merc).main == "hatchet_makeshift" \
+		and warband.roster.equipped_of(merc).off == "sword_arming" and not meta.is_unlocked("sword_arming"),
+		"the guest's sealed purchase authorizes only its chosen offhand")
+	if not await _probe_guest(peer, "armory_dual_repeat"): return
+	if not await _probe_guest(peer, "armory_dual_invalid"): return
 	required_peer = 0
 	report.finish.rpc_id(peer)
 	check(await _wait_until(func(): return flow.session.peer_count() == 1, 5.0), "Guest closes its real ENet connection")
@@ -165,15 +185,15 @@ func _on_bar(actor, id: String) -> bool:
 
 ## Bypass the local G guard, not the host. Keep a correlated caller waiting
 ## for the actual refusal: no offer/answer must time out, never pass as a no.
-func _refused_request(stale: bool, unpaid: bool, service: String = STAND, answer_offer: bool = false) -> bool:
+func _refused_request(stale: bool, unpaid: bool, service: String = STAND, answer_offer: bool = false, slot: String = "") -> bool:
 	var s = flow.session
 	var wire = s.armory_wire
 	wire.sequence += 1
-	var field := Vector2i(17, 3) if stale else Vector2i(-1, -1)
-	wire.pending = {"n": wire.sequence, "service": service, "merc": _own_merc(), "field": field}
+	var field: Vector2i = Vector2i(17, 3) if stale else wire._field(s)
+	wire.pending = {"n": wire.sequence, "service": service, "merc": _own_merc(), "field": field, "slot": slot}
 	if not answer_offer: wire.pending.offered = true
 	s.send_roguelite_request({"t": "armory_use", "n": wire.sequence, "world": wire.world_tag, "service": service,
-		"field": field, "merc": _own_merc(), "peer": 1, "at": world.town.armory.service_point(service), "unlocked": true})
+		"field": field, "merc": _own_merc(), "slot": slot, "peer": 1, "at": world.town.armory.service_point(service), "unlocked": true})
 	if unpaid:
 		s.send_roguelite_request({"t": "armory_receipt", "n": wire.sequence, "world": wire.world_tag, "proof": PackedByteArray([1])})
 	return await _wait_until(func(): return wire.pending.is_empty() and world.hud.status_line() == wire.MOVED, 3.0)
@@ -189,6 +209,24 @@ func _on_probe(tag: String) -> void:
 	var actor = world.controller.body_for_peer(_own_peer())
 	var ok := true
 	match tag:
+		"armory_dual_main", "armory_dual_free", "armory_dual_buy", "armory_dual_repeat", "armory_dual_invalid":
+			var item := "hatchet_makeshift" if tag == "armory_dual_main" else ("dagger_ironwood" if tag == "armory_dual_free" else "sword_arming")
+			var service := "armory_item:" + item
+			ok = await _wait_until(func(): return hall.can_use(actor, service), 3.0)
+			if tag == "armory_dual_invalid":
+				if ok: ok = await _refused_request(false, false, service, false, "head")
+			else:
+				if tag == "armory_dual_buy": meta.award_keys(meta.unlock_cost_of(item), "fixture")
+				var before: int = warband.stash.pooled_count(item)
+				if ok:
+					world._try_interact(tag != "armory_dual_main")
+					ok = wire.pending.get("slot") == ("" if tag == "armory_dual_main" else "off")
+					if ok: ok = await _wait_until(func(): return wire.pending.is_empty(), 3.0)
+				meta.load_meta()
+				ok = ok and meta.keys == 0 and meta.is_unlocked(item) and actor.rig.held_main_id == "hatchet_makeshift"
+				if tag != "armory_dual_main":
+					ok = ok and actor.rig.weapon == "dual" and actor.rig.held_off_id == item
+				if tag == "armory_dual_repeat": ok = ok and warband.stash.pooled_count(item) == before
 		"armory_late":
 			meta.reset()
 			ok = await _wait_until(func():
@@ -280,6 +318,12 @@ func _on_probe(tag: String) -> void:
 			if ok:
 				world._swap_weapon_set()
 				ok = await _wait_until(func(): return actor.rig.held_main_id == KIT and _on_bar(actor, "belfry_bolt"), 3.0)
+		"armory_no_field":
+			ok = await _wait_until(func(): return world.roguelite.level == 9 \
+				and actor.global_position.distance_to(world.roguelite.stage.reward_point(1, 4, 3.2)) < 0.75, 3.0)
+			var keys: int = meta.keys
+			if ok: ok = await _refused_request(false, false, "field_armory_item:staff_fire")
+			ok = ok and meta.keys == keys
 		_:
 			var service := STAND
 			if tag == "armory_read": service = "armory_book"

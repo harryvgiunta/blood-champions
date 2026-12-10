@@ -57,6 +57,8 @@ static func bake(pages: Dictionary) -> void:
 	pages[&"sanctum/bellows"] = Atelier.sculpt(Sanctum._breath)
 	pages[&"sanctum/cleavage"] = Atelier.sculpt(Sanctum._stone)
 	pages[&"sanctum/vault"] = Atelier.sculpt(Sanctum._glass)
+	pages[&"sanctum_wards/focus/intake"] = Atelier.sculpt(Sanctum._ink_v2.bind(true))
+	pages[&"sanctum_wards/focus/breath"] = Atelier.sculpt(Sanctum._ink_v2.bind(false))
 
 	for kind in Thorn.IDS.size():
 		pages[Thorn.STRING_KEYS[kind]] = Atelier.sculpt(Thorn._draw.bind(kind, false))

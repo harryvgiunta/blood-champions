@@ -357,7 +357,7 @@ func cave_breach() -> void:
 	director._begin_level()
 	for i in 8:
 		await physics_frame
-	var floor_root: Node3D = director.stage.get_node("Dressing/CaveChamber/Room/WalkableFloor")
+	var floors: Array[StaticBody3D] = director.stage.floor_bodies()
 	var supplies := {}
 	var seal: Body
 	for body: Body in ledger._live.values():
@@ -366,8 +366,8 @@ func cave_breach() -> void:
 		var space := body.get_world_3d().direct_space_state
 		var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.4, at - Vector3.UP * 0.4, 1)
 		var ground := space.intersect_ray(ray)
-		check(not ground.is_empty() and ground.collider.get_parent() == floor_root \
-			and absf(ground.position.y - at.y) < 0.02, "a Hollow relic stands on the actual floor chunk")
+		check(not ground.is_empty() and floors.has(ground.collider) \
+			and absf(ground.position.y - at.y) < 0.02, "a Hollow relic stands on the actual floor mesh")
 		if body.kind == "breach_seal":
 			seal = body
 	check(director.boss_level and supplies.size() == 5,
@@ -384,8 +384,8 @@ func cave_breach() -> void:
 		count += 1
 		var foot: Vector3 = mob.global_position
 		var ray := PhysicsRayQueryParameters3D.create(foot + Vector3.UP * 1.5, foot - Vector3.UP * 2.0, 1)
-		var under := floor_root.get_world_3d().direct_space_state.intersect_ray(ray)
-		check(not under.is_empty() and under.collider.get_parent() == floor_root \
+		var under: Dictionary = director.stage.get_world_3d().direct_space_state.intersect_ray(ray)
+		check(not under.is_empty() and floors.has(under.collider) \
 			and foot.distance_squared_to(origin) > 9.0,
 			"the elite is on genuine cave ground away from the broken seal")
 	check(count > 0 and count <= 3, "a Hollow rupture can legally field a bounded boss escort")

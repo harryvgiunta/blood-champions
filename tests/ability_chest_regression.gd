@@ -3,8 +3,8 @@ extends SceneTree
 ##
 ## What this owns: that the `ability` surface pays skills (`PAYOUT_SKILLS`, never
 ## the mod pool) and is the rarest promise beside the key; that level one's chest
-## is the island's first ABILITY chest; that each opening offer fits a real set
-## carried by its owner, even when only one or two skills qualify; that a pick
+## is the island's first ABILITY chest; that every offer fits a real set
+## carried by its owner on every floor, even when only one or two skills qualify; that a pick
 ## holds a key but is drawn only while the raised set fits it, and is gone from
 ## the player's ledger entirely; that the set clears when the run ends; that a
 ## gate into a new island promises an ABILITY chest whatever trial it prices;
@@ -376,9 +376,8 @@ func _check_first_chest() -> void:
 	check(_bar_has(pick) == fits,
 		"and the bar draws it exactly when the raised set fits it (%s, fits=%s)"
 			% [pick, str(fits)])
-	# The skill no hand of the pair can perform: it still takes its key, and the
-	# bar draws it the moment a piece that fits is in the hands. A refused key
-	# here is a skill the chest could pay and no hand could ever draw.
+	# An admin-issued off-kit skill can still hold a dormant key. Chests never
+	# deal it, but changing the kit through the admin console can make it usable.
 	var waiter := ""
 	for raw in AbilityRules.unlockable_ids():
 		var waiting_definition: Dictionary = AbilityRules.by_id(str(raw))
@@ -653,6 +652,25 @@ func _check_limited_skill_deals(guest: RunPlayer) -> void:
 	for id in AbilityRules.unlockable_ids():
 		if id not in ["bone_spear", "triple_volley", "shield_slam", "three_strike"]:
 			band.note_run_skill(host.merc_id, id)
+	var first_level := int(run.level)
+	for floor_number in range(1, DirectorScript.FINAL_LEVEL + 1):
+		run.level = floor_number
+		for ranged in ["bow_long", "staff_fire"]:
+			var expected := ["three_strike", "triple_volley"] if ranged == "bow_long" \
+				else ["bone_spear", "three_strike"]
+			for ranged_set in 2:
+				var kit: Array[String] = ["sword_short", "sword_short"]
+				kit[ranged_set] = ranged
+				guest.set_weapons(kit)
+				for raised in 2:
+					guest.active_set = raised
+					var row: Array = run._ability_offers(2)
+					row.sort()
+					check(row == expected, "floor %d, %s/melee set %d raised %d: only usable skills, no filler (%s)" \
+						% [floor_number, ranged, ranged_set, raised, row])
+	# Exercise short deals, stowed offhands and stale picks on a later island too.
+	run.level = DirectorScript.LEVELS_PER_ISLAND + 1
+	guest.active_set = 0
 	guest.set_weapons(["", ""])
 	check(guest.fits_carried_gear(AbilityRules.by_id("charge")) and run._ability_offers(2) == ["three_strike"],
 		"a bare body qualifies for the universal skill, but is not dealt an automatic starter")
@@ -690,18 +708,13 @@ func _check_limited_skill_deals(guest: RunPlayer) -> void:
 	check(serials.has(1) and serials.has(2), "both souls have a private skill chest")
 	if not serials.has(1) or not serials.has(2):
 		return
-	# An island-opening skill chest later in the run still offers other families.
-	var first_level := int(run.level)
-	run.level = DirectorScript.LEVELS_PER_ISLAND + 1
-	check(run._ability_offers(1).has("shield_slam"), "later island drafts keep their wild choices")
-	run.level = first_level
 	var serial := int(serials[1])
 	body.global_position = run.prop_for_serial(serial).global_position
 	run._open_chest(serial, body)
 	var index: int = run._offers_for(serial, 1).find("triple_volley")
 	var award: Dictionary = run.choose_draft(1, serial, index)
 	check(bool(award.get("ok", false)) and band.assigned_keys(host.merc_id).has("triple_volley"),
-		"the opening chest awards a skill for the stowed bow")
+		"a later chest awards a skill for the stowed bow")
 	game.roguelite_hud.draft_accepted(serial)
 	check(not _bar_has("triple_volley"), "the volley is not usable with the staff raised")
 	run._apply_hands(host, 1)
@@ -719,6 +732,9 @@ func _check_limited_skill_deals(guest: RunPlayer) -> void:
 	check(bool(paid.ok) and run._opened.has("chest"), "a one-skill draft settles the floor")
 	band.note_run_skill(host.merc_id, "bone_spear")
 	# Only shield_slam is left, and neither owner carries a shield now.
+	check(not run._ability_promise_available(), "unopened off-kit skills cannot promise another ability chest")
+	check(run._starter_contract().chest.surface == Mods.CHEST_ATTACK,
+		"an exhausted usable pool falls back to cards even while other families remain")
 	run.admin_stand_chests()
 	for prop in run._props.duplicate():
 		if Props.prop_kind(prop) == "chest":
@@ -727,6 +743,7 @@ func _check_limited_skill_deals(guest: RunPlayer) -> void:
 			check(run._offers_for(serial, owner).is_empty(), "no incompatible filler on an empty lid")
 			run._open_chest(serial, run.players[owner].body)
 	check(run._opened.has("chest"), "even two empty private pools release the gates")
+	run.level = first_level
 
 
 func _bar_has(id: String) -> bool:
@@ -736,10 +753,10 @@ func _bar_has(id: String) -> bool:
 	return false
 
 
-## The door onto a new island promises the same chest, whatever its trial prices.
+## The single Cave transition promises its opening chest with no detour or trial.
 func _check_gate_promise() -> void:
 	var contracts: Array = run._gate_contracts(DirectorScript.LEVELS_PER_ISLAND + 1)
-	check(contracts.size() == 3, "three gates stand into the new island")
+	check(contracts.size() == 1 and contracts[0].biome == "caves", "one Cave transition stands")
 	var surfaces: Dictionary = {}
 	var texts: Dictionary = {}
 	for contract in contracts:
@@ -751,17 +768,17 @@ func _check_gate_promise() -> void:
 			% str(surfaces.keys()))
 	var labelled := 0
 	for label in texts:
-		if str(label).begins_with("ABILITY"):
+		if "ABILITY" in str(label):
 			labelled += 1
 	check(labelled == texts.size(),
 		"and every one says so on its lintel (%s)" % str(texts.keys()))
-	# The swarm trial still doubles the box: three doors, three prices.
+	# The transition is not a swarm trial or a Blood Pit opportunity.
 	var doubled := 0
 	for contract in contracts:
 		var chest: Dictionary = (contract as Dictionary).get("chest", {})
 		if int(chest.get("mult", 1)) > 1:
 			doubled += 1
-	check(doubled == 1, "one of the three is the swarm's 2X (%d)" % doubled)
+	check(doubled == 0, "the Cave transition has one ordinary reward")
 	# A floor inside the block is not the island's first: it rolls a real surface.
 	var inner: Array = run._gate_contracts(3)
 	var inner_surfaces: Dictionary = {}

@@ -62,7 +62,7 @@ def capture(project, size, scopes, captures, encounter, pack=None, activation=Fa
         if gates:
             rows = [json.loads(line.removeprefix("STAGE_TRANSITION ")) for line in p.stdout.splitlines()
                     if line.startswith("STAGE_TRANSITION ")]
-            if [r["route"] for r in rows] != ["start", "caves", "caves", "arena", "wipe"]:
+            if [r["route"] for r in rows] != ["start", "wilderness", "wilderness", "arena", "caves", "wipe"]:
                 raise SystemExit("Incomplete real gate replay")
             for row in rows:
                 print(f"  {row['route']:8} to ready {row['request_to_ready_us']/1000:7.2f} ms;"
@@ -126,7 +126,7 @@ def main():
                         help="Align builds to frame boundaries and report unscored activation and warm-up spikes")
     parser.add_argument("--scopes", action="store_true", help="Enable game call-tree profiling (compare like for like)")
     parser.add_argument("--via-play", action="store_true", help="Measure live areas after pressing Play on the first title draw")
-    parser.add_argument("--gates", action="store_true", help="Measure real Play, start, changed/retained floors and wipe; --hitch-ms gates every transition and tail frame")
+    parser.add_argument("--gates", action="store_true", help="Measure real Play, fresh Forest floors, Blood Pit, boss-gated Cave and wipe; --hitch-ms gates every transition and tail frame")
     parser.add_argument("--hitch-ms", type=float, metavar="MS",
                         help="Fail on even one active frame over MS (including post-entry warm-up with --activation)")
     args = parser.parse_args()

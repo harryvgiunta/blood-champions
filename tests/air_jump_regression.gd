@@ -6,6 +6,7 @@ const Controller = preload("res://scripts/warband/possession_controller.gd")
 const RunPlayer = preload("res://scripts/roguelite/run_player.gd")
 const Abilities = preload("res://scripts/warband/warband_abilities.gd")
 const State = preload("res://scripts/player_state.gd")
+const JumpEnergy = preload("res://scripts/vfx/jump_energy.gd")
 const DT := 1.0 / 60.0
 
 var world := Node3D.new()
@@ -75,6 +76,7 @@ func run() -> void:
 	ceiling_and_roll()
 	life_boundaries()
 	network_flight()
+	await replica_jump_energy()
 	await discipline_jump()
 	heavy_skills()
 	wheel_chop()
@@ -93,23 +95,33 @@ func run() -> void:
 
 func flight(stacks: int) -> void:
 	settle()
+	var clouds := get_node_count_in_group(JumpEnergy.GROUP)
 	space()
 	tick()
 	check(not host.is_on_floor() and host.velocity.y > 6.0, "Normal takeoff is free at %d stacks" % stacks)
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds, "The initial ground jump draws no energy cloud")
 	var before := host.velocity.y
 	for held in 10:
 		space(true)
 		tick()
 		check(host.velocity.y < before, "Held Space does not fire an air jump")
 		before = host.velocity.y
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds, "Held Space does not turn takeoff into an air-jump cloud")
 	var charges := 1 + stacks
 	var headings := [Vector2.RIGHT, Vector2(-1, -1), Vector2.ZERO]
 	var cardinal_speed := 0.0
 	for n in charges:
 		var heading: Vector2 = headings[n % headings.size()]
 		host.accept_network_input(heading, false)
+		clouds = get_node_count_in_group(JumpEnergy.GROUP)
+		var feet: Vector3 = host.rig.global_position
 		space(false, n % 2 == 1) # Holding sprint does not turn a paid kick into a second roll.
 		tick()
+		check(get_node_count_in_group(JumpEnergy.GROUP) == clouds + 1,
+			"Each paid air jump draws one new cloud")
+		var puff: Node3D = get_nodes_in_group(JumpEnergy.GROUP).back()
+		check(puff.global_position.distance_to(feet + Vector3.DOWN * 0.12) < 0.001,
+			"An air-jump cloud sits below the airborne feet, not on the floor")
 		check(host.velocity.y > before + 0.5 and not host.roll.active,
 			"Press %d/%d delivers a real new impulse" % [n + 1, charges])
 		var flat := Vector2(host.velocity.x, host.velocity.z)
@@ -118,11 +130,17 @@ func flight(stacks: int) -> void:
 			check(cardinal_speed >= Actor.WALK_SPEED, "The air jump launches sideways immediately")
 		check(flat.is_equal_approx(heading.normalized() * cardinal_speed),
 			"The kick replaces momentum: equal speed on diagonals, no drift on neutral")
+		space(true)
 		tick(8)
+		check(get_node_count_in_group(JumpEnergy.GROUP) == clouds + 1
+			and puff.global_position.distance_to(feet + Vector3.DOWN * 0.12) < 0.001,
+			"Held Space adds no cloud, and the air-jump cloud stays behind as the player moves")
 		before = host.velocity.y
 	for modifier in [false, true]:
+		clouds = get_node_count_in_group(JumpEnergy.GROUP)
 		space(false, modifier)
 		tick()
+		check(get_node_count_in_group(JumpEnergy.GROUP) == clouds, "An exhausted jump draws no cloud")
 		check(host.velocity.y < before and not host.roll.active,
 			"Neither Space nor Shift+Space buys a free lift after %d charges" % charges)
 		before = host.velocity.y
@@ -240,12 +258,15 @@ func network_flight() -> void:
 		if frame == 7:
 			verdict = host.snapshot()
 	check(guest.air.spent == 1 and host.air.spent == 1, "Duplicate datagrams cannot duplicate an air charge")
+	var clouds := get_node_count_in_group(JumpEnergy.GROUP)
 	guest.reconcile(verdict, [guest])
 	check(guest.prediction_corrections == 1 and guest.position.distance_to(host.position) < 0.015
 		and guest.velocity.distance_to(host.velocity) < 0.01 and guest.air.spent == 1,
 		"Rewind replays the pending kick once with its original heading, even after WASD is released")
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds, "Correction replay does not redraw the paid kick")
 	guest.reconcile(verdict, [guest])
 	check(guest.prediction_corrections == 1, "A repeated ACK is not another replay")
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds, "A repeated ACK draws no second cloud")
 	for n in 2:
 		guest.predict_action("jump", false)
 		guest.update_input(Vector2.ZERO, false)
@@ -278,14 +299,60 @@ func network_flight() -> void:
 		"A budget-only correction evaluates the original denied press without a new key-down")
 	guest.free()
 
-func start_meridian() -> void:
+func replica_jump_energy() -> void:
+	settle()
+	var guest := Actor.new()
+	world.add_child(guest)
+	guest.rig.set_physics_process(false)
+	guest.apply_snapshot(host.snapshot(), 1)
+	space()
+	tick()
+	var clouds := get_node_count_in_group(JumpEnergy.GROUP)
+	var state := host.snapshot()
+	guest.apply_snapshot(state, 2)
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds, "A remote player's initial jump draws no cloud")
+	guest.apply_snapshot(state, 3)
+	guest.apply_snapshot(state, 2)
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds, "Repeated ground-jump snapshots remain cloud-free")
+	tick(8)
+	space()
+	tick()
+	clouds = get_node_count_in_group(JumpEnergy.GROUP)
+	guest.apply_snapshot(host.snapshot(), 4)
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds + 1, "A remote air jump draws a fresh cloud")
+	guest.apply_snapshot(host.snapshot(), 5)
+	guest.apply_snapshot(host.snapshot(), 4)
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds + 1, "Duplicate and old air-jump snapshots cannot repeat the cloud")
+	var puff: Node = get_nodes_in_group(JumpEnergy.GROUP).back()
+	var late := Actor.new()
+	world.add_child(late)
+	late.rig.set_physics_process(false)
+	late.apply_snapshot(host.snapshot(), 4)
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds + 1, "Joining mid-flight does not invent an old jump")
+	settle()
+	space()
+	for kick in 2:
+		tick(8)
+		space()
+		tick()
+	tick()
+	clouds = get_node_count_in_group(JumpEnergy.GROUP)
+	guest.apply_snapshot(host.snapshot(), 6)
+	check(get_node_count_in_group(JumpEnergy.GROUP) == clouds, "A new flight epoch is a baseline, not a remote jump")
+	puff._process(JumpEnergy.SECONDS)
+	await process_frame
+	check(not is_instance_valid(puff), "The energy cloud removes itself after dissipating")
+	guest.free()
+	late.free()
+
+func start_leaping_strike() -> void:
 	var cast := host.try_ability(0)
-	check(cast.ok and host.ability.active_id == "meridian_fall", "The actual greatsword discipline starts")
+	check(cast.ok and host.ability.active_id == "fault_stamp", "The actual greatsword leaping discipline starts")
 
 func discipline_jump() -> void:
 	settle()
 	var kit := State.build_loadout("sword_great", "", {}, {}, true)
-	kit["starter_choices"] = {"two_hand": "meridian_fall"}
+	kit["starter_choices"] = {"two_hand": "fault_stamp"}
 	host.rig.apply_loadout(kit)
 	host.rig.set_ability_loadout([])
 	var abilities := Abilities.new()
@@ -303,8 +370,8 @@ func discipline_jump() -> void:
 	var hit_times: Array[float] = []
 	victim.struck_by.connect(func(_who):
 		hit_times.append(host.ability.elapsed)
-		check(host.is_on_floor(), "The damaging arc lands after the capsule, not at the apex"))
-	start_meridian()
+		check(host.is_on_floor(), "The damaging ring lands after the capsule, not at the apex"))
+	start_leaping_strike()
 	var floor_y := host.position.y
 	var apex := floor_y
 	var launches := 0
@@ -319,40 +386,40 @@ func discipline_jump() -> void:
 		if on_floor and not host.is_on_floor():
 			launches += 1
 			check(frame == 8 and host.velocity.y > 9.0 and host.velocity.y < 10.5,
-				"Only the first tick crossing 0.14 launches the capsule")
+				"Only the first tick crossing 0.15 launches the capsule")
 		if not host.is_on_floor():
 			check(host.air.spent == 0 and host.air.capacity == budget and host.rig.position.is_zero_approx(),
 				"The rig rises with the collider without spending or granting an air jump")
 		elif not on_floor:
 			land_time = host.ability.elapsed
 	check(launches == 1 and apex - floor_y > 0.70 and apex - floor_y < 1.0
-		and land_time >= 0.44 and land_time < 0.48, "One full-height ballistic arc returns to support before impact")
-	check(hit_times.size() == 1 and hit_times[0] >= 0.48 and hit_times[0] < 0.48 + DT
+		and land_time >= 0.45 and land_time < 0.49, "One full-height ballistic arc returns to support before impact")
+	check(hit_times.size() == 1 and hit_times[0] >= 0.49 and hit_times[0] < 0.49 + DT
 		and victim.health < victim.max_health, "Exactly one authoritative blow, on the authored damage beat")
 	abilities.free()
 	victim.free()
 
 	settle()
-	start_meridian()
+	start_leaping_strike()
 	tick(8)
 	host.ability.cancel()
 	tick()
 	check(host.is_on_floor(), "Canceling on the last windup frame leaves no queued lift")
 	settle(Vector3(8, 0, 0))
-	start_meridian()
+	start_leaping_strike()
 	tick(9)
 	check(host.is_on_floor(), "A low roof skips the hop without canceling the strike")
 	host.position.x = 0.0
 	tick()
 	check(host.is_on_floor() and host.ability.active, "Stepping clear after the beat cannot retry it")
 	settle()
-	start_meridian()
+	start_leaping_strike()
 	tick(8)
 	host.position.x = 20.0
 	tick()
 	check(not host.is_on_floor() and host.velocity.y < 0.0, "The old floor cannot launch a body over a gap")
 	settle()
-	start_meridian()
+	start_leaping_strike()
 	tick(8)
 	space()
 	tick()
@@ -360,7 +427,7 @@ func discipline_jump() -> void:
 	settle()
 	space()
 	tick(8)
-	start_meridian()
+	start_leaping_strike()
 	tick(8)
 	var vy := host.velocity.y
 	tick()
@@ -373,7 +440,7 @@ func discipline_jump() -> void:
 
 func network_meridian() -> void:
 	settle()
-	start_meridian()
+	start_leaping_strike()
 	var guest := Actor.new()
 	world.add_child(guest)
 	guest.rig.set_physics_process(false)
@@ -403,9 +470,9 @@ func network_meridian() -> void:
 	guest.free()
 
 func heavy_skills() -> void:
-	for id: String in ["heavy_swing", "ground_breaker", "executioner", "fault_stamp", "wide_sweep"]:
+	for id: String in ["heavy_swing", "ground_breaker", "executioner", "fault_stamp", "meridian_fall", "wide_sweep"]:
 		settle()
-		var starter := id in ["heavy_swing", "fault_stamp"]
+		var starter := id in ["heavy_swing", "fault_stamp", "meridian_fall"]
 		var kit := State.build_loadout("sword_great", "", {}, {}, starter)
 		if starter: kit["starter_choices"] = {"two_hand": id}
 		host.rig.apply_loadout(kit)
@@ -432,8 +499,8 @@ func heavy_skills() -> void:
 		host.ability.cue.disconnect(listen)
 		check(fired.size() == 1 and absf(fired[0] - at) <= DT, id + " retains its single paid beat")
 		check(Vector2(host.position.x - origin.x, host.position.z - origin.z).length() < 0.01, id + " gains no forward travel")
-		if id == "wide_sweep":
-			check(launches == 0 and apex < 0.01, "Wide Sweep stays planted")
+		if id in ["wide_sweep", "ground_breaker", "meridian_fall"]:
+			check(launches == 0 and apex < 0.01, id + " stays planted")
 		else:
 			check(launches == 1 and apex >= 0.65 and apex <= 1.0 and landed < at and at - landed < 0.04,
 				"%s: one leap, apex %.3f m, landing %.3f vs cue %.3f" % [id, apex, landed, at])
@@ -506,14 +573,14 @@ func clone_slam() -> void:
 	clone.auto_ai = false
 	clone.rig.set_physics_process(false)
 	clone.rig.apply_loadout(State.build_loadout("sword_great", "", {}))
-	clone.ability_id = "ground_breaker"
+	clone.ability_id = "executioner"
 	clone.rig.set_ability_loadout([clone.ability_id])
 	await physics_frame
 	for i in 30:
 		clone._apply_motion(DT, Vector3.ZERO)
 		clone.rig.advance_animation(DT)
 	var start: Dictionary = clone.ability.activate(0)
-	check(start.ok and clone.ability.active_id == "ground_breaker", "A clone can be issued the ground breaker")
+	check(start.ok and clone.ability.active_id == "executioner", "A clone can be issued the executioner strike")
 	var floor_y := clone.position.y
 	var apex := 0.0
 	var landed := 0.0
@@ -523,6 +590,6 @@ func clone_slam() -> void:
 		clone.rig.advance_animation(DT)
 		apex = maxf(apex, clone.position.y - floor_y)
 		if not grounded and clone.is_on_floor(): landed = (i + 1) * DT
-	check(apex > 0.65 and apex < 1.0 and landed >= 0.38 and landed < 0.42,
+	check(apex > 0.65 and apex < 1.0 and landed >= 0.41 and landed < 0.46,
 		"The stationary clone actually leaves its floor and lands at the shared cue")
 	clone.free()

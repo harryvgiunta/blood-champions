@@ -1,77 +1,62 @@
 shader_type spatial;
-render_mode unshaded, cull_back, blend_mix, depth_draw_never, shadows_disabled;
+render_mode unshaded, skip_vertex_transform, cull_disabled, depth_draw_never, shadows_disabled, blend_mix;
 
-// Low optical depth at the ends and silhouettes. Geometry bounds the
-// columns we shade; neither the wake's cleft nor the ring's hole is drawn.
-// No depth samples, particles or marching through a screen-sized quad.
-uniform sampler2D flow_map : repeat_enable, filter_linear_mipmap;
-uniform int beat = 2; // flight, contact or burst (SolarFurnace.Beat)
-uniform bool runoff = false;
-uniform float phase : hint_range(0.0, 1.0) = 0.0;
-uniform vec4 carbon : source_color = vec4(0.14,0.13,0.145,1.0);
-uniform vec4 ash : source_color = vec4(0.48,0.465,0.47,1.0);
-uniform vec4 ember : source_color = vec4(0.76,0.23,0.044,1.0);
-uniform vec4 flame : source_color = vec4(1.0,0.84,0.43,1.0);
-varying vec2 drift_uv;
-
+// One batch for the luminous gas and the soot behind it; the physical cinders
+// remain a separate depth-tested solid. Centers travel in the struck plane,
+// while billowing gas rises in world up, even after a hit on a vertical wall.
+uniform sampler2D flame : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D soot : source_color, filter_linear_mipmap, repeat_disable;
+uniform float phase : hint_range(0.0, 1.0);
+varying float medium;
+varying float seed;
+varying float life;
 void vertex() {
-	vec3 v = VERTEX;
-	vec3 n = NORMAL;
-	if (beat == 2) {
-		float u = UV.x, lane = UV.y;
-		float lag = smoothstep(0.04,0.92,u);
-		float roll = 4.6*TIME - 8.8*u + 3.5*lane;
-		// Both roots travel with the ember; bends propagate aft, not as a
-		// rigid rotation of the entire fork. Buoyancy only lifts spent gas.
-		vec3 up = vec3(MODEL_MATRIX[0].y,MODEL_MATRIX[1].y,MODEL_MATRIX[2].y) / length(MODEL_MATRIX[0].xyz);
-		v.xz += vec2(sin(roll),0.78*cos(roll))*(0.022+0.094*lag)*sin(PI*u);
-		v += up*0.19*lag*lag;
-		drift_uv = vec2(VERTEX.x*1.35+VERTEX.z*0.9+lane,u*0.82-0.24*TIME);
-	} else {
-		float left = 1.0-phase;
-		float spread = 1.0-left*left*left;
-		// The raised heel snaps out at contact; the flatter lip travels
-		// farther, losing height as it approaches the solved footprint.
-		float scale_xz = runoff ? mix(0.25,0.92,smoothstep(0.0,0.48,phase)) : mix(0.12,1.0,spread);
-		float scale_y = runoff ? mix(1.0,0.31,spread) : mix(0.98,0.52,spread);
-		v.xz *= scale_xz;
-		v.y = 0.008 + v.y*scale_y;
-		n = normalize(n/vec3(scale_xz,scale_y,scale_xz));
-		if (beat == 3) { v *= 0.39; }
-	}
-	NORMAL = n;
-	VERTEX = v;
+	seed = UV2.y;
+	medium = UV2.x;
+	float t = clamp((phase - 0.12 * seed) / (1.0 - 0.12 * seed), 0.0, 1.0);
+	life = t;
+	float open = 1.0 - pow(1.0 - t, 4.0);
+	float radius = length(MODEL_MATRIX[0].xyz);
+	vec3 centre = VERTEX * open;
+	centre.y += 0.1 + (0.12 + 0.30 * seed) * sin(PI * t);
+	vec3 eye = (MODELVIEW_MATRIX * vec4(centre, 1.0)).xyz;
+	eye += (VIEW_MATRIX * vec4(0., 1., 0., 0.)).xyz * radius * t * t * (0.22 + seed * 0.39);
+	vec2 q = UV - vec2(0.5);
+	float tilt = (seed - 0.5) * 0.9 + sin(seed * 19.0 + t * 6.0) * 0.13;
+	float c = cos(tilt), s = sin(tilt);
+	vec2 extent = medium < 0.5 ? vec2(1.13, 1.07) : vec2(0.80, 1.13);
+	extent *= radius * (0.72 + 0.44 * seed) * (0.27 + (0.68 + 0.22 * t) * smoothstep(0.0,0.31,t));
+	q *= extent;
+	eye.xy += mat2(vec2(c,-s),vec2(s,c)) * q;
+	VERTEX = eye;
 }
 
 void fragment() {
-	float u = UV.x;
-	if (beat == 2) {
-		// One coarse advected sample; the fork itself is geometry. Keep
-		// even the bright roots below the opaque pilot when looking aft.
-		float fold = smoothstep(0.27,0.72,texture(flow_map,drift_uv).g);
-		float age = smoothstep(0.06,0.96,u);
-		float chord = clamp(dot(normalize(NORMAL),VIEW),0.0,1.0);
-		float heat = (1.0-age)*(0.45+0.42*fold);
-		vec3 smoke = mix(carbon.rgb,ash.rgb,0.21+0.32*fold);
-		vec3 fire = mix(ember.rgb,flame.rgb,0.18+0.55*heat);
-		ALBEDO = mix(smoke,fire,heat);
-		ALPHA = (0.19+0.81*chord)*(1.0-age)*(0.41+0.29*fold+0.19*heat);
-	} else if (runoff) {
-		// Bright at the strike itself, cooling before the rim has arrived.
-		float pulse = 1.0-smoothstep(0.10,0.51,phase);
-		float face = clamp(dot(normalize(NORMAL),VIEW),0.0,1.0);
-		float heat = smoothstep(0.19,0.79,face)*(1.0-0.68*u)*pulse;
-		ALBEDO = mix(ember.rgb,flame.rgb,heat);
-		ALPHA = pulse*(0.88-0.46*u);
+	float t = life;
+	float time = seed * 5.7 + t * (medium < 0.5 ? 6.5 : 12.0);
+	float index = mod(floor(time), 8.0);
+	vec2 uv = clamp(UV,vec2(0.005),vec2(0.995));
+	vec2 a = vec2((uv.x + index) * 0.125, uv.y);
+	vec2 b = vec2((uv.x + mod(index + 1.,8.)) * 0.125, uv.y);
+	float f = smoothstep(0.,1.,fract(time));
+	float alpha;
+	if (medium < 0.5) {
+		vec4 smoke = mix(texture(soot,a),texture(soot,b),f);
+		// A brief orange underlight rolls to rusty smoke, not white patches
+		// outlined in black. The scanned brush already contains edge falloff.
+		float incandescent = (1.0 - smoothstep(0.25,0.87,t)) * smoothstep(0.16,0.78,smoke.a) * (0.60+0.40*uv.y);
+		vec3 cooler = mix(vec3(0.115,0.085,0.112), vec3(0.38,0.31,0.29), smoke.a);
+		vec3 heat = mix(vec3(0.69,0.15,0.035), vec3(1.0,0.52,0.12),incandescent);
+		ALBEDO = mix(cooler,heat,incandescent);
+		alpha = smoke.a * 0.84 * smoothstep(0.025,0.18,t) * (1.0-smoothstep(0.72,1.0,t));
 	} else {
-		// UV.y is the baked scallop height. A pale crest over a dark skirt
-		// spans the bevel as well as the top so it reads at grazing angles.
-		float lobe = UV.y;
-		float crest = 1.0-smoothstep(0.035,0.21,abs(u-0.77));
-		float cool = smoothstep(0.16,0.72,phase);
-		vec3 skirt = mix(carbon.rgb,ember.rgb,0.38+0.31*lobe);
-		ALBEDO = mix(skirt,flame.rgb,crest*(0.84+0.16*lobe)*(1.0-0.52*cool));
-		float fade = 1.0-smoothstep(0.23+0.18*lobe,0.75+0.20*lobe,phase);
-		ALPHA = fade*smoothstep(0.0,0.36,u)*(0.49+0.43*crest);
+		vec4 gas = mix(texture(flame,a),texture(flame,b),f);
+		float heat = clamp(gas.g * 1.18 + gas.a * 0.20 - t * 0.085,0.,1.);
+		vec3 base = mix(vec3(0.72,0.11,0.02),vec3(1.0,0.55,0.07),smoothstep(0.12,0.66,heat));
+		ALBEDO = mix(base,vec3(1.,0.87,0.48),smoothstep(0.6,0.85,heat));
+		float heel = 1.0-smoothstep(0.82,1.0,uv.y);
+		alpha = gas.a * heel * 1.39 * smoothstep(0.0,0.09,t) * (1.0-smoothstep(0.42+0.1*seed,0.95,t));
 	}
+	if (alpha < 0.004) discard;
+	ALPHA = clamp(alpha,0.,0.95);
 }

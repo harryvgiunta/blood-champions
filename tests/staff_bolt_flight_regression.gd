@@ -433,11 +433,16 @@ func drawn_mirrors() -> void:
 		bolt._fly(0.24)
 		bolt._draw_between(0.75)
 		var tip := bolt._skin.global_position
+		if Bolt.StaffInk.is_legacy_flight(id):
+			check(bolt.performance_id == id and bolt._skin.mesh is ArrayMesh,
+				"%s uses its baked legacy flight sculpture" % id)
+			bolt.free()
+			continue
 		var recipes := Bolt.StaffInk.ActionInk.pages(id, "flight")
 		var pieces := bolt._skin.find_children("*", "MeshInstance3D", true, false)
 		check(bolt.performance_id == id and not recipes.is_empty() and not pieces.is_empty() \
 			and pieces[0].mesh == recipes[0].mesh, "%s uses its exact paid page, not a simulation alias" % id)
-		var ink := bolt._trail
+		var ink := bolt._trail as MeshInstance3D
 		check(ink != null, "%s mirror has a swept trail" % id)
 		if ink == null:
 			bolt.free()
@@ -456,8 +461,6 @@ func drawn_mirrors() -> void:
 			var bg := image.get_pixelv(clear)
 			if maxf(absf(c.r - bg.r), maxf(absf(c.g - bg.g), absf(c.b - bg.b))) > 0.045: bins += 1
 		check(bins >= 4, "%s replica draws coloured air down the interpolated leg" % id)
-		# This copy led the server. Cut to its shorter perpendicular leg, then
-		# trim even that to the final contact before the image fades in place.
 		var turn := start.lerp(tip, 0.5)
 		var stop := turn + Vector3.UP * 0.2
 		abilities.apply_staff_fx(header.merged({"beat": "contact", "at": turn, "normal": Vector3.LEFT,
@@ -470,19 +473,22 @@ func drawn_mirrors() -> void:
 			"%s terminal footprint changes only by the paid radius ratio" % id)
 		mark = _impression(id, "pass", turn + Vector3.LEFT * 0.017)
 		check(mark != null and is_equal_approx(mark.global_basis.y.length(), 1.0), "%s pass stays unit-sized" % id)
+		ink.set_process(false)
+		ink._process(0.016)
 		await process_frame
 		await RenderingServer.frame_post_draw
 		var verts: PackedVector3Array = ink.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 		check(ink.to_global((verts[0] + verts[1]) * 0.5).distance_to(turn) < 0.002 and
 			ink.to_global((verts[-1] + verts[-2]) * 0.5).distance_to(stop) < 0.002,
 			"%s terminal air stays between the confirmed turn and stop, not the overshoot" % id)
+		ink.set_process(true)
 		ink.layers = 1
 	eye.free()
 
 
 func _impression(id: String, event: String, at: Vector3) -> MeshInstance3D:
 	for recipe: Dictionary in Bolt.StaffInk.ActionInk.pages(id, event):
-		for mesh: MeshInstance3D in get_nodes_in_group(Bolt.StaffInk.ActionInk.ACTIVE):
-			if mesh.is_visible_in_tree() and mesh.mesh == recipe.mesh and mesh.global_position.distance_to(at) < 0.001:
-				return mesh
+		for node in get_nodes_in_group(Bolt.StaffInk.ActionInk.ACTIVE):
+			if node is MeshInstance3D and node.is_visible_in_tree() and node.mesh == recipe.mesh and node.global_position.distance_to(at) < 0.001:
+				return node
 	return null

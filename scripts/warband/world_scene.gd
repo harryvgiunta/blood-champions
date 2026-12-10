@@ -164,16 +164,6 @@ const BANDAGE_LESSON := {"keys": "Z", "text": "BANDAGE · +35 · HOLD STILL"}
 const DOWNED_LESSON := {"keys": "HOLD G   F1", "text": "YOU ARE DOWN · AN ALLY LIFTS YOU"}
 
 
-## The score is the wood's, and the town is where the run ends: the first frame
-## the soul stands in the square the soundtrack fades out, and it comes back only
-## if the squad walks back out through the gate. Long enough that arriving reads as
-## relief rather than a cut, because the last kilometre of trail is a chase.
-const TOWN_FADE_SECONDS := 2.5
-## How far past the square a body must walk before the score is back. The band
-## between the two answers is the hysteresis: a soul standing on the line keeps
-## the track it already has instead of stuttering the whole soundtrack.
-const TOWN_QUIET_MARGIN := 6.0
-
 ## The damage lesson's two numbers: a bandage is three seconds of wrapping and 35
 ## health, and it is taught the first time a body is badly hurt with nobody close
 ## enough to punish the channel. The radius is a fight's breath, not the whole wood.
@@ -184,7 +174,9 @@ const DOWNED_LESSON_STEP := "lesson_downed"
 
 var warband
 var flow
-## The mixer, for the one thing a place changes about it: the town has no score.
+## The mixer, driven every physics tick to match the run state (main soundtrack
+## in Hearthstead, markets, shops and post-clear relief; combat rotation on
+## active fighting floors; boss theme on active boss encounters).
 var audio
 var controller
 var camera: Camera3D
@@ -458,7 +450,7 @@ func _step_world(delta: float) -> void:
 	_update_bandage_tip()
 	Perf.end()
 	Perf.begin("world.flow")
-	_sync_town_music()
+	_sync_run_music()
 	_check_checkpoints()
 	_check_wipe(delta)
 	Perf.end()
@@ -518,7 +510,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_try_loot()
 			get_viewport().set_input_as_handled()
 		KEY_G:
-			_try_interact()
+			_try_interact(event.shift_pressed)
 			get_viewport().set_input_as_handled()
 		KEY_B:
 			_cycle_party_mode()
@@ -1997,37 +1989,27 @@ func _all_bodies_out() -> bool:
 	return true
 
 
-# --- the town's silence ----------------------------------------------------
+# --- run soundtrack --------------------------------------------------------
 #
-# The soundtrack is the wood's: it starts on the first bar of the campaign and
-# rides the cages, the trail and every fight on it. The town is where a run ends,
-# so the score stops at the square and stays stopped - the keepers, the fire ring
-# and the warband talking are the town's own sound.
+# The main soundtrack plays across Hearthstead, markets, shops and post-clear
+# relief. Active fighting floors pull from `AudioManager.COMBAT_ROTATION` per
+# floor, and active boss floors switch to the boss theme until the boss falls.
 
-## Hold the mix to what the place is. Idempotent and asked every frame rather than
-## driven from an edge: the manager answers a scene change with its own track, so
-## the only way this frame's answer cannot be undone by the next one is to ask
-## what the manager wants and correct it.
-func _sync_town_music() -> void:
-	if audio == null or town == null or controller == null:
+## Hold the mix to the current run state. Idempotent and polled every physics
+## tick so host and co-op guests alike follow state transitions cleanly.
+func _sync_run_music() -> void:
+	if audio == null:
 		return
-	var soul = controller.focus_body()
-	if soul == null or not is_instance_valid(soul):
+	if roguelite != null and roguelite.is_running():
+		if bool(roguelite.level_cleared) or bool(roguelite.shop_level):
+			audio.play_music(audio.MAIN_TRACK)
+		elif bool(roguelite.boss_level):
+			audio.play_music(audio.BOSS_TRACK)
+		else:
+			audio.play_combat_music(roguelite.pose_field())
 		return
-	var track := str(audio.music_track)
-	if town.in_square(soul):
-		if not track.is_empty():
-			audio.stop_music(TOWN_FADE_SECONDS)
-		return
-	# The band between the square and the wood belongs to neither answer: a body
-	# standing on the line keeps the score it already has rather than flickering
-	# the whole soundtrack on and off.
-	if town.in_square(soul, TOWN_QUIET_MARGIN):
-		return
-	# Back out of the gate: the trail is still the wood, and it still has a chase
-	# in it.
-	if track != "warband":
-		audio.play_music("warband")
+	audio.reset_combat_rotation()
+	audio.play_music(audio.MAIN_TRACK)
 
 
 # --- checkpoints (autosave) ------------------------------------------------
@@ -2103,7 +2085,7 @@ func _reload_checkpoint() -> bool:
 ## feet, or a piece of steel lying loose. The camp is asked first, because its
 ## latches stand in the ground a body walks on - and a camp that refused the press
 ## (nothing in reach) hands it on rather than eating it.
-func _try_interact() -> void:
+func _try_interact(offhand: bool = false) -> void:
 	var actor = _soul()
 	if actor == null or not is_instance_valid(actor):
 		if hud != null:
@@ -2116,7 +2098,7 @@ func _try_interact() -> void:
 	if town != null and is_instance_valid(town.armory) and not (roguelite != null and roguelite.is_running()):
 		var stand: String = town.armory.service_at(actor.global_position, actor)
 		if not stand.is_empty():
-			town.armory.use(actor, stand)
+			town.armory.use(actor, stand, offhand)
 			return
 	if not _client and town != null and not town.interact_at(controller.local_peer_id, actor.global_position).is_empty():
 		return

@@ -37,7 +37,7 @@ func bow_phase(shooter, phase_name: String) -> bool:
 
 func fight(biome: String, peer: int) -> void:
 	# Stand on the actual encounter, without playing nine unrelated floors.
-	run._enter_level(10, 0, biome, {}, biome != run.biome_id or run.stage_index != 0, null)
+	run._enter_level(10, 0, biome, {}, null)
 	await physics_frame
 	await physics_frame
 	run.tick(6.0) # the pit queues its duellist; all three gates have a live brood
@@ -138,9 +138,11 @@ func fight(biome: String, peer: int) -> void:
 		expect(not run._owed_chests.has(serial), "owner settled their reward")
 		if peer == GUEST: expect(not run.players[1].body.downed, "the first real claim revives the host")
 		if not run._owed_chests.is_empty(): expect(gates() == 0, "one unclaimed reward still seals travel")
-	expect(gates() == 3, biome + ": exactly three routes after claims")
+	expect(gates() == 1, biome + ": one Cave transition after all claims")
 	run.advance_level("wilderness")
-	expect(run.level == 11 and run.stage_index == 1 and not run.boss_level, biome + ": next depth is playable")
+	expect(run.level == 10, "arbitrary biome travel is refused")
+	run.advance_level("caves")
+	expect(run.level == 11 and run.stage_index == 1 and run.biome_id == "caves" and not run.boss_level, biome + ": Cave is playable")
 
 # A guest writes its own bank only for a new, live-field receipt. The host
 # has already exercised the economic producer with real arrow casualties.

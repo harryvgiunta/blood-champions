@@ -8,31 +8,27 @@ const Blood = preload("res://scripts/blood_palette.gd")
 const Figures = preload("res://scripts/damage_numbers.gd")
 const Brood = preload("res://scripts/roguelite/blood_spawn_visual.gd")
 const Ribbon = preload("res://scripts/vfx/flight_ribbon.gd")
+const PlayerRibbon = preload("res://scripts/vfx/player_flight_ribbon.gd")
 const SteelWake = preload("res://scripts/vfx/steel_wake.gd")
 const ActionInk = preload("res://scripts/vfx/action_ink.gd")
-const Atelier = preload("res://scripts/vfx/atelier.gd")
+const MeshStock = preload("res://scripts/vfx/mesh_vfx_materials.gd")
+const MeshFx = preload("res://scripts/vfx/mesh_vfx.gd")
+const RANGER = preload("res://assets/characters/ironwood_ranger.glb")
 const SCHOOL_DIR := "res://scripts/vfx/schools"
-const ELITE_DIR := "res://scripts/roguelite/elites"
 const EXTRAS := ["res://scripts/world/shaders/cinnabar_lance.gdshader",
-	"res://scripts/vfx/proc_discharge.gdshader", "res://scripts/roguelite/blood_spawn_rupture.gdshader",
 	"res://scripts/roguelite/field_relic_ink.gdshader", "res://scripts/world/shaders/blood_spawn.gdshader",
 	"res://scripts/roguelite/pit_floor.gdshader", "res://scripts/roguelite/blood_pit_paint.gdshader"]
 # The chosen stage still gets a private draw for its actual mesh layouts,
 # materials, lights and sky. Don't make that draw link every program at once.
 const OUTDOOR := ["terrain", "grass", "foliage", "flame", "briar_landmark", "village_surface", "village_relief"]
 const INDOOR := ["cave_rock", "cave_silt", "cave_formation", "cave_glow", "light_shaft"]
-const INSTANCED := ["grass", "foliage", "cave_formation", "field_relic_ink", "blood_spawn_rupture"]
-# Use the actual uploaded vertex layouts on the expensive release/contact
-# paths. An arbitrary triangle can link the shader yet miss its first VAO.
-const ACTION_PAGES := {
-	"saber_calligraphy": &"saber/0", "thorn_arrow": &"thorn_arrow/piercing_shot/shaft",
-	"thorn_arrow_air": &"thorn_arrow/piercing_shot/string", "solar_furnace": &"furnace/2",
-	"solar_gas": &"furnace/runoff", "sunbreak_ray": &"sunbreak/ray", "caldera_rites": &"caldera/stone"}
+const INSTANCED := ["grass", "foliage", "cave_formation", "field_relic_ink"]
 static var _resident: Dictionary[String, Shader] = {}
 static var finished := false
 var _paths := PackedStringArray()
 var _next := -1 # First draw: the shared hit materials, particles and glyphs.
 var _sample: Node3D
+var _sample_draws := 0
 var _stock: ArrayMesh
 var _indoor_start := 0
 var _key := DirectionalLight3D.new()
@@ -62,18 +58,23 @@ func _ready() -> void:
 	_air.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_air.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	_air.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_air.glow_enabled = true
+	_air.glow_intensity = 0.35
+	_air.glow_bloom = 0.0
+	_air.glow_hdr_threshold = 0.95
 	_air.fog_enabled = true
 	_air.fog_mode = Environment.FOG_MODE_DEPTH
 	_eye.environment = _air
-	# list_directory resolves exported/remapped resources as well as loose files.
-	for directory: String in [SCHOOL_DIR, ELITE_DIR]:
-		for file in ResourceLoader.list_directory(directory):
-			if file.ends_with(".gdshader"):
-				_paths.append(directory.path_join(file))
 	_paths.append_array(EXTRAS)
-	_paths.append(Ribbon.STREAK.resource_path) # Actual strip layout in daylight and Hollow fog.
+	for file in ResourceLoader.list_directory(SCHOOL_DIR):
+		if file.ends_with(".gdshader"):
+			_paths.append(SCHOOL_DIR.path_join(file))
+	_paths.append(PlayerRibbon.STREAK.resource_path)
 	_paths.append(SteelWake.PROGRAM.resource_path)
 	_paths.append(ActionInk.PROGRAM.resource_path)
+	# Four shared programs, each exercised with its real imported draw layout.
+	for shader: Shader in [MeshStock.VOLUME, MeshStock.TRAIL, MeshStock.RING, MeshStock.HIT_FLASH]:
+		_paths.append(shader.resource_path)
 	var combat := _paths.duplicate()
 	for program: String in OUTDOOR:
 		_paths.append("res://scripts/world/shaders/%s.gdshader" % program)
@@ -86,8 +87,7 @@ func _ready() -> void:
 	RenderingServer.frame_post_draw.connect(_after_draw)
 
 
-## Triangle stock with the channels used by school shaders (including both
-## Grave Bloom morph streams). No skill, damage, sound, physics or RNG.
+## World-material swatch. Combat effects below always use imported mesh stock.
 func _swatch() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -107,6 +107,7 @@ func _swatch() -> ArrayMesh:
 func _process(_delta: float) -> void:
 	set_process(false)
 	_sample = Node3D.new()
+	_sample_draws = 0
 	add_child(_sample)
 	if _next < 0:
 		for variant in Blood.SPLAT_VARIANTS:
@@ -149,8 +150,8 @@ func _process(_delta: float) -> void:
 			queue_free()
 			return
 		_resident[_paths[_next]] = shader
-		if shader == Ribbon.STREAK:
-			_surface(Ribbon.streak_material(), false, Ribbon.streak_mesh())
+		if shader == PlayerRibbon.STREAK:
+			_surface(PlayerRibbon.streak_material(), false, PlayerRibbon.streak_mesh())
 			return
 		if shader == SteelWake.PROGRAM:
 			_surface(SteelWake.wake_material(), false, SteelWake.wake_mesh())
@@ -160,6 +161,39 @@ func _process(_delta: float) -> void:
 			paint.set_shader_parameter(&"phase", 0.33)
 			_surface(paint, false, ActionInk.pages("quick_cut", "arc")[0].mesh)
 			return
+		if shader == MeshStock.TRAIL:
+			_surface(Ribbon.streak_material(), false, Ribbon.streak_mesh())
+			return
+		if shader == MeshStock.VOLUME:
+			# Process-material shader variants depend on emission shape and axial
+			# alignment. A single point emitter does not warm a real impact.
+			MeshFx.charge(_sample, Vector3.ZERO, Color("ff5b18"), 0.5)
+			MeshFx.cast(_sample, Vector3.RIGHT, Vector3.FORWARD, Color("ce76f3"))
+			MeshFx.impact(_sample, Vector3.LEFT, Color("ff5b18"), 0.55)
+			MeshFx.ground(_sample, Transform3D.IDENTITY, 0.8, Color("78ce83"), 0.5)
+			MeshFx.particles(_sample, "elongated_streak", Color("ffcf52"),
+				{"amount": 4, "one_shot": false, "box": Vector3(0.1, 0.1, 0.5), "gravity": Vector3.ZERO})
+			_surface(MeshStock.material(Color("a5d83c")), true, MeshStock.mesh("energy_spike"))
+			# Preprocess the 30 Hz streams, then retain them through their
+			# buffered GPU submission rather than only the parent's first draw.
+			for particles: GPUParticles3D in _sample.find_children("*", "GPUParticles3D", true, false):
+				particles.preprocess = 0.12
+			return
+		if shader == MeshStock.RING:
+			_surface(MeshStock.material(Color("eaaa55"), MeshStock.RING), false, MeshStock.mesh("radial_shell"))
+			_surface(MeshStock.material(Color("78ce83"), MeshStock.RING), false, MeshStock.mesh("rune_disc"))
+			_surface(MeshStock.material(Color("32d6f1"), MeshStock.RING), true, MeshStock.mesh("tapered_ring"))
+			return
+		if shader == MeshStock.HIT_FLASH:
+			_surface(MeshStock.hit_overlay(), false, MeshStock.mesh("crystal_shard"))
+			# The first paid hit uses a skinned overlay. Static crystals compile
+			# a different vertex program and cannot prepare this path.
+			var figure := RANGER.instantiate()
+			_sample.add_child(figure)
+			for mesh: MeshInstance3D in figure.find_children("*", "MeshInstance3D", true, false):
+				mesh.material_overlay = MeshStock.hit_overlay()
+				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			return
 		if shader == Brood.HIDE_SHADER:
 			var form := Brood.form_art(0)
 			_surface(form.material, true, form.mesh) # Valid VAT indices and actual vertex layout.
@@ -167,9 +201,8 @@ func _process(_delta: float) -> void:
 			var paint := ShaderMaterial.new()
 			paint.shader = shader
 			var program := _paths[_next].get_file().get_basename()
-			var page := Atelier.mesh(ACTION_PAGES[program]) if ACTION_PAGES.has(program) else _stock
-			_surface(paint, false, page)
-			if _paths[_next].get_base_dir() == ELITE_DIR or program in INSTANCED:
+			_surface(paint, false, _stock)
+			if program in INSTANCED:
 				_surface(paint, true)
 
 
@@ -220,12 +253,15 @@ func _after_draw() -> void:
 			push_warning("Combat warmup stopped at row %d: viewport submitted no surface" % _next)
 			queue_free() # Never hang Play or count a failed draw as a completed pass.
 			return
+		_sample_draws += 1
+		if _next >= 0 and _paths[_next] == MeshStock.VOLUME.resource_path and _sample_draws < 4:
+			return
 		_sample.free()
 		_sample = null
 		_next += 1
 		if _next == _paths.size():
 			finished = true
-			print_verbose("Warmed %d programs in %d draws" % [_resident.size(), _next])
+			print_verbose("Warmed %d programs across %d shader batches" % [_resident.size(), _next])
 			queue_free()
 			return
 	set_process(true)

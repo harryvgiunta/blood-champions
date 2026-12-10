@@ -16,6 +16,7 @@ const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
+const HitFeedback = preload("res://scripts/vfx/hit_feedback.gd")
 const CorpseHold = preload("res://scripts/corpse_hold.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
 const CorpsePhysics = preload("res://scripts/corpse_physics.gd")
@@ -115,6 +116,8 @@ var safe_center := Vector3.ZERO
 var home := Vector3.ZERO
 var health := 50.0
 var max_health := 50.0
+var _hit_serial := 0
+var _hit_feedback: Node
 ## Slot of the ranger whose damage landed last.
 var last_hitter := -1
 var alive := true
@@ -698,8 +701,7 @@ func _think(delta: float) -> void:
 		else:
 			close = distance > _charge_reach()
 		if close:
-			var goal := focus if wave_pursuit or _senses.seen or _senses.hunt > 0.0 else Vector3.INF
-			_move_intent = _steer(direction, goal)
+			_move_intent = _steer(direction, focus)
 			_move_speed = float(profile.run_speed)
 			_face_intent = direction
 			if state != "CIRCLE":
@@ -887,6 +889,8 @@ func _apply_shown() -> void:
 	var unseen := replica and not _received_pose
 	var hidden := dormant or culled or unseen or stale
 	visible = not hidden
+	if hidden:
+		HitFeedback.stop(self)
 	if (unseen or stale) and _collision != null:
 		_collision.disabled = true
 	elif _collision != null and _collision.disabled:
@@ -1410,7 +1414,7 @@ func _hunt(delta: float) -> void:
 	var offset := focus - global_position
 	offset.y = 0.0
 	if offset.length() > MobSenses.ARRIVE_DISTANCE:
-		_move_intent = _steer(offset.normalized(), focus if _senses.hunt > 0.0 else Vector3.INF)
+		_move_intent = _steer(offset.normalized(), focus)
 		_move_speed = float(profile.run_speed)
 		_face_intent = _move_intent
 		return
@@ -1857,7 +1861,10 @@ func take_damage(amount: float, source_id: int, headshot: bool = false) -> void:
 	if guard_between_swings and _warband_guard > 0.0:
 		applied *= GUARD_REDUCTION
 		turned = true
+	var before := health
 	health = maxf(0.0, health - applied)
+	if not replica:
+		HitFeedback.paid(self, before, health, blood_rig())
 	DamageNumbers.spawn(self, get_aim_position(), applied, false, headshot, "SLAIN" if health <= 0.0 else "")
 	BloodFx.wound(self, blood_rig(), get_aim_position(), applied, headshot,
 		health <= 0.0, blood_scale())
@@ -1940,6 +1947,7 @@ func hear_alert(attacker: Node3D, at: Vector3) -> void:
 func _enter_dead(announce: bool, severed := Vector3.ZERO, damage := 0.0,
 		cleaved := Vector3.ZERO) -> void:
 	Perf.begin("mob.dead")
+	HitFeedback.stop(self)
 	alive = false
 	_rite_held = false
 	state = "DEAD"
@@ -2017,6 +2025,7 @@ func snapshot() -> Dictionary:
 		# the authored number the guest built its copy with.
 		"m": max_health,
 		"h": health,
+		"hit": _hit_serial,
 		"a": alive,
 		# The death that took a piece: w = 1 is a head (xyz the arrow's flight),
 		# w = 2 a body opened across, w = 3 one sliced in half (xyz the chop's shove).
@@ -2073,6 +2082,7 @@ func _obsolete_sample(tick: int) -> bool:
 func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 	if _obsolete_sample(tick):
 		return # Reject the whole sample, not just its transform: no stale wrist, loose or life.
+	var hit_admission := not _received_pose or stale
 	var previous_health := health
 	var was_alive := alive
 	var previous_state := self.state
@@ -2123,6 +2133,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 	# the last displayed pose, after severing, regardless of presentation LOD.
 	if alive and is_instance_valid(_visual):
 		_advance_presentation()
+	HitFeedback.observe(self, int(state.get("hit", _hit_serial)), hit_admission, blood_rig())
 	# The host commits the swing; the guest hears the windup off the state change
 	# the snapshot carries, which is the authority's own rule one packet late.
 	if previous_state != "WINDUP" and self.state == "WINDUP":

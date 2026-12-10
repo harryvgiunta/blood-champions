@@ -95,8 +95,11 @@ WARBAND_TESTS = [
     "encounter_pacing_regression",
     "run_spawn_placement_regression",
     "boss_outcome_regression",
+    "biome_progression_regression",
     "stage_transition_pacing_regression",
     "staged_geometry_regression",
+    "arena_layout_regression",
+    "arena_pathing_regression",
     "blood_spawn_regression",
     "brood_matriarch_regression",
     "elite_rank_regression",
@@ -133,6 +136,10 @@ WARBAND_TESTS = [
     "proc_travel_regression",
     "mobile_fire_regression",
     "demon_fire_regression",
+    "enemy_spell_vfx_regression",
+    "vfx_foundation_regression",
+    "hit_feedback_regression",
+    "mesh_vfx_regression",
     "squad_medicine_regression",
     "squad_steering_regression",
     "squad_party_mode_regression",
@@ -208,8 +215,9 @@ def run_one(test: str, engine: str, retry: bool = False) -> tuple:
     args = [engine, "--headless"]
     if test in FIXED_FPS:
         args += ["--fixed-fps", "240"]
-    elif test in ("elite_rites_regression", "brood_matriarch_regression", "blood_spawn_regression",
+    elif test in ("elite_rites_regression", "enemy_spell_vfx_regression", "brood_matriarch_regression", "blood_spawn_regression",
                   "run_weapon_sets_regression", "run_spawn_placement_regression", "boss_outcome_regression",
+                  "arena_pathing_regression", "biome_progression_regression",
                   "ability_chest_regression", "chest_hotbar_regression", "watcher_motion_regression",
                   "repeater_burst_regression", "arrow_skill_trails_regression",
                   "admin_mob_catalog_regression", "native_wildkin_regression", "admin_spawn_regression",

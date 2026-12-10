@@ -4,7 +4,6 @@ extends SceneTree
 ## the dummy renderer still exposes the per-cell counts and authored cull boxes.
 
 const RUN_SEED := 567321788
-const CAVE_ROOT := "Dressing/CaveChamber/Room/"
 var failures := 0
 
 
@@ -133,9 +132,9 @@ func _geometry(node: Node, path: String, rows: Dictionary, cache: Dictionary) ->
 
 
 func _check_floor(stage: RogueliteStage, posts: Array[Vector3], label: String) -> void:
-	var floor_root := stage.get_node_or_null(CAVE_ROOT + "WalkableFloor" if stage.is_chamber() else "IslandGround")
-	_check(floor_root != null and posts.size() == 3, label + ": missing floor or party line")
-	if floor_root == null:
+	var floors := stage.floor_bodies()
+	_check(not floors.is_empty() and posts.size() == 3, label + ": missing floor or party line")
+	if floors.is_empty():
 		return
 	var space := stage.get_world_3d().direct_space_state
 	for post in posts:
@@ -143,44 +142,33 @@ func _check_floor(stage: RogueliteStage, posts: Array[Vector3], label: String) -
 		var ray := PhysicsRayQueryParameters3D.create(post + Vector3.UP, post + Vector3.DOWN * 2.0, 1)
 		var hit := space.intersect_ray(ray)
 		var owner: Node = hit.get("collider")
-		_check(owner != null and (owner == floor_root or floor_root.is_ancestor_of(owner))
+		_check(floors.has(owner)
 			and absf(hit.position.y - post.y) < 0.6 and hit.normal.y > 0.25,
 			"%s: no mounted walkable floor supporting entry %s" % [label, post])
 
 
 # Probe one obstruction other than the ground. A shape node with the right
 # dimensions but the wrong parent, lift or collision layer is not a blocker.
-func _check_blocker(stage: RogueliteStage, biome: String, room: CaveRoom, label: String) -> void:
+func _check_blocker(stage: RogueliteStage, biome: String, label: String) -> void:
 	var body: Node3D
 	var point: Vector3
-	match biome:
-		"arena":
-			body = stage.get_node_or_null("PitPillars")
-			point = stage.to_global(Vector3(stage.radius - 3.0, 2.4, 0.0))
-		"wilderness":
-			body = stage.get_node_or_null("WoodSolids")
-			var trunk := stage.find_child("Trunk_*", true, false) as MultiMeshInstance3D
-			if body == null or body.get_child_count() == 0 or trunk == null or trunk.multimesh == null:
-				_check(false, label + ": missing planted trunks")
-				return
-			# On a renderer, use the *drawn tree's* transform, not its collider.
-			if DisplayServer.get_name() != "headless":
-				point = trunk.to_global(trunk.multimesh.get_instance_transform(0).origin) + Vector3.UP
-			else:
-				point = (body.get_child(0) as CollisionShape3D).global_position
-		"caves":
-			if room == null:
-				return # Missing chamber reported by the caller.
-			var ways := CaveRoom.Layout.room_openings(room.index)
-			if ways.is_empty():
-				_check(false, label + ": chamber has no doorway to check")
-				return
-			var mid: Vector2 = ways[0].mid
-			var on_x := absf(mid.x - room._rect.position.x) < 0.05 or absf(mid.x - room._rect.end.x) < 0.05
-			var delta := mid - room._rect.get_center()
-			var seal := mid + 0.5 * (Vector2(signf(delta.x), 0) if on_x else Vector2(0, signf(delta.y)))
-			body = room.get_node_or_null("Room/Rock")
-			point = room._node.to_global(Vector3(seal.x, CaveRoom.Floor.height(mid.x, mid.y) + 2.0, seal.y))
+	if biome == "arena":
+		body = stage.get_node_or_null("PitPillars")
+		point = stage.to_global(Vector3(stage.radius - 3.0, 2.4, 0.0))
+	else:
+		body = stage.arena_layout
+		var boundary := body.find_child("Boundary*", true, false) as MeshInstance3D
+		_check(boundary != null and boundary.mesh != null, label + ": missing boundary geometry")
+		if boundary == null or boundary.mesh == null:
+			return
+		var faces := boundary.mesh.get_faces()
+		_check(faces.size() >= 3, label + ": empty boundary geometry")
+		if faces.size() < 3:
+			return
+		point = boundary.to_global((faces[0] + faces[1] + faces[2]) / 3.0)
+		# Concave collision is one-sided; start just in front of its actual facet.
+		var normal := (faces[2] - faces[0]).cross(faces[1] - faces[0]).normalized()
+		point += boundary.global_basis * normal * 0.03
 	var probe := SphereShape3D.new()
 	probe.radius = 0.06
 	var query := PhysicsShapeQueryParameters3D.new()
@@ -198,30 +186,17 @@ func _snapshot(stage: RogueliteStage, biome: String, index: int, label: String) 
 	_geometry(stage, ".", rows, {})
 	_check(stage.global_position == RogueliteStage.centre_for(index) and stage.biome_id == biome
 		and stage.is_chamber() == (biome == "caves"), label + ": wrong biome/lift")
-	var room := stage.get_node_or_null("Dressing/CaveChamber") as CaveRoom
 	var layout := [stage.seed_value, stage.stage_index, stage.variation_name(), stage.room_label(),
-		stage.play_radius(), stage.crowd_box(4.0), stage._relief_sites.duplicate(true), stage._rng.state]
-	if biome == "caves":
-		_check(room != null and stage.has_node(CAVE_ROOT + "Formations"), label + ": missing dressed chamber")
-		if room != null:
-			layout.append([room.room_id, room._rng.state, room._relief.duplicate(true)])
-	elif biome == "arena":
+		stage.play_radius(), stage.crowd_box(4.0), stage._rng.state]
+	if biome == "arena":
 		_check(stage.has_node("Props/PaintedAmphitheatre") and stage.has_node("PitPillars"), label + ": missing pit")
 	else:
-		_check(stage.has_node("BriarWindthrow") and stage.has_node("WoodSolids"), label + ": missing wood")
-	var grass := 0
-	var ferns := 0
-	for stand: MultiMeshInstance3D in stage.find_children("*", "MultiMeshInstance3D", true, false):
-		if stand.multimesh != null:
-			if stand.name.begins_with("Grass_"):
-				grass += stand.multimesh.instance_count
-			if stand.name.begins_with("Ferns_"):
-				ferns += stand.multimesh.instance_count
-	_check((grass > 0) == (biome != "caves") and (ferns > 0) == (biome == "wilderness"),
-		"%s: unexpected ground cover: %d grass, %d ferns" % [label, grass, ferns])
+		_check(stage.arena_layout != null and stage.arena_layout.model != null, label + ": missing authored arena")
+		if stage.arena_layout != null:
+			layout.append([stage.arena_layout.id, stage.arena_layout.metadata])
 	var posts := stage.entry_posts(3)
 	_check_floor(stage, posts, label)
-	_check_blocker(stage, biome, room, label)
+	_check_blocker(stage, biome, label)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 911
 	layout.append([posts, stage.entry_yaw(), stage.spread_points(rng, 12, posts), rng.state])
@@ -253,6 +228,20 @@ func _case(biome: String, run_seed: int, index: int, variation: int) -> void:
 	await physics_frame
 	await physics_frame
 	var actual := _snapshot(stage, biome, index, biome + " staged")
+	# The same colliders must leave the private world and enter the live one.
+	var posts := stage.entry_posts(3)
+	var ray := PhysicsRayQueryParameters3D.create(posts[0] + Vector3.UP, posts[0] + Vector3.DOWN * 2.0, 1)
+	_check(root.find_world_3d().direct_space_state.intersect_ray(ray).is_empty(), biome + ": private floor leaked into live physics")
+	var private_world := viewport.world_3d
+	var identity := stage.get_instance_id()
+	stage.reparent(root, true)
+	await physics_frame
+	await physics_frame
+	_check(stage.get_instance_id() == identity and stage.get_world_3d() == root.find_world_3d(), biome + ": publication replaced the staged instance")
+	_check(private_world.direct_space_state.intersect_ray(ray).is_empty(), biome + ": published floor remained in private physics")
+	_check_floor(stage, posts, biome + " published")
+	_check_blocker(stage, biome, biome + " published")
+	stage.free()
 	viewport.free()
 	viewport = _viewport()
 	stage = _stage(viewport, index)

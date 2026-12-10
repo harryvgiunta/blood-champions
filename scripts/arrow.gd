@@ -7,6 +7,8 @@ signal special_launched
 signal body_embedded(body: Node3D, bone: StringName, local_tip: Transform3D)
 ## Optical only: unlike impacted, also ends the wake of a confirmed guest seat.
 signal flight_stopped
+## Host-only solved surface receipt, including continuing pierces; never expiry.
+signal ink_contact(at: Vector3, normal: Vector3, terrain: bool)
 
 const Bow = preload("res://scripts/bow.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
@@ -30,6 +32,7 @@ var damage := 0.0
 var source_id := -1
 var ability_id := ""
 var ability_index := 0
+var hostile_visuals := false
 ## The body that released this shaft. Mobs read it through `note_attacker` so
 ## a ranged hit from cover still names the archer.
 var shooter: Node3D
@@ -86,12 +89,13 @@ var _visual_start := Vector3.ZERO
 var _spawn_position := Vector3.ZERO
 var _visual_elapsed := VISUAL_BLEND_SECONDS
 var _has_visual_start := false
-var _streak: ArrowPlumage.Ribbon.Streak
+var _streak: Node3D
 var _flight_page: Node3D
 var _page_start := Vector3.INF
 var _page_span := 1.0
-var _streak_world := Vector3.ZERO
+var _skill_core: MeshInstance3D
 var _skill_spill: OmniLight3D
+var _streak_world := Vector3.ZERO
 
 func _ready() -> void:
 	_visual = Bow.create_arrow_visual()
@@ -116,23 +120,23 @@ func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: floa
 	_place_visual()
 	# Unlike _ready, launch is never called for a guest's contact-only seat.
 	if ArrowPlumage.PALETTE.has(ability_id) and flying:
-		# Bow's visual origin is at the nock. Seat the offline -Z-forward page
-		# on the displayed tip, so the whole shaft makes the same rest blend.
-		var seat := Transform3D(Basis.IDENTITY, Vector3.FORWARD * Bow.ARROW_LENGTH)
-		_flight_page = ArrowPlumage.ActionInk.mount(_visual, ability_id, "flight", seat, ability_index)
-		if _flight_page != null:
-			# The authored tail must emerge from the rest, not start several
-			# metres inside the archer. Read the baked (motion-inclusive) bounds once.
-			for piece in _flight_page.get_children():
-				if piece is MeshInstance3D and piece.mesh != null:
-					_page_span = maxf(_page_span, piece.mesh.get_aabb().end.z * global_basis.z.length())
-			_page_start = _displayed_tip()
-			_place_visual()
-		_streak = ArrowPlumage.streak(get_parent(), ability_id, ability_index)
+		if hostile_visuals:
+			_skill_core = ArrowPlumage.hostile_flight(_visual, ability_id, ability_index)
+			_skill_core.position = Vector3.FORWARD * Bow.ARROW_LENGTH
+			_streak = ArrowPlumage.hostile_streak(get_parent(), ability_id, ability_index)
+		else:
+			var seat := Transform3D(Basis.IDENTITY, Vector3.FORWARD * Bow.ARROW_LENGTH)
+			_flight_page = ArrowPlumage.ActionInk.mount(_visual, ability_id, "flight", seat, ability_index)
+			if _flight_page != null:
+				for piece in _flight_page.get_children():
+					if piece is MeshInstance3D and piece.mesh != null:
+						_page_span = maxf(_page_span, piece.mesh.get_aabb().end.z * global_basis.z.length())
+				_page_start = _displayed_tip()
+				_place_visual()
+			_streak = ArrowPlumage.streak(get_parent(), ability_id, ability_index)
+			if ability_index == 0:
+				_skill_spill = ArrowPlumage.ActionInk.carried_light(_visual, _displayed_tip(), ArrowPlumage.tint(ability_id, 0), 1.55, 1.8)
 		if _streak != null: _record_flight(_displayed_tip())
-		# One flash of moving light per salvo, not a separate lamp per feather.
-		if ability_index == 0:
-			_skill_spill = ArrowPlumage.ActionInk.carried_light(_visual, _displayed_tip(), ArrowPlumage.tint(ability_id, 0), 1.55, 1.8)
 		flight_stopped.connect(_finish_streak, CONNECT_ONE_SHOT)
 	# The bow lets go here, on every machine that owns an arrow: the live one on
 	# the authority and the replica that draws the same shot on a guest.
@@ -145,7 +149,7 @@ func _record_flight(tip: Vector3) -> void:
 	_streak.sample(tip, age)
 
 func _restart_wake(at: Vector3) -> void:
-	if _streak == null and _flight_page == null: return
+	if _streak == null and _skill_core == null and _flight_page == null: return
 	_visual_elapsed = VISUAL_BLEND_SECONDS # The new leg no longer leaves the rest.
 	if _flight_page != null: _page_start = at
 	if _streak != null:
@@ -157,12 +161,16 @@ func _finish_streak(linger := true) -> void:
 		_flight_page.hide()
 		_flight_page.queue_free()
 		_flight_page = null
-	if is_instance_valid(_streak): _streak.finish(linger)
-	_streak = null
+	if is_instance_valid(_skill_core):
+		_skill_core.hide()
+		_skill_core.queue_free()
+		_skill_core = null
 	if is_instance_valid(_skill_spill):
 		_skill_spill.hide()
 		_skill_spill.queue_free()
 		_skill_spill = null
+	if is_instance_valid(_streak): _streak.finish(linger)
+	_streak = null
 
 func _exit_tree() -> void:
 	_finish_streak(not flying) # Despawn, cap eviction or floor teardown is not a contact.
@@ -173,7 +181,7 @@ func _physics_process(delta: float) -> void:
 	Perf.end()
 
 func _fly(delta: float) -> void:
-	if flying and not authoritative_damage and (_streak != null or _flight_page != null):
+	if flying and not authoritative_damage and (_streak != null or _skill_core != null or _flight_page != null):
 		# A confirmed guest redirect may change the direction at precisely
 		# our predicted point. Neither the old sleeve nor nock blend survives.
 		if _streak_world.distance_squared_to(global_position) > 0.0001 or \
@@ -269,6 +277,15 @@ func _face(direction: Vector3) -> void:
 
 func _handle_hit(hit: Dictionary) -> void:
 	global_position = hit.position
+	if ArrowPlumage.PALETTE.has(ability_id):
+		var world := get_parent()
+		while world != null and not world is Node3D: world = world.get_parent()
+		var terrain: bool = hit.collider is CollisionObject3D and (hit.collider.collision_layer & 1) != 0
+		if hostile_visuals:
+			ArrowPlumage.hostile_contact(world as Node3D, ability_id, hit.position, hit.normal, terrain)
+		else:
+			ArrowPlumage.contact(world as Node3D, ability_id, hit.position, hit.normal, terrain)
+		ink_contact.emit(hit.position, hit.normal, terrain)
 	if _streak != null: _record_flight(hit.position)
 	var collider: Object = hit.collider
 	if collider.has_method("receive_training_hit"):

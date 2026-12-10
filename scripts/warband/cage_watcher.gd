@@ -748,7 +748,7 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 	if not in_reach:
 		if distance <= reach + APPROACH_PAD:
 			# Don't hand this sliver back to the inherited, wider swing gate.
-			_move_intent = _steer(direction)
+			_move_intent = _steer(direction, _target.global_position)
 			_move_speed = float(profile.walk_speed)
 			_face_intent = direction
 			return

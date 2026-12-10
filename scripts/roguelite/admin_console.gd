@@ -397,7 +397,7 @@ func _build_switches() -> void:
 			var floor_box := SpinBox.new()
 			floor_box.name = "Floor"
 			floor_box.min_value = 1
-			floor_box.max_value = 9999
+			floor_box.max_value = RunDirector.FINAL_LEVEL
 			floor_box.step = 1
 			floor_box.value = _level() if _level() > 0 else 1
 			floor_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -413,8 +413,7 @@ func _build_switches() -> void:
 			go.disabled = _read_only()
 			floor_box.editable = not _read_only()
 			row.add_child(go)
-			_note(_left, "A jumped-to floor carries the gate's own promise for its depth; "
-				+ "crossing a depth block rebuilds the island.")
+			_note(_left, "Jump to a stage of the Forest or Cave. Each stage raises a fresh arena.")
 		"upgrades":
 			_head(_left, "EVERY UPGRADE")
 			var run = _local_run()

@@ -1,6 +1,7 @@
 extends SceneTree
-## Exercise the performed ward, replacement between snapshots, and retirement
-## on the actual ranger. Shader compilation and optical quality need a render.
+## Exercise all four worn wards (Ember Ward V2 wings, Focus V2 ink ribbons,
+## Stone Skin V3 shale + vest, Energy Shield V3 glass + vest), replacement
+## between snapshots, death hiding, and complete retirement on the actual rig.
 const Body = preload("res://scripts/warband/warband_body.gd")
 const Rules = preload("res://scripts/ability_rules.gd")
 const Ember = preload("res://scripts/vfx/schools/ember_mantle.gd")
@@ -26,18 +27,16 @@ func sculptures(rig: Node) -> Array[MeshInstance3D]:
 			out.append(part)
 	return out
 
-func wrist_gap(body: Body, pieces: Array[MeshInstance3D]) -> float:
-	var sk: Skeleton3D = body.rig.skeleton
-	var wrist := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("hand_r")).origin
-	var nearest := INF
-	for part in pieces:
-		var vertices: PackedVector3Array = part.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-		for v in vertices:
-			nearest = minf(nearest, wrist.distance_to(part.global_transform * v))
-	return nearest
-
 func check_vest(body: Body, id: String, rendered: bool) -> Node3D:
 	var token := body.rig._ward.get_node(NodePath(id.to_pascal_case())) as Node3D
+	if id in ["ember_ward", "focus"]:
+		check(is_instance_valid(token) and token.is_visible_in_tree(), "Legacy ward token is visible: " + id)
+		var mesh := token as MeshInstance3D
+		var paint := mesh.material_override as ShaderMaterial if mesh != null else null
+		var expected_shader: Shader = Ember.ENAMEL if id == "ember_ward" else Sanctum.INK
+		check(mesh != null and mesh.mesh is ArrayMesh and paint != null and paint.shader == expected_shader,
+			"Legacy ward mounts its baked shader sculpture: " + id)
+		return token
 	var seat := token.find_child("WardInkSeat", true, false) as Node3D
 	check(is_instance_valid(seat) and seat.is_visible_in_tree(), "Real ward state owns the visible seat: " + id)
 	if not seat: return null
@@ -71,13 +70,7 @@ func run() -> void:
 	body.start_ward(Rules.by_id("ember_ward"))
 	var plates := sculptures(body.rig)
 	var first_seat := check_vest(body, "ember_ward", rendered)
-	check(not plates.is_empty() and wrist_gap(body, plates) < 0.11, "Copper starts at the posed staff wrist")
-	var sk: Skeleton3D = body.rig.skeleton
-	var elbow := sk.find_bone("lowerarm_r")
-	sk.set_bone_pose_rotation(elbow, sk.get_bone_pose_rotation(elbow) * Quaternion(Vector3.RIGHT, 1.20))
-	await process_frame
-	await process_frame
-	check(wrist_gap(body, plates) < 0.11, "A bent elbow still carries the wrist lames")
+	check(not plates.is_empty(), "Ember Ward wings mount immediately")
 	var prior_seat := first_seat
 
 	for id: String in ["stone_skin", "energy_shield", "focus"]:
@@ -93,15 +86,13 @@ func run() -> void:
 				check(not page.is_processing(), "Hidden mounted ink is parked: " + id)
 		var seat := check_vest(body, id, rendered)
 		var stamina := body.stamina
-		# A performed cue may draw a transient page in the world. It must not
-		# add another worn token, rearm the ward, or pay/refund any stamina.
 		Signs.cue(world, body.rig, definition, "ward", 0, Vector3.FORWARD, body.global_position + Vector3.FORWARD)
 		check(seconds == body.ward_seconds and body.stamina == stamina and check_vest(body, id, rendered) == seat,
 			"Performed cue neither renews nor doubles the worn " + id)
 		var current := sculptures(body.rig).filter(func(p): return p.is_visible_in_tree())
 		check(not current.is_empty(), "Real state shows " + id)
 		body._tick_ward(0.2)
-		body.rig.set_ward(true, id) # Same-style snapshot while the cue is settling.
+		body.rig.set_ward(true, id)
 		check(sculptures(body.rig).filter(func(p): return p.is_visible_in_tree()) == current, "Snapshot refresh reuses " + id)
 		check(check_vest(body, id, rendered) == seat, "Snapshot refresh does not rebuild the vest: " + id)
 		prior_seat = seat
@@ -111,8 +102,14 @@ func run() -> void:
 		check(not part.is_visible_in_tree() and not part.is_processing(), "No drawing or ticking after expiry")
 	if prior_seat: check(not prior_seat.is_visible_in_tree(), "Expiry hides the last mounted vest too")
 	body.start_ward(Rules.by_id("ember_ward"))
-	check(sculptures(body.rig).filter(func(p): return p.is_visible_in_tree()) == plates, "A later ward reuses the fitted arm and coat")
-	check(check_vest(body, "ember_ward", rendered) == first_seat, "The returning wearer reuses the same vest seat")
+	check(sculptures(body.rig).filter(func(p): return p.is_visible_in_tree()) == plates, "A later ward reuses the fitted wings")
+	check(check_vest(body, "ember_ward", rendered) == first_seat, "The returning wearer reuses the same ward token")
+	body._die(-1)
+	for part in sculptures(body.rig):
+		check(not part.is_visible_in_tree() and not part.is_processing(), "Death hides the active ward")
+	body.rig.set_ward(true, "ember_ward")
+	for part in sculptures(body.rig):
+		check(not part.is_visible_in_tree() and not part.is_processing(), "Dead replica ignores stale ward time")
 	world.free()
 	print("WORN_WARD_CARRIER_REGRESSION rendered=", rendered, " failures=", failures)
 	quit(1 if failures else 0)

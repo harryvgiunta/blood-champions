@@ -6,6 +6,7 @@ const Rules = preload("res://scripts/ability_rules.gd")
 const QM = preload("res://scripts/warband/armory_quartermaster.gd")
 const Meta = preload("res://scripts/roguelite/roguelite_meta.gd")
 const State = preload("res://scripts/player_state.gd")
+const Body = preload("res://scripts/warband/warband_body.gd")
 const WORLD := "res://scenes/warband_world.tscn"
 const BASE := "user://armory_equipment_regression_"
 const A := BASE + "a.json"
@@ -38,9 +39,13 @@ func point(id: String) -> void:
 	body.global_position = world.town.armory.service_point("armory_item:" + id)
 	body.velocity = Vector3.ZERO
 
-func press(id: String) -> void:
+func press(id: String, offhand: bool = false) -> void:
 	point(id)
-	world._try_interact() # the real G dispatcher
+	var event := InputEventKey.new()
+	event.keycode = KEY_G
+	event.pressed = true
+	event.shift_pressed = offhand
+	world._unhandled_input(event)
 
 func main_hand() -> String:
 	return str(band.roster.equipped_of(merc).main)
@@ -72,6 +77,100 @@ func learn(weapon: String, ability: String) -> void:
 func field_visible(id: String) -> bool:
 	var field: MeshInstance3D = world.town.armory.weapon_field(id)
 	return is_instance_valid(field) and field.visible and not field.is_queued_for_deletion()
+
+func dual_hands() -> void:
+	check(band.fit_armory(merc, 0, "main", "bow_long", true).ok, "stage the stowed bow")
+	check(band.fit_armory(merc, 1, "main", "hatchet_makeshift", true).ok, "stage a one-handed main")
+	world._swap_weapon_set()
+	press("dagger_ironwood", true)
+	check(band.roster.active_weapon_set(merc) == 1 and main_hand() == "hatchet_makeshift" \
+		and band.roster.equipped_of(merc).off == "dagger_ironwood" and body.rig.weapon == "dual" \
+		and band.roster.weapon_set_pair(merc, 0).main == "bow_long",
+		"Shift+G fits the offhand in the compatible set without replacing either main")
+	var replica := Body.new()
+	replica.authoritative = false
+	root.add_child(replica)
+	for id: String in State.ITEMS:
+		if State.ITEMS[id].get("category") != "1h": continue
+		ledger.grant_weapon(id)
+		var previous_off: String = band.roster.equipped_of(merc).off
+		press(id)
+		check(main_hand() == id and band.roster.equipped_of(merc).off == previous_off,
+			"G replaces only the main hand: " + id)
+		press(id, true)
+		check(main_hand() == id and band.roster.equipped_of(merc).off == id \
+			and body.rig.weapon == "dual" and body.rig.held_main_id == id and body.rig.held_off_id == id \
+			and body.rig.active_off_weapon.visible, "both hands can wield the same one-hander: " + id)
+		var item: Dictionary = State.ITEMS[id]
+		var expected: Dictionary = body.rig.DAGGER_DATA[item.index] if item.kind == "dagger" else body.rig.SWORD_DATA[item.index]
+		check(body.rig.main_hand_kind == item.kind and body.rig.off_weapon_index == item.index \
+			and is_equal_approx(body.rig.melee_base_damage("right"), expected.damage) \
+			and is_equal_approx(body.rig.melee_base_damage("left"), expected.damage),
+			"each hand retains the selected weapon's actual damage and model: " + id)
+		replica.apply_snapshot(body.snapshot())
+		check(replica.rig.weapon == "dual" and replica.rig.main_hand_kind == item.kind \
+			and replica.rig.off_weapon_index == item.index \
+			and is_equal_approx(replica.rig.melee_base_damage("right"), expected.damage) \
+			and is_equal_approx(replica.rig.melee_base_damage("left"), expected.damage),
+			"the body snapshot preserves both full weapon profiles: " + id)
+		check(body.rig.blood_weapon_anchor("right") != body.rig.blood_weapon_anchor("left") \
+			and body.rig.get_blade_base("right").distance_to(body.rig.get_blade_base("left")) > 0.1,
+			"two identical weapons occupy separate hands: " + id)
+		var pooled: int = band.stash.pooled_count(id)
+		press(id, true)
+		check(band.stash.pooled_count(id) == pooled, "repeated offhand selection creates no spare: " + id)
+		for hand: String in ["right", "left"]:
+			check(body.rig.begin_melee(hand, "overhead"), "%s can swing %s" % [hand, id])
+			body.rig.abort_melee(hand)
+		press("dagger_ironwood")
+		check(body.rig.weapon == "dual" and body.rig.held_off_id == id and bar().has("quick_stab") \
+			and body.rig.swing_weapon_class("right") == "dagger", "a dagger main keeps its attacks and starter beside " + id)
+	replica.free()
+	# Neither a bad slot nor an incompatible set can charge for an unlock.
+	ledger.reset(false)
+	var cost: int = ledger.unlock_cost_of("sword_arming")
+	ledger.award_keys(cost)
+	press("bow_long")
+	world._swap_weapon_set()
+	press("staff_fire")
+	point("sword_arming")
+	check(not QM.use(world.town, body, "sword_arming", "off").ok \
+		and ledger.keys == cost and not ledger.is_unlocked("sword_arming") \
+		and main_hand() == "staff_fire", "two two-handed sets refuse offhand purchase without payment")
+	for id: String in ["sword_great", "bow_long", "staff_fire"]:
+		point(id)
+		check(not QM.use(world.town, body, id, "off").ok and ledger.keys == cost \
+			and main_hand() == "staff_fire", "a two-handed weapon cannot occupy the offhand: " + id)
+	press("hatchet_makeshift")
+	band.roster.set_kit_locked(merc, true)
+	press("sword_arming", true)
+	check(ledger.keys == cost and not ledger.is_unlocked("sword_arming") \
+		and band.roster.equipped_of(merc).off.is_empty(), "locked kits refuse offhand purchases")
+	band.roster.set_kit_locked(merc, false)
+	press("sword_arming", true)
+	check(ledger.keys == 0 and ledger.is_unlocked("sword_arming") \
+		and main_hand() == "hatchet_makeshift" and band.roster.equipped_of(merc).off == "sword_arming",
+		"an offhand unlock pays once and leaves the main hand intact")
+	press("sword_arming", true)
+	check(ledger.keys == 0 and body.rig.weapon == "dual", "an unlocked offhand equips free")
+	band.save_state()
+	band.roster.unequip(merc, "off")
+	check(band.load_state() and main_hand() == "hatchet_makeshift" \
+		and band.roster.equipped_of(merc).off == "sword_arming", "the dual pair survives save and reload")
+	var director = world.roguelite
+	var started: Dictionary = director.start_run()
+	check(started.ok, "a dual-wielding player enters the run")
+	if started.ok:
+		check(body.rig.weapon == "dual" and body.rig.held_main_id == "hatchet_makeshift" \
+			and body.rig.held_off_id == "sword_arming", "the run carries both selected one-handers")
+		director.swap_hands(body)
+		check(body.rig.weapon == "bow" and not body.rig.off_weapon_active, "TAB stows both blades for the bow")
+		director.swap_hands(body)
+		check(body.rig.weapon == "dual" and body.rig.held_off_id == "sword_arming", "TAB restores the dual pair")
+		director._finish_run(false)
+	press("staff_fire")
+	check(body.rig.staff_active and band.roster.equipped_of(merc).off.is_empty(),
+		"equipping a two-hander clears the offhand")
 
 func run() -> void:
 	clean()
@@ -232,6 +331,7 @@ func run() -> void:
 		director._finish_run(false)
 	press("dagger_ironwood")
 	check(main_hand() == "dagger_ironwood" and not band.sell_gear("sword_arming").ok, "save/reload cannot wash an issued serial into sale stock")
+	dual_hands()
 	world.queue_free()
 	await process_frame
 	await process_frame

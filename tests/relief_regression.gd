@@ -1,30 +1,9 @@
 extends SceneTree
-## The run's raised fight ground: a level is not one plane any more.
-##
-## Both open biomes stand a handful of assemblies on their floor
-## (`scripts/world/stage_relief.gd`) - two decks with a span across the ground
-## between them, a tower, the plinths a body hops up, an arch, a broken wall - out
-## of the biome's own stone and timber. Three things about them are contracts the
-## fight rests on, and none of them is visible in the code:
-##
-## 1. **A deck is where the mesh is.** The span crosses at `DECK_TOP`, the ramp
-##    falls away from the deck's edge and reaches the floor at a grade a body
-##    walks - the numbers this file measures by dropping rays on the built
-##    colliders rather than by trusting the constants. (It caught a ramp sunk the
-##    wrong way: 34 degrees where the plan said 26.6.)
-## 2. **Nothing that stands a body is put inside a footprint.** A wave's post, a
-##    tree, a party's post, a chest or a gate keeps out of the ground the relief
-##    stands on, which is what the footprint list is for.
-## 3. **The arena is not touched.** The pit is its own island with its own
-##    dressing, and the raised ground belongs to the two open grounds only.
-##
-## The islands are built by `RogueliteStage.build` as the run builds them, from a
-## fixed seed, so this is the level a party actually lands on.
+## Legacy campaign relief pieces keep their physical crossing/pursuit coverage.
+## Run arenas use authored floors; their fixture contacts must match the mesh.
 
 const Relief = preload("res://scripts/world/stage_relief.gd")
 const StageScript = preload("res://scripts/roguelite/roguelite_stage.gd")
-const CaveRoomScript = preload("res://scripts/roguelite/cave_room.gd")
-const CaveLayout = preload("res://scripts/world/cave_plan.gd")
 const Geo = preload("res://scripts/geo.gd")
 const Wildkin = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 
@@ -47,8 +26,8 @@ func _initialize() -> void:
 func _run() -> void:
 	await _check_pieces()
 	await _check_new_pieces()
-	await _check_wood()
-	await _check_cave()
+	for biome in ["wilderness", "caves"]:
+		await _check_authored_floor(biome)
 	await _check_pit()
 	print("RELIEF_REGRESSION checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)
@@ -225,156 +204,55 @@ func _check_new_pieces() -> void:
 	host.queue_free()
 
 
-## The wood in each of its four variations: its own pieces, and the run's own
-## fixtures still clear of all of them.
-func _check_wood() -> void:
-	var signatures := {}
-	for variation in 4:
+## Probe rendered floor facets, not a procedural height prediction. Raised
+## decks and bridge surfaces must be supported by their own lifted colliders.
+func _check_authored_floor(biome: String) -> void:
+	for variation in 5:
 		var stage := StageScript.new()
-		stage.name = "ReliefWood%d" % variation
-		stage.position = StageScript.centre_for(0)
 		root.add_child(stage)
-		stage.build("wilderness", 424242, 0, variation)
+		stage.build(biome, 424242, 1, variation)
 		await physics_frame
 		await physics_frame
-		var tag := "%s (%d)" % [stage.variation_name(), variation]
-		check(is_equal_approx(stage.radius, 68.0),
-			"the wood is twice as far across (%.1f m)" % stage.radius)
-		check(not stage._relief_sites.is_empty(),
-			"%s stands its high ground (%d footprints)"
-			% [tag, stage._relief_sites.size()])
-		var origin := Vector2(stage.global_position.x, stage.global_position.z)
-		for post in stage.entry_posts(3):
-			check(not stage.blocked(Vector2(post.x, post.z) - origin),
-				"%s: the entry post is clear of it" % tag)
-		for slot in 4:
-			var at: Vector3 = stage.reward_point(slot, 4, 3.2)
-			check(not stage.blocked(Vector2(at.x, at.z) - origin, 1.0),
-				"%s: reward slot %d is clear of it" % [tag, slot])
-		check(not stage.blocked(Vector2.ZERO),
-			"%s: the middle a stray is put back on is clear" % tag)
-		# A wave's post arrives anywhere: it must never arrive in a terrace's stone.
+		var tag := "%s/%d" % [biome, variation]
+		var floors := stage.floor_bodies()
+		check(not floors.is_empty() and stage.arena_layout != null, tag + ": missing authored floor")
+		if stage.arena_layout == null:
+			stage.free()
+			continue
+		var query := PhysicsRayQueryParameters3D.new()
+		query.collision_mask = 1
+		var exclusions: Array[RID] = []
+		for body: StaticBody3D in stage.find_children("*", "StaticBody3D", true, false):
+			if not floors.has(body):
+				exclusions.append(body.get_rid())
+		query.exclude = exclusions
+		var space := stage.get_world_3d().direct_space_state
+		var sampled := 0
+		for mesh: MeshInstance3D in stage.arena_layout.model.find_children("Floor*", "MeshInstance3D", true, false):
+			var faces := mesh.mesh.get_faces()
+			var stride := maxi(1, floori(float(faces.size()) / 72.0)) * 3
+			for i in range(0, faces.size() - 2, stride):
+				var a := mesh.to_global(faces[i])
+				var b := mesh.to_global(faces[i + 1])
+				var c := mesh.to_global(faces[i + 2])
+				var normal := (c - a).cross(b - a).normalized()
+				if normal.y < cos(deg_to_rad(35.0)):
+					continue
+				var point := (a + b + c) / 3.0
+				query.from = point + Vector3.UP * 0.35
+				query.to = point - Vector3.UP * 0.35
+				var hit := space.intersect_ray(query)
+				check(floors.has(hit.get("collider")) and absf(hit.position.y - point.y) < 0.006,
+					tag + ": rendered floor has no matching contact at " + str(point))
+				sampled += 1
+		check(sampled > 0, tag + ": no walkable rendered faces exercised")
+		for post in stage.entry_posts(8):
+			check(stage.contains(post), tag + ": party post outside authored floor")
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 77
-		var inside := 0
-		for _index in 120:
-			var at: Vector3 = stage.random_point(rng, 6.0)
-			if stage.blocked(Vector2(at.x, at.z) - origin):
-				inside += 1
-		check(inside == 0, "%s: no wave post inside the relief (%d)" % [tag, inside])
-		# What stood here, by the names of the pieces: the four variations are four
-		# different grounds, not one ground with four seeds.
-		var pieces: Array[String] = []
-		for node in stage.find_children("Relief_*", "MeshInstance3D", true, false):
-			pieces.append(str(node.name).split("_")[1])
-		pieces.sort()
-		signatures[str(pieces)] = variation
-		stage.queue_free()
-		await physics_frame
-	check(signatures.size() == 4,
-		"the four Briarwood levels stand four different grounds (%s)" % str(signatures.keys()))
-
-
-## The Hollow in each of its four variations: a chamber of that variation's own
-## pool, with its own high ground, and the party on a fight in every one.
-func _check_cave() -> void:
-	var rooms := {}
-	for variation in 4:
-		var stage := StageScript.new()
-		stage.name = "ReliefCave%d" % variation
-		stage.position = StageScript.centre_for(1)
-		root.add_child(stage)
-		stage.build("caves", 424242, 1, variation)
-		await physics_frame
-		check(stage.is_chamber(), "the demons' island is a chamber of the Hollow")
-		var room = stage._cave
-		if room == null:
-			check(false, "the chamber built")
-			stage.queue_free()
-			continue
-		var rect: Rect2 = room._rect
-		var tag := "%s (%d)" % [stage.variation_name(), variation]
-		rooms[str(room.room_id)] = variation
-		# The chamber is the plan's room, built at `SCALE`: four times the area the
-		# plan draws, which is the ground this run fights on.
-		var authored: Rect2 = CaveLayout.AUTHORED_ROOMS[room.index]["rect"]
-		check(rect.size.is_equal_approx(authored.size * CaveLayout.SCALE),
-			"%s: %s is built at SCALE %d (%s of %s)" % [tag, room.room_id,
-				int(CaveLayout.SCALE), str(rect.size), str(authored.size)])
-		check(minf(rect.size.x, rect.size.y) >= CaveRoomScript.MIN_SIDE,
-			"%s: and holds the party's own line (%s)" % [tag, str(rect.size)])
-		check(not room._relief.is_empty(),
-			"%s: the chamber stands its high ground (%d footprints)"
-			% [tag, room._relief.size()])
-		_check_floor_contacts(room, tag)
-		for post in room.party_posts(3):
-			var plan: Vector2 = Vector2(post.x - room.global_position.x,
-				post.z - room.global_position.z) + Vector2(room._offset.x, room._offset.z)
-			check(bool(room._clear(plan, [])), "%s: the party's post is on a fight" % tag)
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 13
-		var off_room := 0
-		for _index in 20:
-			if not stage.contains(stage.random_point(rng, 4.0)):
-				off_room += 1
-		check(off_room == 0, "%s: every wave post is in the room (%d out)" % [tag, off_room])
-		stage.queue_free()
-		await physics_frame
-	check(rooms.size() == 4,
-		"the four Hollow levels are four different chambers (%s)" % str(rooms.keys()))
-
-
-## Probe the floor alone in the actual lifted stage. A deck or a boulder above
-## the sampled facet is neither a floor hit nor a reason to skip that sample.
-func _check_floor_contacts(room, tag: String) -> void:
-	var shell := room._node.get_node("Shell") as MeshInstance3D
-	var arrays := shell.mesh.surface_get_arrays(0)
-	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-	var floor_root := room._node.get_node("WalkableFloor") as Node3D
-	var exclude: Array[RID] = []
-	for body: StaticBody3D in room._node.find_children("*", "StaticBody3D", true, false):
-		if not floor_root.is_ancestor_of(body):
-			exclude.append(body.get_rid())
-	var query := PhysicsRayQueryParameters3D.new()
-	query.collision_mask = 1
-	query.exclude = exclude
-	var cells_z := ceili(room._rect.size.y / CaveRoomScript.Floor.STEP)
-	var total := indices.size() / 6
-	var cells: Array[int] = [0, total - 1]
-	for i in 24:
-		cells.append((i * 1031 + 17) % total)
-	var samples := PackedVector3Array()
-	var seam := CaveRoomScript.Floor.CONTACT_CELLS
-	# Four cells belonging to four bodies, plus rays exactly on their common
-	# corner and each seam. Use the render indices, not a resampled height.
-	if seam < cells_z and seam < total / cells_z:
-		for x in range(seam - 1, seam + 1):
-			for z in range(seam - 1, seam + 1):
-				cells.append(x * cells_z + z)
-		var start := (seam * cells_z + seam) * 6
-		var corner := vertices[indices[start]]
-		samples.append(corner)
-		samples.append(corner.lerp(vertices[indices[start + 1]], 0.5))
-		samples.append(corner.lerp(vertices[indices[start + 5]], 0.5))
-	for cell in cells:
-		for face in 2:
-			var a := cell * 6 + face * 3
-			samples.append((vertices[indices[a]] + vertices[indices[a + 1]] + vertices[indices[a + 2]]) / 3.0)
-	var space := shell.get_world_3d().direct_space_state
-	var owners := {}
-	for local_point in samples:
-		var point := shell.to_global(local_point)
-		query.from = point + Vector3.UP * 0.35
-		query.to = point - Vector3.UP * 0.35
-		var hit := space.intersect_ray(query)
-		var body := hit.get("collider") as StaticBody3D
-		var on_floor := body != null and body.get_parent() == floor_root
-		check(on_floor and absf(hit.position.y - point.y) < 0.006,
-			"%s: floor ray at %s expected y=%.4f, hit %s" % [tag, local_point, point.y, hit.get("position")])
-		if on_floor:
-			owners[body] = true
-	check(owners.size() > 1, "%s: floor sweeps reach independent static bodies" % tag)
+		for post in stage.spread_points(rng, 24, stage.entry_posts(8)):
+			check(stage.contains(post), tag + ": wave post outside authored floor")
+		stage.free()
 
 
 ## The Blood Pit: the arena's ground is the arena's, and nothing here went near it.
@@ -386,7 +264,7 @@ func _check_pit() -> void:
 	stage.build("arena", 424242, 2)
 	await physics_frame
 	check(is_equal_approx(stage.radius, 31.0), "the pit is where it was (%.1f m)" % stage.radius)
-	check(stage._relief_sites.is_empty(), "and stands no raised ground")
+	check(stage.arena_layout == null, "and keeps its original ground")
 	check(stage.find_children("Relief_*", "", true, false).is_empty(),
 		"and draws none of it")
 	check(stage.find_child("PitPillars", true, false) != null, "and keeps its colonnade")

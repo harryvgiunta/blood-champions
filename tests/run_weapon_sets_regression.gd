@@ -3,6 +3,8 @@ extends SceneTree
 const Body = preload("res://scripts/warband/warband_body.gd")
 const Director = preload("res://scripts/roguelite/run_director.gd")
 const Rules = preload("res://scripts/ability_rules.gd")
+const Props = preload("res://scripts/roguelite/roguelite_props.gd")
+const QM = preload("res://scripts/warband/armory_quartermaster.gd")
 const FILES := ["user://run_sets_purse.json", "user://run_sets_band.json", "user://run_sets_meta.json"]
 var failures := 0
 var world
@@ -59,6 +61,7 @@ func execute() -> void:
 		if started.ok:
 			run = director.player_for(actor)
 			ranged_sets()
+			fixed_kit_stops()
 			melee_sets()
 			guest_sets()
 			director._close_run()
@@ -84,10 +87,33 @@ func ranged_sets() -> void:
 	check(shot.on_hit.get_bound_arguments()[0].id == "xbow_heavy", "flight keeps firing profile after TAB")
 	check(band.roster.active_weapon_set(merc) == 1, "run swap does not write campaign selection")
 
+func fixed_kit_stops() -> void:
+	var held: Array = run.weapon_ids.duplicate()
+	var offhands: Array = run.offhand_ids.duplicate()
+	var ledger = root.get_node("Roguelite")
+	ledger.award_keys(20)
+	var keys: int = ledger.keys
+	for stop in [6, 9, 16, 19]:
+		check(director.admin_goto_level(stop).ok, "enter trading stop %d" % stop)
+		check(not director._props.any(func(prop): return Props.prop_kind(prop) == "rack"),
+			"no weapon rack at trading stop %d" % stop)
+		actor.teleport_to(director.stage.reward_point(1, 4, 3.2), 0.0)
+		check(not QM.use(world.town, actor, "staff_fire").ok \
+			and not QM.use(world.town, actor, "sword_arming").ok,
+			"neither free nor locked weapons can replace the kit at stop %d" % stop)
+		world.town.forge_panel.open("rack")
+		check(not world.town.forge_panel.is_open(), "the removed rack cannot open a weapon menu")
+		var raised: int = run.active_set
+		world._swap_weapon_set()
+		check(run.active_set == 1 - raised, "TAB still raises the other carried set")
+		world._swap_weapon_set()
+		check(run.weapon_ids == held and run.offhand_ids == offhands and ledger.keys == keys,
+			"stops preserve both carried sets and spend no unlock keys")
+
 func melee_sets() -> void:
 	equip(0, "axe_makeshift", "shield_wood")
-	director.show_armory_hand(actor, "shield_wood")
-	check(run.active_set == 0 and actor.rig.shield_equipped, "nonweapon fit follows the actual fitted set")
+	director._show_worn_pair(run, band.roster.active_weapon_set(merc))
+	check(run.active_set == 0 and actor.rig.shield_equipped, "the fixture projects the actual fitted set")
 	director.swap_hands(actor)
 	band.stash.add("dagger_throwing")
 	var result: Dictionary = director._wear_hand(run, "melee", "dagger_throwing")
@@ -109,11 +135,11 @@ func melee_sets() -> void:
 	director._tick_throw_regen(0.46)
 	check(run.throw_charges == [2, 5], "stowed knife recharges on its own cadence")
 	run.wear_armor({"slot": "chest", "set": 2, "mods": ["broadhead"]})
-	director.show_armory_hand(actor, "shield_wood")
+	director._show_worn_pair(run, band.roster.active_weapon_set(merc))
 	director.refresh_runner_gear(actor)
 	check(run.active_set == 0 and run.throw_charges == [2, 5], "unchanged fit and gear refresh don't refill a throw")
 	equip(1, "axe_makeshift")
-	director.show_armory_hand(actor, "axe_makeshift")
+	director._show_worn_pair(run, band.roster.active_weapon_set(merc))
 	check(run.active_set == 1 and not actor.rig.shield_equipped and run.throw_charges == [2, 3],
 		"two identical axes retain distinct offhands and charge pools after rebind")
 	director.swap_hands(actor)
@@ -137,7 +163,7 @@ func guest_sets() -> void:
 	check(mirror.weapon_ids == run.weapon_ids and mirror.active_set == 0 and replica.rig.shield_equipped \
 		and mirror.throw_charges == [2, 3], "late seated guest wears the host set with its charges, regardless of peer key")
 	equip(1, "", "shield_wood")
-	director.show_armory_hand(actor, "shield_wood")
+	director._show_worn_pair(run, band.roster.active_weapon_set(merc))
 	guest.apply_event(director._hand_event(run, "rebind"))
 	check(mirror.active_set == 1 and mirror.active_profile().is_empty() and replica.rig.shield_equipped,
 		"guest rebind can raise a shield-only set (no weapon id to validate)")
@@ -159,7 +185,7 @@ func guest_sets() -> void:
 	check(mirror.active_set == 1 and replica.rig.shield_equipped, "portal falls back to shield-only set")
 	guest.swap_hands(replica)
 	check(mirror.active_set == 0 and not replica.rig.shield_equipped and mirror.active_weapon_id().is_empty(),
-		"a bare set can be raised and fitted without replacing the occupied set")
+		"a bare set can be raised without replacing the occupied set")
 	check(not replica.combat.start_block(Vector3.FORWARD), "two bare wrists cannot raise a guard")
 	mirror.unbind()
 	mirror.free()

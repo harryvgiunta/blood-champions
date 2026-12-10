@@ -48,7 +48,7 @@ class TimedField extends Field:
 			director._broadcast(_receipt("spawn", body))
 		var end := Time.get_ticks_usec()
 		var sample := {"seed": director.run_seed, "level": director.level,
-			"room": director.stage._cave.room_id, "prepare_us": ready_at - start,
+			"layout": director.stage.arena_layout.id, "prepare_us": ready_at - start,
 			"reserve_services_us": survey.service_us, "layout_us": layout_at - ready_at,
 			"mount_us": mount_us, "total_us": end - start,
 			"posts": posts.size(), "lanes": survey.lanes, "layout_seed": survey.layout_seed}
@@ -159,35 +159,55 @@ func ready(director: RunDirector, new_ground: bool = true) -> bool:
 					check(reserved.has(mob.get_instance_id()), "A readied actor was rebuilt at publication")
 	return is_instance_valid(director.stage)
 
-## Outside all timing spans: compare to the old exhaustive x-major search on
-## the actual room's rock/relief. The first point within a metre wins, even
-## if a later point is closer; past a metre only strictly closer points win.
-func exhaustive(room: CaveRoom, at: Vector2, taken: Array, gap: float) -> Vector2:
-	if room._clear_gap(at, taken, gap): return at
-	var best := at
-	var distance := INF
-	var x := room._inner.position.x
-	while x <= room._inner.end.x:
-		var z := room._inner.position.y
-		while z <= room._inner.end.y:
-			var p := Vector2(x, z)
-			if room._clear_gap(p, taken, gap) and p.distance_to(at) < distance:
-				best = p
-				distance = p.distance_to(at)
-				if distance <= 1.0: return best
-			z += 1.0
-		x += 1.0
-	return best
-
-func check_solver(room: CaveRoom) -> void:
-	var cell := room._inner.position + (room._party_line - room._inner.position).floor()
-	for at: Vector2 in [cell + Vector2(0.875, 0.125), cell + Vector2(0.5, 0.5), room._inner.end + Vector2.ONE]:
-		var taken := [at]
-		# Early return, a blocked disc with equidistant choices, multiple
-		# search radii, and the original fallback when no site is free.
-		for gap: float in [0.05, CaveRoom.PROP_GAP, 9.0, room._inner.size.length() * 2.0]:
-			check(room._settle_prop(at, taken, gap) == exhaustive(room, at, taken, gap),
-				"Reservation differs from original grid at %s gap %s" % [at, gap])
+## Inspect mounted supplies outside the timing span. A valid survey must
+## stand on the actual floor and leave the reward/portal approaches clear.
+func check_supplies(field: TimedField, director: RunDirector) -> void:
+	var stage := director.stage as RogueliteStage
+	var floors := stage.floor_bodies()
+	var space := stage.get_world_3d().direct_space_state
+	var kinds := {}
+	var held: Array[Vector3] = []
+	var fixture_ids: Array[int] = []
+	var exclusions: Array[RID] = []
+	for floor_body in floors:
+		exclusions.append(floor_body.get_rid())
+	for fixture in field._live.values():
+		var at: Vector3 = fixture.global_position
+		kinds[fixture.kind] = true
+		fixture_ids.append(fixture.get_instance_id())
+		var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.5, at - Vector3.UP * 0.5, 1)
+		var hit := space.intersect_ray(ray)
+		check(floors.has(hit.get("collider")) and absf(hit.position.y - at.y) < 0.08,
+			"Relic has no physical floor support at " + str(at))
+		for other in held:
+			check(Vector2(at.x - other.x, at.z - other.z).length() >= Posts.WALK_GAP - 0.01,
+				"Opening supplies overlap")
+		held.append(at)
+		var hull := CylinderShape3D.new()
+		hull.radius = 1.65
+		hull.height = 3.3
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = hull
+		query.collision_mask = 1
+		query.exclude = exclusions
+		query.transform.origin = at + Vector3.UP * hull.height * 0.5
+		check(space.intersect_shape(query, 1).is_empty(), "Relic intersects arena geometry")
+		var hub: Vector2 = field._survey.hub
+		var local_at := stage.to_local(at)
+		var flat := Vector2(local_at.x, local_at.z)
+		for slot in 3:
+			var gate := stage.to_local(stage.gate_point(slot, director.GATE_FAN, director.GATE_REACH))
+			var near := Geometry2D.get_closest_point_to_segment(flat, hub, Vector2(gate.x, gate.z))
+			check(flat.distance_to(near) >= 4.5 - 0.01, "Relic blocks a portal approach")
+	for kind in Posts.KINDS:
+		check(kinds.has(kind), "Opening survey omitted " + kind)
+	field.begin_floor()
+	await physics_frame
+	await physics_frame
+	var repeated: Array[int] = []
+	for fixture in field._live.values():
+		repeated.append(fixture.get_instance_id())
+	check(repeated == fixture_ids, "Duplicate floor opening redealt supplies")
 
 func _run() -> void:
 	for service in ["PlayerState", "Warband", "Roguelite"]:
@@ -221,7 +241,10 @@ func _run() -> void:
 		return
 	check(director.run_seed == RUN_SEED and director.level == 1 and director._roster.size() == 6,
 		"Duplicate press changed the opening roll")
-	for level in [2, 3]:
+	# Start at the final forest floor; the next two real paid gates exercise
+	# both the biome handoff and a fresh layout within the cave block.
+	check(director.admin_goto_level(10).get("ok", false), "Could not reach the forest boundary")
+	for level in [11, 12]:
 		await settle()
 		director._free_mobs()
 		director.queue_clear()
@@ -239,29 +262,27 @@ func _run() -> void:
 		await settle()
 		await process_frame
 		var old_stage_id: int = director.stage.get_instance_id()
-		if level == 2:
-			for file: String in [CaveKit.FORMATIONS, CaveKit.FLORA]:
-				var path := CaveKit.DIR + file
-				check(ResourceLoader.has_cached(path) or ResourceLoader.load_threaded_get_status(path) in
-						[ResourceLoader.THREAD_LOAD_IN_PROGRESS, ResourceLoader.THREAD_LOAD_LOADED],
-					"the displayed Hollow gate must start reading " + file + " before it is taken")
+		var previous_relics: Array[int] = []
+		for fixture in field._live.values():
+			previous_relics.append(fixture.get_instance_id())
 		director._take_portal(serial, hero)
-		if level == 2:
+		if level == 11:
 			check(director.is_preparing(), "Taking another biome needs a preparation")
 			# Competing press in the same input batch: the chosen contract wins.
 			for prop: Node3D in director._props:
-				if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == "arena":
+				if Props.prop_kind(prop) == "portal" and int(prop.get_meta("serial")) != serial:
 					director._take_portal(int(prop.get_meta("serial")), hero)
 					break
-		if not await ready(director, level == 2): break
+		if not await ready(director): break
 		await settle()
-		check((director.stage.get_instance_id() == old_stage_id) == (level == 3), "Incorrect chamber retention")
+		check(director.stage.get_instance_id() != old_stage_id, "Portal retained the previous arena")
+		for id in previous_relics:
+			check(not is_instance_id_valid(id), "Previous floor supply survived the portal")
 		var sample: Dictionary = field.samples.get(level, {})
-		check(sample.get("seed") == RUN_SEED and sample.get("room") == "rooted", "Wrong entry")
-		check(sample.get("posts", 0) == 12, "Missing rooted supplies")
+		check(sample.get("seed") == RUN_SEED and sample.get("layout") == director.stage.arena_layout.id, "Survey ran on the wrong floor")
 		check(sample.get("total_us", FRAME_US) < FRAME_US,
-			"Rooted relic survey alone consumed a full physics frame")
-		if level == 3: check_solver(director.stage._cave)
+			"Opening relic survey alone consumed a full physics frame")
+		await check_supplies(field, director)
 	# Retire an in-flight arena build, then start a different run without
 	# granting the old continuation a frame. It must never reclaim the lift.
 	if not failures:
@@ -271,7 +292,7 @@ func _run() -> void:
 		director.level_cleared = true
 		director._reveal_gates_if_ready()
 		for prop: Node3D in director._props:
-			if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == "arena":
+			if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == "caves":
 				hero.global_position = prop.global_position + Vector3.BACK
 				director.handle_request(1, {"t": "use", "serial": prop.get_meta("serial")})
 				break

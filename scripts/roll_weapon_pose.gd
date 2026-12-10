@@ -42,7 +42,7 @@ func matches(r: Node3D) -> bool:
 static func _main_piece(r: Node3D) -> Node3D:
 	if r._staff_shown():
 		return r.active_staff
-	return r.active_dagger if r.weapon == "dagger" else r.active_sword
+	return r.active_dagger if r.main_hand_kind == "dagger" else r.active_sword
 
 ## Advance a finite crossfade from the *last seated socket*. Interpolating
 ## each time from a fixed source can exchange quaternion hemispheres beneath

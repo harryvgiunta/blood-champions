@@ -1,10 +1,8 @@
 class_name TownForgePanel
 extends Control
-## The waygate's expedition board and the armory's ability book. In town,
-## weapons live on physical plinths; only a run's full field shop offers a
-## compact weapon list. A doorway cannot trade on another counter's behalf.
+## The waygate's expedition board and the town armory's ability book.
+## Weapons are fitted at the town's physical plinths, never during a run.
 
-const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityIndex = preload("res://scripts/roguelite/ability_index.gd")
 const State = preload("res://scripts/player_state.gd")
@@ -66,8 +64,7 @@ func _build() -> void:
 	nav.alignment = BoxContainer.ALIGNMENT_CENTER
 	nav.add_theme_constant_override("separation", 8)
 	column.add_child(nav)
-	for page in [["rack", "FIELD ARMORER"], ["abilities", "ABILITY BOOK"],
-			["portal", "START RUN"]]:
+	for page in [["abilities", "ABILITY BOOK"], ["portal", "START RUN"]]:
 		var page_button := Button.new()
 		page_button.text = str(page[1])
 		page_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -98,14 +95,11 @@ func _build() -> void:
 
 
 func open(next_mode: String = "portal") -> void:
-	var world = town.get("host") if is_instance_valid(town) else null
-	var run = world.get("roguelite") if is_instance_valid(world) else null
-	var field: bool = is_instance_valid(run) and run.is_running() and run.shop_level and not run.market_level
-	if next_mode == "rack" and not field:
+	if not _pages.has(next_mode):
 		return
 	mode = next_mode
 	for page: String in _pages:
-		_pages[page].visible = (page in ["rack", "abilities"]) if field else page == mode
+		_pages[page].visible = page == mode
 	visible = true
 	_message.text = ""
 	_refresh()
@@ -147,10 +141,6 @@ func _refresh() -> void:
 			_frame.configure("The Ability Book", "scroll")
 			_subtitle.text = "Find skills in ability chests. Equip them on a fighter whose weapon fits."
 			_ability_rows()
-		_:
-			_frame.configure("The Field Armorer", "blade")
-			_subtitle.text = "%d banked keys  ·  Choosing a weapon replaces the one in hand. TAB swaps sets." % int(meta.keys)
-			_rack_rows(meta)
 
 
 func _row(text: String, colour: Color, height: float = 26.0) -> Label:
@@ -178,98 +168,7 @@ func _button(text: String, colour: Color, callback: Callable, disabled: bool = f
 	return button
 
 
-func _input(event: InputEvent) -> void:
-	if visible and mode == "rack" and event is InputEventKey and event.keycode == KEY_TAB and event.pressed and not event.echo:
-		get_viewport().set_input_as_handled()
-		_swap_rack_set()
-
-
-func _swap_rack_set() -> void:
-	var world = town.host
-	var actor = world.controller.active_body()
-	if world.roguelite.at_field_armorer(actor):
-		world.roguelite.swap_hands(actor)
-		_refresh()
-
-
-func _rack_rows(meta) -> void:
-	var context := _ability_context()
-	var run = town.host.roguelite.run_of_merc(int(context.get("merc", -1)))
-	if run == null:
-		_row("No body stands on the rack ground.", MUTED, 28)
-		return
-	var pair: Array = run.weapon_ids
-	var raised := int(run.active_set)
-	_row("BODY  ·  %s" % str(context["name"]), BRASS, 26)
-	for index in pair.size():
-		var label: String = context.warband.roster.hand_pair_label(pair[index], run.offhand_ids[index])
-		if index == raised:
-			_row("IN HAND  ·  SET %d  ·  %s" % [index + 1, label], BRASS, 24)
-		else:
-			_button("Raise Set %d  ·  %s  [TAB]" % [index + 1, label], INK, _swap_rack_set)
-	_row("THE RANGED RACK", MUTED, 24)
-	for id in Weapons.ids_for_slot(Weapons.RANGED):
-		_rack_row(meta, Weapons.RANGED, str(id), pair[raised])
-	_row("THE MELEE RACK", MUTED, 24)
-	for id in Weapons.ids_for_slot(Weapons.MELEE):
-		_rack_row(meta, Weapons.MELEE, str(id), pair[raised])
-
-
-## One piece on the rack: open and equipped, open, or locked with its price. The
-## locked rows are buttons too - that is the whole unlock.
-func _rack_row(meta, slot: String, weapon_id: String, equipped_id: String) -> void:
-	var weapon: Dictionary = Weapons.get_weapon(weapon_id)
-	var weapon_name := str(weapon.get("name", weapon_id))
-	var archetype := str(weapon.get("archetype", ""))
-	var open: bool = bool(meta.is_unlocked(weapon_id))
-	if weapon_id == equipped_id:
-		_row("  %s  ·  %s   [IN HAND]" % [weapon_name, archetype], GOOD, 30)
-		return
-	if open:
-		_button("  %s  ·  %s" % [weapon_name, archetype], INK,
-			_bind.bind(slot, weapon_id))
-	else:
-		var price: int = int(meta.unlock_cost_of(weapon_id))
-		var affordable: bool = int(meta.keys) >= price
-		_button("  %s  ·  %s   [LOCKED  ·  %d KEYS]" % [weapon_name, archetype, price],
-			BRASS if affordable else LOCKED, _unlock_and_bind.bind(slot, weapon_id))
-
-
-## The same transaction decides both a row's price and whether it can be worn.
-func _unlock_and_bind(slot: String, weapon_id: String) -> void:
-	_bind(slot, weapon_id)
-
-
-## Re-check the field stand on every press: a panel left open after the body
-## moved is not an armory. Guest purchases use the session's personal receipt.
-func _bind(slot: String, weapon_id: String) -> void:
-	var world = town.host if town != null else null
-	var actor = world.controller.active_body() if world != null and world.controller != null else null
-	var result := {"ok": false, "message": "Approach the field armorer."}
-	if Weapons.slot_of(weapon_id) == slot and world != null and world.roguelite != null \
-			and world.roguelite.at_field_armorer(actor):
-		if world.warband.lent:
-			var session = world.flow.session if world.flow != null else null
-			if session != null and session.armory_use(actor, "field_armory_item:" + weapon_id):
-				result = {"ok": true, "message": "Waiting for the host."}
-		else:
-			result = preload("res://scripts/warband/armory_quartermaster.gd").use(town, actor, weapon_id)
-	_say(str(result.get("message", "")), bool(result.get("ok", false)))
-	_refresh()
-
-
-func field_reply(message: String, ok: bool) -> void:
-	if visible and mode == "rack":
-		_say(message, ok)
-		_refresh()
-
-
-func _say(text: String, good: bool) -> void:
-	_message.text = text
-	_message.add_theme_color_override("font_color", GOOD if good else BLOOD)
-
-
-## The body whose hands decide what can be equipped. The rack is opened from the
+## The body whose hands decide what can be equipped. The book is opened from the
 ## square, so the controlled mercenary is the one the page works; a lent warband
 ## goes through the same state verbs and sends the equip to its host.
 func _ability_context() -> Dictionary:
@@ -298,7 +197,7 @@ func _ability_context() -> Dictionary:
 func _ability_rows() -> void:
 	var context := _ability_context()
 	if context.is_empty():
-		_row("No body stands on the rack ground.", MUTED, 28)
+		_row("No fighter selected.", MUTED, 28)
 		return
 	var warband = context["warband"]
 	var merc := int(context["merc"])
@@ -323,9 +222,9 @@ func _ability_rows() -> void:
 	var index := AbilityIndex.counts()
 	_row("%d active skills in this book  ·  %d ability upgrades live in the pool, not here." % [
 		int(index.active), int(index.live_upgrade)], MUTED, 28)
-	_row("An ABILITY chest stands three skills and keeps one; the first chest of "
-		+ "every island is one. A skill is the run's: the island takes it back when "
-		+ "the band leaves, and no key buys one.", MUTED, 28)
+	_row("An ABILITY chest offers up to three skills for your carried weapon sets. "
+		+ "Each island opens with one while usable skills remain. Skills last for "
+		+ "this run only, and no key buys one.", MUTED, 28)
 	var op: Array[String] = warband.run_skill_ids(merc)
 	if op.is_empty():
 		_row("No skill is open: nothing but the family starters, and the island holds "

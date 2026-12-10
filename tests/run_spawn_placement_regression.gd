@@ -126,19 +126,17 @@ func check_floor(run: RunDirector) -> void:
 			tag + ": exhausted floor issued an unchecked post")
 		check_retry(run, stage)
 		return
-	# Direct negative control against the emitted collider, not the placement
-	# index. Even a centre just outside the bark/stone would catch a boss's rim.
-	var solid_path := "WoodSolids" if tag == "wilderness" else "Dressing/CaveChamber/Room/RockSolids"
-	var solids := stage.get_node(solid_path)
-	var interior := 0
-	for holder: CollisionShape3D in solids.find_children("*", "CollisionShape3D", true, false):
-		if not holder.shape is CylinderShape3D: continue
-		var centre3 := stage.to_local(holder.global_position)
-		var edge := Vector2(centre3.x + (holder.shape as CylinderShape3D).radius + 0.95, centre3.z)
-		if not stage.crowd_box(2.0).has_point(edge): continue
-		interior += 1
-		check(not stage.crowd_ground(edge, 2.0), "%s: boss allowed against %s" % [tag, holder.get_path()])
-	check(interior > 0, tag + ": no interior trunks/formations exercised")
+	# Negative control against a rendered boundary face, not the placement
+	# index: a ranked capsule touching solid geometry may never be posted there.
+	var exercised := 0
+	for mesh: MeshInstance3D in stage.arena_layout.model.find_children("Boundary*", "MeshInstance3D", true, false):
+		var faces := mesh.mesh.get_faces()
+		if faces.size() < 3: continue
+		var point := stage.to_local(mesh.to_global((faces[0] + faces[1] + faces[2]) / 3.0))
+		var edge := Vector2(point.x, point.z)
+		check(not stage.crowd_ground(edge, 2.0), "%s: boss allowed against rendered boundary %s" % [tag, point])
+		exercised += 1
+	check(exercised > 0, tag + ": no physical boundary exercised")
 
 
 func check_retry(run: RunDirector, stage: RogueliteStage) -> void:

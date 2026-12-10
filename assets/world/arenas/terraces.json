@@ -1,0 +1,579 @@
+{
+  "schema": 1,
+  "id": "terraces",
+  "blender": {
+    "version": "5.1.2",
+    "seed": 71004
+  },
+  "units": "meters",
+  "up_axis": "Y",
+  "glb": {
+    "file": "terraces.glb",
+    "sha256": "128e4510ad06ba4cb4e492bdc16314d562f4fceb06d695a838b51ce9d3b3e5f0"
+  },
+  "markers": {
+    "Entry": [
+      0,
+      2,
+      31
+    ],
+    "Reward": [
+      0,
+      -2,
+      0
+    ],
+    "Gate0": [
+      -7,
+      2,
+      -31
+    ],
+    "Gate1": [
+      0,
+      2,
+      -31
+    ],
+    "Gate2": [
+      7,
+      2,
+      -31
+    ],
+    "Safe": [
+      0,
+      0,
+      19
+    ]
+  },
+  "boundary_points": [
+    [
+      35.0,
+      2.0,
+      14.497475
+    ],
+    [
+      35.0,
+      2.0,
+      7.248737
+    ],
+    [
+      35.0,
+      2.0,
+      -0.0
+    ],
+    [
+      35.0,
+      2.0,
+      -7.248737
+    ],
+    [
+      35.0,
+      2.0,
+      -14.497475
+    ],
+    [
+      29.874369,
+      2.0,
+      -19.623106
+    ],
+    [
+      24.748737,
+      2.0,
+      -24.748737
+    ],
+    [
+      19.623106,
+      2.0,
+      -29.874369
+    ],
+    [
+      14.497475,
+      2.0,
+      -35.0
+    ],
+    [
+      7.248737,
+      2.0,
+      -35.0
+    ],
+    [
+      0.0,
+      2.0,
+      -35.0
+    ],
+    [
+      -7.248737,
+      2.0,
+      -35.0
+    ],
+    [
+      -14.497475,
+      2.0,
+      -35.0
+    ],
+    [
+      -19.623106,
+      2.0,
+      -29.874369
+    ],
+    [
+      -24.748737,
+      2.0,
+      -24.748737
+    ],
+    [
+      -29.874369,
+      2.0,
+      -19.623106
+    ],
+    [
+      -35.0,
+      2.0,
+      -14.497475
+    ],
+    [
+      -35.0,
+      2.0,
+      -7.248737
+    ],
+    [
+      -35.0,
+      2.0,
+      -0.0
+    ],
+    [
+      -35.0,
+      2.0,
+      7.248737
+    ],
+    [
+      -35.0,
+      2.0,
+      14.497475
+    ],
+    [
+      -29.874369,
+      2.0,
+      19.623106
+    ],
+    [
+      -24.748737,
+      2.0,
+      24.748737
+    ],
+    [
+      -19.623106,
+      2.0,
+      29.874369
+    ],
+    [
+      -14.497475,
+      2.0,
+      35.0
+    ],
+    [
+      -7.248737,
+      2.0,
+      35.0
+    ],
+    [
+      0.0,
+      2.0,
+      35.0
+    ],
+    [
+      7.248737,
+      2.0,
+      35.0
+    ],
+    [
+      14.497475,
+      2.0,
+      35.0
+    ],
+    [
+      19.623106,
+      2.0,
+      29.874369
+    ],
+    [
+      24.748737,
+      2.0,
+      24.748737
+    ],
+    [
+      29.874369,
+      2.0,
+      19.623106
+    ]
+  ],
+  "dressing_points": [
+    [
+      35.883999,
+      7.2713,
+      14.863639
+    ],
+    [
+      35.883999,
+      7.460143,
+      7.248737
+    ],
+    [
+      35.883999,
+      7.563092,
+      -0.0
+    ],
+    [
+      35.883999,
+      7.787465,
+      -7.248737
+    ],
+    [
+      35.883999,
+      7.625101,
+      -14.863639
+    ],
+    [
+      30.499451,
+      8.034848,
+      -20.248188
+    ],
+    [
+      25.373819,
+      6.934836,
+      -25.373819
+    ],
+    [
+      20.248188,
+      7.444151,
+      -30.499451
+    ],
+    [
+      14.863639,
+      7.167372,
+      -35.883999
+    ],
+    [
+      7.248737,
+      8.190284,
+      -35.883999
+    ],
+    [
+      0.0,
+      7.075945,
+      -35.883999
+    ],
+    [
+      -7.248737,
+      7.89965,
+      -35.883999
+    ],
+    [
+      -14.863639,
+      6.941003,
+      -35.883999
+    ],
+    [
+      -20.248188,
+      8.39682,
+      -30.499451
+    ],
+    [
+      -25.373819,
+      7.472321,
+      -25.373819
+    ],
+    [
+      -30.499451,
+      8.089153,
+      -20.248188
+    ],
+    [
+      -35.883999,
+      7.687871,
+      -14.863639
+    ],
+    [
+      -35.883999,
+      7.679054,
+      -7.248737
+    ],
+    [
+      -35.883999,
+      6.980265,
+      -0.0
+    ],
+    [
+      -35.883999,
+      8.126785,
+      7.248737
+    ],
+    [
+      -35.883999,
+      6.849108,
+      14.863639
+    ],
+    [
+      -30.499451,
+      7.915814,
+      20.248188
+    ],
+    [
+      -25.373819,
+      7.412485,
+      25.373819
+    ],
+    [
+      -20.248188,
+      8.108395,
+      30.499451
+    ],
+    [
+      -14.863639,
+      6.977901,
+      35.883999
+    ],
+    [
+      -7.248737,
+      7.565268,
+      35.883999
+    ],
+    [
+      0.0,
+      6.822881,
+      35.883999
+    ],
+    [
+      7.248737,
+      7.814884,
+      35.883999
+    ],
+    [
+      14.863639,
+      7.154089,
+      35.883999
+    ],
+    [
+      20.248188,
+      7.590396,
+      30.499451
+    ],
+    [
+      25.373819,
+      7.334053,
+      25.373819
+    ],
+    [
+      30.499451,
+      7.777357,
+      20.248188
+    ]
+  ],
+  "navigation_test_points": [
+    [
+      0,
+      -2,
+      0
+    ],
+    [
+      8,
+      -2,
+      0
+    ],
+    [
+      13,
+      -1,
+      0
+    ],
+    [
+      19,
+      0,
+      0
+    ],
+    [
+      -13,
+      -1,
+      0
+    ],
+    [
+      -19,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      -19
+    ],
+    [
+      0,
+      1,
+      -26
+    ],
+    [
+      0,
+      0,
+      19
+    ],
+    [
+      0,
+      1,
+      26
+    ],
+    [
+      0,
+      2,
+      31
+    ],
+    [
+      -31,
+      2,
+      0
+    ],
+    [
+      31,
+      2,
+      0
+    ],
+    [
+      0,
+      2,
+      -31
+    ]
+  ],
+  "geometry": {
+    "meshes": 5,
+    "vertices": 9035,
+    "triangles": 5392,
+    "materials": 2,
+    "embedded_images": 4,
+    "bounds": {
+      "min": [
+        -39.0,
+        -4.0,
+        -39.0
+      ],
+      "max": [
+        39.0,
+        25.200000762939453,
+        39.0
+      ]
+    },
+    "exported_uv_max_relative_edge_error": 7.290176548435667e-06,
+    "accessors_validated": 26,
+    "source_meshes": [
+      {
+        "name": "FloorPitRingsAndRamps",
+        "vertices": 1101,
+        "triangles": 1664,
+        "closed_solid": false
+      },
+      {
+        "name": "CoverTerraceRockRisers",
+        "vertices": 416,
+        "triangles": 400,
+        "closed_solid": false
+      },
+      {
+        "name": "BoundaryRim",
+        "vertices": 768,
+        "triangles": 1536,
+        "closed_solid": true
+      },
+      {
+        "name": "RoofFracturedVault",
+        "vertices": 514,
+        "triangles": 1024,
+        "closed_solid": true
+      },
+      {
+        "name": "RoofEnclosure",
+        "vertices": 384,
+        "triangles": 768,
+        "closed_solid": true
+      }
+    ],
+    "floor_max_slope_degrees": 18.43495537805079,
+    "floor_connected_components": 1,
+    "placement_evidence": {
+      "floor_probe_count": 117,
+      "reward_clear_radius_m": 8,
+      "entry_clear_line_m": 14,
+      "gate_obstacle_clearance_m": 3,
+      "navigation_points_checked": 14
+    },
+    "floor_surface": "Intentional connected open walkable surface; static trimesh collision required",
+    "boundary_min_height_m": 4.68
+  },
+  "uv": {
+    "repeats_per_meter": 0.25,
+    "rock_max_relative_edge_error": 7.290176548435667e-06,
+    "floor_max_relative_edge_error": 7.629397441588637e-07,
+    "zero_area_triangles": 0,
+    "floor_charts": "Continuous metric planar charts, seams only at slope creases",
+    "rock_charts": "Orthonormal per-face metric flattening"
+  },
+  "source": {
+    "scripts": [
+      {
+        "file": "tools/arena_mesh.py",
+        "sha256": "a541d05ca8bd0233e24dfd70e685f480625a58b3b7a7ac867286ad31a2ffa6c5"
+      },
+      {
+        "file": "tools/arena_terraces.py",
+        "sha256": "2a791446b1538f8aa46fe50eb9267d0e517d5108713bc2bd479ee23aaa14e0a2"
+      }
+    ],
+    "textures": [
+      {
+        "file": "assets/world/textures/terrain_dirt.png",
+        "sha256": "2a770a6851e5a663e6be8b3ac0d65c4a84c4a0463a174bdea986997e582479a6"
+      },
+      {
+        "file": "assets/world/textures/terrain_dirt_n.png",
+        "sha256": "2ec106861009e0189b481aed73af29467c5dffd46bbebd4896934f4e00cec187"
+      },
+      {
+        "file": "assets/world/textures/granite.png",
+        "sha256": "c95320162ab2dabbb212e2eb0c4eaca58a142a337a889a0aac1c014da9c59da1"
+      },
+      {
+        "file": "assets/world/textures/granite_n.png",
+        "sha256": "ae89635ea31bb93502d6a858a38145dc313bb7dbf8792c2bb259d20998c27735"
+      }
+    ],
+    "license": "CC BY-NC-SA 4.0",
+    "provenance": "Original geometry authored for Blood Champions through the included deterministic Blender scripts. Existing repository procedural terrain_dirt and granite textures reused unchanged; no external models or texture downloads."
+  },
+  "layout": {
+    "footprint": "octagonal three-tier court",
+    "floor_span_m": [
+      70,
+      70
+    ],
+    "tier_heights_m": [
+      -2,
+      0,
+      2
+    ],
+    "tier_apothems_m": [
+      [
+        0,
+        10
+      ],
+      [
+        16,
+        23
+      ],
+      [
+        29,
+        35
+      ]
+    ],
+    "ramp_run_m": 6,
+    "inner_ramp_min_width_m": 8.284271,
+    "outer_ramp_min_width_m": 19.053824,
+    "inner_ramps": "east and west",
+    "outer_ramps": "north and south",
+    "reward_clear_radius_m": 8,
+    "entry_clear_line_m": 14
+  }
+}

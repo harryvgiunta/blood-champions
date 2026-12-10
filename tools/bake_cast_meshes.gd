@@ -7,14 +7,12 @@ const OUT := "res://assets/vfx/cast_meshes.res"
 const Disciplines = preload("res://tools/bake_cast_disciplines.gd")
 const Weapons = preload("res://tools/bake_cast_weapons.gd")
 const Staff = preload("res://tools/bake_cast_staff.gd")
-const Procs = preload("res://tools/bake_cast_procs.gd")
 
 func _initialize() -> void:
 	var pages := {}
 	Disciplines.bake(pages)
 	Weapons.bake(pages)
 	Staff.bake(pages)
-	Procs.bake(pages)
 	pages.sort()
 	var vertices := 0
 	var i := 0

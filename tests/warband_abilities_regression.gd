@@ -15,6 +15,7 @@ const CameraRig = preload("res://scripts/warband/possession_camera.gd")
 const Director = preload("res://scripts/roguelite/run_director.gd")
 const RunPlayerScript = preload("res://scripts/roguelite/run_player.gd")
 const Ink = preload("res://scripts/vfx/action_ink.gd")
+const Ember = preload("res://scripts/vfx/schools/ember_mantle.gd")
 
 ## Replace only the socket. Exercise the real sender, director dispatch and
 ## receiver. Drive pose snapshots separately from solved flight/contact receipts.
@@ -461,15 +462,15 @@ func _check_ability_node(world: Node3D, actor, controller) -> void:
 	actor.combat.grounded = true
 	check(not bool(actor.try_ability(0).get("ok", true)), "the stock bow's key starts nothing")
 
-	# Equipped, the same bow fires the Barrage: the whole fan leaves on the press
-	# itself - no draw, no nock, no wind-up to wait for.
+	# Equipped, the same bow fires the Barrage: six rapid sequential shafts.
 	actor.rig.set_ability_loadout(["barrage"])
 	check(str(AbilityRules.definition_for(actor.rig, 0).get("id", "")) == "barrage",
 		"the equipped shortbow grants the Barrage")
 	var outcome: Dictionary = actor.try_ability(0)
 	check(bool(outcome.get("ok", false)), "the Barrage starts")
+	actor.ability.advance(0.85)
 	check(abilities.missiles().size() == 6,
-		"the whole barrage leaves on the press, got %d" % abilities.missiles().size())
+		"the barrage releases six sequential arrows, got %d" % abilities.missiles().size())
 
 	# A body that does not own the simulation must not spawn a second one, even
 	# if its runner is still holding the skill.
@@ -818,6 +819,15 @@ func _page(parent: Node, id: String, event: String) -> MeshInstance3D:
 	return null if found.is_empty() else found[0]
 
 
+func _ember_vest(parent: Node) -> MeshInstance3D:
+	for child in parent.find_children("*", "MeshInstance3D", true, false):
+		var mesh := child as MeshInstance3D
+		var paint := mesh.material_override as ShaderMaterial
+		if mesh.is_visible_in_tree() and not mesh.is_queued_for_deletion() and paint != null and paint.shader == Ember.ENAMEL:
+			return mesh
+	return null
+
+
 func _check_staff_wire(world: Node3D) -> void:
 	var start := Vector3(18, 0, 0)
 	var rendered := DisplayServer.get_name() != "headless"
@@ -959,12 +969,16 @@ func _check_staff_wire(world: Node3D) -> void:
 			"the engraving terminates on the wall beyond the unwounded guest victim")
 		# Material age is measured from *this wall contact*. Drawing a frame
 		# must not advance the physics line, damage clock or another cast.
+		var solved_origin := ray.beam_origin
+		var solved_tip := ray.beam_hit
 		ray._process(0.12)
 		ray._process(0.08)
 		if is_instance_valid(spall):
 			var weld := spall.get_active_material(0) as ShaderMaterial
 			check(float(weld.get_shader_parameter(&"wall_age")) >= 0.12 - 0.0001,
 				"the guest weld heats while that wall is under the ray")
+		check(ray.beam_origin == solved_origin and ray.beam_hit == solved_tip and victim.health == before and wound_calls[0] == 0,
+			"optical heating does not advance the solved line or spend damage")
 		var old: Vector3 = ray.beam_direction
 		replica.combat.aim_point = ray.beam_origin + Vector3.RIGHT * 10.0
 		ray._physics_process(1.0 / 60.0)
@@ -1022,7 +1036,7 @@ func _check_staff_wire(world: Node3D) -> void:
 	caster.ability.advance(0.32)
 	var ward_release := wire.last_beat("release")
 	wire.deliver()
-	check(not ward_release.is_empty() and guest_activations[0] == 0 and (not rendered or _page(guest, "ember_ward", "ward") != null) and caster.ward_seconds > 0.0
+	check(not ward_release.is_empty() and guest_activations[0] == 0 and (not rendered or _ember_vest(guest) != null) and caster.ward_seconds > 0.0
 		and replica.ward_seconds == 0.0 and not replica.ability.active,
 		"Ember Ward draws its release without starting a second ward or animation")
 	for node in [host, guest, victim, wall, eye]:

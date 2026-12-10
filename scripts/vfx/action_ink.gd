@@ -23,7 +23,10 @@ static func pages(id: String, event: String, index := -1) -> Array:
 	if index >= 0:
 		var numbered := "%s:%d" % [event,index]
 		if stages.has(numbered): return stages[numbered]
-	return stages.get(event,_empty)
+	if stages.has(event): return stages[event]
+	if index > 0 and id == "barrage" and event == "shot":
+		return stages.get("shot:0",_empty)
+	return _empty
 
 static func has_event(id: String, event: String, index := -1) -> bool:
 	return not pages(id,event,index).is_empty()

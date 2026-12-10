@@ -293,8 +293,8 @@ var _changing_kit := false
 var armor_pieces := {"head":ArmorData.NONE, "chest":ArmorData.NONE, "hands":ArmorData.NONE,
 	"legs":ArmorData.NONE, "feet":ArmorData.NONE}
 var weapon := "bow"
-## The paperdoll main-hand category. Empty hands cannot be dual-wielded; a bow
-## or dagger may still hand the session back to the selected one-handed sword.
+## The primary category stays sword or dagger while `weapon` is dual.
+## Session mode changes still choose whether that primary is drawn.
 var main_hand_kind := "sword"
 var phase := "READY"
 var draw_amount := 0.0
@@ -528,6 +528,7 @@ var _player: AnimationPlayer
 var _bows: Array[Bow] = []
 var _swords: Array[Node3D] = []
 var _off_swords: Array[Node3D] = []
+var _off_dagger: Node3D
 var _staffs: Array[Node3D] = []
 var _focus_items: Dictionary = {}
 var _armor_meshes: Dictionary = {}
@@ -836,10 +837,8 @@ func _ready() -> void:
 	active_sword = _swords[sword_index]
 	active_dagger = dagger
 	_build_weapon_visuals()
-	active_off_weapon = active_dagger
+	active_off_weapon = _off_weapon_mesh()
 	active_staff = _staffs[0]
-	if off_weapon_active and off_weapon_kind != "dagger":
-		active_off_weapon = _off_weapon_mesh()
 	if staff_active:
 		active_staff = _staffs[staff_index]
 	if focus_active:
@@ -1518,15 +1517,6 @@ func _update_consumable_props() -> void:
 	prop.global_transform = Transform3D(socket.basis * Basis(Vector3.RIGHT,PI*0.5),socket.origin)
 
 func _build_weapon_visuals() -> void:
-	# Off-hand 1H swords are separate meshes from the main-hand set so both
-	# hands can show the same sword size at once.
-	for index in 2:
-		var off := Sword.new()
-		off.sword_kind = index
-		off.blade_length = float(SWORD_DATA[index].length)
-		add_child(off)
-		off.visible = false
-		_off_swords.append(off)
 	for index in STAFF_DATA.size():
 		_ensure_staff(index)
 	for kind in ["tome", "skull", "skull_life", "skull_death"]:
@@ -1651,11 +1641,12 @@ func set_dagger_index(index: int) -> void:
 	_sync_dagger_model()
 
 func _sync_dagger_model() -> void:
-	if active_dagger == null:
-		return
-	var index := off_weapon_index if weapon == "dual" and off_weapon_kind == "dagger" else dagger_index
-	active_dagger.blade_length = float(dagger_profile(index).length)
-	active_dagger.set_dagger_kind(index)
+	if active_dagger != null:
+		active_dagger.blade_length = float(dagger_profile(dagger_index).length)
+		active_dagger.set_dagger_kind(dagger_index)
+	if _off_dagger != null and off_weapon_kind == "dagger":
+		_off_dagger.blade_length = float(dagger_profile(off_weapon_index).length)
+		_off_dagger.set_dagger_kind(off_weapon_index)
 
 
 ## The piece builders the sparse rig uses on demand: the same construction
@@ -1718,7 +1709,7 @@ func set_blade_skins(sword_family: String) -> void:
 func _fit_held_blade_skins() -> void:
 	if not _built or _changing_kit:
 		return
-	if weapon in ["sword", "dual"] and sword_index == 0 and not _staff_shown():
+	if main_hand_kind == "sword" and sword_index == 0 and not _staff_shown():
 		_set_blade_skin(active_sword, sword_skin)
 	if weapon == "dual" and off_weapon_active and off_weapon_kind == "sword" and off_weapon_index == 0:
 		_set_blade_skin(active_off_weapon, "makeshift" if held_off_id == "sword_makeshift" else "")
@@ -1841,8 +1832,6 @@ func apply_loadout(loadout: Dictionary) -> void:
 		set_off_weapon(str(off_weapon.get("kind","")),int(off_weapon.get("index",0)),true)
 	if shield_on:
 		set_shield_variant(shield_variant_for(off_id))
-	var dual_ready := sword_value <= 1 and staff_value < 0 and not focus_active \
-		and off_weapon_active and off_weapon_kind in ["dagger","sword"]
 	match mode:
 		"bow":
 			set_weapon("bow")
@@ -1850,9 +1839,11 @@ func apply_loadout(loadout: Dictionary) -> void:
 		"dagger":
 			set_weapon("dagger")
 			set_sword(0)
+			if _dual_ready():
+				set_weapon("dual")
 		"sword":
 			set_weapon("sword")
-			if dual_ready:
+			if staff_value < 0 and _dual_ready():
 				set_weapon("dual")
 		"dual":
 			set_weapon("sword")
@@ -1897,13 +1888,14 @@ func set_off_weapon(kind: String, index: int, active: bool) -> void:
 	if weapon == "dual" and (not active or kind != off_weapon_kind or index != off_weapon_index):
 		_capture_blade_swap()
 	off_weapon_kind = kind if kind in ["dagger","sword"] else ""
-	off_weapon_index = clampi(index,0,1)
-	off_weapon_active = active and not off_weapon_kind.is_empty()
+	off_weapon_index = clampi(index, 0, (SWORD_DATA.size() if kind == "sword" else DAGGER_DATA.size()) - 1)
+	off_weapon_active = active and not off_weapon_kind.is_empty() \
+		and not bool(_off_profile().get("two_handed", false))
 	active_off_weapon = _off_weapon_mesh()
 	_sync_dagger_model()
 	if weapon == "dual" and not _dual_ready():
 		_clear_melee()
-		weapon = "sword"
+		weapon = main_hand_kind
 		_sync_primary_hand()
 	if not _built:
 		return
@@ -1921,7 +1913,7 @@ func set_off_focus(kind: String, index: int, active: bool) -> void:
 	active_focus = _focus_items.get(focus_kind,null) if focus_active else null
 	if focus_active and weapon == "dual":
 		_clear_melee()
-		weapon = "sword"
+		weapon = main_hand_kind
 		_sync_primary_hand()
 	if not _built:
 		return
@@ -1955,15 +1947,22 @@ func _off_weapon_mesh() -> Node3D:
 	if not off_weapon_active:
 		return null
 	if off_weapon_kind == "sword":
-		return _off_swords[off_weapon_index] if _off_swords.size() > off_weapon_index else null
+		if _off_swords.size() < SWORD_DATA.size():
+			_off_swords.resize(SWORD_DATA.size())
+		if _off_swords[off_weapon_index] == null:
+			_off_swords[off_weapon_index] = _make_sword(off_weapon_index)
+		return _off_swords[off_weapon_index]
 	if off_weapon_kind == "dagger":
-		return active_dagger
+		if _off_dagger == null:
+			_off_dagger = _make_dagger(off_weapon_index)
+		return _off_dagger
 	return null
 
 func _dual_ready() -> bool:
-	return main_hand_kind != "none" and not swings_two_handed() and staff_active == false \
+	return (main_hand_kind == "dagger" or (main_hand_kind == "sword" \
+		and not bool(SWORD_DATA[sword_index].two_handed))) and not staff_active \
 		and not focus_active and not shield_equipped \
-		and off_weapon_active and off_weapon_kind in ["dagger","sword"]
+		and off_weapon_active and off_weapon_kind in ["dagger", "sword"]
 
 func _staff_shown() -> bool:
 	return staff_active and weapon == "sword"
@@ -1979,7 +1978,7 @@ func _off_profile() -> Dictionary:
 func profile_for_hand(hand: String) -> Dictionary:
 	if hand == "left":
 		return _off_profile()
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		return dagger_profile(dagger_index)
 	return SWORD_DATA[sword_index]
 
@@ -2009,7 +2008,7 @@ func _sync_weapon_visibility() -> void:
 	for i in _swords.size():
 		if _swords[i] == null:
 			continue
-		_swords[i].visible = weapon in ["sword","dual"] and i == sword_index and not hidden and not staff_shown and not consuming
+		_swords[i].visible = weapon in ["sword", "dual"] and main_hand_kind == "sword" and i == sword_index and not hidden and not staff_shown and not consuming
 	for i in _bows.size():
 		if _bows[i] == null:
 			continue
@@ -2019,8 +2018,9 @@ func _sync_weapon_visibility() -> void:
 			continue
 		_staffs[i].visible = staff_shown and i == staff_index and not hidden and not consuming
 	if active_dagger != null:
-		active_dagger.visible = ((weapon == "dagger" and not hidden) \
-			or (left_shown and off_weapon_kind == "dagger")) and not consuming
+		active_dagger.visible = main_hand_kind == "dagger" and not hidden and not consuming
+	if _off_dagger != null:
+		_off_dagger.visible = left_shown and off_weapon_kind == "dagger" and not consuming
 	for i in _off_swords.size():
 		if _off_swords[i] == null:
 			continue
@@ -2048,7 +2048,7 @@ func blood_weapon_anchor(hand: String = "") -> Node3D:
 	if weapon == "dual" and hand == "left":
 		return active_off_weapon if is_instance_valid(active_off_weapon) \
 			and active_off_weapon.visible else null
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		return active_dagger if is_instance_valid(active_dagger) \
 			and active_dagger.visible else null
 	if weapon in ["sword","dual"]:
@@ -2203,8 +2203,8 @@ func armor_reduction(headshot: bool = false) -> float:
 ## True when the held blade needs both hands. Read off the profile, never off the
 ## index: the makeshift tier puts one-handed pieces at 3 and a two-hander at 4.
 func swings_two_handed() -> bool:
-	return weapon in ["sword", "dual"] and bool(SWORD_DATA[clampi(sword_index, 0,
-		SWORD_DATA.size() - 1)].get("two_handed", false))
+	return weapon in ["sword", "dual"] and main_hand_kind == "sword" \
+		and bool(SWORD_DATA[clampi(sword_index, 0, SWORD_DATA.size() - 1)].get("two_handed", false))
 
 func can_equip_shield() -> bool:
 	# A free main hand needs no weapon to carry a shield. A bow, two-hander,
@@ -2295,7 +2295,7 @@ func _sync_primary_hand() -> void:
 		_phase_time = 0.0
 
 func _duration_for(hand: String, variant: String) -> float:
-	var dagger := off_weapon_kind != "sword" if hand == "left" else weapon == "dagger"
+	var dagger := off_weapon_kind != "sword" if hand == "left" else main_hand_kind == "dagger"
 	var size := off_weapon_index if hand == "left" else sword_index
 	var base := float(SWORD_DATA[size].seconds)
 	if hand != "left" and _staff_shown():
@@ -2369,7 +2369,7 @@ func melee_cut_curve(hand: String) -> float:
 	return _swing_chain(melee_cut_progress(hand),SWING_CHAIN_BLADE)
 
 func melee_half_angle(hand: String) -> float:
-	var dagger := off_weapon_kind != "sword" if hand == "left" else weapon == "dagger"
+	var dagger := off_weapon_kind != "sword" if hand == "left" else main_hand_kind == "dagger"
 	var size := off_weapon_index if hand == "left" else sword_index
 	return deg_to_rad(75.0 if dagger else 80.0+5.0*size)
 
@@ -2477,7 +2477,7 @@ func melee_seconds(hand: String = "") -> float:
 		return _left_melee_duration if _left_melee_time >= 0.0 else float(_off_profile().seconds)
 	if _right_melee_time >= 0.0:
 		return _right_melee_duration
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		return float(profile_for_hand(key).seconds)
 	if _staff_shown():
 		return float(STAFF_DATA[staff_index].seconds)
@@ -2491,7 +2491,7 @@ func melee_base_damage(hand: String = "") -> float:
 	var key := hand if hand in ["left","right"] else _melee_hand
 	if key == "left":
 		return float(_off_profile().damage)
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		return float(profile_for_hand(key).damage)
 	if _staff_shown():
 		return float(STAFF_DATA[staff_index].damage)
@@ -2562,7 +2562,7 @@ func swing_weapon_class(hand: String) -> String:
 			return ""
 		return ItemPassives.sword_class(off_weapon_index) \
 			if off_weapon_kind == "sword" else off_weapon_kind
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		return "dagger"
 	if weapon == "sword" or weapon == "dual":
 		return ItemPassives.sword_class(sword_index,staff_active)
@@ -2621,7 +2621,7 @@ func melee_reach(hand: String = "") -> float:
 	var key := hand if hand in ["left","right"] else _melee_hand
 	if key == "left":
 		return float(_off_profile().reach)
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		return float(profile_for_hand(key).reach)
 	if _staff_shown():
 		return float(STAFF_REACH[staff_index])
@@ -2631,7 +2631,7 @@ func melee_radius(hand: String = "") -> float:
 	var key := hand if hand in ["left","right"] else _melee_hand
 	if key == "left":
 		return (0.035 + 0.011 * off_weapon_index) if off_weapon_kind == "sword" else 0.022
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		return 0.022
 	if _staff_shown():
 		return Staff.SHAFT_RADIUS*active_staff.global_basis.z.length()
@@ -2672,7 +2672,7 @@ func charge_seconds() -> float:
 		# rate already do.
 		base = float(BOW_DATA[bow_index].draw_seconds)
 		rate *= maxf(bow_draw_scale, 0.01)
-	elif weapon == "dagger":
+	elif main_hand_kind == "dagger":
 		base = float(profile_for_hand(_melee_hand).seconds)
 	return base/maxf(rate,0.01)
 
@@ -2765,19 +2765,19 @@ func bow_heal_on_hit() -> float:
 		.get("heal_on_hit",0.0)))
 
 func throw_weapon_name() -> String:
-	return "dagger" if weapon == "dagger" else "sword"
+	return "dagger" if main_hand_kind == "dagger" else "sword"
 
 func throw_speed() -> float:
-	return float(profile_for_hand("").throw_speed) if weapon == "dagger" else float(SWORD_DATA[sword_index].throw_speed)
+	return float(profile_for_hand("right").throw_speed)
 
 ## The flying copy inherits the exact held orientation, including a partial
 ## wind-up. This is visual information only; launch still uses the validated ray.
 func throw_visual_basis() -> Basis:
-	var held := active_dagger if weapon == "dagger" else active_sword
+	var held := active_dagger if main_hand_kind == "dagger" else active_sword
 	return held.global_basis if is_instance_valid(held) else global_basis
 
 func get_throw_origin() -> Vector3:
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		return active_dagger.global_position
 	if _staff_shown():
 		return active_staff.global_position
@@ -3480,7 +3480,7 @@ func get_blade_base(hand: String = "") -> Vector3:
 	var key := hand if hand in ["left","right"] else _melee_hand
 	if key == "left":
 		return _left_blade_node().to_global(Vector3(0,0,-0.09))
-	if weapon == "dagger" and is_instance_valid(active_dagger):
+	if main_hand_kind == "dagger" and is_instance_valid(active_dagger):
 		return active_dagger.to_global(Vector3(0,0,-0.09))
 	if _staff_shown() and is_instance_valid(active_staff):
 		return active_staff.to_global(Vector3(0,0,Staff.SHAFT_START))
@@ -3494,7 +3494,7 @@ func get_blade_tip(hand: String = "") -> Vector3:
 		var held := _left_blade_node()
 		var tip := (held as Sword).contact_tip_z if held is Sword else (held as Dagger).contact_tip_z
 		return held.to_global(Vector3(0,0,tip))
-	if weapon == "dagger" and is_instance_valid(active_dagger):
+	if main_hand_kind == "dagger" and is_instance_valid(active_dagger):
 		return active_dagger.to_global(Vector3(0,0,(active_dagger as Dagger).contact_tip_z))
 	if _staff_shown() and is_instance_valid(active_staff):
 		return active_staff.to_global(Vector3(0,0,(active_staff as Staff).contact_tip_z))
@@ -3708,7 +3708,8 @@ func _check_rest_equipment() -> void:
 	match weapon:
 		"bow": main = active_bow
 		"dagger": main = active_dagger
-		"sword", "dual": main = active_staff if _staff_shown() else active_sword
+		"sword", "dual":
+			main = active_dagger if main_hand_kind == "dagger" else (active_staff if _staff_shown() else active_sword)
 	var off: Node3D = active_off_weapon if weapon == "dual" else (active_shield if shield_equipped else active_focus)
 	if main != _rest_main or off != _rest_off or _rest_main_id != held_main_id or _rest_off_id != held_off_id:
 		_rest_clock = 0.0
@@ -3815,9 +3816,9 @@ func _melee_clip_for(hand: String, variant: String) -> Dictionary:
 		if weapon == "sword" and sword_index == 2: return GREAT_CHOP
 		if swings_two_handed() and sword_index != 6: return HIGH_CHOP
 		if not swings_two_handed() and body_skin.is_empty(): return SHOULDER_CHOP
-	if variant == "overhead" and weapon == "dagger":
+	if variant == "overhead" and main_hand_kind == "dagger":
 		return _profile.clips.overhead_one_hand
-	if key == "left" or weapon == "dagger" or variant == "stab":
+	if key == "left" or main_hand_kind == "dagger" or variant == "stab":
 		return _profile.clips.stab
 	return _profile.clips.overhead if swings_two_handed() or _staff_shown() else _profile.clips.overhead_one_hand
 
@@ -3830,7 +3831,7 @@ func _melee_window(hand: String = "") -> Vector2:
 		return Vector2(SWING_LOAD_END,SWING_FOLLOW_END)*melee_seconds(key)
 	if key == "right" and (_right_variant == "rising_return" or _right_variant == "hewing_cut"):
 		return TECHNIQUE_WINDOW*melee_seconds(key)
-	if key == "left" or weapon == "dagger" or (key == "right" and _right_variant == "stab"):
+	if key == "left" or main_hand_kind == "dagger" or (key == "right" and _right_variant == "stab"):
 		# The authored stab is sampled across the hand's actual swing, so a
 		# haste trinket or a weapon passive carries its strike window with it
 		# instead of leaving the drive running past the recovery.
@@ -3893,7 +3894,7 @@ func _melee_clip_time() -> float:
 ## grip, not the wrist, so the launch ray still starts at the authored socket.
 func _pose_throw_kit() -> void:
 	var spear := weapon == "sword" and sword_index == 6
-	if not spear and not (weapon == "dagger" and dagger_index == 2) and not (weapon == "sword" and sword_index == 5):
+	if not spear and not (main_hand_kind == "dagger" and dagger_index == 2) and not (main_hand_kind == "sword" and sword_index == 5):
 		return
 	var weight := 1.0
 	if phase == "T_DRAW":
@@ -4911,12 +4912,13 @@ func _solve_pose(delta: float) -> void:
 		_update_hand_contacts()
 		_wrap_melee_fingers()
 		var right_hand := _bone_world(_arms[1][2])
-		if weapon == "dagger":
-			active_dagger.global_transform = right_hand * _sword_grip
-		elif weapon == "dual":
-			active_sword.global_transform = right_hand * _sword_grip
+		if weapon == "dual":
+			var main_blade: Node3D = active_dagger if main_hand_kind == "dagger" else active_sword
+			main_blade.global_transform = right_hand * _sword_grip
 			if active_off_weapon != null:
 				active_off_weapon.global_transform = _bone_world(_arms[0][2]) * _sword_grip_left
+		elif weapon == "dagger":
+			active_dagger.global_transform = right_hand * _sword_grip
 		elif _staff_shown():
 			# A staff is gripped around its middle: the right hand sits just
 			# below the shaft centre and the support hand above it.
@@ -5530,7 +5532,7 @@ func _diagonal_swing_timeline(hand: String) -> Dictionary:
 	var progress := clampf(time/maxf(duration,0.001),0.0,1.0)
 	var side := 1.0 if melee_variant(hand) == "diagonal_right" else -1.0
 	var size := off_weapon_index if hand == "left" else sword_index
-	var dagger := off_weapon_kind != "sword" if hand == "left" else weapon == "dagger"
+	var dagger := off_weapon_kind != "sword" if hand == "left" else main_hand_kind == "dagger"
 	var staff := _staff_shown()
 	var spec: Dictionary = DIAGONAL_STAFF if staff else DIAGONAL_BLADE[
 		0 if dagger else clampi(size, 0, DIAGONAL_BLADE.size() - 1)]
@@ -6086,7 +6088,7 @@ func _apply_diagonal_arm_path(hand_key: String, swing: Dictionary) -> void:
 	if arm == 0 and has_melee("right"):
 		chamber = maxf(chamber,raise*(1.0-smoothstep(0.45,1.0,release)))
 	if chamber > 0.0:
-		held = _left_blade_node() if arm == 0 else (active_dagger if weapon == "dagger" else active_sword)
+		held = _left_blade_node() if arm == 0 else (active_dagger if main_hand_kind == "dagger" else active_sword)
 		var lane_yaw := hand_side*(lerpf(1.14,-0.85,smoothstep(0.22,0.88,raise)) if cross_body else 1.38)
 		lane_yaw *= (0.32 if two_hand else 1.0)*(1.0-smoothstep(0.0,0.54,float(swing.drive)))
 		chamber_lane = forward*cos(lane_yaw)+right*sin(lane_yaw)
@@ -6352,7 +6354,7 @@ func _select_hand_contacts() -> void:
 	if is_ability() and not (_ability_fitted_arms or ability_source.begins_with("Sword_") or ability_source.begins_with("Dagger_")):
 		return
 	_right_wrap = MeleeGrip.STEEL
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		_right_wrap = MeleeGrip.SLIM
 	elif sword_index == 4:
 		_right_wrap = MeleeGrip.BRANCH
@@ -6363,7 +6365,7 @@ func _select_hand_contacts() -> void:
 		_left_wrap = _right_wrap
 	elif weapon == "dual":
 		_left_wrap = MeleeGrip.SLIM if off_weapon_kind == "dagger" else MeleeGrip.STEEL
-		if off_weapon_kind == "sword" and active_off_weapon != null and active_off_weapon.get("skin") == "makeshift":
+		if off_weapon_kind == "sword" and active_off_weapon != null and (off_weapon_index >= 3 or active_off_weapon.get("skin") == "makeshift"):
 			_left_wrap = MeleeGrip.HIDE
 	if _left_wrap >= 0:
 		_sword_grip_left.origin = MeleeGrip.socket_center(0,_left_wrap)
@@ -6401,7 +6403,7 @@ func _aim_thrust() -> void:
 	var elbow := _bone_world(_arms[1][1]).origin
 	var arm_reach := shoulder.distance_to(elbow)+elbow.distance_to(hand.origin)
 	var blade_length := float(SWORD_DATA[sword_index].length)
-	if weapon == "dagger":
+	if main_hand_kind == "dagger":
 		blade_length = float(dagger_profile(dagger_index).length)
 	if body_skin.is_empty() and not swings_two_handed() and _swing_start_valid[1]:
 		_pose_short_thrust(shoulder, direction, offset.length(), blade_length, arm_reach)
@@ -6529,7 +6531,7 @@ func _pose_short_thrust(shoulder: Vector3, direction: Vector3, distance: float, 
 	# is still under the cheek. Carry the whole grip past the outside of
 	# the visor as the authored head drops into the lunge.
 	var axis := -(palm*_sword_grip.basis).z.normalized()
-	var held := active_dagger if weapon == "dagger" else active_sword
+	var held := active_dagger if main_hand_kind == "dagger" else active_sword
 	var head := head_hitbox_center()
 	var hilt := wrist+palm*_sword_grip.origin
 	var close := Geometry3D.get_closest_point_to_segment(head,hilt-axis*(0.20*_looks_height),hilt+axis*(length*_looks_height))

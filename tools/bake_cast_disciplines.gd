@@ -1,6 +1,5 @@
 extends RefCounted
-## Offline recipes for the staff and discipline schools that use Atelier.Pen,
-## and the three sets of ranked enemy rites. All call the original sculptors.
+## Offline recipes for the staff and discipline schools that use Atelier.Pen.
 const Atelier = preload("res://scripts/vfx/atelier.gd")
 const AmberHew = preload("res://scripts/vfx/schools/amber_hew.gd")
 const BelfryBolt = preload("res://scripts/vfx/schools/belfry_bolt.gd")
@@ -14,9 +13,6 @@ const OssuarySpear = preload("res://scripts/vfx/schools/ossuary_spear.gd")
 const Reedwake = preload("res://scripts/vfx/schools/reedwake.gd")
 const SilkReprise = preload("res://scripts/vfx/schools/silk_reprise.gd")
 const Tidegate = preload("res://scripts/vfx/schools/tidegate.gd")
-const Caldera = preload("res://scripts/roguelite/elites/caldera_rites_mesh.gd")
-const AstralRitesArt = preload("res://scripts/roguelite/elites/astral_rites_art.gd")
-const MirrorRitesArt = preload("res://scripts/roguelite/elites/mirror_rites_art.gd")
 
 static func bake(pages: Dictionary) -> void:
 	pages[&"amber_hew/hewn_fan"] = Atelier.sculpt(AmberHew._hewn_fan)
@@ -42,32 +38,6 @@ static func bake(pages: Dictionary) -> void:
 	pages[&"silk_reprise/bight"] = Atelier.sculpt(SilkReprise._cut.bind(false))
 	pages[&"silk_reprise/reverse"] = Atelier.sculpt(SilkReprise._cut.bind(true))
 	pages[&"tidegate/sluice"] = Atelier.sculpt(Tidegate._gate)
-	pages[&"mirror/wheel"] = Atelier.sculpt(MirrorRitesArt._wheel)
-	pages[&"mirror/falx"] = Atelier.sculpt(MirrorRitesArt._falx)
-	pages[&"mirror/duellist"] = Atelier.sculpt(MirrorRitesArt._duellist)
-	pages[&"mirror/palisade"] = Atelier.sculpt(MirrorRitesArt._palisade)
-	pages[&"mirror/lozenge"] = Atelier.sculpt(MirrorRitesArt._lozenge)
-	pages[&"mirror/crucible_smoke"] = Atelier.sculpt(MirrorRitesArt._smoke)
-	pages[&"watcher_ast_sun"] = Atelier.sculpt(AstralRitesArt._sun)
-	pages[&"watcher_ast_stop"] = Atelier.sculpt(AstralRitesArt._sun_stop)
-	pages[&"watcher_ast_ice"] = Atelier.sculpt(AstralRitesArt._ice)
-	pages[&"watcher_ast_spall"] = Atelier.sculpt(AstralRitesArt._ice_spall)
-	pages[&"watcher_ast_briar"] = Atelier.sculpt(AstralRitesArt._briar)
-	pages[&"watcher_ast_crater"] = Atelier.sculpt(AstralRitesArt._crater)
-	pages[&"watcher_ast_meteor"] = Atelier.sculpt(AstralRitesArt._meteor)
-	pages[&"watcher_ast_lantern"] = Atelier.sculpt(AstralRitesArt._lantern)
-	pages[&"watcher_ast_thread"] = Atelier.sculpt(AstralRitesArt._thread)
-	pages[&"caldera/front"] = Atelier.sculpt(Caldera.front)
-	pages[&"caldera/bank"] = Atelier.sculpt(Caldera.bank)
-	pages[&"caldera/cloud"] = Atelier.sculpt(Caldera.cloud)
-	pages[&"caldera/acid"] = Atelier.sculpt(Caldera.acid_mark)
-	pages[&"caldera/rain"] = Atelier.sculpt(Caldera.rain)
-	pages[&"caldera/stone"] = Atelier.sculpt(Caldera.stone)
-	pages[&"caldera/bell"] = Atelier.sculpt(Caldera.bell)
-	pages[&"caldera/chime"] = Atelier.sculpt(Caldera.chime)
-	pages[&"caldera/jaw"] = Atelier.sculpt(Caldera.jaw)
-	pages[&"caldera/tracks"] = Atelier.sculpt(Caldera.tracks)
-	pages[&"watcher_ast_mantle"] = AstralRitesArt._mantle()
 	for beat in CinnabarLance.PAGES.size():
 		var key: StringName = CinnabarLance.PAGES[beat]
 		if not pages.has(key):

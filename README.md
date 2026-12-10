@@ -2,9 +2,9 @@
 
 A wave-based action roguelite on the Ironwood engine. You spawn into the walled
 town of Hearthstead, kit up inside the Armory, and step through the Start Run
-Portal into an endless run of levels. Every tenth level is a boss. The boss drops
-the keys that open the armory. The run ends when the band does - the record is
-how far you got.
+Portal into a twenty-stage run: **Forest (1–10), then Cave (11–20)**. Each biome
+ends with a boss whose keys open the armory. Claim every final boss reward to
+win; a party wipe ends the run early.
 
 There is no campaign to name, list or load. **PLAY** opens the one world on this
 machine, resumes its save when there is one, and hosts it; **JOIN GAME** puts a
@@ -19,7 +19,9 @@ Moving or attacking brings it back into play immediately; there's no draw delay.
 
 **To change gear:** walk east from the hearth, between Brann and Vey, into the Armory. A cloudy plasma field covers each weapon your personal ledger hasn’t unlocked. Press **G** at its stand to pay the listed key price and equip it; the field lifts. Open weapons cost no keys to equip.
 
-Either set can hold any unlocked weapon. Equipping replaces **the weapon in hand**, not the one in the other set. To carry a bow and a staff from the starter kit, leave the bow in Set 1, press **Tab** to raise the hatchet, then equip the staff. The field armorer follows the same rule.
+Either set can hold any unlocked weapon. Equipping in town replaces **the weapon in hand**, not the one in the other set. To carry a bow and a staff from the starter kit, leave the bow in Set 1, press **Tab** to raise the hatchet, then equip the staff. **Choose your weapons before leaving town:** markets and shops no longer offer replacements. Tab still switches between the two sets you brought.
+
+**To dual-wield:** at a one-handed weapon stand, press **G** to equip the **main hand** or **Shift+G** to equip the **off-hand**. Mix one-handed weapons or equip the same weapon in both hands. If the raised set needs two hands, off-hand selection raises the other compatible set; if both sets need two hands, equip a one-hander first. The pair travels into the run together and **Tab** swaps the whole set.
 
 **To change your starter:** wield the weapon and walk to **Starter Rites** at the back of the Armory. Cyan and amber offer the family's default and alternate; the **amethyst DISCIPLINE** pedestal offers a technique for the weapon itself. A longbow gets Heron Flight; a crossbow gets Belfry Bolt. Press **G** to choose for free. The crowned technique goes on your bar. A fitted shield has its own three choices. Each mercenary remembers the pick for each weapon.
 
@@ -58,10 +60,10 @@ levels 7..8   fight a wave
 level  9      SHOP LEVEL - a protected stall, a reward chest and the
               travelling armorer stand together; the gates lead to the boss
 level 10      BOSS - the faction's boss, and its escort
-levels 11..  three gates again: the wood, the cave or the pit, as the party picks
+levels 11..20 repeat the cadence in the Cave; claim the level-20 hoard for VICTORY
 ```
 
-On a boss floor, defeat the **faction boss** to win. Its remaining escort and unborn brood clear without paying extra kills. Each player's keys are banked immediately; claim the party's hoards to open the three gates to the next floor.
+On a boss floor, defeat the **faction boss** to clear the encounter. Its remaining escort and unborn brood leave without paying extra kills. Each player's keys are banked immediately. Claim **all** the Forest boss rewards to reveal **one Cave transition portal**; claim all the Cave boss rewards to win and return to Hearthstead. There is no level 21.
 
 A cleared level drops a reward chest that keeps the gate's promise: a **chest
 surface** and a **tier** were chosen at the gate, and every body takes what that
@@ -87,22 +89,26 @@ of its cards at random off the host the moment the level clears. Opening the
 first reward chest revives downed players at half health. When you open a choice chest,
 glowing 3D items rise from its lid. Look at one with the crosshair to read its
 name and effect, then confirm with **G**, **left click** or **pad A**. Esc/B
-leaves the box for later. Only
-when the party has **claimed all its floor chests** do the three exit gates
-appear, on trading floors too. Optional loot from enemies needn't be collected.
-Each gate carries a biome, a trial (open, elite or swarm) and the next chest's surface and tier.
-The tier is rolled on the island's own ladder, the elite trial raises it a rung
-and the swarm trial doubles the box, so the three doors are three different
-rewards at three prices. The gate taken is the biome and trial the next level is
-fought under. Greed rows are sold by the boss's hoard and the stall; there is no
-totem to bargain with.
+leaves the box for later. Only when the party has **claimed all its floor
+chests** do exits appear, on trading floors too. Optional enemy loot needn't be
+collected. Before a combat stage, three gates promise different rewards and
+trials (open, elite or swarm) in the current run biome. A seeded **50% chance**
+replaces exactly one with a **Blood Pit** detour; it does not change your Forest
+or Cave progress. Markets, shops and bosses have **one current-biome gate**;
+the Forest-to-Cave transition is also a single gate and never a Blood Pit.
+Portal frames show the destination, while their glow shows the **reward type**,
+not rarity: weapons steel-blue, damage red, health green, stamina teal, speed
+blue, luck lime, critical pink, ability violet, attack orange, keys gold, gear
+ice-blue, hoards salmon, mixed caches lavender and untyped card rewards ivory. The written promise still
+names rarity. Elite raises the reward tier and swarm doubles the box. Greed
+rows arrive from the boss's hoard and the stall; there is no totem bargain.
 
 Every wave is a level. The wood and the caves stand their whole wave on the map
 the level opens - every body of it, spread across the ground - so the level is
 cleared by sweeping the map; the pit keeps a queue and feeds its duellists in
-one at a time. A depth block is ten levels and one island's worth of
-ground (`stage_index`); the faction is chosen at the gates, never cycled, and the
-depth curve is the same wall behind all three. Watchers are the yardstick, demons
+one at a time. Each biome is ten stages; **every stage rebuilds the ground**,
+choosing from five layouts without repeating that biome's previous shape.
+The depth curve is shared by all destinations. Watchers are the yardstick, demons
 carry far more pool and a heavier blow between crowds of spawns, and the blood
 clones fight with a ranger's kit - a light one on the first levels, the great
 blades and plate only once the party is deep enough to answer them. Their brain
@@ -127,9 +133,9 @@ oath is not a run's hire, though - it takes a place on the field and goes down o
 its chest like any other name - and neither comes back once the ten seconds run
 out: the man is gone and the desk is the way to field another. A sworn body's kit
 is the band's, so it falls where he fell and is only a walk back to the corpse
-away; nothing but a better hire ever changes the kit a body was sworn in. There is no
-final level: when the band falls, it returns to Hearthstead. Each player gets
-a local run ledger with the floor, biome, kills, keys earned, purse and personal
+away; nothing but a better hire ever changes the kit a body was sworn in. A wipe
+or victory after the Cave's final reward returns the party to Hearthstead.
+Each player gets a local run ledger with the floor, biome, kills, keys earned, purse and personal
 depth record. Closing it does not pause the party or pay the rewards again.
 
 A living free mercenary can now pick up a downed player, including a co-op guest. The merc must reach the body and hold the five-second rescue. A wall, a hit on the rescuer or an immediate threat interrupts it; a distant enemy no longer prevents the attempt.
@@ -156,12 +162,12 @@ A living free mercenary can now pick up a downed player, including a co-op guest
   ring - accessories are the run's upgrades, so nothing worn has to be managed in
   a slot the fight never reads.
 - **Bosses and Key chests pay keys; weapon unlocks spend them.** An
-  elite pays gold. A boss pays `3 + island/2` keys (3 at level 10, 3 at 20,
-  4 at 30 ...), and the keys stay banked through a wipe.
+  elite pays gold. Each of the two bosses pays three keys, banked immediately
+  and kept through a wipe or victory.
 - **Abilities are found in chests, and they are the run's.** An **ABILITY chest**
-  stands three combat skills and the soul keeps one **for the length of the
+  offers up to three combat skills and the soul keeps one **for the length of the
   run**: it is a rare promise on the gates, and **the first chest of every
-  island is one**. On **floor 1**, every offer works with at least one of that player's two weapon sets. A short eligible pool gives fewer choices, never an unusable filler. Later ability chests can also offer skills for weapons you don't yet carry. Nothing about a skill is written to a player file; the
+  island is one** while usable skills remain. Every offer works with at least one of that player's two carried weapon sets, including its offhand, on every floor. A short eligible pool gives fewer choices, never an unusable filler. Once the party has no usable skills left to find, future gates offer other rewards. Nothing about a skill is written to a player file; the
   set clears when the run ends, so the ABILITY BOOK lists what *this run*
   has opened and toggles it on and off a body whose hands fit one of its
   weapon-family tags; the bar shows the rows the weapon in hand can use.
@@ -239,9 +245,9 @@ coffer for party gold. The violet **breach seal** is not an exit: breaking it
 during combat calls a cluster of the island's elites, which count toward the
 clear. Leaving scenery intact never blocks the rewards.
 
-The three stand as gates after every cleared level: the party picks the biome it
-fights next, so the faction is a choice and never a cycle. The level's budget
-grows with the depth block and the level inside it, and co-op scales it by +50%
+The Forest fields watchers, the Cave fields demons, and an optional Blood Pit
+combat detour fields clones without changing biome progression. The budget
+grows with the biome and local stage; co-op scales it by +50%
 for every player past the first. Every hostile's health is multiplied by the
 number of human players in the run - two players, whether two guests or a host
 and a guest, meet waves with twice the pool - and a body the AI drives, hired
@@ -271,13 +277,14 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | `V` | healing potion |
 | `Space` | jump; press again in midair for a second jump. Hold a `WASD` direction to launch that way, or release the movement keys to jump straight up. Landing restores your air jumps. |
 | `Shift` + `Space` | roll on the ground; in midair, use an available air jump instead. |
-| Left click | attack (bow draw / melee swing); hold to keep firing the automatic crossbow |
+| Left click | attack (bow draw / melee swing / off-hand swing when dual-wielding); hold to keep firing the automatic crossbow |
 | Shift + left click | rising return with a one-handed melee weapon, hewing cut with a two-hander; staff and dual-wield keep their normal controls |
 | `1`..`5` | the five skill keys (`6`..`0` while a run's upgrade has bought more) |
-| Right click | guard, or quick-loot the ground |
+| Right click | guard, main-hand swing when dual-wielding, or quick-loot the ground |
 | `TAB` | swap between your two weapon sets, in town or on a run |
 | `T` | throw the melee piece (throwing weapons have charges) |
 | `G` | interact: select an Armory pedestal, read the lectern, use a gate, chest or shop |
+| `Shift` + `G` | equip a one-handed Armory weapon in the off-hand for dual-wielding |
 | `K` | loot a corpse or a drop |
 | `I` | the character screen: GEAR, INVENTORY, SKILLS and UPGRADES |
 | `O` | warband screen |
@@ -381,9 +388,10 @@ only, a named unlock and its price), the armory, the stacking curves, the town's
 two run fixtures, a full level clear, the chest's revive, the upgrade draft, the
 per-soul chest and its owner, the gate contracts and their trials, the typed
 chest and its three offers, the 2X promise under one player and under two, the
-market at 6, the full shop at 9, the three gates and the biome they pick, the
-boss at 10 and the key it pays, the new depth block at 11, and closing back onto
-the square.
+market at 6, the full shop at 9, the Forest boss and its Cave transition, and
+closing back onto the square. `tests/biome_progression_regression.gd` plays the
+full twenty-stage clear/claim/travel lifecycle with two reward owners, guest
+state, seeded Blood Pit frequency, promised reward hues and final victory.
 
 Run both regression sets (including the two-process co-op checks) with:
 
@@ -425,7 +433,7 @@ python tools/benchmark.py --gates --runs 1 --hitch-ms 33.33 --output .runtime/ga
 ```
 
 The first checks every measured frame in four areas. The second times the actual
-start portal, changed biome, retained ground, Pit gate and return to town. It gates
+start portal, successive fresh stages, biome transition, Pit gate and return to town. It gates
 **both** the slowest frame through activation and the slowest frame after it, not
 just how quickly the button returned. Use `--scopes` separately for diagnosis.
 Run wall-time tests serially on a quiet display; raw intervals are machine-specific.

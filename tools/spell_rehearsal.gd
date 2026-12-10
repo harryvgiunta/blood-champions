@@ -73,6 +73,7 @@ var wall := Vector3.ZERO
 var energy_review := false
 var partner_hp := 0.0
 var press_feet := Vector3.ZERO
+var biome := "arena"
 
 func _initialize() -> void:
 	RenderingServer.frame_post_draw.connect(func(): frame_no += 1)
@@ -89,6 +90,12 @@ func _run() -> void:
 		await _finish(2)
 		return
 	energy_review = OS.get_environment("IRONWOOD_REHEARSAL_ENERGY") == "1"
+	biome = OS.get_environment("IRONWOOD_REHEARSAL_BIOME")
+	if biome.is_empty(): biome = "arena"
+	if biome not in ["arena", "wilderness", "caves"]:
+		push_error("Unknown rehearsal biome: " + biome)
+		await _finish(2)
+		return
 	var ids := Rules.catalog_ids()
 	ids.append_array(["bandage", "healing_potion"])
 	if energy_review: ids.append(OVERHEAD)
@@ -112,7 +119,7 @@ func _run() -> void:
 	root.add_child(world)
 	current_scene = world
 	world.add_child(stage)
-	stage.build("arena", SEED, 0)
+	stage.build(biome, SEED, 0)
 	var air := Air.new()
 	world.add_child(air)
 	stage.apply_lighting(air)
@@ -120,6 +127,17 @@ func _run() -> void:
 	world.add_child(side_eye)
 	side_eye.fov = 48.0
 	wall = stage.global_position + Vector3(0, 1.5, -stage.radius + 3.0)
+	if biome != "arena":
+		await physics_frame
+		await physics_frame
+		var from := stage.floor_point(Vector2.ZERO) + Vector3.UP * 1.5
+		var query := PhysicsRayQueryParameters3D.create(from, from + Vector3.FORWARD * 90.0, 1)
+		var contact := stage.get_world_3d().direct_space_state.intersect_ray(query)
+		if contact.is_empty():
+			push_error("No authored terrain contact along the rehearsal lane")
+			await _finish(2)
+			return
+		wall = contact.position
 	Body.god_mode = not energy_review
 	if debug_ui:
 		overlay = Label.new()
@@ -145,7 +163,7 @@ func _run() -> void:
 		push_error("Cannot write rehearsal manifest")
 		await _finish(1)
 		return
-	file.store_string(JSON.stringify({"fps": HZ, "seed": SEED, "stage": "Blood Pit",
+	file.store_string(JSON.stringify({"fps": HZ, "seed": SEED, "stage": biome,
 		"catalog": catalog, "resolution": [root.size.x, root.size.y], "takes": rows}, "\t"))
 	file.close()
 	print("REHEARSAL_OK ", out)
@@ -247,11 +265,11 @@ func _shoot(id: String, view: String) -> void:
 		if id == "three_strike": off = "sword_arming"
 	# Leave six real physics steps after the socket, including the fastest
 	# longbow's speed modifier. Never slow a projectile to manufacture a still.
-	var lane_z := -21.6
+	var lane_z := -21.6 if biome == "arena" else wall.z - stage.global_position.z + 8.6
 	if bow:
 		var bow_profile: Dictionary = ActorRig.BOW_DATA[int(State.ITEMS[main].index)]
 		var speed := float(bow_profile.speed) * float(def.effect.get("arrow_speed_scale", 1.0))
-		lane_z = wall.z + maxf(6.4, 1.6 + speed * 6.0 / HZ)
+		lane_z = wall.z - stage.global_position.z + maxf(6.4, 1.6 + speed * 6.0 / HZ)
 	var start := stage.floor_point(Vector2(0, lane_z if range_shot else -8.5))
 	motion_view = view == "motion"
 	motion_start = start
@@ -312,6 +330,20 @@ func _shoot(id: String, view: String) -> void:
 			take.other.health = take.other.max_health
 			take.other.struck_by.connect(_on_struck)
 		if motion_view: take.other.hide() # The target still receives every normal cue/contact.
+	elif energy_review and kind == "projectile" and float(def.effect.get("radius", 0.0)) > 0.0:
+		# The real missile still reaches terrain. A standing partner beside its
+		# line takes the booked splash, making the target flash observable too.
+		var nearby := wall + Vector3(1.2, 0, 0.8)
+		var local := stage.to_local(nearby)
+		var support := stage.floor_point(Vector2(local.x, local.z))
+		if not support.is_finite():
+			error = "No supported splash witness beside the authored contact"
+			return
+		take.other = _spawn(support, 1)
+		take.other.rig.apply_loadout(State.build_loadout("sword_arming", "", OTHER_ARMOUR))
+		take.other.max_health = 1000.0
+		take.other.health = 1000.0
+		take.other.struck_by.connect(_on_struck)
 	if bow: take.pack.add_arrows(10)
 	receiver = Receiver.new()
 	take.add_child(receiver)
@@ -423,9 +455,10 @@ func _shoot(id: String, view: String) -> void:
 						and absf(ray.beam_hit.z - wall.z) < 1.4 and tick >= first_born + (28 if energy_review else 10) and not swung:
 					_event("capped", {"length": ray.beam_length})
 					_snap("capped")
-					# Slew past the pier (not straight up into empty sky). The same
-					# live beam must lose its terminal print at its full range.
-					take.aim = start + Vector3(7.5, 2.3, -23)
+					# Sample a real clear lane: the arena's narrow pier direction can
+					# still hit the enclosing berm or cave wall in a biome rehearsal.
+					take.aim = _open_beam_aim(ray)
+					if not take.aim.is_finite(): return
 					if view == "shoulder": orbit.yaw = -0.28
 					swung = true
 					opened_at = tick
@@ -453,9 +486,9 @@ func _shoot(id: String, view: String) -> void:
 				var age := tick - tick_at_contact
 				# Sample each contact relative to the actual collision, not the
 				# release clock. The flower unfurls well after the molten blast.
-				var peak_age := 36 if id == "grave_bloom" else (16 if id == "fireball" else 11)
+				var peak_age := 36 if id == "grave_bloom" else (8 if id == "fireball" else 11)
 				if not bow and age >= peak_age: _snap("peak")
-				if age >= (15 if bow else peak_age + (20 if id == "grave_bloom" else 10)): _snap("after")
+				if age >= (15 if bow else peak_age + (20 if id == "grave_bloom" else 10)) and tick >= roundi(last * HZ) and (id != "fireball" or not _mesh_fx_active()): _snap("after")
 		elif ordinary:
 			if actor.rig.melee_progress_for("right") >= 0.30: _snap("opening")
 			if not row.outcome.paid_ticks.is_empty(): _snap("peak")
@@ -470,7 +503,7 @@ func _shoot(id: String, view: String) -> void:
 				if kind != "ward" or actor.ward_seconds > 0.0: _snap("peak")
 			var after_tick := roundi(last * HZ) + (32 if kind == "ward" else 16)
 			if id in ["dash", "charge"]: after_tick = ceili(float(def.duration) * HZ) + 2
-			if tick >= after_tick: _snap("after")
+			if tick >= after_tick and (id != "ground_breaker" or not _mesh_fx_active()): _snap("after")
 		if not error.is_empty(): return
 		if captured.has("after"):
 			var expected := ["gather", "peak", "after"]
@@ -508,6 +541,12 @@ func _shoot(id: String, view: String) -> void:
 		await process_frame
 	error = "Timed out at ticks=%d, events=%s, samples=%s" % [Engine.get_physics_frames()-at_press, row.events, captured.keys()]
 
+func _mesh_fx_active() -> bool:
+	for effect in get_nodes_in_group(&"mesh_vfx_assemblies"):
+		if is_instance_valid(effect) and not effect.is_queued_for_deletion() and take.is_ancestor_of(effect): return true
+	return false
+
+
 ## Leave the arena, equipment, hit decisions and clocks alone. Only hide
 ## the painted meshes so the fighter cannot be carried by a flash of art.
 func _mask_motion_ink(node: Node) -> void:
@@ -515,10 +554,10 @@ func _mask_motion_ink(node: Node) -> void:
 		# Silence only hit receipts and gore, never the lesson's own ink or the target reaction.
 		if node is Label3D or node.name in [&"BloodField", &"BloodCoating", &"BloodSoak", &"BloodSmear", &"BloodSpray"]:
 			(node as Node3D).hide()
-	if not motion_view or not node is MeshInstance3D: return
-	var mat := (node as MeshInstance3D).material_override as ShaderMaterial
+	if not motion_view or not node is GeometryInstance3D: return
+	var mat := (node as GeometryInstance3D).material_override as ShaderMaterial
 	if mat != null and mat.shader != null and mat.shader.resource_path.begins_with("res://scripts/vfx/"):
-		(node as MeshInstance3D).layers = 0
+		(node as GeometryInstance3D).layers = 0
 
 func _record_pose(actor: Body, tick: int) -> void:
 	var j: Dictionary = actor.rig.get_joint_positions()
@@ -590,6 +629,7 @@ func _verify_review(actor: Body, def: Dictionary, kind: String, dose: String, or
 			if beat.cue in ["arc", "ring", "wave", "stab"]: hits += 1
 		if ordinary: hits = 1
 		if kind == "beam": hits = 2 # At least two distinct paid physics ticks while held on the pier.
+		if kind == "projectile" and float(effect.get("radius", 0.0)) > 0.0: hits = 1
 		e["required_hits"] = hits
 		e["partner_hp_after"] = take.other.health
 		if hits == 0 or int(e.struck) < hits or e.paid_ticks.size() < hits or take.other.health >= float(e.partner_hp_before) \
@@ -740,3 +780,15 @@ func _snap(beat: String) -> void:
 		var p := flight.global_position
 		sample["missile_at"] = [p.x, p.y, p.z]
 	row.samples.append(sample)
+
+func _open_beam_aim(ray: Ray) -> Vector3:
+	var horizontal := ray.beam_direction.slide(Vector3.UP).normalized()
+	var query := PhysicsRayQueryParameters3D.create(ray.beam_origin, ray.beam_origin, 1)
+	query.hit_from_inside = true
+	for angle: float in [55.0, -55.0, 80.0, -80.0, 110.0, -110.0, 150.0, -150.0]:
+		for lift: float in [0.0, 0.12, -0.12]:
+			var direction := (horizontal.rotated(Vector3.UP, deg_to_rad(angle)) + Vector3.UP * lift).normalized()
+			query.to = query.from + direction * (ray.reach + 1.5)
+			if ray.get_world_3d().direct_space_state.intersect_ray(query).is_empty(): return query.to
+	error = "No unobstructed full-range beam lane in the authored biome"
+	return Vector3.INF

@@ -8,6 +8,7 @@ const Mob = preload("res://scripts/devil_mob.gd")
 const Combat = preload("res://scripts/combat.gd")
 const Stamina = preload("res://scripts/stamina.gd")
 const State = preload("res://scripts/player_state.gd")
+const LagCompensation = preload("res://scripts/lag_compensation.gd")
 const STEP := 1.0 / 240.0
 const START_HEALTH := 500.0
 var failures := 0
@@ -193,6 +194,125 @@ func check_staff_wall() -> void:
 	wall.free()
 	behind.free()
 
+func rewind_targets(bodies: Array) -> void:
+	var history := LagCompensation.new()
+	history.record(1,bodies)
+	attacker.combat.lag_rewind = history
+	attacker.combat.lag_tick = 2
+	attacker.combat.lag_ticks = 1
+	for index in bodies.size():
+		bodies[index].global_position = attacker.global_position+Vector3(0,0,-30.0-index*3.0)
+	await settle()
+
+func check_rewound_cleaves() -> void:
+	# The first emitted sample already advanced the curve. Rewind must retain
+	# the loaded flank between the previous cut boundary and that first sample.
+	for variant in ["diagonal_right","diagonal_left"]:
+		var flank = target_on_arc(1.0,78.0 if variant == "diagonal_right" else -78.0)
+		await rewind_targets([flank])
+		for coarse in [false,true]:
+			reset_swing()
+			check(attacker.combat.begin_melee("right",variant),"A guest starts its diagonal")
+			if coarse:
+				step(1.0)
+			else:
+				advance(1.0)
+			check(is_equal_approx(flank.health,START_HEALTH-30.0),
+				"%s coarse=%s reaches the rewound loaded flank exactly once" % [variant,coarse])
+		reset_swing()
+		attacker.combat.damage_enabled = false
+		attacker.combat.begin_melee("right",variant)
+		step(1.0)
+		check(flank.health == START_HEALTH,"A replica cannot spend a rewound cleave")
+		attacker.combat.damage_enabled = true
+		await clear_targets()
+
+	# Same angular bucket: history must compete with live contacts by range,
+	# rather than spending the one-body cap only after the present world.
+	var historical = target_on_arc(0.7,65)
+	var present = target_on_arc(1.5,65)
+	await rewind_targets([historical])
+	reset_swing()
+	attacker.combat.begin_melee("right","diagonal_right")
+	step(1.0)
+	check(historical.health == START_HEALTH-30.0 and present.health == START_HEALTH,
+		"The nearest crossed body wins a shared present/rewound one-hand cap")
+	await clear_targets()
+
+	attacker.rig.set_sword(2)
+	var near = target_on_arc(0.7,65)
+	var next = target_on_arc(1.4,65)
+	var later = target_on_arc(1.0,-65)
+	await rewind_targets([later,next,near])
+	reset_swing()
+	attacker.combat.begin_melee("right","diagonal_right")
+	step(1.2)
+	check(near.health == START_HEALTH-50.0 and next.health == START_HEALTH-50.0
+		and later.health == START_HEALTH,
+		"Rewound two-hand cuts use sweep order and nearest-first, not history insertion order")
+	await clear_targets()
+
+	# The history also contains allies and bodies on other floors. None may
+	# consume a cap or be hit just because its horizontal bearing is in front.
+	attacker.rig.set_sword(0)
+	var ally = target_on_arc(0.7,70)
+	ally.collision_layer = 4
+	var above = target_at(Vector3(0,4,-0.7))
+	var below = target_at(Vector3(0,-4,-0.7))
+	var far = target_on_arc(4.0,0)
+	var rear = target_at(Vector3(0,0,1.0))
+	var covered = target_on_arc(1.4,0)
+	var open = target_on_arc(1.0,-65)
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	wall.collision_mask = 0
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.4,3.0,0.02)
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	wall.add_child(collider)
+	world.add_child(wall)
+	wall.global_position = attacker.global_position+Vector3(0,1.0,-0.8)
+	await rewind_targets([ally,above,below,far,rear,covered,open])
+	reset_swing()
+	attacker.combat.begin_melee("right","diagonal_right")
+	step(1.0)
+	check(open.health == START_HEALTH-30.0 and struck(targets) == 1,
+		"Rewind preserves target layers, vertical band, reach, facing and per-target world cover")
+	wall.free()
+	await clear_targets()
+
+	# A held guard aborts the contacting hand. Clearing its victim dictionary
+	# must not let the same rewind query resume into a second body afterwards.
+	attacker.combat.target_mask = 2|4
+	attacker.rig.apply_loadout(State.build_loadout("sword_short","dagger_iron",{},{}))
+	var defender = fighter(1,attacker.global_position+Vector3(0,0,-0.8))
+	defender.rig.set_weapon("sword")
+	defender.rig.set_sword(0)
+	defender.stamina = Stamina.MAX
+	defender.combat.start_block(Vector3.BACK)
+	defender.combat.advance(Combat.PARRY_WINDOW+0.1)
+	var behind = target_on_arc(1.5,0)
+	await rewind_targets([defender,behind])
+	reset_swing()
+	check(attacker.combat.begin_melee("right","diagonal_right")
+		and attacker.combat.begin_melee("left","diagonal_left"),"Both hands own overlapping guest cuts")
+	# One coarse right-hand sample isolates ownership; the left clock has not
+	# reached contact and must survive the right hand's blocked sweep.
+	attacker.rig._right_melee_time = attacker.rig.melee_seconds("right")*0.65
+	attacker.combat._on_melee_sweep("right",Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,0.04)
+	check(defender.health == 100.0 and defender.stamina == Stamina.MAX-Combat.BLOCK_STAMINA
+		and behind.health == START_HEALTH,"A rewound guard stops the cut before the next body")
+	check(not attacker.rig.has_melee("right") and attacker.rig.has_melee("left"),
+		"A blocked rewound cut aborts only its own hand")
+	defender.free()
+	await clear_targets()
+	attacker.combat.lag_ticks = 0
+	attacker.combat.lag_rewind = null
+	attacker.combat.target_mask = 2
+	attacker.rig.apply_loadout(State.build_loadout("sword_short","",{},{}))
+	reset_swing()
+
 func run() -> void:
 	world = Node3D.new()
 	root.add_child(world)
@@ -201,6 +321,13 @@ func run() -> void:
 	attacker.combat.target_mask = 2
 	attacker.rig.set_sword(0)
 	attacker.rig.set_weapon("sword")
+	await check_rewound_cleaves()
+	if OS.get_cmdline_user_args().has("--cleave-rewind-only"):
+		world.queue_free()
+		await process_frame
+		print("CLEAVE_REWIND_REGRESSION checks=",checks," failures=",failures)
+		quit(0 if failures == 0 else 1)
+		return
 	var offsets: Array[Vector3] = []
 	for distance in [0.65,1.15,1.75]:
 		for angle in [-65.0,0.0,65.0]:

@@ -1,0 +1,1301 @@
+{
+  "schema_version": 2,
+  "generator": "tools/prepare_enemy_vfx.py",
+  "tool_version": 2,
+  "blender_version": "5.1.2",
+  "seed": 907214,
+  "units": "meters",
+  "license": "CC-BY-NC-SA-4.0",
+  "provenance": "Original procedural geometry; no third-party inputs",
+  "axes": {
+    "exported_up": "+Y",
+    "exported_forward": "-Z",
+    "ground_ring_plane": "XZ",
+    "blender_forward": "+Y",
+    "blender_up": "+Z",
+    "vertex_conversion": "Godot (x,y,z) -> Blender (x,-z,y)"
+  },
+  "triangle_budget_per_mesh": 384,
+  "shading": "Flat normals; one neutral material for runtime override; no textures",
+  "uv_layout": "Per-asset uv_layout and contract fields are authoritative; trail_tube uses continuous wall UVs",
+  "assets": [
+    {
+      "id": "crystal_shard",
+      "file": "crystal_shard.glb",
+      "sha256": "4cbfb5297a8bb9debfe105c90f1cfe67bffa40cdf3a55647dc486e547e07b5d1",
+      "bytes": 3652,
+      "bounds": {
+        "min": [
+          -0.18000000715255737,
+          -0.11223689466714859,
+          -0.5
+        ],
+        "max": [
+          0.18000000715255737,
+          0.11223689466714859,
+          0.5
+        ],
+        "size": [
+          0.36000001430511475,
+          0.22447378933429718,
+          1.0
+        ]
+      },
+      "triangles": 24,
+      "vertices": 72,
+      "source_vertices": 14,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 24,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.02004376006287752,
+        "minimum_uv_triangle_area": 0.0033944663510423467,
+        "closed_position_welded_edges": 36
+      }
+    },
+    {
+      "id": "energy_spike",
+      "file": "energy_spike.glb",
+      "sha256": "d926d69d12f716cda2ab00a692176336cc85dab1774f43261fec5be4c12e0bf6",
+      "bytes": 4468,
+      "bounds": {
+        "min": [
+          -0.23000000417232513,
+          -0.23000000417232513,
+          -0.5
+        ],
+        "max": [
+          0.23000000417232513,
+          0.23000000417232513,
+          0.5
+        ],
+        "size": [
+          0.46000000834465027,
+          0.46000000834465027,
+          1.0
+        ]
+      },
+      "triangles": 32,
+      "vertices": 96,
+      "source_vertices": 18,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 32,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.01287098409858079,
+        "minimum_uv_triangle_area": 0.001322172848361447,
+        "closed_position_welded_edges": 48
+      }
+    },
+    {
+      "id": "spiral_bolt",
+      "file": "spiral_bolt.glb",
+      "sha256": "7ab2cb6677b2ca7c9d1a9c89a711ecaa3a6b3a99ccb25bef255c5dfd35f5433b",
+      "bytes": 17940,
+      "bounds": {
+        "min": [
+          -0.16612835228443146,
+          -0.14811758697032928,
+          -0.5
+        ],
+        "max": [
+          0.16612835228443146,
+          0.14811758697032928,
+          0.5
+        ],
+        "size": [
+          0.3322567045688629,
+          0.29623517394065857,
+          1.0
+        ]
+      },
+      "triangles": 164,
+      "vertices": 492,
+      "source_vertices": 84,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 164,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 9.215999456544352e-05,
+        "minimum_uv_triangle_area": 1.5889451430162183e-05,
+        "closed_position_welded_edges": 246
+      }
+    },
+    {
+      "id": "fractured_orb",
+      "file": "fractured_orb.glb",
+      "sha256": "8f3793ac8991638d7a13b8baa57d5501bfc69321a760e7f05eaec2f73adb7fcc",
+      "bytes": 9400,
+      "bounds": {
+        "min": [
+          -0.4469156563282013,
+          -0.4469156563282013,
+          -0.4469156563282013
+        ],
+        "max": [
+          0.4469156563282013,
+          0.4469156563282013,
+          0.4469156563282013
+        ],
+        "size": [
+          0.8938313126564026,
+          0.8938313126564026,
+          0.8938313126564026
+        ]
+      },
+      "triangles": 80,
+      "vertices": 240,
+      "source_vertices": 80,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 80,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.057056985418667105,
+        "minimum_uv_triangle_area": 0.0025291792530701684,
+        "closed_position_welded_edges": 120
+      }
+    },
+    {
+      "id": "tapered_ring",
+      "file": "tapered_ring.glb",
+      "sha256": "f8f2784dbffa35fa7c71a622ee726bfcf158c559d00d6665a15ef1865a135d37",
+      "bytes": 20760,
+      "bounds": {
+        "min": [
+          -1.0,
+          -0.03799999877810478,
+          -1.0
+        ],
+        "max": [
+          1.0,
+          0.03799999877810478,
+          1.0
+        ],
+        "size": [
+          2.0,
+          0.07599999755620956,
+          2.0
+        ]
+      },
+      "triangles": 192,
+      "vertices": 576,
+      "source_vertices": 96,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 192,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.0026487616771291296,
+        "minimum_uv_triangle_area": 0.00014011235415978263,
+        "closed_position_welded_edges": 288
+      }
+    },
+    {
+      "id": "warped_torus",
+      "file": "warped_torus.glb",
+      "sha256": "6d84599bc4d2e69497ee7b9a42910ac5123aa41cb777845aa02bba7bf7cd3ab4",
+      "bytes": 30552,
+      "bounds": {
+        "min": [
+          -1.0,
+          -0.1926906555891037,
+          -1.0
+        ],
+        "max": [
+          1.0,
+          0.1926906555891037,
+          1.0
+        ],
+        "size": [
+          2.0,
+          0.3853813111782074,
+          2.0
+        ]
+      },
+      "triangles": 288,
+      "vertices": 864,
+      "source_vertices": 144,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 288,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.00689632033696054,
+        "minimum_uv_triangle_area": 0.00015480211670748645,
+        "closed_position_welded_edges": 432
+      }
+    },
+    {
+      "id": "radial_shell",
+      "file": "radial_shell.glb",
+      "sha256": "c83af3a39b3ca33a975fcfa729047acc80f6cc073a22524e66c1b5021028f6f9",
+      "bytes": 20760,
+      "bounds": {
+        "min": [
+          -1.0,
+          -0.15000000596046448,
+          -1.0
+        ],
+        "max": [
+          1.0,
+          0.15000000596046448,
+          1.0
+        ],
+        "size": [
+          2.0,
+          0.30000001192092896,
+          2.0
+        ]
+      },
+      "triangles": 192,
+      "vertices": 576,
+      "source_vertices": 96,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 192,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.014016180247040806,
+        "minimum_uv_triangle_area": 0.00046354799358105936,
+        "closed_position_welded_edges": 288
+      }
+    },
+    {
+      "id": "twisted_funnel",
+      "file": "twisted_funnel.glb",
+      "sha256": "a51aea046d7149c81851479a3c9cca911511870a768e28ca955d8c82c484a545",
+      "bytes": 20792,
+      "bounds": {
+        "min": [
+          -0.826958417892456,
+          -0.826958417892456,
+          -1.0
+        ],
+        "max": [
+          0.826958417892456,
+          0.826958417892456,
+          -0.0
+        ],
+        "size": [
+          1.653916835784912,
+          1.653916835784912,
+          1.0
+        ]
+      },
+      "triangles": 192,
+      "vertices": 576,
+      "source_vertices": 96,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "throat center at origin; mouth at -Z",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 192,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 8.885908640864368e-05,
+        "minimum_uv_triangle_area": 2.736962301241874e-07,
+        "closed_position_welded_edges": 288
+      }
+    },
+    {
+      "id": "muzzle_burst",
+      "file": "muzzle_burst.glb",
+      "sha256": "4c4e9a02977a2f911d052c2ef88aecdc2a131f7862d28350608dc0e8985ee0eb",
+      "bytes": 20792,
+      "bounds": {
+        "min": [
+          -0.9838436841964722,
+          -0.9838436841964722,
+          -1.0
+        ],
+        "max": [
+          0.9838436841964722,
+          0.9838436841964722,
+          -0.0
+        ],
+        "size": [
+          1.9676873683929443,
+          1.9676873683929443,
+          1.0
+        ]
+      },
+      "triangles": 192,
+      "vertices": 576,
+      "source_vertices": 96,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "throat center at origin; mouth at -Z",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 192,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 7.462325375888048e-05,
+        "minimum_uv_triangle_area": 2.3577651830919422e-07,
+        "closed_position_welded_edges": 288
+      }
+    },
+    {
+      "id": "sharp_splinter",
+      "file": "sharp_splinter.glb",
+      "sha256": "42718cab1908d45966a5ba83659b654af7e4b40fa1ff8b638a9e4c5f577309af",
+      "bytes": 2428,
+      "bounds": {
+        "min": [
+          -0.11495067924261093,
+          -0.06891951709985733,
+          -0.5
+        ],
+        "max": [
+          0.11495067924261093,
+          0.06891951709985733,
+          0.5
+        ],
+        "size": [
+          0.22990135848522186,
+          0.13783903419971466,
+          1.0
+        ]
+      },
+      "triangles": 12,
+      "vertices": 36,
+      "source_vertices": 8,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 12,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.014728486310106948,
+        "minimum_uv_triangle_area": 0.004293977674326044,
+        "closed_position_welded_edges": 18
+      }
+    },
+    {
+      "id": "elongated_streak",
+      "file": "elongated_streak.glb",
+      "sha256": "dfb79f25db62a3125767e5cd0b177333cf790d76a07076e1c8f377e6dbd1a766",
+      "bytes": 2840,
+      "bounds": {
+        "min": [
+          -0.04500000178813934,
+          -0.02160000056028366,
+          -0.5
+        ],
+        "max": [
+          0.04500000178813934,
+          0.02160000056028366,
+          0.5
+        ],
+        "size": [
+          0.09000000357627869,
+          0.04320000112056732,
+          1.0
+        ]
+      },
+      "triangles": 16,
+      "vertices": 48,
+      "source_vertices": 10,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 16,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.003299067501942051,
+        "minimum_uv_triangle_area": 0.0004774936399126739,
+        "closed_position_welded_edges": 24
+      }
+    },
+    {
+      "id": "diamond_ember",
+      "file": "diamond_ember.glb",
+      "sha256": "a5c9712617b45810884f87c372d6f7e5ac0384dd73cd3a4850b3221a4cc07cf0",
+      "bytes": 2832,
+      "bounds": {
+        "min": [
+          -0.33000001311302185,
+          -0.2475000023841858,
+          -0.5
+        ],
+        "max": [
+          0.33000001311302185,
+          0.2475000023841858,
+          0.5
+        ],
+        "size": [
+          0.6600000262260437,
+          0.4950000047683716,
+          1.0
+        ]
+      },
+      "triangles": 16,
+      "vertices": 48,
+      "source_vertices": 10,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {},
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 16,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.024393570913177478,
+        "minimum_uv_triangle_area": 0.00355622005798395,
+        "closed_position_welded_edges": 24
+      }
+    },
+    {
+      "id": "slash_arc",
+      "file": "slash_arc.glb",
+      "sha256": "2ecac2e12a6d98a83ad3104e143a160c5b5708ebbe00af392265c0eff3689a62",
+      "bytes": 28540,
+      "bounds": {
+        "min": [
+          -1.0,
+          -0.15232372283935547,
+          -0.5098608732223511
+        ],
+        "max": [
+          1.0,
+          0.15232372283935547,
+          0.5098608732223511
+        ],
+        "size": [
+          2.0,
+          0.30464744567871094,
+          1.0197217464447021
+        ]
+      },
+      "triangles": 268,
+      "vertices": 804,
+      "source_vertices": 136,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {
+        "swing_plane": "XZ",
+        "span": 2.0,
+        "section": "closed bevelled octagon"
+      },
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 268,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 9.296105473981014e-05,
+        "minimum_uv_triangle_area": 1.2735267524988103e-06,
+        "closed_position_welded_edges": 402
+      }
+    },
+    {
+      "id": "impact_dome",
+      "file": "impact_dome.glb",
+      "sha256": "81b003fcacb42c2da37a728586caadcf1a234c0fd7a2fa3e552f445e7896a0d7",
+      "bytes": 20772,
+      "bounds": {
+        "min": [
+          -0.8799999952316284,
+          0.0,
+          -0.9399999976158142
+        ],
+        "max": [
+          1.0,
+          1.0,
+          0.9399999976158142
+        ],
+        "size": [
+          1.8799999952316284,
+          1.0,
+          1.8799999952316284
+        ]
+      },
+      "triangles": 192,
+      "vertices": 576,
+      "source_vertices": 98,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "ground center at origin; all geometry at Y>=0; unit XZ circumradius",
+      "contract": {
+        "ground_y": 0,
+        "height": 1.0,
+        "radius": 1.0,
+        "plane": "XZ"
+      },
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 192,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.01355073057509167,
+        "minimum_uv_triangle_area": 4.8782756991272436e-05,
+        "closed_position_welded_edges": 288
+      }
+    },
+    {
+      "id": "flash_star",
+      "file": "flash_star.glb",
+      "sha256": "ae36cbc48141f06b5d93e9fbf1198f6c40694bfc3719e8d1aec66fdafcdd157b",
+      "bytes": 10996,
+      "bounds": {
+        "min": [
+          -0.5,
+          -0.49462366104125977,
+          -0.1505376398563385
+        ],
+        "max": [
+          0.5,
+          0.49462366104125977,
+          0.1505376398563385
+        ],
+        "size": [
+          1.0,
+          0.9892473220825195,
+          0.301075279712677
+        ]
+      },
+      "triangles": 96,
+      "vertices": 288,
+      "source_vertices": 50,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "AABB center at origin",
+      "contract": {
+        "rays": 8,
+        "maximum_diameter": 1.0,
+        "principal_plane": "XY"
+      },
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 96,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.0054010481695748805,
+        "minimum_uv_triangle_area": 0.0001886197863818495,
+        "closed_position_welded_edges": 144
+      }
+    },
+    {
+      "id": "trail_tube",
+      "file": "trail_tube.glb",
+      "sha256": "0c44bbdd390cd5046efd6b4883df64fb28b5952be786927fec8aecf1260c62ad",
+      "bytes": 8908,
+      "bounds": {
+        "min": [
+          -1.0,
+          -0.8660253882408142,
+          -1.0
+        ],
+        "max": [
+          1.0,
+          0.8660253882408142,
+          0.0
+        ],
+        "size": [
+          2.0,
+          1.7320507764816284,
+          1.0
+        ]
+      },
+      "triangles": 192,
+      "vertices": 206,
+      "source_vertices": 98,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "head center at origin; tail center at (0,0,-1); unit XY circumradius",
+      "contract": {
+        "longitudinal_stations": 16,
+        "station_z": [
+          0.0,
+          -0.0666667,
+          -0.1333333,
+          -0.2,
+          -0.2666667,
+          -0.3333333,
+          -0.4,
+          -0.4666667,
+          -0.5333334,
+          -0.6,
+          -0.6666667,
+          -0.7333333,
+          -0.8,
+          -0.8666667,
+          -0.9333333,
+          -1.0
+        ],
+        "cross_section_radius": 1.0,
+        "cross_section_sides": 6,
+        "head_center": [
+          0,
+          0,
+          0
+        ],
+        "tail_center": [
+          0,
+          0,
+          -1
+        ],
+        "source_positions": [
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -1.0
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.9333333373069763
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.8666666746139526
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.800000011920929
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.7333333492279053
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.6666666865348816
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.6000000238418579
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.5333333611488342
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.46666666865348816
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.4000000059604645
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.3333333432674408
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.2666666805744171
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.20000000298023224
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.13333334028720856
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            -0.06666667014360428
+          ],
+          [
+            -1.0,
+            1.2246468525851679e-16,
+            0.0
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -1.0
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.9333333373069763
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.8666666746139526
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.800000011920929
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.7333333492279053
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.6666666865348816
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.6000000238418579
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.5333333611488342
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.46666666865348816
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.4000000059604645
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.3333333432674408
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.2666666805744171
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.20000000298023224
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.13333334028720856
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            -0.06666667014360428
+          ],
+          [
+            -0.5,
+            -0.8660253882408142,
+            0.0
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -1.0
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.9333333373069763
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.8666666746139526
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.800000011920929
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.7333333492279053
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.6666666865348816
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.6000000238418579
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.5333333611488342
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.46666666865348816
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.4000000059604645
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.3333333432674408
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.2666666805744171
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.20000000298023224
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.13333334028720856
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            -0.06666667014360428
+          ],
+          [
+            -0.5,
+            0.8660253882408142,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -1.0
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.9333333373069763
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.8666666746139526
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.800000011920929
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.7333333492279053
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.6666666865348816
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.6000000238418579
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.5333333611488342
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.46666666865348816
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.4000000059604645
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.3333333432674408
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.2666666805744171
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.20000000298023224
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.13333334028720856
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            -0.06666667014360428
+          ],
+          [
+            0.5,
+            -0.8660253882408142,
+            0.0
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -1.0
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.9333333373069763
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.8666666746139526
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.800000011920929
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.7333333492279053
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.6666666865348816
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.6000000238418579
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.5333333611488342
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.46666666865348816
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.4000000059604645
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.3333333432674408
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.2666666805744171
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.20000000298023224
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.13333334028720856
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            -0.06666667014360428
+          ],
+          [
+            0.5,
+            0.8660253882408142,
+            0.0
+          ],
+          [
+            1.0,
+            0.0,
+            -1.0
+          ],
+          [
+            1.0,
+            0.0,
+            -0.9333333373069763
+          ],
+          [
+            1.0,
+            0.0,
+            -0.8666666746139526
+          ],
+          [
+            1.0,
+            0.0,
+            -0.800000011920929
+          ],
+          [
+            1.0,
+            0.0,
+            -0.7333333492279053
+          ],
+          [
+            1.0,
+            0.0,
+            -0.6666666865348816
+          ],
+          [
+            1.0,
+            0.0,
+            -0.6000000238418579
+          ],
+          [
+            1.0,
+            0.0,
+            -0.5333333611488342
+          ],
+          [
+            1.0,
+            0.0,
+            -0.46666666865348816
+          ],
+          [
+            1.0,
+            0.0,
+            -0.4000000059604645
+          ],
+          [
+            1.0,
+            0.0,
+            -0.3333333432674408
+          ],
+          [
+            1.0,
+            0.0,
+            -0.2666666805744171
+          ],
+          [
+            1.0,
+            0.0,
+            -0.20000000298023224
+          ],
+          [
+            1.0,
+            0.0,
+            -0.13333334028720856
+          ],
+          [
+            1.0,
+            0.0,
+            -0.06666667014360428
+          ],
+          [
+            1.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "wall_triangles": 180,
+        "cap_triangles": 12,
+        "uv": "glTF/Godot wall U=atan2(Y,X)/tau modulo 1, seam duplicated at U=0/1; V=-Z (head 0, tail 1)",
+        "cap_uv": "Separate planar mapping U=0.5+0.45*X, V=0.5-0.45*Y; overlaps wall atlas intentionally",
+        "deformation": "Use clamp(-VERTEX.z,0,1)*15 to index 16 path points, including cap centers; cap UV.y is not longitudinal"
+      },
+      "uv_layout": "Continuous circumferential/longitudinal wall with separate planar caps",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 192,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.03333333068100414,
+        "minimum_uv_triangle_area": 0.00555554893281851,
+        "closed_position_welded_edges": 288
+      }
+    },
+    {
+      "id": "rune_disc",
+      "file": "rune_disc.glb",
+      "sha256": "cdba3a7559781eb05280397200d47dee800c3d6318cb3a5eb06e805bc0814c7e",
+      "bytes": 33860,
+      "bounds": {
+        "min": [
+          -0.9969173073768616,
+          0.0,
+          -0.9969173073768616
+        ],
+        "max": [
+          0.9969173073768616,
+          0.07000000029802322,
+          0.9969173073768616
+        ],
+        "size": [
+          1.9938346147537231,
+          0.07000000029802322,
+          1.9938346147537231
+        ]
+      },
+      "triangles": 320,
+      "vertices": 960,
+      "source_vertices": 192,
+      "surfaces": 1,
+      "mesh_nodes": 1,
+      "node_transform_identity": true,
+      "origin": "ground center at origin; all geometry at Y>=0; unit XZ circumradius",
+      "contract": {
+        "ground_y": 0,
+        "height": 0.07,
+        "radius": 1.0000000224740921,
+        "plane": "XZ"
+      },
+      "uv_layout": "Padded nonoverlapping isometric triangle atlas",
+      "validation": {
+        "finite_positions": true,
+        "finite_unit_normals": true,
+        "zero_area_faces": 0,
+        "uv_triangles_checked": 320,
+        "degenerate_uv_triangles": 0,
+        "uv_in_unit_square": true,
+        "minimum_triangle_area": 0.0024499998175023753,
+        "minimum_uv_triangle_area": 5.282680806573126e-05,
+        "closed_position_welded_edges": 480
+      }
+    }
+  ]
+}

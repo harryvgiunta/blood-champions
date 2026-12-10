@@ -39,7 +39,7 @@ static func apply_off(r: Node3D, weight: float) -> void:
 static func apply(r: Node3D, weight: float) -> void:
 	if weight <= 0.0 or r.phase != "READY" or r._blocking or not _one_hander(r):
 		return
-	var main: Node3D = r.active_dagger if r.weapon == "dagger" else r.active_sword
+	var main: Node3D = r.active_dagger if r.main_hand_kind == "dagger" else r.active_sword
 	var frame := _frame(r)
 	if main != null:
 		_blade(r,frame,1,r._sword_grip,main,weight)

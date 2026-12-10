@@ -2,10 +2,10 @@ extends RefCounted
 ## Per-shooter physics clock. A volley keeps an aim point, not a homing lock:
 ## a later beat must physically meet the original body at that point again.
 
-const AbilityFx = preload("res://scripts/ability_fx.gd")
 const Bow = preload("res://scripts/bow.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
-const StaffInk = preload("res://scripts/staff_ink.gd")
+const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
+const Palette = preload("res://scripts/vfx/vfx_palette.gd")
 const INTERVAL := 0.12
 const MISSILE_REACH := 120.0
 const CONTACT_MASK := 1 | 2 | 4 | 8  # terrain, hostile bodies, party, raised shields
@@ -97,24 +97,26 @@ static func draw(stage: Node3D, style: String, start: Vector3, stop: Vector3, be
 	var direction := axis.normalized()
 	var from := stop - direction * minf(2.4, axis.length())
 	if style == "thrown":
-		ProcFx.arc_blade(stage, from, stop, AbilityFx.STEEL)
-	elif style == "shaft" or StaffInk.FLIGHTS.has(style):
-		var spur := Node3D.new()
+		ProcFx.arc_blade(stage, from, stop, Palette.colour("proc_steel"))
+	elif style == "shaft" or style in ["fireball", "cinder_lance", "bone_spear", "grave_bloom", "splinter_bolt", "orrery_seed"]:
+		var spur := ProcFx.Echo.new()
 		spur.name = "FortuneSpur"
+		spur.start = from
+		spur.stop = stop
+		spur.seconds = 0.055
 		stage.add_child(spur)
 		spur.global_position = from
 		spur.look_at(from + direction, Vector3.RIGHT if absf(direction.y) > 0.98 else Vector3.UP)
+		var colour := Palette.colour("snap_shot" if style == "shaft" else style)
 		if style == "shaft":
 			var shaft := Bow.create_arrow_visual()
 			spur.add_child(shaft)
-			shaft.position.z = Bow.ARROW_LENGTH  # the spur's point follows the line
-			shaft.scale = Vector3(2.2, 2.2, 1.0)
+			shaft.position.z = Bow.ARROW_LENGTH
+			Fx.cast(spur, from, direction, colour)
 		else:
-			StaffInk.flight(spur, style)
-		var flight := spur.create_tween()
-		flight.tween_property(spur, "global_position", stop, 0.055)
-		flight.tween_interval(0.055)
-		flight.tween_callback(spur.queue_free)
+			spur.core = Fx.flight(spur, colour, Palette.core(style))
+		spur.trail = Fx.line(spur, from, from, colour, 0.12, 0.0, true)
+		spur.trail.top_level = true
 	else:
 		# A compact, tilted edge sweeping through the contact, rather than a
 		# circle at the player's feet. Keep fists short and a greatsword broad.
@@ -122,6 +124,6 @@ static func draw(stage: Node3D, style: String, start: Vector3, stop: Vector3, be
 		var facing := Vector3(direction.x, 0.0, direction.z).normalized()
 		if facing == Vector3.ZERO:
 			facing = Vector3.FORWARD
-		var pivot := stop - facing * radius - Vector3.UP * 1.40
-		AbilityFx.slash_arc(stage, pivot, facing, radius, 104.0, AbilityFx.STEEL,
-			-38.0 if beat % 2 == 1 else 32.0)
+		var pose := Transform3D(Basis.looking_at(facing, Vector3.UP)
+			* Basis(Vector3.FORWARD, deg_to_rad(-38.0 if beat % 2 == 1 else 32.0)), stop - facing * radius)
+		Fx.slash(stage, pose, Palette.colour("proc_steel"), radius)

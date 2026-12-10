@@ -336,7 +336,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_hide_panels()
 				get_viewport().set_input_as_handled()
 		KEY_G:
-			_try_interact()
+			_try_interact(event.shift_pressed)
 			get_viewport().set_input_as_handled()
 
 # --- the square ------------------------------------------------------------
@@ -945,12 +945,12 @@ func _swap_weapon_set() -> void:
 
 
 ## The one `G` handler: which service the standing body is next to.
-func _try_interact() -> void:
+func _try_interact(offhand: bool = false) -> void:
 	var actor = controller.active_body(1)
 	if actor == null or not is_instance_valid(actor):
 		hud.set_status("No body to act with.", 2.0)
 		return
-	if interact_at(1, actor.global_position).is_empty():
+	if interact_at(1, actor.global_position, offhand).is_empty():
 		hud.set_status("Nothing to use here.", 1.5)
 
 ## Resolve and use whichever service `point` is next to. Returns `"stash"`,
@@ -958,12 +958,12 @@ func _try_interact() -> void:
 ## `"vendor_vey"`, an armory service, `"roguelite_portal"` or `""`, which is
 ## what a single `G` handler and the regression both drive instead of guessing
 ## at positions.
-func interact_at(peer_id: int, point: Vector3) -> String:
+func interact_at(peer_id: int, point: Vector3, offhand: bool = false) -> String:
 	var actor = controller.body_for_peer(peer_id) if is_instance_valid(controller) else null
 	var service := service_at(point, actor)
 	if service.begins_with("armory_"):
 		if is_instance_valid(actor) and armory.service_at(actor.global_position, actor) == service:
-			armory.use(actor, service)
+			armory.use(actor, service, offhand)
 			return service
 		return ""
 	# A counter being used is the one moment a keeper has a body's attention, so

@@ -27,6 +27,7 @@ const Arrow = preload("res://scripts/arrow.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
+const HitFeedback = preload("res://scripts/vfx/hit_feedback.gd")
 const CorpseHold = preload("res://scripts/corpse_hold.gd")
 const CorpsePhysics = preload("res://scripts/corpse_physics.gd")
 const DodgeStep = preload("res://scripts/dodge_step.gd")
@@ -43,9 +44,8 @@ const AirJump = preload("res://scripts/warband/air_jump_state.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const AbilitySignatures = preload("res://scripts/ability_signatures.gd")
-const ActionInk = preload("res://scripts/vfx/action_ink.gd")
+const EnemyAbilityVfx = preload("res://scripts/vfx/enemy_ability_vfx.gd")
 const SpellProjectile = preload("res://scripts/spell_projectile.gd")
-const StaffInk = preload("res://scripts/staff_ink.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 
 ## The catalog measures the blade on a ranger. The enlarged clone carries
@@ -168,6 +168,9 @@ var alive := true
 var _impact_force := Vector3.ZERO
 var health := MAX_HEALTH
 var max_health := MAX_HEALTH
+var _hit_serial := 0
+var _hit_feedback: Node
+var _stream_left := -1
 ## Slot of the ranger whose damage landed last.
 var last_hitter := -1
 var stamina := Stamina.MAX
@@ -298,6 +301,7 @@ func _ready() -> void:
 	ability.setup(self, rig, combat, 5.8)
 	ability.cue.connect(_on_ability_cue)
 	ability.activated.connect(_on_ability_activated)
+	ability.finished.connect(func(_id: String): EnemyAbilityVfx.cancel(rig))
 	var cover := CoverMovement.new()
 	add_child(cover)
 	cover.setup(self,_collider)
@@ -1302,9 +1306,9 @@ func _cast_slot() -> int:
 	return -1
 
 
-func _on_ability_activated(id: String, definition: Dictionary) -> void:
-	if authoritative and not replica and AbilityRules.type_of(definition) != AbilityRules.TYPE_BOW:
-		ActionInk.prepare(_fx_parent(), rig, id, ability, ability.direction)
+func _on_ability_activated(id: String, _definition: Dictionary) -> void:
+	if authoritative and not replica:
+		EnemyAbilityVfx.prepare(rig, id, ability)
 
 
 ## One performed beat, resolved from the definition the runner is holding so a
@@ -1328,10 +1332,9 @@ func _on_ability_cue(id: String, cue: String, index: int) -> void:
 		if rig.weapon != "bow": return
 		rig.aim_at(aim)
 		rig.refresh_bow_pose()
-		if index == 0: ActionInk.prepare(_fx_parent(), rig, id, ability, ability.direction)
 	var heading := _cast_forward()
 	if bow: heading = rig.get_arrow_origin().direction_to(aim)
-	if not AbilitySignatures.folded_bow(definition, index) and AbilitySignatures.cue(
+	if not AbilitySignatures.folded_bow(definition, index) and EnemyAbilityVfx.cue(
 			_fx_parent(), rig, definition, cue, index, heading, aim):
 		sign_performed.emit(definition, cue, index, heading, aim)
 	match str(effect.get("kind", "")):
@@ -1382,18 +1385,14 @@ func _cast_blade(definition: Dictionary, cue: String, index: int) -> void:
 	var ring := str(effect.get("kind", "")) == "melee_ring" or arc >= 359.0
 	var damage := _cast_damage(definition)
 	var id := str(definition.id)
-	var event := AbilitySignatures.contact_event(id, index)
 	for victim in _beat_victims(global_position, radius, arc, ring):
-		var contact := Callable()
-		if not event.is_empty() and event != "boss_contact": # No camera rides a clone.
-			var at: Vector3 = victim.get_aim_position() if victim.has_method("get_aim_position") else victim.global_position
-			contact = _show_blade_contact.bind(id, event, index, at, at.direction_to(global_position + Vector3.UP * 0.95))
+		var at: Vector3 = victim.get_aim_position() if victim.has_method("get_aim_position") else victim.global_position
+		var contact := _show_blade_contact.bind(id, "impact", index, at, at.direction_to(global_position + Vector3.UP * 0.95))
 		_land_beat(victim, damage, contact)
 
 
 func _show_blade_contact(id: String, event: String, index: int, at: Vector3, normal: Vector3) -> void:
-	var edge: Vector3 = rig.get_blade_tip("right") if id in ["executioner","amber_hew"] else Vector3.INF
-	ActionInk.impact(_fx_parent(), id, at, normal, event, 1.0, false, index, edge)
+	EnemyAbilityVfx.impact(_fx_parent(), id, at, normal, 0.55, index, event)
 	sign_contact.emit(id, event, index, at, normal)
 
 
@@ -1421,7 +1420,8 @@ func _cast_wave(definition: Dictionary, cue: String, index: int) -> void:
 	for victim in _beat_victims(global_position, radius, arc, false):
 		if struck >= per_wave:
 			break
-		_land_beat(victim, damage)
+		var at: Vector3 = victim.get_aim_position() if victim.has_method("get_aim_position") else victim.global_position
+		_land_beat(victim, damage, _show_blade_contact.bind(str(definition.id), "impact", index, at, at.direction_to(global_position + Vector3.UP * 0.95)))
 		struck += 1
 
 
@@ -1452,6 +1452,7 @@ func _cast_arrows(definition: Dictionary, index: int) -> void:
 		var arrow := Arrow.new()
 		arrow.source_id = combat.source_id
 		arrow.ability_id = str(definition.id)
+		arrow.hostile_visuals = true
 		arrow.ability_index = pattern
 		arrow.shooter = self
 		# Layer 8 is the shield: a raised or carried shield takes the shaft first.
@@ -1472,10 +1473,10 @@ func _cast_spell(definition: Dictionary, aim: Vector3) -> void:
 	if is_instance_valid(rig.active_shield):
 		excluded.append(rig.active_shield.get_rid())
 	var ray := SpellProjectile.cast_ray(self, aim, excluded, mask)
-	ActionInk.cancel_load(rig, str(definition.id))
-	StaffInk.release(_fx_parent(), rig, str(definition.id), ray.at, ray.direction)
+	EnemyAbilityVfx.release(_fx_parent(), rig, str(definition.id), ray.at, ray.direction)
 	var spell := SpellProjectile.new()
 	spell.performance_id = str(definition.id)
+	spell.hostile_visuals = true
 	spell.kind = str(effect.get("projectile", "fireball"))
 	spell.hit_mask = mask
 	spell.shooter = self
@@ -1597,7 +1598,9 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, _react: 
 	mob_wake()
 	last_hitter = source_id
 	var applied: float = amount * Hitbox.damage_multiplier(headshot) * (1.0 - rig.damage_reduction(headshot))
+	var before := health
 	health = maxf(0.0,health - applied)
+	HitFeedback.paid(self, before, health, rig)
 	DamageNumbers.spawn(self, get_aim_position(), applied, false, headshot, "SLAIN" if health <= 0.0 else "")
 	BloodFx.wound(self,blood_rig(),get_aim_position(),applied,headshot,health <= 0.0,blood_scale())
 	if health <= 0.0:
@@ -1652,22 +1655,36 @@ func snapshot() -> Dictionary:
 		return {"kind":KIND,"id":clone_id,"role":"ranger","pos":global_position,"yaw":rotation.y,
 			"state":state,"time":_state_time,"health":health,"alive":alive,
 			"weapon":str(rig.weapon),"depth":depth,"max_health":max_health,"anim":rig_state,
+			"hit":_hit_serial,
 			"v":_achieved_velocity,"g":is_on_floor()}
 	return {"kind":KIND,"id":clone_id,"max_health":max_health,"weapon":str(rig.weapon),
 		"p":global_position,"y":rotation.y,"v":_achieved_velocity,"g":is_on_floor(),
 		"s":state,"t":_state_time,"h":health,"a":alive,"depth":depth,"x":Vector4(-1,0,0,-1),
-		"anim":rig_state}
+		"anim":rig_state,"hit":_hit_serial}
+
+
+func set_streamed(value: bool, tick: int = -1) -> void:
+	if value:
+		return
+	_stream_left = maxi(_stream_left, tick)
+	_received_pose = false
+	_timeline.clear()
+	visible = false
+	HitFeedback.stop(self)
 
 
 func apply_snapshot(snapshot_state: Dictionary, tick: int = -1) -> void:
 	authoritative = false
 	replica = true
 	auto_ai = false
+	if tick >= 0 and tick <= _stream_left:
+		return
 	var living := bool(snapshot_state.get("alive",snapshot_state.get("a",alive)))
 	if _death_handled and living:
 		return # A delayed live packet cannot stand a settling ragdoll up.
 	if tick >= 0 and (tick < _timeline.newest_tick() or (tick == _timeline.newest_tick() and living)):
 		return # Reject the old action/stride as well as its position.
+	visible = true
 	var had_pose := _received_pose
 	var previous_health := health
 	var issued_id := int(snapshot_state.get("id",clone_id))
@@ -1720,7 +1737,10 @@ func apply_snapshot(snapshot_state: Dictionary, tick: int = -1) -> void:
 			rig.cut_locomotion()
 		rig.receive_locomotion(next_velocity,_net_grounded)
 		rig.apply_animation_state(snapshot_state.anim)
-		AbilitySignatures.observe_pose(_fx_parent(), rig, tick)
+		EnemyAbilityVfx.observe_pose(rig, tick)
+		if not rig.is_ability():
+			AbilitySignatures.observe_pose(_fx_parent(), rig, tick)
+	HitFeedback.observe(self, int(snapshot_state.get("hit", _hit_serial)), not had_pose, rig)
 	if had_pose and previous_health - health > 0.01:
 		BloodFx.wound(self,blood_rig(),get_aim_position(),previous_health - health,
 			false,health <= 0.0,blood_scale())
@@ -1743,6 +1763,7 @@ func _process(delta: float) -> void:
 func _die(announce: bool) -> void:
 	if _death_handled:
 		return
+	HitFeedback.stop(self)
 	_death_handled = true
 	# Preserve the frame that was struck, before the rite, guard, swing and
 	# ability cancellations request a return to ready. A parked replica also
@@ -1762,6 +1783,7 @@ func _die(announce: bool) -> void:
 	collision_mask = 1
 	combat.stop()
 	ability.cancel()
+	EnemyAbilityVfx.cancel(rig)
 	dodge.reset()
 	var limp = CorpsePhysics.start_limp(_body, fall_dir) if is_instance_valid(_body) else null
 	var fall: Tween

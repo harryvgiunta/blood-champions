@@ -311,22 +311,19 @@ class PreviewRig extends Archer:
 				add_child(staff)
 				_staffs[staff_index] = staff
 			active_staff = _staffs[staff_index]
-		elif weapon in ["sword", "dual"]:
+		elif main_hand_kind == "sword":
 			_ensure_sword(sword_index)
 			active_sword = _swords[sword_index]
 			_set_blade_skin(active_sword, sword_skin if sword_index == 0 else "")
-		if weapon == "dagger" or (weapon == "dual" and off_weapon_kind == "dagger"):
+		if main_hand_kind == "dagger":
 			if active_dagger == null:
-				active_dagger = _make_dagger(off_weapon_index if weapon == "dual" else dagger_index)
+				active_dagger = _make_dagger(dagger_index)
 			_sync_dagger_model()
 		if weapon == "dual":
-			if off_weapon_kind == "sword":
-				_off_swords.resize(2)
-				if _off_swords[off_weapon_index] == null:
-					_off_swords[off_weapon_index] = _make_sword(off_weapon_index)
-				_set_blade_skin(_off_swords[off_weapon_index],
-					"makeshift" if kit.get("off") == "sword_makeshift" else "")
 			active_off_weapon = _off_weapon_mesh()
+			if off_weapon_kind == "sword":
+				_set_blade_skin(active_off_weapon,
+					"makeshift" if kit.get("off") == "sword_makeshift" else "")
 		if focus_active and _focus_supported():
 			if not _focus_items.has(focus_kind):
 				var focus := FocusItem.new()

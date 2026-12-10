@@ -1,7 +1,7 @@
 extends SceneTree
-## Cold + repeat cost of one real sealed chamber. No world/armory, mobs or GPU
-## frame clock. Pass the room id printed by tools/stage_transition_pacing.gd
-## after `--` to isolate that entry. Times are inclusive wall microseconds.
+## Cold + repeat cost of a retained cave-kit chamber, also used by the cave bake
+## tools. Pass its room id after `--`; the run's new layouts are checked by the
+## arena layout and staged geometry regressions.
 
 class TimedRoom extends CaveRoom:
 	var spans := {}
@@ -43,7 +43,7 @@ func _run() -> void:
 		push_error("Not a selectable chamber: " + id)
 		quit(2)
 		return
-	var layout: String = RogueliteStage.Relief.VARIATIONS["caves"][CaveRoom._pool_of(id)]
+	var layout: String = CaveRoom.Relief.VARIATIONS["caves"][CaveRoom._pool_of(id)]
 	var previous := {} # keep resources, not old nodes, alive for identity comparison
 	var first_post := Vector3.INF
 	for visit in ["cold", "repeat"]:

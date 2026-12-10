@@ -87,7 +87,9 @@ func step(delta: float) -> void:
 			_send(cast, "release")
 			_sound(cast)
 		cast.sample(minf(now, cast.duration))
-		if now >= cast.duration: _retire(cast, not cast.mirror)
+		if now >= cast.duration:
+			_finish_art(cast)
+			_retire(cast, not cast.mirror)
 	if director.is_client() or _clock < _next_cast or _live.size() >= MAX_ACTIVE: return
 	_poll -= delta
 	if _poll > 0.0: return
@@ -187,6 +189,13 @@ func _sound(cast: Rite) -> void:
 	var cue: String = VOICES["watchers"] if school == Astral else (VOICES["demons"] if school == Caldera else VOICES["clones"])
 	Sfx.play(cue, cast.origin + Vector3.UP)
 
+func _finish_art(cast: Rite) -> void:
+	# Completed paid impacts keep their own decay. Interruptions never detach
+	# anything, so cancellation still erases the entire owned composition.
+	for child in cast.get_children():
+		if child is Rite.Fx.Assembly and not child.is_queued_for_deletion():
+			child.reparent(cast.get_parent(), true)
+
 func _retire(cast: Rite, notify: bool) -> void:
 	if not is_instance_valid(cast): return
 	_unregister(cast, notify)
@@ -229,7 +238,9 @@ func receive(event: Dictionary) -> void:
 	var op := str(event.get("op", ""))
 	var cast: Rite = _live.get(seq)
 	if op == "end":
-		if cast != null: _retire(cast, false)
+		if cast != null:
+			if float(event.get("age", 0.0)) >= cast.duration: _finish_art(cast)
+			_retire(cast, false)
 		else: _spent[seq] = true
 		return
 	var id := str(event.get("id", ""))
@@ -238,6 +249,7 @@ func receive(event: Dictionary) -> void:
 	var fixed: Vector3 = event.target
 	var direction: Vector3 = event.dir
 	if not at.is_finite() or not fixed.is_finite() or not direction.is_finite(): return
+	var reconstructed := cast == null
 	if cast == null:
 		var mob: Node3D = director._replicas.get(str(event.mob))
 		if not is_instance_valid(mob) or _live.size() >= MAX_ACTIVE: return
@@ -246,4 +258,7 @@ func receive(event: Dictionary) -> void:
 	if bool(event.released) and not cast.released:
 		cast.release(fixed)
 		if op == "release": _sound(cast)
+	if reconstructed:
+		# Rebuild full birth clocks once; scheduled later impacts seek themselves.
+		Rite.Fx.seek(cast, maxf(0.0, float(event.age)) if cast.released else maxf(0.0, cast.windup + float(event.age)))
 	if op == "sync" and float(event.age) > cast.age: cast.sample(float(event.age))

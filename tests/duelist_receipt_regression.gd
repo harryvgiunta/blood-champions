@@ -5,6 +5,7 @@ const Abilities = preload("res://scripts/warband/warband_abilities.gd")
 const Body = preload("res://scripts/warband/warband_body.gd")
 const Ink = preload("res://scripts/vfx/action_ink.gd")
 const Frames = Ink.Frames
+const Stock = preload("res://scripts/vfx/mesh_vfx_materials.gd")
 var failures := 0
 
 func _initialize() -> void:
@@ -79,7 +80,7 @@ func run() -> void:
 	check(not _socket(sign, "crosscut", "crossing", heading).origin.is_finite(), "A discontinuous pose bridged a discarded stroke")
 	sign.global_transform = pose
 	mirror.apply_sign(second)
-	if optical: _expect_page("crosscut", "arc", 1, "crossing", edge.origin)
+	if optical: _expect_composition("crosscut", "arc", 1, "crossing", edge.origin)
 
 	var joints: Dictionary = replica.get_joint_positions()
 	var mid: Vector3 = (joints.left_shoulder + joints.right_shoulder) * .5
@@ -97,7 +98,7 @@ func run() -> void:
 		"Reentry lost its signed shoulders or world vertical")
 	mirror.apply_sign({"seq":3, "clone":"Remote", "tick":12, "id":"backstab", "cue":"reentry", "index":0,
 		"pose":arrival, "joints":shoulders, "direction":heading, "aim":signed_mid+heading})
-	if optical: _expect_page("backstab", "reentry", 0, "chest", arrival_chest)
+	if optical: _expect_composition("backstab", "reentry", 0, "chest", arrival_chest)
 
 	# A duplicate contact does not draw again, even if the repeated payload
 	# names a new position. No actor/runner or damage call is needed to draw it.
@@ -105,13 +106,15 @@ func run() -> void:
 	var normal := Vector3.RIGHT
 	var hit := {"seq":4, "clone":"Remote", "tick":13, "id":"double_slash", "cue":"impact", "index":1, "at":at, "normal":normal}
 	var health_before := actor.health
-	check(Ink.has_event("double_slash", "impact", 1), "Booked slash contact has no impact page")
+	check(Ink.has_event("double_slash", "impact", 1), "Booked slash contact has no impact composition")
 	mirror.apply_sign(hit)
+	var received := get_nodes_in_group(Ink.ACTIVE)
 	hit.at = at + Vector3.UP * 4
 	mirror.apply_sign(hit)
 	check(mirror._last_sign == 4 and actor.health == health_before and not actor.ability.active,
 		"Replaying an impact booked gameplay or advanced the receipt clock")
-	if optical: _expect_page("double_slash", "impact", 1, "contact", at, normal)
+	check(get_nodes_in_group(Ink.ACTIVE) == received, "Replaying an impact drew a second contact")
+	if optical: _expect_composition("double_slash", "impact", 1, "contact", at, normal)
 	print("DUELIST_RECEIPT_REGRESSION failures=", failures)
 	quit(1 if failures else 0)
 
@@ -120,17 +123,27 @@ func _socket(sign: Node3D, id: String, anchor: String, heading: Vector3) -> Tran
 	return Frames.socket(sign, id, anchor, heading, Vector3.INF, Vector3.INF, {})
 
 
-func _expect_page(id: String, event: String, index: int, anchor: String, at: Vector3, normal := Vector3.ZERO) -> void:
+func _expect_composition(id: String, event: String, index: int, anchor: String, at: Vector3, normal := Vector3.ZERO) -> void:
 	var matched := 0
-	for recipe: Dictionary in Ink.pages(id, event, index):
-		if recipe.anchor != anchor: continue
-		for draw in get_nodes_in_group(Ink.ACTIVE):
-			if draw.mesh != recipe.mesh: continue
-			matched += 1
-			if normal.is_zero_approx():
-				check(draw.global_position.distance_to(at) < .002, "%s/%s missed its signed %s" % [id, event, anchor])
-			else:
-				var offset: Vector3 = draw.global_position - at
-				check(offset.length() < .04 and offset.slide(normal).length() < .002 and draw.global_basis.y.dot(normal) > .999,
-					"Contact ink left the booked point or faced away from its normal")
-	check(matched == 1, "%s/%s drew %d copies at %s" % [id, event, matched, anchor])
+	for draw: Node3D in get_nodes_in_group(Ink.ACTIVE):
+		if draw.get_meta(&"ability_id", "") != id or draw.get_meta(&"ability_event", "") != event or int(draw.get_meta(&"ability_index", -1)) != index: continue
+		if draw.is_queued_for_deletion() or not draw.is_visible_in_tree(): continue
+		check(_has_surface(draw), "%s/%s contains drawable shared geometry" % [id, event])
+		if normal.is_zero_approx():
+			if draw.global_position.distance_to(at) < .002: matched += 1
+		else:
+			var offset := draw.global_position - at
+			if offset.length() < .04 and offset.slide(normal).length() < .002 and draw.global_basis.y.normalized().dot(normal) > .999:
+				matched += 1
+	check(matched > 0, "%s/%s has no geometry at its signed %s or contact normal" % [id, event, anchor])
+
+
+func _has_surface(node: Node) -> bool:
+	if node is MeshInstance3D and node.is_in_group(&"mesh_vfx_surfaces") and node.is_visible_in_tree() and not node.is_queued_for_deletion():
+		var surface := node as MeshInstance3D
+		if surface.mesh != null and surface.mesh.get_surface_count() > 0 and surface.mesh.get_aabb().size.length_squared() > 0.0:
+			var paint := surface.get_active_material(0) as ShaderMaterial
+			if paint != null and paint.shader in [Stock.VOLUME, Stock.TRAIL, Stock.RING]: return true
+	for child in node.get_children():
+		if _has_surface(child): return true
+	return false

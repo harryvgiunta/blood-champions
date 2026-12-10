@@ -1,6 +1,8 @@
 extends MeshInstance3D
 ## Driver only: cast ownership, solved transforms, normalized impact footprint
-## and cancellation. Each school supplies entirely different layers and motion.
+## and cancellation. Routes selected historical staff spells (fireball, grave_bloom,
+## ember_ward, orrery_seed, splinter_bolt) through their bespoke school shaders,
+## and current ActionInk staff spells (bone_spear, cinder_lance, fire_ray) through ActionInk.
 const Furnace = preload("res://scripts/vfx/schools/solar_furnace.gd")
 const Lance = preload("res://scripts/vfx/schools/cinnabar_lance.gd")
 const Ossuary = preload("res://scripts/vfx/schools/ossuary_spear.gd")
@@ -15,6 +17,15 @@ const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 enum Motion { FLIGHT, GATHER, RELEASE, STRIKE, VEST, RAY }
 const SEALS := {"fireball": Furnace, "cinder_lance": Lance, "bone_spear": Ossuary,
 	"grave_bloom": Bloom, "fire_ray": Sunbreak, "ember_ward": Mantle, "orrery_seed": Orrery}
+const STAFF_IDS := ["fireball", "cinder_lance", "bone_spear", "grave_bloom", "fire_ray", "ember_ward", "orrery_seed"]
+## Exact catalog IDs using pre-ActionInk school sculptures instead of ActionInk.
+const LEGACY_STAFF := {
+	"fireball": Furnace,
+	"grave_bloom": Bloom,
+	"ember_ward": Mantle,
+	"orrery_seed": Orrery,
+	"splinter_bolt": Ossuary,
+}
 # Pigment of the moving light and the air behind it. Use the performance id,
 # not the damage simulation (splinters and a bone harpoon are different).
 const FLIGHTS := {
@@ -29,14 +40,84 @@ var _pigments: Array[ShaderMaterial] = []
 var _motion: Motion
 var _life := 0.0
 var _age := 0.0
+var _rig: Node3D
+var _runner: Node
+var _replica_gather := false
 var _id := "" # Canonical school of this impression (also used by the rehearsal).
+var _cast_id := "" # Activation identity, not the school's art selector.
+
+
+static func is_legacy_staff(id: String) -> bool:
+	return LEGACY_STAFF.has(id)
+
+
+static func is_legacy_flight(id: String) -> bool:
+	return LEGACY_STAFF.has(id) and id != "ember_ward"
+
+
+static func cancel_gather(rig: Node3D) -> void:
+	if not is_instance_valid(rig) or not rig.has_meta(&"legacy_staff_gather"):
+		return
+	var node = rig.get_meta(&"legacy_staff_gather")
+	rig.remove_meta(&"legacy_staff_gather")
+	if is_instance_valid(node):
+		node.hide()
+		node.queue_free()
+
+
+static func gather(rig: Node3D, runner, definition: Dictionary, replica: bool = false) -> MeshInstance3D:
+	var id := str(definition.get("id", ""))
+	if not LEGACY_STAFF.has(id) or not is_instance_valid(rig):
+		return null
+	cancel_gather(rig)
+	var cues: Array = definition.get("cues", [])
+	if cues.is_empty():
+		return null
+	var lead := float(cues[0].get("at", 0.0))
+	if lead <= 0.0:
+		return null
+	var node = new()
+	node._setup_school(LEGACY_STAFF[id], id, &"gather", Motion.GATHER)
+	node._cast_id = id
+	node._runner = runner
+	node._replica_gather = replica or not is_instance_valid(runner)
+	node._rig = rig
+	node._life = lead
+	rig.add_child(node)
+	node.top_level = true
+	node._place_gather()
+	rig.set_meta(&"legacy_staff_gather", node)
+	if not node._replica_gather:
+		if runner.has_signal(&"cue"): runner.cue.connect(node._on_release, CONNECT_ONE_SHOT)
+		if runner.has_signal(&"finished"): runner.finished.connect(node._on_finished, CONNECT_ONE_SHOT)
+	return node
+
 
 static func release(parent: Node3D, rig: Node3D, id: String, origin: Vector3,
 		direction: Vector3) -> void:
 	# This release runs once on the authority's performed cue and once on a
 	# guest's reliable release. Flight/beam packets (including Echo) are quiet.
+	cancel_gather(rig)
 	var school := Rules.signature_id(id)
 	var beat := "ward" if school == "ember_ward" else ("beam" if school == "fire_ray" else "cast")
+	if LEGACY_STAFF.has(id):
+		Sounds.rite(school, beat, rig.global_position if beat == "ward" else origin)
+		if not is_instance_valid(parent): return
+		var node = new()
+		if id == "ember_ward":
+			node._setup_school(LEGACY_STAFF[id], id, &"vest", Motion.VEST)
+			node._rig = rig
+			node._life = 0.82
+			parent.add_child(node)
+			node._place_vest()
+			for material: ShaderMaterial in node._pigments:
+				material.set_shader_parameter(&"staff_local", node.to_local(origin))
+		else:
+			node._setup_school(LEGACY_STAFF[id], id, &"release", Motion.RELEASE)
+			node._life = 0.23
+			parent.add_child(node)
+			node.global_transform = Transform3D(axis(direction), origin)
+		return
 	var heading := direction.normalized()
 	ActionInk.beat(parent, rig, id, beat, 0, heading, origin + heading, origin)
 	Sounds.rite(school, beat, rig.global_position if beat == "ward" else origin)
@@ -47,6 +128,12 @@ static func release(parent: Node3D, rig: Node3D, id: String, origin: Vector3,
 
 static func flight(parent: Node3D, id: String, performed := false) -> MeshInstance3D:
 	var node = new()
+	if LEGACY_STAFF.has(id):
+		node._setup_school(LEGACY_STAFF[id], id, &"flight", Motion.FLIGHT)
+		node.basis = axis(Vector3.FORWARD)
+		node.name = "SpellVisual"
+		parent.add_child(node)
+		return node
 	if not performed:
 		# A proc, for instance Fortune Spur, isn't another performance. It
 		# keeps its own native sculpture: local +Y along the shot.
@@ -91,6 +178,16 @@ static func contact(parent: Node3D, id: String, at: Vector3, outward: Vector3,
 	var school := Rules.signature_id(id)
 	Sounds.rite(school, event, at)
 	var extent := radius if radius > 0.0 else 1.0
+	if LEGACY_STAFF.has(id):
+		var legacy_node = new()
+		var mark := &"burst" if radius > 0.0 else &"contact"
+		if not continues and radius <= 0.0 and id == "splinter_bolt":
+			mark = &"burst"
+		legacy_node._life = (1.10 if id == "grave_bloom" else 0.78) if radius > 0.0 else 0.44
+		legacy_node._setup_school(LEGACY_STAFF[id], id, mark, Motion.STRIKE)
+		parent.add_child(legacy_node)
+		legacy_node.global_transform = Transform3D(axis(outward).scaled(Vector3.ONE * extent), at)
+		return
 	if not continues and FLIGHTS.has(id):
 		ActionInk.flash(parent, at + outward.normalized() * 0.16, FLIGHTS[id][0], clampf(1.4 + radius, 1.7, 4.5), 3.8, 0.44)
 	if performed:
@@ -110,8 +207,6 @@ static func contact(parent: Node3D, id: String, at: Vector3, outward: Vector3,
 		if id == "cinder_lance": mark = &"wall"
 		elif id == "bone_spear": mark = &"burst"
 	id = school
-	# Life is optical only. The actual hurt, pierce and field booking have
-	# already happened. Petals need time to unfurl, molten spray falls sooner.
 	node._life = (1.10 if id == "grave_bloom" else 0.78) if radius > 0.0 else 0.44
 	node._setup(id, mark, Motion.STRIKE)
 	parent.add_child(node)
@@ -126,14 +221,18 @@ static func axis(direction: Vector3) -> Basis:
 
 
 func _setup(id: String, stage: StringName, motion: Motion) -> void:
+	_setup_school(SEALS[id], id, stage, motion)
+
+
+func _setup_school(school_class, id: String, stage: StringName, motion: Motion) -> void:
 	_id = id
 	_motion = motion
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_pigments = SEALS[id].dress(self, stage)
+	_pigments = school_class.dress(self, stage)
 
 
 func _ready() -> void:
-	set_process(_motion == Motion.STRIKE)
+	set_process(_motion != Motion.FLIGHT and _motion != Motion.RAY)
 
 
 ## FireRay owns these two optical clocks. Ray/tip share the cast's age, but
@@ -146,10 +245,55 @@ func set_ray_heat(burn: float, wall: float = -1.0) -> void:
 
 
 func _process(delta: float) -> void:
-	_age += delta
+	if _motion == Motion.GATHER:
+		if not is_instance_valid(_rig):
+			queue_free()
+			return
+		if _replica_gather:
+			_age += delta
+		else:
+			if not is_instance_valid(_runner) or not _runner.get("active") or _runner.get("active_id") != _cast_id:
+				queue_free()
+				return
+			_age = float(_runner.get("elapsed"))
+		_place_gather()
+	else:
+		_age += delta
+		if _motion == Motion.VEST:
+			if not is_instance_valid(_rig) or not _rig.is_inside_tree():
+				queue_free()
+				return
+			_place_vest()
 	if _age >= _life:
 		queue_free()
 		return
 	for material in _pigments:
 		material.set_shader_parameter(&"phase", clampf(_age / _life, 0.0, 1.0))
 
+
+func _place_vest() -> void:
+	var facing := -_rig.global_basis.z
+	var yaw := atan2(-facing.x, -facing.z)
+	global_transform = Transform3D(Basis(Vector3.UP, yaw), _rig.global_position)
+
+
+func _place_gather() -> void:
+	var at: Vector3 = _rig.cast_origin() if _rig.has_method("cast_origin") else _rig.global_position + Vector3.UP * 1.2
+	var dir := -_rig.global_basis.z
+	if is_instance_valid(_runner):
+		var combat = _runner.get("combat")
+		if is_instance_valid(combat):
+			var aim: Vector3 = combat.aim_point - at
+			if aim.length_squared() > 1e-05:
+				dir = aim
+	global_transform = Transform3D(axis(dir), at)
+
+
+func _on_release(_skill: String, _cue: String, _index: int) -> void:
+	hide()
+	queue_free()
+
+
+func _on_finished(_skill: String) -> void:
+	hide()
+	queue_free()

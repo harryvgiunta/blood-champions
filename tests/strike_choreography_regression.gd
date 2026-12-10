@@ -238,36 +238,25 @@ func _extension(j: Dictionary, side: String) -> float:
 func _meridian() -> void:
 	if not _start("meridian_fall", "sword_great", {"two_hand": "meridian_fall"}, 189):
 		return
-	# Feed just the rig's air/landing inputs. air_jump_regression owns the
-	# capsule trajectory. Distances here are measured ABOVE its foot plane.
-	var tucked := 0
+	# Meridian Fall V1 is a grounded overhead greatsword drop (no strike leap).
 	var landing: Array[Vector3] = []
 	var floor_error := 0.0
-	var drift := 0.0
 	var samples := 0
 	for frame in 62:
-		var time := (frame + 1) * DT
-		var airborne := time > 0.14 and time < 0.46
-		var velocity := Vector3.UP * (2.0 if time < 0.30 else -2.0) if airborne else Vector3.ZERO
-		rig.set_locomotion(velocity, not airborne)
-		peer.set_locomotion(velocity, not airborne)
+		rig.set_locomotion(Vector3.ZERO, true)
+		peer.set_locomotion(Vector3.ZERO, true)
 		_step()
-		var j := rig.get_joint_positions()
 		var l := _boot(rig, 0)
 		var r := _boot(rig, 1)
-		if airborne and minf(l.y, r.y) > 0.065 and maxf(_extension(j, "left"), _extension(j, "right")) < 0.95:
-			tucked += 1
 		if beats.is_empty(): continue
 		if landing.is_empty():
-			_snapshot("Meridian landing arc")
-			_attachments(rig, "Meridian landing arc")
+			_snapshot("Meridian grounded arc")
+			_attachments(rig, "Meridian grounded arc")
 			landing.assign([l, r])
 		floor_error = maxf(floor_error, maxf(absf(l.y), absf(r.y)))
-		drift = maxf(drift, maxf(_flat(l - landing[0]).length(), _flat(r - landing[1]).length()))
 		samples += 1
-	check(tucked >= 4, "Meridian: both boots clear the capsule plane on folded legs (%d air frames)" % tucked)
-	check(beats.size() == 1 and samples >= 8 and floor_error < 0.04 and drift < 0.045,
-		"Meridian: two grounded soles hold the landing through compression (%d frames, floor %.3f, drift %.3f m)" % [samples, floor_error, drift])
+	check(beats.size() == 1 and samples >= 8 and floor_error < 0.04,
+		"Meridian: grounded soles hold the floor through the overhead drop (%d frames, floor %.3f)" % [samples, floor_error])
 
 func _high_chop() -> void:
 	if not _start("heavy_swing", "sword_great", {}, 189): return

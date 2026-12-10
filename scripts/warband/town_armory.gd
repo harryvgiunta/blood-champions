@@ -579,7 +579,7 @@ func prompt_line(actor) -> String:
 	if now >= _next_read or _last_reader != actor.get_instance_id():
 		var id := service.trim_prefix(ITEM)
 		_caption = Quartermaster.caption(town, actor, id)
-		if Registry.has(id):
+		if Registry.has(id) and _row_of(id).get("category") != "1h":
 			_caption += " · Visit Starter Rites at the back of the hall for a free lesson."
 		_last_reader = actor.get_instance_id()
 		_next_read = now + 175
@@ -605,7 +605,7 @@ func _focus_on(service: String) -> void:
 		_focus_detail.text = str(row.get("summary", ""))
 
 
-func use(actor, service: String) -> bool:
+func use(actor, service: String, offhand: bool = false) -> bool:
 	if not can_use(actor, service) or not _local(actor):
 		return false
 	# A swap between reading a prompt and pressing G must not silently take
@@ -614,10 +614,13 @@ func use(actor, service: String) -> bool:
 			and _near(to_local(actor.global_position), _focused_rite_foot, FOOT_REACH):
 		return false
 	_next_read = 0
+	var slot := ""
+	if offhand and service.begins_with(ITEM) and _row_of(service.trim_prefix(ITEM)).get("category") == "1h":
+		slot = "off"
 	if town.host != null and town.host.flow != null:
 		var session = town.host.flow.session
 		if session != null and session.role() != "offline":
-			return session.armory_use(actor, service)
+			return session.armory_use(actor, service, slot)
 	if not actor.authoritative:
 		return false
 	match service:
@@ -630,7 +633,7 @@ func use(actor, service: String) -> bool:
 			town.hud.set_status(str(result.message), 2.8)
 		return bool(result.ok)
 	if service.begins_with(ITEM):
-		var result: Dictionary = Quartermaster.use(town, actor, service.trim_prefix(ITEM))
+		var result: Dictionary = Quartermaster.use(town, actor, service.trim_prefix(ITEM), slot)
 		if town.hud != null:
 			town.hud.set_status(str(result.message), 2.8)
 		return bool(result.ok)

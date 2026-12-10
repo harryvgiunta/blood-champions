@@ -167,7 +167,7 @@ class Patch extends Node3D:
 		var tween := create_tween()
 		tween.set_parallel(true)
 		for ink in _paint:
-			tween.tween_property(ink, "shader_parameter/strength", 0.0, FADE).from(1.0)
+			tween.tween_property(ink, "shader_parameter/dissolve_progress", 1.0, FADE).from(0.0).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 		tween.set_parallel(false)
 		tween.tween_callback(queue_free)
 

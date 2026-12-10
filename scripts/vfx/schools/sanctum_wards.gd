@@ -52,6 +52,10 @@ class Worn extends MeshInstance3D:
 		if active:
 			_sample(INF) # A newly visible replica may already be in its last beat.
 
+	func refresh() -> void:
+		if wake != null:
+			_sample(INF)
+
 	func _process(delta: float) -> void:
 		_sample(delta)
 
@@ -104,6 +108,12 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	var id := str(definition.get("id", ""))
 	if cue_name != "ward" or not BEATS.has(id) or not is_instance_valid(rig) or not is_instance_valid(parent):
 		return
+	if id == "focus":
+		var focus_mat := _material("focus")
+		focus_mat.set_shader_parameter(&"casting", true)
+		var focus_stamp := Atelier.flash(parent, rig.global_transform, Atelier.mesh(&"sanctum_wards/focus/intake"), focus_mat, float(BEATS["focus"]))
+		focus_stamp.extra_cull_margin = 1.0
+		return
 	var body := rig.get_meta(&"sign_source_rig", rig) as Node3D
 	if is_instance_valid(body) and not body.is_visible_in_tree(): return
 	var chest := _socket(body)
@@ -141,6 +151,12 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 ## actual state token. Replacing/hiding the ward hides the whole fitted form.
 static func mantle(node: MeshInstance3D, id: String) -> void:
 	if not is_instance_valid(node) or not BEATS.has(id):
+		return
+	if id == "focus":
+		node.mesh = Atelier.mesh(&"sanctum_wards/focus/breath")
+		node.material_override = _material("focus")
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.extra_cull_margin = 0.08
 		return
 	var carrier := node.get_parent_node_3d()
 	var rig := carrier.get_parent_node_3d() if carrier != null else null
@@ -241,6 +257,29 @@ static func _mesh(id: String) -> ArrayMesh:
 		"stone_skin": return Atelier.mesh(&"sanctum/cleavage")
 		"energy_shield": return Atelier.mesh(&"sanctum/vault")
 	return null
+
+
+## Focus (V2 release build): swirling teal ink ribbons.
+static func _ink_v2(pen: Atelier.Pen, casting: bool) -> void:
+	for stroke in 3:
+		var angle := -0.32 + float(stroke) * TAU / 3.0
+		var radial := Vector3(cos(angle), 0, sin(angle))
+		var tangent := Vector3(-radial.z, 0, radial.x)
+		var timing := Vector2(0.07 * stroke, float(stroke) / 3.0)
+		for bristle in 2:
+			var line := PackedVector3Array()
+			var widths := PackedFloat32Array()
+			for k in 25:
+				var u := float(k) / 24.0
+				var t := u if bristle == 0 else 0.09 + 0.7 * u
+				var bell := sin(PI * t)
+				var r := lerpf(1.09 if casting else 0.52, 0.25, t) + 0.11 * sin(TAU * t - 0.4)
+				var h := lerpf(0.18 if casting else 0.58, 1.19, t) - 0.12 * bell
+				var sweep := 0.26 * sin(TAU * (t - 0.15)) * (1.0 - 0.48 * t)
+				var nib := pow(maxf(0.0, sin(PI * u)), 0.66) * (0.42 + 0.82 * u)
+				line.append(radial * r + Vector3.UP * (h + 0.09 * bristle * bell + 0.04 * stroke) + tangent * sweep)
+				widths.append(0.0015 + nib * (0.099 if bristle == 0 else 0.023))
+			pen.ribbon(line, widths, tangent, Color("49c5ac") if bristle == 0 else Color("a1dec9"), timing)
 
 
 ## Two folds of vapour meet under the shoulder blades. Each curls *into*

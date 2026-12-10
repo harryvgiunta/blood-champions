@@ -367,6 +367,7 @@ func _check_cue_scope() -> void:
 		caster.ability_extra_arrow("bow")
 		extra_rolls.append(int(caster.engine.events) - before)
 	runner.cue.connect(observe)
+	runner.elapsed = float(runner.active_definition.duration)
 	runner._emit_due_cues()
 	check(splits == [2, 0, 0, 0, 0, 0] and extra_rolls == [1, 0, 0, 0, 0, 0],
 		"the six real barrage beats share two split arrows and one Double Nock roll")

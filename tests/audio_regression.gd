@@ -23,10 +23,10 @@ const Session = preload("res://scripts/warband/warband_session.gd")
 
 const TEST_SAVE := "user://audio_settings_test.json"
 
-## Every scene the campaign can be in. All of them are the game, so all of them
-## carry the soundtrack; only the title is the menu theme.
+## Every scene opens on the main soundtrack; active run floors switch dynamically
+## to combat rotation or boss music inside `WorldScene._sync_run_music`.
 const GAME_SCENES := [
-	"res://scenes/warband_world.tscn", "res://scenes/town_hub.tscn",
+	"res://title.tscn", "res://scenes/warband_world.tscn", "res://scenes/town_hub.tscn",
 ]
 
 var checks := 0
@@ -210,47 +210,53 @@ func _check_volume_and_persistence() -> void:
 
 
 func _check_tracks() -> void:
-	check(audio.track_for_scene("res://title.tscn") == "menu", "the title must ask for the menu theme")
 	for path in GAME_SCENES:
-		check(audio.track_for_scene(path) == "warband", "%s must carry the soundtrack" % path)
+		check(audio.track_for_scene(path) == audio.MAIN_TRACK, "%s must default to the main soundtrack" % path)
 
-	# Only the menu theme loops on its stream. The 49 minute score is stitched by
-	# the manager's seam, so the stream itself must not loop.
-	var menu_stream = audio._stream_for("menu")
-	check(menu_stream != null, "menu track did not load")
-	check(menu_stream is AudioStreamOggVorbis, "menu track is not a Vorbis stream")
-	if menu_stream is AudioStreamOggVorbis:
-		check(bool(menu_stream.loop), "the menu theme does not loop")
-	var score_stream = audio._stream_for("warband")
-	check(score_stream != null, "warband track did not load")
-	check(score_stream is AudioStreamOggVorbis, "warband track is not a Vorbis stream")
-	if score_stream is AudioStreamOggVorbis:
-		check(not bool(score_stream.loop), "the soundtrack must not loop on its stream")
+	# Old legacy music files must be gone.
+	check(not ResourceLoader.exists("res://assets/audio/music/menu_theme.ogg"), "old menu_theme.ogg still exists")
+	check(not ResourceLoader.exists("res://assets/audio/music/warband_soundtrack.ogg"),
+		"old warband_soundtrack.ogg still exists")
+
+	# Every shipped music track loads as a Vorbis stream and uses the managed
+	# crossfade seam rather than a hard Ogg loop boundary.
+	check(str(audio.TRACKS["main"]).ends_with("main_theme.ogg"), "the main track path moved")
+	check(str(audio.TRACKS["boss"]).ends_with("boss_theme.ogg"), "the boss track path moved")
+	check(str(audio.TRACKS["combat_01"]).ends_with("combat_01.ogg"), "the combat track path moved")
+	check(not audio.COMBAT_ROTATION.is_empty(), "the combat rotation is empty")
+	for track_id in audio.TRACKS:
+		var stream = audio._stream_for(str(track_id))
+		check(stream != null, "%s track did not load" % track_id)
+		check(stream is AudioStreamOggVorbis, "%s track is not a Vorbis stream" % track_id)
+		if stream is AudioStreamOggVorbis:
+			check(not bool(stream.loop), "%s must loop via the managed seam, not hard Ogg loop" % track_id)
 	check(float(audio.LOOP_FADE_SECONDS) >= 2.0 and float(audio.LOOP_FADE_SECONDS) <= 5.0,
 		"the loop seam window is not a few seconds")
-	check(str(audio.TRACKS["menu"]).ends_with("menu_theme.ogg"), "the menu track path moved")
-	check(str(audio.TRACKS["warband"]).ends_with("warband_soundtrack.ogg"),
-		"the soundtrack path moved")
 
 	# The seam window itself: not due at the top, due inside the last seconds,
 	# and never on a stream shorter than two windows.
-	check(not audio.seam_due(0.0, 2940.0), "the seam is due at the start of the score")
-	check(not audio.seam_due(2940.0 - float(audio.LOOP_FADE_SECONDS) - 1.0, 2940.0),
+	check(not audio.seam_due(0.0, 180.0), "the seam is due at the start of the score")
+	check(not audio.seam_due(180.0 - float(audio.LOOP_FADE_SECONDS) - 1.0, 180.0),
 		"the seam fired before its window")
-	check(audio.seam_due(2940.0 - float(audio.LOOP_FADE_SECONDS), 2940.0),
+	check(audio.seam_due(180.0 - float(audio.LOOP_FADE_SECONDS), 180.0),
 		"the seam did not fire inside its window")
-	check(audio.seam_due(2939.0, 2940.0), "the seam did not fire at the end of the score")
+	check(audio.seam_due(179.0, 180.0), "the seam did not fire at the end of the score")
 	check(not audio.seam_due(1.0, 4.0), "a stream shorter than two windows seamed")
 
-	# A campaign start takes the score back to zero and names the soundtrack,
-	# with no device: the manager's intent is testable headless.
-	audio.play_music("menu")
-	audio.start_run_music()
-	check(audio.music_track == "warband", "a campaign start did not ask for the soundtrack")
+	# Combat rotation picks a valid combat track and stays stable on the same floor.
+	audio.reset_combat_rotation()
+	var floor_one: String = audio.play_combat_music(1)
+	check(audio.is_combat_track(floor_one), "play_combat_music did not pick a combat rotation track")
+	check(audio.music_track == floor_one, "the manager did not arm the chosen combat track")
+	check(audio.combat_track_for_floor(1) == floor_one, "same floor changed combat track mid-wave")
 
-	# Headless: the manager still names the track it wants, with no device.
-	audio.play_music("menu")
-	check(audio.music_track == "menu", "the manager lost the track it was asked for")
+	# Boss track and start_run_music both update headless manager intent cleanly.
+	audio.play_music(audio.BOSS_TRACK)
+	check(audio.music_track == audio.BOSS_TRACK, "the manager lost the boss track")
+	audio.start_run_music()
+	check(audio.music_track == audio.MAIN_TRACK, "start_run_music did not restore the main soundtrack")
+	audio.play_music(audio.MAIN_TRACK)
+	check(audio.music_track == audio.MAIN_TRACK, "the manager lost the main track")
 
 
 func _check_library() -> void:

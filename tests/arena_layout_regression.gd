@@ -1,0 +1,359 @@
+extends SceneTree
+## godot --headless --path . --script res://tests/arena_layout_regression.gd
+## Run after tools/bake_arenas.gd. Queries the mounted imported geometry and
+## navigation in isolated worlds, never a procedural prediction of the floor.
+
+const SEED := 424242
+const RANK_RADIUS := 1.05
+const RANK_HEIGHT := 3.05 * 1.50
+const MAX_SLOPE := 35.0
+var failures := 0
+var checks := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func check(ok: bool, why: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error("ARENA_LAYOUT_FAIL " + why)
+
+
+func _vector(value: Array) -> Vector3:
+	return Vector3(float(value[0]), float(value[1]), float(value[2]))
+
+
+func _textured(material: Material) -> bool:
+	if material is BaseMaterial3D:
+		return material.albedo_texture != null and material.albedo_texture.get_width() > 1
+	if material is ShaderMaterial and material.shader != null:
+		for uniform in material.shader.get_shader_uniform_list():
+			if int(uniform.usage) & PROPERTY_USAGE_GROUP: continue
+			var value: Variant = material.get_shader_parameter(uniform.name)
+			if value is Texture2D and value.get_width() > 1: return true
+	return false
+
+
+func _support(stage: RogueliteStage, at: Vector3, tag: String) -> Dictionary:
+	check(at.is_finite(), tag + ": nonfinite post")
+	if not at.is_finite(): return {}
+	var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.5, at + Vector3.DOWN * 1.0, 1)
+	var hit := stage.get_world_3d().direct_space_state.intersect_ray(ray)
+	check(stage.floor_bodies().has(hit.get("collider")), tag + ": not supported by arena floor at " + str(at))
+	if hit.is_empty(): return hit
+	check(absf(hit.position.y - at.y) < RANK_RADIUS * tan(deg_to_rad(MAX_SLOPE)) + 0.2,
+		tag + ": post floats above or sinks into floor")
+	check(hit.normal.y >= cos(deg_to_rad(MAX_SLOPE)) - 0.01, tag + ": unwalkable floor slope")
+	return hit
+
+
+func _capsules(stage: RogueliteStage, posts: Array[Vector3], radius: float, height: float, tag: String) -> void:
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = radius
+	capsule.height = height
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = capsule
+	query.collision_mask = 1
+	var space := stage.get_world_3d().direct_space_state
+	for i in posts.size():
+		var at := posts[i]
+		_support(stage, at, "%s/%d" % [tag, i])
+		check(stage.contains(at), tag + ": outside playable ground")
+		if not at.is_finite(): continue
+		query.transform.origin = at + Vector3.UP * (height * 0.5 + 0.01)
+		check(space.intersect_shape(query, 1).is_empty(), tag + ": initial capsule intersects geometry at " + str(at))
+		for j in i:
+			check(Vector2(at.x - posts[j].x, at.z - posts[j].z).length() >= radius * 2.0 - 0.01,
+				tag + ": overlapping capsules")
+
+
+func _path(stage: RogueliteStage, start: Vector3, target: Vector3, tag: String) -> void:
+	var region: NavigationRegion3D = stage.arena_layout.navigation
+	var map := region.get_world_3d().navigation_map
+	var from := NavigationServer3D.map_get_closest_point(map, start)
+	var to := NavigationServer3D.map_get_closest_point(map, target)
+	check(from.distance_to(start) < 1.0 and to.distance_to(target) < 1.0,
+		tag + ": destination is not on navigation")
+	var path := NavigationServer3D.map_get_path(map, from, to, true, region.navigation_layers)
+	check(not path.is_empty(), tag + ": empty navigation path")
+	if path.is_empty(): return
+	check(path[0].distance_to(from) < 0.1 and path[path.size() - 1].distance_to(to) < 0.1,
+		tag + ": disconnected path stops before destination")
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = RANK_RADIUS
+	capsule.height = RANK_HEIGHT
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = capsule
+	query.collision_mask = 1
+	var exclusions: Array[RID] = []
+	for body in stage.floor_bodies(): exclusions.append(body.get_rid())
+	query.exclude = exclusions
+	var space := stage.get_world_3d().direct_space_state
+	for i in range(1, path.size()):
+		var distance := path[i - 1].distance_to(path[i])
+		var steps := maxi(1, ceili(distance / 0.75))
+		for step in range(steps + 1):
+			var at := path[i - 1].lerp(path[i], float(step) / steps)
+			var hit := _support(stage, at, tag + " route")
+			if hit.is_empty(): continue
+			query.transform.origin = hit.position + Vector3.UP * (RANK_HEIGHT * 0.5 + 0.05)
+			check(space.intersect_shape(query, 1).is_empty(), tag + ": ranked route crosses wall/roof")
+
+
+func _mesh_contract(stage: RogueliteStage, tag: String) -> Dictionary:
+	var layout = stage.arena_layout
+	var floor_signature := PackedStringArray()
+	var dressing_signature := PackedStringArray()
+	var targets: Array[Vector3] = []
+	var roof_count := 0
+	var floor_count := 0
+	var textured := 0
+	check(layout.model.scene_file_path.get_extension().to_lower() == "glb", tag + ": no actual imported GLB instance")
+	for mesh: MeshInstance3D in layout.model.find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == null: continue
+		var floor_mesh := str(mesh.name).begins_with("Floor")
+		var roof_mesh := str(mesh.name).begins_with("Roof")
+		if roof_mesh and mesh.is_visible_in_tree(): roof_count += 1
+		if floor_mesh: floor_count += 1
+		var has_texture := false
+		for surface in mesh.mesh.get_surface_count():
+			var material := mesh.get_active_material(surface)
+			has_texture = has_texture or _textured(material)
+			if not floor_mesh: continue
+			var arrays := mesh.mesh.surface_get_arrays(surface)
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			check(uv.size() == vertices.size(), tag + ": floor is missing UVs")
+			if uv.size() != vertices.size(): continue
+			for texel in uv:
+				check(texel.is_finite(), tag + ": nonfinite UV")
+			var count := indices.size() if not indices.is_empty() else vertices.size()
+			for i in range(0, count - 2, 3):
+				var ia := indices[i] if not indices.is_empty() else i
+				var ib := indices[i + 1] if not indices.is_empty() else i + 1
+				var ic := indices[i + 2] if not indices.is_empty() else i + 2
+				var a: Vector3 = layout.to_local(mesh.to_global(vertices[ia]))
+				var b: Vector3 = layout.to_local(mesh.to_global(vertices[ib]))
+				var c: Vector3 = layout.to_local(mesh.to_global(vertices[ic]))
+				var normal := (c - a).cross(b - a).normalized()
+				var corners := PackedStringArray([str(a.snapped(Vector3.ONE * 0.001)), str(b.snapped(Vector3.ONE * 0.001)), str(c.snapped(Vector3.ONE * 0.001))])
+				corners.sort()
+				floor_signature.append(";".join(corners))
+				if normal.y <= 0.01: continue # Floor side/underside faces are not walking surfaces.
+				check(normal.y >= cos(deg_to_rad(MAX_SLOPE)) - 0.01, tag + ": authored floor exceeds walking slope")
+				check(absf((uv[ib] - uv[ia]).cross(uv[ic] - uv[ia])) > 0.000001, tag + ": collapsed floor UV triangle")
+				var centre := (a + b + c) / 3.0
+				# Every sufficiently broad floor piece supplies a physical target,
+				# independent of the JSON list: an omitted wing/tier cannot hide.
+				if layout.ground(Vector2(centre.x, centre.z), 1.5):
+					var spaced := true
+					for other in targets:
+						if other.distance_to(layout.to_global(centre)) < 10.0:
+							spaced = false
+							break
+					if spaced: targets.append(layout.to_global(centre))
+		if has_texture: textured += 1
+		if floor_mesh: check(has_texture, tag + ": untextured imported floor")
+	check(floor_count > 0 and textured > 0, tag + ": no textured authored floor")
+	for stand: MultiMeshInstance3D in layout.find_children("*", "MultiMeshInstance3D", true, false):
+		var mm := stand.multimesh
+		if mm == null or mm.mesh == null or mm.instance_count == 0 or not stand.is_visible_in_tree(): continue
+		dressing_signature.append(str([hash(mm.mesh.get_faces()), mm.instance_count, mm.mesh.get_aabb(), stand.transform]))
+	check(not dressing_signature.is_empty(), tag + ": no visible biome dressing")
+	check((roof_count > 0) == (stage.biome_id == "caves"), tag + ": cave roof/open forest distinction lost")
+	floor_signature.sort()
+	dressing_signature.sort()
+	return {"floor": hash(floor_signature), "dressing": hash(dressing_signature), "targets": targets}
+
+
+func _boundaries(stage: RogueliteStage, tag: String) -> void:
+	var layout = stage.arena_layout
+	var space := stage.get_world_3d().direct_space_state
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.08
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = sphere
+	query.collision_mask = 1
+	var tested := 0
+	for mesh: MeshInstance3D in layout.model.find_children("Boundary*", "MeshInstance3D", true, false):
+		var faces := mesh.mesh.get_faces()
+		for i in range(0, faces.size() - 2, 3):
+			var a := mesh.to_global(faces[i])
+			var b := mesh.to_global(faces[i + 1])
+			var c := mesh.to_global(faces[i + 2])
+			var normal := (c - a).cross(b - a).normalized()
+			if absf(normal.y) > 0.3: continue
+			var centre := (a + b + c) / 3.0
+			var ray := PhysicsRayQueryParameters3D.create(centre + normal * 0.4, centre - normal * 0.4, 1)
+			var hit := space.intersect_ray(ray)
+			check(not hit.is_empty() and layout.is_ancestor_of(hit.get("collider")) and not stage.floor_bodies().has(hit.get("collider")),
+				tag + ": visible wall has no ray collision")
+			# One-sided concave triangles reject a sphere centred on their plane.
+			# Overlap from the rendered front side, as an approaching body does.
+			query.transform.origin = centre + normal * sphere.radius * 0.5
+			var hits := space.intersect_shape(query)
+			var blocked := false
+			for contact in hits:
+				blocked = blocked or (layout.is_ancestor_of(contact.collider) and not stage.floor_bodies().has(contact.collider))
+			check(blocked, tag + ": visible wall has no body collision")
+			tested += 1
+			break
+	check(tested > 0, tag + ": no boundary wall tested")
+	var boundary_points: Array = layout.metadata.get("boundary_points", [])
+	check(not boundary_points.is_empty(), tag + ": missing boundary probes")
+	for value in boundary_points:
+		var local_point := _vector(value)
+		var centre: Vector3 = layout.to_global(local_point + Vector3.UP)
+		var mounted := false
+		# Metadata marks the floor rim, not the sloped or mitered wall face.
+		# Find that face physically before testing its body contact.
+		for axis: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+			var ray := PhysicsRayQueryParameters3D.create(centre + axis * 0.5, centre - axis * 0.5, 1)
+			var hit := space.intersect_ray(ray)
+			if hit.is_empty() or not layout.is_ancestor_of(hit.get("collider")) or stage.floor_bodies().has(hit.get("collider")):
+				continue
+			query.transform.origin = hit.position + hit.normal * sphere.radius * 0.5
+			for contact in space.intersect_shape(query):
+				mounted = mounted or contact.collider == hit.collider
+			if mounted: break
+		check(mounted, tag + ": authored inner wall has no ray/body collision at " + str(local_point))
+		check(not stage.crowd_ground(Vector2(local_point.x, local_point.z), RANK_RADIUS), tag + ": boundary accepts an enemy post")
+	var safe: Vector3 = layout.to_global(layout.marker("Safe"))
+	var overhead := PhysicsRayQueryParameters3D.create(safe + Vector3.UP * 1.9, safe + Vector3.UP * 80.0, 1)
+	overhead.hit_back_faces = true
+	var roof := space.intersect_ray(overhead)
+	check(not roof.is_empty() if stage.is_chamber() else roof.is_empty(), tag + ": cave roof/forest open sky is not physical")
+
+
+func _sweep_boundary(stage: RogueliteStage, tag: String) -> void:
+	var layout = stage.arena_layout
+	var actor := CharacterBody3D.new()
+	actor.collision_layer = 0
+	actor.collision_mask = 1
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.3
+	capsule.height = 1.8
+	var holder := CollisionShape3D.new()
+	holder.shape = capsule
+	actor.add_child(holder)
+	stage.add_child(actor)
+	actor.global_position = stage.middle() + Vector3.UP
+	await physics_frame
+	await physics_frame
+	var space := stage.get_world_3d().direct_space_state
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = capsule
+	clearance.collision_mask = 1
+	var exercised := false
+	for value in layout.metadata.boundary_points:
+		var centre: Vector3 = layout.to_global(_vector(value) + Vector3.UP)
+		for axis: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+			var ray := PhysicsRayQueryParameters3D.create(centre + axis * 0.5, centre - axis * 0.5, 1)
+			var hit := space.intersect_ray(ray)
+			if hit.is_empty() or not layout.is_ancestor_of(hit.get("collider")) or stage.floor_bodies().has(hit.get("collider")):
+				continue
+			var inward := Vector3(hit.normal.x, 0.0, hit.normal.z).normalized()
+			var start: Vector3 = layout.to_local(hit.position + inward)
+			var foot := stage.floor_point(Vector2(start.x, start.z))
+			if not foot.is_finite() or not stage.contains(foot): continue
+			var from := Transform3D(Basis.IDENTITY, foot + Vector3.UP * capsule.height * 0.5)
+			clearance.transform = from
+			if not space.intersect_shape(clearance, 1).is_empty(): continue
+			var collision := KinematicCollision3D.new()
+			var stopped := actor.test_move(from, -inward * 2.0, collision)
+			check(stopped and collision.get_collider() == hit.collider
+				and collision.get_travel().length() < 1.0 and collision.get_normal().dot(inward) > 0.5,
+				tag + ": walking body crossed the actual perimeter from clear floor")
+			exercised = true
+			break
+		if exercised: break
+	check(exercised, tag + ": no walkable front-side perimeter sweep exercised")
+	actor.free()
+
+
+func _run() -> void:
+	var forest_shapes := {}
+	var forest_dressing := {}
+	for biome: String in ["wilderness", "caves"]:
+		var signatures := {}
+		for variation in 5:
+			var tag := "%s/%d" % [biome, variation]
+			var viewport := SubViewport.new()
+			viewport.world_3d = World3D.new()
+			viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			root.add_child(viewport)
+			var stage := RogueliteStage.new()
+			viewport.add_child(stage)
+			stage.build(biome, SEED, variation + 1, variation)
+			await physics_frame
+			await physics_frame
+			await physics_frame
+			var layout = stage.arena_layout
+			check(layout != null, tag + ": missing arena")
+			if layout == null:
+				viewport.free()
+				continue
+			var appearance := _mesh_contract(stage, tag)
+			check(not signatures.has(appearance.floor), tag + ": duplicate playable shape")
+			signatures[appearance.floor] = true
+			if biome == "wilderness":
+				forest_shapes[variation] = appearance.floor
+				forest_dressing[variation] = appearance.dressing
+			else:
+				check(appearance.floor == forest_shapes.get(variation), tag + ": biome changed the selected playable layout")
+				check(appearance.dressing != forest_dressing.get(variation), tag + ": cave reuses forest dressing")
+			var entries := stage.entry_posts(8)
+			check(entries.size() == 8, tag + ": missing party posts")
+			_capsules(stage, entries, 0.3, 1.9, tag + " entry")
+			var rewards: Array[Vector3] = []
+			for slot in 8: rewards.append(stage.reward_point(slot, 8, 7.0))
+			_capsules(stage, rewards, 0.8, 2.0, tag + " rewards")
+			var gates: Array[Vector3] = []
+			for slot in 3: gates.append(stage.gate_point(slot, 0.7, 5.0))
+			_capsules(stage, gates, 1.05, 4.0, tag + " portals")
+			var safe_marker: Vector3 = layout.to_global(layout.marker("Safe"))
+			_support(stage, safe_marker, tag + " authored safe marker")
+			var safe: Array[Vector3] = [stage.middle()]
+			check(Vector2(safe[0].x - safe_marker.x, safe[0].z - safe_marker.z).length() < 0.01,
+				tag + ": recovery post ignores the authored safe point")
+			_capsules(stage, safe, 0.3, 1.9, tag + " safe")
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 77
+			var enemies := stage.spread_points(rng, 24, entries)
+			check(enemies.size() == 24, tag + ": missing encounter posts")
+			_capsules(stage, enemies, RANK_RADIUS, RANK_HEIGHT, tag + " ranked enemies")
+			for at in enemies:
+				for entry in entries:
+					check(Vector2(at.x - entry.x, at.z - entry.z).length() >= RANK_RADIUS + 0.3,
+						tag + ": enemy overlaps party")
+			_boundaries(stage, tag)
+			await _sweep_boundary(stage, tag)
+			var region := layout.navigation as ArenaNavigation
+			check(region != null and region.navigation_mesh != null and region.navigation_mesh.get_polygon_count() > 0,
+				tag + ": missing baked navigation")
+			if region != null and region.navigation_mesh != null and not entries.is_empty():
+				var deadline := Time.get_ticks_msec() + 3000
+				while not region.synchronized() and Time.get_ticks_msec() < deadline:
+					await physics_frame
+				check(region.synchronized(), tag + ": navigation never synchronized")
+				if not region.synchronized():
+					viewport.free()
+					continue
+				var targets: Array[Vector3] = appearance.targets
+				var authored: Array = layout.metadata.get("navigation_test_points", [])
+				check(not authored.is_empty(), tag + ": no authored tier/bridge/wing destinations")
+				for point in authored: targets.append(layout.to_global(_vector(point)))
+				targets.append_array(entries)
+				targets.append_array(gates)
+				targets.append_array(rewards)
+				targets.append_array(safe)
+				targets.append_array(enemies)
+				for i in targets.size(): _path(stage, entries[0], targets[i], "%s destination %d" % [tag, i])
+			viewport.free()
+		check(signatures.size() == 5, biome + ": five distinct playable shapes required")
+	print("ARENA_LAYOUT_REGRESSION checks=", checks, " failures=", failures)
+	quit(1 if failures else 0)

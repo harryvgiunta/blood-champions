@@ -1,0 +1,16 @@
+Copyright (c) 2026 Harry Giunta - "Ghost of the Warband" (IRONWOOD).
+Source: https://github.com/harryvgiunta/ghost-of-the-warband
+
+These seventeen shared combat VFX meshes and their asset metadata are original
+procedural works authored in Blender by tools/prepare_enemy_vfx.py. No
+downloaded meshes, textures, source packs or other third-party inputs are used.
+
+Licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+International (CC BY-NC-SA 4.0), under section 3 of the repository LICENSE.md.
+Credit the project and author, indicate modifications, use noncommercially,
+and distribute adaptations under the same license or a compatible license.
+Deed: https://creativecommons.org/licenses/by-nc-sa/4.0/
+Legal code: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+
+The generator source in tools/ remains governed by the code license in
+section 2 of LICENSE.md (PolyForm Noncommercial 1.0.0), not the asset license.

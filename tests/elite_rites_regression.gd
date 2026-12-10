@@ -88,6 +88,10 @@ func play() -> void:
 	game.queue_free()
 	await process_frame
 	await root.get_node("Audio").finish_playback()
+	# The field prefetches the next crowd. Join only its outstanding ticket;
+	# quitting while a worker owns it leaks the loader's RefCounted, not a rite.
+	var files = preload("res://scripts/devil_mob_visual.gd").CrowdFiles
+	if not files.active.is_empty(): files.take(files.active, "Resource")
 	print("ELITE_RITES_REGRESSION checks=", checks, " failures=", failures)
 	quit(1 if failures else 0)
 
@@ -194,6 +198,8 @@ func dodge_and_cover() -> void:
 	run.elite_rites.step(DT)
 	check(loading.is_queued_for_deletion() and run.elite_rites._live.is_empty() and hero.health == hero.max_health and caster.get("state") == "STAGGER",
 		"stagger cancels a committed warning without a comet landing")
+	check(loading.find_children("MeshImpact", "Node3D", true, false).is_empty(),
+		"cancelled warning creates no impact assembly")
 
 func replica_receipts() -> void:
 	prepare()
@@ -221,6 +227,10 @@ func replica_receipts() -> void:
 	guest.apply_event(event)
 	check(guest.elite_rites._live.size() == 1 and is_equal_approx(guest.elite_rites._live[cast.serial].age, cast.age),
 		"an active spell sync reconstructs the cloud at age without duplicating it")
+	var rebuilt = guest.elite_rites._live[cast.serial]
+	var muzzle = rebuilt.get_node_or_null("MeshCast")
+	check(muzzle == null or muzzle.flash == null,
+		"aged elite reconstruction does not replay the release star")
 	guest.elite_rites.step(0.95)
 	check(hero.health == hero.max_health, "a guest may render acid rain but cannot spend a dose")
 	var terminal := event.duplicate(); terminal.op = "end"

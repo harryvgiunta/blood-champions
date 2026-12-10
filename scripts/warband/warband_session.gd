@@ -48,6 +48,7 @@ const TrainingDummy = preload("res://scripts/warband/training_dummy.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const Sounds = preload("res://scripts/audio/sfx.gd")
 const ArmoryWire = preload("res://scripts/warband/armory_session.gd")
+const EnemyAbilityVfx = preload("res://scripts/vfx/enemy_ability_vfx.gd")
 
 ## Every stream below is keyed on the **physics tick**, one per frame at 60 Hz,
 ## and every rate is an exact divisor of that clock: 3 ticks is 20 Hz, 4 is 15,
@@ -242,6 +243,7 @@ var _shaft_mirrors: Dictionary = {}
 var _homing_shafts: Dictionary = {} # host: only curves needing course samples
 var _retained_embeds: Dictionary = {} # host: live Arrow -> its terminal packet
 var _delivered_embeds: Dictionary = {} # sparse terminal receipts outlive their mirrors
+var _shaft_contacts: Dictionary = {} # shaft/contact pairs, bounded like retained receipts
 var _pending_signs: Array[Dictionary] = []
 var _pending_ends: Dictionary = {} # shaft serial -> known terminal tick
 var _world_watch := false
@@ -391,8 +393,8 @@ func join(address: String, port: int, guest_name: String) -> bool:
 	return true
 
 ## Same G handler for both roles. The room owns the offline path.
-func armory_use(actor, service: String) -> bool:
-	return armory_wire.use(self, actor, service)
+func armory_use(actor, service: String, slot: String = "") -> bool:
+	return armory_wire.use(self, actor, service, slot)
 
 ## Give the body back and drop the socket. Safe to call in any role.
 func leave() -> void:
@@ -1091,12 +1093,14 @@ func _on_special_launch(shaft: ArrowScript) -> void:
 		"id": shaft.ability_id, "index": shaft.ability_index, "at": shaft.global_position,
 		"velocity": shaft.velocity, "gravity": shaft.gravity_scale, "spiral": shaft.spiral,
 		"tick": controller.sim_tick()}
+	event["hostile"] = shaft.hostile_visuals
 	if shaft.has_meta(&"practice_epoch"):
 		event["practice_epoch"] = shaft.get_meta(&"practice_epoch")
 	send_roguelite_event(event)
 	if shaft.homing > 0.0:
 		_homing_shafts[key] = shaft
 	shaft.impacted.connect(_shaft_impact.bind(shaft, key))
+	shaft.ink_contact.connect(_shaft_contact.bind(shaft, key))
 	shaft.tree_exiting.connect(_shaft_exit.bind(shaft, key), CONNECT_ONE_SHOT)
 
 
@@ -1114,6 +1118,7 @@ func _shaft_embedded(body: Node3D, bone: StringName, local_tip: Transform3D,
 	var event := {"t": "shaft_fx", "beat": "end", "seq": key, "tick": controller.sim_tick(),
 		"merc": merc, "bone": bone, "local_tip": local_tip, "left": ArrowScript.STUCK_LIFETIME - shaft.age,
 		"id": shaft.ability_id, "index": shaft.ability_index}
+	event["hostile"] = shaft.hostile_visuals
 	if shaft.has_meta(&"practice_epoch"):
 		event["practice_epoch"] = shaft.get_meta(&"practice_epoch")
 	_retained_embeds[shaft] = event
@@ -1124,6 +1129,16 @@ func _shaft_embedded(body: Node3D, bone: StringName, local_tip: Transform3D,
 func _release_embed(shaft: ArrowScript, key: int) -> void:
 	if _retained_embeds.erase(shaft) and shaft.age < ArrowScript.STUCK_LIFETIME and controller != null:
 		_end_shaft(key) # Host cap, field or body removed before natural expiry.
+
+
+func _shaft_contact(at: Vector3, normal: Vector3, terrain: bool, shaft: ArrowScript, key: int) -> void:
+	var contact := int(shaft.get_meta(&"ink_contact_serial", 0)) + 1
+	shaft.set_meta(&"ink_contact_serial", contact)
+	var event := {"t": "shaft_fx", "beat": "contact", "seq": key, "contact": contact,
+		"hostile": shaft.hostile_visuals, "id": shaft.ability_id, "at": at, "normal": normal, "terrain": terrain,
+		"tick": controller.sim_tick() if controller != null else 0}
+	if shaft.has_meta(&"practice_epoch"): event["practice_epoch"] = shaft.get_meta(&"practice_epoch")
+	send_roguelite_event(event)
 
 
 func _shaft_impact(_enemy: bool, _at: Vector3, shaft: ArrowScript, key: int) -> void:
@@ -1166,6 +1181,7 @@ func _apply_shaft(event: Dictionary) -> void:
 			arrow = ArrowScript.new()
 			arrow.ability_id = str(event.id)
 			arrow.ability_index = int(event.index)
+			arrow.hostile_visuals = bool(event.get("hostile", false))
 			arrow.hit_mask = 0
 			arrow.authoritative_damage = false
 			arrow.gravity_scale = float(event.gravity)
@@ -1176,6 +1192,18 @@ func _apply_shaft(event: Dictionary) -> void:
 			arrow.set_meta("course_tick", int(event.tick))
 		"redirect":
 			_apply_course(key, int(event.tick), event.at, event.velocity)
+		"contact":
+			var stamp := Vector2i(key, int(event.get("contact", 0)))
+			if _shaft_contacts.has(stamp): return
+			_remember(_shaft_contacts, stamp)
+			var late := controller.view_tick() - int(event.tick) if controller != null else 0
+			if late > TICK_HZ: return
+			var parent: Node3D = world.effect_root(event) if event.has("practice_epoch") else world
+			if is_instance_valid(parent):
+				if bool(event.get("hostile", false)):
+					ArrowScript.ArrowPlumage.hostile_contact(parent, str(event.id), event.at, event.normal, bool(event.get("terrain", false)))
+				else:
+					ArrowScript.ArrowPlumage.contact(parent, str(event.id), event.at, event.normal, bool(event.get("terrain", false)))
 		"end":
 			_last_shaft = maxi(_last_shaft, key)
 			_pending_ends.erase(key)
@@ -1210,6 +1238,7 @@ func _seat_shaft(key: int, arrow: ArrowScript, event: Dictionary) -> bool:
 		arrow = ArrowScript.new()
 		arrow.ability_id = str(event.id)
 		arrow.ability_index = int(event.index)
+		arrow.hostile_visuals = bool(event.get("hostile", false))
 		arrow.hit_mask = 0
 		arrow.authoritative_damage = false
 		parent.add_child(arrow)
@@ -2326,6 +2355,7 @@ func _reset_world_trackers() -> void:
 	_homing_shafts.clear()
 	_retained_embeds.clear()
 	_delivered_embeds.clear()
+	_shaft_contacts.clear()
 	_pending_signs.clear()
 	_pending_ends.clear()
 	_mob_live.clear()

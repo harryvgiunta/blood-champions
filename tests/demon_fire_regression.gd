@@ -148,9 +148,9 @@ func _windup(mob, id: String, frames: int = 30) -> bool:
 		id + " spends its cooldown as the windup opens")
 	var tell: Node3D = mob._cast_tell
 	check(is_instance_valid(tell) and tell.is_visible_in_tree()
-		and not tell.find_children("*", "OmniLight3D", false, false).is_empty()
+		and not tell.find_children("*", "GPUParticles3D", true, false).is_empty()
 		and tell.get_node_or_null("VfxDecal") is MeshInstance3D,
-		id + " warns with a lit coal and a ground ring")
+		id + " warns with charged mesh particles and a ground boundary")
 	for frame in floori(float(row.windup) * Engine.physics_ticks_per_second * 0.75):
 		await physics_frame
 	check(mob.casting() and is_instance_valid(tell), id + " holds its tell before release")
@@ -260,13 +260,19 @@ func _check_landing(land: Dictionary, at: Vector3, normal: Vector3) -> void:
 
 
 func _check_impact_skins(parent: Node3D, at: Vector3, normal: Vector3) -> void:
-	for layer in ["IncandescentCore", "DriftingSulphur"]:
-		var skin := parent.find_child(layer, true, false) as MeshInstance3D
-		check(skin != null and skin.global_position.distance_to(at) < 0.01
-			and skin.global_basis.y.normalized().dot(normal) > 0.9999
-			and absf(skin.global_basis.x.dot(normal)) < 0.001
-			and absf(skin.global_basis.z.dot(normal)) < 0.001,
-			"%s spreads across the contact plane (+Y out)" % layer)
+	var impact := parent.find_child("MeshImpact", true, false) as Node3D
+	check(impact != null and impact.global_position.distance_to(at) < 0.01
+		and impact.global_basis.y.normalized().dot(normal) > 0.9999,
+		"the burst spreads across the solved contact plane (+Y out)")
+	if impact != null:
+		var particles := impact.find_children("*", "GPUParticles3D", true, false)
+		check(not particles.is_empty() and particles.all(func(p): return p.one_shot and p.draw_pass_1 is ArrayMesh),
+			"solved contact releases authored GPU accents")
+		var core := impact.get_node("Core") as MeshInstance3D
+		var wave := impact.get_node("Shockwave") as MeshInstance3D
+		check((core.material_override as ShaderMaterial).shader == preload("res://scripts/vfx/mesh_vfx_materials.gd").VOLUME
+			and (wave.material_override as ShaderMaterial).shader == preload("res://scripts/vfx/mesh_vfx_materials.gd").RING,
+			"physical contact composes a churning volume and a ground-plane shockwave")
 
 
 func _check_breath() -> void:
@@ -300,6 +306,14 @@ func _check_embers() -> void:
 	target.position.x += 4.0
 	var count := target.hits.size()
 	var pool: WeakRef = weakref(patch)
+	check(await _wait_until(func() -> bool: return not patch.is_physics_processing(), 150),
+		"the last paid tick stops before visual erosion")
+	for frame in ceili(DemonFireScript.Patch.FADE * Engine.physics_ticks_per_second * 0.5):
+		await physics_frame
+	var burning := patch.get_node("BurningVolume") as MeshInstance3D
+	var erosion := float((burning.material_override as ShaderMaterial).get_shader_parameter(&"dissolve_progress"))
+	check(erosion > 0.5 and erosion < 1.0 and target.hits.size() == count,
+		"private patch paint erodes nonlinearly without booking another tick")
 	check(await _wait_until(func() -> bool: return pool.get_ref() == null, 180),
 		"the burning ground fades and frees itself")
 	check(target.hits.size() == count, "walking clear stops every remaining tick")

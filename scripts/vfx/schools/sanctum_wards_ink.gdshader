@@ -1,57 +1,43 @@
 shader_type spatial;
-render_mode cull_back, depth_draw_never, diffuse_burley;
+render_mode unshaded, cull_disabled, depth_draw_never;
 
-uniform bool impression = false;
-uniform float rise = 1.0;
-uniform float phase = 1.0;
-uniform float spent = 0.0;
-varying float parcel_height;
-varying float inhale;
+uniform bool casting = false;
+uniform float phase : hint_range(0.0, 1.0) = 0.0;
+varying float beat;
+varying float breath;
 
 void vertex() {
-	parcel_height = VERTEX.y;
-	float t = impression ? phase : rise;
-	float s = UV2.x + 0.11 * (1.0 - UV.x);
-	float settled = smoothstep(s, s + 0.66, t);
-	float load = sin(PI * smoothstep(0.0, 0.41, t));
-	float felt = clamp((phase - 0.10 * UV.x) / 0.9, 0.0, 1.0);
-	inhale = sin(PI * smoothstep(0.0, 0.94, felt));
-	// A slow squeeze, not loose smoke travelling across the torso. Two
-	// low folds tuck radially into the garment and concentrate at their mouths.
-	float breath = 0.5 + 0.5*cos(1.60*TIME - 0.74*UV.x);
-	float loose = (0.20 + 0.22*(1.0-UV.x))*(1.0-settled);
-	float pinch = max(inhale, 0.58*breath*settled);
-	vec3 squeeze = vec3(1.0 + loose + 0.055*load - 0.16*pinch, 1.0-0.18*pinch, 1.0+loose-0.13*pinch);
-	squeeze.xz *= 1.0 - 0.17*spent*spent;
-	VERTEX *= squeeze;
-	VERTEX.y -= 0.11*(1.0-settled)*(0.7+0.3*UV.x) + 0.017*pinch;
-	NORMAL = normalize(NORMAL/squeeze);
-}
-
-float cloud(vec2 p) {
-	vec2 i = floor(p), f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	vec4 k = dot(i, vec2(43.31, 87.19)) + vec4(0, 43.31, 87.19, 130.50);
-	vec4 h = fract(sin(k) * 9327.24);
-	return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+	beat = clamp((phase - UV2.x) / (1.0 - UV2.x), 0.0, 1.0);
+	breath = 0.5 + 0.5 * sin(TIME * 1.73 - UV.x * 1.8 - UV2.y * 0.65);
+	if (casting) {
+		// The ink pulls in faster at the end, rather than orbiting its owner.
+		VERTEX.xz *= 1.05 - 0.31 * beat * beat;
+		VERTEX.y += 0.07 * beat * UV.x;
+	} else {
+		VERTEX.xz *= 1.0 + (breath - 0.5) * 0.19;
+		VERTEX.y += 0.043 * breath * sin(UV.x * PI);
+	}
 }
 
 void fragment() {
 	float u = UV.x;
-	vec2 flow = vec2(u*2.8 + 0.38*inhale, parcel_height*7.2 + UV2.y);
-	float density = cloud(flow);
-	float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float path = smoothstep(0.005, 0.76, facing);
-	float ends = smoothstep(0.0, 0.17, u) * (1.0 - smoothstep(0.89, 1.0, u));
-	// A loaded upper lip and a pale wash share one broad brushstroke.
-	float lip = smoothstep(0.04, 0.63, sin(TAU*UV.y) + 0.38*(density-0.5));
-	float wet = (impression ? 0.39 : 0.66) + 0.15*inhale;
-	float fade = impression ? smoothstep(0.0, 0.14, phase) * (1.0 - smoothstep(0.61, 1.0, phase)) : 1.0;
-	vec3 ink = mix(vec3(0.014, 0.074, 0.092), vec3(0.34, 0.76, 0.67), lip);
-	ALBEDO = ink * (0.68 + 0.32*density);
-	EMISSION = ink * (0.12 + 0.37*lip + 0.15*inhale);
-	ROUGHNESS = 0.89;
-	SPECULAR = 0.12;
-	// The side wall doesn't vanish when the eye moves off the face.
-	ALPHA = wet*fade*ends*(0.69 + 0.31*density)*(0.85 + 0.15*path)*(1.0-smoothstep(0.09, 1.0, spent));
+	float v = UV.y;
+	float width = min(v, 1.0 - v);
+	float ripple = 0.5 + 0.5 * sin(u * 25.0 + sin(u * 12.0 + UV2.y * 7.0));
+	float paper = smoothstep(0.008, 0.075, width - 0.028 * ripple);
+	// A pale split where the loaded bristles divide, then one pool at the nib.
+	float split = v - 0.30 - 0.11 * sin(u * 9.4 + UV2.y);
+	float silk = 1.0 - smoothstep(0.018, 0.074, abs(split));
+	float wash = smoothstep(0.025, 0.19, width) * (0.42 + 0.45 * v);
+	vec3 pigment = mix(vec3(0.015, 0.110, 0.105), COLOR.rgb, wash);
+	pigment = mix(pigment, vec3(0.64, 0.95, 0.82), silk * (0.66 - 0.26 * u));
+	float alpha = 0.70 + 0.27 * breath;
+	if (casting) {
+		float tip = smoothstep(0.0, 0.66, beat) * 1.12;
+		float tail = smoothstep(0.32, 1.0, beat) * 1.13 - 0.09;
+		alpha = smoothstep(-0.05, 0.065, tip - u) * smoothstep(-0.025, 0.08, u - tail);
+		pigment += vec3(0.36, 0.63, 0.49) * (1.0 - smoothstep(0.0, 0.16, abs(tip - u)));
+	}
+	ALBEDO = pigment;
+	ALPHA = paper * alpha;
 }

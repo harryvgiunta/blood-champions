@@ -1,37 +1,35 @@
 extends RefCounted
-## One camera-facing strip per flying skill projectile. The narrow strokes and
-## rolling vapour share the same submitted cross-sections and depth test.
-const STREAK = preload("res://scripts/vfx/arrow_streak.gdshader")
+## Shared immutable Blender tubes follow confirmed world-space projectile paths.
+const Stock = preload("res://scripts/vfx/mesh_vfx_materials.gd")
+const STREAK = Stock.TRAIL
 const ROWS := 16
 const WINDOW := 0.13
 const AFTERIMAGE := 0.115
 const IDLE_CAP := 16
-# Allow several overlapping eight-shaft fans and their fading afterimages
-# in one container. Overflow sheds only this layer, never a shaft or its skin.
+# Overflow sheds only this layer, never a shaft or its skin.
 const RACK_CAP := 96
-const SMOKE = preload("res://assets/vfx/soft_smoke.res")
 const DRAW_DISTANCE := 110.0
 enum Style { FAN, SHAFT, SPELL }
-# See arrow_streak.gdshader. Width is the available half-width of the air,
-# not the solid tracer width; the shader cuts fine strokes out of this strip.
-enum Nib { SLIP, BRAID, PENNON, VOLCANIC, AUGER, RAIL, FEATHER, FURNACE, NEEDLES, SPORES, ORBITS, FILAMENT, POWDER }
-# Length in metres, half-width in metres, vapour density, brush cut.
+# Length and head half-width in metres. The shared shader sharpens the tail.
 const CUTS := {
-	"snap_shot": Vector4(4.8, 0.34, 0.48, Nib.SLIP),
-	"twin_nock": Vector4(4.9, 0.36, 0.49, Nib.BRAID),
-	"triple_volley": Vector4(4.7, 0.31, 0.42, Nib.PENNON),
-	"barrage": Vector4(4.4, 0.34, 0.49, Nib.NEEDLES),
-	"rain_of_ash": Vector4(4.8, 0.49, 0.92, Nib.VOLCANIC),
-	"skewer": Vector4(6.2, 0.50, 0.58, Nib.AUGER),
-	"piercing_shot": Vector4(7.0, 0.40, 0.52, Nib.RAIL),
-	"heron_flight": Vector4(5.3, 0.43, 0.58, Nib.FEATHER),
-	"belfry_bolt": Vector4(5.0, 0.39, 0.88, Nib.POWDER),
-	"fireball": Vector4(4.0, 0.49, 0.92, Nib.FURNACE),
-	"cinder_lance": Vector4(5.0, 0.080, 0.0, Nib.FILAMENT),
-	"bone_spear": Vector4(4.8, 0.28, 0.69, Nib.FEATHER),
-	"splinter_bolt": Vector4(4.5, 0.15, 0.36, Nib.NEEDLES),
-	"grave_bloom": Vector4(3.1, 0.48, 0.90, Nib.SPORES),
-	"orrery_seed": Vector4(4.3, 0.32, 0.54, Nib.ORBITS),
+	"snap_shot": Vector2(4.8, 0.34),
+	"twin_nock": Vector2(4.9, 0.36),
+	"triple_volley": Vector2(4.7, 0.31),
+	"barrage": Vector2(4.4, 0.34),
+	"rain_of_ash": Vector2(4.8, 0.49),
+	"skewer": Vector2(6.2, 0.50),
+	"piercing_shot": Vector2(7.0, 0.40),
+	"heron_flight": Vector2(5.3, 0.43),
+	"belfry_bolt": Vector2(5.0, 0.39),
+	"fireball": Vector2(4.0, 0.10),
+	"cinder_lance": Vector2(5.0, 0.080),
+	"bone_spear": Vector2(4.8, 0.090),
+	"splinter_bolt": Vector2(4.5, 0.080),
+	"grave_bloom": Vector2(3.1, 0.070),
+	"orrery_seed": Vector2(4.3, 0.060),
+	"charge": Vector2(2.8, 0.22), "dash": Vector2(3.2, 0.19),
+	"shield_charge": Vector2(2.8, 0.22), "silk_reprise": Vector2(2.4, 0.16),
+	"lunge_thrust": Vector2(2.4, 0.14), "needle_rush": Vector2(2.0, 0.12),
 }
 
 
@@ -51,44 +49,37 @@ class Streak extends MeshInstance3D:
 	var points := PackedVector3Array()
 	var _times := PackedFloat32Array()
 	var _arcs := PackedFloat32Array()
-	var _vertices := PackedVector3Array()
-	var _stream: ArrayMesh
+	var _path := PackedVector3Array()
 	var _paint: ShaderMaterial
 	var _span: float
 	var _width: float
-	var _strength: float
 	var _group: StringName
 	var _fade := -1.0
 	var _dirty := true
-	var _last_eye := Vector3.INF
 
-	func install(stream: ArrayMesh, paint: ShaderMaterial) -> void:
-		_stream = stream
+	func install(stock: ArrayMesh, paint: ShaderMaterial) -> void:
 		_paint = paint
-		mesh = stream
+		mesh = stock
 		material_override = paint
-		_vertices.resize(ROWS * 2)
+		_path.resize(ROWS)
 		cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		top_level = true
-		# Vertices are relative to the newest sample, never the arena origin.
-		custom_aabb = AABB(Vector3.ONE * -7.5, Vector3.ONE * 15.0)
+		visibility_range_end = DRAW_DISTANCE
 		process_priority = 1 # After the staff skin's render interpolation.
+		hide()
 
 	func open(ink: Color, mist: Color, style: Style, index: int, id: String) -> void:
-		var cut: Vector4 = CUTS[id]
+		var cut: Vector2 = CUTS[id]
 		var fan := style == Style.FAN
 		var vane := float(posmod(index, 3)) - 1.0 if fan else 0.0
 		_span = cut.x * (1.0 + 0.065 * vane)
 		_width = cut.y * (1.0 + 0.075 * vane)
-		_strength = (0.84 + 0.04 * vane) if fan else 0.96
 		_group = &"spell_flight_streak" if style == Style.SPELL else &"arrow_flight_streak"
-		_paint.set_shader_parameter(&"pigment", ink)
-		_paint.set_shader_parameter(&"mist", mist)
-		_paint.set_shader_parameter(&"mist_gain", cut.z)
-		_paint.set_shader_parameter(&"nib", int(cut.w))
-		_paint.set_shader_parameter(&"pattern", float(posmod(index, 8)) * 0.37)
-		_paint.set_shader_parameter(&"strength", _strength)
+		_paint.set_shader_parameter(&"mid_color", ink)
+		_paint.set_shader_parameter(&"edge_color", mist.darkened(0.78))
+		_paint.set_shader_parameter(&"energy_strength", (0.84 + 0.04 * vane) if fan else 0.96)
+		_paint.set_shader_parameter(&"dissolve_progress", 0.0)
 		clear_history()
 		_fade = -1.0
 		add_to_group(_group)
@@ -139,90 +130,58 @@ class Streak extends MeshInstance3D:
 		_dirty = true
 
 	func finish(linger := true) -> void:
+		if _fade >= 0.0: return
 		if not linger: clear_history()
-		_fade = AFTERIMAGE # Keep only confirmed spent air, never a new seat pose.
+		_fade = AFTERIMAGE # Only confirmed spent air, never a new seat pose.
 
 	func _process(delta: float) -> void:
 		if _fade >= 0.0:
-			_fade -= delta
+			_fade = maxf(0.0, _fade - delta)
+			var elapsed := 1.0 - _fade / AFTERIMAGE
+			_paint.set_shader_parameter(&"dissolve_progress", elapsed * elapsed * (3.0 - 2.0 * elapsed))
 			if _fade <= 0.0 or points.size() < 2:
 				hide()
 				set_process(false)
 				remove_from_group(_group)
 				(get_parent() as Rack).retire(self)
 				return
-			_paint.set_shader_parameter(&"strength", _strength * smoothstep(0.0, AFTERIMAGE, _fade))
-		if points.size() < 2: return
-		var eye := get_viewport().get_camera_3d()
-		if eye == null or eye.global_position.distance_squared_to(points[-1]) > DRAW_DISTANCE * DRAW_DISTANCE:
-			hide()
-			return
-		if _dirty or not visible or not _last_eye.is_equal_approx(eye.global_position):
-			_draw(eye)
-			_last_eye = eye.global_position
-			_dirty = false
-			show()
+		if points.size() < 2 or not _dirty: return
+		_upload_path()
+		_dirty = false
+		show()
 
-	func _draw(eye: Camera3D) -> void:
-		var last := points.size() - 1
-		global_position = points[last]
-		var origin := global_position
-		var eye_pos := eye.global_position
-		var half_width := _width * clampf(eye_pos.distance_to(origin) / 19.0, 0.85, 1.65)
-		# Don't open a metre-wide sleeve while the tip is still at the nock.
-		var length := _arcs[-1] - _arcs[0] if _arcs.size() == points.size() else points[0].distance_to(origin)
-		half_width = minf(half_width, length * 0.28)
-		var prior_side := Vector3.ZERO
-		var start_row := 0
-		# The fixed strip spends its spare rows INSIDE spans, never rounding
-		# away a corner. One small vertex upload; no new surface or material.
-		for i in last:
-			var end_row := roundi(float(i + 1) * (ROWS - 1) / last)
-			var chord := points[i + 1] - points[i]
-			for row in range(start_row if i == 0 else start_row + 1, end_row + 1):
-				var along := float(row - start_row) / (end_row - start_row)
-				var centre := points[i] + along * chord
-				var tangent := chord
-				if row == end_row and i + 1 < last:
-					var bisector := chord.normalized() + points[i + 1].direction_to(points[i + 2])
-					if not bisector.is_zero_approx(): tangent = bisector
-				var side := tangent.cross(eye_pos - centre).normalized()
-				if side.is_zero_approx(): side = eye.global_basis.x
-				if side.dot(prior_side) < 0.0: side = -side
-				prior_side = side
-				var u := float(row) / (ROWS - 1)
-				# Open in the spent air; taper down to the head so the mounted
-				# sculpture leads the shaft instead of sitting in a white cloud.
-				var edge := side * half_width * (0.52 + 0.48 * smoothstep(0.0, 0.22, u)) * (1.0 - 0.48 * smoothstep(0.68, 1.0, u))
-				_vertices[row * 2] = (centre - origin) - edge
-				_vertices[row * 2 + 1] = (centre - origin) + edge
-			start_row = end_row
-		_stream.surface_update_vertex_region(0, 0, _vertices.to_byte_array())
+	func _upload_path() -> void:
+		var count := points.size()
+		global_position = points[count - 1]
+		var bounds := AABB(Vector3.ZERO, Vector3.ZERO)
+		var length := 0.0
+		for i in count:
+			_path[i] = points[i] - global_position
+			bounds = bounds.expand(_path[i])
+			if i > 0: length += points[i - 1].distance_to(points[i])
+		# Do not open a broad sleeve before the tip has left the hand.
+		var half_width := minf(_width, length * 0.28)
+		custom_aabb = bounds.grow(half_width)
+		_paint.set_shader_parameter(&"path_points", _path)
+		_paint.set_shader_parameter(&"path_count", count)
+		_paint.set_shader_parameter(&"half_width", half_width)
 
 
-# Title draws this very layout/program before the first paid cast. Unlike
-# the runtime upload this resting swatch has a silhouette in its own right.
+# Title warms the same immutable tube and path program as a live projectile.
 static func streak_mesh() -> ArrayMesh:
-	var pos := PackedVector3Array()
-	var uv := PackedVector2Array()
-	for i in ROWS:
-		var u := float(i) / (ROWS - 1)
-		for lane in 2:
-			pos.append(Vector3(u * 1.6 - 0.8, (float(lane) - 0.5) * 0.16, 0.0))
-			uv.append(Vector2(lane, u))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = pos
-	arrays[Mesh.ARRAY_TEX_UV] = uv
-	var stream := ArrayMesh.new()
-	stream.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLE_STRIP, arrays, [], {}, Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
-	return stream
+	return Stock.mesh("trail_tube")
 
 
 static func streak_material() -> ShaderMaterial:
-	var paint := ShaderMaterial.new()
-	paint.shader = STREAK
-	paint.set_shader_parameter(&"smoke", SMOKE)
+	var paint := Stock.material(Color("f29e43"), Stock.TRAIL)
+	var path := PackedVector3Array()
+	path.resize(ROWS)
+	path[0] = Vector3(-0.8, 0.0, 0.0)
+	path[1] = Vector3(0.8, 0.0, 0.0)
+	paint.set_shader_parameter(&"path_points", path)
+	paint.set_shader_parameter(&"path_count", 2)
+	paint.set_shader_parameter(&"half_width", 0.17)
+	paint.set_shader_parameter(&"tail_erosion", 0.65)
 	return paint
 
 

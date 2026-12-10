@@ -49,6 +49,7 @@ class Survey:
 	# The cave floor is tiled and its bridges share a compound with walls.
 	# Never exclude a support RID from occupancy or a wall on it disappears too.
 	var floor_root: Node
+	var authored_floors: Array[StaticBody3D] = []
 	var deck_root: Node
 	var deck := false
 	var ground := Vector3.INF
@@ -73,14 +74,11 @@ class Survey:
 			stage = director.stage as RogueliteStage
 			if not is_instance_valid(stage) or not stage.is_inside_tree() or stage.is_queued_for_deletion():
 				return "The island is not ready."
-			floor_root = stage.get_node_or_null(^"IslandGround")
+			authored_floors = stage.floor_bodies()
 			deck_root = stage.get_node_or_null(^"ReliefSolids")
-			if not floor_root:
-				floor_root = stage.get_node_or_null(^"Dressing/CaveChamber/Room/WalkableFloor")
-				deck_root = stage.get_node_or_null(^"Dressing/CaveChamber/Room/Rock")
 		else:
 			floor_root = world.get_node_or_null(^"TerrainBody")
-		if not floor_root and not deck_root:
+		if authored_floors.is_empty() and not floor_root and not deck_root:
 			return "No registered walkable ground for this field."
 		ray.collision_mask = 1
 		ray.hit_from_inside = true
@@ -92,7 +90,7 @@ class Survey:
 			return "No walkable ground under the selected player."
 		ground = anchor.position
 		deck = belongs(anchor.collider, deck_root)
-		if not deck and not belongs(anchor.collider, floor_root):
+		if not deck and not on_floor(anchor.collider):
 			return "The selected player is not over the field's floor or a deck."
 		if stage and not stage.contains(ground):
 			return "The selected player is outside the island."
@@ -238,12 +236,15 @@ class Survey:
 
 	func surface(point: Vector3, band: float) -> Vector3:
 		var hit := probe(point, band, band)
-		if hit.is_empty() or not belongs(hit.collider, deck_root if deck else floor_root):
+		if hit.is_empty() or not (belongs(hit.collider, deck_root) if deck else on_floor(hit.collider)):
 			return Vector3.INF
 		var at: Vector3 = hit.position
 		if stage and not stage.contains(at):
 			return Vector3.INF
 		return at
+
+	func on_floor(body: Node) -> bool:
+		return authored_floors.has(body) or belongs(body, floor_root)
 
 	func belongs(body: Node, support: Node) -> bool:
 		return support != null and (body == support or support.is_ancestor_of(body))

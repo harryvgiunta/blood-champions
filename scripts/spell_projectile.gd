@@ -10,7 +10,11 @@ signal ink_contact(at: Vector3, normal: Vector3, radius: float, continues: bool,
 		resume: Vector3, outgoing: Vector3)
 
 const StaffInk = preload("res://scripts/staff_ink.gd")
+const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
+const Palette = preload("res://scripts/vfx/vfx_palette.gd")
+const EnemyAbilityVfx = preload("res://scripts/vfx/enemy_ability_vfx.gd")
 const Ribbon = preload("res://scripts/vfx/flight_ribbon.gd")
+const PlayerRibbon = preload("res://scripts/vfx/player_flight_ribbon.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
@@ -18,9 +22,6 @@ const Perf = preload("res://scripts/perf_probe.gd")
 # Above the combined authored pierce and hop budgets. At the cap stop at the
 # last swept point, never advance blindly through the rest of a crowded lane.
 const MAX_CONTACTS_PER_TICK := 16
-# The authored flight skins stream less than three metres behind their pivot.
-# Pay out that length from the socket/last turn instead of drawing it through
-# the caster on the release frame. Independent of cast speed and render Hz.
 const WAKE_METRES := 3.0
 enum Leg { STOP, PIERCE, BOUNCE }
 
@@ -28,6 +29,7 @@ var kind := "fireball"
 ## Set before add_child on a performed cast, including Echo and guest copies.
 ## This selects art only: e.g. splinter_bolt still sweeps as bone_spear.
 var performance_id := ""
+var hostile_visuals := false
 ## Sampled synchronously by the contact wire; never inferred from guest terrain.
 var contact_terrain := false
 var velocity := Vector3.ZERO
@@ -62,7 +64,7 @@ var _victims: Dictionary = {}
 var _school := "fireball"
 var _performed := false
 var _skin: MeshInstance3D
-var _trail: Ribbon.Streak
+var _trail: Node3D
 var _draw_from := Vector3.ZERO # local offset to the start of the last swept leg
 var _wake_start := Vector3.ZERO
 var _wake_metres := 0.0
@@ -86,7 +88,10 @@ func _ready() -> void:
 	if not StaffInk.FLIGHTS.has(_school):
 		_school = "fireball"
 		_performed = false
-	_skin = StaffInk.flight(self, _school, _performed)
+	if hostile_visuals:
+		_skin = Fx.flight(self, Palette.colour(_school), Palette.core(_school))
+	else:
+		_skin = StaffInk.flight(self, _school, _performed)
 	set_process(DisplayServer.get_name() != "headless")
 	_query.collision_mask = hit_mask
 	_query.hit_from_inside = true
@@ -153,11 +158,11 @@ func launch(origin: Vector3, direction: Vector3, launch_speed: float,
 	_query.exclude = _excluded
 	if DisplayServer.get_name() != "headless":
 		var colors: Array = StaffInk.FLIGHTS[_school]
-		_trail = Ribbon.take(get_parent(), colors[0], colors[1], Ribbon.Style.SPELL, 0, _school)
+		if hostile_visuals:
+			_trail = Ribbon.take(get_parent(), colors[0], colors[1], Ribbon.Style.SPELL, 0, _school)
+		elif not StaffInk.is_legacy_flight(_school):
+			_trail = PlayerRibbon.take(get_parent(), colors[0], colors[1], PlayerRibbon.Style.SPELL, 0, _school)
 	resume_flight(origin, aim * launch_speed)
-	# A near bolt grazes the scenery with the same colour as its wake. Attach
-	# to the interpolated skin: a bounced/retired bolt can't leave a bare lamp.
-	StaffInk.ActionInk.carried_light(_skin, _skin.global_position, StaffInk.FLIGHTS[_school][0], 2.15, 2.2)
 
 
 ## Spawn or reliable guest correction. Cut directly to this contact's outgoing
@@ -218,14 +223,15 @@ func _draw_between(fraction: float) -> void:
 	_skin.position = offset
 	if _trail != null:
 		_trail.straight_leg(_wake_start, _skin.global_position, velocity.length())
-	if _opening:
+	if not hostile_visuals and _opening and is_instance_valid(_skin):
 		# +Z is back along this leg. Width opens before length so the ember
 		# is visible as it emerges, without a full-length tail behind the hand.
 		var t := clampf((_wake_metres - offset.z) / WAKE_METRES, 0.0, 1.0)
 		var width := lerpf(0.10, 1.0, smoothstep(0.0, 0.55, t))
 		var length_scale := maxf(0.005, t)
-		# The offline page points down -Z; the unperformed native sculpture uses +Y.
-		_skin.scale = Vector3(width, width, length_scale) if _performed else Vector3(width, length_scale, width)
+		# ActionInk pages point down -Z; legacy and unperformed school sculptures use +Y.
+		var uses_y := not _performed or StaffInk.is_legacy_flight(_school)
+		_skin.scale = Vector3(width, length_scale, width) if uses_y else Vector3(width, width, length_scale)
 		_opening = t < 1.0
 
 
@@ -300,7 +306,7 @@ func _handle_hit(hit: Dictionary) -> Leg:
 	var enemy_hit := unit and collider.has_method("take_damage")
 	# Classify this solved hit before a victim's own hit reaction can remove it.
 	# Normal alone is not enough: a head, board, or practice pell is not a floor.
-	var floor_hit: bool = _school == "grave_bloom" and not unit and collider is StaticBody3D \
+	var floor_hit: bool = not unit and collider is StaticBody3D \
 		and (collider.collision_layer & 1) != 0 and hit.normal.y >= 0.5 \
 		and not collider.has_method("is_shield") and not collider.has_method("receive_training_hit") \
 		and not collider.has_method("receive_relic_hit")
@@ -393,6 +399,9 @@ func _contact(at: Vector3, outward: Vector3, radius: float, terrain := false) ->
 	while world != null and not world is Node3D:
 		world = world.get_parent()
 	contact_terrain = terrain
-	StaffInk.contact(world as Node3D, _school, at, outward, radius, flying, terrain, _performed)
+	if hostile_visuals:
+		EnemyAbilityVfx.impact(world as Node3D, _school, at, outward, maxf(0.55, radius), 0, "pass" if flying else "impact")
+	else:
+		StaffInk.contact(world as Node3D, _school, at, outward, radius, flying, terrain, _performed)
 	if ink_contact.has_connections():
 		ink_contact.emit(at, outward, radius, flying, global_position, velocity)

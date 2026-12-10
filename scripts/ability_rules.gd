@@ -307,7 +307,7 @@ static func rig_fits_family(family: String, rig) -> bool:
 		TYPE_BOW:
 			return weapon == "bow"
 		TYPE_DAGGER:
-			return weapon == "dagger"
+			return weapon == "dagger" or (weapon == "dual" and rig.get("main_hand_kind") == "dagger")
 		TYPE_STAFF:
 			return weapon == "sword" and bool(rig.get("staff_active"))
 		TYPE_SHIELD:
@@ -316,7 +316,8 @@ static func rig_fits_family(family: String, rig) -> bool:
 			return weapon in ["sword", "dual"] and not bool(rig.get("staff_active")) \
 				and bool(rig.swings_two_handed())
 		TYPE_SWORD:
-			return weapon in ["sword", "dual"] and not bool(rig.get("staff_active"))
+			return (weapon == "sword" or (weapon == "dual" and rig.get("main_hand_kind") != "dagger")) \
+				and not bool(rig.get("staff_active"))
 	return false
 
 
@@ -451,24 +452,24 @@ const ABILITIES := [
 		"key": "SHIFT + 1",
 		"stamina_cost": 44.0,
 		"cooldown": 0.0,
-		"duration": BOW_SHOT_SECONDS,
+		"duration": 1.15,
 		"travel_seconds": 0.0,
 		"speed_scale": 0.0,
 		"sound": "barrage",
 		"animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/barrage.png",
-		"description": "Loose six light arrows on the press in a tight spread.",
-		"effect": {"kind": "barrage", "damage_scale": 0.4, "shots": 6,
+		"description": "Rapid fire six half-damage arrows with a spread.",
+		"effect": {"kind": "barrage", "damage_scale": 0.5, "shots": 6,
 			"spread_degrees": 4.0, "vertical_spread_degrees": 1.4,
 			"arrow_speed_scale": 1.05},
 		"cues": [
-			{"at": 0.0, "cue": "shot"},
-			{"at": 0.0, "cue": "shot"},
-			{"at": 0.0, "cue": "shot"},
-			{"at": 0.0, "cue": "shot"},
-			{"at": 0.0, "cue": "shot"},
-			{"at": 0.0, "cue": "shot"},
+			{"at": 0.22, "cue": "shot"},
+			{"at": 0.34, "cue": "shot"},
+			{"at": 0.46, "cue": "shot"},
+			{"at": 0.58, "cue": "shot"},
+			{"at": 0.70, "cue": "shot"},
+			{"at": 0.82, "cue": "shot"},
 		],
 	},
 	{
@@ -937,7 +938,6 @@ const ABILITIES := [
 		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 80.0,
 		"cooldown": 0.0, "duration": 0.85, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
-		"strike_leap": 0.09,
 		"icon": "res://assets/ui/abilities/ground_breaker.png",
 		"description": "The haft comes down on the ground and the ring goes out.",
 		"effect": {"kind": "melee_ring", "damage_scale": 1.2, "arc_degrees": 360.0,
@@ -1244,11 +1244,10 @@ const ABILITIES := [
 		"id": "meridian_fall", "name": "MERIDIAN FALL", "item": "sword_great",
 		"starter_profiles": [2], "slot": 0, "key": "SHIFT + 1",
 		"stamina_cost": 32.0, "cooldown": 0.0, "duration": 1.02,
-		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true, "offhand_authored": true,
-		"strike_leap": 0.14,
-		"sound": "slam", "animation": "Sword_Meridian_Fall",
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.04,
+		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/meridian_fall.png",
-		"description": "Spring off the ground and bring the greatsword down across the front rank.",
+		"description": "Raise the greatsword high and drop its weight across the front rank.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.15, "radius": 2.25,
 			"arc_degrees": 115.0, "stagger": 0.30},
 		"cues": [{"at": 0.48, "cue": "arc"}],
@@ -1281,8 +1280,8 @@ const ABILITIES := [
 		"id": "moth_stitch", "name": "MOTH STITCH", "item": "dagger_iron",
 		"starter_profiles": [0, 1, 2], "slot": 0, "key": "SHIFT + 1",
 		"stamina_cost": 16.0, "cooldown": 0.0, "duration": 0.44,
-		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
-		"sound": "stab", "animation": "Dagger_Moth_Stitch",
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.06,
+		"sound": "stab", "animation": "Dagger_Stab",
 		"icon": "res://assets/ui/abilities/moth_stitch.png",
 		"description": "Slip the point in and out twice through the same narrow opening.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.82, "radius": 1.35,
@@ -1435,7 +1434,7 @@ static func starter_families(rig) -> Array[String]:
 		out.append(TYPE_UNARMED)
 	elif weapon == "bow":
 		out.append(TYPE_BOW)
-	elif weapon == "dagger":
+	elif weapon == "dagger" or (weapon == "dual" and rig.get("main_hand_kind") == "dagger"):
 		out.append(TYPE_DAGGER)
 	elif bool(rig.get("staff_active")):
 		out.append(TYPE_STAFF)

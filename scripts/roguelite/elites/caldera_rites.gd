@@ -1,8 +1,6 @@
 extends "res://scripts/roguelite/elites/elite_rite.gd"
 ## Five committed workings. Placement and contacts are world-space; only the
 ## final mesh transforms are relative to this (possibly lifted) cast root.
-const Atelier = preload("res://scripts/vfx/atelier.gd")
-const Ink = preload("res://scripts/roguelite/elites/caldera_rites.gdshader")
 const BOOK := {
 	"cinder_tempest": {"label":"Cinder Tempest", "windup":1.05, "duration":2.05, "range":8.2},
 	"vitriol_cloud": {"label":"Vitriol Cloud", "windup":1.15, "duration":2.38, "range":16.0},
@@ -32,7 +30,8 @@ class Piece:
 	var beat: int
 	var hot := false
 	var drawing: MeshInstance3D
-	var tell: MeshInstance3D
+	var tell: Node3D
+	var stream: Node3D
 
 class Toll:
 	var foot: Vector3
@@ -46,6 +45,14 @@ class Toll:
 	var middle_y := PackedFloat32Array()
 	var edge_y := PackedFloat32Array()
 	var points := PackedVector3Array()
+	var stream: Node3D
+	var wave_streams: Array[Node3D] = []
+
+class RainDrop:
+	var foot: Vector3
+	var launch: float
+	var landing: float
+	var stream: Node3D
 
 var _cuts: Array[Piece] = []
 var _tolls: Array[Toll] = []
@@ -56,19 +63,19 @@ var _direction: Vector3
 var _across: Vector3
 var _patch: Vector3
 var _cloud: MeshInstance3D
-var _rain: MeshInstance3D
+var _rain: MultiMesh
+var _drops: Array[RainDrop] = []
+var _fall_height: float
 var _border: MeshInstance3D
 var _cloud_y: float
 var _cloud_depth: float
 
 func _on_build() -> void:
-	_pigment = ShaderMaterial.new()
-	_pigment.shader = Ink
-	# Sections in different ranks can be live and charred on the same frame.
-	# Share two paints per cast; never copy a material per segment or per beat.
+	_pigment = Stock.material(_colour)
 	if rite in ["cinder_tempest", "slag_causeway", "kiln_jaws"]:
-		_hot_pigment = _pigment.duplicate()
-		_hot_pigment.set_shader_parameter(&"contact_hot", true)
+		_hot_pigment = Stock.material(_colour)
+		_hot_pigment.set_shader_parameter(&"energy_strength", 1.8)
+		_hot_pigment.set_shader_parameter(&"charge_progress", 1.0)
 	_direction = (target - origin).slide(Vector3.UP).normalized()
 	if _direction.is_zero_approx():
 		_direction = facing.slide(Vector3.UP).normalized()
@@ -83,9 +90,7 @@ func _on_build() -> void:
 		"kiln_jaws": _set_jaws()
 
 func _on_step(previous: float, now: float) -> void:
-	_pigment.set_shader_parameter(&"seconds", now)
-	if _hot_pigment:
-		_hot_pigment.set_shader_parameter(&"seconds", now)
+	_pigment.set_shader_parameter(&"charge_progress", smoothstep(-authored_windup, 0.0, now))
 	match rite:
 		"cinder_tempest": _light_fronts(previous, now)
 		"vitriol_cloud": _shower(previous, now)
@@ -94,12 +99,9 @@ func _on_step(previous: float, now: float) -> void:
 		"kiln_jaws": _strike_jaws(previous, now)
 
 func _stamp(label: String, key: StringName, foot: Vector3) -> MeshInstance3D:
-	var node := MeshInstance3D.new()
-	node.name = label
-	node.mesh = Atelier.mesh(key)
-	node.material_override = _pigment
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(node)
+	var paint := Stock.material(_colour, Stock.RING) if key == &"tapered_ring" else _pigment
+	if key == &"tapered_ring": paint.set_shader_parameter(&"inner_radius", 0.90)
+	var node := Stock.node(self, key, paint, label)
 	node.position = foot - origin
 	return node
 
@@ -110,6 +112,7 @@ func _new_cut(a: Vector3, b: Vector3, beat: int) -> Piece:
 	cut.foot = (a + b) * 0.5
 	cut.axis = (b - a).slide(Vector3.UP).normalized()
 	cut.beat = beat
+	cut.stream = _stream(cut.foot)
 	_cuts.append(cut)
 	return cut
 
@@ -118,8 +121,6 @@ func _paint_cut(cut: Piece, hot: bool) -> void:
 		return
 	cut.hot = hot
 	cut.drawing.material_override = _hot_pigment if hot else _pigment
-	if cut.tell:
-		cut.tell.material_override = cut.drawing.material_override
 
 # X follows the surface from a to b. Shearing instead of pitching keeps fire
 # and teeth upright and preserves their claimed width in the horizontal plane.
@@ -152,10 +153,8 @@ func _lay_fronts() -> void:
 			if not _reachable(origin, center) or not _reachable(center, a) or not _reachable(center, b) or absf(b.y - a.y) > 1.4:
 				continue
 			var cut := _new_cut(a, b, rank)
-			cut.drawing = _stamp("Eruption", &"caldera/front", cut.foot)
-			cut.drawing.custom_aabb = cut.drawing.mesh.get_aabb().grow(0.24)
-			cut.tell = _stamp("StokedBank", &"caldera/bank", cut.foot)
-			cut.tell.basis = _across_basis(a,b)
+			cut.drawing = _stamp("Eruption", "energy_spike", cut.foot)
+			cut.tell = _lane(a + Vector3.UP * 0.065, b + Vector3.UP * 0.065, 0.68, _pigment)
 
 func _light_fronts(previous: float, now: float) -> void:
 	for cut in _cuts:
@@ -169,7 +168,10 @@ func _light_fronts(previous: float, now: float) -> void:
 			var burst := smoothstep(-0.012,0.082,t)
 			var settle := 1.0 - smoothstep(FRONT_LIVE-0.035,FRONT_LIVE+0.17,t)
 			var h := (0.13*draw + burst*(1.05-0.16*smoothstep(0.08,0.21,t))) * settle
-			cut.drawing.basis = _across_basis(cut.a,cut.b,maxf(0.012,h))
+			cut.drawing.position = cut.foot - origin + Vector3.UP * h
+			cut.drawing.basis = Basis((cut.b-cut.a) / 0.46, cut.axis.cross(Vector3.UP) * 1.5, Vector3.DOWN * maxf(0.024,h*2.0))
+		_stream_pose(cut.stream, cut.foot + Vector3.UP * 0.3, t < FRONT_LIVE)
+		_impact_at(previous, now, beat, cut.foot, 0.72)
 		if not mirror and _during(previous,now,beat,FRONT_LIVE):
 			hurt_line(cut.a + Vector3.UP * 0.7, cut.b + Vector3.UP * 0.7, 0.43, 14.0, cut.beat)
 
@@ -192,20 +194,39 @@ func _gather_cloud() -> void:
 		return
 	_cloud_depth = minf(1.0, (crown - _patch.y) * 0.23)
 	_cloud_y = crown - _cloud_depth * 1.04
-	_cloud = _stamp("SquallShelf", &"caldera/cloud", _patch)
-	_cloud.custom_aabb = _cloud.mesh.get_aabb().grow(0.12)
-	_border = _stamp("EtchedAcidRim", &"caldera/acid", _patch)
+	_cloud = _stamp("SquallShelf", "fractured_orb", _patch)
+	_border = _stamp("EtchedAcidRim", "tapered_ring", _patch + Vector3.UP * 0.065)
 	var e := floor_at(_patch + Vector3.RIGHT * SHOWER_RADIUS)
 	var w := floor_at(_patch + Vector3.LEFT * SHOWER_RADIUS)
 	var n := floor_at(_patch + Vector3.BACK * SHOWER_RADIUS)
 	var s := floor_at(_patch + Vector3.FORWARD * SHOWER_RADIUS)
 	var grade := Basis((e-w)/(2.0*SHOWER_RADIUS),Vector3.UP,(n-s)/(2.0*SHOWER_RADIUS))
-	_border.basis = grade
-	_rain = _stamp("VitriolDownpour", &"caldera/rain", _patch)
-	_rain.basis = grade
-	var fall_height := maxf(0.12, _cloud_y - _patch.y - _cloud_depth * 0.39)
-	_pigment.set_shader_parameter(&"fall_height", fall_height)
-	_rain.custom_aabb = AABB(Vector3(-2.4,-0.08,-2.4),Vector3(4.8,fall_height+0.56,4.8))
+	_border.basis = grade.scaled_local(Vector3(SHOWER_RADIUS, 1.0, SHOWER_RADIUS))
+	_fall_height = maxf(0.12, _cloud_y - _patch.y - _cloud_depth * 0.39)
+	_rain = MultiMesh.new()
+	_rain.transform_format = MultiMesh.TRANSFORM_3D
+	_rain.mesh = Stock.mesh("elongated_streak")
+	_rain.instance_count = 16
+	_rain.visible_instance_count = 0
+	var shower := MultiMeshInstance3D.new()
+	shower.name = "VitriolDownpour"
+	shower.multimesh = _rain
+	shower.material_override = _pigment
+	shower.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(shower)
+	for i in 16:
+		var key := fposmod(0.19 + i*0.75488,1.0)
+		var angle := i * 2.39996
+		var offset := Vector3(cos(angle),0,sin(angle)) * (2.01*sqrt((i+0.5)/16.0))
+		var drop := RainDrop.new()
+		drop.foot = _patch + grade * offset
+		drop.launch = 0.18 * fposmod(key*7.13,1.0)
+		drop.landing = 0.42 + 0.092 * key
+		drop.stream = _stream(drop.foot + Vector3.UP * _fall_height)
+		_stream_pose(drop.stream, drop.foot, false)
+		_drops.append(drop)
+	var mist := Fx.particles(_cloud, "fractured_orb", _colour, {"amount": 8, "life": 0.55, "size": 0.12, "speed": 0.10, "direction": Vector3.DOWN, "spread": 10.0, "local": true, "one_shot": false})
+	mist.position.y = -0.15
 
 func _shower(previous: float, now: float) -> void:
 	if not _cloud:
@@ -217,14 +238,25 @@ func _shower(previous: float, now: float) -> void:
 	var laden := (0.5+0.5*cos(TAU*beat/SHOWER_GAP)) * gather * clear
 	_cloud.position = _patch - origin + Vector3.UP * (_cloud_y - _patch.y - _cloud_depth*(0.15*(1.0-gather)+0.065*laden))
 	_cloud.rotation.y = 0.12*(1.0 - gather) + 0.085*(1.0 - clear)
-	_cloud.scale = Vector3(mass, mass*_cloud_depth*(0.94+0.06*laden), mass*(0.91+0.09*gather))
-	_rain.visible = now >= 0.0 and now < 2.18 and beat <= 0.68
+	_cloud.scale = Vector3(SHOWER_RADIUS * mass, mass*_cloud_depth*(0.94+0.06*laden), SHOWER_RADIUS * mass*(0.91+0.09*gather))
+	var drawn := 0
+	for drop in _drops:
+		var flying := now >= 0.0 and now < 2.18 and beat >= drop.launch and beat < drop.landing
+		var fall := clampf(inverse_lerp(drop.launch,drop.landing,beat),0.0,1.0)
+		var at := drop.foot + Vector3.UP * (_fall_height * (1.0-fall*fall))
+		_stream_pose(drop.stream, at, flying)
+		if flying:
+			var length_m := minf(0.32,_fall_height*0.35)
+			var frame := Basis.looking_at(Vector3.DOWN,Vector3.BACK).scaled_local(Vector3(1.8,1.8,length_m))
+			_rain.set_instance_transform(drawn, Transform3D(frame,at-origin+Vector3.UP*length_m*0.5))
+			drawn += 1
+		for volley in 3:
+			_impact_at(previous, now, volley*SHOWER_GAP+drop.landing, drop.foot, 0.16)
+	_rain.visible_instance_count = drawn
 	_border.visible = now < 2.08
-	_pigment.set_shader_parameter(&"volley", beat)
-	if not mirror:
-		for i in 3:
-			if _during(previous,now,i * SHOWER_GAP + 0.42,0.10):
-				hurt_disc(_patch, SHOWER_RADIUS, 10.0, i)
+	for i in 3:
+		if not mirror and _during(previous,now,i * SHOWER_GAP + 0.42,0.10):
+			hurt_disc(_patch, SHOWER_RADIUS, 10.0, i)
 
 func _lay_stones() -> void:
 	for i in 8:
@@ -238,7 +270,9 @@ func _lay_stones() -> void:
 		if not _reachable(a,b) or absf(a.y - b.y) > 1.35:
 			break
 		var cut := _new_cut(a,b,i)
-		cut.drawing = _stamp("ScoriaTread", &"caldera/stone", cut.foot)
+		cut.drawing = _stamp("ScoriaTread", "fractured_orb", cut.foot)
+		var half := (b - a) * 0.33
+		cut.tell = _lane(cut.foot - half + Vector3.UP * 0.065, cut.foot + half + Vector3.UP * 0.065, 0.79, _pigment)
 
 func _split_stones(previous: float, now: float) -> void:
 	for cut in _cuts:
@@ -250,7 +284,12 @@ func _split_stones(previous: float, now: float) -> void:
 		var wake := 0.25 + 0.27*smoothstep(-0.54,-0.14,t) - 0.14*smoothstep(-0.14,-0.025,t)
 		var sink := 1.0 - smoothstep(SLAB_LIVE-0.045,0.57,t)
 		cut.drawing.visible = t < 0.58
-		cut.drawing.basis = _across_basis(cut.a,cut.b,maxf(0.035,(wake+lift*rebound*2.9)*sink))
+		var height := maxf(0.035,(wake+lift*rebound*2.9)*sink)
+		cut.drawing.basis = _across_basis(cut.a,cut.b,height).scaled_local(Vector3(1.6, 1.0, 1.6))
+		cut.drawing.position = cut.foot - origin + Vector3.UP * height * 0.44
+		cut.tell.visible = t < SLAB_LIVE
+		_stream_pose(cut.stream, cut.foot + Vector3.UP * height * 0.8, t < SLAB_LIVE)
+		_impact_at(previous, now, beat, cut.foot, 0.74)
 		if not mirror and _during(previous,now,beat,SLAB_LIVE):
 			# A short rounded tread, not a beam in the gaps between stones.
 			var half := (cut.b - cut.a) * 0.33
@@ -267,14 +306,12 @@ func _hang_bells() -> void:
 		var bell := Toll.new()
 		bell.foot = foot
 		bell.beat = i
-		bell.tower = _stamp("StandingResonator", &"caldera/bell", foot)
-		# Each tower has one independently posed shell/clapper pair; the twenty
-		# travelling chords still use the one cast-wide material.
-		bell.tower.material_override = _pigment.duplicate()
-		bell.tower.custom_aabb = bell.tower.mesh.get_aabb().grow(0.49)
+		bell.tower = _stamp("StandingResonator", "twisted_funnel", foot)
+		bell.tower.material_override = Stock.material(_colour)
+		bell.stream = _stream(foot + Vector3.UP)
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = Atelier.mesh(&"caldera/chime")
+		mm.mesh = Stock.mesh("radial_shell")
 		mm.instance_count = CHORDS
 		mm.visible_instance_count = 0
 		if not _clapper:
@@ -288,11 +325,17 @@ func _hang_bells() -> void:
 		bell.rim = MultiMeshInstance3D.new()
 		bell.rim.name = "PressureCrown"
 		bell.rim.multimesh = mm
-		bell.rim.material_override = _pigment
+		var wave_paint := Stock.material(_colour, Stock.RING)
+		wave_paint.set_shader_parameter(&"sector_half", PI / CHORDS)
+		bell.rim.material_override = wave_paint
 		bell.rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(bell.rim)
 		bell.rim.position = foot - origin
 		bell.points.resize(CHORDS)
+		for spoke in CHORDS:
+			var carrier := _stream(foot)
+			_stream_pose(carrier, foot, false)
+			bell.wave_streams.append(carrier)
 		_tolls.append(bell)
 
 # Each spoke is surveyed once, spread over the second before its own toll.
@@ -324,6 +367,7 @@ func _ring_bells(previous: float, now: float) -> void:
 		# Late reconstructions show the live wave without replaying old strikes.
 		if released and not bell.sounded and t >= 0.0:
 			bell.sounded = true
+			_impact_at(previous, now, beat, bell.foot, 0.78)
 			if t < 0.13:
 				_clapper.position = bell.foot - origin + Vector3.UP
 				_clapper.pitch_scale = 0.67 - 0.085 * bell.beat
@@ -332,31 +376,41 @@ func _ring_bells(previous: float, now: float) -> void:
 		var fade := 1.0 - smoothstep(BELL_TRAVEL,BELL_TRAVEL + 0.26,t)
 		var live := maxf(0.0,t)
 		var wind := smoothstep(-0.54,-0.16,t)
-		var stroke := smoothstep(-0.16,0.0,t)
 		var shell := (-0.075*wind+0.24*sin(17.0*live))*exp(-4.2*live)
-		var clapper := (-0.24*wind+0.56*stroke*cos(18.7*live))*exp(-4.8*live)
 		var casting := bell.tower.material_override as ShaderMaterial
-		casting.set_shader_parameter(&"swing",Vector2(shell,clapper))
-		bell.tower.scale = Vector3(1.0,maxf(0.014,raise*fade),1.0)
+		casting.set_shader_parameter(&"charge_progress", smoothstep(-0.54, 0.0, t))
+		casting.set_shader_parameter(&"dissolve_progress", smoothstep(BELL_TRAVEL, BELL_TRAVEL + 0.26, t))
+		bell.tower.basis = Basis.looking_at(Vector3.DOWN, Vector3.BACK).scaled_local(Vector3(0.75, 0.75, maxf(0.014,raise*fade) * 1.8))
+		bell.tower.position = bell.foot - origin + Vector3.UP * (1.8 * raise * fade)
+		bell.tower.rotate_z(shell)
+		_stream_pose(bell.stream, bell.foot + Vector3.UP * 0.8, t <= BELL_TRAVEL)
 		bell.tower.visible = fade > 0.012
 		bell.rim.visible = t >= 0.0 and t <= BELL_TRAVEL
 		if bell.rim.visible:
 			_draw_rim(bell, clampf(t / BELL_TRAVEL,0.0,1.0))
+		else:
+			for carrier in bell.wave_streams:
+				_stream_pose(carrier, bell.foot, false)
 		if not mirror and _during(previous,now,beat,BELL_TRAVEL):
 			_sweep_rim(bell, clampf((previous - beat) / BELL_TRAVEL,0.0,1.0), clampf(t / BELL_TRAVEL,0.0,1.0))
 
 func _draw_rim(bell: Toll, u: float) -> void:
 	var radius := lerpf(BELL_START,BELL_END,u)
+	(bell.rim.material_override as ShaderMaterial).set_shader_parameter(&"inner_radius", maxf(0.77, 1.0 - 0.23 / radius))
 	for i in CHORDS:
 		bell.points[i] = bell.bearings[i] * radius + Vector3.UP * _wave_y(bell,i,u)
 	var used := 0
 	for i in CHORDS:
 		var j := (i+1) % CHORDS
+		var carrier := bell.wave_streams[i]
+		_stream_pose(carrier, bell.foot + (bell.points[i] + bell.points[j]) * 0.5, radius <= minf(bell.limits[i],bell.limits[j]) + 0.015)
 		if radius > minf(bell.limits[i],bell.limits[j]) + 0.015:
 			continue
-		var a := bell.points[i]
-		var b := bell.points[j]
-		bell.rim.multimesh.set_instance_transform(used,Transform3D(_across_basis(a,b), (a+b)*0.5))
+		var radial := (bell.bearings[i] + bell.bearings[j]).normalized()
+		var tangent := radial.cross(Vector3.UP)
+		var grade := (bell.points[i].y - bell.points[j].y) / maxf(0.001, bell.points[i].distance_to(bell.points[j]))
+		var frame := Basis(tangent + Vector3.UP * grade, Vector3.UP, -radial).scaled_local(Vector3(radius, 0.30, radius))
+		bell.rim.multimesh.set_instance_transform(used, Transform3D(frame, Vector3.UP * ((bell.points[i].y + bell.points[j].y) * 0.5 + 0.08)))
 		used += 1
 	bell.rim.multimesh.visible_instance_count = used
 
@@ -395,9 +449,8 @@ func _set_jaws() -> void:
 			if not _reachable(patch,a) or not _reachable(a,b) or absf(a.y - b.y) > 1.35:
 				continue
 			var cut := _new_cut(a,b,beat)
-			cut.drawing = _stamp("FurnaceJaw", &"caldera/jaw", a)
-			cut.tell = _stamp("RatchetTracks", &"caldera/tracks", a)
-			cut.tell.basis = Basis(b - a,Vector3.UP,cut.axis.cross(Vector3.UP))
+			cut.drawing = _stamp("FurnaceJaw", "crystal_shard", a)
+			cut.tell = _lane(a - cut.axis * 0.41 + Vector3.UP * 0.065, b + cut.axis * 0.58 + Vector3.UP * 0.065, 1.49, _pigment, false)
 
 func _strike_jaws(previous: float, now: float) -> void:
 	for cut in _cuts:
@@ -413,8 +466,10 @@ func _strike_jaws(previous: float, now: float) -> void:
 		var stand := (0.10+0.90*preview-0.18*load-0.15*rock)*(1.0-smoothstep(JAW_CLOSE+0.12,JAW_CLOSE+0.44,t))
 		cut.drawing.visible = stand > 0.012 and t >= -authored_windup
 		cut.tell.visible = t >= -authored_windup and t <= JAW_CLOSE
-		cut.drawing.position = cut.a.lerp(cut.b,slide) - origin
-		cut.drawing.basis = Basis(cut.axis,Vector3.UP * maxf(0.012,stand),cut.axis.cross(Vector3.UP))
+		cut.drawing.position = cut.a.lerp(cut.b,slide) - origin + Vector3.UP * stand
+		cut.drawing.basis = Basis(cut.axis.cross(Vector3.UP) * (2.98 / 0.36), cut.axis * (0.99 / 0.2245), Vector3.DOWN * maxf(0.024,stand*2.0))
+		_stream_pose(cut.stream, cut.a.lerp(cut.b,slide) + Vector3.UP * 0.7, t <= JAW_CLOSE)
+		_impact_at(previous, now, beat + JAW_CLOSE, cut.b, 0.90)
 		if not mirror and _during(previous,now,beat,JAW_CLOSE):
 			var first := cut.a.lerp(cut.b,before * before)
 			var last := cut.a.lerp(cut.b,close * close)

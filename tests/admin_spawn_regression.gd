@@ -51,6 +51,9 @@ func exercise() -> void:
 		Body.god_mode = false
 	world.queue_free()
 	await process_frame
+	await root.get_node("Audio").finish_playback()
+	var files = preload("res://scripts/devil_mob_visual.gd").CrowdFiles
+	if not files.active.is_empty(): files.take(files.active, "Resource")
 	for path in paths:
 		if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("ADMIN_SPAWN_REGRESSION checks=", checks, " failures=", failures)
@@ -116,6 +119,7 @@ func island() -> void:
 	for x in range(-16, 17, 4):
 		for z in range(-16, 17, 4):
 			var at: Vector3 = d.stage.floor_point(Vector2(x, z))
+			if not at.is_finite(): continue # Authored holes are not survey posts.
 			actor.teleport_to(at + Vector3.UP * 0.07, 0.0)
 			var mini := Codex.spec_for("blood_gullet_hatchling", "normal")
 			if Posts.plan(d, actor, mini.radius, mini.height, 8).positions.size() < 8: continue
@@ -162,7 +166,9 @@ func island() -> void:
 	# Exhaust the session's capacity, not just the neighbourhood's safe posts.
 	for x in range(-18, 19, 6):
 		for z in range(-18, 19, 6):
-			actor.teleport_to(d.stage.floor_point(Vector2(x, z)) + Vector3.UP * 0.07, 0.0)
+			var at: Vector3 = d.stage.floor_point(Vector2(x, z))
+			if not at.is_finite(): continue
+			actor.teleport_to(at + Vector3.UP * 0.07, 0.0)
 			d.admin_spawn_mob("blood_gullet_hatchling", "normal", 1, 8)
 			if d.admin_spawned_count() == d.practice.MAX_LIVE: break
 		if d.admin_spawned_count() == d.practice.MAX_LIVE: break

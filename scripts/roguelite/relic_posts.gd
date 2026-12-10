@@ -47,24 +47,11 @@ class Survey:
 
 	func prepare(director, island: RogueliteStage) -> bool:
 		stage = island
-		var chamber := stage.is_chamber()
-		if stage.biome_id == "caves" and not chamber:
-			return false
-		# Wall/prop/terrace compound bodies are on the SAME layer as the
-		# floor. A level-looking ray hit on one is not a ground origin.
-		var path := ^"Dressing/CaveChamber/Room/WalkableFloor" if chamber else ^"IslandGround"
-		var floor_root := stage.get_node_or_null(path)
-		if floor_root == null:
-			return false
+		# The same exported floor bodies support the player, the crowd and these
+		# surveys. Cover and perimeter collision must never qualify as a floor.
 		var floor_exclusions: Array[RID] = []
-		if chamber:
-			# WalkableFloor owns one body per terrain patch. A post straddling
-			# the seam must ignore both floor chunks, not any rock or furniture.
-			for chunk in floor_root.get_children():
-				if chunk is StaticBody3D:
-					floor_exclusions.append(chunk.get_rid())
-		elif floor_root is StaticBody3D:
-			floor_exclusions.append(floor_root.get_rid())
+		for body in stage.floor_bodies():
+			floor_exclusions.append(body.get_rid())
 		for rid in floor_exclusions:
 			floor_rids[rid] = true
 		if floor_rids.is_empty():
@@ -90,9 +77,8 @@ class Survey:
 		refresh(director)
 		return true
 
-	## Floor RIDs and the cave service solver are static. Keep them for
-	## this field only. A rupture still checks today's party, props,
-	## standing enemies, and physics space, never the opening actor snapshot.
+	## Floor RIDs are immutable for this field. A rupture still checks today's
+	## party, props and hostiles, never the opening actor snapshot.
 	func refresh(director) -> void:
 		space = stage.get_world_3d().direct_space_state
 		var composition := Vector2i(director.players.size(), director.player_peers().size())
@@ -215,43 +201,13 @@ class Survey:
 	func local_xz(at: Vector3) -> Vector2:
 		return Vector2(at.x - stage.global_position.x, at.z - stage.global_position.z)
 
-	func reserve_services(director, entry: Vector3) -> void:
-		# Keep a walk from the reset point and each entry to the eventual
-		# boxes/doors. Reward props themselves are Node3Ds, not physics bodies.
-		lanes.append(Vector2.ZERO)
+	func reserve_services(director, _entry: Vector3) -> void:
+		lanes.append(local_xz(stage.middle()))
 		for point in stage.entry_posts(maxi(1, director.players.size())):
 			lanes.append(local_xz(point))
-		if not stage.is_chamber():
-			hub = Vector2(0.0, stage.radius * 0.34)
-			for slot in 3:
-				lanes.append(local_xz(stage.gate_point(slot, director.GATE_FAN, director.GATE_REACH)))
-			return
-		hub = local_xz(entry) * 0.55
-		# A cave settles a blocked fixture onto the nearest clear patch,
-		# potentially well off its nominal ring. Preview the possible clear
-		# payouts with the room's real solver on *scratch* reservations. Asking
-		# stage.reward_point/gate_point would consume slots before the clear.
-		var room: CaveRoom = stage._cave
-		var souls := maxi(1, director.player_peers().size())
-		var spec: Dictionary = director._active_chest_spec()
-		var copies := 1 if director.boss_level else maxi(1, int(spec.get("mult", 1)))
-		# _clear_level adds up to two optional boxes per soul; its actual
-		# chance roll belongs to the director, never to the relic survey.
-		for extras in 3:
-			var count := (copies + extras) * souls
-			var ring := minf(7.0, 4.5 + 0.7 * count)
-			var taken := stage._cave_taken.duplicate()
-			for slot in count:
-				var key := "%d|%d|%.2f" % [slot, count, ring]
-				if stage._cave_rewards.has(key):
-					reserve_endpoint(local_xz(stage._cave_rewards[key]))
-				else:
-					reserve_endpoint(room.reward_local(slot, count, ring, taken))
-			for slot in 3:
-				if stage._cave_gates.has(slot):
-					reserve_endpoint(local_xz(stage._cave_gates[slot]))
-				else:
-					reserve_endpoint(room.gate_local(slot, taken))
+		hub = local_xz(stage.reward_point(0, 1, 0.0))
+		for slot in 3:
+			reserve_endpoint(local_xz(stage.gate_point(slot, director.GATE_FAN, director.GATE_REACH)))
 
 	func reserve_endpoint(p: Vector2) -> void:
 		if not lanes.has(p):
@@ -260,8 +216,8 @@ class Survey:
 	func eligible(p: Vector2) -> bool:
 		if not box.has_point(p) or not stage.crowd_ground(p, margin):
 			return false
-		# On open islands a full co-op clear can stand a seven-metre ring.
-		if not stage.is_chamber() and p.distance_squared_to(hub) < 11.0 * 11.0:
+		# Every authored reward patch holds the full co-op reward ring.
+		if p.distance_squared_to(hub) < 9.0 * 9.0:
 			return false
 		for end in lanes:
 			var near := hub if end.is_equal_approx(hub) else Geometry2D.get_closest_point_to_segment(p, hub, end)
@@ -295,9 +251,8 @@ class Survey:
 		clearance.transform.origin = foot + Vector3.UP * hull.height * 0.5
 		if not space.intersect_shape(clearance, 1).is_empty():
 			return Vector3.INF
-		if stage.is_chamber():
-			# Analytic floor_point seeds the cast; the one-metre collision grid
-			# owns contact. Reject rims/knobs that only support the centre.
+		if stage.arena_layout != null:
+			# Relic furniture needs a flat footprint, even on a traversable ramp.
 			for side: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
 				var edge := ground_hit(at + side * 0.85)
 				if not edge.is_finite() or absf(edge.y - at.y) > 0.18:

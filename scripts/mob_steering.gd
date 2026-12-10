@@ -3,6 +3,7 @@ extends RefCounted
 ## to go (including last sightings); this only tests headings against terrain.
 
 const Walkway = preload("res://scripts/mob_walkway.gd")
+const ArenaNav = preload("res://scripts/roguelite/arena_navigation.gd")
 
 ## How far ahead the lane is probed.
 const PROBE := 2.1
@@ -55,6 +56,17 @@ var _leg_end := Vector3.INF
 var _leg_dir := Vector3.ZERO
 var _sweep: KinematicCollision3D
 var _query := PhysicsRayQueryParameters3D.new()
+var _arena: ArenaNav
+var _arena_world: World3D
+var _arena_revision := -1
+var _arena_lookup_at := Vector3.INF
+var _route := PackedVector3Array()
+var _route_index := 0
+var _route_goal := Vector3.INF
+var _route_frame := 0
+var _route_map := RID()
+var _route_iteration := 0
+var _route_transform := Transform3D.IDENTITY
 
 
 func _init(mask: int = 1) -> void:
@@ -76,6 +88,10 @@ func reset() -> void:
 	_via = Vector3.INF
 	_wall_entry = Vector3.INF
 	_leg_end = Vector3.INF
+	_arena = null
+	_arena_world = null
+	_arena_revision = -1
+	_clear_route()
 
 
 func detouring() -> bool:
@@ -91,21 +107,34 @@ func steer(owner: CharacterBody3D, desired: Vector3, probe_height: float, radius
 		return Vector3.ZERO
 	var frame := Engine.get_physics_frames()
 	var at := owner.global_position
-	if goal.is_finite() and frame < _hop_until and not owner.is_on_floor():
-		return _heading # Finish a committed scramble with the ordinary swept body.
+	_find_arena(owner, at)
 	if goal.is_finite():
-		if frame >= _next_frame or goal.distance_squared_to(_quarry) >= SAMPLE_TRAVEL_SQ \
-				or at.distance_squared_to(_last) >= SAMPLE_TRAVEL_SQ:
-			_quarry = goal
-			_via = Walkway.waypoint(owner, goal)
-			if _via == goal:
-				_via = Vector3.INF
+		if is_instance_valid(_arena):
+			_via = _arena_waypoint(owner, goal, frame)
+			if not _via.is_finite():
+				# A prepared/transferred map needs a sync. An unreachable island
+				# is not permission to run straight across its missing floor.
+				_heading = Vector3.ZERO
+				_open = false
+				_next_frame = 0
+				return Vector3.ZERO
+		else:
+			if frame < _hop_until and not owner.is_on_floor():
+				return _heading
+			if frame >= _next_frame or goal.distance_squared_to(_quarry) >= SAMPLE_TRAVEL_SQ \
+					or at.distance_squared_to(_last) >= SAMPLE_TRAVEL_SQ:
+				_via = Walkway.waypoint(owner, goal)
+				if _via == goal:
+					_via = Vector3.INF
+		_quarry = goal
 		if _via.is_finite():
 			goal = _via
 			desired = goal - at
 	else:
 		_quarry = Vector3.INF
 		_via = Vector3.INF
+		if not _route.is_empty():
+			_clear_route()
 	var planar := Vector3(desired.x, 0.0, desired.z).normalized()
 	if planar.is_zero_approx():
 		reset()
@@ -196,6 +225,77 @@ func steer(owner: CharacterBody3D, desired: Vector3, probe_height: float, radius
 	_hold = HOLD_SECONDS
 	_heading = Vector3.ZERO if chasing else planar.rotated(Vector3.UP, side * deg_to_rad(150.0))
 	return _heading
+
+
+func _clear_route() -> void:
+	_route.clear()
+	_route_index = 0
+	_route_goal = Vector3.INF
+	_route_frame = 0
+	_route_map = RID()
+	_route_iteration = 0
+	_wall_entry = Vector3.INF
+	_leg_end = Vector3.INF
+	_next_frame = 0
+
+
+func _find_arena(owner: CharacterBody3D, at: Vector3) -> void:
+	var world := owner.get_world_3d()
+	if _arena_revision == ArenaNav.revision and _arena_world == world:
+		if is_instance_valid(_arena) and _arena.matches(owner):
+			return
+		if not is_instance_valid(_arena) and at.distance_squared_to(_arena_lookup_at) < 16.0 * 16.0:
+			return
+	var found := ArenaNav.for_body(owner)
+	if found != _arena or _arena_world != world or _arena_revision != ArenaNav.revision:
+		_clear_route()
+		_via = Vector3.INF
+		_heading = Vector3.ZERO
+		_goal = Vector3.INF
+		_stuck = 0.0
+		_hop_until = -1
+	_arena = found
+	_arena_world = world
+	_arena_revision = ArenaNav.revision
+	_arena_lookup_at = at
+
+
+func _arena_waypoint(owner: CharacterBody3D, goal: Vector3, frame: int) -> Vector3:
+	if not _arena.synchronized():
+		_clear_route()
+		return Vector3.INF
+	var map := owner.get_world_3d().navigation_map
+	var iteration := NavigationServer3D.map_get_iteration_id(map)
+	var at := owner.global_position
+	var refresh := frame >= _route_frame or map != _route_map or iteration != _route_iteration \
+		or _route_transform != _arena.global_transform or goal.distance_squared_to(_route_goal) > 4.0
+	if not refresh and _route_index > 0 and _route_index < _route.size():
+		var nearest := Geometry3D.get_closest_point_to_segment(at, _route[_route_index - 1], _route[_route_index])
+		refresh = at.distance_squared_to(nearest) > 3.0 * 3.0
+	if refresh:
+		_route = ArenaNav.route(_arena, at, goal)
+		_route_index = 1 if _route.size() > 1 else 0
+		_route_goal = goal
+		_route_map = map
+		_route_iteration = iteration
+		_route_transform = _arena.global_transform
+		_route_frame = frame + maxi(1, roundi(0.5 * Engine.physics_ticks_per_second))
+	if _route.is_empty():
+		return Vector3.INF
+	while _route_index < _route.size() - 1:
+		var point := _route[_route_index]
+		var arrived := _gap(at, point) < 0.65 and absf(at.y - point.y) < 0.8
+		if not arrived and _route_index > 0:
+			var leg := point - _route[_route_index - 1]
+			leg.y = 0.0
+			var past := at - point
+			past.y = 0.0
+			arrived = past.dot(leg) >= 0.0 and past.length_squared() < 1.0 \
+				and absf(at.y - point.y) < 0.8
+		if not arrived:
+			break
+		_route_index += 1
+	return _route[_route_index]
 
 
 ## Keep a physical waypoint until the feet have taken the turn. Merely finding
@@ -337,9 +437,28 @@ func _clear(space: PhysicsDirectSpaceState3D, at: Vector3, direction: Vector3, h
 	var low := at + Vector3.UP * clampf(radius * 0.5, 0.09, 0.24)
 	var shoulder := direction.cross(Vector3.UP) * (radius + 0.035)
 	shoulder.y = -shoulder.dot(floor_up) / floor_up.y
-	return _ray_clear(space, low, step, walkable) \
-		and _ray_clear(space, low + shoulder, step, walkable) \
-		and _ray_clear(space, low - shoulder, step, walkable)
+	if not _ray_clear(space, low, step, walkable) \
+			or not _ray_clear(space, low + shoulder, step, walkable) \
+			or not _ray_clear(space, low - shoulder, step, walkable):
+		return false
+	if is_instance_valid(_arena):
+		# Navigation handles the long route, but a local avoidance fan must
+		# never trade a blocked corner for an unsupported step off a bridge.
+		var reach := maxf(0.65, lane * tan(acos(walkable)) + 0.15)
+		for fraction in 2:
+			var foot := at + step * (0.5 if fraction == 0 else 1.0)
+			if not _supported(space, foot, walkable, reach) \
+					or not _supported(space, foot + shoulder, walkable, reach) \
+					or not _supported(space, foot - shoulder, walkable, reach):
+				return false
+	return true
+
+
+func _supported(space: PhysicsDirectSpaceState3D, foot: Vector3, walkable: float, reach: float) -> bool:
+	_query.from = foot + Vector3.UP * reach
+	_query.to = foot - Vector3.UP * reach
+	var hit := space.intersect_ray(_query)
+	return not hit.is_empty() and hit.normal.y >= walkable and hit.collider is StaticBody3D
 
 
 func _ray_clear(space: PhysicsDirectSpaceState3D, from: Vector3, step: Vector3, walkable: float) -> bool:

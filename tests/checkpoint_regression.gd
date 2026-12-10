@@ -302,7 +302,7 @@ func check_world_resume() -> void:
 	check(warband.checkpoint_id() == "town", "the town square writes the town bookmark (%s)" % warband.checkpoint_id())
 	check(warband.checkpoint_area() == "town", "and says so")
 	check(FileAccess.file_exists(WARBAND_SAVE), "the town bookmark is on disk at once")
-	await check_town_silence(soul)
+	await check_world_and_run_music(soul)
 	game.queue_free()
 	await process_frame
 	game = null
@@ -322,48 +322,75 @@ func check_world_resume() -> void:
 	check(game.controller.active_body(1) != null, "the soul is seated in the square")
 	check(warband.checkpoint_id() == "town", "the town resume keeps its own bookmark")
 
-# --- the town is where the score stops -------------------------------------
+# --- world and run music ---------------------------------------------------
 
-## The soundtrack is the wood's: it rides the cages and the whole kilometre of
-## trail. Reaching the town is the end of the run, so the square is silent - and
-## the wood takes its score back the moment the squad walks back out through the
-## gate, with a band between the two answers so a body on the line cannot flicker
-## it.
-func check_town_silence(soul) -> void:
+## The main soundtrack plays across Hearthstead, markets, shops and cleared-level
+## relief; active fighting floors rotate combat tracks and active boss floors
+## play the boss theme until the boss falls.
+func check_world_and_run_music(soul) -> void:
 	var audio = root.get_node_or_null("Audio")
 	check(audio != null, "the mixer is up")
 	if audio == null or soul == null:
 		return
-	# The world scene's scene-change sync has no `current_scene` in this harness,
-	# so the track is set here: the rule under test is the town's own, not the
-	# manager's.
-	audio.play_music("warband")
+	var dir = game.roguelite
+	check(dir != null, "the run director is up")
+	if dir == null:
+		return
+	# Outside a run (Hearthstead square and overworld): main soundtrack plays.
+	audio.stop_music(0.05)
 	await create_timer(0.2).timeout
-	check(str(audio.music_track).is_empty(),
-		"the square stops the soundtrack (%s)" % str(audio.music_track))
-	# Asked again with the score back up, because holding the rule has to be
-	# idempotent - the manager answers a scene change with its own track.
-	audio.play_music("warband")
-	await create_timer(0.2).timeout
-	check(str(audio.music_track).is_empty(),
-		"and goes on stopping it while the soul stands there (%s)" % str(audio.music_track))
-	# Just outside the square but inside the hysteresis band: hold, not restart.
-	var half: float = game.town.WALL_RADIUS + 2.0
-	soul.global_position = game.town.global_position + Vector3(0.0, 1.0, half + 2.0)
-	await create_timer(0.2).timeout
-	check(not game.town.in_square(soul), "the body is out of the square itself")
-	check(str(audio.music_track).is_empty(), "a body in the band keeps the silence (%s)"
-		% str(audio.music_track))
-	# Well clear of the square: back to the wood, and the chase with it.
-	soul.global_position = game.town.global_position + Vector3(0.0, 1.0, half + 30.0)
-	await create_timer(0.2).timeout
-	check(str(audio.music_track) == "warband",
-		"the wood takes its score back (%s)" % str(audio.music_track))
-	# And walking in again silences it again.
-	soul.global_position = game.town.global_position + Vector3(0.0, 1.0, 0.0)
-	await create_timer(0.2).timeout
-	check(str(audio.music_track).is_empty(),
-		"and the square stops it a second time (%s)" % str(audio.music_track))
+	check(str(audio.music_track) == audio.MAIN_TRACK,
+		"Hearthstead plays the main soundtrack (%s)" % str(audio.music_track))
+
+	# Simulate run floor states directly to verify every transition.
+	dir.run_active = true
+	dir._floor_serial = 1
+	dir.shop_level = false
+	dir.market_level = false
+	dir.boss_level = false
+	dir.level_cleared = false
+	await create_timer(0.1).timeout
+	check(audio.is_combat_track(str(audio.music_track)),
+		"a standard fighting floor plays combat rotation music (%s)" % str(audio.music_track))
+
+	# Level cleared -> relief (main soundtrack).
+	dir.level_cleared = true
+	await create_timer(0.1).timeout
+	check(str(audio.music_track) == audio.MAIN_TRACK,
+		"clearing a level returns to the relief/main soundtrack (%s)" % str(audio.music_track))
+
+	# Market level -> main soundtrack.
+	dir._floor_serial = 2
+	dir.level_cleared = false
+	dir.shop_level = true
+	dir.market_level = true
+	await create_timer(0.1).timeout
+	check(str(audio.music_track) == audio.MAIN_TRACK,
+		"a market level plays the main soundtrack (%s)" % str(audio.music_track))
+
+	# Active boss floor -> boss theme.
+	dir._floor_serial = 3
+	dir.shop_level = false
+	dir.market_level = false
+	dir.boss_level = true
+	dir.level_cleared = false
+	await create_timer(0.1).timeout
+	check(str(audio.music_track) == audio.BOSS_TRACK,
+		"an active boss floor plays the boss theme (%s)" % str(audio.music_track))
+
+	# Boss defeated -> relief (main soundtrack).
+	dir.level_cleared = true
+	await create_timer(0.1).timeout
+	check(str(audio.music_track) == audio.MAIN_TRACK,
+		"defeating the boss returns to the relief/main soundtrack (%s)" % str(audio.music_track))
+
+	# Back in Hearthstead after the run -> main soundtrack.
+	dir.run_active = false
+	dir.boss_level = false
+	dir.level_cleared = false
+	await create_timer(0.1).timeout
+	check(str(audio.music_track) == audio.MAIN_TRACK,
+		"returning to Hearthstead keeps the main soundtrack (%s)" % str(audio.music_track))
 
 
 # --- the wipe door ---------------------------------------------------------

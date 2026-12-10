@@ -24,8 +24,12 @@ extends SceneTree
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const Signatures = preload("res://scripts/ability_signatures.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
-const Vfx = preload("res://scripts/vfx_library.gd")
+const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
+const Aura = preload("res://scripts/roguelite/proc_aura.gd")
 const Ink = preload("res://scripts/vfx/action_ink.gd")
+const Stock = preload("res://scripts/vfx/mesh_vfx_materials.gd")
+const MeshAbility = preload("res://scripts/vfx/mesh_ability_vfx.gd")
+const ActionClock = preload("res://scripts/vfx/action_ink_clock.gd")
 
 ## The two automatic rows of the bar: consumables, not combat skills.
 const CONSUMABLES := ["bandage", "healing_potion"]
@@ -61,10 +65,11 @@ func run() -> void:
 	stage.add_child(rig)
 	rig.global_position = Vector3(2.0, 0.0, 3.0)
 	_check_icons()
-	_check_textures()
+	await _check_effect_lifecycle()
 	_check_coverage()
 	if DisplayServer.get_name() != "headless": await _booked_support()
 	_check_signatures()
+	_check_spell_compositions()
 	_check_proc_effects()
 	await _settle()
 	check(stage.get_child_count() == 1,
@@ -108,60 +113,34 @@ func _check_icon(id: String, seen: Dictionary) -> void:
 		"%s's icon is %s, got %s" % [id, str(ICON_SIZE), str(texture.get_size())])
 
 
-# --- painted textures -------------------------------------------------------
+# --- owned field and receipt lifecycle --------------------------------------
 
-## The texture set the effects draw from. A missing sheet is not an error at
-## runtime - every call falls back to a dot - which is exactly why it has to be
-## caught here, in the build that shipped without it.
-func _check_textures() -> void:
-	var expected := {
-		Vfx.FLAME: Vector2i(1024, 128),
-		Vfx.SMOKE: Vector2i(1024, 128),
-		Vfx.SPARK: Vector2i(256, 256),
-		Vfx.CRESCENT: Vector2i(512, 256),
-		Vfx.GLINT: Vector2i(512, 256),
-		Vfx.RING: Vector2i(512, 512),
-		Vfx.RUNES: Vector2i(512, 512),
-		Vfx.SPLAT: Vector2i(256, 256),
-	}
-	for name in expected:
-		var sheet := Vfx.texture(str(name))
-		check(sheet != null, "the %s sheet is imported" % str(name))
-		if sheet == null:
-			continue
-		check(Vector2i(sheet.get_size()) == Vector2i(expected[name]),
-			"the %s sheet is %s, got %s" % [str(name), str(expected[name]),
-			str(sheet.get_size())])
-	# The flipbooks have to be wired to the particle animation, or the sheet is
-	# just a still image standing in for fire.
-	var flame := Vfx.flame_particles(Color(1, 0.5, 0.2), 8, 1.0, 3.0, 0.5, 0.3)
-	var flame_material := (flame.mesh as QuadMesh).material as StandardMaterial3D
-	check(flame_material.particles_anim_h_frames == Vfx.FLAME_FRAMES,
-		"fire walks all %d flame frames" % Vfx.FLAME_FRAMES)
-	check(flame.anim_speed_max > 0.0, "the flame flipbook animates")
-	var other := Vfx.flame_particles(Color.DEEP_SKY_BLUE, 5, 2.0, 3.0, 0.3, 0.1)
-	var big := (flame.mesh as QuadMesh).size.x * flame.scale_amount_max
-	var small := (other.mesh as QuadMesh).size.x * other.scale_amount_max
-	check(is_equal_approx(big / small, 3.0) and flame.color != other.color,
-		"simultaneous blue and amber flames retain their own tint and physical size")
-	other.free()
-	flame.queue_free()
-	var sparks := Vfx.spark_burst(Color(1, 0.7, 0.3), 12, 2.0, 6.0, 0.4, 0.05)
-	var spark_material := (sparks.mesh as QuadMesh).material as StandardMaterial3D
-	check(spark_material.particles_anim_h_frames == Vfx.SPARK_COLUMNS,
-		"a spark burst draws from the %d-column atlas" % Vfx.SPARK_COLUMNS)
-	check(spark_material.particles_anim_v_frames == Vfx.SPARK_ROWS,
-		"and from all %d of its rows" % Vfx.SPARK_ROWS)
-	sparks.queue_free()
-	var smoke := Vfx.smoke_particles(Color(0.6, 0.6, 0.6), 6, 1.0, 0.5)
-	var smoke_material := (smoke.mesh as QuadMesh).material as StandardMaterial3D
-	check(smoke_material.particles_anim_h_frames == Vfx.SMOKE_FRAMES,
-		"smoke walks all %d frames" % Vfx.SMOKE_FRAMES)
-	check(smoke_material.blend_mode == BaseMaterial3D.BLEND_MODE_MIX,
-		"smoke mixes rather than adding light")
-	smoke.queue_free()
-	var decal := Vfx.decal(stage, Vector3.UP, Vfx.RING, Vector2.ONE, Color.WHITE, 0.4)
-	check(decal != null and decal.mesh != null, "a decal lays down one quad")
+func _check_effect_lifecycle() -> void:
+	var owner := Node3D.new()
+	stage.add_child(owner)
+	owner.position = Vector3(13, 4, -9)
+	var field := ProcFx.zone_field(owner, owner.global_position + Vector3.RIGHT, 2.0, 1.0, ProcFx.HEAL) as Aura
+	field.set_process(false)
+	field._process(0.6)
+	var material := field._core.material_override as ShaderMaterial
+	check(is_zero_approx(float(material.get_shader_parameter(&"dissolve_progress"))),
+		"a standing field holds its volume before the owned expiry tail")
+	field._process(0.2)
+	var erosion := float(material.get_shader_parameter(&"dissolve_progress"))
+	check(erosion > 0.5 and erosion < 1.0,
+		"field expiry uses crisp nonlinear erosion, not whole-volume alpha")
+	field._process(0.21)
+	check(field.is_queued_for_deletion(), "a field retires at its actual duration")
+	var cancelled := ProcFx.zone_field(owner, owner.global_position, 2.0, 10.0, ProcFx.HEAL)
+	var handle: WeakRef = weakref(cancelled)
+	owner.free()
+	check(handle.get_ref() == null, "owner teardown frees persistent field and its emitters")
+	var anticipation := ProcFx.bomb_charge(stage, Vector3.ZERO, 2.0, 0.1, ProcFx.BLOOD)
+	var birth_count := get_node_count_in_group(Fx.EFFECTS)
+	Fx.seek(anticipation, 0.11)
+	check(anticipation.is_queued_for_deletion() and get_node_count_in_group(Fx.EFFECTS) == birth_count,
+		"a spent bomb warning cannot invent a detonation")
+	await process_frame
 
 
 # --- coverage tables -------------------------------------------------------
@@ -190,20 +169,30 @@ func _check_coverage() -> void:
 ## Exercise every public cue without a simulation (a guest cannot be asked
 ## to run gameplay a second time). Server-only processes have no optical work.
 func _check_signatures() -> void:
+	var eye: Camera3D
+	if DisplayServer.get_name() != "headless":
+		eye = Camera3D.new()
+		stage.add_child(eye)
+		eye.look_at_from_position(rig.global_position + Vector3(4, 3, 4), rig.global_position + Vector3.UP)
+		eye.make_current()
 	for id in AbilityRules.catalog_ids():
 		var definition: Dictionary = AbilityRules.by_id(str(id))
 		var cues: Array = definition.get("cues", [])
 		for index in cues.size():
 			var beat: Dictionary = cues[index]
-			var parts := Ink.pages(str(id), str(beat.cue), index)
+			var before := get_nodes_in_group(Ink.ACTIVE)
 			var drew := Signatures.cue(stage, rig, definition,
 				str(beat.get("cue", "")), index, Vector3.FORWARD,
 				Vector3(0.0, 0.0, 6.0))
 			check(drew, "%s's %s beat is signed" % [str(id), str(beat.get("cue", ""))])
-			if Signatures.folded_bow(definition,index):
-				check(parts.is_empty(), "%s's same-tick shafts share one performed muzzle" % id)
-			else:
-				check(not parts.is_empty(), "%s has geometry for the performed %s:%d" % [id, beat.cue, index])
+			var folded := Signatures.folded_bow(definition, index)
+			var legacy := Signatures.LEGACY_ACTIONS.has(str(id)) or Signatures.Staff.is_legacy_staff(str(id))
+			check(folded or legacy or Ink.has_event(str(id), str(beat.cue), index),
+				"%s has a performed %s:%d" % [id, beat.cue, index])
+			for composition: Node3D in get_nodes_in_group(Ink.ACTIVE):
+				if composition in before: continue
+				check(not folded, "%s's same-tick shafts share one performed muzzle" % id)
+				check(_has_action_surface(composition), "%s's %s beat contains drawable geometry" % [id, beat.cue])
 	for id in CONSUMABLES:
 		var kind := "bandage" if str(id) == "bandage" else "potion"
 		var before := stage.get_child_count()
@@ -214,6 +203,7 @@ func _check_signatures() -> void:
 	# A skill that is not a signature at all must be refused, not guessed at.
 	check(not Signatures.cue(stage, rig, {"id": "not_a_skill"}, "arc", 0,
 		Vector3.FORWARD), "an unknown id draws nothing")
+	if eye != null: eye.free()
 
 
 # A supported shield slam breaks terrain. In midair it has only its board,
@@ -239,19 +229,138 @@ func _booked_support() -> void:
 	Signatures.cue(stage, rig, slam, "ring", 0, Vector3.FORWARD)
 	var terrain: MeshInstance3D
 	for impression: MeshInstance3D in get_nodes_in_group(Ink.ACTIVE):
-		if impression.mesh.resource_name == "shield_slam/ring@terrain": terrain = impression
+		if impression.mesh != null and impression.mesh.resource_name == "shield_slam/ring@terrain": terrain = impression
 	check(terrain != null, "The supported tower board dislodges earth")
 	if terrain != null:
 		var place := terrain.global_transform
-		check(place.basis.y.dot(up) > 0.999, "The crater sits in the sloping receiving plane")
+		check(place.basis.y.normalized().dot(up) > 0.999, "The crater sits in the sloping receiving plane")
 		rig.position.y += 2.0
 		var n := get_node_count_in_group(Ink.ACTIVE)
 		Signatures.cue(stage, rig, slam, "ring", 0, Vector3.FORWARD)
-		check(get_node_count_in_group(Ink.ACTIVE) == n+1 and terrain.global_transform == place,
+		check(get_node_count_in_group(Ink.ACTIVE) == n + 1 and terrain.global_transform == place,
 			"A raised board carries its air without creating or moving earth in space")
 		rig.position.y -= 2.0
 	earth.free()
 	eye.free()
+
+
+## Compare rendered geometry over time, not pigment or a prescribed mesh count.
+## A shared stock library is fine; two spells with the same performance are not.
+func _check_spell_compositions() -> void:
+	var host := Node3D.new()
+	stage.add_child(host)
+	host.position = Vector3(-8, 2, 4)
+	host.rotation.y = 0.6
+	var loads := {}
+	var releases := {}
+	var ids := ["fireball", "cinder_lance", "bone_spear", "splinter_bolt", "grave_bloom", "orrery_seed", "fire_ray",
+		"focus", "energy_shield", "stone_skin", "ember_ward"]
+	for id: String in ids:
+		var clock := ActionClock.new()
+		clock.attach(host, rig, id, null, Vector3.FORWARD, Ink.beat)
+		clock.set_physics_process(false)
+		MeshAbility.beat(host, rig, id, "load", Vector3.FORWARD, Vector3.INF, Vector3.INF, clock)
+		var cues: Array = AbilityRules.by_id(id).get("cues", [])
+		if float(cues[0].at) <= 0.0:
+			check(clock.load_pieces.is_empty(), "%s releases immediately without inventing a wind-up" % id)
+			clock.free()
+			continue
+		check(not clock.load_pieces.is_empty(), "%s gathers before its release" % id)
+		if clock.load_pieces.is_empty():
+			clock.free()
+			continue
+		var mount := clock.load_pieces.back() as Node3D
+		var effect := mount.get("effect") as Node3D
+		var first := _geometry_key(mount)
+		Fx.seek(effect, float(effect.get("seconds")) * 0.35)
+		var grown := _geometry_key(mount)
+		check(first != grown, "%s gather moves its geometry, not only its colour" % id)
+		var signature := first + grown
+		check(not loads.has(signature), "%s does not gather as %s with another colour" % [id, loads.get(signature, "another spell")])
+		loads[signature] = id
+		var before := mount.global_position
+		var move := Vector3(0.6, 0.2, -0.4)
+		rig.position += move
+		mount.call(&"_process", 0.0)
+		check(mount.global_position.is_equal_approx(before + move), "%s gather follows the live socket" % id)
+		rig.position -= move
+		clock.release_load()
+		check(not mount.is_visible_in_tree() and mount.is_queued_for_deletion(), "%s cancelled gather disappears immediately" % id)
+		MeshAbility.beat(host, rig, id, "load", Vector3.FORWARD, Vector3.INF, Vector3.INF, clock)
+		var recast := clock.load_pieces.back() as Node3D
+		check(recast != mount and _has_surface(recast), "%s can gather again without reviving the interrupted cast" % id)
+		clock.retire()
+		check(not recast.is_visible_in_tree(), "%s clock teardown retires its new gather too" % id)
+	for id: String in ids:
+		var event := "ward" if id in ["focus", "energy_shield", "stone_skin", "ember_ward"] else ("beam" if id == "fire_ray" else "cast")
+		MeshAbility.beat(host, rig, id, event, Vector3.FORWARD, Vector3.INF, Vector3.INF, null)
+		var release := host.get_child(-1) as Node3D
+		var first := _geometry_key(release)
+		Fx.seek(release, 0.14)
+		var grown := _geometry_key(release)
+		check(first != grown, "%s release has geometric motion" % id)
+		var signature := first + grown
+		check(not releases.has(signature), "%s does not release as %s with another colour" % [id, releases.get(signature, "another spell")])
+		releases[signature] = id
+		Fx.seek(release, SETTLE_SECONDS)
+		check(release.is_queued_for_deletion(), "%s reconstructed release retires after its optical lifetime" % id)
+	# Same-spell overlap must not erode another caster's fresh release.
+	MeshAbility.beat(host, rig, "fireball", "cast", Vector3.FORWARD, Vector3.INF, Vector3.INF, null)
+	var older := host.get_child(-1) as Node3D
+	MeshAbility.beat(host, rig, "fireball", "cast", Vector3.FORWARD, Vector3.INF, Vector3.INF, null)
+	var fresh := host.get_child(-1) as Node3D
+	var fresh_shape := _geometry_key(fresh)
+	Fx.seek(older, 0.50)
+	check(float(_first_paint(older).get_shader_parameter(&"dissolve_progress")) > 0.5
+		and is_zero_approx(float(_first_paint(fresh).get_shader_parameter(&"dissolve_progress")))
+		and fresh_shape == _geometry_key(fresh), "overlapping casts do not share mutable motion or erosion")
+	# A booked body contact is not a detonation, for every physical spell.
+	for id: String in ids.slice(0, 6):
+		MeshAbility.contact(host, id, Vector3(1, 2, 3), Vector3.RIGHT, 1.8, true, false)
+		var passing := host.get_child(-1) as Node3D
+		MeshAbility.contact(host, id, Vector3(1, 2, 3), Vector3.RIGHT, 1.8, false, false)
+		var terminal := host.get_child(-1) as Node3D
+		Fx.seek(passing, 0.12)
+		Fx.seek(terminal, 0.12)
+		check(_geometry_key(passing) != _geometry_key(terminal), "%s pass does not impersonate its terminal impact" % id)
+	# No support search may turn a wall or air receipt into a flower on the floor.
+	var slope := Vector3(0.2, 1, 0.1).normalized()
+	for sample: Dictionary in [
+		{"normal": slope, "terrain": true, "support": true},
+		{"normal": Vector3.RIGHT, "terrain": true, "support": false},
+		{"normal": Vector3.UP, "terrain": false, "support": false}]:
+		var at := Vector3(7, 4, -2)
+		MeshAbility.contact(host, "grave_bloom", at, sample.normal, 2.0, false, sample.terrain)
+		var flower := host.get_child(-1) as Node3D
+		Fx.seek(flower, 0.2)
+		check(flower.global_position.is_equal_approx(at) and flower.global_basis.y.dot(sample.normal) > 0.999,
+			"Grave Bloom stays on its supplied receiving plane")
+		check((flower.get("mark") != null) == bool(sample.support), "Grave Bloom adds tendrils only to supplied walkable support")
+	host.free()
+
+
+func _geometry_key(node: Node3D) -> String:
+	var surfaces: Array[String] = []
+	_geometry_rows(node, node.global_transform.affine_inverse(), surfaces)
+	surfaces.sort()
+	return str(surfaces)
+
+
+func _geometry_rows(node: Node, inverse: Transform3D, surfaces: Array[String]) -> void:
+	if node is MeshInstance3D and node.mesh != null and node.is_visible_in_tree():
+		var pose: Transform3D = inverse * node.global_transform
+		var step := Vector3.ONE * 0.001
+		surfaces.append(str([node.mesh.get_instance_id(), pose.origin.snapped(step),
+			pose.basis.x.snapped(step), pose.basis.y.snapped(step), pose.basis.z.snapped(step)]))
+	for child in node.get_children(): _geometry_rows(child, inverse, surfaces)
+
+
+func _first_paint(node: Node) -> ShaderMaterial:
+	if node is MeshInstance3D: return node.material_override as ShaderMaterial
+	for child in node.get_children():
+		var paint := _first_paint(child)
+		if paint != null: return paint
+	return null
 
 
 # --- proc effects ----------------------------------------------------------
@@ -299,8 +408,7 @@ func _check_proc_effects() -> void:
 		ProcFx.crit_star(stage, Vector3.UP, ProcFx.SPARK))
 	_expect("kill_pop", func() -> void:
 		ProcFx.kill_pop(stage, Vector3.ZERO, ProcFx.SPARK, 1.0))
-	# The old four are still the same four: a co-op peer of an older build uses
-	# them, and the guest handler reaches them by name.
+	# Public receipt helpers remain covered independently of the catalog.
 	_expect("lightning", func() -> void:
 		ProcFx.lightning(stage, Vector3.ZERO, Vector3.UP * 2.0))
 	_expect("ring", func() -> void: ProcFx.ring(stage, Vector3.ZERO))
@@ -318,3 +426,24 @@ func _expect(name: String, effect: Callable) -> void:
 ## the frame clock advances, so this is a real wait rather than a claim.
 func _settle() -> void:
 	await create_timer(SETTLE_SECONDS).timeout
+
+
+func _has_action_surface(node: Node) -> bool:
+	if node is MeshInstance3D and not node.is_queued_for_deletion():
+		var surface := node as MeshInstance3D
+		if surface.mesh != null and surface.mesh.get_surface_count() > 0 and surface.mesh.get_aabb().size.length_squared() > 0.0:
+			return true
+	for child in node.get_children():
+		if _has_action_surface(child): return true
+	return false
+
+
+func _has_surface(node: Node) -> bool:
+	if node is MeshInstance3D and node.is_in_group(&"mesh_vfx_surfaces") and node.is_visible_in_tree() and not node.is_queued_for_deletion():
+		var surface := node as MeshInstance3D
+		if surface.mesh != null and surface.mesh.get_surface_count() > 0 and surface.mesh.get_aabb().size.length_squared() > 0.0:
+			var paint := surface.get_active_material(0) as ShaderMaterial
+			if paint != null and paint.shader in [Stock.VOLUME, Stock.TRAIL, Stock.RING]: return true
+	for child in node.get_children():
+		if _has_surface(child): return true
+	return false

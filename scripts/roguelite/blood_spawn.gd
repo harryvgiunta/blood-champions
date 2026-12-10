@@ -16,6 +16,7 @@ const Senses = preload("res://scripts/mob_senses.gd")
 const MobSteering = preload("res://scripts/mob_steering.gd")
 const Brood = preload("res://scripts/roguelite/blood_spawn_brood.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
+const Combat = preload("res://scripts/combat.gd")
 
 const RADIUS := Brood.BASE_RADIUS
 const HEIGHT := Brood.BASE_HEIGHT
@@ -91,6 +92,7 @@ static func _read_strokes() -> void:
 var alive := true
 var health := 28.0
 var max_health := 28.0
+var _hit_serial := 0
 var replica := false
 var state := "EMERGE"
 var last_hitter := -1
@@ -171,6 +173,9 @@ var _timeline: NetReplication.SnapshotTimeline
 var _pose_floor := -1 # Immediate wounds must not roll back into a pending bite.
 var _burst_shown := false
 var _replica_normal := Vector3.ZERO
+var _birth_fx: Fx.Birth
+var _arrival_fx: Node3D
+var _arrival_shown := false
 
 
 ## An explicit practice rank, never the wave's elite bookkeeping flag (the
@@ -392,6 +397,8 @@ func _enter(next: String) -> void:
 		_prey = null
 		_charge_left = 0.0
 	state = next
+	if next not in ["MAW_LOAD", "MAW_OPEN"]:
+		_clear_birth_fx()
 	_age = 0.0
 
 
@@ -399,6 +406,35 @@ func _clear_warning() -> void:
 	if is_instance_valid(_warning):
 		_warning.queue_free()
 	_warning = null
+
+
+func _clear_birth_fx() -> void:
+	if is_instance_valid(_birth_fx):
+		_birth_fx.hide()
+		_birth_fx.queue_free()
+	_birth_fx = null
+
+
+func _present_birth() -> void:
+	var admitted := alive and (not replica or _received)
+	if admitted and matriarch and state in ["MAW_LOAD", "MAW_OPEN"]:
+		if not is_instance_valid(_birth_fx):
+			_birth_fx = Fx.birth(self)
+		var pose := Visual.Support.pose(global_transform, contact_normal(), _ground_drop, 1.0)
+		var jaw := _litter.socket(pose)
+		_birth_fx.sample(jaw, -pose.basis.z.normalized(), state == "MAW_LOAD",
+			_age / LOAD_SECONDS if state == "MAW_LOAD" else _age)
+	else:
+		_clear_birth_fx()
+	if admitted and hatchling and state == "CRAWL" and not _arrival_shown:
+		# A real child constructor/replicated crawl is the receipt. Never
+		# predict a birth from the mother's open jaw or its retry timer.
+		_arrival_shown = true
+		_arrival_fx = Fx.arrival(self, global_position)
+	if not admitted and is_instance_valid(_arrival_fx):
+		_arrival_fx.hide()
+		_arrival_fx.queue_free()
+		_arrival_fx = null
 
 
 func _physics_process(delta: float) -> void:
@@ -489,16 +525,23 @@ func _melee_hit(body: Node3D) -> void:
 	# Several animals may connect, but not take turns cancelling the same
 	# ranger's escape step. Damage/defence still runs for every paid hit;
 	# only the optional flinch is shared, and a dodge doesn't spend it.
+	if body.has_method("note_attacker"):
+		body.note_attacker(self)
+	var outcome := Combat.DEFENSE_NONE
 	if body is WarbandBody:
 		var ranger := body as WarbandBody
 		var tick := Engine.get_physics_frames()
 		var react := tick >= int(ranger.get_meta(&"_brood_react_after", 0))
 		var before := ranger.health
-		ranger.take_damage(_damage, Blast.SOURCE_ID, false, react)
-		if react and is_instance_valid(ranger) and ranger.health < before:
+		outcome = ranger.receive_melee(_damage, Blast.SOURCE_ID, global_position, false, react)
+		if react and outcome == Combat.DEFENSE_NONE and is_instance_valid(ranger) and ranger.health < before:
 			ranger.set_meta(&"_brood_react_after", tick + ceili(FLINCH_GRACE * Engine.physics_ticks_per_second))
+	elif body.has_method("receive_melee"):
+		outcome = int(body.receive_melee(_damage, Blast.SOURCE_ID, global_position, false))
 	else:
 		body.call("take_damage", _damage, Blast.SOURCE_ID, false)
+	if outcome == Combat.DEFENSE_PARRY:
+		stagger(Combat.PARRY_STAGGER)
 
 
 func _melee_contact(body: Node3D, jaw: bool) -> bool:
@@ -1009,7 +1052,12 @@ func take_damage(amount: float, source_id: int, headshot := false) -> void:
 	DamageNumbers.begin_hit(self)
 	var paid := amount * Hitbox.damage_multiplier(headshot)
 	last_hitter = source_id
+	var before := health
 	health = maxf(health - paid, 0.0)
+	if health < before:
+		_hit_serial += 1
+		if _handle != null:
+			_handle.paid_hit()
 	DamageNumbers.spawn(self, get_aim_position(), paid, false, headshot, "SLAIN" if health <= 0.0 else "")
 	if health <= 0.0:
 		_finish("DEAD")  # Slain in fuse: clean death, no blast transaction.
@@ -1021,6 +1069,8 @@ func take_damage(amount: float, source_id: int, headshot := false) -> void:
 
 
 func _finish(terminal: String, elapsed := 0.0) -> void:
+	if _handle != null:
+		_handle.clear_hit()
 	alive = false
 	health = 0.0
 	_release_mother()
@@ -1082,12 +1132,13 @@ func _present() -> void:
 	if replica and alive and not _received:
 		phase = "BURST"  # MultiMesh visibility is per instance, not our Node's flag.
 	_handle.present(phase, clampf(progress, 0.0, 1.0), _stride, _squash)
+	_present_birth()
 
 
 func snapshot() -> Dictionary:
 	return {"p": global_position, "y": rotation.y, "v": _achieved, "s": state,
 		"t": _age, "k": _attempt, "a": alive, "h": health, "m": max_health, "q": Vector2(_stride, _squash),
-		"n": contact_normal(), "g": _ground_drop}
+		"n": contact_normal(), "g": _ground_drop, "hit": _hit_serial}
 
 
 func mark_replica() -> void:
@@ -1105,6 +1156,8 @@ func set_streamed(value: bool, tick := -1) -> void:
 	if not replica or value or not alive or (tick >= 0 and tick <= _last_tick):
 		return
 	_last_tick = maxi(_last_tick, tick)
+	if _handle != null:
+		_handle.clear_hit()
 	_received = false
 	state = "EMERGE" # release the local tell as well as its visible ring
 	visible = false
@@ -1123,6 +1176,11 @@ func apply_snapshot(snap: Dictionary, tick := -1) -> void:
 	_last_tick = maxi(tick, _last_tick)
 	var at: Vector3 = snap.p
 	var first := not _received
+	var serial := int(snap.get("hit", _hit_serial))
+	if not first and serial > _hit_serial and (tick < 0 or tick == _last_tick) and not terminal:
+		if _handle != null:
+			_handle.paid_hit()
+	_hit_serial = serial if first else maxi(_hit_serial, serial)
 	var yaw := float(snap.y)
 	var incoming := str(snap.s)
 	_received = true

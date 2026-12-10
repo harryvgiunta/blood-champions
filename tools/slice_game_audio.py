@@ -48,8 +48,9 @@ PEAK = 10.0 ** (-1.0 / 20.0)  # -1 dBFS
 FADE = 0.004  # seconds
 
 MUSIC = {
-    "menu_theme.ogg": AUDIO_LAB / "mastered" / "ashgate_theme_loop.ogg",
-    "warband_soundtrack.ogg": AUDIO_LAB / "warband_soundtrack" / "warband_soundtrack.ogg",
+    "main_theme.ogg": DEFAULT_SOURCES / "Level Over _ Relief Music.mp3",
+    "boss_theme.ogg": DEFAULT_SOURCES / "Boss Music (Refined Guitar Solo).mp3",
+    "combat_01.ogg": DEFAULT_SOURCES / "Sleek Fighting Groove (Drums & Bass Mix).mp3",
 }
 
 # Sources that are cut into several one-shots. `windows` are (start, end) in

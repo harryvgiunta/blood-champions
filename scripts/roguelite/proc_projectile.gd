@@ -13,8 +13,12 @@ extends Node3D
 ## Arrow Nova from eating the frame: eight splinters that each rolled a nova would
 ## be an unbounded fan-out, so the fan-out is exactly one deep by construction.
 
-const Geo = preload("res://scripts/geo.gd")
-const Atelier = preload("res://scripts/vfx/atelier.gd")
+const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
+const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
+const Ribbon = preload("res://scripts/vfx/flight_ribbon.gd")
+signal detonated(at: Vector3, reach: float)
+signal presented(at: Vector3, motion: Vector3, age: float, finished: bool)
+signal contacted(at: Vector3, normal: Vector3, terrain: bool, sequence: int)
 const Hitbox = preload("res://scripts/hitbox.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 
@@ -52,23 +56,28 @@ var _spin := 0.0
 var _visual: Node3D
 var _detonated := false
 var _query := PhysicsRayQueryParameters3D.new()
-var _explode_at := Vector3.ZERO
 var _cover: PhysicsShapeQueryParameters3D
 var _sweep: PhysicsShapeQueryParameters3D
 var _capsule: CapsuleShape3D
 var _spent: Array[RID] = []
 var _visited: Array[RID] = []
+var colour := ProcFx.BLOOD
+var _trail: Ribbon.Streak
+var _present_clock := 0.0
+var _receipt_age := -1.0
+var _receipt_point := Vector3.ZERO
+var _contact_serial := 0
 
 
 func _ready() -> void:
 	_query.collision_mask = hit_mask
 	if not visual_only and kind in ["wave", "splinter"]:
 		_prepare_sweep()
-	_build_visual()
 
 
 func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: float) -> void:
 	global_position = origin
+	_receipt_point = origin
 	velocity = direction.normalized() * speed
 	damage = shot_damage
 	if shooter is CollisionObject3D:
@@ -79,9 +88,15 @@ func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: floa
 			_spent.assign(excluded)
 	if velocity.length_squared() > 0.0001:
 		look_at(global_position + velocity.normalized(), Vector3.UP)
+	_build_visual()
+	if kind != "bomb":
+		_trail = Ribbon.take(self, colour, colour, Ribbon.Style.SPELL, 0,
+			"bone_spear" if kind == "splinter" else "splinter_bolt")
+		if _trail != null: _trail.sample(global_position, 0.0)
 
 
 func _physics_process(delta: float) -> void:
+	if is_queued_for_deletion(): return
 	var life_left := maxf(life - _age, 0.0)
 	_age += delta
 	match kind:
@@ -91,8 +106,36 @@ func _physics_process(delta: float) -> void:
 			_tick_sweep(minf(delta, life_left))
 		_:
 			_tick_blade(delta)
+	if _trail != null: _trail.sample(global_position, _age)
 	if _age >= life:
 		queue_free()
+	if not visual_only:
+		_present_clock += delta
+		if is_queued_for_deletion() or (kind == "dagger" and homing_turn > 0.0 and _present_clock >= 0.05):
+			_present_clock = 0.0
+			presented.emit(global_position, velocity, _age, is_queued_for_deletion())
+
+
+## Authoritative path correction, never a local hit test or arrival inference.
+func receive_motion(at: Vector3, motion: Vector3, age: float) -> void:
+	if not visual_only or age < _receipt_age: return
+	global_position = at
+	velocity = motion
+	_age = age
+	if _trail != null:
+		# Replace the extrapolated tail, rather than connecting a correction back
+		# through a predicted bend or mixing backwards particle timestamps.
+		_trail.clear_history()
+		_trail.sample(_receipt_point, maxf(_receipt_age, 0.0))
+		_trail.sample(at, age)
+	_receipt_age = age
+	_receipt_point = at
+
+
+func _show_contact(at: Vector3, normal: Vector3, terrain: bool) -> void:
+	Fx.impact(get_parent() as Node3D, at, colour, 0.4, normal, terrain)
+	_contact_serial += 1
+	contacted.emit(at, normal, terrain, _contact_serial)
 
 
 # --- flight ---------------------------------------------------------------
@@ -121,6 +164,7 @@ func _tick_blade(delta: float) -> void:
 		return
 	global_position = hit.position
 	_apply(hit.collider, hit.position)
+	_show_contact(hit.position, hit.normal, ((hit.collider as CollisionObject3D).collision_layer & WORLD) != 0)
 	queue_free()
 
 
@@ -240,28 +284,22 @@ func _contacts(space: PhysicsDirectSpaceState3D, origin: Vector3, direction: Vec
 	return space.intersect_shape(_sweep)
 
 
-func _scale_wave(delta: float) -> void:
-	if _visual == null:
-		return
-	var grow := 1.0 + _age * 2.4
-	_visual.scale = Vector3(grow, 1.0, 1.0)
-	if _visual is MeshInstance3D:
-		(_visual as MeshInstance3D).transparency = clampf(_age / maxf(life, 0.01), 0.0, 1.0)
+func _scale_wave(_delta: float) -> void:
+	if not is_instance_valid(_visual): return
+	((_visual as MeshInstance3D).material_override as ShaderMaterial).set_shader_parameter(&"dissolve_progress",
+		Fx.Timing.erode(_age / maxf(life, 0.01), 0.72))
 
 
 # --- the charge ------------------------------------------------------------
 
-func _tick_bomb(delta: float) -> void:
-	if _detonated:
-		return
-	if is_instance_valid(_visual):
-		var pulse := 1.0 + sin(_age * 30.0) * 0.14
-		_visual.scale = Vector3.ONE * pulse
+func _tick_bomb(_delta: float) -> void:
+	if _detonated or visual_only: return
 	if _age >= delay:
 		_detonate()
 
 
 func _detonate() -> void:
+	if _detonated or visual_only: return
 	_detonated = true
 	if not visual_only:
 		var shape := SphereShape3D.new()
@@ -275,27 +313,14 @@ func _detonate() -> void:
 		for entry in hits:
 			_apply(entry.get("collider"), global_position)
 	_detonated_visual()
-	# The flash is a tween on this node, so the charge stays long enough for it
-	# to play out; `_physics_process` frees it on the extended clock.
-	life = _age + 0.4
+	detonated.emit(global_position, maxf(radius, 1.0))
+	# Presentation is detached under the owning scene, not a second fuse timer.
+	queue_free()
 
 
 func _detonated_visual() -> void:
-	var flash_radius := maxf(radius, 1.0) * 0.5
-	var flash := Geo.mesh_node(self, Atelier.mesh(&"proc_sphere"),
-		Geo.material(Color(0.9, 0.18, 0.12), 0.0, 0.4))
-	flash.scale = Vector3.ONE * flash_radius
-	flash.name = "BombFlash"
-	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var light := OmniLight3D.new()
-	light.light_color = Color(0.95, 0.22, 0.12)
-	light.light_energy = 4.0
-	light.omni_range = maxf(radius, 1.0) * 3.0
-	add_child(light)
-	var tween := create_tween()
-	tween.set_parallel(true)
-	tween.tween_property(flash, "scale", Vector3.ONE * (flash_radius * 2.4), 0.22)
-	tween.tween_property(light, "light_energy", 0.0, 0.26)
+	Fx.retire(_visual)
+	ProcFx.blast_front(get_parent() as Node3D, global_position, maxf(radius, 1.0), colour)
 
 
 # --- the blow --------------------------------------------------------------
@@ -328,6 +353,8 @@ func _apply(collider: Object, at: Vector3) -> void:
 		var died: bool = unit.get("alive") == false
 		if hit_callback.is_valid():
 			hit_callback.call(unit, died, applied)
+	if kind in ["wave", "splinter"]:
+		_show_contact(at, -velocity.normalized(), false)
 	if kind == "dagger":
 		return
 	if pierce > 0:
@@ -340,75 +367,17 @@ func _apply(collider: Object, at: Vector3) -> void:
 # --- looks -----------------------------------------------------------------
 
 func _build_visual() -> void:
-	match kind:
-		"dagger":
-			_visual = _make_dagger()
-		"splinter":
-			_visual = _make_splinter()
-		"wave":
-			_visual = _make_wave()
-		"bomb":
-			_visual = _make_bomb()
-		_:
-			_visual = _make_splinter()
-	if _visual != null:
-		add_child(_visual)
-
-
-func _make_dagger() -> Node3D:
-	var root := Node3D.new()
-	root.name = "ProcDagger"
-	var iron := Geo.material(Color(0.62, 0.65, 0.67), 0.55, 0.36)
-	var hide := Geo.material(Color(0.26, 0.18, 0.12), 0.0, 0.9)
-	var blade := Geo.mesh_node(root, Atelier.mesh(&"proc_dagger_blade"), iron, Vector3(0.0, 0.0, -0.17))
-	blade.name = "Blade"
-	Geo.mesh_node(root, Atelier.mesh(&"proc_dagger_grip"), hide, Vector3(0.0, 0.0, 0.06))
-	var glow := Geo.mesh_node(root, Atelier.mesh(&"proc_sphere"),
-		Geo.material(Color(0.95, 0.36, 0.24), 0.0, 0.3), Vector3(0.0, 0.0, -0.33))
-	glow.scale = Vector3.ONE * 0.055
-	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return root
-
-
-func _make_splinter() -> Node3D:
-	var root := Node3D.new()
-	root.name = "ProcSplinter"
-	var bone := Geo.material(Color(0.86, 0.78, 0.64), 0.0, 0.55)
-	Geo.mesh_node(root, Atelier.mesh(&"proc_splinter_shaft"), bone, Vector3(0.0, 0.0, -0.21))
-	return root
-
-
-func _make_wave() -> Node3D:
-	var root := Node3D.new()
-	root.name = "ProcWave"
-	var blood := Geo.material(Color(0.62, 0.10, 0.09), 0.0, 0.42)
-	blood.emission_enabled = true
-	blood.emission = Color(0.55, 0.06, 0.05)
-	blood.emission_energy_multiplier = 1.4
-	# A crescent built from three overlapping blades of wind: wide in the middle,
-	# thinning to points at either end.
-	var middle := Geo.mesh_node(root, Atelier.mesh(&"proc_wave_middle"), blood)
-	middle.name = "Wave"
-	middle.rotation.x = 0.0
-	for side in [-1.0, 1.0]:
-		var tip := Geo.mesh_node(root, Atelier.mesh(&"proc_wave_tip"), blood,
-			Vector3(float(side) * 1.35, 0.0, 0.25))
-		tip.rotation.y = float(side) * 0.42
-	return root
-
-
-func _make_bomb() -> Node3D:
-	var root := Node3D.new()
-	root.name = "ProcBomb"
-	var meat := Geo.material(Color(0.42, 0.06, 0.06), 0.0, 0.5)
-	meat.emission_enabled = true
-	meat.emission = Color(0.75, 0.10, 0.06)
-	meat.emission_energy_multiplier = 2.2
-	var sphere := Atelier.mesh(&"proc_sphere")
-	Geo.mesh_node(root, sphere, meat).scale = Vector3.ONE * 0.20
-	for index in 4:
-		var spike := Geo.mesh_node(root, sphere, meat,
-			Vector3(cos(TAU * index / 4.0) * 0.24, 0.06, sin(TAU * index / 4.0) * 0.24))
-		spike.scale = Vector3.ONE * 0.07
-		spike.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return root
+	if kind == "bomb":
+		_visual = ProcFx.bomb_charge(self, global_position, radius, delay, colour)
+		return
+	var mesh_id := "slash_arc" if kind in ["wave", "dagger"] else "sharp_splinter"
+	var core := Fx.flight(self, colour, mesh_id)
+	_visual = core
+	if kind == "wave":
+		# Fit the authored crest inside the actual sweep: no age-driven widening.
+		var bounds := core.mesh.get_aabb().size
+		core.scale = Vector3(2.0 * maxf(radius, 0.6) / (bounds.x * 1.15),
+			CREST_HEIGHT / (bounds.y * 1.15 * 1.16), maxf(radius, 0.6) / (bounds.z * 1.15))
+		(core.material_override as ShaderMaterial).set_shader_parameter(&"displacement", 0.0)
+	else:
+		core.scale = Vector3(0.32, 0.32, 0.5) if kind == "dagger" else Vector3(0.15, 0.15, 0.42)

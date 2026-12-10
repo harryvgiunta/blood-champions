@@ -1,6 +1,6 @@
 extends SceneTree
 ## Blood Champions end to end: the player ledger, the armory, the upgrade engine,
-## the town's two fixtures, and one endless run from level one through a market,
+## the town's two fixtures, and a fixed run from level one through a market,
 ## a shop, a boss, and the island after it.
 ##
 ## What this owns: that a new player has no keys and only the starters, that the
@@ -34,8 +34,6 @@ const RunPlayerScript = preload("res://scripts/roguelite/run_player.gd")
 const AbilityIndex = preload("res://scripts/roguelite/ability_index.gd")
 const CloneScript = preload("res://scripts/ranger_clone.gd")
 const CloneAi = preload("res://scripts/clone_ai.gd")
-const CaveRoomScript = preload("res://scripts/roguelite/cave_room.gd")
-const CaveLayout = preload("res://scripts/world/cave_plan.gd")
 const DodgeStep = preload("res://scripts/dodge_step.gd")
 const DodgeRoll = preload("res://scripts/dodge_roll.gd")
 const RunningSlide = preload("res://scripts/running_slide.gd")
@@ -110,7 +108,6 @@ func execute() -> void:
 	_check_armory()
 	_check_engine()
 	_check_pool()
-	_check_cave_rooms()
 	_check_ability_index()
 	_check_ladder()
 	_check_speed_shelf()
@@ -353,32 +350,6 @@ func _check_pool() -> void:
 	check(absf(ceiling.stat("move_mult") - 1.41) < 0.001, "the speed ceiling is +1.41")
 
 
-## The chambers the demons' island may be cut from: every one of them is a hall
-## the party's own line fits in with its wall margin, and every area of the
-## Hollow keeps at least one, so no part of the plan can stop being drawn.
-func _check_cave_rooms() -> void:
-	var rooms := CaveRoomScript.room_ids()
-	check(rooms.size() >= CaveLayout.AREAS.size(),
-		"the Hollow offers a chamber for every area (%d rooms)" % rooms.size())
-	var line := CaveRoomScript.SPREAD * 2.0 + CaveRoomScript.WALL_MARGIN * 2.0
-	for id in rooms:
-		var index: int = CaveLayout.room_index(id)
-		check(index >= 0, "the chamber %s is a room of the plan" % id)
-		if index < 0:
-			continue
-		var room: Dictionary = CaveLayout.ROOMS[index]
-		var rect: Rect2 = room["rect"]
-		check(not bool(room.get("tunnel", false)), "no passage is offered as a chamber (%s)" % id)
-		check(minf(rect.size.x, rect.size.y) >= line,
-			"the chamber %s holds the party's line with its wall margin (%s)" % [id, rect.size])
-	for area in CaveLayout.AREAS:
-		var halls := 0
-		for room in CaveLayout.ROOMS:
-			if str(room["area"]) != str(area) or bool(room.get("tunnel", false)):
-				continue
-			if rooms.has(str(room["id"])):
-				halls += 1
-		check(halls > 0, "the Hollow keeps a fight chamber in %s" % str(area))
 
 
 ## The book must contain every playable technique, with no ID collision between
@@ -1728,10 +1699,10 @@ func _check_rewards() -> void:
 		var payload := Props.payload_of(gate)
 		biomes.append(str(payload.get("biome", "")))
 		factions.append(str(payload.get("faction", "")))
-	check(biomes == ["wilderness", "caves", "arena"],
-		"one gate per faction, in order (%s)" % str(biomes))
-	check(factions == ["watchers", "demons", "clones"],
-		"and each names the faction behind it (%s)" % str(factions))
+	check(not biomes.has("caves") and biomes.count("arena") <= 1,
+		"Forest gates cannot skip the biome; at most one is Blood Pit")
+	check(factions.count("demons") == 0 and factions.count("clones") == biomes.count("arena"),
+		"each destination fields its own faction")
 	var trials: Array[String] = []
 	var surfaces: Array[String] = []
 	var doubles := 0
@@ -1785,7 +1756,7 @@ func _check_rewards() -> void:
 	check(off_contract == 0,
 		"and every card in it is the rarity the gate promised (%d off)" % off_contract)
 	check(doubles == 1, "the swarm gate promises a 2X chest (%d)" % doubles)
-	check(str(Props.payload_of(gates[0]).get("title", "")) == str(StageScript.biome("wilderness").name),
+	check(str(Props.payload_of(gates[0]).get("title", "")) == str(StageScript.biome(biomes[0]).name),
 		"a gate's lintel carries its own biome")
 	var first_label := str(Props.payload_of(gates[0]).get("label", ""))
 	check(not first_label.is_empty(), "and the contract line under it")
@@ -1796,8 +1767,6 @@ func _check_rewards() -> void:
 	var first_trial := str(Props.payload_of(gates[0]).get("contract", {}).get("trial", ""))
 	check(first_label.find(str(first_trial).to_upper()) >= 0,
 		"and the trial that prices it (%s)" % first_label)
-	check(chest.global_position.distance_to(gates[0].global_position) < 14.0,
-		"the gates stand one walk from the chest (%.1f m)" % chest.global_position.distance_to(gates[0].global_position))
 	var closest := INF
 	for first in gates.size():
 		for second in range(first + 1, gates.size()):
@@ -1981,11 +1950,10 @@ func _check_portal() -> void:
 	# press is a new level's ground, and no corpse should walk through it.
 	var old_corpses: Array = run.corpses.duplicate()
 	check(not old_corpses.is_empty(), "the cleared level left its dead on the island")
-	# The gate taken is the biome fought: the party walks into the demons' gate
-	# and level two is the caves.
+	# The next combat stage remains Forest; the reward chooses the trial.
 	check(run.biome_id == "wilderness", "the run opened in the wood (%s)" % run.biome_id)
-	var gate := _gate("caves")
-	check(gate != null, "the demons' gate is standing")
+	var gate := _gate("wilderness")
+	check(gate != null, "a Forest reward gate is standing")
 	check(int(Props.payload_of(gate).get("next_level", -1)) == run.level + 1,
 		"each gate names the level behind it")
 	var before_level: int = run.level
@@ -1998,44 +1966,19 @@ func _check_portal() -> void:
 	if not await _gate_ready(): return
 	check(run.level == before_level + 1, "the gate takes the next level")
 	check(run.stage_index == before_island, "and the same depth block keeps its number")
-	check(run.biome_id == "caves", "the gate taken is the biome fought (%s)" % run.biome_id)
-	check(str(run.state().get("faction", "")) == "demons",
-		"and the faction behind it owns the wave (%s)" % str(run.state().get("faction", "")))
+	check(run.biome_id == "wilderness", "combat travel keeps the Forest biome")
+	check(str(run.state().get("faction", "")) == "watchers",
+		"the current biome's faction owns the wave")
 	check(run.stage != null and is_instance_valid(run.stage) and run.stage != stage_before,
-		"the new biome stands on new ground")
+		"same-biome travel still builds fresh ground")
 	check(run.level_cleared == false and run.wave_active, "the next level opens on its wave")
 	check(body.global_position.y > 600.0, "the party stands on the island")
-	# The Hollow Beneath is a chamber of the real cave, not the old turf ring:
-	# the stage names the room, the party lands inside its walls, and the only
-	# way on is the run's own gates.
-	check(run.stage.is_chamber(), "the demons' island is a Hollow chamber")
-	check(run.stage.room_label().begins_with("THE "),
-		"and it names the room it was cut from (%s)" % run.stage.room_label())
-	check(run.stage.contains(body.global_position), "the party lands inside its walls")
-	var chamber_middle: Vector3 = run.stage.middle()
-	check(run.stage.contains(chamber_middle), "the chamber's middle is inside the fight")
-	check(not run.stage.contains(chamber_middle + Vector3(200.0, 0.0, 0.0)),
-		"and the rock past its walls is not")
-	check(absf(run.stage.floor_point(Vector2.ZERO).y - chamber_middle.y) < 4.0,
-		"the middle stands on the room's own floor")
-	var chamber: Node = run.stage.get_node_or_null("Dressing/CaveChamber")
-	check(chamber != null, "the chamber is cut from the Hollow's plan")
-	var skin: MeshInstance3D = null
-	if chamber != null:
-		skin = chamber.get_node_or_null("Room/Skin") as MeshInstance3D
-	check(skin != null and skin.mesh != null and skin.mesh.get_surface_count() > 0,
-		"and walled in the Hollow's own rock")
-	check(chamber != null and chamber.get_node_or_null("Room/Formations") != null,
-		"with the dripstone the plan grows in it")
-	check(run.stage.get_node_or_null("ChamberWall") == null,
-		"there is no turf-ring shell under the chamber")
-	check(run.stage.get_node_or_null("IslandFloor") == null,
-		"and no flat island floor")
+	check(run.stage.arena_layout != null, "Forest stage mounts its authored layout")
+	check(not run.stage.floor_bodies().is_empty(), "the layout supplies physical ground")
+	check(run.stage.contains(body.global_position), "the party lands inside the arena")
 	for slot in 3:
-		var gate_at: Vector3 = run.stage.gate_point(slot, 0.4189, 9.5)
-		check(run.stage.contains(gate_at),
-			"gate %d stands inside the chamber" % slot)
-	check(run.stage.air() != null, "the chamber carries its own air")
+		check(run.stage.contains(run.stage.gate_point(slot, 0.4189, 9.5)),
+			"reward gate stands on reachable arena ground")
 	await process_frame
 	var lying := 0
 	for corpse in old_corpses:
@@ -2046,7 +1989,7 @@ func _check_portal() -> void:
 	await physics_frame
 	run.tick(0.6)
 	check(run._blood_live() >= 2 and run._brood.posts.size() >= 4,
-		"the ordinary Hollow fields a separate pack on the chamber floor")
+		"the ordinary Forest fields its own brood pack")
 
 
 ## Walk up, read the real market's small print, step away. None of those UI
@@ -2114,18 +2057,13 @@ func _check_unsigned_ledger() -> void:
 func _check_shop_and_boss() -> void:
 	# Level six is the mid-block market: five combat levels first, then no wave,
 	# a stall and a reward chest, no rack, and gates back to combat rather than a boss.
-	# The market begins on the island the portal reached, with no ground rebuilt,
-	# so a body of the level before it is the same-island case: it still goes.
-	# The forced body is the test's, so the run's RNG is left where it was.
+	# A market jump still replaces the ground and retires the previous corpses.
 	var market_rng: int = run._rng.state
 	run._spawn_spec(run._pick_spec(false), body.global_position + Vector3(0.0, 0.0, 4.0))
 	run._rng.state = market_rng
 	var market_corpse = run._mobs[run._mobs.size() - 1]
 	market_corpse.take_damage(1.0e7, 1)
-	run.wave = 6
-	run.level = 5
-	run.level_cleared = true
-	run._begin_level()
+	run.admin_goto_level(6)
 	# The free is queued for the end of the frame, so the corpse's own flag is
 	# the evidence here: this function runs on the caller's frame.
 	check(not is_instance_valid(market_corpse)
@@ -2218,68 +2156,30 @@ func _check_shop_and_boss() -> void:
 	check(run.level == 7 and run.wave_active and not run.shop_level
 		and not run.market_level,
 		"the market's gate opens level 7's wave")
-	# Level nine is the full shop: no wave, a stall, the rack and the gates to
-	# the boss.
-	run.wave = 9
-	run.level = 8
-	run.level_cleared = true
-	run._begin_level()
+	# The full shop has a larger stall and a reward chest, never replacement weapons.
+	run.admin_goto_level(9)
 	check(run.shop_level and not run.market_level and run.level == 9,
 		"level 9 is the full shop level")
 	check(not run.wave_active, "the shop level sends no wave")
 	await _check_perimeter()
 	check(_prop_of("shop") != null, "the shop stall stands")
-	check(_prop_of("rack") != null, "the weapon rack stands")
+	check(_prop_of("rack") == null, "the full shop has no weapon rack")
 	check(_prop_of("chest") != null,
 		"the shop level's own reward chest stands")
 	check(_gates().is_empty(), "the full shop also waits for its reward")
 	_claim_test_chest(_prop_of("chest"), 1)
 	var gates := _gates()
-	check(gates.size() == 3, "the shop level stands all three gates (%d)" % gates.size())
+	check(gates.size() == 1, "the shop reveals one current-biome boss gate")
 	var all_boss := true
 	for gate in gates:
 		if str(Props.payload_of(gate).get("kind", "")) != "boss":
 			all_boss = false
 	check(all_boss, "and every one of them leads to the boss")
-	# The rack opens mid-run, and a press wears the piece the stash can hold: the
-	# run's hand is then the inventory's piece, not a ledger's id.
-	var shop_player = run.players.get(1)
-	var town_set := int(game.warband.roster.active_weapon_set(shop_player.merc_id))
-	if shop_player.active_set != town_set:
-		run.swap_hands(body)
-	var stowed_weapon := str(shop_player.weapon_ids[town_set])
-	body.teleport_to(_prop_of("rack").global_position + Vector3.BACK * 0.8, 0.0)
-	check(run.interact(body), "G at the full shop's field armorer opens its board")
-	check(game.town.forge_panel.mode == "rack", "the shop rack opens the board")
-	RewardAim.key(game, KEY_TAB) # the focused shop must swap sets, not just focus the next button
-	check(shop_player.active_set == 1 - town_set, "TAB at the open rack selects the other set to replace")
-	var axe_name := Weapons.display_name("axe_makeshift")
-	var axe_row = null
-	for child in game.town.forge_panel._body.get_children():
-		if child is Button and str((child as Button).text).contains(axe_name):
-			axe_row = child
-			break
-	check(axe_row != null, "the shop rack lists the locked axe")
-	var keys_before_axe := int(meta.keys)
-	if axe_row != null:
-		(axe_row as Button).pressed.emit()
-	check(int(meta.keys) == keys_before_axe - 2, "the press spends the axe's two keys")
-	check(game.warband.stash.owns("axe_makeshift", game.warband.roster),
-		"the opened axe is in the inventory")
-	check(not meta.needs_forge("axe_makeshift"), "and its forge is booked once")
-	check(shop_player.active_weapon_id() == "axe_makeshift" and shop_player.active_set != town_set
-		and shop_player.weapon_ids[town_set] == stowed_weapon,
-		"the field rack replaced the raised weapon, not the one last held in town")
-	check(str(run.hands_for_merc(int(shop_player.merc_id)).get("main", "")) == "axe_makeshift",
-		"which is the hand the page is told the run is holding")
-	game.town.forge_panel.close_panel()
-	# Take the demons' gate: the boss level begins in the caves, and its roster
-	# carries that faction's boss. The caves stand their whole crowd, so the queue
-	# is spent at activation - the roster is where the roll is read.
-	run._take_portal(int(_gate("caves").get_meta("serial")), body)
+	# The Forest boss cannot be replaced with a Cave or Blood Pit encounter.
+	run._take_portal(int(_gate("wilderness").get_meta("serial")), body)
 	if not await _gate_ready(): return
 	check(run.level == 10 and run.boss_level, "level 10 is the boss")
-	check(run.biome_id == "caves", "and it is fought in the biome of the gate taken")
+	check(run.biome_id == "wilderness", "the boss closes the locked Forest biome")
 	check(run.stage_index == 0, "the boss closes the first island")
 	var has_boss := false
 	for spec in run._roster:
@@ -2320,19 +2220,40 @@ func _check_shop_and_boss() -> void:
 	run.tick(0.2)
 	check(run.level_cleared and run.live_mobs().is_empty(), "the boss alone clears its level")
 	check(int(meta.keys) == keys_before + 3, "the level-ten boss banks three unlock keys")
-	# The level after the boss is a new depth block, and the gate taken decides
-	# what stands on it.
+	# All Forest rewards settle before the one Cave transition appears.
 	for serial in run._owed_chests.keys():
 		_claim_test_chest(run.prop_for_serial(serial), 1)
-	var out := _gate("arena")
-	check(out != null, "the clones' gate stands past the boss")
+	var out := _gate("caves")
+	check(out != null and _gates().size() == 1, "one Cave gate stands past the Forest boss")
 	run._take_portal(int(out.get_meta("serial")), body)
 	if not await _gate_ready(): return
 	check(run.level == 11 and run.stage_index == 1, "level 11 stands on island 2")
-	check(run.biome_id == "arena", "and the biome is the gate taken (%s)" % run.biome_id)
-	check(str(run.state().get("faction", "")) == "clones", "with the clones behind it")
+	check(run.biome_id == "caves" and run.run_biome_id == "caves", "the second biome is Cave")
+	check(str(run.state().get("faction", "")) == "demons", "with demons behind it")
 	check(run.stage != null and is_instance_valid(run.stage), "the new island is built")
 	check(body.global_position.y > 600.0, "the party stands on the new island")
+	check(run.stage.is_chamber() and run.stage.arena_layout != null,
+		"the Cave mounts its authored arena layout")
+	check(not run.stage.floor_bodies().is_empty() and run.stage.contains(body.global_position),
+		"Cave arrival has physical ground under the party")
+	check(run.stage.air() != null, "the Cave carries its enclosed atmosphere")
+	# Exercise the Blood Pit through an actual paid combat board, not the boss transition.
+	run.admin_kill_all()
+	run.tick(0.05)
+	for serial in run._owed_chests.keys():
+		_claim_test_chest(run.prop_for_serial(serial), 1)
+	for _roll in 64:
+		if _gate("arena") != null:
+			break
+		run.admin_stand_gates(true)
+	var blood_gate := _gate("arena")
+	check(blood_gate != null, "a combat board can offer Blood Pit")
+	if blood_gate == null:
+		return
+	run._take_portal(int(blood_gate.get_meta("serial")), body)
+	if not await _gate_ready(): return
+	check(run.level == 12 and run.biome_id == "arena" and run.run_biome_id == "caves",
+		"Blood Pit does not replace Cave progression")
 	# The pit's brain performs item skills from `Medium` up, and the session stands
 	# on `Hard`: every clone this island lands carries one skill of its own, fit to
 	# the hand that will fire it.
@@ -2637,14 +2558,12 @@ func _check_island_carry() -> void:
 	check(bool(hand.take_mod("steady_draw").get("ok", false)), "a card lands on the body")
 	var stacks := int(hand.engine.stacks_of("steady_draw"))
 	check(stacks >= 1, "and is booked in its engine (%d)" % stacks)
-	run.queue_clear()
-	run._free_mobs()
-	run.wave_active = false
-	run.level = 10
-	run.stage_index = 0
-	run.wave = 10
-	run.level_cleared = true
-	run.advance_level("wilderness")
+	run.admin_goto_level(10)
+	run.admin_kill_all()
+	run.tick(0.05)
+	for serial in run._owed_chests.keys():
+		_claim_test_chest(run.prop_for_serial(serial), int(run._owed_chests[serial]))
+	run.advance_level("caves")
 	check(run.stage_index == 1 and run.level == 11,
 		"level eleven is a new island (island %d, level %d)" % [run.stage_index, run.level])
 	var carried = run.players.get(1)

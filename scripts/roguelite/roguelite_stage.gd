@@ -1,24 +1,8 @@
 class_name RogueliteStage
 extends Node3D
-## One bounded island: the ground a run is fought on.
-##
-## Two of the three biomes are islands in the open: the wood's trees out of
-## `TreeKit` and `WorldStyle`, the pit's dressed stone out of `RockKit` and
-## primitives. The third, the Hollow Beneath, is not an island at all - it is one
-## chamber of the Weeping Hollow's authored floor plan (`cave_room.gd`), cut out,
-## roofed and sealed, so the run fights in the real cave rather than in a painted
-## ring. Nothing here is a new asset pipeline, and nothing here touches the terrain
-## heightfield: every stage stands off the field at its own height (`LIFT`).
-##
-## What makes an open island an island rather than a scene is its bound. The fight
-## ring is `radius`; past it the ground runs on for `OUTER_DEPTH` as a darker band
-## with a treeline planted in it, and the fog is three veils deep, so the edge
-## reads as the edge of the world before a body ever reaches it. Walking out is
-## allowed - the run warns, then puts the body back in the middle of the map at a
-## price (`RunDirector._tick_bounds`) - and the solid wall stands at the far side
-## of the band, inside the fog, only so that nothing walks off into the sky. It
-## has no gate: the run's own portals are the way on. The chamber needs none of
-## that: its walls are the Hollow's own rock, and a body walks into them.
+## The current run floor. Forest and Cave share five Blender-authored layouts,
+## dressed with their own existing materials and props. The optional Blood Pit
+## retains its amphitheatre. Every stage owns its floor, collision and spawn frame.
 
 const Geo = preload("res://scripts/geo.gd")
 const RockKit = preload("res://scripts/world/rock_kit.gd")
@@ -30,10 +14,8 @@ const TextureLibrary = preload("res://scripts/world/texture_library.gd")
 const WorldScatter = preload("res://scripts/world/scatter.gd")
 const CampDressing = preload("res://scripts/warband/camp_dressing.gd")
 const WorldStyleScript = preload("res://scripts/world/world_style.gd")
-const CaveRoomScript = preload("res://scripts/roguelite/cave_room.gd")
-const Relief = preload("res://scripts/world/stage_relief.gd")
+const Arena = preload("res://scripts/roguelite/arena_layout.gd")
 const GroundShade = preload("res://scripts/world/ground_shade.gd")
-const BriarLandmarks = preload("res://scripts/world/briar_landmarks.gd")
 var _shade: GroundShade # Build-time only; the two ground materials retain the texture.
 var _sky_tint := Color.WHITE
 
@@ -109,22 +91,8 @@ var _floor_phase := Vector3.ZERO
 ## The ground grade of each biome, cached per stage: `TextureLibrary` keys a
 ## terrain material on its style's id, so the three islands share three materials.
 var _floor_styles: Dictionary = {}
-## The chamber the Hollow Beneath is fought in (`cave_room.gd`), or null on the
-## two open islands.
-var _cave = null
-## Every point the chamber has handed out for a prop this level, so no two pieces
-## of reward furniture stand in each other.
-var _cave_taken: Array[Vector2] = []
-## `slot|of|reach -> point` for the level's reward cluster, and `slot -> point`
-## for its gates: a repeated ask is the same point, not a second ring.
-var _cave_rewards: Dictionary = {}
-var _cave_gates: Dictionary = {}
-## Every piece of the wood's own raised ground this island stands, `[centre,
-## radius]` in the island's frame (`stage_relief.gd`). Nothing that stands a body
-## is put inside one: no tree, no boulder, no wave's post.
-var _relief_sites: Array = []
-## Which of the biome's four levels this island is: 0..3, the index into
-## `VARIATIONS` the run handed this build.
+var arena_layout: ArenaLayout
+## Index into the five authored layouts, independent of biome dressing.
 var _variation := 0
 ## How thick this level's weather is, against the biome's own: the three fog veils
 ## are drawn at the biome's strengths times this.
@@ -136,21 +104,14 @@ static var _tree_seed: int
 static var _tree_templates: Dictionary = {}
 static var _pit_shell_mesh: ArrayMesh
 
-## What each variation does to its biome's light and to the thickness of its
-## weather. A level is a place: the four levels of one biome share its palette but
-## not its sky, so a party can tell at a glance which one it has walked into. The
-## pit has no variations and so no row here - it is the arena, and it is left as
-## it was.
+## Forest light varies with the five shapes; caves carry their own indoor air.
 const VARIATION_AIR := {
 	"wilderness": [
-		# THE HIGH ROAD: the wood as it is.
 		{"light": Color(1.0, 1.0, 1.0), "fog": 1.0},
-		# THE TWIN TOWERS: a clear, colder night under the high spans.
 		{"light": Color(0.88, 0.96, 1.1), "fog": 0.74},
-		# THE MOUND: a thick, warm night in a clearing.
 		{"light": Color(1.1, 0.98, 0.84), "fog": 1.3},
-		# THE SHATTERED WAY: a dry, pale night down the avenue.
 		{"light": Color(1.06, 0.94, 0.9), "fog": 0.86},
+		{"light": Color(0.96, 1.03, 0.92), "fog": 0.88},
 	],
 }
 
@@ -171,17 +132,12 @@ func _set_weather(data: Dictionary) -> void:
 	_fog_scale = float(look.get("fog", 1.0))
 
 
-## The layout this island's raised ground is stood in: which of the biome's four
-## variations this is, by name (`stage_relief.VARIATIONS`). The pit has none.
+## Layout names are shared by both biome skins; the Blood Pit is not a roll.
 func _layout() -> String:
-	var rows: Array = Relief.VARIATIONS.get(biome_id, [])
-	if rows.is_empty():
-		return ""
-	return str(rows[_variation % rows.size()])
+	return Arena.IDS[_variation] if biome_id != "arena" else ""
 
 
-## What this island is called beyond its biome: the variation's own name, for
-## anything that wants to say which of the four the party is standing on.
+## The shape shown on the floor's title plate.
 func variation_name() -> String:
 	var name := _layout()
 	if name.is_empty():
@@ -196,11 +152,7 @@ static func centre_for(index: int) -> Vector3:
 ## Build (or rebuild) the island. The node is expected to have been positioned
 ## at `centre_for(stage_index)` by the caller before `build`.
 ##
-## `variation` picks which of the biome's four levels this is
-## (`VARIATIONS` in `stage_relief.gd`): the layout its raised ground is stood in,
-## the chamber the Hollow draws for it, and the light and air it is fought in. A
-## variation is handed round rather than rolled, so the same run that walks into
-## the Briarwood twice fights two different Briarwoods.
+## `variation` selects an authored shape; the director excludes consecutive repeats.
 func build(biome_key: String, run_seed: int, index: int, variation: int = 0) -> void:
 	_build_geometry(biome_key, run_seed, index, variation)
 
@@ -249,7 +201,7 @@ func _build_geometry(biome_key: String, run_seed: int, index: int, variation: in
 	biome_id = biome_key
 	stage_index = maxi(0, index)
 	seed_value = run_seed
-	_variation = posmod(variation, 4)
+	_variation = posmod(variation, Arena.IDS.size())
 	var data := biome(biome_key)
 	_set_weather(data)
 	radius = float(data.get("radius", 34.0))
@@ -267,55 +219,26 @@ func _build_geometry(biome_key: String, run_seed: int, index: int, variation: in
 	_dressing = Node3D.new()
 	_dressing.name = "Dressing"
 	add_child(_dressing)
-	_cave = null
-	_cave_taken.clear()
-	_cave_rewards.clear()
-	_cave_gates.clear()
-	_relief_sites.clear()
+	arena_layout = null
 	_spawn_solids.cells.clear()
-	# The Hollow Beneath is not a ring of turf under a lid: it is one room of the
-	# Weeping Hollow's own floor plan, cut out and shut (`cave_room.gd`). It brings
-	# its own ground, rock, roof, lights and props, so the island's floor, treeline
-	# and ground cover belong to the two open islands only.
-	if biome_key == "caves":
-		await _build_cave_room()
+	if biome_key != "arena":
+		arena_layout = Arena.new()
+		arena_layout.name = "ArenaLayout"
+		add_child(arena_layout)
+		await arena_layout.build(biome_key, _variation, seed_value, _pace())
+		radius = maxf(arena_layout.walk_box.size.x, arena_layout.walk_box.size.y) * 0.5
 		return
 	_shade = GroundShade.new(str(data.id), radius + OUTER_DEPTH)
 	await _build_floor(data)
 	await _checkpoint()
 	await _build_boundary(data)
 	await _checkpoint()
-	match biome_key:
-		"arena":
-			await _build_pit(data)
-		_:
-			# The wood's own high ground first, then its trees: a trunk planted out of
-			# a terrace's stone is a tree in a rock, and the reservation handed back
-			# by `_build_relief` is what stops one being planted there at all.
-			await _build_relief()
-			await _checkpoint()
-			await _build_wood(data)
-			await _checkpoint()
-			await BriarLandmarks.plant(self, radius, seed_value, _pace())
+	await _build_pit(data)
 	await _checkpoint()
 	await _build_litter(data)
 	await _checkpoint()
 	await _scatter_ground_cover(data)
 
-
-## One authored chamber of the Hollow, stood as the island: every way on shut, so
-## the run fights in a room of the real cave rather than in a painted ring.
-func _build_cave_room() -> void:
-	var room = CaveRoomScript.new()
-	room.name = "CaveChamber"
-	_dressing.add_child(room)
-	var picked := CaveRoomScript.pick_room(_rng, _variation)
-	if picked.is_empty():
-		push_error("cave island: the plan has no room to fight in")
-		return
-	await room.build_paced(picked, CaveRoomScript.SEED, str(_layout()), _pace())
-	_cave = room
-	radius = room.play_radius()
 
 
 ## A body is placed on an island by this, never by the heightfield: the island's
@@ -327,31 +250,29 @@ func _position_on_lift() -> void:
 
 
 func floor_point(local: Vector2) -> Vector3:
-	if _cave != null:
-		return global_position + Vector3(local.x, _cave.height_at(local.x, local.y), local.y)
+	if arena_layout != null:
+		return arena_layout.foot(local)
 	return global_position + Vector3(local.x, 0.05, local.y)
 
 
-## The ring a run's bodies are meant to fight in. Past it the ground still runs
-## (`OUTER_DEPTH` of band and a treeline), which is exactly the state the run's
-## out-of-bounds guard watches for. The chamber is its own room: its reach is the
-## shortest way from its middle to a wall.
+## A broad radius for encounter spacing; exact bounds use the authored surface.
 func play_radius() -> float:
-	if _cave != null:
-		return _cave.play_radius()
 	return radius
 
 
-## Whether a world point is still inside the fight: the ring on an island, the
-## room's own rectangle in the Hollow.
+## Holes and split-platform gaps are outside the fight, even inside its bounds.
 func contains(point: Vector3) -> bool:
-	if _cave != null:
-		return _cave.contains(point)
-	return Vector2(point.x - global_position.x, point.z - global_position.z).length() <= radius
+	var at := Vector2(point.x - global_position.x, point.z - global_position.z)
+	if arena_layout != null:
+		return is_finite(arena_layout.sample_height(at))
+	return at.length() <= radius
 
 
 ## The middle of the island: where a body that strayed is put back.
 func middle() -> Vector3:
+	if arena_layout != null:
+		var at := arena_layout.marker("Safe")
+		return floor_point(Vector2(at.x, at.z))
 	return floor_point(Vector2.ZERO)
 
 
@@ -377,8 +298,8 @@ func random_point(rng: RandomNumberGenerator, margin: float = 4.0,
 
 
 func mob_foot(at: Vector2) -> Vector3:
-	if _cave != null:
-		return global_position + Vector3(at.x, _cave.spawn_height(at, MOB_RADIUS), at.y)
+	if arena_layout != null:
+		return arena_layout.foot(at, MOB_RADIUS)
 	return floor_point(at)
 
 
@@ -464,31 +385,32 @@ func _apart(at: Vector2, others: Array[Vector2], gap: float) -> bool:
 	return true
 
 
-## The ground a level's whole crowd is spread through, in the stage's own frame:
-## the island's ring as a square, or the chamber's own floor.
+## Sampling bounds in the stage frame; crowd_ground rejects holes and obstructions.
 func crowd_box(margin: float) -> Rect2:
-	if _cave != null:
-		return _cave.crowd_box(margin)
+	if arena_layout != null:
+		return arena_layout.walk_box.grow(-minf(margin, 5.0))
 	var reach := maxf(2.0, radius - margin)
 	return Rect2(-reach, -reach, reach * 2.0, reach * 2.0)
 
 
-## Whether a point of the stage's frame is ground a body can be posted on: inside
-## the ring and off every terrace's stone on an island; clear of the rock, the
-## plan's furniture and its own raised ground in the chamber.
+## Capsule-safe spawn surface, including authored ramps and bridge edges.
 func crowd_ground(at: Vector2, margin: float) -> bool:
-	if _cave != null:
-		return _cave.crowd_ground(at, margin)
+	if arena_layout != null:
+		return arena_layout.ground(at, margin)
 	if at.length() > maxf(2.0, radius - margin):
 		return false
 	return not _spawn_solids.blocks(at) and not blocked(at, CROWD_CLEARANCE)
 
 
-## Where the party stands when the portal drops them on a fresh island: a line on
-## the entry side, or the chamber's own party line.
+## The authored entry line, with the floor sampled independently under each body.
 func entry_posts(count: int) -> Array[Vector3]:
-	if _cave != null:
-		return _cave.party_posts(count)
+	if arena_layout != null:
+		var anchor := arena_layout.marker("Entry")
+		var posts: Array[Vector3] = []
+		for index in count:
+			var offset := (float(index) - float(count - 1) * 0.5) * 2.0
+			posts.append(arena_layout.foot(Vector2(anchor.x + offset, anchor.z), MOB_RADIUS))
+		return posts
 	var out: Array[Vector3] = []
 	for index in count:
 		var spread := (float(index) - float(maxi(1, count) - 1) * 0.5) * 2.0
@@ -496,27 +418,17 @@ func entry_posts(count: int) -> Array[Vector3]:
 	return out
 
 
-## The yaw a body lands facing: into the room in the Hollow, and the open island's
-## own default.
+## Authored entries face into the arena along -Z.
 func entry_yaw() -> float:
-	return _cave.entry_yaw() if _cave != null else 0.0
+	return 0.0
 
 
-## The ring a cleared level's rewards stand on. Its anchor sits on the island's
-## party side, a walk in from the entry line, and its slots are evenly spaced so
-## a level's chests, the totem and the portals they unseal are one cluster a party
-## can clear in a few paces - instead of props spread across the whole rim.
-## `reach` widens the ring for a fixture that needs room of its own (the shop's
-## stall); the slot order is the caller's. In the Hollow the room places them, and
-## a repeated ask for the same slot is the same point.
+## Reward furniture stands on the authored clear patch, on its actual elevation.
 func reward_point(slot: int, of: int = 3, reach: float = 2.5) -> Vector3:
-	if _cave != null:
-		var key := "%d|%d|%.2f" % [slot, of, reach]
-		if _cave_rewards.has(key):
-			return _cave_rewards[key]
-		var placed := floor_point(_cave.reward_local(slot, of, reach, _cave_taken))
-		_cave_rewards[key] = placed
-		return placed
+	if arena_layout != null:
+		var anchor := arena_layout.marker("Reward")
+		var angle := PI * 0.5 + TAU * float(slot) / float(maxi(1, of))
+		return floor_point(Vector2(anchor.x + cos(angle) * reach, anchor.z + sin(angle) * reach))
 	var anchor := floor_point(Vector2(0.0, radius * 0.34))
 	var angle := PI * 0.5 + TAU * float(slot) / float(maxi(1, of))
 	return anchor + Vector3(cos(angle) * reach, 0.0, sin(angle) * reach)
@@ -526,47 +438,48 @@ func reward_point(slot: int, of: int = 3, reach: float = 2.5) -> Vector3:
 ## back half so nothing lands on the party's own entry line. In the Hollow it is
 ## the party half of the room, placed by the room.
 func rim_point(index: int, count: int, inset: float = 3.2) -> Vector3:
-	if _cave != null:
-		return floor_point(_cave.rim_local(index, count, inset))
+	if arena_layout != null:
+		return reward_point(index, count, minf(inset, 7.0))
 	var angle := PI * (0.15 + 0.7 * (float(index) + 0.5) / float(maxi(1, count)))
 	var distance := maxf(1.0, radius - inset)
 	return floor_point(Vector2(cos(angle) * distance, sin(angle) * distance))
 
 
-## Where the gate at `slot` stands. On an island it is the fan past the reward
-## anchor the portals have always stood on; in the Hollow it is one of the three
-## doors round the party's own line. `fan` and `reach` are the island's constants.
+## Three authored flat anchors, independent of the reward furniture's ring.
 func gate_point(slot: int, fan: float, reach: float) -> Vector3:
-	if _cave != null:
-		if _cave_gates.has(slot):
-			return _cave_gates[slot]
-		var placed := floor_point(_cave.gate_local(slot, _cave_taken))
-		_cave_gates[slot] = placed
-		return placed
+	if arena_layout != null:
+		var at := arena_layout.marker("Gate%d" % slot)
+		return floor_point(Vector2(at.x, at.z))
 	var anchor := reward_point(0)
 	var angle := PI * 0.5 + fan * (float(slot) - 1.0)
 	return Vector3(anchor.x + cos(angle) * reach, anchor.y, anchor.z + sin(angle) * reach)
 
 
-## The yaw a gate is turned to: into the room in the Hollow, and the island's own
-## unturned frame elsewhere.
-func gate_yaw(slot: int) -> float:
-	return _cave.gate_yaw(slot) if _cave != null else 0.0
+## Gate openings face the authored entry side.
+func gate_yaw(_slot: int) -> float:
+	return 0.0
 
 
-## Only the sealed chamber has local air; open places use their painted sky.
 func air() -> Environment:
-	return _cave.environment if _cave != null else null
+	return arena_layout.environment if arena_layout != null else null
 
 
-## What the chamber is called ("THE OSSUARY"), or "" on an open island.
 func room_label() -> String:
-	return _cave.room_label() if _cave != null else ""
+	return "THE " + variation_name() if biome_id == "caves" else ""
 
 
-## Whether this stage is the Hollow's chamber rather than an open island.
 func is_chamber() -> bool:
-	return _cave != null
+	return biome_id == "caves" and arena_layout != null
+
+
+## Used by relic surveys to distinguish walkable ground from cover and rim hits.
+func floor_bodies() -> Array[StaticBody3D]:
+	if arena_layout != null:
+		return arena_layout.floor_bodies
+	var out: Array[StaticBody3D] = []
+	var floor_body := get_node_or_null("IslandGround") as StaticBody3D
+	if floor_body != null: out.append(floor_body)
+	return out
 
 
 # --- ground ----------------------------------------------------------------
@@ -1027,63 +940,17 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 
 
 func apply_lighting(atmosphere: WorldEnvironmentKit) -> void:
-	if _cave != null:
+	if is_chamber():
 		atmosphere.indoors(air())
 	else:
 		atmosphere.outdoors(biome_id, _sky_tint, _fog_scale)
 
 
-# --- the two open biomes ---------------------------------------------------
-
-## The wood's own raised ground: terraces with a span between them, towers, the
-## plinths a body hops up and the walls it fights behind (`stage_relief.gd`),
-## stood out of the island's stone and the wood's own timber.
-##
-## The ground the run has already claimed is passed in and kept out of: the
-## party's own entry line, the reward cluster its chests and gates stand in, and
-## the middle a stray body is put back on. What comes back is every footprint -
-## `[centre, radius]` in the island's frame - and `blocked` is how the trees and
-## the waves read it.
-func _build_relief() -> void:
-	var solid := StaticBody3D.new()
-	solid.name = "ReliefSolids"
-	solid.collision_layer = 1
-	solid.collision_mask = 0
-	add_child(solid)
-	# The village kit's own stone and timber. A cold material can load both a
-	# colour and a normal map; don't collect all three pairs into one slice.
-	var granite := TextureLibrary.granite_material(Color(0.54, 0.50, 0.44))
-	await _checkpoint()
-	var paving := TextureLibrary.paving_material(Color(0.60, 0.56, 0.50))
-	await _checkpoint()
-	var timber := TextureLibrary.building_material("timber", Color("82735c"))
-	await _checkpoint()
-	_relief_sites = Relief.wood(self, solid, radius, _relief_keep(), granite, paving, timber,
-		seed_value + 4231, _layout())
-	for holder: CollisionShape3D in solid.get_children():
-		_spawn_solids.add_shape(holder)
 
 
-## The ground the run's own fixtures already stand on, as `[point, radius]` in the
-## island's frame: the reward cluster (its anchor, the ring of chests round it and
-## the fan the gates stand in), the entry line the party lands on, and the middle a
-## body that strays is set back down on.
-func _relief_keep() -> Array:
-	return [
-		[Vector2.ZERO, 11.0],
-		[Vector2(0.0, radius * 0.34), 14.0],
-		[Vector2(0.0, radius * 0.62), 11.0],
-	]
-
-
-## Whether a point of the island's frame is inside the ground the relief stands
-## on, `margin` metres out from it: what a tree and a wave's post each ask before
-## they are put anywhere.
+## Whether an arena coordinate is unavailable for a spawn or a prop footprint.
 func blocked(point: Vector2, margin: float = 0.0) -> bool:
-	for entry in _relief_sites:
-		if point.distance_to(entry[0]) < float(entry[1]) + margin:
-			return true
-	return false
+	return not arena_layout.ground(point, margin) if arena_layout != null else false
 
 
 ## How much more island there is than the one the open biomes were dressed for,
@@ -1093,64 +960,6 @@ func _growth() -> float:
 	return ratio * ratio
 
 
-func _build_wood(_data: Dictionary) -> void:
-	var style: WorldStyle = WorldStyleScript.night()
-	var species_ids := ["ironoak", "briar_pine", "hollow_snag"]
-	# The bark a body meets hangs off a real body: a collision shape parented to a
-	# plain node is not in the physics world at all, which is why the wood's trees
-	# could be walked straight through.
-	var solid := StaticBody3D.new()
-	solid.name = "WoodSolids"
-	solid.collision_layer = 1
-	solid.collision_mask = 0
-	add_child(solid)
-	var planted := 0
-	for species_id in species_ids:
-		var species: Dictionary = style.species_by_id(str(species_id))
-		if species.is_empty():
-			continue
-		var variants := await _tree_variants(species, planted * 31 + 11)
-		for variant in variants:
-			var trunks: Array[Dictionary] = []
-			var leaves: Array[Dictionary] = []
-			# Four copies of every variant was the small island's wood. The count
-			# grows with the island's own area, so the trees keep their spacing
-			# instead of thinning to a fourth of it.
-			var copies := maxi(2, roundi(4.0 * _growth()))
-			for _copy in copies:
-				await _checkpoint()
-				var angle := _rng.randf_range(0.0, TAU)
-				var distance := sqrt(_rng.randf()) * (radius - 5.0)
-				var at := Vector3(cos(angle) * distance, 0.0, sin(angle) * distance)
-				if absf(at.x) < 4.0 and at.z > radius * 0.35:
-					continue
-				# A trunk grown out of a terrace's stone is a tree in a rock: the
-				# relief's footprints are handed back for exactly this.
-				if blocked(Vector2(at.x, at.z), 1.8):
-					continue
-				var scale_at := _rng.randf_range(0.85, 1.25)
-				var basis := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)) .scaled(Vector3.ONE * scale_at)
-				var xform := Transform3D(basis, at)
-				trunks.append({"transform": xform,
-					"color": _pick(species.get("bark_tints", []), Color.WHITE, _rng)})
-				if variant.get("leaves") != null:
-					leaves.append({"transform": xform,
-						"color": _pick(species.get("tints", []), Color.WHITE, _rng)})
-				# The trunk's collider stands where the trunk stands: the tree
-				# itself is a multimesh cell, its bark is this one body.
-				TreeKit.add_trunk_solids(solid, at, variant, scale_at)
-				_spawn_solids.add_shape(solid.get_child(-1) as CollisionShape3D)
-				_shade_tree(at, variant, scale_at)
-			WorldScatter.cluster(_dressing, "Trunk_%s_%d" % [species_id, planted],
-				variant["trunk"], TextureLibrary.bark_material(String(variant["bark"])), trunks)
-			if variant.get("leaves") != null and not leaves.is_empty():
-				WorldScatter.cluster(_dressing, "Leaves_%s_%d" % [species_id, planted],
-					variant["leaves"], TextureLibrary.foliage_material_tuned(
-						String(variant["leaves_texture"]), variant.get("wind", Vector2(0.08, 1.0))), leaves)
-			planted += 1
-			await _checkpoint()
-	_scatter_rocks("boulder", roundi(10.0 * _growth()), 0.8, 1.7)
-	_finish_ground_shade()
 
 
 func _build_pit(_data: Dictionary) -> void:
@@ -1444,67 +1253,6 @@ func _build_litter(data: Dictionary) -> void:
 		CampKit.add_box(litter, size, at, bone if index % 3 == 0 else stone,
 			_rng.randf_range(0.0, TAU), 0.0, _rng.randf_range(-0.1, 0.1))
 	litter.commit(_dressing, "FloorLitter", false)
-	if str(data.get("id", "wilderness")) == "wilderness":
-		await _build_leaf_drifts()
-
-
-## Fallen leaves in drifts, out of the foliage atlas the wood's own trees are
-## painted from: a flat card of leaves lying on the turf is what makes a wood
-## floor read as a wood floor rather than as a lawn, and two batched cards cost
-## the island four draw calls. `UV2` is the foliage shader's wind weight, held at
-## zero, so a leaf on the ground stays where it fell.
-func _build_leaf_drifts() -> void:
-	var leaves_id := "leaves_amber"
-	var material := TextureLibrary.foliage_material_tuned(leaves_id, Vector2(0.0, 1.0))
-	var cells := mini(2, TextureLibrary.cell_count(leaves_id))
-	if cells <= 0:
-		return
-	var piles: Array = []
-	for cell_index in cells:
-		piles.append([] as Array[Dictionary])
-	# Finger-length leaves tumble into small drifts, rather than printing
-	# the same black crown-sized silhouette over the forest floor.
-	var cards := roundi(420.0 * _growth())
-	for _index in cards:
-		if _index % 128 == 0:
-			await _checkpoint()
-		var angle := _rng.randf_range(0.0, TAU)
-		var distance := sqrt(_rng.randf()) * (radius - 3.0)
-		var size := _rng.randf_range(0.15, 0.37)
-		var basis := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)).scaled(
-			Vector3(size, 1.0, size))
-		var shade := _rng.randf_range(0.75, 1.05)
-		(piles[_rng.randi_range(0, cells - 1)] as Array[Dictionary]).append({
-			"transform": Transform3D(basis, Vector3(cos(angle) * distance, 0.022,
-				sin(angle) * distance)),
-			"color": Color(0.82 * shade, 0.74 * shade, 0.58 * shade)})
-	for cell_index in cells:
-		var instances: Array[Dictionary] = piles[cell_index]
-		if instances.is_empty():
-			continue
-		await WorldScatter.batch_paced(_dressing, "LeafDrift_%d" % cell_index,
-			_leaf_card(TextureLibrary.atlas_cell(leaves_id, cell_index)),
-			material, instances, 48.0, {"cast_shadow": false}, _pace())
-
-
-## One atlas cell laid flat: four vertices, two triangles, the cell's own rect as
-## its UVs.
-static func _leaf_card(cell: Rect2) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var corners: Array[Vector2] = [Vector2(-0.5, -0.5), Vector2(0.5, -0.5),
-		Vector2(0.5, 0.5), Vector2(-0.5, 0.5)]
-	var uvs: Array[Vector2] = [Vector2(cell.position.x, cell.end.y),
-		Vector2(cell.end.x, cell.end.y), Vector2(cell.end.x, cell.position.y),
-		Vector2(cell.position.x, cell.position.y)]
-	for corner in [0, 1, 2, 0, 2, 3]:
-		var point: Vector2 = corners[corner]
-		st.set_normal(Vector3.UP)
-		st.set_uv(uvs[corner])
-		st.set_uv2(Vector2(0.0, 0.0))
-		st.set_color(Color.WHITE)
-		st.add_vertex(Vector3(point.x, 0.0, point.y))
-	return st.commit()
 
 
 static func _pick(values: Array, fallback: Color,

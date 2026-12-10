@@ -21,6 +21,27 @@ const META := "roguelite_prop"
 const INK := Color(0.96, 0.90, 0.74)
 const MUTED := Color(0.74, 0.68, 0.56)
 
+## Reward identity, not rarity or destination. Both lids and portals use these
+## readable hues; the label still names the surface and the promised tier.
+const REWARD_COLOURS := {
+	Mods.CHEST_WEAPONS: Color(0.58, 0.73, 0.94),
+	Mods.CHEST_DAMAGE: Color(1.0, 0.16, 0.08),
+	Mods.CHEST_HEALTH: Color(0.18, 0.90, 0.26),
+	Mods.CHEST_STAMINA: Color(0.10, 0.85, 0.72),
+	Mods.CHEST_SPEED: Color(0.08, 0.55, 1.0),
+	Mods.CHEST_LUCK: Color(0.73, 0.95, 0.12),
+	Mods.CHEST_CRITICAL: Color(1.0, 0.16, 0.66),
+	Mods.CHEST_ABILITY: Color(0.58, 0.24, 1.0),
+	Mods.CHEST_ATTACK: Color(1.0, 0.43, 0.08),
+	Mods.CHEST_KEY: Color(1.0, 0.82, 0.12),
+	Mods.CHEST_GEAR: Color(0.72, 0.94, 1.0),
+	Mods.PAYOUT_HOARD: Color(1.0, 0.61, 0.47),
+	Mods.PAYOUT_ROLL: Color(0.88, 0.72, 0.96),
+	Mods.PAYOUT_CARDS: Color(0.96, 0.93, 0.80),
+	Mods.PAYOUT_SKILLS: Color(0.58, 0.24, 1.0),
+	Mods.PAYOUT_KEYS: Color(1.0, 0.82, 0.12),
+}
+
 
 static func tag_prop(node: Node3D, kind: String, payload: Dictionary) -> Node3D:
 	node.set_meta(META, kind)
@@ -47,9 +68,9 @@ static func payload_of(node) -> Dictionary:
 ## own, `"mini"` for a cache a Buried Cache or a kill pays for, and `"elite"` for
 ## the box a boss leaves.
 ##
-## What the chest *promises* rides the payload (`surface`, `tier`), and the lid
-## glows the tier's own colour, so a legendary promise is readable from the entry
-## line. A chest stood with an `offers` table opens a draft of three for the body
+## What the chest promises rides the payload (`surface`, `tier`); its model
+## shares the gate's reward-category hue, while the detail names the rarity.
+## A chest stood with an `offers` table opens a draft of three for the body
 ## it was stood for, exactly as it opens its lid.
 ##
 ## A co-op level stands one chest per player; focusing it shows its promise and
@@ -63,13 +84,7 @@ static func chest(parent: Node3D, at: Vector3, style: String = "chest",
 	# has its own transform, so a local assignment would double it.
 	root.global_position = at
 	var tier := str(payload.get("tier", ""))
-	var glow := Color(0.95, 0.74, 0.34)
-	if style == "mini":
-		glow = Color(0.84, 0.40, 0.28)
-	elif style == "elite":
-		glow = Color(0.95, 0.35, 0.28)
-	elif Mods.RARITY_COLOUR.has(tier):
-		glow = Mods.RARITY_COLOUR[tier]
+	var glow := gate_glow(payload)
 	# The prop itself: an authored, Cycles-textured chest, one of three.
 	var model: Node3D = ChestVisual.new()
 	model.name = "Model"
@@ -238,42 +253,9 @@ static func recruiter(parent: Node3D, at: Vector3, hires: Array,
 	return root
 
 
-# --- rack ------------------------------------------------------------------
-
-## A travelling armorer on the full shop floor. Hearthstead instead displays
-## its pieces on permanent pedestals inside the Armory.
-static func rack(parent: Node3D, at: Vector3, payload: Dictionary = {}) -> Node3D:
-	var root := Node3D.new()
-	root.name = "FieldArmorer"
-	parent.add_child(root)
-	root.global_position = at
-	var wood := Geo.material(Color(0.28, 0.20, 0.13), 0.0, 0.88)
-	var steel := Geo.material(Color(0.70, 0.74, 0.75), 0.7, 0.3)
-	var iron := Geo.material(Color(0.20, 0.20, 0.21), 0.6, 0.42)
-	for side in [-1.0, 1.0]:
-		Geo.box(root, Vector3(0.18, 2.0, 0.18), Vector3(float(side) * 1.25, 1.0, 0.0), wood)
-	Geo.box(root, Vector3(2.9, 0.18, 0.24), Vector3(0.0, 1.85, 0.0), wood)
-	Geo.box(root, Vector3(2.9, 0.14, 0.24), Vector3(0.0, 0.9, 0.0), wood)
-	for index in 3:
-		var x := (float(index) - 1.0) * 0.78
-		Geo.cylinder(root, 0.035, 0.035, 1.45, Vector3(x, 1.4, 0.12), wood, 6)
-		var blade := Geo.box(root, Vector3(0.11, 0.5, 0.03),
-			Vector3(x, 2.18, 0.12), steel if index != 1 else iron)
-		blade.rotation.z = 0.12 if index == 0 else (-0.1 if index == 2 else 0.0)
-	_plaque(root, "FIELD ARMORER", Vector3(0.0, 2.98, 0.0), Color(0.92, 0.86, 0.68),
-		Mods.RARITY_LEGENDARY, 1.70)
-	tag_prop(root, "rack", payload)
-	return root
-
-
 # --- portal ----------------------------------------------------------------
 
-## A gate out of a cleared level: the frame every faction builds its door on, and
-## then the faction's own body on the stone. The wood keeps its grey ring and the
-## green sheet it always had; the demons hang their gate in black rock, bone and
-## skulls; the blood clones stand a body turned inside out - red flesh, ribs, and
-## a heart in the lintel. All three lead one level on; the director reads which
-## was taken from the payload's `biome`.
+## The doorway mesh names its destination; the light names its actual reward.
 static func portal(parent: Node3D, at: Vector3, biome_id: String,
 		biome_name: String, payload: Dictionary = {}) -> Node3D:
 	var root := Node3D.new()
@@ -289,27 +271,27 @@ static func portal(parent: Node3D, at: Vector3, biome_id: String,
 	var model: Node3D = GateVisual.new()
 	model.name = "Model"
 	root.add_child(model)
-	model.setup(biome_id, gate_glow(biome_id))
+	var glow := gate_glow(payload)
+	model.setup(biome_id, glow)
 	# The plates hang clear above the lintel: a sign through a beam is a sign no
 	# one reads.
-	_plaque(root, biome_name, Vector3(0.0, 4.58, 0.0), gate_glow(biome_id),
+	_plaque(root, biome_name, Vector3(0.0, 4.58, 0.0), glow,
 		Mods.RARITY_EPIC, 1.70)
 	var contract_label := str(payload.get("label", ""))
 	if not contract_label.is_empty():
 		_plaque(root, contract_label, Vector3(0.0, 4.10, 0.0),
-			gate_glow(biome_id), Mods.RARITY_COMMON, 2.20)
+			glow, Mods.RARITY_COMMON, 2.20)
 	tag_prop(root, "portal", payload.merged({"biome": biome_id}, true))
 	return root
 
 
-## The colour a gate's sheet, light and lintel burn with.
-static func gate_glow(biome_id: String) -> Color:
-	match biome_id:
-		"caves":
-			return Color(0.98, 0.32, 0.10)
-		"arena":
-			return Color(0.94, 0.12, 0.14)
-	return Color(0.48, 0.78, 0.52)
+## A gate contains a contract; a chest is already its payout payload.
+static func gate_glow(payload: Dictionary) -> Color:
+	var contract: Dictionary = payload.get("contract", {})
+	var chest: Dictionary = payload if payload.has("surface") or payload.has("payout") else contract.get("chest", {})
+	var surface := str(chest.get("surface", ""))
+	var reward := surface if not surface.is_empty() else str(chest.get("payout", Mods.PAYOUT_ROLL))
+	return REWARD_COLOURS.get(reward, REWARD_COLOURS[Mods.PAYOUT_ROLL])
 
 
 # --- helpers ---------------------------------------------------------------

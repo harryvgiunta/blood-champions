@@ -245,7 +245,7 @@ Crab Champions' body. We want its **decision architecture**, not its skin.
 | Chest | A contract chest offers **three rows from its promised surface and tier**, one pick for the soul it stands for; a boss hoard and the mini caches keep the auto-roll. Each opener gets armour and gold; the first main box opened revives downed bodies and the gates unseal when every player has opened theirs. A 2X contract is the same promise twice, and a chest is stood one a soul, so two players under a swarm gate get four boxes. The chest is the run's only growth surface: every body draws its own three cards and takes one, and the AI takes a random card off the host. | `_open_chest`, `_stand_chests`, `_chest_offers`, `RunPlayer.chest_draft` |
 | Gates | Three gates, one per faction; each carries a **contract** (biome + trial + next chest's surface/tier). The gate taken sets the next level's trial and chest. | `GATES`, `_spawn_gates`, `_take_portal`, `advance_level`, `_gate_contracts` |
 | Boss / keys | A boss pays `3 + island/2` keys; keys bank through a wipe and only the Weapon Rack spends them. | `_on_enemy_defeated`, `Roguelite` |
-| Shop | Level 6 stands the market (stall and a reward chest, no rack); level 9 stands the full shop (stall, rack and reward chest). Level 6's gates lead back to combat; level 9's gates lead to the boss. | `_spawn_shop_level`, `_stand_stop_chest` |
+| Shop | Level 6 stands the smaller market; level 9 stands the full shop. Both have a stall, recruiter and reward chest, with no weapon rack or mid-run weapon replacements. Level 6's gates lead back to combat; level 9's gates lead to the boss. | `_spawn_shop_level`, `_stand_stop_chest` |
 
 ### 2.2 What is already Crab-shaped
 

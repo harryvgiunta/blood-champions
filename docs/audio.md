@@ -82,55 +82,35 @@ non-looping `.ogg.import` files; let Godot build its local import cache.
 
 ## Music
 
-Two tracks:
+Three tracks (48 kHz stereo Vorbis, normalized to `-16 LUFS`):
 
 | Track | File | Where |
 | --- | --- | --- |
-| `menu` | `assets/audio/music/menu_theme.ogg` (30 s) | `title.tscn` only |
-| `warband` | `assets/audio/music/warband_soundtrack.ogg` (49 min) | every other scene - the camp, the trail, the town, the arena, the delve, the sandbox. The campaign's town *area* is the exception: one scene holds the whole wood, and the square is silent (below) |
+| `main` | `assets/audio/music/main_theme.ogg` (~2 min 37 s) | Title screen, Hearthstead / overworld, market (level 6) and shop (level 9) floors, and post-clear level-over relief |
+| `combat_01` | `assets/audio/music/combat_01.ogg` (~2 min 58 s) | Active standard fighting floors (first entry in `AudioManager.COMBAT_ROTATION`) |
+| `boss` | `assets/audio/music/boss_theme.ogg` (~3 min 00 s) | Active faction boss floors (levels 10 and 20) until the boss falls |
 
-`Audio._process` watches `SceneTree.current_scene` and asks
-`track_for_scene(path)`; a scene never starts a track itself, so a new scene
-cannot be silently silent. A switch is a 1.2 s crossfade between the two beds.
+`Audio._process` watches `SceneTree.current_scene` and defaults every scene to
+`main`. Inside the world, `WorldScene._sync_run_music` polls `RunDirector`
+every physics tick (on both host and co-op guests) to hold the active cue:
+`boss` on live boss floors, a floor-locked pick from `COMBAT_ROTATION` on live
+fighting floors, and `main` on markets, shops, cleared-level relief, and in
+Hearthstead. Expanding the fighting rotation requires only adding a new `.ogg`
+to `AudioManager.TRACKS` and appending its id to `AudioManager.COMBAT_ROTATION`.
 
-Only the menu theme loops on its stream (`AudioStreamOggVorbis.loop`). The
-soundtrack is 49 minutes of master whose Ogg loop point is a cut, so the seam is
-managed instead: with the live bed inside `LOOP_FADE_SECONDS` (3 s) of
-`get_length()`, the other bed starts the same stream at 0 s and crossfades in
-over those three seconds while the outgoing bed is retired. The last seconds of
-the score dissolve into its first; no hard boundary is ever heard at full level.
+Every switch is a 1.2 s crossfade between the two beds. None of the tracks loop
+hard on their Ogg stream (`AudioStreamOggVorbis.loop = false`); instead, every
+track uses the managed seam: inside `LOOP_FADE_SECONDS` (3 s) of `get_length()`,
+the second bed starts the same stream at 0 s and crossfades in over those three
+seconds while the outgoing bed is retired.
 
-A campaign start cuts instead of crossfading. `Audio.start_campaign_music()`
-stops the menu immediately and starts `warband` at position 0; the title's four
-campaign doors call it, and the manager remembers which scene instance asked so
-`_sync_scene_music` cannot answer that same title with the menu theme and drag
-the score backwards before the next scene loads.
+`Audio.start_run_music()` hands the title over to the world: if `main` is
+already playing it continues seamlessly into Hearthstead; otherwise it cuts
+directly into `main` at position 0.
 
-A retired bed is stopped, its stream reference released, and any track no live
-bed still holds is dropped - the soundtrack is not kept in memory while the menu
-is up. (A bed faded to silence is *still playing*, which is why `_retire` stops
-it explicitly: the old early-out on `bed.playing` meant every retired bed - and
-its stream - lived for the rest of the session.)
-
-### The town has no score
-
-`scenes/warband_world.tscn` is one scene holding the cages, the 915 m trail and
-the town, so a scene rule cannot separate them. `WorldScene._sync_town_music`
-holds the mix to what the *place* is: the first frame the soul stands in the
-square `Audio.stop_music(TOWN_FADE_SECONDS)` fades the soundtrack out over 2.5 s,
-and walking back out through the gate starts it again - the trail is still the
-wood and still has a chase in it.
-
-The poll is idempotent and runs every physics frame, because the manager answers
-a scene change with its own track: asking what the manager wants and correcting
-it is the only way this frame's answer cannot be undone by the next one. Between
-the two answers sits `TOWN_QUIET_MARGIN` 6 m of hysteresis (`TownHub.in_square`
-takes a widening `margin`), so a body standing on the square's line keeps the
-track it already has instead of stuttering the whole soundtrack.
-
-This is the campaign's town, not `town_hub.tscn` (a preview of the square on its
-own): the standalone scene keeps the scene rule and the soundtrack, because it
-has no wood to be chased through.
+All music tracks are warmed asynchronously on startup (`_warm_tracks`) and kept
+resident for the session so transitions between town, combat, relief, market and
+boss never stall a frame.
 
 ## One-shots
 

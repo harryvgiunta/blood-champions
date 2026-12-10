@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "generator": "tools/prepare_vfx_noise.py",
+  "tool_version": 1,
+  "seed": 907215,
+  "numpy_version": "2.4.3",
+  "pillow_version": "12.1.1",
+  "file": "seamless_noise.png",
+  "sha256": "d88eccba374ea66265bc49f38ddb2f06e3375cbe8367d8debe564b688083932d",
+  "size": [
+    128,
+    128
+  ],
+  "format": "RGBA8",
+  "color_space": "linear scalar data; not sRGB",
+  "sampling": "Repeat enabled, linear filtering; alpha is independent noise, not opacity",
+  "coordinates": "Pixel centers (i+0.5)/128; analytic period 1 in X and Y; no duplicated border texels",
+  "normalization": "Each channel independently remapped using recorded source min/max, then rounded to uint8",
+  "fractal_parameters": {
+    "R": {
+      "base_cells": 4,
+      "octaves": 5
+    },
+    "G": {
+      "base_cells": 4,
+      "octaves": 5,
+      "ridge": "(1-abs(value_noise))^2"
+    },
+    "B": {
+      "cells": 8,
+      "jitter": [
+        0.15,
+        0.85
+      ],
+      "metric": "Euclidean nearest feature"
+    },
+    "A": {
+      "base_cells": 8,
+      "octaves": 4
+    },
+    "lacunarity": 2,
+    "gain": 0.5,
+    "interpolation": "quintic"
+  },
+  "channels": [
+    {
+      "channel": "R",
+      "field": "fbm",
+      "seed": 907215,
+      "source_min": 0.1475476558088173,
+      "source_max": 0.7989887752285308,
+      "byte_min": 0,
+      "byte_max": 255,
+      "byte_stddev": 53.72274296529652,
+      "wrap_max_delta_xy": [
+        1.0,
+        2.0
+      ],
+      "interior_max_delta_xy": [
+        22.0,
+        25.0
+      ]
+    },
+    {
+      "channel": "G",
+      "field": "ridged_fbm",
+      "seed": 908224,
+      "source_min": 0.042959082863563015,
+      "source_max": 0.91747485950454,
+      "byte_min": 0,
+      "byte_max": 255,
+      "byte_stddev": 51.06291754418663,
+      "wrap_max_delta_xy": [
+        3.0,
+        3.0
+      ],
+      "interior_max_delta_xy": [
+        41.0,
+        38.0
+      ]
+    },
+    {
+      "channel": "B",
+      "field": "cellular_f1",
+      "seed": 909242,
+      "source_min": 0.0008761586101982951,
+      "source_max": 0.9572842568001405,
+      "byte_min": 0,
+      "byte_max": 255,
+      "byte_stddev": 45.92073625587409,
+      "wrap_max_delta_xy": [
+        17.0,
+        17.0
+      ],
+      "interior_max_delta_xy": [
+        17.0,
+        17.0
+      ]
+    },
+    {
+      "channel": "A",
+      "field": "fine_fbm",
+      "seed": 910256,
+      "source_min": 0.1077105022754814,
+      "source_max": 0.8770645653079007,
+      "byte_min": 0,
+      "byte_max": 255,
+      "byte_stddev": 45.65166336362696,
+      "wrap_max_delta_xy": [
+        2.0,
+        2.0
+      ],
+      "interior_max_delta_xy": [
+        37.0,
+        36.0
+      ]
+    }
+  ],
+  "validation": {
+    "finite": true,
+    "nonconstant_channels": 4,
+    "png_round_trip_exact": true,
+    "analytic_periodic_max_error": 8.881784197001252e-16,
+    "quantized_wrap_check": "Each seam max delta <= 1.5 * matching interior max delta + 1 byte",
+    "max_absolute_channel_correlation": 0.1928365160204581
+  },
+  "provenance": "Original seeded procedural fields; independent RNG streams; no third-party inputs",
+  "license": "CC-BY-NC-SA-4.0",
+  "license_file": "LICENSE.md section 3",
+  "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "credit": "Copyright (c) 2026 Harry Giunta - \"Ghost of the Warband\" (IRONWOOD).",
+  "source": "https://github.com/harryvgiunta/ghost-of-the-warband",
+  "generator_license": "PolyForm Noncommercial 1.0.0; LICENSE.md section 2"
+}

@@ -906,8 +906,11 @@ func _build_air() -> void:
 	environment.fog_density = float(look["haze"]) / Layout.SCALE
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.tonemap_exposure = 1.12
-	# Lamp halos, fungus and shafts already carry their own soft emissive art.
-	# Keep those localized lights instead of blooming the entire wet floor.
+	# Only HDR spell/fire cores bloom; the wet floor stays below the threshold.
+	environment.glow_enabled = true
+	environment.glow_intensity = 0.35
+	environment.glow_bloom = 0.0
+	environment.glow_hdr_threshold = 0.95
 
 
 # --- the two lines -----------------------------------------------------------

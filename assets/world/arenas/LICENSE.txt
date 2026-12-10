@@ -1,0 +1,31 @@
+BLOOD CHAMPIONS — ORIGINAL ARENA ENVIRONMENTS
+
+Files: open_bowl.glb, ring.glb, twin_islands.glb, terraces.glb,
+crossroads.glb and their adjacent JSON metadata.
+
+Geometry is original work authored for this repository through the reproducible
+Blender scripts tools/arena_mesh.py and tools/arena_<shape>.py. No external mesh
+sources, downloaded models, scans or asset packs were used for these environments.
+The scripts generate the finished triangulated terrain, natural boundary walls,
+cover formations, optional cave vaults, metric UVs and placement markers in Blender.
+
+Embedded materials reuse these existing repository textures unchanged:
+  assets/world/textures/terrain_dirt.png
+  assets/world/textures/terrain_dirt_n.png
+  assets/world/textures/granite.png
+  assets/world/textures/granite_n.png
+These are the repository's original deterministic procedural world textures;
+their authoring provenance remains assets/world/world_textures.json and
+tools/world_textures.py. No additional texture download or bake was performed.
+The adjacent arena JSON records exact input/script hashes and exported GLB hashes.
+
+Copyright: the Blood Champions contributors.
+License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+(CC BY-NC-SA 4.0), consistent with section 3 of the repository LICENSE.md.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+Legal code: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+
+You may share and adapt these assets under that license: give appropriate credit,
+link to the license, indicate modifications, do not use commercially, and distribute
+adaptations under the same license. No CC0 dedication or separate permissive grant
+is made for these files. See the license legal code for the full terms.

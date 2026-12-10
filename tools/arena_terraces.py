@@ -1,0 +1,84 @@
+"""Sunken court, two genuinely raised rings, opposing staggered broad ramps."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from arena_mesh import Arena, Surface, octagon
+
+
+N = 16
+
+
+def ring(radius, height):
+    return [(x, y, height) for x, y in octagon(radius, subdivisions=N)]
+
+
+def strip(surface, inner, outer):
+    for i in range(len(inner)):
+        j = (i + 1) % len(inner)
+        surface.quad(inner[i], outer[i], outer[j], inner[j])
+
+
+def transition(floor, cliff, inner_r, outer_r, low, high, ramp_sides):
+    """Vertical risers except on two full octagon faces, each a six-meter ramp.
+    Ramp cheek triangles close the deliberately split radial profiles at its sides.
+    """
+    middle = (inner_r + outer_r) * 0.5
+    low_inner, high_outer = ring(inner_r, low), ring(outer_r, high)
+    mid_low, mid_high = ring(middle, low), ring(middle, high)
+    mid_ramp = ring(middle, (low + high) * 0.5)
+    count = len(low_inner)
+    for i in range(count):
+        j = (i + 1) % count
+        ramp = i // N in ramp_sides
+        if ramp:
+            floor.quad(low_inner[i], mid_ramp[i], mid_ramp[j], low_inner[j])
+            floor.quad(mid_ramp[i], high_outer[i], high_outer[j], mid_ramp[j])
+        else:
+            floor.quad(low_inner[i], mid_low[i], mid_low[j], low_inner[j])
+            floor.quad(mid_high[i], high_outer[i], high_outer[j], mid_high[j])
+            cliff.quad(mid_low[i], mid_high[i], mid_high[j], mid_low[j])
+        previous_ramp = ((i - 1) % count) // N in ramp_sides
+        if ramp != previous_ramp:
+            # Shared radial edge; normals are two-sided material-independent static
+            # collision faces. Winding faces the lower neighboring platform.
+            a, b, c, d = low_inner[i], mid_low[i], mid_ramp[i], mid_high[i]
+            if ramp:
+                cliff.triangle(a, c, b)
+                cliff.triangle(c, high_outer[i], d)
+            else:
+                cliff.triangle(a, b, c)
+                cliff.triangle(c, d, high_outer[i])
+
+
+def build():
+    arena = Arena("terraces", 71004)
+    floor, cliff = Surface(), Surface()
+    pit = ring(10, -2)
+    for i in range(len(pit)):
+        floor.triangle((0, 0, -2), pit[i], pit[(i + 1) % len(pit)])
+    transition(floor, cliff, 10, 16, -2, 0, {0, 4})
+    strip(floor, ring(16, 0), ring(23, 0))
+    transition(floor, cliff, 23, 29, 0, 2, {2, 6})
+    strip(floor, ring(29, 2), ring(35, 2))
+    arena.mesh("FloorPitRingsAndRamps", floor, floor=True)
+    arena.mesh("CoverTerraceRockRisers", cliff)
+    arena.wall(ring(35, 2))
+    for name, point in {"Entry": (0, -31, 2), "Reward": (0, 0, -2),
+                        "Gate0": (-7, 31, 2), "Gate1": (0, 31, 2),
+                        "Gate2": (7, 31, 2), "Safe": (0, -19, 0)}.items():
+        arena.marker(name, point)
+    arena.nav = [(0, 0, -2), (8, 0, -2), (13, 0, -1), (19, 0, 0),
+                 (-13, 0, -1), (-19, 0, 0), (0, 19, 0), (0, 26, 1),
+                 (0, -19, 0), (0, -26, 1), (0, -31, 2),
+                 (-31, 0, 2), (31, 0, 2), (0, 31, 2)]
+    arena.roof(38, crown=24, edge=16)
+    arena.finish({"footprint": "octagonal three-tier court", "floor_span_m": [70, 70],
+                  "tier_heights_m": [-2, 0, 2], "tier_apothems_m": [[0, 10], [16, 23], [29, 35]],
+                  "ramp_run_m": 6, "inner_ramp_min_width_m": 8.284271,
+                  "outer_ramp_min_width_m": 19.053824,
+                  "inner_ramps": "east and west", "outer_ramps": "north and south",
+                  "reward_clear_radius_m": 8, "entry_clear_line_m": 14})
+
+
+if __name__ == "__main__":
+    build()

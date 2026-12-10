@@ -62,6 +62,11 @@ func outdoors(place: String, tint: Color = Color.WHITE, haze_scale: float = 1.0)
 	air.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	air.tonemap_exposure = 1.06
 	air.fog_enabled = true
+	# Modest bloom lifts HDR spell rims without washing out terrain colour.
+	air.glow_enabled = true
+	air.glow_intensity = 0.35
+	air.glow_bloom = 0.0
+	air.glow_hdr_threshold = 0.95
 	air.fog_mode = Environment.FOG_MODE_DEPTH
 	var depth: Vector2 = look.depth
 	air.fog_depth_begin = depth.x

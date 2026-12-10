@@ -7,6 +7,7 @@ const Fire = preload("res://scripts/warband/demon_fire.gd")
 const Art = preload("res://scripts/vfx/schools/infernal_rites.gd")
 const Staff = preload("res://scripts/staff_ink.gd")
 const Ray = preload("res://scripts/fire_ray.gd")
+const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const ORDER := {"begin": 1, "release": 2, "land": 3, "end": 4, "cancel": 5}
 # Leave room for a patch or a missile from an earlier cast to finish after a
 # new windup. Retain terminal stamps, not just live nodes: a replay of an
@@ -22,6 +23,7 @@ class LockedRay extends Node3D:
 	var direction := Vector3.FORWARD
 	var reach := 0.0
 	var radius := 0.0
+	var birth_age := 0.0
 
 	func draw(line_length: float, wall: bool, normal := Vector3.ZERO) -> void:
 		set_physics_process(false)
@@ -36,6 +38,7 @@ class LockedRay extends Node3D:
 			var tip := Art.ray_contact(self)
 			var surface := Staff.axis(-direction if normal.is_zero_approx() else normal).scaled(Vector3.ONE * (radius / Ray.BASE_RADIUS))
 			tip.global_transform = Transform3D(surface, global_position + direction * line_length)
+		Fx.seek(self, birth_age)
 
 	func _physics_process(_delta: float) -> void:
 		if is_queued_for_deletion():
@@ -147,6 +150,7 @@ static func _flight(parent: Node3D, at: Vector3, target: Vector3, speed: float, 
 	var direction := at.direction_to(target)
 	var root := _root(parent, "MirrorClovenCoal", at + direction * speed * age)
 	Art.missile(root, direction)
+	Fx.seek(root, age)
 	var t := root.create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	t.tween_property(root, "global_position", at.move_toward(target, speed * duration), duration - age)
 	# Landing is a separate receipt. Never guess a contact or play a second cue.
@@ -160,14 +164,13 @@ static func _patch(parent: Node3D, at: Vector3, row: Dictionary, age: float) -> 
 	if age >= duration + fade:
 		return null
 	var root := _root(parent, "MirrorEmberRain", at)
-	var paint := Art.patch(root, float(row.radius))
-	var remaining_fade := minf(fade, duration + fade - age)
-	var t := root.create_tween()
-	t.tween_interval(maxf(0.0, duration - age))
+	var paint := Art.patch(root, float(row.radius), age)
+	var t := root.create_tween().set_parallel(true)
 	for ink in paint:
-		ink.set_shader_parameter("strength", remaining_fade / fade)
-		t.parallel().tween_property(ink, "shader_parameter/strength", 0.0, remaining_fade).set_delay(maxf(0.0, duration - age))
+		t.tween_property(ink, "shader_parameter/dissolve_progress", 1.0, fade).from(0.0).set_delay(duration).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	t.chain()
 	t.tween_callback(root.queue_free)
+	t.custom_step(age)
 	return root
 
 
@@ -180,6 +183,7 @@ static func _ray(parent: Node3D, at: Vector3, heading: Vector3, row: Dictionary,
 	root.direction = heading.normalized()
 	root.reach = float(row.range)
 	root.radius = float(row.radius)
+	root.birth_age = age
 	parent.add_child(root)
 	root.global_position = at
 	if event.has("length"):

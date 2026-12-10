@@ -633,6 +633,24 @@ func run() -> void:
 	flow.active = false
 	flow.leave_warband()
 	session.leave()
+	# Campaign-door assertions queued a real scene change. Let that ticket seat
+	# before teardown rather than constructing Hearthstead inside engine shutdown.
+	await process_frame
+	await process_frame
+	if current_scene != null: current_scene.queue_free()
+	world.queue_free()
+	session.queue_free()
+	await process_frame
+	await root.get_node("Audio").finish_playback()
+	var files = preload("res://scripts/devil_mob_visual.gd").CrowdFiles
+	if not files.active.is_empty(): files.take(files.active, "Resource")
+	# The newly opened town also started independent gallery reads.
+	var exhibits = preload("res://scripts/warband/armory_exhibits.gd")
+	for id: String in exhibits._requests:
+		ResourceLoader.load_threaded_get(exhibits.HAND_DIR.path_join(id + ".res"))
+	exhibits._requests.clear()
+	var goods = exhibits.Goods
+	for path: String in goods._requests.keys(): goods._load_path(path)
 	_remove(WARBAND_SAVE)
 	_remove(PLAYER_SAVE)
 	print("WARBAND_SESSION_WORLD_UNIT_REGRESSION checks=%d failures=%d" % [checks, failures])

@@ -9,6 +9,7 @@ var runner: Node
 var heading: Vector3
 var send: Callable
 var load_pieces: Array[Node] = []
+var motion_pieces: Array[Node] = []
 var last_progress := 0.0
 var previous := Vector3.ZERO
 var travelled := 0.0
@@ -43,9 +44,19 @@ func release_load() -> void:
 
 func retire() -> void:
 	release_load()
+	for piece in motion_pieces:
+		if is_instance_valid(piece): piece.queue_free()
+	motion_pieces.clear()
+	set_physics_process(false)
 	if is_instance_valid(rig) and rig.has_meta(&"performance_clock") and rig.get_meta(&"performance_clock") == self:
 		rig.remove_meta(&"performance_clock")
 	queue_free()
+
+func _exit_tree() -> void:
+	release_load()
+	for piece in motion_pieces:
+		if is_instance_valid(piece): piece.queue_free()
+	motion_pieces.clear()
 
 func _physics_process(delta: float) -> void:
 	if is_queued_for_deletion(): return

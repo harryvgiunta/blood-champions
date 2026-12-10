@@ -8,6 +8,8 @@ const Shaft = preload("res://scripts/arrow.gd")
 const Blade = preload("res://scripts/thrown_weapon.gd")
 const Spell = preload("res://scripts/spell_projectile.gd")
 const Fight = preload("res://scripts/combat.gd")
+const Fortune = preload("res://scripts/roguelite/fortune_strikes.gd")
+const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
 
 class Field extends Node3D:
 	func contains(at: Vector3) -> bool:
@@ -121,6 +123,8 @@ func _run() -> void:
 	_rejections()
 	_spell_receipt()
 	_kill_ownership()
+	_echo_paths()
+	_proc_replica_receipts()
 	run.unbind()
 	combat.free()
 	director.free()
@@ -345,3 +349,63 @@ func _kill_ownership() -> void:
 	run.proc_hit(mob, true, 7.0)
 	check(run.kills == 2 and director.total_kills == 2 and director.income == 10 and director.credits == 2,
 		"a second death report has no receipt to spend")
+
+
+func _echo_paths() -> void:
+	var owner := Node3D.new()
+	field.add_child(owner)
+	owner.position = Vector3(3, 2, -1)
+	var start := owner.global_position + Vector3.RIGHT
+	var stop := start + Vector3(0, 3, -2)
+	for style in ["shaft", "bone_spear", "fireball", "thrown"]:
+		Fortune.draw(owner, style, start, stop, 1)
+		var echo := owner.get_child(owner.get_child_count() - 1) as ProcFx.Echo
+		echo.set_process(false)
+		var damage_before := mob.health
+		echo._process(echo.seconds * 0.5)
+		check(echo.global_position.is_equal_approx(echo.start.lerp(stop, 0.5)),
+			style + " follows solved world endpoints under an offset parent")
+		echo._process(echo.seconds * 0.5)
+		check(echo.global_position.is_equal_approx(stop) and mob.health == damage_before,
+			style + " arrival cannot spend another hit")
+		echo._process(0.17)
+		check(echo.is_queued_for_deletion(), style + " travel tail has a finite cleanup deadline")
+	owner.free()
+
+
+func _proc_replica_receipts() -> void:
+	director._client = true
+	var event := {"kind": "proc_flight", "serial": 9001, "seed": director.run_seed,
+		"field": director._floor_serial, "at": field.global_position + Vector3.UP,
+		"points": [Vector3.RIGHT * 18.0], "carrier": "wave", "radius": 1.4, "seconds": 0.42}
+	director._apply_fx(event)
+	var crest = director._proc_visuals[9001].node.get_ref()
+	crest.set_physics_process(false)
+	check(crest.radius == 1.4 and crest.life == 0.42 and crest.velocity == Vector3.RIGHT * 18.0,
+		"replica carries the host's exact sweep radius, duration and velocity")
+	var stop: Vector3 = event.at + Vector3.RIGHT * 2.0
+	var receipt := {"kind": "proc_motion", "serial": 9001, "seed": director.run_seed,
+		"field": director._floor_serial, "at": stop, "velocity": Vector3.RIGHT * 18.0,
+		"age": 0.11, "finished": true}
+	director._apply_fx(receipt)
+	check(crest.global_position == stop and crest.is_queued_for_deletion(),
+		"confirmed terminal point retires the guest without inferring contact from its clock")
+	event.serial = 9002
+	event.carrier = "bomb"
+	event.points = [Vector3.ZERO]
+	event.seconds = 1.7
+	event.delay = 1.2
+	director._apply_fx(event)
+	var bomb = director._proc_visuals[9002].node.get_ref()
+	bomb.set_physics_process(false)
+	bomb._physics_process(1.3)
+	check(not bomb._detonated, "guest bomb waits for the booked contact beyond its fuse")
+	var before := field.get_child_count()
+	var blast := {"kind": "bomb_contact", "serial": 9002, "seed": director.run_seed,
+		"field": director._floor_serial, "at": event.at, "radius": 1.4}
+	director._apply_fx(blast)
+	director._apply_fx(blast)
+	director._apply_fx(event)
+	check(field.get_child_count() == before + 1 and not director._proc_visuals.has(9002),
+		"one confirmed bomb receipt creates one blast, even if receipt and spawn are replayed")
+	director._client = false

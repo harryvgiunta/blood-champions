@@ -1,8 +1,8 @@
 # The run — levels, shops, bosses, keys
 
-A Blood Champions run is one endless line of levels. The town is the lobby and
-the walk-in Armory is where a player decides what to carry; the Start Run Portal is
-where the run begins, and the level's own gates carry it on.
+A Blood Champions run is twenty stages: **Forest 1–10, Cave 11–20**. The town is
+the lobby and the walk-in Armory is where a player decides what to carry. The
+Start Run Portal opens the Forest; claiming the Cave boss's rewards wins the run.
 
 > **Design record:** the Crab Champions-shaped loop — gate contracts, typed
 > chests, trials, and the decisions behind them — is in
@@ -19,7 +19,7 @@ where the run begins, and the level's own gates carry it on.
 
 | Counter | Meaning |
 | --- | --- |
-| `level` | the global level, 1, 2, 3 … |
+| `level` | the global stage, 1..20 |
 | `wave` | the level inside its depth block, 1..10 |
 | `stage_index` | the depth block, 0-based (`(level - 1) / 10`) |
 | `shop_level` | wave 6 or 9 — protected stalls; claiming the reward reveals the gates. Perimeter Blood Spawn need not be cleared. |
@@ -27,13 +27,20 @@ where the run begins, and the level's own gates carry it on.
 | `boss_level` | `level % 10 == 0` - the faction's boss and its escort |
 | `level_cleared` | the objective is complete (wave swept or faction boss defeated) and the rewards stand on the ground |
 | `active_contract` | the gate the party took: its trial, biome/faction and promised chest |
+| `run_biome_id` | Forest (`wilderness`) for 1–10, Cave (`caves`) for 11–20; a Blood Pit does not change it |
+| `biome_id` | the current encounter ground, including a possible `arena` combat detour |
 
-A depth block is ten levels and one island's worth of ground; the biome is no
-longer a cycle. **Claiming the floor's chests reveals three gates**, and the one the party
-walks through is the biome it fights next: `wilderness` (watchers), `caves`
-(demons), `arena` (blood clones). Level one opens in the wood because a run needs
-its first door; every door after that is a choice. A gate rebuilds the island
-under the party, so the dressing always matches the faction standing on it.
+Each biome has combat at local stages **1–5**, a **market at 6**, combat at
+**7–8**, a **shop at 9** and a **boss at 10**. Claiming every floor reward
+reveals the next routes. Combat stages offer three current-biome contracts; a
+seeded **50% chance** replaces exactly one destination with the Blood Pit.
+Markets, shops and bosses each have one current-biome gate. After the Forest
+boss falls and all rewards are claimed, **one Cave portal** opens. No fixed
+stage or biome transition offers Blood Pit. After the Cave boss's final claim,
+the run ends in victory; there is no stage 21.
+
+Every new stage replaces the ground, even if its biome is unchanged. Each
+biome uses five authored layouts and never repeats its previous layout.
 
 Each gate is a **contract**, not just a door: the biome, a trial, and the next
 chest's surface and tier. The three trials:
@@ -65,9 +72,15 @@ it acts on, so Glass Cannon is a Damage chest's and a Health chest's at once.
 | `key` | no rows | 1 / 2 / 3 keys by tier, to the rack's ledger |
 | `gear` | no rows | 1 / 2 / 3 armour pieces by tier, off a set floor the tier raises |
 
-The tier is rolled on the island's ladder with the party's best `luck` (island 1
-is mostly commons, island 5 can promise legendaries), the elite trial raises it
-and the swarm trial doubles the box. A promise is only offered when the surface
+Gate frames identify the destination; the glow identifies the promised reward,
+not its rarity. The same hue follows the promise onto its chest: weapons
+steel-blue, damage red, health green, stamina teal, speed blue, luck lime,
+critical pink, ability violet, attack orange, key gold, gear ice-blue, hoard
+salmon and mixed cache lavender. Labels retain both category and rarity.
+
+The tier is rolled on the biome's ladder with the party's best `luck`; the elite
+trial raises it and the swarm trial doubles the box. A promise is only offered
+when the surface
 can lay out a whole hand at that tier (`Mods.SURFACE_MIN_ROWS`, 3), so a chest
 never promises three cards it cannot pay. Greed is never a promise: it arrives at
 a boss's hoard and the stall.
@@ -79,17 +92,17 @@ and the body keeps one.
 **The ability chest is the exception on both counts.** It is not a card surface:
 `PAYOUT_SKILLS` pays out of `ability_rules.gd`, so the ability family's 60 run
 upgrades (the throw/roll/guard/parry kit and the weapon kit) stopped being a
-promise and arrive off a cache, the stall and the hoard instead. Its three offers
+promise and arrive off a cache, the stall and the hoard instead. Its up to three offers
 are skills **this run has not opened** - never a starter, never a consumable -
-and **on floor 1 every offer fits** at least one of that recipient's real weapon sets, including its offhand. Later ability chests keep one compatible choice when available and can offer other families. The pick is the **run's**, not the player's: it is
+and **every offer fits** at least one of that recipient's carried weapon sets, including its offhand, on every floor. A short eligible pool stays short, with no off-kit filler. The pick is the **run's**, not the player's: it is
 banked in `Warband.run_skills` (one record per body, cleared by `begin_run` /
 `end_run`) and nothing about a skill is written to a player file - `Roguelite`
-owns keys, weapons and the record, and a skill is none of them. A run that has
-already paid every one of the 28 is promised an Attack card chest instead: a box
-that could pay nothing is not a promise. The chest is **rare** on the board
+owns keys, weapons and the record, and a skill is none of them. Once no unopened
+skill fits any carried kit, future gates stop promising ability chests; an opening
+chest falls back to Attack cards. The chest is **rare** on the board
 (`CHEST_SURFACE_WEIGHT`, 0.5, beside the key's) and it is **forced on the first
-level of every island**, whatever the door's trial rolled - the trial still prices
-the tier, so a swarm gate opens a legendary one.
+stage of each biome** while usable skills remain. The Cave transition has an open trial,
+not a swarm surcharge.
 
 The `speed` surface is the one that pays on the body's feet rather than on a
 weapon: `WarbandBody._tune_movement` reads its keys once a frame and writes them
@@ -110,8 +123,8 @@ A live gate prepares only the chosen island, in a private physics/render world,
 while the previous ground stays usable. The loading line reports progress. The
 host changes the party's ground only after the new geometry and opening roster
 are ready. A guest finishes its own preparation; it does not hold up the host or
-apply a new-floor position against old colliders. A gate within the same biome
-and depth block keeps the existing ground. This changes loading, not the wave budget.
+apply a new-floor position against old colliders. Every stage, including a
+same-biome gate, has fresh ground and its own loading identity.
 
 The budget buys the level's bodies - about five at level one - and how the level
 puts them on the ground is the gate's business (`MAP_SWEEP_BIOMES`):
@@ -139,7 +152,7 @@ puts them on the ground is the gate's business (`MAP_SWEEP_BIOMES`):
 A level is clear when nothing is owed and nothing is standing - `_queue` empty
 and `_live_mobs()` zero - on either kind of map.
 
-## The three gates
+## The two biomes and Blood Pit
 
 | Gate | Biome | Faction | Pool base | Blow base | Speed base | What it fights |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -311,7 +324,7 @@ one.
 | Purse | What it is |
 | --- | --- |
 | `Warband.gold()` | the player's gold, kept in `PlayerState`; the town's vendors, the altar and the island's stall all spend it |
-| `Roguelite.keys` | personal, permanent unlock currency; spend the listed price on a locked weapon at the Armory or field armorer |
+| `Roguelite.keys` | personal, permanent unlock currency; spend the listed price on a locked weapon at the town Armory |
 
 A hostile pays **gold and nothing else**. It drops no steel, wears no loot and is
 not searchable: `run_director._on_enemy_defeated` books the kill, pays the
@@ -410,30 +423,30 @@ sword and shield rows; a melee body from the two-hand, sword and dagger rows.
    offers fan out above the actual chest. Stepping away or cancelling keeps
    the choice and does not repay the gold. `_owed_chests` tracks each floor
    reward until the correct soul settles its pick or collects a no-choice
-   payout. Only then do three physical gates appear; disconnected owners don't
-   strand the survivors. Optional kill caches and leftover cards never block
-   travel. The AI bodies take a row at clear; the host chooses the next gate.
+   payout. Only then do the next routes appear; disconnected owners don't
+   strand survivors. Optional kill caches and leftover cards never block
+   travel. AI bodies take a row at clear; the host chooses the next gate.
 5. After five combat levels, level 6 is the **market**: a smaller stall and a
    reward chest stand where the wave would, with no field armorer; the three gates
    past them lead back to the road at level 7.
-6. Level 9 is the full **shop**: the stall, the field armorer and a reward chest
-   stand where the wave would, with the three gates past them; each gate leads to
-   the boss, in that gate's biome. The stop's chest rolls its own surface and
-   tier from the route, so a market or shop level still pays the run.
+6. Level 9 (and 19) is the full **shop**: a larger stall and reward chest, with no weapon replacements.
+   Claim the reward to reveal one current-biome boss gate. Both trading stops
+   pay the chest promised by their incoming gate, including its surface and tier.
 7. Both stops stand a **recruiter** on the fourth place of the cluster's ring,
    across from the stall: three bodies for sale, bought for gold (see [the
    recruiter's board](#the-recruiters-board)).
-8. Defeating the floor boss banks `3 + floor(stage_index / 2)` unlock keys per player and stands each owner's hoard. Surviving escorts and pending births leave without extra kill income. The gates still wait for the party's floor chests.
-9. The level after a boss crosses into a new depth block: a new island is built
-   under the gate taken, the party is moved in, and level 11 begins.
+8. Defeating either boss banks three unlock keys per player and stands each owner's hoard. Surviving escorts and pending births leave without extra kill income. Travel still waits for every floor reward claim.
+9. The Forest's final claim reveals one Cave portal to stage 11; the Cave's
+   final claim ends the run victoriously, with no further gate.
 
 Nothing dead follows the party: `_begin_level` clears the field through
 `_free_mobs`, which frees the living **and** the corpses they left, so a
 five-minute corpse lies for the level it fell on and never into the next one.
 The ragdoll keeps the creature's live size through the fall and the settled pose; the shared hold removes it intact at expiry. `CorpseHold` drops the `ELITE`/`BOSS` tag on death, not when the corpse expires.
 
-There is no final level. A wipe - a live wave with nobody standing - ends the
-run and returns the band to Hearthstead. The host sends the reached floor,
+Stage 20 is the finale: defeat the Cave boss and claim all rewards to win. A
+wipe — a live wave with nobody standing — ends the run early. Both return the
+band to Hearthstead. The host sends the reached stage,
 biome, total kills, keys earned and party purse before teardown. Each seat
 books the result once and compares it to its own previous best. The ledger
 closes locally or on the next run; an admin return to town records no loss.
@@ -526,134 +539,58 @@ line rather than half-applied on a machine that does not own the level, the mobs
 or the rolls. The two catalogues still read there, and the ledger grants are the
 player's own.
 
-## The island's edge
+## Arena ground and biome dressing
 
-An island is a piece of ground, not a cage: `radius` is the ring it is fought
-in - 68 m for the Briarwood, 136 m across, twice as far as it was before the
-raised ground went in; 31 m for the pit, which is unchanged - and the turf runs
-on for `OUTER_DEPTH` (12 m) past it as a darker band with a treeline planted in
-it (`stage.play_radius()`). The fog is three veils deep, so the edge of the fight
-is something a body can see coming; the solid wall is out at the far side of the
-band where nobody stands by accident.
+Every Forest and Cave stage rolls one of five Blender-authored layouts. A biome
+never repeats its previous shape, including across an optional Blood Pit detour.
+The next stage gets fresh ground even when its biome stays the same.
 
-The Briarwood and Blood Pit bake their planted trees and pit columns into one
-256×256 single-channel ground-light texture per island. The turf and outer band
-sample the same field, cast away from the painted sky's key. Hearthstead's
-heightfield uses its own field for the planted treeline; the Hollow uses neither.
-These are static marks on the ground, not shadows on bodies or gameplay cover.
+| Shape | Fighting ground |
+|---|---|
+| Open Bowl | Broad octagonal clearing, gently raised perimeter and sparse outer cover. |
+| Ring | Wide circular track around an impassable central spire; opponents must go around it. |
+| Twin Islands | Two combat platforms with three wide causeways for flanking and funneling. |
+| Terraced Amphitheater | Sunken pit, two high-ground tiers and walkable ramps between them. |
+| Crossroads | Central hub, four alcoves and asymmetric cover clusters with open lanes. |
 
-Walking out is allowed, once. A body outside the ring starts its own clock and
-the plate reads `RETURN TO THE FIGHT` with the seconds left (one line a second).
-Walking back in clears the clock and costs nothing. A body that lets it run out
-is put in the middle of the island and pays `BOUNDS_COST` (30%) of the life it
-has **left** - a share of the current pool, taken with no armour, dodge or ward in
-the way, so the walk can never be the blow that kills somebody. The clock is per
-body; `_outside` in `run_director.gd` is the whole of the state.
+The same five meshes have two distinct dressings. The Briarwood uses the existing
+forest terrain layers, granite, ironoaks, pines, snags, grass and ferns. The Hollow
+Beneath uses the existing cave rock and silt materials, dripstone, breakdown,
+luminous fungi and an enclosed rocky vault. Forest hides the vault; Cave adds its
+collision and underground atmosphere. These are ten playable biome-layout pairs,
+not ten copies of the geometry.
 
-The Hollow Beneath is the exception: it is not an island but a sealed chamber of
-the cave (below), so `stage.contains()` is the room's own rectangle and there is
-no band to walk into.
+The authored rim and bridge boundaries stop bodies falling into the void.
+Player entries, the safe return point, the reward clearing and three gate anchors
+are authored with each layout. Enemy placement samples the actual mesh and the
+capsule-eroded navigation surface, including holes, slopes and cover. Navigation
+routes follow ramps and causeways; local steering still handles nearby bodies.
 
-## The Hollow Beneath
+### Rebuilding the layouts
 
-The demons' island is not built from primitives on a disc. It is one room of the
-Weeping Hollow's own authored cave plan, cut out and stood on the lift:
-`cave_plan.gd` is the floor's data (eleven areas, every room's rectangle and
-ceiling, the ways between them, the lights and props), `cave_floor.gd` the
-ground, `cave_rock.gd` the wall skin and vaulted roof over its colliders, and
-`cave_dressing.gd` the dripstone, fog fungus, ropes, lights and props.
-`cave_room.gd` builds exactly one of the plan's halls, shuts every way out (the
-rock is drawn straight on across each opening, with a collider and the rubble
-that came down with it), and hands the stage the points it needs: the party's
-entry line, wave posts, the reward cluster and the three gates. The room is drawn
-from the run's seed when the island is rebuilt - when the biome changes or a new
-depth block begins - and the same chamber holds for every level fought on it.
+Requires Blender 5.1 and the project's managed Godot, or `GODOT_PATH`.
+From the repository root, run each generator with Blender:
 
-Only the plan's halls are drawn, never its ways through or the add-ons cut onto
-them: `CaveRoom.room_ids()` keeps rooms at least `MIN_SIDE` metres across either
-way, which is the party's own three-body line (`SPREAD`) plus the wall margin at
-both ends and a stride of floor past each to circle round - 18 m on the built
-plan. The niches stay out of it: a niche is three metres by four on the plan,
-twelve by sixteen on the built one, and a line landing in one stands against the
-rock with the gates on top of its own posts. Everything wider comes in - the apses
-and the glades included, at twenty-four metres across and up. Every area keeps at
-least one hall in the pool, so the draw still names all eleven of them.
+```powershell
+$Blender = 'C:\Program Files\Blender Foundation\Blender 5.1\blender.exe'
+foreach ($Shape in 'open_bowl','ring','twin_islands','terraces','crossroads') {
+    & $Blender --background --python-exit-code 1 --python "tools/arena_$Shape.py"
+    if ($LASTEXITCODE -ne 0) { throw "Arena build failed: $Shape" }
+}
+$Godot = if ($env:GODOT_PATH) { $env:GODOT_PATH } else {
+    '.\.runtime\godot\Godot_v4.7.2-stable_win64_console.exe'
+}
+& $Godot --headless --editor --path . --import
+& $Godot --headless --path . --script res://tools/bake_arenas.gd
+```
 
-The plan is built at `cave_plan.SCALE`, **4**: every chamber is four times the
-area the plan draws - twice as far across - with its ceiling and the rock round it
-grown with it, so the lair is 136 m by 120 m and 40 m to its roof. Everything the
-plan authors at the floor's size scales with it; everything authored at the size
-of a body - the party's line, a light's reach, the crowd's spacing - does not.
+The GLBs, their measured metadata and baked navigation live in
+`assets/world/arenas/`. Scripts and reused texture hashes are recorded beside each
+asset. Blender is an authoring dependency only; shipped arenas load without it.
 
-The room carries its own air: `stage.air()` is the camera's environment while the
-party is below, and the world's sky comes back the moment the run leaves.
-
-## The high ground
-
-Neither of the run's grounds is one plane any more. `scripts/world/stage_relief.gd`
-stands a handful of assemblies on each - two decks with a span across the ground
-between them, a tower, three plinths to hop up, an arch over a doorway's worth of
-floor, a broken wall to fight behind - out of the biome's own stone and timber,
-and hands back the footprint of every piece.
-
-The numbers, and why they are these numbers:
-
-- a body leaves the ground at 7 m/s under 20 m/s² (`warband_body.gd`), so one
-  jump from the floor clears `JUMP_REACH`, 1.22 m. A plinth stands `HOP_TOP`
-  (0.9 m) over its ground and each tread above it `TREAD` (0.85 m), so plinths are
-  a way up that needs no ramp and no ramp's room;
-- a deck stands `DECK_TOP` (2.6 m) up and carries a ramp of rise 1 in
-  `RAMP_RUN` (2.0) - 26.6°, inside the 45° floor angle every body walks at - sunk
-  half a metre into the ground at its foot, so the bottom of a ramp is a
-  threshold and never a lip a body has to jump;
-- a slab's collider is the same box on the same transform as its mesh. Nothing
-  here is a surface the eye can see and the foot fall through.
-
-How many: one assembly per `PER_ASSEMBLY` (2,400 m²) of floor, at most five, from
-the candidates the layout's own pattern offers - the lair gets five, a hall two,
-an apse what fits. Each slot asks for the piece its variation names and takes the
-smallest thing that fits when the ground will not. A ground that takes none gets
-none: a level is never half-built.
-
-### The four levels of each ground
-
-Neither ground is one level any more. Each is built in four variations and a run
-walks them in order: `run_director._variations` counts the islands stood per
-biome, and the count picks the variation, so crossing into the same ground twice
-fights two different levels rather than one level with a new seed.
-
-| island | the Briarwood | the Hollow Beneath |
-|---|---|---|
-| 1 | THE HIGH ROAD - a span across the ground, plinths and walls beside it | THE DEEP HALLS - the plan's biggest rooms, one high road through them |
-| 2 | THE TWIN TOWERS - two decks in the air with a span between them | THE KEEPERS' RING - the chambers round the lair and the lair itself, decks round their middles |
-| 3 | THE MOUND - a stepped mound at the island's heart, walls round it | THE TERRACES - the middling halls, stepped mounds on their floors |
-| 4 | THE SHATTERED WAY - an avenue of arches and broken walls | THE VAULTS - the smallest halls, a colonnade of arches and walls |
-
-`LAYOUTS` is a variation: the pieces a level stands *slot by slot*, and the
-`pattern` it offers its ground on - round the rim, round the heart, or along a
-road across it. The Hollow's four variations draw from four **disjoint** pools of
-chambers (`CaveRoom._pool_of`: the ring, the deep halls, the middling ones, the
-small ones), so the four cave levels are four parts of the cave and never the same
-hall twice. The weather rides with the variation too (`VARIATION_AIR`): the towers
-level is the clear cold night, the mound level the thick warm one.
-
-A mound is the piece the two ground-shaped variations stand: three dressed
-terraces, each inset and `MOUND_RISE` (1.0 m) above the one below, so it is
-climbed a jump a tier rather than ramped - and one ramp onto the first terrace, so
-the mobs come up the way a party does. The deck and the span of the tower levels
-are `TOWER_TOP` (4.2 m) up with a ramp off each side.
-
-Nothing that stands a body is put inside a footprint. The wood skips a tree where
-one stands and re-rolls a wave's post off it; in the chamber a party post, a chest
-or a gate is settled clear of it, and the chamber keeps its raised ground a fixed
-`FIXTURE_CLEAR` off the *middle* of what the plan places rather than off its
-extent - a keeper's blood ring is a disc twenty-four metres across on the built
-plan, and stone may be laid over a pool's edge. The dripstone grown in the room
-is deliberately not kept out: it is the rock these terraces are cut from, it
-stands a hundred formations thick in one hall, and a terrace built over it
-swallows what is shorter than its cap and stands through it where it is taller.
-
-The Blood Pit has none of it. It is the arena, and it is left as it was.
+The Blood Pit retains its own amphitheatre and outer band. The existing
+out-of-bounds recovery still returns a stranded body to safe ground after six
+seconds at a cost of 30% of its remaining health; it cannot kill the body.
 
 
 ## The Blood Pit
@@ -858,20 +795,20 @@ roster on the same frame, so what the page shows is what the body holds. A hand
 row inside a run is read-only: the pair comes from the kit, and `TAB` brings the
 other piece up.
 
-Both the town stands and the field armorer replace the weapon in the **raised set**, regardless of family. The ranged and melee rack headings group stock; they do not select a destination. A personal unlock authorizes an issue, not a saleable spare. Armor and offhand legality are unchanged: a two-handed weapon clears its own offhand, not the other set's.
+The town stands replace the weapon in the **raised set**, regardless of family. Choose both sets before departing: neither markets nor shops offer a field armorer or replacement weapons. A personal unlock authorizes an issue, not a saleable spare. Armor and offhand legality are unchanged: a two-handed weapon clears its own offhand, not the other set's.
 
 ## Abilities
 
 Every combat skill is **opened at game time**: it is **found in a chest**, not
-bought with keys and never written to a player file. An ABILITY chest stands three
+bought with keys and never written to a player file. An ABILITY chest offers up to three
 skills the run has not opened and the soul keeps one **for the length of the
-island** - the set lives in `Warband.run_skills`, `RunDirector.start_run` opens it
+run** - the set lives in `Warband.run_skills`, `RunDirector.start_run` opens it
 empty and `_close_run` clears it, so the next run fields the family starters
 again. That chest is rare on the gates and it is **the first chest of every
 island** - the run opens by handing the player a skill before a wave asks them to
-build a hand around one, and each new depth block starts with an ability chest. Only floor 1 restricts the entire deal to the recipient's two weapon sets. It offers up to three distinct usable skills; if none remain, that chest can still be collected and cannot hold the gates shut.
+build a hand around one, and each new depth block starts with an ability chest while usable skills remain. Every deal is restricted to the recipient's two carried weapon sets and their offhands. It offers up to three distinct usable skills; if none remain for an owner, that chest can still be collected and cannot hold the gates shut.
 
-The rack's `ABILITY BOOK` page no longer prices anything: it lists the skills this
+The town's `ABILITY BOOK` no longer prices anything: it lists the skills this
 run has opened, and it puts one on the body's bar (or takes it off) - in town,
 before a run, there is nothing open to list, and the page says so. The bar itself
 is the character screen's SKILLS page: **five keys**, one assignment per key, and
@@ -1191,7 +1128,7 @@ digest of every output.
 | `scripts/dodge_roll.gd`, `scripts/dodge_step.gd`, `scripts/running_slide.gd` | the roll, the grounded side step and the sprint slide, each taking the run's Speed keys through `WarbandBody._tune_movement` |
 | `scripts/roguelite/mob_health_bars.gd` | the thin bar and its numbers over a wounded hostile |
 | `scripts/warband/town_armory.gd`, `armory_quartermaster.gd` | the enterable building, physical selection, personal weapons and wearable transactions |
-| `scripts/roguelite/town_forge_panel.gd` | the waygate, ability book and travelling field armorer |
+| `scripts/roguelite/town_forge_panel.gd` | the waygate and ability book |
 
 ## Verifying
 

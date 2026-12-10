@@ -24,6 +24,7 @@ signal guard_broken(slot: int)
 const Archer = preload("res://scripts/archer.gd")
 const Combat = preload("res://scripts/combat.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
+const HitFeedback = preload("res://scripts/vfx/hit_feedback.gd")
 const BloodyFeet = preload("res://scripts/bloody_feet.gd")
 const FootstepsScript = preload("res://scripts/audio/footsteps.gd")
 const VoiceEmitterScript = preload("res://scripts/audio/voice_emitter.gd")
@@ -31,6 +32,7 @@ const BleedDrip = preload("res://scripts/warband/bleed_drip.gd")
 const CONTACT_SHADER = preload("res://scripts/world/shaders/warband_contact.gdshader")
 const DodgeRoll = preload("res://scripts/dodge_roll.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
+const JumpEnergy = preload("res://scripts/vfx/jump_energy.gd")
 const DodgeStep = preload("res://scripts/dodge_step.gd")
 const RunningSlide = preload("res://scripts/running_slide.gd")
 const CoverMovement = preload("res://scripts/cover_movement.gd")
@@ -88,6 +90,8 @@ var aim_snapshot_tick := -1
 var _exposure_tick := -1
 var health := MAX_HEALTH
 var max_health := MAX_HEALTH
+var _hit_serial := 0
+var _hit_feedback: Node
 var weapon_blood := 0.0
 var alive := true
 ## The arena run this body is fighting, when one is on (`RoguelitePlayer`). Null
@@ -183,6 +187,7 @@ var air := AirJump.new()
 # copies), never also on the independent reliable action channel.
 var _next_jump := AirJump.Edge.NONE
 var _flight_epoch := 0
+var _jump_fx_word := -1
 var _last_contact_position := Vector3.INF
 var _support := KinematicCollision3D.new()
 var _ack_air := 0
@@ -701,6 +706,7 @@ func crawl_step(point: Vector3, speed: float, delta: float) -> void:
 ## clock and a lethal blow all land here, so a body that dies is a body that died
 ## the same way whatever put it down.
 func _die(source_id: int, severed := Vector3.ZERO, damage := 0.0) -> void:
+	HitFeedback.stop(self)
 	health = 0.0
 	_reset_flight()
 	alive = false
@@ -856,7 +862,8 @@ func note_attacker(attacker: Node3D) -> void:
 	if is_instance_valid(attacker) and attacker != self:
 		struck_by.emit(attacker)
 
-func receive_melee(amount: float, source_id: int, attacker_position: Vector3, headshot: bool = false) -> int:
+func receive_melee(amount: float, source_id: int, attacker_position: Vector3, headshot: bool = false,
+		react: bool = true) -> int:
 	DamageNumbers.begin_hit(self)
 	# The note is this blow's alone: it is spent here whether the blow lands, is
 	# turned, or never resolves at all, so it can never reach a later hit.
@@ -896,7 +903,7 @@ func receive_melee(amount: float, source_id: int, attacker_position: Vector3, he
 			# swing continues. A turned blow rolls no stagger, blunt or not.
 			take_damage(amount * Combat.WEAK_BLOCK_DAMAGE_SCALE,source_id,headshot,false,strike)
 		return outcome
-	take_damage(amount,source_id,headshot,true,strike)
+	take_damage(amount,source_id,headshot,react,strike)
 	return Combat.DEFENSE_NONE
 
 func clash_bounce(direction: Vector3) -> void:
@@ -1303,7 +1310,9 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 	# whether this hit leaves the body standing, drops it DOWNED or kills it.
 	# Nothing here re-derives the threshold.
 	var outcome: Dictionary = DownedRules.resolve(health, max_health, applied)
+	var before := health
 	health = maxf(0.0, float(outcome.health))
+	HitFeedback.paid(self, before, health, rig)
 	DamageNumbers.spawn(self, get_aim_position(), applied, is_local, headshot, "DOWN" if health <= 0.0 else "")
 	BloodFx.wound(self,rig,get_aim_position(),applied,headshot,health <= 0,1.0)
 	if react:
@@ -1755,6 +1764,7 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 	if launching:
 		if not air.grounded and not replay:
 			rig.relaunch_air_pose()
+			JumpEnergy.spawn(get_parent() as Node3D, rig.global_position)
 		velocity.y = air.launch()
 	elif roll.takeoff_pending and air.grounded:
 		velocity.y = AirJump.ROLL_LIFT
@@ -2184,6 +2194,7 @@ func gear_bits() -> int:
 static func gear_bits_for(rig) -> int:
 	# Bits 0..10 keep the original off-hand, staff, focus and shield layout.
 	# Bits 11..12 preserve the main knife model; old packets select iron (0).
+	# Bits 13..14 complete the off-hand index; bit 15 identifies a dual main dagger.
 	var bits := 0
 	if rig.off_weapon_active:
 		bits |= 1
@@ -2200,6 +2211,8 @@ static func gear_bits_for(rig) -> int:
 	bits |= (int(rig.focus_index) & 1) << 8
 	bits |= (int(rig.shield_variant) & 3) << 9
 	bits |= (int(rig.dagger_index) & 3) << 11
+	bits |= (int(rig.off_weapon_index) & 6) << 12
+	bits |= int(rig.main_hand_kind == "dagger") << 15
 	return bits
 
 ## The named snapshot is the gameplay API. A datagram carries those same
@@ -2208,7 +2221,7 @@ static func gear_bits_for(rig) -> int:
 const BODY_WIRE_KEYS := ["slot", "peer", "position", "velocity", "health", "maxh",
 	"ward", "alive", "bow", "armor", "sword", "weapon", "gear", "weapon_blood",
 	"stamina", "ability", "animation", "progress", "movement", "aim", "grounded",
-	"cover", "air", "wi", "ack", "sever"]
+	"cover", "air", "wi", "ack", "sever", "hit"]
 
 func pack_body_snapshot() -> Array:
 	var flight: Variant = null
@@ -2226,7 +2239,8 @@ func pack_body_snapshot() -> Array:
 		rig.pack_animation_state(rig.get_animation_state()), combat.attack_progress, combat.movement_mode,
 		combat.aim_point, is_on_floor(), cover.pack_snapshot(), flight,
 		_ward_style if ward_seconds > 0.0 and _ward_style != 0 else null, ack,
-		Vector4(_sever.x, _sever.y, _sever.z, 1.0) if not alive and _sever != Vector3.ZERO else null]
+		Vector4(_sever.x, _sever.y, _sever.z, 1.0) if not alive and _sever != Vector3.ZERO else null,
+		_hit_serial]
 
 static func unpack_body_snapshot(packed: Array) -> Dictionary:
 	if packed.size() != BODY_WIRE_KEYS.size():
@@ -2273,6 +2287,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	# Select the pose path with this snapshot's stance, then place any hits
 	# and deaths at that pose rather than at the body's previous location.
 	_ingest_pose(state,tick,actors,replaced)
+	_observe_jump_energy(state, not had_pose or replaced)
 	_received_pose = true
 	max_health = float(state.get("maxh",max_health))
 	ward_seconds = float(state.get("ward",ward_seconds))
@@ -2345,6 +2360,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	var staff_slot := (gear >> 4) & 1
 	if gear_changed:
 		_gear_bits = gear
+		if str(state.weapon) == "dual":
+			rig.main_hand_kind = "dagger" if (gear & (1 << 15)) != 0 else "sword"
 		var off_active := (gear & 1) != 0
 		var off_kind := "sword" if (gear & 2) != 0 else "dagger"
 		var focus_code := (gear >> 5) & 7
@@ -2357,7 +2374,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		var knife := (gear >> 11) & 3
 		if rig.dagger_index != knife:
 			rig.set_dagger_index(knife)
-		rig.set_off_weapon(off_kind,(gear >> 2) & 1,off_active)
+		rig.set_off_weapon(off_kind, ((gear >> 2) & 1) | ((gear >> 12) & 6), off_active)
 	if rig.weapon != str(state.weapon):
 		rig.set_weapon(str(state.weapon))
 	if rig.shield_equipped != shield_state:
@@ -2389,6 +2406,24 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		# was handed. STAGGER carries the remaining reaction in its time field,
 		# and apply_animation_state() has already turned it into _hit_react.
 		combat.stagger_time = rig._hit_react
+	if not authoritative:
+		HitFeedback.observe(self, int(state.get("hit", _hit_serial)), not had_pose or replaced, rig)
+	if not alive:
+		HitFeedback.stop(self)
+
+func _observe_jump_energy(state: Dictionary, reset: bool) -> void:
+	var word := int(state.get("air", 0))
+	var previous := _jump_fx_word
+	_jump_fx_word = word
+	# Owners already drew the predicted press. A new life/seat is a baseline,
+	# not a takeoff; unchanged snapshots and reconciliation cannot repeat it.
+	if authoritative or predicting or reset or previous < 0 or not alive or downed \
+			or (previous >> 8) != (word >> 8) or (word & 1) != 0:
+		return
+	var spent := (word >> 1) & 7
+	var kick := spent > ((previous >> 1) & 7) and spent < AirJump.UNLANDED
+	if kick:
+		JumpEnergy.spawn(get_parent() as Node3D, rig.global_position)
 
 ## Routes one authoritative pose. A predicting body reconciles against the
 ## acknowledgement; every other body feeds the delay buffer its render reads.

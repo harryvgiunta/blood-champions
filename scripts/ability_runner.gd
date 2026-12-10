@@ -265,8 +265,8 @@ func grant_hand_key() -> Vector4i:
 		main = -1 - int(rig.staff_index)
 	elif rig.weapon == "bow":
 		main = rig.bow_index
-	elif rig.weapon == "dagger":
-		main = rig.dagger_index
+	elif rig.weapon == "dagger" or (rig.weapon == "dual" and rig.get("main_hand_kind") == "dagger"):
+		main = -3 - int(rig.dagger_index)
 	return Vector4i(main, int(rig.shield_variant) if rig.shield_equipped else -1,
 		int(rig.swings_two_handed()), int(AbilityRules.starter_enabled(rig)))
 

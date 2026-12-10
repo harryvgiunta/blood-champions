@@ -10,9 +10,9 @@ const Body = preload("res://scripts/warband/warband_body.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const WARM_TICKS := 150
 const SEED := 982451653
-# Original real gate replay: opening wood, first Rooted, retained Rooted, pit.
+# Seeded replay: opening Forest, two fresh Forest floors, a paid Blood Pit
+# contract, then the Forest boss's single Cave transition.
 const RUN_SEED := 567321788
-const ROLLED := [6, 9, 4, 1]
 const READY_TIMEOUT_US := 30_000_000
 var game
 var director: RunDirector
@@ -104,28 +104,29 @@ func _run() -> void:
 	await _settle()
 	game.town.forge_panel.open("portal")
 	await _measure("start", -1)
-	for biome in ["caves", "caves", "arena"]: # middle gate is the no-rebuild control
+	for biome in ["wilderness", "wilderness", "arena", "caves"]:
 		if failures: break
 		if not director.run_active:
 			_check(false, "Lost run before gate " + biome)
 			break
+		# The measured Cave door must follow a real defeated boss and paid hoard.
+		# Jumping to that encounter is fixture setup, never a measured handoff.
+		if biome == "caves":
+			director.admin_goto_level(10)
 		await _settle()
-		# Fixture fast-forwards combat/reward payment only. Build and choose a
-		# real gate with its own route contract. No _begin_island substitution.
-		director._free_mobs()
-		director.queue_clear()
-		director.wave_active = false
-		director.level_cleared = true
-		director._reveal_gates_if_ready()
-		var serial := -1
-		for prop: Node3D in director._props:
-			if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == biome:
-				serial = int(prop.get_meta("serial"))
-				hero.global_position = prop.global_position + Vector3.RIGHT * 1.5
-				break
-		if serial < 0:
-			_check(false, "No gate to " + biome)
+		_clear_and_claim()
+		if failures: break
+		if biome == "arena":
+			# Blood is a seeded optional combat offer, not an arbitrary destination.
+			for _roll in 64:
+				if _gate_to(biome) != null: break
+				director.admin_stand_gates(true)
+		var gate := _gate_to(biome)
+		if gate == null:
+			_check(false, "No paid gate to " + biome)
 			break
+		var serial := int(gate.get_meta("serial"))
+		hero.global_position = gate.global_position + Vector3.RIGHT * 1.5
 		await _settle()
 		await _measure(biome, serial)
 	if director.run_active and not failures:
@@ -136,13 +137,35 @@ func _run() -> void:
 	await root.get_node("Audio").finish_playback()
 	quit(int(failures != 0))
 
+func _gate_to(biome: String) -> Node3D:
+	for prop in director._props:
+		if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == biome:
+			return prop
+	return null
+
+func _clear_and_claim() -> void:
+	if director.wave_active:
+		# This admin encounter hook damages actual actors, including a boss;
+		# it does not forge a cleared flag or manufacture a route.
+		director.admin_kill_all()
+		director.tick(0.05)
+	_check(director.level_cleared or director.shop_level, "Encounter did not settle")
+	for serial: int in director._owed_chests.keys():
+		var owner := int(director._owed_chests[serial])
+		var actor = director.players[owner].body
+		actor.global_position = director.prop_for_serial(serial).global_position + Vector3.BACK
+		director._open_chest(serial, actor)
+		if not director._offers_for(serial, owner).is_empty():
+			_check(bool(director.choose_draft(owner, serial, 0).ok), "Fixture reward claim failed")
+	_check(director._owed_chests.is_empty() and director._opened.has("chest"), "Rewards still seal measured gate")
+
 func _settle() -> void:
 	for _tick in WARM_TICKS:
 		await physics_frame
 
 func _measure(label: String, serial: int) -> void:
 	var old_stage_id: int = director.stage.get_instance_id() if is_instance_valid(director.stage) else 0
-	var retained := director.biome_id == label and old_stage_id != 0
+	var old_shape := director.stage_variation
 	var old_level := director.level
 	var promised := {}
 	if serial >= 0:
@@ -189,7 +212,7 @@ func _measure(label: String, serial: int) -> void:
 			ready_at = Time.get_ticks_usec()
 			ready_frame = samples.size()
 			tail_tick = tick + WARM_TICKS
-			receipt = _at_readiness(label, old_level, old_stage_id, retained)
+			receipt = _at_readiness(label, old_level, old_stage_id, old_shape)
 			if serial >= 0:
 				_check(not promised.is_empty() and director.active_contract == promised, "Activated the wrong gate contract: " + label)
 			_mark("ready observed")
@@ -233,7 +256,7 @@ func _measure(label: String, serial: int) -> void:
 		"markers_since_call_us": marks, "total_frames": samples.size(), "samples": samples})
 	print("STAGE_TRANSITION ", JSON.stringify(receipt))
 
-func _at_readiness(label: String, old_level: int, old_stage_id: int, retained: bool) -> Dictionary:
+func _at_readiness(label: String, old_level: int, old_stage_id: int, old_shape: int) -> Dictionary:
 	var stage := director.stage as RogueliteStage
 	var level := director.level
 	if label == "wipe":
@@ -242,15 +265,19 @@ func _at_readiness(label: String, old_level: int, old_stage_id: int, retained: b
 			"Wipe didn't restore the original seat and visible town")
 		return {"level": level}
 	var biome := "wilderness" if label == "start" else label
-	if not is_instance_valid(stage) or level != old_level + 1 or level < 1 or level > ROLLED.size():
+	if not is_instance_valid(stage) or level != old_level + 1 or level < 1 or level > RunDirector.FINAL_LEVEL:
 		_check(false, "No completed stage for " + label)
 		return {"level": level}
-	var room: String = stage._cave.room_id if stage.is_chamber() else ""
+	var shape := str(stage.arena_layout.id) if stage.arena_layout != null else "blood_pit"
 	_check(director.run_active and director.wave_active and director.biome_id == biome and stage.biome_id == biome
-		and director.run_seed == RUN_SEED and stage.seed_value == RUN_SEED and stage._variation == 0
-		and stage.stage_index == 0 and stage.get_world_3d() == hero.get_world_3d() and stage.contains(hero.global_position)
-		and room == ("rooted" if biome == "caves" else ""), "Wrong active ground: " + label)
-	_check(retained == (stage.get_instance_id() == old_stage_id), "Unexpected stage replacement: " + label)
+		and director.run_seed == RUN_SEED and stage.seed_value == RUN_SEED
+		and stage._variation == director.stage_variation
+		and stage.stage_index == int((level - 1) / RunDirector.LEVELS_PER_ISLAND)
+		and stage.get_world_3d() == hero.get_world_3d() and stage.contains(hero.global_position)
+		and not shape.is_empty(), "Wrong active ground: " + label)
+	_check(stage.get_instance_id() != old_stage_id, "Every gate must replace its physical stage: " + label)
+	if label == "wilderness":
+		_check(director.stage_variation != old_shape, "Consecutive Forest floors repeated their shape")
 	# A physics catch-up before this boundary can hatch independent blood spawn.
 	# Compare each faction constructor, not the total including those extras.
 	var specs: Array = []
@@ -258,10 +285,11 @@ func _at_readiness(label: String, old_level: int, old_stage_id: int, retained: b
 		if not mob is RunDirector.BloodSpawn:
 			specs.append(director._mob_specs.get(mob.get_instance_id()))
 	var rolled := director._roster.size()
-	_check(rolled == ROLLED[level - 1], "Wrong seeded roster size on floor %d: %d" % [level, rolled])
+	_check(rolled > 0, "Activated stage has no real rolled encounter")
 	if biome == "arena":
 		_check(specs.is_empty() and director._queue == director._roster, "Pit didn't queue its duel")
 	else:
 		_check(specs == director._roster and director._queue.is_empty(), "Incomplete crowd at activation: " + label)
-	return {"level": level, "seed": director.run_seed, "room": room, "rolled": rolled,
-		"live_at_ready": specs.size(), "owed_at_ready": director._queue.size(), "roster": director._roster.duplicate(true)}
+	return {"level": level, "seed": director.run_seed, "shape": shape, "variation": director.stage_variation,
+		"rolled": rolled, "live_at_ready": specs.size(), "owed_at_ready": director._queue.size(),
+		"roster": director._roster.duplicate(true)}

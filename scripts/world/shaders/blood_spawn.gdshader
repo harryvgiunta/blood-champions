@@ -6,11 +6,14 @@ uniform sampler2D hide_paint : source_color, filter_linear_mipmap, repeat_disabl
 uniform sampler2D poses : filter_nearest, repeat_disable;
 uniform mat4 mesh_to_body;
 uniform mat3 normal_to_body;
+uniform float hit_hdr_energy = 3.4;
+uniform float hit_punch = 0.035;
 
-// INSTANCE_CUSTOM = (integer clip ID, normalized phase, sac/gait tag, compression).
+// INSTANCE_CUSTOM = (clip ID + bounded hit tag, phase, sac/gait tag, compression).
 // UV2 identifies a texel within ONE pose, independently of importer reindexing.
 varying vec3 bind_position;
 varying vec3 sac_state; // mask, armed, fuse heat
+varying float hit_white;
 
 vec3 offset_at(ivec2 pixel, int rows, int frame) {
 	vec3 rgb = texelFetch(poses, pixel + ivec2(0, rows * frame), 0).rgb;
@@ -18,7 +21,10 @@ vec3 offset_at(ivec2 pixel, int rows, int frame) {
 }
 
 void vertex() {
-	int clip = int(round(INSTANCE_CUSTOM.x));
+	int clip = int(floor(INSTANCE_CUSTOM.x));
+	float tag_hit = fract(INSTANCE_CUSTOM.x);
+	float hit = max(0.0, (tag_hit - 0.125) * 8.0);
+	hit_white = step(0.0625, tag_hit);
 	float p = clamp(INSTANCE_CUSTOM.y, 0.0, 1.0);
 	int start = 0;
 	int count = 8;
@@ -56,6 +62,8 @@ void vertex() {
 	bind_position = (mesh_to_body * vec4(VERTEX, 1.0)).xyz;
 	float squash = INSTANCE_CUSTOM.w;
 	vec3 shape = vec3(1.0 + 0.14 * squash, 1.0 - 0.34 * squash, 1.0 + 0.14 * squash);
+	// After VAT deformation, never on the physics root or the whole batch.
+	shape *= 1.0 + hit_punch * hit * hit;
 	VERTEX = (bind_position + delta) * shape;
 	NORMAL = normalize((normal_to_body * NORMAL) / shape);
 	if (!OUTPUT_IS_SRGB) {
@@ -92,5 +100,7 @@ void fragment() {
 	EMISSION = sac * armed * gold * mix(0.12, 0.56, lobe) * (1.0 + 1.4 * heat);
 	ROUGHNESS = mix(0.55 + 0.12 * (1.0 - grain), 0.40, sac);
 	SPECULAR = mix(0.30, 0.43, sac);
+	ALBEDO = mix(ALBEDO, vec3(0.0), hit_white);
+	EMISSION = mix(EMISSION, vec3(hit_hdr_energy), hit_white);
 	// Never write ALPHA: COLOR.a is an organ tag, NOT opacity.
 }

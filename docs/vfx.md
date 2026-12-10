@@ -1,15 +1,13 @@
 # Ability art, painted textures and proc consequences
 
-Three pipelines, one look. Every key on the bar has a **glyph** on the tile and
-a **signature** in the world; every upgrade's trigger draws a **consequence**
-where it lands. The original glyphs and proc sheets are separate from the
-school-specific geometry, pigments and animation that make a performed ability
-read from the shoulder camera.
-
-The performed art uses original procedural geometry. Each skill's skeleton and
-effects are authored against the same brief and cue clock. The shipped Ranger
-GLB supplies the bind rig and source motions; the new clips are a separate
-AnimationLibrary. Rebuilding them does not overwrite the source GLB.
+Every key has a **glyph** on the bar and a **signature** in the world. Player
+abilities use their selected `ActionInk` pages, `PlayerFlightRibbon` trails, and
+bespoke baked school sculptures (`assets/vfx/cast_meshes.res` +
+`assets/vfx/action_ink.res`), while enemy rites, hostile clones and upgrade
+consequences share Blender-authored solid meshes (`mesh_vfx.gd`), crisp noise
+erosion and three-stop HDR colour ramps. The Ranger's separate performance
+AnimationLibrary still owns the gesture; rebuilding spell art does not overwrite
+the character GLB.
 
 ## 1. The icons
 
@@ -55,38 +53,27 @@ new script). Adding art outside the editor needs one import pass -
 `.runtime/godot/Godot_v4.7.2-stable_win64_console.exe --headless --editor --quit --path .`
 - before `AbilityRules.icon_texture` answers a texture.
 
-## 2. The painted effects textures
+## 2. Shared stylized mesh foundation
 
-`tools/fx_textures.py` writes `assets/vfx/` and its manifest.
+`mesh_vfx.gd` composes five synchronized layers: a 65 ms star flash, a thick
+churning core, a continuous extrusion or ground shockwave, fast GPU shards,
+and a 200 ms floor-light burst. Heavy supported impacts also leave a brief
+ground rune. Projectiles punch through `0 → 1.15 → 1`; decay uses hard noise
+erosion, not a whole-volume alpha fade. Cast, contact and damage remain separate.
 
-| File | Size | What it is |
-| --- | --- | --- |
-| `flame_8x1.png` | 1024x128 | 8-frame fire plume, white-hot base |
-| `smoke_8x1.png` | 1024x128 | 8-frame rolling smoke |
-| `spark_4x4.png` | 256x256 | 16 tiles: ember, glint, ash flake, chip |
-| `crescent.png` | 512x256 | tapered blade crescent with a hot core |
-| `glint.png` | 512x256 | upright swing streak |
-| `shock_ring.png` | 512x512 | force ring with a wobbled rim |
-| `rune_ring.png` | 512x512 | ward circle with painted runes |
-| `splat.png` | 256x256 | blood splat with satellite drops |
+| Shared shader | Surface and controls |
+| --- | --- |
+| `vfx_erode_volume.gdshader` | Solid imported cores; periodic 3D NORMAL displacement, scrolling UV noise, Fresnel rim, white-hot/saturated/dark ramp and `dissolve_progress`. |
+| `vfx_ribbon_trail.gdshader` | A closed six-sided Blender extrusion follows up to 16 solved path samples. Thick head, pointed tail, scrolling streaks; never camera-facing quads or dotted gaps. |
+| `vfx_shockwave_ring.gdshader` | Ground-parallel rings, crisp radial boundaries and end erosion; terrain-fitted rings retain their authored radius. |
+| `vfx_hit_flash.gdshader` | A 50 ms HDR-white target overlay, coupled only to paid HP damage, with a shader-local punch. Full blocks, dodges and ward-only absorption do not flash health. |
 
-`scripts/vfx_library.gd` is the only loader: cached textures, flipbook
-particles, atlas particles and one-quad decals, all null-safe (a build without
-the sheets falls back to a dot rather than erroring, which is why the regression
-asserts the sheets exist, their sizes, and that the flipbooks are actually
-wired).
+`python tools/prepare_vfx_noise.py` produces the deterministic 128×128 periodic
+RGBA noise texture and validation metadata. Import as linear data with mipmaps.
+Both Forest and Cave environments retain restrained bloom; the foundation
+regression measures the halo and unchanged distant background on a real renderer.
 
-- **Flipbooks** animate through `StandardMaterial3D.particles_anim_h_frames` and
-  the emitter's `anim_speed_*`, so one sheet serves every size of flame.
-- **Atlas particles** set `particles_anim_*` to 4x4 with a random
-  `anim_offset`, so a single burst carries embers, glints, ash and chips at once.
-  Each sheet shares one unit quad and material. Size, tint and colour ramp
-  belong to the emitter; a larger blast doesn't upload another quad.
-- **Smoke mixes; fire and sparks add.** Smoke that added light would look like
-  fog lit from inside.
-- The imports keep **mipmaps on** and `detect_3d/compress_to=0`: a flipbook
-  quad is seen at every distance, and block compression eats the soft edges.
-
+The old painted flipbook sheets are not used by spell cores or proc particles.
 Combat stains are separate from the particle sheets. `assets/vfx/blood/` holds
 the three ground splats, three cloth soaks, death pool and footprint that used
 to be rasterized on world entry. Rebuild the original seeded images with
@@ -101,10 +88,9 @@ before a skill uses them. Play and Join remain cancelable. Warming uses no comba
 actors, sounds, damage or RNG. Headless and direct-world launches skip the title
 pass. `tools/cast_hitch.py` measures the actual immediate-Play path.
 
-Static spell and weapon-effect vertices are in `assets/vfx/cast_meshes.res`.
-When a sculpture changes, regenerate it with `Godot --headless --path . --script
-res://tools/bake_cast_meshes.gd`. The corresponding soft-dot and noise sheets use
-`tools/bake_cast_sprites.gd`. Animation clocks and solved contacts are still live.
+Enemy, elite and proc geometry comes from `assets/vfx/enemy_meshes/*.glb`.
+Player abilities load their baked geometry from `assets/vfx/action_ink.res` and
+`assets/vfx/cast_meshes.res` (rebuilt via `tools/bake_cast_meshes.gd`).
 After changing a garment, bind skeleton or fitted skin, regenerate its hit-surface
 data with `tools/bake_blood_profiles.gd` (the same headless invocation).
 
@@ -129,6 +115,11 @@ data with `tools/bake_blood_profiles.gd` (the same headless invocation).
   writer, and tie cleanup to either the effect's clock or the object carrying
   it. Effects may follow a cast clock; they must never advance it.
 
+Air jumps leave a small grey energy cloud beneath the feet; the initial jump
+from the ground does not. The cloud stays at the airborne takeoff point and
+dissipates in under half a second. Holding Space or pressing it without an
+available air jump does not produce another cloud.
+
 Wide Sweep plays one planted two-hand pass through its existing 0.38 s contact,
 not a retimed double slash. The iron javelin has separate forehand, backhand
 and overhand strokes: `python tools/prepare_wide_sweep.py` bakes all four actions at 60 Hz
@@ -148,7 +139,6 @@ uses its longer hilt. The caller owns the strike window and samples the steel.
 
    ```sh
    Godot --headless --path . --script res://tools/bake_action_performances.gd -- --report
-   Godot --headless --path . --script res://tools/bake_performance_ink.gd
    ```
 
    The first command fits the keyed limbs to the 65-joint skeleton at 60 Hz,
@@ -156,14 +146,13 @@ uses its longer hilt. The caller owns the strike window and samples the steel.
    manual playback at authored landmarks. `--report` records metres and angles
    in `.runtime/action_performances.json`. A boot solve does not move the capsule;
    damage and the registry's physical travel remain authoritative.
-3. The seven `*_ink.gd` recipes sculpt events in physical metres. Each event
-   has a socket, lifetime and motion. Ribbons, chipped solids, sparks and smoke
-   share one indexed draw per page in `assets/vfx/action_ink.res`; it is loaded
-   before play, not tessellated on the strike. `action_socket.gd` samples the
-   real grip, rim, muzzle or an equivalent signed pose. A supported accent
-   samples terrain. A confirmed hit may dress its target, never the reverse.
-   Charge's foot plants and brake use achieved travel; a blink never bridges two
-   positions. A stagger retires the windup. There is no universal boot decal.
+3. Rebuild the Blender stock with the command in section 6 before integrating a
+   new effect. `mesh_ability_vfx.gd` maps real catalog cues onto shared compositions;
+   `action_socket.gd` resolves the fitted grip, rim, muzzle or signed pose. Each
+   cast receives private animated materials over immutable imported meshes.
+   Supported accents require actual terrain; confirmed hits dress their real
+   contact. Charge's foot plants and brake use achieved travel, a blink never
+   bridges two positions, and interruption retires the gather without a release.
 
 `Archer` plays `performance/<id>` on the same manual AnimationPlayer that drives
 the kit. The fitted sword, shield and cloth follow those joints; the bow solve
@@ -226,13 +215,15 @@ the base patterns before run upgrades:
 
 `WarbandAbilities._fire_arrows` and `RangerClone._cast_arrows` put the **catalog
 ID** and pattern index on each shaft before adding it to the scene. Twin Nock
-has two silver/cyan wakes and a different shoulder roll from Triple Volley's
-gold fan. A split, extra nock or recast on a skill carries that skill's ID; an ordinary shot
-from `RunDirector.fire` still has no skill ID. The shaft mesh comes from
-`Bow.create_arrow_visual()`, not an imported model. The credited EverHeat
-asset at release is the **sound** (`assets/audio/LICENSE.txt`), not flight art.
+alternates gold and white; Triple Volley uses a green fan. A split, extra nock
+or recast retains that skill's identity. Ordinary shots still carry the physical
+shaft from `Bow.create_arrow_visual()` without a skill tracer. The credited
+EverHeat release asset is the **sound**, not flight art.
 
-The authored tip travels with the actual visible shaft. A bounded, camera-facing history strip carries the spent air behind it; redirects trim it to the current leg. Ordinary bow shots have no skill tracer. A paid simultaneous Barrage release opens one composite muzzle, not six overlapping flashes.
+Skill arrows carry a pointed Blender core, mesh accents and a continuous
+six-sided trail attached to the actual displayed tip. Redirects cut the old
+path; simultaneous Barrage releases share one muzzle. Contact receipts reproduce
+both friendly and hostile impacts exactly once, even after the shaft retires.
 
 On a guest, the existing `shaft_fx` launch gives the visual-only copy the
 same ID, index and velocity. A redirect moves that copy; the nock cue and
@@ -248,19 +239,23 @@ Shields and training fixtures retain their own contact and attachment paths.
 
 ### Staff and ward schools
 
-Fireball gathers a slag-crusted sun between the working hands; Cinder Lance
-plunges a thin brand straight downrange. Bone Spear pieces together a harpoon;
-Splinter Bolt instead snaps a brittle bundle. They do not share an emission or
-gesture just because they use the same physics. Gather, performed release,
-interpolated flight, continuing pierce and terminal impact are separate beats.
+Fireball carries a compact mass of molten lobes; Cinder Lance is a narrow needle
+with aligned collars. Bone Spear has an articulated ivory spine and swept barbs;
+Splinter Bolt is a crooked bundle of wood fragments. Grave Bloom opens a petal
+pod, while Orrery Seed carries a gold heart inside tilted violet orbits. Thin
+flight trails leave these silhouettes visible rather than hiding them in the
+same broad glow. Each has its own gather, release and contact motion; a
+continuing pierce does not play the terminal burst.
 A shot goes from the exposed staff head to the reticle. Cover can retract the
-muzzle; a timeout has no hit to dress. Grave Bloom's low fog requires floor-like
+muzzle; a timeout has no hit to dress. Grave Bloom's ground tendrils require floor-like
 terrain. Fire Ray fits its unscaled muzzle and stretched core to the solved ray;
 it cannot paint the maximum-range endpoint as a wall weld.
 
-Persistent wards are children of the wearer's actual visibility token, not
-standalone spell timers. Look for the palm-forward lattice, basalt plates or
-ember cloak; a refresh does not restart the gesture or stack another vest.
+Persistent wards are fitted children of the wearer's actual visibility token,
+not standalone spell timers. Focus uses crossed hoops, Energy Shield open ribs,
+Stone Skin flank plates, and Ember Ward a gorget and articulated arm cuffs.
+Refresh keeps the same surfaces and materials; expiration follows authoritative
+ward time, without another opening flash or stacked vest.
 
 In co-op, the host sends staff presentation beats through the director's
 `staff_fx` event. The guest attaches the gather to the seated ranger, draws
@@ -278,7 +273,7 @@ the cast clock differs. The isolated cue lookbook cannot show flight or hits.
 | Fireball | Palms → scoop → pier | Cupped magma, a single burning projectile and the spray on the struck face. |
 | Cinder Lance | Retract → plunge → wall | One white-hot pointed brand, short welding sparks on contact. |
 | Bone Spear | Ear-level load → cast → impact | Shards lock into a harpoon; the free arm balances the throw. |
-| Grave Bloom | Crooked lift → release → contact | A dark pod with green spores; fog stays off vertical walls. |
+| Grave Bloom | Crooked lift → release → contact | A closed petal pod opens into a flower; ground tendrils stay off walls and unsupported air. |
 | Fire Ray | Wall → open air → interrupt | A continuous white core, no weld in air, one brief remnant on interruption. |
 | Ember Ward | Gather → vest → expiration | Fire follows the palm to the shoulder; the mantle belongs to the wearer. |
 
@@ -295,14 +290,14 @@ that pulses and frees itself) own the art of the upgrade engine's decisions.
 | Effect kind | Art | Notes |
 | --- | --- | --- |
 | `arc` | `arc_blade` | thrown shard, afterimage trail, thrower flare |
-| `nova` | `nova_ring` | painted ring, flat fan of splinters |
+| `nova` | `nova_ring` | solid radial shell and three-dimensional splinters |
 | `chain` | `chain_web` | one forked leader per booked hop, bright return stroke along its channel and a cooling bead at the actual endpoint; no dynamic lights |
-| `bomb` | `bomb_charge` | planted charge, accelerating pulse, detonation |
+| `bomb` | `bomb_charge` | anticipation only; the actual carrier owns one confirmed detonation |
 | `blast` | `blast_front` | pressure front, dome and radial spikes |
 | `splash` | `splash_gout` | droplet arcs and a splat mark |
 | `spike` | `spike_ring` | thorns rising in a ring, staggered |
-| `whirlwind` | `whirl_vortex` | counter-rotating spiral sheets |
-| `shockwave` | `shockwave_arc` | painted crescent wall down the swing line |
+| `whirlwind` | `whirl_vortex` | counter-rotating solid funnels |
+| `shockwave` | `shockwave_arc` | solid crescent front on the committed travel line |
 | `zone` | `zone_field` | `proc_aura.gd`, for exactly the field's duration |
 | `heal` | `heal_motes` | motes rising into the body |
 | `currency` | `gold_glints` | spinning coin chips under gravity |
@@ -318,22 +313,22 @@ row that fired it - whenever exactly one row owns that trigger. `RunDirector._pr
 mixes the kind's base hue with `Mods.RARITY_COLOUR` for that row, so two players
 with different upgrades see different colours from the same hit.
 
-**Host and guest draw the same thing.** The host executes an effect and
-broadcasts `{"t": "fx", "kind", "at", "points", "mod", "radius", "seconds",
-"power"}`; a guest runs the same function with the same numbers and never applies
-damage. Floor art (pools, thorn rings, vortexes, fields) is snapped to the island
-floor on both sides.
+**Host and guest draw the same thing.** Replicas receive committed carrier
+velocity, radius, lifetime and homing corrections, plus explicit contacts and
+terminal positions. A visual timer cannot manufacture a bomb impact. Fields
+belong to their stage, and ground marks use actual support without moving the
+damage centre. Duplicate contacts are rejected; cosmetics never book damage.
 
 ## 5. Verifying it
 
 | Gate | Command |
 | --- | --- |
-| Icons (unique, 256 px), texture set, flipbook wiring, and that every one-shot frees itself | `Godot --headless --path . --script res://tests/ability_fx_regression.gd` |
+| Unique icons, catalog coverage, imported GPU layers and transient cleanup | `Godot --headless --path . --script res://tests/ability_fx_regression.gd` |
 | The bar, the ledger and the consumables | `hotbar_regression`, `ability_upgrades_regression` |
 | The arena's procs, host and guest paths | `roguelite_regression`, `warband_abilities_regression` |
 | Arrow point inside deformed head/body while standing, turning and crouching; mirrored shaft identity, retained life and eviction | `hitbox_regression`, `warband_session_world_unit_regression` |
 | Icons by eye, at 256 and at 26 | `python tools/icon_forge.py --sheet --preview 26` |
-| Textures by eye | `python tools/fx_textures.py --sheet` |
+| Shared shader ramps, real bloom, full erosion, hit flash and continuous trails | `vfx_foundation_regression` on a display |
 | Effects by eye | `tools/ui_theme/capture_fx.gd` renders one frame per effect from a fixed camera; `tools/ui_theme/capture_hud.gd` captures the live HUD |
 | Live gameplay, both lenses | `python tools/spell_rehearsal.py` renders the equipped skills and medicines, including the chosen starter. `--ids twin_nock,crosscut,fault_stamp,needle_rush,splinter_bolt,rim_hook` isolates the six alternatives. |
 
@@ -364,3 +359,78 @@ labelled and silent. The original-speed audio comes from the after take.
 The regression is the contract; the captures are art direction. A green sheet
 does not make a skill readable, which is why both capture scripts live in the
 repository rather than in a scratch folder.
+
+## 6. Reproducible Blender library and enemy coverage
+
+All spell families use the original `assets/vfx/enemy_meshes/*.glb` stock.
+Rebuild it before importing the game:
+
+```sh
+"C:/Program Files/Blender Foundation/Blender 5.1/blender.exe" --background --python-exit-code 1 --python tools/prepare_enemy_vfx.py
+Godot --headless --editor --path . --import
+```
+
+The generator has no downloaded inputs. It checks source geometry and exported
+GLB accessors for finite positions/normals, noncollapsed UV triangles, bounds,
+identity transforms and the 384-triangle ceiling per mesh. The seventeen shapes
+cover crystals, spikes, spiral bolts, fractured orbs, rings, toruses, radial
+shells, funnels, muzzle crowns, splinters, streaks, embers, slash arcs, impact
+domes, flash stars, closed trail tubes and ground runes. Rings lie in XZ;
+projectiles face −Z and sharp flight cores end at the actual collision tip.
+The adjacent manifest records measured bounds, UVs, hashes and Blender version.
+Assets are CC BY-NC-SA 4.0.
+
+### Coverage and visual language
+
+| Enemy route | Archetypes and cues |
+| --- | --- |
+| Watcher casters and spellbows | Fireball's fractured orange coal; Hellfire Breath's gold funnel and sector; Ember Rain's red descending spikes and fixed boundary; Fire Ray's pale spiral core and clipped lane. |
+| Watcher elites/bosses | Sunspokes radial beams, cyan Rime Javelins, green Thorn Stair gaps, falling Comet Steps and violet Lantern Cages. |
+| Demon elites/bosses, including the gargoyle | Cinder Tempest's separated fronts, lime Vitriol Cloud, Slag Causeway steps, violet Black Bells pressure waves and red Kiln Jaws. |
+| Clone elites/bosses | Counterwheels, Returning Falx, Glass March, Scissor Gates and alternating Gambler's Tiles retain their committed routes and safe gaps. |
+| Clone item skills | All seven AI-selectable shape families: six staff projectiles, special-arrow patterns, blade arcs, radial slams and sequential waves. Ordinary arrows and ordinary weapon swings retain their physical art. |
+| Blood Spawn and Maw Matriarch | Crimson inward fuse/rising boundary, shard rupture and dissipating smoke; rose jaw charge, sustained summon and newborn arrival. |
+| Native Cinder practice variants | STEP, SLIDE, LEAP and DIVE carry short ember wakes and grounded completion bursts without changing their movement or attack clocks. |
+
+Native melee devils/forest mobs have no automatic fire kit. Their ranked rites
+are separate. The current clone kit filter selects no hostile buff/ward;
+player wards and procs still use the same shared shader and mesh foundation.
+
+`mesh_vfx_materials.gd` caches immutable imported stock; `mesh_vfx.gd` owns
+composition and bounded GPU process materials. `vfx_palette.gd` preserves
+catalog identity even when several spells share damage simulation. Both factions
+use the same catalog choreography. Boundaries remain visible throughout charge;
+density and glow intensify before release. Contacts come from solved host samples,
+never from a cosmetic timeout or an open beam's maximum-range endpoint.
+
+Particles use one Blender draw pass, 30 Hz GPU simulation and at most 48 slots
+per emitter. Secondary density drops during crowded waves; silhouettes and
+boundaries are retained. At most four spell spill lights share the existing
+ability-light budget, without shadows. One-shots free on `finished`; finite
+compositions also have deadlines for headless or culled simulation.
+Persistent streams belong to their caster, projectile or committed field.
+Interrupting a charge cancels it without a release; co-op contacts are explicit,
+and old/cancelled receipts cannot resurrect a cast.
+
+### Verification and captures
+
+```sh
+python tools/run_tests.py --only enemy_spell_vfx_regression,demon_fire_regression,elite_rites_regression,staff_bolt_flight_regression,blood_spawn_regression,brood_matriarch_regression
+```
+
+The VFX gate checks imported geometry/UVs, all eligible signatures, GPU layer
+ownership, zero-normal contacts, aged/cancelled/duplicate receipts and 24 waves
+of overlapping impacts. The other gates exercise the actual attack owners and
+their damage/replica contracts. With a real display, set
+`IRONWOOD_ENEMY_VFX_PROOF=.runtime/enemy-vfx/forest` and
+`IRONWOOD_ENEMY_VFX_BIOME=wilderness`, then run:
+
+```sh
+Godot --path . --fixed-fps 60 --script res://tests/enemy_spell_vfx_regression.gd
+```
+
+Repeat with biome `cave` and a separate output directory. The same production
+effects are captured through windup, active and impact on the shipped arena
+geometry, terrain materials and biome lighting. The displayed run also observes
+real GPU completion and prints the small horde's wall-clock frame timings.
+

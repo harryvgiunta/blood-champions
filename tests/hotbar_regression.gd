@@ -385,7 +385,7 @@ func _check_cast_prices_and_timers(actor, hud) -> void:
 		and run.engine.events == rolls, "a refused press does not spend, cool down or roll a bonus")
 
 	# Pick the next successful point in the real seeded stream. No probability
-	# assumption in the assertion: six simultaneous barrage cues share that roll.
+	# assumption in the assertion: six sequential barrage cues share that roll.
 	for _attempt in 256:
 		var before: int = run.engine.rng.state
 		if run.ability_recast_roll("bow"):
@@ -402,6 +402,8 @@ func _check_cast_prices_and_timers(actor, hud) -> void:
 	actor.stamina = cost
 	check(bool(runner.activate(0).ok) and is_zero_approx(actor.stamina),
 		"exact affordability accepts and debits the displayed amount")
+	var mid_barrage := 0.85
+	runner.advance(mid_barrage)
 	runner.cue.disconnect(record)
 	check(paid.beats == barrage.cues.size() and paid.first == 1 and paid.recast == 1
 		and paid.split == 1 and run.engine.events == rolls + 1 and not runner.is_first_cue(),
@@ -414,7 +416,7 @@ func _check_cast_prices_and_timers(actor, hud) -> void:
 	check(not refused.ok and "Already using" in str(refused.message)
 		and is_equal_approx(actor.stamina, cost) and run.engine.events == rolls + 1,
 		"even with another cast funded, an active cast cannot restart or spend again")
-	runner.advance(float(barrage.duration))
+	runner.advance(float(barrage.duration) - mid_barrage + 0.01)
 	check(bool(runner.activate(0).ok) and is_zero_approx(actor.stamina),
 		"the same key casts again at the action boundary for the full displayed price")
 	runner.advance(float(barrage.duration))

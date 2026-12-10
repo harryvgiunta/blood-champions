@@ -10,7 +10,10 @@ extends SceneTree
 const Signatures = preload("res://scripts/ability_signatures.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
-const AbilityFx = preload("res://scripts/ability_fx.gd")
+const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
+const Palette = preload("res://scripts/vfx/vfx_palette.gd")
+const ProcProjectile = preload("res://scripts/roguelite/proc_projectile.gd")
+const Fortune = preload("res://scripts/roguelite/fortune_strikes.gd")
 
 const OUT := "res://.runtime/fx_cells"
 ## Which beat to photograph for a skill with several: the one that draws the most.
@@ -22,7 +25,10 @@ const CUE := {
 const PROCS := ["chain_web", "blast_front", "spike_ring", "whirl_vortex",
 	"splash_gout", "nova_ring", "heal_motes", "gold_glints", "level_pillar",
 	"crit_star", "bleed_drip", "zone_field", "double_flash", "kill_pop",
-	"bomb_charge", "shockwave_arc", "arc_blade", "explosion", "shockwave"]
+	"bomb_charge", "shockwave_arc", "arc_blade", "wound_sear", "explosion", "shockwave",
+	"fortune_shaft", "fortune_thrown", "fortune_bone_spear", "fortune_fireball",
+	"fortune_cinder_lance", "fortune_grave_bloom", "fortune_splinter_bolt", "fortune_orrery_seed",
+	"fortune_two_hand", "fortune_dagger", "fortune_unarmed", "fortune_shield", "fortune_one_hand"]
 
 var stage: Node3D
 var camera: Camera3D
@@ -64,6 +70,10 @@ func run() -> void:
 
 func _proc(name: String) -> void:
 	var at := Vector3(0.0, 0.1, -1.2)
+	if name.begins_with("fortune_"):
+		Fortune.draw(stage, name.trim_prefix("fortune_"), Vector3(-1.5, 1.2, 0),
+			Vector3(1.0, 1.4, -1.6), 1)
+		return
 	match name:
 		"chain_web":
 			ProcFx.chain_web(stage, at, [Vector3(1.2, 1.6, -1.0),
@@ -95,17 +105,33 @@ func _proc(name: String) -> void:
 		"kill_pop":
 			ProcFx.kill_pop(stage, at, ProcFx.SPARK, 1.4)
 		"bomb_charge":
-			ProcFx.bomb_charge(stage, at, 2.0, 0.35, ProcFx.BLOOD)
+			var bomb := ProcProjectile.new()
+			bomb.kind = "bomb"
+			bomb.radius = 2.0
+			bomb.delay = 0.35
+			bomb.hit_mask = 0
+			stage.add_child(bomb)
+			bomb.launch(at, Vector3.ZERO, 0.0, 0.0)
 		"shockwave_arc":
 			ProcFx.shockwave_arc(stage, Vector3(0.0, 0.0, 1.4), Vector3.FORWARD,
 				ProcFx.SPARK)
+			var crest := ProcProjectile.new()
+			crest.kind = "wave"
+			crest.visual_only = true
+			crest.radius = 1.4
+			crest.life = 0.42
+			crest.colour = ProcFx.SPARK
+			stage.add_child(crest)
+			crest.launch(Vector3(0, 0.9, 0.2), Vector3.FORWARD, 18.0, 0.0)
 		"arc_blade":
 			ProcFx.arc_blade(stage, Vector3(-1.6, 1.2, 0.4),
 				Vector3(1.4, 1.6, -1.6), ProcFx.SPARK)
 		"explosion":
-			AbilityFx.explosion(stage, Vector3(0.0, 1.0, -1.0), 2.4)
+			Fx.impact(stage, Vector3(0.0, 1.0, -1.0), Palette.colour("fireball"), 2.4)
 		"shockwave":
-			AbilityFx.ground_shockwave(stage, Vector3(0.0, 0.0, -0.8), 3.0)
+			ProcFx.blast_front(stage, Vector3(0.0, 0.0, -0.8), 3.0, Palette.colour("ground_breaker"))
+		"wound_sear":
+			ProcFx.wound_sear(stage, at, ProcFx.BLOOD)
 
 
 func _build() -> void:
@@ -119,6 +145,9 @@ func _build() -> void:
 	environment.ambient_light_color = Color(0.42, 0.47, 0.54)
 	environment.ambient_light_energy = 0.45
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.glow_enabled = true
+	environment.glow_intensity = 0.35
+	environment.glow_hdr_threshold = 0.95
 	env.environment = environment
 	stage.add_child(env)
 	var sun := DirectionalLight3D.new()
@@ -135,6 +164,14 @@ func _build() -> void:
 	stone.roughness = 1.0
 	plane.material = stone
 	stage.add_child(ground)
+	var floor_body := StaticBody3D.new()
+	var floor_shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(30.0, 0.2, 30.0)
+	floor_shape.shape = box
+	floor_shape.position.y = -0.1
+	floor_body.add_child(floor_shape)
+	stage.add_child(floor_body)
 	# A standing post where a body would be: it is not the rig (the rig has no
 	# skeleton here) but it gives the eye the body's height, so an effect at chest
 	# height can be judged as chest height.
@@ -167,8 +204,8 @@ func _lens_reset() -> void:
 ## One frame, then enough clock for the effect to finish and free itself before
 ## the next one is spawned in the same place.
 func _snap(slug: String) -> void:
-	await create_timer(0.16).timeout
-	await process_frame
+	await create_timer(0.40 if slug == "proc_bomb_charge" else 0.10 if slug.begins_with("proc_fortune_") else 0.16).timeout
+	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	image.save_png("%s/%s.png" % [OUT, slug])
 	print("FX_CELL ", slug)

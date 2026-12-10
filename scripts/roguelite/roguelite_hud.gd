@@ -44,6 +44,7 @@ var _trial_label: Label
 var _mods: RichTextLabel
 var _downed_label: Label
 var _recap: PanelContainer
+var _recap_title: Label
 var _recap_floor: Label
 var _recap_record: Label
 var _recap_kills: Label
@@ -333,7 +334,7 @@ func _refresh_level() -> void:
 		_last_stop = stop
 		_last_trial = trial
 		_last_double = doubled
-		_wave_label.text = "ISLAND %02d   /   FLOOR %02d" % [island, level]
+		_wave_label.text = "%s   /   FLOOR %02d / 20" % ["FOREST" if island == 1 else "CAVE", level]
 		var tags := PackedStringArray()
 		if not stop.is_empty():
 			tags.append(stop)
@@ -430,8 +431,8 @@ func _build_recap() -> void:
 	page.add_theme_constant_override("separation", 5)
 	_recap.add_child(page)
 	_ledger_label(page, 15, BRASS, "HEARTHSTEAD     /     RUN LEDGER")
-	var title := _ledger_label(page, 35, Ledger.BONE, "The band has fallen")
-	title.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	_recap_title = _ledger_label(page, 35, Ledger.BONE, "The band has fallen")
+	_recap_title.add_theme_font_override("font", Ledger.FONT_DISPLAY)
 	_recap_floor = _ledger_label(page, 23, Ledger.BONE)
 	_recap_record = _ledger_label(page, 18, BRASS)
 
@@ -473,6 +474,7 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	if director.is_running():
 		return
 	_refresh() # Retire the combat plate even on a guest between physics ticks.
+	_recap_title.text = "Victory — the Cave is conquered" if receipt.get("reason") == "victory" else "The band has fallen"
 	var reached := int(receipt.level)
 	_recap_floor.text = "Floor %d   ·   %s" % [reached, str(Stage.biome(str(receipt.biome)).name).capitalize()]
 	_recap_record.visible = previous_best >= 0

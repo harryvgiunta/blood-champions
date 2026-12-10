@@ -9,7 +9,7 @@ extends Node3D
 ## the one the biome asked for, lays the promise's sheet in the opening and sets
 ## the lamp that spills out of it.
 ##
-## The sheet is presentation, not geometry: its colour is the biome's promise, so
+## The sheet is presentation, not geometry: its colour is the reward's promise, so
 ## it is a quad the director's payload colours rather than something baked into
 ## an atlas. Nothing here decides where a gate leads.
 
@@ -91,7 +91,7 @@ func setup(biome_id: String, colour: Color) -> void:
 	add_child(_light)
 
 
-## The promise's light. A flat fill of the tier's colour reads as a painted
+## The promise's light. A flat fill of the reward's colour reads as a painted
 ## billboard; a hot centre falling away to the jambs reads as a doorway, so the
 ## sheet carries a vignette and its pigment stays dark under the glow.
 func _glow_material(energy: float) -> StandardMaterial3D:

@@ -97,6 +97,8 @@ def main():
     arg.add_argument("--ids", default=env.get(prefix + "IDS", ""), help="comma-separated ability IDs (default: all)")
     arg.add_argument("--views", default=env.get(prefix + "VIEWS", "three_quarter,shoulder"),
                      help="three_quarter, shoulder, or motion (fixed full-body lens, no skill ink; records joint travel)")
+    arg.add_argument("--biome", choices=["arena", "wilderness", "caves"], default=env.get(prefix + "BIOME", "arena"),
+                     help="shipped biome lighting and terrain for the live take")
     arg.add_argument("--out", type=Path, default=Path(env.get(prefix + "OUT") or ROOT / ".runtime/spell_rehearsal"),
                      help="parent for new take folder")
     game = arg.add_mutually_exclusive_group()
@@ -164,7 +166,7 @@ def capture(args, env, prefix, runtime, director, out, ids):
                    XDG_CACHE_HOME=tmp, HOME=tmp, IRONWOOD_MOUSE_CAPTURE="0")
         env.update({prefix + "PROFILE": tmp, prefix + "OUT": str(out), prefix + "IDS": ids,
                     prefix + "VIEWS": args.views, prefix + "UI": str(int(args.ui)),
-                    prefix + "ENERGY": str(int(args.energy_review))})
+                    prefix + "ENERGY": str(int(args.energy_review)), prefix + "BIOME": args.biome})
         project = Path(tmp) if pack else runtime
         # Load the identical external driver on both sides. No working-tree
         # assets, game scripts, or save data can leak into a packaged take.
@@ -176,7 +178,7 @@ def capture(args, env, prefix, runtime, director, out, ids):
             cmd += ["--main-pack", str(pack)]
         cmd += ["--script", str(driver)]
         source = {"driver_sha256": hashlib.sha256(director).hexdigest(), "pack": str(pack) if pack else None,
-                  "project": None if pack else str(runtime), "ids": ids, "energy_review": args.energy_review}
+                  "project": None if pack else str(runtime), "ids": ids, "energy_review": args.energy_review, "biome": args.biome}
         if pack:
             with pack.open("rb") as stream:
                 source["pck_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()

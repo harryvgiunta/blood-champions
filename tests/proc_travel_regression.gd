@@ -5,6 +5,7 @@ extends SceneTree
 const Shot = preload("res://scripts/roguelite/proc_projectile.gd")
 const Mob = preload("res://scripts/roguelite/blood_spawn.gd")
 const PAID := 12.0
+const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const SOURCE := 7
 var failures := 0
 var checks := 0
@@ -79,6 +80,7 @@ func pass_lane(kind: String, dt: float, pierce: int, guest := false, initial := 
 	var height := 0.9 if kind == "wave" else 1.1
 	var speed := 18.0 if kind == "wave" else 20.0
 	shot.launch(lane.to_global(Vector3.UP * height), Vector3.RIGHT, speed, PAID)
+	var footprint := shot._visual.scale
 	var monotone := true
 	for i in 200:
 		if shot.is_queued_for_deletion(): break
@@ -95,6 +97,8 @@ func pass_lane(kind: String, dt: float, pierce: int, guest := false, initial := 
 	check(far.health == far.max_health and source.health == source.max_health,
 		detail + " must spare the shooter and the body protruding through cover")
 	check(shot.is_queued_for_deletion() and monotone, detail + " finite forward-only travel")
+	if kind == "wave":
+		check(shot._visual.scale.is_equal_approx(footprint), detail + " crest never widens beyond its booked sweep")
 	if guest:
 		check(is_equal_approx(shot.position.x, speed * shot.life), detail + " replica flies its life past the wall")
 	elif initial:
@@ -113,5 +117,60 @@ func run() -> void:
 	await pass_lane("splinter", 0.48, 0)
 	await pass_lane("splinter", 0.48, 0, false, true)
 	await pass_lane("wave", 0.48, 0, true)
+	await bomb_ownership()
 	print("PROC_TRAVEL_REGRESSION checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)
+
+
+func bomb_ownership() -> void:
+	var lane := Node3D.new()
+	lane.position = Vector3(20, 11, -8)
+	root.add_child(lane)
+	var floor_body := solid(lane, Vector3(0, -0.5, 0), Vector3(14, 1, 7))
+	floor_body.rotation.z = 0.2
+	await physics_frame
+	await physics_frame
+	var contacts: Array[Vector3] = []
+	var bomb := Shot.new()
+	bomb.kind = "bomb"
+	bomb.delay = 0.2
+	bomb.radius = 2.0
+	bomb.hit_mask = 0
+	lane.add_child(bomb)
+	bomb.set_physics_process(false)
+	bomb.detonated.connect(func(at: Vector3, _reach: float) -> void: contacts.append(at))
+	var booked := lane.global_position + Vector3.UP
+	bomb.launch(booked, Vector3.ZERO, 0.0, 0.0)
+	bomb._physics_process(0.19)
+	check(contacts.is_empty(), "bomb warning cannot authorize an early detonation")
+	bomb._physics_process(0.02)
+	bomb._detonate()
+	check(contacts == [booked] and bomb.is_queued_for_deletion(), "one bomb booking owns exactly one detonation at its world point")
+	var blast: Fx.Assembly
+	for child in lane.get_children():
+		if child is Fx.Assembly and child.name == "ProcBlastFront": blast = child
+	check(blast != null and blast.global_position.is_equal_approx(booked),
+		"bomb volume stays at its actual booking, not the floor sample")
+	if blast != null:
+		var normal := floor_body.global_basis.y
+		var plane := floor_body.global_position + normal * 0.5
+		check(blast.mark != null and blast.mark.global_basis.y.normalized().dot(normal) > 0.999
+			and is_equal_approx((blast.mark.global_position - plane).dot(normal), 0.035),
+			"heavy bomb mark sits on actual sloped support above a lifted stage")
+	var guest := Shot.new()
+	guest.kind = "bomb"
+	guest.visual_only = true
+	guest.delay = 0.1
+	guest.life = 0.2
+	lane.add_child(guest)
+	guest.set_physics_process(false)
+	guest.detonated.connect(func(at: Vector3, _reach: float) -> void: contacts.append(at))
+	guest.launch(booked, Vector3.ZERO, 0.0, 0.0)
+	var effects := get_node_count_in_group(Fx.EFFECTS)
+	guest._physics_process(0.3)
+	check(contacts.size() == 1 and get_node_count_in_group(Fx.EFFECTS) == effects,
+		"replica expiry cannot synthesize a blast or contact receipt")
+	var charge_ref: WeakRef = weakref(guest._visual)
+	lane.free()
+	check(charge_ref.get_ref() == null, "scene teardown cancels charge and persistent accents")
+	await process_frame

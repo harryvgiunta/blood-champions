@@ -7,6 +7,10 @@ const NativeVisual = preload("res://scripts/roguelite/wildkin_visual.gd")
 const CinderVisual = preload("res://scripts/roguelite/cinder_pack_visual.gd")
 const Arrow = preload("res://scripts/arrow.gd")
 const Step = preload("res://scripts/dodge_step.gd")
+const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
+const Stock = preload("res://scripts/vfx/mesh_vfx_materials.gd")
+const Palette = preload("res://scripts/vfx/vfx_palette.gd")
+const Ribbon = preload("res://scripts/vfx/flight_ribbon.gd")
 const CINDER_ARMS := {
 	"claw": ["", 8.0, 1.8], "dagger": ["dagger_iron", 6.0, 1.6],
 	"sword": ["sword_short", 11.0, 2.0], "bow": ["bow_recurve", 7.0, 16.0],
@@ -34,6 +38,57 @@ var _maneuver_line := Vector3.ZERO
 var _maneuver_time := 0.0
 var _maneuver_wait := 0.0
 var _leap_attack := false
+var _maneuver_fx: Node3D
+var _drawn_move := ""
+var _maneuver_wake: Ribbon.Streak
+var _wake_age := 0.0
+
+
+func _process(delta: float) -> void:
+	super(delta)
+	_present_maneuver()
+	if is_instance_valid(_maneuver_wake):
+		_wake_age += delta
+		_maneuver_wake.sample(_maneuver_fx.global_position, _wake_age)
+
+
+## Read the same movement state on authority and snapshot copies. These
+## embers neither move the body nor grant a hit or a new warning delay.
+func _present_maneuver() -> void:
+	if mob_id != "cinder_devil": return
+	var next := state if alive and not culled and not stale and state in CINDER_MOVES else ""
+	if next == _drawn_move: return
+	var previous := _drawn_move
+	_drawn_move = next
+	Fx.retire(_maneuver_fx)
+	_maneuver_wake = null
+	_maneuver_fx = null
+	if next.is_empty():
+		if not previous.is_empty() and alive and not culled and not stale and state in ["WINDUP", "CIRCLE"]:
+			Fx.impact(get_parent(), global_position, Palette.colour("cinder_lance"), 0.7 if previous in ["LEAP", "DIVE"] else 0.35, Vector3.UP, true)
+		return
+	_maneuver_fx = Node3D.new()
+	_maneuver_fx.name = "CinderManeuverVfx"
+	add_child(_maneuver_fx)
+	_maneuver_fx.position.y = 0.25 if next in ["STEP", "SLIDE"] else 0.65
+	var colour := Palette.colour("cinder_lance")
+	Fx.cast(_maneuver_fx, _maneuver_fx.global_position, _maneuver_line, colour)
+	var core := Stock.node(_maneuver_fx, "muzzle_burst" if next == "DIVE" else "warped_torus", Stock.material(colour), "ManeuverCore")
+	core.scale = Vector3.ONE * (0.25 if next == "STEP" else 0.38)
+	(core.material_override as ShaderMaterial).set_shader_parameter(&"spin", 5.0)
+	var opening := core.create_tween()
+	opening.tween_property(core.material_override, "shader_parameter/scale_punch", 1.15, 0.035).from(0.0).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	opening.tween_property(core.material_override, "shader_parameter/scale_punch", 1.0, 0.075).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	_maneuver_wake = Ribbon.Streak.new()
+	_maneuver_wake.install(Stock.mesh("trail_tube"), Stock.material(colour, Stock.TRAIL))
+	_maneuver_fx.add_child(_maneuver_wake)
+	_maneuver_wake.open(colour, colour, Ribbon.Style.SPELL, 0, "fireball")
+	_wake_age = 0.0
+	_maneuver_wake.sample(_maneuver_fx.global_position, _wake_age)
+	Fx.particles(_maneuver_fx, "elongated_streak", colour, {"amount": 10,
+		"life": 0.25, "size": 0.24, "speed": 0.6, "direction": Vector3.BACK, "spread": 24.0, "one_shot": false})
+	Fx.particles(_maneuver_fx, "diamond_ember", colour, {"amount": 6,
+		"life": 0.42, "size": 0.07, "speed": 0.4, "direction": Vector3.UP, "one_shot": false})
 
 
 func configure(spec: Dictionary) -> void:

@@ -1,10 +1,6 @@
 extends "res://scripts/roguelite/elites/elite_rite.gd"
 ## Commit the diagrams once, on the terrain the cast was made on. A track's
 ## knots and clock drive its preview, moving mesh and swept damage alike.
-const Atelier := preload("res://scripts/vfx/atelier.gd")
-const Art := preload("res://scripts/roguelite/elites/mirror_rites_art.gd")
-const SILVERING := preload("res://scripts/roguelite/elites/mirror_rites.gdshader")
-const AIR := preload("res://scripts/roguelite/elites/mirror_rites_air.gdshader")
 const BOOK := {
 	"counterwheels": {"label": "Counterwheels", "windup": 1.05, "duration": 1.96, "range": 20.0},
 	"returning_falx": {"label": "Returning Falx", "windup": 1.15, "duration": 2.66, "range": 18.0},
@@ -33,6 +29,10 @@ class Track:
 	var heading := Vector3.FORWARD
 	var art_frame := Basis.IDENTITY
 	var art_key := 0.0
+	var stream: Node3D
+	var route: MultiMesh
+	var route_times := PackedFloat32Array()
+	var contact_normal := Vector3.ZERO
 
 	func segment(t: float) -> int:
 		return clampi(times.bsearch(t) - 1, 0, times.size() - 2)
@@ -44,14 +44,13 @@ class Pane:
 	var foot: Vector3
 	var slope: Vector2
 	var group: int
+	var stream: Node3D
 
 var _tracks: Array[Track] = []
 var _panes: Array[Pane] = []
 var _pane_paints: Array[ShaderMaterial] = []
-var _route_paint: ShaderMaterial
 var _piece_paint: ShaderMaterial
 var _pieces: MultiMesh
-var _vapour: MultiMesh
 var _forward: Vector3
 var _side: Vector3
 var _reach: float
@@ -75,18 +74,17 @@ func _on_build() -> void:
 	if not _tracks.is_empty():
 		_make_routes()
 		_piece_paint = _paint(0)
-		_pieces = _batch(Art.surface(rite), _piece_paint, _tracks.size(), true)
-		_vapour = _batch(Art.vapour(), _paint(3), _tracks.size(), true)
+		_pieces = _batch(Stock.mesh(Palette.core(rite)), _piece_paint, _tracks.size())
 
 func _on_step(previous: float, now: float) -> void:
 	if not _tracks.is_empty():
-		_draw_tracks(now)
+		_draw_tracks(previous, now)
 		if not mirror and now >= 0.0 and previous < now:
 			var bodies: Array = targets() if rite == "scissor_gates" else []
 			for tr in _tracks:
 				_sweep(tr, maxf(0.0, previous), now, bodies)
 	elif not _panes.is_empty():
-		_draw_tiles(now)
+		_draw_tiles(previous, now)
 		if not mirror and now >= 0.0 and previous < now:
 			for beat in 4:
 				var strike := beat * BEAT
@@ -120,12 +118,15 @@ func _append_knot(tr: Track, goal: Vector3, until: float) -> bool:
 		return false
 	var hit := clip_end(a, goal)
 	var fraction := clampf((hit - a).dot(v) / v.length_squared(), 0.0, 1.0)
+	if fraction < 0.999: tr.contact_normal = _clip_normal
 	if tr.grounded:
 		var edge := v.cross(Vector3.UP).normalized() * tr.radius
 		for sign_edge in [-1.0, 1.0]:
 			var offset := edge * float(sign_edge)
 			var side_hit := clip_end(a + offset, goal + offset)
-			fraction = minf(fraction, clampf((side_hit - (a + offset)).dot(v) / v.length_squared(), 0.0, 1.0))
+			var side_fraction := clampf((side_hit - (a + offset)).dot(v) / v.length_squared(), 0.0, 1.0)
+			if side_fraction < fraction: tr.contact_normal = _clip_normal
+			fraction = minf(fraction, side_fraction)
 	if fraction * v.length() > 0.025:
 		tr.points.append(a + v * fraction)
 		tr.times.append(lerpf(tr.times[-1], until, fraction))
@@ -135,6 +136,7 @@ func _keep(tr: Track) -> void:
 	if tr.points.size() > 1:
 		tr.heading = (tr.points[1] - tr.points[0]).slide(Vector3.UP).normalized()
 		_tracks.append(tr)
+		tr.stream = _stream(tr.points[0])
 
 func _cast_wheels() -> void:
 	var travel := clampf(_reach + 3.0, 9.0, 23.0)
@@ -210,23 +212,13 @@ func _ground_lane(start: Vector3, travel: Vector3, begin: float, seconds: float,
 	_keep(tr)
 
 func _paint(motif: int) -> ShaderMaterial:
-	var paint := ShaderMaterial.new()
-	if motif in [1,3]:
-		paint.shader = AIR
-		paint.set_shader_parameter(&"smoke", motif == 3)
-		paint.set_shader_parameter(&"panel", rite == "scissor_gates")
-	else:
-		paint.shader = SILVERING
-		paint.set_shader_parameter(&"motif", motif)
-		paint.set_shader_parameter(&"march", rite == "glass_march")
-		paint.set_shader_parameter(&"gate", rite == "scissor_gates")
-	paint.set_shader_parameter(&"seconds", age)
+	var paint := Stock.material(_colour)
+	paint.set_shader_parameter(&"mid_hdr", 1.1 if motif == 1 else 1.6)
 	return paint
 
-func _batch(mesh: Mesh, paint: ShaderMaterial, count: int, custom: bool) -> MultiMesh:
+func _batch(mesh: Mesh, paint: ShaderMaterial, count: int) -> MultiMesh:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_custom_data = custom
 	mm.mesh = mesh
 	mm.instance_count = count
 	var node := MultiMeshInstance3D.new()
@@ -238,78 +230,75 @@ func _batch(mesh: Mesh, paint: ShaderMaterial, count: int, custom: bool) -> Mult
 	return mm
 
 func _make_routes() -> void:
-	var pen := Atelier.Pen.new()
 	for tr in _tracks:
-		var p := tr.points.duplicate()
 		tr.art_frame = Basis.looking_at(tr.heading if tr.grounded else _forward, Vector3.UP)
 		tr.art_key = fposmod((tr.points[0]-origin).dot(_side)*0.83+tr.group*0.37,1.0)
-		for i in p.size():
-			p[i] -= origin
-			if tr.grounded: p[i].y -= CHEST.y - 0.065
-		var ink := Art.FOIL if tr.group % 2 == 0 and tr.spin >= 0.0 else Color(1.0, 0.37, 0.47)
 		var panel := rite == "scissor_gates"
 		var width := tr.radius if panel else tr.radius + TORSO_PAD
-		# Split into actual timed chords. Shared mitres seal the strip at
-		# each bend; no chord interpolation across the falx's apex.
-		var last_edge := Vector3.ZERO
-		for i in p.size()-1:
-			# Knot 18 is the falx's shared hook. A throw clipped before it
-			# shows only the outbound silver; do not split a shortened path in half.
-			if rite == "returning_falx":
-				ink = Art.FOIL if i < 18 else Color(1.0, 0.37, 0.47)
-			var along := (p[i+1] - p[i]).slide(Vector3.UP).normalized()
-			var edge := Vector3.UP.cross(along) * width
-			if i == 0: last_edge = edge
-			var next_edge := edge
-			if i+2 < p.size():
-				var following := (p[i+2]-p[i+1]).slide(Vector3.UP).normalized()
-				next_edge = Vector3.UP.cross((along + following).normalized()) * width
-			# Pen.quad's U runs from its first to second corner.
-			pen.quad(p[i]-last_edge, p[i+1]-next_edge, p[i+1]+next_edge, p[i]+last_edge, ink, Vector2(tr.times[i],tr.times[i+1]))
-			last_edge = next_edge
-			if i == 0:
-				_route_cap(pen, p[i], -along, width, panel, ink, tr.times[i])
-			if i+2 == p.size():
-				_route_cap(pen, p[i+1], along, width, panel, ink, tr.times[i+1])
-	var lines := MeshInstance3D.new()
-	lines.mesh = pen.finish()
-	_route_paint = _paint(1)
-	lines.material_override = _route_paint
-	lines.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(lines)
+		var count := (tr.points.size()-1)*2 + (6 if panel else 16)
+		tr.route = _batch(Stock.mesh("elongated_streak"), _paint(1), count)
+		var points := PackedVector3Array()
+		var edges := PackedVector3Array()
+		for i in tr.points.size():
+			var point := tr.points[i]
+			if tr.grounded: point -= CHEST - Vector3.UP * 0.065
+			points.append(point)
+			var before := tr.points[maxi(0,i-1)]
+			var after := tr.points[mini(tr.points.size()-1,i+1)]
+			edges.append(Vector3.UP.cross((after-before).slide(Vector3.UP).normalized()) * width)
+		# Reverse booked order lets the passed rails retire with visible_instance_count.
+		_route_cap(tr, points[-1], (points[-1]-points[-2]).slide(Vector3.UP).normalized(), width, panel, tr.times[-1])
+		for i in range(points.size()-2,-1,-1):
+			_route_line(tr, points[i]-edges[i], points[i+1]-edges[i+1], tr.times[i+1])
+			_route_line(tr, points[i]+edges[i], points[i+1]+edges[i+1], tr.times[i+1])
+		_route_cap(tr, points[0], (points[0]-points[1]).slide(Vector3.UP).normalized(), width, panel, tr.times[0])
+		tr.route_times.reverse()
 
-func _route_cap(pen: Atelier.Pen, point: Vector3, outward: Vector3, width: float, panel: bool, ink: Color, at: float) -> void:
+func _route_line(tr: Track, a: Vector3, b: Vector3, until: float) -> void:
+	tr.route.set_instance_transform(tr.route_times.size(), Transform3D(_stroke_basis(a,b,0.85), (a+b)*0.5-origin))
+	tr.route_times.append(until)
+
+func _route_cap(tr: Track, point: Vector3, outward: Vector3, width: float, panel: bool, at: float) -> void:
 	var side := outward.cross(Vector3.UP) * width
-	var clock := Vector2(at, at)
 	if panel:
 		var tip := point + outward * PANEL_DEPTH
-		pen.quad(point-side, tip-side, tip+side, point+side, ink, clock)
+		_route_line(tr, point-side, tip-side, at)
+		_route_line(tr, tip-side, tip+side, at)
+		_route_line(tr, tip+side, point+side, at)
 	else:
 		var edge := point + side
-		for i in range(1, 9):
+		for i in range(1,9):
 			var angle := PI * i / 8.0
 			var next := point + side*cos(angle) + outward*(width*sin(angle))
-			pen.tri(point, edge, next, ink, clock)
+			_route_line(tr, edge, next, at)
 			edge = next
 
-func _draw_tracks(t: float) -> void:
-	_route_paint.set_shader_parameter(&"seconds", t)
-	_piece_paint.set_shader_parameter(&"seconds", t)
+func _draw_tracks(previous: float, t: float) -> void:
+	_piece_paint.set_shader_parameter(&"charge_progress", smoothstep(-authored_windup,0.0,t))
 	var n := 0
-	var wisps := 0
 	for tr in _tracks:
 		var end := float(tr.times[-1])
+		tr.route.visible_instance_count = tr.route_times.size() - tr.route_times.bsearch(t - 0.18)
+		_stream_pose(tr.stream, tr.sample(t,tr.segment(t)), t <= end)
+		# Only physical ground carriers settle here; a midair turnaround is not a contact.
+		if tr.grounded:
+			_impact_at(previous, t, end, tr.points[-1] - CHEST, tr.radius)
+		elif not tr.contact_normal.is_zero_approx():
+			_impact_at(previous, t, end, tr.points[-1], tr.radius, false, tr.contact_normal)
 		if t > end + 0.19: continue
 		var i := tr.segment(t)
 		var at := tr.sample(t, i) - origin
 		var start := float(tr.times[0])
 		var local_time := t - start
-		var closing := clampf((t-end)/0.19,0.0,1.0)
+		var closing := smoothstep(0.0, 0.19, t - end)
 		var key := tr.art_key
 		var basis: Basis
 		if tr.grounded:
-			at -= CHEST
-			basis = tr.art_frame
+			var height := (1.45 if rite == "scissor_gates" else 1.8) * lerpf(0.48,1.0,smoothstep(-authored_windup,0.0,local_time))
+			at.y += height * 0.5 - CHEST.y
+			var width := PANEL_HALF * 2.0 / 0.46 if rite == "scissor_gates" else 2.4
+			var depth := PANEL_DEPTH * 2.0 / 0.46 if rite == "scissor_gates" else 1.8
+			basis = tr.art_frame * Basis(Vector3.RIGHT * width, Vector3.BACK * depth, Vector3.DOWN * height)
 		else:
 			# Spin about the lens axle while that axle itself banks and rolls.
 			# Clock the turn even in the launch rest, but never advance the knot.
@@ -320,19 +309,11 @@ func _draw_tracks(t: float) -> void:
 				bank = _hand*(0.48 + 2.65*spin_clock + 0.21*sin(t*4.0))
 			basis = tr.art_frame * Basis(Vector3.FORWARD,bank) * Basis(Vector3.RIGHT,0.26*sin(3.2*t+key*TAU)) * Basis(Vector3.UP,tr.spin*spin_clock+key*TAU)
 			basis = basis.scaled(Vector3.ONE*lerpf(0.60,1.0,smoothstep(-authored_windup,-0.04,local_time)))
-		var charge := smoothstep(-authored_windup,0.0,local_time)
+			basis = basis.scaled_local(Vector3.ONE * (tr.radius if rite == "counterwheels" else 1.6))
+		basis = basis.scaled(Vector3.ONE * maxf(0.01,1.0-closing))
 		_pieces.set_instance_transform(n, Transform3D(basis, at))
-		_pieces.set_instance_custom_data(n, Color(charge,closing,key,float(local_time >= 0.0 and t <= end)))
-		if closing > 0.0:
-			var pivot := at + (Vector3.UP*(0.67 if rite=="scissor_gates" else 0.94) if tr.grounded else Vector3.ZERO)
-			var breadth := tr.radius*(0.42 if rite=="scissor_gates" else 0.99)
-			var size := Vector3(breadth,1.03 if tr.grounded else 0.57,breadth)
-			_vapour.set_instance_transform(wisps, Transform3D(Basis(Vector3.UP,key*TAU).scaled(size),pivot))
-			_vapour.set_instance_custom_data(wisps, Color(0,closing,0,1))
-			wisps += 1
 		n += 1
 	_pieces.visible_instance_count = n
-	_vapour.visible_instance_count = wisps
 
 func _sweep(tr: Track, previous: float, now: float, bodies: Array) -> void:
 	var start := maxf(previous, tr.times[0])
@@ -375,16 +356,20 @@ func _cast_tiles() -> void:
 				groups[pane.group] += 1
 	for group in 2:
 		var paint := _paint(2)
-		paint.set_shader_parameter(&"pips", group+1)
+		paint.set_shader_parameter(&"energy_strength", 0.18)
 		_pane_paints.append(paint)
 		if groups[group] == 0: continue
-		var mm := _batch(Art.surface(rite), paint, groups[group], false)
+		var mm := _batch(Stock.mesh("diamond_ember"), paint, groups[group])
 		var i := 0
 		for pane in _panes:
 			if pane.group != group: continue
 			var x := _side * TILE_RADIUS + Vector3.UP * (TILE_RADIUS*pane.slope.x)
 			var z := -_forward * TILE_RADIUS - Vector3.UP * (TILE_RADIUS*pane.slope.y)
-			mm.set_instance_transform(i, Transform3D(Basis(x, Vector3.UP*TILE_RADIUS, z), pane.foot-origin+Vector3.UP*0.09))
+			mm.set_instance_transform(i, Transform3D(Basis(x * (0.48 / 0.33), Vector3.UP * 0.16, z * (0.48 / 0.5)), pane.foot-origin+Vector3.UP*0.09))
+			var corners := PackedVector3Array([pane.foot+x,pane.foot+z,pane.foot-x,pane.foot-z])
+			for edge in 4:
+				_rail(self, corners[edge]+Vector3.UP*0.07, corners[(edge+1)%4]+Vector3.UP*0.07)
+			pane.stream = _stream(pane.foot + Vector3.UP * 0.12)
 			i += 1
 
 func _lay_pane(at: Vector3, group: int) -> Pane:
@@ -407,27 +392,27 @@ func _lay_pane(at: Vector3, group: int) -> Pane:
 	pane.group = group
 	return pane
 
-func _draw_tiles(t: float) -> void:
+func _draw_tiles(previous: float, t: float) -> void:
 	var closing := smoothstep(3.0*BEAT+HOT, duration, t)
 	for group in _pane_paints.size():
-		var flip := 0.0
 		var heat := 0.0
 		var struck := false
 		for beat in range(group, 4, 2):
 			var dt := t - beat*BEAT
 			struck = struck or (dt >= 0.0 and dt <= HOT)
-			var settle := 1.0 - smoothstep(HOT, HOT+0.22, dt)
-			flip = maxf(flip, smoothstep(-0.31, 0.0, dt) * settle)
 			# The next face catches the light on approach; only the booked
 			# contact window gets the fully silvered striking face.
 			if dt < 0.0 and (beat == 0 or dt >= -BEAT):
 				heat = maxf(heat, 0.24 + 0.76*smoothstep(-0.68, -0.06, dt))
 		var paint := _pane_paints[group]
-		paint.set_shader_parameter(&"flip", flip)
-		paint.set_shader_parameter(&"heat", heat)
-		paint.set_shader_parameter(&"struck", struck)
-		paint.set_shader_parameter(&"dissolve", closing)
-		paint.set_shader_parameter(&"seconds", t)
+		paint.set_shader_parameter(&"charge_progress", 1.0 if struck else heat)
+		paint.set_shader_parameter(&"energy_strength", 1.0 if struck else 0.12 + 0.43*heat)
+		paint.set_shader_parameter(&"dissolve_progress", closing)
+		for pane in _panes:
+			if pane.group != group: continue
+			_stream_pose(pane.stream, pane.foot + Vector3.UP * 0.12, struck or heat > 0.3)
+			for beat in range(group,4,2):
+				_impact_at(previous, t, beat * BEAT, pane.foot, 0.42)
 
 func _strike_tiles(beat: int) -> void:
 	for body: Node3D in targets():

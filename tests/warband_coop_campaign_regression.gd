@@ -876,32 +876,33 @@ func _check_guest_chests(peer: int) -> void:
 	await _wait_until(func(): return reports.has("gates_open"), 4.0)
 	check(_gate_count() == 3 and int(reports.get("gates_open", {}).get("gates", -1)) == 3,
 		"both seats see exactly three new physical doors after the last pick")
-	# Cross through the paid cave gate and then take it again. Fast-forward
-	# only the second clear/payment; both handoffs go through the use request.
+	# Consecutive Forest gates each prepare a new physical floor on both peers.
 	for next_level in [2, 3]:
-		var retained: bool = next_level == 3
-		if retained:
-			run._free_mobs()
-			run.queue_clear()
-			run.wave_active = false
-			run.level_cleared = true
-			run._reveal_gates_if_ready()
+		if next_level == 3:
+			run.admin_kill_all()
+			run.tick(0.05)
+			for serial in run._owed_chests.keys():
+				var owner := int(run._owed_chests[serial])
+				var actor = run.players[owner].body
+				actor.global_position = run.prop_for_serial(serial).global_position + Vector3.BACK
+				run._open_chest(serial, actor)
+				if not run._offers_for(serial, owner).is_empty():
+					run.choose_draft(owner, serial, 0)
 		var previous_stage: int = run.stage.get_instance_id()
 		for prop in run._props:
-			if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == "caves":
+			if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == "wilderness":
 				soul.global_position = prop.global_position + Vector3.RIGHT
 				run.handle_request(1, {"t": "use", "serial": prop.get_meta("serial")})
 				break
-		if not retained: check(run.is_preparing(), "The connected host prepares the chosen cave")
+		check(run.is_preparing(), "The connected host prepares every chosen stage")
 		var crossed := await _wait_until(func(): return not run.is_preparing() and run.level == next_level, 12.0)
-		check(crossed and run.biome_id == "caves" and (run.stage.get_instance_id() == previous_stage) == retained,
-			"Host did not activate the chosen Hollow contract on the correct ground")
+		check(crossed and run.biome_id == "wilderness" and run.stage.get_instance_id() != previous_stage,
+			"Host activates a fresh Forest floor for each contract")
 		if not crossed or not await _check_linked_floor(peer, next_level): return
 	check(reports["linked_floor:1"].stage_id != reports["linked_floor:2"].stage_id and
-		reports["linked_floor:2"].stage_id == reports["linked_floor:3"].stage_id,
-		"The guest must replace the wood but keep its actual chamber on the next floor")
-	# Replay the actual first hint over the reliable link long after it has
-	# been consumed. It cannot open another private wood on the live cave.
+		reports["linked_floor:2"].stage_id != reports["linked_floor:3"].stage_id,
+		"The guest replaces its actual stage on every next floor")
+	# Replay a consumed preparation hint; it cannot reopen old ground.
 	flow.session.send_roguelite_to(peer, first_hint)
 	report.probe.rpc_id(peer, "old_gate_hint")
 	await _wait_until(func(): return reports.has("old_gate_hint"), 4.0)
@@ -926,7 +927,7 @@ func _linked_floor() -> Dictionary:
 	crowd.sort()
 	return {"seed": stage.seed_value, "index": stage.stage_index, "biome": stage.biome_id,
 		"variation": stage._variation, "level": run.level, "field": run.pose_field(),
-		"room": stage._cave.room_id if stage.is_chamber() else "", "crowd": crowd,
+		"room": stage.arena_layout.id if stage.arena_layout != null else "", "crowd": crowd,
 		"contract": run.active_contract.duplicate(true)}
 
 func _check_linked_floor(peer: int, level: int) -> bool:

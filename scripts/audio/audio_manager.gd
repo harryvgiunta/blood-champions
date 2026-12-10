@@ -1,26 +1,24 @@
 extends Node
 ## One audio authority: four buses, two music beds and the one-shot pool.
 ##
-## Music follows the scene. `title.tscn` is the menu theme and every other scene
-## is the warband's soundtrack, so a scene that forgets to start a track is not
-## a silent scene - the manager already knows. A crossfade carries the switch,
-## and a campaign start is allowed to cut the menu off outright and put the score
-## back at zero.
+## Music follows the scene and run state. Every scene opens on the main
+## soundtrack (`main`), while active run floors switch to the combat rotation or
+## the boss theme and drop back to `main` on market/shop floors and when a level
+## clears. A crossfade carries every switch.
 ##
-## The soundtrack is 49 minutes long and its Ogg loop point is a cut, not a
-## composition, so the seam is managed here: when the live bed comes inside
-## `LOOP_FADE_SECONDS` of the end the other bed starts the same stream from zero
-## and takes over, and the last seconds of the score dissolve into its first.
-## Only the menu theme is looped on the stream.
+## None of the full-length tracks loop hard on their Ogg stream, so every track
+## uses the managed seam: when the live bed comes inside `LOOP_FADE_SECONDS` of
+## the end the other bed starts the same stream from zero and crossfades in over
+## those seconds while the outgoing bed is retired.
 ##
 ## Volume lives on the buses, never on the voices. The effects slider owns
 ## both the dry world and the flat UI bus; Reverb returns into SFX. A click
 ## does not go through the combat path even when both share the same slider.
 ##
-## The two streams are big (the soundtrack is a 49 minute master), so a track is
-## loaded when it is wanted and dropped when the other bed takes over. Nothing
-## here touches the display: a headless run keeps every setting, every bus and
-## every event testable with no device to play into.
+## Tracks are warmed in the background on boot and kept resident for the session
+## so transitions between town, combat, relief, market and boss never stall a
+## frame. Nothing here touches the display: a headless run keeps every setting,
+## every bus and every event testable with no device to play into.
 
 const SfxLibraryScript = preload("res://scripts/audio/sfx_library.gd")
 const VoiceLibraryScript = preload("res://scripts/audio/voice_library.gd")
@@ -33,10 +31,19 @@ const BUS_REVERB := "Reverb"
 const DEFAULT_SAVE_PATH := "user://audio_settings.json"
 const SAVE_VERSION := 1
 const MENU_SCENE := "title.tscn"
+const MAIN_TRACK := "main"
+const BOSS_TRACK := "boss"
 const TRACKS := {
-	"menu": "res://assets/audio/music/menu_theme.ogg",
-	"warband": "res://assets/audio/music/warband_soundtrack.ogg",
+	"main": "res://assets/audio/music/main_theme.ogg",
+	"boss": "res://assets/audio/music/boss_theme.ogg",
+	"combat_01": "res://assets/audio/music/combat_01.ogg",
 }
+## Standard fighting tracks rotated across combat floors. Add new entries to
+## `TRACKS` and list their ids here (e.g. "combat_02", "combat_03") to expand
+## the rotation without touching scene or run-director code.
+const COMBAT_ROTATION: Array[String] = [
+	"combat_01",
+]
 const FADE_SECONDS := 1.2
 ## How much of the soundtrack's tail the managed seam crossfades: the live bed
 ## starts the head of the stream on the other bed inside this window, so the
@@ -79,9 +86,12 @@ var music_volume := 0.8
 var sfx_volume := 0.8
 var music_muted := false
 var sfx_muted := false
-## The track this manager wants playing ("menu", "warband" or "" for silence).
+## The track this manager wants playing (a key in `TRACKS`, or "" for silence).
 ## State, not a side effect: it is set even when there is no device.
 var music_track := ""
+var _combat_floor := -1
+var _combat_track := ""
+var _combat_bag: Array[String] = []
 ## The last one-shot asked for and where, kept for the log and for a headless run
 ## that has no device to hear it. Never read by the mixer.
 var last_event := ""
@@ -192,7 +202,7 @@ func _deliver_tracks() -> void:
 		if loaded == null:
 			continue
 		if loaded is AudioStreamOggVorbis:
-			(loaded as AudioStreamOggVorbis).loop = track != "warband"
+			(loaded as AudioStreamOggVorbis).loop = false
 		_streams[track] = loaded
 		_resident[track] = true
 		if music_track == track and _beds[_bed_index].stream != loaded:
@@ -282,10 +292,62 @@ func sfx_db() -> float:
 
 # --- music -----------------------------------------------------------------
 
-## Which track a scene asks for. The title is the menu; everything else - the
-## town, the camp, the trail, the arena, the delve, the sandbox - is the game.
-func track_for_scene(path: String) -> String:
-	return "menu" if path.ends_with(MENU_SCENE) else "warband"
+## Which track a scene asks for by default. Every scene opens on the main
+## soundtrack (`main`); active run floors switch to combat or boss tracks via
+## `WorldScene._sync_run_music`.
+func track_for_scene(_path: String) -> String:
+	return MAIN_TRACK
+
+
+## Whether `track` belongs to the standard fighting rotation.
+func is_combat_track(track: String) -> bool:
+	return track in COMBAT_ROTATION
+
+
+## Choose the fighting track for `floor_key` from `COMBAT_ROTATION`. Repeated
+## calls on the same floor keep the same track; entering a new floor advances
+## through a shuffled bag without repeating back-to-back once multiple tracks
+## are in the rotation.
+func combat_track_for_floor(floor_key: int = -1) -> String:
+	if COMBAT_ROTATION.is_empty():
+		return MAIN_TRACK
+	if floor_key >= 0 and floor_key == _combat_floor and not _combat_track.is_empty() and TRACKS.has(_combat_track):
+		return _combat_track
+	if _combat_bag.is_empty():
+		for id in COMBAT_ROTATION:
+			if TRACKS.has(id):
+				_combat_bag.append(id)
+		if _combat_bag.is_empty():
+			return MAIN_TRACK
+		for i in range(_combat_bag.size() - 1, 0, -1):
+			var j := _rng.randi_range(0, i)
+			var swap := _combat_bag[i]
+			_combat_bag[i] = _combat_bag[j]
+			_combat_bag[j] = swap
+		if _combat_bag.size() > 1 and _combat_bag[0] == _combat_track:
+			var first := _combat_bag[0]
+			_combat_bag[0] = _combat_bag[_combat_bag.size() - 1]
+			_combat_bag[_combat_bag.size() - 1] = first
+	var chosen: String = _combat_bag.pop_front()
+	_combat_floor = floor_key
+	_combat_track = chosen
+	return chosen
+
+
+## Play the fighting rotation track for `floor_key` and return the chosen id.
+func play_combat_music(floor_key: int = -1, fade: float = FADE_SECONDS) -> String:
+	var track := combat_track_for_floor(floor_key)
+	play_music(track, fade)
+	return track
+
+
+## Clear floor-locked combat selection between runs so a fresh run starts clean.
+func reset_combat_rotation() -> void:
+	if _combat_floor == -1 and _combat_track.is_empty() and _combat_bag.is_empty():
+		return
+	_combat_floor = -1
+	_combat_track = ""
+	_combat_bag.clear()
 
 
 ## Start a track, crossfading from whatever bed is up. Idempotent: asking for
@@ -330,16 +392,14 @@ func _arm_track(track: String, fade: float) -> void:
 		_fade.chain().tween_callback(_retire.bind(from))
 
 
-## Start a track from the top, now. The menu uses this to hand the score over:
-## the menu theme is stopped outright - no crossfade carrying the title music
-## onto the first act - and the campaign track starts at zero, its own beginning
-## rather than wherever a bed happened to be.
+## Hand the score over from the title into the world. When the main soundtrack
+## is already playing, keep it flowing seamlessly into Hearthstead; otherwise
+## cut straight into the main soundtrack from zero.
 func start_run_music() -> void:
-	# The title is still the current scene for the rest of the frame (and until
-	# the next scene loads). Remember which scene asked, so `_sync_scene_music`
-	# cannot answer it with the menu theme and undo the restart.
 	_restart_scene_id = _scene_instance_id()
-	_restart_track("warband")
+	if music_track == MAIN_TRACK and (not is_available() or _beds[_bed_index].playing):
+		return
+	_restart_track(MAIN_TRACK)
 
 
 func _restart_track(track: String) -> void:
@@ -381,20 +441,20 @@ func seam_due(position: float, length: float) -> bool:
 	return position >= length - LOOP_FADE_SECONDS
 
 
-## The managed loop seam. The score does not loop on its stream, so when the
-## live bed comes inside the fade window the other bed starts the same stream at
-## zero and crossfades in over the window; the outgoing bed is retired when the
-## fade lands, by which time the head of the track is already at its level.
+## The managed loop seam. None of the tracks loop on their Ogg stream, so when
+## the live bed comes inside the fade window the other bed starts the same
+## stream at zero and crossfades in over the window; the outgoing bed is retired
+## when the fade lands, by which time the head of the track is already at level.
 func _seam_if_due() -> void:
-	if not is_available() or music_track != "warband":
+	if not is_available() or music_track.is_empty():
 		return
 	var live := _beds[_bed_index]
-	if _bed_tracks[_bed_index] != "warband" or live.stream == null:
+	if _bed_tracks[_bed_index] != music_track or live.stream == null:
 		return
 	if not live.playing:
 		# The score ran out before the seam could fire - a stall longer than the
 		# fade window leaves a non-looping stream stopped - so start it again
-		# rather than leaving the campaign silent. A deliberate stop has cleared
+		# rather than leaving the game silent. A deliberate stop has cleared
 		# `music_track` and never gets here.
 		live.volume_db = 0.0
 		live.play(0.0)
@@ -622,10 +682,7 @@ func _sync_scene_music() -> void:
 	var path := scene.scene_file_path
 	if path.is_empty():
 		return
-	# The title that started a campaign is not a title that wants its theme any
-	# more: it stays current for a frame or two after the restart, and asking it
-	# for the menu track would fade the score back into the menu.
-	if id == _restart_scene_id and track_for_scene(path) == "menu":
+	if id == _restart_scene_id and path.ends_with(MENU_SCENE):
 		return
 	play_music(track_for_scene(path))
 
@@ -642,10 +699,9 @@ func _stream_for(track: String) -> AudioStream:
 		return _streams[track]
 	var loaded := load(str(TRACKS[track])) as AudioStream
 	if loaded is AudioStreamOggVorbis:
-		# The menu theme is a loop by design. The soundtrack is not: its 49
-		# minutes are stitched by `_seam_if_due`, so the stream is left to run
-		# out and the manager decides what the seam sounds like.
-		(loaded as AudioStreamOggVorbis).loop = track != "warband"
+		# Every track uses the managed crossfade seam (`_seam_if_due`) instead
+		# of a hard Ogg loop boundary.
+		(loaded as AudioStreamOggVorbis).loop = false
 	_streams[track] = loaded
 	return loaded
 

@@ -1,11 +1,13 @@
 extends RefCounted
 ## A physics-owned body projects into two dense draw lists: its form and the
-## stage's shared contact shadows. No node, material or clock per animal.
+## stage's shared contact shadows. No node or material per animal; hit clocks
+## enter a sparse per-batch list only while a paid receipt is visible.
 
 const ART := "res://assets/characters/blood_spawn/"
 const HIDE_SHADER := preload("res://scripts/world/shaders/blood_spawn.gdshader")
 const CONTACT_SHADER := preload("res://scripts/world/shaders/warband_contact.gdshader")
 const STORE_KEY := &"_blood_spawn_draws"
+const HitFeedback = preload("res://scripts/vfx/hit_feedback.gd")
 
 # The imports belong to the encounter, not a synchronous request made by the
 # first animal of each shape. Only the instance buffers belong to a draw store.
@@ -57,11 +59,14 @@ class Slot:
 	var from_clip := -1.0
 	var from_phase := 0.0
 	var phase_step := 0.0
+	var hit_left := 0.0
+	var hit_index := -1
 
 
 class DrawBatch extends MultiMeshInstance3D:
 	var live: Array[Slot] = []
 	var moving: Array[Slot] = []
+	var flashing: Array[Slot] = []
 
 	func setup(mesh: Mesh, material: Material, custom: bool) -> void:
 		multimesh = MultiMesh.new()
@@ -77,14 +82,54 @@ class DrawBatch extends MultiMeshInstance3D:
 		physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 
 	func _ready() -> void:
-		set_process(not moving.is_empty())
+		set_process(not moving.is_empty() or not flashing.is_empty())
 
 	func _upload(slot: Slot) -> void:
 		multimesh.set_instance_transform(slot.index, slot.at)
 		if multimesh.use_colors:
 			multimesh.set_instance_color(slot.index, Color.WHITE)
 		if multimesh.use_custom_data:
-			multimesh.set_instance_custom_data(slot.index, slot.data)
+			_upload_pose(slot)
+
+	func _upload_pose(slot: Slot) -> void:
+		# Fractional clip bits carry this slot's pulse, not instance colour:
+		# COLOR remains the authored skin pigment and sac mask in GLES3.
+		var pose := slot.data
+		if slot.hit_left > 0.0:
+			pose.r += 0.125 + 0.125 * slot.hit_left / HitFeedback.SECONDS
+		multimesh.set_instance_custom_data(slot.index, pose)
+
+	func paid_hit(slot: Slot) -> void:
+		if slot.index < 0:
+			return
+		slot.hit_left = HitFeedback.SECONDS
+		if slot.hit_index < 0:
+			slot.hit_index = flashing.size()
+			flashing.append(slot)
+		_upload_pose(slot)
+		set_process(true)
+
+	func clear_hit(slot: Slot) -> void:
+		if slot.hit_index < 0:
+			return
+		var tail: Slot = flashing.pop_back()
+		if tail != slot:
+			tail.hit_index = slot.hit_index
+			flashing[tail.hit_index] = tail
+		slot.hit_index = -1
+		slot.hit_left = 0.0
+		if slot.index >= 0:
+			_upload_pose(slot)
+		set_process(not moving.is_empty() or not flashing.is_empty())
+
+	func advance_hits(delta: float) -> void:
+		for i in range(flashing.size() - 1, -1, -1):
+			var slot := flashing[i]
+			slot.hit_left = maxf(0.0, slot.hit_left - delta)
+			if slot.hit_left <= 0.0:
+				clear_hit(slot)
+			else:
+				_upload_pose(slot)
 
 	func _draw(slot: Slot, at: Transform3D, data: Color) -> void:
 		if at != slot.at:
@@ -92,7 +137,7 @@ class DrawBatch extends MultiMeshInstance3D:
 			multimesh.set_instance_transform(slot.index, at)
 		if data != slot.data:
 			slot.data = data
-			multimesh.set_instance_custom_data(slot.index, data)
+			_upload_pose(slot)
 
 	func _unqueue(slot: Slot) -> void:
 		if slot.pending_index < 0:
@@ -102,10 +147,11 @@ class DrawBatch extends MultiMeshInstance3D:
 			tail.pending_index = slot.pending_index
 			moving[tail.pending_index] = tail
 		slot.pending_index = -1
-		if moving.is_empty():
+		if moving.is_empty() and flashing.is_empty():
 			set_process(false)
 
-	func _process(_delta: float) -> void:
+	func _process(delta: float) -> void:
+		advance_hits(delta)
 		var fraction := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
 		var tick := Engine.get_physics_frames()
 		for i in range(moving.size() - 1, -1, -1):
@@ -188,6 +234,7 @@ class DrawBatch extends MultiMeshInstance3D:
 	func remove(slot: Slot) -> void:
 		if slot.index < 0:
 			return
+		clear_hit(slot)
 		_unqueue(slot)
 		var last: Slot = live.pop_back()
 		if last != slot:
@@ -196,6 +243,20 @@ class DrawBatch extends MultiMeshInstance3D:
 			_upload(last)
 		slot.index = -1
 		multimesh.visible_instance_count = live.size()
+
+	func _exit_tree() -> void:
+		# The store can leave before its actors. Invalidate retained handles
+		# here too, without asking a freed batch to restore GPU data later.
+		for slot in live:
+			slot.index = -1
+			slot.pending_index = -1
+			slot.hit_index = -1
+			slot.hit_left = 0.0
+		live.clear()
+		moving.clear()
+		flashing.clear()
+		multimesh.visible_instance_count = 0
+		set_process(false)
 
 
 class DrawStore extends Node3D:
@@ -243,6 +304,14 @@ class Handle:
 	var _last_progress := 0.0
 	var _impact_frame := -1
 	var _impact_clip := Clip.BITE
+
+	func paid_hit() -> void:
+		if is_instance_valid(_form):
+			_form.paid_hit(_skin)
+
+	func clear_hit() -> void:
+		if is_instance_valid(_form):
+			_form.clear_hit(_skin)
 
 	## Call after movement with normalized phase progress and gait cycles. A
 	## stationary/preview body can also request IDLE with an explicit time.
@@ -297,7 +366,7 @@ class Handle:
 			clip = _impact_clip
 			sample_time = _stroke_contact if clip == Clip.STROKE else 0.60
 		# 4.7 GLES3 _multimesh_instance_set_custom_data writes half-floats,
-		# not UNORM bytes. Integer clip IDs survive exactly. Keep colour white.
+		# not UNORM bytes. The integer clip and fractional hit pulse stay separate.
 		var sac := _armed
 		if (attack or clip == Clip.FUSE) and _entry_gait >= 0.0:
 			# Blue's two interior bands carry a frozen gait phase. The shader
@@ -451,6 +520,8 @@ static func _prepare_form(form: int) -> FormArt:
 	material.set_shader_parameter("normal_to_body", to_body.basis.inverse().transposed())
 	material.set_shader_parameter("hide_paint", PAINT)
 	material.set_shader_parameter("poses", poses)
+	material.set_shader_parameter("hit_hdr_energy", HitFeedback.Stock.hit_overlay().get_shader_parameter("hdr_energy"))
+	material.set_shader_parameter("hit_punch", HitFeedback.PUNCH)
 	var art := FormArt.new()
 	art.mesh = mesh
 	art.material = material

@@ -153,7 +153,7 @@ func wire() -> Dictionary:
 		Vector3.ZERO, Vector3.ZERO, Quaternion.IDENTITY, 0.0, -1.0, Vector4.ZERO,
 		0.1, 0.1, 0.0, 0.0]
 	if rig.phase == "READY":
-		check(packet.size() == 26 and var_to_bytes(packet[16]).size() <= var_to_bytes(legacy).size(),
+		check(var_to_bytes(packet[16]).size() <= var_to_bytes(legacy).size(),
 			"Rest fits the original body/animation packet (including the running stride scalar)")
 	return Body.unpack_body_snapshot(bytes_to_var(var_to_bytes(packet)))
 

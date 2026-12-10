@@ -221,7 +221,7 @@ func hollow() -> void:
 	director.stage = stage
 	await sync_space()
 	var legal := 0
-	var floor_tiles := stage.get_node("Dressing/CaveChamber/Room/WalkableFloor")
+	var floors := stage.floor_bodies()
 	for entry in stage.entry_posts(3):
 		stand(entry, stage.entry_yaw())
 		var result := survey(0.45, 1.5, 1)
@@ -229,6 +229,6 @@ func hollow() -> void:
 			legal += 1
 			var ray := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.2, p + Vector3.DOWN * 0.65, 1)
 			var hit := actor.get_world_3d().direct_space_state.intersect_ray(ray)
-			check(not hit.is_empty() and floor_tiles.is_ancestor_of(hit.collider), "Hollow post stands on a real tile")
+			check(not hit.is_empty() and floors.has(hit.collider), "Hollow post stands on the authored floor")
 	check(legal > 0, "Hollow party entries can reach nearby legal posts")
 	stage.queue_free()

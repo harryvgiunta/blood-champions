@@ -77,7 +77,7 @@ func prepare(biome: String, run_seed: int, index: int, variation: int) -> void:
 	var reads := ChosenReads.new()
 	reads.process_mode = Node.PROCESS_MODE_ALWAYS
 	reads.gate = self
-	reads.files = _chosen_files(biome)
+	reads.files = _chosen_files(biome, variation)
 	reads.held = _held
 	tree.root.add_child(reads)
 	await reads.finished
@@ -103,8 +103,12 @@ func prepare(biome: String, run_seed: int, index: int, variation: int) -> void:
 	phase = "Ready"
 
 
-func _chosen_files(biome: String) -> PackedStringArray:
+func _chosen_files(biome: String, variation: int) -> PackedStringArray:
 	var files := PackedStringArray()
+	if biome != "arena":
+		var id: String = ArenaLayout.IDS[posmod(variation, ArenaLayout.IDS.size())]
+		files.append(ArenaLayout.DIR + id + ".glb")
+		files.append(ArenaLayout.DIR + id + "_navigation.res")
 	var layers := PackedStringArray(["terrain_noise"])
 	if biome != "caves":
 		# The title's threaded world load normally already holds these panoramas.
@@ -118,7 +122,7 @@ func _chosen_files(biome: String) -> PackedStringArray:
 		files.append(TextureLibrary.TEXTURE_DIR + layer + ".png")
 	if biome == "arena":
 		files.append(RogueliteStage.PIT_SHELL)
-	# The cave builder owns the chamber selection and CaveKit's room tickets.
+	# Biome dressing loads only the shared kit and materials this shape uses.
 	return files
 
 

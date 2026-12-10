@@ -943,6 +943,11 @@ func _on_melee_sweep(hand: String, previous_base: Vector3, previous_tip: Vector3
 	var state := _swing_state(hand)
 	if not _can_damage_melee(hand,state) or radius <= 0.0:
 		return
+	# Present and rewound sector contacts share one crossing order and cap.
+	# Both worlds consume the same angular interval, not just its final angle.
+	if state.diagonal or (not state.staff and rig._roll_progress >= 0.0):
+		_sweep_cleave(hand,state)
+		return
 	# Only a purchased reach bonus projects beyond the visible crown.
 	if state.staff_bonus > 0.0:
 		previous_tip += (previous_tip-previous_base).normalized()*float(state.staff_bonus)
@@ -952,18 +957,11 @@ func _on_melee_sweep(hand: String, previous_base: Vector3, previous_tip: Vector3
 
 func _sweep_blade(hand: String, state: Dictionary, previous_base: Vector3, previous_tip: Vector3,
 		current_base: Vector3, current_tip: Vector3, radius: float) -> void:
-	# A roll tucks the blade: the authored sample no longer passes anywhere near
-	# the body the cut was aimed at, so a cut thrown mid-roll resolves as the same
-	# front-arc cleave a diagonal cut uses. Without this the swing animates and
-	# touches nothing, which is worse than refusing the press.
-	if state.diagonal or (not state.staff and is_instance_valid(rig) and rig._roll_progress >= 0.0):
-		_sweep_cleave(hand,state)
-		return
 	# Precision attacks still follow the blade. Daggers retain their short
 	# thrust envelope; broad diagonal cuts use the frontal sweep above.
 	var reach := 0.0
 	var thicken := 0.0
-	if (hand == "right" and rig.weapon == "dagger") \
+	if (hand == "right" and rig.main_hand_kind == "dagger") \
 			or (hand == "left" and rig.weapon == "dual"):
 		reach = 0.38
 		thicken = 0.06
@@ -1038,6 +1036,7 @@ func _sweep_cleave(hand: String, state: Dictionary) -> void:
 	_cleave_query.exclude = state.exclude
 	var space := actor.get_world_3d().direct_space_state
 	var hits := space.intersect_shape(_cleave_query,MAX_CLEAVE_CONTACTS)
+	_append_rewound_cleave_hits(hits,state)
 	_sort_cleave_hits(hits,forward,right,float(state.side))
 	for hit in hits:
 		if not _can_damage_melee(hand,state):
@@ -1045,12 +1044,13 @@ func _sweep_cleave(hand: String, state: Dictionary) -> void:
 		var unit = hit.collider
 		if not _strikeable(unit) or state.victims.has(unit.get_instance_id()):
 			continue
-		var offset: Vector3 = unit.global_position-actor.global_position
+		var position: Vector3 = hit.get("position",unit.global_position)
+		var offset: Vector3 = position-actor.global_position
 		offset.y = 0.0
 		var angle := atan2(offset.dot(right),offset.dot(forward))
 		if angle < low or angle > high:
 			continue
-		var contact: Vector3 = unit.get_aim_position()
+		var contact: Vector3 = unit.get_aim_position()+position-unit.global_position
 		contact.y = clampf(contact.y,actor.global_position.y+CLEAVE_BOTTOM+0.05,
 			actor.global_position.y+CLEAVE_TOP-0.05)
 		_melee_sight_query.from = actor.global_position+Vector3(0,1.0-0.45*rig._crouch_amount,0)
@@ -1062,6 +1062,37 @@ func _sweep_cleave(hand: String, state: Dictionary) -> void:
 			continue
 		state.exclude.append(hit.rid)
 		_resolve_melee_contact(hand,state,unit,contact,false)
+
+## Rewind contributes the recorded capsules to the same sector, not a second
+## endpoint-only cut after the present world has already spent the victim cap.
+func _append_rewound_cleave_hits(hits: Array[Dictionary], state: Dictionary) -> void:
+	if lag_ticks <= 0 or not is_instance_valid(lag_rewind):
+		return
+	var frame: Dictionary = lag_rewind.frame_for(lag_tick-lag_ticks)
+	if frame.is_empty():
+		return
+	var nodes: Array = frame.nodes
+	var bottom := actor.global_position.y+CLEAVE_BOTTOM
+	var top := actor.global_position.y+CLEAVE_TOP
+	for row in nodes.size():
+		var unit = nodes[row]
+		if not is_instance_valid(unit) or not unit is CollisionObject3D or not _strikeable(unit):
+			continue
+		if (unit.collision_layer & target_mask) == 0 or state.exclude.has(unit.get_rid()) \
+				or state.victims.has(unit.get_instance_id()):
+			continue
+		var position: Vector3 = frame.pos[row]
+		if not position.is_finite():
+			continue
+		var centre: Vector3 = position+frame.offset[row]
+		var axis := float(frame.axis[row])
+		var radius := float(frame.radius[row])
+		var offset := Vector2(centre.x-actor.global_position.x,centre.z-actor.global_position.z)
+		var radial_gap := maxf(0.0,offset.length()-float(state.reach))
+		var vertical_gap := maxf(0.0,maxf(bottom-centre.y-axis,centre.y-axis-top))
+		if radius <= 0.0 or radial_gap*radial_gap+vertical_gap*vertical_gap > radius*radius:
+			continue
+		hits.append({"collider":unit, "rid":unit.get_rid(), "position":position})
 
 ## Put a cleave's sector contacts in the order the cut crosses them: from the
 ## loaded side along the sweep, a `CLEAVE_ORDER_STEP` at a time, nearest first
@@ -1077,7 +1108,8 @@ func _sort_cleave_hits(hits: Array[Dictionary], forward: Vector3, right: Vector3
 		var unit = hit.get("collider")
 		if not is_instance_valid(unit) or not unit is Node3D:
 			return Vector2(INF,INF)
-		var offset: Vector3 = (unit as Node3D).global_position-origin
+		var position: Vector3 = hit.get("position",(unit as Node3D).global_position)
+		var offset: Vector3 = position-origin
 		offset.y = 0.0
 		# The diagonal travels from `side * half_angle` towards the other flank.
 		var along := -side*atan2(offset.dot(right),offset.dot(forward))
@@ -1161,9 +1193,8 @@ func _sweep_capsule(space: PhysicsDirectSpaceState3D, hand: String, state: Dicti
 		# damage on the far side in the next sample of this same swing.
 		state.blocked = true
 
-## Adds the victims this blade sample had in the world the client was drawing.
-## Everything downstream is the ordinary contact path, so blocks, parries, blood
-## and damage numbers behave exactly as they do for a present-time hit.
+## Adds precision-blade victims from the world the client was drawing. Sector
+## cuts already merged their historical contacts in `_sweep_cleave`.
 func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vector3,
 		radius: float) -> void:
 	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not _can_damage_melee(hand,state):
@@ -1172,44 +1203,24 @@ func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vect
 	if frame.is_empty():
 		return
 	var space := actor.get_world_3d().direct_space_state
-	var forward: Vector3 = aim_point-actor.global_position
-	forward.y = 0.0
-	if forward.length_squared() < 0.0001:
-		forward = -rig.global_basis.z
-		forward.y = 0.0
-	forward = forward.normalized()
-	var right := forward.cross(Vector3.UP)
-	var low := -PI
-	var high := PI
-	if state.diagonal:
-		var cut: float = rig.melee_cut_curve(hand)
-		var angle_from: float = state.side * lerpf(state.half_angle,-state.half_angle,state.cut)
-		var angle_to: float = state.side * lerpf(state.half_angle,-state.half_angle,cut)
-		low = maxf(-PI*0.5,minf(angle_from,angle_to)-CLEAVE_ANGLE_PADDING)
-		high = minf(PI*0.5,maxf(angle_from,angle_to)+CLEAVE_ANGLE_PADDING)
 	var nodes: Array = frame.nodes
 	for row in nodes.size():
 		var candidate = nodes[row]
-		if _swing_spent(state):
+		if not _can_damage_melee(hand,state):
 			return
-		if not is_instance_valid(candidate) or not candidate.has_method("take_damage"):
+		if not is_instance_valid(candidate) or not candidate is CollisionObject3D \
+				or not candidate.has_method("take_damage"):
 			continue
 		if candidate.get("alive") != true:
+			continue
+		if (candidate.collision_layer & target_mask) == 0:
 			continue
 		if state.victims.has(candidate.get_instance_id()) or state.exclude.has(candidate.get_rid()):
 			continue
 		var historical: Vector3 = frame.pos[row]
 		if not historical.is_finite():
 			continue
-		if state.diagonal:
-			var offset: Vector3 = historical-actor.global_position
-			offset.y = 0.0
-			if offset.length() > state.reach+0.45:
-				continue
-			var angle := atan2(offset.dot(right),offset.dot(forward))
-			if angle < low or angle > high:
-				continue
-		elif not lag_rewind.segment_hits_row(frame,row,base,tip,radius):
+		if not lag_rewind.segment_hits_row(frame,row,base,tip,radius):
 			continue
 		var contact: Vector3 = historical+Vector3.UP*1.1
 		_melee_sight_query.from = actor.global_position + Vector3(0, 1.1, 0)
