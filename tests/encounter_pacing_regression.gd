@@ -45,11 +45,11 @@ func run() -> void:
 		director.wave = 2
 		director._begin_island("arena")
 		director._begin_level()
-		check_arrival(director, game.controller.active_body(1))
+		check_arrival(director, game.controller.active_body())
 		check_first_forms(director)
 		for mob in director.live_mobs():
 			if mob is Clone:
-				await check_displaced_clone(mob, game.controller.active_body(1))
+				await check_displaced_clone(mob, game.controller.active_body())
 				break
 		director._close_run()
 	else:

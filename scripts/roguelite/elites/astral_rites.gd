@@ -177,7 +177,7 @@ func _sun_step(previous: float, now: float) -> void:
 		if stroke.b.distance_squared_to(origin + CHEST) < 13.99 * 13.99:
 			_impact_at(previous, now, span / 65.0, stroke.b, 0.45, false, stroke.contact_normal)
 		if not mirror and reached > 0.0 and _overlaps(previous, now, 0.0, 0.62):
-			hurt_line(stroke.a, stroke.a + dir * reached, 0.30, 15.0, 1)
+			hurt_line(stroke.a, stroke.a + dir * reached, 0.30, 15.0, 1, true)
 
 func _raise_ice() -> void:
 	_primary = _edition(Stock.mesh("crystal_shard"), 5, "SuspendedRime")
@@ -239,7 +239,7 @@ func _ice_step(previous: float, now: float) -> void:
 					_stamp(_secondary, tip - shard.direction * (0.06 + 0.23 * kick + splinter * 0.5) - Vector3.UP * 0.05 * kick * kick,
 							_shaft(shard.direction, splinter, splinter * (1.0 + 0.35 * kick)))
 		if not mirror and t0 * ICE_SPEED < dist:
-			hurt_line(shard.perch + shard.direction * t0 * ICE_SPEED, tip, 0.26, 16.0, 2)
+			hurt_line(shard.perch + shard.direction * t0 * ICE_SPEED, tip, 0.26, 16.0, 2, true)
 
 func _sow_stair() -> void:
 	_primary = _edition(Stock.mesh("energy_spike"), 21, "GnarledRootstock")

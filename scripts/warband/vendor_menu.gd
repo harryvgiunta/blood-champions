@@ -1,24 +1,8 @@
 class_name VendorMenu
 extends Control
-## One of the town's three keepers, as a ledger panel: the medicine they hold on
-## the left, the band's spares on the right, and the purse over both.
-##
-## The panel is deliberately thin. Stock is exactly the keeper's entry in
-## `PlayerState.VENDORS` (filtered to real, priced catalogue ids) - and every
-## keeper's entry is medicine now, because steel is opened at the Weapon Rack and
-## won out of chests, never bought. Buying goes through `Warband.buy_gear` (a dose
-## into the band's pack) and selling through `Warband.sell_gear` (a spare the band
-## carried out of a run), so the prices, the refusal rules and the stock write
-## live in one place. The menu only decides what is on the board and what the
-## keeper says about it.
-##
-## A `Control`, not a `CanvasLayer`: the town (or the world embedding it) owns
-## the layer, and the same node walks from keeper to keeper with `configure()`.
+## A market keeper's medicine board. Purchases use the shared purse and supplies.
 
 signal changed
-## A keeper actually took the coin: the stock left the board and the purse paid
-## for it. `changed` cannot carry this - it also fires when the panel opens or a
-## body sells something back - and what the town wants to answer is the trade.
 signal purchased(item_id: String)
 
 const State = preload("res://scripts/player_state.gd")
@@ -29,12 +13,10 @@ const ItemHover = preload("res://scripts/warband/item_hover.gd")
 const INK := LedgerThemeScript.INK
 const MUTED := LedgerThemeScript.INK_MUTED
 
-## What a keeper pays back for a piece. Mirrors `Warband.sell_gear`'s default, so
-## the price on the board is the price the purse is actually paid.
-const SELL_SHARE := 0.6
-const PANEL_SIZE := Vector2(860, 620)
+const PANEL_SIZE := Vector2(640, 620)
 
 var _warband = null
+var _town
 var _vendor_index := 0
 var _open := false
 var _built := false
@@ -47,7 +29,6 @@ var _pack: Label
 var _purse: Label
 var _status: Label
 var _stock_list: VBoxContainer
-var _stash_list: VBoxContainer
 
 func _ready() -> void:
 	if not _built:
@@ -60,8 +41,9 @@ func _ready() -> void:
 ## Point this one panel at a keeper seat. Safe before or after the node enters
 ## the tree; the board is rebuilt because the stock is the keeper's, not the
 ## panel's.
-func configure(warband, vendor_index: int) -> void:
-	_warband = warband
+func configure(town, vendor_index: int) -> void:
+	_town = town
+	_warband = town.warband
 	if State.VENDORS.is_empty():
 		_vendor_index = 0
 	else:
@@ -106,7 +88,7 @@ func status_text() -> String:
 func pack_line() -> String:
 	var bandages := int(_warband.supply_count("bandage")) if _warband != null else 0
 	var potions := int(_warband.supply_count("potion")) if _warband != null else 0
-	return "IN THE PACK  ·  BANDAGES %d  ·  POTIONS %d" % [bandages, potions]
+	return "SHARED MEDICINE  ·  BANDAGES %d  ·  POTIONS %d" % [bandages, potions]
 
 ## The keeper's stock, filtered to ids this build actually carries at a price.
 ## Rows: `{item_id, name, category, price, affordable, bundle}`. `price` is what
@@ -121,7 +103,7 @@ func stock_rows() -> Array[Dictionary]:
 	for entry in stock:
 		var item_id := str(entry)
 		var item: Dictionary = State.ITEMS.get(item_id, {})
-		if item.is_empty():
+		if item.is_empty() or not item.has("supply"):
 			continue
 		var price := int(item.get("price", 0))
 		if price <= 0:
@@ -138,64 +120,22 @@ func stock_rows() -> Array[Dictionary]:
 		})
 	return rows
 
-## Every pooled copy the warband could sell, one row per id with its count.
-## Worn pieces are not here: the pool is what a keeper can take without
-## stripping a body. Rows: `{item_id, name, count, price}`; `price` is what the
-## keeper pays for one copy.
-func stash_rows() -> Array[Dictionary]:
-	var rows: Array[Dictionary] = []
-	if _warband == null:
-		return rows
-	var pooled: Dictionary = _warband.stash.pooled_map()
-	for entry in pooled:
-		var item_id := str(entry)
-		var count := int(pooled[entry])
-		if count <= 0:
-			continue
-		var item: Dictionary = State.ITEMS.get(item_id, {})
-		rows.append({
-			"item_id": item_id,
-			"name": str(item.get("name", item_id)),
-			"count": count,
-			"price": _payout(int(item.get("price", 0))),
-		})
-	rows.sort_custom(_sort_rows)
-	return rows
-
 ## Buy one piece of this keeper's stock. Refused before the purse is touched when
 ## the piece is not actually on the board, so a caller can never buy the whole
 ## catalogue through a keeper who does not carry it.
 func buy(item_id: String) -> Dictionary:
 	if _warband == null:
 		return {"ok": false, "message": "The keeper is not here.", "item_id": item_id, "cost": 0}
-	var stocked := false
-	for row in stock_rows():
-		if str(row["item_id"]) == item_id:
-			stocked = true
-			break
-	if not stocked:
-		var refusal := {"ok": false, "item_id": item_id, "cost": 0,
-			"message": "%s does not stock that." % keeper_name()}
-		_set_status(str(refusal["message"]))
-		return refusal
-	var result: Dictionary = _warband.buy_gear(item_id)
+	var result: Dictionary = _town.buy_medicine(_town.VENDOR_SERVICES[_vendor_index], item_id)
+	show_result(item_id, result)
+	return result
+
+func show_result(item_id: String, result: Dictionary) -> void:
 	_set_status(str(result.get("message", "")))
 	refresh()
-	if bool(result.get("ok", false)):
+	if result.ok:
 		purchased.emit(item_id)
-	return result
 
-## Sell one pooled copy at the keeper's rate (`SELL_SHARE` of the catalogue).
-func sell(item_id: String) -> Dictionary:
-	if _warband == null:
-		return {"ok": false, "message": "The keeper is not here.", "item_id": item_id, "price": 0}
-	var result: Dictionary = _warband.sell_gear(item_id, SELL_SHARE)
-	_set_status(str(result.get("message", "")))
-	refresh()
-	return result
-
-## Repaint the purse, the prices and both lists. The board is small enough that
-## rebuilding the rows is cheaper to keep correct than patching every count.
 func refresh() -> void:
 	if not _built:
 		return
@@ -210,9 +150,6 @@ func _vendor() -> Dictionary:
 	if State.VENDORS.is_empty():
 		return {}
 	return State.VENDORS[_vendor_index] as Dictionary
-
-func _payout(list_price: int) -> int:
-	return int(floor(float(list_price) * SELL_SHARE))
 
 func _apply_keeper() -> void:
 	if not _built:
@@ -265,12 +202,7 @@ func _build() -> void:
 	_line.add_theme_font_override("font", LedgerThemeScript.FONT_ITALIC)
 	_pack = _label(column, "", 12, MUTED)
 
-	var columns := HBoxContainer.new()
-	columns.add_theme_constant_override("separation", 14)
-	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	column.add_child(columns)
-	_stock_list = _column(columns, "MEDICINE  ·  BUY")
-	_stash_list = _column(columns, "SPARES  ·  SELL")
+	_stock_list = _column(column, "MEDICINE  ·  BUY")
 
 	_status = _label(column, "", 12, LedgerThemeScript.TEAL)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -278,7 +210,6 @@ func _build() -> void:
 
 	_apply_keeper()
 
-## One half of the board: a heading and a scrolling list, filling its side.
 func _column(parent: Node, heading: String) -> VBoxContainer:
 	var side := VBoxContainer.new()
 	side.add_theme_constant_override("separation", 4)
@@ -311,17 +242,11 @@ func _label(parent: Node, text: String, font_size: int, color: Color) -> Label:
 
 func _fill_lists() -> void:
 	_clear(_stock_list)
-	_clear(_stash_list)
 	var stock := stock_rows()
 	if stock.is_empty():
 		_label(_stock_list, "The keeper holds nothing today.", 13, MUTED)
 	for row in stock:
 		_stock_row(row)
-	var stash := stash_rows()
-	if stash.is_empty():
-		_label(_stash_list, "Nothing out of a run to sell.", 13, MUTED)
-	for row in stash:
-		_stash_row(row)
 
 func _stock_row(row: Dictionary) -> void:
 	var item_id := str(row["item_id"])
@@ -353,30 +278,6 @@ func _stock_row(row: Dictionary) -> void:
 	line.add_child(buy_button)
 	_stock_list.add_child(line)
 
-func _stash_row(row: Dictionary) -> void:
-	var item_id := str(row["item_id"])
-	var line := HBoxContainer.new()
-	line.add_theme_constant_override("separation", 8)
-	var name_label := ItemHover.LabelRow.new()
-	name_label.text = "%s  ×%d" % [str(row["name"]), int(row["count"])]
-	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	name_label.add_theme_font_size_override("font_size", 16)
-	name_label.add_theme_color_override("font_color", INK)
-	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_label.show_item(item_id, _warband,
-		"Click SELL - the keeper pays %d G each." % int(row["price"]), int(row["count"]))
-	line.add_child(name_label)
-	var price_label := _label(line, "%d G" % int(row["price"]), 14, MUTED)
-	price_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	price_label.custom_minimum_size = Vector2(64, 0)
-	var sell_button := Button.new()
-	sell_button.text = "SELL"
-	sell_button.custom_minimum_size = Vector2(74, 30)
-	sell_button.add_theme_font_size_override("font_size", 11)
-	sell_button.pressed.connect(_on_sell.bind(item_id))
-	line.add_child(sell_button)
-	_stash_list.add_child(line)
-
 func _clear(list: VBoxContainer) -> void:
 	if list == null:
 		return
@@ -384,17 +285,5 @@ func _clear(list: VBoxContainer) -> void:
 		list.remove_child(child)
 		child.queue_free()
 
-static func _sort_rows(a: Dictionary, b: Dictionary) -> bool:
-	if int(a["price"]) != int(b["price"]):
-		return int(a["price"]) > int(b["price"])
-	var a_name := str(a["name"]).to_lower()
-	var b_name := str(b["name"]).to_lower()
-	if a_name != b_name:
-		return a_name < b_name
-	return str(a["item_id"]) < str(b["item_id"])
-
 func _on_buy(item_id: String) -> void:
 	buy(item_id)
-
-func _on_sell(item_id: String) -> void:
-	sell(item_id)

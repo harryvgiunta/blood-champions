@@ -1,15 +1,12 @@
 extends SceneTree
-## Two real ENet processes: a host opens a warband session over eight real
-## `ArenaActor` bodies, a client joins it, and possession, prediction,
-## replication and the departure all have to agree on both peers.
+## Two real ENet processes test character assignment, client movement prediction,
+## downed-state replication, and removal of a departing player's body.
 ##
 ## The field is built in code (flat ground, one `PossessionController`) so the
 ## only thing under test is `WarbandSession` and the libraries it wires.
 
 const TRACE_PATH := "user://warband_session_client_trace.txt"
 const REPORT_NAME := "WarbandSessionReport"
-const ArmorData = preload("res://scripts/armor_data.gd")
-const State = preload("res://scripts/player_state.gd")
 const ControllerScript = preload("res://scripts/warband/possession_controller.gd")
 const SessionScript = preload("res://scripts/warband/warband_session.gd")
 
@@ -19,10 +16,8 @@ var warband
 var battlefield: Node3D
 var controller: ControllerScript
 var session: SessionScript
-var bodies: Array = []
 var reports: Dictionary = {}
 var child_pid := -1
-var refusal_reason := ""
 var leave_requested := false
 
 func _initialize() -> void:
@@ -64,7 +59,7 @@ class Report:
 	extends Node
 	signal submitted(payload: Dictionary)
 	signal walk_requested(frames: int)
-	signal probe_requested(merc_id: int)
+	signal probe_requested(player_id: int)
 	signal leave_requested()
 
 	@rpc("any_peer", "call_remote", "reliable")
@@ -76,8 +71,8 @@ class Report:
 		walk_requested.emit(frames)
 
 	@rpc("authority", "call_remote", "reliable")
-	func probe(merc_id: int) -> void:
-		probe_requested.emit(merc_id)
+	func probe(player_id: int) -> void:
+		probe_requested.emit(player_id)
 
 	@rpc("authority", "call_remote", "reliable")
 	func leave() -> void:
@@ -100,7 +95,6 @@ func _build_field(authoritative: bool) -> bool:
 		check(false, "The Warband autoload exists")
 		return false
 	warband.reset_state()
-	_seed_warband()
 	battlefield = Node3D.new()
 	battlefield.name = "Battlefield"
 	root.add_child(battlefield)
@@ -125,32 +119,18 @@ func _build_field(authoritative: bool) -> bool:
 	controller.name = "Soul"
 	battlefield.add_child(controller)
 	controller.setup(warband, camera, battlefield)
-	bodies = controller.spawn_mercenaries(_posts(), authoritative)
+	if authoritative:
+		controller.spawn_player(1, warband.ensure_host_player(), Vector3(-8, 0, 0), true)
 	session = SessionScript.new()
 	session.name = "WarbandSession"
 	battlefield.add_child(session)
+	session.shared_warband = true
+	if not authoritative:
+		session.campaign_received.connect(func(payload: Dictionary) -> void:
+			warband.lend(JSON.parse_string(payload.warband), payload.gold)
+			session.report_fielded())
 	session.setup(controller, warband)
 	return true
-
-func _seed_warband() -> void:
-	var lineup := ["Aldous", "Brine", "Cael", "Dorn", "Edda", "Fenwick", "Grist", "Hale"]
-	for index in lineup.size():
-		var merc_id: int = warband.add_mercenary(str(lineup[index]))
-		warband.roster.equip(merc_id, "main", "sword_short")
-		for slot in ArmorData.SLOTS:
-			var armor_id := "armor_leather_%s" % slot
-			if State.ITEMS.has(armor_id):
-				warband.roster.equip(merc_id, slot, armor_id)
-
-func _posts() -> Array[Vector3]:
-	var points: Array[Vector3] = []
-	for index in 8:
-		points.append(Vector3(-12.0 + 8.0 * float(index % 4), 0.0, -8.0 + 16.0 * float(index / 4)))
-	return points
-
-func _merc_at(index: int) -> int:
-	var ids: Array[int] = warband.roster.ids()
-	return ids[index] if index < ids.size() else -1
 
 func _client_peer() -> int:
 	for peer_id in session.connected_peers():
@@ -181,19 +161,16 @@ func _host_run() -> void:
 	check(session.host(port, "Host soul"), "The host opens a warband session")
 	check(session.role() == "host", "The host reports the host role")
 	check(session.peer_count() == 1, "The host starts alone")
-	var host_merc := _merc_at(0)
-	var host_take := session.request_body(host_merc)
-	check(bool(host_take.get("ok", false)), "The host enters its own body")
-	check(controller.merc_for_peer(1) == host_merc, "The host's state shows its own body")
-	check(int(session.ownership().get(1, 0)) == host_merc, "The host's map names its own body")
-	var host_body = controller.body_of(host_merc)
+	var host_character := controller.player_for_peer(1)
+	check(host_character > 0 and controller.bodies().size() == 1, "Only the host character exists before a guest joins")
+	check(int(session.ownership().get(1, 0)) == host_character, "The host's map names its own body")
+	var host_body = controller.body_of(host_character)
 	check(host_body != null and int(host_body.peer_id) == 1,
 		"The host's body belongs to the host soul")
 
-	var client_merc := _merc_at(1)
 	var child_args := PackedStringArray(["--headless", "--path",
 		ProjectSettings.globalize_path("res://"), "--script", get_script().resource_path, "--",
-		"--warband-client", str(port), str(client_merc), str(host_merc)])
+		"--warband-client", str(port)])
 	child_pid = OS.create_process(OS.get_executable_path(), child_args)
 	check(child_pid > 0, "The client process starts")
 	var joined := await _wait_until(func(): return session.peer_count() == 2, 20.0)
@@ -205,30 +182,18 @@ func _host_run() -> void:
 	var client_peer := _client_peer()
 	check(client_peer > 1, "The host sees the client's peer id")
 	var seated := await _wait_until(
-		func(): return int(session.ownership().get(client_peer, 0)) == client_merc, 10.0)
+		func(): return reports.has("ready"), 10.0)
 	check(seated, "The host's map shows the client's body owned by the client")
 	if not seated:
 		print("CLIENT_TRACE:\n", _read_trace())
 		await _print_and_quit()
 		return
-	check(controller.merc_for_peer(client_peer) == client_merc,
-		"The host's controller wires the client's body")
-	check(warband.souls.occupied_by(client_merc) == client_peer,
-		"The router records the client inside its own body")
-	check(controller.merc_for_peer(1) == host_merc, "The host keeps a different body")
+	var client_character := controller.player_for_peer(client_peer)
+	check(client_character > 0 and client_character != host_character, "The two people have distinct character IDs")
+	check(controller.bodies().size() == 2 and client_character == int(reports.ready.player_id),
+		"The guest drives the same character on both peers; neither has extra bodies")
 
-	var refusals: Array[String] = []
-	session.transfer_refused.connect(
-		func(_merc_id: int, reason: String): refusals.append(reason))
-	var stolen := session.request_body(client_merc)
-	check(not bool(stolen.get("ok", false)), "The host cannot take the client's body")
-	check(str(stolen.get("reason", "")) != "", "The host's refusal names a reason")
-	check(refusals.size() == 1, "The host's own refusal reaches its own soul")
-	check(controller.merc_for_peer(1) == host_merc, "The refused host soul stays in its body")
-	check(warband.souls.occupied_by(client_merc) == client_peer,
-		"The refused body stays with its owner")
-
-	var client_body = controller.body_of(client_merc)
+	var client_body = controller.body_of(client_character)
 	var before: Vector3 = client_body.global_position
 	var sent := Time.get_ticks_msec()
 	report.walk.rpc_id(client_peer, 45)
@@ -264,17 +229,15 @@ func _host_run() -> void:
 			still = 0
 		last = client_body.global_position
 	if reports.has("motion"):
-		_check_motion(reports["motion"], client_peer, client_merc)
+		_check_motion(reports["motion"], client_peer, client_character)
 
-	var spare_merc := _merc_at(2)
-	var spare = controller.body_of(spare_merc)
-	spare.enter_downed(int(controller.body_of(host_merc).slot))
-	report.probe.rpc_id(client_peer, spare_merc)
+	client_body.enter_downed(host_body.slot)
+	report.probe.rpc_id(client_peer, client_character)
 	var probe_seen := await _wait_until(func(): return reports.has("probe"), 10.0)
 	check(probe_seen, "The client answers the downed probe")
 	if reports.has("probe"):
 		var probe_data: Dictionary = reports["probe"]
-		check(int(probe_data.get("merc", -1)) == spare_merc, "The probed body is the downed one")
+		check(int(probe_data.get("player_id", -1)) == client_character, "The probed body belongs to the guest")
 		check(bool(probe_data.get("downed", false)),
 			"A body downed on the host reaches the client as downed")
 		check(float(probe_data.get("health", 1.0)) <= 0.0,
@@ -286,20 +249,19 @@ func _host_run() -> void:
 	check(left, "The host sees the client leave")
 	check(not session.connected_peers().has(client_peer), "The departed peer is gone from the session")
 	check(controller.body_for_peer(client_peer) == null, "The departed soul has no body on the host")
-	check(warband.souls.occupied_by(client_merc) == 0, "The router frees the departed body")
-	var freed = controller.body_of(client_merc)
-	check(freed != null, "The departed body stays on the field")
+	check(controller.body_of(client_character) == null and controller.bodies().size() == 1, "The departing player leaves no AI body")
+	check(warband.roster.has(client_character), "The host retains the character for reconnect")
 	check(session.role() == "host", "The host keeps hosting after the client leaves")
-	check(controller.merc_for_peer(1) == host_merc, "The host keeps its own body")
-	check(controller.body_of(host_merc) != null and controller.body_of(host_merc).alive,
+	check(controller.player_for_peer(1) == host_character, "The host keeps its own body")
+	check(controller.body_of(host_character) != null and controller.body_of(host_character).alive,
 		"The host keeps running")
 	await _print_and_quit()
 
-func _check_motion(data: Dictionary, client_peer: int, client_merc: int) -> void:
+func _check_motion(data: Dictionary, client_peer: int, client_character: int) -> void:
 	check(int(data.get("peers", -1)) == session.peer_count(),
 		"Both peers count the same souls (%s vs %s)" % [data.get("peers"), session.peer_count()])
 	check(int(data.get("own_peer", 0)) == client_peer, "The client knows its own peer id")
-	check(int(data.get("own_merc", -1)) == client_merc,
+	check(int(data.get("own_player", -1)) == client_character,
 		"The client's own body is the one it asked for")
 	check(int(data.get("host_view", -1)) == client_peer,
 		"The client's own body is owned by the client")
@@ -310,12 +272,11 @@ func _check_motion(data: Dictionary, client_peer: int, client_merc: int) -> void
 	check(float(data.get("worst_step", 99.0)) < 0.4,
 		"The prediction never jumps (%s)" % str(data.get("worst_step")))
 	var own_pos: Vector3 = data.get("own_pos", Vector3.ZERO)
-	var host_pos: Vector3 = controller.body_of(client_merc).global_position
+	var host_pos: Vector3 = controller.body_of(client_character).global_position
 	# Both bodies have stopped and the last inputs have round-tripped. The
 	# difference should be at most one walking tick, not half a metre.
 	check(own_pos.distance_to(host_pos) < 0.1,
 		"The client's body agrees with the host's copy (%s vs %s)" % [own_pos, host_pos])
-	check(str(data.get("refusal", "")) != "", "The client's refused request names a reason")
 	check(int(data.get("failures", 1)) == 0, "The client's own checks all pass")
 
 func _store_report(payload: Dictionary) -> void:
@@ -342,8 +303,6 @@ func _client_run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var index := args.find("--warband-client")
 	var server_port := int(args[index + 1])
-	var client_merc := int(args[index + 2])
-	var host_merc := int(args[index + 3])
 	if not _build_field(false):
 		quit(1)
 		return
@@ -362,29 +321,13 @@ func _client_run() -> void:
 		_submit({"kind": "error", "detail": "join timeout"})
 		await _finish_client(1)
 		return
-	var asked := session.request_body(client_merc)
-	_trace("asked=%s" % [asked])
-	var possessed := await _wait_until(
-		func(): return controller.merc_for_peer(controller.local_peer_id) == client_merc, 10.0)
-	_trace("possessed=%s merc=%s local=%s" % [possessed,
-		controller.merc_for_peer(controller.local_peer_id), controller.local_peer_id])
-	if not possessed:
-		_submit({"kind": "error", "detail": "possession timeout"})
+	var assigned := await _wait_until(func(): return controller.body_for_peer(controller.local_peer_id) != null, 10.0)
+	if not assigned:
+		_submit({"kind": "error", "detail": "Character assignment timed out"})
 		await _finish_client(1)
 		return
-	session.transfer_refused.connect(
-		func(_merc_id: int, reason: String): refusal_reason = reason)
-	var steal := session.request_body(host_merc)
-	check(bool(steal.get("pending", false)),
-		"The client asks the host instead of entering the body itself")
-	var refused := await _wait_until(func(): return refusal_reason != "", 6.0)
-	_trace("refused=%s reason=%s" % [refused, refusal_reason])
-	if not refused:
-		_submit({"kind": "error", "detail": "host body refusal never arrived"})
-		await _finish_client(1)
-		return
-	check(controller.merc_for_peer(controller.local_peer_id) == client_merc,
-		"The refused client soul stays in the body it asked for")
+	check(controller.bodies().size() == 2, "The guest sees only the two players")
+	_submit({"kind": "ready", "player_id": controller.player_for_peer(controller.local_peer_id)})
 	var held := await _wait_until(func(): return leave_requested, 45.0)
 	if not held:
 		_submit({"kind": "error", "detail": "the host never released the client"})
@@ -414,29 +357,28 @@ func _walk_and_report(frames: int) -> void:
 	var settle := Time.get_ticks_msec() + 700
 	while Time.get_ticks_msec() < settle:
 		await process_frame
-	var merc_id := controller.merc_for_peer(controller.local_peer_id)
+	var player_id := controller.player_for_peer(controller.local_peer_id)
 	_submit({"kind": "motion",
 		"own_peer": root.multiplayer.get_unique_id(),
 		"peers": session.peer_count(),
-		"own_merc": merc_id,
-		"host_view": warband.souls.occupied_by(merc_id),
+		"own_player": player_id,
+		"host_view": body.peer_id,
 		"predicting": bool(body.predicting),
 		"first_move": first,
 		"predicted": stop.distance_to(origin),
 		"worst_step": worst,
-		"own_pos": body.global_position,
-		"refusal": refusal_reason})
+		"own_pos": body.global_position})
 
-func _probe_downed(merc_id: int) -> void:
-	var body = controller.body_of(merc_id)
+func _probe_downed(player_id: int) -> void:
+	var body = controller.body_of(player_id)
 	var deadline := Time.get_ticks_msec() + 4000
 	while Time.get_ticks_msec() < deadline:
 		if body != null and bool(body.downed) and float(body.health) <= 0.0:
-			_submit({"kind": "probe", "merc": merc_id, "downed": true,
+			_submit({"kind": "probe", "player_id": player_id, "downed": true,
 				"health": float(body.health), "alive": bool(body.alive)})
 			return
 		await process_frame
-	_submit({"kind": "probe", "merc": merc_id, "downed": false,
+	_submit({"kind": "probe", "player_id": player_id, "downed": false,
 		"health": float(body.health) if body != null else -1.0,
 		"alive": bool(body.alive) if body != null else false})
 

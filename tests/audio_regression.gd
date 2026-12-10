@@ -1,5 +1,5 @@
 extends SceneTree
-## Audio regression: the two buses, the two tracks, the settings page and the
+## Audio regression: the mixer, music selection, the settings page and the
 ## weapon reading the combat funnel relies on.
 ##
 ## It runs headless, so it never asks for a device. Everything it asserts is the
@@ -51,6 +51,7 @@ class StubRig:
 	var staff_active := false
 	var weapon := "sword"
 	var off_hand := ""
+	var player_hands := false
 	var weapon_item: Variant = null
 	## The guard half of the rig: what a block is heard as.
 	var shield_equipped := false
@@ -107,7 +108,7 @@ class StubFeet:
 
 
 ## A body that can answer for a kill: the mob's death resolves its killer by
-## instance id and asks the body, which is how a player or a squadmate gets a line
+## instance id and asks the body, which is how another player gets a line
 ## over something it put down.
 class StubKiller:
 	extends Node3D
@@ -210,8 +211,10 @@ func _check_volume_and_persistence() -> void:
 
 
 func _check_tracks() -> void:
+	var chill: String = audio.track_for_scene(GAME_SCENES[0])
+	check(chill in audio.CHILL_ROTATION, "the opening scene did not choose chill music")
 	for path in GAME_SCENES:
-		check(audio.track_for_scene(path) == audio.MAIN_TRACK, "%s must default to the main soundtrack" % path)
+		check(audio.track_for_scene(path) == chill, "%s rerolled the chill song" % path)
 
 	# Old legacy music files must be gone.
 	check(not ResourceLoader.exists("res://assets/audio/music/menu_theme.ogg"), "old menu_theme.ogg still exists")
@@ -243,18 +246,25 @@ func _check_tracks() -> void:
 	check(audio.seam_due(179.0, 180.0), "the seam did not fire at the end of the score")
 	check(not audio.seam_due(1.0, 4.0), "a stream shorter than two windows seamed")
 
-	# Combat rotation picks a valid combat track and stays stable on the same floor.
+	# Any fight song can open the run; only a new floor advances this queue request.
 	audio.reset_combat_rotation()
 	var floor_one: String = audio.play_combat_music(1)
-	check(audio.is_combat_track(floor_one), "play_combat_music did not pick a combat rotation track")
+	check(audio.is_combat_track(floor_one), "the first fight did not open with a combat track")
 	check(audio.music_track == floor_one, "the manager did not arm the chosen combat track")
 	check(audio.combat_track_for_floor(1) == floor_one, "same floor changed combat track mid-wave")
+	audio.play_combat_music(2)
+	check(audio.is_combat_track(audio.music_track) and audio.music_track != floor_one,
+		"the second fight did not advance to another combat song")
+	for floor_key in range(3, audio.COMBAT_ROTATION.size() + 1):
+		audio.play_combat_music(floor_key)
+	check(audio.play_combat_music(audio.COMBAT_ROTATION.size() + 1) == floor_one,
+		"the combat rotation did not wrap to the opener")
 
 	# Boss track and start_run_music both update headless manager intent cleanly.
 	audio.play_music(audio.BOSS_TRACK)
 	check(audio.music_track == audio.BOSS_TRACK, "the manager lost the boss track")
 	audio.start_run_music()
-	check(audio.music_track == audio.MAIN_TRACK, "start_run_music did not restore the main soundtrack")
+	check(audio.music_track == chill, "start_run_music did not resume the chosen chill song")
 	audio.play_music(audio.MAIN_TRACK)
 	check(audio.music_track == audio.MAIN_TRACK, "the manager lost the main track")
 
@@ -262,7 +272,7 @@ func _check_tracks() -> void:
 func _check_library() -> void:
 	var required := ["swing_1h", "swing_2h", "hit_blade", "hit_blunt", "block", "parry",
 		"arrow", "swing_dagger", "stab_dagger", "hit_dagger", "block_wood",
-		"block_dagger", "ui_click", "menu_thud", "body_swap", "pickup"]
+		"block_dagger", "ui_click", "menu_thud", "pickup"]
 	for event in required:
 		check(SfxLibraryScript.has(event), "the library lost %s" % event)
 	for event in SfxLibraryScript.events():
@@ -316,8 +326,6 @@ func _check_library() -> void:
 		"a dagger block must be a whisper")
 	check(str(SfxLibraryScript.entry("menu_thud").get("bus")) == "Reverb",
 		"the door thud must use the reverb bus")
-	check(str(SfxLibraryScript.entry("body_swap").get("bus")) == "Reverb",
-		"the body swap must use the reverb bus")
 	check(not SfxLibraryScript.entry("block").has("bus"),
 		"a combat block must stay dry")
 
@@ -351,6 +359,7 @@ func _check_weapon_reading() -> void:
 		"a dagger must read as a dagger")
 	var dual := StubRig.new()
 	dual.weapon = "dual"
+	dual.player_hands = true
 	dual.off_hand = "dagger"
 	check(bool(SfxScript.kind_of(dual, "left").get("dagger")),
 		"an off-hand dagger must read as a dagger")
@@ -397,6 +406,10 @@ func _check_weapon_reading() -> void:
 	check(audio.last_event == "swing_dagger", "an off-hand dagger swing did not ask for the flick")
 	SfxScript.swing(dual, Vector3(1, 0, 2), "right")
 	check(audio.last_event == "swing_1h", "the main-hand sword of a dual pair lost its whoosh")
+	dual.sword_index = 3
+	dual.off_hand = "axe"
+	check(not bool(SfxScript.kind_of(dual, "left").get("blunt")),
+		"an axe in the left hand must not make the right-hand club's wooden impact")
 	SfxScript.landed(dagger, Vector3(1, 0, 2))
 	check(audio.last_event == "hit_dagger", "a landed dagger did not ask for the small cut")
 	SfxScript.swing(shiv_mob, Vector3(1, 0, 2))
@@ -449,8 +462,6 @@ func _check_weapon_reading() -> void:
 	audio.play_event("ui_click", Vector3.ONE)
 	check(audio.last_event_position == null and SfxLibraryScript.entry("ui_click").bus == "UI",
 		"a positional UI request leaked into world combat")
-	SfxScript.body_swap(Vector3(1, 0, 2))
-	check(audio.last_event == "body_swap", "a body swap did not ask for the swap take")
 	SfxScript.pickup(Vector3(1, 0, 2))
 	check(audio.last_event == "pickup", "a pickup did not ask for the pickup take")
 	var shaft := Abilities.Arrow.new()
@@ -518,8 +529,8 @@ class MirrorCaster:
 class MirrorSeats:
 	var caster := MirrorCaster.new()
 
-	func body_of(_merc: int):
-		return caster
+	func body_of(player_id: int):
+		return caster if player_id == 7 else null
 
 
 class FieldSoundProbe extends Node:
@@ -559,31 +570,31 @@ func _check_staff_foley() -> void:
 	var mirror := Abilities.new()
 	stage.add_child(mirror)
 	mirror.setup(stage, seats)
-	var event := {"merc": 1, "seq": -1, "id": "fire_ray", "beat": "release",
+	var event := {"player_id": 7, "seq": -1, "id": "fire_ray", "beat": "release",
 		"at": origin, "direction": Vector3.FORWARD}
 	mirror.apply_staff_fx(event)
 	_heard("ray", origin)
 	audio.last_event = ""
 	for seq_id in [1, 2]:
-		mirror.apply_staff_fx({"merc": 1, "seq": seq_id, "id": "fire_ray", "beat": "beam",
+		mirror.apply_staff_fx({"player_id": 7, "seq": seq_id, "id": "fire_ray", "beat": "beam",
 			"aim": contact, "life": 1.0, "reach": 12.0, "radius": 0.55})
 	check(audio.last_event.is_empty(), "standing a mirror ray or its Echo replayed release")
-	mirror.apply_staff_fx({"merc": 1, "seq": 3, "id": "fireball", "beat": "flight",
+	mirror.apply_staff_fx({"player_id": 7, "seq": 3, "id": "fireball", "beat": "flight",
 		"at": origin, "velocity": Vector3.FORWARD * 22.0})
-	mirror.apply_staff_fx({"merc": 1, "seq": 3, "id": "fireball", "beat": "end"})
+	mirror.apply_staff_fx({"player_id": 7, "seq": 3, "id": "fireball", "beat": "end"})
 	check(audio.last_event.is_empty(), "missile flight or timeout invented a contact")
 	for pair in [["cinder_lance", "lance_chip"], ["bone_spear", "bone_chip"]]:
-		mirror.apply_staff_fx({"merc": 1, "seq": 4, "id": pair[0], "beat": "contact",
+		mirror.apply_staff_fx({"player_id": 7, "seq": 4, "id": pair[0], "beat": "contact",
 			"at": contact, "normal": Vector3.UP, "radius": 0.0, "resume": contact,
 			"velocity": Vector3.FORWARD * 22.0})
 		_heard(pair[1], contact)
 	for pair in [["fireball", "cinder_land"], ["grave_bloom", "grave"],
 			["cinder_lance", "lance_stop"], ["bone_spear", "bone_break"]]:
-		mirror.apply_staff_fx({"merc": 1, "seq": 4, "id": pair[0], "beat": "contact",
+		mirror.apply_staff_fx({"player_id": 7, "seq": 4, "id": pair[0], "beat": "contact",
 			"at": contact, "normal": Vector3.UP, "radius": 0.0})
 		_heard(pair[1], contact)
 	for pair in [["energy_shield", "ward"], ["stone_skin", "stone_lock"], ["focus", "focus_lock"]]:
-		mirror.apply_staff_fx({"merc": 1, "seq": -2, "id": pair[0], "beat": "ward", "at": origin})
+		mirror.apply_staff_fx({"player_id": 7, "seq": -2, "id": pair[0], "beat": "ward", "at": origin})
 		_heard(pair[1], origin)
 	check(wire.reports.is_empty(), "a performed or mirrored staff cue also sent a field sound")
 	SfxScript.rite("hellfire_breath", "cast", contact, true)
@@ -746,21 +757,15 @@ func _check_voices() -> void:
 	check(float(downed.get("chance")) > 0.5 and float(downed.get("cooldown")) == 0.0,
 		"a body on the ground must actually moan")
 
-	# The party: five recorded profiles, one assigned per mercenary by id, and the
-	# two beats a fight gets - finding something to hit and being hit.
+	# Profile selection is stable by player id; each ships with recorded hurt takes.
 	var absent: Array[String] = VoiceLibraryScript.missing()
 	for profile in VoiceLibraryScript.PROFILES:
 		check(voices.has(profile), "the party profile %s has no voice" % profile)
-		check(VoiceLibraryScript.takes(profile, "aggro") == 3,
-			"%s lost an aggro take" % profile)
 		check(VoiceLibraryScript.takes(profile, "hurt") == 2,
 			"%s lost a hurt take" % profile)
-		for cue in ["aggro", "hurt"]:
-			var path := SfxLibraryScript.path(
-				VoiceLibraryScript.event_name(profile, cue), 0)
+		for index in VoiceLibraryScript.takes(profile, "hurt"):
+			var path := SfxLibraryScript.path(VoiceLibraryScript.event_name(profile, "hurt"), index)
 			check(ResourceLoader.exists(path), "missing take %s" % path)
-		check(not absent.has("%s/aggro" % profile),
-			"the audit named %s's aggro, which ships" % profile)
 		check(not absent.has("%s/hurt" % profile),
 			"the audit named %s's hurt, which ships" % profile)
 	# The rest of a fight, and the rows the recording script fills: the heavy
@@ -785,31 +790,20 @@ func _check_voices() -> void:
 	# One voice per body and the same voice on every reload: the assignment is a
 	# pure function of the id, so nothing about it travels the wire.
 	var distinct := {}
-	for merc_id in range(1, VoiceLibraryScript.PROFILES.size() + 1):
-		distinct[VoiceLibraryScript.profile_for(merc_id)] = true
+	for player_id in range(1, VoiceLibraryScript.PROFILES.size() + 1):
+		distinct[VoiceLibraryScript.profile_for(player_id)] = true
 	check(distinct.size() == VoiceLibraryScript.PROFILES.size(),
-		"the first five mercenaries must field all five voices")
-	check(VoiceLibraryScript.profile_for(7) == VoiceLibraryScript.profile_for(7),
-		"a mercenary's voice must not change between reads")
+		"the first five players must field all five voices")
+	check(VoiceLibraryScript.profile_for(7) == VoiceLibraryScript.profile_for(7 + VoiceLibraryScript.PROFILES.size()),
+		"later player ids cycle through the same recorded profiles")
 	check(VoiceLibraryScript.profile_for(0) == VoiceLibraryScript.PROFILES[0],
 		"an unassigned id must still resolve to a profile")
 
-	# One in a hundred, and a fight is silent otherwise: the numbers are the
-	# design, so they are checked rather than trusted.
-	var aggro: Dictionary = VoiceLibraryScript.row("sergeant", "aggro")
-	var shout: Dictionary = VoiceLibraryScript.row("sergeant", "hurt")
-	check(is_equal_approx(float(aggro.get("chance")), 0.01),
-		"an aggro line must be a one-in-a-hundred roll")
-	check(float(aggro.get("cooldown")) >= 4.0, "aggro lines must not repeat per fight")
-	check(is_equal_approx(float(shout.get("chance")), 0.01),
-		"a hurt line must be a one-in-a-hundred roll")
-	check(float(shout.get("share")) > 0.0, "a hurt line must need a real blow")
-	# Spatial: the party's lines are placed at the body and die off in the near
-	# field, unlike a wolf's growl that has to carry across a clearing.
-	for kind in [aggro, shout]:
-		check(float(kind.get("max_distance")) <= 30.0,
-			"a party line must not be heard across the field")
-		check(float(kind.get("unit_size")) <= 6.0, "a party line must be a near voice")
+	for profile in VoiceLibraryScript.PROFILES:
+		var shout := VoiceLibraryScript.row(profile, "hurt")
+		check(float(shout.share) > 0.0, "a hurt line must need a real blow")
+		check(float(shout.max_distance) <= 30.0 and float(shout.unit_size) <= 6.0,
+			"a hurt voice stays near its player's body")
 
 	# Delivered takes play; a voice nobody has recorded yet is silence, not a
 	# warning per call. These are the lines the delivery still owes.
@@ -821,19 +815,17 @@ func _check_voices() -> void:
 	check(VoiceScript.say("wolf", "death"), "a flat wolf death did not play")
 	check(audio.last_event == "voice_wolf_death", "the death asked for the wrong event")
 	audio.last_event = ""
-	check(VoiceScript.say("sergeant", "aggro", Vector3(2, 0, 3)),
-		"a party aggro line did not play")
-	check(audio.last_event == "voice_sergeant_aggro",
-		"the aggro line asked for the wrong event")
-	check(audio.last_event_position != null, "a party line must be placed at the body")
+	check(VoiceScript.say("player", "hurt", Vector3(2, 0, 3)), "the default recorded hurt cue plays")
+	check(audio.last_event == "voice_player_hurt" and audio.last_event_position == Vector3(2, 0, 3),
+		"the hurt line plays from the wounded player")
 	audio.last_event = ""
 	check(not VoiceScript.say("orla", "greet", Vector3(1, 0, 1)),
 		"a keeper with no takes must not play anything")
-	check(not VoiceScript.say("player", "hurt", Vector3(1, 0, 1)),
-		"a body with no takes must not play anything")
+	check(not VoiceScript.say("player", "big_hit", Vector3(1, 0, 1)),
+		"a body cue with no delivered takes must not play anything")
 	check(audio.last_event == "", "a voice with no takes still reached the mixer")
 	check(absent.has("orla/greet"), "the audit must name the missing keeper lines")
-	check(absent.has("player/hurt"), "the audit must name the missing body lines")
+	check(absent.has("player/big_hit"), "the audit must name the missing heavy blow recording")
 	check(not absent.has("wolf/growl"), "the audit named the wolf growl, which ships")
 	check(not absent.has("wolf/death"), "the audit named the wolf death, which ships")
 	# The lines are on their own pool, so a growl cannot steal a blow's voice and
@@ -860,17 +852,6 @@ func _check_voices() -> void:
 			played += 1
 	check(played == 1, "the growl's cooldown did not open after its window")
 
-	# The party's roll, measured on an emitter's own clock: four hundred
-	# engagements with the cooldown spent between them is a handful of lines, not
-	# a fight that talks. The seed is fixed, so the count is the same twice.
-	var squad := VoiceEmitterScript.create("scout", null, true, 5)
-	var shouts := 0
-	for _attempt in 400:
-		squad.tick(8.0)
-		if squad.say("aggro"):
-			shouts += 1
-	check(shouts > 0, "the party never spoke in four hundred fights")
-	check(shouts <= 15, "the party shouted %d times in four hundred fights" % shouts)
 	# A blow has to be a real bite of the pool before a profile may answer it, and
 	# then it takes the same roll: a graze is silence, not a swear word.
 	var bloodied := VoiceEmitterScript.create("veteran", null, true, 9)
@@ -882,9 +863,9 @@ func _check_voices() -> void:
 			answered += 1
 		if bloodied.damage(0.30):
 			cursed += 1
-	check(answered == 0, "a graze made the party swear")
-	check(cursed > 0, "a heavy blow never made the party swear")
-	check(cursed <= 15, "every heavy blow made the party swear")
+	check(answered == 0, "a graze made the player speak")
+	check(cursed > 150 and cursed < 290,
+		"a qualifying hit elicits a response about half the time (%d of 400)" % cursed)
 
 	# A body with no voice, an unknown cue and a silenced emitter are all no-ops.
 	var mute := VoiceEmitterScript.create("", null, false, 3)

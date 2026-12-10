@@ -66,7 +66,7 @@ func contact_pair(form: int, swift: bool) -> void:
 			label + " spends exactly one block cost through real tooth/claw contact")
 		check(hero.health == health and hero.combat.blocking,
 			label + " leaves health intact and the paid guard raised")
-		check(attacker_seen == mob, label + " identifies the hostile to the squad")
+		check(attacker_seen == mob, label + " reports the actual attacker on a blocked hit")
 		check(not hero.has_meta(&"_brood_react_after"), label + " does not consume the flinch window")
 		for tick in 8:
 			mob._physics_process(STEP)

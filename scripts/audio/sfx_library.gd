@@ -22,9 +22,7 @@ const ATTENUATION_INVERSE_SQUARE := 1
 ## fight, a whoosh is information, steel-on-steel is punctuation.
 ##
 ## A row may name a `bus`. The manager routes that event to it instead of `SFX`;
-## `Reverb` returns into `SFX`, so the effects slider still owns the level. Only
-## the voices that want a tail are rowed there - the menu thud and the soul
-## changing bodies - because a reverb on every contact turns a fight into a hall.
+## `Reverb` returns into `SFX`, so the effects slider still owns the menu thud.
 const EVENTS := {
 	"swing_1h": {"folder": "forge", "stem": "edge_air", "count": 3,
 		"db": -10.0, "pitch": [0.92, 1.08]},
@@ -70,6 +68,12 @@ const EVENTS := {
 		"db": -6.0, "pitch": [0.93, 1.05]},
 	"cinder_land": {"folder": "forge", "stem": "cinder_land", "count": 3,
 		"db": -3.0, "pitch": [0.9, 1.05]},
+	"grimoire_cast": {"folder": "flying", "stem": "grimoire", "count": 3,
+		"db": -8.0, "pitch": [0.94, 1.06], "unit_size": 5.0, "max_distance": 36.0},
+	"bat_screech": {"folder": "flying", "stem": "screech", "count": 3,
+		"db": -8.0, "pitch": [0.94, 1.07], "unit_size": 6.0, "max_distance": 40.0},
+	"bat_screech_boss": {"folder": "flying", "stem": "screech", "count": 3,
+		"db": -6.0, "pitch": [0.58, 0.65], "unit_size": 8.0, "max_distance": 52.0},
 	"marrow": {"folder": "forge", "stem": "marrow", "count": 3,
 		"db": -5.0, "pitch": [0.94, 1.08]},
 	"grave": {"folder": "forge", "stem": "grave", "count": 3,
@@ -142,10 +146,6 @@ const EVENTS := {
 	# through the reverb bus: the weight of a door closing, not a drum.
 	"menu_thud": {"folder": "impact", "stem": "blunt", "count": 3,
 		"db": -2.0, "pitch": [0.62, 0.72], "bus": "Reverb"},
-	# The soul leaving one body for another: a short whoosh held low and pushed
-	# through the room, so it reads as something passing rather than as a swing.
-	"body_swap": {"folder": "swing", "stem": "dagger_whoosh", "count": 6,
-		"db": -17.0, "pitch": [0.72, 0.84], "bus": "Reverb"},
 	# A piece lifted off the ground: the latch transient, bright and small, at
 	# the drop's own position and only inside a room's reach.
 	"pickup": {"folder": "cage", "stem": "cage_latch", "count": 4,
@@ -153,7 +153,7 @@ const EVENTS := {
 		"unit_size": 4.0, "max_distance": 26.0, "cutoff": 9000.0},
 	# Boots, deliberately the quietest thing in the mix and on their own voice
 	# pool: a footfall is texture, and it must never steal a voice from a blow.
-	# The soul's own step is close to the ear and carries the walk.
+	# The local player's step is close to the ear and carries the walk.
 	"footstep": {"folder": "step", "stem": "footstep", "count": 12,
 		"db": -16.0, "pitch": [0.9, 1.08], "pool": "step",
 		"unit_size": 5.0, "max_distance": 40.0, "cutoff": 7000.0},

@@ -7,12 +7,10 @@ const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const Specimen = preload("res://scripts/roguelite/reward_specimen.gd")
 const KIND := "fortune"
 const LARGE_SPECIES := ["hell_goat", "beast", "gargoyle"]
-const RETURN_SPEED := 16.0
 
 var director
 var seat: int
-var merc: int
-var _ai := false
+var player_id: int
 var _check_in := 0.0
 
 
@@ -40,7 +38,7 @@ static func try_drop(d, run, key: String, scale_by: float, at: Vector3) -> void:
 		at + Vector3.UP * 0.35, at + Vector3.DOWN * 80.0, 1))
 	if not ground.is_empty():
 		at = ground.position
-	var payload := {"owner": int(run.peer_id), "merc": int(run.merc_id),
+	var payload := {"owner": int(run.peer_id), "player_id": int(run.player_id),
 		"owner_name": d._peer_name(run.peer_id), "field": d._floor_serial, "seed": d.run_seed}
 	var prop: Node3D = d._spawn_prop(KIND, at, payload)
 	d._broadcast_prop(prop, KIND, payload)
@@ -49,8 +47,7 @@ static func try_drop(d, run, key: String, scale_by: float, at: Vector3) -> void:
 func stand(d, at: Vector3, payload: Dictionary) -> void:
 	director = d
 	seat = int(payload.owner)
-	merc = int(payload.merc)
-	_ai = seat >= d.ALLY_PEER_BASE
+	player_id = int(payload.player_id)
 	name = "FortuneCard"
 	Props.tag_prop(self, KIND, payload)
 	d.stage.add_child(self)
@@ -63,35 +60,25 @@ func stand(d, at: Vector3, payload: Dictionary) -> void:
 	var detail := Props.focus_detail(self, self, (model.transform * bounds).grow(0.08))
 	detail.add_line("%s · SEALED FORTUNE" % str(payload.owner_name).to_upper(),
 		Vector3.UP * 1.16, Mods.RARITY_COLOUR[Mods.RARITY_COMMON], Mods.RARITY_COMMON, 1.75)
-	set_physics_process(_ai or not d.is_client())
+	set_physics_process(not d.is_client())
 
 
 func _physics_process(delta: float) -> void:
 	if is_queued_for_deletion():
 		return
-	if not _ai:
-		_check_in -= delta
-		if _check_in > 0.0:
-			return
-		_check_in = 0.4
+	_check_in -= delta
+	if _check_in > 0.0:
+		return
+	_check_in = 0.4
 	var run = director.players.get(seat)
-	if not is_instance_valid(run) or int(run.merc_id) != merc or not is_instance_valid(run.body) \
+	if not is_instance_valid(run) or run.player_id != player_id or not is_instance_valid(run.body) \
 			or not run.body.alive or run.body.is_queued_for_deletion():
-		if not director.is_client():
-			discard()
-		return
-	if not _ai or run.body.downed:
-		return
-	# A squadmate has no G key and may be a bowshot away. Its card flies
-	# home visibly and uses exactly the same checked transfer on arrival.
-	global_position = global_position.move_toward(run.body.global_position, RETURN_SPEED * delta)
-	if not director.is_client() and global_position.distance_to(run.body.global_position) < 0.45:
-		take(run.body, seat)
+		discard()
 
 
 func owns(actor, peer: int) -> bool:
 	var run = director.players.get(peer)
-	return peer == seat and is_instance_valid(run) and int(run.merc_id) == merc \
+	return peer == seat and is_instance_valid(run) and run.player_id == player_id \
 		and is_instance_valid(actor) and run.body == actor
 
 
@@ -99,8 +86,7 @@ func take(actor, peer: int) -> void:
 	if director.is_client() or not director.run_active or not owns(actor, peer):
 		return
 	if not actor.alive or actor.downed or global_position.distance_to(actor.global_position) > director.INTERACT_REACH:
-		if peer < director.ALLY_PEER_BASE:
-			_owner_notice("Stand within reach of your fortune card.")
+		_owner_notice("Stand within reach of your fortune card.")
 		return
 	var serial := int(get_meta("serial"))
 	if director.prop_for_serial(serial) != self:
@@ -111,9 +97,10 @@ func take(actor, peer: int) -> void:
 	var result: Dictionary = run.take_mod(id) if not id.is_empty() else {"ok": false,
 		"message": "No fortune card fits your remaining upgrades."}
 	var message := str(result.get("message", ""))
+	if result.ok:
+		director._publish_inventory(run)
 	director._broadcast({"t": "fortune_end", "serial": serial, "seed": director.run_seed,
-		"field": director._floor_serial, "id": id if result.get("ok", false) else "",
-		"message": message})
+		"field": director._floor_serial, "message": message})
 	if seat == director.local_peer():
 		_owner_notice(message)
 	director.state_changed.emit()
@@ -166,11 +153,5 @@ func _retire(serial: int) -> void:
 
 func mirror_end(event: Dictionary) -> void:
 	_retire(int(event.serial))
-	var id := str(event.get("id", ""))
-	var run = director.players.get(seat)
-	if not is_instance_valid(run) or int(run.merc_id) != merc:
-		return
-	if not id.is_empty():
-		director._apply_mod({"peer": seat, "id": id, "message": event.get("message", "")})
-	elif seat == director.local_peer() and event.has("message"):
-		director._status(str(event.message), 3.5)
+	if seat == director.local_peer() and event.has("message"):
+		_owner_notice(str(event.message))

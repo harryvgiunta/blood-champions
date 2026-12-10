@@ -325,7 +325,7 @@ func _sweep(tr: Track, previous: float, now: float, bodies: Array) -> void:
 		if rite == "scissor_gates":
 			_panel_hit(a, b, tr.heading, bodies, tr.damage)
 		else:
-			hurt_line(a, b, tr.radius, tr.damage, 0)
+			hurt_line(a, b, tr.radius, tr.damage, 0, true)
 
 # Unlike a projectile, a moving panel sweeps a broad rectangle, not a
 # capsule. Its short ends never round out into the adjacent missing panels.

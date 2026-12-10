@@ -15,10 +15,6 @@ extends CanvasLayer
 ## It is the host's, because the host owns the level, the mobs and the rolls. On
 ## a guest every arena press is refused with that line rather than half-applied
 ## on a machine that does not own the state.
-##
-## The catalogues are read at open, not cached: a run's stacks, a body's hands and
-## its bar move while the window is up, and a list that lied about them would be
-## a list the operator has to re-open to believe.
 
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const LedgerFrameScript = preload("res://scripts/ui/ledger_frame.gd")
@@ -27,7 +23,6 @@ const PointerGate = preload("res://scripts/pointer_gate.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
-const State = preload("res://scripts/player_state.gd")
 const BodyScript = preload("res://scripts/warband/warband_body.gd")
 
 ## Above the plate (7) and the town's counters (9): the console is the last word
@@ -430,9 +425,7 @@ func _build_switches() -> void:
 				+ "the hand its class belongs to.")
 		"abilities":
 			_head(_left, "EVERY ABILITY")
-			_note(_left, "%d skills in the catalog, %d open in this run. A click opens "
-				% [AbilityRules.catalog_ids().size(), _open_abilities()] + "the skill for the run and "
-				+ "puts it on the bar; a skill the hands do not fit is still opened.")
+			_note(_left, "%d abilities acquired this run. Eligible choices grant one rank." % _open_abilities())
 
 
 func _build_groups() -> void:
@@ -448,6 +441,7 @@ func _build_groups() -> void:
 		"weapons":
 			seen.append("RANGED")
 			seen.append("MELEE")
+			seen.append("STAFF")
 		"abilities":
 			for id in AbilityRules.catalog_ids():
 				var definition: Dictionary = AbilityRules.by_id(id)
@@ -478,6 +472,7 @@ func _build_list() -> void:
 
 func _build_upgrades() -> void:
 	var run = _local_run()
+	var tags: Array = run.carrier_tags() if run != null else []
 	var needle := _search.strip_edges().to_lower()
 	for raw in Mods.all():
 		var row: Dictionary = raw
@@ -496,21 +491,20 @@ func _build_upgrades() -> void:
 			line += "   ·   INERT"
 		var button := _list_button(line, _rarity_ink(Mods.rarity_of(id)),
 			_grant_upgrade.bind(id))
-		button.disabled = button.disabled or run == null or stacks >= cap
+		button.disabled = button.disabled or run == null or stacks >= cap or not Mods.ready_of(id) or not Mods.row_fits_carrier(id, tags)
 
 
 func _build_weapons() -> void:
 	var warband = _warband()
-	var merc := _merc()
+	var player_id := _player_id()
 	var run = _local_run()
-	var in_hand: Array = run.weapon_ids if run != null else Weapons.hand_pair(
-		warband.roster if warband != null else null, merc)
+	var equipped := str(run.weapon_id) if run != null else str(warband.roster.equipped_of(player_id).get("main", "")) if warband != null and player_id > 0 else ""
 	var meta = _meta()
 	var needle := _search.strip_edges().to_lower()
 	for id in Weapons.all_ids():
 		var def: Dictionary = Weapons.get_weapon(id)
-		var slot := str(def.get("slot", ""))
-		if not _grouped(slot.to_upper()):
+		var weapon_class := str(def.get("weapon_class", "")).to_upper()
+		if not _grouped(weapon_class):
 			continue
 		var name := Weapons.display_name(id)
 		if not needle.is_empty() and not name.to_lower().contains(needle) \
@@ -520,26 +514,16 @@ func _build_weapons() -> void:
 		var state := "OPEN"
 		if not open:
 			state = "%d KEYS" % int(def.get("unlock_cost", 3))
-		var line := "%s   ·   %s   ·   %s   ·   %s" % [name, slot.to_upper(),
+		var line := "%s   ·   %s   ·   %s   ·   %s" % [name, weapon_class,
 			str(def.get("rarity", "common")).to_upper(), state]
-		if in_hand.has(id):
+		if equipped == id:
 			line += "   ·   EQUIPPED"
 		_list_button(line, _rarity_ink(str(def.get("rarity", "common"))),
 			_give_weapon.bind(id))
 
 
 func _build_abilities() -> void:
-	var warband = _warband()
-	var merc := _merc()
-	var bar: Array = []
-	var gear: Dictionary = {}
-	var open: Array[String] = []
-	if warband != null and merc > 0:
-		bar = warband.assigned_keys(merc)
-		gear = warband.roster.equipped_of(merc)
-		open = warband.run_skill_ids(merc)
-	var main_row: Dictionary = State.ITEMS.get(str(gear.get("main", "")), {})
-	var off_row: Dictionary = State.ITEMS.get(str(gear.get("off", "")), {})
+	var run = _local_run()
 	var needle := _search.strip_edges().to_lower()
 	for id in AbilityRules.catalog_ids():
 		var definition: Dictionary = AbilityRules.by_id(id)
@@ -551,17 +535,12 @@ func _build_abilities() -> void:
 		if not needle.is_empty() and not name.to_lower().contains(needle) \
 				and not id.contains(needle):
 			continue
-		# A skill is the run's, never the player's: a row is either on this body's
-		# bar, opened somewhere in the run, or waiting for a chest to pay it.
-		var state := "ON THE BAR" if bar.has(id) else ("THIS RUN" if open.has(id)
-			else "A CHEST OPENS IT")
-		if AbilityRules.is_automatic(id):
-			state = "STARTER"
-		var line := "%s   ·   %s   ·   %s" % [name,
-			AbilityRules.family_label(definition), state]
-		if not AbilityRules.fits_gear(definition, main_row, off_row):
-			line += "   ·   HANDS: %s" % AbilityRules.requirement_label(definition)
-		_list_button(line, TEAL if bar.has(id) else INK, _give_ability.bind(id))
+		var rank := int(run.ability_level(id)) if run != null else 0
+		var line := "%s   ·   %s   ·   Rank %d/%d" % [name,
+			AbilityRules.family_label(definition), rank, AbilityRules.MAX_PROC_LEVEL]
+		var eligible := run != null and bool(run.can_gain_ability(id))
+		var button := _list_button(line, TEAL if rank > 0 else INK, _give_ability.bind(id))
+		button.disabled = button.disabled or not eligible
 
 
 func _on_search_changed(text: String) -> void:
@@ -700,8 +679,7 @@ func _readout_text() -> String:
 		lines.append("CONTRACT    %s   ·   %s" % [trial, promise])
 	lines.append("PURSE       %d gold   ·   %d keys" % [int(state.get("gold", 0)),
 		_banked_keys()])
-	var party := int(state.get("party", 0))
-	lines.append("PARTY       %d %s" % [party, "body" if party == 1 else "bodies"])
+	lines.append("PLAYERS     %d" % director.players.size())
 	lines.append("GOD MODE    %s" % ("ON" if BodyScript.god_mode else "off"))
 	lines.append("")
 	lines.append("A guest cannot press this window: the host owns the level, the "
@@ -837,18 +815,9 @@ func _open_weapons() -> int:
 	return open
 
 
-## How many skills this run has opened on the body the console is pointed at. A
-## starter needs no opening and is not counted: this is the run's own set.
 func _open_abilities() -> int:
-	var warband = _warband()
-	var merc := _merc()
-	if warband == null or merc <= 0:
-		return 0
-	var open := 0
-	for id in warband.run_skill_ids(merc):
-		if not AbilityRules.is_automatic(str(id)):
-			open += 1
-	return open
+	var run = _local_run()
+	return run.ability_levels.size() if run != null else 0
 
 
 func _banked_keys() -> int:
@@ -868,10 +837,10 @@ func _peer() -> int:
 	return 1
 
 
-func _merc() -> int:
+func _player_id() -> int:
 	if world == null or world.get("controller") == null:
 		return -1
-	return int(world.controller.merc_for_peer(_peer()))
+	return int(world.controller.player_for_peer(_peer()))
 
 
 func _warband():

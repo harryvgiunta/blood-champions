@@ -1,21 +1,178 @@
 class_name WarbandSkillCard
 extends PanelContainer
-## The hover card for one key of the skill bar: the skill it fires, the family
-## that can fire it, what it costs to press and what it does.
-##
-## It is the same piece of furniture as `WarbandItemCard` - the same vellum, the
-## same ink, the same one-number-per-row stats - because a player pointing at a
-## key and a player pointing at a piece are asking the same question, and the
-## engine's own tooltip popup is sized by the window and drawn in the theme's
-## default ink, which this game's palette reads badly on.
-##
-## Everything on it comes from the definition (`ability_rules.gd`), so a card can
-## never disagree with the key that raised it. `compose()` is an instance method
-## and the caller instantiates through the preloaded script: a headless run
-## against a stale global class cache would not resolve this file's `class_name`.
+## Shared readout for passive ability ranks and carried modifiers.
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
+const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const Art = preload("res://scripts/roguelite/card_art.gd")
+const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
+const GROUP_LABEL := {Mods.INVENTORY_DAMAGE: "damage mod", Mods.INVENTORY_ABILITY: "ability mod",
+	Mods.INVENTORY_UPGRADE: "upgrade"}
+
+## Per-stat units are explicit: e.g. ability radius is metres, while a speed bonus
+## is a fraction. Neither a flag's counter nor a stacking-curve weight is player text.
+const PERCENT_LABEL := {
+	"damage_mult": "Weapon damage bonus",
+	"attack_mult": "Attack speed bonus",
+	"melee_damage_mult": "Melee damage bonus",
+	"melee_attack_mult": "Melee speed bonus",
+	"skill_power": "Skill damage bonus",
+	"shot_size": "Arrow size bonus",
+	"projectile_speed_mult": "Arrow speed bonus",
+	"drop_mult": "Arrow drop adjustment",
+	"knockback_mult": "Knockback bonus",
+	"damage_planted_mult": "Damage bonus while planted (before diminishing returns)",
+	"windup_per_shot": "Damage per recent shot",
+	"streak_per_hit": "Damage per consecutive hit",
+	"arc_chance": "Chance to throw a blade",
+	"nova_chance": "Chance of splinters on hit",
+	"shot_aura_damage": "Hit damage per second",
+	"chain_chance": "Chance of chain lightning",
+	"scatter_chance": "Chance of extra arrows",
+	"pierce_growth": "Bonus damage per pierce",
+	"mace_chance": "Chance of a mace blast",
+	"bomb_chance": "Chance to plant a charge",
+	"splash_frac": "Hit damage dealt as splash",
+	"spike_chance": "Chance of a thorn eruption",
+	"double_chance": "Chance of a bonus attack",
+	"wave_damage": "Weapon damage per crescent",
+	"throw_damage_mult": "Throw damage bonus",
+	"throw_speed_mult": "Throw speed bonus",
+	"guard_cost_mult": "Guard stamina cost change",
+	"throw_burst_chance": "Chance of splinters",
+	"throw_fan_scale": "Weapon damage per blade",
+	"triple_throw_chance": "Chance of a triple throw",
+	"double_burst_chance": "Chance of a second blast",
+	"throw_void": "Weapon damage per pulse",
+	"throw_regen_mult": "Throw recharge bonus",
+	"roll_blade_scale": "Weapon damage per blade",
+	"throw_spin": "Weapon damage per second",
+	"ability_recast_chance": "Chance of a bonus attack",
+	"bleed_chance": "Chance to cause bleeding",
+	"passive_block_chance": "Chance to block",
+	"extra_arrow_chance": "Chance of a bonus attack",
+	"bow_draw_mult": "Bow draw speed bonus",
+	"ability_speed_mult": "Projectile speed bonus",
+	"whirlwind_chance": "Chance of a whirlwind",
+	"move_mult": "Move speed bonus",
+	"max_hp_mult": "Max health bonus",
+	"heal_on_clear": "Max health healed per clear",
+	"damage_high_hp_mult": "Damage bonus at high health (before diminishing returns)",
+	"damage_taken_mult": "Incoming damage change",
+	"crit_chance": "Critical hit chance",
+	"currency_mult": "Gold earned bonus",
+	"damage_close_mult": "Close-range damage bonus",
+	"damage_far_mult": "Long-range damage bonus",
+	"damage_per_mark": "Damage per mark type (before diminishing returns)",
+	"dodge_chance": "Chance to dodge",
+	"step_recovery": "Step recovery reduction",
+	"step_speed": "Step speed bonus",
+	"damage_per_hp": "Damage per 10 health (before diminishing returns)",
+	"damage_per_gold": "Damage per 100 gold (before diminishing returns)",
+	"damage_per_kill": "Damage per 20 kills (before diminishing returns)",
+	"damage_per_island": "Damage per island cleared (before diminishing returns)",
+	"damage_per_stack": "Damage per upgrade stack (before diminishing returns)",
+	"shock_on_hurt": "Damage taken returned to enemies",
+	"explode_on_kill": "Victim health dealt as damage",
+	"crit_burst": "Critical hit damage dealt as splash",
+	"mega_crit_chance": "Chance to upgrade a critical hit",
+	"chest_chance": "Chance of an extra chest",
+	"roll_speed": "Roll speed bonus",
+	"slide_duration": "Slide duration bonus",
+	"slide_speed": "Slide speed bonus",
+	"drop_chance": "Chance of a cache on kill",
+	"enemy_count_mult": "Enemies per wave bonus",
+	"enemy_speed_mult": "Enemy speed bonus",
+	"enemy_health_mult": "Enemy health bonus",
+	"standing_drain": "Max health lost per second standing still",
+	"melee_lifesteal": "Melee damage restored as health",
+	"proc_coeff_mult": "On-hit effect strength bonus",
+	"attack_on_kill": "Attack speed bonus after a kill",
+	"attack_per_island": "Attack speed bonus per island (before diminishing returns)",
+	"damage_on_kill": "Damage bonus after a kill",
+	"mark_potency.burn": "Burn strength bonus",
+	"shop_discount": "Shop discount",
+	"mark_damage_taken_mult": "Incoming status damage change",
+	"echo_one_chance": "Chance of a bonus attack",
+	"echo_two_chance": "Chance of two bonus attacks",
+	"echo_three_chance": "Chance of three bonus attacks",
+	"relic_card_chance": "Chance of a card from a relic",
+	"mob_card_chance": "Chance of a card on kill",
+}
+const QUANTITY_FORMAT := {
+	"flat_damage": "Added damage: %s",
+	"spread_add": "Extra spread: %s°",
+	"windup_cap": "Recent shots counted: %s",
+	"streak_cap": "Consecutive hits counted: %s",
+	"ricochet": "Extra bounces: %s",
+	"shot_aura_duration": "Field duration: %s s",
+	"pierce": "Extra targets pierced: %s",
+	"gold_on_hit": "Gold per hit: %s",
+	"heal_on_hit": "Health per hit: %s",
+	"homing": "Homing strength: %s",
+	"split_shots": "Extra arrows: %s",
+	"splash_radius": "Splash radius: %s m",
+	"heal_on_kill": "Health per kill: %s",
+	"melee_reach": "Extra melee reach: %s m",
+	"melee_delay": "Wound duration: %s s",
+	"roll_charges": "Extra roll charges: %s",
+	"roll_regen": "Roll recharge: %s s",
+	"throw_delay": "Throw delay: %s s",
+	"blast_radius": "Extra blast radius: %s m",
+	"throw_stagger": "Stagger duration: %s s",
+	"throw_fan": "Blades per fan: %s",
+	"throw_charges_flat": "Extra throw charges: %s",
+	"roll_repel": "Deflection radius: %s m",
+	"throw_void_radius": "Pull radius: %s m",
+	"roll_refund_throw": "Throw charges per roll: %s",
+	"roll_blades": "Blades per roll: %s",
+	"parry_window_add": "Extra parry time: %s s",
+	"parry_refund": "Throw charges per parry: %s",
+	"throw_spin_radius": "Blade radius: %s m",
+	"ability_cleave": "Extra cleave targets: %s",
+	"ability_pierce": "Extra targets pierced: %s",
+	"ability_radius": "Extra radius before spell limit: %s m",
+	"arrow_split": "Extra arrows: %s",
+	"projectile_bounce": "Extra bounces: %s",
+	"arrow_homing": "Steering strength: %s",
+	"max_hp_flat": "Added max health: %s",
+	"regen_hp_per_s": "Health per second: %s",
+	"regen_window": "Healing window: %s s",
+	"crit_mult_flat": "Critical hit damage: %s×",
+	"shop_offers": "Extra shop choices: %s",
+	"luck": "Added luck: %s",
+	"close_range": "Within %s m",
+	"far_range": "Beyond %s m",
+	"step_distance": "Extra step distance: %s m",
+	"aura_damage": "Damage per second: %s",
+	"aura_radius": "Aura radius: %s m",
+	"shock_radius": "Retaliation radius: %s m",
+	"explode_radius": "Blast radius: %s m",
+	"chest_offers": "Change in chest choices: %s",
+	"crit_burst_radius": "Burst radius: %s m",
+	"mega_crit_mult": "Mega critical damage: %s×",
+	"levelup_per_island": "Upgrades raised per island: %s",
+	"extra_chest_kills": "Kills per chest: %s",
+	"extra_chest_islands": "Islands per chest: %s",
+	"keep_offer": "Unchosen cards kept: %s",
+	"death_mark_radius": "Status radius: %s m",
+	"roll_distance": "Extra roll distance: %s m",
+	"gold_on_hit_taken": "Gold lost when hit: %s",
+	"max_hp_flat_on_hit": "Max health change when hit: %s",
+	"chest_mods": "Extra cards per chest: %s",
+	"air_jumps": "Extra air jumps: %s",
+	"slide_damage": "Slide damage: %s",
+	"relic_extra": "Extra relics per floor: %s",
+	"compact_damage_factor": "Damage multiplier: %s×",
+	"compact_rate_factor": "Attack speed multiplier: %s×",
+	"mark_stacks.bleed": "Bleed on hit: %s",
+	"mark_stacks.burn": "Burn on hit: %s",
+	"mark_stacks.chill": "Chill on hit: %s",
+	"mark_stacks.storm": "Storm on hit: %s",
+	"mark_stacks.hex": "Hex on hit: %s",
+	"death_marks.storm": "Storm on kill: %s",
+}
 
 const WIDTH := 268.0
 const PAD := 12.0
@@ -29,11 +186,94 @@ const TEAL := Color("7fc8b4")
 const BRASS := Color("7c6a45")
 const RULE := Color("4a4232")
 
-## Dress this panel as the card for key `index` (`0`-based; the card names it as
-## the player counts it). `ability_id` is the skill the key fires, `""` for an
-## empty key; `hint` is the page's own line about what a press does.
-func compose(index: int, ability_id: String, hint: String = "") -> void:
-	var definition: Dictionary = AbilityRules.by_id(ability_id)
+static func ability_entry(id: String, rank: int, starter: bool, staff: bool) -> Dictionary:
+	var row := AbilityRules.by_id(id)
+	var chance := 1.0 if starter and staff else AbilityRules.proc_chance(id, rank)
+	var power := AbilityRules.proc_power(id, rank)
+	var art := AbilityRules.icon_texture(id)
+	var odds := String.num(chance * 100.0, 1) + "%"
+	var scale := String.num(power, 2) + "×"
+	var trigger := "shield block" if AbilityRules.on_shield_block(row) else "attack"
+	var detail := str(row.get("description", ""))
+	if starter:
+		detail += " The first rank comes from your equipment and cannot be dropped."
+	return {"id": id, "source": "ability", "level": rank, "name": str(row.get("name", id.capitalize())), "active": true,
+		"group": Mods.INVENTORY_ABILITY, "rarity": "ability",
+		"kind": "Starter ability" if starter else "Ability", "icon": art if art != null else Art.sigil("ability"),
+		"detail": detail, "brief": "%s per %s" % [odds, trigger],
+		"stats": "%s chance per %s  ·  %s base power" % [odds, trigger, scale]}
+
+static func mod_entry(id: String, rank: int, engine, family: String) -> Dictionary:
+	var rarity := Mods.rarity_of(id)
+	var row := Mods.get_mod(id)
+	var group := Mods.inventory_group_of(id)
+	var detail := Mods.description_of(id)
+	if rarity == Mods.RARITY_GREED:
+		detail += " Signed Greed bargains cannot be dropped."
+	var active: bool = engine.fits_equipment(id)
+	var lines := PackedStringArray()
+	if active:
+		var tagged := not (row.get("tags", []) as Array).is_empty()
+		if tagged and not engine.row_matches(family, row):
+			family = str(row.tags[0]) # A shield quotes the shield, not the sword beside it.
+		for key in row.get("stats", {}):
+			var line := _stat_line(engine, family, str(key), tagged)
+			if not line.is_empty(): lines.append(line)
+	var brief := str(lines[0]) if not lines.is_empty() else rarity.capitalize()
+	var stats := "Current totals: " + "  ·  ".join(lines) if not lines.is_empty() else ""
+	if not active:
+		brief = "Inactive"
+		stats = "Inactive with current equipment"
+	return {"id": id, "source": "mod", "level": rank, "kind": "%s %s" % [rarity.capitalize(), GROUP_LABEL[group]],
+		"active": active, "group": group, "rarity": rarity, "brief": brief,
+		"name": Mods.name_of(id), "detail": detail, "icon": InventoryArt.mod_icon(id), "stats": stats}
+
+
+static func _stat_line(engine, family: String, key: String, tagged: bool) -> String:
+	match key:
+		"wave_step": return "" # Already reflected in wave_damage.
+		"bow_no_nock": return "Automatic nocking"
+		"bow_spiral": return "Spiral flight"
+		"throw_homing": return "Homing throws"
+		"mark_lockout.chill": return "Chill disabled"
+		"ability_damage_mult", "spell_damage_mult", "arrow_damage_mult": key = "skill_power"
+	var value: float = engine.stat_for(family, key) if tagged else engine.stat(key)
+	if PERCENT_LABEL.has(key):
+		return "%s: %s%%" % [PERCENT_LABEL[key], String.num(value * 100.0, 2)]
+	if key == "crit_mult_flat": value = engine.crit_multiplier()
+	elif key == "heal_on_kill": value += 1.0
+	return str(QUANTITY_FORMAT[key]) % String.num(value, 2)
+
+static func carried(body) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if not is_instance_valid(body) or not is_instance_valid(body.rig): return entries
+	var rig = body.rig
+	var primary := AbilityRules.primary_starter(rig)
+	var run = body.get("roguelite")
+	if not primary.is_empty() and AbilityRules.primary_family(rig) != AbilityRules.TYPE_UNARMED:
+		var rank := int(run.ability_level(primary)) if is_instance_valid(run) else 1
+		entries.append(ability_entry(primary, maxi(1, rank), true, rig.staff_active))
+	if not is_instance_valid(run): return entries
+	for id in AbilityRules.catalog_ids():
+		var rank := int(run.ability_levels.get(id, 0))
+		if rank > 0 and id != primary:
+			var entry := ability_entry(id, rank, false, false)
+			if not run.fits_carried_gear(AbilityRules.by_id(id)):
+				entry.active = false
+				entry.stats = "Inactive with current equipment\n" + str(entry.stats)
+			entries.append(entry)
+	var family := AbilityRules.primary_family(rig)
+	for row in run.engine.mod_list():
+		var entry := mod_entry(row.id, row.stacks, run.engine, family)
+		if not run.can_drop_upgrade("mod", row.id) and entry.rarity != Mods.RARITY_GREED:
+			entry.detail += " Supplied by worn gear; drop the gear to transfer this bonus."
+		entries.append(entry)
+	return entries
+
+static func tip(entry: Dictionary) -> String:
+	return "%s  ·  Rank %d\n%s\n%s" % [entry.name, entry.level, entry.stats, entry.detail]
+
+func compose(entry: Dictionary) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -53,48 +293,16 @@ func compose(index: int, ability_id: String, hint: String = "") -> void:
 	column.custom_minimum_size.x = CONTENT
 	margin.add_child(column)
 
-	if definition.is_empty():
-		# An empty key is still worth pointing at: the card says which key it is
-		# and what a press would do with it.
-		_text(column, "EMPTY KEY", 21, FAINT, HORIZONTAL_ALIGNMENT_CENTER,
-			Ledger.FONT_DISPLAY)
-		_text(column, "KEY %d  ·  NOTHING ASSIGNED" % (index + 1), 10, FAINT,
-			HORIZONTAL_ALIGNMENT_CENTER)
-		_rule(column)
-		_stat(column, "FIRES", "nothing")
-		_hint(column, hint)
-		return
-
-	var name := str(definition.get("name", ability_id)).capitalize()
-	_text(column, name, 21, GOLD, HORIZONTAL_ALIGNMENT_CENTER, Ledger.FONT_DISPLAY)
-	_text(column, "%s  ·  KEY %d" % [AbilityRules.family_label(definition),
-		index + 1], 10, FAINT, HORIZONTAL_ALIGNMENT_CENTER)
-	var description := str(definition.get("description", ""))
-	if not description.is_empty():
-		var line := _text(column, description, 12, CREAM)
-		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_text(column, str(entry.kind), 11, TEAL)
+	var title := _text(column, str(entry.name), 21, GOLD, HORIZONTAL_ALIGNMENT_LEFT, Ledger.FONT_DISPLAY)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_stat(column, "RANK", str(entry.level))
 	_rule(column)
-	_stat(column, "HANDS", AbilityRules.requirement_label(definition))
-	var cost := float(definition.get("stamina_cost", 0.0))
-	if cost > 0.0:
-		_stat(column, "STAMINA", "-%d" % roundi(cost))
-	var cooldown := float(definition.get("cooldown", 0.0))
-	if cooldown > 0.0:
-		_stat(column, "COOLDOWN", "%.1f s" % cooldown)
-	var duration := float(definition.get("duration", 0.0))
-	if duration > 0.0:
-		_stat(column, "LENGTH", "%.1f s" % duration)
-	if AbilityRules.is_automatic(ability_id):
-		_stat(column, "GRANTED", "by the hands")
-	_hint(column, hint)
-
-
-func _hint(parent: Node, hint: String) -> void:
-	if hint.is_empty():
-		return
-	_rule(parent)
-	var line := _text(parent, hint, 10, TEAL)
-	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var detail := _text(column, str(entry.detail), 14, CREAM)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if not str(entry.stats).is_empty():
+		var stats := _text(column, str(entry.stats), 14, TEAL)
+		stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func _panel_style() -> StyleBoxFlat:

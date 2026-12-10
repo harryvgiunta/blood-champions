@@ -9,7 +9,7 @@ extends Node
 ## is its own folder, and a new one is a new folder:
 ##
 ##   user://saves/index.json                 the ledger of what exists
-##   user://saves/c1/warband_state.json      the roster, stash, essence, bookmark
+##   user://saves/c1/warband_state.json      the roster, personal packs and bookmark
 ##   user://saves/c1/player_state.json       the campaign's own purse
 ##
 ## Every one of them is a **sealed container** (`scripts/save_file.gd`), not text:
@@ -115,11 +115,13 @@ func load_index() -> void:
 	if find(wanted) >= 0:
 		active = wanted
 
-func save_index() -> void:
+func save_index() -> bool:
 	if not SaveFileScript.write(index_path(),
 			{"version": INDEX_VERSION, "active": active, "slots": slots}):
 		push_warning("SaveSlots: cannot write %s" % index_path())
 		_note("index_failed", {"path": index_path()})
+		return false
+	return true
 
 ## The row for `id`, or -1.
 func find(id: String) -> int:
@@ -190,12 +192,14 @@ func bind(id: String) -> bool:
 	var index := find(id)
 	if index < 0:
 		return false
+	var warband := get_node_or_null("/root/Warband")
+	if warband != null and warband.lent:
+		return false
 	var purse := get_node_or_null("/root/PlayerState")
 	if purse != null and not purse.flush_purse():
 		return false # Keep both books bound to the old campaign on failure.
 	active = id
 	slots[index]["played"] = _stamp()
-	var warband := get_node_or_null("/root/Warband")
 	if warband != null:
 		warband.save_path = warband_path(id)
 	if purse != null:
@@ -217,15 +221,21 @@ func migrate_legacy(from_warband: String = LEGACY_WARBAND,
 	if not slots.is_empty() or not FileAccess.file_exists(from_warband):
 		return ""
 	var id := _next_id()
-	if not _move_file(from_warband, warband_path(id)):
+	_ensure_dir(slot_dir(id))
+	var has_purse := FileAccess.file_exists(from_purse)
+	if not _copy_save(from_warband, warband_path(id)) or (has_purse and not _copy_save(from_purse, purse_path(id))):
 		_note("migrate_failed", {"from": from_warband})
 		return ""
-	if FileAccess.file_exists(from_purse):
-		_move_file(from_purse, purse_path(id))
 	slots.append({"id": id, "name": _unique_name(MIGRATED_NAME),
 		"created": _stamp(), "played": _stamp()})
 	active = id
-	save_index()
+	if not save_index():
+		slots.pop_back()
+		active = ""
+		return ""
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(from_warband))
+	if has_purse:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(from_purse))
 	_note("migrated", {"slot": id, "warband": warband_path(id)})
 	return id
 
@@ -272,27 +282,10 @@ func _unique_name(campaign_name: String) -> String:
 func _ensure_dir(path: String) -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path))
 
-## Move one file by reading and rewriting it, so a save is only ever absent from
-## both places for the moment between the write and the unlink - never half
-## copied, and never left behind as a second, stale copy of the same campaign. The
-## bytes move as bytes: a sealed save is not text, and a legacy JSON save is
-## adopted exactly as it was written.
-func _move_file(from: String, to: String) -> bool:
-	var source := FileAccess.open(from, FileAccess.READ)
-	if source == null:
-		return false
-	var raw := source.get_buffer(source.get_length())
-	source.close()
-	if raw.is_empty():
-		return false
-	_ensure_dir(to.get_base_dir())
-	var file := FileAccess.open(to, FileAccess.WRITE)
-	if file == null:
-		return false
-	file.store_buffer(raw)
-	file.close()
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(from))
-	return true
+## Both originals stay intact until the new index commits. A failed adoption
+## can safely retry the same invisible folder on the next launch.
+func _copy_save(from: String, to: String) -> bool:
+	return DirAccess.copy_absolute(ProjectSettings.globalize_path(from), ProjectSettings.globalize_path(to)) == OK
 
 func _note(message: String, data: Dictionary = {}) -> void:
 	var log := get_node_or_null("/root/Log")

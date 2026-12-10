@@ -8,8 +8,8 @@ extends RefCounted
 ##
 ## The roll is pure but for the generator it is handed. The director owns the
 ## run's seed, so the same run and the same chest answer the same piece, and
-## nothing here touches a scene or grants an upgrade. `RunPlayer.wear_armor` is
-## what puts the piece on a body and takes its modifiers.
+## nothing here touches a scene or grants an upgrade. A chest packs the whole
+## roll; only explicitly equipping it activates its welded rows.
 ##
 ## Quality is the share of a blow a set stops (`armor_data.gd`). `naked` and
 ## `cloth` are never rolled - the first is what a body is born in, the second is
@@ -48,6 +48,18 @@ const THIRD_STEP := 0.20
 const EXTRA_CAP := 0.90
 ## Steel: the colour of a piece with no tier of its own.
 const STEEL := Color(0.74, 0.78, 0.80)
+static var _hands: Array[String] = []
+
+
+## Training unlocks do not gate field loot. The normal slot rules still
+## govern equipping a weapon, shield, or focus from its owner's pack.
+static func roll_hand_gear(rng: RandomNumberGenerator) -> String:
+	if _hands.is_empty():
+		for id: String in State.ITEMS:
+			var slot := str(State.ITEMS[id].get("slot", ""))
+			if slot in ["main", "off"] and State.EquipmentRules.allowed(State.ITEMS[id], slot):
+				_hands.append(id)
+	return _hands[rng.randi_range(0, _hands.size() - 1)]
 
 
 ## One piece, rolled for a body wearing `worn` (`{slot: set index}`). `exclude`
@@ -78,8 +90,7 @@ static func roll(rng: RandomNumberGenerator, level: int, island: int,
 		# A chest's piece is welded unless the body has spent the whole pool: a
 		# body deep enough into a run has maxed every row the weld sells, so the
 		# one row it welds comes off the whole pool its hands can still carry -
-		# never a row it cannot wear, which is what the shelfless fallback used to
-		# hand it: `wear_armor` refused that row and the piece landed bare.
+		# never a row outside the carrier's kit.
 		var forced := Mods.pick_legal(rng, exclude, carrier_tags)
 		if not forced.is_empty():
 			welded.append(forced)

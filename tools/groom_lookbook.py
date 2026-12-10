@@ -54,7 +54,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--out', type=Path, default=ROOT / '.runtime/groom')
     p.add_argument('--pack', type=Path, help='use immutable export for both code and assets')
-    p.add_argument('--all-fits', action='store_true', help='cover every face/beard pairing via real mercenary IDs')
+    p.add_argument('--all-fits', action='store_true', help='cover every face/beard pairing via real player IDs')
     p.add_argument('--compare', type=Path, help='previous take with the same camera fixture')
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)

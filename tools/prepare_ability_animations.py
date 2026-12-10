@@ -635,12 +635,8 @@ def build_spin_slash(t):
 
 
 def build_three_strike(t):
-    # The dual-wield beat behind `three_strike`: three wide sweeps, one per wave
-    # cue - the right blade across, the left blade back, then both blades driven
-    # in together. Both arms are authored on purpose (no `support` hilt grip):
-    # the coin's skill is a two-blade reading, and the rig keeps this off arm
-    # while the ability plays (`offhand_authored`), so a dual pair sweeps two
-    # blades instead of one blade and a hand on the hilt.
+    # Three broad sweeps, one per wave cue. Both arms have authored motion:
+    # the free arm counterbalances the equipped weapon across the body.
     #
     # Impacts land at 0.20, 0.50 and 0.80 of the clip, which is where
     # `three_strike`'s three wave cues sit. The torso leads every change of
@@ -1457,7 +1453,7 @@ RUNTIME_OVERRIDES = {
     'spin_slash': 'The runtime adds a full 360 degree model turn over Sword_Spin_Slash (blade trail starts at 0.20, damage at 0.50). The clip authors only a fast low wide pivot with the greatsword extended horizontally from 0.15 to 0.85 of the clip, compact feet on the floor and a small weight shift, never a full turn or a stride.',
     'lunge_thrust': 'The controller travels 1.78 m over the first 0.24 s. The lead-foot step, pelvis travel and weight transfer are authored inside 0.02-0.24 s, the level thrust lands at 0.42 and holds, then the clip recovers; both hands stay on the hilt.',
     'dagger_backstab': 'The actor is teleported behind the target at 0.20. Frames 0-0.20 are a gathering crouch and a compressed blink tucked low; 0.30-0.55 is the arrival plunge straight down-forward with the off hand guarding, impact at 0.50, recovery by 0.90. No forward dash is authored.',
-    'three_strike_sweeps': 'Three wide sweeps with impacts at 0.20, 0.50 and 0.80 of the clip: the right blade across, the left blade back, then both blades driven in together. Both arms are authored (no hilt support grip); `three_strike` sets `offhand_authored` so the rig keeps the authored off arm on a dual pair instead of re-solving it to the carry pose.',
+    'three_strike_sweeps': 'Three wide sweeps with impacts at 0.20, 0.50 and 0.80 of the clip. Both arms carry the weight shifts and the weapon stays in the main hand.',
     'blend': 'Every clip starts and ends at the Idle_Loop frame-0 pose so the 0.12 s runtime blend does not pop. The root bone is never moved.',
     'feet': 'Legs are authored as ankle targets; the runtime re-solves knees to terrain. Ankles stay at their shipped 84-86 mm height and only leave it for deliberate step lifts.',
     'barrage_beats': 'Six draw-release pulses peaking at 0.22, 0.34, 0.46, 0.58, 0.70 and 0.82 s with visible weight pulses and small recoils.',

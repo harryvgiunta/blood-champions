@@ -4,6 +4,7 @@ extends SceneTree
 ## purse. Used to check a state reset; deletes nothing.
 
 const SaveFile = preload("res://scripts/save_file.gd")
+const Roster = preload("res://scripts/warband/warband_roster.gd")
 
 const INDEX := "user://saves/index.json"
 const META := "user://roguelite_meta.json"
@@ -24,7 +25,7 @@ func _initialize() -> void:
 		var m: Dictionary = body
 		print("  keys=", m.get("keys", 0), " runs=", m.get("runs", 0),
 			" best_level=", m.get("best_level", 0),
-			" unlocked=", m.get("unlocked", []), " abilities=", m.get("abilities", []))
+			" unlocked=", m.get("unlocked", []))
 
 	var active := ""
 	if ledger is Dictionary:
@@ -41,10 +42,8 @@ func _initialize() -> void:
 	if wbody is Dictionary:
 		var w: Dictionary = wbody
 		var roster: Variant = w.get("roster", {})
-		var mercs: Array = []
-		if roster is Dictionary:
-			mercs = (roster as Dictionary).get("mercenaries", [])
-		print("  version=", w.get("version", "?"), " mercs=", mercs.size(),
+		var players := Roster.saved_records(roster).size() if roster is Dictionary else 0
+		print("  version=", w.get("version", "?"), " players=", players,
 			" checkpoint=", w.get("checkpoint", ""), " credits=", w.get("credits", "?"))
 	var purse := SaveFile.inspect(base.path_join("player_state.json"))
 	print("PURSE ok=", purse.get("ok", false), " problem=", purse.get("problem", ""),

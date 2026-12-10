@@ -7,6 +7,7 @@ const RunPlayer = preload("res://scripts/roguelite/run_player.gd")
 const Abilities = preload("res://scripts/warband/warband_abilities.gd")
 const State = preload("res://scripts/player_state.gd")
 const JumpEnergy = preload("res://scripts/vfx/jump_energy.gd")
+const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
 const DT := 1.0 / 60.0
 
 var world := Node3D.new()
@@ -68,7 +69,7 @@ func run() -> void:
 	controls.active_actor = host
 	await physics_frame
 	flight(0) # Town: no run kit or perk.
-	run_kit.bind(host, null, 2, 1, "", "")
+	run_kit.bind(host, null, 2, 1, "sword_great")
 	for stacks in range(6):
 		if stacks > 0:
 			check(run_kit.engine.add_mod("double_jump"), "The run accepts stack %d" % stacks)
@@ -202,16 +203,15 @@ func life_boundaries() -> void:
 	space()
 	tick(8)
 	run_kit.unbind()
-	run_kit.bind(host, null, 2, 1, "", "")
+	run_kit.bind(host, null, 2, 1, "sword_great")
 	run_kit.engine.add_mod("double_jump") # Two air jumps: one innate, one from the card.
 	before = host.velocity.y
 	space()
 	tick()
 	check(host.velocity.y < before, "A second run does not inherit the old flight")
 	host.enter_downed()
-	host.expendable = true # A hireling, unlike a held run soul, can be finished.
-	host.take_damage(1.0, 1)
-	check(not host.alive, "A finisher really ended the test life")
+	host._die(1)
+	check(not host.alive, "death ends the current flight")
 	host.spawn_point = Vector3(0, 2, 0)
 	host.revive()
 	space()
@@ -345,16 +345,30 @@ func replica_jump_energy() -> void:
 	guest.free()
 	late.free()
 
+func start_reference_strike(id: String) -> bool:
+	if not ProcFixture.prepare(host, "sword_great", id): return false
+	# Reference arcs use the authored cadence. The beat may land just after
+	# an exact tick boundary once the weapon interval is converted to a rate.
+	host.rig.run_rate_scale = 1.0
+	host.rig.run_rate_scale = host.rig.swing_interval("right", "diagonal_right") / float(Actor.AbilityRules.by_id(id).duration)
+	return host.combat.begin_melee("right", "diagonal_right") and host.ability.active_id == id
+
 func start_leaping_strike() -> void:
-	var cast := host.try_ability(0)
-	check(cast.ok and host.ability.active_id == "fault_stamp", "The actual greatsword leaping discipline starts")
+	check(start_reference_strike("fault_stamp"), "a greatsword attack procs its leaping discipline")
+
+func takeoff_tick() -> bool:
+	var now: float = host.ability.elapsed
+	return host.ability.active and now < 0.15 and now + DT * host.ability.playback_rate >= 0.15
+
+func step_to_takeoff() -> void:
+	for frame in 64:
+		if takeoff_tick(): return
+		tick()
+	check(false, "Fault Stamp reaches its authored 0.15 s takeoff beat")
 
 func discipline_jump() -> void:
 	settle()
-	var kit := State.build_loadout("sword_great", "", {}, {}, true)
-	kit["starter_choices"] = {"two_hand": "fault_stamp"}
-	host.rig.apply_loadout(kit)
-	host.rig.set_ability_loadout([])
+	host.rig.apply_loadout(State.build_loadout("sword_great", "", {}))
 	var abilities := Abilities.new()
 	world.add_child(abilities)
 	abilities.setup(world, controls)
@@ -379,13 +393,14 @@ func discipline_jump() -> void:
 	var budget: int = host.air.capacity
 	for frame in 64:
 		var on_floor := host.is_on_floor()
-		if frame == 8:
-			check(not host.try_ability(0).ok, "Repeating the key does not restart the cast")
+		var takeoff := takeoff_tick()
+		if takeoff:
+			check(not host.combat.begin_melee("right", "diagonal_right"), "the attack cannot restart before contact")
 		tick()
 		apex = maxf(apex, host.position.y)
 		if on_floor and not host.is_on_floor():
 			launches += 1
-			check(frame == 8 and host.velocity.y > 9.0 and host.velocity.y < 10.5,
+			check(takeoff and host.velocity.y > 9.0 and host.velocity.y < 10.5,
 				"Only the first tick crossing 0.15 launches the capsule")
 		if not host.is_on_floor():
 			check(host.air.spent == 0 and host.air.capacity == budget and host.rig.position.is_zero_approx(),
@@ -401,26 +416,27 @@ func discipline_jump() -> void:
 
 	settle()
 	start_leaping_strike()
-	tick(8)
+	step_to_takeoff()
 	host.ability.cancel()
 	tick()
 	check(host.is_on_floor(), "Canceling on the last windup frame leaves no queued lift")
 	settle(Vector3(8, 0, 0))
 	start_leaping_strike()
-	tick(9)
+	step_to_takeoff()
+	tick()
 	check(host.is_on_floor(), "A low roof skips the hop without canceling the strike")
 	host.position.x = 0.0
 	tick()
 	check(host.is_on_floor() and host.ability.active, "Stepping clear after the beat cannot retry it")
 	settle()
 	start_leaping_strike()
-	tick(8)
+	step_to_takeoff()
 	host.position.x = 20.0
 	tick()
 	check(not host.is_on_floor() and host.velocity.y < 0.0, "The old floor cannot launch a body over a gap")
 	settle()
 	start_leaping_strike()
-	tick(8)
+	step_to_takeoff()
 	space()
 	tick()
 	check(host.velocity.y > 6.0, "A manual ground jump wins the strike's takeoff frame")
@@ -428,7 +444,7 @@ func discipline_jump() -> void:
 	space()
 	tick(8)
 	start_leaping_strike()
-	tick(8)
+	step_to_takeoff()
 	var vy := host.velocity.y
 	tick()
 	check(absf(host.velocity.y - (vy - 20.0 * DT)) < 0.01 and host.air.spent == 0,
@@ -448,18 +464,24 @@ func network_meridian() -> void:
 	guest.configure(2, "Guest", Vector3.ZERO)
 	guest.apply_snapshot(host.snapshot(), 1)
 	var verdict := {}
+	var snapshot_next := false
+	var withheld := 0
 	for frame in 13:
 		guest.update_input(Vector2.ZERO, false)
 		guest.predicted_step(DT, [guest])
 		# No movement frame on the takeoff tick. The host's cast and collision
 		# still advance, and the next numbered ACK includes the real flight.
-		if frame != 8:
+		var takeoff := takeoff_tick()
+		if not takeoff:
 			host.accept_network_input(Vector2.ZERO, false, guest.latest_prediction_seq())
 		tick()
-		if frame == 8:
-			check(host.velocity.y > 9.0 and guest.is_on_floor(), "Only the host launches on a held frame")
-		if frame == 9:
+		if snapshot_next:
 			verdict = host.snapshot()
+		snapshot_next = takeoff
+		if takeoff:
+			withheld += 1
+			check(host.velocity.y > 9.0 and guest.is_on_floor(), "Only the host launches on a held frame")
+	check(withheld == 1 and not verdict.is_empty(), "exactly one takeoff frame withheld, followed by its airborne ACK")
 	guest.reconcile(verdict, [guest])
 	check(guest.prediction_corrections == 1 and guest.position.distance_to(host.position) < 0.01
 		and absf(guest.velocity.y - host.velocity.y) < 0.01 and guest.air.spent == 0
@@ -472,13 +494,9 @@ func network_meridian() -> void:
 func heavy_skills() -> void:
 	for id: String in ["heavy_swing", "ground_breaker", "executioner", "fault_stamp", "meridian_fall", "wide_sweep"]:
 		settle()
-		var starter := id in ["heavy_swing", "fault_stamp", "meridian_fall"]
-		var kit := State.build_loadout("sword_great", "", {}, {}, starter)
-		if starter: kit["starter_choices"] = {"two_hand": id}
-		host.rig.apply_loadout(kit)
-		host.rig.set_ability_loadout([] if starter else [id])
-		if not host.try_ability(0).ok or host.ability.active_id != id:
-			check(false, "Failed to start equipped " + id)
+		host.rig.apply_loadout(State.build_loadout("sword_great", "", {}))
+		if not start_reference_strike(id):
+			check(false, "Failed to proc " + id)
 			continue
 		var fired: Array[float] = []
 		var listen := func(_id, _cue, _index):
@@ -510,8 +528,13 @@ func mouse(button: MouseButton) -> void:
 	press.button_index = button
 	press.pressed = true
 	controls._mouse_press(press)
+	if button == MOUSE_BUTTON_LEFT:
+		press.pressed = false
+		controls._mouse_release(press)
 
 func wheel_chop() -> void:
+	host.ability.roll_sample = func(): return 1.0
+	host.rig.run_rate_scale = 1.0
 	var landings: Array[float] = []
 	var listen := func(): landings.append(host.rig._right_melee_time)
 	host.overhead_landed.connect(listen)
@@ -572,14 +595,13 @@ func clone_slam() -> void:
 	clone.spawn_at(Vector3(4, 0.08, 0))
 	clone.auto_ai = false
 	clone.rig.set_physics_process(false)
-	clone.rig.apply_loadout(State.build_loadout("sword_great", "", {}))
+	clone.rig.apply_loadout(State.build_enemy_loadout("sword_great", "", {}))
 	clone.ability_id = "executioner"
-	clone.rig.set_ability_loadout([clone.ability_id])
 	await physics_frame
 	for i in 30:
 		clone._apply_motion(DT, Vector3.ZERO)
 		clone.rig.advance_animation(DT)
-	var start: Dictionary = clone.ability.activate(0)
+	var start: Dictionary = clone.ability.activate_enemy(Actor.AbilityRules.by_id(clone.ability_id))
 	check(start.ok and clone.ability.active_id == "executioner", "A clone can be issued the executioner strike")
 	var floor_y := clone.position.y
 	var apex := 0.0

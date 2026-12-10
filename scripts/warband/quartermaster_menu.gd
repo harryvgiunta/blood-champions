@@ -1,17 +1,12 @@
 class_name QuartermasterMenu
 extends CanvasLayer
-## The keeper who sells the band's medicine. Steel is not for sale in the town
-## any more - a piece comes off the Weapon Rack's unlocks or out of a run's chests
-## - so this counter is the healer's: bandages and draughts, bought out of the
-## shared purse and pressed into the warband's own stock (`Warband.supplies`),
-## where key 9 and key 0 spend them.
+## Bandages and draughts, bought from the shared purse into Warband.supplies.
 
 signal changed
 ## A keeper actually took the coin (see `VendorMenu.purchased`).
 signal purchased(item_id: String)
 
 const State = preload("res://scripts/player_state.gd")
-const Contracts = preload("res://scripts/warband/warband_contracts.gd")
 const LedgerFrameScript = preload("res://scripts/ui/ledger_frame.gd")
 const LedgerThemeScript = preload("res://scripts/ui/ledger_theme.gd")
 const ItemHover = preload("res://scripts/warband/item_hover.gd")
@@ -20,14 +15,13 @@ const INK := LedgerThemeScript.INK
 const MUTED := LedgerThemeScript.INK_MUTED
 const BLOOD := LedgerThemeScript.BLOOD
 
-## The whole counter: the two things a body can buy to stay standing. There is
-## no gear row here by design - the only way a piece of steel reaches a hand is a
-## key spent at the rack or a chest opened in a run.
+## The quartermaster deals only in medicine.
 const STOCK := ["bandage_linen", "healing_potion"]
 
 const PANEL_SIZE := Vector2(640, 680)
 
 var _warband = null
+var _town
 var _open := false
 var _built := false
 var _list: VBoxContainer
@@ -42,8 +36,9 @@ func _ready() -> void:
 	layer = 9
 	visible = false
 
-func configure(warband) -> void:
-	_warband = warband
+func configure(town) -> void:
+	_town = town
+	_warband = town.warband
 	if not _built:
 		_build()
 	refresh()
@@ -70,7 +65,7 @@ func status_text() -> String:
 func carried_line() -> String:
 	var bandages := int(_warband.supply_count("bandage")) if _warband != null else 0
 	var potions := int(_warband.supply_count("potion")) if _warband != null else 0
-	return "YOU CARRY  ·  BANDAGES %d  ·  POTIONS %d" % [bandages, potions]
+	return "SHARED MEDICINE  ·  BANDAGES %d  ·  POTIONS %d" % [bandages, potions]
 
 ## The stock with the price the shop will charge and whether the purse covers it.
 ## `price` is one purchase: a piece sold by the bunch (ammunition) prices the whole
@@ -95,26 +90,16 @@ func stock_rows() -> Array[Dictionary]:
 func buy(item_id: String) -> Dictionary:
 	if _warband == null:
 		return {"ok": false, "message": "The keeper is not here.", "item_id": item_id, "cost": 0}
-	# Only what is on this board: a press can never walk the whole catalogue
-	# through a counter that does not stock it.
-	var stocked := false
-	for row in stock_rows():
-		if str(row["item_id"]) == item_id:
-			stocked = true
-			break
-	if not stocked:
-		var refusal := {"ok": false, "message": "%s does not stock that." % "The quartermaster",
-			"item_id": item_id, "cost": 0}
-		if _status != null:
-			_status.text = str(refusal["message"])
-		return refusal
-	var result: Dictionary = _warband.buy_gear(item_id)
+	var result: Dictionary = _town.buy_medicine("quartermaster", item_id)
+	show_result(item_id, result)
+	return result
+
+func show_result(item_id: String, result: Dictionary) -> void:
 	if _status != null:
 		_status.text = str(result.get("message", ""))
 	refresh()
 	if bool(result.get("ok", false)):
 		purchased.emit(item_id)
-	return result
 
 func refresh() -> void:
 	if not _built:

@@ -27,19 +27,13 @@ extends SceneTree
 
 const WORLD := "res://scenes/warband_world.tscn"
 const WatcherScript = preload("res://scripts/warband/cage_watcher.gd")
-const CombatScript = preload("res://scripts/combat.gd")
-const SquadDrive = preload("res://scripts/warband/squad_drive.gd")
-const ArrowScript = preload("res://scripts/arrow.gd")
+const State = preload("res://scripts/player_state.gd")
 
 const TEST_SAVE := "user://warband_ranged_state.json"
 const WARBAND_SAVE := "user://warband_ranged_warband.json"
 ## The plate the range stands on, and how far out the dummy is.
 const PLATE_Y := 40.0
 const RANGE := 12.0
-## How far the squad's own archer is asked to shoot: past the 34 m the squad
-## walks to a hostile, inside the 46 m a recurve's shaft covers (84 m/s over the
-## half-second flight the squad's reach is measured in).
-const SQUAD_RANGE := 42.0
 const SETTLE_FRAMES := 40
 
 var game
@@ -85,12 +79,10 @@ func run() -> void:
 	game = load(WORLD).instantiate()
 	root.add_child(game)
 	await create_timer(0.8).timeout
-	close_cards()
 	controller = game.controller
-	check(controller != null, "the world owns a possession controller")
+	check(controller != null, "the world owns a player controller")
 
 	await build_range()
-	await swear_escort()
 	await settle(SETTLE_FRAMES)
 	await check_bow()
 	await check_shoulder()
@@ -98,12 +90,9 @@ func run() -> void:
 	await check_auto_crossbow()
 	await check_throw()
 	await check_archer_drop()
-	await check_band_breaks_off()
-	# Last, so the break-off banner it burns belongs to nobody else's run: the
-	# HUD speaks once per ally per quiet window, and this check spends that line.
-	await check_squad_ranged()
 
 	print("WARBAND_RANGED_REGRESSION checks=", checks, " failures=", failures)
+	_finish()
 	quit(0 if failures == 0 else 1)
 
 
@@ -114,35 +103,9 @@ func _finish() -> void:
 	_remove(WARBAND_SAVE)
 
 
-func close_cards() -> void:
-	# Nothing in the warband pauses the tree any more, so there is no card to
-	# close before the fight: the opening teaches with tips.
-	pass
-
-
 func settle(frames: int) -> void:
 	for index in frames:
 		await physics_frame
-
-
-## Every shaft in the world that is still in the tree, by whichever hand loosed it.
-##
-## A body's own hand-shot arrow is the world's (`game.projectiles`: `Combat.shot`
-## -> `_on_body_shot`), and a bow *skill* - the archer's fan volley, the barrage -
-## fans its arrows out from the abilities runner and keeps them in its own list
-## (`WarbandAbilities._fire_arrows` -> `_track`). Both are the same `Arrow`, both
-## are spawned on the authority, and both spend a shaft from the one quiver; the
-## squad's own archers open with the skill, so a reader that only counts the first
-## list answers "no arrow" while the quiver is dropping and the body is bleeding.
-func live_arrows() -> Array:
-	var out: Array = []
-	for node in game.projectiles:
-		if is_instance_valid(node) and node is ArrowScript:
-			out.append(node)
-	for node in game.abilities.get_children():
-		if is_instance_valid(node) and node is ArrowScript and not out.has(node):
-			out.append(node)
-	return out
 
 
 # --- the range -------------------------------------------------------------
@@ -162,11 +125,13 @@ func build_range() -> void:
 	shape.shape = box
 	plate.add_child(shape)
 
-	var merc: int = controller.merc_for_peer(1)
-	check(merc > 0, "the soul starts in a body")
-	body = controller.body_of(merc)
+	var player_id: int = controller.player_for_peer(1)
+	check(player_id > 0, "the host has a player record")
+	body = controller.body_for_peer(1)
 	check(body != null, "and that body is on the field")
+	body.ability.roll_sample = func(): return 1.0
 	body.global_position = Vector3(0.0, PLATE_Y + 0.3, 0.0)
+	game.sync_field_access(body)
 	# The camera looks down -Z at yaw 0, which is where the dummy stands.
 	controller.camera_rig.yaw = 0.0
 	controller.camera_rig.pitch = 0.08
@@ -182,30 +147,11 @@ func build_range() -> void:
 	target.global_position = Vector3(0.0, PLATE_Y + 0.3, -RANGE)
 
 	# The bow, worn through the same roster path every gear change uses.
-	warband.stash.add("bow_twig", 1)
-	var worn: Dictionary = warband.equip_merc(merc, "main", "bow_twig")
+	warband.grant_gear(player_id, "bow_twig")
+	var worn: Dictionary = warband.equip_player(player_id, "main", "bow_twig")
 	check(bool(worn.get("ok", false)), "the body can wear a bow (%s)" % str(worn.get("message", "")))
-	controller.refresh_gear(merc)
 	await settle(2)
 	check(str(body.rig.weapon) == "bow", "and the rig is holding it (%s)" % str(body.rig.weapon))
-
-
-## The band is one body at a campaign's start, and both squad sections below are
-## about an ally: a name is sworn the way the game swears one, and the world's own
-## field sync stands its body beside the party - the soul is on the plate, so the
-## muster ring is on the plate too.
-func swear_escort() -> void:
-	var merc_id: int = warband.add_mercenary("Cass")
-	check(merc_id > 0, "a name can be sworn beside the starting body")
-	var waited := 0.0
-	while waited < 4.0 and game.bodies.size() < 2:
-		await physics_frame
-		waited += 1.0 / 60.0
-	check(game.bodies.size() == 2,
-		"the field seats the sworn name beside the soul (%d bodies)" % game.bodies.size())
-	check(game.squad.squad_ids.has(merc_id),
-		"and the squad drives it (%s of %s)"
-			% [str(game.squad.squad_ids), str(merc_id)])
 
 
 # --- 1/2/3. the shot -------------------------------------------------------
@@ -236,20 +182,29 @@ func check_bow() -> void:
 		"the crosshair is on the dummy (%.2f m from its feet)"
 		% (point - (target as Node3D).global_position).length())
 
-	var quiver_before: int = warband.arrows()
+	var pack = warband.pack_of(controller.player_for_peer(1))
+	pack.add("arrow", 3)
+	var quiver_before: int = pack.count("arrow")
 	check(not game.hud.purse_line().contains("arrows"),
 		"the strip carries no quiver count: arrows are unlimited (%s)" % game.hud.purse_line())
 
+	var released: Array[float] = []
+	var receipt := func(_at, _direction, _speed, charge): released.append(charge)
+	body.combat.shot.connect(receipt)
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
 	press.pressed = true
 	controller._mouse_press(press)
 	check(str(body.rig.phase) in ["DRAWING", "HOLDING"],
 		"LMB draws the bow (%s)" % str(body.rig.phase))
-	# Hold the string to full draw, as a player does before letting go.
-	await create_timer(0.7).timeout
-	check(float(body.rig.draw_amount) > 0.9,
-		"and the string comes to full draw (%.2f)" % float(body.rig.draw_amount))
+	# Let the held trigger loose at full draw; the direct fraction cases live
+	# in held_attack_regression. This range still checks the paid collision.
+	for tick in 90:
+		await physics_frame
+		if not released.is_empty(): break
+	check(released.size() == 1 and is_equal_approx(released[0], 1.0),
+		"the held bow automatically releases one full-charge arrow")
+	body.combat.shot.disconnect(receipt)
 	var release := InputEventMouseButton.new()
 	release.button_index = MOUSE_BUTTON_LEFT
 	release.pressed = false
@@ -260,9 +215,7 @@ func check_bow() -> void:
 	check(game.projectiles.size() == before + 1,
 		"a released string puts an arrow in the world (%d -> %d)"
 		% [before, game.projectiles.size()])
-	check(warband.arrows() == quiver_before,
-		"and the shot spends no shaft (%d -> %d)"
-		% [quiver_before, warband.arrows()])
+	check(pack.count("arrow") == quiver_before, "a shot spends no stored shafts")
 	var arrow = null
 	if game.projectiles.size() > before:
 		arrow = game.projectiles[game.projectiles.size() - 1]
@@ -320,167 +273,13 @@ func check_shoulder() -> void:
 	print("RANGED_SHOULDER travel=%.2f" % travel)
 
 
-# --- 9. an ally with a bow -------------------------------------------------
-
-## The squad's own long arm. A bow used to mean an ally walked the whole way in
-## to a blade's standoff before the string came up - `_fight_watcher` advanced to
-## `_standoff_for` first and only asked about the bow once it was already inside
-## arm's length - so every archer the band fielded fought like a man with a stick,
-## and the squad's fights were all in the mob's own face.
-##
-## Here an ally is armed with a recurve (84 m/s, so 46 m of reach at the
-## half-second flight the squad measures a bow by) and a hostile is stood 42 m off
-## on the plate - past the 34 m `engage_radius` the squad walks to a hostile, so
-## the fight can only happen because the body has a bow. The ally takes it, looses,
-## and puts the shaft in the body without ever closing on it.
-##
-## The party is on OFFENSIVE for it: a fresh band is DEFENSIVE, and under that
-## mode the squad answers only a hostile the band is already at war with - a blow
-## it took (`note_struck`) or one a band body wounded first - which an inert dummy
-## never becomes. Going looking is the shipped mode in which a bow's own reach is
-## what draws the line, and the band is put back on the mode it came in on.
-func check_squad_ranged() -> void:
-	var ally = null
-	var ally_id := 0
-	for raw_id in game.squad.squad_ids:
-		var merc_id := int(raw_id)
-		var candidate = game.controller.body_of(merc_id)
-		if candidate == null or not is_instance_valid(candidate) or candidate == body:
-			continue
-		if not bool(candidate.get("alive")) or bool(candidate.get("downed")):
-			continue
-		ally = candidate
-		ally_id = merc_id
-		break
-	check(ally != null and ally_id > 0, "the warband has a body the AI drives")
-	if ally == null:
-		return
-
-	# The plate, alone with the dummy: the camp's own watchers are on the ground
-	# forty metres below and would be the nearest hostile to a body standing here.
-	var kept: Array = game.squad.watchers
-	# How the party picks its fights is the warband's, and a fresh band is
-	# DEFENSIVE: under it the squad only answers a hostile that struck the band
-	# (`squad.note_struck`) or that a band body wounded first, and this dummy has
-	# both of its clocks switched off (`set_physics_process(false)` below), so it
-	# never strikes and nothing puts it on that book. A party that goes looking is
-	# the mode in which a bow's own reach decides the fight, so the band is put on
-	# OFFENSIVE through the same call the `B` key and the menu make, and put back
-	# to the mode it came in on before the section lets go of the field.
-	var kept_mode: String = warband.party_mode
-	warband.set_party_mode(SquadDrive.Contracts.PARTY_OFFENSIVE)
-	var looking := 0
-	while looking < 30 and game.squad.party_mode != SquadDrive.Contracts.PARTY_OFFENSIVE:
-		await physics_frame
-		looking += 1
-	check(game.squad.party_mode == SquadDrive.Contracts.PARTY_OFFENSIVE,
-		"the party is on the mode that goes looking (%s)" % str(game.squad.party_mode))
-	check(bool(game.squad.eligible.call(ally_id)),
-		"and the world's own list answers for the ally (%s)" % str(ally_id))
-	var hunter = WatcherScript.new()
-	hunter.name = "RangedHunter"
-	hunter.mob_id = "hollow_warden"
-	hunter.health_pool = 400.0
-	# A dummy, not a dead body: `PROCESS_MODE_DISABLED` takes a CharacterBody3D out
-	# of the physics space in this engine, and an arrow then flies straight through
-	# it. Its own clocks are what stop it acting.
-	hunter.set_physics_process(false)
-	hunter.set_process(false)
-	game.add_child(hunter)
-	game.squad.watchers = [hunter]
-	var home: Vector3 = (ally as Node3D).global_position
-	var ground: Vector3 = Vector3(-20.0, PLATE_Y + 0.3, 0.0)
-	(ally as Node3D).global_position = ground
-	hunter.global_position = ground + Vector3(0.0, 0.0, -SQUAD_RANGE)
-
-	warband.stash.add("bow_recurve", 1)
-	var worn: Dictionary = warband.equip_merc(ally_id, "main", "bow_recurve")
-	check(bool(worn.get("ok", false)),
-		"an ally can be armed with a recurve (%s)" % str(worn.get("message", "")))
-	controller.refresh_gear(ally_id)
-	await settle(6)
-	check(str(ally.rig.weapon) == "bow",
-		"and the rig is holding it (%s)" % str(ally.rig.weapon))
-
-	var reach: float = 84.0 * float(SquadDrive.BOW_FLIGHT_SECONDS)
-	check(reach > SQUAD_RANGE and reach > float(game.squad.engage_radius),
-		"the recurve outranges both the shot and the squad's walk-in (%.1f m)" % reach)
-
-	# The sight itself, before the shot: a shaft is lifted by what it will drop
-	# over its flight, and a shot aimed at the chest across a bow's reach lands in
-	# the dirt short of it. A target standing still gets no lead.
-	var mark: Vector3 = hunter.get_aim_position()
-	var sighted: Vector3 = game.squad._shot_point(ally, hunter)
-	var flight: float = sighted.distance_to(ally.get_aim_position()) \
-		/ (84.0 * float(SquadDrive.BOW_SHOT_CHARGE))
-	var fall: float = 0.5 * absf(ArrowScript.GRAVITY.y) * flight * flight
-	check(sighted.y - mark.y > fall * 0.8,
-		"the shot is sighted above the body by what the flight drops (%.2f m for %.2f m of fall)"
-		% [sighted.y - mark.y, fall])
-	check(Vector2(sighted.x - mark.x, sighted.z - mark.z).length() < 0.05,
-		"and straight at a body that is standing still (%.3f m of lead)"
-		% Vector2(sighted.x - mark.x, sighted.z - mark.z).length())
-
-	var hp_before := float(hunter.health)
-	var arrows_before: int = warband.arrows()
-	var shots_before: Array = live_arrows()
-	var loosed = null
-	var shaft_count := shots_before.size()
-	var closest := INF
-	var hit_at := -1
-	for index in 420:
-		await physics_frame
-		# The shaft is counted while it is in the air: a fan volley's arrows are
-		# gone from the tree the frame they land, and the frame the target bleeds
-		# is after them.
-		var airborne: Array = live_arrows()
-		shaft_count = maxi(shaft_count, airborne.size())
-		for shaft in airborne:
-			if not shots_before.has(shaft) and shaft.get("shooter") == ally:
-				loosed = shaft
-				break
-		closest = minf(closest, (ally as Node3D).global_position.distance_to(
-			(hunter as Node3D).global_position))
-		if float(hunter.health) < hp_before:
-			hit_at = index
-			break
-	check(hit_at >= 0,
-		"an ally with a bow shoots a body %.0f m off (health %.0f -> %.0f)"
-		% [SQUAD_RANGE, hp_before, float(hunter.health)])
-	check(loosed != null,
-		"and it is a real arrow in the world (%d -> %d)"
-		% [shots_before.size(), shaft_count])
-	check(warband.arrows() == arrows_before,
-		"and the ally's shot spends no shaft (%d -> %d)"
-		% [arrows_before, warband.arrows()])
-	check(closest > 20.0,
-		"without walking in to it (closest %.1f m of %.0f)" % [closest, SQUAD_RANGE])
-	var reported := false
-	for row in game.squad.engaged_allies():
-		if int(row["merc_id"]) == ally_id:
-			reported = true
-	check(reported, "and the fight is on the squad's own book")
-	print("RANGED_SQUAD hit_at=%d closest=%.1f hp=%.0f arrows=%d"
-		% [hit_at, closest, float(hunter.health), warband.arrows()])
-
-	# Give the body back: the plate is forty metres of air above the soul, and an
-	# escort left standing on it walks off the edge the moment the fight ends.
-	warband.set_party_mode(kept_mode)
-	game.squad.watchers = kept
-	game.guards.erase(hunter)
-	hunter.queue_free()
-	(ally as Node3D).global_position = home
-	await settle(6)
-
-
 # --- 5. thrown steel -------------------------------------------------------
 
 func check_throw() -> void:
-	var merc: int = controller.merc_for_peer(1)
-	warband.stash.add("dagger_ironwood", 1)
-	var worn: Dictionary = warband.equip_merc(merc, "main", "dagger_ironwood")
+	var player_id: int = controller.player_for_peer(1)
+	warband.grant_gear(player_id, "dagger_ironwood")
+	var worn: Dictionary = warband.equip_player(player_id, "main", "dagger_ironwood")
 	check(bool(worn.get("ok", false)), "the body can wear a dagger")
-	controller.refresh_gear(merc)
 	await settle(3)
 	var before: int = game.projectiles.size()
 	var keys := InputEventKey.new()
@@ -500,6 +299,24 @@ func check_throw() -> void:
 		var thrown = game.projectiles[game.projectiles.size() - 1]
 		check(str(thrown.get("weapon")) == "dagger",
 			"and it is the dagger that left the hand (%s)" % str(thrown.get("weapon")))
+		var guest_id: int = warband.enlist_player("Field recipient", [player_id])
+		var recipient = game.spawn_peer(117, guest_id, body.global_position + Vector3.RIGHT)
+		check(recipient.lodge_weapon(thrown, thrown.piece_id) and warband.roster.equipped_of(player_id).main.is_empty(),
+			"lodging debits the actual worn dagger before making it recoverable")
+		check(controller.pull_lodged(recipient) and not controller.pull_lodged(recipient)
+			and warband.pack_of(guest_id).count("dagger_ironwood") == 1,
+			"the recipient pulls the same single physical dagger into their pack")
+		var town_post: Vector3 = game.town.global_position
+		body.teleport_to(town_post, 0)
+		game.sync_field_access(body)
+		warband.fit_armory(player_id, "main", "dagger_ironwood", true)
+		for post: Vector3 in [town_post, recipient.global_position + Vector3.RIGHT]:
+			body.teleport_to(post, 0)
+			game.sync_field_access(body)
+			game._on_body_thrown(post + Vector3.UP, Vector3.FORWARD, 12, 1, "dagger", int(State.ITEMS.dagger_ironwood.index), body)
+			var issued = game.projectiles.back()
+			check(issued.piece_id.is_empty() and not recipient.lodge_weapon(issued, issued.piece_id),
+				"practice throws can deal damage but never mint transferable equipment")
 
 
 # --- 6. the endless quiver --------------------------------------------------
@@ -511,9 +328,9 @@ func check_quiver() -> void:
 	check(str(body.rig.weapon) == "bow",
 		"the body still holds the bow for the quiver run (%s)" % str(body.rig.weapon))
 
-	# Empty whatever quiver the save happens to carry; the bow must not care.
-	warband.take_arrows(warband.arrows())
-	check(not warband.has_arrows(), "the shared quiver is empty")
+	var pack = warband.pack_of(controller.player_for_peer(1))
+	pack.remove("arrow", pack.count("arrow"))
+	check(pack.count("arrow") == 0, "the pack contains no shafts")
 
 	var refusals := [0]
 	controller.draw_refused.connect(func(_peer: int) -> void: refusals[0] += 1)
@@ -536,25 +353,22 @@ func check_quiver() -> void:
 	check(game.projectiles.size() == before + 1,
 		"and the arrow leaves (%d -> %d)" % [before, game.projectiles.size()])
 	check(refusals[0] == 0, "nothing refuses a shot (%d line(s))" % int(refusals[0]))
-	check(warband.arrows() == 0, "and the shot spends no shaft")
+	check(pack.count("arrow") == 0, "the bow fires without stored ammunition")
 	check(not game.hud.purse_line().contains("arrows"),
 		"the strip carries no quiver count (%s)" % game.hud.purse_line())
 	# The nock-and-recover clock (0.95 s) has to run out before the next section
 	# asks the hands for anything else: this test's neighbour throws a blade, and
 	# a bow still recovering refuses the throw.
 	await create_timer(1.2).timeout
-	print("RANGED_QUIVER unlimited=1 arrows=%d" % warband.arrows())
+	print("RANGED_QUIVER unlimited=1")
 
 
 # --- 8. the automatic crossbow ---------------------------------------------
 
-## The repeater is the armory's automatic, and automatic is a promise about the
-## trigger: a held button keeps loosing bolts as the drum feeds them, and letting
-## go ends the burst. The windlass crossbow is the control - it is held to draw
-## and loosed on the release, so the same held button must not turn it into a
-## machine gun.
+## Both crossbows repeat at their own cadence. The windlass still permits an
+## early partial release; the repeater's incomplete feed is cancelled instead.
 func check_auto_crossbow() -> void:
-	var merc: int = controller.merc_for_peer(1)
+	var player_id: int = controller.player_for_peer(1)
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
 	press.pressed = true
@@ -562,11 +376,10 @@ func check_auto_crossbow() -> void:
 	release.button_index = MOUSE_BUTTON_LEFT
 	release.pressed = false
 
-	warband.stash.add("xbow_auto", 1)
-	var worn: Dictionary = warband.equip_merc(merc, "main", "xbow_auto")
+	warband.grant_gear(player_id, "xbow_auto")
+	var worn: Dictionary = warband.equip_player(player_id, "main", "xbow_auto")
 	check(bool(worn.get("ok", false)),
 		"the body can wear the automatic crossbow (%s)" % str(worn.get("message", "")))
-	controller.refresh_gear(merc)
 	await settle(4)
 	check(str(body.rig.weapon) == "bow" and bool(body.rig.is_automatic()),
 		"the repeater answers as an automatic in the hands (%s)" % str(body.rig.weapon))
@@ -590,13 +403,12 @@ func check_auto_crossbow() -> void:
 	check(shots[0] == stopped,
 		"and letting go ends the burst (%d -> %d)" % [stopped, shots[0]])
 
-	# The windlass keeps the bow's trigger: hold draws, release looses.
+	# A windlass may still be released before its full-draw automatic shot.
 	await create_timer(0.6).timeout
-	warband.stash.add("xbow_heavy", 1)
-	worn = warband.equip_merc(merc, "main", "xbow_heavy")
+	warband.grant_gear(player_id, "xbow_heavy")
+	worn = warband.equip_player(player_id, "main", "xbow_heavy")
 	check(bool(worn.get("ok", false)),
 		"the body can wear the windlass crossbow (%s)" % str(worn.get("message", "")))
-	controller.refresh_gear(merc)
 	await settle(4)
 	check(str(body.rig.weapon) == "bow" and not bool(body.rig.is_automatic()),
 		"the windlass is not an automatic (%s)" % str(body.rig.weapon))
@@ -656,94 +468,3 @@ func check_archer_drop() -> void:
 		"archer quivers span 10-20 shafts, got %d-%d" % [counts.min(), counts.max()])
 	archer.queue_free()
 	print("RANGED_ARCHER_DROP kit=%s" % str(kit))
-
-
-# --- 8. the band breaks off ------------------------------------------------
-
-## The AI squad forks after its own fight, and the player hears about it.
-##
-## The notifier is proved here because this test owns the one harness in the suite
-## that runs the real world scene with a real squad, the real guard list and the
-## real HUD: the dummy is stood next to an *ally* (not next to the soul, who is up
-## on the plate), the blow that puts it on the party's book is booked through
-## `squad.note_struck` (the call a body's own `struck_by` signal makes), the
-## squad's own `_nearest_watcher` picks it up under the shipped DEFENSIVE mode,
-## and everything after that is what a player reads.
-const BEARINGS := ["ahead", "ahead-left", "ahead-right", "left", "right",
-	"back-left", "back-right", "behind"]
-
-func check_band_breaks_off() -> void:
-	var ally = null
-	var ally_id := 0
-	for raw_id in game.squad.squad_ids:
-		var merc_id := int(raw_id)
-		var candidate = game.controller.body_of(merc_id)
-		if candidate == null or not is_instance_valid(candidate) or candidate == body:
-			continue
-		if not bool(candidate.get("alive")) or bool(candidate.get("downed")):
-			continue
-		ally = candidate
-		ally_id = merc_id
-		break
-	check(ally != null and ally_id > 0, "the warband has a body the AI drives")
-	if ally == null:
-		return
-	var hunter = WatcherScript.new()
-	hunter.name = "AggroDummy"
-	hunter.mob_id = "hollow_warden"
-	hunter.health_pool = 400.0
-	game.add_child(hunter)
-	hunter.global_position = (ally as Node3D).global_position + Vector3(6.0, 0.0, 0.0)
-	game.guards.append(hunter)
-	# The blow that starts this is booked rather than waited for. A fresh band is
-	# DEFENSIVE (`WarbandContracts.DEFAULT_PARTY_MODE`): the squad answers a
-	# hostile that struck a band body, and `note_struck` is the call the body's
-	# own `struck_by` signal makes when one lands (`_adopt_body`). Whether this
-	# dummy's own walk-in connects inside the loop below is the mob's business and
-	# the notifier's section is not about it - the party's answer is what is read.
-	game.squad.note_struck(hunter)
-	var engaged: Array = []
-	for index in 300:
-		await physics_frame
-		if index < 10:
-			continue
-		engaged = game.squad.engaged_allies()
-		if not engaged.is_empty():
-			break
-	check(not engaged.is_empty(), "an ally that goes in on something is reported")
-	if engaged.is_empty():
-		return
-	var report: Dictionary = engaged[0]
-	check(str(report["name"]) == warband.roster.name_of(int(report["merc_id"])),
-		"the report names the ally (%s)" % str(report["name"]))
-	check(str(report["threat"]) == str(hunter.get_display_name()),
-		"and what it went in on (%s)" % str(report["threat"]))
-	check(int(report["distance"]) > 0,
-		"with how far it is from the soul (%d m)" % int(report["distance"]))
-	check(str(report["bearing"]) in BEARINGS,
-		"and which way the player would turn (%s)" % str(report["bearing"]))
-	check(game.hud.aggro_line().contains("IN THE FIGHT"),
-		"the HUD keeps the fight on the screen (%s)" % game.hud.aggro_line())
-	check(game.hud.aggro_line().contains(str(report["name"])),
-		"and names the ally in it")
-	var said: String = game.hud.status_line()
-	check(said.contains("break off") or said.contains("breaks off"),
-		"the break-off was said once in the banner (%s)" % said)
-	print("RANGED_AGGRO name=%s threat=%s m=%d bearing=%s"
-		% [str(report["name"]), str(report["threat"]), int(report["distance"]),
-			str(report["bearing"])])
-
-	# Out of reach is out of the fight: the line clears and the band is told the
-	# ally is back. The dummy is walked off the field rather than killed, so no
-	# kill payout can be the thing the banner was about.
-	hunter.global_position = (ally as Node3D).global_position + Vector3(220.0, 0.0, 0.0)
-	for index in 40:
-		await physics_frame
-		if game.squad.engaged_allies().is_empty():
-			break
-	check(game.squad.engaged_allies().is_empty(), "an ally out of the fight is no longer reported")
-	check(game.hud.aggro_line().is_empty(),
-		"and the standing line is put away (%s)" % game.hud.aggro_line())
-	check(game.hud.status_line().contains("back with the band"),
-		"the HUD says the ally came back (%s)" % game.hud.status_line())
-	hunter.queue_free()

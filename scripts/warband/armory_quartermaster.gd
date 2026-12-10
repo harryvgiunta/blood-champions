@@ -1,30 +1,31 @@
 extends RefCounted
-## A stand sells a right (personal keys), a physical piece (band gold), or a
-## dose (band stock). Only the checked host mutates the roster. A guest's key
-## receipt is verified by the session; never resolve its price on the host.
+## Keys buy a personal practice issue, never a physical copy. Only the host
+## fits a weapon or shield to the visitor's kit.
 
 const State = preload("res://scripts/player_state.gd")
-const Gear = preload("res://scripts/equipment_rules.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
+const Gear = preload("res://scripts/equipment_rules.gd")
 
-static func use(town, actor, item_id: String, slot: String = "") -> Dictionary:
+static func use(town, actor, item_id: String, slot: String) -> Dictionary:
 	return _transact(town, actor, item_id, 0, slot)
 
 static func caption(town, actor, item_id: String) -> String:
-	var plan := _quote(town, actor, item_id, 0)
+	var slot := Weapons.armory_slot(item_id)
+	var plan := _quote(town, actor, item_id, 0, slot)
 	var item: Dictionary = State.ITEMS.get(item_id, {})
-	if item.get("category") == "1h":
-		return "%s · %s\nG: Main Hand · Shift+G: Off-Hand" % [item.name, plan.message]
-	return "G - %s · %s" % [str(item.get("name", item_id)), plan.message]
+	var name := str(item.get("name", item_id))
+	if slot == "main" and is_instance_valid(actor) and is_instance_valid(actor.rig) \
+			and hand_error(item_id, "off", actor.rig.held_main_id).is_empty():
+		return "G - %s (main hand) · Shift+G - Off hand · %s" % [name, plan.message]
+	return "G - %s · %s" % [name, plan.message]
 
-## Session-only host entry points. A request cannot provide an actor, price,
-## target set, entitlement flag or merc id to either end of the transaction.
-static func remote_check(town, actor, item_id: String, peer_id: int, slot: String = "") -> Dictionary:
+## A guest chooses a hand, never the actor, price or entitlement.
+static func remote_check(town, actor, item_id: String, peer_id: int, slot: String) -> Dictionary:
 	if not _remote_peer(town, peer_id):
 		return _no("No guest at this stand.")
 	return _quote(town, actor, item_id, peer_id, slot)
 
-static func use_remote(town, actor, item_id: String, peer_id: int, slot: String = "") -> Dictionary:
+static func use_remote(town, actor, item_id: String, peer_id: int, slot: String) -> Dictionary:
 	if not _remote_peer(town, peer_id):
 		return _no("No guest at this stand.")
 	return _transact(town, actor, item_id, peer_id, slot)
@@ -36,110 +37,59 @@ static func _remote_peer(town, peer_id: int) -> bool:
 static func _no(line: String) -> Dictionary:
 	return {"ok": false, "message": line}
 
-static func _quote(town, actor, id: String, peer: int, requested_slot: String = "") -> Dictionary:
-	var world = town.host if town != null else null
-	if world == null or world.controller == null or not is_instance_valid(actor) \
-			or world.controller.active_body(peer) != actor or not actor.alive or actor.downed:
-		return _no("Only the living body at the stand can choose.")
-	var band = world.warband
-	var merc := int(world.controller.merc_of(actor))
-	if band == null or not band.roster.is_alive(merc) or band.roster.is_reserve(merc):
-		return _no("No active mercenary.")
-	var item: Dictionary = State.ITEMS.get(id, {})
-	if item.is_empty():
-		return _no("No such exhibit.")
-	if not requested_slot.is_empty() and not Gear.allowed(item, requested_slot):
-		return _no("No fitting slot.")
-	var director = world.roguelite
+static func hand_error(id: String, slot: String, main_id: String) -> String:
+	if not Weapons.armory_fits_slot(id, slot):
+		return "That piece cannot be issued to that hand."
+	if slot == "off" and not Gear.off_allowed(State.ITEMS.get(main_id, {}), State.ITEMS[id]):
+		return "Select a one-handed main weapon first." if Weapons.has(id) else "Your weapon needs both hands. Put it down or select a one-hander first."
+	return ""
+
+static func _quote(town, actor, id: String, peer: int, slot: String) -> Dictionary:
+	if not is_instance_valid(town) or town.controller == null or not is_instance_valid(actor):
+		return _no("Only the living player at the stand can choose.")
+	var owner: int = peer if peer > 0 else town.controller.local_peer_id
+	if town.controller.body_for_peer(owner) != actor or not actor.alive or actor.downed:
+		return _no("Only the living player at the stand can choose.")
+	var band = town.warband
+	var player_id: int = town.controller.player_for_peer(owner)
+	if band == null or not band.roster.has(player_id):
+		return _no("No active player.")
+	var gear: Dictionary = band.roster.find(player_id).equipped
+	var error := hand_error(id, slot, gear.main)
+	if not error.is_empty(): return _no(error)
+	var director = town.host.roguelite if town.host != null else null
 	if director != null and director.is_running():
 		return _no("The Armory is only available in town.")
-	if town.armory == null or town.armory.service_at(actor.global_position) != "armory_item:" + id:
+	if town.armory == null or not town.armory.can_use(actor, "armory_item:" + id):
 		return _no("Approach this stand.")
-	var supply := str(item.get("supply", ""))
-	var price := int(item.get("price", 0))
-	var plan := {"ok": true, "merc": merc, "gold": 0, "keys": 0, "issue": false}
-	if not supply.is_empty():
-		var count := State.item_bundle(id)
-		plan.gold = price * count
-		plan["action"] = "supply"
-		plan["message"] = "Buy %d for %d gold · %d in pack" % [count, plan.gold, band.supply_count(supply)]
-	elif not item.get("category", "") in Gear.EQUIPPABLE:
-		plan["action"] = "inspect"
-		plan["message"] = "Inspect only · %s" % item.get("detail", "Not worn or sold.")
-	else:
-		if band.is_gear_locked(merc):
-			return _no("%s's kit is locked." % band.roster.name_of(merc))
-		var worn: Dictionary = band.roster.equipped_of(merc)
-		var slot := Gear.auto_slot(item, worn) if requested_slot.is_empty() else requested_slot
-		if not Gear.allowed(item, slot):
-			return _no("No fitting slot.")
-		var target := int(band.roster.active_weapon_set(merc))
-		var weapon := Weapons.has(id)
-		if slot == "off" and Gear.two_handed(State.ITEMS.get(worn.main, {})):
-			# An off-hand piece should not evict a bow. Raise the compatible
-			# set, or refuse before charging when both sets need two hands.
-			target = 1 - target
-			var other: Dictionary = band.roster.weapon_set_pair(merc, target)
-			if Gear.two_handed(State.ITEMS.get(other.main, {})):
-				return _no("Both sets need two hands. Free an off-hand first.")
-		var pair: Dictionary = band.roster.weapon_set_pair(merc, target)
-		var fitted := str(pair.get(slot, worn.get(slot, ""))) == id
-		plan["action"] = "fit"
-		plan["slot"] = slot
-		plan["target"] = target
-		plan.issue = weapon
-		plan["message"] = "Equipped" if fitted else ("Equip in Set %d · no cost" % (target + 1) if weapon else "Equip · no cost")
-		if weapon and peer == 0:
-			var ledger = town.get_node_or_null("/root/Roguelite")
-			if ledger == null:
-				return _no("Personal ledger unavailable.")
-			if not ledger.is_unlocked(id):
-				plan.keys = ledger.unlock_cost_of(id)
-				plan.message = "Unlock & equip · %d keys" % plan.keys
-				if int(ledger.keys) < int(plan.keys):
-					return _no("Need %d keys · you have %d" % [plan.keys, ledger.keys])
-		elif not plan.issue and not fitted and band.stash.pooled_count(id) == 0 \
-				and band._worn_donor(merc, id, true).is_empty():
-			if band.stash.owns(id, band.roster):
-				return _no("Already worn by another fighter; no spare available.")
-			if price <= 0:
-				return _no("Not for sale.")
-			plan.gold = price
-			plan.message = "Buy & equip · %d gold" % price
-	if int(plan.gold) > int(band.gold()):
-		return _no("%s · only %d gold available" % [plan.message, band.gold()])
+	var plan := {"ok": true, "player_id": player_id, "slot": slot, "keys": 0,
+		"message": "Selected for practice" if gear[slot] == id else "Select for practice"}
+	if peer == 0:
+		var ledger = town.get_node("/root/Roguelite")
+		if not ledger.is_unlocked(id):
+			plan.keys = ledger.unlock_cost_of(id)
+			plan.message = "Unlock and select · %d keys" % plan.keys
+			if int(ledger.keys) < int(plan.keys):
+				return _no("Need %d keys · you have %d" % [plan.keys, ledger.keys])
 	return plan
 
-static func _transact(town, actor, id: String, peer: int, slot: String = "") -> Dictionary:
+static func _transact(town, actor, id: String, peer: int, slot: String) -> Dictionary:
 	var plan := _quote(town, actor, id, peer, slot)
-	if not plan.ok or plan.action == "inspect":
+	if not plan.ok:
 		return plan
-	var world = town.host
-	var band = world.warband
+	var band = town.warband
 	if band.lent or not actor.authoritative:
 		return _no("This choice needs confirmation from the host.")
-	if plan.action == "supply":
-		return band.buy_gear(id)
-	var ledger = town.get_node_or_null("/root/Roguelite") if peer == 0 and Weapons.has(id) else null
+	var ledger = town.get_node("/root/Roguelite") if peer == 0 else null
 	if int(plan.keys) > 0:
 		var unlocked: Dictionary = ledger.unlock_weapon(id)
 		if not unlocked.ok:
 			return unlocked
-	var bought := -1
-	if int(plan.gold) > 0:
-		if not band.spend_gold(plan.gold):
-			return _no("The purse cannot cover that piece.")
-		bought = band.stash.add(id)
-	var result: Dictionary = band.fit_armory(plan.merc, plan.target, plan.slot, id, plan.issue)
+	var result: Dictionary = band.fit_armory(plan.player_id, plan.slot, id, true)
 	if not result.ok:
-		if bought >= 0 and band.stash.remove(id, 1, bought):
-			band.award_gold(plan.gold)
 		if int(plan.keys) > 0:
 			ledger.refund_armory_unlock(id)
 		return result
-	if ledger != null and ledger.needs_forge(id):
-		ledger.mark_forged(id)
-	result.message = "%s equipped." % State.ITEMS[id].name
+	result.message = "%s selected for practice (%s)." % [State.ITEMS[id].name, Gear.slot_label(slot)]
 	result["keys"] = plan.keys
-	result["gold"] = plan.gold
 	return result

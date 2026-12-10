@@ -1,15 +1,12 @@
 extends Node
 ## One audio authority: four buses, two music beds and the one-shot pool.
 ##
-## Music follows the scene and run state. Every scene opens on the main
-## soundtrack (`main`), while active run floors switch to the combat rotation or
-## the boss theme and drop back to `main` on market/shop floors and when a level
-## clears. A crossfade carries every switch.
+## Scenes open on the chill rotation. Active run floors switch to the combat
+## rotation or the boss theme. Each track resumes where it stopped, unless it
+## played to the end.
 ##
-## None of the full-length tracks loop hard on their Ogg stream, so every track
-## uses the managed seam: when the live bed comes inside `LOOP_FADE_SECONDS` of
-## the end the other bed starts the same stream from zero and crossfades in over
-## those seconds while the outgoing bed is retired.
+## The two beds crossfade into the next song at the end of a track. Only the
+## boss theme loops back to itself.
 ##
 ## Volume lives on the buses, never on the voices. The effects slider owns
 ## both the dry world and the flat UI bus; Reverb returns into SFX. A click
@@ -30,24 +27,25 @@ const BUS_UI := "UI"
 const BUS_REVERB := "Reverb"
 const DEFAULT_SAVE_PATH := "user://audio_settings.json"
 const SAVE_VERSION := 1
-const MENU_SCENE := "title.tscn"
 const MAIN_TRACK := "main"
 const BOSS_TRACK := "boss"
 const TRACKS := {
 	"main": "res://assets/audio/music/main_theme.ogg",
 	"boss": "res://assets/audio/music/boss_theme.ogg",
 	"combat_01": "res://assets/audio/music/combat_01.ogg",
+	"combat_02": "res://assets/audio/music/combat_02.ogg",
+	"combat_03": "res://assets/audio/music/combat_03.ogg",
+	"liquid_blade": "res://assets/audio/music/liquid_blade.ogg",
 }
-## Standard fighting tracks rotated across combat floors. Add new entries to
-## `TRACKS` and list their ids here (e.g. "combat_02", "combat_03") to expand
-## the rotation without touching scene or run-director code.
+## After a random opener, songs follow playlist order across floors and at song end.
+const CHILL_ROTATION: Array[String] = [MAIN_TRACK, "liquid_blade"]
 const COMBAT_ROTATION: Array[String] = [
 	"combat_01",
+	"combat_02",
+	"combat_03",
 ]
 const FADE_SECONDS := 1.2
-## How much of the soundtrack's tail the managed seam crossfades: the live bed
-## starts the head of the stream on the other bed inside this window, so the
-## loop point is never heard as a cut at full level.
+## Crossfade into the next song over the last few seconds of this one.
 const LOOP_FADE_SECONDS := 3.0
 const BED_SILENCE_DB := -60.0
 const VOICES_3D := 12
@@ -91,7 +89,8 @@ var sfx_muted := false
 var music_track := ""
 var _combat_floor := -1
 var _combat_track := ""
-var _combat_bag: Array[String] = []
+var _chill_floor := -1
+var _chill_track := _next_track(CHILL_ROTATION)
 ## The last one-shot asked for and where, kept for the log and for a headless run
 ## that has no device to hear it. Never read by the mixer.
 var last_event := ""
@@ -99,12 +98,10 @@ var last_event_position: Variant = null
 
 var _beds: Array[AudioStreamPlayer] = []
 var _bed_index := 0
-## Which track each bed holds. Parallel to `_beds`, and cleared when the bed is
-## retired: the seam has to know that the live bed is the non-looping score.
+## A completed tail no longer owns a bookmark, even while it is fading out.
 var _bed_tracks: Array[String] = ["", ""]
-## The scene instance a menu restart started from, so the scene sync cannot ask
-## the title for the menu theme and drag the score back while it is still up.
-var _restart_scene_id := 0
+## Per-track bookmarks last for this session, advancing only while a bed plays.
+var _track_positions: Dictionary = {}
 var _streams: Dictionary = {}
 ## Tracks whose stream is in memory for the session. The score is a 49 minute
 ## master - 61 MB in one file - and `load()` on it is a synchronous read that
@@ -292,11 +289,9 @@ func sfx_db() -> float:
 
 # --- music -----------------------------------------------------------------
 
-## Which track a scene asks for by default. Every scene opens on the main
-## soundtrack (`main`); active run floors switch to combat or boss tracks via
-## `WorldScene._sync_run_music`.
+## A scene handoff continues the current chill song instead of replaying the opener.
 func track_for_scene(_path: String) -> String:
-	return MAIN_TRACK
+	return _chill_track
 
 
 ## Whether `track` belongs to the standard fighting rotation.
@@ -304,34 +299,19 @@ func is_combat_track(track: String) -> bool:
 	return track in COMBAT_ROTATION
 
 
-## Choose the fighting track for `floor_key` from `COMBAT_ROTATION`. Repeated
-## calls on the same floor keep the same track; entering a new floor advances
-## through a shuffled bag without repeating back-to-back once multiple tracks
-## are in the rotation.
+## Draw once when a rotation starts; subsequent requests advance in order.
+func _next_track(rotation: Array[String], previous: String = "") -> String:
+	if previous.is_empty():
+		return rotation.pick_random()
+	return rotation[(rotation.find(previous) + 1) % rotation.size()]
+
+
+## Advance once per new fighting floor, not once per world tick.
 func combat_track_for_floor(floor_key: int = -1) -> String:
-	if COMBAT_ROTATION.is_empty():
-		return MAIN_TRACK
-	if floor_key >= 0 and floor_key == _combat_floor and not _combat_track.is_empty() and TRACKS.has(_combat_track):
-		return _combat_track
-	if _combat_bag.is_empty():
-		for id in COMBAT_ROTATION:
-			if TRACKS.has(id):
-				_combat_bag.append(id)
-		if _combat_bag.is_empty():
-			return MAIN_TRACK
-		for i in range(_combat_bag.size() - 1, 0, -1):
-			var j := _rng.randi_range(0, i)
-			var swap := _combat_bag[i]
-			_combat_bag[i] = _combat_bag[j]
-			_combat_bag[j] = swap
-		if _combat_bag.size() > 1 and _combat_bag[0] == _combat_track:
-			var first := _combat_bag[0]
-			_combat_bag[0] = _combat_bag[_combat_bag.size() - 1]
-			_combat_bag[_combat_bag.size() - 1] = first
-	var chosen: String = _combat_bag.pop_front()
-	_combat_floor = floor_key
-	_combat_track = chosen
-	return chosen
+	if floor_key < 0 or floor_key != _combat_floor or _combat_track.is_empty():
+		_combat_floor = floor_key
+		_combat_track = _next_track(COMBAT_ROTATION, _combat_track)
+	return _combat_track
 
 
 ## Play the fighting rotation track for `floor_key` and return the chosen id.
@@ -343,21 +323,28 @@ func play_combat_music(floor_key: int = -1, fade: float = FADE_SECONDS) -> Strin
 
 ## Clear floor-locked combat selection between runs so a fresh run starts clean.
 func reset_combat_rotation() -> void:
-	if _combat_floor == -1 and _combat_track.is_empty() and _combat_bag.is_empty():
+	if _combat_track.is_empty():
 		return
 	_combat_floor = -1
 	_combat_track = ""
-	_combat_bag.clear()
 
 
-## Start a track, crossfading from whatever bed is up. Idempotent: asking for
+## Town continues the chill song. Successive relief and shop floors rotate it.
+func play_chill_music(floor_key: int = -1) -> void:
+	if floor_key != _chill_floor:
+		if floor_key >= 0 and _chill_floor >= 0:
+			_chill_track = _next_track(CHILL_ROTATION, _chill_track)
+		_chill_floor = floor_key
+	play_music(_chill_track)
+
+
+## Resume a track, crossfading from whatever bed is up. Idempotent: asking for
 ## the track that is already playing is a no-op, so a scene can call it freely.
-## A track whose sixty-one megabytes are still being read says so at once and
-## arms itself the frame they land (`_deliver_tracks`).
+## A track still loading arms itself the frame it lands (`_deliver_tracks`).
 func play_music(track: String, fade: float = FADE_SECONDS) -> void:
 	if not TRACKS.has(track):
 		return
-	if music_track == track and (not is_available() or _beds[_bed_index].playing):
+	if music_track == track:
 		return
 	music_track = track
 	_note("music", {"track": track, "available": is_available()})
@@ -369,21 +356,27 @@ func play_music(track: String, fade: float = FADE_SECONDS) -> void:
 	_arm_track(track, fade)
 
 
-## The crossfade itself: `track`'s stream on the other bed, fading in over
-## `fade`, the old bed fading out and then retired.
+## Reuse a track still fading out, or resume its bookmark on the other bed.
 func _arm_track(track: String, fade: float) -> void:
 	if not is_available() or not TRACKS.has(track):
 		return
-	var from := _beds[_bed_index]
-	_bed_index = 1 - _bed_index
-	var to := _beds[_bed_index]
-	to.stream = _stream_for(track)
-	to.volume_db = BED_SILENCE_DB
-	to.play()
-	_bed_tracks[_bed_index] = track
-	var seconds := clampf(fade, 0.05, 8.0)
 	if _fade != null and _fade.is_valid():
 		_fade.kill()
+	var next_index := 1 - _bed_index
+	if _bed_tracks[_bed_index] == track and _beds[_bed_index].playing:
+		next_index = _bed_index
+	_remember_bed(_bed_index)
+	var to := _beds[next_index]
+	if _bed_tracks[next_index] != track or not to.playing:
+		# A rapid third cue can replace a bed before its fade-out retires it.
+		_remember_bed(next_index)
+		to.stream = _stream_for(track)
+		to.volume_db = BED_SILENCE_DB
+		to.play(float(_track_positions.get(track, 0.0)))
+		_bed_tracks[next_index] = track
+	_bed_index = next_index
+	var from := _beds[1 - _bed_index]
+	var seconds := clampf(fade, 0.05, 8.0)
 	_fade = create_tween()
 	_fade.set_parallel(true)
 	_fade.tween_property(to, "volume_db", 0.0, seconds)
@@ -392,44 +385,9 @@ func _arm_track(track: String, fade: float) -> void:
 		_fade.chain().tween_callback(_retire.bind(from))
 
 
-## Hand the score over from the title into the world. When the main soundtrack
-## is already playing, keep it flowing seamlessly into Hearthstead; otherwise
-## cut straight into the main soundtrack from zero.
+## Carry the current chill song across the title-to-world handoff.
 func start_run_music() -> void:
-	_restart_scene_id = _scene_instance_id()
-	if music_track == MAIN_TRACK and (not is_available() or _beds[_bed_index].playing):
-		return
-	_restart_track(MAIN_TRACK)
-
-
-func _restart_track(track: String) -> void:
-	if not TRACKS.has(track):
-		return
-	music_track = track
-	_note("music", {"track": track, "available": is_available(), "restart": true})
-	if not is_available():
-		return
-	if _fade != null and _fade.is_valid():
-		_fade.kill()
-	# Both beds stop on the spot: a restart is a cut, and a half-faded bed left
-	# playing would keep the menu's tail under the first bar.
-	for index in _beds.size():
-		var bed := _beds[index]
-		bed.stop()
-		bed.stream = null
-		bed.volume_db = BED_SILENCE_DB
-		_bed_tracks[index] = ""
-	var live := _beds[_bed_index]
-	if not _resident.has(track) and not _streams.has(track):
-		# Not read yet: the score starts the frame it lands (`_deliver_tracks`)
-		# rather than stopping the game while sixty-one megabytes come off disk.
-		_request_track(track)
-		return
-	live.stream = _stream_for(track)
-	live.volume_db = 0.0
-	_bed_tracks[_bed_index] = track
-	live.play(0.0)
-	_purge_streams()
+	play_chill_music()
 
 
 ## Whether the soundtrack's managed seam is due for a bed at `position` on a
@@ -441,46 +399,33 @@ func seam_due(position: float, length: float) -> bool:
 	return position >= length - LOOP_FADE_SECONDS
 
 
-## The managed loop seam. None of the tracks loop on their Ogg stream, so when
-## the live bed comes inside the fade window the other bed starts the same
-## stream at zero and crossfades in over the window; the outgoing bed is retired
-## when the fade lands, by which time the head of the track is already at level.
+## A stalled frame can miss the whole fade window. A stopped live bed still
+## advances the queue; a deliberate stop already cleared `music_track`.
 func _seam_if_due() -> void:
 	if not is_available() or music_track.is_empty():
 		return
 	var live := _beds[_bed_index]
 	if _bed_tracks[_bed_index] != music_track or live.stream == null:
 		return
-	if not live.playing:
-		# The score ran out before the seam could fire - a stall longer than the
-		# fade window leaves a non-looping stream stopped - so start it again
-		# rather than leaving the game silent. A deliberate stop has cleared
-		# `music_track` and never gets here.
-		live.volume_db = 0.0
-		live.play(0.0)
-		return
-	if not seam_due(live.get_playback_position(), live.stream.get_length()):
+	if live.playing and not seam_due(live.get_playback_position(), live.stream.get_length()):
 		return
 	_seam()
 
 
 func _seam() -> void:
-	var from := _beds[_bed_index]
-	var track := _bed_tracks[_bed_index]
-	_bed_index = 1 - _bed_index
-	var to := _beds[_bed_index]
-	to.stream = _stream_for(track)
-	to.volume_db = BED_SILENCE_DB
-	to.play(0.0)
-	_bed_tracks[_bed_index] = track
-	if _fade != null and _fade.is_valid():
-		_fade.kill()
-	_fade = create_tween()
-	_fade.set_parallel(true)
-	_fade.tween_property(to, "volume_db", 0.0, LOOP_FADE_SECONDS)
-	_fade.tween_property(from, "volume_db", BED_SILENCE_DB, LOOP_FADE_SECONDS)
-	_fade.chain().tween_callback(_retire.bind(from))
-	_note("music", {"track": track, "seam": true})
+	var finished := _bed_tracks[_bed_index]
+	if is_combat_track(finished):
+		_combat_track = _next_track(COMBAT_ROTATION, finished)
+		music_track = _combat_track
+	elif finished in CHILL_ROTATION:
+		_chill_track = _next_track(CHILL_ROTATION, finished)
+		music_track = _chill_track
+	# The tail can still be audible, but neither a rapid switch nor its later
+	# retirement should restore the last seconds of a completed song.
+	_track_positions.erase(finished)
+	_bed_tracks[_bed_index] = ""
+	_arm_track(music_track, LOOP_FADE_SECONDS if _beds[_bed_index].playing else 0.05)
+	_note("music", {"track": music_track, "seam": true})
 
 
 func stop_music(fade: float = 0.4) -> void:
@@ -496,7 +441,8 @@ func stop_music(fade: float = 0.4) -> void:
 	for bed in _beds:
 		if bed.playing:
 			_fade.tween_property(bed, "volume_db", BED_SILENCE_DB, seconds)
-			_fade.chain().tween_callback(_retire.bind(bed))
+	_fade.chain().tween_callback(_retire.bind(_beds[1 - _bed_index]))
+	_fade.chain().tween_callback(_retire.bind(_beds[_bed_index]))
 
 
 ## The bed this manager is actually playing into ("" when silent). Tests and the
@@ -537,9 +483,8 @@ func play_event(event: String, at: Variant = null) -> void:
 	var spread: Array = row.get("pitch", [1.0, 1.0])
 	var pitch := _rng.randf_range(float(spread[0]), float(spread[1]))
 	var level := float(row.get("db", 0.0))
-	# A row may ask for another bus (`Reverb` for the menu thud and the soul
-	# changing bodies). Voices are pooled, so the bus is re-stated on every play:
-	# a voice that last carried a tail must not swallow the next blade.
+	# Reset the bus on every play: a voice pooled after a reverberant menu thud
+	# must not send the next blade through the same room.
 	var bus_name := str(row.get("bus", BUS_SFX))
 	var pool := str(row.get("pool", "world"))
 	if at is Vector3:
@@ -593,8 +538,7 @@ func _ensure_buses() -> void:
 			AudioServer.add_bus_effect(reverb_bus, _make_reverb())
 
 
-## The one room the mix owns: a short, dark tail, mostly dry so a door thud is
-## still a door and a soul's passage still has a direction.
+## A short, dark tail for the menu door, mostly dry to preserve its attack.
 func _make_reverb() -> AudioEffectReverb:
 	var reverb := AudioEffectReverb.new()
 	reverb.room_size = 0.58
@@ -682,16 +626,8 @@ func _sync_scene_music() -> void:
 	var path := scene.scene_file_path
 	if path.is_empty():
 		return
-	if id == _restart_scene_id and path.ends_with(MENU_SCENE):
-		return
 	play_music(track_for_scene(path))
 
-
-func _scene_instance_id() -> int:
-	var tree := get_tree()
-	if tree == null or tree.current_scene == null:
-		return 0
-	return tree.current_scene.get_instance_id()
 
 
 func _stream_for(track: String) -> AudioStream:
@@ -706,6 +642,16 @@ func _stream_for(track: String) -> AudioStream:
 	return loaded
 
 
+## Only interrupted songs resume; a completed tail has no track id here.
+func _remember_bed(index: int) -> void:
+	var track := _bed_tracks[index]
+	if track.is_empty():
+		return
+	var bed := _beds[index]
+	var position := bed.get_playback_position() if bed.playing else 0.0
+	_track_positions[track] = fposmod(position, bed.stream.get_length())
+
+
 ## Park a finished bed and let go of the master it was holding. A bed faded to
 ## `BED_SILENCE_DB` is still playing, which is what used to keep every retired
 ## bed (and its stream) alive for the rest of the session: silence is not a stop.
@@ -713,6 +659,8 @@ func _retire(bed: AudioStreamPlayer) -> void:
 	if not is_instance_valid(bed):
 		return
 	var index := _beds.find(bed)
+	if index >= 0:
+		_remember_bed(index)
 	bed.stop()
 	bed.stream = null
 	bed.volume_db = BED_SILENCE_DB
@@ -738,7 +686,7 @@ func _purge_streams() -> void:
 			_streams.erase(track)
 
 
-## Per-event 3D shape. The same pool serves the soul's own boots (close, full
+## Per-event 3D shape. The same pool serves the local player's boots (close, full
 ## range) and another body's (small, dull, gone by ten metres), so every entry
 ## that overrides one of these must be able to override all four. A spoken line
 ## defaults to the line shape rather than the world one.

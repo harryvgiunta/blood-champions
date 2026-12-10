@@ -19,6 +19,8 @@ extends RefCounted
 ## 5, and the kit verbs' roll / parry / guard hooks, phase 4): the row is in the
 ## pool and in the design record, and it is never offered until its keys are read.
 
+const Kit = preload("res://scripts/weapon_classes.gd")
+
 const RARITY_COMMON := "common"
 const RARITY_UNCOMMON := "uncommon"
 const RARITY_RARE := "rare"
@@ -39,7 +41,7 @@ const RARITY_COLOUR := {
 
 ## The families, in the order the plate and the card list them. The source's
 ## Weapon / Ability / Melee / Perk / Relic shape, re-cut to our verbs: a shot, a
-## swing, an ability button, a body-wide passive and a rule.
+## swing, an automatic attack technique, a body-wide passive and a rule.
 const FAMILY_SHOT := "shot"
 const FAMILY_HAND := "hand"
 const FAMILY_ABILITY := "ability"
@@ -51,16 +53,20 @@ const FAMILY_LABEL := {
 	FAMILY_PERK: "PERK", FAMILY_RELIC: "RELIC",
 }
 
+## A carried item has one inventory section. Chest surfaces remain independent:
+## a Luck chest can award an ability that grants extra attacks.
+const INVENTORY_DAMAGE := "damage"
+const INVENTORY_ABILITY := "ability"
+const INVENTORY_UPGRADE := "upgrade"
+
 ## What a gate promises: a **chest surface** — the category — and a tier. The
 ## source system's surfaces table, re-cut to our keys. A surface is a tag set, not
-## a family: a row belongs to every surface it acts on, so Glass Cannon is a
-## Damage chest's and a Health chest's at once, and a weapon row is a Weapons
-## chest's wherever it sits in the pool.
+## a family: a row belongs to every surface it benefits, so a damaging slide
+## benefits both Damage and Speed. A drawback alone never qualifies a row.
 ##
-## Eight surfaces hold a **shelf** of cards; `key` and `gear` are promises too,
-## but they pay on the open and lay out no card at all, so they are the payout
-## surfaces and never asked for a shelf. A gate promises one surface at one tier,
-## and that tier is absolute: the chest lays out the tier on the label, or the
+## Eight surfaces hold mod cards and Ability lays out skills. Gear and Key pay
+## on opening without a draft. Gear can appear on a gate; Key is boss loot only.
+## A gate's tier is absolute: the chest lays out the tier on the label, or the
 ## gate does not make the promise.
 const CHEST_WEAPONS := "weapons"
 const CHEST_DAMAGE := "damage"
@@ -82,9 +88,10 @@ const CARD_SURFACES := [CHEST_WEAPONS, CHEST_DAMAGE, CHEST_HEALTH,
 const PAYOUT_SURFACES := [CHEST_KEY, CHEST_GEAR]
 ## The one that pays something other than this catalog's rows: a player's skill.
 const SKILL_SURFACES := [CHEST_ABILITY]
-const CHEST_SURFACES := [CHEST_WEAPONS, CHEST_DAMAGE, CHEST_HEALTH,
+const GATE_SURFACES := [CHEST_WEAPONS, CHEST_DAMAGE, CHEST_HEALTH,
 	CHEST_STAMINA, CHEST_SPEED, CHEST_LUCK, CHEST_CRITICAL, CHEST_ABILITY,
-	CHEST_ATTACK, CHEST_KEY, CHEST_GEAR]
+	CHEST_ATTACK, CHEST_GEAR]
+const CHEST_SURFACES := GATE_SURFACES + [CHEST_KEY]
 const CHEST_SURFACE_LABEL := {
 	CHEST_WEAPONS: "WEAPONS", CHEST_DAMAGE: "DAMAGE", CHEST_HEALTH: "HEALTH",
 	CHEST_STAMINA: "STAMINA", CHEST_SPEED: "SPEED", CHEST_LUCK: "LUCK",
@@ -109,11 +116,9 @@ const CHEST_SURFACE_PAYOUT := {
 	CHEST_CRITICAL: PAYOUT_CARDS, CHEST_ABILITY: PAYOUT_SKILLS,
 	CHEST_ATTACK: PAYOUT_CARDS, CHEST_KEY: PAYOUT_KEYS, CHEST_GEAR: PAYOUT_GEAR,
 }
-## How often the route promises a surface. A key buys a weapon for the rest of
-## the player's life and a skill is that player's for as long as they play, so
-## the two unlock surfaces are the rarest promises on the board - and the first
-## chest of every island is an ability chest whatever the board rolled.
-const CHEST_SURFACE_WEIGHT := {CHEST_KEY: 0.5, CHEST_ABILITY: 0.5, CHEST_GEAR: 0.8}
+## Route weights default to one. Ability is the rarest random promise; a biome
+## opener guarantees it whenever the party can still gain a skill.
+const CHEST_SURFACE_WEIGHT := {CHEST_ABILITY: 0.5, CHEST_GEAR: 0.8}
 
 ## What a key chest and a gear chest pay, by tier: the promise's own rank.
 const PAYOUT_BY_TIER := {
@@ -122,10 +127,10 @@ const PAYOUT_BY_TIER := {
 
 ## The weapon families a Weapons chest reads: the tags the ability kit rows carry.
 const WEAPON_TAGS := ["bow", "staff", "sword", "two_hand", "dagger", "shield",
-	"melee", "ranged"]
+	"melee", "projectile"]
 
 ## The keys each stat surface reads, exactly as `proc_engine.stats()` names them.
-## A row is on the surface when it writes one of these keys.
+## A row is on the surface when one of these keys improves its effect.
 const CHEST_KEYS := {
 	CHEST_DAMAGE: ["damage_mult", "compact_damage_factor", "slide_damage", "melee_damage_mult", "flat_damage",
 		"wave_damage", "spell_damage_mult", "throw_damage_mult",
@@ -139,19 +144,9 @@ const CHEST_KEYS := {
 		"regen_hp_per_s", "regen_window", "damage_taken_mult",
 		"mark_damage_taken_mult", "dodge_chance", "passive_block_chance",
 		"guard_cost_mult"],
-	# Stamina is the pool and what spends it: skill costs and recasts,
-	# the guard's price, the roll's charges and the throw's own kit. It
-	# is the widest shelf of the card surfaces because our run body spends stamina
-	# on every verb it has.
-	CHEST_STAMINA: ["ability_stamina_mult",
-		"ability_recast_chance", "guard_cost_mult", "roll_charges", "roll_regen",
-		"roll_refund_throw", "roll_repel", "roll_blades", "roll_blade_scale",
-		"roll_distance", "move_mult", "parry_refund", "parry_window_add",
-		"throw_charges_flat", "throw_regen_mult", "throw_delay",
-		"throw_damage_mult", "throw_speed_mult", "throw_fan", "throw_fan_scale",
-		"throw_burst_chance", "throw_stagger", "throw_spin", "throw_spin_radius",
-		"throw_homing", "throw_void", "throw_void_radius", "triple_throw_chance",
-		"double_burst_chance", "blast_radius"],
+	# Only actual stamina savings or refunds qualify. Player attack procs cost
+	# no stamina; movement distance, throw damage and blasts do not refill it.
+	CHEST_STAMINA: ["guard_cost_mult", "parry_refund"],
 	# Speed is the body's own travel: the walk it crosses the island at, the roll,
 	# the grounded side step and the sprint slide. It reads the three movement
 	# state machines' own keys, so a movement row is a Speed card wherever its
@@ -160,16 +155,17 @@ const CHEST_KEYS := {
 	CHEST_SPEED: ["move_mult", "roll_distance", "roll_speed", "roll_charges",
 		"roll_regen", "step_distance", "step_speed", "step_recovery",
 		"slide_speed", "slide_duration", "air_jumps", "slide_damage"],
-	CHEST_LUCK: ["luck", "drop_chance", "drop_mult", "chest_chance",
+	CHEST_LUCK: ["luck", "drop_chance", "chest_chance",
 		"chest_offers", "chest_mods", "keep_offer", "extra_chest_kills",
 		"extra_chest_islands", "shop_offers", "shop_discount", "currency_mult",
-		"gold_on_hit", "gold_on_hit_taken", "levelup_per_island", "echo_one_chance",
+		"gold_on_hit", "levelup_per_island", "echo_one_chance",
 		"echo_two_chance", "echo_three_chance", "relic_card_chance", "mob_card_chance", "relic_extra"],
 	CHEST_CRITICAL: ["crit_chance", "crit_mult_flat", "mega_crit_chance",
 		"mega_crit_mult", "crit_burst", "crit_burst_radius"],
 	CHEST_ATTACK: ["attack_mult", "compact_rate_factor", "melee_attack_mult", "attack_on_kill",
-		"attack_per_island", "proc_coeff_mult", "melee_reach", "melee_delay",
-		"knockback_mult", "shot_size", "spread_add", "projectile_speed_mult",
+		"attack_per_island", "proc_coeff_mult", "ability_recast_chance", "melee_reach",
+		"ability_cleave", "ability_pierce", "ability_speed_mult", "ability_radius",
+		"knockback_mult", "shot_size", "projectile_speed_mult", "drop_mult",
 		"projectile_bounce", "split_shots", "pierce", "pierce_growth",
 		"ricochet", "homing", "arrow_split", "arrow_homing",
 		"extra_arrow_chance", "bow_draw_mult", "bow_no_nock", "bow_spiral",
@@ -182,13 +178,18 @@ const CHEST_KEYS := {
 const CHEST_PREFIX_KEYS := {CHEST_ATTACK: ["mark_", "death_mark_"]}
 ## Tag rows: a row carries the tag, the surface reads it.
 const CHEST_TAG_KEYS := {CHEST_WEAPONS: WEAPON_TAGS}
-## Family rows: basic attacks are the shot and hand families. The ability family
-## - the throw/roll/guard/parry kit and the weapon kit - is not a surface any
-## more: it arrives off a cache, the stall and the hoard, and the ABILITY chest
-## belongs to `AbilityRules`.
+## Shot and hand rows modify attacks. Ability-family rows qualify by their
+## effects instead: a spell's pierce modifies an attack, a shield's passive
+## block improves Health. ABILITY chests grant skills from `AbilityRules`.
 const CHEST_FAMILY_KEYS := {
 	CHEST_ATTACK: [FAMILY_SHOT, FAMILY_HAND],
 }
+
+## Most stats are additive benefits above zero. These costs improve below zero;
+## compact factors multiply a baseline of one rather than adding to zero.
+const LOWER_IS_BETTER := ["damage_taken_mult", "mark_damage_taken_mult",
+	"guard_cost_mult", "drop_mult"]
+const FACTOR_KEYS := ["compact_damage_factor", "compact_rate_factor"]
 
 ## The surfaces a row belongs to, most specific first. Computed once with the
 ## catalog, so a chest never has to scan 161 rows to ask a question.
@@ -201,13 +202,16 @@ static func chest_surfaces_of(mod_id: String) -> Array[String]:
 
 
 ## One row's surfaces, from the three rules that define them: a family, a tag,
-## or a key it writes. A row is on every surface it acts on.
+## or a beneficial key it writes. Costs never justify a stat category.
 static func _surfaces_for(row: Dictionary) -> Array[String]:
 	var out: Array[String] = []
 	var family := str(row.get("family", ""))
 	var row_tags: Array = row.get("tags", [])
 	var stats: Dictionary = row.get("stats", {})
 	for surface in CARD_SURFACES:
+		if surface == CHEST_WEAPONS and int(row.get("weapon_classes", 0)) in [Kit.MELEE, Kit.RANGED, Kit.STAFF, Kit.PROJECTILE]:
+			out.append(surface)
+			continue
 		if (CHEST_FAMILY_KEYS.get(surface, []) as Array).has(family):
 			out.append(surface)
 			continue
@@ -219,6 +223,12 @@ static func _surfaces_for(row: Dictionary) -> Array[String]:
 		if not matched:
 			for key in stats:
 				var name := str(key)
+				var value := float(stats[key])
+				if name in LOWER_IS_BETTER:
+					if value >= 0.0:
+						continue
+				elif value <= (1.0 if name in FACTOR_KEYS else 0.0):
+					continue
 				if (CHEST_KEYS.get(surface, []) as Array).has(name):
 					matched = true
 					break
@@ -291,7 +301,7 @@ static func keeps_promise(pr: Dictionary, hands: Array = []) -> bool:
 	# Skill and payout chests still sell only their original three grades.
 	if not CARD_SURFACES.has(surface):
 		return CHEST_SURFACES.has(surface) and PAYOUT_BY_TIER.has(tier)
-	if tier.is_empty():
+	if not STANDARD_TIERS.has(tier):
 		return false
 	if hands.is_empty():
 		return shelf(surface, tier).size() >= SURFACE_MIN_ROWS
@@ -346,7 +356,7 @@ static func _roll_surface(rng: RandomNumberGenerator, tier: String,
 		hands: Array, taken: Array, skills_available: bool) -> String:
 	var pool: Array[String] = []
 	var weights: Array[float] = []
-	for surface in CHEST_SURFACES:
+	for surface in GATE_SURFACES:
 		if surface == CHEST_ABILITY and not skills_available:
 			continue
 		if taken.has(surface) or not keeps_promise(promise(surface, tier), hands):
@@ -354,7 +364,7 @@ static func _roll_surface(rng: RandomNumberGenerator, tier: String,
 		pool.append(surface)
 		weights.append(float(CHEST_SURFACE_WEIGHT.get(surface, 1.0)))
 	if pool.is_empty():
-		for surface in CHEST_SURFACES:
+		for surface in GATE_SURFACES:
 			if surface == CHEST_ABILITY and not skills_available:
 				continue
 			if keeps_promise(promise(surface, tier), hands):
@@ -374,25 +384,19 @@ static func _roll_surface(rng: RandomNumberGenerator, tier: String,
 	return str(pool[pool.size() - 1])
 
 
-## The cards a promise stands in front of one body: the promised surface's own
-## shelf first, then the same tier across the pool until there are `count` of
-## them. A chest never stands with one card in it, or none. The top-up only
-## happens when the body's own shelf is short - rows it has spent to their
-## ceiling, or a hand it swapped into after the gate was priced - and it keeps the
-## part of the promise the player is owed: the tier on the label.
+## A typed chest keeps both its category and tier for the recipient's current
+## kit. A depleted shelf deals fewer cards, or none; it never borrows another
+## category. Untyped caches, hoards and stalls use their own selection APIs.
 static func deal(rng: RandomNumberGenerator, pr: Dictionary, count: int = 3,
 		exclude: Array = [], carrier_tags: Array = []) -> Array[String]:
 	var tier := str(pr.get("tier", ""))
+	var surface := str(pr.get("surface", ""))
+	if not CARD_SURFACES.has(surface) or not STANDARD_TIERS.has(tier) or count <= 0:
+		return []
 	var taken: Dictionary = {}
 	for id in exclude:
 		taken[str(id)] = true
-	var out := _take_rows(rng, str(pr.get("surface", "")), tier, count, taken,
-		carrier_tags)
-	if out.size() >= count:
-		return out
-	out.append_array(_take_rows(rng, "", tier, count - out.size(), taken,
-		carrier_tags))
-	return out
+	return _take_rows(rng, surface, tier, count, taken, carrier_tags)
 
 
 ## What a key chest or a gear chest pays on the open.
@@ -432,17 +436,29 @@ const VERB_TAGS := {
 ## The verbs in display order.
 const VERB_ORDER := ["throw", "roll", "guard", "parry"]
 
-## Whether a row may be offered to a body carrying `carrier_tags` (the ability
-## families its hands fit plus their groups). A row with no tags belongs to the
-## original pool and is always legal; an ability row must share a tag with the
-## carrier. An empty carrier list means "do not filter" (a party-wide shelf).
+## A class match is necessary but not sufficient: tagged upgrades must benefit
+## this kit, and some mechanics only exist after a particular proc is acquired.
 static func row_fits_carrier(mod_id: String, carrier_tags: Array) -> bool:
-	if carrier_tags.is_empty():
+	var row := get_mod(mod_id)
+	if row.is_empty() or not bool(row.get("ready", true)):
+		return false
+	var classes := int(row.get("weapon_classes", 0))
+	var held := 0
+	for tag in carrier_tags:
+		held |= Kit.for_family(str(tag))
+	if not Kit.fits(classes, held) and not (held == 0 and classes == Kit.ALL):
+		return false
+	if row.has("exhausted_by") and carrier_tags.has(row.exhausted_by):
+		return false
+	var requirement := str(row.get("requires", ""))
+	if requirement == "armed" and held == 0:
+		return false
+	if not requirement.is_empty() and requirement != "armed" and not carrier_tags.has(requirement):
+		return false
+	var tags: Array = row.get("tags", [])
+	if tags.is_empty() or tags.has("any"):
 		return true
-	var row_tags := tags_of(mod_id)
-	if row_tags.is_empty():
-		return true
-	for tag in row_tags:
+	for tag in tags:
 		if carrier_tags.has(tag):
 			return true
 	return false
@@ -491,6 +507,8 @@ const TIER_SURCHARGE := {
 const MODS := [
 	# --- shot: the ranged hand ----------------------------------------------
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "broadhead", "name": "Broadhead", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 6,
 		"description": "Each shaft carries a heavier point: +1 flat damage. Flat " +
@@ -498,12 +516,17 @@ const MODS := [
 		"stats": {"flat_damage": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "steady_draw", "name": "Steady Draw", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "More damage while planted. Conditional damage bonuses stack with diminishing returns.",
 		"stats": {"damage_planted_mult": 0.12}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "big_shot", "name": "Big Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 4,
 		"description": "A fatter arrow: +40% size, +15% damage, and it flies 25% " +
@@ -512,6 +535,8 @@ const MODS := [
 			"projectile_speed_mult": -0.25}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "blind_fire", "name": "Blind Fire", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 4,
 		"description": "Loosed without a sightline: +20% shot damage, but the fan " +
@@ -519,6 +544,8 @@ const MODS := [
 		"stats": {"damage_mult": 0.2, "spread_add": 9.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "wind_up", "name": "Wind Up", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 3,
 		"description": "A hand that keeps working: +3% damage per shaft loosed in " +
@@ -526,6 +553,8 @@ const MODS := [
 		"stats": {"windup_per_shot": 0.03, "windup_cap": 15.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "streak", "name": "Hot Streak", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 3,
 		"description": "Hit after hit: +4% damage per body struck in a row, up to " +
@@ -533,6 +562,8 @@ const MODS := [
 		"stats": {"streak_per_hit": 0.04, "streak_cap": 12.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ricochet", "name": "Ricochet", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "A shaft that lands begins again: it hops to one more body " +
@@ -540,6 +571,8 @@ const MODS := [
 		"stats": {"ricochet": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "fast_shot", "name": "Fast Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 4,
 		"description": "A flat trajectory: +25% arrow speed and a quarter less " +
@@ -547,12 +580,18 @@ const MODS := [
 		"stats": {"projectile_speed_mult": 0.25, "drop_mult": -0.25}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "rapid_fire", "name": "Berserk Rate", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 10,
 		"description": "+18% ranged fire rate and melee attack speed per stack.",
 		"stats": {"attack_mult": 0.18}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "heavy_caliber", "name": "Heavy Caliber", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 6,
 		"description": "+35% weapon damage and +40% knockback, but -10% fire " +
@@ -561,24 +600,32 @@ const MODS := [
 		"flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "bleed_shot", "name": "Sanguine Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 5, "ready": false,
 		"description": "The point opens a vein: hits apply 10 Bleed.",
 		"stats": {"mark_stacks.bleed": 10.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "burn_shot", "name": "Cinder Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 5, "ready": false,
 		"description": "The point carries an ember: hits apply 10 Burn.",
 		"stats": {"mark_stacks.burn": 10.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "chill_shot", "name": "Rime Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 5, "ready": false,
 		"description": "The point is cold enough to hurt: hits apply 10 Chill.",
 		"stats": {"mark_stacks.chill": 10.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "storm_shot", "name": "Wardens' Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 5, "ready": false,
 		"description": "The shaft carries the Watchers' charge: hits apply 10 " +
@@ -586,12 +633,16 @@ const MODS := [
 		"stats": {"mark_stacks.storm": 10.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "hex_shot", "name": "Hexed Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": 5, "ready": false,
 		"description": "The shaft is cut with a curse: hits apply 10 Hex.",
 		"stats": {"mark_stacks.hex": 10.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_ABILITY,
 		"id": "dagger_arc", "name": "Hatchet Arc", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": 6,
 		"description": "Chance on any landed blow to spin a throwing blade at a " +
@@ -599,6 +650,8 @@ const MODS := [
 		"stats": {"arc_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_ABILITY,
 		"id": "arrow_nova", "name": "Thorn Nova", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": 5,
 		"description": "A landed shaft bursts a ring of eight splinters, and a " +
@@ -606,6 +659,8 @@ const MODS := [
 		"stats": {"nova_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "aura_shot", "name": "Aura Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "The shaft drags a field of thorns: any body it passes " +
@@ -614,6 +669,8 @@ const MODS := [
 		"flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "chain_lightning", "name": "Blood Arc", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": 6,
 		"description": "Chance on hit to arc to three bodies for 40% weapon " +
@@ -621,6 +678,8 @@ const MODS := [
 		"stats": {"chain_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_ABILITY,
 		"id": "scatter_shot", "name": "Scatter Burst", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": 5,
 		"description": "On impact the shaft splits into three smaller ones behind " +
@@ -628,6 +687,8 @@ const MODS := [
 		"stats": {"scatter_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "piercing_wave", "name": "Piercing Wave", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": 5,
 		"description": "A slow crescent of wind follows the shot's line: the " +
@@ -636,6 +697,8 @@ const MODS := [
 		"stats": {"pierce": 1.0, "pierce_growth": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "mace_shot", "name": "Mace Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "Chance to loose a hafted head instead: 120% damage in a " +
@@ -643,6 +706,8 @@ const MODS := [
 		"stats": {"mace_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "money_shot", "name": "Coin Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": 5,
 		"description": "Every landed blow pays: +1 gold, flat, whatever the body " +
@@ -650,6 +715,8 @@ const MODS := [
 		"stats": {"gold_on_hit": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "health_shot", "name": "Leech Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "A wound for a wound: the first landed blow each second " +
@@ -657,6 +724,8 @@ const MODS := [
 		"stats": {"heal_on_hit": 2.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "homing_bolts", "name": "Homing Bolts", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2,
 		"description": "The shaft turns in the air toward the nearest body inside " +
@@ -664,6 +733,8 @@ const MODS := [
 		"stats": {"homing": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "sticky_charge", "name": "Blood Charge", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"description": "A landed shaft plants a charge that detonates after 1.2 s " +
@@ -671,6 +742,8 @@ const MODS := [
 		"stats": {"bomb_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_ABILITY,
 		"id": "split_shot", "name": "Arc Split", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 6,
 		"description": "Every shot looses +1 shaft in a tight fan; the first is " +
@@ -678,6 +751,8 @@ const MODS := [
 		"stats": {"split_shots": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "splash_shot", "name": "Splash Damage", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"description": "What the point does not open, the pressure does: +40% of " +
@@ -685,6 +760,8 @@ const MODS := [
 		"stats": {"splash_frac": 0.4, "splash_radius": 2.5}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "spike_strike", "name": "Spike Strike", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"description": "The ground answers the arrow: thorns erupt under the body " +
@@ -692,21 +769,26 @@ const MODS := [
 		"stats": {"spike_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_ABILITY,
 		"id": "double_tap", "name": "Double Tap", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 3,
-		"description": "Chance a landed blow is booked twice: the whole hit again, " +
-"procs and all.",
+		"description": "A landed arrow can queue a full normal attack at 5x normal speed, with normal ability and on-hit rolls. Bonuses can chain.",
 		"stats": {"double_chance": 1.0}, "flags": {},
 	},
 
 	# --- hand: the melee hand ------------------------------------------------
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "grim_harvest", "name": "Grim Harvest", "family": FAMILY_HAND,
 		"rarity": RARITY_COMMON, "max_stacks": 8,
 		"description": "Killing or gibbing a body restores 1 + stack HP.",
 		"stats": {"heal_on_kill": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "blender", "name": "Blender", "family": FAMILY_HAND,
 		"rarity": RARITY_COMMON, "max_stacks": 6,
 		"description": "The arm keeps turning: +15% melee attack speed only, the " +
@@ -714,6 +796,8 @@ const MODS := [
 		"stats": {"melee_attack_mult": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "sharp_claws", "name": "Sharp Claws", "family": FAMILY_HAND,
 		"rarity": RARITY_COMMON, "max_stacks": 6,
 		"description": "+15% melee damage. The hatchet's answer to a warden's " +
@@ -721,6 +805,8 @@ const MODS := [
 		"stats": {"melee_damage_mult": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "iron_claws", "name": "Iron Claws", "family": FAMILY_HAND,
 		"rarity": RARITY_COMMON, "max_stacks": 4,
 		"description": "+30% melee damage, but every swing takes 20% longer to " +
@@ -729,6 +815,8 @@ const MODS := [
 		"flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "big_claws", "name": "Big Claws", "family": FAMILY_HAND,
 		"rarity": RARITY_COMMON, "max_stacks": 3,
 		"description": "The cut reaches further: +0.35 m of melee reach, so a " +
@@ -736,6 +824,8 @@ const MODS := [
 		"stats": {"melee_reach": 0.35}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "time_claws", "name": "Slow Cut", "family": FAMILY_HAND,
 		"rarity": RARITY_COMMON, "max_stacks": 3,
 		"description": "+45% melee damage, but the wound pays out over 1.2 s " +
@@ -743,6 +833,8 @@ const MODS := [
 		"stats": {"melee_damage_mult": 0.45, "melee_delay": 1.2}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "bleed_claws", "name": "Flaying Edge", "family": FAMILY_HAND,
 		"rarity": RARITY_EPIC, "max_stacks": 5, "ready": false,
 		"description": "The blade is meant to open, not to close: melee hits " +
@@ -750,12 +842,16 @@ const MODS := [
 		"stats": {"mark_stacks.bleed": 18.0}, "flags": {}, "scope": "melee",
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "burn_claws", "name": "Ember Edge", "family": FAMILY_HAND,
 		"rarity": RARITY_EPIC, "max_stacks": 5, "ready": false,
 		"description": "A blade kept in the brazier: melee hits apply 18 Burn.",
 		"stats": {"mark_stacks.burn": 18.0}, "flags": {}, "scope": "melee",
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "storm_claws", "name": "Storm Edge", "family": FAMILY_HAND,
 		"rarity": RARITY_EPIC, "max_stacks": 5, "ready": false,
 		"description": "A blade that carries the wardens' charge: melee hits " +
@@ -763,6 +859,8 @@ const MODS := [
 		"stats": {"mark_stacks.storm": 18.0}, "flags": {}, "scope": "melee",
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_ABILITY,
 		"id": "melee_shockwave", "name": "Crescent Wave", "family": FAMILY_HAND,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 4,
 		"description": "Every swing throws a short piercing crescent of wind and " +
@@ -770,6 +868,8 @@ const MODS := [
 		"stats": {"wave_damage": 0.45, "wave_step": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "brawler", "name": "Brawler", "family": FAMILY_HAND,
 		"rarity": RARITY_GREED, "max_stacks": 3,
 		"description": "Both hands on the haft: +60% melee damage, -35% shot " +
@@ -779,6 +879,8 @@ const MODS := [
 
 	# --- kit: the throw, the guard, the roll, the bandage --------------------
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "fleet_roll", "name": "Fleet Roll", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": 3, "ready": false,
 		"description": "One more roll before the ground claims you: +1 roll " +
@@ -786,6 +888,8 @@ const MODS := [
 		"stats": {"roll_charges": 1.0, "roll_regen": 1.6}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "heavy_throw", "name": "Heavy Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": 4, "ready": false,
 		"description": "+25% thrown damage, but the piece travels 20% slower and " +
@@ -794,6 +898,8 @@ const MODS := [
 		"flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "sticky_throw", "name": "Sticky Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": 4, "ready": false,
 		"description": "The piece bites and waits: +45% throw damage, paid 0.6 s " +
@@ -801,6 +907,8 @@ const MODS := [
 		"stats": {"throw_damage_mult": 0.45, "throw_delay": 0.6}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "wide_burst", "name": "Wide Burst", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": 4, "ready": false,
 		"description": "+0.7 m of blast radius on every thrown piece and every " +
@@ -808,6 +916,8 @@ const MODS := [
 		"stats": {"blast_radius": 0.7}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE, "requires": "shield",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "braced_guard", "name": "Braced Guard", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": 4, "ready": false,
 		"description": "The arm is set before the blow: guard costs 25% less " +
@@ -815,6 +925,8 @@ const MODS := [
 		"stats": {"guard_cost_mult": -0.25}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "throw_shove", "name": "Throw Shove", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": 4, "ready": false,
 		"description": "A thrown piece parts the crowd: +40% knockback and a " +
@@ -822,6 +934,8 @@ const MODS := [
 		"stats": {"knockback_mult": 0.4, "throw_stagger": 0.25}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_ABILITY,
 		"id": "throw_burst", "name": "Burst Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": 4, "ready": false,
 		"description": "The landing throws sparks: an eight-splinter ring at 55% " +
@@ -829,6 +943,8 @@ const MODS := [
 		"stats": {"throw_burst_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_ABILITY,
 		"id": "throw_ring", "name": "Ring of Daggers", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": 3, "ready": false,
 		"description": "The piece comes apart into six blades fanned forward, 70% " +
@@ -836,12 +952,16 @@ const MODS := [
 		"stats": {"throw_fan": 6.0, "throw_fan_scale": 0.7}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "grenadier", "name": "Grenadier", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": 4, "ready": false,
 		"description": "A deeper belt: +2 throw charges.",
 		"stats": {"throw_charges_flat": 2.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_ABILITY,
 		"id": "triple_throw", "name": "Triple Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": 3, "ready": false,
 		"description": "Chance to loose three pieces in one motion, the extras " +
@@ -849,6 +969,8 @@ const MODS := [
 		"stats": {"triple_throw_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_ABILITY,
 		"id": "layered_throw", "name": "Layered Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": 3, "ready": false,
 		"description": "Chance the landing bursts a second time for half the " +
@@ -856,6 +978,8 @@ const MODS := [
 		"stats": {"double_burst_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "repulsion", "name": "Repulsion", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": 3, "ready": false,
 		"description": "The roll turns arrows aside: enemy shafts inside 3 m are " +
@@ -863,6 +987,8 @@ const MODS := [
 		"stats": {"roll_repel": 3.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "black_hole", "name": "Black Hole", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2, "ready": false,
 		"description": "The piece opens a 2.5 m void for 1.2 s that drags bodies " +
@@ -870,12 +996,16 @@ const MODS := [
 		"stats": {"throw_void": 0.3, "throw_void_radius": 2.5}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ability_ring", "name": "Ability Ring", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2, "ready": false,
 		"description": "The belt refills itself: throw regen 40% faster.",
 		"stats": {"throw_regen_mult": 0.4}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ammo_ring", "name": "Ammo Ring", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2, "ready": false,
 		"description": "A roll returns a piece to the hand: every roll restores " +
@@ -883,6 +1013,8 @@ const MODS := [
 		"stats": {"roll_refund_throw": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_ABILITY,
 		"id": "dagger_dash", "name": "Dagger Dash", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2, "ready": false,
 		"description": "The roll throws a fan of five blades in the look " +
@@ -890,6 +1022,8 @@ const MODS := [
 		"stats": {"roll_blades": 5.0, "roll_blade_scale": 0.6}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "parry_master", "name": "Parry Master", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2, "ready": false,
 		"description": "The parry window widens by 0.06 s, and a parry returns a " +
@@ -897,6 +1031,8 @@ const MODS := [
 		"stats": {"parry_window_add": 0.06, "parry_refund": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "spinning_blade", "name": "Spinning Blade", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2, "ready": false,
 		"description": "A thrown piece that does not come down: it spins in place " +
@@ -904,6 +1040,8 @@ const MODS := [
 		"stats": {"throw_spin": 0.45, "throw_spin_radius": 2.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "homing_blades", "name": "Homing Blades", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2, "ready": false,
 		"description": "The thrown piece decides for itself: it curves to the " +
@@ -916,72 +1054,64 @@ const MODS := [
 	# ability family carries it; a group tag - melee, ranged - is the shared
 	# reading between its families. None of these is a passive body perk.
 	{
+		"weapon_classes": Kit.ALL, "requires": "attack_proc",
+		"inventory": INVENTORY_ABILITY,
 		"id": "echo_cast", "name": "Echo Cast", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "An attack skill can repeat one arrow, spell or strike per activation.",
+		"description": "An attack skill can queue a full normal attack at 5x normal speed, with fresh ability and on-hit rolls. Bonuses can chain.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
-		"id": "quickening", "name": "Quickening", "family": FAMILY_ABILITY,
-		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": 5,
-		"description": "Skills cost about 6% less stamina with one copy. Further discounts save less.",
-		"stats": {"ability_stamina_mult": -0.07}, "flags": {},
-	},
-	{
+		"weapon_classes": Kit.ALL, "requires": "attack_proc",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "focused_force", "name": "Focused Force", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": 6,
 		"description": "About 9% more skill damage alone; further power adds less. Basic attacks are unchanged.",
 		"stats": {"ability_damage_mult": 0.1}, "flags": {},
 	},
 	{
-		"id": "light_hands", "name": "Light Hands", "family": FAMILY_ABILITY,
-		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "Abilities cost 8% less stamina with one copy, 20% less with four.",
-		"stats": {"ability_stamina_mult": -0.1}, "flags": {},
-	},
-	{
+		"weapon_classes": Kit.MELEE, "requires": "sweep", "exhausted_by": "full:cleave",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "broad_arc", "name": "Broad Arc", "family": FAMILY_ABILITY,
 		"tags": ["melee"], "rarity": RARITY_COMMON, "max_stacks": 3,
 		"description": "Cleave more bodies on a melee skill's opening strike (up to three extra).",
 		"stats": {"ability_cleave": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "bloodletting", "name": "Bloodletting", "family": FAMILY_ABILITY,
 		"tags": ["melee"], "rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "Melee hits have a chance to open a bleed.",
 		"stats": {"bleed_chance": 0.05}, "flags": {},
 	},
 	{
-		"id": "duelists_grace", "name": "Duelist's Grace", "family": FAMILY_ABILITY,
-		"tags": ["sword"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "Sword skills cost about 5% less stamina with one copy. Stacks share the skill-cost curve.",
-		"stats": {"ability_stamina_mult": -0.06}, "flags": {},
-	},
-	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "serrated_edge", "name": "Serrated Edge", "family": FAMILY_ABILITY,
 		"tags": ["sword"], "rarity": RARITY_COMMON, "max_stacks": 4,
 		"description": "Sword hits have a chance to bleed.",
 		"stats": {"bleed_chance": 0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "opening_vein", "name": "Opening Vein", "family": FAMILY_ABILITY,
 		"tags": ["dagger"], "rarity": RARITY_COMMON, "max_stacks": 4,
 		"description": "Dagger hits have a chance to bleed.",
 		"stats": {"bleed_chance": 0.05}, "flags": {},
 	},
 	{
-		"id": "quick_hands", "name": "Quick Hands", "family": FAMILY_ABILITY,
-		"tags": ["dagger"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "Dagger skills cost about 6% less stamina with one copy. Stacks share the skill-cost curve.",
-		"stats": {"ability_stamina_mult": -0.07}, "flags": {},
-	},
-	{
+		"weapon_classes": Kit.STAFF,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "arcane_focus", "name": "Arcane Focus", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_COMMON, "max_stacks": 6,
 		"description": "About 9% more spell damage alone. Spell and ability power share diminishing returns.",
 		"stats": {"spell_damage_mult": 0.1}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "guardians_instinct", "name": "Guardian's Instinct",
 		"family": FAMILY_ABILITY, "tags": ["shield"], "rarity": RARITY_COMMON,
 		"max_stacks": 5,
@@ -989,157 +1119,201 @@ const MODS := [
 		"stats": {"passive_block_chance": 0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_ABILITY,
 		"id": "double_nock", "name": "Double Nock", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": 4,
-		"description": "A chance for a full-strength extra arrow, once per draw or bow skill.",
+		"description": "Once per draw or bow skill, a chance for a full normal attack at 5x normal speed. It draws, fires and rolls abilities and procs; bonuses can chain.",
 		"stats": {"extra_arrow_chance": 0.1}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED, "requires": "string_bow",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "quick_draw", "name": "Quick Draw", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "Draw a bow about 9% faster with one copy, 27% faster with five.",
 		"stats": {"bow_draw_mult": 0.1}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "piercing_points", "name": "Piercing Points", "family": FAMILY_ABILITY,
-		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": 3,
+		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": 2,
 		"description": "Bow shots pass through more bodies (up to two extra from ability upgrades).",
 		"stats": {"ability_pierce": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.PROJECTILE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "long_flight", "name": "Long Flight", "family": FAMILY_ABILITY,
-		"tags": ["ranged"], "rarity": RARITY_COMMON, "max_stacks": 3,
+		"tags": ["projectile"], "rarity": RARITY_COMMON, "max_stacks": 3,
 		"description": "Faster arrows and spells, with diminishing returns.",
 		"stats": {"ability_speed_mult": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_ABILITY,
 		"id": "whirling_fury", "name": "Whirling Fury", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "A landed two-hand hit has a chance to whirlwind.",
 		"stats": {"whirlwind_chance": 0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE, "requires": "sweep:sword", "exhausted_by": "full:sword",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "cleaving_steel", "name": "Cleaving Steel", "family": FAMILY_ABILITY,
 		"tags": ["sword"], "rarity": RARITY_EPIC, "max_stacks": 2,
 		"description": "Add cleave to a sword skill's opening strike (up to three extra bodies).",
 		"stats": {"ability_cleave": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE, "requires": "sweep:two_hand", "exhausted_by": "full:two_hand",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "heavy_arc", "name": "Heavy Arc", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_EPIC, "max_stacks": 2,
 		"description": "Add cleave to a two-hand skill's opening strike (up to three extra bodies).",
 		"stats": {"ability_cleave": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "momentum", "name": "Momentum", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "About 15% more two-hand skill damage alone. Additional power adds less.",
 		"stats": {"ability_damage_mult": 0.18}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.STAFF,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "heavy_robes", "name": "Heavy Robes", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "More spell power, but every robe takes 25% melee damage even at high stacks.",
-		"stats": {"melee_damage_mult": -0.25, "spell_damage_mult": 0.1},
+		"description": "More spell power, but each robe slows movement by 8%.",
+		"stats": {"move_mult": -0.08, "spell_damage_mult": 0.1},
 		"flags": {},
 	},
 	{
+		"weapon_classes": Kit.STAFF,
+		"inventory": INVENTORY_ABILITY,
 		"id": "spell_siphon", "name": "Spell Siphon", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": 3,
-		"description": "A staff attack can repeat one spell per activation.",
+		"description": "A staff attack can queue a full normal cast at 5x normal speed, with fresh ability and on-hit rolls. Bonuses can chain.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.STAFF,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "piercing_hex", "name": "Piercing Hex", "family": FAMILY_ABILITY,
-		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": 3,
+		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": 2,
 		"description": "Spells pierce more bodies (up to two extra from ability upgrades).",
 		"stats": {"ability_pierce": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.STAFF, "requires": "spell_radius",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ember_spread", "name": "Ember Spread", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "Widen existing spell blasts and rays; never more than half their native radius again.",
 		"stats": {"ability_radius": 0.35}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "bulwark", "name": "Bulwark", "family": FAMILY_ABILITY,
 		"tags": ["shield"], "rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "A lowered shield can block. Stacks share a chance capped at 75%.",
 		"stats": {"passive_block_chance": 0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE, "requires": "shield_proc",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "shield_force", "name": "Shield Force", "family": FAMILY_ABILITY,
 		"tags": ["shield"], "rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "About 13% more shield skill damage alone. Additional power adds less.",
 		"stats": {"ability_damage_mult": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "spiral_shot", "name": "Spiral Shot", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": 2,
 		"description": "Arrows corkscrew and hit harder, on both normal draws and bow skills.",
 		"stats": {"bow_spiral": 1.0, "arrow_damage_mult": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED, "exhausted_by": "full:arrow_split",
+		"inventory": INVENTORY_ABILITY,
 		"id": "split_fletching", "name": "Split Fletching", "family": FAMILY_ABILITY,
-		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": 3,
+		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": 2,
 		"description": "Extra shafts at 25% damage, up to two per draw or bow skill.",
 		"stats": {"arrow_split": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED, "exhausted_by": "full:projectile_bounce",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "bouncing_arrows", "name": "Bouncing Arrows", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "Arrows can bounce farther through a crowd (up to three bonus hops).",
 		"stats": {"projectile_bounce": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "homing_fletching", "name": "Homing Fletching", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "Arrows steer toward the nearest body.",
 		"stats": {"arrow_homing": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.PROJECTILE, "exhausted_by": "full:projectile_bounce",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ricochet_rounds", "name": "Ricochet Rounds", "family": FAMILY_ABILITY,
-		"tags": ["ranged"], "rarity": RARITY_EPIC, "max_stacks": 3,
+		"tags": ["projectile"], "rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "Ranged projectiles can bounce through a crowd (up to three bonus hops).",
 		"stats": {"projectile_bounce": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL, "requires": "attack_proc",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "overcharge", "name": "Overcharge", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"description": "About 23% more skill damage alone. Shares the same curve as other skill power.",
 		"stats": {"ability_damage_mult": 0.3}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL, "requires": "attack_proc",
+		"inventory": INVENTORY_ABILITY,
 		"id": "chain_cast", "name": "Chain Cast", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": 4,
-		"description": "Raises the chance to repeat one attack beat, not the whole skill.",
+		"description": "Adds to Echo Cast's chance of a full normal attack at 5x normal speed, with fresh ability and on-hit rolls. Bonuses can chain.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
-		"id": "battle_trance", "name": "Battle Trance", "family": FAMILY_ABILITY,
-		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
-		"description": "Skills cost about 9% less stamina with one copy. Further discounts save less.",
-		"stats": {"ability_stamina_mult": -0.12}, "flags": {},
-	},
-	{
+		"weapon_classes": Kit.STAFF,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "arcane_surge", "name": "Arcane Surge", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_LEGENDARY, "max_stacks": 4,
 		"description": "About 18% more spell damage alone. Spell and ability power share diminishing returns.",
 		"stats": {"spell_damage_mult": 0.22}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "shield_wall", "name": "Shield Wall", "family": FAMILY_ABILITY,
 		"tags": ["shield"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"description": "A lowered shield can block. Stacks share a chance capped at 75%.",
 		"stats": {"passive_block_chance": 0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_ABILITY,
 		"id": "whirlwind_edge", "name": "Whirlwind Edge", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"description": "Two-hand hits can trigger a whirlwind. Stacks improve the chance with diminishing returns.",
 		"stats": {"whirlwind_chance": 0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED, "requires": "string_bow",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "magical_nock", "name": "Magical Nock", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_LEGENDARY, "max_stacks": 1,
 		"description": "Arrows nock themselves: no reach for the quiver, no " +
@@ -1147,38 +1321,35 @@ const MODS := [
 		"stats": {"bow_no_nock": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_ABILITY,
 		"id": "bloodstorm", "name": "Bloodstorm", "family": FAMILY_ABILITY,
 		"tags": ["melee"], "rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"description": "Melee hits gain a chance to bleed and a separate chance to whirlwind.",
 		"stats": {"bleed_chance": 0.05, "whirlwind_chance": 0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.STAFF,
+		"inventory": INVENTORY_ABILITY,
 		"id": "spellstorm", "name": "Spellstorm", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_LEGENDARY, "max_stacks": 2,
-		"description": "More spell power and a chance to repeat one attack spell per activation.",
+		"description": "More spell power and a chance for a full normal cast at 5x normal speed, with fresh ability and on-hit rolls. Bonuses can chain.",
 		"stats": {"ability_recast_chance": 1.0, "spell_damage_mult": 0.15},
 		"flags": {},
 	},
 	{
+		"weapon_classes": Kit.RANGED,
+		"inventory": INVENTORY_ABILITY,
 		"id": "hunters_focus", "name": "Hunter's Focus", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_LEGENDARY, "max_stacks": 2,
-		"description": "Adds split shafts (two maximum) and a chance for one full arrow per draw or bow skill.",
+		"description": "Adds split shafts (two maximum) and a chance for a full normal attack at 5x normal speed. Bonus attacks roll abilities and procs and can chain.",
 		"stats": {"arrow_split": 1.0, "extra_arrow_chance": 0.1}, "flags": {},
-	},
-	# The bar's own upgrade: one more skill key for this run, held open as a
-	# placeholder until a skill is put on it. Five cards take the bar from its five
-	# keys to ten, and the ceiling is the run's, not the card's - `hotbar_slots` is
-	# clamped by `AbilityRules.MAX_SLOT_COUNT` on the rig that fires it.
-	{
-		"id": "widened_bar", "name": "Widened Bar", "family": FAMILY_ABILITY,
-		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": 5,
-		"description": "One more skill key for this run, up to ten. The key waits " +
-"empty until a skill is put on it.",
-		"stats": {"hotbar_slots": 1.0}, "flags": {},
 	},
 
 	# --- perk: the body ------------------------------------------------------
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "vitality", "name": "Vitality", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 8,
 		"description": "+10 max HP. A quarter of the pool of a body that has " +
@@ -1186,6 +1357,8 @@ const MODS := [
 		"stats": {"max_hp_flat": 10.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "thick_blood", "name": "Thick Blood", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 8,
 		"description": "+8% max HP multiplier, which also scales the flat HP a " +
@@ -1193,6 +1366,8 @@ const MODS := [
 		"stats": {"max_hp_mult": 0.08}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "fortified_plate", "name": "Fortified Plate", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 8,
 		"description": "+25 max HP, and 10% of the pool comes back when the " +
@@ -1200,6 +1375,8 @@ const MODS := [
 		"stats": {"max_hp_flat": 25.0, "heal_on_clear": 0.1}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "field_dressing", "name": "Field Dressing", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "A bandage between islands instead of a prayer: heal 6% of " +
@@ -1207,12 +1384,17 @@ const MODS := [
 		"stats": {"heal_on_clear": 0.06}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "blood_high", "name": "Blood High", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "More damage above 75% health, sharing the conditional damage ceiling.",
 		"stats": {"damage_high_hp_mult": 0.2}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "regenerator", "name": "Regenerator", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "0.4 HP a second while a wave is live, for the first 60 s " +
@@ -1220,6 +1402,8 @@ const MODS := [
 		"stats": {"regen_hp_per_s": 0.4, "regen_window": 60.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "hard_target", "name": "Hard Target", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "Incoming damage -5% a stack, toward a floor of a quarter " +
@@ -1227,12 +1411,17 @@ const MODS := [
 		"stats": {"damage_taken_mult": -0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "speed_demon", "name": "Speed Demon", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "+5% movement speed.",
 		"stats": {"move_mult": 0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "crit_sharpshooter", "name": "Critical Sharpshooter",
 		"family": FAMILY_PERK, "rarity": RARITY_COMMON, "max_stacks": 6,
 		"description": "+12% crit chance; a crit deals 2.0x and rolls its procs " +
@@ -1240,6 +1429,9 @@ const MODS := [
 		"stats": {"crit_chance": 0.12}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "anti_crit", "name": "Anti Crit", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 4,
 		"description": "+18% damage and -10% crit chance: the trade for a body " +
@@ -1247,6 +1439,9 @@ const MODS := [
 		"stats": {"damage_mult": 0.18, "crit_chance": -0.1}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "power_punch", "name": "Power Punch", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 6,
 		"description": "+0.20 to the crit multiplier, so a crit pays 2.2x and " +
@@ -1254,18 +1449,24 @@ const MODS := [
 		"stats": {"crit_mult_flat": 0.2}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "collectors_bounty", "name": "Collector's Bounty",
 		"family": FAMILY_PERK, "rarity": RARITY_UNCOMMON, "max_stacks": 8,
 		"description": "+25% gold from every kill and chest.",
 		"stats": {"currency_mult": 0.25}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "special_delivery", "name": "Special Delivery", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 2,
 		"description": "The stall lays out one more ware.",
 		"stats": {"shop_offers": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "streamer_loot", "name": "Streamer Loot", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 4,
 		"description": "+1 luck: the tier roll leans away from common and toward " +
@@ -1273,6 +1474,9 @@ const MODS := [
 		"stats": {"luck": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "danger_close", "name": "Danger Close", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "+15% damage to bodies inside 6 m. The hatchet's whole " +
@@ -1280,18 +1484,24 @@ const MODS := [
 		"stats": {"damage_close_mult": 0.15, "close_range": 6.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.PROJECTILE,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "eagle_eye", "name": "Eagle Eye", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "+12% damage to bodies beyond 12 m. The bow's whole world.",
 		"stats": {"damage_far_mult": 0.12, "far_range": 12.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "mark_expert", "name": "Elemental Expert", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 4, "ready": false,
 		"description": "+8% damage per different mark on the body, up to four.",
 		"stats": {"damage_per_mark": 0.08}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "featherstep", "name": "Featherstep", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 8,
 		"description": "A step that is never quite where the blow lands: +10% " +
@@ -1299,6 +1509,8 @@ const MODS := [
 		"stats": {"dodge_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "lightfoot", "name": "Lightfoot", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 4,
 		"description": "The side step carries a half pace further: +0.30 m of " +
@@ -1306,6 +1518,8 @@ const MODS := [
 		"stats": {"step_distance": 0.30}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "spring_step", "name": "Spring Step", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 3,
 		"description": "The step comes back sooner: 15% off its recovery, so it " +
@@ -1313,6 +1527,8 @@ const MODS := [
 		"stats": {"step_recovery": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "quick_heel", "name": "Quick Heel", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 3,
 		"description": "The same step, taken quicker: +15% side step speed, same " +
@@ -1320,6 +1536,8 @@ const MODS := [
 		"stats": {"step_speed": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "skirmish_legs", "name": "Skirmish Legs", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "The walk keeps up with the fight: +4% movement speed and " +
@@ -1327,36 +1545,53 @@ const MODS := [
 		"stats": {"move_mult": 0.04, "step_distance": 0.10}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "health_is_power", "name": "Health Is Power", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "Carried health raises damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_hp": 0.01}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "money_is_power", "name": "Money Is Power", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "Gold in the purse raises damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_gold": 0.01}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "checklist", "name": "Checklist", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 5,
 		"description": "Kills raise damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_kill": 0.01}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "gemstone", "name": "Gemstone", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 5,
 		"description": "Cleared islands raise damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_island": 0.1}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "collector", "name": "Collector", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "Carried upgrade stacks raise damage. Conditional bonuses share a +100% ceiling.",
 		"stats": {"damage_per_stack": 0.02}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "damage_aura", "name": "Damage Aura", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 5,
 		"description": "A standing field of blood: 6 damage a second to " +
@@ -1364,6 +1599,8 @@ const MODS := [
 		"stats": {"aura_damage": 6.0, "aura_radius": 3.5}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "shockwave", "name": "Shockwave", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "A blow landed on you answers with a ring: 80% weapon " +
@@ -1371,6 +1608,8 @@ const MODS := [
 		"stats": {"shock_on_hurt": 0.8, "shock_radius": 4.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "exploding_enemies", "name": "Exploding Enemies",
 		"family": FAMILY_PERK, "rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "A dying body bursts for 25% of its own max HP in a 3 m " +
@@ -1378,18 +1617,26 @@ const MODS := [
 		"stats": {"explode_on_kill": 0.25, "explode_radius": 3.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "big_chests", "name": "Big Chests", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 2,
 		"description": "The reward chest lays out one more card.",
 		"stats": {"chest_offers": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "crit_blast", "name": "Critical Blast", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "A crit bursts for 60% of the blow in 2.5 m.",
 		"stats": {"crit_burst": 0.6, "crit_burst_radius": 2.5}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "mega_crit", "name": "Mega Crit", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "12% chance a crit becomes a mega crit at 3.0x instead of " +
@@ -1397,6 +1644,8 @@ const MODS := [
 		"stats": {"mega_crit_chance": 1.0, "mega_crit_mult": 3.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "bonus_chest", "name": "Buried Cache", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 6,
 		"description": "15% chance per stack that clearing a level buries a " +
@@ -1404,6 +1653,8 @@ const MODS := [
 		"stats": {"chest_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "rolling_start", "name": "Rolling Start", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 4,
 		"description": "The roll leaves the ground faster: +12% roll speed, and " +
@@ -1411,6 +1662,8 @@ const MODS := [
 		"stats": {"roll_speed": 0.12}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "hunter_pace", "name": "Hunter's Pace", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "A long stride that keeps: +10% movement speed, walk and " +
@@ -1418,6 +1671,8 @@ const MODS := [
 		"stats": {"move_mult": 0.10}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "low_slide", "name": "Low Slide", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "The sprint slide runs a fifth longer: +18% of its own " +
@@ -1425,12 +1680,16 @@ const MODS := [
 		"stats": {"slide_duration": 0.18}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "slipstream", "name": "Slipstream", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "The slide starts and ends quicker: +12% slide speed.",
 		"stats": {"slide_speed": 0.12}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "rare_treasure", "name": "Rare Treasure", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"description": "A body has a 3% chance a stack to leave a small cache " +
@@ -1438,6 +1697,8 @@ const MODS := [
 		"stats": {"drop_chance": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "level_up", "name": "Level Up", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2,
 		"description": "After every island, two carried upgrades gain a stack. " +
@@ -1445,18 +1706,24 @@ const MODS := [
 		"stats": {"levelup_per_island": 2.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "bonus_chests", "name": "Bonus Chests", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2,
 		"description": "A reward chest every 25 kills, on top of the level's own.",
 		"stats": {"extra_chest_kills": 25.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "care_package", "name": "Care Package", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 1,
 		"description": "An extra chest after every third island.",
 		"stats": {"extra_chest_islands": 3.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "faulty_chests", "name": "Faulty Chests", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2,
 		"description": "A chest card you did not take stays on the ground as a " +
@@ -1464,6 +1731,8 @@ const MODS := [
 		"stats": {"keep_offer": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "conducting_bodies", "name": "Conducting Bodies",
 		"family": FAMILY_PERK, "rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"ready": false,
@@ -1473,6 +1742,8 @@ const MODS := [
 		"flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "long_roll", "name": "Long Roll", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2,
 		"description": "The roll becomes a dive: +1.5 m of travel on every one, " +
@@ -1480,12 +1751,16 @@ const MODS := [
 		"stats": {"roll_distance": 1.5}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "thoroughbred", "name": "Thoroughbred", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 3,
 		"description": "The island is crossed at a canter: +22% movement speed.",
 		"stats": {"move_mult": 0.22}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ground_skimmer", "name": "Ground Skimmer", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 2,
 		"description": "The slide skims further and faster: +25% of its speed and " +
@@ -1493,12 +1768,17 @@ const MODS := [
 		"stats": {"slide_speed": 0.25, "slide_duration": 0.25}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "glass_cannon", "name": "Glass Cannon", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 5,
 		"description": "Deal +100% all damage and lose 40% of your max HP.",
 		"stats": {"damage_mult": 1.0, "max_hp_mult": -0.4}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "rising_star", "name": "Rising Star", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 3,
 		"description": "+75% gold, and a fifth again as many bodies on every " +
@@ -1506,12 +1786,17 @@ const MODS := [
 		"stats": {"currency_mult": 0.75, "enemy_count_mult": 0.2}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "juggernaut", "name": "Juggernaut", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 3,
 		"description": "+35% max HP, and the wave comes heavier: +25% bodies.",
 		"stats": {"max_hp_mult": 0.35, "enemy_count_mult": 0.25}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "up_the_ante", "name": "Up The Ante", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 3,
 		"description": "+45% damage, +30% bodies, and the wave moves 15% faster.",
@@ -1519,6 +1804,8 @@ const MODS := [
 			"enemy_speed_mult": 0.15}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "double_trouble", "name": "Double Trouble", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 3,
 		"description": "+40% max HP, and every body arrives with +30% HP of its " +
@@ -1526,12 +1813,17 @@ const MODS := [
 		"stats": {"max_hp_mult": 0.4, "enemy_health_mult": 0.3}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "bribe", "name": "Bribe", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 3,
 		"description": "+50% max HP, but a landed blow costs you 8 gold.",
 		"stats": {"max_hp_mult": 0.5, "gold_on_hit_taken": 8.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "damage_seeker", "name": "Damage Seeker", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 3,
 		"description": "+60% damage, but a landed blow costs you 3 max HP for " +
@@ -1539,6 +1831,9 @@ const MODS := [
 		"stats": {"damage_mult": 0.6, "max_hp_flat_on_hit": -3.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "brute_force", "name": "Brute Force", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 3,
 		"description": "+50% damage out and +30% damage in. The pool and the " +
@@ -1546,6 +1841,8 @@ const MODS := [
 		"stats": {"damage_mult": 0.5, "damage_taken_mult": 0.3}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "slippery_slope", "name": "Slippery Slope", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 3,
 		"description": "+100% gold, but you bleed 2% of your max HP a second " +
@@ -1553,6 +1850,8 @@ const MODS := [
 		"stats": {"currency_mult": 1.0, "standing_drain": 0.02}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "hoarder", "name": "Hoarder", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 2,
 		"description": "An extra chest every island, but the reward chest lays " +
@@ -1561,6 +1860,8 @@ const MODS := [
 		"flags": {},
 	},
 	{
+		"weapon_classes": Kit.MELEE,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "bloodthirst", "name": "Bloodthirst", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 2,
 		"description": "No more breathing between islands: passive heals stop and " +
@@ -1568,16 +1869,19 @@ const MODS := [
 		"stats": {"melee_lifesteal": 3.0}, "flags": {"bloodthirst": true},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "cursed_arsenal", "name": "Cursed Arsenal", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": 2,
-		"description": "The hands lock for the run: +150% weapon damage and +50% " +
-"proc coefficient on what you hold.",
-		"stats": {"damage_mult": 1.5, "proc_coeff_mult": 0.5},
-		"flags": {"hands_locked": true},
+		"description": "+150% weapon damage and +50% proc coefficient at the cost of 30% maximum health.",
+		"stats": {"damage_mult": 1.5, "proc_coeff_mult": 0.5, "max_hp_mult": -0.30}, "flags": {},
 	},
 
 	# --- relic: one unique rule each -----------------------------------------
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "coral_amulet", "name": "Coral Amulet", "family": FAMILY_RELIC,
 		"rarity": RARITY_COMMON, "max_stacks": 2,
 		"description": "The reward chest gives one more upgrade card, not one " +
@@ -1585,12 +1889,17 @@ const MODS := [
 		"stats": {"chest_mods": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "adrenaline_amulet", "name": "Adrenaline Amulet",
 		"family": FAMILY_RELIC, "rarity": RARITY_COMMON, "max_stacks": 3,
 		"description": "+25% attack rate for 4 s after every kill.",
 		"stats": {"attack_on_kill": 0.25}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ring_of_defense", "name": "Ring Of Defense", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": 2,
 		"description": "Incoming damage -18%, stacking to a floor of a quarter of " +
@@ -1598,24 +1907,35 @@ const MODS := [
 		"stats": {"damage_taken_mult": -0.18}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "turbo_ring", "name": "Turbo Ring", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": 3,
 		"description": "Each cleared island adds a little less attack rate, toward a +75% ceiling.",
 		"stats": {"attack_per_island": 0.03}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "ring_of_fury", "name": "Ring Of Fury", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": 2,
 		"description": "+40% weapon damage for 4 s after every kill.",
 		"stats": {"damage_on_kill": 0.4}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "ring_of_precision", "name": "Ring Of Precision",
 		"family": FAMILY_RELIC, "rarity": RARITY_EPIC, "max_stacks": 2,
 		"description": "+0.75 crit multiplier.",
 		"stats": {"crit_mult_flat": 0.75}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "fire_ring", "name": "Fire Ring", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": 1, "ready": false,
 		"description": "Burn is 150% stronger, and Chill no longer applies to " +
@@ -1624,12 +1944,16 @@ const MODS := [
 		"flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ring_of_value", "name": "Ring Of Value", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": 1,
 		"description": "The shop always keeps one ware at half price.",
 		"stats": {"shop_discount": 0.5}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ring_of_protection", "name": "Ring Of Protection",
 		"family": FAMILY_RELIC, "rarity": RARITY_LEGENDARY, "max_stacks": 1,
 		"ready": false,
@@ -1637,18 +1961,24 @@ const MODS := [
 		"stats": {"mark_damage_taken_mult": -0.75}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ring_of_swiftness", "name": "Ring Of Swiftness",
 		"family": FAMILY_RELIC, "rarity": RARITY_LEGENDARY, "max_stacks": 1,
 		"description": "+35% movement speed, and the roll covers 2 m further.",
 		"stats": {"move_mult": 0.35, "roll_distance": 2.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ring_of_luck", "name": "Ring Of Luck", "family": FAMILY_RELIC,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 1,
 		"description": "+2 luck, and every chance in the pool rolls 20% kinder.",
 		"stats": {"luck": 2.0, "proc_coeff_mult": 0.2}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "ring_of_tankiness", "name": "Ring Of Tankiness",
 		"family": FAMILY_RELIC, "rarity": RARITY_GREED, "max_stacks": 1,
 		"description": "+120% max HP and -35% movement speed. A door, not a body.",
@@ -1657,48 +1987,67 @@ const MODS := [
 
 	# Travel and fortune: these cards fit any carrier.
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "double_jump", "name": "Double Jump", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "Gain one more air jump per stack. Tap Space with WASD to redirect, or alone to jump straight up. Landing restores all jumps.",
 		"stats": {"air_jumps": 1.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_DAMAGE,
 		"id": "damage_slide", "name": "Damage Slide", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
 		"description": "A grounded slide deals 12 damage per stack to each enemy you slide into, once per slide.",
 		"stats": {"slide_damage": 12.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_ABILITY,
 		"id": "lucky_single", "name": "Lucky Single", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 5,
-		"description": "Direct hits: +8% chance of one follow-up strike for 60% damage. Better follow-ups roll first.",
+		"description": "Direct hits: +8% chance of one full normal attack at 5x normal speed. Higher tiers roll first. Bonuses roll abilities and procs and can chain.",
 		"stats": {"echo_one_chance": 0.08}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_ABILITY,
 		"id": "lucky_pair", "name": "Lucky Pair", "family": FAMILY_PERK,
 		"rarity": RARITY_UNCOMMON, "max_stacks": 5,
-		"description": "Direct hits: +5.5% chance of two follow-up strikes, each for 60% damage. Triples roll first.",
+		"description": "Direct hits: +5.5% chance of two full normal attacks at 5x normal speed. Triples roll first. Bonuses roll abilities and procs and can chain.",
 		"stats": {"echo_two_chance": 0.055}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_ABILITY,
 		"id": "lucky_triple", "name": "Lucky Triple", "family": FAMILY_PERK,
 		"rarity": RARITY_RARE, "max_stacks": 5,
-		"description": "Direct hits: +3.5% chance of three follow-up strikes, each for 60% damage, instead of singles or pairs.",
+		"description": "Direct hits: +3.5% chance of three full normal attacks at 5x normal speed, instead of singles or pairs. Bonuses roll abilities and procs and can chain.",
 		"stats": {"echo_three_chance": 0.035}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "salvagers_luck", "name": "Salvager's Luck", "family": FAMILY_PERK,
 		"rarity": RARITY_UNCOMMON, "max_stacks": 10,
 		"description": "+5% chance per stack to find a personal upgrade card in a relic you break.",
 		"stats": {"relic_card_chance": 0.05}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "hunters_luck", "name": "Hunter's Luck", "family": FAMILY_PERK,
 		"rarity": RARITY_RARE, "max_stacks": 10,
 		"description": "Your kills have +1% chance per stack to drop a personal upgrade card; five times that chance on large foes and elites.",
 		"stats": {"mob_card_chance": 0.01}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "rich_ground", "name": "Rich Ground", "family": FAMILY_RELIC,
 		"rarity": RARITY_RARE, "max_stacks": 5,
 		"description": "Two extra breakable relics per stack on future combat floors. Only the party's strongest Rich Ground counts.",
@@ -1708,60 +2057,85 @@ const MODS := [
 	# Explicit bargains. The separate terms price the stall and compose the
 	# ordinary card description, so its warning is the one in the inventory.
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "red_ledger", "name": "Red Ledger", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
 		"benefit": "+35% outgoing damage", "cost": "+35% damage taken",
 		"stats": {"compact_damage_factor": 1.35, "damage_taken_mult": 0.35}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "lead_lining", "name": "Lead Lining", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
 		"benefit": "+50% max HP", "cost": "−25% movement speed",
 		"stats": {"max_hp_mult": 0.50, "move_mult": -0.25}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "banquet_bell", "name": "Banquet Bell", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
 		"benefit": "+25% max HP", "cost": "+30% enemies per wave",
 		"stats": {"max_hp_mult": 0.25, "enemy_count_mult": 0.30}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "riot_oath", "name": "Riot Oath", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
 		"benefit": "+30% outgoing damage", "cost": "+30% enemies per wave",
 		"stats": {"compact_damage_factor": 1.30, "enemy_count_mult": 0.30}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
 		"id": "slow_hammer", "name": "Slow Hammer", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
 		"benefit": "1.5× damage", "cost": "0.5× attack rate",
 		"stats": {"compact_damage_factor": 1.5, "compact_rate_factor": 0.5}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "glass_springs", "name": "Glass Springs", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
 		"benefit": "1.5× attack rate", "cost": "0.5× damage",
 		"stats": {"compact_rate_factor": 1.5, "compact_damage_factor": 0.5}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "misers_tithe", "name": "Miser's Tithe", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
 		"benefit": "+50% earned gold", "cost": "Lose 12 gold per enemy hit taken",
 		"stats": {"currency_mult": 0.50, "gold_on_hit_taken": 12.0}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_UPGRADE,
 		"id": "hollow_crown", "name": "Hollow Crown", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
-		"benefit": "+1 hotbar slot (up to 10)", "cost": "−45% max HP",
-		"stats": {"hotbar_slots": 1.0, "max_hp_mult": -0.45}, "flags": {},
+		"benefit": "+50% attack speed", "cost": "−45% max HP",
+		"stats": {"attack_mult": 0.50, "max_hp_mult": -0.45}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "copper_lungs", "name": "Copper Lungs", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
 		"benefit": "+25% movement speed", "cost": "+50% damage taken",
 		"stats": {"move_mult": 0.25, "damage_taken_mult": 0.50}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "black_contract", "name": "Black Contract", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
 		"benefit": "No benefit", "cost": "−50% earned gold; enemies gain 40% HP",
@@ -1840,11 +2214,15 @@ static func has(mod_id: String) -> bool:
 ## act is a bug the player would have to debug.
 static func ready_of(mod_id: String) -> bool:
 	var row := get_mod(mod_id)
-	return not row.is_empty() and bool(row.get("ready", true))
+	return int(row.get("weapon_classes", 0)) > 0 and bool(row.get("ready", true))
 
 
 static func family_of(mod_id: String) -> String:
 	return str(get_mod(mod_id).get("family", FAMILY_PERK))
+
+
+static func inventory_group_of(mod_id: String) -> String:
+	return str(get_mod(mod_id).get("inventory", ""))
 
 
 ## The verb a kit row upgrades - throw, roll, guard, parry - or "" for a row in
@@ -2175,11 +2553,3 @@ static func pick_legal(rng: RandomNumberGenerator, taken: Array = [],
 	if pool.is_empty():
 		return ""
 	return pool[rng.randi_range(0, pool.size() - 1)]
-
-
-## The same row taken in the catalog's order rather than rolled: the landing half
-## of a guarantee, where two machines have to answer the same row off the same
-## stacks without sharing a generator.
-static func first_legal(taken: Array = [], carrier_tags: Array = []) -> String:
-	var pool := _legal_pool(taken, carrier_tags)
-	return "" if pool.is_empty() else pool[0]

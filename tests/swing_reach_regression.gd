@@ -17,23 +17,6 @@ var world: Node3D
 var attacker
 var targets: Array = []
 
-# Small physical contacts: unlike a two-metre mob capsule they distinguish
-# the shaft the player sees from a body-height sector at the same bearing.
-class StaffMark extends StaticBody3D:
-	var paid := 0.0
-	func _ready() -> void:
-		collision_layer = 2
-		collision_mask = 0
-		var sphere := SphereShape3D.new()
-		sphere.radius = 0.025
-		var shape := CollisionShape3D.new()
-		shape.shape = sphere
-		add_child(shape)
-	func receive_training_hit(_force: Vector3, damage: float) -> void:
-		paid += damage
-	func get_aim_position() -> Vector3:
-		return global_position
-
 func _initialize() -> void:
 	call_deferred("run")
 
@@ -49,6 +32,7 @@ func fighter(index: int, at: Vector3):
 	actor.authoritative = true
 	world.add_child(actor)
 	actor.configure(index+1,"Cleave",at)
+	actor.ability.roll_sample = func(): return 1.0
 	actor.rig.set_physics_process(false)
 	actor.combat.set_motion(Vector3.ZERO,false,true)
 	return actor
@@ -106,94 +90,6 @@ func struck(bodies: Array) -> int:
 			count += 1
 	return count
 
-func staff_mark(at: Vector3) -> StaffMark:
-	var mark := StaffMark.new()
-	world.add_child(mark)
-	mark.global_position = at
-	return mark
-
-## Sample the *drawn mesh*, not get_blade_tip or a combat length. Put one
-## marker in the crown and a second just past it for one live physics sample.
-func check_staff_contacts(id: String, damage: float) -> void:
-	var staff: Node3D = attacker.rig.active_staff
-	var bounds := (staff.get_node("Model") as MeshInstance3D).get_aabb()
-	for variant in ["diagonal_right","diagonal_left","overhead","stab"]:
-		reset_swing()
-		step(0.3)
-		check(attacker.combat.begin_melee("right",variant),"%s starts %s" % [id,variant])
-		var live: Vector2 = attacker.rig._melee_window("right")
-		step(lerpf(live.x,live.y,0.7))
-		var head := staff.to_global(Vector3(0,0,bounds.position.z+0.025))
-		for palm in [attacker.rig.string_hand,attacker.rig.bow_hand]:
-			var clasp := staff.to_local(palm.global_position)
-			check(Vector2(clasp.x,clasp.y).length() < 0.04 and clasp.z > bounds.position.z and clasp.z < bounds.end.z,
-				"%s %s: both palms meet the finite shaft at contact" % [id,variant])
-		var mark := staff_mark(head)
-		var beyond := staff_mark(staff.to_global(Vector3(0,0,bounds.position.z-0.17)))
-		var beside := staff_mark(head+staff.global_basis.x.normalized()*0.45)
-		# Same station from the heel for both pieces, between the two crowns.
-		var edge: StaffMark
-		if variant == "stab":
-			edge = staff_mark(staff.to_global(Vector3(0,0,-1.89)))
-		await settle()
-		step(STEP)
-		check(is_equal_approx(mark.paid,damage) and beyond.paid == 0.0 and beside.paid == 0.0,
-			"%s %s touches its actual crown, not air beside or beyond it" % [id,variant])
-		if edge != null:
-			check(is_equal_approx(edge.paid,damage if id == "staff_fire" else 0.0),
-				"Only the longer ember crown reaches the far thrust station")
-			edge.free()
-		mark.free()
-		beyond.free()
-		beside.free()
-		step(2.0)
-
-## A near, thin wall across the thrust: the crown itself stops on this side,
-## not just the victim's damage receipt. Measure the unblocked control first
-## so an attack that never extended would not pass.
-func check_staff_wall() -> void:
-	reset_swing()
-	step(0.4)
-	var staff: Node3D = attacker.rig.active_staff
-	var tip_z := (staff.get_node("Model") as MeshInstance3D).get_aabb().position.z
-	var crown := Vector3(0,0,tip_z)
-	var carry_z := staff.to_global(crown).z
-	attacker.combat.begin_melee("right","stab")
-	step(attacker.rig._melee_window("right").y)
-	var extended := staff.to_global(crown)
-	var wall_z := lerpf(carry_z,extended.z,0.65)
-	check(extended.z < carry_z-0.4,"The reference thrust extends toward the wall lane")
-	step(2.0)
-	var wall := StaticBody3D.new()
-	wall.collision_layer = 1
-	wall.collision_mask = 0
-	var box := BoxShape3D.new()
-	box.size = Vector3(6,6,0.02)
-	var collider := CollisionShape3D.new()
-	collider.shape = box
-	wall.add_child(collider)
-	world.add_child(wall)
-	wall.global_position = Vector3(extended.x,extended.y,wall_z)
-	var behind := staff_mark(extended)
-	await settle()
-	attacker.combat.begin_melee("right","stab")
-	var lowest_z := INF
-	var furthest_step := 0.0
-	var previous := staff.to_global(crown)
-	for tick in 120:
-		step(1.0/60.0)
-		var current := staff.to_global(crown)
-		lowest_z = minf(lowest_z,current.z)
-		furthest_step = maxf(furthest_step,current.distance_to(previous))
-		previous = current
-	check(lowest_z >= wall_z and lowest_z < wall_z+0.25 and behind.paid == 0.0,
-		"A thrust approaches and stops at a thin wall; neither crown nor damage passes through")
-	check(furthest_step < 0.25,"The blocked shaft retracts without popping back to the carry")
-	check(attacker.combat.begin_melee("right","stab"),"Wall contact spends exactly the staff's full clock")
-	reset_swing()
-	wall.free()
-	behind.free()
-
 func rewind_targets(bodies: Array) -> void:
 	var history := LagCompensation.new()
 	history.record(1,bodies)
@@ -203,6 +99,48 @@ func rewind_targets(bodies: Array) -> void:
 	for index in bodies.size():
 		bodies[index].global_position = attacker.global_position+Vector3(0,0,-30.0-index*3.0)
 	await settle()
+
+## Both the local and guest swing must hit the part of the hurtbox that enters
+## the arc, even when its centre is behind the flank or the body has an offset.
+func check_swept_shapes() -> void:
+	var body = target_at(Vector3.ZERO)
+	var hurtbox: CollisionShape3D = body._collision
+	var rest := hurtbox.position
+	var origin: Vector3 = attacker.global_position
+	for side in [-1.0, 1.0]:
+		var variant := "diagonal_left" if side < 0 else "diagonal_right"
+		for rewound in [false, true]:
+			for sample in [
+				[Vector3(side*1.3,0,0.2), Vector3.ZERO, true], # capsule crosses the flank
+				[Vector3(side*1.3,0,0.6), Vector3.ZERO, false], # all of it behind
+				[Vector3(0,0,1.0), Vector3(0,0,-2.2), true], # only the collider is in front
+				[Vector3(0,0,-1.0), Vector3(0,0,2.2), false], # only the root is in front
+			]:
+				body.global_position = origin + sample[0]
+				hurtbox.position = rest + sample[1]
+				if rewound:
+					await rewind_targets([body])
+				else:
+					attacker.combat.lag_ticks = 0
+					await settle()
+				reset_swing()
+				attacker.combat.begin_melee("right", variant)
+				step(1.0)
+				check(is_equal_approx(body.health, START_HEALTH - (30.0 if sample[2] else 0.0)),
+					"%s rewind=%s: damage follows hurtbox at %s + %s" % [variant, rewound, sample[0], sample[1]])
+	# Stepping into the arc after the guest's frame cannot spend the swing.
+	hurtbox.position = rest
+	body.global_position = origin + Vector3.BACK * 2.0
+	await rewind_targets([body])
+	body.global_position = origin + Vector3.FORWARD
+	await settle()
+	reset_swing()
+	attacker.combat.begin_melee("right", "diagonal_right")
+	step(1.0)
+	check(body.health == START_HEALTH, "A guest does not hit a body that only entered the arc on the host")
+	attacker.combat.lag_ticks = 0
+	attacker.combat.lag_rewind = null
+	await clear_targets()
 
 func check_rewound_cleaves() -> void:
 	# The first emitted sample already advanced the curve. Rewind must retain
@@ -285,7 +223,7 @@ func check_rewound_cleaves() -> void:
 	# A held guard aborts the contacting hand. Clearing its victim dictionary
 	# must not let the same rewind query resume into a second body afterwards.
 	attacker.combat.target_mask = 2|4
-	attacker.rig.apply_loadout(State.build_loadout("sword_short","dagger_iron",{},{}))
+	attacker.rig.apply_loadout(State.build_loadout("sword_short","",{}))
 	var defender = fighter(1,attacker.global_position+Vector3(0,0,-0.8))
 	defender.rig.set_weapon("sword")
 	defender.rig.set_sword(0)
@@ -295,22 +233,17 @@ func check_rewound_cleaves() -> void:
 	var behind = target_on_arc(1.5,0)
 	await rewind_targets([defender,behind])
 	reset_swing()
-	check(attacker.combat.begin_melee("right","diagonal_right")
-		and attacker.combat.begin_melee("left","diagonal_left"),"Both hands own overlapping guest cuts")
-	# One coarse right-hand sample isolates ownership; the left clock has not
-	# reached contact and must survive the right hand's blocked sweep.
-	attacker.rig._right_melee_time = attacker.rig.melee_seconds("right")*0.65
-	attacker.combat._on_melee_sweep("right",Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,0.04)
+	check(not attacker.combat.begin_melee("left","diagonal_left"),"The guest has no off-hand attack")
+	check(attacker.combat.begin_melee("right","diagonal_right"),"The guest starts its main-hand cut")
+	step(attacker.rig._melee_window("right").y)
 	check(defender.health == 100.0 and defender.stamina == Stamina.MAX-Combat.BLOCK_STAMINA
 		and behind.health == START_HEALTH,"A rewound guard stops the cut before the next body")
-	check(not attacker.rig.has_melee("right") and attacker.rig.has_melee("left"),
-		"A blocked rewound cut aborts only its own hand")
+	check(not attacker.rig.is_melee(), "A blocked rewound cut ends before the second victim")
 	defender.free()
 	await clear_targets()
 	attacker.combat.lag_ticks = 0
 	attacker.combat.lag_rewind = null
 	attacker.combat.target_mask = 2
-	attacker.rig.apply_loadout(State.build_loadout("sword_short","",{},{}))
 	reset_swing()
 
 func run() -> void:
@@ -321,6 +254,7 @@ func run() -> void:
 	attacker.combat.target_mask = 2
 	attacker.rig.set_sword(0)
 	attacker.rig.set_weapon("sword")
+	await check_swept_shapes()
 	await check_rewound_cleaves()
 	if OS.get_cmdline_user_args().has("--cleave-rewind-only"):
 		world.queue_free()
@@ -455,62 +389,30 @@ func run() -> void:
 				% [size,variant,[0,1,2][size],struck(middle)+struck(outer)])
 	await clear_targets()
 
-	# Middle grip: neither sweeping head reaches as far as a thrust from the heel.
+	# A target at staff length used to take a melee hit. With no projectile
+	# consumer in this scene, neither a forged swing nor the cast can touch it.
 	var staff_near = target_on_arc(1.0,0)
-	var staff_edge = target_on_arc(target_radius + 1.55,0)
-	var staff_far = target_on_arc(target_radius + 1.88,0)
 	await settle()
 	for id in ["staff_fire", "staff_bone"]:
-		attacker.rig.apply_loadout(State.build_loadout(id, "", {}, {}))
-		var damage := 12.0 if id == "staff_fire" else 30.0
+		attacker.rig.apply_loadout(State.build_loadout(id, "", {}))
 		reset_swing()
-		check(attacker.combat.begin_melee("right","diagonal_right"), "%s sweeps" % id)
-		step(0.59)
-		check(staff_near.health == START_HEALTH, "%s cannot hit before its 0.60 s windup" % id)
-		step(1.40)
-		check(is_equal_approx(staff_near.health, START_HEALTH-damage), "%s lands %.0f once" % [id,damage])
-		check(staff_edge.health == START_HEALTH,"The middle-gripped sweep cannot hit at end-grip reach")
-		check(staff_far.health == START_HEALTH,"Staff length does not grant unlimited cleave reach")
-		check(not attacker.combat.begin_melee("right","diagonal_left"), "%s still recovering at 1.99 s" % id)
-		step(0.01)
-		check(attacker.combat.begin_melee("right","diagonal_left"), "%s takes the next cut at 2.00 s" % id)
-		step(2.0)
-		check(is_equal_approx(staff_near.health, START_HEALTH-2.0*damage), "%s hits again on the return" % id)
-
-	# A boosted Bone staff: formerly (50 * 1.2 + 5) = 65 in 1.5 s;
-	# now 39 in 1.0 s. The guest does not own the host's rate modifiers.
-	attacker.rig.trinket_stats["melee_damage"] = 0.2
-	attacker.rig.trinket_stats["flat_melee"] = 5.0
-	attacker.rig.run_rate_scale = 2.0
-	reset_swing()
-	check(attacker.combat.begin_melee("right", "diagonal_right"), "Boosted Bone staff starts")
-	step(0.20)
-	var replica := Actor.new()
-	world.add_child(replica)
-	replica.configure(1, "Guest view", attacker.global_position)
-	replica.rig.set_physics_process(false)
-	replica.combat.target_mask = 2
-	replica.apply_snapshot(attacker.snapshot())
-	check(replica.rig.staff_active and replica.rig.staff_index == 1 and
-		is_equal_approx(replica.rig.melee_seconds("right"), 1.0) and
-		is_equal_approx(replica.rig.melee_progress_for("right"), 0.20),
-		"Guest draws the equipped Bone staff at the host's committed rate and phase")
-	replica.rig.advance_animation(0.80)
-	check(staff_near.health == START_HEALTH, "The replicated cut does not deal the host's hit")
-	replica.free()
-	step(0.80)
-	check(is_equal_approx(staff_near.health, START_HEALTH-39.0), "Boosts preserve the staff's hit ratio")
-	check(attacker.combat.begin_melee("right", "stab"), "Boosted staff can thrust again at 1.0 s")
-	reset_swing()
-	attacker.rig.run_rate_scale = 1.0
-	attacker.rig.apply_trinkets({})
+		check(not attacker.combat.begin_melee("right","stab"), "%s rejects a physical thrust" % id)
+		check(attacker.combat.begin_staff() and attacker.ability.active, "%s starts its spell" % id)
+		check(not attacker.combat.begin_staff(), "A second press cannot restart an active cast")
+		var replica := Actor.new()
+		world.add_child(replica)
+		replica.authoritative = false
+		replica.apply_snapshot(attacker.snapshot())
+		check(replica.rig.staff_active and replica.rig.staff_index == attacker.rig.staff_index
+			and not replica.combat.begin_staff(), "The replica shows the equipped staff but cannot cast")
+		replica.free()
+		var duration: float = attacker.ability.duration / attacker.ability.playback_rate
+		attacker.ability.advance_with_lift(duration + STEP)
+		step(duration + STEP)
+		check(not attacker.rig.is_melee() and staff_near.health == START_HEALTH,
+			"%s casting cannot also land a shaft contact" % id)
 	attacker.rig.set_staff(0,false)
 	await clear_targets()
-	for id in ["staff_fire","staff_bone"]:
-		attacker.rig.apply_loadout(State.build_loadout(id,"",{},{}))
-		await check_staff_contacts(id,12.0 if id == "staff_fire" else 30.0)
-	await check_staff_wall()
-	attacker.rig.set_staff(0,false)
 
 	# The dagger's reach first, alone, so no nearer body can spend its one strike.
 	attacker.rig.set_weapon("dagger")
@@ -565,18 +467,17 @@ func run() -> void:
 
 	# A dense crowd - more than the old blade query's 32 contacts - loses exactly
 	# what the weapon allows, from the loaded flank, and no body twice: a
-	# shortsword or a club one body, a greatsword, a heavy branch or a staff two.
+	# shortsword or a club one body, a greatsword or a heavy branch two.
 	for index in 40:
 		target_on_arc(0.8+0.1*(index%4),-65.0+130.0*index/39.0)
 	await settle()
 	for kit in [{"sword":0, "cap":1}, {"sword":3, "cap":1}, {"sword":2, "cap":2},
-			{"sword":4, "cap":2}, {"sword":0, "staff":true, "cap":2}]:
+			{"sword":4, "cap":2}]:
 		attacker.rig.set_sword(int(kit["sword"]))
-		attacker.rig.set_staff(0,bool(kit.get("staff",false)))
 		reset_swing()
 		check(attacker.combat.begin_melee("right","diagonal_right"),"%s starts a diagonal" % str(kit))
 		step(1.2)
-		var blow: float = 12.0 if kit.get("staff",false) else START_HEALTH-float(targets[39].health)
+		var blow: float = START_HEALTH-float(targets[39].health)
 		var single := blow > 0.0
 		for enemy in targets:
 			if enemy.health < START_HEALTH and not is_equal_approx(enemy.health,START_HEALTH-blow):
@@ -584,7 +485,6 @@ func run() -> void:
 		check(struck(targets) == int(kit["cap"]) and single,
 			"%s strikes exactly %d bodies of a dense crowd from the loaded flank, once each (got %d)"
 			% [str(kit),int(kit["cap"]),struck(targets)])
-	attacker.rig.set_staff(0,false)
 	attacker.rig.set_sword(0)
 	await clear_targets()
 
@@ -616,7 +516,7 @@ func run() -> void:
 	# the swing finished is the one that let a crowd walk in behind it.
 	attacker.rig.set_weapon("sword")
 	attacker.rig.set_sword(0)
-	attacker.rig.set_staff(false,0)
+	attacker.rig.set_staff(0,false)
 	var cancelled = target_at(Vector3(0,0,-1.4))
 	await settle()
 	reset_swing()
@@ -636,25 +536,6 @@ func run() -> void:
 	defender.rig.set_sword(0)
 	defender.rig.set_weapon("sword")
 	await settle()
-	# A staff and a sword are two different pieces even though both use the
-	# sword input. Freeze the defender's steel in contact and land a thrust:
-	# this is a hit, not a sword clash launching both capsules backwards.
-	attacker.rig.apply_loadout(State.build_loadout("staff_fire","",{},{}))
-	reset_swing()
-	defender.combat.target_mask = 0
-	defender.combat.set_aim(attacker.global_position+Vector3.UP)
-	defender.combat.begin_melee("right","overhead")
-	defender.rig.advance_animation(defender.rig._melee_window("right").x+STEP)
-	attacker.combat.begin_melee("right","stab")
-	step(2.0)
-	check(defender.health < 100.0 and attacker.velocity.slide(Vector3.UP).is_zero_approx()
-		and defender.velocity.slide(Vector3.UP).is_zero_approx(),
-		"A staff thrust into a swinging opponent lands without the sword-clash shove")
-	defender.combat.abort_melee_to_neutral()
-	defender.combat.target_mask = 4
-	defender.combat.stagger_time = 0.0
-	defender.rig.set_hit_react(0.0)
-	defender.health = 100.0
 	attacker.rig.set_sword(0)
 	reset_swing()
 	defender.stamina = Stamina.MAX

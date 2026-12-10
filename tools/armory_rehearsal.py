@@ -1,4 +1,4 @@
-"""Rehearse all registered weapons, both mercenary height extremes and ranked clones.
+"""Rehearse all registered weapons, both player height extremes and ranked clones.
 
 python tools/armory_rehearsal.py                         # rendered three-phase proof
 python tools/armory_rehearsal.py --metrics-only          # same physical gate, no display

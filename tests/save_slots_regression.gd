@@ -4,7 +4,7 @@ extends SceneTree
 ## The invariant this test exists for is the one a single shared file could not
 ## keep: starting a campaign (NEW CAMPAIGN, or HOST GAME's NEW GAME) writes its own
 ## folder and leaves every other campaign on the machine exactly as it was - its
-## roster, its stash, its bookmark and its purse. The rest is the ledger itself:
+## roster, its personal packs, its bookmark and its purse. The rest is the ledger itself:
 ## a repeated name is numbered, `active` survives a restart, and the single save a
 ## build before this node wrote is adopted instead of abandoned.
 
@@ -94,9 +94,11 @@ func run() -> void:
 	check(str(state.save_path) == str(slots.purse_path(first)),
 		"the purse writes the bound campaign (%s)" % str(state.save_path))
 	warband.reset_state()
-	warband.add_mercenary("Ash")
-	warband.add_mercenary("Bram")
-	warband.save_state()
+	var host: int = warband.ensure_host_player()
+	var bram: int = warband.enlist_player("Bram", [host])
+	warband.enter_field(bram)
+	warband.grant_gear(bram, "dagger_iron")
+	warband.save_checkpoint("field", "trail", Vector3(0, 0, -90))
 	state.credits = 4321
 	state.save_state()
 	var first_warband := str(slots.warband_path(first))
@@ -126,7 +128,7 @@ func run() -> void:
 		"a campaign with no purse of its own starts on the starting purse (%d)" % int(state.credits))
 	state.reset(true)
 	warband.reset_state()
-	warband.add_mercenary("Corvin")
+	warband.ensure_host_player()
 	warband.save_state()
 	check(_purse(first_purse) == 4321,
 		"the first campaign keeps its purse after a new game (%d)" % _purse(first_purse))
@@ -171,6 +173,7 @@ func run() -> void:
 	check(bool(slots.bind(first)), "binding an earlier campaign works")
 	check(int(state.credits) == 4321,
 		"binding an earlier campaign reads its purse back (%d)" % int(state.credits))
+	check(warband.load_state() and warband.pack_of(bram).count("dagger_iron") == 1 and not warband.pack_of(host).owns("dagger_iron"), "Reopening a campaign restores gear to its original owner.")
 
 	# A restart reads the same ledger: the ids, the names and the active campaign.
 	var reloaded = SaveSlotsScript.new()
@@ -202,6 +205,7 @@ func run() -> void:
 	check(not FileAccess.file_exists(LEGACY_WARBAND) and not FileAccess.file_exists(LEGACY_PURSE),
 		"the old files are gone, so one campaign is not two copies")
 	check(str(slots.active) == adopted, "the adopted campaign is the one the next launch opens")
+	check(slots.bind(adopted) and warband.load_state() and warband.pack_of(warband.host_player_id).counts().is_empty() and warband.is_in_town(warband.host_player_id), "Adopting an old town save cannot resurrect communal stock.")
 	var stray := FileAccess.open(LEGACY_WARBAND, FileAccess.WRITE)
 	stray.store_string('{"version":12}')
 	stray.close()

@@ -142,8 +142,8 @@ def main():
                 raise SystemExit(f"Incomplete take: {folder}")
             if n == 0 and not args.ids:
                 catalog = manifest["catalog"]
-                if len(set(catalog)) != 55 or len(catalog) != 55 or skill not in catalog:
-                    raise SystemExit(f"Expected 55 distinct review IDs, got {catalog}")
+                if len(set(catalog)) != len(catalog) or skill not in catalog or 'charge' in catalog:
+                    raise SystemExit(f"Expected distinct playable review IDs, got {catalog}")
                 ids.extend(s for s in catalog if s != skill)
         print(f"Completed {len(ids)} energy take(s): {out}")
     else:
@@ -172,12 +172,14 @@ def capture(args, env, prefix, runtime, director, out, ids):
         # assets, game scripts, or save data can leak into a packaged take.
         driver = Path(tmp) / "spell_rehearsal.gd"
         driver.write_bytes(director)
+        (driver.parent / "proc_rehearsal.gd").write_bytes((ROOT / "tools/proc_rehearsal.gd").read_bytes())
         cmd = [str(binary.resolve()), "--path", str(project), "--windowed", "--resolution", args.size,
                "--fixed-fps", "60", "--disable-vsync"]
         if pack:
             cmd += ["--main-pack", str(pack)]
         cmd += ["--script", str(driver)]
-        source = {"driver_sha256": hashlib.sha256(director).hexdigest(), "pack": str(pack) if pack else None,
+        driver_hash = hashlib.sha256(director + (driver.parent / "proc_rehearsal.gd").read_bytes()).hexdigest()
+        source = {"driver_sha256": driver_hash, "pack": str(pack) if pack else None,
                   "project": None if pack else str(runtime), "ids": ids, "energy_review": args.energy_review, "biome": args.biome}
         if pack:
             with pack.open("rb") as stream:

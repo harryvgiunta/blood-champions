@@ -1,6 +1,6 @@
 extends SceneTree
 ## Companion to the town replay: inspect both deformed hands, the ENTIRE blade
-## (including the quillons), the physical shield grip, and the off-only cases.
+## (including the quillons), the physical shield grip, and enemy blade pairs.
 ## Set IRONWOOD_REST_SIDEARM to either catalog ID to isolate its cases.
 const Archer = preload("res://scripts/archer.gd")
 const Kit = preload("res://scripts/player_state.gd")
@@ -12,8 +12,7 @@ const PAIRS := [["sword_short", ""], ["sword_arming", "sword_arming"],
 	["dagger_throwing", ""], ["hatchet_makeshift", "shield_wood"],
 	["throwing_axe", "shield_kite"], ["axe_makeshift", "focus_skull"],
 	["club_makeshift", "focus_skull_life"], ["dagger_iron", "focus_skull_death"],
-	["sword_arming", "focus_tome"], ["club_makeshift", "torch_hand"],
-	["", "torch_hand"], ["", "dagger_iron"], ["", "focus_tome"], ["", "shield_wood"]]
+	["sword_arming", "focus_tome"], ["club_makeshift", "torch_hand"]]
 var failures := 0
 var cases := 0
 var skin := HandSamples.new()
@@ -72,15 +71,8 @@ func clear_limb(model: Node3D, solid: TriangleMesh, a: Vector3, b: Vector3, radi
 
 func inspect(r: Archer, main: String, off: String, m: float) -> void:
 	var label := "%s/%s %.2f" % [main,off,m]
-	if main.is_empty():
-		check(r.weapon == "none" and r.held_weapon_nodes().is_empty() and not r._focus_supported(),
-			label+" bare main drew a blade or focus")
-		check(r.shield_equipped == off.begins_with("shield_"),label+" wrong shield state")
-		if off != "torch_hand" and not off.begins_with("shield_"):
-			return
 	check(r._rest_weight > 0.99,label+" never settled")
-	if not main.is_empty():
-		blade(r,r.active_dagger if r.weapon == "dagger" else r.active_sword,1,m,label+" main")
+	blade(r,r.active_dagger if r.weapon == "dagger" else r.active_sword,1,m,label+" main")
 	var left := r._bone_world(r._arms[0][2])
 	var socket := left*r._sword_grip_left
 	if off.begins_with("shield_"):
@@ -122,7 +114,9 @@ func run() -> void:
 		skin.bind(r)
 		for pair: Array in PAIRS:
 			if not filter.is_empty() and filter not in pair: continue
-			r.apply_loadout(Kit.build_loadout(pair[0],pair[1],{"head":plate,"hands":plate,"legs":plate}))
+			var armor := {"head":plate,"hands":plate,"legs":plate}
+			var enemy_pair: bool = Kit.ITEMS.get(pair[1],{}).get("category","") == "1h"
+			r.apply_loadout(Kit.build_enemy_loadout(pair[0],pair[1],armor) if enemy_pair else Kit.build_loadout(pair[0],pair[1],armor))
 			r.set_locomotion(Vector3.ZERO,true)
 			for tick in 250: r.advance_animation(1.0/60.0)
 			await physics_frame # AnimatableBody3D commits the shield to physics

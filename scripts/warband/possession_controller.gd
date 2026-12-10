@@ -1,32 +1,9 @@
 class_name PossessionController
 extends Node
-## The local player's soul, spread over a squad of real `WarbandBody` bodies.
-##
-## Ghost of the Warband has no main character: the player is a floating
-## consciousness and every mercenary in the warband is a possible body. This node
-## is the bridge between that idea and the body layer:
-##
-##   * one `WarbandBody` per living roster mercenary, wearing that mercenary's
-##     gear through the same `State.build_loadout` + `SeatLoadout.apply` path the
-##     hub paperdoll uses, so a body looks exactly like the roster record;
-##   * `Warband.souls` (the router) stays the authority for who is inside what -
-##     this controller never moves a soul itself, it asks the router and then
-##     wires the scene to the answer;
-##   * exactly the body this peer is inside gets player input; every other body
-##     keeps its remote flags, so a soul change is a control change, not a
-##     teleport of the camera or of the squad;
-##   * a body that stops being alive ejects its soul immediately, because a
-##     player watching a corpse take input is the one bug this game cannot have.
-##
-## The camera (`possession_camera.gd`) owns the aim ray. The sim loop is the
-## co-op one: the host steps every body from the numbered frames its peers send
-## and keeps one second of their capsules (`lag_history`) so a guest's swing is
-## judged against the bodies that guest saw; a guest integrates its own body on
-## the key and reconciles against the host's acknowledgement.
+## One character per connected player. Only the authority advances combat;
+## a guest predicts its own movement and sends attack intents with its view tick.
 
-signal possession_changed(peer_id: int, merc_id: int)
-signal possession_released(peer_id: int, reason: String)
-signal transfer_refused(peer_id: int, merc_id: int, reason: String)
+signal possession_changed(peer_id: int, player_id: int)
 ## A bow press that the quiver refused: the scene says so on the HUD. Emitted only
 ## when the ammunition gate is the reason the string would not come up.
 signal draw_refused(peer_id: int)
@@ -35,8 +12,6 @@ const Actor = preload("res://scripts/warband/warband_body.gd")
 const CombatScript = preload("res://scripts/combat.gd")
 const CameraRig = preload("res://scripts/warband/possession_camera.gd")
 const SyncScript = preload("res://scripts/warband/possession_sync.gd")
-const Contracts = preload("res://scripts/warband/warband_contracts.gd")
-const AbilityRules = preload("res://scripts/ability_rules.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const State = preload("res://scripts/player_state.gd")
 const SeatLoadout = preload("res://scripts/seat_loadout.gd")
@@ -46,18 +21,14 @@ const NetReplication = preload("res://scripts/net_replication.gd")
 const LagCompensation = preload("res://scripts/lag_compensation.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
-## How long a held fire button waits before it asks for a dropped draw again.
-## Long enough that a guest's round trip lands first, short enough to read as the
-## bow coming straight back up after a roll.
-const DRAW_RESUME_RETRY := 0.2
 
-## The peer whose soul this process owns. 1 is the host, matching ENet.
+## The local ENet peer; offline play uses the host ID.
 var local_peer_id := 1
-## The eye of the soul. Rebuilt in `setup`.
+## Local player and spectator camera.
 var camera_rig: CameraRig
 ## Netcode half, built here so the controller is usable from any mode.
 var sync
-## The body the local peer is inside, or null while the soul is between bodies.
+## The local character, including while dead and spectating.
 var active_actor: Actor
 ## True when this process runs the authoritative simulation of the bodies.
 var _authoritative := false
@@ -83,50 +54,35 @@ var auto_simulate := true
 ## Scene-owned gate: a pause menu or an inventory screen sets this false so the
 ## possessed body stops walking. Pointer capture stays the scene's business too,
 ## which is why the controller itself never touches `Input.mouse_mode` policy.
-var input_enabled := true
-## How the local soul asks for a body while this process is not the authority.
-## The session sets it: a guest's `[`/`]`, F1..F3 and warband-screen click become a
-## request the host answers with its ownership map, never a move made here - two
-## guests deciding for themselves is how two souls ended up in one body.
-var transfer_requester: Callable = Callable()
-## The scene's half of the verbs the controller does not own (`swap_set`,
-## `revive`): called as `world_action.call(actor, action, value)` on the
-## authority, so a guest's TAB or revive reaches the host's warband through the
-## same intent channel as its swing.
+var input_enabled := true:
+	set(value):
+		if input_enabled and not value: cancel_attack()
+		input_enabled = value
+## Authority-side handling for scene interactions (revive, loot and climb out).
 var world_action: Callable = Callable()
-## Answers "may this soul move into the next free body when its own dies?", as
-## `(peer_id, merc_id) -> bool`. Empty is the campaign's own rule: any free body
-## will do. A shared co-op warband sets it, so a guest's soul never inherits one
-## of the host's recruits.
-var cycle_on_death: Callable = Callable()
-## The body the local soul's eye rides while it has none of its own: another
-## soul's body. When every living body is taken, the soul that was inside the
-## last one first keeps it, and everybody else watches it through this.
+var field_access := Callable()
+## Spectating changes the camera target, never input ownership.
 var watched: Actor = null
 
 var _warband: WarbandState
 var _bodies_root: Node3D
 var _spawned: Array[Actor] = []
-var _merc_bodies: Dictionary = {}   # merc_id -> ArenaActor
-var _body_mercs: Dictionary = {}    # ArenaActor -> merc_id
-var _loadouts: Dictionary = {}      # merc_id -> the seat loadout applied
-var _peer_actors: Dictionary = {}   # peer_id -> ArenaActor
-## The mercenary each peer was last wired into, so the swap sound fires on a
-## real change of body and not on every re-wire `possession_changed` reports.
-var _last_merc: Dictionary = {}     # peer_id -> merc_id
+var _player_bodies: Dictionary[int, Actor] = {}
+var _body_players: Dictionary[Actor, int] = {}
+var _peer_actors: Dictionary[int, Actor] = {}
 var _tick := 0
 var _query := PhysicsRayQueryParameters3D.new()
 var _last_step_frame := -1
-var _drawing := false
-## Seconds until a held fire button may ask for the draw again, so a refused draw
-## (an empty quiver) or a guest waiting on the host's phase is not re-sent every
-## frame. `_resume_draw` is the only reader.
-var _draw_retry := 0.0
-## A repeater sends two reliable button edges, never a request per bolt based
-## on a guest's out-of-date phase. Only the host owns this set of held bodies.
-var _held_repeaters: Dictionary[Actor, bool] = {}
-## Kind of the local press, not the gear that happens to be worn at button-up.
-var _repeater_press := false
+var _attack_held := false
+enum RightButton { UP, GUARD, OFFHAND }
+var _right_button := RightButton.UP
+## Reliable button edges start/stop intent; only the host reads combat readiness.
+## Snapshot latency cannot create extra requests or delay the next attack.
+class HeldAttack:
+	var mode: String
+	var variant: String
+var _held_attacks: Dictionary[Actor, HeldAttack] = {}
+var _held_offhands: Dictionary[Actor, HeldAttack] = {}
 var _throw_held := false
 ## Which side the next one-handed cut starts from; the locals alternate.
 var _next_swing_side := 1
@@ -141,8 +97,7 @@ func _ready() -> void:
 	# was not, or a body hit through a wall it had already stepped behind.
 	_clock.configure(SIM_TICK_HZ, Actor.REPLICA_INTERP_DELAY)
 
-## Wire the soul into a scene: the warband that owns it, the camera to own, and
-## the node the bodies hang under.
+## Set up the scene before the authority or its ownership snapshot adds players.
 func setup(warband: WarbandState, camera_node: Camera3D, bodies_root: Node3D) -> void:
 	_warband = warband
 	if bodies_root == null:
@@ -157,111 +112,60 @@ func setup(warband: WarbandState, camera_node: Camera3D, bodies_root: Node3D) ->
 		add_child(camera_rig)
 	if camera_node != null:
 		camera_rig.adopt(camera_node)
-	if _warband != null:
-		if not _warband.souls.body_state_changed.is_connected(_on_body_state_changed):
-			_warband.souls.body_state_changed.connect(_on_body_state_changed)
-		if not _warband.souls.body_unregistered.is_connected(_on_body_unregistered):
-			_warband.souls.body_unregistered.connect(_on_body_unregistered)
-		if _warband.has_signal("armed") and not _warband.armed.is_connected(_on_warband_armed):
-			_warband.armed.connect(_on_warband_armed)
+	if _warband != null and not _warband.armed.is_connected(_on_warband_armed):
+		_warband.armed.connect(_on_warband_armed)
 	if sync == null:
 		sync = SyncScript.new()
 		sync.name = "PossessionSync"
 		add_child(sync)
-		sync.setup(warband, self)
+		sync.setup(self)
 
 # --- spawning --------------------------------------------------------------
 
-## One real body per living mercenary, wearing that mercenary's gear: the ids a
-## caller names, or the whole living roster.
-func spawn_mercenaries(spawn_points: Array[Vector3], authoritative: bool = true,
-		merc_ids: Array = []) -> Array[Actor]:
-	var out: Array[Actor] = []
-	if _warband == null:
-		return out
-	_authoritative = authoritative
-	for merc_id in _spawn_ids(merc_ids):
-		var spawn := Vector3.ZERO
-		if not spawn_points.is_empty():
-			spawn = spawn_points[out.size() % spawn_points.size()]
-		var actor := _spawn_body(merc_id, spawn, authoritative)
-		if actor != null:
-			out.append(actor)
-	return out
-
-## The mercenaries to field. `wanted` is a list the caller already chose (the
-## camp's squad, or a co-op guest fielding exactly the host's bodies, a downed
-## one included); without it the living field takes it - every living name not
-## waiting in the reserve, which has no body until the town gives it a place.
-func _spawn_ids(wanted: Array = []) -> Array[int]:
-	var out: Array[int] = []
-	if not wanted.is_empty():
-		for raw_id in wanted:
-			var merc_id := int(raw_id)
-			if _warband.roster.has(merc_id) and not _merc_bodies.has(merc_id) \
-					and _warband.roster.state_of(merc_id) != Contracts.HealthState.DEAD:
-				out.append(merc_id)
-		return out
-	for merc_id in _warband.alive_merc_ids():
-		if _warband.roster.is_alive(merc_id) and not _warband.roster.is_reserve(merc_id) \
-				and not _merc_bodies.has(merc_id):
-			out.append(merc_id)
-	return out
-
-func _spawn_body(merc_id: int, spawn: Vector3, authoritative: bool) -> Actor:
-	if _bodies_root == null:
+## Both sides receive the same stable character ID from the host. Duplicate
+## snapshots are harmless; neither a peer nor a character can be rebound.
+func spawn_player(peer_id: int, player_id: int, at: Vector3, authoritative: bool) -> Actor:
+	if peer_id <= 0 or _warband == null or not _warband.roster.has(player_id):
 		return null
+	var existing := body_for_peer(peer_id)
+	if existing != null:
+		return existing if player_of(existing) == player_id else null
+	if _player_bodies.has(player_id) or _bodies_root == null:
+		return null
+	_authoritative = authoritative
 	var actor := Actor.new()
-	# The roster never recycles a merc_id. Derive the damage source from it,
-	# not from the current headcount: dismissal must not hand an in-flight
-	# projectile to a new hire; a late guest must derive the same source.
-	var source := merc_id - 1
-	actor.slot = source if source < 90 else (1 << 30) + source  # 90..99 and 400+ belong to hostiles.
-	actor.name = "Body%02d" % merc_id
-	# Who this mercenary is to look at, decided before the body is in the tree:
-	# the rig bakes the height in before it measures its own legs, so a 2.1 m
-	# mercenary's feet still plant on the ground and a 1.6 m one's do too.
-	actor.appearance = WarbandLooks.profile_for(merc_id)
-	# And who he sounds like. A profile is a pure function of the id, like the
-	# look: every peer and every reload gives the same man the same mouth, and
-	# nothing about it travels the wire or needs a save field.
-	actor.voice_id = VoiceLibrary.profile_for(merc_id)
+	# Damage source IDs must not be reused while old projectiles are in flight.
+	var source := player_id - 1
+	actor.slot = source if source < 90 else (1 << 30) + source
+	actor.name = "Body%02d" % player_id
+	actor.appearance = WarbandLooks.profile_for(player_id)
+	actor.voice_id = VoiceLibrary.profile_for(player_id)
 	_bodies_root.add_child(actor)
-	var label: String = _warband.roster.name_of(merc_id)
 	actor.authoritative = authoritative
+	actor.configure(peer_id, _warband.roster.name_of(player_id), at)
+	actor.is_local = peer_id == local_peer_id
+	actor.predicting = actor.is_local and not authoritative
+	actor.frame_driven = authoritative and not actor.is_local
 	actor.combat.damage_enabled = authoritative
-	actor.configure(0, label, spawn)
-	_apply_gear(actor, merc_id)
-	# Whether this body's death is the band's own is read on the frame it goes
-	# down, not here: `WorldScene._on_body_downed` asks the record and the router,
-	# which is where a soul that has since stepped in is known.
-	actor.killed.connect(_on_actor_killed.bind(actor))
-	# The router is what decides who may be entered, so it has to hear about the
-	# lie as well as the death: a body on its chest is still the soul's (it crawls
-	# and is picked up) but is nobody else's to step into.
-	actor.downed_started.connect(_on_body_downed_state.bind(actor))
-	actor.downed_ended.connect(_on_body_revived_state.bind(actor))
-	actor.tree_exiting.connect(_on_body_exiting.bind(actor))
-	_merc_bodies[merc_id] = actor
-	_body_mercs[actor] = merc_id
+	if actor.predicting:
+		actor.interp_delay = 0.05
+	_player_bodies[player_id] = actor
+	_body_players[actor] = player_id
+	_peer_actors[peer_id] = actor
 	_spawned.append(actor)
-	_warband.souls.register_body(merc_id, actor, label)
-	# A body the roster already lost must not be enterable just because it was
-	# spawned: the router's default is ALIVE.
-	var state: int = _warband.roster.state_of(merc_id)
-	if state != Contracts.HealthState.ALIVE:
-		_warband.souls.set_body_state(merc_id, state)
+	_apply_gear(actor, player_id)
+	actor.restore_vitals(_warband.roster.find(player_id))
+	actor.tree_exiting.connect(_on_body_exiting.bind(actor))
+	if actor.is_local:
+		active_actor = actor
+		watched = null
+		camera_rig.follow(actor, true)
+	possession_changed.emit(peer_id, player_id)
 	return actor
 
-## Dress the rig from the roster record. `SeatLoadout` speaks the wire shape -
-## main/off ids, the bow and sword indexes, packed armour and the trinket ids -
-## and rebuilds the session kit through `State.build_loadout`, which is the same
-## hand-off the hub paperdoll uses. Building that shape here (instead of passing
-## `build_loadout`'s own output) is what makes the worn armour reach the rig. The
-## altar's ledger rides beside it, never inside it: a held piece carries its
-## skill only when the warband anointed it.
-func _apply_gear(actor: Actor, merc_id: int) -> void:
-	var gear: Dictionary = _warband.roster.equipped_of(merc_id)
+## Dress both hands from the same equipped slots used by the inventory screen.
+func _apply_gear(actor: Actor, player_id: int) -> void:
+	var gear: Dictionary = _warband.roster.equipped_of(player_id)
 	var main_id := str(gear.get("main", ""))
 	var off_id := str(gear.get("off", ""))
 	var pieces := {}
@@ -269,43 +173,21 @@ func _apply_gear(actor: Actor, merc_id: int) -> void:
 		var worn := str(gear.get(slot, ""))
 		pieces[slot] = int(State.ITEMS.get(worn, {}).get("set", ArmorData.NONE)) \
 			if not worn.is_empty() else ArmorData.NONE
-	var main_item: Dictionary = State.ITEMS.get(main_id, {})
-	var category := str(main_item.get("category", ""))
-	var bow_index := 0
-	var sword_index := 0
-	if category == "bow":
-		bow_index = int(main_item.get("index", 0))
-	elif category == "staff":
-		sword_index = 2
-	elif str(main_item.get("kind", "")) == "sword" and category in ["1h", "2h"]:
-		sword_index = int(main_item.get("index", 0))
 	var loadout := {
 		"main": main_id,
 		"off": off_id,
-		"bow": bow_index,
-		"sword": sword_index,
 		"armor": ArmorData.pack(pieces),
-		"trinkets": {"off": off_id},
-		"starter_choices": _warband.starter_choices(merc_id, main_id, off_id),
+		"starter_choices": _warband.starter_choices(player_id, main_id),
 	}
-	# The player's equipped ability list rides beside the kit. The rig filters it
-	# by the hands it is about to hold, so a stowed weapon's skills wait; the
-	# roster's list is read through the run, so a skill this run has not opened
-	# never reaches the body.
-	SeatLoadout.apply(actor.rig, loadout,
-		_warband.ability_loadout(merc_id), _peer_driven(actor))
-	_loadouts[merc_id] = loadout
+	SeatLoadout.apply(actor.rig, loadout)
 
 # --- reading ---------------------------------------------------------------
 
-func body_of(merc_id: int) -> Actor:
-	var actor: Variant = _merc_bodies.get(merc_id)
-	return actor if actor is Actor else null
+func body_of(player_id: int) -> Actor:
+	return _player_bodies.get(player_id)
 
-func merc_of(actor: Actor) -> int:
-	if actor == null:
-		return -1
-	return int(_body_mercs.get(actor, -1))
+func player_of(actor: Actor) -> int:
+	return int(_body_players.get(actor, -1)) if is_instance_valid(actor) else -1
 
 func bodies() -> Array[Actor]:
 	return _spawned.duplicate()
@@ -316,367 +198,78 @@ func active_body(peer_id: int = 0) -> Actor:
 		return active_actor
 	return body_for_peer(peer_id)
 
-## The body the local soul is looking at: its own, or - while it has none - the
-## one it is watching. The scene follows this for everything that should go on
-## with the party rather than stop with one soul (the squad's escort, the music,
-## the checkpoints).
+## Scene focus may follow a living teammate after the local player's death.
 func focus_body() -> Actor:
-	if active_actor != null and is_instance_valid(active_actor):
+	if is_instance_valid(active_actor) and active_actor.alive:
 		return active_actor
 	return watching()
 
-## The other soul's body this one is watching, or null.
+## Spectator view, not a controllable character.
 func watching() -> Actor:
-	if active_actor != null and is_instance_valid(active_actor):
-		return null
-	return watched if watched != null and is_instance_valid(watched) else null
+	return watched if is_instance_valid(watched) and watched.alive else null
 
 ## The peer inside the body being watched, or 0.
 func watched_peer() -> int:
 	var body := watching()
-	if body == null:
-		return 0
-	for peer_id in _peer_actors:
-		if _peer_actors[peer_id] == body:
-			return int(peer_id)
-	return 0
+	return body.peer_id if body != null else 0
 
 ## Every peer this process has wired into a body, in id order.
 func possessing_peers() -> Array[int]:
 	var out: Array[int] = []
-	for peer_id in _peer_actors:
-		if body_for_peer(int(peer_id)) != null:
-			out.append(int(peer_id))
+	out.assign(_peer_actors.keys())
 	out.sort()
 	return out
 
 func body_for_peer(peer_id: int) -> Actor:
-	var actor: Variant = _peer_actors.get(peer_id)
-	return actor if actor is Actor else null
+	return _peer_actors.get(peer_id)
 
-func merc_for_peer(peer_id: int) -> int:
-	return merc_of(body_for_peer(peer_id))
+func player_for_peer(peer_id: int) -> int:
+	return player_of(body_for_peer(peer_id))
 
-
-## Whether a peer is inside this body. It decides one thing: the starter spell is
-## the *player's* key, and a squadmate that casts a three-metre blast every ten
-## seconds is a second caster nobody asked for. A body a player steps into is
-## re-dressed when the soul arrives, so the spell follows the soul.
-func _peer_driven(actor: Actor) -> bool:
+func refresh_gear(player_id: int) -> bool:
+	var actor := body_of(player_id)
 	if actor == null or not is_instance_valid(actor):
 		return false
-	for peer_id in possessing_peers():
-		if body_for_peer(int(peer_id)) == actor:
-			return true
-	return false
-
-## The exact seat loadout applied to a mercenary's rig.
-## The seat loadout *as it was applied at spawn*. It is the wire shape a scene
-## registers, not the current kit: once a piece is looted or the paperdoll moves
-## gear, `refresh_gear()` is what puts the new kit on the body.
-func seat_loadout(merc_id: int) -> Dictionary:
-	var loadout: Dictionary = _loadouts.get(merc_id, {})
-	return loadout.duplicate(true)
-
-## Re-read a mercenary's roster kit and put it on the live body. Pickups, the
-## paperdoll and the recruiter all change the roster while a scene is running;
-## without this the body keeps whatever it was born with, which reads as "the
-## weapon did not go into my hands" (and as an AI that will not swing).
-func refresh_gear(merc_id: int) -> bool:
-	var actor := body_of(merc_id)
-	if actor == null or not is_instance_valid(actor):
-		return false
-	# TAB on the island is run-local. A key edit or host mirror must refresh
-	# the raised run hand, not silently flip back to the town's active set.
-	if _warband.run_open and is_instance_valid(actor.roguelite):
+	# During a run the director owns the player's temporary gear.
+	if is_instance_valid(actor.roguelite):
 		var director = actor.roguelite.get("director")
 		if is_instance_valid(director) and director.refresh_runner_gear(actor):
 			return true
-	_apply_gear(actor, merc_id)
+	_apply_gear(actor, player_id)
 	return true
 
-## Dress again every fielded body whose kit wears `item_id` in any slot. The
-## altar works a hand, an armour piece or a worn trinket alike, and a weld is a
-## grant on the rig wherever its piece is worn - the hands-only read left a
-## welded necklace's skill off the HUD's hotbar until the next dressing. The
-## signal names the catalog id, not the copy ordinal, and a dress re-reads the
-## ledger for the copy the body actually wears, so re-dressing a body holding a
-## different copy of the same row costs nothing and changes nothing.
-func _redress_wearers(item_id: String) -> void:
-	if item_id.is_empty() or _warband == null:
-		return
-	for raw_id in _merc_bodies.keys():
-		var gear: Dictionary = _warband.roster.equipped_of(int(raw_id))
-		if gear.values().has(item_id):
-			refresh_gear(int(raw_id))
-
-
-## The warband armed itself from a purchase or a recruit's dressing: re-dress
-## exactly the bodies whose roster kit changed, so the blade is in their hands
-## before the next frame rather than at the next spawn.
-func _on_warband_armed(merc_ids: Array) -> void:
-	for raw_id in merc_ids:
+func _on_warband_armed(player_ids: Array) -> void:
+	for raw_id in player_ids:
 		refresh_gear(int(raw_id))
 
-## Living bodies in roster order: what `F1`..`F8` count. While the warband is
-## split (a party below in the delve) only the bodies a soul may reach count, so
-## F1 is the first body of the party and never a body left in the town.
-func living_merc_ids() -> Array[int]:
-	var out: Array[int] = []
-	if _warband == null:
-		return out
-	for merc_id in _warband.roster.ids():
-		if _warband.roster.is_alive(merc_id) and _merc_bodies.has(merc_id) \
-				and _warband.souls.reachable(merc_id):
-			out.append(merc_id)
-	return out
-
-# --- possession ------------------------------------------------------------
-
-## Enter a body. Validated by the router, so a downed, dead or occupied body is
-## refused with a reason and nothing in the scene moves.
-func activate(peer_id: int, merc_id: int) -> Dictionary:
-	if _warband == null:
-		return {"ok": false, "message": "No warband.", "body_id": merc_id, "previous_body_id": -1,
-			"reason": SoulRouter.REASON_UNKNOWN}
-	var result := _warband.souls.request_transfer(peer_id, merc_id)
-	if not bool(result.get("ok", false)):
-		transfer_refused.emit(peer_id, merc_id, str(result.get("reason", "")))
-		return result
-	_wire(peer_id, int(result.get("body_id", merc_id)))
-	return result
-
-## Next/previous living, unoccupied body. A refusal leaves the soul where it is.
-func cycle(peer_id: int, direction: int = 1) -> Dictionary:
-	if _warband == null:
-		return {"ok": false, "message": "No warband.", "body_id": -1, "previous_body_id": -1,
-			"reason": SoulRouter.REASON_UNKNOWN}
-	if _routes(peer_id):
-		var target := _warband.souls.cycle_target(peer_id, direction)
-		var body_id := int(target.get("body_id", -1))
-		if not bool(target.get("ok", false)):
-			transfer_refused.emit(peer_id, body_id, str(target.get("reason", "")))
-			return target
-		if body_id == _warband.souls.body_of(peer_id):
-			return target
-		return transfer_requester.call(body_id)
-	var result := _warband.souls.cycle(peer_id, direction)
-	if bool(result.get("ok", false)):
-		_wire(peer_id, int(result.get("body_id", -1)))
-	else:
-		transfer_refused.emit(peer_id, int(result.get("body_id", -1)), str(result.get("reason", "")))
-	return result
-
-## Enter a named body. The warband screen's click and `F1`..`F8` both land here.
-func direct(peer_id: int, merc_id: int) -> Dictionary:
-	if _routes(peer_id):
-		return transfer_requester.call(merc_id)
-	return activate(peer_id, merc_id)
-
-## Adopt the authority's decision as it stands: the router takes the host's word
-## (`SoulRouter.assign`) and the scene is wired to it. Only a guest's session
-## calls this, with the host's ownership map.
-func adopt(peer_id: int, merc_id: int) -> void:
-	if _warband == null or body_of(merc_id) == null:
-		return
-	if not _warband.souls.assign(peer_id, merc_id):
-		return
-	_wire(peer_id, merc_id)
-
-## True when the local soul's move has to be asked for rather than made: this
-## process is not the authority and a session is listening.
-func _routes(peer_id: int) -> bool:
-	return not _authoritative and peer_id == local_peer_id and transfer_requester.is_valid()
-
-## Wire the scene to a router decision. Never validates: the router has already
-## moved the soul by the time this runs, so a second check would only hide bugs.
-func _wire(peer_id: int, merc_id: int) -> void:
-	var actor := body_of(merc_id)
-	var previous := body_for_peer(peer_id)
-	if previous != null and previous != actor:
-		_detach(previous)
+## Remove the character before another frame or pending packet can use it.
+func remove_player(peer_id: int) -> void:
+	var actor := body_for_peer(peer_id)
 	if actor == null:
-		# Released (or a body this scene never spawned): the peer is a spectator.
-		_release_peer(peer_id, "no body")
 		return
-	_dress(actor, peer_id)
-	_peer_actors[peer_id] = actor
-	if previous != actor:
-		if is_instance_valid(previous) and previous.alive:
-			refresh_gear(merc_of(previous))
-		refresh_gear(merc_id)
-	if peer_id == local_peer_id:
-		var was_watching := watching() != null
-		active_actor = actor
-		watched = null
-		if previous != actor or not _repeater_press:
-			_drawing = false
-			_repeater_press = false
-		_throw_held = false
-		if camera_rig != null:
-			# The first body of a session snaps; every later body is an arc, and
-			# so is the way back from a body this soul was only watching.
-			camera_rig.follow(actor, previous == null and not was_watching)
-	_warband.note_possession(peer_id, merc_id)
-	var changed := int(_last_merc.get(peer_id, -1)) != merc_id
-	_last_merc[peer_id] = merc_id
-	possession_changed.emit(peer_id, merc_id)
-	# One sound per body actually entered. `possession_changed` is also emitted
-	# when the same body is re-wired (a re-dress, a spawn refresh), and a whoosh
-	# on every one of those would read as the soul flickering.
-	if changed:
-		SfxScript.body_swap(actor.global_position)
-
-## Hand a body to a peer: it becomes the input target for that peer only.
-func _dress(actor: Actor, peer_id: int) -> void:
-	var mine := peer_id == local_peer_id
-	# The new owner's clock is independent of the old owner's. Never compare
-	# its input to another soul's acknowledgements.
-	if int(actor.peer_id) != peer_id:
-		actor.reset_network_frames()
-	actor.peer_id = peer_id
-	actor.is_local = mine
-	# A guest integrates its own body between snapshots; the host never does.
-	actor.predicting = mine and not actor.authoritative
-	actor.input_age = 0.0
-	actor.combat.damage_enabled = actor.authoritative
-	if actor.predicting:
-		actor.interp_delay = 0.05
-
-## Give a body back to the scene. Its intent latches are cleared so the squad's
-## own behaviour does not inherit a held draw, a held guard or a half-finished
-## swing from a soul that has already left.
-func _detach(actor: Actor) -> void:
-	if not is_instance_valid(actor):
-		return
-	_end_repeater(actor)
-	actor.is_local = false
-	actor.predicting = false
-	actor.peer_id = 0
-	actor.move_direction = Vector2.ZERO
-	actor.run_requested = false
-	actor.jump_requested = false
-	actor.peek_requested = false
-	actor.input_age = 0.0
-	actor.reset_network_frames()
-	actor.combat.stop()
-	actor.combat.stop_block()
-	actor.combat.clear_camera_ray()
-
-## Drop every reference this process holds to a peer's soul.
-func _release_peer(peer_id: int, reason: String) -> void:
-	var previous := body_for_peer(peer_id)
-	if previous != null:
-		_detach(previous)
-	_peer_actors.erase(peer_id)
-	if is_instance_valid(previous) and previous.alive:
-		refresh_gear(merc_of(previous))
-	_last_merc.erase(peer_id)
-	if peer_id == local_peer_id:
-		active_actor = null
-		_drawing = false
-		_repeater_press = false
-		_throw_held = false
-		if camera_rig != null:
-			camera_rig.clear()
-	if _warband != null:
-		_warband.note_possession(peer_id, -1)
-	possession_changed.emit(peer_id, -1)
-	possession_released.emit(peer_id, reason)
-
-## Wipe: the local soul leaves its body and becomes a spectator. The scene
-## decides what a bodiless peer is (the arena shows a spectator camera).
-func release_local() -> void:
-	if _warband != null:
-		_warband.souls.release_peer(local_peer_id, "released")
-	_release_peer(local_peer_id, "released")
-
-# --- death and auto-eject --------------------------------------------------
-
-## The router noticed a body stop being *alive*. Only a death moves the soul out.
-## A downed body keeps its soul on purpose: the player still has hands, the crawl
-## is theirs to steer, and an ally standing over them is the way back up. Ejecting
-## a soul the moment its body hit the floor is what left a player watching a body
-## slide away on its own with no control at all.
-func _on_body_state_changed(body_id: int, state: int) -> void:
-	if state != Contracts.HealthState.DEAD:
-		return
-	var peer_id := _warband.souls.occupied_by(body_id) if _warband != null else 0
-	if peer_id == 0:
-		return
-	_eject(peer_id, Contracts.state_name(state))
-
-## A body knocked onto its chest. The router records DOWNED, which keeps the soul
-## where it is and refuses everybody else: `[`/`]`, F1..F3 and a click on the
-## warband screen cannot put a second soul into a body that is already on the floor.
-func _on_body_downed_state(_slot: int, actor: Actor) -> void:
-	_end_repeater(actor)
-	var merc_id := merc_of(actor)
-	if merc_id <= 0 or _warband == null:
-		return
-	_warband.souls.set_body_state(merc_id, Contracts.HealthState.DOWNED)
-
-## A downed body standing back up: the router may offer it again.
-func _on_body_revived_state(_slot: int, actor: Actor) -> void:
-	var merc_id := merc_of(actor)
-	if merc_id <= 0 or _warband == null:
-		return
-	if not bool(actor.get("alive")):
-		return
-	_warband.souls.set_body_state(merc_id, Contracts.HealthState.ALIVE)
-
-## The body itself died (a real `take_damage` reaching zero health). The router
-## owns entry rules, so record the death there and let the state handler eject.
-func _on_actor_killed(_slot: int, _source: int, actor: Actor) -> void:
-	var merc_id := merc_of(actor)
-	if merc_id <= 0 or _warband == null:
-		return
-	_warband.souls.set_body_state(merc_id, Contracts.HealthState.DEAD)
-
-func _eject(peer_id: int, reason: String) -> void:
-	# A guest does not move souls: the host ejects every one of them and its
-	# ownership map says where each landed - or that one is watching now.
-	if not _authoritative:
-		return
-	# The scene's session decides whether a soul whose body died may take the next
-	# free one. A co-op host keeps a guest in the character it swore for them: the
-	# soul waits for that body instead of walking into a mercenary the recruiter
-	# hired for the host.
-	if cycle_on_death.is_valid() \
-			and not bool(cycle_on_death.call(peer_id, int(_last_merc.get(peer_id, -1)))):
-		if _warband != null:
-			_warband.souls.release_peer(peer_id, reason)
-		_release_peer(peer_id, reason)
-		return
-	var moved := cycle(peer_id, 1)
-	var body := body_for_peer(peer_id)
-	if bool(moved.get("ok", false)) and body != null and body.alive:
-		return
-	# Nothing living is free: the scene decides what a bodiless soul becomes.
-	_warband.souls.release_peer(peer_id, reason)
-	_release_peer(peer_id, reason)
+	_on_body_exiting(actor)
+	actor.queue_free()
 
 func _on_body_exiting(actor: Actor) -> void:
-	_held_repeaters.erase(actor)
-	var merc_id := merc_of(actor)
-	if merc_id > 0:
-		_merc_bodies.erase(merc_id)
-	_body_mercs.erase(actor)
+	var player_id := player_of(actor)
+	if player_id <= 0:
+		return
+	var peer_id := actor.peer_id
+	_end_attacks(actor)
+	_player_bodies.erase(player_id)
+	_body_players.erase(actor)
+	_peer_actors.erase(peer_id)
 	_spawned.erase(actor)
-	for peer_id in _peer_actors.keys():
-		if _peer_actors[peer_id] == actor:
-			_peer_actors.erase(peer_id)
-			_last_merc.erase(peer_id)
-	if camera_rig != null:
+	if is_instance_valid(camera_rig):
 		camera_rig.forget(actor)
+	if watched == actor:
+		watched = null
 	if active_actor == actor:
 		active_actor = null
-
-func _on_body_unregistered(body_id: int) -> void:
-	if _merc_bodies.has(body_id):
-		var actor: Actor = _merc_bodies[body_id]
-		_merc_bodies.erase(body_id)
-		_body_mercs.erase(actor)
+		_attack_held = false
+		_right_button = RightButton.UP
+		_throw_held = false
+	possession_changed.emit(peer_id, -1)
 
 # --- simulation and input --------------------------------------------------
 
@@ -684,16 +277,16 @@ func _physics_process(delta: float) -> void:
 	if auto_simulate:
 		physics_step(delta)
 
-## Advance the squad exactly once for this physics tick: read the possessed
+## Advance the players exactly once for this physics tick: read the local
 ## body's intent, then host-step every body (or predict the guest's own). A mode
 ## with its own simulation clock calls this and turns `auto_simulate` off; the
 ## physics-frame guard below keeps a double call from integrating twice.
 func physics_step(delta: float) -> void:
 	Perf.begin("soul.step")
-	_step_squad(delta)
+	_step_players(delta)
 	Perf.end()
 
-func _step_squad(delta: float) -> void:
+func _step_players(delta: float) -> void:
 	var frame := Engine.get_physics_frames()
 	if frame == _last_step_frame:
 		return
@@ -713,15 +306,15 @@ func _step_squad(delta: float) -> void:
 		Perf.begin("soul.drive")
 		_drive(actor)
 		Perf.end()
-		_resume_draw(delta)
+		if (_attack_held or _right_button != RightButton.UP) and (not actor.alive or actor.downed): cancel_attack()
 	if _authoritative:
 		for body in _spawned:
 			if not is_instance_valid(body):
 				continue
 			body.combat.lag_tick = _tick
 			body.combat.lag_rewind = lag_history
-			if body != actor and _held_repeaters.has(body):
-				_step_repeater(body)
+			if _held_attacks.has(body): _step_attack(body)
+			if _held_offhands.has(body): _step_attack(body, false, "left")
 			body.step(delta, _spawned, _tick)
 		# Recorded after the bodies moved, so frame `_tick` is what a peer that
 		# acts on `_tick` was looking at.
@@ -757,23 +350,21 @@ func view_tick() -> int:
 		return maxi(0, actor.view_tick)
 	return 0
 
-## A soul with no body watches one that has a soul in it: the lowest peer id
-## other than this one with a living body. That is the other player's body when
-## the last free one went to them, and nothing at all when every body is down -
-## the eye then holds its last frame, as it always did.
+## The local player's body stays bound while its camera watches a living peer.
 func _update_watch() -> void:
-	if active_actor != null and is_instance_valid(active_actor):
+	if is_instance_valid(active_actor) and active_actor.alive:
 		watched = null
+		if camera_rig.active_body() != active_actor:
+			camera_rig.follow(active_actor, true)
 		return
 	var target: Actor = null
-	for peer_id in possessing_peers():
+	for peer_id in _peer_actors:
 		if peer_id == local_peer_id:
 			continue
 		var body := body_for_peer(peer_id)
-		if body != null and body.alive:
+		if body != null and body.alive and (target == null or peer_id < target.peer_id):
 			target = body
-			break
-	if target == watched and (target == null or camera_rig.active_body() == target):
+	if target == watched and camera_rig.active_body() == target:
 		return
 	watched = target
 	if target == null:
@@ -820,7 +411,7 @@ func _guest_move(actor: Actor, direction: Vector2, running: bool, point: Variant
 	var view := view_tick()
 	actor.update_input(direction, running, view)
 	if sync != null:
-		sync.send_move(merc_of(actor), direction, running, point, origin,
+		sync.send_move(player_of(actor), direction, running, point, origin,
 			actor.latest_prediction_seq(), view, actor.input_history(), actor.latest_jump_word())
 
 ## The centre ray of the view plus the first thing it hits, which is what the
@@ -844,7 +435,7 @@ func aim_sample() -> Dictionary:
 		_query.from = origin + direction * depth
 		_query.to = point
 		# The world and the wood's own bodies. Layer 4 is other warband bodies: a
-		# squadmate is not a crosshair target, and `combat.target_mask` agrees.
+		# teammate is not a crosshair target, and `combat.target_mask` agrees.
 		# Masking the mobs out here is what used to put every aim point through a
 		# watcher and into the dirt behind it.
 		_query.collision_mask = 1 | 2
@@ -887,10 +478,10 @@ func _aim(actor: Actor, point: Vector3, origin: Variant = null) -> bool:
 ## number, the tick its owner was drawing and the frames behind it all travel
 ## with it: the authority simulates each numbered frame exactly once and can
 ## answer for the pose it produced.
-func apply_move(merc_id: int, direction: Vector2, running: bool, point: Variant = null,
+func apply_move(player_id: int, direction: Vector2, running: bool, point: Variant = null,
 		origin: Variant = null, seq: int = -1, view: int = -1,
 		history: Array = [], jump: int = 0) -> bool:
-	var actor := body_of(merc_id)
+	var actor := body_of(player_id)
 	if actor == null or not actor.authoritative:
 		return false
 	if typeof(point) == TYPE_VECTOR3:
@@ -900,9 +491,9 @@ func apply_move(merc_id: int, direction: Vector2, running: bool, point: Variant 
 
 ## One validated combat verb on one body. Shared by the local driver and by the
 ## sync's remote intents, so a guest can only do what the host could do.
-func apply_action(merc_id: int, action: String, value: Variant = null,
+func apply_action(player_id: int, action: String, value: Variant = null,
 		origin: Variant = null, view: int = -1) -> bool:
-	var actor := body_of(merc_id)
+	var actor := body_of(player_id)
 	if actor == null or not actor.authoritative:
 		return false
 	# Every damage-capable verb the host resolves for a peer is judged against
@@ -916,14 +507,33 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 		return false
 	var combat = actor.combat
 	match action:
-		"repeater_down":
-			if actor.downed or not actor.rig.is_automatic() or typeof(value) != TYPE_VECTOR3 \
-					or not _aim(actor, value, origin):
+		"attack_down", "off_attack_down":
+			if actor.downed or typeof(value) != TYPE_DICTIONARY or typeof(value.get("aim")) != TYPE_VECTOR3 \
+					or typeof(value.get("variant")) != TYPE_STRING or not _aim(actor, value.aim, origin):
 				return false
-			_held_repeaters[actor] = true
-			return _step_repeater(actor)
-		"repeater_up":
-			_end_repeater(actor)
+			var hand := "left" if action == "off_attack_down" else "right"
+			if hand == "left" and actor.rig.weapon != "dual": return false
+			var mode := "staff" if actor.rig.staff_active else ("bow" if actor.rig.weapon == "bow" else "melee")
+			if mode == "melee" and (actor.rig.weapon not in ["sword", "dagger", "dual"] \
+					or not actor.rig.accepts_melee_variant(hand, value.variant)):
+				return false
+			var holds := _held_offhands if hand == "left" else _held_attacks
+			if holds.has(actor): return true
+			var held := HeldAttack.new()
+			held.mode = "repeater" if actor.rig.is_automatic() else mode
+			held.variant = value.variant
+			if not _held_attacks.has(actor) and not _held_offhands.has(actor):
+				var cancel := _end_attacks.bind(actor)
+				actor.rig.loadout_changed.connect(cancel)
+				actor.tree_exiting.connect(cancel)
+			holds[actor] = held
+			_step_attack(actor, true, hand)
+			return true
+		"attack_up", "off_attack_up":
+			# Always clear the latch, even when the last aim sample is invalid.
+			# A valid sample can retarget an early bow release but is not its gate.
+			if typeof(value) == TYPE_VECTOR3: _aim(actor, value, origin)
+			_end_attack(actor, true, "left" if action == "off_attack_up" else "right")
 			return true
 		"draw":
 			if typeof(value) != TYPE_VECTOR3:
@@ -940,19 +550,23 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			actor.update_combat_cover_side()
 			combat.release_draw()
 			return true
+		"staff":
+			if not actor.rig.staff_active or typeof(value) != TYPE_VECTOR3 or not _aim(actor, value, origin):
+				return false
+			actor.update_combat_cover_side()
+			return combat.begin_staff()
 		"melee":
 			if typeof(value) != TYPE_DICTIONARY:
 				return false
 			var aim: Variant = value.get("aim")
-			var hand := str(value.get("hand", "right"))
 			var variant := str(value.get("variant", "overhead"))
-			if typeof(aim) != TYPE_VECTOR3 or hand not in ["left", "right"] \
-					or not actor.rig.accepts_melee_variant(hand, variant):
+			if typeof(aim) != TYPE_VECTOR3 or actor.rig.staff_active \
+					or not actor.rig.accepts_melee_variant("right", variant):
 				return false
 			if not _aim(actor, aim, origin):
 				return false
 			actor.update_combat_cover_side()
-			return combat.begin_melee(hand, variant)
+			return combat.begin_melee("right", variant)
 		"throw":
 			if typeof(value) != TYPE_VECTOR3:
 				return false
@@ -976,9 +590,11 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			var forward: Vector3 = value.forward
 			if not forward.is_finite() or (value.pressed and forward.length_squared() < 0.25):
 				return false
+			if value.pressed and actor.rig.weapon == "dual": return false
 			# The guard line carries the eye's elevation as well as its yaw: a
 			# raised guard is a different defence from a level one.
 			actor.set_block(value.pressed, forward.normalized())
+			actor.peek_requested = value.pressed and actor.cover.active
 			return true
 		"jump":
 			if typeof(value) != TYPE_BOOL:
@@ -1013,20 +629,10 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			if typeof(value) != TYPE_STRING or value not in ["bandage", "potion"]:
 				return false
 			return actor.try_consume(str(value))
-		"ability":
-			# The warband binds the number row to the body's skill keys. The runner
-			# owns eligibility, stamina and cooldown; the controller only keeps the
-			# wire honest about which key was asked for, and a key the body's bar
-			# does not have is refused by the runner's own grant row.
-			if typeof(value) != TYPE_INT:
-				return false
-			var index := int(value)
-			if index < 0 or index >= AbilityRules.MAX_SLOT_COUNT:
-				return false
-			var outcome: Variant = actor.try_ability(index)
-			return typeof(outcome) == TYPE_DICTIONARY and bool(outcome.get("ok", false))
 		"stop":
-			_end_repeater(actor)
+			_end_attacks(actor)
+			actor.set_block(false, Vector3.ZERO)
+			actor.peek_requested = false
 			combat.stop()
 			return true
 		"nock":
@@ -1043,10 +649,7 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			return true
 		"loot_stuck":
 			return pull_lodged(actor)
-		"swap_set", "revive", "loot", "climb_out":
-			# The scene's verbs: the authority's world answers them for this body,
-			# so a guest's TAB, revive, loot and rope press land on the host's
-			# warband, ground and descent.
+		"revive", "loot", "climb_out":
 			if world_action.is_valid():
 				return bool(world_action.call(actor, action, value))
 	return false
@@ -1057,10 +660,12 @@ const LODGED_REACH := 2.6
 
 
 ## The body's `K`: the nearest body carrying a thrown blade gives one back, and
-## the piece walks into the shared stash. The soul's own back is asked too, so a
+## the piece goes into its collector's pack. The soul's own back is asked too, so a
 ## blade that stuck in the thrower can be recovered. Answers whether one came out.
 func pull_lodged(actor: Actor) -> bool:
-	if actor == null or not is_instance_valid(actor):
+	if not is_instance_valid(actor) or not actor.alive or actor.downed or _warband == null or _warband.lent or player_of(actor) <= 0:
+		return false
+	if (field_access.is_valid() and not field_access.call(actor)) or _warband.is_in_town(player_of(actor)):
 		return false
 	var found: Actor = null
 	var best := LODGED_REACH
@@ -1069,6 +674,7 @@ func pull_lodged(actor: Actor) -> bool:
 			continue
 		if not candidate.has_method("lodged_pieces") or candidate.lodged_pieces().is_empty():
 			continue
+		if field_access.is_valid() and not field_access.call(candidate): continue
 		var gap: float = candidate.global_position.distance_to(actor.global_position)
 		if gap > best:
 			continue
@@ -1082,8 +688,7 @@ func pull_lodged(actor: Actor) -> bool:
 	var piece := str(found.take_lodged())
 	if piece.is_empty():
 		return false
-	if _warband != null:
-		_warband.stash.add(piece, 1)
+	_warband.grant_gear(player_of(actor), piece)
 	SfxScript.pickup(actor.global_position + Vector3.UP)
 	return true
 
@@ -1110,7 +715,7 @@ func arm_lag(actor: Actor, view: int) -> void:
 	if view >= 0:
 		actor.combat.lag_ticks = clampi(_tick - view, 0, MAX_LAG_TICKS)
 
-## Every body the history keeps: the squad, then whatever the scene adds (the
+## Every body the history keeps: the players, then whatever the scene adds (the
 ## world's own mobs), so a guest's blade finds the watcher it saw.
 func _lag_subjects() -> Array:
 	var out: Array = []
@@ -1130,15 +735,9 @@ func clear_lag_history() -> void:
 
 # --- input -----------------------------------------------------------------
 
-## `[` / `]` cycle, `F1`..`F8` enter a named body, and the possessed body gets
-## the arena's own key bindings. Nothing here takes a key the actor layer owns.
 func _unhandled_input(event: InputEvent) -> void:
 	if not input_enabled:
 		return
-	if event is InputEventKey and event.pressed and not event.echo:
-		if _hotkey(event.keycode):
-			get_viewport().set_input_as_handled()
-			return
 	# Ctrl + the wheel is the eye, and it is answered before the body is asked
 	# about anything: the same wheel with no modifier is a stab or an overhead, so
 	# the modifier is what lets one gesture be both. It is consumed here, which is
@@ -1146,7 +745,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and _zoom_press(event):
 		get_viewport().set_input_as_handled()
 		return
-	if active_actor == null:
+	if active_actor == null or not active_actor.alive:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if _command(event):
@@ -1176,61 +775,12 @@ func mouse_look(event: InputEventMouseMotion) -> void:
 			and (active_actor != null or watching() != null):
 		camera_rig.rotate_view(-event.relative.x * 0.004, event.relative.y * 0.004)
 
-## Soul-level hotkeys. These work even with no body, because that is how a
-## spectator gets back into one. One key per place on the field, so the keys are
-## `F1..F3` in the shipped game (the deployment cap) and follow the warband's own
-## figure rather than a second copy of it.
-func _hotkey(keycode: int) -> bool:
-	if keycode == KEY_BRACKETLEFT:
-		cycle(local_peer_id, -1)
-		return true
-	if keycode == KEY_BRACKETRIGHT:
-		cycle(local_peer_id, 1)
-		return true
-	var places: int = _warband.deployment_cap if _warband != null \
-		else Contracts.MAX_DEPLOYMENT_CAP
-	for index in places:
-		if keycode == KEY_F1 + index:
-			var ids := living_merc_ids()
-			if index < ids.size():
-				direct(local_peer_id, ids[index])
-			return true
-	return false
-
-## The possessed body's bindings. What a body carries is its gear, so there is no
-## key that puts a weapon or a shield in its hands: `refresh_gear()` dresses the
-## body from its roster record and the character screen moves pieces in and out.
-## The number row is the skill bar (1..5, and 6..0 for the keys a run upgrade
-## buys); medicine has its own two keys, Z and V.
 func _command(event: InputEventKey) -> bool:
 	var actor := active_actor
 	var yaw := camera_rig.yaw if camera_rig != null else 0.0
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
 	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
 	match event.keycode:
-		# Every key of the bar sits on the number row, plain: a warband player
-		# never needs Shift to reach a skill. Key 0 is the tenth, so a bar bought
-		# to its ceiling still reaches every slot without a modifier.
-		KEY_1:
-			_act("ability", 0)
-		KEY_2:
-			_act("ability", 1)
-		KEY_3:
-			_act("ability", 2)
-		KEY_4:
-			_act("ability", 3)
-		KEY_5:
-			_act("ability", 4)
-		KEY_6:
-			_act("ability", 5)
-		KEY_7:
-			_act("ability", 6)
-		KEY_8:
-			_act("ability", 7)
-		KEY_9:
-			_act("ability", 8)
-		KEY_0:
-			_act("ability", 9)
 		KEY_Z:
 			_act("consume", "bandage")
 		KEY_V:
@@ -1286,54 +836,28 @@ func _zoom_press(event: InputEventMouseButton) -> bool:
 func _mouse_press(event: InputEventMouseButton) -> void:
 	var actor := active_actor
 	var sample := aim_sample()
-	var yaw := camera_rig.yaw if camera_rig != null else 0.0
-	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
 	var weapon: String = actor.rig.weapon
-	# Where the eye is pointing, elevation included: the guard is held along this
-	# line, so looking up raises it over the head and looking down covers the legs.
-	var look := forward
-	if camera_rig != null:
-		var ray: Dictionary = camera_rig.aim_ray()
-		var direction: Variant = ray.get("direction", null)
-		if typeof(direction) == TYPE_VECTOR3 and (direction as Vector3).is_finite() \
-				and (direction as Vector3).length_squared() > 0.25:
-			look = (direction as Vector3).normalized()
 	match event.button_index:
 		MOUSE_BUTTON_LEFT:
-			if weapon == "bow":
-				# The button is *held*, which is not the same as the bow being
-				# drawn: a press that lands in the release/recovery window is
-				# refused now and asked for again by `_resume_draw` the frame the
-				# string can come up. Holding through a shot is how a player
-				# keeps firing, and it must never need a second click.
-				_drawing = true
-				_repeater_press = actor.rig.is_automatic()
-				if not _act("repeater_down" if _repeater_press else "draw", sample["point"], sample["origin"]) \
-						and actor.combat.quiver_empty():
-					# A press that silently does nothing reads as a broken button,
-					# so an empty quiver is said out loud once per press.
-					draw_refused.emit(local_peer_id)
-			elif weapon == "dual":
-				_melee("left", "diagonal_left", sample)
-			else:
-				if event.shift_pressed:
-					var technique: String = actor.rig.player_technique()
-					if not technique.is_empty():
-						_melee("right", technique, sample)
-						return
-				# The locals alternate cut sides, exactly as the arena does.
-				var variant := "diagonal_right" if _next_swing_side >= 0 else "diagonal_left"
-				if _melee("right", variant, sample):
-					_next_swing_side = -_next_swing_side
+			if _attack_held: return
+			_attack_held = true
+			var variant := "diagonal_right" if _next_swing_side >= 0 else "diagonal_left"
+			if event.shift_pressed and not actor.rig.player_technique().is_empty():
+				variant = actor.rig.player_technique()
+			_act("attack_down", {"aim": sample["point"], "variant": variant}, sample["origin"])
+			if weapon == "bow" and actor.combat.quiver_empty(): draw_refused.emit(local_peer_id)
 		MOUSE_BUTTON_RIGHT:
+			_throw_held = false
+			if _right_button != RightButton.UP: return
 			if weapon == "dual":
-				_melee("right", "diagonal_right", sample)
-			else:
-				_throw_held = false
-				_act("block", {"pressed": true, "forward": look})
-				# Holding the guard against cover also leans out of it: the body
-				# stays behind the wall, the eye and the weapon come round it.
-				# Outside cover the same press is only a guard.
+				_right_button = RightButton.OFFHAND
+				var cut := "diagonal_right" if actor.rig.melee_variant("left") == "diagonal_left" else "diagonal_left"
+				_act("off_attack_down", {"aim": sample.point, "variant": cut}, sample.origin)
+				return
+			_right_button = RightButton.GUARD
+			var look: Vector3 = camera_rig.aim_ray().direction if camera_rig != null else Vector3.FORWARD
+			_act("block", {"pressed": true, "forward": look})
+			if actor.predicting:
 				actor.peek_requested = bool(actor.cover.active)
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			var notch := 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
@@ -1342,75 +866,89 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 				# quiver and pinches it between the fingers, a notch back puts one
 				# away. Outside a draw the wheel does nothing on a bow.
 				_act("nock", notch)
-			elif weapon in ["sword", "dagger", "dual"]:
+			elif not actor.rig.staff_active and weapon in ["sword", "dagger", "dual"]:
 				var variant := "stab" if event.button_index == MOUSE_BUTTON_WHEEL_UP else "overhead"
-				_melee("right", variant, sample)
+				_melee(variant, sample)
 
-## A held fire button is still an intent. A roll, a hand flip, a skill or a guard
-## can drop the string mid-draw - `Combat.stop` cancels the draw on purpose, a
-## committed roll should not carry a nocked arrow - but the player has not let go,
-## so the piece has to come back up by itself. The re-ask is rate limited: a guest
-## learns its body is drawing only when the host's phase arrives, and a draw that
-## is refused must not be asked for every frame.
-func _resume_draw(delta: float) -> void:
-	_draw_retry = maxf(0.0, _draw_retry - delta)
-	if not _drawing:
-		return
-	var actor := active_actor
-	if _repeater_press:
-		if not is_instance_valid(actor) or not actor.alive or actor.downed or not actor.rig.is_automatic() or not input_enabled:
-			_drawing = false
-			_repeater_press = false
-			_act("repeater_up", null)
-		elif actor.authoritative and _held_repeaters.has(actor):
-			_step_repeater(actor)
-		return
-	if actor == null or not is_instance_valid(actor) or not actor.alive \
-			or bool(actor.get("downed")):
-		_drawing = false
-		return
-	var rig = actor.rig
-	var phase := str(rig.phase)
-	if phase in ["DRAWING", "HOLDING"]:
-		return
-	# The combat gate knows whether the hands are available. Rate limit the
-	# retry while a guest waits for the host's phase to come back.
-	if _draw_retry > 0.0 or not actor.combat.can_draw():
-		return
-	_draw_retry = DRAW_RESUME_RETRY
-	var sample := aim_sample()
-	_act("draw", sample["point"], sample["origin"])
-
-
-## Spend the authoritative phase, not a snapshot of it. The cover gate can
-## queue a release while waiting for exposure; it freezes charge until spent.
-func _step_repeater(actor: Actor) -> bool:
-	var rig = actor.rig
-	if not actor.alive or actor.downed or not rig.is_automatic():
-		_end_repeater(actor)
+## Read the same attack gate for the first press and every subsequent cycle.
+## Temporary interruptions keep the intent; death, missing input and gear changes
+## retire it. No extra cooldown, damage roll or client-side combat clock.
+func _step_attack(actor: Actor, first_press := false, hand := "right") -> bool:
+	var holds := _held_offhands if hand == "left" else _held_attacks
+	if not holds.has(actor): return false
+	if not actor.alive or actor.downed or (actor.frame_driven and actor.input_age > 0.65):
+		_end_attack(actor, false, hand)
 		return false
-	if rig.phase == "HOLDING" and not rig.charge_frozen:
-		arm_lag(actor, actor.view_tick if actor != active_actor else -1)
-		actor.update_combat_cover_side()
-		actor.combat.release_draw()
-		return true
-	if actor.combat.can_draw():
-		actor.update_combat_cover_side()
-		if actor.combat.begin_draw():
-			# begin_draw captured the actual lowered stock before the held span.
-			rig.set_repeater_held(true)
-			return true
+	if (actor.combat.blocking and not first_press) or actor.rig.is_consuming(): return false
+	var run = actor.roguelite
+	if is_instance_valid(run):
+		if run.extra_attacks.active: return false
+		if run.extra_attacks.pending > 0 and actor.rig.phase not in ["DRAWING", "HOLDING"]: return false
+	var held := holds[actor]
+	var rig = actor.rig
+	arm_lag(actor, actor.view_tick if actor != active_actor else -1)
+	actor.update_combat_cover_side()
+	match held.mode:
+		"bow", "repeater":
+			if rig.phase == "HOLDING" and not rig.charge_frozen:
+				actor.combat.release_draw()
+				return true
+			if actor.combat.can_draw() and actor.combat.begin_draw():
+				if held.mode == "repeater": rig.set_repeater_held(true)
+				return true
+		"staff":
+			return actor.combat.begin_staff()
+		"melee":
+			if actor.combat.begin_melee(hand, held.variant):
+				if held.variant in ["diagonal_right", "diagonal_left"]:
+					held.variant = "diagonal_left" if held.variant == "diagonal_right" else "diagonal_right"
+					if hand == "right" and actor == active_actor: _next_swing_side = 1 if held.variant == "diagonal_right" else -1
+				return true
 	return false
 
-func _end_repeater(actor: Actor) -> void:
-	if not _held_repeaters.erase(actor):
-		return
-	actor.rig.set_repeater_held(false)
-	# Button-up must also retire a cover-delayed release and a partial feed.
-	# A bolt already out keeps both its release and recovery clocks.
-	if actor.rig.phase in ["DRAWING", "HOLDING"]:
-		actor.combat.stop_for_action()
+func _end_attacks(actor: Actor) -> void:
+	_end_attack(actor)
+	_end_attack(actor, false, "left")
 
+func _end_attack(actor: Actor, release := false, hand := "right") -> void:
+	var holds := _held_offhands if hand == "left" else _held_attacks
+	var held := holds.get(actor) as HeldAttack
+	if held == null: return
+	holds.erase(actor)
+	if not _held_attacks.has(actor) and not _held_offhands.has(actor):
+		var cancel := _end_attacks.bind(actor)
+		actor.rig.loadout_changed.disconnect(cancel)
+		actor.tree_exiting.disconnect(cancel)
+	if actor == active_actor:
+		if hand == "left": _right_button = RightButton.UP
+		else: _attack_held = false
+	if held.mode not in ["bow", "repeater"]: return
+	var run = actor.roguelite
+	var bonus: bool = is_instance_valid(run) and run.extra_attacks.active
+	if held.mode == "repeater": actor.rig.set_repeater_held(false)
+	actor.update_combat_cover_side()
+	if not bonus and actor.rig.phase in ["DRAWING", "HOLDING"]:
+		# Ordinary bows/windlasses can release their current partial draw.
+		# A repeater still cancels an incomplete feed on button-up.
+		if release and held.mode == "bow": actor.combat.release_draw()
+		else: actor.combat.stop_for_action()
+
+## Menus, drafts and lost focus cannot leave a trigger running behind the UI.
+func cancel_attack() -> void:
+	var run = active_actor.roguelite if is_instance_valid(active_actor) else null
+	var bonus: bool = is_instance_valid(run) and (run.extra_attacks.pending > 0 or run.extra_attacks.active)
+	if not _attack_held and _right_button == RightButton.UP and not _throw_held and not bonus: return
+	_attack_held = false
+	_right_button = RightButton.UP
+	_throw_held = false
+	_act("stop", null)
+
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]: cancel_attack()
+
+func _exit_tree() -> void:
+	for actor: Actor in _held_attacks.keys(): _end_attack(actor)
+	for actor: Actor in _held_offhands.keys(): _end_attack(actor, false, "left")
 
 func _mouse_release(event: InputEventMouseButton) -> void:
 	var actor := active_actor
@@ -1418,24 +956,24 @@ func _mouse_release(event: InputEventMouseButton) -> void:
 		# Releasing the button ends the lean whatever the hands hold: the body
 		# settles back behind the wall instead of hanging out in the open.
 		actor.peek_requested = false
-	if event.button_index == MOUSE_BUTTON_LEFT and _drawing:
-		_drawing = false
-		if _repeater_press:
-			_repeater_press = false
-			_act("repeater_up", null)
-			return
+	if event.button_index == MOUSE_BUTTON_LEFT and _attack_held:
+		_attack_held = false
 		var sample := aim_sample()
-		_act("release", sample["point"], sample["origin"])
-	elif event.button_index == MOUSE_BUTTON_RIGHT and actor.rig.weapon != "dual":
+		_act("attack_up", sample["point"], sample["origin"])
+	elif event.button_index == MOUSE_BUTTON_RIGHT:
+		var was_offhand := _right_button == RightButton.OFFHAND
+		_right_button = RightButton.UP
+		if was_offhand:
+			var sample := aim_sample()
+			_act("off_attack_up", sample.point, sample.origin)
+			return
 		_act("block", {"pressed": false, "forward": Vector3.ZERO})
 
-func _melee(hand: String, variant: String, sample: Dictionary) -> bool:
-	return _act("melee", {"aim": sample["point"], "hand": hand, "variant": variant},
+func _melee(variant: String, sample: Dictionary) -> bool:
+	return _act("melee", {"aim": sample["point"], "variant": variant},
 		sample["origin"])
 
-## One verb on the local soul's body, the way its key would send it: performed
-## here on the authority, predicted and sent to the host on a guest. The scene's
-## own keys (TAB, the revive hold) come through this.
+## Route scene interactions through the same authority as player controls.
 func act(action: String, value: Variant = null) -> bool:
 	return _act(action, value)
 
@@ -1460,5 +998,5 @@ func _act(action: String, value: Variant, origin: Variant = null) -> bool:
 		return _perform(actor, action, value, origin)
 	actor.predict_action(action, value)
 	if action != "jump" and sync != null:
-		sync.send_action(merc_of(actor), action, value, origin, view_tick())
+		sync.send_action(player_of(actor), action, value, origin, view_tick())
 	return true

@@ -34,6 +34,7 @@ func fighter(parent: Node3D, slot: int, at: Vector3):
 	actor.authoritative = true
 	parent.add_child(actor)
 	actor.configure(slot + 1, "Regression", at)
+	actor.ability.roll_sample = func(): return 1.0
 	strip(actor)
 	actor.set_process(false)
 	actor.rig.set_process(false)

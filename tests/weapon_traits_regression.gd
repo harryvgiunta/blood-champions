@@ -1,16 +1,6 @@
 extends SceneTree
-## What a piece of steel does because of what it is, and what a weld does on top.
-##
-## This owns blunt steel's two native traits
-## issues with them:
-##   * the class resolution (club and limb are blunt, a forged blade is not, a
-##     staff is its own class) on the rig, in the catalog and on an item card
-##   * the club's overhand at twice its profile's clip, while its sweep keeps
-##     `DIAGONAL_SECONDS` - the dagger's shank rule, applied to the other end
-##   * the blunt stagger: a flat chance on the receiver's own roll and a longer
-##     hold, while a blade's figures are exactly what they were
-##   * `k_heavy_swing` - 3x the overhand at half again the speed - as a weld, its
-##     ceiling, the pieces that can take it, and the club the campaign issues
+## Weapon classes, attack clocks, directional guard and throwing traits,
+## including independently dressed player and enemy hands.
 ##
 ## Run: godot --headless --path . --script res://tests/weapon_traits_regression.gd
 
@@ -19,16 +9,12 @@ const Combat = preload("res://scripts/combat.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
 const State = preload("res://scripts/player_state.gd")
-const Card = preload("res://scripts/warband/item_card.gd")
 const SeatLoadout = preload("res://scripts/seat_loadout.gd")
-const Watcher = preload("res://scripts/warband/cage_watcher.gd")
 const Actor = preload("res://scripts/warband/warband_body.gd")
 const Thrown = preload("res://scripts/thrown_weapon.gd")
 
 const CLUB := "club_makeshift"
 const LIMB := "branch_heavy"
-const HEAVY := "k_heavy_swing"
-const TEST_SAVE := "user://weapon_traits_test.json"
 
 var checks := 0
 var failures := 0
@@ -46,14 +32,6 @@ func _initialize() -> void:
 	call_deferred("run")
 
 
-## Ids in a pool, so a membership check reads.
-static func _ids(pool: Array) -> Array[String]:
-	var out: Array[String] = []
-	for entry in pool:
-		out.append(str(entry.id))
-	return out
-
-
 func run() -> void:
 	var holder := Node3D.new()
 	root.add_child(holder)
@@ -61,11 +39,12 @@ func run() -> void:
 	check_club_clocks(holder)
 	check_new_blows(holder)
 	check_loadout_hands(holder)
+	check_paired_seats(holder)
 	check_directional_guard(holder)
 	check_nock_stack(holder)
-	check_lodged_blade()
+	check_lodged_blade(holder)
 	check_stagger_rules(holder)
-	check_issued_club()
+	check_starting_weapon()
 	holder.queue_free()
 	await process_frame
 	print("WEAPON_TRAITS_REGRESSION checks=%d failures=%d" % [checks, failures])
@@ -218,20 +197,16 @@ func check_new_blows(holder: Node3D) -> void:
 	check(is_equal_approx(float(rig.melee_seconds("right")), first),
 		"so the cut after it is the full one")
 
-	# A matched pair of one-handers: quicker, and a quarter of blows turned.
-	rig.set_sword(0)
-	rig.off_weapon_kind = "sword"
-	rig.off_weapon_index = 0
-	rig.off_weapon_active = true
-	check(rig.set_weapon("dual"), "a pair of shortswords is a dual loadout")
+	# Enemy blade pairs retain their own tempo and guard traits.
+	rig.apply_loadout(State.build_enemy_loadout("sword_short", "sword_short", {}))
+	check(rig.weapon == "dual", "an enemy with two shortswords uses both blades")
 	check(is_equal_approx(rig.dual_block_chance(), 0.25),
 		"the pair turns a quarter of what reaches it (%.2f)" % rig.dual_block_chance())
 	check(rig.begin_melee("right", "overhead"), "the pair starts an overhand")
 	check(absf(float(rig.melee_seconds("right")) - 1.0 / 1.2) < 0.0001,
 		"and swings it 20%% quicker (%.3f s)" % float(rig.melee_seconds("right")))
 	rig.abort_melee("right")
-	rig.off_weapon_kind = "dagger"
-	rig.off_weapon_index = 0
+	rig.apply_loadout(State.build_enemy_loadout("sword_short", "dagger_iron", {}))
 	check(is_zero_approx(rig.dual_block_chance()),
 		"a sword beside a shiv turns nothing")
 
@@ -283,6 +258,62 @@ func check_loadout_hands(holder: Node3D) -> void:
 	check(is_equal_approx(rig.swing_damage("right"), 6.0),
 		"dealing the plain six (%.2f)" % rig.swing_damage("right"))
 	rig.abort_melee("right")
+
+
+func check_paired_seats(holder: Node3D) -> void:
+	var host := Actor.new()
+	var guest := Actor.new()
+	host.authoritative = true
+	holder.add_child(host)
+	holder.add_child(guest)
+	for pair: Array in [["sword_short", "sword_makeshift"], ["sword_makeshift", "sword_short"], ["sword_short", "sword_short"]]:
+		SeatLoadout.apply(host.rig, {"main": pair[0], "off": pair[1]})
+		guest.apply_snapshot(host.snapshot())
+		for body in [host, guest]:
+			var rig = body.rig
+			check(rig.weapon == "dual" and rig.held_off_id == pair[1], "The seat draws both swords: " + str(pair))
+			if rig.weapon != "dual": continue
+			check(rig.active_sword != rig.active_off_weapon and rig.active_sword.visible and rig.active_off_weapon.visible,
+				"Identical profile indices still require separate visible props")
+			check(rig.active_sword.skin == ("makeshift" if pair[0] == "sword_makeshift" else "")
+				and rig.active_off_weapon.skin == ("makeshift" if pair[1] == "sword_makeshift" else ""),
+				"Each short blade retains its own model family: " + str(pair))
+			if pair[0] != pair[1]:
+				check(rig.active_sword.get_node("Model").mesh != rig.active_off_weapon.get_node("Model").mesh,
+					"A cleaver and a shortsword draw distinct geometry even at the same profile index")
+	SeatLoadout.apply(host.rig, {"main": "throwing_axe", "off": "dagger_ironwood", "starter_choices": {"sword": "amber_hew"}})
+	guest.apply_snapshot(host.snapshot())
+	check(guest.rig.swing_weapon_class("left") == "dagger" and guest.rig.melee_base_damage("left") == 10.0
+		and AbilityRules.main_item(guest.rig) == "throwing_axe" and AbilityRules.primary_starter(guest.rig) == "amber_hew",
+		"The shiv keeps its damage without replacing the axe's identity or starter")
+	SeatLoadout.apply(host.rig, {"main": "dagger_throwing", "off": CLUB,
+		"starter_choices": {"dagger": "moth_stitch", "sword": "amber_hew"}})
+	guest.apply_snapshot(host.snapshot())
+	check(guest.rig.main_hand_kind == "dagger" and guest.rig.dagger_index == 2 and guest.rig.off_weapon_index == 3
+		and guest.rig.melee_reach("left") == 1.7 and guest.rig.melee_base_damage("left") == 6.0
+		and AbilityRules.primary_starter(guest.rig) == "moth_stitch" and guest.rig.starter_choices.size() == 1,
+		"A knife main keeps its own specialty; a left club retains its reach and base damage")
+	if guest.rig.weapon == "dual":
+		var left_at: Vector3 = guest.rig.get_blade_tip("left")
+		var right_at: Vector3 = guest.rig.get_blade_tip("right")
+		host.rig.run_off_rate_scale = 2.0
+		check(host.rig.begin_melee("left", "diagonal_left") and host.rig.begin_melee("right", "diagonal_right"),
+			"The two arms can enter different cuts together")
+		host.rig.advance_animation(0.115)
+		guest.apply_snapshot(host.snapshot())
+		check(guest.rig.has_melee("left") and guest.rig.has_melee("right")
+			and guest.rig.melee_variant("left") == "diagonal_left" and guest.rig.melee_variant("right") == "diagonal_right"
+			and is_equal_approx(guest.rig.melee_seconds("left"), 0.55 / 2.0)
+			and is_equal_approx(guest.rig.melee_seconds("right"), 0.42),
+			"A late guest uses each committed hand's own swing clock and direction")
+		check(guest.rig.get_blade_tip("left").distance_to(left_at) > 0.01 and guest.rig.get_blade_tip("right").distance_to(right_at) > 0.01,
+			"Both equipped prop tips leave their carry position on the guest")
+	SeatLoadout.apply(host.rig, {"main": "dagger_ironwood", "off": "shield_kite"})
+	guest.apply_snapshot(host.snapshot())
+	check(guest.rig.weapon == "dagger" and guest.rig.shield_equipped and not guest.rig.off_weapon_active,
+		"Replacing a paired weapon with a shield restores the guest's single-dagger guard")
+	host.free()
+	guest.free()
 
 
 # --- 4. where the guard is held -------------------------------------------
@@ -392,12 +423,14 @@ func check_nock_stack(holder: Node3D) -> void:
 
 
 ## A blade thrown into a body stays there and is the thrower's to pull back out.
-func check_lodged_blade() -> void:
+func check_lodged_blade(holder: Node3D) -> void:
 	var body = Actor.new()
 	body.authoritative = true
+	holder.add_child(body)
 	var blade = Thrown.new()
 	blade.piece_id = "axe_makeshift"
 	blade.weapon_index = 5
+	holder.add_child(blade)
 	check(body.lodge_weapon(blade, "axe_makeshift"), "the axe sticks in the body")
 	check(body.lodged_pieces() == ["axe_makeshift"], "the body is carrying a piece (%s)"
 		% str(body.lodged_pieces()))
@@ -405,6 +438,7 @@ func check_lodged_blade() -> void:
 	check(body.lodged_pieces().size() == 1, "one blade, one entry")
 	for index in body.LODGED_LIMIT:
 		var extra = Thrown.new()
+		holder.add_child(extra)
 		body.lodge_weapon(extra, "sword_short")
 	check(body.lodged_pieces().size() == body.LODGED_LIMIT,
 		"a body wears only so many blades (%d)" % body.lodged_pieces().size())
@@ -479,25 +513,11 @@ func check_stagger_rules(holder: Node3D) -> void:
 	check(edged == 0, "a chip from an edge never staggers (%d of 400)" % edged)
 
 
-## The campaign's own mobs: a watcher has no `Combat`, so `Combat.blunt_stagger`
-## is its roll and `stagger` its state. A blow of no damage isolates it - the
-## watcher's own tenth-of-the-pool rule cannot fire, so only the piece's weight
-func check_issued_club() -> void:
-	var warband := root.get_node_or_null("Warband")
-	check(warband != null, "the warband autoload is there to seed")
-	if warband == null:
-		return
-	warband.save_path = TEST_SAVE
-	warband.reset_state()
-	check(int(warband.seed_starting_band()) == 1, "a new game opens with one body")
-	var ids: Array[int] = warband.roster.ids()
-	var merc := int(ids[0])
-	check(str(warband.roster.equipped_of(merc).get("main", "")) == warband.STARTING_RANGED,
-		"and the starter bow is in his hand")
-	check(str(warband.roster.weapon_set_pair(merc, 1).get("main", "")) == warband.STARTING_MELEE,
-		"with the makeshift hatchet waiting in set 2")
-	# The roster is the game's; a test never leaves its own band behind.
-	warband.reset_state()
-	var save := ProjectSettings.globalize_path(TEST_SAVE)
-	if FileAccess.file_exists(TEST_SAVE):
-		DirAccess.remove_absolute(save)
+func check_starting_weapon() -> void:
+	var warband := preload("res://scripts/warband/warband_state.gd").new()
+	var player_id := warband.ensure_host_player()
+	var gear := warband.roster.equipped_of(player_id)
+	check(gear.main == warband.STARTING_WEAPON and gear.off.is_empty(),
+		"a new host starts with the issued bow and an empty off hand")
+	check(warband.is_armory_issue(player_id, "main"), "the starter is an armory issue")
+	warband.free()

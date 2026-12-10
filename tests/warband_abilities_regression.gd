@@ -1,9 +1,5 @@
 extends SceneTree
-## Warband abilities and HUD: a possessed body's three skills are reachable from
-## the number row, the HUD reads stamina and the grants from that same body, stock
-## steel carries no skill until the altar anoints it, the right mouse button
-## guards and peeks out of cover, and the scene-level ability node resolves a cue
-## into exactly one projectile on the authority only.
+## Weapon-triggered actions, passive HUD ranks, guard input and authoritative spell receipts.
 
 const Actor = preload("res://scripts/warband/warband_body.gd")
 const State = preload("res://scripts/player_state.gd")
@@ -13,7 +9,7 @@ const HudScript = preload("res://scripts/warband/warband_hud.gd")
 const AbilitiesScript = preload("res://scripts/warband/warband_abilities.gd")
 const CameraRig = preload("res://scripts/warband/possession_camera.gd")
 const Director = preload("res://scripts/roguelite/run_director.gd")
-const RunPlayerScript = preload("res://scripts/roguelite/run_player.gd")
+const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
 const Ink = preload("res://scripts/vfx/action_ink.gd")
 const Ember = preload("res://scripts/vfx/schools/ember_mantle.gd")
 
@@ -78,14 +74,6 @@ func key_event(code: Key, pressed: bool, shift: bool = false) -> InputEventKey:
 	return event
 
 
-## Pump the real input path until `predicate` answers, or the timeout expires.
-func _wait_until(predicate: Callable, timeout: float) -> bool:
-	var deadline := Time.get_ticks_msec() + int(timeout * 1000.0)
-	while Time.get_ticks_msec() < deadline:
-		if bool(predicate.call()):
-			return true
-		await process_frame
-	return bool(predicate.call())
 
 
 func mouse_event(button: MouseButton, pressed: bool) -> InputEventMouseButton:
@@ -95,16 +83,6 @@ func mouse_event(button: MouseButton, pressed: bool) -> InputEventMouseButton:
 	return event
 
 
-## The key line an ability tile currently reads.
-func tile_key(tile) -> String:
-	var label = tile.get("_key")
-	return str(label.text) if label != null else ""
-
-
-## The skill a tile is currently drawing, "" for an empty tile.
-func tile_id(tile) -> String:
-	var definition = tile.get("_definition")
-	return str(definition.get("id", "")) if definition is Dictionary else ""
 
 
 ## A real arena body with its own rig, built the way the campaign spawns one.
@@ -133,20 +111,18 @@ func run() -> void:
 	world.name = "World"
 	root.add_child(world)
 	var actor := fighter(world, 0, Vector3.ZERO)
-	# The opening beat hands the player an empty main hand: slot 0 falls back to
-	# the legacy unarmed Charge.
 	actor.rig.apply_loadout(State.build_loadout("", "", ARMOR))
 	check(str(actor.rig.weapon) == "none", "an empty main hand holds nothing, got %s"
 		% str(actor.rig.weapon))
-	var charge: Dictionary = AbilityRules.definition_for(actor.rig, 0)
-	check(str(charge.get("id", "")) == "charge", "an empty main hand grants Charge")
+	check(AbilityRules.primary_starter(actor.rig).is_empty() and not actor.combat.begin_melee("right", "diagonal_right"),
+		"empty hands cannot trigger a weapon technique")
 
 	var controller := ControllerScript.new()
 	controller.name = "Controller"
 	controller.auto_simulate = false
 	world.add_child(controller)
 	controller.active_actor = actor
-	await _check_number_row(actor)
+	_check_input_and_medicine(controller, actor)
 	_check_hud(world, actor)
 	_check_peek(controller, actor)
 	_check_peek_side(controller, actor, world)
@@ -158,52 +134,13 @@ func run() -> void:
 	quit(0 if failures == 0 else 1)
 
 
-## The number row is the warband's binding, and the tenth slot rides the 0 key.
-## The key travels through the real input pump, so the controller's own
-## `_unhandled_input` is what answers.
-func _check_number_row(actor) -> void:
-	Input.parse_input_event(key_event(KEY_1, true))
-	Input.flush_buffered_events()
-	var started := await _wait_until(func(): return bool(actor.ability.active), 1.5)
-	Input.parse_input_event(key_event(KEY_1, false))
-	Input.flush_buffered_events()
-	check(started, "KEY_1 starts slot 0")
-	check(str(actor.ability.active_id) == "charge",
-		"KEY_1 starts the Charge, got %s" % str(actor.ability.active_id))
-
-	# Shift is not part of this binding: the same press with a held shift still
-	# starts the skill, because the warband never asks for a modifier.
-	actor.ability.reset()
-	actor.stamina = actor.max_stamina
-	Input.parse_input_event(key_event(KEY_1, true, true))
-	Input.flush_buffered_events()
-	var shifted := await _wait_until(func(): return bool(actor.ability.active), 1.5)
-	Input.parse_input_event(key_event(KEY_1, false, true))
-	Input.flush_buffered_events()
-	check(shifted, "Shift+1 is the same press, not a requirement")
-	actor.ability.reset()
-	actor.stamina = actor.max_stamina
-
-	# The assigned skills sit on the keys the player gave them and the starters
-	# fill the free ones; medicine is not on the bar at all.
+func _check_input_and_medicine(controller, actor) -> void:
 	actor.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
-	actor.rig.set_ability_loadout([
-		"barrage", "triple_volley", "piercing_shot", "rain_of_ash", "skewer",
-		"dash", "energy_shield", "three_strike",
-	])
-	var grants: Array = AbilityRules.granted(actor.rig)
-	check(grants.size() == AbilityRules.SLOT_COUNT,
-		"the hotbar is five keys wide")
-	check(_granted_ids(grants).size() == AbilityRules.SLOT_COUNT,
-		"five assigning skills fill the five keys, got %s"
-		% str(_granted_ids(grants)))
-	check(_granted_ids(grants) == ["barrage", "triple_volley",
-			"piercing_shot", "rain_of_ash", "skewer"],
-		"the assigned row comes first, in its own order, got %s"
-		% str(_granted_ids(grants)))
-	check(not _granted_ids(grants).has("bandage")
-			and not _granted_ids(grants).has("healing_potion"),
-		"medicine is not on the bar")
+	check(ProcFixture.prepare(actor, "bow_short", "barrage"), "the archer owns Barrage")
+	for shifted in [false, true]:
+		controller._unhandled_input(key_event(KEY_1, true, shifted))
+		controller._input(key_event(KEY_1, false, shifted))
+	check(not actor.ability.active, "number keys do not activate the earned proc")
 
 	# A dressing is bought, not free: the body is the gate - an empty pack refuses,
 	# a whole body refuses, and a spent dose keeps its cooldown. The band's own
@@ -237,12 +174,8 @@ func _check_number_row(actor) -> void:
 	actor.health = actor.max_health * 0.5
 	check(float(actor.get("consume_ready").get("bandage", -1.0)) == 0.0,
 		"a fresh body has its dressing ready")
-	check(is_equal_approx(actor._consume_cooldown("bandage"), 9.0)
-		and is_zero_approx(actor.ability.stamina_cost_for(AbilityRules.by_id("bandage"))),
-		"a bandage costs no stamina and keeps its nine-second timer")
-	check(is_equal_approx(actor._consume_cooldown("potion"), 12.0)
-		and is_zero_approx(actor.ability.stamina_cost_for(AbilityRules.by_id("healing_potion"))),
-		"a potion costs no stamina and keeps its twelve-second timer")
+	check(is_equal_approx(actor._consume_cooldown("bandage"), 9.0), "a bandage keeps its nine-second timer")
+	check(is_equal_approx(actor._consume_cooldown("potion"), 12.0), "a potion keeps its twelve-second timer")
 	var stocked := 0
 	if pack != null:
 		stocked = pack.supply_count("bandage")
@@ -265,10 +198,11 @@ func _check_number_row(actor) -> void:
 	actor.stamina = actor.max_stamina
 
 
-## The HUD reads the possessed body: stamina beside health, and one hotbar tile
-## per slot labelled with the key that actually fires it.
+## Health and passive emblems describe the same character.
 func _check_hud(world: Node3D, actor) -> void:
-	actor.rig.set_ability_loadout([])
+	actor.rig.apply_loadout(State.build_loadout("dagger_iron", "shield_buckler", ARMOR))
+	check(ProcFixture.prepare(actor, "dagger_iron", "shield_bash") and actor.roguelite.gain_ability("shield_bash"),
+		"the dagger and board carrier earns a second shield rank")
 	var hud := HudScript.new()
 	hud.name = "Hud"
 	world.add_child(hud)
@@ -283,115 +217,15 @@ func _check_hud(world: Node3D, actor) -> void:
 		check(is_equal_approx(bar.value, float(actor.stamina)),
 			"the stamina bar reads the body's stamina, got %.1f vs %.1f"
 			% [bar.value, float(actor.stamina)])
-	var tiles: Array = hud.ability_tiles()
-	check(tiles.size() == AbilityRules.MAX_SLOT_COUNT,
-		"the HUD builds every key a bar can have, got %d" % tiles.size())
-	check(tiles.size() == 10, "that ceiling is ten keys, got %d" % tiles.size())
-	for index in tiles.size():
-		check(str(tiles[index].name) == "Ability%d" % (index + 1),
-			"tile %d is named Ability%d" % [index, index + 1])
-	check(tiles[0].visible and tile_id(tiles[0]) == "charge",
-		"the granted slot is shown")
-	check(tile_key(tiles[0]) == "1", "the first tile is labelled 1, got %s"
-		% tile_key(tiles[0]))
-	check(tiles[1].visible and tile_id(tiles[1]).is_empty(),
-		"a hand with no grant keeps an empty numbered slot")
-	var base_shown := 0
-	for index in tiles.size():
-		if (tiles[index] as Control).visible:
-			base_shown += 1
-	check(base_shown == AbilityRules.SLOT_COUNT,
-		"a five-key bar draws five frames, got %d" % base_shown)
-
-	# Stock steel carries no skill: a dagger and a buckler with no assignment leave
-	# every key empty (this dressing carries no starter: `starter_ability` is off).
-	actor.rig.apply_loadout(State.build_loadout("dagger_iron", "shield_buckler", ARMOR))
-	actor.rig.set_ability_loadout([])
-	actor.stamina = actor.max_stamina
-	hud.set_body(actor, "Probe", 1)
-	check(tile_id(tiles[0]).is_empty() and tile_key(tiles[0]) == "1",
-		"stock steel leaves the first key empty and numbered, got %s"
-		% tile_id(tiles[0]))
-
-	# Assigned on that dagger-and-shield kit: the dagger skill, the shield skill
-	# and an any-hand ward fill the first three keys, and medicine is not on the
-	# row at all.
-	actor.rig.set_ability_loadout(["backstab", "shield_bash", "energy_shield"])
-	hud.set_body(actor, "Probe", 1)
-	var equipped_ids := ["backstab", "shield_bash", "energy_shield"]
-	check(_granted(tiles) == equipped_ids.size(),
-		"three assigned skills fill three keys, got %d" % _granted(tiles))
-	for index in equipped_ids.size():
-		check(tile_id(tiles[index]) == equipped_ids[index],
-			"slot %d draws %s, got %s" % [index, equipped_ids[index],
-			tile_id(tiles[index])])
-		check(tile_key(tiles[index]) == str(index + 1),
-			"tile %d is labelled %d, got %s" % [index, index + 1,
-			tile_key(tiles[index])])
-
-	# Every assigned skill takes its own hotbar slot in the order the player laid
-	# it, rather than being hidden behind the first.
-	actor.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
-	actor.rig.set_ability_loadout(["barrage", "triple_volley", "energy_shield", "dash"])
-	hud.set_body(actor, "Probe", 1)
-	var bow_ids := ["barrage", "triple_volley", "energy_shield", "dash"]
-	check(_granted(tiles) == bow_ids.size(),
-		"four assigned skills fill four keys, got %d" % _granted(tiles))
-	for index in bow_ids.size():
-		check(tile_id(tiles[index]) == bow_ids[index],
-			"slot %d draws %s, got %s" % [index, bow_ids[index],
-			tile_id(tiles[index])])
-		check(tile_key(tiles[index]) == str(index + 1),
-			"hotbar slot %d keeps its number, got %s" % [index + 1,
-			tile_key(tiles[index])])
-	check(tile_id(tiles[bow_ids.size()]).is_empty(),
-		"the free key stays empty: this dressing carries no starter")
-	check(not (tiles[AbilityRules.MAX_SLOT_COUNT - 1] as Control).visible,
-		"a key past the five-key bar is hidden, not numbered")
-
-	# A run's upgrade buys more keys: the frames past the five appear, and the
-	# ceiling still holds.
-	actor.rig.set("ability_extra_slots", 2)
-	hud.set_body(actor, "Probe", 1)
-	var widened := 0
-	for index in tiles.size():
-		if (tiles[index] as Control).visible:
-			widened += 1
-	check(widened == AbilityRules.SLOT_COUNT + 2,
-		"two keys bought by the run draw two more frames, got %d" % widened)
-	check(tile_key(tiles[AbilityRules.SLOT_COUNT + 1]) == "7",
-		"the seventh key is labelled 7, got %s"
-		% tile_key(tiles[AbilityRules.SLOT_COUNT + 1]))
-	actor.rig.set("ability_extra_slots", 0)
-	hud.set_body(actor, "Probe", 1)
-
-	# Hand the later checks a melee kit back: the guard checks below need a blade
-	# in the hand, and this test's last kit is a bow.
-	actor.rig.apply_loadout(State.build_loadout("dagger_iron", "shield_buckler", ARMOR))
-	actor.stamina = actor.max_stamina
-
-	hud.set_body(null, "", -1)
-	check(not tiles[0].visible, "no body hides every tile")
+	var ranks := {}
+	for tile in hud.passive_tiles():
+		ranks[tile.id] = tile.level
+		check(tile.icon != null and tile.tooltip_text.contains("Rank %d" % tile.level), "the emblem reports its visible rank")
+	check(ranks == {"quick_stab": 1, "shield_bash": 2},
+		"HUD shows the dagger starter and the earned shield bash rank: %s" % ranks)
+	hud.set_body(null)
+	check(hud.passive_tiles().is_empty(), "removing the body clears its emblems")
 	hud.queue_free()
-
-
-## The non-empty ids a grant list names, in key order.
-func _granted_ids(definitions: Array) -> Array:
-	var out := []
-	for definition in definitions:
-		var id := str(definition.get("id", ""))
-		if not id.is_empty():
-			out.append(id)
-	return out
-
-
-## How many hotbar slots are drawing a skill this frame.
-func _granted(tiles: Array) -> int:
-	var out := 0
-	for tile in tiles:
-		if not tile_id(tile).is_empty():
-			out += 1
-	return out
 
 
 ## RMB in cover is a guard that also leans out; outside cover it is only a
@@ -453,22 +287,11 @@ func _check_ability_node(world: Node3D, actor, controller) -> void:
 		"binding one body twice leaves one connection, got %d"
 		% abilities.bound_bodies().size())
 
-	# A stock bow with an empty equipped list carries nothing: slot 0 is empty
-	# and its key starts nothing.
 	actor.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
-	actor.rig.set_ability_loadout([])
-	check(AbilityRules.definition_for(actor.rig, 0).is_empty(), "a stock shortbow grants no skill")
-	actor.stamina = actor.max_stamina
-	actor.combat.grounded = true
-	check(not bool(actor.try_ability(0).get("ok", true)), "the stock bow's key starts nothing")
-
-	# Equipped, the same bow fires the Barrage: six rapid sequential shafts.
-	actor.rig.set_ability_loadout(["barrage"])
-	check(str(AbilityRules.definition_for(actor.rig, 0).get("id", "")) == "barrage",
-		"the equipped shortbow grants the Barrage")
-	var outcome: Dictionary = actor.try_ability(0)
-	check(bool(outcome.get("ok", false)), "the Barrage starts")
-	actor.ability.advance(0.85)
+	check(ProcFixture.prepare(actor, "bow_short", "barrage"), "the bow can perform Barrage")
+	check(ProcFixture.loose(actor) and actor.ability.active_id == "barrage", "a charged shot becomes Barrage")
+	actor.ability.advance(0.85 / actor.ability.playback_rate)
+	check(actor.ability.active, "the replica check samples a live Barrage before recovery")
 	check(abilities.missiles().size() == 6,
 		"the barrage releases six sequential arrows, got %d" % abilities.missiles().size())
 
@@ -484,48 +307,16 @@ func _check_ability_node(world: Node3D, actor, controller) -> void:
 	# A staff cast resolves through the same node: the spell projectile is the
 	# seventh missile, and its blast is wired to the body's own combat.
 	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
-	actor.rig.set_ability_loadout([])
-	actor.rig.starter_ability = AbilityRules.STARTER_GRANT
-	check(str(AbilityRules.definition_for(actor.rig, 0).get("id", "")) == "fireball",
-		"the starter spell rides any staff")
-	actor.stamina = actor.max_stamina
-	actor.combat.grounded = true
-	check(bool(actor.try_ability(0).get("ok", false)), "the Fireball starts")
+	check(ProcFixture.prepare(actor, "staff_fire", "fireball"), "the staff carries Fireball")
+	check(actor.combat.begin_staff(), "the staff attack starts Fireball")
 	actor.ability.advance(0.6)
 	check(abilities.missiles().size() == 7,
 		"the cast cue spawns the spell, got %d missiles" % abilities.missiles().size())
 	actor.ability.cancel()
 
-	# A bow skill is castable while the string is being drawn. The activation
-	# takes the body into the skill's own bow beat; the half draw is dropped.
-	actor.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
-	actor.rig.set_ability_loadout(["barrage"])
-	actor.stamina = actor.max_stamina
-	actor.combat.grounded = true
-	actor.rig.begin_draw()
-	check(str(actor.rig.phase) == "DRAWING",
-		"the bow is drawing before the skill press (%s)" % str(actor.rig.phase))
-	var drawn: Dictionary = actor.try_ability(0)
-	check(bool(drawn.get("ok", false)),
-		"after stowing and redrawing the bow, Barrage repeats immediately from the draw: %s"
-		% str(drawn.get("message", "")))
-	check(str(actor.rig.phase) == "ABILITY",
-		"and the skill takes the body into its own beat (%s)" % str(actor.rig.phase))
-	actor.ability.cancel()
-
-	# The previous shot's own recovery is not a lock on the key either: a bow
-	# skill fires from the bow's beat instead of waiting for it to finish.
-	actor.ability.reset()
-	actor.stamina = actor.max_stamina
-	actor.rig.phase = "RECOVER"
-	actor.rig._phase_time = 0.12
-	var recovering: Dictionary = actor.try_ability(0)
-	check(bool(recovering.get("ok", false)),
-		"a bow skill starts during the bow's recovery: %s"
-		% str(recovering.get("message", "")))
-	check(str(actor.rig.phase) == "ABILITY",
-		"and the shot takes the body out of the recovery (%s)" % str(actor.rig.phase))
-	actor.ability.cancel()
+	# Another release without a new draw cannot start a skill or spawn another bolt.
+	actor.combat.release_draw()
+	check(abilities.missiles().size() == 7, "a stray release after a cast has no projectile")
 	_check_starter_venom(world, actor, abilities)
 	await _check_fire_ray(world, actor, abilities)
 	_check_tagged_casts(actor, abilities)
@@ -536,44 +327,37 @@ func _check_ability_node(world: Node3D, actor, controller) -> void:
 func _check_tagged_casts(actor, abilities) -> void:
 	actor.ability.reset()
 	actor.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
-	actor.rig.set_ability_loadout(["rain_of_ash"])
-	var run := RunPlayerScript.new()
-	run.bind(actor, null, 1, -1, "bow_short", "sword_short")
+	check(ProcFixture.prepare(actor, "bow_short", "rain_of_ash"), "the run earns Rain of Ash")
+	var run = actor.roguelite
 	run.engine.add_mod("split_fletching", 3)
-	run.engine.add_mod("light_hands", 4)
-	actor.stamina = actor.max_stamina
 	var before: float = actor.stamina
-	var advertised := float(actor.ability.hud_states()[0].stamina_cost)
 	var old_count: int = abilities.missiles().size()
-	check(actor.try_ability(0).ok, "Rain of Ash spends its activation on the host")
+	check(ProcFixture.loose(actor) and actor.ability.active_id == "rain_of_ash", "a charged shot becomes Rain of Ash")
 	var shots: Array = abilities.missiles().slice(old_count)
 	var total := 0.0
 	for arrow in shots:
 		total += float(arrow.damage)
-	check(shots.size() == 10 and is_equal_approx(total, 127.5),
-		"eight 15 HP shafts + two quarter shafts per PRESS, got %d for %.2f HP" % [shots.size(), total])
-	check(is_equal_approx(before - actor.stamina, advertised) and advertised == 32.0,
-		"Light Hands spends the HUD's 32 stamina once, not once per arrow")
+	var expected := 127.5 * float(run.active_profile().damage_mult)
+	check(shots.size() == 10 and is_equal_approx(total, expected), "eight full shafts plus two quarter shafts per release")
+	check(is_equal_approx(before, actor.stamina), "multi-shot procs do not charge the player per arrow")
 	actor.ability.reset()
-	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR, {}, true))
-	actor.rig.set_ability_loadout(["cinder_lance"])
+	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
+	check(ProcFixture.prepare(actor, "staff_fire", "cinder_lance"), "the run earns Cinder Lance")
 	run.engine.add_mod("ember_spread", 4)
-	for slot in [0, 1]: # assigned lance, then automatic Fireball
-		var started: Dictionary = actor.try_ability(slot)
-		check(started.ok, "the staff's cast starts")
-		if not started.ok:
-			continue
-		actor.ability.advance(0.51)
-		var spell = abilities.missiles().back()
-		if slot == 0:
-			check(is_zero_approx(spell.blast_radius) and spell.pierce == 4
-				and is_equal_approx(spell.damage, 70.0), "the 70 HP precision lance gains no blast")
-		else:
-			check(spell.blast_radius > 3.0 and spell.pierce == 0
-				and is_equal_approx(spell.damage, 36.0), "the 36 HP starter widens its existing blast")
-		actor.ability.cancel()
-	run.unbind()
-	run.free()
+	old_count = abilities.missiles().size()
+	check(actor.combat.begin_staff(), "the staff launches its starter plus its owned spell")
+	actor.ability.advance(0.51)
+	var schools := {}
+	for spell in abilities.missiles().slice(old_count):
+		schools[spell.performance_id] = spell
+	check(schools.size() == 2 and schools.has("fireball") and schools.has("cinder_lance"), "both schools released")
+	if schools.has("cinder_lance"):
+		var lance = schools.cinder_lance
+		check(is_zero_approx(lance.blast_radius) and lance.pierce == 4 and is_equal_approx(lance.damage, 70.0), "the precision lance gains no blast")
+	if schools.has("fireball"):
+		var orb = schools.fireball
+		check(orb.blast_radius > 3.0 and orb.pierce == 0 and is_equal_approx(orb.damage, 36.0), "only the starter widens its blast")
+	actor.ability.cancel()
 
 
 ## The starter bow's venom: the shot's own arrow carries the dose, a landed shaft
@@ -584,8 +368,7 @@ func _check_starter_venom(world: Node3D, actor, abilities) -> void:
 	victim.health = 200.0
 	victim.max_health = 200.0
 	actor.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
-	actor.rig.set_ability_loadout([])
-	actor.rig.starter_ability = AbilityRules.STARTER_GRANT
+	check(ProcFixture.prepare(actor, "bow_short", "snap_shot"), "the bow carries Snap Shot")
 	actor.ability.reset()
 	actor.stamina = actor.max_stamina
 	actor.combat.grounded = true
@@ -593,13 +376,9 @@ func _check_starter_venom(world: Node3D, actor, abilities) -> void:
 	var effect: Dictionary = AbilityRules.by_id("snap_shot").get("effect", {})
 	check(is_equal_approx(float(effect.get("poison_dps", 0.0)), 5.0),
 		"the Snap Shot authors 5 dps, got %s" % str(effect.get("poison_dps")))
-	check(str(AbilityRules.definition_for(actor.rig, 0).get("id", "")) == "snap_shot",
-		"a bare bow draws the Snap Shot as its starter")
 	# The earlier beats' shafts are still tracked; this check counts only its own.
 	abilities._missiles.clear()
-	var started: Dictionary = actor.try_ability(0)
-	check(bool(started.get("ok", false)), "the Snap Shot starts: %s"
-		% str(started.get("message", "")))
+	check(ProcFixture.loose(actor) and actor.ability.active_id == "snap_shot", "the real bow release procs Snap Shot")
 	var missiles: Array = abilities.missiles()
 	check(missiles.size() == 1, "one shaft leaves, got %d" % missiles.size())
 	if missiles.size() == 1:
@@ -644,16 +423,13 @@ func _check_fire_ray(world: Node3D, actor, abilities) -> void:
 			abilities.remove_child(child)
 			child.queue_free()
 	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
-	actor.rig.set_ability_loadout(["fire_ray"])
-	actor.rig.starter_ability = ""
+	check(ProcFixture.prepare(actor, "staff_fire", "fire_ray"), "the staff earns Fire Ray")
 	actor.ability.reset()
 	actor.stamina = actor.max_stamina
 	actor.combat.grounded = true
 	# The world adopts a body against the wood's mobs (layer 2); a squadmate on
 	# layer 4 is deliberately not in the mask.
 	actor.combat.target_mask = 2
-	check(str(AbilityRules.definition_for(actor.rig, 0).get("id", "")) == "fire_ray",
-		"a staff draws Fire Ray on its key")
 	var effect: Dictionary = AbilityRules.by_id("fire_ray").get("effect", {})
 	check(str(effect.get("kind", "")) == "beam",
 		"Fire Ray is the beam effect (%s)" % str(effect.get("kind", "")))
@@ -676,9 +452,7 @@ func _check_fire_ray(world: Node3D, actor, abilities) -> void:
 
 	abilities._beams.clear()
 	abilities._missiles.clear()
-	var started: Dictionary = actor.try_ability(0)
-	check(bool(started.get("ok", false)), "Fire Ray starts: %s"
-		% str(started.get("message", "")))
+	check(actor.combat.begin_staff(), "the staff attack starts its Fire Ray layer")
 	var rays: Array = abilities.beams()
 	check(rays.size() == 1, "the beam cue stands one ray (%d)" % rays.size())
 	if rays.is_empty():
@@ -728,9 +502,7 @@ func _check_fire_ray(world: Node3D, actor, abilities) -> void:
 	actor.combat.grounded = true
 	actor.combat.aim_point = Vector3(0.0, 1.2, -8.0)
 	await physics_frame
-	var capped: Dictionary = actor.try_ability(0)
-	check(bool(capped.get("ok", false)), "Fire Ray starts again at the wall: %s"
-		% str(capped.get("message", "")))
+	check(actor.combat.begin_staff(), "Fire Ray starts again at the wall")
 	var second: Array = abilities.beams()
 	check(second.size() == 1, "one fresh ray at the wall (%d)" % second.size())
 	if not second.is_empty():
@@ -778,15 +550,15 @@ func _clear_fire_ray_probes(victims: Array, extra: Node) -> void:
 func _staff_scene(world: Node3D, guest: bool, at: Vector3) -> StaffScene:
 	var scene := StaffScene.new()
 	world.add_child(scene)
-	var actor = fighter(scene, 0, at)
-	actor.authoritative = not guest
-	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
-	actor.rig.set_ability_loadout(["cinder_lance", "fire_ray", "ember_ward"])
 	var seats := ControllerScript.new()
 	scene.add_child(seats)
 	seats.auto_simulate = false
-	seats._merc_bodies[71] = actor
-	seats._body_mercs[actor] = 71
+	var band = root.get_node("Warband")
+	seats.setup(band, null, scene)
+	var actor := seats.spawn_player(1, band.ensure_host_player(), at, not guest)
+	actor.rig.set_physics_process(false)
+	actor.combat.target_mask = 2
+	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
 	scene.abilities = AbilitiesScript.new()
 	scene.add_child(scene.abilities)
 	scene.abilities.setup(scene, seats)
@@ -837,8 +609,8 @@ func _check_staff_wire(world: Node3D) -> void:
 	eye.make_current()
 	var host := _staff_scene(world, false, start)
 	var guest := _staff_scene(world, true, start)
-	var caster = host.abilities.controller().body_of(71)
-	var replica = guest.abilities.controller().body_of(71)
+	var caster = host.abilities.controller().body_for_peer(1)
+	var replica = guest.abilities.controller().body_for_peer(1)
 	var wire := StaffWire.new()
 	wire.guest = guest.roguelite
 	host.flow = {"session": wire}
@@ -859,20 +631,21 @@ func _check_staff_wire(world: Node3D) -> void:
 	wall.global_position = start + Vector3(0, 2, -6)
 	await physics_frame
 
-	check(caster.try_ability(0).ok, "a solo host can wind up Cinder Lance")
+	check(ProcFixture.prepare(caster, "staff_fire", "cinder_lance") and caster.combat.begin_staff(), "a solo host winds up Cinder Lance")
 	caster.ability.cancel()
 	check(wire.sent == 0, "a host with no guests doesn't send staff effects")
 	wire.peers = 2
 	caster.ability.reset()
-	check(caster.try_ability(0).ok, "the shared wind-up starts")
+	check(caster.combat.begin_staff(), "the shared wind-up starts")
 	wire.deliver()
 	var guest_activations := [0]
 	replica.ability.activated.connect(func(_id, _definition): guest_activations[0] += 1)
 	replica.apply_snapshot(caster.snapshot(), 1)
 	var first := _page(guest, "cinder_lance", "load") if rendered else null
-	check(replica.rig.is_ability() and replica.ability.active_id == "cinder_lance" and guest_activations[0] == 0 and (not rendered or first != null),
+	check(replica.rig.is_ability() and replica.ability.active_id == "fireball" and guest_activations[0] == 0 and (not rendered or first != null),
 		"the first accepted wind-up pose prepares ink without activating a guest cast")
 	caster.ability.cancel()
+	wire.deliver()
 	replica.apply_snapshot(caster.snapshot(), 2)
 	check(not replica.ability.active and (not rendered or _page(guest, "cinder_lance", "load") == null),
 		"the cancelled pose retires the first gather without a release or flight")
@@ -880,9 +653,9 @@ func _check_staff_wire(world: Node3D) -> void:
 	caster.set_block(true, Vector3.FORWARD)
 	# Recast before the first gather's deferred deletion. Its late end must
 	# retire the old seal alone, not the new wind-up of the same school.
-	check(caster.try_ability(0).ok, "a fresh cast follows the interrupted one")
+	check(caster.combat.begin_staff(), "a fresh cast follows the interrupted one")
 	replica.apply_snapshot(caster.snapshot(), 3)
-	check(caster.combat.blocking and replica.combat.blocking and replica.ability.active_id == "cinder_lance",
+	check(caster.combat.blocking and replica.combat.blocking and replica.ability.active_id == "fireball",
 		"a cast begun behind a raised staff keeps the guard and wind-up on both peers")
 	await process_frame
 	await process_frame
@@ -943,7 +716,7 @@ func _check_staff_wire(world: Node3D) -> void:
 	caster.set_block(false, Vector3.FORWARD)
 	replica.apply_snapshot(caster.snapshot(), 4) # No active Cinder pose when the held ray arrives.
 
-	check(caster.try_ability(1).ok, "the host opens its held ray")
+	check(ProcFixture.prepare(caster, "staff_fire", "fire_ray") and caster.combat.begin_staff(), "the host opens its held ray")
 	wire.deliver()
 	var ray: AbilitiesScript.FireRay
 	for child in guest.abilities.get_children():
@@ -1016,7 +789,7 @@ func _check_staff_wire(world: Node3D) -> void:
 				smoke._process(smoke.seconds + 0.01)
 				check(not smoke.visible and smoke.is_queued_for_deletion(), "the remnant has its own finite optical end")
 	caster.ability.reset()
-	check(caster.try_ability(1).ok, "a new ray can follow the cancelled one")
+	check(caster.combat.begin_staff(), "a new ray can follow the cancelled one")
 	wire.deliver()
 	var expiring = null
 	for child in guest.abilities.get_children():
@@ -1032,7 +805,7 @@ func _check_staff_wire(world: Node3D) -> void:
 	caster.ability.advance(float(AbilityRules.by_id("fire_ray").duration) + 0.1)
 	check(host_rays.size() == 1 and host_rays[0].is_queued_for_deletion() and not host_rays[0].interrupted,
 		"normal runner completion is not classified as a cancelled ray")
-	check(caster.try_ability(2).ok, "the ward's host cast starts")
+	check(ProcFixture.prepare(caster, "staff_fire", "ember_ward") and caster.combat.begin_staff(), "the staff procs its ward")
 	caster.ability.advance(0.32)
 	var ward_release := wire.last_beat("release")
 	wire.deliver()

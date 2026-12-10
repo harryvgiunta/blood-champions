@@ -2,11 +2,11 @@ extends RefCounted
 ## The town square's dressing: the market that was built around the services.
 ##
 ## `town_hub.gd` builds the settlement's bones - the ground and its flagstones, the
-## stake ring and its gate, the halls and dwellings, the fire, the stash chest, the
-## recruiter's and the keeper's desks, the altar, the signpost and the expedition
+## stake ring and its gate, the halls and dwellings, the fire, the
+## keepers' desks, the signpost and the expedition
 ## gate - and every one of them stands in the open. This module is the market
 ## around them: a booth over each keeper's counter with the goods hanging off its
-## front bar, a hide awning over the collective stash, a fingerpost that actually
+## front bar, a fingerpost that actually
 ## names where each road goes, the ring of stones and benches around the fire, and
 ## the four lanterns that pool light in the alleys between the halls.
 ##
@@ -20,7 +20,7 @@ extends RefCounted
 ##    a totem - is built by the scene on the town's one solid body instead.
 ## 2. **The village's palette.** Each booth or prop is a local mesh. Compatible
 ##    village paints share surfaces; the fittings retain their own materials.
-## 3. **The scene owns the layout.** Counter and stash positions are read off the
+## 3. **The scene owns the layout.** Counter positions are read off the
 ##    nodes `town_hub.gd` already placed, so a service that moves takes its
 ##    dressing with it. Only the fingerpost and the lanterns are declared here,
 ##    and `WALL_RADIUS` mirrors the scene's own constant.
@@ -81,7 +81,6 @@ static func build(scene: Node3D) -> Node3D:
 	var mats: Dictionary = VillageKit.materials()
 	var own := fittings()
 	_build_counters(root, scene, mats, own)
-	_build_stash_awning(root, scene, mats, own)
 	Landmark.gable_marks(scene)
 	_vendor_aprons(scene, mats)
 	_build_fingerpost(root, mats)
@@ -101,7 +100,6 @@ static func fittings() -> Dictionary:
 		return _fittings
 	var m: Dictionary = {}
 	m["iron"] = Geo.material(Color(0.20, 0.20, 0.21), 0.62, 0.50)
-	m["steel"] = Geo.material(Color(0.36, 0.37, 0.39), 0.74, 0.38)
 	m["rope"] = Geo.material(Color(0.33, 0.28, 0.19), 0.0, 0.90)
 	m["lamp"] = _lit(Color(1.0, 0.86, 0.58), Color(1.0, 0.72, 0.35), 2.6)
 	_fittings = m
@@ -168,25 +166,16 @@ static func _vendor_aprons(scene: Node3D, mats: Dictionary) -> void:
 	deck.commit(scene, "MarketFootboards", false)
 
 
-# --- the two counters ------------------------------------------------------
-
-## The recruiter's and the keeper's booths. Each is four posts around the desk
-## `town_hub.gd` built, a crossbar frame, a hide awning pitched over it, the
-## keeper's tally board, and the goods hanging off the front bar: charms and
-## hides for the recruiter, bundled dressings for the quartermaster's medicine.
 static func _build_counters(root: Root, scene: Node3D, mats: Dictionary,
 		own: Dictionary) -> void:
 	var holder := _group(root, "Counters")
-	var recruiter := scene.get_node_or_null("RecruiterDesk") as Node3D
-	if recruiter != null:
-		_counter(root, holder, recruiter, "RecruiterCounter", mats, own, 401, false)
 	var keeper := scene.get_node_or_null("QuartermasterDesk") as Node3D
 	if keeper != null:
-		_counter(root, holder, keeper, "QuartermasterCounter", mats, own, 809, true)
+		_counter(root, holder, keeper, "QuartermasterCounter", mats, own)
 
 
 static func _counter(root: Root, holder: Node3D, desk: Node3D, label: String,
-		mats: Dictionary, own: Dictionary, seed_base: int, medicine: bool) -> void:
+		mats: Dictionary, own: Dictionary) -> void:
 	var at: Vector3 = desk.position
 	var m := VillageKit.Structure.new()
 	m.base = Transform3D(Basis.IDENTITY, at)
@@ -211,24 +200,15 @@ static func _counter(root: Root, holder: Node3D, desk: Node3D, label: String,
 		mats["hide"], 0.0, -0.16, 0.0)
 	# A seal on the fascia, level with the awning's edge rather than the
 	# keeper's face. Leave the middle of the counter open beneath it.
-	Landmark.trade_mark(m, Vector3(-0.72,1.99,1.195), 0.96,
-		Landmark.Mark.DRAUGHT if medicine else Landmark.Mark.QUILL)
+	Landmark.trade_mark(m, Vector3(-0.72,1.99,1.195), 0.96, Landmark.Mark.DRAUGHT)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_base
-	if medicine:
-		# Soft rolls tied with string under the dry side of the canopy. The
-		# quartermaster deals in dressings and draughts, not hanging blades.
-		for i in 3:
-			var x := 0.56 + 0.17*i
-			var z := 0.85 + 0.04*(i%2)
-			VillageKit.add_beam(m, Vector3(x,2.20,z),Vector3(x,1.92,z),0.012,own["rope"],4)
-			VillageKit.add_beam(m, Vector3(x,1.93,z),Vector3(x+0.025,1.67,z),0.077,mats["bone"],8)
-			VillageKit.add_ring(m, Vector3(x+0.011,1.82,z),0,0.074,0.087,mats["rag"],0,8,3)
-	else:
-		for i in 2:
-			VillageKit.add_hanging(m, mats, Vector3(0.57+0.35*i, 2.19, 0.90),
-				rng.randf_range(-0.35, 0.35), seed_base + i * 13, 0.48)
-	# The tally board both keepers keep their names and prices on.
+	rng.seed = 809
+	for i in 3:
+		var x := 0.56 + 0.17*i
+		var z := 0.85 + 0.04*(i%2)
+		VillageKit.add_beam(m, Vector3(x,2.20,z),Vector3(x,1.92,z),0.012,own["rope"],4)
+		VillageKit.add_beam(m, Vector3(x,1.93,z),Vector3(x+0.025,1.67,z),0.077,mats["bone"],8)
+		VillageKit.add_ring(m, Vector3(x+0.011,1.82,z),0,0.074,0.087,mats["rag"],0,8,3)
 	VillageKit.add_box(m, Vector3(0.90, 0.54, 0.03), Vector3(0.0, 1.88, -0.82),
 		mats["hide_dark"])
 	for mark in 4:
@@ -242,75 +222,6 @@ static func _counter(root: Root, holder: Node3D, desk: Node3D, label: String,
 		for z in [-0.80, 0.80]:
 			_record(root, "%sPost" % label, at + Vector3(x, 0.0, z), 0.20)
 	_record(root, "%sAwning" % label, at, 1.60, false)
-
-
-# --- the stash -------------------------------------------------------------
-
-## The collective stash under a hide roof: four posts, a ridge, a market scale
-## hanging over the chest, and two crates of incoming stock.
-static func _build_stash_awning(root: Root, scene: Node3D, mats: Dictionary,
-		own: Dictionary) -> void:
-	var holder := _group(root, "StashAwning")
-	var chest := scene.get_node_or_null("StashChest") as Node3D
-	var at: Vector3 = chest.position if chest != null else Vector3(-8.0, 0.0, 4.0)
-	var m := VillageKit.Structure.new()
-	m.base = Transform3D(Basis.IDENTITY, at)
-	_apron(m, mats, 3.36, 2.65)
-	for x in [-1.55, 1.55]:
-		for z in [-1.15, 1.15]:
-			VillageKit.add_beam(m, Vector3(x, -0.05, z), Vector3(x, 2.30, z * 0.94), 0.075,
-				mats["timber"], 5, 0.060)
-			VillageKit.add_ring(m, Vector3(x, 2.22, z * 0.94), 0.0, 0.065, 0.095,
-				own["rope"], 0.0, 8, 3)
-	# The ridge and the two pitched panels that hang off it.
-	for x in [-1.55, 1.55]:
-		VillageKit.add_beam(m, Vector3(x, 2.28, -1.08), Vector3(x, 2.36, 1.08), 0.050,
-			mats["log_dark"], 5)
-	VillageKit.add_beam(m, Vector3(-1.62, 2.44, 0.0), Vector3(1.62, 2.44, 0.0), 0.055,
-		mats["log_dark"], 5)
-	VillageKit.add_box(m, Vector3(3.35, 0.05, 1.30), Vector3(0.0, 2.32, -0.60),
-		mats["hide_dark"], 0.0, 0.20, 0.0)
-	VillageKit.add_box(m, Vector3(3.35, 0.05, 1.30), Vector3(0.0, 2.32, 0.60),
-		mats["hide_dark"], 0.0, -0.20, 0.0)
-	Landmark.trade_mark(m, Vector3(0.91,2.10,1.31), 0.84, Landmark.Mark.SCALES)
-	# A market scale over the chest: the one thing in this square everybody trusts.
-	var hook := Vector3(0.0, 2.40, 0.0)
-	VillageKit.add_beam(m, hook, hook + Vector3(0.0, -0.34, 0.0), 0.012, own["rope"], 3)
-	VillageKit.add_beam(m, hook + Vector3(-0.28, -0.36, 0.0), hook + Vector3(0.28, -0.36, 0.0),
-		0.014, own["iron"], 4)
-	for side in [-1.0, 1.0]:
-		var pan := hook + Vector3(side * 0.28, -0.52, 0.0)
-		VillageKit.add_beam(m, hook + Vector3(side * 0.28, -0.36, 0.0), pan, 0.008,
-			own["rope"], 3)
-		VillageKit.add_ball(m, 0.11, pan, own["steel"], Vector3(1.0, 0.30, 1.0), 8, 4)
-	# Incoming stock: two crates and a sack beside the chest.
-	_crate(m, mats, Vector3(1.72, 0.0, -0.72), Vector3(0.86,0.66,0.72), 0.22)
-	_crate(m, mats, Vector3(1.74, 0.66, -0.68), Vector3(0.68,0.54,0.62), -0.14)
-	VillageKit.add_ball(m, 0.34, Vector3(-1.80, 0.30, 0.62), mats["hide"],
-		Vector3(1.0, 1.15, 0.9), 9, 6)
-	m.commit(holder, "StashRoof")
-	for x in [-1.55, 1.55]:
-		for z in [-1.15, 1.15]:
-			_record(root, "StashPost", at + Vector3(x, 0.0, z), 0.16)
-	_record(root, "StashRoof", at, 1.90, false)
-	_record(root, "StashStock", at + Vector3(1.73, 0.0, -0.70), 0.55)
-
-
-## The stack at the entrance gets seen at arm's length: seams between the
-## sawn slats, two runners on the lid and a diagonal cleat across the face.
-static func _crate(m: VillageKit.Structure, mats: Dictionary, at: Vector3, size: Vector3, yaw: float) -> void:
-	var previous := m.push(Transform3D(Basis(Vector3.UP,yaw),at))
-	var half := size*0.5
-	for i in 4:
-		VillageKit.add_box(m, Vector3(size.x, size.y*0.25-0.006, size.z),
-			Vector3(0,(i+0.5)*size.y*0.25,0), mats["log"] if i%3 != 1 else mats["log_dark"])
-	for side: float in [-1.0,1.0]:
-		VillageKit.add_box(m, Vector3(0.062, size.y, size.z+0.026), Vector3(side*half.x*0.78,half.y,0), mats["timber"])
-		VillageKit.add_box(m, Vector3(0.070,0.029,size.z),Vector3(side*half.x*0.78,size.y+0.009,0), mats["timber"])
-	var run := Vector2(size.x*0.74, size.y*0.76)
-	VillageKit.add_box(m, Vector3(run.length(),0.064,0.022),Vector3(0,half.y,half.z+0.015),
-		mats["timber"],0,0,run.angle())
-	m.group = previous
 
 
 # --- the fingerpost --------------------------------------------------------

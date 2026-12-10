@@ -1,6 +1,6 @@
 extends SceneTree
 ## The warband's armour flair: the livery, device, border, finish and trophies a
-## mercenary puts on the pieces the whole band wears.
+## player puts on the pieces the whole party wears.
 ##
 ##     godot --headless --path . --script res://tests/armor_flair_regression.gd
 ##
@@ -51,7 +51,7 @@ func run() -> void:
 	quit(0 if failures == 0 else 1)
 
 
-# --- the flair a mercenary gets ---------------------------------------------
+# --- the flair a player gets ------------------------------------------------
 
 func check_profile_table() -> void:
 	var profile := Flair.profile_for(1)
@@ -66,7 +66,7 @@ func check_profile_table() -> void:
 	check(float(profile["thread_metal"]) >= 0.0 and float(profile["thread_metal"]) <= 1.0,
 		"the thread's metallic share is a fraction")
 	check(float(profile["seed"]) >= 0.0 and float(profile["seed"]) < 16.0, "the paint seed is bounded")
-	check(not (profile["trophies"] as Array).is_empty(), "a mercenary hangs something on himself")
+	check(not (profile["trophies"] as Array).is_empty(), "a player's loadout includes a trophy")
 	# Every dye carries a charge, or a design would be drawn in the field's own
 	# colour and the livery would read as a plain coat.
 	for field in Flair.FIELDS:
@@ -83,7 +83,7 @@ func check_profile_table() -> void:
 		var field := Color(str(one["field"])).get_luminance()
 		var charge := Color(str(one["charge"])).get_luminance()
 		check(absf(thread - field) >= 0.12 or absf(thread - charge) >= 0.12,
-			"mercenary %d's thread reads on his livery" % id)
+			"player %d's thread reads on their livery" % id)
 	check(Flair.LEATHERS.size() >= 4, "the leather stains carry variation")
 	check(Flair.FINISHES.size() >= 3, "there are at least three ways to finish steel")
 	check(Flair.FITTINGS.size() >= 3 and Flair.BONES.size() >= 3 and Flair.FEATHERS.size() >= 3,
@@ -105,7 +105,7 @@ func check_determinism() -> void:
 		Flair.profile_for(id)
 	check(Flair.profile_for(7) == alone, "a flair does not depend on the order bodies spawn in")
 	check(int(Flair.profile_for(0)["design"]) == int(Flair.profile_for(1)["design"]),
-		"id 0 is treated as the first mercenary")
+		"id 0 uses the first player's design")
 	# The look carries it, so a body only has to be given its look.
 	check(Looks.profile_for(4).get("flair", {}).get("field", "")
 		== Flair.profile_for(4)["field"], "the look carries the flair")
@@ -128,10 +128,10 @@ func check_distinct_liveries() -> void:
 		var anchors := {}
 		for entry in profile["trophies"]:
 			var anchor := str((entry as Dictionary)["anchor"])
-			check(not anchors.has(anchor), "merc %d hangs one trophy per place (%s)" % [id, anchor])
+			check(not anchors.has(anchor), "player %d hangs one trophy per place (%s)" % [id, anchor])
 			anchors[anchor] = true
 			trophies[anchor] = true
-		check(anchors.has("hip_l"), "merc %d carries something at his belt" % id)
+		check(anchors.has("hip_l"), "player %d carries a belt trophy" % id)
 	check(fields.size() == DEPLOYED_BODIES, "eight bodies, eight fields")
 	check(motifs.size() == DEPLOYED_BODIES, "eight bodies, eight devices")
 	check(designs.size() >= 6, "the band wears six or more different designs (%d)" % designs.size())

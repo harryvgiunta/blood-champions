@@ -1,9 +1,9 @@
 extends RefCounted
 ## Host-side backward reconciliation: one second of real hitbox geometry.
 ##
-## The host records every damageable body's capsule once per simulation tick.
+## The host records every damageable body's upright hurtbox once per tick.
 ## When a client reports the tick it was drawing, the host tests the swing, the
-## skill or the shaft against those historical capsules instead of against the
+## skill or the shaft against those historical hurtboxes instead of against the
 ## bodies that have moved on since — the strike still lands where the shooter
 ## saw the target, and a blow aimed at where a body is *now* but was not *then*
 ## is refused.
@@ -11,7 +11,7 @@ extends RefCounted
 ## Geometry is tested arithmetically rather than by moving the physics bodies:
 ## Godot rebuilds a body's broadphase entry during the physics step, so a body
 ## teleported inside a running frame is invisible to a query until the next one.
-## Segment-versus-capsule distance has no such lag, is identical on every machine
+## Testing the recorded dimensions has no such lag, is identical on every machine
 ## and cannot disturb the simulation it is measuring.
 
 ## History depth in ticks. The clamp is one second at 60 Hz.
@@ -38,8 +38,10 @@ func record(tick: int, bodies: Array, history_ticks: int = MAX_HISTORY_TICKS) ->
 	var radii := PackedFloat32Array()
 	var axes := PackedFloat32Array()
 	var offsets := PackedVector3Array()
+	var flat := PackedByteArray()
+	var rids: Array[RID] = []
 	for body in bodies:
-		if not is_instance_valid(body):
+		if not is_instance_valid(body) or not body is CollisionObject3D:
 			continue
 		if body.get("alive") == false:
 			continue
@@ -49,13 +51,17 @@ func record(tick: int, bodies: Array, history_ticks: int = MAX_HISTORY_TICKS) ->
 		if body.get("dormant") == true:
 			continue
 		var capsule := capsule_of(body)
+		if capsule.is_empty():
+			continue
 		nodes.append(body)
+		rids.append(body.get_rid())
 		positions.append(body.global_position)
-		radii.append(float(capsule.get("radius",0.0)))
-		axes.append(float(capsule.get("axis",0.0)))
-		offsets.append(capsule.get("offset",Vector3.ZERO))
-	frames.append({"tick": tick, "nodes": nodes, "pos": positions,
-		"radius": radii, "axis": axes, "offset": offsets})
+		radii.append(capsule.radius)
+		axes.append(capsule.axis)
+		offsets.append(capsule.offset)
+		flat.append(int(capsule.flat))
+	frames.append({"tick": tick, "nodes": nodes, "rids": rids, "pos": positions,
+		"radius": radii, "axis": axes, "offset": offsets, "flat": flat})
 	var oldest := tick - maxi(history_ticks, 1)
 	while frames.size() > 1 and int(frames[0].tick) < oldest:
 		frames.pop_front()
@@ -65,32 +71,43 @@ func record(tick: int, bodies: Array, history_ticks: int = MAX_HISTORY_TICKS) ->
 
 ## The damage volume of one body, read from its own collision shape. The shape
 ## values are read live every tick so a crouching body records its real height.
-func capsule_of(body: Node) -> Dictionary:
+func capsule_of(body: CollisionObject3D) -> Dictionary:
 	var id := body.get_instance_id()
-	var cached: Dictionary = _shapes.get(id,{})
-	var shape_node = cached.get("node")
+	var shape_node = _shapes.get(id)
 	if not is_instance_valid(shape_node):
 		shape_node = null
 		for child in body.get_children():
-			if child is CollisionShape3D and child.shape != null:
+			if child is CollisionShape3D and (child.shape is CapsuleShape3D or child.shape is SphereShape3D
+					or child.shape is CylinderShape3D or child.shape is BoxShape3D):
 				shape_node = child
 				break
 		if shape_node == null:
 			_shapes.erase(id)
 			return {}
-		_shapes[id] = {"node": shape_node}
+		_shapes[id] = shape_node
+	if shape_node.disabled:
+		return {}
 	var shape: Shape3D = shape_node.shape
-	var offset: Vector3 = shape_node.position
+	# Gameplay hurtboxes are upright. Sizes are baked into the resource or
+	# inherited as a uniform scale; yaw still rotates an off-centre shape.
+	var world: Transform3D = shape_node.global_transform
+	var offset: Vector3 = world.origin - body.global_position
+	var size := world.basis.x.length()
 	if shape is CapsuleShape3D:
 		var capsule: CapsuleShape3D = shape
-		return {"radius": capsule.radius, "axis": maxf(capsule.height*0.5-capsule.radius,0.0),
-			"offset": offset}
+		return {"radius": capsule.radius * size, "axis": (capsule.height * 0.5 - capsule.radius) * size,
+			"offset": offset, "flat": false}
+	if shape is CylinderShape3D:
+		var cylinder: CylinderShape3D = shape
+		return {"radius": cylinder.radius * size, "axis": cylinder.height * 0.5 * size,
+			"offset": offset, "flat": true}
 	if shape is BoxShape3D:
 		var box: BoxShape3D = shape
-		return {"radius": maxf(box.size.x,box.size.z)*0.5, "axis": box.size.y*0.5, "offset": offset}
+		return {"radius": maxf(box.size.x, box.size.z) * 0.5 * size, "axis": box.size.y * 0.5 * size,
+			"offset": offset, "flat": false}
 	if shape is SphereShape3D:
 		var sphere: SphereShape3D = shape
-		return {"radius": sphere.radius, "axis": 0.0, "offset": offset}
+		return {"radius": sphere.radius * size, "axis": 0.0, "offset": offset, "flat": false}
 	return {}
 
 
@@ -125,20 +142,6 @@ func _index_of(frame: Dictionary, instance_id: int) -> int:
 	return -1
 
 
-## The capsule axis of one body at `tick`: `a` and `b` are its end caps.
-func capsule_at(instance_id: int, tick: int) -> Dictionary:
-	var frame := frame_for(tick)
-	if frame.is_empty():
-		return {}
-	var index := _index_of(frame,instance_id)
-	if index < 0:
-		return {}
-	var centre: Vector3 = frame.pos[index] + frame.offset[index]
-	var half := float(frame.axis[index])
-	return {"a": centre-Vector3.UP*half, "b": centre+Vector3.UP*half,
-		"radius": float(frame.radius[index])}
-
-
 ## Where a body stood at `tick`, or `INF` when it was not recorded.
 func position_at(instance_id: int, tick: int) -> Vector3:
 	var frame := frame_for(tick)
@@ -154,7 +157,7 @@ func candidates(tick: int) -> Array:
 	return (frame.nodes as Array).duplicate() if not frame.is_empty() else []
 
 
-## Swept blade against a historical capsule.
+## Swept blade against a historical hurtbox.
 func segment_hits(instance_id: int, tick: int, from: Vector3, to: Vector3, thickness: float) -> bool:
 	var frame := frame_for(tick)
 	if frame.is_empty():
@@ -167,17 +170,82 @@ func segment_hits(instance_id: int, tick: int, from: Vector3, to: Vector3, thick
 ## recorded geometry directly; neither the tick nor the body needs a search.
 func segment_hits_row(frame: Dictionary, row: int, from: Vector3, to: Vector3, thickness: float) -> bool:
 	tests += 1
-	var centre: Vector3 = frame.pos[row] + frame.offset[row]
-	var axis := Vector3.UP * float(frame.axis[row])
-	var reach := float(frame.radius[row]) + maxf(thickness,0.0)
-	var points := Geometry3D.get_closest_points_between_segments(from,to,centre-axis,centre+axis)
-	var hit := points.size() == 2 and points[0].distance_to(points[1]) <= reach
+	var hit := _touches_segment(frame, row, from, to, maxf(thickness, 0.0))
 	if hit:
 		accepts += 1
 	return hit
 
 
-## Radial skill or blast against a historical capsule.
+func _touches_segment(frame: Dictionary, row: int, from: Vector3, to: Vector3, thickness: float) -> bool:
+	var centre: Vector3 = frame.pos[row] + frame.offset[row]
+	var half := float(frame.axis[row])
+	var radius := float(frame.radius[row])
+	if frame.flat[row]:
+		return _cylinder_segment(from - centre, to - centre, radius, half, thickness)
+	var reach := radius + thickness
+	if from == to:
+		return _axis_gap(from - centre, half).length_squared() <= reach * reach
+	if half == 0.0:
+		var point := Geometry3D.get_closest_point_to_segment(centre, from, to)
+		return point.distance_squared_to(centre) <= reach * reach
+	var axis := Vector3.UP * half
+	var points := Geometry3D.get_closest_points_between_segments(from, to, centre - axis, centre + axis)
+	return points[0].distance_squared_to(points[1]) <= reach * reach
+
+
+## Vector from the closest point of the upright axis to a local point.
+func _axis_gap(point: Vector3, half: float) -> Vector3:
+	point.y -= clampf(point.y, -half, half)
+	return point
+
+
+## Vector from the closest point on the solid cylinder to a local point.
+func _cylinder_gap(point: Vector3, radius: float, half: float) -> Vector3:
+	var flank := Vector2(point.x, point.z)
+	var gap := flank - flank.limit_length(radius)
+	return Vector3(gap.x, point.y - clampf(point.y, -half, half), gap.y)
+
+
+func _cylinder_segment(start: Vector3, end: Vector3, radius: float, half: float, thickness: float) -> bool:
+	var extent := half + thickness
+	if minf(start.y, end.y) > extent or maxf(start.y, end.y) < -extent:
+		return false
+	var travel := end - start
+	var lo := 0.0
+	var hi := 1.0
+	if travel.y != 0.0:
+		var a := (-extent - start.y) / travel.y
+		var b := (extent - start.y) / travel.y
+		lo = maxf(lo, minf(a, b))
+		hi = minf(hi, maxf(a, b))
+	# Closest side approach within the face heights (plus the sweep radius).
+	var lateral := Vector2(travel.x, travel.z)
+	var t := lo
+	if lateral.length_squared() > 0.0:
+		t = clampf(-Vector2(start.x, start.z).dot(lateral) / lateral.length_squared(), lo, hi)
+	elif travel.y != 0.0:
+		t = clampf(-start.y / travel.y, lo, hi)
+	var gap := _cylinder_gap(start + travel * t, radius, half)
+	var limit := thickness * thickness
+	if gap.length_squared() <= limit:
+		return true
+	if thickness == 0.0 or travel.y == 0.0 or Vector2(gap.x, gap.z).length_squared() > limit:
+		return false
+	# Only a thick sweep skimming the rim remains. Squared distance to the
+	# solid is convex; gap.dot(travel) gives the sign of its derivative.
+	for step in 24:
+		if gap.dot(travel) > 0.0:
+			hi = t
+		else:
+			lo = t
+		t = (lo + hi) * 0.5
+		gap = _cylinder_gap(start + travel * t, radius, half)
+		if gap.length_squared() <= limit:
+			return true
+	return false
+
+
+## Radial skill or blast against a historical hurtbox.
 func sphere_hits(instance_id: int, tick: int, centre: Vector3, radius: float) -> bool:
 	var frame := frame_for(tick)
 	if frame.is_empty():
@@ -189,9 +257,15 @@ func sphere_hits(instance_id: int, tick: int, centre: Vector3, radius: float) ->
 func sphere_hits_row(frame: Dictionary, row: int, centre: Vector3, radius: float) -> bool:
 	tests += 1
 	var origin: Vector3 = frame.pos[row] + frame.offset[row]
-	var axis := Vector3.UP * float(frame.axis[row])
-	var point := Geometry3D.get_closest_point_to_segment(centre,origin-axis,origin+axis)
-	var hit := point.distance_to(centre) <= float(frame.radius[row]) + radius
+	var local := centre - origin
+	var half := float(frame.axis[row])
+	var body_radius := float(frame.radius[row])
+	var hit: bool
+	if frame.flat[row]:
+		hit = _cylinder_gap(local, body_radius, half).length_squared() <= radius * radius
+	else:
+		var reach := body_radius + radius
+		hit = _axis_gap(local, half).length_squared() <= reach * reach
 	if hit:
 		accepts += 1
 	return hit
@@ -201,14 +275,13 @@ func sphere_hits_row(frame: Dictionary, row: int, centre: Vector3, radius: float
 ## Used only to refuse contacts the client never had; a body with no recorded
 ## history is always allowed.
 func refuses(instance_id: int, tick: int, from: Vector3, to: Vector3, thickness: float) -> bool:
-	var capsule := capsule_at(instance_id,tick)
-	if capsule.is_empty():
+	var frame := frame_for(tick)
+	if frame.is_empty():
 		return false
-	var points := Geometry3D.get_closest_points_between_segments(from,to,capsule.a,capsule.b)
-	if points.size() != 2:
+	var row := _index_of(frame, instance_id)
+	if row < 0:
 		return false
-	var missed := points[0].distance_to(points[1]) - float(capsule.radius) - thickness
-	if missed > REJECT_MARGIN:
+	if not _touches_segment(frame, row, from, to, thickness + REJECT_MARGIN):
 		rejects += 1
 		return true
 	return false

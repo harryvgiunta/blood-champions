@@ -83,7 +83,7 @@ func say(cue: String) -> bool:
 	if chance < 1.0 and rng.randf() >= chance:
 		return false
 	var at: Variant = null
-	if not flat and is_instance_valid(body):
+	if not flat and is_instance_valid(body) and body.is_inside_tree():
 		at = body.global_position + Vector3.UP * 1.35
 	if not Voice.say(voice, cue, at):
 		return false

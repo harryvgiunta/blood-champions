@@ -1,14 +1,10 @@
 extends SceneTree
-## The town end of the one world, on real bodies: the square builds at the far end
-## of the trail, every service resolves from a point, the recruiter hires and
-## refuses at the cap, the paperdoll moves gear between one mercenary and the
-## collective pool, and the square is the game's one settlement.
+## One local character can reach the town services and manage a personal pack.
 ##
 ## The town is not a scene of its own; it is loaded here by asking the world to
 ## put the warband down at its town end, which is exactly what a
 ## resumed save does.
 
-const State = preload("res://scripts/player_state.gd")
 const VoiceLibrary = preload("res://scripts/audio/voice_library.gd")
 
 const TEST_SAVE := "user://town_hub_state.json"
@@ -58,8 +54,7 @@ func run() -> void:
 	await create_timer(0.6).timeout
 
 	check_square()
-	await check_stash()
-	await check_recruiter()
+	await check_inventory()
 
 	if game != null and is_instance_valid(game):
 		game.queue_free()
@@ -74,13 +69,9 @@ func run() -> void:
 
 func check_square() -> void:
 	check(game.start_area == "town", "the world put the warband down at the town end (%s)" % game.start_area)
-	check(warband.roster.count() == warband.STARTING_BAND.size(),
-		"the hub seeds the starting band (%d)" % warband.roster.count())
-	check(game.bodies.size() == warband.STARTING_BAND.size(),
-		"one body stands in the square (%d)" % game.bodies.size())
-	check(game.bodies.size() <= warband.deployment_cap,
-		"the square fields no more than the cap (%d)" % game.bodies.size())
-	var actor = game.controller.active_body(1)
+	check(warband.roster.count() == 1 and game.bodies.size() == 1,
+		"a solo visit fields exactly one human character")
+	var actor = game.controller.body_for_peer(1)
 	check(actor != null and is_instance_valid(actor), "the player is inside a body")
 	if actor != null and is_instance_valid(actor):
 		check(bool(actor.get("alive")) and not bool(actor.get("downed")),
@@ -88,15 +79,16 @@ func check_square() -> void:
 		check(actor.global_position.distance_to(game.town.global_position) < 8.0,
 			"the body starts in the square (%.1f m from the fire)"
 			% actor.global_position.distance_to(game.town.global_position))
-	var merc_id: int = game.controller.merc_for_peer(1)
-	check(merc_id > 0 and warband.souls.occupied_by(merc_id) == 1,
-		"the router says peer one holds that body")
-	check(game.hud != null and game.screen != null and game.paperdoll != null,
-		"the HUD and both panels exist")
+	var player_id: int = game.controller.player_for_peer(1)
+	check(player_id > 0 and game.controller.player_of(actor) == player_id,
+		"the host controls its own character")
+	check(game.hud != null and game.paperdoll != null, "the HUD and character sheet exist")
 
 	# The services are the merged objects, not town-local copies.
-	check(is_instance_valid(game.stash_chest), "the stash chest stands in the square")
-	check(is_instance_valid(game.recruiter_desk), "the recruiter desk stands in the square")
+	check(game.town.service_at(game.town.to_global(Vector3(-8, 0, 4))).is_empty(),
+		"the former chest plot no longer offers a service")
+	check(game.town.service_at(game.town.to_global(Vector3(-8, 0, -6))).is_empty(),
+		"the former hiring plot has no interaction")
 	check(is_instance_valid(game.signpost), "the signpost stands in the square")
 	check(game.service_point("altar") == Vector3.ZERO, "the annoint altar is not in this game")
 	check(game.fire_light is OmniLight3D and game.fire_light.light_energy > 0.0,
@@ -105,8 +97,7 @@ func check_square() -> void:
 
 	# Point resolution: every ring names one service each, and the fire names
 	# none of them.
-	for service in ["stash", "recruiter", "quartermaster",
-			"armory_book", "roguelite_portal"]:
+	for service in ["quartermaster", "armory_item:bow_long", "roguelite_portal"]:
 		var point: Vector3 = game.service_point(service)
 		var named: String = game.service_at(point)
 		check(named == service, "the %s ring resolves to itself (got '%s')" % [service, named])
@@ -123,189 +114,18 @@ func check_square() -> void:
 	for service in game.town.VENDOR_SERVICES:
 		check(game.town.KEEPER_VOICES.has(service), "the %s stall has no keeper voice" % service)
 
-# --- stash and paperdoll ---------------------------------------------------
-
-func check_stash() -> void:
-	var actor = game.controller.active_body(1)
-	var point: Vector3 = game.service_point("stash")
-	actor.global_position = point + Vector3(0.0, 0.1, 1.4)
-	await create_timer(0.25).timeout
-	check(game.interact_at(1, point) == "stash", "G at the chest names the stash")
-	check(game.paperdoll.is_open(), "the shared stash opens the paperdoll")
-	check(game.paperdoll.selected_merc == game.controller.merc_for_peer(1),
-		"the paperdoll opens on the body the soul is inside")
-	if not game.paperdoll.is_open():
-		return
-
-	var merc_id: int = game.paperdoll.selected_merc
-	var worn_main := str(warband.roster.equipped_of(merc_id).get("main", ""))
-	# The town hands over no spares any more, so the piece this check presses is
-	# one it puts in the pool itself: a free one-hander, offered by the gear page's
-	# own slot menu and worn through `Warband.equip_merc`. This measures the panel
-	# and not the roster - and it also proves the square starts with an empty
-	# stash, which is the rule the list of seeds used to break.
-	check(warband.stash.pooled_total() == 0,
-		"the town stocks no spares: a fresh stash is empty (%d pieces)"
-		% warband.stash.pooled_total())
-	# Seven worn rows and not one of them a neck or a ring: the page draws the
-	# vellum from the slot vocabulary, so this is the panel's own count.
-	var slot_ids: Array = []
-	for row in game.paperdoll.slot_rows.values():
-		slot_ids.append(str((row as Dictionary)["id"]))
-	check(slot_ids.size() == 7, "the paperdoll draws seven worn slots, got %s" % str(slot_ids))
-	for gone in ["neck", "ring1", "ring2"]:
-		check(not slot_ids.has(gone), "the page has no %s slot" % gone)
-	warband.stash.add("sword_short", 1)
-	game.paperdoll.refresh()
+func check_inventory() -> void:
+	var player_id: int = game.controller.player_for_peer(1)
+	var original: String = warband.practice_weapon_of(player_id)
+	check(not warband.grant_gear(player_id, "sword_short").ok, "town does not accept a physical gear receipt")
+	var key := InputEventKey.new()
+	key.keycode = KEY_I
+	key.pressed = true
+	game._unhandled_input(key)
 	await process_frame
-	game.paperdoll.open_page("gear")
-	game.paperdoll._on_slot_pressed("main")
-	var swap_id := ""
-	var swap_button: Button = null
-	for child in game.paperdoll._menu_rows.get_children():
-		var item_id := str(child.get_meta("item_id", ""))
-		if item_id.is_empty() or item_id == worn_main:
-			continue
-		if str(State.ITEMS.get(item_id, {}).get("category", "")) == "1h":
-			swap_id = item_id
-			swap_button = child
-			break
-	check(swap_button != null, "a free one-hander waits in the collective stash")
-	if swap_button == null:
-		return
-	var swap_pool: int = warband.stash.pooled_count(swap_id)
-	var worn_pool: int = warband.stash.pooled_count(worn_main)
-	swap_button.pressed.emit()
-	var now_main := str(warband.roster.equipped_of(merc_id).get("main", ""))
-	check(now_main == swap_id, "the paperdoll wears the stashed piece (%s)" % now_main)
-	check(warband.stash.pooled_count(swap_id) == swap_pool - 1,
-		"the equipped copy leaves the pool (%d -> %d)" % [swap_pool, warband.stash.pooled_count(swap_id)])
-	# A campaign's first body walks in naked, so its first piece displaces
-	# nothing: the pool only grows a row when a hand had something to give back.
-	if not worn_main.is_empty():
-		check(warband.stash.pooled_count(worn_main) == worn_pool + 1,
-			"the displaced main hand returns to the pool")
+	var sheet = game.paperdoll
+	check(sheet.is_open() and sheet.selected_player == player_id, "I opens this player's inventory at the fire")
+	check(sheet.pack_rows.is_empty() and warband.pack_of(player_id).counts().is_empty(), "the town sheet contains no field gear")
+	check(not game.inventory_action("drop", "worn", "main", original).ok and warband.practice_weapon_of(player_id) == original,
+		"practice equipment cannot be released onto town ground")
 
-# --- recruiter -------------------------------------------------------------
-
-func check_recruiter() -> void:
-	var point: Vector3 = game.service_point("recruiter")
-	game.controller.active_body(1).global_position = point + Vector3(1.4, 0.1, 1.2)
-	await create_timer(0.25).timeout
-	check(game.interact_at(1, point) == "recruiter", "G at the desk names the recruiter")
-	check(game.screen.is_open(), "the recruiter desk opens the warband screen")
-	check(game.screen.status_text().to_lower().contains("hire"),
-		"the desk tells the player to hire there")
-	if not game.screen.is_open():
-		return
-
-	# A campaign opens with one body, so the field is filled to the cap here -
-	# sworn in the books rather than hired at the desk, because the desk is a
-	# replacement line, not a recruiting one.
-	var oathbound: int = warband.deployment_cap - warband.roster.count()
-	for index in maxi(0, oathbound):
-		warband.add_mercenary("Oathbound %d" % (index + 1))
-	await physics_frame
-	await physics_frame
-	check(warband.roster.count() == warband.deployment_cap,
-		"the square's band stands at the cap (%d of %d)"
-		% [warband.roster.count(), warband.deployment_cap])
-	var cap_count: int = warband.roster.count()
-	var cap_gold: int = warband.gold()
-	game.screen.refresh()
-	var cap_button: Button = null
-	for button in game.screen.hire_buttons:
-		if not button.disabled:
-			cap_button = button
-			break
-	check(cap_button != null, "the board keeps a pressable row at the cap")
-	if cap_button != null:
-		cap_button.pressed.emit()
-	check(warband.roster.count() == cap_count, "the recruiter refuses at the cap")
-	check(warband.gold() == cap_gold, "a refused hire costs nothing")
-
-	# A place opens when a body is reaped, and only then does the desk swear one.
-	var soul_merc: int = game.controller.merc_for_peer(1)
-	var fallen := -1
-	for merc_id in warband.roster.ids():
-		if merc_id != soul_merc:
-			fallen = merc_id
-			break
-	var fallen_body = game.controller.body_of(fallen)
-	check(fallen_body != null, "a squadmate stands to fall")
-	if fallen_body == null:
-		return
-	fallen_body._die(0)
-	# The world mirrors a body's death into the books on its own roster clock.
-	await create_timer(0.8).timeout
-	check(not warband.roster.has(fallen), "the fallen leave the books and free a place")
-	check(warband.field_room() == 1, "and the field has a place again (%d)" % warband.field_room())
-
-	var count_before: int = warband.roster.count()
-	var gold_before: int = warband.gold()
-	var cost: int = warband.hire_cost()
-	game.screen.refresh()
-	var hire_button: Button = null
-	for button in game.screen.hire_buttons:
-		if not button.disabled:
-			hire_button = button
-			break
-	check(hire_button != null, "the recruiter board offers an affordably-named hire")
-	if hire_button == null:
-		return
-	hire_button.pressed.emit()
-	check(warband.roster.count() == count_before + 1,
-		"hiring at the desk adds a body (%d -> %d)" % [count_before, warband.roster.count()])
-	check(warband.gold() == gold_before - cost,
-		"hiring spends exactly the hire cost (%d -> %d, cost %d)"
-			% [gold_before, warband.gold(), cost])
-	check(cost == 0, "an oath sworn under the cap is free (cost %d)" % cost)
-	# An oath is a body in the square, not a name on a list: under the cap the
-	# hire takes a place on the field and stands up beside the band.
-	var hired_ids: Array[int] = warband.roster.ids()
-	var hired_id: int = hired_ids[hired_ids.size() - 1]
-	check(not warband.roster.is_reserve(hired_id), "a hire under the cap takes a place on the field")
-	await physics_frame
-	await physics_frame
-	var hired_body = game.controller.body_of(hired_id)
-	check(hired_body != null and is_instance_valid(hired_body),
-		"the hire stands up as a body in the world")
-	if hired_body != null and is_instance_valid(hired_body):
-		check(game.town.in_square(hired_body), "in the square (%s)" % str(hired_body.global_position))
-		check(game.bodies.has(hired_body), "and the world fields him with the rest of the band")
-
-	# The cap is the field. Every sworn name now stands in the square; one more,
-	# sworn past it (a soldier cut out of a cage), waits in the reserve with no
-	# body - until a place opens while the band is in the town.
-	await physics_frame
-	await physics_frame
-	var standing := 0
-	for merc_id in warband.roster.ids():
-		if game.controller.body_of(merc_id) != null:
-			standing += 1
-	check(standing == warband.deployment_cap,
-		"a full field is a body for every place (%d of %d)" % [standing, warband.deployment_cap])
-	var waiting_id: int = warband.add_mercenary("Reserve")
-	check(warband.roster.is_reserve(waiting_id), "a name sworn past a full field waits in the reserve")
-	await physics_frame
-	await physics_frame
-	check(game.controller.body_of(waiting_id) == null, "and has no body on the field")
-	var soul_again: int = game.controller.merc_for_peer(1)
-	var last_fallen := -1
-	for merc_id in warband.roster.ids():
-		if merc_id != soul_again and merc_id != waiting_id:
-			last_fallen = merc_id
-			break
-	var last_body = game.controller.body_of(last_fallen)
-	check(last_body != null, "and another squadmate stands to fall")
-	if last_body == null:
-		return
-	last_body._die(0)
-	await create_timer(0.8).timeout
-	check(not warband.roster.has(last_fallen), "the second fallen frees a place too")
-	check(not warband.roster.is_reserve(waiting_id), "in the square, the reserve takes the place")
-	var called_up = game.controller.body_of(waiting_id)
-	check(called_up != null and is_instance_valid(called_up), "and stands up as a body")
-	if called_up != null and is_instance_valid(called_up):
-		check(game.town.in_square(called_up), "by the town's fire (%s)" % str(called_up.global_position))
-	game.screen.close()

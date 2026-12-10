@@ -131,7 +131,7 @@ static func nearest_carrier(body: Dictionary, at_world: Vector3) -> Dictionary:
 ## incoming line against the *posed* garment profiles and seat the point in the
 ## first substantial chord. A shot through the daylight between bent limbs may
 ## still pay the capsule hit, but leaves no arrow hanging there. All distances
-## in the clipping interval are world metres, even on a scaled mercenary.
+## in the clipping interval are world metres, even on a scaled rig.
 static func shaft_seat(rig: Node3D, at: Vector3, incoming: Vector3) -> Dictionary:
 	var body := body_for(rig)
 	var sk := body.get("skeleton") as Skeleton3D

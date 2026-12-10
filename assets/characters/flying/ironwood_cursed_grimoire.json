@@ -1,0 +1,296 @@
+{
+  "asset": "ironwood_cursed_grimoire.glb",
+  "mob": "cursed_grimoire",
+  "display": "Cursed Grimoire",
+  "skeleton": "GrimoireArmature/Skeleton3D",
+  "bone_count": 27,
+  "bone_names": [
+    "root",
+    "pelvis",
+    "spine",
+    "cover_front",
+    "head",
+    "jaw",
+    "cover_back",
+    "page_0",
+    "page_1",
+    "page_2",
+    "page_3",
+    "page_4",
+    "page_5",
+    "wing_arm_l",
+    "wing_hand_l",
+    "finger_0_l",
+    "finger_1_l",
+    "finger_2_l",
+    "finger_3_l",
+    "thumb_l",
+    "wing_arm_r",
+    "wing_hand_r",
+    "finger_0_r",
+    "finger_1_r",
+    "finger_2_r",
+    "finger_3_r",
+    "thumb_r"
+  ],
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "authoring_forward": [
+    0,
+    1,
+    0
+  ],
+  "authoring_up": [
+    0,
+    0,
+    1
+  ],
+  "rest_bounds_min": [
+    -1.401126503944397,
+    0.030000001192092896,
+    -0.2914646565914154
+  ],
+  "rest_bounds_max": [
+    1.401126503944397,
+    1.1309459209442139,
+    0.20600000023841858
+  ],
+  "animated_bounds_m": {
+    "min": [
+      -1.4445912837982178,
+      -0.25807130336761475,
+      -0.7031459808349609
+    ],
+    "max": [
+      1.4432423114776611,
+      1.6621984243392944,
+      0.4128245413303375
+    ]
+  },
+  "rest_head_position": [
+    0,
+    0.61,
+    -0.17
+  ],
+  "mesh_triangles": 27888,
+  "mesh_vertices": 21575,
+  "mesh_count": 1,
+  "surface_count": 9,
+  "max_skin_influences": 4,
+  "materials": [
+    "Flying_Leather",
+    "Flying_Iron",
+    "Flying_Pages",
+    "Flying_Furnace",
+    "Flying_Mouth",
+    "Flying_Rune",
+    "Flying_Ivory",
+    "Flying_Membrane",
+    "Flying_Vein"
+  ],
+  "embedded_images": 30,
+  "material_maps": [
+    {
+      "name": "Flying_Leather",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 1
+      },
+      "metallic_roughness": {
+        "index": 2
+      },
+      "normal": {
+        "index": 0
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Iron",
+      "atlas_size": 512,
+      "base_color": {
+        "index": 4
+      },
+      "metallic_roughness": {
+        "index": 5
+      },
+      "normal": {
+        "index": 3
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Pages",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 7
+      },
+      "metallic_roughness": {
+        "index": 8
+      },
+      "normal": {
+        "index": 6
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Furnace",
+      "atlas_size": 512,
+      "base_color": {
+        "index": 11
+      },
+      "metallic_roughness": {
+        "index": 12
+      },
+      "normal": {
+        "index": 10
+      },
+      "emission": {
+        "index": 9
+      },
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Mouth",
+      "atlas_size": 256,
+      "base_color": {
+        "index": 14
+      },
+      "metallic_roughness": {
+        "index": 15
+      },
+      "normal": {
+        "index": 13
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Rune",
+      "atlas_size": 256,
+      "base_color": {
+        "index": 18
+      },
+      "metallic_roughness": {
+        "index": 19
+      },
+      "normal": {
+        "index": 17
+      },
+      "emission": {
+        "index": 16
+      },
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Ivory",
+      "atlas_size": 512,
+      "base_color": {
+        "index": 21
+      },
+      "metallic_roughness": {
+        "index": 22
+      },
+      "normal": {
+        "index": 20
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Membrane",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 24
+      },
+      "metallic_roughness": {
+        "index": 25
+      },
+      "normal": {
+        "index": 23
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Vein",
+      "atlas_size": 512,
+      "base_color": {
+        "index": 28
+      },
+      "metallic_roughness": {
+        "index": 29
+      },
+      "normal": {
+        "index": 27
+      },
+      "emission": {
+        "index": 26
+      },
+      "double_sided": true
+    }
+  ],
+  "texture_convention": "Embedded PNG; pigment sRGB, OpenGL tangent normal and roughness linear; 12-pixel dilated islands; no baked lighting or AO.",
+  "uv_map": "UVMap",
+  "animations": {
+    "Grimoire_Idle": 1.6,
+    "Grimoire_Walk": 1,
+    "Grimoire_Run": 0.6,
+    "Grimoire_Attack": 1.2,
+    "Grimoire_Hit": 0.35,
+    "Grimoire_Death": 0.8
+  },
+  "clips": {
+    "idle": {
+      "name": "Grimoire_Idle",
+      "duration": 1.6,
+      "loop": true
+    },
+    "walk": {
+      "name": "Grimoire_Walk",
+      "duration": 1,
+      "loop": true
+    },
+    "run": {
+      "name": "Grimoire_Run",
+      "duration": 0.6,
+      "loop": true
+    },
+    "attack": {
+      "name": "Grimoire_Attack",
+      "duration": 1.2,
+      "loop": false,
+      "impact": 0.5,
+      "release": 0.5
+    },
+    "hit": {
+      "name": "Grimoire_Hit",
+      "duration": 0.35,
+      "loop": false
+    },
+    "death": {
+      "name": "Grimoire_Death",
+      "duration": 0.8,
+      "loop": false
+    }
+  },
+  "authoring_fps": 60,
+  "root_translation_drift": 0.0,
+  "flight": "Walk/Run are slow/fast in-place flight. Physics owns altitude; no root translation. Boss shares this mesh with visual-only scale and explicit collision resizing.",
+  "source": "Original geometry, procedural pigment and authored skeletal motion. No third-party assets or redistributed reference images. Shared atlas machinery: tools/prepare_forest_mobs.py.",
+  "license": "CC-BY-NC-SA-4.0",
+  "authoring_tool": "5.1.2",
+  "seed": 20261210,
+  "reproducer": "python tools/build_flying_mobs.py cursed_grimoire"
+}

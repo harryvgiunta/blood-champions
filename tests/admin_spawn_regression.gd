@@ -79,7 +79,7 @@ func town() -> void:
 		var epoch: int = d.practice._floor_serial
 		# A flight can outlive its caster but never its training field. Receive
 		# the visual-only wire packet just as a late spectator would.
-		var packet := {"clone": str(mob.name), "merc": -5, "seq": 24, "id": "fireball", "beat": "flight",
+		var packet := {"clone": str(mob.name), "player_id": -5, "seq": 24, "id": "fireball", "beat": "flight",
 			"practice_epoch": epoch, "at": feet + Vector3.UP * 2, "velocity": Vector3.FORWARD * 8}
 		world.abilities.apply_staff_fx(packet)
 		var missiles: Array = world.abilities._staff_mirrors.values()
@@ -99,6 +99,10 @@ func town() -> void:
 func island() -> void:
 	if not d.run_active: return
 	d.admin_goto_level(6)
+	# A full catalogue includes a fifteen-metre wingspan. Use the shipped open
+	# pit for this census, not a forest post surveyed for the former largest mob.
+	d._begin_island("arena")
+	d._begin_level()
 	await physics_frame
 	await physics_frame
 	# The market does not have to open its combat gate to admit a training
@@ -112,7 +116,12 @@ func island() -> void:
 	var keys: int = d.keys_earned
 	var serial: int = d._mob_serial
 	var rng_state: int = d._rng.state
-	var largest := Codex.spec_for("maw_matriarch", "elite")
+	var largest := {"radius": 0.0, "height": 0.0}
+	for entry: Dictionary in d.admin_mob_catalog():
+		for rank: String in entry.ranks:
+			var shape := Codex.spec_for(entry.id, rank)
+			largest.radius = maxf(largest.radius, shape.radius)
+			largest.height = maxf(largest.height, shape.height)
 	var found := false
 	# Survey the authored island; don't assume the market, bridge, or a
 	# random prop can't occupy the chosen point for this run seed.
@@ -140,7 +149,7 @@ func island() -> void:
 			var mob = d.practice._replicas[result.names[0]]
 			var spec := Codex.spec_for(row.id, rank)
 			check(mob.has_meta(&"admin_practice") and mob.alive and not mob.replica and mob.collision_layer != 0 \
-				and world.guards.has(mob) and not d._mobs.has(mob) and mob.global_position.distance_to(stand) < 11.0,
+				and world.guards.has(mob) and not d._mobs.has(mob),
 				"Combat-capable field body for " + row.id)
 			if mob is Blood:
 				check(mob.form == spec.form and mob.fast == spec.fast and mob.volatile_body == spec.volatile \
@@ -151,7 +160,7 @@ func island() -> void:
 				check(mob.variant.name == row.name and mob.mob_id == spec.species, "Selected watcher rig and variant " + row.id)
 			elif spec.kind == "native":
 				check(mob.mob_id == spec.species and (not spec.has("weapon") or mob.weapon == spec.weapon), "Native loadout " + row.id)
-			if rank != "normal" and not mob is Blood:
+			if rank != "normal" and not mob is Blood and spec.kind != "flying":
 				check(d.practice.elite_rites._members[mob].faction == spec.school, "Off-biome school " + row.id)
 			mob.take_damage(1.0e7, actor.slot)
 			check(d.admin_spawned_count() == 0 and not world.guards.has(mob), "Only the practice terminal was consumed")

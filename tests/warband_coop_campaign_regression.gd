@@ -1,25 +1,10 @@
 extends SceneTree
-## Two real processes play one campaign from one warband: the host opens its own
-## world with `GameFlow.host_campaign()`, a guest child joins it with
-## `join_campaign()`, and everything the shared pool promises has to hold.
-##
-## Nothing is built by hand. The host writes a warband save holding a two-body
-## squad on the trail bookmark and opens it; the guest has a campaign of its own
-## on disk (one mercenary called Own Man) and must get it back untouched when the
-## session ends. The guest is sent the host's warband, fields the host's bodies,
-## and is seated by the host in the first free one.
-##
-## Then the rule the whole mode hangs on: with one body left, the soul already
-## inside it keeps it and the other soul watches it. The guest's body is finished,
-## the host keeps its own, the guest's panel says who it is watching, and a body
-## that comes free afterwards goes to the soul that had been waiting.
-##
-## The host leg runs by default; the guest is the same script started with
-## `-- --coop-client <port> <savepath>`.
+## Two real ENet processes play one host-owned campaign. Gear, run rewards,
+## damage, teammate revival and spectators must agree across a lossy link;
+## leaving the host's world must restore the guest's private campaign.
 
 const WORLD_SCENE := "res://scenes/warband_world.tscn"
 const RewardAim = preload("res://tools/reward_aim_driver.gd")
-const DollScript = preload("res://scripts/warband/warband_paperdoll.gd")
 const Watcher = preload("res://scripts/warband/cage_watcher.gd")
 const DUMMY_NAME := "CoopDummy"
 const State = preload("res://scripts/player_state.gd")
@@ -28,10 +13,6 @@ const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Skills = preload("res://scripts/ability_rules.gd")
 const REPORT_NAME := "CoopReport"
 const TRAIL_POINT := Vector3(6.0, 0.0, -90.0)
-## The two bodies the host's save stands on the trail.
-const SQUAD_NAMES := ["Aldous", "Brine"]
-## The body a third mercenary brings onto the field while the guest waits for one.
-const LATE_NAME := "Bren"
 ## Whole-run budget: two real world builds and a handful of waits.
 const WATCHDOG_SECONDS := 55.0
 
@@ -179,22 +160,16 @@ func _host_run() -> void:
 	warband.reset_state()
 	flow.active = false
 
-	for merc_name in SQUAD_NAMES:
-		var merc_id: int = warband.add_mercenary(str(merc_name))
-		var equipped: Dictionary = warband.roster.equip(merc_id, "main", "sword_short")
-		check(bool(equipped.get("ok", false)),
-			"Mercenary %s takes its shortsword" % str(merc_name))
-	# A spare on the shelf: the guest's own press is what has to wear it. And one
-	# warden's ichor beside it: the guest's press at the altar spends the pool the
-	# whole party shares.
-	warband.stash.add("sword_arming", 1)
-	warband.stash.add("ichor_vial", 1)
+	var host_id: int = warband.ensure_host_player()
+	warband.enter_field(host_id)
+	# A disconnected player's saved record must not stand up as an AI body.
+	warband.enlist_player("Away")
+	warband.grant_gear(host_id, "ichor_vial")
 	warband.save_checkpoint("trail_start", "trail", TRAIL_POINT, "COOP")
 	check(warband.has_checkpoint(), "The host's save holds the trail bookmark")
 	check(FileAccess.file_exists(host_save), "The host save was written")
 	var host_roster: Array[int] = warband.roster.ids()
-	check(host_roster.size() == SQUAD_NAMES.size(), "The save holds the two-body squad (%d)"
-		% host_roster.size())
+	check(host_roster.size() == 2, "The save contains a host and a disconnected player")
 
 	# The whole session runs over a link that is not instantaneous. Localhost is
 	# the one link on which prediction, interpolation and the hitbox rewind can
@@ -233,8 +208,7 @@ func _host_run() -> void:
 	check(str(world.get("start_area")) == "checkpoint",
 		"The host opens on the saved bookmark (%s)" % str(world.get("start_area")))
 	var host_bodies: Array = world.get("bodies") if world.get("bodies") is Array else []
-	check(host_bodies.size() == SQUAD_NAMES.size(),
-		"The host fields the saved squad (%d)" % host_bodies.size())
+	check(host_bodies.size() == 1, "Only the host stands in the world before the guest joins")
 	check(flow.session.world == world, "The session is attached to the campaign world")
 	check(flow.session.shared_warband, "The campaign session shares one warband")
 	before_guest_join.emit()
@@ -271,6 +245,13 @@ func _host_run() -> void:
 		return
 	required_peer = guest_peer
 	flow.session.peer_left.connect(_on_peer_left)
+	if not await _wait_until(func(): return world.controller.player_for_peer(guest_peer) > 0, 10.0):
+		check(false, "The guest never received a campaign character")
+		await _host_done()
+		return
+	var joining_id: int = world.controller.player_for_peer(guest_peer)
+	if not world.roguelite.is_running() and not warband.is_in_town(joining_id):
+		warband.grant_gear(joining_id, "sword_arming", 2)
 	await _play_with_guest(guest_peer, host_roster)
 	if required_peer != 0 and failures == 0:
 		check(false, "The campaign stopped before the guest's expected departure")
@@ -283,64 +264,35 @@ func _on_peer_left(peer: int) -> void:
 
 func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 
-	# --- one pool between them ---------------------------------------------
+	# Each seated peer owns a different persistent character and pack.
 	var seated := await _wait_until(
 		func(): return int(flow.session.ownership().get(guest_peer, 0)) > 0, 30.0)
 	check(seated, "HOST GAME seats the guest in a body")
 	if not seated:
 		return
-	var guest_merc := int(flow.session.ownership().get(guest_peer, -1))
-	check(guest_merc > 0, "HOST GAME seats the guest in a body (%d)" % guest_merc)
-	check(not host_roster.has(guest_merc),
-		"and it is not one of the host's mercenaries (%s of %s)" % [
-			str(guest_merc), str(host_roster)])
-	check(warband.roster.is_player(guest_merc),
-		"it is the guest's own character")
-	check(warband.roster.name_of(guest_merc) == "Guest",
-		"named after the player who joined (%s)" % warband.roster.name_of(guest_merc))
-	check(not warband.roster.is_reserve(guest_merc),
-		"and on the field whatever the band's cap says")
-	check(warband.band_field_count() == SQUAD_NAMES.size(),
-		"the recruiter's oath count is untouched (%d)" % warband.band_field_count())
-	check(str(warband.roster.equipped_of(guest_merc).get("main", "")) == warband.STARTING_RANGED,
-		"their hands hold the pair a new game opens with (%s)" % str(
-			warband.roster.equipped_of(guest_merc).get("main", "")))
+	var guest_character := int(flow.session.ownership().get(guest_peer, -1))
+	check(guest_character > 0, "HOST GAME seats the guest in a body (%d)" % guest_character)
+	check(not host_roster.has(guest_character),
+		"and it is a different character from the host (%s of %s)" % [
+			str(guest_character), str(host_roster)])
+	check(world.bodies.size() == 2, "Two connected people field exactly two bodies")
+	check(warband.roster.name_of(guest_character) == "Guest",
+		"named after the player who joined (%s)" % warband.roster.name_of(guest_character))
 	check(int(flow.session.ownership().get(1, 0)) > 0
-		and int(flow.session.ownership().get(1, 0)) != guest_merc,
+		and int(flow.session.ownership().get(1, 0)) != guest_character,
 		"The host keeps a body of its own")
-	var host_merc := int(flow.session.ownership().get(1, -1))
+	var host_character := int(flow.session.ownership().get(1, -1))
 	check(flow.session.controller.body_for_peer(guest_peer) != null,
 		"The host's field holds the guest's body")
 
-	# The host's map is one reliable RPC in front of the guest's own controller:
-	# wait until the seat has actually landed there before asking that soul to
-	# press a key, or the press is made by a spectator with no body.
-	report.probe.rpc_id(guest_peer, "seat")
 	var guest_ready := await _wait_until(func(): return reports.has("seat") \
 		and bool((reports["seat"] as Dictionary).get("own_body", false)), 10.0)
 	check(guest_ready, "The guest's own world seats it in the body the host gave it")
 	if not guest_ready:
 		return
 
-	# --- the recruiter's board is the host's -------------------------------
-	# A guest plays a lent warband: the board closes on its own page, and the verb
-	# behind it refuses even if something presses it.
-	check(bool(warband.lent) == false and bool(flow.session.shared_warband),
-		"the campaign session shares one warband")
-	report.probe.rpc_id(guest_peer, "recruiter")
-	var board := await _wait_until(func(): return reports.has("recruiter"), 10.0)
-	if peer_lost:
-		return
-	check(board, "The guest answers for the recruiter's board")
-	if board:
-		var view: Dictionary = reports["recruiter"]
-		check(bool(view.get("hides_hires", false)),
-			"and its hire rows are closed to a guest")
-		check(not bool(view.get("hired", true)),
-			"a hire asked for anyway is refused (%s)" % str(view.get("message", "")))
-
 	# --- the purse moves without the books ---------------------------------
-	# A kill's gold changes nothing in the roster or the stash, so it must not cost
+	# A kill's gold changes nothing in the roster or the packs, so it must not cost
 	# every guest a whole campaign reload: one number goes out on its own.
 	warband.award_gold(37)
 	await create_timer(0.4).timeout
@@ -354,53 +306,31 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 			"The guest's purse is the host's (%s vs %s)" % [
 				str((reports["purse"] as Dictionary).get("gold", -1)), str(warband.gold())])
 
-	# --- a guest's press wears gear on the host's books --------------------
-	# The character screen on a guest is the host's warband: the verb travels as a
-	# request, the host runs the same verb on its own books, and the guest sees
-	# the result when the copy comes back. The page's slot press only ever puts a
-	# piece on - there is no unequip press any more - so this is the equip request
-	# and its mirror; here the host checks that the request landed on its books.
+	# The guest explicitly selects and fits its personal spare over ENet.
 	var geared := await _wait_until(func(): return reports.has("gear"), 20.0)
 	check(geared, "The guest reports its gear press")
 	if geared:
 		var data: Dictionary = reports["gear"]
-		var geared_merc := int(data.get("merc", 0))
-		check(geared_merc == guest_merc and warband.roster.is_player(geared_merc),
+		var geared_character := int(data.get("player_id", 0))
+		check(geared_character == guest_character and world.controller.player_for_peer(guest_peer) == geared_character,
 			"The guest dressed its own character (%d of %s)" % [
-				geared_merc, str(host_roster)])
-		check(str(warband.roster.equipped_of(geared_merc).get("main", "")) == "sword_arming",
-			"and the host wore the spare on its own books (%s)"
-				% str(warband.roster.equipped_of(geared_merc).get("main", "")))
-		check(warband.stash.pooled_count("sword_arming") == 0,
-			"with the spare off the host's shelf (%d)"
-				% warband.stash.pooled_count("sword_arming"))
+				geared_character, str(host_roster)])
+		var geared_hands: Dictionary = warband.roster.equipped_of(geared_character)
+		check(geared_hands.main == "sword_arming" and geared_hands.off == "sword_arming",
+			"and the host fitted a separate spare in each of the guest's hands")
+		check(warband.pack_of(guest_character).count("sword_arming") == 0
+			and warband.pack_of(host_character).count("ichor_vial") == 1,
+			"the guest fits its own spare and cannot drop the host's carried vial")
 	else:
 		return
 
-	await _check_guest_chests(guest_peer)
-	if failures > 0:
-		return
 
 	# The rest of the test measures the wire, not the wood: a cultist that happens
-	# to stand inside its reach would stagger the body between a press and its
-	# blow, and the band's own sweep would claim the corpse and the drop before
-	# the guest's press. Replicas still snapshot; they just do not think, and the
-	# escort holds its ground.
+	# to stand inside its reach would stagger the body between a press and its blow.
+	# Replicas still snapshot, but leave the scripted encounter undisturbed.
 	for guard in world.get("guards"):
 		if is_instance_valid(guard):
 			guard.set("replica", true)
-	var squad = world.get("squad")
-	if squad != null:
-		squad.following = false
-	# The band's own unpossessed bodies keep their errands, and one of those is
-	# steel on the ground: an ally walks to a drop and takes it for the stash. The
-	# drops below are the guest's own press, so the allies stand well clear first.
-	for merc_id in warband.roster.ids():
-		if int(merc_id) == host_merc or int(merc_id) == guest_merc:
-			continue
-		var ally = flow.session.controller.body_of(int(merc_id))
-		if ally != null and is_instance_valid(ally):
-			(ally as Node3D).global_position += Vector3(0.0, 0.0, 90.0)
 
 	# --- the guest's verbs land on the host's field ------------------------
 	# A body the host alone fields stands in front of the guest. The guest
@@ -415,10 +345,9 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		"The guest's body stands before the fight")
 	if not is_instance_valid(combat_actor):
 		return
-	# Returning from the island restores the saved bodies and dresses their
-	# rigs again. Use the sword the guest actually equipped, not a host re-equip.
+	# The real guest inventory fitted this blade before taking on the watcher.
 	var steel := await _wait_until(func(): return _sword_ready(combat_actor) \
-		and warband.roster.equipped_of(guest_merc).get("main") == "sword_arming" \
+		and warband.roster.equipped_of(guest_character).get("main") == "sword_arming" \
 		and flow.session.controller.body_for_peer(guest_peer) == combat_actor, 5.0)
 	check(steel, "The guest's equipped blade is ready on the authority (%s)"
 		% str(combat_actor.rig.weapon if is_instance_valid(combat_actor) else "gone"))
@@ -446,7 +375,7 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		report.strike.rpc_id(guest_peer, feet, history.latest_tick())
 		var press_seen := await _wait_until(func(): return reports.has("strike"), 7.0)
 		var press: Dictionary = reports.get("strike", {})
-		var sent := bool(press.get("sent", false)) and int(press.get("active", -1)) == guest_merc
+		var sent := bool(press.get("sent", false)) and int(press.get("active", -1)) == guest_character
 		check(press_seen and sent, "The seated guest presses attack with the target in its sights: %s" % press)
 		if not sent:
 			return
@@ -507,6 +436,9 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		check(corpse_id > 0, "The guest's kill leaves its own body to search")
 		if corpse_id <= 0:
 			return
+		var before_guest: Dictionary = warband.pack_of(guest_character).counts()
+		var before_host: Dictionary = warband.pack_of(host_character).counts()
+		var body_items: Array = vacuum.corpse_items(corpse_id)
 		report.probe.rpc_id(guest_peer, "corpse")
 		var seen := await _wait_until(func(): return reports.has("corpse"), 10.0)
 		check(seen, "The guest's corpse screen lists the host's body")
@@ -518,6 +450,10 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		check(emptied, "The guest's take empties the host's body")
 		if not emptied or not is_instance_valid(combat_actor):
 			return
+		for id in body_items:
+			check(warband.pack_of(guest_character).count(id) == int(before_guest.get(id, 0)) + body_items.count(id),
+				"the corpse's %s went to the guest who claimed it" % id)
+		check(warband.pack_of(host_character).counts() == before_host, "the host receives none of the guest's corpse haul")
 		# And a drop on the host's ground is a drop the guest's K can take.
 		var at: Vector3 = (combat_actor as Node3D).global_position + Vector3(0.8, 0.0, 0.0)
 		drop = world.spawn_pickup("sword_short", at)
@@ -536,6 +472,10 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		check(taken, "The guest's K takes the host's drop")
 		var confirmed := await _wait_until(func(): return reports.has("drop"), 5.0)
 		check(confirmed and reports.drop.get("cleared", false), "the guest retires that exact ground copy")
+		check(warband.pack_of(guest_character).count("sword_short") == 1
+			and warband.pack_of(host_character).count("sword_short") == 0
+			and warband.roster.equipped_of(guest_character).main == "sword_arming",
+			"K stows the sword only for its actual collector without replacing worn steel")
 		# The booking happens on the host, so the guest's own looted list can only
 		# be fed from the wire: the list is how a guest reads what the warband is
 		# winning, and an empty one for a whole session is the "no loot stream"
@@ -552,7 +492,7 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 	# is picked up by the other soul's own five seconds, and never bleeds out.
 	if peer_lost:
 		return
-	var host_body = flow.session.controller.body_of(host_merc)
+	var host_body = flow.session.controller.body_of(host_character)
 	var both_seated: bool = is_instance_valid(host_body) and is_instance_valid(combat_actor) \
 		and host_body == flow.session.controller.body_for_peer(1) \
 		and combat_actor == flow.session.controller.body_for_peer(guest_peer)
@@ -562,6 +502,38 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 	var host_at: Vector3 = (host_body as Node3D).global_position
 	var guest_at: Vector3 = (combat_actor as Node3D).global_position
 	var square: Vector3 = world.town.global_position
+	host_body.teleport_to(guest_at + Vector3.RIGHT, 0.0)
+	report.probe.rpc_id(guest_peer, "handoff")
+	var handed := await _wait_until(func(): return reports.has("handoff"), 8.0)
+	check(handed and reports.handoff.get("drop_id", 0) > 0, "The guest sees its dropped spare on the ground: %s" % str(reports.get("handoff", {})))
+	if not handed or int(reports.handoff.drop_id) <= 0:
+		return
+	var transfer_id := int(reports.handoff.drop_id)
+	check(warband.pack_of(guest_character).count("sword_short") == 0 and warband.roster.equipped_of(guest_character).main == "sword_arming",
+		"a stale worn request cannot remove the equipped arming sword")
+	check(world.loot_for_peer(1, "quick", transfer_id) and not world.loot_for_peer(1, "quick", transfer_id)
+		and warband.pack_of(host_character).count("sword_short") == 1,
+		"the other player takes the guest's drop exactly once")
+	# One actual stride over the north gate clears the carrier without touching
+	# the guest's distant kit. Try to trade through the gate before the next tick.
+	var rim: Vector3 = square + Vector3.BACK * (world.town.WALL_RADIUS + 2.15)
+	host_body.teleport_to(world._grounded_post(rim) + Vector3.UP * 0.1, 0.0)
+	var outside = world.spawn_pickup("shield_kite", host_body.global_position)
+	host_body.move_and_collide(Vector3.FORWARD * 0.65)
+	check(world.town.in_square(host_body), "the host physically crosses onto town ground")
+	check(not world.inventory_action("drop", "pack", "sword_short").ok and not world.loot_for_peer(1, "quick", outside.drop_id),
+		"town refuses the stale field drop and cannot reach a piece just outside the gate")
+	check(warband.is_in_town(host_character) and warband.pack_of(host_character).counts().is_empty()
+		and warband.roster.equipped_of(guest_character).main == "sword_arming" and not warband.is_in_town(guest_character),
+		"only the character crossing the town line loses field gear")
+	report.probe.rpc_id(guest_peer, "field_isolation")
+	check(await _wait_until(func(): return reports.has("field_isolation"), 5.0) and reports.field_isolation.matched,
+		"guest mirror clears the host's pack at the gate and leaves its own field gear intact")
+	host_body.teleport_to(host_at, 0.0)
+	world.sync_field_access(host_body)
+	await _check_guest_chests(guest_peer)
+	if failures > 0:
+		return
 	(host_body as Node3D).global_position = square + Vector3(-1.0, 0.2, 2.0)
 	(combat_actor as Node3D).global_position = square + Vector3(1.0, 0.2, 2.0)
 	for _beat in 10:
@@ -607,8 +579,8 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 	# --- killing the guest's body with the last one left -------------------
 	# A blow on a downed campaign body finishes it. The soul inside is ejected,
 	# and with the host's own body the only one left standing, the guest watches.
-	var guest_actor = flow.session.controller.body_of(guest_merc)
-	var host_actor = flow.session.controller.body_of(host_merc)
+	var guest_actor = flow.session.controller.body_of(guest_character)
+	var host_actor = flow.session.controller.body_of(host_character)
 	check(guest_actor != null and is_instance_valid(guest_actor), "The guest's body stands")
 	check(host_actor != null and is_instance_valid(host_actor), "The host's body stands")
 	if guest_actor != null and is_instance_valid(guest_actor) and host_actor != null:
@@ -619,29 +591,19 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		else:
 			check(false, "The guest's body is finished (%s health, downed %s)"
 				% [str(guest_actor.get("health")), str(guest_actor.get("downed"))])
-	var ejected := await _wait_until(
-		func(): return int(flow.session.ownership().get(guest_peer, -1)) == 0, 15.0)
-	check(ejected, "The finished body's soul is let go (%s)"
-		% str(flow.session.ownership().get(guest_peer, -1)))
-	if not ejected:
-		return
-	check(int(flow.session.ownership().get(1, 0)) == host_merc,
+	check(flow.session.controller.player_for_peer(guest_peer) == guest_character, "Death does not transfer a player's character")
+	check(int(flow.session.ownership().get(1, 0)) == host_character,
 		"The soul already inside the last body keeps it")
 	check(host_actor != null and is_instance_valid(host_actor) and bool(host_actor.alive),
 		"The last body is still standing with its soul inside")
-	check(flow.session.controller.merc_for_peer(guest_peer) <= 0,
-		"The host's field no longer seats the guest")
-	check(not flow.session.controller.possessing_peers().has(guest_peer),
-		"The guest is a watcher on the host's field")
 
 	report.probe.rpc_id(guest_peer, "watch")
 	var watch_seen := await _wait_until(func(): return reports.has("watch"), 15.0)
 	check(watch_seen, "The guest reports what it is watching")
 	if watch_seen:
 		var data: Dictionary = reports["watch"]
-		check(int(data.get("own_merc", 1)) <= 0,
-			"The guest's soul is in no body (%s)" % str(data.get("own_merc")))
-		check(int(data.get("watching", -1)) == host_merc,
+		check(int(data.get("own_player", -1)) == guest_character, "The dead guest still owns the same character")
+		check(int(data.get("watching", -1)) == host_character,
 			"The guest watches the body somebody else is inside (%s)" % str(data.get("watching")))
 		check(str(data.get("watching_holder", "")) == "Host",
 			"The guest's panel names who has it (%s)" % str(data.get("watching_holder")))
@@ -652,42 +614,6 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		check(int(data.get("failures", 1)) == 0,
 			"The guest's own checks all pass (%d failed): %s"
 				% [int(data.get("failures", 1)), str(data.get("failed", []))])
-	else:
-		return
-
-	# --- a name sworn after the guest fell is the host's ally --------------
-	# The soul that waits is not owed a mercenary the recruiter hired: the new
-	# body stands up as the band's own and nobody is moved into it.
-	var late_id: int = warband.add_mercenary(LATE_NAME)
-	warband.roster.equip(late_id, "main", "sword_short")
-	check(not warband.roster.is_reserve(late_id), "The third name has a place on the field")
-	var fielded := await _wait_until(
-		func(): return flow.session.controller.body_of(late_id) != null, 5.0)
-	check(fielded, "The host's world fields the third body")
-	var host_field: Array = world.get("bodies") if world.get("bodies") is Array else []
-	check(fielded and host_field.has(flow.session.controller.body_of(late_id)),
-		"and wires it with the rest of the band")
-	check(warband.roster.has(late_id), "The warband takes a third body (%d)" % late_id)
-	for _beat in 30:
-		await physics_frame
-	if peer_lost:
-		return
-	check(int(flow.session.ownership().get(guest_peer, 0)) == 0,
-		"the waiting soul is not handed the band's new body (%s)"
-			% str(flow.session.ownership().get(guest_peer, 0)))
-	check(warband.souls.occupied_by(late_id) == 0,
-		"the new body is the squad's own (%d)" % warband.souls.occupied_by(late_id))
-	check(int(flow.session.ownership().get(1, 0)) == host_merc,
-		"The host was never moved out of its body")
-	report.probe.rpc_id(guest_peer, "late")
-	var late_seen := await _wait_until(func(): return reports.has("late"), 15.0)
-	check(late_seen, "The guest reports the field it is watching")
-	if late_seen:
-		var late: Dictionary = reports["late"]
-		check(int(late.get("own_merc", 1)) <= 0,
-			"The guest's soul is still in no body (%s)" % str(late.get("own_merc")))
-		check(bool(late.get("fields_late", false)),
-			"and its world stands the host's new body up as a replica")
 	else:
 		return
 
@@ -704,8 +630,8 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 			func(): return flow.session == null or flow.session.controller == null \
 				or flow.session.controller.body_for_peer(guest_peer) == null, 5.0)
 		check(freed, "The departed guest no longer owns a body on the host")
-		check(warband.souls.occupied_by(late_id) == 0, "The router frees the departed body")
-		check(warband.roster.has(late_id), "The host's warband keeps the body it took on")
+		check(world.bodies.size() == 1 and world.controller.body_of(guest_character) == null, "No abandoned body stands on the host")
+		check(warband.roster.has(guest_character), "The guest can reclaim its saved character on reconnect")
 		# Restoration is checked by the child after the socket is closed. A
 		# disconnect alone cannot tell the host those assertions passed.
 		var code := OS.get_process_exit_code(child_pid)
@@ -717,7 +643,7 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 
 func _sword_ready(actor) -> bool:
 	return is_instance_valid(actor) and actor.alive and not actor.downed \
-		and actor.rig.weapon in ["sword", "dual"] and actor.combat.stagger_time <= 0.0 \
+		and actor.rig.weapon == "dual" and actor.combat.stagger_time <= 0.0 \
 		and actor.combat.attack_progress >= 0.999 \
 		and actor.combat.melee_progress_for("right") >= 1.0 - 0.000001 and actor.rig.can_begin_melee("right")
 
@@ -816,11 +742,10 @@ func _check_guest_chests(peer: int) -> void:
 		check(false, "the live elite can begin its tell")
 	run.admin_kill_all()
 	run.tick(0.2)
+	check(run._owed_chests.size() == 4, "the two-player opener stands four personal rewards")
 	for tag in ["skill_chest", "mod_chest"]:
-		if tag == "mod_chest":
-			run.active_contract["chest"]["surface"] = Mods.CHEST_ATTACK
-			run.admin_stand_chests()
-		var chest := _chest_for(peer)
+		var surface: String = Mods.CHEST_ABILITY if tag == "skill_chest" else Mods.CHEST_DAMAGE
+		var chest := _chest_for(peer, surface)
 		check(chest != null, "The host deals the guest its own %s" % tag)
 		if chest == null:
 			break
@@ -831,7 +756,11 @@ func _check_guest_chests(peer: int) -> void:
 		if not is_instance_valid(actor):
 			return
 		var host_body = world.controller.active_body()
-		var observer_bar := _visible_hotbar()
+		var observer_ranks: Dictionary = host_body.roguelite.ability_levels.duplicate()
+		var ranks_before := {}
+		if tag == "skill_chest":
+			for id in offers:
+				ranks_before[id] = actor.roguelite.ability_level(id)
 		# The watching host cannot stand between the guest's shoulder and the
 		# rewards: the centre ray still respects characters and world cover.
 		var turn := _chest_approach(chest)
@@ -855,23 +784,28 @@ func _check_guest_chests(peer: int) -> void:
 		check(int(reply.get("blood_live", -1)) == 0, "no living replica survives the clear")
 		check(offers.has(picked) and bool(reply.get("applied", false)),
 			"The guest sees the reward it aimed at (%s: %s)" % [tag, reply])
-		check(_visible_hotbar() == observer_bar, "a guest reward leaves the observing host's hotbar alone")
+		check(host_body.roguelite.ability_levels == observer_ranks, "A guest's reward never upgrades the host's character")
 		var runner = run.player_of_peer(peer)
 		check(is_instance_valid(runner), "The guest still has a run player for the reward")
 		if not is_instance_valid(runner):
 			return
-		var booked: bool = warband.assigned_keys(int(runner.merc_id)).has(picked) if tag == "skill_chest" \
+		var booked: bool = int(runner.ability_levels.get(picked, 0)) == int(ranks_before.get(picked, 0)) + 1 if tag == "skill_chest" \
 			else int(runner.engine.stacks_of(picked)) == 1
-		check(booked and not run._props_by_serial.has(serial) and _chest_for(1) != null,
+		check(booked and not run._props_by_serial.has(serial) and _chest_for(1, surface) != null,
 			"The host grants the guest's pick and spends only the guest's chest")
 		check(_gate_count() == 0 and int(reply.get("gates", -1)) == 0,
 			"neither view shows exits while the host still owes a reward")
-	var last := _chest_for(1)
 	var soul = world.controller.active_body()
-	soul.global_position = last.global_position + Vector3.BACK
-	var last_serial := int(last.get_meta("serial"))
-	run._open_chest(last_serial, soul)
-	check(bool(run.choose_draft(1, last_serial, 0).ok), "the last human settles the deal")
+	for surface in [Mods.CHEST_ABILITY, Mods.CHEST_DAMAGE]:
+		var chest := _chest_for(1, surface)
+		check(chest != null and _gate_count() == 0, "the host must still claim its own " + str(surface))
+		if chest == null: return
+		soul.global_position = chest.global_position + Vector3.BACK
+		var serial := int(chest.get_meta("serial"))
+		run._open_chest(serial, soul)
+		var offers: Array = run._offers_for(serial, 1)
+		check(not offers.is_empty() and bool(run.choose_draft(1, serial, 0, str(offers[0])).ok),
+			"the host takes its own " + str(surface) + " choice")
 	report.probe.rpc_id(peer, "gates_open")
 	await _wait_until(func(): return reports.has("gates_open"), 4.0)
 	check(_gate_count() == 3 and int(reports.get("gates_open", {}).get("gates", -1)) == 3,
@@ -887,7 +821,7 @@ func _check_guest_chests(peer: int) -> void:
 				actor.global_position = run.prop_for_serial(serial).global_position + Vector3.BACK
 				run._open_chest(serial, actor)
 				if not run._offers_for(serial, owner).is_empty():
-					run.choose_draft(owner, serial, 0)
+					run.choose_draft(owner, serial, 0, str(run._offers_for(serial, owner)[0]))
 		var previous_stage: int = run.stage.get_instance_id()
 		for prop in run._props:
 			if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == "wilderness":
@@ -974,28 +908,26 @@ func _reject_off_field_pose(field: int, wrong_position: Vector3) -> void:
 	var previous_tick: int = body._last_snapshot_tick
 	var pose: Dictionary = body.snapshot()
 	pose.position = wrong_position
-	flow.session.receive_snapshot(previous_tick + 1, [[_own_merc(), pose]], field)
+	flow.session.receive_snapshot(previous_tick + 1, [[_own_player(), pose]], field)
 	check(body._last_snapshot_tick == previous_tick and body.global_position == position,
 		"Off-field pose was ingested by the seated guest")
 
-## Visit the first actual stop in this seed selling the intentionally bad deal.
-## Do not inject it into a chest or grant its id. The two processes exercise
-## the merchant panel, shared purse, sender attribution and signature mirror.
+## Pin the market rotation before constructing this floor. With only four stops
+## per run, an arbitrary campaign seed need not offer Black Contract at all.
 func _check_guest_compact(peer: int) -> void:
 	var run = world.roguelite
 	var ids := Mods.compact_ids()
-	var offset := posmod(ids.find("black_contract") - int(run.run_seed), ids.size())
-	var stop := floori(float(offset) / run.COMPACTS_PER_STOP)
-	var floor_number: int = floori(stop / 2.0) * run.BOSS_EVERY + (run.MARKET_LEVEL if stop % 2 == 0 else run.SHOP_LEVEL)
+	run.run_seed = ids.find("black_contract")
+	var floor_number: int = run.MARKET_LEVEL
 	var price := Mods.stall_price(Mods.RARITY_GREED, floor_number)
 	warband.award_gold(price * 2)
 	run.admin_goto_level(floor_number)
 	var stalls: Array = run.shop_wares.keys()
-	check(stalls.size() == 1, "the stop stands one public counter")
+	check(stalls.size() == 1, "The level %d market stands one public counter" % run.level)
 	if stalls.size() != 1:
 		return
 	var serial := int(stalls[0])
-	var wares: Array = run.shop_wares[serial]
+	var wares: Array = run.shop_wares_for(serial, peer)
 	var index := wares.find_custom(func(w): return w.id == "black_contract")
 	check(index >= 0, "the bad deal is really for sale at this stop")
 	if index < 0:
@@ -1017,9 +949,11 @@ func _check_guest_compact(peer: int) -> void:
 	for seat in run.players:
 		check(run.players[seat].engine.stacks_of("black_contract") == (1 if seat == peer else 0),
 			"the contract binds only the buying carrier, never the host or AI")
-	var synced: Dictionary = Props.payload_of(run.prop_for_serial(serial)).wares[index]
-	check(synced.get("signers", []) == [int(runner.merc_id)] and not synced.get("sold", false),
-		"a late join reads one signature; all other bodies are still free to choose")
+	var sold: Dictionary = run.shop_wares_for(serial, peer)[index]
+	check(sold.id == "black_contract" and sold.get("sold", false), "The buyer's shelf keeps the spent compact")
+	for ware in run.shop_wares_for(serial, 1):
+		if ware.id == "black_contract":
+			check(not ware.get("sold", false), "The host still has its own copy on offer")
 	var replay: Dictionary = run.buy(serial, index, peer, run.shop_quote(wares[index], peer))
 	check(not replay.ok and run.gold() == before - price, "a replay cannot sell the same body a second copy")
 
@@ -1074,10 +1008,12 @@ func _gate_count() -> int:
 	return n
 
 
-func _chest_for(peer: int) -> Node3D:
+func _chest_for(peer: int, surface: String) -> Node3D:
 	for prop in world.roguelite._props:
-		if Props.prop_kind(prop) == "chest" and int(Props.payload_of(prop).get("owner", 0)) == peer:
-			return prop
+		if Props.prop_kind(prop) == "chest":
+			var payload := Props.payload_of(prop)
+			if payload.get("owner") == peer and payload.get("surface") == surface:
+				return prop
 	return null
 
 func _chest_stand(chest: Node3D, yaw: float) -> Vector3:
@@ -1095,18 +1031,6 @@ func _chest_approach(chest: Node3D) -> int:
 	return -1
 
 ## Read the drawn keys and icons, not a prediction from the roster.
-func _visible_hotbar() -> Array[String]:
-	var ids: Array[String] = []
-	for tile in world.hud.ability_tiles():
-		if not tile.is_visible_in_tree():
-			continue
-		var id := str(tile._definition.get("id", ""))
-		var key := str((ids.size() + 1) % 10)
-		var drawn: bool = not id.is_empty() and tile._key.is_visible_in_tree() and tile._key.text == key \
-			and tile._icon.is_visible_in_tree() and tile._icon.texture != null
-		ids.append(id if drawn and tile._icon.texture == Skills.icon_texture(id) else "")
-	return ids
-
 func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 	var peer := _own_peer()
 	var run = world.roguelite
@@ -1114,16 +1038,16 @@ func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 	var camera: PossessionCamera = world.controller.camera_rig
 	camera.rotate_view(yaw - camera.yaw, 0.33 - camera.pitch)
 	var in_reach := await _wait_until(func():
-		var chest := _chest_for(peer)
+		var chest: Node3D = run.prop_for_serial(serial)
 		var body = world.controller.active_body()
-		if not is_instance_valid(chest) or chest.get_meta("serial") != serial or not is_instance_valid(body):
+		if not is_instance_valid(chest) or not is_instance_valid(body):
 			return false
 		var error: Vector3 = body.global_position - _chest_stand(chest, yaw)
 		return Vector2(error.x, error.z).length() < 0.6 and run._local_prop(body, false) == chest, 3.0)
 	var picked := ""
 	var applied := false
 	if in_reach:
-		var chest := _chest_for(peer)
+		var chest: Node3D = run.prop_for_serial(serial)
 		var actor = world.controller.active_body()
 		var locator: Control = world.roguelite_hud.find_child("ChestLocator", true, false)
 		RewardAim.PointerGate.preview_aim = true # the ENet child never takes the host desktop's pointer
@@ -1132,13 +1056,7 @@ func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 		var offers: Array = run.offers_of(Props.payload_of(chest), peer)
 		var index := offers.size() - 1
 		if tag == "skill_chest":
-			var kit: Dictionary = warband.roster.equipped_of(_own_merc())
-			index = -1
-			for i in offers.size():
-				if Skills.fits_gear(Skills.by_id(offers[i]), State.ITEMS.get(kit.get("main"), {}),
-						State.ITEMS.get(kit.get("off"), {})):
-					index = i
-					break
+			index = offers.find_custom(func(id): return actor.roguelite.fits_carried_gear(Skills.by_id(id)))
 		var opened := await _wait_until(func(): return hud.draft_count() == offers.size() and index >= 0, 3.0)
 		check(opened, "%s: guest could not open serial %d (offers=%s index=%d, drawn=%d, feet=%s)" % [
 			tag, serial, offers, index, hud.draft_count(), actor.global_position])
@@ -1147,6 +1065,7 @@ func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 			await _wait_until(func(): return reports.has(tag + "_ready"), 3.0)
 		if opened and await RewardAim.aim(world, index):
 			picked = str(offers[index])
+			var next_rank := int(actor.roguelite.ability_level(picked)) + 1
 			check(hud.draft_highlighted() == index and world.hud._reticle.is_visible_in_tree(),
 				"guest's centre ray inspects its own specimen")
 			await _capture_chest("guest-" + tag)
@@ -1159,16 +1078,18 @@ func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 					check(not exhibit.detail.is_visible_in_tree(), "no stale detail on a pending guest")
 				# A second complete confirm reaches the pending state, not the host book.
 				RewardAim.key(world, KEY_G)
-			if await _wait_until(func(): return _chest_for(peer) == null, 3.0):
-				await process_frame
-				check(is_instance_valid(locator) and not locator.is_visible_in_tree(),
-					"the guest has no unpaid locator while the host still has its own chest")
+			if await _wait_until(func(): return run.prop_for_serial(serial) == null, 3.0):
 				if tag == "skill_chest":
-					applied = await _wait_until(func(): return actor.rig.ability_loadout.has(picked) \
-						and _visible_hotbar().has(picked), 2.0)
+					var next_chest := _chest_for(peer, Mods.CHEST_DAMAGE)
+					check(is_instance_valid(locator) and is_instance_valid(next_chest) and await _wait_until(func():
+						return locator.is_visible_in_tree() and locator.get("target_serial") == next_chest.get_meta("serial"), 2.0),
+						"the guest locator now points to its own remaining Damage chest")
+					applied = await _wait_until(func(): return int(actor.roguelite.ability_levels.get(picked, 0)) == next_rank, 2.0)
 					if applied:
 						await _capture_chest("guest-granted-skill")
 				else:
+					check(is_instance_valid(locator) and await _wait_until(func(): return not locator.is_visible_in_tree(), 2.0),
+						"the guest has no unpaid locator while the host still has its own chests")
 					applied = int(run.player_of_peer(peer).engine.stacks_of(picked)) == 1
 	else:
 		check(false, "%s: guest seat never reached and resolved chest %d" % [tag, serial])
@@ -1261,8 +1182,10 @@ func _client_run() -> void:
 	state.reset(false)
 	warband.save_path = client_save
 	warband.reset_state()
-	warband.add_mercenary("Own Man")
-	warband.save_state()
+	var private_owner: int = warband.ensure_host_player()
+	warband.enter_field(private_owner)
+	warband.grant_gear(private_owner, "bow_long", 3)
+	warband.save_checkpoint("trail_start", "trail", TRAIL_POINT, "PRIVATE")
 	check(FileAccess.file_exists(client_save), "The guest's own campaign was written")
 	var own_bytes := FileAccess.get_file_as_bytes(client_save)
 
@@ -1290,13 +1213,9 @@ func _client_run() -> void:
 	check(str(world.get("start_area")) == "guest", "The guest opens as a guest (%s)"
 		% str(world.get("start_area")))
 	check(bool(warband.lent), "The guest plays the host's lent warband")
-	check(warband.roster.count() >= SQUAD_NAMES.size(),
-		"The guest fields the host's roster (%d)" % warband.roster.count())
+	check(warband.roster.count() >= 2, "The guest received the host's saved characters")
 	check(FileAccess.get_file_as_bytes(client_save) == own_bytes,
 		"The borrowed warband never touches the guest's own save")
-	var bodies: Array = world.get("bodies") if world.get("bodies") is Array else []
-	check(bodies.size() >= SQUAD_NAMES.size(),
-		"The guest fields the host's bodies (%d)" % bodies.size())
 	var guest_guards: Array = world.get("guards") if world.get("guards") is Array else []
 	# The town seeds no mobs of its own and the wire never invents one, so an
 	# empty list is the right answer here; what must never stand on a guest is a
@@ -1307,71 +1226,69 @@ func _client_run() -> void:
 			all_replicas = false
 	check(all_replicas, "Every mob the guest fields is a replica (%d)" % guest_guards.size())
 
-	var seated := await _wait_until(func(): return _own_merc() > 0, 25.0)
-	check(seated, "The host seats the guest's soul in a body (%s)" % str(_own_merc()))
+	var seated := await _wait_until(func(): return _own_player() > 0, 25.0)
+	check(seated and world.bodies.size() == 2, "The guest fields two humans, not the disconnected roster entry")
 	if not seated:
 		_submit({"kind": "error", "tag": "seat", "detail": "no body after the host's map: %s"
 			% str(_probe_payload("seat"))})
 		await _client_done(1)
 		return
-	check(_own_merc() != -1 and int(flow.session.ownership().get(_own_peer(), 0)) == _own_merc(),
+	check(_own_player() > 0 and int(flow.session.ownership().get(_own_peer(), 0)) == _own_player(),
 		"The guest's map agrees with its own body")
+	_submit(_probe_payload("seat"))
 
-	# --- the guest's own gear press wears the host's spare ------------------
-	# Driven the way a player drives it: open the character screen, click the worn
-	# main slot for the pieces the warband owns and choose the spare. On a lent copy
-	# the press is a request; the piece moves when the host's copy comes back.
-	var gear_merc := _own_merc()
-	var worn_before := str(warband.roster.equipped_of(gear_merc).get("main", ""))
-	check(worn_before != "sword_arming" and warband.stash.pooled_count("sword_arming") == 1,
-		"The guest sees the host's spare on the shelf (%d)" % warband.stash.pooled_count("sword_arming"))
-	var doll = DollScript.new()
-	doll.name = "GuestDoll"
-	root.add_child(doll)
-	doll.configure(warband)
-	doll.open(gear_merc)
-	await process_frame
-	doll.open_slot_menu("main")
-	var spare_row: Variant = null
-	for child in doll._menu_rows.get_children():
-		if str(child.get_meta("item_id", "")) == "sword_arming":
-			spare_row = child
-	check(spare_row is Button, "the guest's gear page lists the spare blade")
-	if spare_row is Button:
-		(spare_row as Button).pressed.emit()
-	check(str(warband.roster.equipped_of(gear_merc).get("main", "")) == worn_before,
-		"and the press does not change the lent copy by itself (%s)" % doll.status_text())
-	var worn := await _wait_until(func(): return str(
-		warband.roster.equipped_of(gear_merc).get("main", "")) == "sword_arming", 12.0)
-	check(worn, "The host's answer wears the piece on the guest's copy (%s) after [%s]" % [
-		str(warband.roster.equipped_of(gear_merc).get("main", "")), doll.status_text()])
-	check(str(flow.session.controller.seat_loadout(gear_merc).get("main", "")) == "sword_arming",
-		"and the guest's own body wears it (%s)" % str(
-			flow.session.controller.seat_loadout(gear_merc).get("main", "")))
-	doll.close()
-	_submit({"kind": "gear", "tag": "gear", "merc": gear_merc,
-		"worn": str(warband.roster.equipped_of(gear_merc).get("main", ""))})
-
+	await _guest_ready()
 	var told := await _wait_until(func(): return guest_left or flow.session == null, WATCHDOG_SECONDS)
 	if not told or not guest_left:
-		_submit({"kind": "error", "tag": "finish", "detail": "the host never dismissed the guest"})
+		_submit({"kind": "error", "tag": "finish", "detail": "the host never closed the scenario"})
 	await _client_done(0 if guest_left else 1)
+
+func _guest_ready() -> void:
+	var gear_character := _own_player()
+	var worn_before := str(warband.roster.equipped_of(gear_character).get("main", ""))
+	var supplied := await _wait_until(func(): return warband.pack_of(gear_character).count("sword_arming") == 2, 8.0)
+	check(supplied and worn_before != "sword_arming", "The guest receives two carried swords")
+	if not supplied:
+		return
+	var doll = world.paperdoll
+	doll.open(gear_character)
+	await process_frame
+	check(not doll.pack_rows.has("ichor_vial"), "The host's vial is absent from the guest inventory")
+	world.inventory_action("drop", "pack", "ichor_vial") # Forged selection must also be refused by the host.
+	doll.pack_rows.sword_arming.pressed.emit()
+	doll.action_buttons.equip.pressed.emit()
+	check(str(warband.roster.equipped_of(gear_character).get("main", "")) == worn_before,
+		"and the press does not change the lent copy by itself (%s)" % doll.status_text())
+	var worn := await _wait_until(func(): return str(
+		warband.roster.equipped_of(gear_character).get("main", "")) == "sword_arming", 12.0)
+	check(worn, "The host's answer wears the piece on the guest's copy (%s) after [%s]" % [
+		str(warband.roster.equipped_of(gear_character).get("main", "")), doll.status_text()])
+	var rig = flow.session.controller.body_of(gear_character).rig
+	check(rig.weapon == "sword" and rig.sword_index == State.ITEMS.sword_arming.index, "The guest sees the equipped blade on its rig")
+	if worn and doll.pack_rows.has("sword_arming"):
+		doll.pack_rows.sword_arming.pressed.emit()
+		doll.action_buttons.equip_off.pressed.emit()
+	var paired := await _wait_until(func(): return rig.held_off_id == "sword_arming" and warband.roster.equipped_of(gear_character).off == "sword_arming", 8.0)
+	check(paired and not warband.pack_of(gear_character).owns("sword_arming"), "The guest sees both issued requests resolve to two worn copies and no spare.")
+	doll.close()
+	_submit({"kind": "gear", "tag": "gear", "player_id": gear_character,
+		"worn": str(warband.roster.equipped_of(gear_character).get("main", ""))})
 
 func _own_peer() -> int:
 	var id := root.multiplayer.get_unique_id()
 	return id if id > 0 else 1
 
-func _own_merc() -> int:
+func _own_player() -> int:
 	if world == null or flow == null or flow.session == null or flow.session.controller == null:
 		return -1
-	return int(flow.session.controller.merc_for_peer(_own_peer()))
+	return int(flow.session.controller.player_for_peer(_own_peer()))
 
-func _watching_merc() -> int:
+func _watching_player() -> int:
 	var body = flow.session.controller.watching() if flow.session != null \
 		and flow.session.controller != null else null
 	if body == null or not is_instance_valid(body):
 		return -1
-	return int(flow.session.controller.merc_of(body))
+	return int(flow.session.controller.player_of(body))
 
 func _on_probe(tag: String) -> void:
 	if world == null or not is_instance_valid(world):
@@ -1395,13 +1312,10 @@ func _on_probe(tag: String) -> void:
 		_submit({"tag": tag, "floor": _linked_floor(),
 			"stage_id": run.stage.get_instance_id() if is_instance_valid(run.stage) else 0})
 		return
-	if tag == "seat":
-		await _wait_until(func(): return _own_merc() > 0, 5.0)
-	elif tag == "watch":
+	if tag == "watch":
 		# The controller acquires its watch during physics_step; the HUD paints
 		# that transition on the next tick. Observe what the guest can read.
-		await _wait_until(func(): return _own_merc() <= 0 and _watching_merc() > 0 \
-			and bool(_probe_payload(tag).mission_watch), 5.0)
+		await _wait_until(func(): return _watching_player() > 0 and bool(_probe_payload(tag).mission_watch), 5.0)
 	elif tag == "brood_sync":
 		_submit({"tag": tag, "bodies": _blood_signatures(), "relics": _relic_signatures()})
 		return
@@ -1436,19 +1350,13 @@ func _on_probe(tag: String) -> void:
 	elif tag.get_slice(":", 0) in ["skill_chest", "mod_chest"]:
 		await _aim_chest_reward(tag.get_slice(":", 0), tag.get_slice(":", 1).to_int(), tag.get_slice(":", 2).to_int())
 		return
-	elif tag == "late":
-		# The band's new body arrives with the host's warband copy and its
-		# snapshots, on their own clocks: the report waits for the replica.
-		var fielded := await _wait_until(func():
-			if flow.session == null or flow.session.controller == null:
-				return false
-			for merc_id in warband.roster.ids():
-				if warband.roster.name_of(merc_id) == LATE_NAME:
-					return is_instance_valid(flow.session.controller.body_of(merc_id))
-			return false, 5.0)
-		var late_payload := _probe_payload(tag)
-		late_payload["fields_late"] = fielded
-		_submit(late_payload)
+	elif tag == "field_isolation":
+		var host_id: int = world.controller.player_for_peer(1)
+		var own_id := _own_player()
+		var matched := await _wait_until(func():
+			return (warband.is_in_town(host_id) and warband.pack_of(host_id).counts().is_empty()
+				and not warband.is_in_town(own_id) and warband.roster.equipped_of(own_id).main == "sword_arming"), 3.0)
+		_submit({"tag":tag, "matched":matched})
 		return
 	elif tag == "revive":
 		# The guest's own G, held: the scene's revive verb through the intent
@@ -1460,25 +1368,6 @@ func _on_probe(tag: String) -> void:
 		var opened := bool(controls.act("revive", true))
 		_submit({"kind": "probe", "tag": tag, "opened": opened})
 		return
-	elif tag == "recruiter":
-		# The warband screen is a local page; the board on it is the host's. Read
-		# what a guest's page shows, and press the verb behind it anyway.
-		var page = world.get("screen")
-		if page == null:
-			_submit({"kind": "probe", "tag": tag, "hides_hires": false})
-			return
-		page.open()
-		await process_frame
-		var rows_hidden := true
-		for hire_row in page._hire_rows:
-			if (hire_row["root"] as Node).visible:
-				rows_hidden = false
-		var hire: Dictionary = warband.hire(warband.town_board()[0])
-		_submit({"kind": "probe", "tag": tag, "hides_hires": rows_hidden,
-			"hired": bool(hire.get("ok", false)),
-			"message": str(hire.get("message", ""))})
-		page.close()
-		return
 	elif tag == "corpse":
 		# The record is a reliable RPC behind the kill's snapshot: wait for it, then
 		# take the lot through the same intent a row click sends.
@@ -1489,6 +1378,29 @@ func _on_probe(tag: String) -> void:
 			world.request_corpse_take(id, "", true)
 		_submit({"kind": "probe", "tag": tag, "corpses": vacuum.corpse_ids().size() if id > 0 else 0,
 			"corpse": id})
+		return
+	elif tag == "handoff":
+		var local_id := _own_player()
+		world.inventory_action("drop", "worn", "main", "sword_short") # Stale selection.
+		var doll = world.paperdoll
+		doll.open(local_id)
+		var carried := await _wait_until(func(): return doll.pack_rows.has("sword_short"), 3.0)
+		var previous := {}
+		for piece in world.pickups:
+			if is_instance_valid(piece): previous[piece.drop_id] = true
+		if carried:
+			doll.pack_rows.sword_short.pressed.emit()
+			doll.action_buttons.drop.pressed.emit()
+		doll.close()
+		var found := [0]
+		await _wait_until(func():
+			if warband.pack_of(local_id).owns("sword_short"): return false
+			for piece in world.pickups:
+				if is_instance_valid(piece) and not piece.collected and piece.item_id == "sword_short" and not previous.has(piece.drop_id):
+					found[0] = piece.drop_id
+					return true
+			return false, 3.0)
+		_submit({"tag":tag, "drop_id":found[0], "carried_before":carried, "remaining":warband.pack_of(local_id).count("sword_short")})
 		return
 	elif tag == "drop":
 		# The host's K test: the guest's own hand on its own world's drop, which
@@ -1523,7 +1435,7 @@ func _on_strike(feet: Vector3, first_tick: int) -> void:
 		if not controller.input_enabled or controller.active_actor != actor or not target.visible \
 				or not target.alive or controller.view_tick() < first_tick or actor.global_position.distance_to(feet) >= 1.7:
 			return false
-		# Account for the slope and this mercenary's actual eye height. The
+		# Account for the slope and this player's actual eye height. The
 		# shoulder offset lines the ray up in X; pitch it through the torso.
 		var torso: Vector3 = feet.lerp(target.get_aim_position(), 0.75)
 		var eye_y: float = actor.global_position.y + camera.EYE_HEIGHT * actor.body_scale()
@@ -1561,8 +1473,8 @@ func _on_strike(feet: Vector3, first_tick: int) -> void:
 		"clock_delay": float(controller._clock.timeline.floor_delay_ticks),
 		"replica_delay": replica_delay,
 		"uplink": int(controller.sync._link.released),
-		"owned": int(controller.merc_for_peer(controller.local_peer_id)),
-		"active": int(controller.merc_of(actor)) if is_instance_valid(actor) else -1,
+		"owned": int(controller.player_for_peer(controller.local_peer_id)),
+		"active": int(controller.player_of(actor)) if is_instance_valid(actor) else -1,
 		"weapon": str(actor.rig.weapon) if is_instance_valid(actor) else "gone",
 		"target_visible": is_instance_valid(target) and target.visible, "first_tick": first_tick,
 		"on_target": is_instance_valid(target) and controller.aim_sample().target == target,
@@ -1570,7 +1482,7 @@ func _on_strike(feet: Vector3, first_tick: int) -> void:
 
 func _probe_payload(tag: String) -> Dictionary:
 	var controller = flow.session.controller if flow.session != null else null
-	var watching := _watching_merc()
+	var watching := _watching_player()
 	var holder := ""
 	var lines: Array[String] = []
 	var hud = world.get("hud")
@@ -1587,13 +1499,12 @@ func _probe_payload(tag: String) -> Dictionary:
 		"start_area": str(world.get("start_area")),
 		"lent": bool(warband.lent) if warband != null else false,
 		"roster": warband.roster.count() if warband != null else -1,
-		"own_merc": _own_merc(),
-		"own_body": _own_merc() > 0 and controller != null and controller.body_of(_own_merc()) != null,
+		"own_player": _own_player(),
+		"own_body": _own_player() > 0 and controller != null and controller.body_of(_own_player()) != null,
 		"watching": watching,
 		"watching_holder": holder,
-		"mission_watch": lines.size() >= 2 and not watched_name.is_empty() \
-			and lines[0].to_lower().contains(watched_name.to_lower()) and not holder.is_empty() \
-			and lines[1].to_lower().contains(holder.to_lower()),
+		"mission_watch": not watched_name.is_empty() and not holder.is_empty() \
+			and " ".join(lines).contains(watched_name) and " ".join(lines).contains(holder),
 		"body_lines": lines,
 		"gold": warband.gold() if warband != null else -1,
 		"failed": failed_checks,
@@ -1616,7 +1527,7 @@ func _client_done(code: int) -> void:
 	# The session is over: the guest's own campaign must be the one it wrote.
 	if warband != null and not flow.session:
 		check(not bool(warband.lent), "The loan ends with the session")
-		check(warband.roster.count() == 1 and warband.roster.name_of(warband.roster.ids()[0]) == "Own Man",
+		check(warband.roster.count() == 1 and warband.pack_of(warband.host_player_id).count("bow_long") == 3,
 			"The guest's own campaign comes back (%d bodies)" % warband.roster.count())
 	await process_frame
 	if flow != null and flow.session != null:

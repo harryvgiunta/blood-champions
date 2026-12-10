@@ -15,14 +15,18 @@ static var _halos: Dictionary[Color, QuadMesh] = {}
 static var _falloff: GradientTexture2D
 
 var offer_id: String
+var rank := 1
+var staff_starter := false
 var focus := 0.0
 var detail := Node3D.new()
 var focus_ring := MeshInstance3D.new()
 var pick_box: AABB
 
 
-func build(id: String, kind: String, chest_tier: String, index: int, count: int) -> void:
+func build(id: String, kind: String, chest_tier: String, index: int, count: int, next_rank: int = 1, is_staff_starter: bool = false) -> void:
 	offer_id = id
+	rank = next_rank
+	staff_starter = is_staff_starter
 	var skill := kind == "skill"
 	var row := Skills.by_id(id) if skill else Mods.get_mod(id)
 	var tier := chest_tier if skill else Mods.rarity_of(id)
@@ -79,7 +83,12 @@ func build(id: String, kind: String, chest_tier: String, index: int, count: int)
 	detail.add_child(plate)
 	_stamp(str(row.get("name", id)), Ledger.FONT_DISPLAY, 0.27, 0.0, Ledger.BONE)
 	var family := Skills.family_label(row) if skill else Mods.family_label_of(id)
-	_stamp("%s   /   %s   ·   %d OF %d" % [tier.to_upper(), family, index + 1, count], Ledger.FONT_BODY, 0.148, -0.24, colour)
+	var grade := "RANK %d" % rank
+	if skill:
+		var chance := 1.0 if staff_starter else Skills.proc_chance(id, rank)
+		var trigger := "on block" if Skills.on_shield_block(row) else "chance"
+		grade += "  ·  %s%% %s  ·  %s× power" % [String.num(chance * 100.0, 1), trigger, String.num(Skills.proc_power(id, rank), 2)]
+	_stamp("%s  /  %s  ·  %s  ·  %d OF %d" % [tier.to_upper(), family, grade, index + 1, count], Ledger.FONT_BODY, 0.148, -0.24, colour)
 	var words := "Gain: %s\nCost: %s" % [row.benefit, row.cost] if row.get("manual_offer", false) else str(row.get("description", ""))
 	var lines := _wrap(words, 0.166)
 	_stamp(lines, Ledger.FONT_BODY, 0.166, -0.51, Ledger.BONE, 2)

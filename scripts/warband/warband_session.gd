@@ -3,40 +3,10 @@ extends Node
 ## The socket of a warband battle: one ENet peer, the host as the authority, and
 ## the bodies of `PossessionController` as the replicated state.
 ##
-## The controller stays the scene's clock and `SoulRouter` stays the rule book;
-## this node owns only what crosses the wire:
-##
-##   * **transfers** - a guest asks to enter a body (`request_body`), the host
-##     validates it through the router and answers either with a refusal that
-##     names the reason or with the resulting `{peer: merc_id}` map, so no two
-##     souls can end up inside one body and every peer agrees on the field;
-##   * **snapshots** - the host writes every body at 20 Hz, keyed by *merc id*
-##     (never the arena slot, which is a spawn-order artifact), packed through
-##     `NetLimits` so a snapshot never needs ENet fragmentation;
-##   * **intents** - movement, aim and combat verbs ride `PossessionSync`, which
-##     the controller already drives from its own frame. The host resolves every
-##     hit; a guest only ever predicts its own locomotion, and the host steps a
-##     guest's body only on frames it actually received (never on frames it
-##     invented to fill a gap);
-##   * **the world** - when a `WarbandWorld` is attached, the host also owns its
-##     mobs (15 Hz, 70 m around any body), the loot that hits its ground and the
-##     missiles in flight. A guest's mobs are `replica`s and never run AI, its
-##     arrows are visuals with an empty hit mask, and only the host resolves a
-##     kill. All of it rides this one peer;
-##   * **the shared warband** - in campaign co-op (`shared_warband`) the host's
-##     warband is the one pool every soul plays from. A guest that announces
-##     itself is sent the whole campaign (`receive_campaign`), lends it
-##     (`WarbandState.lend`) and never writes it; every change on the host goes
-##     out again (`receive_warband`), so the roster, the stash and the purse a
-##     guest sees are the host's. A guest whose world is up says so
-##     (`field_ready`) and the host seats it in the first free body; a soul with
-##     no free body waits - the one already inside the last body keeps it - and
-##     takes the next body that comes free, in the order the souls lost theirs.
-##
-## The scene spawns the bodies before `setup`; the session replicates them and
-## never ticks `physics_step`, never reads `Input`, and never decides who is
-## inside what - it asks `SoulRouter` and obeys. Both peers must mount it at the
-## same node path, because that path is the RPC address.
+## A reliable map assigns one persistent character to each connected human.
+## Inputs identify the sender's character; 20 Hz poses never assign ownership.
+## Campaign books and run receipts are authoritative. Guests only predict their
+## own locomotion and render combat outcomes chosen on the host.
 
 const NetLimits = preload("res://scripts/net_limits.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
@@ -60,12 +30,8 @@ const SNAPSHOT_TICKS := 3
 ## The world's mobs. 15 Hz is enough for a replica that interpolates between two
 ## poses, and a fourth of the body rate keeps the datagrams from doubling.
 const MOB_SEND_TICKS := 4
-## A mob only matters to a soul that could reach it: beyond this, the mob is the
-## wood's business and the wire stays quiet. It is measured from *that guest's*
-## own body, never from whoever happens to be nearest: a soul two hundred metres
-## from the rest of the party was being sent the whole of their fight - mobs it
-## could not see, drawn, animated and shadowed on its machine, and enough extra
-## datagrams to lose the ones it could.
+## Measure mob visibility from each guest's own character. A distant guest
+## should not receive snapshots for enemies only the host can see.
 const MOB_REACH_METRES := 70.0
 ## How far past the reach a body already in a peer's stream stays in it. Without
 ## a band the mob standing on the boundary flaps in and out of the stream as a
@@ -93,8 +59,6 @@ const MAX_CLIENTS := 8
 ## out. The first change after a quiet spell leaves on the next tick, so a TAB a
 ## guest asked for is back on its screen within a round trip.
 const MIRROR_TICKS := 15
-## How often the host looks for a free body for a soul that has none.
-const SEAT_TICKS := 30
 
 ## Every stream and the stride it fires on, by name - the cadence contract in one
 ## place. Each stride divides `TICK_HZ` exactly, or a rate stops being the rate it
@@ -107,16 +71,11 @@ const CADENCE := {
 	"missile": MISSILE_SEND_TICKS,
 	"loot": LOOT_SEND_TICKS,
 	"mirror": MIRROR_TICKS,
-	"seat": SEAT_TICKS,
 }
 
 signal role_changed(role: String)
 signal peer_joined(peer_id: int)
 signal peer_left(peer_id: int)
-## The host's `{peer: merc_id}` map, as this peer last adopted it.
-signal ownership_changed(assignments: Dictionary)
-## A transfer this peer asked for was refused; `reason` is the router's words.
-signal transfer_refused(merc_id: int, reason: String)
 ## A gear change this guest asked the host for was refused; nothing moved, and
 ## `message` is the host's own words ("Aldous is not with the party.").
 signal gear_refused(message: String)
@@ -135,8 +94,8 @@ var _role := "offline"
 var _player_name := ""
 ## peer_id -> player name, mirrored from the host with every ownership map.
 var _names: Dictionary = {}
-## The map this peer last received, so a soul that disappears from it is released.
-var _adopted: Dictionary = {}
+## The host's fielded peer -> player record map, retained across scene reloads.
+var _players: Dictionary = {}
 var _peer: ENetMultiplayerPeer
 var _signals_wired := false
 var armory_wire := ArmoryWire.new()
@@ -175,21 +134,10 @@ func _stream(send: Callable, peer_id: int = 0, lossy: bool = false) -> void:
 			return
 		send.call()
 	_link.defer(guarded, lossy)
-## Campaign co-op: one warband, the host's, for every soul on the field (see the
-## class notes). Off for the arena bout, where both machines carry one save.
+## Campaign guests share the host's save. Arena bouts use independent saves.
 var shared_warband := false
-## Host only: guests whose world is up and who can be put into a body.
+## Host only: guests whose world is ready for their character.
 var _fielded: Dictionary = {}
-## The player names this session has already sworn a character for. The latch is
-## what makes a guest's own body a joining gift and not a respawn: a name on this
-## book has had its character, and a body that falls afterwards is the band's
-## business like any other.
-var _sworn: Dictionary = {}
-## Host only: souls on the field with no body, in the order they lost one.
-var _waiting: Array[int] = []
-## Host only: the body each guest is driving, so the frame-driven flag follows
-## the soul whichever way it changed bodies.
-var _driven: Dictionary = {}
 var _mirror_dirty := false
 ## The tick the last campaign copy went out on (`MIRROR_TICKS` since then).
 var _mirror_tick := -10 ** 9
@@ -248,55 +196,33 @@ var _pending_signs: Array[Dictionary] = []
 var _pending_ends: Dictionary = {} # shaft serial -> known terminal tick
 var _world_watch := false
 
-## Bind the session to the soul it carries. The controller's own `PossessionSync`
-## is reused as-is: it is the only path that may turn a remote intent into a
-## body.
+## Bind scene ownership and replication. The controller handles input RPCs.
 func setup(possession_controller: PossessionController, warband_node: WarbandState) -> void:
 	controller = possession_controller
 	warband = warband_node
 	if controller == null:
 		push_error("WarbandSession needs a PossessionController")
 		return
-	if controller.sync == null:
-		controller.sync = PossessionSync.new()
-		controller.sync.name = "PossessionSync"
-		controller.add_child(controller.sync)
-	controller.sync.setup(warband, controller)
 	var asked := NetReplication.requested_link()
 	_link.configure(asked.x, asked.y, asked.z)
 	# A world opened under a socket that already has a guest on it keeps the
 	# rewind history from its first frame, not from the next connection.
 	controller.lag_tracking = _role == "host" and peer_count() > 1
-	# A guest's own keys ask the host; the host's own keys stay local moves.
-	controller.transfer_requester = Callable(self, "request_body")
-	# And a soul whose body dies is moved by the session's rule, not the
-	# controller's: a guest stays in the character it was sworn, a host may take
-	# any of its own band's free bodies.
-	controller.cycle_on_death = Callable(self, "may_cycle_from")
-	if not controller.possession_changed.is_connected(_on_controller_possession_changed):
-		controller.possession_changed.connect(_on_controller_possession_changed)
 	if warband != null and not warband.changed.is_connected(_on_warband_changed):
 		warband.changed.connect(_on_warband_changed)
 	var purse := get_node_or_null("/root/PlayerState")
 	if purse != null and purse.has_signal("changed") \
 			and not purse.changed.is_connected(_on_warband_changed):
 		purse.changed.connect(_on_warband_changed)
-	bind_gear_requests()
 
 ## The scene that fielded the bodies is going away while the socket stays open:
 ## a checkpoint reload, the host's LOAD row, a guest following the host into its
 ## new world. Nothing on the wire may touch a body that is about to be freed, and
-## every soul is seated again on the next field.
+## each connected player gets their own character in the next scene.
 func detach_scene() -> void:
-	if controller != null and is_instance_valid(controller):
-		if controller.possession_changed.is_connected(_on_controller_possession_changed):
-			controller.possession_changed.disconnect(_on_controller_possession_changed)
-		controller.transfer_requester = Callable()
 	controller = null
 	_detach_world()
 	_fielded.clear()
-	_waiting.clear()
-	_driven.clear()
 	# A new scene's mobs are new bodies: the delta book and the one-shot books
 	# belong to the wood that is going away.
 	_mob_sent.clear()
@@ -307,7 +233,7 @@ func detach_scene() -> void:
 func role() -> String:
 	return _role
 
-## Every soul on the field, this peer included, sorted by peer id.
+## Connected peer IDs, including the local peer, in ascending order.
 func connected_peers() -> Array[int]:
 	var out: Array[int] = []
 	if _peer == null or multiplayer == null:
@@ -332,18 +258,8 @@ func player_name() -> String:
 func name_of(peer_id: int) -> String:
 	return str(_names.get(peer_id, ""))
 
-## The `{peer: merc_id}` map in force: derived from the controller on the host
-## (which is why a transfer the host made itself is in it too) and the last map
-## the host sent everywhere else. `0` means a soul with no body.
 func ownership() -> Dictionary:
-	var map := {}
-	if controller == null:
-		return map
-	if _role == "client":
-		return _adopted.duplicate()
-	for peer_id in connected_peers():
-		map[peer_id] = maxi(0, controller.merc_for_peer(peer_id))
-	return map
+	return _players.duplicate()
 
 # --- opening and closing ---------------------------------------------------
 
@@ -359,9 +275,8 @@ func host(port: int, host_name: String) -> bool:
 	_peer = peer
 	_player_name = host_name.strip_edges()
 	_names = {1: _player_name}
-	_adopted = {}
+	_players = {1: controller.player_for_peer(1)}
 	_beat_tick = -1
-	# The host is ENet peer 1 and its soul is the controller's own by default.
 	controller.local_peer_id = 1
 	_role = "host"
 	_wire_signals()
@@ -381,116 +296,84 @@ func join(address: String, port: int, guest_name: String) -> bool:
 	_peer = peer
 	_player_name = guest_name.strip_edges()
 	_names = {}
-	_adopted = {}
+	_players.clear()
 	_beat_tick = -1
 	_role = "client"
 	# The world scene, when it fielded the bodies, already handed this session
 	# its mobs; a guest never runs their AI, so they become replicas now.
 	_mark_world_replicas()
-	bind_gear_requests()
 	_wire_signals()
 	role_changed.emit(_role)
 	return true
 
 ## Same G handler for both roles. The room owns the offline path.
-func armory_use(actor, service: String, slot: String = "") -> bool:
+func armory_use(actor, service: String, slot: String) -> bool:
 	return armory_wire.use(self, actor, service, slot)
 
 ## Give the body back and drop the socket. Safe to call in any role.
 func leave() -> void:
 	var was := _role
 	_role = "offline"
-	if controller != null:
-		_release_body_of(controller.local_peer_id, "Left the battle.")
+	for peer_id: int in _players:
+		if was == "client" or peer_id != 1:
+			_remove_peer(peer_id)
 	_teardown()
-	_adopted = {}
+	_players.clear()
 	if was != "offline":
 		role_changed.emit(_role)
 
-# --- ownership -------------------------------------------------------------
-
-## Ask to enter a body: the host decides at once, a guest asks and waits for the
-## answer. Returns the router-shaped payload; a guest's answer carries
-## `pending = true` because the decision has not landed yet.
-func request_body(merc_id: int) -> Dictionary:
-	if controller == null:
-		return {"ok": false, "message": "No warband body to enter.", "body_id": merc_id,
-			"previous_body_id": -1, "reason": SoulRouter.REASON_UNKNOWN, "pending": false}
-	if _role == "client":
-		if not _has_peers():
-			return {"ok": false, "message": "The host is not reachable yet.", "body_id": merc_id,
-				"previous_body_id": -1, "reason": SoulRouter.REASON_NONE, "pending": false}
-		if not _known_body(merc_id):
-			return _refuse(controller.local_peer_id, merc_id, SoulRouter.REASON_UNKNOWN)
-		request_transfer.rpc_id(1, merc_id)
-		return {"ok": true, "message": "Asked the host.", "body_id": merc_id,
-			"previous_body_id": controller.merc_for_peer(controller.local_peer_id),
-			"reason": SoulRouter.REASON_NONE, "pending": true}
-	return _host_transfer(controller.local_peer_id, merc_id)
-
-## Guest -> host. The sender's id comes from ENet, never from the payload, so a
-## guest can only ever move its own soul; the body is checked against the roster
-## before the router is touched.
-@rpc("any_peer", "call_remote", "reliable")
-func request_transfer(merc_id: int) -> void:
-	if _role != "host" or controller == null:
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	if sender <= 0 or sender == controller.local_peer_id:
-		return
-	_host_transfer(sender, merc_id)
-
-## Guest -> host handshake, so a late joiner learns who is inside what and who
-## the other souls are. A campaign guest is sent the campaign itself in answer.
+## Guest handshake: receive the host's campaign, player assignments and display names.
 @rpc("any_peer", "call_remote", "reliable")
 func announce(guest_name: String) -> void:
 	if _role != "host":
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if sender <= 0:
+	if sender <= 1 or _names.has(sender):
 		return
-	_names[sender] = guest_name.strip_edges()
+	_names[sender] = guest_name.strip_edges().left(64)
+	if str(_names[sender]).is_empty():
+		_names[sender] = "Guest"
 	if shared_warband and controller != null:
 		receive_campaign.rpc_id(sender, campaign_payload())
 	_broadcast_ownership()
 
 ## Host -> everyone: the occupancy map plus the names that go with it.
 @rpc("authority", "call_remote", "reliable")
-func receive_ownership(assignments: Dictionary, names: Dictionary) -> void:
+func receive_ownership(assignments: Dictionary, names: Dictionary, positions: Dictionary) -> void:
 	_names = names.duplicate()
-	_adopt_ownership(assignments)
+	_players = assignments
+	_sync_players(positions)
 
-## Host -> the one soul whose request lost.
-@rpc("authority", "call_remote", "reliable")
-func receive_refusal(merc_id: int, reason: String) -> void:
-	transfer_refused.emit(merc_id, reason)
-
-## Guest -> host: this soul's world is up and it can be put into a body. The
-## host seats it in the first free one, or keeps it watching when none is.
+## A ready world can receive reliable character and run receipts in order.
 @rpc("any_peer", "call_remote", "reliable")
 func field_ready() -> void:
 	if _role != "host" or controller == null:
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if sender <= 0 or not multiplayer.get_peers().has(sender):
+	if not _names.has(sender) or not multiplayer.get_peers().has(sender):
 		return
 	# One announcement per join: a client that repeats it (a retry, a modified
 	# build) must not be able to re-announce every corpse and drop on every peer's
-	# channel at will. A soul whose world genuinely rebuilt says so through
+	# channel at will. A guest whose world genuinely rebuilt says so through
 	# `receive_campaign`, which is the host's own call.
 	if _fielded.has(sender):
 		return
 	_fielded[sender] = true
-	if controller.merc_for_peer(sender) <= 0 and not _waiting.has(sender):
-		_waiting.append(sender)
-	# A seat is a move, and its own map leaves with it; with nothing free the
-	# guest is told the truth (no body) rather than left believing it has one.
-	_seat_waiting()
+	var player_id := int(_players.get(sender, -1))
+	if player_id <= 0:
+		player_id = warband.enlist_player(name_of(sender), _players.values())
+		_players[sender] = player_id
+	_spawn_peer(sender, player_id)
+	if shared_warband:
+		_push_warband(true)
+	var director = world.get("roguelite") if is_instance_valid(world) else null
+	if director != null:
+		director.peer_field_ready(sender)
+	# The director may have moved the joining player hundreds of metres to an
+	# island. Publish that position before the guest can issue its first input.
 	_broadcast_ownership()
-	# The lent copy was taken when the guest announced itself; the field may have
-	# moved while its world was building. This peer needs the copy whatever the
-	# last one was, so it is sent rather than marked.
-	_push_warband(true)
+	if director != null:
+		director.handle_request(sender, {"t": "sync"})
 	armory_wire.field_ready(self, sender)
 	_mirror_dirty = true
 	# And the bodies already on the ground: a guest that joins after the fight
@@ -549,24 +432,6 @@ func receive_warband(text: String, gold_amount: int) -> void:
 	target.lend(parsed, gold_amount)
 	_redress(target, worn)
 
-# --- gear on the shared warband ---------------------------------------------
-#
-# A guest plays the host's copy of the warband, so the paperdoll's verbs - wear a
-# piece, take one off, swap the weapon set, re-kit a body or the band, hold a piece
-# back from auto-equip - are requests, not writes. `WarbandState.ask_gear` hands
-# each one here; the host runs the same verb on its own books and the answer comes
-# back with the mirror. A refused request is the one thing the mirror cannot show
-# (nothing changed), so it is sent as its own line.
-
-## Point a lent warband's gear verbs at this session, or away from it. Called on
-## `join`, on `setup` and on teardown, so a copy never points at a dead session.
-func bind_gear_requests() -> void:
-	var target: WarbandState = warband if warband != null else get_node_or_null("/root/Warband")
-	if target == null:
-		return
-	target.gear_requester = Callable(self, "_send_gear_request") \
-		if _role == "client" else Callable()
-
 ## Host -> every guest: the host's purse, when it moved and the books did not.
 @rpc("authority", "call_remote", "reliable")
 func receive_purse(gold_amount: int) -> void:
@@ -579,53 +444,43 @@ func receive_purse(gold_amount: int) -> void:
 
 ## Host -> every guest: one piece the warband booked, so a guest's looted list is
 ## the same list. The booking itself stays on the host (`WarbandLoot.booked`).
-func announce_booked(item_id: String, collector_peer: int) -> void:
+func announce_booked(item_id: String, collector_peer: int, display_name: String) -> void:
 	if _role != "host" or not shared_warband or not _has_peers():
 		return
 	if item_id.is_empty():
 		return
 	var who := name_of(int(collector_peer))
 	if who.is_empty():
-		who = "the host" if int(collector_peer) == 1 else "another soul"
-	receive_booked.rpc(item_id, int(collector_peer), who)
+		who = "the host" if int(collector_peer) == 1 else "another player"
+	receive_booked.rpc(item_id, collector_peer, who, display_name)
 
-## Host -> every guest: a booked piece, and whose hands took it. A line for this
-## peer's own take reads as its own hands; another soul's carries its name.
+## Replicate a pickup to each guest with the collecting player's name.
 @rpc("authority", "call_remote", "reliable")
-func receive_booked(item_id: String, collector_peer: int, collector_name: String) -> void:
+func receive_booked(item_id: String, collector_peer: int, collector_name: String, display_name: String) -> void:
 	if _role != "client" or world == null:
 		return
 	if not world.has_method("note_booked"):
 		return
 	var mine := multiplayer != null and multiplayer.get_unique_id() == collector_peer
-	world.call("note_booked", item_id, "" if mine else collector_name)
+	world.call("note_booked", item_id, "" if mine else collector_name, display_name)
 
-## Guest -> host. `_has_peers` is the reachability check the other requests use;
-## false means the request never left and the verb refuses like it used to.
-func _send_gear_request(request: Dictionary) -> bool:
+func send_inventory_action(verb: String, kind: String, key: String, expected: String) -> bool:
 	if _role != "client" or not shared_warband or not _has_peers():
 		return false
-	gear_request.rpc_id(1, request)
+	inventory_request.rpc_id(1, verb, kind, key, expected)
 	return true
 
-## Guest -> host: one gear verb for the shared warband. The normal gear rules
-## apply; another player's worn kit is not a source of spare copies.
+## The wire never supplies a player, peer, payload, quantity or world position.
 @rpc("any_peer", "call_remote", "reliable")
-func gear_request(request: Dictionary) -> void:
-	if _role != "host" or not shared_warband or warband == null:
+func inventory_request(verb: String, kind: String, key: String, expected: String) -> void:
+	if _role != "host" or not shared_warband or world == null:
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if controller == null or not _fielded.has(sender): return
-	var args: Variant = request.get("args", [])
-	if request.get("verb") in ["equip", "unequip", "swap_set", "reequip", "hand"]:
-		if not args is Array or args.is_empty() or not args[0] is int: return
-		var merc := int(args[0])
-		if merc != controller.merc_for_peer(sender) and (warband.souls.is_possessed(merc) or warband.roster.is_player(merc)):
-			receive_gear_refusal.rpc_id(sender, "That player's kit is not yours to change.")
-			return
-	var result: Dictionary = warband.apply_gear_request(request)
-	if not bool(result.get("ok", false)):
-		receive_gear_refusal.rpc_id(sender, str(result.get("message", "")))
+	if not _fielded.has(sender):
+		return
+	var result: Dictionary = world.inventory_for_peer(sender, verb, kind, key, expected)
+	if not result.ok:
+		receive_gear_refusal.rpc_id(sender, result.get("message", "Item unavailable."))
 
 ## Host -> the one guest whose gear change was refused. Nothing moved on the
 ## host's books, so this line is the whole of the answer.
@@ -638,39 +493,27 @@ func receive_gear_refusal(message: String) -> void:
 func broadcast_campaign() -> void:
 	if _role != "host" or not shared_warband or controller == null or not _has_peers():
 		return
-	# Every guest rebuilds its world on this, and each says `field_ready` again
-	# once its new field is up: the one-announcement latch is opened for them, or
-	# a reload would leave the whole band unseated.
 	_fielded.clear()
+	_players[1] = controller.player_for_peer(1)
+	for peer_id: int in _players:
+		if peer_id == 1:
+			continue
+		if not warband.roster.has(_players[peer_id]) or warband.roster.name_of(_players[peer_id]) != name_of(peer_id):
+			_players[peer_id] = warband.enlist_player(name_of(peer_id), _players.values())
+		_spawn_peer(peer_id, _players[peer_id])
 	receive_campaign.rpc(campaign_payload())
 
-## What a guest needs to field the host's world: the warband (as its save would
-## be written), the purse, the merc ids standing on the field (a downed one
-## included), where the party is, and the world's own layout answer.
+## Initial campaign state, peer-to-character assignments and world layout for a guest.
 func campaign_payload() -> Dictionary:
-	var fielded: Array = []
-	var focus := Vector3.ZERO
-	if controller != null:
-		for actor in controller.bodies():
-			if not is_instance_valid(actor):
-				continue
-			var merc_id := controller.merc_of(actor)
-			if merc_id > 0 and warband.roster.has(merc_id) \
-					and warband.roster.state_of(merc_id) != WarbandContracts.HealthState.DEAD:
-				fielded.append(merc_id)
-				if focus.is_zero_approx():
-					focus = actor.global_position
-		var anchor = controller.focus_body()
-		if anchor != null:
-			focus = (anchor as Node3D).global_position
 	var layout := {}
 	if world != null and world.has_method("guest_layout"):
+		world.sync_field_inventories()
 		layout = world.call("guest_layout")
 	return {
 		"warband": JSON.stringify(warband.to_dict()),
 		"gold": warband.gold(),
-		"bodies": fielded,
-		"focus": [focus.x, focus.y, focus.z],
+		"players": ownership(),
+		"positions": _player_positions(),
 		"layout": layout,
 	}
 
@@ -695,19 +538,14 @@ func receive_snapshot(tick: int, entries: Array, field: int = 0) -> void:
 		var pair: Array = entry
 		if pair.size() < 2:
 			continue
-		var merc_id := int(pair[0])
-		# A merc id this peer does not have is dropped before it reaches a node:
-		# the wire can never invent a body or touch a stale one.
-		if not _known_body(merc_id):
-			continue
+		var player_id := int(pair[0])
 		var state: Variant = pair[1]
-		var actor := controller.body_of(merc_id)
+		var actor := controller.body_of(player_id)
 		if state is Array:
 			state = Body.unpack_body_snapshot(state)
 		if actor == null or not state is Dictionary or not state.has("peer") or not state.has("position"):
 			continue
-		# Possession is reliable; poses are not. A late pose from the previous
-		# rider (or an early one from the next) cannot change the seat or its ack.
+		# Late poses from a disconnected peer cannot overwrite the new session's acknowledgements.
 		if int(state.peer) == actor.peer_id:
 			actor.apply_snapshot(state, tick)
 
@@ -735,10 +573,6 @@ func attach_world(world_node: Node3D) -> void:
 		add_to_group(Sounds.FIELD_SOUND_SENDERS)
 	if _role == "client":
 		_mark_world_replicas()
-		# A run may already be live: ask the host for its state, its props and
-		# the bodies it has standing, in one round trip.
-		if multiplayer.has_multiplayer_peer():
-			send_roguelite_request({"t": "sync"})
 
 ## Every living mob in `world.guards` within `limit_metres` of any body in
 ## `bodies_in` (the whole field when it is empty), as `[name, snapshot]`. A name
@@ -832,12 +666,7 @@ func collect_new_loot() -> Array:
 		if item_id.is_empty():
 			continue
 		_sent_loot[key] = true
-		var lock_peer := 0
-		var remaining := 0.0
-		if pickup is WarbandPickup:
-			lock_peer = pickup.dropper_peer
-			remaining = pickup.lock_remaining()
-		out.append([item_id, (pickup as Node3D).global_position, key, lock_peer, remaining])
+		out.append([item_id, (pickup as Node3D).global_position, key, pickup.label_text(), pickup.pickup_kind])
 	return out
 
 ## New arrow flights as `[origin, direction, speed, key]`, or the longer throw record.
@@ -881,9 +710,7 @@ func collect_new_missiles() -> Array:
 		out.append(entry)
 	return out
 
-## Host -> everyone: the mobs a soul could reach. Unreliable, like the body
-## snapshots; the next batch supersedes this one and each batch already fits one
-## datagram.
+## Nearby mob snapshots are unreliable: the next batch supersedes this one.
 @rpc("authority", "call_remote", "unreliable")
 func receive_mobs(tick: int, states: Array) -> void:
 	apply_mob_states(tick, states)
@@ -913,13 +740,12 @@ func receive_mob_leaves(tick: int, names: Array) -> void:
 ## Host -> everyone: a piece of loot hit the ground. Reliable, because a drop
 ## that is missed is a piece the guest can never see or take.
 @rpc("authority", "call_remote", "reliable")
-func receive_loot(item_id: String, at: Vector3, drop_id: int, lock_peer: int = 0, remaining: float = 0.0) -> void:
+func receive_loot(item_id: String, at: Vector3, drop_id: int, label: String = "", kind: String = "gear") -> void:
 	if world == null or drop_id <= 0 or _delivered_loot.has(drop_id):
 		return
-	var pickup = world.spawn_pickup(item_id, at, true)
+	var pickup = world.spawn_pickup(item_id, at, true, label, kind)
 	if is_instance_valid(pickup):
 		pickup.drop_id = drop_id
-		pickup.mirror_lock(lock_peer, remaining)
 		_delivered_loot[drop_id] = pickup
 
 ## A physical shaft contact or demon spell beat with no matching simulated
@@ -1111,12 +937,12 @@ func _shaft_embedded(body: Node3D, bone: StringName, local_tip: Transform3D,
 	if _role != "host" or controller == null or not body is Body or not is_instance_valid(world) \
 			or not world.is_ancestor_of(body):
 		return
-	var merc := controller.merc_of(body)
-	if merc <= 0:
+	var player_id := controller.player_of(body)
+	if player_id <= 0:
 		return
 	_homing_shafts.erase(key)
 	var event := {"t": "shaft_fx", "beat": "end", "seq": key, "tick": controller.sim_tick(),
-		"merc": merc, "bone": bone, "local_tip": local_tip, "left": ArrowScript.STUCK_LIFETIME - shaft.age,
+		"player_id": player_id, "bone": bone, "local_tip": local_tip, "left": ArrowScript.STUCK_LIFETIME - shaft.age,
 		"id": shaft.ability_id, "index": shaft.ability_index}
 	event["hostile"] = shaft.hostile_visuals
 	if shaft.has_meta(&"practice_epoch"):
@@ -1209,7 +1035,7 @@ func _apply_shaft(event: Dictionary) -> void:
 			_pending_ends.erase(key)
 			if key < 0 and not _delivered_arrows.has(key):
 				_remember(_delivered_arrows, key) # Tombstone for a delayed lossy birth.
-			if event.has("merc"):
+			if event.has("player_id"):
 				if _delivered_embeds.has(key):
 					return
 				if _seat_shaft(key, arrow, event):
@@ -1225,7 +1051,7 @@ func _apply_shaft(event: Dictionary) -> void:
 ## scans can all leave us with no flying copy. Never launch a replacement.
 func _seat_shaft(key: int, arrow: ArrowScript, event: Dictionary) -> bool:
 	var parent: Node3D = world.effect_root(event) if event.has("practice_epoch") else world
-	var body := controller.body_of(int(event.merc)) if controller != null else null
+	var body := controller.body_of(int(event.player_id)) if controller != null else null
 	if not is_instance_valid(parent) or not is_instance_valid(body) or not world.is_ancestor_of(body):
 		return false
 	if is_instance_valid(arrow) and not arrow.flying and not arrow.is_queued_for_deletion():
@@ -1373,7 +1199,7 @@ func send_roguelite_event(event: Dictionary) -> void:
 		receive_roguelite.rpc_id(peer_id, event)
 
 
-## An answer to one soul's world-space plaque selection; never hand a private
+## An answer to one player's world-space plaque selection; never hand a private
 ## redraw or choice receipt to another player looking at their own chest.
 func send_roguelite_to(peer_id: int, event: Dictionary) -> void:
 	if _role == "host" and _guest_ids().has(peer_id):
@@ -1393,7 +1219,7 @@ func roguelite_request(request: Dictionary) -> void:
 	if _role != "host" or typeof(request) != TYPE_DICTIONARY:
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if sender <= 0:
+	if not _fielded.has(sender):
 		return
 	if world == null:
 		return
@@ -1407,12 +1233,11 @@ func roguelite_request(request: Dictionary) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func receive_corpse(corpse_id: int, body_name: String, label: String,
-		items: Array, at: Vector3, remains: bool = false) -> void:
+func receive_corpse(corpse_id: int, body_name: String, label: String, items: Array, at: Vector3) -> void:
 	var vacuum = world.get("loot") if world != null else null
 	if vacuum == null or not vacuum.has_method("import_corpse"):
 		return
-	vacuum.call("import_corpse", corpse_id, body_name, label, items, at, remains)
+	vacuum.call("import_corpse", corpse_id, body_name, label, items, at)
 
 ## Host -> everyone: what that body holds now. An empty list is a stripped body.
 @rpc("authority", "call_remote", "reliable")
@@ -1444,8 +1269,7 @@ func report_corpse(corpse_id: int) -> void:
 		return
 	receive_corpse.rpc(corpse_id, str(vacuum.call("corpse_name", corpse_id)),
 		str(vacuum.call("corpse_label", corpse_id)), items,
-		vacuum.call("corpse_position", corpse_id),
-		bool(vacuum.call("corpse_is_remains", corpse_id)))
+		vacuum.call("corpse_position", corpse_id))
 
 ## Host: a body's record moved under the loot window. Only the host's copy emits
 ## this for a real take; a guest's copy is written by the RPC above and would
@@ -1457,7 +1281,7 @@ func _on_loot_corpse_changed(corpse_id: int, items: Array) -> void:
 	# guest's row goes with it.
 	receive_corpse_items.rpc(corpse_id, items)
 
-## Host: any drop taken, by any soul, leaves every screen at the same time. The
+## Host: any drop taken, by any player, leaves every screen at the same time. The
 ## guest that took it has already had its press answered; this is the removal.
 func _on_loot_drop_taken(drop_id: int) -> void:
 	_sent_loot.erase(drop_id)
@@ -1482,118 +1306,60 @@ func _wire_world_loot() -> void:
 
 # --- internals: the host ---------------------------------------------------
 
-## One decision, shared by the host's own hotkeys and by the RPC above.
-func _host_transfer(peer_id: int, merc_id: int) -> Dictionary:
-	if controller == null:
-		return _refuse(peer_id, merc_id, SoulRouter.REASON_UNKNOWN)
-	if not _known_body(merc_id):
-		return _refuse(peer_id, merc_id, SoulRouter.REASON_UNKNOWN)
-	if peer_id != controller.local_peer_id and not multiplayer.get_peers().has(peer_id):
-		return _refuse(peer_id, merc_id, "That soul is not in this battle.")
-	var result: Dictionary = controller.activate(peer_id, merc_id)
-	if not bool(result.get("ok", false)):
-		return _refuse(peer_id, merc_id, str(result.get("reason", SoulRouter.REASON_UNKNOWN)))
-	# The map goes out on the controller's own `possession_changed`, which every
-	# move makes - this one, an eject, a hotkey - so no path can skip it.
-	return result
-
-## The router's rules already refused; this only makes sure the one soul that
-## asked hears about it, and never the lucky soul that was asking for a body
-## that turned out to be free.
-func _refuse(peer_id: int, merc_id: int, reason: String) -> Dictionary:
-	var previous := controller.merc_for_peer(peer_id) if controller != null else -1
-	if controller != null and peer_id == controller.local_peer_id:
-		transfer_refused.emit(merc_id, reason)
-	elif multiplayer.get_peers().has(peer_id):
-		receive_refusal.rpc_id(peer_id, merc_id, reason)
-	return {"ok": false, "message": reason, "body_id": merc_id,
-		"previous_body_id": previous, "reason": reason, "pending": false}
-
 func _broadcast_ownership() -> void:
 	if _role != "host" or not _has_peers():
 		return
-	# A scene hand-off nulls the controller for the length of a reload. The map is
-	# derived from it, so a broadcast in that window would tell every guest that
-	# nobody owns anything - a blank HUD and a soul with no body until the next
-	# campaign arrives. The field is announced again when it is back.
+	# A scene reload temporarily clears the controller. Wait for the new scene
+	# before publishing ownership instead of erasing the guests' assignments.
 	if controller == null or warband == null:
 		return
-	receive_ownership.rpc(ownership(), _names.duplicate())
+	receive_ownership.rpc(ownership(), _names, _player_positions())
+
+func _player_positions() -> Dictionary:
+	var positions := {}
+	for peer_id: int in _players:
+		positions[peer_id] = controller.body_for_peer(peer_id).global_position
+	return positions
 
 func _has_peers() -> bool:
 	return _peer != null and multiplayer != null and not multiplayer.get_peers().is_empty()
 
-## Bodies this peer may name: in the roster (so an invented id is impossible)
-## and registered by the scene (so a body that was never spawned cannot be hit).
-func _known_body(merc_id: int) -> bool:
-	if merc_id <= 0 or warband == null:
-		return false
-	if not warband.roster.has(merc_id):
-		return false
-	return warband.souls.has_body(merc_id)
+func _spawn_peer(peer_id: int, player_id: int, at: Variant = null) -> void:
+	if is_instance_valid(world) and world.has_method("spawn_peer"):
+		world.spawn_peer(peer_id, player_id, at)
+	else:
+		controller.spawn_player(peer_id, player_id, at if at != null else Vector3.ZERO, _role != "client")
 
-# --- internals: the guest --------------------------------------------------
 
-## Take the host's map as it stands. Every soul whose body changes lets go first
-## and only then are the new bodies taken, so two souls trading bodies never meet
-## a body that is still the other's. The router takes the host's word
-## (`PossessionController.adopt`): the host has already applied every rule.
-func _adopt_ownership(assignments: Dictionary) -> void:
-	var next := {}
-	for key in assignments:
-		next[int(key)] = int(assignments[key])
-	if controller == null:
-		# The world is still building: the map is kept for `ownership()`, and the
-		# host sends it again once this soul says its field is up.
-		_adopted = next
-		ownership_changed.emit(_adopted.duplicate())
+func _remove_peer(peer_id: int) -> void:
+	if not is_instance_valid(controller) or controller.body_for_peer(peer_id) == null:
+		return
+	if is_instance_valid(world) and world.has_method("remove_peer"):
+		world.remove_peer(peer_id)
+	else:
+		controller.remove_player(peer_id)
+	var director = world.get("roguelite") if is_instance_valid(world) else null
+	if director != null:
+		director.peer_departed(peer_id)
+
+
+func _sync_players(positions: Dictionary) -> void:
+	if controller == null or _role != "client":
 		return
 	_sync_local_peer()
 	for peer_id in controller.possessing_peers():
-		if int(next.get(peer_id, 0)) != controller.merc_for_peer(peer_id):
-			_release_body_of(peer_id, "That soul let the body go.")
-	for key in next:
-		var peer_id := int(key)
-		var merc_id := int(next[key])
-		if merc_id <= 0 or not _known_body(merc_id):
+		if not _players.has(peer_id):
+			_remove_peer(peer_id)
+	for peer_id: int in _players:
+		var player_id: int = _players[peer_id]
+		if controller.player_for_peer(peer_id) == player_id or not warband.roster.has(player_id):
 			continue
-		if controller.merc_for_peer(peer_id) == merc_id:
-			continue
-		controller.adopt(peer_id, merc_id)
-	_adopted = next
-	ownership_changed.emit(_adopted.duplicate())
+		_spawn_peer(peer_id, player_id, positions[peer_id])
+		var director = world.get("roguelite") if is_instance_valid(world) else null
+		if director != null:
+			director.peer_field_ready(peer_id)
 
-## A guest's world has stood up a body the host fielded after this map arrived -
-## a hire, a rescue, the reserve called up - and the map already names a soul in
-## it: take the host's map again, so that soul is seated here as it is there.
-func readopt_ownership() -> void:
-	if _role != "client" or controller == null:
-		return
-	_adopt_ownership(_adopted)
-
-## Give a body back on this process. The router is told first because it is the
-## rule book; the controller then hands the body to the scene, where it keeps
-## whatever AI flag the scene gave it.
-func _release_body_of(peer_id: int, reason: String) -> void:
-	if controller == null:
-		return
-	var owned := warband != null and warband.souls.body_of(peer_id) != -1
-	var in_scene := controller.body_for_peer(peer_id) != null \
-		or (peer_id == controller.local_peer_id and controller.active_actor != null)
-	if warband != null:
-		warband.souls.release_peer(peer_id, reason)
-	if not owned and not in_scene:
-		return
-	var actor := controller.body_for_peer(peer_id)
-	if actor != null:
-		actor.frame_driven = false
-	# `PossessionController` publishes a release for its own soul only; the
-	# remote half is the same detach routine (body flags, intents, camera), and a
-	# second copy of it here would drift from the one the controller keeps.
-	controller._release_peer(peer_id, reason)
-
-## A guest cannot know its ENet id before the handshake lands, and the map it is
-## about to adopt is keyed by that id, so the soul id is refreshed first.
+## Refresh the guest's ENet ID after the handshake, before applying the ownership map.
 func _sync_local_peer() -> void:
 	if controller == null or _role != "client" or multiplayer == null:
 		return
@@ -1619,8 +1385,7 @@ func _physics_process(_delta: float) -> void:
 		_link.drain()
 	if _role == "client":
 		_flush_signs()
-		# A guest keeps no send clock: it predicts its own body and waits for the
-		# host's snapshots. Only its soul id can move under it.
+		# Guests predict their own movement and receive host snapshots.
 		_sync_local_peer()
 		return
 	if _role != "host" or controller == null or warband == null:
@@ -1641,8 +1406,6 @@ func _physics_process(_delta: float) -> void:
 	Perf.end()
 
 func _tick_session(tick: int) -> void:
-	if not _waiting.is_empty() and tick % SEAT_TICKS == 0:
-		_seat_waiting()
 	if not _has_peers():
 		return
 	if shared_warband:
@@ -1659,157 +1422,6 @@ func _tick_session(tick: int) -> void:
 
 # --- internals: the shared warband -------------------------------------------
 
-## Every move the controller makes is a map change: a guest's request, the
-## host's own hotkey, an eject on death, a release with nowhere left to go. The
-## map goes out inside the same call, never on a later frame: whatever a peer
-## sends after hearing of a move must reach the host after the map that move
-## produced, and a map deferred to the next frame arrives behind it. A guest's new
-## body is also the one the host steps only on frames that guest sent, and a soul
-## left without a body joins the queue for the next free one.
-func _on_controller_possession_changed(peer_id: int, merc_id: int) -> void:
-	if _role != "host" or controller == null:
-		return
-	_broadcast_ownership()
-	if peer_id != controller.local_peer_id:
-		var previous = _driven.get(peer_id)
-		var body := controller.body_of(merc_id) if merc_id > 0 else null
-		if previous != null and is_instance_valid(previous) and previous != body:
-			previous.frame_driven = false
-		if body != null:
-			# The authority may only step a peer's body on frames that peer
-			# actually sent; an invented frame is the one correction no one can
-			# reconcile.
-			body.frame_driven = true
-			_driven[peer_id] = body
-		else:
-			_driven.erase(peer_id)
-	if merc_id > 0:
-		_waiting.erase(peer_id)
-	elif _on_field(peer_id) and not _waiting.has(peer_id):
-		_waiting.append(peer_id)
-
-## A soul the host is responsible for seating: its own, or a guest whose world is up.
-func _on_field(peer_id: int) -> bool:
-	if controller != null and peer_id == controller.local_peer_id:
-		return true
-	return _fielded.has(peer_id) and multiplayer.get_peers().has(peer_id)
-
-## Put every waiting soul into the first free body, the soul that lost its body
-## first going first. With nothing free they keep watching: a body that already
-## has a soul inside is that soul's, and nobody is moved out of it.
-func _seat_waiting() -> void:
-	if _role != "host" or controller == null or warband == null:
-		return
-	for peer_id in _waiting.duplicate():
-		if not _on_field(peer_id) or controller.merc_for_peer(peer_id) > 0:
-			_waiting.erase(peer_id)
-			continue
-		var seat := _body_for_soul(int(peer_id))
-		if seat <= 0:
-			# The body is still being stood up by the host's world (a character
-			# sworn this frame), or there is genuinely nowhere to put the soul.
-			# Either way it waits: the next seat tick asks again.
-			continue
-		# The body's roster record is what the guest dresses it from: the copy goes
-		# out in the same call and before the map, so a mercenary that joined the
-		# warband since the last copy is already in it when the seat arrives.
-		if shared_warband:
-			# A seat is a new guest: the copy goes out whatever the last one was.
-			_push_warband(true)
-		_host_transfer(peer_id, seat)
-
-
-## The body a waiting soul is owed. The host plays the band it owns. A guest does
-## not: a guest plays the character of their own that the host swore for them -
-## named after the player, dressed out of the party's stash - so the mercenaries
-## the recruiter hired stay the host's AI allies and no joining soul steps into
-## one.
-##
-## The body is looked up by the name the player joined with, which is what makes a
-## rejoin give back the character they left. A character that has fallen is not
-## replaced on the field: the soul waits, and the square re-swears the body, which
-## is what keeps a death the campaign's attrition and not a respawn.
-## Whether a soul whose body has just died may take the next free body. The host
-## plays the band it owns, so it may. A guest plays the character the host swore
-## for the name it joined with and nothing else: their soul waits for that body -
-## or for the square to swear a replacement - and never walks into a mercenary the
-## recruiter hired for somebody else.
-func may_cycle_from(peer_id: int, merc_id: int) -> bool:
-	if controller == null:
-		return true
-	if peer_id == controller.local_peer_id:
-		return true
-	if merc_id > 0 and warband != null and warband.roster.is_player(merc_id):
-		return false
-	return not _sworn.has(name_of(peer_id))
-
-
-func _body_for_soul(peer_id: int) -> int:
-	if controller != null and peer_id == controller.local_peer_id:
-		return _free_body()
-	var named := name_of(peer_id)
-	if named.is_empty():
-		# `field_ready` can land before the name does. Enlisting a body under a
-		# placeholder would leave the guest with a character nobody can rejoin.
-		return -1
-	var own: int = warband.player_body_for(named)
-	if own > 0:
-		_sworn[named] = true
-		if warband.souls.is_possessed(own):
-			return -1
-		return own
-	if _sworn.has(named) and not _home_ground():
-		# Their body fell, and the party is not standing on the square: the soul
-		# watches until it is. Only the town raises a replacement.
-		return -1
-	if world == null or not world.has_method("enlist_player"):
-		return _free_body()
-	var sworn := int(world.call("enlist_player", peer_id, named))
-	if sworn <= 0:
-		return _free_body()
-	_sworn[named] = true
-	if warband.souls.has_body(sworn) and not warband.souls.is_possessed(sworn):
-		return sworn
-	# The character was sworn this frame and the world has not stood it up yet:
-	# the seat lands on the next tick, once the router knows the body.
-	return -1
-
-
-## Whether the party stands on the town's own ground - the one place a fallen
-## player's character is sworn again.
-func _home_ground() -> bool:
-	if world == null or controller == null:
-		return false
-	var director = world.get("roguelite")
-	if director != null and is_instance_valid(director) and director.has_method("is_running") \
-			and bool(director.is_running()):
-		return false
-	var town = world.get("town")
-	var focus = controller.focus_body()
-	if town == null or focus == null or not is_instance_valid(focus):
-		return false
-	return bool(town.call("in_square", focus))
-
-
-## The first living, unoccupied body on the field, in roster order - one the
-## world says can move first (a prisoner still caged in the opening comes last).
-func _free_body() -> int:
-	var fallback := -1
-	for merc_id in warband.souls.possessable_ids():
-		# A body that belongs to a joining player is theirs and nobody else's: the
-		# host's own hotkeys and a vacant seat both keep off it.
-		if warband.roster.is_player(int(merc_id)):
-			continue
-		var actor := controller.body_of(merc_id)
-		if actor == null or not is_instance_valid(actor) or not actor.alive or actor.downed:
-			continue
-		if world == null or not world.has_method("is_free_body") \
-				or bool(world.call("is_free_body", merc_id)):
-			return merc_id
-		if fallback < 0:
-			fallback = merc_id
-	return fallback
-
 func _on_warband_changed() -> void:
 	if _role == "host" and shared_warband:
 		_mirror_dirty = true
@@ -1821,14 +1433,13 @@ func _tick_mirror(tick: int) -> void:
 		return
 	_push_warband()
 
-## The host's warband as its file would hold it, to every guest. Reliable and in
-## order, which is what lets a seat name a mercenary the guest has just been told
-## about.
+## Send changed character records reliably before broadcasting the ownership map.
 func _push_warband(force: bool = false) -> void:
 	_mirror_dirty = false
 	_mirror_tick = _beat_tick
 	if warband == null:
 		return
+	if is_instance_valid(world) and world.has_method("sync_field_inventories"): world.sync_field_inventories()
 	var text := JSON.stringify(warband.to_dict())
 	var gold_amount := warband.gold()
 	# A change that does not change the books is not worth re-sending the whole
@@ -1848,35 +1459,28 @@ func _push_warband(force: bool = false) -> void:
 	_mirror_gold = gold_amount
 	receive_warband.rpc(text, gold_amount)
 
-## What each fielded body wears, so a copy that moved somebody's kit re-dresses
-## exactly those bodies. The hotbar layout is part of the dressing: the host's
-## key order is the one the guest's HUD has to draw, or the same skill fires
-## from a key the other machine answers with a different one.
+## Compare only the equipment and starter choices that affect a player's rig.
 func _worn_signatures(target: WarbandState) -> Dictionary:
 	var out := {}
 	if controller == null:
 		return out
 	for actor in controller.bodies():
-		var merc_id := controller.merc_of(actor)
-		if merc_id > 0 and target.roster.has(merc_id):
-			out[merc_id] = _dressing_signature(target, merc_id)
+		var player_id := controller.player_of(actor)
+		if player_id > 0 and target.roster.has(player_id):
+			out[player_id] = _dressing_signature(target, player_id)
 	return out
 
-func _dressing_signature(target: WarbandState, merc_id: int) -> String:
-	# The row a body fires from is the run's while an island is live and the
-	# record's otherwise; `assigned_keys` is the one answer for both.
-	# Starter changes leave both the equipment and the pinned keys untouched.
-	return "%s|%s|%s" % [str(target.roster.equipped_of(merc_id)),
-		str(target.assigned_keys(merc_id)), str(target.roster.starter_picks_of(merc_id))]
+func _dressing_signature(target: WarbandState, player_id: int) -> String:
+	return "%s|%s" % [str(target.roster.equipped_of(player_id)), str(target.roster.starter_picks_of(player_id))]
 
 func _redress(target: WarbandState, before: Dictionary) -> void:
 	if controller == null:
 		return
 	for key in before:
-		var merc_id := int(key)
-		if target.roster.has(merc_id) \
-				and _dressing_signature(target, merc_id) != str(before[key]):
-			controller.refresh_gear(merc_id)
+		var player_id := int(key)
+		if target.roster.has(player_id) \
+				and _dressing_signature(target, player_id) != str(before[key]):
+			controller.refresh_gear(player_id)
 
 func _pose_field() -> int:
 	var run = world.get("roguelite") if is_instance_valid(world) else null
@@ -1887,11 +1491,8 @@ func _pose_field() -> int:
 func _send_snapshots() -> void:
 	var tick := int(controller.sim_tick())
 	var entries: Array = []
-	for merc_id in warband.roster.ids():
-		var actor := controller.body_of(merc_id)
-		if actor == null:
-			continue
-		entries.append([merc_id, actor.pack_body_snapshot()])
+	for actor in controller.bodies():
+		entries.append([controller.player_of(actor), actor.pack_body_snapshot()])
 	if entries.is_empty():
 		return
 	var field := _pose_field()
@@ -1922,7 +1523,7 @@ func _send_mobs(tick: int) -> void:
 	# once per guard *per guest*, then hash it twice per guest and encode it once
 	# per guest to size the batch and again in the RPC. Two peers was two copies
 	# of the same authority state; eight was eight.
-	# Every guest body, once: a guard outside every soul's release band is not in
+	# Every guest body, once: a guard outside every player's release band is not in
 	# any stream this tick, so its snapshot is not built at all.
 	var points := PackedVector3Array()
 	for peer_id in peers:
@@ -2045,23 +1646,17 @@ static func mob_leaves(known: Dictionary, live: Dictionary) -> Array:
 			out.append(mob_name)
 	return out
 
-## The guests this peer names: every other peer on the field, host or not.
+## A guest may receive transient run events only after its world exists.
 func _guest_ids() -> Array:
-	var out: Array = []
-	if multiplayer == null:
-		return out
-	for peer_id in multiplayer.get_peers():
-		out.append(int(peer_id))
-	out.sort()
-	return out
+	return _fielded.keys()
 
-## The ground one peer draws: its own body. A soul still waiting for a seat has
-## none, and is told about the whole party's ground until it is fielded.
+## A dead player watches a living teammate. Stream the party's ground until
+## that player can move again, not just the ground around their corpse.
 func _peer_bodies(peer_id: int) -> Array:
 	var bodies: Array = []
 	if controller != null:
 		var actor: Variant = controller.body_for_peer(peer_id)
-		if actor != null and is_instance_valid(actor) and actor is Node3D:
+		if is_instance_valid(actor) and actor.alive:
 			bodies.append(actor)
 	if bodies.is_empty() and world != null:
 		var listed: Variant = world.get("bodies")
@@ -2160,7 +1755,7 @@ func _push_corpse_list(lists: Array, owner) -> void:
 
 func _send_loot() -> void:
 	for entry in collect_new_loot():
-		receive_loot.rpc(str(entry[0]), entry[1], int(entry[2]), int(entry[3]), float(entry[4]))
+		receive_loot.rpc(str(entry[0]), entry[1], int(entry[2]), str(entry[3]), str(entry[4]))
 
 func _send_missiles() -> void:
 	for entry in collect_new_missiles():
@@ -2409,16 +2004,12 @@ func _teardown() -> void:
 		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	_names.clear()
 	_fielded.clear()
-	_sworn.clear()
-	_waiting.clear()
 	_mob_sent.clear()
 	_mirror_sent = false
 	_mirror_text = ""
 	_mirror_gold = -1
 	_mirror_tick = -10 ** 9
 	_beat_tick = -1
-	# The session is the only door a lent copy's gear verbs had: shut it.
-	bind_gear_requests()
 
 func _on_connected() -> void:
 	_sync_local_peer()
@@ -2436,19 +2027,16 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	armory_wire.seen.erase(peer_id)
 	armory_wire.offers.erase(peer_id)
 	_fielded.erase(peer_id)
-	_waiting.erase(peer_id)
-	_release_body_of(peer_id, "That soul left the battle.")
+	_players.erase(peer_id)
+	_remove_peer(peer_id)
 	if _role == "host" and controller != null and connected_peers().size() <= 1:
 		controller.lag_tracking = false
-	_driven.erase(peer_id)
 	_names.erase(peer_id)
-	# The stream books of a soul that is gone: nothing is ever sent to it again,
-	# and a peer id that joins later must not inherit what it was told.
+	# A later connection must not inherit the departed peer's replication history.
 	_mob_live.erase(peer_id)
 	_mob_sent_by_peer.erase(peer_id)
 	_dead_sent.erase(peer_id)
 	if _role == "host":
-		_seat_waiting()
 		_broadcast_ownership()
 	peer_left.emit(peer_id)
 
@@ -2461,10 +2049,10 @@ func _on_server_disconnected() -> void:
 func _end(reason: String) -> void:
 	var was := _role
 	_role = "offline"
-	if controller != null:
-		_release_body_of(controller.local_peer_id, reason)
+	for peer_id: int in _players:
+		_remove_peer(peer_id)
 	_teardown()
-	_adopted = {}
+	_players.clear()
 	if was != "offline":
 		role_changed.emit(_role)
 		session_ended.emit(reason)

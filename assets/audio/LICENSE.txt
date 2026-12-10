@@ -3,8 +3,9 @@ IRONWOOD AUDIO — LICENSE AND PROVENANCE
 The original synthesized combat, spell, brood and relic bank is in sfx/forge.
 See sfx/forge/PROVENANCE.txt for its generation recipe; it contains no recordings
 or samples from other games. The legacy combat one-shots are sliced recordings;
-see docs/audio.md ("Slicing"). The spoken lines under assets/audio/voice are cut
-from the two Freesound recordings below.
+see docs/audio.md ("Slicing"). The wolf cues under assets/audio/voice/wolf are
+cut from the two Freesound recordings below. The five human voice profiles use
+the project voice takes covered by the asset license at the end of this file.
 
 The school and staff extensions (lance_loose, lance_chip, lance_stop, bone_chip,
 bone_break, grave_seed, ember_fold, focus_lock, stone_lock, staff_air and
@@ -12,6 +13,12 @@ staff_knock; three takes each) are original synthesized Forge performances,
 not Freesound derivatives. tools/forge_combat_foley.py renders them from seeded
 noise, strings and resonant bodies; sfx/forge/manifest.json records their seeds
 and hashes. They use the project's CC BY-NC-SA 4.0 asset license.
+
+The flying creature cues in sfx/flying (screech and grimoire, three takes each)
+are original seeded throat/formant and paper/iron synthesis, not recordings.
+tools/build_flying_audio.py uses the shared Forge synthesizer and mastering;
+sfx/flying/manifest.json records seeds, decoded levels, durations and hashes.
+These files use the project's CC BY-NC-SA 4.0 asset license.
 
 Both recordings are Creative Commons Attribution 4.0 International (CC BY 4.0):
 https://creativecommons.org/licenses/by/4.0/

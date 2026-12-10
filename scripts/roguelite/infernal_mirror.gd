@@ -8,11 +8,16 @@ const Art = preload("res://scripts/vfx/schools/infernal_rites.gd")
 const Staff = preload("res://scripts/staff_ink.gd")
 const Ray = preload("res://scripts/fire_ray.gd")
 const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
-const ORDER := {"begin": 1, "release": 2, "land": 3, "end": 4, "cancel": 5}
+const FlyingSpell = preload("res://scripts/flying_spell.gd")
+const GrimoireSpell = preload("res://scripts/grimoire_spell.gd")
+const ORDER := {"begin": 1, "release": 2, "land": 3, "contact": 3, "echo": 3, "end": 4, "cancel": 5}
 # Leave room for a patch or a missile from an earlier cast to finish after a
 # new windup. Retain terminal stamps, not just live nodes: a replay of an
-# already-freed effect must not bring back the fire.
+# already-freed effect must not bring back the fire. A five-second flight can
+# overlap fifty releases during a spray; ordinary fire retains eight casts.
 const WINDOW := 8
+const SONAR_WINDOW := 64
+const BOOK_WINDOW := 64 # Mixed volleys retain their independent flights and impact tails.
 var _mobs: Dictionary = {}
 
 
@@ -53,9 +58,13 @@ class LockedRay extends Node3D:
 
 
 ## mob: stable body name; cast: increasing positive serial on that mob; cue:
-## begin/release/land/end/cancel. `age_seconds` is time since THIS cue, not time
-## since the start of its windup. Every draw cue carries its own spell and world
-## coordinates so a late join need not replay earlier phases to understand it.
+## begin/release/land/echo/end/cancel. `age_seconds` is time since THIS cue, not
+## time since the start of its windup. Every draw cue carries its own spell and
+## world coordinates so a late join need not replay earlier phases. Sonar release
+## revision 0 and increasing echo revisions carry the complete shots snapshot:
+## slot, at, velocity, radius, damage, travelled, segment_distance, energy,
+## reflections, echo, age, spent, plus an optional outgoing trail. End/cancel
+## outrank every revision.
 func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> void:
 	var mob := str(event.get("mob", ""))
 	var serial := int(event.get("cast", 0))
@@ -63,23 +72,60 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 	var rank := int(ORDER.get(cue, 0))
 	if mob.is_empty() or serial <= 0 or rank == 0 or not is_instance_valid(parent):
 		return
-	var row: Dictionary = Fire.SPELLS.get(str(event.get("spell", "")), {})
+	var spell := str(event.get("spell", ""))
+	var book := bool(event.get("book", false))
+	if book and not GrimoireSpell.IDS.has(spell): return
+	var row: Dictionary = event.get("row", {}) if book else Fire.SPELLS.get(spell, {})
+	var sonar := spell == "flying_soundwave"
+	if cue == "echo" and not sonar:
+		return
+	if cue == "contact" and not book: return
 	var at: Vector3 = event.get("at", Vector3.INF)
-	if rank <= 3 and (row.is_empty() or not at.is_finite()):
+	if rank <= 3 and ((row.is_empty() and not sonar) or not at.is_finite()):
 		return
 	if not _mobs.has(mob):
 		_mobs[mob] = {"latest": 0, "casts": {}}
 	var state: Dictionary = _mobs[mob]
 	var casts: Dictionary = state.casts
-	if serial <= int(state.latest) - WINDOW:
+	var window := BOOK_WINDOW if book else (SONAR_WINDOW if sonar else WINDOW)
+	if serial <= int(state.latest) - window:
 		return
 	if serial > int(state.latest):
 		state.latest = serial
 		for stale in casts.keys():
-			if int(stale) <= serial - WINDOW:
+			if int(stale) <= serial - int(casts[stale].get("window", WINDOW)):
 				_retire(casts[stale])
 				casts.erase(stale)
 	var slot: Dictionary = casts.get(serial, {})
+	if book and cue == "contact":
+		var revision := int(event.get("revision", 0))
+		if int(slot.get("rank", 0)) >= 4 or revision <= int(slot.get("revision", 0)): return
+		slot["rank"] = rank
+		slot["revision"] = revision
+		slot["window"] = window
+		casts[serial] = slot
+		var node = slot.get("node")
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			node.apply_contact(event, maxf(age_seconds, 0.0))
+		else:
+			node = GrimoireSpell.mirror(parent, event, maxf(age_seconds, 0.0))
+			slot["node"] = node
+		slot["tail"] = is_instance_valid(node) and node.tail
+		return
+	if sonar and cue in ["release", "echo"]:
+		var revision := int(event.get("revision", 0))
+		if int(slot.get("rank", 0)) >= 4 or revision <= int(slot.get("revision", -1)):
+			return
+		slot["rank"] = rank
+		slot["revision"] = revision
+		slot["window"] = window
+		casts[serial] = slot
+		var node = slot.get("node")
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			node.apply_echo(event, maxf(age_seconds, 0.0))
+		else:
+			slot["node"] = FlyingSpell.mirror(parent, event, maxf(age_seconds, 0.0))
+		return
 	if rank <= int(slot.get("rank", 0)):
 		return
 	# Natural completion does not snuff out the painted breath/impact tail.
@@ -87,10 +133,17 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 	if cue != "end" or not bool(slot.get("tail", false)):
 		_retire(slot)
 	slot["rank"] = rank
+	slot["window"] = maxi(window, int(slot.get("window", WINDOW)))
 	casts[serial] = slot
 	if rank >= 4:
 		return
 	var age := maxf(age_seconds, 0.0)
+	if book:
+		var node = GrimoireSpell.mirror(parent, event, age)
+		slot["node"] = node
+		slot["tail"] = is_instance_valid(node) and node.tail
+		return
+	if sonar: return
 	var forward: Vector3 = event.get("forward", Vector3.FORWARD)
 	var target: Vector3 = event.get("target", Vector3.INF)
 	var effect: Node3D

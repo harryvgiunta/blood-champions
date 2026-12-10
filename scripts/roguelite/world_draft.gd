@@ -70,6 +70,7 @@ func build(director, source: Node3D, actor: Node3D, offers: Array, kind: String,
 	Input.joy_connection_changed.connect(_pad_connection_changed)
 	get_window().focus_exited.connect(_focus_lost)
 	_deal(offers)
+	_director.state_changed.connect(_revalidate)
 	_layout(0.0)
 
 
@@ -81,12 +82,39 @@ func _deal(offers: Array) -> void:
 	exhibits.clear()
 	for id in offers:
 		var exhibit := Offer.new()
-		exhibit.build(str(id), _kind, _tier, exhibits.size(), offers.size())
+		var run = _actor.get("roguelite")
+		var rank := 1
+		if is_instance_valid(run):
+			rank += int(run.ability_level(str(id))) if _kind == "skill" else int(run.engine.stacks_of(str(id)))
+		var rig = _actor.get("rig")
+		var staff_starter := is_instance_valid(rig) and bool(rig.staff_active) and str(id) == preload("res://scripts/ability_rules.gd").primary_starter(rig)
+		exhibit.build(str(id), _kind, _tier, exhibits.size(), offers.size(), rank, staff_starter)
 		add_child(exhibit)
 		exhibits.append(exhibit)
 	_pressed_with = &""
 	_chosen = -1
 	_pressed = -1
+
+
+## Inventory receipts and live gear changes invalidate the open hand as well
+## as its eventual claim. Do not rebuild unchanged meshes on every state tick.
+func _revalidate() -> void:
+	if _closing or pending or not is_instance_valid(_source):
+		return
+	var offers: Array = _director._offers_for(serial, _director.local_peer())
+	var changed := offers.size() != exhibits.size()
+	if not changed:
+		var run = _actor.get("roguelite")
+		var rig = _actor.get("rig")
+		var starter := preload("res://scripts/ability_rules.gd").primary_starter(rig) if is_instance_valid(rig) and bool(rig.staff_active) else ""
+		for index in offers.size():
+			var rank := 1 + (int(run.ability_level(str(offers[index]))) if _kind == "skill" else int(run.engine.stacks_of(str(offers[index]))))
+			if str(offers[index]) != exhibits[index].offer_id or rank != exhibits[index].rank \
+					or (str(offers[index]) == starter) != exhibits[index].staff_starter:
+				changed = true
+				break
+	if changed:
+		refuse(offers)
 
 
 func refuse(offers: Array) -> void:
@@ -239,7 +267,7 @@ func _input(event: InputEvent) -> void:
 						left.emit()
 				KEY_X:
 					return # The normal shoulder-swap key.
-				KEY_I, KEY_O, KEY_F9:
+				KEY_I, KEY_F9:
 					if event.pressed:
 						left.emit()
 					return # The world opens its usual pointer-operated panel.

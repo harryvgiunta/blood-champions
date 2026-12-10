@@ -1,6 +1,6 @@
 extends Node3D
-## The two banks of reading places are in hall space. Mount this at the hall origin;
-## the gallery owns the visitor, service footprints and taking a rite. Nothing
+## Starter techniques for the selected practice weapon.
+## The gallery owns the visitor, service footprints and taking a rite. Nothing
 ## drawn here participates in physics or registers an interaction.
 
 const Rules = preload("res://scripts/ability_rules.gd")
@@ -10,12 +10,11 @@ const Tex = preload("res://scripts/world/texture_library.gd")
 const Geo = preload("res://scripts/geo.gd")
 const LETTER = preload("res://assets/ui/fonts/IMFellEnglish-Regular.ttf")
 const BAY_Z := -12.2
-# Each hand reads from the centre aisle out. Leave a walk at x = ±5 through
-# to the dummies, and keep the readers behind the last stock row at z = -8.4.
+# Keep the readers behind the last stock row, clear of the walk to the dummies.
 const PLACES := [
-	{"x": 3.2, "tint": Color("38d8df"), "role": "DEFAULT"},
-	{"x": 7.55, "tint": Color("ff8651"), "role": "ALTERNATE"},
-	{"x": 11.9, "tint": Color("bf8aff"), "role": "DISCIPLINE"},
+	{"x": -8.0, "tint": Color("38d8df"), "role": "DEFAULT"},
+	{"x": 0.0, "tint": Color("ff8651"), "role": "ALTERNATE"},
+	{"x": 8.0, "tint": Color("bf8aff"), "role": "DISCIPLINE"},
 ]
 const ICON_CENTER := Vector3(0, 2.14, 0)
 const FIELD := AABB(Vector3(-.69, 1.44, -.25), Vector3(1.38, 1.40, .50))
@@ -33,18 +32,10 @@ class Stand extends Node3D:
 var _stands: Array[Stand] = []
 
 
-static func slot_for(shield: bool, option: int) -> int:
-	if option < 0 or option >= PLACES.size():
-		return -1
-	return option + (PLACES.size() if shield else 0)
-
-
-## Main bank on the left, shield on the right; +Z is the reader.
 static func base(index: int) -> Vector3:
-	if index < 0 or index >= PLACES.size() * 2:
+	if index < 0 or index >= PLACES.size():
 		return Vector3.INF
-	var x: float = PLACES[index % PLACES.size()].x
-	return Vector3(-x if index < PLACES.size() else x, 0, BAY_Z)
+	return Vector3(PLACES[index].x, 0, BAY_Z)
 
 
 func setup() -> void:
@@ -60,7 +51,7 @@ func setup() -> void:
 	_build_sign(paints)
 	var fixture := _fixture(paints)
 	var seal := _votive_seal(paints)
-	for i in PLACES.size() * 2:
+	for i in PLACES.size():
 		var stand := Stand.new()
 		stand.name = "Rite%d" % i
 		stand.position = base(i)
@@ -71,7 +62,7 @@ func setup() -> void:
 		stand.seal = Geo.mesh_node(stand, seal, null)
 		stand.seal.name = "ChosenSeal"
 		stand.seal.hide()
-		var mist := Plasma.shell(FIELD, PLACES[i % PLACES.size()].tint)
+		var mist := Plasma.shell(FIELD, PLACES[i].tint)
 		stand.add_child(mist)
 		stand.icon = Sprite3D.new()
 		stand.icon.name = "RiteIcon"
@@ -90,7 +81,6 @@ func setup() -> void:
 
 
 ## Rows are {ability, selected, slot?}; weapon/service stay in the gallery.
-## The optional fixed slot matters when a shield is the only eligible piece.
 func show_rows(rows: Array) -> void:
 	if _stands.is_empty():
 		setup()
@@ -118,7 +108,7 @@ func show_rows(rows: Array) -> void:
 		if changed or selected != stand.chosen:
 			stand.chosen = selected
 			stand.seal.visible = selected
-			var role: String = PLACES[slot % PLACES.size()].role
+			var role: String = PLACES[slot].role
 			stand.prompt.text = role + ("   /   CHOSEN" if selected else "   /   G · TAKE")
 			stand.prompt.modulate = Color("ffd380") if selected else Color("d6eaf0")
 		shown |= 1 << slot
@@ -148,7 +138,7 @@ func _build_sign(p: Dictionary) -> void:
 		Kit.add_box(m, Vector3(.18, .18, .04), Vector3(side * 2.65, 4.02, .116), p.brass, 0, 0, PI / 4)
 	m.commit(sign, "HangingTablet")
 	_letter(sign, "Starter Rites", Vector3(0, 4.12, .126), .012)
-	_letter(sign, "CHOOSE A RITE FOR THE WEAPON IN HAND", Vector3(0, 3.78, .126), .0032)
+	_letter(sign, "PRACTICE WEAPON TECHNIQUES", Vector3(0, 3.78, .126), .0032)
 
 
 ## A reading tablet under a brass astrolabe. The thin inlaid runner points

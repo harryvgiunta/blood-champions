@@ -615,8 +615,7 @@ func check_gear() -> void:
 			if str(item_id) != str(bare.weapon_item):
 				check(str(item_id) in ["bandage_linen", "ichor_vial"],
 					"and nothing but a dressing or a vial rides beside it (%s)" % str(item_id))
-	# Every watcher walks the wood with a field dressing tied at its belt: that is
-	# where the squad's medicine comes from, and a corpse lists exactly one.
+	# A field dressing worn by a watcher is a single lootable item on its corpse.
 	check(carried_bandages == _samples.size(),
 		"every body carries one dressing (%d of %d)" % [carried_bandages, _samples.size()])
 	for raw in _samples + _pairs:

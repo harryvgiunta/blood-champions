@@ -224,7 +224,7 @@ func _run() -> void:
 	root.add_child(game)
 	current_scene = game
 	var director: RunDirector = game.roguelite
-	var hero: CharacterBody3D = game.controller.active_body(1)
+	var hero: CharacterBody3D = game.controller.active_body()
 	# Before there is a floor, equip the actual ledger with the timing hooks.
 	director.field_relics.set_script(TimedField)
 	director.field_relics.setup(director)

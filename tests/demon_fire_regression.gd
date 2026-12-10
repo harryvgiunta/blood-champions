@@ -5,6 +5,7 @@ extends SceneTree
 const DemonFireScript = preload("res://scripts/warband/demon_fire.gd")
 const InfernalMirror = preload("res://scripts/roguelite/infernal_mirror.gd")
 const Director = preload("res://scripts/roguelite/run_director.gd")
+const Body = preload("res://scripts/warband/warband_body.gd")
 const START := Vector3(0.0, 0.05, 0.0)
 
 class Field extends Node3D:
@@ -179,6 +180,18 @@ func _check_fireball() -> void:
 	var downed := _target(impact - Vector3.RIGHT * 0.6)
 	mob.targets.append(standing)
 	mob.targets.append(downed)
+	var shield := Body.new()
+	shield.authoritative = true
+	world_root.add_child(shield)
+	shield.configure(2, "Shield", impact + Vector3.RIGHT * 0.8)
+	shield.rig.set_sword(1)
+	shield.rig.set_weapon("sword")
+	shield.rig.set_shield(true)
+	shield.set_block(true, Vector3.BACK)
+	shield.set_physics_process(false)
+	var shield_hp := shield.health
+	var shield_wind := shield.stamina
+	mob.targets.append(shield)
 	downed.downed = true
 	target.position.x += 4.0
 	var launched := await _wait_until(func() -> bool: return is_instance_valid(mob._cast_missile), 40)
@@ -197,6 +210,10 @@ func _check_fireball() -> void:
 		"the projectile reaches a bystander at maximum cast range")
 	check(standing.hits == [18.0] and standing.sources == [90] and standing.attacker == mob,
 		"the blast books one 18-damage watcher hit at the point aimed at")
+	check(shield.health == shield_hp and shield.stamina == shield_wind - Body.Combat.SHIELD_BLOCK_STAMINA,
+		"a raised shield catches the incoming fireball without shielding its neighbour")
+	DemonFireScript.burn(shield.global_position, DemonFireScript.spell("ember_rain"), mob)
+	check(shield.health < shield_hp, "a shield cannot turn burning ground under its wearer")
 	check(target.hits.is_empty() and downed.hits.is_empty(), "the dodger and the downed body are untouched")
 	_check_landing(land, impact, Vector3.UP)
 	await physics_frame
@@ -360,7 +377,7 @@ func _check_ray() -> void:
 	# The other casting role is the bow watcher (also its faction's boss). It
 	# gets only a rite that can reach its bow ring, and books it to family 91.
 	var front := _target(Vector3(0, 0, -8.5))
-	var spec: Dictionary = Director.BOSSES["watchers"].duplicate()
+	var spec: Dictionary = Director.BOSSES["watchers"][0].duplicate()
 	spec["spell"] = "fire_ray"
 	var mob = director._build_watcher(spec, START, 1.0, 1.0, 1.0, true)
 	check(spec.kind == "archer" and mob.elite and mob.fire_spells() == ["fire_ray"],
@@ -453,12 +470,11 @@ func _check_replica() -> void:
 
 func _check_cavern_boss() -> void:
 	var target := _target(Vector3(0, 0, -2.2))
-	# The present cavern boss is a scaled sentinel, not the retired goatman
-	# duelist. Use its actual spawn row and profile, not the old master's 21.
-	var spec: Dictionary = Director.BOSSES["demons"]
+	# Exercise the gargoyle member of the cavern boss pool, not the flying bat.
+	var spec: Dictionary = Director.BOSSES["demons"][0]
 	var mob = director._build_devil(spec, START, 3.1, 1.15, 1.35)
 	check(spec.kind == "devil" and mob.mob_id == "gargoyle" and mob.fire_spells().is_empty(),
-		"the cavern boss is the gargoyle, not a three-spell caster")
+		"the gargoyle boss keeps its melee kit")
 	var blows: Array = []
 	mob.attacked.connect(func(_who, amount, victim) -> void:
 		if victim == target:
@@ -527,7 +543,7 @@ func _check_displaced_archer() -> void:
 ## planar gap are still good; neither authorizes a hit through the deck.
 func _check_bridge_exchange() -> void:
 	var ranger := _target(Vector3(0, 0, -1.8))
-	var mob = director._build_devil(Director.BOSSES.demons, START, 1.0, 1.0, 1.0)
+	var mob = director._build_devil(Director.BOSSES.demons[0], START, 1.0, 1.0, 1.0)
 	mob.attacked.connect(func(_who, amount, victim): victim.take_damage(amount, 0))
 	if not await _wait_until(func(): return mob.state == "WINDUP", 120):
 		check(false, "the gargoyle commits its ordinary swing on level ground")

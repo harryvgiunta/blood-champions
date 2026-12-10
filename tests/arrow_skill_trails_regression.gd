@@ -1,5 +1,5 @@
 extends SceneTree
-## Campaign number key -> real runner -> real, swept Arrow -> host packet -> guest Arrow.
+## Bow release -> proc -> swept arrow -> host packet -> guest arrow.
 ## Run on a display with --fixed-fps 60 -- --capture-dir=.runtime/arrow-trails
 ## for the optical assertions. Headless checks routing/combat, not pixels.
 const Body = preload("res://scripts/warband/warband_body.gd")
@@ -9,6 +9,7 @@ const Abilities = preload("res://scripts/warband/warband_abilities.gd")
 const Controller = preload("res://scripts/warband/possession_controller.gd")
 const Session = preload("res://scripts/warband/warband_session.gd")
 const Arrow = preload("res://scripts/arrow.gd")
+const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
 const ARMOUR := {"head": 0, "chest": 0, "hands": 0, "legs": 0, "feet": 0}
 const STEP := 1.0 / 60.0
 const STREAK := &"arrow_flight_streak"
@@ -34,7 +35,7 @@ class Target extends StaticBody3D:
 		health -= amount
 
 var world := Node3D.new()
-var actor := Body.new()
+var actor: Body
 var controls := Controller.new()
 var receiver := Abilities.new()
 var host := Recorder.new()
@@ -73,22 +74,21 @@ func run() -> void:
 	world.add_child(eye)
 	eye.fov = 56.0
 	eye.look_at_from_position(Vector3(28, 8, -11), Vector3(0, 1, -15))
-	eye.make_current()
 	var sun := DirectionalLight3D.new()
 	world.add_child(sun)
 	sun.rotation_degrees = Vector3(-55, 30, 0)
 	_box(StaticBody3D.new(), Vector3(0, 1.5, WALL_Z - 0.2), Vector3(16, 9, 0.4), Color("586773"))
 	_box(target, Vector3(0, 1, -24), Vector3(8, 6, 0.2), Color("7a544a"))
 	target.collision_layer = 0 # Only Skewer and the ordinary control hit the witness.
-	actor.authoritative = true
-	world.add_child(actor)
-	actor.configure(1, "Archer", Vector3.ZERO)
+	controls.auto_simulate = false
+	world.add_child(controls)
+	var band = root.get_node("Warband")
+	controls.setup(band, null, world)
+	actor = controls.spawn_player(1, band.ensure_host_player(), Vector3.ZERO, true)
+	eye.make_current()
 	actor.rig.set_physics_process(false)
 	actor.set_process(false)
 	actor.combat.grounded = true
-	controls.auto_simulate = false
-	world.add_child(controls)
-	controls.active_actor = actor
 	world.add_child(receiver)
 	receiver.setup(world, controls)
 	receiver.bind_body(actor)
@@ -157,25 +157,13 @@ func _box(body: StaticBody3D, at: Vector3, size: Vector3, color: Color) -> void:
 	body.position = at
 	world.add_child(body)
 
-func _key(slot: int) -> void:
-	for down in [true, false]:
-		var key := InputEventKey.new()
-		key.keycode = KEY_1 + slot
-		key.physical_keycode = key.keycode
-		key.pressed = down
-		root.push_input(key, true)
 
 func _case(def: Dictionary, item: String) -> void:
 	label = item + "_" + str(def.id)
 	actor.ability.reset()
-	actor.rig.apply_loadout(State.build_loadout(item, "", ARMOUR, {}, true))
-	actor.rig.starter_choices = {Rules.TYPE_BOW: def.id} if Rules.is_starter(def.id) else {}
-	# A deliberately empty key: assigned skills must come from key 2, not a
-	# direct call to try_ability(0) that happens to produce the desired missile.
-	var slot := 0 if Rules.is_starter(def.id) else 1
-	actor.rig.set_ability_loadout([] if slot == 0 else ["", def.id])
-	check(actor.ability.definition(slot).get("id") == def.id and actor.rig.bow_index == State.ITEMS[item].index,
-		"equipped item and campaign key agree")
+	actor.rig.apply_loadout(State.build_loadout(item, "", ARMOUR))
+	check(ProcFixture.prepare(actor, item, def.id) and actor.rig.bow_index == State.ITEMS[item].index,
+		"equipped bow and earned technique agree: " + label)
 	actor.stamina = actor.max_stamina
 	actor.combat.set_aim(AIM)
 	target.collision_layer = 2 if def.id == "skewer" else 0
@@ -185,10 +173,9 @@ func _case(def: Dictionary, item: String) -> void:
 	host.tick = 0
 	target.hits.clear()
 	var expected := int(def.effect.get("shots", 1))
-	var damage := Rules.damage_for(def, actor.rig)
-	var cost: float = actor.ability.stamina_cost_for(def)
+	var damage := Rules.damage_for(def, actor.rig) * float(actor.roguelite.active_profile().damage_mult)
 	await _pass(def, item, expected, false)
-	check(is_equal_approx(actor.max_stamina - actor.stamina, cost), "one activation paid the catalog cost once")
+	check(is_equal_approx(actor.max_stamina, actor.stamina), "an attack proc spends no second stamina price")
 	var launches := 0
 	var ends := 0
 	for entry in host.events:
@@ -220,12 +207,12 @@ func _pass(def: Dictionary, item: String, expected: int, replay: bool) -> void:
 		await _draw()
 		_snap(tag + "_before")
 	if not replay:
-		_key(0 if Rules.is_starter(def.id) else 1)
-		check(actor.ability.active_id == def.id, "plain number key opened the correct skill")
+		check(ProcFixture.loose(actor) and actor.ability.active_id == def.id, "bow release procs " + label)
 	var first_stop := -1
 	var ended := 0
 	var observations := 0
-	for t in 96:
+	var cycle := float(actor.rig.release_seconds() + actor.rig.recover_seconds())
+	for t in ceili((cycle + 2.0) / STEP):
 		tick[0] = t
 		if replay:
 			for entry in host.events:
@@ -437,11 +424,10 @@ func _ordinary() -> void:
 # inventing a flight between the scene origin and the bone.
 func _terminal_without_launch() -> void:
 	label = "terminal without a birth"
-	controls._merc_bodies[1] = actor
 	guest.controller = controls
 	var seq := guest._last_shaft + 1
 	guest.receive_roguelite({"t": "shaft_fx", "beat": "end", "seq": seq, "tick": 0,
-		"merc": 1, "bone": &"spine_02", "local_tip": Transform3D.IDENTITY, "left": 2.0,
+		"player_id": controls.player_of(actor), "bone": &"spine_02", "local_tip": Transform3D.IDENTITY, "left": 2.0,
 		"id": "skewer", "index": 0})
 	guest._flush_signs()
 	var seated: Arrow = guest._shaft_mirrors.get(seq)

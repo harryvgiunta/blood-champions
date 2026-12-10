@@ -429,7 +429,7 @@ func receipt_edges() -> void:
 	var sequence := 0
 	for id: String in ["fireball", "bone_spear", "cinder_lance", "grave_bloom", "splinter_bolt", "orrery_seed"]:
 		sequence += 1
-		var envelope := {"merc": -2, "seq": sequence, "id": id, "hostile": true,
+		var envelope := {"player_id": -2, "seq": sequence, "id": id, "hostile": true,
 			"beat": "flight", "at": origin + Vector3.UP, "velocity": Vector3.FORWARD * 6}
 		abilities.apply_staff_fx(envelope)
 		var bolt: Bolt = abilities._staff_mirrors[Vector2i(-2, sequence)]

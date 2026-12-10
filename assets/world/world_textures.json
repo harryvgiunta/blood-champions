@@ -2,8 +2,8 @@
  "generator": "tools/world_textures.py",
  "seed": 20261023,
  "color_space": "sRGB albedo; normal maps OpenGL +Y (green up)",
- "file_count": 45,
- "total_bytes": 17289063,
+ "file_count": 65,
+ "total_bytes": 14708255,
  "textures": [
   {
    "id": "sky_frontier",
@@ -398,6 +398,16 @@
    "n_version": null,
    "kind": "effect",
    "description": "2x2 flame tongue cards: orange body, yellow mid, hot core, soft tips."
+  },
+  {
+   "id": "sign_square",
+   "file": "sign_square.png",
+   "size": [736, 320],
+   "channels": 3,
+   "tiling": "none",
+   "n_version": "sign_square_n.png",
+   "kind": "sign",
+   "description": "Square board: 'THE SQUARE' over the armory and keepers, painted on planks."
   },
   {
    "id": "water_normal",

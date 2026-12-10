@@ -2,14 +2,13 @@ extends "spell_rehearsal.gd"
 ## Real-time counterpart of the screenshot rehearsal. The launcher copies both
 ## scripts beside one another so even an older imported game/PCK gets this take.
 ## Adapted from pacing-proof/first_cast.gd: a post-draw anchor *before* the press,
-## not a timer that starts after try_ability has already built the gather.
+## not a timer that starts after the attack already built the gather.
 
 const IDLE_TICKS := 150
 const TAIL_TICKS := 60 # a full second after BOTH last wound and end of cast
 const Entry = preload("replay_entry.gd")
 const TIMEOUT_TICKS := 480
 var skill := ""
-var hot_slot := -1
 var contact := false
 var game
 var entry_us := 0
@@ -64,11 +63,8 @@ func _run() -> void:
 	for i in 24:
 		await physics_frame
 	var actor := take.caster
-	for i in Rules.slots_for(actor.rig):
-		if actor.ability.definition(i).get("id", "") == skill:
-			hot_slot = i
-	if hot_slot < 0 or not actor.is_on_floor() or not take.other.is_on_floor() or root.get_camera_3d() != orbit.camera:
-		push_error("Missing numbered grant, grounded actor/partner, or shoulder camera: " + skill)
+	if not Rules.fits_rig(definition, actor.rig) or not actor.is_on_floor() or not take.other.is_on_floor() or root.get_camera_3d() != orbit.camera:
+		push_error("Missing eligible kit, grounded actor/partner, or shoulder camera: " + skill)
 		await _finish(1)
 		return
 	var idle := await _idle_reference()
@@ -76,15 +72,19 @@ func _run() -> void:
 	for attempt in 2:
 		# The same actors, caches and receiver; repeat only after the real action ends.
 		var deadline := Time.get_ticks_msec() + 30000
-		while not actor.ability.blocker(hot_slot).is_empty() and Time.get_ticks_msec() < deadline:
+		while actor.ability.active and Time.get_ticks_msec() < deadline:
 			await physics_frame
+		if actor.rig.weapon == "bow" and not await _draw_shot(actor):
+			push_error("Could not reach full draw before timed release")
+			await _finish(1)
+			return
 		take.other.health = take.other.max_health
 		casts.append(await _measure_cast(definition))
 		if not error.is_empty():
 			push_error("%s cast %d: %s" % [skill, attempt + 1, error])
 			await _finish(1)
 			return
-	var report := {"skill": skill, "number_key": hot_slot + 1, "seed": SEED,
+	var report := {"skill": skill, "weapon": actor.rig.held_main_id, "seed": SEED,
 		"title_draws": title_draws, "play_to_world_us": entry_us, "play_to_world_draws": entry_draws,
 		"tail_ticks": TAIL_TICKS, "idle_intervals_us": Array(idle),
 		"casts": casts, "engine": Engine.get_version_info().string, "cpu": OS.get_processor_name(),
@@ -115,8 +115,14 @@ func _build_lane(definition: Dictionary) -> void:
 	var start := stage.floor_point(Vector2(0, -15.0))
 	take.caster = _spawn(start, 0)
 	var actor := take.caster
-	actor.rig.apply_loadout(State.build_loadout(str(definition.item), "", ARMOUR, {}, true))
-	actor.rig.set_ability_loadout([skill] if Rules.is_unlockable(skill) else [])
+	var main := str(definition.item)
+	var off := ""
+	if Rules.type_of(definition) == Rules.TYPE_SHIELD:
+		off = main
+		main = "sword_arming"
+	actor.rig.apply_loadout(State.build_loadout(main, off, ARMOUR))
+	Attack.prepare(actor, skill, main)
+	_watch_ability(actor.ability)
 	actor.rig.global_rotation.y = 0.0
 	var distance := 1.15 if Rules.is_melee(definition) else 8.0
 	take.other = _spawn(start + Vector3.FORWARD * distance, 1)
@@ -126,8 +132,6 @@ func _build_lane(definition: Dictionary) -> void:
 	take.other.max_health = 250.0 # survive the entire channel; normal damage/FX still apply
 	take.other.health = take.other.max_health
 	take.aim = take.other.get_aim_position()
-	if Rules.type_of(definition) == Rules.TYPE_BOW:
-		take.pack.add_arrows(4)
 	receiver = Receiver.new()
 	take.add_child(receiver)
 	receiver.setup(take, null)
@@ -167,7 +171,6 @@ func _measure_cast(definition: Dictionary) -> Dictionary:
 	var kind := str(definition.effect.kind)
 	var bow := Rules.type_of(definition) == Rules.TYPE_BOW
 	var missile := kind == "projectile" or bow
-	var ammo := take.pack.arrows() if bow else 0
 	var frames := PackedInt64Array()
 	var phases := PackedStringArray()
 	var segments: Array = []
@@ -182,7 +185,7 @@ func _measure_cast(definition: Dictionary) -> Dictionary:
 	flight = null
 	contact = false
 	frame_no = 0 # cue events use the index of the interval in progress
-	row = {"events": []}
+	row = {"id": skill, "events": []}
 	seed(SEED)
 	await RenderingServer.frame_post_draw
 	var anchor := Time.get_ticks_usec()
@@ -192,10 +195,10 @@ func _measure_cast(definition: Dictionary) -> Dictionary:
 	await process_frame
 	at_press = Engine.get_physics_frames()
 	var press := Time.get_ticks_usec()
-	var receipt := actor.try_ability(hot_slot)
+	var accepted := Attack.perform(actor, skill)
 	var returned := Time.get_ticks_usec()
-	if not receipt.get("ok", false) or actor.ability.active_id != skill:
-		error = "Numbered skill refused: " + str(receipt)
+	if not accepted or not is_instance_valid(observed_runner) or observed_runner.active_id != skill:
+		error = "Combat action did not perform " + skill
 		return {}
 	while true:
 		await RenderingServer.frame_post_draw
@@ -218,7 +221,7 @@ func _measure_cast(definition: Dictionary) -> Dictionary:
 				saw_flight = saw_flight or (is_instance_valid(flight) and flight.get("flying") == true)
 				phase = "flight"
 		if wounds > 0 and kind != "beam": phase = "recovery"
-		if not actor.ability.active and end_tick < 0: end_tick = tick
+		if (not is_instance_valid(observed_runner) or not observed_runner.active) and end_tick < 0: end_tick = tick
 		if end_tick >= 0 and wounds > 0: phase = "tail"
 		if first_born >= 0 and not release_seen:
 			release_seen = true
@@ -242,8 +245,6 @@ func _measure_cast(definition: Dictionary) -> Dictionary:
 		error = "No drawn flight and authoritative body impact: %s" % str(row)
 	elif kind == "beam" and (not saw_beam or wounds < 2):
 		error = "No drawn held ray with repeated wound ticks: %s" % str(row)
-	elif bow and take.pack.arrows() >= ammo:
-		error = "Bow skill spent no shaft"
 	row.merge({"draw_intervals_us": Array(frames), "phases": Array(phases), "press_after_anchor_us": press-anchor,
 		"press_call_us": returned-press, "damage": initial_health-take.other.health, "wound_frames": wounds,
 		"end_tick": end_tick, "last_wound_tick": last_wound, "tail_end_tick": Engine.get_physics_frames()-at_press})

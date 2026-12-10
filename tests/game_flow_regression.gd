@@ -2,7 +2,7 @@ extends SceneTree
 ## BLOOD CHAMPIONS: the two doors on the title, through the real `GameFlow` and
 ## the real world scene.
 ##
-## PLAY opens the one world in Hearthstead, seeds the starter pair on the first
+## PLAY opens the one world in Hearthstead, outfits the host on the first
 ## press and hosts it; the next PLAY resumes the same world on its save; the
 ## warband, roster and purse survive every hand-off; and leaving the world never
 ## strands the flow. The world's own content is proven by its own regression -
@@ -49,10 +49,11 @@ func run() -> void:
 
 	# --- PLAY: Hearthstead, a fresh warband and a fresh purse -----------------
 	check(int(state.credits) > 0, "the purse starts with the new-game credits")
-	warband.add_mercenary("Old Hand")
-	warband.add_mercenary("Survivor")
+	var old_host: int = warband.ensure_host_player()
+	warband.enlist_player("Survivor", [old_host])
 	var stale: int = warband.roster.count()
 	check(stale == 2, "a warband stands before PLAY opens the world (%d)" % stale)
+	_remove(WARBAND_SAVE) # PLAY with no campaign on disk must discard stale live records.
 
 	flow.active = true
 	var port := _free_udp_port()
@@ -63,17 +64,12 @@ func run() -> void:
 		_finish()
 		return
 	check(flow.world_start == "town", "at Hearthstead, which is where a game starts")
-	# A fresh band is one body with the starter pair: the bow in set 1 and the
-	# hatchet in set 2, and every other weapon is opened at the rack.
-	check(world.bodies.size() == warband.STARTING_BAND.size(),
-		"the square fields the starting band (%d bodies)" % world.bodies.size())
-	check(warband.roster.count() == warband.STARTING_BAND.size(),
-		"and the warband owns them (%d)" % warband.roster.count())
-	var first: int = warband.roster.ids()[0]
-	check(str(warband.roster.equipped_of(first).get("main", "")) == warband.STARTING_RANGED,
-		"the starter bow is in set 1")
-	check(str(warband.roster.weapon_set_pair(first, 1).get("main", "")) == warband.STARTING_MELEE,
-		"and the hatchet is in set 2")
+	check(world.bodies.size() == 1 and warband.roster.count() == 1,
+		"a new solo campaign fields and records only its host")
+	var first: int = world.controller.player_for_peer(1)
+	var gear: Dictionary = warband.roster.equipped_of(first)
+	check(gear.get("main") == "bow_long" and gear.get("off") == "",
+		"the host starts with one bow and an empty off hand")
 	check(flow.transitions == 1, "one transition so far")
 	check(int(state.credits) > 0, "the purse is the new-game purse, not a previous run's")
 
@@ -92,22 +88,18 @@ func run() -> void:
 
 	# --- PLAY again resumes the same world ----------------------------------
 	# The warband on disk is what a relaunch reads: reset, load, then PLAY.
-	# PLAY always stands the party in Hearthstead - the town is the lobby.
-	#
-	# The player quit with their own body on its chest: the file says DOWNED,
-	# and PLAY is the door they come back through. The load wakes the down, so
-	# the square fields that body and the soul is seated in it - the body the
-	# file carries down is one `spawn_mercenaries` does not spawn at all, and the
-	# soul used to land in whichever mercenary stood next on the roster while the
-	# warband screen still called the first one down.
-	var player_id: int = warband.roster.ids()[0]
-	var other_id: int = warband.add_mercenary("Het")
+	# A saved guest must not receive the host's body when PLAY wakes the host.
+	var player_id := first
+	var other_id: int = warband.enlist_player("Het", [player_id])
+	warband.enter_field(other_id)
+	warband.grant_gear(other_id, "dagger_iron", 2)
 	warband.roster.set_state(player_id, Contracts.HealthState.DOWNED)
 	warband.roster.set_health(player_id, 0.0)
 	warband.save_state()
 	warband.reset_state()
 	check(not warband.has_checkpoint(), "a reset forgets the bookmark")
 	warband.load_state()
+	check(warband.pack_of(other_id).count("dagger_iron") == 2, "The trail checkpoint retains the guest's field pack before returning to town.")
 	check(warband.roster.state_of(player_id) == Contracts.HealthState.ALIVE,
 		"the load wakes the body the file carried down")
 	check(warband.roster.health_of(player_id)
@@ -122,12 +114,12 @@ func run() -> void:
 	check(flow.world_start == "town", "in Hearthstead, not on the bookmark (%s)" % flow.world_start)
 	check(warband.has_checkpoint(), "and the bookmark is still on the save")
 	check(flow.transitions == 2, "each door is one transition (%d)" % flow.transitions)
-	check(resumed.controller.body_of(player_id) != null,
-		"the square fields the body that was down")
-	var soul_id: int = resumed.controller.merc_for_peer(
-		resumed.controller.local_peer_id)
-	check(soul_id == player_id,
-		"the soul comes back in its own body (%d), not inside %d" % [player_id, soul_id])
+	var host_body = resumed.controller.body_for_peer(1)
+	check(host_body != null and resumed.bodies == [host_body],
+		"the square fields the host, not a disconnected guest")
+	check(resumed.controller.player_of(host_body) == player_id and warband.roster.has(other_id),
+		"the host resumes the same character without discarding the guest's record")
+	check(warband.is_in_town(other_id) and warband.pack_of(other_id).counts().is_empty() and warband.pack_of(player_id).counts().is_empty(), "PLAY returns the whole campaign to town; a disconnected guest cannot recover field stock by rejoining.")
 
 	# --- EXIT TO TITLE leaves the flow usable -------------------------------
 	flow.active = false

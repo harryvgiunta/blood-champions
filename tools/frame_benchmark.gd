@@ -95,17 +95,13 @@ func _run() -> void:
 		quit(1)
 		return
 	Body.god_mode = true # keep the same soul on screen for all four camera paths
-	var merc: int = game.controller.merc_for_peer(1)
-	# Seat exactly the same staff as the baseline. Town transactions now
-	# distinguish personal issues from the collective inventory; the fixture
-	# supplies its one physical copy before the warm-up, not during sampling.
-	game.warband.stash.add("staff_fire", 1)
-	var worn: Dictionary = game.warband.equip_hand(merc, "ranged", "staff_fire")
+	var player_id: int = game.controller.player_for_peer(1)
+	var worn: Dictionary = game.warband.fit_armory(player_id, "main", "staff_fire", true)
 	if not worn.get("ok", false):
 		push_error("Could not equip benchmark staff: %s" % worn)
 		quit(1)
 		return
-	game.controller.refresh_gear(merc)
+	game.controller.refresh_gear(player_id)
 	physics_frame.connect(_drive)
 	var director = game.roguelite
 	# Timestamp queries and renderer synchronization belong to a diagnostic
@@ -216,11 +212,8 @@ func _drive() -> void:
 	# irrespective of how many rendered frames the GPU can deliver in between.
 	game.controller.camera_rig.yaw = entry_yaw + 0.85 * sin(TAU * tick / float(SAMPLE_TICKS))
 	if tick == 45 or tick == 345:
-		for slot in 5:
-			if body.ability.definition(slot).get("id", "") == "fireball":
-				if body.try_ability(slot).get("ok", false):
-					casts += 1
-				break
+		if body.combat.begin_staff():
+			casts += 1
 
 func _measure() -> Dictionary:
 	var us := PackedInt64Array()

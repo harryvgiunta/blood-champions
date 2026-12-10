@@ -128,8 +128,8 @@ volume or the grind.
 | Factions | Watchers, demons, blood clones with distinct pools/kits | No enemy affixes or per-run buffs. |
 | Risk | Chest tiers; trials designed; greed on the stall and the hoard | No totem of any kind; no priced shop choice. |
 | Build depth | Shot/hand/ability/perk/relic; 31 `ready:false` rows | No combo; no mark ledger; 19 verb rows are not live. |
-| Meta | Keys, armory, ability book, best level | No difficulty, Challenge Level or medals. |
-| Co-op | Host authority, chest revive, AI squadmates | No ally revive channel, no gate vote, no shared route agency. |
+| Meta | Keys, armory, starter choices, best level | No difficulty, Challenge Level or medals. |
+| Co-op | Host authority, personal chests, chest revive | No gate vote or shared route agency. |
 | Bosses | Faction boss + escort | Bosses are scaled bodies; no phases/armour/decay rules. |
 | Movement | Sprint, dodge/jump-roll, guard, parry | No slide/air-dash layer; parry feedback is quiet. |
 
@@ -267,7 +267,7 @@ read:
 Rules:
 
 - A blessing is shown on the level's HUD and on its gate card.
-- AI squadmates do not fail Flawless; only connected players count.
+- Only connected players count towards Flawless.
 - A blessing is independent of the trial; a trial changes the risk, a blessing
   changes the goal.
 - Harvest (capture zones) can follow when the stage has zone props.
@@ -360,7 +360,7 @@ Sources: [Difficulty](https://crabchampions.wiki.gg/wiki/Difficulty),
 - HUD ring/number; audio cue on tier up.
 - Rows: **Damage Combo** (+damage per tier), **Crystal Combo** (+gold per
   tier), **Healthy Combo** (heal on tier up). This is a small pool addition.
-- Combo is per body, not party-wide; an AI squadmate's kills do not feed yours.
+- Combo is per player, not party-wide; another player's kills do not feed yours.
 
 Source: [Game Mechanics](https://crabchampions.wiki.gg/wiki/Game_Mechanics),
 [The Difficulty Update](https://crabchampions.wiki.gg/wiki/The_Difficulty_Update).

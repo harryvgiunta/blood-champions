@@ -1,15 +1,8 @@
 class_name WarbandFlair
 extends RefCounted
-## What a mercenary does to the armour he wears, derived from his id and nothing
-## else.
-##
-## Drops are few and the band dresses out of one stash, so eight men often stand
-## in the same five pieces. The pieces stay the catalog's; the *man* does not: he
-## dyes his cloth in his own livery, wears his own device on his chest and back,
-## sews his own border on his hems, stains his leather, blackens or polishes his
-## steel and hangs his own trophies on himself. Like the rest of a look this is a
-## pure function of the id (`LookHash`), so every peer and every reload agrees and
-## nothing travels the wire or needs a save field.
+## Player livery and trophies are derived from the stable character id. Players
+## can wear the same catalog armour with different cloth, leather and metal
+## finishes. Every peer and reload agrees without storing or sending a palette.
 ##
 ## A flair is a plain dictionary (all colours sRGB `#rrggbb`):
 ##   `field`, `charge`  the livery: the cloth's dye and the colour of its design
@@ -115,14 +108,12 @@ const THREAD_CONTRAST := 0.22
 static var _profiles: Dictionary = {}
 
 
-## The flair of one mercenary. Memoised: it never changes for an id.
-static func profile_for(merc_id: int) -> Dictionary:
-	var id := maxi(merc_id, 1)
+## Cached by character id, independent of the peer controlling that character.
+static func profile_for(player_id: int) -> Dictionary:
+	var id := maxi(player_id, 1)
 	if _profiles.has(id):
 		return _profiles[id]
-	# The livery steps with the id like the looks' palettes do, at offsets of its
-	# own: a full deployment of eight wears eight fields, eight designs and eight
-	# devices. The rest is hashed so it tracks none of those columns.
+	# Consecutive ids get distinct fields, designs and devices before they repeat.
 	var field: Dictionary = FIELDS[(id - 1) % FIELDS.size()]
 	var charges: Array = field["charges"]
 	var charge := str(charges[LookHash.pick(id, STREAM_CHARGE, charges.size())])

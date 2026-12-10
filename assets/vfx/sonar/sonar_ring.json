@@ -1,0 +1,47 @@
+{
+  "id": "sonar_ring",
+  "file": "sonar_ring.glb",
+  "author": "Harry Giunta / Ghost of the Warband (IRONWOOD)",
+  "source": "Original deterministic Blender geometry; no third-party inputs",
+  "source_script": "tools/prepare_sonar_ring.py",
+  "blender_version": "5.1.2",
+  "license": "CC-BY-NC-SA-4.0",
+  "units": "metres",
+  "plane": "XY",
+  "forward": "-Z",
+  "origin": "centre of closed circular wavefront",
+  "centreline_radius": 1.0,
+  "tube_radius": 0.012,
+  "circumference_segments": 96,
+  "tube_sides": 8,
+  "uv": "U circumference, V tube section; seams at both wraps",
+  "runtime": "SonarFront shared shader uses authored tube section; no texture dependencies",
+  "reuse_decision": "Stock tapered_ring has 24 angular segments and triangle-atlas UVs; dedicated smooth 96-segment tube preserves a fine continuous close-up silhouette",
+  "measurements": {
+    "vertices": 873,
+    "source_vertices": 768,
+    "triangles": 1536,
+    "surfaces": 1,
+    "bounds": {
+      "min": [
+        -1.0119999647140503,
+        -1.0119999647140503,
+        -0.012000000104308128
+      ],
+      "max": [
+        1.0119999647140503,
+        1.0119999647140503,
+        0.012000000104308128
+      ]
+    },
+    "sha256": "4e4ee94bfc94e2e724f501add0048d4b174763919e0d5378799a8e86b66d6736",
+    "bytes": 38388,
+    "nodes": [
+      {
+        "mesh": 0,
+        "name": "SonarRing"
+      }
+    ]
+  },
+  "preview_note": "Blender geometry/overlap captures, not a Godot shader or gameplay validation"
+}

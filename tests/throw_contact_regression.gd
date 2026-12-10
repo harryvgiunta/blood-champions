@@ -172,6 +172,18 @@ func pell_end_before_birth(dummy: Dummy) -> void:
 
 func body_booking(body: Body) -> void:
 	var hp := body.health
+	body.rig.set_sword(1)
+	body.rig.set_weapon("sword")
+	body.rig.set_shield(true)
+	body.set_block(true, Vector3.BACK)
+	var wind := body.stamina
+	var blocked := shot("sword", 6, body.global_position + Vector3(0, 1, 1.68), Vector3.FORWARD, 60, 3)
+	blocked.piece_id = "javelin_iron"
+	blocked._fly(0.05)
+	check(not blocked.flying and not blocked.lodged and body.lodged_pieces().is_empty()
+		and body.health == hp and body.stamina == wind - Body.Combat.SHIELD_BLOCK_STAMINA,
+		"an incoming javelin hits the raised shield without lodging a recoverable weapon in the player")
+	body.set_block(false, Vector3.ZERO)
 	var spear := shot("sword",6,body.global_position+Vector3(0,1,1.68),Vector3.FORWARD,20,3)
 	spear.piece_id = "javelin_iron"
 	var packet := birth(spear)

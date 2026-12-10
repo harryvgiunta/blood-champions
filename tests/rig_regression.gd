@@ -121,7 +121,8 @@ func check_crossbows(holder: Node3D) -> void:
 	# repeater whose whole shot cycle is not under a bow's is a bow with a stock.
 	var repeater := float(Archer.BOW_DATA[5].draw_seconds) + float(Archer.BOW_DATA[5].release_seconds) \
 		+ float(Archer.BOW_DATA[5].recover_seconds)
-	var scout := float(Archer.BOW_DATA[0].draw_seconds) + float(Archer.BOW_DATA[0].recover_seconds)
+	var scout := (float(Archer.BOW_DATA[0].draw_seconds) + Archer.RELEASE_SECONDS \
+		+ float(Archer.BOW_DATA[0].recover_seconds)) / float(Archer.BOW_DATA[0].attack_rate)
 	check(repeater < scout * 0.5,
 		"the repeater's shot cycle (%.2f s) is under half the scout bow's" % repeater)
 	check(float(Archer.BOW_DATA[4].draw_seconds) > repeater,
@@ -251,15 +252,16 @@ func check_ranged_hands(holder: Node3D) -> void:
 
 
 ## Catch a wrist flipping its roll or a support elbow switching sides between
-## good-looking endpoints. Sample actual bones at physics cadence along the arc.
+## good-looking endpoints. Sample the same authored arc density at every rate.
 func advance_ranged_smooth(rig: Archer, seconds: float, label: String) -> void:
 	var remaining := seconds
 	var peak_turn := 0.0
 	var peak_elbow := 0.0
 	var peak_time := 0.0
 	var peak_side := ""
+	var rate: float = float(Archer.BOW_DATA[rig.bow_index].get("attack_rate", 1.0)) * rig.extra_attack_rate
 	while remaining > 0.000001:
-		var step := minf(remaining,1.0/60.0)
+		var step := minf(remaining,1.0/(60.0*rate))
 		var left := rig.bow_hand.global_basis.get_rotation_quaternion()
 		var right := rig.string_hand.global_basis.get_rotation_quaternion()
 		var elbow := rig._bone_world(rig._arms[0][1]).origin
@@ -272,8 +274,8 @@ func advance_ranged_smooth(rig: Archer, seconds: float, label: String) -> void:
 			peak_turn = maxf(l_turn,r_turn)
 		peak_elbow = maxf(peak_elbow,elbow.distance_to(rig._bone_world(rig._arms[0][1]).origin))
 		remaining -= step
-	check(peak_turn < deg_to_rad(80.0),label+" %s wrist rolls continuously (max %.1f degrees/tick at %.3f s)" % [peak_side,rad_to_deg(peak_turn),peak_time])
-	check(peak_elbow < 0.13,label+" support elbow stays on its bend plane (max %.3f m/tick)" % peak_elbow)
+	check(peak_turn < deg_to_rad(80.0),label+" %s wrist rolls continuously (max %.1f degrees/sample at %.3f s)" % [peak_side,rad_to_deg(peak_turn),peak_time])
+	check(peak_elbow < 0.13,label+" support elbow stays on its bend plane (max %.3f m/sample)" % peak_elbow)
 
 
 func check_ranged_contact(rig: Archer, label: String) -> void:

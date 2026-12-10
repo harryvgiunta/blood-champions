@@ -9,10 +9,9 @@ extends RefCounted
 ## second phrasing cannot grow beside it.
 ##
 ## Counts collapse (`Wolf Pelt x2`, never the same name twice), the name list is
-## capped so the line stays one line, and the value is the keeper price the stash
-## sorts with. There is no second valuation here.
+## capped so the line stays one line, and the value is the catalog keeper price.
 
-const StashScript = preload("res://scripts/warband/town_stash_model.gd")
+const PackScript = preload("res://scripts/warband/player_pack.gd")
 const State = preload("res://scripts/player_state.gd")
 const PickupScript = preload("res://scripts/warband/warband_pickup.gd")
 
@@ -39,7 +38,7 @@ static func of(ids: Array) -> Dictionary:
 		if item_id.is_empty():
 			continue
 		counts[item_id] = int(counts.get(item_id, 0)) + 1
-		value += StashScript.value_of(item_id)
+		value += PackScript.value_of(item_id)
 		count += 1
 	var names: Array[String] = []
 	for item_id in ordered_ids(counts):

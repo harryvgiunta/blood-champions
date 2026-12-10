@@ -51,6 +51,7 @@ func check_boards() -> void:
 		expect(board.size() == 3, "ordinary combat offers three choices")
 		var pits := 0
 		for contract in board:
+			expect(contract.chest.surface != Mods.CHEST_KEY, "random combat gates never promise a Key chest")
 			if contract.biome == "arena":
 				pits += 1
 			else:
@@ -63,6 +64,7 @@ func check_boards() -> void:
 			expect(fixed_board[0].biome == ("wilderness" if fixed <= 10 else "caves"),
 				"fixed destinations cannot roll Blood Pit or the wrong biome")
 			expect(fixed_board[0].trial == "open", "fixed stage has no combat trial surcharge")
+			expect(fixed_board[0].chest.surface != Mods.CHEST_KEY, "no fixed gate or trading stop promises Key")
 	expect(blood >= 98 and blood <= 158, "Blood Pit frequency is approximately half, observed %d/256" % blood)
 	expect(preview._gate_contracts(21).is_empty(), "there is no endless route after Cave")
 	preview.free()
@@ -102,12 +104,16 @@ func mirror_state() -> void:
 	event["t"] = "state"
 	event["active"] = run.wave_active
 	event["keys_earned"] = run.keys_earned
+	event["kits"] = [run._inventory_event(run.players[GUEST])]
 	var before: Node = guest.stage
 	var previous_field := guest._floor_serial
 	guest.apply_event(event)
 	expect(guest.level == run.level and guest.biome_id == run.biome_id and guest.run_biome_id == run.run_biome_id,
 		"guest mirrors stage, detour and locked biome independently")
 	expect(guest.stage_variation == run.stage_variation, "guest builds the host's exact shape")
+	var mirrored = guest.players.get(GUEST)
+	expect(is_instance_valid(mirrored) and mirrored.inventory_snapshot() == event.kits[0].inventory,
+		"the guest's field state restores their equipment, stacks and ranks")
 	if previous_field != run._floor_serial:
 		expect(guest.stage != before, "new field replaces guest geometry even in the same biome")
 	var mounted: Node = guest.stage
@@ -134,8 +140,12 @@ func clear_encounter() -> void:
 		expect(is_instance_valid(boss), "fixed boss stage fields the real faction boss")
 		if not is_instance_valid(boss):
 			return
+		var keys := run.keys_earned
+		var bank := int(root.get_node("Roguelite").keys)
 		boss.take_damage(1.0e7, 1)
 		run.tick(0.01)
+		expect(run.keys_earned == keys and int(root.get_node("Roguelite").keys) == bank,
+			"boss death stands the bounty without paying it")
 	else:
 		# Drive the real encounter clocks; neither queue nor brood is discarded.
 		for _beat in 256:
@@ -149,49 +159,124 @@ func clear_encounter() -> void:
 	expect(run.run_active and run.level_cleared and not run._owed_chests.is_empty(),
 		"actual encounter casualties stand the stage's owed rewards")
 
+func trade_at_market() -> void:
+	var stalls := run._props.filter(func(prop): return Props.prop_kind(prop) == "shop")
+	expect(stalls.size() == 1, "the wilderness market fields a stall")
+	if stalls.is_empty(): return
+	var stall: Node3D = stalls[0]
+	var serial := int(stall.get_meta("serial"))
+	var host_stock := run.shop_wares_for(serial, 1).duplicate(true)
+	var stock := run.shop_wares_for(serial, GUEST)
+	var guest_run = run.players[GUEST]
+	expect(not host_stock.is_empty() and not stock.is_empty(), "both players can read their personal shelf")
+	if host_stock.is_empty() or stock.is_empty(): return
+	for row: Dictionary in stock:
+		expect(Mods.row_fits_carrier(row.id, guest_run.carrier_tags()), "the guest's stall offers a usable upgrade")
+	var ware: Dictionary = stock[0]
+	var purse := run.gold()
+	var owned := int(guest_run.engine.stacks_of(ware.id))
+	var host_owned := int(run.players[1].engine.stacks_of(ware.id))
+	guest_run.body.global_position = stall.global_position + Vector3.BACK
+	var packet := {"t": "buy", "serial": serial, "index": 0, "quote": run.shop_quote(ware, 1)}
+	run.handle_request(GUEST, packet)
+	expect(run.gold() == purse and guest_run.engine.stacks_of(ware.id) == owned,
+		"a guest cannot spend the purse with a quote naming the host")
+	packet.quote = run.shop_quote(ware, GUEST)
+	run.handle_request(GUEST, packet)
+	run.handle_request(GUEST, packet)
+	var sold: Dictionary = run.shop_wares_for(serial, GUEST)[0]
+	expect(sold.id == ware.id and sold.get("sold", false) and not str(sold.get("buyer", "")).is_empty(),
+		"the purchased row identifies its buyer on the guest's shelf")
+	expect(guest_run.engine.stacks_of(ware.id) == owned + 1 and run.gold() == purse - int(ware.price),
+		"a repeated purchase spends the shared purse and grants the guest exactly once")
+	expect(run.shop_wares_for(serial, 1) == host_stock and run.players[1].engine.stacks_of(ware.id) == host_owned,
+		"a guest's sale neither marks the host's shelf nor awards the host a stack")
+
 func claim_rewards() -> void:
 	var floor_number := run.level
 	var promised: Dictionary = run.active_contract.chest
 	var owed := run._owed_chests.keys()
-	expect(owed.size() >= 2 and gates().is_empty(), "both human souls must claim before any exit")
+	var opener := floor_number in [1, 11]
+	var boss := floor_number in [10, 20]
+	var copies := int(promised.get("mult", 1))
+	var primary_owners: Array[int] = []
+	var damage_owners: Array[int] = []
+	if opener and run._ability_promise_available():
+		expect(promised.get("surface") == Mods.CHEST_ABILITY, "the Damage bonus does not replace the opener's Ability promise")
+	var key_serial: Variant = run._owed_chests.find_key(0)
+	expect(run._owed_chests.values().count(0) == (1 if boss else 0), "only bosses owe one party chest")
+	if key_serial != null:
+		owed.erase(key_serial)
+		owed.append(key_serial) # Leave only the Key between the expedition and victory.
+	expect(owed.size() >= 2 and gates().is_empty(), "both players must claim before any exit")
 	for serial: int in owed:
 		var owner := int(run._owed_chests[serial])
-		var player = run.players[owner]
+		var claimant := owner if owner > 0 else 1
+		var player = run.players[claimant]
 		var actor = player.body
 		var box := run.prop_for_serial(serial)
 		var payload := Props.payload_of(box)
 		var payout := str(payload.payout)
 		if payload.has("contract"):
+			primary_owners.append(owner)
+			expect(payload.contract == run.active_contract, "primary reward retains the incoming contract")
+			if boss: expect(payout == Mods.PAYOUT_HOARD, "each boss primary is a personal hoard")
 			expect(Props.gate_glow(payload) == Props.gate_glow({"contract": {"chest": promised}}),
 				"incoming gate hue matches the reward that actually stands")
 			expect(str(payload.surface) == str(promised.get("surface", "")) and str(payload.tier) == str(promised.get("tier", "")),
 				"the promised surface and tier survive combat and trading floors")
-		var stranger = run.players[GUEST if owner == 1 else 1].body
-		run._open_chest(serial, stranger)
-		expect(run._owed_chests.has(serial), "another soul cannot spend this reward")
+		elif payload.surface == Mods.CHEST_DAMAGE:
+			damage_owners.append(owner)
+			expect(opener and payload.tier == Mods.RARITY_COMMON and payout == Mods.PAYOUT_CARDS,
+				"only a biome opener adds a separate common Damage card chest")
+		if owner == 0:
+			expect(boss and payload.surface == Mods.CHEST_KEY and payload.tier == Mods.RARITY_LEGENDARY
+				and payout == Mods.PAYOUT_KEYS and int(payload.get("owner", 0)) <= 0 and not payload.has("contract"),
+				"last boss debt is the party's legendary Key, separate from the hoard contract")
+		else:
+			var stranger = run.players[GUEST if owner == 1 else 1].body
+			stranger.global_position = box.global_position + Vector3.RIGHT
+			run._open_chest(serial, stranger)
+			expect(run._owed_chests.has(serial), "another player cannot spend this reward")
 		actor.global_position = box.global_position + Vector3.BACK
-		var offers := run._offers_for(serial, owner)
+		var offers := run._offers_for(serial, claimant)
+		if payload.surface == Mods.CHEST_DAMAGE and not payload.has("contract"):
+			expect(not offers.is_empty(), "each opener Damage lid offers its owner actual cards")
+			for id in offers:
+				expect(Mods.in_chest_surface(id, Mods.CHEST_DAMAGE) and Mods.rarity_of(id) == Mods.RARITY_COMMON
+					and Mods.row_fits_carrier(id, player.carrier_tags()), "bonus cards fit their owner's kit, surface and tier")
 		var chosen := str(offers[0]) if not offers.is_empty() else ""
 		var stacks := int(player.engine.stacks_of(chosen)) if payout == Mods.PAYOUT_CARDS else 0
+		var rank_before := int(player.ability_level(chosen)) if payout == Mods.PAYOUT_SKILLS else 0
 		var keys := run.keys_earned
 		var gold := run.gold()
+		var packed := int(player.packed_armor.size())
+		var bank := int(root.get_node("Roguelite").keys)
 		run._open_chest(serial, actor)
 		if not offers.is_empty():
 			expect(run._owed_chests.has(serial) and gates().is_empty(), "opening a draft does not settle its choice")
-			expect(bool(run.choose_draft(owner, serial, 0).ok), "the owner takes the actual offered reward")
+			expect(bool(run.choose_draft(owner, serial, 0, chosen).ok), "the owner takes the actual offered reward")
 			if payout == Mods.PAYOUT_SKILLS:
-				expect(world.warband.run_skill_ids(player.merc_id).has(chosen), "ability promise grants the chosen skill")
+				expect(player.ability_level(chosen) == rank_before + 1, "ability promise grants one rank of the chosen skill")
 			else:
 				expect(player.engine.stacks_of(chosen) == stacks + 1, "card promise grants the chosen upgrade")
 		elif payout == Mods.PAYOUT_KEYS:
-			expect(run.keys_earned == keys + Mods.payout_count(str(payload.tier)), "key promise banks the promised quantity")
+			expect(owner == 0 and run.keys_earned == keys + 3 and int(root.get_node("Roguelite").keys) == bank + 3,
+				"one legendary party chest banks exactly three keys")
 		elif payout in [Mods.PAYOUT_GEAR, Mods.PAYOUT_HOARD] and run.run_active:
-			expect(not player.armor.is_empty(), "gear/hoard promise grants actual armour")
-		expect(run.gold() > gold, "claim pays real gold")
+			expect(player.packed_armor.size() > packed, "gear/hoard promise grants actual carried armour")
+		var paid_gold := run.gold() if run.run_active else int(receipt.get("gold", 0))
+		expect(paid_gold > gold, "claim pays real gold")
 		expect(not run._owed_chests.has(serial), "a settled reward retires its debt")
-		if run.run_active and not run._owed_chests.is_empty():
+		if serial != owed.back():
 			run.advance_level()
-			expect(run.level == floor_number and gates().is_empty(), "remaining human rewards still block travel")
+			if floor_number == 20: run._finish_run(true)
+			expect(run.run_active and run.level == floor_number and gates().is_empty() and receipt.is_empty(),
+				"each remaining debt, including the last party chest, still blocks travel and victory")
+			if not run.run_active: return
+	for seat in [1, GUEST]:
+		expect(primary_owners.count(seat) == copies, "each player received the promised number of primary chests")
+		expect(damage_owners.count(seat) == (1 if opener else 0), "each player gets exactly one bonus Damage lid on floors 1 and 11 only")
 
 func execute() -> void:
 	check_boards()
@@ -216,10 +301,9 @@ func execute() -> void:
 			break
 		await physics_frame
 	run = world.roguelite
-	var merc := int(band.add_mercenary("Progression guest"))
-	for _i in 4:
-		await physics_frame
-	world.controller.activate(GUEST, merc)
+	var player_id := int(band.enlist_player("Progression guest", [world.controller.player_for_peer(1)]))
+	world.spawn_peer(GUEST, player_id)
+	expect(bool(run.admin_give_weapon(GUEST, "sword_short").ok), "the guest fields a melee kit for personal rewards")
 	seed(908217)
 	expect(bool(run.start_run().ok), "real world opens stage one")
 	expect(run.players.has(GUEST), "second human participates in reward ownership")
@@ -230,6 +314,14 @@ func execute() -> void:
 	root.add_child(mirror_view)
 	mirror = GuestWorld.new()
 	mirror_view.add_child(mirror)
+	mirror.warband = band
+	mirror.controller = PossessionController.new()
+	mirror.controller.local_peer_id = GUEST
+	mirror.controller.auto_simulate = false
+	mirror.controller.input_enabled = false
+	mirror.add_child(mirror.controller)
+	mirror.controller.setup(band, null, mirror)
+	mirror.bodies.append(mirror.controller.spawn_player(GUEST, player_id, world.controller.body_for_peer(GUEST).global_position, false))
 	guest = Director.new()
 	mirror.add_child(guest)
 	guest.world = mirror
@@ -258,12 +350,16 @@ func execute() -> void:
 			expect(last_shape[run.biome_id] != run.stage_variation, "no consecutive shape repeats within a biome")
 		last_shape[run.biome_id] = run.stage_variation
 		mirror_state()
+		if floor_number == 6: trade_at_market()
 		clear_encounter()
 		if not run.run_active:
 			break
 		run.advance_level()
 		expect(run.level == floor_number, "uncounted reward claims prevent advance")
 		claim_rewards()
+		if floor_number == 11:
+			expect(bool(run.admin_stand_chests().ok), "the admin can re-deal a settled biome opener")
+			claim_rewards()
 		if floor_number == 20:
 			break
 		var board := gates()
@@ -300,8 +396,9 @@ func execute() -> void:
 		else:
 			run._advance(str(selected.biome), selected, false)
 	expect(visited == range(1, 21), "the real lifecycle visits exactly twenty stages")
-	expect(not run.run_active and receipt.get("reason") == "victory" and receipt.get("level") == 20,
-		"final boss reward, not boss death, ends the expedition victoriously")
+	expect(not run.run_active and receipt.get("reason") == "victory" and receipt.get("level") == 20
+		and receipt.get("keys_earned") == 6,
+		"the final Key claim ends the expedition with both boss bounties banked exactly once")
 	expect(run.stage == null and gates().is_empty(), "victory leaves no level21 ground or portal")
 	expect("Victory" in world.roguelite_hud._recap_title.text, "victory has its own visible outcome")
 	if not receipt.is_empty():

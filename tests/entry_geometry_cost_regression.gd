@@ -3,8 +3,8 @@ extends SceneTree
 ## Structural gates, not FPS thresholds. Run in a fresh process: a warm mesh cache
 ## alone cannot fix first entry. Isolate architecture from actors, UI and saves.
 const Gallery = preload("res://scripts/warband/town_armory.gd")
-# A pre-baked hand (control), a tailored glove, joined fittings and three shafts.
-const ITEMS := ["bow_long", "armor_naked_hands", "armor_leather_chest", "arrow"]
+# Cover each weapon family still displayed in the practice hall.
+const ITEMS := ["bow_long", "sword_arming", "staff_fire"]
 var failures := 0
 var observed := {} # Instance IDs only; don't keep measured resources alive.
 

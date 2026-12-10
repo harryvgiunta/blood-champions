@@ -270,60 +270,42 @@ func check_town() -> void:
 	town = load("res://scenes/town_hub.tscn").instantiate()
 	root.add_child(town)
 	await create_timer(0.7).timeout
-	# Keep the eight plots independently cullable and lit, but not a draw per
-	# paint on every plot. Count submitted surfaces, not container nodes.
+	# Keep the plots independently cullable and lit, but not a draw per paint.
 	var building_surfaces := 0
 	for row in TownScript.BUILDINGS:
 		var plot := town.get_node(String(row["name"])) as Node3D
 		for instance in meshes_under(plot):
 			building_surfaces += instance.mesh.get_surface_count()
-	check(building_surfaces <= 48, "eight roofs use %d surfaces (budget 48)" % building_surfaces)
-	var hall := town.get_node("RecruiterHall/RecruiterHallShell") as MeshInstance3D
+	check(building_surfaces <= 48, "the village roofs use %d surfaces (budget 48)" % building_surfaces)
+	var hall := town.get_node("QuartermasterHall/QuartermasterHallShell") as MeshInstance3D
 	for paint in ["thatch", "thatch_dark", "daub", "bone", "clay", "log_dark"]:
-		check(wears_paint(hall, paint), "the recruiter's hall draws its %s" % paint)
+		check(wears_paint(hall, paint), "the quartermaster's hall draws its %s" % paint)
 	var dressing = town.get_node_or_null("TownDressing")
 	check(dressing != null and dressing is Node3D, "the town square builds its dressing")
 	if dressing == null:
 		return
 
-	var groups := ["Counters", "StashAwning", "Signpost", "FireRing", "LanternPools"]
+	var groups := ["Counters", "Signpost", "FireRing", "LanternPools"]
 	check(dressing.get_child_count() == groups.size(),
 		"the town dressing is %d prop groups (%d)" % [groups.size(), dressing.get_child_count()])
 	for label in groups:
 		check(dressing.get_node_or_null(label) != null, "the town dressing has a %s group" % label)
 
-	# The two booths, built around the desks the scene placed.
+	# The outfitter's booth frames the remaining service counter.
 	var counters = dressing.get_node_or_null("Counters")
-	check(counters != null and counters.get_child_count() == 2,
-		"both counters are dressed (%d)" % (0 if counters == null else counters.get_child_count()))
-	if counters != null:
-		for label in ["RecruiterCounter", "QuartermasterCounter"]:
-			var booth := counters.get_node_or_null(label) as MeshInstance3D
-			check(booth != null, "%s is built" % label)
-			if booth == null:
-				continue
-			check(wears_paint(booth, "log_dark") and wears_paint(booth, "ochre"),
-				"%s carries lashed crossbars and a marked tally" % label)
-			var box := world_aabb(booth)
-			check(box.size.x > 2.4 and box.size.z > 1.6,
-				"%s frames its desk (%.1f x %.1f m)" % [label, box.size.x, box.size.z])
-			check(box.end.y > 2.2, "%s is a booth, not a table (%.1f m tall)" % [label, box.end.y])
-			check(wears_paint(booth, "timber") and wears_paint(booth, "hide"),
-				"%s is timber and hide from the village kit" % label)
-
-	# The stash under its roof.
-	var stash = dressing.get_node_or_null("StashAwning")
-	var roof: MeshInstance3D = null
-	if stash != null:
-		roof = stash.get_node_or_null("StashRoof") as MeshInstance3D
-	check(roof != null, "the stash has a roof")
-	if roof != null:
-		var box := world_aabb(roof)
-		check(box.size.x > 3.0 and box.size.z > 2.0,
-			"the stash roof covers the chest (%.1f x %.1f m)" % [box.size.x, box.size.z])
-		check(box.end.y > 2.2, "the stash roof clears a body's head (%.1f m)" % box.end.y)
-		check(wears_paint(roof, "timber") and wears_paint(roof, "hide_dark") and wears_paint(roof, "log"),
-			"the stash roof carries the posts, hide and stock")
+	check(counters != null and counters.get_child_count() == 1,
+		"the quartermaster has the only service counter")
+	var booth: MeshInstance3D = counters.get_node_or_null("QuartermasterCounter") if counters != null else null
+	check(booth != null, "the quartermaster's service booth is built")
+	if booth != null:
+		check(wears_paint(booth, "log_dark") and wears_paint(booth, "ochre"),
+			"the booth carries lashed crossbars and a marked tally")
+		var box := world_aabb(booth)
+		check(box.size.x > 2.4 and box.size.z > 1.6,
+			"the booth frames its desk (%.1f x %.1f m)" % [box.size.x, box.size.z])
+		check(box.end.y > 2.2, "the booth clears the counter (%.1f m tall)" % box.end.y)
+		check(wears_paint(booth, "timber") and wears_paint(booth, "hide"),
+			"the booth is timber and hide from the village kit")
 
 	# The fingerpost: real text, and each board really points at what it names.
 	var signpost = dressing.get_node_or_null("Signpost")
@@ -438,7 +420,6 @@ func check_town() -> void:
 	check(is_equal_approx(TownDressingScript.WALL_RADIUS, TownScript.WALL_RADIUS),
 		"the dressing's square mirrors town_hub.gd's WALL_RADIUS")
 	var props := props_of(dressing)
-	check(props.size() >= 20, "the town dressing records %d props for the clearance check" % props.size())
 	var outside_wall := 0
 	for record in props:
 		var at: Vector3 = record["position"]
@@ -459,10 +440,8 @@ func check_town() -> void:
 	var points: Array = []
 	for post in TownScript.SPAWN_POSTS:
 		points.append({"what": "a muster post", "point": post, "reach": 0.0})
-	points.append({"what": "the stash", "point": TownScript.STASH_POINT, "reach": 0.0})
 	points.append({"what": "the armory threshold", "point": town.to_local(town.armory.threshold_point()), "reach": 0.0})
 	points.append({"what": "the run portal", "point": TownScript.RUN_PORTAL_POINT, "reach": 0.0})
-	points.append({"what": "the recruiter", "point": TownScript.RECRUITER_POINT, "reach": 0.0})
 	points.append({"what": "the quartermaster", "point": TownScript.QUARTERMASTER_POINT, "reach": 0.0})
 	points.append({"what": "the signpost", "point": TownScript.SIGN_POINT, "reach": 0.0})
 	assert_clear(props, points, "town")

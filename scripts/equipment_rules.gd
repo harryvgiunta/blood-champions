@@ -1,8 +1,5 @@
 extends RefCounted
-## Pure equipment vocabulary for the warband's seven equipment slots: the slot
-## list, the category rules and the auto-slot routing. Nothing here touches a
-## roster or a stash - the paperdoll and the loot ask what a piece may wear, and
-## commit the move itself.
+## Legal equipment slots and their categories. Ownership transfers belong to the player inventory.
 ##
 ## The slots are steel and armour only. There is no neck and no ring: a body's
 ## growth is the run's upgrades and the skills it carries, so nothing worn has to
@@ -53,6 +50,11 @@ static func allowed(item: Dictionary, slot: String) -> bool:
 		"armor":
 			return slot == str(item.get("slot", ""))
 	return false
+
+static func off_allowed(main: Dictionary, off: Dictionary) -> bool:
+	if off.get("category") == "1h":
+		return main.get("category") == "1h"
+	return not two_handed(main) and allowed(off, "off")
 
 ## The slot a fresh equip would choose: a one-hander to the main hand, an off
 ## piece to the off hand, armour to its own slot. Nothing else is worn. The worn

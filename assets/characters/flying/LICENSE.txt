@@ -1,0 +1,24 @@
+Blood Champions — original flying creatures
+
+Applies to ironwood_cursed_grimoire.glb and ironwood_screech_bat.glb,
+their embedded textures, rigs and animations, and adjacent metadata.
+
+Copyright the Blood Champions / Ironwood contributors.
+Licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+International (CC BY-NC-SA 4.0), in accordance with section 3 of the
+repository LICENSE.md.
+License: https://creativecommons.org/licenses/by-nc-sa/4.0/
+Legal code: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+
+Attribution: Blood Champions / Ironwood contributors, "Cursed grimoire and
+Screech bat", original models, texture pigments and authored animations.
+Redistributed adaptations must credit the creators, identify changes,
+remain noncommercial, and use the same license.
+
+Reproducible source: tools/prepare_flying_mobs.py and
+tools/build_flying_mobs.py. The builder reuses the repository's original
+mesh/UV/PBR atlas machinery in tools/prepare_forest_mobs.py and the tangent
+normal-map function in tools/forest_surface.py. No downloaded model,
+texture, motion capture, third-party skin, or generative-image input is
+used. Supplied visual references were design inspiration only; no reference
+image is bundled or required to build the assets.

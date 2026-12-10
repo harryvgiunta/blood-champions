@@ -413,8 +413,7 @@ func mob_wake() -> void:
 	_awake = true
 
 
-## Commit to a body and charge it. Called on spawn, by `squad_drive.retarget` for
-## a watcher that has calmed, and by the camp when the lesson turns.
+## Commit to a player and charge on a field or camp hunt order.
 func hunt(target: Node3D) -> void:
 	if replica or not alive or not is_instance_valid(target) or target.get("alive") == false or target.get("downed") == true:
 		return
@@ -893,10 +892,8 @@ func _apply_weapon() -> void:
 		_visual.set_held_off(off_item)
 
 
-## Every body in the wood walks the table with a field dressing tied at its belt:
-## the squad's medicine is looted off the mobs it kills, never handed out and never
-## out of the shared stash. The ordinals of a clearing still decide the ichor, so
-## the same body always carries the same vial.
+## A fallen watcher carries a field dressing. The clearing also determines which
+## bodies carry ichor, so every peer sees the same contents.
 const CARRIED_BANDAGE := "bandage_linen"
 ## One body in three also carries a vial of its own ichor - the reagent the
 ## campaign's fourth order asks for, and the only way the bench ever gets it in
@@ -963,10 +960,8 @@ func _candidates() -> Array:
 	return list
 
 
-## The bodies a watcher's spell can wound: its own quarry plus every other living
-## party body, filtered by the same safe-ring rule the melee uses. The base
-## `_candidates()` is the single quarry a watcher hunts; a line or a blast is a
-## wider question, and the two casting bodies answer it here.
+## An area spell can reach any living player outside the safe ring, not just
+## the quarry this watcher is facing.
 func _spell_candidates() -> Array:
 	var list: Array = super._candidates()
 	var out: Array = []

@@ -247,8 +247,6 @@ static func level_pillar(parent: Node3D, at: Vector3, colour: Color) -> void:
 		"size": 0.25, "speed": 6.0, "spread": 8.0, "gravity": Vector3.UP})
 
 
-static func double_flash(parent: Node3D, at: Vector3, colour: Color) -> void:
-	_double(parent, at, colour, 0.08, 0.4, 0.65, "ProcDoubleFlash")
 
 
 static func _double(parent: Node3D, at: Vector3, colour: Color, gap: float,

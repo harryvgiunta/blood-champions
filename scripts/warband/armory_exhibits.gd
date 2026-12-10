@@ -1,7 +1,6 @@
 extends RefCounted
-## Hearthstead's static collection. Each hand resource is baked offline by
-## tools/bake_armory_hands.gd from the equipped model. No gameplay rig or
-## SurfaceTool is constructed on first display, even for a drawn bow's limbs.
+## Shared static specimens for field rewards and the town's practice weapons.
+## The hand resources are baked offline from the equipped models.
 const State = preload("res://scripts/player_state.gd")
 const Goods = preload("res://scripts/warband/armory_goods.gd")
 const ENVELOPE := Vector3(1.4, 2.05, 1.0)
@@ -48,9 +47,6 @@ static func build(item_id: String) -> Node3D:
 # The walking path never waits for disk. Explicit prepare_room and direct loot
 # requests have a synchronous contract and may finish the very same request.
 static func ready_to_mount(id: String) -> bool:
-	var row: Dictionary = State.ITEMS.get(id, {})
-	if row.get("slot", "") not in ["main", "off"]:
-		return Goods.ready_to_mount(id)
 	if _hands.has(id):
 		return true
 	var path := HAND_DIR.path_join(id + ".res")
@@ -58,7 +54,13 @@ static func ready_to_mount(id: String) -> bool:
 		if ResourceLoader.load_threaded_request(path, "MeshLibrary") != OK:
 			return true # the builder reports a missing resource
 		_requests[id] = true
+		var root := (Engine.get_main_loop() as SceneTree).root
+		if not root.tree_exiting.is_connected(_finish_pending): root.tree_exiting.connect(_finish_pending, CONNECT_ONE_SHOT)
 	return ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS
+
+static func _finish_pending() -> void:
+	for id: String in _requests: ResourceLoader.load_threaded_get(HAND_DIR.path_join(id + ".res"))
+	_requests.clear()
 
 
 ## Static catalog mesh, +Z display face. Only the gallery wants the iron fork.

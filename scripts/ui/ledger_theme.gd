@@ -104,7 +104,7 @@ static func get_theme() -> Theme:
 	theme.set_color("font_hover_color", "PopupMenu", BONE)
 	theme.set_stylebox("hover", "PopupMenu", _plate("brass", "hover"))
 
-	# A vellum panel for inner blocks (a stash well, a note).
+	# Vellum for inset notes.
 	var note := StyleBoxFlat.new()
 	note.bg_color = Color(0.10, 0.08, 0.06, 0.06)
 	note.border_color = Color(0.38, 0.29, 0.19, 0.45)

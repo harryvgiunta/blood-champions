@@ -1,15 +1,8 @@
 class_name PossessionCamera
 extends Node3D
-## The floating eye of the soul. It rides one body's shoulder and, when the
-## soul changes bodies, arcs across the field instead of cutting, because the
-## whole premise of Ghost of the Warband is that the thing moving between
-## bodies is continuous.
-##
-## The camera owns one Camera3D. Whether following a shoulder or crossing to
-## another body, it sweeps that draw's eye and near plane against the world.
-##
-## Camera aim is the single source of truth for the possessed body: the
-## controller asks `aim_ray()` and hands the centre ray to `Combat`.
+## Shoulder camera for the local player. A dead player may watch a teammate;
+## this changes only the view and never the target of player input. `aim_ray()`
+## supplies the centre ray used for attacks.
 
 const Actor = preload("res://scripts/warband/warband_body.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
@@ -48,7 +41,7 @@ const BODY_STANDOFF := 0.62
 const BOOM_OUT_RATE := 3.5
 ## A pulled-in camera never drops below this height over the body's feet.
 const MIN_HEIGHT := 0.9
-## Default length of the body-to-body arc.
+## Time to ease onto the spectator target's shoulder.
 const SWOOP_SECONDS := 0.35
 ## Larger than ordinary travel in one simulation tick, including a dodge.
 ## Don't show the stretch of level crossed by a blink or a respawn.
@@ -154,15 +147,14 @@ func adopt(node: Camera3D) -> void:
 	camera = node
 	camera.current = true
 
-## The body the eye is riding, or null while the soul is between bodies.
+## The local character or the teammate currently being watched.
 func active_body() -> Actor:
 	return _target if is_instance_valid(_target) else null
 
 func has_target() -> bool:
 	return active_body() != null
 
-## Ride `body`. `snap` is for the first body of a session and for scene
-## hand-offs; every later change is an arc, which is the whole idea.
+## Snap on spawn; ease the camera when moving to a spectator target.
 func follow(body: Actor, snap: bool = false) -> void:
 	if not snap:
 		swoop_to(body)
@@ -198,8 +190,7 @@ func _ride(body: Actor) -> void:
 		_prior_feet = _draw_feet
 		_last_gait_cut = _target.rig.locomotion_cut if is_instance_valid(_target.rig) else -1
 
-## Stop riding anything: the soul is between bodies (spectating, dead, no body
-## left). The camera holds its last frame so the world does not jump.
+## Hold the last view when no character is available to watch.
 func clear() -> void:
 	_target = null
 	_swooping = false
@@ -334,7 +325,7 @@ func _present_orbit(delta: float) -> void:
 func follow_point() -> Vector3:
 	return _resolved(_shoulder(), 0.0, false)
 
-## The centre ray of the view, which is the possessed body's aim. Projected
+## The centre ray of the view is the local player's aim. Projected
 ## through the screen centre rather than read off the camera basis, so the ray and
 ## the drawn reticle are the same line by construction - a shoulder offset, a
 ## different viewport or a zoom cannot desync them.
@@ -394,9 +385,7 @@ func _look() -> void:
 func _back() -> Vector3:
 	return Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)).normalized()
 
-## The point the eye should read: the body's head and shoulders, not its feet.
-## A warband body carries its own height, so a short mercenary does not get an eye
-## floating above his crown and a tall one does not look at his collarbone.
+## Frame each character at their own shoulder height.
 func _focus_point() -> Vector3:
 	var body := active_body()
 	if body == null:

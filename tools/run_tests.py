@@ -14,7 +14,7 @@ it, serially, because parallel ENet processes on one machine produce flakes that
 are not the code's fault. One retry, sequentially, absorbs a timing flake.
 
 The **warband** suite is the game and runs by default: it covers the title, the
-campaign, the roster, the stash, the camp, the trail, the town and the
+campaign, the roster, personal inventories, the camp, the trail, the town and the
 possession layer. The base suite drives the shared rig, combat, body and netcode
 primitives on their own (no game scene), so it only runs when asked with
 `--base`, and then only for a change that actually touches that shared layer.
@@ -23,6 +23,7 @@ Usage:
     python tools/run_tests.py                          # the game (warband)
     python tools/run_tests.py --base                   # the shared-layer harness
     python tools/run_tests.py --all                    # both
+    python tools/run_tests.py --attacks                # headless combat matrix
     python tools/run_tests.py --only hitbox_regression,possession_regression
     GODOT_PATH=/path/to/godot python tools/run_tests.py
 """
@@ -53,6 +54,8 @@ TESTS = [
     "cover_movement_regression",
     "running_slide_regression",
     "swing_reach_regression",
+    "shortsword_swing_regression",
+    "shortsword_blood_spawn_regression",
     "guard_states_regression",
     "guard_pose_regression",
     "hitbox_regression",
@@ -64,7 +67,7 @@ TESTS = [
     "replica_animation_regression",
     "frame_budget_regression",
 ]
-## The warband possession campaign: one world, one roster, one stash.
+## The campaign: one world, one character and personal pack per player.
 WARBAND_TESTS = [
     "title_menu_regression",
     "save_slots_regression",
@@ -73,7 +76,7 @@ WARBAND_TESTS = [
     "warband_traction_regression",
     "downed_revive_regression",
     "downed_bleedout_regression",
-    "stash_autoloot_regression",
+    "personal_loot_regression",
     "corpse_loot_regression",
     "warband_ui_regression",
     "watcher_variants_regression",
@@ -85,12 +88,17 @@ WARBAND_TESTS = [
     "town_stockade_regression",
     "entry_geometry_cost_regression",
     "training_dummy_regression",
-    "merc_player_rescue_regression",
     "town_armory_gallery_regression",
     "armory_exhibits_regression",
     "armory_goods_regression",
     "armory_equipment_regression",
-    "run_weapon_sets_regression",
+    "player_loadout_regression",
+    "weapon_reward_filter_regression",
+    "attack_proc_regression",
+    "attack_catalog_regression",
+    "attack_repeat_regression",
+    "attack_classification_regression",
+    "held_attack_regression",
     "roguelite_regression",
     "encounter_pacing_regression",
     "run_spawn_placement_regression",
@@ -102,6 +110,11 @@ WARBAND_TESTS = [
     "arena_pathing_regression",
     "blood_spawn_regression",
     "brood_matriarch_regression",
+    "flying_mobs_regression",
+    "bat_animation_regression",
+    "grimoire_spells_regression",
+    "flying_encounter_regression",
+    "sonar_echo_replication_regression",
     "elite_rank_regression",
     "elite_rites_regression",
     "field_relics_regression",
@@ -121,7 +134,8 @@ WARBAND_TESTS = [
     "relief_regression",
     "admin_console_regression",
     "ability_chest_regression",
-    "chest_hotbar_regression",
+    "chest_inventory_regression",
+    "chest_promise_regression",
     "chest_locator_regression",
     "repeater_burst_regression",
     "arrow_skill_trails_regression",
@@ -129,7 +143,6 @@ WARBAND_TESTS = [
     "ability_fx_regression",
     "cast_art_cost_regression",
     "hit_contact_cost_regression",
-    "weapon_swap_pacing_regression",
     "duelist_receipt_regression",
     "worn_ward_carrier_regression",
     "staff_bolt_flight_regression",
@@ -140,11 +153,6 @@ WARBAND_TESTS = [
     "vfx_foundation_regression",
     "hit_feedback_regression",
     "mesh_vfx_regression",
-    "squad_medicine_regression",
-    "squad_steering_regression",
-    "squad_party_mode_regression",
-    "squad_disposition_regression",
-    "recruit_regression",
     "torch_light_regression",
     "game_flow_regression",
     "quartermaster_regression",
@@ -153,7 +161,6 @@ WARBAND_TESTS = [
     "armor_flair_regression",
     "checkpoint_regression",
     "warband_abilities_regression",
-    "hotbar_regression",
     "warband_menu_regression",
     "keybind_screen_regression",
     "warband_vendors_regression",
@@ -168,8 +175,24 @@ WARBAND_TESTS = [
     "settings_regression",
     "perf_overlay_regression",
 ]
+## Deterministic attack/receipt coverage without running the campaign suite.
+ATTACK_TESTS = [
+    "attack_catalog_regression", "attack_repeat_regression", "attack_proc_regression",
+    "attack_classification_regression", "weapon_reward_filter_regression",
+    "held_attack_regression", "ability_upgrades_regression", "warband_abilities_regression",
+    "staff_bolt_flight_regression", "fortune_strikes_regression", "proc_travel_regression",
+    "backstab_regression", "projectile_regression", "hitbox_regression", "weapon_traits_regression",
+    "demon_fire_regression", "watcher_caster_regression", "elite_rites_regression",
+    "air_jump_regression", "swing_reach_regression", "elite_rank_regression",
+    "shortsword_swing_regression", "shortsword_blood_spawn_regression",
+    "draw_combat_regression", "rig_regression", "repeater_burst_regression",
+    "replica_animation_regression", "warband_netcode_regression", "arrow_skill_trails_regression",
+    "ability_fx_regression",
+    "warband_swing_clock_regression", "warband_ranged_regression",
+]
 ## ENet tests: two real processes on one machine, so they never share the pool.
-SERIAL = ["warband_session_regression", "warband_coop_campaign_regression", "admin_spawn_coop_regression", "armory_coop_regression"]
+SERIAL = ["warband_session_regression", "warband_coop_campaign_regression", "warband_late_run_coop_regression",
+          "admin_spawn_coop_regression", "armory_coop_regression"]
 ## Tests that walk real game time. A fixed clock lets them run as fast as the CPU
 ## can instead of at the wall clock, which is the difference between 90 s and 40 s;
 ## their assertions are distances and states, not frame counts.
@@ -212,21 +235,29 @@ def run_one(test: str, engine: str, retry: bool = False) -> tuple:
     appdata.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env.update(APPDATA=str(appdata), XDG_DATA_HOME=str(appdata), IRONWOOD_MOUSE_CAPTURE="0")
-    args = [engine, "--headless"]
+    capture_key = {"shortsword_swing_regression": "IRONWOOD_SHORTSWORD_CAPTURE",
+                   "shortsword_blood_spawn_regression": "IRONWOOD_BLOOD_SWORD_FRAMES"}.get(test)
+    capture = env.get(capture_key) if capture_key else None
+    resolution = "960x540" if test == "shortsword_blood_spawn_regression" else "900x640"
+    args = ([engine, "--windowed", "--resolution", resolution, "--audio-driver", "Dummy"]
+            if capture else [engine, "--headless"])
     if test in FIXED_FPS:
         args += ["--fixed-fps", "240"]
-    elif test in ("elite_rites_regression", "enemy_spell_vfx_regression", "brood_matriarch_regression", "blood_spawn_regression",
-                  "run_weapon_sets_regression", "run_spawn_placement_regression", "boss_outcome_regression",
+    elif test in ATTACK_TESTS or test in ("elite_rites_regression", "enemy_spell_vfx_regression", "brood_matriarch_regression", "blood_spawn_regression",
+                  "attack_proc_regression", "run_spawn_placement_regression", "boss_outcome_regression",
                   "arena_pathing_regression", "biome_progression_regression",
-                  "ability_chest_regression", "chest_hotbar_regression", "watcher_motion_regression",
+                  "ability_chest_regression", "chest_inventory_regression", "chest_promise_regression", "watcher_motion_regression",
+                  "held_attack_regression",
                   "repeater_burst_regression", "arrow_skill_trails_regression",
                   "admin_mob_catalog_regression", "native_wildkin_regression", "admin_spawn_regression",
                   "admin_spawn_posts_regression", "air_jump_regression", "fortune_strikes_regression",
                   "fortune_pickup_regression", "greed_compacts_regression", "armory_missing_pose_regression",
-                  "training_dummy_regression", "merc_player_rescue_regression", "town_armory_gallery_regression",
+                  "training_dummy_regression", "town_armory_gallery_regression",
                   "armory_exhibits_regression", "armory_goods_regression", "armory_equipment_regression"):
         args += ["--fixed-fps", "60"]
     args += ["--path", str(ROOT), "--script", f"res://tests/{test}.gd"]
+    if capture:
+        args += ["--", "--no-mouse-capture"]
     started = time.time()
     try:
         process = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True,
@@ -277,6 +308,9 @@ def main() -> int:
         want_warband = True
     selected = budget_tests(want_base, want_warband)
     serial = SERIAL if want_warband else []
+    if "--attacks" in arguments:
+        selected = ATTACK_TESTS
+        serial = []
     if "--only" in arguments:
         # `--only town_hub_regression,roguelite_regression` runs exactly
         # those, for a change whose blast radius is two tests and not fifty.
@@ -294,6 +328,10 @@ def main() -> int:
         results.append(run_one(test, engine))
     failed = [result for result in results if result[1] != 0]
     for test, code, duration, lines, output in sorted(results):
+        if test in ("shortsword_swing_regression", "shortsword_blood_spawn_regression") and len(results) == 1:
+            for line in output.splitlines():
+                if line.startswith("SHORTSWORD_SAMPLE "):
+                    print(line)
         print(f"{test:32s} exit={code} {duration:6.1f}s  {' | '.join(lines[-2:])}")
         if code != 0:
             print("\n".join(output.splitlines()[-15:]))

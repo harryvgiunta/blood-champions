@@ -1,7 +1,7 @@
 extends SceneTree
 ## Headless: --path . --script res://tests/armory_goods_regression.gd
-## Same command with a renderer and `-- --capture` writes each actual exhibit
-## (and not its UI icon) into .runtime/armory-goods/<catalog ID>.png.
+## With a renderer, `-- --capture` writes each field item's static model
+## into .runtime/armory-goods/<catalog ID>.png.
 const Goods := preload("res://scripts/warband/armory_goods.gd")
 const Catalog := preload("res://scripts/player_state.gd")
 const OUT := "res://.runtime/armory-goods"

@@ -76,7 +76,7 @@ func run() -> void:
 		dress(str(kit[0]),int(kit[1]),bool(kit[2]))
 		for look in LOOKS:
 			check_guard(str(kit[0]),int(kit[1]),bool(kit[2]),look)
-	rig.set_staff(false,0)
+	rig.set_staff(0,false)
 	check_armored_carry()
 	holder.queue_free()
 	await process_frame
@@ -140,7 +140,7 @@ func check_armored_carry() -> void:
 			check(side > 0.20 and rise > 0.40, "%s: ready steel is raised on the sword side, not level from the belt (%.3f m out, %.3f up)" % [label,side,rise])
 
 func dress(weapon: String, index: int, staff: bool) -> void:
-	rig.set_staff(false,0)
+	rig.set_staff(0,false)
 	rig.set_weapon(weapon)
 	rig.set_sword(index)
 	if staff:

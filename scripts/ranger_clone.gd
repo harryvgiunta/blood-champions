@@ -78,9 +78,7 @@ const BOW_MIN_RANGE := 6.0
 ## The item skills a clone may roll for itself. A clone is a duellist with a
 ## ranger's kit, so it performs the beats that are a blade, a bow or a staff: the
 ## shapes this body can aim and the scene can resolve from its own `attacked`
-## road. The list itself is the shared table's (`AbilityRules.AI_KINDS`) - a
-## recruit rolls from the same one - and a `const` alias keeps this module's own
-## name for it.
+## road. Enemy skills share the same authored attack definitions as players.
 const CASTABLE_KINDS := AbilityRules.AI_KINDS
 ## One beat's reach for a ground skill is its radius; an aimed one is allowed to
 ## pick a body out of the middle distance.
@@ -301,7 +299,11 @@ func _ready() -> void:
 	ability.setup(self, rig, combat, 5.8)
 	ability.cue.connect(_on_ability_cue)
 	ability.activated.connect(_on_ability_activated)
-	ability.finished.connect(func(_id: String): EnemyAbilityVfx.cancel(rig))
+	ability.finished.connect(func(id: String):
+		EnemyAbilityVfx.cancel(rig)
+		if not ability.finished_normally and (AbilityRules.Traits.of(AbilityRules.by_id(id)) & AbilityRules.Traits.Trait.MOVEMENT) != 0:
+			velocity.x = 0.0
+			velocity.z = 0.0)
 	var cover := CoverMovement.new()
 	add_child(cover)
 	cover.setup(self,_collider)
@@ -710,8 +712,7 @@ func hunt(target: Node3D) -> void:
 	_retarget = 0.0
 
 
-## True while this body is fighting somebody. `squad_drive.retarget` asks before
-## re-arming a hunt, exactly as it does of the watchers and the devils.
+## True while the clone is pursuing a living target.
 func hunting() -> bool:
 	return alive and _engaged(_target)
 
@@ -736,7 +737,7 @@ func _roll_loadout() -> void:
 	var pieces := {}
 	for slot in ["head","chest","hands","legs","feet"]:
 		pieces[slot] = int(sets[rng.randi_range(0,sets.size() - 1)])
-	var kit_state := State.build_loadout(_main_item,off,pieces)
+	var kit_state := State.build_enemy_loadout(_main_item, off, pieces)
 	_issued_shield = bool(kit_state.get("shield",false))
 	_issued_staff = int(kit_state.get("staff",-1))
 	rig.apply_loadout(kit_state)
@@ -751,7 +752,6 @@ func _roll_loadout() -> void:
 ## clone rolls a bow's beats and a greatsword clone rolls the great blade's.
 func _roll_ability(rng: RandomNumberGenerator) -> void:
 	ability_id = ""
-	rig.set_ability_loadout([])
 	if not bool(_ai.get("casts", false)):
 		return
 	var pool: Array[String] = []
@@ -770,7 +770,6 @@ func _roll_ability(rng: RandomNumberGenerator) -> void:
 	if pool.is_empty():
 		return
 	ability_id = pool[rng.randi_range(0,pool.size() - 1)]
-	rig.set_ability_loadout([ability_id])
 
 
 ## Clone paint lives on instances. Reuse one tuned copy per source material
@@ -859,12 +858,9 @@ func _step_ai(delta: float, candidates: Array) -> void:
 	_senses.age(delta)
 	stamina = minf(Stamina.MAX,stamina + Stamina.REGEN_PER_SECOND * delta)
 	combat.advance(delta)
-	# A body with no skill has nothing for the runner to clock: `advance` rebuilds
-	# the grant row every tick, and a pit of eight of them is eight rows a frame
-	# spent on a bar nobody will press.
-	# A jumping strike advances beside its actual capsule each physics frame,
-	# not in banked AI slices. The rest of the brain keeps its own budget.
-	if not ability_id.is_empty() and not ability.active_definition.has("strike_leap"):
+	# Travelling and jumping skills advance with the physical capsule, never
+	# in banked AI slices. Stationary casts keep the decision clock.
+	if not ability_id.is_empty() and ability.speed <= 0.0 and not ability.active_definition.has("strike_leap"):
 		ability.advance(delta)
 	_cast_wait = maxf(0.0,_cast_wait - delta)
 	if _cast_intent > 0.0:
@@ -874,9 +870,8 @@ func _step_ai(delta: float, candidates: Array) -> void:
 			# and decide again once this exchange has been paid for.
 			_cast_wait = maxf(_cast_wait,1.0)
 	if ability.active:
-		# A skill is a committed beat: the feet stand, the guard and the blade
-		# wait, and the runner's own clock finishes it. Nothing else may move the
-		# body while its signature is being performed.
+		# A skill owns the feet until its clock finishes. Ordinary pursuit
+		# yields; _apply_motion consumes any authored travel instead.
 		_enter_state("CAST")
 		_move_intent = Vector3.ZERO
 		_move_speed = 0.0
@@ -1008,7 +1003,18 @@ func _equip_mode(mode: String) -> void:
 
 func _apply_motion(delta: float, facing_direction: Vector3) -> void:
 	var desired := _move_intent * _move_speed
-	if dodge.active:
+	var physical_cast: bool = ability.active and (ability.speed > 0.0 or ability.active_definition.has("strike_leap"))
+	var cast_travel: Vector3 = ability.step_velocity(delta)
+	var cast_speed := 0.0
+	if physical_cast:
+		cast_speed = ability.advance_with_lift(delta)
+		if not ability.active and not ability.finished_normally:
+			cast_travel = Vector3.ZERO
+	if physical_cast:
+		velocity.x = cast_travel.x
+		velocity.z = cast_travel.z
+		facing_direction = ability.direction
+	elif dodge.active:
 		var step_velocity: Vector3 = dodge.velocity()
 		velocity.x = step_velocity.x
 		velocity.z = step_velocity.z
@@ -1016,9 +1022,6 @@ func _apply_motion(delta: float, facing_direction: Vector3) -> void:
 		var control := 26.0 if is_on_floor() else 8.0
 		velocity.x = move_toward(velocity.x,desired.x,control * delta)
 		velocity.z = move_toward(velocity.z,desired.z,control * delta)
-	var cast_speed := 0.0
-	if ability.active and ability.active_definition.has("strike_leap"):
-		cast_speed = ability.advance_with_lift(delta)
 	var lift: float = combat.strike_lift(cast_speed, delta, not dodge.active and not _rite_held \
 		and combat.stagger_time <= 0.0, _strike_support)
 	if lift > 0.0:
@@ -1043,6 +1046,9 @@ func _apply_motion(delta: float, facing_direction: Vector3) -> void:
 	position.x = clampf(position.x,-bounds,bounds)
 	position.z = clampf(position.z,-bounds,bounds)
 	_achieved_velocity = (global_position - before) / maxf(delta,0.0001)
+	if physical_cast and not ability.active:
+		velocity.x = 0.0
+		velocity.z = 0.0
 	_present(_achieved_velocity,delta)
 
 
@@ -1252,23 +1258,18 @@ func _try_ability(distance: float) -> bool:
 	if wave_pursuit and kind in ["barrage", "volley", "piercing_shot"] and rig.weapon == "bow" \
 			and not _clear_shot_from(rig.get_arrow_origin(), _target):
 		return false
-	var slot := _cast_slot()
-	if slot < 0:
+	if not AbilityRules.fits_rig(definition, rig):
 		# The hands do not hold the piece this skill is fired from right now - a
 		# bow skill while the blade is out. Wait rather than re-asking every frame.
 		_cast_wait = 0.5
 		return false
 	if combat.blocking:
 		return false
-	# Only free skills can have a timer. Don't reserve a stance to wait for one.
-	if slot < ability.cooldowns.size() and float(ability.cooldowns[slot]) > 0.0:
-		_cast_wait = minf(3.0, float(ability.cooldowns[slot]))
-		return false
 	# The aim is committed before the key, not after: a bow skill's first cue fires
 	# inside `activate` itself, and a beat aimed at nothing is a shot into the dirt.
 	_cast_aim = _aim_point(_target,distance)
 	_cast_intent = CAST_HOLD
-	var answer: Dictionary = ability.activate(slot)
+	var answer: Dictionary = ability.activate_enemy(definition)
 	if bool(answer.get("ok", false)):
 		_cast_intent = 0.0
 		_cast_wait = float(_ai.cast_gap)
@@ -1295,15 +1296,6 @@ func _cast_reach(definition: Dictionary) -> float:
 	return CAST_ARROW_REACH
 
 
-## Where the rolled skill sits on the bar the hands grant right now, or -1 when
-## nothing on that bar is this skill.
-func _cast_slot() -> int:
-	var grants := AbilityRules.granted(rig)
-	for slot in grants.size():
-		var definition = grants[slot]
-		if definition is Dictionary and str(definition.get("id", "")) == ability_id:
-			return slot
-	return -1
 
 
 func _on_ability_activated(id: String, _definition: Dictionary) -> void:

@@ -17,22 +17,28 @@ extends RefCounted
 
 const State = preload("res://scripts/player_state.gd")
 const Archer = preload("res://scripts/archer.gd")
-const Combat = preload("res://scripts/combat.gd")
+const Gear = preload("res://scripts/equipment_rules.gd")
 
 const RANGED := "ranged"
 const MELEE := "melee"
+const STAFF := "staff"
 const STARTER_RANGED := "bow_long"
 const STARTER_MELEE := "hatchet_makeshift"
 ## The two pieces the arena issues free beside the starters: the ember staff and
 ## the makeshift dagger (the catalog's own ironwood shiv, `dagger_makeshift`).
 ## A free piece is fielded from level one by every player whatever their ledger
-## says: it is never locked, never priced and owes the stash no forge copy.
+## says: it is never locked or priced, and grants no saleable forge copy.
 const STARTER_STAFF := "staff_fire"
 const STARTER_DAGGER := "dagger_ironwood"
-## Every piece a player fields from level one. One list, because the ledger, the
-## rack and the run all ask the same question through `is_default`.
+## Shared development builds expose every practice weapon and shield, including
+## on existing profiles. Keep the normal prices and purchased rights intact.
+const DEV_UNLOCK_ALL := true
+## The baseline free pieces when development access is disabled. The ledger,
+## rack and run read the active policy through `is_default`.
 const FREE_IDS: Array[String] = [STARTER_RANGED, STARTER_MELEE, STARTER_STAFF,
 	STARTER_DAGGER]
+## Shields have key prices but never main-hand attack profiles.
+const SHIELD_KEYS: Dictionary[String, int] = {"shield_wood": 0, "shield_buckler": 2, "shield_kite": 4, "shield_tower": 6}
 
 const RARITY_COMMON := "common"
 const RARITY_EPIC := "epic"
@@ -47,7 +53,7 @@ const AUTHORED := {
 		# The war bow, free to every body that steps onto an island: the heaviest
 		# shaft in the armory on the slowest draw. `damage_mult` and `proc` are the
 		# longbow's own derived row, spelled out because a starter is authored.
-		"slot": RANGED, "item_kind": "bow", "item_index": 2, "archetype": "starter_bow",
+		"weapon_class": RANGED, "item_kind": "bow", "item_index": 2, "archetype": "starter_bow",
 		"damage_mult": 1.36, "attack_mult": 1.0, "proc": 1.2, "pierce": 0,
 		"spread": 0.0, "projectile": "arrow", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
@@ -58,7 +64,7 @@ const AUTHORED := {
 	# The sapling the warband used to wake with is the rack's cheapest bow now. It
 	# keeps the numbers it was fielded with while it was a starter.
 	"bow_twig": {
-		"slot": RANGED, "item_kind": "bow", "item_index": 3, "archetype": "twig_bow",
+		"weapon_class": RANGED, "item_kind": "bow", "item_index": 3, "archetype": "twig_bow",
 		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.0, "pierce": 0,
 		"spread": 0.0, "projectile": "arrow", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
@@ -67,7 +73,7 @@ const AUTHORED := {
 "line, and a 1.0x proc coefficient.",
 	},
 	STARTER_MELEE: {
-		"slot": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "hatchet",
+		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "hatchet",
 		"damage_mult": 1.05, "attack_mult": 1.35, "proc": 1.0, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.1, "gore": 1.4, "throw_charges": 2, "throw_regen": 1.1,
@@ -76,7 +82,7 @@ const AUTHORED := {
 "landed cut rolls the melee proc chain.",
 	},
 	"xbow_heavy": {
-		"slot": RANGED, "item_kind": "bow", "item_index": 4, "archetype": "heavy_crossbow",
+		"weapon_class": RANGED, "item_kind": "bow", "item_index": 4, "archetype": "heavy_crossbow",
 		"damage_mult": 1.15, "attack_mult": 0.8, "proc": 1.5, "pierce": 1,
 		"spread": 0.0, "projectile": "bolt", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.4, "gore": 1.6, "throw_charges": 0, "throw_regen": 0.0,
@@ -85,7 +91,7 @@ const AUTHORED := {
 "it meets. 1.5x proc coefficient.",
 	},
 	"xbow_auto": {
-		"slot": RANGED, "item_kind": "bow", "item_index": 5, "archetype": "repeater",
+		"weapon_class": RANGED, "item_kind": "bow", "item_index": 5, "archetype": "repeater",
 		"damage_mult": 0.55, "attack_mult": 1.0, "proc": 0.5, "pierce": 0,
 		"spread": 5.0, "projectile": "bolt", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.7, "gore": 0.8, "throw_charges": 0, "throw_regen": 0.0,
@@ -95,7 +101,7 @@ const AUTHORED := {
 "bolt. Built to feed On-Hit chains. 0.5x proc.",
 	},
 	"axe_makeshift": {
-		"slot": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "throwing_axe",
+		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "throwing_axe",
 		"damage_mult": 1.1, "attack_mult": 1.0, "proc": 1.1, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.5, "gore": 2.0, "throw_charges": 3, "throw_regen": 1.1,
@@ -104,7 +110,7 @@ const AUTHORED := {
 "arc, and a gore multiplier that takes limbs off.",
 	},
 	"throwing_axe": {
-		"slot": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "throwing_axe",
+		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "throwing_axe",
 		"damage_mult": 1.2, "attack_mult": 1.0, "proc": 1.15, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.6, "gore": 2.2, "throw_charges": 3, "throw_regen": 1.0,
@@ -113,7 +119,7 @@ const AUTHORED := {
 "multiplier that opens a body, and enough stagger to stop a charge.",
 	},
 	"dagger_throwing": {
-		"slot": MELEE, "item_kind": "dagger", "item_index": 2, "archetype": "throwing_knife",
+		"weapon_class": MELEE, "item_kind": "dagger", "item_index": 2, "archetype": "throwing_knife",
 		"damage_mult": 0.9, "attack_mult": 1.4, "proc": 1.3, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.8, "gore": 1.1, "throw_charges": 5, "throw_regen": 0.45,
@@ -122,7 +128,7 @@ const AUTHORED := {
 "short recharge, and the best proc coefficient on the makeshift tier.",
 	},
 	"javelin_iron": {
-		"slot": MELEE, "item_kind": "sword", "item_index": 6, "archetype": "javelin",
+		"weapon_class": MELEE, "item_kind": "sword", "item_index": 6, "archetype": "javelin",
 		"damage_mult": 1.5, "attack_mult": 0.75, "proc": 1.2, "pierce": 1,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.8, "gore": 2.4, "throw_charges": 2, "throw_regen": 2.2,
@@ -131,7 +137,7 @@ const AUTHORED := {
 "dismemberment. Two charges on a long recharge, and it punches through.",
 	},
 	"dagger_ironwood": {
-		"slot": MELEE, "item_kind": "dagger", "item_index": 1, "archetype": "shiv",
+		"weapon_class": MELEE, "item_kind": "dagger", "item_index": 1, "archetype": "shiv",
 		"damage_mult": 1.0, "attack_mult": 1.25, "proc": 1.0, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.8, "gore": 0.9, "throw_charges": 4, "throw_regen": 0.6,
@@ -157,10 +163,10 @@ static func _ensure() -> void:
 	for item_id in State.ITEMS:
 		var id := str(item_id)
 		var item: Dictionary = State.ITEMS[item_id]
-		var slot := _slot_for_kind(str(item.get("kind", "")))
-		if slot.is_empty():
+		var weapon_class := _class_for_kind(str(item.get("kind", "")))
+		if weapon_class.is_empty():
 			continue
-		_defs[id] = _derive(id, item, slot)
+		_defs[id] = _derive(id, item, weapon_class)
 	# The authored rows sit on top, including the pieces whose catalog ids are
 	# also carried by an existing item (the makeshift axe).
 	for id in AUTHORED:
@@ -193,6 +199,21 @@ static func all_ids() -> Array[String]:
 	return out
 
 
+static func armory_ids() -> Array[String]:
+	var ids := all_ids()
+	ids.append_array(SHIELD_KEYS.keys())
+	return ids
+
+
+static func armory_slot(id: String) -> String:
+	if SHIELD_KEYS.has(id): return "off"
+	return "main" if has(id) else ""
+
+static func armory_fits_slot(id: String, slot: String) -> bool:
+	return not armory_slot(id).is_empty() and Gear.allowed(State.ITEMS.get(id, {}), slot)
+
+
+
 static func has(weapon_id: String) -> bool:
 	_ensure()
 	return _defs.has(weapon_id)
@@ -204,62 +225,29 @@ static func get_weapon(weapon_id: String) -> Dictionary:
 
 
 static func display_name(weapon_id: String) -> String:
-	var def := get_weapon(weapon_id)
-	if def.is_empty():
-		return weapon_id
-	return str(def.get("name", weapon_id))
+	return str(State.ITEMS.get(weapon_id, {}).get("name", weapon_id))
 
 
-static func slot_of(weapon_id: String) -> String:
-	return str(get_weapon(weapon_id).get("slot", ""))
+static func class_of(weapon_id: String) -> String:
+	return str(get_weapon(weapon_id).get("weapon_class", ""))
 
 
 ## Whether the player fields the piece from level one whatever their ledger says.
 static func is_default(weapon_id: String) -> bool:
-	return FREE_IDS.has(weapon_id)
+	if DEV_UNLOCK_ALL:
+		return not armory_slot(weapon_id).is_empty()
+	return FREE_IDS.has(weapon_id) or SHIELD_KEYS.get(weapon_id, -1) == 0
 
 
 ## Every piece a player fields from the first level. A fresh copy each call: the
 ## ledger, the rack and the admin board all walk it and some of them sort it.
 static func default_ids() -> Array[String]:
-	return FREE_IDS.duplicate()
-
-
-static func ids_for_slot(slot: String) -> Array[String]:
-	_ensure()
-	var out: Array[String] = []
-	for id in _defs:
-		if str((_defs[id] as Dictionary).get("slot", "")) == slot:
-			out.append(str(id))
-	out.sort_custom(func(a: String, b: String) -> bool:
-		var def_a: Dictionary = _defs[a]
-		var def_b: Dictionary = _defs[b]
-		var default_a := is_default(a)
-		var default_b := is_default(b)
-		if default_a != default_b:
-			return default_a
-		var cost_a := int(def_a.get("unlock_cost", 3))
-		var cost_b := int(def_b.get("unlock_cost", 3))
-		if cost_a == cost_b:
-			return a < b
-		return cost_a < cost_b)
-	return out
-
-
-## One attacking piece per physical set, in roster order. An eligible off-hand
-## weapon leads only its own otherwise bare set. Shields are worn, not weapons.
-static func hand_pair(roster, merc_id: int) -> Array[String]:
-	var out: Array[String] = ["", ""]
-	if roster == null or merc_id <= 0:
-		return out
-	for index in 2:
-		var pair: Dictionary = roster.weapon_set_pair(merc_id, index)
-		for wrist in ["main", "off"]:
-			var id := str(pair.get(wrist, ""))
-			if has(id):
-				out[index] = id
-				break
-	return out
+	if DEV_UNLOCK_ALL:
+		return armory_ids()
+	var ids := FREE_IDS.duplicate()
+	for id: String in SHIELD_KEYS:
+		if is_default(id): ids.append(id)
+	return ids
 
 
 ## The pool the Unlock Totem draws from: every piece that is not a starter.
@@ -271,25 +259,12 @@ static func unlock_pool() -> Array[String]:
 	return out
 
 
-## What a piece in a body's hand is, for the firing controllers. A weapon the
-## registry has never seen (a modded catalog entry, a test fixture) is answered
-## with a neutral definition instead of failing the shot.
-static func resolve(weapon_id: String) -> Dictionary:
-	if has(weapon_id):
-		return get_weapon(weapon_id).duplicate(true)
-	var item: Dictionary = State.ITEMS.get(weapon_id, {})
-	var slot := _slot_for_kind(str(item.get("kind", "")))
-	if slot.is_empty():
-		return {}
-	return _derive(weapon_id, item, slot)
-
-
 # --- derivation ------------------------------------------------------------
 
-static func _slot_for_kind(kind: String) -> String:
+static func _class_for_kind(kind: String) -> String:
 	match kind:
-		"bow", "staff":
-			return RANGED
+		"staff": return STAFF
+		"bow": return RANGED
 		"sword", "dagger":
 			return MELEE
 	return ""
@@ -298,9 +273,9 @@ static func _slot_for_kind(kind: String) -> String:
 ## Defaults read off the piece's own catalog row: a bow's draw time and a blade's
 ## swing time are already authored in `Archer`, so the registry does not restate
 ## them - it names the multiplier the arena loop layers over them.
-static func _derive(id: String, item: Dictionary, slot: String) -> Dictionary:
+static func _derive(id: String, item: Dictionary, weapon_class: String) -> Dictionary:
 	var def := _default_definition(id)
-	def["slot"] = slot
+	def["weapon_class"] = weapon_class
 	def["item_kind"] = str(item.get("kind", "sword"))
 	def["item_index"] = int(item.get("index", 0))
 	def["name"] = str(item.get("name", id))
@@ -351,7 +326,7 @@ static func _derive(id: String, item: Dictionary, slot: String) -> Dictionary:
 
 static func _default_definition(id: String) -> Dictionary:
 	return {
-		"id": id, "name": id, "slot": MELEE, "item_kind": "sword", "item_index": 0,
+		"id": id, "name": id, "weapon_class": MELEE, "item_kind": "sword", "item_index": 0,
 		"archetype": "blade", "damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.0,
 		"pierce": 0, "spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 1, "throw_regen": 1.5,

@@ -20,7 +20,7 @@ extends "res://scripts/warband/cage_watcher.gd"
 ## fire rites from `DemonFire.RITE_POOL` - the ones that reach its 8-16 m bow
 ## ring, Fire Ray among them. It casts on its own clock in
 ## `CIRCLE`, between arrows, through the parent `devil_mob` windup; the fire is
-## booked to the archer's own 91 and can take every party body in its shape. A
+## booked to the archer's own 91 and can hit every player in its shape. A
 ## campaign/trail archer has no wave spec and keeps its bow alone.
 
 const ArrowScript = preload("res://scripts/arrow.gd")
@@ -54,7 +54,7 @@ const STRAFE_SCALE := 0.70
 ## running the lane is only under fire while it is actually inside the ring.
 const MAX_SHOT := 18.0
 ## The tree group it belongs to. Past this it walks home instead of following the
-## squad down the lane - an archer is an ambush, not a hunter.
+## player down the lane - an archer is an ambush, not a hunter.
 const LEASH := 13.0
 
 ## **The lone archer.** A band of one is not a volley from cover: there is no
@@ -220,7 +220,7 @@ func fire_damage_source() -> int:
 
 
 ## A spell is a line or a blast through the field, not a single shaft: it can take
-## every living party body in its shape, not only the quarry this archer faces.
+## every living player in its shape, not only the quarry this archer faces.
 func fire_targets() -> Array:
 	return _spell_candidates()
 
@@ -236,7 +236,7 @@ func hear_alert(attacker: Node3D, at: Vector3) -> void:
 ## within `AGGRO_RADIUS` every frame and the field cannot know better, so the body
 ## clears it itself until the ambush is sprung. The inherited tick still runs -
 ## gravity, the culler and the crouch all need it - but with no candidates it can
-## never see the squad pass at twenty metres.
+## never see a passing player at twenty metres.
 func _physics_process(delta: float) -> void:
 	if not ambush_awake:
 		player = null
@@ -263,8 +263,7 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 	var gap := to_target.length()
 	var facing := to_target.normalized() if gap > 0.001 else direction
 	_face_intent = facing
-	# A squad that runs off down the trail is not chased: its own post is the
-	# whole of its territory.
+	# The archer defends its post rather than chasing players down the trail.
 	if _has_anchor and not wave_pursuit:
 		var home_offset := anchor - global_position
 		home_offset.y = 0.0

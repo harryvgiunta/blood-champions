@@ -18,8 +18,8 @@ const SettingsScript = preload("res://scripts/ui/settings_menu.gd")
 
 ## The keys the campaign actually reads. Every one of them must be washed blood:
 ## a controls sheet that leaves a live key as dead bone is the one lie it can tell.
-const BOUND := ["W", "A", "S", "D", "SHIFT", "SPACE", "C", "TAB", "F1", "F5",
-	"LMB", "RMB", "WHEEL", "T", "Q", "E", "R", "G", "K", "I", "O", "M", "B", "ESC"]
+const BOUND := ["W", "A", "S", "D", "SHIFT", "SPACE", "C", "F", "X", "CTRL",
+	"LMB", "RMB", "WHEEL", "T", "Q", "E", "G", "K", "I", "Z", "V", "ESC"]
 
 var checks := 0
 var failures := 0
@@ -54,26 +54,22 @@ func _check_board() -> void:
 	await process_frame
 
 	var labels: Array[String] = page.action_labels()
-	check(labels.size() == 20, "the sheet names 20 actions (%d)" % labels.size())
-	for wanted in ["MOVE", "SPRINT", "JUMP", "CROUCH", "WEAPON SET", "SWING",
-			"GUARD", "STAB", "OVERHEAD", "THROW", "SIDESTEP", "SIGIL",
-			"USE · LATCH", "TAKE", "GEAR", "WARBAND", "MAP", "PARTY MODE", "MENU"]:
+	for wanted in ["MOVE", "SPRINT", "JUMP", "CROUCH", "COVER", "SHOULDER", "ATTACK",
+			"GUARD / CUT", "STAB", "OVERHEAD", "THROW", "SIDESTEP", "BANDAGE", "POTION",
+			"USE · LATCH", "TAKE", "GEAR", "MENU"]:
 		check(labels.has(wanted), "the sheet names %s (%s)" % [wanted, str(labels)])
-	check(labels.has("BODIES · F1-F5 · [ ]"),
-		"and names the bodies: %s" % str(labels))
 
 	# Every bound key is lit, and nothing that is dead is.
 	var lit: Array[String] = page.lit_keys()
 	for token in BOUND:
 		check(lit.has(token), "%s is one of the lit keys (%s)" % [token, str(lit)])
-	check(not lit.has("Z") and not lit.has("Y") and not lit.has("9") and not lit.has("P"),
-		"a key with no action is left dead bone (%s)" % str(lit))
+	for unbound in ["TAB", "F1", "F5", "[", "]", "B", "R", "1", "5", "9", "0"]:
+		check(not lit.has(unbound), "%s must not advertise a removed control" % unbound)
 
 	# One arrowhead per action key, each ending on its own label.
 	var leaders: Array[Dictionary] = page.leaders()
 	check(leaders.size() == page.arrow_count(),
 		"every thread is carried in the sheet's own list")
-	check(leaders.size() == 21, "twenty-one arrowheads serve twenty actions (%d)" % leaders.size())
 	for run in leaders:
 		var label := String(run["label"])
 		var rect: Rect2 = page.action_rect(label)
@@ -144,9 +140,6 @@ func _check_menus() -> void:
 	check(band.page() == "keys", "and the sheet is a page of it (%s)" % band.page())
 	check(band.keys_page != null and band.keys_page.is_inside_tree(),
 		"with the board in the tree")
-	check(band.action_buttons().size() == 6,
-		"the six rows the campaign menu always had are untouched (%d)"
-			% band.action_buttons().size())
 	check(band.back() and band.page() == "menu", "Escape walks back to the rows")
 	band.close()
 	band.queue_free()

@@ -101,7 +101,8 @@ func bounds(label: String, hand: String) -> void:
 		"%s: sampled tip %.3f is not real material (model ends %.3f)" % [label,tip.z,mesh.get_aabb().position.z])
 
 func exercise(main: String, off: String, height: float, rate: float, ranked: bool = false) -> void:
-	rig.apply_loadout(Kit.build_loadout(main,off,{}))
+	# Paired blades are an enemy rig; human equipment has only one weapon.
+	rig.apply_loadout(Kit.build_loadout(main,"",{}) if off.is_empty() else Kit.build_enemy_loadout(main,off,{}))
 	rig.set_body_height(height)
 	rig.run_rate_scale = rate
 	rig.set_locomotion(Vector3.ZERO,true)
@@ -169,21 +170,6 @@ func action(id: String, kit: String) -> void:
 		weapon_samples(m,true)
 	result(id,m,0.27 if rig.swings_two_handed() else 0.0)
 
-func exchange() -> void:
-	rig.apply_loadout(Kit.build_loadout("sword_short","dagger_ironwood",{}))
-	rig.advance_animation(0.4)
-	check(rig.begin_melee("left","diagonal_left"),"left hand loads before swap")
-	rig.advance_animation(rig.melee_seconds("left")*0.43)
-	var before := rig._bone_world(rig._arms[0][2])
-	rig.set_sword(4)
-	var after := rig._bone_world(rig._arms[0][2])
-	check(not rig.is_melee() and before.basis.get_rotation_quaternion().angle_to(after.basis.get_rotation_quaternion()) < 0.1,
-		"dropping a live offhand cut doesn't snap the wrist or transfer its hit")
-	rig.advance_animation(0.2)
-	var m := fresh()
-	weapon_samples(m,true)
-	result("branch acquired after active dual",m,0.20)
-
 func run() -> void:
 	rig = Archer.new()
 	root.add_child(rig)
@@ -201,7 +187,6 @@ func run() -> void:
 	action("butchers_cut","sword_short")
 	action("wide_sweep","sword_great")
 	action("ground_breaker","branch_heavy")
-	exchange()
 	rig.queue_free()
 	await process_frame
 	print("MELEE_GRIP_REGRESSION traces=%d checks=%d failures=%d min_forward=%.3f min_back=%.3f max_gap=%.4f max_turn_deg=%.1f" % [traces,checks,failures,min_row,min_back,max_gap,max_turn])

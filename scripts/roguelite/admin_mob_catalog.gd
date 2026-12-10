@@ -3,6 +3,7 @@ extends RefCounted
 ## never paths, spawn flags, transforms, or mutable references into the allowlist.
 const Watcher = preload("res://scripts/warband/cage_watcher.gd")
 const Devil = preload("res://scripts/devil_mob.gd")
+const Flying = preload("res://scripts/flying_mob.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
 const Brain = preload("res://scripts/clone_ai.gd")
 const Items = preload("res://scripts/player_state.gd")
@@ -46,9 +47,10 @@ static func _add(id: String, title: String, group: String, school: String, descr
 	for rank in ranks:
 		var size := 1.0
 		if rank != "normal" and not ctor.get("matriarch", false):
-			size = RankBody.size(rank == "boss")
+			size = Flying.rank_size(str(ctor.species), rank == "boss") if ctor.kind == "flying" else RankBody.size(rank == "boss")
 		choices[rank] = ctor.merged({"id": id, "group": group, "school": school, "rank": rank,
 			"elite": rank == "elite", "boss": rank == "boss", "radius": bounds.x * size, "height": bounds.y * size})
+		if ctor.kind == "flying": choices[rank].height += maxf(1.1, 0.4 * size)
 	_specs[id] = choices
 
 
@@ -62,6 +64,7 @@ static func _build() -> void:
 			"%s • %.1f m reach, %.1f s windup." % [str(profile.behaviour).capitalize(), profile.reach, profile.windup],
 			RANKED if species == "gargoyle" else STANDARD, {"kind": "devil", "species": species}, DEVILS[species])
 	_wildkin()
+	_flying()
 	_clones()
 	_blood()
 
@@ -93,6 +96,18 @@ static func _watchers() -> void:
 		rite = caster_rites[i]
 		_add("caster_" + species, title + " caster", "Watchers", "watchers", "Club at contact; casts " + rite.capitalize() + ".",
 			STANDARD, {"kind": "caster", "species": species, "variant_index": 0, "spell": rite}, WOOD[species] * 0.98)
+
+static func _flying() -> void:
+	for species: String in ["cursed_grimoire", "screech_bat"]:
+		var art: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/characters/flying/ironwood_" + species + ".json"))
+		var box: Dictionary = art.animated_bounds_m
+		var extent := Vector2(maxf(absf(box.min[0]), absf(box.max[0])), maxf(absf(box.min[2]), absf(box.max[2])))
+		var bounds := Vector2(extent.length() + 0.04, float(box.max[1]) + 0.04)
+		var book := species == "cursed_grimoire"
+		_add(species, "Cursed grimoire" if book else "Screech bat", "Flying", "watchers" if book else "demons",
+			"Random fireballs, bone spells, beams and ember rain; larger boss volleys." if book else "Roaming flight; random acoustic sprays and reflected echoes. Bosses spray longer.",
+			RANKED, {"kind": "flying", "species": species}, bounds)
+
 
 
 static func _wildkin() -> void:

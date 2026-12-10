@@ -8,10 +8,16 @@ const OTHER := "xbow_heavy"
 const STAND := "armory_item:" + KIT
 const OTHER_STAND := "armory_item:" + OTHER
 const PICK := "armory_starter:" + KIT + ":belfry_bolt"
-const LOCKED_PICK := "armory_starter:" + OTHER + ":belfry_bolt"
 const HOST_PICK := "armory_starter:dagger_ironwood:moth_stitch"
 const FREE_PICK := "armory_starter:bow_long:heron_flight"
 const STAFF_STAND := "armory_item:staff_fire"
+const SHIELD := "shield_kite"
+const SHIELD_STAND := "armory_item:" + SHIELD
+const BLADE := "sword_arming"
+const BLADE_STAND := "armory_item:" + BLADE
+
+func _guest_ready() -> void:
+	_submit({"kind": "gear", "tag": "gear", "player_id": _own_player()})
 
 func _host_run() -> void:
 	before_guest_join.connect(_open_before_join, CONNECT_ONE_SHOT)
@@ -20,12 +26,19 @@ func _host_run() -> void:
 func _open_before_join() -> void:
 	var meta = root.get_node("Roguelite")
 	meta.reset()
-	meta.grant_weapon(OTHER)
 	var actor = world.controller.body_for_peer(1)
 	_stage(actor, world.town.armory.service_point(STAND))
+	# Include the visitor's exterior starting point in the reliable ownership map.
+	# A late join must not depend on reconciling a post-join test teleport first.
+	world.controller.possession_changed.connect(_place_arriving_guest, CONNECT_ONE_SHOT)
+
+func _place_arriving_guest(peer: int, _player_id: int) -> void:
+	var guest = world.controller.body_for_peer(peer)
+	_stage(guest, _outside(world.town.armory))
 
 func _stage(actor, post: Vector3) -> void:
 	actor.teleport_to(post + Vector3.UP * 0.04, 0.0)
+	world.sync_field_access(actor)
 
 func _outside(hall) -> Vector3:
 	return hall.threshold_point() + hall.global_basis.z * 2.5
@@ -63,13 +76,14 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 		return
 	var hall = world.town.armory
 	var guest = world.controller.body_for_peer(peer)
-	var merc: int = world.controller.merc_for_peer(peer)
+	var player_id: int = world.controller.player_for_peer(peer)
 	var host = world.controller.body_for_peer(1)
 	var meta = root.get_node("Roguelite")
 	if not await _probe_guest(peer, "armory_late"): return
-	_stage(guest, _outside(hall))
+	check(hall.can_use(host, STAND) and not hall.contains(guest.global_position),
+		"the host is at the exhibit and its new visitor is outside")
 	if not await _probe_guest(peer, "armory_remote"): return
-	check(not flow.session.armory_wire.offers.has(peer) and warband.roster.weapon_set_pair(merc, 0).main != KIT,
+	check(not flow.session.armory_wire.offers.has(peer) and warband.roster.equipped_of(player_id).main != KIT,
 		"The host at the exhibit cannot lend its proximity to a guest on the street")
 	if not await _probe_guest(peer, "armory_walk_in"): return
 	check(await _wait_until(func(): return hall.contains(guest.global_position), 2.0) and hall.can_use(host, STAND),
@@ -82,119 +96,101 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 	check(await _wait_until(func(): return hall.contains(guest.global_position), 2.0) and not hall.contains(host.global_position),
 		"The host simulates a visitor even while its own eye is out on the trail")
 	if not await _probe_guest(peer, "armory_pell"): return
-	_stage(guest, hall.service_point("armory_book"))
-	if not await _probe_guest(peer, "armory_read"): return
-	check(not world.town.forge_panel.is_open(), "The visitor opens its own book, not the host's page")
 	_stage(guest, hall.service_point(OTHER_STAND))
-	if not await _probe_guest(peer, "armory_refuse"): return
-	check(warband.roster.weapon_set_pair(merc, 0).main != OTHER, "The host's own unlock did not travel to its guest")
+	if not await _probe_guest(peer, "armory_other"): return
+	check(warband.roster.equipped_of(player_id).main == OTHER and meta.keys == 0, "A zero-key guest selects a formerly locked weapon without charging the host")
 	_stage(guest, hall.service_point(STAND))
 	if not await _probe_guest(peer, "armory_stale"): return
-	if not await _probe_guest(peer, "armory_unpaid"): return
-	check(warband.roster.weapon_set_pair(merc, 0).main != KIT and not flow.session.armory_wire.offers.has(peer),
-		"Correct stand, invented receipt: no equipment")
-	if not await _probe_guest(peer, "armory_cancel"): return
-	check(warband.roster.weapon_set_pair(merc, 0).main != KIT, "Leaving the stand between offer and settlement refused the fitting")
-	_stage(guest, hall.service_point(STAND))
-	if not await _probe_guest(peer, "armory_changed_set"): return
-	check(warband.roster.weapon_set_pair(merc, 0).main != KIT and warband.roster.weapon_set_pair(merc, 1).main != KIT,
-		"switching sets during payment cannot replace the newly raised weapon")
-	# Shared steel is not personal ownership. Give the visitor the host's
-	# unlocked crossbow while its refunded keys could actually buy that right.
-	check(warband.fit_armory(merc, 0, "main", OTHER, true).ok, "Guest holds the borrowed crossbow")
-	_stage(guest, hall.service_point(LOCKED_PICK))
-	if not await _probe_guest(peer, "armory_locked_pick"): return
-	check(not warband.roster.starter_picks_of(merc).has(OTHER), "The host's ledger cannot authorize a guest's starter")
-	_stage(guest, hall.service_point(STAND))
-	if not await _probe_guest(peer, "armory_buy"): return
-	check(warband.roster.weapon_set_pair(merc, 0).main == KIT and not meta.is_unlocked(KIT) and meta.keys == 0,
-		"Only the guest's ledger paid for the armory weapon in the authoritative shared kit")
-	var pooled: int = warband.stash.pooled_count(KIT)
+	check(warband.roster.equipped_of(player_id).main != KIT and not flow.session.armory_wire.offers.has(peer),
+		"A stale field and an invented receipt cannot change equipment")
+	if not await _probe_guest(peer, "armory_select"): return
+	check(warband.roster.equipped_of(player_id).main == KIT and meta.keys == 0 and not flow.session.armory_wire.offers.has(peer),
+		"The default-unlocked guest weapon settles without keys or a purchase challenge")
+	var carried_copies: int = warband.pack_of(player_id).count(KIT)
 	if not await _probe_guest(peer, "armory_repeat"): return
-	check(warband.stash.pooled_count(KIT) == pooled, "A repeated press minted no spare copy")
+	check(warband.pack_of(player_id).count(KIT) == carried_copies, "A repeated press minted no spare copy")
 	_stage(host, hall.service_point("armory_item:dagger_ironwood"))
 	world._try_interact()
 	_stage(host, hall.service_point(HOST_PICK))
 	world._try_interact()
-	check(_on_bar(host, "moth_stitch"), "Host chooses from its held dagger's row")
+	check(Skills.primary_starter(host.rig) == "moth_stitch", "Host chooses its held dagger's starter")
 	_stage(host, hall.service_point("armory_item:dagger_ironwood"))
 	if not await _probe_guest(peer, "armory_wrong_pick"): return
 	_stage(guest, hall.service_point(PICK))
-	if not await _probe_guest(peer, "armory_swap_pick"): return
-	check(not warband.roster.starter_picks_of(merc).has(KIT), "Changing hands invalidated the outstanding starter offer")
-	check(world._swap_set_on(guest), "Guest takes its crossbow back up")
 	if not await _probe_guest(peer, "armory_choose_pick"): return
-	check(_on_bar(guest, "belfry_bolt") and _on_bar(host, "moth_stitch") and not meta.is_unlocked(KIT),
-		"Guest and host carry different live disciplines without sharing unlocks")
+	check(Skills.primary_starter(guest.rig) == "belfry_bolt" and Skills.primary_starter(host.rig) == "moth_stitch" and meta.keys == 0,
+		"Guest and host keep independent live disciplines with the whole armory open")
 	_stage(guest, hall.service_point(STAFF_STAND))
-	if not await _probe_guest(peer, "armory_second_set"): return
-	check(warband.roster.weapon_set_pair(merc, 0).main == KIT and warband.roster.weapon_set_pair(merc, 1).main == "staff_fire",
-		"the guest's staff is fitted beside its crossbow on the host")
+	if not await _probe_guest(peer, "armory_staff"): return
+	check(warband.roster.equipped_of(player_id).main == "staff_fire" and warband.roster.equipped_of(player_id).off.is_empty(),
+		"the guest's staff replaces its crossbow on the host")
 	_stage(guest, hall.service_point(STAND))
 	var before_run: Vector3 = guest.global_position
-	check(world.roguelite.start_run().ok and world.roguelite.players[peer].active_weapon_id() == "staff_fire",
+	check(world.roguelite.start_run().ok and world.roguelite.players[peer].weapon_id == "staff_fire",
 		"floor one starts on the visiting player's raised staff")
 	if not await _probe_guest(peer, "armory_run"): return
-	var carried: Array = world.roguelite.players[peer].weapon_ids.duplicate()
+	var carried: String = world.roguelite.players[peer].weapon_id
 	check(world.roguelite.admin_goto_level(9).ok, "guest reaches the full shop")
 	_stage(guest, world.roguelite.stage.reward_point(1, 4, 3.2))
 	if not await _probe_guest(peer, "armory_no_field"): return
-	check(world.roguelite.players[peer].weapon_ids == carried and not flow.session.armory_wire.offers.has(peer),
-		"removed field purchase requests cannot replace either guest weapon")
+	check(world.roguelite.players[peer].weapon_id == carried and not flow.session.armory_wire.offers.has(peer),
+		"removed field purchase requests cannot replace the guest weapon")
 	check(world.roguelite.admin_goto_town().ok and guest.global_position.is_equal_approx(before_run),
 		"The visitor returns to its own exhibit, not a shared doorway")
 	if not await _probe_guest(peer, "armory_return"): return
-	check(warband.fit_armory(merc, 0, "main", "bow_long", true).ok, "Visitor takes the free longbow")
+	check(warband.fit_armory(player_id, "main", "bow_long", true).ok, "Visitor takes the free longbow")
 	_stage(guest, hall.service_point(FREE_PICK))
 	if not await _probe_guest(peer, "armory_free_pick"): return
-	_stage(guest, hall.service_point("armory_item:hatchet_makeshift"))
-	if not await _probe_guest(peer, "armory_dual_main"): return
 	_stage(guest, hall.service_point("armory_item:dagger_ironwood"))
-	if not await _probe_guest(peer, "armory_dual_free"): return
-	check(warband.roster.equipped_of(merc).main == "hatchet_makeshift" \
-		and warband.roster.equipped_of(merc).off == "dagger_ironwood" and guest.rig.weapon == "dual",
-		"the host fits the visiting player's chosen offhand without changing its main")
-	_stage(guest, hall.service_point("armory_item:sword_arming"))
-	if not await _probe_guest(peer, "armory_dual_buy"): return
-	check(warband.roster.equipped_of(merc).main == "hatchet_makeshift" \
-		and warband.roster.equipped_of(merc).off == "sword_arming" and not meta.is_unlocked("sword_arming"),
-		"the guest's sealed purchase authorizes only its chosen offhand")
-	if not await _probe_guest(peer, "armory_dual_repeat"): return
-	if not await _probe_guest(peer, "armory_dual_invalid"): return
+	if not await _probe_guest(peer, "armory_invalid_slot"): return
+	check(warband.roster.equipped_of(player_id).main == "bow_long" and warband.roster.equipped_of(player_id).off.is_empty(),
+		"neither an unknown slot nor an offhand beside a longbow changes the guest's kit")
+	if not await _probe_guest(peer, "armory_retired_stand"): return
+	check(warband.pack_of(player_id).counts().is_empty() and warband.roster.equipped_of(player_id).off.is_empty(), "retired guest requests cannot acquire gear")
+	check(warband.fit_armory(player_id, "main", "dagger_ironwood", true).ok, "Guest frees its shield hand")
+	_stage(guest, hall.service_point(SHIELD_STAND))
+	if not await _probe_guest(peer, "armory_shield_select"): return
+	check(guest.rig.held_off_id == SHIELD and warband.is_armory_issue(player_id, "off") and meta.keys == 0 and not warband.pack_of(player_id).owns(SHIELD),
+		"the default-unlocked shield is a practice issue, never a charged or transferable copy")
+	_stage(guest, hall.service_point(BLADE_STAND))
+	if not await _probe_guest(peer, "armory_blade_off"): return
+	check(guest.rig.held_main_id == "dagger_ironwood" and guest.rig.held_off_id == BLADE and warband.is_armory_issue(player_id, "off"),
+		"the host fits the visitor's unlocked blade in the requested hand")
+	if not await _probe_guest(peer, "armory_blade_both"): return
+	check(guest.rig.held_main_id == BLADE and guest.rig.held_off_id == BLADE and meta.keys == 0 and not warband.pack_of(player_id).owns(BLADE),
+		"a guest can practice with two identical blades without spending keys or minting another copy")
+	var cost: int = State.ITEMS.bandage_linen.price
+	warband.award_gold(cost)
+	var balance: int = warband.gold()
+	var stock: int = warband.supply_count("bandage")
+	_stage(guest, world.town.service_point("vendor_orla"))
+	if not await _probe_guest(peer, "armory_keeper_medicine"): return
+	check(warband.gold() == balance - cost and warband.supply_count("bandage") == stock + 1,
+		"a guest's medicine purchase settles once into shared supplies")
 	required_peer = 0
 	report.finish.rpc_id(peer)
 	check(await _wait_until(func(): return flow.session.peer_count() == 1, 5.0), "Guest closes its real ENet connection")
 
 func _store_report(payload: Dictionary) -> void:
 	super(payload)
-	if payload.get("tag") == "move_before_receipt":
-		_stage(world.controller.body_for_peer(required_peer), _outside(world.town.armory))
-	elif payload.get("tag") == "swap_before_item_receipt":
-		world._swap_set_on(world.controller.body_for_peer(required_peer))
-	elif payload.get("tag") == "swap_before_starter_receipt":
-		var offer: Dictionary = flow.session.armory_wire.offers.get(required_peer, {})
-		check(offer.get("service") == PICK, "Swap occurs after host validation, before receipt")
-		check(world._swap_set_on(world.controller.body_for_peer(required_peer)), "Guest puts its crossbow away")
-	elif payload.get("tag") == "strike_pell":
+	if payload.get("tag") == "strike_pell":
 		world.town.armory.get_node("PracticeHide").receive_training_hit(Vector3.FORWARD, 80.0)
 
-func _on_bar(actor, id: String) -> bool:
-	for slot in Skills.slots_for(actor.rig):
-		if actor.ability.definition(slot).get("id") == id: return true
-	return false
 
 ## Bypass the local G guard, not the host. Keep a correlated caller waiting
 ## for the actual refusal: no offer/answer must time out, never pass as a no.
-func _refused_request(stale: bool, unpaid: bool, service: String = STAND, answer_offer: bool = false, slot: String = "") -> bool:
+func _refused_request(stale: bool, forged_receipt: bool, service: String = STAND, slot: String = "main") -> bool:
 	var s = flow.session
 	var wire = s.armory_wire
 	wire.sequence += 1
 	var field: Vector2i = Vector2i(17, 3) if stale else wire._field(s)
-	wire.pending = {"n": wire.sequence, "service": service, "merc": _own_merc(), "field": field, "slot": slot}
-	if not answer_offer: wire.pending.offered = true
-	s.send_roguelite_request({"t": "armory_use", "n": wire.sequence, "world": wire.world_tag, "service": service,
-		"field": field, "merc": _own_merc(), "slot": slot, "peer": 1, "at": world.town.armory.service_point(service), "unlocked": true})
-	if unpaid:
+	var rig = world.controller.body_for_peer(_own_peer()).rig
+	wire.pending = {"n": wire.sequence, "service": service, "slot": slot, "main": rig.held_main_id, "off": rig.held_off_id, "player_id": _own_player(), "field": field}
+	wire.pending.offered = true
+	var request := {"t": "armory_use", "n": wire.sequence, "world": wire.world_tag, "service": service,
+		"field": field, "player_id": _own_player(), "slot": slot, "main": rig.held_main_id, "off": rig.held_off_id}
+	s.send_roguelite_request(request)
+	if forged_receipt:
 		s.send_roguelite_request({"t": "armory_receipt", "n": wire.sequence, "world": wire.world_tag, "proof": PackedByteArray([1])})
 	return await _wait_until(func(): return wire.pending.is_empty() and world.hud.status_line() == wire.MOVED, 3.0)
 
@@ -209,30 +205,33 @@ func _on_probe(tag: String) -> void:
 	var actor = world.controller.body_for_peer(_own_peer())
 	var ok := true
 	match tag:
-		"armory_dual_main", "armory_dual_free", "armory_dual_buy", "armory_dual_repeat", "armory_dual_invalid":
-			var item := "hatchet_makeshift" if tag == "armory_dual_main" else ("dagger_ironwood" if tag == "armory_dual_free" else "sword_arming")
-			var service := "armory_item:" + item
-			ok = await _wait_until(func(): return hall.can_use(actor, service), 3.0)
-			if tag == "armory_dual_invalid":
-				if ok: ok = await _refused_request(false, false, service, false, "head")
-			else:
-				if tag == "armory_dual_buy": meta.award_keys(meta.unlock_cost_of(item), "fixture")
-				var before: int = warband.stash.pooled_count(item)
+		"armory_retired_stand":
+			ok = await _refused_request(false, false, "armory_item:armor_plate_chest")
+		"armory_keeper_medicine":
+			ok = await _wait_until(func(): return world.town.service_at(actor.global_position) == "vendor_orla", 3.0)
+			if ok:
+				world._try_interact()
+				var board = world.town.vendor_menu
+				var doses: int = warband.supply_count("bandage")
+				ok = board.is_open() and board.buy("bandage_linen").get("pending", false)
 				if ok:
-					world._try_interact(tag != "armory_dual_main")
-					ok = wire.pending.get("slot") == ("" if tag == "armory_dual_main" else "off")
-					if ok: ok = await _wait_until(func(): return wire.pending.is_empty(), 3.0)
-				meta.load_meta()
-				ok = ok and meta.keys == 0 and meta.is_unlocked(item) and actor.rig.held_main_id == "hatchet_makeshift"
-				if tag != "armory_dual_main":
-					ok = ok and actor.rig.weapon == "dual" and actor.rig.held_off_id == item
-				if tag == "armory_dual_repeat": ok = ok and warband.stash.pooled_count(item) == before
+					ok = await _wait_until(func(): return warband.supply_count("bandage") == doses + 1 and board.status_text().contains("Bought"), 3.0)
+				board.close()
+		"armory_invalid_slot":
+			var service := "armory_item:dagger_ironwood"
+			ok = await _wait_until(func(): return hall.can_use(actor, service), 3.0)
+			if ok:
+				var n: int = wire.sequence
+				world._try_interact(true)
+				ok = n == wire.sequence and actor.rig.held_off_id.is_empty()
+			if ok: ok = await _refused_request(false, false, service, "off")
+			if ok: ok = await _refused_request(false, false, service, "head")
 		"armory_late":
 			meta.reset()
 			ok = await _wait_until(func():
 				var host = world.controller.body_for_peer(1)
 				return wire.world_tag != 0 and is_instance_valid(host) and hall.service_at(host.global_position) == STAND, 3.0)
-			ok = ok and not meta.is_unlocked(OTHER)
+			ok = ok and meta.locked_ids().is_empty() and meta.keys == 0
 		"armory_remote":
 			ok = await _wait_until(func(): return actor.global_position.distance_to(_outside(hall)) < 0.75, 3.0)
 			if ok: ok = await _refused_request(false, false)
@@ -247,25 +246,10 @@ func _on_probe(tag: String) -> void:
 			var before := pin.transform
 			_submit({"tag": "strike_pell"})
 			ok = await _wait_until(func(): return not pin.transform.is_equal_approx(before), 2.0)
-		"armory_stale", "armory_unpaid":
+		"armory_stale":
 			ok = await _wait_until(func(): return hall.can_use(actor, STAND), 2.0)
-			if ok: ok = await _refused_request(tag == "armory_stale", tag == "armory_unpaid")
-			ok = ok and not meta.is_unlocked(KIT) and meta.keys == 0
-		"armory_locked_pick":
-			ok = await _wait_until(func(): return warband.roster.equipped_of(_own_merc()).main == OTHER \
-				and actor.global_position.distance_to(hall.service_point(LOCKED_PICK)) < 0.75, 2.0)
-			var keys: int = meta.keys
-			ok = ok and keys >= meta.unlock_cost_of(OTHER) and not meta.is_unlocked(OTHER) \
-				and not hall.starter_rows(actor).any(func(row): return row.weapon == OTHER)
-			# Let the real guest answer the challenge, even though its G prompt
-			# hid this row. No debit (even a subsequently refunded one) is legal.
-			var writes: Array = []
-			var record_write := func(): writes.append(true)
-			meta.meta_changed.connect(record_write)
-			if ok: ok = await _refused_request(false, false, LOCKED_PICK, true)
-			meta.meta_changed.disconnect(record_write)
-			meta.load_meta()
-			ok = ok and writes.is_empty() and not meta.is_unlocked(OTHER) and meta.keys == keys
+			if ok: ok = await _refused_request(true, true)
+			ok = ok and meta.is_unlocked(KIT) and meta.keys == 0
 		"armory_wrong_pick":
 			# Standing at the weapon exhibit, not its separate starter station.
 			ok = await _refused_request(false, false, PICK)
@@ -278,46 +262,48 @@ func _on_probe(tag: String) -> void:
 					# Don't answer an offer: free kit must settle on the press alone.
 					wire.pending.offered = true
 					ok = await _wait_until(func(): return wire.pending.is_empty(), 3.0)
-			ok = ok and warband.roster.starter_picks_of(_own_merc()).get("bow_long") == "heron_flight" \
-				and _on_bar(actor, "heron_flight") and not _on_bar(actor, "belfry_bolt")
-		"armory_swap_pick", "armory_choose_pick":
-			ok = await _wait_until(func(): return hall.can_use(actor, PICK), 3.0)
+			ok = ok and warband.roster.starter_picks_of(_own_player()).get("bow_long") == "heron_flight" \
+				and Skills.primary_starter(actor.rig) == "heron_flight"
+		"armory_choose_pick":
+			ok = await _wait_until(func(): return warband.roster.equipped_of(_own_player()).main == KIT \
+				and hall.can_use(actor, PICK) and hall.prompt_line(actor).contains(Skills.by_id("belfry_bolt").name), 3.0)
 			if ok:
 				var n: int = wire.sequence
 				world._try_interact()
 				ok = wire.sequence == n + 1
-				if tag == "armory_swap_pick": _submit({"tag": "swap_before_starter_receipt"})
 				if ok: ok = await _wait_until(func(): return wire.pending.is_empty(), 3.0)
-			if tag == "armory_choose_pick":
-				ok = ok and warband.roster.starter_picks_of(_own_merc()).get(KIT) == "belfry_bolt" \
-					and _on_bar(actor, "belfry_bolt") and not _on_bar(actor, "snap_shot")
-			else:
-				ok = ok and not warband.roster.starter_picks_of(_own_merc()).has(KIT)
+			if ok: ok = await _wait_until(func(): return warband.roster.starter_picks_of(_own_player()).get(KIT) == "belfry_bolt" \
+				and Skills.primary_starter(actor.rig) == "belfry_bolt", 2.0)
 			ok = ok and meta.is_unlocked(KIT) and meta.keys == 0
-		"armory_changed_set":
-			ok = await _wait_until(func(): return hall.can_use(actor, STAND), 3.0)
+		"armory_shield_select":
+			ok = await _wait_until(func(): return actor.rig.held_main_id == "dagger_ironwood" and hall.can_use(actor, SHIELD_STAND), 3.0)
 			if ok:
-				meta.meta_changed.connect(func(): _submit({"tag": "swap_before_item_receipt"}), CONNECT_ONE_SHOT)
 				world._try_interact()
-				ok = await _wait_until(func(): return wire.pending.is_empty() and warband.roster.active_weapon_set(_own_merc()) == 1, 3.0)
+				ok = await _wait_until(func(): return wire.pending.is_empty() and actor.rig.held_off_id == SHIELD, 3.0)
 			meta.load_meta()
-			ok = ok and not meta.is_unlocked(KIT) and meta.keys == meta.unlock_cost_of(KIT)
-		"armory_second_set":
-			ok = await _wait_until(func(): return hall.can_use(actor, STAFF_STAND), 3.0)
+			ok = ok and meta.is_unlocked(SHIELD) and meta.keys == 0 and warband.is_armory_issue(_own_player(), "off")
+		"armory_blade_off", "armory_blade_both":
+			ok = await _wait_until(func(): return actor.rig.held_main_id == "dagger_ironwood" and hall.can_use(actor, BLADE_STAND), 3.0)
 			if ok:
-				world._swap_weapon_set()
-				ok = await _wait_until(func(): return warband.roster.active_weapon_set(_own_merc()) == 1, 3.0)
+				world._try_interact(tag != "armory_blade_both")
+				var main := BLADE if tag == "armory_blade_both" else "dagger_ironwood"
+				var off := BLADE
+				ok = await _wait_until(func():
+					var worn: Dictionary = warband.roster.find(_own_player()).equipped
+					return wire.pending.is_empty() and worn.main == main and worn.off == off \
+						and actor.rig.held_main_id == main and actor.rig.held_off_id == off, 3.0)
+			meta.load_meta()
+			ok = ok and meta.is_unlocked(BLADE) and meta.keys == 0 and warband.is_armory_issue(_own_player(), "off")
+		"armory_staff":
+			ok = await _wait_until(func(): return hall.can_use(actor, STAFF_STAND), 3.0)
 			if ok:
 				world._try_interact()
 				ok = await _wait_until(func(): return actor.rig.staff_active and wire.pending.is_empty(), 3.0)
 		"armory_return":
 			ok = await _wait_until(func(): return not world.roguelite.run_active and hall.can_use(actor, STAND), 3.0)
 		"armory_run":
-			ok = await _wait_until(func(): return world.roguelite.players.has(_own_peer()) and world.roguelite.players[_own_peer()].active_weapon_id() == "staff_fire" \
+			ok = await _wait_until(func(): return world.roguelite.players.has(_own_peer()) and world.roguelite.players[_own_peer()].weapon_id == "staff_fire" \
 				and world.roguelite.level == 1 and not hall.contains(actor.global_position), 3.0)
-			if ok:
-				world._swap_weapon_set()
-				ok = await _wait_until(func(): return actor.rig.held_main_id == KIT and _on_bar(actor, "belfry_bolt"), 3.0)
 		"armory_no_field":
 			ok = await _wait_until(func(): return world.roguelite.level == 9 \
 				and actor.global_position.distance_to(world.roguelite.stage.reward_point(1, 4, 3.2)) < 0.75, 3.0)
@@ -325,29 +311,18 @@ func _on_probe(tag: String) -> void:
 			if ok: ok = await _refused_request(false, false, "field_armory_item:staff_fire")
 			ok = ok and meta.keys == keys
 		_:
-			var service := STAND
-			if tag == "armory_read": service = "armory_book"
-			if tag == "armory_refuse": service = OTHER_STAND
-			if tag == "armory_cancel":
-				meta.award_keys(meta.unlock_cost_of(KIT), "fixture")
-				# Both requests ride ordered ENet. Move the real authoritative body
-				# after the guest's debit but before its receipt reaches the host.
-				meta.meta_changed.connect(func(): _submit({"tag": "move_before_receipt"}), CONNECT_ONE_SHOT)
+			var service := OTHER_STAND if tag == "armory_other" else STAND
+			var item := OTHER if tag == "armory_other" else KIT
 			ok = await _wait_until(func(): return hall.can_use(actor, service), 2.0)
 			var n: int = wire.sequence
 			if ok: world._try_interact()
 			ok = ok and wire.sequence == n + 1
 			if ok: ok = await _wait_until(func(): return wire.pending.is_empty(), 3.0)
-			if tag == "armory_read":
-				var panel = world.town.forge_panel
-				ok = ok and panel.is_open() and panel.mode == "abilities"
-				panel.close_panel()
-			elif tag == "armory_refuse":
-				ok = ok and not meta.is_unlocked(OTHER) and meta.keys == 0 and warband.roster.weapon_set_pair(_own_merc(), 0).main != OTHER
-			elif tag == "armory_cancel":
-				meta.load_meta()
-				ok = ok and not meta.is_unlocked(KIT) and meta.keys == meta.unlock_cost_of(KIT)
-			else:
-				meta.load_meta() # persistence from the sealed personal file, not a lent unlock
-				ok = ok and meta.keys == 0 and meta.is_unlocked(KIT) and warband.roster.weapon_set_pair(_own_merc(), 0).main == KIT
-	_submit({"tag": tag, "ok": ok, "position": actor.global_position, "keys": meta.keys, "hud": world.hud.status_line()})
+			meta.load_meta()
+			ok = ok and meta.keys == 0 and meta.is_unlocked(item) and warband.roster.equipped_of(_own_player()).main == item
+	var answer := {"tag": tag, "ok": ok, "position": actor.global_position, "keys": meta.keys, "hud": world.hud.status_line()}
+	if not ok:
+		answer.merge({"stand": hall.service_at(actor.global_position, actor), "held": actor.rig.held_main_id,
+			"worn": warband.roster.equipped_of(_own_player()).main, "starter": Skills.primary_starter(actor.rig),
+			"picks": warband.roster.starter_picks_of(_own_player()), "pending": wire.pending})
+	_submit(answer)

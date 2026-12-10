@@ -594,7 +594,7 @@ Outputs and what was done to the inputs
     the variant tables, the tone palettes (entry 0 of each cloth/skin palette is
     the measured base colour of the shipped texture), the measured head
     landmarks and the file budgets. `WarbandLooks` reads it at runtime, so the
-    tool output is the single source of truth for what a mercenary can wear.
+    tool output is the single source of truth for the player appearance options.
     The groom section records per-piece face, bounds, vertex/triangle counts,
     measured undercoat fit and maps. The GLB import uses embedded images (2),
     named skins and generated tangents; dye the original PBR materials.

@@ -1,5 +1,5 @@
 extends RefCounted
-## Static, +Z-facing goods for the town armory. The slot mesh in each character
+## Static, +Z-facing models for field pickups and rewards. The slot mesh in each character
 ## GLB is already in metric bind space; read its resource from the PackedScene,
 ## not from a running Archer or Skeleton3D. No clips, scripts or physics here.
 const Catalog := preload("res://scripts/player_state.gd")
@@ -10,10 +10,8 @@ const MAKESHIFT := "res://assets/characters/armor/ironwood_makeshift.glb"
 const NAKED := "res://assets/characters/armor/ironwood_naked.glb"
 const GOODS := "res://assets/props/armory_goods/armory_goods.glb"
 
-# Four bounded sheets. Share resolved resource pointers and immutable local
-# poses; nodes always belong to the requesting pickup, reward or gallery.
+# Reuse immutable local poses and resource pointers across pickup and reward nodes.
 static var _sheets: Dictionary[String, Sheet] = {}
-static var _requests: Dictionary[String, bool] = {}
 
 static func source_path(item: Dictionary) -> String:
 	if item.category != "armor":
@@ -25,28 +23,6 @@ static func source_path(item: Dictionary) -> String:
 
 static func bake_path(source: String) -> String:
 	return GOODS.get_base_dir().path_join(source.get_file().get_basename() + "_display.res")
-
-# Walking polls both resources. Explicit preparation and loot may consume the
-# very same in-flight requests synchronously without waiting for a process tick.
-static func ready_to_mount(item_id: String) -> bool:
-	var item: Dictionary = Catalog.ITEMS.get(item_id, {})
-	if item.is_empty() or item.slot in ["main", "off"]:
-		return true
-	var path := source_path(item)
-	if _sheets.has(path):
-		return true
-	var source_ready := _ready_path(path, "PackedScene")
-	return _ready_path(bake_path(path), "Resource") and source_ready
-
-static func _ready_path(path: String, kind: String) -> bool:
-	if not _requests.has(path):
-		if ResourceLoader.load_threaded_request(path, kind) != OK:
-			return true # let the ordinary builder report the missing sheet
-		_requests[path] = true
-	return ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS
-
-static func _load_path(path: String) -> Resource:
-	return ResourceLoader.load_threaded_get(path) if _requests.erase(path) else load(path)
 
 static func source_meshes(sheet: PackedScene) -> Dictionary:
 	var state := sheet.get_state()
@@ -65,8 +41,8 @@ static func source_meshes(sheet: PackedScene) -> Dictionary:
 static func _sheet(path: String) -> Sheet:
 	if _sheets.has(path):
 		return _sheets[path]
-	var scene := _load_path(path) as PackedScene
-	var sheet := _load_path(bake_path(path)) as Sheet
+	var scene := load(path) as PackedScene
+	var sheet := load(bake_path(path)) as Sheet
 	if scene == null or sheet == null:
 		push_error("Missing armory display sheet: " + path)
 		return null

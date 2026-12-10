@@ -6,6 +6,7 @@ const Posts = preload("res://scripts/roguelite/admin_spawn_posts.gd")
 const Conductor = preload("res://scripts/roguelite/elites/elite_conductor.gd")
 const InfernalMirror = preload("res://scripts/roguelite/infernal_mirror.gd")
 const Blood = preload("res://scripts/roguelite/blood_spawn.gd")
+const Flying = preload("res://scripts/flying_mob.gd")
 const MAX_LIVE := 24
 const MAX_ISSUED := 64 # Includes every Matriarch birth. Bounds corpses and terminal stamps, too.
 const SESSION_SECONDS := 180.0
@@ -116,12 +117,12 @@ func _stand(spec: Dictionary, at: Vector3):
 			mob.ruptured.connect(_burst)
 		"watcher", "caster", "archer":
 			mob = director._build_watcher(spec, at, life, 1.0, 1.0, spec.kind == "archer", spec.kind == "caster", stage)
-		"devil", "native": mob = director._build_devil(spec, at, life, 1.0, 1.0, stage)
+		"devil", "native", "flying": mob = director._build_devil(spec, at, life, 1.0, 1.0, stage)
 		"clone":
 			mob = director._build_clone(spec, at, life, 1.0, stage)
 			spec.ai_tier = mob.ai_tier
 		_: return null
-	var event := {"name": label, "spec": spec, "at": at, "life": life, "rate": 1.0, "damage": 1.0}
+	var event := {"name": label, "spec": spec, "at": mob.global_position, "life": life, "rate": 1.0, "damage": 1.0}
 	_register(event, mob)
 	if spec.get("matriarch", false): _litters[label] = Blood.Brood.LITTER_COUNT
 	mob.defeated.connect(_defeated)
@@ -129,7 +130,7 @@ func _stand(spec: Dictionary, at: Vector3):
 	if mob.has_signal("fire_stage"): mob.fire_stage.connect(_fire.bind(label))
 	if ranked:
 		director._mark_elite(mob, boss)
-		if not mob is Blood: elite_rites.register(mob, str(spec.school), boss, maxi(1, director.level), run_seed)
+		if not mob is Blood and not mob is Flying: elite_rites.register(mob, str(spec.school), boss, maxi(1, director.level), run_seed)
 	# First pose and pool arrive with the reliable constructor; ordinary lossy
 	# snapshots take over from there, using the same name in world.guards.
 	_send("spawn", event.merged({"snapshot": mob.snapshot()}))

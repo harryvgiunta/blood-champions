@@ -30,7 +30,7 @@ func _init(actor) -> void:
 	for skel: Skeleton3D in body.find_children("*", "Skeleton3D", true, false):
 		for index in skel.get_bone_count():
 			var label := String(skel.get_bone_name(index)).to_lower()
-			for part in ["jaw", "fang", "claw", "nail", "head", "hand", "foot", "paw", "toe", "hoof", "wrist"]:
+			for part in ["jaw", "fang", "claw", "nail", "head", "hand", "foot", "paw", "toe", "hoof", "wrist", "wing", "page"]:
 				if part in label:
 					landmarks.append([skel, index, "%s:%s" % [body.get_path_to(skel), skel.get_bone_name(index)]])
 					break
@@ -114,6 +114,7 @@ func gait() -> float:
 ## Imported gait metadata is per metre of the *unscaled* rig. Count the
 ## cycles the visible mixer actually traversed, after the physics body moved.
 func native_stride() -> float:
+	if body.motion_mode == CharacterBody3D.MOTION_MODE_FLOATING: return 0.0 # wingbeats are time-driven, not planted strides
 	if visual == null or visual.get("_instance") == null or visual.get("_player") == null: return 0.0
 	var player: AnimationPlayer = visual._player
 	var data: Dictionary = visual._data

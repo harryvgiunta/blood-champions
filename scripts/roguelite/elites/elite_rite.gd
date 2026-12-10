@@ -6,6 +6,7 @@ const SOURCE_ID := 95
 # out casts. Only the negative, pre-release part plays at this faster tempo.
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 const Blast = preload("res://scripts/roguelite/blood_spawn_blast.gd")
+const Shield = preload("res://scripts/shield.gd")
 const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const Stock = preload("res://scripts/vfx/mesh_vfx_materials.gd")
 const Palette = preload("res://scripts/vfx/vfx_palette.gd")
@@ -111,7 +112,7 @@ func hurt_disc(centre: Vector3, radius: float, amount: float, receipt: int, heig
 		if absf(delta.y) <= height and Vector2(delta.x, delta.z).length_squared() <= radius * radius:
 			hurt_body(body, amount, receipt, centre + Vector3.UP * 0.27)
 
-func hurt_line(a: Vector3, b: Vector3, width: float, amount: float, receipt: int) -> void:
+func hurt_line(a: Vector3, b: Vector3, width: float, amount: float, receipt: int, directional := false) -> void:
 	if mirror or not released: return
 	var segment := b - a
 	var denom := maxf(1e-8, segment.length_squared())
@@ -126,9 +127,9 @@ func hurt_line(a: Vector3, b: Vector3, width: float, amount: float, receipt: int
 		t = clampf((torso - a).dot(segment) / denom, 0.0, 1.0)
 		closest = a + t * segment
 		if closest.distance_squared_to(torso) <= pow(width + 0.25, 2):
-			hurt_body(body, amount, receipt, closest)
+			hurt_body(body, amount, receipt, closest, segment if directional else Vector3.ZERO)
 
-func hurt_body(body: Node3D, amount: float, receipt: int, source: Vector3) -> void:
+func hurt_body(body: Node3D, amount: float, receipt: int, source: Vector3, incoming := Vector3.ZERO) -> void:
 	if mirror or not released or not director.rites_open() or is_queued_for_deletion() \
 		or not Blast.living(body) or not is_instance_valid(caster) or caster.get("alive") != true \
 		or amount <= 0.0 or not targets().has(body):
@@ -139,8 +140,10 @@ func hurt_body(body: Node3D, amount: float, receipt: int, source: Vector3) -> vo
 	if clip_end(source, at).distance_squared_to(at) > 0.001: return
 	victims[body] = true
 	_receipts[receipt] = victims
+	if not incoming.is_zero_approx() and body.has_method("block_ranged") and body.block_ranged(incoming, SOURCE_ID, caster, at):
+		return
 	if body.has_method("note_attacker"): body.note_attacker(caster)
-	body.take_damage(amount * power, SOURCE_ID, false)
+	Shield.damage_ranged(body, amount * power, SOURCE_ID, false, incoming)
 
 # Presentation follows the committed clock, never damage receipts or authority.
 func _impact_at(previous: float, now: float, beat: float, at: Vector3, radius := 0.65, terrain := true, normal := Vector3.UP) -> void:

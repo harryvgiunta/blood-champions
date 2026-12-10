@@ -514,6 +514,7 @@ func run() -> void:
 	actor.authoritative = true
 	scene.add_child(actor)
 	actor.configure(7,"Slide regression",Vector3(0,0,6))
+	actor.ability.roll_sample = func(): return 1.0
 	actor.set_process(false)
 	actor.rig.set_physics_process(false)
 	await deceleration_and_pose()
@@ -525,7 +526,7 @@ func run() -> void:
 	await headroom_and_cancellation()
 	await combat_and_lifecycle()
 	var run_kit := Run.new()
-	run_kit.bind(actor, null, actor.peer_id, actor.slot, "", "")
+	run_kit.bind(actor, null, actor.peer_id, actor.slot + 1, "bow_long")
 	await paid_slides(run_kit)
 	await swept_lane()
 	await unpaid_controls(run_kit)

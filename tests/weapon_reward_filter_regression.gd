@@ -1,0 +1,337 @@
+extends SceneTree
+## Exercise real reward selection with almost-exhausted pools: even a guaranteed
+## pick must go empty rather than widen its weapon class or resurrect a spent row.
+const Rules = preload("res://scripts/ability_rules.gd")
+const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const Armor = preload("res://scripts/roguelite/armor_loot.gd")
+const Player = preload("res://scripts/roguelite/run_player.gd")
+const Body = preload("res://scripts/warband/warband_body.gd")
+const Archer = preload("res://scripts/archer.gd")
+const State = preload("res://scripts/player_state.gd")
+const Kit = preload("res://scripts/weapon_classes.gd")
+const PassiveCard = preload("res://scripts/warband/skill_card.gd")
+
+const CASES := {
+	"bow_long": ["piercing_points", "spiral_shot", "hunters_focus"],
+	"sword_short": ["blender", "cleaving_steel", "bloodstorm"],
+	"staff_fire": ["arcane_focus", "piercing_hex", "arcane_surge"],
+}
+## Expected memberships are authored here, independently of the catalog predicate.
+const CASE_SURFACES := {
+	"bow_long": [["weapons", "attack"], ["weapons", "damage", "attack"], ["weapons", "attack"]],
+	"sword_short": [["weapons", "attack"], ["weapons", "attack"], ["weapons", "attack"]],
+	"staff_fire": [["weapons", "damage"], ["weapons", "attack"], ["weapons", "damage"]],
+}
+var failures := 0
+
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		push_error(message)
+
+
+func _initialize() -> void:
+	for definition in Rules.ABILITIES:
+		check(Kit.fits(int(definition.get("weapon_classes", 0)), Kit.ALL),
+			"Missing ability class: %s" % definition.id)
+	for row in Mods.all():
+		check(Kit.fits(int(row.get("weapon_classes", 0)), Kit.ALL), "Missing upgrade class: %s" % row.id)
+		check(Mods.inventory_group_of(row.id) in ["damage", "ability", "upgrade"], "Missing inventory section: %s" % row.id)
+	check_inventory_sections()
+	check(not Rules.fits_gear({"families": ["any"]}, State.ITEMS.bow_long, {}), "An unclassified skill was accepted")
+	check(not Mods.row_fits_carrier("not_a_card", []), "An unknown upgrade was accepted")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 23711
+	for id in CASES:
+		var run := new_run(id)
+		check_surfaces(run, rng)
+		free_run(run)
+	check_grants()
+	check_specialties()
+	check_categories(rng)
+	check_family_boundaries(rng)
+	print("WEAPON_REWARD_FILTER_REGRESSION failures=%d" % failures)
+	quit(1 if failures else 0)
+
+
+func check_inventory_sections() -> void:
+	# Chest promises overlap, but each carried row has one home, by its benefit.
+	var cases := {
+		"ability": ["lucky_triple", "double_tap", "echo_cast", "spellstorm", "hunters_focus",
+			"split_shot", "scatter_shot", "melee_shockwave", "bloodstorm"],
+		"damage": ["heavy_caliber", "bloodletting", "damage_slide", "crit_blast", "money_is_power",
+			"glass_cannon", "slow_hammer", "arcane_focus"],
+		"upgrade": ["rapid_fire", "long_flight", "glass_springs", "ring_of_defense", "shockwave",
+			"ring_of_luck", "health_shot", "collectors_bounty", "double_jump"],
+	}
+	for group in cases:
+		for id in cases[group]:
+			check(Mods.inventory_group_of(id) == group, "%s belongs in the %s inventory section" % [id, group])
+	var run := new_run("staff_fire")
+	check(run.gain_ability("fire_ray") and run.take_mod("spellstorm").ok and run.take_mod("red_ledger").ok,
+		"Staff receives an ability, a repeat-cast mod and a damage bargain")
+	var cards := {}
+	for entry in PassiveCard.carried(run.body): cards[entry.id] = entry
+	check(cards.has("fire_ray") and cards.fire_ray.group == "ability" and cards.fire_ray.source == "ability",
+		"A learned spell keeps its own action source")
+	check(cards.has("spellstorm") and cards.spellstorm.group == "ability" and cards.spellstorm.source == "mod"
+		and cards.spellstorm.stats.contains("Chance of a bonus attack: " + String.num(8.0, 2) + "%") and cards.spellstorm.stats.contains("Skill damage bonus"),
+		"A repeat-cast mod shows its real pooled odds and power in Abilities, but drops as a mod")
+	check(cards.has("red_ledger") and cards.red_ledger.group == "damage" and cards.red_ledger.detail.contains("cannot be dropped"),
+		"A signed bargain explains its restriction in its effect's section")
+	free_run(run)
+
+
+func new_run(weapon: String, off: String = "") -> Player:
+	var body := Body.new()
+	var rig := Archer.new()
+	body.add_child(rig)
+	body.rig = rig
+	dress_rig(rig, weapon, off)
+	var run := Player.new()
+	body.add_child(run)
+	run.bind(body, null, 7, 91, weapon)
+	return run
+
+
+func dress_rig(rig: Archer, weapon: String, off: String = "") -> void:
+	var main: Dictionary = State.ITEMS.get(weapon, {"kind": "none"})
+	rig.held_main_id = weapon
+	rig.held_off_id = off
+	rig.shield_equipped = not off.is_empty()
+	rig.staff_active = main.kind == "staff"
+	rig.main_hand_kind = str(main.kind)
+	rig.weapon = "sword" if rig.staff_active else str(main.kind)
+	match str(main.kind):
+		"bow": rig.bow_index = int(main.index)
+		"sword": rig.sword_index = int(main.index)
+		"dagger": rig.dagger_index = int(main.index)
+		"staff": rig.staff_index = int(main.index)
+
+
+func free_run(run: Player) -> void:
+	var body = run.body
+	run.unbind()
+	body.free()
+
+
+func except_these(ids: Array) -> Array[String]:
+	var taken: Array[String] = []
+	for row in Mods.live_rows():
+		if not ids.has(str(row.id)):
+			taken.append(str(row.id))
+	return taken
+
+
+func check_surfaces(run: Player, rng: RandomNumberGenerator) -> void:
+	var eligible: Array = CASES[run.weapon_id]
+	var remaining := []
+	for group: Array in CASES.values():
+		remaining.append_array(group)
+	var spent := except_these(remaining)
+	var tags := run.carrier_tags()
+	for index in eligible.size():
+		var tier: String = [Mods.RARITY_COMMON, Mods.RARITY_EPIC, Mods.RARITY_LEGENDARY][index]
+		for surface in Mods.CARD_SURFACES:
+			var expected: Array = [eligible[index]] if CASE_SURFACES[run.weapon_id][index].has(surface) else []
+			var cards := Mods.deal(rng, Mods.promise(surface, tier), 3, spent, tags)
+			check(cards == expected, "%s: %s/%s offered %s instead of %s" % [run.weapon_id, surface, tier, cards, expected])
+			var exhausted := spent.duplicate()
+			exhausted.append(eligible[index])
+			check(Mods.deal(rng, Mods.promise(surface, tier), 3, exhausted, tags).is_empty(),
+				"%s: exhausted %s/%s borrowed another category, class or tier" % [run.weapon_id, surface, tier])
+	for source in [Mods.SOURCE_WELD, Mods.SOURCE_CACHE, Mods.SOURCE_STALL, Mods.SOURCE_HOARD]:
+		var cards := Mods.roll_shelf(rng, source, 5, 4, 0, spent, tags)
+		var expected_tiers := Mods.source_tiers(source, 5)
+		for id in eligible:
+			check(cards.has(id) == expected_tiers.has(Mods.rarity_of(id)), "%s: %s missed or added %s" % [run.weapon_id, source, id])
+		for id in cards:
+			check(eligible.has(id), "%s: %s offered %s" % [run.weapon_id, source, id])
+	var hoard := Mods.hoard(rng, 1, 0, 5, spent, tags)
+	check(hoard == [eligible[2]], "%s: wrong guaranteed legendary %s" % [run.weapon_id, hoard])
+	for id in eligible.slice(0, 2):
+		spent.append(id)
+	var armor := Armor.roll(rng, 1, 1, {}, 0, spent, tags)
+	check(armor.mods == [eligible[2]], "%s: weld fallback selected %s" % [run.weapon_id, armor.mods])
+	spent.append(eligible[2])
+	check(Mods.pick_legal(rng, spent, tags).is_empty(), "Exhausted hand crossed weapon classes")
+
+
+func check_categories(rng: RandomNumberGenerator) -> void:
+	var memberships := {
+		"heavy_robes": ["weapons", "damage"],
+		"anti_crit": ["damage"],
+		"fast_shot": ["weapons", "attack"],
+		"speed_demon": ["speed"],
+		"ring_of_swiftness": ["speed"],
+		"damage_slide": ["damage", "speed"],
+		"hard_target": ["health"],
+		"guardians_instinct": ["weapons", "health"],
+		"ember_spread": ["weapons", "attack"],
+		"echo_cast": ["attack"],
+		"glass_cannon": ["damage"],
+		"brute_force": ["damage"],
+		"lead_lining": ["health"],
+		"slow_hammer": ["damage"],
+		"glass_springs": ["attack"],
+		"copper_lungs": ["speed"],
+		"black_contract": [],
+		"heavy_throw": ["weapons", "damage"],
+		"sticky_throw": ["weapons", "damage"],
+		"wide_burst": ["weapons"],
+		"braced_guard": ["weapons", "health", "stamina"],
+	}
+	for id in memberships:
+		check(Mods.chest_surfaces_of(id) == memberships[id],
+			"%s: expected beneficial categories %s, got %s" % [id, memberships[id], Mods.chest_surfaces_of(id)])
+	var tags := ["staff", "projectile", "attack_proc", "spell_radius", "any"]
+	for tier in Mods.STANDARD_TIERS:
+		check(Mods.shelf("stamina", tier, tags).is_empty()
+			and not Mods.keeps_promise(Mods.promise("stamina", tier)),
+			"Player spells or movement masqueraded as stamina at %s" % tier)
+	for surface in ["", "unknown", "ability", "key", "gear"]:
+		check(Mods.deal(rng, Mods.promise(surface, Mods.RARITY_COMMON), 3, [], tags).is_empty(),
+			"Invalid/non-mod promise %s leaked mod cards" % surface)
+	for tier in ["", "unknown", Mods.RARITY_GREED]:
+		check(Mods.deal(rng, Mods.promise("damage", tier), 3, [], tags).is_empty()
+			and not Mods.keeps_promise(Mods.promise("damage", tier)),
+			"Invalid typed tier %s produced a promise or cards" % tier)
+	check(Mods.deal(rng, {}, 3, [], tags).is_empty(), "An empty promise became a random chest")
+	var spent := except_these(["arcane_focus", "speed_demon"])
+	var untyped := Mods.shelf("", Mods.RARITY_COMMON, tags, spent)
+	check(untyped == ["arcane_focus", "speed_demon"], "Untyped shelves lost their cross-category pool")
+	check(Mods.deal(rng, Mods.promise("damage", Mods.RARITY_COMMON), 0, spent, tags).is_empty(),
+		"Zero requested cards still dealt a reward")
+
+
+func check_family_boundaries(rng: RandomNumberGenerator) -> void:
+	var candidates := ["serrated_edge", "opening_vein", "guardians_instinct", "arcane_focus", "quick_draw"]
+	var spent := except_these(candidates)
+	var cases := [
+		["sword_short", "", ["serrated_edge"]],
+		["sword_short", "shield_wood", ["serrated_edge", "guardians_instinct"]],
+		["dagger_iron", "", ["opening_vein"]],
+		["staff_fire", "", ["arcane_focus"]],
+		["bow_long", "", ["quick_draw"]],
+		["xbow_auto", "", []],
+	]
+	for entry in cases:
+		var run := new_run(entry[0], entry[1])
+		var cards := Mods.deal(rng, Mods.promise("weapons", Mods.RARITY_COMMON), 10, spent, run.carrier_tags())
+		cards.sort()
+		var expected: Array = entry[2].duplicate()
+		expected.sort()
+		check(cards == expected, "%s/%s crossed a weapon subfamily: %s" % [entry[0], entry[1], cards])
+		free_run(run)
+	var two_hand_spent := except_these(["whirling_fury", "spell_siphon"])
+	for entry in [["sword_short", []], ["sword_great", ["whirling_fury"]], ["staff_fire", ["spell_siphon"]]]:
+		var run := new_run(entry[0])
+		check(Mods.deal(rng, Mods.promise("attack", Mods.RARITY_EPIC), 3, two_hand_spent, run.carrier_tags()) == entry[1],
+			"%s crossed the two-hand/staff attack boundary" % entry[0])
+		free_run(run)
+
+
+func check_grants() -> void:
+	var run := new_run("bow_long")
+	run.body.rig.starter_choices = {"bow": "heron_flight"}
+	check(run.ability_level("heron_flight") == 1 and run.ability_level("snap_shot") == 0,
+		"Only the chosen starter gets a free rank")
+	check(run.gain_ability("heron_flight") and run.ability_level("heron_flight") == 2,
+		"First starter reward must reach rank two")
+	check(not run.gain_ability("snap_shot") and not run.gain_ability("fire_ray") and not run.gain_ability("three_strike"),
+		"A stale class or non-selected starter was granted")
+	check(not run.gain_ability("bandage"), "Medicine entered the ability pool")
+	for rank in range(1, Rules.MAX_PROC_LEVEL + 1):
+		check(run.gain_ability("barrage") and run.ability_level("barrage") == rank, "Barrage rank %d did not land" % rank)
+		if rank > 1:
+			check(Rules.proc_chance("barrage", rank) > Rules.proc_chance("barrage", rank - 1) and
+				Rules.proc_chance("barrage", rank) < 1.0 and Rules.proc_power("barrage", rank) > Rules.proc_power("barrage", rank - 1),
+				"Ability rank %d did not improve the attack" % rank)
+	check(not run.gain_ability("barrage"), "A capped ability was granted again")
+	check(not run.take_mod("bloodthirst").ok, "Bow bought melee lifesteal")
+	for _stack in Mods.max_stacks("broadhead"):
+		check(run.take_mod("broadhead").ok, "A legal Broadhead stack was refused")
+	check(not run.take_mod("broadhead").ok and run.maxed_mods().has("broadhead"), "A capped mod remained purchasable")
+	for _stack in Mods.max_stacks("bouncing_arrows"):
+		check(run.take_mod("bouncing_arrows").ok, "A bounce upgrade below the shared cap was refused")
+	check(not Mods.shelf("", Mods.RARITY_EPIC, run.carrier_tags()).has("ricochet_rounds")
+		and not run.take_mod("ricochet_rounds").ok and run.ability_bounces("bow") == 3,
+		"A redundant bounce was offered or the owned bonus stopped applying at its ceiling")
+	var listed := PassiveCard.carried(run.body).filter(func(entry): return entry.id == "bouncing_arrows")
+	check(listed.size() == 1 and listed[0].active and listed[0].level == 3,
+		"A fully effective bonus must remain on the HUD even though no more copies can be offered")
+	var saved := run.inventory_snapshot()
+	check(saved.gear.weapon_id == "bow_long" and saved.upgrades.ability_levels.barrage == Rules.MAX_PROC_LEVEL,
+		"The network inventory lost gear or proc progression")
+	var receiver := new_run("sword_short")
+	check(receiver.take_mod("sharp_claws").ok, "Melee setup failed")
+	check(receiver.restore_inventory(saved), "Changed main weapon did not request dressing")
+	dress_rig(receiver.body.rig, "bow_long")
+	receiver.apply_stats()
+	check(not receiver.restore_inventory(saved), "Replaying inventory requested another dress")
+	check(receiver.engine.stacks_of("sharp_claws") == 0 and receiver.engine.stacks_of("broadhead") == Mods.max_stacks("broadhead"),
+		"Absolute stacks retained a removed card or duplicated a reward")
+	check(receiver.ability_level("barrage") == Rules.MAX_PROC_LEVEL and receiver.weapon_id == "bow_long", "Replica lost weapon or rank")
+	run.set_weapon("sword_short")
+	dress_rig(run.body.rig, "sword_short")
+	run.apply_stats()
+	check(is_zero_approx(run.engine.stat("flat_damage")) and run.engine.stacks_of("broadhead") > 0,
+		"A bow-only upgrade still applied after replacement, or was destroyed")
+	free_run(receiver)
+	free_run(run)
+
+
+func check_specialties() -> void:
+	var sword := new_run("sword_short", "shield_wood")
+	sword.body.rig.starter_choices = {"shield": "rim_hook"}
+	check(sword.ability_level("rim_hook") == 0 and sword.take_mod("guardians_instinct").ok and not sword.take_mod("shield_force").ok,
+		"A shield alone qualifies for guard upgrades but not shield skill power")
+	var only_free := sword.inventory_snapshot()
+	only_free.upgrades.ability_levels["rim_hook"] = 1
+	only_free.upgrades.included_starters["rim_hook"] = true
+	sword.restore_inventory(only_free)
+	check(sword.ability_level("rim_hook") == 0 and not sword.take_mod("shield_force").ok,
+		"an old free-only lesson cannot qualify the shield for skill damage upgrades")
+	check(sword.gain_ability("rim_hook") and sword.ability_level("rim_hook") == 1 and sword.take_mod("shield_force").ok,
+		"Learning a shield skill opens shield power upgrades")
+	check(sword.gain_ability("shield_bash"), "A compatible shield skill could not be discovered")
+	check(sword.gain_ability("rim_hook"), "Rim Hook can be upgraded")
+	var old := sword.inventory_snapshot()
+	old.upgrades.included_starters["rim_hook"] = true
+	sword.restore_inventory(old)
+	check(sword.ability_level("rim_hook") == 1 and sword.can_drop_upgrade("ability", "rim_hook"),
+		"Restoring an old rank two removes only the former shield starter point")
+	sword.body.rig.held_off_id = ""
+	sword.body.rig.shield_equipped = false
+	sword.apply_stats()
+	check(not sword.gain_ability("shield_bash") and not sword.take_mod("bulwark").ok, "Shield removal failed to invalidate old offers")
+	check(sword.ability_level("rim_hook") == 1 and sword.drop_upgrade("ability", "rim_hook")
+		and sword.ability_level("rim_hook") == 0 and not sword.drop_upgrade("ability", "rim_hook"),
+		"an absent shield leaves only its one purchased rank to drop")
+	sword.body.rig.held_off_id = "shield_wood"
+	sword.body.rig.shield_equipped = true
+	sword.apply_stats()
+	check(sword.ability_level("rim_hook") == 0 and not sword.can_drop_upgrade("ability", "rim_hook") and sword.ability_level("shield_bash") == 1,
+		"re-equipping the shield restores no free rank and preserves the earned bash")
+	free_run(sword)
+	var staff := new_run("staff_bone")
+	staff.body.rig.starter_choices = {"staff": "splinter_bolt"}
+	check(not staff.take_mod("ember_spread").ok, "Radius upgrade offered for a spell with no blast")
+	check(staff.gain_ability("grave_bloom") and staff.take_mod("ember_spread").ok, "A learned blast did not open its radius upgrade")
+	check(not staff.take_mod("split_fletching").ok and not staff.gain_ability("dash"), "A staff accepted an arrow or non-layerable move")
+	free_run(staff)
+	var repeater := new_run("xbow_auto")
+	check(not repeater.take_mod("magical_nock").ok and not repeater.take_mod("quick_draw").ok,
+		"A self-cocking crossbow was offered a bowstring or nock upgrade")
+	free_run(repeater)
+	var empty := new_run("")
+	check(Rules.primary_starter(empty.body.rig).is_empty() and empty.ability_level("charge") == 0,
+		"An empty hand displayed an attack starter")
+	for id in Rules.catalog_ids():
+		check(not empty.can_gain_ability(id), "An empty hand was offered %s" % id)
+	for id in ["blender", "rapid_fire", "overcharge", "arcane_focus", "heavy_caliber", "hollow_crown"]:
+		check(not empty.take_mod(id).ok, "An empty hand bought %s" % id)
+	check(empty.take_mod("vitality").ok and empty.take_mod("speed_demon").ok,
+		"An empty hand could not buy ordinary body upgrades")
+	free_run(empty)

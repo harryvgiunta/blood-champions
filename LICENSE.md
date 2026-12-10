@@ -204,6 +204,7 @@ the files.
 | Freesound — **EverHeat** | `sfx/bow/arrow_01.ogg` | **CC BY 3.0** | **credit required, changes indicated** |
 | Freesound — **newagesoup**, **Coral_Island_Studios** | `voice/wolf/*.ogg` | **CC BY 4.0** | **credit required, changes indicated** |
 | Igino Marini (IM Fell English), Rodrigo Fuenzalida & Nicolas Massi (Pirata One) | `assets/ui/fonts/` | **SIL OFL 1.1** | keep the `OFL-*.txt` files; do not use the reserved name "Pirata" for a modified font |
+| Jeremy Tribby / The Barlow Project Authors (Barlow and Barlow Condensed) | Inventory lettering in `assets/ui/fonts/` | **SIL OFL 1.1** | Keep `OFL-Barlow.txt`; the unmodified font sources and hashes are in `SOURCES-Barlow.txt`. |
 | Godot Engine | engine, not vendored | MIT | keep Godot's notice |
 | `agent-skills-hub` reference material | `.omp/skills/game-audio/` | third-party reference text, not authored here | excluded from the grant in this file |
 

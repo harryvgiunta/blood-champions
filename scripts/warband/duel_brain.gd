@@ -2,26 +2,14 @@ class_name DuelBrain
 extends RefCounted
 ## The duel ladder: how a body with a weapon fights another body that has one.
 ##
-## One owner: the Hollow's duelists (`devil_mob.gd`) fight through this file:
-## pick the target,
-## aim at where it is going, close to the weapon's own reach, hold a guard
-## window, step off the line between blows and - for a bow - keep the range the
-## bow wants and work the draw, hold and release.
-##
-## The brain owns no body. The caller hands it what the body can see (`view`) and
-## does what the answer says (`tick`), so a `WarbandBody` and a `devil_mob` are
-## driven by the same ladder through different hands. Everything a fight's
-## temper *is* - the share of exchanges a body guards, the beat it holds before a
-## blow, the seconds it spends circling, how far it leads a moving body, its
-## reach and whether it swings only into an opening - arrives as `temper` data,
-## so a tier and a demon differ in numbers and never in rules.
+## Hollow duelists lead their quarry, approach within reach, circle behind a
+## guard and commit a melee blow when their opponent leaves an opening. The
+## hostile owns the movement and attack clocks; this brain chooses its intent.
 
 ## How far beyond its weapon's own reach a body stops closing: a swing starts
-## inside this band and the body carries itself in on the blow. A temper may
-## carry its own (`pad`); the arena's tiers use this one.
+## inside this band and the body carries itself in on the blow.
 const CLOSE_PAD := 1.1
-## What a rolled guard is held for on top of the tier's own step: one beat of the
-## fight, so a guard is a window and never a state.
+## The extra time a duelist holds a rolled guard beyond its own step.
 const GUARD_BASE := 0.45
 ## The share of a swing's clip past which its contact has been and struck and the
 ## body is in its follow-through (`Archer.SWING_FOLLOW_END`): the opening a
@@ -50,16 +38,12 @@ func _init(start_sign: float = 1.0) -> void:
 ## One brain tick. What the body can see (`view`):
 ##   `position` - where it stands.
 ##   `target` - where the target stands; `target_velocity` - how it is moving.
-##   `weapon` - "bow" or a blade; the caller names the swing it would make.
 ##   `ready` - may this body begin a blow now (its own cooldown and gate).
-##   `can_draw` - may it put an arrow on the string now.
-##   `blocking` - is its guard up this tick.
 ##   `target_open` - is the target in a window (`observe`).
 ## The answer is a decision and nothing else:
 ##   `move` - a unit direction, zero to stand; `run` - at a run or a walk.
 ##   `guard` - the window is open: raise the guard, or drop it when false.
 ##   `swing` - the variant to commit to, empty for no blow.
-##   `draw` - put the string up and stand.
 func tick(delta: float, temper: Dictionary, view: Dictionary) -> Dictionary:
 	var here: Vector3 = view.get("position", Vector3.ZERO)
 	var goal := _lead_point(view.get("target", here), view.get("target_velocity", Vector3.ZERO),
@@ -73,12 +57,9 @@ func tick(delta: float, temper: Dictionary, view: Dictionary) -> Dictionary:
 	step = maxf(0.0, step - delta)
 	var answer := {
 		"move": Vector3.ZERO, "run": false, "guard": guard_left > 0.0,
-		"swing": "", "draw": false,
+		"swing": "",
 	}
-	if str(view.get("weapon", "")) == "bow":
-		_work_bow(answer, temper, view, direction, distance)
-	else:
-		_work_blade(answer, temper, view, direction, distance)
+	_work_blade(answer, temper, view, direction, distance)
 	return answer
 
 
@@ -146,25 +127,6 @@ func _work_blade(answer: Dictionary, temper: Dictionary, view: Dictionary,
 		step = FLIP_HOLD + float(temper.get("step", 0.0))
 	answer["move"] = (direction * 0.6 + side * 0.8).normalized()
 	if not _open(temper, view):
-		answer["guard"] = true
-
-
-func _work_bow(answer: Dictionary, temper: Dictionary, view: Dictionary,
-		direction: Vector3, distance: float) -> void:
-	var want := 12.0 + float(temper.get("lead", 0.0)) * 4.0
-	if distance > want + 2.0:
-		answer["move"] = direction
-		answer["run"] = true
-		return
-	if distance < want - 4.0:
-		answer["move"] = -direction
-		return
-	if bool(view.get("can_draw", false)) and _open(temper, view):
-		answer["guard"] = false
-		answer["draw"] = true
-		return
-	if not bool(view.get("blocking", false)) and guard_left <= 0.0 \
-			and randf() < float(temper.get("guard", 0.0)) * 0.3:
 		answer["guard"] = true
 
 

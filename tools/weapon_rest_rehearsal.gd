@@ -3,7 +3,7 @@ extends SceneTree
 ## No calls to animation advance/seek/IK, no writes to the pose or rest clock.
 const FPS := 30
 const PAIRS := [["sword_arming", "shield_kite", "shield"], ["sword_short", "focus_tome", "focus"],
-	["sword_short", "torch_hand", "torch"], ["sword_short", "dagger_iron", "dual"], ["", "", "empty"]]
+	["sword_short", "torch_hand", "torch"], ["", "", "empty"]]
 var game
 var body
 var rig
@@ -13,7 +13,8 @@ var geo
 var terrain
 var eye: Camera3D
 var eye_ray: Vector3
-var merc: int
+var player_id: int
+var field_mark: Vector3
 var out: String
 var prior: bool
 var row: Dictionary
@@ -47,13 +48,24 @@ func run() -> void:
 		return
 	entry.erase("world")
 	body = game.controller.active_body(1)
-	merc = game.controller.merc_for_peer(1)
+	player_id = game.controller.player_for_peer(1)
+	body.ability.roll_sample = func(): return 1.0
 	rig = body.rig
 	if not body.authoritative or not game.town.in_square(body):
 		push_error("Play did not seat the local authority inside Hearthstead")
 		quit(2)
 		return
-	entry.merge({"scene": game.scene_file_path, "merc": merc, "in_town": true, "user_dir": profile})
+	field_mark = terrain.grounded(game.town.global_position + Vector3(-4, 0, 32)) + Vector3.UP * 0.03
+	body.teleport_to(field_mark, 0.0)
+	for frame in 3: await physics_frame
+	var dropped = game.spawn_pickup("staff_fire", body.global_position + Vector3.FORWARD * 0.4)
+	key(KEY_K, true)
+	key(KEY_K, false)
+	if not dropped.collected or rig.staff_active or not game.warband.equip_player(player_id, "main", "staff_fire").ok:
+		push_error("The field staff must be collected first and then explicitly equipped")
+		quit(1)
+		return
+	entry.merge({"scene": game.scene_file_path, "player_id": player_id, "location": "field", "user_dir": profile})
 	report.entry = entry
 	report.catalog = rack.all_ids()
 	report.prior_control = prior
@@ -144,11 +156,14 @@ func frames(n: int, film := false) -> void:
 
 func dress() -> void:
 	var roster = game.warband.roster
-	for slot in ["off", "main"]: roster.unequip(merc, slot)
+	for slot in ["off", "main"]: game.warband.unequip_player(player_id, slot)
 	for slot in ["main", "off"]:
-		if row[slot] != "" and not roster.equip(merc, slot, row[slot]).ok: fail("rejected " + slot)
-	if not game.controller.refresh_gear(merc): fail("refresh failed")
-	var worn: Dictionary = roster.equipped_of(merc)
+		var id := str(row[slot])
+		if id.is_empty(): continue
+		if not game.warband.pack_of(player_id).owns(id): game.warband.grant_gear(player_id, id)
+		if not game.warband.equip_player(player_id, slot, id).ok: fail("rejected " + slot)
+	if not game.controller.refresh_gear(player_id): fail("refresh failed")
+	var worn: Dictionary = roster.equipped_of(player_id)
 	if worn.main != row.main or worn.off != row.off: fail("wrong roster kit")
 
 func take(kit: Array) -> void:
@@ -157,8 +172,8 @@ func take(kit: Array) -> void:
 	row.film = not filmed.has(row.family)
 	filmed[row.family] = true
 	row.sequence = []
-	# Same patch of real flagstones for each take; the live world keeps ticking.
-	body.teleport_to(terrain.grounded(game.town.global_position + Vector3(-4, 0, -4)) + Vector3.UP * 0.03, 0.0)
+	# The same field mark for each take, outside the settlement's gear boundary.
+	body.teleport_to(field_mark, 0.0)
 	dress()
 	eye_ray = Vector3(0.6, 0.12, -1).normalized()
 	frame_eye()
@@ -208,17 +223,20 @@ func take(kit: Array) -> void:
 		if rest.weight < 0.96: fail("rest not reached")
 	compare_poses(ready, rest, "idle_delta", row.main != "" and not prior)
 	# One press: check acceptance immediately, then the actual drawn limb and
-	# piece during the live action. LMB swings the LEFT piece of a dual pair.
+	# piece during the live action.
 	if row.main == "": key(KEY_SPACE, true)
 	else: click(true)
 	var bow: bool = rig.weapon == "bow"
-	var hand := "left" if rig.weapon == "dual" else "right"
-	row.input = "jump" if not row.main else ("draw" if bow else "cut_" + hand)
-	if row.main and not (rig.phase in ["DRAWING", "HOLDING"] if bow else rig.has_melee(hand)): fail("first LMB lost")
+	var hand := "right"
+	row.input = "jump" if not row.main else ("draw" if bow else ("spell" if rig.staff_active else "cut"))
+	var attacking: bool = rig.phase in ["DRAWING", "HOLDING"] if bow else (body.ability.active if rig.staff_active else rig.has_melee(hand))
+	if row.main and not attacking: fail("first LMB lost")
+	if rig.staff_active and (rig.has_melee("right") or body.ability.active_id != load("res://scripts/ability_rules.gd").primary_starter(rig)):
+		fail("staff click did not cast the selected starter")
 	await frames(1)
 	await shot("press")
 	if not row.main: key(KEY_SPACE, false)
-	var live := 10 if bow or not row.main else maxi(2, roundi(float(rig._melee_window(hand).x) * FPS))
+	var live := 10 if bow or rig.staff_active or not row.main else maxi(2, roundi(float(rig._melee_window(hand).x) * FPS))
 	await frames(live, true)
 	await shot("action")
 	if row.main:
@@ -290,7 +308,7 @@ func measure(label: String) -> Dictionary:
 	var floor_y := float(terrain.height_at(body.global_position.x, body.global_position.z))
 	if absf(size - float(body.appearance.height)) > 0.001: fail("wrong body scale")
 	if not rig.skeleton.is_visible_in_tree(): fail("hidden player skeleton")
-	if not game.town.in_square(body) or game.controller.active_body(1) != body or root.get_camera_3d() != eye: fail("lost subject or camera")
+	if not game.is_field_point(body.global_position) or game.controller.active_body(1) != body or root.get_camera_3d() != eye: fail("lost field subject or camera")
 	if label in ["ready", "rest"]:
 		var ray := PhysicsRayQueryParameters3D.create(eye.global_position, centre, 1)
 		var hit: Dictionary = body.get_world_3d().direct_space_state.intersect_ray(ray)
@@ -318,7 +336,7 @@ func measure(label: String) -> Dictionary:
 				if rig.weapon != "dagger" or rig.dagger_index != item.index: fail("wrong dagger")
 			"sword":
 				node = rig.active_sword
-				if rig.weapon not in ["sword", "dual"] or rig.sword_index != item.index or (row.main == "sword_makeshift" and rig.sword_skin != "makeshift"): fail("wrong blade")
+				if rig.weapon != "sword" or rig.sword_index != item.index or (row.main == "sword_makeshift" and rig.sword_skin != "makeshift"): fail("wrong blade")
 			_: fail("unsupported catalog kind")
 		held.main = node
 	elif rig.weapon not in ["none", ""] or not rig.held_weapon_nodes().is_empty() or (rig.active_bow and rig.active_bow.visible): fail("empty hands drew a weapon")
@@ -332,9 +350,6 @@ func measure(label: String) -> Dictionary:
 		"torch":
 			var brand = body.get_node_or_null("HandTorch")
 			held.off = brand.flame if brand and brand.lit() else null
-		"dual":
-			held.off = rig.active_off_weapon
-			if rig.weapon != "dual" or rig.off_weapon_kind != catalog[row.off].kind or rig.off_weapon_index != catalog[row.off].index: fail("wrong off-hand blade")
 	for slot in held:
 		var node: Node3D = held[slot]
 		if not is_instance_valid(node) or not node.is_visible_in_tree():
@@ -366,7 +381,7 @@ func measure(label: String) -> Dictionary:
 				if t.trigger_m / size > 0.12: fail("lost stock trigger: " + label)
 			t.grip_m = anchor.distance_to(palm)
 			if t.grip_m / size > 0.08: fail("lost bow grip: " + label)
-		elif slot == "main" or row.family == "dual":
+		elif slot == "main":
 			distal = rig.get_blade_tip("left" if left else "right")
 			if rig.staff_active:
 				var heel: Vector3 = rig.get_blade_base("right")
@@ -386,8 +401,8 @@ func measure(label: String) -> Dictionary:
 	return m
 
 func compare_poses(a: Dictionary, b: Dictionary, field: String, required: bool) -> void:
-	var hand := "left" if rig.weapon == "bow" or (field == "action_delta" and rig.weapon == "dual") else "right"
-	var slot := "off" if hand == "left" and rig.weapon == "dual" else "main"
+	var hand := "left" if rig.weapon == "bow" else "right"
+	var slot := "main"
 	var wrist := vec(a.hands[hand]).distance_to(vec(b.hands[hand]))
 	var prop := 0.0
 	if a.tools.has(slot) and b.tools.has(slot):

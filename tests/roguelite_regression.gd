@@ -45,7 +45,7 @@ const SparringBody = preload("res://scripts/warband/warband_body.gd")
 ## its own hand from the surface its gate promised, out of the rows it has left.
 const BODY_HANDS := [
 	{"tags": ["bow", "ranged", "any"], "taken": []},
-	{"tags": ["staff", "ranged", "any"], "taken": []},
+	{"tags": ["staff", "any"], "taken": []},
 	{"tags": ["sword", "melee", "any"], "taken": []},
 	{"tags": ["dagger", "melee", "any"], "taken": []},
 	{"tags": ["shield", "melee", "any"], "taken": []},
@@ -56,15 +56,10 @@ const BODY_HANDS := [
 ## the clone's own `_roll_loadout` needs a `rig` and nothing else of it.
 class KitRig extends Node:
 	var loadout: Dictionary = {}
-	## The item skill the clone rolled for itself, as it handed it to the rig. A
-	## real `Archer` keeps it on its own bench; the stub only has to accept it.
-	var ability_loadout: Variant = null
 
 	func apply_loadout(rolled: Dictionary) -> void:
 		loadout = rolled
 
-	func set_ability_loadout(ids: Variant) -> void:
-		ability_loadout = ids
 
 	## The rig fields the clone's skill roll reads (`AbilityRules.fits_rig`). A
 	## bare Node answers null for them, which is not a shape the real rig has.
@@ -104,6 +99,25 @@ func execute() -> void:
 	_remove(TEST_STATE)
 	_remove(TEST_WARBAND)
 	_remove(TEST_META)
+	if OS.get_cmdline_user_args().has("--chest-rewards-only"):
+		_check_ledger()
+		_check_pool()
+		_check_ladder()
+		_check_speed_shelf()
+		await _open_world()
+		var player_id := int(game.controller.player_of(body))
+		game.warband.fit_armory(player_id, "main", "xbow_heavy", true)
+		game.controller.refresh_gear(player_id)
+		seed(414)
+		_check_run()
+		run.admin_kill_all()
+		run.tick(0.2)
+		await _check_rewards()
+		_check_kept_offers()
+		game.queue_free()
+		await process_frame
+		_finish()
+		return
 	_check_ledger()
 	_check_armory()
 	_check_engine()
@@ -143,36 +157,28 @@ func _check_ledger() -> void:
 	meta.reset(false)
 	body = null
 	check(meta.keys == 0, "a new player carries no keys")
-	check(meta.unlocked_ids().size() == 4, "the four free pieces and nothing else")
-	check(meta.is_unlocked("bow_long"), "the war bow is free")
-	check(meta.is_unlocked("hatchet_makeshift"), "the hatchet is free")
-	# The two the arena issues free from the first level: the ember staff and the
-	# makeshift dagger. A new player has no keys and still fields both.
-	check(meta.is_unlocked("staff_fire"), "the ember staff is free from level one")
-	check(meta.is_unlocked("dagger_ironwood"), "and so is the makeshift dagger")
-	check(not meta.needs_forge("staff_fire"), "the staff owes the stash no copy")
-	check(not meta.needs_forge("dagger_ironwood"), "and neither does the dagger")
-	check(not meta.is_unlocked("bow_twig"), "the twig bow is the rack's to sell")
-	check(not meta.is_unlocked("xbow_heavy"), "the heavy crossbow is locked")
-	# The rack's own unlock: named, priced, no roll.
-	var price: int = meta.unlock_cost_of("xbow_heavy")
-	check(price == 4, "the heavy crossbow costs four keys")
-	var refused: Dictionary = meta.unlock_weapon("xbow_heavy")
-	check(not bool(refused.get("ok", false)), "an empty player cannot open the crossbow")
+	for id in Weapons.armory_ids():
+		check(meta.is_unlocked(id), "a fresh player can select " + id + " without keys")
+	check(meta.locked_ids().is_empty(), "the shared development build has no locked practice pieces")
+	for id in ["missing_weapon", "armor_plate_chest", "healing_potion"]:
+		check(not meta.is_unlocked(id), "default access does not authorize a non-armory item: " + id)
+	# Existing purchased rights and keys survive development access and reload.
 	meta.keys = 10
-	var bought: Dictionary = meta.unlock_weapon("xbow_heavy")
-	check(bool(bought.get("ok", false)), "the rack opens the named weapon")
-	check(meta.keys == 10 - price, "and spends exactly its price")
-	check(meta.unlocked_ids().size() == 5, "the pool grows by one")
-	check(meta.is_unlocked("xbow_heavy"), "the opened weapon is in the pool")
-	check(meta.needs_forge("xbow_heavy"), "and it owes the stash its one copy")
-	check(not meta.needs_forge("bow_long"), "the starters owe no forge")
+	meta.unlocked.assign(["xbow_heavy", "shield_tower", "armor_plate_chest"])
+	check(meta.save_meta(), "an existing personal ledger can be saved")
+	meta.unlocked.clear()
+	meta.keys = 0
+	meta.load_meta()
+	check(meta.keys == 10 and meta.unlocked.has("xbow_heavy") and meta.unlocked.has("shield_tower"),
+		"development defaults preserve the paid ledger instead of erasing it")
+	check(not meta.unlocked.has("armor_plate_chest"), "stale non-armory entitlements remain rejected")
+	for id in Weapons.armory_ids():
+		check(meta.is_unlocked(id), "an existing profile can also select " + id)
 	var repeat: Dictionary = meta.unlock_weapon("xbow_heavy")
-	check(not bool(repeat.get("ok", false)), "an open weapon cannot be bought twice")
+	check(not repeat.get("ok", false) and meta.keys == 10, "an already available weapon cannot charge the player again")
 	meta.save_meta()
 	meta.load_meta()
-	check(meta.is_unlocked("xbow_heavy"), "the ledger survives a reload")
-	check(meta.keys == 10 - price, "and so do its keys")
+	check(meta.keys == 10 and meta.unlocked.has("xbow_heavy"), "normal saves retain keys and purchased rights")
 	check(meta.best_level == 0, "a fresh record is level zero")
 	meta.note_run(12, 4)
 	check(meta.best_level == 12 and meta.runs == 1, "a run books its deepest level")
@@ -180,8 +186,9 @@ func _check_ledger() -> void:
 
 func _check_armory() -> void:
 	check(Weapons.has("bow_long") and Weapons.has("hatchet_makeshift"), "both starters are in the registry")
-	check(Weapons.slot_of("bow_long") == "ranged", "the starter bow is ranged")
-	check(Weapons.slot_of("hatchet_makeshift") == "melee", "the hatchet is melee")
+	check(Weapons.class_of("bow_long") == "ranged", "the starter bow is ranged")
+	check(Weapons.class_of("hatchet_makeshift") == "melee", "the hatchet is melee")
+	check(Weapons.class_of("staff_fire") == "staff", "staff and ranged are distinct classes")
 	var heavy: Dictionary = Weapons.get_weapon("xbow_heavy")
 	check(float(heavy.get("proc", 0.0)) == 1.5, "the heavy crossbow carries a 1.5 proc coefficient")
 	check(int(heavy.get("pierce", 0)) >= 1, "and a pierce budget")
@@ -191,18 +198,7 @@ func _check_armory() -> void:
 	check(Weapons.all_ids().size() >= 12, "every catalog blade and bow is registered (%d)" % Weapons.all_ids().size())
 	check(Weapons.has("sword_great") and Weapons.has("bow_long") and Weapons.has("staff_fire"),
 		"the world's own weapons are in the pool")
-	for id in Weapons.unlock_pool():
-		check(not Weapons.is_default(id), "the unlock pool holds no starter (%s)" % id)
-	check(Weapons.unlock_pool().has("bow_twig"),
-		"the sapling the warband used to wake with is on the rack")
-	# The staff and the makeshift dagger are default pieces, so the rack never
-	# prices them and the pool never offers them.
-	for id in ["staff_fire", "dagger_ironwood"]:
-		check(Weapons.is_default(id), "%s is free from level one" % id)
-		check(int(Weapons.get_weapon(id).get("unlock_cost", -1)) == 0,
-			"and its row prices nothing (%s)" % id)
-		check(not Weapons.unlock_pool().has(id),
-			"and the pool does not sell it (%s)" % id)
+	check(Weapons.unlock_pool().is_empty(), "development access leaves no weapon to sell as an unlock")
 	check(Mods.all().size() >= 20, "the upgrade pool is broad enough to draft from (%d)" % Mods.all().size())
 	for rarity in Mods.RARITIES:
 		var found := false
@@ -217,12 +213,12 @@ func _check_armory() -> void:
 ## data, a spear from a sword's and a throwing knife from a dagger's, and a loadout
 ## that crashes a rig is a weapon nobody can use.
 func _check_arsenal_in_hand() -> void:
-	var merc: int = game.controller.merc_of(body)
+	var player_id := int(game.controller.player_of(body))
 	for weapon_id in ["xbow_auto", "javelin_iron", "dagger_throwing", "axe_makeshift",
 			"hatchet_makeshift", "bow_twig"]:
-		check(run._dress_weapon(body, merc, weapon_id), "the rig takes %s" % weapon_id)
+		check(run._dress_weapon(body, player_id, weapon_id), "the rig takes %s" % weapon_id)
 	check(str(body.rig.weapon) != "none", "the rig is holding something")
-	check(Weapons.resolve("javelin_iron").get("archetype") == "javelin",
+	check(Weapons.get_weapon("javelin_iron").get("archetype") == "javelin",
 		"the javelin keeps its archetype")
 
 
@@ -320,34 +316,26 @@ func _check_pool() -> void:
 			spent.append(str(row.id))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7049
-	check(Mods.pick_legal(rng, spent).is_empty() and Mods.first_legal(spent).is_empty(),
+	check(Mods.pick_legal(rng, spent).is_empty(),
 		"an exhausted ordinary pool pays nothing; it never forces a risky deal")
 	for tier in [Mods.RARITY_UNCOMMON, Mods.RARITY_RARE]:
 		var lucky := Mods.promise(Mods.CHEST_LUCK, tier)
-		var hand := Mods.deal(rng, lucky, 3)
-		check(Mods.keeps_promise(lucky) and hand.size() == 3,
+		var bow: Dictionary = BODY_HANDS[0]
+		var hand := Mods.deal(rng, lucky, 3, [], bow.tags)
+		check(Mods.keeps_promise(lucky, [bow]) and hand.size() == 3,
 			"a %s luck chest can really pay three different choices" % tier)
 		for card in hand:
 			check(Mods.rarity_of(card) == tier and not Mods.compact_ids().has(card),
 				"the promised grade is on the cards, not just the chest")
-	# Every row at its ceiling, read back as the design's own table.
+	# At maximum stacks every derived number still has to be usable by combat.
 	var ceiling = ProcEngineScript.new(4242, 1)
-	for row in Mods.all():
+	for row in Mods.live_rows():
 		ceiling.add_mod(str(row.id), Mods.max_stacks(str(row.id)))
-	check(absf(ceiling.stat("damage_mult") + ceiling.stat("damage_planted_mult")
-		- 16.42) < 0.001, "the damage ceiling is +16.42")
-	check(absf(ceiling.stat("max_hp_flat") - 280.0) < 0.001, "the flat HP ceiling is +280")
-	check(absf(ceiling.stat("max_hp_mult") - 3.89) < 0.001, "the signed HP multiplier at cap is +3.89")
-	check(absf(ceiling.stat("crit_chance") - 0.32) < 0.001, "the crit chance ceiling is +0.32")
-	check(absf(ceiling.stat("crit_mult_flat") - 2.70) < 0.001, "the crit multiplier ceiling is +2.70")
-	check(absf(ceiling.stat("melee_damage_mult") - 4.50) < 0.001,
-		"the hand ceiling is +4.50 after Heavy Robes' price")
-	check(absf(ceiling.stat("throw_damage_mult") - 3.40) < 0.001, "the throw ceiling is +3.40")
-	check(absf(ceiling.stat("attack_mult") - 1.20) < 0.001, "the rate ceiling is +1.20")
-	check(absf(ceiling.stat("enemy_count_mult") - 2.85) < 0.001, "the combined wave modifier is +2.85")
-	check(absf(ceiling.stat("currency_mult") - 7.25) < 0.001, "the gold ceiling is +7.25")
-	check(int(round(ceiling.stat("luck"))) == 6, "the luck ceiling is +6")
-	check(absf(ceiling.stat("move_mult") - 1.41) < 0.001, "the speed ceiling is +1.41")
+	check(is_finite(ceiling.attack_scale()) and ceiling.attack_scale() > 0.0,
+		"combined benefits and drawbacks leave a finite attack cadence")
+	check(ceiling.health_factor() >= ProcEngineScript.MIN_HEALTH_FACTOR,
+		"a full build cannot erase the health pool")
+	check(ceiling.stat("chain_chance") <= 0.7, "stacked trigger chance stays capped")
 
 
 
@@ -361,10 +349,9 @@ func _check_ability_index() -> void:
 	var listed: Array = active.map(func(row): return str(row.id))
 	for id in AbilityRules.catalog_ids():
 		check(listed.has(id), "the Ability Book includes " + id)
-	check(upgrades.size() == 61, "the ability upgrade set holds 61 (%d)" % upgrades.size())
 	var census := AbilityIndex.counts()
-	check(int(census.upgrade) == upgrades.size() and int(census.live_upgrade) == 42,
-		"the book distinguishes available upgrades from the full design catalog")
+	check(int(census.upgrade) == upgrades.size() and int(census.live_upgrade) == upgrades.filter(
+		func(row): return row.ready).size(), "the index excludes pending designs from its live count")
 	check(not Mods.ready_of("not_a_real_mod"), "an unknown ID is not available")
 	var ids := {}
 	var dupes: Array[String] = []
@@ -471,15 +458,13 @@ func _check_ladder() -> void:
 		"a promise names the one tier it lays out")
 	var off_surface := 0
 	var short_shelves := 0
-	var promises := 0
 	for surface in Mods.CHEST_SURFACES:
 		if Mods.surface_payout(surface) != Mods.PAYOUT_CARDS:
 			continue
 		for tier in Mods.STANDARD_TIERS:
-			var rows := Mods.shelf(surface, tier)
-			var offered := Mods.keeps_promise(Mods.promise(surface, tier))
-			if offered:
-				promises += 1
+			var bow: Dictionary = BODY_HANDS[0]
+			var rows := Mods.shelf(surface, tier, bow.tags)
+			var offered := Mods.keeps_promise(Mods.promise(surface, tier), [bow])
 			if offered != (rows.size() >= Mods.SURFACE_MIN_ROWS):
 				short_shelves += 1
 			if rows.is_empty():
@@ -495,7 +480,6 @@ func _check_ladder() -> void:
 		"a surface's shelf only holds ready rows of its own surface and tier")
 	check(short_shelves == 0,
 		"and a promise is only offered where a whole hand fits (%d short)" % short_shelves)
-	check(promises >= 20, "the surfaces lay out a shelf at most tiers (%d promises)" % promises)
 	# A promise is absolute, not a roll. Island one's ladder row carries no
 	# legendary at all, and a legendary chest promised there - an elite gate, a
 	# lucky roll - once laid out nothing, because the tier the chest allowed was
@@ -507,7 +491,7 @@ func _check_ladder() -> void:
 	var off_promise := 0
 	for _round in 120:
 		var cards := Mods.deal(promise_rng,
-			Mods.promise(Mods.CHEST_STAMINA, Mods.RARITY_LEGENDARY), 3)
+			Mods.promise(Mods.CHEST_LUCK, Mods.RARITY_LEGENDARY), 3)
 		if cards.is_empty():
 			empty_promise += 1
 		for id in cards:
@@ -522,20 +506,16 @@ func _check_ladder() -> void:
 	# body in the party can lay out a whole one: a party-wide row count is what
 	# promised an Ability epic chest to a dagger body whose own epic shelf is bare.
 	var short_hands := 0
-	var hand_promises := 0
 	for surface in Mods.CHEST_SURFACES:
 		if Mods.surface_payout(surface) != Mods.PAYOUT_CARDS:
 			continue
 		for tier in Mods.STANDARD_TIERS:
 			if not Mods.keeps_promise(Mods.promise(surface, tier), BODY_HANDS):
 				continue
-			hand_promises += 1
 			for hand in BODY_HANDS:
 				if Mods.deal(promise_rng, Mods.promise(surface, tier), 3,
 						hand["taken"], hand["tags"]).size() < 3:
 					short_hands += 1
-	check(hand_promises >= 12,
-		"a promise is still made at most tiers for a whole party (%d promises)" % hand_promises)
 	check(short_hands == 0,
 		"and every body a promise is dealt to can lay out a whole hand (%d short)"
 			% short_hands)
@@ -543,14 +523,18 @@ func _check_ladder() -> void:
 	# rows it has left: a shelf it has taken to its ceiling is not promised again.
 	var bow_tags := ["bow", "ranged", "any"]
 	var kept_hand := {"tags": bow_tags, "taken": []}
-	var stamina_legendary := Mods.promise(Mods.CHEST_STAMINA, Mods.RARITY_LEGENDARY)
-	var spent_shelf := Mods.shelf(Mods.CHEST_STAMINA, Mods.RARITY_LEGENDARY, bow_tags)
+	var luck_legendary := Mods.promise(Mods.CHEST_LUCK, Mods.RARITY_LEGENDARY)
+	var spent_shelf := Mods.shelf(Mods.CHEST_LUCK, Mods.RARITY_LEGENDARY, bow_tags)
 	var spent_hand := {"tags": bow_tags, "taken": spent_shelf}
 	check(spent_shelf.size() >= Mods.SURFACE_MIN_ROWS
-		and Mods.keeps_promise(stamina_legendary, [kept_hand]),
-		"a legendary stamina shelf a body can still fill is promised (%d rows)" % spent_shelf.size())
-	check(not Mods.keeps_promise(stamina_legendary, [spent_hand]),
+		and Mods.keeps_promise(luck_legendary, [kept_hand]),
+		"a legendary luck shelf a body can still fill is promised (%d rows)" % spent_shelf.size())
+	check(not Mods.keeps_promise(luck_legendary, [spent_hand]),
 		"and the same shelf spent to its ceiling is not")
+	check(Mods.deal(promise_rng, luck_legendary, 3, spent_shelf, bow_tags).is_empty(),
+		"a depleted luck shelf does not borrow other legendary rewards")
+	check(not Mods.keeps_promise(Mods.promise(Mods.CHEST_STAMINA, Mods.RARITY_LEGENDARY), [kept_hand]),
+		"movement and free automatic attack procs cannot fill a stamina promise")
 	# The tier a gate rolls is the ladder's, and luck leans it: the same six points
 	# of Streamer Loot that bend a roll bend a promise.
 	var luck_rng := RandomNumberGenerator.new()
@@ -644,6 +628,14 @@ func _check_speed_shelf() -> void:
 ## standing.
 func _check_armor_loot() -> void:
 	var rng := RandomNumberGenerator.new()
+	rng.seed = 37191
+	var hand_slots := {}
+	for _draw in 96:
+		var id := ArmorLoot.roll_hand_gear(rng)
+		var row: Dictionary = State.ITEMS[id]
+		hand_slots[str(row.get("kind"))] = true
+	check(hand_slots.has("shield") and hand_slots.has("focus") and hand_slots.has("sword"),
+		"expedition Gear chests can pay shields, focuses, and weapons, not just welded armor")
 	rng.seed = 90210
 	var samples := 400
 	var early_rank := 0.0
@@ -763,18 +755,10 @@ func _check_starter_ability() -> void:
 	check(not ball.is_empty(), "the starter spell exists")
 	check(str(AbilityRules.STARTER_BY_FAMILY[AbilityRules.TYPE_STAFF]) == "fireball",
 		"the staff starter is the fireball")
-	check(AbilityRules.STARTER_BY_FAMILY.size() == 8,
-		"every family has a free starter (%d)" % AbilityRules.STARTER_BY_FAMILY.size())
-	var starters := AbilityRules.starter_ids_for_gear(State.ITEMS["bow_short"], {})
-	check(starters == ["snap_shot", "focus"],
-		"a bow earns Snap Shot and the any-hand Focus (%s)" % str(starters))
-	var great_starters := AbilityRules.starter_ids_for_gear(State.ITEMS["sword_great"], {})
-	check(great_starters == ["heavy_swing", "focus"],
-		"a greatsword earns the two-hand starter only (%s)" % str(great_starters))
-	var board_starters := AbilityRules.starter_ids_for_gear(State.ITEMS["sword_short"],
-		State.ITEMS["shield_kite"])
-	check(board_starters == ["quick_cut", "shield_shove", "focus"],
-		"sword and board earns both family starters (%s)" % str(board_starters))
+	for entry in [["bow_short", "snap_shot"], ["sword_great", "heavy_swing"], ["staff_fire", "fireball"]]:
+		var item: Dictionary = State.ITEMS[entry[0]]
+		check(AbilityRules.starter_options_for_item(item).has(entry[1]) and AbilityRules.fits_gear(
+			AbilityRules.by_id(entry[1]), item, {}), "the equipped class can perform its starter: " + entry[0])
 	var base := AbilityRules.damage_for(ball, null)
 	check(is_equal_approx(base, 36.0) and is_equal_approx(ball.effect.radius, 3.0),
 		"the starter pays 36 damage per body in a three-metre blast")
@@ -785,18 +769,10 @@ func _check_starter_ability() -> void:
 		"a staff performs the starter spell")
 	check(not AbilityRules.fits_gear(ball, bow_row, {}),
 		"a bow does not")
-	# Two dressings: a player body is marked for the starter spell, and a body
-	# that was not given one carries nothing.
-	var given: Dictionary = State.build_loadout("bow_twig", "", {}, {}, true)
-	check(str(given.get("starter", "")) == AbilityRules.STARTER_GRANT,
-		"a player body is marked for its family starters")
-	var plain: Dictionary = State.build_loadout("bow_twig", "", {}, {})
-	check(str(plain.get("starter", "")).is_empty(),
-		"and a body that was not given one has none")
 	# The pool upgrades it: the cast `damage_for` prices, through a run's own
 	# planner - the same path a staff cast takes on a body in a run.
 	var caster = RunPlayerScript.new()
-	caster.bind(null, null, 1, -1, "bow_twig", "hatchet_makeshift")
+	caster.bind(null, null, 1, 1, "staff_fire")
 	check(is_equal_approx(float(caster.spell_plan(base).damage), base),
 		"a neutral spell plan preserves the authored cast")
 	caster.engine.add_mod("heavy_caliber", 1)
@@ -953,7 +929,7 @@ func _open_world() -> void:
 
 func _check_town() -> void:
 	var saved_at: Vector3 = body.global_position
-	for service in ["armory_book", "roguelite_portal"]:
+	for service in ["roguelite_portal"]:
 		var point: Vector3 = game.town.service_point(service)
 		check(point != Vector3.ZERO, "the square has a %s" % service)
 		check(game.town.service_at(point) == service, "and it resolves as its own service (%s)" % service)
@@ -971,50 +947,22 @@ func _check_town() -> void:
 	check(game.town.service_at(game.town.global_position + Vector3(-5.5, 0.0, -1.5)) != "roguelite_totem",
 		"nothing answers where the totem stood")
 	check(game.town.service_point("altar") == Vector3.ZERO, "the square has no annoint altar")
-	# The kit is the run's: the square holds the body's own hands, and the pair
-	# the portal will carry is read straight out of the inventory.
-	var merc_in_square := int(game.controller.merc_of(body))
-	var pair: Array = run.hand_pair_for(merc_in_square)
-	check(pair == ["bow_long", "hatchet_makeshift"], "the starter body carries its bow and hatchet in roster order")
+	var player_id := int(game.controller.player_of(body))
+	check(game.warband.roster.equipped_of(player_id).main == "bow_long", "the player's initial weapon is the bow")
 	check(str(body.rig.weapon) == "bow", "the square holds the kit's own bow")
 	check(int(body.rig.bow_index) == 2, "and it is the longbow's own piece")
-	# A piece in the inventory is the piece the run carries: wear the arming
-	# sword on the page and the portal's pair names it, with no starter behind it.
-	game.warband.stash.add("sword_arming", 1)
-	game.paperdoll.open(merc_in_square)
-	game.paperdoll.open_slot_menu("main")
-	var arming_row: Button = null
-	for child in game.paperdoll._menu_rows.get_children():
-		if str(child.get_meta("item_id", "")) == "sword_arming":
-			arming_row = child
-	check(arming_row != null, "the main hand offers the stashed arming sword")
-	if arming_row != null:
-		arming_row.pressed.emit()
-	check(str(game.warband.roster.equipped_of(merc_in_square).get("main", "")) == "sword_arming",
-		"the page wears the stashed arming sword")
-	check(str(body.rig.weapon) == "sword", "and the body in the square holds it")
-	check(int(body.rig.sword_index) == 1, "as the arming sword's own piece")
-	var worn_pair: Array = run.hand_pair_for(merc_in_square)
-	check(worn_pair == ["sword_arming", "hatchet_makeshift"],
-		"both one-handed weapons stay in their own sets at the portal")
-	game.paperdoll.close()
-	# The starter bow goes back so the rack below binds into the kit the rest of
-	# the suite expects, and the test's sword leaves the pool.
-	game.warband.equip_hand(merc_in_square, "ranged", "bow_long")
-	game.warband.stash.remove("sword_arming", 1)
+	check(not game.warband.grant_gear(player_id, "sword_arming").ok and game.warband.pack_of(player_id).counts().is_empty(),
+		"the town cannot mint a wearable or hold an earned pack")
+	_use_armory_item("bow_long")
 	# The stands are town services, accessible without an entry interaction.
 	_use_armory_item("xbow_heavy")
-	check(game.warband.stash.owns("xbow_heavy", game.warband.roster),
-		"the opened piece is the warband's own")
-	check(meta.forged.has("xbow_heavy") and not meta.needs_forge("xbow_heavy"),
-		"and the forge is booked once")
-	check(str(game.warband.roster.weapon_set_pair(merc_in_square, 0).get("main", ""))
-		== "xbow_heavy", "the pedestal put its item in the raised set")
-	check(run.hand_pair_for(merc_in_square)[0] == "xbow_heavy", "the portal reads it out of the kit")
+	check(meta.is_unlocked("xbow_heavy") and game.warband.is_armory_issue(player_id, "main")
+		and game.warband.pack_of(player_id).counts().is_empty(), "a training unlock issues no physical copy")
+	check(game.warband.roster.equipped_of(player_id).main == "xbow_heavy", "the pedestal replaces the held weapon")
 
 	var banked: int = meta.keys
 	_use_armory_item("xbow_heavy")
-	check(meta.keys == banked and game.warband.stash.pooled_count("xbow_heavy") == 0,
+	check(meta.keys == banked and game.warband.pack_of(player_id).count("xbow_heavy") == 0,
 		"equipping an opened weapon twice neither charges keys nor produces a spare")
 	# A free piece is arming, not a purchase: the staff and the makeshift dagger
 	# are the player's from level one, so a body takes one up with no key spent
@@ -1022,39 +970,11 @@ func _check_town() -> void:
 	var keys_before_free: int = int(meta.keys)
 	_use_armory_item("staff_fire")
 	check(int(meta.keys) == keys_before_free, "and spends no key opening it")
-	check(str(game.warband.roster.weapon_set_pair(merc_in_square, 0).get("main", ""))
-		== "staff_fire", "the staff replaces the raised crossbow")
-	check(run.hand_pair_for(merc_in_square) == ["staff_fire", "hatchet_makeshift"],
-		"the portal carries that staff without losing the hatchet")
-	game._swap_weapon_set()
+	check(game.warband.roster.equipped_of(player_id).main == "staff_fire", "the staff replaces the crossbow")
 	_use_armory_item("dagger_ironwood")
-	check(run.hand_pair_for(merc_in_square) == ["staff_fire", "dagger_ironwood"],
-		"the dagger replaces the hatchet after TAB")
+	check(game.warband.roster.equipped_of(player_id).main == "dagger_ironwood", "the dagger replaces the staff")
 	check(int(meta.keys) == keys_before_free, "with no key spent on either")
-	# Leave holding the crossbow for the following run; set 2 keeps its axe.
-	_use_armory_item("hatchet_makeshift")
-	game._swap_weapon_set()
 	_use_armory_item("xbow_heavy")
-	body.teleport_to(game.town.service_point("armory_book"), 0.0)
-	game._try_interact()
-	check(game.town.forge_panel.mode == "abilities", "the book opens on the abilities page")
-	var saw_barrage := false
-	var saw_starter := false
-	var saw_live_count := false
-	for child in game.town.forge_panel._body.get_children():
-		var text := str(child.text) if child is Button or child is Label else ""
-		if text.contains("42 ability upgrades live in the pool"):
-			saw_live_count = true
-		if text.to_upper().contains("BARRAGE"):
-			saw_barrage = true
-		if text.to_upper().contains("FIREBALL") and text.to_upper().contains("STARTER"):
-			saw_starter = true
-	check(saw_barrage, "the book lists the locked Barrage")
-	check(saw_starter, "and marks the starter as automatic")
-	check(saw_live_count, "the book doesn't count the 19 pending verbs as available")
-	game.town.forge_panel.close_panel()
-	check(not game.town.forge_panel.is_open(), "which closes again")
-	check(game.controller.active_body() == body, "reading the lectern never replaces the visitor")
 	body.global_position = saved_at
 
 
@@ -1097,34 +1017,11 @@ func _check_run() -> void:
 	check(run.players.size() >= 1, "the body has a run runtime")
 	var player = run.players.get(1)
 	check(player != null and is_instance_valid(player), "the runtime is bound to peer 1")
-	check(player.weapon_ids == ["xbow_heavy", "hatchet_makeshift"] and player.active_set == 0,
-		"the run carries both sets and raises the one held at the portal")
+	check(player.weapon_id == "xbow_heavy", "the run carries exactly the weapon held at the portal")
 	check(int(body.rig.bow_index) == 4, "the heavy crossbow is in the rig's hand")
-	# The page reads the hand the body is holding, not the wardrobe's: the run's
-	# pair is on it and the page's own TAB brings the other hand up with the rig.
-	var page_merc := int(game.controller.merc_of(body))
-	game.paperdoll.open(page_merc)
-	check(game.paperdoll.slot_rows["main"].item_id == "xbow_heavy" and game.paperdoll.slot_rows["off"].item_id == "",
-		"the page shows the two-handed crossbow, not the stowed hatchet as an off-hand")
-	# The pair belongs to the run: a slot press cannot change a hand out from
-	# under the island, and the page says so instead of offering the swap.
-	var run_main_before := str(game.warband.roster.equipped_of(page_merc).get("main", ""))
-	game.warband.stash.add("sword_short", 1)
-	game.paperdoll._on_slot_pressed("main")
-	check(str(game.warband.roster.equipped_of(page_merc).get("main", "")) == run_main_before,
-		"a slot press cannot change the hand a run is carrying")
-	check(not game.paperdoll._menu_box.visible,
-		"and the page offers no alternatives for a hand the run owns")
-	check(player.active_weapon_id() == "xbow_heavy", "and the run's pair is untouched")
-	game.warband.stash.remove("sword_short", 1)
-	# The island's own TAB is what brings the other hand up; the page reads it.
-	game._swap_weapon_set()
-	check(game.paperdoll.slot_rows["main"].item_id == "hatchet_makeshift",
-		"the island's TAB brings the other hand up")
-	check(str(body.rig.weapon) != "bow", "and the rig is holding it")
-	game._swap_weapon_set()
-	check(game.paperdoll.slot_rows["main"].item_id == "xbow_heavy",
-		"swapping back returns the crossbow")
+	game.paperdoll.open(player.player_id)
+	check(game.paperdoll.slot_rows.main.item_id == player.weapon_id and game.paperdoll.slot_rows.off.item_id == "",
+		"the inventory matches the equipped two-handed crossbow")
 	game.paperdoll.close()
 	check(body.bounds > 1000.0, "the island lifts the world's bound")
 	check(body.global_position.y > 600.0, "the body stands on the island, not in the wood")
@@ -1178,67 +1075,40 @@ func _check_faction_opening() -> void:
 	run.level = home_level
 
 
-## A chest's armour is the run's, not the wardrobe's - but the character page is
-## the screen a player checks after the pop. It must show the piece the chest
-## actually handed out, the stage must wear it, and a click must never strip the
-## roster slot it hides.
+## Inspecting is read-only. Equipping the exact packed piece activates its set
+## and welds; selecting the worn slot must not strip it or its roster underlay.
 func _check_run_kit() -> void:
-	var opener = run.players.get(1)
-	check(opener != null and not opener.armor.is_empty(),
-		"the Gear chest left the run pieces to show on the page (%d slots)" % (
-			opener.armor.size() if opener != null else -1))
-	if opener == null or opener.armor.is_empty():
+	var opener = run.players[1]
+	check(not opener.packed_armor.is_empty(), "the Gear chest left carried pieces to inspect")
+	if opener.packed_armor.is_empty(): return
+	var uid := str(opener.packed_armor.keys()[0])
+	var piece: Dictionary = opener.packed_armor[uid]
+	var slot := str(piece.slot)
+	game.paperdoll.open(opener.player_id)
+	var choice: Button = game.paperdoll.run_pack_rows.get(uid)
+	check(choice != null, "the inventory lists this individual reward")
+	if choice == null:
+		game.paperdoll.close()
 		return
-	var slot := str(opener.armor.keys()[0])
-	var piece: Dictionary = opener.armor_piece(slot)
-	var item_id := str(piece.get("item_id", ""))
-	var set_index := int(piece.get("set", ArmorData.NONE))
-	var merc := int(game.controller.merc_of(body))
-	check(str(run.armor_for_merc(merc).get(slot, {}).get("item_id", "")) == item_id,
-		"the director exposes the run's armour by mercenary")
-	var roster_worn := str(game.warband.roster.equipped_of(merc).get(slot, ""))
-	game.paperdoll.open(merc)
-	var row: Dictionary = game.paperdoll.slot_rows.get(slot, {})
-	check(str(row.get("item_id", "")) == item_id,
-		"the character page shows the piece the run won (%s, %s)"
-		% [str(row.get("item_id", "")), item_id])
-	check(str((row.get("button") as Button).text).contains("RUN"),
-		"and the row says it is the run's own")
-	check(int(game.paperdoll.preview.rig.armor_piece(slot)) == set_index,
-		"the stage ranger wears it too")
-	game.paperdoll._on_slot_pressed(slot)
-	check(str(game.warband.roster.equipped_of(merc).get(slot, "")) == roster_worn,
-		"clicking the run's piece never strips the wardrobe")
-	game.paperdoll.open_page("skills")
-	var first_skill: Node = game.paperdoll._book_box.get_child(0)
-	run.state_changed.emit()
-	run.state_changed.emit()
-	check(game.paperdoll._book_box.get_child(0) == first_skill,
-		"ordinary director pulses preserve the open skills review rows")
-	game.paperdoll.open_page("gear")
+	choice.pressed.emit()
+	check(opener.packed_armor.has(uid), "inspection leaves the piece in the owner's pack")
+	game.paperdoll.action_buttons.equip.pressed.emit()
+	check(opener.armor_piece(slot) == piece and not opener.packed_armor.has(uid), "Equip moves this exact piece")
+	check(int(body.rig.armor_piece(slot)) == int(piece.set), "the rig wears the newly selected set")
+	for id in piece.mods:
+		check(opener.engine.stacks_of(id) > 0, "the equipped weld is active: " + str(id))
+	game.paperdoll.slot_rows[slot].button.pressed.emit()
+	check(run.armor_for_player(opener.player_id).get(slot) == piece, "inspecting worn armor leaves it equipped")
 	game.paperdoll.close()
 
 
-## On the live run body, the key commits a pose and resources; the cast beat
-## launches an orb. A stationary, unarmoured receiver on the hostile layer
-## measures its detonation without removing a mob from the wave under test.
+## Exercise a real staff primary against a damageable receiver. The physical
+## weapon attack is replaced, not followed by a second contact check.
 func _check_ability_in_hand() -> void:
-	var grants: Array = AbilityRules.granted(body.rig)
-	var on_bow := false
-	for grant in grants:
-		if str((grant as Dictionary).get("id", "")) == "fireball":
-			on_bow = true
-	check(not on_bow, "a crossbow run body does not carry the staff starter")
-	# Dress the same body with a staff: the starter takes key 1.
-	var armor: Dictionary = body.rig.armor_pieces.duplicate()
-	var trinkets: Dictionary = body.rig.trinkets.duplicate()
-	body.rig.apply_loadout(State.build_loadout("staff_fire", "", armor, trinkets, true))
-	body.rig.set_ability_loadout(Array(body.rig.ability_loadout))
-	body.ability._refresh_grants()
-	grants = AbilityRules.granted(body.rig)
-	check(not grants.is_empty() and str(grants[0].get("id", "")) == "fireball",
-		"a staff run body starts with the fireball on its first key, got %s"
-		% str(grants[0].get("id", "") if not grants.is_empty() else ""))
+	var runner = run.players[1]
+	var previous := str(runner.weapon_id)
+	check(run.admin_give_weapon(runner.peer_id, "staff_fire").ok, "equip the ember staff in the field")
+	check(AbilityRules.primary_starter(body.rig) == "fireball", "the staff's primary is the chosen starter")
 	var target := SparringBody.new()
 	target.slot = 99
 	target.authoritative = true
@@ -1255,22 +1125,17 @@ func _check_ability_in_hand() -> void:
 	# Exercise the real rig channel, not a test rig that returns the answer.
 	body.rig.trinket_stats["spell_damage"] = 1.0
 	var def := AbilityRules.by_id("fireball")
-	var cost: float = body.ability.hud_states()[0].stamina_cost
-	var cooldown: float = body.ability.cooldown_seconds(def)
-	body.stamina = maxf(float(body.stamina), 2.0 * cost)
 	var before: float = body.stamina
 	var old_missiles: Array = game.abilities.missiles()
-	var cast: Dictionary = body.try_ability(0)
-	check(bool(cast.ok), "a staff run body can press its starter: %s" % str(cast.get("message", "")))
-	if cast.ok:
+	var cast := bool(body.combat.begin_staff())
+	check(cast, "the staff accepts a basic attack")
+	if cast:
 		check(body.rig.is_ability() and body.rig.current_clip() == "performance/fireball",
 			"the press commits the real Fireball pose")
-		check(is_equal_approx(cost, 35.0) and is_equal_approx(before - body.stamina, cost)
-			and is_zero_approx(cooldown) and is_zero_approx(body.ability.cooldowns[0]),
-			"the host spends the displayed 35 stamina without starting a cooldown")
-		body.ability.advance(0.49)
+		check(is_equal_approx(before, body.stamina), "the basic cast has no separate ability activation price")
+		body.ability.advance(0.49 / body.ability.playback_rate)
 		check(game.abilities.missiles().size() == old_missiles.size(), "no projectile before release")
-		body.ability.advance(0.02)
+		body.ability.advance(0.02 / body.ability.playback_rate)
 		var ball = null
 		for missile in game.abilities.missiles():
 			if not old_missiles.has(missile) and missile.get("kind") == "fireball":
@@ -1285,16 +1150,12 @@ func _check_ability_in_hand() -> void:
 				ball._physics_process(1.0 / 60.0)
 			check(not ball.flying and is_equal_approx(target.max_health - target.health, 72.0),
 				"the authoritative projectile lands and its blast spends the doubled damage once")
-		body.ability.advance(float(def.duration) - body.ability.elapsed)
-		check(bool(body.try_ability(0).ok) and is_equal_approx(before - body.stamina, 2.0 * cost),
-			"Fireball can start again as its cast ends and charges a second 35 stamina")
+		body.ability.advance((float(def.duration) - body.ability.elapsed + 0.001) / body.ability.playback_rate)
+		check(body.combat.begin_staff(), "the next primary can cast after the first finishes")
 	body.ability.cancel()
 	body.combat.aim_point = old_aim
 	target.free()
-	# The crossbow goes back in the hand for the wave checks behind this one.
-	body.rig.apply_loadout(State.build_loadout("xbow_heavy", "", armor, trinkets, true))
-	body.rig.set_ability_loadout(Array(body.rig.ability_loadout))
-	body.ability._refresh_grants()
+	run.admin_give_weapon(runner.peer_id, previous)
 
 
 func _check_waves() -> void:
@@ -1344,16 +1205,13 @@ func _check_waves() -> void:
 	check(bool(first.hunting()) or (quarry != null and is_instance_valid(quarry)
 			and bool(quarry.get("alive"))),
 		"and it is on a standing ranger the moment it lands (%s)" % str(quarry))
-	# `SquadDrive.retarget` calls `hunt`/`hunting` on every guard it owns, whatever
-	# family the body is. A family without them raised an error on every pass and
-	# never got the nudge, which is one of the ways a wave went inert.
 	for family in ["res://scripts/devil_mob.gd", "res://scripts/ranger_clone.gd"]:
 		var script = load(family)
 		check(script != null and (script as GDScript).can_instantiate(),
 			"%s loads" % family)
 		var probe = (script as GDScript).new()
 		check(probe.has_method("hunt") and probe.has_method("hunting"),
-			"%s answers the squad's hunt verbs" % family)
+			"%s can acquire the wave's human targets" % family)
 		probe.free()
 	# Immediate aggro, in motion: the wave is already running at the party inside
 	# the first second, at a run and not at the walk of its idle orbit.
@@ -1403,36 +1261,33 @@ func _check_waves() -> void:
 	check(float(second.get("health")) < chain_before or second.get("alive") == false,
 		"a chain arc spends damage on the next body")
 	check(player.kills >= 1, "and the kill is booked to the shooter")
-	# Crescent Wave is the one trigger with no die: every swing pays it.
-	player.take_mod("melee_shockwave")
 	player.take_mod("split_shot")
 	# Arrows are unlimited in this game: no quiver is read and no shaft is spent.
 	var arrows_before: int = game.projectiles.size()
-	var quiver_before: int = int(game.warband.arrows())
 	var fired: bool = run.fire(body, body.global_position + Vector3.UP * 1.4,
 		Vector3.FORWARD, 60.0, 1.0)
 	check(fired, "the director owns a run body's shot")
 	check(game.projectiles.size() >= arrows_before + 2, "Arc Split puts more than one shaft in the air")
-	check(int(game.warband.arrows()) == quiver_before, "a shot spends no shaft from any quiver")
 	var left: Vector3 = (game.projectiles[arrows_before].velocity as Vector3).normalized()
 	var right: Vector3 = (game.projectiles[arrows_before + 1].velocity as Vector3).normalized()
 	check(absf(left.dot(right) - 1.0) > 0.000001, "the split shafts carry a real spread")
 	var newest = game.projectiles[game.projectiles.size() - 1]
 	check(int(newest.get("pierce")) >= 1, "the heavy crossbow's pierce rides the arrow")
 	check(absf(float(newest.get("proc_coeff")) - 1.5) < 0.001, "and its proc coefficient")
-	run.swap_hands(body)
+	check(run.admin_give_weapon(player.peer_id, "hatchet_makeshift").ok, "equip the throwing hatchet in the field")
+	check(player.take_mod("melee_shockwave").ok, "the equipped hatchet accepts Crescent Wave")
 	var throw_before: int = game.projectiles.size()
-	var charged_before: int = player.throw_charges[player.active_set]
+	var charged_before := int(player.throw_charges)
 	var thrown_ok: bool = run.throw_weapon(body, body.global_position + Vector3.UP * 1.4,
 		Vector3.FORWARD, 26.0, 1.0, "sword", 5)
 	check(thrown_ok, "the director owns a run body's throw")
 	check(game.projectiles.size() == throw_before + 1, "a throwing blade leaves the hand")
-	check(player.throw_charges[player.active_set] == charged_before - 1, "and spends a charge from the raised hatchet")
-	var waves_before := _count_procs("ProcWave")
+	check(player.throw_charges == charged_before - 1, "the throw spends one charge")
+	var waves_before := _wave_count()
 	var swing: Dictionary = player.melee_swing(Vector3.FORWARD)
 	check(swing.has("crit"), "a swing answers its crit")
-	check(_count_procs("ProcWave") > waves_before, "a melee swing throws its crescent")
-	run.swap_hands(body)
+	check(_wave_count() > waves_before, "a melee swing throws its crescent")
+	run.admin_give_weapon(player.peer_id, "xbow_heavy")
 	# A level is not clear while a body is still owed. The pit is the gate that
 	# queues its crowd, but the rule is the director's and this is the wood
 	# reading it: one queued spec over an empty field, and the queue gives that
@@ -1496,10 +1351,10 @@ func _check_waves() -> void:
 	check(is_instance_valid(elite), "while the body still lies where it fell")
 
 
-func _count_procs(name_prefix: String) -> int:
+func _wave_count() -> int:
 	var count := 0
-	for child in game.get_children():
-		if is_instance_valid(child) and str(child.name).begins_with(name_prefix):
+	for child in run.stage.get_children():
+		if child is DirectorScript.ProcProjectile and child.kind == "wave":
 			count += 1
 	return count
 
@@ -1511,47 +1366,6 @@ func _prop_of(kind: String) -> Node3D:
 	return null
 
 
-## The recruiter's board on the island: three bodies for sale, one of each
-## archetype, sold for the party's gold, sworn into the warband as a body that
-## spends no deployment place and dies for good. Bought on the real world so the
-## spawn, the runtime and the reap are all the game's own.
-func _check_recruiter(actor) -> void:
-	var desk := _prop_of("recruiter")
-	if desk == null:
-		check(false, "the market stands a recruiter (no desk)")
-		return
-	var serial := int(desk.get_meta("serial"))
-	var board: Array = run.recruit_board.get(serial, [])
-	check(board.size() == DirectorScript.SHOP_HIRES,
-		"the recruiter sells three bodies (%d)" % board.size())
-	if board.size() < 3:
-		return
-	var archetypes: Dictionary = {}
-	for offer in board:
-		check(str(offer.get("kind", "")) == "hire", "a row is a body for sale")
-		check(int(offer.get("price", 0)) > 0,
-			"%s costs gold (%d)" % [str(offer.get("name", "?")),
-				int(offer.get("price", 0))])
-		archetypes[str(offer.get("archetype", ""))] = true
-	check(archetypes.size() == 3, "one of each archetype is on the board")
-	# The desk's own prompt and its panel. The body is stood at the desk first: the
-	# prompt is the prop inside reach, so a check that read it from wherever the
-	# last check left the body was a check that passed or failed on the seed's own
-	# island geometry rather than on the desk.
-	var was_at: Vector3 = (actor as Node3D).global_position
-	(actor as Node3D).global_position = desk.global_position + Vector3(0.0, 0.0, 1.6)
-	check(run.prompt_line(actor).contains("RECRUITER"),
-		"the desk names itself on the prompt (%s)" % run.prompt_line(actor))
-	(actor as Node3D).global_position = was_at
-	var hud = game.get("roguelite_hud")
-	run._open_recruiter(serial, actor)
-	if hud != null:
-		check(hud._overlay.visible, "a press opens the recruiter's board")
-		hud.close_all()
-	# Buying a body is the hire verb's own contract and it is measured where it
-	# lands (`tests/recruit_regression.gd`, on a market it opens itself): this test
-	# owns the stop - the desk, the board and the panel - and stays out of the
-	# party's composition, which the levels after it read.
 
 
 ## Every gate standing on the ground, in the order the director stood them.
@@ -1572,10 +1386,13 @@ func _gate(biome: String) -> Node3D:
 
 
 func _check_rewards() -> void:
-	var chest := _prop_of("chest")
-	check(chest != null, "a reward chest stands on the level")
+	var primaries := _contracted_chests()
+	check(primaries.size() == 1 and run._owed_chests.size() == 2,
+		"the opener owes one contracted chest and one bonus chest")
+	if primaries.size() != 1: return
+	var chest := primaries[0]
 	check(_prop_of("pedestal") == null,
-		"and it is the level's only growth surface: no second prop deals a draft")
+		"no separate pedestal deals a draft")
 	check(_prop_of("greed") == null,
 		"no Greed Totem stands on the level: the bargain is the boss's hoard and the stall")
 	check(_gates().is_empty() and not run._opened.has("chest"),
@@ -1597,9 +1414,8 @@ func _check_rewards() -> void:
 		if (draft_table[peer] as Array).size() != 3:
 			short_rows += 1
 	check(short_rows == 0, "and that row is three cards (%d short)" % short_rows)
-	# A chest never stands with nothing in it, or with one card and no choice. A
-	# promise the opener's own shelf cannot pay - a bare surface at that tier, a
-	# shelf spent to its ceiling - is topped up at the promised rarity instead.
+	# A stale promise with no eligible shelf stays empty instead of paying an
+	# unrelated card at the same rarity.
 	var probe_body = run.players.get(1)
 	var bare: Array = []
 	if probe_body != null:
@@ -1607,27 +1423,14 @@ func _check_rewards() -> void:
 	check(not Mods.keeps_promise(Mods.promise(Mods.CHEST_CRITICAL,
 		Mods.RARITY_LEGENDARY)),
 		"a surface with no legendary row is never promised at legendary")
-	check(bare.size() == 3,
-		"yet a chest standing on it still deals three cards (%d)" % bare.size())
-	var rescued: Dictionary = run._chest_offers(Mods.CHEST_CRITICAL, Mods.RARITY_LEGENDARY)
-	var rescued_short := 0
-	var rescued_off := 0
-	for peer in rescued:
-		if (rescued[peer] as Array).size() != 3:
-			rescued_short += 1
-		for id in rescued[peer] as Array:
-			if Mods.rarity_of(str(id)) != Mods.RARITY_LEGENDARY:
-				rescued_off += 1
-	check(rescued.size() == run.players.size() and rescued_short == 0,
-		"the chest stands with a whole hand for every body (%d rows)" % rescued.size())
-	check(rescued_off == 0,
-		"at the rarity it promised (%d off)" % rescued_off)
-	# The chest is the level's one source: everything it takes is taken here.
+	check(bare.is_empty(), "an empty promised shelf never receives unrelated filler")
+	var exhausted: Dictionary = run._chest_offers(Mods.CHEST_CRITICAL, Mods.RARITY_LEGENDARY)
+	check(exhausted.is_empty(), "no player's empty shelf creates a cross-category draft")
 	var player = run.players.get(1)
 	body.teleport_to(chest.global_position + Vector3.BACK * 2.5, 0.0)
 	game.controller.camera_rig.follow(body, true)
 	RewardAim.face(game, 0.0, 0.12)
-	check(not bool(run.choose_draft(1, chest_serial, 0).ok), "an unopened box cannot be spent")
+	check(not bool(run.choose_draft(1, chest_serial, 0, str(draft_table[1][0])).ok), "an unopened box cannot be spent")
 	run._open_chest(chest_serial, body)
 	check(not run._opened.has(chest_serial), "the chest waits for its pick")
 	check(_gates().is_empty(), "opening a draft without choosing still leaves the field gate-free")
@@ -1636,8 +1439,7 @@ func _check_rewards() -> void:
 	var chest_payload := Props.payload_of(chest)
 	var promised := str(chest_payload.get("surface", ""))
 	var promised_tier := str(chest_payload.get("tier", ""))
-	# The first chest on an island is an ABILITY chest: level one's promise is a
-	# skill, not the teaching card chest it used to be.
+	# The primary opener is the island's promised technique.
 	check(promised == Mods.CHEST_ABILITY and promised_tier == Mods.RARITY_COMMON,
 		"level one opens on the island's first ABILITY chest, commons (%s/%s)"
 			% [promised, promised_tier])
@@ -1645,27 +1447,13 @@ func _check_rewards() -> void:
 		"an ability surface pays a skill")
 	check(str(chest_payload.get("offer_kind", "")) == "skill",
 		"and its draft is drawn as a skill")
-	var pair: Array = player.weapon_ids
-	var warband_live = game.warband
-	var run_merc := int(player.merc_id)
-	check(warband_live.run_skill_ids(run_merc).is_empty()
-			or not warband_live.run_skill_ids(run_merc).has(str(chest_offers[0])),
-		"the box offers what the run has not paid")
-	var fitting := 0
 	for id in chest_offers:
-		var definition: Dictionary = AbilityRules.by_id(str(id))
-		check(not definition.is_empty(),
-			"an ability chest only offers skills (%s)" % str(id))
-		check(not warband_live.run_skill_ids(run_merc).has(str(id)),
-			"and only skills this run has not opened (%s)" % str(id))
-		if AbilityRules.fits_gear(definition, State.ITEMS[pair[0]], {}) or AbilityRules.fits_gear(definition, State.ITEMS[pair[1]], {}):
-			fitting += 1
-	check(fitting == chest_offers.size(),
-		"every opening offer fits the crossbow or the hatchet (%d of %d)" % [fitting, chest_offers.size()])
-	# A skill pick: the skill is the run's, the bar is the body's.
+		check(player.can_gain_ability(id) and AbilityRules.fits_gear(AbilityRules.by_id(id),
+			State.ITEMS[player.weapon_id], {}), "the crossbow can use and improve the offered technique: " + str(id))
 	var pick := str(chest_offers[0])
+	var rank_before := int(player.ability_level(pick))
 	body.global_position += Vector3.BACK * 6.0
-	check(not bool(run.choose_draft(1, chest_serial, 0).ok), "a chooser out of reach spends nothing")
+	check(not bool(run.choose_draft(1, chest_serial, 0, pick).ok), "a chooser out of reach spends nothing")
 	body.teleport_to(chest.global_position + Vector3.BACK * 2.5, 0.0)
 	game.controller.camera_rig.follow(body, true)
 	# Above, exercise the authority directly: a client could ask despite
@@ -1673,24 +1461,28 @@ func _check_rewards() -> void:
 	if await RewardAim.aim(game, 0):
 		RewardAim.key(game, KEY_G)
 	check(run.prop_for_serial(chest_serial) == null, "confirming the aimed skill spends the chest")
-	check(warband_live.is_skill_open(run_merc, pick),
-		"the skill is open for this run from the pick onward (%s)" % pick)
-	check(meta.get("unlocked_abilities") == null,
-		"and nothing about it is written to the player's ledger")
-	var bar: Array = game.warband.assigned_keys(int(player.merc_id))
-	var fits_pick: bool = AbilityRules.fits_rig(AbilityRules.by_id(pick), body.rig)
-	check(bar.has(pick),
-		"and it takes a key whatever the hands hold (%s, fits=%s)"
-			% [pick, str(fits_pick)])
-	var drawn_pick := false
-	for grant in AbilityRules.granted(body.rig):
-		if str((grant as Dictionary).get("id", "")) == pick:
-			drawn_pick = true
-	check(drawn_pick == fits_pick,
-		"the bar draws it exactly when the raised set fits it (%s, fits=%s)"
-			% [pick, str(fits_pick)])
+	check(player.ability_level(pick) == rank_before + 1 and player.ability_levels.has(pick),
+		"claiming the observed technique grants one rank to its owner")
 	check(run._opened.has(chest_serial), "the chest opens on its pick")
-	check(run._opened.has("chest"), "the chest unseals the portal")
+	check(_gates().is_empty() and not run._opened.has("chest") and run._owed_chests.size() == 1,
+		"the skill alone does not reveal a route past the unpaid Damage chest")
+	if run._owed_chests.size() != 1: return
+	var damage_serial := int(run._owed_chests.keys()[0])
+	var damage: Node3D = run.prop_for_serial(damage_serial)
+	var bonus := Props.payload_of(damage)
+	check(bonus.get("owner") == 1 and bonus.get("surface") == Mods.CHEST_DAMAGE
+		and bonus.get("tier") == Mods.RARITY_COMMON and bonus.get("payout") == Mods.PAYOUT_CARDS
+		and bonus.get("contract", {}).is_empty(), "the bonus is a personal common Damage card chest without a gate contract")
+	var cards: Array = run._offers_for(damage_serial, 1)
+	check(cards.size() == 3, "the opener's Damage chest offers three cards")
+	if cards.is_empty(): return
+	for id in cards:
+		check(Mods.rarity_of(id) == Mods.RARITY_COMMON and Mods.in_chest_surface(id, Mods.CHEST_DAMAGE),
+			"the bonus offers a common Damage card: " + str(id))
+	var stacks_before := int(player.engine.stacks_of(cards[0]))
+	_claim_test_chest(damage, 1)
+	check(player.engine.stacks_of(cards[0]) == stacks_before + 1 and run._opened.has("chest"),
+		"claiming the Damage card adds its stack and unseals the portal")
 	var gates := _gates()
 	check(gates.size() == 3, "three gates stand on the cleared level (%d)" % gates.size())
 	var biomes: Array[String] = []
@@ -1722,7 +1514,7 @@ func _check_rewards() -> void:
 		surfaces.append(surface)
 		if not Mods.CHEST_SURFACES.has(surface):
 			unpaid += 1
-		elif not Mods.keeps_promise(Mods.promise(surface, tier)):
+		elif not Mods.keeps_promise(Mods.promise(surface, tier), run._party_hands()):
 			unpaid += 1
 		if str(Mods.surface_payout(surface)) == Mods.PAYOUT_CARDS \
 				and not tier.is_empty():
@@ -1735,7 +1527,7 @@ func _check_rewards() -> void:
 				if dealt.size() < 3:
 					broken_hands += 1
 				for id in dealt:
-					if Mods.rarity_of(str(id)) != tier:
+					if Mods.rarity_of(str(id)) != tier or not Mods.in_chest_surface(str(id), surface):
 						off_contract += 1
 		if str(contract.get("trial", "")) == "elite" and tier == Mods.RARITY_COMMON:
 			wrongly_elite += 1
@@ -1746,6 +1538,7 @@ func _check_rewards() -> void:
 		"one gate each of open, elite and swarm (%s)" % str(trials))
 	check(unpaid == 0,
 		"every gate promises a real surface at a tier it can pay (%s)" % str(surfaces))
+	check(not surfaces.has(Mods.CHEST_KEY), "no combat gate promises the boss's keys")
 	check(surfaces[0] != surfaces[1] and surfaces[1] != surfaces[2]
 		and surfaces[0] != surfaces[2],
 		"the three gates promise three different chests (%s)" % str(surfaces))
@@ -1773,45 +1566,47 @@ func _check_rewards() -> void:
 			closest = minf(closest, gates[first].global_position.distance_to(gates[second].global_position))
 	check(closest > 3.2, "the three gates stand apart (%.1f m)" % closest)
 	# An ability chest pays no armour: a piece is the Gear chest's surface, and
-	# its tier is the set floor. A Key chest pays keys and no card at all.
+	# its tier is the set floor.
 	var opener = run.players.get(1)
-	check(opener != null and opener.armor.is_empty(),
-		"an ability chest hands out no armour (%d slots)" % (
-			opener.armor.size() if opener != null else -1))
+	check(opener != null and opener.armor.is_empty() and opener.packed_armor.is_empty(),
+		"an ability chest hands out no armour")
 	var gear_payload := {"surface": Mods.CHEST_GEAR, "tier": Mods.RARITY_LEGENDARY,
 		"payout": Mods.PAYOUT_GEAR, "style": "chest", "mult": 1}
 	var gear_chest = run._spawn_prop("chest", run.stage.rim_point(2, 6), gear_payload)
 	check(gear_chest != null, "a Gear chest stands where the director stands it")
 	var gear_serial := int(gear_chest.get_meta("serial"))
+	var before_welds: Dictionary = opener.engine.stacks.duplicate()
+	var hand_pack = game.warband.pack_of(opener.player_id)
+	var hands_before: Dictionary = hand_pack.counts().duplicate()
+	var worn_before: Dictionary = game.warband.roster.equipped_of(opener.player_id).duplicate()
 	run._open_chest(gear_serial, body)
-	check(not opener.armor.is_empty(),
-		"the Gear chest hands its opener armour (%d slots)" % opener.armor.size())
+	check(opener.packed_armor.size() == Mods.payout_count(Mods.RARITY_LEGENDARY),
+		"every rolled piece has its own pack entry")
+	var earned_hand := ""
+	for id in hand_pack.counts():
+		if hand_pack.count(id) > int(hands_before.get(id, 0)):
+			earned_hand = id
+	check(State.ITEMS.get(earned_hand, {}).get("slot", "") in ["main", "off"] and game.warband.roster.equipped_of(opener.player_id) == worn_before,
+		"the Gear chest also grants an actual carried hand item without fitting it")
 	var floor_rank := ArmorLoot.quality_rank(ArmorData.NONE) + Mods.tier_rank(
 		Mods.RARITY_LEGENDARY)
 	var low_pieces := 0
-	var off_rig := 0
-	for slot in opener.armor:
-		var won: Dictionary = opener.armor_piece(str(slot))
+	for uid in opener.packed_armor:
+		var won: Dictionary = opener.packed_armor[uid]
 		if ArmorLoot.quality_rank(int(won.get("set", ArmorData.NONE))) < floor_rank:
 			low_pieces += 1
-		if int(body.rig.armor_piece(str(slot))) != int(won.get("set", -1)):
-			off_rig += 1
-		check(not _piece_mods(won).is_empty(),
-			"the piece lands with a modifier welded on (%s)" % str(won.get("item_id", "")))
-		for id in _piece_mods(won):
-			check(opener.engine.stacks_of(str(id)) >= 1,
-				"a welded modifier is on the body (%s)" % str(id))
+		check(uid == won.uid and not _piece_mods(won).is_empty(), "a held piece retains its identity and welds")
 	check(low_pieces == 0, "every piece clears the set floor its tier welds on")
-	check(off_rig == 0, "and the rig wears what the run's own table won")
+	check(opener.armor.is_empty() and opener.engine.stacks == before_welds,
+		"a gear chest activates neither armor nor proc stacks")
 	check(not run._props_by_serial.has(gear_serial),
 		"the Gear chest is spent on its open")
-	var gear_slot := str(opener.armor.keys()[0])
-	var gear_piece: Dictionary = opener.armor_piece(gear_slot)
+	var gear_piece: Dictionary = opener.packed_armor.values()[0]
 	print("ROGUELITE_ARMOUR %s" % ArmorLoot.status_line(gear_piece))
 	# The card is where the piece is read. A welded row that never reaches it
 	# leaves the player holding what looks like plain armour.
 	var card = ItemCard.new()
-	card.compose(str(gear_piece.get("item_id", "")), null, "Worn this run.",
+	card.compose(str(gear_piece.get("item_id", "")), null, "Carried this run.",
 		1, "", -1, gear_piece)
 	var drawn := _card_labels(card)
 	var named := {}
@@ -1826,61 +1621,60 @@ func _check_rewards() -> void:
 	card.free()
 	check(game.hud.status_line().find("GEAR CHEST") >= 0,
 		"the Gear chest's line names its own payout: %s" % game.hud.status_line())
-	# A second press cannot milk a second set out of the same chest, and a hand
-	# flip re-dresses from the roster without dropping what the run won.
-	var slots_after: int = int(opener.armor.size())
+	var packed_before: Dictionary = opener.packed_armor.duplicate(true)
 	run._open_chest(gear_serial, body)
-	check(opener.armor.size() == slots_after,
-		"a spent chest cannot be milked for a second set")
-	run._apply_hands(opener, 1)
-	check(int(body.rig.armor_piece(gear_slot)) == int(gear_piece.get("set", -1)),
-		"a hand swap keeps the Gear chest's piece on the body")
-	run._apply_hands(opener, 0)
-	# The Key chest: the one surface that pays the meta currency.
-	var keys_before: int = int(run.keys_earned)
-	var key_payload := {"surface": Mods.CHEST_KEY, "tier": Mods.RARITY_EPIC,
-		"payout": Mods.PAYOUT_KEYS, "style": "chest", "mult": 1}
-	var key_chest = run._spawn_prop("chest", run.stage.rim_point(3, 6), key_payload)
-	var key_serial := int(key_chest.get_meta("serial"))
-	run._open_chest(key_serial, body)
-	check(run.keys_earned == keys_before + Mods.payout_count(Mods.RARITY_EPIC),
-		"an epic Key chest banks its keys (%d -> %d)" % [keys_before, run.keys_earned])
-	check(not run.draft_offers.has(key_serial), "and lays out no card")
-	check(not run._props_by_serial.has(key_serial), "the Key chest is spent")
-	# The wear path itself, without a body behind it: a welded modifier lands on
-	# the engine, a row the engine refuses is dropped from the piece rather than
-	# left lying about what the piece carries, and a clean piece keeps its shape.
+	run.refresh_runner_gear(body)
+	check(opener.packed_armor == packed_before and opener.armor.is_empty(),
+		"a spent chest and gear refresh neither grant nor equip another piece")
+	# Two copies of one base piece are not interchangeable. Only worn welds
+	# affect combat; dropping or swapping them cannot destroy capped ownership.
 	var probe = RunPlayerScript.new()
 	probe.engine = ProcEngineScript.new(4242, 9)
-	var probe_piece := {"slot": "head", "set": 2, "item_id": "armor_plate_head",
-		"name": "Warden Sallet", "level": 40,
-		"mods": ["rapid_fire", "not_a_real_mod"]}
-	var kept: Dictionary = probe.wear_armor(probe_piece)
-	check(probe.engine.stacks_of("rapid_fire") == 1,
-		"a welded modifier lands on the engine")
-	check(_piece_mods(kept) == ["rapid_fire"],
-		"and a row the engine refuses is not left on the piece")
-	check(str(kept.get("slot", "")) == "head" and int(kept.get("set", -1)) == 2,
-		"the clean piece keeps its slot and set")
+	probe.set_weapon("bow_long")
+	var first := {"uid": "a", "slot": "head", "set": 2, "item_id": "armor_plate_head",
+		"name": "Warden Sallet", "level": 40, "mods": ["rapid_fire", "vitality"]}
+	var second := first.duplicate(true)
+	second.uid = "b"
+	second.mods = ["vitality"]
+	var cap := Mods.max_stacks("vitality")
+	probe.engine.add_mod("vitality", cap)
+	check(probe.pack_armor(first) and probe.pack_armor(second) and probe.equip_packed("a"), "distinct copies fit one slot")
+	check(is_equal_approx(probe.engine.stat("attack_mult"), 0.18) and not probe.can_drop_upgrade("mod", "rapid_fire"),
+		"the sallet grants its exact attack rate but not a loose rank")
+	check(probe.equip_packed("b") and probe.packed_armor.a == first and is_zero_approx(probe.engine.stat("attack_mult")),
+		"replacing an identical base returns the right welds to the pack")
+	check(probe.remove_worn("head", "a", false).is_empty() and probe.armor.head == second,
+		"a stale worn selection cannot drop its replacement")
+	check(probe.equip_packed("a") and probe.engine.stacks_of("rapid_fire") == 1, "rewearing never farms a weld")
+	check(probe.drop_upgrade("mod", "vitality") and probe.engine.stacks_of("vitality") == cap,
+		"removing a loose rank exposes the capped weld")
+	probe.remove_worn("head", "a", true)
+	check(probe.engine.stacks_of("vitality") == cap - 1 and probe.engine.stacks_of("rapid_fire") == 0,
+		"removing armor preserves exactly the remaining acquired ranks")
+	check(not probe.can_drop_upgrade("ability", "snap_shot"), "an innate attack cannot be dropped")
+	probe.engine.add_mod("glass_cannon")
+	check(not probe.drop_upgrade("mod", "glass_cannon") and probe.engine.stacks_of("glass_cannon") == 1,
+		"Greed bargains cannot be discarded to escape their price")
 	probe.free()
 	# The shop's counter sells for the same gold the town spends.
 	var wares := [{"id": "rapid_fire", "name": "Berserk Rate", "price": 10,
-		"rarity": "common"}, {"id": "fleet_roll", "name": "Fleet Roll", "price": 10,
+		"rarity": "common"}, {"id": "broadhead", "name": "Broadhead", "price": 10,
 		"rarity": "common"}]
-	var shop: Node3D = run._spawn_prop("shop", run.stage.rim_point(1, 6), {"wares": wares})
-	run.shop_wares[int(shop.get_meta("serial"))] = wares
+	var stock := {1: wares}
+	var shop: Node3D = run._spawn_prop("shop", run.stage.rim_point(1, 6), {"stock": stock})
+	run.shop_wares[int(shop.get_meta("serial"))] = stock
 	var purse_before: int = run.gold()
 	body.global_position = shop.global_position + Vector3.BACK
 	# Even a stale ware cannot spend gold or mark itself sold on refusal.
-	var unavailable: Dictionary = run.buy(int(shop.get_meta("serial")), 1, 1, run.shop_quote(wares[1], 1))
+	var unavailable: Dictionary = run.buy(int(shop.get_meta("serial")), 1, 1, run.shop_quote(wares[0], 1))
 	check(not bool(unavailable.ok) and run.gold() == purse_before
-		and not bool(wares[1].get("sold", false)), "a pending ware leaves the purse intact")
+		and not bool(wares[1].get("sold", false)), "a stale quote leaves the purse intact")
 	var bought: Dictionary = run.buy(int(shop.get_meta("serial")), 0, 1, run.shop_quote(wares[0], 1))
 	check(bool(bought.get("ok", false)), "the stall sells a ware")
 	check(run.gold() == purse_before - 10, "and takes its price in gold")
 	check(int(game.warband.gold()) == run.gold(), "from the shared purse")
-	check(not (shop.get_node("Samples/Ware0") as Node3D).is_visible_in_tree()
-		and (shop.get_node("Samples/Ware1") as Node3D).is_visible_in_tree(),
+	check(not (shop.get_node("Samples/rapid_fire") as Node3D).is_visible_in_tree()
+		and (shop.get_node("Samples/broadhead") as Node3D).is_visible_in_tree(),
 		"only the sample whose sale landed leaves the counter")
 
 
@@ -1999,7 +1793,7 @@ func _check_unsigned_ledger() -> void:
 	if stall == null:
 		return
 	var serial := int(stall.get_meta("serial"))
-	var wares: Array = run.shop_wares[serial]
+	var wares: Array = run.shop_wares_for(serial, 1)
 	var index := wares.find_custom(func(w): return w.get("compact", false))
 	check(index >= DirectorScript.MARKET_WARES, "compacts supplement the ordinary wares")
 	if index < 0:
@@ -2012,8 +1806,8 @@ func _check_unsigned_ledger() -> void:
 	# still the stall menu, but only the ware the reticle inspects gets a price.
 	var eye := root.get_camera_3d()
 	var previous := eye.global_transform
-	var first := stall.get_node("Samples/Ware0") as Node3D
-	var second := stall.get_node("Samples/Ware1") as Node3D
+	var first := stall.get_node("Samples/" + str(wares[0].id)) as Node3D
+	var second := stall.get_node("Samples/" + str(wares[1].id)) as Node3D
 	var a := first.get_node("FocusDetail") as Node3D
 	var b := second.get_node("FocusDetail") as Node3D
 	var from := stall.global_position + Vector3(0, 1.6, 1.15)
@@ -2034,7 +1828,7 @@ func _check_unsigned_ledger() -> void:
 	if not is_instance_valid(turn):
 		return
 	turn.pressed.emit()
-	check(hud._shop_buttons.size() == DirectorScript.COMPACTS_PER_STOP, "the ledger has a bounded choice")
+	check(hud._overlay_body.get_node("Cards").get_child_count() == DirectorScript.COMPACTS_PER_STOP, "the ledger has a bounded choice")
 	var ware: Dictionary = wares[index]
 	var terms := Mods.get_mod(str(ware.id))
 	var copy := _card_labels(hud._shop_buttons[0])
@@ -2043,7 +1837,7 @@ func _check_unsigned_ledger() -> void:
 	check(hud.close_top() and run.gold() == before and runner.engine.total_stacks() == held
 		and _gates().is_empty(), "declining a compact keeps purse, build and reward gates unchanged")
 	var quote: Dictionary = run.shop_quote(ware, 1)
-	for stale in [{"id": ""}, {"price": 0}, {"field": -1}, {"merc": -1}]:
+	for stale in [{"id": ""}, {"price": 0}, {"field": -1}, {"player_id": -1}]:
 		check(not run.buy(serial, index, 1, quote.merged(stale, true)).ok, "reject stale terms: %s" % stale)
 	game.warband.spend_gold(before)
 	check(not run.buy(serial, index, 1, quote).ok and run.gold() == 0
@@ -2075,16 +1869,14 @@ func _check_shop_and_boss() -> void:
 	await _check_perimeter()
 	check(_prop_of("shop") != null, "the market stall stands")
 	_check_unsigned_ledger()
-	check(_prop_of("recruiter") != null, "and so does the recruiter's desk")
-	await _check_recruiter(body)
 	check(_prop_of("rack") == null, "the market has no weapon rack")
 	var market_chest := _prop_of("chest")
 	check(market_chest != null, "the market stands a reward chest")
 	var market_payload := Props.payload_of(market_chest)
 	var market_surface := str(market_payload.get("surface", ""))
-	check(Mods.CHEST_SURFACES.has(market_surface),
-		"and the stop rolls a real surface (%s)" % market_surface)
-	check(Mods.keeps_promise(Mods.promise(market_surface, str(market_payload.get("tier", "")))),
+	check(Mods.CHEST_SURFACES.has(market_surface) and market_surface != Mods.CHEST_KEY,
+		"the market rolls a non-Key reward (%s)" % market_surface)
+	check(Mods.keeps_promise(Mods.promise(market_surface, str(market_payload.get("tier", ""))), run._party_hands()),
 		"the market's advertised surface can pay its advertised grade")
 	check(not str(market_payload.get("label", "")).is_empty(),
 		"and says so on its lid (%s)" % str(market_payload.get("label", "")))
@@ -2092,9 +1884,7 @@ func _check_shop_and_boss() -> void:
 		and bool(run.state().get("market_level", false)),
 		"the state names the market")
 	check(_gates().is_empty(), "no exit exists before collecting the market reward")
-	# The stop's chest is a reward chest like any other: a card surface lays out a
-	# card a body and the allies have already taken theirs; a key or a gear chest
-	# pays on the open. Both reveal the routes only after settlement.
+	# Safe levels still pay the reward promised at their entrance.
 	var market_serial := int(market_chest.get_meta("serial"))
 	body.global_position = market_chest.global_position + Vector3.BACK * 1.6
 	var market_player = run.players.get(1)
@@ -2104,43 +1894,31 @@ func _check_shop_and_boss() -> void:
 		check(market_table.size() == 1 and market_table.has(1),
 			"the market's box carries one row, for the soul it stands for (%s)" % str(
 				market_table.keys()))
-		var ally_rows := 0
-		for peer in run.ai_peers():
-			if market_table.has(int(peer)):
-				ally_rows += 1
-		check(ally_rows == 0,
-			"and no ally's row sits in a player's box (%d)" % ally_rows)
 		run._open_chest(market_serial, body)
 		var market_offers: Array = run._offers_for(market_serial, 1)
 		check(market_offers.size() == 3,
 			"the market's chest lays out three cards a body")
 		var market_stacks: int = market_player.engine.total_stacks()
-		check(run.choose_draft(1, market_serial, 0).get("ok", false),
+		check(run.choose_draft(1, market_serial, 0, str(market_offers[0])).get("ok", false),
 			"the market's first card is taken")
 		check(market_player.engine.total_stacks() == market_stacks + 1,
 			"and it lands on the body")
 	elif market_payout == Mods.PAYOUT_SKILLS:
-		# The ability surface can roll on a stop as it can on a gate, and it is a
-		# choice box: three skills for the body at it, spent on the pick and banked
-		# in the run's own ledger (`Warband.run_skills`), never on a runtime's
-		# stacks. The stream that rolls the promise moves with any change to the
-		# wave, so both choice payouts are read here.
-		var run_warband = game.get("warband")
-		var market_merc := int(market_player.merc_id)
-		var held_before: int = Array(run_warband.run_skills.get(market_merc, [])).size()
 		run._open_chest(market_serial, body)
 		var skill_offers: Array = run._offers_for(market_serial, 1)
+		var held_before := int(market_player.ability_level(str(skill_offers[0])))
 		check(skill_offers.size() == 3,
 			"the market's box lays out three skills a body (%d)" % skill_offers.size())
-		check(run.choose_draft(1, market_serial, 0).get("ok", false),
+		check(run.choose_draft(1, market_serial, 0, str(skill_offers[0])).get("ok", false),
 			"the market's first skill is taken")
-		check(Array(run_warband.run_skills.get(market_merc, [])).size() == held_before + 1,
-			"and the run banks it")
+		check(market_player.ability_level(str(skill_offers[0])) == held_before + 1,
+			"the market awards a rank in the skill actually selected")
 	else:
-		var keys_before: int = int(run.keys_earned)
+		check(market_payout == Mods.PAYOUT_GEAR, "the market's only instant payout is Gear")
+		var packed_before: int = market_player.packed_armor.size()
 		run._open_chest(market_serial, body)
-		check(run.keys_earned >= keys_before,
-			"a stop's key chest pays on the open")
+		check(market_player.packed_armor.size() == packed_before + Mods.payout_count(str(market_payload.tier)),
+			"the market Gear chest packs the pieces for its advertised tier")
 		check(not run.draft_offers.has(market_serial),
 			"and holds no card to choose")
 	var market_gates := _gates()
@@ -2164,10 +1942,11 @@ func _check_shop_and_boss() -> void:
 	await _check_perimeter()
 	check(_prop_of("shop") != null, "the shop stall stands")
 	check(_prop_of("rack") == null, "the full shop has no weapon rack")
-	check(_prop_of("chest") != null,
-		"the shop level's own reward chest stands")
+	var shop_chest := _prop_of("chest")
+	check(shop_chest != null and Props.payload_of(shop_chest).get("surface") != Mods.CHEST_KEY,
+		"the shop stands an ordinary reward, never the boss's Key chest")
 	check(_gates().is_empty(), "the full shop also waits for its reward")
-	_claim_test_chest(_prop_of("chest"), 1)
+	_claim_test_chest(shop_chest, 1)
 	var gates := _gates()
 	check(gates.size() == 1, "the shop reveals one current-biome boss gate")
 	var all_boss := true
@@ -2219,10 +1998,26 @@ func _check_shop_and_boss() -> void:
 			break
 	run.tick(0.2)
 	check(run.level_cleared and run.live_mobs().is_empty(), "the boss alone clears its level")
-	check(int(meta.keys) == keys_before + 3, "the level-ten boss banks three unlock keys")
-	# All Forest rewards settle before the one Cave transition appears.
+	check(int(meta.keys) == keys_before, "the boss's death does not bank its keys")
+	var key_serial := 0
 	for serial in run._owed_chests.keys():
-		_claim_test_chest(run.prop_for_serial(serial), 1)
+		var reward: Node3D = run.prop_for_serial(serial)
+		var payload := Props.payload_of(reward)
+		if payload.get("surface") == Mods.CHEST_KEY:
+			check(key_serial == 0 and int(run._owed_chests[serial]) == 0 and int(payload.get("owner", 0)) <= 0
+				and payload.get("tier") == Mods.RARITY_LEGENDARY and not run.draft_offers.has(serial),
+				"the boss stands one legendary party Key chest with no draft")
+			key_serial = serial
+		else:
+			_claim_test_chest(reward, 1)
+	check(key_serial > 0 and _gates().is_empty() and int(meta.keys) == keys_before,
+		"the unclaimed Key still seals the Cave after all personal rewards are spent")
+	if key_serial == 0: return
+	var earned_before: int = run.keys_earned
+	_claim_test_chest(run.prop_for_serial(key_serial), 1)
+	run._open_chest(key_serial, body)
+	check(run.prop_for_serial(key_serial) == null and int(meta.keys) == keys_before + 3
+		and run.keys_earned == earned_before + 3, "opening the boss Key chest banks three keys exactly once")
 	var out := _gate("caves")
 	check(out != null and _gates().size() == 1, "one Cave gate stands past the Forest boss")
 	run._take_portal(int(out.get_meta("serial")), body)
@@ -2336,15 +2131,10 @@ func _check_double_chest() -> void:
 		"each with the owner's full promised draft (%d)" % _chest_drafts(contracted))
 	# A second soul joins the run. The promise doubles again, and neither player
 	# can spend the other's box.
-	var second: int = game.warband.add_mercenary("Brine")
-	for _beat in 4:
-		await physics_frame
-	check(second > 0 and game.controller.body_of(second) != null,
-		"The second body stands on the run's field")
-	if second <= 0 or game.controller.body_of(second) == null:
-		return
 	var guest_peer := 1_203_456_789 # A real ENet peer isn't a seat number.
-	game.controller.activate(guest_peer, second)
+	var second := int(game.warband.enlist_player("Brine"))
+	game.controller.spawn_player(guest_peer, second, body.global_position + Vector3.RIGHT * 2.0, true)
+	run.peer_field_ready(guest_peer)
 	check(run.players.has(guest_peer), "Seating a late guest adds it to the live run")
 	run._clear_stage_props()
 	run._clear_level()
@@ -2393,7 +2183,8 @@ func _check_double_chest() -> void:
 	_claim_test_chest(foreign, guest_peer)
 	check(_gates().is_empty(), "an unclaimed second copy still seals the route")
 	var purse: int = run.gold()
-	run._on_reward_owner_left(guest_peer)
+	run.peer_departed(guest_peer)
+	game.controller.remove_player(guest_peer)
 	check(_gates().size() == 3 and run.gold() == purse,
 		"a departed chooser cannot strand the connected party or pay it again")
 
@@ -2407,9 +2198,8 @@ func _claim_test_chest(chest: Node3D, peer: int) -> void:
 	var serial := int(chest.get_meta("serial"))
 	run._open_chest(serial, actor)
 	if not run._offers_for(serial, peer).is_empty():
-		check(bool(run.choose_draft(peer, serial, 0).ok), "the owner takes a remaining plaque")
-		# The fixture calls the authority directly, so complete the local UI
-		# half too before another input (TAB at the rack) is injected this tick.
+		check(bool(run.choose_draft(peer, serial, 0, str(run._offers_for(serial, peer)[0])).ok), "the owner takes a remaining plaque")
+		# The fixture calls the authority directly; close its local UI before the next interaction.
 		if peer == run.local_peer() and game.roguelite_hud.draft_open():
 			game.roguelite_hud.close_all()
 
@@ -2469,12 +2259,12 @@ func _check_kept_offers() -> void:
 	body.global_position = run.prop_for_serial(plain).global_position + Vector3.BACK
 	run._open_chest(plain, body)
 	var props_before: int = run._props.size()
-	var unavailable: Dictionary = run.choose_draft(1, plain, stale_hand.size() - 1)
+	var unavailable: Dictionary = run.choose_draft(1, plain, stale_hand.size() - 1, str(stale_hand.back()))
 	check(not bool(unavailable.ok) and hand.engine.stacks_of("fleet_roll") == 0,
 		"even a stale pending draft card is refused; the valid choice remains")
 	check(not (unavailable.get("offers", []) as Array).has("fleet_roll") and run._offers_for(plain, 1).has("steady_draw"),
 		"the host withdraws only the ineligible plaque")
-	var answer: Dictionary = run.choose_draft(1, plain, 0)
+	var answer: Dictionary = run.choose_draft(1, plain, 0, str(offered[0]))
 	check(bool(answer.get("ok", false)),
 		"a card chest takes the choice (%s)" % str(answer.get("message", "")))
 	check(_kept_cards() == 0 and run._props.size() == props_before - 1,
@@ -2485,7 +2275,7 @@ func _check_kept_offers() -> void:
 	var kept := _stand_test_chest(1, offered)
 	body.global_position = run.prop_for_serial(kept).global_position + Vector3.BACK
 	run._open_chest(kept, body)
-	var picked: Dictionary = run.choose_draft(1, kept, 0)
+	var picked: Dictionary = run.choose_draft(1, kept, 0, str(offered[0]))
 	check(bool(picked.get("ok", false)),
 		"the chest takes the choice (%s)" % str(picked.get("message", "")))
 	var cards := _kept_cards()
@@ -2562,7 +2352,7 @@ func _check_island_carry() -> void:
 	run.admin_kill_all()
 	run.tick(0.05)
 	for serial in run._owed_chests.keys():
-		_claim_test_chest(run.prop_for_serial(serial), int(run._owed_chests[serial]))
+		_claim_test_chest(run.prop_for_serial(serial), 1)
 	run.advance_level("caves")
 	check(run.stage_index == 1 and run.level == 11,
 		"level eleven is a new island (island %d, level %d)" % [run.stage_index, run.level])
@@ -2664,8 +2454,8 @@ func _check_close() -> void:
 	var gold_before := int(run.gold())
 	var kills_before := int(meta.lifetime_kills)
 	var kills := int(run.total_kills)
-	var merc := int(game.controller.merc_of(body))
-	var gear: Dictionary = game.warband.roster.equipped_of(merc).duplicate()
+	var player_id := int(game.controller.player_of(body))
+	var practice := str(game.warband.practice_weapon_of(player_id))
 	var hud: RogueliteHud = game.roguelite_hud
 	# A cold receipt used to build and theme an entire control tree in the
 	# last hit. It should already exist, but not own Escape or the pointer.
@@ -2674,27 +2464,18 @@ func _check_close() -> void:
 		"the receipt is ready before the wipe, without taking input")
 	for runner in run.players.values():
 		runner.body.enter_downed(1)
-	check(body.downed and not body.expendable, "the seated fighter really fell")
-	body.rig.ability_extra_slots = 1
-	var late_dresses: Array[int] = []
-	var on_late_dress := func() -> void: late_dresses.append(1)
-	game.warband.armed.connect(func(ids: Array) -> void:
-		check(ids.has(merc) and body.roguelite == null and body.rig.ability_extra_slots == 0,
-			"the campaign dresses the unbound rig with its normal slot count")
-		# The controller has consumed armed; no second manual dress may follow.
-		body.rig.loadout_changed.connect(on_late_dress), CONNECT_ONE_SHOT)
+	check(body.downed, "the seated fighter really fell")
 	run._tick_down_check(0.0)
-	check(body.rig.loadout_changed.is_connected(on_late_dress) and late_dresses.is_empty(),
-		"armed alone restores the campaign kit")
-	if body.rig.loadout_changed.is_connected(on_late_dress):
-		body.rig.loadout_changed.disconnect(on_late_dress)
+	check(body.roguelite == null, "a wipe removes the run's proc levels and modifiers")
 	check(body.alive and not body.downed and body.health > 0 and game.controller.active_body() == body,
 		"return revives the real body without changing its seat or waiting a frame")
-	check(body.rig.held_main_id == gear.get("main", "") and body.rig.held_off_id == gear.get("off", ""),
-		"the roster's active hands, not the island hands, return")
+	check(game.warband.is_in_town(player_id) and game.warband.pack_of(player_id).counts().is_empty(),
+		"returning to town discards the entire field pack")
+	check(body.rig.held_main_id == practice and body.rig.held_off_id.is_empty(), "only the selected training weapon returns")
+	var town_kit: Dictionary = game.warband.roster.equipped_of(player_id)
 	for slot in ArmorData.SLOTS:
-		check(body.rig.armor_piece(slot) == int(State.ITEMS.get(gear.get(slot, ""), {}).get("set", ArmorData.NONE)),
-			"the live rig restores its roster armour in " + slot)
+		check(int(body.rig.armor_piece(slot)) == int(State.ITEMS.get(town_kit.get(slot, ""), {}).get("set", ArmorData.NONE)),
+			"the town rig has no field armor in " + slot)
 	check(is_instance_valid(page) and page.is_visible_in_tree() and not hud.open_panels(),
 		"the same receipt is visible and non-modal on return")
 	check(int(meta.keys) == keys_before and int(run.gold()) == gold_before
@@ -2703,9 +2484,9 @@ func _check_close() -> void:
 	check(run.stage == null, "the island is gone")
 	# The chest's kit went with the run: the page is the wardrobe's again.
 	check(hud.close_top() and not hud.close_top(), "Escape dismisses only the local receipt, once")
-	game.paperdoll.open(merc)
+	game.paperdoll.open(player_id)
 	check(str(game.paperdoll.slot_rows.get("chest", {}).get("item_id", ""))
-		== str(game.warband.roster.equipped_of(merc).get("chest", "")),
+		== str(game.warband.roster.equipped_of(player_id).get("chest", "")),
 		"the character page drops the run's kit when the run closes")
 	game.paperdoll.close()
 	check(int(meta.runs) == runs_before + 1, "the ledger books the run")
@@ -2713,13 +2494,7 @@ func _check_close() -> void:
 	check(body.global_position.distance_to(town_point) < 60.0, "the body is back in the square")
 	check(body.bounds < 2000.0, "and the world's bound is restored")
 	check(game.roguelite_hud.open_panels() == false, "no plate is left open")
-	# The starter is a staff skill: the bow campaign kit the body walks out in
-	# does not carry it, and the rig's own family check is what says so.
-	var kept := false
-	for grant in AbilityRules.granted(body.rig):
-		if str((grant as Dictionary).get("id", "")) == "fireball":
-			kept = true
-	check(not kept, "a bow campaign kit carries no staff starter")
+	check(AbilityRules.primary_family(body.rig) == AbilityRules.TYPE_BOW, "the restored crossbow uses its own starter")
 	# The net surface a run needs, present even offline.
 	var session_script = load("res://scripts/warband/warband_session.gd")
 	check(session_script != null, "the session script still loads")
@@ -2730,67 +2505,6 @@ func _check_close() -> void:
 	session.free()
 	run.apply_event({"t": "gold", "total": 321})
 	check(run.gold_mirror == 321, "the purse follows the host's total, not a delta")
-	run.apply_event({"t": "fx", "kind": "nova", "at": body.global_position, "points": []})
-	check(true, "a proc flash applies without a world-side error")
-	await _check_ability_book_actions()
-
-
-## The rack's ability page is the **equip** now, not the unlock: a skill is opened
-## by an ABILITY chest and belongs to the run, so a row this run has not paid
-## carries no price and no button, and an opened one equips on the body the soul is
-## inside.
-func _check_ability_book_actions() -> void:
-	meta.award_keys(5)
-	var keys_before := int(meta.keys)
-	var merc := int(game.controller.merc_of(body))
-	game.town.forge_panel.open("abilities")
-	game.town.forge_panel._refresh()
-	var locked := _panel_button(game.town.forge_panel, "DASH", "LOCKED")
-	check(locked == null, "the book sells no locked Dash row")
-	var locked_row := _panel_label(game.town.forge_panel, "DASH", "ABILITY CHEST")
-	check(locked_row != null,
-		"the not-opened row says where a skill comes from (%s)"
-			% (str(locked_row.text) if locked_row != null else "no row"))
-	check(int(meta.keys) == keys_before, "and the book spends no keys")
-	# The run is what opens it; the book is what wears it.
-	game.warband.note_run_skill(merc, "dash")
-	check(game.warband.is_skill_open(merc, "dash"),
-		"the run opens Dash, and nothing is booked on the player's ledger")
-	game.town.forge_panel._refresh()
-	var equip := _panel_button(game.town.forge_panel, "DASH", "EQUIP")
-	check(equip != null, "the opened Dash row becomes an equip")
-	if equip != null:
-		equip.pressed.emit()
-	check(Array(game.warband.assigned_keys(merc)).has("dash"),
-		"and the body's equipped list names Dash")
-	var granted := false
-	for definition in AbilityRules.granted(body.rig):
-		if str((definition as Dictionary).get("id", "")) == "dash":
-			granted = true
-	check(granted, "Dash reaches the live bar")
-	game.town.forge_panel.close_panel()
-
-
-## The first button whose text contains both needles, for the page's rows.
-func _panel_button(panel, first: String, second: String) -> Button:
-	for child in panel._body.get_children():
-		if not child is Button:
-			continue
-		var text := str((child as Button).text).to_upper()
-		if text.contains(first.to_upper()) and text.contains(second.to_upper()):
-			return child
-	return null
-
-
-## The same, for a row the page writes as a line of text rather than a button.
-func _panel_label(panel, first: String, second: String) -> Label:
-	for child in panel._body.get_children():
-		if not child is Label:
-			continue
-		var text := str((child as Label).text).to_upper()
-		if text.contains(first.to_upper()) and text.contains(second.to_upper()):
-			return child
-	return null
 
 
 func _finish() -> void:

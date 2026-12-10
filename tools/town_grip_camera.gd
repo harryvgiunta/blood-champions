@@ -3,6 +3,7 @@ extends SceneTree
 ## .scn remaps in an export) are resolved in the running project, never preloaded
 ## from the tool checkout. Drive gameplay inputs, not rig IK targets or clip seeks.
 const DT := 1.0 / 60.0
+const Attack = preload("proc_rehearsal.gd")
 const AT := Vector3(-4, 0.08, -4)
 const VIEWS := {"reported": Vector3(0.14, 1.38, -1.55), "front": Vector3(0, 0.08, -1),
 	"top": Vector3(0, 1, -0.12), "left": Vector3(-1, 0.12, -0.2), "right": Vector3(1, 0.12, -0.2)}
@@ -50,14 +51,14 @@ func run() -> void:
 		var look: Dictionary = looks.profile_for(1)
 		if height != "reported":
 			var wanted := float(height) if height.is_valid_float() else float(looks.HEIGHT_MIN if height == "min" else looks.HEIGHT_MAX)
-			for id in range(1, 4097, 8): # same shirt, skin, shorts and crop as merc #1
+			for id in range(1, 4097, 8): # keep the first player's outfit and skin
 				look = looks.profile_for(id)
 				if is_equal_approx(look.height, wanted): break
 			if not is_equal_approx(look.height, wanted):
 				push_error("No roster height " + height)
 				quit(2)
 				return
-		look_id = int(look.merc_id)
+		look_id = int(look.player_id)
 		for side in 2:
 			var actor = body_script.new()
 			actor.authoritative = side == 0
@@ -72,7 +73,7 @@ func run() -> void:
 		var pairs := [["sword_great", ""]]
 		var focus := OS.get_environment("GRIP_FOCUS")
 		if OS.get_environment("GRIP_FAMILIES") == "1" or not focus.is_empty():
-			pairs += [["sword_arming", "shield_kite"], ["dagger_iron", ""], ["sword_short", "dagger_iron"],
+			pairs += [["sword_arming", "shield_kite"], ["dagger_iron", ""], ["sword_short", ""],
 				["staff_fire", ""], ["bow_short", ""], ["xbow_heavy", ""], ["throwing_axe", ""],
 				["javelin_iron", ""], ["branch_heavy", ""], ["club_makeshift", ""]]
 		if not focus.is_empty():
@@ -86,7 +87,8 @@ func run() -> void:
 			var pieces := {}
 			for slot in armor.SLOTS: pieces[slot] = armor.SET_IDS.find("naked")
 			for actor in actors:
-				seat.apply(actor.rig, {"main": kit[0], "off": kit[1], "armor": armor.pack(pieces)}, [SKILLS.get(kit[0], "")], true)
+				seat.apply(actor.rig, {"main": kit[0], "off": kit[1], "armor": armor.pack(pieces)})
+				if actor.authoritative: Attack.prepare(actor, "", kit[0], look_id)
 			await sequence(kit)
 			if SKILLS.has(kit[0]) and (OS.get_environment("GRIP_FAMILIES") == "1" or not focus.is_empty()):
 				await skill_beat(SKILLS[kit[0]])
@@ -106,18 +108,20 @@ func run() -> void:
 func skill_beat(id: String) -> void:
 	var actor = actors[0]
 	var rules = load("res://scripts/ability_rules.gd")
-	for slot in rules.slots_for(actor.rig):
-		var def: Dictionary = actor.ability.definition(slot)
-		if def.get("id", "") == id:
-			if not actor.try_ability(slot).get("ok", false):
-				push_error("Refused skill: " + id)
-				return
-			var time := maxi(2, ceili(float(def.duration) / DT))
-			await beat(id + "_load", maxi(1, time / 3))
-			await beat(id + "_effect", maxi(1, time / 3))
-			await beat(id + "_settle", time + 12)
+	Attack.prepare(actor, id, actor.rig.held_main_id, look_id)
+	if actor.rig.weapon == "bow":
+		if not actor.combat.begin_draw():
+			bad[prefix] = "Refused bow draw"
 			return
-	push_error("Missing ability in worn kit: " + id)
+		await beat(id + "_draw", ceili(actor.rig.charge_seconds() / DT) + 2)
+	if not Attack.perform(actor, id) or actor.ability.active_id != id:
+		bad[prefix] = "Refused technique: " + id
+		return
+	var def: Dictionary = rules.by_id(id)
+	var time := maxi(2, ceili(float(def.duration) / (actor.ability.playback_rate * DT)))
+	await beat(id + "_load", maxi(1, time / 3))
+	await beat(id + "_effect", maxi(1, time / 3))
+	await beat(id + "_settle", time + 12)
 
 func sequence(kit: Array) -> void:
 	var actor = actors[0]
@@ -144,6 +148,9 @@ func sequence(kit: Array) -> void:
 		if actor.rig.draw_amount < 0.7: push_error("Bow did not reach aim: " + prefix)
 		actor.combat.release_draw()
 		await beat("release", 12)
+	elif actor.rig.staff_active:
+		if not actor.combat.begin_staff(): bad[prefix] = "Refused staff primary"
+		await beat("staff_cast", 30)
 	else:
 		if not actor.combat.begin_melee("right", "stab" if actor.rig.weapon == "dagger" else "diagonal_right"): push_error("refused cut: " + prefix)
 		var seconds := float(actor.rig.melee_seconds("right"))
@@ -157,10 +164,6 @@ func sequence(kit: Array) -> void:
 		actor.combat.release_throw()
 		await beat("throw_release", 4)
 		await beat("throw_settle", 120)
-	if actor.rig.weapon == "dual":
-		if not actor.combat.begin_melee("left", "diagonal_left"): push_error("refused offhand: " + prefix)
-		await beat("offhand", maxi(1, roundi(actor.rig.melee_seconds("left") * 30)))
-		await beat("offhand_settle", 120)
 
 func beat(label: String, frames: int) -> void:
 	var actor = actors[0]
@@ -177,7 +180,7 @@ func beat(label: String, frames: int) -> void:
 		guest._process(DT) # real snapshot delay buffer, once per simulated tick
 		for side in 2:
 			var observation := measure(actors[side].rig)
-			observation.merge({"tick": tick, "role": side, "beat": label, "kit": prefix, "frame": frame, "merc_id": look_id})
+			observation.merge({"tick": tick, "role": side, "beat": label, "kit": prefix, "frame": frame, "player_id": look_id})
 			if frame == frames - 1 or frame % 6 == 0:
 				var skin: Dictionary = surface_probe.sample(actors[side].rig)
 				observation.skin = skin

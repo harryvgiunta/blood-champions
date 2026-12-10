@@ -1,37 +1,35 @@
 class_name WarbandGearDrop
 extends RefCounted
-## What a fallen enemy lets go of, and the one kit a death takes off the books.
-##
-## A warband body keeps its gear: a mercenary who goes down or dies wears what he
-## wore, the roster is the ground truth for it, and nothing of his ever lies in
-## the dirt (`WorldScene._on_body_killed`). The one kit that leaves with a body is
-## a bought recruit's, which was sold locked to him (`strip_kit`).
-##
-## Enemies answer the other question through `take_weapon_item()`, which strips the
-## model's own hand at the same time, so what a player sees is what a blade on the
-## dirt is worth.
-
-## Everything the roster can dress a body in, in the order a recruit gives it up:
-## the steel first, then the worn plates. A recruit's kit was sold with the body,
-## so the reap that erases his name must find nothing to book into the shared
-## stash.
-const KIT_SLOTS := ["off", "main", "head", "chest", "hands", "legs", "feet"]
+## Battlefield gear and explicit transfers between a person's pack and worn kit.
+const State = preload("res://scripts/player_state.gd")
 ## How far off the body a dropped piece lands. Far enough not to be inside the
 ## capsule the corpse leaves behind, close enough to read as "beside it".
 const DROP_OFFSET := 0.55
+## Caller resolves player_id from a living, controlled actor; the model still
+## checks ownership and the expected item before consuming any physical copy.
+static func personal_action(band, player_id: int, verb: String, kind: String, key: String, expected: String = "", overlays: Dictionary = {}) -> Dictionary:
+	var refused := {"ok":false, "message":"That item is not available."}
+	if band.lent or not band.roster.has(player_id):
+		return refused
+	if band.is_in_town(player_id) and not (verb == "unequip" and kind == "worn" and key == "off" and band.is_armory_issue(player_id, key)):
+		return refused
+	if verb == "drop":
+		return band.take_player_drop(player_id, kind, key, expected)
+	var worn: Dictionary = band.roster.equipped_of(player_id)
+	if kind == "worn" and verb == "unequip" and not expected.is_empty() and worn.get(key) == expected:
+		return {"ok":not band.unequip_player(player_id, key).is_empty()}
+	if kind == "pack" and verb in ["equip", "equip_off"] and band.pack_of(player_id).owns(key):
+		var item: Dictionary = State.ITEMS[key]
+		if verb == "equip_off" and item.category != "1h": return refused
+		var slot := "off" if verb == "equip_off" else State.EquipmentRules.auto_slot(item, worn)
+		var showing := str(overlays.get(slot, {}).get("uid", worn.get(slot, "")))
+		if expected != showing:
+			return {"ok":false, "message":"The equipped piece has changed."}
+		var result: Dictionary = band.equip_player(player_id, slot, key)
+		result["slot"] = slot
+		return result
+	return refused
 
-## Empty everything a recruit is dressed in and answer the pieces. Nothing is put
-## in the world and nothing reaches the stash: his kit was the price of the body,
-## and it is the grave's.
-static func strip_kit(warband, merc_id: int) -> Array[String]:
-	var out: Array[String] = []
-	if warband == null or not is_instance_valid(warband) or merc_id <= 0:
-		return out
-	for slot in KIT_SLOTS:
-		var item_id: String = warband.roster.unequip(merc_id, slot)
-		if not item_id.is_empty():
-			out.append(item_id)
-	return out
 
 ## The catalog pieces in a mob's hands, taken out of it - the off hand first.
 ## Answers "" entries for a body with empty hands, for one that is already gone,

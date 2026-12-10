@@ -7,7 +7,7 @@ extends CanvasLayer
 ## state_changed (spawns, revives and gold drain). Each part of the plate
 ## redraws only when its own inputs change.
 ##
-## Only the shop and recruiter boards hold the pointer. The wipe receipt lives in the
+## Only the shop holds the pointer. The wipe receipt lives in the
 ## field ledger's corner; its one button dismisses the local copy, not the run.
 
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
@@ -21,7 +21,7 @@ const PointerGate = preload("res://scripts/pointer_gate.gd")
 const LAYER := 7
 ## How many carried upgrades the plate lists before it says "and more".
 const MOD_ROWS_SHOWN := 12
-## Shop/recruit stock is a row of three cards, wrapping onto a second row.
+## Three shop wares fit across the ledger.
 const CARD_COLUMNS := 3
 const CARD_GAP := 14
 const PANEL_CARDS := 1160.0
@@ -37,7 +37,7 @@ var _locator: ChestLocator
 var _top: PanelContainer
 var _island_label: Label
 var _wave_label: Label
-var _party_label: Label
+var _hostile_label: Label
 var _purse_label: Label
 var _luck_label: Label
 var _trial_label: Label
@@ -69,7 +69,6 @@ var _last_island := -1
 var _last_stop := ""
 var _last_trial := ""
 var _last_double := false
-var _last_alive := -1
 var _last_hostiles := -1
 var _last_mob_slots := -1
 var _last_kills := -1
@@ -88,6 +87,7 @@ func setup(world_node: Node3D, director_node) -> void:
 	_build()
 	director.run_started.connect(_on_run_started)
 	director.run_wiped.connect(_show_recap)
+	director.state_changed.connect(world.hud.refresh_inventory)
 
 
 func _build() -> void:
@@ -134,8 +134,8 @@ func _build() -> void:
 	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ledger.add_child(rule)
 	var counts := _ledger_row(ledger)
-	_party_label = _ledger_label(counts, 17, Ledger.BONE)
-	_party_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hostile_label = _ledger_label(counts, 17, Ledger.BONE)
+	_hostile_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_purse_label = _ledger_label(counts, 16, BRASS)
 	_luck_label = _ledger_label(counts, 16, BRASS)
 	_luck_label.hide()
@@ -206,6 +206,7 @@ func _build() -> void:
 	_overlay_hint = Label.new()
 	_overlay_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_overlay_hint.add_theme_color_override("font_color", MUTED)
+	_overlay_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_overlay_hint.add_theme_font_size_override("font_size", 15)
 	column.add_child(_overlay_hint)
 	_build_recap()
@@ -280,7 +281,6 @@ func _refresh() -> void:
 	var downed := is_instance_valid(local) and bool(director.wave_active) and bool(local.is_downed())
 	if _downed_label.visible != downed:
 		_downed_label.visible = downed
-	var alive := int(director.players.size()) - _downed_count()
 	# The director adds on spawn, erases on defeat, and clears on stage change.
 	# Preserve its count semantics (notably replica exclusion) without walking
 	# the encounter again for a purse, perk or downed-body update.
@@ -291,19 +291,17 @@ func _refresh() -> void:
 		_last_mob_slots = mob_slots
 		_last_kills = kills
 		hostiles = int(director._live_mobs())
-	if alive != _last_alive or hostiles != _last_hostiles:
-		_last_alive = alive
+	if hostiles != _last_hostiles:
 		_last_hostiles = hostiles
-		_party_label.text = "%d %s   ·   %d alive" % [hostiles,
-			"hostile" if hostiles == 1 else "hostiles", alive]
+		_hostile_label.text = "%d %s" % [hostiles, "hostile" if hostiles == 1 else "hostiles"]
 	var gold := int(director.gold())
 	var keys := _banked_keys()
 	if gold != _last_gold or keys != _last_keys:
 		_last_gold = gold
 		_last_keys = keys
 		_purse_label.text = "%d gold   ·   %d %s" % [gold, keys, "key" if keys == 1 else "keys"]
-		if _shop_open and director.shop_wares.has(_overlay_serial):
-			refresh_shop(_overlay_serial, director.shop_wares[_overlay_serial])
+		if _shop_open:
+			refresh_shop(_overlay_serial, director.shop_wares_for(_overlay_serial, director.local_peer()))
 	_refresh_upgrades(local)
 
 
@@ -361,21 +359,10 @@ func _refresh_upgrades(local) -> void:
 	_write_mods(engine.mod_list() if engine != null else [])
 
 
-## The player's banked unlock keys. They are the ledger's, not the run's: a boss
-## banks them the moment it falls, and they are still there after the wipe.
+## The ledger keeps the keys banked from boss chests even after a wipe.
 func _banked_keys() -> int:
 	return int(_meta.keys) if _meta != null else 0
 
-
-func _downed_count() -> int:
-	if director == null:
-		return 0
-	var count := 0
-	for peer in director.players:
-		var run = director.players[peer]
-		if run != null and is_instance_valid(run) and run.is_downed():
-			count += 1
-	return count
 
 
 func _local_player():
@@ -554,10 +541,7 @@ func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
 	# Retire intentions already held when G was pressed. Merely swallowing
 	# their release would leave an automatic bow firing or a shield raised.
 	var driver = world.controller
-	if driver._drawing or driver._throw_held:
-		driver._drawing = false
-		driver._throw_held = false
-		driver.act("stop")
+	driver.cancel_attack()
 	if actor.combat.blocking or actor.peek_requested:
 		actor.peek_requested = false
 		driver.act("block", {"pressed": false, "forward": Vector3.ZERO})
@@ -590,7 +574,7 @@ func _choose_specimen(index: int) -> void:
 	if index >= current.size() or str(current[index]) != _draft.exhibits[index].offer_id:
 		draft_refused(serial, current, "The chest's offers have changed.")
 		return
-	var result: Dictionary = director.choose_draft(peer, serial, index)
+	var result: Dictionary = director.choose_draft(peer, serial, index, _draft.exhibits[index].offer_id)
 	if not bool(result.get("ok", false)):
 		draft_refused(serial, result.get("offers", director._offers_for(serial, peer)), str(result.get("message", "")))
 	elif not director.is_client():
@@ -618,7 +602,7 @@ func _close_draft(accepted: bool = false) -> void:
 	_draft = null
 
 
-## Only the two ordinary counter boards use a Control grid.
+## The shop board lays its wares out on the ledger.
 func _card_grid() -> GridContainer:
 	var grid := GridContainer.new()
 	grid.name = "Cards"
@@ -681,8 +665,6 @@ func _draw_shop(serial: int, wares: Array, compacts: bool) -> void:
 		var row := Mods.get_mod(id)
 		var price := int(ware.price)
 		var owned := int(runner.engine.stacks_of(id)) if is_instance_valid(runner) else 0
-		if is_instance_valid(runner) and Array(ware.get("signers", [])).has(int(runner.merc_id)):
-			owned = maxi(1, owned)
 		var cap := Mods.max_stacks(id)
 		var sold := bool(ware.get("sold", false))
 		var available := is_instance_valid(runner) and not sold and owned < cap and price <= purse
@@ -694,7 +676,7 @@ func _draw_shop(serial: int, wares: Array, compacts: bool) -> void:
 		elif price > purse:
 			action = "NEED GOLD"
 		var terms := Mods.description_of(id)
-		var meta := "%s  ·  %s" % [Mods.family_label_of(id), Mods.rarity_of(id).capitalize()]
+		var meta := "%s  ·  %s  ·  Rank %d/%d" % [Mods.family_label_of(id), Mods.rarity_of(id).capitalize(), owned, cap]
 		if compacts:
 			meta = "GREED  ·  OWN %d/%d" % [owned, cap]
 			terms = "Gain: %s\nCost: %s" % [row.benefit, row.cost]
@@ -704,7 +686,8 @@ func _draw_shop(serial: int, wares: Array, compacts: bool) -> void:
 		if compacts:
 			# Space for two wrapped terms plus the signature price inside the bevel.
 			card.custom_minimum_size.y += 48.0
-		card.tooltip_text = "%s\n%s" % [terms, "Sold to %s" % ware.get("buyer", "the band") if sold else meta]
+		card.tooltip_text = "%s\n%s" % [terms, "Purchased" if sold else meta]
+		card.focus_entered.connect(func() -> void: _overlay_hint.text = card.tooltip_text)
 		card.set_spent(not available)
 		card.pressed.connect(_on_shop_pressed.bind(serial, index, director.shop_quote(ware, peer)))
 		grid.add_child(card)
@@ -716,10 +699,14 @@ func _draw_shop(serial: int, wares: Array, compacts: bool) -> void:
 		turn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		turn.pressed.connect(_draw_shop.bind(serial, wares, not compacts))
 		_overlay_body.add_child(turn)
+		_shop_buttons.append(turn)
 	_resize_overlay(_grid_height(grid.get_child_count()) + (96.0 if compacts else 48.0), PANEL_CARDS)
-	_overlay_hint.text = ("Sign one copy for your current body with party gold. Wave and purse terms affect the band. Escape leaves unsigned."
-		if compacts else "Buy with party gold, read a bargain, or press Escape to leave without buying.")
+	_overlay_hint.text = "Shared gold  ·  Personal stock"
 	_overlay.visible = true
+	for button in _shop_buttons:
+		if not button.disabled:
+			button.grab_focus()
+			break
 
 
 func _on_shop_pressed(serial: int, index: int, quote: Dictionary) -> void:
@@ -729,86 +716,6 @@ func _on_shop_pressed(serial: int, index: int, quote: Dictionary) -> void:
 		return
 	close_all()
 	director._status(str(result.message), 3.5)
-
-
-## The recruiter's board: three bodies for sale, one card each. The card carries
-## the man's name, his archetype, the kit he is sworn in, the one skill he will
-## fire and his price - everything the gold buys, because a hire is not a card the
-## player will read twice.
-func open_recruiter(serial: int, hires: Array) -> void:
-	_clear_overlay()
-	_overlay_serial = serial
-	_overlay_title.text = "THE RECRUITER  ·  %d GOLD" % int(
-		director.gold() if director != null else 0)
-	var grid := _card_grid()
-	for index in hires.size():
-		var offer: Dictionary = hires[index]
-		var sold := bool(offer.get("sold", false))
-		var rung := int(offer.get("rung", 0))
-		var card = Card.new()
-		card.compose(str(offer.get("name", "?")).to_upper(),
-			"%s  ·  %s" % [str(offer.get("archetype_label", "FIGHTER")),
-				str(offer.get("armor_set", "")).to_upper()],
-			str(offer.get("body", "")), _hire_rarity(rung),
-			"shot" if str(offer.get("archetype", "")) == "ranged" else "hand",
-			"SOLD" if sold else "%d GOLD" % int(offer.get("price", 0)))
-		card.set_spent(sold)
-		card.pressed.connect(_on_recruit_pressed.bind(index))
-		grid.add_child(card)
-		_shop_buttons.append(card)
-	# The party's own recruits stand under the board, each with the press that pays
-	# him off: a body bought for a run is the run's to release, and the desk that
-	# sold him is where he is released.
-	var roster = world.get("warband").roster if world != null and world.get("warband") != null else null
-	if roster != null:
-		for raw_id in roster.ids():
-			var merc_id := int(raw_id)
-			if not roster.is_recruit(merc_id):
-				continue
-			var release := Button.new()
-			release.focus_mode = Control.FOCUS_NONE
-			release.text = "PAY OFF  ·  %s" % str(roster.name_of(merc_id)).to_upper()
-			release.tooltip_text = "Dismiss this recruit for good. His kit is his own and leaves with him; the place he stood is free for the next hire."
-			release.pressed.connect(_on_dismiss_pressed.bind(merc_id))
-			grid.add_child(release)
-			_shop_buttons.append(release)
-	_resize_overlay(_grid_height(maxi(hires.size(), 1)), PANEL_CARDS)
-	_overlay_hint.text = "A recruit is a body for the run: it fights with the band, it costs no place in the cap, and it does not come back. Its kit is the kit it was sworn in. PAY OFF dismisses one for good."
-	_overlay.visible = true
-
-
-## Pay a recruit off from the board that sold him. The panel closes on the press:
-## the board the desk reopens is the party's own, with the man gone from it.
-func _on_dismiss_pressed(merc_id: int) -> void:
-	if director == null:
-		return
-	var result: Dictionary = director.dismiss(merc_id)
-	if not bool(result.get("ok", true)):
-		# A refusal keeps the board up and says why (a soul inside the body, a body
-		# that was never a recruit); the run's notice event says the rest.
-		_overlay_hint.text = str(result.get("message", ""))
-		return
-	close_all()
-
-
-## What a rung reads as on the card's frame: the salvage tier is a plain card, the
-## plate-and-greatsword tier is the one worth a legend's frame.
-static func _hire_rarity(rung: int) -> String:
-	if rung >= 4:
-		return Mods.RARITY_LEGENDARY
-	if rung >= 2:
-		return Mods.RARITY_EPIC
-	return Mods.RARITY_COMMON
-
-
-func _on_recruit_pressed(index: int) -> void:
-	if director == null:
-		return
-	var peer := 1
-	if world != null and world.get("controller") != null:
-		peer = int(world.controller.local_peer_id)
-	director.hire(_overlay_serial, index, peer)
-	close_all()
 
 
 func _clear_overlay() -> void:

@@ -735,6 +735,7 @@ func run() -> void:
 	actor.authoritative = true
 	scene.add_child(actor)
 	actor.configure(1,"Cover regression",Vector3(0,0,1.1))
+	actor.ability.roll_sample = func(): return 1.0
 	await drive(30)
 	check(actor.cover.try_enter(Vector3.FORWARD),"A grounded character attaches to a nearby wall")
 	await drive(30)

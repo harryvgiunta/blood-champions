@@ -8,8 +8,8 @@ const ARC_STEPS := 8  # centre, then eight left/right pairs per ring: 51 attempt
 const SLOT_GAP := 0.6
 const SKIN := 0.04
 const MAX_REACH := 10.0
-const SERVICES := [&"stash", &"recruiter", &"quartermaster", &"vendor_orla", &"vendor_brann",
-	&"vendor_vey", &"armory_book", &"roguelite_portal"]
+const SERVICES := [&"quartermaster", &"vendor_orla", &"vendor_brann",
+	&"vendor_vey", &"roguelite_portal"]
 
 
 ## `radius` and `height` are the actual resolved rank/form envelope, not a taxon
@@ -57,6 +57,7 @@ class Survey:
 	var forward: Vector3
 	var radius: float
 	var height: float
+	var reach_limit: float
 	# (world x, y, z, horizontal reservation radius). Includes fixtures with
 	# no physics and actors whose new/airborne shapes aren't at the feet yet.
 	var reserved: Array[Vector4] = []
@@ -69,6 +70,7 @@ class Survey:
 			return "No active physics world for this player."
 		radius = r
 		height = h
+		reach_limit = maxf(MAX_REACH, radius + 2.3 + float(RINGS.back()))
 		space = actor.get_world_3d().direct_space_state
 		if director.run_active:
 			stage = director.stage as RogueliteStage
@@ -147,13 +149,13 @@ class Survey:
 			reserve(node.global_position, gap)
 
 	func reserve(p: Vector3, gap: float) -> void:
-		if flat_gap(ground, p) <= MAX_REACH + radius + gap + SLOT_GAP:
+		if flat_gap(ground, p) <= reach_limit + radius + gap + SLOT_GAP:
 			reserved.append(Vector4(p.x, p.y, p.z, gap))
 
 	func search(count: int) -> Array[Vector3]:
 		for offset: float in RINGS:
 			var reach := radius + 2.3 + offset
-			if reach > MAX_REACH:
+			if reach > reach_limit:
 				break
 			for i in range(1 + 2 * ARC_STEPS):
 				var side := ceilf(float(i) * 0.5) * (1.0 if i % 2 == 1 else -1.0)

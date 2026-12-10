@@ -1,6 +1,6 @@
 # The upgrade pool — Crab Champions, re-cut for the warband
 
-The shipping catalog (`scripts/roguelite/mod_catalog.gd`) contains **191 rows**: 69 common, 3 uncommon, 3 rare, 55 epic, 37 legendary and 24 Greed. Of those, 150 can be offered automatically, ten are opt-in compacts, and 31 designs (marks and unfinished verb upgrades) are not offered. The original pool and its balance history follow the current additions below.
+The shipping catalog (`scripts/roguelite/mod_catalog.gd`) spans six grades. Ordinary rewards and shops draw only from implemented rows that fit the recipient's equipment. Opt-in Greed compacts expose both the benefit and the price. The original design and balance history follow these current rules.
 
 ## Movement and fortune
 
@@ -8,14 +8,33 @@ The shipping catalog (`scripts/roguelite/mod_catalog.gd`) contains **191 rows**:
 | --- | --- | --- |
 | Double Jump | Common / 5 | Adds one air jump per stack on top of the one every fighter starts with. Each fresh **Space** press uses the current WASD direction, or goes straight up with no direction held. Landing restores all jumps. |
 | Damage Slide | Common / 5 | Sprint into a crouch: 12 damage to each hostile the grounded slide actually contacts, once per slide. |
-| Lucky Single | Common / 5 | 8% chance of one follow-up strike on a direct hit. |
-| Lucky Pair | Uncommon / 5 | 5.5% chance of two follow-ups. |
-| Lucky Triple | Rare / 5 | 3.5% chance of three follow-ups. |
+| Lucky Single | Common / 5 | 8% chance of one full normal attack at 5× current normal speed on an eligible direct hit. |
+| Lucky Pair | Uncommon / 5 | 5.5% chance of two full normal attacks at 5× current normal speed. |
+| Lucky Triple | Rare / 5 | 3.5% chance of three full normal attacks at 5× current normal speed. |
 | Salvager's Luck | Uncommon / 10 | 5% chance of a personal card when you break a field relic. |
 | Hunter's Luck | Rare / 10 | 1% chance on a kill; 5% on a Hell Goat, Hell Beast, Gargoyle, Matriarch, elite or boss. |
 | Rich Ground | Rare / 5 | Two more safely spaced relics on future combat floors, room permitting. The party uses its strongest stack. |
 
-Lucky strikes roll highest tier first. The first successful tier wins: at most three hits, 0.12 s apart, each for 60% of the original **paid** damage, with reach and cover rechecked. They cannot chain into another volley. Collect your fortune card with **G**. It grants one legal upgrade for your current kit; it does not pay chest gold or hold a gate closed. Uncommon and Rare are available on the first island. Collector's Bounty moved to Uncommon; its ID, effect and existing stacks are unchanged.
+Lucky attacks roll highest tier first on direct contacts against surviving hostiles. The first successful tier queues one, two or three attacks; crit and weapon proc coefficient do not change these chances. Each bonus performs its full normal animation and recovery, deals full normal damage, and rolls normal abilities and on-hit effects. Collect your fortune card with **G**. It grants one legal upgrade for your current kit; it does not pay chest gold or hold a gate closed. Uncommon and Rare are available on the first island. Collector's Bounty moved to Uncommon; its ID, effect and existing stacks are unchanged.
+
+### Extra attacks
+
+Lucky Single/Pair/Triple, Double Tap, Double Nock, Hunter's Focus, Echo Cast,
+Chain Cast, Spell Siphon and Spellstorm all grant real normal attacks, not
+instant repeated damage or ghost projectiles. Melee, bow/crossbow and staff
+bonuses use live aim and the equipped weapon at exactly **5× the current normal
+attack speed, including haste**. Every bonus has its full normal damage and
+normal ability and on-hit rolls. Authored volleys and static split arrows keep
+their original attack patterns and damage shares.
+
+Bonuses can recursively earn more bonuses without a depth, generation,
+pending-count, total or per-root cap. They execute serially on the physics clock
+after full recovery, not through synchronous recursion. Chaining never
+multiplies the speed again: every bonus remains 5× normal, never 25×. Secondary
+proc and status damage does not start an attack. Stopping combat, menus, focus
+loss, gear changes, death or downing, authority or floor loss, and stagger clear
+the chain. Releasing the original held click does not prematurely release or
+cancel an already committed bonus bow.
 
 ## Greed compacts
 
@@ -30,11 +49,11 @@ Markets and shops rotate two compacts per stop, through all ten in five stops. S
 | Slow Hammer | 1.5× damage | 0.5× attack rate |
 | Glass Springs | 1.5× attack rate | 0.5× damage |
 | Miser's Tithe | +50% earned gold | Lose up to 12 gold per paid enemy hit |
-| Hollow Crown | +1 hotbar slot, up to ten | −45% maximum HP |
+| Hollow Crown | +50% attack rate | −45% maximum HP |
 | Copper Lungs | +25% movement speed | +50% incoming damage |
 | Black Contract | **None** | −50% earned gold; enemies gain 40% HP |
 
-Weapon rate is attacks per second, not duration. Taking both rate compacts leaves 0.75× damage and 0.75× rate; it does not shorten skill cooldowns. Personal earnings use the earner's rate; an unowned or shared payout uses the human party's mean. Fractional gold carries across receipts for the run. The tithe is a debit, unaffected by earn rate, and cannot overdraw the purse.
+Weapon rate is attacks per second, not duration. Taking both rate compacts leaves 0.75× damage and 0.75× rate; faster attacks give more proc rolls over the same interval. Personal earnings use the earner's rate; unowned or shared payouts use the human party's mean. Fractional gold carries across receipts for the run. The tithe cannot overdraw the purse.
 
 ## Source and original design
 
@@ -183,7 +202,7 @@ and none is hyperbolic where the downside is money or health.
 | Crab Champions | Blood Champions | Because |
 | --- | --- | --- |
 | Weapon Mods | **Shot** — the ranged hand | both hang off "the shot leaving the barrel"; ours is `ProcEngine.on_weapon_fire` |
-| Ability Mods (grenades) | **Ability** — 41 live weapon-family upgrades + 19 pending verb upgrades for throw/guard/roll/parry | a grenade is a cooldown-limited second source of damage that is not the shot; our throw on `T` with its charge budget is the same verb, and guard/roll/parry are the ability buttons a run body actually gets. These are **run upgrades**, not active skills |
+| Ability Mods (grenades) | **Ability**: weapon-family modifiers and pending verb upgrades | These upgrade the player's attack effects and kit; they do not grant another cast control. |
 | Melee Mods | **Hand** — the melee hand | same verb: swings |
 | Perks | **Perk** | body-wide passives, same layer |
 | Relics | **Relic** | one unique rule, `max_stacks` 1-2, de-weighted in the pool |
@@ -200,23 +219,11 @@ run upgrades. `scripts/roguelite/ability_index.gd` joins the two catalogs —
 kind an id is instead of treating one as the other. The ability census is
 **63 common / 51 epic / 33 legendary / 14 greed**.
 
-Our run body's whole verb set is bow draw, melee swing, block/parry, roll, step,
-throw, fireball, bandage, potion, jump. A run body is dressed with a *starter
-ability* (`run_director.gd:_dress_weapon` asks `PlayerState.build_loadout` for
-one): the fireball, a **staff-family** skill with **36 base damage per exposed
-body**, a 3 m blast, 35 stamina and no cooldown, then scaled
-by the rig's spell channel and by the pool's damage, crit and conditional rows
-(`spell_plan` is the name of that channel). Only hands that fit the staff family
-draw it; the bow and the blade do not. It is why the ability family exists beside it
-- the throw, the guard, the roll and the parry are the rest of the buttons a
-run body gets, and the verb rows upgrade those verbs. It is the player's key
-rather than the warband's: the campaign dress gives it to the body a peer is
-inside and to nobody else, because the AI already casts from its own kit and a
-squadmate with a free three-metre blast changes fights nobody asked to change.
+The run reads the main weapon's class and family and the fitted offhand when dealing a reward. A main-hand swing or shot can turn into a learned weapon technique; a staff always fires its starter and can add spell layers. An offhand weapon deals its own hits. Learned shield techniques instead roll on successful shield blocks. See [the run guide](run.md#abilities) for ranks and triggers.
 
-Stamina-priced skills can be used again as soon as the action finishes. Cost
-discounts share a diminishing-returns curve and round up to whole stamina.
-Generic skill power does not increase ordinary arrows.
+Automatic skills have no separate stamina price. A shield still pays its normal block cost.
+Enemy actions retain their authored stamina costs. Generic skill power does not
+increase ordinary arrows.
 `tools/skill_curve_probe.gd` exercises one real activation of each sampled
 skill with neutral, mid-run and deep-build gear. Its per-target numbers exclude
 extra blast victims, missed shots and proc chains.
@@ -324,44 +331,40 @@ acquisition model and ours is currently nothing.
 
 ### The chest surfaces
 
-The source's surfaces table is the model: a chest is a **category** first and a
-rarity second. Ours is ten surfaces and three tiers, and every surface can be any
-tier - the pair is what a gate promises, so three doors are three different
-rewards at three prices.
+A typed chest promises **both a category and a tier**, for the recipient's
+current equipment. Card chests use the five standard grades; Ability and Gear
+chests use Common, Epic and Legendary. The boss-only Key chest is Legendary.
 
-| Surface | Reads | common | epic | legendary | Pays |
-| --- | --- | ---: | ---: | ---: | --- |
-| Weapons | rows tagged with a weapon family (bow, staff, sword, two_hand, dagger, shield, melee, ranged) | 12 | 15 | 7 | cards |
-| Damage | the damage keys: `damage_mult`, `melee_damage_mult`, `flat_damage`, the conditional and counter multipliers, the splashes and the bursts | 14 | 13 | 5 | cards |
-| Health | max HP, heals, lifesteal, regen, damage taken, dodge, block | 9 | 3 | 1 | cards |
-| Stamina | skill stamina costs and recasts, the guard's price, the roll's charges, the throw's kit, movement | 7 | 2 | 6 | cards |
-| Speed | the body's own travel: the walk's scale, the roll's distance, speed and charges, the side step's travel, speed and recovery, the sprint slide's speed and length | 5 | 4 | 4 | cards |
-| Luck | luck, drops, chests, shop and gold | 5 | 4 | 6 | cards |
-| Critical | crit chance, crit multiplier, mega crit, crit bursts | 3 | 3 | 0 | cards |
-| Ability | the ability family: the throw/roll/guard/parry kit and the weapon kit | 16 | 15 | 10 | cards |
-| Attack | the shot and hand families, shot shape, swings, on-hit procs and the marks they leave | 22 | 16 | 12 | cards |
-| Key | no rows | — | — | — | 1 / 2 / 3 keys |
-| Gear | no rows | — | — | — | 1 / 2 / 3 armour pieces |
+| Surface | Benefits | Pays |
+| --- | --- | --- |
+| Weapons | upgrades for a particular weapon class or family | upgrade cards |
+| Damage | outgoing damage, conditional power, splashes and bursts | upgrade cards |
+| Health | maximum HP, healing, lifesteal, regeneration, mitigation, dodge and block | upgrade cards |
+| Stamina | actual stamina savings or refunds; no implemented rows currently qualify | no current promises |
+| Speed | movement, jumps, rolls, steps and slides | upgrade cards |
+| Luck | reward chances, chests, shops, gold and lucky follow-up hits | upgrade cards |
+| Critical | improved critical chance, multipliers and bursts | upgrade cards |
+| Ability | compatible automatic attack techniques and spell ranks | skills, not upgrade cards |
+| Attack | shot and hand upgrades, attack rate, projectile shape, cleave, attack procs and marks | upgrade cards |
+| Key | no upgrade rows; not a gate choice | 3 armory keys per player when the shared boss chest opens |
+| Gear | no upgrade rows | 1 / 2 / 3 armour pieces |
 
-The counts are the **ready** rows on each shelf (a pending row is never offered),
-and a surface is promised at a tier only when its shelf holds a whole hand there
-(`Mods.SURFACE_MIN_ROWS`, 3): Health never promises a legendary and Critical
-never promises one, because it cannot pay it. That is also why the counts climb as
-phases 4 and 5 land: a surface grows its own shelf, with no table to edit.
+Only ready rows that fit the recipient and remain below their caps are eligible.
+A card surface is promised only where every recipient can fill three choices.
+If equipment or available stacks change afterward, it offers fewer choices, or
+none: it never fills an empty slot with another category or tier.
 
-A row belongs to **every** surface it acts on, so Glass Cannon is a Damage chest's
-and a Health chest's, a staff row is a Weapons and an Ability chest's, and a
-claw's bleed is an Attack chest's. A surface reads one of three things: a family
-(`attack` = shot + hand, `ability` = ability), a tag (a weapon family), or a key
-it writes (`CHEST_KEYS`, `CHEST_PREFIX_KEYS`). The tables live at the top of
-`mod_catalog.gd` and the index is built once, with the catalog.
+Real benefits may overlap: Damage Slide belongs to Damage and Speed; a staff's
+spell-power upgrade belongs to Weapons and Damage. Drawbacks do not qualify:
+Heavy Robes is not Speed, Anti Crit is not Critical, and Glass Cannon is not
+Health. Projectile drop means gravity, not loot luck. Automatic player spells
+do not spend stamina, so spell power, recasts and blast size are not Stamina.
 
 **Speed** is the only shelf whose whole content is a verb rather than a stat:
 `move_mult` is the walk, `roll_distance` / `roll_speed` / `roll_charges` / `roll_regen`
 the roll, `step_distance` / `step_speed` / `step_recovery` the grounded side step,
-`slide_speed` / `slide_duration` the sprint slide. Its cards are `Perk` rows and it shares them with two older surfaces
-- Speed Demon was a Stamina card and Ring Of Swiftness a Legendary Relic - because
-a row is on every surface it acts on. The metres they buy, measured off the three
+`slide_speed` / `slide_duration` the sprint slide. Speed Demon and Ring Of
+Swiftness belong here, not to Stamina. The metres they buy, measured off the three
 state machines at 60 Hz on an island floor:
 
 | Card | Effect | Measured |
@@ -557,7 +560,7 @@ they sit in Ability.
 | **Arc Split** | `split_shot` | 6 | PINNED ROW. Every shot looses +1 shaft in a tight fan; the first is whole, each extra pays 85%. | `split_shots +1` | Firepower (L) |
 | **Splash Damage** | `splash_shot` | 3 | What the point does not open, the pressure does: +40% of the blow in a 2.5 m spill. | `splash_frac +0.40, splash_radius 2.5` | Splash Damage (L) |
 | **Spike Strike** | `spike_strike` | 3 | The ground answers the arrow: thorns erupt under the body for 70% weapon damage in 3 m. | `spike_chance cap .70 half 4` | Spike Strike (L) |
-| **Double Tap** | `double_tap` | 3 | Chance a landed blow is booked twice: the whole hit again, procs and all. | `double_chance cap .70 half 4` | Double Tap (L) |
+| **Double Tap** | `double_tap` | 3 | A landed arrow can queue a full normal attack at 5× current normal speed, with normal ability and on-hit rolls and unrestricted bonus chains. | `double_chance cap .70 half 4` | Double Tap (L) |
 
 ### Hand · common (6)
 
@@ -626,20 +629,7 @@ they sit in Ability.
 
 ### Ability weapon · what the ability pass added
 
-The verb tables above are 19 of the ability family's 61 rows. The other 42
-upgrade the **active skills**, not the run's own buttons: same family, same tier
-ladder, same surfaces, but each carries `tags` rather than a `verb`, and the
-engine scopes it by that tag (`ProcEngine.row_matches`) so a bow row never reaches
-a staff cast. `any` reaches every family, `ranged` is bow and staff, `melee` is
-sword, two-hand, dagger, shield and unarmed. Every key but one is read through
-`RunPlayer`'s ability accessors over `ProcEngine.stat_for(family, key)`, and none
-of them is in `MAX_KEYS`, so a stack sums. The exception is Heavy Robes'
-`melee_damage_mult`: that is the hand's own key, aggregated by `ProcEngine.stat()`
-for every row in the pool, so a staff body pays the penalty with the blade
-whatever its hands fit - which is the trade the row's text names.
-
-All 41 are live: the `ready: false` gate is the verb rows and the mark rows, not
-this half. They were authored against the active-skill catalog
+Ability modifiers can change an automatic technique or its weapon, subject to the row's explicit class and family restrictions. Heavy Robes, for example, increase spell power and reduce movement speed. These rows are separate from the automatic abilities themselves
 ([`run.md`](run.md#the-52-active-abilities)) rather than the wiki crossing, so
 their last column is the tag and not a source row. Four of the keys are chance
 keys with a flat cap rather than a hyperbolic curve - `bleed_chance` .50,
@@ -653,19 +643,15 @@ all four at their caps reads 0.31 and never 0.40.
 
 | Upgrade | `id` | Max | Per stack | Writes | Tag |
 | --- | --- | ---: | --- | --- | --- |
-| **Echo Cast** | `echo_cast` | 4 | A cast sometimes repeats itself: a chance for any ability to activate a second time. | `ability_recast_chance cap .40 half 4` | `any` |
-| **Quickening** | `quickening` | 5 | About 6% lower skill stamina cost with one copy. | `ability_stamina_mult -0.07` | `any` |
+| **Echo Cast** | `echo_cast` | 4 | Once per accepted damaging skill, a chance to queue a full normal attack at 5× normal speed, with normal ability/proc rolls and unrestricted chains. Wards do not roll. | `ability_recast_chance cap .40 half 4` | `any` |
 | **Focused Force** | `focused_force` | 6 | +10% ability damage. | `ability_damage_mult +0.10` | `any` |
-| **Light Hands** | `light_hands` | 4 | About 8% lower skill stamina cost with one copy; 20% with four alone. | `ability_stamina_mult -0.10` | `any` |
 | **Broad Arc** | `broad_arc` | 3 | A melee ability reaches one more body. | `ability_cleave +1` | `melee` |
 | **Bloodletting** | `bloodletting` | 5 | Melee hits have a chance to open a bleed. | `bleed_chance +0.05 (cap .50)` | `melee` |
-| **Duelist's Grace** | `duelists_grace` | 4 | About 5% lower sword skill stamina cost with one copy. | `ability_stamina_mult -0.06` | `sword` |
 | **Serrated Edge** | `serrated_edge` | 4 | Sword hits have a chance to bleed. | `bleed_chance +0.05 (cap .50)` | `sword` |
 | **Opening Vein** | `opening_vein` | 4 | Dagger hits have a chance to bleed. | `bleed_chance +0.05 (cap .50)` | `dagger` |
-| **Quick Hands** | `quick_hands` | 4 | About 6% lower dagger skill stamina cost with one copy. | `ability_stamina_mult -0.07` | `dagger` |
 | **Arcane Focus** | `arcane_focus` | 6 | +10% spell damage. | `spell_damage_mult +0.10` | `staff` |
 | **Guardian's Instinct** | `guardians_instinct` | 5 | A shield blocks attacks even when not raised, up to 75%. | `passive_block_chance +0.05 (cap .75)` | `shield` |
-| **Double Nock** | `double_nock` | 4 | A chance to loose an extra arrow on the draw. | `extra_arrow_chance +0.10 (cap .55)` | `bow` |
+| **Double Nock** | `double_nock` | 4 | Once per draw or bow skill, a chance to queue a full normal attack at 5× normal speed, with normal ability/proc rolls and unrestricted chains. | `extra_arrow_chance +0.10 (cap .55)` | `bow` |
 | **Quick Draw** | `quick_draw` | 5 | Bow draw time 10% shorter a stack. | `bow_draw_mult +0.10` | `bow` |
 | **Piercing Points** | `piercing_points` | 3 | Bow shots pass through one more body. | `ability_pierce +1` | `bow` |
 | **Long Flight** | `long_flight` | 3 | Ranged projectiles fly 15% faster. | `ability_speed_mult +0.15` | `ranged` |
@@ -678,8 +664,8 @@ all four at their caps reads 0.31 and never 0.40.
 | **Cleaving Steel** | `cleaving_steel` | 2 | A melee ability reaches one more body a stack. | `ability_cleave +1` | `sword` |
 | **Heavy Arc** | `heavy_arc` | 2 | A two-hand ability reaches one more body a stack. | `ability_cleave +1` | `two_hand` |
 | **Momentum** | `momentum` | 4 | +18% two-hand ability damage. | `ability_damage_mult +0.18` | `two_hand` |
-| **Heavy Robes** | `heavy_robes` | 3 | The robe is a trade: -25% melee damage, +10% spell damage. | `melee_damage_mult -0.25, spell_damage_mult +0.10` | `staff` |
-| **Spell Siphon** | `spell_siphon` | 3 | Staff casts have a chance to repeat. | `ability_recast_chance cap .40 half 4` | `staff` |
+| **Heavy Robes** | `heavy_robes` | 3 | +10% spell damage, but 8% less movement speed per robe. | `move_mult -0.08, spell_damage_mult +0.10` | `staff` |
+| **Spell Siphon** | `spell_siphon` | 3 | A staff attack can queue a full normal cast at 5× normal speed, with normal ability/proc rolls and unrestricted chains. | `ability_recast_chance cap .40 half 4` | `staff` |
 | **Piercing Hex** | `piercing_hex` | 3 | Spells pierce one more body. | `ability_pierce +1` | `staff` |
 | **Ember Spread** | `ember_spread` | 4 | Spell blasts are 0.35 m wider a stack. | `ability_radius +0.35` | `staff` |
 | **Bulwark** | `bulwark` | 4 | A stronger passive block chance, still capped at 75%. | `passive_block_chance +0.05 (cap .75)` | `shield` |
@@ -695,16 +681,14 @@ all four at their caps reads 0.31 and never 0.40.
 | Upgrade | `id` | Max | Per stack | Writes | Tag |
 | --- | --- | ---: | --- | --- | --- |
 | **Overcharge** | `overcharge` | 3 | +30% ability damage. | `ability_damage_mult +0.30` | `any` |
-| **Chain Cast** | `chain_cast` | 4 | A much greater chance for an ability to activate twice. | `ability_recast_chance cap .40 half 4` | `any` |
-| **Battle Trance** | `battle_trance` | 3 | About 9% lower skill stamina cost with one copy. | `ability_stamina_mult -0.12` | `any` |
-| **Widened Bar** | `widened_bar` | 5 | One more skill key for this run, up to ten. The key waits empty until a skill is put on it. | `hotbar_slots +1 (ceiling 5) ` | `any` |
+| **Chain Cast** | `chain_cast` | 4 | Adds to Echo Cast's shared chance of a full normal attack at 5× normal speed, with normal ability/proc rolls and unrestricted chains. | `ability_recast_chance cap .40 half 4` | `any` |
 | **Arcane Surge** | `arcane_surge` | 4 | +22% spell damage. | `spell_damage_mult +0.22` | `staff` |
 | **Shield Wall** | `shield_wall` | 3 | A large passive block chance, capped at 75%. | `passive_block_chance +0.05 (cap .75)` | `shield` |
 | **Whirlwind Edge** | `whirlwind_edge` | 3 | A large chance for a two-hand hit to whirlwind. | `whirlwind_chance +0.05 (cap .35)` | `two_hand` |
 | **Magical Nock** | `magical_nock` | 1 | Arrows nock themselves: no reach for the quiver, no re-nock. The string still has to be drawn. | `bow_no_nock 1` | `bow` |
 | **Bloodstorm** | `bloodstorm` | 3 | Melee hits bleed and can whirlwind in the same breath. | `bleed_chance +0.05 (cap .50), whirlwind_chance +0.05 (cap .35)` | `melee` |
-| **Spellstorm** | `spellstorm` | 2 | Staff casts repeat and hit 15% harder. | `ability_recast_chance cap .40 half 4, spell_damage_mult +0.15` | `staff` |
-| **Hunter's Focus** | `hunters_focus` | 2 | An extra arrow and a chance for one more. | `arrow_split +1, extra_arrow_chance +0.10 (cap .55)` | `bow` |
+| **Spellstorm** | `spellstorm` | 2 | More spell power and a chance for a full normal cast at 5× normal speed, with normal ability/proc rolls and unrestricted chains. | `ability_recast_chance cap .40 half 4, spell_damage_mult +0.15` | `staff` |
+| **Hunter's Focus** | `hunters_focus` | 2 | Static split shafts and a chance for a full normal attack at 5× normal speed, with normal ability/proc rolls and unrestricted chains. | `arrow_split +1, extra_arrow_chance +0.10 (cap .55)` | `bow` |
 
 ### Perk · common (22)
 
@@ -783,7 +767,7 @@ all four at their caps reads 0.31 and never 0.40.
 | **Slippery Slope** | `slippery_slope` | 3 | Mechanism live, not pinned. +100% gold, but you bleed 2% of your max HP a second while standing still in a live wave. | `currency_mult +1.00, standing_drain +0.02` | Slippery Slope (G) |
 | **Hoarder** | `hoarder` | 2 | An extra chest every island, but the reward chest lays out two cards from now on. | `extra_chest_islands 1, chest_offers -1` | Hoarder (G) |
 | **Bloodthirst** | `bloodthirst` | 2 | HOUSE ROW. No more breathing between islands: passive heals stop and +300% melee lifesteal replaces them. | `melee_lifesteal +3.00, blocks_passive_healing` | — (house) |
-| **Cursed Arsenal** | `cursed_arsenal` | 2 | HOUSE ROW. The hands lock for the run: +150% weapon damage and +50% proc coefficient on what you hold. | `damage_mult +1.50, proc_coeff_mult +0.50, hands_locked` | — (house) |
+| **Cursed Arsenal** | `cursed_arsenal` | 2 | +150% weapon damage and +50% proc coefficient, at the cost of 30% maximum HP. | `damage_mult +1.50, proc_coeff_mult +0.50, max_hp_mult -0.30` | — (house) |
 
 ### Relic · common (2)
 
@@ -962,8 +946,7 @@ the real cost of a pool this size; the alternative is a pool of forty rows.
 Four things in the pool's `Writes` column are not keys, and are called out so
 nobody adds them to `stats()`: `hop_scale` is a multiplier the effect itself
 carries, like the arc's 1.4 and the nova's 0.55, and it lives as
-`ProcEngine.HOP_SCALE`; `hands_locked` and `blocks_passive_healing` are the two
-existing flags read by `run_player`; `(melee)` on the three edge rows is a
+`ProcEngine.HOP_SCALE`; `blocks_passive_healing` is a flag read by `run_player`; `(melee)` on the three edge rows is a
 `scope: "melee"` field on the row, not part of the key name, so the row applies
 from a swing and never from a shaft; and a row whose target count grows with its
 own stacks (`chain_lightning`) reads `stacks_of` rather than a stat, exactly as it
@@ -987,7 +970,7 @@ the stall, the weld and the hoard all call `Mods.roll_shelf`. The totem calls
 # a promise: rolled once, dealt as written, never re-weighted
 Mods.roll_promise(rng, island, luck, hands, elite, taken)  # {surface, tier}
 Mods.keeps_promise(promise, hands)      # every body can lay out a whole hand
-Mods.deal(rng, promise, count, exclude, carrier_tags)     # the cards, topped up
+Mods.deal(rng, promise, count, exclude, carrier_tags)     # only that category and tier
 
 # an unpromised shelf: the island's ladder picks the tier
 Mods.roll_shelf(rng, source, island, count, luck, exclude, carrier_tags)
@@ -1001,9 +984,9 @@ Mods.stall_price(tier, level)                      # 22 + 5 x level + the surcha
 
 | Chest | Offer count | Ladder | Price |
 | --- | ---: | --- | --- |
-| A gate's chest (any surface) | 3 cards, ±`chest_offers` | the one tier on the label, and nothing else | 38 / 64 / 90 by tier, + 10 an island |
+| A gate's card chest | 3 cards, ±`chest_offers` | the one tier on the label, and nothing else | 38 / 64 / 90 by tier, + 10 an island |
 | Call it at a shop stop | the same, rolled from the route | the same | the same |
-| A Key chest | 1 / 2 / 3 keys | any tier | 38 / 64 / 90 |
+| Boss Key chest (one per party) | 3 keys per player | legendary | 90 + 10 an island |
 | A Gear chest | 1 / 2 / 3 pieces, set floor +0 / +1 / +2 | any tier | 38 / 64 / 90 |
 | A cache (mini, buried, bonus, Rare Treasure) | 1 mod, +`chest_mods` | `SOURCE_CACHE`: the whole ladder | 24 + 10 an island |
 | Warden's Hoard | 2 mods | epic floor, **one legendary** | 60 + 10 an island |
@@ -1019,7 +1002,8 @@ Four consequences worth stating, because they are the design:
 2. **The chest never lies.** The gate names a surface and a tier, the lid glows
    that tier, and the cards are exactly that pair: one rarity, one category, one
    pick per peer. A surface that cannot fill a hand at that tier is not promised
-   at all.
+   at all. A later equipment change or depleted pool can shorten the hand;
+   unrelated filler never replaces the promise.
 3. **Greed is opt-in and already is.** The totem stands on waves 1, 2, 4, 5, 7
    and 8 — not on the shop level at 9, where the shop is the point, and not
    beside a boss at 10. The condition is `not boss_level and wave % 3 != 0`, and
@@ -1136,7 +1120,9 @@ unit assertion.
 wiki's own `Buff scaling / Debuff scaling`. `Effect` is the row's first line that
 carries a number, skipping the wiki's meta bullets ("Does not scale linearly",
 "Item requires to be unlocked with the key totem"), and is otherwise verbatim —
-including the `(?)` placeholders the wiki never filled in.
+including the `(?)` placeholders the wiki never filled in. Double Tap's effect
+is updated to the current warband extra-attack rule rather than its source's
+obsolete instant double-damage rule.
 
 | Upgrade | Rarity | Group | Wt | Adds | Effect |
 | --- | --- | --- | ---: | --- | --- |
@@ -1224,7 +1210,7 @@ including the `(?)` placeholders the wiki never filled in.
 | Poison Storm | legendary | Elemental | 1 | linear | Poison storms deal 160 damage and apply 400 poison stacks over a 400 second period |
 | Poison Strike | legendary | Elemental | 1 | linear | Poison strikes deal 500 damage and apply 250 poison stacks |
 | Dice Shot | legendary | Luck | 1 | linear | Square shot formation is a 3x3 of bullets, for a total of 9 bullets |
-| Double Tap | legendary | Luck | 1 | hyperbolic | Chance for shots to deal damage twice |
+| Double Tap | legendary | Luck | 1 | hyperbolic | Warband: chance for a full normal attack at 5× current normal speed, with normal ability/proc rolls and unrestricted chains |
 | Split Shot | legendary | Luck | 1 | hyperbolic | Shots split into 4 shots midair when proc'd |
 | Square Shot | legendary | Luck | 1 | hyperbolic | Square shot formation is a 3x3 of bullets, for a total of 9 bullets |
 | Firepower | legendary | Skill | 1 | linear | Fire 1 extra shots with increased spread |

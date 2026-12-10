@@ -1,8 +1,7 @@
 """Author the warband's individual faces, hair and tintable colour surfaces.
 
-The warband fields up to eight bodies on one skeleton, so until now the only thing
-that told two mercenaries apart was the gear in their hands.  This tool makes the
-band a band:
+Player characters share a skeleton. These faces, hair meshes and color surfaces
+give each character a stable appearance independent of their equipment:
 
     assets/characters/warband/ironwood_faces.glb      8 faces (head, brows, eyes)
     assets/characters/warband/ironwood_hair.glb       7 cuts + 4 beards fitted to 8 faces
@@ -386,7 +385,7 @@ BEARD_STYLES = [{"name": name} for name in ("None", "Moustache", "Stubble", "Chi
 ## eight shirts and eight pairs of shorts instead of eight men in one colour.
 ##
 ## Index 0 of the three cloth/skin palettes is the *measured base* of the shipped
-## texture, written by the tool below, so an untinted mercenary looks exactly as he
+## texture, written by the tool below, so an untinted player looks exactly as he
 ## shipped; the other seven are the variation.
 TONES = {
     "skin": ["#eec3a2", "#f2d8c6", "#e2bb9c", "#d9ab84", "#c6956c", "#a97446",
@@ -414,7 +413,7 @@ def veiled(rgb_u8: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     base = np.maximum(linear[bright].mean(axis=0), 1e-4)
     detail = np.clip(linear / base, 0.0, 1.0)
     # The paint's own blush and lip red are kept only partly: a deep-skinned
-    # mercenary with the pale character's pink cheeks reads as sunburn, while the
+    # character with the pale character's pink cheeks reads as sunburn, while the
     # structure that makes the face a face - lips, nose, knuckles, nails - is in
     # the luminance and survives untouched.
     return linear_to_srgb(detail * 0.45 + (detail @ LUMA)[:, :, None] * 0.55), base

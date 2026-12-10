@@ -6,8 +6,9 @@ const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const ProcEngineScript = preload("res://scripts/roguelite/proc_engine.gd")
 const RunPlayerScript = preload("res://scripts/roguelite/run_player.gd")
 const SpellProjectile = preload("res://scripts/spell_projectile.gd")
-const AbilityRunner = preload("res://scripts/ability_runner.gd")
 const State = preload("res://scripts/player_state.gd")
+const Body = preload("res://scripts/warband/warband_body.gd")
+const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
 
 var checks := 0
 var failures := 0
@@ -17,33 +18,12 @@ class DummyTarget extends StaticBody3D:
 	var alive := true
 
 
-class BlockRig extends RefCounted:
-	var shield_equipped := true
-	var weapon := "bow"
-	var staff_active := false
-	var run_rate_scale := 1.0
-	var run_compact_rate := 1.0
-	var bow_draw_scale := 1.0
-	var bow_no_nock := false
-	var ability_extra_slots := 0
-
-	func swing_weapon_class(hand: String) -> String:
-		return "dagger" if hand == "left" else "sword"
-
-
-class BlockCombat extends RefCounted:
-	var blocking := false
-
-
-class BlockBody extends Node:
-	var rig = BlockRig.new()
-	var combat = BlockCombat.new()
-	var ability
-	var max_health := 100.0
-	var health := 100.0
-	var roguelite
-	var roguelite_hold_downed := false
-	var alive := true
+func carrier(item: String, off := "") -> Body:
+	var actor := Body.new()
+	actor.authoritative = true
+	root.add_child(actor)
+	actor.rig.apply_loadout(State.build_loadout(item, off, {}))
+	return actor
 
 
 func check(condition: bool, message: String) -> void:
@@ -69,16 +49,15 @@ func _run() -> void:
 	_check_cue_scope()
 	await _check_spell_bounce()
 	_check_passive_block()
-	_check_recast_token()
 	print("ABILITY_UPGRADES_REGRESSION checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)
 
 
 func _check_starters() -> void:
-	check(AbilityRules.STARTER_BY_FAMILY.size() == 8,
-		"eight families carry a free starter")
-	# The original two choices are shared by a family. The third belongs to
-	# the actual implement: a crossbow must not inherit a wood bow's pinions.
+	var actor := Body.new()
+	root.add_child(actor)
+	var run := RunPlayerScript.new()
+	run.bind(actor, null, 1, 1, "bow_short")
 	var disciplines := {}
 	for weapon in RunPlayerScript.Weapons.all_ids():
 		var item: Dictionary = State.ITEMS[weapon]
@@ -88,51 +67,45 @@ func _check_starters() -> void:
 			"%s offers a distinct default, alternate and discipline" % weapon)
 		if options.size() != 3: continue
 		disciplines[options[2]] = true
-		for i in range(1, options.size()):
-			var chosen := {}
-			chosen[family] = options[i]
-			var grants := AbilityRules.starter_ids_for_gear(item, {}, chosen)
-			check(grants == [options[i], "focus"] and AbilityRules.fits_gear(AbilityRules.by_id(options[i]), item, {})
-				and not AbilityRules.is_unlockable(options[i]), "%s replaces just its family starter with %s" % [weapon, options[i]])
-	for item in [State.ITEMS.bow_short, State.ITEMS.javelin_iron, State.ITEMS.club_makeshift, State.ITEMS.sword_arming]:
-		var family := AbilityRules.starter_family_for_item(item)
+		run.set_weapon(weapon)
+		actor.rig.apply_loadout(State.build_loadout(weapon, "", {}))
+		for choice in options:
+			actor.rig.starter_choices = {family: choice}
+			check(AbilityRules.primary_starter(actor.rig) == choice and run.ability_level(choice) == 1,
+				"%s carries %s at rank one" % [weapon, choice])
+	for weapon in ["bow_short", "javelin_iron", "club_makeshift", "sword_arming"]:
+		var item: Dictionary = State.ITEMS[weapon]
 		var own := AbilityRules.starter_options_for_item(item)
+		actor.rig.apply_loadout(State.build_loadout(weapon, "", {}))
 		for other in disciplines:
 			if own.has(other): continue
-			var wrong := {}
-			wrong[family] = other
-			check(not AbilityRules.is_valid_item_starter(item, other) and AbilityRules.starter_ids_for_gear(item, {}, wrong) == [own[0], "focus"],
-				"a stale %s does not change %s's default technique" % [other, item.name])
-	check(AbilityRules.unlockable_ids().size() == 28,
-		"the 28 purchased skills are unchanged")
-	for family in AbilityRules.STARTER_BY_FAMILY:
-		var id := str(AbilityRules.STARTER_BY_FAMILY[family])
-		check(AbilityRules.is_automatic(id) and AbilityRules.is_starter(id),
-			"%s is automatic and is a starter" % id)
-		check(not AbilityRules.unlockable_ids().has(id),
-			"%s is never sold" % id)
-	var bow := AbilityRules.starter_ids_for_gear(State.ITEMS["bow_short"], {})
-	check(bow == ["snap_shot", "focus"],
-		"a bow gets Snap Shot and Focus (%s)" % str(bow))
-	var great := AbilityRules.starter_ids_for_gear(State.ITEMS["sword_great"], {})
-	check(great == ["heavy_swing", "focus"],
-		"a greatsword gets only the two-hand starter (%s)" % str(great))
-	var board := AbilityRules.starter_ids_for_gear(State.ITEMS["sword_short"],
-		State.ITEMS["shield_kite"])
-	check(board == ["quick_cut", "shield_shove", "focus"],
-		"sword and board gets both family starters (%s)" % str(board))
-	var bare := AbilityRules.starter_ids_for_gear({}, {})
-	check(bare == ["charge", "focus"], "empty hands get Charge and Focus (%s)" % str(bare))
-	check(AbilityRules.starter_ids_for_gear(State.ITEMS["staff_fire"], {})
-		== ["fireball", "focus"], "a staff gets Fireball and Focus")
+			actor.rig.starter_choices = {AbilityRules.starter_family_for_item(item): other}
+			check(AbilityRules.primary_starter(actor.rig) == own[0], "a stale %s does not change %s" % [other, weapon])
+	actor.rig.apply_loadout(State.build_loadout("sword_short", "shield_kite", {}))
+	run.set_weapon("sword_short")
+	check(AbilityRules.primary_starter(actor.rig) == "quick_cut" and run.ability_level("quick_cut") == 1,
+		"the sword keeps its starter with a shield equipped")
+	check(AbilityRules.starter_options_for_item(State.ITEMS.shield_kite).is_empty(), "a shield offers no starter lessons")
+	for id in ["shield_shove", "rim_hook", "tidegate"]:
+		check(run.ability_level(id) == 0 and run.gain_ability(id) and run.ability_level(id) == 1,
+			"%s must be earned even with a shield equipped" % id)
+	check(run.gain_ability("shield_bash") and not run.gain_ability("barrage"),
+		"only a technique the hands can perform may be earned")
+	for level in range(2, AbilityRules.MAX_PROC_LEVEL + 1):
+		check(run.gain_ability("shield_bash") and run.ability_level("shield_bash") == level
+			and AbilityRules.proc_power("shield_bash", level) > AbilityRules.proc_power("shield_bash", level - 1)
+			and AbilityRules.proc_chance("shield_bash", level) > AbilityRules.proc_chance("shield_bash", level - 1),
+			"rank %d increases the shield proc's chance and power" % level)
+	check(not run.gain_ability("shield_bash"), "the cap refuses a further rank")
+	run.unbind()
+	run.free()
+	actor.free()
 
 
 func _check_catalog() -> void:
-	var ability_rows := 0
 	for row in Mods.all():
 		if str(row.family) != Mods.FAMILY_ABILITY:
 			continue
-		ability_rows += 1
 		var id := str(row.id)
 		var tags := Mods.tags_of(id)
 		var verb := Mods.verb_of(id)
@@ -140,7 +113,6 @@ func _check_catalog() -> void:
 			"%s is categorized as a verb or a family" % id)
 		check(bool(row.get("ready", true)) == (not tags.is_empty()),
 			"%s is live when it is a family row" % id)
-	check(ability_rows == 61, "61 ability rows: 19 verbs + 42 family (%d)" % ability_rows)
 	check(Mods.tags_of("echo_cast") == ["any"], "Echo Cast is any-family")
 	check(Mods.tags_of("spiral_shot") == ["bow"], "Spiral Shot is bow-only")
 	check(Mods.verb_of("fleet_roll") == "roll", "Fleet Roll is a roll verb")
@@ -156,7 +128,6 @@ func _check_catalog() -> void:
 func _check_tagged_stats() -> void:
 	var engine = ProcEngineScript.new(77, 1)
 	engine.add_mod("echo_cast", 2)
-	engine.add_mod("duelists_grace", 2)
 	engine.add_mod("serrated_edge", 2)
 	engine.add_mod("ricochet_rounds", 1)
 	engine.add_mod("guardians_instinct", 3)
@@ -164,10 +135,6 @@ func _check_tagged_stats() -> void:
 		"Echo Cast reaches a bow")
 	check(engine.stat_for("staff", "ability_recast_chance") > 0.0,
 		"and a staff")
-	check(engine.stat_for("sword", "ability_stamina_mult") < 0.0,
-		"Duelist's Grace discounts sword skills")
-	check(is_zero_approx(engine.stat_for("bow", "ability_stamina_mult")),
-		"but not a bow")
 	check(engine.stat_for("sword", "bleed_chance") > 0.0,
 		"Serrated Edge reaches a sword")
 	check(is_zero_approx(engine.stat_for("bow", "bleed_chance")),
@@ -177,8 +144,7 @@ func _check_tagged_stats() -> void:
 	check(is_zero_approx(engine.stat_for("sword", "projectile_bounce")),
 		"not a sword")
 	engine.add_mod("heavy_robes", 1)
-	check(absf(engine.stat("melee_damage_mult") + 0.25) < 0.001,
-		"Heavy Robes pays 25% melee")
+	check(is_equal_approx(engine.stat("move_mult"), -0.08), "Heavy Robes trades movement for spell power")
 	check(is_equal_approx(engine.stat_for("staff", "spell_damage_mult"), 1.0 / 11.0),
 		"the robe's 10 spell power points give a bounded spell bonus")
 	check(engine.stat_for("shield", "passive_block_chance") > 0.0,
@@ -227,22 +193,20 @@ func _check_melee_requests() -> void:
 
 func _check_run_plans() -> void:
 	var caster = RunPlayerScript.new()
-	caster.bind(null, null, 1, -1, "bow_twig", "hatchet_makeshift")
+	var actor := carrier("bow_twig")
+	caster.bind(actor, null, 1, 1, "bow_twig")
 	for id in ["focused_force", "focused_force", "focused_force",
-			"quickening", "quickening", "split_fletching", "split_fletching",
+			"split_fletching", "split_fletching",
 			"bouncing_arrows", "bouncing_arrows", "spiral_shot",
 			"double_nock", "double_nock", "double_nock", "double_nock",
-			"quick_draw", "quick_draw", "arcane_focus", "arcane_focus",
+			"quick_draw", "quick_draw",
 			"ricochet_rounds", "magical_nock"]:
 		caster.engine.add_mod(id, 1)
 	check(caster.ability_damage_multiplier("bow") > 1.0,
 		"Focused Force raises bow ability damage")
-	check(caster.ability_stamina_scale("bow") < 1.0,
-		"Quickening reduces the stamina price of the shot")
 	check(caster.ability_arrow_split("bow") == 2,
 		"Split Fletching adds two shafts")
-	check(caster.ability_bounces("bow") == 2,
-		"two bow stacks and a ranged stack share the hop budget")
+	check(caster.ability_bounces("bow") == 3, "two bow stacks and a projectile stack buy three hops")
 	check(caster.ability_spiral("bow"), "Spiral Shot marks the arrow")
 	check(caster.bow_draw_scale() > 1.0, "Quick Draw shortens the draw")
 	check(caster.bow_no_nock(), "Magical Nock reaches the run's bow as the no-nock flag")
@@ -252,21 +216,29 @@ func _check_run_plans() -> void:
 	check(int(plan.get("shots", 1)) >= 3,
 		"the fire plan counts them (%d)" % int(plan.get("shots", 1)))
 	check(bool(plan.get("spiral", false)), "the fire plan carries the spiral")
-	check(int(plan.get("ricochet", 0)) == int(caster.active_profile().get("ricochet", 0)) + 2,
+	check(int(plan.get("ricochet", 0)) == int(caster.active_profile().get("ricochet", 0)) + 3,
 		"the fire plan adds the family hops once")
-	var spell: Dictionary = caster.spell_plan(20.0, "staff")
+	var staff := carrier("staff_fire")
+	var mage := RunPlayerScript.new()
+	mage.bind(staff, null, 2, 2, "staff_fire")
+	check(mage.engine.add_mod("arcane_focus", 2) and mage.engine.add_mod("ricochet_rounds"), "the staff can earn both upgrades")
+	var spell: Dictionary = mage.spell_plan(20.0, "staff")
 	check(float(spell.get("damage", 0.0)) > 20.0,
 		"Arcane Focus raises spell damage (%.1f)" % float(spell.get("damage", 0.0)))
 	check(int(spell.get("bounces", 0)) >= 1,
 		"Ricochet Rounds reaches a staff cast")
 	caster.free()
+	mage.free()
+	actor.free()
+	staff.free()
 
 
 ## Measure actual non-crit output, not the row's authored percentage. The
 ## second +10 spell card meets the same curve as the first +10 any-family card.
 func _check_stack_curves() -> void:
 	var caster = RunPlayerScript.new()
-	caster.bind(null, null, 1, -1, "bow_twig", "hatchet_makeshift")
+	var staff := carrier("staff_fire")
+	caster.bind(staff, null, 1, 1, "staff_fire")
 	var previous := 100.0
 	var last_gain := INF
 	for id in ["focused_force", "arcane_focus", "focused_force", "arcane_focus"]:
@@ -278,125 +250,125 @@ func _check_stack_curves() -> void:
 		last_gain = gain
 	check(is_equal_approx(previous, 100.0 * (1.0 + 0.4 / 1.4)),
 		"generic and staff rows use one budget, not multiplied channels")
-	check(is_equal_approx(float(caster.fire_plan(Vector3.ZERO, Vector3.FORWARD).damage_scale), 1.0),
-		"neither spell power nor generic skill power improves a basic draw")
-	var bow_skill := float(caster.spell_plan(100.0, "bow").damage)
-	check(is_equal_approx(bow_skill, 100.0 * (1.0 + 0.2 / 1.2)), "the bow skill takes only generic power")
-	caster.engine.add_mod("spiral_shot")
-	check(float(caster.fire_plan(Vector3.ZERO, Vector3.FORWARD).damage_scale) > 1.0
-		and float(caster.spell_plan(100.0, "bow").damage) > bow_skill
-		and is_equal_approx(float(caster.spell_plan(100.0, "staff").damage), previous),
-		"Spiral Shot upgrades both kinds of arrow, never staff")
+	var archer := carrier("bow_twig")
+	var bow := RunPlayerScript.new()
+	bow.bind(archer, null, 2, 2, "bow_twig")
+	check(bow.engine.add_mod("focused_force", 2) and not bow.engine.add_mod("arcane_focus"), "the bow only earns generic power")
+	check(is_equal_approx(float(bow.fire_plan(Vector3.ZERO, Vector3.FORWARD).damage_scale), 1.0), "generic skill power does not improve a basic draw")
+	var bow_skill := float(bow.spell_plan(100.0, "bow").damage)
+	check(is_equal_approx(bow_skill, 100.0 * (1.0 + 0.2 / 1.2)), "the bow gets only generic power")
+	check(bow.engine.add_mod("spiral_shot") and not caster.engine.add_mod("spiral_shot")
+		and float(bow.fire_plan(Vector3.ZERO, Vector3.FORWARD).damage_scale) > 1.0
+		and float(bow.spell_plan(100.0, "bow").damage) > bow_skill, "Spiral Shot upgrades both kinds of arrow, never staff")
+	bow.free()
+	archer.free()
 	caster.engine.add_mod("heavy_caliber")
 	check(is_equal_approx(float(caster.spell_plan(100.0, "staff").damage), previous + 35.0),
 		"general weapon power is additive, not a second multiplier on the upgrade")
-	for id in ["light_hands", "quickening", "battle_trance", "bloodletting", "whirling_fury", "guardians_instinct", "echo_cast"]:
+	var curves := ProcEngineScript.new(77, 1)
+	for id in ["bloodletting", "whirling_fury", "guardians_instinct", "echo_cast"]:
 		var key: String = Mods.get_mod(id).stats.keys()[0]
 		var family := "shield" if id == "guardians_instinct" else "two_hand"
-		previous = absf(caster.engine.stat_for(family, key))
+		previous = absf(curves.stat_for(family, key))
 		last_gain = INF
 		for rank in Mods.max_stacks(id):
-			caster.engine.add_mod(id)
-			var value: float = absf(caster.engine.stat_for(family, key))
+			curves.add_mod(id)
+			var value: float = absf(curves.stat_for(family, key))
 			var gain := value - previous
 			check(gain > 0.0 and gain < last_gain, "%s rank %d gives less additional benefit" % [id, rank + 1])
 			previous = value
 			last_gain = gain
-		if id == "light_hands":
-			check(is_equal_approx(caster.ability_stamina_scale("dagger"), 0.8), "four Light Hands alone pay 80% of cost")
-	caster.engine.add_mod("duelists_grace", 4)
-	var generic_price := float(caster.ability_stamina_scale("bow"))
-	check(caster.ability_stamina_scale("sword") > 0.60
-		and caster.ability_stamina_scale("sword") < generic_price,
-		"sword and generic cost reductions share the stamina floor")
-	caster.engine.add_mod("quick_hands", 4)
-	check(caster.ability_stamina_scale("dagger") < generic_price
-		and is_equal_approx(caster.ability_stamina_scale("bow"), generic_price),
-		"Quick Hands saves stamina on the dagger, not on a shot")
 	caster.free()
+	staff.free()
 
 
 func _check_costs_and_counters() -> void:
-	var actor := BlockBody.new()
+	var actor := carrier("staff_fire")
 	var caster = RunPlayerScript.new()
-	caster.bind(actor, null, 1, -1, "bow_twig", "hatchet_makeshift")
-	for id in ["heavy_robes", "gemstone", "turbo_ring", "glass_cannon", "brawler", "bribe"]:
+	caster.bind(actor, null, 1, 1, "staff_fire")
+	for id in ["heavy_robes", "gemstone", "turbo_ring", "glass_cannon", "bribe"]:
 		caster.engine.add_mod(id, Mods.max_stacks(id))
 	caster.islands = 1000000
 	check(caster.conditional_multiplier() <= 2.0 and caster.timed_rate_multiplier() <= 1.75,
 		"even a million cleared islands cannot grow skill damage or rate forever")
-	check(is_equal_approx(caster.engine.stat("melee_damage_mult"), 1.80 - 0.75),
-		"every robe still takes 25% melee even amongst positive hand bonuses")
+	check(caster.engine.stat("move_mult") <= -0.08 * Mods.max_stacks("heavy_robes"),
+		"the movement penalties survive positive weapon bonuses")
 	check(is_equal_approx(caster.engine.stat("max_hp_mult"), -2.0 + 1.5),
 		"Glass Cannon costs its full pool share even with Bribe health")
 	var bribe: Dictionary = caster.engine.on_player_damaged(5.0, -1)
 	check(is_equal_approx(float(bribe.requests[0].amount), -24.0), "a three-stack bribe still costs 24 gold per hit")
-	var base := 100.0
-	var penalty := 1.05
-	var paid := float(caster.spell_plan(base, "staff").damage)
-	check(paid < base * (3.0 + 0.3 / 1.3 - penalty) and paid > base,
-		"three Brawler penalties survive even at extreme positive depth")
-	var without_tax = RunPlayerScript.new()
-	without_tax.bind(actor, null, 1, -1, "bow_twig", "hatchet_makeshift")
-	without_tax.islands = caster.islands
-	for id in ["heavy_robes", "gemstone", "glass_cannon", "bribe"]:
-		without_tax.engine.add_mod(id, Mods.max_stacks(id))
-	check(is_equal_approx(float(without_tax.spell_plan(base).damage) - paid, base * penalty),
-		"three Brawler costs remove exactly 105 damage per 100 base, after the curve")
-	without_tax.free()
+	check(not caster.engine.add_mod("brawler"), "a staff cannot take the melee bargain")
+	var sword := carrier("sword_short")
+	var fighter := RunPlayerScript.new()
+	fighter.bind(sword, null, 2, 2, "sword_short")
+	var bare: float = fighter.engine.melee_damage_multiplier()
+	check(fighter.engine.add_mod("brawler", 3) and is_equal_approx(fighter.engine.melee_damage_multiplier() - bare, 3.0 * (0.60 - 0.35)),
+		"three Brawler bonuses and all three global costs are applied to the actual hand")
+	fighter.free()
+	sword.free()
 	caster.free()
 	actor.free()
 
 
 func _check_cue_scope() -> void:
-	var actor := BlockBody.new()
-	var runner = AbilityRunner.new()
-	actor.ability = runner
+	var actor := carrier("bow_twig")
+	var runner = actor.ability
 	var caster = RunPlayerScript.new()
-	caster.bind(actor, null, 1, -1, "bow_twig", "hatchet_makeshift")
-	for id in ["split_fletching", "hunters_focus", "double_nock", "ember_spread", "piercing_hex",
-			"bouncing_arrows", "ricochet_rounds", "cleaving_steel", "broad_arc"]:
+	caster.bind(actor, null, 1, -1, "bow_twig")
+	check(ProcFixture.prepare(actor, "bow_twig", "barrage"), "the archer owns Barrage")
+	for id in ["split_fletching", "hunters_focus", "double_nock", "bouncing_arrows", "ricochet_rounds"]:
 		caster.engine.add_mod(id, Mods.max_stacks(id))
-	runner.active = true
-	runner.active_definition = AbilityRules.by_id("barrage")
 	var splits: Array[int] = []
 	var extra_rolls: Array[int] = []
 	var observe := func(_id: String, _cue: String, _index: int) -> void:
 		splits.append(caster.ability_arrow_split("bow"))
 		var before := int(caster.engine.events)
-		caster.ability_extra_arrow("bow")
+		caster.roll_extra_arrow("bow")
 		extra_rolls.append(int(caster.engine.events) - before)
 	runner.cue.connect(observe)
-	runner.elapsed = float(runner.active_definition.duration)
-	runner._emit_due_cues()
+	check(ProcFixture.loose(actor) and runner.active_id == "barrage", "the real release starts the six-beat attack")
+	runner.advance(runner.duration / runner.playback_rate)
+	runner.cue.disconnect(observe)
 	check(splits == [2, 0, 0, 0, 0, 0] and extra_rolls == [1, 0, 0, 0, 0, 0],
 		"the six real barrage beats share two split arrows and one Double Nock roll")
 	check(int(caster.fire_plan(Vector3.ZERO, Vector3.FORWARD).arrow_split) == 2,
 		"basic fire retains its own draw budget outside a skill cue")
+	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", {}))
+	caster.set_weapon("staff_fire")
+	caster.apply_stats()
+	for id in ["ember_spread", "piercing_hex"]:
+		check(caster.engine.add_mod(id, Mods.max_stacks(id)), "the staff earns " + id)
+	runner.active = true
 	for id in ["bone_spear", "cinder_lance", "fireball", "grave_bloom", "fire_ray"]:
 		runner.active_definition = AbilityRules.by_id(id)
 		var radius := float(runner.active_definition.effect.radius)
 		var plan: Dictionary = caster.spell_plan(20.0, "staff")
 		check(float(plan.radius) <= radius * 0.5 and (float(plan.radius) > 0.0) == (radius > 0.0),
 			"%s widens an existing shape, never turns a point hit into a blast" % id)
-		check(plan.pierce == 2 and plan.bounces == 2, "staff gets only its own bonus pierce and ranged hops")
-	actor.rig.weapon = "dual"
+		if id == "fire_ray":
+			check(plan.pierce == 0 and plan.bounces == 0, "a beam cannot inherit projectile-only modifiers")
+		else:
+			check(plan.pierce == 2 and plan.bounces == 3, "staff projectiles get their pierce and hop budgets")
+	caster.set_weapon("sword_short")
+	actor.rig.apply_loadout(State.build_loadout("sword_short", "shield_kite", {}))
+	caster.apply_stats()
+	for id in ["cleaving_steel", "broad_arc"]:
+		check(caster.engine.add_mod(id, Mods.max_stacks(id)), "the sword earns " + id)
 	runner.active_definition = AbilityRules.by_id("shield_bash")
 	check(caster.melee_family("right") == "shield", "a shield beat is not its main-hand sword")
 	runner.active_definition = AbilityRules.by_id("three_strike")
 	check(caster.melee_family("right") == "melee", "a necklace cut gets generic melee but not sword tags")
 	# The wave asks WarbandAbilities' same family/cleave questions on all
 	# three cues. Broad Arc is generic melee; Cleaving Steel is sword only.
-	var waves = AbilityRunner.new()
-	actor.ability = waves
-	waves.active = true
-	waves.active_definition = runner.active_definition
-	waves.elapsed = float(waves.active_definition.duration)
+	runner.cancel()
+	check(ProcFixture.prepare(actor, "sword_short", "three_strike"), "the sword carrier earns Three Strike")
+	var waves = runner
 	var cleaves: Array[int] = []
 	waves.cue.connect(func(_id: String, _beat: String, _index: int) -> void:
 		cleaves.append(caster.ability_cleave("any")))
-	waves._emit_due_cues()
-	check(cleaves == [2, 0, 0], "Three Strike buys generic cleave once, not on all three waves")
+	check(actor.combat.begin_melee("right", "diagonal_right") and waves.active_id == "three_strike", "a sword attack performs Three Strike")
+	waves.advance((float(waves.active_definition.cues.back().at) + 0.001) / waves.playback_rate)
+	check(cleaves == [3, 0, 0], "Three Strike buys three generic cleaves once, not on all three waves")
 	caster.engine.add_mod("time_claws", 2)
 	var contact: float = 100.0 * caster.ability_damage_multiplier("any") * caster.engine.melee_damage_multiplier()
 	var requests: Array = caster.engine.on_hit({"target": actor, "damage": contact, "is_melee": true})
@@ -404,18 +376,13 @@ func _check_cue_scope() -> void:
 	for request in requests:
 		if request.kind == "wound":
 			deferred += float(request.damage)
-	check(is_equal_approx(contact, 100.0) and is_equal_approx(deferred, 90.0),
-		"Slow Cut pays its 90 bonus only in the wound, not a second time at contact")
+	var profile_scale := float(caster.active_profile().damage_mult)
+	check(is_equal_approx(contact, 100.0 * profile_scale) and is_equal_approx(deferred, 90.0 * profile_scale),
+		"Slow Cut pays the weapon-scaled bonus only in the wound, never twice")
 	waves.active_definition = AbilityRules.by_id("lunge_thrust")
 	check(caster.ability_cleave("sword") == 3, "a travelling lane keeps its shared cap between cues")
-	waves.recast_pending = true
-	check(caster.ability_cleave("sword") == 1, "an echoed cut splits the same budget across both strikes")
-	waves.free()
-	actor.ability = runner
-	runner.active = false
-	check(caster.melee_family("right") == "sword" and caster.melee_family("left") == "dagger",
-		"basic landed procs read the striking wrist")
-	runner.free()
+	waves.cancel()
+	check(caster.melee_family("right") == "sword", "basic contact uses the equipped weapon family")
 	caster.free()
 	actor.free()
 
@@ -450,19 +417,22 @@ func _check_spell_bounce() -> void:
 
 
 func _check_passive_block() -> void:
-	var body := BlockBody.new()
+	var body := carrier("sword_short", "shield_kite")
 	var caster = RunPlayerScript.new()
-	caster.bind(body, null, 1, -1, "bow_twig", "hatchet_makeshift")
+	caster.bind(body, null, 1, -1, "sword_short")
 	for id in ["guardians_instinct", "guardians_instinct", "guardians_instinct",
 			"guardians_instinct", "guardians_instinct", "bulwark", "bulwark",
 			"bulwark", "bulwark", "shield_wall", "shield_wall", "shield_wall"]:
 		caster.engine.add_mod(id, 1)
 	var blocked := false
 	var hurt := false
+	var intercept_state: int = 0
 	for _roll in 120:
+		var before: int = caster.engine.rng.state
 		var answer: Dictionary = caster.filter_incoming(10.0, -1)
 		if bool(answer.get("blocked", false)):
 			blocked = true
+			intercept_state = before
 		else:
 			hurt = true
 		if blocked and hurt:
@@ -471,13 +441,18 @@ func _check_passive_block() -> void:
 	check(hurt, "and still lets some blows through")
 	check(caster.engine.stat_for("shield", "passive_block_chance")
 		<= 0.75, "the passive block stays under its 75% cap")
+	check(caster.gain_ability("shield_shove"), "the passive shield carrier earns a counter")
+	body.ability.roll_sample = func(): return 0.0
+	body.rig.global_basis = Basis.IDENTITY
+	var hp := body.health
+	for incoming: Vector3 in [Vector3.FORWARD, Vector3.ZERO, Vector3.BACK]:
+		caster.engine.rng.state = intercept_state
+		body.take_damage(10.0, -1, false, true, "", incoming)
+		check(body.health == hp, "the learned lowered shield passive still prevents the damage")
+		check(body.ability.active_id == ("shield_shove" if incoming == Vector3.BACK else ""),
+			"only a directional front intercept starts a passive shield counter")
+	check(not body.combat.blocking, "a lowered shield counter does not raise guard")
 	caster.free()
 	body.free()
 
 
-func _check_recast_token() -> void:
-	var runner = AbilityRunner.new()
-	runner.recast_pending = true
-	check(runner.take_recast(), "a recast token pays once")
-	check(not runner.take_recast(), "and only once")
-	runner.free()

@@ -33,14 +33,9 @@ const DEFAULT := {
 	"stamina_regen": 0.0,
 	"stagger": 0.0,
 	"gold_find": 0.0,
-	"cooldown": 0.0,
 	"heal_on_kill": 0.0,
 	"stamina_on_kill": 0.0,
-	# The heavy blow's own channel. These two are the only keys here a body's kit
-	# never sums: they ride one hand's steel (`AnnointLedger.HAND_KEYS`) and the rig
-	# reads them per hand (`Archer.variant_annoint_rate`, `variant_damage_scale`),
-	# so `overhead_damage` welded on a club never reaches the greatsword in the
-	# other weapon set. Registered here because this is the one stat vocabulary.
+	# Hand-bound annoints apply to the weapon that carries them, not the whole kit.
 	"overhead_damage": 0.0,
 	"overhead_speed": 0.0,
 }
@@ -129,10 +124,6 @@ static func gold_scale(stats: Dictionary) -> float:
 	return maxf(0.0, 1.0 + float(stats.get("gold_find", 0.0)))
 
 
-static func cooldown_scale(stats: Dictionary) -> float:
-	return clampf(1.0 - float(stats.get("cooldown", 0.0)), 0.0, 1.0)
-
-
 ## Incoming stagger is reduced by the kit's grit.
 static func stagger_scale(stats: Dictionary) -> float:
 	return clampf(1.0 - float(stats.get("stagger", 0.0)), 0.0, 1.0)
@@ -193,9 +184,6 @@ static func effect_rows(id: String) -> Array:
 	var gold := float(stats.get("gold_find", 0.0))
 	if gold > 0.0:
 		rows.append({"label":"KILL GOLD", "value":"+%d%%" % int(round(gold * 100.0))})
-	var cooldown := float(stats.get("cooldown", 0.0))
-	if cooldown > 0.0:
-		rows.append({"label":"SKILL COOLDOWN", "value":"-%d%%" % int(round(cooldown * 100.0))})
 	var heal := float(stats.get("heal_on_kill", 0.0))
 	if heal > 0.0:
 		rows.append({"label":"ON KILL", "value":"+%d life" % int(round(heal))})

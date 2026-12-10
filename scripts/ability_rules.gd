@@ -1,85 +1,28 @@
 extends RefCounted
-## Ability definitions shared by every mode.
-##
-## An ability is data: the weapon family it belongs to, the catalog row its
-## damage is priced off, its stamina cost, cooldown, duration, travel,
-## animation, sound, icon and the effect the owning scene applies. `AbilityRunner`
-## owns the lifecycle; controllers only supply authority and the current base
-## movement speed. Add a new entry here, an icon beside it, and the same
-## HUD/input/network path works for the next ability.
-##
-## A skill is opened at game time, by a run: an ABILITY chest stands three and
-## keeps one, and the set clears when the run ends (`Warband.run_skills`). No
-## skill is ever bought with keys or written to a campaign file. This file owns
-## the two rules that make that work: `ABILITY_FAMILIES` tags each ability with
-## the weapon families that can perform it, and `fits_rig`/`fits_gear` answer
-## whether the hands a body is holding can perform it. A row may carry more than
-## one tag and fits when any of them fits;
-## `any` is the wildcard the body skills wear. An equipped skill whose tags do
-## not fit the current hands is not on the bar; it stays in the equipped list and
-## comes back with the other weapon set.
-##
-## The bar is five keys. The player assigns a skill to a key from the character
-## screen's SKILLS page, and that skill fires from that key; the family starters
-## its hands earn (Snap Shot, Quick Cut, Heavy Swing, Quick Stab, Fireball, Shield
-## Shove, Charge, Focus) fill the first free keys behind the assigned ones. The
-## bandage and the healing potion are not on the bar at all: they are the body's
-## own two keys (`Z`/`V`), so medicine never costs a skill a slot. `granted` is the
-## one layout every HUD, runner and network replica reads.
-##
-## The action clip is presentation. Uncommitted movement remains under player
-## control; a travel window or strike_leap moves the capsule through physics.
-## The equipped key performs a separately keyed body and weapon gesture on
-## both peers. Bow looses still solve the real reticle on the press, not an
-## invented draw time or baked missile path.
-##
-## `aim` decides where a committed step goes: the dash turns the body onto the
-## live crosshair and travels down that line instead of the heading the key was
-## pressed from. Every skill that travels (the lunge, the boss shove, the shield
-## charge) declares it; a skill that holds its ground needs no direction.
-
-## The hotbar: five keys, fired from the number row (1..5). A run upgrade may buy
-## the bar more keys for that session (`MAX_SLOT_COUNT` is the ceiling, keys 6..0),
-## and the skills a body may assign are laid exactly on the keys the player chose.
-const SLOT_COUNT := 5
-## The most keys a bar can ever have: the five it ships with plus five a session's
-## legendary upgrade can buy. Nothing past this is drawn, assigned or fired.
-const MAX_SLOT_COUNT := 10
-const TrinketStats = preload("res://scripts/trinket_stats.gd")
+## Shared definitions for automatic player attack procs and authored enemy actions.
+const Kit = preload("res://scripts/weapon_classes.gd")
+const Traits = preload("res://scripts/attack_traits.gd")
+const MAX_PROC_LEVEL := 10
 ## Budget for a performed bow gesture: instant first release, then recoil and
 ## recovery over the braced stance. Later authored looses share this window.
 const BOW_SHOT_SECONDS := 0.26
-## The free starter skill each weapon family carries. A body with hands that fit
-## more than one family - a sword and a board, a one-handed sword - draws each
-## fitting starter on its bar; the bare-hand Charge is the unarmed starter. A
-## starter is automatic: it is never bought, and it is free with the weapon.
+## The default primary proc for each equipment family.
 const STARTER_BY_FAMILY := {
 	TYPE_BOW: "snap_shot",
 	TYPE_SWORD: "quick_cut",
 	TYPE_TWO_HAND: "heavy_swing",
 	TYPE_DAGGER: "quick_stab",
 	TYPE_STAFF: "fireball",
-	TYPE_SHIELD: "shield_shove",
 	TYPE_UNARMED: "charge",
-	TYPE_ANY: "focus",
 }
-## Only equipment has a choice. Charge and Focus remain unconditional defaults.
+## Equipment families with a choice of starter.
 const ALTERNATE_BY_FAMILY := {
 	TYPE_BOW: "twin_nock",
 	TYPE_SWORD: "crosscut",
 	TYPE_TWO_HAND: "fault_stamp",
 	TYPE_DAGGER: "needle_rush",
 	TYPE_STAFF: "splinter_bolt",
-	TYPE_SHIELD: "rim_hook",
 }
-## The marker a player body carries so `granted` lays its family starters. An AI
-## body without it gets no starter; the bare-hand Charge is its own fallback.
-const STARTER_GRANT := "family"
-## The weapon families an ability belongs to. This is the "relevant to what the
-## body is holding" layer: an ability is only on the bar while the rig carries a
-## piece of one of its tag's families. A row may carry several tags and fits when
-## any tag fits; `any` is the wildcard (the dash and the body's own wards), and
-## `unarmed` is the bare-hand fallback.
 const TYPE_ANY := "any"
 const TYPE_UNARMED := "unarmed"
 const TYPE_BOW := "bow"
@@ -93,95 +36,40 @@ const TYPE_SHIELD := "shield"
 ## unusable.
 const FAMILIES := [TYPE_ANY, TYPE_UNARMED, TYPE_BOW, TYPE_SWORD, TYPE_TWO_HAND,
 	TYPE_DAGGER, TYPE_STAFF, TYPE_SHIELD]
-## The `effect.kind`s an AI body may be issued: the shapes it can aim at another
-## body and the scene can resolve off its own blow road. A ward (`stone_skin`,
-## `energy_shield`, `ember_ward`) is a body state a mob has no pool for, a
-## `backstab` needs a crosshair and a blink preflight a mob never runs, and
-## `charge`/`dash` are the player's own legs - none of the three is written onto a
-## clone's bar (`RangerClone.CASTABLE_KINDS`) or onto a recruit's
-## (`RecruitCatalog.skill_for`).
+## Effect shapes an enemy can aim and resolve against a body.
 const AI_KINDS := ["melee_arc", "melee_ring", "melee_wave",
 	"barrage", "volley", "piercing_shot", "projectile"]
-## Every combat ability's family tags, in catalog order. A row may wear several
-## tags; `fits_rig`/`fits_gear` answer yes when any tag fits, so a skill shared by
-## two families is usable from either kit. A family is not a grant: the player
-## unlocks the ability once, and equips it on a body whose hands fit one of its
-## tags.
-const ABILITY_FAMILIES := {
-	"charge": [TYPE_UNARMED],
-	"snap_shot": [TYPE_BOW],
-	"quick_cut": [TYPE_SWORD],
-	"heavy_swing": [TYPE_TWO_HAND],
-	"quick_stab": [TYPE_DAGGER],
-	"shield_shove": [TYPE_SHIELD],
-	"focus": [TYPE_ANY],
-	"barrage": [TYPE_BOW],
-	"triple_volley": [TYPE_BOW],
-	"piercing_shot": [TYPE_BOW],
-	"double_slash": [TYPE_SWORD],
-	"lunge_thrust": [TYPE_SWORD],
-	"spin_slash": [TYPE_TWO_HAND],
-	"backstab": [TYPE_DAGGER],
-	"fireball": [TYPE_STAFF],
-	"bone_spear": [TYPE_STAFF],
-	"shield_bash": [TYPE_SHIELD],
-	"shield_charge": [TYPE_SHIELD],
-	"shield_slam": [TYPE_SHIELD],
-	"dash": [TYPE_ANY],
-	"energy_shield": [TYPE_ANY],
-	"butchers_cut": [TYPE_SWORD],
-	"gut_hook": [TYPE_SWORD],
-	"knife_work": [TYPE_DAGGER],
-	"ground_breaker": [TYPE_TWO_HAND],
-	"wide_sweep": [TYPE_TWO_HAND],
-	"executioner": [TYPE_TWO_HAND],
-	"rain_of_ash": [TYPE_BOW],
-	"skewer": [TYPE_BOW],
-	"cinder_lance": [TYPE_STAFF],
-	"fire_ray": [TYPE_STAFF],
-	"grave_bloom": [TYPE_STAFF],
-	"ember_ward": [TYPE_STAFF],
-	"rebuke": [TYPE_SHIELD],
-	"three_strike": [TYPE_ANY],
-	"stone_skin": [TYPE_ANY],
-	"twin_nock": [TYPE_BOW],
-	"crosscut": [TYPE_SWORD],
-	"fault_stamp": [TYPE_TWO_HAND],
-	"needle_rush": [TYPE_DAGGER],
-	"splinter_bolt": [TYPE_STAFF],
-	"rim_hook": [TYPE_SHIELD],
-	"heron_flight": [TYPE_BOW],
-	"belfry_bolt": [TYPE_BOW],
-	"silk_reprise": [TYPE_SWORD],
-	"meridian_fall": [TYPE_TWO_HAND],
-	"amber_hew": [TYPE_SWORD],
-	"cairn_choir": [TYPE_SWORD, TYPE_TWO_HAND],
-	"moth_stitch": [TYPE_DAGGER],
-	"reedwake": [TYPE_TWO_HAND],
-	"orrery_seed": [TYPE_STAFF],
-	"tidegate": [TYPE_SHIELD],
-}
-## The family tags an ability wears. Definitions without a row - a consumable,
-## a test stub - ride every kit. The returned copy is safe for a caller to sort or
-## join; the table itself stays untouched.
 static func families_of(definition: Dictionary) -> Array[String]:
 	var out: Array[String] = []
-	var raw: Variant = ABILITY_FAMILIES.get(str(definition.get("id", "")), null)
-	if raw is Array:
-		for family in raw:
-			out.append(str(family))
-	elif raw != null:
-		out.append(str(raw))
-	if out.is_empty():
-		out.append(TYPE_ANY)
+	for family in definition.get("families", []):
+		out.append(str(family))
 	return out
+
+
+## Each accepted attack or shield block rolls once per eligible candidate.
+## Level one starts at 15%; later ranks approach 60%. Staff primaries bypass the roll.
+static func proc_chance(id: String, level: int) -> float:
+	if level <= 0 or by_id(id).is_empty() or CONSUMABLE_IDS.has(id):
+		return 0.0
+	var rank := mini(level, MAX_PROC_LEVEL)
+	return 0.60 * rank / (rank + 3.0)
+
+
+static func proc_power(id: String, level: int) -> float:
+	if level <= 0 or by_id(id).is_empty() or CONSUMABLE_IDS.has(id):
+		return 0.0
+	return 1.0 + 0.15 * (mini(level, MAX_PROC_LEVEL) - 1)
 
 
 ## The first tag: the family a list sorts by. `families_of` is the fitting answer.
 static func type_of(definition: Dictionary) -> String:
 	var families := families_of(definition)
-	return str(families[0]) if not families.is_empty() else TYPE_ANY
+	return str(families[0]) if not families.is_empty() else ""
 
+
+
+static func on_shield_block(definition: Dictionary) -> bool:
+	return TYPE_SHIELD in definition.get("families", [])
 
 static func type_label(family: String) -> String:
 	match family:
@@ -260,8 +148,7 @@ static func is_starter(id: String) -> bool:
 		or by_id(id).has("starter_profiles")
 
 
-## The bare-hand fallback and the consumables are automatic; they are not on
-## the player's equip list and cannot be locked.
+## Starters and consumables are not part of the ordinary discovery pool.
 static func is_automatic(id: String) -> bool:
 	return is_starter(id) or id == "charge" or CONSUMABLE_IDS.has(id)
 
@@ -270,8 +157,7 @@ static func is_unlockable(id: String) -> bool:
 	return not is_automatic(id) and by_id(id).has("id")
 
 
-## Every combat ability in catalog order, consumables excluded. The starter and
-## the bare-hand fallback are in it; the rack and the book mark them automatic.
+## Combat abilities in stable catalog order, excluding medicine.
 static func catalog_ids() -> Array[String]:
 	var out: Array[String] = []
 	for definition in ABILITIES:
@@ -324,7 +210,9 @@ static func rig_fits_family(family: String, rig) -> bool:
 ## Ordinary tags are alternatives. A specialty also needs its actual weapon
 ## profile (including for AI that rolls directly from the whole catalog).
 static func fits_rig(definition: Dictionary, rig) -> bool:
-	for family in families_of(definition):
+	if not Kit.fits(int(definition.get("weapon_classes", 0)), Kit.for_family(primary_family(rig))):
+		return false
+	for family in definition.get("families", []):
 		if rig_fits_family(family, rig):
 			if not definition.has("starter_profiles") or is_valid_item_starter(
 					_rig_starter_item(rig, family), str(definition.id)):
@@ -332,9 +220,7 @@ static func fits_rig(definition: Dictionary, rig) -> bool:
 	return false
 
 
-## Does one family tag fit a catalog kit? `main` and `off` are the worn item rows
-## (`{}` for an empty hand), so a roster record with no body can be judged by the
-## same rule the rig uses. A two-hander counts as a sword as well as a two-hander.
+## Equipment subfamilies narrow the primary class; shields require a free wrist.
 static func gear_fits_family(family: String, main: Dictionary, off: Dictionary) -> bool:
 	if family == TYPE_ANY:
 		return true
@@ -351,7 +237,7 @@ static func gear_fits_family(family: String, main: Dictionary, off: Dictionary) 
 		TYPE_STAFF:
 			return category == "staff"
 		TYPE_SHIELD:
-			return str(off.get("category", "")) == "shield"
+			return (main.is_empty() or category == "1h") and str(off.get("category", "")) == "shield"
 		TYPE_TWO_HAND:
 			return is_sword and category == "2h"
 		TYPE_SWORD:
@@ -370,10 +256,12 @@ static func fits_any_family(families: Array, main: Dictionary, off: Dictionary) 
 
 ## A roster record has no live pose; use the same specialty check on its worn row.
 static func fits_gear(definition: Dictionary, main: Dictionary, off: Dictionary) -> bool:
-	if definition.has("starter_profiles"):
-		var hand := off if type_of(definition) == TYPE_SHIELD else main
-		return is_valid_item_starter(hand, str(definition.id))
-	return fits_any_family(families_of(definition), main, off)
+	var family := TYPE_UNARMED if main.is_empty() and on_shield_block(definition) else starter_family_for_item(main)
+	if not Kit.fits(int(definition.get("weapon_classes", 0)), Kit.for_family(family)):
+		return false
+	if definition.has("starter_profiles") and not is_valid_item_starter(main, str(definition.id)):
+		return false
+	return fits_any_family(definition.get("families", []), main, off)
 
 
 ## The catalog row an ability's damage is priced off. The weapon is no longer
@@ -406,11 +294,6 @@ const BOW_ITEMS := ["bow_short", "bow_recurve", "bow_long"]
 const SWORD_ITEMS := ["sword_short", "sword_arming", "sword_great"]
 const STAFF_ITEMS := ["staff_fire", "staff_bone"]
 const SHIELD_ITEMS := ["shield_buckler", "shield_kite", "shield_tower"]
-## Effect kinds that swing the body's own weapon. They play their authored
-## blade clip over the whole skeleton, so the stance has to be upright before
-## they start; a cast can layer over a crouch, a cut cannot.
-const MELEE_EFFECTS := ["melee_arc", "melee_ring", "melee_wave", "backstab"]
-const SPELL_EFFECTS := ["projectile", "beam", "ward"]
 ## A blade skill performed with an axe pays double. The hafted head carries
 ## weight a sword's edge does not, which is the same reason the piece lands for
 ## double when it is thrown (`ItemPassives.throw_scale`); the class, never the
@@ -420,15 +303,13 @@ const AXE_ABILITY_SCALE := 2.0
 ## own lesson and stays dagger-priced however the other hand is filled.
 const AXE_EFFECTS := ["melee_arc", "melee_ring", "melee_wave"]
 
-## Stamina-priced skills can repeat as soon as their action ends; only free
-## actions have a separate cooldown.
+## Cost and cooldown are used by enemy decisions and medicine, not player proc rolls.
 const ABILITIES := [
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_UNARMED],
 		"id": "charge",
 		"name": "CHARGE",
 		"item": "",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 10.0,
 		"cooldown": 0.0,
 		"duration": 1.0,
@@ -445,11 +326,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "dash"}],
 	},
 	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "barrage",
 		"name": "BARRAGE",
 		"item": "bow_short",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 44.0,
 		"cooldown": 0.0,
 		"duration": 1.15,
@@ -473,11 +353,10 @@ const ABILITIES := [
 		],
 	},
 	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "triple_volley",
 		"name": "TRIPLE FAN VOLLEY",
 		"item": "bow_recurve",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 32.0,
 		"cooldown": 0.0,
 		"duration": BOW_SHOT_SECONDS,
@@ -494,11 +373,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "volley"}],
 	},
 	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "piercing_shot",
 		"name": "LONG PIERCING SHOT",
 		"item": "bow_long",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 32.0,
 		"cooldown": 0.0,
 		"duration": BOW_SHOT_SECONDS,
@@ -514,11 +392,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "shot"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD],
 		"id": "double_slash",
 		"name": "DOUBLE SLASH",
 		"item": "sword_short",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 28.0,
 		"cooldown": 0.0,
 		"duration": 1.0,
@@ -537,11 +414,10 @@ const ABILITIES := [
 		],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD],
 		"id": "lunge_thrust",
 		"name": "LUNGING THRUST",
 		"item": "sword_arming",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 38.0,
 		"cooldown": 0.0,
 		"duration": 0.95,
@@ -566,11 +442,10 @@ const ABILITIES := [
 		],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
 		"id": "spin_slash",
 		"name": "SPINNING AOE SPIN",
 		"item": "sword_great",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 48.0,
 		"cooldown": 0.0,
 		"duration": 0.3166667,
@@ -592,11 +467,10 @@ const ABILITIES := [
 		],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_DAGGER],
 		"id": "backstab",
 		"name": "BACKSTAB",
 		"item": "dagger_iron",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 30.0,
 		"cooldown": 0.0,
 		"duration": 0.9,
@@ -617,11 +491,10 @@ const ABILITIES := [
 		],
 	},
 	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
 		"id": "fireball",
 		"name": "FIREBALL",
 		"item": "staff_fire",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 35.0,
 		"cooldown": 0.0,
 		"duration": 1.2,
@@ -637,11 +510,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.50, "cue": "cast"}],
 	},
 	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "snap_shot",
 		"name": "SNAP SHOT",
 		"item": "bow_short",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 18.0,
 		"cooldown": 0.0,
 		"duration": BOW_SHOT_SECONDS,
@@ -664,11 +536,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "shot"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD],
 		"id": "quick_cut",
 		"name": "QUICK CUT",
 		"item": "sword_short",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 14.0,
 		"cooldown": 0.0,
 		"duration": 0.7,
@@ -684,11 +555,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.30, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
 		"id": "heavy_swing",
 		"name": "HEAVY SWING",
 		"item": "sword_great",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 24.0,
 		"cooldown": 0.0,
 		"duration": 0.9,
@@ -704,11 +574,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.38, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_DAGGER],
 		"id": "quick_stab",
 		"name": "QUICK STAB",
 		"item": "dagger_iron",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 12.0,
 		"cooldown": 0.0,
 		"duration": 0.55,
@@ -724,11 +593,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.22, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SHIELD],
 		"id": "shield_shove",
 		"name": "SHIELD SHOVE",
 		"item": "shield_buckler",
-		"slot": 1,
-		"key": "SHIFT + 2",
 		"stamina_cost": 12.0,
 		"cooldown": 0.0,
 		"duration": 0.7,
@@ -738,17 +606,16 @@ const ABILITIES := [
 		"animation": "Shield_Shove",
 		"full_body_strike": true,
 		"icon": "res://assets/ui/abilities/shield_shove.png",
-		"description": "The board's free lesson: a short shove that makes room.",
+		"description": "Push the foe back with a short shove after your shield stops a blow.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.4,
 			"arc_degrees": 90.0, "radius": 1.5, "stagger": 0.2},
 		"cues": [{"at": 0.30, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.ALL, "families": [TYPE_ANY],
 		"id": "focus",
 		"name": "FOCUS",
 		"item": "",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 8.0,
 		"cooldown": 0.0,
 		"duration": 0.5,
@@ -758,17 +625,16 @@ const ABILITIES := [
 		"animation": "Ward_Focus",
 		"lean": -0.02,
 		"icon": "res://assets/ui/abilities/focus.png",
-		"description": "A small ward every body gets for free: a fifth of each blow paid in stamina.",
+		"description": "For four seconds, a fifth of each blow is paid in stamina.",
 		"effect": {"kind": "ward", "absorb": 0.2, "stamina_scale": 1.2,
 			"seconds": 4.0},
 		"cues": [{"at": 0.20, "cue": "ward"}],
 	},
 	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
 		"id": "bone_spear",
 		"name": "BONE SPEAR",
 		"item": "staff_bone",
-		"slot": 0,
-		"key": "SHIFT + 1",
 		"stamina_cost": 32.0,
 		"cooldown": 0.0,
 		"duration": 1.15,
@@ -784,11 +650,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.46, "cue": "cast"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SHIELD],
 		"id": "shield_bash",
 		"name": "HEADBUTT",
 		"item": "shield_buckler",
-		"slot": 1,
-		"key": "SHIFT + 2",
 		"stamina_cost": 22.0,
 		"cooldown": 0.0,
 		"duration": 0.8,
@@ -805,11 +670,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.26, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SHIELD],
 		"id": "shield_charge",
 		"name": "SHIELD CHARGE",
 		"item": "shield_kite",
-		"slot": 1,
-		"key": "SHIFT + 2",
 		"stamina_cost": 35.0,
 		"cooldown": 0.0,
 		"duration": 1.15,
@@ -829,11 +693,10 @@ const ABILITIES := [
 		],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SHIELD],
 		"id": "shield_slam",
 		"name": "GROUND SHIELD SLAM",
 		"item": "shield_tower",
-		"slot": 1,
-		"key": "SHIFT + 2",
 		"stamina_cost": 40.0,
 		"cooldown": 0.0,
 		"duration": 1.1,
@@ -849,13 +712,11 @@ const ABILITIES := [
 		"cues": [{"at": 0.50, "cue": "ring"}],
 	},
 	{
-		# A body skill: the skill is the player's unlock, not a worn piece's, so it
-		# fits any weapon loadout once it is on the bar.
+		# A movement replacement for close-quarters attacks.
+		"weapon_classes": Kit.MELEE, "families": [TYPE_ANY],
 		"id": "dash",
 		"name": "DASH",
 		"item": "",
-		"slot": 2,
-		"key": "SHIFT + 3",
 		"stamina_cost": 10.0,
 		"cooldown": 0.0,
 		"duration": 1.0,
@@ -872,11 +733,10 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "dash"}],
 	},
 	{
+		"weapon_classes": Kit.ALL, "families": [TYPE_ANY],
 		"id": "energy_shield",
 		"name": "ENERGY SHIELD",
 		"item": "",
-		"slot": 2,
-		"key": "SHIFT + 3",
 		"stamina_cost": 30.0,
 		"cooldown": 0.0,
 		"duration": 0.9,
@@ -893,13 +753,11 @@ const ABILITIES := [
 			"seconds": 9.0},
 		"cues": [{"at": 0.42, "cue": "ward"}],
 	},
-	# --- body skills ---------------------------------------------------------
-	# Bought from the ability book like every other skill; their `item` row is
-	# only the damage profile. Icons fall back to nothing and the animation falls
-	# back to the rig's placeholder, so a skill is playable before its art exists.
+	# Additional skills discovered during a run.
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD],
 		"id": "butchers_cut", "name": "BUTCHER'S CUT", "item": "sword_short",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 25.0,
+		"stamina_cost": 25.0,
 		"cooldown": 0.0, "duration": 0.6, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Double_Slash",
 		"lean": 0.04,
@@ -910,8 +768,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.30, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD],
 		"id": "gut_hook", "name": "GUT HOOK", "item": "sword_short",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 30.0,
+		"stamina_cost": 30.0,
 		"cooldown": 0.0, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Undercut", "full_body_strike": true,
 		"icon": "res://assets/ui/abilities/gut_hook.png",
@@ -921,8 +780,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.34, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_DAGGER],
 		"id": "knife_work", "name": "KNIFE WORK", "item": "dagger_iron",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 20.0,
+		"stamina_cost": 20.0,
 		"cooldown": 0.0, "duration": 0.36, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "stab", "animation": "Sword_Double_Slash",
 		"lean": 0.03,
@@ -934,8 +794,9 @@ const ABILITIES := [
 			{"at": 0.30, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
 		"id": "ground_breaker", "name": "GROUND BREAKER", "item": "sword_great",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 80.0,
+		"stamina_cost": 80.0,
 		"cooldown": 0.0, "duration": 0.85, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/ground_breaker.png",
@@ -945,8 +806,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.42, "cue": "ring"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
 		"id": "wide_sweep", "name": "WIDE SWEEP", "item": "sword_great",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 40.0,
+		"stamina_cost": 40.0,
 		"cooldown": 0.0, "duration": 0.75, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Wide_Sweep",
 		"lean": 0.10, "offhand_authored": true,
@@ -957,8 +819,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.38, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
 		"id": "executioner", "name": "EXECUTIONER", "item": "sword_great",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 60.0,
+		"stamina_cost": 60.0,
 		"cooldown": 0.0, "duration": 0.9, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
 		"strike_leap": 0.12,
@@ -969,8 +832,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.46, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "rain_of_ash", "name": "RAIN OF ASH", "item": "bow_short",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 40.0,
+		"stamina_cost": 40.0,
 		"cooldown": 0.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "barrage", "animation": "Bow_Barrage",
 		"lean": 0.0,
@@ -987,8 +851,9 @@ const ABILITIES := [
 		],
 	},
 	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "skewer", "name": "SKEWER", "item": "bow_long",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 50.0,
+		"stamina_cost": 50.0,
 		"cooldown": 0.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "pierce", "animation": "Bow_Barrage",
 		"lean": 0.0,
@@ -998,8 +863,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "shot"}],
 	},
 	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
 		"id": "cinder_lance", "name": "CINDER LANCE", "item": "staff_fire",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 45.0,
+		"stamina_cost": 45.0,
 		"cooldown": 0.0, "duration": 0.55, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "fire", "animation": "Staff_Cinder_Lance",
 		"lean": 0.02,
@@ -1015,8 +881,9 @@ const ABILITIES := [
 		# authored `damage_scale` is the share of the staff's base a body loses
 		# each **second**, which is why this row's price is read as DPS rather
 		# than as one blow - 50 damage a second off the Ember Staff's 50.
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
 		"id": "fire_ray", "name": "FIRE RAY", "item": "staff_fire",
-		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 65.0,
+		"stamina_cost": 65.0,
 		"cooldown": 0.0, "duration": 2.4, "travel_seconds": 0.0,
 		"speed_scale": 0.0,
 		"sound": "fire", "animation": "Staff_Fire_Ray",
@@ -1028,8 +895,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "beam"}],
 	},
 	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
 		"id": "grave_bloom", "name": "GRAVE BLOOM", "item": "staff_bone",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 55.0,
+		"stamina_cost": 55.0,
 		"cooldown": 0.0, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bone", "animation": "Staff_Grave_Bloom",
 		"lean": 0.0,
@@ -1040,8 +908,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.34, "cue": "cast"}],
 	},
 	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
 		"id": "ember_ward", "name": "EMBER WARD", "item": "staff_fire",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 40.0,
+		"stamina_cost": 40.0,
 		"cooldown": 0.0, "duration": 0.6, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "ward", "animation": "Staff_Ember_Ward",
 		"lean": -0.03,
@@ -1051,8 +920,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.30, "cue": "ward"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SHIELD],
 		"id": "rebuke", "name": "REBUKE", "item": "shield_buckler",
-		"hitem": "", "slot": 1, "key": "SHIFT + 2", "stamina_cost": 25.0,
+		"stamina_cost": 25.0,
 		"cooldown": 0.0, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bash", "animation": "Shield_Bash",
 		"lean": 0.0,
@@ -1063,8 +933,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.32, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_ANY],
 		"id": "three_strike", "name": "THREE STRIKE", "item": "sword_short",
-		"hitem": "", "slot": 0, "key": "SHIFT + 1", "stamina_cost": 35.0,
+		"stamina_cost": 35.0,
 		"cooldown": 0.0, "duration": 0.8, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Three_Strike",
 		# The clip authors its own weight shift and lean, and both of its wrists:
@@ -1089,8 +960,9 @@ const ABILITIES := [
 		],
 	},
 	{
-		"id": "stone_skin", "name": "STONE SKIN", "item": "", "hitem": "",
-		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 30.0,
+		"weapon_classes": Kit.ALL, "families": [TYPE_ANY],
+		"id": "stone_skin", "name": "STONE SKIN", "item": "",
+		"stamina_cost": 30.0,
 		"cooldown": 0.0, "duration": 0.5, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "ward", "animation": "Ward_Stone_Skin",
 		"lean": -0.02,
@@ -1101,16 +973,12 @@ const ABILITIES := [
 		"effect": {"kind": "ward", "absorb": 0.33, "stamina_scale": 1.6, "seconds": 5.0},
 		"cues": [{"at": 0.20, "cue": "ward"}],
 	},
-	# The two consumables. They are not the kit's and not on the bar at all:
-	# nothing is worn to grant them, so they are fired from the body's own two
-	# keys (`Z` and `V`) and never take a hotbar slot from a skill. The body owns
-	# both their channel and their per-medicine clock.
+	# Medicine uses the body's own channels.
 	{
+		"weapon_classes": Kit.ALL, "families": [TYPE_ANY],
 		"id": "bandage",
 		"name": "BANDAGE",
 		"item": "",
-		"slot": 0,
-		"key": "Z",
 		"stamina_cost": 0.0,
 		"cooldown": 9.0,
 		"duration": 0.0,
@@ -1119,11 +987,10 @@ const ABILITIES := [
 		"description": "Bind a wound: 35 health over three seconds, standing still.",
 	},
 	{
+		"weapon_classes": Kit.ALL, "families": [TYPE_ANY],
 		"id": "healing_potion",
 		"name": "HEALING POTION",
 		"item": "",
-		"slot": 0,
-		"key": "V",
 		"stamina_cost": 0.0,
 		"cooldown": 12.0,
 		"duration": 0.0,
@@ -1134,8 +1001,9 @@ const ABILITIES := [
 	# Append only: the rig and runner replicate the index, including the two
 	# consumables above. The signature selects art, never a skill or its clock.
 	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "twin_nock", "name": "TWIN NOCK", "item": "bow_short",
-		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 22.0,
+		"stamina_cost": 22.0,
 		"cooldown": 0.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "volley", "animation": "Bow_Triple_Volley", "signature": "triple_volley",
 		"lean": 0.0, "icon": "res://assets/ui/abilities/twin_nock.png",
@@ -1145,8 +1013,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "volley"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD],
 		"id": "crosscut", "name": "CROSSCUT", "item": "sword_short",
-		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 20.0,
+		"stamina_cost": 20.0,
 		"cooldown": 0.0, "duration": 0.75, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Double_Slash", "signature": "double_slash",
 		"lean": 0.04, "icon": "res://assets/ui/abilities/crosscut.png",
@@ -1156,8 +1025,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.195, "cue": "arc"}, {"at": 0.39, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
 		"id": "fault_stamp", "name": "FAULT STAMP", "item": "sword_great",
-		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 30.0,
+		"stamina_cost": 30.0,
 		"cooldown": 0.0, "duration": 0.82, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true, "signature": "ground_breaker",
 		"strike_leap": 0.15,
@@ -1168,8 +1038,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.49, "cue": "ring"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_DAGGER],
 		"id": "needle_rush", "name": "NEEDLE RUSH", "item": "dagger_iron",
-		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 18.0,
+		"stamina_cost": 18.0,
 		"cooldown": 0.0, "duration": 0.50, "travel_seconds": 0.16, "speed_scale": 1.5,
 		"aim": true, "sound": "stab", "animation": "Dagger_Stab", "signature": "quick_stab",
 		"lean": 0.08, "icon": "res://assets/ui/abilities/needle_rush.png",
@@ -1179,8 +1050,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.22, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
 		"id": "splinter_bolt", "name": "SPLINTER BOLT", "item": "staff_bone",
-		"slot": 0, "key": "SHIFT + 1", "stamina_cost": 24.0,
+		"stamina_cost": 24.0,
 		"cooldown": 0.0, "duration": 0.70, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bone", "animation": "Staff_Bone_Spear_Draw", "signature": "bone_spear",
 		"lean": 0.0, "icon": "res://assets/ui/abilities/splinter_bolt.png",
@@ -1190,8 +1062,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.28, "cue": "cast"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SHIELD],
 		"id": "rim_hook", "name": "RIM HOOK", "item": "shield_buckler",
-		"slot": 1, "key": "SHIFT + 2", "stamina_cost": 17.0,
+		"stamina_cost": 17.0,
 		"cooldown": 0.0, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bash", "animation": "Shield_Bash", "signature": "shield_bash",
 		"lean": 0.07, "icon": "res://assets/ui/abilities/rim_hook.png",
@@ -1203,8 +1076,9 @@ const ABILITIES := [
 	# A specialty lists the PlayerState profile indices within its starter family.
 	# `item` is the damage price and the actual kit worn in rehearsal.
 	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "heron_flight", "name": "HERON FLIGHT", "item": "bow_recurve",
-		"starter_profiles": [0, 1, 2, 3], "slot": 0, "key": "SHIFT + 1",
+		"starter_profiles": [0, 1, 2, 3],
 		"stamina_cost": 26.0, "cooldown": 0.0, "duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
 		"sound": "barrage", "animation": "Bow_Heron_Flight", "full_body_strike": true,
@@ -1216,8 +1090,9 @@ const ABILITIES := [
 			{"at": 0.18, "cue": "shot"}],
 	},
 	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "belfry_bolt", "name": "BELFRY BOLT", "item": "xbow_heavy",
-		"starter_profiles": [4, 5], "slot": 0, "key": "SHIFT + 1",
+		"starter_profiles": [4, 5],
 		"stamina_cost": 27.0, "cooldown": 0.0, "duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
 		"sound": "pierce", "animation": "Bow_Belfry_Bolt", "full_body_strike": true,
@@ -1228,8 +1103,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "shot"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD],
 		"id": "silk_reprise", "name": "SILK REPRISE", "item": "sword_arming",
-		"starter_profiles": [0, 1], "slot": 0, "key": "SHIFT + 1",
+		"starter_profiles": [0, 1],
 		"stamina_cost": 22.0, "cooldown": 0.0, "duration": 0.80,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "slash", "animation": "Sword_Silk_Reprise",
@@ -1241,8 +1117,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.20, "cue": "wave"}, {"at": 0.42, "cue": "wave"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
 		"id": "meridian_fall", "name": "MERIDIAN FALL", "item": "sword_great",
-		"starter_profiles": [2], "slot": 0, "key": "SHIFT + 1",
+		"starter_profiles": [2],
 		"stamina_cost": 32.0, "cooldown": 0.0, "duration": 1.02,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.04,
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
@@ -1253,8 +1130,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.48, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD],
 		"id": "amber_hew", "name": "AMBER HEW", "item": "axe_makeshift",
-		"starter_profiles": [5], "slot": 0, "key": "SHIFT + 1",
+		"starter_profiles": [5],
 		"stamina_cost": 27.0, "cooldown": 0.0, "duration": 0.96,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "slam", "animation": "Sword_Amber_Hew",
@@ -1265,8 +1143,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.52, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD, TYPE_TWO_HAND],
 		"id": "cairn_choir", "name": "CAIRN CHOIR", "item": "branch_heavy",
-		"starter_profiles": [3, 4], "slot": 0, "key": "SHIFT + 1",
+		"starter_profiles": [3, 4],
 		"stamina_cost": 28.0, "cooldown": 0.0, "duration": 0.92,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true, "offhand_authored": true,
 		"sound": "slam", "animation": "Sword_Cairn_Choir",
@@ -1277,8 +1156,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.42, "cue": "ring"}, {"at": 0.68, "cue": "ring"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_DAGGER],
 		"id": "moth_stitch", "name": "MOTH STITCH", "item": "dagger_iron",
-		"starter_profiles": [0, 1, 2], "slot": 0, "key": "SHIFT + 1",
+		"starter_profiles": [0, 1, 2],
 		"stamina_cost": 16.0, "cooldown": 0.0, "duration": 0.44,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.06,
 		"sound": "stab", "animation": "Dagger_Stab",
@@ -1289,8 +1169,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.12, "cue": "arc"}, {"at": 0.24, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
 		"id": "reedwake", "name": "REEDWAKE", "item": "javelin_iron",
-		"starter_profiles": [6], "slot": 0, "key": "SHIFT + 1",
+		"starter_profiles": [6],
 		"stamina_cost": 23.0, "cooldown": 0.0, "duration": 0.68,
 		"travel_seconds": 0.18, "speed_scale": 1.65, "aim": true, "full_body_strike": true, "offhand_authored": true,
 		"sound": "lunge", "animation": "Sword_Reedwake",
@@ -1301,8 +1182,9 @@ const ABILITIES := [
 		"cues": [{"at": 0.0, "cue": "dash"}, {"at": 0.23, "cue": "arc"}],
 	},
 	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
 		"id": "orrery_seed", "name": "ORRERY SEED", "item": "staff_fire",
-		"starter_profiles": [0, 1], "slot": 0, "key": "SHIFT + 1",
+		"starter_profiles": [0, 1],
 		"stamina_cost": 31.0, "cooldown": 0.0, "duration": 0.86,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "fire", "animation": "Staff_Orrery_Seed",
@@ -1313,8 +1195,8 @@ const ABILITIES := [
 		"cues": [{"at": 0.36, "cue": "cast"}],
 	},
 	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SHIELD],
 		"id": "tidegate", "name": "TIDEGATE", "item": "shield_kite",
-		"starter_profiles": [0, 1, 2, 3], "slot": 1, "key": "SHIFT + 2",
 		"stamina_cost": 21.0, "cooldown": 0.0, "duration": 0.64,
 		"travel_seconds": 0.20, "speed_scale": 0.95, "aim": true, "full_body_strike": true,
 		"sound": "bash", "animation": "Shield_Tidegate",
@@ -1327,7 +1209,6 @@ const ABILITIES := [
 ]
 
 static var _icon_cache: Dictionary = {}
-static var _starter_grants_cache: Dictionary = {}
 static var _by_id: Dictionary = {}
 static var _specialties: Dictionary = {} # starter family -> catalog profile index -> ability id
 
@@ -1356,13 +1237,15 @@ static func signature_id(id: String) -> String:
 ## A melee skill swings the equipped blade, so it can only be performed
 ## standing: the crouch overlay would replace the authored clip's arms.
 static func is_melee(definition: Dictionary) -> bool:
-	return MELEE_EFFECTS.has(str(definition.get("effect", {}).get("kind", "")))
+	return (Traits.of(definition) & Traits.Trait.MELEE) != 0
 
 
 ## These effects run on the cast clock, independently of the body's current
 ## action. A bow loose, a melee strike and committed travel still own it.
 static func is_spell(definition: Dictionary) -> bool:
-	return definition.has("effect") and SPELL_EFFECTS.has(definition.effect.get("kind"))
+	var traits := Traits.of(definition)
+	return (traits & (Traits.Trait.BEAM | Traits.Trait.WARD)) != 0 \
+		or ((traits & Traits.Trait.PROJECTILE) != 0 and (traits & Traits.Trait.ARROW) == 0)
 
 
 ## Skills that cannot be performed from a crouch. A blade swings over the whole
@@ -1392,9 +1275,7 @@ static func by_index(index: int) -> Dictionary:
 	return ABILITIES[index]
 
 
-## The item the rig is visibly holding in the main hand. Session weapon keys
-## change the held mode, so the granted skill follows the hands, not the
-## paperdoll's stowed kit.
+## Catalog damage baseline for the rig currently performing the effect.
 static func main_item(rig) -> String:
 	if not is_instance_valid(rig):
 		return ""
@@ -1408,46 +1289,52 @@ static func main_item(rig) -> String:
 				return STAFF_ITEMS[clampi(int(rig.staff_index), 0, STAFF_ITEMS.size() - 1)]
 			return SWORD_ITEMS[clampi(int(rig.sword_index), 0, SWORD_ITEMS.size() - 1)]
 		"dual":
+			if rig.get("player_hands") and not str(rig.held_main_id).is_empty():
+				return str(rig.held_main_id)
 			return SWORD_ITEMS[clampi(int(rig.sword_index), 0, 1)]
 	return ""
 
 
 
-## The two consumables a body carries beside the bar: a bandage and a healing
-## potion are worn by nobody and unlocked by nothing, so they cannot come from a
-## piece and the player never assigns them. Each fires from its own body key
-## (`Z`, `V`) - the bar is for skills alone.
+## Medicine has dedicated controls and never enters a proc roll.
 const CONSUMABLE_IDS := ["bandage", "healing_potion"]
 
 
-## The starter skills a body's hands earn. A family starter is automatic and
-## free: the player never buys it, and a bow body that has never opened a skill
-## still has Snap Shot. A body with a board and a one-handed sword wears three
-## starters (sword, shield, the any-hand Focus); a greatsword earns only the
-## two-hand starter, not the sword one as well.
-static func starter_families(rig) -> Array[String]:
-	var out: Array[String] = []
+static func primary_family(rig) -> String:
 	if not is_instance_valid(rig):
-		return out
-	var weapon := str(rig.get("weapon"))
-	if weapon.is_empty() or weapon == "none":
-		out.append(TYPE_UNARMED)
-	elif weapon == "bow":
-		out.append(TYPE_BOW)
-	elif weapon == "dagger" or (weapon == "dual" and rig.get("main_hand_kind") == "dagger"):
-		out.append(TYPE_DAGGER)
-	elif bool(rig.get("staff_active")):
-		out.append(TYPE_STAFF)
-	elif weapon in ["sword", "dual"]:
-		if rig.has_method("swings_two_handed") and bool(rig.swings_two_handed()):
-			out.append(TYPE_TWO_HAND)
-		else:
-			out.append(TYPE_SWORD)
-	if bool(rig.get("shield_equipped")) and not out.has(TYPE_SHIELD):
-		out.append(TYPE_SHIELD)
-	if not out.has(TYPE_ANY):
-		out.append(TYPE_ANY)
-	return out
+		return ""
+	match str(rig.get("weapon")):
+		"bow": return TYPE_BOW
+		"dagger": return TYPE_DAGGER
+		"sword", "dual":
+			if bool(rig.get("staff_active")): return TYPE_STAFF
+			if rig.get("main_hand_kind") == "dagger": return TYPE_DAGGER
+			return TYPE_TWO_HAND if rig.has_method("swings_two_handed") and rig.swings_two_handed() else TYPE_SWORD
+		"none", "": return TYPE_UNARMED
+	return ""
+
+
+static func primary_starter(rig) -> String:
+	var family := primary_family(rig)
+	if family.is_empty() or family == TYPE_UNARMED:
+		return ""
+	return _rig_choice(rig, family)
+
+
+static func _rig_choice(rig, family: String) -> String:
+	var choices: Variant = rig.get("starter_choices")
+	var choice: Variant = choices.get(family) if choices is Dictionary else null
+	if not choice is String:
+		return str(STARTER_BY_FAMILY.get(family, ""))
+	if is_valid_starter_choice(family, choice):
+		return choice
+	return _starter_pick(family, choice, _rig_starter_item(rig, family))
+
+
+## The same selection without a pose, for the canonical run inventory.
+static func starter_for_item(item: Dictionary, choices: Dictionary) -> String:
+	var family := starter_family_for_item(item)
+	return _starter_pick(family, choices.get(family), item)
 
 
 ## A catalog item has one starter family, even though a two-hander also fits
@@ -1458,25 +1345,10 @@ static func starter_family_for_item(item: Dictionary) -> String:
 		"bow": return TYPE_BOW if category == "bow" else ""
 		"staff": return TYPE_STAFF if category == "staff" else ""
 		"dagger": return TYPE_DAGGER if category == "1h" else ""
-		"shield": return TYPE_SHIELD if category == "shield" else ""
 		"sword":
 			if category == "1h": return TYPE_SWORD
 			if category == "2h": return TYPE_TWO_HAND
 	return ""
-
-
-## The same answer for a roster record with no body: the catalog rows.
-static func starter_ids_for_gear(main: Dictionary, off: Dictionary, choices: Dictionary = {}) -> Array[String]:
-	var ids: Array[String] = []
-	var primary := starter_family_for_item(main)
-	if main.is_empty():
-		ids.append(STARTER_BY_FAMILY[TYPE_UNARMED])
-	elif not primary.is_empty() and primary != TYPE_SHIELD:
-		ids.append(_starter_pick(primary, choices.get(primary), main))
-	if starter_family_for_item(off) == TYPE_SHIELD:
-		ids.append(_starter_pick(TYPE_SHIELD, choices.get(TYPE_SHIELD), off))
-	ids.append(STARTER_BY_FAMILY[TYPE_ANY])
-	return ids
 
 
 ## Only a real matching item can extend the family pair. A stale pick, an
@@ -1498,166 +1370,6 @@ static func _rig_starter_item(rig, family: String) -> Dictionary:
 	return {}
 
 
-## A player body carries the marker `PlayerState.build_loadout` writes; an AI
-## body dressed without it gets no starter and keeps only the bare-hand fallback.
-static func starter_enabled(rig) -> bool:
-	if not is_instance_valid(rig):
-		return false
-	var id: Variant = rig.get("starter_ability")
-	return id != null and not str(id).is_empty()
-
-
-## The starter definitions the bar carries, each a copy marked `ai_cast: false`:
-## the key is the player's, and an ally that casts it spends its own swing on a
-## blast, which is a cadence nobody asked a squad to take up. Built once per id.
-static func starter_grants(rig) -> Array:
-	var out: Array = []
-	if not starter_enabled(rig):
-		return out
-	var choices: Variant = rig.get("starter_choices")
-	for family in starter_families(rig):
-		var choice: Variant = choices.get(family) if choices is Dictionary else null
-		var item: Dictionary = {}
-		if choice is String and not is_valid_starter_choice(family, choice):
-			item = _rig_starter_item(rig, family)
-		var id := _starter_pick(family, choice, item)
-		var definition := by_id(id)
-		if definition.is_empty():
-			continue
-		if not _starter_grants_cache.has(id):
-			var copy := definition.duplicate(true)
-			copy["ai_cast"] = false
-			_starter_grants_cache[id] = copy
-		out.append(_starter_grants_cache[id])
-	return out
-
-
-## How many keys this body's bar has: the five the game ships with, plus what the
-## run's own upgrades bought it this session (`rig.ability_extra_slots`), never
-## past `MAX_SLOT_COUNT`. The screen that draws the bar reads the same number, so
-## a placeholder it shows is a key the fight can fire.
-static func slots_for(rig) -> int:
-	var extra := 0
-	if is_instance_valid(rig):
-		var raw: Variant = rig.get("ability_extra_slots")
-		if raw is int or raw is float:
-			extra = clampi(int(raw), 0, MAX_SLOT_COUNT - SLOT_COUNT)
-	return SLOT_COUNT + extra
-
-
-## The bar this body fires: one grant per key, and a skill sits on the key the
-## player put it on. A key the player left empty stays empty, the family starters
-## its hands earn fill the first free keys behind them, and the bare-hand charge
-## takes the first free key when no starter did. A skill whose family tags do not
-## fit the hands the body is holding right now is not drawn - switching a weapon
-## set swaps the visible row without forgetting what the player assigned.
-##
-## The bandage and the potion are not on this bar: they have their own two keys on
-## the body (`Z`/`V`), so a skill never has to share a key with medicine.
-static func granted(rig) -> Array:
-	if not is_instance_valid(rig):
-		return []
-	var out: Array = []
-	for _slot in slots_for(rig):
-		out.append({})
-	var seen: Dictionary = {}
-	var assigned := equipped_ids(rig.get("ability_loadout"))
-	for index in mini(assigned.size(), out.size()):
-		var id := str(assigned[index])
-		if id.is_empty() or seen.has(id):
-			continue
-		var definition := by_id(id)
-		if definition.is_empty() or not fits_rig(definition, rig):
-			continue
-		seen[id] = true
-		out[index] = definition
-	for starter in starter_grants(rig):
-		var id := str(starter.get("id", ""))
-		if id.is_empty() or seen.has(id) or not fits_rig(starter, rig):
-			continue
-		var free := _first_free(out)
-		if free < 0:
-			break
-		seen[id] = true
-		out[free] = starter
-	# No main hand and no starter grant: the bare-handed charge is the one thing
-	# an AI body has left to do.
-	if main_item(rig).is_empty():
-		var charge := by_id("charge")
-		if not charge.is_empty() and not seen.has("charge"):
-			var free := _first_free(out)
-			if free >= 0:
-				seen["charge"] = true
-				out[free] = charge
-	return out
-
-
-## The first key in `out` that fires nothing, `-1` when the bar is full.
-static func _first_free(out: Array) -> int:
-	for index in out.size():
-		if (out[index] as Dictionary).is_empty():
-			return index
-	return -1
-
-
-## Sanitise an ability-id list: strings or arrays, duplicates and unknown ids
-## dropped, order preserved.
-static func skill_ids(value: Variant) -> Array[String]:
-	var out: Array[String] = []
-	var raw: Array = []
-	if value is String:
-		raw = [value]
-	elif value is Array:
-		raw = value
-	for item in raw:
-		var id := str(item)
-		if id.is_empty() or out.has(id) or by_id(id).is_empty():
-			continue
-		out.append(id)
-	return out
-
-
-## The ids a player has assigned to the bar, one per key: real catalog skills
-## with the starter, the bare-hand fallback and the consumables removed, and an
-## empty string for a key the player left empty - the *position* is the
-## assignment, so a hole in the middle of the row is a deliberate empty key and
-## never a reason for the skills behind it to slide forward.
-static func equipped_ids(value: Variant) -> Array[String]:
-	var out: Array[String] = []
-	var raw: Array = []
-	if value is String:
-		raw = [value]
-	elif value is Array:
-		raw = value
-	for item in raw:
-		if out.size() >= MAX_SLOT_COUNT:
-			break
-		var id := str(item)
-		if id.is_empty():
-			out.append("")
-			continue
-		if is_automatic(id) or out.has(id) or by_id(id).is_empty():
-			# A refused id keeps its key's position: dropping it would move the
-			# skills behind it onto keys the player never chose.
-			out.append("")
-			continue
-		out.append(id)
-	while not out.is_empty() and out[out.size() - 1].is_empty():
-		out.resize(out.size() - 1)
-	return out
-
-
-## The hand a catalog piece occupies when the altar labels it: a shield's is the
-## off hand's, every other weapon's the main hand's.
-static func hand_slot(entry: Dictionary) -> int:
-	return 1 if str(entry.get("category", "")) == "shield" else 0
-
-
-static func definition_for(rig, slot: int) -> Dictionary:
-	var grants := granted(rig)
-	if slot < 0 or slot >= grants.size():
-		return {}
-	return grants[slot]
 
 
 static func damage_for(definition: Dictionary, rig) -> float:
@@ -1704,16 +1416,6 @@ static func swings_an_axe(rig) -> bool:
 	if not is_instance_valid(rig) or not rig.has_method("swing_weapon_class"):
 		return false
 	return str(rig.swing_weapon_class("right")) == "axe"
-
-
-## Only actions with an authored cooldown can benefit from the echo stat.
-static func cooldown_scale(rig) -> float:
-	if not is_instance_valid(rig):
-		return 1.0
-	var stats: Variant = rig.get("trinket_stats")
-	if stats is Dictionary:
-		return TrinketStats.cooldown_scale(stats)
-	return 1.0
 
 
 static func ranged_scale(rig) -> float:

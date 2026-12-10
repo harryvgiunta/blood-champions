@@ -27,11 +27,7 @@ func advance(dt: float) -> void:
 
 func observe() -> PackedVector3Array:
 	var joints := r.get_joint_positions()
-	var points := PackedVector3Array([joints.right_wrist,joints.left_wrist,r.get_blade_base("right"),r.get_blade_tip("right")])
-	if r.weapon == "dual":
-		points.append(r.get_blade_base("left"))
-		points.append(r.get_blade_tip("left"))
-	return points
+	return PackedVector3Array([joints.right_wrist,joints.left_wrist,r.get_blade_base("right"),r.get_blade_tip("right")])
 
 func displacement(a: PackedVector3Array, b: PackedVector3Array) -> float:
 	var largest := 0.0
@@ -55,14 +51,11 @@ func take(item: String, off: String, hand: String, action: String, partial: bool
 	if not head.bind(shell,r.skeleton):
 		check(false,label+" missing visible helmet")
 		return
-	var faces: Array[Faces] = []
-	for key: String in (["right","left"] if r.weapon == "dual" else ["right"]):
-		var model := r.blood_weapon_anchor(key).get_node("Model") as MeshInstance3D
-		var sampler := Faces.new()
-		if not sampler.bind(model):
-			check(false,label+" missing geometry for "+key)
-			return
-		faces.append(sampler)
+	var model := r.blood_weapon_anchor("right").get_node("Model") as MeshInstance3D
+	var faces := Faces.new()
+	if not faces.bind(model):
+		check(false,label+" missing equipped weapon geometry")
+		return
 	var ok: bool
 	match action:
 		"guard": ok = body.combat.start_block(Vector3(0,0.35,-1)) and r.is_blocking()
@@ -74,12 +67,11 @@ func take(item: String, off: String, hand: String, action: String, partial: bool
 	var immediate := displacement(low,observe())
 	check(immediate < 0.035,label+" zero-time wrist or tip jump %.3f m" % immediate)
 	var gap := 0.0
-	var worst_ticks := [0,0]
+	var worst_tick := 0
 	var ticks := mini(20,ceili(r.melee_seconds(hand)/STEP)-1) if r.is_melee() else 20
 	for tick in ticks:
 		head.update()
-		for i in faces.size():
-			if faces[i].sample(head): worst_ticks[i] = tick
+		if faces.sample(head): worst_tick = tick
 		if r.swings_two_handed() and action != "throw" and tick*STEP < Archer.BLEND_SECONDS:
 			var held := r.blood_weapon_anchor("right")
 			var guide := held.to_local(r._bone_world(r._arms[0][2])*r._sword_grip_left.origin)
@@ -87,8 +79,7 @@ func take(item: String, off: String, hand: String, action: String, partial: bool
 		advance(STEP)
 		if tick == 5:
 			check(displacement(low,observe()) > 0.008,label+" weapon and wrists still frozen 50 ms after press")
-	for i in faces.size():
-		check(faces[i].minimum > Faces.PRECISION,label+" helmet clearance %.4f m at %.3fs" % [faces[i].minimum,worst_ticks[i]*STEP])
+	check(faces.minimum > Faces.PRECISION,label+" helmet clearance %.4f m at %.3fs" % [faces.minimum,worst_tick*STEP])
 	check(gap < 0.022,label+" support misses shaft by %.3f m" % gap)
 	if action == "guard": body.combat.stop_block()
 	elif action == "throw": body.combat.release_throw()
@@ -110,6 +101,7 @@ func run() -> void:
 	body = Body.new()
 	body.authoritative = true
 	root.add_child(body)
+	body.ability.roll_sample = func(): return 1.0
 	r = body.rig
 	r.set_physics_process(false)
 	body.set_process(false)
@@ -118,12 +110,9 @@ func run() -> void:
 	body.combat.set_aim(Vector3(0,1.5,-16))
 	take("sword_short","","right","diagonal_left",false)
 	take("dagger_iron","","right","stab",true)
-	take("sword_short","dagger_iron","left","stab",false)
-	take("sword_short","dagger_iron","right","overhead",true)
 	take("sword_arming","shield_tower","right","guard",false)
 	take("sword_great","","right","overhead",true)
 	take("branch_heavy","","right","diagonal_right",false)
-	take("staff_fire","","right","diagonal_left",false)
 	take("staff_bone","","right","guard",true)
 	take("javelin_iron","","right","throw",false)
 	body.free()

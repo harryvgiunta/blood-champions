@@ -43,7 +43,9 @@ extends RefCounted
 ## triggers on the host every time.
 
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const Traits = preload("res://scripts/attack_traits.gd")
 const ECHO_CHANCES := ["echo_one_chance", "echo_two_chance", "echo_three_chance"]
+const LUCKY_MODS := ["lucky_single", "lucky_pair", "lucky_triple"]
 
 ## Chance stats and the curve each one rides. `half` is the stack count that
 ## reaches half the cap. A row that names a chance authors only the key: the
@@ -69,18 +71,16 @@ const HYPERBOLIC := {
 
 ## Effective ability bonuses are pooled by family, not by card. Each additional
 ## point buys less of the remaining headroom: cap * points / (cap + points).
-## A negative cap means a reduction is the benefit (e.g. skill stamina cost).
 ## Opposing contributions are costs and are subtracted at face value, last.
 const TAGGED_CAP := {
 	"skill_power": 1.0, "ability_damage_mult": 1.0, "spell_damage_mult": 1.0,
 	"arrow_damage_mult": 1.0,
-	"ability_stamina_mult": -0.40, "bow_draw_mult": 0.60,
+	"bow_draw_mult": 0.60,
 	"ability_speed_mult": 0.65, "ability_radius": 0.85, "arrow_homing": 3.0,
 	"passive_block_chance": 0.75, "bleed_chance": 0.50,
 	"whirlwind_chance": 0.35, "extra_arrow_chance": 0.55,
 }
-## Extra bodies and missiles must be whole. One, two, four points earn the
-## first, second, third. The authored base pattern is never reduced.
+## Whole projectiles and victims, capped separately from the authored base pattern.
 const TAGGED_COUNTS := {"ability_cleave": 3, "projectile_bounce": 3,
 	"ability_pierce": 2, "arrow_split": 2}
 
@@ -121,6 +121,10 @@ const HOP_SCALE := 0.7
 var run_seed := 0
 var peer_id := 1
 var stacks: Dictionary = {}
+## Loose ranks are personal property; a weld belongs to its piece even when
+## another source already fills the effective stack cap.
+var acquired: Dictionary = {}
+var _welds: Dictionary = {}
 var rng := RandomNumberGenerator.new()
 var events := 0
 ## Seconds since the run began, advanced by `advance`. The engine has no node, so
@@ -135,6 +139,20 @@ var _by_family: Dictionary = {}
 var _dirty := true
 
 
+## Empty only for a standalone calculator. RunPlayer always supplies its actual kit.
+var _carrier: Array[String] = []
+
+
+func set_carrier(tags: Array[String]) -> void:
+	if tags != _carrier:
+		_carrier = tags.duplicate()
+		_dirty = true
+
+
+func fits_equipment(id: String) -> bool:
+	return _carrier.is_empty() or Mods.row_fits_carrier(id, _carrier)
+
+
 func _init(seed_value: int = 0, owner_peer: int = 1) -> void:
 	run_seed = seed_value
 	peer_id = maxi(1, owner_peer)
@@ -146,15 +164,53 @@ func _init(seed_value: int = 0, owner_peer: int = 1) -> void:
 # --- stacks ---------------------------------------------------------------
 
 func add_mod(mod_id: String, count: int = 1) -> bool:
-	if not Mods.has(mod_id) or count <= 0:
+	if not Mods.ready_of(mod_id) or count <= 0 or not fits_equipment(mod_id):
 		return false
 	var cap := Mods.max_stacks(mod_id)
 	var have := int(stacks.get(mod_id, 0))
 	if have >= cap:
 		return false
-	stacks[mod_id] = mini(cap, have + count)
+	var added := mini(count, cap - have)
+	acquired[mod_id] = int(acquired.get(mod_id, 0)) + added
+	stacks[mod_id] = have + added
 	_dirty = true
 	return true
+
+
+func remove_acquired(id: String) -> bool:
+	var count := int(acquired.get(id, 0))
+	if count <= 0:
+		return false
+	if count == 1:
+		acquired.erase(id)
+	else:
+		acquired[id] = count - 1
+	_rebuild_stacks()
+	return true
+
+
+## Absolute inputs, not grant hooks: restores and repeated swaps cannot stack.
+func replace_stacks(incoming: Dictionary) -> bool:
+	if incoming == acquired:
+		return false
+	acquired = incoming.duplicate()
+	_rebuild_stacks()
+	return true
+
+
+func set_worn(worn: Dictionary) -> void:
+	_welds.clear()
+	for slot in worn:
+		for id in worn[slot].mods:
+			_welds[id] = int(_welds.get(id, 0)) + 1
+	_rebuild_stacks()
+
+
+func _rebuild_stacks() -> void:
+	stacks = acquired.duplicate()
+	for id in _welds:
+		stacks[id] = mini(Mods.max_stacks(id), int(stacks.get(id, 0)) + int(_welds[id]))
+	_dirty = true
 
 
 func stacks_of(mod_id: String) -> int:
@@ -167,7 +223,7 @@ func total_stacks() -> int:
 
 func has_flag(flag: String) -> bool:
 	for id in stacks:
-		if int(stacks[id]) <= 0:
+		if int(stacks[id]) <= 0 or not fits_equipment(str(id)):
 			continue
 		var flags: Dictionary = Mods.get_mod(id).get("flags", {})
 		if bool(flags.get(flag, false)):
@@ -243,7 +299,7 @@ func stats() -> Dictionary:
 	var total := 0
 	for mod_id in stacks:
 		var count := int(stacks[mod_id])
-		if count <= 0:
+		if count <= 0 or not fits_equipment(str(mod_id)):
 			continue
 		total += count
 		var row: Dictionary = Mods.get_mod(str(mod_id))
@@ -292,11 +348,13 @@ func stats() -> Dictionary:
 	# contact pays the rest and the wound pays this.
 	var deferred := 0.0
 	for mod_id in stacks:
+		if not fits_equipment(str(mod_id)):
+			continue
 		var row: Dictionary = Mods.get_mod(str(mod_id))
 		var row_stats: Dictionary = row.get("stats", {})
 		if float(row_stats.get("melee_delay", 0.0)) > 0.0:
 			deferred += float(row_stats.get("melee_damage_mult", 0.0)) * float(stacks[mod_id])
-	var hand_total := 1.0 + float(out["melee_damage_mult"])
+	var hand_total := 1.0 + float(out["melee_damage_mult"]) + float(out["damage_mult"])
 	out["melee_delay_share"] = clampf(deferred / maxf(hand_total, 0.001), 0.0, 0.95)
 	_stats = out
 	return _stats
@@ -308,7 +366,7 @@ func stat(key: String) -> float:
 
 ## A carried row's `tags` decides whose abilities it upgrades. A row tagged
 ## `any` reaches every family; `melee` reaches the blade, two-hand, dagger,
-## shield and bare-hand families; `ranged` reaches bow and staff; a weapon tag
+## shield and bare-hand families; `projectile` reaches bow and staff; a weapon tag
 ## reaches only itself. Rows with no tags (the original shot/hand/perk/relic
 ## pool) are global and are not part of this answer.
 static func row_matches(family: String, row: Dictionary) -> bool:
@@ -320,7 +378,7 @@ static func row_matches(family: String, row: Dictionary) -> bool:
 		return false
 	if tags.has("any") or tags.has(family):
 		return true
-	if tags.has("ranged") and family in ["bow", "staff"]:
+	if tags.has("projectile") and family in ["bow", "staff"]:
 		return true
 	if tags.has("melee") and family in ["sword", "two_hand", "dagger",
 			"shield", "unarmed"]:
@@ -348,7 +406,7 @@ func _family_stats(family: String) -> Dictionary:
 	var costs := {}
 	for id in stacks:
 		var row: Dictionary = Mods.get_mod(str(id))
-		if not row_matches(family, row):
+		if not fits_equipment(str(id)) or not row_matches(family, row):
 			continue
 		var count := int(stacks[id])
 		var row_stats: Dictionary = row.get("stats", {})
@@ -370,8 +428,7 @@ func _family_stats(family: String) -> Dictionary:
 			var cap := float(TAGGED_CAP[key])
 			out[key] = signf(cap) * soft_bonus(absf(points), absf(cap))
 		elif TAGGED_COUNTS.has(key):
-			var count := int(points >= 1.0) + int(points >= 2.0) + int(points >= 4.0)
-			out[key] = mini(count, int(TAGGED_COUNTS[key]))
+			out[key] = mini(floori(points), int(TAGGED_COUNTS[key]))
 		elif HYPERBOLIC.has(key):
 			var curve: Dictionary = HYPERBOLIC[key]
 			out[key] = float(curve.cap) * points / (points + float(curve.half))
@@ -408,7 +465,7 @@ func damage_multiplier() -> float:
 ## The hand's own multiplier, which the bow never reads: Sharp Claws and Iron
 ## Claws buy the hatchet, not the shot.
 func melee_damage_multiplier() -> float:
-	return maxf(0.0, 1.0 + stat("melee_damage_mult")) * stat("compact_damage_factor")
+	return maxf(0.0, 1.0 + stat("damage_mult") + stat("melee_damage_mult")) * stat("compact_damage_factor")
 
 
 func attack_scale() -> float:
@@ -605,10 +662,15 @@ func on_melee_swing(profile: Dictionary, forward: Vector3) -> Dictionary:
 ## A landed blow. `ctx`:
 ## `{kind, target, position, damage, crit, proc, profile, hand, is_melee}`.
 ## `fortune_direct` is the host's attestation of a paid direct contact on a
-## surviving hostile, with the attack's `fortune_reach` and `fortune_style`.
+## surviving hostile. Bonus attacks use the same eligibility as ordinary attacks.
 ## Answers the trigger requests that blow earned.
 func on_hit(ctx: Dictionary) -> Array:
 	var out: Array = []
+	var event := int(ctx.get("event", Traits.Hit.MELEE if ctx.get("is_melee", false) else Traits.Hit.PROJECTILE))
+	var triggers := Traits.triggers(event)
+	if not (triggers & Traits.Trigger.ON_HIT):
+		return out
+	var melee := (triggers & Traits.Trigger.MELEE_HIT) != 0
 	var target = ctx.get("target")
 	if target == null or not is_instance_valid(target):
 		return out
@@ -645,12 +707,7 @@ func on_hit(ctx: Dictionary) -> Array:
 			"mod": "spike_strike",
 			"damage": damage * 0.7, "radius": 3.0, "proc": proc * 0.4})
 	if stat("double_chance") > 0.0 and chance_roll("double_chance", crit):
-		# The whole blow again, procs and all - the one effect that spends its
-		# own budget rather than a fraction of it. It never rolls another proc:
-		# the fan-out is one deep by construction.
-		out.append({"kind": "double", "target": target, "position": position,
-			"mod": "double_tap",
-			"damage": damage, "crit": crit, "proc": 0.0})
+		out.append({"kind": "extra_attack", "count": 1, "mod": "double_tap"})
 	if stat("splash_frac") > 0.0:
 		out.append({"kind": "splash", "target": target, "position": position,
 			"mod": "splash_shot",
@@ -661,7 +718,7 @@ func on_hit(ctx: Dictionary) -> Array:
 			"mod": "crit_blast",
 			"damage": damage * stat("crit_burst"),
 			"radius": stat("crit_burst_radius"), "proc": 0.0})
-	if stat("shot_aura_damage") > 0.0 and not bool(ctx.get("is_melee", false)):
+	if stat("shot_aura_damage") > 0.0 and not melee:
 		out.append({"kind": "zone", "position": position, "mod": "aura_shot",
 			"damage": damage * stat("shot_aura_damage"),
 			"radius": stat("shot_aura_radius"),
@@ -673,10 +730,10 @@ func on_hit(ctx: Dictionary) -> Array:
 		_last_heal_at = clock
 		out.append({"kind": "heal", "amount": stat("heal_on_hit"),
 			"mod": "health_shot", "source": "shot"})
-	if bool(ctx.get("is_melee", false)) and stat("melee_lifesteal") > 0.0:
+	if melee and stat("melee_lifesteal") > 0.0:
 		out.append({"kind": "heal", "amount": damage * stat("melee_lifesteal"),
 			"mod": "bloodthirst", "source": "melee"})
-	if bool(ctx.get("is_melee", false)) and stat("melee_delay_share") > 0.0:
+	if melee and stat("melee_delay_share") > 0.0:
 		# Slow Cut's share: the contact paid the rest, and this is paid over the
 		# row's own delayed clock.
 		var share := stat("melee_delay_share")
@@ -684,7 +741,7 @@ func on_hit(ctx: Dictionary) -> Array:
 			"mod": "time_claws",
 			"damage": damage * share / maxf(0.05, 1.0 - share),
 			"delay": stat("melee_delay")})
-	if bool(ctx.get("is_melee", false)):
+	if melee:
 		var family := str(ctx.get("family", ""))
 		if not family.is_empty():
 			if chance_for(family, "bleed_chance", crit):
@@ -696,16 +753,15 @@ func on_hit(ctx: Dictionary) -> Array:
 					"damage": damage * 0.8, "radius": 2.5, "target": target})
 	# One budget per paid direct contact. Neither crit nor weapon coefficient
 	# changes these linear chances. Zero stacks consume no randomness.
-	if damage > 0.0 and bool(ctx.get("fortune_direct", false)):
+	if damage > 0.0 and (triggers & Traits.Trigger.FORTUNE) != 0 and bool(ctx.get("fortune_direct", false)):
 		for tier in range(3, 0, -1):
 			var chance := clampf(stat(ECHO_CHANCES[tier - 1]), 0.0, 1.0)
 			if chance <= 0.0:
 				continue
 			events += 1
 			if rng.randf() < chance:
-				out.append({"kind": "fortune_strikes", "count": tier,
-					"target": target, "damage": damage * 0.60,
-					"style": ctx.fortune_style, "reach": ctx.fortune_reach})
+				out.append({"kind": "extra_attack", "count": tier,
+					"mod": LUCKY_MODS[tier - 1]})
 				break
 	return out
 

@@ -1,7 +1,11 @@
 extends SceneTree
+## Explicit Combat draws also serve AI; the player controller owns held-button
+## full-charge release. These cases exercise manual release fractions directly.
 
 const Archer = preload("res://scripts/archer.gd")
 const Combat = preload("res://scripts/combat.gd")
+const State = preload("res://scripts/player_state.gd")
+const Body = preload("res://scripts/warband/warband_body.gd")
 var failures := 0
 var checks := 0
 var charges: Array[float] = []
@@ -24,6 +28,9 @@ class ContactMarker extends CharacterBody3D:
 		sphere.radius = 0.09
 		shape.shape = sphere
 		add_child(shape)
+
+	func get_aim_position() -> Vector3:
+		return global_position
 
 	func take_damage(amount: float, _source: int, _headshot: bool) -> void:
 		health -= amount
@@ -50,16 +57,11 @@ func advance(seconds: float) -> void:
 ## twin at the exact same bearing, below the swept steel. A fan centred on the
 ## actor would hit both; a second clip event would count the first one twice.
 func check_measured_contacts(holder: Node3D) -> void:
-	var bearer := ContactMarker.new()
-	holder.add_child(bearer)
-	bearer.collision_layer = 0
-	combat.actor = bearer
 	combat.set_aim(Vector3(0,1.2,-10))
-	rig.set_weapon("sword")
-	for size in [0,2]:
-		rig.set_sword(size)
+	for item: String in ["sword_makeshift", "sword_great"]:
+		rig.apply_loadout(State.build_loadout(item, "", {}))
 		advance(1.25)
-		var variant := "hewing_cut" if size == 2 else "rising_return"
+		var variant := "hewing_cut" if item == "sword_great" else "rising_return"
 		check(combat.begin_melee("right",variant),"The authority accepts %s" % variant)
 		var duration: float = rig.melee_seconds("right")
 		advance(duration*0.50)
@@ -94,15 +96,65 @@ func check_measured_contacts(holder: Node3D) -> void:
 		on_edge.free()
 		below.free()
 
+func check_shortsword_height(holder: Node3D) -> void:
+	rig.apply_loadout(State.build_loadout("sword_short", "", {}))
+	advance(1.25)
+	var feet: Vector3 = rig.global_position
+	var low := ContactMarker.new()
+	low.position = feet + Vector3(0.04, 0.22, -1.1)
+	holder.add_child(low)
+	await physics_frame
+	await physics_frame
+	var distant := feet + Vector3(0, 1.25, -20)
+	combat.set_aim(distant)
+	check(combat.begin_melee("right", "diagonal_right"), "A shortsword starts over a shin-high target")
+	advance(0.06)
+	var packed: Array = rig.pack_animation_state(rig.get_animation_state())
+	var pose: Vector3 = Archer.unpack_animation_state(packed).aim
+	check(combat.aim_point == distant and absf(pose.y - low.position.y) < 0.001 \
+			and absf(pose.x - feet.x) < 0.001 and absf(pose.z - low.position.z) < 0.01,
+		"A far reticle stays put; the packed cut lowers without turning toward the off-centre body")
+	var away := feet + Vector3(10, 1.25, -1)
+	combat.set_aim(away)
+	check(rig.get_animation_state().aim == away, "Turning away drops the old target height")
+	combat.set_aim(distant)
+	check(rig.get_animation_state().aim == distant, "Returning to that bearing does not reacquire mid-cut")
+	advance(1.25)
+	var ceiling := low.position + Vector3.UP * 0.09
+	combat.set_aim(ceiling)
+	check(combat.begin_melee("right", "diagonal_left"), "A close reticle can place the return cut")
+	check(absf(rig.get_animation_state().aim.y - low.position.y) < 0.001 and combat.aim_point == ceiling,
+		"A reticle on the target's ceiling presents the return through its centre")
+	advance(1.25)
+	var wall := StaticBody3D.new()
+	var collider := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.6, 1.5, 0.1)
+	collider.shape = box
+	wall.add_child(collider)
+	wall.position = feet + Vector3(0, 0.75, -0.6)
+	holder.add_child(wall)
+	await physics_frame
+	await physics_frame
+	combat.set_aim(distant)
+	check(combat.begin_melee("right", "diagonal_right") and rig.get_animation_state().aim == distant,
+		"A wall in front of the small body keeps the cut on the neutral reticle")
+	wall.free()
+	low.free()
+
 func run() -> void:
 	var holder := Node3D.new()
 	root.add_child(holder)
-	rig = Archer.new()
-	holder.add_child(rig)
+	var player := Body.new()
+	player.authoritative = true
+	holder.add_child(player)
+	player.configure(1, "Archer", Vector3.ZERO)
+	player.ability.roll_sample = func(): return 1.0
+	rig = player.rig
 	rig.set_physics_process(false)
-	combat = Combat.new()
-	holder.add_child(combat)
-	combat.setup(rig, Vector3(0, 1.7, -20))
+	combat = player.combat
+	combat.target_mask = 2
+	combat.set_aim(Vector3(0, 1.7, -20))
 	combat.shot.connect(func(origin, direction, speed, charge):
 		charges.append(charge)
 		directions.append(direction)
@@ -115,9 +167,9 @@ func run() -> void:
 			rig.set_bow(bow)
 			var before := charges.size()
 			check(combat.begin_draw(), "Ready bow accepts a held draw")
-			advance(float(bow + 1) * fraction)
-			check(absf(rig.draw_amount - fraction) < 0.0001, "Charge bar fills over exactly 1/2/3 seconds, including the raise")
-			check(charges.size() == before, "Holding never auto-fires")
+			advance(rig.charge_seconds() * fraction)
+			check(absf(rig.draw_amount - fraction) < 0.0001, "Charge bar follows the weapon's effective draw duration, including the raise")
+			check(charges.size() == before, "An explicit draw without a held player trigger waits for its caller")
 			combat.release_draw()
 			check(charges.size() == before + 1, "One mouse release emits one arrow")
 			check(absf(charges[-1] - fraction) < 0.0001, "Damage multiplier equals actual draw fraction")
@@ -136,16 +188,16 @@ func run() -> void:
 		var motion := Vector3.ZERO if mode == 0 else Vector3(5 if mode == 1 else 8,0,0)
 		combat.set_motion(motion,mode == 2,true)
 		check(combat.begin_draw(), "Nocked bow can start drawing in every movement mode")
-		advance(1.5)
+		advance(rig.charge_seconds() * 0.5)
 		combat.release_draw()
-		check(absf(charges[-1] - 0.5) < 0.0001, "A 1.5-second longbow hold gives 50% damage even while moving")
-		advance(0.29)
+		check(absf(charges[-1] - 0.5) < 0.0001, "Half a longbow draw gives 50% damage even while moving")
+		advance(rig.release_seconds() + 0.01)
 		check(rig.phase == "RECOVER" and not combat.begin_draw(), "Next draw cannot interrupt the arrow retrieval animation")
-		advance(0.93)
+		advance(rig.recover_seconds() - 0.02)
 		check(not combat.can_draw(), "Bow remains unavailable until re-nocking finishes")
 		advance(0.01)
 		check(combat.can_draw() and rig.active_bow.nocked_arrow.visible, "Bow is ready at the animation boundary without an additional movement cooldown")
-		print("BOW_RECOVERY movement=",combat.movement_mode," seconds=1.23 charge=",charges[-1])
+		print("BOW_RECOVERY movement=",combat.movement_mode," seconds=",rig.release_seconds()+rig.recover_seconds()," charge=",charges[-1])
 	combat.set_motion(Vector3.ZERO,false,true)
 	advance(1.24)
 	rig.set_bow(1)
@@ -157,7 +209,7 @@ func run() -> void:
 	combat.set_aim(Vector3(8,1.7,-20))
 	advance(2.0)
 	check(left.dot(rig.active_bow.get_arrow_direction()) < 0.90, "Aim follows pointer changes while holding")
-	check(charges.size() == before and rig.phase == "HOLDING", "Full draw stays held without auto-fire")
+	check(charges.size() == before and rig.phase == "HOLDING", "An explicit AI draw can remain held until its caller releases")
 	var fixed_point: Vector3 = combat.aim_point
 	advance(2.0)
 	check(combat.aim_point == fixed_point, "No entity tracking or automatic target lock")
@@ -203,15 +255,15 @@ func run() -> void:
 	# bow is ready to draw again a settle later. A plain bow keeps the retrieval.
 	advance(1.55)
 	rig.set_bow(2)
+	var full_draw: float = rig.charge_seconds()
 	rig.bow_no_nock = true
-	check(is_equal_approx(rig.charge_seconds(),3.0), "Magical Nock keeps the longbow's 3 s draw")
+	check(is_equal_approx(rig.charge_seconds(), full_draw), "Magical Nock does not change the bow's draw speed")
 	check(combat.begin_draw(), "a Magical Nock bow draws on the press")
-	advance(1.5)
+	advance(full_draw * 0.5)
 	check(rig.phase == "DRAWING" and absf(rig.draw_amount-0.5) < 0.001, "the string is pulled at its own speed (%.2f)" % rig.draw_amount)
 	combat.release_draw()
-	advance(0.45)
+	advance(rig.release_seconds() + rig.recover_seconds() * 0.55)
 	check(rig.phase == "RECOVER", "the shot settles on the bow's own short settle")
-	check(is_equal_approx(rig.recover_seconds(),0.30), "with no retrieval clock to wait for")
 	check(rig.active_bow.nocked_arrow.visible, "the next shaft is back on the string at once")
 	var quiver_top: Vector3 = rig._quiver.to_global(Vector3(0,0.29,0))
 	var string_hand: Vector3 = rig.string_hand.global_position
@@ -219,14 +271,14 @@ func run() -> void:
 	var on_quiver := string_hand.distance_to(quiver_top)
 	check(on_quiver > 0.30, "the drawing hand never reaches the quiver (%.3f m)" % on_quiver)
 	check(on_string > 0.10, "and the nock is not played by hand (%.3f m)" % on_string)
-	advance(0.20)
+	advance(rig.recover_seconds())
 	check(combat.can_draw(), "and the next draw is open a settle later")
 	rig.bow_no_nock = false
-	check(is_equal_approx(rig.charge_seconds(),3.0), "the plain bow draws on the same clock")
+	check(is_equal_approx(rig.charge_seconds(), full_draw), "removing Magical Nock keeps the same draw clock")
 	check(combat.begin_draw(), "the same bow without the row draws again")
-	advance(1.5)
+	advance(full_draw * 0.5)
 	combat.release_draw()
-	advance(0.68)
+	advance(rig.release_seconds() + rig.recover_seconds() * 0.42)
 	check(rig.phase == "RECOVER" and not rig.active_bow.nocked_arrow.visible, "a plain bow spends the shaft and fetches another")
 	quiver_top = rig._quiver.to_global(Vector3(0,0.29,0))
 	string_hand = rig.string_hand.global_position
@@ -235,6 +287,7 @@ func run() -> void:
 	check(on_quiver < 0.10, "and the authored hand is in the quiver at the same beat (%.3f m)" % on_quiver)
 	check(on_string > 0.30, "with the string bare (%.3f m)" % on_string)
 	await check_measured_contacts(holder)
+	await check_shortsword_height(holder)
 	holder.queue_free()
 	await process_frame
 	print("DRAW_COMBAT_REGRESSION checks=",checks," failures=",failures)

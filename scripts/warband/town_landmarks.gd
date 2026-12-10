@@ -8,7 +8,7 @@ const WAY_SKIN = preload("res://scripts/world/shaders/town_waygate.gdshader")
 # Original Hearthstead sign cuts; source is this script (LICENSE.md §2).
 # All the coloured cuts, nailheads, plank edges and motifs use one paint,
 # including the timber returns. No transparent cards, fonts, or sign textures.
-enum Mark { HERBALIST, DRAUGHT, HELM, QUILL, SCALES }
+enum Mark { HERBALIST, DRAUGHT, HELM, SCALES }
 static var _paint: StandardMaterial3D
 
 class Board:
@@ -59,7 +59,7 @@ class Board:
 		frame = at
 		width = size
 		depth = 0.0
-		var field: String = ["45614e", "834e3d", "425c68", "764a42", "586562"][mark]
+		var field: String = ["45614e", "834e3d", "425c68", "586562"][mark]
 		stock([0,8, 13,2, 87,1, 100,9, 98,57, 87,64, 50,72, 11,64, 1,56], thickness)
 		cut("b39968", [2,8, 14,4, 86,3, 98,10, 96,54, 85,61, 50,69, 13,61, 3,55])
 		cut(field, [5,10, 15,6, 84,5, 95,11, 93,53, 82,59, 50,66, 16,59, 6,53])
@@ -90,10 +90,6 @@ class Board:
 				cut("80908b", [54,18, 62,22, 68,32, 55,30])
 				cut("41515a", [31,35, 46,34, 46,39, 34,38])
 				cut("41515a", [55,35, 69,34, 66,38, 54,39])
-			Mark.QUILL:
-				cut("d8b682", [21,53, 37,47, 51,48, 61,53, 76,50, 74,56, 60,59, 47,54, 32,55, 23,58])
-				cut("e9ddbb", [33,50, 41,31, 50,22, 61,15, 78,10, 73,20, 60,28, 69,24, 63,32, 48,37, 57,36, 48,43, 40,44])
-				cut("b18a5d", [32,52, 48,34, 68,19, 51,35, 36,52])
 			Mark.SCALES:
 				cut("e8d29f", [47,48, 48,24, 24,27, 22,23, 47,19, 49,13, 52,15, 53,19, 78,22, 76,26, 52,24, 53,48, 63,53, 63,55, 37,55, 37,53])
 				for x: float in [27.0,73.0]:
@@ -110,12 +106,12 @@ static func _mount(board: Board, batch: Kit.Merged) -> void:
 	batch.add(board.pen.commit(), Transform3D.IDENTITY, _paint)
 
 
-## Existing bundles on the doorway carry the panels. The five have a common
+## Existing bundles on the doorway carry the panels. The houses have a common
 ## rim but each house can be picked out without reading across the square.
 static func gable_marks(town: Node3D) -> void:
 	var board := Board.new()
 	var signs := {"OrlaStore": Mark.HERBALIST, "BrannSmithy": Mark.DRAUGHT,
-		"VeyArmoury": Mark.HELM, "RecruiterHall": Mark.QUILL, "QuartermasterHall": Mark.DRAUGHT}
+		"VeyArmoury": Mark.HELM, "QuartermasterHall": Mark.DRAUGHT}
 	for hall_name: String in signs:
 		var hall := town.get_node(NodePath(hall_name)) as Node3D
 		var face := Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 3.20, -3.44))

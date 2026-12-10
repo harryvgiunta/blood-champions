@@ -1,0 +1,68 @@
+{
+  "source": "tools/build_flying_audio.py",
+  "license": "CC BY-NC-SA 4.0",
+  "inputs": "Original seeded synthesis; no recordings or external samples.",
+  "format": "48000 Hz mono Ogg Vorbis q6",
+  "cues": [
+    {
+      "file": "screech_01.ogg",
+      "seed_hex": "868e5ff41719791b",
+      "duration_s": 0.224521,
+      "decoded_samples": 10649,
+      "peak_dbfs": -8.244,
+      "rms_dbfs": -21.849,
+      "crest_db": 13.606,
+      "sha256": "8c1830a1c6ee5ec89f33c04c566c4b563b462d6f9f1c23f477fae7ab78908347"
+    },
+    {
+      "file": "screech_02.ogg",
+      "seed_hex": "227e171fcd0bd024",
+      "duration_s": 0.253646,
+      "decoded_samples": 12047,
+      "peak_dbfs": -8.086,
+      "rms_dbfs": -23.218,
+      "crest_db": 15.131,
+      "sha256": "2e751f2ff99cfa0963857aca395a81e35267d7328627fe5e6a913d796b188b9e"
+    },
+    {
+      "file": "screech_03.ogg",
+      "seed_hex": "6f774ed483028942",
+      "duration_s": 0.205417,
+      "decoded_samples": 9732,
+      "peak_dbfs": -8.82,
+      "rms_dbfs": -21.866,
+      "crest_db": 13.047,
+      "sha256": "1da22e0cbc6256150ae7cb6d2d03465c2e2602c7f42dc09acf5f9a2fa9c74918"
+    },
+    {
+      "file": "grimoire_01.ogg",
+      "seed_hex": "9122a4a6afa24d2f",
+      "duration_s": 0.358563,
+      "decoded_samples": 17083,
+      "peak_dbfs": -8.09,
+      "rms_dbfs": -23.101,
+      "crest_db": 15.011,
+      "sha256": "806cb5ee3562c7221a5d079253c8c8b1d5a8a3bd61a6a3ade94c7975ccd9eeda"
+    },
+    {
+      "file": "grimoire_02.ogg",
+      "seed_hex": "222f60c1e9f96ea6",
+      "duration_s": 0.353396,
+      "decoded_samples": 17984,
+      "peak_dbfs": -8.296,
+      "rms_dbfs": -22.914,
+      "crest_db": 14.618,
+      "sha256": "5fe2c5d31f136dfc6841e3a04443730d2268e27adf4fd539be97f7b92554803f"
+    },
+    {
+      "file": "grimoire_03.ogg",
+      "seed_hex": "885045b417a078c3",
+      "duration_s": 0.353833,
+      "decoded_samples": 16856,
+      "peak_dbfs": -8.091,
+      "rms_dbfs": -22.914,
+      "crest_db": 14.823,
+      "sha256": "d5f883a7b64e1d0cc115edebb20e099f078b6922363cdd3ca36712ed065faf82"
+    }
+  ]
+}

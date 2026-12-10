@@ -1,22 +1,14 @@
 extends Node
-## Per-actor ability lifecycle: eligibility, stamina spend, cooldown, committed
-## travel, timed effect cues and the rig's ability animation.
-##
-## The runner never applies damage. A cue is a named beat in the definition
-## (`cues`); the scene that owns authority turns it into arrows, a blast or a
-## sector of damage. Item-granted definitions are resolved from the rig's
-## current hands, so equipping a different weapon changes the skill.
+## Runs authored attack performances. Only the authority rolls on an admitted
+## attack or successful shield block. Staff layers never own the pose.
 
 signal activated(id: String, definition: Dictionary)
 signal cue(id: String, cue: String, index: int)
 signal finished(id: String)
+signal layer_started(runner: Node)
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
-## Discounts cannot erase a positive stamina price or an authored free-action timer.
-const MIN_PRICE_SHARE := 0.30
-const MIN_COOLDOWN_SECONDS := 1.0
-const MIN_STAMINA := 2.0
 const NO_CUES := []
 
 var actor
@@ -24,6 +16,7 @@ var rig
 var combat
 var base_speed := 5.5
 var active := false
+var shield_counter := false
 ## A paid spell keeps its clock even when another action takes the visible pose.
 var casting_spell := false
 ## Distinguishes interrupted/restarted casts of the same spell for attached FX.
@@ -32,7 +25,6 @@ var activation_serial := 0
 ## cleared when presentation listeners retire its held beam.
 var finished_normally := false
 var active_id := ""
-var active_slot := -1
 var active_definition: Dictionary = {}
 var elapsed := 0.0
 var duration := 0.0
@@ -43,29 +35,19 @@ var direction := Vector3.FORWARD
 ## lane every tick and shares this set with its closing beat, so each body is
 ## only ever hit once per activation.
 var active_victims: Dictionary = {}
-## Legacy slot view for the AI, HUD and wire. Only the catalog clocks own time.
-var cooldowns: PackedFloat32Array:
-	get:
-		_refresh_grants()
-		return _slot_remaining
-var _slot_remaining := PackedFloat32Array()
-var _slot_indices := PackedInt32Array()
-var _ready_at := PackedFloat64Array()
-var _clock := 0.0
-var _wire_slots: Variant
-var _wire_clock := 0.0
-var _grants: Array = []
-var _grant_loadout: Array = []
-var _grant_starters: Dictionary = {}
-var _grant_weapon := ""
-var _grant_hands := Vector4i.ZERO
+var proc_rng := RandomNumberGenerator.new()
+var roll_sample: Callable
+var power := 1.0
+var charge := 1.0
+var playback_rate := 1.0
+var layered := false
+var _layers: Array = []
+var _enemy_recovery := 0.0
 var _staff_cast := false
+var _main_id := ""
 var _cue_index := 0
 var _first_effect_index := 0
 var _emitting_first_effect := false
-## One extra beat this activation earned from Echo Cast / Chain Cast. The scene
-## consumes it once, so a six-cue barrage does not become twelve arrows.
-var recast_pending := false
 
 
 func setup(owner_actor, owner_rig, owner_combat, walk_speed: float) -> void:
@@ -73,83 +55,142 @@ func setup(owner_actor, owner_rig, owner_combat, walk_speed: float) -> void:
 	rig = owner_rig
 	combat = owner_combat
 	base_speed = maxf(walk_speed, 0.1)
-	_slot_remaining.resize(AbilityRules.MAX_SLOT_COUNT)
-	_slot_indices.resize(AbilityRules.MAX_SLOT_COUNT)
-	_slot_indices.fill(-1)
-	_ready_at.resize(AbilityRules.ABILITIES.size())
-	_grants.clear()
-	reset()
-	_refresh_grants()
 
 
-func definition(slot: int) -> Dictionary:
-	_refresh_grants()
-	return _grants[slot] if slot >= 0 and slot < _grants.size() else {}
+## Called after the weapon's stance, recovery and ammunition gates. Returns
+## true only when a performance takes the place of the ordinary attack.
+func resolve_attack(seconds: float, draw: float = 1.0) -> bool:
+	return _resolve_proc(seconds, draw, false)
 
 
-func blocker(slot: int = 0) -> String:
-	var definition := definition(slot)
-	return _blocker(definition, slot, stamina_cost_for(definition))
+func resolve_shield_block() -> bool:
+	if actor.roguelite == null or not rig.shield_equipped or combat.stagger_time > 0.0 \
+			or not rig.hands_ready_for_action() or rig.is_melee() or rig._roll_progress >= 0.0 \
+			or rig._step_progress >= 0.0 or rig.slide_progress >= 0.0:
+		return false
+	return _resolve_proc(0.0, 1.0, true)
 
 
-func activate(slot: int = 0) -> Dictionary:
-	var definition := definition(slot)
-	var cost := stamina_cost_for(definition)
-	var reason := _blocker(definition, slot, cost)
-	if not reason.is_empty():
-		return {"ok": false, "message": reason}
-	# A blade skill or a committed dash needs an upright stance: cancel the
-	# crouch first and only spend the cost once the body can actually stand.
+func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
+	if not actor.authoritative or not actor.alive or actor.downed or active:
+		return false
+	var starter := "" if shield_block else AbilityRules.primary_starter(rig)
+	var staff: bool = rig.staff_active
+	var run = actor.roguelite
+	var owned: Dictionary = run.ability_levels if run != null else {}
+	var winner: Dictionary = {}
+	var best := 0
+	if staff:
+		winner = AbilityRules.by_id(starter)
+		if winner.is_empty() or not AbilityRules.is_spell(winner):
+			return false
+		best = maxi(1, int(owned.get(starter, 0)))
+		_begin(winner, best, rig.attack_rate(), 1.0, true)
+	for definition: Dictionary in AbilityRules.ABILITIES:
+		var id := str(definition.id)
+		var level := maxi(int(id == starter), int(owned.get(id, 0)))
+		if level <= 0 or (staff and (id == starter or not AbilityRules.is_spell(definition))):
+			continue
+		if AbilityRules.on_shield_block(definition) != shield_block or not AbilityRules.fits_rig(definition, rig):
+			continue
+		var sample := float(roll_sample.call()) if roll_sample.is_valid() else proc_rng.randf()
+		if sample >= AbilityRules.proc_chance(id, level):
+			continue
+		if staff:
+			var layer = get_script().new()
+			add_child(layer)
+			layer.setup(actor, rig, combat, base_speed)
+			layer.layered = true
+			_layers.append(layer)
+			layer_started.emit(layer)
+			layer._begin(definition, level, playback_rate, 1.0, true)
+		elif level > best:
+			winner = definition
+			best = level
+	if staff:
+		return true
+	if winner.is_empty() or (AbilityRules.needs_standing(winner) and not _stand_before_melee()):
+		return false
+	var rate := float(rig.attack_rate()) if shield_block else float(winner.duration) / maxf(seconds, 0.01)
+	if shield_block:
+		shield_counter = true
+		combat.stop_block()
+		if is_instance_valid(combat.cover) and combat.cover.active:
+			combat.cover.exit()
+			rig.set_cover(false, Vector3.ZERO, combat.cover.crouch_amount, false, Vector3.ZERO)
+	_begin(winner, best, rate, draw, false)
+	return true
+
+
+## Hostile AI keeps its authored price and recovery, without player slots.
+func activate_enemy(definition: Dictionary) -> Dictionary:
+	var cost := float(definition.get("stamina_cost", 0.0))
+	if definition.is_empty() or actor.get("authoritative") != true or actor.get("alive") == false \
+			or actor.has_method("resolve_weapon_attack") or active or _enemy_recovery > 0.0 \
+			or combat.stagger_time > 0.0 or float(actor.stamina) < cost or not AbilityRules.fits_rig(definition, rig):
+		return {"ok": false}
+	var spell := AbilityRules.is_spell(definition)
+	if not spell:
+		var bow_ready: bool = AbilityRules.type_of(definition) == AbilityRules.TYPE_BOW \
+			and rig.phase in ["DRAWING", "HOLDING", "RELEASE", "RECOVER"]
+		if combat.blocking or rig._roll_progress >= 0.0 or rig.slide_progress >= 0.0 or rig._step_progress >= 0.0 \
+				or (rig.phase != "READY" and not bow_ready) or (is_instance_valid(combat.cover) and combat.cover.active):
+			return {"ok": false}
 	if AbilityRules.needs_standing(definition) and not _stand_before_melee():
-		return {"ok": false, "message": "Not enough headroom to stand for %s."
-			% str(definition.name).capitalize()}
+		return {"ok": false}
+	actor.stamina -= ceilf(cost)
+	_enemy_recovery = float(definition.get("cooldown", 0.0)) if cost <= 0.0 else 0.0
+	_begin(definition, 1, 1.0, 1.0, spell)
+	return {"ok": true, "definition": definition}
+
+
+func _begin(definition: Dictionary, level: int, rate: float, draw: float, mobile_spell: bool) -> void:
 	var family := AbilityRules.type_of(definition)
-	var run = actor.get("roguelite") if actor != null and is_instance_valid(actor) else null
+	var run = actor.get("roguelite")
 	var facing := _facing(definition)
-	actor.stamina = maxf(0.0, float(actor.stamina) - cost)
-	var seconds := cooldown_seconds(definition)
-	_ready_at[_slot_indices[slot]] = _clock + seconds
-	_slot_remaining[slot] = seconds
-	# Echo pays a damage beat; travel and wards own no second hit.
-	var effect: Dictionary = definition.get("effect", {})
-	recast_pending = (effect.has("damage_scale") or effect.has("damage")) \
-		and run != null and run.has_method("ability_recast_roll") and bool(run.ability_recast_roll(family))
+	power = AbilityRules.proc_power(str(definition.id), level) if actor.has_method("resolve_weapon_attack") else 1.0
+	charge = draw
+	playback_rate = maxf(rate, 0.01)
+	if AbilityRules.Traits.supports(definition, "ability_recast_chance") \
+			and run != null and run.ability_recast_roll(family):
+		run.queue_extra_attacks(1)
 	activation_serial += 1
 	active = true
 	active_id = str(definition.id)
-	active_slot = slot
 	active_definition = definition
-	casting_spell = AbilityRules.is_spell(definition)
-	_staff_cast = family == AbilityRules.TYPE_STAFF
+	casting_spell = mobile_spell
+	_staff_cast = rig.staff_active
+	_main_id = rig.held_main_id
 	_first_effect_index = _first_effect_cue(definition)
 	active_victims.clear()
 	elapsed = 0.0
 	duration = maxf(float(definition.duration), 0.01)
 	travel_seconds = clampf(float(definition.get("travel_seconds", definition.duration)), 0.0, duration)
-	speed = base_speed * maxf(float(definition.get("speed_scale", 0.0)), 0.0)
+	speed = base_speed * maxf(float(definition.get("speed_scale", 0.0)), 0.0) * playback_rate
 	direction = facing
 	_cue_index = 0
 	# A timed body state (the energy shield) starts with the activation; the
 	# owner applies it so the reward and the bubble cannot disagree.
 	if actor != null and is_instance_valid(actor) and actor.has_method("start_ward"):
-		actor.start_ward(definition)
-	if casting_spell:
-		rig.show_spell_pose(definition, direction, elapsed)
-	else:
-		rig.begin_ability(definition, direction)
+		actor.start_ward(definition, power)
+	if not layered:
+		rig.ability_rate = playback_rate
+		if casting_spell:
+			rig.show_spell_pose(definition, direction, elapsed)
+		else:
+			rig.begin_ability(definition, direction)
 	activated.emit(active_id, definition)
 	_emit_due_cues()
-	return {"ok": true, "definition": definition}
 
 
-## The line the skill is performed down. A travelling skill follows the live
-## crosshair, so the dash lands where the player is looking; everything else
-## keeps the heading the key was pressed from. The direction is locked for the
-## activation, so the committed step never curves with the mouse.
+## Player arcs and waves, like authored dashes, commit to the crosshair before
+## the rig starts its pose. AI keeps its chosen facing unless the skill aims.
 func _facing(definition: Dictionary) -> Vector3:
 	var facing: Vector3 = -rig.global_basis.z
 	facing.y = 0.0
-	if AbilityRules.follows_aim(definition) and is_instance_valid(combat):
+	var effect: Dictionary = definition.get("effect", AbilityRules.Traits.EMPTY_EFFECT)
+	var player_cut: bool = actor.has_method("resolve_weapon_attack") and effect.get("kind", "") in ["melee_arc", "melee_wave"]
+	if (player_cut or AbilityRules.follows_aim(definition)) and is_instance_valid(combat):
 		var offset: Vector3 = combat.aim_point - rig.global_position
 		offset.y = 0.0
 		if offset.length_squared() > 0.000001:
@@ -167,58 +208,6 @@ func _stand_before_melee() -> bool:
 	return true
 
 
-func _blocker(definition: Dictionary, slot: int, cost: float) -> String:
-	if definition.is_empty():
-		return "That hand grants no skill."
-	var ability_name := str(definition.name).capitalize()
-	if active:
-		return "Already using %s." % ability_name
-	if actor.get("alive") == false or actor.get("downed") == true:
-		return "You are down."
-	if is_instance_valid(combat) and combat.stagger_time > 0.0:
-		return "Recover your footing before using %s." % ability_name
-	if not AbilityRules.is_spell(definition):
-		if is_instance_valid(combat) and combat.blocking:
-			return "Drop your guard before using %s." % ability_name
-		if is_instance_valid(combat) and is_instance_valid(combat.cover) and combat.cover.active:
-			return "Leave cover before using %s." % ability_name
-		if float(rig._roll_progress) >= 0.0 or float(rig.slide_progress) >= 0.0 \
-				or float(rig._step_progress) >= 0.0:
-			return "Finish the movement before using %s." % ability_name
-		# A bow skill fires on the key, even from a draw or a recovering shot.
-		var phase := str(rig.phase)
-		var bow_ready := AbilityRules.type_of(definition) == AbilityRules.TYPE_BOW \
-			and phase in ["DRAWING", "HOLDING", "RELEASE", "RECOVER"]
-		if (phase != "READY" and not bow_ready) or rig.is_consuming():
-			return "Finish the current action before using %s." % ability_name
-	if _slot_remaining[slot] > 0.0:
-		return "%s ready in %.1f s." % [ability_name, _slot_remaining[slot]]
-	if float(actor.stamina) < cost:
-		return "Not enough stamina for %s." % ability_name
-	return ""
-
-
-## Price once in whole stamina: the compact tile, blocker and actual debit must
-## agree even when a fractional run discount would round the label down.
-func stamina_cost_for(definition: Dictionary) -> float:
-	var base := float(definition.get("stamina_cost", 0.0))
-	if base <= 0.0:
-		return 0.0
-	var mult := 1.0
-	var run = actor.get("roguelite") if actor != null and is_instance_valid(actor) else null
-	if run != null and run.has_method("ability_stamina_scale"):
-		mult = float(run.ability_stamina_scale(AbilityRules.type_of(definition)))
-	return ceilf(maxf(MIN_STAMINA, base * maxf(MIN_PRICE_SHARE, mult)))
-
-
-func cooldown_seconds(definition: Dictionary) -> float:
-	if float(definition.get("stamina_cost", 0.0)) > 0.0:
-		return 0.0
-	var base := maxf(0.0, float(definition.get("cooldown", 0.0)))
-	var scale := maxf(MIN_PRICE_SHARE, AbilityRules.cooldown_scale(rig))
-	return maxf(minf(base, MIN_COOLDOWN_SECONDS), base * scale)
-
-
 ## Movement consumers advance the same runner once. A missed or cancelled
 ## takeoff is never owed on a later frame; cue/damage authority is unchanged.
 func advance_with_lift(delta: float) -> float:
@@ -229,87 +218,40 @@ func advance_with_lift(delta: float) -> float:
 		return 0.0
 	var at := float(active_definition.strike_leap)
 	if before < at and elapsed >= at:
-		return AirJump.strike_speed(before, float(active_definition.cues[0].at), delta)
+		return AirJump.strike_speed(before / playback_rate, float(active_definition.cues[0].at) / playback_rate, delta)
 	return 0.0
 
 
 func advance(delta: float) -> void:
-	_clock += delta
-	_refresh_grants(true)
+	_enemy_recovery = maxf(0.0, _enemy_recovery - delta)
+	var i := _layers.size() - 1
+	while i >= 0 and i < _layers.size():
+		var layer = _layers[i]
+		layer.advance(delta)
+		# A cue may synchronously interrupt the caster and retire all layers.
+		if not layer.active and not layer.is_queued_for_deletion():
+			_layers.remove_at(i)
+			layer.queue_free()
+		i -= 1
 	if not active:
 		return
-	if _staff_cast and not AbilityRules.rig_fits_family(AbilityRules.TYPE_STAFF, rig):
-		cancel()
-		return
-	if not is_instance_valid(rig) or (not casting_spell and not rig.is_ability()) \
+	if not is_instance_valid(rig) or rig.held_main_id != _main_id \
+			or (_staff_cast and not AbilityRules.rig_fits_family(AbilityRules.TYPE_STAFF, rig)) \
+			or (shield_counter and not rig.shield_equipped) \
+			or (not casting_spell and not rig.is_ability() and elapsed + delta * playback_rate < duration - 0.00001) \
 			or (is_instance_valid(combat) and combat.stagger_time > 0.0) \
-			or actor.get("alive") == false:
+			or actor.get("alive") == false or actor.get("downed") == true:
 		cancel()
 		return
 	# Rejoin at the current beat when the hands become free, not at wind-up.
-	if casting_spell and rig.phase == "READY" and elapsed + delta < duration:
+	if not layered and casting_spell and rig.phase == "READY" and elapsed + delta * playback_rate < duration:
 		rig.show_spell_pose(active_definition, direction, elapsed)
-	elapsed += delta
+	elapsed += delta * playback_rate
 	_emit_due_cues()
 	if elapsed >= duration:
-		if rig.is_ability():
+		if not layered and rig.is_ability() and rig.ability_id == active_id:
 			rig.cancel_ability()
 		_finish(true)
-
-
-## A wood bow and a crossbow both say "bow". The slot and HUD caches need
-## the profile actually raised, even on a pose change without a new loadout.
-func grant_hand_key() -> Vector4i:
-	var main: int = rig.sword_index
-	if rig.staff_active:
-		main = -1 - int(rig.staff_index)
-	elif rig.weapon == "bow":
-		main = rig.bow_index
-	elif rig.weapon == "dagger" or (rig.weapon == "dual" and rig.get("main_hand_kind") == "dagger"):
-		main = -3 - int(rig.dagger_index)
-	return Vector4i(main, int(rig.shield_variant) if rig.shield_equipped else -1,
-		int(rig.swings_two_handed()), int(AbilityRules.starter_enabled(rig)))
-
-
-## Grant resolution allocates definitions and scratch arrays, so only do it on
-## a kit/width/assignment change. Compare contents to catch in-place reorders.
-func _refresh_grants(tick: bool = false) -> void:
-	if not is_instance_valid(rig):
-		return
-	var slots := AbilityRules.slots_for(rig)
-	var weapon: String = rig.weapon
-	var hands := grant_hand_key()
-	var assigned: Array = rig.ability_loadout
-	var starters: Dictionary = rig.starter_choices
-	var changed := slots != _grants.size() or weapon != _grant_weapon or hands != _grant_hands \
-		or assigned != _grant_loadout or starters != _grant_starters
-	if changed:
-		_grant_weapon = weapon
-		_grant_hands = hands
-		_grant_loadout = assigned.duplicate()
-		_grant_starters = starters.duplicate()
-		_grants = AbilityRules.granted(rig)
-		for slot in _slot_indices.size():
-			_slot_indices[slot] = AbilityRules.index_of(str(_grants[slot].id)) \
-				if slot < _grants.size() and not _grants[slot].is_empty() else -1
-	if _wire_slots != null:
-		# Gear is applied later in the same body snapshot. Bind the incoming
-		# visible timers on first use, after the rig knows its new hands.
-		for slot in mini(slots, _wire_slots.size()):
-			var index := _slot_indices[slot]
-			# Older peers may send positive timers for stamina-priced skills.
-			if index >= 0 and cooldown_seconds(_grants[slot]) > 0.0:
-				_ready_at[index] = _wire_clock + maxf(0.0, float(_wire_slots[slot]))
-		_wire_slots = null
-		changed = true
-	if tick or changed:
-		_project_cooldowns()
-
-
-func _project_cooldowns() -> void:
-	for slot in _slot_indices.size():
-		var index := _slot_indices[slot]
-		_slot_remaining[slot] = maxf(0.0, _ready_at[index] - _clock) if index >= 0 else 0.0
 
 
 ## Split shafts and extra cleave are paid on the first damaging beat. A melee
@@ -337,92 +279,52 @@ func _emit_due_cues() -> void:
 			break
 		_cue_index += 1
 		_emitting_first_effect = index == _first_effect_index
-		cue.emit(active_id, str(beat.get("cue", "")), index)
+		if layered and actor.roguelite != null:
+			var run = actor.roguelite
+			var previous = run.cue_runner
+			run.cue_runner = self
+			cue.emit(active_id, str(beat.cue), index)
+			run.cue_runner = previous
+		else:
+			cue.emit(active_id, str(beat.cue), index)
 		_emitting_first_effect = false
 
 
 func cancel() -> void:
+	for layer in _layers:
+		layer.cancel()
+		layer.queue_free()
+	_layers.clear()
 	if not active:
 		return
-	if is_instance_valid(rig) and rig.is_ability():
+	if not layered and is_instance_valid(rig) and rig.is_ability():
 		rig.cancel_ability()
 	_finish()
 
 
 func reset() -> void:
-	if active:
-		_finish()
-	active = false
-	active_id = ""
-	active_slot = -1
-	active_definition = {}
-	active_victims.clear()
-	elapsed = 0.0
-	duration = 0.0
-	speed = 0.0
-	travel_seconds = 0.0
-	_cue_index = 0
-	recast_pending = false
-	_clock = 0.0
-	_wire_slots = null
-	_ready_at.fill(0.0)
-	_slot_remaining.fill(0.0)
-	if is_instance_valid(rig) and rig.is_ability():
-		rig.cancel_ability()
+	cancel()
+	_enemy_recovery = 0.0
 
 
-## Consume this activation's extra beat, if any. The scene calls it after the
-## first effect it spawns, so one recast is one extra arrow, spell or cut.
-func take_recast() -> bool:
-	if not recast_pending:
-		return false
-	recast_pending = false
-	return true
 
 
 func locks_actions() -> bool:
 	return active and not casting_spell
 
 
-func velocity() -> Vector3:
-	return direction * speed if active and elapsed <= travel_seconds else Vector3.ZERO
-
-
-## Every hotbar slot in one pass. The HUD asks once a frame instead of walking
-## the whole worn kit once per tile.
-func hud_states() -> Array:
-	_refresh_grants()
-	var out: Array = []
-	for slot in _grants.size():
-		var definition: Dictionary = _grants[slot]
-		out.append({} if definition.is_empty() else _hud_state(definition, slot))
-	return out
-
-
-func _hud_state(definition: Dictionary, slot: int) -> Dictionary:
-	var cost := stamina_cost_for(definition)
-	var running := active and str(definition.id) == active_id
-	return {
-		"id": str(definition.id),
-		"active": running,
-		"cooldown": _slot_remaining[slot],
-		"stamina_cost": cost,
-		"affordable": float(actor.stamina) >= cost if is_instance_valid(actor) else true,
-	}
+## Integrate only the part of this physics frame inside authored travel.
+func step_velocity(delta: float) -> Vector3:
+	if not active or speed <= 0.0 or elapsed >= travel_seconds:
+		return Vector3.ZERO
+	return direction * speed * minf(1.0, (travel_seconds - elapsed) / (playback_rate * delta))
 
 
 ## Wire order of the replicated ability state; values only, no key strings.
-const SNAPSHOT_KEYS := ["active","slot","ability","time","duration","cooldowns","heading"]
+const SNAPSHOT_KEYS := ["active", "ability", "time", "duration", "heading", "rate", "mobile"]
 
 func pack_snapshot() -> Array:
-	# Same values snapshot() builds (the ability index is computed, not a
-	# property), so the packed array cannot drift from the dictionary.
-	var state := snapshot()
-	var packed: Array = []
-	packed.resize(SNAPSHOT_KEYS.size())
-	for index in SNAPSHOT_KEYS.size():
-		packed[index] = state.get(SNAPSHOT_KEYS[index])
-	return packed
+	return [active, AbilityRules.index_of(active_id) if active else -1, elapsed, duration, direction, playback_rate, casting_spell]
 
 static func unpack_snapshot(packed: Array) -> Dictionary:
 	var state := {}
@@ -431,27 +333,13 @@ static func unpack_snapshot(packed: Array) -> Dictionary:
 	return state
 
 func snapshot() -> Dictionary:
-	var index := AbilityRules.index_of(active_id) if active else -1
-	_refresh_grants()
-	return {
-		"active": active,
-		"slot": active_slot,
-		"ability": index,
-		"time": elapsed,
-		"duration": duration,
-		"cooldowns": Array(_slot_remaining),
-		# The committed heading is what lets a predicting peer integrate the
-		# same dash instead of being dragged along by corrections.
-		"heading": direction,
-	}
+	return unpack_snapshot(pack_snapshot())
 
 
 func apply_snapshot(state: Variant) -> void:
 	if typeof(state) == TYPE_ARRAY:
 		state = unpack_snapshot(state)
-	recast_pending = false  # A replica never rolls or inherits the host's bonus.
 	active = bool(state.get("active", false))
-	active_slot = int(state.get("slot", -1))
 	active_id = ""
 	active_definition = {}
 	if active:
@@ -462,13 +350,16 @@ func apply_snapshot(state: Variant) -> void:
 	elapsed = float(state.get("time", 0.0))
 	duration = float(state.get("duration", 0.0))
 	_staff_cast = active and AbilityRules.type_of(active_definition) == AbilityRules.TYPE_STAFF
-	casting_spell = active and AbilityRules.is_spell(active_definition)
+	casting_spell = active and bool(state.get("mobile", false))
+	playback_rate = float(state.get("rate", 1.0))
+	if is_instance_valid(rig):
+		rig.ability_rate = playback_rate
 	_first_effect_index = _first_effect_cue(active_definition) if active else -1
 	if active and not active_definition.is_empty():
 		# Rebuild the travel window a replica never computed itself: the same
 		# speed, distance window and heading the authority is integrating.
 		travel_seconds = clampf(float(active_definition.get("travel_seconds", duration)), 0.0, duration)
-		speed = base_speed * maxf(float(active_definition.get("speed_scale", 0.0)), 0.0)
+		speed = base_speed * maxf(float(active_definition.get("speed_scale", 0.0)), 0.0) * playback_rate
 		var heading: Variant = state.get("heading", null)
 		if typeof(heading) == TYPE_VECTOR3 and Vector3(heading).length_squared() > 0.000001:
 			var flat := Vector3(heading.x, 0.0, heading.z)
@@ -481,14 +372,6 @@ func apply_snapshot(state: Variant) -> void:
 		var cues: Array = active_definition.get("cues", NO_CUES)
 		while _cue_index < cues.size() and elapsed >= float(cues[_cue_index].get("at", 0.0)):
 			_cue_index += 1
-	# Only visible keys travel over the wire. A packet says nothing about the
-	# stowed skills; hidden clocks remain local and a visible zero means ready.
-	var values: Variant = state.get("cooldowns")
-	if values is Array or values is PackedFloat32Array:
-		_wire_slots = values
-		_wire_clock = _clock
-		if is_instance_valid(actor) and actor.get("authoritative") == true:
-			_refresh_grants()
 
 
 func _finish(completed := false) -> void:
@@ -496,9 +379,9 @@ func _finish(completed := false) -> void:
 		return
 	var ended := active_id
 	active = false
+	shield_counter = false
 	casting_spell = false
 	active_id = ""
-	active_slot = -1
 	active_definition = {}
 	active_victims.clear()
 	elapsed = 0.0
@@ -506,7 +389,6 @@ func _finish(completed := false) -> void:
 	speed = 0.0
 	travel_seconds = 0.0
 	_cue_index = 0
-	recast_pending = false
 	_emitting_first_effect = false
 	finished_normally = completed
 	finished.emit(ended)

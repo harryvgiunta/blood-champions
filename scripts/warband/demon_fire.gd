@@ -8,10 +8,8 @@ extends RefCounted
 ## a cast is: how far it reaches, how long it takes, what it costs the demon to
 ## have spent it, and what it leaves in the world. The wave spec names the rite.
 ##
-## **Fire is not a melee blow.** Everything here wounds a body through its own
-## `take_damage`, so the guard, the armour's reduction and the downed rule answer
-## it exactly as they answer a blade. It never goes through `receive_melee`, which
-## a raised guard turns: nothing blocks a fireball, a party gets out of its way.
+## A raised shield can catch incoming fire. Burning ground has no incoming
+## direction; it still reaches the body through armour and the usual damage rules.
 ##
 ## A spell resolves at the point and down the line it was loosed on - a target
 ## that leaves is not chased. The caster owns the damage callbacks; a replica's
@@ -113,8 +111,9 @@ class Projectile extends Node3D:
 		set_physics_process(false)
 		global_position = aim
 		if on_land.is_valid():
-			# The casting body supplied this shot's private row; only the art reads normal.
+			# This shot's private row keeps the flight even if its caster moves.
 			spell["normal"] = normal
+			spell["incoming"] = velocity
 			on_land.call(global_position, spell)
 		queue_free()
 
@@ -237,9 +236,8 @@ static func cover_clips(caster: Node3D, origin: Vector3, point: Vector3) -> bool
 	return not caster.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
 
-## One body takes fire. Fire is routed like any other blow that is not a blade:
-## the body's own `take_damage`, with the demon family as its source.
-static func wound(victim, amount: float, caster: Node3D) -> bool:
+## A zero incoming vector is burning ground, not a guardable attack.
+static func wound(victim, amount: float, caster: Node3D, incoming := Vector3.ZERO) -> bool:
 	if not is_instance_valid(victim) or amount <= 0.0:
 		return false
 	if victim.get("alive") == false:
@@ -249,8 +247,6 @@ static func wound(victim, amount: float, caster: Node3D) -> bool:
 	# cannot finish a body that is already down and cannot walk out.
 	if victim.get("downed") == true:
 		return false
-	if is_instance_valid(caster) and victim.has_method("note_attacker"):
-		victim.note_attacker(caster)
 	if not victim.has_method("take_damage"):
 		return false
 	# A watcher's fire is booked to the camp's own family (90), not to the
@@ -259,7 +255,15 @@ static func wound(victim, amount: float, caster: Node3D) -> bool:
 	var source := DAMAGE_SOURCE
 	if is_instance_valid(caster) and caster.has_method("fire_damage_source"):
 		source = int(caster.fire_damage_source())
-	victim.take_damage(amount, source)
+	if not incoming.is_zero_approx() and victim.has_method("block_ranged") \
+			and victim.block_ranged(incoming, source, caster, victim.get_aim_position()):
+		return false
+	if is_instance_valid(caster) and victim.has_method("note_attacker"):
+		victim.note_attacker(caster)
+	if victim.has_method("receive_ranged"):
+		victim.receive_ranged(amount, source, false, incoming)
+	else:
+		victim.take_damage(amount, source)
 	return true
 
 
@@ -319,7 +323,7 @@ static func breath(parent: Node3D, origin: Vector3, forward: Vector3, row: Dicti
 			continue
 		if _behind_cover(caster, origin + Vector3.UP, victim):
 			continue
-		if wound(victim, float(row.get("damage", 0.0)), caster):
+		if wound(victim, float(row.get("damage", 0.0)), caster, forward):
 			caught += 1
 	if is_instance_valid(parent):
 		var flat := Vector3(forward.x, 0.0, forward.z)
@@ -333,7 +337,7 @@ static func breath(parent: Node3D, origin: Vector3, forward: Vector3, row: Dicti
 ## the spell's damage, and the ground is lit for the beat it takes to read.
 ## Returns the number of bodies it caught.
 static func blast(parent: Node3D, at: Vector3, row: Dictionary, caster: Node3D) -> int:
-	var caught := scorch(at, row, caster)
+	var caught := scorch(at, row, caster, row.get("incoming", Vector3.ZERO))
 	if is_instance_valid(parent):
 		InfernalRites.release(parent, at, row.get("normal", Vector3.UP), float(row.get("radius", 0.0)))
 	SfxScript.rite("fireball", "impact", at, true)
@@ -348,7 +352,7 @@ static func burn(at: Vector3, row: Dictionary, caster: Node3D) -> int:
 
 
 ## Everything of the spell's `radius` round `at`, wounded once.
-static func scorch(at: Vector3, row: Dictionary, caster: Node3D) -> int:
+static func scorch(at: Vector3, row: Dictionary, caster: Node3D, incoming := Vector3.ZERO) -> int:
 	var radius := float(row.get("radius", 0.0))
 	var caught := 0
 	for victim in bodies(caster):
@@ -358,7 +362,7 @@ static func scorch(at: Vector3, row: Dictionary, caster: Node3D) -> int:
 			continue
 		if _behind_cover(caster, at + Vector3.UP * 0.12, victim):
 			continue
-		if wound(victim, float(row.get("damage", 0.0)), caster):
+		if wound(victim, float(row.get("damage", 0.0)), caster, incoming):
 			caught += 1
 	return caught
 
@@ -412,7 +416,7 @@ static func ray(parent: Node3D, caster: Node3D, origin: Vector3,
 ## the ray stopped at. One tick, one wound per body; `wound` owns the downed rule,
 ## the armour and the source family.
 static func line_scorch(caster: Node3D, origin: Vector3, direction: Vector3,
-		length: float, radius: float, damage: float) -> int:
+		length: float, radius: float, damage: float, cover := false) -> int:
 	if direction.length_squared() < 0.000001:
 		return 0
 	var dir := direction.normalized()
@@ -429,8 +433,8 @@ static func line_scorch(caster: Node3D, origin: Vector3, direction: Vector3,
 		var closest := origin + dir * clampf(along, 0.0, length)
 		if point.distance_to(closest) > radius + LINE_BODY_SLACK:
 			continue
-		if _behind_cover(caster, origin, victim):
+		if (cover and cover_clips(caster, origin, point)) or _behind_cover(caster, origin, victim):
 			continue
-		if wound(victim, damage, caster):
+		if wound(victim, damage, caster, dir):
 			caught += 1
 	return caught

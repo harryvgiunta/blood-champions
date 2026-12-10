@@ -8,8 +8,8 @@ const Shaft = preload("res://scripts/arrow.gd")
 const Blade = preload("res://scripts/thrown_weapon.gd")
 const Spell = preload("res://scripts/spell_projectile.gd")
 const Fight = preload("res://scripts/combat.gd")
-const Fortune = preload("res://scripts/roguelite/fortune_strikes.gd")
-const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
+const Body = preload("res://scripts/warband/warband_body.gd")
+const State = preload("res://scripts/player_state.gd")
 
 class Field extends Node3D:
 	func contains(at: Vector3) -> bool:
@@ -27,23 +27,6 @@ class Host extends "res://scripts/roguelite/run_director.gd":
 		if effect.kind == "kill_credit": credits += 1
 		super(run, effect)
 
-class Owner extends CharacterBody3D:
-	var authoritative := true
-	var slot := 7
-	var rig
-	var ability
-	var alive := true
-	var downed := false
-	var roguelite
-	var roguelite_hold_downed := false
-	var max_health := 100.0
-	var health := 100.0
-	func note_attack_landed(target, hand: String, paid: float, crit: bool, reach: float) -> void:
-		roguelite.melee_hit(target, hand, paid, crit, reach)
-
-class Cast extends RefCounted:
-	var active := true
-	var active_definition := {"id": "bone_spear", "effect": {"kind": "projectile"}}
 
 class Mob extends StaticBody3D:
 	signal defeated(unit, reward: int)
@@ -70,7 +53,7 @@ class Mob extends StaticBody3D:
 
 var field := Field.new()
 var director := Host.new()
-var owner_body := Owner.new()
+var owner_body := Body.new()
 var mob := Mob.new()
 var run := Player.new()
 var combat := Fight.new()
@@ -90,6 +73,11 @@ func _run() -> void:
 	field.position = Vector3(155, 0, 472)  # floor-local points would all miss
 	root.add_child(field)
 	field.add_child(owner_body)
+	owner_body.authoritative = true
+	owner_body.slot = 7
+	owner_body.set_physics_process(false)
+	owner_body.rig.set_physics_process(false)
+	owner_body.rig.apply_loadout(State.build_loadout("bow_long", "", {}))
 	field.add_child(mob)
 	mob.position = Vector3(0, 0, -2)
 	mob.collision_layer = 2
@@ -108,7 +96,7 @@ func _run() -> void:
 	director._mob_specs[mob.get_instance_id()] = {"kind": "watcher"}
 	mob.defeated.connect(director._on_enemy_defeated)
 	director.players[1] = run
-	run.bind(owner_body, director, 1, 17, "bow_long", "hatchet_makeshift")
+	run.bind(owner_body, director, 1, 17, "bow_long")
 	combat.actor = owner_body
 	combat.source_id = owner_body.slot
 	await physics_frame
@@ -116,14 +104,13 @@ func _run() -> void:
 	var state: int = run.engine.rng.state
 	var bare := run.hit_hook()
 	bare.call(mob, mob.get_aim_position(), 10.0, false, 1.0)
-	check(run.engine.rng.state == state and run._fortune.pending.is_empty(), "disabled Fortune consumes no RNG")
+	check(run.engine.rng.state == state and run.extra_attacks.pending == 0, "disabled Fortune consumes no RNG")
 	for id in ["lucky_single", "lucky_pair", "lucky_triple"]: run.engine.add_mod(id, 5)
 	for tier in range(1, 4): _paid_volley(tier)
-	await _misses()
+	_stale_hook()
 	_rejections()
 	_spell_receipt()
 	_kill_ownership()
-	_echo_paths()
 	_proc_replica_receipts()
 	run.unbind()
 	combat.free()
@@ -143,13 +130,11 @@ func _seed_for(tier: int) -> int:
 	return -1
 
 func _paid_volley(tier: int) -> void:
-	var seed_value := _seed_for(tier)
-	check(seed_value >= 0, "reference sequence exists")
-	run.engine.rng.seed = seed_value
+	run.clear_extra_attacks()
+	run.engine.rng.seed = _seed_for(tier)
 	var hp := mob.health
 	var count: int = run.engine.events
 	var streak: int = run.engine.streak
-	var old_messages := director.messages.size()
 	if tier == 2:
 		_cut()
 	else:
@@ -160,111 +145,24 @@ func _paid_volley(tier: int) -> void:
 		arrow.damage = 10.0
 		arrow._apply_body_hit(mob, mob.get_aim_position(), false)
 		arrow.free()
-	check(is_equal_approx(mob.health, hp - 10.0), "paid direct strike, no immediate scalar")
-	check(run.engine.events == count + (4 - tier), "highest first; stop on the first success")
-	var rng_after: int = run.engine.rng.state
-	for beat in range(1, tier + 1):
-		run._physics_process(0.119)
-		check(is_equal_approx(mob.health, hp - 10 - (beat - 1) * 6), "no early strike")
-		run._physics_process(0.001)
-		check(is_equal_approx(mob.health, hp - 10 - beat * 6), "one 60% blow each 0.12s")
-	run._physics_process(0.50)
-	check(run._fortune.pending.is_empty() and run.engine.rng.state == rng_after and run.engine.streak == streak + 1,
-		"echoes finish without firing ordinary listeners or rolling")
-	var packets := director.messages.slice(old_messages)
-	check(packets.size() == tier and mob.last_hitter == owner_body.slot, "one host strike and FX per beat")
-	if packets.is_empty(): return
-	var event: Dictionary = packets.back()
-	check(event.get("kind") == "fortune_strike" and event.get("field") == 3 and event.get("seed") == 998
-		and event.at.distance_to(owner_body.global_position) < 2.0 and event.points[0].distance_to(mob.global_position) < 2.0,
-		"reliable FX names both solved world points and the field")
-	director._client = true
-	var nodes := field.get_child_count()
-	var old := event.duplicate()
-	old.field -= 1
-	director.apply_event(old)
-	check(nodes == field.get_child_count(), "guest drops a stale stamp")
-	director.apply_event(event)
-	check(nodes < field.get_child_count() and run.engine.rng.state == rng_after and is_equal_approx(mob.health, hp - 10 - tier * 6),
-		"guest draws only; no roll and no damage")
-	director._client = false
+	check(is_equal_approx(mob.health, hp - 10.0), "only the paid contact damages synchronously")
+	check(run.engine.events == count + (4 - tier), "highest tier first; stop on first success")
+	check(run.extra_attacks.pending == tier and not run.extra_attacks.active,
+		"Lucky tier books ordinary attacks in the shared serial queue")
+	check(run.engine.streak == streak + 1, "booking attacks is not a synthetic hit")
+	run.clear_extra_attacks()
 
 func _cut(direct := true) -> void:
 	var state := {"damage": 10.0, "victims": {}, "reach": 2.2, "variant": "ability", "melee_foley": direct}
 	combat._resolve_melee_contact("right", state, mob, mob.get_aim_position(), false)
 
-func _book_single() -> void:
-	run.engine.rng.seed = _seed_for(1)
-	run.melee_hit(mob, "right", 10.0, false, 2.2)
-	check(run._fortune.pending.size() == 1, "one volley pending")
-
-func _misses() -> void:
-	var hp := mob.health
-	_book_single()
-	mob.position.x += 1.7
-	mob.force_update_transform()
-	await physics_frame
-	run._fortune.advance(run, 0.12)
-	check(mob.health == hp, "sidestep the stamped line")
-	mob.position.x -= 1.7
-	mob.force_update_transform()
-	var wall := StaticBody3D.new()
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(2.0, 2.0, 0.3)
-	shape.shape = box
-	wall.add_child(shape)
-	wall.position = Vector3(0, 1, -0.8)
-	field.add_child(wall)
-	await physics_frame
-	_book_single()
-	run._fortune.advance(run, 0.12)
-	check(mob.health == hp, "intervening geometry intercepts the strike")
-	wall.free()
-	_book_single()
-	owner_body.position.z += 4.0
-	owner_body.force_update_transform()
-	run._fortune.advance(run, 0.12)
-	check(mob.health == hp, "owner must still reach the target")
-	owner_body.position.z -= 4.0
-	_book_single()
-	mob.defense = Fight.DEFENSE_PARRY
-	run._fortune.advance(run, 0.12)
-	check(mob.health == hp, "the echo itself may be parried")
-	mob.defense = Fight.DEFENSE_NONE
-	_book_single()
-	mob.alive = false
-	run._fortune.advance(run, 0.12)
-	mob.alive = true
-	check(mob.health == hp and run._fortune.pending.is_empty(), "a dead target cancels the volley")
-	_book_single()
-	owner_body.position.x = 15.0
-	run._fortune.advance(run, 0.12)
-	owner_body.position.x = 0.0
-	check(mob.health == hp, "no contact from outside the field")
-	_book_single()
+func _stale_hook() -> void:
 	var old_hook := run.hit_hook()
 	director._floor_serial += 1
-	run._fortune.advance(run, 0.12)
-	var rng_after: int = run.engine.rng.state
+	var before: int = run.engine.rng.state
 	old_hook.call(mob, mob.get_aim_position(), 10.0, false, 1.0)
-	check(mob.health == hp and run._fortune.pending.is_empty() and run.engine.rng.state == rng_after,
-		"old volley and even old projectile hook cannot book on the new floor")
-	var evicted := Mob.new()
-	field.add_child(evicted)
-	director._mob_specs[evicted.get_instance_id()] = {}
-	run.engine.rng.seed = _seed_for(3)
-	run.melee_hit(evicted, "right", 10.0, false, 2.0)
-	check(not run._fortune.pending.is_empty(), "volley booked before target deletion")
-	director._mob_specs.erase(evicted.get_instance_id())
-	evicted.free()
-	run._fortune.advance(run, 0.12)
-	check(run._fortune.pending.is_empty(), "a freed target leaves no damage or dangling queue entry")
-	_book_single()
-	run.unbind()
-	run.bind(owner_body, director, 1, 17, "bow_long", "hatchet_makeshift")
-	check(run._fortune.pending.is_empty(), "unbind/rebind tears down all beats")
-	run.engine.add_mod("lucky_single", 5)
+	check(run.extra_attacks.pending == 0 and run.engine.rng.state == before,
+		"old projectile hooks cannot book attacks on another floor")
 
 func _rejections() -> void:
 	var rng_before: int = run.engine.rng.state
@@ -301,40 +199,30 @@ func _rejections() -> void:
 		hook.call(mob, mob.get_aim_position(), 10.0, false, 1.0)
 		if mob.has_meta(&"admin_practice"): mob.remove_meta(&"admin_practice")
 	check(run.engine.rng.state == rng_before and run.engine.streak == streak, "only current host body hitting a real hostile earns anything")
+	director._client = false
+	owner_body.authoritative = true
 	director._mob_specs[mob.get_instance_id()] = {}
 	_cut(false)
-	check(run.engine.rng.state == rng_before and run._fortune.pending.is_empty(), "a pure area beat cannot roll Fortune")
+	check(run.engine.rng.state == rng_before and run.extra_attacks.pending == 0, "a pure area beat cannot roll Fortune")
 
 func _spell_receipt() -> void:
-	# The cast ends before its spear arrives. The impact, not the caster's
-	# next weapon, must decide both the paid amount and the echo's art.
-	owner_body.ability = Cast.new()
+	owner_body.combat.advance(Fight.PARRY_STAGGER + 0.001)
+	owner_body.rig.advance_animation(Fight.PARRY_STAGGER + 0.001)
 	var spell := Spell.new()
 	spell.on_hit = run.hit_hook()
 	spell.source_id = owner_body.slot
 	spell.damage = 20
-	owner_body.ability = null
-	run.engine.rng.seed = _seed_for(3)  # low enough to hit our sole 40% row
+	run.engine.rng.seed = _seed_for(3)
 	mob.reduction = 0.5
 	mob.health = 14.0
 	spell._apply_direct(mob, mob.get_aim_position())
 	spell.free()
 	mob.reduction = 0.0
-	check(mob.health == 4.0 and run._fortune.pending.size() == 1, "mitigated direct spell contact")
-	if run._fortune.pending.size() == 1:
-		var volley: Dictionary = run._fortune.pending[0]
-		check(volley.damage == 6 and volley.style == "bone_spear", "six tenths of paid damage, original staff school frozen")
-	run._fortune.advance(run, 0.12)
-	check(not mob.alive and run.kills == 1 and director.total_kills == 1 and director.income == 5,
-		"lethal echo spends one director defeat and one run kill")
+	check(mob.health == 4.0 and mob.alive and run.extra_attacks.pending == 3,
+		"a mitigated spell books attacks, never synchronous duplicate damage")
+	run.clear_extra_attacks()
 
 func _kill_ownership() -> void:
-	# A real Double Tap may kill synchronously inside the direct hit hook.
-	mob = Mob.new()
-	mob.position = Vector3(0, 0, -2)
-	field.add_child(mob)
-	director._mob_specs[mob.get_instance_id()] = {}
-	mob.defeated.connect(director._on_enemy_defeated)
 	run.engine = Proc.new(1, 1)
 	run.engine.add_mod("double_tap", 5)
 	var oracle := RandomNumberGenerator.new()
@@ -345,32 +233,18 @@ func _kill_ownership() -> void:
 			break
 	mob.health = 17.0
 	_cut()
-	check(not mob.alive and run.kills == 2 and director.credits == 2, "synchronous Double Tap owns exactly one kill")
+	check(mob.alive and mob.health == 7.0 and run.extra_attacks.pending == 1,
+		"Double Tap books a normal attack rather than a synchronous kill")
+	_cut()
+	check(not mob.alive and run.kills == 1 and director.credits == 1,
+		"the actual lethal contact owns exactly one kill")
+	var before: int = run.engine.rng.state
 	run.proc_hit(mob, true, 7.0)
-	check(run.kills == 2 and director.total_kills == 2 and director.income == 10 and director.credits == 2,
+	director._on_enemy_defeated(mob, 2)
+	check(run.kills == 1 and director.total_kills == 1 and director.income == 5 and director.credits == 1,
 		"a second death report has no receipt to spend")
-
-
-func _echo_paths() -> void:
-	var owner := Node3D.new()
-	field.add_child(owner)
-	owner.position = Vector3(3, 2, -1)
-	var start := owner.global_position + Vector3.RIGHT
-	var stop := start + Vector3(0, 3, -2)
-	for style in ["shaft", "bone_spear", "fireball", "thrown"]:
-		Fortune.draw(owner, style, start, stop, 1)
-		var echo := owner.get_child(owner.get_child_count() - 1) as ProcFx.Echo
-		echo.set_process(false)
-		var damage_before := mob.health
-		echo._process(echo.seconds * 0.5)
-		check(echo.global_position.is_equal_approx(echo.start.lerp(stop, 0.5)),
-			style + " follows solved world endpoints under an offset parent")
-		echo._process(echo.seconds * 0.5)
-		check(echo.global_position.is_equal_approx(stop) and mob.health == damage_before,
-			style + " arrival cannot spend another hit")
-		echo._process(0.17)
-		check(echo.is_queued_for_deletion(), style + " travel tail has a finite cleanup deadline")
-	owner.free()
+	check(run.engine.rng.state == before, "a corpse cannot roll a new attack")
+	run.clear_extra_attacks()
 
 
 func _proc_replica_receipts() -> void:

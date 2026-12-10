@@ -146,9 +146,9 @@ func _patches(rig: Archer, side: int) -> Array[Vector3]:
 	return [rig._bone_world(rig._legs[side][2])*Vector3(-0.026*mirror,0.029,0.086),
 		rig._bone_world(rig._leg_bones[side*5+3])*Vector3(-0.062*mirror,0.048,-0.018)]
 
-func _test_shoes(holder: Node3D, merc_id: int) -> void:
+func _test_shoes(holder: Node3D, player_id: int) -> void:
 	var rig := Archer.new()
-	rig.appearance = Looks.profile_for(merc_id)
+	rig.appearance = Looks.profile_for(player_id)
 	var height := float(rig.appearance.height)
 	holder.add_child(rig)
 	rig.set_physics_process(false)

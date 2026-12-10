@@ -3,13 +3,11 @@ extends Node3D
 ## whichever body is carrying it.
 ##
 ## The item (`torch_hand`) is catalog data and an off-hand slot; this node is what
-## turns it into light. It is deliberately poll-based: gear moves through the
-## paperdoll, the stash and the loot sweep, and every one of those paths would
-## otherwise need to remember to tell the torch. One body, one cheap poll.
+## turns it into light. Poll the body's equipped slot so replacing a torch,
+## including on a replicated body, updates its flame.
 ##
 ## Bright on purpose: the trail's own torches are 3.4 energy over 16 m, which is a
-## pool to walk through. A torch in the hand has to light the woods the squad is
-## standing in, so it carries more than twice that.
+## pool to walk through. A carried torch lights the player's path.
 
 const CampKit = preload("res://scripts/world/camp_kit.gd")
 const FireFx = preload("res://scripts/world/fire_fx.gd")
@@ -29,7 +27,7 @@ const FLAME_LIFT := 0.16
 const POLL_SECONDS := 0.2
 
 var actor
-var merc_id := -1
+var player_id := -1
 var warband
 var light: OmniLight3D = null
 var flame: Node3D = null
@@ -39,7 +37,7 @@ var _lit := false
 
 func setup(body, id: int, warband_node) -> void:
 	actor = body
-	merc_id = id
+	player_id = id
 	warband = warband_node
 	name = "HandTorch"
 	position = HAND
@@ -66,9 +64,9 @@ func _follow_and_poll(delta: float) -> void:
 
 ## True while the body is holding a burning brand in its off hand.
 func worn() -> bool:
-	if warband == null or merc_id <= 0:
+	if warband == null or player_id <= 0:
 		return false
-	var gear: Dictionary = warband.roster.equipped_of(merc_id)
+	var gear: Dictionary = warband.roster.equipped_of(player_id)
 	return str(gear.get("off", "")) == ITEM_ID
 
 
@@ -152,7 +150,7 @@ func _build() -> void:
 		light.shadow_enabled = false
 		add_child(light)
 	if flame == null:
-		flame = build_visual(907 + merc_id * 13)
+		flame = build_visual(907 + player_id * 13)
 		flame.position = Vector3(0.0, FLAME_LIFT, 0.0)
 		add_child(flame)
 	light.visible = true

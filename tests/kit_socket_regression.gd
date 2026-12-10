@@ -11,6 +11,7 @@ const Thrown = preload("res://scripts/thrown_weapon.gd")
 const Staff = preload("res://scripts/staff.gd")
 const NetLimits = preload("res://scripts/net_limits.gd")
 const Rack = preload("res://scripts/roguelite/weapon_registry.gd")
+const Procs = preload("res://tests/combat_proc_fixture.gd")
 
 var host: Body
 var guest: Body
@@ -40,6 +41,7 @@ func actor(authority: bool) -> Body:
 	var body := Body.new()
 	body.authoritative = authority
 	world.add_child(body)
+	body.configure(1,"Socket",Vector3.ZERO)
 	body.set_process(false)
 	body.set_physics_process(false)
 	body.rig.set_physics_process(false)
@@ -64,9 +66,11 @@ func run() -> void:
 	eye.follow(host,true)
 	host.rig.weapon_thrown.connect(_on_release)
 	guest.rig.weapon_thrown.connect(func(_o,_d,_s,_c,_w,_i): guest_releases += 1)
-	await physics_frame
-	host.velocity = Vector3.DOWN
-	host.move_and_slide()
+	for tick in 60:
+		await physics_frame
+		host.velocity = Vector3.DOWN * 4.0
+		host.move_and_slide()
+		if host.is_on_floor(): break
 	host.velocity = Vector3.ZERO
 	host.rig.set_locomotion(Vector3.ZERO,host.is_on_floor())
 	check(host.is_on_floor(),"Swap fixture is grounded on a real floor")
@@ -107,12 +111,12 @@ func dress(main: String, off: String = "") -> void:
 
 func snapshot() -> void:
 	# The campaign envelope: tick, batch, mounted field.
-	var entries := [[1,host.snapshot()]]
+	var entries := [[1,host.pack_body_snapshot()]]
 	var batch: Array = NetLimits.batches(entries,[tick, 1])[0]
 	var packet := var_to_bytes([tick,batch,1])
 	check(packet.size()<=NetLimits.PAYLOAD,"Equipped body fits the RPC payload: %d bytes" % packet.size())
 	var wire: Array = bytes_to_var(packet)
-	guest.apply_snapshot(wire[1][0][1],int(wire[0]))
+	guest.apply_snapshot(Body.unpack_body_snapshot(wire[1][0][1]),int(wire[0]))
 	tick += 1
 
 func settle() -> void:
@@ -124,6 +128,7 @@ func settle() -> void:
 
 func board(id: String, direction: Vector3) -> void:
 	dress("sword_short",id)
+	host.stamina = host.max_stamina
 	await physics_frame
 	await physics_frame
 	check_board(host.rig,id+" carry")
@@ -146,16 +151,23 @@ func board(id: String, direction: Vector3) -> void:
 	snapshot() # restore the live pitch after the legacy decode check
 	var host_elbow: Vector3 = host.rig.to_local(host.rig.get_joint_positions().left_elbow)
 	var guest_elbow: Vector3 = guest.rig.to_local(guest.rig.get_joint_positions().left_elbow)
-	host.combat.stop_block()
 	var skill: String = {"shield_buckler":"shield_bash","shield_kite":"shield_charge","shield_tower":"shield_slam","shield_wood":"shield_bash"}[id]
 	var definition := Rules.by_id(skill)
-	host.rig.begin_ability(definition,direction)
-	# A guard which is lowered and immediately spent on a bash still had a
-	# fitted board an instant before. Don't teleport its elbow on either peer.
-	var to_cue := float(definition.cues[0].at)
+	if not Procs.prepare(host,"sword_short",skill):
+		check(false,"Could not grant the shield attack "+skill)
+		return
+	if not host.block_ranged(-direction, -1, null, host.get_aim_position()) or host.ability.active_id != skill:
+		check(false,"The shield block did not trigger "+skill)
+		return
+	host.set_block(false, Vector3.ZERO)
+	# The same fitted board goes from guarding to striking on both peers.
+	var to_cue: float = float(definition.cues[0].at) / host.ability.playback_rate
 	while to_cue>0.0001:
-		var dt := minf(to_cue,1.0/60.0)
+		# The continuity limit is per authored animation frame, independent of
+		# how quickly the triggering weapon traverses the performance.
+		var dt := minf(to_cue, 1.0 / (60.0 * maxf(1.0,host.ability.playback_rate)))
 		host.rig.advance_animation(dt)
+		host.ability.advance(dt)
 		guest.rig.advance_animation(dt)
 		snapshot()
 		var a: Vector3 = host.rig.to_local(host.rig.get_joint_positions().left_elbow)
@@ -169,7 +181,9 @@ func board(id: String, direction: Vector3) -> void:
 	await physics_frame
 	await physics_frame
 	check_board(host.rig,id+" skill impact")
-	host.rig.advance_animation(float(definition.duration))
+	var tail: float = (host.ability.duration - host.ability.elapsed) / host.ability.playback_rate + 0.001
+	host.rig.advance_animation(tail)
+	host.ability.advance(tail)
 
 func check_board(rig, label: String) -> void:
 	var disc = rig.active_shield
@@ -196,35 +210,26 @@ func staff(id: String, direction: Vector3) -> void:
 			var support: Transform3D = rig._bone_world(rig._arms[0][2])*rig._sword_grip_left
 			check(support.basis.z.normalized().dot(held.global_basis.z.normalized())>0.998,id+" supporting fingers close across, not along, the shaft")
 	host.rig.set_blocking(false)
-	var spells := ["cinder_lance","fire_ray","ember_ward","fireball"] if id=="staff_fire" else ["grave_bloom","bone_spear"]
-	for skill in spells:
+	# Only the selected staff starter drives the hands; extra spells layer effects.
+	for skill in Rules.starter_options_for_item(State.ITEMS[id]):
 		var definition := Rules.by_id(skill)
-		host.rig.begin_ability(definition,direction)
+		if not Procs.prepare(host,id,skill) or not host.combat.begin_staff() or host.ability.active_id != skill:
+			check(false,id+" could not start "+skill)
+			return
 		# Advance across the attack/hold, not just the instant first key.
 		# The fireball rolls across the half-turn between poses six frames
 		# apart; sample each physics key, including that short bracer wind.
 		var keys := maxi(8,ceili(float(definition.duration)*60)) if skill=="fireball" else 8
-		var step := float(definition.duration)/float(keys)
-		var gather := {}
+		var step: float = host.ability.duration / host.ability.playback_rate / keys
 		for frame in range(1,keys):
 			host.rig.advance_animation(step)
+			host.ability.advance(step)
 			guest.rig.advance_animation(step)
 			snapshot()
 			var rig = host.rig
 			for r in [rig, guest.rig]:
 				check(r.current_clip() == "performance/" + skill and is_equal_approx(r._player.current_animation_position, float(frame) / keys),
 					skill+" samples the equipped performance at the cast beat")
-				if skill == "fire_ray":
-					check_shaft(r.active_staff, r.bow_hand.global_position, skill+" supporting palm at key "+str(frame))
-				if skill == "ember_ward":
-					# Model lateral +X is the casting (left) side. Subtract the
-					# sternum so moving the whole caster cannot count as a fan.
-					var fan: Vector3 = r.skeleton.global_basis.inverse() * (r.bow_hand.global_position-r._bone_world(r._bones.spine_03).origin)
-					if frame == keys/4:
-						gather[r] = fan
-					elif frame == keys/2:
-						check(fan.x > 0.18 and fan.x-Vector3(gather[r]).x > 0.25,
-							"Ember Ward's free palm fans out past the chest from the gathered shoulder")
 			check_shaft(rig.active_staff,rig.string_hand.global_position,skill+" casting hand")
 			if skill=="fireball":
 				for body in [host,guest]:
@@ -237,10 +242,11 @@ func staff(id: String, direction: Vector3) -> void:
 					var r = body.rig
 					var head: Vector3 = r.active_staff.to_local(r.cast_origin())
 					check(head.distance_to(Vector3(0,0,Staff.SHAFT_START-r.active_staff.blade_length))<0.001,skill+" cue originates inside the actual staff head")
-					if skill != "fire_ray":
+					if skill == "fireball":
 						var free: Vector3 = r.active_staff.to_local(r.bow_hand.global_position)
 						check(Vector2(free.x,free.y).length()>0.07,skill+" retains the open casting hand")
 		host.rig.advance_animation(step*1.1)
+		host.ability.advance(step*1.1)
 		check(host.rig.phase=="READY",skill+" returns to carry")
 
 func check_shaft(held: Node3D, palm: Vector3, label: String) -> void:

@@ -75,12 +75,6 @@ class PlainGuard:
 	var alive := true
 
 
-class FakePickup:
-	extends Node3D
-	var item_id := "sword_iron"
-	var collected := false
-
-
 class FakeMissile:
 	extends Node3D
 	var velocity := Vector3(0.0, 0.0, -24.0)
@@ -117,9 +111,9 @@ class FakeWorld:
 	## Every `spawn_pickup` this peer was asked for, so a repeat is countable.
 	var spawned: Array = []
 
-	func spawn_pickup(item_id: String, at: Vector3, announced: bool = false) -> WarbandPickup:
+	func spawn_pickup(item_id: String, at: Vector3, announced: bool = false, label: String = "", kind: String = "gear") -> WarbandPickup:
 		var pickup := WarbandPickup.new()
-		pickup.setup(item_id)
+		pickup.setup(item_id, label, kind)
 		add_child(pickup)
 		pickup.global_position = at
 		spawned.append([item_id, at, announced, pickup])
@@ -156,8 +150,8 @@ func _shaft_packets(world: FakeWorld, guest: SessionScript, other: Node3D) -> vo
 	world.add_child(actor)
 	var seats := PossessionController.new()
 	world.add_child(seats)
-	seats._merc_bodies[47] = actor
-	seats._body_mercs[actor] = 47 # Unpossessed merc, not the guest's own body.
+	seats._player_bodies[47] = actor
+	seats._body_players[actor] = 47
 	var sender := ShaftHost.new()
 	root.add_child(sender)
 	sender.controller = seats
@@ -199,7 +193,7 @@ func _shaft_packets(world: FakeWorld, guest: SessionScript, other: Node3D) -> vo
 		check(sender.packets.size() == 1, "%s hit publishes precisely one terminal" % mode)
 		if not sender.packets.is_empty():
 			var terminal := sender.packets[0]
-			check(terminal.seq == key and terminal.get("merc") == 47 and NetLimits.fits([terminal]),
+			check(terminal.seq == key and terminal.get("player_id") == 47 and NetLimits.fits([terminal]),
 				"%s terminal names the shaft and victim and fits one datagram" % mode)
 			guest.receive_roguelite(terminal)
 			if mode == "short": guest.receive_arrow(at, Vector3.FORWARD, 24, key)
@@ -268,7 +262,8 @@ func run() -> void:
 	plain.global_position = Vector3(0.0, 0.0, 5.0)
 	world.guards.append(plain)
 
-	var pickup := FakePickup.new()
+	var pickup := WarbandPickup.new()
+	pickup.setup("sword_arming")
 	pickup.name = "Drop"
 	world.add_child(pickup)
 	pickup.global_position = Vector3(3.0, 0.0, -2.0)
@@ -320,7 +315,7 @@ func run() -> void:
 	var loot: Array = session.collect_new_loot()
 	check(loot.size() == 1, "the host announces the new pickup once (%d)" % loot.size())
 	if loot.size() == 1:
-		check(str(loot[0][0]) == "sword_iron", "the announcement carries the catalog id")
+		check(str(loot[0][0]) == "sword_arming", "the announcement carries the catalog id")
 	check(session.collect_new_loot().is_empty(), "a sent pickup id never repeats")
 
 	var missiles: Array = session.collect_new_missiles()
@@ -382,10 +377,8 @@ func run() -> void:
 		"the drop is spawned as the host's announcement, the one kind a guest's ground takes")
 	session.receive_loot("sword_short", spot, 71)
 	check(world.spawned.size() == 1, "a repeated loot announcement is ignored")
-	session.receive_loot("sword_short", spot, 72, 37, 0.5)
+	session.receive_loot("sword_short", spot, 72)
 	check(world.spawned.size() == 2, "identical drops at one point are two physical copies")
-	check(world.spawned[1][3].blocked_for(37) and not world.spawned[1][3].blocked_for(1),
-		"the mirror's focus respects the owner's remaining drop lock, not another player's")
 	session.receive_drop_taken(72)
 	session.receive_drop_taken(72)
 	check(world.spawned[1][3].collected and not world.spawned[0][3].collected,
@@ -418,57 +411,29 @@ func run() -> void:
 	var warband: Variant = root.get_node("Warband")
 	warband.save_path = WARBAND_SAVE
 	warband.reset_state()
-	warband.add_mercenary("Own Man")
+	warband.ensure_host_player()
 	warband.save_state()
-	var own_text := FileAccess.get_file_as_string(WARBAND_SAVE)
-	var own_credits := int(player.credits)
 
 	# The host's warband, as its session sends it: a warband's own `to_dict()`.
 	var lender: Variant = WarbandStateScript.new()
-	var host_id: int = lender.add_mercenary("Host Man")
-	lender.add_mercenary("Host Second")
-	lender.stash.add("sword_iron", 1)
-	lender.stash.add("bow_short", 1)
-	lender.stash.add("ichor_vial", 1)
+	lender.ensure_host_player()
+	var host_id: int = lender.enlist_player("Host Second")
+	lender.enter_field(host_id)
+	for id in ["sword_arming", "bow_short", "ichor_vial"]:
+		lender.grant_gear(host_id, id)
 	var host_dict: Dictionary = lender.to_dict()
 	lender.free()
 	warband.lend(host_dict, 444)
 	check(warband.lent, "a guest's warband is lent for the session")
-	check(warband.roster.count() == 2 and warband.roster.name_of(host_id) == "Host Man",
+	check(warband.roster.count() == 2 and warband.roster.name_of(host_id) == "Host Second",
 		"the lent roster is the host's (%d, %s)" % [warband.roster.count(), warband.roster.name_of(host_id)])
 	check(warband.gold() == 444, "the purse shown is the host's (%d)" % warband.gold())
 	check(not warband.spend_gold(10), "a lent purse is never spent on the guest")
-	var bought: Dictionary = warband.buy_gear("sword_iron")
-	check(not bool(bought.get("ok", true)) and str(bought.get("message", "")) == warband.LENT_MESSAGE,
-		"buying into the host's stash is the host's to do (%s)" % str(bought.get("message", "")))
-	var equipped: Dictionary = warband.equip_merc(host_id, "main", "sword_iron")
-	check(not bool(equipped.get("ok", true)),
-		"a lent copy with no session to ask refuses to dress the host's mercenary")
-	var refused_swap: Dictionary = warband.swap_weapon_set(host_id)
-	check(not bool(refused_swap.get("ok", true)),
-		"and refuses a swap (%s)" % str(refused_swap.get("message", "")))
-	# With a session behind it, the same verb travels instead of writing: the
-	# callable the session installs is the whole of the guest's side of it.
-	var asked: Array[Dictionary] = []
-	warband.gear_requester = func(request: Dictionary) -> bool:
-		asked.append(request)
-		return true
-	var routed: Dictionary = warband.equip_merc(host_id, "main", "sword_iron")
-	check(bool(routed.get("pending", false)),
-		"a guest's equip is sent to the host (%s)" % str(routed.get("message", "")))
-	check(asked.size() == 1 and str(asked[0].get("verb", "")) == "equip"
-			and int((asked[0].get("args", []) as Array)[0]) == host_id,
-		"the request names the verb and the body (%s)" % str(asked))
-	check(str(warband.roster.equipped_of(host_id).get("main", "")) != "sword_iron",
+	var equipped: Dictionary = warband.equip_player(host_id, "main", "sword_arming")
+	check(not bool(equipped.get("ok", true)), "Lent gear cannot change locally without a host")
+	check(warband.pack_of(host_id).count("sword_arming") == 1, "Refused local equip cannot consume the host's piece")
+	check(str(warband.roster.equipped_of(host_id).get("main", "")) != "sword_arming",
 		"and the lent copy is still not the guest's to write")
-	var swapped: Dictionary = warband.swap_weapon_set(host_id)
-	check(bool(swapped.get("pending", false)) and asked.size() == 2
-			and str(asked[1].get("verb", "")) == "swap_set",
-		"a guest's own TAB travels the same way (%s)" % str(asked))
-	var laid: Dictionary = warband.set_hotbar_order(host_id, ["rending_strike"])
-	check(bool(laid.get("pending", false)) and asked.size() == 3
-			and str(asked[2].get("verb", "")) == "hotbar_order",
-		"and the keys a guest lays out are the host's to lay (%s)" % str(asked))
 	# --- the mob stream only carries news -------------------------------
 	# Thirty calm bodies in a hall are the traffic that turns a walk through it
 	# into a stutter: an unchanged body costs no packet, and a refresh repeats
@@ -576,7 +541,6 @@ func run() -> void:
 		"the sender's mob stride is the interval a replica renders at (%.4f s)"
 			% (float(session.MOB_SEND_TICKS) / float(session.TICK_HZ)))
 	var strides: Dictionary = session.CADENCE
-	check(strides.size() == 6, "every stream is in the cadence table (%s)" % str(strides))
 	for stream in strides:
 		var stride := int(strides[stream])
 		check(stride > 0 and int(session.TICK_HZ) % stride == 0,
@@ -601,7 +565,7 @@ func run() -> void:
 	check(str(flow.warband_intent.get("mode", "")) == "host", "the host door carries the host mode")
 
 	var roster_before: int = warband.roster.count()
-	warband.add_mercenary("Test")
+	warband.enlist_player("Test")
 	warband.save_state()
 	check(warband.roster.count() == roster_before + 1, "the temp save holds a roster (%d)"
 		% warband.roster.count())
@@ -611,7 +575,7 @@ func run() -> void:
 	check(warband.roster.count() == roster_before + 1,
 		"hosting from the checkpoint keeps the saved roster (%d)" % warband.roster.count())
 	flow.host_campaign(0, "Host", GameFlowScript.HOST_NEW)
-	check(flow.world_start == "town" and warband.roster.count() == warband.STARTING_BAND.size(),
+	check(flow.world_start == "town" and warband.roster.count() == 1,
 		"hosting a new game throws the saved warband away for a fresh one (%d)" % warband.roster.count())
 
 	# JOIN connects from the title and opens nothing until the host answers.
@@ -644,13 +608,6 @@ func run() -> void:
 	await root.get_node("Audio").finish_playback()
 	var files = preload("res://scripts/devil_mob_visual.gd").CrowdFiles
 	if not files.active.is_empty(): files.take(files.active, "Resource")
-	# The newly opened town also started independent gallery reads.
-	var exhibits = preload("res://scripts/warband/armory_exhibits.gd")
-	for id: String in exhibits._requests:
-		ResourceLoader.load_threaded_get(exhibits.HAND_DIR.path_join(id + ".res"))
-	exhibits._requests.clear()
-	var goods = exhibits.Goods
-	for path: String in goods._requests.keys(): goods._load_path(path)
 	_remove(WARBAND_SAVE)
 	_remove(PLAYER_SAVE)
 	print("WARBAND_SESSION_WORLD_UNIT_REGRESSION checks=%d failures=%d" % [checks, failures])

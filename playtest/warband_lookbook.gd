@@ -1,6 +1,5 @@
 extends SceneTree
-## The warband as a line-up: eight mercenaries in one row, each with the look
-## `WarbandLooks` derives from their id.
+## Eight player appearances derived from stable character ids.
 ##
 ##     godot --path . --script res://playtest/warband_lookbook.gd
 ##
@@ -11,6 +10,7 @@ extends SceneTree
 
 const Archer = preload("res://scripts/archer.gd")
 const Looks = preload("res://scripts/warband/warband_looks.gd")
+const State = preload("res://scripts/player_state.gd")
 const NAKED_SET := 5
 const SPACING := 0.95
 
@@ -47,18 +47,15 @@ func run() -> void:
 	world.add_child(_camera)
 
 	var count := 8
+	var kit := State.build_loadout("dagger_ironwood", "", {"head": NAKED_SET,
+		"chest": NAKED_SET, "hands": NAKED_SET, "legs": NAKED_SET, "feet": NAKED_SET})
 	for index in count:
-		var merc_id := index + 1
+		var player_id := index + 1
 		var rig := Archer.new()
-		rig.appearance = Looks.profile_for(merc_id)
+		rig.player_hands = true
+		rig.appearance = Looks.profile_for(player_id)
 		world.add_child(rig)
-		rig.apply_loadout({
-			"main": "", "off": "", "weapon": "dagger", "bow": 0, "sword": 0,
-			"staff": -1, "dagger": 1,
-			"armor": {"head": NAKED_SET, "chest": NAKED_SET, "hands": NAKED_SET,
-				"legs": NAKED_SET, "feet": NAKED_SET},
-			"shield": false, "off_weapon": {}, "focus": {},
-		})
+		rig.apply_loadout(kit)
 		rig.position = Vector3((index - (count - 1) * 0.5) * SPACING, 0.0, 0.0)
 		rig.rotation.y = 0.0
 		_rigs.append(rig)
@@ -71,7 +68,7 @@ func run() -> void:
 			if node != null and is_instance_valid(node):
 				node.visible = false
 		print("LOOK %d %s height=%.2f face=%s hair=%s beard=%s skin=%s shirt=%s shorts=%s hair_tone=%s eye=%d"
-			% [merc_id, Looks.data().get("asset", "looks"), float(rig.appearance["height"]),
+			% [player_id, Looks.data().get("asset", "looks"), float(rig.appearance["height"]),
 				str(rig.appearance["face_name"]), str(rig.appearance["hair_name"]),
 				str(rig.appearance["beard_name"]), str(rig.appearance["skin"]),
 				str(rig.appearance["shirt"]), str(rig.appearance["shorts"]),

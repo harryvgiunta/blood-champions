@@ -35,8 +35,14 @@ func _present(s, peer: int, actor, service: String) -> bool:
 	var gallery = _gallery(s)
 	if gallery == null: return false
 	var d = s.world.roguelite
-	return (service == "armory_book" or service.begins_with(ITEM) or service.begins_with(STARTER)) \
+	return (service.begins_with(ITEM) or service.begins_with(STARTER)) \
 		and (d == null or not d.run_active) and gallery.can_use(actor, service)
+
+## A pose snapshot can arrive after a newer gear receipt. Purchases describe
+## the fitted item copies, not the hands the renderer happened to draw last.
+func _same_hands(s, order: Dictionary) -> bool:
+	var player: Dictionary = s.world.warband.roster.find(order.player_id)
+	return not player.is_empty() and player.equipped.main == order.main and player.equipped.off == order.off
 
 func _field(s) -> Vector2i:
 	var d = s.world.roguelite
@@ -49,21 +55,31 @@ func _notice(s, message: String) -> void:
 func _connected(s) -> bool:
 	return s._has_peers() and s.multiplayer.get_peers().has(1) and s._peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
 
-func use(s, actor, service: String, slot: String = "") -> bool:
+func use(s, actor, service: String, slot: String) -> bool:
 	if not is_instance_valid(s.controller): return false
 	var peer: int = s.controller.local_peer_id
 	if not _present(s, peer, actor, service): return false
+	var player_id: int = s.controller.player_of(actor)
+	var gear: Dictionary = s.world.warband.roster.find(player_id).equipped
+	if service.begins_with(ITEM):
+		var error := QM.hand_error(_item(service), slot, gear.main)
+		if not error.is_empty():
+			_notice(s, error)
+			return false
+	elif slot != "main":
+		return false
 	if s.role() == "client":
 		if world_tag == 0 or not _connected(s):
 			_notice(s, "The host is not reachable.")
 			return true
 		if not pending.is_empty(): return true
 		sequence += 1
-		pending = {"n": sequence, "service": service, "merc": s.controller.merc_of(actor), "field": _field(s), "slot": slot}
-		s.send_roguelite_request({"t": "armory_use", "world": world_tag, "n": sequence, "service": service,
-			"merc": pending.merc, "field": pending.field, "slot": slot})
+		pending = {"n": sequence, "service": service, "slot": slot, "player_id": player_id, "field": _field(s),
+			"main": gear.main, "off": gear.off}
+		s.send_roguelite_request({"t": "armory_use", "world": world_tag, "n": sequence, "service": service, "slot": slot,
+			"player_id": pending.player_id, "field": pending.field, "main": pending.main, "off": pending.off})
 	elif s.role() == "host":
-		_perform(s, peer, actor, service, 0, slot)
+		_perform(s, peer, actor, service, slot, 0)
 	else:
 		return false
 	return true
@@ -74,29 +90,18 @@ func _reply(s, peer: int, n: int, ok: bool, message: String) -> void:
 	else:
 		s.send_roguelite_to(peer, {"t": "armory_result", "world": s.world.get_instance_id(), "n": n, "ok": ok, "message": message})
 
-func _perform(s, peer: int, actor, service: String, n: int, slot: String) -> void:
+func _perform(s, peer: int, actor, service: String, slot: String, n: int) -> void:
 	var town = s.world.town
 	var result: Dictionary
-	match service:
-		"armory_book":
-			if peer == 1: town._open_forge("abilities")
-			_reply(s, peer, n, true, "The Ability Book.")
-		_:
-			var item := _item(service)
-			if item.is_empty():
-				_reply(s, peer, n, false, MOVED)
-				return
-			if service.begins_with(STARTER):
-				result = town.armory.choose_starter(actor, service)
-			elif peer == 1:
-				result = QM.use(town, actor, item, slot)
-			else:
-				result = QM.use_remote(town, actor, item, peer, slot)
-			if result.get("ok", false) and s.shared_warband and s._has_peers():
-				# Gear precedes a subsequent reliable floor-one event even when the
-				# ordinary campaign mirror would coalesce these two physics ticks.
-				s._push_warband()
-			_reply(s, peer, n, result.get("ok", false), str(result.get("message", "")))
+	if service.begins_with(STARTER):
+		result = town.armory.choose_starter(actor, service)
+	elif peer == 1:
+		result = QM.use(town, actor, _item(service), slot)
+	else:
+		result = QM.use_remote(town, actor, _item(service), peer, slot)
+	if result.get("ok", false) and s.shared_warband and s._has_peers():
+		s._push_warband()
+	_reply(s, peer, n, result.get("ok", false), str(result.get("message", "")))
 
 ## The host derives the candidate item from the real stand. A matching string
 ## is a stale-input guard, never a licence for the guest to name its own loot.
@@ -112,27 +117,26 @@ func request(s, peer: int, packet: Dictionary) -> void:
 		offers.erase(peer)
 		var service: String = packet.service if packet.get("service") is String else ""
 		if service.length() > 96 or not packet.get("field") is Vector2i or packet.field != _field(s) \
-				or not packet.get("merc") is int or not _present(s, peer, actor, service) \
-				or not actor.authoritative or packet.merc != s.controller.merc_of(actor) \
-				or not packet.get("slot") is String or not packet.slot in ["", "main", "off"] \
-				or (not service.begins_with(ITEM) and not packet.slot.is_empty()):
+				or packet.size() != 9 or packet.get("slot") not in ["main", "off"] or not packet.get("player_id") is int \
+				or not _present(s, peer, actor, service) or not actor.authoritative or packet.player_id != s.controller.player_of(actor) \
+				or not packet.get("main") is String or not packet.get("off") is String \
+				or not _same_hands(s, packet):
 			_reply(s, peer, n, false, MOVED)
 			return
 		var item := _item(service)
-		if not Weapons.has(item) or Weapons.is_default(item):
-			_perform(s, peer, actor, service, n, packet.slot)
-			return
-		# Only item exhibits fit or sell kit. A starter station has already
-		# checked the held weapon and ability at this body's feet via _present.
-		var target_set := -1
-		if not service.begins_with(STARTER):
-			var allowed: Dictionary = QM.remote_check(s.world.town, actor, item, peer, packet.slot)
-			if not allowed.get("ok", false):
-				_reply(s, peer, n, false, str(allowed.get("message", MOVED)))
+		var slot: String = packet.slot
+		if service.begins_with(STARTER):
+			if slot != "main":
+				_reply(s, peer, n, false, MOVED)
 				return
-			target_set = int(allowed.target)
-		var ticket := {"n": n, "peer": peer, "merc": s.controller.merc_of(actor), "service": service,
-			"world": s.world.get_instance_id(), "field": _field(s), "set": target_set, "slot": packet.slot,
+		elif not QM.remote_check(s.world.town, actor, item, peer, slot).ok:
+			_reply(s, peer, n, false, MOVED)
+			return
+		if Weapons.is_default(item):
+			_perform(s, peer, actor, service, slot, n)
+			return
+		var ticket := {"n": n, "peer": peer, "player_id": packet.player_id, "service": service,
+			"world": s.world.get_instance_id(), "field": _field(s), "slot": slot, "main": packet.main, "off": packet.off,
 			"salt": Crypto.new().generate_random_bytes(20)}
 		offers[peer] = ticket
 		s.send_roguelite_to(peer, {"t": "armory_offer", "ticket": ticket})
@@ -141,24 +145,20 @@ func request(s, peer: int, packet: Dictionary) -> void:
 		if ticket.is_empty() or ticket.n != n: return
 		offers.erase(peer) # consume before any callbacks, even on refusal
 		if ticket.field != _field(s) or not _present(s, peer, actor, ticket.service) \
-				or not actor.authoritative or s.controller.merc_of(actor) != ticket.merc \
+				or not actor.authoritative or s.controller.player_of(actor) != ticket.player_id \
+				or not _same_hands(s, ticket) \
 				or not packet.get("proof") is PackedByteArray or packet.proof.size() != Save.TAG_BYTES \
 				or packet.proof != _seal(ticket):
 			_reply(s, peer, n, false, MOVED)
 			return
-		if ticket.set >= 0:
-			# TAB while a purchase was pending must not replace a different weapon.
-			var quote := QM.remote_check(s.world.town, actor, _item(ticket.service), peer, ticket.slot)
-			if not quote.ok or quote.target != ticket.set:
-				_reply(s, peer, n, false, "Weapon set changed; choose again.")
-				return
-		_perform(s, peer, actor, ticket.service, n, ticket.slot)
+		_perform(s, peer, actor, ticket.service, ticket.slot, n)
 
 ## Scoped proof of an existing durable unlock, not a client-supplied item,
 ## balance or grant. Same integrity boundary as SaveFile (a peer-hosted game,
 ## not anti-cheat against reverse engineering the distributed executable).
 func _seal(ticket: Dictionary) -> PackedByteArray:
-	var facts := ["BC/armory/owned/3", ticket.world, ticket.peer, ticket.n, ticket.merc, ticket.service, ticket.field, ticket.set, ticket.slot, ticket.salt]
+	var facts := ["BC/armory/owned/5", ticket.world, ticket.peer, ticket.n, ticket.player_id, ticket.service, ticket.slot,
+		ticket.main, ticket.off, ticket.field, ticket.salt]
 	return Crypto.new().hmac_digest(HashingContext.HASH_SHA256, Save.MAC_KEY_HEX.hex_decode(), var_to_bytes(facts))
 
 func _offer(s, ticket: Dictionary) -> void:
@@ -166,14 +166,15 @@ func _offer(s, ticket: Dictionary) -> void:
 	if not _connected(s): return
 	var peer: int = s.controller.local_peer_id
 	if ticket.get("peer") != peer or ticket.get("n") != pending.n or ticket.get("service") != pending.service \
-			or ticket.get("field") != pending.field or ticket.get("merc") != pending.merc \
-			or ticket.get("slot") != pending.slot: return
+			or ticket.get("field") != pending.field or ticket.get("player_id") != pending.player_id or ticket.get("slot") != pending.slot \
+			or ticket.get("main") != pending.main or ticket.get("off") != pending.off: return
 	pending.offered = true
 	var actor = s.controller.body_for_peer(peer)
 	var item := _item(pending.service)
 	var proof := PackedByteArray()
 	var meta = s.get_node("/root/Roguelite")
-	if _field(s) == pending.field and _present(s, peer, actor, pending.service) and s.controller.merc_of(actor) == pending.merc:
+	if _field(s) == pending.field and _present(s, peer, actor, pending.service) and s.controller.player_of(actor) == pending.player_id \
+			and _same_hands(s, pending):
 		# A starter offer can attest to an existing right, never purchase one.
 		if not pending.service.begins_with(STARTER) and not meta.is_unlocked(item):
 			var opened: Dictionary = meta.unlock_weapon(item)
@@ -210,9 +211,6 @@ func event(s, packet: Dictionary) -> void:
 			pending = {}
 			if not packet.ok and order.has("bought"):
 				s.get_node("/root/Roguelite").refund_armory_unlock(order.bought)
-			if packet.ok and order.service == "armory_book" and s.controller != null \
-					and _present(s, s.controller.local_peer_id, s.controller.active_body(), order.service):
-				s.world.town._open_forge("abilities")
 			_notice(s, str(order.get("reason", packet.message)))
 		"armory_dummy":
 			var gallery = _gallery(s)
@@ -224,6 +222,7 @@ func event(s, packet: Dictionary) -> void:
 ## reliable hit/expiry receipts carry the same revision and absolute value.
 func send_dummy_meters(s, peer: int) -> void:
 	var gallery = _gallery(s)
+	if gallery == null: return
 	for fixture: String in PRACTICE_TARGETS:
 		var dummy = gallery.get_node_or_null(fixture)
 		if dummy != null:

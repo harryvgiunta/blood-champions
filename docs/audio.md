@@ -63,8 +63,7 @@ The shipped manifest records measured duration, peak, RMS and a hash per take.
 Ember Ward zips sparks into a brass clasp (`ember_fold`); Energy Shield draws
 crossed threads (`ward`); Focus locks two taut strings (`focus_lock`); Stone Skin
 closes with interlocking plates (`stone_lock`). Each plays once at the caster
-on activation. An ordinary staff swing instead plays `staff_air` at commitment
-and `staff_knock` on a landed blow; its guard still sounds like wood.
+on activation. A player's staff always casts on attack. Enemy weapon contacts keep their own physical sounds.
 
 All use the existing world SFX pool. Take and pitch vary locally. The two chip
 events are quieter and cull at 23–24 m; their two-slot/90 ms budget is separate
@@ -82,31 +81,31 @@ non-looping `.ogg.import` files; let Godot build its local import cache.
 
 ## Music
 
-Three tracks (48 kHz stereo Vorbis, normalized to `-16 LUFS`):
+Full-length tracks, encoded as 48 kHz stereo Vorbis and normalized to `-16 LUFS`:
 
 | Track | File | Where |
 | --- | --- | --- |
-| `main` | `assets/audio/music/main_theme.ogg` (~2 min 37 s) | Title screen, Hearthstead / overworld, market (level 6) and shop (level 9) floors, and post-clear level-over relief |
-| `combat_01` | `assets/audio/music/combat_01.ogg` (~2 min 58 s) | Active standard fighting floors (first entry in `AudioManager.COMBAT_ROTATION`) |
+| `main` | `assets/audio/music/main_theme.ogg` (~2 min 37 s) | Chill: *Level Over / Relief Music* |
+| `liquid_blade` | `assets/audio/music/liquid_blade.ogg` (~3 min 01 s) | Chill: *Liquid Blade* |
+| `combat_01` | `assets/audio/music/combat_01.ogg` (~2 min 58 s) | Basic fights: *Sleek Fighting Groove (Drums & Bass Mix)* |
+| `combat_02` | `assets/audio/music/combat_02.ogg` (~2 min 52 s) | Basic fights: *Nightstep Roller* |
+| `combat_03` | `assets/audio/music/combat_03.ogg` (~3 min 01 s) | Basic fights: *Iron Meridian* |
 | `boss` | `assets/audio/music/boss_theme.ogg` (~3 min 00 s) | Active faction boss floors (levels 10 and 20) until the boss falls |
 
-`Audio._process` watches `SceneTree.current_scene` and defaults every scene to
-`main`. Inside the world, `WorldScene._sync_run_music` polls `RunDirector`
-every physics tick (on both host and co-op guests) to hold the active cue:
-`boss` on live boss floors, a floor-locked pick from `COMBAT_ROTATION` on live
-fighting floors, and `main` on markets, shops, cleared-level relief, and in
-Hearthstead. Expanding the fighting rotation requires only adding a new `.ogg`
-to `AudioManager.TRACKS` and appending its id to `AudioManager.COMBAT_ROTATION`.
+The title and Hearthstead share the chill playlist with level-end relief, markets
+and shops. The game picks a random chill song at launch and a random fight song
+on the first fighting floor of each run. After that, each playlist advances in
+order on its own floors. A boss floor plays only the boss theme until the boss falls.
 
-Every switch is a 1.2 s crossfade between the two beds. None of the tracks loop
-hard on their Ogg stream (`AudioStreamOggVorbis.loop = false`); instead, every
-track uses the managed seam: inside `LOOP_FADE_SECONDS` (3 s) of `get_length()`,
-the second bed starts the same stream at 0 s and crossfades in over those three
-seconds while the outgoing bed is retired.
+During uninterrupted playback, the last 3 s of each song crossfade into the next
+one in the same playlist, wrapping back to the first. The boss theme loops to
+itself. The Ogg streams never hard-loop.
 
-`Audio.start_run_music()` hands the title over to the world: if `main` is
-already playing it continues seamlessly into Hearthstead; otherwise it cuts
-directly into `main` at position 0.
+Switching between combat, chill and boss music uses a 1.2 s crossfade. An
+interrupted song resumes where it faded out; a completed one starts fresh on
+its next turn. Returning to a song still fading out doesn't restart it. Moving
+from the title into Hearthstead continues the current chill song, and closing
+the game clears the bookmarks.
 
 All music tracks are warmed asynchronously on startup (`_warm_tracks`) and kept
 resident for the session so transitions between town, combat, relief, market and
@@ -161,7 +160,7 @@ inside 20 ms are one contact reported twice and play once.
 | `swing_dagger` | 6 | the same, with a dagger in the swinging hand (main hand, or the off hand of a dual pair) and any variant but `stab`: a faint whisper under the impact |
 | `stab_dagger` | 6 | the same, with a dagger and the `stab` variant: the quietest take in the table, because the push itself is not the event |
 | `swing_2h` | 3 | a greatsword or heavy branch commits a swing |
-| `staff_air` | 3 | a staff commits a melee swing |
+| `staff_air` | 3 | an enemy staff commits a physical strike |
 | `hit_blade` | 8 | a melee blow that was not blocked or parried landed (`Combat._resolve_melee_contact`, and each scene's mob-to-ranger handler) |
 | `hit_blunt` | 3 | the same, with a club or a branch in the swinging hand |
 | `staff_knock` | 3 | an unblocked staff blow lands |
@@ -177,7 +176,6 @@ inside 20 ms are one contact reported twice and play once.
 | `throw` | 3 | a blade is let go of (`ThrownWeapon.launch`) |
 | `ui_click` | 4 | a menu or card plate is pressed (`Sfx.ui_click`): the latch transient, pitched bright and quiet |
 | `menu_thud` | 3 | a campaign door opens - NEW CAMPAIGN, a CAMPAIGNS row, HOST GAME's two doors (`title._enter_campaign_score`): a blunt take pitched into the floor, on the `Reverb` bus |
-| `body_swap` | 6 | the soul actually enters a different mercenary (`PossessionController._wire`, once per real change; a re-wire of the same body is silent), on the `Reverb` bus |
 | `pickup` | 4 | a drop is taken (`WarbandLoot.quick_loot`, `WarbandLoot.sweep`), at the drop's position, once per piece |
 
 The weapon reading is `Sfx.kind_of(source, hand)`: the ranger rig's own
@@ -241,42 +239,19 @@ the audit of what a delivery still owes.
 | --- | --- | --- | --- |
 | `wolf` | `attack` | the wolf commits a bite (`Enemy` entering `WINDUP`; a replica reads the same state change off the wire) | 0.45 / 5 s |
 | `wolf` | `death` | the wolf enters `DEAD`, on every machine that runs the body | 1.0 / - |
-| `player` | `hurt` | a blow took >= 18% of max health and the body is still standing (`ArenaActor.take_damage`, and the guest's own body off the snapshot) | 0.55 / 3.5 s |
-| `player` | `big_hit` | the same, at >= 35%: the line a player remembers | 0.70 / 8 s |
-| `player` | `kill` | a hostile died with this body named as `last_hitter` (`Voice.kill_quip` from the mob's own death) | 0.35 / 7 s |
-| `player` | `downed` | the body goes down, then again on the bleed clock every 2.6-5.4 s | 0.90 / - |
-| `sergeant`, `veteran`, `bruiser`, `scout`, `hothead` | `aggro` | a party body picks its first hostile since it was last out of the fight (`SquadDrive.drive`, the `engaged` latch) | 0.01 / 6 s |
-| `sergeant`, `veteran`, `bruiser`, `scout`, `hothead` | `hurt` | a blow took >= 18% of the pool and the body is still standing (`ArenaActor.take_damage`) | 0.01 / 8 s |
-| `sergeant`, `veteran`, `bruiser`, `scout`, `hothead` | `big_hit` | the same, at >= 35%: the close call, and the heavier of the two reads the heavier blow (`VoiceEmitter.damage` tries it first) | 0.55 / 9 s |
-| `sergeant`, `veteran`, `bruiser`, `scout`, `hothead` | `kill` | that body is the `last_hitter` on a mob's death (`Voice.kill_quip`) | 0.30 / 9 s |
-| `sergeant`, `veteran`, `bruiser`, `scout`, `hothead` | `downed` | the body goes down, then again on the bleed clock every 2.6-5.4 s | 0.90 / - |
+| Player profiles | `hurt` | a blow took at least 18% of max HP and the player is still standing | 0.55 / 3.5 s |
 | `orla`, `brann`, `vey`, `quartermaster` | `greet` | the counter is used (`TownHub.interact_at`) | 1.0 / 6 s |
 | `orla`, `brann`, `vey`, `quartermaster` | `done` | a purchase went through (`VendorMenu.purchased`, `QuartermasterMenu.purchased`) | 0.8 / 2 s |
 
-**The party speaks with five profiles, one per mercenary.** A profile is not extra
-content: it is the same five beats - finding something to hit, being hit, the close
-call, the kill, going down - recorded five ways, so a squad of five reads as five
-men instead of one. The assignment is a pure function of the mercenary id
-(`VoiceLibrary.profile_for`: round robin over
-`PROFILES`, so the first five bodies field all five voices before any of them
-repeats), made in `PossessionController._spawn_body` beside
-`WarbandLooks.profile_for(merc_id)` and *before* the body enters the tree, because
-`ArenaActor._ready` builds the emitter from `voice_id`. Nothing else about the
-body changes, every peer and every reload agrees, and no save field or wire field
-carries it.
-
-One in a hundred is deliberate on both cues: a roll per body per engagement and
-per blow that took a real bite, so a fight is usually silent and a line lands as
-a line. The number lives in `VoiceLibrary.SQUAD`, which is the one place to turn
-it up.
+Each player's voice is selected from the recorded profiles by character identity, consistently across reloads and peers. Hits, kills and downed cues are local sound events, not additional combat actions.
 
 Which body hears what: a line is made by the machine that runs the body. The
-authority makes every mob's and every squadmate's; a replica makes the two cues
+authority makes the enemies' calls; a replica makes the two cues
 it can read off a snapshot (a bite being committed, a death); the peer's own body
 makes its lines flat, in the player's ear, even when the host applied the blow.
 Every peer renders its own copy - audio is never sent over the wire.
 
-A party line is also **near-field by construction**: `SQUAD` asks for
+A party line is also **near-field by construction**: it uses
 `unit_size` 5 m and `max_distance` 26 m, where a wolf's growl asks for 9 m and 48
 m and its death 56 m, because a growl has to carry across a clearing and a shout
 does not. So an ally engaging 40 m up the lane is silence, not a voice in your
@@ -308,15 +283,11 @@ reads it) turns green as they arrive:
 
 | Path | Takes | Line |
 | --- | --- | --- |
-| `voice/player/hurt_01..03.ogg` | 3 | the effort-and-pain grunt of a blow that took a real share (>= 18%) |
-| `voice/player/big_hit_01..02.ogg` | 2 | the one a player remembers on a hit that could have ended it (>= 35%) - "oh fuck" |
-| `voice/player/kill_01..03.ogg` | 3 | said over a kill, not every kill |
-| `voice/player/downed_01..03.ogg` | 3 | the first gasp and the ragged moans of a body bleeding on the ground |
 | `voice/orla/greet_01..03.ogg`, `voice/brann/...`, `voice/vey/...`, `voice/quartermaster/...` | 3 | the keeper as their counter is used |
 | `voice/orla/done_01..02.ogg`, same four folders | 2 | the keeper after a trade |
-| `voice/{sergeant,veteran,bruiser,scout,hothead}/big_hit_01..02.ogg` | 2 each | the close call, one per profile |
-| `voice/{sergeant,veteran,bruiser,scout,hothead}/kill_01..03.ogg` | 3 each | the kill quip, one per profile |
-| `voice/{sergeant,veteran,bruiser,scout,hothead}/downed_01..03.ogg` | 3 each | the body on the ground, one per profile |
+| `voice/{player,veteran,bruiser,scout,hothead}/big_hit_01..02.ogg` | 2 each | the close call, one per profile |
+| `voice/{player,veteran,bruiser,scout,hothead}/kill_01..03.ogg` | 3 each | the kill quip, one per profile |
+| `voice/{player,veteran,bruiser,scout,hothead}/downed_01..03.ogg` | 3 each | the body on the ground, one per profile |
 
 **The recording script is the delivery plan.** `loops/voice_script.json` in
 `game-audio-lab` is one entry per take (85 across the nine voices), the take id
@@ -325,14 +296,7 @@ walks it: your performance in, Seed-VC into that voice's cast reference, that
 character's DSP chain, and the oggs land in the folders this table names.
 `docs/voice-script.md` there is the same sheet rendered to read aloud.
 
-**The party's five profiles shipped**, so they are not on that list any more:
-`voice/{sergeant,veteran,bruiser,scout,hothead}/aggro_01..03.ogg` (the three
-sightings - "oh shit here they come", "who... oh", "get ready") and
-`hurt_01..02.ogg` (the scream, the curse), 25 takes. They are one performance
-converted once per profile with `tools/vc.py` (f0-conditioned, the profile's
-`vc_shift` applied before conversion: sergeant 0, veteran -2, bruiser -4, hothead
-+5, scout +8), normalised to -16 LUFS - the source batch and its cue sheet live in
-`voice_batch/` outside the tree.
+The five profiles (`player`, `veteran`, `bruiser`, `scout`, `hothead`) each ship two hurt takes, `hurt_01.ogg` and `hurt_02.ogg`. Character identity selects the profile; everyone hears the same voice for that player.
 
 Same rules as every other take: mono 48 kHz, peak -1 dBFS, a few ms of fade at
 each end, one file per take. `--fetch` does not know about these (they are
@@ -343,7 +307,7 @@ drop the finished files in and let git take them.
 ## Slicing
 
 `python tools/slice_game_audio.py` rebuilds `assets/audio` from the raw library
-(`~/Downloads` plus `~/game-audio-lab/outputs`; `--sources` for another root).
+(`~/Downloads`; use `--sources` for another root).
 Every window is a fixed `(start, end)` in the source, every slice is mono 48 kHz
 peak-normalised to -1 dBFS with a 4 ms fade, and the output names are the ones
 `SfxLibrary` and `VoiceLibrary` expect - so `--check` is the whole verification.

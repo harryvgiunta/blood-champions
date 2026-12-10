@@ -2,7 +2,7 @@ extends SceneTree
 ## The hand torch: an off-hand item whose whole point is that it is light.
 ##
 ## It has to be a real catalog piece (legal in the off hand, refused in the main),
-## buyable from the keeper, and — the part that matters — a burning brand on the
+## carried until equipped, and a burning brand on the
 ## body that wears it: bright enough to light the wood, gone the moment the piece
 ## comes off. This drives the real world scene for the last three.
 
@@ -17,6 +17,10 @@ const WORLD := "res://scenes/warband_world.tscn"
 ## are 3.4 over 16 m.
 const MIN_ENERGY := 7.0
 const MIN_RANGE := 20.0
+
+class FallenWarden extends Node3D:
+	func gear_items() -> Array[String]:
+		return ["wolf_bone"]
 
 var warband
 var state
@@ -93,13 +97,19 @@ func _check_world() -> void:
 	await create_timer(1.6).timeout
 	await create_timer(0.4).timeout
 
-	var merc_id: int = game.controller.merc_for_peer(1)
-	check(merc_id > 0, "the soul is in a body (%d)" % merc_id)
-	var body = game.controller.active_body(1)
+	var player_id: int = game.controller.player_for_peer(1)
+	check(player_id > 0, "the human owns a character")
+	var body = game.controller.body_for_peer(1)
 	check(body != null, "the body is live")
 
-	warband.stash.add("torch_hand", 1)
-	var worn: Dictionary = warband.equip_merc(merc_id, "off", "torch_hand")
+	warband.fit_armory(player_id, "main", "hatchet_makeshift", true)
+	var field: Vector3 = game._grounded_post(game.town.to_global(Vector3(0, 0, game.town.WALL_RADIUS + 10.0)))
+	body.teleport_to(field, 0.0)
+	game.sync_field_access(body)
+	var pack = warband.pack_of(player_id)
+	var ground = game.spawn_pickup("torch_hand", body.global_position)
+	check(game.loot.quick_loot(ground, 1).ok and pack.count("torch_hand") == 1, "a field torch enters the pack")
+	var worn: Dictionary = warband.equip_player(player_id, "off", "torch_hand")
 	check(bool(worn.get("ok", false)), "the torch goes into the off hand (%s)" % str(worn.get("reason", "")))
 	await create_timer(0.5).timeout
 
@@ -116,27 +126,22 @@ func _check_world() -> void:
 	var light := body.get_node_or_null("HandTorch/TorchLight") as Light3D
 	check(light != null and light.visible, "the light node is on and visible")
 
-	# Taking it off puts the wood back in the dark. `unequip_merc` is the paperdoll's
-	# own path: it empties the slot and hands the piece back to the pool.
-	var back: String = warband.unequip_merc(merc_id, "off")
+	var back: String = warband.unequip_player(player_id, "off")
 	check(back == "torch_hand", "the off hand gives the torch back (%s)" % back)
 	await create_timer(0.5).timeout
 	check(not torch.lit(), "an empty off hand is not lit")
 	check(not torch.flame_visible(), "the flame is gone with the piece")
-	check(warband.stash.pooled_count("torch_hand") == 1, "the torch went back to the pool")
+	check(pack.count("torch_hand") == 1, "the torch returned to its owner's pack")
 
 	# A dropped torch is still a torch: put it back in the hand, let the hand go,
 	# put the piece in the dirt, and find the burning brand on the ground.
-	var again: Dictionary = warband.equip_merc(merc_id, "off", "torch_hand")
+	var again: Dictionary = warband.equip_player(player_id, "off", "torch_hand")
 	check(bool(again.get("ok", false)), "the torch can be taken up again (%s)"
 		% str(again.get("reason", "")))
 	await create_timer(0.3).timeout
-	var let_go: String = warband.unequip_merc(merc_id, "off")
-	check(let_go == "torch_hand", "the hand gives the torch up (%s)" % let_go)
-	game.spawn_pickup("torch_hand", body.global_position)
-	# Read the drop on the frame it lands: a squadmate in the square walks to it
-	# and takes it, which is the shared stash working as intended and not this
-	# check's business.
+	var drop: Dictionary = game.inventory_action("drop", "worn", "off", "torch_hand")
+	check(drop.ok and warband.roster.equipped_of(player_id).off.is_empty() and pack.count("torch_hand") == 0,
+		"dropping the worn torch moves that one copy to the ground")
 	var dropped = null
 	for pickup in game.pickups:
 		if is_instance_valid(pickup) and str(pickup.item_id) == "torch_hand":
@@ -156,8 +161,7 @@ func _check_world() -> void:
 	_check_ground_focus(body)
 
 
-## Drive the live local eye, input and prompt on an empty stretch, without
-## yielding a frame to the squad's autonomous sweep between gestures.
+## Drive the live local eye, input and prompt on an empty stretch.
 func _check_ground_focus(body) -> void:
 	var at: Vector3 = body.global_position + Vector3.UP * 40.0
 	body.global_position = at
@@ -178,10 +182,6 @@ func _check_ground_focus(body) -> void:
 	game._try_loot()
 	check(game.prompt_text().is_empty() and not near_drop.collected, "an open ledger owns both focus and keys")
 	game.menu.close()
-	game.controller.active_actor = null
-	game._update_prompt()
-	check(game.prompt_text().is_empty(), "a loose soul cannot inherit a watched body's loot focus")
-	game.controller.active_actor = body
 	camera.look_at_from_position(eye, eye + Vector3.BACK)
 	game._update_prompt()
 	check(not game.prompt_text().contains(sighted.label_text()) and not game.prompt_text().contains(near_drop.label_text()),
@@ -191,16 +191,17 @@ func _check_ground_focus(body) -> void:
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_RIGHT
 	click.pressed = true
-	var count: int = warband.stash.pooled_count(sighted.item_id)
+	var pack = warband.pack_of(game.controller.player_for_peer(1))
+	var count: int = pack.count(sighted.item_id)
 	check(game._loot_click(click) and sighted.collected and not near_drop.collected,
 		"the highlighted shield, not the nearer bandage outside its pile, answers RMB")
-	check(warband.stash.pooled_count(sighted.item_id) == count + 1 and game.prompt_text().is_empty(),
+	check(pack.count(sighted.item_id) == count + 1 and game.prompt_text().is_empty(),
 		"a click books once without dressing and clears the detail immediately")
-	var remains := Node3D.new()
+	var remains := FallenWarden.new()
+	remains.name = "Test Warden"
 	game.add_child(remains)
 	remains.global_position = at
-	var held: Array[String] = ["wolf_bone"]
-	var id: int = game.loot.register_remains(remains, held, "Test Warden")
+	var id: int = game.loot.register_corpse(remains)
 	camera.look_at_from_position(eye, eye + Vector3.BACK)
 	game._update_prompt()
 	check(game.prompt_text().contains("Test Warden") and game.prompt_text().contains("Search"),

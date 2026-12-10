@@ -22,14 +22,13 @@ so the same window always produces the same bytes. Mono is not a
 downgrade here: the engine pans a 3D one-shot itself, and a stereo stream on an
 `AudioStreamPlayer3D` cannot be placed in the world.
 
-The music is copied verbatim - both files are already mastered - and is looped
-by the runtime (`AudioManager`), not by the file.
+The full-length music masters are loudness-matched to -16 LUFS and encoded as
+stereo Vorbis. The runtime, not the file, controls when the next song starts.
 """
 
 from __future__ import annotations
 
 import argparse
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,16 +40,18 @@ import soundfile as sf
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SOURCES = Path.home() / "Downloads"
-AUDIO_LAB = Path.home() / "game-audio-lab" / "outputs"
 
 RATE = 48000
 PEAK = 10.0 ** (-1.0 / 20.0)  # -1 dBFS
 FADE = 0.004  # seconds
 
 MUSIC = {
-    "main_theme.ogg": DEFAULT_SOURCES / "Level Over _ Relief Music.mp3",
-    "boss_theme.ogg": DEFAULT_SOURCES / "Boss Music (Refined Guitar Solo).mp3",
-    "combat_01.ogg": DEFAULT_SOURCES / "Sleek Fighting Groove (Drums & Bass Mix).mp3",
+    "main_theme.ogg": "Level Over _ Relief Music.mp3",
+    "boss_theme.ogg": "Boss Music (Refined Guitar Solo).mp3",
+    "combat_01.ogg": "Sleek Fighting Groove (Drums & Bass Mix).mp3",
+    "combat_02.ogg": "Nightstep Roller.mp3",
+    "combat_03.ogg": "Iron Meridian(1).mp3",
+    "liquid_blade.ogg": "Liquid Blade.mp3",
 }
 
 # Sources that are cut into several one-shots. `windows` are (start, end) in
@@ -216,6 +217,15 @@ def encode(samples: np.ndarray, destination: Path) -> None:
         )
 
 
+def encode_music(source: Path, destination: Path) -> None:
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(source), "-map", "0:a:0",
+         "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", str(RATE), "-ac", "2",
+         "-c:a", "libvorbis", "-q:a", "6", "-fflags", "+bitexact", "-map_metadata", "-1",
+         str(destination)], check=True,
+    )
+
+
 def slice_source(source: Path, folder: Path, stem: str, windows,
                  label: str) -> list[tuple[str, float, float]]:
     """Cut `windows` out of one recording into consecutive takes in `folder`.
@@ -244,18 +254,20 @@ def slice_source(source: Path, folder: Path, stem: str, windows,
 
 def build(sources: Path, out: Path, only: str = "") -> list[tuple[str, float, float]]:
     built: list[tuple[str, float, float]] = []
-    do_music = only == ""
+    do_music = only in ("", "music")
     do_sfx = only in ("", "sfx")
     do_voices = only in ("", "voices")
     if do_music:
         music_dir = out / "music"
         music_dir.mkdir(parents=True, exist_ok=True)
-        for name, source in MUSIC.items():
+        for name, filename in MUSIC.items():
+            source = sources / filename
             if not source.exists():
                 raise SystemExit(f"missing music source: {source}")
-            shutil.copy2(source, music_dir / name)
-            with sf.SoundFile(source) as handle:
-                built.append((str(music_dir / name), len(handle) / handle.samplerate, 0.0))
+            destination = music_dir / name
+            encode_music(source, destination)
+            with sf.SoundFile(destination) as handle:
+                built.append((str(destination), len(handle) / handle.samplerate, 0.0))
 
     if do_sfx:
         for group, recipe in SLICED.items():

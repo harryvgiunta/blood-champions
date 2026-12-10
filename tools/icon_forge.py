@@ -589,7 +589,7 @@ def render(layers: list[Layer], seed: int = 0,
         glow += np.stack([blur(bloom[..., c], 7.0) for c in range(3)], axis=-1) * 0.55
         rgb = rgb + glow * alpha[..., None]
 
-    # A soft contact shadow under the whole glyph: invisible on the dark hotbar,
+    # A soft contact shadow under the whole glyph: invisible on the dark HUD,
     # and the reason the icon still sits on the page when the UI is bright.
     if alpha.any():
         shadow = blur(alpha, 16.0)
@@ -790,7 +790,7 @@ def plate(family_key: str) -> list[Layer]:
 
     One shared ground is what makes every icon read as one set instead of a pile
     of drawings. It is dark and cool so the warm key light on the subject has
-    something to cut against, and it is inset far enough that the hotbar's own
+    something to cut against, and it is inset far enough that the HUD tile's own
     frame still shows around it.
     """
     disc_shape = disc((0.50, 0.52), 0.452)
@@ -810,7 +810,7 @@ def plate(family_key: str) -> list[Layer]:
 # Every icon is the same three things in the same order: the lacquer plate, the
 # subject in two or three bold masses, one saturated accent. Nothing is drawn
 # thinner than about 3.5% of the canvas, because at 26 px a thinner line is gone
-# and the icon has to survive that size on the hotbar.
+# and the icon has to survive that size on the HUD.
 #
 # The light is fixed (warm key upper left, cool fill lower right) and every
 # composition is written in the 0..1 design grid with a 0.04 margin.

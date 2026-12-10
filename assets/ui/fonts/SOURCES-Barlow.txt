@@ -1,0 +1,15 @@
+BARLOW INVENTORY TYPEFACES - SOURCE RECORD
+
+Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow).
+The shipped unmodified static fonts are published by Google Fonts from Barlow.
+License: SIL Open Font License 1.1, reproduced separately in OFL-Barlow.txt.
+
+Barlow-Regular.ttf
+https://github.com/google/fonts/blob/main/ofl/barlow/Barlow-Regular.ttf
+Upstream Git blob: bb3faec4e243e812b288fbfb9235b12ea781eee4
+File SHA-256: 95aa02c7c43096e0dd44d787ba6216864a67157e402adab59b35572e0c1577ea
+
+BarlowCondensed-BlackItalic.ttf
+https://github.com/google/fonts/blob/main/ofl/barlowcondensed/BarlowCondensed-BlackItalic.ttf
+Upstream Git blob: b62bf4ca1652203b401941b749672d9ac15bdbb3
+File SHA-256: e1ed5d7e50c6a4498454d40509ce2362384a2c7870df3418fdbd010f81dffad3

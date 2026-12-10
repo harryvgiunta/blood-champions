@@ -1,6 +1,6 @@
 # Ability art, painted textures and proc consequences
 
-Every key has a **glyph** on the bar and a **signature** in the world. Player
+Every combat ability has a **glyph** in the HUD and inventory and a **signature** in the world. Player
 abilities use their selected `ActionInk` pages, `PlayerFlightRibbon` trails, and
 bespoke baked school sculptures (`assets/vfx/cast_meshes.res` +
 `assets/vfx/action_ink.res`), while enemy rites, hostile clones and upgrade
@@ -35,18 +35,15 @@ flat one.
   material is one dictionary entry.
 - **A shared ground.** Every icon sits on the same lacquer disc with a
   family-coloured rim and a low family glow.
-  The disc is inset so the hotbar's own frame still shows around it.
+  The disc is inset so the HUD tile's own frame still shows around it.
 - **Boldness is a size decision.** Every mark is at least ~3.5% of the canvas
-  wide, because the hotbar shows icons at 26 px. Details that only exist at
+  wide so it remains legible on a small HUD tile. Details that only exist at
   256 px are kept for the 96 px card; nothing load-bearing is thin.
 - **The set is the catalog.** 52 combat skills plus the bandage and the healing
   potion: 54 icons, one file per ability, no file used twice. The Armory's
-  starter pedestals display the same glyph as the hotbar.
+  starter pedestals display the same glyph as the passive ability tiles.
 
-`AbilityRules.icon_texture(id)` answers `null` for a row with no file and
-`ability_slot.gd` then draws the skill's acronym; that fallback is for a peeled
-replica, never a shipped state. `tests/ability_fx_regression.gd` fails on a
-missing, unloadable, wrongly sized or *shared* icon.
+`tests/ability_fx_regression.gd` checks for missing, unloadable, wrongly sized or shared icons.
 
 Godot must import the PNGs (`.import` beside each file, plus a `.uid` for every
 new script). Adding art outside the editor needs one import pass -
@@ -158,7 +155,7 @@ uses its longer hilt. The caller owns the strike window and samples the steel.
 the kit. The fitted sword, shield and cloth follow those joints; the bow solve
 keeps the real shot on the reticle. A named gesture is separate even when two
 skills borrow the same original clip. The ordinary greatsword uses its paid
-hand clock, not a synthetic hotbar slot. Unmodified ordinary cuts retain their
+hand clock. Unmodified ordinary cuts retain their
 own quieter moving edge. No new animation clip or shader can apply damage.
 
 With a greatsword or heavy branch, **unmodified wheel-down** springs off solid
@@ -303,7 +300,7 @@ that pulses and frees itself) own the art of the upgrade engine's decisions.
 | `currency` | `gold_glints` | spinning coin chips under gravity |
 | `bleed` | `bleed_drip` | growing splat and a drip emitter for the dose's clock |
 | `wound` | `wound_sear` | two-pulse sear plus embers |
-| `double` | `double_flash` | the second booking's staggered flash |
+| `extra_attack` | normal weapon or ability animation and projectile | a new fully performed attack at 5× normal speed; no standalone echo flash |
 | crit burst | `crit_star` | six-point star, then the front |
 | `level_up` | `level_pillar` | light column and rising glyphs |
 | elite/boss death | `kill_pop` | ring, ash and a dark flush, sized to the pool |
@@ -324,7 +321,7 @@ damage centre. Duplicate contacts are rejected; cosmetics never book damage.
 | Gate | Command |
 | --- | --- |
 | Unique icons, catalog coverage, imported GPU layers and transient cleanup | `Godot --headless --path . --script res://tests/ability_fx_regression.gd` |
-| The bar, the ledger and the consumables | `hotbar_regression`, `ability_upgrades_regression` |
+| Attack procs, HUD/character details and medicine | `attack_proc_regression`, `chest_inventory_regression`, `warband_abilities_regression` |
 | The arena's procs, host and guest paths | `roguelite_regression`, `warband_abilities_regression` |
 | Arrow point inside deformed head/body while standing, turning and crouching; mirrored shaft identity, retained life and eviction | `hitbox_regression`, `warband_session_world_unit_regression` |
 | Icons by eye, at 256 and at 26 | `python tools/icon_forge.py --sheet --preview 26` |
@@ -336,11 +333,7 @@ For a matched build comparison, run the same rehearsal with `--pack PATH_TO_PCK`
 and the same IDs, view and window size. The exported game runs against an empty
 project directory; `source.json` records the pack and external driver's hashes.
 
-**Performance comparison:** [55-chapter film](../media/ability-performances.mp4),
-[clips and paired stills](../media/ability-performances/), [frame/receipt index](../media/ability-performances.json),
-and [per-action review](../media/performance-audit.json). The left panel is the
-previous, rejected edition. Keep an imported copy of that game, including
-uncommitted runtime work. Run from the new working tree with Pillow, ffmpeg and ffprobe:
+**Historical performance comparison:** [55-chapter film](../media/ability-performances.mp4), [clips and paired stills](../media/ability-performances/), [frame/receipt index](../media/ability-performances.json), and [per-action review](../media/performance-audit.json). The film includes older controls and the unarmed Charge performance; it is not a guide to current player input. For a new comparison use two imported builds with the current attack API, plus Pillow, ffmpeg and ffprobe:
 
 ```sh
 python tools/spell_rehearsal.py --energy-review --project PATH_TO_BEFORE --out .runtime/energy-before --no-sheets
@@ -348,8 +341,7 @@ python tools/spell_rehearsal.py --energy-review --out .runtime/energy-after --no
 python tools/ability_energy_review.py .runtime/energy-before/take-ID .runtime/energy-after/take-ID
 ```
 
-Use the printed `take-*` directories. Each side presses the equipped key on a
-possessed body in the same seeded arena. Melee records paid hits on a standing
+Use the printed `take-*` directories. Each side commits a weapon attack on a player-controlled body in the same seeded arena. Melee records paid hits on a standing
 partner; projectiles record launches and masonry contacts; wards record their
 active absorption; medicines record the completed heal. A held beam must hurt,
 lose its wall contact and stop on interrupt. Each comparison starts in real

@@ -17,7 +17,7 @@ var host: Body
 var rig: Archer
 var observer: Archer
 var studio: SubViewport
-var merc: int
+var player_id: int
 var scale_y: float
 var bolt_ticks: Array[int] = []
 var ability_bolts: Array[String] = []
@@ -56,9 +56,10 @@ func run() -> void:
 		if world.controller != null and world.controller.body_for_peer(1) != null: break
 	controller = world.controller
 	if controller != null: host = controller.body_for_peer(1)
-	check(host != null, "town seated its local soul")
+	check(host != null, "town spawned its local player")
 	if host != null:
-		merc = controller.merc_of(host)
+		player_id = controller.player_of(host)
+		host.ability.roll_sample = func(): return 1.0
 		rig = host.rig
 		scale_y = host.body_scale()
 		stage()
@@ -93,6 +94,7 @@ func stage() -> void:
 	floor_body.position = Vector3(0, 39.5, 0)
 	world.add_child(floor_body)
 	host.teleport_to(Vector3(0, 40.05, 0), 0.0)
+	world.sync_field_access(host)
 	controller.camera_rig.yaw = 0.0
 	controller.camera_rig.pitch = -0.12
 	node_added.connect(_projectile_added)
@@ -114,9 +116,9 @@ func _projectile_added(node: Node) -> void:
 
 func equip(item: String) -> bool:
 	var band = root.get_node("Warband")
-	band.stash.add(item, 1)
-	var result: Dictionary = band.equip_merc(merc, "main", item)
-	var ok: bool = result.get("ok", false) and controller.refresh_gear(merc)
+	band.grant_gear(player_id, item)
+	var result: Dictionary = band.equip_player(player_id, "main", item)
+	var ok: bool = result.get("ok", false) and controller.refresh_gear(player_id)
 	check(ok, "equip %s on the field: %s" % [item, result])
 	return ok
 
@@ -283,25 +285,24 @@ func restart_and_swap() -> void:
 func windlass() -> void:
 	var before := bolt_ticks.size()
 	button(true)
-	await frames(180) # Beyond the windlass's full 2.4 s wind.
-	check(rig.is_crossbow() and not rig.is_automatic() and rig.phase == "HOLDING" and bolt_ticks.size() == before,
-		"windlass holds a wound bolt, never an automatic burst")
+	await frames(180) # Beyond the windlass's full 2.4 s wind, inside its recovery.
+	check(rig.is_crossbow() and not rig.is_automatic() and bolt_ticks.size() == before + 1,
+		"windlass automatically looses at full draw without shortening its wind or recovery")
 	button(false)
 	await frames(68)
-	check(rig.phase == "READY" and low() and bolt_ticks.size() == before + 1, "windlass looses once on up and lowers")
+	check(rig.phase == "READY" and low() and bolt_ticks.size() == before + 1, "button-up during windlass recovery stops repetition without an extra bolt")
 
 func skill() -> void:
 	if not equip("xbow_auto"): return
 	await frames(24)
-	var grants := Skills.granted(rig)
-	var slot := -1
-	for i in grants.size():
-		if grants[i].get("id", "") == "snap_shot": slot = i
-	check(slot >= 0, "repeater has its normal Snap Shot starter")
-	if slot < 0: return
+	check(Skills.primary_starter(rig) == "snap_shot", "repeater carries Snap Shot")
+	host.ability.roll_sample = func(): return 0.0
 	var before := bolt_ticks.size()
-	var result := host.try_ability(slot)
-	check(result.get("ok", false) and rig.phase == "ABILITY", "named skill entered ability, not held draw")
+	button(true)
+	for i in 100:
+		await frame()
+		if not ability_bolts.is_empty(): break
+	button(false)
 	await frames(100)
 	check(ability_bolts.count("snap_shot") == 1 and bolt_ticks.size() == before and rig.phase == "READY" and low(),
 		"Snap Shot fires exactly its own shaft and leaves no trigger stance: %s" % [ability_bolts])

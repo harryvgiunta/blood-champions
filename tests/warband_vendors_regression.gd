@@ -1,8 +1,7 @@
 extends SceneTree
 ## The three market keepers: each counter is a real service with its own seat in
 ## `PlayerState.VENDORS`, `G` at the counter opens that keeper's board, and the
-## counter trades through the warband - gold out into the shared stash, spare
-## copies back in at the keeper's rate, and a short purse buys nothing.
+## counter sells medicine into shared stock but cannot issue field equipment.
 
 const State = preload("res://scripts/player_state.gd")
 
@@ -57,21 +56,6 @@ func _row_for(rows: Array, item_id: String) -> Dictionary:
 			return row
 	return {}
 
-## The four bodies at the counters are already fully dressed: this test is about
-## the pool moving between a keeper and the stash, and an open slot would let the
-## warband's arming pass take a bought piece out of the pool before the board can
-## show it. The arming pass has its own checks in the contract regression.
-func _dress_for_market() -> void:
-	var kit := {
-		"main": "sword_short", "off": "shield_tower",
-		"head": "armor_plate_head", "chest": "armor_plate_chest",
-		"hands": "armor_plate_hands", "legs": "armor_plate_legs",
-		"feet": "armor_plate_feet",
-	}
-	for merc_id in warband.roster.ids():
-		for slot in kit:
-			warband.roster.equip(int(merc_id), str(slot), str(kit[slot]))
-
 func run() -> void:
 	_remove(TEST_SAVE)
 	_remove(WARBAND_SAVE)
@@ -82,22 +66,16 @@ func run() -> void:
 	warband.save_path = WARBAND_SAVE
 	warband.reset_state()
 	state.credits = 1000
-	# A living warband keeps `seed_warband` from filling the pool with spares, so
-	# every count below is this test's own purchase and sale.
-	for index in 4:
-		warband.add_mercenary("Merc %d" % index)
-	_dress_for_market()
-	check(warband.stash.pooled_total() == 0, "the test starts with an empty shared stash")
 
 	game = load("res://scenes/town_hub.tscn").instantiate()
 	root.add_child(game)
 	await create_timer(0.6).timeout
+	var player_id: int = game.controller.player_for_peer(1)
+	var pack = warband.pack_of(player_id)
 
 	# Every counter is a service with its own seat, standing inside the market.
 	var points: Dictionary = {
-		"stash": game.service_point("stash"),
 		"armory threshold": game.armory.threshold_point(),
-		"recruiter": game.service_point("recruiter"),
 		"quartermaster": game.service_point("quartermaster"),
 		"gate": game.service_point("gate"),
 	}
@@ -148,7 +126,7 @@ func run() -> void:
 	# No keeper sells steel: the three counters between them trade in bandages
 	# and draughts, and nothing on any board is a weapon or a piece of armour.
 	for seat in range(State.VENDORS.size()):
-		game.vendor_menu.configure(warband, seat)
+		game.vendor_menu.configure(game, seat)
 		for row in game.vendor_menu.stock_rows():
 			var stocked_category := str(State.ITEMS[str(row["item_id"])].get("category", ""))
 			check(stocked_category == "misc",
@@ -158,10 +136,11 @@ func run() -> void:
 			"keeper seat %d does not stock a shortbow" % seat)
 		check(_row_for(game.vendor_menu.stock_rows(), "arrow").is_empty(),
 			"keeper seat %d stocks no arrows" % seat)
-	game.vendor_menu.configure(warband, 0)
+	game.vendor_menu.configure(game, 0)
 
 	# Orla's shelf: buy a bandage into the band's pack at its keeper price.
 	var orla_point: Vector3 = game.service_point("vendor_orla")
+	game.controller.body_for_peer(1).global_position = orla_point
 	check(game.interact_at(1, orla_point) == "vendor_orla", "Orla's stall opens again")
 	check(game.vendor_menu.stock_rows().size() == _expected_stock(0).size(),
 		"Orla's board is still whole")
@@ -181,8 +160,7 @@ func run() -> void:
 		"exactly the price leaves the purse (%d)" % state.credits)
 	check(warband.supply_count("bandage") == bandages_before + 1,
 		"the dressing lands in the band's pack")
-	check(warband.stash.pooled_total() == 0,
-		"and the shared stash stays empty: medicine is a count, not a row")
+	check(not pack.owns("bandage_linen"), "medicine does not also mint a personal spare")
 	check(game.vendor_menu.status_text().contains("Bandage"),
 		"the keeper says what was bought")
 	check(game.vendor_menu.pack_line().contains("BANDAGES %d" % (bandages_before + 1)),
@@ -198,32 +176,10 @@ func run() -> void:
 	check(not warband.take_supply("bandage"), "an empty pack spends nothing")
 	check(warband.supply_count("bandage") == 0, "and cannot go negative")
 
-	# A spare out of a run is the only thing a keeper buys back: seed one, sell
-	# it at the counter's share, and watch the pool empty.
-	warband.stash.add("sword_short", 1)
-	var short_price := int(State.ITEMS["sword_short"]["price"])
-	var pool_row: Dictionary = _row_for(game.vendor_menu.stash_rows(), "sword_short")
-	check(not pool_row.is_empty() and int(pool_row.get("count", 0)) == 1,
-		"the spare shelf shows the pooled copy with its count")
-
-	var after_buy: int = int(state.credits)
-	var sword_sold: Dictionary = game.vendor_menu.sell("sword_short")
-	check(bool(sword_sold.get("ok", false)), "Orla buys the spare shortsword back")
-	var payout := int(sword_sold.get("price", 0))
-	check(payout == int(floor(float(short_price) * 0.6)),
-		"the sale pays 60%% of the price (%d)" % payout)
-	check(absf(float(payout) / float(short_price) - 0.6) < 0.02,
-		"the payout is about sixty percent")
-	check(int(state.credits) == after_buy + payout, "the purse is paid the sale price")
-	check(warband.stash.pooled_count("sword_short") == 0,
-		"the sold copy leaves the shared stash")
-	check(_row_for(game.vendor_menu.stash_rows(), "sword_short").is_empty(),
-		"the spare shelf drops the sold row")
-	check(game.vendor_menu.status_text().contains("Sold"),
-		"the keeper says what was sold")
-	check(not bool(game.vendor_menu.sell("sword_short").get("ok", true)),
-		"selling a copy the pool does not hold is refused")
-
+	var purse_before: int = state.credits
+	for item_id: String in ["armor_plate_chest", "shield_wood", "focus_tome", "wolf_pelt"]:
+		check(not game.vendor_menu.buy(item_id).ok and not pack.owns(item_id), "keeper cannot grant " + item_id)
+	check(state.credits == purse_before, "rejected equipment orders spend nothing")
 	# A short purse refuses before the pack is touched.
 	state.credits = 1
 	var held: int = warband.supply_count("bandage")

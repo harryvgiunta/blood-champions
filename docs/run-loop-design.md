@@ -241,11 +241,11 @@ Crab Champions' body. We want its **decision architecture**, not its skin.
 | --- | --- | --- |
 | Town | Hearthstead is the lobby. The Weapon Rack binds a ranged and a melee piece; the Start Run Portal begins level 1. | `world_scene.gd`, `town_forge_panel.gd` |
 | 10-level block | Levels 1–5 are waves, level 6 is the market, levels 7–8 are waves, level 9 is the full shop, level 10 is the boss. | `run_director.gd:_begin_level`, `_kind_for_level` |
-| Clear | Gold, one reward chest a player, sometimes extra caches. | `_clear_level` |
+| Clear | Gold and personal reward chests, sometimes extra caches. The first clear of each biome adds a common Damage chest per player. | `_clear_level` |
 | Chest | A contract chest offers **three rows from its promised surface and tier**, one pick for the soul it stands for; a boss hoard and the mini caches keep the auto-roll. Each opener gets armour and gold; the first main box opened revives downed bodies and the gates unseal when every player has opened theirs. A 2X contract is the same promise twice, and a chest is stood one a soul, so two players under a swarm gate get four boxes. The chest is the run's only growth surface: every body draws its own three cards and takes one, and the AI takes a random card off the host. | `_open_chest`, `_stand_chests`, `_chest_offers`, `RunPlayer.chest_draft` |
 | Gates | Three gates, one per faction; each carries a **contract** (biome + trial + next chest's surface/tier). The gate taken sets the next level's trial and chest. | `GATES`, `_spawn_gates`, `_take_portal`, `advance_level`, `_gate_contracts` |
-| Boss / keys | A boss pays `3 + island/2` keys; keys bank through a wipe and only the Weapon Rack spends them. | `_on_enemy_defeated`, `Roguelite` |
-| Shop | Level 6 stands the smaller market; level 9 stands the full shop. Both have a stall, recruiter and reward chest, with no weapon rack or mid-run weapon replacements. Level 6's gates lead back to combat; level 9's gates lead to the boss. | `_spawn_shop_level`, `_stand_stop_chest` |
+| Boss / keys | Each boss leaves personal hoards and a single shared Key chest. Opening it banks three armory keys per player, kept through a wipe. | `_clear_level`, `_open_chest`, `Roguelite` |
+| Shop | Level 6 stands the smaller market; level 9 stands the full shop. Both have a stall and a personal reward chest, with no mid-run weapon replacements. Level 6 leads back to combat; level 9 leads to the boss. | `_spawn_shop_level`, `_stand_chests` |
 
 ### 2.2 What is already Crab-shaped
 
@@ -881,7 +881,7 @@ The regression should prove, not just exercise:
    below the price; Fog changes only presentation.
 6. **Boss.** The Hoard offers four, takes two, contains at least one legendary,
    and pays the same keys as today.
-7. **Keys.** No trial, chest or route pays keys; only a boss does.
+7. **Keys.** No trial or route offers keys. Only the boss's shared Key chest pays them.
 8. **Co-op.** The host's route is the party's; a guest's gate press is refused;
    a guest's chest pick is its own.
 9. **Market cadence.** The market stands at level 6, the full shop at 9, the
@@ -944,7 +944,7 @@ hiding the others.
 | **Finite run** | Crab's run has a finite biome arc. | Our run stays endless; the 10-level block is the loop; no Crab Island. |
 
 **Non-goals for this proposal:** new biomes, new enemy families, a parkour
-island, a crystal currency, a shop-island clone, a weapon-swap system, or a
+island, a crystal currency, a shop-island clone, or a
 replacement for the existing 172-row pool. The proposal is a routing and reward
 layer over what is already built.
 
@@ -957,7 +957,7 @@ layer over what is already built.
 1. Solo bow, levels 1–20, no prior route knowledge.
 2. Solo melee/guard, levels 1–20.
 3. Two-player co-op, one bow and one melee, levels 1–30.
-4. Host + AI squadmate, levels 1–20.
+4. Host and a joining human, levels 1–20.
 5. Deep run, levels 30+, with the route ledger on.
 
 ### 9.2 Questions

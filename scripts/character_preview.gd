@@ -1,5 +1,5 @@
 extends SubViewportContainer
-## An isolated stage for a mercenary's bust or standing figure. Neither the
+## An isolated stage for a player's bust or standing figure. Neither the
 ## viewport nor a rig is needed until a consumer actually has somebody to show.
 
 const Archer = preload("res://scripts/archer.gd")
@@ -157,6 +157,7 @@ func present(profile: Dictionary, loadout: Dictionary) -> void:
 			rig.free()
 		rig = PreviewRig.new()
 		rig.sparse_props = true
+		rig.player_hands = true
 		rig.appearance = _appearance
 		rig.set_armor_pieces(_loadout.get("armor", {}))
 		viewport.add_child(rig)
@@ -187,9 +188,7 @@ func set_active(active: bool) -> void:
 	rig.set_physics_process(active)
 
 
-## Head and shoulders instead of the whole figure: the HUD's portrait is a bust,
-## the gear page's stage is a man. The camera hangs off the head bone, so a taller
-## mercenary is framed by his own skull rather than by a constant.
+## The HUD frames the head bone; the gear page shows the whole figure.
 func set_bust(on: bool) -> void:
 	if _bust == on:
 		return
@@ -224,8 +223,7 @@ func _frame_camera() -> void:
 		return
 	var head := _head_centre()
 	var half_height: float = maxf(_head_half_height(), 0.08)
-	# The camera stands off the head by the head's own size and turns with the
-	# pose, so a taller or broader mercenary is framed by his own skull.
+	# Frame the posed head at its actual scale.
 	var distance: float = half_height * BUST_STANDOFF
 	var yaw := deg_to_rad(BUST_YAW)
 	var stand := Vector3(sin(yaw), 0.0, -cos(yaw)) * distance
@@ -250,9 +248,8 @@ func _head_half_height() -> float:
 	return 0.14
 
 
-## Keep Archer's legality, sockets, groom, armour flair and idle pose solver.
-## Its session loadout normally prepares backup weapons and solves after each
-## setter. A stage only ever displays the final pair, never those handoffs.
+## Use the world rig's sockets, equipment rules and idle pose. Only the selected
+## weapon needs a mesh on the portrait stage.
 class PreviewRig extends Archer:
 	var _dressing := true # The first pose is the dressed one, not a throwaway neutral.
 	var _mounted_sets := {}
@@ -293,44 +290,24 @@ class PreviewRig extends Archer:
 			super.set_armor_pieces(pieces)
 
 	func dress(kit: Dictionary) -> void:
-		# Let the same loadout transaction as the world resolve legality and
-		# choose both hands. Its calls to prepare session backup weapons must
-		# not forge those weapons here (the three factories below).
+		# Suppress intermediate poses and weapon construction while applying the kit.
 		_dressing = true
 		apply_loadout(kit)
 		_dressing = false
 		if weapon == "bow":
 			_ensure_bow(bow_index)
 			active_bow = _bows[bow_index]
-		elif _staff_shown():
-			_staffs.resize(STAFF_DATA.size())
-			if _staffs[staff_index] == null:
-				var staff := Staff.new()
-				staff.staff_kind = staff_index
-				staff.blade_length = float(STAFF_DATA[staff_index].length)
-				add_child(staff)
-				_staffs[staff_index] = staff
-			active_staff = _staffs[staff_index]
-		elif main_hand_kind == "sword":
+		elif main_hand_kind == "sword" and not _staff_shown():
 			_ensure_sword(sword_index)
 			active_sword = _swords[sword_index]
-			_set_blade_skin(active_sword, sword_skin if sword_index == 0 else "")
 		if main_hand_kind == "dagger":
 			if active_dagger == null:
 				active_dagger = _make_dagger(dagger_index)
-			_sync_dagger_model()
 		if weapon == "dual":
 			active_off_weapon = _off_weapon_mesh()
-			if off_weapon_kind == "sword":
-				_set_blade_skin(active_off_weapon,
-					"makeshift" if kit.get("off") == "sword_makeshift" else "")
-		if focus_active and _focus_supported():
-			if not _focus_items.has(focus_kind):
-				var focus := FocusItem.new()
-				focus.focus_kind = focus_kind
-				add_child(focus)
-				_focus_items[focus_kind] = focus
-			active_focus = _focus_items[focus_kind]
+		if main_hand_kind == "dagger" or (weapon == "dual" and off_weapon_kind == "dagger"):
+			_sync_dagger_model()
+		_fit_held_blade_skins()
 		_update_pose(0.0)
 
 	func _make_bow(index: int) -> Bow:

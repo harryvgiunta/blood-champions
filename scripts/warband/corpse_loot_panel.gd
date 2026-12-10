@@ -1,28 +1,13 @@
 class_name CorpseLootPanel
 extends WarbandPaperdoll
-## The dead body's screen: the character screen, pointed at a corpse instead of a
-## mercenary.
-##
-## It is a class of its own so a scene can own one screen layer: build a
-## `CorpseLootPanel` where it would build a `WarbandPaperdoll`, and `open()` still
-## dresses the warband while `open_corpse()` searches the body at the player's
-## feet. The two modes are never shown at once: corpse mode hides the tabs and the
-## portrait, turns the worn rows into the kit the body still carries and the right
-## column into its pockets. Both land on the same booking path - a piece taken off
-## a corpse is a `WarbandStash` row the instant it is taken, so there is no second
-## inventory to reconcile.
-##
-## Looting a body is a click, not an aim, so opening this screen takes the mouse
-## pointer and closing it hands back the mode the scene had, as far as
-## `PointerGate` allows a background window to have it. `is_open()` is the base
-## class's and answers for both modes.
+## The same sheet inspects player gear or takes the contents of a nearby corpse.
+## On a guest the host owns the corpse record and confirms every take.
 
 const PointerGate = preload("res://scripts/pointer_gate.gd")
 
 var _pointer_before := Input.MOUSE_MODE_CAPTURED
 var _pointer_taken := false
-## The vacuum this screen is watching, so a piece somebody else took - the host,
-## a squadmate, a guest over the session - leaves the open screen too.
+## If another player takes a piece, remove it from the open sheet too.
 var _watched_loot = null
 
 ## Open on the body `corpse_id` names in `loot`. Answers false - and opens
@@ -36,15 +21,14 @@ func open_corpse(loot, corpse_id: int) -> bool:
 	var ids: Array[String] = loot.corpse_items(corpse_id)
 	if ids.is_empty():
 		return false
-	_watch(loot)
+	_watch_loot(loot)
 	corpse_loot = loot
 	_take_pointer()
 	show_corpse(corpse_id, ids)
 	return true
 
-## Repaint when this body's record moves under the screen: a take by another
-## soul empties the row, and the last piece closes the screen. The guest's copy
-## is written by the session's corpse RPC, so this is the same path on both.
+## Host and guest repaint from the same corpse record. Taking its last piece
+## closes the sheet after the current interaction finishes.
 func _on_corpse_changed(changed_id: int, _items: Array) -> void:
 	if not showing_corpse() or changed_id != corpse_id:
 		return
@@ -55,11 +39,14 @@ func _on_corpse_changed(changed_id: int, _items: Array) -> void:
 	if ids.is_empty():
 		# Deferred: this can fire inside the very take that emptied the body, and
 		# the take still has its own status line and repaint to finish first.
-		call_deferred("close")
+		_close_if_stripped.call_deferred(changed_id)
 		return
 	refresh_corpse()
 
-func _watch(loot) -> void:
+func _close_if_stripped(id: int) -> void:
+	if corpse_id == id and is_instance_valid(corpse_loot) and corpse_loot.corpse_items(id).is_empty(): close()
+
+func _watch_loot(loot) -> void:
 	_unwatch()
 	if loot == null or not is_instance_valid(loot) or not loot.has_signal("corpse_changed"):
 		return
@@ -75,9 +62,6 @@ func _unwatch() -> void:
 		_watched_loot.corpse_changed.disconnect(_on_corpse_changed)
 	_watched_loot = null
 
-## Close the screen and give the pointer back. The corpse mode is released with
-## it, so a paperdoll reopened later dresses mercenaries instead of a body that
-## may have been picked clean in the meantime.
 func close() -> void:
 	super()
 	clear_corpse()

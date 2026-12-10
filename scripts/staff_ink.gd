@@ -55,21 +55,22 @@ static func is_legacy_flight(id: String) -> bool:
 	return LEGACY_STAFF.has(id) and id != "ember_ward"
 
 
-static func cancel_gather(rig: Node3D) -> void:
-	if not is_instance_valid(rig) or not rig.has_meta(&"legacy_staff_gather"):
+static func cancel_gather(rig: Node3D, id: String) -> void:
+	var key := StringName("staff_gather_" + id)
+	if not is_instance_valid(rig) or not rig.has_meta(key):
 		return
-	var node = rig.get_meta(&"legacy_staff_gather")
-	rig.remove_meta(&"legacy_staff_gather")
+	var node = rig.get_meta(key)
+	rig.remove_meta(key)
 	if is_instance_valid(node):
 		node.hide()
 		node.queue_free()
 
 
-static func gather(rig: Node3D, runner, definition: Dictionary, replica: bool = false) -> MeshInstance3D:
+static func gather(rig: Node3D, runner, definition: Dictionary, replica: bool = false, owns_pose: bool = true) -> MeshInstance3D:
 	var id := str(definition.get("id", ""))
 	if not LEGACY_STAFF.has(id) or not is_instance_valid(rig):
 		return null
-	cancel_gather(rig)
+	if owns_pose: cancel_gather(rig, id)
 	var cues: Array = definition.get("cues", [])
 	if cues.is_empty():
 		return null
@@ -86,7 +87,11 @@ static func gather(rig: Node3D, runner, definition: Dictionary, replica: bool = 
 	rig.add_child(node)
 	node.top_level = true
 	node._place_gather()
-	rig.set_meta(&"legacy_staff_gather", node)
+	if owns_pose:
+		var key := StringName("staff_gather_" + id)
+		rig.set_meta(key, node)
+		node.tree_exiting.connect(func():
+			if rig.has_meta(key) and rig.get_meta(key) == node: rig.remove_meta(key), CONNECT_ONE_SHOT)
 	if not node._replica_gather:
 		if runner.has_signal(&"cue"): runner.cue.connect(node._on_release, CONNECT_ONE_SHOT)
 		if runner.has_signal(&"finished"): runner.finished.connect(node._on_finished, CONNECT_ONE_SHOT)
@@ -97,7 +102,7 @@ static func release(parent: Node3D, rig: Node3D, id: String, origin: Vector3,
 		direction: Vector3) -> void:
 	# This release runs once on the authority's performed cue and once on a
 	# guest's reliable release. Flight/beam packets (including Echo) are quiet.
-	cancel_gather(rig)
+	cancel_gather(rig, id)
 	var school := Rules.signature_id(id)
 	var beat := "ward" if school == "ember_ward" else ("beam" if school == "fire_ray" else "cast")
 	if LEGACY_STAFF.has(id):

@@ -3,15 +3,14 @@ extends SceneTree
 ##
 ## The warband save is now also a bookmark. Standing anywhere out on the road
 ## writes `trail_start` at the soul's own feet; the town square writes `town`. The
-## bookmark rides in the same file as the roster, stash and essence, so a load is
+## bookmark rides in the same file as the roster and personal packs, so a load is
 ## one truthful picture, and it must survive a save/load round trip, refuse a file
 ## that changed outside the game outright (`SaveFile`'s MAC) rather than half-read
 ## it, and never appear in a file written before checkpoints existed.
 ##
-## This drives the real world twice: once opening on a trail bookmark (the party
-## stands in a ring on the bookmark with the squad walking and the bookmark itself
-## not rewritten), then walks the soul into the square so the town bookmark
-## replaces it, then opens a second world on that town bookmark. The restore door
+## On a trail bookmark the host stands at the saved position; disconnected
+## players stay on disk. Walking into the square replaces the trail bookmark,
+## then a second world opens on that town bookmark. The restore door
 ## is exercised separately: a downed body wakes, the dead stay dead, and a
 ## checkpoint with no living body refuses to be loaded at all.
 
@@ -107,11 +106,14 @@ func _finish() -> void:
 
 func _seed_warband() -> void:
 	warband.reset_state()
-	var first: int = warband.add_mercenary("Ash")
-	warband.roster.equip(first, "main", "sword_short")
-	warband.add_mercenary("Bram")
-	warband.add_mercenary("Wren")
-	warband.stash.add("dagger_ironwood", 1)
+	var first: int = warband.ensure_host_player()
+	warband.enter_field(first)
+	warband.grant_gear(first, "sword_short")
+	warband.equip_player(first, "main", "sword_short")
+	var second: int = warband.enlist_player("Bram", [first])
+	warband.enter_field(second)
+	warband.enlist_player("Wren", [first, second])
+	warband.grant_gear(second, "dagger_ironwood")
 	warband.save_state()
 
 func check_persistence() -> void:
@@ -126,7 +128,7 @@ func check_persistence() -> void:
 		return
 	check(str(opened.get("format", "")) == SaveFileScript.SEALED,
 		"and it is sealed, not JSON (%s)" % str(opened.get("format", "")))
-	check(not FileAccess.get_file_as_string(WARBAND_SAVE).contains("mercenaries"),
+	check(not FileAccess.get_file_as_string(WARBAND_SAVE).contains("Wren"),
 		"whose roster keys are not readable in the bytes on disk")
 	var data: Dictionary = opened.get("data", {})
 	check(data.get("checkpoint", {}) is Dictionary, "the file carries a checkpoint block")
@@ -139,22 +141,28 @@ func check_persistence() -> void:
 
 	# Mutating the warband after the bookmark must not change the bookmark, and a
 	# reload must bring back the state the file holds.
-	warband.add_mercenary("Het")
+	warband.roster.set_health(warband.roster.ids()[0], 17.0)
 	warband.clear_checkpoint()
 	check(not warband.has_checkpoint(), "a bookmark can be cleared")
 	check(warband.load_state(), "the save loads")
 	check(warband.roster.count() == 3, "the reload is the file's roster, not the live one (%d)" % warband.roster.count())
+	check(warband.roster.health_of(warband.roster.ids()[0]) > 17.0, "the unsaved wound is rolled back")
+	check(warband.pack_of(warband.enlist_player("Bram")).count("dagger_ironwood") == 1 and warband.pack_of(warband.host_player_id).count("dagger_ironwood") == 0, "Restoring the checkpoint keeps the disconnected guest's dagger in their own pack.")
 	check(warband.checkpoint_id() == "trail_start", "and the file's bookmark is back")
 
-	# A file written before checkpoints existed still loads, at the town.
-	var old: Dictionary = warband.to_dict()
-	old["version"] = 3
-	old.erase("checkpoint")
-	check(SaveFileScript.write(OLD_SAVE, old), "a v3 body is written for the old-save path")
+	# A real pre-checkpoint roster: migrate the original host and human guest,
+	# but do not turn a hired companion into a new player on load.
+	var old := {"version": 3, "roster": {"mercenaries": [
+		{"id": 1, "name": "Aldous", "equipped": {"main": "sword_short"}},
+		{"id": 2, "name": "Bram", "player": true}, {"id": 3, "name": "Hired Hand"}
+	], "next_id": 4}}
+	check(SaveFileScript.write(OLD_SAVE, old), "a v3 campaign without a bookmark is written")
 	warband.save_path = OLD_SAVE
-	check(warband.load_state(), "a v3 save loads")
-	check(not warband.has_checkpoint(), "a v3 save carries no bookmark")
-	check(warband.roster.count() == 3, "and its roster is intact")
+	check(warband.load_state(), "the legacy campaign loads")
+	check(not warband.has_checkpoint(), "a legacy file without a bookmark invents no location")
+	check(warband.roster.ids() == [1, 2] and warband.ensure_host_player() == 1
+		and warband.roster.equipped_of(1).main == "" and warband.roster.name_of(2) == "Bram",
+		"a legacy town load retains player identities, not a field weapon with no practice claim")
 	warband.save_path = WARBAND_SAVE
 	warband.load_state()
 	check(warband.checkpoint_id() == "trail_start", "the v4 bookmark is restored for the next checks")
@@ -252,11 +260,11 @@ func check_restore() -> void:
 	warband.clear_checkpoint()
 	warband.save_state()
 	check(not flow.restore_checkpoint(), "a save without a bookmark cannot be resumed")
-	for merc_id in warband.roster.ids():
-		warband.roster.set_state(int(merc_id), Contracts.HealthState.DEAD)
+	for player_id in warband.roster.ids():
+		warband.roster.set_state(int(player_id), Contracts.HealthState.DEAD)
 	warband.save_checkpoint("town", "town", Vector3.ZERO, "EMPTY")
 	flow.world_start = "town"
-	check(not flow.restore_checkpoint(), "a bookmark whose whole squad is dead refuses to load")
+	check(not flow.restore_checkpoint(), "a bookmark with no standing player refuses to load")
 	check(flow.world_start == "town", "and leaves the start where it was")
 
 # --- the world opening on a bookmark ---------------------------------------
@@ -268,7 +276,7 @@ func _build_world() -> void:
 
 func check_world_resume() -> void:
 	_seed_warband()
-	# Two bodies on their feet, one dead: a resume fields the two.
+	# A living guest and a dead guest are saved; neither is connected on resume.
 	var ids: Array = warband.roster.ids()
 	warband.roster.set_state(int(ids[2]), Contracts.HealthState.DEAD)
 	warband.save_checkpoint("trail_start", "trail", Vector3(6.0, 0.0, -90.0), "ON THE ROAD")
@@ -278,8 +286,8 @@ func check_world_resume() -> void:
 		check(false, "the world loaded for the trail resume")
 		return
 	check(game.start_area == "checkpoint", "the world opens on the bookmark (%s)" % game.start_area)
-	check(game.bodies.size() == 2, "the bookmark's standing bodies take the field (%d)" % game.bodies.size())
-	check(game.squad.following, "the squad walks with the soul")
+	check(game.bodies == [game.controller.body_for_peer(1)], "only the connected host takes the field")
+	check(game.controller.player_for_peer(1) == ids[0], "the saved host resumes their own character")
 	var anchor: Vector3 = warband.checkpoint_position()
 	for body in game.bodies:
 		# A bookmark is a place on the ground: the world re-grounds the point it
@@ -291,7 +299,7 @@ func check_world_resume() -> void:
 	check(warband.checkpoint_id() == "trail_start", "the resumed trail does not rewrite its own bookmark")
 
 	# Walking into the square advances the bookmark to the town.
-	var soul = game.controller.active_body(1)
+	var soul = game.controller.active_body()
 	check(soul != null, "the soul is in a body")
 	if soul != null:
 		soul.global_position = game.town.global_position + Vector3(0, 1.0, 0)
@@ -315,16 +323,16 @@ func check_world_resume() -> void:
 		check(false, "the world loaded for the town resume")
 		return
 	check(game.start_area == "checkpoint", "the town bookmark is a checkpoint start (%s)" % game.start_area)
-	check(game.bodies.size() == 2, "the town resume fields the standing bodies (%d)" % game.bodies.size())
+	check(game.bodies == [game.controller.body_for_peer(1)], "the town resume fields only the host")
 	for body in game.bodies:
 		check(is_instance_valid(body) and game.town.in_square(body),
 			"a resumed body stands in the square")
-	check(game.controller.active_body(1) != null, "the soul is seated in the square")
+	check(game.controller.active_body() != null, "the host is standing in the square")
 	check(warband.checkpoint_id() == "town", "the town resume keeps its own bookmark")
 
 # --- world and run music ---------------------------------------------------
 
-## The main soundtrack plays across Hearthstead, markets, shops and cleared-level
+## The chill playlist plays across Hearthstead, markets, shops and cleared-level
 ## relief; active fighting floors rotate combat tracks and active boss floors
 ## play the boss theme until the boss falls.
 func check_world_and_run_music(soul) -> void:
@@ -336,11 +344,11 @@ func check_world_and_run_music(soul) -> void:
 	check(dir != null, "the run director is up")
 	if dir == null:
 		return
-	# Outside a run (Hearthstead square and overworld): main soundtrack plays.
+	# Outside a run, Hearthstead plays the session's chill song.
 	audio.stop_music(0.05)
 	await create_timer(0.2).timeout
-	check(str(audio.music_track) == audio.MAIN_TRACK,
-		"Hearthstead plays the main soundtrack (%s)" % str(audio.music_track))
+	var town_song: String = audio.music_track
+	check(town_song in audio.CHILL_ROTATION, "Hearthstead did not play chill music (%s)" % town_song)
 
 	# Simulate run floor states directly to verify every transition.
 	dir.run_active = true
@@ -353,20 +361,20 @@ func check_world_and_run_music(soul) -> void:
 	check(audio.is_combat_track(str(audio.music_track)),
 		"a standard fighting floor plays combat rotation music (%s)" % str(audio.music_track))
 
-	# Level cleared -> relief (main soundtrack).
+	# The first cleared floor resumes the town song.
 	dir.level_cleared = true
 	await create_timer(0.1).timeout
-	check(str(audio.music_track) == audio.MAIN_TRACK,
-		"clearing a level returns to the relief/main soundtrack (%s)" % str(audio.music_track))
+	check(audio.music_track == town_song, "the first level clear did not resume the town song")
 
-	# Market level -> main soundtrack.
+	# The next chill floor advances once, even though the world polls every tick.
 	dir._floor_serial = 2
 	dir.level_cleared = false
 	dir.shop_level = true
 	dir.market_level = true
 	await create_timer(0.1).timeout
-	check(str(audio.music_track) == audio.MAIN_TRACK,
-		"a market level plays the main soundtrack (%s)" % str(audio.music_track))
+	var market_song: String = audio.music_track
+	check(market_song in audio.CHILL_ROTATION and market_song != town_song,
+		"the market following level-end relief did not advance the chill playlist")
 
 	# Active boss floor -> boss theme.
 	dir._floor_serial = 3
@@ -378,19 +386,19 @@ func check_world_and_run_music(soul) -> void:
 	check(str(audio.music_track) == audio.BOSS_TRACK,
 		"an active boss floor plays the boss theme (%s)" % str(audio.music_track))
 
-	# Boss defeated -> relief (main soundtrack).
+	# Defeating the boss returns to the chill playlist.
 	dir.level_cleared = true
 	await create_timer(0.1).timeout
-	check(str(audio.music_track) == audio.MAIN_TRACK,
-		"defeating the boss returns to the relief/main soundtrack (%s)" % str(audio.music_track))
+	var relief_song: String = audio.music_track
+	check(relief_song in audio.CHILL_ROTATION and relief_song != market_song,
+		"defeating the boss did not advance the chill playlist")
 
-	# Back in Hearthstead after the run -> main soundtrack.
+	# Returning to town does not reroll the relief song.
 	dir.run_active = false
 	dir.boss_level = false
 	dir.level_cleared = false
 	await create_timer(0.1).timeout
-	check(str(audio.music_track) == audio.MAIN_TRACK,
-		"returning to Hearthstead keeps the main soundtrack (%s)" % str(audio.music_track))
+	check(audio.music_track == relief_song, "returning to Hearthstead changed the relief song")
 
 
 # --- the wipe door ---------------------------------------------------------
@@ -424,10 +432,10 @@ func check_retry_reload() -> void:
 	check(resumed != null, "the retry door opens the world")
 	if resumed != null:
 		check(resumed.start_area == "checkpoint", "on the checkpoint start")
-		check(resumed.bodies.size() == 3, "with the bookmark's bodies (%d)" % resumed.bodies.size())
+		check(resumed.bodies == [resumed.controller.body_for_peer(1)], "retry fields only the connected player")
 		check(resumed.start_area == "checkpoint" and not paused,
 			"with no lesson to read")
-		check(resumed.controller.active_body(1) != null, "the soul is seated")
+		check(resumed.controller.active_body() != null, "the host controls the resumed character")
 	flow.active = false
 	if current_scene != null:
 		current_scene.queue_free()
@@ -477,7 +485,7 @@ func check_out_of_the_square_and_back() -> void:
 	if game == null or not game.has_method("stats"):
 		check(false, "the world opened at the town")
 		return
-	var soul = game.controller.focus_body()
+	var soul = game.controller.active_body()
 	check(soul != null, "the party has a body to walk")
 	if soul == null:
 		return

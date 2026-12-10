@@ -1,5 +1,5 @@
 extends SceneTree
-## The real host receipts, the world's G route, a squadmate at bow range, and
+## The real host receipts, the world's G route, a distant guest with a high ENet ID, and
 ## a guest receiving duplicate/old reliable prop receipts. No simulated payout.
 
 const Card = preload("res://scripts/roguelite/fortune_pickup.gd")
@@ -9,6 +9,7 @@ const Player = preload("res://scripts/roguelite/run_player.gd")
 const Procs = preload("res://scripts/roguelite/proc_engine.gd")
 const Arrow = preload("res://scripts/arrow.gd")
 const PREFIX := "user://fortune_pickup_test_"
+const GUEST := 1234567890
 var game
 var d: Director
 var hero
@@ -36,9 +37,6 @@ func run() -> void:
 	state.reset(false)
 	band.reset_state()
 	meta.reset(false)
-	band.seed_starting_band()
-	var merc: int = band.add_mercenary("Gwen")
-	band.save_state()
 	var flow = root.get_node("GameFlow")
 	flow.active = false
 	flow.world_start = "town"
@@ -46,7 +44,7 @@ func run() -> void:
 	root.add_child(game)
 	current_scene = game
 	for i in 600:
-		if game.controller != null and game.bodies.size() >= 2:
+		if game.controller != null and not game.bodies.is_empty():
 			break
 		await physics_frame
 	d = game.roguelite
@@ -55,7 +53,10 @@ func run() -> void:
 	for i in 8:
 		await physics_frame
 	hero = d.players.get(d.local_peer())
-	ally = d.run_of_merc(merc)
+	var guest_id := int(band.enlist_player("Gwen", [game.controller.player_for_peer(1)]))
+	game.spawn_peer(GUEST, guest_id)
+	d.peer_field_ready(GUEST)
+	ally = d.run_of_player(guest_id)
 	check(is_instance_valid(hero) and is_instance_valid(ally) and hero != ally, "two distinct live owners")
 	if is_instance_valid(hero) and is_instance_valid(ally) and hero != ally:
 		check_projectile()
@@ -152,8 +153,7 @@ func check_projectile() -> void:
 	var use := {"t": "fortune_use", "serial": serial, "seed": d.run_seed, "field": d._floor_serial - 1}
 	d.handle_request(hero.peer_id, use)
 	check(d.prop_for_serial(serial) == card, "previous field cannot collect this serial")
-	mirror(card)
-	game._try_interact()
+	mirror_collection(card)
 	check(not detail.is_visible_in_tree(), "consuming hides the item and its detail immediately")
 	eye.global_transform = previous
 	use.field = d._floor_serial
@@ -163,7 +163,7 @@ func check_projectile() -> void:
 		and d.gold() == gold, "G assigns exactly one upgrade without money, debt, leftovers or replay")
 
 
-func mirror(card: Card) -> void:
+func mirror_collection(card: Card) -> void:
 	var guest := Director.new()
 	guest._client = true
 	guest.run_active = true
@@ -173,7 +173,7 @@ func mirror(card: Card) -> void:
 	root.add_child(guest.stage)
 	var runner := Player.new()
 	runner.peer_id = hero.peer_id
-	runner.merc_id = hero.merc_id
+	runner.player_id = hero.player_id
 	runner.engine = Procs.new(0, hero.peer_id)
 	guest.players[hero.peer_id] = runner
 	var serial := int(card.get_meta("serial"))
@@ -186,17 +186,27 @@ func mirror(card: Card) -> void:
 	if mirrored != null:
 		check(not (mirrored.get_node("FocusDetail") as Node3D).is_visible_in_tree(),
 			"a replay spawns the seal, never a different peer's focused plaque")
-	var end := {"t": "fortune_end", "serial": serial, "seed": d.run_seed, "field": d._floor_serial,
-		"id": "lightfoot", "message": "Lightfoot"}
+	var before := d._inventory_event(hero)
+	guest.apply_event(before)
+	game._try_interact()
+	var settled := d._inventory_event(hero)
+	guest.apply_event(settled)
+	guest.apply_event(settled)
+	check(runner.engine.stacks == hero.engine.stacks and runner.engine.stacks != before.inventory.upgrades.stacks,
+		"the guest receives the host's resulting inventory, including the collected stack")
+	var end := {"t": "fortune_end", "serial": serial, "seed": d.run_seed, "field": d._floor_serial}
 	guest.apply_event(end)
 	guest.apply_event(end)
 	guest.apply_event(spawn)
-	check(guest._props.is_empty() and runner.engine.stacks_of("lightfoot") == 1, "one transfer even across replay")
+	check(guest._props.is_empty() and runner.engine.stacks == settled.inventory.upgrades.stacks,
+		"replayed terminal and constructor cannot grant a second stack or revive a spent card")
 	guest._clear_stage_props()
 	guest._floor_serial += 1
 	guest.apply_event(spawn)
 	guest.apply_event(end)
-	check(guest._props.is_empty() and runner.engine.total_stacks() == 1, "no cross-floor copy")
+	guest.apply_event(before)
+	check(guest._props.is_empty() and runner.engine.stacks == settled.inventory.upgrades.stacks,
+		"old-field receipts cannot recreate the card or roll back the owner's inventory")
 	guest.stage.free()
 	guest.free()
 	runner.free()
@@ -231,12 +241,18 @@ func check_chain() -> void:
 	check(not victim.alive and victim.last_hitter == ally.body.slot and loot.size() >= 3,
 		"one hunter roll for the powder kill plus salvage rolls for both spent kegs")
 	for card in loot:
-		check(card.seat == ally.peer_id and card.merc == ally.merc_id, "chain keeps the breaker, not the host")
-		for i in 300:
-			if card.is_queued_for_deletion(): break
-			card._physics_process(1.0 / 60.0)
+		check(card.owns(ally.body, GUEST) and not card.owns(hero.body, hero.peer_id),
+			"the guest who broke the keg owns the chain's drops")
+		var post: Vector3 = card.global_position
+		card._physics_process(5.0)
+		check(card.global_position == post and ally.engine.total_stacks() == before,
+			"a high human ID does not make the card fly home or auto-collect")
+	for card in loot:
+		ally.body.global_position = card.global_position
+		d.handle_request(GUEST, {"t": "fortune_use", "serial": card.get_meta("serial"),
+			"seed": d.run_seed, "field": d._floor_serial})
 	check(ally.engine.total_stacks() == before + loot.size() and cards().is_empty(),
-		"world pickups travel to and are collected by their AI owner")
+		"the remote human collects each chain drop through their own interaction")
 
 
 func check_kills() -> void:
@@ -273,8 +289,17 @@ func check_kills() -> void:
 	var after := set_rolls(0.009, 0.01)
 	small.take_damage(100000, hero.body.slot)
 	check(cards().size() == 1 and d._fortune_rng.state == after, "small pays at 1% per stack")
-	d._on_reward_owner_left(hero.peer_id)
-	check(cards().is_empty(), "disconnection retires the personal prop without a grant")
+	for card in cards():
+		hero.body.global_position = card.global_position
+		card.take(hero.body, hero.peer_id)
+	set_rolls(0.0, 0.04)
+	d.roll_relic_fortune(ally.body.slot, ally.body.global_position)
+	check(cards().size() == 1, "guest owns an uncollected reward on disconnect")
+	var id := int(ally.player_id)
+	d.peer_departed(GUEST)
+	game.remove_peer(GUEST)
+	check(cards().is_empty() and d.run_of_player(id) == null, "departure retires the guest's drop and runtime")
+	after = d._fortune_rng.state
 	d._spawn_spec({"kind": "blood_spawn", "volatile": true}, at)
 	var volatile_mob = d._mobs.back()
 	volatile_mob.take_damage(0.1, hero.body.slot)

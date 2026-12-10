@@ -13,6 +13,7 @@ extends SceneTree
 const Actor = preload("res://scripts/warband/warband_body.gd")
 const Combat = preload("res://scripts/combat.gd")
 const Stamina = preload("res://scripts/stamina.gd")
+const Arrow = preload("res://scripts/arrow.gd")
 
 const STEP := 1.0 / 60.0
 const FORWARD := Vector2(0.0, 1.0)
@@ -71,10 +72,61 @@ func build_world() -> void:
 	actor.authoritative = true
 	world.add_child(actor)
 	actor.configure(1,"Guard",Vector3.ZERO)
+	actor.ability.roll_sample = func(): return 1.0
 	actor.set_physics_process(false)
 	actor.rig.set_physics_process(false)
 	actor.rig.set_sword(1)
 	actor.rig.set_weapon("sword")
+
+func shaft(point: Vector3, approach: Vector3, mask := 4, pierce := 0) -> Arrow:
+	var arrow := Arrow.new()
+	arrow.hit_mask = mask
+	arrow.source_id = 91
+	arrow.gravity_scale = 0.0
+	world.add_child(arrow)
+	arrow.set_physics_process(false)
+	arrow.launch(point + approach * 2.0, -approach, 60.0, 4.0, [], Vector3.INF, pierce)
+	arrow._fly(0.06)
+	return arrow
+
+func ranged_guard() -> void:
+	actor.rig.set_shield(true)
+	actor.stamina = actor.max_stamina
+	actor.set_block(true, Vector3.FORWARD)
+	await physics_frame
+	await physics_frame
+	var hp: float = actor.health
+	var full: float = actor.stamina
+	var chest: Vector3 = actor.global_position + Vector3.UP * 1.1
+	var front := shaft(chest, Vector3.FORWARD, 4, 2)
+	check(not front.flying and not front.visible and front.pierce == 2 and actor.health == hp
+		and actor.stamina == full - Combat.SHIELD_BLOCK_STAMINA,
+		"a skill-free raised shield stops even a piercing body hit without embedding the arrow")
+	var board: Node3D = actor.rig.active_shield
+	var caught := shaft(board.global_position, Vector3.FORWARD, 8)
+	check(caught.get_parent() == board and actor.health == hp and actor.stamina == full - 2 * Combat.SHIELD_BLOCK_STAMINA,
+		"a shot that hits the physical board first sticks there and charges the guard exactly once")
+	for direction: Vector3 in [Vector3.BACK, Vector3.RIGHT]:
+		hp = actor.health
+		var wind: float = actor.stamina
+		shaft(chest, direction)
+		check(actor.health < hp and actor.stamina == wind, "a shot outside the shield cone wounds its wearer")
+	actor.stamina = 1.0
+	hp = actor.health
+	shaft(chest, Vector3.FORWARD)
+	check(actor.health == hp and actor.stamina == 0.0, "the last held block spends the remaining stamina")
+	shaft(chest, Vector3.FORWARD)
+	check(actor.health < hp, "a second shot on the same tick cannot spend an empty pool")
+	actor.set_block(false, Vector3.ZERO)
+	actor.stamina = full
+	hp = actor.health
+	shaft(chest, Vector3.FORWARD)
+	check(actor.health < hp and actor.stamina == full, "carrying the shield does not guard a body hit with the arm lowered")
+	actor.rig.set_shield(false)
+	actor.set_block(true, Vector3.FORWARD)
+	hp = actor.health
+	shaft(chest, Vector3.FORWARD)
+	check(actor.health < hp and actor.stamina == full, "a fresh sword guard cannot parry a ranged attack")
 
 func run() -> void:
 	build_world()
@@ -177,6 +229,7 @@ func run() -> void:
 	actor.set_block(false,Vector3.ZERO)
 	check(not actor.combat.blocking,"releasing it drops the guard again")
 
+	await ranged_guard()
 	world.queue_free()
 	await process_frame
 	print("GUARD_STATES_REGRESSION checks=",checks," failures=",failures)

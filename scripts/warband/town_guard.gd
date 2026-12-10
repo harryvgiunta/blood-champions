@@ -44,8 +44,7 @@ const CHARGE := 1.0
 const HIT_MASK := 2
 ## The watch's look id, clear of the band's and of the keepers'.
 const LOOK_SEED := 613
-## The bow a watchman is handed: the oldest weapon in the setting, so the watch
-## reads as part of the town and not as a squad of mercenaries.
+## The town watch carries the settlement's oldest bow.
 const BOW := "bow_twig"
 
 ## Where the bow is when it lets go, in the guard's own frame (it faces -Z).
@@ -89,7 +88,7 @@ func setup(host_or_null, at: Vector3, yaw: float) -> void:
 	var pieces := {}
 	for slot in ArmorData.SLOTS:
 		pieces[slot] = set_index if set_index >= 0 else ArmorData.NONE
-	rig.apply_loadout(State.build_loadout(BOW, "", pieces))
+	rig.apply_loadout(State.build_enemy_loadout(BOW, "", pieces))
 	rig.set_weapon("bow")
 	# The wall line is the field's own ground, not the flat pad the square sits
 	# on: a post on the shoulder of the gate follows the slope it was built on.

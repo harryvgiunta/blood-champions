@@ -55,21 +55,21 @@ chest's surface and tier. The three trials:
 
 A chest is a **surface** (the category) and a **tier** (the rarity), and both are
 rolled per gate, so a party reads three different rewards at three prices before
-it picks a door. `mod_catalog.gd` owns the table; a row belongs to every surface
-it acts on, so Glass Cannon is a Damage chest's and a Health chest's at once.
+it picks a door. `mod_catalog.gd` owns the table; a row belongs to every category
+it improves. A drawback does not qualify a card for another chest category.
 
 | Surface | Reads | Pays |
 | --- | --- | --- |
 | `weapons` | rows tagged with a weapon family (bow, staff, sword, two_hand, dagger, shield, melee, ranged) | cards |
 | `damage` | the damage keys: `damage_mult`, `melee_damage_mult`, `flat_damage`, the conditional and counter multipliers, splashes and bursts | cards |
 | `health` | max HP, heals, lifesteal, regen, damage taken, dodge, block | cards |
-| `stamina` | skill stamina costs and recasts, the guard's price, the roll's charges, the throw's own kit, movement | cards |
+| `stamina` | actual stamina-cost reductions or refunds; no ready cards currently qualify, so this surface is not promised | cards |
 | `speed` | the body's own travel: `move_mult`, the roll's `roll_distance` / `roll_speed` / `roll_charges` / `roll_regen`, the side step's `step_distance` / `step_speed` / `step_recovery`, the slide's `slide_speed` / `slide_duration` | cards |
 | `luck` | luck, drops, chests, shop and gold | cards |
 | `critical` | crit chance, crit multiplier, mega crit, crit bursts | cards |
 | `ability` | no rows | **a skill**, three offered and one kept for the run |
 | `attack` | basic attacks: the shot and hand families, shot shape, swings, on-hit procs and the marks they leave | cards |
-| `key` | no rows | 1 / 2 / 3 keys by tier, to the rack's ledger |
+| `key` | boss only; never a gate choice | 3 armory keys per player on the first open |
 | `gear` | no rows | 1 / 2 / 3 armour pieces by tier, off a set floor the tier raises |
 
 Gate frames identify the destination; the glow identifies the promised reward,
@@ -85,24 +85,13 @@ can lay out a whole hand at that tier (`Mods.SURFACE_MIN_ROWS`, 3), so a chest
 never promises three cards it cannot pay. Greed is never a promise: it arrives at
 a boss's hoard and the stall.
 
-A card surface lays out three rows a body - one more per `Big Chests` stack, one
-fewer per `Hoarder` - filtered to that body's hands and to what it has not maxed,
-and the body keeps one.
+A card surface offers up to three rows per body—one more per `Big Chests` stack
+and one fewer per `Hoarder`—filtered by the promised category and tier, the
+current weapon, and upgrade caps. A depleted shelf stays short or empty; it
+never substitutes unrelated rewards. Selection rechecks the displayed reward's
+identity and eligibility before awarding it.
 
-**The ability chest is the exception on both counts.** It is not a card surface:
-`PAYOUT_SKILLS` pays out of `ability_rules.gd`, so the ability family's 60 run
-upgrades (the throw/roll/guard/parry kit and the weapon kit) stopped being a
-promise and arrive off a cache, the stall and the hoard instead. Its up to three offers
-are skills **this run has not opened** - never a starter, never a consumable -
-and **every offer fits** at least one of that recipient's carried weapon sets, including its offhand, on every floor. A short eligible pool stays short, with no off-kit filler. The pick is the **run's**, not the player's: it is
-banked in `Warband.run_skills` (one record per body, cleared by `begin_run` /
-`end_run`) and nothing about a skill is written to a player file - `Roguelite`
-owns keys, weapons and the record, and a skill is none of them. Once no unopened
-skill fits any carried kit, future gates stop promising ability chests; an opening
-chest falls back to Attack cards. The chest is **rare** on the board
-(`CHEST_SURFACE_WEIGHT`, 0.5, beside the key's) and it is **forced on the first
-stage of each biome** while usable skills remain. The Cave transition has an open trial,
-not a swarm surcharge.
+Ability chests draw from the combat ability catalog rather than the modifier pool. Every offer fits the recipient's current weapon and offhand. A choice can teach an ability or increase its run rank, up to the cap. If fewer distinct choices fit, the chest offers fewer. Rank is recorded on the recipient's run, not their permanent ledger. Clearing the first stage of each biome (floors 1 and 11) gives each player a separate common Damage chest alongside the opening reward. The opening reward favors Ability while eligible choices remain. An ordinary gate can promise an Ability chest, but it does not add the bonus Damage chest.
 
 The `speed` surface is the one that pays on the body's feet rather than on a
 weapon: `WarbandBody._tune_movement` reads its keys once a frame and writes them
@@ -156,8 +145,8 @@ and `_live_mobs()` zero - on either kind of map.
 
 | Gate | Biome | Faction | Pool base | Blow base | Speed base | What it fights |
 | --- | --- | --- | --- | --- | --- | --- |
-| Watchers | `wilderness` | watchers | ×1.00 | ×1.00 | ×1.00 | runts, wardens, bowmen (casting from level 2) and, from level 5, a dedicated caster |
-| Demons | `caves` | demons | ×1.45 | ×1.35 | ×1.05 | spawns by the dozen, with goats, succubi, beasts and gargoyles behind them |
+| Watchers | `wilderness` | watchers | ×1.00 | ×1.00 | ×1.00 | runts, wardens, bowmen, cursed grimoires from level 2, and a dedicated caster from level 5 |
+| Demons | `caves` | demons | ×1.45 | ×1.35 | ×1.05 | spawns, goats, succubi, beasts, gargoyles and screech bats |
 | Blood clones | `arena` | clones | ×0.85 | ×0.45 | ×1.00 | rangers with a rolled loadout - their damage is their kit, not a multiplier |
 
 From **level two**, every Hollow **archer** in a wave draws one of the **ranged
@@ -287,26 +276,7 @@ brain and the blow, never the pool, the kit or the rig.
   an arrow is a real shaft and a spell a real orb, both authoritative. A ground
   beat's reach is the wider of the definition's radius and the clone's own blade.
 
-**The band spends the same table.** `SquadDrive` (`scripts/warband/squad_drive.gd`,
-the bodies the Gold Recruiter sells) fights on `FIGHT_TIER` - the `Hard` rung - so a
-squadmate that has locked onto a target swings on the same 1.05 s gap, answers a
-hostile wind-up with the guard on the same 20% after the same 0.10 s of reaction,
-spends the rest of its answers on its feet on the same 1.6 s step clock, leads its
-arrows by the same 0.55 and performs its item skill on the same 8 s cadence. What a
-disposition (`tank`/`melee`/`bow`) still owns is behaviour - the shield it advances
-behind, the ground it gives, the skill it reaches for first - and never a clock.
-
-Staff melee uses the same `STAFF_DATA` for the band and its rivals: an Ember Staff
-hits for **12**, a Bone Staff for **30**. Both have a **2 s** base swing, including
-recovery. These are shaft strikes, not the staff's spell damage or cast rate.
-
-Every hostile's pool is multiplied by the number of **human souls** in the run
-(`RunDirector._player_count`, the peers below `ALLY_PEER_BASE`; a body the AI
-drives is filed at `ALLY_PEER_BASE` + its mercenary id and is not counted). Two
-players - two guests, or a host and a guest - spawn every mob at double health;
-an AI squadmate, and every body bought off a shop's recruiter board, swings for
-the party without making the island any heavier. The
-scale rides the same `life` dial the depth curve uses: both watcher classes take
+Every hostile's pool is multiplied by the number of human players in the run. In a two-player party each mob spawns with double health. The scale rides the same `life` dial the depth curve uses: both watcher classes take
 it as `pool_scale` (applied in `_ready`, after the runt rule, so a runt is always
 a third of the pool it stands beside), a devil's `apply_difficulty` and a clone's
 `apply_difficulty` answer it the same way; guests read the scaled pool from the
@@ -324,81 +294,13 @@ one.
 | Purse | What it is |
 | --- | --- |
 | `Warband.gold()` | the player's gold, kept in `PlayerState`; the town's vendors, the altar and the island's stall all spend it |
-| `Roguelite.keys` | personal, permanent unlock currency; spend the listed price on a locked weapon at the town Armory |
+| `Roguelite.keys` | personal, permanent boss rewards; banked as before, but not required for Armory access in the development build |
 
 A hostile pays **gold and nothing else**. It drops no steel, wears no loot and is
 not searchable: `run_director._on_enemy_defeated` books the kill, pays the
 profile's reward through `world._pay_kill` (the same funnel the campaign uses, so
 the band's counter is the one number) and leaves the body on the ground empty.
-The Greed mods' `currency_mult` multiplies that gold, and a boss pays its keys
-beside it.
-
-## The recruiter's board
-
-Every market and every shop stands a **recruiter** on the fourth place of the
-stop's ring, across from the stall. He sells **bodies**, not cards:
-`RecruitCatalog` (`scripts/warband/recruit_catalog.gd`) rolls the row, the
-purse pays it and `Warband.hire_recruit` swears it into the warband as a
-mercenary the run drives.
-
-**Hearthstead stands the same desk**, at `RecruitCatalog.TOWN_LEVEL`: three rows,
-one of each trade, rung-0 kit and the one rolled skill on the card - the same
-bodies the first market sells, because the town sells the body and not the
-progress. `Warband.town_board()` lays them out (named around the names the band
-already carries, re-rolled on every sale) and `Warband.hire` swears one. What the
-town changes is what the body *is*, not what it carries: a town oath is the
-band's own, so it takes a deployment place and a lethal blow puts it on its chest,
-where a run's recruit takes no place and is destroyed where it stands. The kit is
-locked either way, and so are the stance and the skill bar - the desk sold a tank
-that fights as a tank with the one skill on its card. The oath's price is the
-band's own curve (`WarbandVendor.hire_cost`: free while the desk is garrisoning,
-dearer past the free places), not the card's archetype price.
-
-| Rule | What it means |
-| --- | --- |
-| Three rows, always | one of each archetype, in a shuffled order: a **ranged**, a **tank** and a **melee** body. Re-rolled on every level load, off the run's own RNG (`_shop_hires`), so two level-6 markets sell three different recruits and a replayed seed sells the same three |
-| Gold, and only gold | the price is the board's own (`RecruitCatalog.price_for`), not the town desk's roster-count curve |
-| No deployment place | a recruit is bought *for* the run: `Warband.band_field_count` skips it, `_balance_field` never rolls it into the reserve, and it takes the field on the frame it is paid for |
-| No island weight | `_player_count` counts human peers only, so a bought body never doubles a wave's pool |
-| Locked kit | `Warband.is_gear_locked` (`WarbandRoster.KEY_KIT_LOCK`): a bought body fights in the hand and the armour it was sold in - no paperdoll press, no pickup, no re-kit, no weapon-set swap. The stance chip and the ability bar are the card's too (`set_disposition`, `set_hotbar_order` and the two hotbar moves all refuse a locked body). The way to a better-armed body is a better-armed hire at a deeper board |
-| One skill | the rolled id is written into the roster's key list, which is what stops `SeatLoadout` handing an AI body every skill its hands fit. It is rolled from the archetype's own families, filtered to the kinds a body can land (`AbilityRules.AI_KINDS`) and to what the hands that rolled with it can fire |
-| Dies for good | `WarbandBody.expendable`: a body nobody's soul is inside lies for `MERCENARY_DOWNED_SECONDS` (ten) rather than the soul's thirty, any second blow on it there finishes it, and when the clock runs out it is dead for good - no chest, no clear, no square and no walk-in stands it back up, only a revive channel inside those ten seconds. A body the recruiter's board sold is on the same rule whatever soul rides it. The roster's reap erases the name; a sworn hireling's kit falls where he fell, a recruit's kit was sold with him and leaves the field with him |
-| Paid off | the party list is where a recruit is released, in the town and on the island alike: his own row carries a `PAY OFF` press (`WarbandScreen._on_release`), which runs `RunDirector.dismiss(merc_id)` while a run is live - the run runtime erased, the name gone (`Warband.dismiss_recruit`) and `WorldScene.dismiss_body` taking the body off the field on the same press - and in the town is `Warband.dismiss_recruit` with the world's `dismiss_body` behind it. The desk that sold him keeps its own `PAY OFF` row under the board. Only a recruit may be paid off (a sworn mercenary is the band's) and never while a soul is inside the body. The kit leaves with him: it was sold with the body and locked to it, so a dismissal that fed the shared stash would be a way to buy steel for a recruit's price and keep the piece |
-
-The three archetypes are the campaign's own dispositions, so the way a recruit
-fights is the squad's code, not a fourth brain: a ranged body is a `bow`
-disposition (back line, gives ground when crowded), a tank is `tank` (holds the
-line behind its shield, never falls back) and a melee body is `melee` (presses
-the densest knot, falls back under 30% to bind a wound). All three fight on
-`SquadDrive.FIGHT_TIER` - the clone ladder's `Hard` rung, see [the band spends
-the same table](#the-run--levels-shops-bosses-keys).
-
-### The ladder, levels 1 to 50
-
-Five rungs of ten levels - the same blocks the islands are cut into - and a rung
-is a *kit*, not a stat block: the same hundred-health body is a twig bow in rags
-on level 6 and a longbow in leather on level 46.
-
-| # | Levels | Ranged (leather) | Tank (mail, then plate) | Melee (mail, then plate) |
-| --- | --- | --- | --- | --- |
-| 0 | 1-10 | twig bow, makeshift armour | club or cleaver + wooden board, makeshift | heavy branch, or cleaver + ironwood shiv |
-| 1 | 11-20 | shortbow | shortsword + buckler | shortsword + shiv, or cleaver + iron dagger |
-| 2 | 21-30 | shortbow or recurve | arming sword + kite shield | arming sword + iron dagger, or shortsword + iron dagger |
-| 3 | 31-40 | recurve | arming sword + kite or tower shield | greatsword, or arming sword + iron dagger |
-| 4 | 41-50 | recurve or longbow | arming sword + tower shield | greatsword, or arming sword + iron dagger |
-
-The opening is deliberately poor: rung 0 is the salvage tier a prisoner climbs
-out of a cage with, because the first board a party sees is meant to sell a body
-its own arming has to carry. Price is `base + step x (level - 1)` with a rung
-premium on top - `120 + 9` a level for a ranged body, `140 + 10` for a tank,
-`135 + 10` for a melee body - and it stops rising at level 50. A level-6 board
-asks 165-190 gold a body (the rung-0 premium is zero); a level-49 board asks
-about 1,770 for a bow, 2,090 for a melee body and 2,110 for a tank.
-
-The rolled skill is one of the abilities the archetype's families own that no
-hand grants for free: a ranged recruit rolls from `snap_shot`, `barrage`,
-`triple_volley`, `piercing_shot`, `rain_of_ash` and `skewer`; a tank from the
-sword and shield rows; a melee body from the two-hand, sword and dagger rows.
+The Greed mods' `currency_mult` multiplies that gold. Armory keys are paid separately, when a boss's Key chest is opened.
 
 ## Level flow
 
@@ -410,11 +312,10 @@ sword and shield rows; a melee body from the two-hand, sword and dagger rows.
 
    Wave mobs keep pursuing a standing party member when they lose sight. On the high road and tower spans, they use the ramps to reach the same level as their quarry. If a hunter stops gaining ground, it can follow a wall away from the player to get out of a pocket, or scramble over a shallow pit lip with clear headroom and a walkable landing. Attacks still need a usable position; reaching the spot directly below a player on a bridge is not melee contact.
 3. `_clear_level` pays gold, stands the **contracted chest** (surface and tier
-   from the gate taken; a boss leaves its own hoard) and the extra chests - one
-   cluster a few paces wide (`stage.reward_point`). No portal is created yet. A `2X`
-   contract stands the same promise twice. A chest is stood **one a soul**: each
-   player gets their own box, wearing their name on its plate, carrying their own
-   three cards, and only they can open it (`_stand_chests`).
+   from the gate taken; a boss leaves personal hoards and one shared Key chest)
+   and extra chests in a cluster a few paces wide. No portal is created yet. A
+   `2X` contract stands the same promise twice. Each personal chest carries its
+   owner's name and rewards; only that player can open it.
 4. A card chest offers three rows from its promised surface and tier; each body
    takes one, so the chest is both the level's reward and its upgrade choice. A
    Key chest banks its keys and a Gear chest pays a piece a tier on the open, off
@@ -422,20 +323,17 @@ sword and shield rows; a melee body from the two-hand, sword and dagger rows.
    The first floor reward lid raises the downed at half health. Card and skill
    offers fan out above the actual chest. Stepping away or cancelling keeps
    the choice and does not repay the gold. `_owed_chests` tracks each floor
-   reward until the correct soul settles its pick or collects a no-choice
-   payout. Only then do the next routes appear; disconnected owners don't
+   reward until its owner settles the pick or collects the payout. Any standing
+   player can claim the shared Key chest. Only then, with all rewards settled, do the next routes appear; disconnected owners don't
    strand survivors. Optional kill caches and leftover cards never block
-   travel. AI bodies take a row at clear; the host chooses the next gate.
+   travel. The host chooses the next gate.
 5. After five combat levels, level 6 is the **market**: a smaller stall and a
    reward chest stand where the wave would, with no field armorer; the three gates
    past them lead back to the road at level 7.
 6. Level 9 (and 19) is the full **shop**: a larger stall and reward chest, with no weapon replacements.
    Claim the reward to reveal one current-biome boss gate. Both trading stops
    pay the chest promised by their incoming gate, including its surface and tier.
-7. Both stops stand a **recruiter** on the fourth place of the cluster's ring,
-   across from the stall: three bodies for sale, bought for gold (see [the
-   recruiter's board](#the-recruiters-board)).
-8. Defeating either boss banks three unlock keys per player and stands each owner's hoard. Surviving escorts and pending births leave without extra kill income. Travel still waits for every floor reward claim.
+8. Defeating either boss leaves a hoard for each player and one Key chest for the party. Opening the Key chest banks three unlock keys per player, once. Surviving escorts and pending births leave without extra kill income. Travel still waits for every floor reward claim.
 9. The Forest's final claim reveals one Cave portal to stage 11; the Cave's
    final claim ends the run victoriously, with no further gate.
 
@@ -450,8 +348,8 @@ band to Hearthstead. The host sends the reached stage,
 biome, total kills, keys earned and party purse before teardown. Each seat
 books the result once and compares it to its own previous best. The ledger
 closes locally or on the next run; an admin return to town records no loss.
-The return is synchronous: after revive and unbind, `Warband.end_run()` dresses
-the field once from the roster. The HUD fills an existing, non-modal receipt;
+On return, each player revives, loses run upgrades and wears their town gear again.
+The HUD fills an existing, non-modal receipt;
 it does not load the ledger skin or build the page on the last hit. In the
 frame profiler, `wipe.restore` covers town and body restoration, and `wipe.recap`
 covers delivery of the receipt, including the HUD's signal handler.
@@ -487,13 +385,67 @@ the lip in sequence. Her young come from the same finite floor budget. They
 fight and count toward the clear; killing her early stops the remaining births.
 The special litter can temporarily exceed the ordinary nest's live cap.
 
+### Flying threats
+
+Normal Forest combat fields cursed grimoires from level 2; Cave combat fields
+screech bats. Their regular flying allotment grows with the global level: one
+per three levels, rounded up, paid from the existing encounter budget after the
+boss and required elites. Flying elites fill an allotment slot; a flying boss
+does not replace its escorts. A reduced budget can shorten the group. The rest
+of the roster stays grounded. Markets, shops and Blood Pit detours do not add
+these groups.
+
+**Cursed grimoires** are winged, leather-bound books with moving pages and an
+ember-lit face. Each opening releases **2–3 different existing spells**, chosen
+randomly from Fireball, Bone Spear, Cinder Lance, Grave Bloom, Fire Ray and Ember
+Rain when their range and terrain requirements are met. Their **3× boss** releases
+**4–6 different spells**, mixing larger and ordinary-sized effects. Projectile
+lanes spread across the target region; rays and ground warnings lock before
+release so they can be dodged. The Forest boss pool draws either the spellbow
+warden or the grimoire. The former rune-disc missiles are gone.
+
+**Screech bats** cross the arena in climbing, diving and banking passes instead
+of keeping one hover ring. After a half-second warning, each ordinary bat sprays
+calls in randomized directions for **0.3–2 seconds**, then recovers. Its **5× boss**
+sprays for **2.5–4 seconds**, distributing larger calls across a nearly full circle.
+Thin, imperfect **orange rings** spread as they travel. A player, mob, wall or
+pillar returns a weaker **green echo**;
+the incident call lingers briefly, and overlapping fronts blend additively.
+Echoes can reflect again, but every leg spends the same **100 m total path** and
+loses energy. Farther rings grow broader, thinner and more dispersed until they
+fade. Each original pulse can wound a party body only once; other mobs reflect
+without taking friendly damage. Guests replay authoritative echo revisions,
+including the current return front when joining late, and never deal damage.
+The Cave boss pool draws either the gargoyle or the giant bat.
+
+Both fly on real, hittable physics bodies; walls still block them. A dying bat
+loses lift, buckles a wing, rolls and folds into a limp landing while its body
+falls with its remaining flight momentum. Death immediately stops pending spray
+and live spells; settled corpses never resume flight.
+The host owns movement, shots and damage; guests replay the same casts without dealing
+damage. These creatures retain their own attacks at every rank rather than
+adding the ground factions' elite rites. F9 → BESTIARY → **Flying** can stand
+either species at normal, elite or boss rank for practice.
+
+The two models are original Blender-authored, UV-textured, skinned assets with
+authored flight/cast/hit/death motion and a sustained-scream loop for the bat,
+shared by their larger variants.
+Rebuild with `python tools/build_flying_mobs.py all` (Blender 5.1; executable
+override `IRONWOOD_BLENDER`). Runtime GLBs and measured metadata live in
+`assets/characters/flying/`; deterministic source is `tools/prepare_flying_mobs.py`.
+The supplied pictures are design references, not redistributed textures or
+build inputs. Shipped assets use CC BY-NC-SA 4.0, as specified in `LICENSE.md`.
+Their positional page/rune and screech cues have three original synthesized
+takes each; `python tools/build_flying_audio.py` rebuilds them with the shared
+Forge audio pipeline (NumPy, SciPy and FFmpeg).
+
 ### Elite encounters
 
 Relative to the same creature and floor, a faction elite is 1.30× the size,
 1.12× the travel speed, 1.35× the ordinary hit and 1.9× the health. A boss
 uses 1.50 / 1.15 / 1.65 / 3.1 instead; the ranks do not stack. The visual,
 capsule, reach and aim are sized together while the physics root stays at
-unit scale. The Matriarch has its own physiology.
+unit scale. The Matriarch and the flying bosses have their own physiology.
 
 An elite draws three distinct attacks from its faction's school; a boss draws
 all five. No more than two major rites run on a floor at once. There is a
@@ -521,9 +473,9 @@ a chest pays and a re-stood gate is the gate `_spawn_gates` builds.
 | Board | What it does | The call behind it |
 | --- | --- | --- |
 | THE ARENA | `KILL EVERYTHING` kills every hostile on the field, empties the inbound queue and lets the level clear; `GOD MODE` is `WarbandBody.god_mode` - a body under it takes no blow, is never put down, and pays no bounds price; the gates' and the chest's **re-spawn** stand last level's board again, the **roll** draws a new one | `admin_kill_all`, `admin_stand_gates`, `admin_stand_chests` |
-| UPGRADES | Every row in the pool, its family, tier and stacks against its cap, with `INERT` on the rows no subsystem reads yet. A click grants one stack, Shift-click fills to the cap. A row the body's hands do not fit is written anyway: the console is the one place a debug row can be read | `admin_grant_mod` |
-| WEAPONS | Every piece in the armory, its hand and its key price or `OPEN`, and `IN HAND` on the pair the body carries. A click opens the piece on the player's ledger, forges it into the stash and wears it in the hand its class belongs to - on the island through the run's own re-dress, in the square on the roster | `admin_give_weapon` |
-| ABILITIES | Every combat skill, its family, whether it is open and whether it is on the bar, with `HANDS:` on the rows the body's kit cannot perform. A click opens it and puts it on the bar; an already-equipped row is taken off. A skill the hands do not fit still takes its key - the bar draws it when a fitting piece is in the hands | `admin_give_ability` |
+| UPGRADES | Grant a compatible modifier to the selected player, up to its cap. | `admin_grant_mod` |
+| WEAPONS | Unlock and fit a weapon as the player's single main weapon. | `admin_give_weapon` |
+| ABILITIES | Grant a compatible automatic ability or raise its run rank. | `admin_give_ability` |
 | BESTIARY | Search by name, role or family. Select a living possessed host or guest, rank, and 1–8 threats. They stand on clear connected ground near that body, in town or on the current floor. Dismiss clears training only. They are real opponents but pay no gold, keys, upgrade drops or floor credit. | `admin_spawn_mob`, `admin_clear_spawned` |
 | TRAVEL | `TO HEARTHSTEAD` closes the run without booking a wipe; `NEXT LEVEL` and `NEXT BOSS` jump the counters; a floor box stands the party on any level. A jump across a depth block rebuilds the island, and the floor landed on carries the surface and tier the route rolls for that depth | `admin_goto_town`, `admin_goto_level` |
 
@@ -608,36 +560,24 @@ shoulders would fold a fighter into a crouch mid-fight.
 `scripts/roguelite/roguelite_meta.gd` is the player's ledger
 (`user://roguelite_meta.json`):
 
-- the free pieces are fieldable from level one by every player, whatever their
-  ledger says: the starters (`bow_long`, `hatchet_makeshift`) and the two the
-  arena issues beside them, the ember staff (`staff_fire`) and the makeshift
-  dagger (`dagger_ironwood`, the catalog's ironwood shiv);
-- other weapons cost their own `unlock_cost` once per player; access is not a tradable spare copy;
+- this development build unlocks every Armory weapon and shield by default,
+  for new profiles, existing saves and co-op guests; no key grind or admin
+  command is required;
+- existing keys and purchased rights are preserved, not spent or replaced;
+- access supplies practice issues, never tradable spare copies;
 - the key balance is global to the player, not the run;
-- the two hands a run carries are the two weapon sets' worn pieces, read out of
-  the warband's inventory;
+- the run carries a fitted main weapon and, when compatible, a second one-handed weapon, shield, or utility offhand;
 - `best_level` is the record.
 
-| `Warband.gold()` (a keeper's counter) | the band's **medicine**, kept in `Warband.supplies`: `bandage` and `potion` counts, bought at the town's counters and spent by the two consumable keys. It is not a stash row - a dressing is tied onto a body and a draught is drunk |
+The band's shared medicine is counted separately from personal gear. A bandage or draught spends one from `Warband.supplies`.
 
 ### What the keepers sell
 
 The town's four counters (`PlayerState.VENDORS`' three stalls and the
 quartermaster's desk) sell **medicine and nothing else**: a linen bandage and a
-healing draught, each out of the shared purse and into the band's own pack
-(`Warband.supplies`), where `Z` (bandage) and `V` (draught) spend them
-(`WarbandBody.try_consume` - a key with an empty pack does nothing, and the GEAR
-page counts what is left). The keepers do not sell steel. Walk east between Brann and Vey
-into the Armory; its open doorway connects the square directly to the aisles. Its weapon
-stands use personal keys, and armor/offhand stands equip held stock or sell wearables for
-gold. Each practice dummy shows confirmed damage over the last two seconds divided by two;
-a hit on one does not affect the other's reading, or earn kill rewards.
-The square hands over **no starting spares**
-(`TownHub.seed_warband` seeds the body's starter pair and nothing else), so a
-fresh warband's collective stash is empty - it holds only what a body gathered
-during play. The character screen (`I`) shows that stash as its INVENTORY page:
-a grid of the game's own rendered item icons, a hover card for the words, and a
-right-click menu whose one action is SELL.
+healing draught, each out of the shared purse and into the band's medicine stock.
+`Z` uses a bandage; `V` uses a draught. The keepers do not sell steel. Walk east between Brann and Vey
+into the Armory; its open doorway connects the square directly to the aisles. Press **G** at a stand to fit any weapon or shield without keys. With a one-handed main weapon fitted, **Shift+G** at a one-handed weapon stand selects it for the offhand, including a pair of the same weapon. Two-handed weapons still require both hands. Armor and utility offhands are not issued here. Each practice dummy measures its own incoming damage over two seconds.
 
 The armory mounts the stand nearest the local eye first, one per draw. The
 30 hand specimens in `assets/props/armory_hands/` store the loose and mounted
@@ -646,13 +586,12 @@ Regenerate them from the equipped models after changing a hand or mount:
 `Godot --headless --path . --script res://tools/bake_armory_hands.gd`.
 `armory_exhibits_regression` compares these meshes to the equipped geometry.
 
-Cloudy plasma covers weapons that **this visitor** has not unlocked. Unlocking a
-weapon drops its field. With a weapon in hand, walk to **Starter Rites** at the
-back of the gallery. Cyan and amber offer the family's two techniques. The
+All practice exhibits are unsealed in the development build. With a main weapon
+in hand, walk to **Starter Rites** at the back of the gallery.
+Cyan and amber offer the family's two techniques. The
 amethyst **Discipline** pedestal is specific to the implement: swap a club for
 an axe and Cairn Choir becomes Amber Hew. Press **G** at a pedestal to select
-it for free. The crown and CHOSEN inscription mark the selection. A fitted
-shield has an independent bank. Each mercenary remembers each weapon's pick.
+it for free. The crown and CHOSEN inscription mark the selection. Shields have no lesson or free skill rank.
 
 ### Worn slots
 
@@ -663,15 +602,7 @@ whole of what a body grows, and the only carried passive left is the off hand's
 skull (`TrinketStats.STATS`). An old save's `neck`/`ring1`/`ring2` ids read as
 unknown and contribute nothing.
 
-The rack (`town_forge_panel.gd`) lists **every** weapon, locked or not. A locked
-row is a button: it spends the piece's price, opens it for the player, forges it
-into the collective stash and wears it in the hand the row names. An open row
-wears a piece the stash already holds - and forges one a pre-stash ledger opened
-but never booked. There is no roll, no random pool and no totem, and nothing is
-carried that the inventory does not own. A fresh ledger carries no keys, so a new
-player fields the free pieces - the starters, the ember staff and the makeshift
-dagger - from the first level, and unlocks their first bought weapon after the
-first boss.
+The Armory issues practice gear, not transferable copies. Entering town clears that player's field loot and restores both selected practice hands. Selecting a two-handed weapon clears the offhand selection. Gold, keys, unlocks and medicine are not field gear.
 
 ## Upgrades
 
@@ -682,37 +613,36 @@ is the only one that deals a choice. The altar's
 item-welded annointments are not part of this game: the town has no altar, the
 character screen has no bench, and the starting band carries no weld.
 
-**A chest is stood for one soul.** Clearing a level walks a box out for every
-player: it wears that player's name and colour on its own plate, it carries that
+**Most chests are personal.** Clearing a level stands a box for every
+player: it wears that player's name and colour on its own plate, carries that
 player's cards, and only they can open it - another soul's press is answered with
 whose box it is (`_stand_chests`, `_open_chest`'s owner check).
 
 A box draws a row of cards **for the soul it stands for** (`RunPlayer.chest_draft`,
-on that body's own engine rng, excluding what it has already maxed): three of
-them, one more per `Big Chests` stack and one fewer per `Hoarder`, all from the
-surface and tier the gate promised - or, at a market or shop stop, the surface
-the route rolled for that level. Not one row the party shares. The table rides
+on that body's own engine rng, excluding what it has already maxed): up to three,
+one more per `Big Chests` stack and one fewer per `Hoarder`, all from the surface
+and tier the gate promised—or the route rolled at a market or shop stop.
+Changing equipment or exhausting that shelf can reduce the count, never widen
+the category. Not one row the party shares. The table rides
 the chest's payload as `offers`, so every machine shows its own body's cards and
 a guest's `choose` names its own row. A body no peer is inside is AI: it has no
 box of its own and takes a random one of its cards off the host the moment the
 level clears (`_draft_ai`), booked like any other choice. The `2X` contract
 repeats the whole box - gold and its own three cards - once more for every
 player, so two players under a swarm gate walk up to four chests. A boss's hoard
-keeps the old single auto-roll because a boss promises nothing, and it is stood
-a soul as well. A **cache a kill pays for** (`_spawn_wild_chest`) is stood a soul
-too: it lands where the body fell, a step apart for a party, each box with its
-own name on the plate and its own press. It used to be one box for the whole
+keeps its auto-roll and is personal. The Key chest beside the hoards is shared:
+one player opens it for everyone. A **cache a kill pays for** (`_spawn_wild_chest`)
+lands where the body fell, a step apart for a party, each box with its own name
+on the plate and its own press. It used to be one box for the whole
 party - the only chest in the game two souls could both open - and it waited for
 every soul's look before it went, which left it standing on every screen after
 the first soul was paid.
 
 A guest who takes a seat during a fight is included the next time chests are
 dealt. Boxes already on the ground keep their owners. Picking a card spends
-only that guest's box. For an ability, the host also sends the resulting key
-assignment, so a fitting skill appears on the guest's bar; an incompatible
-skill stays unlocked for the run without displacing another key.
+only that guest's box. For an ability, the host sends the resulting rank so the recipient sees the same chance and power as the host.
 
-The pool is 191 rows over five families and six grades (`mod_catalog.gd`), and a
+The pool spans five families and six grades (`mod_catalog.gd`), and a
 tier is an acquisition rule rather than a colour: a gate spends a *promise* -
 `Mods.roll_promise` settles the surface and the tier, `Mods.deal` lays that tier
 out and nothing else. Only an unpromised shelf rolls the ladder
@@ -729,35 +659,14 @@ offered.
 
 ### The Gear chest's armour
 
-Armour is the **Gear** surface's business (`armor_loot.gd`,
-`RunPlayer.wear_armor`): a Gear chest pays one piece a tier - one on a common
-promise, three on a legendary - and the tier is the set floor, so a legendary
-Gear chest can put mail on a body on island 1. A surfaceless cache and a boss's
-hoard still pay one piece; a card or a key chest pays none. The slot is random;
+A Gear chest pays one armor piece per tier, from one on a common promise to three on a legendary, plus a field weapon, shield, or focus. The hand item goes into the opener's pack and does not change their starting-weapon unlocks. A legendary chest can offer mail on the first island. A cache or boss hoard still pays one armor piece; card and key chests pay none. The slot is random;
 the set comes off the level's ladder (makeshift and leather on island 1, mail
 from island 2, plate from island 4, all of it by island 5), raised by the
 promise's own rank, and is never worse than the piece the body already wears
 there. Naked and cloth are never rolled: one guards nothing and the other is the
 town's own robe.
 
-The piece is the run's, not the roster's: it rides `RunPlayer.armor`, so a hand
-swap re-dresses it, and `_close_run` hands the campaign's kit back through
-`refresh_gear`. The rig wears the set, so the reduction is live
-(`ArmorData.reduction_for`), and the pop leaves the lid, hangs with the piece's
-name and level over it, and flies into the opener - the host draws it when it
-rolls and every guest draws the same one from the `armor` event.
-
-The character screen's GEAR page (`I`, `warband_paperdoll.gd`) reads the run's
-armour over the wardrobe for the body inside it: each won slot names its piece
-and level, the row carries a `RUN` mark and the weld count (`·  +2`), and the
-portrait wears the same set. Hovering a won slot draws the piece's card with a
-`WELDED` section: every row it carries, by name, in its tier's colour, with the
-row's own description (`WarbandItemCard.compose` takes the run's `piece`, so the
-card is the one place the welded rows are read). A run slot is read-only - its
-menu says the piece leaves when the run ends - and
-`WarbandPaperdoll.run_armour` (`world_scene._run_armour_for`,
-`RunDirector.armor_for_merc`) is the one lookup. Closing the run repaints the
-page back to the wardrobe's own kit.
+Each rolled piece first appears in the opener's **Gear → Carried** section with its own identity, even if another piece has the same name. Inspect it on the right to compare guard, level and welded modifiers. It has no effect until you choose **Equip** or **Replace**. A replaced owned piece goes back into your pack. **Unequip** keeps a worn piece; **Drop** places a transferable copy in the world. Run pieces expire when the expedition ends.
 
 A piece carries **one to three welded modifiers**, and the first is not a roll:
 every piece a chest pays comes welded. Quality buys the rest
@@ -765,115 +674,37 @@ every piece a chest pays comes welded. Quality buys the rest
 own rank): the second row is rolled at 30% from makeshift up and gains 18 points
 a rank above it, and the third only opens from rank 4 on - mail, plate, or a
 lesser set a better promise has raised that far - at 10% and 20 points a rank.
-Both are capped at 90%, so no piece becomes a card of its own. The rows are
-ordinary upgrades (`Mods.roll_shelf` on `SOURCE_WELD`, filtered to what the
-body's hands fit and to what it has not maxed), they are taken the moment the
-piece is worn, and the HUD lists them by name like any other row. A replaced
-piece does not unweld what it gave: the run keeps its stacks, exactly as the
-chest's own single mod is never taken back.
+Both chances cap at 90%. Welds are rolled against the eligible upgrade pool. They contribute while their piece is worn and stop contributing when it is removed. Removing a weld never costs an independently earned stack of the same modifier; putting the piece back on never grants a second copy.
 
-A piece is never paid bare. When a body has maxed every row the weld's own band
-sells, `ArmorLoot` falls back to `Mods.pick_legal` - one row off the whole pool
-its hands can still take - rather than to a shelfless roll, which used to hand a
-sword body a bow row that `RunPlayer.wear_armor` then refused, landing the piece
-with no modifier at all. `wear_armor` keeps the same net at the landing: a piece
-whose every row was refused is given the first row those stacks can still take,
-in the catalog's order, so a guest mirroring the host books the same row. Only a
-body that has maxed the entire pool is handed armour with nothing welded on.
+### Equipped hands
 
-### The hands the page shows
+In **Gear**, select a carried one-handed weapon and choose the main or off hand. Two owned copies are required to wear two of the same field weapon. A two-handed weapon clears the offhand and returns owned gear to the pack. With two weapons, **left mouse** swings the main hand and **right mouse** the offhand. Hold either button or both; each weapon has its own recovery. Offhand swings deal their own damage and apply on-hit effects, but do not cast the main weapon's starter.
 
-The run carries the roster's two weapon sets **in order**. `WeaponUnlockRegistry.hand_pair` returns a weapon ID per set, promoting a weapon from the off hand only if the main is bare. Shields and other offhands stay with their own set. Each set has its own attack profile and throw charges; arrows already in flight retain the profile that fired them.
-
-The portal raises the set held in town (or the occupied set if the selected one is empty). `TAB` in a run changes which set is raised without rewriting the roster. The gear page shows that set's actual main and off hand; **TAB · STOWED** shows the other set.
-
-Outside a run the hand rows are the roster's own worn kit, as any other slot is:
-the square's body holds the piece its hands carry, and `TAB` swaps the two weapon
-sets. A click on a worn slot lists the pieces the warband owns that fit it, and
-choosing one wears it through `Warband.equip_merc`; the rig is dressed from the
-roster on the same frame, so what the page shows is what the body holds. A hand
-row inside a run is read-only: the pair comes from the kit, and `TAB` brings the
-other piece up.
-
-The town stands replace the weapon in the **raised set**, regardless of family. Choose both sets before departing: neither markets nor shops offer a field armorer or replacement weapons. A personal unlock authorizes an issue, not a saleable spare. Armor and offhand legality are unchanged: a two-handed weapon clears its own offhand, not the other set's.
+Hold **right mouse** and face the incoming attack to block arrows, thrown weapons and directional spells with an equipped shield. The guard covers a 66-degree cone to either side of your aim. Each stopped hit costs 18 stamina; a shield never parries. Shots from behind and burning ground still hurt. A shield technique is never required to guard.
 
 ## Abilities
 
-Every combat skill is **opened at game time**: it is **found in a chest**, not
-bought with keys and never written to a player file. An ABILITY chest offers up to three
-skills the run has not opened and the soul keeps one **for the length of the
-run** - the set lives in `Warband.run_skills`, `RunDirector.start_run` opens it
-empty and `_close_run` clears it, so the next run fields the family starters
-again. That chest is rare on the gates and it is **the first chest of every
-island** - the run opens by handing the player a skill before a wave asks them to
-build a hand around one, and each new depth block starts with an ability chest while usable skills remain. Every deal is restricted to the recipient's two carried weapon sets and their offhands. It offers up to three distinct usable skills; if none remain for an owner, that chest can still be collected and cannot hold the gates shut.
+Main-hand swings and ranged shots roll compatible weapon techniques, including the selected starter. At most one successful technique replaces the attack; the highest rank wins, then catalog order breaks ties. A shield rolls its learned offensive techniques on a successful shield block instead. Raising it into empty air or swinging the main weapon never triggers a shield counter.
 
-The town's `ABILITY BOOK` no longer prices anything: it lists the skills this
-run has opened, and it puts one on the body's bar (or takes it off) - in town,
-before a run, there is nothing open to list, and the page says so. The bar itself
-is the character screen's SKILLS page: **five keys**, one assignment per key, and
-a key the player leaves empty stays empty - the families the current hands fit
-decide which assignments are actually drawn there, and so does the run: a skill
-the run has not opened is not drawn, and the row of keys is the run's own
-(`Warband.run_keys`), so a new island opens on an empty bar plus whatever its
-bodies came with - a hire's card names one skill, and that one is the body's. The
-family starters
-(below) are automatic: they fill the first free keys behind the assignment and
-are never assignable. Medicine is not on the bar at all - `Z` binds a wound and
-`V` drinks a draught, from the band's stock, on their own cooldowns. A legendary
-upgrade, **Widened Bar** (`widened_bar`, +1 per stack, five stacks), buys the run
-one more key a stack, so a session's bar can reach **ten** - and never more.
-`AbilityRules.SLOT_COUNT` is five, `MAX_SLOT_COUNT` is ten, and
-`AbilityRules.granted(rig)` is the one layout the HUD, the runner and the
-replicas read.
+A staff's basic attack is its starter spell, guaranteed even if nothing else triggers. Successful additional spells layer onto that same cast instead of stealing its animation. Staff users do not make a physical shaft strike.
 
-The screen's **UPGRADES** page is the pool itself, read straight off
-`Mods.all()`: family by family (`Shot`, `Hand`, `Ability`, `Perk`, `Relic`), one
-row per row the game can offer (`Mods.ready_of`), with its rarity, its ceiling
-(`Mods.max_stacks`) and the sentence the pool writes as its description. The rows
-the run has taken are marked `TAKEN ×n` from `RunDirector.upgrades_for_merc`, and
-the census over the list counts the live rows and the taken ones. It is a
-catalogue: nothing on it is pressed, and a row whose keys no subsystem reads yet
-is not listed.
+An ability reward grants a compatible technique or raises an existing rank. **Abilities** shows spells, techniques and bonus attacks. **Damage Mods** shows outgoing damage effects; **Upgrades** holds speed, defense and other bonuses. The inspector gives the selected entry's full effect, chance and power. Dropping a tradable rank removes one rank; the starter supplied by a weapon and bound Greed bargains cannot be traded. Earned run ranks clear in town.
 
-The body's current hands decide which assigned skills are actually on the bar;
-they do not decide whether a skill can be assigned. A skill takes its key
-whatever the hands hold at the time - an ABILITY chest must never pay a skill no
-hand could ever draw - and the bar draws it only while the carried pair fits it:
-
-| Family | Performs with |
-| --- | --- |
-| `bow` | any bow or crossbow in the main hand |
-| `sword` | any one- or two-handed sword |
-| `two_hand` | a two-handed blade, club or limb |
-| `dagger` | a dagger |
-| `staff` | a staff |
-| `shield` | a shield in the off hand |
-| `any` | any hands (the dash, the body wards) |
-| `unarmed` | an empty main hand |
-
-A skill may wear more than one family tag; it is on the bar when any one of its
-tags fits the hands. `any` is the wildcard the body skills wear, so it shares
-those skills with every weapon family.
 
 ### The 52 active abilities
 
-Each weapon offers two family starters (`*`) and one [weapon discipline](#weapon-disciplines).
-Choose one at Starter Rites. Focus and unarmed Charge remain automatic. The other
-28 skills are run rewards; a chest never consumes a pick on a starter.
-
-Every stamina-priced skill, including wards, has **zero cooldown**. Finish the current action and press the key again; each successful cast spends stamina. Bandages and healing potions cost no stamina and retain their 9 s and 12 s timers.
+Choose a compatible main-hand starter at Starter Rites. The remaining abilities are run rewards. Weapon techniques trigger on attacks and shield techniques on blocks; bandages and draughts remain deliberate actions with their own timers.
 
 | Family | Abilities |
 | --- | --- |
-| `unarmed` | Charge* |
+| `unarmed` | Charge is an authored non-player action. Empty player hands cannot attack or proc. |
 | `bow` | Snap Shot* / Twin Nock*, Barrage, Triple Fan Volley, Long Piercing Shot, Rain of Ash, Skewer |
 | `sword` | Quick Cut* / Crosscut*, Double Slash, Lunging Thrust, Butcher's Cut, Gut Hook |
 | `two_hand` | Heavy Swing* / Fault Stamp*, Spinning AOE Spin, Ground Breaker, Wide Sweep, Executioner |
 | `dagger` | Quick Stab* / Needle Rush*, Backstab, Knife Work |
 | `staff` | Fireball* / Splinter Bolt*, Bone Spear, Cinder Lance, Fire Ray, Grave Bloom, Ember Ward |
-| `shield` | Shield Shove* / Rim Hook*, Headbutt, Shield Charge, Ground Shield Slam, Rebuke |
-| `any` | Focus*, Dash, Energy Shield, Three Strike, Stone Skin |
+| `shield` | Shield Shove, Rim Hook, Headbutt, Shield Charge, Ground Shield Slam, Rebuke, Tidegate (all earned) |
+| `any` | Focus, Energy Shield and Stone Skin; Dash and Three Strike require melee equipment. |
 
 #### Weapon disciplines
 
@@ -888,58 +719,104 @@ Every stamina-priced skill, including wards, has **zero cooldown**. Finish the c
 | Dagger or throwing knife | Moth Stitch | Two narrow punctures in quick succession. |
 | Iron javelin | Reedwake | Step into a long, narrow thrust without throwing the weapon. |
 | Staff | Orrery Seed | The seed passes through one foe, then unfolds into a blast on its stopping hit. |
-| Shield | Tidegate | Surge forward and stagger foes in a broad arc ahead of the board. |
 
 ### The ability upgrades
 
-The pool's `ability` family is **61 rows**: the 19 old verb upgrades (throw, roll,
-guard, parry) are still pending, and 42 live weapon-family rows upgrade the
-active skills. Every live row writes a tagged key the ability runtime reads;
-`ProcEngine.stat_for(family, key)` is the one lookup, so a bow row never reaches
-a staff cast. The 42 by tag - every row's id, tier, cap and write keys is in
-[`upgrade-pool.md`](upgrade-pool.md) under *Ability weapon*:
+Ability modifiers adjust effects rather than granting techniques. Every modifier declares its supported weapon classes. Some also require a specific family or a shield. The tables in [`upgrade-pool.md`](upgrade-pool.md) describe their stacking and effects.
 
 | Tag | Upgrades |
 | --- | --- |
-| `any` | Echo Cast, Quickening, Focused Force, Light Hands, Overcharge, Chain Cast, Battle Trance |
+| `any` | Echo Cast, Focused Force, Overcharge, Chain Cast |
 | `melee` | Broad Arc, Bloodletting, Bloodstorm |
-| `sword` | Duelist's Grace, Serrated Edge, Cleaving Steel |
+| `sword` | Serrated Edge, Cleaving Steel |
 | `two_hand` | Whirling Fury, Heavy Arc, Momentum, Whirlwind Edge |
-| `dagger` | Opening Vein, Quick Hands |
+| `dagger` | Opening Vein |
 | `staff` | Arcane Focus, Heavy Robes, Spell Siphon, Piercing Hex, Ember Spread, Arcane Surge, Spellstorm |
 | `shield` | Guardian's Instinct, Bulwark, Shield Force, Shield Wall |
 | `bow` | Double Nock, Quick Draw, Piercing Points, Spiral Shot, Split Fletching, Bouncing Arrows, Homing Fletching, Magical Nock, Hunter's Focus |
 | `ranged` | Long Flight, Ricochet Rounds |
 
-Some examples: **Echo Cast** can make a Fireball cast again down the same line;
+Some examples: **Echo Cast** can queue a new, fully animated normal attack;
 **Broad Arc** lets a melee ability reach one more body; **Ricochet Rounds** makes
 a projectile fold to a second body; **Whirling Fury** can turn a two-hand hit
 into a whirlwind; **Guardian's Instinct** blocks while the shield is not raised;
 **Serrated Edge** opens a bleed; **Arcane Focus** raises spell damage;
-**Quickening** reduces the stamina spent per skill; **Spiral Shot**, **Split Fletching**,
+**Spiral Shot**, **Split Fletching**,
 **Double Nock**, **Quick Draw** and **Magical Nock** change the bow itself.
 
-The pool is **191 rows**: 30 shot, 11 hand, 61 ability, 66 perk, 23 relic.
-**160** are live, including ten Greed compacts excluded from automatic grants; the 31 pending rows are the 19 verb upgrades and the 12 mark
-rows. `scripts/roguelite/ability_index.gd` joins the two catalogs: 52 active
-skills + 61 ability upgrades = 113 categorized rows, each with a `kind`
-(`active` / `upgrade`), a `family`, and a `tags` or `verb` category.
-`AbilityIndex.find(id)` answers which kind owns an id; ids never collide. The
-Ability Book reads the active half; the chest's draft and the card read the
-upgrade half.
+For combat abilities, rank 1 rolls at 15% and pays 1× power. Each further rank adds 15% of base power and improves chance with diminishing returns. At rank 10 the roll is about 46.2% and power is 2.35×. The staff's selected starter bypasses the chance roll at every rank.
 
-A body may store both a bow row and a sword row. Each key holds the skill the
-player put on it, and the bar draws only the keys its current weapon set fits -
-a bow skill waits on its key while the sword is out and comes back with the bow.
-The family starters are drawn in the first free keys when the hands fit. Assign is
-a request like every other gear verb, so a guest's press travels to the host.
+Shortbow, Recurve (composite), Longbow and Twig Bow have 50% faster base attack
+cadence across draw, release and re-nock. Arrow velocity and crossbow timings
+are unchanged. Their unmodified full draws are approximately 0.67, 1.33, 2.0 and
+0.47 seconds respectively; normal haste and the bonus-attack rate compose on top.
 
-Bow skills never follow the bow's draw: the key is the shot, and a skill's whole
-volley leaves on the press. The animation is the bow's own release-and-recover,
-solved down the live crosshair and compressed into a quarter of a second, so the
-bow always points where the player aims instead of an authored clip's fixed
-direction. The key can be pressed while the string is drawn, held or still
-settling from a previous shot, and the unfinished draw is dropped.
+**Chance-based extra attacks are real normal attacks at exactly 5× the current
+normal attack speed, including normal haste.** They perform the whole melee
+swing, bow/crossbow draw and release, or staff cast and recovery, using live aim
+and the equipped weapon. They deal full normal damage through real arrows,
+spells and ability cues, not copied damage or ghost hits. Every bonus attack
+rolls normal abilities and all eligible on-hit effects again.
+
+Echo Cast and Chain Cast share one chance pool, rolled once per accepted
+damaging ability; Spell Siphon and Spellstorm add to that pool for staff spells.
+A success queues one normal attack, not an immediate duplicate cue. Wards and
+movement-only skills do not earn this roll. Double Nock and Hunter's Focus roll
+once per draw or bow skill. Double Tap remains bow/crossbow-only. Lucky
+Single/Pair/Triple roll on eligible direct melee and projectile contacts against
+surviving hostiles, highest tier first; the first success queues one, two or
+three attacks.
+
+**Bonus chains are unrestricted.** Bonus attacks may earn more bonus attacks,
+with no depth, generation, pending-count, total or per-root cap. They run one at
+a time on the physics clock after the preceding attack's full recovery, never
+through immediate recursive calls. Each remains 5× normal speed, never 25× or
+faster from chaining. Secondary proc and status damage is not a new attack.
+Stopping combat, menus, focus loss, gear changes, death or downing, authority or
+floor loss, and stagger cancel pending and active bonuses. Releasing the
+original held click does not release early or cancel a committed bonus bow.
+
+Authored volleys and static split-projectile patterns keep their original cues
+and damage shares. Each new attack gets its own normal split and cleave budgets;
+an odd cleave bonus is preserved in full. Slow Cut defers its usual share once
+per contact, including a bonus attack's Backstab.
+
+#### Interaction classifications
+
+Equipment compatibility and effect capability are separate requirements. A staff
+may carry a projectile upgrade without that upgrade changing its ward or beam.
+Authored delivery shapes determine capabilities; native blast radius, travel and
+poison add independent traits. New shapes require explicit classification.
+
+| Payload | Applicable ability modifiers |
+| --- | --- |
+| Melee arc, ring or wave | Damage, chance to queue a normal attack, opening-strike cleave |
+| Backstab | Damage and chance to queue a normal attack; no cleave |
+| Arrow | Damage, chance to queue a normal attack, static split, pierce, bounce, homing, spiral, flight speed |
+| Spell projectile | Damage, chance to queue a normal attack, pierce, bounce, flight speed; radius only if it already explodes |
+| Beam | Damage, chance to queue a normal attack and native width; no projectile-only modifiers |
+| Ward, movement-only action, medicine | No attack modifiers |
+
+A travelling strike has both movement and melee traits. A poisoned arrow has
+projectile and periodic traits; its direct hit and later poison remain different
+events. Family restrictions still apply: projectile capability alone does not
+make a staff eligible for bow-only Double Tap or Double Nock.
+
+| Damage event | Ordinary on-hit | Melee-only effects | Lucky follow-ups | Kill credit/effects |
+| --- | --- | --- | --- | --- |
+| Direct melee contact | Yes | Yes | Yes | Yes |
+| Direct projectile contact | Yes | No | Yes | Yes |
+| Blast or beam tick | Yes | No | No | Yes |
+| Secondary proc or status damage | No | No | No | Yes |
+
+Echo Cast repeats a real attack contact, so normal hit effects still apply. It
+does not restart attack admission or roll another recast. Secondary damage can
+finish a target and earn its kill exactly once, but cannot start another on-hit
+chain. These rules also prevent a spell that lands after a weapon swap from
+being treated as a melee strike merely because a sword is now equipped.
+
+
+
 
 A skill row may author a **venom** (`poison_dps` / `poison_seconds`): the shaft it
 looses lays that dose on the body it opens, and `warband_abilities.gd` ticks it
@@ -963,42 +840,10 @@ the weight, which is the same bargain as the double it lands when thrown. Swords
 and the blunt tier are untouched, and the dagger's own backstab is never doubled
 by the other hand's axe.
 
-The bar is **five keys**: the player assigns a skill to a key from the character
-screen's SKILLS page, and that skill fires from that key; the **family starters**
-the hands earn (each marked `*` above) fill the first free keys behind the
-assignment. The starters are laid on the body a peer is inside - in the square, in
-a run and out in the wilderness (`ability_rules.gd`; the seat dress asks
-`_peer_driven`). A body dressed without `starter_ability` - a mob, a cloned
-ranger, a caged soldier, an allied merc - has none; an allied AI body with no
-player's list behind it is instead dressed with every skill its own hands fit
-(`SeatLoadout._default_abilities`). The bare-hand Charge is the unarmed starter, so
-an empty hand still has one key. Medicine is not on this row: `Z` and `V` are the
-body's own two keys, on their own cooldowns (`WarbandBody.consume_ready`). A
-legendary upgrade, **Widened Bar**, buys the run one more key a stack, so a
-session's bar can reach ten (`AbilityRules.MAX_SLOT_COUNT`) and never more.
 
 ## Multiplayer
 
-The host owns the seed, the island, the level, the queue, the props, the rolls
-and every damage number. Guests receive `state`, `prop`, `prop_gone`, `mob`,
-`mod`, `keys`, `gold`, `sold`, `revived`, `unseal`, `hands`, `rebind`, `fx`
-and `end`; their inputs are requests (`start`, `use`, `choose`, `buy`, `rebind`,
-`swap`, `sync`). A `prop` for a chest carries its owner's draft only - a box is
-stood for one soul - and the `mod` event names which body took which row, AI
-included. `revived` goes out when the first of the level's main boxes opens;
-`unseal` when the last one does. Every player's unlocks and keys are their own
-machine's ledger.
-
-**A joining player is their own character.** The host swears a body for the name
-they joined with (`Warband.enlist_player`: the name, the pair a new game opens
-with, a place on the field outside the band's deployment cap, no gold) and its
-session seats that soul in it and nothing else. The mercenaries the Gold
-Recruiter sells stay the host's AI allies: the board is the host's desk on every
-other machine (`WarbandScreen` closes its rows on a lent warband), a guest's
-`hire` is refused, and a guest's soul never cycles into one when its own body
-dies (`PossessionController.cycle_on_death` -> `WarbandSession.may_cycle_from`).
-A character that falls is not replaced on the field; the town square is where a
-replacement is sworn (`WarbandSession._body_for_soul`).
+The host owns the levels, enemies, loot rolls, grants and attack results. Guests send input and choices; the host validates each against its owner's current kit and replicates the result. A guest plays their own character, not an extra host-controlled body. Every human gets their own floor chest and casts no second local proc roll. Unlocks and keys remain personal.
 
 **The town keeps its own.** A party may fight in the square, so the ground under
 it has a rule of its own: a body knocked down on town ground is never finished,
@@ -1009,30 +854,6 @@ up, and a party with every body on the floor in the square is not a wipe - the
 checkpoint is not reloaded under the lobby. Off the square the campaign's rule is
 unchanged: the clock kills, and the chest is the way back up on an island.
 
-**A relaunch is not a fight.** A body the save carries on its chest gets up at
-half its own pool on the next load - `Warband.wake_downed`, called by
-`load_state`, so PLAY, the campaign list, HOST GAME and the wipe's retry all
-agree. The bleed clock belongs to the fight that wrote the file, and a downed
-record is one the next world cannot even field (`spawn_mercenaries` spawns the
-living): the soul used to come back in whichever mercenary stood next on the
-roster while the warband screen still called its own name down. A body that had
-already bled out is dead, is reaped by the load, and stays dead - that is the one
-loss a relaunch does not undo.
-
-**None of that is a hireling's rule.** A body nobody's soul is inside - the
-band's man, driven by the AI - and every body a recruiter's board sold, whatever
-soul rides it, is `WarbandBody.expendable`: he lies for
-`MERCENARY_DOWNED_SECONDS` (ten) instead of the soul's thirty, wherever he fell
-and on the square's ground as much as on the island's, any second blow on him
-there finishes him, and the arena's hold does not freeze his clock. When it runs
-out he is dead for good - no chest, no level's clear, no square and no walk-in
-stands him back up, and only a revive channel inside those ten seconds picks him
-up. The roster's reap then erases the name and the desk that sells his like is the
-way to field another. Nothing he wore is dropped: a mercenary never lets go of his
-kit, so the reap books every piece back into the shared stash and dying costs the
-band the man, never the gear. A recruit's kit - sold with the body and locked to
-it - leaves the field with him instead of becoming the band's. A body a player's
-own character is inside keeps all of the paragraphs above.
 
 ## The bars over a hostile
 
@@ -1127,10 +948,20 @@ digest of every output.
 | `scripts/roguelite/roguelite_hud.gd`, `world_draft.gd`, `reward_specimen.gd` | the run HUD, shop board, world-space choice and 3D reward models |
 | `scripts/dodge_roll.gd`, `scripts/dodge_step.gd`, `scripts/running_slide.gd` | the roll, the grounded side step and the sprint slide, each taking the run's Speed keys through `WarbandBody._tune_movement` |
 | `scripts/roguelite/mob_health_bars.gd` | the thin bar and its numbers over a wounded hostile |
-| `scripts/warband/town_armory.gd`, `armory_quartermaster.gd` | the enterable building, physical selection, personal weapons and wearable transactions |
-| `scripts/roguelite/town_forge_panel.gd` | the waygate and ability book |
+| `scripts/warband/town_armory.gd`, `armory_quartermaster.gd` | the gallery and personal starting weapon and shield selections; no armor stock |
+| `scripts/roguelite/town_forge_panel.gd` | town departure panel |
 
 ## Verifying
+
+```powershell
+python tools/run_tests.py --attacks
+```
+
+The attack-only set covers catalog execution, forced repeat hits/misses,
+eligibility, damage and status interactions, authority, and bounded proc chains
+in headless physics scenes. It also includes the hostile caster and elite rites
+regressions. It does not replace rendered VFX inspection or multiplayer testing.
+
 
 ```powershell
 .runtime/godot/Godot_v4.7.2-stable_win64_console.exe --headless --path . `
@@ -1146,8 +977,8 @@ and looses at a run, a skill starts at a sprint and in the air, keeps the sprint
 under it and survives the leap taken mid-skill, and a blade comes up to throw and
 leaves the hand in the air.
 
-The regression walks a ledger from zero keys through a named unlock, a full
-level clear, the gate contracts and their one-each trials, the typed chest and
+The regression checks full zero-key Armory access and preservation of existing
+ledgers, a full level clear, the gate contracts and their one-each trials, the typed chest and
 its three promised offers, the market at 6, the shop at 9, the boss at 10 and
 its keys, the island change at 11, and the close back onto the square. It also
 holds the two contracts a run pays for: a spawned wave has no town safe ring, is

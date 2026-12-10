@@ -1,23 +1,6 @@
 class_name ReviveChannel
 extends Node
-## GHOST OF THE WARBAND: one revive channel per human peer and one for the squad.
-##
-## A downed body stands up after exactly `WarbandContracts.REVIVE_CHANNEL_SECONDS`
-## of continuous channel by the same body standing inside `REVIVE_REACH`, with
-## a clear line to the patient. Losing reach, taking damage, falling or changing bodies
-## throws the clock away and starts again at zero, so a five second save cannot
-## be assembled out of short visits.
-##
-## Two kinds of hands can open a channel. A human's are keyed by its peer id and
-## opened with `begin()`; the squad's own are keyed by `ALLY_PEER` and opened with
-## `begin_ally()`. A bot body is still refused as a *peer* - peer `0` is the
-## router's "nobody" - because a soul has to be the one holding a key, but an ally
-## is allowed to pick a body up. SquadDrive chooses when to leave the fight;
-## neither kind of rescuer gets to skip any part of the physical channel.
-##
-## The node holds only the channels: `begin()` opens one, `tick(delta)` advances
-## every open channel and reports, `progress()` reads one back for a ring or a
-## bar. Whoever owns the scene calls `tick` from its own clock.
+## A human can revive a nearby downed teammate with one uninterrupted hold.
 
 signal complete(reviver_peer: int, target)
 signal cancelled(reviver_peer: int, target, reason: String)
@@ -42,12 +25,6 @@ var bodies: Array = []
 ## that enlarges its bodies.
 var reach := Contracts.REVIVE_REACH
 
-## The channel the squad's own hands open. It sits outside the peer ids so a soul
-## can never collide with it: `0` stays "nobody inside".
-const ALLY_PEER := -1
-
-## Each channel binds both bodies at the start. Neither a peer swapping seats nor
-## a second merc arriving can inherit the time held by the first pair.
 var _channels: Dictionary = {}
 var _touch_query := PhysicsRayQueryParameters3D.new()
 
@@ -66,13 +43,6 @@ func begin(reviver_peer: int, target_actor) -> bool:
 		# Peer 0 is the router's "nobody": no body answers to it.
 		return false
 	return _begin(reviver_peer, body_of(reviver_peer), target_actor)
-
-## Open a channel for the squad's own hands: `rescuer_actor` standing over a downed
-## squadmate. A human-controlled body cannot double as the squad's hands.
-func begin_ally(rescuer_actor, target_actor) -> bool:
-	if not is_instance_valid(rescuer_actor) or int(rescuer_actor.peer_id) != 0:
-		return false
-	return _begin(ALLY_PEER, rescuer_actor, target_actor)
 
 func _begin(peer: int, actor, target) -> bool:
 	if not bodies.has(actor) or not bodies.has(target) or not can_revive(actor, target):
@@ -99,8 +69,7 @@ func tick(delta: float) -> Dictionary:
 		var reviver = channel.actor
 		var reason := _break_reason(reviver, target)
 		if reason.is_empty():
-			var owner := 0 if int(peer) == ALLY_PEER else int(peer)
-			if int(reviver.peer_id) != owner or not bodies.has(reviver) or not bodies.has(target):
+			if int(reviver.peer_id) != int(peer) or not bodies.has(reviver) or not bodies.has(target):
 				reason = REASON_REVIVER_LOST
 			elif float(reviver.health) < float(channel.health):
 				reason = REASON_HURT

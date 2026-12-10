@@ -5,13 +5,10 @@ extends Node
 ## Unlocking is a player's, not a run's: the weapons a player has opened and the
 ## keys they were bought with live here, in one file of their own
 ## (`user://roguelite_meta.json`, a sealed container - `scripts/save_file.gd` - so
-## a key count is not a number in a text file), so progression survives a wipe. The
-## *pair* is not here: what a body carries is its own worn kit, in the warband's
-## inventory. A **skill** is not here either: it is opened at game time by a run's
-## ABILITY chest and clears when the run ends (`Warband.run_skills`), so there is
-## no player-level ability ledger to write.
-## The armory fits an opened piece from ordinary inventory when available,
-## otherwise as a personal issue that never returns to the band's sale stock.
+## a key count is not a number in a text file), so progression survives a wipe.
+## Equipped gear belongs to the player's roster record. Proc ability levels belong
+## to the current run only and are never written to this ledger.
+## An unlock selects a non-transferable practice weapon or shield; field gear is never banked here.
 ##
 ## The file is versioned and read defensively: an id this build no longer has is
 ## dropped, and a newer file is left alone instead of being half-read.
@@ -26,19 +23,15 @@ const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 ## The sealed save container: AES-256 over a binary payload with an HMAC tail.
 const SaveFileScript = preload("res://scripts/save_file.gd")
 
-## v5 dropped the ability list: a skill is a run's, and a file that still carries
-## one is read for its keys and weapons only.
-const SAVE_VERSION := 5
+## Older ledgers retain their keys and unlocks; forge stamps are not transferable items.
+const SAVE_VERSION := 7
 const DEFAULT_SAVE_PATH := "user://roguelite_meta.json"
-## A fresh player has no keys and nothing but the free pieces. The first key is
-## the tenth level's boss.
+## Keys start empty. Development access is supplied by the weapon registry;
+## it never spends keys or replaces the player's durable purchased rights.
 const STARTING_KEYS := 0
 
 var keys := STARTING_KEYS
 var unlocked: Array[String] = []
-## Historical first-fitting stamps, retained across versions. These entries
-## are neither an inventory nor an entitlement to saleable gear.
-var forged: Array[String] = []
 var runs := 0
 var best_level := 0
 var lifetime_kills := 0
@@ -58,10 +51,6 @@ func _ready() -> void:
 func reset(persist: bool = true) -> void:
 	keys = STARTING_KEYS
 	unlocked.clear()
-	# A fresh ledger books the free pieces as forged: they owe the stash no copy.
-	forged.clear()
-	for id in Weapons.default_ids():
-		forged.append(str(id))
 	runs = 0
 	best_level = 0
 	lifetime_kills = 0
@@ -71,15 +60,11 @@ func reset(persist: bool = true) -> void:
 	meta_changed.emit()
 
 
-## Every weapon id this player can field: the free pieces they field from level
-## one and whatever their own keys have opened.
+## Every practice piece the player can select, free or permanently unlocked.
 func unlocked_ids() -> Array[String]:
-	var out: Array[String] = []
-	for id in Weapons.default_ids():
-		if not out.has(id):
-			out.append(id)
+	var out := Weapons.default_ids()
 	for id in unlocked:
-		if Weapons.has(id) and not out.has(id):
+		if not Weapons.armory_slot(id).is_empty() and not out.has(id):
 			out.append(id)
 	return out
 
@@ -87,22 +72,7 @@ func unlocked_ids() -> Array[String]:
 func is_unlocked(weapon_id: String) -> bool:
 	if Weapons.is_default(weapon_id):
 		return true
-	return unlocked.has(weapon_id)
-
-
-## Whether an opened piece still owes the warband its one copy. True until the
-## forge has booked it, so a sold weapon is not re-minted by the rack.
-func needs_forge(weapon_id: String) -> bool:
-	return is_unlocked(weapon_id) and not forged.has(weapon_id)
-
-
-## Book one piece as forged into the shared stash.
-func mark_forged(weapon_id: String) -> void:
-	if weapon_id.is_empty() or forged.has(weapon_id):
-		return
-	forged.append(weapon_id)
-	save_meta()
-	meta_changed.emit()
+	return unlocked.has(weapon_id) and not Weapons.armory_slot(weapon_id).is_empty()
 
 
 # --- keys and unlocks ------------------------------------------------------
@@ -138,12 +108,12 @@ func spend_keys(amount: int) -> bool:
 ## offered the dearest piece would make the first keys feel like a tax.
 func locked_ids() -> Array[String]:
 	var out: Array[String] = []
-	for id in Weapons.all_ids():
+	for id in Weapons.armory_ids():
 		if not is_unlocked(id):
 			out.append(id)
 	out.sort_custom(func(a: String, b: String) -> bool:
-		var cost_a := int(Weapons.get_weapon(a).get("unlock_cost", 3))
-		var cost_b := int(Weapons.get_weapon(b).get("unlock_cost", 3))
+		var cost_a := unlock_cost_of(a)
+		var cost_b := unlock_cost_of(b)
 		if cost_a == cost_b:
 			return a < b
 		return cost_a < cost_b)
@@ -153,12 +123,13 @@ func locked_ids() -> Array[String]:
 ## Open one named weapon for this player, at the price on its row. The rack calls
 ## this for a locked piece; there is no roll and no pool to draw from.
 func unlock_cost_of(weapon_id: String) -> int:
-	return maxi(1, int(Weapons.get_weapon(weapon_id).get("unlock_cost", 3)))
+	if Weapons.SHIELD_KEYS.has(weapon_id): return Weapons.SHIELD_KEYS[weapon_id]
+	return int(Weapons.get_weapon(weapon_id).get("unlock_cost", 0))
 
 
 func unlock_weapon(weapon_id: String) -> Dictionary:
-	if not Weapons.has(weapon_id):
-		return {"ok": false, "message": "That weapon is not in the armory."}
+	if Weapons.armory_slot(weapon_id).is_empty():
+		return {"ok": false, "message": "That piece is not in the armory."}
 	if is_unlocked(weapon_id):
 		return {"ok": false, "message": "%s is already open." % Weapons.display_name(weapon_id)}
 	var price := unlock_cost_of(weapon_id)
@@ -186,26 +157,20 @@ func refund_armory_unlock(id: String) -> bool:
 	if not unlocked.has(id) or Weapons.is_default(id):
 		return false
 	var cost := unlock_cost_of(id)
-	var was_forged := forged.has(id)
 	unlocked.erase(id)
-	forged.erase(id)
 	keys += cost
 	if not save_meta():
 		keys -= cost
 		unlocked.append(id)
-		if was_forged:
-			forged.append(id)
 		return false
 	meta_changed.emit()
 	return true
 
 
-## The admin console's grant, and nothing else's: the piece becomes this
-## player's own without a key changing hands, so the rack lists it as worn kit
-## from then on. `unlock_weapon` stays the one path a purchase spends through.
+## An admin grant opens the weapon for selection; it does not mint a physical item.
 func grant_weapon(weapon_id: String) -> Dictionary:
-	if not Weapons.has(weapon_id):
-		return {"ok": false, "message": "That weapon is not in the armory."}
+	if Weapons.armory_slot(weapon_id).is_empty():
+		return {"ok": false, "message": "That piece is not in the armory."}
 	if is_unlocked(weapon_id):
 		return {"ok": true, "id": weapon_id, "message": "%s is already open."
 			% Weapons.display_name(weapon_id)}
@@ -232,7 +197,6 @@ func save_meta() -> bool:
 		"version": SAVE_VERSION,
 		"keys": keys,
 		"unlocked": unlocked,
-		"forged": forged,
 		"runs": runs,
 		"best_level": best_level,
 		"lifetime_kills": lifetime_kills,
@@ -269,39 +233,12 @@ func load_meta() -> void:
 	if raw_unlocked is Array:
 		for entry in raw_unlocked:
 			var id := str(entry)
-			if Weapons.has(id) and not Weapons.is_default(id) and not unlocked.has(id):
+			if not Weapons.armory_slot(id).is_empty() and not unlocked.has(id):
 				unlocked.append(id)
-	# v5 has no ability list: a skill is the run's, not the player's, so a file
-	# that still carries one is read for its keys and weapons only.
-	# A v3 file also carried the rack's bound pair. It is dropped: the pair is the
-	# warband's inventory now, and a saved id here would be a second truth.
-	forged.clear()
-	var raw_forged: Variant = data.get("forged", [])
-	if raw_forged is Array:
-		for entry in raw_forged:
-			var id := str(entry)
-			if Weapons.has(id) and not forged.has(id):
-				forged.append(id)
-	_ensure_defaults()
 	meta_changed.emit() # Mounted weapon seals follow the newly read personal file.
 
 
-func _ensure_defaults() -> void:
-	var missing: Array[String] = []
-	for id in Weapons.default_ids():
-		if not Weapons.has(id):
-			missing.append(str(id))
-	if not missing.is_empty():
-		push_error("Roguelite: free weapons are missing from the registry (%s)"
-			% ", ".join(missing))
-		return
-	# Free pieces have always started with their first-fitting stamp.
-	for id in Weapons.default_ids():
-		if not forged.has(id):
-			forged.append(str(id))
-
-
 func describe() -> String:
-	return "%d key%s  ·  %d/%d weapons open  ·  best level %d" % [
+	return "%d key%s  ·  %d/%d armory pieces open  ·  best level %d" % [
 		keys, "" if keys == 1 else "s", unlocked_ids().size(),
-		Weapons.all_ids().size(), best_level]
+		Weapons.armory_ids().size(), best_level]

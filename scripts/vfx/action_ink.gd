@@ -155,13 +155,23 @@ static func prepare(parent: Node3D, rig: Node3D, id: String, runner: Node, headi
 static func consume_start(parent: Node3D, rig: Node3D, id: String) -> void:
 	prepare(parent,rig,id,null,-rig.global_basis.z)
 
+## A secondary spell has no body pose clock. Group its wind-up pages so the
+## matching release or interruption can retire just that occurrence.
+static func layer_load(parent: Node3D, rig: Node3D, id: String, heading: Vector3, aim: Vector3) -> Node3D:
+	var batch := pages(id, "load", 0)
+	if batch.is_empty() or not _near(parent, rig.global_position, DRAW_RANGE): return null
+	var carrier := Node3D.new()
+	parent.add_child(carrier)
+	_draw_pages(carrier, rig, rig, null, batch, id, "load", heading, aim, Vector3.INF, {"foot": "right"})
+	return carrier
+
 static func beat(parent: Node3D, rig: Node3D, id: String, event: String, index: int, heading: Vector3, aim := Vector3.INF, origin := Vector3.INF) -> bool:
 	var event_pages := pages(id,event,index)
 	if event_pages.is_empty(): return false
 	if not is_instance_valid(rig) or not _near(parent,rig.global_position,DRAW_RANGE): return true
 	var source := Frames.live(rig)
 	var clock := _clock(source)
-	if event not in ["load","step","brake","heel"] and clock != null: clock.release_load()
+	if event not in ["load","step","brake","heel"] and clock != null and clock.id == id: clock.release_load()
 	var left := (event in ["step","brake"] and index == 1) or (event == "brake" and id == "shield_charge") or event == "heel" or id in ["needle_rush","shield_shove","tidegate","skewer"]
 	var ctx := {"foot":"left" if left else "right"}
 	if index == 0 and event in ["arc","wave"] and id in ["crosscut","moth_stitch"] and is_instance_valid(source):

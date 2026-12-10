@@ -12,28 +12,24 @@ friend in the same town. The world is the lobby, and the portal is the game.
 
 **Windows build:** extract `dist/Blood-Champions-win64.zip` and run **Blood Champions.exe** beside its `.pck`. No Godot installation, import, or network download is needed to play the export. From source, run `Play.cmd`.
 
-**First run:** choose **Play**, walk to the blue arch by the fire, press **G**, then select **Enter the Briarwood**. The bow and hatchet are already equipped; **Tab** swaps them. Clear the first wave, claim your skill from the chest, then take a gate.
+**First run:** choose **Play**, visit the Armory to fit your weapon, then press **G** at the blue arch by the fire and select **Enter the Briarwood**. Clear the wave, claim your personal reward chest and take a gate.
 
 After three quiet seconds on the ground, your character lowers their weapon.
 Moving or attacking brings it back into play immediately; there's no draw delay.
 
-**To change gear:** walk east from the hearth, between Brann and Vey, into the Armory. A cloudy plasma field covers each weapon your personal ledger hasn’t unlocked. Press **G** at its stand to pay the listed key price and equip it; the field lifts. Open weapons cost no keys to equip.
+**To change gear:** walk east from the hearth, between Brann and Vey, into the Armory. Press **G** to fit a weapon in your main hand or a shield in your offhand. With a one-handed main weapon, **Shift+G** at any one-handed weapon stand fits it in the offhand. One personal key unlock covers either hand, even a matching pair.
 
-Either set can hold any unlocked weapon. Equipping in town replaces **the weapon in hand**, not the one in the other set. To carry a bow and a staff from the starter kit, leave the bow in Set 1, press **Tab** to raise the hatchet, then equip the staff. **Choose your weapons before leaving town:** markets and shops no longer offer replacements. Tab still switches between the two sets you brought.
+**Dual wield:** left mouse swings the main weapon; right mouse swings the offhand. Hold either or both to repeat on each weapon's own clock. **With a shield instead**, hold right mouse toward incoming arrows, thrown weapons, or spells to block them. Blocking costs stamina and needs no skill. Bows, staves, and other two-handed weapons leave no offhand free.
 
-**To dual-wield:** at a one-handed weapon stand, press **G** to equip the **main hand** or **Shift+G** to equip the **off-hand**. Mix one-handed weapons or equip the same weapon in both hands. If the raised set needs two hands, off-hand selection raises the other compatible set; if both sets need two hands, equip a one-hander first. The pair travels into the run together and **Tab** swaps the whole set.
-
-**To change your starter:** wield the weapon and walk to **Starter Rites** at the back of the Armory. Cyan and amber offer the family's default and alternate; the **amethyst DISCIPLINE** pedestal offers a technique for the weapon itself. A longbow gets Heron Flight; a crossbow gets Belfry Bolt. Press **G** to choose for free. The crowned technique goes on your bar. A fitted shield has its own three choices. Each mercenary remembers the pick for each weapon.
+At **Starter Rites**, press **G** to select a technique for the main weapon. A main-hand attack can trigger its technique; a staff always fires its chosen starter spell. Shields give no starter. Earned shield techniques roll as counters when the shield blocks a hit, not when you raise it or swing your weapon.
 
 [Watch all ten weapon disciplines in combat](media/weapon-disciplines.mp4) · [Icons and in-game effects](media/weapon-disciplines.webp) · [See a weapon unlock](media/armory-starter-rites.webp)
 
-[Compare the old and new strike footwork](media/strike-footwork.mp4) · [Head clearance during moving, rolling and dual-wielded chops](media/overhead-clearance.webp)
+[Compare strike footwork](media/strike-footwork.mp4).
 
 [Watch the rebuilt performances against the previous edition](media/ability-performances.mp4) · [Individual films and stills](media/ability-performances/) · [Chapter index and gameplay receipts](media/ability-performances.json). Each of the 52 combat skills has its own body performance, as do both medicines and the ordinary greatsword overhead. [Motion and effects briefs](tools/action_direction/briefs.json).
 
 A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing draught costs 25. Existing saves keep their balance.
-
-[Walk through the Armory, equip a greatsword, strike a dummy and see a mercenary revive the player](media/hearthstead-armory.mp4)
 
 [Bestiary, Double Jump and optional Greed ledger — live gameplay](media/bestiary-and-compacts.mp4)
 
@@ -49,7 +45,7 @@ A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing drau
 
 ```
 Hearthstead
-  ├─ Armory .............. gear, Starter Rites, ability lectern and practice dummies
+  ├─ Armory .............. gear, Starter Rites and practice dummies
   ├─ vendors ............. the band's medicine: bandages and healing draughts
   └─ Start Run Portal .... begin level 1
 
@@ -57,36 +53,38 @@ levels 1..5   fight a wave
 level  6      MARKET LEVEL - the stalls and gates are safe; Blood Spawn hunt
               around the perimeter
 levels 7..8   fight a wave
-level  9      SHOP LEVEL - a protected stall, a reward chest and the
-              travelling armorer stand together; the gates lead to the boss
+level  9      SHOP LEVEL - a protected stall and a personal reward chest;
+              claim the rewards to reveal the boss gate
 level 10      BOSS - the faction's boss, and its escort
-levels 11..20 repeat the cadence in the Cave; claim the level-20 hoard for VICTORY
+levels 11..20 repeat the cadence in the Cave; claim all level-20 rewards for VICTORY
 ```
 
-On a boss floor, defeat the **faction boss** to clear the encounter. Its remaining escort and unborn brood leave without paying extra kills. Each player's keys are banked immediately. Claim **all** the Forest boss rewards to reveal **one Cave transition portal**; claim all the Cave boss rewards to win and return to Hearthstead. There is no level 21.
+Defeat the **faction boss** to clear its floor. Its remaining escort and unborn brood leave without paying extra kills. Each player gets a hoard, and the party gets one shared Key chest. Claim **all** the Forest boss rewards to reveal **one Cave transition portal**; claim all the Cave boss rewards to win and return to Hearthstead. There is no level 21.
 
 A cleared level drops a reward chest that keeps the gate's promise: a **chest
 surface** and a **tier** were chosen at the gate, and every body takes what that
-surface pays.
+surface pays. Clearing the first stage of each biome (floors **1** and **11**) also gives each player a common **Damage chest** alongside their opening Ability reward.
 
 | Surface | What it pays |
 | --- | --- |
 | Weapons | upgrades to the weapon types your hands fit (bow, staff, sword, two-hand, dagger, shield) |
-| Damage / Health / Stamina / Speed / Luck / Critical | any upgrade that acts on that, whatever its family |
-| Ability | **a skill**: three offered from what this run has not opened, one kept for the run - and the first chest of every island is one |
+| Damage / Health / Speed / Luck / Critical | upgrades that improve that category; a drawback alone does not qualify |
+| Ability | learn a compatible automatic ability or raise one you already own for this run |
 | Attack | basic attacks: shots, swings, on-hit procs and the marks they leave |
-| Key | a key, a tier a chest, and the rack spends them |
+| Key (boss only) | three armory keys per player when anyone opens the shared chest; never a portal reward |
 | Gear | armour: a piece a tier, off a set floor the tier raises |
 
-A card surface lays out three rows a body from that surface at exactly the
-promised tier, and the body keeps one. **Every chest is stood for one soul**: a
-co-op level stands a box a player, each with that player's name on its plate and
-its own three cards, and nobody can open anybody else's. A harder gate can
+Stamina rewards require an actual stamina-cost benefit. There are currently no
+ready cards for that category, so gates do not promise Stamina chests.
+
+A card surface offers up to three eligible rows per body at exactly the promised
+category and tier, and the body keeps one. If gear or capped upgrades leave fewer
+choices, it offers fewer—not unrelated replacements. Co-op players receive their
+own named reward boxes and cannot open another player's box. The boss Key chest
+is shared. A harder gate can
 promise a **2X chest** - the same promise twice, so a party of two under a swarm
-gate walks up to four boxes. Every chest pays gold. The chest is the run's only
-growth surface: there is no separate upgrade node, and an AI squadmate takes one
-of its cards at random off the host the moment the level clears. Opening the
-first reward chest revives downed players at half health. When you open a choice chest,
+gate walks up to four boxes. Every chest pays gold. The first floor reward chest
+revives downed players at half health. When you open a choice chest,
 glowing 3D items rise from its lid. Look at one with the crosshair to read its
 name and effect, then confirm with **G**, **left click** or **pad A**. Esc/B
 leaves the box for later. Only when the party has **claimed all its floor
@@ -117,69 +115,23 @@ Hard, Fuck you) in `scripts/clone_ai.gd`, `Hard` by default, each one setting th
 swing cadence, the guard share, the reaction, the sidestep, the pace, the turn,
 the sight, the bow's lead and the weight of a landed blow - and every body from
 **Medium** up rolls one item skill of its own (a double slash, a barrage, a
-fireball) and performs it in the fight. The band's own AI allies are on the same
-table: `SquadDrive` fights on the `Hard` rung, so a hired body and a blood clone
-are one duellist in two colours. Every market and shop level also stands a
-**recruiter**: three bodies for sale - a ranged archer, a tank and a melee body,
-re-rolled per level, kit and all - bought for gold, sworn in the gear the board
-sold them and with one rolled skill. A bought body spends no place in the
-deployment cap, adds nothing to the waves' pools, cannot be re-dressed, and does
-not come back when it falls: ten seconds on its chest to be picked up, a second
-blow or the clock ending it for good, and the kit it was sold in leaving the field
-with it. **Hearthstead stands the same desk**, at level one:
-three bodies in rung-0 kit (a twig bow, makeshift steel, bark and rags), bought
-whole and locked whole, on the same card and the same one rolled skill. A town
-oath is not a run's hire, though - it takes a place on the field and goes down on
-its chest like any other name - and neither comes back once the ten seconds run
-out: the man is gone and the desk is the way to field another. A sworn body's kit
-is the band's, so it falls where he fell and is only a walk back to the corpse
-away; nothing but a better hire ever changes the kit a body was sworn in. A wipe
-or victory after the Cave's final reward returns the party to Hearthstead.
+fireball) and performs it in the fight. You play alone or alongside other humans.
+A wipe or victory after the Cave's final reward returns the party to Hearthstead.
 Each player gets a local run ledger with the floor, biome, kills, keys earned, purse and personal
 depth record. Closing it does not pause the party or pay the rewards again.
 
-A living free mercenary can now pick up a downed player, including a co-op guest. The merc must reach the body and hold the five-second rescue. A wall, a hit on the rescuer or an immediate threat interrupts it; a distant enemy no longer prevents the attempt.
-
 ## Upgrades, unlocks, keys
 
-- **Upgrades are for the run.** There are 191 rows: 150 ready for ordinary selection, ten opt-in Greed compacts, and 31 unfinished designs excluded from play. A **Luck** card can earn follow-up strikes or personal upgrade drops; **Rich Ground** adds safe relic sites to future combat floors. Markets and shops show both sides of a compact before you pay. [Full terms and stacking](docs/upgrade-pool.md).
-- **Weapon unlocks belong to the player.** The Armory displays locked weapons as well as open ones. Its label shows the key price before you select a locked piece. Pay once: the unlock survives a wipe, a reload, and a fresh band. Selecting an open weapon equips it without another key payment. The war bow, makeshift hatchet, ember staff and ironwood shiv start open.
-  Armor and offhands have their own plinths; the band can buy an unowned wearable with gold. Supplies use the medicine economy; a trophy is a specimen, not an equippable weapon. Medicine is **Z** (bandage) or **V** (draught). **What the body wears is what the run carries.** The portal takes both weapon sets and the body's armor. Nothing is invented: a
-  weapon sitting in the stash that the player never wears is never carried.
-- **The stash is a run's bag, not a town hoard.** The square hands over no
-  spares and no counter fills one, so a fresh warband's collective stash is
-  empty: it holds only what a body picked up off the ground during play - a
-  dropped blade, a corpse's kit. The character screen (`I`) is four pages over
-  one body: **GEAR** is the portrait, the seven worn slots and the body's own
-  numbers (with the band's medicine counted beside them) - clicking a slot lists
-  the pieces the warband owns for it and puts one on, never taking one off, and a
-  right-click's menu is where a piece is sold; **INVENTORY** is the stash as a
-  grid of the game's own rendered item icons, with a hover card that says what a
-  piece is; **SKILLS** is the bar and the book; **UPGRADES** is the whole upgrade
-  pool, family by family, with what every row does and what the run has taken of
-  it. Seven worn slots carry the kit:
-  head, chest, hands, legs, feet, main hand and off hand. There is no neck and no
-  ring - accessories are the run's upgrades, so nothing worn has to be managed in
-  a slot the fight never reads.
-- **Bosses and Key chests pay keys; weapon unlocks spend them.** An
-  elite pays gold. Each of the two bosses pays three keys, banked immediately
-  and kept through a wipe or victory.
-- **Abilities are found in chests, and they are the run's.** An **ABILITY chest**
-  offers up to three combat skills and the soul keeps one **for the length of the
-  run**: it is a rare promise on the gates, and **the first chest of every
-  island is one** while usable skills remain. Every offer works with at least one of that player's two carried weapon sets, including its offhand, on every floor. A short eligible pool gives fewer choices, never an unusable filler. Once the party has no usable skills left to find, future gates offer other rewards. Nothing about a skill is written to a player file; the
-  set clears when the run ends, so the ABILITY BOOK lists what *this run*
-  has opened and toggles it on and off a body whose hands fit one of its
-  weapon-family tags; the bar shows the rows the weapon in hand can use.
-  A compass marks chests you can claim. Press **G** at the chest, aim the
-  crosshair at an offer, then press and release **G**, **left click** or **pad A**
-  on that offer to take it. **Esc** or **pad B** leaves it unspent.
-  The **52 active skills** include eight original starters, six family alternatives,
-  ten weapon disciplines and 28 skills found in chests. Medicines are separate. The
-  **42 live ability upgrades** are separate run cards. The 19 unfinished verb
-  rows cannot be drafted or bought; the ability family pays live cards from a cache, the stall and the hoard.
-  `scripts/roguelite/ability_index.gd` joins both catalogs under one
-  `kind`/`category` lookup.
+- **Upgrades are for the run.** A Luck card can earn follow-up strikes or personal upgrade drops; Rich Ground adds safe relic sites to future combat floors. Markets and shops show both sides of an optional Greed compact before you pay. [Full terms and stacking](docs/upgrade-pool.md).
+- **The development Armory starts fully unlocked.** Every weapon and shield is available to new and existing players, including co-op guests, without keys or admin commands. Select a practice piece at its stand; existing keys and purchased rights are preserved.
+- **Armory issues are not loot.** Your selected weapons or weapon and shield go into the run. Worn and carried field loot is cleared on returning to town; your practice selections, keys and unlocks are kept. Armor and utility offhands still come from the field. Medicine is **Z** (bandage) or **V** (draught).
+- **Press `I` for your inventory.** **Damage Mods** improve your hits. **Abilities** are techniques, spells, and extra attacks. **Upgrades** cover speed, defense, health, and other bonuses. **Gear** shows what you wear and what you carry. The selected item's full description and available actions are on the right.
+  Picking up a weapon or earning armor never puts it on. Select the carried piece, then **Equip** or **Replace**. Replaced owned gear returns to your pack. **Drop** leaves one transferable item or rank on the ground for another player to collect. Armory issues, the free starter rank and bound Greed rewards cannot be traded this way.
+- **Boss Key chests still bank keys.** Each of the two bosses leaves three keys per player, kept through a wipe or victory. The development build does not charge keys for Armory access. Elites pay gold, not keys.
+- **Abilities are run rewards.** An Ability chest offers up to three choices that fit your current weapon class and gear, including explicitly universal abilities. Choose a new ability or rank up an existing one. At its rank cap it is no longer offered. A short eligible pool stays short. Shops, upgrades and welded modifiers also respect your equipped kit.
+- **Techniques trigger in combat.** Each committed main-hand swing or shot can trigger a weapon technique. Each successful shield block can trigger a learned shield counter. At most one technique wins each roll: highest rank first, then catalog order. A staff always casts its starter; other successful spells fire alongside it. The HUD and inventory show current chance and power. Run ranks reset in town.
+  For example, a rank-1 technique has a 15% roll and 1× power. Rank 10 caps it at about 46.2% and 2.35× power. A staff's selected starter remains guaranteed.
+- At a chest, aim at an offer and confirm with **G**, **left click** or **pad A**. **Esc** or **pad B** leaves it unspent.
 - **Arrows are unlimited.** There is no quiver to buy, count or empty; a bow is
   never refused.
   Arrow skills leave short streaks along the actual shafts’ paths, including
@@ -193,8 +145,7 @@ A living free mercenary can now pick up a downed player, including a co-op guest
   face; a held Fire Ray stops there too. A pierce makes a short chip rather
   than sounding like another explosion.
   [Watch and hear the four projectile spells](media/staff-casts.mp4).
-  Left-click melee uses the shaft itself: a swing past the target at the wrong
-  height misses, and hitting a wall draws the staff back without a sword shove.
+  Staff attacks cast spells even at close range.
 - **Every skill is drawn twice.** Each of the 52 combat skills and both medicines
   has its own icon in `assets/ui/abilities/` and a visible cue in the world. Cinder Lance draws molten
   glass into a single point; Grave Bloom opens a waxy trumpet on the struck
@@ -249,9 +200,7 @@ The Forest fields watchers, the Cave fields demons, and an optional Blood Pit
 combat detour fields clones without changing biome progression. The budget
 grows with the biome and local stage; co-op scales it by +50%
 for every player past the first. Every hostile's health is multiplied by the
-number of human players in the run - two players, whether two guests or a host
-and a guest, meet waves with twice the pool - and a body the AI drives, hired
-merc or recruiter recruit, adds no pool to the island.
+number of human players in the run: a host and a guest face enemies with twice the solo health pool.
 
 A level's bodies arrive one at a time: the first after five seconds, then 4.5,
 four, 3.5, three, 2.5, two, 1.6, 1.1 and 0.5 - slow at the front, quicker at the
@@ -277,24 +226,16 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | `V` | healing potion |
 | `Space` | jump; press again in midair for a second jump. Hold a `WASD` direction to launch that way, or release the movement keys to jump straight up. Landing restores your air jumps. |
 | `Shift` + `Space` | roll on the ground; in midair, use an available air jump instead. |
-| Left click | attack (bow draw / melee swing / off-hand swing when dual-wielding); hold to keep firing the automatic crossbow |
-| Shift + left click | rising return with a one-handed melee weapon, hewing cut with a two-hander; staff and dual-wield keep their normal controls |
-| `1`..`5` | the five skill keys (`6`..`0` while a run's upgrade has bought more) |
-| Right click | guard, main-hand swing when dual-wielding, or quick-loot the ground |
-| `TAB` | swap between your two weapon sets, in town or on a run |
+| Hold left click | repeat melee swings, ranged shots or the staff's starter spell at the weapon's normal cadence. Bows and windlass crossbows auto-release at 100% draw; let go earlier for a partial shot. The automatic crossbow cancels an incomplete feed when released. |
+| Shift + hold left click | the shortsword keeps alternating right and left cuts, even while sprinting. Other single-wielded one-handed blades use rising returns; two-handed melee weapons use hewing cuts. |
+| Right click | guard or quick-loot the ground |
 | `T` | throw the melee piece (throwing weapons have charges) |
-| `G` | interact: select an Armory pedestal, read the lectern, use a gate, chest or shop |
-| `Shift` + `G` | equip a one-handed Armory weapon in the off-hand for dual-wielding |
-| `K` | loot a corpse or a drop |
-| `I` | the character screen: GEAR, INVENTORY, SKILLS and UPGRADES |
-| `O` | warband screen |
+| `G` | interact: select an Armory pedestal or use a gate, chest or shop |
+| `K` | collect the selected piece into your personal pack |
+| `I` | inspect, equip, replace or drop items from your inventory |
 | `ESC` | close the open window, then the menu |
 | `F9` | admin console. In **Bestiary**, search a creature, choose a living player's body, supported rank and count, then **Spawn Practice Threats**. Only the host can spawn or dismiss. |
 | `F12` | performance overlay |
-
-Staff spells and wards can be cast on the move. Keep sprinting, jump, roll, slide, or sidestep during the wind-up; you can also cast while guarding or swinging. Bolts leave the staff toward the reticle, and Fire Ray follows it as you move.
-
-Only one hotbar skill can run at a time. Skills that spend stamina have no cooldown: once the skill finishes, you can use it again if you can pay for it. Bandages and healing potions keep their own timers.
 
 Crouch during a sprint to slide. A slope changes the distance, not the slide's
 duration: uphill costs momentum, and downhill carries it farther. A wall or an
@@ -340,10 +281,9 @@ someone working - is launched with `Play.cmd -- --no-mouse-capture` (or
 
 One player hosts; friends join the host's world and spawn in the same town. The
 host owns the seed, the levels, the mobs and the reward rolls; guests send
-requests (`start`, `use`, `choose`, `buy`, `rebind`, `swap`) and receive state,
-props, mobs and flashes over the existing ENet session. Each player's unlocks
-and keys are their own ledger on their own machine - a player who has never
-fought a boss fields the four free pieces.
+actions and receive the host's resulting movement, attacks, rewards and equipment.
+Every player has the full practice Armory from the start in this development
+build. Personal keys, purchased rights and chosen starter techniques remain separate.
 
 Use the **same game build** on the host and every guest. Guest movement takes
 effect locally without waiting for the host. Each input packet names the body
@@ -352,14 +292,7 @@ loss does not erase a turn or a stop. The host steps one input per physics tick
 and confirms the resulting position. In cover or while downed, the guest still
 steers each tick but sees the host's movement instead of predicting its own.
 
-**A joining player brings their own character.** The host swears a body for the
-name they joined with - the pair a new game opens with, a place on the field
-whatever the band's cap says - and seats their soul in that and nothing else. The
-mercenaries the **Gold Recruiter** sells are the host's alone: the board is the
-host's desk on every other machine, and no clue or free body ever walks a guest
-into one. A guest who has played this campaign before is given back the character
-they left; a character that falls is not replaced on the field, and the town
-square is where a replacement is sworn.
+**One human, one character.** Playing alone fields just your character. When a friend joins, the host creates or restores that player's character; neither player can drive the other's body or claim their chest.
 
 The run is host-authoritative: the host's press takes the gate. The town is the
 lobby and a party may fight in it, so the square keeps its own: a body knocked
@@ -368,14 +301,6 @@ the clock runs out - or after the other soul's five seconds - for host and guest
 alike. On the island a downed body waits for the level's chest, and a soul whose
 character has fallen watches the party until the run is over.
 
-**A hireling gets none of that.** A body nobody's soul is inside - the band's AI
-ally - lies for ten seconds wherever it fell, the square included, and any second
-blow on it there finishes it. When the ten seconds run out it is dead for good:
-no chest, no clear and no square stands it back up, the roster reaps the name, and
-the desk is the way to field another. Nothing he wore hits the ground: a
-mercenary's kit goes back into the shared stash when he dies, so the loss is the
-man. A bought recruit's kit stays his and leaves the field with him.
-
 ## Verifying
 
 ```powershell
@@ -383,9 +308,21 @@ man. A bought recruit's kit stays his and leaves the field with him.
   --script tests/roguelite_regression.gd
 ```
 
-`tests/roguelite_regression.gd` covers the player ledger (no keys, free pieces
-only, a named unlock and its price), the armory, the stacking curves, the town's
-two run fixtures, a full level clear, the chest's revive, the upgrade draft, the
+Run the headless attack matrix separately from campaign progression:
+
+```powershell
+python tools/run_tests.py --attacks
+```
+
+This exercises the ability catalog through real combat, projectile collision and
+damage paths, plus repeat-proc eligibility, interactions and recursion guards.
+Random branches use deterministic seeds and attacks use simulated clocks.
+Failures name the ability or interaction; rerun one regression with `--only NAME`.
+
+
+`tests/roguelite_regression.gd` covers the player ledger (zero-key access to every
+practice piece, existing purchased rights and key preservation), the armory,
+the stacking curves, the town's two run fixtures, a full level clear, the chest's revive, the upgrade draft, the
 per-soul chest and its owner, the gate contracts and their trials, the typed
 chest and its three offers, the 2X promise under one player and under two, the
 market at 6, the full shop at 9, the Forest boss and its Cave transition, and
@@ -416,7 +353,7 @@ python tools/cast_hitch.py --skills fireball fire_ray piercing_shot quick_cut
 ```
 
 Each skill gets a fresh process and disposable saves. The replay presses **Play** on the
-first title draw, seats the host, and measures a real numbered cast into a live body at
+first title draw, seats the host, and measures a real weapon attack into a live body at
 60 Hz, from the frame before the press through a second after the last hit or recovery.
 It repeats when the skill is ready. A missed hit, missing cue, or **any** cast frame over
 25 ms fails. `--baseline PATH` compares an imported project or PCK with the same driver;

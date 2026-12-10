@@ -48,6 +48,7 @@ func fighter(parent: Node3D, index: int, position_at: Vector3):
 	actor.authoritative = true
 	parent.add_child(actor)
 	actor.configure(index + 1, "Regression", position_at)
+	actor.ability.roll_sample = func(): return 1.0
 	actor.set_process(false)
 	actor.rig.set_process(false)
 	actor.rig.set_physics_process(false)
@@ -175,12 +176,12 @@ func run() -> void:
 		var cancelled_samples := sweep_count
 		advance(3.0)
 		check(victim.health == 100.0 and sweep_count == cancelled_samples, "Explicit cancellation stops all later blade damage and samples")
-		check(start_swing(), "A swing starts before a weapon swap")
+		check(start_swing(), "A swing starts before replacing equipment")
 		advance(first_contact_time * 0.5)
 		attacker.rig.set_weapon("bow")
 		check(attacker.combat.can_draw(), "Unfinished sword recovery never creates a bow cooldown")
 		attacker.rig.set_weapon("sword")
-		check(not attacker.combat.begin_melee(), "A weapon swap cannot bypass independent sword recovery")
+		check(not attacker.combat.begin_melee(), "Re-equipping during recovery cannot restart the attack")
 		attacker.rig.set_weapon("bow")
 		cancelled_samples = sweep_count
 		advance(3.0)
@@ -202,9 +203,7 @@ func run() -> void:
 		advance(3.0)
 		check(victim.health == 100.0 and sweep_count == cancelled_samples, "Rolling cancels the swing and cannot emit damaging blade samples")
 		attacker.rig.set_roll(-1.0, Vector3.RIGHT)
-		# The feet never take the blade: a leap or a committed roll leaves a cut
-		# that is already in the air alone (`Combat.stop_for_airborne`,
-		# `Combat.stop(true)`), so the swing keeps its clock and its contact.
+		# Starting a roll or leap does not interrupt a cut already in flight.
 		advance(6.0)
 		victim.health = 100.0
 		check(start_swing() and attacker.rig._right_melee_time < 0.1,
@@ -221,7 +220,7 @@ func run() -> void:
 			"A swing starts fresh before a committed roll")
 		advance(first_contact_time * 0.5)
 		var before_roll := sweep_count
-		attacker.combat.stop(true)
+		attacker.combat.stop_for_action(true)
 		attacker.rig.set_roll(0.2, Vector3.RIGHT)
 		advance(first_contact_time * 2.0)
 		attacker.rig.set_roll(-1.0, Vector3.RIGHT)

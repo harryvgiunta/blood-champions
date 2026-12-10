@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Archer = preload("res://scripts/archer.gd")
+const Kit = preload("res://scripts/player_state.gd")
 var support_skin := preload("res://tests/melee_skin_samples.gd").new()
 var failures := 0
 var checks := 0
@@ -80,8 +81,8 @@ func check_diagonal(rig: Node3D, size: int, variant: String, hand: String = "rig
 	rig.set_weapon("sword")
 	rig.set_sword(size)
 	if hand == "left":
-		rig.set_off_weapon("dagger" if dagger else "sword",size,true)
-		rig.set_weapon("dual")
+		var blade: String = ["sword_short", "sword_arming"][size]
+		rig.apply_loadout(Kit.build_enemy_loadout(blade,"dagger_iron" if dagger else blade,{}))
 	elif dagger:
 		rig.set_weapon("dagger")
 	rig.set_locomotion(Vector3.ZERO,true)
@@ -262,126 +263,10 @@ func check_diagonal(rig: Node3D, size: int, variant: String, hand: String = "rig
 	check(rig.phase == "READY","The diagonal cut and both hands recover to ready")
 	return entry.distance_to(exit)
 
-func check_staff_diagonal(rig: Node3D) -> void:
-	rig.set_weapon("sword")
-	rig.set_staff(0,true)
-	rig.set_locomotion(Vector3.ZERO,true)
-	rig.advance_animation(0.5)
-	var idle_base: Vector3 = rig.get_blade_base("right")
-	var idle_tip: Vector3 = rig.get_blade_tip("right")
-	var idle_center := (idle_base+idle_tip)*0.5
-	var idle_right: Vector3 = rig.get_joint_positions().right_wrist
-	check(idle_right.distance_to(idle_center)<0.35,"The staff grip sits around the shaft middle, not at one end")
-	var forward: Vector3 = -rig.global_basis.z
-	forward.y = 0.0
-	forward = forward.normalized()
-	for variant in ["diagonal_right","diagonal_left"]:
-		rig.set_staff(0,true)
-		check(rig.begin_melee("right",variant),"The staff starts its %s cut" % variant)
-		var window: Vector2 = rig._melee_window("right")
-		var max_center := 0.0
-		var max_axis := 0.0
-		var min_separation := INF
-		var max_separation := 0.0
-		var both_ends := false
-		var elapsed := 0.0
-		var lead_end := Vector3.ZERO
-		var butt_end := Vector3.ZERO
-		var grip_end := Vector3.ZERO
-		while elapsed < rig.melee_seconds("right")+0.05:
-			rig.advance_animation(1.0/120.0)
-			elapsed += 1.0/120.0
-			if not rig.has_melee("right"):
-				break
-			var joints: Dictionary = rig.get_joint_positions()
-			var base: Vector3 = rig.get_blade_base("right")
-			var tip: Vector3 = rig.get_blade_tip("right")
-			var axis := (tip-base).normalized()
-			var right: Vector3 = joints.right_wrist
-			var left: Vector3 = joints.left_wrist
-			max_center = maxf(max_center,right.distance_to((base+tip)*0.5))
-			if elapsed >= window.x:
-				both_ends = both_ends or (base-right).dot(axis)*(tip-right).dot(axis)<0.0
-			if elapsed >= window.x and elapsed <= window.y:
-				max_axis = maxf(max_axis,(left-base).cross(axis).length())
-				var separation := left.distance_to(right)
-				min_separation = minf(min_separation,separation)
-				max_separation = maxf(max_separation,separation)
-				lead_end = tip
-				butt_end = base
-				grip_end = right
-		check(max_center<0.35,"The %s staff swing keeps the right hand at the shaft middle" % variant)
-		check(max_axis<0.12,"The %s staff swing keeps the support hand on the shaft (%.3f)" % [variant,max_axis])
-		check(min_separation>0.20 and max_separation<0.45,"The %s staff hands stay spaced around the middle" % variant)
-		check(both_ends,"The %s staff extends on both sides of the grip" % variant)
-		# A middle-gripped staff counterweights: the leading end finishes ahead
-		# and low while the rear end swings up and behind the hands. A hilt at
-		# one end of the weapon cannot produce that shape.
-		check((lead_end-grip_end).dot(forward)>0.20,"The %s staff leads the strike with its far end (%.2f)" % [variant,(lead_end-grip_end).dot(forward)])
-		check((butt_end-grip_end).dot(forward)<0.05,"The %s staff rear end counterweights behind the hands (%.2f)" % [variant,(butt_end-grip_end).dot(forward)])
-		check(butt_end.y>grip_end.y,"The %s staff rear end rides above the grip at the follow-through (%.2f/%.2f)" % [variant,butt_end.y,grip_end.y])
-		check(rig.phase=="READY","The %s staff cut recovers to ready" % variant)
-	rig.set_staff(0,false)
-
-func check_staff_precision(rig: Node3D) -> void:
-	rig.set_weapon("sword")
-	rig.set_staff(0,true)
-	rig.set_locomotion(Vector3.ZERO,true)
-	for variant in ["overhead","stab"]:
-		rig.advance_animation(2.4)
-		rig.set_staff(0,true)
-		check(rig.begin_melee("right",variant),"The staff starts its %s precision attack" % variant)
-		var lowest := INF
-		var duration: float = rig.melee_seconds("right")
-		var elapsed := 0.0
-		while elapsed < duration:
-			rig.advance_animation(1.0/120.0)
-			elapsed += 1.0/120.0
-			var base: Vector3 = rig.get_blade_base("right")
-			var tip: Vector3 = rig.get_blade_tip("right")
-			lowest = minf(lowest,minf(base.y,tip.y))
-		check(lowest>(0.0 if variant=="overhead" else 0.5),"The staff %s keeps both shaft ends clear of the floor (lowest %.3f)" % [variant,lowest])
-		check(rig.phase=="READY","The staff %s recovers to ready" % variant)
-
-func check_staff_downward_thrust(rig: Node3D) -> void:
-	var floor_y := 2.0
-	rig.set_ground_sampler(func(_point: Vector3) -> float: return floor_y)
-	rig.set_weapon("sword")
-	rig.set_staff(0,true)
-	for grounded in [true,false]:
-		rig.position.y = floor_y if grounded else floor_y+4.0
-		rig.set_locomotion(Vector3.ZERO,grounded)
-		rig.aim_at(rig.global_position+Vector3(0,-3.5,-1.5))
-		rig.advance_animation(0.5)
-		check(rig.begin_melee("right","stab"),"The staff can thrust down from the ground or in the air")
-		var window: Vector2 = rig._melee_window("right")
-		rig.advance_animation(window.x)
-		var deepest_below_feet := -INF
-		for sample in 5:
-			if sample > 0:
-				rig.advance_animation((window.y-window.x)/4.0)
-			var tip: Vector3 = rig.get_blade_tip("right")
-			var base: Vector3 = rig.get_blade_base("right")
-			check(minf(tip.y,base.y) >= floor_y+0.079,"The downward staff clears the floor during the active thrust")
-			if not grounded:
-				var joints: Dictionary = rig.get_joint_positions()
-				deepest_below_feet = maxf(deepest_below_feet,minf(joints.left_foot.y,joints.right_foot.y)-tip.y)
-				var heel := rig.get_blade_base("right") as Vector3
-				var rear := rig.active_staff.to_local(rig.string_hand.global_position) as Vector3
-				check(Vector2(rear.x,rear.y).length()<0.035 and rear.z < -0.09 and heel.distance_to(rig.string_hand.global_position)<0.22,
-					"The airborne thrust drives from the actual heel, not a sword grip outside the mesh")
-		if not grounded:
-			check(deepest_below_feet>0.05,"The airborne staff strikes below both soles (%.3f m)" % deepest_below_feet)
-		rig.advance_animation(rig.melee_seconds("right"))
-	rig.set_staff(0,false)
-	rig.set_ground_sampler(Callable())
-	rig.position.y = 0.0
-
 func check_scaled_diagonal(rig: Node3D, height: float) -> void:
 	rig.set_locomotion(Vector3.ZERO,true)
 	rig.aim_at(rig.global_position+Vector3(0,1.2,-10))
-	rig.set_weapon("sword")
-	rig.set_sword(0)
+	rig.apply_loadout(Kit.build_loadout("sword_short", "", {}))
 	rig.set_body_height(height)
 	rig.advance_animation(0.5)
 	var length_world := float(Archer.SWORD_DATA[0].length)*height
@@ -402,8 +287,7 @@ func check_technique(rig: Archer, replica: Archer, size: int, height: float) -> 
 	var hew := size == 2
 	var variant := "hewing_cut" if hew else "rising_return"
 	for body in [rig,replica]:
-		body.set_weapon("sword")
-		body.set_sword(size)
+		body.apply_loadout(Kit.build_loadout("sword_great" if hew else "sword_makeshift", "", {}))
 		body.set_body_height(height)
 		body.set_locomotion(Vector3.ZERO,true)
 		body.aim_at(Vector3(0,1.2,-10))
@@ -595,10 +479,7 @@ func check_guard(rig: Node3D, size: int) -> void:
 ## pointed both blades down the legs and drove the off hand's tip through the
 ## floor.
 func check_run_carry(rig: Node3D) -> void:
-	rig.set_weapon("sword")
-	rig.set_sword(1)
-	rig.set_off_weapon("sword",1,true)
-	rig.set_weapon("dual")
+	rig.apply_loadout(Kit.build_enemy_loadout("sword_arming","sword_arming",{}))
 	var speed := Vector3(0,0,-6.4)
 	rig.set_locomotion(speed,true)
 	rig.advance_animation(0.4)
@@ -672,8 +553,6 @@ func run() -> void:
 	check_diagonal(rig,1,"diagonal_right")
 	rig.position.y = 0.0
 	rig.aim_at(Vector3(0,1.2,-10))
-	check_staff_diagonal(rig)
-	check_staff_precision(rig)
 	for weapon in ["bow","sword"]:
 		rig.set_weapon(weapon)
 		rig.set_locomotion(Vector3(0,0,-8.5),false)
@@ -691,7 +570,6 @@ func run() -> void:
 	check_guard(rig,2)
 	check_guard(rig,4)
 	check_run_carry(rig)
-	check_staff_downward_thrust(rig)
 	var replica := Archer.new()
 	holder.add_child(replica)
 	replica.set_physics_process(false)

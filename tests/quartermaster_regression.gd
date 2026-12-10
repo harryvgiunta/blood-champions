@@ -5,7 +5,6 @@ extends SceneTree
 ## come off the Weapon Rack's unlocks and out of a run's chests.
 
 const State = preload("res://scripts/player_state.gd")
-const Contracts = preload("res://scripts/warband/warband_contracts.gd")
 
 const TEST_SAVE := "user://quartermaster_state.json"
 const WARBAND_SAVE := "user://quartermaster_warband.json"
@@ -40,18 +39,13 @@ func run() -> void:
 	warband.save_path = WARBAND_SAVE
 	warband.reset_state()
 	state.credits = 1000
-	for index in 4:
-		var merc_id: int = warband.add_mercenary("Merc %d" % index)
-		# The second body is the band's bowman, so a bow bought at the desk has an
-		# owner: a blade's body never takes one (`Contracts.disposition_refuses_gear`).
-		if index == 1:
-			warband.set_disposition(merc_id, Contracts.DISPOSITION_BOW)
 
 	game = load("res://scenes/town_hub.tscn").instantiate()
 	root.add_child(game)
 	await create_timer(0.6).timeout
 
 	var desk: Vector3 = game.quartermaster_desk.global_position
+	game.controller.body_for_peer(1).global_position = desk
 	check(game.service_at(desk) == "quartermaster", "the desk resolves as the quartermaster")
 	check(game.interact_at(1, desk) == "quartermaster", "G opens the quartermaster")
 	check(game.quartermaster.is_open(), "the shop is open")
@@ -95,10 +89,8 @@ func run() -> void:
 		"exactly the price is spent (%d)" % state.credits)
 	check(warband.supply_count("bandage") == bandages_before + 1,
 		"one bandage lands in the band's pack")
-	check(warband.stash.pooled_count("bandage_linen") == 0,
-		"medicine is a count, not a stash row")
-	check(warband.stash.pooled_total() == 0,
-		"and the shared stash is still empty in the town")
+	check(not warband.pack_of(game.controller.player_for_peer(1)).owns("bandage_linen"),
+		"shared medicine does not also mint a personal item")
 	check(game.quartermaster.is_open(), "buying keeps the shop open")
 	check(game.quartermaster.status_text().contains("Bandage"),
 		"the keeper says what was bought")

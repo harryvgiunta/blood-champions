@@ -11,8 +11,7 @@ signal overhead_landed
 # the HUD, the crawl and the revive channel never have to poll for it.
 signal downed_started(slot: int)
 signal downed_ended(slot: int)
-## A hostile is about to land a blow or a shaft on this body (`note_attacker`). The
-## squad listens: its party mode decides whether that is a fight the band answers.
+## Receipts for a confirmed hostile contact (including an intercepted blow).
 signal struck_by(attacker: Node3D)
 ## A held guard came down because the pool behind it ran out. A stopped blow never
 ## emits this - it spends the pool and leaves the arm up - so this is the one
@@ -22,6 +21,7 @@ signal struck_by(attacker: Node3D)
 signal guard_broken(slot: int)
 
 const Archer = preload("res://scripts/archer.gd")
+const SeatLoadout = preload("res://scripts/seat_loadout.gd")
 const Combat = preload("res://scripts/combat.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const HitFeedback = preload("res://scripts/vfx/hit_feedback.gd")
@@ -99,6 +99,7 @@ var alive := true
 var roguelite = null:
 	set(value):
 		if value != roguelite:
+			if is_instance_valid(ability): ability.cancel()
 			roguelite = value
 			_reset_flight()
 ## True once a run's Speed kit has been written into this body's roll, step and
@@ -108,18 +109,6 @@ var _movement_tuned := false
 ## finished, because the run wakes it when the island is cleared. The flag is the
 ## body's own so the snapshot and the downed clock need no knowledge of the mode.
 var roguelite_hold_downed := false
-## True for one of the band's hirelings: a body nobody's soul is inside, and every
-## body the recruiter's board sold - a bought recruit is the board's whatever soul
-## rides him, and his kit was sold with him. His fall is the band's loss, so it is
-## read as one: he lies for `WarbandContracts.MERCENARY_DOWNED_SECONDS` rather than
-## the soul's thirty, the arena's hold and the town's square do not keep him on the
-## ground, and any blow that lands on him there finishes him. Nothing stands him up
-## when the clock runs out - no clear, no chest, no square - and the roster's
-## ordinary reap erases the name, which is the whole of the permanence. Only a
-## revive channel inside the ten seconds picks him up.
-## `WorldScene` sets it on the frame a body goes down, from the record and the soul
-## router, so a body a human is inside keeps the campaign's own and longer rule.
-var expendable := false
 ## The admin console's god switch (`F9`). It is a debug door, never a run rule:
 ## a body the console has marked takes no blow at all - no downing, no bleed, no
 ## bounds price - on the square and on the island alike, because the switch is
@@ -205,6 +194,7 @@ var ward_absorb := 0.5
 var ward_stamina_scale := 2.0
 const WARD_IDS := ["energy_shield", "focus", "stone_skin", "ember_ward"]
 var _ward_style := 0
+var _ward_lives := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _exhausted := false
 var consume_kind := ""
 var _consume_elapsed := 0.0
@@ -246,7 +236,7 @@ var _input_queue: Array = []
 var _frame_consumed := false
 ## True once a peer's numbered frames drive this body. Only then does a tick
 ## with no frame hold the pose: a body this scene drives itself (the host's own
-## body, a squad body, a fixture) has no frame stream and simulates every tick.
+## body or a fixture) has no frame stream and simulates every tick.
 var frame_driven := false
 var ack_seq := -1
 var ack_position := Vector3.ZERO
@@ -278,6 +268,8 @@ var _last_running := false
 const BLOCK_PRESS_BUFFER := 0.75
 var _block_request := Vector3.ZERO
 var _block_request_left := 0.0
+## Only a held guard resumes after a counter. Releasing it clears the direction.
+var _counter_guard := Vector3.ZERO
 ## A predicted body's own translation only matches the host within this
 ## tolerance; anything above it is replayed from the authoritative state. A
 ## standing body still lands within half a walking frame, so the floor absorbs
@@ -336,6 +328,8 @@ func _ready() -> void:
 	add_child(cover)
 	cover.setup(self,collider)
 	rig = Archer.new()
+	rig.player_hands = true
+	rig.off_weapon_active = false
 	rig.appearance = appearance
 	add_child(rig)
 	_floor_query.collision_mask = 1
@@ -357,6 +351,8 @@ func _ready() -> void:
 	ability = AbilityRunner.new()
 	add_child(ability)
 	ability.setup(self,rig,combat,WALK_SPEED)
+	ability.finished.connect(_finish_counter_guard)
+	combat.weapon_attack = resolve_weapon_attack
 	# A wire kit (or a mid-match paperdoll change) lands on the rig; the body
 	# follows it into its maxima and its stagger resistance.
 	rig.loadout_changed.connect(_sync_trinket_limits)
@@ -461,6 +457,7 @@ func revive() -> void:
 	weapon_blood = 0.0
 	stamina = max_stamina
 	ward_seconds = 0.0
+	_ward_lives.fill(0.0)
 	rig.set_ward(false)
 	_exhausted = false
 	ability.reset()
@@ -473,7 +470,6 @@ func revive() -> void:
 	downed = false
 	downed_seconds = 0.0
 	downed_by = -1
-	expendable = false
 	# The rig stands up and stops bleeding here exactly as it does on a revive.
 	_clear_downed_state()
 	combat.stop()
@@ -497,6 +493,21 @@ func revive() -> void:
 	combat.aim_point = Vector3(0,1.2,0)
 	_restore_body_collision()
 	rig.visible = true
+
+## Restore roster state after configure(), without replaying a fall, wound or death.
+func restore_vitals(record: Dictionary) -> void:
+	max_health = float(record.max_health)
+	health = float(record.health)
+	health_state = int(record.state) as WarbandContracts.HealthState
+	alive = health_state != WarbandContracts.HealthState.DEAD
+	downed = health_state == WarbandContracts.HealthState.DOWNED
+	downed_seconds = float(record.downed_seconds)
+	if downed:
+		_begin_downed_state()
+		_tick_downed_presentation(0.0)
+	elif not alive:
+		_store_body_collision()
+		_hold_corpse()
 
 ## A dying body keeps the collision its scene configured, because a revive has
 ## to put it back.
@@ -551,12 +562,6 @@ func _hold_corpse() -> void:
 	if _bleed_drip != null:
 		_bleed_drip.detach()
 
-## How long this body has on the ground before the bleed takes it. A hireling's
-## ten seconds is his own: see `expendable`.
-func downed_limit() -> float:
-	return WarbandContracts.MERCENARY_DOWNED_SECONDS if expendable \
-		else WarbandContracts.DOWNED_BLEED_SECONDS
-
 ## How long this body has lain on the ground, as a 0..1 share of the bleed clock.
 ## The rig carries it so the drip (and anything later) reads the same number the
 ## clock that kills the body runs on.
@@ -567,9 +572,9 @@ func _tick_downed_presentation(delta: float) -> void:
 	# A replica reads how long it has been lying here locally, so a remote body's
 	# drip quickens too; nothing in this function decides a death.
 	if not authoritative:
-		downed_seconds = minf(downed_seconds + maxf(delta, 0.0), downed_limit())
+		downed_seconds = minf(downed_seconds + maxf(delta, 0.0), WarbandContracts.DOWNED_BLEED_SECONDS)
 	if is_instance_valid(rig):
-		rig.blood_loss = DownedRules.bleed_fraction(downed_seconds, downed_limit())
+		rig.blood_loss = DownedRules.bleed_fraction(downed_seconds)
 
 ## Ghost of the Warband: a blow overkilled by at most 10% knocks this body down
 ## instead of killing it.
@@ -613,9 +618,7 @@ func enter_downed(source_id: int = -1) -> void:
 		_voice.downed()
 	downed_started.emit(slot)
 
-## Ghost of the Warband: stand back up out of DOWNED with the contract's share of
-## max health. A body that died stays dead; only the roster brings a mercenary
-## back.
+## Stand back up with the contract's share of max health. A corpse stays down.
 func revive_from_downed(fraction: float = WarbandContracts.REVIVE_HEALTH_FRACTION) -> void:
 	if not downed or not alive:
 		return
@@ -623,10 +626,6 @@ func revive_from_downed(fraction: float = WarbandContracts.REVIVE_HEALTH_FRACTIO
 	downed = false
 	downed_seconds = 0.0
 	downed_by = -1
-	# The rule is about the fall in front of us, and the next fall is asked again
-	# by the world (`WorldScene._on_body_downed`): a picked-up hireling is a body
-	# standing in the band like any other until he goes down once more.
-	expendable = false
 	# The town's hold is about where the body *fell*: once it is back on its feet
 	# the ground is read again on the next fall.
 	home_ground = false
@@ -657,18 +656,6 @@ func voice_kill_quip() -> void:
 	if _voice == null or not (is_local or authoritative):
 		return
 	_voice.killed()
-
-
-## Something hostile has just come into this body's reach and it has picked it:
-## the party's one aggrieved line. Whether it is said at all is the row's
-## business (`VoiceLibrary.SQUAD.aggro`: one roll in a hundred), so the caller
-## asks on every engagement and a fight is usually silent. The line is placed at
-## the body, so a squadmate shouting across the field is heard from where it
-## stands - and not heard at all past the row's `max_distance`.
-func voice_aggro() -> bool:
-	if _voice == null or not (is_local or authoritative):
-		return false
-	return _voice.say("aggro")
 
 
 ## Ghost of the Warband: one frame of the downed crawl, moved through the body's
@@ -759,10 +746,8 @@ func _throw_head(damage: float) -> bool:
 		return true
 	return SeveredHead.sever(rig, _sever, maxf(damage, 12.0)) != null
 
-func try_ability(slot: int = 0) -> Dictionary:
-	if not authoritative or not alive or downed:
-		return {"ok": false, "message": "You are down."}
-	return ability.activate(slot)
+func resolve_weapon_attack(seconds: float, charge: float) -> bool:
+	return ability.resolve_attack(seconds, charge)
 
 func press_jump(roll_requested: bool) -> void:
 	if not alive or downed or consume_kind != "" or combat.stagger_time > 0.0:
@@ -821,6 +806,9 @@ func set_block(pressed: bool, forward: Vector3) -> void:
 		# waits for it to knit back instead of leaning on a free defence.
 		if stamina < Stamina.GUARD_MIN:
 			return
+		if ability.shield_counter:
+			_counter_guard = forward
+			return
 		# The guard is the reflex action and takes the hands from whatever they were
 		# doing; a press the body cannot honour yet is held rather than discarded
 		# (`_flush_block_request`).
@@ -829,6 +817,7 @@ func set_block(pressed: bool, forward: Vector3) -> void:
 		if combat.start_block(forward,true):
 			_block_request_left = 0.0
 	else:
+		_counter_guard = Vector3.ZERO
 		_block_request_left = 0.0
 		combat.stop_block()
 
@@ -862,6 +851,49 @@ func note_attacker(attacker: Node3D) -> void:
 	if is_instance_valid(attacker) and attacker != self:
 		struck_by.emit(attacker)
 
+## Ranged guard follows the incoming flight, not the shooter's current position.
+## No melee parry or blade-pair roll can turn a missile.
+func block_ranged(incoming: Vector3, source_id: int, attacker: Node3D, at: Vector3) -> bool:
+	if not authoritative or not alive or downed or source_id == slot or stamina <= 0.0 \
+			or not combat.blocking or not rig.shield_equipped or rig.is_melee() or rig._roll_progress >= 0.0:
+		return false
+	if -incoming.normalized().dot(combat.block_normal) < cos(Combat.SHIELD_BLOCK_HALF_ANGLE):
+		return false
+	_pay_guard(incoming)
+	note_attacker(attacker)
+	Sfx.shaft_contact(at, false, rig.active_shield)
+	_on_shield_block()
+	return true
+
+func receive_ranged(amount: float, source_id: int, headshot: bool, incoming: Vector3) -> void:
+	take_damage(amount, source_id, headshot, true, "", incoming)
+
+## A counter borrows the guard hand for the authored clip. A missed roll leaves
+## the original guard alone; a lowered-shield intercept never raises one.
+func _on_shield_block() -> void:
+	var guard: Vector3 = combat.block_normal if combat.blocking else Vector3.ZERO
+	if ability.resolve_shield_block() and not guard.is_zero_approx():
+		if stamina > 0.0:
+			_counter_guard = guard
+		else:
+			guard_broken.emit(slot)
+
+func _finish_counter_guard(_id: String) -> void:
+	if _counter_guard.is_zero_approx(): return
+	var guard := _counter_guard
+	_counter_guard = Vector3.ZERO
+	if ability.finished_normally and alive and not downed and rig.shield_equipped \
+			and stamina > 0.0 and input_age <= 0.65:
+		combat.start_block(guard)
+
+func _pay_guard(push: Vector3) -> void:
+	stamina = maxf(0.0, stamina - combat.block_stamina_cost())
+	push.y = 0.0
+	if push.length_squared() > 0.000001:
+		push = push.normalized() * Combat.BLOCK_PUSH_SPEED
+		velocity.x = push.x
+		velocity.z = push.z
+
 func receive_melee(amount: float, source_id: int, attacker_position: Vector3, headshot: bool = false,
 		react: bool = true) -> int:
 	DamageNumbers.begin_hit(self)
@@ -891,19 +923,15 @@ func receive_melee(amount: float, source_id: int, attacker_position: Vector3, he
 		# down when it runs dry. A shield is now the same rule as a blade - it
 		# simply costs less.
 		if rig.weapon != "dual":
-			stamina = maxf(0.0,stamina-combat.block_stamina_cost())
-			var push := global_position - attacker_position
-			push.y = 0.0
-			if push.length_squared() > 0.000001:
-				push = push.normalized() * Combat.BLOCK_PUSH_SPEED
-				velocity.x = push.x
-				velocity.z = push.z
+			_pay_guard(global_position - attacker_position)
+		if outcome == Combat.DEFENSE_BLOCK and rig.shield_equipped:
+			_on_shield_block()
 		if outcome == Combat.DEFENSE_WEAK_BLOCK:
 			# The raised dagger absorbs the impact: half damage, and the attacker's
 			# swing continues. A turned blow rolls no stagger, blunt or not.
 			take_damage(amount * Combat.WEAK_BLOCK_DAMAGE_SCALE,source_id,headshot,false,strike)
 		return outcome
-	take_damage(amount,source_id,headshot,react,strike)
+	take_damage(amount,source_id,headshot,react,strike,global_position - attacker_position)
 	return Combat.DEFENSE_NONE
 
 func clash_bounce(direction: Vector3) -> void:
@@ -983,6 +1011,8 @@ func lodge_weapon(missile: Node3D, piece_id: String) -> bool:
 		return false
 	if not authoritative or not alive or _lodged.size() >= LODGED_LIMIT:
 		return false
+	if missile.has_method("claim_lodged_copy") and not missile.claim_lodged_copy(self):
+		return false
 	if missile is Node:
 		missile.set("lodged", true)
 		missile.set_physics_process(false)
@@ -1019,6 +1049,9 @@ func take_lodged(index: int = -1) -> String:
 	if is_instance_valid(node):
 		(node as Node).queue_free()
 	return str(entry.get("piece", ""))
+
+func clear_lodged() -> void:
+	while not _lodged.is_empty(): take_lodged()
 
 
 func set_crouch(requested: bool) -> void:
@@ -1088,8 +1121,7 @@ func get_aim_position() -> Vector3:
 	return global_position + Vector3(0,1.2 * body_scale(),0)
 
 ## This body's height as a fraction of the authored rig. Presentation only: the
-## capsule, the health pool, reach and speeds are the same for every mercenary,
-## which is the warband's whole contract.
+## capsule, health pool, reach and speed are independent of appearance.
 func body_scale() -> float:
 	return clampf(float(appearance.get("height", 1.0)), 0.80, 1.20)
 
@@ -1117,8 +1149,8 @@ func apply_trinkets(kit: Dictionary) -> void:
 ## A blow this body's own hand just landed, named by `Combat` at the one moment
 ## the attacker exists in the same call as the victim. The necklace's attack-side
 ## procs (`Trigger.HIT`) roll from here and nowhere else.
-func note_attack_landed(target: Node3D, hand: String = "",
-		landed: float = 0.0, crit: bool = false, direct_reach: float = 0.0) -> void:
+func note_attack_landed(target: Node3D, hand: String,
+		landed: float, crit: bool, event: int) -> void:
 	# Only the body that owns its own simulation deals damage at all, so only it
 	# may roll an attack-side proc: a replica rolling its own die would lay a
 	# second poison on a body the host already poisoned.
@@ -1128,14 +1160,14 @@ func note_attack_landed(target: Node3D, hand: String = "",
 		return
 	# The arena's on-melee-hit chain: the same landed blow, a second consumer.
 	if roguelite != null:
-		roguelite.melee_hit(target, hand, landed, crit, direct_reach)
+		roguelite.melee_hit(target, hand, landed, crit, event)
 
 
 ## The arena's reading of one committed cut: the damage the mods make of it, and
 ## whether it crit. `Combat` asks this where it already asks the rig for a swing's
 ## number, so the swing and its procs are decided on the same beat. A body with no
 ## run answers the plain number, which is every body in the campaign.
-func roguelite_melee_swing(damage: float, _hand: String = "",
+func roguelite_melee_swing(damage: float, hand: String = "right",
 		_variant: String = "") -> Dictionary:
 	if roguelite == null or not authoritative or not alive or downed:
 		return {"damage": damage, "crit": false, "knockback": 1.0}
@@ -1144,7 +1176,7 @@ func roguelite_melee_swing(damage: float, _hand: String = "",
 		forward = combat.aim_point - global_position
 		forward.y = 0.0
 		forward = forward.normalized()
-	var answer: Dictionary = roguelite.melee_swing(forward)
+	var answer: Dictionary = roguelite.melee_swing(forward, hand)
 	return {
 		"damage": damage * float(answer.get("damage_scale", 1.0)),
 		"crit": bool(answer.get("crit", false)),
@@ -1179,20 +1211,6 @@ func roguelite_proximity(at: Vector3) -> float:
 	return float(roguelite.proximity_multiplier(at))
 
 
-## Swing again at `rate` times the speed, asked by the runtime on the frame after
-## a landed blow. False when the hand cannot swing (a bow, a spell, a stagger), so
-## the proc spends its one chance rather than queueing for ever.
-func quick_strike(hand: String, rate: float) -> bool:
-	if not authoritative or not alive or downed:
-		return false
-	if not is_instance_valid(rig) or not rig.has_method("quick_melee"):
-		return false
-	var began: bool = rig.quick_melee(hand, rate)
-	if began:
-		var parent := get_parent() as Node3D
-		if parent != null:
-			AbilityFx.blade_trail(parent, rig, 0.16, AbilityFx.STEEL, hand)
-	return began
 
 
 func _sync_trinket_limits() -> void:
@@ -1207,23 +1225,38 @@ func _sync_trinket_limits() -> void:
 	stamina = minf(stamina, max_stamina)
 	combat.stagger_scale = TrinketStats.stagger_scale(trinket_stats)
 
-## Shared by the player's channel and a squadmate's actual completed binding.
-## Only a completion produces a receipt. The receiver never applies a heal.
+## Only a completed channel produces a receipt; its receiver never applies a heal.
 func show_medicine_completion(kind: String) -> void:
 	AbilitySignatures.consume(get_parent() as Node3D, rig, kind)
 	consume_completed.emit(kind)
 
 
 ## Start the Energy Shield ward from a successful activation.
-func start_ward(definition: Dictionary) -> void:
+func start_ward(definition: Dictionary, power: float = 1.0) -> void:
 	var effect := AbilityRules.ward(definition)
 	if effect.is_empty():
 		return
-	ward_seconds = float(effect.get("seconds", 60.0))
-	ward_absorb = clampf(float(effect.get("absorb", 0.5)), 0.0, 1.0)
-	ward_stamina_scale = maxf(1.0, float(effect.get("stamina_scale", 2.0)))
-	_ward_style = maxi(0, WARD_IDS.find(definition.get("id", "energy_shield")))
-	rig.set_ward(true, WARD_IDS[_ward_style])
+	_ward_style = WARD_IDS.find(definition.id)
+	_ward_lives[_ward_style] = float(effect.seconds) * power
+	_sync_wards()
+
+## Each ward protects a share of what passes the previous one. Refreshing a
+## ward extends its life but never multiplies an effect with itself.
+func _sync_wards() -> void:
+	var blocked := 0.0
+	var cost := 0.0
+	ward_seconds = 0.0
+	for i in WARD_IDS.size():
+		if _ward_lives[i] <= 0.0: continue
+		ward_seconds = maxf(ward_seconds, _ward_lives[i])
+		if _ward_lives[_ward_style] <= 0.0: _ward_style = i
+		var effect := AbilityRules.ward(AbilityRules.by_id(WARD_IDS[i]))
+		var share := (1.0 - blocked) * float(effect.absorb)
+		blocked += share
+		cost += share * float(effect.stamina_scale)
+	ward_absorb = blocked
+	ward_stamina_scale = cost / blocked if blocked > 0.0 else 1.0
+	rig.set_ward(ward_seconds > 0.0, WARD_IDS[_ward_style])
 
 ## Returns the damage that still reaches health after the ward's swap.
 func _absorb_with_ward(applied: float) -> float:
@@ -1239,9 +1272,14 @@ func _absorb_with_ward(applied: float) -> float:
 func _tick_ward(delta: float) -> void:
 	if ward_seconds <= 0.0:
 		return
-	ward_seconds = maxf(0.0, ward_seconds - delta)
-	if ward_seconds <= 0.0:
-		rig.set_ward(false)
+	var expired := false
+	ward_seconds = 0.0
+	for i in _ward_lives.size():
+		if _ward_lives[i] <= 0.0: continue
+		_ward_lives[i] = maxf(0.0, _ward_lives[i] - delta)
+		ward_seconds = maxf(ward_seconds, _ward_lives[i])
+		expired = expired or _ward_lives[i] <= 0.0
+	if expired: _sync_wards()
 
 ## A share of the pool a body pays for something it *did*, not for something that
 ## hit it: no armour, no dodge, no ward and no downing blow in the way, because the
@@ -1264,7 +1302,7 @@ func pay_cost(fraction: float) -> float:
 ## DOWNED for the whole bleed clock, any blow that lands on it there ends it, and
 ## a body that does die keeps its corpse where it fell.
 func take_damage(amount: float, source_id: int, headshot: bool = false, react: bool = true,
-		weapon_class: String = "") -> void:
+		weapon_class: String = "", incoming := Vector3.ZERO) -> void:
 	DamageNumbers.begin_hit(self)
 	if god_mode:
 		return
@@ -1283,9 +1321,8 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 		# wakes it when the island is cleared, so a finisher on the dirt has
 		# nothing to finish yet. And the town keeps its own: a blow on a body
 		# lying in the square is not a finisher, because the square is where the
-		# band gets its feet back. Neither holds a hireling - nothing owns his
-		# fall but the ten seconds, so a second blow on him there ends it.
-		if not expendable and (roguelite_hold_downed or home_ground):
+		# band gets its feet back.
+		if roguelite_hold_downed or home_ground:
 			return
 		# A blow on a downed body is a finisher, not damage: lying in the dirt,
 		# any blow that lands ends it - and an arrow in the head takes the head
@@ -1298,7 +1335,13 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 	# number is still the blow's own.
 	if roguelite != null:
 		var answer: Dictionary = roguelite.filter_incoming(amount, source_id)
-		if bool(answer.get("dodged", false)) or bool(answer.get("blocked", false)):
+		if bool(answer.get("blocked", false)):
+			# A passive intercept needs an actual front-facing impact to counter;
+			# ambient damage and rear hits carry no such opportunity.
+			if amount > 0.0 and incoming.normalized().dot(rig.global_basis.z) >= cos(Combat.SHIELD_BLOCK_HALF_ANGLE):
+				_on_shield_block()
+			return
+		if bool(answer.get("dodged", false)):
 			return
 		amount = float(answer.get("damage", amount))
 	# A lethal save and an absorb move the *incoming* figure before the armour
@@ -1323,8 +1366,7 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 		# Nothing is killed outright: the wood puts a body on its chest, and the
 		# bleed clock - or the blow that lands on it there - is the only thing here
 		# that carries a body off. Nothing here re-derives the overkill threshold;
-		# the outcome above is the resolver's. A hireling's clock is his ten
-		# seconds and his death is final (`expendable`).
+		# the outcome above is the resolver's.
 		enter_downed(source_id)
 		return
 	# Still standing, so the blow is heard: the share of the pool it took decides
@@ -1346,9 +1388,7 @@ func try_consume(kind: String) -> bool:
 		return false
 	if combat.stagger_time > 0.0 or not is_on_floor() or roll.active or slide.active or ability.locks_actions():
 		return false
-	# A dressing and a draught are bought, not free: the band's stock is the gate
-	# and the channel spends one of it. The squad's own field bandaging is a
-	# different thing entirely and never comes out of this pack.
+	# A completed dressing or draught is paid from shared supplies.
 	if consumable_stock(kind) <= 0:
 		return false
 	combat.stop_for_action()
@@ -1418,9 +1458,7 @@ func _advance_consumable(delta: float) -> void:
 		_heal_remaining = maxf(0.0,_heal_remaining-amount)
 
 ## Every standing warband body knits its wounds on its own: one point of health
-## every `WarbandContracts.HEALTH_REGEN_SECONDS`. Slow on purpose - a mercenary
-## out of a fight recovers over minutes, not seconds - and it runs on the one
-## peer that owns the health, so a replica sees the rise in its snapshots.
+## every `WarbandContracts.HEALTH_REGEN_SECONDS`, on the authority only.
 func _advance_health_regen(delta: float) -> void:
 	if roguelite != null and roguelite.blocks_passive_healing():
 		return
@@ -1486,10 +1524,7 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 	if downed:
 		# Ghost of the Warband: a downed body keeps its ground and its collision
 		# but has no intent - nothing here advances a swing, an ability or a
-		# step. The bleed clock is the only thing that ticks. A soul's own body
-		# can still drag itself with `CrawlToSafety`; a body with nobody inside
-		# it stays exactly where it fell, so the squad can stand over it and
-		# hold the revive channel.
+		# step. A downed player can still crawl while the bleed clock runs.
 		if authoritative:
 			# A fall or a mid-air knockdown must still reach actual support.
 			# Crawl moves only after landing, so gravity is integrated once.
@@ -1505,17 +1540,14 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 			elif frame_driven:
 				move_direction = Vector2.ZERO
 			downed_seconds += delta
-			if DownedRules.bled_out(downed_seconds, downed_limit()):
+			if DownedRules.bled_out(downed_seconds):
 				# An arena run holds the bleed clock: a player who goes down while
 				# a wave is live stays down as a spectator until the island is
 				# cleared, and is woken at half HP off the reward chest. The town
 				# does the same thing more slowly: the clock runs out and the body
 				# stands back up, so a scrap in the square can floor a player but
-				# never ends their session. Neither holds a hireling - his ten
-				# seconds are the campaign's own and they kill wherever he fell.
-				if expendable:
-					_die(downed_by)
-				elif not roguelite_hold_downed:
+				# never ends their session.
+				if not roguelite_hold_downed:
 					if home_ground:
 						revive_from_downed()
 					else:
@@ -1540,8 +1572,11 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 	roll.advance(delta,air.grounded)
 	dodge.advance(delta,is_on_floor())
 	var strike_lift := 0.0
+	var travel: Vector3 = ability.step_velocity(delta)
 	if authoritative:
 		var cast_speed: float = ability.advance_with_lift(delta)
+		if not ability.active and not ability.finished_normally:
+			travel = Vector3.ZERO
 		var can_lift: bool = air.grounded and not jump_requested and not roll.active and not dodge.active \
 			and not slide.active and not cover.active and not cover.crouched and not cover.crouch_requested \
 			and cover.crouch_amount <= 0.0 and combat.stagger_time <= 0.0
@@ -1565,16 +1600,17 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		jump_requested = false
 		peek_requested = false
 		combat.stop_block()
-	if authoritative and frame_driven and not _frame_consumed:
+	if authoritative and frame_driven and not _frame_consumed and travel.is_zero_approx():
 		# A tick the peer that owns this body sent no frame for. Repeating the
 		# last intent would walk the body ahead of the frames that own it, and
 		# every invented frame comes back as a correction that yanks its owner
 		# forward. A body this scene drives itself (the host's own body, a
-		# squad body, a fixture) has no frame stream and simulates every tick.
+		# fixture) has no frame stream and simulates every tick. Committed skill
+		# travel is a host decision and is never held for missing input.
 		_hold_position(delta, strike_lift)
 	else:
 		Perf.begin("body.move")
-		var motion := _resolve_motion(delta,simulation_tick)
+		var motion := _resolve_motion(delta, simulation_tick, travel)
 		if strike_lift > 0.0:
 			motion["strike_lift"] = strike_lift
 		if predicting and not _prediction.records.is_empty():
@@ -1660,14 +1696,14 @@ func _tune_movement() -> void:
 
 
 ## Resolve one physics tick's locomotion identically on the host and the owner.
-func _resolve_motion(delta: float, simulation_tick: int) -> Dictionary:
+func _resolve_motion(delta: float, simulation_tick: int, travel: Vector3) -> Dictionary:
 	_tune_movement()
 	var direction := Vector3(move_direction.x,0,move_direction.y)
 	var slide_velocity: Vector3 = slide.step(delta,self,cover,direction,roll.active)
 	var running: bool = run_requested and (cover.active or not cover.crouched and not cover.crouch_requested) and not _exhausted and stamina > 1 and direction.length_squared() > 0.01
 	# A raised guard is held with the whole body and drains faster than the pool
 	# knits back (13/s), so guarding is a timed trade, never a resting stance. The
-	# blow the guard actually stops is charged again in `receive_melee`.
+	# impact that the guard actually stops is charged separately in `_pay_guard`.
 	var stamina_rate: float = 0.0
 	if ability.locks_actions():
 		stamina_rate = 0.0
@@ -1710,16 +1746,11 @@ func _resolve_motion(delta: float, simulation_tick: int) -> Dictionary:
 		"replace": committed, "cap": 0.0,
 		"separation": not was_in_cover}
 	_last_running = running
-	if ability.locks_actions():
-		# Committed travel replaces the walk while it lasts. Every other beat of
-		# a skill leaves the feet to the player: the walk target caps the
-		# residual travel instead of gliding a lane past the authored distance.
-		var ability_velocity: Vector3 = ability.velocity()
-		if not ability_velocity.is_zero_approx():
-			record["replace"] = ability_velocity
-			record["skill_travel"] = true
-		else:
-			record["cap"] = walk_speed
+	if not travel.is_zero_approx():
+		record["replace"] = travel
+		record["skill_travel"] = true
+	elif ability.locks_actions():
+		record["cap"] = walk_speed
 	return record
 
 func _integrate(delta: float, record: Dictionary, actors: Array, replay := false) -> void:
@@ -1777,8 +1808,8 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 	roll.takeoff_pending = false
 	var before := position
 	_move_flight()
-	if authoritative and ability.active:
-		_sweep_ability_path()
+	if authoritative and ability.active and record.get("skill_travel", false):
+		_sweep_ability_path(global_position - (position - before))
 	position.x = clampf(position.x,-bounds,bounds)
 	position.z = clampf(position.z,-bounds,bounds)
 	var actual := (position-before)/maxf(delta,0.0001)
@@ -2143,21 +2174,18 @@ func lag_ticks(server_tick: int, limit: int) -> int:
 ## A travelling skill sweeps the lane it has just crossed: after the body moved
 ## for the tick, every body inside the path arc takes one hit. The activation's
 ## victim set is shared with the closing thrust beat, so no body is hit twice.
-func _sweep_ability_path() -> void:
+func _sweep_ability_path(start: Vector3) -> void:
 	var effect: Dictionary = ability.active_definition.get("effect", {})
 	if not bool(effect.get("path_damage", false)):
 		return
-	if ability.elapsed > ability.travel_seconds + 0.02:
-		return
-	var damage := AbilityRules.damage_for(ability.active_definition, rig)
+	var damage: float = AbilityRules.damage_for(ability.active_definition, rig) * ability.power
 	var cleave := 0
 	if roguelite != null:
 		var family := AbilityRules.type_of(ability.active_definition)
 		damage *= roguelite.ability_damage_multiplier(family) * roguelite.engine.melee_damage_multiplier()
 		cleave = roguelite.ability_cleave(family)
-	combat.ability_strike_cleave(float(effect.get("path_radius", 1.0)),
-		float(effect.get("path_arc_degrees", 180.0)), damage,
-		float(effect.get("stagger", 0.0)), false, false, ability.active_victims, cleave)
+	combat.sweep_ability_lane(start, global_position, ability.direction, float(effect.get("path_radius", 1.0)),
+		float(effect.get("path_arc_degrees", 180.0)), damage, float(effect.get("stagger", 0.0)), ability.active_victims, cleave)
 
 func _separation_velocity(actors: Array) -> Vector2:
 	# Hard fighter capsules would stop centres 0.6 m apart and shove a close
@@ -2189,37 +2217,24 @@ func _floor_height(point: Vector3) -> float:
 	return float(hit.position.y) if not hit.is_empty() else global_position.y
 
 func gear_bits() -> int:
-	return gear_bits_for(rig)
+	var focus_code: int = FOCUS_CODES.get(rig.focus_kind, 0) if rig.focus_active else 0
+	return focus_code | ((int(rig.focus_index) & 1) << 3) | ((int(rig.shield_variant) & 3) << 4) \
+		| (int(rig.packed_hand_kit) << 6)
 
-static func gear_bits_for(rig) -> int:
-	# Bits 0..10 keep the original off-hand, staff, focus and shield layout.
-	# Bits 11..12 preserve the main knife model; old packets select iron (0).
-	# Bits 13..14 complete the off-hand index; bit 15 identifies a dual main dagger.
-	var bits := 0
-	if rig.off_weapon_active:
-		bits |= 1
-	if rig.off_weapon_kind == "sword":
-		bits |= 2
-	bits |= (int(rig.off_weapon_index) & 1) << 2
-	if rig.staff_active:
-		bits |= 1 << 3
-	bits |= (int(rig.staff_index) & 1) << 4
-	var focus_code := 0
-	if rig.focus_active:
-		focus_code = FOCUS_CODES.get(str(rig.focus_kind),2)
-	bits |= (focus_code & 7) << 5
-	bits |= (int(rig.focus_index) & 1) << 8
-	bits |= (int(rig.shield_variant) & 3) << 9
-	bits |= (int(rig.dagger_index) & 3) << 11
-	bits |= (int(rig.off_weapon_index) & 6) << 12
-	bits |= int(rig.main_hand_kind == "dagger") << 15
-	return bits
+func _weapon_index() -> int:
+	if rig.staff_active: return rig.staff_index
+	match rig.weapon:
+		"bow": return rig.bow_index
+		"dagger": return rig.dagger_index
+		"dual": return rig.dagger_index if rig.main_hand_kind == "dagger" else rig.sword_index
+		"sword": return rig.sword_index
+	return 0
 
 ## The named snapshot is the gameplay API. A datagram carries those same
 ## values positionally, as the nested animation, ability and cover sheets do.
 ## Null optional slots distinguish absence from a legitimate zero value.
 const BODY_WIRE_KEYS := ["slot", "peer", "position", "velocity", "health", "maxh",
-	"ward", "alive", "bow", "armor", "sword", "weapon", "gear", "weapon_blood",
+	"ward", "alive", "weapon_index", "armor", "weapon", "gear", "weapon_blood",
 	"stamina", "ability", "animation", "progress", "movement", "aim", "grounded",
 	"cover", "air", "wi", "ack", "sever", "hit"]
 
@@ -2234,8 +2249,8 @@ func pack_body_snapshot() -> Array:
 		if _ack_roll.w > 0.5:
 			ack.append(_ack_roll)
 	return [slot, peer_id, position, velocity, health, max_health, ward_seconds,
-		alive, rig.bow_index, rig.armor_bits() | (ArmorData.SHIELD_BIT if rig.shield_equipped else 0),
-		rig.sword_index, rig.weapon, gear_bits(), weapon_blood, stamina, ability.pack_snapshot(),
+		alive, _weapon_index(), rig.armor_bits() | (ArmorData.SHIELD_BIT if rig.shield_equipped else 0),
+		"staff" if rig.staff_active else rig.weapon, gear_bits(), weapon_blood, stamina, ability.pack_snapshot(),
 		rig.pack_animation_state(rig.get_animation_state()), combat.attack_progress, combat.movement_mode,
 		combat.aim_point, is_on_floor(), cover.pack_snapshot(), flight,
 		_ward_style if ward_seconds > 0.0 and _ward_style != 0 else null, ack,
@@ -2346,41 +2361,37 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	rig.visible = true
 	collision_layer = 4 if alive else 0
 	collision_mask = 1 if alive else 0
-	if rig.bow_index != int(state.bow):
-		rig.set_bow(int(state.bow))
 	var armor_bits := int(state.armor) & ArmorData.PIECE_MASK
 	var shield_state := (int(state.armor) & ArmorData.SHIELD_BIT) != 0
 	if rig.armor_bits() != armor_bits:
 		rig.set_armor_bits(armor_bits)
-	if rig.sword_index != int(state.sword):
-		rig.set_sword(int(state.sword))
-	var gear := int(state.get("gear",_gear_bits))
-	var gear_changed := gear != _gear_bits
-	var staff_on := (gear & 8) != 0
-	var staff_slot := (gear >> 4) & 1
-	if gear_changed:
+	var kind := str(state.weapon)
+	var index := int(state.weapon_index)
+	var mode := "sword" if kind == "staff" else kind
+	var gear := int(state.gear)
+	var hands := gear >> 6
+	if hands != rig.packed_hand_kit or (mode == "dual" and rig.weapon != mode):
+		SeatLoadout.restore_hands(rig, hands)
+	if rig.weapon != mode:
+		rig.set_weapon(mode)
+	if kind != "staff" and rig.staff_active:
+		rig.set_staff(0, false)
+	match kind:
+		"bow":
+			if rig.bow_index != index: rig.set_bow(index)
+		"dagger":
+			if rig.dagger_index != index: rig.set_dagger_index(index)
+		"sword":
+			if rig.sword_index != index: rig.set_sword(index)
+		"staff":
+			if not rig.staff_active or rig.staff_index != index: rig.set_staff(index, true)
+	if gear != _gear_bits:
 		_gear_bits = gear
-		if str(state.weapon) == "dual":
-			rig.main_hand_kind = "dagger" if (gear & (1 << 15)) != 0 else "sword"
-		var off_active := (gear & 1) != 0
-		var off_kind := "sword" if (gear & 2) != 0 else "dagger"
-		var focus_code := (gear >> 5) & 7
-		var focus_kind := str(FOCUS_KINDS.get(focus_code,""))
-		# Arm the off hand before the weapon mode so a replicated dual loadout
-		# can actually enter dual; the staff is restored last because set_sword()
-		# deliberately stows it.
-		rig.set_off_focus(focus_kind,(gear >> 8) & 1,focus_code != 0)
-		rig.set_shield_variant((gear >> 9) & 3)
-		var knife := (gear >> 11) & 3
-		if rig.dagger_index != knife:
-			rig.set_dagger_index(knife)
-		rig.set_off_weapon(off_kind, ((gear >> 2) & 1) | ((gear >> 12) & 6), off_active)
-	if rig.weapon != str(state.weapon):
-		rig.set_weapon(str(state.weapon))
+		var focus_code := gear & 7
+		rig.set_off_focus(str(FOCUS_KINDS.get(focus_code, "")), (gear >> 3) & 1, focus_code != 0)
+		rig.set_shield_variant((gear >> 4) & 3)
 	if rig.shield_equipped != shield_state:
 		rig.set_shield(shield_state)
-	if gear_changed:
-		rig.set_staff(staff_slot,staff_on)
 	if fresh_weapon_blood > 0.0:
 		BloodFx.stain_weapon(rig,fresh_weapon_blood)
 	if not alive:

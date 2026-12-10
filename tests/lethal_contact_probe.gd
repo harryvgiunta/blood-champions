@@ -139,7 +139,7 @@ func run() -> void:
 			return
 		var game = entry.world
 		game.add_child(world)
-		var host: Node3D = game.controller.active_body(1)
+		var host: Node3D = game.controller.body_for_peer(1)
 		# An isolated level floor above the occupied court: real current scene,
 		# field, world simulation, renderer and UI; no hidden town or dummy mob.
 		world.global_position = host.global_position + Vector3(-5, 8, -10)
@@ -197,6 +197,7 @@ func batch(world: Node3D, route: String, sample: String, count: int) -> void:
 		fighter.authoritative = true
 		stage.add_child(fighter)
 		fighter.configure(1, "Blade", Vector3.ZERO)
+		fighter.ability.roll_sample = func(): return 1.0
 		fighter.rig.set_weapon("sword")
 		fighter.rig.set_sword(2)
 		fighter.combat.set_aim(stage.to_global(Vector3(0, 1.2, -2)))

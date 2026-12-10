@@ -12,7 +12,7 @@ extends SceneTree
 ## collision, and the same cue listener that launches spells in the world.
 
 const WORLD = "res://scenes/warband_world.tscn"
-const AbilityRules = preload("res://scripts/ability_rules.gd")
+const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
 const Actor = preload("res://scripts/warband/warband_body.gd")
 const Abilities = preload("res://scripts/warband/warband_abilities.gd")
 const State = preload("res://scripts/player_state.gd")
@@ -89,6 +89,7 @@ func _open_world() -> void:
 	for _frame in 6:
 		await physics_frame
 	check(str(body.rig.weapon) == "bow", "the body carries a bow in the square")
+	body.ability.roll_sample = func(): return 1.0
 
 
 ## This lane runs before the town exists. Step the capsule and its rig exactly
@@ -116,8 +117,7 @@ func _check_spell_lane() -> void:
 	spells.setup(lane, null)
 	spells.bind_body(caster)
 	caster.ability.cue.connect(func(id: String, beat: String, _index: int): cues.append(id + ":" + beat))
-	caster.rig.apply_loadout(State.build_loadout("staff_fire", "", {}, {}, true))
-	caster.rig.set_ability_loadout(["cinder_lance"]) # Fireball is the second, starter slot.
+	caster.rig.apply_loadout(State.build_loadout("staff_fire", "", {}))
 	await physics_frame
 	_check_turning_cast()
 	_check_evading_casts()
@@ -145,12 +145,10 @@ func _new_cast_case() -> void:
 	check(caster.is_on_floor(), "the caster starts on solid ground")
 
 
-func _pay_for_spell(slot: int, id: String) -> void:
+func _start_fireball() -> void:
 	var before := caster.stamina
-	var price: float = caster.ability.stamina_cost_for(AbilityRules.by_id(id))
-	var result := caster.try_ability(slot)
-	check(result.ok and caster.ability.active_id == id and price > 0.0 and is_equal_approx(before - caster.stamina, price),
-		"slot %d starts %s and spends its price once (%s)" % [slot + 1, id, result.get("message", "")])
+	check(caster.combat.begin_staff() and caster.ability.active_id == "fireball" and is_equal_approx(before, caster.stamina),
+		"one staff attack begins Fireball without a manual ability price")
 
 
 func _expect_fireball(context: String) -> void:
@@ -166,16 +164,14 @@ func _check_turning_cast() -> void:
 	_new_cast_case()
 	_cast_ticks(16, Vector2.RIGHT, true)
 	var start := caster.position
-	_pay_for_spell(1, "fireball")
+	_start_fireball()
 	_cast_ticks(12, Vector2.RIGHT, true)
 	var turn := caster.position
 	check(turn.x - start.x > 1.0 and cues.is_empty() and spells.missiles().is_empty(),
 		"the sprint carries the capsule through Fireball's wind-up, before the release")
 	var paid := caster.stamina
-	var repeated := caster.try_ability(1)
-	var other := caster.try_ability(0)
-	check(not repeated.ok and not other.ok and is_equal_approx(caster.stamina, paid),
-		"neither a repeat nor the other affordable numbered spell steals the casting slot or spends again")
+	check(not caster.combat.begin_staff() and is_equal_approx(caster.stamina, paid),
+		"another attack during wind-up cannot restart the spell")
 	_cast_ticks(16, Vector2.UP)
 	check(turn.z - caster.position.z > 0.45 and cues.is_empty() and spells.missiles().is_empty(),
 		"new steering changes the capsule's path while the release is still pending")
@@ -192,7 +188,7 @@ func _check_turning_cast() -> void:
 		check(shot.global_position.distance_to(origin) > 0.2, "the released bolt advances on its flight path")
 	_cast_ticks(45)
 	_expect_fireball("after recovery from a repeated press")
-	check(not caster.ability.active, "the numbered slot is free after recovery")
+	check(not caster.ability.active, "the staff has recovered")
 
 
 func _check_release_origin(_id: String, _beat: String, _index: int) -> void:
@@ -210,14 +206,14 @@ func _check_evading_casts() -> void:
 	caster.press_jump(true)
 	_cast_ticks(5) # Release the movement key: only the committed roll supplies travel.
 	check(caster.roll.active and not caster.is_on_floor(), "the cast key is pressed inside the airborne roll")
-	_pay_for_spell(1, "fireball")
+	_start_fireball()
 	_cast_ticks(31)
 	check(caster.roll.active and caster.position.x - start.x > 4.5,
 		"casting during the flip preserves its committed speed through the release")
 	_expect_fireball("cast during roll")
 
 	_new_cast_case()
-	_pay_for_spell(1, "fireball")
+	_start_fireball()
 	_cast_ticks(20)
 	start = caster.position
 	var paid := caster.stamina
@@ -236,7 +232,7 @@ func _check_guard_cast(guard_first: bool) -> void:
 	if guard_first:
 		caster.set_block(true, Vector3.FORWARD)
 		_cast_ticks(4)
-	_pay_for_spell(1, "fireball")
+	_start_fireball()
 	if not guard_first:
 		_cast_ticks(4)
 		caster.set_block(true, Vector3.FORWARD)
@@ -255,13 +251,12 @@ func _check_guard_cast(guard_first: bool) -> void:
 func _check_refused_casts() -> void:
 	_new_cast_case()
 	caster.stamina = 1.0
-	var denied := caster.try_ability(1)
-	check(not denied.ok and is_equal_approx(caster.stamina, 1.0), "an unaffordable Fireball spends nothing")
+	_start_fireball()
 	_cast_ticks(32)
-	check(cues.is_empty() and spells.missiles().is_empty(), "an unpaid press never releases a bolt")
+	_expect_fireball("basic attack with one stamina remaining")
 	for cause in ["stagger", "full stop", "equipment loss"]:
 		_new_cast_case()
-		_pay_for_spell(1, "fireball")
+		_start_fireball()
 		_cast_ticks(12)
 		if cause == "stagger":
 			caster.stagger(0.4)
@@ -277,15 +272,11 @@ func _check_refused_casts() -> void:
 func _check_melee_ward() -> void:
 	_new_cast_case()
 	caster.rig.apply_loadout(State.build_loadout("sword_short", "", {}))
-	caster.rig.set_ability_loadout(["energy_shield"])
-	check(caster.combat.begin_melee("right", "diagonal_right"), "the sword commits a cut before the ward key")
-	_cast_ticks(3)
-	_pay_for_spell(0, "energy_shield")
-	var struck := false
-	for _frame in 36:
-		_cast_ticks(1)
-		struck = struck or caster.rig.in_strike_window("right")
-	check(struck and cues == ["energy_shield:ward"], "the original cut reaches contact and the ward performs one beat")
+	check(ProcFixture.prepare(caster, "sword_short", "energy_shield"), "the run earns the ward")
+	check(caster.combat.begin_melee("right", "diagonal_right") and caster.ability.active_id == "energy_shield",
+		"an accepted sword attack performs its ward proc")
+	_cast_ticks(36)
+	check(cues == ["energy_shield:ward"], "the replacement plays one ward beat")
 	var health := caster.health
 	var stamina := caster.stamina
 	caster.take_damage(20.0, -1, false, false)
@@ -412,13 +403,8 @@ func _check_abilities_on_the_move() -> void:
 	await _wait_floor()
 	var state = root.get_node("PlayerState")
 	body.rig.apply_loadout(state.build_loadout("bow_short", "", ARMOR))
-	body.rig.set_ability_loadout(["barrage"])
+	check(ProcFixture.prepare(body, "bow_short", "barrage"), "the run earns Barrage on the shortbow")
 	await _wait_ready()
-	var slot := _ability_slot("barrage")
-	check(slot >= 0, "the anointed shortbow grants the Barrage")
-	if slot < 0:
-		return
-	# --- the key at a sprint
 	body.stamina = body.max_stamina
 	body.ability.reset()
 	var sprinted := false
@@ -429,9 +415,7 @@ func _check_abilities_on_the_move() -> void:
 			sprinted = true
 			break
 	check(sprinted, "the body reaches a sprint before the skill")
-	var started: Dictionary = body.try_ability(slot)
-	check(bool(started.get("ok", false)),
-		"a sprinting body starts the Barrage (%s)" % str(started.get("message", "")))
+	check(ProcFixture.loose(body) and body.ability.active_id == "barrage", "a sprinting release starts Barrage")
 	var sprint_kept := false
 	for _frame in 10:
 		body.update_input(Vector2(0.0, -1.0), true)
@@ -469,28 +453,21 @@ func _check_abilities_on_the_move() -> void:
 			break
 	check(airborne, "the body leaves the floor before the skill starts")
 	if airborne:
-		var air_start: Dictionary = body.try_ability(slot)
-		check(bool(air_start.get("ok", false)),
-			"the Barrage starts in the air (%s)" % str(air_start.get("message", "")))
+		check(ProcFixture.prepare(body, "bow_short", "barrage") and ProcFixture.loose(body)
+			and body.ability.active_id == "barrage", "the airborne release procs Barrage")
 		check(body.ability.active and str(body.rig.phase) == "ABILITY",
 			"the airborne skill is being performed (%s)" % str(body.rig.phase))
 	for _frame in 90:
 		await physics_frame
 
 
-func _ability_slot(id: String) -> int:
-	var grants: Array = AbilityRules.granted(body.rig)
-	for index in grants.size():
-		if str(grants[index].get("id", "")) == id:
-			return index
-	return -1
 
 
 ## The other hand: a blade raised to throw survives the same jump.
 func _check_airborne_throw() -> void:
 	await _wait_ready()
-	var merc := int(game.controller.merc_of(body))
-	game.roguelite._dress_weapon(body, merc, "sword_short")
+	body.rig.apply_loadout(State.build_loadout("sword_short", "", ARMOR))
+	body.roguelite.set_weapon("sword_short")
 	check(str(body.rig.weapon) == "sword", "the body holds a blade")
 	body.combat.set_aim(body.global_position + Vector3(0.0, 1.3, -30.0))
 	check(bool(body.combat.begin_throw()), "the blade comes up to throw")

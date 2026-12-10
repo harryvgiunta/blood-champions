@@ -7,8 +7,7 @@ extends Node
 signal changed
 
 const ArmorData = preload("res://scripts/armor_data.gd")
-const TrinketStats = preload("res://scripts/trinket_stats.gd")
-const AbilityRules = preload("res://scripts/ability_rules.gd")
+const EquipmentRules = preload("res://scripts/equipment_rules.gd")
 ## The sealed save container: AES-256 over a binary payload with an HMAC tail.
 const SaveFileScript = preload("res://scripts/save_file.gd")
 
@@ -21,15 +20,15 @@ const ITEMS := {
 	"bow_short": {"name":"Shortbow", "short":"Shortbow", "kind":"bow", "index":0, "price":120,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"Quick ashwood scout bow",
-		"detail":"35 damage at full draw / 1.0 s draw / half the re-nock / +2 health per hit"},
+		"detail":"35 damage at full draw / 0.67 s draw / half the re-nock / +2 health per hit"},
 	"bow_recurve": {"name":"Recurve", "short":"Recurve", "kind":"bow", "index":1, "price":220,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"Balanced horn-and-yew recurve",
-		"detail":"38 damage at full draw / 2.0 s draw / all-round draw"},
+		"detail":"38 damage at full draw / 1.33 s draw / all-round draw"},
 	"bow_long": {"name":"Longbow", "short":"Longbow", "kind":"bow", "index":2, "price":360,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"Heavy heartwood war bow",
-		"detail":"50 damage at full draw / 3.0 s draw / slow but crushing / the starter bow"},
+		"detail":"50 damage at full draw / 2.0 s draw / slow but crushing / the starter bow"},
 	"sword_short": {"name":"Shortsword", "short":"Shortswd", "kind":"sword", "index":0, "price":110,
 		"category":"1h", "grip":"1h", "slot":"main",
 		"summary":"A compact camp blade",
@@ -44,7 +43,7 @@ const ITEMS := {
 		"detail":"50 damage / 3.0 s swing / 2.5 m reach"},
 	"dagger_iron": {"name":"Iron Dagger", "short":"Dagger", "kind":"dagger", "index":0, "price":70,
 		"category":"1h", "grip":"1h", "slot":"main",
-		"summary":"A short iron blade balanced for the off hand",
+		"summary":"A short iron blade balanced for a quick stab",
 		"detail":"14 damage / 0.5 s stab / 1.2 m reach / weak guard / +200% forward stab"},
 	"sword_makeshift": {"name":"Makeshift Cleaver", "short":"Msh Cleaver", "kind":"sword", "index":0, "price":6,
 		"category":"1h", "grip":"1h", "slot":"main",
@@ -56,11 +55,11 @@ const ITEMS := {
 	"dagger_ironwood": {"name":"Ironwood Shiv", "short":"Iwd Shiv", "kind":"dagger", "index":1, "price":4,
 		"category":"1h", "grip":"1h", "slot":"main",
 		"summary":"A split ironwood stave whittled to a point and bound in gut",
-		"detail":"10 damage / 0.55 s stab / 1.15 m reach / weak guard / +200% forward stab / off-hand legal"},
+		"detail":"10 damage / 0.55 s stab / 1.15 m reach / weak guard / +200% forward stab"},
 	"bow_twig": {"name":"Twig Bow", "short":"Twig Bow", "kind":"bow", "index":3, "price":3,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"A green sapling and a length of cord",
-		"detail":"5 damage at full draw / 0.7 s draw / it will put an arrow in the wood"},
+		"detail":"5 damage at full draw / 0.47 s draw / it will put an arrow in the wood"},
 	# A shaft is a carried piece, never a worn one. Arrows are unlimited, so no
 	# bow reads this count and no keeper sells a bunch; the item remains for the
 	# loot and delve books that can still pick a corpse's quiver clean.
@@ -83,44 +82,40 @@ const ITEMS := {
 	"shield_wood": {"name":"Wooden Shield", "short":"Wood Shld", "kind":"shield", "index":3, "price":5,
 		"category":"shield", "slot":"off",
 		"summary":"Planks off a hut wall, lashed to a forearm",
-		"detail":"Off hand only / light front block / pairs with a one-hander"},
+		"detail":"Off hand / raise to block frontal ranged attacks / pairs with a one-hander"},
 	"bandage_linen": {"name":"Linen Bandage", "short":"Bandage", "kind":"bandage", "index":0, "price":6,
 		"category":"misc", "slot":"", "heal":0.3, "supply":"bandage",
 		"summary":"A strip of boiled linen, folded and tied off",
 		"detail":"Field medicine / not worn / Z binds a wound"},
-	# The keepers' other shelf: the two things a body can buy to stay standing.
-	# Both are carried stock, not worn gear and not a stash row - the count is the
-	# warband's (`Warband.supplies`), so a purchase is felt on the health bar.
+	# Field medicine is tracked by Warband.supplies, separately from equipment.
 	"healing_potion": {"name":"Healing Potion", "short":"Potion", "kind":"potion", "index":1, "price":25,
 		"category":"misc", "slot":"", "heal":50.0, "supply":"potion",
 		"summary":"A stoppered draught, red as an open wound",
 		"detail":"Field medicine / not worn / V drinks one for 50 health"},
-	# Salvage off the briar wolves. They are carried, never worn - the warband
-	# strips a pelt in the field and the shared stash counts it - and they are
-	# what a kill is worth in the wood now that the wolves have no blade to drop.
+	# Salvage goes into the collector's pack and is never worn.
 	"wolf_pelt": {"name":"Wolf Pelt", "short":"Pelt", "kind":"material", "index":0, "price":12,
 		"category":"misc", "slot":"", "material":"Hide",
 		"summary":"A briar pelt, still warm off the ribs",
-		"detail":"Carried in the shared stash / cut for leather and cloaks"},
+		"detail":"Supple hide, cut for leather and cloaks."},
 	"wolf_bone": {"name":"Wolf Bone", "short":"Bone", "kind":"material", "index":1, "price":9,
 		"category":"misc", "slot":"", "material":"Bone",
 		"summary":"A long shank split for the marrow",
-		"detail":"Carried in the shared stash / stock for hafts and charms"},
+		"detail":"Stock for hafts and charms."},
 	"wolf_tooth": {"name":"Wolf Tooth", "short":"Tooth", "kind":"material", "index":2, "price":14,
 		"category":"misc", "slot":"", "material":"Fang",
 		"summary":"One briar fang, yellow at the root",
-		"detail":"Carried in the shared stash / a ward strung on a thong"},
+		"detail":"A fang that can be strung as a ward."},
 	"wolf_paw": {"name":"Wolf Paw", "short":"Paw", "kind":"material", "index":3, "price":16,
 		"category":"misc", "slot":"", "material":"Trophy",
 		"summary":"Four claws on a severed paw, corded to a leather loop",
-		"detail":"Carried in the shared stash / proof of the hunt"},
+		"detail":"A hunter's trophy."},
 	# The watchers' own blood, drawn off a warden's body: the reagent the altar
 	# works into steel. It is a carried item, not a wallet - the wallet is the
 	# altar's Cruor, and the two are deliberately different things.
 	"ichor_vial": {"name":"Warden's Ichor", "short":"Ichor", "kind":"material", "index":4, "price":60,
 		"category":"misc", "slot":"", "material":"Reagent", "reagent":true,
 		"summary":"Black ichor in a stoppered vial. It is still moving",
-		"detail":"Carried in the shared stash / anoints a weapon with its skill at the altar"},
+		"detail":"A reagent harvested from a fallen warden."},
 	# The altar's first essence as a thing in a hand: what the Hollow's demons bleed
 	# when they die, and what the watchers now gate demons through to harvest for
 	# themselves. Below it is a carried piece in the delve inventory like any other;
@@ -131,7 +126,7 @@ const ITEMS := {
 		"summary":"Demon fat rendered down to a grey wax. It is warm",
 		"detail":"Carried in the delve inventory / climbing out renders it into the altar's Ritual Tallow"},
 	# The arena armory: the pieces the roguelite loop unlocks and the rack hands
-	# out. They are ordinary catalog gear - the stash, the roster and the rig read
+	# out. They are ordinary catalog gear: personal packs, the roster and the rig read
 	# them exactly like forged steel - with a `RogueliteWeapons` row above them
 	# that gives each one its firing profile.
 	"hatchet_makeshift": {"name":"Makeshift Hatchet", "short":"Hatchet", "kind":"sword", "index":5, "price":5,
@@ -169,19 +164,19 @@ const ITEMS := {
 	"shield_buckler": {"name":"Buckler", "short":"Buckler", "kind":"shield", "index":0, "price":90,
 		"category":"shield", "slot":"off",
 		"summary":"A small steel boss for the off hand",
-		"detail":"Off hand only / light front block / pairs with a one-hander"},
+		"detail":"Off hand / raise to block frontal ranged attacks / pairs with a one-hander"},
 	"shield_kite": {"name":"Kite Shield", "short":"Kite Shld", "kind":"shield", "index":1, "price":170,
 		"category":"shield", "slot":"off",
 		"summary":"A tall shield tapering to a point",
-		"detail":"Off hand only / full front block / pairs with a one-hander"},
+		"detail":"Off hand / raise to block frontal ranged attacks / pairs with a one-hander"},
 	"shield_tower": {"name":"Tower Shield", "short":"Tower Shld", "kind":"shield", "index":2, "price":280,
 		"category":"shield", "slot":"off",
 		"summary":"A door of banded oak and iron",
-		"detail":"Off hand only / the heaviest front block"},
+		"detail":"Off hand / raise to block frontal ranged attacks / pairs with a one-hander"},
 	"focus_tome": {"name":"Ash Tome", "short":"Tome", "kind":"focus", "index":0, "price":110,
 		"category":"focus", "slot":"off", "focus":"tome",
 		"summary":"A soot-stained book of quiet words",
-		"detail":"Off hand only / focuses a staff's casting"},
+		"detail":"Off hand only / a focus for one-handed kits"},
 	"torch_hand": {"name":"Hand Torch", "short":"Torch", "kind":"torch", "index":0, "price":45,
 		"category":"focus", "slot":"off", "focus":"torch",
 		"summary":"A pitch-soaked brand, burning steadily",
@@ -189,7 +184,7 @@ const ITEMS := {
 	"focus_skull": {"name":"Bone Skull", "short":"Skull", "kind":"focus", "index":1, "price":150,
 		"category":"focus", "slot":"off", "focus":"skull",
 		"summary":"A bleached skull bound in copper wire",
-		"detail":"Off hand only / a heavy focus for a staff"},
+		"detail":"Off hand only / a heavy bone focus"},
 	"focus_skull_life": {"name":"Skull of Life", "short":"Life Skull", "kind":"focus", "index":2, "price":260,
 		"category":"focus", "slot":"off", "focus":"skull_life",
 		"summary":"A skull with green coals sunk in its sockets",
@@ -323,9 +318,7 @@ const ITEMS := {
 		"summary":"Soles hardened by every road in the wood",
 		"detail":"No cover at all"},
 }
-## Item ids that were renamed or folded into another piece. Saves, the warband
-## stash and the roster all read ids off disk, so one table maps every dead id to
-## the piece that replaced it and nothing is silently dropped on load.
+## Saved inventories map retired IDs to the current piece before restoring copies.
 const LEGACY_ITEM_ALIASES := {
 	"dagger_makeshift": "dagger_ironwood",
 }
@@ -382,12 +375,18 @@ func _ready() -> void:
 static func item_bundle(id: String) -> int:
 	return maxi(int((ITEMS.get(id, {}) as Dictionary).get("bundle", 1)), 1)
 
-## Build the exact loadout shape consumed by Archer.apply_loadout(). Pure:
-## derives everything from the ids and the armor index map. The skills a body
-## fires are the player's equipped list, applied beside this by `SeatLoadout`;
-## no piece carries a skill of its own any more.
-static func build_loadout(main_id: String, off_id: String, armor_pieces: Dictionary,
-		trinket_ids: Dictionary = {}, starter_ability: bool = false) -> Dictionary:
+static func build_loadout(main_id: String, off_id: String, armor_pieces: Dictionary) -> Dictionary:
+	if not EquipmentRules.allowed(ITEMS.get(main_id, {}), "main"):
+		main_id = ""
+	if not EquipmentRules.off_allowed(ITEMS.get(main_id, {}), ITEMS.get(off_id, {})):
+		off_id = ""
+	return _rig_loadout(main_id, off_id, armor_pieces)
+
+## Hostile grips come from their authored equipment, not the player slot rules.
+static func build_enemy_loadout(main_id: String, off_id: String, armor_pieces: Dictionary) -> Dictionary:
+	return _rig_loadout(main_id, off_id, armor_pieces)
+
+static func _rig_loadout(main_id: String, off_id: String, armor_pieces: Dictionary) -> Dictionary:
 	var armor := {}
 	for slot in ArmorData.SLOTS:
 		armor[slot] = int(armor_pieces.get(slot, ArmorData.NONE))
@@ -425,17 +424,14 @@ static func build_loadout(main_id: String, off_id: String, armor_pieces: Diction
 		var off_kind := str(off.get("kind", ""))
 		if off_kind == "sword" or off_kind == "dagger":
 			off_weapon = {"kind":off_kind, "index":int(off.get("index", 0))}
-	return {
+	var kit := {
 		"main":main_id, "off":off_id, "weapon":weapon,
 		"bow":bow, "sword":sword, "staff":staff, "dagger":dagger,
-		"armor":armor, "shield":shield, "off_weapon":off_weapon, "focus":focus,
-		"trinkets":TrinketStats.kit(trinket_ids) if not trinket_ids.is_empty() \
-			else {"off":off_id},
-		# The family starters are not equips: the marker rides beside the equipped
-		# list so a later dressing or a stowed piece cannot drop them. An AI body
-		# is dressed without it and gets no starter.
-		"starter":AbilityRules.STARTER_GRANT if starter_ability else "",
+		"armor":armor, "shield":shield, "focus":focus, "trinkets":{"off":off_id},
 	}
+	if not off_weapon.is_empty():
+		kit["off_weapon"] = off_weapon
+	return kit
 
 func _note(message: String, data: Dictionary = {}) -> void:
 	var log := get_node_or_null("/root/Log")

@@ -54,7 +54,7 @@ class Movement extends Node3D:
 		if is_instance_valid(trail): trail.finish()
 
 static func supports(id: String) -> bool:
-	return Rules.ABILITY_FAMILIES.has(id) or id in ["bandage", "healing_potion", "greatsword_overhead"]
+	return not Rules.by_id(id).is_empty() or id in ["bandage", "healing_potion", "greatsword_overhead"]
 
 static func colour(id: String) -> Color:
 	return Palette.colour(id)

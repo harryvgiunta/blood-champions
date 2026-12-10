@@ -4,10 +4,10 @@ extends SceneTree
 ## What this owns: that the world builds the console and `F9` opens and closes
 ## it; that god mode is the body's switch and a body under it takes no blow; that
 ## the console kills a wave and empties the queue so the level clears; that a
-## granted row lands on the engine and stops at its cap, and that a row the pool
-## does not offer yet can still be written; that a weapon is opened on the
-## player's ledger and worn in the hand its class belongs to; that an ability is
-## opened and put on the bar; that the gates and the chest are re-stood and
+## granted row lands on the engine and stops at its cap, and that an unavailable
+## row cannot be granted; that a weapon is opened on the
+## player's ledger and worn in their main hand; that an ability gains ranks
+## for this run; that the gates and the chest are re-stood and
 ## rolled from the console's own seed; that a floor can be jumped to and the
 ## square returned to; and that the three catalogues list every row they own.
 
@@ -204,8 +204,7 @@ func _check_catalogues() -> void:
 	var nonsense: Dictionary = run.admin_grant_mod(1, "not_a_row", 1)
 	check(not bool(nonsense.get("ok", true)), "an unknown row is refused")
 
-	# A row the pool keeps but the loop does not offer yet is written anyway:
-	# the chest can never do this, which is why the console exists.
+	# The board may catalogue unfinished rows, but cannot sell them as live effects.
 	var inert := ""
 	for raw in Mods.all():
 		if not bool((raw as Dictionary).get("ready", true)):
@@ -214,39 +213,36 @@ func _check_catalogues() -> void:
 	check(not inert.is_empty(), "the pool carries rows the loop does not offer yet")
 	if not inert.is_empty():
 		check(not Mods.ready_of(inert), "%s is one of them" % inert)
-		var forced: Dictionary = run.admin_grant_mod(1, inert, 1)
-		check(bool(forced.get("ok", false)), "the console writes it")
-		check(int(player.engine.stacks_of(inert)) == 1, "and the engine holds the stack")
-		check(str(forced.get("message", "")).contains("forced"), "the line says it was forced")
+		var denied: Dictionary = run.admin_grant_mod(1, inert, 1)
+		check(not denied.ok and player.engine.stacks_of(inert) == 0,
+			"the console refuses a catalogued row that cannot pay a live effect")
 
-	# Grants use the raised set even when the new weapon has another family.
+	# Each grant replaces the player's one main weapon.
 	check(Weapons.has("sword_short"), "the shortsword is in the armory")
-	check(not meta.is_unlocked("sword_short"), "and starts locked")
-	var stowed_id := str(player.weapon_ids[1 - player.active_set])
 	var steel: Dictionary = run.admin_give_weapon(1, "sword_short")
 	check(bool(steel.get("ok", false)), "the console opens and wears a weapon: %s"
 		% str(steel.get("message", "")))
 	check(meta.is_unlocked("sword_short"), "the piece is open on the player's ledger")
-	check(player.active_weapon_id() == "sword_short", "the granted sword replaces the weapon in hand")
+	check(player.weapon_id == "sword_short", "the granted sword replaces the weapon in hand")
 	check(str(body.rig.weapon) != "bow", "and the body is holding steel")
 	var bow: Dictionary = run.admin_give_weapon(1, "bow_short")
 	check(bool(bow.get("ok", false)), "a bow opens too")
-	check(player.active_weapon_id() == "bow_short" and player.weapon_ids[1 - player.active_set] == stowed_id,
-		"the granted bow replaces that same sword and leaves the stowed set intact")
+	check(player.weapon_id == "bow_short" and game.warband.roster.equipped_of(player.player_id).main == "bow_short",
+		"the bow replaces the sword on the field and on the character sheet")
 	check(str(body.rig.weapon) == "bow", "which puts the bow back in the body's hands")
 	check(meta.is_unlocked("bow_short"), "the bow is open as well")
 
-	# Abilities: the run holds the skill, the equip is the body's.
+	# Grants obey this player's carried gear, and stop at the run rank cap.
 	check(not AbilityRules.by_id("barrage").is_empty(), "Barrage is in the catalog")
-	var merc := int(player.merc_id)
-	check(not game.warband.is_skill_open(merc, "barrage"), "and starts closed this run")
-	var skill: Dictionary = run.admin_give_ability(1, "barrage")
-	check(bool(skill.get("ok", false)), "the console opens an ability for the run")
-	check(game.warband.is_skill_open(merc, "barrage"),
-		"the skill is open on this run's set")
-	check(game.warband.assigned_keys(merc).has("barrage"),
-		"and it is on the body's bar")
-	check(str(skill.get("message", "")).contains("on the bar"), "the line says so")
+	var level := int(player.ability_level("barrage"))
+	for next in range(level + 1, AbilityRules.MAX_PROC_LEVEL + 1):
+		var skill: Dictionary = run.admin_give_ability(1, "barrage")
+		check(bool(skill.get("ok", false)) and player.ability_level("barrage") == next,
+			"the console grants Barrage rank %d" % next)
+	check(not run.admin_give_ability(1, "barrage").ok and player.ability_level("barrage") == AbilityRules.MAX_PROC_LEVEL,
+		"even the console cannot award an extra rank beyond the cap")
+	check(not run.admin_give_ability(1, "shield_bash").ok and player.ability_level("shield_bash") == 0,
+		"a bow user cannot be granted a shield proc")
 	check(meta.get("unlocked_abilities") == null,
 		"nothing about it reaches the player's ledger")
 
@@ -254,14 +250,13 @@ func _check_catalogues() -> void:
 func _check_gates_and_chests() -> void:
 	check(run.level_cleared and _count_props("portal") == 0, "the clear stands chests before gates")
 	check(not bool(run.admin_stand_gates(false).ok), "an admin re-stand cannot bypass the unclaimed rewards")
-	var boxes := _count_props("chest")
-	check(boxes >= 1, "there is a reward to claim")
+	_check_opener_deal()
 	for serial in run._owed_chests.keys():
 		var chest: Node3D = run.prop_for_serial(serial)
 		body.global_position = chest.global_position + Vector3.BACK
 		run._open_chest(serial, body)
 		if not run._offers_for(serial, 1).is_empty():
-			check(bool(run.choose_draft(1, serial, 0).ok), "the admin's body settles its own reward")
+			check(bool(run.choose_draft(1, serial, 0, str(run._offers_for(serial, 1)[0])).ok), "the admin's body settles its own reward")
 	var gates := _count_props("portal")
 	check(gates == 3, "settled combat rewards reveal three choices (%d)" % gates)
 	var labels_before := _gate_labels()
@@ -283,9 +278,7 @@ func _check_gates_and_chests() -> void:
 	var restood_chest: Dictionary = run.admin_stand_chests(false)
 	check(bool(restood_chest.get("ok", false)), "the console re-stands the chest")
 	check(_count_props("portal") == 0, "re-standing the chest withdraws the old gates")
-	check(_count_props("chest") == boxes, "with as many boxes as the promise stands (%d)"
-		% _count_props("chest"))
-	check(_dealt_rows() >= 3, "and a fresh box deals three cards again")
+	_check_opener_deal()
 	var rolled_chest: Dictionary = run.admin_stand_chests(true)
 	check(bool(rolled_chest.get("ok", false)), "the console rolls the chest")
 	check(str(run._active_chest_spec().get("surface", "")) == str(rolled_chest.get("surface", "")),
@@ -296,7 +289,7 @@ func _check_gates_and_chests() -> void:
 		+ str(run._active_chest_spec().get("tier", ""))
 	check(not after_promise.is_empty(), "the promise is written (%s -> %s)"
 		% [before_promise, after_promise])
-	check(_dealt_rows() >= 3, "the rolled boxes deal their own cards")
+	_check_opener_deal()
 
 
 func _check_travel() -> void:
@@ -317,8 +310,34 @@ func _check_travel() -> void:
 	var bank := int(meta.keys)
 	check(bool(run.admin_kill_all().ok), "the arena clear handles a still-inbound boss")
 	run.tick(0.05)
-	check(run.level_cleared and meta.keys == bank + 3 and not run._owed_chests.is_empty(),
-		"even a pre-arrival clear pays through the actual boss and leaves a hoard")
+	check(run.level_cleared and meta.keys == bank and _count_props("portal") == 0,
+		"a pre-arrival boss clear still leaves the bounty on the ground")
+	var original_key = run._owed_chests.find_key(0)
+	check(original_key != null, "the inbound boss leaves a party debt")
+	check(bool(run.admin_stand_chests(false).ok) and meta.keys == bank, "re-dealing before opening keeps the bounty unpaid")
+	var key_serial := 0
+	for serial in run._owed_chests:
+		if Props.payload_of(run.prop_for_serial(serial)).get("surface") == Mods.CHEST_KEY:
+			check(key_serial == 0 and run._owed_chests[serial] == 0, "the admin clear stands one shared Key chest")
+			key_serial = serial
+	check(key_serial > 0, "the inbound boss's bounty can be claimed")
+	if key_serial > 0:
+		check(original_key != key_serial, "the admin re-deal replaces the outstanding Key chest")
+		if original_key != null:
+			run._open_chest(original_key, body)
+		check(meta.keys == bank, "the replaced Key chest cannot pay")
+		body.global_position = run.prop_for_serial(key_serial).global_position + Vector3.BACK
+		run._open_chest(key_serial, body)
+		check(meta.keys == bank + 3 and not run._owed_chests.is_empty() and _count_props("portal") == 0,
+			"the Key pays on open and the unclaimed personal hoard still seals the gate")
+		check(bool(run.admin_stand_chests(true).ok) and not run._owed_chests.values().has(0),
+			"a re-deal after the claim cannot recreate the party bounty")
+		for serial in run._owed_chests.keys():
+			var hoard: Node3D = run.prop_for_serial(serial)
+			check(Props.payload_of(hoard).get("payout") == Mods.PAYOUT_HOARD, "the boss re-deals the personal hoard")
+			body.global_position = hoard.global_position + Vector3.BACK
+			run._open_chest(serial, body)
+		check(meta.keys == bank + 3 and _count_props("portal") == 1, "the re-dealt floor settles without a second bounty")
 	var town: Dictionary = run.admin_goto_town()
 	check(bool(town.get("ok", false)), "the console walks the party home")
 	check(not run.is_running(), "the run closes")
@@ -332,8 +351,8 @@ func _check_travel() -> void:
 	var square: Dictionary = run.admin_give_weapon(1, "dagger_iron")
 	check(bool(square.get("ok", false)), "a weapon opens from the square as well")
 	check(meta.is_unlocked("dagger_iron"), "the piece is the player's own")
-	check(game.warband.stash.owns("dagger_iron", game.warband.roster),
-		"and is forged into the warband's hands")
+	check(game.warband.roster.equipped_of(game.controller.player_for_peer(1)).main == "dagger_iron",
+		"the dagger is worn by the host in town")
 
 
 ## The three catalogues, read off the console's own boards: every row the run can
@@ -458,21 +477,20 @@ func _check_bestiary(console) -> void:
 	_board_click(board._dismiss)
 	check(run.admin_spawned_count() == 0, "the dismiss click empties only the practice field")
 	var guest_peer := 7
-	var guest_merc: int = game.enlist_player(guest_peer, "Training visitor")
-	game.stand_up_field()
-	var seat: Dictionary = game.controller.activate(guest_peer, guest_merc)
-	check(seat.ok, "a second peer can take its actual field body")
-	if not seat.ok:
+	var guest_id: int = game.warband.enlist_player("Training visitor", [game.controller.player_for_peer(1)])
+	var visitor = game.spawn_peer(guest_peer, guest_id)
+	check(is_instance_valid(visitor), "a second peer can take its actual field body")
+	if not is_instance_valid(visitor):
 		return
 	await create_timer(0.35).timeout
 	var guest_option: int = board._body.get_item_index(guest_peer)
-	check(guest_option > 0, "the open board picks up a newly possessed guest without reopening")
+	check(guest_option > 0, "the open board picks up a new guest without reopening")
 	if guest_option <= 0:
 		return
 	_pick_board_option(board._body, guest_option)
 	check(board._preview.text.contains("Guest %d" % guest_peer), "preview identifies the chosen guest")
-	# Possession can outlast the connection for a frame. The host must receive
-	# the selected peer id and refuse it, not silently substitute its own body.
+	# A field body alone is not proof of a live connection. Refuse the selected
+	# peer without silently substituting the host's body.
 	_board_click(board._spawn)
 	check(run.admin_spawned_count() == 0 and console._status.text.contains("connected"),
 		"the disconnected visitor's refusal reaches the board: %s" % console._status.text)
@@ -487,14 +505,14 @@ func _check_bestiary(console) -> void:
 		and console._status.get_theme_color("font_color") == console.BLOOD,
 		"unsafe placement has an actionable refusal: %s" % console._status.text)
 	# Lose the target between the live readout and the click: the service's
-	# refusal is visible, and refresh must not substitute a different soul.
-	var merc: int = game.controller.merc_for_peer(1)
-	game.controller.release_local()
+	# refusal is visible, and refresh must not substitute a different player.
+	var player_id: int = game.controller.player_for_peer(1)
+	game.remove_peer(1)
 	_board_click(board._spawn)
 	check(console._status.get_theme_color("font_color") == console.BLOOD
 		and console._status.text.contains("body"), "the lost-target refusal is printed in the footer")
-	check(board._spawn.disabled and run.admin_spawned_count() == 0, "losing possession disables spawn")
-	game.controller.activate(1, merc)
+	check(board._spawn.disabled and run.admin_spawned_count() == 0, "losing the target disables spawn")
+	body = game.spawn_peer(1, player_id, feet)
 	_board_click(console._search_box)
 	_board_key(KEY_ESCAPE)
 	check(not console.is_open(), "Escape closes with focus inside the search field")
@@ -604,11 +622,20 @@ func _gate_labels() -> PackedStringArray:
 	return out
 
 
-## How many cards the freshest box deals its owner.
-func _dealt_rows() -> int:
-	var best := 0
-	for serial in run.draft_offers:
-		var table: Dictionary = run.draft_offers[serial]
-		for peer in table:
-			best = maxi(best, (table[peer] as Array).size())
-	return best
+func _check_opener_deal() -> void:
+	var primary := 0
+	var bonus := 0
+	for serial in run._owed_chests:
+		var payload := Props.payload_of(run.prop_for_serial(serial))
+		check(run._owed_chests[serial] == 1 and payload.get("owner") == 1, "the admin's opener boxes are personal")
+		if not payload.get("contract", {}).is_empty():
+			primary += 1
+			check(payload.contract == run.active_contract and payload.surface == run._active_chest_spec().surface
+				and payload.tier == run._active_chest_spec().tier, "the primary box honors the active promise")
+		else:
+			bonus += 1
+			check(payload.get("surface") == Mods.CHEST_DAMAGE and payload.get("tier") == Mods.RARITY_COMMON
+				and payload.get("payout") == Mods.PAYOUT_CARDS and payload.get("offers", {}).get(1, []).size() == 3,
+				"the bonus still deals the owner's common Damage hand")
+	check(primary == 1 and bonus == 1 and _count_props("chest") == 2,
+		"an opener deal stands exactly the promised box and one Damage bonus")

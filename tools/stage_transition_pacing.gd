@@ -156,7 +156,7 @@ func _clear_and_claim() -> void:
 		actor.global_position = director.prop_for_serial(serial).global_position + Vector3.BACK
 		director._open_chest(serial, actor)
 		if not director._offers_for(serial, owner).is_empty():
-			_check(bool(director.choose_draft(owner, serial, 0).ok), "Fixture reward claim failed")
+			_check(bool(director.choose_draft(owner, serial, 0, str(director._offers_for(serial, owner)[0])).ok), "Fixture reward claim failed")
 	_check(director._owed_chests.is_empty() and director._opened.has("chest"), "Rewards still seal measured gate")
 
 func _settle() -> void:

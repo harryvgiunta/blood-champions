@@ -1,23 +1,7 @@
 class_name AbilityIndex
 extends RefCounted
-## One query over the two catalogs that use the word "ability".
-##
-## They are different kinds and stay different kinds:
-##
-##   active    the skills a body fires from the hotbar (`ability_rules.gd`):
-##             Barrage, Fireball, Dash, the shields, the wards, and the free
-##             family starters (Snap Shot, Quick Cut, Heavy Swing, Quick Stab,
-##             Shield Shove, Focus, Charge). 36 rows.
-##   upgrade   the run's ability-upgrade rows (`mod_catalog.gd`, family
-##             `ability`): the throw/roll/guard/parry verb upgrades plus the
-##             weapon-family rows (Spiral Shot, Whirlwind, Guardian's Instinct...).
-##             The verb rows carry a `verb`; the family rows carry `tags`.
-##
-## The index is a derived view, never a third catalog: every field comes from
-## the owning definition or pool row. It exists so the game, the docs and the
-## tests can answer "what is this thing?" without treating a passive upgrade as
-## a key or a skill as a card. `entries()` is the merged list; `find()` is the
-## single-id lookup.
+## Derived index of automatic attack abilities and passive ability upgrades.
+## The combat and upgrade catalogs own compatibility and effect definitions.
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
@@ -26,21 +10,21 @@ const KIND_ACTIVE := "active"
 const KIND_UPGRADE := "upgrade"
 
 
-## The skills the Ability Book lists, in catalog order.
+## Attack proc definitions in stable catalog order.
 static func active_entries() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for id in AbilityRules.catalog_ids():
 		var definition := AbilityRules.by_id(id)
-		var automatic := AbilityRules.is_automatic(id)
 		out.append({
 			"id": id,
 			"name": str(definition.get("name", id)),
 			"kind": KIND_ACTIVE,
+			"weapon_classes": definition.weapon_classes,
 			"family": AbilityRules.type_of(definition),
 			"families": AbilityRules.families_of(definition),
 			"category": AbilityRules.type_of(definition),
 			"cost": 0,
-			"automatic": automatic,
+			"automatic": true,
 			"starter": AbilityRules.is_starter(id),
 			"ready": true,
 			"description": str(definition.get("description", "")),
@@ -61,6 +45,8 @@ static func upgrade_entries() -> Array[Dictionary]:
 			"id": id,
 			"name": Mods.name_of(id),
 			"kind": KIND_UPGRADE,
+			"weapon_classes": row.weapon_classes,
+			"requires": row.get("requires", ""),
 			"family": Mods.FAMILY_ABILITY,
 			"families": [Mods.FAMILY_ABILITY],
 			"verb": verb,
@@ -77,7 +63,7 @@ static func upgrade_entries() -> Array[Dictionary]:
 	return out
 
 
-## The merged list: every active skill, then every ability upgrade. Ids never
+## The merged list: every attack proc, then every ability upgrade. Ids never
 ## collide across the two kinds; the test pins that.
 static func entries() -> Array[Dictionary]:
 	var out := active_entries()

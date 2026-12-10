@@ -62,9 +62,9 @@ static func consume_start(parent: Node3D, rig: Node3D, kind: String) -> void:
 ## Reliable receipts and pose snapshots take different paths. An older pose
 ## arriving after the release must not rekindle a wind-up on that same rig.
 static func note_receipt(rig: Node3D, id: String, tick: int) -> void:
-	if tick >= int(rig.get_meta(&"ink_receipt_tick", -1)):
-		rig.set_meta(&"ink_receipt_id", id)
-		rig.set_meta(&"ink_receipt_tick", tick)
+	var receipts: Dictionary = rig.get_meta(&"ink_receipt_ticks") if rig.has_meta(&"ink_receipt_ticks") else {}
+	receipts[id] = maxi(tick, int(receipts.get(id, -1)))
+	rig.set_meta(&"ink_receipt_ticks", receipts)
 
 ## A spell can outlive its visible gesture. Its replicated runner clock still
 ## owns the wind-up; snapshots never replay a release or activate a second cast.
@@ -93,12 +93,13 @@ static func observe_pose(parent: Node3D, rig: Node3D, tick: int, runner: Node = 
 	var previous := str(rig.get_meta(&"ink_pose_id", ""))
 	var restart := not id.is_empty() and id == previous and clock + 0.01 < float(rig.get_meta(&"ink_pose_time", 0.0))
 	if previous != id or restart:
-		if tick >= 0 and tick <= int(rig.get_meta(&"ink_receipt_tick", -1)) and rig.get_meta(&"ink_receipt_id", "") == id:
+		var receipts: Dictionary = rig.get_meta(&"ink_receipt_ticks", {})
+		if tick >= 0 and tick <= int(receipts.get(id, -1)):
 			can_load = false
 		if not previous.is_empty():
 			ActionInk.cancel_load(rig, previous)
 			if Staff.is_legacy_staff(previous):
-				Staff.cancel_gather(rig)
+				Staff.cancel_gather(rig, previous)
 		if can_load:
 			if not spell and rig.is_consuming():
 				consume_start(parent, rig, rig.consumable_kind)
@@ -131,7 +132,6 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 	var expected := "beam" if art == "fire_ray" else ("ward" if art == "ember_ward" else "cast")
 	if cue_name != expected: return false
 	ActionInk.cancel_load(rig, id)
-	Staff.cancel_gather(rig)
 	var at: Vector3 = rig.cast_origin() if rig.has_method("cast_origin") else rig.global_position + Vector3.UP * 1.2
 	Staff.release(parent, rig, id, at, aim - at if aim.is_finite() and not aim.is_equal_approx(at) else heading)
 	return true

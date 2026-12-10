@@ -97,6 +97,7 @@ func run() -> void:
 	await frame_tick_checks()
 	await prediction_checks()
 	await lag_history_checks()
+	lag_cylinder_checks()
 	lag_sweep_work_checks()
 	await lag_window_checks()
 	datagram_checks()
@@ -298,24 +299,27 @@ func clock_checks() -> void:
 # --- the field -------------------------------------------------------------
 
 func _build_field(warband) -> void:
-	for index in 3:
-		var merc_id: int = warband.add_mercenary("Ranger %d" % index)
-		warband.roster.equip(merc_id, "main", "sword_short")
+	var host: int = warband.ensure_host_player()
+	var ranger: int = warband.enlist_player("Ranger", [host])
+	var scout: int = warband.enlist_player("Scout", [host, ranger])
 	controller = ControllerScript.new()
-	controller.name = "Soul"
+	controller.name = "Players"
 	controller.auto_simulate = false
 	scene.add_child(controller)
 	var camera := Camera3D.new()
 	scene.add_child(camera)
 	controller.setup(warband, camera, scene)
-	# This harness is the host of a two-soul match: the rewind history exists for
-	# a peer's action, so a host with one connected is the state it models (a solo
-	# party's controller keeps none - `WarbandSession` sets the flag on the first
-	# guest and clears it on the last).
+	# Rewind history is needed on the authority while guests are present.
 	controller.lag_tracking = true
 	var posts: Array[Vector3] = [
 		Vector3(0.0, 0.1, 0.0), Vector3(3.0, 0.1, 0.0), Vector3(-3.0, 0.1, 0.0)]
-	bodies = controller.spawn_mercenaries(posts, true)
+	var players := [ranger, scout, host]
+	var peers := [107, 119, 1]
+	for index in players.size():
+		warband.enter_field(players[index])
+		warband.grant_gear(players[index], "sword_short")
+		warband.equip_player(players[index], "main", "sword_short")
+		bodies.append(controller.spawn_player(peers[index], players[index], posts[index], true))
 	check(bodies.size() == 3, "three bodies take the field (%d)" % bodies.size())
 	for body in bodies:
 		check(is_instance_valid(body) and body.authoritative,
@@ -387,21 +391,24 @@ func frame_tick_checks() -> void:
 	await run_ticks(5)
 	check(idle.global_position.distance_to(resting) < 0.05,
 		"a body with no peer frame stays where it stands")
-	# A body changing hands: the frames the last owner sent must not lock the next
-	# one out. Sequence numbers restart at zero for a new soul, so a body left
-	# holding the old owner's acknowledgement would drop every frame the new one
-	# sends - a freeze that reads as "my input does nothing" and lasts as long as
-	# the old soul had the body.
+	# A guest reconnects with the same character but a new peer and sequence zero.
 	idle.accept_network_input(Vector2(0.0, -1.0), true, 700, -1, [])
 	await run_ticks(4)
-	controller._dress(idle, 2)
+	var player_id: int = controller.player_for_peer(119)
+	var reconnect_at: Vector3 = idle.global_position
+	controller.remove_player(119)
+	await process_frame
+	idle = controller.spawn_player(415, player_id, reconnect_at, true)
+	bodies[1] = idle
+	check(controller.body_for_peer(119) == null and controller.player_for_peer(415) == player_id,
+		"the new connection resumes the same character without the old peer's body")
 	var holding: Vector3 = idle.global_position
 	for step in 20:
 		idle.accept_network_input(Vector2(0.0, -1.0), true, step, -1, [])
 		await run_ticks(1)
 	var walked_again: float = idle.global_position.distance_to(holding)
 	check(walked_again > 0.05,
-		"a body handed to a new soul walks on that soul's own frame numbers (%.2f m)"
+		"a returning guest walks on its own fresh frame numbers (%.2f m)"
 			% walked_again)
 
 
@@ -582,28 +589,81 @@ func lag_history_checks() -> void:
 	check(history.latest_tick() == -1, "clear forgets the window")
 
 
+func lag_cylinder_checks() -> void:
+	var history := LagCompensation.new()
+	var body := StaticBody3D.new()
+	body.position = Vector3(8, 2, -5)
+	body.rotation.y = PI * 0.5
+	body.scale = Vector3.ONE * 2.0
+	var holder := CollisionShape3D.new()
+	var cylinder := CylinderShape3D.new()
+	cylinder.radius = 0.5
+	cylinder.height = 0.5
+	holder.shape = cylinder
+	holder.position = Vector3(1.5, 0.5, 0)
+	body.add_child(holder)
+	scene.add_child(body)
+	var id := body.get_instance_id()
+	var centre := Vector3(8, 3, -8)
+	history.record(10, [body])
+	body.position = Vector3.ZERO
+	var side := centre + Vector3.RIGHT * 0.98
+	check(history.segment_hits(id, 10, side + Vector3.FORWARD, side + Vector3.BACK, 0.0),
+		"a blade clips the old cylinder flank at its yawed, scaled world offset")
+	check(history.position_at(id, 10).is_equal_approx(Vector3(8, 2, -5)),
+		"the historical root stays distinct from the collision centre")
+	check(not history.sphere_hits(id, 10, Vector3(9.5, 2.5, -5), 0.1),
+		"the untransformed local offset is not a second target")
+	for sign_y: float in [-1.0, 1.0]:
+		var off_face := centre + Vector3.UP * (0.75 * sign_y)
+		check(not history.segment_hits(id, 10, off_face + Vector3.LEFT, off_face + Vector3.RIGHT, 0.2),
+			"a blade outside the flat face misses on either end")
+		check(not history.sphere_hits(id, 10, off_face, 0.2) and history.sphere_hits(id, 10, off_face, 0.3),
+			"a blast reaches the cylinder end only with its own radius")
+	var rim := centre + Vector3(1.08, 0.58, 0)
+	check(not history.sphere_hits(id, 10, rim, 0.1) and history.sphere_hits(id, 10, rim, 0.12),
+		"a blast outside both flank and lid must bridge the distance to the rim")
+	var across_lid := centre + Vector3(0.8, 0.8, 0)
+	var down_flank := centre + Vector3(1.3, 0.3, 0)
+	check(history.segment_hits(id, 10, across_lid, down_flank, 0.08)
+		and not history.segment_hits(id, 10, down_flank, across_lid, 0.065),
+		"an oblique blade skims the rim only if its thickness bridges the diagonal gap")
+	var high := centre + Vector3.UP
+	check(history.refuses(id, 10, high + Vector3.LEFT, high + Vector3.RIGHT, 0.02),
+		"rejecting a present contact adds only the rejection margin above the recorded lid")
+	holder.disabled = true
+	history.record(11, [body])
+	check(not history.candidates(11).has(body) and history.sphere_hits(id, 10, side, 0.0),
+		"disabling the hurtbox excludes new contacts without rewriting the older pose")
+	holder.shape = SeparationRayShape3D.new()
+	holder.disabled = false
+	history.record(12, [body])
+	check(not history.candidates(12).has(body), "an unsupported shape does not leave a point target")
+	body.free()
+
+
 func lag_window_checks() -> void:
 	# The controller is what arms the window: a guest's action names the tick it
 	# was drawing, and the body resolving the blow carries the rewind.
 	var attacker = bodies[0]
 	var view: int = controller.sim_tick()
 	check(view > 30, "the harness has run enough ticks to rewind into (%d)" % view)
-	controller.apply_action(controller.merc_of(attacker), "stop", null, null, view)
+	controller.apply_action(controller.player_of(attacker), "stop", null, null, view)
 	check(attacker.combat.lag_rewind == controller.lag_history,
 		"an action arms the body with the host's capsule history")
 	check(attacker.combat.lag_tick == controller.sim_tick(),
 		"and with the tick the host is on")
 	check(attacker.combat.lag_ticks == 0,
 		"a peer acting on the newest tick needs no rewind")
-	controller.apply_action(controller.merc_of(attacker), "stop", null, null, view - 12)
+	controller.apply_action(controller.player_of(attacker), "stop", null, null, view - 12)
 	check(attacker.combat.lag_ticks == 12,
 		"a peer drawing twelve ticks behind is rewound twelve ticks (%d)"
 			% attacker.combat.lag_ticks)
-	controller.apply_action(controller.merc_of(attacker), "stop", null, null, 0)
+	controller.apply_action(controller.player_of(attacker), "stop", null, null, 0)
 	check(attacker.combat.lag_ticks == ControllerScript.MAX_LAG_TICKS,
 		"the rewind is clamped to half a second (%d)" % attacker.combat.lag_ticks)
 	# The host's own body is the present, whatever number a stale packet names.
-	controller.apply_action(controller.merc_of(attacker), "stop", null, null, -1)
+	controller.apply_action(controller.player_of(attacker), "stop", null, null, -1)
 	check(attacker.combat.lag_ticks == 0, "the host's own action is never rewound")
 	# The history keeps the squad, and whatever the scene adds to it.
 	var recorded: int = controller.lag_history.frames.size()
@@ -627,7 +687,7 @@ func datagram_checks() -> void:
 	for body in bodies:
 		if not is_instance_valid(body):
 			continue
-		var id: int = controller.merc_of(body)
+		var id: int = controller.player_of(body)
 		var named: Dictionary = body.snapshot()
 		named_bytes = maxi(named_bytes, var_to_bytes([[id, named]]).size())
 		var packed: Array = body.pack_body_snapshot()
@@ -647,16 +707,13 @@ func datagram_checks() -> void:
 
 
 func _busy_datagram(body, tick_id: int) -> void:
-	# Not an idle-only sizing check: a real ten-key cast, then a raised guard
-	# while the guest's acknowledgment and a styled ward are in flight.
+	# Measure both a staff attack and a raised guard while an ACK and ward are live.
 	body.revive()
-	body.rig.apply_loadout(State.build_loadout("bow_short", "", {}))
-	body.rig.ability_extra_slots = 5
-	body.rig.set_ability_loadout(["barrage"])
+	body.rig.apply_loadout(State.build_loadout("staff_fire", "", {}))
 	body.accept_network_input(Vector2.ZERO, false, 7)
 	body.step(STEP, [body])
 	body.start_ward(AbilityRules.by_id("stone_skin"))
-	check(body.try_ability(0).ok, "the busy snapshot carries an active cast")
+	check(body.combat.begin_staff() and body.ability.active, "the busy snapshot carries an accepted staff attack")
 	_check_armed_packet(body, tick_id)
 	body.ability.cancel()
 	body.rig.apply_loadout(State.build_loadout("sword_short", "", {}))
@@ -670,6 +727,6 @@ func _check_armed_packet(body, tick_id: int) -> void:
 	var named := Actor.unpack_body_snapshot(bytes_to_var(var_to_bytes(packed)))
 	check(named == body.snapshot() and named.has("ack") and named.has("wi"),
 		"the full skill/guard, styled ward and flight ACK round-trip together")
-	var payload := NetLimits.message_size([tick_id, [[controller.merc_of(body), packed]]])
+	var payload := NetLimits.message_size([tick_id, [[controller.player_of(body), packed]]])
 	print("BODY_BUSY_PAYLOAD bytes=%d" % payload)
 	check(payload <= NetLimits.PAYLOAD, "busy fighter fits with tick and array header (%d)" % payload)

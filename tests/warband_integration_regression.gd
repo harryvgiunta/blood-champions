@@ -8,18 +8,12 @@ extends SceneTree
 ##
 ##   1. builds the one `WarbandAbilities` scene and binds every seated body to it,
 ##      so a looted weapon's cue can actually spawn its arrow;
-##   2. builds the deep-wood band - every wolf its pack table fields, all on the
-##      world's `guards`, with the `MobCuller` that keeps a walked-past wolf
-##      cheap;
-##   3. paints the HUD against a living body: a stamina bar with a real maximum
-##      and the ten-key hotbar;
-##   4. opens and closes the campaign menu from a real Escape key without pausing
+##   2. paints the HUD with the host's stamina pool and equipped starter passive;
+##   3. opens and closes the campaign menu from a real Escape key without pausing
 ##      the tree;
-##   5. never hands a human-occupied body to the squad brains - the rule that keeps
-##      co-op from driving a body a player is walking.
+##   4. fields the connected host without spawning saved, disconnected guests.
 
 const WorldScene := "res://scenes/warband_world.tscn"
-const WatcherScript = preload("res://scripts/warband/cage_watcher.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const TEST_SAVE := "user://warband_integration_player.json"
 const WARBAND_SAVE := "user://warband_integration_warband.json"
@@ -69,11 +63,8 @@ func run() -> void:
 	warband.reset_state()
 	flow.active = false
 
-	# One trail bookmark and three living bodies: the world resumes on the road
-	# with a real squad, which is the only start where every piece below has
-	# something to read.
-	for merc_name in ["Ash", "Bram", "Het"]:
-		warband.add_mercenary(str(merc_name))
+	var host_id: int = warband.ensure_host_player()
+	warband.enlist_player("Bram", [host_id])
 	warband.save_checkpoint("trail_start", "trail", TRAIL_POINT,
 		"THE CAMP IS BEHIND YOU")
 	flow.world_start = "checkpoint"
@@ -101,7 +92,7 @@ func run() -> void:
 	await create_timer(SETTLE_SECONDS).timeout
 	check_world_pieces()
 	await check_menu()
-	check_ally_rule()
+	check_player_ownership(host_id)
 	_finish()
 
 
@@ -127,15 +118,13 @@ func check_world_pieces() -> void:
 	check(bar != null, "the HUD carries a stamina bar")
 	if bar != null:
 		check(bar.max_value > 0.0, "the stamina bar has a real maximum (%.1f)" % bar.max_value)
-	check(game.hud.ability_tiles().size() == AbilityRules.MAX_SLOT_COUNT \
-			and game.hud.ability_tiles().size() == 10,
-		"the HUD builds the ten-key ceiling (%d)" % game.hud.ability_tiles().size())
-	var shown := 0
-	for tile in game.hud.ability_tiles():
-		if (tile as Control).visible:
-			shown += 1
-	check(shown >= AbilityRules.SLOT_COUNT,
-		"and draws at least the five keys the bar ships with (%d)" % shown)
+		var host = game.controller.body_for_peer(1)
+		check(host != null and is_equal_approx(bar.max_value, host.max_stamina),
+			"the stamina maximum belongs to the local player")
+		if host != null:
+			var tiles: Array = game.hud.passive_tiles()
+			check(tiles.size() == 1 and tiles[0].id == AbilityRules.primary_starter(host.rig)
+				and tiles[0].level == 1, "the HUD shows the local weapon's starter at its initial rank")
 
 
 # --- the menu --------------------------------------------------------------
@@ -173,25 +162,13 @@ func check_menu() -> void:
 	check(not paused, "closing the menu leaves the world running")
 
 
-# --- the ally rule ---------------------------------------------------------
-
-func check_ally_rule() -> void:
-	var occupied_id: int = game.controller.merc_for_peer(1)
-	check(occupied_id > 0, "the soul is seated in a body")
-	check(int(warband.souls.occupied_by(occupied_id)) > 0,
-		"the seated body is booked to the local soul")
-	check(not game._is_free_ally(occupied_id),
-		"a body a soul is inside is never a squadmate")
-
-	var free_id := -1
-	for merc_id in game.squad_ids:
-		if int(warband.souls.occupied_by(int(merc_id))) == 0:
-			free_id = int(merc_id)
-			break
-	check(free_id > 0, "the bookmark fielded a body nobody is inside")
-	if free_id > 0:
-		check(game._is_free_ally(free_id),
-			"a free body may still act as a squadmate")
+func check_player_ownership(host_id: int) -> void:
+	var host = game.controller.active_body()
+	check(host != null and game.controller.body_for_peer(1) == host,
+		"the host controls the body assigned to its peer")
+	check(game.controller.player_of(host) == host_id, "the host keeps its saved character id")
+	check(warband.roster.count() == 2 and game.bodies == [host],
+		"a saved guest without a connection is not spawned as another fighter")
 
 
 # --- done ------------------------------------------------------------------

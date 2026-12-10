@@ -6,6 +6,7 @@ signal impacted(enemy_hit: bool, impact_position: Vector3)
 
 const Sword = preload("res://scripts/sword.gd")
 const Dagger = preload("res://scripts/dagger.gd")
+const Shield = preload("res://scripts/shield.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
@@ -22,6 +23,7 @@ var makeshift_blade := false
 ## The catalog id of the copy this blade stands for, so a body it sticks in can
 ## hand the same piece back (`K`) instead of guessing one.
 var piece_id := ""
+var claim_piece := Callable() # Campaign-owned copy, debited only on successful lodging.
 ## True once a body has taken this blade into itself: the scene's projectile
 ## keeping never frees it, and its own flight clock stops.
 var lodged := false
@@ -60,6 +62,9 @@ var _material_query := PhysicsRayQueryParameters3D.new()
 var _balance := Vector3.ZERO # Socket-local approximate centre of mass.
 var _stations := PackedVector3Array()
 static var _profiles := {} # Catalog geometry only, no per-shot transforms or nodes.
+
+func claim_lodged_copy(target: Node3D) -> bool:
+	return claim_piece.is_null() or (claim_piece.is_valid() and bool(claim_piece.call(target)))
 
 func _ready() -> void:
 	_query.collision_mask = hit_mask
@@ -218,6 +223,10 @@ func _fly(delta: float) -> void:
 			visible = false
 			impacted.emit(false, hit.position)
 			return
+		if authoritative_damage and Shield.intercept(collider, velocity, source_id, shooter, hit.position) != null:
+			hide()
+			impacted.emit(false, hit.position)
+			return
 		var hit_enemy := collider.has_method("take_damage")
 		if hit_enemy:
 			if authoritative_damage:
@@ -330,7 +339,7 @@ func _land(hit: Dictionary, start: Transform3D, end: Transform3D, set_down: bool
 func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> void:
 	var amount := _filtered(at)
 	var before: Variant = target.get("health")
-	target.take_damage(amount, source_id, headshot)
+	Shield.damage_ranged(target, amount, source_id, headshot, velocity)
 	if not is_instance_valid(target):
 		return
 	var paid := amount if before == null else float(before) - float(target.get("health"))

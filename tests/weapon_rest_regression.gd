@@ -55,10 +55,6 @@ func visible_kit(expected: Array) -> bool:
 func family(kind: String) -> void:
 	var expected: Array
 	match kind:
-		"dual":
-			rig.set_off_weapon("sword", 0, true)
-			check(rig.set_weapon("dual"), "Both steel pieces equip")
-			expected = [rig.active_sword, rig.active_off_weapon]
 		"pole":
 			rig.set_weapon("sword")
 			rig.set_staff(0, true)
@@ -82,16 +78,12 @@ func family(kind: String) -> void:
 	check(rig.phase == "READY" and rig._rest_weight < 0.001 and visible_kit(expected),
 		"%s: travel earns no rest; after stopping the old ready grip lasts 3 s" % kind)
 	if kind == "sword": check(ready_axis.y > 0.35, "Before the delay the real sword is still raised")
-	var off_axis := axis(rig, "left") if kind == "dual" else Vector3.ZERO
 	stand(FULL - BEFORE)
 	var relaxed := rig.get_joint_positions()
 	var angle := rad_to_deg(ready_axis.angle_to(axis(rig)))
 	var wrist := "left_wrist" if kind == "bow" else "right_wrist"
 	var shift: float = ready[wrist].distance_to(relaxed[wrist])
 	check(angle > 12.0 and shift > 0.045, "%s: actual weapon turns %.1f deg; holding wrist moves %.3f m" % [kind, angle, shift])
-	if kind == "dual":
-		check(off_axis.angle_to(axis(rig, "left")) > 0.2 and ready.left_wrist.distance_to(relaxed.left_wrist) > 0.045,
-			"Dual: the second blade and its own wrist settle too")
 	check(rig.phase == "READY" and rig._rest_weight > 0.99 and visible_kit(expected),
 		"%s: same kit, full rest, gameplay READY at 3.8 s" % kind)
 	var drift := 0.0
@@ -153,7 +145,7 @@ func wire() -> Dictionary:
 		Vector3.ZERO, Vector3.ZERO, Quaternion.IDENTITY, 0.0, -1.0, Vector4.ZERO,
 		0.1, 0.1, 0.0, 0.0]
 	if rig.phase == "READY":
-		check(var_to_bytes(packet[16]).size() <= var_to_bytes(legacy).size(),
+		check(var_to_bytes(packet[Body.BODY_WIRE_KEYS.find("animation")]).size() <= var_to_bytes(legacy).size(),
 			"Rest fits the original body/animation packet (including the running stride scalar)")
 	return Body.unpack_body_snapshot(bytes_to_var(var_to_bytes(packet)))
 
@@ -222,6 +214,7 @@ func run() -> void:
 	host.authoritative = true
 	host.position = Vector3(2, 0.08, 1)
 	root.add_child(host)
+	host.ability.roll_sample = func(): return 1.0
 	rig = host.rig
 	rig.set_physics_process(false)
 	host.set_process(false)
@@ -231,7 +224,7 @@ func run() -> void:
 	host.combat.grounded = host.is_on_floor()
 	host.combat.set_aim(host.position + Vector3(0, 1.5, -20))
 	check(is_equal_approx(Archer.REST_DELAY, 3.0), "The quiet delay is three simulation seconds")
-	for kind in ["dual", "pole", "bow", "sword"]: family(kind)
+	for kind in ["pole", "bow", "sword"]: family(kind)
 	interruptions()
 	round_trip()
 	host.free()

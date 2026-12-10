@@ -116,21 +116,13 @@ static func ui_click(_at: Variant = null) -> void:
 	play("ui_click")
 
 
-## The soul changing bodies. One per real change of mercenary, at the body the
-## soul just stepped into.
-static func body_swap(at: Variant = null) -> void:
-	play("body_swap", at)
-
-
 ## A piece lifted off the ground, at the drop's position.
 static func pickup(at: Variant = null) -> void:
 	play("pickup", at)
 
 
-## A weapon is on its way through the air. `hand` decides which blade of a dual
-## pair swung, because the off hand may be the dagger; `variant` is the swing
-## the melee already committed to, because a stab and a diagonal cut are not the
-## same sound even with the same knife in hand.
+## Use the committed attack's hand and variant: enemy rigs can swing a pair,
+## and a dagger stab is shorter than a diagonal cut with the same knife.
 static func swing(source: Variant, at: Variant = null, hand: String = "right",
 		variant: String = "") -> void:
 	var kind := kind_of(source, hand)
@@ -286,7 +278,7 @@ static func thrown(at: Variant = null) -> void:
 	play("throw", at)
 
 
-## One boot. The soul's own step is the full take; anybody else's is the same
+## One boot. The local player's step is the full take; anybody else's is the same
 ## recording heard small, and only from a few metres away.
 static func footstep(foot: Vector3, local: bool) -> void:
 	play("footstep" if local else "footstep_far", foot)
@@ -323,6 +315,8 @@ static func kind_of(source: Variant, hand: String = "right") -> Dictionary:
 			return {"two_handed": false, "blunt": false, "dagger": true}
 		if blade_class == "staff":
 			return STAFF
+		if hand == "left" and source.get("player_hands") == true and source.get("weapon") == "dual" and blade_class in ["sword", "axe"]:
+			return {"two_handed": false, "blunt": false, "dagger": false}
 		if blade_class == "blunt":
 			# The club and the whole tree limb. The class is read per hand, so an
 			# off-hand club is heard as wood beside a main-hand blade.

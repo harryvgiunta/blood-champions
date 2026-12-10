@@ -1,16 +1,11 @@
 extends CanvasLayer
-## The looted list: every piece the warband takes shows up here as a line on the
-## right of the screen - "+ Club", "+ Linen Bandage ×2 · squad" - and fades.
-##
-## It is fed from the loot vacuum's one booking path (`WarbandLoot.booked`), so a
-## piece the soul's hands took, one a squadmate stripped off a body and one a sweep
-## gathered all land here, and nothing can be listed that was not really booked.
-## The same piece taken by the same hands within a beat is one line with a count.
-## While a party is below, the header over the list carries the delve's own line
+## Each collected item appears in the feed. Repeated pickups by the same player
+## within a beat share a line and count.
+## During a delve the header carries the expedition's status
 ## (the floor, what the inventory holds, the master's blood).
 
 const State = preload("res://scripts/player_state.gd")
-const StashScript = preload("res://scripts/warband/town_stash_model.gd")
+const PackScript = preload("res://scripts/warband/player_pack.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
 const MAX_LINES := 8
@@ -32,12 +27,14 @@ func _ready() -> void:
 	_build()
 
 
-## One booked piece. `who` is empty for the soul's own hands, a name otherwise.
-func note(item_id: String, who: String = "") -> void:
+## `who` is empty for a local pickup and names the collector otherwise.
+func note(item_id: String, who: String = "", display_name: String = "") -> void:
 	if item_id.is_empty() or _box == null:
 		return
+	if display_name.is_empty():
+		display_name = str(State.ITEMS.get(item_id, {}).get("name", item_id))
 	for line in _lines:
-		if str(line["item_id"]) == item_id and str(line["who"]) == who \
+		if line.item_id == item_id and line.display_name == display_name and line.who == who \
 				and float(line["age"]) <= MERGE_SECONDS:
 			line["count"] = int(line["count"]) + 1
 			line["age"] = 0.0
@@ -51,7 +48,7 @@ func note(item_id: String, who: String = "") -> void:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_box.add_child(label)
-	var line := {"label": label, "item_id": item_id, "who": who, "count": 1, "age": 0.0}
+	var line := {"label":label, "item_id":item_id, "display_name":display_name, "who":who, "count":1, "age":0.0}
 	_lines.append(line)
 	_paint(line)
 	while _lines.size() > MAX_LINES:
@@ -101,14 +98,14 @@ func _age_lines(delta: float) -> void:
 func _paint(line: Dictionary) -> void:
 	var item_id := str(line["item_id"])
 	var count := int(line["count"])
-	var text := "+ %s" % str(State.ITEMS.get(item_id, {}).get("name", item_id))
+	var text := "+ %s" % line.display_name
 	if count > 1:
 		text += "  ×%d" % count
 	if not str(line["who"]).is_empty():
 		text += "  ·  %s" % str(line["who"])
 	var label: Label = line["label"]
 	label.text = text
-	var dear := StashScript.value_of(item_id) >= DEAR_VALUE
+	var dear := PackScript.value_of(item_id) >= DEAR_VALUE
 	label.add_theme_color_override("font_color",
 		Color(1.0, 0.80, 0.36) if dear else Color(0.92, 0.88, 0.78))
 	label.modulate.a = 1.0

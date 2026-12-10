@@ -209,7 +209,7 @@ func _capture_strike_stance() -> void:
 	super()
 
 
-func _drive_strike_stance(load: float, drive: float, release: float, yaw: float, amplitude: float) -> void:
+func _drive_strike_stance(load: float, drive: float, release: float, yaw: float, amplitude: float, forward_transfer := 0.0) -> void:
 	# Keep the tread at the chamber's world point within leg reach. A long
 	# shove carries the excess with the body, not a second lunge of either boot.
 	# The shared solver rolls the rear heel and releases to gait in recovery.
@@ -220,7 +220,7 @@ func _drive_strike_stance(load: float, drive: float, release: float, yaw: float,
 			_swing_stance[side].origin += excess
 			_swing_ball[side].origin += excess
 		_strike_plant_origin += excess
-	super(load, drive, release, yaw, amplitude)
+	super(load, drive, release, yaw, amplitude, forward_transfer)
 
 
 func _apply_cover_crouch(lower_only: bool, preserve_strike: bool) -> void:

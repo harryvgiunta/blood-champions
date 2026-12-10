@@ -36,6 +36,8 @@ var bias := 1.0
 ## Optional non-physical boundary (the market's protected lanes).
 var lane_allowed: Callable
 var gravity := 18.0
+## Flying bodies still avoid walls but need no walking surface beneath a lane.
+var require_support := true
 
 var _hold := 0.0
 var _stuck := 0.0
@@ -441,7 +443,7 @@ func _clear(space: PhysicsDirectSpaceState3D, at: Vector3, direction: Vector3, h
 			or not _ray_clear(space, low + shoulder, step, walkable) \
 			or not _ray_clear(space, low - shoulder, step, walkable):
 		return false
-	if is_instance_valid(_arena):
+	if require_support and is_instance_valid(_arena):
 		# Navigation handles the long route, but a local avoidance fan must
 		# never trade a blocked corner for an unsupported step off a bridge.
 		var reach := maxf(0.65, lane * tan(acos(walkable)) + 0.15)

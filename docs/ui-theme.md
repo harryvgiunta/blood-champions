@@ -5,13 +5,11 @@ vellum pages, and the same display and body faces from title to run receipt.
 The older boards below are references, not captures of the current build.
 
 Boards: `media/concept/00_contact_sheet.png` (all nine on one page),
-`01_theme_sheet.png` … `08_altar.png`. The gear board composites
-`media/concept/preview_ranger.png`, captured from the game's own character
-preview viewport (now built by `WarbandPaperdoll`).
+`01_theme_sheet.png` … `08_altar.png`. The inventory board uses the actual in-game capture.
 
 ## The one object
 
-Every window in the game is the same object at a different size:
+Most town windows share the same frame:
 
 > a forged iron clamp gripping a torn vellum page, titled on the clamp,
 > sealed in wax, with its action plates on the page.
@@ -27,8 +25,7 @@ repository licence. The in-world run receipt stays small and nonblocking.
 Chest drafts are the exception to menu pages: engraved three-dimensional signs
 unfold from the open lid on the owner's screen. Their real faces receive the
 click, so a wall blocks selection. Stepping back or cancelling leaves the
-chest available; only the host settling the choice spends it. The stall and
-recruiter keep their ordinary boards.
+chest available; only the host settling the choice spends it. The stall keeps its ordinary board.
 
 ## Materials
 
@@ -119,8 +116,7 @@ numerals preferred: `I`, `III`). Body copy never sits in Pirata One.
 | Screen | Uses |
 | --- | --- |
 | Tutorial card | clamp 880 × 580, chapter name, drop-cap body, keycaps, chapter stamps, brass CONTINUE, step seal |
-| Warband (O) | ledger header (purse/worth), mercenary rows, state chips, brass CONTROL, the red PAY OFF a bought recruit's row carries, recruiter rows - name, trade, hands, armour and the one skill |
-| Gear (I) | the frontier equipment page in the new skin: warband tabs on top, ten worn slots left, live ranger stage centre, trinket rail + KIT column right, collective stash as the grid underneath |
+| Inventory (I) | Damage Mods, Abilities, Upgrades and Gear share one Basalt field; the selected item stays in a full-height inspector on the right. |
 | Quick menu (ESC) | rubricated sections, resume primary, save/display secondary, two lacquer exits, last-writing block |
 | Settings (Esc) | ledger clamp, rubricated sections, SOUND / DISPLAY / KEYS, the shared sound page and the shared fullscreen row |
 | Title | wordmark, skull seal, plate stack, no clamp |
@@ -137,9 +133,8 @@ Wired and verified in the running game:
 | --- | --- |
 | Tutorial card | `LedgerFrame` + plate rack + bone keycaps + chapter stamps + step seal |
 | Quick menu (Esc) | `LedgerFrame`, rubricated sections, brass resume, lacquer exits |
-| Warband (O) | `LedgerFrame`, Pirata names, chip textures, brass CONTROL, recruiter rows with the kit line |
-| Gear (I) | frontier layout in the new skin: tabs on top, worn slots with marks, live ranger preview stage, stash rows |
-| Battle readout (HUD) | the same materials in the corners: the soul's plate (bust in `clamp.png`, health over stamina, the skill row) bottom left and the band's plate (purse on the header `rail.png`, one row per body with its disposition medallion) top right |
+| Inventory (I) | Mouse or directional focus selects an item; buttons in the inspector perform explicit gear changes and drops. Long descriptions wrap and scroll independently. |
+| Battle readout (HUD) | character portrait, health, stamina and passive ability tiles |
 | Quartermaster | `LedgerFrame`, purse in Pirata, stock rows with BUY plates |
 | Sacrificial altar | `LedgerFrame`, tier rail, three ritual columns, brass BURN THE SIGIL |
 | Admin console (`F9`) | `LedgerFrame`, plate tabs, switch column (danger kill / brass god mode), page-ink catalogue rows with rarity tints, live readout of the run |
@@ -151,10 +146,10 @@ shared theme `scripts/ui/ledger_theme.gd`, frame `scripts/ui/ledger_frame.gd`,
 keycap `scripts/ui/ledger_keycap.gd`. Captures: `media/concept/game_hud.png` (the
 battle readout, through `tools/ui_theme/capture_hud.gd`),
 `media/concept/game_capture.png`,
-`game_menu.png`, `game_warband.png`, `game_gear.png`, `game_quartermaster.png`,
+`game_menu.png`, `game_gear.png`, `game_quartermaster.png`,
 `game_altar.png`, `game_title.png`.
 
-The campaign's own screens are all ledger windows: `warband_menu.gd`, `warband_screen.gd`, `warband_paperdoll.gd`, `altar_menu.gd`, `vendor_menu.gd`, `quartermaster_menu.gd`, `corpse_loot_panel.gd`, `world_map.gd`, plus `settings_menu.gd` on the title.
+Inventory and corpse loot use the Weeping Hollow's dark basalt, upright IM FELL English headings, Barlow body text, and Blender-rendered collectibles. `python tools/build_inventory_art.py --field-only` rebuilds the field from the shipped cave maps; the full command also rebuilds the icon atlases. Playing needs no Blender installation.
 
 Polish landed: 256 px page texture with softened fibres (no banding under the
 stretch), focus state = hover plate, keycaps wrapped by an `HFlowContainer`.
@@ -184,8 +179,7 @@ launched beside a working desktop.
    corners, plate `hover` glow, `keycap.png`, chips, seal sheet, icon set.
 2. One `Theme` resource plus `scripts/ui/ledger.gd` helpers; the screens keep
    their current signals and public fields — only construction changes:
-   `tutorial_card.gd`, `warband_screen.gd`, `warband_paperdoll.gd`,
-   `warband_menu.gd`, `quartermaster_menu.gd`, `altar_menu.gd`, `title.gd`.
+   `warband_paperdoll.gd`, `warband_menu.gd`, `quartermaster_menu.gd` and `title.gd`.
 3. Import the two OFL fonts as Godot font resources with size overrides.
 4. Verification: launch the warband world, open every screen, capture at
    1440 × 900 and 1920 × 1080; the existing `warband_ui`, tutorial and layout regressions must still pass; no `StyleBoxFlat` chrome left on

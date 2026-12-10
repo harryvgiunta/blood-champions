@@ -1,6 +1,7 @@
 extends SceneTree
 ## Test rendered anatomy, not a guessed torso radius or a hand-target variable.
 const Archer = preload("res://scripts/archer.gd")
+const Kit = preload("res://scripts/player_state.gd")
 var rig
 var body: MeshInstance3D
 var vertices: PackedVector3Array
@@ -52,7 +53,7 @@ func check_forearms(label: String) -> void:
 func advance(seconds: float, label: String) -> void:
 	var remaining := seconds
 	while remaining>0.000001:
-		var step := minf(remaining,0.025)
+		var step := minf(remaining,1.0 / Engine.physics_ticks_per_second)
 		rig.advance_animation(step)
 		check_forearms(label)
 		remaining -= step
@@ -76,9 +77,9 @@ func check_carry_clearance() -> void:
 		if weapon == "staff":
 			rig.set_weapon("sword")
 			rig.set_sword(0)
-			rig.set_staff(true, int(entry[1]))
+			rig.set_staff(int(entry[1]), true)
 		else:
-			rig.set_staff(false, 0)
+			rig.set_staff(0, false)
 			rig.set_weapon("sword")
 			rig.set_sword(int(entry[1]))
 		rig.set_blocking(false)
@@ -109,7 +110,7 @@ func check_carry_clearance() -> void:
 			failures += 1
 			push_error("%s %d is not pointed at the ground at a sprint (%.2f m above the head)"
 				% [weapon, int(entry[1]), lowest])
-	rig.set_staff(false, 0)
+	rig.set_staff(0, false)
 	rig.set_weapon("sword")
 	rig.set_sword(0)
 	rig.set_locomotion(Vector3.ZERO, true)
@@ -122,7 +123,13 @@ func run() -> void:
 	rig = Archer.new()
 	holder.add_child(rig)
 	rig.set_physics_process(false)
-	body = rig.find_child("Male_Ranger_Body",true,false) as MeshInstance3D
+	# This actor and the later enemy loadouts have no chest armor. Its visible
+	# shirt is the body to clear, not the hidden leather outfit in the import.
+	body = rig.find_child("Armor_Naked_Chest",true,false) as MeshInstance3D
+	if body == null or not body.is_visible_in_tree():
+		push_error("The unarmored fixture is missing its visible chest mesh")
+		quit(1)
+		return
 	var arrays := body.mesh.surface_get_arrays(0)
 	vertices = arrays[Mesh.ARRAY_VERTEX]
 	indices = arrays[Mesh.ARRAY_INDEX]
@@ -209,8 +216,7 @@ func run() -> void:
 	if failures==0:
 		rig.set_locomotion(Vector3.ZERO,true)
 		for size in [0,1]:
-			rig.set_weapon("dual")
-			rig.set_sword(size)
+			rig.apply_loadout(Kit.build_enemy_loadout(["sword_short","sword_arming"][size],"dagger_iron",{}))
 			rig.aim_at(Vector3(0,1.6,-30))
 			advance(0.4,"Dual offhand guard")
 			if failures>0:
@@ -228,8 +234,7 @@ func run() -> void:
 			if failures>0:
 				break
 	if failures==0:
-		rig.set_weapon("dual")
-		rig.set_sword(1)
+		rig.apply_loadout(Kit.build_enemy_loadout("sword_arming","dagger_iron",{}))
 		rig.aim_at(Vector3(0,1.6,-30))
 		rig.begin_melee("right","diagonal_right")
 		advance(0.12,"Dual overlap sword load")
@@ -240,8 +245,7 @@ func run() -> void:
 			advance(0.8,"Dual overlap sword finish")
 	if failures==0:
 		rig.cancel_draw()
-		rig.set_weapon("dual")
-		rig.set_sword(1)
+		rig.apply_loadout(Kit.build_enemy_loadout("sword_arming","dagger_iron",{}))
 		rig.aim_at(Vector3(0,1.6,-30))
 		rig.begin_melee("left","diagonal_left")
 		advance(0.08,"Dual reverse overlap dagger load")
@@ -250,8 +254,7 @@ func run() -> void:
 			advance(1.0,"Dual reverse overlap sword during dagger")
 	if failures==0:
 		for size in 2:
-			rig.set_off_weapon("sword",size,true)
-			rig.set_weapon("dual")
+			rig.apply_loadout(Kit.build_enemy_loadout("sword_arming",["sword_short","sword_arming"][size],{}))
 			for variant in ["diagonal_left","diagonal_right"]:
 				rig.begin_melee("left",variant)
 				advance(rig.melee_seconds("left")+0.2,"Offhand sword diagonal and recovery")

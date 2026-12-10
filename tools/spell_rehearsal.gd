@@ -22,6 +22,8 @@ const NO_NEIGHBOURS := []
 const Band = preload("res://scripts/warband/warband_state.gd")
 const Soul = preload("res://scripts/warband/possession_controller.gd")
 const OVERHEAD := "greatsword_overhead"
+const Attack = preload("proc_rehearsal.gd")
+var observed_runner
 const HZ := 60
 
 # Exactly one owner steps the real player clock, before the rig/flight clocks.
@@ -33,9 +35,6 @@ class Take extends Node3D:
 	var aim := Vector3.ZERO
 	var pack: Band
 	var soul: Soul
-
-	func spend_arrow() -> bool:
-		return pack.take_arrows(1) == 1
 
 	func _physics_process(delta: float) -> void:
 		if caster == null:
@@ -96,7 +95,9 @@ func _run() -> void:
 		push_error("Unknown rehearsal biome: " + biome)
 		await _finish(2)
 		return
-	var ids := Rules.catalog_ids()
+	var ids: Array[String] = []
+	for id in Rules.catalog_ids():
+		if not Rules.families_of(Rules.by_id(id)).has(Rules.TYPE_UNARMED): ids.append(id)
 	ids.append_array(["bandage", "healing_potion"])
 	if energy_review: ids.append(OVERHEAD)
 	var catalog := ids.duplicate()
@@ -206,25 +207,27 @@ func _spawn(at: Vector3, slot: int) -> Body:
 			body._label.layers = 0
 	return body
 
-## The roster owns this body's hands, free starter choice and earned bar. The
-## controller validates the transfer and every press; Take alone owns physics.
+## Stage the equipped actor through the same personal field inventory as a run.
 func _seat(id: String, family: String, main: String, off: String, start: Vector3) -> Body:
 	var band := take.pack
 	var gear := {"main": main, "off": off}
 	for piece in ARMOUR:
 		gear[piece] = ("armor_mail_" if piece == "hands" else "armor_leather_") + str(piece)
-	var merc := band.add_mercenary("Champion", gear)
+	band.reset_state()
+	var player_id := band.ensure_host_player()
+	band.enter_field(player_id)
+	for slot in gear:
+		if str(gear[slot]).is_empty(): continue
+		var piece_id := str(gear[slot])
+		var fitted := band.grant_gear(player_id, piece_id)
+		if fitted.ok: fitted = band.equip_player(player_id, str(slot), piece_id)
+		if not fitted.get("ok", false):
+			error = "Cannot fit rehearsal kit: " + str(fitted)
+			return null
 	if Rules.is_starter(id) and id != str(Rules.STARTER_BY_FAMILY.get(family, "")):
-		var chosen := band.choose_starter(merc, off if family == Rules.TYPE_SHIELD else main, id)
+		var chosen := band.choose_starter(player_id, main, id)
 		if not chosen.get("ok", false):
 			error = "Starter assignment refused: " + str(chosen)
-			return null
-	band.begin_run()
-	if Rules.is_unlockable(id):
-		band.note_run_skill(merc, id)
-		var book := band.set_hotbar_order(merc, [id])
-		if not book.get("ok", false) or id not in band.ability_loadout(merc):
-			error = "Training or hotbar assignment refused: " + str(book)
 			return null
 	take.soul = Soul.new()
 	take.soul.input_enabled = false
@@ -232,15 +235,13 @@ func _seat(id: String, family: String, main: String, off: String, start: Vector3
 	take.soul.camera_rig = orbit
 	take.add_child(take.soul)
 	take.soul.setup(band, null, take)
-	take.soul.spawn_mercenaries([start], true, [merc])
-	var seated := take.soul.activate(take.soul.local_peer_id, merc)
-	var actor := take.soul.active_body()
-	if not seated.get("ok", false) or actor == null or take.soul.merc_of(actor) != merc:
-		error = "Could not possess the trained body: " + str(seated)
+	var actor := take.soul.spawn_player(take.soul.local_peer_id, player_id, start, true)
+	if actor == null or take.soul.player_of(actor) != player_id:
+		error = "Could not spawn the equipped player"
 		return null
 	actor.combat.target_mask = 2
 	actor._label.layers = 0
-	row["merc_id"] = merc
+	row["player_id"] = player_id
 	row["peer_id"] = take.soul.local_peer_id
 	return actor
 
@@ -262,7 +263,6 @@ func _shoot(id: String, view: String) -> void:
 		main = "sword_arming"
 	elif family == Rules.TYPE_ANY and not ordinary:
 		main = "sword_short"
-		if id == "three_strike": off = "sword_arming"
 	# Leave six real physics steps after the socket, including the fastest
 	# longbow's speed modifier. Never slow a projectile to manufacture a still.
 	var lane_z := -21.6 if biome == "arena" else wall.z - stage.global_position.z + 8.6
@@ -294,13 +294,10 @@ func _shoot(id: String, view: String) -> void:
 	if actor == null: return
 	take.caster = actor
 	if not energy_review:
-		actor.rig.apply_loadout(State.build_loadout(main, off, ARMOUR, {}, true))
-		if Rules.is_starter(id) and id != str(Rules.STARTER_BY_FAMILY.get(family, "")):
-			var item: Dictionary = State.ITEMS[off if family == Rules.TYPE_SHIELD else main]
-			actor.rig.starter_choices[Rules.starter_family_for_item(item)] = id
-		actor.rig.set_ability_loadout([id] if Rules.is_unlockable(id) else [])
+		actor.rig.apply_loadout(State.build_loadout(main, off, ARMOUR))
+	Attack.prepare(actor, "" if ordinary or not dose.is_empty() else id, main, int(row.get("player_id", 1)))
 	actor.rig.global_rotation.y = 0.0
-	if actor.rig.skeleton == null or (not ordinary and not Rules.fits_rig(def, actor.rig)):
+	if actor.rig.skeleton == null or (dose.is_empty() and not ordinary and not Rules.fits_rig(def, actor.rig)):
 		error = "Rig or equipped kit does not fit the definition"
 		return
 	take.aim = wall if range_shot else start + Vector3(0, 1.3, -12)
@@ -344,13 +341,13 @@ func _shoot(id: String, view: String) -> void:
 		take.other.max_health = 1000.0
 		take.other.health = 1000.0
 		take.other.struck_by.connect(_on_struck)
-	if bow: take.pack.add_arrows(10)
 	receiver = Receiver.new()
 	take.add_child(receiver)
 	receiver.setup(take, null)
 	receiver.bind_body(actor)
 	receiver.child_entered_tree.connect(_on_missile)
 	actor.ability.cue.connect(_on_cue)
+	_watch_ability(actor.ability)
 	orbit.yaw = 0.0
 	orbit.pitch = 0.08 if range_shot else 0.19
 	orbit.follow(actor, true)
@@ -374,6 +371,9 @@ func _shoot(id: String, view: String) -> void:
 	if not actor.is_on_floor():
 		error = "No floor under caster"
 		return
+	if bow and not await _draw_shot(actor):
+		error = "Could not reach full draw before release"
+		return
 	at_press = Engine.get_physics_frames()
 	row["press_draw"] = frame_no + 1
 	if energy_review:
@@ -392,13 +392,9 @@ func _shoot(id: String, view: String) -> void:
 		row["input"] = "melee:right:overhead"
 		_event("overhead_press")
 	elif dose.is_empty():
-		var slot := -1
-		for i in Rules.slots_for(actor.rig):
-			if actor.ability.definition(i).get("id", "") == id: slot = i
-		var receipt := {"ok": take.soul.act("ability", slot)} if energy_review else actor.try_ability(slot)
-		if energy_review: row["pressed_slot"] = slot
-		if not receipt.get("ok", false):
-			error = "Ability refused: " + str(receipt)
+		row["input"] = "shield_block" if Rules.on_shield_block(def) else "basic_attack"
+		if not Attack.perform(actor, id) or not is_instance_valid(observed_runner) or observed_runner.active_id != id:
+			error = "Combat action did not perform " + id
 			return
 		if id == "backstab" and not actor.has_meta("backstab_target"):
 			error = "No live target under dagger crosshair"
@@ -416,8 +412,9 @@ func _shoot(id: String, view: String) -> void:
 			return
 	if energy_review: row.outcome["stamina_after_press"] = actor.stamina
 	var cues: Array = def.get("cues", [])
-	var first := 0.0 if cues.is_empty() else float(cues[0].at)
-	var last := 0.0 if cues.is_empty() else float(cues.back().at)
+	var rate := float(observed_runner.playback_rate) if is_instance_valid(observed_runner) else 1.0
+	var first := 0.0 if cues.is_empty() else float(cues[0].at) / rate
+	var last := 0.0 if cues.is_empty() else float(cues.back().at) / rate
 	var channel := float(ActorRig.CONSUMABLE_DATA[dose].seconds) if not dose.is_empty() else 0.0
 	var swung := false
 	var interrupted := false
@@ -587,6 +584,8 @@ func _review_frame(actor: Body, tick: int) -> void:
 	var evidence: Dictionary = row.outcome
 	if rig_owns_action(actor) and not evidence.has("performance_clip"):
 		evidence.performance_clip = actor.rig.current_clip()
+		if is_instance_valid(observed_runner) and observed_runner.layered:
+			evidence.primary_spell = Rules.primary_starter(actor.rig)
 	var feet := actor.global_position - press_feet
 	evidence.forward_m = maxf(evidence.forward_m, -feet.z)
 	evidence.ward_peak_s = maxf(evidence.ward_peak_s, actor.ward_seconds)
@@ -620,8 +619,8 @@ func _verify_review(actor: Body, def: Dictionary, kind: String, dose: String, or
 		error = "Lost live authority or possession"
 	elif int(row.press_draw) - int(row.start_draw) < 30 or row.samples[0].draw != row.press_draw:
 		error = "Missing pre-roll or press frame"
-	elif not ordinary and dose.is_empty() and (row.pressed_slot < 0 or e.stamina_after_press >= e.stamina_before):
-		error = "Equipped key did not pay its stamina price"
+	elif not ordinary and dose.is_empty() and row.get("performed", "") != row.id:
+		error = "Attack failed to perform the requested ability"
 	if not error.is_empty(): return
 	if take.other != null:
 		var hits := 0
@@ -736,8 +735,27 @@ func _event(beat: String, fields: Dictionary = {}) -> void:
 	event.merge(fields)
 	row.events.append(event)
 
+func _draw_shot(actor: Body) -> bool:
+	if not actor.combat.begin_draw(): return false
+	for _frame in ceili(actor.rig.charge_seconds() * HZ) + HZ:
+		await physics_frame
+		if actor.rig.draw_amount >= 0.98: return true
+	return false
+
+func _watch_ability(runner) -> void:
+	observed_runner = null
+	runner.activated.connect(_record_activation.bind(runner))
+	runner.layer_started.connect(func(layer):
+		layer.activated.connect(_record_activation.bind(layer))
+		layer.cue.connect(_on_cue))
+
+func _record_activation(id: String, _definition: Dictionary, runner) -> void:
+	if id == row.get("id", ""):
+		observed_runner = runner
+		row["performed"] = id
+
 func _on_cue(_id: String, beat: String, index: int) -> void:
-	if energy_review and _id != row.id: error = "Unexpected cue from " + _id
+	if _id != row.get("id", ""): return
 	if energy_review:
 		var cues: Array = Rules.by_id(_id).get("cues", [])
 		if index != int(row.get("cue_count", 0)) or index >= cues.size() or cues[index].cue != beat:
@@ -747,6 +765,8 @@ func _on_cue(_id: String, beat: String, index: int) -> void:
 
 func _on_missile(node: Node) -> void:
 	if not (node is Arrow or node is Bolt or node is Ray): return
+	if node is Bolt and node.performance_id != row.get("id", ""): return
+	if node is Ray and node.ability_id != row.get("id", ""): return
 	if energy_review: row.outcome.launches += 1
 	if first_born < 0:
 		first_born = Engine.get_physics_frames() - at_press

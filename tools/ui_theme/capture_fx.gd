@@ -13,7 +13,6 @@ const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
 const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const Palette = preload("res://scripts/vfx/vfx_palette.gd")
 const ProcProjectile = preload("res://scripts/roguelite/proc_projectile.gd")
-const Fortune = preload("res://scripts/roguelite/fortune_strikes.gd")
 
 const OUT := "res://.runtime/fx_cells"
 ## Which beat to photograph for a skill with several: the one that draws the most.
@@ -24,11 +23,8 @@ const CUE := {
 ## The proc effects, in the order the sheet reads them.
 const PROCS := ["chain_web", "blast_front", "spike_ring", "whirl_vortex",
 	"splash_gout", "nova_ring", "heal_motes", "gold_glints", "level_pillar",
-	"crit_star", "bleed_drip", "zone_field", "double_flash", "kill_pop",
-	"bomb_charge", "shockwave_arc", "arc_blade", "wound_sear", "explosion", "shockwave",
-	"fortune_shaft", "fortune_thrown", "fortune_bone_spear", "fortune_fireball",
-	"fortune_cinder_lance", "fortune_grave_bloom", "fortune_splinter_bolt", "fortune_orrery_seed",
-	"fortune_two_hand", "fortune_dagger", "fortune_unarmed", "fortune_shield", "fortune_one_hand"]
+	"crit_star", "bleed_drip", "zone_field", "kill_pop",
+	"bomb_charge", "shockwave_arc", "arc_blade", "wound_sear", "explosion", "shockwave"]
 
 var stage: Node3D
 var camera: Camera3D
@@ -70,10 +66,6 @@ func run() -> void:
 
 func _proc(name: String) -> void:
 	var at := Vector3(0.0, 0.1, -1.2)
-	if name.begins_with("fortune_"):
-		Fortune.draw(stage, name.trim_prefix("fortune_"), Vector3(-1.5, 1.2, 0),
-			Vector3(1.0, 1.4, -1.6), 1)
-		return
 	match name:
 		"chain_web":
 			ProcFx.chain_web(stage, at, [Vector3(1.2, 1.6, -1.0),
@@ -100,8 +92,6 @@ func _proc(name: String) -> void:
 			ProcFx.bleed_drip(stage, at, 1.4, ProcFx.BLOOD)
 		"zone_field":
 			ProcFx.zone_field(stage, at, 2.2, 1.4, ProcFx.HEAL)
-		"double_flash":
-			ProcFx.double_flash(stage, at + Vector3.UP * 1.4, ProcFx.SPARK)
 		"kill_pop":
 			ProcFx.kill_pop(stage, at, ProcFx.SPARK, 1.4)
 		"bomb_charge":
@@ -204,7 +194,7 @@ func _lens_reset() -> void:
 ## One frame, then enough clock for the effect to finish and free itself before
 ## the next one is spawned in the same place.
 func _snap(slug: String) -> void:
-	await create_timer(0.40 if slug == "proc_bomb_charge" else 0.10 if slug.begins_with("proc_fortune_") else 0.16).timeout
+	await create_timer(0.40 if slug == "proc_bomb_charge" else 0.16).timeout
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	image.save_png("%s/%s.png" % [OUT, slug])

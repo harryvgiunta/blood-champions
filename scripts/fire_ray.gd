@@ -20,8 +20,7 @@ const BASE_RADIUS := 0.55
 var caster
 var combat
 var rig
-## The definition this ray is the beat of. It stops the frame the runner stops
-## holding it, so a stagger, a death or a weapon swap cannot leave fire running.
+## A stagger or death interrupts the owning cast and ends its beam.
 var ability_id := "fire_ray"
 ## Damage a body inside the beam loses each second. The tick pays its share.
 var damage_per_second := 0.0

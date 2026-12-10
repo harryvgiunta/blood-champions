@@ -1,13 +1,7 @@
 class_name WarbandLooks
 extends RefCounted
-## Who a mercenary is to look at, derived from their id and nothing else.
-##
-## The band fields up to eight bodies on one rig, and until this existed two of
-## them were the same man twice. A look is a pure function of the mercenary id:
-## every peer and every reload agrees on it, so nothing about it travels the wire
-## and nothing about it needs a save field. The tables come from the authoring
-## tool (`tools/prepare_warband_looks.py` -> `ironwood_warband_looks.json`), so
-## the palettes and the geometry variants have one source of truth.
+## Stable character appearance, shared by the scene and its previews. Hashing
+## the persistent character id keeps every peer and save in agreement.
 ##
 ## A look is a plain dictionary:
 ##   `height`       the rig's uniform scale, `HEIGHT_MIN`..`HEIGHT_MAX`
@@ -24,15 +18,12 @@ const LookHash = preload("res://scripts/warband/look_hash.gd")
 const WarbandFlair = preload("res://scripts/warband/warband_flair.gd")
 
 const LOOKS_PATH := "res://assets/characters/warband/ironwood_warband_looks.json"
-## Height as a fraction of the authored 1.87 m rig: 1.61 m to 2.13 m of man. That
-## is the range the warband's own cages and camp already read as "a squad", and
-## it is the only measure that changes -- stats, capsule and reach do not.
+## Visual scale does not change stats, capsule or reach.
 const HEIGHT_MIN := 0.86
 const HEIGHT_MAX := 1.14
 const HEIGHT_STEP := 0.01
 
-## Independent hash streams, so a mercenary's shirt has nothing to do with their
-## hair, and two tall men are not always the same tall.
+## Separate streams keep the cosmetic traits independent.
 const STREAM_HEIGHT := 1
 const STREAM_BEARD := 2
 const STREAM_EYE := 3
@@ -53,10 +44,9 @@ static func data() -> Dictionary:
 	return _looks
 
 
-## The look of one mercenary. Memoised: a look never changes for an id, and a
-## scene fields the same bodies again on every reload.
-static func profile_for(merc_id: int) -> Dictionary:
-	var id := maxi(merc_id, 1)
+## Memoized because this look follows the character between scenes.
+static func profile_for(player_id: int) -> Dictionary:
+	var id := maxi(player_id, 1)
 	if _profiles.has(id):
 		return _profiles[id]
 	var table := data()
@@ -69,19 +59,14 @@ static func profile_for(merc_id: int) -> Dictionary:
 	var tones: Dictionary = table.get("tones", {})
 	var height := lerpf(HEIGHT_MIN, HEIGHT_MAX, LookHash.fraction(id, STREAM_HEIGHT))
 	var profile := {
-		"merc_id": id,
+		"player_id": id,
 		"height": snappedf(height, HEIGHT_STEP),
-		# Face and hair step with the id instead of hashing: the eight bodies a
-		# warband can deploy therefore never share a face, while everything else
-		# is free to collide (two men may wear the same colour).
+		# Consecutive ids have distinct faces and hairstyles.
 		"face": (id - 1) % maxi(faces.size(), 1),
 		"hair": (id - 1 + 2) % maxi(hairs.size(), 1),
 		"beard": LookHash.pick(id, STREAM_BEARD, beards.size()),
 		"eye": LookHash.pick(id, STREAM_EYE, eye_tones.size()),
-		# The colours step too, at four different offsets: a full deployment is
-		# therefore eight different skins in eight different shirts over eight
-		# different pairs of shorts, which is the picture the band is for. Past
-		# eight bodies the palettes wrap, and two hired men may match.
+		# Offset each palette independently.
 		"skin": cycled(tones.get("skin", []), id, 1),
 		"shirt": cycled(tones.get("shirt", []), id, 3),
 		"shorts": cycled(tones.get("shorts", []), id, 5),
@@ -107,9 +92,7 @@ static func _name_of(table: Array, index: int, prefix: String) -> String:
 	return prefix + str((entry as Dictionary).get("name", ""))
 
 
-## One palette entry for a mercenary, stepping with the id so a deployment's first
-## bodies never share a colour.
-static func cycled(palette: Array, merc_id: int, offset: int) -> String:
+static func cycled(palette: Array, player_id: int, offset: int) -> String:
 	if palette.is_empty():
 		return "#ffffff"
-	return str(palette[(merc_id - 1 + offset) % palette.size()])
+	return str(palette[(player_id - 1 + offset) % palette.size()])

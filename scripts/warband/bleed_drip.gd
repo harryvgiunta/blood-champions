@@ -1,5 +1,5 @@
 extends Node3D
-## GHOST OF THE WARBAND: the blood a body on the ground is losing.
+## Blood lost by a downed player.
 ##
 ## A downed body keeps dripping until it is either stood back up or dead, and the
 ## drips come faster and heavier as the thirty second bleed clock runs out. That

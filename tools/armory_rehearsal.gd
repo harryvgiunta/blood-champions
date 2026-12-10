@@ -10,6 +10,7 @@ const Body = preload("res://scripts/warband/warband_body.gd")
 const Looks = preload("res://scripts/warband/warband_looks.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
 const Rules = preload("res://scripts/ability_rules.gd")
+const Attack = preload("proc_rehearsal.gd")
 const Receiver = preload("res://scripts/warband/warband_abilities.gd")
 const Director = preload("res://scripts/roguelite/run_director.gd")
 const Player = preload("res://scripts/roguelite/run_player.gd")
@@ -201,18 +202,15 @@ func _catalogue() -> void:
 			var def := Rack.get_weapon(id)
 			match str(def.item_kind):
 				"bow": _case(id, "", "shoot", p)
-				"sword", "dagger", "staff":
+				"staff": _case(id, "", "cast", p, "fireball")
+				"sword", "dagger":
 					_case(id, "", "strike", p)
-					if def.item_kind != "staff" and int(def.throw_charges) > 0: _case(id, "", "throw", p)
-					if def.item_kind == "staff":
-						_case(id, "", "cast", p, "grave_bloom" if id == "staff_bone" else "fireball")
+					if int(def.throw_charges) > 0: _case(id, "", "throw", p)
 				_: _case(id, "", "unsupported", p) # red, never skip a new family
 		for id in report.shields:
 			_case("sword_arming", id, "strike", p)
 			_case("sword_arming", id, "bash", p, "shield_bash")
-		for wrist in ["right", "left"]:
-			_case("sword_short", "dagger_iron", "dual", p, "", wrist)
-	# Mercenary capsules have no elite morph. Use the *real* other consumer of
+	# Players have no elite morph. Use the actual ranked enemy rig.
 	# this rig which has ranks, rather than stamping "boss" on a tall player.
 	for rank_name in ["normal", "elite", "boss"]:
 		plan.append({"main": "", "off": "", "action": "rank_cut", "portrait": 0,
@@ -220,7 +218,7 @@ func _catalogue() -> void:
 
 func _case(main: String, off: String, verb: String, p: int, cast_id := "", wrist := "right") -> void:
 	plan.append({"main": main, "off": off, "action": verb, "portrait": p,
-		"skill": cast_id, "hand": wrist, "rank": "mercenary"})
+		"skill": cast_id, "hand": wrist, "rank": "player"})
 
 func _body(take: Node3D, look: Dictionary, authority: bool, slot: int, at: Vector3) -> Body:
 	var body: Body = Partner.new() if slot == 1 else Body.new()
@@ -246,7 +244,7 @@ func _setup(item: Dictionary) -> void:
 	for slot in Armor.SLOTS: pieces[slot] = Armor.SET_IDS.find(armor_set)
 	row = item.duplicate()
 	row.merge({"key": "%s_%s_%s_%s_%s_%d" % [item.main, item.off, action, hand, item.rank, item.portrait],
-		"samples": [], "errors": {}, "extrema": [{}, {}], "look_id": look.merc_id,
+		"samples": [], "errors": {}, "extrema": [{}, {}], "look_id": look.player_id,
 		"armor_set": armor_set, "events": {}, "rarity": Rack.get_weapon(item.main).get("rarity", "offhand")})
 	birth = -1
 	impact = -1
@@ -280,8 +278,7 @@ func _setup(item: Dictionary) -> void:
 			actor = _body(take, look, side == 0, 0, Vector3.ZERO)
 			# Static identity is a seat loadout on both peers. Only the owner
 			# ever presses an action; the copy receives body.snapshot().
-			Seat.apply(actor.rig, {"main": item.main, "off": item.off, "armor": Armor.pack(pieces)},
-				[] if skill.is_empty() else [skill], true)
+			Seat.apply(actor.rig, {"main": item.main, "off": item.off, "armor": Armor.pack(pieces)})
 			# Use the rack profile here as well as its item model. A hatchet
 			# and a throwing axe share an index, but not a swing rate, proc,
 			# charge bank or projectile. Leave all upgrade stacks empty.
@@ -295,7 +292,8 @@ func _setup(item: Dictionary) -> void:
 			lanes[side].roguelite = dir
 			var player := Player.new()
 			take.add_child(player)
-			player.bind(actor, dir, 1, int(look.merc_id), row.main, "")
+			player.bind(actor, dir, 1, int(look.player_id), row.main)
+			Attack.prepare(actor, skill, row.main, int(look.player_id))
 			dir.players[1] = player
 			if side == 1: player.set_physics_process(false)
 		actors.append(actor)
@@ -347,7 +345,7 @@ func _paid_hit(source: int, amount: float) -> void:
 	if source != actors[0].combat.source_id or paid >= 0: _fail("unattributed or duplicate damage")
 	paid = tick
 	row.events.paid = {"tick": tick, "hp_delta": amount, "source": source, "pose_clock": rig._phase_time}
-	if action in ["strike", "dual", "rank_cut"] and not rig.in_strike_window(hand):
+	if action in ["strike", "rank_cut"] and not rig.in_strike_window(hand):
 		_fail("damage outside strike window")
 
 func _cue(id: String, beat: String, _index: int) -> void:
@@ -364,13 +362,11 @@ func _start() -> bool:
 	match action:
 		"shoot": return actor.combat.begin_draw()
 		"throw": return actor.combat.begin_throw()
-		"strike", "dual":
+		"strike":
 			var variant := "stab" if actor.rig.weapon == "dagger" else "diagonal_right"
 			return actor.combat.begin_melee(hand, variant)
 		"cast", "bash":
-			for slot in Rules.slots_for(actor.rig):
-				if actor.ability.definition(slot).get("id", "") == skill:
-					return bool(actor.try_ability(slot).get("ok", false))
+			return Attack.perform(actor, skill) and actor.ability.active_id == skill
 	return false
 
 func _step(send: bool) -> void:
@@ -404,7 +400,6 @@ func _rehearse(item: Dictionary) -> void:
 		for role in actors:
 			if not role.rig.is_blocking() or not role.rig.active_shield.is_visible_in_tree(): _fail("shield did not guard")
 		row.events.guard = true
-		actor.set_block(false, Vector3.FORWARD)
 	for side in 2:
 		if not _kit(actors[side].rig): _fail("wrong kit on " + str(side))
 		if not skill.is_empty() and not actors[side].rig._player.has_animation(str(Rules.by_id(skill).animation)):
@@ -482,18 +477,17 @@ func _kit(rig) -> bool:
 	if item.is_empty(): return false
 	for slot in Armor.SLOTS:
 		if rig.armor_pieces.get(slot) != Armor.SET_IDS.find(row.armor_set): return false
-	if action == "dual" and (rig.weapon != "dual" or rig.off_weapon_kind != State.ITEMS[row.off].kind or not rig._left_blade_node().visible): return false
 	if row.off in report.shields and (not rig.shield_equipped or rig.shield_variant != State.ITEMS[row.off].index): return false
 	if not is_equal_approx(float(rig.body_scale()), portraits[row.portrait].height): return false
 	match str(item.kind):
 		"bow": return rig.weapon == "bow" and rig.active_bow.visible and rig.bow_index == item.index
 		"staff": return rig.staff_active and rig.active_staff.visible and rig.staff_index == item.index
 		"dagger": return rig.weapon == "dagger" and rig.active_dagger.visible and rig.dagger_index == item.index
-		"sword": return rig.weapon in ["sword", "dual"] and rig.active_sword.visible and rig.sword_index == item.index and (row.main != "sword_makeshift" or rig.sword_skin == "makeshift")
+		"sword": return rig.weapon == "sword" and rig.active_sword.visible and rig.sword_index == item.index and (row.main != "sword_makeshift" or rig.sword_skin == "makeshift")
 	return false
 
 func _phase(rig, beat: String) -> bool:
-	if action in ["strike", "dual", "rank_cut"]:
+	if action in ["strike", "rank_cut"]:
 		if not rig.has_melee(hand): return false
 		var window: Vector2 = rig._melee_window(hand)
 		var t := float(rig._left_melee_time if hand == "left" else rig._right_melee_time)

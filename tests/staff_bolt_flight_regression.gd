@@ -12,6 +12,7 @@ const Bolt = preload("res://scripts/spell_projectile.gd")
 const Controller = preload("res://scripts/warband/possession_controller.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
 const Rules = preload("res://scripts/ability_rules.gd")
+const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
 const ARMOR := {"head": 0, "chest": 0, "hands": 0, "legs": 0, "feet": 0}
 const STEP := 1.0 / 60.0
 
@@ -21,7 +22,7 @@ class Target extends StaticBody3D:
 	var injuries: Array[float] = []
 	func get_aim_position() -> Vector3:
 		return global_position
-	func take_damage(amount: float, _source: int, _head: bool) -> void:
+	func take_damage(amount: float, _source: int, _head: bool = false) -> void:
 		injuries.append(amount)
 		health -= amount
 	func paid_once(amount: float) -> bool:
@@ -83,14 +84,12 @@ func run() -> void:
 
 func equip_starter() -> void:
 	actor.ability.reset()
-	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR, {}, true))
-	actor.rig.set_ability_loadout([])
+	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
 	actor.stamina = actor.max_stamina
 	actor.combat.clear_camera_ray()
 
 func wind_starter() -> void:
-	var started := actor.try_ability(0)
-	check(started.ok and actor.ability.active_id == "fireball", "a plain equipped staff grants Fireball")
+	check(actor.combat.begin_staff() and actor.ability.active_id == "fireball", "a plain staff attack casts Fireball")
 	actor.rig.advance_animation(.49)
 
 func release_starter() -> Bolt:
@@ -178,15 +177,14 @@ func clone_cast() -> void:
 	clone.position = Vector3(25, 30, -20)
 	world.add_child(clone)
 	clone.rig.set_physics_process(false)
-	clone.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
-	clone.rig.set_ability_loadout(["cinder_lance"])
+	clone.rig.apply_loadout(State.build_enemy_loadout("staff_fire", "", ARMOR))
 	clone.combat.grounded = true
 	var victim := target(clone.get_aim_position() + Vector3.FORWARD * 20.0)
 	victim.collision_layer = 4 # Hostile clone's mask, not the party bolt mask.
 	clone._cast_aim = victim.global_position
 	var released: Array[Bolt] = []
 	clone.spell_released.connect(func(spell): released.append(spell))
-	var started: Dictionary = clone.ability.activate(0)
+	var started: Dictionary = clone.ability.activate_enemy(Rules.by_id("cinder_lance"))
 	check(started.ok, "the clone commits its equipped staff skill")
 	await physics_frame
 	await physics_frame
@@ -197,36 +195,61 @@ func clone_cast() -> void:
 		observe(shot)
 		shot._fly(1.0)
 		check(victim.paid_once(shot.damage), "a clone hits its committed point on the party layer")
+		shot.queue_free()
+		var guard := Actor.new()
+		guard.authoritative = true
+		lane.add_child(guard)
+		guard.configure(2, "Shield", victim.global_position + Vector3.BACK * 1.2 - Vector3.UP * 1.1)
+		guard.rig.apply_loadout(State.build_loadout("sword_short", "shield_wood", ARMOR))
+		guard.set_block(true, Vector3.BACK)
+		guard.set_physics_process(false)
+		clone.attack_mode = "direct"
+		clone.targets = [guard, victim]
+		await physics_frame
+		await physics_frame
+		var hp := guard.health
+		var wind := guard.stamina
+		var nearby := victim.health
+		clone._cast_spell(Rules.by_id("fireball"), guard.get_aim_position())
+		var ball := released.back() as Bolt
+		observe(ball)
+		ball._fly(1.0)
+		check(not ball.flying and guard.health == hp and guard.stamina == wind - Actor.Combat.SHIELD_BLOCK_STAMINA
+			and victim.health < nearby, "a shield stops a hostile fireball once while its blast still hits a bystander")
 		clone.replica = true
 		clone.ability.cue.emit("cinder_lance", "cast", 0)
-		check(released.size() == 1, "a replica cue does not issue a second clone bolt")
-		shot.queue_free()
+		check(released.size() == 2, "a replica cue does not issue another clone bolt")
 	clone.free()
 	clear_lane()
 
 func cast(id: String, mods: Array) -> Bolt:
 	actor.ability.reset()
 	var item := "staff_bone" if id == "bone_spear" else "staff_fire"
-	actor.rig.apply_loadout(State.build_loadout(item, "", ARMOR, {}, true))
-	if id == "orrery_seed": actor.rig.starter_choices = {"staff": id}
-	# Fireball is the automatic slot following the equipped fire rite.
-	actor.rig.set_ability_loadout(["cinder_lance" if id == "fireball" else id])
-	player.bind(actor, director, 1, 1, item, "")
+	actor.rig.apply_loadout(State.build_loadout(item, "", ARMOR))
+	player.bind(actor, director, 1, 1, item)
+	check(ProcFixture.prepare(actor, item, id), "equipped staff can perform " + id)
 	for mod in mods:
 		player.engine.add_mod(mod, 1)
 	actor.combat.aim_point = actor.rig.cast_origin() + Vector3.RIGHT * 50.0
 	actor.stamina = actor.max_stamina
 	var before := abilities.missiles().size()
-	var started := actor.try_ability(1 if id == "fireball" else 0)
-	if started.ok:
+	var started: bool = actor.combat.begin_staff()
+	if started:
 		actor.ability.advance(0.51)
-	check(started.ok and actor.ability.active_id == id and abilities.missiles().size() == before + 1,
-		"%s really releases one bolt" % id)
-	if abilities.missiles().size() != before + 1:
-		return null
-	var shot: Bolt = abilities.missiles().back()
-	observe(shot)
-	return shot
+	var released: Array = abilities.missiles().slice(before)
+	var expected := 1 if id == Rules.primary_starter(actor.rig) else 2
+	check(started and released.size() == expected, "%s releases alongside the starter exactly once" % id)
+	var chosen: Bolt
+	for shot: Bolt in released:
+		if shot.performance_id == id:
+			check(chosen == null, "no duplicate " + id)
+			chosen = shot
+		else:
+			check(shot.performance_id == Rules.primary_starter(actor.rig), "only the starter shares this release")
+			shot.queue_free()
+	check(chosen != null, "real staff attack produced " + id)
+	if chosen != null: observe(chosen)
+	return chosen
 
 func observe(shot: Bolt) -> void:
 	shot.set_physics_process(false)
@@ -370,7 +393,7 @@ func lonely_point_and_mirror() -> void:
 	shot._fly(STEP)
 	check(not shot.flying and a.paid_once(11) and bodies == [true] and marks.size() == 1 and blasts.is_empty(),
 		"a zero-radius terminal with an unspendable hop pays just the point injury")
-	abilities.apply_staff_fx({"beat": "flight", "id": "cinder_lance", "merc": 1, "seq": 7,
+	abilities.apply_staff_fx({"beat": "flight", "id": "cinder_lance", "player_id": 1, "seq": 7,
 		"at": at, "velocity": Vector3.RIGHT * 24.0})
 	var guest: Bolt = abilities._staff_mirrors[Vector2i(1, 7)]
 	observe(guest)
@@ -388,7 +411,7 @@ func lonely_point_and_mirror() -> void:
 		"the mirror flies through local collision without predicting a hit")
 	var resume := at + Vector3.BACK
 	var outgoing := Vector3.UP * 24.0
-	abilities.apply_staff_fx({"beat": "contact", "id": "cinder_lance", "merc": 1, "seq": 7,
+	abilities.apply_staff_fx({"beat": "contact", "id": "cinder_lance", "player_id": 1, "seq": 7,
 		"at": a.global_position, "normal": Vector3.LEFT, "radius": 0.0,
 		"resume": resume, "velocity": outgoing})
 	guest._draw_between(0.0)
@@ -425,7 +448,7 @@ func drawn_mirrors() -> void:
 		var effect: Dictionary = Rules.by_id(id).get("effect", {})
 		if effect.get("kind") != "projectile": continue
 		var speed := float(effect.speed)
-		var header := {"merc": 1, "seq": 100 + Rules.index_of(id), "id": id}
+		var header := {"player_id": 1, "seq": 100 + Rules.index_of(id), "id": id}
 		abilities.apply_staff_fx(header.merged({"beat": "flight", "at": start, "velocity": Vector3.RIGHT * speed}))
 		var bolt: Bolt = abilities._staff_mirrors[Vector2i(1, header.seq)]
 		bolt.set_physics_process(false)

@@ -3,12 +3,8 @@ extends SceneTree
 ##
 ## Two contracts, both player-visible and both cheap to break silently:
 ##
-##   * **One icon per skill.** The bar draws `AbilityRules.icon_texture`, which
-##     answers null for a row with no file, and the tile then falls back to an
-##     acronym. A shipped skill therefore cannot be allowed to point at a missing
-##     file, and no two skills may share one: two different keys with the same
-##     picture is a player pressing the wrong one. The two consumables are in the
-##     table too - they are rows of the same bar.
+##   * **One icon per skill.** Passive emblems and medicine each need a
+##     distinct, loadable picture in the inventory.
 ##   * **One visual signature per skill, and one consequence per proc.** A cue
 ##     with no signature is a skill that plays a sound and nothing else; a proc
 ##     with no effect is a number that moves with no reason. This walks the real
@@ -31,7 +27,7 @@ const Stock = preload("res://scripts/vfx/mesh_vfx_materials.gd")
 const MeshAbility = preload("res://scripts/vfx/mesh_ability_vfx.gd")
 const ActionClock = preload("res://scripts/vfx/action_ink_clock.gd")
 
-## The two automatic rows of the bar: consumables, not combat skills.
+## Medicine has its own input, art and inventory entries.
 const CONSUMABLES := ["bandage", "healing_potion"]
 ## What the icon generator writes, and what the importer brings back.
 const ICON_SIZE := Vector2i(256, 256)
@@ -402,8 +398,6 @@ func _check_proc_effects() -> void:
 		ProcFx.wound_sear(stage, Vector3.ZERO, ProcFx.BLOOD))
 	_expect("level_pillar", func() -> void:
 		ProcFx.level_pillar(stage, Vector3.ZERO, ProcFx.GOLD))
-	_expect("double_flash", func() -> void:
-		ProcFx.double_flash(stage, Vector3.UP, ProcFx.SPARK))
 	_expect("crit_star", func() -> void:
 		ProcFx.crit_star(stage, Vector3.UP, ProcFx.SPARK))
 	_expect("kill_pop", func() -> void:

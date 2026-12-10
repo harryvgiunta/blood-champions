@@ -16,7 +16,7 @@ extends Node
 ## reliable event - `state` (which level and island), `prop` (which chest, shop or
 ## portal exists, with its serial), and `mob` (a spawned hostile, named so the
 ## session's snapshots find it) - plus unreliable `fx` flashes. Their inputs
-## arrive as requests: start, use a prop, choose a draft, buy a ware, swap hands.
+## arrive as requests: start, use a prop, choose a draft, or buy a ware.
 ## No guest ever spawns a wave, rolls a chest or applies a
 ## proc.
 
@@ -35,7 +35,6 @@ const Wildkin = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 const PlayerScript = preload("res://scripts/roguelite/run_player.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
-const FortuneStrikes = preload("res://scripts/roguelite/fortune_strikes.gd")
 const ProcProjectile = preload("res://scripts/roguelite/proc_projectile.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
@@ -43,6 +42,7 @@ const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const State = preload("res://scripts/player_state.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
+const GearRules = preload("res://scripts/equipment_rules.gd")
 const CombatScript = preload("res://scripts/combat.gd")
 const CorpseHold = preload("res://scripts/corpse_hold.gd")
 const ArrowScript = preload("res://scripts/arrow.gd")
@@ -53,6 +53,7 @@ const ArcherScript = preload("res://scripts/warband/watcher_archer.gd")
 const CasterScript = preload("res://scripts/warband/watcher_caster.gd")
 const DemonFireScript = preload("res://scripts/warband/demon_fire.gd")
 const DevilScript = preload("res://scripts/devil_mob.gd")
+const FlyingScript = preload("res://scripts/flying_mob.gd")
 const BloodSpawn = preload("res://scripts/roguelite/blood_spawn.gd")
 const Brood = preload("res://scripts/roguelite/blood_spawn_brood.gd")
 const FieldRelics = preload("res://scripts/roguelite/field_relics.gd")
@@ -61,9 +62,6 @@ const EliteConductor = preload("res://scripts/roguelite/elites/elite_conductor.g
 const InfernalMirror = preload("res://scripts/roguelite/infernal_mirror.gd")
 const CloneScript = preload("res://scripts/ranger_clone.gd")
 const CloneAi = preload("res://scripts/clone_ai.gd")
-## The board a shop level's recruiter stands on: who there is to buy, what they
-## carry and what they cost (`scripts/warband/recruit_catalog.gd`).
-const Recruits = preload("res://scripts/warband/recruit_catalog.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 
 ## Two ten-stage biomes: combat 1–5, market 6, combat 7–8, shop 9, boss 10.
@@ -83,11 +81,6 @@ const SHOP_LEVEL := BOSS_EVERY - 1
 const MARKET_WARES := 2
 const SHOP_WARES := 3
 const COMPACTS_PER_STOP := 2
-## Every stop stands a recruiter: a board of three bodies, one of each archetype,
-## sold for gold and re-rolled on every level load. A recruit is bought for the
-## run - it spends no deployment place and adds no pool to the island
-## (`_player_count`) - and it dies for good (`WarbandBody.expendable`).
-const SHOP_HIRES := 3
 ## The two island gates that stand their whole level on the map at once: the wood
 ## and the caves put every body the level is worth on the ground the frame the
 ## level opens, spread over it (`_field_crowd`), and the level is cleared by
@@ -162,6 +155,8 @@ const NO_SAFE_RING := Vector3.INF
 const LEVEL_BUDGET := 26.0 * LEVEL_LENGTH
 const ISLAND_GROWTH := 1.26
 const WAVE_GROWTH := 1.13
+## Reserve one regular flyer per three global levels, within the encounter budget.
+const FLYING_LEVEL_STEP := 3
 ## The run opens under its own line. Level one is the first wave a new player
 ## swings at, so the health dial starts 30% under the curve above and is back on
 ## it by the opening island's last level: the ramp is the first island's own
@@ -177,11 +172,6 @@ const OPENING_HEALTH_SCALE := 0.7
 const BOUNDS_SECONDS := 6.0
 const BOUNDS_COST := 0.3
 
-## The peer id an AI-driven body is filed under: a squadmate has no peer, so the
-## run files it at `ALLY_PEER_BASE` + its mercenary id (`_peer_of_merc`). A real
-## peer is a human at the table, and only humans scale the island (`_player_count`).
-# ENet assigns humans positive 31-bit IDs, not consecutive seat numbers.
-const ALLY_PEER_BASE := 1 << 31
 
 ## The three factions and what every biome fields. `cost` is the budget a body
 ## spends; `kind` is which class builds it.
@@ -196,6 +186,8 @@ const FACTIONS := {
 		# a wave still reads as the wood's bodies with a caster in it.
 		{"kind": "caster", "species": "hollow_warden", "cost": 4.5,
 			"weight": 3, "min_level": 5},
+		{"kind": "flying", "species": "cursed_grimoire", "cost": 3.5,
+			"weight": 2, "min_level": 2},
 	],
 	"demons": [
 		{"kind": "devil", "species": "spawn", "cost": 1.0, "weight": 5},
@@ -203,6 +195,7 @@ const FACTIONS := {
 		{"kind": "devil", "species": "succubus", "cost": 3.0, "weight": 3},
 		{"kind": "devil", "species": "beast", "cost": 3.5, "weight": 2},
 		{"kind": "devil", "species": "gargoyle", "cost": 4.5, "weight": 1},
+		{"kind": "flying", "species": "screech_bat", "cost": 2.5, "weight": 3},
 	],
 	# The pit fields its own: a wave of blood clones, never a watcher. Each
 	# biome's table is its faction and nothing borrowed from another island.
@@ -217,11 +210,17 @@ const FACTIONS := {
 	],
 }
 
-## The boss each faction sends on its last wave.
+## The faction's final wave draws one boss from its seeded pool.
 const BOSSES := {
-	"watchers": {"kind": "archer", "species": "hollow_warden", "cost": 10.0, "boss": true},
-	"demons": {"kind": "devil", "species": "gargoyle", "cost": 10.0, "boss": true},
-	"clones": {"kind": "clone", "species": "", "cost": 10.0, "boss": true},
+	"watchers": [
+		{"kind": "archer", "species": "hollow_warden", "cost": 10.0, "boss": true},
+		{"kind": "flying", "species": "cursed_grimoire", "cost": 10.0, "boss": true},
+	],
+	"demons": [
+		{"kind": "devil", "species": "gargoyle", "cost": 10.0, "boss": true},
+		{"kind": "flying", "species": "screech_bat", "cost": 10.0, "boss": true},
+	],
+	"clones": [{"kind": "clone", "species": "", "cost": 10.0, "boss": true}],
 }
 
 ## Ordinary combat offers three reward contracts in the current run biome.
@@ -311,6 +310,7 @@ const RITE_SALT := 0x5bd1e995
 var players: Dictionary = {}      # peer_id -> RoguelitePlayer
 var run_active := false
 var run_seed := 0
+var _piece_serial := 0
 ## The island a level stands on, 0-based. It is `(level - 1) / LEVELS_PER_ISLAND`.
 var stage_index := 0
 var biome_id := "wilderness"
@@ -341,12 +341,9 @@ var gold_mirror := 0
 var total_kills := 0
 var keys_earned := 0
 var draft_offers: Dictionary = {} # serial -> {peer_id: Array[String]}
-var shop_wares: Dictionary = {}   # serial -> Array[Dictionary]
+var shop_wares: Dictionary = {}   # serial -> {peer_id: Array[Dictionary]}
 var _focused_detail: Props.ItemDetail
 var _focus_cover := PhysicsRayQueryParameters3D.new()
-## The recruiter's board each stop stood: serial -> Array[Dictionary] of
-## `RecruitCatalog.offer` rows. Rolled with the stall's wares, on the level load.
-var recruit_board: Dictionary = {} # serial -> Array[Dictionary]
 ## The contract the current level was fought under: its trial and the chest it
 ## promised. Set at run start, then by the gate the party takes.
 var active_contract: Dictionary = {}
@@ -376,8 +373,8 @@ var _gate_salt := 0
 ## Which bodies have already been paid the chest's gold/armour. A choice chest
 ## is opened again by the same body until it picks; the payout happens once.
 var _chest_paid: Dictionary = {}
-## Outstanding end-of-floor rewards, serial -> actual owner. Opening a lid
-## revives once. Only a settled pick (or a no-choice payout) clears the debt.
+## Outstanding floor rewards: serial -> owner, or 0 for the party's Key chest.
+## Opening a lid revives once; a settled pick or no-choice payout clears the debt.
 ## Wild caches and leftovers were not dealt for this floor and do not gate it.
 var _owed_chests: Dictionary[int, int] = {}
 ## True once this level's first reward chest has raised the downed.
@@ -386,6 +383,8 @@ var _level_raised := false
 var _rng := RandomNumberGenerator.new()
 var _fortune_rng := RandomNumberGenerator.new()
 var _saved: Dictionary = {}
+## Return destinations survive disconnects independently of live bodies.
+var _town_returns: Dictionary[int, bool] = {}
 var _mobs: Array = []
 ## The bodies this level has already killed. A corpse leaves `_mobs` the frame it
 ## falls - it is no target - and leaves the world when the next level begins.
@@ -431,9 +430,8 @@ var _retarget_clock := 0.0
 var _serial := 0
 var _mob_serial := 0
 var _down_clock := 0.0
-## Weapon state can reach a guest before its body is seated. Key by merc, not
-## peer: a late rider can take over the same body's run.
-var _pending_hands: Dictionary = {}
+## The inventory and character bindings arrive on independent reliable streams.
+var _pending_inventory: Dictionary = {} # peer -> latest absolute inventory receipt
 ## Standing damage fields: a shot's own aura, a thrown void, a body's shockwave.
 ## One list, ticked at four a second, so a zone costs a dictionary and not a node.
 var _zones: Array = []
@@ -477,8 +475,6 @@ func setup(world_node: Node3D) -> void:
 	practice.name = "FieldPractice"
 	add_child(practice)
 	practice.setup(self)
-	if world != null and world.get("controller") != null:
-		world.controller.possession_changed.connect(_on_runner_seated)
 
 
 func is_running() -> bool:
@@ -506,51 +502,32 @@ func player_of_peer(peer_id: int):
 ## The run a body is inside, `null` when no live run owns it. The character
 ## screen reads the run's own armour through this: a chest's piece lives on the
 ## run, not in the roster, so the body inside it is the only place it exists.
-func run_of_merc(merc_id: int) -> Variant:
-	if merc_id <= 0:
+func run_of_player(player_id: int) -> Variant:
+	if player_id <= 0:
 		return null
 	for peer in players:
 		var run = players[peer]
-		if run != null and is_instance_valid(run) and int(run.merc_id) == merc_id:
+		if is_instance_valid(run) and run.player_id == player_id:
 			return run
 	return null
 
 
-## The armour a run has put on `merc_id`, `{slot: piece}`, empty when no run
-## owns that body. The player page displays it over the wardrobe's own kit.
-func armor_for_merc(merc_id: int) -> Dictionary:
-	var run = run_of_merc(merc_id)
+## Run armor temporarily takes precedence over the player's town gear.
+func armor_for_player(player_id: int) -> Dictionary:
+	var run = run_of_player(player_id)
 	if run == null:
 		return {}
 	var raw: Variant = run.armor
 	return raw if raw is Dictionary else {}
 
 
-## The actual two wrists on the raised set; the stowed set is not an off-hand.
-func hands_for_merc(merc_id: int) -> Dictionary:
-	var run = run_of_merc(merc_id)
-	if run == null:
-		return {}
-	return {"main": run.active_weapon_id(), "off": run.offhand_ids[run.active_set]}
-
-
-## The skill keys the run's own upgrades have bought the body this session, 0
-## outside a run: `Widened Bar` is one per stack and the rig clamps the row at
-## `AbilityRules.MAX_SLOT_COUNT`. The screen draws the row the fight fires, so it
-## reads the same figure the body was dressed with.
-func bar_keys_for_merc(merc_id: int) -> int:
-	var run = run_of_merc(merc_id)
-	if run == null or run.engine == null:
-		return 0
-	return clampi(int(run.engine.stat("hotbar_slots")), 0,
-		AbilityRules.MAX_SLOT_COUNT - AbilityRules.SLOT_COUNT)
 
 
 ## The upgrades the run has taken on a body, in the pool's own order: one row per
 ## card with its stack count. Empty outside a run, which is what the screen says
 ## when no island is live.
-func upgrades_for_merc(merc_id: int) -> Array[Dictionary]:
-	var run = run_of_merc(merc_id)
+func upgrades_for_player(player_id: int) -> Array[Dictionary]:
+	var run = run_of_player(player_id)
 	if run == null or run.engine == null:
 		return []
 	return run.engine.mod_list()
@@ -566,8 +543,6 @@ func party_size() -> int:
 	var session = _session()
 	if session != null and session.has_method("peer_count"):
 		return maxi(1, int(session.peer_count()))
-	# Offline, the wave belongs to one soul even when the square lent a squad:
-	# the budget contract is per *connected player*, and an AI body is not one.
 	return 1
 
 
@@ -775,6 +750,7 @@ func _release_door() -> void:
 
 func _exit_tree() -> void:
 	_release_door()
+	_restore_town_seats()
 
 
 func _show_loading() -> void:
@@ -828,9 +804,6 @@ func _start(live: bool) -> Dictionary:
 
 
 func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void:
-	var session = _session()
-	if session != null and session.has_signal("peer_left") and not session.peer_left.is_connected(_on_reward_owner_left):
-		session.peer_left.connect(_on_reward_owner_left)
 	run_seed = chosen_seed
 	_rng.seed = run_seed
 	run_active = true
@@ -850,9 +823,8 @@ func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void
 	keys_earned = 0
 	draft_offers.clear()
 	shop_wares.clear()
-	recruit_board.clear()
 	_chest_paid.clear()
-	active_contract = _starter_contract()
+	active_contract.clear() # The starter promise needs the entering players' equipment.
 	_route_rng.seed = run_seed
 	_rite_rng.seed = run_seed ^ RITE_SALT
 	_fortune_rng.seed = run_seed ^ 0x4672746e
@@ -873,14 +845,9 @@ func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void
 	_serial = 0
 	_mob_serial = 0
 	_blood_serial = 0
-	# The run holds the skills now: the last run's set is gone before the first
-	# body is dressed, so no island starts with what the last one paid.
-	var warband = world.get("warband") if world != null else null
-	if warband != null:
-		warband.begin_run()
 	_begin_island(_first_biome(), built, prepared)
 	_begin_level()
-	_broadcast_state()
+	_broadcast_state(true)
 
 
 func _first_biome() -> String:
@@ -919,13 +886,15 @@ func _warm_every_crowd() -> void:
 	_crowd_asked = true
 	for faction in FACTIONS:
 		var devils: Array[String] = []
-		for row: Dictionary in FACTIONS[faction] + [BOSSES.get(faction, {})]:
+		for row: Dictionary in FACTIONS[faction] + BOSSES.get(faction, []):
 			var species := str(row.get("species", ""))
 			match str(row.get("kind", "")):
 				"watcher", "archer", "caster":
 					if WatcherVisual.SPECIES.has(species):
 						DevilScript.Visual.warm_fitted(WatcherVisual.SPECIES[species])
 				"devil": devils.append(species)
+				"flying":
+					DevilScript.Visual.warm_native("res://assets/characters/flying/ironwood_" + species + ".glb")
 		DevilScript.warm_creatures(devils)
 
 
@@ -954,16 +923,12 @@ func _begin_level() -> void:
 		# Guests clear the previous level's props on this state, before the new
 		# stop's chests arrive.
 		_broadcast_state()
-		var stop_chest := _spawn_shop_level(market_level)
+		_spawn_shop_level(market_level)
 		_prepare_brood()
 		var line := "Kit up and claim your chest to reveal the boss gates."
 		if market_level:
 			line = "Trade at the stall and claim your chest to reveal the gates."
 		_status(line, 5.0)
-		# The allies pick after the stop's line, exactly as they do after a wave.
-		var stop_payout := str(stop_chest.get("payout", ""))
-		if stop_payout == Mods.PAYOUT_CARDS or stop_payout == Mods.PAYOUT_SKILLS:
-			_draft_ai(str(stop_chest.get("surface", "")), str(stop_chest.get("tier", "")))
 		return
 	wave_active = true
 	# State owns teardown on a guest. Announce the new field BEFORE its first
@@ -991,7 +956,7 @@ func _begin_level() -> void:
 	# The combat plate owns the live count; a birth or rupture changes it.
 	# Don't keep a stale opening faction tally beside the actual total.
 	var order := "Sweep the ground and its nests." if stands_whole_map() else "Hold the pit against the brood."
-	_status("Defeat the faction boss to claim its hoard." if boss_level else order)
+	_status("Defeat the faction boss for its hoard and Key chest." if boss_level else order)
 	_broadcast_state()
 
 
@@ -1001,8 +966,10 @@ func _roll_wave(at_level: int, biome: String, budget: float, extra: int,
 		dice: RandomNumberGenerator, rites: RandomNumberGenerator) -> Array[Dictionary]:
 	var rolled: Array[Dictionary] = []
 	var step := posmod(at_level - 1, LEVELS_PER_ISLAND) + 1
+	var faction := str(StageScript.biome(biome).faction)
 	if step == BOSS_EVERY:
-		var boss: Dictionary = BOSSES[StageScript.biome(biome).faction].duplicate(true)
+		var pool: Array = BOSSES[faction]
+		var boss: Dictionary = pool[dice.randi_range(0, pool.size() - 1)].duplicate(true)
 		rolled.append(_draw_rite(boss, at_level, rites))
 		budget -= 10.0
 	elif step >= 2:
@@ -1012,8 +979,23 @@ func _roll_wave(at_level: int, biome: String, budget: float, extra: int,
 		if not elite.is_empty():
 			rolled.append(elite)
 			budget -= float(elite.cost)
+	# Elites can fill a flying slot; a faction boss is a separate objective.
+	var flying_left := ceili(float(at_level) / float(FLYING_LEVEL_STEP))
+	for spec in rolled:
+		if spec.kind == "flying" and not spec.get("boss", false):
+			flying_left -= 1
+	for row: Dictionary in FACTIONS[faction]:
+		if flying_left <= 0:
+			break
+		if row.kind != "flying" or at_level < int(row.get("min_level", 0)):
+			continue
+		var cost := float(row.cost)
+		while flying_left > 0 and budget >= cost:
+			rolled.append(row.duplicate(true))
+			budget -= cost
+			flying_left -= 1
 	while budget > 0.0:
-		var spec := _draw_spec(false, at_level, biome, dice, rites)
+		var spec := _draw_spec(false, at_level, biome, dice, rites, false)
 		if spec.is_empty():
 			break
 		rolled.append(spec)
@@ -1093,41 +1075,21 @@ func _party_ground() -> Array[Vector3]:
 
 ## A shop stop stands its business before the optional perimeter hatch. Trading
 ## and the gates never depend on clearing it. Weapons are fitted only in town.
-## Answers the chest promise it stood, so the allies can read their card off it.
-func _spawn_shop_level(market: bool = false) -> Dictionary:
-	var wares := _shop_wares(market)
+func _spawn_shop_level(market: bool = false) -> void:
+	var stock := {}
+	for peer in player_peers():
+		stock[peer] = _shop_wares(players[peer], market)
 	var shop_payload := {
-		"wares": wares,
+		"stock": stock,
 		"market": market,
 		"label": "THE MARKET" if market else "THE SHOP ISLAND",
 	}
-	# The stall, recruiter and chest share one cluster, with the gates beyond them.
 	var shop = _spawn_prop("shop", stage.reward_point(0, 4, 3.2), shop_payload)
 	if shop != null:
-		shop_wares[int(shop.get_meta("serial"))] = wares
+		shop_wares[int(shop.get_meta("serial"))] = stock
 		_broadcast_prop(shop, "shop", shop_payload)
-	# The recruiter stands his own desk at every stop, market or shop: three bodies
-	# for sale, re-rolled with this level, on the fourth place of the cluster's own
-	# ring - across from the stall, so a body reading one is not inside the other's
-	# reach.
-	var hires := _shop_hires()
-	var recruiter_payload := {
-		"hires": hires,
-		"market": market,
-		"label": "THE RECRUITER",
-	}
-	var recruiter = _spawn_prop("recruiter", stage.reward_point(3, 4, 3.2),
-		recruiter_payload)
-	if recruiter != null:
-		recruit_board[int(recruiter.get_meta("serial"))] = hires
-		_broadcast_prop(recruiter, "recruiter", recruiter_payload)
-	# Every stop offers one more upgrade: the safe level is also the breath
-	# before the wall, and the chest is the one prop that deals one. Its surface
-	# and tier are the route's own roll on this level, so a party that walks in
-	# twice in the same seed reads the same promise.
-	var promise := _stand_stop_chest(1, maxi(1, player_peers().size()))
+	_stand_chests()
 	_reveal_gates_if_ready()
-	return promise
 
 
 func _build_stage(prepared: RogueliteStage = null) -> void:
@@ -1178,8 +1140,9 @@ func _collect_party() -> Array:
 	return out
 
 
-func _move_party_in(field: Array) -> void:
-	var posts: Array[Vector3] = stage.entry_posts(field.size()) if stage != null else []
+func _move_party_in(field: Array, posts: Array[Vector3] = []) -> void:
+	if posts.is_empty():
+		posts = stage.entry_posts(field.size())
 	var yaw: float = stage.entry_yaw() if stage != null else 0.0
 	for index in field.size():
 		var body = field[index]
@@ -1192,7 +1155,6 @@ func _move_party_in(field: Array) -> void:
 				"position": body.global_position,
 				"bounds": _num(body, "bounds", 31.5),
 				"mask": int(body.combat.target_mask) if body.combat != null else 2,
-				"weapon": str(body.rig.get("weapon")) if body.get("rig") != null else "",
 			}
 		body.bounds = 6000.0
 		# The island is nobody's home ground: the town's hold on a downed body is
@@ -1204,182 +1166,101 @@ func _move_party_in(field: Array) -> void:
 		(body as Node3D).global_position = post
 		(body as Node3D).rotation.y = yaw
 		(body as Node3D).velocity = Vector3.ZERO
-		if body.has_method("revive_from_downed") and _flag(body, "downed", false) \
-				and not _flag(body, "expendable", false):
-			# The walk onto the island stands a soul up at full health; a hireling
-			# on his chest is the ten seconds' business and is not carried in.
+		if body.has_method("revive_from_downed") and _flag(body, "downed", false):
 			body.revive_from_downed(1.0)
 
 
-## One runtime per body. The loadout it applies is the body's own kit, read out of
-## the inventory through `hand_pair_for`: the two weapon sets the town's page
-## shows are the two hands the island carries, without the campaign's roster ever
-## being written.
+## Players keep their run state across floors. A new connection starts its own
+## inventory; no character or reward row is ever assigned a synthetic peer id.
 func _spawn_runners() -> void:
-	# A body that already has a runtime keeps it: the mods are the *run's*, not
-	# the island's, and a fresh engine on every portal would delete the draft the
-	# party just fought for. The copy has to be a real one - a Dictionary is a
-	# reference, so `players` on its own is emptied by the `clear()` below and
-	# every body would walk onto the next island with an empty engine.
-	var previous := players.duplicate()
-	players.clear()
-	for body in _world_bodies():
-		if not is_instance_valid(body) or not _flag(body, "alive", true):
-			continue
-		var merc := _merc_of(body)
-		var peer := _peer_of_merc(merc)
-		var run = null
-		for old_peer in previous:
-			var candidate = previous[old_peer]
-			if candidate != null and is_instance_valid(candidate) and candidate.body == body:
-				run = candidate
-				break
-		if run != null and is_instance_valid(run):
-			run.director = self
-			run.peer_id = peer
-			run.merc_id = merc
-			players[peer] = run
-			if body.get("combat") != null:
-				body.combat.ammo_gate = Callable()
-			_apply_hands(run, run.active_set)
-			continue
-		_add_runner(body, peer, merc)
-
-
-func _add_runner(body, peer: int, merc: int) -> void:
-	var pair := hand_pair_for(merc)
-	var run = PlayerScript.new()
-	world.add_child(run)
-	var raised := int(world.warband.roster.active_weapon_set(merc))
-	run.bind(body, self, peer, merc, pair[0], pair[1], raised)
-	_read_offhands(run)
-	if not run.set_usable(raised) and run.set_usable(1 - raised):
-		run.active_set = 1 - raised
-	players[peer] = run
-	if body.get("combat") != null:
-		body.combat.ammo_gate = Callable()
-	_apply_hands(run, run.active_set)
-	if _pending_hands.has(merc):
-		_receive_hands(_pending_hands[merc])
-	if not _client:
-		if float(body.health) <= 1.0:
-			body.health = float(body.max_health)
-
-
-## A guest's seat can arrive after the island (and, on a replica, after the
-## first state packet). Deal future chests to the rider, keeping the body's
-## existing upgrades if it was already on the field.
-func _on_runner_seated(peer: int, merc: int) -> void:
-	if not run_active or not is_instance_valid(stage):
-		return
-	var previous = players.get(peer)
-	if is_instance_valid(previous):
-		if int(previous.merc_id) == merc:
-			return
-		_rekey_runner(previous, ALLY_PEER_BASE + int(previous.merc_id))
-	if merc <= 0:
-		return
-	var body = world.controller.body_for_peer(peer)
-	var run = player_for(body)
-	if run != null:
-		_rekey_runner(run, peer)
-		_apply_hands(run, run.active_set)
-	elif is_instance_valid(body):
-		if not _client:
-			_move_party_in([body])
-		_add_runner(body, peer, merc)
-
-
-func _rekey_runner(run, peer: int) -> void:
-	var old := int(run.peer_id)
-	players.erase(old)
-	run.peer_id = peer
-	players[peer] = run
-	if _outside.has(old):
-		_outside[peer] = _outside[old]
-		_outside.erase(old)
-
-
-## The two weapons a body carries into the run: the inventory's own hands, one per
-## weapon set, in that order. Never a ledger and never a
-## default pair - a body whose kit holds nothing walks in with empty hands.
-func hand_pair_for(merc_id: int) -> Array[String]:
-	var warband = world.get("warband") if world != null else null
-	return Weapons.hand_pair(warband.roster if warband != null else null, merc_id)
-
-
-func _read_offhands(run) -> bool:
-	var changed := false
-	for index in 2:
-		var pair: Dictionary = world.warband.roster.weapon_set_pair(run.merc_id, index)
-		# Don't duplicate an off-hand weapon promoted into an empty main hand.
-		var off := str(pair.off) if str(pair.main) == run.weapon_ids[index] else ""
-		if run.offhand_ids[index] != off:
-			run.offhand_ids[index] = off
-			changed = true
-	return changed
-
-
-func _merc_of(body) -> int:
-	if world == null or world.get("controller") == null:
-		return -1
-	return int(world.controller.merc_of(body))
-
-
-func _peer_of_merc(merc_id: int) -> int:
-	if world == null or world.get("controller") == null:
-		return 1
 	for peer in world.controller.possessing_peers():
-		if int(world.controller.merc_for_peer(peer)) == merc_id:
-			return int(peer)
-	# An unpossessed squadmate fights under its own mercenary id.
-	return ALLY_PEER_BASE + maxi(1, merc_id)
+		if not players.has(peer):
+			_add_runner(int(peer))
 
 
-## How many human souls are in the party. The island's pools scale with this and
-## with nothing else: an AI body - a squadmate the town's desk swore, or a body
-## hired off the shop's own board - fights the same wave a lone soul does, so
-## buying help makes the fight longer to win, never newer to survive.
-func _player_count() -> int:
-	var count := 0
-	for peer in players:
-		if int(peer) < ALLY_PEER_BASE:
-			count += 1
-	return maxi(1, count)
-
-
-## Dress the body for one hand without touching the roster: the campaign's kit
-## keeps its armour, trinkets and copies; only the held piece and the pose change.
-## An empty hand dresses the body bare rather than leaving the other hand's piece
-## in it under this hand's name.
-func _apply_hands(run, index: int) -> void:
-	if run == null or not is_instance_valid(run) or run.body == null or index not in [0, 1]:
+func _add_runner(peer: int) -> void:
+	var body = world.controller.body_for_peer(peer)
+	var player_id := int(world.controller.player_for_peer(peer))
+	if not is_instance_valid(body) or player_id <= 0:
 		return
-	if _dress_weapon(run.body, run.merc_id, run.weapon_ids[index], run.offhand_ids[index]):
-		run.active_set = index
-		run.apply_stats()
+	if not _client:
+		var return_at: Vector3 = _saved.get(body, {}).get("position", body.global_position)
+		if not world.is_field_point(return_at):
+			_town_returns[player_id] = true
+		world.warband.enter_field(player_id, true)
+	var gear: Dictionary = world.warband.roster.equipped_of(player_id)
+	var run := PlayerScript.new()
+	world.add_child(run)
+	run.bind(body, self, peer, player_id, str(gear.get("main", "")))
+	players[peer] = run
+	if body.combat != null:
+		body.combat.ammo_gate = Callable()
+	_dress_weapon(body, player_id, run.weapon_id)
+	if _pending_inventory.has(peer):
+		_receive_inventory(_pending_inventory[peer])
 
 
-## A roster/host snapshot or a possession change refreshes the same live run
-## body in its *raised* hand. Neither the run engine nor its clocks are reset.
+func peer_field_ready(peer: int) -> void:
+	if not run_active or not is_instance_valid(stage) or players.has(peer):
+		return
+	_add_runner(peer)
+	if not _client and players.has(peer):
+		var entries: Array[Vector3] = stage.entry_posts(2 * players.size() - 1)
+		var best := entries[0]
+		var clearance := -1.0
+		for post in entries:
+			var nearest := INF
+			for other in players:
+				if other != peer:
+					nearest = minf(nearest, post.distance_squared_to(players[other].body.global_position))
+			if nearest > clearance:
+				best = post
+				clearance = nearest
+		_move_party_in([players[peer].body], [best])
+		for serial in shop_wares:
+			var stock: Dictionary = shop_wares[serial]
+			stock[peer] = _shop_wares(players[peer], market_level)
+			Props.payload_of(prop_for_serial(serial))["stock"] = stock
+			_broadcast({"t": "stock", "serial": serial, "peer": peer, "wares": stock[peer],
+				"field": _floor_serial, "seed": run_seed})
+		_broadcast_state(true)
+
+
+func peer_departed(peer: int) -> void:
+	_pending_inventory.erase(peer)
+	var run = players.get(peer)
+	if not is_instance_valid(run):
+		return
+	players.erase(peer)
+	_outside.erase(peer)
+	if _town_returns.erase(run.player_id):
+		world.warband.enter_town(run.player_id)
+	elif not _client:
+		world.warband.enter_field(run.player_id)
+	if is_instance_valid(run.body):
+		_saved.erase(run.body)
+	run.unbind()
+	run.queue_free()
+	for stock: Dictionary in shop_wares.values():
+		stock.erase(peer)
+	_on_reward_owner_left(peer)
+	state_changed.emit()
+
+
+func _player_count() -> int:
+	return maxi(1, players.size())
+
+
 func refresh_runner_gear(body) -> bool:
 	var run = player_for(body) if run_active else null
-	if run == null:
+	if not is_instance_valid(run):
 		return false
-	var changed := false
+	var gear: Dictionary = world.warband.roster.equipped_of(run.player_id)
 	if not _client:
-		# A real fit can also take a piece from a different runner. Its raised
-		# index stays run-local, but a donor cannot keep attacking with the copy.
-		var ids := hand_pair_for(run.merc_id)
-		if ids != run.weapon_ids:
-			run.set_weapons(ids)
-			changed = true
-		if _read_offhands(run):
-			changed = true
-	_apply_hands(run, run.active_set)
-	if changed:
-		_broadcast(_hand_event(run, "hands"))
-		state_changed.emit()
+		run.set_weapon(str(gear.get("main", "")))
+	_dress_weapon(body, run.player_id, run.weapon_id)
+	if not _client:
+		_publish_inventory(run)
 	return true
 
 
@@ -1388,17 +1269,15 @@ func refresh_runner_gear(body) -> bool:
 ## campaign gave the body is still in its ledger when the island is done with it.
 ## An empty `weapon_id` is a bare hand, which is what a body whose kit carries no
 ## piece for that hand really holds.
-func _dress_weapon(body, merc_id: int, weapon_id: String, off_id: String = "") -> bool:
+func _dress_weapon(body, player_id: int, weapon_id: String) -> bool:
 	if body == null or not is_instance_valid(body):
 		return false
 	if not weapon_id.is_empty() and not Weapons.has(weapon_id):
 		return false
 	var gear: Dictionary = {}
-	if world != null and world.get("warband") != null and merc_id > 0:
-		gear = world.warband.roster.equipped_of(merc_id)
-	# Armour a chest handed out in this run sits over the roster's kit for the
-	# length of the run: a hand flip re-dresses the body, and the pieces the
-	# party won on the island must not fall back to the wardrobe's set.
+	if world != null and world.get("warband") != null and player_id > 0:
+		gear = world.warband.roster.equipped_of(player_id)
+	var off_id := str(gear.get("off", ""))
 	var run = player_for(body)
 	var pieces := {}
 	for armor_slot in ArmorData.SLOTS:
@@ -1409,28 +1288,98 @@ func _dress_weapon(body, merc_id: int, weapon_id: String, off_id: String = "") -
 			continue
 		var item_id := str(gear.get(str(armor_slot), ""))
 		pieces[armor_slot] = int((State.ITEMS.get(item_id, {}) as Dictionary).get("set", ArmorData.NONE))
-	var loadout := State.build_loadout(weapon_id, off_id, pieces, {"off": off_id}, true)
-	if world != null and world.get("warband") != null and int(body.peer_id) > 0:
-		loadout["starter_choices"] = world.warband.starter_choices(merc_id, weapon_id, off_id)
-	if body.get("rig") != null and body.rig.has_method("apply_loadout"):
-		# The player's equipped abilities ride into the run beside the piece: a
-		# run body is still that mercenary's body, and a hand flip re-dresses it,
-		# so the list has to come from the roster here or the bar would empty
-		# every time the hands changed. It is read through the run, which drops
-		# every skill this island has not paid.
-		if world != null and world.get("warband") != null and merc_id > 0 \
-				and body.rig.has_method("set_ability_loadout"):
-			body.rig.set_ability_loadout(
-				world.warband.ability_loadout(merc_id))
+	var loadout := State.build_loadout(weapon_id, off_id, pieces)
+	if world != null and world.get("warband") != null and player_id > 0:
+		loadout["starter_choices"] = world.warband.starter_choices(player_id, weapon_id)
+	if is_instance_valid(body.rig):
 		body.rig.apply_loadout(loadout)
+		if is_instance_valid(run):
+			run.apply_stats()
 	if body.get("combat") != null:
 		body.combat.stop()
 	return true
 
 
+## The world has authenticated the sender. Bind actions to that peer's live
+## character, never to a character id or item descriptor supplied by a client.
+func _inventory_owner(peer: int):
+	var run = players.get(peer)
+	if _client or not run_active or not is_instance_valid(run) or run.is_downed():
+		return null
+	if world.controller.body_for_peer(peer) != run.body or world.controller.player_for_peer(peer) != run.player_id:
+		return null
+	return run
+
+
+func inventory_action(peer: int, verb: String, kind: String, key: String, expected: String = "") -> Dictionary:
+	var run = _inventory_owner(peer)
+	var refused := {"ok": false, "message": "That item is no longer available for this action."}
+	if run == null:
+		return refused
+	var piece: Dictionary = {}
+	var result := {"ok": true}
+	if kind == "run_pack":
+		piece = run.packed_armor.get(key, {})
+		if piece.is_empty():
+			return refused
+		if verb == "equip":
+			var slot := str(piece.slot)
+			var permanent := str(world.warband.roster.equipped_of(run.player_id).get(slot, ""))
+			if expected != str(run.armor_piece(slot).get("uid", permanent)):
+				return refused
+			run.equip_packed(key)
+			if not permanent.is_empty() and not GearRules.bare_garment(permanent) and not world.warband.is_armory_issue(run.player_id, slot):
+				world.warband.unequip_player(run.player_id, slot)
+		elif verb == "drop":
+			run.packed_armor.erase(key)
+		else:
+			return refused
+	elif kind == "run_worn" and verb in ["drop", "unequip"]:
+		piece = run.remove_worn(key, expected, verb == "unequip")
+		if piece.is_empty():
+			return refused
+	elif verb == "drop" and kind in ["ability", "mod"] and run.drop_upgrade(kind, key):
+		result["drop"] = {"kind": kind, "key": key}
+		result["label"] = str(AbilityRules.by_id(key).name) if kind == "ability" else Mods.name_of(key)
+		result["item_id"] = key
+	else:
+		return refused
+	if not piece.is_empty():
+		if kind == "run_worn" or verb == "equip":
+			_dress_weapon(run.body, run.player_id, run.weapon_id)
+		if verb == "drop":
+			result["drop"] = {"kind": "run_armor", "piece": piece}
+			result["label"] = piece.name
+			result["item_id"] = piece.item_id
+	_publish_inventory(run)
+	return result
+
+
+## A permanent item won the explicit equip transaction. Move its run overlay
+## back into the pack before the world's normal refresh dresses and publishes.
+func uncover_armor(peer: int, slot: String) -> void:
+	var run = _inventory_owner(peer)
+	if run != null and run.armor.has(slot):
+		run.remove_worn(slot, str(run.armor[slot].uid), true)
+
+
+## Payloads come from the host's single-use ground pickup, never the request.
+func collect_inventory_drop(peer: int, payload: Dictionary) -> Dictionary:
+	var run = _inventory_owner(peer)
+	var accepted := false
+	if run != null:
+		var key := str(payload.get("key", ""))
+		match payload.get("kind", ""):
+			"run_armor": accepted = run.pack_armor(payload.piece)
+			"ability": accepted = run.gain_ability(key)
+			"mod": accepted = run.take_mod(key).ok
+	if accepted:
+		_publish_inventory(run)
+	return {"ok": accepted, "message": "Collected." if accepted else "Your current kit cannot take that item."}
+
+
 ## What a body wears right now, in the shape the loot's floor reads. The rig is
-## the truth: a piece won from an earlier chest is already on it, so the next
-## chest cannot roll under it.
+## the truth: only an explicitly equipped piece sets the floor for future rolls.
 func _worn_armor(run) -> Dictionary:
 	var worn := {}
 	for slot in ArmorData.SLOTS:
@@ -1445,8 +1394,7 @@ func _worn_armor(run) -> Dictionary:
 	return worn
 
 
-## The catalog piece leaving the chest. Presentation only: it is already worn,
-## and guests draw the same flight from the host's `armor` event.
+## Presentation only: the catalog piece is already in its owner's pack.
 func _pop_armor(piece: Dictionary, from: Vector3, run) -> void:
 	var to := from
 	var hover := from + Vector3.UP * 1.35
@@ -1462,76 +1410,33 @@ func _pop_armor(piece: Dictionary, from: Vector3, run) -> void:
 		from + Vector3.UP * 0.72, hover, to, str(piece.get("item_id", "")), ArmorLoot.colour_of(piece))
 
 
-## TAB inside a run. The campaign's swap is a roster verb; an arena run's swap is
-## the other hand of the same kit, and it is the host's to make for a guest.
-func swap_hands(body) -> void:
-	var run = player_for(body)
-	if run == null:
-		return
-	# The pieces stay fixed for the run, but either carried set can be raised.
-	var next := 1 - int(run.active_set)
-	# Only two completely bare sets leave nothing to swap.
-	if not run.set_usable(next) and not run.set_usable(run.active_set):
-		return
-	if _client:
-		send_request({"t": "swap"})
-		_apply_hands(run, next)
-		state_changed.emit()
-		return
-	_apply_hands(run, next)
-	_broadcast(_hand_event(run, "hands"))
-	# The page and the bar read the hand that is up: without this the character
-	# screen still names the other piece and the keys still draw the skills only
-	# the hand that is now stowed can fire.
+## Grants are transactions on the host. Peers replace the resulting inventory;
+## they never roll a reward or run its grant hooks a second time on replay.
+func _inventory_event(run) -> Dictionary:
+	return {"t": "inventory", "seed": run_seed, "field": _floor_serial,
+		"peer": run.peer_id, "player_id": run.player_id, "inventory": run.inventory_snapshot()}
+
+
+func _publish_inventory(run) -> void:
+	_broadcast(_inventory_event(run))
+	_refresh_personal_stock(run.peer_id)
 	state_changed.emit()
 
 
-## Fit the admin grant from the stash, then project the resulting kit.
-## No personally unlocked issue happens on this path.
-func _wear_hand(run, slot: String, weapon_id: String) -> Dictionary:
-	var warband = world.get("warband") if world != null else null
-	if warband == null:
-		return {"ok": false, "message": "There is no warband to draw the piece from."}
-	var raised := int(run.active_set)
-	var result: Dictionary = warband.equip_hand(int(run.merc_id), slot, weapon_id, raised)
-	if not bool(result.get("ok", false)):
-		return result
-	_show_worn_pair(run, raised)
-	return result
-
-
-func _show_worn_pair(run, raised: int) -> void:
-	run.set_weapons(hand_pair_for(int(run.merc_id)))
-	_read_offhands(run)
-	_apply_hands(run, raised)
-	_broadcast(_hand_event(run, "rebind"))
-	state_changed.emit()
-
-
-func _hand_event(run, kind: String) -> Dictionary:
-	return {"t": kind, "merc": run.merc_id, "peer": run.peer_id, "active_set": run.active_set,
-		"weapon_ids": run.weapon_ids.duplicate(), "offhand_ids": run.offhand_ids.duplicate(),
-		"throw_charges": run.throw_charges.duplicate()}
-
-
-func _receive_hands(event: Dictionary) -> void:
-	var merc := int(event["merc"])
-	var run = run_of_merc(merc)
-	if run == null:
-		_pending_hands[merc] = event
+func _receive_inventory(event: Dictionary) -> void:
+	if not _client or not _current_field(event):
 		return
-	_pending_hands.erase(merc)
-	var index := int(event["active_set"])
-	var changed: bool = run.weapon_ids != event.weapon_ids or run.offhand_ids != event.offhand_ids \
-		or run.active_set != index
-	if changed:
-		var ids: Array[String] = []
-		ids.assign(event.weapon_ids)
-		run.set_weapons(ids)
-		run.offhand_ids.assign(event.offhand_ids)
-	if changed or event.t == "rebind":
-		_apply_hands(run, index)
-	run.throw_charges.assign(event.throw_charges)
+	var peer := int(event.peer)
+	var run = players.get(peer)
+	if not is_instance_valid(run):
+		_pending_inventory[peer] = event
+		return
+	_pending_inventory.erase(peer)
+	if int(event.player_id) != run.player_id:
+		return
+	if run.restore_inventory(event.inventory):
+		_dress_weapon(run.body, run.player_id, run.weapon_id)
+	_refresh_personal_stock(peer)
 
 
 # --- the frame -------------------------------------------------------------
@@ -1664,7 +1569,10 @@ func _tick_throw_regen(delta: float) -> void:
 		var run = players[peer]
 		if run == null or not is_instance_valid(run):
 			continue
+		var previous := int(run.throw_charges)
 		run.regen_throws(delta)
+		if run.throw_charges != previous:
+			_publish_inventory(run)
 
 
 func _tick_down_check(_delta: float) -> void:
@@ -1706,12 +1614,14 @@ func _pick_spec(force_elite: bool) -> Dictionary:
 
 
 func _draw_spec(force_elite: bool, at_level: int, biome: String,
-		dice: RandomNumberGenerator, rites: RandomNumberGenerator) -> Dictionary:
+		dice: RandomNumberGenerator, rites: RandomNumberGenerator, allow_flying: bool = true) -> Dictionary:
 	var faction := str(StageScript.biome(biome).faction)
 	var pool: Array = FACTIONS.get(faction, FACTIONS["watchers"])
 	var rows: Array[Dictionary] = []
 	var total := 0.0
 	for raw in pool:
+		if not allow_flying and raw.kind == "flying":
+			continue
 		var row: Dictionary = (raw as Dictionary).duplicate(true)
 		# A row may open later than the island does: the Hollow's caster first
 		# walks at level five, whatever gate the party took to get there.
@@ -2035,11 +1945,7 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 		# families adjust their actual travel and swing cadence in apply_rank.
 		if spec.get("kind") == Brood.KIND:
 			rate *= 1.12
-	# One pool per *soul* in the run: a second human at the table doubles every
-	# hostile's health, so the party's fight is longer, never easier. An AI body
-	# is not a soul - a squadmate hired at the town's desk or a recruit taken on
-	# at a shop swings for the party without making the island any heavier, which
-	# is what makes buying help worth its gold.
+	# Enemy health scales with the number of human players on this field.
 	life *= float(_player_count())
 	# The greed mods that make enemies crueller are the party's own: the worst
 	# case of every player is what the island answers with.
@@ -2060,7 +1966,7 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 			_blood_serial += 1
 			var label := "RogueB_%08x_%04d" % [run_seed, _blood_serial]
 			mob = _build_blood(spec, at, life, rate, enemy_damage, label, false)
-		"devil":
+		"devil", "flying":
 			mob = _build_devil(spec, at, life, rate, enemy_damage)
 		"archer":
 			mob = _build_watcher(spec, at, life, rate, enemy_damage, true)
@@ -2085,7 +1991,7 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	_broadcast(event)
 	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
 		_mark_elite(mob, bool(spec.get("boss", false)))
-		if elite_rites != null and not mob is BloodSpawn:
+		if elite_rites != null and not mob is BloodSpawn and not mob is FlyingScript:
 			elite_rites.register(mob, str(StageScript.biome(biome_id).faction), bool(spec.get("boss", false)), level, run_seed)
 
 
@@ -2160,6 +2066,7 @@ func _wave_label(prefix: String, index: int, serial: int) -> String:
 func _prefix_for(kind: String) -> String:
 	match kind:
 		"devil", "native": return "D"
+		"flying": return "F"
 		"caster": return "C"
 		"archer": return "A"
 	return "W"
@@ -2187,6 +2094,7 @@ func _birth_sweep(spec: Dictionary, label: String, at: Vector3, life: float, par
 			"caster": mob = CasterScript.new()
 			"archer": mob = ArcherScript.new()
 			"devil": mob = DevilScript.new()
+			"flying": mob = FlyingScript.new()
 			"native": mob = Wildkin.new()
 			_: mob = WatcherScript.new()
 		if mob is Wildkin:
@@ -2275,8 +2183,8 @@ func _watcher_arm(dice: RandomNumberGenerator = null) -> String:
 
 func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
 		damage_scale: float, parent: Node3D = null):
-	var label: String = spec._name if parent != null else _mob_name("D")
-	var kind := "native" if spec.get("kind") == "native" else "devil"
+	var kind := str(spec.get("kind", "devil"))
+	var label: String = spec._name if parent != null else _mob_name(_prefix_for(kind))
 	var mob = _birth_sweep(spec, label, at, life, parent if parent != null else world, kind)
 	# The mob class renames itself in `_ready`; the stream finds a body by name,
 	# so the run's own name has to be the last word.
@@ -2291,8 +2199,12 @@ func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
 	if mob.has_method("apply_difficulty"):
 		mob.apply_difficulty(life, rate)
-	if damage_scale > 1.0:
+	if damage_scale > 1.0 or mob is FlyingScript:
 		mob.profile["damage"] = float(mob.profile.get("damage", 8.0)) * damage_scale
+	if mob is FlyingScript:
+		if bool(spec.get("boss", false)) or bool(spec.get("elite", false)):
+			mob.apply_rank(bool(spec.get("boss", false)))
+		mob.place_in_flight(at)
 	_engage(mob, at)
 	return mob
 
@@ -2363,12 +2275,14 @@ func _build_replica(event: Dictionary, parent: Node3D):
 	if kind == Brood.KIND:
 		mob = _build_blood(spec, at, float(event.life), float(event.rate),
 			float(event.damage), label, true, parent)
-	elif kind in ["native", "devil"]:
-		mob = Wildkin.new() if kind == "native" else DevilScript.new()
+	elif kind in ["native", "devil", "flying"]:
+		mob = FlyingScript.new() if kind == "flying" else (Wildkin.new() if kind == "native" else DevilScript.new())
 		if kind == "native": mob.configure(spec)
 		else: mob.mob_id = str(spec.get("species", "hell_goat"))
+		if kind == "flying": mob.replica = true
 		_attach_mob(parent, mob, spec)
 		mob.global_position = at
+		if kind == "flying": mob.apply_difficulty(float(event.life), float(event.rate))
 	elif kind == "clone":
 		mob = CloneScript.new()
 		_attach_mob(parent, mob, spec)
@@ -2684,9 +2598,8 @@ func _spawn_prop(kind: String, at: Vector3, payload: Dictionary, serial: int = 0
 		"chest":
 			node = Props.chest(stage, at, str(payload.get("style", "chest")), payload)
 		"shop":
-			node = Props.shop(stage, at, payload.get("wares", []), payload)
-		"recruiter":
-			node = Props.recruiter(stage, at, payload.get("hires", []), payload)
+			var stock: Dictionary = payload.get("stock", {})
+			node = Props.shop(stage, at, stock.get(local_peer(), []), payload)
 		Fortune.KIND:
 			var card := Fortune.new()
 			card.stand(self, at, payload)
@@ -2720,6 +2633,8 @@ func _broadcast_prop(node: Node3D, kind: String, payload: Dictionary) -> void:
 
 func _clear_stage_props() -> void:
 	clear_item_focus()
+	if world != null and world.has_method("clear_run_inventory_drops"):
+		world.clear_run_inventory_drops()
 	if field_relics != null:
 		field_relics.clear_floor()
 	for prop in _props:
@@ -2731,7 +2646,6 @@ func _clear_stage_props() -> void:
 	_users.clear()
 	draft_offers.clear()
 	shop_wares.clear()
-	recruit_board.clear()
 	_chest_paid.clear()
 	_owed_chests.clear()
 	_level_raised = false
@@ -2836,7 +2750,7 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 		var label: String
 		if kind == "boss":
 			chest = {"surface": "", "tier": "", "mult": 1, "payout": Mods.PAYOUT_HOARD}
-			label = "BOSS  ·  HOARD"
+			label = "BOSS  ·  HOARD + KEY CHEST"
 		else:
 			var promise := Mods.roll_promise(_route_rng, island, luck, hands,
 				trial == TRIAL_ELITE, promised, skill_available)
@@ -2848,7 +2762,7 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 			if kind in ["market", "shop"]:
 				label = kind.to_upper() + "  ·  " + label
 			elif transition:
-				label = "ENTER THE CAVE  ·  " + label
+				label = "ENTER THE CAVE  ·  " + label + "  +  DAMAGE CHEST"
 		out.append({"kind": kind, "biome": gate_biome,
 			"faction": str(StageScript.biome(gate_biome).faction),
 			"trial": trial, "trial_params": _trial_params(trial),
@@ -2856,35 +2770,21 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 	return out
 
 
-## Every skill this run has already paid one of its bodies, by id: the pool a
-## chest may still stand a card from, and the reason a second chest never offers
-## what the first one gave. Empty before the first pick.
-func _run_opened_skills() -> Dictionary:
-	var opened: Dictionary = {}
-	var warband = world.get("warband") if world != null else null
-	if warband == null:
-		return opened
-	for merc_id in warband.roster.ids():
-		for id in warband.run_skill_ids(int(merc_id)):
-			opened[str(id)] = true
-	return opened
-
-
-## Before runners bind, a fresh run can always offer universal skills. Once
-## seated, only unopened skills usable by a carried kit can be promised.
+## Promise an ability chest only when each participating player can use it.
+## At run start no runner has bound yet and every class has a starter to level.
 func _ability_promise_available() -> bool:
-	var opened := _run_opened_skills()
-	for id in AbilityRules.unlockable_ids():
-		if opened.has(id):
-			continue
-		if players.is_empty():
-			return true
-		var definition := AbilityRules.by_id(id)
-		for peer in players:
-			var run = players[peer]
-			if is_instance_valid(run) and run.fits_carried_gear(definition):
-				return true
-	return false
+	for run in players.values():
+		if _ability_pool(run).is_empty():
+			return false
+	return true
+
+
+func _ability_pool(run) -> Array[String]:
+	var ids: Array[String] = []
+	for id in AbilityRules.catalog_ids():
+		if run.can_gain_ability(id):
+			ids.append(id)
+	return ids
 
 
 ## Whether the level behind the gates is the first of a depth block - the level
@@ -2893,17 +2793,12 @@ func _opens_island(level_number: int) -> bool:
 	return (int(level_number) - 1) % LEVELS_PER_ISLAND == 0
 
 
-## Every chest offers only skills for the recipient's carried sets, including
-## their offhands. A short pool stays short; other families never fill it.
+## Owned, non-maxed abilities stay in the draft alongside new abilities.
 func _ability_offers(peer_id: int) -> Array[String]:
-	var run = players.get(int(peer_id))
-	if run == null or not is_instance_valid(run):
+	var run = players.get(peer_id)
+	if not is_instance_valid(run):
 		return []
-	var opened := _run_opened_skills()
-	var fits: Array[String] = []
-	for id in AbilityRules.unlockable_ids():
-		if not opened.has(id) and run.fits_carried_gear(AbilityRules.by_id(id)):
-			fits.append(id)
+	var fits := _ability_pool(run)
 	_fisher_yates(fits)
 	return fits.slice(0, 3)
 
@@ -2930,13 +2825,10 @@ func _chest_title(surface: String, tier: String, mult: int) -> String:
 
 
 ## The offers one box lays out, a row per named peer. Each body rolls its own row
-## off its own engine, so Big Chests and Hoarder move that body's count and no one
-## else's. `chest_draft` is what guarantees every row is a whole hand, so a body is
-## only left out when its own tier has nothing left for it at all.
+## off its own engine, so Big Chests and Hoarder move only that body's count.
+## A sparse promised shelf gives fewer cards, never a different category or tier.
 ##
-## `only` names the peers to deal for: a box stood for one soul passes that soul,
-## and the squad's own auto-draft passes the allies. Empty means every body in the
-## run, which is what a shared cache a kill drops still deals.
+## A personal chest passes a single peer. A shared drop can deal to all players.
 func _chest_offers(surface: String, tier: String, only: Array = []) -> Dictionary:
 	var table: Dictionary = {}
 	var peers: Array = only if not only.is_empty() else players.keys()
@@ -2968,42 +2860,25 @@ func _active_chest_spec() -> Dictionary:
 # first main open raises the party", "the gates wait for the chest" - are still
 # about the level, not the box.
 
-## The souls a chest can be stood for: the peers actually inside a body this run
-## owns, in id order. An AI squadmate is not one - it reads its card from the host
-## the moment the level clears, so it never waits on a box nobody holds for it.
+## Stable iteration order for seeded reward deals.
 func player_peers() -> Array[int]:
-	var held: Array = []
-	if world != null and world.get("controller") != null:
-		held = world.controller.possessing_peers()
 	var out: Array[int] = []
-	for peer in players:
-		var id := int(peer)
-		if id > 0 and held.has(id):
-			out.append(id)
+	out.assign(players.keys())
 	out.sort()
-	if out.is_empty():
-		# A writer with no controller to ask - a harness, a guest whose field is
-		# still building - still stands its boxes for the bodies it has.
-		for peer in players:
-			if int(peer) > 0 and int(peer) < ALLY_PEER_BASE:
-				out.append(int(peer))
-		out.sort()
 	return out
 
 
-## What a box's plate calls the soul it was stood for: the name the peer joined
-## the session with, or its mercenary's name when nobody named the soul.
+## Use the session name first, then the player's saved character name.
 func _peer_name(peer_id: int) -> String:
 	if world != null and world.has_method("soul_name"):
 		var named := str(world.call("soul_name", peer_id))
 		if not named.is_empty():
 			return named
 	var run = players.get(peer_id)
-	if run != null and is_instance_valid(run) and int(run.merc_id) > 0 \
-			and world != null and world.get("warband") != null:
-		var merc_name := str(world.warband.roster.name_of(int(run.merc_id)))
-		if not merc_name.is_empty():
-			return merc_name
+	if is_instance_valid(run) and world != null and world.get("warband") != null:
+		var character_name := str(world.warband.roster.name_of(run.player_id))
+		if not character_name.is_empty():
+			return character_name
 	return "P%d" % peer_id
 
 
@@ -3020,57 +2895,62 @@ func _peer_colour(peer_id: int) -> Color:
 	return WarbandBody.RING_COLOURS[slot % WarbandBody.RING_COLOURS.size()]
 
 
-## Stand the level's boxes: every promise in `boxes`, once for every soul. Each
-## one carries its owner's name and colour, and a main one carries that soul's own
-## three-card draft, so opening a chest nobody else can take from is the whole of
-## the interaction. The boxes stand in one ring on the island's party side - a
-## soul's own set together - and the three gates stand one short walk past them.
-##
-## `slot_base`/`total` let a stop place its boxes inside its own cluster instead
-## of taking the ring from the top.
-func _stand_chests(boxes: Array[Dictionary], surface: String, tier: String,
-		slot_base: int = 0, total: int = 0, reach: float = 0.0) -> void:
-	if stage == null or not is_instance_valid(stage) or boxes.is_empty():
-		return
-	var souls := player_peers()
-	var count := maxi(1, boxes.size() * maxi(1, souls.size()))
-	var of := total if total > 0 else count
-	# A ring wide enough to walk between the boxes but short of the gates at
-	# 9.5 m: the walk after a wave stays a few paces.
-	var ring := reach if reach > 0.0 else minf(7.0, 4.5 + 0.7 * float(count))
-	var placed := 0
-	for peer in souls:
+## Personal rewards stand together for each player. The boss Key chest occupies
+## one additional spot for the whole party, since its payout credits every bank.
+func _stand_chests(include_party_key: bool = false, extra_caches: int = 0) -> int:
+	var boxes: Array[Dictionary] = []
+	if boss_level:
+		boxes.append({"payout": Mods.PAYOUT_HOARD, "style": "elite", "contract": active_contract})
+	else:
+		var spec := _active_chest_spec()
+		var primary := Mods.promise(str(spec.surface), str(spec.tier))
+		primary["contract"] = active_contract
+		for _copy in maxi(1, int(spec.get("mult", 1))):
+			boxes.append(primary)
+		if _opens_island(level):
+			boxes.append(Mods.promise(Mods.CHEST_DAMAGE, Mods.RARITY_COMMON))
+	for _cache in extra_caches:
+		boxes.append({"style": "mini"})
+	var peers := player_peers()
+	var count := boxes.size() * peers.size() + int(include_party_key)
+	# Slot zero belongs to the stall on a trading floor.
+	var slot := int(shop_level)
+	var total := count + slot
+	var ring := 3.2 + 0.9 * maxi(0, peers.size() - 1) if shop_level else minf(7.0, 4.5 + 0.7 * count)
+	for peer in peers:
 		for box in boxes:
-			# A promise carries the surface/tier and private draft. Every box in
-			# this deal, including no-choice supplies, counts toward the reveal.
-			var main := bool(box.get("main", false))
-			var promise := bool(box.get("promise", main))
-			var payout := str(box.get("payout", Mods.PAYOUT_ROLL))
-			var style := str(box.get("style", "chest"))
-			var payload := {
-				"surface": surface if promise else "", "tier": tier if promise else "",
-				"payout": payout, "mult": 1, "style": style, "level": level,
-				"owner": peer, "owner_name": _peer_name(peer),
-				"owner_colour": _peer_colour(peer),
-			}
-			if promise:
-				payload["contract"] = active_contract
-				if not surface.is_empty():
-					payload["label"] = _chest_title(surface, tier, 1)
-				if payout == Mods.PAYOUT_CARDS or payout == Mods.PAYOUT_SKILLS:
-					payload["offers"] = _chest_offers(surface, tier, [peer])
-					if payout == Mods.PAYOUT_SKILLS:
-						payload["offer_kind"] = "skill"
-			var at: Vector3 = stage.reward_point(slot_base + placed, of, ring)
-			placed += 1
-			var chest = _spawn_prop("chest", at, payload)
-			if chest == null:
-				continue
-			var serial := int(chest.get_meta("serial"))
-			_broadcast_prop(chest, "chest", payload)
-			if payload.has("offers") and not (payload["offers"] as Dictionary).is_empty():
-				draft_offers[serial] = payload["offers"]
-			_owed_chests[serial] = int(peer)
+			_stand_reward_chest(box, peer, stage.reward_point(slot, total, ring))
+			slot += 1
+	if include_party_key:
+		_stand_reward_chest(Mods.promise(Mods.CHEST_KEY, Mods.RARITY_LEGENDARY), 0,
+			stage.reward_point(slot, total, ring))
+	return count
+
+
+func _stand_reward_chest(box: Dictionary, owner: int, at: Vector3) -> Node3D:
+	var surface := str(box.get("surface", ""))
+	var tier := str(box.get("tier", ""))
+	var payout := Mods.surface_payout(surface) if not surface.is_empty() else str(box.get("payout", Mods.PAYOUT_ROLL))
+	var payload := {"surface": surface, "tier": tier, "payout": payout, "mult": 1,
+		"style": box.get("style", "chest"), "level": level, "owner": owner}
+	if owner > 0:
+		payload["owner_name"] = _peer_name(owner)
+		payload["owner_colour"] = _peer_colour(owner)
+	if box.has("contract"):
+		payload["contract"] = box.contract
+	if not surface.is_empty():
+		payload["label"] = _chest_title(surface, tier, 1)
+	if payout in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS]:
+		payload["offers"] = _chest_offers(surface, tier, [owner])
+		if payout == Mods.PAYOUT_SKILLS:
+			payload["offer_kind"] = "skill"
+	var chest := _spawn_prop("chest", at, payload)
+	var serial := int(chest.get_meta("serial"))
+	_broadcast_prop(chest, "chest", payload)
+	if payload.has("offers") and not payload.offers.is_empty():
+		draft_offers[serial] = payload.offers
+	_owed_chests[serial] = owner
+	return chest
 
 
 func _apply_contract() -> void:
@@ -3099,50 +2979,21 @@ func _clear_level() -> void:
 			continue
 		run.stage_clear()
 	_earn_gold(12 + 6 * stage_index + 2 * wave)
-	# The reward chest is the contract's promise: a chest surface and a tier
-	# chosen at the gate before the fight. A surface of cards lays out three rows
-	# for the soul the box was stood for; a Key chest pays keys and a Gear chest
-	# pays armour, so the three doors are three different rewards, not three rolls
-	# of one ladder. A harder gate can promise a second chest; a boss still keeps
-	# its own hoard.
-	var spec := _active_chest_spec()
-	var surface := str(spec.get("surface", ""))
-	var tier := str(spec.get("tier", ""))
-	var copies := maxi(1, int(spec.get("mult", 1)))
-	var payout := Mods.surface_payout(surface)
-	var style := "chest"
-	if boss_level:
-		_award_keys(3 + int(stage_index / 2), "level %d boss falls" % level)
-		surface = ""
-		tier = ""
-		copies = 1
-		payout = Mods.PAYOUT_HOARD
-		style = "elite"
-	# The level's own boxes, in the order they stand: the contract's promise
-	# (twice under a 2X gate), then the caches a body's own rows paid for.
-	var boxes: Array[Dictionary] = []
-	for copy in copies:
-		boxes.append({"main": true, "payout": payout, "style": style})
+	var extra_caches := 0
 	var extra_chance := float(_party_stat("chest_chance"))
 	if extra_chance > 0.0 and _rng.randf() < extra_chance:
-		boxes.append({"payout": Mods.PAYOUT_ROLL, "style": "mini"})
+		extra_caches += 1
 	# Care Package and Hoarder bury a chest on a rhythm rather than a chance: one
 	# every `extra_chest_islands` islands, which is a promise a player can count.
 	var island_rhythm := int(round(_party_stat("extra_chest_islands")))
 	if island_rhythm > 0 and (stage_index + 1) % island_rhythm == 0:
-		boxes.append({"payout": Mods.PAYOUT_ROLL, "style": "mini"})
-	_stand_chests(boxes, surface, tier)
+		extra_caches += 1
+	_stand_chests(boss_level, extra_caches)
 	if not _reveal_gates_if_ready():
 		if boss_level:
-			_status("Boss defeated  ·  +%d keys  ·  claim your hoard to reveal the gates." % (3 + int(stage_index / 2)), 6.0)
+			_status("Boss defeated  ·  claim your hoard and the party's Key chest.", 6.0)
 		else:
-			_status("Floor %d cleared  ·  claim your chest to reveal the gates." % level, 3.5)
-	# The allies choose after the clear line, so their picks are the line the
-	# party reads rather than one the level's own message overwrites. They have
-	# no box of their own: a squadmate reads its card from the host the moment
-	# the chest stands.
-	if payout == Mods.PAYOUT_CARDS or payout == Mods.PAYOUT_SKILLS:
-		_draft_ai(surface, tier)
+			_status("Floor %d cleared  ·  claim your rewards to reveal the gates." % level, 3.5)
 	_broadcast_state()
 
 
@@ -3252,18 +3103,6 @@ func _party_hands() -> Array:
 	return out
 
 
-## Every family any body in the party can use. The shelf is shared; the buyer's
-## own `take_mod` still refuses a row that does not fit the hand at the counter.
-func _party_carrier_tags() -> Array[String]:
-	var out: Array[String] = []
-	for peer in players:
-		var run = players[peer]
-		if run == null or not is_instance_valid(run):
-			continue
-		for tag in run.carrier_tags():
-			if not out.has(tag):
-				out.append(tag)
-	return out
 
 
 func _party_stat(key: String) -> float:
@@ -3275,164 +3114,75 @@ func _party_stat(key: String) -> float:
 	return best
 
 
-## The offers one peer may pick from. A chest's payload carries the whole party's
-## table, because every machine draws only its own body's three cards; a payload
-## that predates the table is read as the one shared row it was.
+## Validate the promise before either displaying rewards or paying the open.
+## Dropped cards, caches and hoards intentionally have no named surface.
+func _valid_chest_payload(payload: Dictionary) -> bool:
+	var surface := str(payload.get("surface", ""))
+	var payout := str(payload.get("payout", Mods.PAYOUT_ROLL))
+	var kind := str(payload.get("offer_kind", "mod"))
+	if surface.is_empty():
+		return kind == "mod" and payout in [Mods.PAYOUT_CARDS, Mods.PAYOUT_ROLL, Mods.PAYOUT_HOARD]
+	if payout != Mods.surface_payout(surface) or payout.is_empty():
+		return false
+	var tier := str(payload.get("tier", ""))
+	if Mods.CARD_SURFACES.has(surface):
+		return kind == "mod" and Mods.STANDARD_TIERS.has(tier)
+	return Mods.PAYOUT_BY_TIER.has(tier) and kind == ("skill" if payout == Mods.PAYOUT_SKILLS else "mod")
+
+
+## A weapon or rank can change between dealing, presentation and confirmation.
 func offers_of(payload: Dictionary, peer_id: int) -> Array:
-	var raw: Variant = payload.get("offers", [])
-	if raw is Dictionary:
-		var row: Variant = (raw as Dictionary).get(int(peer_id), [])
-		return row if row is Array else []
-	return raw if raw is Array else []
+	var run = players.get(peer_id)
+	var owner := int(payload.get("owner", 0))
+	if not is_instance_valid(run) or (owner > 0 and owner != peer_id) or not _valid_chest_payload(payload):
+		return []
+	var payout := str(payload.get("payout", Mods.PAYOUT_ROLL))
+	if payout not in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS]:
+		return []
+	var table: Variant = payload.get("offers", {})
+	if not table is Dictionary:
+		return []
+	var row: Variant = table.get(peer_id, [])
+	return _legal_rewards(row, run, payload) if row is Array else []
+
+
+func _legal_rewards(row: Array, run, payload: Dictionary) -> Array:
+	var legal: Array = []
+	var skills: bool = payload.get("payout") == Mods.PAYOUT_SKILLS
+	var surface := str(payload.get("surface", ""))
+	var tier := str(payload.get("tier", ""))
+	var tags: Array = [] if skills else run.carrier_tags()
+	for raw in row:
+		if not raw is String or legal.has(raw):
+			continue
+		var id: String = raw
+		if skills:
+			if run.can_gain_ability(id):
+				legal.append(id)
+		elif Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and run.engine.stacks_of(id) < Mods.max_stacks(id):
+			if surface.is_empty() or (Mods.in_chest_surface(id, surface) and Mods.rarity_of(id) == tier):
+				legal.append(id)
+	return legal
 
 
 func _offers_for(serial: int, peer_id: int) -> Array:
-	var table: Dictionary = draft_offers.get(serial, {})
-	var row: Variant = table.get(int(peer_id))
-	if row is Array:
-		return row
 	var prop: Node3D = _props_by_serial.get(serial)
 	if prop != null and is_instance_valid(prop):
 		return offers_of(Props.payload_of(prop), peer_id)
 	return []
 
 
-## The shop stop's chest: the same promise a gate makes, rolled by the route
-## rather than chosen at a door. It stands where the wave would have, so a level
-## spent in the stalls is still a level the run is paid for.
-## Returns the promise it stood, so the squad can read its card off it.
-func _stand_stop_chest(slot: int, souls: int) -> Dictionary:
-	var promise := _active_chest_spec()
-	var surface := str(promise.get("surface", ""))
-	var tier := str(promise.get("tier", ""))
-	var payout := Mods.surface_payout(surface)
-	# The stall and recruiter keep their slots; boxes fill the rest of the ring,
-	# a step wider for every extra soul.
-	_stand_chests([{"payout": payout, "style": "chest", "promise": true}],
-		surface, tier, slot, 4 + maxi(1, souls) - 1, 3.2 + 0.9 * float(maxi(0, souls - 1)))
-	return {"surface": surface, "tier": tier, "payout": payout}
-
-
-## Let every AI body take its pick at once. A squadmate has nobody to read the
-## cards for it, so it chooses at random the moment the level clears and the
-## party never waits on a body that cannot answer.
-func _draft_ai(surface: String, tier: String) -> void:
-	var allies := ai_peers()
-	if allies.is_empty():
-		return
-	_ai_draft(_chest_offers(surface, tier, allies))
-
-
-## Every run body no peer is inside: the warband's own squadmates. A squadmate
-## fights on its own, so it drafts on its own too.
-func ai_peers() -> Array[int]:
-	var out: Array[int] = []
-	var held: Array = []
-	if world != null and world.get("controller") != null:
-		held = world.controller.possessing_peers()
-	for peer in players:
-		var id := int(peer)
-		if id > 0 and not held.has(id):
-			out.append(id)
-	return out
-
-
-## The offer a squadmate takes for itself. The run's rng makes the pick, but a
-## skill the body cannot perform is not an offer it can take: a fitting skill is
-## preferred and the random pull runs across what the body can actually use, so a
-## chest is never spent on a key that does nothing.
-func _ai_pick(run, offers: Array) -> String:
-	var usable: Array[String] = []
-	var others: Array[String] = []
-	for raw in offers:
-		var id := str(raw)
-		var definition: Dictionary = AbilityRules.by_id(id)
-		if definition.is_empty() or AbilityRules.is_automatic(id):
-			others.append(id)
-			continue
-		var rig = null
-		if run != null and is_instance_valid(run) and run.body != null \
-				and is_instance_valid(run.body):
-			rig = run.body.get("rig")
-		if rig != null and AbilityRules.fits_rig(definition, rig):
-			usable.append(id)
-	var pool: Array[String] = []
-	pool.append_array(usable)
-	pool.append_array(others)
-	if pool.is_empty():
-		return ""
-	return pool[_rng.randi_range(0, pool.size() - 1)]
-
-
-## The AI's half of the draft: one offer out of each ally's own three. The run's
-## rng makes the pick, so the same seed fields the same allies the same way.
-func _ai_draft(table: Dictionary) -> void:
-	var picks: PackedStringArray = []
-	for peer in ai_peers():
-		var offers: Array = table.get(peer, [])
-		if offers.is_empty():
-			continue
-		var run = players.get(peer)
-		if run == null or not is_instance_valid(run):
-			continue
-		var picked := _ai_pick(run, offers)
-		if picked.is_empty():
-			continue
-		var definition: Dictionary = AbilityRules.by_id(picked)
-		if not definition.is_empty() and not AbilityRules.is_automatic(picked):
-			# A squadmate has no ledger to write, so a skill it takes is the
-			# run's, opened on its own body: it goes on the bar, and the party is
-			# told whose hands took it.
-			var warband = world.get("warband") if world != null else null
-			if warband == null:
-				continue
-			warband.note_run_skill(int(run.merc_id), picked)
-			var answer: Dictionary = warband.toggle_ability(int(run.merc_id), picked)
-			if not bool(answer.get("ok", false)):
-				continue
-			_apply_hands(run, run.active_set)
-			picks.append("%s: %s" % [_run_label(run),
-				str(definition.get("name", picked)).capitalize()])
-			continue
-		var result: Dictionary = run.take_mod(picked)
-		if not bool(result.get("ok", false)):
-			continue
-		_broadcast({"t": "mod", "peer": peer, "id": picked,
-			"message": str(result.get("message", ""))})
-		picks.append("%s: %s" % [_run_label(run), Mods.name_of(picked)])
-	if picks.is_empty():
-		return
-	# The plate's banner is one line, so a full band's picks are named up to three
-	# and counted after: seven names and seven mods would run off both edges.
-	var shown := picks.slice(0, 3)
-	var line := "THE ALLIES CHOOSE  ·  %s" % "  ·  ".join(shown)
-	if picks.size() > shown.size():
-		line += "  ·  +%d MORE" % (picks.size() - shown.size())
-	_status(line, 5.0)
-
-
-func _run_label(run) -> String:
-	if run == null or not is_instance_valid(run):
-		return "AN ALLY"
-	if int(run.peer_id) == local_peer():
-		return "YOU"
-	if world != null and world.get("warband") != null and int(run.merc_id) > 0:
-		var label := str(world.warband.roster.name_of(int(run.merc_id)))
-		if not label.is_empty():
-			return label.to_upper()
-	return "AN ALLY"
-
-
-func _shop_wares(market: bool = false) -> Array[Dictionary]:
+func _shop_wares(run, market: bool = false) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var island := stage_index + 1
 	var base := MARKET_WARES if market else SHOP_WARES
-	var count := base + int(round(_party_stat("shop_offers")))
+	var count := base + roundi(run.engine.stat("shop_offers"))
+	var tags: Array = run.carrier_tags()
 	var ids := Mods.roll_shelf(_rng, Mods.SOURCE_STALL, island, count,
-		_party_luck(), [], _party_carrier_tags())
+		run.luck(), run.maxed_mods(), tags)
 	# Ring Of Value keeps one ware at half price, and it is always the first: a
 	# discount a player cannot find on the shelf is not a discount.
-	var discount := _party_stat("shop_discount")
+	var discount := float(run.engine.stat("shop_discount"))
 	for index in ids.size():
 		var id := ids[index]
 		var tier := Mods.rarity_of(id)
@@ -3441,25 +3191,18 @@ func _shop_wares(market: bool = false) -> Array[Dictionary]:
 			price = maxi(1, int(round(float(price) * (1.0 - discount))))
 		out.append({"id": id, "name": Mods.name_of(id), "price": price,
 			"rarity": tier})
-	# A separate signed ledger, never part of roll_shelf. Rotate through the whole
-	# book in five visits without advancing the gear, chest or hire RNG streams.
+	# Rotate optional compacts without consuming the reward RNG.
 	var compacts := Mods.compact_ids()
 	var stop := floori(float(level - 1) / BOSS_EVERY) * 2 + (0 if market else 1)
 	for slot in mini(COMPACTS_PER_STOP, compacts.size()):
 		var id: String = compacts[posmod(run_seed + stop * COMPACTS_PER_STOP + slot, compacts.size())]
+		if not Mods.row_fits_carrier(id, tags) or run.engine.stacks_of(id) >= Mods.max_stacks(id):
+			continue
 		out.append({"id": id, "name": Mods.name_of(id), "rarity": Mods.RARITY_GREED,
 			"price": Mods.stall_price(Mods.RARITY_GREED, level), "compact": true})
 	return out
 
 
-## The recruiter's board for this visit: three bodies, one of each archetype, in a
-## shuffled order, priced by the level the board stands on and carried in the kit
-## that level's rung is worth (`RecruitCatalog`). Rolled once per level load off
-## the run's own RNG - the same rng the stall's rack comes off - so two visits to
-## two level-6 markets sell three different recruits, and the same seed sells the
-## same three.
-func _shop_hires() -> Array[Dictionary]:
-	return Recruits.offers(_rng, level)
 
 
 # --- interaction -----------------------------------------------------------
@@ -3616,13 +3359,6 @@ func interact(actor) -> bool:
 		if kind == "shop":
 			_open_shop(serial, actor)
 			return true
-		elif kind == "recruiter":
-			# The board is the host's list of bodies for sale, carried with the
-			# prop; the press that spends the gold still goes to the host.
-			var desk_hud = world.get("roguelite_hud")
-			if desk_hud != null and desk_hud.has_method("open_recruiter"):
-				desk_hud.open_recruiter(serial, payload.get("hires", []))
-				return true
 		elif kind == "chest" and payload.has("offers"):
 			var chest_hud = world.get("roguelite_hud")
 			var chest_offers: Array = offers_of(payload, local_peer())
@@ -3639,9 +3375,7 @@ func interact(actor) -> bool:
 				var offer_kind := str(payload.get("offer_kind", "mod"))
 				var hint := "Choose one upgrade from the promised chest."
 				if offer_kind == "skill":
-					hint = "Choose one ability. It is this run's: it goes on the bar " \
-						+ "when the hands in them fit it, and the island takes it back " \
-						+ "when the band leaves."
+					hint = "Choose a new attack proc or level up one you own."
 				chest_hud.open_draft(serial, chest_offers,
 					str(payload.get("label", "THE CHEST KEEPS ITS PROMISE")), hint,
 					offer_kind, str(payload.get("tier", "")))
@@ -3658,8 +3392,6 @@ func interact(actor) -> bool:
 			_open_chest(serial, actor)
 		"shop":
 			_open_shop(serial, actor)
-		"recruiter":
-			_open_recruiter(serial, actor)
 		"portal":
 			_take_portal(serial, actor)
 		_:
@@ -3692,8 +3424,6 @@ func prompt_line(actor) -> String:
 			return "G  -  OPEN THE CHEST"
 		"shop":
 			return "G  -  SPEND %d GOLD" % gold()
-		"recruiter":
-			return "G  -  THE RECRUITER  ·  %d GOLD" % gold()
 		"portal":
 			var payload := Props.payload_of(prop)
 			return "G  -  TAKE THE GATE TO %s" % str(payload.get("name", "THE NEXT LEVEL"))
@@ -3709,6 +3439,9 @@ func _open_chest(serial: int, actor) -> void:
 		return
 	var peer := int(run.peer_id)
 	var payload := Props.payload_of(prop)
+	if not _valid_chest_payload(payload):
+		_status("That chest does not match its promised reward.", 2.5)
+		return
 	var owner := int(payload.get("owner", 0))
 	if owner > 0 and owner != peer:
 		# A box is stood for one soul. The press on somebody else's is answered
@@ -3766,26 +3499,29 @@ func _open_chest(serial: int, actor) -> void:
 				payout_line = "THE KEY CHEST PAYS  ·  %d key%s  ·  the rack spends them" \
 					% [keys, "" if keys == 1 else "s"]
 			Mods.PAYOUT_GEAR:
-				# A gear chest pays a piece a tier, and a better tier rolls off a
-				# higher set: the promise is the armour, not a card.
+				# Armor scales with tier. The opener also earns one hand item,
+				# independently of town practice unlocks or the currently held kit.
 				var pieces := Mods.payout_count(tier)
 				for _index in pieces:
-					landed = _roll_and_wear_armor(run, prop, excluded,
+					landed = _roll_and_pack_armor(run, prop, excluded,
 						Mods.tier_rank(tier), peer)
-				payout_line = "THE GEAR CHEST PAYS  ·  %d piece%s" % [
-					pieces, "" if pieces == 1 else "s"]
+				var hand := ArmorLoot.roll_hand_gear(_rng)
+				world.warband.grant_gear(run.player_id, hand)
+				_pop_armor({"item_id": hand}, prop.global_position, run)
+				payout_line = "THE GEAR CHEST PAYS  ·  %d armor piece%s + %s" % [
+					pieces, "" if pieces == 1 else "s", str(State.ITEMS[hand].name)]
 			Mods.PAYOUT_HOARD:
 				var count := maxi(2, 1 + int(round(run.engine.stat("chest_mods"))))
-				roll = Mods.hoard(_rng, count, int(run.luck()), island, [],
+				roll = Mods.hoard(_rng, count, int(run.luck()), island, excluded,
 					run.carrier_tags())
 				_take_roll(run, peer, roll, excluded)
-				landed = _roll_and_wear_armor(run, prop, excluded, 0, peer)
+				landed = _roll_and_pack_armor(run, prop, excluded, 0, peer)
 			_:
 				var cache_count := 1 + int(round(run.engine.stat("chest_mods")))
 				roll = Mods.roll_shelf(_rng, Mods.SOURCE_CACHE, island,
 					cache_count, int(run.luck()), excluded, run.carrier_tags())
 				_take_roll(run, peer, roll, excluded)
-				landed = _roll_and_wear_armor(run, prop, excluded, 0, peer)
+				landed = _roll_and_pack_armor(run, prop, excluded, 0, peer)
 		_raise_on_first_chest(serial)
 	if not landed.is_empty():
 		_status(ArmorLoot.status_line(landed), 4.5)
@@ -3807,9 +3543,7 @@ func _open_chest(serial: int, actor) -> void:
 				var kind := str(payload.get("offer_kind", "mod"))
 				var hint := "Choose one upgrade from the promised chest."
 				if kind == "skill":
-					hint = "Choose one ability. It is this run's: it goes on the bar " \
-						+ "when the hands in them fit it, and the island takes it back " \
-						+ "when the band leaves."
+					hint = "Choose a new attack proc or level up one you own."
 				hud.open_draft(serial, offers, title, hint, kind, tier)
 		state_changed.emit()
 		return
@@ -3817,33 +3551,29 @@ func _open_chest(serial: int, actor) -> void:
 	state_changed.emit()
 
 
-## Roll one piece for a chest's opener and put it on: the slot is random, the set
-## is what this level's ladder can pay raised by `floor_add` ranks, and a small
-## chance that grows with the level welds one to three rows to it. Answers the
-## piece as the body kept it.
-func _roll_and_wear_armor(run, prop: Node3D, excluded: Array, floor_add: int,
+## Each roll owns its own uid, including two rolls of the same catalog item.
+func _roll_and_pack_armor(run, prop: Node3D, excluded: Array, floor_add: int,
 		peer: int) -> Dictionary:
 	var piece := ArmorLoot.roll(_rng, level, stage_index + 1, _worn_armor(run),
 		int(run.luck()), excluded, run.carrier_tags(), floor_add)
-	var landed: Dictionary = run.wear_armor(piece)
-	if landed.is_empty():
-		landed = piece
-	_pop_armor(landed, prop.global_position, run)
-	_broadcast({"t": "armor", "peer": peer, "piece": landed,
-		"at": prop.global_position})
-	return landed
+	_piece_serial += 1
+	piece["uid"] = "%d:%d" % [run_seed, _piece_serial]
+	run.pack_armor(piece)
+	_pop_armor(piece, prop.global_position, run)
+	_publish_inventory(run)
+	_broadcast({"t": "armor_drop", "peer": peer, "piece": piece,
+		"at": prop.global_position, "field": _floor_serial, "seed": run_seed})
+	return piece
 
 
-## Take a rolled list of rows onto one body, one `mod` event a row so every
-## machine books the same stacks in the same order.
-func _take_roll(run, peer: int, roll: Array[String], excluded: Array) -> void:
+## Batch the resulting stacks into a single authoritative receipt.
+func _take_roll(run, _peer: int, roll: Array[String], excluded: Array) -> void:
 	for id in roll:
 		excluded.append(str(id))
 		var result: Dictionary = run.take_mod(str(id))
 		if not bool(result.get("ok", false)):
 			continue
-		_broadcast({"t": "mod", "peer": peer, "id": str(id),
-			"message": str(result.get("message", ""))})
+		# The following armor grant publishes both parts of the chest together.
 		_status(str(result.get("message", "")), 4.0)
 
 
@@ -3858,20 +3588,15 @@ func _claim_use(serial: int, peer_id: int) -> bool:
 	return true
 
 
-## Free a chest once the soul it was stood for has had its helping. A box with no
-## cards is spent by its owner's press; a shared cache a kill drops is spent by
-## the last body at the party.
+## Personal chests and the party-wide key payout take one claim. Shared card
+## drops stay until each recipient has taken their choice.
 func _release_if_spent(serial: int, fx_kind: String, prop: Node3D) -> bool:
 	var users: Dictionary = _users.get(serial, {})
 	var table: Dictionary = draft_offers.get(serial, {})
-	var owner := int(Props.payload_of(prop).get("owner", 0)) if prop != null else 0
+	var payload := Props.payload_of(prop)
 	if table.is_empty():
-		# One soul's box needs one press; a shared cache still waits for every
-		# body at the party to take its own look - and the count is the souls
-		# *inside a body*, which are the only ones that can press it. A connected
-		# soul with no body (down, waiting for the next free one) would otherwise
-		# hold a cache open forever.
-		if users.size() < (1 if owner > 0 else maxi(1, player_peers().size())):
+		var one_claim: bool = int(payload.get("owner", 0)) > 0 or payload.get("payout") == Mods.PAYOUT_KEYS
+		if users.size() < (1 if one_claim else maxi(1, players.size())):
 			return false
 	else:
 		# A chest is spent once every body it drew for has taken a row - a body
@@ -3910,14 +3635,14 @@ func _raise_on_first_chest(serial: int) -> void:
 			_broadcast({"t": "revived", "peer": other_peer})
 
 
-## A draft choice, host side. `peer` is the chooser (a guest's request carries
-## the sender, never a claimed id).
-func choose_draft(peer_id: int, serial: int, index: int) -> Dictionary:
+## The displayed identity is mandatory: filtering must never turn an old index
+## into permission to grant its new neighbour, on either host or guest.
+func choose_draft(peer_id: int, serial: int, index: int, expected_id: String) -> Dictionary:
 	if _client:
 		var offered := _offers_for(serial, peer_id)
-		if index < 0 or index >= offered.size():
-			return {"ok": false, "message": "That offer has faded.", "offers": []}
-		send_request({"t": "choose", "serial": serial, "index": index, "id": str(offered[index])})
+		if index < 0 or index >= offered.size() or expected_id != str(offered[index]):
+			return {"ok": false, "message": "That offer has faded.", "offers": offered}
+		send_request({"t": "choose", "serial": serial, "index": index, "id": expected_id})
 		return {"ok": true, "message": "Sent to the host."}
 	var prop: Node3D = _props_by_serial.get(serial)
 	if prop == null or _opened.has(serial):
@@ -3925,7 +3650,7 @@ func choose_draft(peer_id: int, serial: int, index: int) -> Dictionary:
 	if not _can_choose(peer_id, serial, prop):
 		return {"ok": false, "message": "Open your own chest and stay beside it to choose.", "offers": []}
 	var offers := _offers_for(serial, peer_id)
-	if index < 0 or index >= offers.size():
+	if index < 0 or index >= offers.size() or expected_id != str(offers[index]):
 		return _refresh_refused_choice(peer_id, serial, "That reward is no longer on the chest.")
 	var run = players.get(peer_id)
 	if run == null or not is_instance_valid(run):
@@ -3934,19 +3659,15 @@ func choose_draft(peer_id: int, serial: int, index: int) -> Dictionary:
 	if users.has(peer_id):
 		return {"ok": false, "message": "You have already taken your choice."}
 	var picked := str(offers[index])
-	if not AbilityRules.by_id(picked).is_empty() \
-			and not AbilityRules.is_automatic(picked):
-		if world.warband.is_skill_open(int(run.merc_id), picked):
-			return _refresh_refused_choice(peer_id, serial, "This skill is already in your book.")
-		if not run.fits_carried_gear(AbilityRules.by_id(picked)):
-			return _refresh_refused_choice(peer_id, serial, "Your carried gear no longer fits that skill.")
+	if Props.payload_of(prop).get("offer_kind") == "skill":
+		if not run.can_gain_ability(picked):
+			return _refresh_refused_choice(peer_id, serial, "That ability no longer fits or is at its level cap.")
 		return _take_ability(peer_id, serial, prop, picked)
 	var result: Dictionary = run.take_mod(picked)
 	if not bool(result.get("ok", false)):
 		return _refresh_refused_choice(peer_id, serial, str(result.get("message", "That reward is no longer available.")))
 	_claim_use(serial, peer_id)
-	_broadcast({"t": "mod", "peer": peer_id, "id": picked,
-		"message": str(result.get("message", ""))})
+	_publish_inventory(run)
 	_keep_leftovers(peer_id, prop, offers, picked)
 	_release_if_spent(serial, Props.prop_kind(prop), prop)
 	return result
@@ -3958,6 +3679,7 @@ func _can_choose(peer: int, serial: int, prop: Node3D) -> bool:
 		return false
 	var owner := int(Props.payload_of(prop).get("owner", 0))
 	return run_active and Props.prop_kind(prop) == "chest" and (owner == 0 or owner == peer) \
+		and _valid_chest_payload(Props.payload_of(prop)) \
 		and not _opened.has(serial) and not (_users.get(serial, {}) as Dictionary).has(peer) \
 		and (_chest_paid.get(serial, {}) as Dictionary).has(peer) \
 		and run.body.alive and not run.body.downed \
@@ -3971,18 +3693,7 @@ func _refresh_refused_choice(peer: int, serial: int, message: String) -> Diction
 	var prop := prop_for_serial(serial)
 	var legal: Array[String] = []
 	if _can_choose(peer, serial, prop):
-		var run = players[peer]
-		var tags: Array = run.carrier_tags()
-		for raw in _offers_for(serial, peer):
-			var id := str(raw)
-			var definition := AbilityRules.by_id(id)
-			if not definition.is_empty():
-				if not AbilityRules.is_automatic(id) and not world.warband.is_skill_open(int(run.merc_id), id) \
-						and run.fits_carried_gear(definition):
-					legal.append(id)
-			elif Mods.has(id) and Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) \
-					and int(run.engine.stacks_of(id)) < Mods.max_stacks(id):
-				legal.append(id)
+		legal.assign(_offers_for(serial, peer))
 		_write_offer_row(prop, serial, peer, legal)
 		if legal.is_empty():
 			_claim_use(serial, peer)
@@ -4037,49 +3748,17 @@ func _keep_leftovers(peer_id: int, prop: Node3D, offers: Array,
 		_broadcast_prop(card, "chest", payload)
 
 
-## A skill leaving an ABILITY chest. Two halves: the **skill** is this run's, and
-## the run owns it - the body's key row is written here because the box that paid
-## is standing on this machine, and the same skill is opened on every other
-## machine's copy of the warband over the event below. Nothing is written to a
-## player's ledger, and the whole set clears when the run ends.
 func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) -> Dictionary:
-	var run = players.get(int(peer_id))
-	if run == null or not is_instance_valid(run):
-		return {"ok": false, "message": "That body is not in this run."}
-	var definition: Dictionary = AbilityRules.by_id(ability_id)
-	var display := str(definition.get("name", ability_id)).capitalize()
-	var merc := int(run.merc_id)
-	var warband = world.get("warband") if world != null else null
-	if warband == null or merc <= 0:
-		return {"ok": false, "message": "That body is not in this run."}
-	warband.note_run_skill(merc, ability_id)
-	var answer: Dictionary = warband.toggle_ability(merc, ability_id)
-	var equipped := bool(answer.get("ok", false))
-	_apply_hands(run, run.active_set)
+	var run = players[peer_id]
+	if not run.gain_ability(ability_id):
+		return _refresh_refused_choice(peer_id, serial, "That ability cannot be upgraded.")
 	_claim_use(serial, peer_id)
-	_broadcast({"t": "ability", "peer": peer_id, "merc": merc, "id": ability_id,
-		"order": warband.assigned_keys(merc)})
-	var said := "on the bar" if equipped else str(answer.get("message", "not on the bar"))
-	var line := "%s  ·  %s" % [display, said]
+	var rank := int(run.ability_level(ability_id))
+	var line := "%s  ·  Lv %d" % [str(AbilityRules.by_id(ability_id).name).capitalize(), rank]
+	_publish_inventory(run)
 	_status("THE ABILITY CHEST PAYS  ·  " + line, 5.0)
 	_release_if_spent(serial, Props.prop_kind(prop), prop)
-	state_changed.emit()
-	return {"ok": true, "id": ability_id, "equipped": equipped, "message": line}
-
-
-## Run keys aren't part of the saved warband mirror. Copy the host's resulting
-## row; don't toggle on a lent warband, which would send another gear request.
-func _apply_ability(event: Dictionary) -> void:
-	var warband = world.get("warband") if world != null else null
-	if warband == null:
-		return
-	var merc := int(event["merc"])
-	warband.run_keys[merc] = event["order"]
-	warband.note_run_skill(merc, str(event["id"]))
-	var run = run_of_merc(merc)
-	if run != null:
-		_apply_hands(run, run.active_set)
-	state_changed.emit()
+	return {"ok": true, "id": ability_id, "level": rank, "message": line}
 
 
 func _open_shop(serial: int, actor) -> void:
@@ -4089,109 +3768,31 @@ func _open_shop(serial: int, actor) -> void:
 		return
 	var hud = world.get("roguelite_hud")
 	if is_instance_valid(hud) and hud.has_method("open_shop") and shop_wares.has(serial):
-		hud.open_shop(serial, shop_wares[serial])
+		hud.open_shop(serial, shop_wares_for(serial, local_peer()))
 
 
-## Open the recruiter's board. The mirror of `_open_shop`: the host reads its own
-## board out of `recruit_board`, and a guest's copy of it arrived with the prop's
-## payload, so a guest's window is a local render of host-owned facts.
-func _open_recruiter(serial: int, actor) -> void:
-	var prop: Node3D = _props_by_serial.get(serial)
-	if prop == null:
-		return
-	var hires: Array = recruit_board.get(serial, Props.payload_of(prop).get("hires", []))
-	var hud = world.get("roguelite_hud")
-	if hud != null and hud.has_method("open_recruiter"):
-		hud.open_recruiter(serial, hires)
-		return
-	# No panel: the first body on the board is the press.
-	var buyer = player_for(actor)
-	var buyer_peer := int(buyer.peer_id) if buyer != null else local_peer()
-	hire(serial, 0, buyer_peer)
-
-
-## Buy one body off a recruiter's board. Host-authoritative exactly as `buy` is: a
-## guest's press becomes a request and the host's answer is what stands a body up.
-##
-## The recruit is a warband mercenary from the frame it is paid for
-## (`Warband.hire_recruit`), so it costs a place in no cap and its kit is locked;
-## the field stands it up on the sprites' own frame (`stand_up_field`), and it is
-## then handed a run runtime here, because `_spawn_runners` is otherwise called
-## once an island. A recruit that dies is reaped like any dead name, and nothing
-## in the run brings it back (`WarbandBody.expendable`).
-func hire(serial: int, index: int, peer_id: int) -> Dictionary:
-	if _client:
-		send_request({"t": "hire", "serial": serial, "index": index})
-		return {"ok": true, "message": "Sent to the host."}
-	var prop: Node3D = _props_by_serial.get(serial)
-	if prop == null:
-		return {"ok": false, "message": "That recruiter is gone."}
-	var board: Array = recruit_board.get(serial, [])
-	if index < 0 or index >= board.size():
-		return {"ok": false, "message": "That is not one of the recruiter's bodies."}
-	var offer: Dictionary = board[index]
-	if bool(offer.get("sold", false)):
-		return {"ok": false, "message": "That one has already been bought."}
-	var warband = world.get("warband") if world != null else null
-	if warband == null:
-		return {"ok": false, "message": "The warband is not here."}
-	var result: Dictionary = warband.hire_recruit(offer)
-	if not bool(result.get("ok", false)):
-		return result
-	# The body is the roster's from this frame, so the field can stand it up now
-	# rather than on the next physics tick - and the runtime goes on it in the same
-	# press, or the recruit would fight without its stats until the next island.
-	if world.has_method("stand_up_field"):
-		world.call("stand_up_field")
-	_spawn_runners()
-	gold_mirror = gold()
-	_broadcast({"t": "gold", "total": gold_mirror})
-	offer["sold"] = true
-	board[index] = offer
-	recruit_board[serial] = board
-	_broadcast({"t": "sold", "serial": serial, "index": index,
-		"price": int(offer.get("price", 0)), "peer": peer_id})
-	_broadcast({"t": "notice", "text": str(result.get("message", "")), "seconds": 3.5})
-	return result
-
-
-## Pay a bought recruit off from the board that sold him. Host-authoritative like
-## every other stop verb, and the inverse of `hire`: the runtime goes, the roster
-## row goes (`Warband.dismiss_recruit`) and the body leaves the field on the same
-## press (`WorldScene.dismiss_body`). Only a recruit may be dismissed - a sworn
-## mercenary is the band's, and a body a human soul is inside is never taken out
-## from under it.
-func dismiss(merc_id: int) -> Dictionary:
-	if _client:
-		send_request({"t": "dismiss", "merc": merc_id})
-		return {"ok": true, "message": "Sent to the host."}
-	var warband = world.get("warband") if world != null else null
-	if warband == null:
-		return {"ok": false, "message": "The warband is not here."}
-	var controller = world.get("controller") if world != null else null
-	if controller != null and controller.has_method("possessing_peers"):
-		for peer in controller.possessing_peers():
-			if int(controller.call("merc_for_peer", peer)) == merc_id:
-				return {"ok": false,
-					"message": "A soul is inside that body: step out of it first."}
-	var result: Dictionary = warband.dismiss_recruit(merc_id)
-	if not bool(result.get("ok", false)):
-		return result
-	# The runtime goes with the name: a body that is no longer in the party must not
-	# keep drafting, holding a peer row or feeding the party's own stats.
-	players.erase(ALLY_PEER_BASE + maxi(1, merc_id))
-	if world.has_method("dismiss_body"):
-		world.call("dismiss_body", merc_id)
-	_broadcast({"t": "notice", "text": str(result.get("message", "")), "seconds": 3.0})
-	return result
+## Only this peer's unsold usable stock may be purchased. A visible sold row
+## stays on the counter as a receipt without shifting another shopper's indices.
+func shop_wares_for(serial: int, peer: int) -> Array:
+	var run = players.get(peer)
+	if not is_instance_valid(run):
+		return []
+	var stock: Dictionary = shop_wares.get(serial, {})
+	var tags: Array = run.carrier_tags()
+	var wares: Array = []
+	for ware: Dictionary in stock.get(peer, []):
+		var id := str(ware.id)
+		if Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and (ware.get("sold", false) or run.engine.stacks_of(id) < Mods.max_stacks(id)):
+			wares.append(ware)
+	return wares
 
 
 ## Bind what the player actually read, including the body inside the soul's ring.
-## The host compares the quote; it never uses its price or merc as authority.
+## The host compares the quote; it never accepts a client price or recipient.
 func shop_quote(ware: Dictionary, peer: int) -> Dictionary:
 	var run = players.get(peer)
 	return {"id": str(ware.get("id", "")), "price": int(ware.get("price", -1)),
-		"merc": int(run.merc_id) if is_instance_valid(run) else -1,
+		"player_id": int(run.player_id) if is_instance_valid(run) else -1,
 		"seed": run_seed, "field": _floor_serial}
 
 
@@ -4202,7 +3803,7 @@ func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary
 	var prop := prop_for_serial(serial)
 	if not run_active or Props.prop_kind(prop) != "shop":
 		return {"ok": false, "message": "That stall is gone."}
-	var wares: Array = shop_wares.get(serial, [])
+	var wares := shop_wares_for(serial, peer_id)
 	if index < 0 or index >= wares.size():
 		return {"ok": false, "message": "That is not one of the wares."}
 	var ware: Dictionary = wares[index]
@@ -4213,8 +3814,6 @@ func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary
 	var run = players.get(peer_id)
 	if not is_instance_valid(run) or not is_instance_valid(run.body) or world.controller.body_for_peer(peer_id) != run.body:
 		return {"ok": false, "message": "Only the soul seated in this body can buy for it."}
-	if Array(ware.get("signers", [])).has(int(run.merc_id)):
-		return {"ok": false, "message": "This body has already signed that compact."}
 	if not run.body.alive or run.body.downed or run.body.global_position.distance_to(prop.global_position) > INTERACT_REACH + 0.5:
 		return {"ok": false, "message": "Stand at the stall in your own living body."}
 	var price := int(ware.get("price", -1))
@@ -4228,37 +3827,30 @@ func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary
 		return result
 	_spend_gold(price)
 	var buyer := _peer_name(peer_id)
-	_record_sale(ware, int(run.merc_id), buyer)
-	# Props have their own deep-copied payload. Late joiners must see the sale
-	# without replaying the grant or subtracting the price again.
-	Props.payload_of(prop)["wares"] = wares
-	_broadcast({"t": "sold", "serial": serial, "index": index, "buyer": buyer,
-		"merc": run.merc_id, "id": ware.id, "field": _floor_serial, "seed": run_seed})
-	_broadcast({"t": "mod", "peer": peer_id, "merc": run.merc_id, "id": ware.id,
-		"field": _floor_serial, "seed": run_seed, "message": str(result.get("message", ""))})
-	_refresh_shop_board(serial)
+	ware["sold"] = true
+	ware["buyer"] = buyer
+	var stock: Dictionary = shop_wares[serial]
+	Props.payload_of(prop)["stock"] = stock
+	_broadcast({"t": "stock", "serial": serial, "peer": peer_id, "wares": stock[peer_id],
+		"field": _floor_serial, "seed": run_seed})
+	_publish_inventory(run)
 	return result
 
 
-# Ordinary stock is shared; a compact has a signature line for each body.
-func _record_sale(ware: Dictionary, merc: int, buyer: String) -> void:
-	if bool(ware.get("compact", false)):
-		var signers: Array = ware.get("signers", [])
-		if not signers.has(merc):
-			signers.append(merc)
-		ware["signers"] = signers
-	else:
-		ware["sold"] = true
-		ware["buyer"] = buyer
+func _refresh_personal_stock(peer: int) -> void:
+	if peer == local_peer():
+		for serial: int in shop_wares:
+			_refresh_shop_board(serial)
 
 
 func _refresh_shop_board(serial: int) -> void:
 	var shop := prop_for_serial(serial)
+	var wares := shop_wares_for(serial, local_peer())
 	if shop != null:
-		Props.update_stock(shop, shop_wares[serial])
+		Props.update_stock(shop, wares)
 	var hud = world.get("roguelite_hud")
 	if is_instance_valid(hud) and hud.has_method("refresh_shop"):
-		hud.refresh_shop(serial, shop_wares[serial])
+		hud.refresh_shop(serial, wares)
 
 
 ## A gate out of a cleared level or a shop level. The host presses it - the host
@@ -4290,14 +3882,10 @@ func _peer_label(peer_id: int) -> String:
 	if peer_id == local_peer():
 		return "YOU"
 	if world != null and world.get("warband") != null:
-		return world.warband.roster.name_of(_merc_for_peer(peer_id)).to_upper()
+		return world.warband.roster.name_of(world.controller.player_for_peer(peer_id)).to_upper()
 	return "P%d" % peer_id
 
 
-func _merc_for_peer(peer_id: int) -> int:
-	if world == null or world.get("controller") == null:
-		return -1
-	return int(world.controller.merc_for_peer(peer_id))
 
 
 ## Tools may select a biome only when a matching trusted gate actually stands.
@@ -4380,6 +3968,12 @@ func _settle_wipe(receipt: Dictionary) -> void:
 	Perf.end()
 
 
+func _restore_town_seats() -> void:
+	for id in _town_returns:
+		world.warband.enter_town(id)
+	_town_returns.clear()
+
+
 func _close_run() -> void:
 	_cancel_door()
 	_stage_ticket = 0
@@ -4411,26 +4005,13 @@ func _close_run() -> void:
 		world.town.show()
 	if world != null and world.get("atmosphere") != null:
 		world.atmosphere.outdoors("town")
-	for peer in players:
-		var run = players[peer]
-		if run == null or not is_instance_valid(run):
-			continue
-		# A run is over; nobody leaves it on the dirt. The roster, the HUD and
-		# the world's wipe rule all expect a party that is still standing - except
-		# a hireling, who is nobody's to hand back: his ten seconds run on where he
-		# fell, so the band loses him on the ground it happened.
-		if run.body != null and is_instance_valid(run.body) \
-				and _flag(run.body, "downed", false) \
-				and not _flag(run.body, "expendable", false):
-			run.body.revive_from_downed(1.0)
-		run.unbind()
-		run.queue_free()
-	players.clear()
 	for body in _saved.keys():
 		if not is_instance_valid(body):
 			continue
 		var spot: Dictionary = _saved[body]
 		(body as Node3D).global_position = spot.get("position", (body as Node3D).global_position)
+		if not _client:
+			world.sync_field_access(body)
 		body.bounds = float(spot.get("bounds", 31.5))
 		if body.combat != null:
 			body.combat.target_mask = int(spot.get("mask", 2))
@@ -4438,13 +4019,22 @@ func _close_run() -> void:
 			body.accept_network_input(Vector2.ZERO, false)
 		if world != null and world.has_method("_wire_projectiles"):
 			world._wire_projectiles(body)
+	for peer in players:
+		var run = players[peer]
+		if run == null or not is_instance_valid(run):
+			continue
+		if is_instance_valid(run.body) and _flag(run.body, "downed", false):
+			run.body.revive_from_downed(1.0)
+		run.unbind()
+		if not _client and not _town_returns.has(run.player_id):
+			world.warband.enter_field(run.player_id)
+		if is_instance_valid(world.controller.body_for_peer(peer)):
+			world.controller.refresh_gear(run.player_id)
+		run.queue_free()
+	players.clear()
 	_saved.clear()
-	# end_run's armed signal dresses the whole roster synchronously. Do it once,
-	# after unbind has removed every runner's extra keys and run stat overrides.
-	var warband = world.get("warband") if world != null else null
-	if warband != null:
-		warband.end_run()
-	_pending_hands.clear()
+	_restore_town_seats()
+	_pending_inventory.clear()
 	_chest_kills = 0
 	_gold_remainder.clear()
 	var hud = world.get("roguelite_hud") if world != null else null
@@ -4501,8 +4091,7 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 			angle = _rng.randf_range(-spread, spread) * 0.5
 		var shot_direction := direction.rotated(Vector3.UP, angle)
 		# The first arrow carries the full number; the split fan's extras carry
-		# 85%, Split Fletching's carry 25%, and an extra from Double Nock or a
-		# recast pays in full.
+		# 85% and Split Fletching's carry 25%.
 		var factor := 1.0
 		if index >= 1 and index < split_end:
 			factor = 0.85
@@ -4560,6 +4149,8 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 	if not run.spend_throw():
 		_status("No throw left in the hand  ·  it comes back.", 1.5)
 		return true
+	if int(profile.get("throw_charges", 0)) > 0:
+		_publish_inventory(run)
 	var rolled: Dictionary = run.engine.roll_crit()
 	var crit: bool = bool(rolled.get("crit", false))
 	var damage: float = float(CombatScript.throw_damage(weapon, weapon_index, charge,
@@ -4677,8 +4268,6 @@ func execute_effect(run, effect: Dictionary) -> void:
 			_spawn_shockwave(run, effect)
 		"blast", "spike", "splash":
 			_blast(run, effect, str(effect.get("kind", "blast")))
-		"double":
-			_direct_hit(run, effect)
 		"zone":
 			_open_zone(run, effect)
 		"drop_card":
@@ -4788,32 +4377,6 @@ func _blast(run, effect: Dictionary, visual: String) -> void:
 	_broadcast_fx(visual, floor_at, [], effect, {"radius": radius})
 
 
-## Double Tap's second booking: the same body, again, no proc of its own.
-func _direct_hit(run, effect: Dictionary) -> void:
-	var target = effect.get("target")
-	if target == null or not is_instance_valid(target):
-		return
-	if not _flag(target, "alive", true) or not target.has_method("take_damage"):
-		return
-	var damaged := float(effect.get("damage", 0.0))
-	if damaged <= 0.0:
-		return
-	var source := int(run.body.slot) if run.body != null else -1
-	var before: Variant = target.get("health")
-	target.take_damage(damaged, source, false)
-	if not is_instance_valid(target):
-		return
-	if before != null:
-		damaged = float(before) - float(target.get("health"))
-		if damaged <= 0.0:
-			return
-	var at: Vector3 = (target as Node3D).global_position + Vector3.UP * 1.15
-	ProcFx.double_flash(world, at, _proc_colour(effect, ProcFx.SPARK))
-	_broadcast_fx("double", at, [], effect)
-	if _flag(target, "alive", true) == false:
-		run.proc_hit(target, true, damaged)
-
-
 ## A standing field: a shot's own aura. One entry, ticked at four a second, and
 ## it costs a dictionary rather than a node with an Area3D on it. The field's own
 ## art is a `proc_aura.gd` node that pulses for exactly the field's duration, so
@@ -4919,26 +4482,19 @@ func _tick_bleeds(delta: float) -> void:
 	_bleeds = keep
 
 
-## Rare Treasure: a body leaves one card on the ground for whoever reaches it. The
-## chest is the card, so the drop is a small cache holding one offer per body.
-func _drop_card(run, effect: Dictionary) -> void:
-	var candidates: Array[String] = []
-	for id in run.engine.stacks:
-		if int(run.engine.stacks[id]) < Mods.max_stacks(str(id)):
-			candidates.append(str(id))
+## Rare Treasure deals separately: one player's bow cannot set the other
+## player's rewards. Maxed rows are excluded before the draw, not discarded.
+func _drop_card(_run, effect: Dictionary) -> void:
 	var at: Vector3 = effect.get("position", Vector3.ZERO)
-	var offer := Mods.roll_shelf(_rng, Mods.SOURCE_STALL, stage_index + 1, 1,
-		int(run.luck()), candidates, run.carrier_tags())
-	if offer.is_empty():
-		return
 	var table: Dictionary = {}
 	for peer in players:
 		var held = players[peer]
 		if held == null or not is_instance_valid(held):
 			continue
-		if int(held.engine.stacks.get(offer[0], 0)) >= Mods.max_stacks(offer[0]):
-			continue
-		table[int(peer)] = offer
+		var offer := Mods.roll_shelf(_rng, Mods.SOURCE_STALL, stage_index + 1, 1,
+			held.luck(), held.maxed_mods(), held.carrier_tags())
+		if not offer.is_empty():
+			table[int(peer)] = offer
 	if table.is_empty():
 		return
 	var card_payload := {"payout": Mods.PAYOUT_CARDS, "style": "mini",
@@ -4956,18 +4512,19 @@ func _drop_card(run, effect: Dictionary) -> void:
 func _level_up(run, effect: Dictionary) -> void:
 	var picks := maxi(1, int(effect.get("count", 2)))
 	var rows: Array[String] = []
+	var tags: Array = run.carrier_tags()
 	for id in run.engine.stacks:
-		if int(run.engine.stacks[id]) < Mods.max_stacks(str(id)):
+		if run.engine.stacks_of(id) < Mods.max_stacks(id) and Mods.row_fits_carrier(id, tags):
 			rows.append(str(id))
 	var raised := 0
 	while raised < picks and not rows.is_empty():
 		var index := _rng.randi_range(0, rows.size() - 1)
 		var id := rows[index]
 		rows.remove_at(index)
-		if run.engine.add_mod(id):
+		if run.take_mod(id).ok:
 			raised += 1
 	if raised > 0:
-		run.apply_stats()
+		_publish_inventory(run)
 		_status("LEVEL UP  ·  %d upgrade%s stronger" % [raised, "" if raised == 1 else "s"], 4.0)
 		# The row that raises other rows gets the tallest read in the file: a
 		# column of gold out of the body, so the whole party sees who grew.
@@ -5182,14 +4739,6 @@ func fortune_field(run, target, allow_fallen := false) -> int:
 	return -1
 
 
-func fortune_fx(style: String, start: Vector3, stop: Vector3, beat: int) -> void:
-	if _client or not run_active or not is_instance_valid(stage):
-		return
-	FortuneStrikes.draw(stage, style, start, stop, beat)
-	_broadcast_fx("fortune_strike", start, [stop], {}, {"style": style, "beat": beat,
-		"seed": run_seed, "field": _floor_serial})
-
-
 ## One effect, as its peers will draw it. `effect` travels for the two fields the
 ## art needs and gameplay never does: the row that fired it (the colour) and
 ## nothing else - damages are the host's, and a guest draws the consequence, not
@@ -5224,15 +4773,10 @@ func _broadcast(event: Dictionary) -> void:
 		session.send_roguelite_event(event)
 
 
-func _broadcast_state() -> void:
+func _broadcast_state(full_inventory: bool = false) -> void:
 	if not run_active:
 		return
-	# A late join must see the same exit state as the player who claimed the last reward.
-	var kits: Array = []
-	for run in players.values():
-		if is_instance_valid(run):
-			kits.append(_hand_event(run, "hands"))
-	_broadcast({"t": "state", "seed": run_seed, "island": stage_index + 1,
+	var event := {"t": "state", "seed": run_seed, "island": stage_index + 1,
 		"stage": stage_index + 1, "level": level, "wave": wave,
 		"levels_per_island": LEVELS_PER_ISLAND, "biome": biome_id,
 		"faction": str(StageScript.biome(biome_id).faction),
@@ -5240,10 +4784,18 @@ func _broadcast_state() -> void:
 		"boss_level": boss_level, "boss": boss_level, "shop_level": shop_level,
 		"market_level": market_level, "field": _floor_serial, "contract": active_contract,
 		"variation": stage_variation, "run_biome": run_biome_id,
-		"gate_ticket": _stage_ticket, "kits": kits,
+		"gate_ticket": _stage_ticket,
 		"keys_earned": keys_earned,
 		"kind": _kind_for_level(level),
-		"gold": gold(), "living": _live_mobs(), "kills": total_kills, "gates_open": _opened.has("chest")})
+		"gold": gold(), "living": _live_mobs(), "kills": total_kills, "gates_open": _opened.has("chest")}
+	# Reliable grants keep peers current. A late join needs a full inventory;
+	# ordinary wave casualties do not need to serialize everyone's equipment.
+	if full_inventory:
+		var kits: Array[Dictionary] = []
+		for peer in players:
+			kits.append(_inventory_event(players[peer]))
+		event["kits"] = kits
+	_broadcast(event)
 
 
 func send_request(request: Dictionary) -> void:
@@ -5276,7 +4828,7 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 			# which island, which wave, what is standing on it and what is lying
 			# on it.
 			if run_active:
-				_broadcast_state()
+				_broadcast_state(true)
 				if field_relics != null:
 					field_relics.sync_peer()
 				for serial in _props_by_serial:
@@ -5304,9 +4856,6 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 						packet["age"] = float(Engine.get_physics_frames() - int(phase_row[1])) / Engine.physics_ticks_per_second
 						session.send_roguelite_to(peer_id, packet)
 				_broadcast_gate_open() # late join: fence its full replay as well
-		"swap":
-			if body != null:
-				swap_hands(body)
 		"fortune_use":
 			var card := prop_for_serial(int(request.get("serial", 0))) as Fortune
 			if card != null and _current_field(request):
@@ -5321,12 +4870,7 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 		"choose":
 			var serial := int(request.get("serial", 0))
 			var index := int(request.get("index", -1))
-			var offers := _offers_for(serial, peer_id)
-			var answer: Dictionary
-			if index < 0 or index >= offers.size() or str(request.get("id", "")) != str(offers[index]):
-				answer = _refresh_refused_choice(peer_id, serial, "Choose one of the remaining rewards.")
-			else:
-				answer = choose_draft(peer_id, serial, index)
+			var answer := choose_draft(peer_id, serial, index, str(request.get("id", "")))
 			_reply_to_draft(peer_id, serial, answer)
 		"buy":
 			var quote: Variant = request.get("quote")
@@ -5337,10 +4881,6 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 				var session = _session()
 				if session != null:
 					session.send_roguelite_to(peer_id, {"t": "notice", "text": answer.message, "seconds": 3.5})
-		"hire":
-			hire(int(request.get("serial", 0)), int(request.get("index", 0)), peer_id)
-		"dismiss":
-			dismiss(int(request.get("merc", -1)))
 
 
 func _reply_to_draft(peer: int, serial: int, answer: Dictionary) -> void:
@@ -5469,8 +5009,9 @@ func apply_event(event: Dictionary) -> void:
 			else:
 				var offers: Array = event.get("offers", [])
 				var prop := prop_for_serial(serial)
-				if prop != null and not offers.is_empty():
+				if prop != null:
 					_write_offer_row(prop, serial, local_peer(), offers)
+					offers = _offers_for(serial, local_peer())
 				hud.draft_refused(serial, offers, str(event.get("message", "")))
 		"state":
 			_apply_state(event)
@@ -5478,12 +5019,13 @@ func apply_event(event: Dictionary) -> void:
 			_apply_prop(event)
 		"prop_gone":
 			_apply_prop_gone(event)
-		"mod":
-			_apply_mod(event)
-		"ability":
-			_apply_ability(event)
-		"armor":
-			_apply_armor(event)
+		"inventory":
+			if _client and _current_field(event):
+				_receive_inventory(event)
+				state_changed.emit()
+		"armor_drop":
+			if _client and _current_field(event):
+				_pop_armor(event.piece, event.at, players.get(int(event.peer)))
 		"gold":
 			# The host's total, not a delta: a guest's plate is the host's purse.
 			gold_mirror = maxi(0, int(event.get("total", gold_mirror)))
@@ -5497,10 +5039,6 @@ func apply_event(event: Dictionary) -> void:
 		"mob_burst", "mob_dead":
 			if _client and _current_field(event):
 				_apply_mob_terminal(event)
-		"hands", "rebind":
-			if _client:
-				_receive_hands(event)
-				state_changed.emit()
 		"fx":
 			_apply_fx(event)
 		"staff_fx":
@@ -5508,23 +5046,17 @@ func apply_event(event: Dictionary) -> void:
 				world.abilities.apply_staff_fx(event)
 		"revived":
 			var run = players.get(int(event.get("peer", 0)))
-			if run != null and is_instance_valid(run) \
-					and not _flag(run.body, "expendable", false):
+			if is_instance_valid(run) and is_instance_valid(run.body):
 				run.body.revive_from_downed(0.5)
 		"unseal":
 			if _current_field(event):
 				_opened["chest"] = true
-		"sold":
-			# The ware is the event's whole business: what it cost arrives as the
-			# authoritative total on the `gold` event, so a guest never subtracts a
-			# price of its own and never counts a purse twice.
-			var serial := int(event.get("serial", 0))
-			var wares: Array = shop_wares.get(serial, [])
-			var index := int(event.get("index", 0))
-			if _current_field(event) and index >= 0 and index < wares.size() and str(wares[index].id) == str(event.get("id", "")):
-				var ware: Dictionary = wares[index]
-				_record_sale(ware, int(event.get("merc", -1)), str(event.get("buyer", "")))
-				_refresh_shop_board(serial)
+		"stock":
+			var serial := int(event.serial)
+			var peer := int(event.peer)
+			if _client and _current_field(event) and shop_wares.has(serial):
+				shop_wares[serial][peer] = event.wares
+				_refresh_personal_stock(peer)
 		"notice":
 			_status(str(event.get("text", "")), float(event.get("seconds", 3.0)))
 		"end":
@@ -5580,16 +5112,11 @@ func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 		run_active = true
 		if not was_running:
 			run_started.emit()
-		# A run that has just begun holds no skill yet, on a guest's copy as much
-		# as on the host's: the picks arrive as `ability` events from here on.
-		var warband = world.get("warband") if world != null else null
-		if not was_running and warband != null:
-			warband.begin_run()
 		stage_variation = int(event.get("variation", 0))
 		_build_stage(prepared)
-		_spawn_runner_replicas()
+		_spawn_runners()
 	for kit: Dictionary in event.get("kits", []):
-		_receive_hands(kit)
+		_receive_inventory(kit)
 	level = new_level
 	wave = int(event.get("wave", wave))
 	wave_active = bool(event.get("active", false))
@@ -5612,15 +5139,6 @@ func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 	state_changed.emit()
 
 
-func _spawn_runner_replicas() -> void:
-	# Guests do not simulate, but their HUD needs a runtime per body for the mod
-	# list and the local hand's profile. The body's own hooks are the host's.
-	if players.is_empty():
-		for body in _world_bodies():
-			if not is_instance_valid(body):
-				continue
-			var merc := _merc_of(body)
-			_add_runner(body, _peer_of_merc(merc), merc)
 
 
 func _apply_prop(event: Dictionary) -> void:
@@ -5640,9 +5158,7 @@ func _apply_prop(event: Dictionary) -> void:
 	if node == null:
 		return
 	if kind == "shop":
-		shop_wares[serial] = payload.get("wares", [])
-	elif kind == "recruiter":
-		recruit_board[serial] = payload.get("hires", [])
+		shop_wares[serial] = payload.stock
 
 
 func _apply_prop_gone(event: Dictionary) -> void:
@@ -5664,44 +5180,6 @@ func _apply_prop_gone(event: Dictionary) -> void:
 					Color(1.0, 0.8, 0.4), 2.4)
 
 
-func _apply_mod(event: Dictionary) -> void:
-	var peer := int(event.get("peer", 0))
-	var run = players.get(peer)
-	if event.has("merc"):
-		if not _current_field(event):
-			return
-		run = run_of_merc(int(event.merc))
-	if run == null or not is_instance_valid(run):
-		return
-	run.take_mod(str(event.get("id", "")))
-	if peer == local_peer():
-		_status(str(event.get("message", Mods.name_of(str(event.get("id", ""))))), 4.0)
-	state_changed.emit()
-
-
-## A chest's piece as the host rolled it. The body puts it on and takes its
-## welded modifiers here, in the order the host took them, and the pop is drawn
-## from the chest the host named - a guest's rig and engine carry what the
-## host's do.
-func _apply_armor(event: Dictionary) -> void:
-	var run = players.get(int(event.get("peer", 0)))
-	if run == null or not is_instance_valid(run):
-		return
-	var raw: Variant = event.get("piece", {})
-	if not (raw is Dictionary) or (raw as Dictionary).is_empty():
-		return
-	var piece: Dictionary = raw
-	var kept: Dictionary = run.wear_armor(piece)
-	if kept.is_empty():
-		kept = piece
-	var at := Vector3.ZERO
-	if run.body != null and is_instance_valid(run.body) and run.body is Node3D:
-		at = (run.body as Node3D).global_position
-	var sent: Variant = event.get("at")
-	if sent is Vector3:
-		at = sent
-	_pop_armor(kept, at, run)
-	state_changed.emit()
 
 
 ## The host's effect, as a guest draws it. Every kind is the same art the host
@@ -5756,9 +5234,6 @@ func _apply_fx(event: Dictionary) -> void:
 			if is_instance_valid(node): node.queue_free()
 			_proc_visuals.erase(serial)
 			ProcFx.blast_front(stage, at, radius, _proc_colour(effect, ProcFx.BLOOD))
-		"fortune_strike":
-			if _client and _current_field(event) and points.size() == 1 and points[0] is Vector3:
-				FortuneStrikes.draw(stage, str(event.get("style", "")), at, points[0], int(event.get("beat", 0)))
 		"nova":
 			ProcFx.nova_ring(world, at + Vector3.UP * 0.12,
 				_proc_colour(effect, ProcFx.SPARK), int(event.get("count", 8)))
@@ -5783,8 +5258,6 @@ func _apply_fx(event: Dictionary) -> void:
 		"whirlwind":
 			ProcFx.whirl_vortex(world, at, radius, _proc_colour(effect,
 				ProcFx.SPARK))
-		"double":
-			ProcFx.double_flash(world, at, _proc_colour(effect, ProcFx.SPARK))
 		"crit":
 			ProcFx.crit_star(world, at + Vector3.UP * 1.0,
 				_proc_colour(effect, ProcFx.SPARK))
@@ -5888,10 +5361,7 @@ func admin_kill_all() -> Dictionary:
 	return {"ok": true, "killed": killed, "queued": queued, "message": line}
 
 
-## Hand one peer's run body a row, `count` stacks at a time, up to the row's own
-## ceiling. A row the body's hands do not fit is written to the engine anyway:
-## a debug switch is the one place a row that no chest would deal can be read,
-## and the row's keys act wherever they act.
+## Administrative grants use the same compatibility and cap checks as rewards.
 func admin_grant_mod(peer_id: int, mod_id: String, count: int = 1) -> Dictionary:
 	if _client:
 		return {"ok": false, "message": "The admin console is the host's."}
@@ -5902,26 +5372,20 @@ func admin_grant_mod(peer_id: int, mod_id: String, count: int = 1) -> Dictionary
 		return {"ok": false, "message": "That body is not in the run."}
 	var cap := Mods.max_stacks(mod_id)
 	var granted := 0
-	var forced := false
 	for _stack in maxi(1, count):
 		if int(run.engine.stacks_of(mod_id)) >= cap:
 			break
 		var answer: Dictionary = run.take_mod(mod_id)
 		if not bool(answer.get("ok", false)):
-			if not run.engine.add_mod(mod_id):
-				break
-			run.apply_stats()
-			forced = true
+			return answer
 		granted += 1
 	if granted <= 0:
 		var spent := "%s is at its ceiling (%d)." % [Mods.name_of(mod_id), cap]
 		_status("ADMIN  ·  " + spent, 2.5)
 		return {"ok": false, "message": spent}
-	var line := "%s  ·  %d/%d%s" % [Mods.name_of(mod_id),
-		int(run.engine.stacks_of(mod_id)), cap, "  ·  forced" if forced else ""]
-	_broadcast({"t": "mod", "peer": int(peer_id), "id": mod_id, "message": line})
+	var line := "%s  ·  %d/%d" % [Mods.name_of(mod_id), run.engine.stacks_of(mod_id), cap]
+	_publish_inventory(run)
 	_status("ADMIN  ·  " + line, 3.0)
-	state_changed.emit()
 	return {"ok": true, "count": granted, "stacks": int(run.engine.stacks_of(mod_id)),
 		"message": line}
 
@@ -5937,75 +5401,37 @@ func admin_give_weapon(peer_id: int, weapon_id: String) -> Dictionary:
 	var warband = world.get("warband") if world != null else null
 	if warband == null:
 		return {"ok": false, "message": "There is no warband to arm."}
+	var player_id := int(world.controller.player_for_peer(peer_id))
+	if player_id <= 0:
+		return {"ok": false, "message": "No player is bound to that peer."}
 	var meta = get_node_or_null("/root/Roguelite")
 	if meta != null and meta.has_method("grant_weapon"):
 		meta.grant_weapon(weapon_id)
-	warband.grant_gear(weapon_id)
-	var slot := Weapons.slot_of(weapon_id)
-	var display := Weapons.display_name(weapon_id)
-	var run = players.get(int(peer_id))
-	if run != null and is_instance_valid(run):
-		var worn: Dictionary = _wear_hand(run, slot, weapon_id)
-		var line := "%s  ·  %s hand" % [display, slot]
-		if not bool(worn.get("ok", false)):
-			line = "%s  ·  %s" % [display, str(worn.get("message", ""))]
-		_status("ADMIN  ·  " + line, 3.0)
-		_broadcast_state()
-		return {"ok": true, "message": line}
-	var merc := _merc_for_peer(int(peer_id))
-	var line := "%s  ·  in the shared stash" % display
-	if merc > 0:
-		var worn_town: Dictionary = warband.equip_hand(merc, slot, weapon_id)
-		if world != null and world.get("controller") != null:
-			world.controller.refresh_gear(merc)
-		if bool(worn_town.get("ok", false)):
-			line = "%s  ·  %s hand" % [display, slot]
-	_status("ADMIN  ·  " + line, 3.0)
-	return {"ok": true, "message": line}
+	var result: Dictionary
+	if warband.is_in_town(player_id):
+		result = warband.fit_armory(player_id, "main", weapon_id, true)
+	else:
+		if not warband.pack_of(player_id).owns(weapon_id) and warband.roster.equipped_of(player_id).get("main") != weapon_id:
+			warband.grant_gear(player_id, weapon_id)
+		result = warband.equip_player(player_id, "main", weapon_id)
+	if result.get("ok", false):
+		world.controller.refresh_gear(player_id)
+	_status(str(result.get("message", Weapons.display_name(weapon_id))), 3.0)
+	return result
 
 
-## Open a skill for this run and put it on the body's bar. A skill whose family
-## the hands do not fit is still opened - the run holds it - and the equip's
-## refusal is what the line reports. There is no run to open it in otherwise: a
-## skill is never the player's beyond the island.
+## Grant one rank of a compatible ability to the selected player for this run.
 func admin_give_ability(peer_id: int, ability_id: String) -> Dictionary:
 	if _client:
 		return {"ok": false, "message": "The admin console is the host's."}
-	var definition: Dictionary = AbilityRules.by_id(ability_id)
-	if definition.is_empty():
-		return {"ok": false, "message": "That is not a skill."}
-	var display := str(definition.get("name", ability_id)).capitalize()
-	if AbilityRules.is_automatic(ability_id):
-		var always := "%s  ·  always on the bar" % display
-		_status("ADMIN  ·  " + always, 2.5)
-		return {"ok": true, "message": always}
-	if not run_active:
-		var idle := "%s  ·  no run to open it in" % display
-		_status("ADMIN  · " + idle, 2.5)
-		return {"ok": false, "message": idle}
-	var warband = world.get("warband") if world != null else null
-	var run = players.get(int(peer_id))
-	var merc := int(run.merc_id) if run != null and is_instance_valid(run) \
-		else _merc_for_peer(int(peer_id))
-	if warband == null or merc <= 0:
-		var stranded := "%s  ·  no body to open it on" % display
-		_status("ADMIN  ·  " + stranded, 2.5)
-		return {"ok": false, "message": stranded}
-	# The run holds it before the bar can: the dress below reads the opened set.
-	warband.note_run_skill(merc, ability_id)
-	var equipped: bool = warband.assigned_keys(merc).has(ability_id)
-	var answer: Dictionary = warband.toggle_ability(merc, ability_id)
-	# The bar is drawn at dress time: the body is re-dressed so the key the console
-	# just filled is on the next frame's plate, not the next level's.
-	if run != null and is_instance_valid(run):
-		_apply_hands(run, run.active_set)
-	elif world.get("controller") != null:
-		world.controller.refresh_gear(merc)
-	var line := "%s  ·  %s" % [display, "off the bar" if equipped else "on the bar"]
-	if not bool(answer.get("ok", false)):
-		line = "%s  ·  open; %s" % [display, str(answer.get("message", ""))]
-	_status("ADMIN  ·  " + line, 3.0)
-	return {"ok": true, "equipped": not equipped, "message": line}
+	var run = players.get(peer_id)
+	if not run_active or not is_instance_valid(run) or not run.gain_ability(ability_id):
+		return {"ok": false, "message": "Select a usable, non-maxed ability in a live run."}
+	var rank := int(run.ability_level(ability_id))
+	var line := "%s  ·  Lv %d" % [str(AbilityRules.by_id(ability_id).name).capitalize(), rank]
+	_publish_inventory(run)
+	_status(line, 3.0)
+	return {"ok": true, "level": rank, "message": line}
 
 
 ## Re-stand the three gates of the level the party is standing on. `roll` moves
@@ -6048,40 +5474,33 @@ func admin_stand_chests(roll: bool = false) -> Dictionary:
 		return {"ok": false, "message": "Only a cleared level stands a chest."}
 	if stage == null or not is_instance_valid(stage):
 		return {"ok": false, "message": "There is no island left to stand a box on."}
+	# Re-deal an unclaimed boss bounty, never one the party has already banked.
+	var restock_key := boss_level and _owed_chests.find_key(0) != null
 	_clear_props_of("portal")
 	_clear_props_of("chest")
 	_clear_chest_books()
 	var spec := _active_chest_spec()
-	var surface := str(spec.get("surface", ""))
-	var tier := str(spec.get("tier", ""))
 	var copies := maxi(1, int(spec.get("mult", 1)))
-	var payout := Mods.surface_payout(surface)
-	var style := "chest"
-	if boss_level:
-		# A boss keeps its hoard: there is no surface to promise and no card to
-		# re-roll, so the console stands the same elite box again.
-		surface = ""
-		tier = ""
-		copies = 1
-		payout = Mods.PAYOUT_HOARD
-		style = "elite"
-	elif roll:
-		var promise := Mods.roll_promise(_rng, stage_index + 1, _party_luck(),
-			_party_hands(), false, [], _ability_promise_available())
-		surface = str(promise.get("surface", ""))
-		tier = str(promise.get("tier", ""))
-		payout = Mods.surface_payout(surface)
-		active_contract["chest"] = {"surface": surface, "tier": tier, "mult": copies}
-	var boxes: Array[Dictionary] = []
-	for _copy in copies:
-		boxes.append({"main": true, "payout": payout, "style": style})
-	_stand_chests(boxes, surface, tier)
-	var title := _chest_title(surface, tier, copies)
-	var line := "%s  ·  %s" % ["ADMIN ROLL" if roll else "ADMIN",
-		title if not title.is_empty() else "THE HOARD"]
+	if roll and not boss_level:
+		var skills := _ability_promise_available()
+		var promise := Mods.roll_promise(_rng, stage_index + 1, _party_luck(), _party_hands(), false, [], skills)
+		if _opens_island(level) and skills:
+			promise = _skill_promise(promise)
+		promise["mult"] = copies
+		active_contract["chest"] = promise
+		spec = promise
+	var count := _stand_chests(restock_key)
+	var surface := "" if boss_level else str(spec.surface)
+	var tier := "" if boss_level else str(spec.tier)
+	var title := "WARDEN'S HOARD" if boss_level else _chest_title(surface, tier, copies)
+	if restock_key:
+		title += " + KEY CHEST"
+	elif _opens_island(level):
+		title += " + DAMAGE CHEST"
+	var line := "%s  ·  %s" % ["ADMIN ROLL" if roll else "ADMIN", title]
 	_status(line, 3.0)
 	_broadcast_state()
-	return {"ok": true, "boxes": boxes.size(), "rolled": roll,
+	return {"ok": true, "boxes": count, "rolled": roll,
 		"surface": surface, "tier": tier, "message": line}
 
 
@@ -6162,7 +5581,6 @@ func _clear_props_of(kind: String) -> int:
 		draft_offers.erase(serial)
 		_owed_chests.erase(serial)
 		shop_wares.erase(serial)
-		recruit_board.erase(serial)
 		_broadcast({"t": "prop_gone", "serial": serial})
 		(prop as Node3D).hide()
 		(prop as Node).queue_free()

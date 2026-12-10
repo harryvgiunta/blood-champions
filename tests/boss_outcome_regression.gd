@@ -50,15 +50,13 @@ func fight(biome: String, peer: int) -> void:
 	if not is_instance_valid(boss): return
 	expect(run._brood_pending() > 0 or run._live_mobs() > 1, biome + ": the objective is not an empty field")
 	var shooter = run.players[peer].body
-	# The armory grant is unique across the band. Rowan needs a second real
-	# pooled copy, not permission to take the host's already-worn shortbow.
-	if peer == GUEST: world.warband.stash.add("bow_short", 1)
 	run.admin_give_weapon(peer, "bow_short")
 	var player = run.players[peer]
-	var worn: Dictionary = world.warband.roster.weapon_set_pair(player.merc_id, player.active_set)
-	var equipped: bool = worn.main == "bow_short" and player.active_weapon_id() == "bow_short" and shooter.rig.weapon == "bow"
-	expect(equipped, biome + ": starter bow is in the shooter's raised set")
+	var worn: Dictionary = world.warband.roster.equipped_of(player.player_id)
+	var equipped: bool = worn.main == "bow_short" and player.weapon_id == "bow_short" and shooter.rig.weapon == "bow"
+	expect(equipped, biome + ": the shortbow is the shooter's equipped weapon")
 	if not equipped: return
+	shooter.ability.roll_sample = func(): return 1.0  # Measure ordinary shafts, not replacement attacks.
 	if peer == GUEST:
 		var host = run.players[1].body
 		host.enter_downed()
@@ -107,37 +105,68 @@ func fight(biome: String, peer: int) -> void:
 	expect(run._queue.is_empty() and run._brood_pending() == 0 and run.live_mobs().is_empty() and run._mob_events.is_empty(),
 		biome + ": no stranded escort, births, or late-join constructors")
 	expect(run.total_kills == kills + 1 and int(run.players[peer].kills) == own_kills + 1, biome + ": the kill belongs only to the shooter")
-	expect(run.keys_earned == keys + 3 and int(meta.keys) == bank + 3, biome + ": one banked boss bounty")
+	expect(run.keys_earned == keys and int(meta.keys) == bank, biome + ": killing the boss does not bank the keys")
 	expect(run.gold() == gold_before + ceili(2.5 * bounty) + 32, biome + ": only boss casualty and floor gold; no escort income")
 	world.roguelite_hud._refresh_level()
 	expect("Boss defeated" in world.roguelite_hud._trial_label.text, biome + ": durable visible outcome")
 	var debts := run._owed_chests.duplicate()
 	var gold := run.gold()
 	run.tick(20.0)
-	expect(run.gold() == gold and run.keys_earned == keys + 3 and debts == run._owed_chests, biome + ": no second payout or deal")
-	expect(debts.size() >= (2 if peer == GUEST else 1) and gates() == 0, biome + ": hoards stand before exits")
-	run.advance_level("wilderness")
+	expect(run.gold() == gold and run.keys_earned == keys and int(meta.keys) == bank and debts == run._owed_chests,
+		biome + ": waiting neither pays the bounty nor deals another chest")
+	expect(debts.values().count(0) == 1 and gates() == 0, biome + ": one party lid stands alongside the personal hoards")
+	run.advance_level("caves")
 	expect(run.level == 10, biome + ": travel refused while a soul is owed")
 	var claim_order := debts.keys()
-	# Recover the host on the first living owner's lid, not on the kill.
+	var key_serial: Variant = debts.find_key(0)
+	if key_serial == null: return
+	claim_order.erase(key_serial)
 	if peer == GUEST:
 		expect(run.players[1].body.downed, "defeat did not bypass the first-lid revive")
-		claim_order.reverse()
+		claim_order.push_front(key_serial)
+	else:
+		claim_order.append(key_serial)
+	var hoards: Array[int] = []
+	var claimed_keys := 0
 	for serial: int in claim_order:
 		var owner := int(debts[serial])
 		var box := run.prop_for_serial(serial)
-		var actor = run.players[owner].body
-		if peer == GUEST:
+		var payload := Props.payload_of(box)
+		var actor = shooter if owner == 0 else run.players[owner].body
+		if owner == 0:
+			expect(payload.surface == Director.Mods.CHEST_KEY and payload.tier == Director.Mods.RARITY_LEGENDARY
+				and payload.payout == Director.Mods.PAYOUT_KEYS and int(payload.get("owner", 0)) <= 0
+				and not payload.has("contract"), "party lid is a legendary Key chest, not a personal hoard")
+			if peer == GUEST:
+				var host = run.players[1].body
+				host.global_position = box.global_position + Vector3.RIGHT
+				run._open_chest(serial, host)
+				expect(run._owed_chests.has(serial) and int(meta.keys) == bank, "a downed host cannot spend the party chest")
+		elif peer == GUEST:
 			var stranger = run.players[1 if owner == GUEST else GUEST].body
 			stranger.global_position = box.global_position + Vector3.RIGHT
 			run._open_chest(serial, stranger)
 			expect(run._owed_chests.has(serial), "another seat cannot spend the boss hoard")
+		if payload.payout == Director.Mods.PAYOUT_HOARD:
+			hoards.append(owner)
 		actor.global_position = box.global_position + Vector3.BACK
 		run._open_chest(serial, actor)
-		if not run._offers_for(serial, owner).is_empty(): run.choose_draft(owner, serial, 0)
-		expect(not run._owed_chests.has(serial), "owner settled their reward")
+		expect(not run._owed_chests.has(serial), "one eligible opener settles this reward")
+		if owner == 0:
+			claimed_keys = 3
+			run._open_chest(serial, actor)
+			if peer == GUEST:
+				var host = run.players[1].body
+				host.global_position = box.global_position + Vector3.RIGHT
+				run._open_chest(serial, host)
+		expect(run.keys_earned == keys + claimed_keys and int(meta.keys) == bank + claimed_keys,
+			biome + ": only the first party Key claim banks three keys, not hoards or replays")
 		if peer == GUEST: expect(not run.players[1].body.downed, "the first real claim revives the host")
-		if not run._owed_chests.is_empty(): expect(gates() == 0, "one unclaimed reward still seals travel")
+		if not run._owed_chests.is_empty():
+			run.advance_level("caves")
+			expect(run.level == 10 and gates() == 0, "one unclaimed reward still seals travel")
+	hoards.sort()
+	expect(hoards == run.player_peers(), biome + ": each player gets exactly one personal hoard")
 	expect(gates() == 1, biome + ": one Cave transition after all claims")
 	run.advance_level("wilderness")
 	expect(run.level == 10, "arbitrary biome travel is refused")
@@ -153,7 +182,7 @@ func guest_receipts() -> void:
 	guest.run_active = true
 	guest.run_seed = 781
 	guest._floor_serial = 10
-	var award := {"t": "keys", "seed": 781, "field": 10, "earned": 3, "amount": 3, "reason": "level 10 boss falls"}
+	var award := {"t": "keys", "seed": 781, "field": 10, "earned": 3, "amount": 3, "reason": "a legendary key chest"}
 	var bank := int(meta.keys)
 	guest.apply_event(award)
 	guest.apply_event(award)
@@ -198,10 +227,11 @@ func execute() -> void:
 		run.admin_goto_town()
 		seed(48013)
 		run.start_run()
-		var merc := int(band.add_mercenary("Rowan"))
-		for _i in 4: await physics_frame
-		world.controller.activate(GUEST, merc)
-		expect(run.players.has(GUEST), "remote shooter is seated in the host's simulation")
+		var player_id := int(band.enlist_player("Rowan", [world.controller.player_for_peer(1)]))
+		world.spawn_peer(GUEST, player_id)
+		run.peer_field_ready(GUEST)
+		expect(run.players.has(GUEST) and run.run_of_player(player_id) == run.players[GUEST],
+			"a player joining mid-run owns the guest shooter's runtime")
 		if run.players.has(GUEST): await fight("arena", GUEST)
 		if run.run_active:
 			run.admin_goto_level(20)
@@ -210,6 +240,12 @@ func execute() -> void:
 			run.tick(0.02)
 			expect(not run.run_active and not run.level_cleared and run._owed_chests.is_empty()
 				and int(meta.keys) == bank, "a boss-floor party wipe leaves no bounty or hoards")
+			var returned = world.controller.body_for_peer(GUEST)
+			var ground: Vector3 = world._grounded_post(returned.global_position)
+			expect(absf(returned.global_position.y - ground.y) < 1.0 and returned.roguelite == null,
+				"the late joiner returns to campaign ground without a run runtime after the wipe")
+			expect(band.is_in_town(player_id) and band.pack_of(player_id).counts().is_empty()
+				and returned.rig.held_main_id == band.practice_weapon_of(player_id), "late guest wipe restores only town training gear")
 	guest_receipts()
 	world.queue_free()
 	await process_frame

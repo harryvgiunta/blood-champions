@@ -91,7 +91,7 @@ func capture(profile: Dictionary, controls: bool) -> void:
 	var eyes := rig._looks_face.find_child(str(profile.face_name) + "_Eyes", true, false) as MeshInstance3D
 	var frame := head_frame(rig, eyes)
 	var center := frame * (eyes.mesh.get_aabb().get_center() + Vector3(0, 0.002, -0.035))
-	var case := {"id": profile.merc_id, "face": profile.face_name, "hair": profile.hair_name,
+	var case := {"id": profile.player_id, "face": profile.face_name, "hair": profile.hair_name,
 		"beard": profile.beard_name, "dye": profile.hair_tone, "skin": profile.skin, "views": {}}
 	for view: String in VIEWS:
 		frame_view(frame, center, float(VIEWS[view]), -1.0)

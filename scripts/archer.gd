@@ -20,6 +20,7 @@ const Hitbox = preload("res://scripts/hitbox.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const StateCatalog = preload("res://scripts/player_state.gd")
+const SeatLoadout = preload("res://scripts/seat_loadout.gd")
 const TrinketStats = preload("res://scripts/trinket_stats.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
 const EnergyShield = preload("res://scripts/energy_shield.gd")
@@ -55,7 +56,7 @@ const LOOKS_EYES = [
 ## Which surface on the body answers to which tone of the look, and which veiled
 ## map its tint multiplies. A surface left out of this table - forged plate, mail,
 ## steel, an eye under a helmet - keeps the artist's own colour, because a
-## mercenary buys their armour, not their skin.
+## player equips armour, not skin.
 const LOOKS_SURFACES := {
 	"Naked_Skin": {"tint": "skin", "texture": LOOKS_SKIN},
 	"Naked_Shirt": {"tint": "shirt", "texture": LOOKS_SHIRT, "flax": 0.38},
@@ -79,10 +80,10 @@ const LOOKS_SURFACES := {
 ## what a landed shaft pays the body that loosed it back, in health.
 const BOW_DATA = [
 	{"name":"Shortbow", "subtitle":"Quick ashwood scout bow", "draw_seconds":1.0, "speed":66.0,
-		"length":1.0, "recover_seconds":0.475, "heal_on_hit":2.0},
-	{"name":"Recurve", "subtitle":"Balanced horn-and-yew recurve", "draw_seconds":2.0, "speed":84.0, "length":1.4},
-	{"name":"Longbow", "subtitle":"Heavy heartwood war bow", "draw_seconds":3.0, "speed":102.0, "length":1.8},
-	{"name":"Twig bow", "subtitle":"A green sapling and a length of cord", "draw_seconds":0.7, "speed":48.0, "length":0.82},
+		"length":1.0, "recover_seconds":0.475, "heal_on_hit":2.0, "attack_rate":1.5},
+	{"name":"Recurve", "subtitle":"Balanced horn-and-yew recurve", "draw_seconds":2.0, "speed":84.0, "length":1.4, "attack_rate":1.5},
+	{"name":"Longbow", "subtitle":"Heavy heartwood war bow", "draw_seconds":3.0, "speed":102.0, "length":1.8, "attack_rate":1.5},
+	{"name":"Twig bow", "subtitle":"A green sapling and a length of cord", "draw_seconds":0.7, "speed":48.0, "length":0.82, "attack_rate":1.5},
 	# The arena's crossbows: a gun's firing contract on a crossbow's furniture.
 	# `style` is read by `bow.gd` when the visible piece is built, `release_seconds`
 	# is the trigger's own thump instead of a drawn bow's follow-through, and
@@ -339,30 +340,11 @@ var focus_active := false
 ## Presentation never reads these; the damage/timing getters below do.
 var trinkets := {"off":""}
 var trinket_stats := {}
-## The abilities the player has equipped on this body, by ability id, in key
-## order. `SeatLoadout` rewrites it on every dressing from the mercenary's own
-## list; `AbilityRules.granted` shows only the ones whose weapon family fits the
-## hands the body is holding, so a bow skill disappears when the sword comes out
-## and comes back with the bow. It is not a grant: the unlock is the player's.
-var ability_loadout: Array[String] = []
-
-## The keys a run's own upgrades have bought this session (`Widened Bar`): the bar
-## is `AbilityRules.SLOT_COUNT` plus this, clamped at `MAX_SLOT_COUNT`. `RunPlayer`
-## writes it from the run engine, and `AbilityRules.granted` lays the row out to it,
-## so the extra key is one the fight can fire and not a promise on a screen.
-var ability_extra_slots := 0
-
-## Set the equipped ability ids on this body, keeping only real catalog ids.
-func set_ability_loadout(ids: Variant) -> void:
-	ability_loadout = AbilityRules.equipped_ids(ids)
-## The one skill a body has whether or not the player equipped anything: the
-## family starters (`AbilityRules.STARTER_BY_FAMILY`) for a body dressed with one,
-## and empty for a mob, a clone or a caged soldier. `AbilityRules.granted` puts
-## it after the equipped list and before the consumables.
-var starter_ability := ""
 ## Catalog identities from the dress, not inferred from shared mesh indices.
 var held_main_id := ""
+var player_hands := false
 var held_off_id := ""
+var packed_hand_kit := 0
 ## Family -> starter id, already projected onto those exact hands.
 var starter_choices: Dictionary = {}
 var _ward: EnergyShield
@@ -474,7 +456,7 @@ var appearance: Dictionary = {}
 ## skin draws no armour, no naked layer and no shipped head, because the skin
 ## *is* the body. Set it before the node enters the tree. Keys: `path` (the
 ## skin scene), `node` (its root name) and `height` (its size relative to the
-## authored 1.87 m rig - the creature's own fit scale, not a mercenary's).
+## authored 1.87 m rig).
 var body_skin: Dictionary = {}
 ## The owner turns this rig itself (a mob has one facing and a quarry, not a
 ## walk direction): the locomotion cycle may then pose the legs but must not
@@ -607,11 +589,6 @@ var _left_melee_time := -1.0
 var _right_melee_time := -1.0
 var _left_melee_duration := float(dagger_profile(0).seconds)
 var _right_melee_duration := 1.0
-## One swing's extra rate, 1.0 by default. Only a proc sets it (the necklace's
-## Quick Hit), and only for the swing it begins: the clock the rig hands `Combat`
-## is one figure, so a fast cut is a cut whose duration is divided here rather
-## than a second timer nobody reads.
-var _swing_rate := 1.0
 var _swing_start_hand: Array[Transform3D] = [Transform3D.IDENTITY,Transform3D.IDENTITY]
 var _swing_start_valid: Array[bool] = [false,false]
 var _swing_start_elbow: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
@@ -620,9 +597,6 @@ var _short_follow_frame: Array[Quaternion] = []
 var _short_return := -1.0
 var _swing_support_depth := -1.0
 var _swing_support_roll := Basis.IDENTITY
-var _blade_swap_pose: Array[Quaternion] = []
-var _blade_swap_time := 0.0
-var _blade_swap_offset: Array[Quaternion] = []
 var _edge_roll := PackedFloat32Array([0.0,0.0])
 var _edge_azimuth := PackedFloat32Array([0.0,0.0])
 var _edge_valid := [false,false]
@@ -657,7 +631,7 @@ var _spell_tracks_aim := false
 ## Bow skills use the bow's live grip, loose and aim solve, even when the
 ## body and stepping feet come from a discipline-specific clip.
 var ability_bow := false
-var ability_slot := -1
+var ability_rate := 1.0
 var ability_index := -1
 var ability_spin := 0.0
 ## Committed travel owns the feet through the hit (except a running charge).
@@ -722,9 +696,7 @@ func _ready() -> void:
 	if not appearance.is_empty():
 		_looks_height = clampf(float(appearance.get("height", 1.0)), 0.80, 1.20)
 	elif not body_skin.is_empty():
-		# A skin states its own size. The creature's fit scale is not a
-		# mercenary's 0.86..1.14 - an antlered warden stands head and shoulders
-		# over a ranger - so the band is the rig's own, not a look's.
+		# An antlered warden stands above a ranger; use the creature's fit scale.
 		_looks_height = clampf(float(body_skin.get("height", 1.0)), 0.40, 3.00)
 	_model.basis = _model_basis(PI)
 	skeleton = _find_node_of_type(_model, "Skeleton3D") as Skeleton3D
@@ -1150,7 +1122,7 @@ func _attach_armor_file(set_name: String, spec: Dictionary) -> void:
 			_armor_meshes[slot][set_index].append(piece)
 
 
-## Swap the shipped head and surfaces for one mercenary's look.
+## Dress the shipped head and surfaces with this player's look.
 ##
 ## Presentation only: the ranger's head, brows and eyes are replaced by a warp of
 ## themselves, hair and a beard are grafted on, and the handful of skin and cloth
@@ -1222,7 +1194,7 @@ func _looks_instance(scene: PackedScene, names: Array) -> Node3D:
 
 
 ## Re-tint the surfaces a look owns. Materials are duplicated per body so two
-## mercenaries never share a shirt, and one tone is one `albedo_color`: the veiled
+## players never share a shirt, and one tone is one `albedo_color`: the veiled
 ## map carries the weave, the pores and the grime, the colour carries the person.
 func _looks_tint() -> void:
 	var tinted_by := {}
@@ -1306,7 +1278,7 @@ func set_body_height(value: float) -> void:
 
 ## The model's basis for a stance yaw. Every write to `_model.basis` has to go
 ## through here: the stance re-writes that basis several times a frame, and a
-## bare `Basis(Vector3.UP, yaw)` would stand a 1.6 m mercenary back up at the
+## bare `Basis(Vector3.UP, yaw)` would stand a 1.6 m ranger back up at the
 ## authored 1.87 m on his first archery frame.
 func _model_basis(yaw: float) -> Basis:
 	return Basis(Vector3.UP, yaw).scaled(Vector3.ONE * _looks_height)
@@ -1380,7 +1352,7 @@ func show_spell_pose(definition: Dictionary, direction: Vector3, elapsed: float)
 		return
 	if elapsed >= float(definition.duration):
 		return
-	_set_ability_definition(definition, int(definition.get("slot", 0)), AbilityRules.index_of(str(definition.id)), true)
+	_set_ability_definition(definition, AbilityRules.index_of(str(definition.id)), true)
 	phase = "ABILITY"
 	_phase_time = maxf(elapsed, 0.0)
 	if Vector2(direction.x, direction.z).length_squared() > 0.000001:
@@ -1401,17 +1373,15 @@ func begin_ability(definition: Dictionary, direction: Vector3) -> void:
 	if not _built or definition.is_empty():
 		return
 	_clear_repeater()
-	_set_ability_definition(definition, int(definition.get("slot", 0)), AbilityRules.index_of(str(definition.get("id", ""))))
+	_set_ability_definition(definition, AbilityRules.index_of(str(definition.id)))
 	phase = "ABILITY"
 	_phase_time = 0.0
 	draw_amount = 0.0
 	charge_frozen = false
 	_blocking = false
 	_clear_melee()
-	# A bow skill never takes the string: any half draw and extra nocked shafts
-	# are dropped as the shot fires from the key, so no leftover draw rides the
-	# shot and no arrow is nocked for it.
-	if ability_bow:
+	# The replacement consumes the whole draw, including the nock stack.
+	if weapon == "bow":
 		_clear_nock_stack()
 	consumable_kind = ""
 	var planar := Vector3(direction.x,0.0,direction.z)
@@ -1434,10 +1404,9 @@ func begin_ability(definition: Dictionary, direction: Vector3) -> void:
 	_update_pose(0.0)
 
 ## The same catalog row drives the owning body and the packed replica.
-func _set_ability_definition(definition: Dictionary, slot: int, index: int, spell_pose: bool = false) -> void:
+func _set_ability_definition(definition: Dictionary, index: int, spell_pose: bool = false) -> void:
 	_spell_pose = spell_pose
 	_spell_tracks_aim = spell_pose and definition.effect.kind in ["projectile", "beam"]
-	ability_slot = slot
 	ability_index = index
 	ability_id = str(definition.get("id", ""))
 	ability_source = str(definition.animation)
@@ -1496,7 +1465,6 @@ func _reset_ability_state() -> void:
 	ability_source = ""
 	ability_duration = 1.0
 	ability_bow = false
-	ability_slot = -1
 	ability_index = -1
 	ability_spin = 0.0
 	ability_travel = 0.0
@@ -1558,49 +1526,8 @@ func set_bow(index: int) -> void:
 	_update_pose(0.0)
 	loadout_changed.emit()
 
-## The authored crossfade deliberately excludes IK. Keep the six painted arm
-## rotations separately for a blade exchange, so dropping a swing doesn't
-## drop both arms straight to the source clip. Never reuse corrected legs,
-## pelvis or contact points as the source of a new animation.
-func _capture_blade_swap() -> void:
-	if not _built or weapon not in ["sword","dagger","dual"] or _staff_shown():
-		return
-	_blade_swap_pose.resize(6)
-	for side in 2:
-		var chain := _arms[side]
-		_blade_swap_pose[side*3] = skeleton.get_bone_global_pose(chain[0]).basis.get_rotation_quaternion()
-		for joint in [1,2]:
-			_blade_swap_pose[side*3+joint] = skeleton.get_bone_pose_rotation(chain[joint])
-	_blade_swap_time = 0.0
-	_blade_swap_offset.clear()
-
-func _blend_blade_swap(delta: float) -> void:
-	_blade_swap_time += delta
-	var limit := minf(BLEND_SECONDS,_melee_window().x) if is_melee() else BLEND_SECONDS
-	if _blade_swap_time >= limit or _staff_shown() or _blocking or phase == "ABILITY" or downed_pose:
-		_blade_swap_pose.clear()
-		return
-	var t := smoothstep(0.0,limit,_blade_swap_time)
-	var capture := _blade_swap_offset.is_empty()
-	if capture:
-		_blade_swap_offset.resize(6)
-	for side in 2:
-		var chain := _arms[side]
-		for joint in 3:
-			var bone := chain[joint]
-			var slot := side*3+joint
-			var goal := skeleton.get_bone_pose_rotation(bone)
-			if capture:
-				var prior := _blade_swap_pose[slot]
-				if joint == 0:
-					var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(bone))
-					prior = parent.basis.get_rotation_quaternion().inverse()*prior
-				_blade_swap_offset[slot] = goal.inverse()*prior
-			skeleton.set_bone_pose_rotation(bone,goal*_blade_swap_offset[slot].slerp(Quaternion.IDENTITY,t))
 
 func set_sword(index: int) -> void:
-	if index != sword_index or is_melee():
-		_capture_blade_swap()
 	# A new blade starts its own pair of clicks.
 	_diagonal_chain = 0
 	cancel_consumable()
@@ -1739,13 +1666,8 @@ func set_weapon(value: String) -> bool:
 	if value != weapon:
 		_clear_repeater()
 		_diagonal_chain = 0
-		if value in ["sword","dagger","dual"]:
-			_capture_blade_swap()
-		else:
-			_blade_swap_pose.clear()
 	if value == weapon:
-		# Pressing the sword key while a staff supplies this same "sword" mode
-		# must still hand the session back to the actual sword.
+		# The staff shares the sword pose family, but is a distinct equipped item.
 		if value == "sword" and staff_active:
 			set_staff(staff_index,false)
 		return true
@@ -1775,8 +1697,7 @@ func set_weapon(value: String) -> bool:
 ## from its model. Check the live grip and profile too: a local weapon key or
 ## a malformed replicated loadout can leave the named piece stowed.
 func starter_item_for_family(family: String) -> Dictionary:
-	var board := family == AbilityRules.TYPE_SHIELD
-	var item: Dictionary = StateCatalog.ITEMS.get(held_off_id if board else held_main_id, {})
+	var item: Dictionary = StateCatalog.ITEMS.get(held_main_id, {})
 	if item.is_empty() or AbilityRules.starter_family_for_item(item) != family \
 			or not AbilityRules.rig_fits_family(family, self):
 		return {}
@@ -1787,11 +1708,6 @@ func starter_item_for_family(family: String) -> Dictionary:
 		AbilityRules.TYPE_STAFF: return item if staff_index == index and weapon == "sword" else {}
 		AbilityRules.TYPE_SWORD, AbilityRules.TYPE_TWO_HAND:
 			return item if sword_index == index and swings_two_handed() == (family == AbilityRules.TYPE_TWO_HAND) else {}
-		AbilityRules.TYPE_SHIELD:
-			if shield_variant != index or not can_equip_shield():
-				return {}
-			var primary := AbilityRules.TYPE_DAGGER if weapon == "dagger" else AbilityRules.TYPE_SWORD
-			return item if not starter_item_for_family(primary).is_empty() else {}
 	return {}
 
 func apply_loadout(loadout: Dictionary) -> void:
@@ -1807,10 +1723,6 @@ func apply_loadout(loadout: Dictionary) -> void:
 	var choices: Variant = loadout.get("starter_choices")
 	starter_choices = {}
 	apply_trinkets(loadout.get("trinkets",{}))
-	# The one skill a body has whether or not the player equipped anything. It is
-	# a field of its own so a loadout rewrite cannot drop it, and it stays empty
-	# for every body dressed without it (a mob, a clone).
-	starter_ability = str(loadout.get("starter", ""))
 	set_blade_skins("makeshift" if main_id == "sword_makeshift" else "")
 	var staff_value := int(loadout.get("staff",-1))
 	var bow_value := int(loadout.get("bow",0))
@@ -1859,11 +1771,15 @@ func apply_loadout(loadout: Dictionary) -> void:
 		set_staff(staff_value,true)
 	# Seats can arrive over the wire. Keep only legal picks for the finished
 	# pose; a stray family or malformed value must not survive this dressing.
-	if not starter_ability.is_empty() and choices is Dictionary and not choices.is_empty():
-		for family in AbilityRules.starter_families(self):
-			var pick: Variant = choices.get(family)
-			if pick is String and AbilityRules.is_valid_item_starter(starter_item_for_family(family), pick):
-				starter_choices[family] = pick
+	var starter := -1
+	if choices is Dictionary and not choices.is_empty():
+		var family := AbilityRules.primary_family(self)
+		var pick: Variant = choices.get(family)
+		if pick is String and AbilityRules.is_valid_item_starter(starter_item_for_family(family), pick):
+			starter_choices[family] = pick
+			starter = AbilityRules.index_of(pick)
+	if player_hands:
+		packed_hand_kit = SeatLoadout.pack_hands(main_id, off_id, starter)
 	_changing_kit = false
 	_fit_held_blade_skins()
 	_update_pose(0.0)
@@ -1885,8 +1801,6 @@ func set_staff(index: int, active: bool) -> void:
 	loadout_changed.emit()
 
 func set_off_weapon(kind: String, index: int, active: bool) -> void:
-	if weapon == "dual" and (not active or kind != off_weapon_kind or index != off_weapon_index):
-		_capture_blade_swap()
 	off_weapon_kind = kind if kind in ["dagger","sword"] else ""
 	off_weapon_index = clampi(index, 0, (SWORD_DATA.size() if kind == "sword" else DAGGER_DATA.size()) - 1)
 	off_weapon_active = active and not off_weapon_kind.is_empty() \
@@ -2217,6 +2131,7 @@ func _ensure_shield() -> void:
 	var board := Shield.new()
 	board.name = "Shield"
 	board.variant = shield_variant
+	board.bearer = get_parent() as Node3D
 	add_child(board)
 	active_shield = board
 
@@ -2294,7 +2209,7 @@ func _sync_primary_hand() -> void:
 		_melee_hand = "right"
 		_phase_time = 0.0
 
-func _duration_for(hand: String, variant: String) -> float:
+func swing_interval(hand: String, variant: String) -> float:
 	var dagger := off_weapon_kind != "sword" if hand == "left" else main_hand_kind == "dagger"
 	var size := off_weapon_index if hand == "left" else sword_index
 	var base := float(SWORD_DATA[size].seconds)
@@ -2312,15 +2227,19 @@ func _duration_for(hand: String, variant: String) -> float:
 	# Trinket haste, the held item's passive and this swing's own rate compose as
 	# one figure, so the same wheel-up lunge is fast for every hand that carries a
 	# shank and a proc's quick cut is simply five times that figure.
-	return base/maxf(attack_rate()*variant_attack_rate(hand,variant) \
-		*_swing_rate,0.01)
+	return base/maxf(attack_rate(hand)*variant_attack_rate(hand,variant),0.01)
+
+## The makeshift cleaver uses the same profile, but not the forged blade skin.
+func is_one_hand_shortsword() -> bool:
+	return weapon == "sword" and main_hand_kind == "sword" and not _staff_shown() \
+		and sword_index == 0 and sword_skin.is_empty()
 
 ## One intention per grip. Dual wield keeps its independent left/right clicks;
 ## a shaft's middle grip keeps its own staff sweep rather than borrowing a hew.
 func player_technique() -> String:
 	if weapon == "dagger":
 		return "rising_return"
-	if weapon != "sword" or _staff_shown():
+	if weapon != "sword" or _staff_shown() or is_one_hand_shortsword():
 		return ""
 	return "hewing_cut" if swings_two_handed() else "rising_return"
 
@@ -2374,7 +2293,7 @@ func melee_half_angle(hand: String) -> float:
 	return deg_to_rad(75.0 if dagger else 80.0+5.0*size)
 
 func can_begin_melee(hand: String) -> bool:
-	if is_consuming():
+	if is_consuming() or (player_hands and staff_active):
 		return false
 	if hand == "left":
 		if weapon != "dual" or _left_melee_time >= 0.0:
@@ -2394,17 +2313,17 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 		_swing_stance_valid = false
 	if key == "left":
 		_left_variant = variant
-		_left_melee_duration = _duration_for(key,variant)
+		_left_melee_duration = swing_interval(key,variant)
 		_left_melee_time = 0.0
 	else:
 		_right_variant = variant
-		_right_melee_duration = _duration_for(key,variant)
+		_right_melee_duration = swing_interval(key,variant)
 		_right_melee_time = 0.0
 	_mark_blade_carry(0 if key == "left" else 1)
 	# The chain this swing belongs to is spent here: the clock above already read
 	# it, so the next click is the other cut of the pair (or the first cut again,
 	# when this one was a stab or an overhead and broke the rhythm).
-	_advance_diagonal_chain(variant)
+	commit_swing_variant(variant)
 	_sync_primary_hand()
 	melee_started.emit(key)
 	_update_pose(0.0)
@@ -2414,28 +2333,12 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 ## that loads the weight), `1` the second - and only the second is sped by a
 ## greatsword's `Rolling cut`. A stab or an overhead breaks the pair, and so does
 ## putting a different piece in the hand.
-func _advance_diagonal_chain(variant: String) -> void:
+func commit_swing_variant(variant: String) -> void:
 	if variant in ["diagonal_left","diagonal_right"]:
 		_diagonal_chain = 0 if _diagonal_chain == 1 else 1
 	else:
 		_diagonal_chain = 0
 
-## Strike again at `rate` times the swing rate: the recovery of the cut already
-## in the air is given up and the blade comes round on a clock divided by `rate`.
-## A run's own proc is the caller, and it only ever asks on the frame after a blow
-## of this wrist landed, so re-arming the same hand is the point rather than a bug.
-func quick_melee(hand: String, rate: float) -> bool:
-	var key := "left" if hand == "left" else "right"
-	if weapon not in ["sword","dagger","dual"] or swing_weapon_class(key).is_empty():
-		return false
-	if _roll_progress >= 0.0 or is_consuming():
-		return false
-	abort_melee(key)
-	_swing_rate = clampf(rate, 1.0, 8.0)
-	var variant := "diagonal_right" if is_diagonal_swing(key) else "overhead"
-	var began := begin_melee(key, variant)
-	_swing_rate = 1.0
-	return began
 
 func abort_melee(hand: String) -> void:
 	if hand == "left":
@@ -2541,17 +2444,21 @@ func throw_scale() -> float:
 ## profile of the piece in the hand. Worn trinkets still compose beside it, so a
 ## ring of haste means in a run exactly what it means in the wood.
 var run_rate_scale := 1.0
+var run_off_rate_scale := 1.0
 ## Draw and swing durations already include this trade via run_rate_scale.
 ## The release / reload tail runs on its own clip clock instead.
 var run_compact_rate := 1.0
+## Serial bonus attacks use this independent factor, never mutate normal haste.
+var extra_attack_rate := 1.0
 ## The bow's own draw channel: Quick Draw writes the scale and Magical Nock the
 ## no-nock flag in a run. A campaign body leaves them at the authored 1.0 / false.
 var bow_draw_scale := 1.0
 var bow_no_nock := false
 
 ## Rate multiplier: a 1.0 s draw becomes `1.0 / attack_rate()` seconds.
-func attack_rate() -> float:
-	return TrinketStats.attack_rate(trinket_stats) * maxf(run_rate_scale, 0.01)
+func attack_rate(hand: String = "right") -> float:
+	var rate := run_off_rate_scale if hand == "left" and player_hands and weapon == "dual" else run_rate_scale
+	return TrinketStats.attack_rate(trinket_stats) * maxf(rate, 0.01) * extra_attack_rate
 
 ## The weapon class one hand is actually swinging, or "" when that hand is
 ## empty or holding a bow. The class — not the catalog id — decides a passive,
@@ -2644,6 +2551,8 @@ func begin_draw() -> void:
 	_rest_draw_from = _rest_weight
 	if is_automatic() and not repeater_shouldered():
 		_repeater_from_yaw = _body_yaw
+	if is_automatic() and extra_attack_rate > 1.0:
+		_repeater_lift = maxf(_repeater_lift, 0.0)
 	draw_amount = 0.0
 	charge_frozen = false
 	# A fresh draw starts with the one shaft already nocked.
@@ -2671,7 +2580,7 @@ func charge_seconds() -> float:
 		# the string. Quick Draw scales the same clock the trinkets and the run's
 		# rate already do.
 		base = float(BOW_DATA[bow_index].draw_seconds)
-		rate *= maxf(bow_draw_scale, 0.01)
+		rate *= maxf(bow_draw_scale, 0.01) * float(BOW_DATA[bow_index].get("attack_rate", 1.0))
 	elif main_hand_kind == "dagger":
 		base = float(profile_for_hand(_melee_hand).seconds)
 	return base/maxf(rate,0.01)
@@ -2684,18 +2593,17 @@ func charge_seconds() -> float:
 ## retrieval and no re-nock to wait for: it only settles out of its release.
 ## A crossbow's own recovery is the windlass it winds or the drum it feeds.
 func recover_seconds() -> float:
-	if bow_no_nock:
-		return MAGICAL_SETTLE_SECONDS
-	return maxf(0.0, float(BOW_DATA[clampi(bow_index,0,BOW_DATA.size()-1)] \
-		.get("recover_seconds",RECOVER_SECONDS)))
+	var profile: Dictionary = BOW_DATA[clampi(bow_index,0,BOW_DATA.size()-1)]
+	var seconds := MAGICAL_SETTLE_SECONDS if bow_no_nock else maxf(0.0, float(profile.get("recover_seconds", RECOVER_SECONDS)))
+	return seconds / float(profile.get("attack_rate", 1.0))
 
 
 ## The thump of this piece's trigger: the clock its loose plays on. A drawn bow
 ## spends it watching the string and the hand come off; a crossbow spends it on
 ## the kick, so its trigger is shorter than a bow's follow-through.
 func release_seconds() -> float:
-	return maxf(0.02, float(BOW_DATA[clampi(bow_index,0,BOW_DATA.size()-1)] \
-		.get("release_seconds",RELEASE_SECONDS)))
+	var profile: Dictionary = BOW_DATA[clampi(bow_index,0,BOW_DATA.size()-1)]
+	return maxf(0.02, float(profile.get("release_seconds", RELEASE_SECONDS))) / float(profile.get("attack_rate", 1.0))
 
 
 ## A stocked, winched piece rather than a drawn bow: it is shouldered, its hands
@@ -2737,9 +2645,10 @@ func _advance_repeater(delta: float) -> void:
 	if not repeater_shouldered():
 		_clear_repeater()
 		return
-	_repeater_lift = move_toward(_repeater_lift, 1.0 if _repeater_held else 0.0, delta / CROSSBOW_RAISE_SECONDS)
+	var held := _repeater_held or extra_attack_rate > 1.0
+	_repeater_lift = move_toward(_repeater_lift, 1.0 if held else 0.0, delta * extra_attack_rate / CROSSBOW_RAISE_SECONDS)
 	# Stay in the burst branch at zero if the last paid recovery is still playing.
-	if not _repeater_held and _repeater_lift <= 0.0 and phase == "READY":
+	if not held and _repeater_lift <= 0.0 and phase == "READY":
 		_clear_repeater()
 
 
@@ -3179,7 +3088,7 @@ func set_ground_sampler(sampler: Callable) -> void:
 const ANIMATION_KEYS := ["phase","draw","charge_frozen","time","aim",
 	"release_draw","release_charge","release_raise","release_grip","release_contact",
 	"release_rotation","yaw","roll","slide","motion_time","locomotion_phase",
-	"air_time","landing"]
+	"air_time","landing","extra_rate"]
 ## Position of "roll" in ANIMATION_KEYS, read per replica without a search.
 const ANIM_ROLL := 12
 ## A replicated flip this far from the local roll progress is a new roll, not
@@ -3224,10 +3133,8 @@ func get_animation_state() -> Dictionary:
 		var elapsed_code := int(round(_left_melee_time*1000.0))+1 if _left_melee_time >= 0.0 else 0
 		melee_secondary = float((elapsed_code << 2) | variant_code)
 	elif is_ability():
-		# Slot (1..2, low two bits) and the ability's table index (high bits)
-		# ride in the existing draw scalar; time carries the elapsed clock, so
-		# item-granted clips replicate without another snapshot key.
-		melee_secondary = float(((maxi(ability_index,0)+1) << 2) | (ability_slot+1))
+		# Catalog entry and whether this gesture lends the hands back.
+		melee_secondary = float((ability_index << 1) | int(_spell_pose))
 	elif _blocking:
 		# Yaw already carries facing. Only GUARD borrows this scalar; an old
 		# neutral guard sent zero, i.e. a level board.
@@ -3254,18 +3161,24 @@ func get_animation_state() -> Dictionary:
 	var contact := _release_contact
 	if repeater_shouldered():
 		contact = Vector3(REPEATER_CONTACT_TAG - _repeater_lift, float(_repeater_held), _repeater_from_yaw)
+	# A paired melee pose cannot be releasing a bow. Its idle release scalars
+	# carry each committed clock, including run haste and per-hand retiming.
+	var paired := player_hands and weapon == "dual" and is_melee()
 	return {"phase":presentation,"draw":melee_secondary,"charge_frozen":charge_frozen,"time":presentation_time,"aim":_aim_point,
-		"release_draw":_release_draw,"release_charge":_release_charge,"release_raise":_release_raise,
+		"release_draw":_right_melee_duration if paired else _release_draw,
+		"release_charge":_left_melee_duration if paired else _release_charge,"release_raise":_release_raise,
 		"release_grip":_release_grip,"release_contact":contact,"release_rotation":_release_bow_rotation,
 		"yaw":global_rotation.y,"roll":_roll_progress,
 		"slide":Vector4(slide_progress,_slide_direction.x,_slide_direction.z,_slide_weight),
-		"motion_time":_motion_time,"locomotion_phase":_locomotion_phase,"air_time":_air_time,"landing":_landing_weight}
+		"motion_time":_motion_time,"locomotion_phase":_locomotion_phase,"air_time":_air_time,"landing":_landing_weight,
+		"extra_rate":extra_attack_rate}
 
 func apply_animation_state(state: Variant) -> void:
 	# The wire carries the packed values; local callers and tests hand in the
 	# dictionary get_animation_state() builds.
 	if typeof(state) == TYPE_ARRAY:
 		state = unpack_animation_state(state)
+	extra_attack_rate = float(state.get("extra_rate", 1.0))
 	var replicated_phase := str(state.phase)
 	if replicated_phase == "DRAWING" and phase == "READY":
 		_rest_draw_from = _rest_weight
@@ -3276,6 +3189,7 @@ func apply_animation_state(state: Variant) -> void:
 	var consume_phase := replicated_phase in ["BANDAGE","DRINK"]
 	_blocking = guard_phase and can_guard()
 	if replicated_phase.begins_with("MELEE"):
+		var paired := player_hands and weapon == "dual"
 		var committed_duration := -float(state.draw) if _staff_shown() or swings_two_handed() else 0.0
 		var packed := 0 if committed_duration > 0.0 else int(state.draw)
 		var incoming_left: String = MELEE_VARIANTS[packed & 3]
@@ -3283,7 +3197,7 @@ func apply_animation_state(state: Variant) -> void:
 			_mark_blade_carry(0)
 			_swing_stance_valid = false
 		_left_variant = incoming_left
-		_left_melee_duration = _duration_for("left",_left_variant)
+		_left_melee_duration = float(state.release_charge) if paired else swing_interval("left",_left_variant)
 		var elapsed_code := packed >> 2
 		if elapsed_code > 0 and (_left_melee_time < 0.0 or float(elapsed_code-1)/1000.0 < _left_melee_time-0.02):
 			_mark_blade_carry(0)
@@ -3307,7 +3221,10 @@ func apply_animation_state(state: Variant) -> void:
 				_mark_blade_carry(1)
 				_swing_stance_valid = false
 			_right_variant = incoming_variant
-			_right_melee_duration = committed_duration if committed_duration > 0.0 else _duration_for("right",_right_variant)
+			if paired:
+				_right_melee_duration = float(state.release_draw)
+			else:
+				_right_melee_duration = committed_duration if committed_duration > 0.0 else swing_interval("right",_right_variant)
 			_right_melee_time = float(state.time)
 			_left_melee_time = float(elapsed_code-1)/1000.0 if elapsed_code > 0 else -1.0
 		_sync_primary_hand()
@@ -3315,10 +3232,9 @@ func apply_animation_state(state: Variant) -> void:
 		_hit_react = 0.0
 	elif replicated_phase == "ABILITY":
 		var packed := int(round(float(state.draw)))
-		var incoming_slot := maxi((packed & 3)-1,0)
-		var incoming_index := (packed >> 2)-1
+		var incoming_index := packed >> 1
 		var definition := AbilityRules.by_index(incoming_index)
-		_set_ability_definition(definition, incoming_slot, incoming_index, AbilityRules.is_spell(definition))
+		_set_ability_definition(definition, incoming_index, (packed & 1) == 1)
 		phase = "ABILITY"
 		_phase_time = float(state.time)
 		draw_amount = 0.0
@@ -3757,8 +3673,10 @@ func _advance_motion(delta: float) -> void:
 	_landing_weight = move_toward(_landing_weight,0.0,delta*4.0)
 
 func _advance_step(delta: float) -> void:
-	if run_compact_rate != 1.0 and phase in ["RELEASE", "RECOVER", "T_RELEASE", "T_RECOVER"]:
-		_phase_time += delta * run_compact_rate
+	if phase in ["RELEASE", "RECOVER", "T_RELEASE", "T_RECOVER"]:
+		_phase_time += delta * run_compact_rate * extra_attack_rate
+	elif phase == "ABILITY":
+		_phase_time += delta * ability_rate
 	else:
 		_phase_time += delta
 	_advance_motion(delta)
@@ -4089,7 +4007,9 @@ func _archery_weight() -> float:
 	# as the stock finds the pocket, and the loose is then the stock's own kick
 	# rather than the stance standing down.
 	if phase == "DRAWING":
-		return smoothstep(0.0,CROSSBOW_RAISE_SECONDS if is_crossbow() else RAISE_SECONDS,_phase_time)
+		var rate := extra_attack_rate * float(BOW_DATA[bow_index].get("attack_rate", 1.0))
+		var raise := (CROSSBOW_RAISE_SECONDS if is_crossbow() else RAISE_SECONDS) / rate
+		return smoothstep(0.0, minf(raise, charge_seconds()), _phase_time)
 	if phase == "HOLDING":
 		return 1.0
 	if phase == "RELEASE":
@@ -4142,7 +4062,7 @@ func _sample_body_clip(clip: String, time: float) -> void:
 
 # The ankle is not the sole. These are the inverse-bind positions of heel,
 # tread edges and toe vertices of Male_Ranger_Feet_Boots on their main joints.
-# Only queried during a standing gait crossfade, never a steady pose or a cast.
+# Used to preserve tread contact during blends and grounded landings.
 func _boot_low_point(side: int) -> float:
 	var sign_x := 1.0 if side == 0 else -1.0
 	var foot := skeleton.get_bone_global_pose(_legs[side][2])
@@ -4639,7 +4559,8 @@ func _solve_pose(delta: float) -> void:
 	if not _outgoing_gait.is_empty() and (_lower_blend_time if _outgoing_legs else _blend_time) >= BLEND_SECONDS:
 		_outgoing_gait = ""
 	var gait_fade := minf(_blend_time,_lower_blend_time)
-	if gait_fade < BLEND_SECONDS and free_stance and not crouching and body_skin.is_empty() and _landing_weight <= 0.0:
+	var planted_fade := free_stance or (_spell_pose and _grounded and not moving)
+	if gait_fade < BLEND_SECONDS and planted_fade and not crouching and body_skin.is_empty() and _landing_weight <= 0.0:
 		_clear_blended_soles(gait_fade)
 	if arm_overlay:
 		for index in _guard_bones.size():
@@ -4836,8 +4757,6 @@ func _solve_pose(delta: float) -> void:
 		else:
 			_update_bow_pose(drawing)
 	elif weapon != "none":
-		if not _blade_swap_pose.is_empty() and is_melee():
-			_blend_blade_swap(delta)
 		if not authored_grasp and not carry_fitted and swings_two_handed() and not _staff_shown() and not throwing and not consuming \
 				and _roll_progress < 0.0 and not downed_pose and _downed_blend <= 0.0 \
 				and (not ability or (not _ability_fitted_arms and not ability_offhand_authored and ability_source.begins_with("Sword_"))):
@@ -4897,10 +4816,6 @@ func _solve_pose(delta: float) -> void:
 			_fit_staff_support()
 		if authored_grasp and not downed_pose and _roll_progress < 0.0:
 			_fit_baked_grasp()
-		if not _blade_swap_pose.is_empty() and not is_melee():
-			# Fade the final equipped arms. A later wrist fit would overwrite
-			# the captured hand on the very frame the old blade is put away.
-			_blend_blade_swap(delta)
 		if _roll_weapon != null and not _roll_weapon.apply(self,delta):
 			_roll_weapon = null
 		if _rest_weight > 0.0 and not _changing_kit:
@@ -5586,20 +5501,43 @@ func _diagonal_swing_timeline(hand: String) -> Dictionary:
 		# early takes the off shoulder away from its own wrist-reach sphere.
 		chest_yaw *= smoothstep(0.50,1.0,load)
 	var chest_pitch := lerpf(float(spec.lean_load),float(spec.lean_cross),chest)-0.05*cushion
+	var wrist_forward := lerpf(fwd_load,float(spec.fwd_cross),hilt_drive)
+	var wrist_up := lerpf(up_load,float(spec.up_cross),drive)
+	var tip_pitch := lerpf(float(spec.tip_load),float(spec.tip_down),blade_drive)
+	var forward_transfer := 0.0
+	if hand == "right" and is_one_hand_shortsword():
+		# Reach out from the loaded shoulder and slice across the torso. The
+		# point levels out through contact; the fist doesn't scoop past the hip.
+		wrist_forward += 0.22 * 4.0 * hilt_drive * (1.0 - hilt_drive)
+		wrist_up = lerpf(up_load, -0.12, drive)
+		tip_pitch = lerpf(0.48, -0.08, blade_drive * (2.0 - blade_drive))
+		# At melee distance the aim height is a contact height. Keep the high
+		# chamber, then reach down with the shoulder, wrist and point together.
+		# A distant patch of ground under the reticle is not a low opponent.
+		var focus := (_aim_point - global_position) / _looks_height
+		var distance := Vector2(focus.x, focus.z).length()
+		var nearby := 1.0 - smoothstep(2.4, 4.0, distance)
+		var drop := clampf(1.30 - focus.y, 0.0, 1.12) * nearby * smoothstep(0.0, 0.36, blade_drive)
+		# A distant low body needs the edge projected forward, not the same
+		# steep angle as a body at the feet. Reach from the planted lead leg.
+		forward_transfer = 0.22 * drop * smoothstep(0.7, 1.8, distance)
+		chest_pitch += 0.34 * drop
+		wrist_up -= 0.50 * drop
+		tip_pitch -= atan2(drop, maxf(distance - 0.20, 0.60))
 	return {
 		"load":load, "drive":drive, "cut":blade_drive, "release":recover,
 		# The gather and first part of the descent share an exterior lane. Fade
 		# it on the hilt clock, not on the lagging edge or the recovery clock.
 		"chamber":smoothstep(0.0,0.25,load)*(1.0-smoothstep(0.24,0.72,drive)),
 		"pelvis":pelvis_yaw, "chest":chest_yaw, "chest_pitch":chest_pitch,
+		"forward_transfer":forward_transfer,
 		"clavicle":float(spec.clavicle),
 		"head_yaw":-chest_yaw*0.62, "head_pitch":chest_pitch*0.72,
 		"yaw":hand_yaw,
 		"radius":lerpf(float(spec.rad_load),float(spec.rad_cross),drive),
-		"fwd":lerpf(fwd_load,float(spec.fwd_cross),hilt_drive),
-		"up":lerpf(up_load,float(spec.up_cross),drive)+0.05*cushion,
+		"fwd":wrist_forward, "up":wrist_up+0.05*cushion,
 		"side":side, "cross_body":cross_body, "blade_yaw":blade_yaw,
-		"blade_pitch":lerpf(float(spec.tip_load),float(spec.tip_down),blade_drive)+0.12*cushion,
+		"blade_pitch":tip_pitch+0.12*cushion,
 	}
 
 func _can_plant_strike() -> bool:
@@ -5620,7 +5558,7 @@ func _capture_strike_stance() -> void:
 ## Solve from the captured foot frames, never the previous corrected sample.
 ## The rear foot has two joints: the heel lifts around the ball while the
 ## ball keeps the front tread down. Yaw pivots about that patch of leather.
-func _drive_strike_stance(load: float, drive: float, release: float, yaw: float, amplitude: float) -> void:
+func _drive_strike_stance(load: float, drive: float, release: float, yaw: float, amplitude: float, forward_transfer := 0.0) -> void:
 	var weight := load * (1.0 - release)
 	if weight <= 0.0:
 		return
@@ -5630,8 +5568,8 @@ func _drive_strike_stance(load: float, drive: float, release: float, yaw: float,
 	var pelvis := _bone_world(_bones.pelvis)
 	var unshifted := pelvis.origin
 	# Cock over the back leg, then go through AND down toward the front knee.
-	var travel := transfer * lerpf(-0.074, 0.106, drive) - global_basis.z * 0.035 * drive
-	travel.y = lerpf(0.024, -0.132, drive)
+	var travel := transfer * lerpf(-0.074, 0.106, drive) - global_basis.z * (0.035 * drive + forward_transfer)
+	travel.y = lerpf(0.024, -0.132, drive) - 0.30 * forward_transfer
 	pelvis.origin += travel * weight * amplitude * _looks_height
 	var turn := Basis(Vector3.UP, yaw)
 	pelvis.basis = turn * pelvis.basis
@@ -5678,7 +5616,8 @@ func _apply_melee_swing_path(hand: String, swing: Dictionary) -> void:
 	var spine_yaw := chest_yaw
 	if stationary and _display_diagonal != POSE_RETURN:
 		_capture_strike_stance()
-		_drive_strike_stance(float(swing.load), float(swing.drive), float(swing.release), pelvis_yaw, 1.0)
+		_drive_strike_stance(float(swing.load), float(swing.drive), float(swing.release), pelvis_yaw,
+			1.0, float(swing.get("forward_transfer", 0.0)))
 		pitch += lerpf(-0.045, 0.125, float(swing.drive)) * float(swing.load) * fade
 	elif stationary:
 		_capture_strike_stance()
@@ -5763,26 +5702,12 @@ func _mark_blade_carry(arm: int) -> void:
 	if arm == 1:
 		_short_follow_frame.clear()
 		if weapon in ["sword", "dagger", "dual"] and body_skin.is_empty() and not swings_two_handed():
-			if not _blade_swap_pose.is_empty() and _grounded and _velocity.length_squared() < 0.01:
-				# Return to the grip of THIS blade. The departing two-hand
-				# follow-through is not a usable short-blade carry frame.
-				_pose_short_blade_carry(1.0)
 			if not _rest_painted or _short_carry_frame.is_empty():
 				_read_short_arm(_short_carry_frame)
-			# The newly committed hand already captured the visible exchange.
-			# Re-blending the outgoing kit a second time pushes an entering
-			# cross-body forearm through the chest after its IK correction.
-			_blade_swap_pose.clear()
 		else:
 			_short_carry_frame.clear()
 		_swing_support_depth = -1.0
 		if swings_two_handed():
-			if _right_variant in ["overhead", "hewing_cut"] and not _blade_swap_pose.is_empty():
-				# An immediate attack after an equip commits both hands. Its
-				# outgoing pose is a reachable clasp, not the old one-hand hip
-				# carry dragged across to the pommel through the belly.
-				_blade_swap_pose.clear()
-				_pose_two_hand_carry(0.0)
 			var carry := _bone_world(_arms[1][2])*_sword_grip
 			var left := _bone_world(_arms[0][2])
 			var hold := carry.affine_inverse()*(left*_support_hold)
@@ -6048,6 +5973,9 @@ func _apply_diagonal_arm_path(hand_key: String, swing: Dictionary) -> void:
 		# Keep bend room *across* the line as the cut finishes. With a level
 		# elbow the returning short sword and ulna can become nearly coaxial.
 		pole = right + forward * 0.45 - Vector3.UP * 1.10
+		if is_one_hand_shortsword():
+			var drive := float(swing.drive)
+			pole.y += 0.82 * 4.0 * drive * (1.0 - drive)
 		if cross_body:
 			# The hilt is already above the opposite shoulder at full load;
 			# leaving its elbow low behind the ribs cuts the collar on the
@@ -7679,7 +7607,7 @@ func _update_bow_pose(drawing: bool) -> void:
 			contact = _hand_arc(carry_contact,hip_gate,front_gate,contact,draw_reach)
 			hook_weight = draw_reach
 		elif pose_phase in ["RELEASE","RECOVER"]:
-			var follow := smoothstep(0.0,RELEASE_SECONDS,pose_time) if pose_phase == "RELEASE" else 1.0
+			var follow := smoothstep(0.0,release_seconds(),pose_time) if pose_phase == "RELEASE" else 1.0
 			contact = to_global(_release_contact)+global_basis*Basis(_release_bow_rotation).z*(0.12*fit*follow*_release_raise*_release_charge)
 			if pose_phase == "RECOVER":
 				if bow_no_nock:
@@ -7715,7 +7643,7 @@ func _update_bow_pose(drawing: bool) -> void:
 		_ranged_palm(1,contact,(right_pole/fit).lerp(draw_pole,hook_weight),bow_basis.y,hook_weight)
 		var curl := hook_weight
 		if pose_phase == "RELEASE":
-			curl *= 1.0-smoothstep(0.0,0.075,pose_time)
+			curl *= 1.0-smoothstep(0.0,release_seconds() * (0.075 / RELEASE_SECONDS),pose_time)
 		elif pose_phase == "RECOVER":
 			curl *= 0.0 if bow_no_nock else smoothstep(recover_beat(0.56),recover_beat(0.68),pose_time)
 		if curl > 0.0:

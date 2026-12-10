@@ -7,6 +7,8 @@ const Rules = preload("res://scripts/ability_rules.gd")
 const Ember = preload("res://scripts/vfx/schools/ember_mantle.gd")
 const Sanctum = preload("res://scripts/vfx/schools/sanctum_wards.gd")
 const Signs = preload("res://scripts/ability_signatures.gd")
+const State = preload("res://scripts/player_state.gd")
+const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
 const Ink = preload("res://scripts/vfx/action_ink.gd")
 
 var failures := 0
@@ -53,6 +55,15 @@ func check_vest(body: Body, id: String, rendered: bool) -> Node3D:
 				"Visible worn ink is the performed school's live page: " + id)
 	return seat
 
+func wear(body: Body, id: String, rank: int = 1) -> void:
+	body.ability.cancel()
+	check(ProcFixture.prepare(body, "staff_fire", id), "the wearer earns " + id)
+	for i in range(1, rank):
+		check(body.roguelite.gain_ability(id), "the wearer ranks up " + id)
+	check(body.combat.begin_staff() and body.ability.active_id == "fireball", "the staff casts its starter with " + id)
+	check(is_equal_approx(body._ward_lives[Body.WARD_IDS.find(id)], float(Rules.ward(Rules.by_id(id)).seconds) * Rules.proc_power(id, rank)),
+		"the worn ward lasts its earned rank duration: " + id)
+
 func run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -67,7 +78,9 @@ func run() -> void:
 	world.add_child(body)
 	body.set_process(false)
 	body.rig.set_physics_process(false)
-	body.start_ward(Rules.by_id("ember_ward"))
+	body.authoritative = true
+	body.rig.apply_loadout(State.build_loadout("staff_fire", "", {}))
+	wear(body, "ember_ward", 2)
 	var plates := sculptures(body.rig)
 	var first_seat := check_vest(body, "ember_ward", rendered)
 	check(not plates.is_empty(), "Ember Ward wings mount immediately")
@@ -76,7 +89,7 @@ func run() -> void:
 	for id: String in ["stone_skin", "energy_shield", "focus"]:
 		var definition := Rules.by_id(id)
 		var prior := sculptures(body.rig)
-		body.start_ward(definition)
+		wear(body, id)
 		var seconds := body.ward_seconds
 		for old in prior:
 			check(not old.is_visible_in_tree() and not old.is_processing(), "Replaced sculpture is dark and idle: " + id)
@@ -98,10 +111,12 @@ func run() -> void:
 		prior_seat = seat
 
 	body._tick_ward(body.ward_seconds)
+	check(body.ward_seconds == 0.0 and body.ward_absorb == 0.0,
+		"Advancing the remaining duration retires all ward protection: %.9f seconds left" % body.ward_seconds)
 	for part in sculptures(body.rig):
-		check(not part.is_visible_in_tree() and not part.is_processing(), "No drawing or ticking after expiry")
+		check(not part.is_visible_in_tree() and not part.is_processing(), "No drawing or ticking after expiry: %s" % body.get_path_to(part))
 	if prior_seat: check(not prior_seat.is_visible_in_tree(), "Expiry hides the last mounted vest too")
-	body.start_ward(Rules.by_id("ember_ward"))
+	wear(body, "ember_ward")
 	check(sculptures(body.rig).filter(func(p): return p.is_visible_in_tree()) == plates, "A later ward reuses the fitted wings")
 	check(check_vest(body, "ember_ward", rendered) == first_seat, "The returning wearer reuses the same ward token")
 	body._die(-1)

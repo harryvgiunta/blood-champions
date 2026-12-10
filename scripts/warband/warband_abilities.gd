@@ -38,8 +38,8 @@ const BACKSTAB_RANGE := 8.0
 ## Missiles are real damage nodes owned by the authority. The cap is a leak
 ## guard, not a gameplay limit: the oldest shot goes before the tree grows.
 const MAX_MISSILES := 32
-## Held beams are counted separately: one cast may stand two (Echo Cast), and a
-## beam outlives the cue that made it for the length of the cast.
+## Held beams are counted separately: a beam outlives the cue that made it
+## for the length of the cast.
 const MAX_BEAMS := 8
 ## The skill poison's tick: a quarter-second, the cadence the run's own bleeds,
 ## wounds and zones use, so a 5 dps dose reads as five points a second instead of
@@ -60,8 +60,8 @@ var _beams: Array = []
 ## rather than stacked, and ticked by this node so a dose outlives the
 ## activation that laid it.
 var _venoms: Array = []
-## Positive sequence per released missile or ray (including Echo Cast). The
-## release identifies the caster's activation by its negative sequence.
+## Positive sequence per released missile or ray. The release identifies the
+## caster's activation by its negative sequence.
 var _next_staff_object := 0
 var _staff_mirrors: Dictionary = {}
 var _sign_serial := 0
@@ -92,16 +92,18 @@ func bind_body(actor) -> void:
 	var runner = actor.get("ability")
 	if runner == null or not is_instance_valid(runner):
 		return
-	runner.cue.connect(_on_cue.bind(actor))
-	# The backstab has to know which body it will land behind *before* its first
-	# cue, exactly as the frontier preflights it: the blink and the stab must
-	# agree on one body even if the crosshair has moved by the second beat.
-	runner.activated.connect(_on_activated.bind(actor))
+	_bind_runner(runner, actor)
+	runner.layer_started.connect(_bind_runner.bind(actor))
 	if actor.has_signal("consume_completed"):
 		actor.connect("consume_completed", _on_consume_completed.bind(actor))
 	if actor.has_signal("overhead_landed"):
 		actor.connect("overhead_landed", _on_overhead_land.bind(actor, false))
 	_bodies.append(actor)
+
+
+func _bind_runner(runner, actor) -> void:
+	runner.cue.connect(_on_cue.bind(actor, runner))
+	runner.activated.connect(_on_activated.bind(actor, runner))
 
 
 ## Bodies with live cue wiring, for tests and for a scene that wants to rescan.
@@ -124,12 +126,10 @@ func beams() -> Array:
 
 # --- cues ------------------------------------------------------------------
 
-## One performed beat. The definition is re-read from the runner every cue so a
-## weapon swapped mid-skill can never leave the wrong effect behind.
-func _on_cue(id: String, cue: String, index: int, actor) -> void:
+## Resolve only the performance whose cue fired, including parallel staff layers.
+func _on_cue(id: String, cue: String, index: int, actor, runner) -> void:
 	if not _can_act(actor):
 		return
-	var runner = actor.ability
 	if runner == null or not is_instance_valid(runner) or not runner.active:
 		return
 	if str(runner.active_id) != id:
@@ -141,10 +141,11 @@ func _on_cue(id: String, cue: String, index: int, actor) -> void:
 	if rig == null or not is_instance_valid(rig):
 		return
 	var effect: Dictionary = definition.get("effect", {})
-	var damage: float = AbilityRules.damage_for(definition, rig)
+	var damage: float = AbilityRules.damage_for(definition, rig) * runner.power
 	# A staff release belongs on the obstruction-tested line, not blindly on
 	# a head that might already be sticking through a wall.
-	match str(effect.get("kind", "")):
+	var kind := str(effect.get("kind", ""))
+	match kind:
 		"projectile":
 			_launch_spell(actor, runner, definition, damage)
 			return
@@ -155,14 +156,19 @@ func _on_cue(id: String, cue: String, index: int, actor) -> void:
 	# its own shape on the line the scene has already solved, before the damage
 	# branch below spends the hit. A skill with no signature is reported by
 	# `AbilitySignatures.missing_signatures()`, never silently skipped.
-	var aim: Vector3 = runner.combat.aim_point if is_instance_valid(runner.combat) \
-		else rig.global_position - rig.global_basis.z
-	var forward: Vector3 = aim - actor.global_position
-	forward.y = 0.0
-	if forward.length_squared() < 0.0001:
-		forward = -rig.global_basis.z
+	var aim: Vector3
+	var forward: Vector3
+	if kind in ["melee_arc", "melee_wave"]:
+		forward = runner.direction
+		aim = actor.global_position + forward * float(effect.radius)
+	else:
+		aim = runner.combat.aim_point if is_instance_valid(runner.combat) else rig.global_position - rig.global_basis.z
+		forward = aim - actor.global_position
 		forward.y = 0.0
-	var bow := str(effect.get("kind", "")) in ["barrage", "volley", "piercing_shot"]
+		if forward.length_squared() < 0.0001:
+			forward = -rig.global_basis.z
+			forward.y = 0.0
+	var bow := kind in ["barrage", "volley", "piercing_shot"]
 	# Bow sockets are sampled below once the live pose is refreshed. Blink is
 	# presented only at the two positions the successful move actually used.
 	if not bow and not (id == "backstab" and cue == "blink"):
@@ -178,7 +184,7 @@ func _on_cue(id: String, cue: String, index: int, actor) -> void:
 		var header := _staff_header(actor, id)
 		if not header.is_empty():
 			_staff_send(header, "ward", {"at": at})
-	match str(effect.get("kind", "")):
+	match kind:
 		"barrage", "volley", "piercing_shot":
 			_fire_arrows(actor, runner, definition, cue, index, damage)
 		"backstab":
@@ -195,7 +201,7 @@ func _on_cue(id: String, cue: String, index: int, actor) -> void:
 ## The preflight for the one skill that moves the body: resolve the body behind
 ## which the dagger will land and keep it on the actor. An empty crosshair drops
 ## any target from a previous activation instead of blinking behind a corpse.
-func _on_activated(id: String, definition: Dictionary, actor) -> void:
+func _on_activated(id: String, definition: Dictionary, actor, runner) -> void:
 	if not _can_act(actor):
 		return
 	if actor.has_meta("backstab_target"):
@@ -203,16 +209,38 @@ func _on_activated(id: String, definition: Dictionary, actor) -> void:
 	var effect: Dictionary = definition.get("effect", {})
 	var kind := str(effect.get("kind", ""))
 	# Instant bows prepare on the first paid shaft, never on an empty quiver.
-	if AbilityRules.type_of(definition) != AbilityRules.TYPE_BOW:
+	if runner.layered:
+		var gather := _layer_gather(actor, definition, runner, runner.direction, actor.combat.aim_point)
+		var header := _staff_header(actor, id, true)
+		if not header.is_empty():
+			_staff_send(header, "gather", {"direction": runner.direction, "aim": actor.combat.aim_point})
+		if gather != null or not header.is_empty():
+			var retire := _end_gather.bind({"node": gather, "header": header})
+			runner.cue.connect(retire.unbind(3), CONNECT_ONE_SHOT)
+			runner.finished.connect(retire.unbind(1), CONNECT_ONE_SHOT)
+	elif AbilityRules.type_of(definition) != AbilityRules.TYPE_BOW:
 		if StaffInk.is_legacy_staff(id):
-			StaffInk.gather(actor.rig, actor.ability, definition, false)
+			StaffInk.gather(actor.rig, runner, definition, false)
 		elif not AbilitySignatures.LEGACY_ACTIONS.has(id):
-			ActionInk.prepare(_fx_parent(), actor.rig, id, actor.ability, actor.ability.direction)
+			ActionInk.prepare(_fx_parent(), actor.rig, id, runner, runner.direction)
 	if kind != "backstab":
 		return
 	var target := _backstab_target(actor)
 	if target != null:
 		actor.set_meta("backstab_target", target)
+
+
+func _layer_gather(actor, definition: Dictionary, runner, heading: Vector3, aim: Vector3) -> Node3D:
+	if StaffInk.is_legacy_staff(definition.id):
+		return StaffInk.gather(actor.rig, runner, definition, runner == null, false)
+	return ActionInk.layer_load(_fx_parent(), actor.rig, definition.id, heading, aim)
+
+
+func _end_gather(state: Dictionary) -> void:
+	if state.is_empty(): return
+	_retire_staff(state.node)
+	if not state.header.is_empty(): _staff_send(state.header, "end")
+	state.clear()
 
 
 ## Only a body that owns its own simulation and is still standing may put a
@@ -246,12 +274,11 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 		clampi(int(rig.bow_index), 0, Archer.BOW_DATA.size() - 1)]
 	var family := AbilityRules.type_of(definition)
 	var run = actor.get("roguelite")
-	var base_damage := damage
-	var speed := float(profile.speed) * float(effect.get("arrow_speed_scale", 1.0))
+	var base_damage: float = damage * runner.charge
+	var speed := float(profile.speed) * lerpf(0.45, 1.0, runner.charge) * float(effect.get("arrow_speed_scale", 1.0))
 	var pierce := int(effect.get("pierce", 0))
 	var shots := int(effect.get("shots", 1)) if kind == "volley" else 1
 	var split := 0
-	var extra := 0
 	var bounces := 0
 	var homing := 0.0
 	var spiral := false
@@ -264,13 +291,12 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 		bounces = int(plan.get("bounces", 0))
 		homing = float(plan.get("homing", 0.0))
 		split = int(run.ability_arrow_split(family)) if run.has_method("ability_arrow_split") else 0
-		extra = 1 if run.has_method("ability_extra_arrow") and run.ability_extra_arrow(family) else 0
 		spiral = run.has_method("ability_spiral") and run.ability_spiral(family)
-	var total := shots + split + extra + (1 if runner.take_recast() else 0)
+	var total := shots + split
 	# A skill may author a venom: the shaft is the dose, so every arrow this beat
 	# looses lays it on the body it opens. The run's own on-hit chain stays behind
 	# it - a poison is a second thing the hit does, never a replacement.
-	var poison_dps := float(effect.get("poison_dps", 0.0))
+	var poison_dps: float = float(effect.get("poison_dps", 0.0)) * runner.power * runner.charge
 	var poison_seconds := float(effect.get("poison_seconds", 0.0))
 	var on_hit: Callable = run.hit_hook() if run != null else Callable()
 	if poison_dps > 0.0 and poison_seconds > 0.0:
@@ -284,6 +310,8 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 		# no skill can spend the count past zero.
 		if not _take_arrow():
 			break
+		if shot == 0 and run != null:
+			run.roll_extra_arrow(family)
 		# A barrage spreads by beat, a volley by arrow in the same beat.
 		var pattern_index := index if kind == "barrage" else shot
 		var offsets: Vector2 = AbilityFx.shot_offsets(definition, pattern_index)
@@ -293,9 +321,8 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 				ActionInk.prepare(_fx_parent(), rig, str(definition.id), runner, base.normalized())
 			_present(actor, definition, cue, index, base.normalized(), aim)
 		var arrow_damage := base_damage
-		# Split Fletching pays 25% for the extra shafts; an extra arrow from
-		# Double Nock and a recast pay in full.
-		if shot >= shots and shot < shots + split:
+		# Split Fletching's static extra shafts keep their authored 25% damage.
+		if shot >= shots:
 			arrow_damage *= 0.25
 		var arrow := Arrow.new()
 		arrow.ability_id = str(definition.id)
@@ -360,33 +387,29 @@ func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void
 		pierce += int(plan.get("pierce", 0))
 		radius += float(plan.get("radius", 0.0))
 		bounces = int(plan.get("bounces", 0))
-	# A recast is one more orb down the same line. Copies are spawned before the
-	# loop so the runner's flag is consumed once.
-	var copies := 1 + (1 if runner.take_recast() else 0)
-	for _copy in copies:
-		var spell := SpellProjectile.new()
-		spell.performance_id = str(definition.id)
-		spell.kind = str(effect.get("projectile", "fireball"))
-		spell.hit_mask = TARGET_MASK
-		spell.shooter = actor
-		spell.authoritative_damage = true
-		spell.crit = bool(plan.get("crit", false))
-		spell.proc_coeff = float(plan.get("proc", 1.0))
-		spell.bounces = bounces
-		if run != null:
-			spell.bounce_scale = run.engine.hop_scale()
-			spell.on_hit = run.hit_hook()
-			if run.director != null:
-				spell.bounce_provider = Callable(run.director, "bounce_target")
-		add_child(spell)
-		spell.launch(ray.at, ray.direction, speed, spell_damage,
-			excluded, spell.hit_mask, true, rig.global_position,
-			radius, pierce)
-		spell.source_rig = rig
-		spell.set_meta("stagger", float(effect.get("stagger", 0.0)))
-		spell.detonated.connect(_on_spell_detonated.bind(spell, actor.combat))
-		_track(spell)
-		_wire_flight(spell, actor, false)
+	var spell := SpellProjectile.new()
+	spell.performance_id = str(definition.id)
+	spell.kind = str(effect.get("projectile", "fireball"))
+	spell.hit_mask = TARGET_MASK
+	spell.shooter = actor
+	spell.authoritative_damage = true
+	spell.crit = bool(plan.get("crit", false))
+	spell.proc_coeff = float(plan.get("proc", 1.0))
+	spell.bounces = bounces
+	if run != null:
+		spell.bounce_scale = run.engine.hop_scale()
+		spell.on_hit = run.hit_hook()
+		if run.director != null:
+			spell.bounce_provider = Callable(run.director, "bounce_target")
+	add_child(spell)
+	spell.launch(ray.at, ray.direction, speed, spell_damage,
+		excluded, spell.hit_mask, true, rig.global_position,
+		radius, pierce)
+	spell.source_rig = rig
+	spell.set_meta("stagger", float(effect.get("stagger", 0.0)))
+	spell.detonated.connect(_on_spell_detonated.bind(spell, actor.combat))
+	_track(spell)
+	_wire_flight(spell, actor, false)
 
 func _on_spell_detonated(centre: Vector3, _direction: Vector3, spell, combat_ref) -> void:
 	if not is_instance_valid(spell) or not is_instance_valid(combat_ref):
@@ -401,7 +424,7 @@ func _on_spell_detonated(centre: Vector3, _direction: Vector3, spell, combat_ref
 ## the live crosshair every frame, stops at terrain, and pays its damage on the
 ## authored tick until the cast's own clock runs out. The run's spell plan is
 ## rolled once here - one crit decision for the whole ray instead of a fresh one
-## per tick - and a recast stands a second ray down the same line.
+## per tick.
 func _open_beam(actor, runner, definition: Dictionary, damage: float) -> void:
 	var effect: Dictionary = definition.get("effect", {})
 	var rig = actor.rig
@@ -418,30 +441,29 @@ func _open_beam(actor, runner, definition: Dictionary, damage: float) -> void:
 		plan = run.spell_plan(dps, family)
 		dps = float(plan.get("damage", dps))
 		radius += float(plan.get("radius", 0.0))
-	var copies := 1 + (1 if runner.take_recast() else 0)
-	var life := maxf(float(definition.get("duration", 1.2)) - runner.elapsed, 0.05)
-	for _copy in copies:
-		var ray := FireRay.new()
-		ray.name = "FireRay"
-		add_child(ray)
-		ray.launch(actor, body_combat, rig, dps, life,
-			float(effect.get("tick_seconds", 0.2)),
-			float(effect.get("range", 16.0)), maxf(radius, 0.05),
-			float(effect.get("stagger", 0.0)))
-		if _copy == 0:
-			ActionInk.cancel_load(rig, str(definition.id))
-			ray.open_ink(ray.beam_origin, ray.beam_direction)
-		_track_beam(ray)
-		# A reset and second press of the same key need not leave a physics
-		# frame between the two. Retire this activation's ray on its own end.
-		runner.finished.connect(_on_beam_finished.bind(runner, ray), CONNECT_ONE_SHOT)
-		var header := _staff_header(actor, str(definition.id), true)
-		if not header.is_empty():
-			_staff_send(header, "beam", {"aim": body_combat.aim_point,
-				"life": life, "reach": ray.reach, "radius": ray.radius,
-				"opening": _copy == 0, "at": ray.beam_origin,
-				"direction": ray.beam_direction, "tick": _controller.sim_tick()})
-			ray.tree_exiting.connect(_on_beam_exit.bind(ray, header), CONNECT_ONE_SHOT)
+	var life := maxf((float(definition.duration) - float(runner.elapsed)) / float(runner.playback_rate), 0.05)
+	var ray := FireRay.new()
+	ray.name = "FireRay"
+	add_child(ray)
+	ray.ability_id = str(definition.id)
+	ray.set_hold_source(func() -> bool: return is_instance_valid(runner) and runner.active and _can_act(actor))
+	ray.launch(actor, body_combat, rig, dps * runner.playback_rate, life,
+		float(effect.get("tick_seconds", 0.2)) / runner.playback_rate,
+		float(effect.get("range", 16.0)), maxf(radius, 0.05),
+		float(effect.get("stagger", 0.0)))
+	ActionInk.cancel_load(rig, str(definition.id))
+	ray.open_ink(ray.beam_origin, ray.beam_direction)
+	_track_beam(ray)
+	# A reset and second press of the same key need not leave a physics
+	# frame between the two. Retire this activation's ray on its own end.
+	runner.finished.connect(_on_beam_finished.bind(runner, ray), CONNECT_ONE_SHOT)
+	var header := _staff_header(actor, str(definition.id), true)
+	if not header.is_empty():
+		_staff_send(header, "beam", {"aim": body_combat.aim_point,
+			"life": life, "reach": ray.reach, "radius": ray.radius,
+			"at": ray.beam_origin, "direction": ray.beam_direction,
+			"tick": _controller.sim_tick()})
+		ray.tree_exiting.connect(_on_beam_exit.bind(ray, header), CONNECT_ONE_SHOT)
 
 
 func _on_beam_finished(_id: String, runner, ray) -> void:
@@ -452,7 +474,7 @@ func _on_beam_exit(ray, header: Dictionary) -> void:
 	_staff_send(header, "end", {"interrupted": ray.interrupted})
 
 
-# --- performed signs (party, squad and hostile clones) --------------------
+# --- performed signs (players and hostile clones) ----------------------------
 
 func _present(actor, definition: Dictionary, cue: String, index: int,
 		heading: Vector3, aim: Vector3) -> void:
@@ -516,8 +538,8 @@ func _send_sign(actor, definition: Dictionary, cue: String, index: int,
 		if actor.has_meta(&"admin_practice"):
 			event["practice_epoch"] = director.practice.run_seed
 	else:
-		event["merc"] = _controller.merc_of(actor)
-		if int(event.merc) <= 0:
+		event["player_id"] = _controller.player_of(actor)
+		if int(event.player_id) <= 0:
 			return
 	if contact:
 		event["at"] = aim
@@ -631,7 +653,7 @@ func apply_sign(event: Dictionary) -> void:
 	if event.has("clone"):
 		actor = parent.get_node_or_null(NodePath(str(event.clone)))
 	elif is_instance_valid(_controller):
-		actor = _controller.body_of(int(event.merc))
+		actor = _controller.body_of(int(event.player_id))
 	var rig: Node3D = actor.rig if is_instance_valid(actor) else null
 	var id := str(event.id)
 	var cue := str(event.cue)
@@ -735,15 +757,15 @@ func _staff_director():
 func _staff_header(actor, id: String, travelling: bool = false, clone: bool = false) -> Dictionary:
 	if _staff_director() == null or not is_instance_valid(_controller):
 		return {}
-	# Negative caster keys are hostile clones, outside the party merc namespace.
-	var merc := -1 - int(actor.clone_id) if clone else int(_controller.merc_of(actor))
-	if not clone and merc <= 0:
+	# Hostile clone keys cannot collide with positive player record IDs.
+	var caster := -1 - int(actor.clone_id) if clone else int(_controller.player_of(actor))
+	if not clone and caster <= 0:
 		return {}
 	var seq := -int(actor.ability.activation_serial)
 	if travelling:
 		_next_staff_object += 1
 		seq = _next_staff_object
-	var header := {"t": "staff_fx", "merc": merc, "seq": seq, "id": id, "hostile": clone}
+	var header := {"t": "staff_fx", "player_id": caster, "seq": seq, "id": id, "hostile": clone}
 	if clone:
 		header["clone"] = str(actor.name)
 		if actor.has_meta(&"admin_practice"):
@@ -784,22 +806,25 @@ func apply_staff_fx(event: Dictionary) -> void:
 		return
 	# Practice clones can deliberately share a kit seed; their node names,
 	# not those seeds, identify the hands that opened the seals.
-	var key: Variant = ("%s/%d" % [event.clone, event.seq]) if training else Vector2i(int(event.merc), int(event.seq))
+	var key: Variant = ("%s/%d" % [event.clone, event.seq]) if training else Vector2i(int(event.player_id), int(event.seq))
 	var id := str(event.id)
 	var hostile := bool(event.get("hostile", false))
 	var node = _staff_mirrors.get(key)
 	match str(event.beat):
 		"ward":
 			Sounds.rite(id, "ward", event.at)
-		"release", "beam":
+		"release", "beam", "gather":
 			var actor = null
 			if event.has("clone"):
 				actor = parent.get_node_or_null(NodePath(str(event.clone)))
 			elif is_instance_valid(_controller):
-				actor = _controller.body_of(int(event.merc))
+				actor = _controller.body_of(int(event.player_id))
 			if not is_instance_valid(actor) or not is_instance_valid(actor.rig):
 				return
 			match str(event.beat):
+				"gather":
+					var gather := _layer_gather(actor, AbilityRules.by_id(id), null, event.direction, event.aim)
+					if gather != null: _remember_staff(key, gather)
 				"release":
 					if hostile:
 						EnemyAbilityVfx.note_receipt(actor.rig, id, int(event.get("tick", -1)))
@@ -807,16 +832,15 @@ func apply_staff_fx(event: Dictionary) -> void:
 					else:
 						AbilitySignatures.note_receipt(actor.rig, id, int(event.get("tick", -1)))
 						ActionInk.cancel_load(actor.rig, id)
-						StaffInk.cancel_gather(actor.rig)
 						StaffInk.release(parent, actor.rig, id, event.at, event.direction)
 				"beam":
 					var ray := FireRay.new()
+					ray.ability_id = id
 					(parent if training else self).add_child(ray)
 					ray.launch_mirror(actor, event.aim, event.life, event.reach, event.radius)
-					if bool(event.get("opening", false)):
-						AbilitySignatures.note_receipt(actor.rig, id, int(event.get("tick", -1)))
-						ActionInk.cancel_load(actor.rig, id)
-						ray.open_ink(event.at, event.direction)
+					AbilitySignatures.note_receipt(actor.rig, id, int(event.get("tick", -1)))
+					ActionInk.cancel_load(actor.rig, id)
+					ray.open_ink(event.at, event.direction)
 					_remember_staff(key, ray)
 		"flight":
 			var spell := SpellProjectile.new()
@@ -900,16 +924,9 @@ func _backstab(actor, runner, cue: String, index: int, damage: float) -> void:
 				* run.engine.melee_damage_multiplier()
 		# The paid stab is a direct dagger contact even though its special
 		# move bypasses the front guard. Slow Cut banks its usual wound.
-		var contact := damage
-		if run != null:
-			contact *= 1.0 - run.engine.stat("melee_delay_share")
-		var paid := BackstabAbility.strike(actor, target, contact, int(actor.slot))
+		var paid := BackstabAbility.strike(actor, target, damage, int(actor.slot))
 		if run != null and paid > 0.0:
-			run.melee_hit(target, "right", paid, false, float(actor.rig.melee_reach("right")) + run.melee_reach())
-		if is_instance_valid(target) and target.get("alive") != false and runner.take_recast():
-			var repeated := BackstabAbility.strike(actor, target, damage * 0.8, int(actor.slot))
-			if run != null and repeated > 0.0 and target.get("alive") == false:
-				run.proc_hit(target, true, repeated)
+			run.melee_hit(target, "right", paid, false, AbilityRules.Traits.Hit.MELEE)
 	if actor.has_meta("backstab_target"):
 		actor.remove_meta("backstab_target")
 
@@ -956,12 +973,7 @@ func _melee(actor, runner, definition: Dictionary, cue: String, index: int,
 	var event := AbilitySignatures.contact_event(id, index)
 	var contact := Callable() if event.is_empty() else _on_melee_contact.bind(actor, id, event, index)
 	runner.combat.ability_strike_cleave(radius, arc, strike_damage,
-		float(effect.get("stagger", 0.0)), ring, require_sight, victims, extra, contact)
-	# Echo Cast pays a second beat at the same reach, through a fresh victim set
-	# so the recast is a real second cut and not a no-op against the first one.
-	if runner.take_recast():
-		runner.combat.ability_strike_cleave(radius, arc, strike_damage * 0.8,
-			float(effect.get("stagger", 0.0)), ring, require_sight, {}, extra, contact)
+		float(effect.get("stagger", 0.0)), ring, require_sight, victims, extra, contact, runner.direction)
 
 func _on_melee_contact(at: Vector3, normal: Vector3, actor, id: String, cue: String, index: int) -> void:
 	if cue == "boss_contact":
@@ -1005,10 +1017,7 @@ func _melee_wave(actor, runner, definition: Dictionary, cue: String, index: int,
 			* run.engine.melee_damage_multiplier()
 		extra = run.ability_cleave(family)
 	runner.combat.ability_strike(radius, arc, strike_damage,
-		float(effect.get("stagger", 0.0)), false, true, {}, per_wave + extra)
-	if index == 0 and runner.take_recast():
-		runner.combat.ability_strike(radius, arc, strike_damage * 0.8,
-			float(effect.get("stagger", 0.0)), false, true, {}, per_wave + extra)
+		float(effect.get("stagger", 0.0)), false, true, {}, per_wave + extra, 0, Callable(), runner.direction)
 
 
 # --- the venom -------------------------------------------------------------

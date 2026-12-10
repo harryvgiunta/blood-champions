@@ -4,7 +4,6 @@ extends Node3D
 
 const State = preload("res://scripts/player_state.gd")
 const Registry = preload("res://scripts/roguelite/weapon_registry.gd")
-const Armor = preload("res://scripts/armor_data.gd")
 const Hall = preload("res://scripts/warband/armory_hall_art.gd")
 const Exhibits = preload("res://scripts/warband/armory_exhibits.gd")
 const Radiance = preload("res://scripts/world/item_radiance.gd")
@@ -17,7 +16,6 @@ const Geo = preload("res://scripts/geo.gd")
 const Tex = preload("res://scripts/world/texture_library.gd")
 const TYPE = preload("res://assets/ui/fonts/IMFellEnglish-Regular.ttf")
 const HALF := Vector2(19, 19)
-const LECTERN := Vector3(-6, 0, 14.35)
 const FRONT := Vector3(0, 0, 1.55)
 const FIRST_X := 2.75
 const PITCH_X := 1.92
@@ -34,9 +32,8 @@ const STARTER := "armory_starter:"
 const WARD_TINTS := [Color("699ff0"), Color("c484eb"), Color("49d3be"), Color("f29b72")]
 const ZONE_MELEE := "EDGE & HAFT"
 const ZONE_BOW := "BOWYER"
-const ZONE_GUARD := "SHIELD WALL"
-const ZONE_FOCUS := "FOCUS & FLAME"
-const ZONE_STORES := "FIELD STORES"
+const ZONE_STAFF := "STAVES"
+const ZONE_SHIELD := "SHIELDS"
 
 var town
 var starter_bay: StarterBay
@@ -44,8 +41,7 @@ var _ledger: RogueliteMeta
 var _field_bounds: Dictionary[String, AABB] = {}
 var _fields: Dictionary[String, MeshInstance3D] = {}
 var _shown_main := ""
-var _shown_shield := ""
-var _shown_choices := {}
+var _shown_starter := ""
 # Immutable service/slot plans by catalog item; never cache a visitor's access.
 var _rites_by_item := {}
 var _planned := false
@@ -58,7 +54,7 @@ var _rows: Array = []
 var _pitch_z := 0.0
 var _stock: Node3D
 var _unmounted: Array[String] = []
-static var _plinths: Dictionary[String, Mesh] = {} # three fixed styles
+static var _plinths: Dictionary[String, Mesh] = {}
 var _exhibit_palette := {}
 var _los: PhysicsRayQueryParameters3D
 var _focus: Node3D
@@ -90,57 +86,27 @@ func threshold_point() -> Vector3:
 
 
 func _row_of(id: String) -> Dictionary:
-	if State.ITEMS.has(id):
-		return State.ITEMS[id]
-	return Registry.get_weapon(id)
-
-
-func _zone(row: Dictionary) -> String:
-	var category := str(row.get("category", ""))
-	if category == "armor":
-		var set_id := int(row.get("set", -1))
-		if set_id >= 0 and set_id < Armor.SET_IDS.size():
-			return str(Armor.SET_IDS[set_id]).to_upper() + "  /  HARNESS"
-		return "WARDROBE"
-	match category:
-		"1h", "2h": return ZONE_MELEE
-		"bow", "ammo": return ZONE_BOW
-		"shield": return ZONE_GUARD
-		"staff", "focus": return ZONE_FOCUS
-	if row.get("slot") == Registry.RANGED:
-		return ZONE_BOW
-	if row.get("slot") == Registry.MELEE:
-		return ZONE_MELEE
-	return ZONE_STORES
+	return State.ITEMS[id]
 
 
 func _plan() -> void:
 	if _planned:
 		return
 	_planned = true
-	var ids := State.ITEMS.keys()
-	for id in Registry.all_ids():
-		if not State.ITEMS.has(id):
-			ids.append(id)
-	ids.sort()
-	var groups := {}
-	for id: String in ids:
-		var zone := _zone(_row_of(id))
-		if not groups.has(zone):
-			groups[zone] = []
+	var groups := {ZONE_MELEE: [], ZONE_BOW: [], ZONE_STAFF: [], ZONE_SHIELD: []}
+	for id in Registry.armory_ids():
+		if Registry.armory_slot(id) == "off":
+			groups[ZONE_SHIELD].append(id)
+			continue
+		var school := Registry.class_of(id)
+		var zone := ZONE_BOW if school == Registry.RANGED else (ZONE_STAFF if school == Registry.STAFF else ZONE_MELEE)
 		groups[zone].append(id)
 	var wings := [[], []]
-	var zones := groups.keys()
-	zones.sort()
-	for zone in zones:
+	for zone: String in groups:
 		var pieces: Array = groups[zone]
-		var harness := str(_row_of(str(pieces[0])).get("category", "")) == "armor"
-		if harness:
-			pieces.sort_custom(func(a, b): return Armor.SLOTS.find(_row_of(a).get("slot")) < Armor.SLOTS.find(_row_of(b).get("slot")))
-		var side := 1 if harness else -1
-		var wing: Array = wings[1 if harness else 0]
 		for first in range(0, pieces.size(), COLUMNS):
-			wing.append({"zone": zone, "side": side, "pieces": pieces.slice(first, first + COLUMNS)})
+			var side := -1 if wings[0].size() <= wings[1].size() else 1
+			wings[0 if side < 0 else 1].append({"zone": zone, "side": side, "pieces": pieces.slice(first, first + COLUMNS)})
 	var banks := maxi(wings[0].size(), wings[1].size())
 	_pitch_z = (FIRST_Z - LAST_Z) / maxi(1, banks - 1)
 	for wing: Array in wings:
@@ -159,8 +125,6 @@ func _plan() -> void:
 ## A world-space foot point, not the centre of a collision box. Asking a route
 ## question can plan the numbered bays but must never instantiate their art.
 func service_point(service: String) -> Vector3:
-	match service:
-		"armory_book": return to_global(LECTERN + FRONT)
 	if service.begins_with(STARTER):
 		var slot := _starter_slot(service)
 		if slot >= 0:
@@ -181,21 +145,16 @@ func service_at(point: Vector3, actor = null) -> String:
 	var feet := to_local(point)
 	if absf(feet.y) > FLOOR_SLOP or absf(feet.x) > HALF.x or absf(feet.z) > HALF.y:
 		return ""
-	if _near(feet, LECTERN + FRONT, FOOT_REACH):
-		return "armory_book"
 	# Only ask for a visitor's hands at the rites, never in the stock lookup
 	# (or on the far side of town). Default to this machine's seat, not its camera.
 	if absf(feet.z - (StarterBay.BAY_Z + FRONT.z)) <= FOOT_REACH:
 		if actor == null and town != null and town.controller != null:
-			actor = town.controller.active_body()
+			actor = town.controller.body_for_peer(town.controller.local_peer_id)
 		if _can_study(actor):
-			for shield: bool in [false, true]:
-				var id := _study_item(actor, shield)
-				if id.is_empty():
-					continue
-				for row in _rite_plan(id):
-					if _near(feet, StarterBay.base(row.slot) + FRONT, FOOT_REACH):
-						return row.service
+			var item_id := _study_item(actor)
+			for row in _rite_plan(item_id):
+				if _near(feet, StarterBay.base(row.slot) + FRONT, FOOT_REACH):
+					return row.service
 	_plan()
 	var col := roundi((absf(feet.x) - FIRST_X) / PITCH_X)
 	if col < 0 or col >= COLUMNS:
@@ -223,7 +182,6 @@ func _build_fixtures() -> void:
 	slab.size = Vector3(1.65, TOP, 1.20)
 	for row: Dictionary in _rows:
 		_build_row(row, solids, slab)
-	_build_book(solids, slab)
 	starter_bay = StarterBay.new()
 	starter_bay.name = "StarterRites"
 	add_child(starter_bay)
@@ -252,9 +210,7 @@ func _build_fixtures() -> void:
 
 
 func _build_row(row: Dictionary, solids: StaticBody3D, slab: Shape3D) -> void:
-	var style := "harness" if row.side > 0 else "arms"
-	if row.zone in [ZONE_FOCUS, ZONE_STORES]:
-		style = "reliquary"
+	var style := "reliquary" if row.zone == ZONE_STAFF else "arms"
 	var bench := Node3D.new()
 	bench.name = str(row.zone).validate_node_name() + "_" + str(_rows.find(row))
 	_stock.add_child(bench)
@@ -283,9 +239,7 @@ func _build_row(row: Dictionary, solids: StaticBody3D, slab: Shape3D) -> void:
 	var title := _letter(bench, str(row.zone), Vector3(row.side * 6.3, .023, row.z + 2.48), .0040)
 	title.rotation.x = -PI / 2.0
 
-
-## The expensive part is the specimen (a baked hand model or imported goods),
-## not the shared plinth. Keep gameplay ready even when the host is elsewhere.
+## The expensive part is the baked weapon model, not its plinth.
 func _mount(service: String) -> void:
 	var stand: Node3D = _stands[service]
 	var specimen := Exhibits.build(service.trim_prefix(ITEM))
@@ -295,7 +249,7 @@ func _mount(service: String) -> void:
 	specimen.position = Vector3.UP * TOP
 	stand.add_child(specimen)
 	var id := service.trim_prefix(ITEM)
-	if Registry.has(id) and not Registry.is_default(id):
+	if not Registry.is_default(id):
 		# Bounds are measured in the exhibit root's space. The field belongs to
 		# the stand, as a sibling, leaving the entire baked hierarchy untouched.
 		_field_bounds[id] = specimen.transform * (specimen.get_meta("display_bounds") as AABB)
@@ -356,19 +310,13 @@ func _plinth(style: String) -> Mesh:
 	var steel := Geo.material(Color("474747"), .58, .56)
 	var brass := Geo.material(Color("a7804f"), .64, .51)
 	var trim := steel if style == "arms" else brass
-	# Low heel, recessed body, capped lip. Reliquaries rise from a faceted
-	# baluster; harness forms sit over open trestles; steel has a stone pier.
+	# A staff uses a faceted baluster; steel stands on a stone pier.
 	Geo.box(model, Vector3(1.57,.13,1.10), Vector3(0,.065,0), stone)
 	match style:
 		"reliquary":
 			var stem := Geo.cylinder(model,.39,.25,.47,Vector3(0,.37,0),oak,8)
 			stem.scale.x = 1.4
 			Geo.cylinder(model,.43,.39,.07,Vector3(0,.18,0),brass,8)
-		"harness":
-			for side in [-1, 1]:
-				var leg := Geo.box(model, Vector3(.23,.55,.86), Vector3(side*.51,.37,0), oak)
-				leg.rotation.z = side * .13
-			Geo.box(model, Vector3(1.2,.09,.17),Vector3(0,.30,0),steel)
 		_:
 			Geo.box(model,Vector3(1.31,.47,.88),Vector3(0,.365,0),stone)
 			Geo.box(model,Vector3(1.34,.065,.91),Vector3(0,.235,0),steel)
@@ -380,29 +328,6 @@ func _plinth(style: String) -> Mesh:
 	return skin
 
 
-func _build_book(solids: StaticBody3D, slab: Shape3D) -> void:
-	var desk := Node3D.new()
-	desk.name = "AbilityLectern"
-	desk.position = LECTERN
-	add_child(desk)
-	Geo.mesh_node(desk, _plinth("reliquary"), null)
-	_block(solids, slab, LECTERN)
-	var binding := Geo.material(Color("69392b"), .04, .82)
-	var paper := Geo.material(Color("d4b68b"), .01, .88)
-	var volume := Node3D.new()
-	volume.name = "OpenVolume"
-	desk.add_child(volume)
-	for side in [-1, 1]:
-		var leaf := Node3D.new()
-		leaf.position = Vector3(side*.23, TOP+.12, .02)
-		leaf.rotation.z = side*.14
-		volume.add_child(leaf)
-		Geo.box(leaf, Vector3(.48,.06,.69),Vector3.ZERO,binding)
-		Geo.box(leaf, Vector3(.44,.065,.64),Vector3(0,.061,0),paper)
-		for k in 5:
-			Geo.box(leaf,Vector3(.31 if k < 4 else .19,.001,.009),Vector3(0,.095,-.20 + k*.065),binding)
-	Geo.bake_parts(volume)
-	_letter(desk, "The Ability Book", Vector3(0,.50,.615),.0023)
 
 
 func _block(solids: StaticBody3D, shape: Shape3D, at: Vector3) -> void:
@@ -431,34 +356,23 @@ func _letter(parent: Node3D, text: String, at: Vector3, size_m: float) -> Label3
 
 func _controlled(actor) -> bool:
 	return is_instance_valid(actor) and actor is WarbandBody and actor.alive and actor.health > 0.0 and not actor.downed and actor.peer_id > 0 \
-		and town.controller != null and town.controller.active_body(actor.peer_id) == actor
+		and town.controller != null and town.controller.body_for_peer(actor.peer_id) == actor
 
 
 func _local(actor) -> bool:
-	return town.controller != null and town.controller.active_body() == actor
+	return town.controller != null and town.controller.body_for_peer(town.controller.local_peer_id) == actor
 
 
-## The gallery has one local display but a host may be validating a different
-## soul at precisely the same lectern. None of these queries redraws it.
+## The host can validate a remote visitor without changing the local display.
 func _can_study(actor) -> bool:
 	return _controlled(actor) and is_instance_valid(actor.rig) \
 		and (_local(actor) or (actor.authoritative and not town.warband.lent)) \
 		and not (town.host != null and town.host.roguelite != null and town.host.roguelite.is_running())
 
 
-func _study_item(actor, shield: bool) -> String:
-	var rig = actor.rig
-	var id := str(rig.held_off_id if shield else rig.held_main_id)
-	var item: Dictionary = State.ITEMS.get(id, {})
-	var family := Rules.starter_family_for_item(item)
-	if family.is_empty() or (family == Rules.TYPE_SHIELD) != shield \
-			or rig.starter_item_for_family(family).is_empty():
-		return ""
-	if not shield and not Registry.has(id):
-		return ""
-	# Shields are ordinary gear unless the registry itself lists them. A
-	# remote request has already been gated by the visitor's personal ledger.
-	if _local(actor) and Registry.has(id) and not _ledger.is_unlocked(id):
+func _study_item(actor) -> String:
+	var id := str(actor.rig.held_main_id)
+	if not Registry.has(id) or (_local(actor) and not _ledger.is_unlocked(id)):
 		return ""
 	return id
 
@@ -470,16 +384,14 @@ func _rite_plan(id: String) -> Array[Dictionary]:
 		return _rites_by_item[id]
 	var plan: Array[Dictionary] = []
 	var item: Dictionary = State.ITEMS.get(id, {})
-	var shield := Rules.starter_family_for_item(item) == Rules.TYPE_SHIELD
-	if not shield and not Registry.has(id):
+	if not Registry.has(id):
 		return plan
 	var options := Rules.starter_options_for_item(item)
-	for index in options.size():
-		var slot := StarterBay.slot_for(shield, index)
-		if slot >= 0:
-			var ability: String = options[index]
-			plan.append({"weapon": id, "ability": ability, "slot": slot,
-				"service": STARTER + id + ":" + ability})
+	for index in mini(options.size(), StarterBay.PLACES.size()):
+		var ability: String = options[index]
+		var slot := index
+		plan.append({"weapon": id, "ability": ability, "slot": slot,
+			"service": STARTER + id + ":" + ability})
 	_rites_by_item[id] = plan
 	return plan
 
@@ -499,46 +411,35 @@ func _starter_slot(service: String) -> int:
 func starter_rows(actor) -> Array[Dictionary]:
 	if not _can_study(actor):
 		return []
-	return _starter_rows(_study_item(actor, false), _study_item(actor, true), actor.rig.starter_choices)
+	return _starter_rows(_study_item(actor), Rules.primary_starter(actor.rig))
 
 
-func _starter_rows(main: String, shield: String, choices: Dictionary) -> Array[Dictionary]:
+func _starter_rows(main: String, primary: String) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
-	for id: String in [main, shield]:
-		if id.is_empty():
-			continue
-		var item: Dictionary = State.ITEMS[id]
-		var plan := _rite_plan(id)
-		if plan.is_empty():
-			continue
-		var pick: Variant = choices.get(Rules.starter_family_for_item(item))
-		var chosen: String = pick if pick is String and Rules.is_valid_item_starter(item, pick) else plan[0].ability
-		for place in plan:
-			var row := place.duplicate()
-			row["selected"] = row.ability == chosen
-			rows.append(row)
+	for place in _rite_plan(main):
+		var row := place.duplicate()
+		row["selected"] = row.ability == primary
+		rows.append(row)
 	return rows
 
 
 func _refresh_bay() -> void:
-	var actor = town.controller.active_body() if town.controller != null else null
+	var actor = town.controller.body_for_peer(town.controller.local_peer_id) if town.controller != null else null
 	var studying := is_instance_valid(actor) and contains(actor.global_position) and _can_study(actor)
-	var main := _study_item(actor, false) if studying else ""
-	var shield := _study_item(actor, true) if studying else ""
-	var choices: Dictionary = actor.rig.starter_choices if studying else {}
-	if _shown_main == main and _shown_shield == shield and _shown_choices == choices:
+	var main := _study_item(actor) if studying else ""
+	var chosen := Rules.primary_starter(actor.rig) if not main.is_empty() else ""
+	if _shown_main == main and _shown_starter == chosen:
 		return
 	_shown_main = main
-	_shown_shield = shield
-	_shown_choices = choices.duplicate()
-	starter_bay.show_rows(_starter_rows(main, shield, choices))
+	_shown_starter = chosen
+	starter_bay.show_rows(_starter_rows(main, chosen))
 
 
 func choose_starter(actor, service: String) -> Dictionary:
 	if not service.begins_with(STARTER) or not can_use(actor, service) or not actor.authoritative or town.warband.lent:
 		return {"ok": false, "message": "Approach a matching Starter Rite in your living body."}
 	var words := service.split(":")
-	var result: Dictionary = town.warband.choose_starter(town.controller.merc_of(actor), words[1], words[2])
+	var result: Dictionary = town.warband.choose_starter(town.controller.player_of(actor), words[1], words[2])
 	if _local(actor) and result.get("ok", false):
 		_refresh_bay()
 	return result
@@ -568,19 +469,20 @@ func prompt_line(actor) -> String:
 		return ""
 	var service := service_at(actor.global_position, actor)
 	_focus_on(service)
-	match service:
-		"armory_book": return "G — Read the Ability Book"
 	if service.begins_with(STARTER):
 		var words := service.split(":")
-		return "G — Choose %s for %s · Free Starter Rite" % [Rules.by_id(words[2]).name, State.ITEMS[words[1]].name]
+		var item: Dictionary = State.ITEMS[words[1]]
+		return "G - Primary starter: %s for %s" % [Rules.by_id(words[2]).name, item.name]
 	if not service.begins_with(ITEM):
 		return ""
 	var now := Time.get_ticks_msec()
 	if now >= _next_read or _last_reader != actor.get_instance_id():
 		var id := service.trim_prefix(ITEM)
 		_caption = Quartermaster.caption(town, actor, id)
-		if Registry.has(id) and _row_of(id).get("category") != "1h":
-			_caption += " · Visit Starter Rites at the back of the hall for a free lesson."
+		if Registry.has(id):
+			_caption += " · Main-hand lesson at Starter Rites."
+		else:
+			_caption += " · Guard to block incoming shots."
 		_last_reader = actor.get_instance_id()
 		_next_read = now + 175
 	return _caption
@@ -605,7 +507,7 @@ func _focus_on(service: String) -> void:
 		_focus_detail.text = str(row.get("summary", ""))
 
 
-func use(actor, service: String, offhand: bool = false) -> bool:
+func use(actor, service: String, off_hand: bool = false) -> bool:
 	if not can_use(actor, service) or not _local(actor):
 		return false
 	# A swap between reading a prompt and pressing G must not silently take
@@ -614,8 +516,8 @@ func use(actor, service: String, offhand: bool = false) -> bool:
 			and _near(to_local(actor.global_position), _focused_rite_foot, FOOT_REACH):
 		return false
 	_next_read = 0
-	var slot := ""
-	if offhand and service.begins_with(ITEM) and _row_of(service.trim_prefix(ITEM)).get("category") == "1h":
+	var slot := "main" if service.begins_with(STARTER) else Registry.armory_slot(service.trim_prefix(ITEM))
+	if off_hand and service.begins_with(ITEM):
 		slot = "off"
 	if town.host != null and town.host.flow != null:
 		var session = town.host.flow.session
@@ -623,10 +525,6 @@ func use(actor, service: String, offhand: bool = false) -> bool:
 			return session.armory_use(actor, service, slot)
 	if not actor.authoritative:
 		return false
-	match service:
-		"armory_book":
-			town._open_forge("abilities")
-			return true
 	if service.begins_with(STARTER):
 		var result := choose_starter(actor, service)
 		if town.hud != null:
@@ -656,7 +554,7 @@ func _process(_delta: float) -> void:
 	if gap.is_zero_approx() or starter_bay.visible:
 		_refresh_bay()
 	if not _focused.is_empty():
-		var rider = town.controller.active_body() if town.controller != null else null
+		var rider = town.controller.body_for_peer(town.controller.local_peer_id) if town.controller != null else null
 		if not is_instance_valid(rider):
 			_focus_on("")
 		elif _focused.begins_with(STARTER):

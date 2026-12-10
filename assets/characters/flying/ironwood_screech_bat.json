@@ -1,0 +1,279 @@
+{
+  "asset": "ironwood_screech_bat.glb",
+  "mob": "screech_bat",
+  "display": "Screech Bat",
+  "skeleton": "ScreechBatArmature/Skeleton3D",
+  "bone_count": 25,
+  "bone_names": [
+    "root",
+    "pelvis",
+    "spine",
+    "head",
+    "jaw",
+    "ear_l",
+    "ear_r",
+    "wing_arm_l",
+    "wing_hand_l",
+    "finger_0_l",
+    "finger_1_l",
+    "finger_2_l",
+    "finger_3_l",
+    "thumb_l",
+    "wing_arm_r",
+    "wing_hand_r",
+    "finger_0_r",
+    "finger_1_r",
+    "finger_2_r",
+    "finger_3_r",
+    "thumb_r",
+    "leg_l",
+    "foot_l",
+    "leg_r",
+    "foot_r"
+  ],
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "authoring_forward": [
+    0,
+    1,
+    0
+  ],
+  "authoring_up": [
+    0,
+    0,
+    1
+  ],
+  "rest_bounds_min": [
+    -1.4615793228149414,
+    0.01440286636352539,
+    -0.3164999186992645
+  ],
+  "rest_bounds_max": [
+    1.4615793228149414,
+    1.1309459209442139,
+    0.15242856740951538
+  ],
+  "animated_bounds_m": {
+    "min": [
+      -1.4965790510177612,
+      -0.31098467111587524,
+      -0.5484721660614014
+    ],
+    "max": [
+      1.4946048259735107,
+      1.7767372131347656,
+      0.8603784441947937
+    ]
+  },
+  "end_death_bounds_m": {
+    "min": [
+      -0.7670238018035889,
+      0.014999985694885254,
+      -0.26928722858428955
+    ],
+    "max": [
+      0.7646336555480957,
+      0.5150384306907654,
+      0.82729172706604
+    ]
+  },
+  "death_ground_clearance_m": 0.014999985694885254,
+  "rest_head_position": [
+    0,
+    0.68,
+    -0.07
+  ],
+  "mesh_triangles": 19876,
+  "mesh_vertices": 16461,
+  "mesh_count": 1,
+  "surface_count": 7,
+  "max_skin_influences": 4,
+  "materials": [
+    "Flying_Fur",
+    "Flying_Mouth",
+    "Flying_Leather",
+    "Flying_Membrane",
+    "Flying_Rune",
+    "Flying_Ivory",
+    "Flying_Vein"
+  ],
+  "embedded_images": 23,
+  "material_maps": [
+    {
+      "name": "Flying_Fur",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 1
+      },
+      "metallic_roughness": {
+        "index": 2
+      },
+      "normal": {
+        "index": 0
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Mouth",
+      "atlas_size": 256,
+      "base_color": {
+        "index": 4
+      },
+      "metallic_roughness": {
+        "index": 5
+      },
+      "normal": {
+        "index": 3
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Leather",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 7
+      },
+      "metallic_roughness": {
+        "index": 8
+      },
+      "normal": {
+        "index": 6
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Membrane",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 10
+      },
+      "metallic_roughness": {
+        "index": 11
+      },
+      "normal": {
+        "index": 9
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Rune",
+      "atlas_size": 256,
+      "base_color": {
+        "index": 14
+      },
+      "metallic_roughness": {
+        "index": 15
+      },
+      "normal": {
+        "index": 13
+      },
+      "emission": {
+        "index": 12
+      },
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Ivory",
+      "atlas_size": 512,
+      "base_color": {
+        "index": 17
+      },
+      "metallic_roughness": {
+        "index": 18
+      },
+      "normal": {
+        "index": 16
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "Flying_Vein",
+      "atlas_size": 512,
+      "base_color": {
+        "index": 21
+      },
+      "metallic_roughness": {
+        "index": 22
+      },
+      "normal": {
+        "index": 20
+      },
+      "emission": {
+        "index": 19
+      },
+      "double_sided": true
+    }
+  ],
+  "texture_convention": "Embedded PNG; pigment sRGB, OpenGL tangent normal and roughness linear; 12-pixel dilated islands; no baked lighting or AO.",
+  "uv_map": "UVMap",
+  "animations": {
+    "ScreechBat_Idle": 1.6,
+    "ScreechBat_Walk": 1,
+    "ScreechBat_Run": 0.6,
+    "ScreechBat_Attack": 1.2,
+    "ScreechBat_Hit": 0.35,
+    "ScreechBat_Death": 1.4,
+    "ScreechBat_Spray": 0.6
+  },
+  "clips": {
+    "idle": {
+      "name": "ScreechBat_Idle",
+      "duration": 1.6,
+      "loop": true
+    },
+    "walk": {
+      "name": "ScreechBat_Walk",
+      "duration": 1,
+      "loop": true
+    },
+    "run": {
+      "name": "ScreechBat_Run",
+      "duration": 0.6,
+      "loop": true
+    },
+    "attack": {
+      "name": "ScreechBat_Attack",
+      "duration": 1.2,
+      "loop": false,
+      "impact": 0.5,
+      "release": 0.5
+    },
+    "hit": {
+      "name": "ScreechBat_Hit",
+      "duration": 0.35,
+      "loop": false
+    },
+    "death": {
+      "name": "ScreechBat_Death",
+      "duration": 1.4,
+      "loop": false
+    },
+    "spray": {
+      "name": "ScreechBat_Spray",
+      "duration": 0.6,
+      "loop": true
+    }
+  },
+  "authoring_fps": 60,
+  "root_translation_drift": 0.0,
+  "flight": "Walk/Run are slow/fast in-place flight. Physics owns altitude; no root translation. Boss shares this mesh with visual-only scale and explicit collision resizing.",
+  "source": "Original geometry, procedural pigment and authored skeletal motion. No third-party assets or redistributed reference images. Shared atlas machinery: tools/prepare_forest_mobs.py.",
+  "license": "CC-BY-NC-SA-4.0",
+  "authoring_tool": "5.1.2",
+  "seed": 20261210,
+  "reproducer": "python tools/build_flying_mobs.py screech_bat"
+}

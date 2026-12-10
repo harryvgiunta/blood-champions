@@ -1,10 +1,10 @@
 extends SceneTree
-## Consumer test: spend the equipped key, step the two real clocks, and read the
-## final skeleton and held prop. No clip seeks, recipe reads, or simulated hits.
+## Start a real weapon proc and sample the two clocks, skeleton and held prop.
 const Body = preload("res://scripts/warband/warband_body.gd")
 const Archer = preload("res://scripts/archer.gd")
 const Looks = preload("res://scripts/warband/warband_looks.gd")
 const State = preload("res://scripts/player_state.gd")
+const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
 const START := Vector3(7, 0, -4)
 const DT := 0.01
 
@@ -43,13 +43,12 @@ func _start(id: String, item: String, choices: Dictionary, recruit: int, walking
 	peer.appearance = body.appearance
 	peer.transform = rig.global_transform
 	root.add_child(peer)
-	var kit := State.build_loadout(item, "", {"chest": 0, "legs": 0, "feet": 0}, {}, true)
+	var kit := State.build_loadout(item, "", {"chest": 0, "legs": 0, "feet": 0})
 	kit["starter_choices"] = choices
 	for actor: Archer in [rig, peer]:
 		actor.set_physics_process(false)
 		actor.set_ground_sampler(func(_p: Vector3) -> float: return START.y)
 		actor.apply_loadout(kit)
-		actor.set_ability_loadout([id] if id == "dash" else [])
 		actor.set_cover(false, Vector3.ZERO, 1.0 if walking else 0.0, false, Vector3.ZERO)
 		actor.set_locomotion(Vector3.FORWARD * (1.7 if walking else 0.0), true, Vector3.FORWARD)
 		actor.advance_animation(0.35)
@@ -62,16 +61,18 @@ func _start(id: String, item: String, choices: Dictionary, recruit: int, walking
 	body.ability.cue.connect(func(skill: String, cue: String, _index: int):
 		if skill == id and cue in ["shot", "arc"]:
 			beats.append(body.ability.elapsed))
-	var stamina := body.stamina
-	var result := body.try_ability(0)
-	var ok: bool = result.ok and body.ability.active_id == id and body.stamina < stamina
-	check(ok, "%s: equipped slot 0 must start and pay for the intended action (%s)" % [id, result])
+	var ok := ProcFixture.prepare(body, item, id)
+	if ok:
+		ok = ProcFixture.loose(body) if rig.weapon == "bow" else body.combat.begin_melee("right", "diagonal_right")
+	ok = ok and body.ability.active_id == id
+	check(ok, "%s: attack performs the intended action" % id)
 	return ok
 
 func _step() -> void:
-	peer.advance_animation(DT) # Normal playout, including before the late first ability packet.
-	rig.advance_animation(DT)
-	body.ability.advance(DT)
+	var step: float = DT / body.ability.playback_rate
+	peer.advance_animation(step)
+	rig.advance_animation(step)
+	body.ability.advance(step)
 
 func _end() -> void:
 	soles.clear()

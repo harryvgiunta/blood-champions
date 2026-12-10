@@ -1,6 +1,6 @@
 extends SceneTree
-## Wheel-down and skill activations are separate inputs even when they borrow
-## the same clip. Exercise their own clocks, including the blend back to carry.
+## Sample the weapon and helmet through overhead cuts and authored proc clips,
+## including the blend back to carry.
 const Archer = preload("res://scripts/archer.gd")
 const State = preload("res://scripts/player_state.gd")
 const Armor = preload("res://scripts/armor_data.gd")
@@ -12,7 +12,7 @@ const Body = preload("res://scripts/warband/warband_body.gd")
 const Controller = preload("res://scripts/warband/possession_controller.gd")
 const Eye = preload("res://scripts/warband/possession_camera.gd")
 const ITEMS := ["sword_short","sword_arming","sword_great","club_makeshift","branch_heavy",
-	"axe_makeshift","javelin_iron","dagger_iron","staff_fire"]
+	"axe_makeshift","javelin_iron","dagger_iron"]
 const SKILLS := {
 	"sword_great": ["meridian_fall","heavy_swing","ground_breaker","executioner","fault_stamp"],
 	"branch_heavy": ["cairn_choir","heavy_swing","ground_breaker"],
@@ -31,10 +31,9 @@ const FIELD := {
 	"short-forehand": {"item":"sword_short", "action":"diagonal_right", "head":"naked", "move":true},
 	"great-off-shoulder": {"item":"sword_great", "action":"diagonal_left", "head":"plate"},
 	"roll-chop": {"item":"hatchet_makeshift", "action":"overhead", "head":"plate"},
-	"dual-chop": {"item":"sword_short", "off":"sword_arming", "action":"overhead", "head":"plate"},
 	"guard-release": {"item":"sword_arming", "action":"overhead", "head":"plate"},
 	"cloth-chop": {"item":"sword_great", "action":"overhead", "head":"cloth", "move":true},
-	"cloth-staff": {"item":"staff_fire", "action":"overhead", "head":"cloth", "move":true},
+	"cloth-staff": {"item":"staff_fire", "action":"fireball", "head":"cloth", "move":true},
 	"cloth-javelin": {"item":"javelin_iron", "action":"overhead", "head":"cloth"},
 }
 var field_id := ""
@@ -62,7 +61,7 @@ func run() -> void:
 	proof_dir = OS.get_environment("IRONWOOD_OVERHEAD_PROOF")
 	if not selected.is_empty() and (not FIELD.has(selected) or (not filter_item.is_empty() and FIELD[selected].item != filter_item)):
 		_fail("Unknown or incompatible IRONWOOD_OVERHEAD_CASE: "+selected)
-	elif not filter_item.is_empty() and filter_item not in ITEMS and filter_item != "hatchet_makeshift":
+	elif not filter_item.is_empty() and filter_item not in ITEMS and filter_item not in ["hatchet_makeshift","staff_fire"]:
 		_fail("Unknown IRONWOOD_OVERHEAD_ITEM: "+filter_item)
 	elif not proof_dir.is_empty():
 		proof_dir = ProjectSettings.globalize_path(proof_dir)
@@ -86,7 +85,7 @@ func run() -> void:
 				break
 			if not filter_item.is_empty() and item != filter_item:
 				continue
-			# Both mercenary height limits and both imported silhouettes per weapon.
+			# Both character height limits and both imported silhouettes per weapon.
 			await _case(item,"overhead",Looks.HEIGHT_MIN,false,false)
 			await _case(item,"overhead",Looks.HEIGHT_MAX,true,false)
 			# Break the scale/helmet pairing on the long guard and on a moving
@@ -155,6 +154,9 @@ func _mouse(button: MouseButton, pressed := true) -> void:
 	event.pressed = pressed
 	if pressed:
 		controller._mouse_press(event)
+		if button == MOUSE_BUTTON_LEFT:
+			event.pressed = false
+			controller._mouse_release(event)
 	else:
 		controller._mouse_release(event)
 
@@ -164,11 +166,12 @@ func _field_fixture() -> Archer:
 	body.authoritative = true
 	body.is_local = true
 	world.add_child(body)
+	body.ability.roll_sample = func(): return 1.0
 	var rig: Archer = body.rig
 	rig.set_process(false)
 	rig.set_physics_process(false)
 	var kit := {"head":Armor.SET_IDS.find(field.head),"feet":0,"chest":0,"hands":1,"legs":0}
-	rig.apply_loadout(State.build_loadout(field.item,field.get("off",""),kit))
+	rig.apply_loadout(State.build_loadout(field.item,"",kit))
 	controller = Controller.new()
 	body.add_child(controller)
 	controller.set_physics_process(false)
@@ -233,12 +236,6 @@ func _field_press(rig: Archer, action: String) -> bool:
 			await _advance(rig,tick,false)
 		if not body.roll.active or rig._roll_progress <= 0.0:
 			return false
-	elif field_id == "dual-chop":
-		_mouse(MOUSE_BUTTON_LEFT)
-		for tick in range(1,13):
-			await _advance(rig,tick,false)
-		if not rig.has_melee("left") or rig.melee_variant("left") != "diagonal_left":
-			return false
 	elif field_id == "guard-release":
 		if not body.combat.blocking:
 			return false
@@ -248,14 +245,19 @@ func _field_press(rig: Archer, action: String) -> bool:
 	if action != "overhead":
 		controller.camera_rig.rotate_view(-1.25,0.0)
 	_mouse(MOUSE_BUTTON_WHEEL_DOWN if action == "overhead" else MOUSE_BUTTON_LEFT)
+	if rig.staff_active:
+		return body.ability.active_id == action and rig.is_spell_pose() and not rig.is_melee()
 	return rig.has_melee("right") and rig.melee_variant("right") == action \
-		and (field_id != "roll-chop" or body.roll.active) \
-		and (field_id != "dual-chop" or rig.has_melee("left"))
+		and (field_id != "roll-chop" or body.roll.active)
 
 func _start(rig: Archer, action: String) -> Dictionary:
 	if not field.is_empty():
 		if not await _field_press(rig,action):
 			return {}
+		if rig.staff_active:
+			var cues: Array = body.ability.active_definition.cues
+			var rate: float = body.ability.playback_rate
+			return {"duration": body.ability.duration/rate,"window":Vector2(cues[0].at,cues[-1].at)/rate,"skill":true}
 		return {"duration":rig.melee_seconds("right"),"window":rig._melee_window("right"),"skill":false}
 	if action in ["overhead","hewing_cut"]:
 		if not rig.begin_melee("right",action):
@@ -281,8 +283,6 @@ func _phase(t: float, clock: Dictionary) -> String:
 		return "cue" if t <= w.y+0.5*STEP else "post_cue"
 	return "windup" if t < w.x else ("live" if t <= w.y else "return")
 
-# One independent minimum and witness per drawn piece. A right-hand minimum
-# must never prune the left blade before its own worst frame is recorded.
 class Blade:
 	var hand: String
 	var model: MeshInstance3D
@@ -302,7 +302,7 @@ func _case(item: String, action: String, height: float, helmet: bool, moving: bo
 	var rig := await _fixture(item,height,helmet,moving)
 	var part_name := HELM if helmet else BARE
 	if not field.is_empty():
-		nameplate = "%s %s%s/%s %.2fx %s" % [field_id,item,"+"+str(field.off) if field.has("off") else "",action,height,field.head]
+		nameplate = "%s %s/%s %.2fx %s" % [field_id,item,action,height,field.head]
 		part_name = {"plate":HELM,"cloth":"Armor_Cloth_Head","naked":str(rig.appearance.face_name)+"_Skin"}[field.head]
 	var head := Head.new()
 	var piece := rig.find_child(part_name,true,false) as MeshInstance3D
@@ -311,30 +311,26 @@ func _case(item: String, action: String, height: float, helmet: bool, moving: bo
 		_fail(nameplate+": missing visible "+part_name+" or expected input/attack clock")
 		_dispose(rig)
 		return {}
-	var blades: Array[Blade] = []
-	for hand: String in (["right","left"] if field.has("off") else ["right"]):
-		var blade := Blade.new()
-		blade.hand = hand
-		blade.model = _model(rig,hand)
-		if not blade.faces.bind(blade.model) or (not blades.is_empty() and blades[0].model == blade.model):
-			_fail(nameplate+": missing distinct visible weapon in "+hand)
-			_dispose(rig)
-			return {}
-		blade.box = blade.model.mesh.get_aabb()
-		blade.start = rig.global_transform.affine_inverse()*blade.model.global_transform
-		blades.append(blade)
+	var blade := Blade.new()
+	blade.hand = "right"
+	blade.model = _model(rig,blade.hand)
+	if not blade.faces.bind(blade.model):
+		_fail(nameplate+": missing main-hand weapon mesh")
+		_dispose(rig)
+		return {}
+	blade.box = blade.model.mesh.get_aabb()
+	blade.start = rig.global_transform.affine_inverse()*blade.model.global_transform
 	var ticks := ceili((float(clock.duration)+TAIL)/STEP)
 	for tick in ticks+1:
 		if tick > 0:
 			await _advance(rig,tick)
-		if body != null and tick*STEP < float(clock.duration)-STEP and not rig.has_melee("right"):
+		var clock_step := 2.0*STEP if clock.skill else STEP
+		if body != null and tick*STEP < float(clock.duration)-clock_step and not (rig.is_spell_pose() if clock.skill else rig.has_melee("right")):
 			_fail(nameplate+": right-hand action ended early at tick "+str(tick))
 			_dispose(rig)
 			return {}
-		# This is inside the diagnostic's tucked/overlapping interval, not just
-		# the input frame when both clocks started. Don't pass a cancelled pose.
-		if tick == 24 and ((field_id == "roll-chop" and (not body.roll.active or rig._roll_progress <= 0.0 or body.is_on_floor())) \
-				or (field_id == "dual-chop" and not rig.has_melee("left"))):
+		# Inspect the tucked interval, not just the input frame when the roll started.
+		if tick == 24 and field_id == "roll-chop" and (not body.roll.active or rig._roll_progress <= 0.0 or body.is_on_floor()):
 			_fail(nameplate+": lost overlap at t=0.2s")
 			_dispose(rig)
 			return {}
@@ -343,34 +339,32 @@ func _case(item: String, action: String, height: float, helmet: bool, moving: bo
 			_dispose(rig)
 			return {}
 		head.update()
-		for blade in blades:
-			if not blade.model.is_visible_in_tree():
-				_fail(nameplate+": "+blade.hand+" weapon disappeared at tick "+str(tick))
-				_dispose(rig)
-				return {}
-			if tick*STEP < float(clock.duration):
-				# Moving the whole body cannot pass the frozen-weapon check.
-				var local := rig.global_transform.affine_inverse()*blade.model.global_transform
-				for p: Vector3 in [blade.box.position,blade.box.get_center()]:
-					blade.travel = maxf(blade.travel,(blade.start*p).distance_to(local*p))
-			if blade.faces.sample(head):
-				blade.tick = tick
-			samples += 1
+		if not blade.model.is_visible_in_tree():
+			_fail(nameplate+": weapon disappeared at tick "+str(tick))
+			_dispose(rig)
+			return {}
+		if tick*STEP < float(clock.duration):
+			# Moving the whole body cannot pass the frozen-weapon check.
+			var local := rig.global_transform.affine_inverse()*blade.model.global_transform
+			for p: Vector3 in [blade.box.position,blade.box.get_center()]:
+				blade.travel = maxf(blade.travel,(blade.start*p).distance_to(local*p))
+		if blade.faces.sample(head):
+			blade.tick = tick
+		samples += 1
+	var faces := blade.faces
+	var t := blade.tick*STEP
+	var phase := _phase(t,clock)
+	var report := "%s %s t=%.4f/%.3fs %s shape=%s min=%+.2fmm head_local_m=%s weapon_local=%s %s" % [
+		nameplate,blade.hand,t,float(clock.duration),phase,head.label,1000.0*faces.minimum,
+		faces.on_head,faces.on_weapon,faces.surface]
+	if blade.tick < 0 or not is_finite(faces.minimum) or faces.minimum < Faces.PRECISION or rig.phase != "READY" or blade.travel < 0.05:
+		_fail(report+" end=%s weapon_travel=%.3fm" % [rig.phase,blade.travel])
+	else:
+		print("OVERHEAD_CLEAR ",report)
 	var worst: Dictionary = {}
-	for blade in blades:
-		var faces := blade.faces
-		var t := blade.tick*STEP
-		var phase := _phase(t,clock)
-		var report := "%s %s t=%.4f/%.3fs %s shape=%s min=%+.2fmm head_local_m=%s weapon_local=%s %s" % [
-			nameplate,blade.hand,t,float(clock.duration),phase,head.label,1000.0*faces.minimum,
-			faces.on_head,faces.on_weapon,faces.surface]
-		if blade.tick < 0 or not is_finite(faces.minimum) or faces.minimum < Faces.PRECISION or rig.phase != "READY" or blade.travel < 0.05:
-			_fail(report+" end=%s weapon_travel=%.3fm" % [rig.phase,blade.travel])
-		else:
-			print("OVERHEAD_CLEAR ",report)
-		if blade.tick >= 0 and faces.minimum < float(worst.get("min_m",INF)):
-			worst = {"tick":blade.tick,"hand":blade.hand,"head_local":faces.on_head,"weapon_local":faces.on_weapon,
-				"min_m":faces.minimum,"phase":phase,"report":report}
+	if blade.tick >= 0:
+		worst = {"tick":blade.tick,"hand":blade.hand,"head_local":faces.on_head,"weapon_local":faces.on_weapon,
+			"min_m":faces.minimum,"phase":phase,"report":report}
 	_dispose(rig)
 	return worst
 

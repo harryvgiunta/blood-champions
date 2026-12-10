@@ -219,9 +219,8 @@ func _plate(parent: Node, text: String, variation: String, action: Callable) -> 
 	return button
 
 
-## The world's score starts when a door opens: the menu theme stops outright, the
-## soundtrack starts at its own beginning, and the door answers with the weight of
-## a door (a blunt take pitched into the floor and sent through the reverb bus).
+## Keep the soundtrack's place as the world opens, and answer the door with a
+## blunt take pitched into the floor and sent through the reverb bus.
 func _enter_score() -> void:
 	SfxScript.play("menu_thud")
 	var audio := get_node_or_null("/root/Audio")

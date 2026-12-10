@@ -39,7 +39,7 @@ SECTIONS = {
     'Shield work': 'shield_shove shield_bash shield_charge shield_slam rim_hook tidegate rebuke',
     'Bow & crossbow': 'snap_shot piercing_shot skewer twin_nock triple_volley barrage rain_of_ash heron_flight belfry_bolt',
     'Staff work': 'fireball cinder_lance fire_ray grave_bloom bone_spear splinter_bolt orrery_seed ember_ward',
-    'Movement & wards': 'charge dash focus energy_shield stone_skin',
+    'Movement & wards': 'dash focus energy_shield stone_skin',
     'Field medicine': 'bandage healing_potion',
 }
 GROUP = {key: group for group, ids in SECTIONS.items() for key in ids.split()}
@@ -131,7 +131,7 @@ def load(folder):
     setup['driver_sha256'] = driver
     check(type(setup['seed']) is int and setup['stage'] and setup['fps'] == FPS, 'bad capture setup')
     if 'catalog' in manifest:
-        check(sorted(manifest['catalog']) == sorted(GROUP), 'catalog is not the 55-ID review roster')
+        check(sorted(manifest['catalog']) == sorted(GROUP), 'catalog is not the playable review roster')
     log = folder / 'godot.log'
     if log.exists():
         text = log.read_text(encoding='utf-8', errors='replace')
@@ -206,9 +206,10 @@ def describe(key, before, after):
           f'{key}: capture setup, driver or movie format differs')
     a, b = before.row, after.row
     if b['view'] == 'energy':
-        check(b['outcome'].get('performance_clip') == 'performance/' + key,
-              f"{key}: recorded rig did not play its own baked clip")
-    for k in ('view', 'main', 'off', 'input', 'pressed_slot', 'cue_count', 'completed_dose'):
+        primary = b['outcome'].get('primary_spell', key)
+        check(b['outcome'].get('performance_clip') == 'performance/' + primary,
+              f"{key}: recorded rig did not play the primary attack's baked clip")
+    for k in ('view', 'main', 'off', 'input', 'performed', 'cue_count', 'completed_dose'):
         check(a.get(k) == b.get(k), f'{key}: mismatched {k}')
     # A cue is identified by its beat/index, not the absolute draw/tick or
     # world coordinates at which the live motion produced it.

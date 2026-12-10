@@ -51,7 +51,7 @@ const CLUSTER_BAND := 130.0
 # --- page metrics ------------------------------------------------------------
 const CORRIDOR := 12.0
 const LEFT_GUTTER := 132.0
-const RIGHT_GUTTER := 96.0
+const RIGHT_GUTTER := 108.0
 const LABEL_SIZE := 14
 const LABEL_H := 18.0
 const BOTTOM_GAP := 24.0
@@ -71,7 +71,7 @@ const HEAD_W := 6.0
 ## Two actions on one key (`WHEEL` up and down, `Q`/`E` sidestep) enter the label
 ## on two threads a few pixels apart instead of one doubled line.
 const TWIN_OFFSET := 2.5
-const FOOTNOTE := "Shift + LMB: rising return (one hand) or hewing cut (two hands).    Esc closes this page."
+const FOOTNOTE := "Shift + LMB: technique (shortsword: normal cuts).    Shift + Space: roll.    Ctrl + Wheel: zoom."
 
 # --- the action table --------------------------------------------------------
 ## Warband keys as the scenes implement them. `[label, key, band]`; every key is
@@ -81,28 +81,26 @@ const LEFT_ACTIONS := [
 	["SPRINT", "SHIFT", BAND_4],
 	["JUMP", "SPACE", FOOT_BAND],
 	["CROUCH", "C", BAND_5],
-	["WEAPON SET", "TAB", BAND_2],
-	["BODIES · F1-F5 · [ ]", "F1", TOP_BAND],
+	["COVER", "F", BAND_2],
+	["SHOULDER", "X", BAND_1],
 ]
 ## `[label, [keys], band, exit edge of the key]`. The mouse reads as combat on
 ## the right, next to the tiles it belongs to.
 const RIGHT_ACTIONS := [
-	["SWING", ["LMB"], TOP_BAND, "top"],
-	["GUARD", ["RMB"], 37.0, "right"],
+	["ATTACK", ["LMB"], TOP_BAND, "top"],
+	["GUARD / CUT", ["RMB"], 37.0, "right"],
 	["STAB", ["WHEEL"], 89.0, "right"],
 	["OVERHEAD", ["WHEEL"], CLUSTER_BAND, "bottom"],
 	["THROW", ["T"], BAND_4, "right"],
 	["SIDESTEP", ["Q", "E"], BAND_3, "right"],
-	["SIGIL", ["R"], BAND_5, "right"],
 ]
 ## The world row under the board, one label per key.
 const BOTTOM_ACTIONS := [
 	["USE · LATCH", "G"],
 	["TAKE", "K"],
 	["GEAR", "I"],
-	["WARBAND", "O"],
-	["MAP", "M"],
-	["PARTY MODE", "B"],
+	["BANDAGE", "Z"],
+	["POTION", "V"],
 	["MENU", "ESC"],
 ]
 
@@ -360,10 +358,8 @@ func _text_of(token: String) -> String:
 	return token
 
 
-## Keys that are listed by one label but bound as a family (`WASD` movement,
-## `F1`..`F5` bodies, `[` and `]` cycling) are washed with the key the label
-## points at.
-const LIT_FAMILY := ["A", "S", "D", "F2", "F3", "F4", "F5", "[", "]"]
+## Companion keys for WASD, right Shift, and the zoom modifier.
+const LIT_FAMILY := ["A", "S", "D", "SHIFT_R", "CTRL", "CTRL_R"]
 
 
 func _collect_lit() -> void:

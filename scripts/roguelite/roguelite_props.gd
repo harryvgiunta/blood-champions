@@ -117,42 +117,6 @@ static func chest(parent: Node3D, at: Vector3, style: String = "chest",
 	return root
 
 
-# --- greed totem -----------------------------------------------------------
-
-## A greed totem: a tall bone pole with a burning bowl. Its press is the bargain
-## the run's own risk economy is built on.
-static func greed_totem(parent: Node3D, at: Vector3, payload: Dictionary = {}) -> Node3D:
-	var root := Node3D.new()
-	root.name = "GreedTotem"
-	parent.add_child(root)
-	# Props are handed a world point and stand on it: the island they hang from
-	# has its own transform, so a local assignment would double it.
-	root.global_position = at
-	var bone := Geo.material(Color(0.76, 0.70, 0.56), 0.0, 0.7)
-	var iron := Geo.material(Color(0.22, 0.18, 0.16), 0.5, 0.45)
-	var blood := Geo.material(Color(0.62, 0.09, 0.08), 0.0, 0.5)
-	blood.emission_enabled = true
-	blood.emission = Color(0.8, 0.12, 0.08)
-	blood.emission_energy_multiplier = 1.6
-	Geo.cylinder(root, 0.16, 0.22, 2.6, Vector3(0.0, 1.3, 0.0), bone, 7)
-	Geo.cylinder(root, 0.42, 0.34, 0.34, Vector3(0.0, 2.62, 0.0), iron, 8)
-	Geo.sphere(root, 0.34, Vector3(0.0, 2.84, 0.0), blood, Vector3(1.0, 0.7, 1.0))
-	for index in 4:
-		var angle := TAU * float(index) / 4.0
-		var horn := Geo.cylinder(root, 0.06, 0.015, 0.62,
-			Vector3(cos(angle) * 0.3, 2.2, sin(angle) * 0.3), bone, 5)
-		horn.rotation.z = cos(angle) * 0.5
-		horn.rotation.x = sin(angle) * 0.5
-	var light := OmniLight3D.new()
-	light.light_color = Color(0.95, 0.22, 0.16)
-	light.light_energy = 1.8
-	light.omni_range = 7.5
-	light.position = Vector3(0.0, 2.9, 0.0)
-	root.add_child(light)
-	_plaque(root, "GREED TOTEM", Vector3(0.0, 3.50, 0.0), Color(0.94, 0.36, 0.28),
-		Mods.RARITY_GREED, 1.70)
-	tag_prop(root, "greed", payload)
-	return root
 
 
 # --- shop ------------------------------------------------------------------
@@ -175,82 +139,25 @@ static func shop(parent: Node3D, at: Vector3, wares: Array, payload: Dictionary 
 	for side in [-1.0, 1.0]:
 		Geo.cylinder(root, 0.08, 0.08, 2.1,
 			Vector3(float(side) * 1.2, 1.05, -0.5), wood, 6)
-	# Only three ordinary samples fit on the counter. Other stock and optional
-	# signatures remain available through the unchanged G shop menu.
 	var samples := Node3D.new()
 	samples.name = "Samples"
 	root.add_child(samples)
-	var indices: Array[int] = []
+	update_stock(root, wares)
 	var compacts := false
-	for index in wares.size():
-		if bool(wares[index].get("compact", false)):
+	for ware: Dictionary in wares:
+		if ware.get("compact", false):
 			compacts = true
-		elif indices.size() < 3:
-			indices.append(index)
-	for i in indices.size():
-		var index := indices[i]
-		var ware: Dictionary = wares[index]
-		if bool(ware.get("sold", false)):
-			continue # Late join: leave the empty slot where the host sold it.
-		var tier := str(ware.get("rarity", Mods.RARITY_COMMON))
-		var sample := Node3D.new()
-		sample.name = "Ware%d" % index
-		sample.position = Vector3((i - (indices.size() - 1) * 0.5) * 0.78, 1.48, 0.06)
-		samples.add_child(sample)
-		var object := Specimen.build(str(ware.id), "mod", tier)
-		object.scale = Vector3.ONE * 0.64
-		sample.add_child(object)
-		var bounds: AABB = object.get_meta("bounds")
-		var detail := focus_detail(sample, root, (object.transform * bounds).grow(0.07))
-		var text := "%s  ·  %s  ·  %d GOLD" % [str(ware.name), tier.capitalize(), int(ware.price)]
-		detail.add_line(text, Vector3.UP * 0.46, _rarity_colour(tier), tier, 2.2)
+			break
 	if compacts:
 		_plaque(root, "GREED COMPACTS", Vector3(0.0, 0.89, 0.52),
 			_rarity_colour(Mods.RARITY_GREED), Mods.RARITY_GREED, 1.85)
 	_plaque(root, str(payload.get("label", "THE SHOP ISLAND")).to_upper(),
 		Vector3(0.0, 2.58, 0.0), Color(0.86, 0.70, 0.35),
 		Mods.RARITY_LEGENDARY, 2.00)
-	tag_prop(root, "shop", payload.merged({"wares": wares.duplicate(true)}, true))
+	tag_prop(root, "shop", payload)
 	return root
 
 
-# --- recruiter -------------------------------------------------------------
-
-## The recruiter's desk: the town's counter, standing on a shop level, with one
-## board per body for sale - the name over it and the archetype and price cut
-## under it. The prop kind is `recruiter`; its payload carries the board the panel
-## reads, so a guest renders the same three bodies the host is selling.
-static func recruiter(parent: Node3D, at: Vector3, hires: Array,
-		payload: Dictionary = {}) -> Node3D:
-	var root := Node3D.new()
-	root.name = "RecruiterDesk"
-	parent.add_child(root)
-	root.global_position = at
-	var wood := Geo.material(Color(0.26, 0.18, 0.12), 0.0, 0.9)
-	var iron := Geo.material(Color(0.34, 0.33, 0.31), 0.5, 0.45)
-	var ink := Color(0.52, 0.10, 0.10)
-	var brass := Color(0.86, 0.70, 0.35)
-	# The counter a body walks up to: the same trestle the square's desk is, so a
-	# player who has hired in town reads this one at a glance.
-	Geo.box(root, Vector3(2.2, 0.16, 0.8), Vector3(0.0, 1.02, 0.0), wood)
-	for side in [-1.0, 1.0]:
-		Geo.cylinder(root, 0.09, 0.09, 1.02, Vector3(float(side) * 0.92, 0.51, 0.0),
-			wood, 6)
-	for index in hires.size():
-		var offer: Dictionary = hires[index]
-		var x := (float(index) - float(maxi(1, hires.size()) - 1) * 0.5) * 0.68
-		# A board leaning on the counter, the man's name above it and the price
-		# under it: what is for sale, at what, in one read.
-		Geo.box(root, Vector3(0.44, 0.46, 0.04), Vector3(x, 1.40, 0.12), iron)
-		_plaque(root, str(offer.get("name", "?")).to_upper(), Vector3(x, 1.80, 0.12),
-			brass, Mods.RARITY_LEGENDARY, 1.0)
-		_plaque(root, "%s  ·  %d GOLD" % [str(offer.get("archetype_label", "")),
-			int(offer.get("price", 0))], Vector3(x, 1.26, 0.12), ink,
-			Mods.RARITY_GREED, 0.72)
-	_plaque(root, str(payload.get("label", "THE RECRUITER")).to_upper(),
-		Vector3(0.0, 2.40, 0.0), brass, Mods.RARITY_LEGENDARY, 1.8)
-	tag_prop(root, "recruiter", payload.merged({"hires": hires.duplicate(true)}, true))
-	return root
 
 
 # --- portal ----------------------------------------------------------------
@@ -328,11 +235,32 @@ static func focus_detail(parent: Node3D, prop: Node3D, bounds: AABB) -> ItemDeta
 
 
 static func update_stock(shop_root: Node3D, wares: Array) -> void:
-	for i in wares.size():
-		if bool(wares[i].get("sold", false)):
-			var sample := shop_root.get_node_or_null("Samples/Ware%d" % i) as Node3D
-			if sample != null:
-				sample.hide()
+	var samples := shop_root.get_node("Samples")
+	var shown := 0
+	for ware: Dictionary in wares:
+		if ware.get("compact", false) or shown >= 3:
+			continue
+		var id := str(ware.id)
+		var sample := samples.get_node_or_null(NodePath(id)) as Node3D
+		if sample == null:
+			sample = Node3D.new()
+			sample.name = id
+			samples.add_child(sample)
+			var tier := str(ware.rarity)
+			var object := Specimen.build(id, "mod", tier)
+			object.scale = Vector3.ONE * 0.64
+			sample.add_child(object)
+			var bounds: AABB = object.get_meta("bounds")
+			var detail := focus_detail(sample, shop_root, (object.transform * bounds).grow(0.07))
+			detail.add_line("%s  ·  %s  ·  %d GOLD" % [ware.name, tier.capitalize(), ware.price],
+				Vector3.UP * 0.46, _rarity_colour(tier), tier, 2.2)
+		sample.position = Vector3((shown - 1) * 0.78, 1.48, 0.06)
+		sample.visible = not ware.get("sold", false)
+		if sample.get_index() != shown:
+			samples.move_child(sample, shown)
+		shown += 1
+	for index in range(shown, samples.get_child_count()):
+		samples.get_child(index).hide()
 
 
 ## The plate a prop hangs its name on: the tier's rendered plaque standing as a

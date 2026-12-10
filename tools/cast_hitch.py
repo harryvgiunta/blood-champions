@@ -47,6 +47,7 @@ def capture(source, skill, args, output):
         scripts.mkdir()
         driver = Path(shutil.copy(ROOT / "tools/cast_hitch.gd", scripts))
         fixture = Path(shutil.copy(ROOT / "tools/spell_rehearsal.gd", scripts))
+        shutil.copy(ROOT / "tools/proc_rehearsal.gd", scripts)
         entry = Path(shutil.copy(ROOT / "tools/replay_entry.gd", scripts))
         if source.is_dir():
             target = ["--path", str(source)]
@@ -71,7 +72,8 @@ def capture(source, skill, args, output):
         data = json.loads(rows[0])
         data.update(source=str(source), driver_sha256=hashlib.sha256(driver.read_bytes()).hexdigest(),
                     entry_sha256=hashlib.sha256(entry.read_bytes()).hexdigest(),
-                    fixture_sha256=hashlib.sha256(fixture.read_bytes()).hexdigest(), budget_ms=args.budget_ms)
+                    fixture_sha256=hashlib.sha256(fixture.read_bytes() + (scripts / "proc_rehearsal.gd").read_bytes()).hexdigest(),
+                    budget_ms=args.budget_ms)
     if data["skill"] != skill or len(data["casts"]) != 2 or not data["idle_intervals_us"]:
         raise SystemExit(f"Missing idle or cast pair: {log}")
     idle = data["idle_intervals_us"]
@@ -90,7 +92,7 @@ def capture(source, skill, args, output):
         over = sum(us > args.budget_ms * 1000 for us in frames)
         row.update(worst_ms=worst / 1000, worst_frame=i, worst_phase=row["phases"][i], over_budget=over)
         print(f"  {attempt:5} {worst/1000:7.2f} ms  frame {i:<3} {row['worst_phase']:<23}"
-              f"  {over}/{len(frames)} over {args.budget_ms:g} ms; key {data['number_key']}, damage {row['damage']:.1f}", flush=True)
+              f"  {over}/{len(frames)} over {args.budget_ms:g} ms; {data['weapon']}, damage {row['damage']:.1f}", flush=True)
         passed &= over == 0
     output.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return data, passed
@@ -127,7 +129,7 @@ def main():
                 continue
             if reference:
                 for key in ("engine", "renderer", "gpu", "cpu", "display", "size", "vsync", "max_fps", "physics_hz",
-                            "number_key", "seed", "title_draws", "tail_ticks", "driver_sha256", "fixture_sha256", "entry_sha256"):
+                            "weapon", "seed", "title_draws", "tail_ticks", "driver_sha256", "fixture_sha256", "entry_sha256"):
                     if data[key] != reference[key]:
                         raise SystemExit(f"Unequal A/B conditions for {skill}: {key}")
                 for attempt, (old, new) in enumerate(zip(reference["casts"], data["casts"])):

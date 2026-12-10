@@ -6,9 +6,9 @@ extends PanelContainer
 ## rows a run's piece has welded on and the piece's worth.
 ##
 ## The catalogue is the only source of the type line and the detail text, so a
-## card can never disagree with the stash row that opened it. Everything else is
+## card can never disagree with the inventory row that opened it. Everything else is
 ## read from the table that already owns it - `ArmorData`, `TrinketStats`,
-## `WarbandStash`, `Mods` - rather than copied into a second list here.
+## `PlayerPack`, `Mods` - rather than copied into a second list here.
 ##
 ## A run's piece carries its own welded rows, and the card is the only place a
 ## player can read them: the piece's `mods` are passed in as `piece`, so armour
@@ -26,7 +26,7 @@ const State = preload("res://scripts/player_state.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const TrinketStats = preload("res://scripts/trinket_stats.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
-const StashScript = preload("res://scripts/warband/town_stash_model.gd")
+const PackScript = preload("res://scripts/warband/player_pack.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 
@@ -175,7 +175,7 @@ func compose(item_id: String, warband = null, hint: String = "",
 			if not description.is_empty():
 				var line := _text(column, description, 10, FAINT)
 				line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var worth := StashScript.value_of(item_id)
+	var worth := PackScript.value_of(item_id)
 	_rule(column)
 	_stat(column, "WORTH", "%d G" % worth)
 	if count > 1:

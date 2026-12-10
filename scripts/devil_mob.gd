@@ -226,17 +226,15 @@ const STALE_SECONDS := 2.0
 var _stream_left := -1
 ## Distance to the eye this machine draws through (`MobCuller.view_distance`), or
 ## -1 while nothing has measured it: what a body is drawn at is that camera's
-## business, what it is simulated at is every soul's.
+## business, but the simulation follows every player.
 var _view_distance := -1.0
 ## The drawn frame this body's brain last ran in, and the tick time it has banked
 ## from further ticks inside the same frame (`_physics_process`).
 var _brain_frame := -1
 var _brain_bank := 0.0
 var _attacker: Node3D
-## Ghost of the Warband: the far-fight stance - `PassiveDuelBrain` widens the
-## ring and shuts the attack gate between the few blows a far body is allowed.
-var warband_passive := false
-var _warband_guard := 0.0
+## Time remaining in this hostile's guard between swings.
+var _guard_left := 0.0
 ## A guarding body refuses to trade and takes a quarter off every blow it eats
 ## while the guard is up. The mob raises it itself between its own swings, so a
 ## fight is a conversation of openings rather than two blades passing through each
@@ -517,11 +515,7 @@ func _charge_reach() -> float:
 	return maxf(1.0, float(profile.get("reach", 2.2)) * 0.85)
 
 
-## Commit to a body and charge it. This is the scene's own verb for a body it has
-## just placed - a wave that lands on an island, a den that opens - and it is the
-## same verb `squad_drive.retarget` calls on every guard it owns. The forest's
-## watchers override it with their own wake rule; the charge window below is this
-## file's, and every family inherits it.
+## Commit to a player and charge. Forest watchers override this wake rule.
 func hunt(target: Node3D) -> void:
 	if replica or not alive or not is_instance_valid(target) or target.get("alive") == false or target.get("downed") == true:
 		return
@@ -540,8 +534,7 @@ func hunt(target: Node3D) -> void:
 	_senses.notice(body, body.global_position)
 
 
-## True while this body has a pursuit of its own. The squad's re-target asks this
-## before re-arming a hunt, so a devil already running somebody down is left alone.
+## True while this body has a pursuit of its own.
 func hunting() -> bool:
 	if wave_pursuit:
 		return alive and is_instance_valid(player) and _is_hostile(player)
@@ -663,8 +656,7 @@ func _think(delta: float) -> void:
 	if state not in ["WINDUP", "STRIKE", "RECOVER", "CAST"]:
 		_state_time += delta
 	_attack_cooldown = maxf(0.0, _attack_cooldown - delta)
-	# Ghost of the Warband: the brain's guard window rides the cooldown clock.
-	_warband_guard = maxf(0.0, _warband_guard - delta)
+	_guard_left = maxf(0.0, _guard_left - delta)
 	_braced = maxf(0.0, _braced - delta)
 	_advance_cast_clock(delta)
 	# Between its own swings a cultist is not wide open: it keeps its guard up
@@ -674,7 +666,7 @@ func _think(delta: float) -> void:
 	# you out-trade, and that is what makes the fight last. A duelist's guard is
 	# its ladder's own window (`_duel_step`) and is left to it.
 	if guard_between_swings and not duelist and _attack_cooldown > 0.30:
-		_warband_guard = maxf(_warband_guard, GUARD_HOLD)
+		_guard_left = maxf(_guard_left, GUARD_HOLD)
 	var focus := _senses.focus() if pursuit or not is_instance_valid(_target) else _target.global_position
 	if wave_pursuit:
 		focus = player.global_position if ordered else global_position
@@ -754,8 +746,7 @@ func _think(delta: float) -> void:
 	_separate()
 
 
-## Distance to the closest ranger, for the tick budget. Walks the two slots
-## `_candidates()` would build, without building it.
+## Distance to the closest player, without building a candidate list.
 func _nearest_ranger() -> float:
 	var best := INF
 	if is_instance_valid(player):
@@ -783,9 +774,8 @@ func _cull_presentation(nearest: float) -> void:
 ## Sight rays, steering, the state machine, the swept move and the skinning are
 ## all behind the physics process `mob_sleep` turns off.
 ##
-## `eye_distance` is measured from every body a soul could be inside - the tick
-## budget follows the fight, whoever is in it. `view_distance` is measured from
-## this machine's own camera, and is the only one the presentation bands read.
+## The tick budget follows the nearest player. Only the local camera distance
+## determines what to draw.
 func mob_lod_sweep(eye_distance: float = -1.0, view_distance: float = -1.0) -> void:
 	if not alive:
 		return
@@ -941,7 +931,7 @@ func _calm_tick(delta: float) -> void:
 	# when there is nothing left to fight. A duelist that loses its quarry must
 	# not stand guard at a body that is no longer there.
 	_braced = maxf(0.0, _braced - delta)
-	_warband_guard = maxf(0.0, _warband_guard - delta)
+	_guard_left = maxf(0.0, _guard_left - delta)
 	# A body out of the fight re-arms its spells as it re-arms its arm.
 	_advance_cast_clock(delta)
 	_move_intent = Vector3.ZERO
@@ -1058,8 +1048,7 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 		return
 	var reach := _contact_range()
 	var commit_range := reach if Visual.SPECIES.has(mob_id) or mob_id == "beast" else reach + DUEL_CLOSE_PAD
-	# Ghost of the Warband: a guarded body refuses to trade (the brain's window,
-	# or a rolled one the body itself braced into).
+	# A guarding duelist or braced watcher waits for its guard to drop.
 	if distance <= commit_range and _attack_cooldown <= 0.0 and not guard_up():
 		_choose_attack()
 		_enter("WINDUP")
@@ -1077,12 +1066,8 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 			_face_intent = direction
 		return
 	var orbit := float(profile.orbit)
-	var closing := _attack_cooldown <= 0.0 and not (warband_passive and _warband_guard > 0.0)
+	var closing := _attack_cooldown <= 0.0
 	var radius := maxf(float(profile.radius) + _quarry_radius(), reach * 0.82) if closing else orbit
-	# Ghost of the Warband: with the gate shut the body holds a ring just outside
-	# its own swing gate, so a far duel reads as a measured circle-and-guard.
-	if warband_passive and not closing:
-		radius = reach + 1.4
 	var angle := atan2(global_position.z - _target.global_position.z,
 		global_position.x - _target.global_position.x)
 	angle += _strafe_dir * delta * float(profile.strafe) * (1.15 + 0.25 * sin(_state_time * 0.9))
@@ -1097,9 +1082,6 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 	if closing:
 		desired_speed = float(profile.run_speed) if distance > radius + 1.4 else float(profile.walk_speed)
 	_move_speed = desired_speed
-	# Ghost of the Warband: a passive body circles at a walk, never a sprint.
-	if warband_passive:
-		_move_speed = float(profile.walk_speed)
 	_face_intent = direction
 
 
@@ -1125,13 +1107,12 @@ func _duel_step(delta: float) -> bool:
 		"position": global_position,
 		"target": _target.global_position,
 		"target_velocity": _target.velocity,
-		"weapon": "blade",
 		"ready": _attack_cooldown <= 0.0 and _braced <= 0.0,
 		"target_open": _duel.observe(_target.get("combat")),
 	})
 	# The guard is the body's own window: the reduction `take_damage` applies and
 	# the pose the sampler reads both come off this one answer.
-	warband_guard(DUEL_GUARD_HOLD if bool(answer["guard"]) else 0.0)
+	_guard_left = DUEL_GUARD_HOLD if bool(answer["guard"]) else 0.0
 	var move: Vector3 = answer["move"]
 	_move_intent = _steer(move) if move.length_squared() > 0.0001 else Vector3.ZERO
 	if _move_intent.length_squared() > 0.0001:
@@ -1272,7 +1253,7 @@ func _begin_cast(spell_id: String, row: Dictionary, direction: Vector3) -> void:
 	_fire_cooldowns[spell_id] = float(row.get("cooldown", 0.0))
 	# The guard comes down for the windup: the tell is the opening, and a body
 	# that reads it gets a free exchange.
-	warband_guard(0.0)
+	_guard_left = 0.0
 	_enter("CAST")
 	# The noise belongs to the tell rather than to the fire, as a swing's does.
 	_voice.say("attack")
@@ -1470,7 +1451,7 @@ func _advance_senses(delta: float) -> void:
 		Perf.begin("mob.senses")
 		_senses.step(self, _candidates(), delta, _sight_range(), _eye_height(), _is_hostile)
 		if wave_pursuit and _senses.seen:
-			# A nearer standing party member in sight is a real fight here.
+			# A nearer standing player in sight is a real fight here.
 			# Keep it as the next movement goal without redirecting a booked blow.
 			player = _senses.target
 		Perf.end()
@@ -1537,7 +1518,7 @@ func _resolve_target() -> CharacterBody3D:
 	return best if is_instance_valid(best) else player
 
 
-## Everyone this mob could hunt: the local ranger plus every host seat.
+## Players this mob could hunt, including its current quarry.
 func _candidates() -> Array:
 	var list: Array = []
 	for candidate in targets:
@@ -1757,18 +1738,9 @@ func stagger(seconds: float) -> void:
 	velocity.z = 0.0
 
 
-## Ghost of the Warband: the far-fight stance switch used by `PassiveDuelBrain`.
-## Leaving the stance drops the guard, so a body entering a bubble fights at once.
-func warband_stance(passive: bool) -> void:
-	warband_passive = passive
-	if not passive:
-		_warband_guard = 0.0
-
-
 ## Open this body's own guard window for `seconds`: it holds the guard instead of
 ## swinging, and the next completed cooldown drops straight into the swing. The
-## cultists' clock is `warband_guard`; this is the same gate a body can roll for
-## itself, which is how the camp's watchers block sometimes and never always.
+## camp's watchers roll this gate once per exchange.
 func brace(seconds: float) -> void:
 	_braced = maxf(_braced, seconds)
 
@@ -1778,13 +1750,7 @@ func brace(seconds: float) -> void:
 func guard_up() -> bool:
 	if _braced > 0.0:
 		return true
-	return guard_between_swings and _warband_guard > 0.0
-
-
-## Ghost of the Warband: hold the attack gate shut for `seconds`; the newest
-## order wins, so `warband_guard(0.0)` is how the brain opens a swing window.
-func warband_guard(seconds: float) -> void:
-	_warband_guard = maxf(0.0, seconds)
+	return guard_between_swings and _guard_left > 0.0
 
 
 # --- identity hooks --------------------------------------------------------
@@ -1858,7 +1824,7 @@ func take_damage(amount: float, source_id: int, headshot: bool = false) -> void:
 	# A raised guard turns most of the blow: you have to catch the cultist with
 	# its blade down (its strike, or the moment its guard breaks on a stagger).
 	var turned := false
-	if guard_between_swings and _warband_guard > 0.0:
+	if guard_between_swings and _guard_left > 0.0:
 		applied *= GUARD_REDUCTION
 		turned = true
 	var before := health
@@ -1941,6 +1907,10 @@ func hear_alert(attacker: Node3D, at: Vector3) -> void:
 	_senses.hear(attacker, at)
 
 
+func _death_velocity() -> Vector3:
+	return Vector3.ZERO
+
+
 ## The local death: stopped combat collision, falling root, the limp ragdoll
 ## and the shared hold. Replicas call it with `announce = false` so gold and the
 ## kill stay on the host.
@@ -1962,7 +1932,7 @@ func _enter_dead(announce: bool, severed := Vector3.ZERO, damage := 0.0,
 		else CorpsePhysics.fall_direction(self, velocity)
 	set_deferred("collision_layer", 0)
 	set_deferred("collision_mask", 1)
-	velocity = Vector3.ZERO
+	velocity = _death_velocity()
 	# The head comes away before the ragdoll is built from the lethal pose, so
 	# the stump the corpse keeps is the one the bones were read in.
 	if is_instance_valid(_visual):

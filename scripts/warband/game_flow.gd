@@ -157,31 +157,19 @@ func start_campaign() -> void:
 	_fresh_campaign(warband)
 	goto(WORLD_SCENE)
 
-## A fresh warband and a fresh purse, written at once. The purse is the shared
-## wallet, so a fresh campaign has to reset the journey too: otherwise the last
-## run's gold and pack walk into Hearthstead with the soul.
+## Reset personal packs and the campaign purse together on a fresh start.
 func _fresh_campaign(warband) -> void:
 	var state := get_node_or_null("/root/PlayerState")
 	if state != null:
 		state.reset(true)
 	if warband != null:
 		warband.reset_state()
-		# A new campaign stands its band up here, not in the scene that happens to
-		# open first: a host that starts a game owns one naked body before any
-		# world is built, and the square only decides where it stands. Everything
-		# it wears is won off the kills it makes, and the second body is the cage
-		# on the road or the recruiter's desk.
-		warband.seed_starting_band()
+		warband.ensure_host_player()
 		warband.save_state()
 	world_start = "town"
 
-## Put the warband back on the ground its last checkpoint remembers, without
-## changing scene. The save is the snapshot: reloading it restores the roster,
-## gear and essence as they stood at the bookmark - and the load itself wakes any
-## body that was down (`Warband.wake_downed`), so a squad gets its feet back at
-## every door, not only this one. A body that had already bled out stays dead,
-## and is the only loss a reload does not undo. The purse is deliberately
-## untouched: `PlayerState` owns it and a reload must never replay a payment.
+## Restore character records and gear from the checkpoint. Loading wakes downed
+## players but not dead ones. The purse is separate so a reload never replays a payment.
 func restore_checkpoint() -> bool:
 	var warband := get_node_or_null("/root/Warband")
 	if warband == null or not warband.has_checkpoint():
@@ -326,11 +314,8 @@ func _change_scene(path: String, packed: PackedScene = null) -> void:
 		push_warning("GameFlow: %s is not a scene" % path)
 		return
 	var warband := get_node_or_null("/root/Warband")
-	if warband != null:
-		# Bodies do not survive a scene change, so the soul registry must not
-		# either: every next scene re-enters the body its peer already had.
+	if warband != null and not warband.lent:
 		warband.save_state()
-		warband.clear_possession()
 	# A session lives and dies with the scene that fields its bodies: leaving that
 	# scene ends it (a host's departure closes the socket, and every guest hears
 	# it), so nobody keeps a controller that no longer exists. Opening the same
@@ -374,8 +359,8 @@ func _post_notice(text: String) -> void:
 #
 # One host, one warband. HOST GAME opens the world on this machine and the socket
 # with it; JOIN GAME connects first, is sent the host's whole warband, and only
-# then opens the world on it - the guest plays from the host's roster, stash and
-# purse, and its own save is never read or written while the session lasts.
+# then opens the world on it. The guest sees their campaign character's pack
+# and the campaign purse; their solo save is not written while connected.
 
 ## PLAY: the game's only door. One world on this machine, opened as a host so
 ## friends can join it, resumed from its save when there is one and seeded with
@@ -392,8 +377,9 @@ func play(port: int, player_name: String) -> void:
 	active = true
 	_request_warband({"mode": "host", "address": "127.0.0.1", "port": port,
 		"name": player_name, "scene": WORLD_SCENE})
-	if warband.load_state() and warband.roster.count() > 0:
+	if warband.load_state(true) and warband.roster.count() > 0:
 		world_start = "town"
+		warband.save_state() # PLAY returns all characters to town, including disconnected guests.
 	else:
 		_fresh_campaign(warband)
 	_open_campaign_world()
@@ -459,8 +445,6 @@ func _attach_warband_link() -> void:
 		session.role_changed.connect(_on_warband_role_changed)
 		session.peer_joined.connect(_on_warband_peer_changed)
 		session.peer_left.connect(_on_warband_peer_changed)
-		session.ownership_changed.connect(_on_warband_ownership_changed)
-		session.transfer_refused.connect(_on_warband_refusal)
 		session.gear_refused.connect(_on_warband_gear_refused)
 		session.campaign_received.connect(_on_campaign_received)
 		session.session_ended.connect(_on_session_ended)
@@ -484,13 +468,12 @@ func _on_campaign_received(payload: Dictionary) -> void:
 	set_process(false)
 	warband.lend(parsed, int(payload.get("gold", 0)))
 	guest_field = {
-		"bodies": payload.get("bodies", []),
-		"focus": payload.get("focus", []),
+		"players": payload.players,
+		"positions": payload.positions,
 		"layout": payload.get("layout", {}),
 	}
 	world_start = "guest"
-	print("WARBAND_FLOW campaign roster=%d bodies=%d" % [warband.roster.count(),
-		(guest_field["bodies"] as Array).size() if guest_field["bodies"] is Array else 0])
+	print("WARBAND_FLOW campaign players=%d" % guest_field.players.size())
 	# A second campaign during the accepted scene swap just replaces the data
 	# _ready will seat. A subsequent broadcast to an already live world reloads it.
 	if get_tree().current_scene != null or _warband_scene.is_empty():
@@ -523,7 +506,7 @@ func _seat_warband_link(scene: Node) -> void:
 		return
 	if session.role() == "offline":
 		var port := int(warband_intent.get("port", 0))
-		var player_name := str(warband_intent.get("name", "Soul"))
+		var player_name := str(warband_intent.get("name", "Host"))
 		if not session.host(port, player_name):
 			_fail_warband("Could not open UDP %d on this machine." % port)
 			return
@@ -542,13 +525,13 @@ func _paint_warband_banner(note: String = "") -> void:
 		return
 	var role := warband_role()
 	var port := int(warband_intent.get("port", 0))
-	var souls: int = session.peer_count() if session != null else 0
+	var players: int = session.peer_count() if session != null else 0
 	var text := ""
 	if role == "host":
-		text = "Host · UDP %d" % port if souls <= 1 else "Host · %d souls · UDP %d" % [souls, port]
-	elif role == "client" and souls >= 2:
+		text = "Host · UDP %d" % port if players <= 1 else "Host · %d players · UDP %d" % [players, port]
+	elif role == "client" and players >= 2:
 		var address := str(warband_intent.get("address", ""))
-		text = "Guest · %d souls · %s:%d" % [souls, address, port]
+		text = "Guest · %d players · %s:%d" % [players, address, port]
 	elif str(warband_intent.get("mode", "")) == "join":
 		text = "Joining %s:%d…" % [str(warband_intent.get("address", "")), port]
 	elif not warband_intent.is_empty():
@@ -568,14 +551,6 @@ func _on_warband_role_changed(_role: String) -> void:
 
 func _on_warband_peer_changed(_peer_id: int) -> void:
 	_paint_warband_banner()
-
-func _on_warband_ownership_changed(_assignments: Dictionary) -> void:
-	_paint_warband_banner()
-
-## A refusal in the router's words, always shown on the strip.
-func _on_warband_refusal(_merc_id: int, reason: String) -> void:
-	if banner != null and not reason.is_empty():
-		banner.note_refusal(reason)
 
 ## A gear change the host turned down: the guest asked, nothing moved, and the
 ## host's own words are what it is told.
@@ -612,7 +587,6 @@ func _end_warband_link(reason: String) -> void:
 	_closing = true
 	if session != null:
 		print("WARBAND_FLOW closed (%s)" % reason)
-		session.controller = null
 		session.leave()
 		# Free the canonical RPC path immediately for cancel + same-frame JOIN.
 		remove_child(session)

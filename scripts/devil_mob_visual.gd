@@ -746,6 +746,17 @@ class CrowdFiles:
 			active = ""
 		elif ResourceLoader.load_threaded_request(active, hint) != OK:
 			_decline()
+		else:
+			# This cache survives scene changes. The root, not the current field,
+			# owns the last chance to release a threaded ticket at application exit.
+			var root := (Engine.get_main_loop() as SceneTree).root
+			if not root.tree_exiting.is_connected(_finish_pending):
+				root.tree_exiting.connect(_finish_pending, CONNECT_ONE_SHOT)
+
+	static func _finish_pending() -> void:
+		if not active.is_empty():
+			ResourceLoader.load_threaded_get(active)
+			active = ""
 
 	static func _collect(status: int) -> void:
 		# A failed request still has a threaded ticket to release; an invalid one

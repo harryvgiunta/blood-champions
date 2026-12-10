@@ -36,7 +36,7 @@ var eye := Camera3D.new()
 var quarry: Body
 var stream: FieldStream
 var other
-var merc := 0
+var player_id := 0
 var fixed_tick := 0
 var framing := Vector3.ZERO
 var camera_offset := Vector3(2.6, 1.6, 3.2)
@@ -68,16 +68,10 @@ func _ready() -> void:
 	controller = Possession.new(); controller.auto_simulate = false
 	controller.input_enabled = false
 	add_child(controller); controller.setup(warband, null, self)
-	var starts: Array[Vector3] = [Vector3(0, 0.06, 0)]
-	bodies = controller.spawn_mercenaries(starts, not _client, [merc])
+	quarry = controller.spawn_player(1, player_id, Vector3(0, 0.06, 0), not _client)
+	bodies = [quarry]
 	if not _client:
-		controller.activate(1, merc)
-		quarry = controller.active_body(1)
-		# No external input queue: rehearsal drives update_input before body.step.
-		if is_instance_valid(quarry): quarry.frame_driven = false
-	else:
-		# A retained arrow names its victim by roster ID on both peers.
-		quarry = controller.body_of(merc)
+		quarry.frame_driven = false
 	abilities = Abilities.new(); add_child(abilities); abilities.setup(self, controller)
 	roguelite = FieldDirector.new(); add_child(roguelite); roguelite.setup(self)
 	combat_scene.roguelite = roguelite

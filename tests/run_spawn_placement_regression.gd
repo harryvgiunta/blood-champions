@@ -58,9 +58,13 @@ func check_floor(run: RunDirector) -> void:
 	var occupied: Array[Vector2] = []
 	var radii: Array[float] = []
 	var bosses := 0
+	var flyers := 0
 	for mob in bodies:
 		var spec: Dictionary = run._mob_specs[mob.get_instance_id()]
 		if spec.get("boss", false): bosses += 1
+		if spec.kind == "flying":
+			check(mob is RunDirector.FlyingScript and mob.mob_id == spec.species, tag + ": real flying controller and species")
+			if not spec.get("boss", false): flyers += 1
 		var foot: Vector3 = mob.global_position
 		check(run._mob_events[str(mob.name)].at == foot and stage.contains(foot), tag + ": constructor position")
 		var found := false
@@ -84,6 +88,7 @@ func check_floor(run: RunDirector) -> void:
 			break
 		check(found, tag + ": no finished encounter capsule")
 	check(bosses == 1, tag + ": missing ranked boss")
+	check(flyers == 0 if tag == "arena" else flyers > 0, tag + ": ordinary flying group is on the actual level")
 	var skip := stage.entry_posts(3)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 77

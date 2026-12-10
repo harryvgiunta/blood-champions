@@ -88,6 +88,7 @@ func _actions(s: Dictionary) -> Array:
 	if s.get("matriarch",false): return ["litter", "stroke", "bite"]
 	if s.has("form"): return ["bite", "stroke"]
 	if s.kind == "archer": return ["arrow","cast"] if not str(s.spell).is_empty() else ["arrow"]
+	if s.kind == "flying": return ["cast"]
 	if s.kind == "caster": return ["cast", "melee"]
 	if s.get("weapon","") == "bow" or str(s.get("main","")).begins_with("bow_"): return ["arrow"]
 	if s.kind == "clone" and s.rank == "boss" and s.id == "clone_2_sword_arming": return ["melee","recall"]
@@ -100,12 +101,12 @@ func _save(filename: String, data: Dictionary) -> void:
 
 func _field() -> void:
 	var band = root.get_node("Warband"); band.reset_state()
-	var id: int = band.add_mercenary("Quarry")
+	var id: int = band.ensure_host_player()
 	viewport = SubViewport.new(); viewport.own_world_3d = true; viewport.size = root.size
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(viewport)
-	guest = Field.new(); guest._client = true; guest.merc = id; viewport.add_child(guest)
-	host = Field.new(); host.merc = id; root.add_child(host); current_scene = host
+	guest = Field.new(); guest._client = true; guest.player_id = id; viewport.add_child(guest)
+	host = Field.new(); host.player_id = id; root.add_child(host); current_scene = host
 	host.link(guest)
 	for _i in 24: await physics_frame
 	origin_tick = host.fixed_tick
@@ -123,7 +124,7 @@ func _melee(attacker, _amount: float, victim) -> void:
 
 func _fire(event: Dictionary) -> void:
 	_event("fire_"+str(event.cue),event)
-	if event.cue == "release" and event.spell == spec.get("spell",""): cast_tick = tick()
+	if event.cue == "release" and (spec.kind == "flying" or event.spell == spec.get("spell","")): cast_tick = tick()
 
 func _track_node(node: Node) -> void:
 	if not node is Arrow or not node.ability_id.is_empty(): return
@@ -256,7 +257,7 @@ func _exercise() -> void:
 		var change: Vector3 = mob.global_position - last_at; var step := Vector2(change.x,change.z).length()
 		var phase := hp.gait(); var grounded: bool = mob.is_on_floor()
 		if grounded: on_ground += 1
-		if grounded and step > 0.001 and state in ["IDLE","CHASE","CIRCLE","RETURN","HUNT","CHARGE","APPROACH"]:
+		if (grounded or spec.kind == "flying") and step > 0.001 and state in ["IDLE","CHASE","CIRCLE","RETURN","HUNT","CHARGE","APPROACH"]:
 			distance += step
 			if last_phase >= 0 and phase >= 0 and state == previous_host:
 				# A backstep unwinds the stance phase instead of wrapping forward.
@@ -332,7 +333,10 @@ func _exercise() -> void:
 		take.motion["native_travel_m"] = native_m; take.motion["native_cycles_in_metres"] = native_expected_m
 		if absf(native_m-native_expected_m) > maxf(0.08,native_m*0.16):
 			take.errors.append("Played gait distance disagrees with scaled native stride")
-	if on_ground < 2 or distance < 0.10 or n < 2 or cycles < 0.01: take.errors.append("Missing freely achieved grounded stride")
+	if spec.kind == "flying":
+		if distance < 0.10 or n < 2 or cycles < 0.01: take.errors.append("Missing freely achieved flight and wingbeat cycle")
+	elif on_ground < 2 or distance < 0.10 or n < 2 or cycles < 0.01:
+		take.errors.append("Missing freely achieved grounded stride")
 	if is_instance_valid(mob) and mob is Blood and measured_m > 0.1 and absf(measured_m-cycles*Blood.STRIDE_METRES*mob.body_size) > maxf(0.035,measured_m*0.07):
 		take.errors.append("Distance-scaled VAT cadence mismatch")
 	for peer in ["host","guest"]: _check_samples(peer)

@@ -114,11 +114,14 @@ func bolt(at: Vector3, radius: float, live: bool = true) -> void:
 
 
 func resources() -> Array:
+	var band = root.get_node("Warband")
 	return [root.get_node("PlayerState").credits, root.get_node("Roguelite").keys,
-		root.get_node("Warband").arrows(), actor.health, actor.stamina, actor.weapon_blood]
+		band.pack_of(band.host_player_id).counts(), band.roster.equipped_of(band.host_player_id),
+		actor.health, actor.stamina, actor.weapon_blood]
 
 
 func run() -> void:
+	root.get_node("Warband").ensure_host_player()
 	root.add_child(world)
 	target = Dummy.new()
 	target.name = "PracticeHide"
@@ -134,6 +137,7 @@ func run() -> void:
 	actor.authoritative = true
 	world.add_child(actor)
 	actor.configure(1,"Sparring",target.position + Vector3.BACK * 1.15)
+	actor.ability.roll_sample = func() -> float: return 1.0
 	actor.rig.set_physics_process(false)
 	actor.rig.set_sword(0)
 	actor.rig.set_weapon("sword")
@@ -215,7 +219,7 @@ func run() -> void:
 	var head := shot(second.global_position + Vector3.UP * 1.82, Vector3.FORWARD)
 	check(not head.flying and second.is_physics_processing() and head.visible, "straw hood physically catches the next shot")
 	check(enemy_receipts == 0 and paid_receipts == 0 and resources() == purse_before,
-		"no creature hit, proc, lifesteal, weapon blood, gold, key, stamina or ammunition reward")
+		"no creature hit, proc, lifesteal, weapon blood, gold, key, stamina or loot reward")
 	for _i in 180:
 		if not second.is_physics_processing(): break
 		second._physics_process(STEP)

@@ -1,4 +1,4 @@
-"""Film the seated player in Hearthstead, using a fresh disposable profile.
+"""Film the fielded player outside Hearthstead using a fresh disposable profile.
 
     python tools/weapon_rest_rehearsal.py
     python tools/weapon_rest_rehearsal.py --pack .runtime/staged/game.pck
@@ -84,7 +84,7 @@ def inspect(dest, report, only, prior):
     if not only:
         expected = set(report['catalog'])
         observed = {row['main'] for row in rows if row['main'] and not row['off']}
-        if not expected or observed != expected or not {'dual', 'focus', 'torch', 'shield', 'empty'} <= {r['family'] for r in rows}:
+        if not expected or observed != expected or not {'focus', 'torch', 'shield', 'empty'} <= {r['family'] for r in rows}:
             errors.append('incomplete catalog or hand-pair matrix')
     kept = {}
     for row in rows:

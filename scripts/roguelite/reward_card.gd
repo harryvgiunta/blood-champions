@@ -140,10 +140,10 @@ func _build() -> void:
 	# wide and never drawn.
 	_value.max_lines_visible = 1
 
-	mouse_entered.connect(_set_lit.bind(true))
-	mouse_exited.connect(_set_lit.bind(false))
-	focus_entered.connect(_set_lit.bind(true))
-	focus_exited.connect(_set_lit.bind(false))
+	mouse_entered.connect(_refresh_lit)
+	mouse_exited.connect(_refresh_lit)
+	focus_entered.connect(_refresh_lit)
+	focus_exited.connect(_refresh_lit)
 
 
 func _label(parent: Node, size: int, colour: Color, font: Font) -> Label:
@@ -166,7 +166,8 @@ func set_spent(spent: bool) -> void:
 	_apply_art()
 
 
-func _set_lit(lit: bool) -> void:
+func _refresh_lit() -> void:
+	var lit := has_focus() or get_global_rect().has_point(get_global_mouse_position())
 	if _lit == lit:
 		return
 	_lit = lit

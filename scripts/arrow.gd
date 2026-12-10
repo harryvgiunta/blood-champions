@@ -11,6 +11,7 @@ signal flight_stopped
 signal ink_contact(at: Vector3, normal: Vector3, terrain: bool)
 
 const Bow = preload("res://scripts/bow.gd")
+const Shield = preload("res://scripts/shield.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const Surface = preload("res://scripts/blood_surface.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
@@ -313,11 +314,24 @@ func _handle_hit(hit: Dictionary) -> void:
 		impacted.emit(false, hit.position)
 		return
 	var is_shield := collider.has_method("is_shield")
+	var defender := Shield.intercept(collider, velocity, source_id, shooter, hit.position) if authoritative_damage else null
+	if is_shield or defender != null:
+		flying = false
+		_visual_elapsed = VISUAL_BLEND_SECONDS
+		_place_visual()
+		if is_shield:
+			reparent(collider as Node3D, true)
+		else:
+			hide() # The guard covered the body; no shaft in the wearer's skin.
+		if defender == null: SfxScript.shaft_contact(hit.position, false, collider)
+		flight_stopped.emit()
+		impacted.emit(false, hit.position)
+		return
 	var damage_target: Object = collider.get_meta("ironwood_damage_target") if collider.has_meta("ironwood_damage_target") else null
 	var hit_player := damage_target != null and is_instance_valid(damage_target) and damage_target.has_method("take_damage")
-	var hit_enemy := collider.has_method("take_damage") and not is_shield
+	var hit_enemy := collider.has_method("take_damage")
 	# A relic's receipt above owns its knock; a refused lag hit stays silent.
-	SfxScript.shaft_contact(hit.position, hit_player or hit_enemy, collider if is_shield else null)
+	SfxScript.shaft_contact(hit.position, hit_player or hit_enemy)
 	# A piercing shot punches through intact bodies before using any bounce.
 	if hit_enemy and not hit_player and pierce > 0:
 		var pierced_headshot: bool = Hitbox.is_headshot(collider as Node, hit.position)
@@ -336,7 +350,7 @@ func _handle_hit(hit: Dictionary) -> void:
 	flying = false
 	# Damage reaction can recoil the skull or fold the body before take_damage
 	# returns. Remember the surface actually crossed, in that bone's space.
-	var rig := collider.get("rig") as Node3D if collider.has_meta("ironwood_player") and not is_shield else null
+	var rig := collider.get("rig") as Node3D if collider.has_meta("ironwood_player") else null
 	var seat := Surface.shaft_seat(rig, hit.position, velocity) if is_instance_valid(rig) else {}
 	var applied_hit := false
 	var headshot := false
@@ -364,10 +378,7 @@ func _handle_hit(hit: Dictionary) -> void:
 	_visual_elapsed = VISUAL_BLEND_SECONDS
 	_place_visual()
 	flight_stopped.emit()
-	if is_shield and collider is Node3D:
-		reparent(collider as Node3D, true)
-		BloodFx.stain_projectile(_visual, damage)
-	elif collider.has_meta("ironwood_player") and collider is Node3D:
+	if collider.has_meta("ironwood_player") and collider is Node3D:
 		visible = not seat.is_empty() and _mount_shaft(rig, seat.bone, seat.local_tip)
 		if visible:
 			BloodFx.stain_projectile(_visual, damage)
@@ -472,7 +483,7 @@ func _pass_body(hit: Dictionary) -> void:
 func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 	var amount := _filtered(target, at)
 	var before: Variant = target.get("health")
-	target.take_damage(amount, source_id, headshot)
+	Shield.damage_ranged(target, amount, source_id, headshot, velocity)
 	if not is_instance_valid(target):
 		return false
 	var paid := amount if before == null else float(before) - float(target.get("health"))

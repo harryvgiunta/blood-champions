@@ -1,0 +1,51 @@
+BLOOD CHAMPIONS INVENTORY ART - LICENSE AND PROVENANCE
+
+The cast icons (motifs.png and equipment.png) are original Cycles renders.
+The basalt field is a derivative of the Weeping Hollow's shipped stone maps.
+Source: tools/build_inventory_art.py, prepare_inventory_art.py and inventory_equipment.py.
+
+    python tools/build_inventory_art.py
+
+The launcher uses Blender 5.1 (5.1.2 for the approved artwork; IRONWOOD_BLENDER
+can point to another executable), NumPy and Pillow (2.4.3 and 12.1.1 for the
+field recipe). Playing the game requires none of these tools. Use
+`python tools/build_inventory_art.py --field-only` to rebuild just the basalt.
+
+field.png: Hollow Basalt, 1440 x 900 RGB. The pigment and tangent normal are
+assets/world/cave/textures/cave_basalt_albedo.png and cave_basalt_normal.png,
+derived from Amal Kumar's Dark Rock 02 scan for Poly Haven (CC0 1.0):
+https://polyhaven.com/a/dark_rock_02
+https://creativecommons.org/publicdomain/zero/1.0/
+The cave kit's LICENSE.txt and cave_kit.json record its source files and hashes.
+The field remaps the albedo's 3rd/97th luminance percentiles to charcoal and
+mineral grey, sampling 1120 px per repeat at -7 degrees. Two disk softboxes
+light the slab in CPU Cycles (five samples, roughness .78, normal strength .32).
+Exposure is set to median luminance 73 before highlight rolloff and a quieter
+center (.67 contrast rising to .91 at the sides). No UI is baked into the image.
+Approved PNG SHA-256: d365da3112db55865a15f3f9d5f986f2f0ea4f0934d15c36438c8203544f0297
+
+motifs.png is a 960 x 960 RGBA photograph of 25 individually sculpted reliefs
+in five rows of five. Each has 192 x 192 pixels, including clear space. Metals,
+faceted stones, enamel and carved bone share one studio lighting rig. The mint
+is an original crowned die with a channel between its face and the lower bar.
+The rarity treatments and rank numerals are drawn by the UI, not baked into it.
+
+motifs.json gives each motif's [x, y, width, height] in PNG pixels from the
+upper left. scripts/ui/inventory_art.gd shares these regions between matching
+subjects, retaining already shipped portraits for recognizable gear. Equipped
+abilities continue to carry the game's original ability illustrations.
+
+equipment.png is a 768 x 768 RGBA supplement to the shipped item portraits;
+equipment.json records its 14 occupied regions in the same pixel coordinates.
+Seven catalog weapons are modeled by the equipment recipe. Four wolf salvage
+pieces, Ritual Tallow, Warden's Ichor and the Healing Potion reuse the original
+meshes and pigment from assets/props/armory_goods/armory_goods.glb, isolated
+from their display trays. That GLB's provenance is in its adjacent LICENSE.txt.
+The red flask in this sheet represents carried medicine; the green flask in
+motifs.png is the mod glyph for health effects.
+
+Required Notice: Copyright 2026 Harry Giunta - "Ghost of the Warband" (IRONWOOD).
+Source: https://github.com/harryvgiunta/ghost-of-the-warband
+
+Original project art: CC BY-NC-SA 4.0, section 3 of LICENSE.md.
+https://creativecommons.org/licenses/by-nc-sa/4.0/

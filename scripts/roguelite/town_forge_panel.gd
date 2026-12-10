@@ -1,10 +1,7 @@
 class_name TownForgePanel
 extends Control
-## The waygate's expedition board and the town armory's ability book.
-## Weapons are fitted at the town's physical plinths, never during a run.
+## The waygate's expedition board shows the kit the player will take.
 
-const AbilityRules = preload("res://scripts/ability_rules.gd")
-const AbilityIndex = preload("res://scripts/roguelite/ability_index.gd")
 const State = preload("res://scripts/player_state.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Frame = preload("res://scripts/ui/ledger_frame.gd")
@@ -12,16 +9,12 @@ const ROUTE: Texture2D = preload("res://assets/ui/briar_route.svg")
 
 const INK := Ledger.INK
 const MUTED := Ledger.INK_MUTED
-const BRASS := Ledger.EMBER
 const GOOD := Ledger.TEAL
 const BLOOD := Ledger.BLOOD
-const LOCKED := Ledger.INK_SOFT
 
 var town = null
-var mode := "portal"
 var _frame: LedgerFrame
 var _scroll: ScrollContainer
-var _pages: Dictionary = {}
 var _subtitle: Label
 var _body: VBoxContainer
 var _message: Label
@@ -60,19 +53,6 @@ func _build() -> void:
 	column.add_child(_subtitle)
 	var rule := HSeparator.new()
 	column.add_child(rule)
-	var nav := HBoxContainer.new()
-	nav.alignment = BoxContainer.ALIGNMENT_CENTER
-	nav.add_theme_constant_override("separation", 8)
-	column.add_child(nav)
-	for page in [["abilities", "ABILITY BOOK"], ["portal", "START RUN"]]:
-		var page_button := Button.new()
-		page_button.text = str(page[1])
-		page_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		page_button.custom_minimum_size = Vector2(0, 28)
-		page_button.add_theme_font_size_override("font_size", 14)
-		page_button.pressed.connect(open.bind(str(page[0])))
-		nav.add_child(page_button)
-		_pages[str(page[0])] = page_button
 	_scroll = ScrollContainer.new()
 	_scroll.follow_focus = true
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -94,18 +74,11 @@ func _build() -> void:
 	column.add_child(close)
 
 
-func open(next_mode: String = "portal") -> void:
-	if not _pages.has(next_mode):
-		return
-	mode = next_mode
-	for page: String in _pages:
-		_pages[page].visible = page == mode
+func open() -> void:
 	visible = true
 	_message.text = ""
 	_refresh()
 	_scroll.scroll_vertical = 0
-	if mode != "portal" and _pages.has(mode):
-		(_pages[mode] as Button).grab_focus()
 
 
 func close_panel() -> void:
@@ -130,17 +103,9 @@ func _refresh() -> void:
 	if meta == null:
 		_frame.configure("Ledger unavailable", "scroll")
 		return
-	for page: String in _pages:
-		(_pages[page] as Button).theme_type_variation = &"PrimaryButton" if mode == page else &"Button"
-	match mode:
-		"portal":
-			_frame.configure("The Waygate", "banner")
-			_subtitle.text = "Set out from Hearthstead"
-			_portal_rows(meta)
-		"abilities":
-			_frame.configure("The Ability Book", "scroll")
-			_subtitle.text = "Find skills in ability chests. Equip them on a fighter whose weapon fits."
-			_ability_rows()
+	_frame.configure("The Waygate", "banner")
+	_subtitle.text = "Set out from Hearthstead"
+	_portal_rows(meta)
 
 
 func _row(text: String, colour: Color, height: float = 26.0) -> Label:
@@ -155,11 +120,10 @@ func _row(text: String, colour: Color, height: float = 26.0) -> Label:
 	return label
 
 
-func _button(text: String, colour: Color, callback: Callable, disabled: bool = false) -> Button:
+func _button(text: String, callback: Callable, disabled: bool = false) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.add_theme_color_override("font_color", Ledger.BONE_DIM if colour == LOCKED else Ledger.BONE)
 	button.add_theme_font_size_override("font_size", 17)
 	button.custom_minimum_size = Vector2(0, 42)
 	button.disabled = disabled
@@ -168,139 +132,15 @@ func _button(text: String, colour: Color, callback: Callable, disabled: bool = f
 	return button
 
 
-## The body whose hands decide what can be equipped. The book is opened from the
-## square, so the controlled mercenary is the one the page works; a lent warband
-## goes through the same state verbs and sends the equip to its host.
-func _ability_context() -> Dictionary:
-	var world = town.get("host") if town != null else null
-	var warband = world.get("warband") if world != null else null
-	if warband == null:
-		return {}
-	var controller = world.get("controller")
-	var actor = controller.get("active_actor") if controller != null else null
-	var merc := -1
-	if controller != null and actor != null and controller.has_method("merc_of"):
-		merc = int(controller.merc_of(actor))
-	if merc <= 0:
-		var ids: Array = warband.roster.ids()
-		if not ids.is_empty():
-			merc = int(ids[0])
-	if merc <= 0:
-		return {}
-	var gear: Dictionary = warband.roster.equipped_of(merc)
-	if is_instance_valid(world.roguelite) and world.roguelite.is_running():
-		gear.merge(world.roguelite.hands_for_merc(merc), true)
-	return {"warband": warband, "merc": merc,
-		"name": str(warband.roster.name_of(merc)), "gear": gear}
-
-
-func _ability_rows() -> void:
-	var context := _ability_context()
-	if context.is_empty():
-		_row("No fighter selected.", MUTED, 28)
-		return
-	var warband = context["warband"]
-	var merc := int(context["merc"])
-	var gear: Dictionary = context["gear"]
-	var book: Array = warband.ability_book(merc)
-	var order := {"any": 0, "unarmed": 1, "bow": 2, "sword": 3, "two_hand": 4,
-		"dagger": 5, "staff": 6, "shield": 7}
-	book.sort_custom(func(a, b):
-		var rank_a := int(order.get(str(a.get("type", "any")), 8))
-		var rank_b := int(order.get(str(b.get("type", "any")), 8))
-		if rank_a != rank_b:
-			return rank_a < rank_b
-		return str(a.get("name", "")) < str(b.get("name", "")))
-	var equipped := 0
-	for entry in book:
-		if bool(entry.get("equipped", false)) and not bool(entry.get("automatic", false)):
-			equipped += 1
-	_row("BODY  ·  %s  ·  %s" % [str(context["name"]),
-		_hand_summary(gear)], BRASS, 28)
-	_row("%d / %d keys taken  ·  the five keys hold the family starters and these; medicine has its own two keys." % [
-		equipped, AbilityRules.SLOT_COUNT], MUTED, 30)
-	var index := AbilityIndex.counts()
-	_row("%d active skills in this book  ·  %d ability upgrades live in the pool, not here." % [
-		int(index.active), int(index.live_upgrade)], MUTED, 28)
-	_row("An ABILITY chest offers up to three skills for your carried weapon sets. "
-		+ "Each island opens with one while usable skills remain. Skills last for "
-		+ "this run only, and no key buys one.", MUTED, 28)
-	var op: Array[String] = warband.run_skill_ids(merc)
-	if op.is_empty():
-		_row("No skill is open: nothing but the family starters, and the island holds "
-			+ "the rest.", LOCKED, 28)
-	for entry in book:
-		var id := str(entry.get("id", ""))
-		var definition := AbilityRules.by_id(id)
-		var display := str(entry.get("name", id)).capitalize()
-		var types: Variant = entry.get("types", [])
-		var family := AbilityRules.family_labels(types if types is Array \
-			else [str(entry.get("type", "any"))])
-		var requirement := AbilityRules.requirement_label(definition)
-		var description := str(entry.get("description", ""))
-		if bool(entry.get("automatic", false)):
-			var automatic := "STARTER" if AbilityRules.is_starter(id) else "UNARMED"
-			if bool(entry.get("study", false)):
-				automatic += "  ·  CHOSEN" if entry.equipped else "  ·  CHOOSE AT STARTER RITES"
-			elif not bool(entry.get("fits", false)):
-				# Combat tags are deliberately broader than study membership. Give
-				# one real piece as an example, not a misleading "NEEDS SWORD".
-				var example: Dictionary = State.ITEMS.get(AbilityRules.base_item_of(definition), {})
-				if AbilityRules.is_valid_item_starter(example, id):
-					automatic += "  ·  OTHER KIT (e.g. %s)" % example.name
-				else:
-					automatic += "  ·  NEEDS " + requirement
-			var label := _row("  %s  ·  %s  ·  %s" % [display, family, automatic], MUTED, 28)
-			label.tooltip_text = description
-			continue
-		if not bool(entry.get("open", false)):
-			# No key price any more: a skill is opened by an ABILITY chest and is
-			# the run's, so a row this run has not paid is a row the rack does not
-			# sell and cannot set.
-			var locked := _row("  %s  ·  %s   [NOT OPENED THIS RUN  ·  AN ABILITY CHEST PAYS IT]" % [
-				display, family], LOCKED, 28)
-			locked.tooltip_text = description
-			continue
-		if bool(entry.get("equipped", false)):
-			var take_off := _button("  %s  ·  %s   [EQUIPPED%s]" % [display, family,
-				"" if bool(entry.get("fits", false)) else "  ·  WAITING FOR " + requirement],
-				GOOD, _toggle_ability.bind(merc, id))
-			take_off.tooltip_text = description + "\nClick to take it off the bar."
-			continue
-		var fits := bool(entry.get("fits", false))
-		var equip := _button("  %s  ·  %s   %s" % [display, family,
-			"EQUIP" if fits else "[HOLD A %s]" % requirement], INK if fits else LOCKED,
-			_toggle_ability.bind(merc, id), not fits)
-		equip.tooltip_text = description
-
-
-func _hand_summary(gear: Dictionary) -> String:
-	var main := str(gear.get("main", ""))
-	var off := str(gear.get("off", ""))
-	var parts: Array[String] = []
-	parts.append(str((State.ITEMS.get(main, {}) as Dictionary).get("name", "empty hand")) if main else "empty hand")
-	if not off.is_empty():
-		parts.append("off: %s" % str((State.ITEMS.get(off, {}) as Dictionary).get("name", off)))
-	return "  +  ".join(PackedStringArray(parts))
-
-
-func _toggle_ability(merc_id: int, ability_id: String) -> void:
-	var context := _ability_context()
-	if context.is_empty():
-		return
-	var result: Dictionary = context["warband"].toggle_ability(merc_id, ability_id)
-	_message.text = str(result.get("message", ""))
-	_message.add_theme_color_override("font_color",
-		GOOD if bool(result.get("ok", false)) else BLOOD)
-	_refresh()
-
-
 func _portal_rows(meta) -> void:
-	var context := _ability_context()
-	var labels := PackedStringArray(["Unarmed", "Unarmed"])
-	if not context.is_empty():
-		for index in labels.size():
-			labels[index] = context.warband.roster.weapon_set_label(context.merc, index)
+	var label := "Unarmed"
+	if town != null and town.controller != null:
+		var player_id: int = town.controller.player_for_peer(town.controller.local_peer_id)
+		var equipped: Dictionary = town.warband.roster.equipped_of(player_id)
+		label = str(State.ITEMS.get(equipped.get("main", ""), {}).get("name", label))
+		var off: Dictionary = State.ITEMS.get(equipped.get("off", ""), {})
+		if not off.is_empty():
+			label += "  +  " + str(off.name)
 	var route := TextureRect.new()
 	route.name = "DepartureWoodcut"
 	route.texture = ROUTE
@@ -325,7 +165,7 @@ func _portal_rows(meta) -> void:
 	biome.add_theme_font_size_override("font_size", 36)
 	biome.add_theme_color_override("font_color", Ledger.BONE)
 	place.add_child(biome)
-	_row("Your kit   /   Set 1: %s   ·   Set 2: %s" % [labels[0], labels[1]], INK, 32)
+	_row("Your kit   /   %s" % label, INK, 32)
 	_row("Clear the wave. Open your chest, then choose one of three gates. Defeat a boss every tenth floor to earn armory keys.", MUTED, 52)
 	var record := "First expedition" if int(meta.runs) == 0 else "Best floor %d" % int(meta.best_level)
 	_row("%s   ·   %d banked keys" % [record, int(meta.keys)], GOOD, 28)
@@ -333,11 +173,10 @@ func _portal_rows(meta) -> void:
 	var director = world.get("roguelite") if world != null else null
 	var loading := director != null and bool(director.is_preparing())
 	var busy := loading or (director != null and bool(director.is_running()))
-	var depart := _button("Opening the gate…" if loading else "Enter the Briarwood", BRASS, _start_run, busy)
+	var depart := _button("Opening the gate…" if loading else "Enter the Briarwood", _start_run, busy)
 	depart.name = "Depart"
 	depart.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	depart.theme_type_variation = &"PrimaryButton"
-	depart.remove_theme_color_override("font_color")
 	if not busy:
 		depart.grab_focus()
 	if busy and not loading:

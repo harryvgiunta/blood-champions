@@ -9,6 +9,7 @@ const Archer = preload("res://scripts/warband/watcher_archer.gd")
 const Caster = preload("res://scripts/warband/watcher_caster.gd")
 const Devil = preload("res://scripts/devil_mob.gd")
 const Native = preload("res://scripts/roguelite/bestiary_wildkin.gd")
+const Flying = preload("res://scripts/flying_mob.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
 const Blood = preload("res://scripts/roguelite/blood_spawn.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
@@ -39,6 +40,7 @@ static func mismatch(spec: Dictionary, mob) -> String:
 	if not mob.alive or mob.max_health <= 0 or not mob.has_method("take_damage"):
 		return "not a live damage receiver"
 	var s := RankBody.size(spec.rank == "boss") if spec.rank != "normal" else 1.0
+	if spec.kind == "flying" and spec.rank != "normal": s = Flying.rank_size(spec.species, spec.rank == "boss")
 	var collider: CollisionShape3D
 	for child in mob.get_children():
 		if child is CollisionShape3D:
@@ -67,7 +69,7 @@ static func mismatch(spec: Dictionary, mob) -> String:
 	if mob.find_children("*", "Skeleton3D", true, false).is_empty(): return "missing skinned rig"
 	if spec.kind == "clone":
 		if not mob is Clone or mob.depth != spec.depth or mob._main_item != spec.main: return "incorrect seeded depth kit"
-		var kit := Items.build_loadout(spec.main, "", {})
+		var kit := Items.build_enemy_loadout(spec.main, "", {})
 		if mob.rig.weapon != kit.weapon or mob._issued_staff != kit.staff: return "main hand was not fitted"
 		var kind: String = Items.ITEMS[spec.main].kind
 		if int(mob.rig.get(kind + "_index")) != int(Items.ITEMS[spec.main].index): return "wrong equipped item index"
@@ -78,6 +80,11 @@ static func mismatch(spec: Dictionary, mob) -> String:
 	if not mob is Devil or mob.mob_id != spec.species: return "incorrect species constructor"
 	if mob.profile.reach <= 0 or mob.profile.run_speed <= 0 or mob._strike_damage() <= 0:
 		return "missing attack or chase profile"
+	if spec.kind == "flying":
+		if not mob is Flying or mob.motion_mode != CharacterBody3D.MOTION_MODE_FLOATING: return "wrong flying controller"
+		if not mob._visual._player.has_animation(mob._visual._data.attack): return "missing authored flight cast"
+		if not mob.scale.is_equal_approx(Vector3.ONE): return "scaled flight physics root"
+		return ""
 	if spec.kind == "native" or spec.kind == "devil":
 		var visual = mob._visual
 		if not is_instance_valid(visual): return "missing creature presenter"
@@ -116,7 +123,7 @@ func run() -> void:
 	var warband = root.get_node("Warband")
 	warband.reset_state()
 	var field := Field.new()
-	field.merc = warband.add_mercenary("Census quarry")
+	field.player_id = warband.ensure_host_player()
 	root.add_child(field)
 	current_scene = field
 	await physics_frame
@@ -143,6 +150,7 @@ func run() -> void:
 		for prefix in ["archer_", "rite_archer_", "caster_"]: check(ids.has(prefix + species), prefix + species)
 	for species: String in Devil.PROFILES: check(ids.has("devil_" + species), species)
 	for species in ["wolf", "hollow_warden", "ossuary_stalker", "gallowsroot"]: check(ids.has("wild_" + species), species)
+	for species in ["cursed_grimoire", "screech_bat"]: check(ids.has(species), species)
 	for arm: String in Native.CINDER_ARMS: check(ids.has("wild_cinder_" + arm), arm)
 	for i in Clone.DEPTH_KIT.size():
 		for main: String in Clone.DEPTH_KIT[i].main: check(ids.has("clone_%d_%s" % [i + 1, main]), main)

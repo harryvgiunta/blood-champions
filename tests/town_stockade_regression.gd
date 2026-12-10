@@ -324,7 +324,7 @@ func check_buildings() -> void:
 
 	# None of it may stand on the square's own ground: the fire, the counters, the
 	# three 3 m service rings, the muster posts or the gate lane.
-	for service in ["stash", "altar", "recruiter", "quartermaster",
+	for service in ["quartermaster",
 			"vendor_orla", "vendor_brann", "vendor_vey"]:
 		check(standing_clear(town.service_point(service)),
 			"a body can stand at the %s" % service)
@@ -359,7 +359,8 @@ func check_dressing() -> void:
 	check(is_equal_approx(DressingScript.WALL_RADIUS, TownScript.WALL_RADIUS),
 		"the dressing's ring mirrors the town's own WALL_RADIUS")
 	var props: Array = dressing.get("props")
-	check(props.size() >= 20, "the dressing records %d props" % props.size())
+	check(props.any(func(prop): return prop.name == "SignPost") and props.any(func(prop): return prop.name == "FireKerb"),
+		"the square retains its signpost and hearth")
 	var outside := 0
 	for record in props:
 		var at: Vector3 = record["position"]
@@ -434,10 +435,6 @@ func check_keepers() -> void:
 ## Every counter is a `G`: no keeper has an order to hand over, so a press opens
 ## the panel and nothing else. The square's gold arrow is gone with the ledger.
 func check_talk() -> void:
-	var desk: Vector3 = town.service_point("recruiter")
-	check(town.interact_at(1, desk) == "recruiter", "G at the desk names the recruiter")
-	check(town.screen.is_open(), "the hire board opens on the press")
-	town.screen.close()
 	var quartermaster: Vector3 = town.service_point("quartermaster")
 	check(town.interact_at(1, quartermaster) == "quartermaster",
 		"G at the desk names the quartermaster")
@@ -447,9 +444,9 @@ func check_talk() -> void:
 
 func check_services() -> void:
 	# Every service the loop owns still resolves from its own point.
-	for service in ["stash", "recruiter", "quartermaster",
+	for service in ["quartermaster",
 			"vendor_orla", "vendor_brann", "vendor_vey",
-			"armory_book", "roguelite_portal"]:
+			"armory_item:bow_long", "roguelite_portal"]:
 		var point: Vector3 = town.service_point(service)
 		check(point != Vector3.ZERO, "%s has a point in the settlement" % service)
 		check(town.service_at(point) == service,
@@ -457,7 +454,7 @@ func check_services() -> void:
 	check(town.service_at(town.global_position) == "", "the fire is still not a service")
 
 	check(town.service_point("altar") == Vector3.ZERO, "the altar is not a service")
-	var actor = town.controller.active_body(1)
+	var actor = town.controller.body_for_peer(1)
 	var door: Vector3 = town.armory.threshold_point()
 	actor.teleport_to(door, 0.0)
 	check(town.interact_at(1, actor.global_position).is_empty() and not town.panels_open()

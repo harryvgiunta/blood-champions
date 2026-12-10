@@ -109,6 +109,7 @@ def main():
         # fallbacks when inspecting an export: cwd and --path are the empty sandbox.
         driver = Path(shutil.copy(ROOT / 'tools/town_grip_camera.gd', tmp))
         skin = Path(shutil.copy(ROOT / 'tools/town_grip_skin.gd', tmp))
+        shutil.copy(ROOT / 'tools/proc_rehearsal.gd', tmp)
         cmd = [engine_path(), '--path', tmp if pack else str(ROOT), '--fixed-fps', '60', '--windowed',
                '--resolution', '864x864', '--disable-vsync', '--audio-driver', 'Dummy']
         if pack:

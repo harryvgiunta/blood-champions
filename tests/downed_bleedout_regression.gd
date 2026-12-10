@@ -53,7 +53,7 @@ func box(size: Vector3, center: Vector3) -> StaticBody3D:
 
 ## A live authoritative fighter. `slot` must be set before the node enters the
 ## tree: the rig's armour and the combat source id are bound in `_ready`.
-func make_actor(slot: int, peer: int, bot: bool, point: Vector3):
+func make_actor(slot: int, peer: int, point: Vector3):
 	var body = Actor.new()
 	body.slot = slot
 	body.authoritative = true
@@ -82,7 +82,7 @@ func run() -> void:
 	box(Vector3(80,1,180),Vector3(0,-0.5,20))
 
 	# --- the fall puts the rig on the floor ---------------------------------
-	var fallen = make_actor(1,1,false,Vector3(0,0,0))
+	var fallen = make_actor(1,101,Vector3(0,0,0))
 	check(not fallen.rig.is_downed_pose(),"A standing body is not in the prone pose")
 	hit_from_plus_x(fallen,100.0)
 	check(fallen.downed and fallen.alive,"The fixture is downed, not dead")
@@ -158,7 +158,7 @@ func run() -> void:
 		"A dead body stays dead on the ticks that follow")
 
 	# --- a revive clears everything instantly ------------------------------
-	var rescued = make_actor(2,2,false,Vector3(0,0,10))
+	var rescued = make_actor(2,102,Vector3(0,0,10))
 	hit_from_plus_x(rescued,100.0)
 	var rescue_drip = drip_of(rescued)
 	for tick in 200:
@@ -185,8 +185,8 @@ func run() -> void:
 	# --- a replica lies down and bleeds off the wire -----------------------
 	# The snapshot carries no downed flag: a zero health body that is still alive
 	# is the wire's own wording for DOWNED, and the pose and drip follow it.
-	var wire_source = make_actor(3,3,false,Vector3(0,0,20))
-	var replica = make_actor(4,4,false,Vector3(0,0,26))
+	var wire_source = make_actor(3,103,Vector3(0,0,20))
+	var replica = make_actor(3,103,Vector3(0,0,26))
 	replica.authoritative = false
 	var wire: Dictionary = wire_source.snapshot()
 	wire["health"] = 0.0
@@ -207,7 +207,7 @@ func run() -> void:
 	# --- an arrow in the head of a player: a stump for a corpse ------------
 	# A campaign body never dies from a blow, so the head leaves on the *finisher*:
 	# an arrow in the head of a body already on the ground, whatever it is wearing.
-	var plated = make_actor(5,5,false,Vector3(0,0,30))
+	var plated = make_actor(5,105,Vector3(0,0,30))
 	plated.rig.set_armor(ArmorData.SET_IDS.find("plate"))
 	await _frames(2)
 	plated.note_arrow_headshot(Vector3(0,0,-40),5.0)
@@ -222,7 +222,13 @@ func run() -> void:
 	check(plated.downed and plated.alive,
 		"A killing headshot only puts a campaign body on the ground")
 	check(severed_of(plated) == null,"A downed body still wears its head")
-	plated.note_arrow_headshot(Vector3(0,0,-40),60.0)
+	# Aim from a standing shooter's bow at the prone victim. A horizontal shot
+	# during the fall gives the loose head a standing launch and a long roll.
+	await _frames(ceili(plated.rig.DOWNED_FALL_SECONDS * Engine.physics_ticks_per_second) + 1)
+	var head_at: Vector3 = plated.rig.head_hitbox_center()
+	var bow_at := Vector3(head_at.x, plated.global_position.y + 1.6, head_at.z + 1.0)
+	check(head_at.y < plated.global_position.y + 0.8, "the finisher lands after the head reaches the prone pose")
+	plated.note_arrow_headshot(bow_at.direction_to(head_at) * 40.0,60.0)
 	plated.take_damage(60.0,KILLER_SLOT,true)
 	await _frames(1)
 	check(not plated.alive,"The finisher kills the downed body")
@@ -260,13 +266,16 @@ func run() -> void:
 					carries = true
 		check(carries,"The plate helm is part of the head that flew")
 		await _frames(90)
-		check((piece as Node3D).global_position.distance_to(plated.global_position) > 0.4,
-			"The head is thrown clear of the corpse")
-		check(not piece.is_physics_processing(),"and comes to a rest on the ground")
+		var landed_at: Vector3 = piece.global_position
+		check(landed_at.distance_to(head_at) > 0.4,
+			"The head is thrown clear of its impact point")
+		var radius := clampf(plated.rig.head_hit_profile().y * 1.35, 0.09, 0.30)
+		check(not piece.is_physics_processing() and absf(landed_at.y - radius) < 0.02,
+			"and rests on the floor within 90 physics frames (at %s)" % landed_at)
 
 	# A body that bled out, and one finished with a blade, keep their heads.
 	check(severed_of(fallen) == null,"A body that bleeds out keeps its head")
-	var struck = make_actor(6,6,false,Vector3(0,0,40))
+	var struck = make_actor(6,106,Vector3(0,0,40))
 	hit_from_plus_x(struck,100.0)
 	hit_from_plus_x(struck,10.0)
 	await _frames(1)
@@ -274,8 +283,8 @@ func run() -> void:
 	check(severed_of(struck) == null,"A melee finisher takes no head")
 
 	# The wire carries the flight, so a guest sees the same decapitation.
-	var cut_source = make_actor(7,7,false,Vector3(0,0,50))
-	var cut_replica = make_actor(8,8,false,Vector3(0,0,56))
+	var cut_source = make_actor(7,107,Vector3(0,0,50))
+	var cut_replica = make_actor(7,107,Vector3(0,0,56))
 	cut_replica.authoritative = false
 	var death_wire: Dictionary = cut_source.snapshot()
 	death_wire["health"] = 0.0

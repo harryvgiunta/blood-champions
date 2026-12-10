@@ -2372,9 +2372,9 @@ SIGN_SEPARATOR = "\u25c6"
 SIGN_SPECS = [
     dict(id="sign_wood_road", text="THE WOOD ROAD", size=(2.40, 0.55), cut="plank",
          description="Gate board: 'THE WOOD ROAD' painted in bone on aged oak planks."),
-    dict(id="sign_square", text="THE SQUARE\nSTASH \u25c6 ALTAR \u25c6 RECRUITER",
+    dict(id="sign_square", text="THE SQUARE\nARMORY \u25c6 KEEPERS",
          size=(2.30, 1.00), cut="plank",
-         description="Square board: 'THE SQUARE' over the three services, painted on planks."),
+         description="Square board: 'THE SQUARE' over the armory and keepers, painted on planks."),
     dict(id="sign_altar_board", text="THE ALTAR", size=(1.50, 0.25), cut="plank",
          description="Finger board: 'THE ALTAR', painted on one oak plank."),
     dict(id="sign_keepers", text="THE KEEPERS", size=(1.50, 0.25), cut="plank",

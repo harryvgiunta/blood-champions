@@ -1,11 +1,8 @@
 extends SceneTree
-## The warband has to look like a band, not eight copies of one man.
-##
-## Three things are held here. First, a look is a *pure function of the mercenary
-## id*: every peer and every reload must dress the same body the same way, which is
-## what lets the look stay off the wire and out of the save. Second, the eight
-## bodies a warband can deploy never share a face or a haircut, and no body leaves
-## the height band the authoring tool declares. Third, the rig actually applies the
+## Co-op players keep distinct appearances across the field, snapshots and previews.
+## A look is a pure function of the persistent player id: every peer and every
+## reload dresses the same character identically. Eight consecutive players get
+## distinct faces and hairstyles inside the authored height band. The rig applies the
 ## look: the shipped head is replaced by its variant, one hairstyle and one beard
 ## are drawn, the shirt and skin are tinted from the veiled maps, hair goes under
 ## a helmet and head hitboxes follow the height.
@@ -78,7 +75,7 @@ func check_table() -> void:
 			valid = valid and _is_hex(str(entry))
 		check(valid, "every %s tone is a #rrggbb colour" % key)
 	# Palette entry 0 is the measured base of the shipped texture: that is what
-	# makes an untinted mercenary look exactly as he shipped, and it is a claim the
+	# makes an untinted player look exactly as he shipped, and it is a claim the
 	# authoring tool makes in its own metadata.
 	var veil: Dictionary = table.get("veil", {})
 	for key in ["skin", "shirt", "shorts"]:
@@ -126,7 +123,7 @@ func check_determinism() -> void:
 	for id in range(1, 13):
 		Looks.profile_for(id)
 	check(Looks.profile_for(7) == alone, "a look does not depend on the order bodies spawn in")
-	check(int(Looks.profile_for(0)["merc_id"]) == 1, "id 0 is treated as the first mercenary")
+	check(Looks.profile_for(0) == Looks.profile_for(1), "id 0 uses the first player profile")
 
 
 # --- eight different men ----------------------------------------------------
@@ -152,26 +149,25 @@ func check_distinct_bodies() -> void:
 		lowest = minf(lowest, height)
 		highest = maxf(highest, height)
 		check(height >= Looks.HEIGHT_MIN - 0.001 and height <= Looks.HEIGHT_MAX + 0.001,
-			"mercenary %d is inside the height band (%.3f)" % [id, height])
+			"player %d is inside the height band (%.3f)" % [id, height])
 		check(float(profile["height"]) >= 0.80 and float(profile["height"]) <= 1.20,
-			"mercenary %d height is a legal rig scale" % id)
+			"player %d height is a legal rig scale" % id)
 		check(int(profile["beard"]) >= 0 and int(profile["beard"])
 			< (Looks.data().get("beards", []) as Array).size(),
-			"mercenary %d wears an authored beard" % id)
+			"player %d wears an authored beard" % id)
 		check(int(profile["eye"]) >= 0 and int(profile["eye"])
 			< (Looks.data().get("eye_tones", []) as Array).size(),
-			"mercenary %d has an authored iris" % id)
+			"player %d has an authored iris" % id)
 		var tones: Dictionary = Looks.data().get("tones", {})
 		for key in ["skin", "shirt", "shorts", "hair_tone"]:
 			check((tones.get(key.substr(0, key.length() - 5) if key == "hair_tone" else key,
 				[]) as Array).has(str(profile[key])),
-				"mercenary %d %s is a palette entry" % [id, key])
+				"player %d %s is a palette entry" % [id, key])
 	check(faces.size() == DEPLOYED_BODIES, "eight bodies, eight different faces")
 	check(skins.size() == DEPLOYED_BODIES, "eight bodies, eight different skins")
 	check(shirts.size() == DEPLOYED_BODIES, "eight bodies, eight different shirts")
 	check(shorts.size() == DEPLOYED_BODIES, "eight bodies, eight different shorts")
-	# Past the deployment cap the palettes wrap rather than run out: a ninth hired
-	# man is somebody else's double, which is a warband, not an error.
+	# The finite palette wraps for later player ids.
 	check(Looks.profile_for(DEPLOYED_BODIES + 1)["shirt"]
 		== Looks.profile_for(1)["shirt"], "the ninth body reuses the first shirt")
 	check(hairs.size() == DEPLOYED_BODIES, "eight bodies, eight different haircuts")
@@ -490,26 +486,23 @@ func check_actor() -> void:
 	await process_frame
 
 
-## The hero is the soul's current body, not a different asset. Exercise the
-## real starting band, possession hand-off, non-authoritative snapshot receiver
-## and character preview. A separate in-memory band does not touch saves.
+## Exercise two connected players, a non-authoritative snapshot receiver and the
+## character preview. Disconnecting a guest must not change the host's look.
 func check_cast() -> void:
 	var holder := Node3D.new()
 	root.add_child(holder)
 	var band := Band.new()
 	holder.add_child(band)
-	band.seed_starting_band()
-	var hire := band.add_mercenary("Fitted mercenary")
+	var hero_id := band.ensure_host_player()
+	var guest_id := band.enlist_player("Fitted guest", [hero_id])
 	var controller := Controller.new()
 	holder.add_child(controller)
 	controller.setup(band, null, holder)
-	var spawn: Array[Vector3] = [Vector3.ZERO, Vector3.RIGHT * 3]
-	var actors := controller.spawn_mercenaries(spawn)
-	var hero_id: int = band.alive_merc_ids()[0]
-	check(actors.size() >= 2 and controller.activate(1, hero_id).get("ok", false), "a soul possesses the actual starting body")
-	var hero = controller.active_actor
-	var merc = controller.body_of(hire)
-	if hero == null or merc == null:
+	var hero = controller.spawn_player(1, hero_id, Vector3.ZERO, true)
+	var visitor = controller.spawn_player(347, guest_id, Vector3.RIGHT * 3, true)
+	check(controller.active_body() == hero and controller.body_for_peer(347) == visitor,
+		"each connected player owns the field rig wearing their appearance")
+	if hero == null or visitor == null:
 		check(false, "both field rigs exist")
 		holder.free()
 		return
@@ -527,12 +520,20 @@ func check_cast() -> void:
 		apply_portrait_kit(preview, band, hero_id, hero.rig.armor_pieces)
 		for rig in [hero.rig, guest.rig, preview.rig]:
 			check_drawn(rig, hero.appearance, head != ArmorData.NONE)
-		check_drawn(merc.rig, Looks.profile_for(hire), false)
-	check(controller.activate(1, hire).get("ok", false) and controller.active_actor == merc,
-		"the soul exchanges bodies; the faces belong to the bodies")
-	preview.set_appearance(merc.appearance)
-	apply_portrait_kit(preview, band, hire, merc.rig.armor_pieces)
-	check_drawn(preview.rig, merc.appearance, false)
+		check_drawn(visitor.rig, Looks.profile_for(guest_id), false)
+	preview.set_appearance(visitor.appearance)
+	apply_portrait_kit(preview, band, guest_id, visitor.rig.armor_pieces)
+	check_drawn(preview.rig, Looks.profile_for(guest_id), false)
+	preview.apply_kit(State.build_loadout("dagger_throwing", "sword_makeshift", visitor.rig.armor_pieces))
+	var portrait = preview.rig
+	check(portrait.weapon == "dual" and is_instance_valid(portrait.active_off_weapon)
+		and portrait.active_off_weapon.is_visible_in_tree() and portrait.active_off_weapon.skin == "makeshift"
+		and portrait.active_dagger.is_visible_in_tree() and portrait.active_dagger.dagger_kind == 2,
+		"The sparse portrait builds the cleaver and throwing knife on their own hands")
+	controller.remove_player(347)
+	check(controller.active_body() == hero and controller.body_for_peer(347) == null,
+		"the host keeps the same body after the guest disconnects")
+	check_drawn(hero.rig, Looks.profile_for(hero_id), false)
 	holder.queue_free()
 	await process_frame
 
@@ -542,7 +543,7 @@ func check_cast() -> void:
 func apply_portrait_kit(preview, band, id: int, armor: Dictionary) -> void:
 	var gear: Dictionary = band.roster.equipped_of(id)
 	var off := str(gear.get("off", ""))
-	preview.apply_kit(State.build_loadout(str(gear.get("main", "")), off, armor, {"off": off}))
+	preview.apply_kit(State.build_loadout(str(gear.get("main", "")), off, armor))
 
 
 func check_drawn(rig, profile: Dictionary, helmet: bool) -> void:
@@ -563,7 +564,7 @@ func check_drawn(rig, profile: Dictionary, helmet: bool) -> void:
 				actual.append(str(node.name))
 	expected.sort()
 	actual.sort()
-	check(actual == expected, "body %s headwear=%s draws %s (wanted %s)" % [profile.merc_id, helmet, actual, expected])
+	check(actual == expected, "face %s headwear=%s draws %s (wanted %s)" % [profile.face_name, helmet, actual, expected])
 	var helm := false
 	for set_index: int in rig._armor_meshes.head:
 		for mesh in rig._armor_meshes.head[set_index]:

@@ -28,8 +28,7 @@ const WarbandLooks = preload("res://scripts/warband/warband_looks.gd")
 ## and the service ring reaches 3 m, so a stride puts the body on the far side of
 ## the boards without eating either.
 const BEHIND := 1.1
-## Look ids start here: past the deployment cap, so a keeper never borrows a
-## mercenary's face however many bodies the band hires.
+## Keep the town's fixed appearances separate from the players' profiles.
 const PROFILE_BASE := 101
 ## The name over the head, in metres. Scaled by the look's own height, so a tall
 ## keeper's name clears his hair.
@@ -49,8 +48,6 @@ const KEEPERS := [
 		"armor": "mail"},
 	{"service": "vendor_vey", "name": "VEY", "main": "", "off": "shield_buckler",
 		"armor": "plate"},
-	{"service": "recruiter", "name": "RECRUITER", "main": "sword_short", "off": "",
-		"armor": "mail"},
 	{"service": "quartermaster", "name": "QUARTERMASTER", "main": "", "off": "shield_buckler",
 		"armor": "mail"},
 ]
@@ -125,7 +122,7 @@ static func _dress(keeper: Keeper, profile: Dictionary, row: Dictionary) -> Node
 	var off_id := str(row["off"])
 	if off_id.is_empty() or Contracts.two_handed_item(State.ITEMS.get(main_id, {})):
 		off_id = ""
-	rig.apply_loadout(State.build_loadout(main_id, off_id, pieces))
+	rig.apply_loadout(State.build_enemy_loadout(main_id, off_id, pieces))
 	return rig
 
 

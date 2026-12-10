@@ -1,39 +1,11 @@
 extends Node3D
 ## BLOOD CHAMPIONS: the town and the run, in one continuous world.
-##
-## Hearthstead is where a game starts: the walled square with its counters, the
-## recruiter's board, the Armory and the Start Run Portal. The square stands
-## on `terrain.gd`'s heightfield, padded flat into a rolling forest floor, and the
-## portal is the game: every level is fought on an island of its own, stood far
-## above this ground by `roguelite_stage.gd`.
-##
-## The band a run opens with is one naked body standing in that square: nothing
-## is issued, and every piece he ends the run in was won off a body he put down -
-## one piece per kill, onto a field body this world owns (`arm_one_piece`, from
-## `_arm_from_kill`). The second body is the recruiter's desk in the square.
-##
-## It owns the things a warband scene must own exactly once - the
-## `PossessionController` and its bodies, the camera, the `WarbandHud`, the
-## warband screen, the paperdoll, the tips, the ability scene, the campaign menu,
-## the loot vacuum, the revive channel, the downed-crawl, the squad and the
-## roguelite director - and it builds the one area that brings only its own
-## geometry and its own business:
-##
-##   * `Town` - `town_hub.gd`: the square, walled on three sides, with the rack,
-##     the portal and every counter a body kitted up at.
-##
-## Nothing in this scene changes scene: the portal is a door on the ground, and
-## the campaign menu's own doors go through `GameFlow`.
-##
-## Keys: O warband, ESC the campaign menu (resume, save, load, settings, leave,
-## quit), TAB quick weapon swap, P paperdoll, G interact and the revive hold,
-## K manual loot (never advertised), X shoulder swap.
-## Q and E are held to strafe, WASD to walk, so neither is a press key.
+## The host fields one campaign character per connected player. Guests build
+## those same characters from the host's roster and simulate only prediction.
 
 const ControllerScript = preload("res://scripts/warband/possession_controller.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
 const HudScript = preload("res://scripts/warband/warband_hud.gd")
-const ScreenScript = preload("res://scripts/warband/warband_screen.gd")
 ## The `I` panel is the corpse screen, which extends the paperdoll: a living body's
 ## gear and a dead body's pockets are the same panel, so every equip path, the
 ## change signal and `is_open()` are unchanged.
@@ -43,7 +15,6 @@ const TipsScript = preload("res://scripts/warband/warband_tips.gd")
 const LootScript = preload("res://scripts/warband/loot_vacuum.gd")
 const CrawlScript = preload("res://scripts/warband/crawl_to_safety.gd")
 const ReviveScript = preload("res://scripts/warband/revive_channel.gd")
-const SquadDriveScript = preload("res://scripts/warband/squad_drive.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 ## The arena loop: the director that runs a wave campaign and the plate it reads.
 const RogueliteDirectorScript = preload("res://scripts/roguelite/run_director.gd")
@@ -65,15 +36,9 @@ const AbilitiesScript = preload("res://scripts/warband/warband_abilities.gd")
 ## that game; the world opens this one, which writes the same warband save and
 ## leaves for the same title.
 const MenuScript = preload("res://scripts/warband/warband_menu.gd")
-## The deep-wood band: two packs of four briar wolves, both hundreds of metres
-## off the route. They spawn after the warband is seated, so a wolf's first target
-## is a real body.
 const TorchScript = preload("res://scripts/warband/torch_light.gd")
 const TownScript = preload("res://scripts/warband/town_hub.gd")
 const Contracts = preload("res://scripts/warband/warband_contracts.gd")
-## What a slot is read with when a kill arms a body: an empty slot and the naked
-## set a body is born in are both bare, and a piece is called by its own name.
-const EquipmentRules = preload("res://scripts/equipment_rules.gd")
 const State = preload("res://scripts/player_state.gd")
 ## Bows and thrown steel. The warband mode had no projectile spawner at all: a
 ## body could draw a bow, release it, and the arrow simply never existed. These are
@@ -86,16 +51,12 @@ const ArcherScript = preload("res://scripts/archer.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const TerrainScript = preload("res://scripts/warband/terrain.gd")
 const GroundShade = preload("res://scripts/world/ground_shade.gd")
-## The two places the quartermaster's orders happen: the caged soldier strung
-## down the wood, and three warcamps of watchers near the town wall. Both take the
-## world the way an area does and build only their own content.
 ## The take-it-all: shift and a right click on a body or a drop, the body ducks
 ## and the warband takes everything on it in one go.
 const LootHandScript = preload("res://scripts/warband/loot_hand.gd")
 ## The tiny loot window a plain right click on a body opens, and the looted list
 ## every booked piece is written to.
 const LootFeedScript = preload("res://scripts/warband/loot_feed.gd")
-## The campaign's map sheet. One page, drawn by one `_draw()`, opened with `M`.
 
 ## Where the square stands. It was the far end of the road once; the road is
 ## gone, so the anchor is frozen here and the town is simply a place.
@@ -118,22 +79,10 @@ const LOOT_REACH := 2.6
 ## worse than either, because the body simply stops walking in the middle of the
 ## road and nothing on screen says why.
 const BODY_BOUNDS := 1900.0
-## A watcher only takes an interest in a body it can plausibly reach: without
-## this the camp's guards would run the whole trail after a squad that left.
+## Guards only pursue players within this radius.
 const AGGRO_RADIUS := 55.0
-## Physics ticks between two party brain ticks. The squad's brains are decisions,
-## not physics: a body whose intent is rewritten every 50 ms walks the same
-## ground as one rewritten every 16, and the tick it is granted carries the whole
-## elapsed time - the same rule `MobLod` gives a mob its skipped frames. The
-## soul's own body never waits for it: the controller integrates every tick.
-const SQUAD_TICKS := 3
-## The source a wilderness blow is booked under, beside the camp's watchers (90)
-## and the trail's cultists (91): damage scaling, the threat a body remembers and
-## the death record all name an attacker family by number, and the band on the way
-## out is its own family.
-## What a warband missile may strike: the world (1) and the wood's own bodies (2).
-## A squadmate is deliberately not in the set - the warband's swords do not cut
-## its own, and neither do its arrows.
+const RETARGET_TICKS := 3
+## Player arrows hit terrain and hostiles, not other players.
 const PROJECTILE_HIT_MASK := 1 | 2
 ## A thrown piece finds the warband's own bodies as well as the wood's: a blade
 ## that sticks in a player is the whole point of throwing one, and the thrower's
@@ -144,9 +93,7 @@ const THROWN_HIT_MASK := 1 | 2 | 4
 const PROJECTILE_CAP := 64
 ## How long the warband lies in the mud before the world stops pretending.
 const WIPE_BEAT := 2.5
-## The band a fallen squadmate is taught in: close enough that the player is in
-## the fight that put them down, wide enough that the tip does not wait for a body
-## to fall at their feet.
+## Show the revive lesson when a teammate goes down nearby.
 const REVIVE_LESSON_RADIUS := 12.0
 const REVIVE_LESSON_STEP := "lesson_revive"
 ## The door the menu's "exit to title" row opens.
@@ -154,14 +101,14 @@ const TITLE_SCENE := "res://title.tscn"
 ## What a co-op guest is told when it reaches for a latch, a counter or the
 ## Hollow's mouth: those are worked from the host's own hands. A corpse and a
 ## drop are the guest's to search, and ride the intent channel like a swing.
-const GUEST_HANDS_TEXT := "Co-op: latches, counters and the Hollow's mouth are the host's to work."
+const GUEST_HANDS_TEXT := "No loot or counter within reach. The host opens the waygate."
 ## The world's three one-line lessons. Each is a key and a command, offered once,
-## the first time the fact it names is true: a squadmate down, the player's own
+## the first time the fact it names is true: a teammate down, the player's own
 ## body down, and a wound with nobody near enough to punish a bandage. They are
 ## the same channel the opening teaches with - nothing pauses, nothing is read.
-const REVIVE_LESSON := {"keys": "HOLD G", "text": "PICK UP A FALLEN SQUADMATE"}
+const REVIVE_LESSON := {"keys": "HOLD G", "text": "REVIVE A FALLEN TEAMMATE"}
 const BANDAGE_LESSON := {"keys": "Z", "text": "BANDAGE · +35 · HOLD STILL"}
-const DOWNED_LESSON := {"keys": "HOLD G   F1", "text": "YOU ARE DOWN · AN ALLY LIFTS YOU"}
+const DOWNED_LESSON := {"keys": "WASD", "text": "CRAWL TO A TEAMMATE FOR REVIVE"}
 
 
 ## The damage lesson's two numbers: a bandage is three seconds of wrapping and 35
@@ -186,18 +133,11 @@ var hud
 var abilities
 ## Escape's window: the warband's own quick menu, on a layer above the HUD.
 var menu
-var screen
 var paperdoll
 ## The one hint channel: a key and a command under the crosshair.
 var tips
 var loot
 var revive
-var squad
-## Ticks banked toward the party's next brain tick, and the time they added up to
-## (`SQUAD_TICKS`). Seeded full, so the first tick of the world drives the band.
-var _squad_ticks := SQUAD_TICKS
-var _squad_delta := 0.0
-## Ticks banked toward the next retarget sweep (the same `SQUAD_TICKS` budget).
 var _retarget_ticks := 0
 ## The take-it-all, the loot window, the looted list, and the campaign's map sheet.
 var loot_hand
@@ -208,24 +148,16 @@ var roguelite
 var roguelite_hud
 var admin_console
 var mob_bars
-## The three areas. Each is the same script its standalone preview uses.
-var wood
-var trail
 var town
 var bodies: Array = []
-## Every hostile in the world, in one list: the camp's watchers, the six that come
-## out of the trees, and the trail's cultists. Found by `SquadDrive.retarget` and
-## by the squad's fight, appended to by the areas that spawn them.
 var guards: Array = []
 ## Every weapon on the ground, in one list, for the one loot vacuum.
 var pickups: Array = []
-var squad_ids: Array[int] = []
 ## "town" (Hearthstead - where a fresh run and a resumed save both stand),
 ## "checkpoint" (the autosave's bookmark) or "guest" (a co-op guest fielding the
 ## host's bodies). Read from `GameFlow.world_start`.
 var start_area := "town"
 
-var _crawls: Array = []
 ## Every arrow and thrown blade in flight. Nothing else in this mode owns them.
 var projectiles: Array = []
 var _reviving := false
@@ -238,14 +170,9 @@ var _downed_tip_pending := false
 var _roster_elapsed := 0.0
 var _wipe_beat := -1.0
 var _wiped := false
-## True when this machine is a co-op guest. The flow connects before the world
-## opens, so the role is known from the first line of `_ready`: a client fields
-## the host's bodies but does not own the world - it writes no checkpoint, runs no
-## squad AI, drops and books nothing, and never swings a mob the session has
-## marked as a replica.
+## Guests mirror the host's characters, enemies and loot. Only the host writes checkpoints.
 var _client := false
-## The body the soul was watching on the last frame, so the HUD line changes
-## exactly when the watch does.
+## Update the spectator label only when the watched player changes.
 var _watched_body = null
 ## A guest's revive is the host's channel; this is the guest's own count of it,
 ## for the prompt.
@@ -280,14 +207,9 @@ func _ready() -> void:
 	_build_menu()
 	_build_loot()
 	_build_revive()
-	_build_squad()
 	_build_areas()
 	_build_roguelite()
-	if _client:
-		_become_client()
-	# The soul is wired before it is seated: the very first possession is the
-	# field's first seen body, and a signal connected afterwards would miss it.
-	_wire_possession()
+	controller.possession_changed.connect(_on_player_bound)
 	_seat_warband()
 	# The blood field is the shared one: a scene that owns its own pool of stains
 	# owns its own budget too.
@@ -348,6 +270,7 @@ func _tick_frame(_delta: float) -> void:
 	if controller == null:
 		return
 	var panel_open := _panel_open()
+	if panel_open: controller.cancel_attack()
 	if hud != null:
 		hud.draft_aiming = not panel_open and roguelite_hud != null and roguelite_hud.draft_open()
 	var wanted := PointerGate.wanted(panel_open)
@@ -398,51 +321,23 @@ func _step_world(delta: float) -> void:
 	if not is_instance_valid(controller):
 		_update_prompt()
 		return
-	# A soul with no body of its own says whose it is watching.
 	_sync_watch()
-	# The squad's brains write a body's intent for this frame, so they run before
-	# the controller integrates it; the watchers tick themselves. A guest does not
-	# run them: its bodies are the host's to drive, and a second brain on the same
-	# body is a fight with itself.
-	_sync_crawl_control()
-	if squad != null and not _client:
-		# The band's brains run every `SQUAD_TICKS`, on the time they skipped.
-		_squad_ticks += 1
-		_squad_delta += delta
-		if _squad_ticks >= SQUAD_TICKS:
-			Perf.begin("squad.drive")
-			# How the party picks its fights is the warband's, set from the menu.
-			squad.party_mode = warband.party_mode
-			squad.drive(_squad_delta)
-			# The band's own fights, as the notifier reads them: a break-off is said
-			# once and then stands under the roster until the ally is back.
-			if hud != null:
-				hud.set_aggro(squad.engaged_allies())
-			Perf.end()
-			_squad_ticks = 0
-			_squad_delta = 0.0
 	controller.physics_step(delta)
+	sync_field_inventories()
 	# Range, obstruction, damage and bleed-out are read from this simulation step,
 	# not a render delta that might cover several steps (or none).
 	_tick_revive(delta)
-	# A replica is a mob the session is showing, not one this machine owns: it is
-	# handed no target, so no local sense ever wakes it behind the host's back.
-	# Every hostile against every body every tick was a hundred distance checks a
-	# tick for a decision nothing can notice being 50 ms old: the same budget the
-	# band's own brains run on.
+	# Hostile senses can update less frequently than the movement clock.
 	_retarget_ticks += 1
-	if _retarget_ticks >= SQUAD_TICKS:
+	if _retarget_ticks >= RETARGET_TICKS:
 		_retarget_ticks = 0
-		Perf.begin("squad.retarget")
-		SquadDriveScript.retarget(_local_guards(), _targetable_bodies(), AGGRO_RADIUS)
-		Perf.end()
+		_retarget_enemies()
 	if roguelite != null:
 		Perf.begin("roguelite.tick")
 		roguelite.tick(delta)
 		Perf.end()
 	Perf.begin("world.books")
 	_sync_roster(delta)
-	_sync_field()
 	Perf.end()
 	Perf.begin("world.prompts")
 	_update_prompt()
@@ -467,22 +362,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if admin_console != null:
 				admin_console.toggle()
 				get_viewport().set_input_as_handled()
-		KEY_O:
-			if screen.is_open():
-				screen.close()
-			else:
-				_hide_panels()
-				screen.open()
-			get_viewport().set_input_as_handled()
-		KEY_TAB:
-			_swap_weapon_set()
-			get_viewport().set_input_as_handled()
 		KEY_I:
 			if paperdoll.is_open():
 				paperdoll.close()
 			else:
 				_hide_panels()
-				paperdoll.open(_soul_merc())
+				paperdoll.open(_local_player_id())
 			get_viewport().set_input_as_handled()
 		KEY_ESCAPE:
 			if admin_console != null and admin_console.close_top():
@@ -512,24 +397,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_G:
 			_try_interact(event.shift_pressed)
 			get_viewport().set_input_as_handled()
-		KEY_B:
-			_cycle_party_mode()
-			get_viewport().set_input_as_handled()
-
-
-## `B` steps the party to its next mode (`Warband.cycle_party_mode`: OFFENSIVE,
-## DEFENSIVE, PASSIVE) and says the answer - a lent warband's refusal included - on
-## the status line. The squad list's party line and the menu's row follow the books.
-func _cycle_party_mode() -> void:
-	if warband == null:
-		return
-	var result: Dictionary = warband.cycle_party_mode()
-	if hud != null:
-		hud.set_status(str(result.get("message", "")), 2.5)
 
 
 ## `G` held is the revive channel: hold it for `REVIVE_CHANNEL_SECONDS` (five) on a
-## downed squadmate and the body stands up on `REVIVE_HEALTH_FRACTION` of its pool.
+## downed teammate and they stand up with `REVIVE_HEALTH_FRACTION` of their health.
 ## The key is consumed on press only when a downed body is actually in reach, so a
 ## tap of `G` still cuts a latch, opens a counter or searches a corpse when nobody
 ## is on the floor beside you; releasing early drops the work and spends nothing.
@@ -600,13 +471,12 @@ func _build_soul() -> void:
 	controller.auto_simulate = false
 	add_child(controller)
 	controller.setup(warband, camera, self)
-	# A guest is connected before this world opens, so its soul is its own ENet
-	# peer from the first frame; the host and a solo game are peer 1.
+	# Guests already have their ENet ID when the world opens. Solo and host use 1.
 	if _client:
 		controller.local_peer_id = multiplayer.get_unique_id()
-	# TAB and the revive hold are this scene's verbs, run on the authority for
-	# whichever soul pressed them.
+	# Scene actions from remote players use the same authority checks.
 	controller.world_action = Callable(self, "_on_world_action")
+	controller.field_access = sync_field_access
 	# The wood's own bodies join the host's rewind: a guest's blade has to find
 	# the watcher the guest's screen showed, not the one that has moved since.
 	controller.lag_extras = Callable(self, "_lag_bodies")
@@ -620,30 +490,17 @@ func _build_ui() -> void:
 	hud.name = "WarbandHud"
 	layer.add_child(hud)
 	hud.configure(warband)
-	screen = ScreenScript.new()
-	screen.name = "WarbandScreen"
-	add_child(screen)
-	screen.configure(warband, warband.souls)
-	screen.possess_requested.connect(_on_possess_requested)
-	screen.release_requested.connect(_on_release_requested)
 	paperdoll = PaperdollScript.new()
 	paperdoll.name = "Paperdoll"
 	add_child(paperdoll)
-	paperdoll.configure(warband)
-	paperdoll.run_armour = Callable(self, "_run_armour_for")
-	paperdoll.hands_for = Callable(self, "_hands_for")
-	paperdoll.slot_bonus = Callable(self, "_run_bar_keys_for")
-	paperdoll.run_upgrades = Callable(self, "_run_upgrades_for")
-	paperdoll.run_live = Callable(self, "_run_is_live")
-	paperdoll.changed.connect(_on_paperdoll_changed)
+	paperdoll.inventory_request = inventory_action
+	paperdoll.corpse_request = request_corpse_take
 	tips = TipsScript.new()
 	tips.name = "Tips"
 	add_child(tips)
 
 
-## The scene half of the skills, built once under the world. `setup()` keeps the
-## world it spawns into and the controller it reads the soul from; `bind_body()`
-## is called by `_adopt_bodies()` for every body the world seats.
+## Route each character's attack effects into this world.
 func _build_abilities() -> void:
 	abilities = AbilitiesScript.new()
 	abilities.name = "Abilities"
@@ -678,15 +535,16 @@ func _build_loot() -> void:
 	ground.name = "GroundDrops"
 	add_child(ground)
 	loot.setup(warband, ground)
-	loot.equip_target = Callable(self, "_loot_owner")
+	loot.collector_owner = _loot_owner
+	loot.collect_run_drop = _collect_run_drop
+	loot.field_point = is_field_point
 	# The take-it-all. It lives beside the vacuum because it is the vacuum's other
 	# hand: the same booking path, started by a gesture instead of a key.
 	loot_hand = LootHandScript.new()
 	loot_hand.name = "LootHand"
 	add_child(loot_hand)
 	loot_hand.setup(self)
-	# Every piece the warband books - the soul's hands, a squadmate's, a sweep's -
-	# is one line on the looted list.
+	# The loot feed records each collected item once.
 	loot_feed = LootFeedScript.new()
 	loot_feed.name = "LootFeed"
 	add_child(loot_feed)
@@ -700,20 +558,17 @@ func _on_ground_corpse_changed(id: int, remaining: Array) -> void:
 		_write_prompt("")
 
 
-func _on_loot_booked(item_id: String, collector_peer: int) -> void:
-	note_booked(item_id, "" if collector_peer > 0 else "squad")
-	# The booking happened here; every other soul's own loot list is told the same
-	# line, or a guest's list stays empty for the whole session while its warband
-	# is the same one being fed.
+func _on_loot_booked(item_id: String, collector_peer: int, display_name: String) -> void:
+	note_booked(item_id, "" if collector_peer == controller.local_peer_id else soul_name(collector_peer), display_name)
+	# The host forwards each pickup to the guests' loot feeds.
 	if flow != null and flow.session != null:
-		flow.session.announce_booked(item_id, collector_peer)
+		flow.session.announce_booked(item_id, collector_peer, display_name)
 
 
-## One line on the looted list, from this machine's own booking or from the
-## host's. `who` is empty for the soul whose hands took it.
-func note_booked(item_id: String, who: String = "") -> void:
+## Omit the collector name for the local player's own pickups.
+func note_booked(item_id: String, who: String = "", display_name: String = "") -> void:
 	if loot_feed != null and not item_id.is_empty():
-		loot_feed.note(item_id, who)
+		loot_feed.note(item_id, who, display_name)
 
 
 ## The map sheet. `M` opens it; it draws from this world, so it is built with one.
@@ -771,15 +626,7 @@ func _build_roguelite() -> void:
 	roguelite.run_started.connect(func() -> void:
 		if tips != null and tips.current_tip() == "first_waygate":
 			tips.hide())
-	# The party list's PAY OFF is the run's own verb when a run is under it: the
-	# director takes the name, the runtime and the body, and a guest's press
-	# travels to the host. In the town the same press stays on the warband.
-	if screen != null:
-		screen.dismisser = roguelite
-	if paperdoll != null:
-		var refresh_page := Callable(paperdoll, "refresh_run_if_open").bind(roguelite)
-		if not roguelite.state_changed.is_connected(refresh_page):
-			roguelite.state_changed.connect(refresh_page)
+	paperdoll.configure(warband, controller, roguelite)
 	roguelite_hud = RogueliteHudScript.new()
 	roguelite_hud.name = "RoguelitePlate"
 	add_child(roguelite_hud)
@@ -807,57 +654,65 @@ func _on_roguelite_announcement(text: String) -> void:
 
 # --- the warband -----------------------------------------------------------
 
-## Seed the warband the way the area it starts in expects, spawn one body per
-## mercenary at that area's posts, and seat the soul. A resumed campaign opens on
-## its checkpoint instead: the same roster and gear the save holds, standing on
-## the ground the bookmark names.
 func _seat_warband() -> void:
-	if start_area == "guest":
-		_seat_guest()
-	elif start_area == "checkpoint" and warband.has_checkpoint():
-		_seat_checkpoint()
+	if _client:
+		var field := _guest_field()
+		for peer: int in field.players:
+			spawn_peer(peer, int(field.players[peer]), field.positions[peer])
 	else:
-		town.seed_warband()
-		bodies = controller.spawn_mercenaries(town.spawn_posts(), true)
-		town.place_warband(bodies)
-	_adopt_bodies()
-	_on_possession_changed(controller.local_peer_id, _soul_merc())
+		spawn_peer(1, warband.ensure_host_player(), _campaign_post(0))
 
 
-## The bookmark is a place the warband already stood: the town's own fire ring,
-## or a ring of posts a few metres around the trail point it holds. Nothing is
-## seeded, dressed or re-taught - the roster is what the save says it is.
-func _seat_checkpoint() -> void:
-	if warband.checkpoint_area() == "town":
-		town.seed_warband()
-		bodies = controller.spawn_mercenaries(town.spawn_posts(), true)
-		town.place_warband(bodies)
+## Only the session publishes new peers. Saved characters who are not connected
+## have no body in the scene and receive no simulation, loot or run upgrades.
+func spawn_peer(peer: int, player_id: int, at: Variant = null):
+	var existing = controller.body_for_peer(peer)
+	if existing != null:
+		return existing
+	var post: Vector3
+	if at is Vector3:
+		post = at
+	elif roguelite.is_running():
+		# The director saves this position before moving the new player onto the island.
+		post = _campaign_post(bodies.size())
+	else:
+		var anchor = controller.focus_body()
+		if is_instance_valid(anchor):
+			var ring := _spawn_ring(anchor.global_position, 8)
+			post = ring[bodies.size() % ring.size()]
+		else:
+			post = _checkpoint_ground()
+	if not _client:
+		_set_field_scope(player_id, is_field_point(post))
+	var actor = controller.spawn_player(peer, player_id, post, not _client)
+	if actor != null:
+		bodies.append(actor)
+		_adopt_body(actor)
+		revive.set_bodies(bodies)
+	return actor
+
+
+func remove_peer(peer: int) -> void:
+	var actor = controller.body_for_peer(peer)
+	if actor == null:
 		return
-	var ground := _checkpoint_ground()
-	var posts := _spawn_ring(ground, maxi(1, warband.roster.field_count()))
-	bodies = controller.spawn_mercenaries(posts, true)
-	# A party resumed on the trail walks with the soul.
-	if squad != null:
-		squad.following = true
-		squad.engage_radius = 34.0
+	if not _client: sync_field_access(actor)
+	if not _client and not roguelite.is_running():
+		_store_vitals(actor)
+	revive.cancel(peer)
+	bodies.erase(actor)
+	controller.remove_player(peer)
+	revive.set_bodies(bodies)
 
-
-## A co-op guest fields exactly the bodies the host has on the field - the host's
-## roster, lent - and nothing is seeded, dressed or taught: the warband is the
-## host's, and so is every decision about it. They stand in a ring where the party
-## is until the host's first snapshot puts each one where it really stands, as
-## replicas the host drives; the host seats this soul once the world is up.
-func _seat_guest() -> void:
-	var field := _guest_field()
-	var wanted: Array = field.get("bodies", []) if field.get("bodies", []) is Array else []
-	var focus := Vector3.ZERO
-	var raw: Variant = field.get("focus", [])
-	if raw is Array and (raw as Array).size() == 3:
-		focus = Vector3(float(raw[0]), float(raw[1]), float(raw[2]))
-	if focus.is_zero_approx() or not focus.is_finite():
-		focus = _checkpoint_ground() if warband.has_checkpoint() else TOWN_AT
-	var posts := _spawn_ring(focus, maxi(1, wanted.size()))
-	bodies = controller.spawn_mercenaries(posts, false, wanted)
+func _campaign_post(index: int) -> Vector3:
+	if start_area == "checkpoint" and warband.checkpoint_area() != "town":
+		var point := _checkpoint_ground()
+		if index == 0:
+			return point
+		var offset := Vector3.RIGHT.rotated(Vector3.UP, TAU * float(index - 1) / 8.0) * 2.0
+		return TerrainScript.grounded(Vector3(point.x + offset.x, 0.0, point.z + offset.z))
+	var posts: Array = town.spawn_posts()
+	return town.global_position + posts[index % posts.size()]
 
 
 ## Where a trail bookmark stands on the ground. Zero is a marker from a file that
@@ -869,9 +724,7 @@ func _checkpoint_ground() -> Vector3:
 	return TerrainScript.grounded(point)
 
 
-## A ring of standable posts around a point, so a resumed squad does not spawn
-## inside one body's capsule. The ring is read for its x and z and each post is
-## grounded once, on whichever ground the party is standing on (`_grounded_post`).
+## Separate players on resume and ground each post on the current terrain.
 func _spawn_ring(at: Vector3, count: int) -> Array[Vector3]:
 	var posts: Array[Vector3] = []
 	for index in count:
@@ -885,13 +738,6 @@ func _spawn_ring(at: Vector3, count: int) -> Array[Vector3]:
 
 ## The ground under a point, whichever ground the party stands on: the island's
 ## own floor while a run is live, the campaign's heightfield otherwise.
-##
-## The two datums are hundreds of metres apart - the stage of the first island is
-## built at `STAGE_SPACING` above the wood - so a body mustered on an island that
-## asks `Terrain.grounded` stands up under the campaign's own terrain, 600 m below
-## the fight it was hired for and out of the world it was bought into. Every body
-## that joins the field goes through here (`_sync_field` -> `_muster_point`, and
-## a co-op join's first seat with it).
 func _grounded_post(at: Vector3) -> Vector3:
 	if roguelite != null and roguelite.is_running() and roguelite.stage != null \
 			and is_instance_valid(roguelite.stage):
@@ -901,23 +747,8 @@ func _grounded_post(at: Vector3) -> Vector3:
 	return TerrainScript.grounded(Vector3(at.x, 0.0, at.z))
 
 
-## Wire the bodies this scene just spawned: the squad list, the mob layer, the
-## crawl, the projectiles, the downed/killed drops and the torch. Shared by every
-## way the world can be seated, so a resume cannot forget one of them.
-func _adopt_bodies() -> void:
-	squad_ids.clear()
-	for actor in bodies:
-		_adopt_body(actor)
-	_squad_moved()
-	_seat_loose_soul()
-
-
-## One body's wiring, for the seating above and for a body that takes the field
-## after it (`_sync_field`).
 func _adopt_body(actor) -> void:
-	var merc_id: int = controller.merc_of(actor)
-	if merc_id > 0 and not squad_ids.has(merc_id):
-		squad_ids.append(merc_id)
+	var player_id: int = controller.player_of(actor)
 	# The warband's enemies in this world are the wood's own mobs (layer 2).
 	# `ArenaActor` is born hostile to other arena bodies (layer 4), which in a
 	# world with nowhere to duel would swing through every watcher for nothing.
@@ -929,169 +760,19 @@ func _adopt_body(actor) -> void:
 		abilities.bind_body(actor)
 	_wire_crawl(actor)
 	_wire_projectiles(actor)
-	# A body that goes down lets go of its steel. Both the knock-down and the
-	# bleed-out walk the same hook, so a body that dies without ever being
-	# downed (a finisher, a lethal blow) drops exactly as one that fell does.
-	if merc_id > 0:
-		actor.downed_started.connect(_on_body_downed.bind(actor, merc_id))
-		actor.killed.connect(_on_body_killed.bind(actor, merc_id))
+	if player_id > 0:
+		actor.downed_started.connect(_on_body_downed.bind(actor))
 		# A guard that took a blow comes down and stays down until the button is
-		# pressed again. On the soul's own body that is said out loud: a guard
+		# pressed again. Notify the local player: a guard
 		# that dropped with the button still held is otherwise indistinguishable
 		# from a button that stopped working.
 		actor.guard_broken.connect(_on_guard_broken.bind(actor))
-	# A body that is struck names its striker, and the squad's party mode decides
-	# whether the band answers it.
-	if squad != null:
-		actor.struck_by.connect(squad.note_struck)
 	# A worn hand torch is light, and light belongs to the body carrying it.
-	if merc_id > 0:
+	if player_id > 0:
 		var torch := TorchScript.new()
 		actor.add_child(torch)
-		torch.setup(actor, merc_id, warband)
+		torch.setup(actor, player_id, warband)
 
-
-## The squad's brain and the revive channel read the body list, so a body that
-## joins has to reach both.
-func _squad_moved() -> void:
-	if squad != null:
-		squad.squad_ids = squad_ids
-	if revive != null:
-		revive.set_bodies(bodies)
-
-
-## The soul goes into a body before anything hunts it: a spectator's camera
-## while two cultists run at nothing is not a first fight. A guest's soul is the
-## host's to seat.
-func _seat_loose_soul() -> void:
-	if _soul_merc() <= 0 and not squad_ids.is_empty() and not _client:
-		controller.direct(controller.local_peer_id, int(squad_ids[0]))
-
-
-# --- the field ---------------------------------------------------------------
-#
-# Every name with a place on the field (`WarbandRoster.field_ids`) has a body in
-# the world. A place taken after the world was seated - a hire at the recruiter,
-# a soldier cut out of a cage, the reserve called up in the square - is a body
-# spawned here on the next frame, wired like the rest and in the squad at once.
-# A name sworn past a full field waits in the reserve with no body, and the
-# reserve is only ever called up in the town. A guest spawns nothing on its own
-# account: the host's books say who is on the field, and its copy follows them.
-
-## Where a body that has just been sworn stands up, by merc id: the spot a soldier
-## walked out of his cage to. A name with no entry musters at the town's fire
-## while the party is in the square, and beside the party anywhere else.
-var _muster_at: Dictionary = {}
-
-## Stand up every roster name that has no body yet, now rather than on the next
-## physics frame. The run's recruiter buys a body between two frames and wants its
-## runtime bound in the same press; everything else in the game can wait the frame
-## `_sync_field` would have taken anyway.
-func stand_up_field() -> void:
-	_sync_field()
-
-
-## Take a body off the field for good: a dismissed recruit's body leaves the tree,
-## so the controller forgets it (`_on_body_exiting`), the squad stops driving it
-## and no frame finds a name it cannot dress. True when a body was standing.
-func dismiss_body(merc_id: int) -> bool:
-	if controller == null:
-		return false
-	var actor = controller.body_of(merc_id)
-	if actor == null or not is_instance_valid(actor):
-		return false
-	bodies.erase(actor)
-	_squad_moved()
-	(actor as Node).queue_free()
-	return true
-
-
-func _sync_field() -> void:
-	if warband == null or controller == null:
-		return
-	# A guest's world outlives its loan by a frame or two, and the roster under it
-	# is then this machine's own: none of those names has a place on this field.
-	if _client and not warband.lent:
-		return
-	if not _client:
-		_call_up_reserve()
-	var joined: Array = []
-	for merc_id in warband.roster.field_ids():
-		if controller.body_of(merc_id) != null:
-			continue
-		var posts: Array[Vector3] = [_muster_point(merc_id, joined.size())]
-		var wanted: Array[int] = [merc_id]
-		joined.append_array(controller.spawn_mercenaries(posts, not _client, wanted))
-		_muster_at.erase(merc_id)
-	if joined.is_empty():
-		return
-	for actor in joined:
-		bodies.append(actor)
-		_adopt_body(actor)
-	_squad_moved()
-	_seat_loose_soul()
-	# A guest's map may already seat a soul in the body that just stood up here.
-	if _client:
-		var link := get_node_or_null("/root/GameFlow/WarbandLink")
-		if link != null and link.has_method("readopt_ownership"):
-			link.readopt_ownership()
-
-
-## The host's half of a friend joining: a character of their own, sworn into the
-## band under the name they joined with, and answered with its id. A name that has
-## played this campaign before gets back the body it left, so a rejoin does not
-## multiply the party.
-##
-## This is the rule that keeps the town's hires and the table's players apart: the
-## mercenaries the recruiter swears stay the host's AI allies, and a joining soul
-## never steps into one. The body stands up on the next frame (`_sync_field`), and
-## the session seats the soul in it once the router knows it.
-func enlist_player(peer_id: int, player_name: String) -> int:
-	if _client or warband == null or peer_id <= 0:
-		return -1
-	return warband.enlist_player(player_name)
-
-
-## The reserve takes the field only in the town: while the party stands in the
-## square and the field has a place, the name that has waited longest takes it.
-func _call_up_reserve() -> void:
-	if town == null or warband.field_room() <= 0:
-		return
-	var focus = controller.focus_body()
-	if focus == null or not is_instance_valid(focus) or not town.in_square(focus):
-		return
-	var names: Array[String] = []
-	var merc_id: int = warband.deploy_reserve()
-	while merc_id > 0:
-		names.append(warband.roster.name_of(merc_id))
-		merc_id = warband.deploy_reserve()
-	if not names.is_empty() and hud != null:
-		hud.set_status("%s %s the reserve and %s the band." % [", ".join(names),
-			"leaves" if names.size() == 1 else "leave",
-			"joins" if names.size() == 1 else "join"], 4.0)
-
-
-## A new body's ground: its own muster spot, the town's fire ring while the party
-## is in the square, or a ring beside the party's body. `index` spreads the bodies
-## that join on one frame.
-func _muster_point(merc_id: int, index: int) -> Vector3:
-	var own: Variant = _muster_at.get(merc_id)
-	if own is Vector3:
-		# A point that came from the world is already on the ground, and
-		# `Terrain.grounded()` *adds* the y it is handed: passing that point through
-		# it doubled the terrain's height, so a soldier cut out of his cage on a
-		# slope stood below it (or above it) by the height of the hill he was on.
-		return _grounded_post(Vector3((own as Vector3).x, 0.0, (own as Vector3).z))
-	var focus = controller.focus_body()
-	var party: bool = focus != null and is_instance_valid(focus)
-	if town != null and (not party or town.in_square(focus)):
-		var posts: Array[Vector3] = town.spawn_posts()
-		var post: Vector3 = posts[(bodies.size() + index) % posts.size()]
-		return _grounded_post(town.global_position + post)
-	if party:
-		var ring := _spawn_ring((focus as Node3D).global_position, 6)
-		return ring[(bodies.size() + index) % ring.size()]
-	return _grounded_post(Vector3.ZERO)
 
 
 ## Every body's bowstring and throwing hand. A body that is not authoritative is
@@ -1151,17 +832,13 @@ func _on_body_shot(origin: Vector3, direction: Vector3, speed: float, charge: fl
 	_keep_projectile(arrow)
 
 
-## What the throwing hand let go of, as a catalog id: the main-hand copy on the
-## mercenary's record. A body with no record (a test fixture, an unkitted mob)
-## answers "" and its blade simply spends itself, which is what every throw did
-## before a piece could stick.
-func _thrown_piece(actor) -> String:
-	if warband == null or controller == null or actor == null:
-		return ""
-	var merc: int = controller.merc_of(actor)
-	if merc <= 0:
-		return ""
-	return str(warband.roster.equipped_of(merc).get("main", ""))
+## Only the matching physical copy can lodge. A miss never disarms its owner.
+func _claim_thrown_piece(target, shooter: Node3D, peer: int, player_id: int, claim: Dictionary) -> bool:
+	if not is_instance_valid(shooter) or controller.body_for_peer(peer) != shooter or _loot_owner(peer) != player_id:
+		return false
+	if not sync_field_access(target) or not is_same(warband.worn_copies.get("%d:main" % player_id), claim):
+		return false
+	return bool(warband.take_player_drop(player_id, "worn", "main", claim.item).ok)
 
 
 ## A blade let go of mid-swing. Same authority, same layers.
@@ -1190,9 +867,13 @@ func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: 
 		thrown.blade_length = float(ArcherScript.SWORD_DATA[
 			clampi(weapon_index, 0, ArcherScript.SWORD_DATA.size() - 1)].length)
 	add_child(thrown)
-	# What the hand let go of: the worn copy's catalog id, so a blade that sticks
-	# in a body can be pulled back out as the same piece (`K`).
-	thrown.piece_id = _thrown_piece(actor)
+	var peer := int(actor.peer_id)
+	var player_id := _loot_owner(peer)
+	if player_id > 0 and not warband.is_armory_issue(player_id, "main"):
+		var claim: Dictionary = warband.worn_copies.get("%d:main" % player_id, {})
+		if not claim.is_empty():
+			thrown.piece_id = claim.item
+			thrown.claim_piece = _claim_thrown_piece.bind(actor, peer, player_id, claim)
 	thrown.launch(origin, direction, speed, damage, _projectile_exclude(actor))
 	_keep_projectile(thrown)
 
@@ -1268,76 +949,17 @@ func _wire_crawl(actor) -> void:
 		return
 	var crawl = CrawlScript.new()
 	crawl.name = "Crawl"
-	add_child(crawl)
+	actor.add_child(crawl)
 	crawl.attach(actor)
 	# Only the host drags a body: a guest's copy of a crawl is in the host's
 	# snapshots, and a second crawl here would fight them.
 	crawl.set_physics_process(not _client)
-	_crawls.append(crawl)
-
-
-## A body a soul is inside is that soul's to crawl - the host's from its keys, a
-## guest's from the frames it sends - and every other downed body is the scene's.
-## Re-read every frame, because souls move between bodies.
-func _sync_crawl_control() -> void:
-	for crawl in _crawls:
-		if is_instance_valid(crawl):
-			var body = crawl.actor
-			crawl.manual = is_instance_valid(body) and int(body.get("peer_id")) > 0
-
-
-## The squad is `squad_drive.gd` - the same one module the cage and the trail always
-## shared. In the camp it holds the clearing; once the lesson is over the camp
-## tells it to escort the soul down the trail.
-func _build_squad() -> void:
-	squad = SquadDriveScript.new()
-	squad.setup(warband, controller, loot)
-	# The squad's own hands can pick a downed soul up: the same channel the G key
-	# opens, keyed to the squad rather than to a peer.
-	squad.revive = revive
-	squad.squad_ids = squad_ids
-	squad.watchers = guards
-	squad.pickups = pickups
-	squad.following = start_area == "town"
-	squad.engage_radius = 34.0
-	squad.eligible = Callable(self, "_is_free_ally")
-
-
-## Who may act as a squadmate this frame: a body a human soul is inside is never
-## a squadmate, local or remote - the AI would be writing a second intent into a
-## body somebody is already walking.
-func _is_free_ally(merc_id: int) -> bool:
-	if merc_id <= 0:
-		return false
-	if warband != null and warband.souls != null and warband.souls.occupied_by(merc_id) > 0:
-		return false
-	return true
-
-
-## Whether a body can walk off on its own right now. Every body this world seats
-## can: the host's session seats a co-op guest in one that moves.
-func is_free_body(merc_id: int) -> bool:
-	return merc_id > 0
-
-
 # --- the co-op role --------------------------------------------------------
 #
 # The world is the same place on every machine, but only the host owns it: a
 # guest fields the host's bodies from the host's lent warband and follows the
 # host's word on everything else.
 
-## A guest does not work the orders and does not write the campaign: the host's
-## cage state is the truth (`_build_orders` fields none on a guest), and this
-## machine runs no squad AI and no local mob brains - the session marks the host's
-## mobs as replicas.
-func _become_client() -> void:
-	_client = true
-	if squad != null:
-		squad.following = false
-	# The corpse screen is the guest's own copy of the host's record, and every
-	# take on it is the host's to book.
-	if paperdoll != null:
-		paperdoll.corpse_request = Callable(self, "request_corpse_take")
 
 ## What a guest's world must copy from this one to field the same mobs: whether
 ## the camp was built past its opening. Sent with the campaign.
@@ -1350,16 +972,14 @@ func _guest_field() -> Dictionary:
 		return {}
 	return flow.guest_field
 
-## The body this machine's own soul is inside, or null.
+## This peer's character, or null while entering the scene.
 func _soul():
 	return controller.active_actor if is_instance_valid(controller) and is_instance_valid(controller.active_actor) else null
 
-## The mercenary this machine's own soul is inside, or -1.
-func _soul_merc() -> int:
-	return controller.merc_for_peer(controller.local_peer_id) if controller != null else -1
+func _local_player_id() -> int:
+	return controller.player_for_peer(controller.local_peer_id) if controller != null else -1
 
-## A soul whose last body fell watches the one somebody else is still inside;
-## the body panel says whose. Changes are painted once, on the frame they happen.
+## Spectators follow a living teammate. The HUD shows which player is in view.
 func _sync_watch() -> void:
 	var watched = controller.watching()
 	if watched == _watched_body:
@@ -1367,29 +987,26 @@ func _sync_watch() -> void:
 	_watched_body = watched
 	if hud == null:
 		return
+	var local_id := _local_player_id()
 	if watched == null:
 		hud.set_watching("")
+		hud.set_body(_soul(), warband.roster.name_of(local_id), local_id)
 		return
-	var merc_name: String = warband.roster.name_of(controller.merc_of(watched))
-	hud.set_watching(merc_name, soul_name(controller.watched_peer()))
-	hud.set_status("No body is free. You watch %s until one is." % merc_name, 4.0)
+	hud.set_body(null, "", local_id)
+	var watched_name: String = warband.roster.name_of(controller.player_of(watched))
+	hud.set_watching(watched_name, soul_name(controller.watched_peer()))
 
-## The player name a peer joined with, or "". The run's chest plates read the
-## same name, so the box a soul walks up to says what the party calls them.
+## Peer display name for spectator labels and personal reward chests.
 func soul_name(peer_id: int) -> String:
 	if peer_id <= 0 or flow == null or flow.session == null:
 		return ""
 	return str(flow.session.name_of(peer_id))
 
-## The scene's half of the intent channel (`PossessionController.world_action`):
-## run on the authority for any soul's body, a guest's included, so TAB and the
-## revive hold work on the host's warband and field whoever pressed them.
+## World interactions are resolved on the sender's own body on the host.
 func _on_world_action(actor, action: String, value) -> bool:
 	if actor == null or not is_instance_valid(actor):
 		return false
 	match action:
-		"swap_set":
-			return _swap_set_on(actor)
 		"revive":
 			return _revive_from(actor, bool(value))
 		"loot":
@@ -1404,22 +1021,8 @@ func _loot_from(actor, value) -> bool:
 	return loot_for_peer(int(actor.peer_id), str(value.get("kind", "")), int(value.id),
 		str(value.get("item", "")))
 
-## TAB on one body: its mercenary's two weapon sets trade places on the roster
-## and the rig is dressed from the record.
-func _swap_set_on(actor) -> bool:
-	var merc_id: int = controller.merc_of(actor)
-	if merc_id <= 0:
-		return false
-	var result: Dictionary = warband.swap_weapon_set(merc_id)
-	var ok := bool(result.get("ok", false))
-	if ok:
-		controller.refresh_gear(merc_id)
-	if hud != null and actor == _soul():
-		hud.set_status(str(result.get("message", "")), 2.0)
-	return ok
 
-## The revive hold, from whichever soul's body pressed it: the channel is keyed to
-## that soul's peer, exactly as the host's own is.
+## Revive channels belong to the peer that started them.
 func _revive_from(actor, pressed: bool) -> bool:
 	var peer_id := int(actor.get("peer_id"))
 	if peer_id <= 0 or revive == null:
@@ -1446,118 +1049,80 @@ func _local_guards() -> Array:
 	return local
 
 
-## The warband bodies a hostile may take as a quarry: every standing body on this
-## field. A body left below in the Hollow, or one fighting in the ring, is not in
-## this list.
-func _targetable_bodies() -> Array:
-	return bodies
+func _retarget_enemies() -> void:
+	for enemy in _local_guards():
+		if not is_instance_valid(enemy) or not enemy.get("alive") or not enemy.has_method("hunt"):
+			continue
+		if enemy.has_method("hunting") and enemy.hunting():
+			continue
+		var target = nearest_standing_body(enemy.global_position)
+		if target != null and enemy.global_position.distance_squared_to(target.global_position) <= AGGRO_RADIUS * AGGRO_RADIUS:
+			enemy.hunt(target)
 
 
-func _wire_possession() -> void:
-	controller.possession_changed.connect(_on_possession_changed)
-	controller.transfer_refused.connect(_on_transfer_refused)
-	controller.possession_released.connect(_on_possession_released)
-
-
-func _on_possession_changed(peer_id: int, merc_id: int) -> void:
+func _on_player_bound(peer_id: int, player_id: int) -> void:
 	if peer_id == controller.local_peer_id:
 		if hud != null:
-			hud.set_body(_soul(), warband.roster.name_of(merc_id), merc_id)
-		# The gear page is the body's own: a page showing the body the soul just
-		# left follows it, so the hotbar under the cursor is always the row the
-		# player's number keys fire.
+			hud.set_body(_soul(), warband.roster.name_of(player_id), player_id)
 		if paperdoll != null:
-			paperdoll.follow_controlled(merc_id)
+			paperdoll.follow_controlled(player_id)
 	_write_prompt("")
 
 
-func _on_transfer_refused(_peer_id: int, merc_id: int, reason: String) -> void:
-	if hud != null:
-		hud.set_status("%s: %s" % [warband.roster.name_of(merc_id), reason], 2.5)
+## Both local inventory controls and authenticated guest requests enter here.
+func inventory_action(verb: String, kind: String, key: String, expected: String = "") -> Dictionary:
+	if _client:
+		if flow != null and flow.session != null and flow.session.send_inventory_action(verb, kind, key, expected):
+			return {"ok":true, "pending":true, "message":"Requested."}
+		return {"ok":false, "message":"Host is unavailable."}
+	return inventory_for_peer(controller.local_peer_id, verb, kind, key, expected)
 
+func inventory_for_peer(peer: int, verb: String, kind: String, key: String, expected: String) -> Dictionary:
+	var refused := {"ok":false, "message":"That item is not available."}
+	if _client or warband.lent or _wiped or controller == null or loot == null or peer <= 0:
+		return refused
+	var player_id: int = controller.player_for_peer(peer)
+	var actor = controller.body_for_peer(peer)
+	if player_id <= 0 or not LootHandScript.can_work(actor):
+		return refused
+	if not sync_field_access(actor):
+		return GearDropScript.personal_action(warband, player_id, verb, kind, key, expected)
+	var at := Vector3.ZERO
+	if verb == "drop":
+		at = GearDropScript.drop_point(actor.global_position, GearDropScript.forward_of(actor))
+		if not is_field_point(at): return {"ok":false, "message":"Gear cannot enter town."}
+	var run = roguelite.players.get(peer) if roguelite != null and roguelite.is_running() else null
+	var result: Dictionary
+	if kind in ["run_pack", "run_worn", "mod", "ability"]:
+		if run == null:
+			return refused
+		result = roguelite.inventory_action(peer, verb, kind, key, expected)
+	elif kind in ["pack", "worn"]:
+		if kind == "worn" and run != null and run.armor.has(key):
+			return refused
+		var overlays: Dictionary = run.armor if run != null else {}
+		result = GearDropScript.personal_action(warband, player_id, verb, kind, key, expected, overlays)
+		if result.ok and result.has("slot") and run != null and run.armor.has(result.slot):
+			roguelite.uncover_armor(peer, result.slot)
+			controller.refresh_gear(player_id)
+	else:
+		return refused
+	if result.ok and verb == "drop":
+		var payload: Dictionary = result.get("drop", {})
+		var drop: WarbandPickup = spawn_pickup(result.item_id, at, false, result.get("label", ""), payload.get("kind", "gear"), payload)
+		drop.floor_bound = run != null
+	return result
 
-## Only this machine's own soul is news here: a guest's body changing hands on
-## the host is the guest's business, and must not blank the host's panel.
-func _on_possession_released(peer_id: int, reason: String) -> void:
-	if peer_id != controller.local_peer_id:
-		return
-	if hud != null:
-		hud.set_body(null, "", -1)
-		hud.set_status("The soul is loose (%s)." % reason, 4.0)
-	if paperdoll != null:
-		paperdoll.follow_controlled(-1)
+func _collect_run_drop(peer: int, payload: Dictionary) -> Dictionary:
+	return roguelite.collect_inventory_drop(peer, payload)
 
-
-func _on_possess_requested(merc_id: int) -> void:
-	screen.close()
-	controller.direct(controller.local_peer_id, merc_id)
-
-
-## A recruit paid off from the party list: the name is already out of the books
-## (`Warband.dismiss_recruit`), so the body that carries it leaves the field the
-## same way a run's dismissal takes it. In a run the director owns both halves and
-## never emits this.
-func _on_release_requested(merc_id: int) -> void:
-	dismiss_body(merc_id)
-
-
-func _on_paperdoll_changed() -> void:
-	if paperdoll == null or paperdoll.selected_merc <= 0:
-		return
-	if roguelite != null and roguelite.is_running() \
-			and roguelite.run_of_merc(paperdoll.selected_merc) != null:
-		# The run dresses that body's rig from its own kit. A wardrobe edit is
-		# for the square after the run; re-dressing here would drop the chest's
-		# armour and the rack's hand off the body mid-fight.
-		return
-	controller.refresh_gear(paperdoll.selected_merc)
-	# The page names the hand the rig is holding, so the repaint has to come after
-	# the re-dress: the paint made by the equip itself still saw the old rig.
-	if paperdoll.is_open():
-		paperdoll.refresh()
-
-
-## The armour a live run has put on the body a mercenary is inside, for the
-## paperdoll's worn rows and its stage. `{}` in the town and after the run: the
-## wardrobe is then the whole truth.
-func _run_armour_for(merc_id: int) -> Dictionary:
-	if roguelite == null or not roguelite.is_running():
-		return {}
-	return roguelite.armor_for_merc(merc_id)
-
-
-## The pair a body's hands are holding, for the paperdoll's two hand rows and its
-## stage: while a run owns the body, the two pieces the island carries - read out
-## of the same inventory the page lists. `{}` outside a run, where the roster's
-## worn rows are the whole truth.
-func _hands_for(merc_id: int) -> Dictionary:
-	if roguelite == null:
-		return {}
-	return roguelite.hands_for_merc(merc_id)
-
-
-## The skill keys a live run's own upgrades have bought the body, for the
-## character screen's bar: 0 in the town and after the run, where the bar is the
-## five keys the game ships with.
-func _run_bar_keys_for(merc_id: int) -> int:
-	if roguelite == null or not roguelite.is_running():
-		return 0
-	return roguelite.bar_keys_for_merc(merc_id)
-
-
-## The upgrades a live run has taken on the body, for the SKILLS page's review
-## list. Empty outside a run, which is what the page says when no island is live.
-func _run_upgrades_for(merc_id: int) -> Array:
-	if roguelite == null or not roguelite.is_running():
-		return []
-	return roguelite.upgrades_for_merc(merc_id)
-
-
-## Whether an island is live, for the SKILLS page's own half: a skill is opened in
-## play, so the page reads "this run has opened none yet" and "no run is live" as
-## two different sentences.
-func _run_is_live() -> bool:
-	return roguelite != null and roguelite.is_running()
+func clear_run_inventory_drops() -> void:
+	if _client:
+		return # The reliable removal of each exact copy is sufficient on guests.
+	for i in range(pickups.size() - 1, -1, -1):
+		var drop: WarbandPickup = pickups[i]
+		if drop.floor_bound:
+			drop.collect()
 
 
 # --- the fight the world keeps ---------------------------------------------
@@ -1579,14 +1144,14 @@ func nearest_standing_body(point: Vector3):
 
 ## One weapon on the ground, in the one vacuum. The camp's watchers and the
 ## trail's cultists both drop through here.
-func spawn_pickup(item_id: String, at: Vector3, announced: bool = false):
+func spawn_pickup(item_id: String, at: Vector3, announced: bool = false, label: String = "", kind: String = "gear", payload: Dictionary = {}):
 	# A guest's ground carries only what the host announced: its own areas' drops
 	# are the host's drops, and they arrive through the session.
 	if _client and not announced:
 		return null
 	if loot == null or item_id.is_empty():
 		return null
-	var pickup = loot.spawn(item_id, at)
+	var pickup = loot.spawn(item_id, at, label, kind, payload)
 	if pickup == null:
 		return null
 	pickup.taken.connect(_on_pickup_taken)
@@ -1594,11 +1159,7 @@ func spawn_pickup(item_id: String, at: Vector3, announced: bool = false):
 	return pickup
 
 
-## A fallen enemy lets go of what it was holding. The piece comes out of its
-## hand, lands on the dirt in front of the body, and joins the one loot list a
-## soul reaches with `K` and a squadmate walks to. What the body still wears is
-## the corpse screen's, so nothing is on offer twice. Steel is plain: a skill is
-## the player's unlock, never a piece's.
+## Drop the enemy's held weapon separately so its corpse cannot award the same item twice.
 func drop_held_weapon(enemy) -> bool:
 	var dropped := false
 	# The off hand first, so the blade is the last thing to hit the dirt.
@@ -1627,14 +1188,9 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	if _client:
 		for off in [true, false]:
 			GearDropScript.strip_enemy_hand(enemy, off)
-		if screen != null:
-			screen.refresh()
 		return
 	if not bool(enemy.get("replica")):
 		_pay_kill(reward)
-		# The same kill is the band's armorer: one piece off the pool onto one
-		# body, so the kit a campaign fights with is won rather than issued.
-		_arm_from_kill()
 	# The steel comes out of its hand and lands in the dirt; what it still wears is
 	# the corpse screen's, so nothing is on offer twice. The body stays on the one
 	# hostile list, exactly as the trail's and the warren's fallen do.
@@ -1643,8 +1199,6 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 		# The vacuum's own `corpse_registered` is what fills a guest's screen;
 		# every area that books a kill this way is copied without a second call.
 		loot.register_corpse(enemy)
-	if screen != null:
-		screen.refresh()
 
 
 ## Book a reward into the shared purse and let the strip above it hear about it.
@@ -1658,56 +1212,6 @@ func _pay_kill(reward: int, combat_receipt: bool = true) -> void:
 	# purse lives in `PlayerState`, so `award_gold` announces nothing by itself.
 	if hud != null and hud.has_method("_refresh_purse"):
 		hud.call("_refresh_purse")
-
-
-## Whether one body still has a slot to fill: empty, or the naked set it was born
-## in. The same reading `Warband.arm_one_piece` makes of a slot, taken before the
-## call so a dressed body is passed over for one that can still take a piece.
-func _has_bare_slot(merc_id: int) -> bool:
-	if warband == null:
-		return false
-	var gear: Dictionary = warband.roster.equipped_of(merc_id)
-	for slot_id in EquipmentRules.SLOTS:
-		var item_id := str(gear.get(str(slot_id), ""))
-		if item_id.is_empty() or EquipmentRules.bare_garment(item_id):
-			return true
-	return false
-
-
-## A kill arms a body, one piece at a time: this is the only thing that puts kit
-## on the band a campaign starts with. The party body the soul is not inside takes
-## the piece first, when it still has a slot to fill - so the second body a run
-## wins is not the one that ends up carrying it all - and the soul's own body is
-## the fallback. Only the field bodies of this world are read, so a body left
-## below in the Hollow or in the ring is not dressed by a kill on the road; only a
-## hostile this world killed and the party's own warband arm anything, and a lent
-## one answers "" inside `arm_one_piece`. One piece and no more: the body that has
-## nothing to take leaves this kill silent, and the next one too.
-func _arm_from_kill() -> void:
-	if warband == null or controller == null or _client:
-		return
-	var soul := _soul_merc()
-	var chosen := -1
-	for actor in bodies:
-		if not is_instance_valid(actor) or not bool(actor.get("alive")) \
-				or bool(actor.get("downed")):
-			continue
-		var merc_id: int = controller.merc_of(actor)
-		if merc_id <= 0 or merc_id == soul or not _has_bare_slot(merc_id):
-			continue
-		chosen = merc_id
-		break
-	if chosen <= 0:
-		chosen = soul
-	if chosen <= 0:
-		return
-	var item_id: String = warband.arm_one_piece(chosen)
-	if item_id.is_empty():
-		return
-	controller.refresh_gear(chosen)
-	if hud != null:
-		hud.set_status("%s takes up a %s." % [warband.roster.name_of(chosen),
-			str(State.ITEMS.get(item_id, {}).get("name", item_id))], 2.5)
 
 
 ## A hostile's blow lands on a warband body. The mob emits the swing; the body's
@@ -1730,10 +1234,6 @@ func _on_enemy_attack(attacker, amount: float, victim) -> void:
 	if bool(victim.get("downed")):
 		return
 	var outcome := -1
-	# Name the striker before the blow lands, as every blade and shaft does: the
-	# squad's party mode reads it (`WarbandBody.struck_by`).
-	if victim.has_method("note_attacker"):
-		victim.note_attacker(attacker)
 	if victim.has_method("receive_melee"):
 		outcome = int(victim.receive_melee(amount, WORLD_SOURCE,
 			attacker.global_position))
@@ -1744,34 +1244,11 @@ func _on_enemy_attack(attacker, amount: float, victim) -> void:
 		attacker.stagger(CombatScript.PARRY_STAGGER)
 
 
-## A warband body on the floor keeps what it holds. A mercenary's kit never leaves
-## him: the roster stays the truth of what he wears, whether he is downed or dead,
-## so nothing of his is ever lying in the dirt for somebody else to take.
-func _on_body_downed(_slot: int, actor, merc_id: int) -> void:
-	# Who the fall belongs to, read once here and before either mode's early
-	# return: a body no soul is inside is the band's hireling and his ten seconds
-	# kill him for good (`WarbandBody.expendable`), on the island and in the square
-	# alike. A bought recruit is the board's whatever soul rides him. A body with a
-	# player's own character inside it keeps the campaign's own, longer rule.
-	if actor != null and is_instance_valid(actor):
-		actor.expendable = warband != null and (warband.roster.is_recruit(merc_id)
-			or warband.souls.occupied_by(merc_id) == 0)
-	# An arena run holds a downed body: its hands are the run's, and emptying the
-	# campaign's roster slots because a wave dropped it would take a body's kit
-	# away for a fight that is not the campaign's.
+func _on_body_downed(_slot: int, actor) -> void:
 	if roguelite != null and roguelite.is_running():
 		return
-	# Where the body fell decides whether the clock can kill it: on the square's
-	# ground it is the town's, and the town stands it back up (see
-	# `WarbandBody.home_ground`). A guest and the host are the same rule here; a
-	# hireling's ground is never the town's, because his clock is the band's bill.
-	if actor != null and is_instance_valid(actor) and town != null:
-		actor.home_ground = town.in_square(actor) and not actor.expendable
-	# A fall empties no slot: a mercenary never lets go of his kit, in the square or
-	# on the island, so there is nothing to put in the dirt here (see
-	# `_on_body_killed`).
-	# The player's own body is a different lesson from a squadmate's: the revive
-	# tip is about somebody else, this one is about what the soul can still do.
+	if town != null:
+		actor.home_ground = town.in_square(actor)
 	if controller != null and actor != null and is_instance_valid(actor) \
 			and actor == _soul():
 		_downed_tip_pending = true
@@ -1779,9 +1256,7 @@ func _on_body_downed(_slot: int, actor, merc_id: int) -> void:
 	_push_revive_tip(actor)
 
 
-## A held guard came down because the pool behind it ran out - a stopped blow
-## never does that. Only the soul's own guard is called out: the band's bodies
-## re-raise theirs without an eye on them.
+## Only the local player needs a warning when their guard breaks.
 func _on_guard_broken(_slot: int, actor) -> void:
 	if hud == null or controller == null or actor == null or not is_instance_valid(actor):
 		return
@@ -1790,9 +1265,7 @@ func _on_guard_broken(_slot: int, actor) -> void:
 	hud.set_status("GUARD DOWN  -  OUT OF WIND", 1.6)
 
 
-## The first squadmate to go down near the player teaches the channel: a body on
-## its chest is not dead, and `G` held for five seconds brings it back. One tip,
-## offered once, on the frame the fact is first true.
+## Offer the revive lesson the first time a teammate falls nearby.
 func _push_revive_tip(actor) -> void:
 	if tips == null or controller == null or revive == null:
 		return
@@ -1810,9 +1283,6 @@ func _push_revive_tip(actor) -> void:
 	tips.tip(REVIVE_LESSON_STEP, str(REVIVE_LESSON["keys"]), str(REVIVE_LESSON["text"]))
 
 
-## The soul's own body went down: that is the player's own lesson, not a
-## squadmate's, and it names both ways out - a hand, or another body - because a
-## player who does not know they can leave will lie there waiting.
 func _push_downed_tip() -> void:
 	if tips == null or not _downed_tip_pending:
 		return
@@ -1830,9 +1300,7 @@ func _push_downed_tip() -> void:
 	tips.tip(DOWNED_LESSON_STEP, str(DOWNED_LESSON["keys"]), str(DOWNED_LESSON["text"]))
 
 
-## The bandage lesson: the first time the soul's body is at or below 60% of its
-## pool with no hostile close enough to punish the channel, the world says `6` out
-## loud. A body that learned it in a fight would learn it face down.
+## Teach bandaging when the local player is wounded and no enemy is close enough to interrupt.
 func _update_bandage_tip() -> void:
 	if tips == null or controller == null:
 		return
@@ -1863,80 +1331,74 @@ func _hostile_near(at: Vector3, radius: float) -> bool:
 	return false
 
 
-func _on_body_killed(_slot: int, _source: int, actor, merc_id: int) -> void:
-	# A death never puts a piece on the ground. A sworn mercenary's kit stays on the
-	# roster's record, so the reap that erases his name books everything he wore
-	# back into the shared stash: dying costs the man, never the gear, and nothing
-	# of his is ever loot lying where he fell. A bought recruit is the one exception
-	# his purchase made - his kit was sold with the body and locked to it, so it
-	# leaves the field with him instead of becoming the band's.
-	if _client or warband == null:
-		return
-	if actor == null or not is_instance_valid(actor) or not bool(actor.get("expendable")):
-		return
-	if warband.roster.is_recruit(merc_id):
-		GearDropScript.strip_kit(warband, merc_id)
-
-
 func _on_pickup_taken(pickup) -> void:
 	pickups.erase(pickup)
 	if _focus_pickup == pickup:
 		_focus_pickup = null
 		_write_prompt("")
-	if screen != null:
-		screen.refresh()
 
 
-## Which mercenary a picked-up piece should be worn by, or -1.
+## Character receiving this player's pickup, or -1 if the player has left.
 func _loot_owner(peer_id: int) -> int:
 	var actor = controller.body_for_peer(peer_id)
 	if actor == null or not is_instance_valid(actor):
 		return -1
-	if not bool(actor.get("alive")) or bool(actor.get("downed")):
+	if not sync_field_access(actor) or not bool(actor.get("alive")) or bool(actor.get("downed")):
 		return -1
-	return controller.merc_for_peer(peer_id)
+	return controller.player_for_peer(peer_id)
+
+func is_field_point(at: Vector3) -> bool:
+	return town == null or not town.contains_point(at)
+
+func _set_field_scope(player_id: int, field: bool, expedition: bool = false) -> void:
+	if field: warband.enter_field(player_id, expedition)
+	else: warband.enter_town(player_id)
+
+func sync_field_inventories() -> void:
+	if not _client:
+		for body in bodies: sync_field_access(body)
+
+## Verify ground on every take, as a teleport or a move may precede the next tick.
+func sync_field_access(actor) -> bool:
+	if not is_instance_valid(actor): return false
+	var field := is_field_point(actor.global_position)
+	if not _client:
+		var player_id: int = controller.player_of(actor)
+		if player_id <= 0: return false
+		if not field and not warband.is_in_town(player_id): actor.clear_lodged()
+		_set_field_scope(player_id, field, field and roguelite != null and roguelite.is_running() and is_instance_valid(actor.roguelite))
+	return field
 
 
 ## The roster is the truth a reload loads: mirror health and downed state while
 ## the world lasts, so a body that fell on the trail is found exactly as it fell.
 func _sync_roster(delta: float) -> void:
-	# A guest's world outlives its loan by a frame or two; past it the roster is
-	# this machine's own again, and these bodies are not its mercenaries.
-	if _client and not warband.lent:
+	if _client or roguelite.is_running():
 		return
 	_roster_elapsed += delta
 	if _roster_elapsed < 0.4:
 		return
 	_roster_elapsed = 0.0
 	for actor in bodies:
-		if not is_instance_valid(actor):
-			continue
-		var merc_id: int = controller.merc_of(actor)
-		if merc_id <= 0:
-			continue
-		if _client:
-			# The host's books are the ones that reap. A guest mirrors what it can
-			# see - health, the downed flag - but never books a death here: that
-			# fires `died`, reaps this copy of the books and unregisters a body the
-			# host still names, and the next mirror cannot put the router back.
-			warband.roster.set_health(merc_id, float(actor.get("health")))
-			if bool(actor.get("downed")):
-				warband.roster.set_state(merc_id, Contracts.HealthState.DOWNED)
-			elif bool(actor.get("alive")):
-				warband.roster.set_state(merc_id, Contracts.HealthState.ALIVE)
-			continue
-		var state := Contracts.HealthState.ALIVE
-		if bool(actor.get("downed")):
-			state = Contracts.HealthState.DOWNED
-		elif not bool(actor.get("alive")):
-			state = Contracts.HealthState.DEAD
-		warband.roster.set_health(merc_id, float(actor.get("health")))
-		warband.roster.set_state(merc_id, state)
+		_store_vitals(actor)
 
 
-## A wipe is every body the world fielded down or dead. There is no door to hand
-## the warband through any more and nowhere to be carried to: the wood simply
-## takes what is left, the roster keeps exactly that, and the squad stops.
+func _store_vitals(actor) -> void:
+	var player_id: int = controller.player_of(actor)
+	if player_id <= 0:
+		return
+	var state := Contracts.HealthState.ALIVE
+	if not actor.alive:
+		state = Contracts.HealthState.DEAD
+	elif actor.downed:
+		state = Contracts.HealthState.DOWNED
+	warband.roster.set_health(player_id, actor.health)
+	warband.roster.set_state(player_id, state)
+	if actor.downed:
+		warband.roster.find(player_id).downed_seconds = actor.downed_seconds
+
+
+## Outside a run, the host handles a wipe when every fielded player is down or dead.
 func _check_wipe(delta: float) -> void:
 	# The host decides a wipe and reloads its checkpoint; a guest's world follows
 	# it there when the host's campaign arrives again.
@@ -1964,8 +1426,6 @@ func _check_wipe(delta: float) -> void:
 		_wipe_beat = WIPE_BEAT
 		if hud != null:
 			hud.set_status("The warband is down. The wood takes what is left.", WIPE_BEAT)
-		if squad != null:
-			squad.following = false
 	_wipe_beat -= delta
 	if _wipe_beat > 0.0:
 		return
@@ -1991,9 +1451,8 @@ func _all_bodies_out() -> bool:
 
 # --- run soundtrack --------------------------------------------------------
 #
-# The main soundtrack plays across Hearthstead, markets, shops and post-clear
-# relief. Active fighting floors pull from `AudioManager.COMBAT_ROTATION` per
-# floor, and active boss floors switch to the boss theme until the boss falls.
+# Chill music covers Hearthstead, markets, shops and post-clear relief. Fighting
+# floors have their own rotation, and the boss theme plays until the boss falls.
 
 ## Hold the mix to the current run state. Idempotent and polled every physics
 ## tick so host and co-op guests alike follow state transitions cleanly.
@@ -2002,20 +1461,20 @@ func _sync_run_music() -> void:
 		return
 	if roguelite != null and roguelite.is_running():
 		if bool(roguelite.level_cleared) or bool(roguelite.shop_level):
-			audio.play_music(audio.MAIN_TRACK)
+			audio.play_chill_music(roguelite.pose_field())
 		elif bool(roguelite.boss_level):
 			audio.play_music(audio.BOSS_TRACK)
 		else:
 			audio.play_combat_music(roguelite.pose_field())
 		return
 	audio.reset_combat_rotation()
-	audio.play_music(audio.MAIN_TRACK)
+	audio.play_chill_music()
 
 
 # --- checkpoints (autosave) ------------------------------------------------
 #
 # Two moments in the campaign begin a new stretch, and each one writes the
-# warband's own save with a bookmark: the camp's six watchers down and the squad
+# warband's own save with a bookmark: the camp's six watchers down and the players
 # on the road (the tutorial is over, the run starts), and the town square first
 # entered. The bookmark only ever moves forward through `CHECKPOINT_ORDER`, so
 # walking back and forth does not hammer the disk - and a session that played
@@ -2041,9 +1500,7 @@ func _check_checkpoints() -> void:
 	var actor = controller.focus_body()
 	if actor == null or not is_instance_valid(actor) or not bool(actor.get("alive")):
 		return
-	# Out on the road: the party has left the square, so the bookmark follows the
-	# soul's own feet. A reload puts the squad back where it stood rather than at
-	# Hearthstead, and it never drops it inside the wood's own fight.
+	# Resume at the party's road position rather than back inside town.
 	if town != null and not town.in_square(actor) and _checkpoint_ahead("trail_start"):
 		_save_checkpoint("trail_start", "trail",
 			TerrainScript.grounded(actor.global_position), "ON THE ROAD")
@@ -2061,21 +1518,18 @@ func _checkpoint_ahead(id: String) -> bool:
 
 
 func _save_checkpoint(id: String, area: String, position: Vector3, label: String) -> void:
+	sync_field_inventories()
 	warband.save_checkpoint(id, area, position, label)
 	if hud != null:
 		hud.set_status("%s  ·  Checkpoint saved" % label.capitalize(), 1.8)
 
 
-## The wipe's way back. Only a live campaign may change scene (the regression
-## harnesses keep `GameFlow.active` false), and a checkpoint whose whole squad is
-## dead is not one: the wood keeps what is left, exactly as it always did.
+## Only an active campaign can change scenes to reload a checkpoint.
 func _reload_checkpoint() -> bool:
 	if flow == null or not flow.active or warband == null or not warband.has_checkpoint():
 		return false
 	if hud != null:
 		hud.set_status("The warband falls. It rises again at the last checkpoint.", WIPE_BEAT)
-	if squad != null:
-		squad.following = false
 	return bool(flow.retry_checkpoint())
 
 
@@ -2085,11 +1539,11 @@ func _reload_checkpoint() -> bool:
 ## feet, or a piece of steel lying loose. The camp is asked first, because its
 ## latches stand in the ground a body walks on - and a camp that refused the press
 ## (nothing in reach) hands it on rather than eating it.
-func _try_interact(offhand: bool = false) -> void:
+func _try_interact(off_hand: bool = false) -> void:
 	var actor = _soul()
-	if actor == null or not is_instance_valid(actor):
+	if not is_instance_valid(actor) or not actor.alive or actor.downed:
 		if hud != null:
-			hud.set_status("The soul is loose. There is nobody to act with.", 2.5)
+			hud.set_status("Spectating.", 2.5)
 		return
 	# The island's own furniture outranks the wood's counters: a chest, a draft,
 	# a portal. A guest's press is a request the host answers.
@@ -2098,11 +1552,14 @@ func _try_interact(offhand: bool = false) -> void:
 	if town != null and is_instance_valid(town.armory) and not (roguelite != null and roguelite.is_running()):
 		var stand: String = town.armory.service_at(actor.global_position, actor)
 		if not stand.is_empty():
-			town.armory.use(actor, stand, offhand)
+			town.armory.use(actor, stand, off_hand)
 			return
-	if not _client and town != null and not town.interact_at(controller.local_peer_id, actor.global_position).is_empty():
-		return
-	if not _loot_input_ready(actor):
+	if town != null:
+		var service: String = town.service_at(actor.global_position, actor)
+		if (not _client or _guest_counter(service)) and not service.is_empty():
+			town.interact_at(controller.local_peer_id, actor.global_position)
+			return
+	if not _loot_input_ready(actor) or not is_field_point(actor.global_position):
 		return
 	# A fallen body at your feet is a container: `G` opens its character screen. A
 	# body that has already given everything answers false, and the press falls
@@ -2120,14 +1577,17 @@ func _try_interact(offhand: bool = false) -> void:
 	else:
 		_interaction_status()
 
+func _guest_counter(service: String) -> bool:
+	return service == "quartermaster" or service in TownScript.VENDOR_SERVICES
+
 
 ## A right click on lootable ground is the loot, not the guard - and it is the
 ## take itself, at once, with no window and no channel (`WarbandLootHand.take_now`):
 ## a corpse gives its whole list, a drop gives itself and the pile it fell in, and
 ## a weapon lying on the dirt is picked up. Nothing is dressed onto the body that
-## searched; `K` is the key that puts a piece into a hand.
+## searched; `K` takes only the nearest piece.
 ##
-## The world sees the press before the soul controller does (`_input` runs ahead of
+## The world sees the press before the player controller does (`_input` runs ahead of
 ## `_unhandled_input`, and consuming the event stops it reaching the guard), so a
 ## right click with a body or a drop under the crosshair and in the body's reach
 ## takes it and never raises a guard. Below, in the delve, the same gesture empties
@@ -2148,14 +1608,14 @@ func _loot_click(event: InputEvent) -> bool:
 	if not mouse.pressed:
 		return false
 	var actor = _soul()
-	if not _loot_input_ready(actor):
+	if not _loot_input_ready(actor) or not is_field_point(actor.global_position):
 		return false
 	if mouse.button_index == MOUSE_BUTTON_LEFT:
 		# The left button is the blade's. Empty hands cannot swing, and a click
 		# that does nothing at all is the one report this game keeps getting, so
 		# name the missing piece.
 		if str(actor.rig.weapon) in ["", "none"] and hud != null:
-			hud.set_status("Your hands are empty. Right-click a body to loot one, or equip one on P.", 2.5)
+			hud.set_status("Your hands are empty. Equip a weapon in inventory (I).", 2.5)
 		return false
 	if mouse.button_index != MOUSE_BUTTON_RIGHT:
 		return false
@@ -2163,22 +1623,18 @@ func _loot_click(event: InputEvent) -> bool:
 	if target.is_empty():
 		return false
 	if _client:
-		# A guest's ground and pool are the host's: the take is one intent here.
-		# The host books it for this soul's body and the answer comes back down the
-		# session.
+		# The host validates the take and replicates the resulting pickup.
 		_request_take(target)
 		get_viewport().set_input_as_handled()
 		return true
-	# The take is instant, above and below: a corpse gives its whole list and a
-	# drop gives itself and its pile, with nothing dressed onto the body that
-	# searched it. `K` is the verb that puts a piece in a hand.
+	# A deliberate gather collects the target and its pile without changing gear.
 	if loot_hand.take_now(actor, target).is_empty():
 		return false
 	get_viewport().set_input_as_handled()
 	return true
 
 
-## Send one take to the host for this soul's body. `target` is the hand's own
+## Send one take to the host for the local player. `target` is the hand's own
 ## resolution (`{kind, corpse_id, pickup}`), so every guest press names the same
 ## container the local one would have taken. A body is emptied whole; a drop is
 ## always its own piece (and the host sweeps the pile beside it).
@@ -2195,9 +1651,14 @@ func _request_take(target: Dictionary) -> void:
 
 ## The corpse screen's request hook (`WarbandPaperdoll.corpse_request`), which
 ## names the take `(corpse_id, item_id, all)`.
-func request_corpse_take(corpse_id: int, item_id: String, all: bool) -> void:
-	if _client and controller != null and corpse_id > 0:
-		controller.act("loot", {"kind": "corpse", "id": corpse_id, "item": "" if all else item_id})
+func request_corpse_take(corpse_id: int, item_id: String, all: bool) -> Dictionary:
+	if controller == null or corpse_id <= 0:
+		return {"ok":false}
+	var item := "" if all else item_id
+	if _client:
+		var sent: bool = controller.act("loot", {"kind":"corpse", "id":corpse_id, "item":item})
+		return {"ok":sent, "pending":sent}
+	return {"ok":loot_for_peer(controller.local_peer_id, "corpse", corpse_id, item)}
 
 
 ## What `G` says when it found nothing to use.
@@ -2222,39 +1683,16 @@ func _loot_input_ready(actor) -> bool:
 		and not _reviving and not _wiped and LootHandScript.can_work(actor)
 
 
-## `TAB` is the frontier's quick swap: the body the soul is inside puts away the
-## weapon set in its hands and takes up the other one. Both sets live on that
-## mercenary's roster record, so which pair the hands carry is warband state and
-## survives a body swap, a reload or a scene hand-off - and what the swap moved
-## onto the rig is the roster's own kit through `refresh_gear()`, never a weapon
-## conjured onto a body that was not carrying it.
-func _swap_weapon_set() -> void:
-	if warband == null or controller == null:
-		return
-	if roguelite != null and roguelite.is_running():
-		var run_actor = _soul()
-		if run_actor != null and is_instance_valid(run_actor):
-			roguelite.swap_hands(run_actor)
-		return
-	if _soul_merc() <= 0:
-		if hud != null:
-			hud.set_status("The soul is loose. There is nobody to swap for.", 2.5)
-		return
-	# The swap rides the same channel as a swing: done here on the host, sent to
-	# the host by a guest - whose new hands come back with the host's warband.
-	controller.act("swap_set")
-
-
-## `K` still works for a human; the squad loots itself and nothing announces it.
 ## A guest's press is an intent: the piece is on the host's ground and the pool
-## is the host's, so the host takes it for this soul's body and tells everyone.
+## is the host's, so the host collects it for the player and tells everyone.
 func _try_loot() -> void:
-	if not _loot_input_ready(_soul()):
+	var actor = _soul()
+	if not _loot_input_ready(actor) or not is_field_point(actor.global_position):
 		return
 	var pickup = _nearest_pickup()
 	if pickup == null:
 		# A blade thrown into a body is a take too: K pulls the nearest one back
-		# out of whoever is wearing it, and the piece returns to the shared stash.
+		# out of whoever is wearing it and into the collector's pack.
 		if controller != null and bool(controller.act("loot_stuck")):
 			if hud != null:
 				hud.set_status("Pulled a blade back out.", 2.0)
@@ -2267,18 +1705,14 @@ func _try_loot() -> void:
 		if hud != null:
 			hud.set_status("Taking %s..." % str(pickup.label_text()), 1.5)
 		return
-	var result: Dictionary = loot.quick_loot(pickup, controller.local_peer_id)
-	if bool(result.get("ok", false)):
-		controller.refresh_gear(_soul_merc())
+	var taken := loot_for_peer(controller.local_peer_id, "quick", pickup.drop_id)
 	if hud != null:
-		hud.set_status(str(result.get("message", "")), 2.5)
+		hud.set_status("Collected %s." % pickup.label_text() if taken else "Cannot take that item.", 2.5)
 
 
 ## One take the wire asked a body to make. `peer_id` is the ENet sender the
 ## session read, never a value the guest chose; the body is looked up from the
-## router, and the target must be inside that body's reach. Both the drop and the
-## corpse paths book through the same vacuum and the same shared pool the host's
-## own presses use, so co-op loot can never cost the warband two pieces.
+## router, and the target must be inside that body's reach.
 func loot_for_peer(peer_id: int, kind: String, target_id: int, item_id: String = "") -> bool:
 	if _client or controller == null or loot == null or peer_id <= 0:
 		return false
@@ -2289,20 +1723,17 @@ func loot_for_peer(peer_id: int, kind: String, target_id: int, item_id: String =
 		for pickup in pickups:
 			if not is_instance_valid(pickup) or pickup.drop_id != target_id or pickup.collected:
 				continue
-			if actor.global_position.distance_to(pickup.global_position) > LOOT_REACH + 0.75:
+			if actor.global_position.distance_to(pickup.global_position) > LOOT_REACH:
 				return false
 			if kind == "drop_pile":
 				return not loot_hand.take_now(actor, {"kind": "drop", "pickup": pickup}, peer_id).is_empty()
-			var taken: Dictionary = loot.quick_loot(pickup, peer_id, true)
-			if taken.ok:
-				controller.refresh_gear(controller.merc_of(actor))
-			return bool(taken.ok)
+			return bool(loot.quick_loot(pickup, peer_id).ok)
 		return false
 	var corpse_id := target_id
 	if kind not in ["corpse", "corpse_pile"] or not loot.has_corpse(corpse_id):
 		return false
 	if (actor as Node3D).global_position.distance_to(loot.corpse_position(corpse_id)) \
-			> LOOT_REACH + 0.75:
+			> LOOT_REACH:
 		return false
 	if kind == "corpse_pile":
 		return not loot_hand.take_now(actor, {"kind": "corpse", "corpse_id": corpse_id}, peer_id).is_empty()
@@ -2311,8 +1742,6 @@ func loot_for_peer(peer_id: int, kind: String, target_id: int, item_id: String =
 		result = loot.take_all_from_corpse(corpse_id, peer_id)
 	elif loot.corpse_items(corpse_id).has(item_id):
 		result = loot.take_from_corpse(corpse_id, item_id, peer_id)
-		while result.ok and loot.corpse_items(corpse_id).has(item_id):
-			result = loot.take_from_corpse(corpse_id, item_id, peer_id)
 	else:
 		return false
 	return bool(result.get("ok", false))
@@ -2325,7 +1754,7 @@ func _revive_target():
 	return _revive_target_for(_soul())
 
 
-## The nearest downed squadmate within reach of one body, or null.
+## The nearest downed teammate within revive range, or null.
 func _revive_target_for(actor):
 	if revive == null or not is_instance_valid(actor):
 		return null
@@ -2345,20 +1774,19 @@ func _begin_revive() -> void:
 	var target = _revive_target()
 	if target == null or revive == null:
 		return
-	var merc_name: String = warband.roster.name_of(int(controller.merc_of(target)))
+	var player_name: String = warband.roster.name_of(int(controller.player_of(target)))
 	if _client:
-		# The host opens the channel on this soul's body; the five seconds are
-		# counted here only for the prompt.
+		# The host times the revive. The guest's timer is for the prompt only.
 		controller.act("revive", true)
 		_reviving = true
 		_guest_revive = 0.0
 		if hud != null:
-			hud.set_status("Reviving %s..." % merc_name, Contracts.REVIVE_CHANNEL_SECONDS)
+			hud.set_status("Reviving %s..." % player_name, Contracts.REVIVE_CHANNEL_SECONDS)
 		return
 	if revive.begin(controller.local_peer_id, target):
 		_reviving = true
 		if hud != null:
-			hud.set_status("Reviving %s..." % merc_name, Contracts.REVIVE_CHANNEL_SECONDS)
+			hud.set_status("Reviving %s..." % player_name, Contracts.REVIVE_CHANNEL_SECONDS)
 	elif hud != null:
 		hud.set_status("That one cannot be brought back.", 2.0)
 
@@ -2419,23 +1847,22 @@ func _update_prompt() -> void:
 			_write_prompt("")
 		return
 	var text := ""
-	# A body on the floor outranks everything else on screen: the one thing a
-	# soul can do for a squadmate is stand over it and hold the key.
+	# A nearby teammate's revive prompt takes priority over loot and services.
 	var fallen = _revive_target()
 	if fallen != null:
 		if roguelite != null:
 			roguelite.clear_item_focus()
 		_write_prompt("HOLD G  ·  PICK UP %s" % warband.roster.name_of(
-			int(controller.merc_of(fallen))).to_upper())
+			int(controller.player_of(fallen))).to_upper())
 		return
 	if roguelite != null and roguelite.is_running():
 		# The run plate owns the floor, encounter and purse. Only an action or
-		# a destination belongs beside the soul; do not poll the full wire state
+		# a destination belongs beside the player; do not poll the full wire state
 		# just to repeat its counters over the fight.
 		text = str(roguelite.prompt_line(actor))
 	elif town != null and town.in_square(actor):
 		var service: String = town.service_at(actor.global_position, actor)
-		if _client and not service.is_empty() and not service.begins_with("armory_"):
+		if _client and not service.is_empty() and not service.begins_with("armory_") and not _guest_counter(service):
 			text = "The host opens the waygate." if service == "roguelite_portal" else "The host tends the town's business."
 		elif not service.is_empty():
 			text = town.prompt_line(actor, service)
@@ -2453,7 +1880,7 @@ func _update_prompt() -> void:
 ## RMB resolves at the reticle. G searches at the feet (corpse first); K takes
 ## just the nearest loose piece. Offer a verb only for the object it would act on.
 func _ground_prompt(actor) -> String:
-	if loot_hand == null:
+	if loot_hand == null or not is_field_point(actor.global_position):
 		return ""
 	var near_drop: WarbandPickup = _nearest_pickup()
 	var near_corpse: int = loot.corpse_at(actor.global_position, LOOT_REACH)
@@ -2474,8 +1901,10 @@ func _ground_prompt(actor) -> String:
 		actions.append("G / K · Take" if near_corpse == 0 else "K · Take")
 	if not target.get("sighted", false):
 		return "   ".join(actions) # Still in reach, but no item detail behind the player's back.
-	var row: Dictionary = State.ITEMS[_focus_pickup.item_id]
-	return "%s  ·  %s\n%s" % [_focus_pickup.label_text(), row.summary, "   ".join(actions)]
+	var detail := str(State.ITEMS.get(_focus_pickup.item_id, {}).get("summary", ""))
+	if _focus_pickup.pickup_kind in ["ability", "mod"]:
+		detail = "Ability rank" if _focus_pickup.pickup_kind == "ability" else "Upgrade rank"
+	return "%s  ·  %s\n%s" % [_focus_pickup.label_text(), detail, "   ".join(actions)]
 
 
 ## The one line under the crosshair. Only the prompt is written: it is the world
@@ -2493,8 +1922,6 @@ func prompt_text() -> String:
 
 
 func _hide_panels() -> void:
-	if screen != null and screen.is_open():
-		screen.close()
 	if paperdoll != null and paperdoll.is_open():
 		paperdoll.close()
 	if roguelite_hud != null:
@@ -2510,7 +1937,7 @@ func _panel_open() -> bool:
 	# Escape closes it through its own branch rather than through `_hide_panels`.
 	if menu != null and menu.is_open():
 		return true
-	if (screen != null and screen.is_open()) or (paperdoll != null and paperdoll.is_open()):
+	if paperdoll != null and paperdoll.is_open():
 		return true
 	if roguelite_hud != null and roguelite_hud.open_panels():
 		return true
@@ -2574,8 +2001,7 @@ func _on_menu_exit_requested() -> void:
 	# Nothing in this scene pauses the tree, but a title must never open behind a
 	# paused one either way.
 	tree.paused = false
-	# The flow owns every scene change: this is the title door, and going round it
-	# would leave `active` set and a possession pointing at a dead body.
+	# Let the flow clear the active campaign and release its scene references.
 	if flow != null:
 		flow.goto(flow.TITLE_SCENE)
 	else:
@@ -2585,20 +2011,10 @@ func _on_menu_exit_requested() -> void:
 
 
 # --- the town's readout ----------------------------------------------------
-#
-# The world *is* the scene the town's services stand in, so the services are
-# answered from here: the counters and the stash are the town area's own
-# objects, forwarded rather than duplicated.
 
 var quartermaster:
 	get:
 		return town.quartermaster if town != null else null
-var stash_chest:
-	get:
-		return town.stash_chest if town != null else null
-var recruiter_desk:
-	get:
-		return town.recruiter_desk if town != null else null
 var quartermaster_desk:
 	get:
 		return town.quartermaster_desk if town != null else null

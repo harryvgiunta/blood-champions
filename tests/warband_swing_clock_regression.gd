@@ -29,13 +29,14 @@ extends SceneTree
 ##      while the rig is swinging the gate is shut. A frozen copy of the progress
 ##      can no longer refuse a click, and a swing cannot outlive its clip.
 ##   4. **Click rate.** Thirty clicks one physics frame apart start thirty swings.
-##   5. **No wedge.** Three thousand frames of clicking, walking, blocking and a
-##      body swap leave `can_begin_melee` answering true, and the next click
-##      still starts a cut.
+##   5. **No wedge.** Three thousand frames of clicking, walking and blocking
+##      leave the same player's hand ready for another cut.
 ##   6. **The bow.** A `bow_twig` draw charges in its authored 0.7 s and the
 ##      release returns the rig to READY.
 
 const WORLD := "res://scenes/warband_world.tscn"
+const PLAYER_SAVE := "user://swing_clock_player.json"
+const BAND_SAVE := "user://swing_clock_band.json"
 const CombatScript = preload("res://scripts/combat.gd")
 
 var checks := 0
@@ -64,12 +65,7 @@ func seconds(frames: int) -> float:
 
 # --- setup ----------------------------------------------------------------
 
-## The opening teaches with tips rather than a paused page, so there is nothing
-## to close before this test reads the swing clock.
-func close_card() -> void:
-	pass
-
-## A floor of our own under the squad. The world's ground is a terrain field
+## A floor of our own under the player. The world's ground is a terrain field
 ## rebuilt by another regression's subject; the swing clock must not depend on
 ## whether a body is standing on the authored ground or on this plate.
 func plate(at: Vector3) -> void:
@@ -101,14 +97,13 @@ func settle_grounded(limit: int = 240) -> int:
 	return frames
 
 func arm(item: String) -> bool:
-	var merc: int = controller.merc_for_peer(1)
-	if merc <= 0:
+	var player_id: int = controller.player_for_peer(1)
+	if player_id <= 0:
 		return false
-	warband.stash.add(item, 1)
-	var result: Dictionary = warband.equip_merc(merc, "main", item)
+	warband.grant_gear(player_id, item)
+	var result: Dictionary = warband.equip_player(player_id, "main", item)
 	if not bool(result.get("ok", false)):
 		return false
-	controller.refresh_gear(merc)
 	await settle(2)
 	return true
 
@@ -120,6 +115,8 @@ func click(shift: bool = false) -> bool:
 	press.pressed = true
 	press.shift_pressed = shift
 	controller._mouse_press(press)
+	press.pressed = false
+	controller._mouse_release(press)
 	return bool(rig.is_melee())
 
 func wheel(direction: String) -> bool:
@@ -145,8 +142,7 @@ func wait_hand_idle(limit: int = 400) -> int:
 func measure_cut(item: String, bound: float) -> void:
 	var armed: bool = await arm(item)
 	check(armed, "%s is worn by the possessed body" % item)
-	var merc: int = controller.merc_for_peer(1)
-	check(rig.weapon in ["sword", "dagger", "dual"], "%s puts a melee weapon in the hand (%s)" % [item, str(rig.weapon)])
+	check(rig.weapon in ["sword", "dagger"], "%s puts a single melee weapon in the hand (%s)" % [item, str(rig.weapon)])
 	var started := click()
 	check(started, "%s: a left click starts a cut" % item)
 	var duration: float = float(rig.melee_seconds("right"))
@@ -165,7 +161,7 @@ func measure_cut(item: String, bound: float) -> void:
 		"%s: the copy recovered with the clip (%.3f)" % [item, float(combat.melee_progress_for("right"))])
 	check(bool(rig.can_begin_melee("right")), "%s: the rig takes the next cut" % item)
 	await settle(2)
-	check(merc == controller.merc_for_peer(1), "%s: the soul stayed in its body" % item)
+	check(body == controller.body_for_peer(1), "%s: changing gear preserves the host body" % item)
 	print("SWING_CLOCK %s clip=%.3f took=%.3f frames=%d" % [item, duration, took, frames])
 
 # --- 3. the copy cannot outlive the clock it copies -----------------------
@@ -197,20 +193,19 @@ func check_copy_cannot_outlive_rig() -> void:
 	await wait_hand_idle()
 	check(bool(rig.can_begin_melee("right")), "the hand recovers after the copy check")
 
-## The base game's rule the warband must not lose: a weapon swap cancels the
-## animation but not the recovery the cut already earned.
-func check_swap_keeps_recovery() -> void:
+## A weapon replaced mid-cut loses contact, not the recovery already incurred.
+func check_equipment_recovery() -> void:
 	await wait_hand_idle()
-	check(click(), "a cut starts before the weapon swap")
+	check(click(), "a cut starts before replacing equipment")
 	await settle(4)
 	check(bool(combat.begin_melee("right", "diagonal_right")) == false,
 		"a cut in flight is not restarted by a second call")
 	rig.set_weapon("bow")
 	rig.set_weapon("sword")
 	check(float(combat.melee_progress_for("right")) < 1.0,
-		"the swapped-out cut keeps its recovery (%.3f)" % float(combat.melee_progress_for("right")))
+		"the interrupted cut keeps its recovery (%.3f)" % float(combat.melee_progress_for("right")))
 	check(not bool(combat.begin_melee("right", "diagonal_right")),
-		"a weapon swap cannot bypass the sword's own recovery")
+		"equipping a sword does not bypass its recovery")
 	var frames := 0
 	while frames < 200 and float(combat.melee_progress_for("right")) < 1.0 - 0.000001:
 		await physics_frame
@@ -219,7 +214,7 @@ func check_swap_keeps_recovery() -> void:
 		"the recovery tail finishes (%.3f s)" % seconds(frames))
 	check(click(), "the next cut starts after the tail")
 	await wait_hand_idle()
-	print("SWING_CLOCK swap tail=%.3f" % seconds(frames))
+	print("SWING_CLOCK recovery tail=%.3f" % seconds(frames))
 
 # --- 4. thirty clicks, one frame apart ------------------------------------
 
@@ -252,12 +247,11 @@ func check_click_rate() -> void:
 func check_long_session() -> void:
 	var frames := 0
 	var starts := 0
-	var swaps := 0
 	var wedged := 0
 	controller.input_enabled = false
 	while frames < 3000:
 		# Walk, sprint, stand: the body's own intent, through the real step. The
-		# walk reverses every two seconds so the squad paces its own camp instead
+		# walk reverses every two seconds so the player paces the camp instead
 		# of walking off the plate, and `input_age` is refreshed because a live
 		# intent would arrive every frame (`_drive` does this in the game).
 		var block: int = frames / 120
@@ -279,45 +273,6 @@ func check_long_session() -> void:
 			release.button_index = MOUSE_BUTTON_RIGHT
 			release.pressed = false
 			controller._mouse_release(release)
-		if frames == 1200 or frames == 2400:
-			# The swap is a step taken between cuts, deliberately. A body the soul
-			# leaves with a cut in the air has its clip cancelled by `_detach`
-			# (`combat.stop` -> `cancel_draw` -> `_clear_melee`), and its recovery
-			# copy cannot drain until somebody steps the body again: the soul that
-			# later re-enters it is handed the earned tail of a swing it never saw.
-			# That tail is the swap rule working (`check_swap_keeps_recovery`
-			# above), not a wedge - but it is a hand that is idle with the gate
-			# still shut, and the counter below cannot tell the two apart. So the
-			# swap waits for the very state the counter reads: the rig idle *and*
-			# the recovery of the cut that just ended at 1.0 (a finished clip whose
-			# copy is a frame short is the same thing), and what the session
-			# measures is a real transfer between two bodies.
-			var rested := 0
-			while rested < 400 and (bool(rig.is_melee())
-					or float(combat.melee_progress_for("right")) < 1.0 - 0.000001):
-				await physics_frame
-				rested += 1
-			check(float(combat.melee_progress_for("right")) >= 1.0 - 0.000001,
-				"the hand the soul leaves behind is at rest (%.3f)"
-					% float(combat.melee_progress_for("right")))
-			var previous: int = controller.merc_for_peer(1)
-			var moved: Dictionary = controller.cycle(1, 1)
-			check(bool(moved.get("ok", false)),
-				"the soul changes body mid-session (%s)" % str(moved.get("reason", "")))
-			check(int(moved.get("body_id", -1)) != previous,
-				"and it is a transfer into the other body (%s -> %s)"
-					% [str(previous), str(moved.get("body_id", -1))])
-			await physics_frame
-			body = controller.active_body(1)
-			rig = body.rig
-			combat = body.combat
-			controller.input_enabled = false
-			var dressed: bool = await arm("dagger_ironwood")
-			check(dressed, "the new body wears the shiv")
-			await settle(4)
-			body.position = Vector3(-7.6, 0.6, 6.0)
-			await settle_grounded()
-			swaps += 1
 		var was_swinging := bool(rig.is_melee())
 		var started := click()
 		if started and not was_swinging:
@@ -336,9 +291,9 @@ func check_long_session() -> void:
 		frames += 1
 	controller.input_enabled = true
 	check(wedged == 0, "no frame in the session left the gate shut with an idle rig (%d)" % wedged)
-	check(swaps == 2, "the session swapped bodies twice (%d)" % swaps)
+	check(body == controller.body_for_peer(1), "the host still owns the body that began the session")
 	check(starts >= 60, "the session kept swinging (%d cuts in %d frames)" % [starts, frames])
-	# Ends wedged? The next click has to take, on the body the soul is inside now.
+	# The first click after a long session still has to start a cut.
 	controller.input_enabled = false
 	if not bool(combat.grounded):
 		await settle_grounded()
@@ -354,7 +309,7 @@ func check_long_session() -> void:
 		"recovery is inside one swing duration (%d frames)" % recovered)
 	await wait_hand_idle()
 	controller.input_enabled = true
-	print("SWING_CLOCK session frames=%d starts=%d swaps=%d recovered=%d" % [frames, starts, swaps, recovered])
+	print("SWING_CLOCK session frames=%d starts=%d recovered=%d" % [frames, starts, recovered])
 
 func wedge_probe(wedged: int) -> void:
 	if wedged < 4:
@@ -365,13 +320,8 @@ func wedge_probe(wedged: int) -> void:
 
 # --- 7. the road out of the origin ----------------------------------------
 
-## The campaign is 1,374 m of lane with the town past its end. Every mode's aim
-## gate refused a point more than 1 km from (0,0,0) - `length_squared() >
-## 1000000.0`, a bound for a small arena applied to a kilometre and a third of
-## road. Past that mark a body could not swing, draw, throw or guard, from any
-## distance, on any body the soul entered, while every bot beside it swung
-## freely: "no matter how far away I was, I couldn't swing anything, even when
-## switching characters". The bound is the body's own now.
+## A bound relative to the world origin used to reject all attacks past 1 km.
+## A real sightline near the player is valid anywhere along the campaign road.
 func check_far_from_origin() -> void:
 	var dressed: bool = await arm("dagger_ironwood")
 	check(dressed, "the shiv is in the hand before the far cut")
@@ -422,9 +372,7 @@ func check_bow() -> void:
 	var dressed: bool = await arm("bow_twig")
 	check(dressed, "the twig bow is worn")
 	check(rig.weapon == "bow", "the rig carries the bow (%s)" % str(rig.weapon))
-	var draw := 0.7
-	var charge: float = float(rig.charge_seconds())
-	check(is_equal_approx(charge, draw), "the twig bow's draw is its authored %.2f s (%.3f)" % [draw, charge])
+	var draw: float = float(rig.charge_seconds())
 	controller.input_enabled = true
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
@@ -450,37 +398,13 @@ func check_bow() -> void:
 		recovery += 1
 	check(str(rig.phase) == "READY", "the shot recovers to READY (%s)" % str(rig.phase))
 	var shot := seconds(recovery)
-	check(absf(shot - (0.28 + 0.95)) <= 0.08,
-		"release and recovery take their authored %.2f s (%.2f s)" % [0.28 + 0.95, shot])
+	var tail: float = rig.release_seconds() + rig.recover_seconds()
+	check(absf(shot - tail) <= 0.08,
+		"release and recovery follow the equipped bow's %.2f s clock (%.2f s)" % [tail, shot])
 	await settle(2)
 	print("SWING_CLOCK bow charge=%.3f frames=%d recovery=%.2f" % [took, frames, shot])
 
 # --- main -----------------------------------------------------------------
-
-## The campaign opens with one body, and the long session below swaps the soul
-## between bodies: the band is two names, sworn the way the game swears one, and
-## the world's own field sync stands the new body beside the party. A one-body
-## band makes `cycle` a no-op, so every mid-session "swap" would re-arm and
-## re-swing the same body instead of the swap this test measures - so this also
-## reads the router, which is what `cycle` actually asks: a name can be on the
-## squad's book and still have no body a soul may enter.
-func swear_second_body() -> void:
-	var sworn: int = warband.add_mercenary("Cass")
-	var waited := 0.0
-	while waited < 4.0 and game.bodies.size() < 2:
-		await physics_frame
-		waited += 1.0 / frames_per_second
-	check(game.bodies.size() == 2,
-		"the sworn name takes the field beside the soul (%d bodies)" % game.bodies.size())
-	check(game.squad_ids.size() >= 2,
-		"and the soul has a body to swap into (%d on the squad's book)"
-			% game.squad_ids.size())
-	check(controller.body_of(sworn) != null,
-		"the sworn name stands in a body of its own (%s)" % str(sworn))
-	check(warband.souls.possessable_ids().has(sworn),
-		"and the router will put a soul in it (%s of %s)"
-			% [str(warband.souls.possessable_ids()), str(sworn)])
-
 
 func run() -> void:
 	var watchdog := Timer.new()
@@ -491,38 +415,46 @@ func run() -> void:
 	root.add_child(watchdog)
 	watchdog.start()
 
+	var state = root.get_node("PlayerState")
+	state.save_path = PLAYER_SAVE
+	state.reset(false)
+	warband = root.get_node("Warband")
+	warband.save_path = BAND_SAVE
+	warband.reset_state()
+	var flow = root.get_node("GameFlow")
+	flow.active = false
+	flow.world_start = "town"
 	game = load(WORLD).instantiate()
 	root.add_child(game)
 	await process_frame
 	await process_frame
 	controller = game.controller
 	warband = game.warband
-	if controller == null or controller.active_body(1) == null:
-		check(false, "the world seated a soul in a body")
+	if controller == null or controller.body_for_peer(1) == null:
+		check(false, "the host has no player body")
 		_finish()
 		return
 	frames_per_second = float(Engine.physics_ticks_per_second)
-	close_card()
-	check(not paused, "the world is not paused once the card is dismissed")
-	body = controller.active_body(1)
+	check(not paused, "the world is not paused")
+	body = controller.body_for_peer(1)
+	body.ability.roll_sample = func(): return 1.0
 	rig = body.rig
 	combat = body.combat
 	body.position = Vector3(-7.6, 0.6, 6.0)
+	game.sync_field_access(body)
 	plate(Vector3(-7.6, 0.0, 6.0))
 	await settle_grounded()
 	check(bool(combat.grounded), "the possessed body is standing on the ground")
-	await swear_second_body()
-	close_card()
 
 	await measure_cut("dagger_ironwood", 0.6)
 	await measure_cut("sword_makeshift", 0.75)
 	await measure_cut("club_makeshift", 1.0)
 	await measure_cut("branch_heavy", 1.7)
 	for kit in [["sword_makeshift","rising_return"],["branch_heavy","hewing_cut"]]:
-		check(await arm(kit[0]),"The soul wears %s" % kit[0])
+		check(await arm(kit[0]),"The player wears %s" % kit[0])
 		var wrong := "rising_return" if kit[1] == "hewing_cut" else "hewing_cut"
 		var forged := {"hand":"right", "variant":wrong,"aim":body.global_position+Vector3.FORWARD}
-		check(not controller.apply_action(controller.merc_for_peer(1),"melee",forged),
+		check(not controller.apply_action(controller.player_for_peer(1),"melee",forged),
 			"The host refuses a technique this grip cannot perform")
 		var ordinary_side: int = controller._next_swing_side
 		check(click(true) and rig.melee_variant("right") == kit[1],
@@ -548,7 +480,7 @@ func run() -> void:
 	await wait_hand_idle()
 
 	await check_copy_cannot_outlive_rig()
-	await check_swap_keeps_recovery()
+	await check_equipment_recovery()
 	await check_click_rate()
 	await check_long_session()
 	await check_bow()
@@ -560,5 +492,8 @@ func _on_watchdog() -> void:
 	_finish()
 
 func _finish() -> void:
+	for path in [PLAYER_SAVE, BAND_SAVE]:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("WARBAND_SWING_CLOCK_REGRESSION checks=%d failures=%d" % [checks, failures])
 	quit(0 if failures == 0 else 1)

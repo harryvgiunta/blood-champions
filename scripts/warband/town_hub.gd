@@ -5,15 +5,10 @@ extends Node3D
 ## antler gate to the road and an open east passage to the guildhall:
 ## stick longhouses with their backs to the stakes, round wattle dwellings, an
 ## open stall, the wardens' offering ground, and a fire in the middle of it all.
-## The five sworn mercenaries stand around that fire as real `WarbandBody` bodies
-## under the real `PossessionController`, the local soul starts inside the first
-## of them, and every service the loop needs is a node you can walk up to: the
-## shared stash chest, the Gold recruiter's booth, the quartermaster's shop, the
-## three keepers' counters (Orla, Brann, Vey), the Armory and the Start Run
-## Portal.
+## Around the fire stand the quartermaster, three trading counters, the Armory
+## and the Start Run Portal.
 ##
-## Behind every counter stands a keeper - an armoured humanoid, one of the five
-## who run this place - and every one of them is a `G` away: there is no board of
+## Behind every counter stands a keeper, and each is a `G` away: there is no board of
 ## orders and no arrow over a head, because the town sells, buys and forges and
 ## has nothing to ask of anybody. Three archers of the watch hold the gate and
 ## shoot what comes up the road at it.
@@ -34,11 +29,12 @@ const TerrainScript = preload("res://scripts/warband/terrain.gd")
 const QuartermasterScript = preload("res://scripts/warband/quartermaster_menu.gd")
 const VendorMenuScript = preload("res://scripts/warband/vendor_menu.gd")
 const HudScript = preload("res://scripts/warband/warband_hud.gd")
-const ScreenScript = preload("res://scripts/warband/warband_screen.gd")
 const PaperdollScript = preload("res://scripts/warband/warband_paperdoll.gd")
 const Geo = preload("res://scripts/geo.gd")
 const Contracts = preload("res://scripts/warband/warband_contracts.gd")
+const State = preload("res://scripts/player_state.gd")
 const WarbandState = preload("res://scripts/warband/warband_state.gd")
+const GearDrop = preload("res://scripts/warband/gear_drop.gd")
 const VoiceScript = preload("res://scripts/audio/voice.gd")
 const FireFx = preload("res://scripts/world/fire_fx.gd")
 const Landmark = preload("res://scripts/warband/town_landmarks.gd")
@@ -49,7 +45,7 @@ const Perf = preload("res://scripts/perf_probe.gd")
 const ForgePanelScript = preload("res://scripts/roguelite/town_forge_panel.gd")
 const ArmoryScript = preload("res://scripts/warband/town_armory.gd")
 
-## How close a body must stand to the chest, the desks and the run's two fixtures.
+## Reach of a keeper's counter or a run fixture.
 const SERVICE_REACH := 3.0
 ## The town is a ring now, not a room: this is the stake wall a body stands
 ## inside, and the dressing mirrors it so the two can never drift apart.
@@ -76,15 +72,8 @@ const BODY_BOUNDS := ARMORY_DOOR_X + ArmoryScript.HALF.y * 2.0 + 2.0
 ## How deep the wood the settlement is cut into runs outside its walls.
 const WOOD_DEPTH := 20.0
 const TOWN_WOOD_SEED := 7717
-## How often the gold arrow re-reads who has business. The ledger moves without a
-## signal when the world counts a kill, so a slow clock is the only honest way to
-## ask again.
-## Where the arrow hangs: over the name, high enough to clear the tallest rig.
-
 ## The square's standing services, arranged so no two 3 m rings overlap: walking
 ## the square always names exactly one thing.
-const STASH_POINT := Vector3(-8.0, 0.0, 4.0)
-const RECRUITER_POINT := Vector3(-8.0, 0.0, -6.0)
 const QUARTERMASTER_POINT := Vector3(0.0, 0.0, -12.0)
 const SIGN_POINT := Vector3(2.0, 0.0, 9.0)
 const RUN_PORTAL_POINT := Vector3(0.0, 0.0, -8.0)
@@ -95,11 +84,7 @@ const PAVING_SIZE := Vector2(30.0, 26.0)
 const PAVING_CELL := 0.92
 const PAVING_RAGGED := 0.09
 const PAVING_SEED := 4217
-## The three keepers' counters, out on the market ring. Each keeps its own 3 m
-## ring clear of every other service (the closest pair is Orla and the stash at
-## 6.3 m), and all three stand inside the square's walkable bound so a body can
-## always reach the stall it wants: Orla's bow rack west, Brann's anvil east,
-## Vey's armour table at the back of the square.
+## The three keepers' counters on the market ring: Orla west, Brann east, Vey south.
 const VENDOR_ORLA_POINT := Vector3(-14.0, 0.0, 2.0)
 const VENDOR_BRANN_POINT := Vector3(14.0, 0.0, 0.0)
 const VENDOR_VEY_POINT := Vector3(7.0, 0.0, -14.0)
@@ -116,7 +101,7 @@ const KEEPER_VOICES := {
 	"quartermaster": "quartermaster",
 }
 
-## The settlement inside the stakes: five timber halls, two round dwellings and
+## The settlement inside the stakes: four timber halls, two round dwellings and
 ## an open stall, every one of them with its doorway to the fire and its back to
 ## the wall. The positions are solved against the service rings, the muster posts
 ## and the gate lane - the regression holds them to it - and the seeds pick a
@@ -128,8 +113,6 @@ const BUILDINGS := [
 		"seed": 1307},
 	{"name": "VeyArmoury", "kind": "keeper", "at": Vector3(13.67, 0.0, -9.93),
 		"seed": 1313},
-	{"name": "RecruiterHall", "kind": "keeper", "at": Vector3(-15.37, 0.0, -6.53),
-		"seed": 1319},
 	{"name": "QuartermasterHall", "kind": "keeper", "at": Vector3(-8.65, 0.0, -14.98),
 		"seed": 1331},
 	{"name": "NorthDwelling", "kind": "wattle", "at": Vector3(-8.60, 0.0, 16.20),
@@ -139,14 +122,13 @@ const BUILDINGS := [
 	{"name": "MarketStall", "kind": "frame", "at": Vector3(8.10, 0.0, 15.20),
 		"seed": 1913},
 ]
-## Eight fixed-seed plots; regenerated by tools/bake_town_buildings.gd.
+## Fixed-seed plots; regenerated by tools/bake_town_buildings.gd.
 const BUILDING_SHELLS := "res://assets/world/hearthstead_buildings.res"
 static var _building_shells: MeshLibrary
 
 ## The wardens' own furniture, in the plots the halls left free: two totems
 ## framing the road in, the town's woodpile and drying rack behind the halls, a
-## bound effigy on the wall's far side, and the offering ground in the north-west
-## pocket between the stash and the gate lane.
+## bound effigy on the wall's far side, and the offering ground beside the gate lane.
 const VILLAGE_PROPS := [
 	{"name": "GateTotemWest", "kind": "totem", "at": Vector3(-5.0, 0.0, 18.75),
 		"seed": 4301, "height": 4.4},
@@ -194,10 +176,7 @@ var warband: WarbandState
 var camera: Camera3D
 var controller
 var hud: WarbandHud
-var screen: WarbandScreen
 var paperdoll: WarbandPaperdoll
-var stash_chest: Node3D
-var recruiter_desk: Node3D
 var quartermaster_desk: Node3D
 var quartermaster
 var vendor_orla: Node3D
@@ -236,7 +215,6 @@ func _ready() -> void:
 		return
 	_build_materials()
 	if host == null:
-		seed_warband()
 		_build_environment()
 	_build_square()
 	if host == null:
@@ -246,10 +224,7 @@ func _ready() -> void:
 	WorldEnvironmentKit.budget_practicals(self)
 	if host == null:
 		_build_ui()
-		controller.possession_changed.connect(_on_possession_changed)
-		controller.transfer_refused.connect(_on_transfer_refused)
-		controller.possession_released.connect(_on_possession_released)
-		_enter_first_body()
+		_refresh_hud()
 		# The pointer is the gate's business (`_process`): a hub that comes up in
 		# the background must not take the desktop's cursor with it.
 		print("TOWN_HUB_READY bodies=%d gold=%d stakes=%d buildings=%d keepers=%d guards=%d"
@@ -264,26 +239,12 @@ func embed(world: Node3D) -> void:
 	warband = world.warband
 	controller = world.controller
 	hud = world.hud
-	screen = world.screen
 	paperdoll = world.paperdoll
 
 
 ## Where the warband stands when the campaign starts in the town.
 func spawn_posts() -> Array[Vector3]:
 	return _spawn_points()
-
-
-## Seat the bodies the world spawned around the fire: the square shows the whole
-## living warband.
-func place_warband(bodies_in: Array) -> void:
-	bodies = bodies_in
-	for actor in bodies:
-		if not is_instance_valid(actor):
-			continue
-		var index := bodies.find(actor)
-		var post: Vector3 = SPAWN_POSTS[index % SPAWN_POSTS.size()]
-		actor.global_position = global_position + post
-		actor.spawn_point = global_position + post
 
 
 ## Embedded, the world steps the bodies and writes the one HUD: the square only
@@ -314,29 +275,19 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	match event.keycode:
-		KEY_O:
-			if screen.is_open():
-				screen.close()
-			else:
-				_hide_panels()
-				screen.open()
-			get_viewport().set_input_as_handled()
-		KEY_TAB:
-			_swap_weapon_set()
-			get_viewport().set_input_as_handled()
 		KEY_I:
 			if paperdoll.is_open():
 				paperdoll.close()
 			else:
 				_hide_panels()
-				paperdoll.open(controller.merc_for_peer(1))
+				paperdoll.open(controller.player_for_peer(1))
 			get_viewport().set_input_as_handled()
 		KEY_ESCAPE:
 			if _panel_open():
 				_hide_panels()
 				get_viewport().set_input_as_handled()
 		KEY_G:
-			_try_interact(event.shift_pressed)
+			_try_interact()
 			get_viewport().set_input_as_handled()
 
 # --- the square ------------------------------------------------------------
@@ -609,7 +560,9 @@ func _build_body_layer() -> void:
 	controller.auto_simulate = false
 	add_child(controller)
 	controller.setup(warband, camera, self)
-	bodies = controller.spawn_mercenaries(_spawn_points(), true)
+	var player_id := warband.ensure_host_player()
+	warband.enter_town(player_id)
+	bodies = [controller.spawn_player(1, player_id, global_position + SPAWN_POSTS[0], true)]
 	for actor in bodies:
 		if not is_instance_valid(actor):
 			continue
@@ -622,55 +575,13 @@ func _spawn_points() -> Array[Vector3]:
 		points.append(post)
 	return points
 
-func _enter_first_body() -> void:
-	var ids: Array[int] = controller.living_merc_ids()
-	if ids.is_empty():
-		return
-	controller.direct(1, ids[0])
-	_refresh_hud()
-
-func _on_possession_changed(peer_id: int, merc_id: int) -> void:
-	if peer_id == 1:
-		_refresh_hud()
-		# The gear page and its hotbar belong to the body the soul is in.
-		if paperdoll != null:
-			paperdoll.follow_controlled(merc_id)
-		hud.set_status("%s takes the soul." % warband.roster.name_of(merc_id), 2.0)
-
-func _on_transfer_refused(_peer_id: int, merc_id: int, reason: String) -> void:
-	hud.set_status("%s: %s" % [warband.roster.name_of(merc_id), reason], 3.0)
-
-func _on_possession_released(_peer_id: int, reason: String) -> void:
-	hud.set_body(null, "", -1)
-	if paperdoll != null:
-		paperdoll.follow_controlled(-1)
-	hud.set_status("The soul is loose (%s)." % reason, 4.0)
-
-func _on_possess_requested(merc_id: int) -> void:
-	screen.close()
-	controller.direct(1, merc_id)
-	_refresh_hud()
-
-## A recruit paid off from this town's own window (the standalone hub, where no
-## world scene owns the field): his body leaves the square with the name.
-func _on_release_requested(merc_id: int) -> void:
-	var actor = controller.body_of(merc_id)
-	if actor != null and is_instance_valid(actor):
-		bodies.erase(actor)
-		(actor as Node).queue_free()
-	if controller.merc_for_peer(1) == merc_id:
-		_enter_first_body()
-	_refresh_hud()
-
 func _refresh_hud() -> void:
-	var merc_id := int(controller.merc_for_peer(1))
-	hud.set_body(controller.active_body(1), warband.roster.name_of(merc_id), merc_id)
+	var player_id: int = controller.player_for_peer(1)
+	hud.set_body(controller.body_for_peer(1), warband.roster.name_of(player_id), player_id)
 
 # --- services --------------------------------------------------------------
 
 func _build_services() -> void:
-	stash_chest = _build_stash_chest()
-	recruiter_desk = _build_recruiter_desk()
 	quartermaster_desk = _build_quartermaster_desk()
 	vendor_orla = _build_vendor_counter("VendorOrla", VENDOR_ORLA_POINT,
 		Color(0.94, 0.80, 0.52), 0)
@@ -685,7 +596,7 @@ func _build_services() -> void:
 	# Behind every counter, a keeper: a face and a kit, not a service.
 	keepers = FolkScript.build(self, {
 		"vendor_orla": vendor_orla, "vendor_brann": vendor_brann,
-		"vendor_vey": vendor_vey, "recruiter": recruiter_desk,
+		"vendor_vey": vendor_vey,
 		"quartermaster": quartermaster_desk,
 	})
 
@@ -694,7 +605,7 @@ func _build_services() -> void:
 	quartermaster = QuartermasterScript.new()
 	quartermaster.name = "Quartermaster"
 	add_child(quartermaster)
-	quartermaster.configure(warband)
+	quartermaster.configure(self)
 	# One panel walks from keeper to keeper; the town owns the layer above the HUD
 	# so a stall opened by a standing body draws over both the square and the keys.
 	var vendor_layer := CanvasLayer.new()
@@ -704,7 +615,7 @@ func _build_services() -> void:
 	vendor_menu = VendorMenuScript.new()
 	vendor_menu.name = "VendorMenu"
 	vendor_layer.add_child(vendor_menu)
-	vendor_menu.configure(warband, 0)
+	vendor_menu.configure(self, 0)
 	# A trade is the one thing the keeper answers besides being walked up to. The
 	# panel is the same node for all three stalls, so the keeper is read off it at
 	# the moment the coin lands rather than bound when the board was built.
@@ -751,48 +662,11 @@ func _build_run_portal() -> Node3D:
 	return portal
 
 
-## The lectern and waygate have pages. Town equipment is selected in the hall.
-func _open_forge(mode: String) -> void:
+func _open_forge() -> void:
 	_hide_panels()
 	if forge_panel != null:
-		forge_panel.open(mode)
+		forge_panel.open()
 
-
-
-func _build_stash_chest() -> Node3D:
-	var chest := Node3D.new()
-	chest.name = "StashChest"
-	chest.position = STASH_POINT
-	add_child(chest)
-	Geo.box(chest, Vector3(1.5, 0.8, 0.95), Vector3(0.0, 0.4, 0.0), _wood)
-	Geo.box(chest, Vector3(1.62, 0.24, 1.02), Vector3(0.0, 0.9, 0.0), _wood)
-	for x in [-0.6, 0.6]:
-		Geo.box(chest, Vector3(0.12, 0.86, 1.04), Vector3(x, 0.45, 0.0), _iron)
-	Geo.box(chest, Vector3(0.22, 0.24, 0.1), Vector3(0.0, 0.62, 0.52), _iron)
-	Geo.bake_parts(chest)
-	chest.add_child(_label("STASH", Vector3(0.0, 1.45, 0.0), Color(0.95, 0.78, 0.48)))
-	return chest
-
-func _build_recruiter_desk() -> Node3D:
-	var desk := Node3D.new()
-	desk.name = "RecruiterDesk"
-	desk.position = RECRUITER_POINT
-	add_child(desk)
-	Geo.box(desk, Vector3(2.0, 0.12, 0.9), Vector3(0.0, 0.92, 0.0), _wood)
-	for x in [-0.82, 0.82]:
-		Geo.box(desk, Vector3(0.14, 0.86, 0.8), Vector3(x, 0.43, 0.0), _wood)
-	# The ledger and the purse: this is a place where names and gold are traded.
-	Geo.box(desk, Vector3(0.46, 0.06, 0.34), Vector3(-0.45, 1.01, 0.0),
-		Geo.material(Color(0.55, 0.52, 0.44), 0.0, 0.95))
-	Geo.box(desk, Vector3(0.2, 0.1, 0.2), Vector3(0.55, 1.03, 0.0), _iron)
-	Geo.bake_parts(desk)
-	var lamp := _lamp(desk, Vector3(0.0, 1.5, 0.0), Color(1.0, 0.72, 0.42), 1.1, 5.0)
-	lamp.name = "DeskLamp"
-	return desk
-
-## The keeper's counter: the band's medicine for gold - dressings and draughts
-## into the warband's own stock. The desk is the recruiter's twin, so the square
-## reads as one market.
 func _build_quartermaster_desk() -> Node3D:
 	var desk := Node3D.new()
 	desk.name = "QuartermasterDesk"
@@ -820,9 +694,7 @@ func _build_quartermaster_desk() -> Node3D:
 	lamp.name = "DeskLamp"
 	return desk
 
-## One of the three market stalls: the same trestle as the recruiter's and the
-## keeper's, dressed with the goods that stall actually trades in - Orla's hung
-## herbs and folded linen, Brann's rows of draughts, Vey's stack of dressings.
+## Each market trestle is dressed with the goods its keeper trades in.
 ## The keeper's name is over the *keeper* (`town_folk.gd`), not over the boards:
 ## a market is people, not labels. `seat` is the `PlayerState.VENDORS` index the
 ## counter opens.
@@ -908,17 +780,17 @@ func _build_ui() -> void:
 	hud.name = "WarbandHud"
 	layer.add_child(hud)
 	hud.configure(warband)
-	screen = ScreenScript.new()
-	screen.name = "WarbandScreen"
-	add_child(screen)
-	screen.configure(warband, warband.souls)
-	screen.possess_requested.connect(_on_possess_requested)
-	screen.release_requested.connect(_on_release_requested)
 	paperdoll = PaperdollScript.new()
 	paperdoll.name = "Paperdoll"
 	add_child(paperdoll)
-	paperdoll.configure(warband)
-	paperdoll.changed.connect(_on_paperdoll_changed)
+	paperdoll.configure(warband, controller)
+	paperdoll.inventory_request = _town_inventory_action
+
+func _town_inventory_action(verb: String, kind: String, key: String, expected: String) -> Dictionary:
+	var actor = controller.body_for_peer(1)
+	if not is_instance_valid(actor) or not actor.alive or actor.downed:
+		return {"ok":false, "message":"No living player."}
+	return GearDrop.personal_action(warband, controller.player_for_peer(1), verb, kind, key, expected)
 
 # --- the keepers' business -------------------------------------------------
 
@@ -928,42 +800,22 @@ func _build_ui() -> void:
 
 # --- interaction -----------------------------------------------------------
 
-## `TAB` quick-swaps the standing body's weapon set, exactly as the frontier does.
-## A town standing alone (its own preview scene) gets the same key the campaign
-## world binds, so the swap is never a world-only feature.
-func _swap_weapon_set() -> void:
-	if warband == null or controller == null:
-		return
-	var merc_id: int = controller.merc_for_peer(1)
-	if merc_id <= 0:
-		hud.set_status("No body to swap for.", 2.0)
-		return
-	var result: Dictionary = warband.swap_weapon_set(merc_id)
-	if bool(result.get("ok", false)):
-		controller.refresh_gear(merc_id)
-	hud.set_status(str(result.get("message", "")), 2.0)
-
-
 ## The one `G` handler: which service the standing body is next to.
-func _try_interact(offhand: bool = false) -> void:
-	var actor = controller.active_body(1)
+func _try_interact() -> void:
+	var actor = controller.body_for_peer(1)
 	if actor == null or not is_instance_valid(actor):
 		hud.set_status("No body to act with.", 2.0)
 		return
-	if interact_at(1, actor.global_position, offhand).is_empty():
+	if interact_at(1, actor.global_position).is_empty():
 		hud.set_status("Nothing to use here.", 1.5)
 
-## Resolve and use whichever service `point` is next to. Returns `"stash"`,
-## `"recruiter"`, `"quartermaster"`, `"vendor_orla"`, `"vendor_brann"`,
-## `"vendor_vey"`, an armory service, `"roguelite_portal"` or `""`, which is
-## what a single `G` handler and the regression both drive instead of guessing
-## at positions.
-func interact_at(peer_id: int, point: Vector3, offhand: bool = false) -> String:
+## Open the counter, armory exhibit or portal within reach of this point.
+func interact_at(peer_id: int, point: Vector3) -> String:
 	var actor = controller.body_for_peer(peer_id) if is_instance_valid(controller) else null
 	var service := service_at(point, actor)
 	if service.begins_with("armory_"):
 		if is_instance_valid(actor) and armory.service_at(actor.global_position, actor) == service:
-			armory.use(actor, service, offhand)
+			armory.use(actor, service)
 			return service
 		return ""
 	# A counter being used is the one moment a keeper has a body's attention, so
@@ -971,24 +823,6 @@ func interact_at(peer_id: int, point: Vector3, offhand: bool = false) -> String:
 	# greeting, the board is the service.
 	_speak_keeper(service, "greet")
 	match service:
-		"stash":
-			_hide_panels()
-			paperdoll.open(controller.merc_for_peer(peer_id))
-			hud.set_status("Choose a worn slot to see what fits it.", 2.5)
-		"recruiter":
-			# The board is the host's: an oath is a gold price on the host's purse
-			# and a body in the host's band, so a guest standing at the desk is
-			# told whose hire it is rather than shown a list it cannot buy from.
-			if peer_id != 1:
-				hud.set_status("The Gold Recruiter deals with the host.", 3.0)
-				return service
-			_hide_panels()
-			screen.open()
-			var hiring := "Hire from the recruiter board: every oath under the cap costs" \
-				+ " nothing, and every body walks out in the kit the board sold it -" \
-				+ " a level-one body, and that kit never changes."
-			screen.set_status(hiring)
-			hud.set_status(hiring, 5.0)
 		"quartermaster":
 			_hide_panels()
 			quartermaster.open()
@@ -1000,7 +834,7 @@ func interact_at(peer_id: int, point: Vector3, offhand: bool = false) -> String:
 		"vendor_vey":
 			_open_vendor(2)
 		"roguelite_portal":
-			_open_forge("portal")
+			_open_forge()
 
 	return service
 
@@ -1024,9 +858,53 @@ func _on_stall_traded() -> void:
 ## whatever was up and re-points the same board at that keeper's stock.
 func _open_vendor(index: int) -> void:
 	_hide_panels()
-	vendor_menu.configure(warband, index)
+	vendor_menu.configure(self, index)
 	vendor_menu.open()
 	hud.set_status("%s  ·  %s" % [vendor_menu.keeper_name(), vendor_menu.keeper_line()], 5.0)
+
+## The buyer never supplies a player id, price or quantity. Resolve the real
+## body and its counter again when the press reaches the host.
+func buy_medicine(service: String, item_id: String) -> Dictionary:
+	if warband.lent:
+		if not multiplayer.get_peers().has(1):
+			return {"ok": false, "message": "The host is not reachable."}
+		_request_medicine.rpc_id(1, service, item_id)
+		return {"ok": false, "pending": true, "message": "Waiting for the keeper."}
+	return _buy_at_counter(controller.local_peer_id, service, item_id)
+
+func _buy_at_counter(peer: int, service: String, item_id: String) -> Dictionary:
+	if host != null and host.roguelite != null and host.roguelite.is_running():
+		return {"ok": false, "message": "The town keepers are not available during a run."}
+	var actor = controller.body_for_peer(peer)
+	if warband.lent or not is_instance_valid(actor) or not actor.authoritative or not actor.alive or actor.downed \
+			or service_at(actor.global_position, actor) != service:
+		return {"ok": false, "message": "Stand beside the keeper in your living body."}
+	var seat := VENDOR_SERVICES.find(service)
+	if item_id in QuartermasterScript.STOCK and (service == "quartermaster" or (seat >= 0 and item_id in State.VENDORS[seat].stock)):
+		return warband.buy_gear(item_id)
+	return {"ok": false, "message": "That medicine is not on this counter."}
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_medicine(service: String, item_id: String) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if host == null or host.flow == null or host.flow.session == null or host.flow.session.role() != "host" \
+			or not host.flow.session.shared_warband or not host.flow.session._fielded.has(sender):
+		return
+	var result := _buy_at_counter(sender, service, item_id)
+	if result.ok:
+		host.flow.session._push_warband()
+	_medicine_receipt.rpc_id(sender, service, item_id, result.ok, result.message)
+
+@rpc("authority", "call_remote", "reliable")
+func _medicine_receipt(service: String, item_id: String, ok: bool, message: String) -> void:
+	if not warband.lent:
+		return
+	if service == "quartermaster" and quartermaster.is_open():
+		quartermaster.show_result(item_id, {"ok": ok, "message": message})
+	elif vendor_menu.is_open() and VENDOR_SERVICES[vendor_menu.vendor_index()] == service:
+		vendor_menu.show_result(item_id, {"ok": ok, "message": message})
+	else:
+		hud.set_status(message, 3.0)
 
 ## Whether a body is standing on the settlement's ground at all (the ring plus a
 ## stride): what decides whether the town's own prompt or the trail's is the one
@@ -1034,12 +912,12 @@ func _open_vendor(index: int) -> void:
 ## answers - "is it a town body" now, and "has it left for good" - asks with, so a
 ## body on the line cannot flicker between them.
 func in_square(actor, margin: float = 0.0) -> bool:
-	if actor == null or not is_instance_valid(actor):
-		return false
-	var local: Vector3 = actor.global_position - global_position
-	if absf(local.y) > 8.0:
-		return is_instance_valid(armory) and armory.contains(actor.global_position)
-	return metres_to_square(actor.global_position) <= maxf(0.0, margin)
+	return is_instance_valid(actor) and contains_point(actor.global_position, margin)
+
+func contains_point(point: Vector3, margin: float = 0.0) -> bool:
+	if absf(point.y - global_position.y) > 8.0:
+		return is_instance_valid(armory) and armory.contains(point)
+	return metres_to_square(point) <= maxf(0.0, margin)
 
 ## Both the market ring and the annex are town ground. Their footprints overlap
 ## at the open threshold; the road beyond the original north gate is unchanged.
@@ -1062,7 +940,7 @@ func close_panels() -> void:
 	_hide_panels()
 
 
-const COUNTERS := ["stash", "recruiter", "quartermaster", "vendor_orla", "vendor_brann", "vendor_vey", "roguelite_portal"]
+const COUNTERS := ["quartermaster", "vendor_orla", "vendor_brann", "vendor_vey", "roguelite_portal"]
 
 ## The nearest service whose ring holds `point`, or `""`.
 func service_at(point: Vector3, actor = null) -> String:
@@ -1087,10 +965,6 @@ func service_point(service: String) -> Vector3:
 	if service.begins_with("armory_") and is_instance_valid(armory):
 		return armory.service_point(service)
 	match service:
-		"stash":
-			return stash_chest.global_position
-		"recruiter":
-			return recruiter_desk.global_position
 		"quartermaster":
 			return quartermaster_desk.global_position
 		"vendor_orla":
@@ -1103,17 +977,6 @@ func service_point(service: String) -> Vector3:
 			return run_portal.global_position if run_portal != null else Vector3.ZERO
 	return Vector3.ZERO
 
-## A paperdoll change has to reach the body standing in the square, or the
-## mercenary keeps the old kit in the only place the player can see it.
-func _on_paperdoll_changed() -> void:
-	if paperdoll == null or paperdoll.selected_merc <= 0:
-		return
-	controller.refresh_gear(paperdoll.selected_merc)
-
-## The key line for the square: what the body is standing at, as the one prompt
-## under the crosshair. The town is where a player learns the two screens, so the
-## counter under his nose names the one he is at; the screens themselves are
-## taught by the keeper who tells him about them.
 ## The crosshair prompt for the counter the body stands at, or "".
 func prompt_line(actor, service := "") -> String:
 	if actor == null or not is_instance_valid(actor):
@@ -1123,10 +986,6 @@ func prompt_line(actor, service := "") -> String:
 	if service.begins_with("armory_"):
 		return armory.prompt_line(actor)
 	match service:
-		"stash":
-			return "G - shared stash"
-		"recruiter":
-			return "G - Gold recruiter"
 		"quartermaster":
 			return "G - quartermaster"
 		"vendor_orla":
@@ -1146,11 +1005,10 @@ func _update_prompt() -> void:
 	if _panel_open():
 		hud.set_prompt("")
 		return
-	hud.set_prompt(prompt_line(controller.active_body(1)))
+	var actor = controller.body_for_peer(controller.local_peer_id)
+	hud.set_prompt(prompt_line(actor))
 
 func _hide_panels() -> void:
-	if screen != null and screen.is_open():
-		screen.close()
 	if paperdoll != null and paperdoll.is_open():
 		paperdoll.close()
 	if quartermaster != null and quartermaster.is_open():
@@ -1161,20 +1019,8 @@ func _hide_panels() -> void:
 		forge_panel.close_panel()
 
 func _panel_open() -> bool:
-	return (screen != null and screen.is_open()) \
-		or (paperdoll != null and paperdoll.is_open()) \
+	return (paperdoll != null and paperdoll.is_open()) \
 		or (quartermaster != null and quartermaster.is_open()) \
 		or (vendor_menu != null and vendor_menu.is_open()) \
 		or (forge_panel != null and forge_panel.is_open())
 
-# --- seeding ---------------------------------------------------------------
-
-## A first-run warband, so the square is playable from its first minute. An
-## existing warband (from a save or the camp) is never touched. The world calls
-## this only when the campaign starts in the town; a camp start has already stood
-## its prisoners up. The body comes out of `seed_starting_band` carrying the pair
-## the campaign issues; additional equipment comes from the hall or the run.
-func seed_warband() -> void:
-	if not warband.roster.is_empty():
-		return
-	warband.seed_starting_band()

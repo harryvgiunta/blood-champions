@@ -10,6 +10,7 @@ signal ink_contact(at: Vector3, normal: Vector3, radius: float, continues: bool,
 		resume: Vector3, outgoing: Vector3)
 
 const StaffInk = preload("res://scripts/staff_ink.gd")
+const Shield = preload("res://scripts/shield.gd")
 const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const Palette = preload("res://scripts/vfx/vfx_palette.gd")
 const EnemyAbilityVfx = preload("res://scripts/vfx/enemy_ability_vfx.gd")
@@ -311,7 +312,11 @@ func _handle_hit(hit: Dictionary) -> Leg:
 		and not collider.has_method("is_shield") and not collider.has_method("receive_training_hit") \
 		and not collider.has_method("receive_relic_hit")
 	var leg := Leg.STOP
-	if authoritative_damage and unit and not _victims.has(collider.get_instance_id()):
+	var defender := Shield.intercept(collider, velocity, source_id, shooter, hit.position) if authoritative_damage else null
+	if defender != null:
+		_victims[defender.get_instance_id()] = true # The blast can still reach other bodies.
+		enemy_hit = false
+	elif authoritative_damage and unit and not _victims.has(collider.get_instance_id()):
 		var incoming := velocity
 		var amount := damage
 		var id := collider.get_instance_id()
@@ -321,7 +326,7 @@ func _handle_hit(hit: Dictionary) -> Leg:
 		elif pierce > 0:
 			pierce -= 1
 			leg = Leg.PIERCE
-		if leg != Leg.STOP or blast_radius <= 0.0:
+		if leg != Leg.STOP or blast_radius <= 0.0 or collider.has_method("block_ranged"):
 			_apply_direct(collider, hit.position, incoming, amount)
 		else:
 			_victims.erase(id) # This body belongs to the area, not a point hit.
@@ -377,10 +382,10 @@ func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amou
 		unit.note_impact(ImpactRules.projectile_force(direction, ImpactRules.SPELL_STRENGTH))
 	var before: Variant = unit.get("health")
 	var defense := 0
-	if unit.has_method("receive_melee"):
+	if unit.has_method("receive_melee") and not unit.has_method("block_ranged"):
 		defense = int(unit.receive_melee(amount, source_id, attacker_position, false))
 	else:
-		unit.take_damage(amount, source_id, false)
+		Shield.damage_ranged(unit, amount, source_id, false, incoming)
 	if defense != 0 or not is_instance_valid(unit):
 		return
 	var paid := amount if before == null else float(before) - float(unit.get("health"))

@@ -28,7 +28,7 @@ func grant(id: String, count := 1) -> void:
 
 func equip(id: String) -> void:
 	var result: Dictionary = director.admin_give_weapon(run.peer_id, id)
-	check(bool(result.ok) and run.active_weapon_id() == id, "equipped " + id)
+	check(bool(result.ok) and run.weapon_id == id, "equipped " + id)
 
 func ticks_to(phase: String) -> int:
 	var ticks := 0
@@ -60,32 +60,41 @@ func attack(id: String, kind: String) -> Vector3:
 	var damage := float(missile.damage) if is_instance_valid(missile) else 0.0
 	return Vector3(charge, ticks_to("READY"), damage)
 
-## Ordinary buttons still swing a staff. Price the swings through the equipped
-## host body, before any compact.
-func staff_inputs() -> void:
-	# The test stepped onto the island without rendering a camera frame.
+## Price the actual projectile and the full cast clock of the equipped staff.
+func staff_sample(id: String) -> Vector3:
+	equip(id)
 	game.controller.camera_rig.follow(body, true)
-	for id in ["staff_fire", "staff_bone"]:
-		equip(id)
-		var damage := 12.0 if id == "staff_fire" else 30.0
-		for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			var press := InputEventMouseButton.new()
-			press.button_index = button
-			press.pressed = true
-			game.controller._mouse_press(press)
-			var state: Dictionary = body.combat._swing_state("right")
-			var variant := str(state.get("variant", ""))
-			var expected := ["diagonal_left", "diagonal_right"]
-			if button != MOUSE_BUTTON_LEFT:
-				expected = ["stab"] if button == MOUSE_BUTTON_WHEEL_UP else ["overhead"]
-			check(body.rig.has_melee("right") and variant in expected,
-				"%s: mouse input %d commits its swing" % [id, button])
-			near(float(state.damage), damage, "%s %s hit" % [id, variant])
-			near(ticks_to("READY"), 120, "%s %s: 120 ticks, formerly 180" % [id, variant])
+	var starter := Rules.primary_starter(body.rig)
+	var press := InputEventMouseButton.new()
+	press.pressed = true
+	for button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		press.button_index = button
+		game.controller._mouse_press(press)
+		check(not body.ability.active and not body.rig.is_melee(), "staff wheel input does not commit a cut or cast")
+	var missiles: Array = game.abilities.missiles()
+	press.button_index = MOUSE_BUTTON_LEFT
+	game.controller._mouse_press(press)
+	press.pressed = false
+	game.controller._mouse_release(press)
+	check(body.ability.active and body.ability.active_id == starter, id + ": basic attack starts its spell")
+	var ticks := 0
+	while body.ability.active and ticks < 800:
+		body.rig.advance_animation(STEP)
+		body.ability.advance(STEP)
+		body.combat.advance(STEP)
+		ticks += 1
+	check(ticks > 0 and ticks < 800, id + ": cast recovers")
+	var shots: Array = game.abilities.missiles()
+	var shot = shots.back() if not shots.is_empty() else null
+	var launched := is_instance_valid(shot) and not missiles.has(shot)
+	check(launched and shot.performance_id == starter and shot.shooter == body,
+		id + ": the starter released its paid projectile")
+	return Vector3(ticks, 0, float(shot.damage) if launched else 0.0)
 
 
 func hand_sample() -> Dictionary:
-	return {"staff swing": attack("staff_fire", "swing"), "axe swing": attack("hatchet_makeshift", "swing"),
+	return {"ember cast": staff_sample("staff_fire"), "bone cast": staff_sample("staff_bone"),
+		"axe swing": attack("hatchet_makeshift", "swing"),
 		"throw": attack("dagger_throwing", "throw"), "bow": attack("bow_twig", "draw"),
 		"crossbow": attack("xbow_auto", "draw")}
 
@@ -115,6 +124,7 @@ func floor_sample() -> Vector2:
 	return Vector2(director._mobs.size(), director._mobs[0].max_health)
 
 func health_and_economy() -> void:
+	equip("hatchet_makeshift")  # Keep the weapon profile constant when comparing outgoing multipliers.
 	var pool := float(body.max_health)
 	var walk := float(body.roguelite_move_scale())
 	var hit := paid_hit()
@@ -136,8 +146,10 @@ func health_and_economy() -> void:
 	grant("copper_lungs")
 	near(body.roguelite_move_scale(), walk, "copper and lining movement deltas compose")
 	near(paid_hit(), hit * 1.85, "copper still charges for an incoming blow")
+	var cut_before := attack("hatchet_makeshift", "swing")
 	grant("hollow_crown")
-	near(body.rig.ability_extra_slots, 1, "crown adds a live hotbar key")
+	var cut_after := attack("hatchet_makeshift", "swing")
+	check(cut_after.x < cut_before.x, "Hollow Crown quickens the equipped axe's actual attack")
 	near(body.max_health, pool * 1.05, "crown charges HP independently of lining")
 	check(body.health <= body.max_health, "smaller crown pool clamps current HP")
 	var floor_before := floor_sample()
@@ -233,20 +245,21 @@ func execute() -> void:
 		run = director.players[1]
 		body = run.body
 		var pool := float(body.max_health)
+		body.ability.roll_sample = func(): return 1.0  # Keep optional replacements out of weapon baselines.
 		if first == "glass_springs":
 			await purse_burst(state)
-			staff_inputs()
+		else:
+			check(run.ability_level("barrage") == 0, "the new run does not inherit the previous run's Barrage rank")
 		# Get beyond the staff soft cap's linear region before buying a trade.
+		equip("bow_twig")
 		grant("heavy_caliber", 3)
 		grant("broadhead", 3)
 		var base := hand_sample()
 		var cast := float(run.spell_plan(100.0).damage)
-		var cooldown := float(body.ability.cooldown_seconds(Rules.by_id("shield_bash")))
 		grant(first)
 		var fast: bool = first == "glass_springs"
 		compare_hands(base, 1.5 if fast else 0.5, 0.5 if fast else 1.5)
 		near(run.spell_plan(100.0).damage, cast * (0.5 if fast else 1.5), "whole staff damage trade beyond the soft cap")
-		near(body.ability.cooldown_seconds(Rules.by_id("shield_bash")), cooldown, "ordinary tempo does not change skill cooldowns")
 		if fast:
 			grant("misers_tithe")
 			var gold := int(director.gold())
@@ -258,17 +271,20 @@ func execute() -> void:
 			warband.spend_gold(int(director.gold()) - 5)
 			paid_hit()
 			near(director.gold(), 0, "tithe takes the last five, never refuses or overdraws")
+			equip("bow_twig")
+			check(director.admin_give_ability(run.peer_id, "barrage").ok and run.ability_level("barrage") == 1,
+				"the first run owns Barrage before returning to town")
 		else:
 			grant("glass_springs")
 			compare_hands(base, 0.75, 0.75)
 			near(run.spell_plan(100.0).damage, cast * 0.75, "opposing staff damage is multiplicative")
 			health_and_economy()
+			equip("bow_twig")
 			grant("quick_draw")
 			grant("magical_nock")
-			equip("bow_twig")
 			check(body.rig.bow_draw_scale > 1 and body.rig.bow_no_nock, "bow-only stats are live before unbind")
 		director._close_run()
-		check(body.roguelite == null and body.rig.ability_extra_slots == 0, "unbind removes run hooks and keys")
+		check(body.roguelite == null and not body.roguelite_hold_downed, "unbind removes the run's combat and downed hooks")
 		near(body.max_health, pool, "unbind restores the campaign pool")
 		near(body.rig.run_rate_scale, 1, "unbind clears swing/draw rate")
 		near(body.rig.run_compact_rate, 1, "unbind clears release rate")

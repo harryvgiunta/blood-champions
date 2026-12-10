@@ -6,14 +6,9 @@ extends Node
 ## One gesture, no window and no channel. The press resolves what is under the
 ## crosshair and in the body's own reach through `target_at`, and `take_now` books
 ## it: a corpse gives its whole list, and a drop gives itself and every piece
-## piled beside it (a kill's spoils are one pile). Nothing is dressed onto the body
-## that searched - a take is a take, and `K` is the armorer's verb
-## (`world_scene._try_loot`: the piece snaps into the hand it belongs in).
+## piled beside it. Every physical piece goes to the collecting player's pack.
 ##
-## Below, in the delve, the same verb empties the container into the delve's own
-## inventory rather than the town's pool; `loot_vacuum` reads where it is by the
-## body's feet, so this node books nothing itself. Every piece goes through the
-## vacuum's one booking path, so a press cannot pay twice.
+## Every piece goes through the vacuum's authoritative booking path.
 ##
 ## A guest owns no booking: the host's world spawns the kills and books them, so a
 ## guest's click resolves the target here and sends the take as an intent. The host
@@ -28,8 +23,6 @@ const PILE_RADIUS := 2.0
 const DEFAULT_REACH := 2.6
 ## How long the finished line stays up.
 const SUMMARY_SECONDS := 3.5
-## The local peer, the one the world's own loot keys take for.
-const LOCAL_PEER := 1
 
 const KIND_CORPSE := "corpse"
 const KIND_DROP := "drop"
@@ -47,8 +40,7 @@ var _reach := DEFAULT_REACH
 var _summary := ""
 
 
-## Adopt the world's loot plumbing. Every part is optional: a world without a
-## controller still loots, it just has no peer to name.
+## Standalone callers without a controller must pass an explicit collecting peer.
 func setup(world_ref) -> void:
 	world = world_ref
 	if world == null or not is_instance_valid(world):
@@ -93,14 +85,13 @@ func target_at(actor, point: Vector3, aim_target: Variant = null, origin: Varian
 	# the click crouched and worked the ground instead of swinging, which is the
 	# report "I cannot attack any more".
 	var body_at: Vector3 = (actor as Node3D).global_position
-	var peer_id := _local_peer()
 	# A directly sighted piece wins before proximity guesses about the pile.
 	# A live combat target still owns the click; the segment ends at world cover.
 	if origin is Vector3:
 		var aimed: WarbandPickup
 		var depth := INF
 		for drop in world.pickups:
-			if not is_instance_valid(drop) or drop.collected or drop.blocked_for(peer_id) \
+			if not is_instance_valid(drop) or drop.collected \
 					or body_at.distance_to(drop.global_position) > _reach:
 				continue
 			var hit: float = drop.aim_depth(origin, point)
@@ -123,8 +114,7 @@ func target_at(actor, point: Vector3, aim_target: Variant = null, origin: Varian
 
 ## Take everything `target` names, at once. A corpse gives its whole list; a drop
 ## gives itself and every open drop within `PILE_RADIUS` of it, so one click
-## gathers a kill's spoils. Nothing is booked onto the body that took it: the pool
-## is the armorer, and `K` is the verb that dresses a piece.
+## gathers a kill's spoils, up to the collector's reach.
 ##
 ## Answers what came up, in booking order; empty when there was nothing to take.
 func take_now(actor, target: Dictionary, peer_id: int = 0) -> Array[String]:
@@ -135,6 +125,8 @@ func take_now(actor, target: Dictionary, peer_id: int = 0) -> Array[String]:
 		return ids
 	if peer_id <= 0:
 		peer_id = _local_peer()
+	if peer_id <= 0 or (is_instance_valid(_controller) and _controller.body_for_peer(peer_id) != actor):
+		return ids
 	var anchor := Vector3.ZERO
 	var kind := str(target.get("kind", ""))
 	if kind == KIND_CORPSE:
@@ -142,24 +134,28 @@ func take_now(actor, target: Dictionary, peer_id: int = 0) -> Array[String]:
 		if not _loot.has_corpse(corpse_id):
 			return ids
 		anchor = _loot.corpse_position(corpse_id)
-		var taken: Dictionary = _loot.take_all_from_corpse(corpse_id, peer_id, false)
+		if actor.global_position.distance_to(anchor) > _reach:
+			return ids
+		var taken: Dictionary = _loot.take_all_from_corpse(corpse_id, peer_id)
 		for entry in taken.get("ids", []):
 			ids.append(str(entry))
 	elif kind == KIND_DROP and target.get("pickup") != null and is_instance_valid(target.get("pickup")):
 		var first: WarbandPickup = target.pickup
-		if first.collected or first.blocked_for(peer_id):
+		if first.collected:
 			return ids
 		anchor = first.global_position
+		if actor.global_position.distance_to(anchor) > _reach:
+			return ids
 	else:
 		return ids
-	for pickup in _loot.pickups():
-		if not is_instance_valid(pickup) or pickup.collected or pickup.blocked_for(peer_id):
+	for pickup in _loot.pickups().duplicate():
+		if not is_instance_valid(pickup) or pickup.collected:
 			continue
-		if pickup.global_position.distance_to(anchor) > PILE_RADIUS:
+		if pickup.global_position.distance_to(anchor) > PILE_RADIUS or actor.global_position.distance_to(pickup.global_position) > _reach:
 			continue
-		var result: Dictionary = _loot.quick_loot(pickup, peer_id, false)
+		var result: Dictionary = _loot.quick_loot(pickup, peer_id)
 		if bool(result.get("ok", false)):
-			ids.append(str(result.get("item_id", "")))
+			ids.append(str(result.summary_id))
 	if ids.is_empty():
 		return ids
 	if peer_id == _local_peer():
@@ -188,18 +184,14 @@ func _aims_at_a_living_body(target: Variant) -> bool:
 	return node.get("alive") == true
 
 
-## The nearest open drop to `point` inside the reach, or null. A drop locked
-## against this peer by its own dropper is not offered.
+## The nearest loose piece in the player's reach.
 func nearest_drop(actor, point: Vector3) -> WarbandPickup:
 	if not can_work(actor):
 		return null
 	var best: WarbandPickup = null
 	var best_distance := maxf(_reach, 0.0)
-	var peer_id := _local_peer()
 	for pickup in world.pickups:
 		if not is_instance_valid(pickup) or pickup.collected:
-			continue
-		if pickup.blocked_for(peer_id):
 			continue
 		if actor.global_position.distance_to(pickup.global_position) > _reach:
 			continue
@@ -222,15 +214,9 @@ static func can_work(actor) -> bool:
 	return true
 
 
-## The peer this machine's own press belongs to. The host is 1; a guest is its
-## ENet id, and a local take named after the wrong soul would dress the wrong
-## body even if the booking itself were right.
+## The host is peer 1; guest pickup ownership follows its ENet id.
 func _local_peer() -> int:
-	if _controller != null and is_instance_valid(_controller):
-		var raw: Variant = _controller.get("local_peer_id")
-		if typeof(raw) == TYPE_INT and int(raw) > 0:
-			return int(raw)
-	return LOCAL_PEER
+	return int(_controller.local_peer_id) if is_instance_valid(_controller) else 0
 
 
 func _is_client() -> bool:

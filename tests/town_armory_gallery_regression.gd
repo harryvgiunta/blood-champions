@@ -35,24 +35,24 @@ func _run() -> void:
 	state.reset(false)
 	warband.save_path = "user://gallery_warband_test.json"
 	warband.reset_state()
-	warband.seed_starting_band()
-	var second: int = warband.add_mercenary("The visitor", {"main": "bow_long"})
 	town = Town.new()
 	root.add_child(town)
 	await physics_frame
 	room = town.armory
 	space = town.get_world_3d().direct_space_state
-	actor = town.controller.active_body(1)
+	actor = town.controller.body_for_peer(1)
 	check(room != null and is_instance_valid(actor), "the shipped town fields a body and a gallery")
 	if room == null or actor == null:
 		_finish()
 		return
-	check(town.controller.activate(2, second).ok, "second soul takes its own mercenary")
-	other = town.controller.active_body(2)
-	ids = State.ITEMS.keys()
-	for id in Registry.all_ids():
-		if not ids.has(id): ids.append(id)
-	ids.sort()
+	var second: int = warband.enlist_player("The visitor", [town.controller.player_for_peer(1)])
+	other = town.controller.spawn_player(2, second, town.spawn_posts()[1], true)
+	check(other != null and other != actor, "the visitor has an independent character")
+	ids = Registry.all_ids().filter(func(id): return State.ITEMS.get(id, {}).get("slot") == "main")
+	ids.append_array(["shield_wood", "shield_buckler", "shield_kite", "shield_tower"])
+	for id: String in State.ITEMS:
+		if id not in ids:
+			check(not room.service_point("armory_item:" + id).is_finite(), "no town stand for field gear: " + id)
 	var entrance: Vector3 = room.threshold_point()
 	var outward: Vector3 = room.global_basis.z.normalized()
 	var approach := entrance + outward * 12.0
@@ -77,7 +77,7 @@ func _run() -> void:
 		return
 	await process_frame
 	await process_frame
-	check(room.contains(town.camera.global_position) and town.controller.active_body(1) == actor, "the ridden shoulder and body both came through the door")
+	check(room.contains(town.camera.global_position) and town.controller.body_for_peer(1) == actor, "the local shoulder and body both came through the door")
 	# Give the normal approach streamer a draw per item. Do not furnish the
 	# hall explicitly before measuring what the visitor actually gets.
 	for frame in ids.size() + 2:
@@ -183,13 +183,12 @@ func _independent_walks(approach: Vector3) -> void:
 	await process_frame
 	await process_frame
 	check(not room.contains(actor.global_position) and not room.contains(town.camera.global_position) and _sees_front(room.threshold_point()), "the same shoulder sees the hall from outside again")
-	check(town.controller.active_body(2) == other and other.global_position.distance_to(held) < .3, "one visitor leaving never moves or unseats the other")
+	check(town.controller.body_for_peer(2) == other and other.global_position.distance_to(held) < .3, "one visitor leaving never moves the other")
 	var floor_hit := _ray(held + Vector3.UP * .4, held - Vector3.UP * .5)
 	check(not floor_hit.is_empty() and absf(floor_hit.position.y - room.global_position.y) < .10, "the other visitor is still on the hall floor")
-	town.controller._release_peer(2, "disconnected")
-	await physics_frame
-	await physics_frame
-	check(room.contains(other.global_position) and other.global_position.distance_to(held) < .3, "releasing the second seat leaves its body where it stood")
+	town.controller.remove_player(2)
+	await process_frame
+	check(town.controller.body_for_peer(2) == null and not is_instance_valid(other), "disconnect removes the guest and leaves no AI replacement")
 
 
 func _sees_front(door: Vector3) -> bool:
@@ -223,7 +222,7 @@ func _stride(walker: WarbandBody, destination: Vector3) -> bool:
 		if feet.distance_to(previous) > .24 or absf(feet.y - destination.y) > .2: break
 		var ground := _ray(feet + Vector3.UP * .15, feet - Vector3.UP * .2)
 		if ground.is_empty() or ground.normal.y < .85: break
-		if walker == actor and (town.controller.active_body(1) != actor or town.camera.global_position.distance_to(feet) > 8): break
+		if walker == actor and (town.controller.body_for_peer(1) != actor or town.camera.global_position.distance_to(feet) > 8): break
 		previous = feet
 	walker.accept_network_input(Vector2.ZERO, false)
 	await physics_frame

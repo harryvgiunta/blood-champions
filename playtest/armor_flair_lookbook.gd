@@ -1,6 +1,6 @@
 extends SceneTree
-## The warband in one kit: eight mercenaries wearing the same five pieces, each
-## with the livery, device, finish and trophies `WarbandFlair` derives from his id.
+## Eight player appearances wear the same armour to compare their livery,
+## devices, finishes and trophies.
 ##
 ##     godot --path . --script res://playtest/armor_flair_lookbook.gd
 ##     godot --path . --script res://playtest/armor_flair_lookbook.gd -- --set plate
@@ -17,6 +17,7 @@ const Archer = preload("res://scripts/archer.gd")
 const Looks = preload("res://scripts/warband/warband_looks.gd")
 const Flair = preload("res://scripts/warband/warband_flair.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
+const State = preload("res://scripts/player_state.gd")
 const SETS := ["makeshift", "leather", "mail", "plate", "cloth"]
 const SPACING := 0.95
 const COUNT := 8
@@ -88,19 +89,17 @@ func _shoot_set(set_name: String) -> void:
 	var pieces := {}
 	for slot in ArmorData.SLOTS:
 		pieces[slot] = set_index
+	var kit := State.build_loadout("dagger_ironwood", "", pieces)
 	for index in COUNT:
-		var merc_id := index + 1
+		var player_id := index + 1
 		var rig = Archer.new()
-		rig.appearance = Looks.profile_for(merc_id)
+		rig.player_hands = true
+		rig.appearance = Looks.profile_for(player_id)
 		if _plain:
 			rig.appearance = rig.appearance.duplicate()
 			rig.appearance.erase("flair")
 		_world.add_child(rig)
-		rig.apply_loadout({
-			"main": "", "off": "", "weapon": "none", "bow": 0, "sword": 0,
-			"staff": -1, "dagger": 1, "armor": pieces,
-			"shield": false, "off_weapon": {}, "focus": {},
-		})
+		rig.apply_loadout(kit)
 		rig.position = Vector3((index - (COUNT - 1) * 0.5) * SPACING, 0.0, 0.0)
 		_rigs.append(rig)
 	for frame in 12:
@@ -118,7 +117,7 @@ func _shoot_set(set_name: String) -> void:
 			if bool(row["visible"]):
 				hung.append("%s:%s" % [row["anchor"], row["kind"]])
 		print("FLAIR %s %d field=%s charge=%s design=%s motif=%s hem=%s thread=%s finish=%s surcoat=%s trophies=%s"
-			% [set_name, int(rig.appearance["merc_id"]), flair["field"], flair["charge"],
+			% [set_name, int(rig.appearance["player_id"]), flair["field"], flair["charge"],
 				Flair.DESIGNS[int(flair["design"])], Flair.MOTIFS[int(flair["motif"])],
 				Flair.HEMS[int(flair["hem"])], flair["thread"],
 				Flair.FINISHES[int(flair["finish"])]["name"], str(flair["surcoat"]), ", ".join(hung)])
