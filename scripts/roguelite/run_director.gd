@@ -187,6 +187,8 @@ const FACTIONS := {
 		# a wave still reads as the wood's bodies with a caster in it.
 		{"kind": "caster", "species": "hollow_warden", "cost": 4.5,
 			"weight": 3, "min_level": 5},
+		{"kind": "flying", "species": "screech_bat", "cost": 2.5,
+			"weight": 3, "min_level": 3},
 		{"kind": "flying", "species": "cursed_grimoire", "cost": 3.5,
 			"weight": 2, "min_level": 2},
 		{"kind": "ocular", "species": "ocular_spider", "cost": 6.0,
@@ -206,8 +208,7 @@ const FACTIONS := {
 		{"kind": "ocular", "species": "ocular_spider", "cost": 9.0,
 			"weight": 1, "min_level": 7, "egg_sac": true, "can_elite": false},
 	],
-	# The pit fields its own: a wave of blood clones, never a watcher. Each
-	# biome's table is its faction and nothing borrowed from another island.
+	# The pit fields only its own blood clones, never the open islands' flyers.
 	# A clone costs a ranger's worth and then some - fourteen, so a base budget of
 	# 26 buys two - because a real kit, a dodge and a guard are worth more than a
 	# warden's club. At seven the first pit a gate can hand a party (level two,
@@ -996,16 +997,24 @@ func _roll_wave(at_level: int, biome: String, budget: float, extra: int,
 	for spec in rolled:
 		if spec.kind == "flying" and not spec.get("boss", false):
 			flying_left -= 1
-	for row: Dictionary in FACTIONS[faction]:
-		if flying_left <= 0:
-			break
-		if row.kind != "flying" or at_level < int(row.get("min_level", 0)):
-			continue
-		var cost := float(row.cost)
-		while flying_left > 0 and budget >= cost:
+	# Share the allotment across eligible species instead of filling it with
+	# only the first flyer in the faction's table.
+	while flying_left > 0:
+		var added_flying := false
+		for row: Dictionary in FACTIONS[faction]:
+			if flying_left <= 0:
+				break
+			if row.kind != "flying" or at_level < int(row.get("min_level", 0)):
+				continue
+			var cost := float(row.cost)
+			if budget < cost:
+				continue
 			rolled.append(row.duplicate(true))
 			budget -= cost
 			flying_left -= 1
+			added_flying = true
+		if not added_flying:
+			break
 	while budget > 0.0:
 		var spec := _draw_spec(false, at_level, biome, dice, rites, false)
 		if spec.is_empty():

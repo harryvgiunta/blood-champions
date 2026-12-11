@@ -36,6 +36,9 @@ const TRACKS := {
 	"combat_02": "res://assets/audio/music/combat_02.ogg",
 	"combat_03": "res://assets/audio/music/combat_03.ogg",
 	"liquid_blade": "res://assets/audio/music/liquid_blade.ogg",
+	"iron_and_mist": "res://assets/audio/music/iron_and_mist.ogg",
+	"medieval_jungle": "res://assets/audio/music/medieval_jungle.ogg",
+	"iron_and_shimmer": "res://assets/audio/music/iron_and_shimmer.ogg",
 }
 ## After a random opener, songs follow playlist order across floors and at song end.
 const CHILL_ROTATION: Array[String] = [MAIN_TRACK, "liquid_blade"]
@@ -43,6 +46,9 @@ const COMBAT_ROTATION: Array[String] = [
 	"combat_01",
 	"combat_02",
 	"combat_03",
+	"iron_and_mist",
+	"medieval_jungle",
+	"iron_and_shimmer",
 ]
 const FADE_SECONDS := 1.2
 ## Crossfade into the next song over the last few seconds of this one.

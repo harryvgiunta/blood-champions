@@ -90,6 +90,9 @@ Full-length tracks, encoded as 48 kHz stereo Vorbis and normalized to `-16 LUFS`
 | `combat_01` | `assets/audio/music/combat_01.ogg` (~2 min 58 s) | Basic fights: *Sleek Fighting Groove (Drums & Bass Mix)* |
 | `combat_02` | `assets/audio/music/combat_02.ogg` (~2 min 52 s) | Basic fights: *Nightstep Roller* |
 | `combat_03` | `assets/audio/music/combat_03.ogg` (~3 min 01 s) | Basic fights: *Iron Meridian* |
+| `iron_and_mist` | `assets/audio/music/iron_and_mist.ogg` (~2 min 52 s) | Basic fights: *Iron & Mist* |
+| `medieval_jungle` | `assets/audio/music/medieval_jungle.ogg` (~2 min 56 s) | Basic fights: *C#m Medieval Jungle* |
+| `iron_and_shimmer` | `assets/audio/music/iron_and_shimmer.ogg` (~2 min 58 s) | Basic fights: *Iron & Shimmer (No Wobble Bass)* |
 | `boss` | `assets/audio/music/boss_theme.ogg` (~3 min 00 s) | Active faction boss floors (levels 10 and 20) until the boss falls |
 
 The title and Hearthstead share the chill playlist with level-end relief, markets

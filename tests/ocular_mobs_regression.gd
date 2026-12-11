@@ -212,6 +212,12 @@ func _stare() -> void:
 	mob.targets.append(covered)
 	_box(Vector3(-1.8, 1.5, -3), Vector3(1.2, 3, 0.25))
 	await physics_frame
+	if not _start(mob, "stare"): return
+	_ticks(mob, 44)
+	check(is_equal_approx(hero.afflictions.petrify_left, 1.25)
+		and is_equal_approx(hero.combat.stagger_time, 1.25),
+		"the default stare applies only a brief control lock to the real player")
+	_reset(mob, Vector3(0, 0.02, -6))
 	mob.stare_seconds = -5.0
 	if not _start(mob, "stare"): return
 	_ticks(mob, 38)

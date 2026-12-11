@@ -387,9 +387,9 @@ The special litter can temporarily exceed the ordinary nest's live cap.
 
 ### Flying threats
 
-Normal Forest combat fields cursed grimoires from level 2; Cave combat fields
-screech bats. Their regular flying allotment grows with the global level: one
-per three levels, rounded up, paid from the existing encounter budget after the
+Normal Forest combat fields cursed grimoires from level 2 and screech bats from
+level 3; Cave combat fields screech bats. Both species share the regular flying
+allotment: one per three global levels, rounded up, paid from the existing encounter budget after the
 boss and required elites. Flying elites fill an allotment slot; a flying boss
 does not replace its escorts. A reduced budget can shorten the group. The rest
 of the roster stays grounded. Markets, shops and Blood Pit detours do not add
@@ -452,7 +452,7 @@ shockwave occurs on the actual landing, not a timer.
   armor, and the ground it crosses retains burning vitreous patches.
 - **Petrifying Stare:** the lids peel back and the pupil constricts before a
   wide flash. Looking toward the spider within its cone and clear line of sight
-  causes **1–3 seconds** of paralysis. Turn away or get behind cover to avoid it.
+  causes **1.25 seconds** of paralysis by default. Turn away or get behind cover to avoid it.
 - **Leap:** a visible landing warning precedes the jump; move out before impact.
 - **Impaling Skewer:** it rears and drives the front needle legs down into the
   announced strike. Range, elevation, cover and the player's defense still matter.

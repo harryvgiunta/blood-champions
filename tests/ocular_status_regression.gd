@@ -67,7 +67,7 @@ func run() -> void:
 	host.health = host.max_health
 	host.take_damage(20.0, 96, false, false)
 	check(is_equal_approx(host.max_health - host.health, protected), "armor protection returns when the vitreous film expires")
-	for seconds in [1.0, 3.0]:
+	for seconds in [1.0, 1.25, 3.0]:
 		host.clear_hostile_status()
 		host.apply_hostile_status("petrify", seconds, 0.0, 96)
 		var at: Vector3 = host.global_position
@@ -77,10 +77,10 @@ func run() -> void:
 			host.step(0.05, [])
 		check(Vector2(host.position.x - at.x, host.position.z - at.z).length() < 0.01
 			and not host.jump_requested and host.combat.stagger_time > 0.0,
-			"petrification blocks movement and jumps for the requested %.0f seconds" % seconds)
+			"petrification blocks movement and jumps for the requested %.2f seconds" % seconds)
 		host.step(0.1, [])
 		check(host.afflictions.petrify_left <= 0.0 and host.combat.stagger_time <= 0.0,
-			"the %.0f-second stare releases the player's actions" % seconds)
+			"the %.2f-second stare releases the player's actions" % seconds)
 		host.update_input(Vector2.RIGHT, true)
 		host.step(0.1, [])
 		check(host.velocity.x > 0.0, "movement resumes after the stare without another reset")

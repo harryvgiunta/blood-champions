@@ -94,6 +94,11 @@ var aim_snapshot_tick := -1
 var _exposure_tick := -1
 var health := MAX_HEALTH
 var max_health := MAX_HEALTH
+@export var one_health_grace_seconds := WarbandContracts.ONE_HEALTH_GRACE_SECONDS
+@export var one_health_grace_cooldown_seconds := WarbandContracts.ONE_HEALTH_GRACE_COOLDOWN_SECONDS
+var _one_health_grace_left := 0.0
+## Belongs to this player across healing, revives and island transitions.
+var _one_health_grace_cooldown_left := 0.0
 var _hit_serial := 0
 var _hit_feedback: Node
 var weapon_blood := 0.0
@@ -460,6 +465,7 @@ func revive() -> void:
 	reset_stance()
 	health = max_health
 	_regen_elapsed = 0.0
+	_one_health_grace_left = 0.0
 	weapon_blood = 0.0
 	stamina = max_stamina
 	ward_seconds = 0.0
@@ -596,6 +602,7 @@ func enter_downed(source_id: int = -1) -> void:
 	if downed or not alive:
 		return
 	health = 0.0
+	_one_health_grace_left = 0.0
 	_reset_flight()
 	downed = true
 	health_state = WarbandContracts.HealthState.DOWNED
@@ -704,6 +711,7 @@ func crawl_step(point: Vector3, speed: float, delta: float) -> void:
 func _die(source_id: int, severed := Vector3.ZERO, damage := 0.0) -> void:
 	HitFeedback.stop(self)
 	health = 0.0
+	_one_health_grace_left = 0.0
 	_reset_flight()
 	alive = false
 	downed = false
@@ -1350,6 +1358,9 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 	_head_shot = Vector3.ZERO
 	var strike := weapon_class if not weapon_class.is_empty() else _strike_class
 	_strike_class = ""
+	# Consume this contact's notes, but no health, ward, proc or healing channel.
+	if _one_health_grace_left > 0.0:
+		return
 	if downed:
 		# A body the arena is holding waits out the wave as a spectator: the run
 		# wakes it when the island is cleared, so a finisher on the dirt has
@@ -1390,6 +1401,10 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 	var outcome: Dictionary = DownedRules.resolve(health, max_health, applied)
 	var before := health
 	health = maxf(0.0, float(outcome.health))
+	if before > 1.0 and health > 0.0 and health <= 1.0 \
+			and _one_health_grace_cooldown_left <= 0.0 and one_health_grace_seconds > 0.0:
+		_one_health_grace_left = one_health_grace_seconds
+		_one_health_grace_cooldown_left = one_health_grace_cooldown_seconds
 	HitFeedback.paid(self, before, health, rig)
 	DamageNumbers.spawn(self, get_aim_position(), applied, is_local, headshot, "DOWN" if health <= 0.0 else "")
 	BloodFx.wound(self,rig,get_aim_position(),applied,headshot,health <= 0,1.0)
@@ -1554,6 +1569,14 @@ func step(delta: float, actors: Array, simulation_tick: int = 0) -> void:
 func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 	if not authoritative and not predicting:
 		return
+	# The host advances both clocks even while this player is downed or dead.
+	if authoritative:
+		if _one_health_grace_left > 0.0:
+			_one_health_grace_left = maxf(0.0, _one_health_grace_left - delta)
+			if is_zero_approx(_one_health_grace_left): _one_health_grace_left = 0.0
+		if _one_health_grace_cooldown_left > 0.0:
+			_one_health_grace_cooldown_left = maxf(0.0, _one_health_grace_cooldown_left - delta)
+			if is_zero_approx(_one_health_grace_cooldown_left): _one_health_grace_cooldown_left = 0.0
 	if not alive:
 		return
 	afflictions.advance(self, delta)

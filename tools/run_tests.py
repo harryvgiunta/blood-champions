@@ -77,6 +77,7 @@ WARBAND_TESTS = [
     "warband_traction_regression",
     "downed_revive_regression",
     "downed_bleedout_regression",
+    "one_health_grace_regression",
     "personal_loot_regression",
     "corpse_loot_regression",
     "warband_ui_regression",

@@ -52,6 +52,9 @@ MUSIC = {
     "combat_02.ogg": "Nightstep Roller.mp3",
     "combat_03.ogg": "Iron Meridian(1).mp3",
     "liquid_blade.ogg": "Liquid Blade.mp3",
+    "iron_and_mist.ogg": "Iron & Mist.mp3",
+    "medieval_jungle.ogg": "C#m Medieval Jungle.mp3",
+    "iron_and_shimmer.ogg": "Iron & Shimmer (No Wobble Bass).mp3",
 }
 
 # Sources that are cut into several one-shots. `windows` are (start, end) in

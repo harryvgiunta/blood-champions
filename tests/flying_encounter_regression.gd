@@ -40,17 +40,22 @@ func pools() -> void:
 			dice.seed = 417 + sample
 			rites.seed = 883 + sample
 			check(wave == director._roll_wave(level, biome, 10.0, 0, dice, rites), "preview and commit choose the same seeded boss")
-		for level in [1, 2, 11]:
+		for level in [1, 2, 3, 4, 11]:
 			dice.seed = 1099 + sample
 			rites.seed = 773 + sample
 			var biome := "caves" if level == 11 else "wilderness"
 			for spec in director._roll_wave(level, biome, 20.0, 0, dice, rites):
 				if spec.kind == "flying":
-					check(level != 1, "opening tutorial floor does not roll grimoires")
-					check(spec.species == ("screech_bat" if biome == "caves" else "cursed_grimoire"), "flying species belongs to its biome")
+					check(level != 1, "opening tutorial floor does not roll flyers")
+					check(spec.species in (["screech_bat"] if biome == "caves" else ["cursed_grimoire", "screech_bat"]), "flying species belongs to its biome")
+					check(spec.species != "screech_bat" or level >= 3, "bats wait until the third floor")
 					seen["normal_" + str(spec.species)] = true
+					if biome == "wilderness" and not spec.get("elite", false):
+						seen["forest_%d_%s" % [level, spec.species]] = true
 	for key in ["hollow_warden", "gargoyle", "cursed_grimoire", "screech_bat", "normal_cursed_grimoire", "normal_screech_bat"]:
 		check(seen.has(key), "reachable encounter: " + key)
+	for key in ["forest_3_screech_bat", "forest_4_screech_bat", "forest_4_cursed_grimoire"]:
+		check(seen.has(key), "early regular flyer is reachable without an elite roll: " + key)
 	director.free()
 
 func flyer_count(specs: Array[Dictionary]) -> int:
@@ -84,7 +89,8 @@ func progression() -> void:
 			for spec in wave:
 				spent += float(spec.cost)
 				if spec.kind == "flying":
-					check(spec.species == ("cursed_grimoire" if biome == "wilderness" else "screech_bat"), "progression keeps the biome's flying species")
+					check(spec.species in (["screech_bat"] if biome == "caves" else ["cursed_grimoire", "screech_bat"]), "progression keeps the biome's flying species")
+					check(spec.species != "screech_bat" or level >= 3, "progression respects the bat introduction floor")
 					if spec.get("elite", false): saw_flying_elite = true
 			check(spent - float(wave.back().cost) < budget, "flyers spend the existing budget rather than adding an unpaid wave")
 			dice.seed = 1201 + sample
