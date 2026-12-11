@@ -74,7 +74,7 @@ var _tick := 0
 var _query := PhysicsRayQueryParameters3D.new()
 var _last_step_frame := -1
 var _attack_held := false
-enum RightButton { UP, GUARD, OFFHAND, CAST }
+enum RightButton { UP, GUARD, OFFHAND, CAST, VOLLEY }
 var _right_button := RightButton.UP
 ## Reliable button edges start/stop intent; only the host reads combat readiness.
 ## Snapshot latency cannot create extra requests or delay the next attack.
@@ -508,30 +508,37 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 		return false
 	var combat = actor.combat
 	match action:
-		"attack_down", "off_attack_down", "cast_down":
+		"attack_down", "off_attack_down", "cast_down", "volley_down":
 			if actor.downed or typeof(value) != TYPE_DICTIONARY or typeof(value.get("aim")) != TYPE_VECTOR3 \
 					or typeof(value.get("variant")) != TYPE_STRING or not _aim(actor, value.aim, origin):
 				return false
 			var hand := "right" if action == "attack_down" else "left"
 			if action == "off_attack_down" and actor.rig.weapon != "dual": return false
 			if action == "cast_down" and not actor.rig.staff_active: return false
-			var mode := "staff" if action == "cast_down" else ("bow" if actor.rig.weapon == "bow" else "melee")
+			if action == "volley_down" and actor.rig.weapon != "bow": return false
+			var mode := "volley" if action == "volley_down" else ("staff" if action == "cast_down" else ("bow" if actor.rig.weapon == "bow" else "melee"))
 			if mode == "melee" and (actor.rig.weapon not in ["sword", "dagger", "dual"] \
 					or not actor.rig.accepts_melee_variant(hand, value.variant)):
 				return false
 			var holds := _held_offhands if hand == "left" else _held_attacks
 			if holds.has(actor): return true
 			var held := HeldAttack.new()
-			held.mode = "repeater" if actor.rig.is_automatic() else mode
+			held.mode = "repeater" if mode == "bow" and actor.rig.is_automatic() else mode
 			held.variant = value.variant
 			if not _held_attacks.has(actor) and not _held_offhands.has(actor):
 				var cancel := _end_attacks.bind(actor)
 				actor.rig.loadout_changed.connect(cancel)
 				actor.tree_exiting.connect(cancel)
 			holds[actor] = held
+			# A bow has one string even when both buttons are down. RMB takes the
+			# current unpaid draw; LMB's latch can resume when the volley ends.
+			if mode == "volley" and actor.rig.phase in ["DRAWING", "HOLDING"]:
+				var run = actor.roguelite
+				if not is_instance_valid(run) or not run.extra_attacks.active:
+					actor.combat.stop_for_action()
 			_step_attack(actor, true, hand)
 			return true
-		"attack_up", "off_attack_up", "cast_up":
+		"attack_up", "off_attack_up", "cast_up", "volley_up":
 			# Always clear the latch, even when the last aim sample is invalid.
 			# A valid sample can retarget an early bow release but is not its gate.
 			if typeof(value) == TYPE_VECTOR3: _aim(actor, value, origin)
@@ -653,6 +660,8 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			if notch == 0:
 				return false
 			if not actor.has_method("stack_nock"):
+				return false
+			if _held_offhands.has(actor) and _held_offhands[actor].mode == "volley":
 				return false
 			actor.stack_nock(notch)
 			return true
@@ -855,6 +864,11 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_RIGHT:
 			_throw_held = false
 			if _right_button != RightButton.UP: return
+			if weapon == "bow":
+				_right_button = RightButton.VOLLEY
+				_act("volley_down", {"aim": sample.point, "variant": ""}, sample.origin)
+				if actor.combat.quiver_empty(): draw_refused.emit(local_peer_id)
+				return
 			if actor.rig.staff_active:
 				_right_button = RightButton.CAST
 				_act("cast_down", {"aim": sample.point, "variant": ""}, sample.origin)
@@ -891,6 +905,8 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 func _step_attack(actor: Actor, first_press := false, hand := "right") -> bool:
 	var holds := _held_offhands if hand == "left" else _held_attacks
 	if not holds.has(actor): return false
+	if hand == "right" and actor.rig.weapon == "bow" and _held_offhands.has(actor) \
+			and _held_offhands[actor].mode == "volley": return false
 	if not actor.alive or actor.downed or (actor.frame_driven and actor.input_age > 0.65):
 		_end_attack(actor, false, hand)
 		return false
@@ -904,11 +920,11 @@ func _step_attack(actor: Actor, first_press := false, hand := "right") -> bool:
 	arm_lag(actor, actor.view_tick if actor != active_actor else -1)
 	actor.update_combat_cover_side()
 	match held.mode:
-		"bow", "repeater":
+		"bow", "repeater", "volley":
 			if rig.phase == "HOLDING" and not rig.charge_frozen:
 				actor.combat.release_draw()
 				return true
-			if actor.combat.can_draw() and actor.combat.begin_draw():
+			if actor.combat.begin_draw(3 if held.mode == "volley" else 1, held.mode == "volley"):
 				if held.mode == "repeater": rig.set_repeater_held(true)
 				return true
 		"staff":
@@ -937,15 +953,16 @@ func _end_attack(actor: Actor, release := false, hand := "right") -> void:
 	if actor == active_actor:
 		if hand == "left": _right_button = RightButton.UP
 		else: _attack_held = false
-	if held.mode not in ["bow", "repeater"]: return
+	if held.mode not in ["bow", "repeater", "volley"]: return
+	if held.mode == "repeater": actor.rig.set_repeater_held(false)
+	if hand == "right" and _held_offhands.has(actor) and _held_offhands[actor].mode == "volley": return
 	var run = actor.roguelite
 	var bonus: bool = is_instance_valid(run) and run.extra_attacks.active
-	if held.mode == "repeater": actor.rig.set_repeater_held(false)
 	actor.update_combat_cover_side()
 	if not bonus and actor.rig.phase in ["DRAWING", "HOLDING"]:
 		# Ordinary bows/windlasses can release their current partial draw.
 		# A repeater still cancels an incomplete feed on button-up.
-		if release and held.mode == "bow": actor.combat.release_draw()
+		if release and held.mode in ["bow", "volley"]: actor.combat.release_draw()
 		else: actor.combat.stop_for_action()
 
 ## Menus, drafts and lost focus cannot leave a trigger running behind the UI.
@@ -978,6 +995,10 @@ func _mouse_release(event: InputEventMouseButton) -> void:
 	elif event.button_index == MOUSE_BUTTON_RIGHT:
 		var released := _right_button
 		_right_button = RightButton.UP
+		if released == RightButton.VOLLEY:
+			var sample := aim_sample()
+			_act("volley_up", sample.point, sample.origin)
+			return
 		if released in [RightButton.OFFHAND, RightButton.CAST]:
 			var sample := aim_sample()
 			_act("cast_up" if released == RightButton.CAST else "off_attack_up", sample.point, sample.origin)

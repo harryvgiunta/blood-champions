@@ -1085,6 +1085,10 @@ func _kill(ctx: Dictionary) -> void:
 		return
 	target.set_meta(&"run_kill_booked", true)
 	kills += 1
+	if not is_downed():
+		var refund: float = engine.stat("stamina_on_kill")
+		if refund > 0.0:
+			body.stamina = minf(float(body.max_stamina), float(body.stamina) + refund)
 	# A kill is the trigger the temporary rows read: Ring Of Fury and Adrenaline
 	# Amulet both start their window here.
 	_damage_window = KILL_WINDOW

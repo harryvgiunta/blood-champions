@@ -230,15 +230,25 @@ func check_categories(rng: RandomNumberGenerator) -> void:
 		"sticky_throw": ["weapons", "damage"],
 		"wide_burst": ["weapons"],
 		"braced_guard": ["weapons", "health", "stamina"],
+		"stamina_on_kill": ["stamina"],
+		"efficient_attacks": ["stamina"],
+		"efficient_abilities": ["stamina"],
 	}
 	for id in memberships:
 		check(Mods.chest_surfaces_of(id) == memberships[id],
 			"%s: expected beneficial categories %s, got %s" % [id, memberships[id], Mods.chest_surfaces_of(id)])
 	var tags := ["staff", "projectile", "attack_proc", "spell_radius", "any"]
+	var stamina_cards := ["stamina_on_kill", "efficient_attacks", "efficient_abilities"]
+	var stamina_deal := Mods.deal(rng, Mods.promise("stamina", Mods.RARITY_COMMON), 3, [], tags)
+	for id in stamina_cards:
+		check(stamina_deal.has(id), "Common Stamina rewards include " + id)
+	check(Mods.keeps_promise(Mods.promise("stamina", Mods.RARITY_COMMON)),
+		"Universal stamina upgrades fill a Common Stamina promise")
 	for tier in Mods.STANDARD_TIERS:
+		if tier == Mods.RARITY_COMMON: continue
 		check(Mods.shelf("stamina", tier, tags).is_empty()
 			and not Mods.keeps_promise(Mods.promise("stamina", tier)),
-			"Player spells or movement masqueraded as stamina at %s" % tier)
+			"Other tiers cannot substitute spell power or movement for stamina savings at %s" % tier)
 	for surface in ["", "unknown", "ability", "key", "gear"]:
 		check(Mods.deal(rng, Mods.promise(surface, Mods.RARITY_COMMON), 3, [], tags).is_empty(),
 			"Invalid/non-mod promise %s leaked mod cards" % surface)

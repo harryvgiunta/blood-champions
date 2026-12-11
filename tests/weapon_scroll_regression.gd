@@ -176,11 +176,13 @@ func bows(in_run: bool) -> void:
 			if not in_run and extras == 3 and fraction == 1.0: await capture("bow-four-nocked")
 			var draw: float = body.rig.draw_amount
 			var speed: float = body.rig.BOW_DATA[body.rig.bow_index].speed * lerpf(0.45, 1.0, draw)
+			var stamina: float = body.stamina
 			var damage: float = Combat.damage_for(body.rig.bow_index, draw,
 				body.rig.ranged_scale(), body.rig.flat_bonus("flat_ranged")) * (1.0 - 0.1 * extras)
 			if in_run: damage *= float(player.active_profile().damage_mult)
 			button(MOUSE_BUTTON_LEFT, false)
 			check(world.projectiles.size() == extras + 1, "one real projectile per nocked shaft")
+			check(is_equal_approx(body.stamina, stamina - 12.0 * (extras + 1)), "wheel volley pays once for every explicit nock")
 			var average := Vector3.ZERO
 			var previous := Vector3.ZERO
 			for arrow in world.projectiles:

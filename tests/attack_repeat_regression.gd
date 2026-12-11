@@ -226,6 +226,9 @@ func reset(weapon: String, skill: String, basic := false, haste := false) -> voi
 		if body.rig.staff_active:
 			check(run.engine.add_mod("spell_cast", 2), "staff haste includes two Spell Cast stacks")
 		run.apply_stats()
+	# These cases isolate cadence/recursion; exhaustion has its own regression.
+	body.max_stamina = 100000.0
+	body.stamina = body.max_stamina
 	for victim in [target, other]:
 		victim.revive()
 		Body.HitFeedback.stop(victim)

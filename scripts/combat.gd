@@ -17,6 +17,11 @@ const Geo = preload("res://scripts/geo.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
+const Stamina = preload("res://scripts/stamina.gd")
+const BOW_STAMINA := 12.0
+const DAGGER_STAMINA := 8.0
+const ONE_HAND_STAMINA := 14.0
+const TWO_HAND_STAMINA := 24.0
 ## Bow damage at full draw, in catalog `index` order: the three forged bows and
 ## the arena's two crossbows. The scout bow is priced for a rapid hand - almost
 ## a recurve's shaft (35) on a nock clock (`Archer.BOW_DATA`'s
@@ -109,6 +114,16 @@ var ammo_gate: Callable = Callable()
 var weapon_attack: Callable
 ## The admitted staff action also owns the kind of any earned repeat.
 var staff_melee := false
+var _basic_bow_draw := false
+
+func _melee_stamina(hand: String = "right") -> float:
+	if hand == "right" and (rig.staff_active or rig.swings_two_handed()):
+		return TWO_HAND_STAMINA
+	var kind: String = rig.off_weapon_kind if hand == "left" else rig.main_hand_kind
+	return DAGGER_STAMINA if kind == "dagger" else ONE_HAND_STAMINA
+
+func _pay_attack(base_cost: float) -> bool:
+	return not weapon_attack.is_valid() or (_human_ready() and Stamina.spend(actor, base_cost))
 
 func _human_ready() -> bool:
 	return not weapon_attack.is_valid() or (actor.get("authoritative") == true \
@@ -369,11 +384,17 @@ func can_draw() -> bool:
 func quiver_empty() -> bool:
 	return ammo_gate.is_valid() and not bool(ammo_gate.call())
 
-func begin_draw() -> bool:
-	if not _human_ready() or not can_draw() or not _accept_cover_draw():
+func begin_draw(arrows: int = 1, basic_only: bool = false) -> bool:
+	if not _human_ready() or not can_draw():
+		return false
+	if weapon_attack.is_valid() and not Stamina.can_pay(actor, BOW_STAMINA * arrows):
+		return false
+	if not _accept_cover_draw():
 		return false
 	stop_block()
 	rig.begin_draw()
+	_basic_bow_draw = basic_only
+	if arrows > 1: rig.stack_nock(arrows - 1)
 	update_aim()
 	return true
 
@@ -384,7 +405,7 @@ func can_throw() -> bool:
 		and stagger_time <= 0.0 and melee_progress >= 1.0-0.000001
 
 func begin_throw() -> bool:
-	if not can_throw() or not _accept_cover_draw():
+	if not _human_ready() or not can_throw() or not _accept_cover_draw():
 		return false
 	stop_block()
 	if not rig.begin_throw():
@@ -413,6 +434,15 @@ func release_throw() -> void:
 		_try_cover_release(0.0)
 		return
 	update_aim()
+	_release_thrown()
+
+func _release_thrown() -> void:
+	if weapon_attack.is_valid() and (not _human_ready() or stagger_time > 0.0):
+		rig.cancel_draw()
+		return
+	if not _pay_attack(_melee_stamina()):
+		rig.cancel_draw()
+		return
 	rig.release_throw()
 
 ## A guard is a stance of the arm, not of the feet: it goes up standing, walking,
@@ -630,11 +660,12 @@ func release_draw() -> void:
 
 func _release_archer() -> void:
 	if weapon_attack.is_valid():
-		if not _human_ready() or quiver_empty() or stagger_time > 0.0:
+		if not _human_ready() or quiver_empty() or stagger_time > 0.0 \
+				or not _pay_attack(BOW_STAMINA * rig.nock_arrows()):
 			rig.cancel_draw()
 			return
 		var seconds: float = (rig.release_seconds() + rig.recover_seconds()) / maxf(rig.run_compact_rate * rig.extra_attack_rate, 0.01)
-		if weapon_attack.call(seconds, clampf(rig.draw_amount, 0.0, 1.0)):
+		if not _basic_bow_draw and weapon_attack.call(seconds, clampf(rig.draw_amount, 0.0, 1.0)):
 			return
 	if launch_origin.is_finite() and launch_direction.length_squared() > 0.5:
 		rig.release_string(launch_origin,launch_direction)
@@ -643,6 +674,7 @@ func _release_archer() -> void:
 
 func _on_loadout_changed() -> void:
 	staff_melee = false
+	_basic_bow_draw = false
 	_clear_shortsword_guide()
 	stop_block()
 	if _cover_attack:
@@ -670,6 +702,7 @@ func stop_for_action(keep_swings: bool = false) -> void:
 	_release_pending = false
 	_shaft_grace = 0.0
 	_pending_throw = false
+	_basic_bow_draw = false
 	# `keep_swings` is for the cancellations the feet cause: a jump that turns
 	# into a roll, or a roll committed mid-cut, takes the body's footing and
 	# nothing else. The blade already swinging keeps its clock and its contact.
@@ -723,7 +756,7 @@ func stop_for_airborne() -> void:
 		return
 	update_aim()
 	if pending_throw:
-		rig.release_throw()
+		_release_thrown()
 	else:
 		_release_archer()
 
@@ -757,7 +790,7 @@ func _try_cover_release(delta: float) -> void:
 			return
 		_release_pending = false
 		_pending_throw = false
-		rig.release_throw()
+		_release_thrown()
 		return
 	if not _cover_shaft_clear():
 		# A fresh exposure still has its lean/bow pose blending. Give the
@@ -823,6 +856,8 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 		return false
 	var other_active: bool = rig.is_melee()
 	if other_active and rig.weapon != "dual":
+		return false
+	if not _pay_attack(_melee_stamina(key)):
 		return false
 	if other_active:
 		# Overlapping dual swing: the other hand keeps its clock and contacts.

@@ -98,6 +98,9 @@ WARBAND_TESTS = [
     "attack_proc_regression",
     "attack_catalog_regression",
     "attack_repeat_regression",
+    "attack_stamina_regression",
+    "ability_stamina_regression",
+    "stamina_skills_regression",
     "attack_classification_regression",
     "held_attack_regression",
     "weapon_scroll_regression",
@@ -187,6 +190,7 @@ WARBAND_TESTS = [
 ## Deterministic attack/receipt coverage without running the campaign suite.
 ATTACK_TESTS = [
     "attack_catalog_regression", "attack_repeat_regression", "attack_proc_regression",
+    "attack_stamina_regression", "ability_stamina_regression", "stamina_skills_regression",
     "attack_classification_regression", "weapon_reward_filter_regression",
     "held_attack_regression", "ability_upgrades_regression", "warband_abilities_regression",
     "staff_bolt_flight_regression", "fortune_strikes_regression", "proc_travel_regression",

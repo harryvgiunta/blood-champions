@@ -3,6 +3,7 @@ extends RefCounted
 signal burst(at: Vector3, normal: Vector3, radius: float)
 const Rules = preload("res://scripts/ability_rules.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
+const Stamina = preload("res://scripts/stamina.gd")
 const ID := "ember_edge"
 var left := 0.0
 var _shape := SphereShape3D.new()
@@ -59,12 +60,13 @@ func on_hit(actor, hand: String, damage: float, event: int) -> void:
 			or hand != "right" or event != Traits.Hit.MELEE or damage <= 0.0:
 		return
 	var rank := rank_for(actor)
-	if rank <= 0:
+	var definition := Rules.by_id(ID)
+	if rank <= 0 or not Stamina.can_pay(actor, float(definition.stamina_cost), true):
 		return
 	var sample: float = actor.ability.roll_sample.call() if actor.ability.roll_sample.is_valid() \
 		else actor.ability.proc_rng.randf()
-	if sample < Rules.proc_chance(ID, rank):
-		_set_left(actor, float(Rules.by_id(ID).effect.seconds))
+	if sample < Rules.proc_chance(ID, rank) and Stamina.spend(actor, float(definition.stamina_cost), true):
+		_set_left(actor, float(definition.effect.seconds))
 
 func contact_damage(actor, hand: String, event: int) -> float:
 	if left <= 0.0 or not actor.authoritative or not actor.alive or actor.downed \

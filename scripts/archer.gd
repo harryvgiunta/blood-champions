@@ -2861,40 +2861,32 @@ func stack_nock(delta: int) -> int:
 	return nock_arrows()
 
 
-## The extras the string hand is holding, drawn. They follow the hand bone every
-## pose, so a stack rides the draw exactly as the nocked arrow does.
+## Extra shafts share the real arrow's nock frame, not the string-hand bone's
+## differently oriented axes. Each bow caches only the extras it has used.
 func _apply_nock_stack() -> void:
-	if _nock_props.is_empty():
-		_build_nock_props()
-	for index in _nock_props.size():
-		var shown := index < nock_stack
-		_nock_props[index].visible = shown and weapon == "bow" and not is_consuming()
-		if not shown:
-			continue
-		# A gentle fan in the hand itself: the outer shafts sit a finger's width
-		# off the middle one and tip away from it, so the stack reads as a bundle
-		# rather than one thick arrow.
-		var spread := float(index + 1) / float(MAX_NOCK_STACK)
-		var side := 1.0 if index % 2 == 0 else -1.0
-		_nock_props[index].position = Vector3(side * 0.022 * spread, -0.004 * spread, 0.0)
-		_nock_props[index].rotation = Vector3(side * 0.06 * spread, side * 0.05 * spread, 0.0)
-
-
-func _build_nock_props() -> void:
-	if not is_instance_valid(string_hand):
-		return
-	var shaft := Geo.material(Color("8c6a45"))
-	var head := Geo.material(Color("9aa0a0"),0.4,0.4)
-	var fletch := Geo.material(Color("cfc4a8"))
-	for index in MAX_NOCK_STACK:
-		var prop := Node3D.new()
-		prop.name = "StackedArrow%d" % index
+	for prop in _nock_props:
 		prop.visible = false
-		string_hand.add_child(prop)
-		Geo.beam(prop,Vector3(0,0,0.06),Vector3(0,0,-0.52),0.006,shaft)
-		Geo.box(prop,Vector3(0.018,0.008,0.05),Vector3(0,0,-0.56),head)
-		Geo.box(prop,Vector3(0.004,0.030,0.09),Vector3(0,0,0.02),fletch)
-		_nock_props.append(prop)
+	if nock_stack == 0 or weapon != "bow" or is_consuming():
+		return
+	var rest: Node3D = active_bow.nock
+	if not _nock_props.is_empty() and _nock_props[0].get_parent() != rest:
+		_nock_props.clear()
+	for index in nock_stack:
+		if index >= _nock_props.size():
+			var prop_name := "StackedArrow%d" % index
+			var extra := rest.get_node_or_null(prop_name) as Node3D
+			if extra == null:
+				# Duplicate nodes only; the immutable arrow/bolt mesh stays shared.
+				extra = active_bow.nocked_arrow.duplicate(0) as Node3D
+				extra.name = prop_name
+				rest.add_child(extra)
+			_nock_props.append(extra)
+		var prop := _nock_props[index]
+		var side := 1.0 if index % 2 == 0 else -1.0
+		var offset := float(index / 2 + 1)
+		prop.position = Vector3(side * 0.018 * offset, 0.0, 0.0)
+		prop.rotation = Vector3(0.0, side * deg_to_rad(NOCK_FAN_DEGREES) * offset, 0.0)
+		prop.visible = true
 
 
 func _clear_nock_stack() -> void:

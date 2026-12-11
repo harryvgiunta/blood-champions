@@ -175,7 +175,8 @@ func _case(def: Dictionary, item: String) -> void:
 	var expected := int(def.effect.get("shots", 1))
 	var damage := Rules.damage_for(def, actor.rig) * float(actor.roguelite.active_profile().damage_mult)
 	await _pass(def, item, expected, false)
-	check(is_equal_approx(actor.max_stamina, actor.stamina), "an attack proc spends no second stamina price")
+	check(is_equal_approx(actor.max_stamina - actor.stamina, 12.0 + float(def.stamina_cost)),
+		"one bow attack pays its arrow and authored technique once, not per cue")
 	var launches := 0
 	var ends := 0
 	for entry in host.events:

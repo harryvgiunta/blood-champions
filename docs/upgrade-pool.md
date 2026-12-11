@@ -21,6 +21,23 @@ Secondary proc damage does not trigger another on-hit heal, but its kills still
 pay Heal on Kill. These are separate items from Grim Harvest and Leech Shot:
 their gib bonus and one-second cooldown do not apply to the new items.
 
+## Stamina skills
+
+| Card | Grade / stack cap | What one stack buys |
+| --- | --- | --- |
+| Stamina on Kill | Common / 10 | Restores 2 stamina for each enemy kill credited to you. |
+| Efficient Attacks | Common / 5 | Weapon attacks use 10% less stamina. |
+| Efficient Abilities | Common / 5 | Spells and triggered abilities use 10% less stamina. |
+
+All three work with every weapon class, appear in **Stamina** rewards and ordinary
+shops, and live under Upgrades. Copies stack linearly: Stamina on Kill restores
+**2 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 18 / 20** stamina at ranks 1–10. Each cost
+reduction allows five stacks and caps at **50%**. Spell costs use Efficient
+Abilities, not Efficient Attacks.
+Stamina on Kill pays only the credited killer, once per enemy, including kills
+from secondary effects. It cannot overfill maximum stamina or pay while dead or
+downed. Loose copies can be dropped; their bonuses last only for the run.
+
 ## Movement and fortune
 
 | Card | Grade / stack cap | What one stack buys |
@@ -236,11 +253,16 @@ starter lessons. The combined ability index distinguishes those two kinds.
 
 The run reads the main weapon's class and family and the fitted offhand when dealing a reward. A main-hand swing or shot can turn into a learned weapon technique. Staves qualify for two-handed melee and spell upgrades: left click swings, right click casts, and either wheel direction overheads. Right-click casts guarantee the selected spell starter, or base Fireball with Ember Edge selected; physical swings roll spell starters instead. Both can add learned spell layers. An offhand weapon deals its own hits. Learned shield techniques instead roll on successful shield blocks. See [the run guide](run.md#abilities) for ranks and triggers.
 
-**Ember Edge** (`ember_edge`) is a selectable **starter ability exclusive to the Ember Staff**, not a Damage Mod or weld. The Bone Staff retains its own starter lessons and cannot use Ember Edge. Each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**; success refreshes the window, never stacks duration. Subsequent melee hits add **18 fire damage at rank 1**, increased by rank power and both melee and spell damage bonuses. Chance and duration stay fixed at every rank. Misses, ranged hits and secondary damage cannot activate it. Its fire is immediate contact damage, not a victim damage-over-time effect; right click remains Fireball.
+**Ember Edge** (`ember_edge`) is a selectable **starter ability exclusive to the Ember Staff**, not a Damage Mod or weld. The Bone Staff retains its own starter lessons and cannot use Ember Edge. Each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**; each successful activation or refresh costs **18 base stamina**, reduced by Efficient Abilities. An unaffordable roll cannot activate or refresh the effect. Success refreshes the window, never stacks duration. Subsequent melee hits add **18 fire damage at rank 1**, increased by rank power and both melee and spell damage bonuses. Chance and duration stay fixed at every rank. Misses, ranged hits and secondary damage cannot activate it. Its fire is immediate contact damage, not a victim damage-over-time effect; right click remains Fireball.
 
-Automatic skills have no separate stamina price. A shield still pays its normal block cost.
-Enemy actions retain their authored stamina costs. Generic skill power does not
-increase ordinary arrows.
+Weapon attacks pay their base stamina cost when committed. A triggered ability
+then pays its authored stamina cost separately; every additional layer pays its
+own cost once, not again for each cue. If a proc is unaffordable, it is skipped
+without cancelling the already-paid basic attack. Manual staff spells pay only
+their authored ability cost, never a second generic attack cost. Efficient
+Attacks and Efficient Abilities reduce their respective costs by up to 50%.
+A shield still pays its normal block cost. Enemy actions retain their authored
+stamina costs. Generic skill power does not increase ordinary arrows.
 `tools/skill_curve_probe.gd` exercises one real activation of each sampled
 skill with neutral, mid-run and deep-build gear. Its per-target numbers exclude
 extra blast victims, missed shots and proc chains.
@@ -357,7 +379,7 @@ chests use Common, Epic and Legendary. The boss-only Key chest is Legendary.
 | Weapons | upgrades for a particular weapon class or family | upgrade cards |
 | Damage | outgoing damage, conditional power, splashes and bursts | upgrade cards |
 | Health | maximum HP, healing, lifesteal, regeneration, mitigation, dodge and block | upgrade cards |
-| Stamina | actual stamina savings or refunds; no implemented rows currently qualify | no current promises |
+| Stamina | stamina on kill and reduced attack or ability costs | upgrade cards |
 | Speed | movement, jumps, rolls, steps and slides | upgrade cards |
 | Luck | reward chances, chests, shops, gold and lucky follow-up hits | upgrade cards |
 | Critical | improved critical chance, multipliers and bursts | upgrade cards |
@@ -374,8 +396,8 @@ none: it never fills an empty slot with another category or tier.
 Real benefits may overlap: Damage Slide belongs to Damage and Speed; a staff's
 spell-power upgrade belongs to Weapons and Damage. Drawbacks do not qualify:
 Heavy Robes is not Speed, Anti Crit is not Critical, and Glass Cannon is not
-Health. Projectile drop means gravity, not loot luck. Automatic player spells
-do not spend stamina, so spell power, recasts and blast size are not Stamina.
+Health. Projectile drop means gravity, not loot luck. Spell power, recasts and
+blast size do not save or restore stamina, so they are not Stamina upgrades.
 
 **Speed** is the only shelf whose whole content is a verb rather than a stat:
 `move_mult` is the walk, `roll_distance` / `roll_speed` / `roll_charges` / `roll_regen`

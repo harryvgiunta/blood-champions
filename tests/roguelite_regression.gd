@@ -37,6 +37,7 @@ const CloneAi = preload("res://scripts/clone_ai.gd")
 const DodgeStep = preload("res://scripts/dodge_step.gd")
 const DodgeRoll = preload("res://scripts/dodge_roll.gd")
 const RunningSlide = preload("res://scripts/running_slide.gd")
+const Stamina = preload("res://scripts/stamina.gd")
 
 const SparringBody = preload("res://scripts/warband/warband_body.gd")
 
@@ -534,7 +535,7 @@ func _check_ladder() -> void:
 	check(Mods.deal(promise_rng, luck_legendary, 3, spent_shelf, bow_tags).is_empty(),
 		"a depleted luck shelf does not borrow other legendary rewards")
 	check(not Mods.keeps_promise(Mods.promise(Mods.CHEST_STAMINA, Mods.RARITY_LEGENDARY), [kept_hand]),
-		"movement and free automatic attack procs cannot fill a stamina promise")
+		"movement and attack procs cannot replace stamina savings in a legendary promise")
 	# The tier a gate rolls is the ladder's, and luck leans it: the same six points
 	# of Streamer Loot that bend a roll bend a promise.
 	var luck_rng := RandomNumberGenerator.new()
@@ -1123,6 +1124,8 @@ func _check_ability_in_hand() -> void:
 	# Exercise the real rig channel, not a test rig that returns the answer.
 	body.rig.trinket_stats["spell_damage"] = 1.0
 	var def := AbilityRules.by_id("fireball")
+	var saved_stamina: float = body.stamina
+	body.stamina = body.max_stamina
 	var before: float = body.stamina
 	var old_missiles: Array = game.abilities.missiles()
 	var cast := bool(body.combat.begin_staff())
@@ -1130,7 +1133,8 @@ func _check_ability_in_hand() -> void:
 	if cast:
 		check(body.rig.is_ability() and body.rig.current_clip() == "performance/fireball",
 			"the press commits the real Fireball pose")
-		check(is_equal_approx(before, body.stamina), "the basic cast has no separate ability activation price")
+		check(is_equal_approx(before - body.stamina, Stamina.cost(body, float(def.stamina_cost), true)),
+			"the manual cast pays its authored ability cost without a second weapon attack price")
 		body.ability.advance(0.49 / body.ability.playback_rate)
 		check(game.abilities.missiles().size() == old_missiles.size(), "no projectile before release")
 		body.ability.advance(0.02 / body.ability.playback_rate)
@@ -1152,6 +1156,7 @@ func _check_ability_in_hand() -> void:
 		check(body.combat.begin_staff(), "the next primary can cast after the first finishes")
 	body.ability.cancel()
 	body.combat.aim_point = old_aim
+	body.stamina = saved_stamina
 	target.free()
 	run.admin_give_weapon(runner.peer_id, previous)
 

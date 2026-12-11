@@ -147,8 +147,9 @@ func _new_cast_case() -> void:
 
 func _start_fireball() -> void:
 	var before := caster.stamina
-	check(caster.combat.begin_staff() and caster.ability.active_id == "fireball" and is_equal_approx(before, caster.stamina),
-		"one staff attack begins Fireball without a manual ability price")
+	check(caster.combat.begin_staff() and caster.ability.active_id == "fireball" \
+		and is_equal_approx(before - float(Actor.AbilityRules.by_id("fireball").stamina_cost), caster.stamina),
+		"one staff attack pays Fireball's authored stamina price")
 
 
 func _expect_fireball(context: String) -> void:
@@ -251,9 +252,11 @@ func _check_guard_cast(guard_first: bool) -> void:
 func _check_refused_casts() -> void:
 	_new_cast_case()
 	caster.stamina = 1.0
-	_start_fireball()
+	check(not caster.combat.begin_staff() and caster.stamina == 1.0,
+		"one stamina cannot purchase a staff cast or debit a partial price")
 	_cast_ticks(32)
-	_expect_fireball("basic attack with one stamina remaining")
+	check(not caster.ability.active and cues.is_empty() and spells.missiles().is_empty(),
+		"a refused low-stamina cast never produces a later cue or projectile")
 	for cause in ["stagger", "full stop", "equipment loss"]:
 		_new_cast_case()
 		_start_fireball()

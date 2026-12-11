@@ -69,6 +69,7 @@ func execute() -> void:
 		_check_typed_cards()
 		_check_sparse_shelf()
 		_check_shop_quotes()
+		_check_stamina_cards()
 	if is_instance_valid(replica_view): replica_view.queue_free()
 	game.queue_free()
 	await process_frame
@@ -278,6 +279,27 @@ func _check_sparse_shelf() -> void:
 	check(host.gold() == purse, "empty chest cannot pay its opening purse twice")
 	run.engine.replace_stacks(saved)
 	run.apply_stats()
+
+func _check_stamina_cards() -> void:
+	for peer in [1, GUEST]:
+		var run = host.players[peer]
+		for id in ["stamina_on_kill", "efficient_attacks", "efficient_abilities"]:
+			var chest := _stand(Mods.CHEST_STAMINA, Mods.RARITY_COMMON, peer)
+			var serial := int(chest.get_meta("serial"))
+			var offers := host._offers_for(serial, peer)
+			if not check(offers.has(id), "actual Stamina chest offers %s to peer %d" % [id, peer]): continue
+			var before: int = run.engine.stacks_of(id)
+			_open(chest, peer)
+			check(host.choose_draft(peer, serial, offers.find(id), id).ok
+				and run.engine.stacks_of(id) == before + 1,
+				"claimed Stamina card grants its own stack: " + id)
+			if peer == GUEST:
+				guest.apply_event(host._inventory_event(run))
+				guest.apply_event(host._inventory_event(run))
+				check(guest.players[GUEST].engine.stacks_of(id) == before + 1,
+					"repeated inventory replication preserves the exact stamina rank: " + id)
+	game.roguelite_hud.close_all()
+
 
 func _check_shop_quotes() -> void:
 	var stock := {1: host._shop_wares(host.players[1]), GUEST: host._shop_wares(host.players[GUEST])}

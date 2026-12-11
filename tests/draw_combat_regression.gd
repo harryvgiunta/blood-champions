@@ -150,6 +150,9 @@ func run() -> void:
 	holder.add_child(player)
 	player.configure(1, "Archer", Vector3.ZERO)
 	player.ability.roll_sample = func(): return 1.0
+	# This rehearsal isolates draw/contact clocks rather than exhaustion.
+	player.max_stamina = 100000.0
+	player.stamina = player.max_stamina
 	rig = player.rig
 	rig.set_physics_process(false)
 	combat = player.combat

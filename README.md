@@ -21,6 +21,10 @@ Moving or attacking brings it back into play immediately; there's no draw delay.
 
 **Dual wield:** left mouse swings the main weapon; right mouse swings the offhand. Hold either or both to repeat on each weapon's own clock. **With a shield instead**, hold right mouse toward incoming arrows, thrown weapons, or spells to block them. Blocking costs stamina and needs no skill. Bows, staves, and other two-handed weapons leave no offhand free.
 
+**Stamina:** every committed attack costs stamina: daggers **8**, one-handed melee **14**, two-handed melee and physical staff swings **24**, bows/crossbows **12 per arrow**. Throws use their weapon's melee price. Spells use their listed ability cost. A triggered technique, shield counter or extra spell pays its own listed cost in addition to the initiating attack or block; unaffordable abilities do not activate. An unaffordable attack waits for stamina to recover, and cancelling a bow draw costs nothing.
+
+**Bow right-click:** hold to draw and repeat a **three-arrow volley**, costing **36 stamina** before discounts—exactly three single shots. These are basic arrows, not replacement techniques; each deals 80% normal damage under the existing multi-nock rule. Right-click takes priority while both attack buttons are held; left-click keeps ordinary shots and wheel-selected nocks.
+
 **Mouse wheel by weapon:** while drawing a bow, scroll up to nock another arrow (up to four total), or down to remove one. Each extra arrow reduces every arrow's damage by 10%: two arrows deal 90% each, three 80%, four 70%. The shot fans out in an arc and spends the extra nocks; scroll again for the next volley. With dual weapons, either direction raises a one-second melee guard. With a staff, either direction performs a physical overhead swing. With a two-handed melee weapon, either direction performs an overhead for **double damage**; it has no quick stab. One-handed melee keeps wheel-up stab / wheel-down overhead. **Ctrl + wheel** still zooms without attacking.
 
 At **Starter Rites**, press **G** to select a technique for the main weapon. A main-hand attack can trigger its technique. With a staff, **left click alternates two-handed high and low sweeps at greatsword speed** and **right click casts the selected spell**; hold either to repeat. The wheel keeps the overhead swing. Physical staff swings can also trigger the starter and learned spells, alongside a two-handed melee technique. Shields give no starter. Earned shield techniques roll as counters when the shield blocks a hit, not when you raise it or swing your weapon.
@@ -70,14 +74,17 @@ surface pays. Clearing the first stage of each biome (floors **1** and **11**) a
 | Surface | What it pays |
 | --- | --- |
 | Weapons | upgrades to the weapon types your hands fit (bow, staff, sword, two-hand, dagger, shield) |
-| Damage / Health / Speed / Luck / Critical | upgrades that improve that category; a drawback alone does not qualify |
+| Damage / Health / Stamina / Speed / Luck / Critical | upgrades that improve that category; a drawback alone does not qualify |
 | Ability | learn a compatible automatic ability or raise one you already own for this run |
 | Attack | basic attacks: shots, swings, on-hit procs and the marks they leave |
 | Key (boss only) | three armory keys per player when anyone opens the shared chest; never a portal reward |
 | Gear | choose one of three pieces: two armor offers and a weapon, shield or focus; tier raises armor quality |
 
-Stamina rewards require an actual stamina-cost benefit. There are currently no
-ready cards for that category, so gates do not promise Stamina chests.
+Stamina chests can now offer **Stamina on Kill** (+2 stamina per kill per stack,
+up to 10 stacks / 20 stamina), **Efficient Attacks** (attacks cost 10% less per
+stack), and **Efficient Abilities** (spells and triggered abilities cost 10% less
+per stack). Both cost reductions stack five times and cap at 50%; kill refunds
+cannot exceed maximum stamina.
 
 A card surface offers up to three eligible rows per body at exactly the promised
 category and tier, and the body keeps one. If gear or capped upgrades leave fewer
@@ -232,7 +239,7 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | `Shift` + `Space` | roll on the ground; in midair, use an available air jump instead. |
 | Hold left click | repeat melee swings (including staves) or ranged shots at the weapon's normal cadence. Bows and windlass crossbows auto-release at 100% draw; let go earlier for a partial shot. The automatic crossbow cancels an incomplete feed when released. |
 | Shift + hold left click | the shortsword keeps alternating right and left cuts, even while sprinting. Other single-wielded one-handed blades use rising returns; two-handed melee weapons use hewing cuts. |
-| Right click | cast with a staff (hold to repeat), swing an offhand weapon, guard, or quick-loot the ground; in the inventory, drop the clicked transferable item |
+| Right click | hold for three-arrow bow volleys (3x stamina), cast with a staff (hold to repeat), swing an offhand weapon, guard, or quick-loot the ground; in the inventory, drop the clicked transferable item |
 | `T` | throw the melee piece (throwing weapons have charges) |
 | `G` | interact: select an Armory pedestal or use a gate, chest or shop |
 | `K` | collect the selected piece into your personal pack |

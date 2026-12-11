@@ -9,6 +9,7 @@ signal layer_started(runner: Node)
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
+const Stamina = preload("res://scripts/stamina.gd")
 const NO_CUES := []
 
 var actor
@@ -87,7 +88,8 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 	var best := 0
 	if staff_cast:
 		winner = AbilityRules.by_id(primary_cast)
-		if winner.is_empty() or not AbilityRules.is_spell(winner):
+		if winner.is_empty() or not AbilityRules.is_spell(winner) \
+				or not Stamina.spend(actor, float(winner.stamina_cost), true):
 			return false
 		best = maxi(1, int(owned.get(primary_cast, 0)))
 		_begin(winner, best, cast_rate, 1.0, true)
@@ -100,10 +102,14 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 			continue
 		if AbilityRules.on_shield_block(definition) != shield_block or not AbilityRules.fits_rig(definition, rig):
 			continue
+		if not Stamina.can_pay(actor, float(definition.stamina_cost), true):
+			continue
 		var sample := float(roll_sample.call()) if roll_sample.is_valid() else proc_rng.randf()
 		if sample >= AbilityRules.proc_chance(id, level):
 			continue
 		if staff and AbilityRules.is_spell(definition):
+			if not Stamina.spend(actor, float(definition.stamina_cost), true):
+				continue
 			var layer = get_script().new()
 			add_child(layer)
 			layer.setup(actor, rig, combat, base_speed)
@@ -116,7 +122,10 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 			best = level
 	if staff_cast:
 		return true
-	if winner.is_empty() or (AbilityRules.needs_standing(winner) and not _stand_before_melee()):
+	if winner.is_empty() or not Stamina.can_pay(actor, float(winner.stamina_cost), true) \
+			or (AbilityRules.needs_standing(winner) and not _stand_before_melee()):
+		return false
+	if not Stamina.spend(actor, float(winner.stamina_cost), true):
 		return false
 	var rate := float(rig.attack_rate()) if shield_block else float(winner.duration) / maxf(seconds, 0.01)
 	if shield_block:

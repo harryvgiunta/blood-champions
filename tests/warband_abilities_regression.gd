@@ -339,7 +339,8 @@ func _check_tagged_casts(actor, abilities) -> void:
 		total += float(arrow.damage)
 	var expected := 127.5 * float(run.active_profile().damage_mult)
 	check(shots.size() == 10 and is_equal_approx(total, expected), "eight full shafts plus two quarter shafts per release")
-	check(is_equal_approx(before, actor.stamina), "multi-shot procs do not charge the player per arrow")
+	check(is_equal_approx(before - actor.stamina, 12.0 + float(AbilityRules.by_id("rain_of_ash").stamina_cost)),
+		"multi-shot proc pays the base shot and one technique cost, not per bonus arrow")
 	actor.ability.reset()
 	actor.rig.apply_loadout(State.build_loadout("staff_fire", "", ARMOR))
 	check(ProcFixture.prepare(actor, "staff_fire", "cinder_lance"), "the run earns Cinder Lance")

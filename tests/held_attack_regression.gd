@@ -429,6 +429,7 @@ func remote_hold() -> void:
 	button(true, false, guest)
 	await frames(6)
 	check(emitted.is_empty() and replica.rig.phase == "READY", "guest press never predicts combat before the host receives it")
+	var replica_stamina: float = replica.stamina
 	link.deliver()
 	link.deliver() # A duplicate press cannot restart or shorten the current draw.
 	for _tick in 240:
@@ -436,6 +437,7 @@ func remote_hold() -> void:
 		if emitted.size() == 2: break
 	check(emitted.size() == 2 and emitted[0] == 1.0 and emitted[1] == 1.0,
 		"the host repeats full-charge shots without waiting for guest pose snapshots")
+	check(is_equal_approx(replica.stamina, replica_stamina), "guest held fire never spends replica stamina")
 	check(link.messages.size() == 1, "a held guest sends one reliable press, not a stream of shot requests")
 	button(false, false, guest)
 	check(link.messages.size() == 2 and link.messages[1].action == "attack_up", "guest sends one matching release")

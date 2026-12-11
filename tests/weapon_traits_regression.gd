@@ -413,15 +413,29 @@ func check_nock_stack(holder: Node3D) -> void:
 	rig.cancel_draw()
 	check(rig.nock_arrows() == 1, "a cancelled draw leaves nothing on the string")
 
-	# The visor of the whole thing: the extras are real nodes on the string hand.
-	rig.begin_draw()
-	rig.stack_nock(2)
-	var shown := 0
-	for prop in rig._nock_props:
-		if prop.visible:
-			shown += 1
-	check(shown == 2, "two more shafts are drawn between the fingers (%d)" % shown)
-	rig.cancel_draw()
+	# Drawn extras must follow the actual nock and flight direction through aim
+	# changes and bow swaps, not hang down from the string-hand bone.
+	for bow in Archer.BOW_DATA.size():
+		rig.set_bow(bow)
+		rig.begin_draw()
+		rig.stack_nock(2)
+		for aim in [Vector3(0, 1.7, -30), Vector3(8, 8, -20), Vector3(-8, 0.2, -20)]:
+			rig.aim_at(aim)
+			rig.advance_animation(0.15)
+			var shown := 0
+			for prop in rig._nock_props:
+				if not prop.is_visible_in_tree(): continue
+				shown += 1
+				var tip: Vector3 = prop.get_node("ArrowTip").global_position
+				var forward: Vector3 = prop.global_position.direction_to(tip)
+				check(forward.dot(rig.active_bow.get_arrow_direction()) > 0.99,
+					"bow %d extra shaft follows the aimed shot rather than the hand's axes" % bow)
+				check(prop.global_position.distance_to(rig.active_bow.get_nock_position()) < 0.08,
+					"bow %d extra shaft remains nocked while aiming" % bow)
+			check(shown == 2, "two additional nocked shafts are visible (%d)" % shown)
+		rig.cancel_draw()
+		for prop in rig._nock_props:
+			check(not prop.is_visible_in_tree(), "cancelled draw hides every extra shaft")
 
 
 ## A blade thrown into a body stays there and is the thrower's to pull back out.

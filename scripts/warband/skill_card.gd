@@ -41,6 +41,8 @@ const PERCENT_LABEL := {
 	"throw_damage_mult": "Throw damage bonus",
 	"throw_speed_mult": "Throw speed bonus",
 	"guard_cost_mult": "Guard stamina cost change",
+	"attack_stamina_reduction": "Attack stamina cost reduction",
+	"ability_stamina_reduction": "Ability stamina cost reduction",
 	"throw_burst_chance": "Chance of splinters",
 	"throw_fan_scale": "Weapon damage per blade",
 	"triple_throw_chance": "Chance of a triple throw",
@@ -119,6 +121,7 @@ const QUANTITY_FORMAT := {
 	"splash_radius": "Splash radius: %s m",
 	"heal_on_kill": "Health per kill: %s",
 	"flat_heal_on_kill": "Health per kill: %s",
+	"stamina_on_kill": "Stamina per kill: %s",
 	"melee_reach": "Extra melee reach: %s m",
 	"melee_delay": "Wound duration: %s s",
 	"roll_charges": "Extra roll charges: %s",
@@ -207,8 +210,11 @@ static func ability_entry(id: String, rank: int, starter: bool, staff: bool) -> 
 	if AbilityRules.on_melee_hit(row):
 		stats += "\n7 sec weapon fire · success refreshes"
 	elif starter and staff and AbilityRules.is_spell(row):
-		brief = "100%% cast · %s swing" % odds
-		stats = "Right click: guaranteed\nMelee: %s chance  ·  %s base power" % [odds, scale]
+		brief = "100%% cast if affordable · %s swing" % odds
+		stats = "Right click: guaranteed when affordable\nMelee: %s chance  ·  %s base power" % [odds, scale]
+	var stamina_cost := float(row.get("stamina_cost", 0.0))
+	if stamina_cost > 0.0:
+		stats += "\nBase stamina cost: " + String.num(stamina_cost, 2)
 	return {"id": id, "source": "ability", "level": rank, "name": str(row.get("name", id.capitalize())), "active": true,
 		"group": Mods.INVENTORY_ABILITY, "rarity": "ability",
 		"kind": "Starter ability" if starter else "Ability", "icon": art if art != null else Art.sigil("ability"),

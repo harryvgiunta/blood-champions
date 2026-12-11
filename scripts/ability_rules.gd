@@ -324,7 +324,7 @@ const AXE_ABILITY_SCALE := 2.0
 ## own lesson and stays dagger-priced however the other hand is filled.
 const AXE_EFFECTS := ["melee_arc", "melee_ring", "melee_wave"]
 
-## Cost and cooldown are used by enemy decisions and medicine, not player proc rolls.
+## Every player activation pays stamina; hostile AI and medicine also use cooldowns.
 const ABILITIES := [
 	{
 		"weapon_classes": Kit.MELEE, "families": [TYPE_UNARMED],
@@ -1231,6 +1231,7 @@ const ABILITIES := [
 		"weapon_classes": Kit.MELEE, "families": [TYPE_STAFF],
 		"id": "ember_edge", "name": "EMBER EDGE", "item": "staff_fire",
 		"starter_profiles": [0],
+		"stamina_cost": 18.0,
 		"trigger": "melee_hit", "proc_chance": 0.5,
 		"icon": "res://assets/ui/abilities/ember_edge.png",
 		"description": "Ember Staff only. Melee hits: 50% chance to ignite both ends for 7s; success refreshes. " +

@@ -144,9 +144,10 @@ const CHEST_KEYS := {
 		"regen_hp_per_s", "regen_window", "damage_taken_mult",
 		"mark_damage_taken_mult", "dodge_chance", "passive_block_chance",
 		"guard_cost_mult"],
-	# Only actual stamina savings or refunds qualify. Player attack procs cost
-	# no stamina; movement distance, throw damage and blasts do not refill it.
-	CHEST_STAMINA: ["guard_cost_mult", "parry_refund"],
+	# Only actual stamina savings or refunds qualify, not movement distance,
+	# spell damage, extra attacks or blast size.
+	CHEST_STAMINA: ["guard_cost_mult", "parry_refund", "stamina_on_kill",
+		"attack_stamina_reduction", "ability_stamina_reduction"],
 	# Speed covers movement and spell casting, not projectile travel. Movement
 	# rows qualify wherever their family sits; Spell Cast serves staff users.
 	CHEST_SPEED: ["move_mult", "roll_distance", "roll_speed", "roll_charges",
@@ -1348,6 +1349,30 @@ const MODS := [
 	},
 
 	# --- perk: the body ------------------------------------------------------
+	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
+		"id": "stamina_on_kill", "name": "Stamina on Kill", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": 10,
+		"description": "Restore 2 stamina per credited kill per stack, up to 20 at 10 stacks. Cannot exceed maximum stamina or restore stamina while dead or downed.",
+		"stats": {"stamina_on_kill": 2.0}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
+		"id": "efficient_attacks", "name": "Efficient Attacks", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": 5,
+		"description": "Weapon attacks use 10% less stamina per stack, up to 50% less. Spells and triggered abilities use Efficient Abilities instead.",
+		"stats": {"attack_stamina_reduction": 0.10}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
+		"id": "efficient_abilities", "name": "Efficient Abilities", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": 5,
+		"description": "Spells and triggered abilities use 10% less stamina per stack, up to 50% less.",
+		"stats": {"ability_stamina_reduction": 0.10}, "flags": {},
+	},
 	{
 		"weapon_classes": Kit.ALL,
 		"inventory": INVENTORY_UPGRADE,

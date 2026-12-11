@@ -118,7 +118,7 @@ func run() -> void:
 func melee() -> void:
 	equip("sword_short")
 	run_player.ability_levels = {"lunge_thrust": 2, "double_slash": 2, "fireball": 5}
-	body.stamina = 0
+	body.stamina = body.max_stamina
 	for variant: String in ["diagonal_right", "overhead"]:
 		var prev := rolls
 		check(body.combat.begin_melee("right", variant), "both light and heavy intentions are accepted")

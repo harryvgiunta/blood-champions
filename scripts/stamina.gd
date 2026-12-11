@@ -17,3 +17,23 @@ const GUARD_DRAIN_PER_SECOND := 20.0
 ## refused outright, so a spent body cannot raise one and a break cannot be
 ## undone by holding the button.
 const GUARD_MIN := 25.0
+
+## Attack and ability savings are separate; five 10% stacks halve a cost.
+static func cost(actor, base_cost: float, ability: bool = false) -> float:
+	var reduction := 0.0
+	var run = actor.roguelite
+	if run != null:
+		reduction = run.engine.stat("ability_stamina_reduction" if ability else "attack_stamina_reduction")
+	return base_cost * (1.0 - clampf(reduction, 0.0, 0.5))
+
+
+static func can_pay(actor, base_cost: float, ability: bool = false) -> bool:
+	return actor.stamina >= cost(actor, base_cost, ability)
+
+
+static func spend(actor, base_cost: float, ability: bool = false) -> bool:
+	var price := cost(actor, base_cost, ability)
+	if actor.stamina < price:
+		return false
+	actor.stamina -= price
+	return true
