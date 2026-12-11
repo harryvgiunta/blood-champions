@@ -57,7 +57,7 @@ func _run() -> void:
 	seed(SEED)
 	check(Engine.physics_ticks_per_second == 60, "pursuit fixture requires the game's 60 Hz physics")
 	for biome: String in ["wilderness", "caves"]:
-		for shape in [1, 2, 3, 4]:
+		for shape in 5:
 			await _case(biome, shape)
 	for service in ["PlayerState", "Warband", "Roguelite"]:
 		var path: String = PREFIX + service + ".save"
@@ -142,7 +142,7 @@ func _case(biome: String, shape: int) -> void:
 	await _pursue(label, shape, stage, field, hunter, quarry, live, true)
 	# Reversing the same real hunter also catches a cached route aimed at the old
 	# quarry, and climbing-only solutions that cannot descend the terrace ramps.
-	if shape in [2, 3]:
+	if shape in [2, 3] or biome == "caves":
 		quarry.global_position = start
 		quarry.velocity = Vector3.ZERO
 		hunter.hunt(quarry)
@@ -212,5 +212,5 @@ func _pursue(label: String, shape: int, stage: Stage, field: Node3D,
 	check(reached, "real hunter reaches the quarry at its floor height: " + details)
 	if shape == 3:
 		check(high - low > 3.1, "hunter physically traverses the terrace elevations: " + details)
-	else:
+	elif shape != 0:
 		check(deviation > 3.0, "hunter takes the obstacle/bridge/crossroad detour: " + details)

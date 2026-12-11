@@ -24,7 +24,7 @@ static func mod_icon(id: String) -> Texture2D:
 		subject = "crown"
 	elif id in ["storm_shot", "storm_claws", "chain_lightning", "conducting_bodies"]:
 		subject = "storm"
-	elif subject == "pendant" and row.family == Mods.FAMILY_PERK:
+	elif subject == "pendant" and row.family == Mods.FAMILY_PERK and id != "lucky_charm":
 		# A generic charm on a body-wide perk can show what its bonus acts on.
 		var surfaces := Mods.chest_surfaces_of(id)
 		if surfaces.has(Mods.CHEST_LUCK): subject = "coin"

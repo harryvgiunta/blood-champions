@@ -125,7 +125,7 @@ def inventory() -> None:
                     ['scripts/roguelite/run_director.gd', 'scripts/warband/cage_watcher.gd', 'scripts/warband/watcher_visual.gd'],
                     strike=strike, notes='Actual _watcher_arm field kit outside the static variant default; production arm() equips the source catalog weapon.')
     for species in SPECIES:
-        add(f'enemy.watcher.{species}.bow', f'{species.replace("_", " ").title()} — twig bow',
+        add(f'enemy.watcher.{species}.bow', f'{species.replace("_", " ").title()} — shortbow',
             [f'archer_{species}', f'rite_archer_{species}'], 'mob_attack', {'kind': 'archer', 'species': species},
             ['scripts/warband/watcher_archer.gd', 'scripts/warband/watcher_visual.gd'], strike='bow', distance=10)
         for strike in ['overhead', 'diagonal_right', 'diagonal_left']:

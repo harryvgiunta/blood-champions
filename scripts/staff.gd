@@ -3,15 +3,56 @@ extends Node3D
 ## The actor seats this whole rigid mesh at the current station between its palms.
 
 const Geo = preload("res://scripts/geo.gd")
+const WeaponFlame = preload("res://scripts/weapon_flame.gd")
 ## Limits of the physical shaft, shared with the grounded carry socket.
 const SHAFT_START := -0.09
 const SHAFT_RADIUS := 0.030
 var staff_kind := 0
 var blade_length := 1.75
 var contact_tip_z := 0.0
+var _ember_edge_active := false
+var _ember_edge: Node3D
+var _ember_heel: WeaponFlame
+var _ember_head: WeaponFlame
 
 func _ready() -> void:
 	_build()
+	visibility_changed.connect(_sync_ember_edge)
+	_sync_ember_edge()
+
+
+## Presentation only: no timer, proc roll, cast or contact geometry lives here.
+func set_ember_edge(active: bool) -> void:
+	_ember_edge_active = active
+	if is_node_ready():
+		_sync_ember_edge()
+
+
+func _sync_ember_edge() -> void:
+	var burning := _ember_edge_active and is_visible_in_tree()
+	if _ember_edge == null:
+		if not burning:
+			return
+		_ember_edge = Node3D.new()
+		_ember_edge.name = "EmberEdge"
+		add_child(_ember_edge)
+		_ember_heel = WeaponFlame.new()
+		_ember_heel.name = "Heel"
+		_ember_heel.rotation.x = PI * 0.5
+		_ember_edge.add_child(_ember_heel)
+		_ember_head = WeaponFlame.new()
+		_ember_head.name = "Head"
+		_ember_head.rotation.x = -PI * 0.5
+		_ember_edge.add_child(_ember_head)
+		_place_ember_edge()
+	_ember_edge.visible = burning
+	_ember_heel.set_active(burning)
+	_ember_head.set_active(burning)
+
+
+func _place_ember_edge() -> void:
+	_ember_heel.position = Vector3(0.0, 0.0, SHAFT_START)
+	_ember_head.position = Vector3(0.0, 0.0, contact_tip_z)
 
 
 ## The altar's record of this copy. Only a change of rung rebuilds the shaft.
@@ -22,6 +63,10 @@ func _clear() -> void:
 
 
 func _build() -> void:
+	# A rebuilt shaft keeps its lazy FX nodes, but never bakes their cards into
+	# the physical Model or lets their bounds extend the melee contact tip.
+	if _ember_edge != null:
+		remove_child(_ember_edge)
 	_clear()
 	var top := SHAFT_START
 	var bottom := top-blade_length
@@ -50,3 +95,7 @@ func _build() -> void:
 		for side in [-1,1]:
 			Geo.sphere(self,0.018,Vector3(0.030*side,0.012,bottom-0.075),dark)
 	contact_tip_z = Geo.bake_parts(self).get_aabb().position.z
+	if _ember_edge != null:
+		add_child(_ember_edge)
+		_place_ember_edge()
+		_sync_ember_edge()

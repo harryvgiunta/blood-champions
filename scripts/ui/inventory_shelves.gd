@@ -4,6 +4,7 @@ extends ScrollContainer
 
 signal inspected(entry: Dictionary)
 signal inspect_controls_requested
+signal drop_requested(entry: Dictionary)
 
 const Slot = preload("res://scripts/ui/inventory_slot.gd")
 const Ink = preload("res://scripts/ui/inventory_style.gd")
@@ -114,7 +115,7 @@ func display(groups: Dictionary, corpse: bool, prefer: String = "") -> void:
 				tile.configure(data, _edge)
 				tile.set_meta("bound", true)
 				tile.focus_mode = FOCUS_NONE if data.is_empty() else FOCUS_ALL
-				tile.mouse_filter = MOUSE_FILTER_IGNORE if data.is_empty() else MOUSE_FILTER_STOP
+				tile.mouse_filter = MOUSE_FILTER_STOP
 				if group == "worn": (tile.get_parent().get_child(1) as Label).text = str(data.get("caption", ""))
 			if not data.is_empty():
 				cells[data.token] = tile
@@ -160,6 +161,7 @@ func _activate(tile: Slot) -> void:
 
 func _inspect(tile: Slot) -> void:
 	if _syncing: return
+	if tile != null and tile.entry.is_empty(): tile = null
 	if is_instance_valid(selected) and selected != tile: selected.mark(false)
 	selected = tile
 	_identity = str(tile.entry.token) if tile != null else ""
@@ -180,6 +182,10 @@ func _hover(tile: Slot) -> void:
 	if _pointer: _inspect(tile)
 
 func _tile_input(event: InputEvent, tile: Slot) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		tile.accept_event()
+		if event.pressed and tile.entry.get("can_drop", false): drop_requested.emit(tile.entry)
+		return
 	if event is InputEventMouseMotion and event.relative != Vector2.ZERO and selected != tile: _inspect(tile)
 
 func _input(event: InputEvent) -> void:

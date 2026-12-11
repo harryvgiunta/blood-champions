@@ -65,6 +65,7 @@ static func _build() -> void:
 			RANKED if species == "gargoyle" else STANDARD, {"kind": "devil", "species": species}, DEVILS[species])
 	_wildkin()
 	_flying()
+	_ocular()
 	_clones()
 	_blood()
 
@@ -83,15 +84,15 @@ static func _watchers() -> void:
 			_add("watcher_" + str(v.name).to_lower().replace(" ", "_"), v.name, "Watchers", "watchers",
 				"%s • %s, %s opening, %d%% guard." % [title, Items.ITEMS[v.main].name, v.swing, roundi(100 * float(v.guard))],
 				STANDARD, {"kind": "watcher", "species": species, "variant_index": j, "arm": v.main}, bounds)
-		# Archers retain the species variant and wear a twig bow; the caster overrides
+		# Archers retain the species variant and wear a shortbow; the caster overrides
 		# the skin tint, kit and silhouette with its own single authored variant.
 		var bow_bounds: Vector2 = WOOD[species] * float(table[0].scale)
 		bow_bounds.x = maxf(bow_bounds.x, 0.85)
 		var ranks := RANKED if species == Watcher.WARDEN_ID else STANDARD
 		var bow := {"kind": "archer", "species": species, "variant_index": 0, "spell": ""}
-		_add("archer_" + species, title + " archer", "Watchers", "watchers", "Twig bow; keeps a shooting lane.", ranks, bow, bow_bounds)
+		_add("archer_" + species, title + " archer", "Watchers", "watchers", "Shortbow; keeps a shooting lane.", ranks, bow, bow_bounds)
 		var rite: String = bow_rites[i]
-		_add("rite_archer_" + species, title + " spellbow", "Watchers", "watchers", "Twig bow and " + rite.capitalize() + ".",
+		_add("rite_archer_" + species, title + " spellbow", "Watchers", "watchers", "Shortbow and " + rite.capitalize() + ".",
 			ranks, bow.merged({"spell": rite}, true), bow_bounds)
 		rite = caster_rites[i]
 		_add("caster_" + species, title + " caster", "Watchers", "watchers", "Club at contact; casts " + rite.capitalize() + ".",
@@ -107,6 +108,21 @@ static func _flying() -> void:
 		_add(species, "Cursed grimoire" if book else "Screech bat", "Flying", "watchers" if book else "demons",
 			"Random fireballs, bone spells, beams and ember rain; larger boss volleys." if book else "Roaming flight; random acoustic sprays and reflected echoes. Bosses spray longer.",
 			RANKED, {"kind": "flying", "species": species}, bounds)
+
+static func _ocular() -> void:
+	for id: String in ["ocular_spider", "ocular_spider_sac", "ocular_spiderling"]:
+		var baby := id == "ocular_spiderling"
+		var carrier := id == "ocular_spider_sac"
+		var species := "ocular_spiderling" if baby else "ocular_spider"
+		var art: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/characters/ocular/ironwood_" + species + ".json"))
+		var box: Dictionary = art.animated_bounds_m
+		var extent := Vector2(maxf(absf(box.min[0]), absf(box.max[0])), maxf(absf(box.min[2]), absf(box.max[2])))
+		var bounds := Vector2(extent.length() + 0.04, float(box.max[1]) + 0.04)
+		_add(id, "Ocular spiderling" if baby else ("Ocular spider • white egg sac" if carrier else "Ocular spider"),
+			"Ocular", "demons", "Agile leaping young; no further brood." if baby else
+			("Medium threat: tracking corrosive gaze, petrifying flash, leap, skewer and poison bite." +
+			(" Sac bursts into 20–50 spiderlings on death." if carrier else "")),
+			MINI, {"kind": "ocular", "species": species, "egg_sac": carrier}, bounds)
 
 
 

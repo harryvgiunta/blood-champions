@@ -1,0 +1,22 @@
+Ocular Spider and Ocular Spiderling
+
+Original geometry, UVs, PBR textures, skeletons and animations authored for
+Blood Champions by this repository's contributors. The user's reference image
+was visual inspiration only: it is not distributed and is not a build input.
+No third-party models, photographs, textures or motion files are incorporated.
+
+These shipped assets are licensed under Creative Commons Attribution-
+NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0), as described in
+section 3 of the repository LICENSE.md.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Attribution: Blood Champions / Ironwood contributors, Ocular Spider assets.
+Retain attribution, indicate modifications, use noncommercially, and share
+adaptations under the same license. No trademark rights are granted.
+
+Reproducible source: tools/prepare_ocular_spider.py and its existing shared
+prepare_forest_mobs.py / forest_surface.py helpers.
+Build both species with: python tools/build_ocular_spider.py all
+Requires Blender 5.1 and its bundled NumPy; no download or private input.
+All runtime texture maps are embedded in each GLB. Adjacent JSON files contain
+measured geometry, material, animation, bound and stride contracts.

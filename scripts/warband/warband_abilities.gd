@@ -98,6 +98,9 @@ func bind_body(actor) -> void:
 		actor.connect("consume_completed", _on_consume_completed.bind(actor))
 	if actor.has_signal("overhead_landed"):
 		actor.connect("overhead_landed", _on_overhead_land.bind(actor, false))
+	var imbue = actor.get("ember_edge")
+	if imbue != null:
+		imbue.burst.connect(_on_ember_burst.bind(actor))
 	_bodies.append(actor)
 
 
@@ -780,6 +783,15 @@ func _staff_send(header: Dictionary, beat: String, fields: Dictionary = {}) -> v
 		var event := header.merged(fields)
 		event["beat"] = beat
 		director._broadcast(event)
+
+
+func _on_ember_burst(at: Vector3, normal: Vector3, radius: float, actor) -> void:
+	if not _can_act(actor):
+		return
+	StaffInk.contact(_fx_parent(), "ember_edge", at, normal, radius, false)
+	var header := _staff_header(actor, "ember_edge", true)
+	if not header.is_empty():
+		_staff_send(header, "contact", {"at": at, "normal": normal, "radius": radius})
 
 
 func _staff_contact(at: Vector3, normal: Vector3, radius: float, continues: bool,

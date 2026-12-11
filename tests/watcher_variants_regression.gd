@@ -42,7 +42,7 @@ const SPAWN_STEP := 4.5
 ## against the camp's yard.
 const FAR_SAFE := Vector3(-900.0, 0.0, -900.0)
 ## The hit-volume row: one body per table row, clear of the samples and the
-## striker, each shot from `SHOT_RANGE` with the twig bow's full-draw speed. Close
+## striker, each shot from `SHOT_RANGE` at a fixed 48 m/s. Close
 ## enough that the drop cannot carry a high shaft down into the chest, far enough
 ## to be a shot rather than a body pressed against the string.
 const HIT_ROW_Z := -40.0
@@ -534,12 +534,12 @@ func check_weapon() -> void:
 	# prop hung off a hand bone.
 	var bowman = _spawn(_field, "Bowman", "hollow_warden", Vector3(0.0, 0.1, 26.0),
 		WatcherScript.HARDENED_HEALTH)
-	bowman.arm("bow_twig")
+	bowman.arm("bow_short")
 	await physics_frame
 	await physics_frame
-	check(str(bowman._visual.held_item()) == "bow_twig", "the twig bow is in the hand")
+	check(str(bowman._visual.held_item()) == "bow_short", "the shortbow is in the hand")
 	check(bowman._visual.rig.weapon == "bow", "and the rig is in its bow mode")
-	check(bowman._visual.rig.bow_index == int(Catalog.ITEMS["bow_twig"].index),
+	check(bowman._visual.rig.bow_index == int(Catalog.ITEMS["bow_short"].index),
 		"with the catalog bow's own index (%d)" % bowman._visual.rig.bow_index)
 	var origin: Vector3 = bowman._visual.bow_origin()
 	check(origin.distance_to(bowman.global_position) > 0.3,
@@ -879,7 +879,9 @@ func check_sampler() -> void:
 			probe.rig.advance_animation(1.0 / 60.0)
 			check(probe.rig.in_strike_window("right") and probe.get_clip_name() == probe.attack_clip(swing)
 				and start_tip.distance_to(probe.rig.get_blade_tip("right")) > 0.10,
-				"%s shows its advertised %s on the damaging frame" % [item_id, swing])
+				"%s shows its advertised %s on the damaging frame (contact=%s clip=%s expected=%s travel=%.4f)" % [
+					item_id, swing, probe.rig.in_strike_window("right"), probe.get_clip_name(),
+					probe.attack_clip(swing), start_tip.distance_to(probe.rig.get_blade_tip("right"))])
 			probe.set_combat("CIRCLE", 0.0)
 			probe.rig.advance_animation(0.25)
 		probe.queue_free()

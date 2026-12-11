@@ -173,7 +173,7 @@ func run() -> void:
 			combat.release_draw()
 			check(charges.size() == before + 1, "One mouse release emits one arrow")
 			check(absf(charges[-1] - fraction) < 0.0001, "Damage multiplier equals actual draw fraction")
-			var expected: float = [35.0, 38.0, 50.0][bow] * fraction
+			var expected: float = [35.0, 38.0, 60.0][bow] * fraction
 			check(absf(Combat.damage_for(bow, charges[-1]) - expected) < 0.001, "Released damage scales linearly from zero to full damage")
 			var expected_speed: float = float(Archer.BOW_DATA[bow].speed) * lerpf(0.45,1.0,charges[-1])
 			check(absf(speeds[-1] - expected_speed) < 0.001, "Arrow launch speed scales with the bow and charge")

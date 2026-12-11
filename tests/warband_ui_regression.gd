@@ -4,6 +4,7 @@ const Rules = preload("res://scripts/ability_rules.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const State = preload("res://scripts/player_state.gd")
 const Art = preload("res://scripts/ui/inventory_art.gd")
+const Equipment = preload("res://scripts/equipment_rules.gd")
 const GROUPS := ["DAMAGE MODS", "ABILITIES", "UPGRADES", "GEAR"]
 var game
 var sheet
@@ -81,6 +82,25 @@ func _action(tile: Button, verb: String) -> bool:
 	action.pressed.emit()
 	return true
 
+func _right_click(tile: Button, selected_before: Button = null) -> void:
+	await _layout()
+	sheet._shelves.ensure_control_visible(tile)
+	await _layout()
+	if selected_before != null: selected_before.pressed.emit()
+	var at := tile.get_global_rect().get_center()
+	check(sheet._shelves.get_global_rect().has_point(at), "the right-click reaches a visible inventory tile")
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_RIGHT
+		event.button_mask = MOUSE_BUTTON_MASK_RIGHT if pressed else 0
+		event.pressed = pressed
+		event.position = at
+		event.global_position = at
+		root.push_input(event, true)
+		check(root.is_input_handled(), "inventory consumes right-button %s" % ("press" if pressed else "release"))
+		check(int(game.controller._right_button) == 0, "right-clicking an inventory tile never starts a guard or offhand attack")
+	await _layout()
+
 func _pickup(id: String) -> bool:
 	var actor = game.controller.active_body()
 	var piece = game.spawn_pickup(id, actor.global_position)
@@ -98,6 +118,18 @@ func _personal_gear() -> void:
 		index = at
 	var starter := Rules.primary_starter(game.controller.active_body().rig)
 	check(sheet.ability_rows.has(starter) and sheet.slot_rows.main.item_id == "bow_long", "starter and equipped weapon coexist on one screen")
+	check(sheet.slot_rows.size() == Equipment.SLOTS.size(), "all seven worn slots remain distinct")
+	for slot: String in Equipment.SLOTS:
+		check(_words(sheet.slot_rows[slot].button.get_parent()).contains(Equipment.slot_label(slot)), "the worn slot has its plain label: " + slot)
+	check(_words(sheet._column).contains("Right-click an owned item to drop it."), "the inventory explains its right-click drop gesture")
+	var town_drops := _ground_count()
+	var town_gear: Dictionary = game.warband.roster.equipped_of(who).duplicate()
+	await _right_click(sheet.slot_rows.main.button)
+	await _right_click(sheet.slot_rows.head.button)
+	await _right_click(sheet.slot_rows.off.button)
+	await _right_click(sheet._shelves._grids.damage.get_child(0))
+	check(game.warband.roster.equipped_of(who) == town_gear and _ground_count() == town_drops,
+		"town armory issue, restricted worn slots and empty category cannot be dropped")
 	check(not game.warband.grant_gear(who, "armor_mail_chest").ok and pack.counts().is_empty(), "town cannot grant a wearable or keep field loot")
 	sheet.close()
 	if not check(game.roguelite.start_run().ok and not game.warband.is_in_town(who), "the run opens a real field inventory"): return
@@ -114,6 +146,10 @@ func _personal_gear() -> void:
 	check(sheet.slot_rows.main.item_id == "bow_long" and pack.count("sword_short") == 1, "taking and inspecting a weapon never equips it")
 	check(_words(sheet._detail).contains(State.ITEMS.sword_short.name) and _words(sheet._detail).contains(State.ITEMS.bow_long.name)
 		and sheet.action_buttons.equip.text == "Replace", "the inspector names both sides of the proposed replacement")
+	var field_drops := _ground_count()
+	await _right_click(sheet.slot_rows.main.button, sword)
+	check(sheet.slot_rows.main.item_id == "bow_long" and pack.count("sword_short") == 1 and _ground_count() == field_drops,
+		"right-clicking an armory-issued weapon in the field does not drop it or the selected carried sword")
 	if not _action(sword, "equip"): return
 	if not _action(sheet.pack_rows.shield_buckler, "equip"): return
 	check(sheet.slot_rows.main.item_id == "sword_short" and sheet.slot_rows.off.item_id == "shield_buckler", "explicit actions equip both legal slots")
@@ -129,17 +165,36 @@ func _personal_gear() -> void:
 		and pack.count("dagger_iron") == 1 and pack.count("sword_short") == 1, "a two-handed replacement returns both displaced owned weapons to this pack")
 	sheet.pack_rows.shield_buckler.pressed.emit()
 	check(not sheet.action_buttons.equip.visible and sheet.action_buttons.drop.visible, "incompatible offhand can be dropped but not equipped")
-	if not _action(sheet.pack_rows.sword_short, "drop"): return
+	var carried_drops := _ground_count()
+	await _right_click(sheet.pack_rows.sword_short, sheet.pack_rows.shield_buckler)
 	var loose = _ground("sword_short")
-	if not check(loose != null and not sheet.pack_rows.has("sword_short"), "Drop transfers a physical copy from the pack to the ground"): return
+	if not check(loose != null and not sheet.pack_rows.has("sword_short") and pack.owns("shield_buckler")
+		and _ground_count() == carried_drops + 1 and _ground_count("sword_short") == 1,
+		"right-click drops exactly the clicked carried sword, not the previously selected shield"): return
 	check(game.loot.quick_loot(loose, 1).ok and not game.loot.quick_loot(loose, 1).ok and pack.count("sword_short") == 1
 		and sheet.slot_rows.main.item_id == "sword_great", "a ground copy is collectible once and never replaces the main hand")
 	if not _action(sheet.pack_rows.armor_mail_head, "equip"): return
 	sheet.slot_rows.head.button.grab_focus()
 	await _capture("equipped")
-	if not _action(sheet.slot_rows.head.button, "drop"): return
-	check(sheet.slot_rows.head.item_id != "armor_mail_head" and _ground("armor_mail_head") != null and pack.count("armor_mail_head") == 0,
-		"Drop on worn gear removes the actual equipped copy, without also packing it")
+	var worn_drops := _ground_count()
+	await _right_click(sheet.slot_rows.head.button, sheet.pack_rows.sword_short)
+	var head = _ground("armor_mail_head")
+	if not check(sheet.slot_rows.head.item_id != "armor_mail_head" and head != null and pack.count("armor_mail_head") == 0
+		and pack.count("sword_short") == 1 and _ground_count() == worn_drops + 1 and _ground_count("armor_mail_head") == 1,
+		"right-click removes exactly the worn headpiece, without packing it or dropping the selected sword"): return
+	await _capture("right-click-worn-drop")
+	check(game.loot.quick_loot(head, 1).ok and not game.loot.quick_loot(head, 1).ok and pack.count("armor_mail_head") == 1
+		and sheet.slot_rows.head.item_id != "armor_mail_head", "re-picking worn gear carries it once without re-equipping")
+	if not _action(sheet.pack_rows.armor_mail_head, "equip"): return
+	check(sheet.slot_rows.head.item_id == "armor_mail_head" and pack.count("armor_mail_head") == 0,
+		"an explicit Equip refills the slot cleared by right-click")
+	var restricted_drops := _ground_count()
+	var restricted_gear: Dictionary = game.warband.roster.equipped_of(who).duplicate()
+	await _right_click(sheet.slot_rows.off.button, sheet.pack_rows.sword_short)
+	await _right_click(sheet.slot_rows.hands.button, sheet.pack_rows.sword_short)
+	check(game.warband.roster.equipped_of(who) == restricted_gear
+		and pack.count("sword_short") == 1 and _ground_count() == restricted_drops,
+		"empty and restricted worn tiles never fall through to the selected droppable item")
 	sheet.close()
 	check(not sheet.is_open(), "closing the only inventory returns control to the game")
 
@@ -147,6 +202,12 @@ func _ground(id: String):
 	for piece in game.pickups:
 		if is_instance_valid(piece) and not piece.collected and piece.item_id == id: return piece
 	return null
+
+func _ground_count(id: String = "") -> int:
+	var count := 0
+	for piece in game.pickups:
+		if is_instance_valid(piece) and not piece.collected and (id.is_empty() or piece.item_id == id): count += 1
+	return count
 
 func _categories_and_details() -> void:
 	var director = game.roguelite
@@ -172,6 +233,11 @@ func _categories_and_details() -> void:
 	check(sheet.ability_rows[starter].level == 1 and not sheet.action_buttons.drop.visible, "only the paid rank leaves; the weapon's intrinsic rank stays")
 	sheet.mod_rows.glass_cannon.grab_focus()
 	check(not sheet.action_buttons.drop.visible and _words(sheet._detail).contains(Mods.description_of("glass_cannon")), "the full Greed bargain is readable and bound")
+	var bound_drops := _ground_count()
+	await _right_click(sheet.ability_rows[starter], sheet.mod_rows.speed_demon)
+	await _right_click(sheet.mod_rows.glass_cannon, sheet.mod_rows.speed_demon)
+	check(sheet.ability_rows[starter].level == 1 and sheet.mod_rows.has("glass_cannon") and sheet.mod_rows.has("speed_demon")
+		and _ground_count() == bound_drops, "bound starter and Greed right-clicks cannot drop themselves or the selected upgrade")
 	sheet.mod_rows.lucky_pair.grab_focus()
 	await _capture("inventory")
 	if not _action(sheet.mod_rows.lucky_pair, "drop"): return
@@ -184,6 +250,8 @@ func _categories_and_details() -> void:
 		"level":7,"name":str(State.ITEMS.armor_mail_chest.name),"mods":mods}
 	if not check(director.collect_inventory_drop(1, {"kind":"run_armor","piece":piece}).ok and sheet.run_pack_rows.has(uid), "a run piece arrives in Carried"): return
 	var before: int = player.engine.stacks_of("steady_draw")
+	var welded_before := {}
+	for id: String in mods: welded_before[id] = player.engine.stacks_of(id)
 	var tile: Button = sheet.run_pack_rows[uid]
 	tile.grab_focus()
 	check(player.armor_piece("chest").is_empty() and player.engine.stacks_of("steady_draw") == before, "inspection does not activate armor or its welds")
@@ -194,6 +262,33 @@ func _categories_and_details() -> void:
 	if not _action(sheet.slot_rows.chest.button, "unequip"): return
 	check(sheet.run_pack_rows.has(uid) and player.engine.stacks_of("steady_draw") == before,
 		"unequipping returns that same piece and removes just its equipped bonus")
+	if not _action(sheet.run_pack_rows[uid], "equip"): return
+	var armor_drops := _ground_count()
+	await _right_click(sheet.slot_rows.chest.button, sheet.mod_rows.speed_demon)
+	var dropped = _ground("armor_mail_chest")
+	if not check(dropped != null and player.armor_piece("chest").is_empty() and not sheet.run_pack_rows.has(uid)
+		and sheet.mod_rows.has("speed_demon") and _ground_count() == armor_drops + 1 and _ground_count("armor_mail_chest") == 1,
+		"right-clicking worn run armor makes exactly one physical pickup and clears its slot"): return
+	check(dropped.run_payload.get("piece", {}) == piece, "the ground pickup retains the exact run armor identity and welded modifiers")
+	for id: String in mods:
+		check(player.engine.stacks_of(id) == welded_before[id], "dropping run armor removes its welded effect: " + id)
+	await _capture("right-click-run-armor-drop")
+	check(game.loot.quick_loot(dropped, 1).ok and not game.loot.quick_loot(dropped, 1).ok and sheet.run_pack_rows.has(uid)
+		and player.armor_piece("chest").is_empty(), "run armor re-pickup is one-shot and remains carried")
+	for id: String in mods:
+		check(player.engine.stacks_of(id) == welded_before[id], "re-picking run armor does not activate its weld: " + id)
+	var packed_drops := _ground_count()
+	await _right_click(sheet.run_pack_rows[uid], sheet.mod_rows.speed_demon)
+	var packed_drop = _ground("armor_mail_chest")
+	if not check(packed_drop != null and not sheet.run_pack_rows.has(uid) and player.armor_piece("chest").is_empty()
+		and sheet.mod_rows.has("speed_demon") and _ground_count() == packed_drops + 1 and packed_drop.run_payload.get("piece", {}) == piece,
+		"right-clicking carried run armor drops only that exact piece without equipping"): return
+	if not check(game.loot.quick_loot(packed_drop, 1).ok and not game.loot.quick_loot(packed_drop, 1).ok, "the carried run armor drop is collectible once"): return
+	if not _action(sheet.run_pack_rows[uid], "equip"): return
+	check(str(player.armor_piece("chest").uid) == uid, "explicit Equip refills the run armor slot after dropping")
+	for id: String in mods:
+		check(player.engine.stacks_of(id) == int(welded_before[id]) + 1, "explicit re-equip restores exactly one weld: " + id)
+	await _capture("right-click-slot-refilled")
 	sheet.close()
 	if not check(director.admin_goto_town().ok, "the expedition returns to town"): return
 	await _layout()

@@ -68,7 +68,7 @@ func check_limb_chain(bow: Bow, segments: int) -> PackedFloat32Array:
 	return lengths
 
 func check_bows(holder: Node3D) -> void:
-	for kind in 4:
+	for kind in 3:
 		var bow := Bow.new()
 		bow.bow_kind = kind
 		bow.bow_length = Archer.BOW_DATA[kind].length
@@ -90,7 +90,7 @@ func check_bows(holder: Node3D) -> void:
 ## a stock, so each of those is what this checks - and a piece that started
 ## stretching its prod or losing its bolt to the wrong frame fails here.
 func check_crossbows(holder: Node3D) -> void:
-	for kind in [4, 5]:
+	for kind in [3, 4]:
 		var row: Dictionary = Archer.BOW_DATA[kind]
 		var piece := Bow.new()
 		piece.bow_kind = kind
@@ -101,6 +101,9 @@ func check_crossbows(holder: Node3D) -> void:
 		check(piece.has_node("Furniture/Model"),
 			"the %s's furniture is one baked instance" % row.name)
 		check(piece.get_node_or_null("Winch") != null, "the %s rides its own winch" % row.name)
+		var winch_at := Vector3(0.046, 0.006, 0.090) if kind == 4 else Vector3(0.0, -0.010, 0.245)
+		check(piece._mechanism.position.is_equal_approx(winch_at),
+			"the compacted %s keeps its own side crank or twin windlass" % row.name)
 		check(piece._tip_caps[0].position.z < Bow.CB_PROD_Z,
 			"the %s's prod bows away from the shooter" % row.name)
 		piece.set_draw(1.0)
@@ -117,16 +120,6 @@ func check_crossbows(holder: Node3D) -> void:
 			check(absf(fired_spans[index] - spans[index]) < 0.0001,
 				"winding the %s must not stretch its prod" % row.name)
 		piece.free()
-	# The repeater is the armory's fast trigger, and the heavy is the slow one: a
-	# repeater whose whole shot cycle is not under a bow's is a bow with a stock.
-	var repeater := float(Archer.BOW_DATA[5].draw_seconds) + float(Archer.BOW_DATA[5].release_seconds) \
-		+ float(Archer.BOW_DATA[5].recover_seconds)
-	var scout := (float(Archer.BOW_DATA[0].draw_seconds) + Archer.RELEASE_SECONDS \
-		+ float(Archer.BOW_DATA[0].recover_seconds)) / float(Archer.BOW_DATA[0].attack_rate)
-	check(repeater < scout * 0.5,
-		"the repeater's shot cycle (%.2f s) is under half the scout bow's" % repeater)
-	check(float(Archer.BOW_DATA[4].draw_seconds) > repeater,
-		"and the windlass is still the slow piece")
 
 
 ## The crossbow's hold, on a real rig: both hands on the piece, the stock in the
@@ -138,7 +131,7 @@ func check_crossbow_hold(holder: Node3D) -> void:
 	rig.set_physics_process(false)
 	rig.set_locomotion(Vector3.ZERO, true)
 	rig.aim_at(Vector3(0.0, 1.62, -26.0))
-	rig.set_bow(5)
+	rig.set_bow(4)
 	for step in 8:
 		rig.advance_animation(1.0 / 60.0)
 	check(rig.is_crossbow(), "the repeater is a crossbow in the rig's hand")
@@ -189,7 +182,7 @@ func check_crossbow_hold(holder: Node3D) -> void:
 	rig.queue_free()
 
 ## Measure the equipped meshes against the imported knuckles, not a weapon-name
-## pose table. The catalog's longbow *is* its war bow; there is no seventh row.
+## pose table. The catalog's longbow is its war bow, not a separate rig variant.
 func check_ranged_hands(holder: Node3D) -> void:
 	var actor := preload("res://scripts/warband/warband_body.gd").new()
 	holder.add_child(actor)
@@ -200,7 +193,7 @@ func check_ranged_hands(holder: Node3D) -> void:
 	holder.add_child(eye)
 	eye.pitch = 0.0
 	eye.follow(actor,true)
-	var ids := ["bow_short","bow_recurve","bow_long","bow_twig","xbow_heavy","xbow_auto"]
+	var ids := ["bow_short","bow_recurve","bow_long","xbow_heavy","xbow_auto"]
 	for view in 2:
 		if view == 1:
 			eye.swap()

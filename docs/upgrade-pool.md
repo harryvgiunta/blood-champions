@@ -2,6 +2,25 @@
 
 The shipping catalog (`scripts/roguelite/mod_catalog.gd`) spans six grades. Ordinary rewards and shops draw only from implemented rows that fit the recipient's equipment. Opt-in Greed compacts expose both the benefit and the price. The original design and balance history follow these current rules.
 
+**Crescent Wave (Crescent Strike)** activates on a landed melee hit with a fixed **10%** chance, including critical hits. While active, committed swings launch its existing piercing crescents for **5 seconds per owned stack** (5/10/15/20 seconds). Successful activation rolls refresh that duration rather than add time. Each crescent keeps 45% weapon damage plus 15 percentage points per extra stack. Misses and secondary proc hits cannot activate or refresh it; expiry, losing the item, ending the run or equipping an incompatible weapon clears the effect.
+
+**Lucky Charm** is a Common damage mod for every armed weapon class, capped at 10 stacks. Each copy adds **5 percentage points of critical hit chance** alongside other crit bonuses, under the shared 85% cap. It appears in Common Critical chest offers and ordinary shops; each loose copy can be dropped. Critical Sharpshooter remains a separate, unchanged +12-point item.
+
+**Spell Cast** is a Common Speed upgrade for staffs, capped at 10 stacks. Each copy adds **7% casting speed** with no diminishing returns: two copies give +14%, ten give +70%. The bonus multiplies the current attack rate, shortening spell wind-up and recovery, including layered spells and bonus attacks. Spell damage and projectile travel speed are unchanged. It appears in Speed and Weapons rewards and ordinary shops, lives under Upgrades, and each loose copy can be dropped.
+
+## Combat healing
+
+| Card | Grade / stack cap | What one stack buys |
+| --- | --- | --- |
+| Heal on Kill | Common / 8 | Restores 2 HP for each enemy kill credited to you. |
+| Heal on Hit | Common / 8 | Restores 1 HP for each damaging hit, with no cooldown. |
+
+Both work with every weapon class, appear in Health rewards and ordinary shops,
+and live under Upgrades. Healing stacks linearly and cannot exceed maximum HP.
+Secondary proc damage does not trigger another on-hit heal, but its kills still
+pay Heal on Kill. These are separate items from Grim Harvest and Leech Shot:
+their gib bonus and one-second cooldown do not apply to the new items.
+
 ## Movement and fortune
 
 | Card | Grade / stack cap | What one stack buys |
@@ -13,7 +32,7 @@ The shipping catalog (`scripts/roguelite/mod_catalog.gd`) spans six grades. Ordi
 | Lucky Triple | Rare / 5 | 3.5% chance of three full normal attacks at 5× current normal speed. |
 | Salvager's Luck | Uncommon / 10 | 5% chance of a personal card when you break a field relic. |
 | Hunter's Luck | Rare / 10 | 1% chance on a kill; 5% on a Hell Goat, Hell Beast, Gargoyle, Matriarch, elite or boss. |
-| Rich Ground | Rare / 5 | Two more safely spaced relics on future combat floors, room permitting. The party uses its strongest stack. |
+| Rich Ground | Rare / 5 | Two more safely spaced relics on future combat floors, room permitting. The party uses its strongest stack. Does not add wells or change their flat 25% floor chance. |
 
 Lucky attacks roll highest tier first on direct contacts against surviving hostiles. The first successful tier queues one, two or three attacks; crit and weapon proc coefficient do not change these chances. Each bonus performs its full normal animation and recovery, deals full normal damage, and rolls normal abilities and on-hit effects. Collect your fortune card with **G**. It grants one legal upgrade for your current kit; it does not pay chest gold or hold a gate closed. Uncommon and Rare are available on the first island. Collector's Bounty moved to Uncommon; its ID, effect and existing stacks are unchanged.
 
@@ -210,16 +229,14 @@ and none is hyperbolic where the downside is money or health.
 | keys | keys | unchanged: boss-only income, rack-only spend |
 | elemental stacks (fire, ice, lightning, poison, arcane) | **marks** (burn, chill, storm, bleed, hex) | see below |
 
-The `ability` family is not the active ability catalog. Of the **52 active
-skills** in `ability_rules.gd`, 28 are opened by ABILITY chests and cleared
-when the run ends (`Warband.run_skills`). Weapon starters are chosen in the
-Armory; Focus and unarmed Charge need no choice. The ability rows here are
-run upgrades. `scripts/roguelite/ability_index.gd` joins the two catalogs —
-52 active + 61 ability upgrades = 113 — so a lookup can say which
-kind an id is instead of treating one as the other. The ability census is
-**63 common / 51 epic / 33 legendary / 14 greed**.
+The `ability` modifier family is separate from the ability catalog. Ability
+chests grant compatible techniques and earned ranks for the run; weapon
+starters are chosen in the Armory. The ability rows below are modifiers, not
+starter lessons. The combined ability index distinguishes those two kinds.
 
-The run reads the main weapon's class and family and the fitted offhand when dealing a reward. A main-hand swing or shot can turn into a learned weapon technique; a staff always fires its starter and can add spell layers. An offhand weapon deals its own hits. Learned shield techniques instead roll on successful shield blocks. See [the run guide](run.md#abilities) for ranks and triggers.
+The run reads the main weapon's class and family and the fitted offhand when dealing a reward. A main-hand swing or shot can turn into a learned weapon technique. Staves qualify for two-handed melee and spell upgrades: left click swings, right click casts, and either wheel direction overheads. Right-click casts guarantee the selected spell starter, or base Fireball with Ember Edge selected; physical swings roll spell starters instead. Both can add learned spell layers. An offhand weapon deals its own hits. Learned shield techniques instead roll on successful shield blocks. See [the run guide](run.md#abilities) for ranks and triggers.
+
+**Ember Edge** (`ember_edge`) is a selectable **starter ability exclusive to the Ember Staff**, not a Damage Mod or weld. The Bone Staff retains its own starter lessons and cannot use Ember Edge. Each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**; success refreshes the window, never stacks duration. Subsequent melee hits add **18 fire damage at rank 1**, increased by rank power and both melee and spell damage bonuses. Chance and duration stay fixed at every rank. Misses, ranged hits and secondary damage cannot activate it. Its fire is immediate contact damage, not a victim damage-over-time effect; right click remains Fireball.
 
 Automatic skills have no separate stamina price. A shield still pays its normal block cost.
 Enemy actions retain their authored stamina costs. Generic skill power does not
@@ -465,9 +482,9 @@ was the first level's clear alone.
 ### Why the tiers still do not mean "power"
 
 The source's own wiki warns against reading tier as strength, and the re-cut
-keeps that. `broadhead` is common and is the best damage-per-pick in the shot
-family at the twig bow's 10 damage. `split_shot` is legendary because
-Firepower is. The tier says where it lives.
+keeps that. `broadhead` is common and adds 1 damage per stack to a shot
+(about 2.9% of the Shortbow's 35 base damage). `split_shot` is legendary
+because Firepower is. The tier says where it lives.
 
 ## The pool
 
@@ -573,19 +590,18 @@ they sit in Ability.
 | **Big Claws** | `big_claws` | 3 | The cut reaches further: +0.35 m of melee reach, so a roll-back can still be answered. | `melee_reach +0.35` | Big Claws (C) |
 | **Slow Cut** | `time_claws` | 3 | +45% melee damage, but the wound pays out over 1.2 s instead of on contact. | `melee_damage_mult +0.45, melee_delay 1.2` | Time Claws (C) |
 
-### Hand · epic (3)
+### Hand · epic (2)
 
 | Upgrade | `id` | Max | Per stack | Writes | Mirrors |
 | --- | --- | ---: | --- | --- | --- |
 | **Flaying Edge** | `bleed_claws` | 5 | The blade is meant to open, not to close: melee hits apply 18 Bleed. | `mark_stacks.bleed 18 (melee)` | Poison Claws (E) |
-| **Ember Edge** | `burn_claws` | 5 | A blade kept in the brazier: melee hits apply 18 Burn. | `mark_stacks.burn 18 (melee)` | Fire Claws (E) |
 | **Storm Edge** | `storm_claws` | 5 | A blade that carries the wardens' charge: melee hits apply 18 Storm. | `mark_stacks.storm 18 (melee)` | Lightning Claws (E) |
 
 ### Hand · legendary (1)
 
 | Upgrade | `id` | Max | Per stack | Writes | Mirrors |
 | --- | --- | ---: | --- | --- | --- |
-| **Crescent Wave** | `melee_shockwave` | 4 | PINNED ROW. HOUSE ROW. Every swing throws a short piercing crescent of wind and blood: 45% weapon damage, +15 points a stack. | `wave_damage 0.45 + 0.15/stack` | — (house) |
+| **Crescent Wave** | `melee_shockwave` | 4 | HOUSE ROW. Fixed 10% chance on a landed melee hit to empower swings for 5 s per stack, refreshed on success. Active swings throw piercing crescents: 45% weapon damage, +15 points per extra stack. Crits do not raise the chance; crescents cannot trigger it. | `wave_chance .10 fixed, wave_duration 5/stack, wave_damage .45 + .15/extra stack` | — (house) |
 
 ### Hand · greed (1)
 
@@ -630,7 +646,7 @@ they sit in Ability.
 ### Ability weapon · what the ability pass added
 
 Ability modifiers can change an automatic technique or its weapon, subject to the row's explicit class and family restrictions. Heavy Robes, for example, increase spell power and reduce movement speed. These rows are separate from the automatic abilities themselves
-([`run.md`](run.md#the-52-active-abilities)) rather than the wiki crossing, so
+([`run.md`](run.md#the-ability-catalog)) rather than the wiki crossing, so
 their last column is the tag and not a source row. Four of the keys are chance
 keys with a flat cap rather than a hyperbolic curve - `bleed_chance` .50,
 `whirlwind_chance` .35, `extra_arrow_chance` .55, `passive_block_chance` .75 - so
@@ -690,7 +706,7 @@ all four at their caps reads 0.31 and never 0.40.
 | **Spellstorm** | `spellstorm` | 2 | More spell power and a chance for a full normal cast at 5× normal speed, with normal ability/proc rolls and unrestricted chains. | `ability_recast_chance cap .40 half 4, spell_damage_mult +0.15` | `staff` |
 | **Hunter's Focus** | `hunters_focus` | 2 | Static split shafts and a chance for a full normal attack at 5× normal speed, with normal ability/proc rolls and unrestricted chains. | `arrow_split +1, extra_arrow_chance +0.10 (cap .55)` | `bow` |
 
-### Perk · common (22)
+### Perk · common (23)
 
 | Upgrade | `id` | Max | Per stack | Writes | Mirrors |
 | --- | --- | ---: | --- | --- | --- |
@@ -703,6 +719,7 @@ all four at their caps reads 0.31 and never 0.40.
 | **Hard Target** | `hard_target` | 5 | Incoming damage -5% a stack, toward a floor of a quarter of the blow. | `damage_taken_mult -0.05` | Hard Target (C) |
 | **Speed Demon** | `speed_demon` | 5 | +5% movement speed. | `move_mult +0.05` | Speed Demon (C) |
 | **Critical Sharpshooter** | `crit_sharpshooter` | 6 | PINNED ROW. +12% crit chance; a crit deals 2.0x and rolls its procs twice. | `crit_chance +0.12` | Sharpshooter (C) |
+| **Lucky Charm** | `lucky_charm` | 10 | +5 percentage points of crit chance per stack, additive with other crit bonuses under the overall 85% cap. All armed weapon classes; Common Critical rewards and ordinary shops. | `crit_chance +0.05` | — (house) |
 | **Anti Crit** | `anti_crit` | 4 | +18% damage and -10% crit chance: the trade for a body that never liked dice. | `damage_mult +0.18, crit_chance -0.10` | Anti Crit (C) |
 | **Power Punch** | `power_punch` | 6 | +0.20 to the crit multiplier, so a crit pays 2.2x and then 2.4x. | `crit_mult_flat +0.20` | Power Punch (C) |
 | **Collector's Bounty** (now Uncommon) | `collectors_bounty` | 8 | +25% earned gold per stack. | `currency_mult +0.25` | Paycheck (C) |
@@ -832,7 +849,7 @@ corrected below, against the code that actually shipped.
 | `fortified_plate` | common | common, 8 | Fortitude (C) | — |
 | `featherstep` | common | common, 8 | — house | — |
 | `bonus_chest` | epic | epic, 6 | Performance Bonus (E) | — |
-| `melee_shockwave` | legendary | legendary, 4 | — house | yes — the id, and the crescent |
+| `melee_shockwave` | legendary | legendary, 4 | — house | fixed 10% melee-hit activation, 5 s per stack, refreshed rather than accumulated |
 | `glass_cannon` | greed | greed, 5 | Glass Cannon (G) | yes — 5 stacks is ×6.0 damage |
 | `slippery_slope` | greed | greed, 3 | Slippery Slope (G) | — |
 | `cursed_arsenal` | greed | greed, 2 | — house | — |
@@ -914,7 +931,8 @@ No work needed — a row that writes one of these is data:
 | `heal_on_kill`, `heal_on_clear`, `melee_lifesteal` | linear | the kill, clear and lifesteal paths |
 | `currency_mult` | linear | `RunPlayer.currency_multiplier()`, the kill and chest funnels |
 | `knockback_mult`, `proc_coeff_mult` | linear | shot plan, swing plan |
-| `split_shots`, `pierce`, `ricochet`, `homing`, `wave_damage` | linear | `on_weapon_fire`, `on_melee_swing` |
+| `split_shots`, `pierce`, `ricochet`, `homing` | linear | `on_weapon_fire`, `on_melee_swing` |
+| `wave_damage`, `wave_chance`, `wave_duration` | 45% +15 points per extra stack; fixed 10%; 5 s per stack | melee hits refresh the active window; only swings inside it emit crescents |
 | `enemy_speed_mult`, `enemy_damage_mult` | linear | `_spawn_spec` |
 | `damage_taken_mult` | linear, floored at 0.25 | `ProcEngine.damage_taken_multiplier()` in `on_player_damaged` — Hard Target, Brute Force and Ring Of Defense are its customers |
 | `dodge_chance`, `arc_chance`, `nova_chance`, `chain_chance`, `bomb_chance`, `scatter_chance`, `chest_chance`, `mace_chance`, `spike_chance`, `double_chance`, `mega_crit_chance`, `drop_chance`, `throw_burst_chance`, `triple_throw_chance`, `double_burst_chance`, `ability_recast_chance` | hyperbolic | the sixteen curves in `ProcEngine.HYPERBOLIC` (the ability pass added `ability_recast_chance`) |
@@ -987,7 +1005,7 @@ Mods.stall_price(tier, level)                      # 22 + 5 x level + the surcha
 | A gate's card chest | 3 cards, ±`chest_offers` | the one tier on the label, and nothing else | 38 / 64 / 90 by tier, + 10 an island |
 | Call it at a shop stop | the same, rolled from the route | the same | the same |
 | Boss Key chest (one per party) | 3 keys per player | legendary | 90 + 10 an island |
-| A Gear chest | 1 / 2 / 3 pieces, set floor +0 / +1 / +2 | any tier | 38 / 64 / 90 |
+| A Gear chest | choose 1 of 3 items (two armor slots and one hand item) | tier raises the armor set floor; never auto-equips | 38 / 64 / 90 |
 | A cache (mini, buried, bonus, Rare Treasure) | 1 mod, +`chest_mods` | `SOURCE_CACHE`: the whole ladder | 24 + 10 an island |
 | Warden's Hoard | 2 mods | epic floor, **one legendary** | 60 + 10 an island |
 | A chest's weld | 1 mod, +`chest_mods` | common, epic from island 2, never a legendary | free |
@@ -1055,12 +1073,11 @@ the tables above.
 
 Two things are out of scope on purpose and are not hidden: **the mark ledger is a
 new subsystem**, and **the verb rows need four event hooks that do not exist**.
-Both are phase 4 and 5 rather than 1 because a pool without them is still 89 rows
-of working upgrades, and neither is worth blocking the ladder on.
+Both are phase 4 and 5 rather than 1. Ember Edge is live independently: its melee fire uses the existing timed-damage path rather than waiting for the general mark ledger.
 
-Because phases 4 and 5 are pending, the 31 rows that need them carry
-`"ready": false` in `mod_catalog.gd`: 12 mark rows (the five mark shots, the three
-mark edges, `conducting_bodies`, `mark_expert`, `fire_ring`,
+Because phases 4 and 5 are pending, 30 rows that need them carry
+`"ready": false` in `mod_catalog.gd`: 11 mark rows (the five mark shots, the two
+other mark edges, `conducting_bodies`, `mark_expert`, `fire_ring`,
 `ring_of_protection`) and all 19 verb rows. `Mods.ready_of` is false for those, and
 `draft`, `hoard`, `greed_offer` and `take_mod` all refuse them, so a player never
 sees a card that cannot act. The phase that lands a subsystem deletes its
@@ -1477,12 +1494,7 @@ Where this document stands against its own four conditions:
   `_check_ladder`), and they were written to fail against the old weighted
   `draft()`, which ignored the tier entirely. The kill-time check is the one still
   open, and it is open because it needs a played run.
-- **The two substructures are costed, not assumed.** The mark ledger and the four
-  verb hooks are phases 4 and 5, both pending, both gated: 31 of the 120 re-cut
-  rows carry `ready: false`, so the surfaces offer the other 89, all 41 ability
-  weapon rows and all 11 speed rows - 141 cards. That is the number the
-  implementation plan names, and it is a ceiling on what the pool can pretend to
-  do until those two land.
+- **The unfinished subsystems remain gated.** The general mark ledger and four verb hooks are pending. Ember Edge now applies real melee fire independently; the other mark and verb rows remain unavailable until their effects work.
 
 The number to watch once the last two phases are wired is kill time, and it is not
 on these tables. A run grants about twenty stacks by the end of its first island

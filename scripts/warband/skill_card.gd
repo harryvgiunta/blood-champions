@@ -37,6 +37,7 @@ const PERCENT_LABEL := {
 	"spike_chance": "Chance of a thorn eruption",
 	"double_chance": "Chance of a bonus attack",
 	"wave_damage": "Weapon damage per crescent",
+	"wave_chance": "Chance to empower swings on melee hit",
 	"throw_damage_mult": "Throw damage bonus",
 	"throw_speed_mult": "Throw speed bonus",
 	"guard_cost_mult": "Guard stamina cost change",
@@ -53,6 +54,7 @@ const PERCENT_LABEL := {
 	"passive_block_chance": "Chance to block",
 	"extra_arrow_chance": "Chance of a bonus attack",
 	"bow_draw_mult": "Bow draw speed bonus",
+	"spell_cast_mult": "Spell casting speed bonus",
 	"ability_speed_mult": "Projectile speed bonus",
 	"whirlwind_chance": "Chance of a whirlwind",
 	"move_mult": "Move speed bonus",
@@ -107,13 +109,16 @@ const QUANTITY_FORMAT := {
 	"streak_cap": "Consecutive hits counted: %s",
 	"ricochet": "Extra bounces: %s",
 	"shot_aura_duration": "Field duration: %s s",
+	"wave_duration": "Crescent active duration: %s s",
 	"pierce": "Extra targets pierced: %s",
 	"gold_on_hit": "Gold per hit: %s",
 	"heal_on_hit": "Health per hit: %s",
+	"flat_heal_on_hit": "Health per hit: %s",
 	"homing": "Homing strength: %s",
 	"split_shots": "Extra arrows: %s",
 	"splash_radius": "Splash radius: %s m",
 	"heal_on_kill": "Health per kill: %s",
+	"flat_heal_on_kill": "Health per kill: %s",
 	"melee_reach": "Extra melee reach: %s m",
 	"melee_delay": "Wound duration: %s s",
 	"roll_charges": "Extra roll charges: %s",
@@ -188,20 +193,26 @@ const RULE := Color("4a4232")
 
 static func ability_entry(id: String, rank: int, starter: bool, staff: bool) -> Dictionary:
 	var row := AbilityRules.by_id(id)
-	var chance := 1.0 if starter and staff else AbilityRules.proc_chance(id, rank)
+	var chance := AbilityRules.proc_chance(id, rank)
 	var power := AbilityRules.proc_power(id, rank)
 	var art := AbilityRules.icon_texture(id)
 	var odds := String.num(chance * 100.0, 1) + "%"
 	var scale := String.num(power, 2) + "×"
-	var trigger := "shield block" if AbilityRules.on_shield_block(row) else "attack"
+	var trigger := "melee hit" if AbilityRules.on_melee_hit(row) else ("shield block" if AbilityRules.on_shield_block(row) else "attack")
 	var detail := str(row.get("description", ""))
 	if starter:
 		detail += " The first rank comes from your equipment and cannot be dropped."
+	var brief := "%s per %s" % [odds, trigger]
+	var stats := "%s chance per %s  ·  %s base power" % [odds, trigger, scale]
+	if AbilityRules.on_melee_hit(row):
+		stats += "\n7 sec weapon fire · success refreshes"
+	elif starter and staff and AbilityRules.is_spell(row):
+		brief = "100%% cast · %s swing" % odds
+		stats = "Right click: guaranteed\nMelee: %s chance  ·  %s base power" % [odds, scale]
 	return {"id": id, "source": "ability", "level": rank, "name": str(row.get("name", id.capitalize())), "active": true,
 		"group": Mods.INVENTORY_ABILITY, "rarity": "ability",
 		"kind": "Starter ability" if starter else "Ability", "icon": art if art != null else Art.sigil("ability"),
-		"detail": detail, "brief": "%s per %s" % [odds, trigger],
-		"stats": "%s chance per %s  ·  %s base power" % [odds, trigger, scale]}
+		"detail": detail, "brief": brief, "stats": stats}
 
 static func mod_entry(id: String, rank: int, engine, family: String) -> Dictionary:
 	var rarity := Mods.rarity_of(id)

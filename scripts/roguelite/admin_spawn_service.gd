@@ -7,6 +7,7 @@ const Conductor = preload("res://scripts/roguelite/elites/elite_conductor.gd")
 const InfernalMirror = preload("res://scripts/roguelite/infernal_mirror.gd")
 const Blood = preload("res://scripts/roguelite/blood_spawn.gd")
 const Flying = preload("res://scripts/flying_mob.gd")
+const Ocular = preload("res://scripts/ocular_mob.gd")
 const MAX_LIVE := 24
 const MAX_ISSUED := 64 # Includes every Matriarch birth. Bounds corpses and terminal stamps, too.
 const SESSION_SECONDS := 180.0
@@ -80,9 +81,18 @@ func spawn(id: String, rank: String, peer_id: int, requested: int) -> Dictionary
 	if not is_instance_valid(body) or not body is CharacterBody3D or not body.is_inside_tree() \
 		or body.is_queued_for_deletion() or body.get("alive") != true or body.get("downed") == true \
 		or not director.world.bodies.has(body): return _fail("That peer no longer has a living body here.")
-	var room := mini(MAX_LIVE - count(), MAX_ISSUED - _issued if count() > 0 else MAX_ISSUED)
-	for due: int in _litters.values(): room -= due
+	var issued_room := MAX_ISSUED - _issued if count() > 0 else MAX_ISSUED
+	var blood_due := 0
+	for label in _litters:
+		issued_room -= int(_litters[label])
+		if _replicas.get(label) is Blood: blood_due += int(_litters[label])
+	var live_room := MAX_LIVE - count() - blood_due
+	var room := mini(live_room, issued_room)
 	if spec.get("matriarch", false): room = floori(float(room) / (Blood.Brood.LITTER_COUNT + 1))
+	elif spec.get("egg_sac", false):
+		# Reserve the complete burst against the issue limit; a committed brood
+		# may temporarily exceed the ordinary practice live cap.
+		room = mini(live_room, floori(float(issued_room) / 51.0))
 	if room < 1: return _fail("Training field full. Dismiss it before spawning again.")
 	var plan := Posts.plan(director, body, spec.radius, spec.height, mini(requested, room))
 	if not plan.ok: return _fail(plan.message)
@@ -117,7 +127,7 @@ func _stand(spec: Dictionary, at: Vector3):
 			mob.ruptured.connect(_burst)
 		"watcher", "caster", "archer":
 			mob = director._build_watcher(spec, at, life, 1.0, 1.0, spec.kind == "archer", spec.kind == "caster", stage)
-		"devil", "native", "flying": mob = director._build_devil(spec, at, life, 1.0, 1.0, stage)
+		"devil", "native", "flying", "ocular": mob = director._build_devil(spec, at, life, 1.0, 1.0, stage)
 		"clone":
 			mob = director._build_clone(spec, at, life, 1.0, stage)
 			spec.ai_tier = mob.ai_tier
@@ -125,12 +135,15 @@ func _stand(spec: Dictionary, at: Vector3):
 	var event := {"name": label, "spec": spec, "at": mob.global_position, "life": life, "rate": 1.0, "damage": 1.0}
 	_register(event, mob)
 	if spec.get("matriarch", false): _litters[label] = Blood.Brood.LITTER_COUNT
+	if mob is Ocular:
+		if spec.get("egg_sac", false): _litters[label] = 50
+		mob.brood_released.connect(_ocular_birth.bind(mob, _floor_serial))
 	mob.defeated.connect(_defeated)
 	if mob.has_signal("attacked"): mob.attacked.connect(_attack)
 	if mob.has_signal("fire_stage"): mob.fire_stage.connect(_fire.bind(label))
 	if ranked:
 		director._mark_elite(mob, boss)
-		if not mob is Blood and not mob is Flying: elite_rites.register(mob, str(spec.school), boss, maxi(1, director.level), run_seed)
+		if not mob is Blood and not mob is Flying and not mob is Ocular: elite_rites.register(mob, str(spec.school), boss, maxi(1, director.level), run_seed)
 	# First pose and pool arrive with the reliable constructor; ordinary lossy
 	# snapshots take over from there, using the same name in world.guards.
 	_send("spawn", event.merged({"snapshot": mob.snapshot()}))
@@ -149,6 +162,14 @@ func _birth(spec: Dictionary, at: Vector3, mother: Blood, epoch: int) -> void:
 	if int(_litters.get(label, 0)) < 1: return
 	_litters[label] -= 1
 	_stand(spec.duplicate(true), at)
+
+func _ocular_birth(specs: Array[Dictionary], mother, epoch: int) -> void:
+	if is_client() or epoch != _floor_serial or not rites_open() or not _owns(mother): return
+	var label := str(mother.name)
+	if int(_litters.get(label, 0)) < specs.size(): return
+	_litters[label] = 0
+	for spec in specs:
+		_stand(spec.duplicate(true), spec.at)
 
 func _owns(mob) -> bool:
 	return is_instance_valid(mob) and _replicas.get(str(mob.name)) == mob
@@ -179,7 +200,7 @@ func _defeated(mob, _gold: int) -> void:
 	for key in _fire_live.keys():
 		var data: Dictionary = _fire_live[key][0]
 		if data.mob == label:
-			_send("fire", data.merged({"cue": "cancel"}, true))
+			if data.spell != "ocular_death": _send("fire", data.merged({"cue": "cancel"}, true))
 			_fire_live.erase(key)
 	_send("dead", {"name": label, "snapshot": mob.snapshot()})
 	_unlist(mob)

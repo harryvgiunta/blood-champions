@@ -171,11 +171,13 @@ func check_new_blows(holder: Node3D) -> void:
 		"and it is not the forward lunge's clip")
 	rig.abort_melee("right")
 	check(rig.begin_melee("right", "stab"), "the shiv's forward lunge still starts")
+	check(is_equal_approx(float(rig.melee_seconds("right")), 0.5 / 3.0),
+		"Prison shank keeps the iron dagger's forward stab at one sixth of a second")
 	check(is_equal_approx(rig.swing_damage("right"), 14.0),
 		"the forward lunge is still the plain stab (%.2f)" % rig.swing_damage("right"))
 	rig.abort_melee("right")
 
-	# A greatsword's second click comes round 30% quicker; a stab breaks the pair.
+	# A greatsword's second click comes round 30% quicker; an overhead breaks the pair.
 	rig.set_weapon("sword")
 	rig.set_sword(2)
 	check(rig.begin_melee("right", "diagonal_right"), "the first cut starts")

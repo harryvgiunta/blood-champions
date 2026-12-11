@@ -103,7 +103,7 @@ func stage() -> void:
 	observer.visible = false
 	root.add_child(observer)
 	observer.set_physics_process(false)
-	observer.set_bow(5)
+	observer.set_bow(4)
 	observer.set_locomotion(Vector3.ZERO, true)
 	observer.set_ground_sampler(func(_p: Vector3) -> float: return 40.0)
 	observer.global_position = Vector3(0, 40, 0)
@@ -120,6 +120,10 @@ func equip(item: String) -> bool:
 	var result: Dictionary = band.equip_player(player_id, "main", item)
 	var ok: bool = result.get("ok", false) and controller.refresh_gear(player_id)
 	check(ok, "equip %s on the field: %s" % [item, result])
+	if ok:
+		var index := 4 if item == "xbow_auto" else 3
+		check(rig.bow_index == index and rig.is_crossbow() and rig.is_automatic() == (item == "xbow_auto"),
+			"compacted catalog preserves %s identity and trigger behavior" % item)
 	return ok
 
 func button(down: bool) -> void:

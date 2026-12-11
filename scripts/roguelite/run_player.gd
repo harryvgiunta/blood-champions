@@ -239,6 +239,8 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 
 func unbind() -> void:
 	clear_extra_attacks()
+	if engine != null:
+		engine.clear_crescent()
 	if body != null and is_instance_valid(body):
 		body.roguelite = null
 		body.roguelite_hold_downed = false
@@ -248,6 +250,7 @@ func unbind() -> void:
 			if body.rig.loadout_changed.is_connected(clear_extra_attacks):
 				body.rig.loadout_changed.disconnect(clear_extra_attacks)
 			body.rig.run_rate_scale = 1.0
+			body.rig.run_spell_rate_scale = 1.0
 			body.rig.run_off_rate_scale = 1.0
 			body.rig.run_compact_rate = 1.0
 			body.rig.bow_draw_scale = 1.0
@@ -296,11 +299,13 @@ func _apply_rate() -> void:
 	if rig == null or not is_instance_valid(rig):
 		return
 	var profile := active_profile()
-	var melee: bool = profile.get("weapon_class") == Weapons.MELEE
+	var melee: bool = profile.get("weapon_class") in [Weapons.MELEE, Weapons.STAFF]
 	rig.run_compact_rate = engine.stat("compact_rate_factor")
 	var scale: float = engine.melee_attack_scale() if melee else engine.attack_scale()
-	var common_rate: float = scale * timed_rate_multiplier()
+	var timed_rate := timed_rate_multiplier()
+	var common_rate: float = scale * timed_rate
 	var want: float = common_rate * float(profile.get("attack_mult", 1.0))
+	rig.run_spell_rate_scale = engine.attack_scale() * timed_rate * float(profile.get("attack_mult", 1.0))
 	if absf(float(rig.run_rate_scale) - want) > 0.0001:
 		rig.run_rate_scale = want
 	if rig.weapon == "dual":
@@ -601,7 +606,7 @@ func carrier_tags() -> Array[String]:
 		for key in ["projectile_bounce", "arrow_split"]:
 			if engine.stat_for(missile_family, key) >= EngineScript.TAGGED_COUNTS[key]:
 				tags.append("full:" + str(key))
-	elif tags.has("sweep"):
+	if tags.has("sweep"):
 		var any_room := false
 		for family in ["sword", "two_hand", "dagger", "shield", "melee"]:
 			if not tags.has("sweep:" + str(family)):
@@ -628,13 +633,18 @@ func _kit_tags() -> Array[String]:
 		out.append("melee")
 	elif family in ["bow", "staff"]:
 		out.append("projectile")
-	if family == "bow" and int(main.get("index", 0)) < 4:
+	if family == "staff":
+		out.append("two_hand")
+		out.append("melee")
+	if family == "bow" and int(main.get("index", 0)) < 3:
 		out.append("string_bow")
 	if has_shield:
 		out.append("shield")
 	var primary := _primary()
 	if not primary.is_empty():
 		_add_effect_tags(out, primary)
+	if family == "staff" and AbilityRules.on_melee_hit(AbilityRules.by_id(primary)):
+		_add_effect_tags(out, AbilityRules.STARTER_BY_FAMILY[AbilityRules.TYPE_STAFF])
 	for id in ability_levels:
 		if fits_carried_gear(AbilityRules.by_id(str(id))):
 			_add_effect_tags(out, str(id))
@@ -780,7 +790,7 @@ func melee_family(hand: String = "right") -> String:
 			return _effect_family(AbilityRules.type_of(definition), definition)
 	var item: Dictionary = _off_row() if hand == "left" else State.ITEMS.get(weapon_id, {})
 	var family := AbilityRules.starter_family_for_item(item)
-	return family if not family.is_empty() else "unarmed"
+	return "two_hand" if family == "staff" else family if not family.is_empty() else "unarmed"
 
 
 ## A cord can be worn with any kit. Its Three Strike cuts are generic melee,
@@ -900,6 +910,10 @@ func spell_damage_multiplier() -> float:
 	return maxf(0.0, 1.0 + engine.stat_for("staff", "spell_damage_mult"))
 
 
+func spell_cast_scale() -> float:
+	return 1.0 + engine.stat_for("staff", "spell_cast_mult") if engine != null else 1.0
+
+
 func bow_draw_scale() -> float:
 	if engine == null:
 		return 1.0
@@ -959,9 +973,8 @@ func melee_swing(forward: Vector3, hand := "right") -> Dictionary:
 	var out: Dictionary = engine.on_melee_swing(profile, forward)
 	out["damage_scale"] = float(out.get("damage_scale", 1.0)) \
 		* conditional_multiplier() * timed_damage_multiplier() * float(profile.get("damage_mult", 1.0))
-	# The swing's own effects - the crescent - leave at the moment the cut is
-	# committed, not when it lands: `Combat` starts its sweep on the same frame
-	# and a wave that waited for a contact would arrive behind the blade.
+	# While Crescent Wave is empowered by a landed hit, its crescents leave on
+	# committed swings rather than waiting for another contact behind the blade.
 	# The profile's own weight rides the knockback too: a javelin throws a body
 	# further than a knife even before a single Heavy Caliber is taken.
 	out["knockback"] = float(out.get("knockback", 1.0)) \

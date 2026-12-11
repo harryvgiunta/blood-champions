@@ -1,0 +1,685 @@
+{
+  "schema": 1,
+  "id": "cave_open_bowl",
+  "blender": {
+    "version": "5.1.2",
+    "seed": 71001
+  },
+  "units": "meters",
+  "up_axis": "Y",
+  "glb": {
+    "file": "cave_open_bowl.glb",
+    "sha256": "21aa9374861ba0ae1750ad8b919cebc95d6193bd3eb0627bb7d468f2c80388bb"
+  },
+  "markers": {
+    "Entry": [
+      0.0,
+      0.0,
+      20.7
+    ],
+    "Reward": [
+      0.0,
+      0.0,
+      -2.7
+    ],
+    "Gate0": [
+      -7.2,
+      0.0,
+      -22.5
+    ],
+    "Gate1": [
+      0.0,
+      0.0,
+      -22.5
+    ],
+    "Gate2": [
+      7.2,
+      0.0,
+      -22.5
+    ],
+    "Safe": [
+      0.0,
+      0.0,
+      10.8
+    ]
+  },
+  "boundary_points": [
+    [
+      30.6,
+      0.72,
+      12.674935
+    ],
+    [
+      30.6,
+      0.72,
+      6.337468
+    ],
+    [
+      30.6,
+      0.72,
+      -0.0
+    ],
+    [
+      30.6,
+      0.72,
+      -6.337468
+    ],
+    [
+      30.6,
+      0.72,
+      -12.674935
+    ],
+    [
+      26.118733,
+      0.72,
+      -17.156202
+    ],
+    [
+      21.637467,
+      0.72,
+      -21.637467
+    ],
+    [
+      17.156202,
+      0.72,
+      -26.118733
+    ],
+    [
+      12.674935,
+      0.72,
+      -30.6
+    ],
+    [
+      6.337468,
+      0.72,
+      -30.6
+    ],
+    [
+      0.0,
+      0.72,
+      -30.6
+    ],
+    [
+      -6.337468,
+      0.72,
+      -30.6
+    ],
+    [
+      -12.674935,
+      0.72,
+      -30.6
+    ],
+    [
+      -17.156202,
+      0.72,
+      -26.118733
+    ],
+    [
+      -21.637467,
+      0.72,
+      -21.637467
+    ],
+    [
+      -26.118733,
+      0.72,
+      -17.156202
+    ],
+    [
+      -30.6,
+      0.72,
+      -12.674935
+    ],
+    [
+      -30.6,
+      0.72,
+      -6.337468
+    ],
+    [
+      -30.6,
+      0.72,
+      -0.0
+    ],
+    [
+      -30.6,
+      0.72,
+      6.337468
+    ],
+    [
+      -30.6,
+      0.72,
+      12.674935
+    ],
+    [
+      -26.118733,
+      0.72,
+      17.156202
+    ],
+    [
+      -21.637467,
+      0.72,
+      21.637467
+    ],
+    [
+      -17.156202,
+      0.72,
+      26.118733
+    ],
+    [
+      -12.674935,
+      0.72,
+      30.6
+    ],
+    [
+      -6.337468,
+      0.72,
+      30.6
+    ],
+    [
+      0.0,
+      0.72,
+      30.6
+    ],
+    [
+      6.337468,
+      0.72,
+      30.6
+    ],
+    [
+      12.674935,
+      0.72,
+      30.6
+    ],
+    [
+      17.156202,
+      0.72,
+      26.118733
+    ],
+    [
+      21.637467,
+      0.72,
+      21.637467
+    ],
+    [
+      26.118733,
+      0.72,
+      17.156202
+    ]
+  ],
+  "dressing_points": [
+    [
+      31.769999,
+      6.704336,
+      13.159565
+    ],
+    [
+      31.978259,
+      6.674431,
+      6.337468
+    ],
+    [
+      31.708084,
+      8.040654,
+      -0.0
+    ],
+    [
+      31.580149,
+      7.765525,
+      -6.337468
+    ],
+    [
+      31.88836,
+      6.878439,
+      -13.208591
+    ],
+    [
+      27.055412,
+      5.740142,
+      -18.092881
+    ],
+    [
+      22.348574,
+      6.18868,
+      -22.348574
+    ],
+    [
+      17.908702,
+      6.360466,
+      -26.871233
+    ],
+    [
+      13.240668,
+      6.82344,
+      -31.965796
+    ],
+    [
+      6.337468,
+      7.260995,
+      -31.817594
+    ],
+    [
+      0.0,
+      7.545112,
+      -31.560054
+    ],
+    [
+      -6.337468,
+      7.590197,
+      -31.784824
+    ],
+    [
+      -13.244703,
+      6.273135,
+      -31.97554
+    ],
+    [
+      -17.929827,
+      6.170426,
+      -26.892358
+    ],
+    [
+      -22.335406,
+      6.470308,
+      -22.335406
+    ],
+    [
+      -27.038203,
+      6.341767,
+      -18.075672
+    ],
+    [
+      -31.914219,
+      6.413219,
+      -13.219304
+    ],
+    [
+      -31.596796,
+      7.188006,
+      -6.337468
+    ],
+    [
+      -31.677275,
+      7.814033,
+      -0.0
+    ],
+    [
+      -31.970771,
+      7.739937,
+      6.337468
+    ],
+    [
+      -31.803037,
+      7.343003,
+      13.173249
+    ],
+    [
+      -26.797137,
+      6.643574,
+      17.834606
+    ],
+    [
+      -22.485694,
+      6.386389,
+      22.485694
+    ],
+    [
+      -18.126212,
+      6.374188,
+      27.088742
+    ],
+    [
+      -13.122465,
+      6.443271,
+      31.68043
+    ],
+    [
+      -6.337468,
+      6.569235,
+      31.594829
+    ],
+    [
+      0.0,
+      7.551937,
+      31.911647
+    ],
+    [
+      6.337468,
+      7.534709,
+      31.903061
+    ],
+    [
+      13.084507,
+      7.188737,
+      31.588794
+    ],
+    [
+      17.927523,
+      6.387021,
+      26.890054
+    ],
+    [
+      22.609561,
+      6.504448,
+      22.609561
+    ],
+    [
+      26.958999,
+      6.085373,
+      17.996467
+    ]
+  ],
+  "navigation_test_points": [
+    [
+      0.0,
+      0.0,
+      20.7
+    ],
+    [
+      -19.8,
+      0.0,
+      10.8
+    ],
+    [
+      19.8,
+      0.0,
+      10.8
+    ],
+    [
+      -18.9,
+      0.0,
+      -14.4
+    ],
+    [
+      18.9,
+      0.0,
+      -14.4
+    ],
+    [
+      0.0,
+      0.0,
+      -2.7
+    ],
+    [
+      0.0,
+      0.0,
+      -22.5
+    ],
+    [
+      -16.2,
+      0,
+      5
+    ],
+    [
+      -16.2,
+      0.0,
+      -0.0
+    ],
+    [
+      -16.2,
+      0,
+      -5
+    ],
+    [
+      16.2,
+      0,
+      5
+    ],
+    [
+      16.2,
+      0.0,
+      -0.0
+    ],
+    [
+      16.2,
+      0,
+      -5
+    ],
+    [
+      0.0,
+      0.36,
+      -27.9
+    ]
+  ],
+  "geometry": {
+    "meshes": 16,
+    "vertices": 15806,
+    "triangles": 6712,
+    "materials": 2,
+    "embedded_images": 4,
+    "bounds": {
+      "min": [
+        -34.20000076293945,
+        -3.5999999046325684,
+        -34.20000076293945
+      ],
+      "max": [
+        34.20000076293945,
+        20.880001068115234,
+        34.20000076293945
+      ]
+    },
+    "exported_uv_max_relative_edge_error": 5.6926752872943354e-05,
+    "accessors_validated": 81,
+    "source_meshes": [
+      {
+        "name": "FloorOpenClearing",
+        "vertices": 385,
+        "triangles": 640,
+        "closed_solid": false
+      },
+      {
+        "name": "BoundaryRim",
+        "vertices": 1152,
+        "triangles": 2304,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverOuterMonolith0",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverOuterMonolith1",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverOuterMonolith2",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverOuterMonolith3",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder0",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder1",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder2",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder3",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder4",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder5",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "RoofFracturedVault",
+        "vertices": 514,
+        "triangles": 1024,
+        "closed_solid": true
+      },
+      {
+        "name": "RoofEnclosure",
+        "vertices": 384,
+        "triangles": 768,
+        "closed_solid": true
+      },
+      {
+        "name": "TunnelFracturedPassage0",
+        "vertices": 156,
+        "triangles": 308,
+        "closed_solid": true
+      },
+      {
+        "name": "TunnelFracturedPassage1",
+        "vertices": 156,
+        "triangles": 308,
+        "closed_solid": true
+      }
+    ],
+    "floor_max_slope_degrees": 7.59465874276439,
+    "floor_connected_components": 1,
+    "placement_evidence": {
+      "floor_probe_count": 117,
+      "reward_clear_radius_m": 8,
+      "entry_clear_line_m": 14,
+      "gate_obstacle_clearance_m": 3,
+      "navigation_points_checked": 14
+    },
+    "floor_surface": "Intentional connected open walkable surface; static trimesh collision required"
+  },
+  "uv": {
+    "repeats_per_meter": 0.25,
+    "rock_max_relative_edge_error": 5.513591490391434e-05,
+    "floor_max_relative_edge_error": 1.3771997411371473e-06,
+    "zero_area_triangles": 0,
+    "floor_charts": "Continuous metric planar charts, seams only at slope creases",
+    "rock_charts": "Orthonormal per-face metric flattening"
+  },
+  "source": {
+    "scripts": [
+      {
+        "file": "tools/arena_mesh.py",
+        "sha256": "dc6a4d16524f54f92f8f9af35f3f459eb11087b7520241ef36d3484f67a17825"
+      },
+      {
+        "file": "tools/arena_caves.py",
+        "sha256": "4b41a0afaac9440c76796141340175d596f7ee088486c312c52abb4454c9f42d"
+      },
+      {
+        "file": "tools/arena_open_bowl.py",
+        "sha256": "b9f0620a9df6d589d1a98a106082f6c13d84410b56b328544bad9b246891b4a9"
+      }
+    ],
+    "textures": [
+      {
+        "file": "assets/world/textures/terrain_dirt.png",
+        "sha256": "2a770a6851e5a663e6be8b3ac0d65c4a84c4a0463a174bdea986997e582479a6"
+      },
+      {
+        "file": "assets/world/textures/terrain_dirt_n.png",
+        "sha256": "2ec106861009e0189b481aed73af29467c5dffd46bbebd4896934f4e00cec187"
+      },
+      {
+        "file": "assets/world/textures/granite.png",
+        "sha256": "c95320162ab2dabbb212e2eb0c4eaca58a142a337a889a0aac1c014da9c59da1"
+      },
+      {
+        "file": "assets/world/textures/granite_n.png",
+        "sha256": "ae89635ea31bb93502d6a858a38145dc313bb7dbf8792c2bb259d20998c27735"
+      }
+    ],
+    "license": "CC BY-NC-SA 4.0",
+    "provenance": "Original geometry authored for Blood Champions through the included deterministic Blender scripts. Existing repository procedural terrain_dirt and granite textures reused unchanged; no external models or texture downloads."
+  },
+  "layout": {
+    "footprint": "octagonal clearing",
+    "floor_span_m": [
+      61.2,
+      61.2
+    ],
+    "raised_rim_height_m": 0.72,
+    "reward_clear_radius_m": 8,
+    "entry_clear_line_m": 14,
+    "outer_columns": 4,
+    "interior_boulders": 6,
+    "cover_layout": "staggered flanking pockets around an open central court",
+    "source_shape": "open_bowl",
+    "compact_scale": 0.9,
+    "tunnels": [
+      {
+        "start": [
+          -16.2,
+          0,
+          5
+        ],
+        "end": [
+          -16.2,
+          0,
+          -5
+        ],
+        "width_m": 7.4,
+        "height_m": 7.3
+      },
+      {
+        "start": [
+          16.2,
+          0,
+          5
+        ],
+        "end": [
+          16.2,
+          0,
+          -5
+        ],
+        "width_m": 7.4,
+        "height_m": 7.3
+      }
+    ],
+    "tunnel_min_full_width_headroom_m": 6.2,
+    "cover_relocations": [
+      {
+        "mesh": "CoverInteriorBoulder2",
+        "offset_godot_m": [
+          -3.6,
+          0,
+          -3.7
+        ]
+      },
+      {
+        "mesh": "CoverInteriorBoulder3",
+        "offset_godot_m": [
+          3.5,
+          0,
+          -2.9
+        ]
+      }
+    ],
+    "tunnel_placement_evidence": {
+      "flat_floor_probes": 966,
+      "capsule_clearance_probes": 378,
+      "capsule_radius_m": 1.05,
+      "capsule_height_m": 4.575
+    }
+  }
+}

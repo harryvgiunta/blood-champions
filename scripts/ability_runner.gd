@@ -76,38 +76,45 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 		return false
 	var starter := "" if shield_block else AbilityRules.primary_starter(rig)
 	var staff: bool = rig.staff_active
+	var staff_cast: bool = staff and not combat.staff_melee
+	var primary_cast := AbilityRules.staff_cast(rig) if staff_cast else ""
+	var cast_rate := 1.0
 	var run = actor.roguelite
+	if staff:
+		cast_rate = rig.spell_attack_rate() * (run.spell_cast_scale() if run != null else 1.0)
 	var owned: Dictionary = run.ability_levels if run != null else {}
 	var winner: Dictionary = {}
 	var best := 0
-	if staff:
-		winner = AbilityRules.by_id(starter)
+	if staff_cast:
+		winner = AbilityRules.by_id(primary_cast)
 		if winner.is_empty() or not AbilityRules.is_spell(winner):
 			return false
-		best = maxi(1, int(owned.get(starter, 0)))
-		_begin(winner, best, rig.attack_rate(), 1.0, true)
+		best = maxi(1, int(owned.get(primary_cast, 0)))
+		_begin(winner, best, cast_rate, 1.0, true)
 	for definition: Dictionary in AbilityRules.ABILITIES:
+		if AbilityRules.on_melee_hit(definition):
+			continue
 		var id := str(definition.id)
 		var level := maxi(int(id == starter), int(owned.get(id, 0)))
-		if level <= 0 or (staff and (id == starter or not AbilityRules.is_spell(definition))):
+		if level <= 0 or (staff_cast and (id == primary_cast or not AbilityRules.is_spell(definition))):
 			continue
 		if AbilityRules.on_shield_block(definition) != shield_block or not AbilityRules.fits_rig(definition, rig):
 			continue
 		var sample := float(roll_sample.call()) if roll_sample.is_valid() else proc_rng.randf()
 		if sample >= AbilityRules.proc_chance(id, level):
 			continue
-		if staff:
+		if staff and AbilityRules.is_spell(definition):
 			var layer = get_script().new()
 			add_child(layer)
 			layer.setup(actor, rig, combat, base_speed)
 			layer.layered = true
 			_layers.append(layer)
 			layer_started.emit(layer)
-			layer._begin(definition, level, playback_rate, 1.0, true)
+			layer._begin(definition, level, cast_rate, 1.0, true)
 		elif level > best:
 			winner = definition
 			best = level
-	if staff:
+	if staff_cast:
 		return true
 	if winner.is_empty() or (AbilityRules.needs_standing(winner) and not _stand_before_melee()):
 		return false
@@ -122,10 +129,12 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 	return true
 
 
+
+
 ## Hostile AI keeps its authored price and recovery, without player slots.
 func activate_enemy(definition: Dictionary) -> Dictionary:
 	var cost := float(definition.get("stamina_cost", 0.0))
-	if definition.is_empty() or actor.get("authoritative") != true or actor.get("alive") == false \
+	if definition.is_empty() or AbilityRules.on_melee_hit(definition) or actor.get("authoritative") != true or actor.get("alive") == false \
 			or actor.has_method("resolve_weapon_attack") or active or _enemy_recovery > 0.0 \
 			or combat.stagger_time > 0.0 or float(actor.stamina) < cost or not AbilityRules.fits_rig(definition, rig):
 		return {"ok": false}

@@ -213,6 +213,7 @@ func staff(id: String, direction: Vector3) -> void:
 	# Only the selected staff starter drives the hands; extra spells layer effects.
 	for skill in Rules.starter_options_for_item(State.ITEMS[id]):
 		var definition := Rules.by_id(skill)
+		if Rules.on_melee_hit(definition): continue # Imbues retain the swing, not a cast pose.
 		if not Procs.prepare(host,id,skill) or not host.combat.begin_staff() or host.ability.active_id != skill:
 			check(false,id+" could not start "+skill)
 			return

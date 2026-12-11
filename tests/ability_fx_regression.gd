@@ -152,7 +152,7 @@ func _check_coverage() -> void:
 	check(Signatures.missing_signatures().is_empty(),
 		"every catalog skill has a signature, missing %s"
 		% str(Signatures.missing_signatures()))
-	for id in AbilityRules.catalog_ids():
+	for id in AbilityRules.performed_ids():
 		var definition: Dictionary = AbilityRules.by_id(str(id))
 		var cues: Array = definition.get("cues", [])
 		check(not cues.is_empty(), "%s declares a beat" % str(id))
@@ -171,7 +171,7 @@ func _check_signatures() -> void:
 		stage.add_child(eye)
 		eye.look_at_from_position(rig.global_position + Vector3(4, 3, 4), rig.global_position + Vector3.UP)
 		eye.make_current()
-	for id in AbilityRules.catalog_ids():
+	for id in AbilityRules.performed_ids():
 		var definition: Dictionary = AbilityRules.by_id(str(id))
 		var cues: Array = definition.get("cues", [])
 		for index in cues.size():

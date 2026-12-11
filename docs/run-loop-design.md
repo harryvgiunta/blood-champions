@@ -899,7 +899,7 @@ line.
 
 | Per clear | Before | Landed first slice |
 | --- | ---: | ---: |
-| Chest | 1 random row (`2` on a boss hoard) | 1 choice from 3 from the promised surface and tier; 2X stands a second chest of the same promise; a Key chest pays keys and a Gear chest pays armour; the boss hoard still auto-rolls 2 |
+| Chest | 1 random row (`2` on a boss hoard) | 1 choice from 3 from the promised surface and tier; 2X stands a second chest of the same promise; a Key chest pays keys and a Gear chest offers 3 items to choose 1, carried until equipped; the boss hoard still auto-rolls 2 |
 | Growth surfaces | 1 pedestal choice from 3 a body, plus the chest | **merged**: one chest, one choice from 3 a body - the level's own reward |
 | Armour | 1 piece per opener, 0–3 welded mods | 1 piece per opener, 1–3 welded mods (never none) |
 | Gold | base + kills + chest | base + kills + chest; the harder gate pays a better/2X chest, not a gold multiplier |

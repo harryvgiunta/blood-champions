@@ -28,11 +28,11 @@ static func mod_form(id: String) -> String:
 		"dagger_arc": return "throwing_axe"
 		"mace_shot", "brute_force": return "club_makeshift"
 		"slow_hammer": return "warhammer"
-		"burn_shot", "burn_claws", "ember_spread", "crit_blast": return "fire_seed"
+		"burn_shot", "ember_spread", "crit_blast": return "fire_seed"
 		"chill_shot", "glass_springs": return "rime"
 		"gemstone", "rising_star": return "crystal"
 		"storm_shot", "storm_claws", "chain_lightning", "conducting_bodies": return "staff_fire"
-		"health_shot", "health_is_power", "regenerator", "vitality": return "healing_potion"
+		"health_shot", "health_is_power", "regenerator", "vitality", "heal_on_kill", "heal_on_hit": return "healing_potion"
 		"thick_blood", "blood_high", "bleed_shot", "bloodletting", "bloodstorm": return "ichor_vial"
 		"bloodthirst", "bleed_claws", "opening_vein": return "wolf_tooth"
 		"hex_shot", "piercing_hex", "grim_harvest": return "focus_skull_death"
@@ -61,7 +61,7 @@ static func mod_form(id: String) -> String:
 		"parry_master", "braced_guard", "hard_target": return "shield_buckler"
 		"bulwark", "shield_wall": return "shield_tower"
 		"spell_siphon", "arcane_focus", "echo_cast": return "focus_skull_life"
-		"coral_amulet", "adrenaline_amulet": return "pendant"
+		"coral_amulet", "adrenaline_amulet", "lucky_charm": return "pendant"
 	if id.begins_with("ring_of_") or id.ends_with("_ring"):
 		return "ring"
 	var row := Mods.get_mod(id)

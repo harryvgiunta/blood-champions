@@ -15,6 +15,10 @@ def build():
     # A tall fractured crown fills the guarded inner hole. Its bottom footprint
     # stays inside the rim so no hidden floor or disconnected walkable cap exists.
     arena.rock("CoverCentralSpire", (0, 0, -0.4), 9.7, 16.5, sides=24)
+    pockets = [(-23, -9, 2.0, 3.5), (-17, 12, 1.7, 3.0),
+               (15, -17, 1.8, 3.6), (26, 14, 1.6, 3.2)]
+    for i, (x, y, radius, height) in enumerate(pockets):
+        arena.rock(f"CoverAnnularOutcrop{i}", (x, y, -0.18), radius, height)
     for name, point in {"Entry": (0, -23, 0), "Reward": (22, 0, 0),
                         "Gate0": (-8, 25, 0), "Gate1": (0, 25, 0),
                         "Gate2": (8, 25, 0), "Safe": (0, -21, 0)}.items():
@@ -25,7 +29,8 @@ def build():
     arena.finish({"footprint": "octagonal annulus", "outer_apothem_m": 34,
                   "central_impassable_apothem_m": 10, "track_width_m": 24,
                   "spire_height_m": 16.5, "reward_clear_radius_m": 8,
-                  "entry_clear_line_m": 14})
+                  "entry_clear_line_m": 14,
+                  "cover_layout": "central spire with separated outcrops along the broad track"})
 
 
 if __name__ == "__main__":

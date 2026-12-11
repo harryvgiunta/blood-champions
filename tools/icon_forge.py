@@ -1360,6 +1360,24 @@ def backstab():
 
 # --- staff -----------------------------------------------------------------
 
+@icon("ember_edge")
+def ember_edge():
+    layers = plate("ember")
+    layers += staff_kit((0.27, 0.73), (0.73, 0.27), ferrule=False)
+    # Two distinct burning ferrules, with the unlit grip visible between them.
+    tongue = poly((0.65, 0.37), (0.59, 0.25), (0.72, 0.28),
+                  (0.78, 0.10), (0.79, 0.23), (0.91, 0.13),
+                  (0.84, 0.33), (0.74, 0.43))
+    core = taper((0.70, 0.34), (0.81, 0.21), 0.058, 0.006)
+    layers.append(Layer(sdf_union(tongue, rot(tongue, 180)), "ember", bevel=20))
+    layers.append(Layer(sdf_union(core, rot(core, 180)), "ember_hot", bevel=14))
+    for offset in [-0.055, 0.0, 0.055]:
+        layers.append(Layer(cap((0.465 + offset, 0.495 - offset),
+                                (0.505 + offset, 0.535 - offset), 0.013),
+                            "gold", bevel=9))
+    return layers
+
+
 @icon("fireball")
 def fireball():
     layers = plate("ember")
@@ -1961,6 +1979,7 @@ ICON_AURA = {
     "spin_slash": FAMILY_AURA["teal"], "backstab": FAMILY_AURA["blood"],
     "fireball": FAMILY_AURA["ember"], "cinder_lance": FAMILY_AURA["ember"],
     "fire_ray": FAMILY_AURA["ember"],
+    "ember_edge": FAMILY_AURA["ember"],
     "bone_spear": FAMILY_AURA["bone"], "grave_bloom": FAMILY_AURA["bone"],
     "ember_ward": FAMILY_AURA["ember"], "energy_shield": FAMILY_AURA["gold"],
     "focus": FAMILY_AURA["teal"], "stone_skin": FAMILY_AURA["ash"],

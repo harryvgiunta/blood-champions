@@ -21,7 +21,9 @@ Moving or attacking brings it back into play immediately; there's no draw delay.
 
 **Dual wield:** left mouse swings the main weapon; right mouse swings the offhand. Hold either or both to repeat on each weapon's own clock. **With a shield instead**, hold right mouse toward incoming arrows, thrown weapons, or spells to block them. Blocking costs stamina and needs no skill. Bows, staves, and other two-handed weapons leave no offhand free.
 
-At **Starter Rites**, press **G** to select a technique for the main weapon. A main-hand attack can trigger its technique; a staff always fires its chosen starter spell. Shields give no starter. Earned shield techniques roll as counters when the shield blocks a hit, not when you raise it or swing your weapon.
+**Mouse wheel by weapon:** while drawing a bow, scroll up to nock another arrow (up to four total), or down to remove one. Each extra arrow reduces every arrow's damage by 10%: two arrows deal 90% each, three 80%, four 70%. The shot fans out in an arc and spends the extra nocks; scroll again for the next volley. With dual weapons, either direction raises a one-second melee guard. With a staff, either direction performs a physical overhead swing. With a two-handed melee weapon, either direction performs an overhead for **double damage**; it has no quick stab. One-handed melee keeps wheel-up stab / wheel-down overhead. **Ctrl + wheel** still zooms without attacking.
+
+At **Starter Rites**, press **G** to select a technique for the main weapon. A main-hand attack can trigger its technique. With a staff, **left click alternates two-handed high and low sweeps at greatsword speed** and **right click casts the selected spell**; hold either to repeat. The wheel keeps the overhead swing. Physical staff swings can also trigger the starter and learned spells, alongside a two-handed melee technique. Shields give no starter. Earned shield techniques roll as counters when the shield blocks a hit, not when you raise it or swing your weapon.
 
 [Watch all ten weapon disciplines in combat](media/weapon-disciplines.mp4) · [Icons and in-game effects](media/weapon-disciplines.webp) · [See a weapon unlock](media/armory-starter-rites.webp)
 
@@ -72,7 +74,7 @@ surface pays. Clearing the first stage of each biome (floors **1** and **11**) a
 | Ability | learn a compatible automatic ability or raise one you already own for this run |
 | Attack | basic attacks: shots, swings, on-hit procs and the marks they leave |
 | Key (boss only) | three armory keys per player when anyone opens the shared chest; never a portal reward |
-| Gear | armour: a piece a tier, off a set floor the tier raises |
+| Gear | choose one of three pieces: two armor offers and a weapon, shield or focus; tier raises armor quality |
 
 Stamina rewards require an actual stamina-cost benefit. There are currently no
 ready cards for that category, so gates do not promise Stamina chests.
@@ -126,11 +128,11 @@ depth record. Closing it does not pause the party or pay the rewards again.
 - **The development Armory starts fully unlocked.** Every weapon and shield is available to new and existing players, including co-op guests, without keys or admin commands. Select a practice piece at its stand; existing keys and purchased rights are preserved.
 - **Armory issues are not loot.** Your selected weapons or weapon and shield go into the run. Worn and carried field loot is cleared on returning to town; your practice selections, keys and unlocks are kept. Armor and utility offhands still come from the field. Medicine is **Z** (bandage) or **V** (draught).
 - **Press `I` for your inventory.** **Damage Mods** improve your hits. **Abilities** are techniques, spells, and extra attacks. **Upgrades** cover speed, defense, health, and other bonuses. **Gear** shows what you wear and what you carry. The selected item's full description and available actions are on the right.
-  Picking up a weapon or earning armor never puts it on. Select the carried piece, then **Equip** or **Replace**. Replaced owned gear returns to your pack. **Drop** leaves one transferable item or rank on the ground for another player to collect. Armory issues, the free starter rank and bound Greed rewards cannot be traded this way.
+  Gear chests raise three items above the lid; choose one with **G**, **left click** or **pad A**. Opening the chest never grants or equips gear. The chosen piece goes to **Carried**; select it, then **Equip** or **Replace** to fit its dedicated slot: Main Hand, Off-Hand, Head, Chest, Hands, Legs or Boots. Replaced owned gear returns to your pack. **Right-click an item** or choose **Drop** to leave one transferable item or rank on the ground and free its slot. Picking it up does not equip it. Armory issues, the free starter rank and bound Greed rewards cannot be traded this way.
 - **Boss Key chests still bank keys.** Each of the two bosses leaves three keys per player, kept through a wipe or victory. The development build does not charge keys for Armory access. Elites pay gold, not keys.
 - **Abilities are run rewards.** An Ability chest offers up to three choices that fit your current weapon class and gear, including explicitly universal abilities. Choose a new ability or rank up an existing one. At its rank cap it is no longer offered. A short eligible pool stays short. Shops, upgrades and welded modifiers also respect your equipped kit.
-- **Techniques trigger in combat.** Each committed main-hand swing or shot can trigger a weapon technique. Each successful shield block can trigger a learned shield counter. At most one technique wins each roll: highest rank first, then catalog order. A staff always casts its starter; other successful spells fire alongside it. The HUD and inventory show current chance and power. Run ranks reset in town.
-  For example, a rank-1 technique has a 15% roll and 1× power. Rank 10 caps it at about 46.2% and 2.35× power. A staff's selected starter remains guaranteed.
+- **Techniques trigger in combat.** Each committed main-hand swing or shot can trigger a weapon technique. Each successful shield block can trigger a learned shield counter. At most one melee technique wins each roll: highest rank first, then catalog order. A staff's right-click cast guarantees its selected spell starter, or Fireball when Ember Edge is selected. Physical swings roll spell starters instead. Other successful spells fire alongside either attack without replacing the swing. Staves qualify for two-handed melee and spell upgrades. The HUD and inventory show current chance and power. Run ranks reset in town.
+  A rank-1 performed technique has a 15% roll and 1× power. Rank 10 caps it at about 46.2% and 2.35× power. **Ember Edge** is a selectable starter exclusive to the **Ember Staff**, not a Damage Mod: each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**, refreshed on success. Subsequent melee hits add **18 fire damage** at rank 1 and make a tiny explosion with a **0.7 m splash radius**. Nearby enemies take the fire damage; the struck target receives it only once. Ranks increase fire power, not chance or duration; melee and spell damage bonuses strengthen it. Misses, ranged hits and secondary damage cannot ignite it. The Bone Staff retains its own starter choices.
 - At a chest, aim at an offer and confirm with **G**, **left click** or **pad A**. **Esc** or **pad B** leaves it unspent.
 - **Arrows are unlimited.** There is no quiver to buy, count or empty; a bow is
   never refused.
@@ -145,7 +147,7 @@ depth record. Closing it does not pause the party or pay the rewards again.
   face; a held Fire Ray stops there too. A pierce makes a short chip rather
   than sounding like another explosion.
   [Watch and hear the four projectile spells](media/staff-casts.mp4).
-  Staff attacks cast spells even at close range.
+  Right-click casts work even at close range; left-click and wheel attacks strike with the staff itself.
 - **Every skill is drawn twice.** Each of the 52 combat skills and both medicines
   has its own icon in `assets/ui/abilities/` and a visible cue in the world. Cinder Lance draws molten
   glass into a single point; Grave Bloom opens a waxy trumpet on the struck
@@ -169,8 +171,9 @@ after it commits, or lure a volatile into a pack: when its warning ring runs
 out, the blast hurts *every* exposed faction within reach. Killing it during
 the fuse prevents the blast. Hearthstead itself does not hatch a brood.
 Blocked followers look for an open flank instead of pushing straight into the
-spawn ahead. Their walk/run cycle plays at 40% of its former rate; their speed,
-charge distance and attack windows are unchanged.
+spawn ahead. Slow bodies pursue at 4.225 m/s and fast ones at 6.825 m/s before
+level tuning. Their walk/run animation retains its 40% playback rate;
+attack windows and charge distance are unchanged.
 
 The ordinary bite alternates with a form-specific attack: the Gullet bucks
 forward, the Hook cuts inward, the Strider rakes sideways, and the Crown
@@ -190,9 +193,10 @@ mouth and delivers **ten small Blood Spawn**. They crawl out as living enemies;
 killing her during the delivery stops the ones that haven't emerged.
 
 **Breakables are part of combat.** A powder keg deals 35 base damage to nearby
-enemies and 16 to party members, including its breaker. Walls block the blast; nearby kegs can chain. Break a
-life or wind fountain to restore health or stamina nearby, or crack the guild
-coffer for party gold. The violet **breach seal** is not an exit: breaking it
+enemies and 16 to party members, including its breaker. Walls block the blast; nearby kegs can chain.
+Each combat floor has a flat **25% chance** of one well, equally likely to restore
+health or stamina; Rich Ground does not add extra wells. Break the well to release
+its pulse, or crack the guild coffer for party gold. The violet **breach seal** is not an exit: breaking it
 during combat calls a cluster of the island's elites, which count toward the
 clear. Leaving scenery intact never blocks the rewards.
 
@@ -226,9 +230,9 @@ Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
 | `V` | healing potion |
 | `Space` | jump; press again in midair for a second jump. Hold a `WASD` direction to launch that way, or release the movement keys to jump straight up. Landing restores your air jumps. |
 | `Shift` + `Space` | roll on the ground; in midair, use an available air jump instead. |
-| Hold left click | repeat melee swings, ranged shots or the staff's starter spell at the weapon's normal cadence. Bows and windlass crossbows auto-release at 100% draw; let go earlier for a partial shot. The automatic crossbow cancels an incomplete feed when released. |
+| Hold left click | repeat melee swings (including staves) or ranged shots at the weapon's normal cadence. Bows and windlass crossbows auto-release at 100% draw; let go earlier for a partial shot. The automatic crossbow cancels an incomplete feed when released. |
 | Shift + hold left click | the shortsword keeps alternating right and left cuts, even while sprinting. Other single-wielded one-handed blades use rising returns; two-handed melee weapons use hewing cuts. |
-| Right click | guard or quick-loot the ground |
+| Right click | cast with a staff (hold to repeat), swing an offhand weapon, guard, or quick-loot the ground; in the inventory, drop the clicked transferable item |
 | `T` | throw the melee piece (throwing weapons have charges) |
 | `G` | interact: select an Armory pedestal or use a gate, chest or shop |
 | `K` | collect the selected piece into your personal pack |

@@ -12,15 +12,21 @@ const Kit = preload("res://scripts/weapon_classes.gd")
 const PassiveCard = preload("res://scripts/warband/skill_card.gd")
 
 const CASES := {
-	"bow_long": ["piercing_points", "spiral_shot", "hunters_focus"],
-	"sword_short": ["blender", "cleaving_steel", "bloodstorm"],
-	"staff_fire": ["arcane_focus", "piercing_hex", "arcane_surge"],
+	"bow_long": [["piercing_points"], ["spiral_shot"], ["hunters_focus"]],
+	"sword_short": [["blender"], ["cleaving_steel"], ["bloodstorm"]],
+	"staff_fire": [["arcane_focus", "blender"], ["piercing_hex"], ["arcane_surge", "bloodstorm"]],
 }
 ## Expected memberships are authored here, independently of the catalog predicate.
 const CASE_SURFACES := {
-	"bow_long": [["weapons", "attack"], ["weapons", "damage", "attack"], ["weapons", "attack"]],
-	"sword_short": [["weapons", "attack"], ["weapons", "attack"], ["weapons", "attack"]],
-	"staff_fire": [["weapons", "damage"], ["weapons", "attack"], ["weapons", "damage"]],
+	"piercing_points": ["weapons", "attack"],
+	"spiral_shot": ["weapons", "damage", "attack"],
+	"hunters_focus": ["weapons", "attack"],
+	"blender": ["weapons", "attack"],
+	"cleaving_steel": ["weapons", "attack"],
+	"bloodstorm": ["weapons", "attack"],
+	"arcane_focus": ["weapons", "damage"],
+	"piercing_hex": ["weapons", "attack"],
+	"arcane_surge": ["weapons", "damage"],
 }
 var failures := 0
 
@@ -51,6 +57,8 @@ func _initialize() -> void:
 	check_specialties()
 	check_categories(rng)
 	check_family_boundaries(rng)
+	check_staff_hybrid_eligibility()
+	check_staff_gear_switching()
 	print("WEAPON_REWARD_FILTER_REGRESSION failures=%d" % failures)
 	quit(1 if failures else 0)
 
@@ -71,6 +79,9 @@ func check_inventory_sections() -> void:
 	var run := new_run("staff_fire")
 	check(run.gain_ability("fire_ray") and run.take_mod("spellstorm").ok and run.take_mod("red_ledger").ok,
 		"Staff receives an ability, a repeat-cast mod and a damage bargain")
+	check(run.take_mod("heal_on_kill").ok and run.take_mod("heal_on_kill").ok
+		and run.take_mod("heal_on_hit").ok, "healing upgrades stack in the staff inventory")
+	check(run.take_mod("spell_cast").ok and run.take_mod("spell_cast").ok, "Spell Cast stacks in the staff inventory")
 	var cards := {}
 	for entry in PassiveCard.carried(run.body): cards[entry.id] = entry
 	check(cards.has("fire_ray") and cards.fire_ray.group == "ability" and cards.fire_ray.source == "ability",
@@ -80,6 +91,30 @@ func check_inventory_sections() -> void:
 		"A repeat-cast mod shows its real pooled odds and power in Abilities, but drops as a mod")
 	check(cards.has("red_ledger") and cards.red_ledger.group == "damage" and cards.red_ledger.detail.contains("cannot be dropped"),
 		"A signed bargain explains its restriction in its effect's section")
+	check(cards.has("heal_on_kill") and cards.heal_on_kill.group == "upgrade"
+		and cards.heal_on_kill.brief == "Health per kill: " + String.num(4.0, 2),
+		"two Heal on Kill copies display four flat health, without Grim Harvest's extra point")
+	check(cards.has("heal_on_hit") and cards.heal_on_hit.group == "upgrade"
+		and cards.heal_on_hit.brief == "Health per hit: " + String.num(1.0, 2),
+		"Heal on Hit displays one flat health, not a percentage")
+	check(cards.has("spell_cast") and cards.spell_cast.group == "upgrade" and cards.spell_cast.level == 2
+		and cards.spell_cast.brief == "Spell casting speed bonus: " + String.num(14.0, 2) + "%",
+		"two Spell Cast copies display fourteen percent without diminishing returns")
+	run.body.rig.starter_choices = {"staff": "ember_edge"}
+	run.apply_stats()
+	var ember_cards := PassiveCard.carried(run.body).filter(func(entry): return entry.id == "ember_edge")
+	check(ember_cards.size() == 1 and ember_cards[0].source == "ability" and ember_cards[0].group == "ability"
+		and ember_cards[0].kind == "Starter ability" and ember_cards[0].level == 1,
+		"Ember appears as the selected starter ability, never a damage modifier")
+	if ember_cards.size() == 1:
+		var ember: Dictionary = ember_cards[0]
+		check(ember.stats.contains(String.num(50.0, 1) + "% chance per melee hit") and ember.stats.contains("7 sec")
+			and not ember.stats.contains("guaranteed") and not ember.brief.contains("100%"),
+			"the Ember card explains fixed contact odds and refresh duration without promising a cast")
+	check(run.gain_ability("ember_edge"), "selected Ember can receive its first reward rank")
+	var raised := PassiveCard.ability_entry("ember_edge", run.ability_level("ember_edge"), true, true)
+	check(raised.stats.contains(String.num(50.0, 1) + "% chance per melee hit") and raised.stats.contains("1.15× base power"),
+		"ranking Ember increases displayed power, not proc chance")
 	free_run(run)
 
 
@@ -96,6 +131,7 @@ func new_run(weapon: String, off: String = "") -> Player:
 
 
 func dress_rig(rig: Archer, weapon: String, off: String = "") -> void:
+	rig.player_hands = true
 	var main: Dictionary = State.ITEMS.get(weapon, {"kind": "none"})
 	rig.held_main_id = weapon
 	rig.held_off_id = off
@@ -125,36 +161,48 @@ func except_these(ids: Array) -> Array[String]:
 
 
 func check_surfaces(run: Player, rng: RandomNumberGenerator) -> void:
-	var eligible: Array = CASES[run.weapon_id]
+	var tiers := [Mods.RARITY_COMMON, Mods.RARITY_EPIC, Mods.RARITY_LEGENDARY]
+	var by_tier: Array = CASES[run.weapon_id]
+	var eligible := []
+	for group: Array in by_tier:
+		eligible.append_array(group)
 	var remaining := []
-	for group: Array in CASES.values():
-		remaining.append_array(group)
+	for groups: Array in CASES.values():
+		for group: Array in groups:
+			remaining.append_array(group)
 	var spent := except_these(remaining)
 	var tags := run.carrier_tags()
-	for index in eligible.size():
-		var tier: String = [Mods.RARITY_COMMON, Mods.RARITY_EPIC, Mods.RARITY_LEGENDARY][index]
+	for index in tiers.size():
+		var tier: String = tiers[index]
 		for surface in Mods.CARD_SURFACES:
-			var expected: Array = [eligible[index]] if CASE_SURFACES[run.weapon_id][index].has(surface) else []
+			var expected := []
+			for id in by_tier[index]:
+				if CASE_SURFACES[id].has(surface):
+					expected.append(id)
 			var cards := Mods.deal(rng, Mods.promise(surface, tier), 3, spent, tags)
+			cards.sort()
+			expected.sort()
 			check(cards == expected, "%s: %s/%s offered %s instead of %s" % [run.weapon_id, surface, tier, cards, expected])
 			var exhausted := spent.duplicate()
-			exhausted.append(eligible[index])
+			exhausted.append_array(by_tier[index])
 			check(Mods.deal(rng, Mods.promise(surface, tier), 3, exhausted, tags).is_empty(),
 				"%s: exhausted %s/%s borrowed another category, class or tier" % [run.weapon_id, surface, tier])
 	for source in [Mods.SOURCE_WELD, Mods.SOURCE_CACHE, Mods.SOURCE_STALL, Mods.SOURCE_HOARD]:
-		var cards := Mods.roll_shelf(rng, source, 5, 4, 0, spent, tags)
+		var cards := Mods.roll_shelf(rng, source, 5, 10, 0, spent, tags)
 		var expected_tiers := Mods.source_tiers(source, 5)
 		for id in eligible:
 			check(cards.has(id) == expected_tiers.has(Mods.rarity_of(id)), "%s: %s missed or added %s" % [run.weapon_id, source, id])
 		for id in cards:
 			check(eligible.has(id), "%s: %s offered %s" % [run.weapon_id, source, id])
 	var hoard := Mods.hoard(rng, 1, 0, 5, spent, tags)
-	check(hoard == [eligible[2]], "%s: wrong guaranteed legendary %s" % [run.weapon_id, hoard])
-	for id in eligible.slice(0, 2):
-		spent.append(id)
+	check(hoard.size() == 1 and by_tier[2].has(hoard[0]), "%s: wrong guaranteed legendary %s" % [run.weapon_id, hoard])
+	var last: String = by_tier[2][0]
+	for id in eligible:
+		if id != last:
+			spent.append(id)
 	var armor := Armor.roll(rng, 1, 1, {}, 0, spent, tags)
-	check(armor.mods == [eligible[2]], "%s: weld fallback selected %s" % [run.weapon_id, armor.mods])
-	spent.append(eligible[2])
+	check(armor.mods == [last], "%s: weld fallback selected %s" % [run.weapon_id, armor.mods])
+	spent.append(last)
 	check(Mods.pick_legal(rng, spent, tags).is_empty(), "Exhausted hand crossed weapon classes")
 
 
@@ -165,6 +213,7 @@ func check_categories(rng: RandomNumberGenerator) -> void:
 		"fast_shot": ["weapons", "attack"],
 		"speed_demon": ["speed"],
 		"ring_of_swiftness": ["speed"],
+		"spell_cast": ["weapons", "speed"],
 		"damage_slide": ["damage", "speed"],
 		"hard_target": ["health"],
 		"guardians_instinct": ["weapons", "health"],
@@ -206,13 +255,13 @@ func check_categories(rng: RandomNumberGenerator) -> void:
 
 
 func check_family_boundaries(rng: RandomNumberGenerator) -> void:
-	var candidates := ["serrated_edge", "opening_vein", "guardians_instinct", "arcane_focus", "quick_draw"]
+	var candidates := ["serrated_edge", "opening_vein", "guardians_instinct", "arcane_focus", "spell_cast", "quick_draw"]
 	var spent := except_these(candidates)
 	var cases := [
 		["sword_short", "", ["serrated_edge"]],
 		["sword_short", "shield_wood", ["serrated_edge", "guardians_instinct"]],
 		["dagger_iron", "", ["opening_vein"]],
-		["staff_fire", "", ["arcane_focus"]],
+		["staff_fire", "", ["arcane_focus", "spell_cast"]],
 		["bow_long", "", ["quick_draw"]],
 		["xbow_auto", "", []],
 	]
@@ -223,13 +272,77 @@ func check_family_boundaries(rng: RandomNumberGenerator) -> void:
 		var expected: Array = entry[2].duplicate()
 		expected.sort()
 		check(cards == expected, "%s/%s crossed a weapon subfamily: %s" % [entry[0], entry[1], cards])
+		var speed := Mods.deal(rng, Mods.promise("speed", Mods.RARITY_COMMON), 3, except_these(["spell_cast"]), run.carrier_tags())
+		check(speed == (["spell_cast"] if entry[0] == "staff_fire" else []), "Spell Cast's Speed reward respects the actual weapon")
 		free_run(run)
 	var two_hand_spent := except_these(["whirling_fury", "spell_siphon"])
-	for entry in [["sword_short", []], ["sword_great", ["whirling_fury"]], ["staff_fire", ["spell_siphon"]]]:
+	for entry in [["sword_short", []], ["sword_great", ["whirling_fury"]], ["staff_fire", ["spell_siphon", "whirling_fury"]]]:
 		var run := new_run(entry[0])
-		check(Mods.deal(rng, Mods.promise("attack", Mods.RARITY_EPIC), 3, two_hand_spent, run.carrier_tags()) == entry[1],
-			"%s crossed the two-hand/staff attack boundary" % entry[0])
+		var cards := Mods.deal(rng, Mods.promise("attack", Mods.RARITY_EPIC), 3, two_hand_spent, run.carrier_tags())
+		cards.sort()
+		check(cards == entry[1], "%s lost its two-hand/staff attack eligibility" % entry[0])
 		free_run(run)
+
+
+func check_staff_hybrid_eligibility() -> void:
+	for weapon in ["staff_fire", "staff_bone"]:
+		var run := new_run(weapon)
+		var rig = run.body.rig
+		var main: Dictionary = State.ITEMS[weapon]
+		rig.player_hands = false
+		check(not Rules.fits_rig(Rules.by_id("spin_slash"), rig)
+			and Rules.fits_rig(Rules.by_id("fireball"), rig),
+			"%s enemy staff keeps its authored spell-only kit" % weapon)
+		rig.player_hands = true
+		check(not run.can_gain_ability("ember_edge"), "%s cannot discover an unselected starter" % weapon)
+		rig.starter_choices = {"staff": "ember_edge"}
+		run.apply_stats()
+		var ember_staff: bool = weapon == "staff_fire"
+		check(run.can_gain_ability("ember_edge") == ember_staff and run.ability_level("ember_edge") == int(ember_staff)
+			and run.ability_level("fireball") == int(not ember_staff),
+			"%s only grants starters belonging to its exact staff profile" % weapon)
+		check(run.take_mod("ember_spread").ok, "%s base Fireball still qualifies for its blast upgrade" % weapon)
+		for definition in Rules.ABILITIES:
+			check(Rules.fits_rig(definition, rig) == Rules.fits_gear(definition, main, {}),
+				"%s rig and gear disagree on %s" % [weapon, definition.id])
+		for id in ["spin_slash", "wide_sweep", "ground_breaker", "executioner", "fire_ray", "three_strike", "dash"]:
+			check(Rules.fits_gear(Rules.by_id(id), main, {}) and run.gain_ability(id),
+				"%s can earn hybrid ability %s" % [weapon, id])
+		for id in ["double_slash", "knife_work", "barrage", "shield_bash", "meridian_fall", "cairn_choir", "reedwake"]:
+			check(not Rules.fits_gear(Rules.by_id(id), main, {}) and not run.gain_ability(id),
+				"%s must not borrow another weapon's technique %s" % [weapon, id])
+		for id in ["whirling_fury", "whirlwind_edge", "bloodstorm", "arcane_focus"]:
+			check(run.take_mod(id).ok, "%s accepts hybrid modifier %s" % [weapon, id])
+		for id in ["serrated_edge", "opening_vein", "guardians_instinct", "split_fletching", "spiral_shot"]:
+			check(not run.take_mod(id).ok, "%s refuses unrelated modifier %s" % [weapon, id])
+		check(run.take_mod("heavy_arc").ok and run.take_mod("heavy_arc").ok and run.take_mod("broad_arc").ok,
+			"%s can fill its learned two-hand cleave" % weapon)
+		check(not Mods.row_fits_carrier("heavy_arc", run.carrier_tags()) and run.take_mod("broad_arc").ok,
+			"%s rejects capped two-hand cleave but can still improve Three Strike" % weapon)
+		check(run.take_mod("broad_arc").ok and not run.take_mod("broad_arc").ok,
+			"%s refuses more cleave once both melee families are full" % weapon)
+		free_run(run)
+
+
+func check_staff_gear_switching() -> void:
+	var run := new_run("staff_fire")
+	check(run.gain_ability("wide_sweep") and run.gain_ability("fire_ray")
+		and run.take_mod("whirling_fury").ok and run.take_mod("arcane_focus").ok,
+		"Staff learns and owns both attack paths")
+	for entry in [["sword_great", true, false], ["sword_short", false, false],
+			["bow_long", false, false], ["staff_bone", true, true]]:
+		var weapon: String = entry[0]
+		run.set_weapon(weapon)
+		dress_rig(run.body.rig, weapon)
+		run.apply_stats()
+		check(run.can_gain_ability("wide_sweep") == entry[1] and run.can_gain_ability("fire_ray") == entry[2],
+			"%s refreshes earned hybrid ability eligibility" % weapon)
+		check((run.engine.stat_for("two_hand", "whirlwind_chance") > 0.0) == entry[1]
+			and (run.engine.stat_for("staff", "spell_damage_mult") > 0.0) == entry[2],
+			"%s activates only usable carried hybrid modifiers" % weapon)
+		check(run.ability_level("wide_sweep") == 1 and run.ability_level("fire_ray") == 1,
+			"%s preserves earned hybrid ranks across gear changes" % weapon)
+	free_run(run)
 
 
 func check_grants() -> void:
@@ -319,7 +432,7 @@ func check_specialties() -> void:
 	staff.body.rig.starter_choices = {"staff": "splinter_bolt"}
 	check(not staff.take_mod("ember_spread").ok, "Radius upgrade offered for a spell with no blast")
 	check(staff.gain_ability("grave_bloom") and staff.take_mod("ember_spread").ok, "A learned blast did not open its radius upgrade")
-	check(not staff.take_mod("split_fletching").ok and not staff.gain_ability("dash"), "A staff accepted an arrow or non-layerable move")
+	check(not staff.take_mod("split_fletching").ok and staff.gain_ability("dash"), "A hybrid staff rejects arrow upgrades but accepts a universal melee move")
 	free_run(staff)
 	var repeater := new_run("xbow_auto")
 	check(not repeater.take_mod("magical_nock").ok and not repeater.take_mod("quick_draw").ok,

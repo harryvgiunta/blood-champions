@@ -177,6 +177,15 @@ static func contact(parent: Node3D, id: String, at: Vector3, outward: Vector3,
 		radius: float, continues: bool, terrain := false, performed := true) -> void:
 	if not is_instance_valid(parent):
 		return
+	if id == "ember_edge":
+		var spark = new()
+		spark._life = 0.28
+		spark._setup_school(Furnace, id, &"burst", Motion.STRIKE)
+		parent.add_child(spark)
+		# The furnace halo spans several local units; this is a contact pop,
+		# not a full fireball plume covering the wielder's torso.
+		spark.global_transform = Transform3D(axis(outward).scaled(Vector3.ONE * radius * 0.4), at)
+		return
 	# A solved collision on the owner or its reliable contact on the mirror;
 	# never the speculative flight, expiry, or one of the beam damage ticks.
 	var event := "pass" if continues else "impact"

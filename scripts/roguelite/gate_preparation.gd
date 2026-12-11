@@ -106,7 +106,7 @@ func prepare(biome: String, run_seed: int, index: int, variation: int) -> void:
 func _chosen_files(biome: String, variation: int) -> PackedStringArray:
 	var files := PackedStringArray()
 	if biome != "arena":
-		var id: String = ArenaLayout.IDS[posmod(variation, ArenaLayout.IDS.size())]
+		var id := ArenaLayout.asset_id(biome, variation)
 		files.append(ArenaLayout.DIR + id + ".glb")
 		files.append(ArenaLayout.DIR + id + "_navigation.res")
 	var layers := PackedStringArray(["terrain_noise"])

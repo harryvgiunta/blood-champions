@@ -42,6 +42,7 @@ func equip(id: String) -> void:
 	run_player.set_weapon(id)
 	run_player.ability_levels.clear()
 	body.rig.run_rate_scale = 1.0
+	body.rig.run_spell_rate_scale = 1.0
 	body.rig.run_compact_rate = 1.0
 	body.combat.set_aim(Vector3(0.0, 1.0, -15.0))
 	target.blows.clear()
@@ -103,11 +104,13 @@ func run() -> void:
 	travel(thrust_target, thrust_decoy)
 	ranged()
 	staff()
+	staff_melee()
 	authority()
 	for weapon: String in ["bow_short", "xbow_auto", "staff_fire"]:
 		var normal := ranged_window(weapon, 1.0)
 		var hasted := ranged_window(weapon, 2.0)
 		check(normal.x > 0 and hasted.x > normal.x and hasted.y > normal.y, "%s: haste increased rolls and performed shots (%s to %s)" % [weapon, normal, hasted])
+	spell_cast_speed()
 	world.free()
 	print("ATTACK_PROC_REGRESSION failures=", failures)
 	quit(int(failures != 0))
@@ -268,6 +271,7 @@ func ranged() -> void:
 func ranged_window(weapon: String, rate: float) -> Vector2i:
 	equip(weapon)
 	body.rig.run_rate_scale = rate
+	body.rig.run_spell_rate_scale = rate
 	var spells: bool = body.rig.staff_active
 	if spells: run_player.ability_levels = {"cinder_lance": 1}
 	var released := [0]
@@ -275,11 +279,11 @@ func ranged_window(weapon: String, rate: float) -> Vector2i:
 		if node is Effects.Arrow or node is Effects.SpellProjectile: released[0] += 1
 	effects.child_entered_tree.connect(launch)
 	var controller := Controller.new()
-	controller._perform(body, "attack_down", {"aim": body.combat.aim_point, "variant": ""})
+	controller._perform(body, "cast_down" if spells else "attack_down", {"aim": body.combat.aim_point, "variant": ""})
 	for i in 150:
-		controller._step_attack(body)
+		controller._step_attack(body, false, "left" if spells else "right")
 		clock(1.0 / 30.0)
-	controller._perform(body, "attack_up", body.combat.aim_point)
+	controller._perform(body, "cast_up" if spells else "attack_up", body.combat.aim_point)
 	controller.free()
 	effects.child_entered_tree.disconnect(launch)
 	return Vector2i(rolls, released[0])
@@ -289,7 +293,7 @@ func staff() -> void:
 	body.rig.starter_choices = {"staff": "splinter_bolt"}
 	run_player.ability_levels = {"fire_ray": 1, "cinder_lance": 3, "double_slash": 4, "splinter_bolt": 2, "ember_ward": 2}
 	var n := effects.missiles().size()
-	check(not body.combat.begin_melee() and not body.combat.begin_throw() and rolls == 0, "staff never physically swings or throws")
+	check(not body.combat.begin_throw() and rolls == 0, "staff cannot be thrown")
 	check(body.combat.begin_staff() and not body.combat.begin_staff(), "staff starter is guaranteed, reentry is refused")
 	check(body.ability.active_id == "splinter_bolt" and body.rig.ability_id == "splinter_bolt" and rolls == 3, "only additional compatible spells roll; none takes the primary pose")
 	check(effects.beams().size() == 1, "layer's held ray opens on its authored zero cue")
@@ -311,6 +315,96 @@ func staff() -> void:
 	check(body.combat.begin_staff() and body.ability.active_id == "splinter_bolt" and effects.beams().size() == 1, "missed additional spells never suppress the next primary")
 	body.combat.stagger(0.5)
 	check(not body.ability.active and is_instance_valid(ray) and ray._stopped, "interruption closes independently owned rays without firing another cue")
+
+func staff_melee() -> void:
+	for variant: String in ["diagonal_right", "overhead"]:
+		equip("staff_fire")
+		run_player.ability_levels = {"cinder_lance": 2}
+		var before := effects.missiles().size()
+		check(body.combat.begin_melee("right", variant) and basic_swings == 1 and not body.ability.active,
+			"staff " + variant + " keeps the physical swing while successful spells layer")
+		check(rolls == 2 and body.ability._layers.size() == 2,
+			"staff melee rolls its starter and owned spell once each")
+		check(not body.combat.begin_staff() and not body.combat.begin_melee() and rolls == 2,
+			"the committed staff swing cannot be bypassed by another attack")
+		clock(0.51)
+		var shots := effects.missiles().slice(before)
+		var ids: Array = []
+		for shot in shots: ids.append(shot.performance_id)
+		check(ids.size() == 2 and ids.has("fireball") and ids.has("cinder_lance") and body.rig.is_melee(),
+			"both rolled spells launch real missiles without stealing the staff swing")
+		clock(body.rig.melee_seconds("right"))
+		check(not body.rig.is_melee(), "staff melee pays its full recovery")
+	equip("staff_bone")
+	run_player.ability_levels = {"spin_slash": 2, "cinder_lance": 1}
+	check(body.combat.begin_melee("right", "diagonal_right") and body.ability.active_id == "spin_slash"
+		and basic_swings == 0 and body.ability._layers.size() == 2,
+		"staff can perform a two-hand technique alongside its rolled spells")
+	clock(body.ability.duration / body.ability.playback_rate + 0.01)
+	die = 1.0
+	check(body.combat.begin_melee("right", "diagonal_left") and basic_swings == 1 and not body.ability.active,
+		"missed staff procs still deliver the physical swing")
+	clock(body.rig.melee_seconds("right") + 0.01)
+	die = 0.0
+	check(body.combat.begin_staff() and body.ability.active_id == Rules.primary_starter(body.rig),
+		"right-click casting never substitutes a learned melee technique")
+	body.combat.stop()
+
+
+func spell_cast_speed() -> void:
+	equip("staff_fire")
+	body.rig.starter_choices = {"staff": "splinter_bolt"}
+	run_player.ability_levels = {"cinder_lance": 1}
+	run_player.apply_stats()
+	for stacks in range(11):
+		if stacks > 0:
+			check(run_player.take_mod("spell_cast").ok, "Spell Cast grants stack %d" % stacks)
+		for missile in effects.missiles(): missile.free()
+		var rate: float = body.rig.attack_rate() * (1.0 + 0.07 * stacks)
+		check(body.combat.begin_staff(), "stack %d admits a normal cast" % stacks)
+		check(is_equal_approx(body.ability.playback_rate, rate) and is_equal_approx(body.rig.ability_rate, rate),
+			"stack %d adds exactly seven percent to the cast and animation clocks" % stacks)
+		check(body.ability._layers.size() == 1 and is_equal_approx(body.ability._layers[0].playback_rate, rate),
+			"layered spells inherit casting speed exactly once")
+		clock(0.25 / rate)
+		check(effects.missiles().is_empty(), "haste retains the spell's wind-up")
+		clock(0.02 / rate)
+		var shots := effects.missiles()
+		check(shots.size() == 1 and shots[0].performance_id == "cinder_lance", "the layer releases on its accelerated cue")
+		clock(0.02 / rate)
+		shots = effects.missiles()
+		check(shots.size() == 2, "the primary releases on its own accelerated cue")
+		for shot in shots:
+			var definition := Rules.by_id(shot.performance_id)
+			check(is_equal_approx(shot.velocity.length(), float(definition.effect.speed)), "casting haste does not speed up projectiles")
+			check(is_equal_approx(shot.damage, Rules.damage_for(definition, body.rig) * float(run_player.active_profile().damage_mult)),
+				"casting haste preserves normal spell damage")
+		clock(0.40 / rate)
+		check(body.ability.active, "casting haste retains the full recovery")
+		clock(0.02 / rate)
+		check(not body.ability.active and body.rig.phase == "READY", "the next attack is ready after accelerated recovery")
+	check(not run_player.take_mod("spell_cast").ok, "Spell Cast refuses an eleventh copy")
+	check(run_player.drop_upgrade("mod", "spell_cast") and is_equal_approx(run_player.spell_cast_scale(), 1.63),
+		"dropping a copy removes exactly seven percentage points")
+	for weapon in ["bow_short", "sword_short"]:
+		equip(weapon)
+		run_player.apply_stats()
+		check(is_equal_approx(run_player.spell_cast_scale(), 1.0) and not run_player.take_mod("spell_cast").ok,
+			"a carried Spell Cast is inactive and cannot be bought with " + weapon)
+	equip("staff_fire")
+	run_player.apply_stats()
+	check(is_equal_approx(run_player.spell_cast_scale(), 1.63), "reequipping the staff restores the remaining stacks")
+	check(run_player.take_mod("rapid_fire").ok and body.combat.begin_staff(), "Spell Cast combines with general attack haste")
+	var hasted: float = body.rig.attack_rate() * 1.63
+	check(is_equal_approx(body.ability.playback_rate, hasted), "casting speed multiplies the already-hasted normal rate once")
+	clock(float(body.ability.duration) / hasted + 0.01)
+	for stack in range(9):
+		check(run_player.drop_upgrade("mod", "spell_cast"), "each loose copy can be dropped")
+	check(run_player.drop_upgrade("mod", "rapid_fire") and is_equal_approx(run_player.spell_cast_scale(), 1.0),
+		"removing all copies restores normal casting speed")
+	check(body.combat.begin_staff() and is_equal_approx(body.ability.playback_rate, body.rig.attack_rate()),
+		"the next real cast uses the restored rate")
+	clock(float(body.ability.duration) / body.ability.playback_rate + 0.01)
 
 func authority() -> void:
 	equip("staff_fire")

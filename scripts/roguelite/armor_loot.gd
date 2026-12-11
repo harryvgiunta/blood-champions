@@ -1,6 +1,6 @@
 extends RefCounted
-## The armour a reward chest pays out: one random slot per body, a set the level's
-## ladder can afford, and one to three modifiers welded to the piece. A piece is
+## The armour a reward chest offers: a slot, a set the level's ladder can afford,
+## and one to three modifiers welded to the piece. A piece is
 ## never plain: the first row is welded on every roll, and the better the gear -
 ## the set it is cut from and the promise it came off - the more rows ride it.
 ## The only body that gets a bare piece is one that has maxed every row its hands
@@ -8,8 +8,8 @@ extends RefCounted
 ##
 ## The roll is pure but for the generator it is handed. The director owns the
 ## run's seed, so the same run and the same chest answer the same piece, and
-## nothing here touches a scene or grants an upgrade. A chest packs the whole
-## roll; only explicitly equipping it activates its welded rows.
+## nothing here touches a scene or grants an upgrade. Gear packs only the chosen
+## piece; only explicitly equipping it activates its welded rows.
 ##
 ## Quality is the share of a blow a set stops (`armor_data.gd`). `naked` and
 ## `cloth` are never rolled - the first is what a body is born in, the second is
@@ -69,8 +69,9 @@ static func roll_hand_gear(rng: RandomNumberGenerator) -> String:
 ## ranks: a legendary Gear chest pays a set nobody would find on this island.
 static func roll(rng: RandomNumberGenerator, level: int, island: int,
 		worn: Dictionary = {}, luck: int = 0, exclude: Array = [],
-		carrier_tags: Array = [], floor_add: int = 0) -> Dictionary:
-	var slot := str(ArmorData.SLOTS[rng.randi_range(0, ArmorData.SLOTS.size() - 1)])
+		carrier_tags: Array = [], floor_add: int = 0, slot: String = "") -> Dictionary:
+	if slot.is_empty():
+		slot = str(ArmorData.SLOTS[rng.randi_range(0, ArmorData.SLOTS.size() - 1)])
 	var set_index := roll_set(rng, island, int(worn.get(slot, ArmorData.NONE)),
 		floor_add)
 	var item_id := ArmorData.item_id(set_index, slot)
@@ -200,6 +201,26 @@ static func status_line(piece: Dictionary) -> String:
 	for id in mods:
 		names.append(str(Mods.name_of(str(id))).to_upper())
 	return "%s  %s" % [line, ", ".join(names)]
+
+
+## Read the actual welded effects before choosing, not just their count.
+static func offer_description(piece: Dictionary) -> String:
+	var lines := PackedStringArray()
+	var slot := str(piece.get("slot", ""))
+	if slot in ArmorData.SLOTS:
+		lines.append("Stops %s%% %s damage when equipped." % [
+			String.num(ArmorData.reduction_for(int(piece.set), slot) * 100.0, 1),
+			"head-hit" if slot == "head" else "body-hit"])
+	else:
+		var item: Dictionary = State.ITEMS.get(str(piece.get("item_id", "")), {})
+		lines.append(str(item.get("summary", "")))
+		var detail := str(item.get("detail", ""))
+		if not detail.is_empty() and detail != lines[0]:
+			lines.append(detail)
+	for id in _mods_of(piece):
+		lines.append("%s: %s" % [Mods.name_of(str(id)), Mods.description_of(str(id))])
+	lines.append("Carried until you Equip in Inventory.")
+	return "\n".join(lines)
 
 
 ## The colour a piece is drawn in: the tier of its best modifier, steel when it

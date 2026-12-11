@@ -58,19 +58,8 @@ const AUTHORED := {
 		"spread": 0.0, "projectile": "arrow", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 0,
-		"description": "The bow a prisoner walks out of the wood with. A three-second " +
+		"description": "The bow a prisoner walks out of the wood with. A two-second " +
 "draw, the hardest shaft in the armory, and a 1.2x proc coefficient.",
-	},
-	# The sapling the warband used to wake with is the rack's cheapest bow now. It
-	# keeps the numbers it was fielded with while it was a starter.
-	"bow_twig": {
-		"weapon_class": RANGED, "item_kind": "bow", "item_index": 3, "archetype": "twig_bow",
-		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.0, "pierce": 0,
-		"spread": 0.0, "projectile": "arrow", "homing": 0.0, "ricochet": 0,
-		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
-		"rarity": RARITY_COMMON, "unlock_cost": 2,
-		"description": "A green sapling and a length of cord. One shaft, a clean " +
-"line, and a 1.0x proc coefficient.",
 	},
 	STARTER_MELEE: {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "hatchet",
@@ -82,7 +71,7 @@ const AUTHORED := {
 "landed cut rolls the melee proc chain.",
 	},
 	"xbow_heavy": {
-		"weapon_class": RANGED, "item_kind": "bow", "item_index": 4, "archetype": "heavy_crossbow",
+		"weapon_class": RANGED, "item_kind": "bow", "item_index": 3, "archetype": "heavy_crossbow",
 		"damage_mult": 1.15, "attack_mult": 0.8, "proc": 1.5, "pierce": 1,
 		"spread": 0.0, "projectile": "bolt", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.4, "gore": 1.6, "throw_charges": 0, "throw_regen": 0.0,
@@ -91,7 +80,7 @@ const AUTHORED := {
 "it meets. 1.5x proc coefficient.",
 	},
 	"xbow_auto": {
-		"weapon_class": RANGED, "item_kind": "bow", "item_index": 5, "archetype": "repeater",
+		"weapon_class": RANGED, "item_kind": "bow", "item_index": 4, "archetype": "repeater",
 		"damage_mult": 0.55, "attack_mult": 1.0, "proc": 0.5, "pierce": 0,
 		"spread": 5.0, "projectile": "bolt", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.7, "gore": 0.8, "throw_charges": 0, "throw_regen": 0.0,

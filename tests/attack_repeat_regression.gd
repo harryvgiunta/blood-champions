@@ -1,6 +1,6 @@
 extends SceneTree
 ## Explicit normal combat clocks, imported rigs, and real swept collisions.
-## --case=timing|families|chain|world|interrupt|input|status limits a rehearsal.
+## --case=timing|staff|families|chain|world|interrupt|input|status limits a rehearsal.
 ## --capture-dir=<absolute directory> renders selected timing cases to PNG.
 const Body = preload("res://scripts/warband/warband_body.gd")
 const Effects = preload("res://scripts/warband/warband_abilities.gd")
@@ -10,6 +10,9 @@ const Fixture = preload("res://tests/combat_proc_fixture.gd")
 const Arrow = preload("res://scripts/arrow.gd")
 const Spell = preload("res://scripts/spell_projectile.gd")
 const Controls = preload("res://scripts/warband/possession_controller.gd")
+const Rules = preload("res://scripts/ability_rules.gd")
+const Combat = preload("res://scripts/combat.gd")
+const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const DT := 1.0 / 240.0
 
 class Field extends Node3D:
@@ -99,7 +102,7 @@ func _run() -> void:
 		if arg.begins_with("--case="): selected = arg.trim_prefix("--case=")
 		if arg.begins_with("--capture-dir="): capture_dir = arg.trim_prefix("--capture-dir=")
 		if arg.begins_with("--weapon="): selected_weapon = arg.trim_prefix("--weapon=")
-	check(selected in ["", "timing", "families", "chain", "world", "interrupt", "input", "status"], "known case selector")
+	check(selected in ["", "timing", "staff", "families", "chain", "world", "interrupt", "input", "status"], "known case selector")
 	root.add_child(world)
 	current_scene = world
 	body.authoritative = true
@@ -170,8 +173,12 @@ func _run() -> void:
 	await physics_frame
 	if wants("timing"):
 		_bow_profiles()
+		await _melee_balance()
 		await _timing()
 		await _patterns()
+	if wants("timing") or selected == "staff":
+		_staff_cadence()
+		await _staff_melee_repeat()
 	if wants("families"): await _families()
 	if wants("chain"): await _chain()
 	if wants("world"): await _world_cases()
@@ -216,6 +223,8 @@ func reset(weapon: String, skill: String, basic := false, haste := false) -> voi
 	if basic: body.ability.roll_sample = func(): return 1.0
 	if haste:
 		check(run.engine.add_mod("rapid_fire"), "normal haste equips")
+		if body.rig.staff_active:
+			check(run.engine.add_mod("spell_cast", 2), "staff haste includes two Spell Cast stacks")
 		run.apply_stats()
 	for victim in [target, other]:
 		victim.revive()
@@ -275,19 +284,63 @@ func start() -> void:
 		check(body.combat.begin_melee("right", "diagonal_right"), "normal melee admission")
 
 func _bow_profiles() -> void:
-	for row in [["bow_short", 1.0, 0.28, 0.475, 1.5], ["bow_recurve", 2.0, 0.28, 0.95, 1.5],
-		["bow_long", 3.0, 0.28, 0.95, 1.5], ["bow_twig", 0.7, 0.28, 0.95, 1.5],
-		["xbow_heavy", 2.4, 0.16, 0.55, 1.0], ["xbow_auto", 0.2, 0.14, 0.12, 1.0]]:
+	for row in [["bow_short", 1.0, 0.28, 0.475, 3.0, 1.0, 35.0, 1.0],
+		["bow_recurve", 2.0, 0.28, 0.95, 2.25, 1.0, 38.0, 1.18],
+		["bow_long", 3.0, 0.28, 0.95, 1.5, 1.0, 60.0, 1.36],
+		["xbow_heavy", 2.4, 0.16, 0.55, 1.0, 0.8, 45.0, 1.15],
+		["xbow_auto", 0.2, 0.14, 0.12, 1.0, 1.0, 16.0, 0.55]]:
 		case_name = "base_cadence/" + row[0]
-		reset(row[0], "snap_shot")
-		near(body.rig.charge_seconds() * body.rig.run_rate_scale * body.rig.bow_draw_scale,
-			row[1] / row[4], "four bows gain fifty percent base cadence; crossbows retain theirs")
+		reset(row[0], "snap_shot", true)
+		near(body.rig.charge_seconds(), row[1] / (row[4] * row[5]), "base draw and unchanged run modifier")
 		near(body.rig.release_seconds(), row[2] / row[4], "base release cadence")
 		near(body.rig.recover_seconds(), row[3] / row[4], "base recovery cadence")
+		check(Rules.main_item(body.rig) == row[0], "ability fallback keeps the equipped ranged identity")
+		var options := Rules.starter_options_for_item(State.ITEMS[row[0]])
+		var crossbow: bool = row[0] in ["xbow_heavy", "xbow_auto"]
+		check(options.has("belfry_bolt") == crossbow and options.has("heron_flight") != crossbow,
+			"compacted bow indices keep their distinct starter specialties")
+		for charge in [0.0, 0.4, 1.0]:
+			near(Combat.damage_for(body.rig.bow_index, charge), row[6] * charge, "base damage follows actual charge")
+		if row[0] in ["bow_long", "xbow_heavy", "xbow_auto"]:
+			near(Rules.damage_for({"effect": {"kind": "projectile"}}, body.rig), row[6], "ability fallback uses this bow's damage")
+		start()
+		check(world.projectiles.size() == 1, "one actual basic projectile is launched")
+		if world.projectiles.size() == 1:
+			near(world.projectiles[0].damage, row[6] * row[7], "actual run shot retains its damage modifier")
+		finish()
+		near(clock, (row[1] / row[5] + row[2] + row[3]) / row[4], "actual complete draw, release and recovery cadence", DT * 3.0)
+	case_name = "removed_weapon"
+	check(not Weapons.has("bow_twig") and Weapons.get_weapon("bow_twig").is_empty(), "removed weapon cannot enter the armory")
+	run.set_weapon("bow_twig")
+	check(run.weapon_id.is_empty() and run.active_profile().is_empty(), "removed weapon resolves to an empty run hand, never a replacement bow")
+	var invalid := State.build_loadout("bow_twig", "shield_wood", {})
+	body.rig.apply_loadout(invalid)
+	check(invalid.main.is_empty() and body.rig.weapon == "none" and body.rig.shield_equipped,
+		"removed main item leaves the hand empty and preserves the explicitly chosen shield")
+
+func _melee_balance() -> void:
+	for row in [["dagger_iron", "quick_stab", "diagonal_right", 0.525 / 1.15, 14.0],
+		["dagger_iron", "quick_stab", "overhead", 0.625 / 1.15, 28.0],
+		["dagger_iron", "quick_stab", "stab", 0.5 / (3.0 * 1.15), 14.0],
+		["branch_heavy", "heavy_swing", "diagonal_right", 0.92, 18.0]]:
+		case_name = "melee_balance/" + row[0] + "/" + row[2]
+		reset(row[0], row[1], true)
+		if row[0] == "branch_heavy": target.position = Vector3(0, 0, -1.15)
+		await synchronize()
+		check(body.combat.begin_melee("right", row[2]), "balanced swing is admitted")
+		near(body.rig.melee_seconds("right"), row[3], "actual committed swing duration keeps run and passive rates")
+		near(body.combat._swing_state("right").damage, row[4], "committed hit carries the balanced weapon damage")
+		finish()
+		near(clock, row[3], "actual melee recovery completes on the balanced clock", DT * 3.0)
+		if row[0] == "branch_heavy":
+			check(target.paid.size() == 1, "heavy branch lands one actual hit")
+			near(100000.0 - target.health, 18.0, "heavy branch pays twenty percent more on collision", 0.02)
+	reset("sword_short", "quick_cut", true)
+	near(body.rig.swing_interval("right", "stab"), 0.5, "iron dagger balance does not slow an unrelated sword thrust")
 
 func _timing() -> void:
 	for kit in [["sword_short", "quick_cut"], ["bow_short", "snap_shot"],
-		["bow_long", "snap_shot"], ["bow_recurve", "snap_shot"], ["bow_twig", "snap_shot"],
+		["bow_long", "snap_shot"], ["bow_recurve", "snap_shot"],
 		["xbow_heavy", "snap_shot"], ["xbow_auto", "snap_shot"], ["staff_bone", "splinter_bolt"],
 		["sword_short", "double_slash"], ["bow_short", "barrage"]]:
 		if not selected_weapon.is_empty() and kit[0] != selected_weapon: continue
@@ -593,3 +646,74 @@ func capture(label: String) -> void:
 	await RenderingServer.frame_post_draw
 	var name := case_name.replace("/", "_").replace("=", "-") + "_" + label + ".png"
 	check(root.get_texture().get_image().save_png(capture_dir.path_join(name)) == OK, "writes rendered " + label)
+
+
+## Compare elapsed admission/recovery, not just profile seconds. Held cases go
+## through the real authority input latch at 60 Hz; explicit presses use 240 Hz.
+func _staff_cadence() -> void:
+	for haste in [false, true]:
+		for held in [false, true]:
+			var reference: Array = []
+			for weapon: String in ["sword_great", "staff_fire", "staff_bone"]:
+				case_name = "staff_cadence/%s/haste=%s/held=%s" % [weapon, haste, held]
+				reset(weapon, "heavy_swing" if weapon == "sword_great" else "fireball", true, haste)
+				var times: Array[float] = []
+				var variants: Array[String] = []
+				var record := func(hand: String):
+					times.append(clock)
+					variants.append(body.rig.melee_variant(hand))
+				body.rig.melee_started.connect(record)
+				if held:
+					check(controls._perform(body, "attack_down", {"aim": target.get_aim_position(), "variant": "diagonal_right"}), "held melee press admitted")
+				else:
+					check(body.combat.begin_melee("right", "diagonal_right"), "explicit first cut admitted")
+				var delta := 1.0 / 60.0 if held else DT
+				while times.size() < 3 and clock < 4.0:
+					tick(delta)
+					if held:
+						controls._step_attack(body)
+					elif idle():
+						body.combat.begin_melee("right", "diagonal_left" if times.size() == 1 else "diagonal_right")
+				if held: controls._perform(body, "attack_up", target.get_aim_position())
+				finish()
+				body.rig.melee_started.disconnect(record)
+				check(variants == ["diagonal_right", "diagonal_left", "diagonal_right"], "successive presses/hold preserve the high-low-high rhythm")
+				if times.size() != 3: continue
+				var elapsed := [times[1] - times[0], times[2] - times[1], clock - times[2]]
+				var rate := 1.18 if haste else 1.0
+				for index in 3:
+					near(elapsed[index], 1.02 / (rate * (1.3 if index == 1 else 1.0)), "actual full swing and recovery", delta + DT * 2.0)
+				if weapon == "sword_great":
+					reference = elapsed
+				else:
+					for index in 3:
+						near(elapsed[index], reference[index], "staff matches actual greatsword admission cadence", delta + DT)
+
+func _staff_melee_repeat() -> void:
+	var reference: Dictionary = {}
+	for weapon: String in ["sword_great", "staff_fire", "staff_bone"]:
+		for haste in [false, true]:
+			case_name = "staff_melee_repeat/%s/haste=%s" % [weapon, haste]
+			reset(weapon, "heavy_swing" if weapon == "sword_great" else "fireball", true, haste)
+			target.position = Vector3(0, 0, -1.0)
+			target.force_update_transform()
+			body.combat.set_aim(target.get_aim_position())
+			await synchronize()
+			check(body.combat.begin_melee("right", "diagonal_right"), "staff admits its normal physical attack")
+			var interval: float = body.rig.melee_seconds("right")
+			advance(interval + DT)
+			check(target.paid.size() == 1 and world.receipts.is_empty(), "normal staff swing hits once without a forced spell")
+			var paid := target.health
+			var start_time := clock
+			run.queue_extra_attacks(1)
+			run._physics_process(0.0)
+			check(body.rig.is_melee() and not body.ability.active, "earned staff melee repeat stays physical rather than becoming a cast")
+			finish()
+			var elapsed := clock - start_time
+			if weapon == "sword_great":
+				reference[haste] = elapsed
+			else:
+				near(elapsed, reference[haste], "staff bonus matches actual greatsword bonus recovery", DT * 2.0)
+			near(clock - start_time, interval / (1.3 * 5.0), "staff bonus pays its normal return-cut momentum and five-times clock", DT * 8.0)
+			near(paid - target.health, 100000.0 - paid, "staff melee repeat pays full physical damage", 0.02)
+			check(target.paid.size() == 2 and world.receipts.is_empty(), "one extra staff swing cannot duplicate its hit or guarantee a spell")

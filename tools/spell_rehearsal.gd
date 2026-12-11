@@ -96,7 +96,7 @@ func _run() -> void:
 		await _finish(2)
 		return
 	var ids: Array[String] = []
-	for id in Rules.catalog_ids():
+	for id in Rules.performed_ids():
 		if not Rules.families_of(Rules.by_id(id)).has(Rules.TYPE_UNARMED): ids.append(id)
 	ids.append_array(["bandage", "healing_potion"])
 	if energy_review: ids.append(OVERHEAD)

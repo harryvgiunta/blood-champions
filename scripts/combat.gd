@@ -17,11 +17,11 @@ const Geo = preload("res://scripts/geo.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
-## Bow damage at full draw, in catalog `index` order: the three forged bows, the
-## twig bow and the arena's two crossbows. The scout bow is priced for a rapid
-## hand - almost a recurve's shaft (35) on a nock clock (`Archer.BOW_DATA`'s
+## Bow damage at full draw, in catalog `index` order: the three forged bows and
+## the arena's two crossbows. The scout bow is priced for a rapid hand - almost
+## a recurve's shaft (35) on a nock clock (`Archer.BOW_DATA`'s
 ## `recover_seconds`) that runs at half a war bow's.
-const BASE_DAMAGE := [35.0, 38.0, 50.0, 10.0, 45.0, 16.0]
+const BASE_DAMAGE := [35.0, 38.0, 60.0, 45.0, 16.0]
 ## How far from a body an aim point may lie and still be a place that body could
 ## be shooting at. The longest ray either mode casts is 120 m, so this is the
 ## sanity bound with room to spare, not a reach.
@@ -44,6 +44,7 @@ const HIT_REACT_MAX := 0.42
 const BLOCK_STAMINA := 22.0
 const DAGGER_BLOCK_STAMINA := 30.0
 const SHIELD_BLOCK_STAMINA := 18.0
+const DUAL_BLOCK_SECONDS := 1.0
 const WEAK_BLOCK_DAMAGE_SCALE := 0.5
 const BLOCK_PUSH_SPEED := 5.5
 const BLOCK_FACING_DOT := 0.35
@@ -106,6 +107,8 @@ var stagger_scale := 1.0
 var ammo_gate: Callable = Callable()
 ## Only human bodies install this gate. Enemy AI keeps its own attack decisions.
 var weapon_attack: Callable
+## The admitted staff action also owns the kind of any earned repeat.
+var staff_melee := false
 
 func _human_ready() -> bool:
 	return not weapon_attack.is_valid() or (actor.get("authoritative") == true \
@@ -115,6 +118,7 @@ func begin_staff() -> bool:
 	if not weapon_attack.is_valid() or not _human_ready() or not rig.staff_active \
 			or not rig.hands_ready_for_action() or stagger_time > 0.0 or rig.is_consuming():
 		return false
+	staff_melee = false
 	update_aim()
 	return bool(weapon_attack.call(0.0, 1.0))
 # The last validated camera-ray muzzle. Arrows leave along this line instead of
@@ -423,9 +427,6 @@ func release_throw() -> void:
 ## an enemy with busy hands refuses the guard and finishes its swing.
 func start_block(forward: Vector3, interrupt: bool = false) -> bool:
 	if blocking:
-		if rig.weapon == "dual":
-			stop_block()
-			return false
 		return true
 	if stagger_time > 0.0 or not rig.can_guard() or rig._roll_progress >= 0.0:
 		return false
@@ -511,12 +512,11 @@ func resolve_melee_defense(attacker_position: Vector3, contact: Vector3 = Vector
 	var needed := (bearing + Vector3.UP * rise).normalized()
 	var cone := cos(SHIELD_BLOCK_HALF_ANGLE if rig.shield_equipped else BLOCK_HALF_ANGLE)
 	var in_guard := needed.length_squared() <= 0.000001 or needed.dot(guard) >= cone
-	# Dual wielders cannot guard. Their active blade is the defense: a strike
-	# already inside its authored contact window parries a front melee hit, and a
-	# matched pair of one-handed swords turns a quarter of what else reaches the
-	# body (`ItemPassives.dual_block_chance`) with the off blade that is always in
-	# the way - no pool spent, no guard to break.
+	# The wheel raises a paid, directional guard for a dual wielder. Without it,
+	# retain the strike-window parry and the matched-sword passive.
 	if rig.weapon == "dual":
+		if blocking:
+			return DEFENSE_BLOCK if not rig.is_melee() and in_guard else DEFENSE_NONE
 		if rig.in_strike_window() and facing:
 			return DEFENSE_PARRY
 		if rig.has_method("dual_block_chance") \
@@ -642,7 +642,9 @@ func _release_archer() -> void:
 		rig.release_string()
 
 func _on_loadout_changed() -> void:
+	staff_melee = false
 	_clear_shortsword_guide()
+	stop_block()
 	if _cover_attack:
 		stop_for_action()
 
@@ -807,7 +809,7 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 	# A blade is swung with the hands, not the feet: a body at a run, in the air
 	# or in the middle of a roll keeps its cut. Only a stagger takes the swing
 	# away - and starting one never stops a run, a jump or a roll.
-	if stagger_time > 0.0 or not _human_ready() or (weapon_attack.is_valid() and rig.staff_active):
+	if stagger_time > 0.0 or not _human_ready():
 		return false
 	if key == "left":
 		if rig.weapon != "dual":
@@ -835,6 +837,7 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 			# Clear the visual constraint before the first swing pose, without moving or standing the body.
 			rig.set_cover(false,Vector3.ZERO,cover.crouch_amount,false,Vector3.ZERO)
 	update_aim()
+	staff_melee = bool(rig.staff_active)
 	# Weapon techniques perform with the main hand. An offhand press always
 	# pays for its own swing and can still trigger the usual contact effects.
 	if key == "right" and weapon_attack.is_valid() and weapon_attack.call(rig.swing_interval(key, requested), 1.0):
@@ -926,11 +929,11 @@ func _on_melee_started(hand: String) -> void:
 		# the row is paid on the cut it widens.
 		extra_reach = maxf(0.0, float(swing.get("reach", 0.0)))
 	state.staff = hand == "right" and rig.swing_weapon_class(hand) == "staff"
-	# The middle-gripped shaft counterweights behind the hands; a body-height
-	# sword sector hits neither at the height nor along the arc those ends trace.
-	state.diagonal = rig.is_diagonal_swing(hand) and not state.staff
+	# Broad staff cuts share the feet-to-torso sector with other melee sweeps:
+	# a horizontal shaft must not pass harmlessly over short grounded foes.
+	# Overheads and thrusts retain their precise moving-weapon contacts.
+	state.diagonal = rig.is_diagonal_swing(hand)
 	state.follows_edge = state.diagonal and hand == "right" and rig.is_one_hand_shortsword()
-	state.staff_bonus = extra_reach if state.staff and rig.is_diagonal_swing(hand) else 0.0
 	state.reach = rig.melee_reach(hand) + extra_reach
 	state.half_angle = rig.melee_half_angle(hand)
 	state.variant = rig.melee_variant(hand)
@@ -1048,10 +1051,6 @@ func _on_melee_sweep(hand: String, previous_base: Vector3, previous_tip: Vector3
 	if state.diagonal or (not state.staff and rig._roll_progress >= 0.0):
 		_sweep_cleave(hand, state, previous_tip, current_tip)
 		return
-	# Only a purchased reach bonus projects beyond the visible crown.
-	if state.staff_bonus > 0.0:
-		previous_tip += (previous_tip-previous_base).normalized()*float(state.staff_bonus)
-		current_tip += (current_tip-current_base).normalized()*float(state.staff_bonus)
 	_sweep_blade(hand,state,previous_base,previous_tip,current_base,current_tip,radius)
 	_lag_melee_strike(hand,state,current_base,current_tip,radius)
 
@@ -1089,13 +1088,31 @@ func _sweep_blade(hand: String, state: Dictionary, previous_base: Vector3, previ
 		if not _can_damage_melee(hand,state):
 			return
 
-## World-only broad phase for the rig, including its chamber and recovery. The
-## capsule between the two mean endpoints, expanded by half the greater end's
-## travel, encloses the entire short step (including rotation and initial overlap).
-## World contact is independent of authority, victims and the damage window.
+## World-only sweep through chamber and recovery. A loose capsule rejects empty
+## space cheaply; only a tight swept segment may stop the staff at scenery.
 func _staff_obstructed(a: Vector3, b: Vector3, c: Vector3, d: Vector3, radius: float) -> bool:
 	if not is_instance_valid(actor) or not actor.is_inside_tree():
 		return false
+	var space := actor.get_world_3d().direct_space_state
+	_melee_query.collision_mask = 1
+	_melee_query.exclude = _swing_state("right").exclude
+	if not _staff_segment_obstructed(space, a, b, c, d, radius):
+		return false
+	var travel := maxf(a.distance_to(c), b.distance_to(d))
+	var steps := clampi(ceili(travel / (radius * 0.25)), 1, MAX_SWEEP_STEPS)
+	if steps == 1:
+		return true
+	for step in steps:
+		var before := float(step) / steps
+		var after := float(step + 1) / steps
+		if _staff_segment_obstructed(space, a.lerp(c, before), b.lerp(d, before),
+				a.lerp(c, after), b.lerp(d, after), radius):
+			return true
+	return false
+
+
+func _staff_segment_obstructed(space: PhysicsDirectSpaceState3D, a: Vector3, b: Vector3,
+		c: Vector3, d: Vector3, radius: float) -> bool:
 	var start := (a+c)*0.5
 	var end := (b+d)*0.5
 	var axis := (end-start).normalized()
@@ -1106,9 +1123,7 @@ func _staff_obstructed(a: Vector3, b: Vector3, c: Vector3, d: Vector3, radius: f
 	_melee_shape.height = start.distance_to(end)+2.0*_melee_shape.radius
 	_melee_query.transform = Transform3D(Basis(tangent,axis,tangent.cross(axis)),(start+end)*0.5)
 	_melee_query.motion = Vector3.ZERO
-	_melee_query.collision_mask = 1
-	_melee_query.exclude = _swing_state("right").exclude
-	return not actor.get_world_3d().direct_space_state.intersect_shape(_melee_query,1).is_empty()
+	return not space.intersect_shape(_melee_query, 1).is_empty()
 
 ## Unit-radius slice shared by every hand. The physics hull and the rewind test
 ## use the same footprint. Five-degree chords stay within 3 mm at 3 m reach.
@@ -1414,12 +1429,21 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		return DEFENSE_NONE
 	state.victims[unit.get_instance_id()] = true
 	var damage: float = state.damage
+	var event := int(state.get("event", Traits.Hit.MELEE if state.get("melee_foley", true) else Traits.Hit.AREA))
+	var contact_bonus := 0.0
+	if damage > 0.0 and is_instance_valid(actor) and actor.has_method("melee_contact_bonus"):
+		contact_bonus = actor.melee_contact_bonus(hand, event)
+		damage += contact_bonus
 	# Danger Close and Eagle Eye: the two rows that read the range to the body a
 	# blow is landing on, asked here because this is where the range is known.
 	if is_instance_valid(actor) and actor.has_method("roguelite_proximity"):
-		damage *= maxf(0.0, float(actor.roguelite_proximity(at)))
+		var proximity := maxf(0.0, float(actor.roguelite_proximity(at)))
+		damage *= proximity
+		contact_bonus *= proximity
 	if unit.has_method("receive_training_hit"):
 		unit.call("receive_training_hit", _impact_force(state, at, unit), damage)
+		if damage > 0.0 and actor.has_method("note_attack_landed"):
+			actor.note_attack_landed(unit, hand, damage, bool(state.get("crit", false)), event, at, contact_bonus)
 		return DEFENSE_NONE
 	if unit.has_method("receive_relic_hit"):
 		unit.call("receive_relic_hit", damage, source_id)
@@ -1482,8 +1506,7 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		# `AnnointCatalog.Trigger.HIT` procs roll from here, and the wrist is
 		# named because a dual pair keeps two clocks.
 		if actor.has_method("note_attack_landed"):
-			var event := int(state.get("event", Traits.Hit.MELEE if state.get("melee_foley", true) else Traits.Hit.AREA))
-			actor.note_attack_landed(unit, hand, paid, bool(state.get("crit", false)), event)
+			actor.note_attack_landed(unit, hand, paid, bool(state.get("crit", false)), event, at, contact_bonus)
 		if killed_by_contact:
 			# The kill throws blood back over the body that landed it.
 			BloodFx.spatter_kill(actor,rig,at,damage)
@@ -1928,11 +1951,13 @@ func advance(delta: float) -> void:
 	if clash_cooldown > 0.0:
 		clash_cooldown = maxf(0.0,clash_cooldown-delta)
 	if blocking:
-		if rig.weapon == "dual" or rig._roll_progress >= 0.0 \
+		if not rig.can_guard() or rig._roll_progress >= 0.0 \
 				or (is_instance_valid(actor) and actor.get("alive") == false):
 			stop_block()
 		else:
 			block_time += delta
+			if rig.weapon == "dual" and block_time >= DUAL_BLOCK_SECONDS - 0.000001:
+				stop_block()
 	if _cover_attack:
 		if is_instance_valid(actor) and actor.get("alive") == false:
 			stop()

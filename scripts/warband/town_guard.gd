@@ -44,8 +44,8 @@ const CHARGE := 1.0
 const HIT_MASK := 2
 ## The watch's look id, clear of the band's and of the keepers'.
 const LOOK_SEED := 613
-## The town watch carries the settlement's oldest bow.
-const BOW := "bow_twig"
+## The town watch carries the settlement's scout bow.
+const BOW := "bow_short"
 
 ## Where the bow is when it lets go, in the guard's own frame (it faces -Z).
 const MUZZLE := Vector3(0.10, 1.42, -0.36)

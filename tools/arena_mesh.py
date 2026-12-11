@@ -269,7 +269,7 @@ class Arena:
         """Closed rocky annular solid, floor interior on the left of each edge."""
         surface = Surface()
         n = len(loop)
-        rings = [[] for _ in range(6)]
+        rings = [[] for _ in range(9)]
         for i, raw in enumerate(loop):
             p = Vector(raw)
             prev, nxt = Vector(loop[(i - 1) % n]), Vector(loop[(i + 1) % n])
@@ -277,16 +277,23 @@ class Arena:
             out0, out1 = Vector((edge0.y, -edge0.x, 0)), Vector((edge1.y, -edge1.x, 0))
             outward = (out0 + out1).normalized()
             miter = min(1.45, 1.0 / max(0.65, outward.dot(out1)))
-            crest = 5.1 + 0.42 * math.sin(i * 0.77) + self.rng.uniform(0.0, 0.75)
-            points = [(0, -0.35), (0.08, 1.5), (0.18, crest),
-                      (width * 0.68, crest + self.rng.uniform(-0.15, 0.45)),
-                      (width, 2.0), (width, -3.0)]
+            crest = 6.2 + 0.9 * math.sin(i * 0.19) + 0.45 * math.sin(i * 1.17) + self.rng.uniform(0.0, 0.8)
+            shoulder = width * (1.0 + 0.18 * math.sin(i * 0.43))
+            # Preserve the floor contact, then build broken ledges and a thick
+            # outward talus rather than a thin, uniformly high perimeter fence.
+            ledge = 0.5 + 0.5 * math.sin(i * 0.71)
+            inward = max(0.0, width - 0.8) * 2.0
+            points = [(0, -0.35), (-(0.16 + 0.12 * ledge) * inward, 1.5),
+                      (-(0.65 + 0.55 * ledge) * inward, 3.0),
+                      (-(0.25 + 0.45 * ledge) * inward, crest * 0.76), (0.25, crest),
+                      (shoulder, crest + self.rng.uniform(-0.15, 0.45)),
+                      (shoulder * 1.45, crest * 0.61), (width * 2.0, 1.7), (width * 2.2, -3.0)]
             for ring, (offset, z) in zip(rings, points):
                 q = p + outward * offset * miter
                 ring.append((q.x, q.y, p.z + z))
             if i % 4 == 0:
                 self.boundary.append(tuple(p))
-                self.dressing.append(rings[3][-1])
+                self.dressing.append(rings[5][-1])
         for a, b in zip(rings, rings[1:] + rings[:1]):
             for i in range(n):
                 j = (i + 1) % n
@@ -330,7 +337,7 @@ class Arena:
         floor_tree = BVHTree.FromPolygons(self.floor.vertices, self.floor.faces, all_triangles=True)
         obstacles = []
         for obj in bpy.context.scene.objects:
-            if obj.type == "MESH" and obj.name.startswith(("Boundary", "Cover")):
+            if obj.type == "MESH" and obj.name.startswith(("Boundary", "Cover", "Tunnel")):
                 obstacles.append(BVHTree.FromPolygons([v.co for v in obj.data.vertices],
                                                      [list(p.vertices) for p in obj.data.polygons],
                                                      all_triangles=True))
@@ -418,7 +425,7 @@ class Arena:
                 enclosure.quad(a[i], a[j], b[j], b[i])
         self.mesh("RoofEnclosure", enclosure, closed=True)
 
-    def finish(self, layout):
+    def finish(self, layout, sources=None, cave_variant=True):
         required = {"Entry", "Reward", "Gate0", "Gate1", "Gate2", "Safe"}
         if set(self.markers) != required:
             raise ValueError("Missing marker contract")
@@ -449,7 +456,8 @@ class Arena:
                                   export_vertex_color="ACTIVE",
                                   export_animations=False, export_skins=False, use_selection=True)
         evidence = validate_glb(path, self.markers)
-        source_paths = [Path(__file__), ROOT / f"tools/arena_{self.name}.py"]
+        source_paths = sources or [Path(__file__), ROOT / f"tools/arena_{self.name}.py",
+                                   ROOT / "tools/arena_caves.py"]
         texture_paths = [ROOT / f"assets/world/textures/{stem}{suffix}.png"
                          for stem in ("terrain_dirt", "granite") for suffix in ("", "_n")]
         metadata = {
@@ -465,8 +473,7 @@ class Arena:
                          "floor_max_slope_degrees": self.slope,
                          "floor_connected_components": count,
                          "placement_evidence": placement,
-                         "floor_surface": "Intentional connected open walkable surface; static trimesh collision required",
-                         "boundary_min_height_m": 4.68},
+                         "floor_surface": "Intentional connected open walkable surface; static trimesh collision required"},
             "uv": {"repeats_per_meter": DENSITY,
                    "rock_max_relative_edge_error": self.uv_errors["rock"],
                    "floor_max_relative_edge_error": self.uv_errors["floor"],
@@ -483,6 +490,9 @@ class Arena:
         print("ARENA_RESULT " + json.dumps({"id": self.name, "geometry": evidence,
                                            "uv": metadata["uv"], "slope": self.slope,
                                            "sha256": metadata["glb"]["sha256"]}))
+        if cave_variant:
+            from arena_caves import build_variant
+            build_variant(self, layout)
 
 
 def validate_glb(path, markers):

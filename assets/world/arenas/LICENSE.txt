@@ -1,13 +1,13 @@
 BLOOD CHAMPIONS — ORIGINAL ARENA ENVIRONMENTS
 
 Files: open_bowl.glb, ring.glb, twin_islands.glb, terraces.glb,
-crossroads.glb and their adjacent JSON metadata.
+crossroads.glb, their cave_ variants and their adjacent JSON metadata.
 
 Geometry is original work authored for this repository through the reproducible
-Blender scripts tools/arena_mesh.py and tools/arena_<shape>.py. No external mesh
+Blender scripts tools/arena_mesh.py, tools/arena_caves.py and tools/arena_<shape>.py. No external mesh
 sources, downloaded models, scans or asset packs were used for these environments.
 The scripts generate the finished triangulated terrain, natural boundary walls,
-cover formations, optional cave vaults, metric UVs and placement markers in Blender.
+cover formations, cave tunnels and vaults, metric UVs and placement markers in Blender.
 
 Embedded materials reuse these existing repository textures unchanged:
   assets/world/textures/terrain_dirt.png

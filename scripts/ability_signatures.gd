@@ -24,7 +24,7 @@ const MEDICINE_IDS := {"bandage": "bandage", "potion": "healing_potion"}
 
 static func signature_ids() -> Array:
 	var ids: Array = []
-	for id in Rules.catalog_ids():
+	for id in Rules.performed_ids():
 		if has_signature(id): ids.append(id)
 	return ids + MEDICINE_IDS.values()
 
@@ -33,7 +33,7 @@ static func has_signature(id: String) -> bool:
 
 static func missing_signatures() -> Array[String]:
 	var out: Array[String] = []
-	for id in Rules.catalog_ids():
+	for id in Rules.performed_ids():
 		if not has_signature(id): out.append(id)
 	return out
 

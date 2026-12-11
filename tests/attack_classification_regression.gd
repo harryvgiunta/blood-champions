@@ -18,6 +18,7 @@ const CAPABILITIES := {
 	"fireball": ["skill_power", "ability_recast_chance", "ability_pierce", "projectile_bounce", "ability_radius", "ability_speed_mult"],
 	"bone_spear": ["skill_power", "ability_recast_chance", "ability_pierce", "projectile_bounce", "ability_speed_mult"],
 	"fire_ray": ["skill_power", "ability_recast_chance", "ability_radius"],
+	"ember_edge": ["skill_power"],
 	"focus": [], "ember_ward": [], "energy_shield": [], "stone_skin": [],
 	"charge": [], "dash": [], "bandage": [], "healing_potion": [],
 }
@@ -51,6 +52,11 @@ func run() -> void:
 	var hybrid := Traits.of(Rules.by_id("lunge_thrust"))
 	check((hybrid & Traits.Trait.MOVEMENT) != 0 and (hybrid & Traits.Trait.MELEE) != 0,
 		"travelling melee keeps both movement and contact capabilities")
+	var ember := Rules.by_id("ember_edge")
+	check(Rules.is_melee(ember) and not Rules.is_spell(ember) and not Rules.needs_standing(ember),
+		"Ember Edge is melee damage, not a performed strike or spell")
+	check(Rules.on_melee_hit(ember) and not Rules.performed_ids().has("ember_edge"),
+		"the melee-hit passive does not require an animation performance")
 	hit_matrix()
 	await layer_scope()
 	print("ATTACK_CLASSIFICATION_REGRESSION checks=", checks, " failures=", failures,
@@ -74,6 +80,7 @@ func hit_matrix() -> void:
 		["lucky_single", "extra_attack", [Traits.Hit.MELEE, Traits.Hit.PROJECTILE]],
 		["double_tap", "extra_attack", [Traits.Hit.MELEE, Traits.Hit.PROJECTILE, Traits.Hit.AREA, Traits.Hit.TICK]],
 		["health_shot", "heal", [Traits.Hit.MELEE, Traits.Hit.PROJECTILE, Traits.Hit.AREA, Traits.Hit.TICK]],
+		["heal_on_hit", "heal", [Traits.Hit.MELEE, Traits.Hit.PROJECTILE, Traits.Hit.AREA, Traits.Hit.TICK]],
 	]
 	for row in rows:
 		for event in [Traits.Hit.MELEE, Traits.Hit.PROJECTILE, Traits.Hit.AREA, Traits.Hit.TICK, Traits.Hit.PROC]:

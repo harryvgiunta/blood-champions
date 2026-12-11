@@ -1,0 +1,877 @@
+{
+  "schema": 1,
+  "id": "cave_crossroads",
+  "blender": {
+    "version": "5.1.2",
+    "seed": 71005
+  },
+  "units": "meters",
+  "up_axis": "Y",
+  "glb": {
+    "file": "cave_crossroads.glb",
+    "sha256": "46cb4c8821980ed45326105074a430f186d74dc19ad574fd68ded2529ef7589b"
+  },
+  "markers": {
+    "Entry": [
+      0.0,
+      0.0,
+      22.5
+    ],
+    "Reward": [
+      0.0,
+      0.0,
+      -0.0
+    ],
+    "Gate0": [
+      -5.4,
+      0.0,
+      -23.4
+    ],
+    "Gate1": [
+      0.0,
+      0.0,
+      -23.4
+    ],
+    "Gate2": [
+      5.4,
+      0.0,
+      -23.4
+    ],
+    "Safe": [
+      0.0,
+      0.0,
+      9.0
+    ]
+  },
+  "boundary_points": [
+    [
+      -29.25,
+      0.0,
+      9.9
+    ],
+    [
+      -24.107144,
+      0.0,
+      9.9
+    ],
+    [
+      -18.964285,
+      0.0,
+      9.9
+    ],
+    [
+      -13.821428,
+      0.0,
+      9.9
+    ],
+    [
+      -9.9,
+      0.0,
+      11.25
+    ],
+    [
+      -9.9,
+      0.0,
+      16.392856
+    ],
+    [
+      -9.9,
+      0.0,
+      21.535715
+    ],
+    [
+      -9.9,
+      0.0,
+      26.678571
+    ],
+    [
+      -8.55,
+      0.0,
+      30.6
+    ],
+    [
+      -5.4,
+      0.0,
+      30.6
+    ],
+    [
+      -1.973077,
+      0.0,
+      30.6
+    ],
+    [
+      0.657692,
+      0.0,
+      30.6
+    ],
+    [
+      3.6,
+      0.0,
+      30.6
+    ],
+    [
+      7.2,
+      0.0,
+      30.6
+    ],
+    [
+      9.9,
+      0.0,
+      29.25
+    ],
+    [
+      9.9,
+      0.0,
+      24.107144
+    ],
+    [
+      9.9,
+      0.0,
+      18.964285
+    ],
+    [
+      9.9,
+      0.0,
+      13.821428
+    ],
+    [
+      11.25,
+      0.0,
+      9.9
+    ],
+    [
+      16.392856,
+      0.0,
+      9.9
+    ],
+    [
+      21.535715,
+      0.0,
+      9.9
+    ],
+    [
+      26.678571,
+      0.0,
+      9.9
+    ],
+    [
+      30.6,
+      0.0,
+      8.55
+    ],
+    [
+      30.6,
+      0.0,
+      3.288462
+    ],
+    [
+      30.6,
+      0.0,
+      -1.973077
+    ],
+    [
+      30.6,
+      0.0,
+      -7.234616
+    ],
+    [
+      27.964285,
+      0.0,
+      -9.9
+    ],
+    [
+      22.821429,
+      0.0,
+      -9.9
+    ],
+    [
+      17.678571,
+      0.0,
+      -9.9
+    ],
+    [
+      12.535715,
+      0.0,
+      -9.9
+    ],
+    [
+      9.9,
+      0.0,
+      -12.535715
+    ],
+    [
+      9.9,
+      0.0,
+      -17.678571
+    ],
+    [
+      9.9,
+      0.0,
+      -22.821429
+    ],
+    [
+      9.9,
+      0.0,
+      -27.964285
+    ],
+    [
+      7.234616,
+      0.0,
+      -30.6
+    ],
+    [
+      1.973077,
+      0.0,
+      -30.6
+    ],
+    [
+      -3.288462,
+      0.0,
+      -30.6
+    ],
+    [
+      -8.55,
+      0.0,
+      -30.6
+    ],
+    [
+      -9.9,
+      0.0,
+      -26.678571
+    ],
+    [
+      -9.9,
+      0.0,
+      -21.535715
+    ],
+    [
+      -9.9,
+      0.0,
+      -16.392856
+    ],
+    [
+      -9.9,
+      0.0,
+      -11.25
+    ],
+    [
+      -13.821428,
+      0.0,
+      -9.9
+    ],
+    [
+      -18.964285,
+      0.0,
+      -9.9
+    ],
+    [
+      -24.107144,
+      0.0,
+      -9.9
+    ],
+    [
+      -29.25,
+      0.0,
+      -9.9
+    ],
+    [
+      -30.6,
+      0.0,
+      -7.2
+    ],
+    [
+      -30.6,
+      0.0,
+      -3.6
+    ],
+    [
+      -30.6,
+      0.0,
+      -0.657692
+    ],
+    [
+      -30.6,
+      0.0,
+      1.973077
+    ],
+    [
+      -30.6,
+      0.0,
+      5.4
+    ],
+    [
+      -30.6,
+      0.0,
+      8.55
+    ]
+  ],
+  "dressing_points": [
+    [
+      -29.734631,
+      6.382054,
+      11.07
+    ],
+    [
+      -24.107144,
+      6.308445,
+      11.278261
+    ],
+    [
+      -18.964285,
+      6.687862,
+      11.008084
+    ],
+    [
+      -13.821428,
+      7.098705,
+      10.880148
+    ],
+    [
+      -11.18836,
+      5.965185,
+      11.783656
+    ],
+    [
+      -11.224664,
+      4.931762,
+      16.392856
+    ],
+    [
+      -10.905658,
+      5.449622,
+      21.535715
+    ],
+    [
+      -10.964195,
+      5.882613,
+      26.678571
+    ],
+    [
+      -9.115732,
+      6.226851,
+      31.965796
+    ],
+    [
+      -5.4,
+      6.397037,
+      31.817594
+    ],
+    [
+      -1.973077,
+      7.153304,
+      31.560054
+    ],
+    [
+      0.657692,
+      7.278154,
+      31.784824
+    ],
+    [
+      3.6,
+      5.951874,
+      31.97554
+    ],
+    [
+      7.2,
+      5.910497,
+      31.69407
+    ],
+    [
+      10.887034,
+      5.387087,
+      29.658842
+    ],
+    [
+      11.200326,
+      6.064784,
+      24.107144
+    ],
+    [
+      11.21422,
+      5.562088,
+      18.964285
+    ],
+    [
+      10.896796,
+      6.215468,
+      13.821428
+    ],
+    [
+      11.696222,
+      6.556051,
+      10.977274
+    ],
+    [
+      16.392856,
+      7.13371,
+      11.270771
+    ],
+    [
+      21.535715,
+      6.432127,
+      11.103036
+    ],
+    [
+      26.678571,
+      5.278703,
+      10.859407
+    ],
+    [
+      31.799573,
+      5.806128,
+      9.046879
+    ],
+    [
+      31.971801,
+      5.596799,
+      3.288462
+    ],
+    [
+      31.68043,
+      5.553603,
+      -1.973077
+    ],
+    [
+      31.594829,
+      6.351763,
+      -7.234616
+    ],
+    [
+      27.964285,
+      6.836032,
+      -11.211647
+    ],
+    [
+      22.821429,
+      7.393528,
+      -11.20306
+    ],
+    [
+      17.678571,
+      6.269316,
+      -10.888794
+    ],
+    [
+      12.535715,
+      5.716339,
+      -10.990813
+    ],
+    [
+      11.274748,
+      5.512051,
+      -12.535715
+    ],
+    [
+      11.088315,
+      4.929503,
+      -17.678571
+    ],
+    [
+      10.859806,
+      4.993276,
+      -22.821429
+    ],
+    [
+      11.114176,
+      5.916921,
+      -27.964285
+    ],
+    [
+      7.234616,
+      7.403541,
+      -31.96706
+    ],
+    [
+      1.973077,
+      7.061228,
+      -31.667239
+    ],
+    [
+      -3.288462,
+      6.304093,
+      -31.603491
+    ],
+    [
+      -9.0977,
+      6.093908,
+      -31.922266
+    ],
+    [
+      -11.19124,
+      5.481506,
+      -26.678571
+    ],
+    [
+      -10.881689,
+      5.434603,
+      -21.535715
+    ],
+    [
+      -11.004745,
+      4.870541,
+      -16.392856
+    ],
+    [
+      -11.27771,
+      5.473914,
+      -11.820667
+    ],
+    [
+      -13.821428,
+      6.753148,
+      -11.073502
+    ],
+    [
+      -18.964285,
+      6.522241,
+      -10.861248
+    ],
+    [
+      -24.107144,
+      6.627988,
+      -11.12856
+    ],
+    [
+      -29.813887,
+      5.963118,
+      -11.261342
+    ],
+    [
+      -31.654554,
+      6.770043,
+      -7.2
+    ],
+    [
+      -31.612981,
+      5.068524,
+      -3.6
+    ],
+    [
+      -31.932127,
+      4.435166,
+      -0.657692
+    ],
+    [
+      -31.878819,
+      5.926699,
+      1.973077
+    ],
+    [
+      -31.575521,
+      6.775491,
+      5.4
+    ],
+    [
+      -31.718999,
+      6.354858,
+      9.013505
+    ]
+  ],
+  "navigation_test_points": [
+    [
+      -22.5,
+      0.0,
+      -0.0
+    ],
+    [
+      -13.5,
+      0.0,
+      -0.0
+    ],
+    [
+      0.0,
+      0.0,
+      -0.0
+    ],
+    [
+      13.5,
+      0.0,
+      -0.0
+    ],
+    [
+      23.4,
+      0.0,
+      -0.0
+    ],
+    [
+      0.0,
+      0.0,
+      13.5
+    ],
+    [
+      0.0,
+      0.0,
+      23.4
+    ],
+    [
+      0.0,
+      0.0,
+      -13.5
+    ],
+    [
+      -21,
+      0,
+      0
+    ],
+    [
+      -16.0,
+      0.0,
+      -0.0
+    ],
+    [
+      -11,
+      0,
+      0
+    ],
+    [
+      11,
+      0,
+      0
+    ],
+    [
+      16.0,
+      0.0,
+      -0.0
+    ],
+    [
+      21,
+      0,
+      0
+    ],
+    [
+      0.0,
+      0.0,
+      -22.5
+    ]
+  ],
+  "geometry": {
+    "meshes": 14,
+    "vertices": 19006,
+    "triangles": 8618,
+    "materials": 2,
+    "embedded_images": 4,
+    "bounds": {
+      "min": [
+        -34.20000076293945,
+        -3.5999999046325684,
+        -34.20000076293945
+      ],
+      "max": [
+        34.20000076293945,
+        20.880001068115234,
+        34.20000076293945
+      ]
+    },
+    "exported_uv_max_relative_edge_error": 9.222880981485382e-05,
+    "accessors_validated": 71,
+    "source_meshes": [
+      {
+        "name": "FloorFourWings",
+        "vertices": 811,
+        "triangles": 1414,
+        "closed_solid": false
+      },
+      {
+        "name": "BoundaryRim",
+        "vertices": 1854,
+        "triangles": 3708,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverWingCluster0",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverWingCluster1",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverWingCluster2",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverWingCluster3",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverWingCluster4",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverWingCluster5",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverWingCluster6",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverWingCluster7",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "RoofFracturedVault",
+        "vertices": 514,
+        "triangles": 1024,
+        "closed_solid": true
+      },
+      {
+        "name": "RoofEnclosure",
+        "vertices": 384,
+        "triangles": 768,
+        "closed_solid": true
+      },
+      {
+        "name": "TunnelFracturedPassage0",
+        "vertices": 156,
+        "triangles": 308,
+        "closed_solid": true
+      },
+      {
+        "name": "TunnelFracturedPassage1",
+        "vertices": 156,
+        "triangles": 308,
+        "closed_solid": true
+      }
+    ],
+    "floor_max_slope_degrees": 0.0,
+    "floor_connected_components": 1,
+    "placement_evidence": {
+      "floor_probe_count": 118,
+      "reward_clear_radius_m": 8,
+      "entry_clear_line_m": 14,
+      "gate_obstacle_clearance_m": 3,
+      "navigation_points_checked": 15
+    },
+    "floor_surface": "Intentional connected open walkable surface; static trimesh collision required"
+  },
+  "uv": {
+    "repeats_per_meter": 0.25,
+    "rock_max_relative_edge_error": 9.214187976347432e-05,
+    "floor_max_relative_edge_error": 0.0,
+    "zero_area_triangles": 0,
+    "floor_charts": "Continuous metric planar charts, seams only at slope creases",
+    "rock_charts": "Orthonormal per-face metric flattening"
+  },
+  "source": {
+    "scripts": [
+      {
+        "file": "tools/arena_mesh.py",
+        "sha256": "dc6a4d16524f54f92f8f9af35f3f459eb11087b7520241ef36d3484f67a17825"
+      },
+      {
+        "file": "tools/arena_caves.py",
+        "sha256": "4b41a0afaac9440c76796141340175d596f7ee088486c312c52abb4454c9f42d"
+      },
+      {
+        "file": "tools/arena_crossroads.py",
+        "sha256": "ac5ec528391bbfcfa0990b1d9dcc7518a189c35cf4dd4e76e6e92559a4989fd4"
+      }
+    ],
+    "textures": [
+      {
+        "file": "assets/world/textures/terrain_dirt.png",
+        "sha256": "2a770a6851e5a663e6be8b3ac0d65c4a84c4a0463a174bdea986997e582479a6"
+      },
+      {
+        "file": "assets/world/textures/terrain_dirt_n.png",
+        "sha256": "2ec106861009e0189b481aed73af29467c5dffd46bbebd4896934f4e00cec187"
+      },
+      {
+        "file": "assets/world/textures/granite.png",
+        "sha256": "c95320162ab2dabbb212e2eb0c4eaca58a142a337a889a0aac1c014da9c59da1"
+      },
+      {
+        "file": "assets/world/textures/granite_n.png",
+        "sha256": "ae89635ea31bb93502d6a858a38145dc313bb7dbf8792c2bb259d20998c27735"
+      }
+    ],
+    "license": "CC BY-NC-SA 4.0",
+    "provenance": "Original geometry authored for Blood Champions through the included deterministic Blender scripts. Existing repository procedural terrain_dirt and granite textures reused unchanged; no external models or texture downloads."
+  },
+  "layout": {
+    "footprint": "chamfered plus",
+    "floor_span_m": [
+      61.2,
+      61.2
+    ],
+    "wing_width_m": 19.8,
+    "cover_clusters": 6,
+    "reward_clear_radius_m": 8,
+    "entry_clear_line_m": 14,
+    "cover_layout": "staggered wing pockets with an open central junction",
+    "source_shape": "crossroads",
+    "compact_scale": 0.9,
+    "tunnels": [
+      {
+        "start": [
+          -21,
+          0,
+          0
+        ],
+        "end": [
+          -11,
+          0,
+          0
+        ],
+        "width_m": 7.0,
+        "height_m": 7.3
+      },
+      {
+        "start": [
+          11,
+          0,
+          0
+        ],
+        "end": [
+          21,
+          0,
+          0
+        ],
+        "width_m": 7.0,
+        "height_m": 7.3
+      }
+    ],
+    "tunnel_min_full_width_headroom_m": 6.2,
+    "cover_relocations": [
+      {
+        "mesh": "CoverWingCluster6",
+        "offset_godot_m": [
+          -3.3,
+          0,
+          2.1
+        ]
+      },
+      {
+        "mesh": "CoverWingCluster7",
+        "offset_godot_m": [
+          5.4,
+          0,
+          -0.45
+        ]
+      }
+    ],
+    "tunnel_placement_evidence": {
+      "flat_floor_probes": 840,
+      "capsule_clearance_probes": 378,
+      "capsule_radius_m": 1.05,
+      "capsule_height_m": 4.575
+    }
+  }
+}

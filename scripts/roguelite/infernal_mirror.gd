@@ -10,6 +10,7 @@ const Ray = preload("res://scripts/fire_ray.gd")
 const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const FlyingSpell = preload("res://scripts/flying_spell.gd")
 const GrimoireSpell = preload("res://scripts/grimoire_spell.gd")
+const OcularAttack = preload("res://scripts/ocular_attack.gd")
 const ORDER := {"begin": 1, "release": 2, "land": 3, "contact": 3, "echo": 3, "end": 4, "cancel": 5}
 # Leave room for a patch or a missile from an earlier cast to finish after a
 # new windup. Retain terminal stamps, not just live nodes: a replay of an
@@ -74,14 +75,16 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 		return
 	var spell := str(event.get("spell", ""))
 	var book := bool(event.get("book", false))
+	var ocular := spell.begins_with("ocular_")
+	if ocular and not OcularAttack.IDS.has(spell.trim_prefix("ocular_")): return
 	if book and not GrimoireSpell.IDS.has(spell): return
 	var row: Dictionary = event.get("row", {}) if book else Fire.SPELLS.get(spell, {})
 	var sonar := spell == "flying_soundwave"
 	if cue == "echo" and not sonar:
 		return
-	if cue == "contact" and not book: return
+	if cue == "contact" and not book and not ocular: return
 	var at: Vector3 = event.get("at", Vector3.INF)
-	if rank <= 3 and ((row.is_empty() and not sonar) or not at.is_finite()):
+	if rank <= 3 and ((row.is_empty() and not sonar and not ocular) or not at.is_finite()):
 		return
 	if not _mobs.has(mob):
 		_mobs[mob] = {"latest": 0, "casts": {}}
@@ -111,6 +114,20 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 			node = GrimoireSpell.mirror(parent, event, maxf(age_seconds, 0.0))
 			slot["node"] = node
 		slot["tail"] = is_instance_valid(node) and node.tail
+		return
+	if ocular and rank < 4:
+		var revision := int(event.get("revision", 0))
+		var previous := int(slot.get("rank", 0))
+		if previous >= 4 or rank < previous or (rank == previous and revision <= int(slot.get("revision", -1))): return
+		slot["rank"] = rank
+		slot["revision"] = revision
+		slot["window"] = window
+		casts[serial] = slot
+		var node = slot.get("node")
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			node.apply_receipt(event, maxf(age_seconds, 0.0))
+		else:
+			slot["node"] = OcularAttack.mirror(parent, event, maxf(age_seconds, 0.0))
 		return
 	if sonar and cue in ["release", "echo"]:
 		var revision := int(event.get("revision", 0))

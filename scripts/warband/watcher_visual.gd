@@ -384,7 +384,7 @@ func bow_origin() -> Vector3:
 # --- the piece in the hand --------------------------------------------------
 
 ## Arm this body with a catalog piece: the rig holds the real model the warband
-## holds - the club, the shiv, the branch, the twig bow - through its own weapon
+## holds - the club, the shiv, the branch, the shortbow - through its own weapon
 ## slots, so the piece is gripped by the hand bones and follows every clip.
 func set_held_weapon(item_id: String) -> void:
 	if item_id == _held_item:

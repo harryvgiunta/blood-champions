@@ -40,7 +40,6 @@ const CB_FOREND := Vector3(-0.026, -0.071, -0.005)
 const CB_TRIGGER_FACE := Vector3(0.0055, -0.088, 0.150)
 const CB_BUTT := Vector3(0.0, -0.062, CB_BUTT_Z)
 const WRAP_RADIUS := 0.034
-const TWIG_WRAP_RADIUS := 0.026
 const CB_NUT_Z: float = 0.02
 const CB_PROD_Z: float = -0.315
 const CB_BOLT_LENGTH: float = 0.62
@@ -86,33 +85,22 @@ func _build_bow() -> void:
 		wood = Geo.material(Color("b98449"))
 	elif bow_kind == 1:
 		wood = Geo.material(Color("315e64"), 0.12)
-	elif bow_kind == 3:
-		# The twig bow is green wood: pale sap under bark the hand has worn off.
-		wood = Geo.material(Color("6c7442"), 0.0, 0.92)
 	else:
 		wood = Geo.material(Color("553528"))
 	var edge := Geo.material(Color("d3aa63"), 0.48, 0.38)
 	var leather := Geo.material(Color("30251e"))
 	var cord := Geo.material(Color("e9dfbd"), 0.0, 0.95)
-	var twig := bow_kind >= 3
-	# A sapling has no leather grip and no collars: the hand holds the wood and a
-	# single cord wrap keeps it from sliding.
-	if twig:
-		for i in range(4):
-			Geo.cylinder(grip, TWIG_WRAP_RADIUS, TWIG_WRAP_RADIUS, 0.010, Vector3(0, -0.036 + i * 0.024, 0), cord, 10)
-	else:
-		Geo.cylinder(grip, 0.032, 0.032, 0.19, Vector3.ZERO, leather, 10)
-		for i in range(8):
-			Geo.cylinder(grip, WRAP_RADIUS, WRAP_RADIUS, 0.009, Vector3(0, -0.081 + i * 0.023, 0), edge, 10)
+	Geo.cylinder(grip, 0.032, 0.032, 0.19, Vector3.ZERO, leather, 10)
+	for i in range(8):
+		Geo.cylinder(grip, WRAP_RADIUS, WRAP_RADIUS, 0.009, Vector3(0, -0.081 + i * 0.023, 0), edge, 10)
 	Geo.box(grip, Vector3(0.065, 0.016, 0.047), Vector3(0.017, -0.018, -0.025), edge)
 	_points.resize((SEGMENTS + 1) * 2)
-	_build_limbs(SEGMENTS, 0.019 if twig else 0.032, 0.009 if twig else 0.013, 0.9, wood)
+	_build_limbs(SEGMENTS, 0.032, 0.013, 0.9, wood)
 	for side in range(2):
 		_strings.append(Geo.cylinder(self, 0.0026, 0.0026, 1.0, Vector3.ZERO, cord, 5))
 		_tip_caps.append(Geo.sphere(self, 0.021, Vector3.ZERO, edge, Vector3(0.8, 1.4, 0.8)))
 		var collar_y: float = (-1.0 if side == 0 else 1.0) * 0.115
-		if not twig:
-			Geo.cylinder(grip, 0.039, 0.036, 0.045, Vector3(0, collar_y, 0), edge, 8)
+		Geo.cylinder(grip, 0.039, 0.036, 0.045, Vector3(0, collar_y, 0), edge, 8)
 	if bow_kind == 1:
 		for side in [-1.0, 1.0]:
 			Geo.box(grip, Vector3(0.052, 0.16, 0.018), Vector3(0, side * 0.19, -0.027), edge)
@@ -147,7 +135,7 @@ func _build_bow() -> void:
 ## and the shoulder takes the butt plate. Only the prod, string, winch and bolt
 ## move within that frame; the rest bakes into one instance per material.
 func _build_crossbow() -> void:
-	var auto := bow_kind == 5
+	var auto := bow_kind == 4
 	grip.position = CB_FOREND
 	var body := Node3D.new()
 	body.name = "Furniture"
@@ -478,7 +466,7 @@ func get_grip_position() -> Vector3:
 func get_support_finger_position() -> Vector3:
 	if style == "crossbow":
 		return to_global(Vector3(0.040, -0.054, -0.030)) # Front hide band, opposite the palm.
-	return grip.to_global(Vector3(TWIG_WRAP_RADIUS if bow_kind == 3 else WRAP_RADIUS, 0.035, 0))
+	return grip.to_global(Vector3(WRAP_RADIUS, 0.035, 0))
 
 func get_hook_offset() -> Vector3:
 	return nock.global_position.direction_to(_tip_caps[1].global_position)*(0.03*global_basis.y.length())

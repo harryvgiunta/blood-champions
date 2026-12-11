@@ -30,7 +30,7 @@ func _init(actor) -> void:
 	for skel: Skeleton3D in body.find_children("*", "Skeleton3D", true, false):
 		for index in skel.get_bone_count():
 			var label := String(skel.get_bone_name(index)).to_lower()
-			for part in ["jaw", "fang", "claw", "nail", "head", "hand", "foot", "paw", "toe", "hoof", "wrist", "wing", "page"]:
+			for part in ["jaw", "fang", "claw", "nail", "head", "hand", "foot", "paw", "toe", "hoof", "wrist", "wing", "page", "leg", "lid", "pupil"]:
 				if part in label:
 					landmarks.append([skel, index, "%s:%s" % [body.get_path_to(skel), skel.get_bone_name(index)]])
 					break
@@ -126,12 +126,18 @@ func native_stride() -> float:
 func sample() -> Dictionary:
 	var points := {}
 	var played := {}
+	var bone_frames := {}
 	if body is Blood:
 		_vat(points, played)
 	else:
 		for landmark in landmarks:
 			var skel: Skeleton3D = landmark[0]
-			if skel.is_visible_in_tree(): points[landmark[2]] = skel.to_global(skel.get_bone_global_pose(landmark[1]).origin)
+			if not skel.is_visible_in_tree(): continue
+			var pose := skel.get_bone_global_pose(landmark[1])
+			points[landmark[2]] = skel.to_global(pose.origin)
+			var q := pose.basis.orthonormalized().get_rotation_quaternion()
+			var s := pose.basis.get_scale()
+			bone_frames[landmark[2]] = [q.x, q.y, q.z, q.w, s.x, s.y, s.z]
 		for player: AnimationPlayer in players:
 			if player.is_playing():
 				played[str(body.get_path_to(player))] = {"clip":player.current_animation,"seconds":player.current_animation_position}
@@ -145,7 +151,7 @@ func sample() -> Dictionary:
 	for key in points:
 		world[key] = xyz(points[key]); local[key] = xyz(body.to_local(points[key]))
 	var result := {"state":str(body.state), "feet":xyz(body.global_position), "points_m":world, "body_space_m":local,
-		"playing":played, "gait":gait(), "on_floor":body.is_on_floor(), "script":body.get_script().resource_path}
+		"playing":played, "bone_frames":bone_frames, "gait":gait(), "on_floor":body.is_on_floor(), "script":body.get_script().resource_path}
 	if body.has_method("contact_normal"): result["surface_normal"] = xyz(body.contact_normal())
 	if visual != null and visual.has_method("get_clip_name"): result["sampler"] = visual.get_clip_name()
 	if rig != null and rig.is_melee():

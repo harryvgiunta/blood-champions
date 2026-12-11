@@ -20,7 +20,7 @@ const HOOD := "armor_leather_head"
 const CLUB := "club_makeshift"
 const SHIELD := "shield_wood"
 const BRANCH := "branch_heavy"
-const PANEL_BOW := "bow_twig"
+const PANEL_BOW := "bow_short"
 const PANEL_HELM := "armor_cloth_head"
 const PANEL_SHIRT := "armor_naked_chest"
 

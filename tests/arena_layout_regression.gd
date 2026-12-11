@@ -7,6 +7,7 @@ const SEED := 424242
 const RANK_RADIUS := 1.05
 const RANK_HEIGHT := 3.05 * 1.50
 const MAX_SLOPE := 35.0
+const Bolt = preload("res://scripts/spell_projectile.gd")
 var failures := 0
 var checks := 0
 
@@ -275,8 +276,110 @@ func _sweep_boundary(stage: RogueliteStage, tag: String) -> void:
 	actor.free()
 
 
+## Exercise the same physical face with a moving body and both factions' spells.
+func _blocked_contact(stage: RogueliteStage, hit: Dictionary, tag: String) -> void:
+	var outward: Vector3 = hit.normal
+	var start: Vector3 = hit.position + outward * 1.2
+	var actor := CharacterBody3D.new()
+	actor.collision_layer = 0
+	actor.collision_mask = 1
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.35
+	capsule.height = 1.9
+	var shape := CollisionShape3D.new()
+	shape.shape = capsule
+	actor.add_child(shape)
+	stage.add_child(actor)
+	var from := Transform3D(Basis.IDENTITY, start)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = capsule
+	query.transform = from
+	query.collision_mask = 1
+	check(stage.get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty(), tag + ": approach starts obstructed")
+	var collision := KinematicCollision3D.new()
+	check(actor.test_move(from, -outward * 2.4, collision) and collision.get_collider() == hit.collider,
+		tag + ": body walked through solid cover")
+	actor.free()
+	for mask: int in [1 | 2, 1 | 4]:
+		var bolt := Bolt.new()
+		stage.add_child(bolt)
+		bolt.set_physics_process(false)
+		var impacts: Array[Vector3] = []
+		bolt.impacted.connect(func(_enemy: bool, at: Vector3): impacts.append(at))
+		bolt.launch(start, -outward, 20.0, 10.0, [], mask, true)
+		bolt._fly(0.15)
+		check(not bolt.flying and impacts.size() == 1 and impacts[0].distance_to(hit.position) < 0.03,
+			tag + ": direct spell passed through cover (mask %d)" % mask)
+		bolt.free()
+
+
+func _cover(stage: RogueliteStage, tag: String) -> void:
+	var layout := stage.arena_layout
+	var tested := 0
+	var space := stage.get_world_3d().direct_space_state
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.35
+	capsule.height = 1.9
+	var approach := PhysicsShapeQueryParameters3D.new()
+	approach.shape = capsule
+	approach.collision_mask = 1
+	for mesh: MeshInstance3D in layout.model.find_children("Cover*", "MeshInstance3D", true, false):
+		var box := mesh.get_aabb()
+		# Large central spires and terrace risers have their own traversal checks.
+		if maxf(box.size.x, box.size.z) > 8.0: continue
+		var centre := mesh.to_global(box.get_center())
+		var local := layout.to_local(centre)
+		var floor_y := layout.sample_height(Vector2(local.x, local.z))
+		if not is_finite(floor_y): continue
+		centre.y = layout.global_position.y + floor_y + 1.35
+		var hit := {}
+		# A rock in a cluster can have another rock against one face. Start
+		# from an exposed side, not inside its neighbour's collision shape.
+		for axis: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+			var reach := maxf(box.size.x, box.size.z) * 0.5 + 2.0
+			var candidate := space.intersect_ray(PhysicsRayQueryParameters3D.create(centre + axis * reach, centre, 1))
+			if candidate.is_empty() or str(candidate.collider.name) != str(mesh.name) + "Collision": continue
+			approach.transform.origin = candidate.position + candidate.normal * 1.2
+			if not space.intersect_shape(approach, 1).is_empty(): continue
+			hit = candidate
+			break
+		check(not hit.is_empty(), tag + ": rendered boulder has no solid face reachable from open ground")
+		if hit.is_empty(): continue
+		_blocked_contact(stage, hit, tag + "/" + str(mesh.name))
+		tested += 1
+	check(tested > 0, tag + ": no interior cover exercised")
+
+
+func _tunnels(stage: RogueliteStage, tag: String) -> void:
+	var layout := stage.arena_layout
+	var tunnels: Array = layout.metadata.layout.get("tunnels", [])
+	check(tunnels.size() >= 2, tag + ": cave has no connected tunnel choices")
+	var space := stage.get_world_3d().direct_space_state
+	for tunnel: Dictionary in tunnels:
+		var start: Vector3 = layout.to_global(_vector(tunnel.start))
+		var finish: Vector3 = layout.to_global(_vector(tunnel.end))
+		_path(stage, start, finish, tag + " tunnel outward")
+		_path(stage, finish, start, tag + " tunnel return")
+		var along := start.direction_to(finish)
+		var across := Vector3(-along.z, 0, along.x)
+		for fraction: float in [0.25, 0.5, 0.75]:
+			var at := start.lerp(finish, fraction)
+			var roof := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+				at + Vector3.UP * 0.2, at + Vector3.UP * 12.0, 1))
+			check(not roof.is_empty() and str(roof.collider.name).begins_with("Tunnel")
+				and roof.position.y - at.y > RANK_HEIGHT,
+				tag + ": passage lacks a physical roof above ranked head height")
+		var middle := start.lerp(finish, 0.5) + Vector3.UP * 1.35
+		for sign_at: float in [-1.0, 1.0]:
+			var side := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+				middle, middle + across * sign_at * float(tunnel.width_m), 1))
+			check(not side.is_empty() and str(side.collider.name).begins_with("Tunnel"),
+				tag + ": passage has no solid side wall")
+			if not side.is_empty(): _blocked_contact(stage, side, tag + " tunnel wall")
+
+
 func _run() -> void:
-	var forest_shapes := {}
+	var forest_bounds := {}
 	var forest_dressing := {}
 	for biome: String in ["wilderness", "caves"]:
 		var signatures := {}
@@ -301,10 +404,14 @@ func _run() -> void:
 			check(not signatures.has(appearance.floor), tag + ": duplicate playable shape")
 			signatures[appearance.floor] = true
 			if biome == "wilderness":
-				forest_shapes[variation] = appearance.floor
+				forest_bounds[variation] = layout.walk_box.size
 				forest_dressing[variation] = appearance.dressing
 			else:
-				check(appearance.floor == forest_shapes.get(variation), tag + ": biome changed the selected playable layout")
+				var forest_size: Vector2 = forest_bounds[variation]
+				check(layout.walk_box.size.x < forest_size.x and layout.walk_box.size.y < forest_size.y,
+					tag + ": cave is not more compact than the outdoor layout")
+				check(layout.walk_box.size.x > forest_size.x * 0.8 and layout.walk_box.size.y > forest_size.y * 0.8,
+					tag + ": compact cave lost too much fighting space")
 				check(appearance.dressing != forest_dressing.get(variation), tag + ": cave reuses forest dressing")
 			var entries := stage.entry_posts(8)
 			check(entries.size() == 8, tag + ": missing party posts")
@@ -332,6 +439,7 @@ func _run() -> void:
 						tag + ": enemy overlaps party")
 			_boundaries(stage, tag)
 			await _sweep_boundary(stage, tag)
+			if biome == "wilderness": _cover(stage, tag)
 			var region := layout.navigation as ArenaNavigation
 			check(region != null and region.navigation_mesh != null and region.navigation_mesh.get_polygon_count() > 0,
 				tag + ": missing baked navigation")
@@ -353,6 +461,7 @@ func _run() -> void:
 				targets.append_array(safe)
 				targets.append_array(enemies)
 				for i in targets.size(): _path(stage, entries[0], targets[i], "%s destination %d" % [tag, i])
+				if biome == "caves": _tunnels(stage, tag)
 			viewport.free()
 		check(signatures.size() == 5, biome + ": five distinct playable shapes required")
 	print("ARENA_LAYOUT_REGRESSION checks=", checks, " failures=", failures)

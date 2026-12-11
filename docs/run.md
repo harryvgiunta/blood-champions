@@ -318,9 +318,9 @@ The Greed mods' `currency_mult` multiplies that gold. Armory keys are paid separ
    owner's name and rewards; only that player can open it.
 4. A card chest offers three rows from its promised surface and tier; each body
    takes one, so the chest is both the level's reward and its upgrade choice. A
-   Key chest banks its keys and a Gear chest pays a piece a tier on the open, off
-   a set floor the tier raises (see [the Gear chest's armour](#the-gear-chests-armour)).
-   The first floor reward lid raises the downed at half health. Card and skill
+   Key chest banks its keys. A Gear chest offers three pieces and grants only the
+   chosen one, with a set floor raised by its tier (see [the Gear chest's armour](#the-gear-chests-armour)).
+   The first floor reward lid raises the downed at half health. Card, skill and gear
    offers fan out above the actual chest. Stepping away or cancelling keeps
    the choice and does not repay the gold. `_owed_chests` tracks each floor
    reward until its owner settles the pick or collects the payout. Any standing
@@ -362,7 +362,7 @@ combat floors budget 24–54 arrivals and usually hatch 12–20 at a time. Bosse
 budget 18, with an ordinary nest cap of six. The market and shop have 12–18 around
 the protected counters. The town is not a run floor.
 
-Slow bodies pursue at 3.25 m/s and fast ones at 5.25 m/s before level tuning.
+Slow bodies pursue at 4.225 m/s and fast ones at 6.825 m/s before level tuning.
 A biter commits to a lane: its jaw tests range, height and cover at 60% of the
 clip. The next attack uses the form's own baked contact path: forebody buck,
 inward sickle, lateral rake or hammer-hook. A miss or stagger uses that turn;
@@ -439,6 +439,41 @@ Their positional page/rune and screech cues have three original synthesized
 takes each; `python tools/build_flying_audio.py` rebuilds them with the shared
 Forge audio pipeline (NumPy, SciPy and FFmpeg).
 
+### Ocular spiders
+
+**Medium threat.** Ordinary ocular spiders enter Forest combat from level 4 and
+also inhabit the Cave. They sprint on eight hairy, jointed legs and commit to
+high, long leaps toward a warned landing in front of their quarry. The leap is
+a colliding body under gravity: walls and ceilings interrupt its arc, and the
+shockwave occurs on the actual landing, not a timer.
+
+- **Vitreous Gaze:** the pupil dilates during the warning, then a sickly beam
+  tracks at a limited turning speed. Cover stops it. Hits temporarily weaken
+  armor, and the ground it crosses retains burning vitreous patches.
+- **Petrifying Stare:** the lids peel back and the pupil constricts before a
+  wide flash. Looking toward the spider within its cone and clear line of sight
+  causes **1–3 seconds** of paralysis. Turn away or get behind cover to avoid it.
+- **Leap:** a visible landing warning precedes the jump; move out before impact.
+- **Impaling Skewer:** it rears and drives the front needle legs down into the
+  announced strike. Range, elevation, cover and the player's defense still matter.
+- **Bite:** a landed, undefended bite applies poison. Repeated bites refresh a
+  dose rather than multiplying its damage rate by the size of the swarm.
+
+From level 7, some adults carry a large white dorsal egg sac. Killing a carrier
+ruptures it into **20–50 real spiderlings**, which sprint, bite and jump. Babies
+never carry sacs or produce another generation. Every newborn counts toward
+clearing the floor. Dismissing an encounter or changing floors is not a kill
+and cannot hatch a brood. New floors and revival clear hostile ailments.
+
+F9 → BESTIARY → **Ocular** offers the ordinary adult, white-sac carrier and
+spiderling. Co-op guests receive the chosen variant, individual births, physical
+poses and attack effects from the host; they never apply their own damage or
+roll another brood. All three use original Blender-authored textured assets in
+`assets/characters/ocular/`, with deterministic source in
+`tools/prepare_ocular_spider.py`. Rebuild with `python tools/build_ocular_spider.py`
+and Blender 5.1 (`IRONWOOD_BLENDER` overrides its path). The reference image is
+inspiration only and is not redistributed. Shipped art uses CC BY-NC-SA 4.0.
+
 ### Elite encounters
 
 Relative to the same creature and floor, a faction elite is 1.30× the size,
@@ -499,18 +534,21 @@ The next stage gets fresh ground even when its biome stays the same.
 
 | Shape | Fighting ground |
 |---|---|
-| Open Bowl | Broad octagonal clearing, gently raised perimeter and sparse outer cover. |
+| Open Bowl | Broad octagonal clearing, gently raised perimeter and scattered boulders that break movement and spell sightlines. |
 | Ring | Wide circular track around an impassable central spire; opponents must go around it. |
 | Twin Islands | Two combat platforms with three wide causeways for flanking and funneling. |
 | Terraced Amphitheater | Sunken pit, two high-ground tiers and walkable ramps between them. |
 | Crossroads | Central hub, four alcoves and asymmetric cover clusters with open lanes. |
 
-The same five meshes have two distinct dressings. The Briarwood uses the existing
-forest terrain layers, granite, ironoaks, pines, snags, grass and ferns. The Hollow
-Beneath uses the existing cave rock and silt materials, dripstone, breakdown,
-luminous fungi and an enclosed rocky vault. Forest hides the vault; Cave adds its
-collision and underground atmosphere. These are ten playable biome-layout pairs,
-not ten copies of the geometry.
+The Briarwood has layered, broken rock edges and small cover pockets between its
+open fighting lanes. It uses the existing forest terrain layers, granite,
+ironoaks, pines, snags, grass and ferns. The Hollow Beneath has its own versions
+of the five layouts, **10% smaller across**, with two or three roofed rock tunnels
+per floor. Passages admit large enemies and provide short, sheltered routes
+without closing the reward clearing or portal approaches. Cave rock and silt,
+dripstone, breakdown, luminous fungi and a rocky vault dress the underground.
+The rock cover and tunnel walls stop bodies and direct spell flight; enemies
+route around cover and through the passages on the matching navigation mesh.
 
 The authored rim and bridge boundaries stop bodies falling into the void.
 Player entries, the safe return point, the reward clearing and three gate anchors
@@ -521,7 +559,7 @@ routes follow ramps and causeways; local steering still handles nearby bodies.
 ### Rebuilding the layouts
 
 Requires Blender 5.1 and the project's managed Godot, or `GODOT_PATH`.
-From the repository root, run each generator with Blender:
+From the repository root, run each generator with Blender; each exports both biomes:
 
 ```powershell
 $Blender = 'C:\Program Files\Blender Foundation\Blender 5.1\blender.exe'
@@ -659,14 +697,14 @@ offered.
 
 ### The Gear chest's armour
 
-A Gear chest pays one armor piece per tier, from one on a common promise to three on a legendary, plus a field weapon, shield, or focus. The hand item goes into the opener's pack and does not change their starting-weapon unlocks. A legendary chest can offer mail on the first island. A cache or boss hoard still pays one armor piece; card and key chests pay none. The slot is random;
+A Gear chest offers **three items** above its lid: two armor pieces for different slots and one field weapon, shield or focus. Choose one with **G**, **left click** or **pad A**; only that item enters your pack, and nothing equips automatically. Cancelling or reopening preserves the same offers. Tier raises armor quality, not the number of items awarded. A legendary chest can offer mail on the first island. A cache or boss hoard still pays one armor piece; card and key chests pay none. Armor slots are random;
 the set comes off the level's ladder (makeshift and leather on island 1, mail
 from island 2, plate from island 4, all of it by island 5), raised by the
 promise's own rank, and is never worse than the piece the body already wears
 there. Naked and cloth are never rolled: one guards nothing and the other is the
 town's own robe.
 
-Each rolled piece first appears in the opener's **Gear → Carried** section with its own identity, even if another piece has the same name. Inspect it on the right to compare guard, level and welded modifiers. It has no effect until you choose **Equip** or **Replace**. A replaced owned piece goes back into your pack. **Unequip** keeps a worn piece; **Drop** places a transferable copy in the world. Run pieces expire when the expedition ends.
+Each chosen piece appears in **Gear → Carried** with its own identity, even if another piece has the same name. Inspect it on the right to compare guard, level and welded modifiers. It has no effect until you choose **Equip** or **Replace** for its dedicated slot: Main Hand, Off-Hand, Head, Chest, Hands, Legs or Boots. A replaced owned piece goes back into your pack. **Unequip** keeps a worn piece; **right-click** a transferable item or choose **Drop** to put it on the ground and free its slot for another piece. Collecting dropped gear never equips it. Armory issues cannot be dropped. Run pieces expire when the expedition ends.
 
 A piece carries **one to three welded modifiers**, and the first is not a roll:
 every piece a chest pays comes welded. Quality buys the rest
@@ -684,16 +722,18 @@ Hold **right mouse** and face the incoming attack to block arrows, thrown weapon
 
 ## Abilities
 
-Main-hand swings and ranged shots roll compatible weapon techniques, including the selected starter. At most one successful technique replaces the attack; the highest rank wins, then catalog order breaks ties. A shield rolls its learned offensive techniques on a successful shield block instead. Raising it into empty air or swinging the main weapon never triggers a shield counter.
+Main-hand swings and ranged shots roll compatible performed weapon techniques, including a selected performed starter. At most one successful technique replaces the attack; the highest rank wins, then catalog order breaks ties. A shield rolls its learned offensive techniques on a successful shield block instead. Raising it into empty air or swinging the main weapon never triggers a shield counter.
 
-A staff's basic attack is its starter spell, guaranteed even if nothing else triggers. Successful additional spells layer onto that same cast instead of stealing its animation. Staff users do not make a physical shaft strike.
+With a staff, **left mouse alternates two-handed high and low sweeps at greatsword speed**, **right mouse casts the selected spell starter**, and either wheel direction keeps the physical overhead. The sweeping grip straddles the shaft's middle. Ordinary sweeps cover floor-level enemies as well as standing foes, without needing to aim into the ground; reach, walls and the two-target limit still apply. If **Ember Edge** is selected, right mouse instead keeps **Fireball** as the base cast. Hold either mouse button to repeat; right-click casting takes priority while both are held. The right-click base cast is guaranteed. Physical swings roll spell starters and learned spells, and can perform a learned two-handed melee technique. Successful spells run alongside the swing or cast without stealing its animation. Staves qualify for both two-handed melee and spell upgrades, so a build can specialize in close combat or ranged casting.
+
+**Ember Edge** is an optional starter exclusive to the **Ember Staff** at Starter Rites. The Bone Staff retains its original lessons and cannot activate or upgrade Ember Edge. Landed melee hits have a fixed **50% chance** to ignite **both ends** for **7 seconds**. A successful roll refreshes that window rather than adding time. Subsequent melee hits add **18 fire damage at rank 1** and make a tiny fiery explosion with a **0.7 m splash radius**; nearby enemies take that fire damage, without hitting the original target twice or passing through walls. Melee and spell damage bonuses both strengthen the fire. It does not replace a swing or cast, and misses, projectiles and secondary damage cannot activate it. Its fire is paid on contact, not as a lingering victim burn.
 
 An ability reward grants a compatible technique or raises an existing rank. **Abilities** shows spells, techniques and bonus attacks. **Damage Mods** shows outgoing damage effects; **Upgrades** holds speed, defense and other bonuses. The inspector gives the selected entry's full effect, chance and power. Dropping a tradable rank removes one rank; the starter supplied by a weapon and bound Greed bargains cannot be traded. Earned run ranks clear in town.
 
 
-### The 52 active abilities
+### The ability catalog
 
-Choose a compatible main-hand starter at Starter Rites. The remaining abilities are run rewards. Weapon techniques trigger on attacks and shield techniques on blocks; bandages and draughts remain deliberate actions with their own timers.
+Choose a compatible main-hand starter at Starter Rites. The remaining abilities are run rewards. Performed weapon techniques trigger on attacks and shield techniques on blocks; Ember Edge triggers on landed melee hits. Bandages and draughts remain deliberate actions with their own timers.
 
 | Family | Abilities |
 | --- | --- |
@@ -702,7 +742,7 @@ Choose a compatible main-hand starter at Starter Rites. The remaining abilities 
 | `sword` | Quick Cut* / Crosscut*, Double Slash, Lunging Thrust, Butcher's Cut, Gut Hook |
 | `two_hand` | Heavy Swing* / Fault Stamp*, Spinning AOE Spin, Ground Breaker, Wide Sweep, Executioner |
 | `dagger` | Quick Stab* / Needle Rush*, Backstab, Knife Work |
-| `staff` | Fireball* / Splinter Bolt*, Bone Spear, Cinder Lance, Fire Ray, Grave Bloom, Ember Ward |
+| `staff` | Fireball* / Splinter Bolt* / Ember Edge*, Bone Spear, Cinder Lance, Fire Ray, Grave Bloom, Ember Ward |
 | `shield` | Shield Shove, Rim Hook, Headbutt, Shield Charge, Ground Shield Slam, Rebuke, Tidegate (all earned) |
 | `any` | Focus, Energy Shield and Stone Skin; Dash and Three Strike require melee equipment. |
 
@@ -744,12 +784,25 @@ into a whirlwind; **Guardian's Instinct** blocks while the shield is not raised;
 **Spiral Shot**, **Split Fletching**,
 **Double Nock**, **Quick Draw** and **Magical Nock** change the bow itself.
 
-For combat abilities, rank 1 rolls at 15% and pays 1× power. Each further rank adds 15% of base power and improves chance with diminishing returns. At rank 10 the roll is about 46.2% and power is 2.35×. The staff's selected starter bypasses the chance roll at every rank.
+For performed combat abilities, rank 1 rolls at 15% and pays 1× power. Each further rank adds 15% of base power and improves chance with diminishing returns. At rank 10 the roll is about 46.2% and power is 2.35×. The staff's right-click base cast bypasses the chance roll at every rank. Ember Edge uses the same rank power growth, but always rolls at 50% per landed melee hit and always refreshes to 7 seconds.
 
-Shortbow, Recurve (composite), Longbow and Twig Bow have 50% faster base attack
-cadence across draw, release and re-nock. Arrow velocity and crossbow timings
-are unchanged. Their unmodified full draws are approximately 0.67, 1.33, 2.0 and
-0.47 seconds respectively; normal haste and the bonus-attack rate compose on top.
+Shortbow, Recurve (composite) and Longbow scale their entire attack cadence across
+draw, release and re-nock. Their unmodified full draws are approximately **0.33 s**,
+**0.89 s** and **2.0 s** respectively. Arrow velocity and crossbow timings are
+unchanged; normal haste and the bonus-attack rate compose on top. Longbow deals
+**60 damage** at full draw. Twig Bow is no longer available; watchers and town
+archers carry Shortbows instead.
+
+Iron Dagger keeps its fast wheel-up **Prison shank**: a **0.5 s** base forward
+stab with **+200% attack speed**, resolving to **0.167 s** before other haste.
+Its overhead remains **0.625 s** and its diagonal cut **0.525 s**.
+Heavy Tree Branch deals **18 base damage**.
+
+**Crescent Wave** has a fixed **10% chance on a landed melee hit** to activate
+its swing projectiles for **5 seconds per stack**. Another successful activation
+refreshes that duration. Its waves cannot activate it themselves.
+**Lucky Charm** adds **5 percentage points of critical-hit chance per stack**,
+alongside other crit bonuses and subject to the existing 85% total crit cap.
 
 **Chance-based extra attacks are real normal attacks at exactly 5× the current
 normal attack speed, including normal haste.** They perform the whole melee

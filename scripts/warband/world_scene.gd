@@ -818,7 +818,7 @@ func _on_body_shot(origin: Vector3, direction: Vector3, speed: float, charge: fl
 		return
 	var rig = actor.rig
 	var damage := float(CombatScript.damage_for(int(rig.bow_index), charge,
-		rig.ranged_scale(), rig.flat_bonus("flat_ranged")))
+		rig.ranged_scale(), rig.flat_bonus("flat_ranged"))) * float(rig.last_arrow_damage_scale)
 	var arrow := ArrowScript.new()
 	arrow.source_id = int(actor.slot)
 	arrow.shooter = actor

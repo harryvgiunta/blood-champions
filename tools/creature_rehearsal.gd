@@ -88,7 +88,7 @@ func _actions(s: Dictionary) -> Array:
 	if s.get("matriarch",false): return ["litter", "stroke", "bite"]
 	if s.has("form"): return ["bite", "stroke"]
 	if s.kind == "archer": return ["arrow","cast"] if not str(s.spell).is_empty() else ["arrow"]
-	if s.kind == "flying": return ["cast"]
+	if s.kind in ["flying", "ocular"]: return ["cast"]
 	if s.kind == "caster": return ["cast", "melee"]
 	if s.get("weapon","") == "bow" or str(s.get("main","")).begins_with("bow_"): return ["arrow"]
 	if s.kind == "clone" and s.rank == "boss" and s.id == "clone_2_sword_arming": return ["melee","recall"]
@@ -124,7 +124,7 @@ func _melee(attacker, _amount: float, victim) -> void:
 
 func _fire(event: Dictionary) -> void:
 	_event("fire_"+str(event.cue),event)
-	if event.cue == "release" and (spec.kind == "flying" or event.spell == spec.get("spell","")): cast_tick = tick()
+	if event.cue == "release" and (spec.kind in ["flying", "ocular"] or event.spell == spec.get("spell","")): cast_tick = tick()
 
 func _track_node(node: Node) -> void:
 	if not node is Arrow or not node.ability_id.is_empty(): return
@@ -440,7 +440,20 @@ func _check_samples(peer: String) -> void:
 			var x: Array = a.body_space_m[key]; var y: Array = b.body_space_m[key]
 			span = maxf(span,Vector3(x[0]-y[0],x[1]-y[1],x[2]-y[2]).length())
 	take[peer+"_max_local_motion_m"] = span
-	if span < 0.003: take.errors.append(peer+": no anatomical stroke between live samples")
+	# Pupil dilation and lid peeling deform the skin without translating their
+	# hinge origins. Measure those authored rotations/scales as well as travel.
+	var turn := 0.0
+	var scale_change := 0.0
+	for key in a.get("bone_frames", {}):
+		if not b.get("bone_frames", {}).has(key): continue
+		var x: Array = a.bone_frames[key]
+		var y: Array = b.bone_frames[key]
+		turn = maxf(turn, Quaternion(x[0], x[1], x[2], x[3]).angle_to(Quaternion(y[0], y[1], y[2], y[3])))
+		scale_change = maxf(scale_change, Vector3(x[4] - y[4], x[5] - y[5], x[6] - y[6]).length())
+	take[peer+"_max_bone_turn_radians"] = turn
+	take[peer+"_max_bone_scale_change"] = scale_change
+	if span < 0.003 and turn < 0.035 and scale_change < 0.02:
+		take.errors.append(peer+": no anatomical stroke between live samples")
 
 func _dismiss() -> void:
 	var clear: Dictionary = host.roguelite.admin_clear_spawned()

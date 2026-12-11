@@ -124,9 +124,9 @@ func run() -> void:
 	await check_camera_clearance(controller)
 	warband.fit_armory(host_id, "main", "staff_fire", true)
 	host.revive()
-	controller._unhandled_input(mouse_event(MOUSE_BUTTON_LEFT, true))
+	controller._unhandled_input(mouse_event(MOUSE_BUTTON_RIGHT, true))
 	check(host.ability.casting_spell and host.ability.active_id == AbilityRules.primary_starter(host.rig)
-		and not host.rig.has_melee("right"), "a staff click casts its starter without a physical swing")
+		and not host.rig.has_melee("right"), "staff right click casts its starter without a physical swing")
 	# A spectator can follow the living teammate, but cannot drive or attack as them.
 	host.take_damage(300.0, 99)
 	check(host.alive and host.downed and controller.active_actor == host,

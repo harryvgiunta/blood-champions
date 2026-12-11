@@ -248,6 +248,9 @@ func claim_rewards() -> void:
 		var chosen := str(offers[0]) if not offers.is_empty() else ""
 		var stacks := int(player.engine.stacks_of(chosen)) if payout == Mods.PAYOUT_CARDS else 0
 		var rank_before := int(player.ability_level(chosen)) if payout == Mods.PAYOUT_SKILLS else 0
+		var gear: Dictionary = payload.get("gear", {}).get(chosen, {})
+		var gear_id := str(gear.get("item_id", ""))
+		var hand_count := int(world.warband.pack_of(player.player_id).count(gear_id))
 		var keys := run.keys_earned
 		var gold := run.gold()
 		var packed := int(player.packed_armor.size())
@@ -258,13 +261,20 @@ func claim_rewards() -> void:
 			expect(bool(run.choose_draft(owner, serial, 0, chosen).ok), "the owner takes the actual offered reward")
 			if payout == Mods.PAYOUT_SKILLS:
 				expect(player.ability_level(chosen) == rank_before + 1, "ability promise grants one rank of the chosen skill")
+			elif payout == Mods.PAYOUT_GEAR:
+				if str(gear.get("slot", "")) in ["main", "off"]:
+					expect(world.warband.pack_of(player.player_id).count(gear_id) == hand_count + 1
+						and player.packed_armor.size() == packed, "gear promise grants only the chosen hand item")
+				else:
+					expect(player.packed_armor.size() == packed + 1 and player.packed_armor.has(chosen),
+						"gear promise packs only the chosen armor")
 			else:
 				expect(player.engine.stacks_of(chosen) == stacks + 1, "card promise grants the chosen upgrade")
 		elif payout == Mods.PAYOUT_KEYS:
 			expect(owner == 0 and run.keys_earned == keys + 3 and int(root.get_node("Roguelite").keys) == bank + 3,
 				"one legendary party chest banks exactly three keys")
-		elif payout in [Mods.PAYOUT_GEAR, Mods.PAYOUT_HOARD] and run.run_active:
-			expect(player.packed_armor.size() > packed, "gear/hoard promise grants actual carried armour")
+		elif payout == Mods.PAYOUT_HOARD and run.run_active:
+			expect(player.packed_armor.size() > packed, "hoard promise grants actual carried armour")
 		var paid_gold := run.gold() if run.run_active else int(receipt.get("gold", 0))
 		expect(paid_gold > gold, "claim pays real gold")
 		expect(not run._owed_chests.has(serial), "a settled reward retires its debt")

@@ -1,7 +1,7 @@
 class_name ArenaLayout
 extends Node3D
-## Blender-authored ground shared by both biomes. Physics, placement and navigation
-## all read the exported surfaces; dressing never creates another walkable floor.
+## Blender-authored Forest ground and compact Cave variants. Physics, placement
+## and navigation all read the exported surfaces, including solid tunnel shells.
 
 const IDS := ["open_bowl", "ring", "twin_islands", "terraces", "crossroads"]
 const DIR := "res://assets/world/arenas/"
@@ -79,13 +79,19 @@ static func vector(value: Array) -> Vector3:
 	return Vector3(float(value[0]), float(value[1]), float(value[2]))
 
 
+static func asset_id(biome: String, variation: int) -> String:
+	var shape: String = IDS[posmod(variation, IDS.size())]
+	return "cave_" + shape if biome == "caves" else shape
+
+
 func build(biome: String, variation: int, seed_value: int, pace: Callable = Callable()) -> void:
 	_biome = biome
 	id = IDS[posmod(variation, IDS.size())]
-	metadata = JSON.parse_string(FileAccess.get_file_as_string(DIR + id + ".json"))
+	var resource_id := asset_id(biome, variation)
+	metadata = JSON.parse_string(FileAccess.get_file_as_string(DIR + resource_id + ".json"))
 	assert(int(metadata.get("schema", 0)) == 1, "Unsupported Blender arena metadata")
-	var packed := load(DIR + id + ".glb") as PackedScene
-	assert(packed != null, "Missing Blender arena: " + id)
+	var packed := load(DIR + resource_id + ".glb") as PackedScene
+	assert(packed != null, "Missing Blender arena: " + resource_id)
 	model = packed.instantiate() as Node3D
 	model.name = "Model"
 	add_child(model)
@@ -108,8 +114,8 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 	else:
 		ground_mat = CaveKit.rock_material(area, "floor")
 		wall_mat = CaveKit.rock_material(area, "wall")
-	var indexing := not _floors.has(id)
-	_floor = SurfaceIndex.new() if indexing else _floors[id]
+	var indexing := not _floors.has(resource_id)
+	_floor = SurfaceIndex.new() if indexing else _floors[resource_id]
 	for piece: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		var label := str(piece.name)
 		var roof := label.begins_with("Roof")
@@ -137,19 +143,19 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 			add_child(body)
 			if floor_piece: floor_bodies.append(body)
 		if pace.is_valid(): await pace.call()
-	if indexing: _floors[id] = _floor
+	if indexing: _floors[resource_id] = _floor
 	walk_box = _floor.bounds
-	var navmesh := load(DIR + id + "_navigation.res") as NavigationMesh
-	assert(navmesh != null and navmesh.get_polygon_count() > 0, "Bake arena navigation before play: " + id)
-	if not _walks.has(id):
+	var navmesh := load(DIR + resource_id + "_navigation.res") as NavigationMesh
+	assert(navmesh != null and navmesh.get_polygon_count() > 0, "Bake arena navigation before play: " + resource_id)
+	if not _walks.has(resource_id):
 		var index := SurfaceIndex.new()
 		var vertices := navmesh.get_vertices()
 		for p in navmesh.get_polygon_count():
 			var polygon := navmesh.get_polygon(p)
 			for i in range(1, polygon.size() - 1):
 				index.add(vertices[polygon[0]], vertices[polygon[i]], vertices[polygon[i + 1]])
-		_walks[id] = index
-	_walk = _walks[id]
+		_walks[resource_id] = index
+	_walk = _walks[resource_id]
 	navigation = Navigation.new()
 	navigation.name = "Navigation"
 	navigation.navigation_mesh = navmesh

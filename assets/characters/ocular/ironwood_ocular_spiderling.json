@@ -1,0 +1,351 @@
+{
+  "id": "ocular_spiderling",
+  "authoring_tool": "Blender 5.1.2",
+  "seed": 20261210,
+  "license": "CC-BY-NC-SA-4.0",
+  "source": "Original repository geometry, pigment fields, rig and motion; reference image not distributed.",
+  "sha256": "7dbd83e4624a6558ffd37d6c83b12180ac7d243a2abc1b5c640eeb591d24fa6e",
+  "triangles": 10176,
+  "vertices": 6508,
+  "bones": 40,
+  "materials": [
+    "Ocular_Flesh",
+    "Ocular_Eye",
+    "Ocular_Pupil",
+    "Ocular_Chitin"
+  ],
+  "embedded_images": 12,
+  "textures": {
+    "Flesh": {
+      "size": 512,
+      "maps": [
+        "albedo_srgb",
+        "normal_opengl",
+        "roughness_linear"
+      ]
+    },
+    "Chitin": {
+      "size": 512,
+      "maps": [
+        "albedo_srgb",
+        "normal_opengl",
+        "roughness_linear"
+      ]
+    },
+    "Eye": {
+      "size": 512,
+      "maps": [
+        "albedo_srgb",
+        "normal_opengl",
+        "roughness_linear"
+      ]
+    },
+    "Pupil": {
+      "size": 64,
+      "maps": [
+        "albedo_srgb",
+        "normal_opengl",
+        "roughness_linear"
+      ]
+    }
+  },
+  "bounds": {
+    "min": [
+      -0.3999599814414978,
+      0.003537787590175867,
+      -0.32568666338920593
+    ],
+    "max": [
+      0.3999599814414978,
+      0.4523027539253235,
+      0.3230329155921936
+    ]
+  },
+  "animated_bounds_m": {
+    "min": [
+      -0.3999600112438202,
+      0.0017599910497665405,
+      -0.4664866626262665
+    ],
+    "max": [
+      0.3999600112438202,
+      0.5732799172401428,
+      0.38904494047164917
+    ]
+  },
+  "clip_bounds_m": {
+    "idle": {
+      "min": [
+        -0.3999599814414978,
+        0.0035377172753214836,
+        -0.3256867527961731
+      ],
+      "max": [
+        0.3999599814414978,
+        0.4549427628517151,
+        0.32303503155708313
+      ]
+    },
+    "walk": {
+      "min": [
+        -0.3999599814414978,
+        0.0035376863088458776,
+        -0.37991660833358765
+      ],
+      "max": [
+        0.3999599814414978,
+        0.46556153893470764,
+        0.37701311707496643
+      ]
+    },
+    "run": {
+      "min": [
+        -0.3999600112438202,
+        0.0035376930609345436,
+        -0.3925117254257202
+      ],
+      "max": [
+        0.3999599814414978,
+        0.4884713292121887,
+        0.38904494047164917
+      ]
+    },
+    "gaze": {
+      "min": [
+        -0.3999599516391754,
+        0.003537764074280858,
+        -0.32568663358688354
+      ],
+      "max": [
+        0.3999599516391754,
+        0.4523027539253235,
+        0.3230329751968384
+      ]
+    },
+    "stare": {
+      "min": [
+        -0.3999599516391754,
+        0.003537764074280858,
+        -0.32568663358688354
+      ],
+      "max": [
+        0.3999599516391754,
+        0.4523027539253235,
+        0.3230329751968384
+      ]
+    },
+    "jump": {
+      "min": [
+        -0.3999599814414978,
+        0.0035376730374991894,
+        -0.3256866931915283
+      ],
+      "max": [
+        0.3999599814414978,
+        0.5270271301269531,
+        0.3230329751968384
+      ]
+    },
+    "land": {
+      "min": [
+        -0.3999600112438202,
+        0.003537677228450775,
+        -0.3256867229938507
+      ],
+      "max": [
+        0.3999600112438202,
+        0.4523027539253235,
+        0.3230329751968384
+      ]
+    },
+    "skewer": {
+      "min": [
+        -0.3999599516391754,
+        0.0035377072636038065,
+        -0.4664866626262665
+      ],
+      "max": [
+        0.3999599516391754,
+        0.5732799172401428,
+        0.32305464148521423
+      ]
+    },
+    "bite": {
+      "min": [
+        -0.3999599814414978,
+        0.0035376891028136015,
+        -0.32568681240081787
+      ],
+      "max": [
+        0.3999599814414978,
+        0.4523027539253235,
+        0.3230433166027069
+      ]
+    },
+    "hit": {
+      "min": [
+        -0.3999600112438202,
+        0.003537718439474702,
+        -0.3256867229938507
+      ],
+      "max": [
+        0.3999600112438202,
+        0.4523027539253235,
+        0.32304850220680237
+      ]
+    },
+    "death": {
+      "min": [
+        -0.3999600112438202,
+        0.0017599910497665405,
+        -0.3256867527961731
+      ],
+      "max": [
+        0.3999600112438202,
+        0.4523027539253235,
+        0.3230329751968384
+      ]
+    }
+  },
+  "attack_contacts_m": {
+    "skewer": {
+      "time": 0.6,
+      "left": [
+        -0.06599985063076019,
+        0.14674006402492523,
+        -0.46639999747276306
+      ],
+      "right": [
+        0.06599985063076019,
+        0.14674006402492523,
+        -0.46639999747276306
+      ]
+    }
+  },
+  "source_sha256": {
+    "tools\\prepare_ocular_spider.py": "acb14853a0d4161db9604580b674e951488fca22007d2fb4c86d053a051bc515",
+    "tools\\prepare_forest_mobs.py": "187db304a63f06ed78d79f5ccd4ded9cfe0a957c523e6f1fcb2ac02f0f5c3934",
+    "tools\\forest_surface.py": "654ab7b4ef3401d43cd519d57dcda2ac21f6c45196377a0430c3069bf83bced7"
+  },
+  "export": {
+    "format": "GLB",
+    "animation_mode": "NLA_TRACKS",
+    "force_sampling": true,
+    "fps": 60,
+    "embedded_images": true
+  },
+  "forward": "-Z",
+  "up": "+Y",
+  "units": "metres",
+  "visual_scale": 0.22,
+  "root_translation_drift": 0.0,
+  "eye_center": [
+    0,
+    0.28600000000000003,
+    -0.033
+  ],
+  "eye_radius": 0.14300000000000002,
+  "clips": {
+    "idle": {
+      "name": "Ocular_Idle",
+      "duration": 2,
+      "loop": true,
+      "samples": 121
+    },
+    "walk": {
+      "name": "Ocular_Walk",
+      "duration": 0.8,
+      "loop": true,
+      "samples": 49
+    },
+    "run": {
+      "name": "Ocular_Run",
+      "duration": 0.48333333333333334,
+      "loop": true,
+      "samples": 30
+    },
+    "gaze": {
+      "name": "Ocular_Gaze",
+      "duration": 2.4,
+      "loop": false,
+      "samples": 145,
+      "contact": 0.8
+    },
+    "stare": {
+      "name": "Ocular_Stare",
+      "duration": 1.5,
+      "loop": false,
+      "samples": 91,
+      "contact": 0.7
+    },
+    "jump": {
+      "name": "Ocular_Jump",
+      "duration": 0.35,
+      "loop": false,
+      "samples": 22,
+      "contact": 0.35
+    },
+    "land": {
+      "name": "Ocular_Land",
+      "duration": 0.55,
+      "loop": false,
+      "samples": 34,
+      "contact": 0.0
+    },
+    "skewer": {
+      "name": "Ocular_Skewer",
+      "duration": 1.25,
+      "loop": false,
+      "samples": 76,
+      "contact": 0.6
+    },
+    "bite": {
+      "name": "Ocular_Bite",
+      "duration": 0.8,
+      "loop": false,
+      "samples": 49,
+      "contact": 0.3
+    },
+    "hit": {
+      "name": "Ocular_Hit",
+      "duration": 0.35,
+      "loop": false,
+      "samples": 22
+    },
+    "death": {
+      "name": "Ocular_Death",
+      "duration": 1.2,
+      "loop": false,
+      "samples": 73
+    }
+  },
+  "stride": {
+    "walk": 0.18699973821640015,
+    "run": 0.29700007289648056
+  },
+  "gait_measurements": {
+    "walk": {
+      "stride_metres": 0.18699973821640015,
+      "stance_height_spread": 5.960464477539063e-08,
+      "nominal_speed": 0.23374967277050018
+    },
+    "run": {
+      "stride_metres": 0.29700007289648056,
+      "stance_height_spread": 8.940696716308594e-08,
+      "nominal_speed": 0.6144829094409943
+    }
+  },
+  "gait": {
+    "walk_duty": 0.58,
+    "run_duty": 0.45,
+    "alternating_tetrapod": true
+  },
+  "sac_mesh": null,
+  "mesh_names": [
+    "OcularBody"
+  ],
+  "hair": "Tapered three-sided geometry, merged into body surface; no particles or alpha overdraw",
+  "rig": "Eight coxa/femur/tibia/tarsus chains, analytic two-link IK baked to quaternion channels; head/jaw/pupil/lids/sac",
+  "pupil": "Nonzero local X/Z scaling of convex aperture, baked in gaze/stare; lid peeling on independent hinges",
+  "cornea": "Integrated anterior convex bulge with portable clearcoat wet surface; no renderer-dependent transmission extension"
+}

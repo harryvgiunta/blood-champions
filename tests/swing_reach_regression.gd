@@ -9,6 +9,7 @@ const Combat = preload("res://scripts/combat.gd")
 const Stamina = preload("res://scripts/stamina.gd")
 const State = preload("res://scripts/player_state.gd")
 const LagCompensation = preload("res://scripts/lag_compensation.gd")
+const BloodSpawn = preload("res://scripts/roguelite/blood_spawn.gd")
 const STEP := 1.0 / 240.0
 const START_HEALTH := 500.0
 var failures := 0
@@ -246,6 +247,95 @@ func check_rewound_cleaves() -> void:
 	attacker.combat.target_mask = 2
 	reset_swing()
 
+func staff_blob(offset: Vector3, hatchling: bool):
+	var unit := BloodSpawn.new()
+	unit.configure({"form": 0, "hatchling": hatchling, "seed": 53}, 1.0, 1.0, 1.0)
+	unit.position = attacker.global_position + offset
+	world.add_child(unit)
+	unit.set_physics_process(false)
+	unit.max_health = START_HEALTH
+	unit.health = START_HEALTH
+	targets.append(unit)
+	return unit
+
+func check_staff_low_targets() -> void:
+	var floor_body := StaticBody3D.new()
+	var floor_shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(8.0, 0.2, 8.0)
+	floor_shape.shape = box
+	floor_body.add_child(floor_shape)
+	floor_body.position = attacker.global_position - Vector3.UP * 0.1
+	world.add_child(floor_body)
+	for item: String in ["staff_fire", "staff_bone"]:
+		attacker.rig.apply_loadout(State.build_loadout(item, "", {}))
+		var damage: float = attacker.rig.melee_damage("right")
+		for hatchling: bool in [false, true]:
+			for distance in [0.55, 1.2]:
+				var unit = staff_blob(Vector3.FORWARD * distance, hatchling)
+				await settle()
+				unit.velocity = Vector3.DOWN
+				unit.move_and_slide()
+				check(unit.is_on_floor(), item + ": low target stands on real elevated floor")
+				for variant: String in ["diagonal_right", "diagonal_left"]:
+					reset_swing() # Keep level aim: the player need not aim into the floor.
+					var serial: int = unit._hit_serial
+					check(attacker.combat.begin_melee("right", variant), item + ": admit low-target " + variant)
+					advance(attacker.rig.melee_seconds("right") + STEP)
+					check(is_equal_approx(unit.health, START_HEALTH - damage) and unit._hit_serial == serial + 1,
+						"%s %s: normal=%s distance=%.2f blob takes one physical blow" % [item, variant, not hatchling, distance])
+				await clear_targets()
+		# Historical floor-level cylinders use the same sector as live ones.
+		for variant: String in ["diagonal_right", "diagonal_left"]:
+			var unit = staff_blob(Vector3.FORWARD * 1.2, true)
+			await settle()
+			await rewind_targets([unit])
+			reset_swing()
+			check(attacker.combat.begin_melee("right", variant), item + ": admit rewound low cut")
+			advance(attacker.rig.melee_seconds("right") + STEP)
+			check(is_equal_approx(unit.health, START_HEALTH - damage) and unit._hit_serial == 1,
+				item + ": guest's recorded hatchling receives one blow after moving away")
+			attacker.combat.lag_ticks = 0
+			attacker.combat.lag_rewind = null
+			await clear_targets()
+		for offset: Vector3 in [Vector3(0, 0, 1.2), Vector3(0, 0, -3.0), Vector3(0, 3.0, -1.2), Vector3(0, -3.0, -1.2)]:
+			staff_blob(offset, true)
+		await settle()
+		for variant: String in ["diagonal_right", "diagonal_left"]:
+			reset_swing()
+			attacker.combat.begin_melee("right", variant)
+			advance(attacker.rig.melee_seconds("right") + STEP)
+			check(struck(targets) == 0, item + ": low-target coverage cannot hit behind, beyond reach or another floor")
+		await clear_targets()
+		for x in [-0.55, 0.0, 0.55]: staff_blob(Vector3(x, 0, -1.15), true)
+		await settle()
+		for variant: String in ["diagonal_right", "diagonal_left"]:
+			reset_swing()
+			attacker.combat.begin_melee("right", variant)
+			advance(attacker.rig.melee_seconds("right") + STEP)
+			check(struck(targets) == Combat.TWO_HAND_MAX_VICTIMS, item + ": low crowd keeps the two-handed victim cap")
+		await clear_targets()
+		var wall := StaticBody3D.new()
+		var wall_shape := CollisionShape3D.new()
+		var panel := BoxShape3D.new()
+		panel.size = Vector3(2.4, 2.5, 0.12)
+		wall_shape.shape = panel
+		wall.add_child(wall_shape)
+		wall.position = attacker.global_position + Vector3(0, 1.25, -0.65)
+		world.add_child(wall)
+		var hidden = staff_blob(Vector3.FORWARD * 1.25, true)
+		await settle()
+		for variant: String in ["diagonal_right", "diagonal_left"]:
+			reset_swing()
+			attacker.combat.begin_melee("right", variant)
+			advance(attacker.rig.melee_seconds("right") + STEP)
+			check(hidden.health == START_HEALTH and hidden._hit_serial == 0, item + ": scenery still shields a floor blob")
+		wall.free()
+		await clear_targets()
+	floor_body.free()
+	attacker.rig.apply_loadout(State.build_loadout("sword_short", "", {}))
+	reset_swing()
+
 func run() -> void:
 	world = Node3D.new()
 	root.add_child(world)
@@ -262,6 +352,7 @@ func run() -> void:
 		print("CLEAVE_REWIND_REGRESSION checks=",checks," failures=",failures)
 		quit(0 if failures == 0 else 1)
 		return
+	await check_staff_low_targets()
 	var offsets: Array[Vector3] = []
 	for distance in [0.65,1.15,1.75]:
 		for angle in [-65.0,0.0,65.0]:
@@ -389,12 +480,17 @@ func run() -> void:
 				% [size,variant,[0,1,2][size],struck(middle)+struck(outer)])
 	await clear_targets()
 
-	# A target at staff length used to take a melee hit. With no projectile
-	# consumer in this scene, neither a forged swing nor the cast can touch it.
+	# Staff swings pay physical contact; explicit casts never add a shaft hit.
 	var staff_near = target_on_arc(1.0,0)
 	await settle()
 	for id in ["staff_fire", "staff_bone"]:
 		attacker.rig.apply_loadout(State.build_loadout(id, "", {}))
+		reset_swing()
+		for variant in ["diagonal_right", "diagonal_left", "overhead"]:
+			reset_swing()
+			check(attacker.combat.begin_melee("right", variant), "%s admits its physical %s" % [id, variant])
+			advance(attacker.rig.melee_seconds("right") + STEP)
+			check(staff_near.health < START_HEALTH, "%s %s damages the nearby body with the shaft" % [id, variant])
 		reset_swing()
 		check(not attacker.combat.begin_melee("right","stab"), "%s rejects a physical thrust" % id)
 		check(attacker.combat.begin_staff() and attacker.ability.active, "%s starts its spell" % id)

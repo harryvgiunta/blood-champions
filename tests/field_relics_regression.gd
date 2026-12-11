@@ -65,9 +65,12 @@ func run() -> void:
 				kinds[body.kind] = body
 			check(not director.live_mobs().has(body), "a relic is not a live mob")
 			check(body._model.multimesh.use_colors, "the intact ink preserves the mesh's vertex pigment")
-	check(kinds.size() == 5 and not director.live_mobs().is_empty(),
-		"all five kinds are reachable on the live first floor")
-	if kinds.size() == 5:
+	check(kinds.has_all(Posts.KINDS) and not director.live_mobs().is_empty(),
+		"ordinary relics are reachable on the live first floor")
+	check(ledger._live.values().filter(func(body): return body.kind in Posts.WELL_KINDS).size() <= 1,
+		"the opening floor has at most one healing or stamina well")
+	if kinds.has_all(Posts.KINDS):
+		var wells := font_fixtures()
 		actor = game.bodies[0]
 		if "--relic-break-frames" in OS.get_cmdline_user_args():
 			await benchmark_breaks()
@@ -76,7 +79,8 @@ func run() -> void:
 		await occlusion(kinds.powder_keg.global_position + Vector3.UP * 25.0)
 		cache(kinds.guild_cache)
 		single_blast(kinds.powder_keg.global_position + Vector3.UP * 20.0)
-		fonts(kinds.life_font, kinds.wind_font)
+		if wells.size() == 2:
+			fonts(wells.life_font, wells.wind_font)
 		blast(kinds.powder_keg)
 		var before: int = director.live_mobs().size()
 		kinds.breach_seal.receive_relic_hit(10000, actor.slot)
@@ -254,6 +258,24 @@ func benchmark_breaks() -> void:
 	camera.queue_free()
 
 
+## Exercise both pulse consumers independently of the optional floor roll.
+func font_fixtures() -> Dictionary:
+	var out := {}
+	var survey := Posts._survey(director)
+	survey.sample_ground(Posts.GRID)
+	var serial: int = ledger._live.keys().max() + 1
+	for kind: String in Posts.WELL_KINDS:
+		var at := survey.next_site()
+		check(at.is_finite(), "the pulse fixture has a safe post")
+		if not at.is_finite(): break
+		survey.add(kind, at)
+		var body := ledger._mount(serial, kind, at)
+		body.struck.connect(ledger._on_hit)
+		out[kind] = body
+		serial += 1
+	return out
+
+
 func fonts(life: Body, wind: Body) -> void:
 	actor.global_position = life.global_position + Vector3.RIGHT * 1.4
 	actor.health = actor.max_health - 1.0
@@ -370,8 +392,10 @@ func cave_breach() -> void:
 			and absf(ground.position.y - at.y) < 0.02, "a Hollow relic stands on the actual floor mesh")
 		if body.kind == "breach_seal":
 			seal = body
-	check(director.boss_level and supplies.size() == 5,
-		"the Hollow boss floor fields the five supplies on its uneven ground")
+	check(director.boss_level and supplies.has_all(Posts.KINDS),
+		"the Hollow boss floor fields ordinary relics on its uneven ground")
+	check(ledger._live.values().filter(func(body): return body.kind in Posts.WELL_KINDS).size() <= 1,
+		"boss floors also have at most one well")
 	if seal == null:
 		return
 	var old: Array = director.live_mobs()
@@ -414,6 +438,7 @@ func rich_ground() -> void:
 	var rich := Posts._survey(director).layout(Posts.bonus_posts(director))
 	check(rich.size() == base.size() + 10 and rich.slice(0, base.size()) == base,
 		"five stacks add ten safe sites without rerolling the ordinary supply (%d -> %d)" % [base.size(), rich.size()])
+	well_chances()
 	ledger._physics_process(1.0 / 60.0)
 	check(ledger._live.size() == rich.size(), "the authoritative floor really mounts every earned breakable")
 	var kinds := {}
@@ -423,8 +448,27 @@ func rich_ground() -> void:
 		check(item.global_position.is_equal_approx(rich[i].at) and director.stage.contains(item.global_position), "the bonus prop stands on surveyed island ground")
 		for j in range(i):
 			check(item.global_position.distance_to(rich[j].at) >= Posts.WALK_GAP - 0.02, "the bonus site leaves walking room")
-	check(kinds.size() == Posts.KINDS.size(), "a rich floor grows a mix of all five kinds")
+	check(kinds.size() == Posts.KINDS.size(), "a rich floor grows a mix of ordinary relics, not extra wells")
 	await blocked_breach()
+
+
+func well_chances() -> void:
+	var original_seed: int = director.run_seed
+	var outcomes := {"none": 0, "life_font": 0, "wind_font": 0}
+	for sample in 128:
+		director.run_seed = 1000 + sample
+		var base := Posts._survey(director).layout(0)
+		var rich := Posts._survey(director).layout(Posts.MAX_BONUS_POSTS)
+		var wells := base.filter(func(post): return post.kind in Posts.WELL_KINDS)
+		var extra_wells := rich.filter(func(post): return post.kind in Posts.WELL_KINDS)
+		check(wells.size() <= 1 and wells == extra_wells,
+			"a seeded floor rolls at most one well, unchanged by Rich Ground")
+		outcomes["none" if wells.is_empty() else wells[0].kind] += 1
+	director.run_seed = original_seed
+	check(outcomes.none > 0 and outcomes.life_font > 0 and outcomes.wind_font > 0,
+		"seeded floors cover no well, healing well and stamina well")
+	var frequency := float(outcomes.life_font + outcomes.wind_font) / 128.0
+	check(frequency > 0.15 and frequency < 0.35, "well frequency stays near one floor in four: %s" % outcomes)
 
 
 func blocked_breach() -> void:

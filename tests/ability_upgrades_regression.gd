@@ -9,6 +9,10 @@ const SpellProjectile = preload("res://scripts/spell_projectile.gd")
 const State = preload("res://scripts/player_state.gd")
 const Body = preload("res://scripts/warband/warband_body.gd")
 const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
+const Director = preload("res://scripts/roguelite/run_director.gd")
+const BloodSpawn = preload("res://scripts/roguelite/blood_spawn.gd")
+const Arrow = preload("res://scripts/arrow.gd")
+const Traits = preload("res://scripts/attack_traits.gd")
 
 var checks := 0
 var failures := 0
@@ -40,6 +44,8 @@ func _initialize() -> void:
 
 func _run() -> void:
 	_check_starters()
+	_check_staff_spell_primary()
+	_check_ember_starter()
 	_check_catalog()
 	_check_tagged_stats()
 	_check_melee_requests()
@@ -47,6 +53,7 @@ func _run() -> void:
 	_check_stack_curves()
 	_check_costs_and_counters()
 	_check_cue_scope()
+	_check_flat_healing()
 	await _check_spell_bounce()
 	_check_passive_block()
 	print("ABILITY_UPGRADES_REGRESSION checks=", checks, " failures=", failures)
@@ -63,9 +70,10 @@ func _check_starters() -> void:
 		var item: Dictionary = State.ITEMS[weapon]
 		var family := AbilityRules.starter_family_for_item(item)
 		var options := AbilityRules.starter_options_for_item(item)
-		check(options.size() == 3 and options[0] != options[1] and options.find(options[2]) == 2,
-			"%s offers a distinct default, alternate and discipline" % weapon)
-		if options.size() != 3: continue
+		var expected := 4 if weapon == "staff_fire" else 3
+		check(options.size() == expected and options[0] != options[1] and options.find(options[2]) == 2,
+			"%s retains its own starter set; only the Ember Staff adds Ember Edge" % weapon)
+		if options.size() != expected: continue
 		disciplines[options[2]] = true
 		run.set_weapon(weapon)
 		actor.rig.apply_loadout(State.build_loadout(weapon, "", {}))
@@ -97,6 +105,99 @@ func _check_starters() -> void:
 			and AbilityRules.proc_chance("shield_bash", level) > AbilityRules.proc_chance("shield_bash", level - 1),
 			"rank %d increases the shield proc's chance and power" % level)
 	check(not run.gain_ability("shield_bash"), "the cap refuses a further rank")
+	run.unbind()
+	run.free()
+	actor.free()
+
+
+func _check_staff_spell_primary() -> void:
+	for weapon in ["staff_fire", "staff_bone"]:
+		var actor := carrier(weapon)
+		var run := RunPlayerScript.new()
+		run.bind(actor, null, 1, 1, weapon)
+		check(run.gain_ability("wide_sweep") and run.gain_ability("fire_ray"),
+			"%s earns melee and spell procs without changing its primary" % weapon)
+		for choice in AbilityRules.starter_options_for_item(State.ITEMS[weapon]):
+			actor.rig.starter_choices = {"staff": choice, "two_hand": "heavy_swing"}
+			run.apply_stats()
+			check(AbilityRules.primary_family(actor.rig) == "staff"
+				and AbilityRules.primary_starter(actor.rig) == choice
+				and run.ability_level(choice) == 1,
+				"%s keeps selected starter %s as its primary" % [weapon, choice])
+			var cast := AbilityRules.staff_cast(actor.rig)
+			check(cast == ("fireball" if choice == "ember_edge" else choice)
+				and AbilityRules.is_spell(AbilityRules.by_id(cast)),
+				"%s keeps a real RMB cast with selected %s" % [weapon, choice])
+			check(run.ability_level("heavy_swing") == 0 and run.ability_level("fault_stamp") == 0
+				and not run.can_gain_ability("heavy_swing"),
+				"Hybrid eligibility grants no free or unselected two-hand starter")
+		actor.ability.roll_sample = func() -> float: return 1.0
+		check(actor.combat.begin_staff() and actor.ability.active_id == AbilityRules.staff_cast(actor.rig),
+			"%s guarantees its spell primary even when all earned hybrid procs miss" % weapon)
+		run.unbind()
+		run.free()
+		actor.free()
+
+
+func _check_ember_starter() -> void:
+	var actor := carrier("staff_fire")
+	var run := RunPlayerScript.new()
+	run.bind(actor, null, 1, 1, "staff_fire")
+	check(not run.can_gain_ability("ember_edge"), "an unselected staff starter is not a discovery reward")
+	actor.rig.starter_choices = {"staff": "ember_edge"}
+	run.apply_stats()
+	check(run.ability_level("ember_edge") == 1 and run.ability_level("fireball") == 0,
+		"Ember owns the supplied rank; the base Fireball cast does not mint another starter")
+	check(not run.can_drop_upgrade("ability", "ember_edge"), "the supplied Ember rank cannot be traded")
+	for rank in range(2, AbilityRules.MAX_PROC_LEVEL + 1):
+		check(run.gain_ability("ember_edge") and run.ability_level("ember_edge") == rank,
+			"Ember reward raises the selected starter to rank %d" % rank)
+		check(is_equal_approx(AbilityRules.proc_chance("ember_edge", rank), 0.5)
+			and AbilityRules.proc_power("ember_edge", rank) > AbilityRules.proc_power("ember_edge", rank - 1),
+			"Ember rank %d raises power without changing its fixed melee-hit chance" % rank)
+	check(not run.gain_ability("ember_edge") and is_zero_approx(AbilityRules.proc_chance("ember_edge", 0)),
+		"Ember respects the rank cap and an absent rank cannot proc")
+	var saved := run.inventory_snapshot()
+	var replica := carrier("staff_fire")
+	replica.rig.starter_choices = {"staff": "ember_edge"}
+	var restored := RunPlayerScript.new()
+	restored.bind(replica, null, 2, 2, "staff_fire")
+	restored.restore_inventory(saved)
+	check(restored.ability_level("ember_edge") == AbilityRules.MAX_PROC_LEVEL
+		and restored.can_drop_upgrade("ability", "ember_edge"), "snapshot preserves earned Ember ranks and their tradability")
+	actor.rig.starter_choices = {"staff": "fireball"}
+	run.apply_stats()
+	check(run.ability_level("ember_edge") == AbilityRules.MAX_PROC_LEVEL - 1,
+		"changing starter removes only Ember's supplied rank")
+	actor.rig.starter_choices = {"staff": "ember_edge"}
+	run.apply_stats()
+	check(run.ability_level("ember_edge") == AbilityRules.MAX_PROC_LEVEL,
+		"selecting Ember again restores exactly one supplied rank")
+	actor.combat.staff_melee = true
+	actor.ability.roll_sample = func() -> float: return 0.0
+	check(not actor.ability.resolve_attack(0.9) and not actor.ability.active and actor.ability._layers.is_empty(),
+		"even a successful attack roll cannot turn Ember into a performance or cast")
+	check(run.gain_ability("wide_sweep") and run.gain_ability("fire_ray"), "Ember staff learns both melee and spell abilities")
+	check(actor.ability.resolve_attack(0.9) and actor.ability.active_id == "wide_sweep"
+		and actor.ability._layers.size() == 1 and actor.ability._layers[0].active_id == "fire_ray",
+		"Ember leaves physical replacements and learned spell layers intact")
+	actor.ability.cancel()
+	actor.combat.staff_melee = false
+	check(actor.ability.resolve_attack(1.2) and actor.ability.active_id == "fireball"
+		and actor.ability._layers.size() == 1 and actor.ability._layers[0].active_id == "fire_ray",
+		"RMB guarantees base Fireball alongside the learned spell, never the melee technique")
+	actor.ability.cancel()
+	for weapon in ["staff_bone", "sword_short", "sword_great", "dagger_iron", "bow_short"]:
+		run.set_weapon(weapon)
+		actor.rig.apply_loadout(State.build_loadout(weapon, "", {}))
+		run.apply_stats()
+		check(not run.can_gain_ability("ember_edge") and not AbilityRules.fits_rig(AbilityRules.by_id("ember_edge"), actor.rig),
+			"%s cannot use or upgrade the Ember Staff's on-hit starter" % weapon)
+		check(run.ability_level("ember_edge") == AbilityRules.MAX_PROC_LEVEL - 1,
+			"%s retains only the earned Ember ranks" % weapon)
+	restored.unbind()
+	restored.free()
+	replica.free()
 	run.unbind()
 	run.free()
 	actor.free()
@@ -193,8 +294,8 @@ func _check_melee_requests() -> void:
 
 func _check_run_plans() -> void:
 	var caster = RunPlayerScript.new()
-	var actor := carrier("bow_twig")
-	caster.bind(actor, null, 1, 1, "bow_twig")
+	var actor := carrier("bow_short")
+	caster.bind(actor, null, 1, 1, "bow_short")
 	for id in ["focused_force", "focused_force", "focused_force",
 			"split_fletching", "split_fletching",
 			"bouncing_arrows", "bouncing_arrows", "spiral_shot",
@@ -250,9 +351,9 @@ func _check_stack_curves() -> void:
 		last_gain = gain
 	check(is_equal_approx(previous, 100.0 * (1.0 + 0.4 / 1.4)),
 		"generic and staff rows use one budget, not multiplied channels")
-	var archer := carrier("bow_twig")
+	var archer := carrier("bow_short")
 	var bow := RunPlayerScript.new()
-	bow.bind(archer, null, 2, 2, "bow_twig")
+	bow.bind(archer, null, 2, 2, "bow_short")
 	check(bow.engine.add_mod("focused_force", 2) and not bow.engine.add_mod("arcane_focus"), "the bow only earns generic power")
 	check(is_equal_approx(float(bow.fire_plan(Vector3.ZERO, Vector3.FORWARD).damage_scale), 1.0), "generic skill power does not improve a basic draw")
 	var bow_skill := float(bow.spell_plan(100.0, "bow").damage)
@@ -297,7 +398,7 @@ func _check_costs_and_counters() -> void:
 		"Glass Cannon costs its full pool share even with Bribe health")
 	var bribe: Dictionary = caster.engine.on_player_damaged(5.0, -1)
 	check(is_equal_approx(float(bribe.requests[0].amount), -24.0), "a three-stack bribe still costs 24 gold per hit")
-	check(not caster.engine.add_mod("brawler"), "a staff cannot take the melee bargain")
+	check(caster.engine.add_mod("brawler"), "a hybrid staff can take the melee bargain")
 	var sword := carrier("sword_short")
 	var fighter := RunPlayerScript.new()
 	fighter.bind(sword, null, 2, 2, "sword_short")
@@ -311,11 +412,11 @@ func _check_costs_and_counters() -> void:
 
 
 func _check_cue_scope() -> void:
-	var actor := carrier("bow_twig")
+	var actor := carrier("bow_short")
 	var runner = actor.ability
 	var caster = RunPlayerScript.new()
-	caster.bind(actor, null, 1, -1, "bow_twig")
-	check(ProcFixture.prepare(actor, "bow_twig", "barrage"), "the archer owns Barrage")
+	caster.bind(actor, null, 1, -1, "bow_short")
+	check(ProcFixture.prepare(actor, "bow_short", "barrage"), "the archer owns Barrage")
 	for id in ["split_fletching", "hunters_focus", "double_nock", "bouncing_arrows", "ricochet_rounds"]:
 		caster.engine.add_mod(id, Mods.max_stacks(id))
 	var splits: Array[int] = []
@@ -456,3 +557,131 @@ func _check_passive_block() -> void:
 	body.free()
 
 
+func _heal_amount(requests: Array, id: String) -> float:
+	var amount := 0.0
+	for request in requests:
+		if request.get("kind") == "heal" and request.get("mod") == id:
+			amount += float(request.amount)
+	return amount
+
+
+func _healing_target(world: Node3D, director, hp: float) -> BloodSpawn:
+	var target := BloodSpawn.new()
+	target.configure({"form": 0}, 10.0, 1.0, 1.0)
+	target.position = Vector3(0, 0, -2)
+	world.add_child(target)
+	target.set_physics_process(false)
+	target.health = hp
+	director._mob_specs[target.get_instance_id()] = {"kind": "blood_spawn"}
+	return target
+
+
+func _check_flat_healing() -> void:
+	var excluded: Array[String] = []
+	for row in Mods.all():
+		if row.id not in ["heal_on_hit", "heal_on_kill"]: excluded.append(str(row.id))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 721
+	for tags: Array in [["sword", "melee", "any"], ["bow", "ranged", "any"], ["staff", "any"]]:
+		var offers := Mods.deal(rng, Mods.promise(Mods.CHEST_HEALTH, Mods.RARITY_COMMON), 3, excluded, tags)
+		check(offers.size() == 2 and offers.has("heal_on_hit") and offers.has("heal_on_kill"),
+			"a short Health shelf actually deals both healing upgrades to " + str(tags))
+	var world := Node3D.new()
+	root.add_child(world)
+	var director := Director.new()
+	director.world = world
+	director.stage = world
+	director.run_active = true
+	director.run_seed = 721
+	var actor := carrier("sword_short")
+	actor.authoritative = true
+	actor.slot = 7
+	actor.set_physics_process(false)
+	actor.rig.set_physics_process(false)
+	var caster := RunPlayerScript.new()
+	caster.bind(actor, director, 1, 17, "sword_short")
+	director.players[1] = caster
+	check(caster.take_mod("heal_on_hit").ok and caster.take_mod("heal_on_kill").ok,
+		"the player can acquire both healing upgrades")
+	var target := _healing_target(world, director, 100.0)
+	var combat := Body.Combat.new()
+	combat.actor = actor
+	combat.source_id = actor.slot
+	actor.health = 20.0
+	combat._resolve_melee_contact("right", {"damage": 10.0, "victims": {}, "reach": 2.2,
+		"variant": "ability", "melee_foley": true}, target, target.get_aim_position(), false)
+	var arrow := Arrow.new()
+	world.add_child(arrow)
+	arrow.source_id = actor.slot
+	arrow.damage = 10.0
+	arrow.on_hit = caster.hit_hook()
+	arrow._apply_body_hit(target, target.get_aim_position(), false)
+	var spell := SpellProjectile.new()
+	spell.source_id = actor.slot
+	spell.damage = 10.0
+	spell.on_hit = caster.hit_hook()
+	spell._apply_direct(target, target.get_aim_position())
+	check(is_equal_approx(target.health, 70.0) and is_equal_approx(actor.health, 23.0),
+		"melee, arrow and spell contacts each heal one HP in the same beat")
+	caster.melee_hit(target, "right", 0.0, false, Traits.Hit.MELEE)
+	director._client = true
+	arrow.on_hit.call(target, target.get_aim_position(), 10.0, false, 1.0)
+	director._client = false
+	target.set_meta(&"admin_practice", true)
+	arrow.on_hit.call(target, target.get_aim_position(), 10.0, false, 1.0)
+	target.remove_meta(&"admin_practice")
+	check(is_equal_approx(actor.health, 23.0), "zero damage, replica receipts and practice targets cannot heal")
+	actor.health = actor.max_health - 0.5
+	arrow._apply_body_hit(target, target.get_aim_position(), false)
+	check(is_equal_approx(actor.health, actor.max_health), "on-hit healing cannot overfill health")
+	check(caster.take_mod("heal_on_hit").ok and caster.take_mod("heal_on_kill").ok,
+		"a second copy increases both healing amounts")
+	actor.health = 20.0
+	target.health = 10.0
+	arrow._apply_body_hit(target, target.get_aim_position(), false)
+	check(not target.alive and caster.kills == 1 and is_equal_approx(actor.health, 26.0),
+		"a lethal hit pays two HP for contact and four HP for the kill at two stacks")
+	arrow._apply_body_hit(target, target.get_aim_position(), false)
+	caster.proc_hit(target, true, 10.0)
+	check(caster.kills == 1 and is_equal_approx(actor.health, 26.0), "the corpse cannot pay either reward again")
+	var secondary := _healing_target(world, director, 10.0)
+	secondary.take_damage(10.0, actor.slot, false)
+	caster.proc_hit(secondary, true, 10.0)
+	check(caster.kills == 2 and is_equal_approx(actor.health, 30.0), "a secondary kill heals without an extra on-hit proc")
+	var foreign := _healing_target(world, director, 10.0)
+	foreign.take_damage(10.0, actor.slot + 1, false)
+	caster.proc_hit(foreign, true, 10.0)
+	check(caster.kills == 2 and is_equal_approx(actor.health, 30.0), "another player's kill cannot pay this player")
+	var healthy := _healing_target(world, director, 100.0)
+	for _copy in 2:
+		caster.engine.remove_acquired("heal_on_hit")
+		caster.engine.remove_acquired("heal_on_kill")
+	arrow._apply_body_hit(healthy, healthy.get_aim_position(), false)
+	check(is_equal_approx(actor.health, 30.0), "dropping all copies stops on-hit healing immediately")
+	var stacked := ProcEngineScript.new(721, 1)
+	stacked.add_mod("heal_on_hit", 2)
+	stacked.add_mod("heal_on_kill", 2)
+	stacked.add_mod("health_shot")
+	stacked.add_mod("grim_harvest")
+	var ctx := {"target": healthy, "event": Traits.Hit.PROJECTILE, "damage": 10.0}
+	for hit in 2:
+		var paid := stacked.on_hit(ctx)
+		check(_heal_amount(paid, "heal_on_hit") == 2.0 and _heal_amount(paid, "health_shot") == (2.0 if hit == 0 else 0.0),
+			"flat healing bypasses Leech Shot's cooldown without changing Leech Shot")
+	stacked.advance(1.0)
+	var later := stacked.on_hit(ctx)
+	check(_heal_amount(later, "heal_on_hit") == 2.0 and _heal_amount(later, "health_shot") == 2.0,
+		"Leech Shot's separate one-second cooldown still expires")
+	for gibbed in [false, true]:
+		var paid := stacked.on_kill({"gibbed": gibbed})
+		check(_heal_amount(paid, "heal_on_kill") == 4.0 and _heal_amount(paid, "grim_harvest") == (4.0 if gibbed else 2.0),
+			"flat kill healing is linear and never borrows Grim Harvest's base or gib bonus")
+	check(_heal_amount(stacked.on_hit({"target": healthy, "damage": 0.0}), "heal_on_hit") == 0.0,
+		"a zero-damage event cannot pay flat healing at the proc boundary")
+	caster.unbind()
+	caster.free()
+	combat.free()
+	spell.free()
+	director.free()
+	actor.free()
+	world.free()

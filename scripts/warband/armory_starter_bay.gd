@@ -15,6 +15,7 @@ const PLACES := [
 	{"x": -8.0, "tint": Color("38d8df"), "role": "DEFAULT"},
 	{"x": 0.0, "tint": Color("ff8651"), "role": "ALTERNATE"},
 	{"x": 8.0, "tint": Color("bf8aff"), "role": "DISCIPLINE"},
+	{"x": 4.0, "tint": Color("ffb541"), "role": "ON-HIT"},
 ]
 const ICON_CENTER := Vector3(0, 2.14, 0)
 const FIELD := AABB(Vector3(-.69, 1.44, -.25), Vector3(1.38, 1.40, .50))

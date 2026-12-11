@@ -31,12 +31,12 @@ extends RefCounted
 ##   * `LINEAR` - damage, fire rate, crit, health, gold, lifesteal. Ten copies of
 ##     +18% rate is +180%, which is a number a player can read and a design can
 ##     price.
-##   * `HYPERBOLIC` - every *chance*. These approach a cap and never reach it:
+##   * `HYPERBOLIC` - the proc chances listed below. These approach a cap:
 ##     `cap * n / (n + half)`. The row authors nothing at all - the engine owns
 ##     the curve, so no stack count deletes the game.
-##   * `MAX_KEYS` - caps, ranges, radii and durations. A second copy of Splash
-##     Damage widens the spill's share, not its radius. Summing these is the
-##     single easiest way to turn a tidy row into a broken one.
+##   * `MAX_KEYS` - caps, ranges, radii, fixed chances and fixed durations.
+##     Crescent Wave instead adds five seconds of active duration per stack;
+##     its activation chance stays fixed, even on a critical hit.
 ##
 ## Every roll is one call on the instance's own seeded generator, in a fixed
 ## order, so the same run seed and the same event sequence produce the same
@@ -93,6 +93,7 @@ const MAX_KEYS := {
 	"shock_radius": true, "explode_radius": true, "regen_window": true,
 	"throw_void_radius": true, "throw_spin_radius": true,
 	"death_mark_radius": true, "pierce_growth": true,
+	"wave_chance": true,
 }
 
 ## How much of a max-HP multiplier the greed mods may take away. A stack of
@@ -134,6 +135,7 @@ var _shot_times: Array[float] = []
 var streak := 0
 var _last_hit_at := -100.0
 var _last_heal_at := -100.0
+var _crescent_until := 0.0
 var _stats: Dictionary = {}
 var _by_family: Dictionary = {}
 var _dirty := true
@@ -147,6 +149,8 @@ func set_carrier(tags: Array[String]) -> void:
 	if tags != _carrier:
 		_carrier = tags.duplicate()
 		_dirty = true
+		if not fits_equipment("melee_shockwave"):
+			clear_crescent()
 
 
 func fits_equipment(id: String) -> bool:
@@ -211,6 +215,8 @@ func _rebuild_stacks() -> void:
 	for id in _welds:
 		stacks[id] = mini(Mods.max_stacks(id), int(stacks.get(id, 0)) + int(_welds[id]))
 	_dirty = true
+	if stacks_of("melee_shockwave") <= 0:
+		clear_crescent()
 
 
 func stacks_of(mod_id: String) -> int:
@@ -258,9 +264,11 @@ func stats() -> Dictionary:
 	var out := {
 		"damage_mult": 0.0, "attack_mult": 0.0, "knockback_mult": 0.0,
 		"compact_damage_factor": 1.0, "compact_rate_factor": 1.0,
+		"spell_cast_mult": 0.0,
 		"proc_coeff_mult": 0.0, "currency_mult": 0.0, "max_hp_flat": 0.0,
 		"max_hp_mult": 0.0, "crit_chance": 0.0, "crit_mult_flat": 0.0,
 		"heal_on_kill": 0.0, "heal_on_clear": 0.0, "heal_on_hit": 0.0,
+		"flat_heal_on_kill": 0.0, "flat_heal_on_hit": 0.0,
 		"melee_lifesteal": 0.0, "melee_damage_mult": 0.0,
 		"melee_attack_mult": 0.0, "melee_reach": 0.0, "melee_delay": 0.0,
 		"split_shots": 0.0, "pierce": 0.0, "ricochet": 0.0, "homing": 0.0,
@@ -555,10 +563,16 @@ func hop_scale() -> float:
 ## streak with it - the one miss this engine can see.
 func advance(delta: float) -> void:
 	clock += maxf(0.0, delta)
+	if clock >= _crescent_until:
+		clear_crescent()
 	while not _shot_times.is_empty() and clock - float(_shot_times[0]) > WINDOW_SECONDS:
 		_shot_times.pop_front()
 	if streak > 0 and clock - _last_hit_at > WINDOW_SECONDS:
 		streak = 0
+
+
+func clear_crescent() -> void:
+	_crescent_until = 0.0
 
 
 ## The wind-up bonus as it stands: per-shaft, capped at the row's own ceiling.
@@ -637,7 +651,7 @@ func on_melee_swing(profile: Dictionary, forward: Vector3) -> Dictionary:
 	var rolled := roll_crit()
 	var crit := bool(rolled.crit)
 	var requests: Array = []
-	if stat("wave_damage") > 0.0:
+	if clock < _crescent_until and stat("wave_damage") > 0.0:
 		requests.append({
 			"kind": "shockwave", "forward": forward, "mod": "melee_shockwave",
 			"damage_scale": stat("wave_damage"),
@@ -679,6 +693,12 @@ func on_hit(ctx: Dictionary) -> Array:
 	var position: Vector3 = ctx.get("position", Vector3.ZERO)
 	var proc := maxf(0.0, float(ctx.get("proc", 1.0)))
 	note_hit()
+	# Only a paid melee contact rolls this fixed chance. Crit and weapon proc
+	# strength cannot double it, and secondary proc events were rejected above.
+	if melee and damage > 0.0 and stat("wave_duration") > 0.0:
+		events += 1
+		if rng.randf() < stat("wave_chance"):
+			_crescent_until = clock + stat("wave_duration")
 	if stat("arc_chance") > 0.0 and chance_roll("arc_chance", crit):
 		out.append({"kind": "arc", "target": target, "position": position,
 			"mod": "dagger_arc",
@@ -726,6 +746,9 @@ func on_hit(ctx: Dictionary) -> Array:
 	if stat("gold_on_hit") > 0.0:
 		out.append({"kind": "currency", "amount": stat("gold_on_hit"),
 			"mod": "money_shot"})
+	if damage > 0.0 and stat("flat_heal_on_hit") > 0.0:
+		out.append({"kind": "heal", "amount": stat("flat_heal_on_hit"),
+			"mod": "heal_on_hit", "source": "hit"})
 	if stat("heal_on_hit") > 0.0 and clock - _last_heal_at >= HEAL_ON_HIT_GATE:
 		_last_heal_at = clock
 		out.append({"kind": "heal", "amount": stat("heal_on_hit"),
@@ -772,6 +795,9 @@ func on_kill(ctx: Dictionary) -> Array:
 	var position: Vector3 = ctx.get("position", Vector3.ZERO)
 	var damage := float(ctx.get("damage", 0.0))
 	var proc := maxf(0.0, float(ctx.get("proc", 1.0)))
+	if stat("flat_heal_on_kill") > 0.0:
+		out.append({"kind": "heal", "amount": stat("flat_heal_on_kill"),
+			"mod": "heal_on_kill", "source": "kill"})
 	var gibbed := bool(ctx.get("gibbed", false))
 	var harvest: float = float(stats().get("heal_on_kill", 0.0))
 	if harvest > 0.0:

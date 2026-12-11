@@ -47,7 +47,7 @@ const MELEE := {
 	"silk_reprise": ["sword_arming", [0.20, 0.42], [12.16, 32.3], 0.80],
 	"meridian_fall": ["sword_great", [0.48], [57.5], 1.02],
 	"amber_hew": ["axe_makeshift", [0.52], [40.04], 0.96],
-	"cairn_choir": ["branch_heavy", [0.42, 0.68], [12.75, 12.75], 0.92],
+	"cairn_choir": ["branch_heavy", [0.42, 0.68], [15.3, 15.3], 0.92],
 	"moth_stitch": ["dagger_iron", [0.12, 0.24], [11.48, 11.48], 0.44],
 	"reedwake": ["javelin_iron", [0.23], [47.52], 0.68],
 	"tidegate": ["sword_short", [0.26], [15.3], 0.64],
@@ -67,10 +67,10 @@ const TRAVEL := {"lunge_thrust": 5.346, "shield_bash": 0.484,
 const BOW := {
 	"barrage": ["bow_short", [0.22, 0.34, 0.46, 0.58, 0.70, 0.82], 1, 15.0, 1, 1.15],
 	"triple_volley": ["bow_short", [0.0], 3, 26.6, 1, 0.26],
-	"piercing_shot": ["bow_short", [0.0], 1, 65.0, 4, 0.26],
+	"piercing_shot": ["bow_short", [0.0], 1, 78.0, 4, 0.26],
 	"snap_shot": ["bow_short", [0.0], 1, 10.5, 1, 0.26],
 	"rain_of_ash": ["bow_short", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 1, 15.0, 1, 0.26],
-	"skewer": ["bow_short", [0.0], 1, 95.0, 6, 0.26],
+	"skewer": ["bow_short", [0.0], 1, 114.0, 6, 0.26],
 	"twin_nock": ["bow_short", [0.0], 2, 16.5, 1, 0.26],
 	"heron_flight": ["bow_recurve", [0.0, 0.09, 0.18], 1, 15.694, 1, 0.26],
 	"belfry_bolt": ["xbow_heavy", [0.0], 1, 47.61, 2, 0.26],
@@ -135,6 +135,7 @@ func run() -> void:
 			check(not coverage.has(id), "duplicate coverage " + id)
 			coverage[id] = true
 	for definition in Rules.ABILITIES:
+		if Rules.on_melee_hit(definition): continue # On-hit states are covered by the melee-contact regressions.
 		check(coverage.has(definition.id), "new catalog row needs execution coverage: " + str(definition.id))
 	for id in coverage:
 		check(not Rules.by_id(id).is_empty(), "removed catalog row retains stale coverage: " + id)

@@ -137,10 +137,10 @@ func run() -> void:
 	await shortsword_hold(false, false)
 	await shortsword_hold(true, false)
 	await shortsword_hold(true, true)
-	for item: String in ["sword_arming", "dagger_iron", "sword_great"]: await melee(item)
+	for item: String in ["sword_arming", "dagger_iron", "sword_great", "staff_fire", "staff_bone"]: await melee(item)
 	await melee("sword_arming", true)
 	await paired()
-	for item: String in ["bow_twig", "bow_short", "bow_recurve", "bow_long", "xbow_heavy"]:
+	for item: String in ["bow_short", "bow_recurve", "bow_long", "xbow_heavy"]:
 		await ranged(item)
 	await spell()
 	await interruptions()
@@ -162,6 +162,9 @@ func melee(item: String, technique := false) -> void:
 		if swings.size() >= 3: break
 	button(false)
 	check(swings.size() == 3, item + ": one hold starts three attacks")
+	if item == "dagger_iron" and not technique:
+		for swing in swings:
+			check(is_equal_approx(swing.seconds, 0.525), "iron dagger's actual ordinary cuts are twenty percent slower outside a run")
 	for i in range(1, swings.size()):
 		var elapsed := float(swings[i].tick - swings[i-1].tick) / HZ
 		check(elapsed >= float(swings[i-1].seconds) - 0.04 and elapsed <= float(swings[i-1].seconds) + 0.08,
@@ -278,6 +281,14 @@ func ranged(item: String) -> void:
 	await equip(item)
 	var draw: float = actor.rig.charge_seconds()
 	var cycle: float = draw + actor.rig.release_seconds() + actor.rig.recover_seconds()
+	var expected: Dictionary = {
+		"bow_short": [1.0 / 3.0, 1.755 / 3.0],
+		"bow_recurve": [2.0 / 2.25, 3.23 / 2.25],
+		"bow_long": [2.0, 4.23 / 1.5],
+		"xbow_heavy": [2.4, 3.11],
+	}
+	check(is_equal_approx(draw, expected[item][0]) and is_equal_approx(cycle, expected[item][1]),
+		item + ": outside-run draw, release and recovery use the balanced cadence")
 	button(true)
 	for _tick in ceili((draw + cycle + 0.25) * HZ):
 		await frames(1)
@@ -307,17 +318,31 @@ func ranged(item: String) -> void:
 func spell() -> void:
 	await equip("staff_fire")
 	var before := effects.missiles().size()
-	button(true)
+	button(true, false, null, MOUSE_BUTTON_RIGHT)
 	for _tick in 280:
 		await frames(1)
 		if casts.size() >= 3: break
-	button(false)
-	check(casts.size() == 3, "staff: holding the button repeats its selected spell")
+	button(false, false, null, MOUSE_BUTTON_RIGHT)
+	check(casts.size() == 3 and swings.is_empty(), "staff: holding right mouse repeats its spell without swinging")
 	await frames(34)
 	await capture("staff_last_committed_cast")
 	await frames(86)
 	check(casts.size() == 3 and not actor.ability.active and effects.missiles().size() > before,
 		"staff: release lets the last paid cast finish, launches its real missiles, and stops repetition")
+	await equip("staff_fire")
+	button(true)
+	button(true, false, null, MOUSE_BUTTON_RIGHT)
+	for tick in 160:
+		await frames(1)
+		if not casts.is_empty(): break
+	check(swings.size() == 1 and casts.size() == 1, "held right click casts after the paid melee swing instead of starving behind left click")
+	button(false, false, null, MOUSE_BUTTON_RIGHT)
+	for tick in 120:
+		await frames(1)
+		if swings.size() > 1: break
+	check(swings.size() == 2 and casts.size() == 1, "releasing right click resumes the still-held staff swing")
+	button(false)
+	controller.cancel_attack()
 
 func interruptions() -> void:
 	await equip("bow_short")
@@ -371,13 +396,13 @@ func interruptions() -> void:
 	await frames(90)
 	check(casts.size() == 2, "proc-replaced melee repeats once per committed attack, not per cue or button retry")
 	await equip("staff_fire")
-	button(true)
+	button(true, false, null, MOUSE_BUTTON_RIGHT)
 	actor.enter_downed()
 	await frames(3)
 	actor.revive()
 	await frames(100)
 	check(casts.size() == 1, "revival does not resume a press from before being downed")
-	button(false)
+	button(false, false, null, MOUSE_BUTTON_RIGHT)
 
 func remote_hold() -> void:
 	await equip("sword_arming")
@@ -420,6 +445,9 @@ func remote_hold() -> void:
 	await frames(120)
 	check(emitted.size() == stopped, "host release ends repeated fire without a replay from stale snapshots")
 	check(not controller.apply_action(remote_id, "attack_down", {"aim": Vector3.INF, "variant": ""}), "invalid aim cannot arm a remote hold")
+	# Use a draw longer than the input timeout: the faster scout can now finish
+	# a legitimate shot before the authority knows its movement stream stopped.
+	remote.rig.apply_loadout(State.build_loadout("bow_long", "", {}))
 	controller.apply_action(remote_id, "attack_down", {"aim": remote.global_position + Vector3.FORWARD * 20, "variant": ""})
 	feed_remote = false
 	await frames(110)
@@ -445,6 +473,33 @@ func remote_hold() -> void:
 	remote.rig.apply_loadout(State.build_loadout("sword_short", "shield_wood", {}))
 	check(not controller.apply_action(remote_id, "off_attack_down", {"aim": remote.get_aim_position() + Vector3.FORWARD, "variant": "diagonal_left"}),
 		"a stale offhand attack cannot swing a shield")
+	var staff_kit := State.build_loadout("staff_fire", "", {})
+	remote.rig.apply_loadout(staff_kit)
+	replica.rig.apply_loadout(staff_kit)
+	var staff_casts: Array[String] = []
+	remote.ability.activated.connect(func(id: String, _definition: Dictionary): staff_casts.append(id))
+	link.messages.clear()
+	button(true, false, guest, MOUSE_BUTTON_RIGHT)
+	check(not replica.ability.active and staff_casts.is_empty(), "guest right click waits for authoritative staff casting")
+	link.deliver()
+	link.deliver()
+	check(staff_casts == [Rules.primary_starter(remote.rig)] and not remote.rig.is_melee(), "duplicate cast edge starts only one host spell")
+	link.messages.clear()
+	button(false, false, guest, MOUSE_BUTTON_RIGHT)
+	link.deliver()
+	await frames(90)
+	check(staff_casts.size() == 1 and not remote.ability.active, "guest right release stops repeated staff casts")
+	hands.clear()
+	link.messages.clear()
+	button(true, false, guest)
+	link.deliver()
+	link.deliver()
+	check(hands == ["right"] and not replica.rig.is_melee(), "guest left click commits one physical host staff swing")
+	link.messages.clear()
+	button(false, false, guest)
+	link.deliver()
+	await frames(150)
+	check(hands == ["right"], "guest release finishes but does not repeat the staff swing")
 	controller.remove_player(2)
 	await frames(2)
 	guest.free()

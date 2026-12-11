@@ -110,7 +110,7 @@ func run() -> void:
 			continue
 		var kits: Array = [def.item]
 		# Specialties must actually travel down *each* matching equipped profile,
-		# including the twig bow and both crossbows, not just the art table's item.
+		# including both crossbows, not just the art table's item.
 		if def.has("starter_profiles"):
 			kits.clear()
 			for item in State.ITEMS:

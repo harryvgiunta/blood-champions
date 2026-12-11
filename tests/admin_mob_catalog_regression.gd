@@ -10,6 +10,7 @@ const Caster = preload("res://scripts/warband/watcher_caster.gd")
 const Devil = preload("res://scripts/devil_mob.gd")
 const Native = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 const Flying = preload("res://scripts/flying_mob.gd")
+const Ocular = preload("res://scripts/ocular_mob.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
 const Blood = preload("res://scripts/roguelite/blood_spawn.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
@@ -85,6 +86,10 @@ static func mismatch(spec: Dictionary, mob) -> String:
 		if not mob._visual._player.has_animation(mob._visual._data.attack): return "missing authored flight cast"
 		if not mob.scale.is_equal_approx(Vector3.ONE): return "scaled flight physics root"
 		return ""
+	if spec.kind == "ocular":
+		if not mob is Ocular or mob.egg_sac != spec.get("egg_sac", false): return "wrong ocular species or sac variant"
+		if not mob.scale.is_equal_approx(Vector3.ONE): return "scaled ocular physics root"
+		return ""
 	if spec.kind == "native" or spec.kind == "devil":
 		var visual = mob._visual
 		if not is_instance_valid(visual): return "missing creature presenter"
@@ -151,6 +156,7 @@ func run() -> void:
 	for species: String in Devil.PROFILES: check(ids.has("devil_" + species), species)
 	for species in ["wolf", "hollow_warden", "ossuary_stalker", "gallowsroot"]: check(ids.has("wild_" + species), species)
 	for species in ["cursed_grimoire", "screech_bat"]: check(ids.has(species), species)
+	for id in ["ocular_spider", "ocular_spider_sac", "ocular_spiderling"]: check(ids.has(id), id)
 	for arm: String in Native.CINDER_ARMS: check(ids.has("wild_cinder_" + arm), arm)
 	for i in Clone.DEPTH_KIT.size():
 		for main: String in Clone.DEPTH_KIT[i].main: check(ids.has("clone_%d_%s" % [i + 1, main]), main)

@@ -6,6 +6,9 @@ const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Skills = preload("res://scripts/ability_rules.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Art = preload("res://scripts/roguelite/card_art.gd")
+const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
+const Equipment = preload("res://scripts/equipment_rules.gd")
+const Catalog = preload("res://scripts/player_state.gd")
 const PLATE_SIZE := Vector2(5.32, 1.32)
 const DETAIL_WIDTH := 4.65
 
@@ -23,15 +26,23 @@ var focus_ring := MeshInstance3D.new()
 var pick_box: AABB
 
 
-func build(id: String, kind: String, chest_tier: String, index: int, count: int, next_rank: int = 1, is_staff_starter: bool = false) -> void:
+func build(id: String, kind: String, chest_tier: String, index: int, count: int, next_rank: int = 1, is_staff_starter: bool = false, piece: Dictionary = {}) -> void:
 	offer_id = id
 	rank = next_rank
 	staff_starter = is_staff_starter
 	var skill := kind == "skill"
-	var row := Skills.by_id(id) if skill else Mods.get_mod(id)
-	var tier := chest_tier if skill else Mods.rarity_of(id)
+	var gear := kind == "gear"
+	var row: Dictionary = Catalog.ITEMS[str(piece.item_id)] if gear else (Skills.by_id(id) if skill else Mods.get_mod(id))
+	var tier := chest_tier if skill or gear else Mods.rarity_of(id)
 	var colour: Color = Mods.RARITY_COLOUR.get(tier, Ledger.BONE)
-	var sample := Specimens.build(id, kind, tier)
+	var words := ArmorLoot.offer_description(piece) if gear else ("Gain: %s\nCost: %s" % [row.benefit, row.cost] if row.get("manual_offer", false) else str(row.get("description", "")))
+	var lines := _wrap(words, 0.166)
+	var text_lines := lines.count("\n") + 1 if gear else 2
+	var text_height := maxf(0.28, float(text_lines) * 0.166 * 1.22)
+	var text_y := -0.40 - text_height * 0.5 if gear else -0.51
+	var prompt_y := -0.40 - text_height - 0.14 if gear else -0.79
+	var plate_height := maxf(PLATE_SIZE.y, 0.50 - prompt_y)
+	var sample := Specimens.build(str(piece.item_id) if gear else id, kind, tier)
 	add_child(sample)
 	# A small margin around the measured solid keeps even a single shaft a
 	# practical target without letting the gap between offers select either.
@@ -69,8 +80,8 @@ func build(id: String, kind: String, chest_tier: String, index: int, count: int,
 	plate.texture = Art.plaque(tier)
 	plate.modulate = Art.paint_tint(tier, true)
 	plate.pixel_size = 1.0
-	plate.scale = Vector3(PLATE_SIZE.x / plate.texture.get_width(), PLATE_SIZE.y / plate.texture.get_height(), 1.0)
-	plate.position = Vector3(0, -0.39, -0.035)
+	plate.scale = Vector3(PLATE_SIZE.x / plate.texture.get_width(), plate_height / plate.texture.get_height(), 1.0)
+	plate.position = Vector3(0, 0.27 - plate_height * 0.5, -0.035)
 	plate.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	plate.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -81,18 +92,19 @@ func build(id: String, kind: String, chest_tier: String, index: int, count: int,
 	plate.no_depth_test = true
 	plate.render_priority = 2
 	detail.add_child(plate)
-	_stamp(str(row.get("name", id)), Ledger.FONT_DISPLAY, 0.27, 0.0, Ledger.BONE)
-	var family := Skills.family_label(row) if skill else Mods.family_label_of(id)
-	var grade := "RANK %d" % rank
+	_stamp(str(piece.name) if gear else str(row.get("name", id)), Ledger.FONT_DISPLAY, 0.27, 0.0, Ledger.BONE)
+	var family := Equipment.slot_label(str(piece.slot)) if gear else (Skills.family_label(row) if skill else Mods.family_label_of(id))
+	var grade := "LV %d" % int(piece.level) if gear else "RANK %d" % rank
 	if skill:
-		var chance := 1.0 if staff_starter else Skills.proc_chance(id, rank)
-		var trigger := "on block" if Skills.on_shield_block(row) else "chance"
-		grade += "  ·  %s%% %s  ·  %s× power" % [String.num(chance * 100.0, 1), trigger, String.num(Skills.proc_power(id, rank), 2)]
+		var chance := Skills.proc_chance(id, rank)
+		var trigger := "per melee hit" if Skills.on_melee_hit(row) else ("on block" if Skills.on_shield_block(row) else "chance")
+		var odds := "%s%% %s" % [String.num(chance * 100.0, 1), trigger]
+		if staff_starter and Skills.is_spell(row): odds = "100%% cast / %s%% swing" % String.num(chance * 100.0, 1)
+		if Skills.on_melee_hit(row): odds += " / 7 sec fire"
+		grade += "  ·  %s  ·  %s× power" % [odds, String.num(Skills.proc_power(id, rank), 2)]
 	_stamp("%s  /  %s  ·  %s  ·  %d OF %d" % [tier.to_upper(), family, grade, index + 1, count], Ledger.FONT_BODY, 0.148, -0.24, colour)
-	var words := "Gain: %s\nCost: %s" % [row.benefit, row.cost] if row.get("manual_offer", false) else str(row.get("description", ""))
-	var lines := _wrap(words, 0.166)
-	_stamp(lines, Ledger.FONT_BODY, 0.166, -0.51, Ledger.BONE, 2)
-	_stamp("G / LMB / A  TAKE     ·     ESC / B  BACK", Ledger.FONT_BODY, 0.13, -0.79, colour)
+	_stamp(lines, Ledger.FONT_BODY, 0.166, text_y, Ledger.BONE, text_lines)
+	_stamp("G / LMB / A  TAKE     ·     ESC / B  BACK", Ledger.FONT_BODY, 0.13, prompt_y, colour)
 
 
 static func _halo(colour: Color) -> QuadMesh:

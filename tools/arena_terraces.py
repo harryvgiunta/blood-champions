@@ -63,6 +63,12 @@ def build():
     arena.mesh("FloorPitRingsAndRamps", floor, floor=True)
     arena.mesh("CoverTerraceRockRisers", cliff)
     arena.wall(ring(35, 2))
+    # Diagonal middle-tier pockets avoid both sets of cardinal ramps and
+    # leave the sunken reward court and outer entry/gate shelf untouched.
+    pockets = [(-16, -14, 1.7, 3.3), (16, -14, 1.8, 3.9),
+               (-16, 14, 1.8, 3.6), (16, 14, 1.6, 3.1)]
+    for i, (x, y, radius, height) in enumerate(pockets):
+        arena.rock(f"CoverMiddleTierOutcrop{i}", (x, y, -0.18), radius, height)
     for name, point in {"Entry": (0, -31, 2), "Reward": (0, 0, -2),
                         "Gate0": (-7, 31, 2), "Gate1": (0, 31, 2),
                         "Gate2": (7, 31, 2), "Safe": (0, -19, 0)}.items():
@@ -77,7 +83,8 @@ def build():
                   "ramp_run_m": 6, "inner_ramp_min_width_m": 8.284271,
                   "outer_ramp_min_width_m": 19.053824,
                   "inner_ramps": "east and west", "outer_ramps": "north and south",
-                  "reward_clear_radius_m": 8, "entry_clear_line_m": 14})
+                  "reward_clear_radius_m": 8, "entry_clear_line_m": 14,
+                  "cover_layout": "diagonal middle-tier outcrops clear of the cardinal ramps"})
 
 
 if __name__ == "__main__":

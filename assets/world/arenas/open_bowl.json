@@ -9,7 +9,7 @@
   "up_axis": "Y",
   "glb": {
     "file": "open_bowl.glb",
-    "sha256": "1372e2ba88bd5f681fae9b94be1ecdfd140d52c67aa77475e45c1b6c94c517d9"
+    "sha256": "f89259552cdae487051bf0df7e6fab673f89988eefb6d6efee50bbcd3e8ac951"
   },
   "markers": {
     "Entry": [
@@ -207,164 +207,164 @@
   ],
   "dressing_points": [
     [
-      34.883999,
-      6.315508,
-      14.449427
+      35.299999,
+      7.449263,
+      14.621739
     ],
     [
-      34.883999,
-      6.151128,
+      35.531399,
+      7.416034,
       7.041631
     ],
     [
-      34.883999,
-      6.812491,
+      35.231205,
+      8.93406,
       -0.0
     ],
     [
-      34.883999,
-      6.438248,
+      35.089054,
+      8.628361,
       -7.041631
     ],
     [
-      34.883999,
-      6.364902,
-      -14.449427
+      35.431511,
+      7.64271,
+      -14.676212
     ],
     [
-      29.645897,
-      6.388272,
-      -19.687529
+      30.061569,
+      6.377935,
+      -20.103201
     ],
     [
-      24.666712,
-      6.394832,
-      -24.666712
+      24.831749,
+      6.876311,
+      -24.831749
     ],
     [
-      19.687529,
-      6.440416,
-      -29.645897
+      19.898558,
+      7.067185,
+      -29.856926
     ],
     [
-      14.449427,
-      6.530598,
-      -34.883999
+      14.711853,
+      7.5816,
+      -35.517551
     ],
     [
       7.041631,
-      7.106507,
-      -34.883999
+      8.067772,
+      -35.352882
     ],
     [
       0.0,
-      6.025484,
-      -34.883999
+      8.383458,
+      -35.066727
     ],
     [
       -7.041631,
-      6.383273,
-      -34.883999
+      8.433552,
+      -35.316471
     ],
     [
-      -14.449427,
-      5.487232,
-      -34.883999
+      -14.716336,
+      6.97015,
+      -35.528378
     ],
     [
-      -19.687529,
-      6.835145,
-      -29.645897
+      -19.922029,
+      6.856029,
+      -29.880398
     ],
     [
-      -24.666712,
-      6.36984,
-      -24.666712
+      -24.817118,
+      7.189231,
+      -24.817118
     ],
     [
-      -29.645897,
-      6.67572,
-      -19.687529
+      -30.042448,
+      7.046407,
+      -20.08408
     ],
     [
-      -34.883999,
-      6.220412,
-      -14.449427
+      -35.460243,
+      7.125799,
+      -14.688115
     ],
     [
-      -34.883999,
-      7.277135,
+      -35.107552,
+      7.986674,
       -7.041631
     ],
     [
-      -34.883999,
-      6.13441,
+      -35.196972,
+      8.682258,
       -0.0
     ],
     [
-      -34.883999,
-      6.645593,
+      -35.523079,
+      8.59993,
       7.041631
     ],
     [
-      -34.883999,
-      6.457246,
-      14.449427
+      -35.336708,
+      8.158893,
+      14.636944
     ],
     [
-      -29.645897,
-      7.218885,
-      19.687529
+      -29.774597,
+      7.381749,
+      19.816229
     ],
     [
-      -24.666712,
-      6.030083,
-      24.666712
+      -24.984104,
+      7.095988,
+      24.984104
     ],
     [
-      -19.687529,
-      6.927447,
-      29.645897
+      -20.140236,
+      7.082432,
+      30.098602
     ],
     [
-      -14.449427,
-      6.431818,
-      34.883999
+      -14.580517,
+      7.15919,
+      35.200478
     ],
     [
       -7.041631,
-      6.77992,
-      34.883999
+      7.29915,
+      35.105366
     ],
     [
       0.0,
-      5.794426,
-      34.883999
+      8.391041,
+      35.457386
     ],
     [
       7.041631,
-      6.503993,
-      34.883999
+      8.371899,
+      35.447845
     ],
     [
-      14.449427,
-      6.204336,
-      34.883999
+      14.538342,
+      7.987486,
+      35.09866
     ],
     [
-      19.687529,
-      6.702375,
-      29.645897
+      19.91947,
+      7.09669,
+      29.877838
     ],
     [
-      24.666712,
-      5.985169,
-      24.666712
+      25.121735,
+      7.227164,
+      25.121735
     ],
     [
-      29.645897,
-      6.702568,
-      19.687529
+      29.954443,
+      6.761525,
+      19.996075
     ]
   ],
   "navigation_test_points": [
@@ -410,9 +410,9 @@
     ]
   ],
   "geometry": {
-    "meshes": 8,
-    "vertices": 9251,
-    "triangles": 4512,
+    "meshes": 14,
+    "vertices": 14164,
+    "triangles": 6096,
     "materials": 2,
     "embedded_images": 4,
     "bounds": {
@@ -427,8 +427,8 @@
         38.0
       ]
     },
-    "exported_uv_max_relative_edge_error": 4.382169142125303e-05,
-    "accessors_validated": 41,
+    "exported_uv_max_relative_edge_error": 6.796844978529393e-05,
+    "accessors_validated": 71,
     "source_meshes": [
       {
         "name": "FloorOpenClearing",
@@ -438,8 +438,8 @@
       },
       {
         "name": "BoundaryRim",
-        "vertices": 768,
-        "triangles": 1536,
+        "vertices": 1152,
+        "triangles": 2304,
         "closed_solid": true
       },
       {
@@ -467,6 +467,42 @@
         "closed_solid": true
       },
       {
+        "name": "CoverInteriorBoulder0",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder1",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder2",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder3",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder4",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
+        "name": "CoverInteriorBoulder5",
+        "vertices": 70,
+        "triangles": 136,
+        "closed_solid": true
+      },
+      {
         "name": "RoofFracturedVault",
         "vertices": 514,
         "triangles": 1024,
@@ -488,12 +524,11 @@
       "gate_obstacle_clearance_m": 3,
       "navigation_points_checked": 8
     },
-    "floor_surface": "Intentional connected open walkable surface; static trimesh collision required",
-    "boundary_min_height_m": 4.68
+    "floor_surface": "Intentional connected open walkable surface; static trimesh collision required"
   },
   "uv": {
     "repeats_per_meter": 0.25,
-    "rock_max_relative_edge_error": 4.173946353969171e-05,
+    "rock_max_relative_edge_error": 6.796844978529393e-05,
     "floor_max_relative_edge_error": 1.4463244125684227e-06,
     "zero_area_triangles": 0,
     "floor_charts": "Continuous metric planar charts, seams only at slope creases",
@@ -503,11 +538,15 @@
     "scripts": [
       {
         "file": "tools/arena_mesh.py",
-        "sha256": "a541d05ca8bd0233e24dfd70e685f480625a58b3b7a7ac867286ad31a2ffa6c5"
+        "sha256": "dc6a4d16524f54f92f8f9af35f3f459eb11087b7520241ef36d3484f67a17825"
       },
       {
         "file": "tools/arena_open_bowl.py",
-        "sha256": "e34d80078361ec75f551683d472bf308a1643ca864a855f519094c48b2acb712"
+        "sha256": "b9f0620a9df6d589d1a98a106082f6c13d84410b56b328544bad9b246891b4a9"
+      },
+      {
+        "file": "tools/arena_caves.py",
+        "sha256": "4b41a0afaac9440c76796141340175d596f7ee088486c312c52abb4454c9f42d"
       }
     ],
     "textures": [
@@ -540,6 +579,8 @@
     "raised_rim_height_m": 0.8,
     "reward_clear_radius_m": 8,
     "entry_clear_line_m": 14,
-    "outer_columns": 4
+    "outer_columns": 4,
+    "interior_boulders": 6,
+    "cover_layout": "staggered flanking pockets around an open central court"
   }
 }

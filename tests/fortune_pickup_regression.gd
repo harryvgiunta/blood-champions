@@ -107,7 +107,7 @@ func check_projectile() -> void:
 	check(hero.take_mod("salvagers_luck").ok, "salvage stack")
 	d.roll_relic_fortune(-1, hero.body.global_position)
 	check(stamp == d._fortune_rng.state, "no RNG for absent breaker")
-	var fonts: Array = d.field_relics._live.values().filter(func(body): return body.kind == "wind_font")
+	var fonts: Array = d.field_relics._live.values().filter(func(body): return body.kind == "guild_cache")
 	check(not fonts.is_empty(), "fixture reached its real survey post")
 	if fonts.is_empty(): return
 	var font = fonts[0]
@@ -160,7 +160,8 @@ func check_projectile() -> void:
 	d.handle_request(hero.peer_id, use)
 	check(hero.engine.total_stacks() == before + 1 and ally.engine.total_stacks() == other
 		and d.prop_for_serial(serial) == null and d._owed_chests.is_empty() and cards().is_empty()
-		and d.gold() == gold, "G assigns exactly one upgrade without money, debt, leftovers or replay")
+		and d.gold() == gold + d.field_relics.Effects.CACHE_GOLD,
+		"G assigns exactly one upgrade without extra money beyond the broken coffer, debt, leftovers or replay")
 
 
 func mirror_collection(card: Card) -> void:

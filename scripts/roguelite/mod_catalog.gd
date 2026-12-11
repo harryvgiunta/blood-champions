@@ -3,11 +3,10 @@ extends RefCounted
 ## The upgrade pool and the ladder that decides which tier a surface may offer.
 ##
 ## Every row is data. The proc engine reads `stats` and `flags`, so a new mod is
-## one dictionary here and nothing else - no branch in the engine, no scene code,
-## no per-mod class. Values are *per stack* unless the field is a cap, a radius or
-## a duration, which the engine takes at their largest rather than their sum
-## (`ProcEngine.MAX_KEYS`); chance rows carry no number at all, only the key,
-## because their curve is the engine's (`ProcEngine.HYPERBOLIC`).
+## one dictionary here for ordinary stats - no per-mod class. Values are per stack
+## unless the engine keeps a cap, radius or duration at its largest
+## (`ProcEngine.MAX_KEYS`). Crescent Wave's chance stays fixed and its active
+## duration stacks linearly; other proc chances use `ProcEngine.HYPERBOLIC`.
 ##
 ## The tier is not power. It is where the row arrives: a reward chest carries
 ## commons, a boss's hoard and the stall carry legendaries.
@@ -64,8 +63,8 @@ const INVENTORY_UPGRADE := "upgrade"
 ## a family: a row belongs to every surface it benefits, so a damaging slide
 ## benefits both Damage and Speed. A drawback alone never qualifies a row.
 ##
-## Eight surfaces hold mod cards and Ability lays out skills. Gear and Key pay
-## on opening without a draft. Gear can appear on a gate; Key is boss loot only.
+## Eight surfaces hold mod cards; Ability and Gear lay out three physical offers.
+## Only Key pays on opening without a draft. Key is boss loot only.
 ## A gate's tier is absolute: the chest lays out the tier on the label, or the
 ## gate does not make the promise.
 const CHEST_WEAPONS := "weapons"
@@ -84,7 +83,7 @@ const CHEST_GEAR := "gear"
 ## out of `ability_rules.gd`, not rows out of this pool.
 const CARD_SURFACES := [CHEST_WEAPONS, CHEST_DAMAGE, CHEST_HEALTH,
 	CHEST_STAMINA, CHEST_SPEED, CHEST_LUCK, CHEST_CRITICAL, CHEST_ATTACK]
-## The two that pay without a card.
+## Surfaces that pay equipment or currency rather than catalog rows or skills.
 const PAYOUT_SURFACES := [CHEST_KEY, CHEST_GEAR]
 ## The one that pays something other than this catalog's rows: a player's skill.
 const SKILL_SURFACES := [CHEST_ABILITY]
@@ -120,7 +119,7 @@ const CHEST_SURFACE_PAYOUT := {
 ## opener guarantees it whenever the party can still gain a skill.
 const CHEST_SURFACE_WEIGHT := {CHEST_ABILITY: 0.5, CHEST_GEAR: 0.8}
 
-## What a key chest and a gear chest pay, by tier: the promise's own rank.
+## Keys paid by tier; Gear uses this rank for quality, never grant count.
 const PAYOUT_BY_TIER := {
 	RARITY_COMMON: 1, RARITY_EPIC: 2, RARITY_LEGENDARY: 3,
 }
@@ -141,20 +140,18 @@ const CHEST_KEYS := {
 		"splash_frac", "explode_on_kill", "shock_on_hurt"],
 	CHEST_HEALTH: ["max_hp_mult", "max_hp_flat", "max_hp_flat_on_hit",
 		"heal_on_kill", "heal_on_clear", "heal_on_hit", "melee_lifesteal",
+		"flat_heal_on_kill", "flat_heal_on_hit",
 		"regen_hp_per_s", "regen_window", "damage_taken_mult",
 		"mark_damage_taken_mult", "dodge_chance", "passive_block_chance",
 		"guard_cost_mult"],
 	# Only actual stamina savings or refunds qualify. Player attack procs cost
 	# no stamina; movement distance, throw damage and blasts do not refill it.
 	CHEST_STAMINA: ["guard_cost_mult", "parry_refund"],
-	# Speed is the body's own travel: the walk it crosses the island at, the roll,
-	# the grounded side step and the sprint slide. It reads the three movement
-	# state machines' own keys, so a movement row is a Speed card wherever its
-	# family sits - `speed_demon` is a Perk and `ring_of_swiftness` a Relic, and
-	# both are on this shelf.
+	# Speed covers movement and spell casting, not projectile travel. Movement
+	# rows qualify wherever their family sits; Spell Cast serves staff users.
 	CHEST_SPEED: ["move_mult", "roll_distance", "roll_speed", "roll_charges",
 		"roll_regen", "step_distance", "step_speed", "step_recovery",
-		"slide_speed", "slide_duration", "air_jumps", "slide_damage"],
+		"slide_speed", "slide_duration", "air_jumps", "slide_damage", "spell_cast_mult"],
 	CHEST_LUCK: ["luck", "drop_chance", "chest_chance",
 		"chest_offers", "chest_mods", "keep_offer", "extra_chest_kills",
 		"extra_chest_islands", "shop_offers", "shop_discount", "currency_mult",
@@ -192,7 +189,7 @@ const LOWER_IS_BETTER := ["damage_taken_mult", "mark_damage_taken_mult",
 const FACTOR_KEYS := ["compact_damage_factor", "compact_rate_factor"]
 
 ## The surfaces a row belongs to, most specific first. Computed once with the
-## catalog, so a chest never has to scan 161 rows to ask a question.
+## catalog, so a chest never has to scan the whole pool to ask a question.
 static func chest_surfaces_of(mod_id: String) -> Array[String]:
 	_ensure()
 	var cached: Variant = _surfaces.get(mod_id)
@@ -399,12 +396,12 @@ static func deal(rng: RandomNumberGenerator, pr: Dictionary, count: int = 3,
 	return _take_rows(rng, surface, tier, count, taken, carrier_tags)
 
 
-## What a key chest or a gear chest pays on the open.
+## The key count paid on opening; equipment is always a choice of one.
 static func payout_count(tier: String) -> int:
 	return maxi(1, int(PAYOUT_BY_TIER.get(tier, 1)))
 
 
-## The piece-count a lower tier pays, and the set floor a higher one welds on.
+## A higher promise raises the Gear set floor and the chest's gold purse.
 static func tier_rank(tier: String) -> int:
 	var index := [RARITY_COMMON, RARITY_EPIC, RARITY_LEGENDARY].find(tier)
 	return maxi(0, index)
@@ -436,8 +433,9 @@ const VERB_TAGS := {
 ## The verbs in display order.
 const VERB_ORDER := ["throw", "roll", "guard", "parry"]
 
-## A class match is necessary but not sufficient: tagged upgrades must benefit
-## this kit, and some mechanics only exist after a particular proc is acquired.
+## A class match is necessary but not sufficient: a staff carries melee and
+## spell classes, but not sword/dagger/bow/shield tags. Some upgrades also need
+## a particular acquired proc before they can benefit the carrier.
 static func row_fits_carrier(mod_id: String, carrier_tags: Array) -> bool:
 	var row := get_mod(mod_id)
 	if row.is_empty() or not bool(row.get("ready", true)):
@@ -844,14 +842,6 @@ const MODS := [
 	{
 		"weapon_classes": Kit.MELEE,
 		"inventory": INVENTORY_DAMAGE,
-		"id": "burn_claws", "name": "Ember Edge", "family": FAMILY_HAND,
-		"rarity": RARITY_EPIC, "max_stacks": 5, "ready": false,
-		"description": "A blade kept in the brazier: melee hits apply 18 Burn.",
-		"stats": {"mark_stacks.burn": 18.0}, "flags": {}, "scope": "melee",
-	},
-	{
-		"weapon_classes": Kit.MELEE,
-		"inventory": INVENTORY_DAMAGE,
 		"id": "storm_claws", "name": "Storm Edge", "family": FAMILY_HAND,
 		"rarity": RARITY_EPIC, "max_stacks": 5, "ready": false,
 		"description": "A blade that carries the wardens' charge: melee hits " +
@@ -863,9 +853,12 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "melee_shockwave", "name": "Crescent Wave", "family": FAMILY_HAND,
 		"rarity": RARITY_LEGENDARY, "max_stacks": 4,
-		"description": "Every swing throws a short piercing crescent of wind and " +
-"blood: 45% weapon damage, +15 points a stack.",
-		"stats": {"wave_damage": 0.45, "wave_step": 0.15}, "flags": {},
+		"description": "Melee hits have a fixed 10% chance to empower swings with " +
+"piercing crescents for 5 seconds per stack. A successful roll refreshes the duration. " +
+"Crescents deal 45% weapon damage, +15 percentage points per extra stack; " +
+"their hits cannot activate this effect, and critical hits do not increase its chance.",
+		"stats": {"wave_damage": 0.45, "wave_step": 0.15,
+			"wave_chance": 0.10, "wave_duration": 5.0}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.MELEE,
@@ -1110,6 +1103,14 @@ const MODS := [
 		"stats": {"spell_damage_mult": 0.1}, "flags": {},
 	},
 	{
+		"weapon_classes": Kit.STAFF,
+		"inventory": INVENTORY_UPGRADE,
+		"id": "spell_cast", "name": "Spell Cast", "family": FAMILY_ABILITY,
+		"tags": ["staff"], "rarity": RARITY_COMMON, "max_stacks": 10,
+		"description": "Spell casting speed increased by 7% per stack. Shortens wind-up and recovery, not projectile travel.",
+		"stats": {"spell_cast_mult": 0.07}, "flags": {},
+	},
+	{
 		"weapon_classes": Kit.MELEE,
 		"inventory": INVENTORY_UPGRADE,
 		"id": "guardians_instinct", "name": "Guardian's Instinct",
@@ -1350,6 +1351,22 @@ const MODS := [
 	{
 		"weapon_classes": Kit.ALL,
 		"inventory": INVENTORY_UPGRADE,
+		"id": "heal_on_kill", "name": "Heal on Kill", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": 8,
+		"description": "Restore 2 HP per kill per stack, up to maximum health.",
+		"stats": {"flat_heal_on_kill": 2.0}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
+		"id": "heal_on_hit", "name": "Heal on Hit", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": 8,
+		"description": "Restore 1 HP per damaging hit per stack, up to maximum health. No cooldown.",
+		"stats": {"flat_heal_on_hit": 1.0}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
 		"id": "vitality", "name": "Vitality", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": 8,
 		"description": "+10 max HP. A quarter of the pool of a body that has " +
@@ -1427,6 +1444,16 @@ const MODS := [
 		"description": "+12% crit chance; a crit deals 2.0x and rolls its procs " +
 "twice.",
 		"stats": {"crit_chance": 0.12}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL,
+		"requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
+		"id": "lucky_charm", "name": "Lucky Charm", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": 10,
+		"description": "+5 percentage points of critical hit chance per stack. " +
+"Adds to other critical chance bonuses, up to the overall 85% cap.",
+		"stats": {"crit_chance": 0.05}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.ALL,

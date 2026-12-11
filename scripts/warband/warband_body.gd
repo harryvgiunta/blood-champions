@@ -53,6 +53,8 @@ const TrinketStats = preload("res://scripts/trinket_stats.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
 const SeveredHead = preload("res://scripts/severed_head.gd")
+const HostileStatus = preload("res://scripts/warband/hostile_status.gd")
+const EmberEdge = preload("res://scripts/ember_edge.gd")
 const MAX_HEALTH := 100.0
 const WALK_SPEED := 5.5
 ## Packed focus silhouettes in the `gear` snapshot field: three bits, so the
@@ -69,6 +71,8 @@ var appearance: Dictionary = {}
 var rig
 var combat
 var ability
+var afflictions := HostileStatus.new()
+var ember_edge := EmberEdge.new()
 var roll
 var dodge
 var slide
@@ -100,6 +104,7 @@ var roguelite = null:
 	set(value):
 		if value != roguelite:
 			if is_instance_valid(ability): ability.cancel()
+			if is_instance_valid(rig): ember_edge.clear(self)
 			roguelite = value
 			_reset_flight()
 ## True once a run's Speed kit has been written into this body's roll, step and
@@ -356,6 +361,7 @@ func _ready() -> void:
 	# A wire kit (or a mid-match paperdoll change) lands on the rig; the body
 	# follows it into its maxima and its stagger resistance.
 	rig.loadout_changed.connect(_sync_trinket_limits)
+	rig.loadout_changed.connect(_clear_ember_edge)
 	roll = DodgeRoll.new()
 	add_child(roll)
 	dodge = DodgeStep.new()
@@ -459,6 +465,7 @@ func revive() -> void:
 	ward_seconds = 0.0
 	_ward_lives.fill(0.0)
 	rig.set_ward(false)
+	_clear_ember_edge()
 	_exhausted = false
 	ability.reset()
 	consume_kind = ""
@@ -496,6 +503,7 @@ func revive() -> void:
 
 ## Restore roster state after configure(), without replaying a fall, wound or death.
 func restore_vitals(record: Dictionary) -> void:
+	clear_hostile_status()
 	max_health = float(record.max_health)
 	health = float(record.health)
 	health_state = int(record.state) as WarbandContracts.HealthState
@@ -601,6 +609,7 @@ func enter_downed(source_id: int = -1) -> void:
 	run_requested = false
 	jump_requested = false
 	ability.reset()
+	_clear_ember_edge()
 	roll.reset()
 	dodge.reset()
 	slide.reset()
@@ -702,6 +711,7 @@ func _die(source_id: int, severed := Vector3.ZERO, damage := 0.0) -> void:
 	_regen_elapsed = 0.0
 	health_state = WarbandContracts.HealthState.DEAD
 	combat.stop()
+	_clear_ember_edge()
 	reset_stance()
 	roll.reset()
 	_store_body_collision()
@@ -922,7 +932,7 @@ func receive_melee(amount: float, source_id: int, attacker_position: Vector3, he
 		# The pool is the whole price, and `_resolve_motion` is what takes the arm
 		# down when it runs dry. A shield is now the same rule as a blade - it
 		# simply costs less.
-		if rig.weapon != "dual":
+		if rig.weapon != "dual" or combat.blocking:
 			_pay_guard(global_position - attacker_position)
 		if outcome == Combat.DEFENSE_BLOCK and rig.shield_equipped:
 			_on_shield_block()
@@ -951,6 +961,15 @@ func stagger(seconds: float) -> void:
 	dodge.reset()
 	velocity.x = 0.0
 	velocity.z = 0.0
+
+func apply_hostile_status(id: String, seconds: float, magnitude: float, source_id: int) -> void:
+	afflictions.apply(self, id, seconds, magnitude, source_id)
+
+func clear_hostile_status() -> void:
+	if afflictions.petrify_left > 0.0 and is_instance_valid(combat):
+		combat.stagger_time = 0.0
+		if is_instance_valid(rig): rig.set_hit_react(0.0)
+	afflictions.clear()
 
 ## Host-authoritative blink used by the dagger backstab. The body appears at
 ## `point` facing `yaw` on the same simulation tick; the interpolation buffer
@@ -1089,6 +1108,7 @@ func leave_cover() -> void:
 	rig.set_cover(false,cover.normal,cover.crouch_amount,false,Vector3.ZERO)
 
 func reset_stance() -> void:
+	clear_hostile_status()
 	consume_kind = ""
 	_consume_elapsed = 0.0
 	_heal_remaining = 0.0
@@ -1150,7 +1170,8 @@ func apply_trinkets(kit: Dictionary) -> void:
 ## the attacker exists in the same call as the victim. The necklace's attack-side
 ## procs (`Trigger.HIT`) roll from here and nowhere else.
 func note_attack_landed(target: Node3D, hand: String,
-		landed: float, crit: bool, event: int) -> void:
+		landed: float, crit: bool, event: int, at: Vector3 = Vector3.INF,
+		contact_bonus: float = 0.0) -> void:
 	# Only the body that owns its own simulation deals damage at all, so only it
 	# may roll an attack-side proc: a replica rolling its own die would lay a
 	# second poison on a body the host already poisoned.
@@ -1158,9 +1179,22 @@ func note_attack_landed(target: Node3D, hand: String,
 		return
 	if target == null or not is_instance_valid(target):
 		return
+	# The resolver sampled the fire before this hit's activation/refresh roll.
+	ember_edge.splash(self, target, hand, landed, event, at, contact_bonus)
+	ember_edge.on_hit(self, hand, landed, event)
+	if target.has_method("receive_training_hit"):
+		return
 	# The arena's on-melee-hit chain: the same landed blow, a second consumer.
 	if roguelite != null:
 		roguelite.melee_hit(target, hand, landed, crit, event)
+
+
+func _clear_ember_edge() -> void:
+	ember_edge.clear(self)
+
+
+func melee_contact_bonus(hand: String, event: int) -> float:
+	return ember_edge.contact_damage(self, hand, event)
 
 
 ## The arena's reading of one committed cut: the damage the mods make of it, and
@@ -1346,8 +1380,9 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 		amount = float(answer.get("damage", amount))
 	# A lethal save and an absorb move the *incoming* figure before the armour
 	# channel sees it, which is the only place a modifier can stop a blow.
-	var applied: float = amount * Hitbox.damage_multiplier(headshot) \
-		* (1.0 - rig.damage_reduction(headshot))
+	var protection: float = maxf(0.0, rig.damage_reduction(headshot)
+		- rig.armor_reduction(headshot) * afflictions.corrosion)
+	var applied: float = amount * Hitbox.damage_multiplier(headshot) * (1.0 - protection)
 	applied = _absorb_with_ward(applied)
 	# Ghost of the Warband: the contract's single 10% overkill authority decides
 	# whether this hit leaves the body standing, drops it DOWNED or kills it.
@@ -1521,6 +1556,7 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		return
 	if not alive:
 		return
+	afflictions.advance(self, delta)
 	if downed:
 		# Ghost of the Warband: a downed body keeps its ground and its collision
 		# but has no intent - nothing here advances a swing, an ability or a
@@ -1556,6 +1592,7 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 	_flush_block_request(delta)
 	input_age += delta
 	if authoritative:
+		ember_edge.advance(self, delta)
 		# Every authoritative body consumes its queued intent, including the
 		# host's own fighter (which queues one local frame per tick with no
 		# sequence number). `frame_driven` only decides whether a tick with an
@@ -2062,7 +2099,7 @@ func _predict_body(delta: float, actors: Array) -> void:
 ## timing all belong to the authority, so the body is rendered from its replicated
 ## state until it detaches.
 func prediction_active() -> bool:
-	return predicting and alive and not downed and not cover.active
+	return predicting and alive and not downed and not cover.active and afflictions.petrify_left <= 0.0
 
 ## Compare the same numbered end pose on both machines. Keep the local travel
 ## since then: it already went through collision on its own physics ticks.
@@ -2236,7 +2273,7 @@ func _weapon_index() -> int:
 const BODY_WIRE_KEYS := ["slot", "peer", "position", "velocity", "health", "maxh",
 	"ward", "alive", "weapon_index", "armor", "weapon", "gear", "weapon_blood",
 	"stamina", "ability", "animation", "progress", "movement", "aim", "grounded",
-	"cover", "air", "wi", "ack", "sever", "hit"]
+	"cover", "air", "wi", "ack", "sever", "hit", "afflictions", "ember"]
 
 func pack_body_snapshot() -> Array:
 	var flight: Variant = null
@@ -2255,7 +2292,7 @@ func pack_body_snapshot() -> Array:
 		combat.aim_point, is_on_floor(), cover.pack_snapshot(), flight,
 		_ward_style if ward_seconds > 0.0 and _ward_style != 0 else null, ack,
 		Vector4(_sever.x, _sever.y, _sever.z, 1.0) if not alive and _sever != Vector3.ZERO else null,
-		_hit_serial]
+		_hit_serial, afflictions.packet(), ember_edge.left if ember_edge.left > 0.0 else null]
 
 static func unpack_body_snapshot(packed: Array) -> Dictionary:
 	if packed.size() != BODY_WIRE_KEYS.size():
@@ -2288,6 +2325,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	var was_downed := downed
 	alive = state.alive
 	downed = alive and health <= 0.0
+	afflictions.receive(state.get("afflictions"))
 	var word := int(state.get("air", 0))
 	if predicting and state.has("air"):
 		if _flight_epoch != (word >> 8):
@@ -2402,6 +2440,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	if not rig.local_locomotion:
 		rig.receive_locomotion(velocity,bool(state.grounded) and Archer.animation_roll(state.animation) < 0)
 	rig.apply_animation_state(state.animation)
+	ember_edge.receive(self, float(state.get("ember", 0.0)))
 	if not authoritative and alive and not downed:
 		AbilitySignatures.observe_pose(get_parent() as Node3D, rig, tick, ability)
 	combat.attack_progress = state.progress
@@ -2411,12 +2450,12 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	# Guard timing stays host-authoritative; a replica HUD shows GUARDING rather
 	# than inventing a parry window from snapshot arrival time.
 	combat.block_time = 0.0
-	if prediction_active():
+	if predicting:
 		# The owning peer never advances the combat clock, so the only movement
 		# gate it cannot derive locally — a stagger — is read off the pose it
 		# was handed. STAGGER carries the remaining reaction in its time field,
 		# and apply_animation_state() has already turned it into _hit_react.
-		combat.stagger_time = rig._hit_react
+		combat.stagger_time = maxf(rig._hit_react, afflictions.petrify_left)
 	if not authoritative:
 		HitFeedback.observe(self, int(state.get("hit", _hit_serial)), not had_pose or replaced, rig)
 	if not alive:

@@ -122,7 +122,7 @@ var safe_center := Vector3.ZERO
 var safe_radius := 0.0
 var _sanctuaries := PackedVector3Array()
 
-var _speed := 3.25
+var _speed := 4.225
 var _accel := 10.0
 var _bite_seconds := 0.66
 var _stroke_seconds := 0.8
@@ -218,7 +218,7 @@ func configure(spec: Dictionary, life: float, rate: float, damage_scale: float) 
 	if matriarch:
 		max_health *= 4.0
 	health = max_health
-	_speed = (5.25 if fast else 3.25) * pace
+	_speed = (6.825 if fast else 4.225) * pace
 	_accel = (17.0 if fast else 10.0) * pace
 	if matriarch:
 		_speed *= 1.14

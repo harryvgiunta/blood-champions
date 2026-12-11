@@ -250,6 +250,11 @@ func _inspect(data: Dictionary) -> void:
 	action_buttons.take_all.visible = action_buttons.take.visible
 	_detail.actions.visible = action_buttons.equip.visible or action_buttons.equip_off.visible or action_buttons.unequip.visible or action_buttons.drop.visible or action_buttons.take.visible
 
+func _drop_tile(data: Dictionary) -> void:
+	if not data.get("can_drop", false): return
+	_inspect(data)
+	_perform("drop")
+
 func _perform(verb: String) -> void:
 	if _selected.is_empty() or not action_buttons[verb].is_visible_in_tree(): return
 	if verb == "take":
@@ -398,8 +403,15 @@ func _build() -> void:
 	_status.add_theme_color_override("font_color", Ink.SECONDARY)
 	_status.hide()
 	_column.add_child(_status)
+	var hint := Label.new()
+	hint.text = "Right-click an owned item to drop it."
+	hint.add_theme_font_size_override("font_size", 13)
+	hint.add_theme_color_override("font_color", Ink.SECONDARY)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_column.add_child(hint)
 	_shelves.inspected.connect(_inspect)
 	_shelves.inspect_controls_requested.connect(_detail.focus_controls)
+	_shelves.drop_requested.connect(_drop_tile)
 	_shell.resized.connect(_fit_contents)
 	_fit_contents()
 

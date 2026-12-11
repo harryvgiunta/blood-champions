@@ -163,7 +163,11 @@ func island() -> void:
 			if rank != "normal" and not mob is Blood and spec.kind != "flying":
 				check(d.practice.elite_rites._members[mob].faction == spec.school, "Off-biome school " + row.id)
 			mob.take_damage(1.0e7, actor.slot)
-			check(d.admin_spawned_count() == 0 and not world.guards.has(mob), "Only the practice terminal was consumed")
+			if spec.get("egg_sac", false):
+				check(d.admin_spawned_count() >= 20 and d.admin_spawned_count() <= 50 and not world.guards.has(mob),
+					"A practice sac releases its whole registered brood without a run reward")
+			else:
+				check(d.admin_spawned_count() == 0 and not world.guards.has(mob), "Only the practice terminal was consumed")
 			d.admin_clear_spawned()
 			await process_frame
 	check(d.total_kills == killed and d.gold() == golden and d.keys_earned == keys and d._mob_serial == serial \

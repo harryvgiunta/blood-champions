@@ -1,8 +1,8 @@
 extends SceneTree
 ## Godot --headless --path . --script res://tools/bake_arenas.gd
 ## Recast sees the same exported floor, rim and cover used for static collision.
-## One mesh per shape is shared by Forest and Cave; roofs are above actor height.
-const IDS := ["open_bowl", "ring", "twin_islands", "terraces", "crossroads"]
+## Cave variants have their own compact floors and collision-backed tunnels.
+const Layout = preload("res://scripts/roguelite/arena_layout.gd")
 const DIR := "res://assets/world/arenas/"
 
 
@@ -11,7 +11,11 @@ func _initialize() -> void:
 
 
 func _bake() -> void:
-	for id: String in IDS:
+	var ids: Array[String] = []
+	for biome: String in ["wilderness", "caves"]:
+		for variation in Layout.IDS.size():
+			ids.append(Layout.asset_id(biome, variation))
+	for id: String in ids:
 		var packed := load(DIR + id + ".glb") as PackedScene
 		if packed == null:
 			push_error("Missing Blender layout: " + id)
@@ -21,8 +25,21 @@ func _bake() -> void:
 		root.add_child(model)
 		var source := NavigationMeshSourceGeometryData3D.new()
 		for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
-			if not str(mesh.name).begins_with("Roof"):
-				source.add_faces(mesh.mesh.get_faces(), model.global_transform.affine_inverse() * mesh.global_transform)
+			if str(mesh.name).begins_with("Roof"):
+				continue
+			var faces := mesh.mesh.get_faces()
+			if str(mesh.name).begins_with("Tunnel"):
+				# The passage is walkable, not its sealed exterior. Keep the
+				# underside for headroom and sides for capsule erosion in Recast.
+				var shell := PackedVector3Array()
+				for i in range(0, faces.size(), 3):
+					var normal := (faces[i + 2] - faces[i]).cross(faces[i + 1] - faces[i]).normalized()
+					if normal.y > 0.5: continue
+					shell.append(faces[i])
+					shell.append(faces[i + 1])
+					shell.append(faces[i + 2])
+				faces = shell
+			source.add_faces(faces, model.global_transform.affine_inverse() * mesh.global_transform)
 		var nav := NavigationMesh.new()
 		nav.cell_size = 0.25
 		nav.cell_height = 0.125

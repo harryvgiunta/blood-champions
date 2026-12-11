@@ -19,6 +19,12 @@ def build():
         arena.wall(loop, f"BoundaryIslandCliff{i}", width=0.8)
     for i, (x, y) in enumerate(((-30, 13), (31, -13), (-30, -16))):
         arena.rock(f"CoverIslandOutcrop{i}", (x, y, -0.15), 1.5, 3.4 + i * 0.4)
+    # Keep the three causeways and their mouths open; these pockets occupy
+    # island ground between crossings, outside the right-island reward disc.
+    pockets = [(-22, 8, 1.8, 3.7), (-12, -8, 1.5, 3.1),
+               (31, 7, 1.4, 3.4)]
+    for i, (x, y, radius, height) in enumerate(pockets):
+        arena.rock(f"CoverIslandPocket{i}", (x, y, -0.18), radius, height)
     for name, point in {"Entry": (-20, -14, 0), "Reward": (20, 0, 0),
                         "Gate0": (13, 17, 0), "Gate1": (20, 17, 0),
                         "Gate2": (27, 17, 0), "Safe": (-20, 0, 0)}.items():
@@ -46,7 +52,8 @@ def build():
                   "vault_radius_m": vault_radius, "vault_y_scale": vault_y_scale,
                   "enclosure_floor_min_clearance_m": enclosure_margin,
                   "enclosure_floor_vertices_checked": len(floor.vertices),
-                  "entry_clear_line_m": 14})
+                  "entry_clear_line_m": 14,
+                  "cover_layout": "island outcrops and inter-causeway pockets; crossings remain open"})
 
 
 if __name__ == "__main__":

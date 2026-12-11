@@ -45,7 +45,7 @@ const SparringBody = preload("res://scripts/warband/warband_body.gd")
 ## its own hand from the surface its gate promised, out of the rows it has left.
 const BODY_HANDS := [
 	{"tags": ["bow", "ranged", "any"], "taken": []},
-	{"tags": ["staff", "any"], "taken": []},
+	{"tags": ["staff", "two_hand", "melee", "projectile", "any"], "taken": []},
 	{"tags": ["sword", "melee", "any"], "taken": []},
 	{"tags": ["dagger", "melee", "any"], "taken": []},
 	{"tags": ["shield", "melee", "any"], "taken": []},
@@ -215,7 +215,7 @@ func _check_armory() -> void:
 func _check_arsenal_in_hand() -> void:
 	var player_id := int(game.controller.player_of(body))
 	for weapon_id in ["xbow_auto", "javelin_iron", "dagger_throwing", "axe_makeshift",
-			"hatchet_makeshift", "bow_twig"]:
+			"hatchet_makeshift", "bow_short"]:
 		check(run._dress_weapon(body, player_id, weapon_id), "the rig takes %s" % weapon_id)
 	check(str(body.rig.weapon) != "none", "the rig is holding something")
 	check(Weapons.get_weapon("javelin_iron").get("archetype") == "javelin",
@@ -231,14 +231,14 @@ func _check_engine() -> void:
 	check(absf(engine.attack_scale() - (1.0 + 0.18 * 5.0 - 0.1)) < 0.0001,
 		"rates stack linearly (+18% x5, -10% heavy)")
 	check(absf(engine.damage_multiplier() - (1.0 + 0.35)) < 0.0001, "damage stacks linearly")
-	var plan: Dictionary = engine.on_weapon_fire(Weapons.get_weapon("bow_twig"),
+	var plan: Dictionary = engine.on_weapon_fire(Weapons.get_weapon("bow_short"),
 		Vector3.ZERO, Vector3.FORWARD)
 	check(int(plan.get("shots", 0)) >= 3, "a split shot fires the fan")
 	# Broadhead's point has to leave the pool, not just sit in it: a flat row is
 	# added to each shaft's number, and it is a point rather than a share.
 	var flat = ProcEngineScript.new(78, 1)
 	flat.add_mod("broadhead", 3)
-	var flat_plan: Dictionary = flat.on_weapon_fire(Weapons.get_weapon("bow_twig"),
+	var flat_plan: Dictionary = flat.on_weapon_fire(Weapons.get_weapon("bow_short"),
 		Vector3.ZERO, Vector3.FORWARD)
 	check(is_equal_approx(float(flat_plan.get("damage_add", 0.0)), 3.0),
 		"three Broadhead stacks carry three points into the shot plan")
@@ -555,7 +555,7 @@ func _check_ladder() -> void:
 		"the elite trial raises a promise one rung and no further")
 	check(Mods.payout_count(Mods.RARITY_COMMON) == 1
 		and Mods.payout_count(Mods.RARITY_LEGENDARY) == 3,
-		"a key or gear chest pays one a tier, three on a legendary")
+		"a Key chest pays one per tier, three on a legendary")
 	# The set floor a legendary Gear chest welds on is a set this island never
 	# rolls: floor_add is the whole of that promise.
 	var floor_rng := RandomNumberGenerator.new()
@@ -572,10 +572,8 @@ func _check_ladder() -> void:
 		"the stall prices a common at 67 and a legendary at 137 on level 9")
 
 
-## The Speed chest: the body's own travel. It reads the three movement state
-## machines' keys, so the shelf is checked against that list in both directions -
-## no card on it writes a key the roll, the step or the slide never ask for, and
-## every key they do ask for is answered by the engine the card is priced against.
+## Speed rewards cover movement and spell casting. Every shelf key has a live
+## engine value, and every offered row improves one of those speeds.
 func _check_speed_shelf() -> void:
 	check(Mods.CARD_SURFACES.has(Mods.CHEST_SPEED),
 		"speed owns a shelf of cards")
@@ -584,14 +582,14 @@ func _check_speed_shelf() -> void:
 	check(Mods.surface_label(Mods.CHEST_SPEED) == "SPEED",
 		"the gate's label names it (%s)" % Mods.surface_label(Mods.CHEST_SPEED))
 	var keys: Array = Mods.CHEST_KEYS.get(Mods.CHEST_SPEED, [])
-	check(keys.size() >= 4, "the surface reads the body's travel (%d keys)" % keys.size())
+	check(keys.size() >= 4, "the surface reads movement and casting speed (%d keys)" % keys.size())
 	var engine = ProcEngineScript.new(4242, 1)
 	var answers := engine.stats()
 	var silent: Array[String] = []
 	for key in keys:
 		if not answers.has(str(key)):
 			silent.append(str(key))
-	check(silent.is_empty(), "the engine answers every movement key (%s)" % str(silent))
+	check(silent.is_empty(), "the engine answers every speed key (%s)" % str(silent))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5150
 	for tier in [Mods.RARITY_COMMON, Mods.RARITY_EPIC, Mods.RARITY_LEGENDARY]:
@@ -603,7 +601,7 @@ func _check_speed_shelf() -> void:
 			for key in (Mods.get_mod(str(id)).get("stats", {}) as Dictionary):
 				if not keys.has(str(key)):
 					off += 1
-		check(off == 0, "every %s speed row writes a movement key (%d off)" % [tier, off])
+		check(off == 0, "every %s speed row writes a speed key (%d off)" % [tier, off])
 		var dealt: Array = Mods.deal(rng, Mods.promise(Mods.CHEST_SPEED, tier), 3)
 		var wrong := 0
 		for id in dealt:
@@ -1018,7 +1016,7 @@ func _check_run() -> void:
 	var player = run.players.get(1)
 	check(player != null and is_instance_valid(player), "the runtime is bound to peer 1")
 	check(player.weapon_id == "xbow_heavy", "the run carries exactly the weapon held at the portal")
-	check(int(body.rig.bow_index) == 4, "the heavy crossbow is in the rig's hand")
+	check(int(body.rig.bow_index) == int(State.ITEMS.xbow_heavy.index), "the heavy crossbow is in the rig's hand")
 	game.paperdoll.open(player.player_id)
 	check(game.paperdoll.slot_rows.main.item_id == player.weapon_id and game.paperdoll.slot_rows.off.item_id == "",
 		"the inventory matches the equipped two-handed crossbow")
@@ -1102,8 +1100,8 @@ func _check_run_kit() -> void:
 	game.paperdoll.close()
 
 
-## Exercise a real staff primary against a damageable receiver. The physical
-## weapon attack is replaced, not followed by a second contact check.
+## Exercise the staff's explicit ranged cast against a damageable receiver.
+## Its spell channel stays separate from the staff's physical swings.
 func _check_ability_in_hand() -> void:
 	var runner = run.players[1]
 	var previous := str(runner.weapon_id)
@@ -1128,7 +1126,7 @@ func _check_ability_in_hand() -> void:
 	var before: float = body.stamina
 	var old_missiles: Array = game.abilities.missiles()
 	var cast := bool(body.combat.begin_staff())
-	check(cast, "the staff accepts a basic attack")
+	check(cast, "the staff accepts an explicit ranged cast")
 	if cast:
 		check(body.rig.is_ability() and body.rig.current_clip() == "performance/fireball",
 			"the press commits the real Fireball pose")
@@ -1286,7 +1284,7 @@ func _check_waves() -> void:
 	var waves_before := _wave_count()
 	var swing: Dictionary = player.melee_swing(Vector3.FORWARD)
 	check(swing.has("crit"), "a swing answers its crit")
-	check(_wave_count() > waves_before, "a melee swing throws its crescent")
+	check(_wave_count() == waves_before, "Crescent Wave stays inactive until a landed hit activates it")
 	run.admin_give_weapon(player.peer_id, "xbow_heavy")
 	# A level is not clear while a body is still owed. The pit is the gate that
 	# queues its crowd, but the rule is the director's and this is the wood
@@ -1572,22 +1570,27 @@ func _check_rewards() -> void:
 		"an ability chest hands out no armour")
 	var gear_payload := {"surface": Mods.CHEST_GEAR, "tier": Mods.RARITY_LEGENDARY,
 		"payout": Mods.PAYOUT_GEAR, "style": "chest", "mult": 1}
-	var gear_chest = run._spawn_prop("chest", run.stage.rim_point(2, 6), gear_payload)
+	var gear_chest = run._stand_reward_chest(gear_payload, 1, run.stage.rim_point(2, 6))
 	check(gear_chest != null, "a Gear chest stands where the director stands it")
 	var gear_serial := int(gear_chest.get_meta("serial"))
 	var before_welds: Dictionary = opener.engine.stacks.duplicate()
 	var hand_pack = game.warband.pack_of(opener.player_id)
 	var hands_before: Dictionary = hand_pack.counts().duplicate()
 	var worn_before: Dictionary = game.warband.roster.equipped_of(opener.player_id).duplicate()
+	body.global_position = gear_chest.global_position + Vector3.BACK
+	var gear_offers: Array = run._offers_for(gear_serial, 1)
 	run._open_chest(gear_serial, body)
-	check(opener.packed_armor.size() == Mods.payout_count(Mods.RARITY_LEGENDARY),
-		"every rolled piece has its own pack entry")
-	var earned_hand := ""
-	for id in hand_pack.counts():
-		if hand_pack.count(id) > int(hands_before.get(id, 0)):
-			earned_hand = id
-	check(State.ITEMS.get(earned_hand, {}).get("slot", "") in ["main", "off"] and game.warband.roster.equipped_of(opener.player_id) == worn_before,
-		"the Gear chest also grants an actual carried hand item without fitting it")
+	check(gear_offers.size() == 3 and opener.packed_armor.is_empty() and hand_pack.counts() == hands_before,
+		"opening Gear offers three pieces without granting any of them")
+	check(run.prop_for_serial(gear_serial) == gear_chest,
+		"the Gear chest waits for its owner's selection")
+	if gear_offers.size() != 3: return
+	check(run.choose_draft(1, gear_serial, 0, str(gear_offers[0])).get("ok", false),
+		"the owner chooses one of the actual gear offers")
+	game.roguelite_hud.close_all()
+	check(opener.packed_armor.size() == 1 and hand_pack.counts() == hands_before
+		and game.warband.roster.equipped_of(opener.player_id) == worn_before,
+		"the selected armor alone enters the pack without fitting it or granting bonus hand gear")
 	var floor_rank := ArmorLoot.quality_rank(ArmorData.NONE) + Mods.tier_rank(
 		Mods.RARITY_LEGENDARY)
 	var low_pieces := 0
@@ -1600,7 +1603,7 @@ func _check_rewards() -> void:
 	check(opener.armor.is_empty() and opener.engine.stacks == before_welds,
 		"a gear chest activates neither armor nor proc stacks")
 	check(not run._props_by_serial.has(gear_serial),
-		"the Gear chest is spent on its open")
+		"the Gear chest is spent only after its choice")
 	var gear_piece: Dictionary = opener.packed_armor.values()[0]
 	print("ROGUELITE_ARMOUR %s" % ArmorLoot.status_line(gear_piece))
 	# The card is where the piece is read. A welded row that never reaches it
@@ -1619,8 +1622,6 @@ func _check_rewards() -> void:
 		check(named.has(str(Mods.name_of(str(id))).to_upper()),
 			"the card names the welded row %s: %s" % [str(id), ", ".join(drawn)])
 	card.free()
-	check(game.hud.status_line().find("GEAR CHEST") >= 0,
-		"the Gear chest's line names its own payout: %s" % game.hud.status_line())
 	var packed_before: Dictionary = opener.packed_armor.duplicate(true)
 	run._open_chest(gear_serial, body)
 	run.refresh_runner_gear(body)
@@ -1914,13 +1915,16 @@ func _check_shop_and_boss() -> void:
 		check(market_player.ability_level(str(skill_offers[0])) == held_before + 1,
 			"the market awards a rank in the skill actually selected")
 	else:
-		check(market_payout == Mods.PAYOUT_GEAR, "the market's only instant payout is Gear")
+		check(market_payout == Mods.PAYOUT_GEAR, "the remaining market reward is a Gear choice")
 		var packed_before: int = market_player.packed_armor.size()
 		run._open_chest(market_serial, body)
-		check(market_player.packed_armor.size() == packed_before + Mods.payout_count(str(market_payload.tier)),
-			"the market Gear chest packs the pieces for its advertised tier")
-		check(not run.draft_offers.has(market_serial),
-			"and holds no card to choose")
+		var gear_offers: Array = run._offers_for(market_serial, 1)
+		check(gear_offers.size() == 3 and market_player.packed_armor.size() == packed_before,
+			"the market Gear chest offers three pieces without granting on open")
+		if gear_offers.size() != 3: return
+		check(run.choose_draft(1, market_serial, 0, str(gear_offers[0])).get("ok", false)
+			and market_player.packed_armor.size() == packed_before + 1,
+			"the market packs only the chosen piece")
 	var market_gates := _gates()
 	check(run._opened.has("chest") and market_gates.size() == 3, "the spent market box reveals all three gates")
 	var all_combat := true

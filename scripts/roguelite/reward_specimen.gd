@@ -20,7 +20,9 @@ static var _patterns: Dictionary[String, PackedScene] = {}
 static func build(id: String, kind: String, tier: String) -> Node3D:
 	var colour: Color = Mods.RARITY_COLOUR.get(tier, Color("ebcf92"))
 	var form := "sealed_scroll"
-	if kind == "skill":
+	if kind == "gear":
+		form = id
+	elif kind == "skill":
 		form = _skill_form(id)
 	elif kind != "fortune":
 		form = Subject.mod_form(id)

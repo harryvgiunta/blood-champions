@@ -46,11 +46,14 @@ static func families_of(definition: Dictionary) -> Array[String]:
 	return out
 
 
-## Each accepted attack or shield block rolls once per eligible candidate.
-## Level one starts at 15%; later ranks approach 60%. Staff primaries bypass the roll.
+## Performed attacks and shield blocks use a rank-scaled chance. On-hit
+## abilities author their fixed chance; staff base casts bypass the roll.
 static func proc_chance(id: String, level: int) -> float:
-	if level <= 0 or by_id(id).is_empty() or CONSUMABLE_IDS.has(id):
+	var definition := by_id(id)
+	if level <= 0 or definition.is_empty() or CONSUMABLE_IDS.has(id):
 		return 0.0
+	if on_melee_hit(definition):
+		return float(definition.proc_chance)
 	var rank := mini(level, MAX_PROC_LEVEL)
 	return 0.60 * rank / (rank + 3.0)
 
@@ -70,6 +73,10 @@ static func type_of(definition: Dictionary) -> String:
 
 static func on_shield_block(definition: Dictionary) -> bool:
 	return TYPE_SHIELD in definition.get("families", [])
+
+
+static func on_melee_hit(definition: Dictionary) -> bool:
+	return definition.get("trigger", "") == "melee_hit"
 
 static func type_label(family: String) -> String:
 	match family:
@@ -107,7 +114,7 @@ static func requirement_label(definition: Dictionary) -> String:
 	return " or ".join(labels)
 
 
-## The original pair belongs to the family, even on rigs without a catalog item.
+## Family-wide choices also work on rigs without a catalog item.
 static func starter_options(family: String) -> Array[String]:
 	var out: Array[String] = []
 	if ALTERNATE_BY_FAMILY.has(family):
@@ -116,26 +123,24 @@ static func starter_options(family: String) -> Array[String]:
 	return out
 
 
-## The armory adds the specialty for this particular equipment profile. The
-## index is scoped to the starter family: bow 4 is a crossbow, two-hand 4 a limb.
+## Add the specialties for this particular equipment profile in catalog order.
+## The index is scoped to the starter family: bow 3 is a crossbow, two-hand 4 a limb.
 static func starter_options_for_item(item: Dictionary) -> Array[String]:
 	var family := starter_family_for_item(item)
 	var out := starter_options(family)
-	var specialty := _specialty_for(family, item)
-	if not specialty.is_empty():
-		out.append(specialty)
+	out.append_array(_specialties_for(family, item))
 	return out
 
 
-static func _specialty_for(family: String, item: Dictionary) -> String:
+static func _specialties_for(family: String, item: Dictionary) -> Array:
 	var profiles: Dictionary = _specialties.get(family, {})
-	return profiles.get(item.get("index"), "")
+	return profiles.get(item.get("index"), [])
 
 
 static func is_valid_item_starter(item: Dictionary, id: String) -> bool:
 	var family := starter_family_for_item(item)
 	return is_valid_starter_choice(family, id) \
-		or (not id.is_empty() and id == _specialty_for(family, item))
+		or id in _specialties_for(family, item)
 
 
 static func is_valid_starter_choice(family: String, id: String) -> bool:
@@ -165,6 +170,16 @@ static func catalog_ids() -> Array[String]:
 		if id.is_empty() or CONSUMABLE_IDS.has(id):
 			continue
 		out.append(id)
+	return out
+
+
+## Only these combat abilities own an authored performance and action signature.
+static func performed_ids() -> Array[String]:
+	var out: Array[String] = []
+	for definition in ABILITIES:
+		var id := str(definition.id)
+		if not CONSUMABLE_IDS.has(id) and not on_melee_hit(definition):
+			out.append(id)
 	return out
 
 
@@ -199,8 +214,8 @@ static func rig_fits_family(family: String, rig) -> bool:
 		TYPE_SHIELD:
 			return bool(rig.get("shield_equipped"))
 		TYPE_TWO_HAND:
-			return weapon in ["sword", "dual"] and not bool(rig.get("staff_active")) \
-				and bool(rig.swings_two_handed())
+			return weapon in ["sword", "dual"] and (bool(rig.get("player_hands")) \
+				if bool(rig.get("staff_active")) else bool(rig.swings_two_handed()))
 		TYPE_SWORD:
 			return (weapon == "sword" or (weapon == "dual" and rig.get("main_hand_kind") != "dagger")) \
 				and not bool(rig.get("staff_active"))
@@ -210,7 +225,12 @@ static func rig_fits_family(family: String, rig) -> bool:
 ## Ordinary tags are alternatives. A specialty also needs its actual weapon
 ## profile (including for AI that rolls directly from the whole catalog).
 static func fits_rig(definition: Dictionary, rig) -> bool:
-	if not Kit.fits(int(definition.get("weapon_classes", 0)), Kit.for_family(primary_family(rig))):
+	var primary := primary_family(rig)
+	var held := Kit.for_family(primary)
+	# Hostile staff users retain their authored spell kit, not player hybrids.
+	if primary == TYPE_STAFF and not bool(rig.get("player_hands")):
+		held = Kit.STAFF
+	if not Kit.fits(int(definition.get("weapon_classes", 0)), held):
 		return false
 	for family in definition.get("families", []):
 		if rig_fits_family(family, rig):
@@ -239,7 +259,7 @@ static func gear_fits_family(family: String, main: Dictionary, off: Dictionary) 
 		TYPE_SHIELD:
 			return (main.is_empty() or category == "1h") and str(off.get("category", "")) == "shield"
 		TYPE_TWO_HAND:
-			return is_sword and category == "2h"
+			return category == "staff" or (is_sword and category == "2h")
 		TYPE_SWORD:
 			return is_sword
 	return false
@@ -275,13 +295,14 @@ static func base_item_of(definition: Dictionary) -> String:
 const ITEM_DAMAGE := {
 	"bow_short": 30.0,
 	"bow_recurve": 38.0,
-	"bow_long": 50.0,
+	"bow_long": 60.0,
 	"xbow_heavy": 45.0,
+	"xbow_auto": 16.0,
 	"sword_short": 30.0,
 	"sword_arming": 38.0,
 	"sword_great": 50.0,
 	"axe_makeshift": 14.0,
-	"branch_heavy": 15.0,
+	"branch_heavy": 18.0,
 	"javelin_iron": 24.0,
 	"dagger_iron": 14.0,
 	"staff_fire": 50.0,
@@ -290,7 +311,7 @@ const ITEM_DAMAGE := {
 	"shield_kite": 18.0,
 	"shield_tower": 18.0,
 }
-const BOW_ITEMS := ["bow_short", "bow_recurve", "bow_long"]
+const BOW_ITEMS := ["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto"]
 const SWORD_ITEMS := ["sword_short", "sword_arming", "sword_great"]
 const STAFF_ITEMS := ["staff_fire", "staff_bone"]
 const SHIELD_ITEMS := ["shield_buckler", "shield_kite", "shield_tower"]
@@ -1078,7 +1099,7 @@ const ABILITIES := [
 	{
 		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "heron_flight", "name": "HERON FLIGHT", "item": "bow_recurve",
-		"starter_profiles": [0, 1, 2, 3],
+		"starter_profiles": [0, 1, 2],
 		"stamina_cost": 26.0, "cooldown": 0.0, "duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
 		"sound": "barrage", "animation": "Bow_Heron_Flight", "full_body_strike": true,
@@ -1092,7 +1113,7 @@ const ABILITIES := [
 	{
 		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "belfry_bolt", "name": "BELFRY BOLT", "item": "xbow_heavy",
-		"starter_profiles": [4, 5],
+		"starter_profiles": [3, 4],
 		"stamina_cost": 27.0, "cooldown": 0.0, "duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
 		"sound": "pierce", "animation": "Bow_Belfry_Bolt", "full_body_strike": true,
@@ -1206,11 +1227,21 @@ const ABILITIES := [
 			"arc_degrees": 138.0, "stagger": 0.72},
 		"cues": [{"at": 0.26, "cue": "arc"}],
 	},
+	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_STAFF],
+		"id": "ember_edge", "name": "EMBER EDGE", "item": "staff_fire",
+		"starter_profiles": [0],
+		"trigger": "melee_hit", "proc_chance": 0.5,
+		"icon": "res://assets/ui/abilities/ember_edge.png",
+		"description": "Ember Staff only. Melee hits: 50% chance to ignite both ends for 7s; success refreshes. " +
+			"While lit, hits burst for 18 fire (rank 1) in 0.7m, scaling with melee and spell damage. Right click casts Fireball.",
+		"effect": {"kind": "weapon_imbue", "seconds": 7.0, "damage": 18.0, "splash_radius": 0.7},
+	},
 ]
 
 static var _icon_cache: Dictionary = {}
 static var _by_id: Dictionary = {}
-static var _specialties: Dictionary = {} # starter family -> catalog profile index -> ability id
+static var _specialties: Dictionary = {} # starter family -> catalog profile index -> ability ids
 
 
 static func _static_init() -> void:
@@ -1221,7 +1252,9 @@ static func _static_init() -> void:
 				if not _specialties.has(family):
 					_specialties[family] = {}
 				for profile in ability.starter_profiles:
-					_specialties[family][profile] = ability.id
+					if not _specialties[family].has(profile):
+						_specialties[family][profile] = []
+					_specialties[family][profile].append(str(ability.id))
 
 
 static func by_id(id: String) -> Dictionary:
@@ -1234,8 +1267,7 @@ static func signature_id(id: String) -> String:
 	return str(by_id(id).get("signature", id))
 
 
-## A melee skill swings the equipped blade, so it can only be performed
-## standing: the crouch overlay would replace the authored clip's arms.
+## Payload classification, independent of whether the ability owns a performance.
 static func is_melee(definition: Dictionary) -> bool:
 	return (Traits.of(definition) & Traits.Trait.MELEE) != 0
 
@@ -1252,7 +1284,7 @@ static func is_spell(definition: Dictionary) -> bool:
 ## skeleton, and a committed dash would slide a folded-over body along the
 ## floor; only the casts keep the crouch layer.
 static func needs_standing(definition: Dictionary) -> bool:
-	return is_melee(definition) or float(definition.get("speed_scale", 0.0)) > 0.0
+	return not on_melee_hit(definition) and (is_melee(definition) or float(definition.get("speed_scale", 0.0)) > 0.0)
 
 
 ## A committed step travels down the crosshair instead of the body's heading.
@@ -1321,6 +1353,14 @@ static func primary_starter(rig) -> String:
 	return _rig_choice(rig, family)
 
 
+## RMB always has a base cast, even when the selected staff starter is on-hit.
+static func staff_cast(rig) -> String:
+	if primary_family(rig) != TYPE_STAFF:
+		return ""
+	var starter := primary_starter(rig)
+	return starter if is_spell(by_id(starter)) else str(STARTER_BY_FAMILY[TYPE_STAFF])
+
+
 static func _rig_choice(rig, family: String) -> String:
 	var choices: Variant = rig.get("starter_choices")
 	var choice: Variant = choices.get(family) if choices is Dictionary else null
@@ -1337,8 +1377,8 @@ static func starter_for_item(item: Dictionary, choices: Dictionary) -> String:
 	return _starter_pick(family, choices.get(family), item)
 
 
-## A catalog item has one starter family, even though a two-hander also fits
-## sword-tagged chest skills. Axes, clubs and javelins use their catalog grip.
+## A catalog item has one starter family: staff keeps its own choice even when
+## it fits two-hand skills. Axes, clubs and javelins use their catalog grip.
 static func starter_family_for_item(item: Dictionary) -> String:
 	var category := str(item.get("category", ""))
 	match str(item.get("kind", "")):
@@ -1357,7 +1397,7 @@ static func _starter_pick(family: String, choice: Variant, item: Dictionary) -> 
 	if choice is String and not choice.is_empty():
 		if is_valid_starter_choice(family, choice):
 			return choice
-		if starter_family_for_item(item) == family and choice == _specialty_for(family, item):
+		if starter_family_for_item(item) == family and choice in _specialties_for(family, item):
 			return choice
 	return STARTER_BY_FAMILY.get(family, "")
 

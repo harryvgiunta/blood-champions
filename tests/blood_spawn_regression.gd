@@ -183,13 +183,13 @@ func cadence_route(swift: bool, camera: Camera3D) -> void:
 			else:
 				cycles[i] += wrapf(pose.g - last[i], -0.5, 0.5)
 			last[i] = pose.g
-	var speed := 5.25 if swift else 3.25
+	var speed := 6.825 if swift else 4.225
 	check(chase_only, "all measured VAT samples are locomotion")
 	for i in seats.size():
 		var metres := start_z[i] - seats[i].position.z
 		var rate := 1.0 if i == 0 else 0.4
 		if i != 2:
-			check(absf(metres - 2.0 * speed) < 0.002, "retained %.2f m/s for two seconds" % speed)
+			check(absf(metres - 2.0 * speed) < 0.002, "base chase speed %.3f m/s for two seconds" % speed)
 		else:
 			check(metres > speed, "guest really traversed the lane")
 		check(absf(cycles[i] - metres * rate / 0.64) < 0.001, "%.2f m/s seat %d: %.5f cycles over %.5f m" % [speed, i, cycles[i], metres])

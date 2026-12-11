@@ -1,5 +1,6 @@
 extends RefCounted
-## Primary weapon compatibility for reward rows. A missing or unknown class never fits.
+## Weapon compatibility for reward rows. Staff gear supports melee and spells;
+## the ability or upgrade's family tags still narrow its eligible techniques.
 const MELEE := 1
 const RANGED := 2
 const STAFF := 4
@@ -11,7 +12,7 @@ static func for_family(family: String) -> int:
 	match family:
 		"sword", "dagger", "two_hand", "unarmed", "melee": return MELEE
 		"bow", "ranged": return RANGED
-		"staff": return STAFF
+		"staff": return MELEE | STAFF
 	return 0
 
 

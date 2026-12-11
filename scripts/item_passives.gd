@@ -70,6 +70,9 @@ const PASSIVES := {
 	# A greatsword is a momentum weapon: the first click loads the cut, and the
 	# second one comes round 30% quicker off the weight already moving.
 	"greatsword": {"name": "Rolling cut", "combo_speed": 0.30},
+	# A staff's second, waist-height sweep carries the first cut's momentum.
+	# Only physical diagonals read combo_speed; right-click casts do not.
+	"staff": {"name": "Rolling sweep", "combo_speed": 0.30},
 	# A one-handed sword answered in each hand: the pair is quicker than either
 	# blade alone, and the off blade turns a quarter of what reaches the body.
 	"sword": {"name": "Twin edge", "dual_speed": 0.20, "dual_block": 0.25},
@@ -158,8 +161,8 @@ static func variant_damage_scale(weapon_class: String, variant: String) -> float
 	return 1.0 + maxf(0.0, float(definition(weapon_class).get(key, 0.0)))
 
 
-## The rate this class's second click of a chain swings at: a greatsword's cut
-## off the momentum of the first is `1.3`. `1.0` for everything else.
+## The rate this class's second click of a chain swings at: a greatsword/staff
+## cut off the first one's momentum is `1.3`. `1.0` for everything else.
 static func combo_rate(weapon_class: String) -> float:
 	return clampf(1.0 + _row_value(weapon_class, "combo_speed"), 1.0, MAX_RATE)
 

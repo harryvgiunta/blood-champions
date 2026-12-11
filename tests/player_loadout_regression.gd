@@ -146,3 +146,14 @@ func migrate(campaign) -> void:
 	campaign.from_dict(shield_save)
 	var record: Dictionary = campaign.to_dict().roster.players[0]
 	check(record.equipped.off == "shield_wood" and record.practice_offhand == "shield_wood" and not record.has("practice_shield") and campaign.is_armory_issue(1, "off"), "An old practice shield becomes an offhand issue, not a spare or a legacy save field.")
+	var retired := {"version":Campaign.SAVE_VERSION, "host_player_id":1,
+		"checkpoint":old.checkpoint, "roster":{"players":[{"player_id":1, "name":"Aldous",
+			"gear_area":"trail", "equipped":{"main":"bow_twig"}, "practice_weapon":"bow_twig",
+			"pack":{"copies":{"bow_twig":[4], "bow_short":[2]}, "next_serial":{"bow_twig":5, "bow_short":3}}}]},
+		"worn_copies":{"1:main":{"item":"bow_twig", "ordinal":3}}}
+	campaign.from_dict(retired)
+	check(campaign.roster.equipped_of(1).main != "bow_twig" and campaign.practice_weapon_of(1) != "bow_twig"
+		and not campaign.pack_of(1).owns("bow_twig") and campaign.pack_of(1).has_serial("bow_short", 2),
+		"Removed Twig Bow copies, equipped claims and practice choices are discarded without affecting legal gear.")
+	check(campaign.save_state() and campaign.load_state() and not campaign.pack_of(1).owns("bow_twig")
+		and campaign.pack_of(1).has_serial("bow_short", 2), "Saving and reopening cannot restore retired gear.")

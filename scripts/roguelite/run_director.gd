@@ -54,6 +54,7 @@ const CasterScript = preload("res://scripts/warband/watcher_caster.gd")
 const DemonFireScript = preload("res://scripts/warband/demon_fire.gd")
 const DevilScript = preload("res://scripts/devil_mob.gd")
 const FlyingScript = preload("res://scripts/flying_mob.gd")
+const OcularScript = preload("res://scripts/ocular_mob.gd")
 const BloodSpawn = preload("res://scripts/roguelite/blood_spawn.gd")
 const Brood = preload("res://scripts/roguelite/blood_spawn_brood.gd")
 const FieldRelics = preload("res://scripts/roguelite/field_relics.gd")
@@ -188,6 +189,10 @@ const FACTIONS := {
 			"weight": 3, "min_level": 5},
 		{"kind": "flying", "species": "cursed_grimoire", "cost": 3.5,
 			"weight": 2, "min_level": 2},
+		{"kind": "ocular", "species": "ocular_spider", "cost": 6.0,
+			"weight": 2, "min_level": 4, "egg_sac": false, "can_elite": false},
+		{"kind": "ocular", "species": "ocular_spider", "cost": 9.0,
+			"weight": 1, "min_level": 7, "egg_sac": true, "can_elite": false},
 	],
 	"demons": [
 		{"kind": "devil", "species": "spawn", "cost": 1.0, "weight": 5},
@@ -196,6 +201,10 @@ const FACTIONS := {
 		{"kind": "devil", "species": "beast", "cost": 3.5, "weight": 2},
 		{"kind": "devil", "species": "gargoyle", "cost": 4.5, "weight": 1},
 		{"kind": "flying", "species": "screech_bat", "cost": 2.5, "weight": 3},
+		{"kind": "ocular", "species": "ocular_spider", "cost": 6.0,
+			"weight": 2, "min_level": 4, "egg_sac": false, "can_elite": false},
+		{"kind": "ocular", "species": "ocular_spider", "cost": 9.0,
+			"weight": 1, "min_level": 7, "egg_sac": true, "can_elite": false},
 	],
 	# The pit fields its own: a wave of blood clones, never a watcher. Each
 	# biome's table is its faction and nothing borrowed from another island.
@@ -435,8 +444,8 @@ var _pending_inventory: Dictionary = {} # peer -> latest absolute inventory rece
 ## Standing damage fields: a shot's own aura, a thrown void, a body's shockwave.
 ## One list, ticked at four a second, so a zone costs a dictionary and not a node.
 var _zones: Array = []
-## Open bleeds: one dictionary per body, ticked at four a second. A bleed is a
-## hit's own delayed wound, not a zone: it follows the body it opened.
+## Open bleeds and burns: one dictionary per wound, ticked at four a second.
+## Each follows the victim rather than leaving a damage zone on the ground.
 var _bleeds: Array = []
 var _proc_serial := 0
 var _proc_visuals: Dictionary = {}
@@ -895,6 +904,9 @@ func _warm_every_crowd() -> void:
 				"devil": devils.append(species)
 				"flying":
 					DevilScript.Visual.warm_native("res://assets/characters/flying/ironwood_" + species + ".glb")
+				"ocular":
+					for id in ["ocular_spider", "ocular_spiderling"]:
+						DevilScript.Visual.warm_native("res://assets/characters/ocular/ironwood_" + id + ".glb")
 		DevilScript.warm_creatures(devils)
 
 
@@ -1166,6 +1178,7 @@ func _move_party_in(field: Array, posts: Array[Vector3] = []) -> void:
 		(body as Node3D).global_position = post
 		(body as Node3D).rotation.y = yaw
 		(body as Node3D).velocity = Vector3.ZERO
+		body.clear_hostile_status()
 		if body.has_method("revive_from_downed") and _flag(body, "downed", false):
 			body.revive_from_downed(1.0)
 
@@ -1620,6 +1633,8 @@ func _draw_spec(force_elite: bool, at_level: int, biome: String,
 	var rows: Array[Dictionary] = []
 	var total := 0.0
 	for raw in pool:
+		if force_elite and not raw.get("can_elite", true):
+			continue
 		if not allow_flying and raw.kind == "flying":
 			continue
 		var row: Dictionary = (raw as Dictionary).duplicate(true)
@@ -1639,6 +1654,7 @@ func _draw_spec(force_elite: bool, at_level: int, biome: String,
 			chosen = row
 			break
 	chosen = chosen.duplicate(true)
+	if chosen.kind == "ocular": chosen["seed"] = dice.randi()
 	if force_elite:
 		chosen["elite"] = true
 		chosen["cost"] = float(chosen.get("cost", 2.0)) * 1.6
@@ -1966,7 +1982,7 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 			_blood_serial += 1
 			var label := "RogueB_%08x_%04d" % [run_seed, _blood_serial]
 			mob = _build_blood(spec, at, life, rate, enemy_damage, label, false)
-		"devil", "flying":
+		"devil", "flying", "ocular":
 			mob = _build_devil(spec, at, life, rate, enemy_damage)
 		"archer":
 			mob = _build_watcher(spec, at, life, rate, enemy_damage, true)
@@ -1991,7 +2007,7 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	_broadcast(event)
 	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
 		_mark_elite(mob, bool(spec.get("boss", false)))
-		if elite_rites != null and not mob is BloodSpawn and not mob is FlyingScript:
+		if elite_rites != null and not mob is BloodSpawn and not mob is FlyingScript and not mob is OcularScript:
 			elite_rites.register(mob, str(StageScript.biome(biome_id).faction), bool(spec.get("boss", false)), level, run_seed)
 
 
@@ -2035,6 +2051,15 @@ func _on_hatchling(spec: Dictionary, at: Vector3, mother: BloodSpawn, field: int
 		return
 	_spawn_spec(spec, at)
 
+## Every spiderling joins the counted roster before its mother leaves it.
+func _on_ocular_brood(specs: Array[Dictionary], mother, field: int) -> void:
+	if _client or not run_active or not wave_active or _boss_fell or level_cleared or shop_level \
+			or field != _floor_serial or not is_instance_valid(mother) or mother.is_queued_for_deletion() \
+			or not _mob_specs.has(mother.get_instance_id()):
+		return
+	for spec in specs:
+		_spawn_spec(spec, spec.at)
+
 
 ## Local tell/release in real combat emits one reliable, presentation-only receipt.
 func _on_fire_stage(event: Dictionary, mob: Node3D) -> void:
@@ -2067,6 +2092,7 @@ func _prefix_for(kind: String) -> String:
 	match kind:
 		"devil", "native": return "D"
 		"flying": return "F"
+		"ocular": return "O"
 		"caster": return "C"
 		"archer": return "A"
 	return "W"
@@ -2095,11 +2121,14 @@ func _birth_sweep(spec: Dictionary, label: String, at: Vector3, life: float, par
 			"archer": mob = ArcherScript.new()
 			"devil": mob = DevilScript.new()
 			"flying": mob = FlyingScript.new()
+			"ocular": mob = OcularScript.new()
 			"native": mob = Wildkin.new()
 			_: mob = WatcherScript.new()
 		if mob is Wildkin:
 			mob.configure(spec)
 			mob.host = world
+		elif mob is OcularScript:
+			mob.configure(spec)
 		else:
 			mob.mob_id = species
 		if "pool_scale" in mob:
@@ -2195,11 +2224,13 @@ func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
 	mob.player = _nearest_body(at)
 	mob.targets = _body_targets()
 	if parent == null: mob.defeated.connect(_on_enemy_defeated)
+	if parent == null and mob is OcularScript:
+		mob.brood_released.connect(_on_ocular_brood.bind(mob, _floor_serial))
 	if parent == null and world.has_method("_on_enemy_attack"):
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
 	if mob.has_method("apply_difficulty"):
 		mob.apply_difficulty(life, rate)
-	if damage_scale > 1.0 or mob is FlyingScript:
+	if damage_scale > 1.0 or mob is FlyingScript or mob is OcularScript:
 		mob.profile["damage"] = float(mob.profile.get("damage", 8.0)) * damage_scale
 	if mob is FlyingScript:
 		if bool(spec.get("boss", false)) or bool(spec.get("elite", false)):
@@ -2275,14 +2306,18 @@ func _build_replica(event: Dictionary, parent: Node3D):
 	if kind == Brood.KIND:
 		mob = _build_blood(spec, at, float(event.life), float(event.rate),
 			float(event.damage), label, true, parent)
-	elif kind in ["native", "devil", "flying"]:
-		mob = FlyingScript.new() if kind == "flying" else (Wildkin.new() if kind == "native" else DevilScript.new())
-		if kind == "native": mob.configure(spec)
+	elif kind in ["native", "devil", "flying", "ocular"]:
+		match kind:
+			"flying": mob = FlyingScript.new()
+			"ocular": mob = OcularScript.new()
+			"native": mob = Wildkin.new()
+			_: mob = DevilScript.new()
+		if kind in ["native", "ocular"]: mob.configure(spec)
 		else: mob.mob_id = str(spec.get("species", "hell_goat"))
-		if kind == "flying": mob.replica = true
+		if kind in ["flying", "ocular"]: mob.replica = true
 		_attach_mob(parent, mob, spec)
 		mob.global_position = at
-		if kind == "flying": mob.apply_difficulty(float(event.life), float(event.rate))
+		if kind in ["flying", "ocular"]: mob.apply_difficulty(float(event.life), float(event.rate))
 	elif kind == "clone":
 		mob = CloneScript.new()
 		_attach_mob(parent, mob, spec)
@@ -2423,16 +2458,18 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	for key: String in _fire_live.keys():
 		var event: Dictionary = _fire_live[key][0]
 		if event.mob == str(enemy.name):
-			event = event.duplicate()
-			event.cue = "cancel"
-			_broadcast(event)
+			if event.spell != "ocular_death":
+				event = event.duplicate()
+				event.cue = "cancel"
+				_broadcast(event)
 			_fire_live.erase(key)
 	_mob_events.erase(str(enemy.name))
 	var blood := str(spec.get("kind", "")) == Brood.KIND
+	var spiderling := str(spec.get("species", "")) == "ocular_spiderling"
 	var main_boss := boss_level and wave_active and bool(spec.get("boss", false))
 	if main_boss:
 		_boss_fell = true
-	if blood or main_boss:
+	if blood or spiderling or main_boss:
 		_broadcast({"t": "mob_dead", "name": str(enemy.name), "snapshot": enemy.snapshot(),
 			"seed": run_seed, "field": _floor_serial})
 	_mobs.erase(enemy)
@@ -2443,11 +2480,13 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	# The corpse isn't a container. Its killer's optional personal fortune
 	# roll is separate from the wave's normal income.
 	var killer = _killer_of(enemy)
-	if killer != null and not enemy.has_meta(&"admin_practice") and not (blood and enemy.state == "BURST"):
+	if killer != null and not enemy.has_meta(&"admin_practice") and not spiderling and not (blood and enemy.state == "BURST"):
 		Fortune.try_drop(self, killer, "mob_card_chance", Fortune.hunt_scale(spec), enemy.global_position)
 	var gain := ceili(maxf(1.0, float(reward)) * 2.5)
 	if blood:
 		gain = 1 if reward > 0 and enemy.state != "BURST" else 0
+	elif spiderling:
+		gain = 1 if reward > 0 else 0
 	_earn_gold(gain, killer, GoldReceipt.CASUALTY)
 	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
 		# An elite or a boss comes apart in a way a runt does not: a low ring, a
@@ -2459,7 +2498,7 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	# Bonus Chests pays on a body count, not on the level: a chest every
 	# `extra_chest_kills` kills, dropped where the body fell.
 	var rhythm := int(round(_party_stat("extra_chest_kills")))
-	if rhythm > 0 and gain > 0 and not blood:
+	if rhythm > 0 and gain > 0 and not blood and not spiderling:
 		_chest_kills += 1
 		if _chest_kills >= rhythm:
 			_chest_kills = 0
@@ -2803,6 +2842,33 @@ func _ability_offers(peer_id: int) -> Array[String]:
 	return fits.slice(0, 3)
 
 
+## Roll once when standing the chest. IDs and full pieces belong to its host
+## payload; clients submit only the displayed ID, never a replacement piece.
+func _gear_offers(peer: int, tier: String) -> Dictionary:
+	var run = players.get(peer)
+	if not is_instance_valid(run):
+		return {}
+	var slots := ArmorData.SLOTS.duplicate()
+	_fisher_yates(slots)
+	var worn := _worn_armor(run)
+	var excluded: Array = run.maxed_mods()
+	var tags: Array = run.carrier_tags()
+	var pieces: Array[Dictionary] = []
+	for index in 2:
+		pieces.append(ArmorLoot.roll(_rng, level, stage_index + 1, worn,
+			int(run.luck()), excluded, tags, Mods.tier_rank(tier), str(slots[index])))
+	var hand := ArmorLoot.roll_hand_gear(_rng)
+	var item: Dictionary = State.ITEMS[hand]
+	pieces.append({"item_id": hand, "slot": str(item.slot), "name": str(item.name),
+		"level": maxi(1, level), "mods": []})
+	var descriptors := {}
+	for piece in pieces:
+		_piece_serial += 1
+		piece["uid"] = "%d:%d" % [run_seed, _piece_serial]
+		descriptors[piece.uid] = piece
+	return descriptors
+
+
 ## One shuffle on the run's own reward generator, so two boxes stood on the same
 ## seed deal the same hands.
 func _fisher_yates(items: Array) -> void:
@@ -2944,6 +3010,11 @@ func _stand_reward_chest(box: Dictionary, owner: int, at: Vector3) -> Node3D:
 		payload["offers"] = _chest_offers(surface, tier, [owner])
 		if payout == Mods.PAYOUT_SKILLS:
 			payload["offer_kind"] = "skill"
+	elif payout == Mods.PAYOUT_GEAR:
+		var gear := _gear_offers(owner, tier)
+		payload["offer_kind"] = "gear"
+		payload["gear"] = gear
+		payload["offers"] = {owner: gear.keys()}
 	var chest := _spawn_prop("chest", at, payload)
 	var serial := int(chest.get_meta("serial"))
 	_broadcast_prop(chest, "chest", payload)
@@ -3127,7 +3198,8 @@ func _valid_chest_payload(payload: Dictionary) -> bool:
 	var tier := str(payload.get("tier", ""))
 	if Mods.CARD_SURFACES.has(surface):
 		return kind == "mod" and Mods.STANDARD_TIERS.has(tier)
-	return Mods.PAYOUT_BY_TIER.has(tier) and kind == ("skill" if payout == Mods.PAYOUT_SKILLS else "mod")
+	var expected_kind := "skill" if payout == Mods.PAYOUT_SKILLS else ("gear" if payout == Mods.PAYOUT_GEAR else "mod")
+	return Mods.PAYOUT_BY_TIER.has(tier) and kind == expected_kind
 
 
 ## A weapon or rank can change between dealing, presentation and confirmation.
@@ -3137,7 +3209,7 @@ func offers_of(payload: Dictionary, peer_id: int) -> Array:
 	if not is_instance_valid(run) or (owner > 0 and owner != peer_id) or not _valid_chest_payload(payload):
 		return []
 	var payout := str(payload.get("payout", Mods.PAYOUT_ROLL))
-	if payout not in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS]:
+	if payout not in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS, Mods.PAYOUT_GEAR]:
 		return []
 	var table: Variant = payload.get("offers", {})
 	if not table is Dictionary:
@@ -3148,6 +3220,12 @@ func offers_of(payload: Dictionary, peer_id: int) -> Array:
 
 func _legal_rewards(row: Array, run, payload: Dictionary) -> Array:
 	var legal: Array = []
+	if payload.get("offer_kind") == "gear":
+		var pieces: Dictionary = payload.get("gear", {})
+		for id in row:
+			if id is String and pieces.has(id) and not legal.has(id):
+				legal.append(id)
+		return legal
 	var skills: bool = payload.get("payout") == Mods.PAYOUT_SKILLS
 	var surface := str(payload.get("surface", ""))
 	var tier := str(payload.get("tier", ""))
@@ -3376,6 +3454,8 @@ func interact(actor) -> bool:
 				var hint := "Choose one upgrade from the promised chest."
 				if offer_kind == "skill":
 					hint = "Choose a new attack proc or level up one you own."
+				elif offer_kind == "gear":
+					hint = "Choose one piece to carry. Equip it later in Inventory."
 				chest_hud.open_draft(serial, chest_offers,
 					str(payload.get("label", "THE CHEST KEEPS ITS PROMISE")), hint,
 					offer_kind, str(payload.get("tier", "")))
@@ -3453,9 +3533,8 @@ func _open_chest(serial: int, actor) -> void:
 	var tier := str(payload.get("tier", ""))
 	var style := str(payload.get("style", "chest"))
 	var offers_table: Variant = draft_offers.get(serial, payload.get("offers", {}))
-	var has_choice := (payout == Mods.PAYOUT_CARDS
-			or payout == Mods.PAYOUT_SKILLS) and offers_table is Dictionary \
-		and not (offers_table as Dictionary).is_empty()
+	var has_choice := payout in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS, Mods.PAYOUT_GEAR] \
+		and offers_table is Dictionary and not (offers_table as Dictionary).is_empty()
 	var users: Dictionary = _users.get(serial, {})
 	if has_choice and users.has(peer):
 		_status("You have already taken your choice from this chest.", 2.0)
@@ -3499,17 +3578,9 @@ func _open_chest(serial: int, actor) -> void:
 				payout_line = "THE KEY CHEST PAYS  ·  %d key%s  ·  the rack spends them" \
 					% [keys, "" if keys == 1 else "s"]
 			Mods.PAYOUT_GEAR:
-				# Armor scales with tier. The opener also earns one hand item,
-				# independently of town practice unlocks or the currently held kit.
-				var pieces := Mods.payout_count(tier)
-				for _index in pieces:
-					landed = _roll_and_pack_armor(run, prop, excluded,
-						Mods.tier_rank(tier), peer)
-				var hand := ArmorLoot.roll_hand_gear(_rng)
-				world.warband.grant_gear(run.player_id, hand)
-				_pop_armor({"item_id": hand}, prop.global_position, run)
-				payout_line = "THE GEAR CHEST PAYS  ·  %d armor piece%s + %s" % [
-					pieces, "" if pieces == 1 else "s", str(State.ITEMS[hand].name)]
+				# Opening pays only the purse. Exactly one pre-rolled piece is
+				# packed by choose_draft, with no bonus roll or automatic equip.
+				pass
 			Mods.PAYOUT_HOARD:
 				var count := maxi(2, 1 + int(round(run.engine.stat("chest_mods"))))
 				roll = Mods.hoard(_rng, count, int(run.luck()), island, excluded,
@@ -3525,10 +3596,10 @@ func _open_chest(serial: int, actor) -> void:
 		_raise_on_first_chest(serial)
 	if not landed.is_empty():
 		_status(ArmorLoot.status_line(landed), 4.5)
-	# A key or a gear chest's own line is the last thing read: it is what it paid.
+	# A key chest's own line is the last thing read: it is what it paid.
 	if not payout_line.is_empty():
 		_status(payout_line, 4.5)
-	if payout == Mods.PAYOUT_CARDS or payout == Mods.PAYOUT_SKILLS:
+	if payout in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS, Mods.PAYOUT_GEAR]:
 		var offers := _offers_for(serial, peer)
 		if offers.is_empty():
 			_claim_use(serial, peer)
@@ -3544,6 +3615,8 @@ func _open_chest(serial: int, actor) -> void:
 				var hint := "Choose one upgrade from the promised chest."
 				if kind == "skill":
 					hint = "Choose a new attack proc or level up one you own."
+				elif kind == "gear":
+					hint = "Choose one piece to carry. Equip it later in Inventory."
 				hud.open_draft(serial, offers, title, hint, kind, tier)
 		state_changed.emit()
 		return
@@ -3659,6 +3732,8 @@ func choose_draft(peer_id: int, serial: int, index: int, expected_id: String) ->
 	if users.has(peer_id):
 		return {"ok": false, "message": "You have already taken your choice."}
 	var picked := str(offers[index])
+	if Props.payload_of(prop).get("offer_kind") == "gear":
+		return _take_gear(peer_id, serial, prop, picked)
 	if Props.payload_of(prop).get("offer_kind") == "skill":
 		if not run.can_gain_ability(picked):
 			return _refresh_refused_choice(peer_id, serial, "That ability no longer fits or is at its level cap.")
@@ -3671,6 +3746,27 @@ func choose_draft(peer_id: int, serial: int, index: int, expected_id: String) ->
 	_keep_leftovers(peer_id, prop, offers, picked)
 	_release_if_spent(serial, Props.prop_kind(prop), prop)
 	return result
+
+
+func _take_gear(peer: int, serial: int, prop: Node3D, picked: String) -> Dictionary:
+	var run = players[peer]
+	var piece: Dictionary = Props.payload_of(prop).gear[picked]
+	var accepted := false
+	if str(piece.slot) in ArmorData.SLOTS:
+		accepted = run.pack_armor(piece)
+	else:
+		accepted = bool(world.warband.grant_gear(run.player_id, str(piece.item_id)).get("ok", false))
+	if not accepted:
+		return {"ok": false, "message": "That piece could not be added to your pack.", "offers": _offers_for(serial, peer)}
+	_claim_use(serial, peer)
+	_publish_inventory(run)
+	_pop_armor(piece, prop.global_position, run)
+	_broadcast({"t": "armor_drop", "peer": peer, "piece": piece,
+		"at": prop.global_position, "field": _floor_serial, "seed": run_seed})
+	_release_if_spent(serial, "chest", prop)
+	var message := "%s  ·  Carried. Equip in Inventory." % str(piece.name)
+	_status(message, 4.0)
+	return {"ok": true, "id": picked, "message": message}
 
 
 func _can_choose(peer: int, serial: int, prop: Node3D) -> bool:
@@ -4013,6 +4109,7 @@ func _close_run() -> void:
 		if not _client:
 			world.sync_field_access(body)
 		body.bounds = float(spot.get("bounds", 31.5))
+		body.clear_hostile_status()
 		if body.combat != null:
 			body.combat.target_mask = int(spot.get("mask", 2))
 		if body.has_method("accept_network_input"):
@@ -4097,7 +4194,7 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 			factor = 0.85
 		elif index >= split_end and index < arrow_split_end:
 			factor = 0.25
-		var damage := (base * damage_scale + flat) * factor
+		var damage := (base * damage_scale + flat) * factor * float(rig.last_arrow_damage_scale)
 		var arrow := ArrowScript.new()
 		arrow.source_id = int(actor.slot)
 		arrow.shooter = actor
@@ -4432,10 +4529,8 @@ func _tick_zones(delta: float) -> void:
 	_zones = keep
 
 
-## One landed melee hit opens a bleed on the body: a quarter of the wound every
-## quarter-second for `seconds`. It follows the body, so a mob that runs does not
-## leave its blood behind, and it pays through the same `take_damage` funnel as
-## every other wound.
+## A landed hit opens a timed bleed. Its damage is already priced by the
+## proc engine; ticks use only the secondary damage funnel and cannot proc again.
 func _open_bleed(run, effect: Dictionary) -> void:
 	var target = effect.get("target")
 	if target == null or not is_instance_valid(target) or not target.has_method("take_damage"):
@@ -4450,8 +4545,6 @@ func _open_bleed(run, effect: Dictionary) -> void:
 		"clock": 0.0, "source": int(run.body.slot) if run.body != null else -1,
 		"run": run,
 	})
-	# The wound is drawn where the body stands, and it keeps dripping for as long
-	# as the clock does: one pool plus a drip emitter, never a node per tick.
 	var at: Vector3 = (target as Node3D).global_position
 	ProcFx.bleed_drip(stage, at, seconds, _proc_colour(effect, ProcFx.BLOOD))
 	_broadcast_fx("bleed", at, [], effect, {"seconds": seconds})
@@ -4466,15 +4559,19 @@ func _tick_bleeds(delta: float) -> void:
 		if target == null or not is_instance_valid(target) \
 				or not _flag(target, "alive", true):
 			continue
-		var left := float(entry.get("left", 0.0)) - delta
-		var clock := float(entry.get("clock", 0.0)) + delta
-		if clock >= 0.25:
-			clock = 0.0
+		var remaining := float(entry.get("left", 0.0))
+		var left := maxf(0.0, remaining - delta)
+		var clock := float(entry.get("clock", 0.0)) + minf(delta, remaining)
+		while clock + 0.000001 >= 0.25:
+			clock = maxf(0.0, clock - 0.25)
 			var amount := float(entry.get("per_tick", 0.0))
 			var run = entry.get("run")
 			target.take_damage(amount, int(entry.get("source", -1)), false)
-			if run != null and _flag(target, "alive", true) == false:
-				run.proc_hit(target, true, amount)
+			if not _flag(target, "alive", true):
+				if is_instance_valid(run):
+					run.proc_hit(target, true, amount)
+				left = 0.0
+				break
 		if left > 0.0:
 			entry["left"] = left
 			entry["clock"] = clock

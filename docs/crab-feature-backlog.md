@@ -343,7 +343,7 @@ ability. Award a medal at depth thresholds plus Oath points:
 | Prismatic | 70 | 12+ |
 
 The medal is a record in the armory, not a stat. A player can chase a Diamond
-with a twig bow because the weapon is the run's identity, not a power unlock.
+with a shortbow because the weapon is the run's identity, not a power unlock.
 This is the Crab mastery layer without the random Key Totem.
 
 Sources: [Difficulty](https://crabchampions.wiki.gg/wiki/Difficulty),

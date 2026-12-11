@@ -84,11 +84,12 @@ func _deal(offers: Array) -> void:
 		var exhibit := Offer.new()
 		var run = _actor.get("roguelite")
 		var rank := 1
-		if is_instance_valid(run):
+		if _kind != "gear" and is_instance_valid(run):
 			rank += int(run.ability_level(str(id))) if _kind == "skill" else int(run.engine.stacks_of(str(id)))
 		var rig = _actor.get("rig")
-		var staff_starter := is_instance_valid(rig) and bool(rig.staff_active) and str(id) == preload("res://scripts/ability_rules.gd").primary_starter(rig)
-		exhibit.build(str(id), _kind, _tier, exhibits.size(), offers.size(), rank, staff_starter)
+		var staff_starter := _kind == "skill" and is_instance_valid(rig) and bool(rig.staff_active) and str(id) == preload("res://scripts/ability_rules.gd").primary_starter(rig)
+		var piece: Dictionary = Props.payload_of(_source).get("gear", {}).get(str(id), {}) if _kind == "gear" else {}
+		exhibit.build(str(id), _kind, _tier, exhibits.size(), offers.size(), rank, staff_starter, piece)
 		add_child(exhibit)
 		exhibits.append(exhibit)
 	_pressed_with = &""
@@ -108,9 +109,11 @@ func _revalidate() -> void:
 		var rig = _actor.get("rig")
 		var starter := preload("res://scripts/ability_rules.gd").primary_starter(rig) if is_instance_valid(rig) and bool(rig.staff_active) else ""
 		for index in offers.size():
-			var rank := 1 + (int(run.ability_level(str(offers[index]))) if _kind == "skill" else int(run.engine.stacks_of(str(offers[index]))))
+			var rank := 1
+			if _kind != "gear":
+				rank += int(run.ability_level(str(offers[index]))) if _kind == "skill" else int(run.engine.stacks_of(str(offers[index])))
 			if str(offers[index]) != exhibits[index].offer_id or rank != exhibits[index].rank \
-					or (str(offers[index]) == starter) != exhibits[index].staff_starter:
+					or (_kind == "skill" and str(offers[index]) == starter) != exhibits[index].staff_starter:
 				changed = true
 				break
 	if changed:

@@ -2,9 +2,9 @@ extends "res://scripts/warband/cage_watcher.gd"
 ## The hollow warden with a bow: the trail's hidden archers.
 ##
 ## A watcher is a club-and-shiv ambusher; this one is the same authored body, the
-## same variant table and the same sampler, with a twig bow in its hand and a
+## same variant table and the same sampler, with a shortbow in its hand and a
 ## different exchange: it never closes to blade reach. It holds a ring 8-16 m out,
-## draws the twig bow, and puts a real `arrow.gd`
+## draws the shortbow, and puts a real `arrow.gd`
 ## shaft through the air with the cinder devil's own lead and drop - the arrow is
 ## spawned through the world's projectile list, so a co-op guest draws the same
 ## flight and only the host resolves the hit. When a body closes inside 6 m it
@@ -27,7 +27,7 @@ const ArrowScript = preload("res://scripts/arrow.gd")
 const TerrainScript = preload("res://scripts/warband/terrain.gd")
 
 ## The catalog piece in the rig's bow slot.
-const BOW_ITEM := "bow_twig"
+const BOW_ITEM := "bow_short"
 
 ## The catalog ammunition the corpse gives back: the shafts a hidden archer was
 ## drawing from. The wood is where a band that ran its quiver dry re-supplies, and
@@ -63,7 +63,7 @@ const LEASH := 13.0
 ## ring, walks to a fresh spot around its post after every shot (and every time a
 ## blade closes), and answers contact by breaking to that spot rather than
 ## backstepping three metres. `elite` is set by the scene; the road's chain
-## archers are not elite - they are the wood's small bodies with a twig bow, and
+## archers are not elite - they are the wood's small bodies with a shortbow, and
 ## they hold a post like everything else in their band.
 const ELITE_HOLD_NEAR := 11.0
 const ELITE_HOLD_FAR := 24.0
@@ -112,7 +112,7 @@ var ambush_awake := false
 ## True for the lone watchman whose brain is the arena clone's: see `ELITE_*`.
 var elite := false
 ## What one shaft takes off this body's bow, before the scene's `blow_scale`: a
-## runt's twig bow looses a runt's blow, a warden's the warden's.
+## runt's shortbow looses a runt's blow, a warden's the warden's.
 var shot_damage := ARROW_DAMAGE
 
 var _retreat := 0.0

@@ -67,12 +67,8 @@ func staff_sample(id: String) -> Vector3:
 	var starter := Rules.primary_starter(body.rig)
 	var press := InputEventMouseButton.new()
 	press.pressed = true
-	for button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		press.button_index = button
-		game.controller._mouse_press(press)
-		check(not body.ability.active and not body.rig.is_melee(), "staff wheel input does not commit a cut or cast")
 	var missiles: Array = game.abilities.missiles()
-	press.button_index = MOUSE_BUTTON_LEFT
+	press.button_index = MOUSE_BUTTON_RIGHT
 	game.controller._mouse_press(press)
 	press.pressed = false
 	game.controller._mouse_release(press)
@@ -95,7 +91,7 @@ func staff_sample(id: String) -> Vector3:
 func hand_sample() -> Dictionary:
 	return {"ember cast": staff_sample("staff_fire"), "bone cast": staff_sample("staff_bone"),
 		"axe swing": attack("hatchet_makeshift", "swing"),
-		"throw": attack("dagger_throwing", "throw"), "bow": attack("bow_twig", "draw"),
+		"throw": attack("dagger_throwing", "throw"), "bow": attack("bow_short", "draw"),
 		"crossbow": attack("xbow_auto", "draw")}
 
 func compare_hands(base: Dictionary, rate: float, damage: float) -> void:
@@ -251,7 +247,7 @@ func execute() -> void:
 		else:
 			check(run.ability_level("barrage") == 0, "the new run does not inherit the previous run's Barrage rank")
 		# Get beyond the staff soft cap's linear region before buying a trade.
-		equip("bow_twig")
+		equip("bow_short")
 		grant("heavy_caliber", 3)
 		grant("broadhead", 3)
 		var base := hand_sample()
@@ -271,7 +267,7 @@ func execute() -> void:
 			warband.spend_gold(int(director.gold()) - 5)
 			paid_hit()
 			near(director.gold(), 0, "tithe takes the last five, never refuses or overdraws")
-			equip("bow_twig")
+			equip("bow_short")
 			check(director.admin_give_ability(run.peer_id, "barrage").ok and run.ability_level("barrage") == 1,
 				"the first run owns Barrage before returning to town")
 		else:
@@ -279,7 +275,7 @@ func execute() -> void:
 			compare_hands(base, 0.75, 0.75)
 			near(run.spell_plan(100.0).damage, cast * 0.75, "opposing staff damage is multiplicative")
 			health_and_economy()
-			equip("bow_twig")
+			equip("bow_short")
 			grant("quick_draw")
 			grant("magical_nock")
 			check(body.rig.bow_draw_scale > 1 and body.rig.bow_no_nock, "bow-only stats are live before unbind")

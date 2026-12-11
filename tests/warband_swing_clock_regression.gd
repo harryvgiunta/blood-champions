@@ -31,7 +31,7 @@ extends SceneTree
 ##   4. **Click rate.** Thirty clicks one physics frame apart start thirty swings.
 ##   5. **No wedge.** Three thousand frames of clicking, walking and blocking
 ##      leave the same player's hand ready for another cut.
-##   6. **The bow.** A `bow_twig` draw charges in its authored 0.7 s and the
+##   6. **The bow.** A shortbow draw follows its equipped attack-rate clock and the
 ##      release returns the rig to READY.
 
 const WORLD := "res://scenes/warband_world.tscn"
@@ -369,8 +369,8 @@ func check_far_from_origin() -> void:
 
 # --- 6. the bow -----------------------------------------------------------
 func check_bow() -> void:
-	var dressed: bool = await arm("bow_twig")
-	check(dressed, "the twig bow is worn")
+	var dressed: bool = await arm("bow_short")
+	check(dressed, "the shortbow is worn")
 	check(rig.weapon == "bow", "the rig carries the bow (%s)" % str(rig.weapon))
 	var draw: float = float(rig.charge_seconds())
 	controller.input_enabled = true
@@ -386,7 +386,7 @@ func check_bow() -> void:
 	check(float(rig.draw_amount) >= 1.0 - 0.000001, "the draw reaches full charge (%.3f)" % float(rig.draw_amount))
 	var took := seconds(frames)
 	check(frames > 0 and absf(took - draw) <= 0.06,
-		"the twig bow charges on its authored draw (%.2f s, authored %.2f s)" % [took, draw])
+		"the shortbow charges on its authored draw (%.2f s, authored %.2f s)" % [took, draw])
 	var release := InputEventMouseButton.new()
 	release.button_index = MOUSE_BUTTON_LEFT
 	release.pressed = false

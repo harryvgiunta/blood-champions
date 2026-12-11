@@ -9,6 +9,7 @@ var _field := -1
 var _seed := 0
 var _weapon := ""
 var _variant := "diagonal_right"
+var _staff_melee := false
 
 func enqueue(run, count: int) -> void:
 	if count <= 0 or not _can_run(run):
@@ -19,6 +20,7 @@ func enqueue(run, count: int) -> void:
 		_field = run.director._floor_serial
 		_seed = run.director.run_seed
 		_weapon = run.body.rig.held_main_id
+		_staff_melee = run.body.rig.staff_active and run.body.combat.staff_melee
 	pending += count
 
 func clear(run) -> void:
@@ -68,14 +70,14 @@ func advance(run, _delta: float) -> void:
 	pending -= 1
 	active = true
 	var accepted := false
-	if rig.staff_active:
+	if rig.staff_active and not _staff_melee:
 		accepted = body.combat.begin_staff()
 	elif rig.weapon == "bow":
 		accepted = body.combat.begin_draw()
 	elif rig.weapon in ["sword", "dagger", "dual"]:
 		accepted = body.combat.begin_melee("right", _variant)
 	if accepted:
-		if rig.weapon != "bow" and not rig.staff_active:
+		if rig.weapon != "bow" and (not rig.staff_active or _staff_melee):
 			_variant = "diagonal_left" if _variant == "diagonal_right" else "diagonal_right"
 	else:
 		pending += 1

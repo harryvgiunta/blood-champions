@@ -2,7 +2,9 @@ extends RefCounted
 ## Event-driven surveys at floor opening and seal rupture. Only the host
 ## queries the registered physics world; replicas consume world positions.
 
-const KINDS := ["powder_keg", "life_font", "wind_font", "guild_cache", "breach_seal"]
+const KINDS := ["powder_keg", "guild_cache", "breach_seal"]
+const WELL_KINDS := ["life_font", "wind_font"]
+const WELL_CHANCE := 0.25
 const GRID := 16
 const WALK_GAP := 3.4
 const CHAIN_REACH := 5.5
@@ -111,7 +113,7 @@ class Survey:
 
 	func layout(bonus: int) -> Array[Dictionary]:
 		sample_ground(GRID)
-		# Every kind gets its first site before any gets a second independent site.
+		# Ordinary relics keep two sites each; wells get one separate floor roll.
 		for _cycle in 2:
 			for kind: String in KINDS:
 				var at := next_site()
@@ -120,10 +122,15 @@ class Survey:
 				add(kind, at)
 				if kind == "powder_keg":
 					pair_keg(at)
+		if rng.randf() < WELL_CHANCE:
+			var kind: String = WELL_KINDS[rng.randi_range(0, WELL_KINDS.size() - 1)]
+			var at := next_site()
+			if at.is_finite():
+				add(kind, at)
 		return extend_layout(bonus)
 
-	## The ordinary deal is a stable prefix. Extra coffers/fountains don't
-	## replace a baseline post, reroll placements, or add another keg chain.
+	## Bonus relics preserve the ordinary layout and its single well roll.
+	## They never add more wells or another keg chain.
 	func extend_layout(bonus: int) -> Array[Dictionary]:
 		if bonus <= 0:
 			return rows

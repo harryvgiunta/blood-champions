@@ -2,6 +2,7 @@ extends SceneTree
 ## Real interaction/roster/rig/runner regression. Isolated campaign, purse and
 ## personal files; neither this nor `--script` may write the player's ledger.
 const Rules = preload("res://scripts/ability_rules.gd")
+const State = preload("res://scripts/player_state.gd")
 
 const QM = preload("res://scripts/warband/armory_quartermaster.gd")
 const Meta = preload("res://scripts/roguelite/roguelite_meta.gd")
@@ -95,8 +96,36 @@ func run() -> void:
 	var fresh: Dictionary = band.to_dict()
 	press("staff_fire")
 	check(main_hand() == "staff_fire" and body.rig.staff_active, "the staff replaces the starting weapon")
+	learn("staff_fire", "ember_edge")
+	check(Rules.staff_cast(body.rig) == "fireball" and ledger.keys == 0,
+		"the free Ember lesson keeps Fireball as the right-click base cast")
+	check(not band.choose_starter(player_id, "sword_arming", "ember_edge").ok,
+		"a different weapon cannot select the staff's on-hit lesson")
+	press("staff_bone")
+	check(Rules.starter_options_for_item(State.ITEMS.staff_bone) == ["fireball", "splinter_bolt", "orrery_seed"],
+		"Bone Staff keeps its original starter lessons without Ember Edge")
+	check(not band.choose_starter(player_id, "staff_bone", "ember_edge").ok,
+		"the authority rejects Ember Edge while holding the Bone Staff")
+	check(not world.town.armory.starter_rows(body).any(func(row): return row.ability == "ember_edge"),
+		"Bone Staff's actual Starter Rites do not offer Ember Edge")
+	learn("staff_bone", "splinter_bolt")
+	check(Rules.staff_cast(body.rig) == "splinter_bolt", "Bone Staff retains its chosen spell starter")
+	var cleaned: Dictionary = band.roster.sanitise_starter_picks({"staff_fire": "ember_edge", "staff_bone": "ember_edge"})
+	check(cleaned == {"staff_fire": "ember_edge"}, "old invalid Bone Staff selections are removed without losing the Ember Staff lesson")
 	press("bow_long")
 	check(main_hand() == "bow_long" and body.rig.weapon == "bow", "the bow replaces the staff")
+	press("staff_fire")
+	check(Rules.primary_starter(body.rig) == "ember_edge", "switching weapons preserves the chosen staff lesson")
+	band.save_state()
+	band.from_dict(fresh)
+	check(band.load_state() and band.roster.starter_picks_of(player_id).get("staff_fire") == "ember_edge",
+		"campaign persistence retains the exact Ember starter choice")
+	check(band.roster.starter_picks_of(player_id).get("staff_bone") == "splinter_bolt",
+		"saving the Ember Staff choice preserves the Bone Staff's independent lesson")
+	press("staff_fire")
+	check(Rules.primary_starter(body.rig) == "ember_edge" and Rules.staff_cast(body.rig) == "fireball",
+		"equipping the restored staff retains both the on-hit starter and its base cast")
+	press("bow_long")
 	world.town.armory.prepare_room()
 	point("shield_buckler")
 	var keys_at_bow: int = ledger.keys

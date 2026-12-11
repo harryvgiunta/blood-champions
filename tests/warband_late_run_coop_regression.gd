@@ -62,10 +62,19 @@ func _start_before_join() -> void:
 	director.admin_kill_all()
 	director.tick(0.2)
 	var player = director.players[1]
-	var box = director._spawn_prop("chest", player.body.global_position + Vector3.BACK,
-		{"surface": Mods.CHEST_GEAR, "tier": Mods.RARITY_EPIC, "payout": Mods.PAYOUT_GEAR, "owner": 1})
-	director._open_chest(int(box.get_meta("serial")), player.body)
-	check(player.packed_armor.size() == 2 and player.armor.is_empty(), "Host chest stores both rolled pieces without wearing either")
+	for pick in [0, 0, 2]:
+		var box = director._stand_reward_chest(Mods.promise(Mods.CHEST_GEAR, Mods.RARITY_EPIC),
+			1, player.body.global_position + Vector3.BACK)
+		var serial := int(box.get_meta("serial"))
+		var offers: Array = director._offers_for(serial, 1)
+		var before := int(player.packed_armor.size())
+		director._open_chest(serial, player.body)
+		check(offers.size() == 3 and player.packed_armor.size() == before,
+			"Host Gear chest opens three choices without granting armor")
+		if offers.size() != 3: return
+		check(director.choose_draft(1, serial, pick, str(offers[pick])).ok, "Host claims only the selected gear")
+		world.roguelite_hud.close_all()
+	check(player.packed_armor.size() == 2 and player.armor.is_empty(), "Host carries its two selected armor pieces without wearing either")
 	if not player.packed_armor.is_empty():
 		var uid := str(player.packed_armor.keys()[0])
 		var slot := str(player.packed_armor[uid].slot)

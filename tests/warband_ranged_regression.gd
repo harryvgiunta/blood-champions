@@ -147,8 +147,8 @@ func build_range() -> void:
 	target.global_position = Vector3(0.0, PLATE_Y + 0.3, -RANGE)
 
 	# The bow, worn through the same roster path every gear change uses.
-	warband.grant_gear(player_id, "bow_twig")
-	var worn: Dictionary = warband.equip_player(player_id, "main", "bow_twig")
+	warband.grant_gear(player_id, "bow_short")
+	var worn: Dictionary = warband.equip_player(player_id, "main", "bow_short")
 	check(bool(worn.get("ok", false)), "the body can wear a bow (%s)" % str(worn.get("message", "")))
 	await settle(2)
 	check(str(body.rig.weapon) == "bow", "and the rig is holding it (%s)" % str(body.rig.weapon))
@@ -452,7 +452,7 @@ func check_archer_drop() -> void:
 			shafts += 1
 	check(shafts >= 10 and shafts <= 20,
 		"the archer's corpse carries its own quiver of 10-20 shafts (%d)" % shafts)
-	check(kit.has("bow_twig"), "and the bow it was firing (%s)" % str(kit))
+	check(kit.has("bow_short"), "and the bow it was firing (%s)" % str(kit))
 	check(kit.has("bandage_linen"), "beside the dressing every warden wears")
 	var corpse := int(game.loot.register_corpse(archer))
 	check(corpse != 0, "the world registers the body as a container")

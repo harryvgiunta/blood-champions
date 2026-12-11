@@ -19,7 +19,8 @@ def build():
     arena.wall(boundary_loops(floor)[0])
     clusters = [(-19, 7.5, 2.0, 2.7), (-21.5, 7.1, 1.4, 1.8),
                 (20, -7.3, 1.9, 3.1), (23.1, -7.9, 1.2, 2.0),
-                (-7.8, 16, 1.5, 2.4), (7.6, -16, 1.5, 2.7)]
+                (-7.8, 16, 1.5, 2.4), (7.6, -16, 1.5, 2.7),
+                (-23, -4.0, 1.7, 3.6), (22, 4.5, 1.8, 3.8)]
     for i, (x, y, radius, height) in enumerate(clusters):
         arena.rock(f"CoverWingCluster{i}", (x, y, -0.18), radius, height)
     for name, point in {"Entry": (0, -25, 0), "Reward": (0, 0, 0),
@@ -30,8 +31,9 @@ def build():
                  (26, 0, 0), (0, -15, 0), (0, -26, 0), (0, 15, 0), (0, 25, 0)]
     arena.roof(37)
     arena.finish({"footprint": "chamfered plus", "floor_span_m": [68, 68],
-                  "wing_width_m": 22, "cover_clusters": 3,
-                  "reward_clear_radius_m": 8, "entry_clear_line_m": 14})
+                  "wing_width_m": 22, "cover_clusters": 6,
+                  "reward_clear_radius_m": 8, "entry_clear_line_m": 14,
+                  "cover_layout": "staggered wing pockets with an open central junction"})
 
 
 if __name__ == "__main__":

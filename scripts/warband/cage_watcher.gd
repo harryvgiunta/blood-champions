@@ -123,11 +123,10 @@ const WATCHER_PROFILES := {
 	},
 }
 
-## The makeshift tier, in catalog order. No forged steel is allowed in the camp,
-## so this is the whole pool a variant may name - and the twig bow is in it
-## because a scene may still hand one over, not because a warden is an archer.
+## The camp's salvage kit plus the shortbow used by its archers. Melee variants
+## still draw only from their authored makeshift weapons.
 const MAKESHIFT_TIER := ["dagger_ironwood", "club_makeshift", "sword_makeshift",
-	"branch_heavy", "bow_twig", "shield_wood"]
+	"branch_heavy", "bow_short", "shield_wood"]
 
 ## What a runt can lift: the short pieces only. A body a third of a warden's size
 ## with a two-handed limb in its hands reads as a full body wearing a small one.

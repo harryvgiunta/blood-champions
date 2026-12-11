@@ -74,7 +74,7 @@ var _tick := 0
 var _query := PhysicsRayQueryParameters3D.new()
 var _last_step_frame := -1
 var _attack_held := false
-enum RightButton { UP, GUARD, OFFHAND }
+enum RightButton { UP, GUARD, OFFHAND, CAST }
 var _right_button := RightButton.UP
 ## Reliable button edges start/stop intent; only the host reads combat readiness.
 ## Snapshot latency cannot create extra requests or delay the next attack.
@@ -313,8 +313,9 @@ func _step_players(delta: float) -> void:
 				continue
 			body.combat.lag_tick = _tick
 			body.combat.lag_rewind = lag_history
+			if body.rig.staff_active and _held_offhands.has(body): _step_attack(body, false, "left")
 			if _held_attacks.has(body): _step_attack(body)
-			if _held_offhands.has(body): _step_attack(body, false, "left")
+			if not body.rig.staff_active and _held_offhands.has(body): _step_attack(body, false, "left")
 			body.step(delta, _spawned, _tick)
 		# Recorded after the bodies moved, so frame `_tick` is what a peer that
 		# acts on `_tick` was looking at.
@@ -507,13 +508,14 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 		return false
 	var combat = actor.combat
 	match action:
-		"attack_down", "off_attack_down":
+		"attack_down", "off_attack_down", "cast_down":
 			if actor.downed or typeof(value) != TYPE_DICTIONARY or typeof(value.get("aim")) != TYPE_VECTOR3 \
 					or typeof(value.get("variant")) != TYPE_STRING or not _aim(actor, value.aim, origin):
 				return false
-			var hand := "left" if action == "off_attack_down" else "right"
-			if hand == "left" and actor.rig.weapon != "dual": return false
-			var mode := "staff" if actor.rig.staff_active else ("bow" if actor.rig.weapon == "bow" else "melee")
+			var hand := "right" if action == "attack_down" else "left"
+			if action == "off_attack_down" and actor.rig.weapon != "dual": return false
+			if action == "cast_down" and not actor.rig.staff_active: return false
+			var mode := "staff" if action == "cast_down" else ("bow" if actor.rig.weapon == "bow" else "melee")
 			if mode == "melee" and (actor.rig.weapon not in ["sword", "dagger", "dual"] \
 					or not actor.rig.accepts_melee_variant(hand, value.variant)):
 				return false
@@ -529,11 +531,11 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			holds[actor] = held
 			_step_attack(actor, true, hand)
 			return true
-		"attack_up", "off_attack_up":
+		"attack_up", "off_attack_up", "cast_up":
 			# Always clear the latch, even when the last aim sample is invalid.
 			# A valid sample can retarget an early bow release but is not its gate.
 			if typeof(value) == TYPE_VECTOR3: _aim(actor, value, origin)
-			_end_attack(actor, true, "left" if action == "off_attack_up" else "right")
+			_end_attack(actor, true, "right" if action == "attack_up" else "left")
 			return true
 		"draw":
 			if typeof(value) != TYPE_VECTOR3:
@@ -560,8 +562,7 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 				return false
 			var aim: Variant = value.get("aim")
 			var variant := str(value.get("variant", "overhead"))
-			if typeof(aim) != TYPE_VECTOR3 or actor.rig.staff_active \
-					or not actor.rig.accepts_melee_variant("right", variant):
+			if typeof(aim) != TYPE_VECTOR3 or not actor.rig.accepts_melee_variant("right", variant):
 				return false
 			if not _aim(actor, aim, origin):
 				return false
@@ -581,6 +582,14 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 				return false
 			actor.update_combat_cover_side()
 			combat.release_throw()
+			return true
+		"dual_block":
+			if actor.downed or actor.rig.weapon != "dual" or typeof(value) != TYPE_VECTOR3:
+				return false
+			var forward: Vector3 = value
+			if not forward.is_finite() or forward.length_squared() < 0.25:
+				return false
+			actor.set_block(true, forward.normalized())
 			return true
 		"block":
 			if typeof(value) != TYPE_DICTIONARY:
@@ -738,10 +747,7 @@ func clear_lag_history() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not input_enabled:
 		return
-	# Ctrl + the wheel is the eye, and it is answered before the body is asked
-	# about anything: the same wheel with no modifier is a stab or an overhead, so
-	# the modifier is what lets one gesture be both. It is consumed here, which is
-	# what keeps a zoom from also swinging.
+	# Ctrl + wheel belongs to the camera, never to the equipped weapon.
 	if event is InputEventMouseButton and event.pressed and _zoom_press(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -849,6 +855,10 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_RIGHT:
 			_throw_held = false
 			if _right_button != RightButton.UP: return
+			if actor.rig.staff_active:
+				_right_button = RightButton.CAST
+				_act("cast_down", {"aim": sample.point, "variant": ""}, sample.origin)
+				return
 			if weapon == "dual":
 				_right_button = RightButton.OFFHAND
 				var cut := "diagonal_right" if actor.rig.melee_variant("left") == "diagonal_left" else "diagonal_left"
@@ -866,8 +876,13 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 				# quiver and pinches it between the fingers, a notch back puts one
 				# away. Outside a draw the wheel does nothing on a bow.
 				_act("nock", notch)
-			elif not actor.rig.staff_active and weapon in ["sword", "dagger", "dual"]:
-				var variant := "stab" if event.button_index == MOUSE_BUTTON_WHEEL_UP else "overhead"
+			elif actor.rig.staff_active:
+				_melee("overhead", sample)
+			elif weapon == "dual":
+				var look: Vector3 = camera_rig.aim_ray().direction if camera_rig != null else Vector3.FORWARD
+				_act("dual_block", look)
+			elif weapon in ["sword", "dagger"]:
+				var variant := "overhead" if actor.rig.swings_two_handed() or notch < 0 else "stab"
 				_melee(variant, sample)
 
 ## Read the same attack gate for the first press and every subsequent cycle.
@@ -961,11 +976,11 @@ func _mouse_release(event: InputEventMouseButton) -> void:
 		var sample := aim_sample()
 		_act("attack_up", sample["point"], sample["origin"])
 	elif event.button_index == MOUSE_BUTTON_RIGHT:
-		var was_offhand := _right_button == RightButton.OFFHAND
+		var released := _right_button
 		_right_button = RightButton.UP
-		if was_offhand:
+		if released in [RightButton.OFFHAND, RightButton.CAST]:
 			var sample := aim_sample()
-			_act("off_attack_up", sample.point, sample.origin)
+			_act("cast_up" if released == RightButton.CAST else "off_attack_up", sample.point, sample.origin)
 			return
 		_act("block", {"pressed": false, "forward": Vector3.ZERO})
 
