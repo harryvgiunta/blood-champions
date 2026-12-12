@@ -7,9 +7,9 @@ uniform float reach;
 uniform float sector;
 uniform float entry_side;
 uniform bool reverse_face;
-uniform vec4 rose : source_color = vec4(0.86,0.32,0.42,1.0);
-uniform vec4 mulberry : source_color = vec4(0.32,0.063,0.16,1.0);
-uniform vec4 ivory : source_color = vec4(1.0,0.89,0.76,1.0);
+uniform vec4 rose : source_color = vec4(0.21,0.79,0.97,1.0);
+uniform vec4 mulberry : source_color = vec4(0.10,0.32,0.69,1.0);
+uniform vec4 ivory : source_color = vec4(0.81,0.96,1.0,1.0);
 
 varying float warp;
 varying float weft;

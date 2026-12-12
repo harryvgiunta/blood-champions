@@ -10,6 +10,7 @@ signal ink_contact(at: Vector3, normal: Vector3, radius: float, continues: bool,
 		resume: Vector3, outgoing: Vector3)
 
 const StaffInk = preload("res://scripts/staff_ink.gd")
+const Elements = preload("res://scripts/elements.gd")
 const Shield = preload("res://scripts/shield.gd")
 const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const Palette = preload("res://scripts/vfx/vfx_palette.gd")
@@ -40,6 +41,7 @@ var damage := 0.0
 var blast_radius := 3.0
 var pierce := 0
 var source_id := -1
+var element := Elements.FIRE
 var hit_mask := 1 | 2
 var authoritative_damage := true
 ## The arena's on-hit chain for a staff's bolt. A campaign spell leaves it empty.
@@ -169,6 +171,7 @@ func launch(origin: Vector3, direction: Vector3, launch_speed: float,
 ## Spawn or reliable guest correction. Cut directly to this contact's outgoing
 ## line: blending across the old and new trajectories can draw through a wall.
 func resume_flight(at: Vector3, outgoing: Vector3, contact_at: Vector3 = Vector3.INF) -> void:
+	if contact_at.is_finite() and _skin is StaffInk: _skin.shed_corona()
 	if not contact_at.is_finite() or not outgoing.is_equal_approx(velocity) or not _on_ray(_wake_start, at, outgoing):
 		_wake_start = contact_at if contact_at.is_finite() else at
 		# A correction may teleport the copy rather than advance it along the
@@ -381,6 +384,7 @@ func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amou
 	if unit.has_method("note_impact"):
 		unit.note_impact(ImpactRules.projectile_force(direction, ImpactRules.SPELL_STRENGTH))
 	var before: Variant = unit.get("health")
+	amount *= Elements.multiplier(unit, element, shooter)
 	var defense := 0
 	if unit.has_method("receive_melee") and not unit.has_method("block_ranged"):
 		defense = int(unit.receive_melee(amount, source_id, attacker_position, false))
@@ -400,6 +404,7 @@ func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amou
 ## WarbandAbilities is a plain Node, not a spatial root. Leave the print in
 ## the nearest world-space ancestor so freeing the missile cannot erase it.
 func _contact(at: Vector3, outward: Vector3, radius: float, terrain := false) -> void:
+	if flying and _skin is StaffInk: _skin.shed_corona()
 	var world := get_parent()
 	while world != null and not world is Node3D:
 		world = world.get_parent()

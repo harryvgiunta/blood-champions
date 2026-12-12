@@ -4,7 +4,8 @@ extends SceneTree
 const SCHOOLS := [preload("res://tools/action_direction/lightsteel_ink.gd"),
 	preload("res://tools/action_direction/knives_ink.gd"),preload("res://tools/action_direction/quarrysteel_ink.gd"),
 	preload("res://tools/action_direction/boards_ink.gd"),preload("res://tools/action_direction/fletchers_ink.gd"),
-	preload("res://tools/action_direction/staffworks_ink.gd"),preload("res://tools/action_direction/vestments_ink.gd")]
+	preload("res://tools/action_direction/staffworks_ink.gd"),preload("res://tools/action_direction/vestments_ink.gd"),
+	preload("res://tools/action_direction/elemental_ink.gd")]
 const BRIEFS := "res://tools/action_direction/briefs.json"
 const OUT := "res://assets/vfx/action_ink.res"
 const SOCKETS := ["blade","left_blade","tip","left_tip","edge","left_edge","hand","left_hand","chest","head","body","shield","rim","rim_aim","boot","support","nock","staff","ray","missile","contact","contact_upright","crossing","scissor","stitch"]

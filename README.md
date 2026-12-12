@@ -35,7 +35,7 @@ At **Starter Rites**, press **G** to select a technique for the main weapon. A m
 
 [Compare strike footwork](media/strike-footwork.mp4).
 
-[Watch the rebuilt performances against the previous edition](media/ability-performances.mp4) · [Individual films and stills](media/ability-performances/) · [Chapter index and gameplay receipts](media/ability-performances.json). Each of the 52 combat skills has its own body performance, as do both medicines and the ordinary greatsword overhead. [Motion and effects briefs](tools/action_direction/briefs.json).
+[Watch the earlier performance comparison](media/ability-performances.mp4) · [Individual films and stills](media/ability-performances/) · [Chapter index and gameplay receipts](media/ability-performances.json). The current set includes twelve new elemental techniques. [Motion and effects briefs](tools/action_direction/briefs.json).
 
 A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing draught costs 25. Existing saves keep their balance.
 
@@ -83,9 +83,9 @@ surface pays. Clearing the first stage of each biome (floors **1** and **11**) a
 | Gear | choose one of three pieces: two armor offers and a weapon, shield or focus; tier raises armor quality |
 
 Stamina chests can now offer **Stamina on Kill** (+2 stamina per kill per stack,
-up to 10 stacks / 20 stamina), **Efficient Attacks** (attacks cost 10% less per
-stack), and **Efficient Abilities** (spells and triggered abilities cost 10% less
-per stack). Both cost reductions stack five times and cap at 50%; kill refunds
+up to 10 stacks / 20 stamina), **Efficient Attacks** (attacks cost 5% less per
+stack), and **Efficient Abilities** (spells and triggered abilities cost 5% less
+per stack). Both cost reductions stack ten times and cap at 50%; kill refunds
 cannot exceed maximum stamina.
 
 A card surface offers up to three eligible rows per body at exactly the promised
@@ -111,6 +111,18 @@ blue, luck lime, critical pink, ability violet, attack orange, keys gold, gear
 ice-blue, hoards salmon, mixed caches lavender and untyped card rewards ivory. The written promise still
 names rarity. Elite raises the reward tier and swarm doubles the box. Greed
 rows arrive from the boss's hoard and the stall; there is no totem bargain.
+
+**All combat skills and ordinary upgrades go to rank 10.** Ability chests offer
+both a rank-up and a new skill when possible. At a stall, open **Training** to
+buy a rank of a compatible skill or item you already have. Markets (6, 16) sell
+two lessons each, full shops (9, 19) sell three. That's enough to master a
+starter without drawing a duplicate. Signed Greed compacts remain one-time deals.
+
+**Investing early:** markets reserve space for **Collector's Bounty** (+15%
+earned gold per rank) and **Special Delivery** (one extra half-price offer per
+rank, starting right away). Deliveries favor copies of your own upgrades. **Ring
+of Value** takes another 4% off wares and training per rank, except Greed. Gold
+is shared in co-op; offers and lesson limits are personal.
 
 Every wave is a level. The wood and the caves stand their whole wave on the map
 the level opens - every body of it, spread across the ground - so the level is
@@ -141,7 +153,7 @@ depth record. Closing it does not pause the party or pay the rewards again.
 - **Boss Key chests still bank keys.** Each of the two bosses leaves three keys per player, kept through a wipe or victory. The development build does not charge keys for Armory access. Elites pay gold, not keys.
 - **Abilities are run rewards.** An Ability chest offers up to three choices that fit your current weapon class and gear, including explicitly universal abilities. Choose a new ability or rank up an existing one. At its rank cap it is no longer offered. A short eligible pool stays short. Shops, upgrades and welded modifiers also respect your equipped kit.
 - **Techniques trigger in combat.** Each committed main-hand swing or shot can trigger a weapon technique. Each successful shield block can trigger a learned shield counter. At most one melee technique wins each roll: highest rank first, then catalog order. A staff's right-click cast guarantees its selected spell starter, or Fireball when Ember Edge is selected. Physical swings roll spell starters instead. Other successful spells fire alongside either attack without replacing the swing. Staves qualify for two-handed melee and spell upgrades. The HUD and inventory show current chance and power. Run ranks reset in town.
-  A rank-1 performed technique has a 15% roll and 1× power. Rank 10 caps it at about 46.2% and 2.35× power. **Ember Edge** is a selectable starter exclusive to the **Ember Staff**, not a Damage Mod: each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**, refreshed on success. Subsequent melee hits add **18 fire damage** at rank 1 and make a tiny explosion with a **0.7 m splash radius**. Nearby enemies take the fire damage; the struck target receives it only once. Ranks increase fire power, not chance or duration; melee and spell damage bonuses strengthen it. Misses, ranged hits and secondary damage cannot ignite it. The Bone Staff retains its own starter choices.
+  A rank-1 performed technique has a 15% roll and 1× power. Rank 10 gives a double step: ordinary techniques reach 23% and 2× power, high-output attacks 23% and 1.7×. Starter spells reach 2.5× power with an 18% swing chance. **Ember Edge** is a selectable starter exclusive to the **Ember Staff**, not a Damage Mod: each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**, refreshed on success. Subsequent melee hits add **18 fire damage** at rank 1 and make a tiny explosion with a **0.7 m splash radius**. Nearby enemies take the fire damage; the struck target receives it only once. Ranks increase fire power, not chance or duration; melee and spell damage bonuses strengthen it. Misses, ranged hits and secondary damage cannot ignite it. The Bone Staff retains its own starter choices.
 - At a chest, aim at an offer and confirm with **G**, **left click** or **pad A**. **Esc** or **pad B** leaves it unspent.
 - **Arrows are unlimited.** There is no quiver to buy, count or empty; a bow is
   never refused.
@@ -157,7 +169,8 @@ depth record. Closing it does not pause the party or pay the rewards again.
   than sounding like another explosion.
   [Watch and hear the four projectile spells](media/staff-casts.mp4).
   Right-click casts work even at close range; left-click and wheel attacks strike with the staff itself.
-- **Every skill is drawn twice.** Each of the 52 combat skills and both medicines
+- **Build around an element.** Basic hits are Physical. Skills have their own elements. Poison slows, Burn deals the most damage over time, Cold exposes enemies to all damage and can freeze them, and Bleed exposes them to physical damage. Look below an enemy's health bar for stacks. Damage chests offer elemental oils and **Lingering Pain** (+15% damage over time per rank). [Stacking and combinations](docs/run.md#elemental-hits).
+- **Every skill is drawn twice.** Each combat skill and both medicines
   has its own icon in `assets/ui/abilities/` and a visible cue in the world. Cinder Lance draws molten
   glass into a single point; Grave Bloom opens a waxy trumpet on the struck
   surface; a shield bash fractures from the face of the board. Upgrade procs
@@ -168,9 +181,9 @@ depth record. Closing it does not pause the party or pay the rewards again.
 
 | Island | Art | Faction | Bodies |
 | --- | --- | --- | --- |
-| **The Briarwood** | `TreeKit` / `WorldStyle` wood | Watchers | hollow runts, wardens, high wardens with bows (casting a random fire rite from level 2), and from level 5 a dedicated caster |
-| **The Hollow Beneath** | one fight-sized chamber of the Weeping Hollow's own floor plan (`cave_room.gd`): its rock, roof, dripstone, lights and props | Demons | spawn, hell goats, succubi, beasts, gargoyles |
-| **The Blood Pit** | stone colonnade, gibbets, cages and the camp's witch-work | Blood Clones | ranger clones, warden archers |
+| **The Briarwood** | Wind through layered groves, meadow trails and mossy outcrops | Watchers | hollow runts, wardens, high wardens with bows (casting a random fire rite from level 2), and from level 5 a dedicated caster |
+| **The Hollow Beneath** | Five vaulted chambers with tunnels, dripstone, luminous fungus and small cave life | Demons | spawn, hell goats, succubi, beasts, gargoyles |
+| **The Blood Pit** | Ember-lit colonnade, gibbets, cages and an outer bank of slag | Blood Clones | ranger clones, warden archers |
 
 All three islands also field **Blood Spawn**. The Gullet is nearly all mouth;
 the Hook has one clawed arm; the Strider runs on four extra legs; the Crown
@@ -223,11 +236,11 @@ clock: about five bodies at level one), and ten stand at once on the first block
 (two more per block and per extra connected player). A field with nothing on it
 pulls the next body in immediately.
 
-The two open islands end in a treeline in heavy fog, not a wall: a body may walk
-out past the fight ring, and the run answers with `RETURN TO THE FIGHT` and a six
-second clock. A body that lets it run out is put in the middle of the map and
-pays 30% of the life it has left. The Hollow Beneath is a sealed chamber of the
-Hollow's own cave - its rock is the wall, and there is nowhere to walk out.
+Forest and Cave each draw from [five layouts](docs/run.md#arena-ground-and-biome-dressing).
+Visit all five before the next set begins. A Blood Pit detour doesn't spend a
+layout. Rock banks guard the rims and gaps between causeways. The Blood Pit
+still has a walkable warning band: heed `RETURN TO THE FIGHT` within six seconds
+or return to the middle at a cost of 30% of your remaining life.
 
 ## Controls
 
@@ -348,6 +361,11 @@ Run both regression sets (including the two-process co-op checks) with:
 ```powershell
 python tools/run_tests.py --all
 ```
+
+For level art review, run `python tools/arena_lookbook.py` with Pillow and a
+display. It uses a temporary profile to photograph levels 1–20 and the Blood Pit.
+Each `.runtime/arena-lookbook/` take includes gameplay frames, ground and skyline
+views, motion samples, contact sheets and a seed/instance manifest.
 
 For visual verification, `python tools/armory_rehearsal.py` exercises equipped weapons at both roster height extremes. `python tools/creature_rehearsal.py` exercises the Bestiary's selectable ID/rank combinations. Both save poses, paid-contact samples and host/replica frames under `.runtime/`; use `--metrics-only` (armory) or `--headless` (creatures) to skip the images.
 
@@ -476,16 +494,10 @@ In Hearthstead the ground collider is unchanged. Smaller render tiles limit whic
 lit by each lantern, and triangles wholly beneath the opaque paving aren't
 drawn a second time.
 
-The Hollow culls its wall panels independently so a sconce on one wall need
-not light every vertex around the hall. Repeated stone keeps its imported mesh
-LODs; sparse pieces from the same formation atlas share local 32 m cell draws,
-including the pool rubble and cave-ins. Neither the walkable grid nor the
-encounter changes with the camera.
-
-The Hollow ships the fixed plan, height features and sealed chamber geometry
-baked. Only the selected chamber needs its floor mesh/contact patches, wall
-panels and formation draws; the draws reuse the kit's original textures. After
-changing the plan or cave recipe, regenerate in order with the imported project:
+The run uses the [Blender arena workflow](docs/run.md#rebuilding-the-layouts).
+The following tools are only for the separate Weeping Hollow room library,
+not the run's five cave maps. After changing that library's plan or cave recipe,
+regenerate in order with the imported project:
 
 ```
 Godot --headless --path . --script res://tools/bake_cave_floors.gd

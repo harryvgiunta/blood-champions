@@ -36,6 +36,8 @@ uniform sampler2D noise_texture : hint_default_white, filter_linear_mipmap, repe
 uniform sampler2D ground_map : hint_default_black, filter_linear_mipmap, repeat_disable;
 uniform vec2 ground_map_origin = vec2(0.0);
 uniform vec2 ground_map_size = vec2(1.0);
+// Attenuate broad vertex wear where a finer path survey is also available.
+uniform float vertex_wear : hint_range(0.0, 1.0) = 1.0;
 // Linear light remaining under the planted stand. Origin XZ and inverse span;
 // a zero span leaves other terrain materials on their original sampling path.
 uniform sampler2D ground_light : hint_default_white, filter_linear_mipmap, repeat_disable;
@@ -134,7 +136,7 @@ void fragment() {
 
 	// --- weights from the world
 	vec2 worn = texture(ground_map, (p - ground_map_origin) / ground_map_size).rg;
-	float wear = max(clamp(COLOR.a, 0.0, 1.0), worn.r);
+	float wear = max(clamp(COLOR.a * vertex_wear, 0.0, 1.0), worn.r);
 	float wet = worn.g;
 	vec3 geometric = normalize(v_world_normal);
 	float slope = 1.0 - clamp(geometric.y, 0.0, 1.0);

@@ -105,7 +105,7 @@ func _run() -> void:
 	var bare := run.hit_hook()
 	bare.call(mob, mob.get_aim_position(), 10.0, false, 1.0)
 	check(run.engine.rng.state == state and run.extra_attacks.pending == 0, "disabled Fortune consumes no RNG")
-	for id in ["lucky_single", "lucky_pair", "lucky_triple"]: run.engine.add_mod(id, 5)
+	for id in ["lucky_single", "lucky_pair", "lucky_triple"]: run.engine.add_mod(id, 10)
 	for tier in range(1, 4): _paid_volley(tier)
 	_stale_hook()
 	_rejections()
@@ -119,17 +119,18 @@ func _run() -> void:
 	print("FORTUNE_STRIKES_REGRESSION checks=", checks, " failures=", failures)
 	quit(int(failures != 0))
 
-# Every tier holds five real stacks. Choose a seed where the reference dice
+# Every tier holds ten real stacks. Choose a seed where the reference dice
 # refuse the higher tiers and accept this one; the live engine rolls normally.
 func _seed_for(tier: int) -> int:
 	var oracle := RandomNumberGenerator.new()
 	for seed_value in 4096:
 		oracle.seed = seed_value
-		var chosen := 3 if oracle.randf() < 0.175 else (2 if oracle.randf() < 0.275 else (1 if oracle.randf() < 0.40 else 0))
+		var chosen := 3 if oracle.randf() < 0.12 else (2 if oracle.randf() < 0.18 else (1 if oracle.randf() < 0.30 else 0))
 		if chosen == tier: return seed_value
 	return -1
 
 func _paid_volley(tier: int) -> void:
+	director.elements.clear() # Isolate each price from earlier tiers' Bleed.
 	run.clear_extra_attacks()
 	run.engine.rng.seed = _seed_for(tier)
 	var hp := mob.health
@@ -223,6 +224,7 @@ func _spell_receipt() -> void:
 	run.clear_extra_attacks()
 
 func _kill_ownership() -> void:
+	director.elements.clear()
 	run.engine = Proc.new(1, 1)
 	run.engine.add_mod("double_tap", 5)
 	var oracle := RandomNumberGenerator.new()
@@ -241,7 +243,7 @@ func _kill_ownership() -> void:
 	var before: int = run.engine.rng.state
 	run.proc_hit(mob, true, 7.0)
 	director._on_enemy_defeated(mob, 2)
-	check(run.kills == 1 and director.total_kills == 1 and director.income == 5 and director.credits == 1,
+	check(run.kills == 1 and director.total_kills == 1 and director.income == 1 and director.credits == 1,
 		"a second death report has no receipt to spend")
 	check(run.engine.rng.state == before, "a corpse cannot roll a new attack")
 	run.clear_extra_attacks()

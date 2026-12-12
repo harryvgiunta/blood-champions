@@ -392,6 +392,22 @@ MATERIALS.update({
     "nacre": {**MATERIALS["bone"], "body": (0.82, 0.94, 0.93),
               "edge": (1.0, 0.94, 0.86), "core": (0.48, 0.52, 0.66),
               "rough": 0.31, "grain": 0.025},
+    # Elemental enamels. Pair the saturated shadow face with a much lighter
+    # cutting edge; a single glowing colour erases the facets at HUD size.
+    "glacier": {**MATERIALS["teal_dark"], "body": (0.045, 0.35, 0.91),
+                "edge": (0.23, 0.82, 1.0), "core": (0.012, 0.10, 0.39)},
+    "rime": {**MATERIALS["teal"], "body": (0.35, 0.85, 1.0),
+             "edge": (0.92, 1.0, 1.0), "core": (0.065, 0.48, 0.91),
+             "emissive": (0.27, 0.81, 1.0), "emissive_strength": 0.31},
+    "verdant": {**MATERIALS["rot"], "body": (0.16, 0.64, 0.15),
+                "edge": (0.66, 1.0, 0.33), "core": (0.015, 0.24, 0.065),
+                "emissive": (0.18, 0.73, 0.08), "emissive_strength": 0.18},
+    "citron": {**MATERIALS["rot"], "body": (0.72, 0.91, 0.08),
+               "edge": (1.0, 1.0, 0.57), "core": (0.26, 0.57, 0.025),
+               "emissive": (0.74, 0.98, 0.12), "emissive_strength": 0.29},
+    "crimson": {**MATERIALS["blood"], "body": (0.90, 0.025, 0.085),
+                "edge": (1.0, 0.27, 0.32), "core": (0.41, 0.006, 0.045),
+                "emissive": (0.92, 0.025, 0.055), "emissive_strength": 0.23},
 })
 
 
@@ -833,6 +849,9 @@ FAMILY_AURA = {
     "teal": (0.26, 0.82, 0.74),
     "ash": (0.60, 0.58, 0.54),
     "blood": (0.82, 0.18, 0.14),
+    "ice": (0.12, 0.65, 1.0),
+    "nature": (0.39, 0.84, 0.12),
+    "physical": (0.90, 0.055, 0.12),
 }
 
 
@@ -1438,35 +1457,39 @@ def fire_ray():
 
 @icon("bone_spear")
 def bone_spear():
-    layers = plate("bone")
-    layers += staff_kit((0.16, 0.88), (0.46, 0.58))
-    layers.append(Layer(disc((0.46, 0.56), 0.070), "bone", bevel=16))
-    layers.append(Layer(taper((0.46, 0.56), (0.92, 0.18), 0.070, 0.014), "bone",
-                        bevel=20))
-    for t_along in (0.20, 0.42, 0.64):
-        x = 0.46 + (0.92 - 0.46) * t_along
-        y = 0.56 + (0.18 - 0.56) * t_along
-        barbs = sdf_union(cap((x, y), (x - 0.075, y - 0.12), 0.020),
-                          cap((x, y), (x - 0.03, y + 0.12), 0.017))
-        layers.append(Layer(barbs, "bone", bevel=14))
-    layers.append(Layer(arc((0.60, 0.48), 0.26, 0.020, 150, 390), "teal", bevel=10,
-                        alpha=0.7))
+    layers = plate("crimson")
+    layers += staff_kit((.23,.79), (.43,.59))
+    # A continuous ivory vertebral point. Its two rows of recurved barbs
+    # sit above a red wake; the blood channel runs out before the tip.
+    wake = sdf_union(halo((.52,.49),.303,.115,147,292),
+                     halo((.52,.49),.303,.115,-6,135))
+    point = contour((.818,.206), (.73,.435,.63,.57), (.63,.50),
+                    (.56,.63,.48,.68), (.50,.59), (.385,.677),
+                    (.36,.70,.316,.667), (.29,.63,.338,.603),
+                    (.31,.54,.394,.563), (.45,.51), (.357,.526),
+                    (.43,.435,.527,.425), (.447,.412), (.60,.298,.818,.206))
+    channel = taper((.408,.611),(.723,.305),.024,.002)
+    layers.extend([Layer(wake, "crimson"), Layer(point, "bone", bevel=28),
+                   Layer(channel, "crimson", bevel=10),
+                   Layer(disc((.39,.63),.042), "crimson")])
     return layers
 
 
 @icon("splinter_bolt")
 def splinter_bolt():
-    layers = plate("bone")
-    # The point is one broken tusk: the loose flakes follow its torn heel.
+    layers = plate("rime")
+    # A split ice point shedding two bright flakes from its torn heel.
     layers.append(Layer(taper((0.22, 0.82), (0.57, 0.43), 0.012, 0.084),
-                        "teal_dark", bevel=18))
+                        "glacier", bevel=18))
     point = poly((0.83, 0.14), (0.69, 0.52), (0.52, 0.69), (0.54, 0.56),
                  (0.38, 0.66), (0.45, 0.48), (0.39, 0.49), (0.54, 0.34))
-    layers.append(Layer(point, "bone", bevel=32,
-                        grooves=[taper((0.47, 0.58), (0.75, 0.25), 0.011, 0.002)]))
+    layers.append(Layer(point, "glacier", bevel=32))
+    layers.append(Layer(poly((.83,.14),(.54,.34),(.39,.49),(.45,.48),
+                             (.38,.66),(.55,.49)), "rime", bevel=18))
+    layers.append(Layer(poly((.83,.14),(.55,.49),(.54,.34)), "nacre", bevel=12))
     flakes = sdf_union(poly((0.38, 0.39), (0.32, 0.58), (0.19, 0.65), (0.26, 0.49)),
                        poly((0.65, 0.65), (0.59, 0.77), (0.43, 0.86), (0.50, 0.72)))
-    layers.append(Layer(flakes, "bone", bevel=17))
+    layers.append(Layer(flakes, "rime", bevel=17))
     return layers
 
 
@@ -1927,14 +1950,17 @@ def orrery_seed():
     cradle = contour((.23,.57), (.30,.82,.53,.76), (.72,.70,.74,.49),
                      (.80,.54), (.77,.78,.58,.81), (.53,.83), (.55,.86),
                      (.66,.89), (.36,.89), (.43,.84), (.44,.81), (.26,.82,.20,.63))
-    pearl = disc(c,.149)
-    eclipse = np.minimum(pearl, disc((.568,.448),.141))
-    # Restore only the near half of the tilted equator in front of the pearl.
+    seed = disc(c,.158)
+    crescent = sdf_subtract(seed, disc((.564,.476),.154))
+    # The seed has germinated inside the old brass astrolabe.
+    leaves = sdf_union(contour((.51,.37), (.39,.36,.35,.215), (.505,.22,.51,.37)),
+                       contour((.495,.365), (.485,.21,.69,.153), (.656,.345,.495,.365)))
+    vein = taper((.491,.427),(.609,.243),.017,.003)
     near = np.minimum(equator, poly((.12,.65),(.88,.30),(.94,.88),(.12,.88)))
-    return plate("brass_dark") + [Layer(cradle, "bronze"), Layer(meridian, "gold"),
-            Layer(equator, "brass_dark"), Layer(pearl, "nacre"),
-            Layer(eclipse, "lacquer", bevel=14), Layer(near, "gold"),
-            Layer(disc((.615,.192),.033), "bronze")]
+    return plate("verdant") + [Layer(cradle, "verdant"), Layer(meridian, "gold"),
+            Layer(equator, "brass_dark"), Layer(seed, "verdant"),
+            Layer(crescent, "citron", bevel=14), Layer(leaves, "verdant"),
+            Layer(vein, "citron", bevel=8), Layer(near, "gold")]
 
 
 @icon("tidegate")
@@ -1956,6 +1982,241 @@ def tidegate():
     return plate("brass_dark") + [Layer(shield, "gold"), Layer(lintel, "bronze"),
             Layer(pool, "pinion"), Layer(crest, "nacre"),
             Layer(sdf_union(disc((.245,.303),.018), disc((.755,.303),.018)), "gold")]
+
+
+# --- elemental rites -------------------------------------------------------
+
+
+def _pair(left):
+    """Strike a symmetrical die from its left half."""
+    return np.maximum(left, left[:, ::-1])
+
+
+@icon("thorn_lance")
+def thorn_lance():
+    # The briar winds around the lance and hooks back into the open space
+    # above it. Leave a dark wedge beneath each thorn, even at 26 px.
+    vine = contour((.20,.78), (.15,.52,.35,.43), (.38,.35,.28,.26),
+                   (.395,.26,.44,.385), (.56,.31,.49,.17),
+                   (.65,.27,.51,.44), (.215,.515,.20,.78))
+    point = contour((.185,.795), (.45,.605,.47,.465), (.43,.44,.32,.49),
+                    (.525,.26,.80,.235), (.74,.52,.54,.70),
+                    (.58,.56,.54,.55), (.475,.705,.18,.82))
+    light = contour((.80,.235), (.53,.26,.32,.49), (.43,.44,.47,.465),
+                    (.45,.605,.185,.795), (.47,.67,.56,.49), (.62,.38,.80,.235))
+    bract = contour((.275,.78), (.52,.80,.70,.68), (.59,.89,.275,.78))
+    return plate("verdant") + [Layer(vine, "verdant"), Layer(bract, "verdant"),
+            Layer(point, "verdant", bevel=30), Layer(light, "citron"),
+            Layer(taper((.559,.464),(.757,.271),.018,.002), "bone", bevel=10)]
+
+
+@icon("sporeburst")
+def sporeburst():
+    # Burst husk, with escaping spores getting smaller as they rise.
+    husk = contour((.50,.863), (.27,.805,.19,.553), (.32,.64,.39,.63),
+                   (.31,.51,.365,.376), (.45,.486,.50,.50),
+                   (.58,.47,.648,.372), (.686,.51,.62,.63),
+                   (.75,.599,.805,.515), (.746,.798,.50,.863))
+    lobes = _pair(contour((.497,.841), (.36,.81,.285,.614),
+                          (.408,.61,.497,.771)))
+    seeds = np.maximum.reduce([disc((x,y),r) for x,y,r in (
+        (.208,.43,.045), (.314,.299,.058), (.468,.188,.033),
+        (.607,.256,.053), (.779,.386,.042), (.505,.367,.076))])
+    pollen = sdf_union(disc((.415,.295),.021), disc((.712,.299),.019))
+    return plate("verdant") + [Layer(husk, "verdant", bevel=30),
+            Layer(disc((.50,.59),.136), "citron", bevel=32),
+            Layer(lobes, "verdant"), Layer(seeds, "citron", bevel=14),
+            Layer(pollen, "nacre", bevel=10),
+            Layer(ellipse((.467,.562),.045,.060,.55), "nacre")]
+
+
+@icon("frost_shard")
+def frost_shard():
+    # Long prism pointing down. Separate the polished facets from the two
+    # flanking stars so the negative space follows the point to its tip.
+    top, tip, ridge = (.50,.142), (.50,.901), (.455,.412)
+    left, right = (.321,.357), (.679,.357)
+    prism = poly(top, right, (.63,.626), tip, (.37,.626), left)
+    face = poly(left, ridge, tip, (.37,.626))
+    reflection = poly(ridge, right, (.655,.489), (.477,.651))
+    glints = _pair(poly((.214,.399),(.237,.501),(.30,.531),(.237,.559),
+                        (.214,.671),(.191,.559),(.127,.531),(.191,.501)))
+    return plate("glacier") + [Layer(prism, "glacier", bevel=30),
+            Layer(poly(left, top, right, ridge), "rime"), Layer(face, "rime"),
+            Layer(poly(left, top, ridge), "nacre"),
+            Layer(reflection, "rime", alpha=.58), Layer(glints, "rime", bevel=12)]
+
+
+@icon("winter_star")
+def winter_star():
+    # Each ray terminates in a trident of ice. The dark blue heart separates
+    # the six rays rather than allowing them to merge into a white disc.
+    tine = poly((.50,.135),(.533,.21),(.53,.25),(.604,.203),(.593,.277),
+                (.535,.324),(.535,.425),(.465,.425),(.465,.324),(.407,.277),
+                (.396,.203),(.47,.25),(.467,.21))
+    snow = tine
+    for angle in range(60, 360, 60):
+        snow = sdf_union(snow, rot(tine, angle))
+    hexagon = poly((.50,.336),(.642,.418),(.642,.582),(.50,.664),(.358,.582),(.358,.418))
+    center = poly((.50,.395),(.537,.479),(.593,.55),(.50,.536),(.407,.55),(.463,.479))
+    return plate("rime") + [Layer(snow, "rime", bevel=16), Layer(hexagon, "glacier"),
+            Layer(sdf_union(center, rot(center, 180)), "nacre", bevel=14)]
+
+
+@icon("sun_cinder")
+def sun_cinder():
+    # A turning corona, with a coal-dark moat and a hot, four-pointed flare.
+    ray = contour((.397,.334), (.399,.225,.546,.137),
+                  (.495,.24,.543,.313), (.473,.30,.397,.334))
+    corona = ray
+    for angle in range(45, 360, 45):
+        corona = sdf_union(corona, rot(ray, angle))
+    flare = _pair(contour((.50,.359), (.478,.478,.375,.50),
+                          (.478,.522,.50,.641)))
+    return plate("ember") + [Layer(corona, "ember", bloom=False),
+            Layer(disc((.50,.50),.195), "cinder"),
+            Layer(disc((.50,.50),.163), "ember", bevel=30),
+            Layer(flare, "ember_hot", bevel=18)]
+
+
+@icon("blood_needle")
+def blood_needle():
+    # A slit eye, crimson thread and two hanging drops. A single horizontal
+    # cutting edge distinguishes the needle from the barbed bone diagonal.
+    needle = contour((.896,.461), (.573,.527,.288,.53), (.133,.525,.133,.454),
+                     (.138,.376,.288,.384), (.614,.399,.896,.461))
+    eye = ellipse((.259,.455),.073,.030)
+    thread = contour((.233,.449), (.36,.102,.647,.219), (.46,.204,.37,.393),
+                     (.319,.515,.235,.47))
+    drops = sdf_union(contour((.444,.537), (.431,.597,.367,.691),
+                              (.321,.803,.441,.81), (.55,.803,.523,.707),
+                              (.463,.608,.444,.537)),
+                      contour((.65,.546), (.63,.601,.594,.655), (.58,.73,.65,.73),
+                              (.717,.726,.701,.656), (.672,.609,.65,.546)))
+    return plate("crimson") + [Layer(sdf_subtract(needle, eye), "steel"),
+            Layer(poly((.304,.455),(.896,.461),(.57,.51),(.281,.528)), "crimson"),
+            Layer(thread, "crimson"), Layer(drops, "crimson", bevel=22),
+            Layer(ellipse((.404,.714),.014,.032,.41), "rose_silk", bevel=8)]
+
+
+def _salvo(nock, tips, width, shadow, light):
+    """Broadheads cut along each shaft's axis; batch like materials in one die."""
+    shafts, heads, facets = [], [], []
+    for x, y in tips:
+        angle = math.atan2(y - nock[1], x - nock[0])
+        c, s = math.cos(angle), math.sin(angle)
+
+        def behind(length, side=0):
+            return (x - length*c - side*s, y - length*s + side*c)
+
+        heel = behind(1.72*width)
+        left = behind(2.28*width, -width)
+        right = behind(2.28*width, width)
+        shafts.append(cap(nock, heel, .024))
+        heads.append(poly((x,y), right, heel, left))
+        facets.append(poly((x,y), heel, left))
+    return [Layer(np.maximum.reduce(shafts), light, bevel=14),
+            Layer(np.maximum.reduce(heads), shadow),
+            Layer(np.maximum.reduce(facets), light)]
+
+
+@icon("rime_fan")
+def rime_fan():
+    bow = _pair(contour((.50,.489), (.333,.486,.287,.713),
+                        (.41,.53,.50,.57)))
+    nock = (.50,.84)
+    string = _pair(cap((.29,.704),nock,.011))
+    arrows = _salvo(nock, [(.136,.39),(.50,.133),(.864,.39)], .089, "glacier", "rime")
+    return plate("glacier") + [Layer(string, "nacre", bevel=8), Layer(bow, "gold")] + arrows
+
+
+@icon("briar_volley")
+def briar_volley():
+    # Two horizontal lanes of fire. A thorny fork takes the place of a bow.
+    branch = contour((.122,.47), (.32,.503,.366,.335), (.398,.372),
+                     (.483,.29,.482,.195), (.546,.262,.51,.365),
+                     (.477,.429,.351,.49), (.286,.565,.122,.57))
+    leaves = sdf_union(contour((.357,.52), (.195,.477,.216,.32), (.353,.369,.357,.52)),
+                       contour((.357,.52), (.271,.705,.203,.697), (.166,.565,.357,.52)))
+    branch = sdf_union(branch, shift(branch[::-1],0,.04))
+    arrows = _salvo((.235,.52), [(.78,.236),(.78,.804)], .113, "verdant", "citron")
+    return plate("verdant") + [Layer(branch, "verdant"), Layer(leaves, "verdant")] + arrows
+
+
+@icon("searing_arc")
+def searing_arc():
+    # The hot crest of a wide cut wraps around the back of a curved sabre.
+    flame = contour((.154,.677), (.04,.348,.412,.19), (.35,.254,.37,.28),
+                    (.496,.144,.726,.218), (.64,.228,.569,.30),
+                    (.754,.264,.865,.452), (.644,.27,.395,.435),
+                    (.232,.523,.154,.677))
+    edge = contour((.161,.651), (.256,.31,.56,.318), (.464,.361,.416,.432),
+                   (.60,.32,.787,.398), (.528,.344,.161,.651))
+    sabre = contour((.351,.656), (.65,.57,.831,.356),
+                    (.758,.652,.398,.752))
+    guard = contour((.255,.574), (.351,.571,.449,.73),
+                    (.54,.861,.631,.782), (.543,.946,.388,.79),
+                    (.327,.704,.255,.574))
+    return plate("ember") + [Layer(flame, "ember"), Layer(edge, "ember_hot", bevel=12),
+            Layer(cap((.244,.79),(.38,.698),.036), "leather"),
+            Layer(disc((.244,.79),.044), "gold"), Layer(sabre, "steel", bevel=22),
+            Layer(guard, "gold")]
+
+
+@icon("glacier_crash")
+def glacier_crash():
+    # The greatsword splits a frozen floor: the near lip of the shock ring
+    # crosses the descending point, and the ice breaks out beyond the guard.
+    ring = sdf_subtract(ellipse((.50,.682),.346,.149), ellipse((.50,.682),.279,.106))
+    shards = _pair(poly((.435,.702),(.28,.673),(.14,.444),(.291,.515),
+                        (.306,.431),(.386,.542)))
+    chips = _pair(poly((.14,.444),(.291,.515),(.354,.647)))
+    sword = poly((.414,.346),(.586,.346),(.574,.63),(.50,.824),(.426,.63))
+    guard = _pair(poly((.50,.318),(.302,.298),(.261,.347),(.356,.397),(.50,.396)))
+    return plate("glacier") + [Layer(ring, "rime"), Layer(shards, "glacier"),
+            Layer(chips, "rime"), Layer(cap((.50,.181),(.50,.33),.031), "steel_dark"),
+            Layer(disc((.50,.183),.047), "gold"), Layer(sword, "steel"),
+            Layer(poly((.50,.37),(.584,.37),(.574,.63),(.50,.824)), "glacier"),
+            Layer(guard, "steel_dark"), Layer(box((.50,.357),.047,.047,.785), "rime"),
+            Layer(np.minimum(ring, box((.50,.801),.22,.054)), "rime")]
+
+
+@icon("viper_fangs")
+def viper_fangs():
+    # Two curved blades under a snake's brow. The mouth is negative space.
+    brow = _pair(contour((.50,.19), (.343,.185,.17,.327), (.275,.42),
+                         (.278,.508,.38,.522), (.419,.47,.50,.497)))
+    eye = _pair(contour((.285,.31), (.355,.322,.455,.402),
+                        (.321,.452,.285,.31)))
+    fangs = _pair(contour((.252,.47), (.306,.442,.408,.511),
+                          (.353,.64,.408,.817), (.272,.71,.252,.47)))
+    edge = _pair(contour((.252,.47), (.284,.473,.318,.494),
+                         (.301,.63,.408,.817), (.272,.71,.252,.47)))
+    collars = _pair(cap((.247,.455),(.411,.506),.024))
+    venom = contour((.50,.587), (.475,.67,.439,.737), (.416,.819,.50,.826),
+                    (.584,.819,.561,.737), (.526,.67,.50,.587))
+    return plate("verdant") + [Layer(brow, "verdant"), Layer(eye, "citron", bevel=12),
+            Layer(fangs, "steel"), Layer(edge, "nacre", bevel=13),
+            Layer(collars, "gold"), Layer(venom, "citron")]
+
+
+@icon("cinder_guard")
+def cinder_guard():
+    # A heater shield backed by two tangential bursts. The near stroke of
+    # the blast ring is below the fire, leaving the tongue intact at HUD size.
+    shield = contour((.50,.15), (.616,.255,.766,.249), (.767,.652,.50,.862),
+                     (.233,.652,.234,.249), (.384,.255,.50,.15))
+    ring = sdf_subtract(ellipse((.50,.531),.395,.143), ellipse((.50,.531),.334,.092))
+    front = np.minimum(ring, box((.50,.69),.39,.155))
+    sparks = _pair(poly((.11,.384),(.203,.399),(.18,.301)))
+    flame = contour((.49,.609), (.31,.566,.389,.39), (.412,.457,.441,.448),
+                    (.41,.355,.515,.263), (.507,.401,.588,.443),
+                    (.608,.395,.61,.368), (.715,.547,.49,.609))
+    core = contour((.496,.60), (.422,.559,.50,.45), (.59,.557,.496,.60))
+    return plate("ember") + [Layer(ring, "ember", bloom=False), Layer(sparks, "gold"),
+            Layer(shield, "gold"), Layer(shield - U(.049), "iron", bevel=32),
+            Layer(flame, "ember"), Layer(core, "ember_hot"),
+            Layer(front, "ember", bevel=14)]
 
 
 # --- the forge --------------------------------------------------------------
@@ -1980,7 +2241,7 @@ ICON_AURA = {
     "fireball": FAMILY_AURA["ember"], "cinder_lance": FAMILY_AURA["ember"],
     "fire_ray": FAMILY_AURA["ember"],
     "ember_edge": FAMILY_AURA["ember"],
-    "bone_spear": FAMILY_AURA["bone"], "grave_bloom": FAMILY_AURA["bone"],
+    "bone_spear": FAMILY_AURA["physical"], "grave_bloom": FAMILY_AURA["bone"],
     "ember_ward": FAMILY_AURA["ember"], "energy_shield": FAMILY_AURA["gold"],
     "focus": FAMILY_AURA["teal"], "stone_skin": FAMILY_AURA["ash"],
     "shield_shove": FAMILY_AURA["gold"], "shield_bash": FAMILY_AURA["gold"],
@@ -1990,7 +2251,14 @@ ICON_AURA = {
     "healing_potion": FAMILY_AURA["blood"],
     "twin_nock": FAMILY_AURA["gold"], "crosscut": FAMILY_AURA["steel"],
     "fault_stamp": FAMILY_AURA["ember"], "needle_rush": FAMILY_AURA["teal"],
-    "splinter_bolt": FAMILY_AURA["bone"], "rim_hook": FAMILY_AURA["gold"],
+    "splinter_bolt": FAMILY_AURA["ice"], "rim_hook": FAMILY_AURA["gold"],
+    "orrery_seed": FAMILY_AURA["nature"],
+    "thorn_lance": FAMILY_AURA["nature"], "sporeburst": FAMILY_AURA["nature"],
+    "frost_shard": FAMILY_AURA["ice"], "winter_star": FAMILY_AURA["ice"],
+    "sun_cinder": FAMILY_AURA["ember"], "blood_needle": FAMILY_AURA["physical"],
+    "rime_fan": FAMILY_AURA["ice"], "briar_volley": FAMILY_AURA["nature"],
+    "searing_arc": FAMILY_AURA["ember"], "glacier_crash": FAMILY_AURA["ice"],
+    "viper_fangs": FAMILY_AURA["nature"], "cinder_guard": FAMILY_AURA["ember"],
 }
 
 

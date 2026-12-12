@@ -3,6 +3,7 @@ extends PanelContainer
 ## Shared readout for passive ability ranks and carried modifiers.
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Art = preload("res://scripts/roguelite/card_art.gd")
@@ -14,6 +15,15 @@ const GROUP_LABEL := {Mods.INVENTORY_DAMAGE: "damage mod", Mods.INVENTORY_ABILIT
 ## is a fraction. Neither a flag's counter nor a stacking-curve weight is player text.
 const PERCENT_LABEL := {
 	"damage_mult": "Weapon damage bonus",
+	"dot_damage_mult": "Damage over time bonus",
+	"nature_damage_mult": "Nature damage bonus",
+	"fire_damage_mult": "Fire damage bonus",
+	"ice_damage_mult": "Ice damage bonus",
+	"physical_damage_mult": "Physical damage bonus",
+	"poison_chance": "Chance to inflict Poison",
+	"burn_chance": "Chance to inflict Burn",
+	"cold_chance": "Chance to inflict Cold",
+	"rend_chance": "Chance to add another Bleed",
 	"attack_mult": "Attack speed bonus",
 	"melee_damage_mult": "Melee damage bonus",
 	"melee_attack_mult": "Melee speed bonus",
@@ -68,7 +78,7 @@ const PERCENT_LABEL := {
 	"currency_mult": "Gold earned bonus",
 	"damage_close_mult": "Close-range damage bonus",
 	"damage_far_mult": "Long-range damage bonus",
-	"damage_per_mark": "Damage per mark type (before diminishing returns)",
+	"damage_per_mark": "Damage bonus per distinct status",
 	"dodge_chance": "Chance to dodge",
 	"step_recovery": "Step recovery reduction",
 	"step_speed": "Step speed bonus",
@@ -97,6 +107,10 @@ const PERCENT_LABEL := {
 	"damage_on_kill": "Damage bonus after a kill",
 	"mark_potency.burn": "Burn strength bonus",
 	"shop_discount": "Shop discount",
+	"levelup_per_island": "Chance to raise an upgrade on clear",
+	"extra_chest_kills": "Bonus chest progress per kill",
+	"extra_chest_islands": "Bonus cache chance on clear",
+	"chest_mods": "Chance of an extra cache or hoard card",
 	"mark_damage_taken_mult": "Incoming status damage change",
 	"echo_one_chance": "Chance of a bonus attack",
 	"echo_two_chance": "Chance of two bonus attacks",
@@ -160,15 +174,11 @@ const QUANTITY_FORMAT := {
 	"chest_offers": "Change in chest choices: %s",
 	"crit_burst_radius": "Burst radius: %s m",
 	"mega_crit_mult": "Mega critical damage: %s×",
-	"levelup_per_island": "Upgrades raised per island: %s",
-	"extra_chest_kills": "Kills per chest: %s",
-	"extra_chest_islands": "Islands per chest: %s",
 	"keep_offer": "Unchosen cards kept: %s",
 	"death_mark_radius": "Status radius: %s m",
 	"roll_distance": "Extra roll distance: %s m",
 	"gold_on_hit_taken": "Gold lost when hit: %s",
 	"max_hp_flat_on_hit": "Max health change when hit: %s",
-	"chest_mods": "Extra cards per chest: %s",
 	"air_jumps": "Extra air jumps: %s",
 	"slide_damage": "Slide damage: %s",
 	"relic_extra": "Extra relics per floor: %s",
@@ -196,29 +206,16 @@ const RULE := Color("4a4232")
 
 static func ability_entry(id: String, rank: int, starter: bool, staff: bool) -> Dictionary:
 	var row := AbilityRules.by_id(id)
-	var chance := AbilityRules.proc_chance(id, rank)
-	var power := AbilityRules.proc_power(id, rank)
+	var copy := AbilityCopy.new(row, rank, staff)
 	var art := AbilityRules.icon_texture(id)
-	var odds := String.num(chance * 100.0, 1) + "%"
-	var scale := String.num(power, 2) + "×"
-	var trigger := "melee hit" if AbilityRules.on_melee_hit(row) else ("shield block" if AbilityRules.on_shield_block(row) else "attack")
-	var detail := str(row.get("description", ""))
+	var stats := copy.stats()
 	if starter:
-		detail += " The first rank comes from your equipment and cannot be dropped."
-	var brief := "%s per %s" % [odds, trigger]
-	var stats := "%s chance per %s  ·  %s base power" % [odds, trigger, scale]
-	if AbilityRules.on_melee_hit(row):
-		stats += "\n7 sec weapon fire · success refreshes"
-	elif starter and staff and AbilityRules.is_spell(row):
-		brief = "100%% cast if affordable · %s swing" % odds
-		stats = "Right click: guaranteed when affordable\nMelee: %s chance  ·  %s base power" % [odds, scale]
-	var stamina_cost := float(row.get("stamina_cost", 0.0))
-	if stamina_cost > 0.0:
-		stats += "\nBase stamina cost: " + String.num(stamina_cost, 2)
+		stats += "\nRank 1 comes from gear and cannot be dropped."
 	return {"id": id, "source": "ability", "level": rank, "name": str(row.get("name", id.capitalize())), "active": true,
 		"group": Mods.INVENTORY_ABILITY, "rarity": "ability",
 		"kind": "Starter ability" if starter else "Ability", "icon": art if art != null else Art.sigil("ability"),
-		"detail": detail, "brief": brief, "stats": stats}
+		"element": copy.element, "tint": copy.tint, "brief": copy.trigger, "stats": stats,
+		"detail": copy.outcome if copy.status.is_empty() else copy.status}
 
 static func mod_entry(id: String, rank: int, engine, family: String) -> Dictionary:
 	var rarity := Mods.rarity_of(id)
@@ -259,6 +256,7 @@ static func _stat_line(engine, family: String, key: String, tagged: bool) -> Str
 		return "%s: %s%%" % [PERCENT_LABEL[key], String.num(value * 100.0, 2)]
 	if key == "crit_mult_flat": value = engine.crit_multiplier()
 	elif key == "heal_on_kill": value += 1.0
+	elif key == "mega_crit_mult": value += engine.crit_multiplier() - engine.CRIT_MULTIPLIER
 	return str(QUANTITY_FORMAT[key]) % String.num(value, 2)
 
 static func carried(body) -> Array[Dictionary]:
@@ -266,15 +264,16 @@ static func carried(body) -> Array[Dictionary]:
 	if not is_instance_valid(body) or not is_instance_valid(body.rig): return entries
 	var rig = body.rig
 	var primary := AbilityRules.primary_starter(rig)
+	var manual := AbilityRules.staff_cast(rig)
 	var run = body.get("roguelite")
 	if not primary.is_empty() and AbilityRules.primary_family(rig) != AbilityRules.TYPE_UNARMED:
 		var rank := int(run.ability_level(primary)) if is_instance_valid(run) else 1
-		entries.append(ability_entry(primary, maxi(1, rank), true, rig.staff_active))
+		entries.append(ability_entry(primary, maxi(1, rank), true, primary == manual))
 	if not is_instance_valid(run): return entries
 	for id in AbilityRules.catalog_ids():
 		var rank := int(run.ability_levels.get(id, 0))
 		if rank > 0 and id != primary:
-			var entry := ability_entry(id, rank, false, false)
+			var entry := ability_entry(id, rank, false, manual == id)
 			if not run.fits_carried_gear(AbilityRules.by_id(id)):
 				entry.active = false
 				entry.stats = "Inactive with current equipment\n" + str(entry.stats)
@@ -288,7 +287,7 @@ static func carried(body) -> Array[Dictionary]:
 	return entries
 
 static func tip(entry: Dictionary) -> String:
-	return "%s  ·  Rank %d\n%s\n%s" % [entry.name, entry.level, entry.stats, entry.detail]
+	return ("%s  ·  Rank %d\n%s\n%s" % [entry.name, entry.level, entry.stats, entry.detail]).strip_edges()
 
 func compose(entry: Dictionary) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -313,10 +312,12 @@ func compose(entry: Dictionary) -> void:
 	_text(column, str(entry.kind), 11, TEAL)
 	var title := _text(column, str(entry.name), 21, GOLD, HORIZONTAL_ALIGNMENT_LEFT, Ledger.FONT_DISPLAY)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_stat(column, "RANK", str(entry.level))
+	var cap := AbilityRules.MAX_PROC_LEVEL if entry.source == "ability" else Mods.max_stacks(entry.id)
+	_stat(column, "RANK", "%d/%d" % [entry.level, cap])
 	_rule(column)
-	var detail := _text(column, str(entry.detail), 14, CREAM)
-	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if not str(entry.detail).is_empty():
+		var detail := _text(column, str(entry.detail), 15, entry.get("tint", CREAM))
+		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if not str(entry.stats).is_empty():
 		var stats := _text(column, str(entry.stats), 14, TEAL)
 		stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

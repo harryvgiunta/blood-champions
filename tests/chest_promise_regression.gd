@@ -70,6 +70,7 @@ func execute() -> void:
 		_check_sparse_shelf()
 		_check_shop_quotes()
 		_check_stamina_cards()
+		await _check_trading()
 	if is_instance_valid(replica_view): replica_view.queue_free()
 	game.queue_free()
 	await process_frame
@@ -131,6 +132,8 @@ func _check_skill_chests() -> void:
 		var payload := Props.payload_of(chest)
 		var offers := host.offers_of(payload, peer)
 		var run = host.players[peer]
+		check(offers.has(Rules.primary_starter(run.body.rig)) and offers.any(func(id): return run.ability_level(id) == 0),
+			"opening hand offers a starter rank alongside discovery")
 		check(not offers.is_empty() and payload.payout == Mods.PAYOUT_SKILLS and payload.offer_kind == "skill", "ability promise pays only combat skills")
 		for id in offers:
 			check(run.can_gain_ability(str(id)) and Mods.get_mod(str(id)).is_empty(), "skill fits its actual recipient: " + str(id))
@@ -354,3 +357,143 @@ func _check_shop_quotes() -> void:
 		var before := int(host.players[1].engine.stacks_of(id))
 		check(host.choose_draft(1, drop_serial, 0, id).ok and host.players[1].engine.stacks_of(id) == before + 1, "intentional surfaceless dropped card remains claimable")
 	game.roguelite_hud.close_all()
+
+
+func _lesson(peer: int, id: String) -> Dictionary:
+	for row in host.training_wares_for(peer):
+		if row.id == id:
+			return host.shop_quote(row, peer)
+	return {}
+
+
+func _shop_picture(page: String) -> void:
+	for frame in 3: await process_frame
+	if DisplayServer.get_name() == "headless" or not OS.get_cmdline_user_args().has("--capture-shop"):
+		return
+	await RenderingServer.frame_post_draw
+	var file := "res://.runtime/shop_%s.png" % page
+	check(root.get_texture().get_image().save_png(file) == OK, "saved actual shop view: " + page)
+
+
+func _check_trading() -> void:
+	var buyer = host.players[1]
+	var other = host.players[GUEST]
+	for run in [buyer, other]:
+		run.engine.replace_stacks({})
+		run.ability_levels.clear()
+		run.apply_stats()
+	var starter := Rules.primary_starter(other.body.rig)
+	if not check(not starter.is_empty() and other.ability_level(starter) == 1, "guest starts with the staff's free rank"): return
+	for id in ["vitality", "rapid_fire", "speed_demon", "power_punch", "lucky_charm", "thick_blood"]:
+		check(buyer.take_mod(id).ok, "holder can use a bargain copy of " + id)
+	game.warband.award_gold(5000)
+	var hud = game.roguelite_hud
+	var rank := 1
+	for stop in [6, 9, 16, 19]:
+		host.admin_goto_level(stop)
+		if not check(host.shop_wares.size() == 1, "one stall at stop %d" % stop): return
+		var serial: int = host.shop_wares.keys()[0]
+		var stall := host.prop_for_serial(serial)
+		buyer.body.global_position = stall.global_position + Vector3.BACK
+		other.body.global_position = stall.global_position + Vector3.BACK + Vector3.RIGHT
+		var capacity := 2 if stop in [6, 16] else 3
+		check(host.training_left(GUEST) == capacity, "a new floor refreshes the lesson budget")
+		if stop == 6:
+			await _shop_investments(serial, buyer, hud)
+			guest._floor_serial = host._floor_serial
+			guest.shop_level = true
+			guest.market_level = true
+			guest.level = stop
+			guest.apply_event(host._inventory_event(other))
+			check(guest.training_wares_for(GUEST) == host.training_wares_for(GUEST), "guest sees the same lessons as the host")
+		for lesson in capacity:
+			var quote := _lesson(GUEST, starter)
+			if rank == Rules.MAX_PROC_LEVEL:
+				check(quote.is_empty(), "the master rank leaves training even with an unused lesson")
+				break
+			if not check(not quote.is_empty(), "owned skill is trainable at rank %d" % rank): return
+			var purse := host.gold()
+			if rank == 1:
+				for invalid in [{"price": 1}, {"rank": 0}, {"player_id": buyer.player_id}, {"id": "unowned"}]:
+					check(not host.train(serial, GUEST, quote.merged(invalid, true)).ok, "altered lesson refused: " + str(invalid))
+				other.body.global_position += Vector3.BACK * 12
+				check(not host.train(serial, GUEST, quote).ok, "remote training refused")
+				other.body.global_position -= Vector3.BACK * 12
+				game.warband.spend_gold(purse)
+				check(not host.train(serial, GUEST, quote).ok and host.training_left(GUEST) == capacity
+					and other.ability_level(starter) == rank, "no gold: no charge, lesson or rank consumed")
+				game.warband.award_gold(purse)
+			var packet := {"t": "train", "serial": serial, "quote": quote}
+			host.handle_request(GUEST, packet)
+			host.handle_request(GUEST, packet)
+			rank += 1
+			check(host.gold() == purse - quote.price and other.ability_level(starter) == rank
+				and host.training_left(GUEST) == capacity - lesson - 1,
+				"even a replay buys one guest rank for exactly the displayed price")
+			if stop == 6:
+				guest.apply_event(host._inventory_event(other))
+				check(guest.training_left(GUEST) == host.training_left(GUEST)
+					and guest.players[GUEST].ability_level(starter) == rank, "absolute lesson receipts reach the guest")
+		if rank < Rules.MAX_PROC_LEVEL:
+			check(not host.train(serial, GUEST, _lesson(GUEST, starter)).ok, "no extra lesson on a spent floor")
+	check(rank == 10 and other.ability_level(starter) == 10, "four regular stops can master a starter without random ranks")
+
+
+func _shop_investments(serial: int, buyer, hud) -> void:
+	var stock := host.shop_wares_for(serial, 1)
+	var peer_stock := host.shop_wares_for(serial, GUEST).duplicate(true)
+	hud.open_shop(serial, stock)
+	for id in ["collectors_bounty", "special_delivery"]:
+		var index := stock.find_custom(func(w): return w.id == id)
+		if not check(index >= 0, "market supports early investment in " + id): return
+		var purse := host.gold()
+		var button: Button = hud._overlay_body.get_node("Cards/Ware_%d" % index)
+		button.pressed.emit()
+		check(hud._shop_open and buyer.engine.stacks_of(id) == 1 and host.gold() == purse - stock[index].price,
+			"the market stays open after the exact price is spent")
+	check(host._earn_gold(100, buyer) == 115, "the very next personal payout includes the earnings perk")
+	var extra := host.shop_wares_for(serial, 1).filter(func(w): return w.get("bargain", false))
+	if not check(extra.size() == 1 and buyer.engine.stacks_of(extra[0].id) > 0
+		and extra[0].price * 2 == extra[0].list_price, "immediate half-price copy from the buyer's build"): return
+	var quote := _lesson(1, "special_delivery")
+	var train: Button = hud._overlay.find_child("Training", true, false)
+	train.pressed.emit()
+	var lesson: Button = hud._overlay_body.get_node("Cards/TrainMod_special_delivery")
+	lesson.pressed.emit()
+	check(buyer.engine.stacks_of("special_delivery") == 2 and host.training_left(1) == 1,
+		"one lesson increases the current stock immediately")
+	buyer.drop_upgrade("mod", "special_delivery")
+	host._publish_inventory(buyer)
+	check(not host.train(serial, 1, quote).ok, "dropping a rank cannot replay a paid quote")
+	check(buyer.take_mod("special_delivery").ok, "the original delivery can be re-equipped")
+	host._publish_inventory(buyer)
+	var deals := host.shop_wares_for(serial, 1).filter(func(w): return w.get("bargain", false))
+	check(deals.size() == 2 and deals[0].id == extra[0].id and deals[0].id != deals[1].id,
+		"re-equipping never duplicates or rerolls a delivery")
+	var stale_price := host.shop_quote(extra[0], 1)
+	buyer.engine.add_mod("ring_of_value", 10)
+	buyer.engine.add_mod("special_delivery", 8)
+	host._publish_inventory(buyer)
+	stock = host.shop_wares_for(serial, 1)
+	var bargain_index := stock.find_custom(func(w): return w.id == extra[0].id)
+	check(not host.buy(serial, bargain_index, 1, stale_price).ok, "the old price cannot buy a repriced ware")
+	var unique := {}
+	var bargains := 0
+	for ware in stock:
+		check(not unique.has(ware.id), "stock never repeats " + str(ware.id))
+		unique[ware.id] = true
+		if ware.get("bargain", false):
+			bargains += 1
+			check(ware.price == roundi(ware.list_price * 0.30) and ware.price > 0, "both discounts apply once")
+	check(bargains == 10 and host.shop_wares_for(serial, GUEST) == peer_stock, "ten delivery slots stay personal")
+	await _shop_picture("training")
+	train.pressed.emit()
+	await _shop_picture("wares")
+	var deal: Dictionary = stock[bargain_index]
+	var before: int = buyer.engine.stacks_of(deal.id)
+	var gold := host.gold()
+	var buy: Button = hud._overlay_body.get_node("Cards/Ware_%d" % bargain_index)
+	buy.pressed.emit()
+	check(host.gold() == gold - deal.price and buyer.engine.stacks_of(deal.id) == before + 1,
+		"the discounted copy is a real, individually priced upgrade")
+	hud.close_all()

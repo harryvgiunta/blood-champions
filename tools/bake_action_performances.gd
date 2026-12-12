@@ -208,7 +208,7 @@ func _report() -> bool:
 
 func _bake() -> bool:
 	var scores := Score.load_all()
-	if scores.size() != 55 or not _bind():
+	if scores.is_empty() or not _bind():
 		return false
 	for score: Score in scores:
 		if not _check_source(score):

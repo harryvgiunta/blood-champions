@@ -12,7 +12,7 @@ uniform vec3 glow : source_color = vec3(0.45, 0.95, 1.0);
 uniform float energy = 1.0;
 // The first `head` of the strip is the light itself, `bulb` metres across.
 const float head = 0.12;
-const float bulb = 0.05;
+const float bulb = 0.095;
 
 varying float v_t;
 varying float v_side;
@@ -25,12 +25,12 @@ void vertex() {
 	float y = t < head ? -t / head * bulb : -(bulb + (t - head) / (1.0 - head) * length_m);
 	float sway = sin(TIME * 0.6 + phase) * 0.025 * (-y);
 	vec4 view = MODELVIEW_MATRIX * vec4(sway, y, 0.0, 1.0);
-	float width = t < head ? bulb : 0.0024;
+	float width = t < head ? bulb : 0.009;
 	view.x += UV.x * width * 2.0;
 	POSITION = PROJECTION_MATRIX * view;
 	v_t = t;
 	v_side = UV.x * 2.0;
-	v_bright = INSTANCE_CUSTOM.b;
+	v_bright = INSTANCE_CUSTOM.b * (0.85 + 0.35 * sin(TIME * 1.6 + phase));
 }
 
 void fragment() {

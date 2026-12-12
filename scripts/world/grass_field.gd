@@ -24,10 +24,10 @@ const GRASS_BEND := 0.42
 
 ## Scatters the style's grass, flowers and ferns round `parent` and batches them.
 ## By default candidates are drawn from a disc of each config's `radius` with its
-## radial `density_falloff`; a scene whose cover follows a shape instead (a lane's
-## verges, a camp's rim) passes `sampler`, called with the field's RNG, which
-## proposes world x/z points - the configs' `count` is then the target for that
-## shape, and `reserved`, height and slope still reject.
+## radial `density_falloff`. A custom sampler receives the seeded RNG and
+## proposes world x/z points or a Vector3 already on the surface (no height
+## query). `count` targets that shape; reservations and height still reject.
+## For a surveyed, slope-safe surface use max_slope=90 and omit `ground`.
 static func build(parent: Node3D, style: WorldStyle, ground: Callable, reserved: Callable, seed: int,
 		sampler: Callable = Callable()) -> Dictionary:
 	# With no pace callback the shared builder never suspends. Dynamic dispatch
@@ -40,7 +40,7 @@ static func build(parent: Node3D, style: WorldStyle, ground: Callable, reserved:
 static func build_paced(parent: Node3D, style: WorldStyle, ground: Callable, reserved: Callable, seed: int,
 		sampler: Callable, pace: Callable = Callable()) -> Dictionary:
 	var counts := {"grass": 0, "flowers": 0, "ferns": 0, "chunks": 0}
-	if parent == null or style == null or not ground.is_valid():
+	if parent == null or style == null or not (ground.is_valid() or sampler.is_valid()):
 		return counts
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
@@ -165,17 +165,24 @@ static func _collect_into(result: Array[Dictionary], rng: RandomNumberGenerator,
 		if attempt % _ATTEMPT_SLICE == 0 and pace.is_valid() and not await pace.call():
 			return false
 		var point: Vector2
+		var position: Vector3
 		# Normalised radial distance: denser near the build centre, thinner out
 		# at world edge. Scenes tune this with `density_falloff`.
 		var radial := 0.0
 		if sampler.is_valid():
-			point = sampler.call(rng)
+			var sample: Variant = sampler.call(rng)
+			if sample is Vector3:
+				position = sample
+				point = Vector2(position.x, position.z)
+			else:
+				point = sample
+				position = ground.call(point)
 		else:
 			var angle := rng.randf_range(0.0, TAU)
 			var distance := sqrt(rng.randf()) * radius
 			point = center + Vector2(cos(angle), sin(angle)) * distance
 			radial = clampf(distance / radius, 0.0, 1.0)
-		var position: Vector3 = ground.call(point)
+			position = ground.call(point)
 		if not position.is_finite():
 			continue
 		if position.y < height_range.x or position.y > height_range.y:

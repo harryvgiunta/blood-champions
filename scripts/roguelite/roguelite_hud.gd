@@ -11,6 +11,8 @@ extends CanvasLayer
 ## field ledger's corner; its one button dismisses the local copy, not the run.
 
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
+const AbilityRules = preload("res://scripts/ability_rules.gd")
+const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Stage = preload("res://scripts/roguelite/roguelite_stage.gd")
 const Draft = preload("res://scripts/roguelite/world_draft.gd")
@@ -21,10 +23,12 @@ const PointerGate = preload("res://scripts/pointer_gate.gd")
 const LAYER := 7
 ## How many carried upgrades the plate lists before it says "and more".
 const MOD_ROWS_SHOWN := 12
-## Three shop wares fit across the ledger.
+enum ShopPage { WARES, TRAINING, COMPACTS }
 const CARD_COLUMNS := 3
 const CARD_GAP := 14
-const PANEL_CARDS := 1160.0
+const SHOP_CARD_WIDTH := 380.0
+## Panel margins and room for a vertical scrollbar, even before it appears.
+const SHOP_GUTTER := 44.0 + 24.0
 const Card = preload("res://scripts/roguelite/reward_card.gd")
 const INK := Color(0.94, 0.88, 0.72)
 const MUTED := Color(0.70, 0.64, 0.52)
@@ -60,7 +64,13 @@ var _overlay_body: VBoxContainer
 var _overlay_hint: Label
 var _overlay_serial := 0
 var _shop_open := false
-var _reading_compacts := false
+var _shop_page := ShopPage.WARES
+var _shop_wares: Array = []
+var _shop_heading := ""
+var _shop_gold := 0
+var _shop_scroll: ScrollContainer
+var _training_button: Button
+var _close_shop: Button
 var _draft: Draft
 var _shop_buttons: Array[Button] = []
 var _last_biome := ""
@@ -183,11 +193,7 @@ func _build() -> void:
 	var panel := PanelContainer.new()
 	panel.name = "ShopPanel"
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	panel.custom_minimum_size = Vector2(620, 340)
-	panel.offset_left = -310
-	panel.offset_right = 310
-	panel.offset_top = -170
-	panel.offset_bottom = 170
+	panel.theme = Ledger.get_theme()
 	# The window wears the same rendered iron plate every other panel in the game
 	# does; a flat rectangle behind a set of textured cards reads as a debug box.
 	panel.add_theme_stylebox_override("panel", _panel_skin())
@@ -195,14 +201,33 @@ func _build() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 10)
 	panel.add_child(column)
-	_overlay_title = Label.new()
-	_overlay_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_overlay_title.add_theme_color_override("font_color", BRASS)
-	_overlay_title.add_theme_font_size_override("font_size", 24)
-	column.add_child(_overlay_title)
+	var header := _ledger_row(column)
+	_overlay_title = _ledger_label(header, 25, BRASS)
+	_overlay_title.name = "ShopTitle"
+	_overlay_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_overlay_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_overlay_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_training_button = Button.new()
+	_training_button.name = "Training"
+	_training_button.pressed.connect(_turn_training)
+	header.add_child(_training_button)
+	_close_shop = Button.new()
+	_close_shop.name = "CloseShop"
+	_close_shop.text = "LEAVE SHOP"
+	_close_shop.pressed.connect(close_all)
+	header.add_child(_close_shop)
+
+	_shop_scroll = ScrollContainer.new()
+	_shop_scroll.name = "ShopScroll"
+	_shop_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_shop_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_shop_scroll.follow_focus = true
+	column.add_child(_shop_scroll)
 	_overlay_body = VBoxContainer.new()
+	_overlay_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_overlay_body.add_theme_constant_override("separation", 8)
-	column.add_child(_overlay_body)
+	_shop_scroll.add_child(_overlay_body)
+	_overlay.resized.connect(_size_shop)
 	_overlay_hint = Label.new()
 	_overlay_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_overlay_hint.add_theme_color_override("font_color", MUTED)
@@ -300,8 +325,10 @@ func _refresh() -> void:
 		_last_gold = gold
 		_last_keys = keys
 		_purse_label.text = "%d gold   ·   %d %s" % [gold, keys, "key" if keys == 1 else "keys"]
-		if _shop_open:
-			refresh_shop(_overlay_serial, director.shop_wares_for(_overlay_serial, director.local_peer()))
+	# Shared payouts and other shoppers change affordability, not these
+	# offers. Leave the exact quotes, scroll and any held button in place.
+	if _shop_open and gold != _shop_gold:
+		_show_shop_gold(gold)
 	_refresh_upgrades(local)
 
 
@@ -602,128 +629,277 @@ func _close_draft(accepted: bool = false) -> void:
 	_draft = null
 
 
-## The shop board lays its wares out on the ledger.
-func _card_grid() -> GridContainer:
-	var grid := GridContainer.new()
-	grid.name = "Cards"
-	grid.columns = CARD_COLUMNS
-	grid.add_theme_constant_override("h_separation", CARD_GAP)
-	grid.add_theme_constant_override("v_separation", CARD_GAP)
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_overlay_body.add_child(grid)
-	return grid
-
-
-func _grid_height(count: int) -> float:
-	var rows := maxi(1, ceili(float(count) / float(CARD_COLUMNS)))
-	return float(rows) * Card.HEIGHT + float(rows - 1) * CARD_GAP
-
-
-## The panel grows with its cards instead of clipping them: three is one row,
-## and anything past it is another card's height plus the gap.
-func _resize_overlay(body_height: float, width: float) -> void:
-	var panel = _overlay.get_node_or_null("ShopPanel")
-	if panel == null:
+## The frame never grows with the stock. Only its shelves scroll, leaving the
+## purse, training allowance, exit and the director's reply in view.
+func _size_shop() -> void:
+	if not _shop_open:
 		return
-	var height := clampf(maxf(330.0, body_height + 172.0), 330.0, 900.0)
-	panel.custom_minimum_size = Vector2(width, height)
+	var width := minf(_overlay.size.x - 32.0, SHOP_GUTTER + CARD_COLUMNS * SHOP_CARD_WIDTH + (CARD_COLUMNS - 1) * CARD_GAP)
+	var height := minf(_overlay.size.y - 32.0, 840.0)
+	var grid: GridContainer = _overlay_body.get_node("Cards")
+	grid.columns = clampi(floori((width - SHOP_GUTTER + CARD_GAP) / (SHOP_CARD_WIDTH + CARD_GAP)), 1, CARD_COLUMNS)
+	var panel: PanelContainer = _overlay.get_node("ShopPanel")
 	panel.offset_left = -width * 0.5
 	panel.offset_right = width * 0.5
 	panel.offset_top = -height * 0.5
 	panel.offset_bottom = height * 0.5
+	_link_shop_focus(grid)
 
 
 func open_shop(serial: int, wares: Array) -> void:
-	_draw_shop(serial, wares, false)
+	_close_draft()
+	_overlay_serial = serial
+	_shop_open = true
+	_shop_wares = wares
+	_draw_shop(ShopPage.WARES)
 
 
 func refresh_shop(serial: int, wares: Array) -> void:
 	if _shop_open and _overlay_serial == serial:
-		_draw_shop(serial, wares, _reading_compacts)
+		_shop_wares = wares
+		_draw_shop(_shop_page, true)
 
 
-func _draw_shop(serial: int, wares: Array, compacts: bool) -> void:
-	_clear_overlay()
-	_overlay_serial = serial
-	_shop_open = true
-	_reading_compacts = compacts
-	var purse := int(director.gold())
+func _show_shop_gold(gold: int) -> void:
+	_shop_gold = gold
+	_overlay_title.text = "%s  ·  %d GOLD" % [_shop_heading, gold]
+	for button in _shop_buttons:
+		if button is Card:
+			button.show_price(gold)
+
+
+func _turn_training() -> void:
+	if _shop_open:
+		_draw_shop(ShopPage.WARES if _shop_page == ShopPage.TRAINING else ShopPage.TRAINING)
+
+
+func _turn_ledger(turn: Button) -> void:
+	if turn.is_inside_tree():
+		_draw_shop(ShopPage.WARES if _shop_page == ShopPage.COMPACTS else ShopPage.COMPACTS)
+
+
+func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
+	var focused := get_viewport().gui_get_focus_owner()
+	var previous := focused.name if refreshing and focused != null else &""
+	_clear_shelves()
 	var peer := int(director.local_peer())
 	var runner = _local_player()
-	var stop := "THE MARKET" if director.market_level else "THE SHOP"
-	_overlay_title.text = "%s  ·  %d GOLD" % ["GREED COMPACTS" if compacts else stop, purse]
-	var grid := _card_grid()
+	var left := int(director.training_left(peer))
+	var training := page == ShopPage.TRAINING
 	var compact_count := 0
-	for index in wares.size():
-		var ware: Dictionary = wares[index]
-		var is_compact := bool(ware.get("compact", false))
-		if is_compact:
-			compact_count += 1
-		if compacts != is_compact:
-			continue
-		var id := str(ware.id)
-		var row := Mods.get_mod(id)
-		var price := int(ware.price)
-		var owned := int(runner.engine.stacks_of(id)) if is_instance_valid(runner) else 0
-		var cap := Mods.max_stacks(id)
-		var sold := bool(ware.get("sold", false))
-		var available := is_instance_valid(runner) and not sold and owned < cap and price <= purse
-		var action := "SIGN" if compacts else "BUY"
-		if sold:
-			action = "SOLD"
-		elif owned >= cap:
-			action = "AT CAP"
-		elif price > purse:
-			action = "NEED GOLD"
-		var terms := Mods.description_of(id)
-		var meta := "%s  ·  %s  ·  Rank %d/%d" % [Mods.family_label_of(id), Mods.rarity_of(id).capitalize(), owned, cap]
-		if compacts:
-			meta = "GREED  ·  OWN %d/%d" % [owned, cap]
-			terms = "Gain: %s\nCost: %s" % [row.benefit, row.cost]
-		var card = Card.new()
-		card.compose(str(ware.name), meta, terms, Mods.rarity_of(id), Mods.family_of(id),
-			"%s  ·  %d GOLD" % [action, price])
-		if compacts:
-			# Space for two wrapped terms plus the signature price inside the bevel.
-			card.custom_minimum_size.y += 48.0
-		card.tooltip_text = "%s\n%s" % [terms, "Purchased" if sold else meta]
-		card.focus_entered.connect(func() -> void: _overlay_hint.text = card.tooltip_text)
-		card.set_spent(not available)
-		card.pressed.connect(_on_shop_pressed.bind(serial, index, director.shop_quote(ware, peer)))
-		grid.add_child(card)
-		_shop_buttons.append(card)
+	var in_stock := 0
+	if not training:
+		for ware: Dictionary in _shop_wares:
+			if ware.get("compact", false):
+				compact_count += 1
+			elif not ware.get("sold", false):
+				in_stock += 1
+		if page == ShopPage.COMPACTS and compact_count == 0:
+			page = ShopPage.WARES
+	_shop_page = page
+	var compacts := page == ShopPage.COMPACTS
+	_shop_heading = "THE MARKET" if director.market_level else "THE SHOP"
+	if training:
+		_shop_heading = "TRAINING  ·  %d LEFT" % left
+	elif compacts:
+		_shop_heading = "GREED COMPACTS"
+	else:
+		_shop_heading += "  ·  %d IN STOCK" % in_stock
+	_training_button.text = "BACK TO WARES" if training else "TRAINING  ·  %d LEFT" % left
+
+	var turn: Button
 	if compact_count > 0:
-		var turn := Button.new()
+		turn = Button.new()
 		turn.name = "TurnLedger"
 		turn.text = "BACK TO WARES" if compacts else "READ OPTIONAL GREED COMPACTS  (%d)" % compact_count
 		turn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		turn.pressed.connect(_draw_shop.bind(serial, wares, not compacts))
+		turn.pressed.connect(_turn_ledger.bind(turn))
 		_overlay_body.add_child(turn)
+	var grid := GridContainer.new()
+	grid.name = "Cards"
+	grid.add_theme_constant_override("h_separation", CARD_GAP)
+	grid.add_theme_constant_override("v_separation", CARD_GAP)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_overlay_body.add_child(grid)
+	var rows: Array = director.training_wares_for(peer) if training else _shop_wares
+	for index in rows.size():
+		var ware: Dictionary = rows[index]
+		if bool(ware.get("compact", false)) != compacts:
+			continue
+		var card := _shop_card(ware, runner, left)
+		if not training:
+			card.name = "Ware_%d" % index
+		# A shelf index is not a purchase index. Keep the director's original
+		# position and the quote for this exact rendering, never a fresh quote
+		# for whatever might be in that slot when the button is released.
+		card.pressed.connect(_on_shop_pressed.bind(card, _overlay_serial, peer, index, director.shop_quote(ware, peer)))
+		grid.add_child(card)
+		_shop_buttons.append(card)
+	if turn != null:
 		_shop_buttons.append(turn)
-	_resize_overlay(_grid_height(grid.get_child_count()) + (96.0 if compacts else 48.0), PANEL_CARDS)
-	_overlay_hint.text = "Shared gold  ·  Personal stock"
-	_overlay.visible = true
-	for button in _shop_buttons:
-		if not button.disabled:
-			button.grab_focus()
-			break
+	if grid.get_child_count() == 0:
+		var empty := _ledger_label(_overlay_body, 20, INK)
+		empty.text = "No owned skills or items can gain a rank." if training else "No wares available."
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_show_shop_gold(int(director.gold()))
+	_size_shop()
+	_overlay.show()
+	if not refreshing:
+		_shop_scroll.scroll_vertical = 0
+		_overlay_hint.text = "Shared gold  ·  Personal stock"
+		if training:
+			_overlay_hint.text = "Raise one owned skill or item by one rank." if left > 0 else "Training spent. You can still browse your upgrades."
+	# Replacing the grid may happen inside buy/train, before this frame's
+	# layout pass. Don't scroll to a new card's temporary origin on refresh.
+	_shop_scroll.follow_focus = not refreshing
+	var target := _training_button
+	if refreshing:
+		if previous == _close_shop.name:
+			target = _close_shop
+		for button in _shop_buttons:
+			if button.name == previous:
+				target = button
+				break
+	elif compacts:
+		target = turn # Reading is not an invitation to sign on a second press.
+	elif grid.get_child_count() > 0:
+		target = _shop_buttons[0]
+	target.grab_focus()
+	_shop_scroll.follow_focus = true
 
 
-func _on_shop_pressed(serial: int, index: int, quote: Dictionary) -> void:
-	var result: Dictionary = director.buy(serial, index, director.local_peer(), quote)
-	if not bool(result.ok):
-		_overlay_hint.text = str(result.message)
+## Make off-screen rows reachable by D-pad as well as Tab. The scroll view
+## follows focus even when an entire row is sold out or training is spent.
+func _link_shop_focus(grid: GridContainer) -> void:
+	var turn: Button = _overlay_body.get_node_or_null("TurnLedger")
+	var count := grid.get_child_count()
+	var first := _shop_buttons[0] if count > 0 else _training_button
+	var above := turn if turn != null else _training_button
+	var entry := turn if turn != null else first
+	_training_button.focus_neighbor_right = _training_button.get_path_to(_close_shop)
+	_close_shop.focus_neighbor_left = _close_shop.get_path_to(_training_button)
+	_close_shop.focus_next = _close_shop.get_path_to(entry)
+	for button in [_training_button, _close_shop]:
+		button.focus_neighbor_bottom = button.get_path_to(entry)
+	if turn != null:
+		turn.focus_neighbor_top = turn.get_path_to(_training_button)
+		turn.focus_neighbor_bottom = turn.get_path_to(first)
+	for i in count:
+		var card := _shop_buttons[i]
+		var up := _shop_buttons[i - grid.columns] if i >= grid.columns else above
+		var down := _shop_buttons[i + grid.columns] if i + grid.columns < count else _training_button
+		card.focus_neighbor_top = card.get_path_to(up)
+		card.focus_neighbor_bottom = card.get_path_to(down)
+		card.focus_neighbor_left = card.get_path_to(_shop_buttons[maxi(0, i - 1)])
+		card.focus_neighbor_right = card.get_path_to(_shop_buttons[mini(count - 1, i + 1)])
+	# The tree order already runs header -> optional ledger -> cards.
+	var last := _shop_buttons[count - 1] if count > 0 else (turn if turn != null else _close_shop)
+	last.focus_next = last.get_path_to(_training_button)
+	_training_button.focus_previous = _training_button.get_path_to(last)
+	_training_button.focus_neighbor_top = _training_button.focus_previous
+	_close_shop.focus_neighbor_top = _close_shop.get_path_to(last)
+
+
+func _shop_card(ware: Dictionary, runner, left: int) -> Card:
+	var training := _shop_page == ShopPage.TRAINING
+	var compacts := _shop_page == ShopPage.COMPACTS
+	var skill := training and str(ware.kind) == "ability"
+	var id := str(ware.id)
+	var rank := 0
+	if training:
+		rank = int(ware.rank)
+	elif is_instance_valid(runner):
+		rank = int(runner.engine.stacks_of(id))
+	var cap := AbilityRules.MAX_PROC_LEVEL if skill else Mods.max_stacks(id)
+	var rarity := str(ware.rarity) if training else Mods.rarity_of(id)
+	var family := "ability" if skill else Mods.family_of(id)
+	var meta: String
+	var terms: String
+	var icon: Texture2D
+	var copy: AbilityCopy
+	if skill:
+		var definition := AbilityRules.by_id(id)
+		meta = "SKILL  ·  %s" % AbilityRules.family_label(definition)
+		var manual := is_instance_valid(runner) and is_instance_valid(runner.body) and AbilityRules.staff_cast(runner.body.rig) == id
+		copy = AbilityCopy.new(definition, mini(rank + 1, cap), manual)
+		terms = ("Next: " if rank < cap else "") + copy.compact()
+		icon = AbilityRules.icon_texture(id)
+	elif compacts:
+		var row := Mods.get_mod(id)
+		meta = "GREED  ·  OWN %d/%d" % [rank, cap]
+		terms = "Gain: %s\nCost: %s" % [row.benefit, row.cost]
+	else:
+		meta = "%s  ·  %s" % [Mods.family_label_of(id), rarity.capitalize()]
+		terms = Mods.description_of(id)
+	var price := int(ware.price)
+	var sold := bool(ware.get("sold", false))
+	if not compacts:
+		meta += "\nRank %d/%d" % [rank, cap]
+		if not sold and rank < cap:
+			meta += "  ·  Next %d/%d" % [rank + 1, cap]
+	var action := "TRAIN" if training else ("SIGN" if compacts else "BUY")
+	var unavailable := ""
+	if sold:
+		unavailable = "SOLD"
+	elif rank >= cap:
+		unavailable = "AT CAP"
+	elif training and left <= 0:
+		unavailable = "SPENT"
+	if not unavailable.is_empty():
+		action = unavailable
+	var card := Card.new()
+	if training:
+		card.name = ("TrainAbility_" if skill else "TrainMod_") + id
+	card.compose(str(ware.name), meta, terms, rarity, family, "", 0, icon)
+	if skill:
+		card.set_status(copy.status, copy.tint)
+	card.set_offer(action, price, not is_instance_valid(runner) or not unavailable.is_empty())
+	card.custom_minimum_size.x = SHOP_CARD_WIDTH
+	card.size_flags_vertical = Control.SIZE_FILL
+	var deal := "Special Delivery  ·  Half price" if ware.get("bargain", false) else ""
+	var list_price := int(ware.get("list_price", price))
+	if list_price > price:
+		if not deal.is_empty():
+			deal += "  ·  "
+		deal += "Was %d gold" % list_price
+	if not deal.is_empty():
+		card.set_deal(deal)
+	return card
+
+
+func _on_shop_pressed(card: Button, serial: int, peer: int, index: int, quote: Dictionary) -> void:
+	if not card.is_inside_tree() or card.disabled or peer != director.local_peer():
 		return
-	close_all()
-	director._status(str(result.message), 3.5)
+	var result: Dictionary
+	if _shop_page == ShopPage.TRAINING:
+		result = director.train(serial, peer, quote)
+	else:
+		result = director.buy(serial, index, peer, quote)
+	# A client's ok means sent, not sold. Only inventory/stock refreshes
+	# change the cards, ranks, purse or training allowance.
+	if _shop_open and serial == _overlay_serial:
+		_overlay_hint.text = str(result.message)
+	if result.ok:
+		director._status(str(result.message), 3.5)
 
 
-func _clear_overlay() -> void:
+func _unhandled_input(event: InputEvent) -> void:
+	if _shop_open and event is InputEventJoypadButton and event.is_action_pressed(&"ui_cancel"):
+		get_viewport().set_input_as_handled()
+		close_all()
+
+
+func _clear_shelves() -> void:
 	for child in _overlay_body.get_children():
 		_overlay_body.remove_child(child)
 		child.queue_free()
-	_close_draft()
 	_shop_buttons.clear()
+
+
+func _clear_overlay() -> void:
+	_clear_shelves()
+	_close_draft()
+	_shop_wares = []
 	_overlay_serial = 0
 	_shop_open = false
 

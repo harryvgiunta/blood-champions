@@ -10,6 +10,7 @@ signal flight_stopped
 ## Host-only solved surface receipt, including continuing pierces; never expiry.
 signal ink_contact(at: Vector3, normal: Vector3, terrain: bool)
 
+const Elements = preload("res://scripts/elements.gd")
 const Bow = preload("res://scripts/bow.gd")
 const Shield = preload("res://scripts/shield.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
@@ -30,6 +31,7 @@ var velocity := Vector3.ZERO
 var flying := true
 var age := 0.0
 var damage := 0.0
+var element := Elements.PHYSICAL
 var source_id := -1
 var ability_id := ""
 var ability_index := 0
@@ -481,7 +483,7 @@ func _pass_body(hit: Dictionary) -> void:
 ## A paid receipt, before a bounce changes the shaft's damage. The shooter
 ## doesn't collect a hit (or its heal) from a corpse or an immune contact.
 func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
-	var amount := _filtered(target, at)
+	var amount := _filtered(target, at) * Elements.multiplier(target, element, shooter)
 	var before: Variant = target.get("health")
 	Shield.damage_ranged(target, amount, source_id, headshot, velocity)
 	if not is_instance_valid(target):
@@ -490,9 +492,9 @@ func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 	if paid <= 0.0:
 		return false
 	BloodFx.impact(self, at, velocity, paid, headshot)
+	if on_hit.is_valid():
+		on_hit.call(target, at, paid, crit, proc_coeff)
 	if not target.has_meta(&"admin_practice"):
-		if on_hit.is_valid():
-			on_hit.call(target, at, paid, crit, proc_coeff)
 		_pay_shooter()
 	return true
 

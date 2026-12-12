@@ -214,7 +214,7 @@ func melee_families() -> void:
 					near(body.stamina, pool, label + " cues and refusal do not recharge")
 					check(swings == ["right"], label + " emits one physical swing")
 	for row in [["dagger_iron", 4.0], ["sword_arming", 7.0], ["sword_great", 12.0], ["staff_fire", 12.0]]:
-		equip(row[0], "", 5)
+		equip(row[0], "", 10)
 		body.stamina = row[1]
 		check(body.combat.begin_melee("right", "diagonal_right"), row[0] + " accepts exact half-price stamina")
 		near(body.stamina, 0.0, row[0] + " receives attack-cost discount")
@@ -281,9 +281,9 @@ func bows_and_throws() -> void:
 			near(body.stamina, margin if margin >= 0.0 else row[1] + margin, "duplicate throw release is free")
 
 func volley() -> void:
-	for discount in [0, 1, 5]:
+	for discount in [0, 1, 5, 10]:
 		equip("bow_short", "", discount)
-		var cost: float = 36.0 * (1.0 - 0.1 * discount)
+		var cost: float = 36.0 * (1.0 - 0.05 * discount)
 		body.stamina = cost
 		body.ability.roll_sample = func() -> float:
 			rolls += 1

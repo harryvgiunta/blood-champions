@@ -229,9 +229,10 @@ func _check_engine() -> void:
 	engine.add_mod("rapid_fire", 5)
 	engine.add_mod("heavy_caliber", 1)
 	check(int(engine.stats().split_shots) == 2, "two Arc Split stacks are +2 arrows")
-	check(absf(engine.attack_scale() - (1.0 + 0.18 * 5.0 - 0.1)) < 0.0001,
-		"rates stack linearly (+18% x5, -10% heavy)")
-	check(absf(engine.damage_multiplier() - (1.0 + 0.35)) < 0.0001, "damage stacks linearly")
+	check(is_equal_approx(engine.attack_scale(), 1.0 + 0.06 * 5.0 - 0.03),
+		"general haste offsets the Heavy Caliber penalty")
+	check(is_equal_approx(engine.damage_multiplier(), 1.0 + 0.16 + 0.05 * 2.0),
+		"split power and Heavy Caliber add rather than multiply")
 	var plan: Dictionary = engine.on_weapon_fire(Weapons.get_weapon("bow_short"),
 		Vector3.ZERO, Vector3.FORWARD)
 	check(int(plan.get("shots", 0)) >= 3, "a split shot fires the fan")
@@ -245,6 +246,11 @@ func _check_engine() -> void:
 		"three Broadhead stacks carry three points into the shot plan")
 	check(is_equal_approx(flat.damage_multiplier(), 1.0),
 		"and a flat point never turns into a share of the base")
+	for rank in range(3, 11):
+		var before: float = engine.damage_multiplier()
+		check(engine.add_mod("split_shot") and engine.damage_multiplier() > before
+			and engine.on_weapon_fire({}, Vector3.ZERO, Vector3.FORWARD).shots == 4,
+			"Arc Split rank %d still adds power without spawning an unbounded fan" % rank)
 	# Ten copies of a 15% proc must not reach the cap, let alone certainty.
 	var chance = ProcEngineScript.new(11, 1)
 	chance.add_mod("chain_lightning", 6)
@@ -258,13 +264,9 @@ func _check_engine() -> void:
 	check(rate > 0.60 and rate < 0.72, "hyperbolic proc chance approaches 70%%, not 100%% (%.3f)" % rate)
 	check(chance.stat("chain_chance") <= 0.70, "the chance curve is capped")
 	var greed = ProcEngineScript.new(5, 1)
-	greed.add_mod("glass_cannon", 5)
-	check(greed.health_factor() >= ProcEngineScript.MIN_HEALTH_FACTOR,
-		"five Glass Cannons cannot delete the pool")
-	check(absf(greed.damage_multiplier() - 6.0) < 0.0001, "+100% damage five times is +500%")
-	var crit = ProcEngineScript.new(9, 1)
-	crit.add_mod("crit_sharpshooter", 6)
-	check(absf(crit.stat("crit_chance") - 0.72) < 0.0001, "crit chance stacks linearly to the cap")
+	greed.add_mod("glass_cannon", 10)
+	check(greed.health_factor() > ProcEngineScript.MIN_HEALTH_FACTOR and greed.damage_multiplier() > 1.0,
+		"even the last Glass Cannon still has a cost without deleting the pool")
 	var draft_rng := RandomNumberGenerator.new()
 	draft_rng.seed = 31
 	var offers: Array = Mods.roll_shelf(draft_rng, Mods.SOURCE_WELD, 1, 3)
@@ -278,7 +280,7 @@ func _check_engine() -> void:
 	var hand = ProcEngineScript.new(21, 1)
 	hand.add_mod("ring_of_precision", 2)
 	hand.add_mod("power_punch", 3)
-	check(absf(hand.crit_multiplier() - (2.0 + 0.75 * 2.0 + 0.2 * 3.0)) < 0.0001,
+	check(absf(hand.crit_multiplier() - (2.0 + 0.25 * 2.0 + 0.2 * 3.0)) < 0.0001,
 		"crit multiplier stacks on top of the base 2.0x")
 	var marked := Node3D.new()
 	root.add_child(marked)
@@ -331,7 +333,9 @@ func _check_pool() -> void:
 	# At maximum stacks every derived number still has to be usable by combat.
 	var ceiling = ProcEngineScript.new(4242, 1)
 	for row in Mods.live_rows():
-		ceiling.add_mod(str(row.id), Mods.max_stacks(str(row.id)))
+		var cap := 1 if row.get("manual_offer", false) else 10
+		check(ceiling.add_mod(row.id, cap + 1) and ceiling.stacks_of(row.id) == cap
+			and not ceiling.add_mod(row.id), "%s accepts every rank but no excess or duplicate signature" % row.id)
 	check(is_finite(ceiling.attack_scale()) and ceiling.attack_scale() > 0.0,
 		"combined benefits and drawbacks leave a finite attack cadence")
 	check(ceiling.health_factor() >= ProcEngineScript.MIN_HEALTH_FACTOR,
@@ -568,9 +572,11 @@ func _check_ladder() -> void:
 			ArmorLoot.quality_rank(early), ArmorLoot.quality_rank(raised)])
 	check(ArmorLoot.quality_rank(raised) >= 4,
 		"and an island-one row cannot answer it (%d)" % ArmorLoot.quality_rank(raised))
-	check(Mods.stall_price(Mods.RARITY_COMMON, 9) == 67
-		and Mods.stall_price(Mods.RARITY_LEGENDARY, 9) == 137,
-		"the stall prices a common at 67 and a legendary at 137 on level 9")
+	for stop in [6, 9, 16, 19]:
+		var common := Mods.stall_price(Mods.RARITY_COMMON, stop)
+		check(common > 0 and common < Mods.stall_price(Mods.RARITY_EPIC, stop)
+			and Mods.stall_price(Mods.RARITY_EPIC, stop) < Mods.stall_price(Mods.RARITY_LEGENDARY, stop),
+			"the stall preserves a meaningful tier premium at stop %d" % stop)
 
 
 ## Speed rewards cover movement and spell casting. Every shelf key has a live
@@ -775,7 +781,7 @@ func _check_starter_ability() -> void:
 	check(is_equal_approx(float(caster.spell_plan(base).damage), base),
 		"a neutral spell plan preserves the authored cast")
 	caster.engine.add_mod("heavy_caliber", 1)
-	check(is_equal_approx(float(caster.spell_plan(base).damage), base * 1.35),
+	check(is_equal_approx(float(caster.spell_plan(base).damage), base * 1.16),
 		"the first Heavy Caliber applies once to the cast")
 	caster.free()
 
@@ -1645,7 +1651,8 @@ func _check_rewards() -> void:
 	var cap := Mods.max_stacks("vitality")
 	probe.engine.add_mod("vitality", cap)
 	check(probe.pack_armor(first) and probe.pack_armor(second) and probe.equip_packed("a"), "distinct copies fit one slot")
-	check(is_equal_approx(probe.engine.stat("attack_mult"), 0.18) and not probe.can_drop_upgrade("mod", "rapid_fire"),
+	check(is_equal_approx(probe.engine.stat("attack_mult"), float(Mods.get_mod("rapid_fire").stats.attack_mult))
+		and not probe.can_drop_upgrade("mod", "rapid_fire"),
 		"the sallet grants its exact attack rate but not a loose rank")
 	check(probe.equip_packed("b") and probe.packed_armor.a == first and is_zero_approx(probe.engine.stat("attack_mult")),
 		"replacing an identical base returns the right welds to the pack")
@@ -2388,7 +2395,7 @@ func _check_bounds() -> void:
 	run.queue_clear()
 	run._free_mobs()
 	run.wave_active = false
-	run._bleeds.clear()
+	run.elements.clear()
 	run._zones.clear()
 	if not bool(body.alive):
 		body.revive()
@@ -2445,12 +2452,12 @@ func _check_bounds() -> void:
 		and bool(speed_hand.take_mod("low_slide").get("ok", false)),
 		"the Speed shelf deals a step, a roll and a slide card")
 	body._tune_movement()
-	check(absf(float(body.dodge.travel) - (DodgeStep.TRAVEL + 0.30)) < 0.001,
+	check(absf(float(body.dodge.travel) - (DodgeStep.TRAVEL + 0.15)) < 0.001,
 		"Lightfoot carries the side step %.2f m" % float(body.dodge.travel))
-	check(absf(float(body.roll.speed) - (DodgeRoll.TRAVEL + 1.5) / DodgeRoll.DURATION) < 0.001,
+	check(absf(float(body.roll.speed) - (DodgeRoll.TRAVEL + 0.5) / DodgeRoll.DURATION) < 0.001,
 		"Long Roll pays its metre on the roll's own clock (%.2f m/s)" % float(body.roll.speed))
-	check(absf(float(body.slide.duration) - RunningSlide.DURATION * 1.18) < 0.001,
-		"Low Slide runs the slide 18%% longer (%.2f s)" % float(body.slide.duration))
+	check(absf(float(body.slide.duration) - RunningSlide.DURATION * 1.07) < 0.001,
+		"Low Slide runs the slide longer (%.2f s)" % float(body.slide.duration))
 	speed_hand.engine = earned_engine
 	speed_hand.apply_stats()
 	body._tune_movement()

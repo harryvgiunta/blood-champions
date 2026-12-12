@@ -11,6 +11,7 @@ extends RefCounted
 const DIR := "res://assets/world/cave/"
 const FORMATIONS := "cave_formations.glb"
 const FLORA := "cave_flora.glb"
+const FAUNA := "cave_fauna.glb"
 const ROCK_SHADER: Shader = preload("res://scripts/world/shaders/cave_rock.gdshader")
 const SILT_SHADER: Shader = preload("res://scripts/world/shaders/cave_silt.gdshader")
 const FORMATION_SHADER: Shader = preload("res://scripts/world/shaders/cave_formation.gdshader")
@@ -87,14 +88,16 @@ static var _arrived: Dictionary[String, Resource] = {}
 ## its actual chamber is known, add that rock's maps, not the whole cave kit.
 static func begin_room_load(area := "") -> Array[String]:
 	var pending: Array[String] = []
-	for file: String in [FORMATIONS, FLORA]:
+	for file: String in [FORMATIONS, FLORA, FAUNA]:
 		if not _scenes.has(file):
 			_request(DIR + file, "PackedScene", pending)
+	if not _textures.has("cave_web"):
+		_request(_texture_path("cave_web"), "Texture2D", pending)
 	var sets := ["silt"]
 	if not area.is_empty():
 		sets.append(AREAS.get(area, AREAS["mouth"])["set"])
 	for set_id: String in sets:
-		for map: String in ["albedo", "orh"]:
+		for map: String in ["albedo", "orh", "normal"]:
 			var id := "cave_%s_%s" % [set_id, map]
 			if not _textures.has(id):
 				_request(_texture_path(id), "Texture2D", pending)
@@ -124,7 +127,7 @@ static func room_load_pending(paths: Array[String]) -> bool:
 
 
 ## Keep finished tickets usable without reacquiring them at the door. If the
-## party took another route, only the two models and silt maps stay primed.
+## party took another route, only the shared models, web and silt stay primed.
 static func poll_room_loads() -> void:
 	if _requests.is_empty(): return
 	for path: String in _requests.keys():
@@ -173,7 +176,7 @@ static func flora(piece: String) -> Mesh:
 
 ## A fauna mesh by name (`Bat`, `Rat`, `Spider`, `Moth`), facing -Z.
 static func fauna(piece: String) -> Mesh:
-	return _mesh("cave_fauna.glb", "Fauna_" + piece)
+	return _mesh(FAUNA, "Fauna_" + piece)
 
 
 static func _mesh(file: String, node_name: String) -> Mesh:
@@ -216,6 +219,7 @@ static func rock_material(area: String, part: String) -> ShaderMaterial:
 	material.shader = SILT_SHADER if part == "floor" else ROCK_SHADER
 	material.set_shader_parameter("rock_albedo", texture("cave_%s_albedo" % set_id))
 	material.set_shader_parameter("rock_orh", texture("cave_%s_orh" % set_id))
+	material.set_shader_parameter("rock_normal", texture("cave_%s_normal" % set_id))
 	material.set_shader_parameter("floor_albedo", texture("cave_silt_albedo"))
 	material.set_shader_parameter("noise_texture", TextureLibrary.texture("terrain_noise"))
 	material.set_shader_parameter("rock_tile", 1.0 / float(SET_METRES[set_id]))
@@ -229,6 +233,7 @@ static func rock_material(area: String, part: String) -> ShaderMaterial:
 		"floor":
 			material.set_shader_parameter("pools", float(spec["pools"]))
 			material.set_shader_parameter("floor_orh", texture("cave_silt_orh"))
+			material.set_shader_parameter("floor_normal", texture("cave_silt_normal"))
 		"roof":
 			material.set_shader_parameter("stain_tint", spec["stain"])
 			material.set_shader_parameter("sediment", 0.0)

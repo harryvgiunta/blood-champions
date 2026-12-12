@@ -57,6 +57,9 @@ def main() -> None:
     run([sys.executable, "tools/devil_source_textures.py", "--", *mobs])
     run([str(blender_path()), "--background", "--python-exit-code", "1",
          "--python", "tools/prepare_devil_sources.py", "--", *mobs])
+    for mob in mobs:
+        if mob in ("succubus", "hell_goat"):
+            run([sys.executable, "tools/mob_groom.py", mob])
 
 
 if __name__ == "__main__":

@@ -245,9 +245,9 @@ func _check_tagged_stats() -> void:
 	check(is_zero_approx(engine.stat_for("sword", "projectile_bounce")),
 		"not a sword")
 	engine.add_mod("heavy_robes", 1)
-	check(is_equal_approx(engine.stat("move_mult"), -0.08), "Heavy Robes trades movement for spell power")
-	check(is_equal_approx(engine.stat_for("staff", "spell_damage_mult"), 1.0 / 11.0),
-		"the robe's 10 spell power points give a bounded spell bonus")
+	check(is_equal_approx(engine.stat("move_mult"), -0.03), "Heavy Robes trades movement for spell power")
+	check(is_equal_approx(engine.stat_for("staff", "spell_damage_mult"), 1.0 / 6.0),
+		"the robe's 20 spell power points give a bounded spell bonus")
 	check(engine.stat_for("shield", "passive_block_chance") > 0.0,
 		"Guardian's Instinct reaches a shield")
 	check(is_zero_approx(engine.stat_for("bow", "passive_block_chance")),
@@ -364,7 +364,7 @@ func _check_stack_curves() -> void:
 	bow.free()
 	archer.free()
 	caster.engine.add_mod("heavy_caliber")
-	check(is_equal_approx(float(caster.spell_plan(100.0, "staff").damage), previous + 35.0),
+	check(is_equal_approx(float(caster.spell_plan(100.0, "staff").damage), previous + 16.0),
 		"general weapon power is additive, not a second multiplier on the upgrade")
 	var curves := ProcEngineScript.new(77, 1)
 	for id in ["bloodletting", "whirling_fury", "guardians_instinct", "echo_cast"]:
@@ -392,18 +392,17 @@ func _check_costs_and_counters() -> void:
 	caster.islands = 1000000
 	check(caster.conditional_multiplier() <= 2.0 and caster.timed_rate_multiplier() <= 1.75,
 		"even a million cleared islands cannot grow skill damage or rate forever")
-	check(caster.engine.stat("move_mult") <= -0.08 * Mods.max_stacks("heavy_robes"),
-		"the movement penalties survive positive weapon bonuses")
-	check(is_equal_approx(caster.engine.stat("max_hp_mult"), -2.0 + 1.5),
+	check(is_equal_approx(caster.engine.move_scale(), 0.70), "ten robes trade movement without pinning speed at the floor")
+	check(is_equal_approx(caster.engine.stat("max_hp_mult"), -0.8 + 2.0),
 		"Glass Cannon costs its full pool share even with Bribe health")
 	var bribe: Dictionary = caster.engine.on_player_damaged(5.0, -1)
-	check(is_equal_approx(float(bribe.requests[0].amount), -24.0), "a three-stack bribe still costs 24 gold per hit")
+	check(is_equal_approx(float(bribe.requests[0].amount), -40.0), "a full Bribe pays for its health on every hit")
 	check(caster.engine.add_mod("brawler"), "a hybrid staff can take the melee bargain")
 	var sword := carrier("sword_short")
 	var fighter := RunPlayerScript.new()
 	fighter.bind(sword, null, 2, 2, "sword_short")
 	var bare: float = fighter.engine.melee_damage_multiplier()
-	check(fighter.engine.add_mod("brawler", 3) and is_equal_approx(fighter.engine.melee_damage_multiplier() - bare, 3.0 * (0.60 - 0.35)),
+	check(fighter.engine.add_mod("brawler", 3) and is_equal_approx(fighter.engine.melee_damage_multiplier() - bare, 3.0 * (0.30 - 0.12)),
 		"three Brawler bonuses and all three global costs are applied to the actual hand")
 	fighter.free()
 	sword.free()
@@ -470,6 +469,9 @@ func _check_cue_scope() -> void:
 	check(actor.combat.begin_melee("right", "diagonal_right") and waves.active_id == "three_strike", "a sword attack performs Three Strike")
 	waves.advance((float(waves.active_definition.cues.back().at) + 0.001) / waves.playback_rate)
 	check(cleaves == [3, 0, 0], "Three Strike buys three generic cleaves once, not on all three waves")
+	# Broad Arc adds skill power even once its cleave budget is full. Price
+	# the active wave first, then measure only the damage Slow Cut defers.
+	var immediate: float = 100.0 * caster.ability_damage_multiplier("any") * caster.engine.melee_damage_multiplier()
 	caster.engine.add_mod("time_claws", 2)
 	var contact: float = 100.0 * caster.ability_damage_multiplier("any") * caster.engine.melee_damage_multiplier()
 	var requests: Array = caster.engine.on_hit({"target": actor, "damage": contact, "is_melee": true})
@@ -477,8 +479,8 @@ func _check_cue_scope() -> void:
 	for request in requests:
 		if request.kind == "wound":
 			deferred += float(request.damage)
-	var profile_scale := float(caster.active_profile().damage_mult)
-	check(is_equal_approx(contact, 100.0 * profile_scale) and is_equal_approx(deferred, 90.0 * profile_scale),
+	var bonus := 2.0 * float(Mods.get_mod("time_claws").stats.melee_damage_mult)
+	check(is_equal_approx(contact, immediate) and is_equal_approx(deferred, immediate * bonus),
 		"Slow Cut pays the weapon-scaled bonus only in the wound, never twice")
 	waves.active_definition = AbilityRules.by_id("lunge_thrust")
 	check(caster.ability_cleave("sword") == 3, "a travelling lane keeps its shared cap between cues")
@@ -619,9 +621,10 @@ func _check_flat_healing() -> void:
 	var spell := SpellProjectile.new()
 	spell.source_id = actor.slot
 	spell.damage = 10.0
-	spell.on_hit = caster.hit_hook()
+	spell.on_hit = caster.hit_hook({}, spell.element)
 	spell._apply_direct(target, target.get_aim_position())
-	check(is_equal_approx(target.health, 70.0) and is_equal_approx(actor.health, 23.0),
+	# The physical arrow benefits from the cut's Bleed; the fire spell does not.
+	check(is_equal_approx(target.health, 69.7) and is_equal_approx(actor.health, 23.0),
 		"melee, arrow and spell contacts each heal one HP in the same beat")
 	caster.melee_hit(target, "right", 0.0, false, Traits.Hit.MELEE)
 	director._client = true

@@ -78,7 +78,7 @@ void fragment() {
 	} else {
 		float shallow = smoothstep(0.28, 0.79, UV2.y);
 		float lip = 1.0 - smoothstep(0.04, 0.24, abs(UV2.y - 0.55));
-		ALBEDO = mix(vec3(0.19, 0.038, 0.029), vec3(0.61, 0.17, 0.063), shallow);
+		ALBEDO = mix(vec3(0.022, 0.21, 0.07), vec3(0.24, 0.75, 0.13), shallow);
 		ROUGHNESS = mix(0.21, 0.105, lip);
 		SPECULAR = 0.67;
 	}

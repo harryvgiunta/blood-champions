@@ -23,6 +23,7 @@ const PointerGate = preload("res://scripts/pointer_gate.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const BodyScript = preload("res://scripts/warband/warband_body.gd")
 
 ## Above the plate (7) and the town's counters (9): the console is the last word
@@ -524,6 +525,7 @@ func _build_weapons() -> void:
 
 func _build_abilities() -> void:
 	var run = _local_run()
+	var cast := AbilityRules.staff_cast(run.body.rig) if run != null and is_instance_valid(run.body) else ""
 	var needle := _search.strip_edges().to_lower()
 	for id in AbilityRules.catalog_ids():
 		var definition: Dictionary = AbilityRules.by_id(id)
@@ -539,8 +541,17 @@ func _build_abilities() -> void:
 		var line := "%s   ·   %s   ·   Rank %d/%d" % [name,
 			AbilityRules.family_label(definition), rank, AbilityRules.MAX_PROC_LEVEL]
 		var eligible := run != null and bool(run.can_gain_ability(id))
-		var button := _list_button(line, TEAL if rank > 0 else INK, _give_ability.bind(id))
+		var copy := AbilityCopy.new(definition, maxi(1, rank), cast == id or (rank == 0 and AbilityRules.is_starter(id)))
+		line += "\n" + ("Rank 1: " if rank == 0 else "") + copy.description()
+		# Use a darker version of the elemental ink on the ledger's pale page.
+		var ink := TEAL if rank > 0 else INK
+		if not copy.element.is_empty(): ink = copy.tint.darkened(0.63)
+		var button := _list_button(line, ink, _give_ability.bind(id))
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		button.tooltip_text = ""
 		button.disabled = button.disabled or not eligible
+		button.add_theme_color_override("font_disabled_color", ink.lerp(MUTED, 0.4))
 
 
 func _on_search_changed(text: String) -> void:

@@ -3,6 +3,7 @@ extends RefCounted
 ## neither hit receipts nor a guest's shatter presentation resolve an effect.
 
 const Blast = preload("res://scripts/roguelite/blood_spawn_blast.gd")
+const Elements = preload("res://scripts/elements.gd")
 
 const KEG_RADIUS := 5.5
 const KEG_LIFT := 0.65
@@ -59,7 +60,7 @@ static func _detonate(director, at: Vector3, source: int) -> void:
 	# live_mobs is a snapshot: a kill may synchronously remove its own entry.
 	for mob in director.live_mobs():
 		if _reaches(director, mob, at, KEG_RADIUS) and mob.alive:
-			mob.take_damage(KEG_ENEMY_DAMAGE, source, false)
+			mob.take_damage(KEG_ENEMY_DAMAGE * Elements.exposure(mob, Elements.FIRE), source, false)
 	for body in director._standing_bodies():
 		if _reaches(director, body, at, KEG_RADIUS) and body.alive and not body.downed:
 			# Environmental source: the body that broke the keg isn't immune to it.

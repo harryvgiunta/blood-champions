@@ -8,6 +8,7 @@ signal defense_resolved(defender_slot: int, position: Vector3, parried: bool)
 
 const Archer = preload("res://scripts/archer.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
+const Elements = preload("res://scripts/elements.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
 const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
@@ -1463,12 +1464,19 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		_resolve_clash(unit,target_combat,at)
 		return DEFENSE_NONE
 	state.victims[unit.get_instance_id()] = true
-	var damage: float = state.damage
+	var element: String = state.get("element", Elements.PHYSICAL)
+	var damage: float = state.damage * Elements.multiplier(unit, element, actor)
 	var event := int(state.get("event", Traits.Hit.MELEE if state.get("melee_foley", true) else Traits.Hit.AREA))
 	var contact_bonus := 0.0
+	var fire_share := 0.0
 	if damage > 0.0 and is_instance_valid(actor) and actor.has_method("melee_contact_bonus"):
 		contact_bonus = actor.melee_contact_bonus(hand, event)
-		damage += contact_bonus
+		if contact_bonus > 0.0:
+			# Pay the mixed blow through defense once. Keep the unexposed fire
+			# for nearby targets, which each have their own vulnerabilities.
+			var fire := contact_bonus * Elements.multiplier(unit, Elements.FIRE, actor)
+			damage += fire
+			fire_share = fire / damage
 	# Danger Close and Eagle Eye: the two rows that read the range to the body a
 	# blow is landing on, asked here because this is where the range is known.
 	if is_instance_valid(actor) and actor.has_method("roguelite_proximity"):
@@ -1541,7 +1549,7 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		# `AnnointCatalog.Trigger.HIT` procs roll from here, and the wrist is
 		# named because a dual pair keeps two clocks.
 		if actor.has_method("note_attack_landed"):
-			actor.note_attack_landed(unit, hand, paid, bool(state.get("crit", false)), event, at, contact_bonus)
+			actor.note_attack_landed(unit, hand, paid, bool(state.get("crit", false)), event, at, contact_bonus, element, fire_share)
 		if killed_by_contact:
 			# The kill throws blood back over the body that landed it.
 			BloodFx.spatter_kill(actor,rig,at,damage)
@@ -1559,15 +1567,16 @@ func ability_strike(radius: float, arc_degrees: float, damage: float,
 		stagger_seconds: float = 0.0, ring: bool = false,
 		require_sight: bool = true, victims: Dictionary = {},
 		max_victims: int = ABILITY_MAX_VICTIMS, extra_victims: int = 0,
-		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO) -> int:
+		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO,
+		element := Elements.PHYSICAL) -> int:
 	if not is_instance_valid(actor):
 		return 0
 	var cap := clampi(max_victims + maxi(0, extra_victims), 1,
 		ABILITY_MAX_VICTIMS + 6)
 	var struck := _ability_area(actor.global_position+Vector3.UP*0.95,radius,damage,
-		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading)
+		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element)
 	struck += _lag_area_strike(actor.global_position+Vector3.UP*0.95,radius,damage,
-		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading)
+		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element)
 	return struck
 
 
@@ -1576,34 +1585,34 @@ func ability_strike(radius: float, arc_degrees: float, damage: float,
 func ability_strike_cleave(radius: float, arc_degrees: float, damage: float,
 		stagger_seconds: float, ring: bool, require_sight: bool,
 		victims: Dictionary, extra_victims: int, on_contact: Callable = Callable(),
-		heading: Vector3 = Vector3.ZERO) -> int:
+		heading: Vector3 = Vector3.ZERO, element := Elements.PHYSICAL) -> int:
 	return ability_strike(radius, arc_degrees, damage, stagger_seconds, ring,
-		require_sight, victims, ABILITY_MAX_VICTIMS, extra_victims, on_contact, heading)
+		require_sight, victims, ABILITY_MAX_VICTIMS, extra_victims, on_contact, heading, element)
 
 ## Sample the actual travelled segment; lag-compensated and present contacts
 ## share the activation's victim set and cap with its closing beat.
 func sweep_ability_lane(start: Vector3, end: Vector3, heading: Vector3, radius: float,
-		arc: float, damage: float, stagger_seconds: float, victims: Dictionary, extra: int) -> void:
+		arc: float, damage: float, stagger_seconds: float, victims: Dictionary, extra: int, element: String) -> void:
 	var count := maxi(1, ceili(start.distance_to(end) / maxf(radius * 0.6, 0.1)))
 	var cap := ABILITY_MAX_VICTIMS + mini(6, extra)
 	for i in count:
 		if victims.size() >= cap: break
 		var centre := start.lerp(end, float(i) / count) + Vector3.UP * 0.95
-		_ability_area(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading)
-		_lag_area_strike(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading)
+		_ability_area(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element)
+		_lag_area_strike(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element)
 
 ## A blast centred away from the caster (a fireball burst). Sight is ignored:
 ## the explosion owns the space it fills. One blast is one attack: the present
 ## and the rewound world share its victims and its cap. Bodies already hit on
 ## the way here cannot be paid twice, but don't spend a slot in the burst.
 func ability_blast(centre: Vector3, radius: float, damage: float,
-		stagger_seconds: float = 0.0, already_contacted: Dictionary = {}) -> int:
+		stagger_seconds: float = 0.0, already_contacted: Dictionary = {}, element := Elements.FIRE) -> int:
 	var victims := already_contacted.duplicate()
 	var cap := victims.size() + ABILITY_MAX_VICTIMS
 	var struck := _ability_area(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
-		cap, false)
+		cap, false, Callable(), Vector3.ZERO, element)
 	struck += _lag_area_strike(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
-		cap, false)
+		cap, false, Callable(), Vector3.ZERO, element)
 	return struck
 
 
@@ -1647,6 +1656,7 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 		"force_origin": origin,
 		"melee_foley": false,
 		"event": Traits.Hit.TICK,
+		"element": Elements.FIRE,
 	}
 	var struck := 0
 	for hit in hits:
@@ -1688,7 +1698,8 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 		stagger_seconds: float, arc_degrees: float, ring: bool,
 		require_sight: bool, victims: Dictionary = {},
 		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true,
-		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO) -> int:
+		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO,
+		element := Elements.PHYSICAL) -> int:
 	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not damage_enabled:
 		return 0
 	if not is_instance_valid(actor) or actor.get("alive") == false or radius <= 0.0:
@@ -1741,6 +1752,7 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 			"victims": victims, "exclude": [actor.get_rid()],
 			"variant": "ability", "force_origin": centre,
 			"melee_foley": melee_foley,
+			"element": element,
 		}
 		_resolve_melee_contact("right",state,candidate,contact,false)
 		if on_contact.is_valid(): on_contact.call(contact, contact.direction_to(centre))
@@ -1758,7 +1770,8 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 		stagger_seconds: float, arc_degrees: float, ring: bool,
 		require_sight: bool, victims: Dictionary = {},
 		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true,
-		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO) -> int:
+		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO,
+		element := Elements.PHYSICAL) -> int:
 	if not damage_enabled or not is_instance_valid(actor) or not is_instance_valid(rig):
 		return 0
 	if actor.get("alive") == false or radius <= 0.0:
@@ -1768,7 +1781,7 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 		"damage": damage, "diagonal": false, "reach": radius,
 		"victims": victims, "exclude": [actor.get_rid()],
 		"variant": "ability", "force_origin": centre,
-		"melee_foley": melee_foley,
+		"melee_foley": melee_foley, "element": element,
 	}
 	var forward: Vector3 = aim_point - centre if heading.is_zero_approx() else heading
 	forward.y = 0.0

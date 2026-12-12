@@ -29,14 +29,14 @@ void fragment() {
 	float split = v - 0.30 - 0.11 * sin(u * 9.4 + UV2.y);
 	float silk = 1.0 - smoothstep(0.018, 0.074, abs(split));
 	float wash = smoothstep(0.025, 0.19, width) * (0.42 + 0.45 * v);
-	vec3 pigment = mix(vec3(0.015, 0.110, 0.105), COLOR.rgb, wash);
-	pigment = mix(pigment, vec3(0.64, 0.95, 0.82), silk * (0.66 - 0.26 * u));
+	vec3 pigment = mix(vec3(0.015, 0.10, 0.28), vec3(0.12, 0.66, 1.0) * (0.54 + 0.46 * COLOR.g), wash);
+	pigment = mix(pigment, vec3(0.71, 0.96, 1.0), silk * (0.66 - 0.26 * u));
 	float alpha = 0.70 + 0.27 * breath;
 	if (casting) {
 		float tip = smoothstep(0.0, 0.66, beat) * 1.12;
 		float tail = smoothstep(0.32, 1.0, beat) * 1.13 - 0.09;
 		alpha = smoothstep(-0.05, 0.065, tip - u) * smoothstep(-0.025, 0.08, u - tail);
-		pigment += vec3(0.36, 0.63, 0.49) * (1.0 - smoothstep(0.0, 0.16, abs(tip - u)));
+		pigment += vec3(0.30, 0.62, 0.84) * (1.0 - smoothstep(0.0, 0.16, abs(tip - u)));
 	}
 	ALBEDO = pigment;
 	ALPHA = paper * alpha;

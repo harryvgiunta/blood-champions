@@ -91,13 +91,14 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 		if winner.is_empty() or not AbilityRules.is_spell(winner) \
 				or not Stamina.spend(actor, float(winner.stamina_cost), true):
 			return false
-		best = maxi(1, int(owned.get(primary_cast, 0)))
+		best = clampi(int(owned.get(primary_cast, 0)), 1, AbilityRules.MAX_PROC_LEVEL)
 		_begin(winner, best, cast_rate, 1.0, true)
 	for definition: Dictionary in AbilityRules.ABILITIES:
 		if AbilityRules.on_melee_hit(definition):
 			continue
 		var id := str(definition.id)
-		var level := maxi(int(id == starter), int(owned.get(id, 0)))
+		# Clamp before winner selection too: excess ranks cannot break a tie.
+		var level := clampi(int(owned.get(id, 0)), int(id == starter), AbilityRules.MAX_PROC_LEVEL)
 		if level <= 0 or (staff_cast and (id == primary_cast or not AbilityRules.is_spell(definition))):
 			continue
 		if AbilityRules.on_shield_block(definition) != shield_block or not AbilityRules.fits_rig(definition, rig):
@@ -184,7 +185,7 @@ func _begin(definition: Dictionary, level: int, rate: float, draw: float, mobile
 	elapsed = 0.0
 	duration = maxf(float(definition.duration), 0.01)
 	travel_seconds = clampf(float(definition.get("travel_seconds", definition.duration)), 0.0, duration)
-	speed = base_speed * maxf(float(definition.get("speed_scale", 0.0)), 0.0) * playback_rate
+	speed = _travel_speed()
 	direction = facing
 	_cue_index = 0
 	# A timed body state (the energy shield) starts with the activation; the
@@ -331,6 +332,15 @@ func locks_actions() -> bool:
 	return active and not casting_spell
 
 
+## Only the pure player dash buys more travel. Damaging lunges spend their
+## power on the hit and must still arrive at the authored contact point.
+func _travel_speed() -> float:
+	var scale := maxf(float(active_definition.get("speed_scale", 0.0)), 0.0)
+	if active_id == "dash":
+		scale *= power
+	return base_speed * scale * playback_rate
+
+
 ## Integrate only the part of this physics frame inside authored travel.
 func step_velocity(delta: float) -> Vector3:
 	if not active or speed <= 0.0 or elapsed >= travel_seconds:
@@ -339,10 +349,14 @@ func step_velocity(delta: float) -> Vector3:
 
 
 ## Wire order of the replicated ability state; values only, no key strings.
-const SNAPSHOT_KEYS := ["active", "ability", "time", "duration", "heading", "rate", "mobile"]
+const SNAPSHOT_KEYS := ["active", "ability", "time", "duration", "heading", "rate", "mobile", "dash_power"]
 
 func pack_snapshot() -> Array:
-	return [active, AbilityRules.index_of(active_id) if active else -1, elapsed, duration, direction, playback_rate, casting_spell]
+	var packed := [active, AbilityRules.index_of(active_id) if active else -1, elapsed, duration, direction, playback_rate, casting_spell]
+	# Only a ranked Dash changes travel prediction. Keep the normal sheet small.
+	if active_id == "dash" and power != 1.0:
+		packed.append(power)
+	return packed
 
 static func unpack_snapshot(packed: Array) -> Dictionary:
 	var state := {}
@@ -377,7 +391,8 @@ func apply_snapshot(state: Variant) -> void:
 		# Rebuild the travel window a replica never computed itself: the same
 		# speed, distance window and heading the authority is integrating.
 		travel_seconds = clampf(float(active_definition.get("travel_seconds", duration)), 0.0, duration)
-		speed = base_speed * maxf(float(active_definition.get("speed_scale", 0.0)), 0.0) * playback_rate
+		power = float(state.get("dash_power", 1.0)) if active_id == "dash" else 1.0
+		speed = _travel_speed()
 		var heading: Variant = state.get("heading", null)
 		if typeof(heading) == TYPE_VECTOR3 and Vector3(heading).length_squared() > 0.000001:
 			var flat := Vector3(heading.x, 0.0, heading.z)

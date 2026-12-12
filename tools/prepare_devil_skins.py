@@ -19,11 +19,9 @@ carried across; only where they sit and which bones they follow changes:
     scaled by ``1 / fit_scale``, where ``fit_scale`` is the creature's neck
     height over the ranger's: the runtime scales the rig back up by the same
     number, so a devil stands exactly as tall as the creature it was.
-2.  Proxy surfaces the fitted body does not want are struck first. The goat's
-    ``Fur_HellGoat`` is a separate black shell of spike geometry standing in for
-    a coat; on a fitted skin it reads as fur made of thorns, so its faces are
-    deleted and the body wears the strand tile from ``tools/devil_fur.py``
-    instead.
+2.  The goat's extra boot sleeves (``Fur_HellGoat``) are stripped as before.
+    The hide takes the tiled undercoat; the fitted guard hairs are a distinct
+    surface, retained with the same skin and material lookup as the mane.
 3.  The ranger's arms are posed onto the creature's rest arms (clavicle, upper
     arm, forearm, hand). That pose is the **bind**: the skin is weighted in it and
     exported with a skeleton whose rest *is* it, so the inverse bind matrices
@@ -80,7 +78,7 @@ SPECIES = {
     "hell_goat": {
         "node": "Devil_HellGoat",
         "display": "Hellish goat man",
-        # The spike coat standing in for fur: removed, and worn as a tile instead.
+        # The native boot sleeves overlap the fitted calves.
         "strip": ("Fur_HellGoat",),
         "fur_material": "Skin_HellGoat",
     },
@@ -409,8 +407,7 @@ def write_metadata(species: str, path: Path, source: Path, creature: Watcher.Cre
             "albedo": "res://assets/characters/devils/" + FUR.name,
             "normal": "res://assets/characters/devils/" + FUR.with_name(
                 FUR.stem + "_n.png").name,
-            "rule": "the body surface wears the tiling strand tile at runtime; the "
-                    "removed proxy geometry is what it replaces",
+            "rule": "tiled undercoat on the body beneath the skinned guard hairs",
         }
     path.with_suffix(".json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     return metadata

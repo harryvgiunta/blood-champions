@@ -29,9 +29,10 @@ const MAX_WEAPON_STAINS := 8
 ## leaves behind.
 const MAX_POOLS := 60
 const GROUND_MASK := 1
-const PATCH_LIFT := 0.012
-const PROJECTION_ABOVE := 0.9
-const PROJECTION_BELOW := 0.75
+const PATCH_LIFT := 0.005
+## Samples start in the hit's tangent plane. Follow local relief, not a stair
+## or overhang on a different level.
+const PROJECTION_DEPTH := 0.05
 ## Death pools cover a whole body, so they use a denser conformed grid than the
 ## spatter patches; a coarse grid would clip through terrain humps at this size.
 const POOL_RINGS := 4
@@ -103,8 +104,7 @@ func _fling(at: Vector3, direction: Vector3, amount: float, headshot: bool) -> v
 	var lift := side.cross(direction).normalized()
 	# The drops that fall straight off the blade, so every contact marks the
 	# floor beneath it even when the fan finds no wall.
-	var below := _ray(at, at + Vector3.DOWN * (0.9 + minf(amount, 40.0) * 0.01),
-		GROUND_MASK)
+	var below := _ground_hit(at)
 	if not below.is_empty():
 		_spawn_patch(below, radius * 0.62, false)
 	var count := 3
@@ -141,8 +141,7 @@ func arterial(at: Vector3, direction: Vector3, amount: float, scale: float = 1.0
 		var angle := TAU * float(index) / 6.0 + _rng.randf() * 0.5
 		var reach := (0.30 + _rng.randf_range(0.0, 0.85)) * size_scale
 		var point := at + Vector3(cos(angle) * reach, 0.0, sin(angle) * reach)
-		var hit := _ray(point + Vector3.UP * 0.8, point + Vector3.DOWN * 1.4,
-			GROUND_MASK)
+		var hit := _ground_hit(point)
 		if hit.is_empty():
 			continue
 		_spawn_patch(hit, clampf(0.09 + weight * 0.0045, 0.12, 0.42) * size_scale, false)
@@ -278,6 +277,7 @@ func clear_all() -> void:
 			(burst.node as Node).queue_free()
 	_stains.clear()
 	_bursts.clear()
+	_pools.clear()
 
 # --- lifetime --------------------------------------------------------------
 
@@ -312,9 +312,9 @@ func advance(delta: float) -> void:
 ## rooftop above a street pool is not standing in it.
 func is_in_blood(at: Vector3) -> bool:
 	for pool in _pools:
-		if not is_instance_valid(pool.node):
+		if not is_instance_valid(pool.node) or not pool.node.is_inside_tree():
 			continue
-		var center: Vector3 = pool.position
+		var center: Vector3 = pool.node.global_position
 		if absf(at.y - center.y) > 0.8:
 			continue
 		var offset := at - center
@@ -340,14 +340,14 @@ func footprint(at: Vector3, direction: Vector3, strength: float) -> void:
 	dir.y = 0.0
 	if dir.length_squared() < 0.0001:
 		dir = Vector3.FORWARD
-	dir = dir.normalized()
-	var side := Vector3.UP.cross(dir).normalized()
+	dir = dir.slide(normal).normalized()
+	var side := normal.cross(dir).normalized()
 	# Foot-sized: ~25 cm long, ~11 cm wide, scaled by how bloody the step is.
 	var length := 0.125 * (0.7 + strength * 0.3)
 	var width := 0.055 * (0.7 + strength * 0.3)
-	var center := (hit.position as Vector3) + normal * PATCH_LIFT
+	var center: Vector3 = hit.position
 	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
+	var samples := PackedInt32Array()
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
 	# Enough samples to resolve the print's silhouette and tread, small enough
@@ -361,14 +361,12 @@ func footprint(at: Vector3, direction: Vector3, strength: float) -> void:
 		for col in cols:
 			var s := (float(col) / float(cols - 1) - 0.5) * 2.0
 			var offset := dir * along + side * (s * width * taper)
-			var target := center + offset
-			var ray_hit := _ray(target + normal * 0.5, target - normal * 0.5,
-				GROUND_MASK)
-			var point := target
-			if not ray_hit.is_empty():
-				point = (ray_hit.position as Vector3) + normal * PATCH_LIFT
+			var point := _project(center + offset, normal, hit.rid)
+			if not point.is_finite():
+				samples.append(-1)
+				continue
+			samples.append(vertices.size())
 			vertices.append(point - center)
-			normals.append(normal)
 			uvs.append(Vector2(t, float(col) / float(cols - 1)))
 	for row in rows - 1:
 		for col in cols - 1:
@@ -376,20 +374,11 @@ func footprint(at: Vector3, direction: Vector3, strength: float) -> void:
 			var b := a + 1
 			var c := a + cols
 			var d := c + 1
-			indices.append(a)
-			indices.append(c)
-			indices.append(b)
-			indices.append(b)
-			indices.append(c)
-			indices.append(d)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			_triangle(indices, samples[a], samples[c], samples[b])
+			_triangle(indices, samples[b], samples[c], samples[d])
+	var mesh := _surface_mesh(vertices, normal, uvs, indices)
+	if mesh == null:
+		return
 	var patch := MeshInstance3D.new()
 	patch.set_meta("blood_stain", "footprint")
 	patch.mesh = mesh
@@ -398,10 +387,7 @@ func footprint(at: Vector3, direction: Vector3, strength: float) -> void:
 	var mat := Palette.footprint_material().duplicate()
 	mat.albedo_color.a = clampf(0.35 + strength * 0.65, 0.15, 1.0)
 	patch.material_override = mat
-	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	patch.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	patch.position = center
-	add_child(patch)
+	_mount_patch(patch, hit)
 	# Named after parenting so every print gets a readable, unique name instead
 	# of the engine's @MeshInstance3D@N fallback.
 	patch.name = "BloodFootprint"
@@ -677,6 +663,14 @@ func _basis_yz(y_dir: Vector3, z_dir: Vector3) -> Basis:
 
 # --- floor patches ---------------------------------------------------------
 
+## Drop from the contact, not from above a possible overhang. Head hits and
+## airborne wounds need the same reach as other ground effects.
+func _ground_hit(at: Vector3, min_up: float = 0.35) -> Dictionary:
+	var hit := _ray(at + Vector3.UP * 0.05, at + Vector3.DOWN * 6.0, GROUND_MASK)
+	if not hit.is_empty() and (hit.normal as Vector3).y < min_up:
+		return {}
+	return hit
+
 ## One main splat under the wound plus smaller satellites around it, so the
 ## floor around a hit is speckled instead of carrying a single tidy disc.
 func _ground_splat(at: Vector3, radius: float) -> void:
@@ -691,12 +685,8 @@ func _ground_splat(at: Vector3, radius: float) -> void:
 func _ground_patch(at: Vector3, radius: float, spread: float) -> void:
 	var offset := Vector3(_rng.randf_range(-spread, spread), 0.0,
 		_rng.randf_range(-spread, spread))
-	var hit := _ray(at + Vector3(0.0, 0.8, 0.0) + offset,
-		at + Vector3(0.0, -3.0, 0.0) + offset, GROUND_MASK)
+	var hit := _ground_hit(at + offset, 0.42)
 	if hit.is_empty():
-		return
-	var normal: Vector3 = hit.normal
-	if normal.y < 0.42:
 		return
 	_spawn_patch(hit, radius, false)
 
@@ -705,9 +695,8 @@ func _ground_patch(at: Vector3, radius: float, spread: float) -> void:
 ## live for `pool_lifetime` (five minutes, matching the corpse) instead of the
 ## sixty-second spatter lifetime, and have their own render budget.
 func _spawn_pool(at: Vector3, scale: float) -> void:
-	var hit := _ray(at + Vector3(0.0, 0.6, 0.0), at + Vector3(0.0, -3.0, 0.0),
-		GROUND_MASK)
-	if hit.is_empty() or (hit.normal as Vector3).y < 0.35:
+	var hit := _ground_hit(at)
+	if hit.is_empty():
 		return
 	_grow_pool(hit, 0.74 * scale, 0.28, 1.1, true)
 	# The lobes creep out past the corpse so the pool is visible from above the
@@ -716,9 +705,8 @@ func _spawn_pool(at: Vector3, scale: float) -> void:
 		var angle := _rng.randf() * TAU
 		var distance := _rng.randf_range(0.75, 1.35) * scale
 		var offset := Vector3(cos(angle), 0.0, sin(angle)) * distance
-		var lobe := _ray(at + Vector3(0.0, 0.6, 0.0) + offset,
-			at + Vector3(0.0, -3.0, 0.0) + offset, GROUND_MASK)
-		if lobe.is_empty() or (lobe.normal as Vector3).y < 0.35:
+		var lobe := _ground_hit(at + offset)
+		if lobe.is_empty():
 			continue
 		_grow_pool(lobe,
 			_rng.randf_range(0.20, 0.30) * scale, 0.30,
@@ -726,44 +714,57 @@ func _spawn_pool(at: Vector3, scale: float) -> void:
 
 func _grow_pool(hit: Dictionary, radius: float, start_scale: float,
 		seconds: float, creep: bool) -> MeshInstance3D:
-	var pool := _spawn_patch(hit, radius, true, 1.18 if creep else 1.0)
-	var full_size := pool.scale
+	# Fit the largest footprint first. Growing a clipped mesh beyond its
+	# sampled radius would push the rim back out over the edge.
+	var growth := 1.18 if creep else 1.0
+	var pool := _spawn_patch(hit, radius * growth, true)
+	if pool == null:
+		return null
+	var final_size := pool.scale
+	var full_size := final_size / growth
 	pool.scale = full_size * start_scale
 	var tween := pool.create_tween()
 	tween.tween_property(pool, "scale", full_size, seconds) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if creep:
-		tween.tween_property(pool, "scale", full_size * 1.18, 12.0) \
+		tween.tween_property(pool, "scale", final_size, 12.0) \
 			.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_pools.append({"node": pool, "position": hit.position, "radius": radius})
+	_pools.append({"node": pool, "radius": radius})
 	return pool
 
-func _spawn_patch(hit: Dictionary, radius: float, pool: bool,
-		growth: float = 1.0) -> MeshInstance3D:
+func _spawn_patch(hit: Dictionary, radius: float, pool: bool) -> MeshInstance3D:
 	var center: Vector3 = hit.position
 	var normal: Vector3 = hit.normal
 	var variant := _rng.randi() % Palette.SPLAT_VARIANTS
 	var phase_seed := variant * 37 + _rng.randi() % 97
+	var mesh := _flat_disk(pool) if _clear_flat_floor(hit, radius) \
+		else _radial_mesh(center, normal, radius, phase_seed, pool, hit.rid)
+	if mesh == null:
+		return null
 	var patch := MeshInstance3D.new()
 	patch.name = "BloodPool" if pool else "BloodSplat"
 	patch.set_meta("blood_stain", "pool" if pool else "splat")
-	if _clear_flat_floor(hit, radius * growth):
-		patch.mesh = _flat_disk(pool)
-	else:
-		patch.mesh = _radial_mesh(center, normal, radius, phase_seed, pool, true)
-	if patch.mesh == _flat_splat or patch.mesh == _flat_pool:
+	patch.mesh = mesh
+	if mesh == _flat_splat or mesh == _flat_pool:
 		patch.scale = Vector3(radius, 1.0, radius)
 	patch.material_override = Palette.pool_material() if pool \
 		else Palette.patch_material(variant)
-	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	patch.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	patch.position = center
-	add_child(patch)
+	_mount_patch(patch, hit)
 	if pool:
 		_register_stain(patch, _pool_owner, "patch", MAX_POOLS, pool_lifetime)
 	else:
 		_register_stain(patch, null, "patch", max_surface_stains, lifetime)
 	return patch
+
+## The field tracks lifetimes, but the surface owns the geometry. Consecutive
+## islands reuse the same world coordinates with different floor heights.
+func _mount_patch(patch: MeshInstance3D, hit: Dictionary) -> void:
+	var surface := hit.collider as Node3D
+	var origin: Vector3 = hit.position + hit.normal * PATCH_LIFT
+	patch.transform = surface.global_transform.affine_inverse() * Transform3D(patch.basis, origin)
+	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	patch.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	surface.add_child(patch)
 
 ## The lifted island's IslandGround is a single box, offset on its body. A
 ## level centre normal alone says nothing about the rest of a stain: its rim
@@ -793,25 +794,26 @@ func _clear_flat_floor(hit: Dictionary, radius: float) -> bool:
 		return false
 	# One overlap covers every projection ray's path down to the known floor.
 	# Do not cache clearance: props can move even when the floor never does.
-	_clearance_box.size = Vector3(2.0 * radius, PROJECTION_ABOVE + PATCH_LIFT, 2.0 * radius)
+	_clearance_box.size = Vector3(2.0 * radius, PROJECTION_DEPTH + PATCH_LIFT, 2.0 * radius)
 	_clearance.transform = Transform3D(Basis.IDENTITY,
-		center + Vector3.UP * ((PROJECTION_ABOVE - PATCH_LIFT) * 0.5))
+		center + Vector3.UP * ((PROJECTION_DEPTH - PATCH_LIFT) * 0.5))
 	_clearance.exclude = [hit.rid]
 	return get_world_3d().direct_space_state.intersect_shape(_clearance, 1).is_empty()
 
 func _flat_disk(pool: bool) -> ArrayMesh:
 	if pool:
 		if _flat_pool == null:
-			_flat_pool = _radial_mesh(Vector3.ZERO, Vector3.UP, 1.0, 0, true, false)
+			_flat_pool = _radial_mesh(Vector3.ZERO, Vector3.UP, 1.0, 0, true)
 		return _flat_pool
 	if _flat_splat == null:
-		_flat_splat = _radial_mesh(Vector3.ZERO, Vector3.UP, 1.0, 0, false, false)
+		_flat_splat = _radial_mesh(Vector3.ZERO, Vector3.UP, 1.0, 0, false)
 	return _flat_splat
 
 ## Both paths have the same radial silhouette, UV axes and surface lift. Only
 ## the conformed path drops each vertex onto the actual floor or wall.
 func _radial_mesh(center: Vector3, normal: Vector3, radius: float, phase_seed: int,
-		pool: bool, project: bool) -> ArrayMesh:
+		pool: bool, support: RID = RID()) -> ArrayMesh:
+	var project := support.is_valid()
 	var rings := POOL_RINGS if pool else PATCH_RINGS
 	var segments := POOL_SEGMENTS if pool else PATCH_SEGMENTS
 	var up := normal.normalized()
@@ -825,51 +827,69 @@ func _radial_mesh(center: Vector3, normal: Vector3, radius: float, phase_seed: i
 	var all_level := project and up.is_equal_approx(Vector3.UP)
 	var phase := 0.0 if all_level else float(phase_seed % 628) * 0.01
 	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
+	var samples := PackedInt32Array([0])
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
 	vertices.append(Vector3.ZERO)
-	normals.append(up)
 	uvs.append(Vector2(0.5, 0.5))
-	var ring_starts: Array[int] = []
 	for ring in range(1, rings + 1):
 		var fraction := float(ring) / float(rings)
-		ring_starts.append(vertices.size())
 		for segment in segments:
 			var angle := TAU * float(segment) / float(segments) + phase
 			var tangent := side * cos(angle) + back * sin(angle)
 			var target := center + tangent * radius * fraction
-			var point := target + up * PATCH_LIFT
+			var point := target
 			if project:
-				var hit := _ray(target + up * PROJECTION_ABOVE, target - up * PROJECTION_BELOW, GROUND_MASK)
-				if not hit.is_empty():
-					point = (hit.position as Vector3) + up * PATCH_LIFT
-					if all_level and (absf((hit.position as Vector3).y - center.y) > 0.0005 \
-							or not (hit.normal as Vector3).is_equal_approx(Vector3.UP)):
-						all_level = false
-				else:
+				# Stop at the first gap along each spoke, even if the outer
+				# ring would reach solid ground on the far side.
+				if ring > 1 and samples[samples.size() - segments] < 0:
+					samples.append(-1)
+					continue
+				point = _project(target, up, support)
+				if not point.is_finite():
 					all_level = false
+					samples.append(-1)
+					continue
+				if all_level and absf(point.y - center.y) > 0.0005:
+					all_level = false
+			samples.append(vertices.size())
 			vertices.append(point - center)
-			normals.append(up)
 			uvs.append(Vector2(0.5, 0.5) + Vector2(cos(angle), sin(angle)) * 0.5 * fraction)
 	if all_level:
 		return _flat_disk(pool)
-	var first_ring := ring_starts[0]
 	for segment in segments:
-		indices.append(0)
-		indices.append(first_ring + segment)
-		indices.append(first_ring + (segment + 1) % segments)
+		_triangle(indices, 0, samples[1 + segment], samples[1 + (segment + 1) % segments])
 	for ring in range(1, rings):
-		var inner := ring_starts[ring - 1]
-		var outer := ring_starts[ring]
+		var outer := 1 + ring * segments
+		var inner := outer - segments
 		for segment in segments:
 			var next := (segment + 1) % segments
-			indices.append(inner + segment)
-			indices.append(outer + segment)
-			indices.append(inner + next)
-			indices.append(inner + next)
-			indices.append(outer + segment)
-			indices.append(outer + next)
+			_triangle(indices, samples[inner + segment], samples[outer + segment], samples[inner + next])
+			_triangle(indices, samples[inner + next], samples[outer + segment], samples[outer + next])
+	return _surface_mesh(vertices, up, uvs, indices)
+
+func _project(target: Vector3, normal: Vector3, support: RID) -> Vector3:
+	var reach := normal * PROJECTION_DEPTH
+	var hit := _ray(target + reach, target - reach, GROUND_MASK)
+	if hit.is_empty() or hit.rid != support or (hit.normal as Vector3).dot(normal) < 0.7:
+		return Vector3.INF
+	return hit.position
+
+## Missing samples have no vertex. Never stretch a triangle into empty space.
+func _triangle(indices: PackedInt32Array, a: int, b: int, c: int) -> void:
+	if a < 0 or b < 0 or c < 0:
+		return
+	indices.append(a)
+	indices.append(b)
+	indices.append(c)
+
+func _surface_mesh(vertices: PackedVector3Array, normal: Vector3, uvs: PackedVector2Array,
+		indices: PackedInt32Array) -> ArrayMesh:
+	if indices.is_empty():
+		return null
+	var normals := PackedVector3Array()
+	normals.resize(vertices.size())
+	normals.fill(normal)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -916,6 +936,7 @@ func _spawn_burst(at: Vector3, direction: Vector3, amount: float, scale: float,
 	burst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	burst.color = Color(1.0, 1.0, 1.0, 1.0)
 	burst.local_coords = false
+	burst.top_level = true
 	burst.position = at
 	add_child(burst)
 	burst.emitting = true

@@ -14,6 +14,8 @@ const Hitbox = preload("res://scripts/hitbox.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
 const Senses = preload("res://scripts/mob_senses.gd")
 const MobSteering = preload("res://scripts/mob_steering.gd")
+const MobLod = preload("res://scripts/mob_lod.gd")
+const Elements = preload("res://scripts/elements.gd")
 const Brood = preload("res://scripts/roguelite/blood_spawn_brood.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 const Combat = preload("res://scripts/combat.gd")
@@ -149,6 +151,7 @@ var _launched := false
 var _snapped := false
 var _pending_impact := Vector3.ZERO
 var _achieved := Vector3.ZERO
+var _motion_rate := 1.0
 # Exceptional contacts only: a crowd mate one fell ON is not walkable terrain.
 var _supports: Array[CharacterBody3D] = []
 var _steering := MobSteering.new()
@@ -452,7 +455,13 @@ func _physics_process(delta: float) -> void:
 		if _received:
 			_replay(delta)
 		return
-	_age += delta
+	_motion_rate = Elements.motion(self)
+	if _motion_rate == 0.0:
+		_achieved = Vector3.ZERO
+		return
+	# Hatchlings sweep to absolute keys instead of using velocity. Slow
+	# that path's clock, keeping the real delta for measured travel.
+	_age += delta * _motion_rate if state == "CRAWL" else delta
 	_retry = maxf(0.0, _retry - delta)
 	if state == "CRAWL":
 		_crawl_out(delta)
@@ -537,9 +546,9 @@ func _melee_hit(body: Node3D) -> void:
 		if react and outcome == Combat.DEFENSE_NONE and is_instance_valid(ranger) and ranger.health < before:
 			ranger.set_meta(&"_brood_react_after", tick + ceili(FLINCH_GRACE * Engine.physics_ticks_per_second))
 	elif body.has_method("receive_melee"):
-		outcome = int(body.receive_melee(_damage, Blast.SOURCE_ID, global_position, false))
+		outcome = int(body.receive_melee(_damage * Elements.exposure(body, Elements.PHYSICAL), Blast.SOURCE_ID, global_position, false))
 	else:
-		body.call("take_damage", _damage, Blast.SOURCE_ID, false)
+		body.call("take_damage", _damage * Elements.exposure(body, Elements.PHYSICAL), Blast.SOURCE_ID, false)
 	if outcome == Combat.DEFENSE_PARRY:
 		stagger(Combat.PARRY_STAGGER)
 
@@ -961,7 +970,7 @@ func _move(wanted: Vector3, delta: float) -> void:
 	velocity.y = maxf(velocity.y - GRAVITY * delta, -24.0)
 	var incoming := velocity
 	var before := global_position
-	move_and_slide()
+	MobLod.slide_at_rate(self, _motion_rate)
 	var travelled := global_position - before
 	_achieved = travelled / delta
 	var step := _flat(travelled)
@@ -1062,7 +1071,8 @@ func take_damage(amount: float, source_id: int, headshot := false) -> void:
 	if health <= 0.0:
 		_finish("DEAD")  # Slain in fuse: clean death, no blast transaction.
 		defeated.emit(self, 1)
-	else:
+	elif not has_meta(Elements.TICK_TINT):
+		# Repeated poison ticks are not repeated physical interruptions.
 		stagger(HIT_SECONDS)
 		apply_blast_impulse(_pending_impact)
 		_pending_impact = Vector3.ZERO

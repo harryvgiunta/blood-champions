@@ -3,6 +3,7 @@ extends RefCounted
 ## processing nodes. Each elite learns three of its school's five rites; a
 ## boss learns all five. The rotation never consumes the run's loot RNG.
 const Rite = preload("res://scripts/roguelite/elites/elite_rite.gd")
+const Elements = preload("res://scripts/elements.gd")
 const Astral = preload("res://scripts/roguelite/elites/astral_rites.gd")
 const Caldera = preload("res://scripts/roguelite/elites/caldera_rites.gd")
 const Mirror = preload("res://scripts/roguelite/elites/mirror_rites.gd")
@@ -68,6 +69,10 @@ func step(delta: float) -> void:
 		if not cast.mirror and (not _alive(cast.caster) or (not cast.released and _staggered(cast.caster))):
 			_retire(cast, true)
 			continue
+		# The warning still belongs to the caster. A field already released
+		# is independent, and mirrors still wait for the host's release cue.
+		if not cast.released and not cast.mirror and Elements.motion(cast.caster) == 0.0:
+			continue
 		var now := cast.age + delta
 		if not cast.released:
 			if now < 0.0:
@@ -132,7 +137,7 @@ func _can_open(mob) -> bool:
 	if is_instance_valid(runner) and runner.active: return false
 	for cast: Rite in _live.values():
 		if cast.caster == mob: return false
-	return true
+	return Elements.motion(mob) > 0.0
 
 func _clear_view(mob, body) -> bool:
 	return Rite.Blast.clear_line(mob.get_world_3d().direct_space_state, Rite.Blast.aim_of(mob), Rite.Blast.aim_of(body))

@@ -227,8 +227,9 @@ func _categories_and_details() -> void:
 	await _layout()
 	var shown: Button = sheet.ability_rows[starter]
 	var desc := _words(sheet._detail)
+	var hit := Rules.damage_for(Rules.by_id(starter), null) * Rules.proc_power(starter, 2)
 	check(shown.has_focus() and shown.level == 2 and desc.contains(String.num(Rules.proc_chance(starter, 2) * 100.0, 1) + "%")
-		and desc.contains(String.num(Rules.proc_power(starter, 2), 2) + "×"), "the open inspector keeps focus and shows the new roll and power")
+		and desc.contains(String.num(hit, 2) + " base damage"), "the open inspector keeps focus and shows the new roll and ranked damage")
 	if not _action(shown, "drop"): return
 	check(sheet.ability_rows[starter].level == 1 and not sheet.action_buttons.drop.visible, "only the paid rank leaves; the weapon's intrinsic rank stays")
 	sheet.mod_rows.glass_cannon.grab_focus()

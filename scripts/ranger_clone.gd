@@ -38,6 +38,7 @@ const MobSenses = preload("res://scripts/mob_senses.gd")
 const MobSteering = preload("res://scripts/mob_steering.gd")
 const MobWander = preload("res://scripts/mob_wander.gd")
 const MobLod = preload("res://scripts/mob_lod.gd")
+const Elements = preload("res://scripts/elements.gd")
 const CloneAi = preload("res://scripts/clone_ai.gd")
 const AbilityRunner = preload("res://scripts/ability_runner.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
@@ -51,6 +52,14 @@ const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 ## The catalog measures the blade on a ranger. The enlarged clone carries
 ## that same blade on its scaled hand socket; decisions and contact must agree.
 class CloneRig extends Archer:
+	# The rig independently emits blade sweeps and arrow releases. Hold
+	# its clock too, without changing the culler's processing switches.
+	var element_frozen := false
+
+	func advance_animation(delta: float) -> void:
+		if not element_frozen:
+			super(delta)
+
 	func melee_reach(hand: String = "") -> float:
 		return super(hand) * body_scale()
 
@@ -214,6 +223,7 @@ var _move_intent := Vector3.ZERO
 var _move_speed := 0.0
 var _facing_intent := Vector3.ZERO
 var _achieved_velocity := Vector3.ZERO
+var _motion_rate := 1.0
 var _guard_push := Vector3.ZERO
 var _strike_flight := false
 var _strike_support := KinematicCollision3D.new()
@@ -383,6 +393,7 @@ func configure(id: int, next_depth: int, is_authoritative: bool, mode: String = 
 	replica = not is_authoritative
 	attack_mode = mode
 	auto_ai = mode == "scene"
+	rig.element_frozen = false
 	# The session's tier unless the spawner named one before configuring: a run
 	# that wants a body of its own writes `ai_tier` first, and everything else
 	# follows the dial `CloneAi.set_tier` turns.
@@ -812,6 +823,14 @@ func _clone_paint(source: StandardMaterial3D, red: float, black: float, palette:
 	return palette[source]
 
 
+func _element_frozen() -> bool:
+	_motion_rate = Elements.motion(self)
+	rig.element_frozen = _motion_rate == 0.0
+	if rig.element_frozen:
+		_achieved_velocity = Vector3.ZERO
+	return rig.element_frozen
+
+
 func _physics_process(delta: float) -> void:
 	if dormant:
 		return
@@ -821,7 +840,7 @@ func _physics_process(delta: float) -> void:
 		return
 	if replica or not authoritative or not auto_ai:
 		return
-	if _step_rite_hold(delta):
+	if _element_frozen() or _step_rite_hold(delta):
 		return
 	var nearest := _nearest_ranger()
 	_cull_presentation(_present_distance(nearest))
@@ -842,7 +861,7 @@ func _physics_process(delta: float) -> void:
 func step(delta: float, actors: Array = [], _peers: Array = []) -> void:
 	if not authoritative or replica or not alive:
 		return
-	if _step_rite_hold(delta):
+	if _element_frozen() or _step_rite_hold(delta):
 		return
 	dodge.advance(delta,is_on_floor())
 	_step_ai(delta,actors)
@@ -1036,10 +1055,8 @@ func _apply_motion(delta: float, facing_direction: Vector3) -> void:
 			minf(delta * 10.0 * float(_ai.turn),1.0)))
 	var before := global_position
 	var was_grounded := is_on_floor()
-	if _strike_flight:
-		move_and_slide() # A stationary AI normally skips a floor move; takeoff cannot.
-	else:
-		MobLod.move(self)
+	if _strike_flight or MobLod.moving(self): # A stationary takeoff must still sweep.
+		MobLod.slide_at_rate(self, _motion_rate)
 	combat.after_strike_move(_strike_flight, not was_grounded and is_on_floor())
 	if is_on_floor():
 		_strike_flight = false

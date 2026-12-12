@@ -218,5 +218,53 @@
   "cairn_choir": {
     "motion": "Set both hands on the haft and stand a deliberate backswing on the rear heel. Rock the club down, absorb the first blow, then lift and check its short rebound into a second resonant earth pulse. Keep both impacts comprehensible.",
     "vfx": "A chipped basalt head sheds lit mineral fragments on the blow; two distinct rows of stone teeth leap in succession with ochre dust caught between them."
+  },
+  "thorn_lance": {
+    "motion": "Reach down with the staff and spread the lead hand over the tip. Plant the left boot, strip the shaft back against the hip and snap the palm forward at .35. Hold the split elbows, then fold them together.",
+    "vfx": "A green barb grows between hand and staff, then leaves in a straight line. Shed small hooked leaves on each pass; spend the remaining thorns only at the stop."
+  },
+  "sporeburst": {
+    "motion": "Squat over the right heel, gather with the open palm and make a low outward circle. Push from the knees to toss the seed at .40. Let the fingers continue up and out as the shaft settles.",
+    "vfx": "A chartreuse spore sac swells out of a green cup. Trail sparse yellow flecks and pop the skin outward into a single cloud at the solved 3.6 m blast, not a lingering hazard."
+  },
+  "frost_shard": {
+    "motion": "Cock the staff just above shoulder height. Raise a stiff guide palm, drop it as the staff punches level at .25 and hold the point still through a sharp recoil into the heels.",
+    "vfx": "Blue-white planes lock to a spear point over the staff head. Keep the facets long and clean in flight; peel chips from the passing point and break the spine on final contact."
+  },
+  "winter_star": {
+    "motion": "Open the left shoulder to the sky, raise the free hand in a broad arch, then fold into a cross-body cast at .45. Absorb the return on bent knees with the left palm cupped low.",
+    "vfx": "Gather an ice star with pale blue spokes. Keep the star whole in flight, then send a single wheel of crystal points out to the 3 m impact boundary."
+  },
+  "sun_cinder": {
+    "motion": "Roll the load low beside the right hip. Uncoil in a rising sidearm sling and release at .40. Chase the cast with the open hand, then draw a wide falling loop back to guard.",
+    "vfx": "A dark coal wears a spinning gold corona. Strip off the corona at the first pierce and break the orange core into a small solar flare at the stop."
+  },
+  "blood_needle": {
+    "motion": "Tuck the guide elbow and sink low. Dart out from the waist at .20 as the other hand whips back. Check the thrust immediately and return with the shaft angled up beside the shoulder.",
+    "vfx": "Draw a taut crimson filament into a narrow physical spike. Keep one bright steel tip through successive punctures; cut the thread cleanly on the final impact."
+  },
+  "rime_fan": {
+    "motion": "Loose from a tall, forward brace on frame zero. Kick both shoulders back squarely, drop onto a wide base and check the bow arm before the string hand falls. One release, not three draws.",
+    "vfx": "Three separate icy flights share one fan-shaped nock fracture. Keep a fine blue line down the centre and long pale crystal edges on the two outer arrows."
+  },
+  "briar_volley": {
+    "motion": "Release both arrows from a compact crouch, chin tucked over the bow arm. Turn the string shoulder open and rise out of the crouch, gathering the elbow to the ribs on return.",
+    "vfx": "One fork of green light at the nock parts into two close thorn trails. Let golden leaf tips flake off the two shafts independently, with no central shaft."
+  },
+  "searing_arc": {
+    "motion": "Open the sword shoulder high, step the left foot out and whip one broad descending pass through the centre at .30. Finish low outside the left thigh and turn the wrist up to recover.",
+    "vfx": "A thin gold leading edge draws a wide fiery arc across the front. Orange curls fall from the low end and darken immediately. No return slash."
+  },
+  "glacier_crash": {
+    "motion": "Fold deep, spring at .14 and tuck both knees beneath the raised hilt. Keep the grip rigid as the shoulders square and drive straight down at .50. Sit into a wide landing, hold, then haul the weapon up.",
+    "vfx": "A sheet of ice narrows onto the coupled grip on the way up. Break it in a single 2.65 m radial fracture at the ring beat. Ground shards require support; no second pulse on recovery."
+  },
+  "viper_fangs": {
+    "motion": "Show the first point high at .15. Fold the elbow and slip the head outside as the source rewinds. Drop the hips under the line for a low second puncture at .30, then pull straight back.",
+    "vfx": "Two green fang glints, high then low. Pinch a tiny yellow-green bead off the point on each beat. Break the first trail at the elbow fold; no connecting cut."
+  },
+  "cinder_guard": {
+    "motion": "Recoil behind the shield after a block. Widen the lead step, brace the rear leg and punch the boss forward at .35, free hand drawn clear. Check the shield high before returning to guard.",
+    "vfx": "Catch sparks on the rim during the recoil. At the bash, one red-orange pressure ring expands around the wearer to 2.25 m. No lingering shield or floor fire."
   }
 }

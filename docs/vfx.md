@@ -14,7 +14,7 @@ the character GLB.
 `tools/icon_forge.py` is the only source of `assets/ui/abilities/*.png`.
 
 ```
-python tools/icon_forge.py                  # all 54 icons at 256 px
+python tools/icon_forge.py                  # all icons at 256 px
 python tools/icon_forge.py --only fireball,dash --master
 python tools/icon_forge.py --sheet --preview 26
 ```
@@ -39,8 +39,8 @@ flat one.
 - **Boldness is a size decision.** Every mark is at least ~3.5% of the canvas
   wide so it remains legible on a small HUD tile. Details that only exist at
   256 px are kept for the 96 px card; nothing load-bearing is thin.
-- **The set is the catalog.** 52 combat skills plus the bandage and the healing
-  potion: 54 icons, one file per ability, no file used twice. The Armory's
+- **The set is the catalog.** Every combat skill, the bandage and the healing
+  potion have separate artwork. The Armory's
   starter pedestals display the same glyph as the passive ability tiles.
 
 `tests/ability_fx_regression.gd` checks for missing, unloadable, wrongly sized or shared icons.
@@ -136,6 +136,7 @@ uses its longer hilt. The caller owns the strike window and samples the steel.
 
    ```sh
    Godot --headless --path . --script res://tools/bake_action_performances.gd -- --report
+   Godot --headless --path . --script res://tools/bake_performance_ink.gd
    ```
 
    The first command fits the keyed limbs to the 65-joint skeleton at 60 Hz,
@@ -198,6 +199,12 @@ To rehearse the full set at its actual speed from both lenses:
 python tools/spell_rehearsal.py --ids heron_flight,belfry_bolt,silk_reprise,meridian_fall,amber_hew,cairn_choir,moth_stitch,reedwake,orrery_seed,tidegate
 ```
 
+The elemental set uses leaf green for Nature, amber and flame for Fire, blue and white for Ice, and crimson accents for Physical. To rehearse the new gestures and effects:
+
+```sh
+python tools/spell_rehearsal.py --ids thorn_lance,sporeburst,frost_shard,winter_star,sun_cinder,blood_needle,rime_fan,briar_volley,searing_arc,glacier_crash,viper_fangs,cinder_guard
+```
+
 ### Reading a skill arrow in flight
 
 Count the shafts that leave the weapon, not the flashes at the nock. These are
@@ -206,7 +213,7 @@ the base patterns before run upgrades:
 | Release | Catalog ID and shaft count |
 | --- | --- |
 | One shaft | `snap_shot` (poison), `piercing_shot` and `skewer` (piercing arrows), `belfry_bolt` (piercing crossbow bolt) |
-| One fan | `twin_nock` (2), `triple_volley` (3) |
+| One fan | `twin_nock` and `briar_volley` (2), `triple_volley` and `rime_fan` (3) |
 | Several beats on the press | `barrage` (6), `rain_of_ash` (8) |
 | Three successive releases | `heron_flight` (1 each at 0.00, 0.09 and 0.18 s) |
 

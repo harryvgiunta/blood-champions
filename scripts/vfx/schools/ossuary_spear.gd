@@ -22,9 +22,10 @@ const LONG_VANE := Vector4(1.23, 1.88, 0.42, 0.063)
 const SHORT_VANE := Vector4(0.96, 1.38, 0.32, 0.049)
 const HOOK := Vector4(0.93, 0.42, 0.235, 0.046)
 static var _flight_paint: ShaderMaterial
+static var _ice_flight: ShaderMaterial
 
 
-static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMaterial]:
+static func dress(node: MeshInstance3D, stage: StringName, frozen := false) -> Array[ShaderMaterial]:
 	var driven: Array[ShaderMaterial] = []
 	var beat: Beat
 	match stage:
@@ -53,21 +54,29 @@ static func dress(node: MeshInstance3D, stage: StringName) -> Array[ShaderMateri
 	if beat == Beat.FLIGHT:
 		# Also used by the 55 ms Fortune spur. It must read on frame one;
 		# neither flight consumer runs a school clock or needs private paint.
-		if _flight_paint == null:
-			_flight_paint = _paint(beat)
-		node.material_override = _flight_paint
+		if frozen:
+			if _ice_flight == null: _ice_flight = _paint(beat, true)
+			node.material_override = _ice_flight
+		else:
+			if _flight_paint == null: _flight_paint = _paint(beat, false)
+			node.material_override = _flight_paint
 	else:
-		var paint := _paint(beat)
+		var paint := _paint(beat, frozen)
 		node.material_override = paint
 		driven.append(paint)
 	return driven
 
 
-static func _paint(beat: Beat) -> ShaderMaterial:
+static func _paint(beat: Beat, frozen := false) -> ShaderMaterial:
 	var paint := ShaderMaterial.new()
 	paint.shader = Lacuna
 	paint.set_shader_parameter(&"beat", int(beat))
 	paint.set_shader_parameter(&"tip_y", TIP_Y)
+	if frozen:
+		paint.set_shader_parameter(&"shell", Color("43bfff"))
+		paint.set_shader_parameter(&"edge", Color("d8fcff"))
+		paint.set_shader_parameter(&"hollow", Color("12459c"))
+		paint.set_shader_parameter(&"amber", Color("36ecff"))
 	return paint
 
 

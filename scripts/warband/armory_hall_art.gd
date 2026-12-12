@@ -35,16 +35,16 @@ static func _palette() -> Dictionary:
 	cloth.roughness = 0.95
 	cloth.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	_paints = {
-		"ashlar": Surfaces.building_material("stone", Color("d1c7b4")),
-		"cut": Surfaces.boulder_material(Color("dcd3b9")),
-		"pave": Surfaces.paving_material(Color("b9b4a5")),
-		"oak": Surfaces.building_material("timber", Color("ad9472")),
-		"plank": Surfaces.building_material("wood", Color("cab393")),
-		"shingle": Surfaces.building_material("roof", Color("aaa397")),
+		"ashlar": Surfaces.building_material("stone", Color("fff1d2")),
+		"cut": Surfaces.boulder_material(Color("fff0cd")),
+		"pave": Surfaces.paving_material(Color("dddfcb")),
+		"oak": Surfaces.building_material("timber", Color("d0a176")),
+		"plank": Surfaces.building_material("wood", Color("edca94")),
+		"shingle": Surfaces.building_material("roof", Color("74c4c6")),
 		"iron": Geo.material(Color("3c4447"), 0.55, 0.65),
 		"brass": Geo.material(Color("cfa766"), 0.48, 0.53),
 		"ivory": Geo.material(Color("ffe6af"), 0.14, 0.59),
-		"blue": Geo.material(Color("304957"), 0.04, 0.84),
+		"blue": Geo.material(Color("115467"), 0.09, 0.62),
 		"glass": glass, "pane": pane, "cloth": cloth,
 	}
 	return _paints

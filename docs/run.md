@@ -40,7 +40,7 @@ stage or biome transition offers Blood Pit. After the Cave boss's final claim,
 the run ends in victory; there is no stage 21.
 
 Every new stage replaces the ground, even if its biome is unchanged. Each
-biome uses five authored layouts and never repeats its previous layout.
+biome uses all five authored layouts before drawing another set.
 
 Each gate is a **contract**, not just a door: the biome, a trial, and the next
 chest's surface and tier. The three trials:
@@ -61,9 +61,9 @@ it improves. A drawback does not qualify a card for another chest category.
 | Surface | Reads | Pays |
 | --- | --- | --- |
 | `weapons` | rows tagged with a weapon family (bow, staff, sword, two_hand, dagger, shield, melee, ranged) | cards |
-| `damage` | the damage keys: `damage_mult`, `melee_damage_mult`, `flat_damage`, the conditional and counter multipliers, splashes and bursts | cards |
+| `damage` | direct damage, elemental oils, damage over time, counter and conditional bonuses, splashes and bursts | cards |
 | `health` | max HP, heals, lifesteal, regen, damage taken, dodge, block | cards |
-| `stamina` | Stamina on Kill (+2 per stack, up to 10 stacks / 20 stamina), Efficient Attacks and Efficient Abilities (10% less cost per stack, capped at 50%) | cards |
+| `stamina` | Stamina on Kill (+2 per stack, up to 10 stacks / 20 stamina), Efficient Attacks and Efficient Abilities (5% less cost per stack, capped at 50%) | cards |
 | `speed` | the body's own travel: `move_mult`, the roll's `roll_distance` / `roll_speed` / `roll_charges` / `roll_regen`, the side step's `step_distance` / `step_speed` / `step_recovery`, the slide's `slide_speed` / `slide_duration` | cards |
 | `luck` | luck, drops, chests, shop and gold | cards |
 | `critical` | crit chance, crit multiplier, mega crit, crit bursts | cards |
@@ -97,8 +97,8 @@ The `speed` surface is the one that pays on the body's feet rather than on a
 weapon: `WarbandBody._tune_movement` reads its keys once a frame and writes them
 into `DodgeStep.travel` / `duration` / `recovery`, `DodgeRoll.speed` and `RunningSlide`'s
 duration and speeds, while `move_mult` rides the walk's own `move_scale`. What a
-speed card buys is therefore measured in metres - 0.30 m of side step, 1.5 m of
-roll, a fifth more slide - and the roll's clock is the one figure no card moves,
+speed card buys is therefore measured in metres - 0.15 m of side step, 0.5 m of
+roll, 7% more slide duration - and the roll's clock is the one figure no card moves,
 because the rig animates the roll over `DodgeRoll.DURATION`.
 
 The level's budget is `13 × 1.26^island × 1.13^(wave-1)` times the co-op
@@ -300,7 +300,23 @@ A hostile pays **gold and nothing else**. It drops no steel, wears no loot and i
 not searchable: `run_director._on_enemy_defeated` books the kill, pays the
 profile's reward through `world._pay_kill` (the same funnel the campaign uses, so
 the band's counter is the one number) and leaves the body on the ground empty.
-The Greed mods' `currency_mult` multiplies that gold. Armory keys are paid separately, when a boss's Key chest is opened.
+Ordinary enemies pay half their bounty, rounded up. Bosses pay 2.5×. Blood Spawn
+and spiderlings pay one coin on a credited kill, nothing for a self-burst.
+Full reward chests pay 24/32/40/48/56 by grade, mini chests 8 and hoards 60;
+add 6 in the Cave. Kill, clear and chest payouts all benefit from gold bonuses.
+Armory keys are paid separately, when a boss's Key chest is opened.
+
+Markets offer five goods, full shops six. Markets reserve two of those places
+for Collector's Bounty and Special Delivery unless capped. Every Special Delivery
+rank adds another half-price offer immediately, favoring legal copies of held
+items. Removing and re-equipping the perk does not reroll them. Ring of Value
+reduces non-Greed prices by 4% per rank, including training and deliveries.
+
+Training buys one rank of an equipped starter, learned skill or usable carried
+upgrade. Each player has two lessons per market and three per full shop. Lessons
+cost the item's list price (common for skills) plus 12 gold per rank already
+held beyond the first. All skills and upgrades stop at 10 except the one-time
+signed compacts. A capped item drops out of training and ordinary offers.
 
 ## Level flow
 
@@ -528,9 +544,10 @@ player's own.
 
 ## Arena ground and biome dressing
 
-Every Forest and Cave stage rolls one of five Blender-authored layouts. A biome
-never repeats its previous shape, including across an optional Blood Pit detour.
-The next stage gets fresh ground even when its biome stays the same.
+Forest and Cave each start in the Open Bowl, then draw the four remaining
+layouts in seeded order. A new set can't start with the shape just visited.
+A Blood Pit detour doesn't spend either set. Returning to a familiar shape
+brings different growth and detail, shared by host and guests.
 
 | Shape | Fighting ground |
 |---|---|
@@ -540,17 +557,22 @@ The next stage gets fresh ground even when its biome stays the same.
 | Terraced Amphitheater | Sunken pit, two high-ground tiers and walkable ramps between them. |
 | Crossroads | Central hub, four alcoves and asymmetric cover clusters with open lanes. |
 
-The Briarwood has layered, broken rock edges and small cover pockets between its
-open fighting lanes. It uses the existing forest terrain layers, granite,
-ironoaks, pines, snags, grass and ferns. The Hollow Beneath has its own versions
-of the five layouts, **10% smaller across**, with two or three roofed rock tunnels
-per floor. Passages admit large enemies and provide short, sheltered routes
-without closing the reward clearing or portal approaches. Cave rock and silt,
-dripstone, breakdown, luminous fungi and a rocky vault dress the underground.
+In the Briarwood, a worn trail leads from entry to the reward clearing and
+the doors. Look for the split oak beyond the Bowl, the Ring's pine stands,
+birches on Twin Islands, copper rowans above the Terraces and mixed wood at
+the Crossroads. Leaves, ferns and meadow grass bend in the same gusts. The
+light cools as the party approaches the descent.
+
+The Hollow Beneath has its own versions of the five layouts, **10% smaller
+across**, with two roofed rock tunnels per floor. Passages admit large enemies
+without closing the reward clearing or portal approaches. The Bowl has an
+amber-lit mushroom garden; a blue colonnade rises over the Ring. Look for
+bats over the fractured Twin Islands, a hanging crown over the Terraces and
+webs in the Crossroads vault. Glowworms hang from the ceilings.
 The rock cover and tunnel walls stop bodies and direct spell flight; enemies
 route around cover and through the passages on the matching navigation mesh.
 
-The authored rim and bridge boundaries stop bodies falling into the void.
+A second bank of solid rock backs each rim, including the inner gaps.
 Player entries, the safe return point, the reward clearing and three gate anchors
 are authored with each layout. Enemy placement samples the actual mesh and the
 capsule-eroded navigation surface, including holes, slopes and cover. Navigation
@@ -578,8 +600,14 @@ The GLBs, their measured metadata and baked navigation live in
 `assets/world/arenas/`. Scripts and reused texture hashes are recorded beside each
 asset. Blender is an authoring dependency only; shipped arenas load without it.
 
-The Blood Pit retains its own amphitheatre and outer band. The existing
-out-of-bounds recovery still returns a stranded body to safe ground after six
+To review an art pass without rebuilding those surfaces, run
+`python tools/arena_lookbook.py` on a display with Pillow installed. Compare
+the play-camera plates for clear sightlines, the low views for ground contact
+and the skyline views for breaks at the boundaries. The numbered motion frames
+use a fixed eye. Each take has a separate folder under `.runtime/arena-lookbook/`.
+
+The Blood Pit keeps its amphitheatre and outer band, now backed by solid slag.
+Out-of-bounds recovery returns a stranded body to safe ground after six
 seconds at a cost of 30% of its remaining health; it cannot kill the body.
 
 
@@ -610,6 +638,11 @@ shoulders would fold a fighter into a crouch mid-fight.
 The band's shared medicine is counted separately from personal gear. A bandage or draught spends one from `Warband.supplies`.
 
 ### What the keepers sell
+
+Hearthstead is a sunlit mountain market. Look for the striped awnings to find
+the traders, the kingfisher standards at the east hall for equipment, and
+the glowing blue arch beside the fire to start a run. The waterfalls beyond
+the treeline are scenery, not another route.
 
 The town's four counters (`PlayerState.VENDORS`' three stalls and the
 quartermaster's desk) sell **medicine and nothing else**: a linen bandage and a
@@ -686,14 +719,12 @@ tier is an acquisition rule rather than a colour: a gate spends a *promise* -
 out and nothing else. Only an unpromised shelf rolls the ladder
 (`Mods.roll_shelf`; a cache can deal common, uncommon, rare or epic, with legendary from island
 4 and ordinary Greed from island 2). A boss's hoard guarantees one legendary. The ordinary
-stall sells all six grades from island 3, at `22 + 5 x level` plus a per-tier
+stall sells all six grades from island 2, at `88 + 4 x level` plus a per-tier
 surcharge. A piece's welded
 modifiers roll on their own narrower ladder (`SOURCE_WELD`: commons, epics from
 island 2, never a legendary), so a weld can never be the ceiling the chest itself
 withholds. [`upgrade-pool.md`](upgrade-pool.md) is the design record, including
-the 31 rows whose keys are still pending (the mark ledger and the verb upgrades'
-roll/parry/guard hooks) and which are therefore marked `ready: false` and never
-offered.
+the remaining experimental rows marked `ready: false`, which are never offered.
 
 ### The Gear chest's armour
 
@@ -722,7 +753,7 @@ Hold **right mouse** and face the incoming attack to block arrows, thrown weapon
 
 With a bow, hold **right mouse** to repeat **three-arrow basic volleys**. Each volley costs **36 stamina** before discounts, exactly three times a single shot, and each arrow deals **80%** damage. This volley does not roll a replacement technique. Right mouse takes priority while both buttons are held; left mouse retains ordinary shots and wheel-selected nocks.
 
-Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Throws pay their weapon's melee cost. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Stamina on Kill** restores 2 per stack to the credited killer, once per enemy and never above maximum stamina; it allows ten stacks for a maximum of 20 stamina per kill. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 10% per stack, up to five stacks / 50%.
+Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Throws pay their weapon's melee cost. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Stamina on Kill** restores 2 per stack to the credited killer, once per enemy and never above maximum stamina; it allows ten stacks for a maximum of 20 stamina per kill. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 5% per stack, up to ten stacks / 50%.
 
 ## Abilities
 
@@ -737,6 +768,23 @@ Ember Edge costs **18 stamina** on each successful ignition or refresh, reduced 
 An ability reward grants a compatible technique or raises an existing rank. **Abilities** shows spells, techniques and bonus attacks. **Damage Mods** shows outgoing damage effects; **Upgrades** holds speed, defense and other bonuses. The inspector gives the selected entry's full effect, chance and power. Dropping a tradable rank removes one rank; the starter supplied by a weapon and bound Greed bargains cannot be traded. Earned run ranks clear in town.
 
 
+### Elemental hits
+
+Ordinary swings, offhand attacks, throws and arrows deal **Physical** damage. A damaging ability uses its own element, even when fired alongside a different spell. Each hit that costs a hostile health adds a stack. A miss, a full block, a ward or a movement skill does not. The element on a defensive skill describes its school, not a hit.
+
+| Element | What each hit adds | What it enables |
+| --- | --- | --- |
+| Nature | Poison deals 12% of the hit over 4 seconds | 25% slower movement while poisoned |
+| Fire | Burn deals 32% over 4 seconds | Highest sustained damage from equal hits |
+| Ice | Cold lasts 4 seconds | 15% slower movement and +4% damage taken from **all** sources per stack. Reaching 3 stacks freezes the enemy for 1 second. A new hit can freeze it again after 4 seconds. |
+| Physical | Bleed deals 16% over 4 seconds | +3% physical damage taken per stack, including Bleed ticks |
+
+The party shares up to **10 stacks of each** on a target. Each expires separately; at the cap, a new stack replaces the oldest. All four effects coexist. Only the strongest slow applies, and freezing stops movement and attacks without recalling shots already in flight. Cold and Bleed bonuses add together. They affect subsequent damage, not the hit that applied them. Status damage can kill and credits its owner, but never rolls another attack or applies more stacks.
+
+Look below a wounded enemy's health bar for the four colored counts. In a chest or your inventory, a skill shows its trigger, base stamina cost, rank-specific result and status. Damage is before gear, run bonuses and enemy defenses. Arrows assume full draw. **Snap Shot** uses a special stacking Poison instead of the standard dose: 5 damage per second for 5 seconds at full draw and rank 1. **Ember Edge** adds a separate Fire portion to melee hits and burns nearby enemies on splash.
+
+**Damage chest** options stack up to rank 10. **Lingering Pain** adds 15% damage over time per rank. **Honed Steel** adds 10% physical damage. **Venom Oil**, **Cinder Oil** and **Rime Oil** each add 10% damage to their element and a 10% chance per rank to add its status on any attack hit. **Sanguine Shot** and **Flaying Edge** add a 10% chance per rank of another Bleed on bow and melee hits respectively. **Elemental Expert** adds 4% hit damage per rank for each distinct status already affecting the enemy.
+
 ### The ability catalog
 
 Choose a compatible main-hand starter at Starter Rites. The remaining abilities are run rewards. Performed weapon techniques trigger on attacks and shield techniques on blocks; Ember Edge triggers on landed melee hits. Bandages and draughts remain deliberate actions with their own timers.
@@ -744,12 +792,12 @@ Choose a compatible main-hand starter at Starter Rites. The remaining abilities 
 | Family | Abilities |
 | --- | --- |
 | `unarmed` | Charge is an authored non-player action. Empty player hands cannot attack or proc. |
-| `bow` | Snap Shot* / Twin Nock*, Barrage, Triple Fan Volley, Long Piercing Shot, Rain of Ash, Skewer |
-| `sword` | Quick Cut* / Crosscut*, Double Slash, Lunging Thrust, Butcher's Cut, Gut Hook |
-| `two_hand` | Heavy Swing* / Fault Stamp*, Spinning AOE Spin, Ground Breaker, Wide Sweep, Executioner |
-| `dagger` | Quick Stab* / Needle Rush*, Backstab, Knife Work |
-| `staff` | Fireball* / Splinter Bolt* / Ember Edge*, Bone Spear, Cinder Lance, Fire Ray, Grave Bloom, Ember Ward |
-| `shield` | Shield Shove, Rim Hook, Headbutt, Shield Charge, Ground Shield Slam, Rebuke, Tidegate (all earned) |
+| `bow` | Snap Shot* / Twin Nock*, Barrage, Triple Fan Volley, Long Piercing Shot, Rain of Ash, Skewer, Rime Fan, Briar Volley |
+| `sword` | Quick Cut* / Crosscut*, Double Slash, Lunging Thrust, Butcher's Cut, Gut Hook, Searing Arc |
+| `two_hand` | Heavy Swing* / Fault Stamp*, Spin Slash, Ground Breaker, Wide Sweep, Executioner, Glacier Crash |
+| `dagger` | Quick Stab* / Needle Rush*, Backstab, Knife Work, Viper Fangs |
+| `staff` | Fireball* / Splinter Bolt* / Ember Edge*, Bone Spear, Cinder Lance, Fire Ray, Grave Bloom, Ember Ward, Thorn Lance, Sporeburst, Frost Shard, Winter Star, Sun Cinder, Blood Needle |
+| `shield` | Shield Shove, Rim Hook, Headbutt, Shield Charge, Ground Shield Slam, Rebuke, Tidegate, Cinder Guard (all earned) |
 | `any` | Focus, Energy Shield and Stone Skin; Dash and Three Strike require melee equipment. |
 
 #### Weapon disciplines
@@ -790,7 +838,7 @@ into a whirlwind; **Guardian's Instinct** blocks while the shield is not raised;
 **Spiral Shot**, **Split Fletching**,
 **Double Nock**, **Quick Draw** and **Magical Nock** change the bow itself.
 
-For performed combat abilities, rank 1 rolls at 15% and pays 1× power. Each further rank adds 15% of base power and improves chance with diminishing returns. At rank 10 the roll is about 46.2% and power is 2.35×. The staff's right-click base cast bypasses the chance roll at every rank. Ember Edge uses the same rank power growth, but always rolls at 50% per landed melee hit and always refreshes to 7 seconds.
+Performed skills start at 15% and 1× power. Ranks 2–9 add one step each; rank 10 adds two. Most skills finish at a 23% roll with 2× power (1.7× for high-output attacks and layered spells). Wards reach 1.6× duration; Dash reaches 1.3× distance. Staff starters reach 2.5× power: right-click bypasses the roll and melee swings reach an 18% chance. Ember Edge also reaches 2.5× power but always rolls at 50% per landed melee hit and refreshes to 7 seconds.
 
 Shortbow, Recurve (composite) and Longbow scale their entire attack cadence across
 draw, release and re-nock. Their unmodified full draws are approximately **0.33 s**,
@@ -868,30 +916,13 @@ make a staff eligible for bow-only Double Tap or Double Nock.
 | Blast or beam tick | Yes | No | No | Yes |
 | Secondary proc or status damage | No | No | No | Yes |
 
-Echo Cast repeats a real attack contact, so normal hit effects still apply. It
-does not restart attack admission or roll another recast. Secondary damage can
-finish a target and earn its kill exactly once, but cannot start another on-hit
-chain. These rules also prevent a spell that lands after a weapon swap from
-being treated as a melee strike merely because a sword is now equipped.
-
-
-
-
-A skill row may author a **venom** (`poison_dps` / `poison_seconds`): the shaft it
-looses lays that dose on the body it opens, and `warband_abilities.gd` ticks it
-in quarter-second steps until the clock runs out. **Snap Shot** is the one that
-does - 5 damage a second for 5 s - so the starter's cheap arrow keeps paying
-after it lands. A second dose on the same body refreshes the clock and only ever
-raises the rate; the figure is what the body loses each second, never a stack of
-twin poisons. The dose outlives the activation that laid it, and it is laid by
-the arrow's landing on the authority, so a replica never ticks one.
+Echo Cast repeats a real attack, including normal ability and hit rolls. A status or other secondary hit can earn its kill exactly once but cannot start another on-hit chain. An arrow or spell retains its element even if you swap weapons before it lands. See [Elemental hits](#elemental-hits).
 
 **Fire Ray** is the one held spell: the cast spawns a beam that re-reads the
 staff head and the live crosshair every frame, stops at terrain, and burns every
 body its line crosses on a fifth-second tick. Its `damage_scale` is a share of
 the staff's base **per second** rather than per hit - 50 damage a second off the
-Ember Staff's 50 - for the 1.2 s the cast holds, so stepping out of the line is
-what answers it. A recast from Echo Cast stands a second ray down the same line.
+Ember Staff's 50 - for the 2.4 s base channel. Each tick adds Burn. Stepping out of the line avoids further hits but does not extinguish existing stacks.
 
 An **axe** doubles every blade skill it performs (`AbilityRules.AXE_ABILITY_SCALE`,
 keyed on the piece's class rather than its catalog id): the hafted head carries
@@ -993,12 +1024,10 @@ digest of every output.
 | `scripts/roguelite/mod_catalog.gd` | the upgrade pool |
 | `scripts/roguelite/ability_index.gd` | the merged active-skill + ability-upgrade index |
 | `scripts/roguelite/proc_engine.gd` | stacking rules and the six event answers |
-| `scripts/roguelite/roguelite_stage.gd` | the island: turf, treeline bound, fog, out-of-bounds band and its dressing, or the Hollow's chamber |
-| `scripts/roguelite/cave_room.gd` | one room of the Hollow, cut from the plan, sealed, and every fight point on it |
-| `scripts/world/cave_plan.gd` | the Hollow's authored plan: areas, rooms, shafts, dens, lights and props |
-| `scripts/world/cave_floor.gd` | the cave floor's surface and its collider |
-| `scripts/world/cave_rock.gd` | the rock skin, lintels and vaulted roof over a room |
-| `scripts/world/cave_dressing.gd` | the dripstone, fungus, ropes, lights and props a room is dressed with |
+| `scripts/roguelite/roguelite_stage.gd` | The run's stages, the Blood Pit and its walkable warning band |
+| `scripts/roguelite/arena_layout.gd`, `arena_land.gd` | The fighting surface, navigation and outer banks |
+| `scripts/roguelite/arena_woodland.gd`, `arena_caverns.gd` | Forest trails, trees and meadows; cave landmarks, life and lighting |
+| `scripts/roguelite/arena_drift.gd` | Falling leaves and brazier embers |
 | `scripts/roguelite/roguelite_props.gd` | chest, shop, rack, gate signs and focused wares |
 | `scripts/roguelite/chest_visual.gd` | the imported chest: variant, tier-tinted stone and lamp |
 | `scripts/roguelite/gate_visual.gd` | the imported gate: variant, the biome's sheet and its lamp |

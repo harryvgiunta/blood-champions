@@ -32,6 +32,14 @@ const CUTS := {
 	"splinter_bolt": Vector4(4.5, 0.15, 0.36, Nib.NEEDLES),
 	"grave_bloom": Vector4(3.1, 0.48, 0.90, Nib.SPORES),
 	"orrery_seed": Vector4(4.3, 0.32, 0.54, Nib.ORBITS),
+	"thorn_lance": Vector4(6.6, 0.28, 0.44, Nib.AUGER),
+	"sporeburst": Vector4(4.0, 0.48, 0.95, Nib.SPORES),
+	"frost_shard": Vector4(7.0, 0.31, 0.53, Nib.RAIL),
+	"winter_star": Vector4(4.9, 0.44, 0.75, Nib.ORBITS),
+	"sun_cinder": Vector4(5.2, 0.42, 0.76, Nib.FURNACE),
+	"blood_needle": Vector4(7.0, 0.25, 0.48, Nib.NEEDLES),
+	"rime_fan": Vector4(5.0, 0.28, 0.56, Nib.FEATHER),
+	"briar_volley": Vector4(4.6, 0.31, 0.44, Nib.BRAID),
 }
 
 

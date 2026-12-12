@@ -79,22 +79,20 @@ func check_rewards_and_stacks(player: Player) -> void:
 		for id in IDS:
 			check(offers.has(id), "%s can receive %s from a Stamina chest" % [weapon, id])
 		check(player.take_mod("efficient_attacks").ok, "the attack reduction is acquired")
-		check(is_equal_approx(Stamina.cost(player.body, 25.0), 22.5)
+		check(is_equal_approx(Stamina.cost(player.body, 25.0), 23.75)
 			and is_equal_approx(Stamina.cost(player.body, 25.0, true), 25.0),
 			"attack savings preserve fractional costs without discounting spells: " + weapon)
 		for rank in range(1, 11):
-			if rank <= 5:
-				if rank > 1: check(player.take_mod("efficient_attacks").ok, "attack savings stack")
-				check(player.take_mod("efficient_abilities").ok, "ability savings stack")
-			check(player.take_mod("stamina_on_kill").ok, "kill stamina stacks through rank ten")
-			var savings_rank := mini(rank, 5)
-			check(is_equal_approx(player.engine.stat("stamina_on_kill"), 2.0 * rank)
-				and is_equal_approx(Stamina.cost(player.body, 25.0), 25.0 * (1.0 - savings_rank * 0.1))
-				and is_equal_approx(Stamina.cost(player.body, 25.0, true), 25.0 * (1.0 - savings_rank * 0.1)),
-				"rank %d gives two stamina per stack without changing the reduction caps for %s" % [rank, weapon])
-			if rank == 5:
+			if rank > 1: check(player.take_mod("efficient_attacks").ok, "attack savings stack")
+			check(player.take_mod("efficient_abilities").ok, "ability savings stack")
+			if rank == 10:
 				check(player.chest_draft(Mods.CHEST_STAMINA, Mods.RARITY_COMMON) == ["stamina_on_kill"],
 					"kill stamina remains available after both cost reductions reach their caps")
+			check(player.take_mod("stamina_on_kill").ok, "kill stamina stacks through rank ten")
+			check(is_equal_approx(player.engine.stat("stamina_on_kill"), 2.0 * rank)
+				and is_equal_approx(Stamina.cost(player.body, 25.0), 25.0 * (1.0 - rank * 0.05))
+				and is_equal_approx(Stamina.cost(player.body, 25.0, true), 25.0 * (1.0 - rank * 0.05)),
+				"each rank through ten improves the refund and both costs for %s" % weapon)
 		for id in IDS:
 			check(not player.take_mod(id).ok, "another stack cannot exceed its stamina upgrade cap: " + id)
 		check(player.chest_draft(Mods.CHEST_STAMINA, Mods.RARITY_COMMON).is_empty(),
@@ -114,8 +112,8 @@ func check_inventory(player: Player) -> void:
 	player.apply_stats()
 	var expected := {
 		"stamina_on_kill": "Stamina per kill: " + String.num(4.0, 2),
-		"efficient_attacks": "Attack stamina cost reduction: " + String.num(30.0, 2) + "%",
-		"efficient_abilities": "Ability stamina cost reduction: " + String.num(40.0, 2) + "%",
+		"efficient_attacks": "Attack stamina cost reduction: " + String.num(15.0, 2) + "%",
+		"efficient_abilities": "Ability stamina cost reduction: " + String.num(20.0, 2) + "%",
 	}
 	var carried := {}
 	for entry in Card.carried(player.body):
@@ -136,12 +134,12 @@ func check_inventory(player: Player) -> void:
 	var restored := new_run("staff_fire", 2)
 	restored.restore_inventory(snapshot)
 	restored.restore_inventory(snapshot)
-	check(restored.inventory_snapshot() == snapshot and is_equal_approx(Stamina.cost(restored.body, 25.0), 17.5)
-		and is_equal_approx(Stamina.cost(restored.body, 25.0, true), 15.0)
+	check(restored.inventory_snapshot() == snapshot and is_equal_approx(Stamina.cost(restored.body, 25.0), 21.25)
+		and is_equal_approx(Stamina.cost(restored.body, 25.0, true), 20.0)
 		and is_equal_approx(restored.engine.stat("stamina_on_kill"), 4.0),
 		"absolute inventory restoration preserves stacks and effects without duplicating them")
-	check(restored.drop_upgrade("mod", "efficient_attacks") and is_equal_approx(Stamina.cost(restored.body, 25.0), 20.0),
-		"dropping one reduction copy restores exactly ten percent of base attack cost")
+	check(restored.drop_upgrade("mod", "efficient_attacks") and is_equal_approx(Stamina.cost(restored.body, 25.0), 22.5),
+		"dropping one reduction restores five percent of base attack cost")
 	var actor = restored.body
 	restored.unbind()
 	check(is_equal_approx(Stamina.cost(actor, 25.0), 25.0)

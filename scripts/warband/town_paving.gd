@@ -3,9 +3,9 @@ extends RefCounted
 ## the same bed line; the small cut between stones is filled, never see-through.
 const PAINT := preload("res://scripts/world/shaders/hearthstone.gdshader")
 const SLOTS := 192
-const FIELD := [Color("84857b"), Color("808780"), Color("898777"), Color("787d77"), Color("8d877b")]
-const KERB := [Color("626f6d"), Color("647572"), Color("777b70")]
-const FIRED := [Color("a48166"), Color("997e67"), Color("a08a70")]
+const FIELD := [Color("94846b"), Color("848477"), Color("908470"), Color("787d7e"), Color("998b78")]
+const KERB := [Color("315860"), Color("39636a"), Color("41686e")]
+const FIRED := [Color("a95936"), Color("aa633c"), Color("b97749")]
 
 static func lay(parent: Node3D, span: Vector2, cell: float, ragged: float, seed_value: int) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -40,6 +40,9 @@ static func lay(parent: Node3D, span: Vector2, cell: float, ragged: float, seed_
 			var ink: Color = palette[rng.randi_range(0, palette.size()-1)]
 			if mid_r < 1.25:
 				ink = ink.darkened(0.32) # spent fuel and ash inside the stone kerb
+			# The thin courses take a cut brass border. Keep material selection
+			# constant over the triangles; RGB is still the mason's stone tint.
+			ink.a = 0.0 if row == 7 else (0.5 if edging else 1.0)
 			_block(mesh, vertex_offset, first, count, bed_line, next_line, outer-inner, slot_width, ink)
 			vertex_offset += 3*(count+1)
 			first += count
@@ -52,6 +55,8 @@ static func lay(parent: Node3D, span: Vector2, cell: float, ragged: float, seed_
 	var pigment := ShaderMaterial.new()
 	pigment.shader = PAINT
 	pigment.set_shader_parameter("grain", preload("res://assets/world/textures/terrain_noise.png"))
+	pigment.set_shader_parameter("rock", preload("res://assets/world/textures/granite.png"))
+	pigment.set_shader_parameter("stone_normal", preload("res://assets/world/textures/granite_n.png"))
 	view.material_override = pigment
 	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(view)

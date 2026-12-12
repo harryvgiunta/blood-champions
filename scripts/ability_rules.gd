@@ -46,22 +46,52 @@ static func families_of(definition: Dictionary) -> Array[String]:
 	return out
 
 
-## Performed attacks and shield blocks use a rank-scaled chance. On-hit
-## abilities author their fixed chance; staff base casts bypass the roll.
+## Budget the whole activation, not just the first cue. These learned attacks
+## already pay large volleys, repeated cuts, heavy finishers or independent
+## spell layers. Light starter pairs (e.g. Twin Nock) share one normal budget.
+const HIGH_YIELD := [
+	"barrage", "triple_volley", "piercing_shot", "rain_of_ash", "skewer",
+	"double_slash", "lunge_thrust", "knife_work", "three_strike", "executioner",
+	"shield_charge", "shield_slam", "bone_spear", "cinder_lance", "grave_bloom", "fire_ray",
+	"thorn_lance", "sporeburst", "frost_shard", "winter_star", "sun_cinder", "blood_needle",
+	"rime_fan", "briar_volley", "viper_fangs",
+]
+
+## Eight even purchases and a double final step. Power and odds both use
+## this capped clock, including when a saved rank exceeds the current cap.
+static func _rank_steps(level: int) -> int:
+	return MAX_PROC_LEVEL if level >= MAX_PROC_LEVEL else level - 1
+
+
+## A guaranteed cast gets its growth from power. When that same spell rolls
+## alongside a staff swing it needs less extra chance: at rank ten its rolled
+## yield grows 3x, close to an ordinary technique's 2 * 23/15, not 7.23x.
 static func proc_chance(id: String, level: int) -> float:
 	var definition := by_id(id)
 	if level <= 0 or definition.is_empty() or CONSUMABLE_IDS.has(id):
 		return 0.0
 	if on_melee_hit(definition):
 		return float(definition.proc_chance)
-	var rank := mini(level, MAX_PROC_LEVEL)
-	return 0.60 * rank / (rank + 3.0)
+	var step := 0.003 if TYPE_STAFF in definition.families and is_starter(id) else 0.008
+	return 0.15 + step * _rank_steps(level)
 
 
 static func proc_power(id: String, level: int) -> float:
-	if level <= 0 or by_id(id).is_empty() or CONSUMABLE_IDS.has(id):
+	var definition := by_id(id)
+	if level <= 0 or definition.is_empty() or CONSUMABLE_IDS.has(id):
 		return 0.0
-	return 1.0 + 0.15 * (mini(level, MAX_PROC_LEVEL) - 1)
+	var step := 0.10
+	var effect: Dictionary = definition.get("effect", Traits.EMPTY_EFFECT)
+	if TYPE_STAFF in definition.families and is_starter(id):
+		# Includes Ember Edge: fixed ignition odds and lifetime, fire scales once.
+		step = 0.15
+	elif id == "dash":
+		step = 0.03 # Distance, not a faster attack clock.
+	elif effect.get("kind", "") == "ward":
+		step = 0.06 # Lifetime only; neither absorption nor its price compounds.
+	elif id in HIGH_YIELD:
+		step = 0.07
+	return 1.0 + step * _rank_steps(level)
 
 
 ## The first tag: the family a list sorts by. `families_of` is the fitting answer.
@@ -226,6 +256,10 @@ static func rig_fits_family(family: String, rig) -> bool:
 ## profile (including for AI that rolls directly from the whole catalog).
 static func fits_rig(definition: Dictionary, rig) -> bool:
 	var primary := primary_family(rig)
+	# Legacy sword techniques also fit greatswords. A grip-specific cut
+	# requires the actual primary family, not just a matching blade tag.
+	if definition.get("primary_only", false) and primary != type_of(definition):
+		return false
 	var held := Kit.for_family(primary)
 	# Hostile staff users retain their authored spell kit, not player hybrids.
 	if primary == TYPE_STAFF and not bool(rig.get("player_hands")):
@@ -277,6 +311,8 @@ static func fits_any_family(families: Array, main: Dictionary, off: Dictionary) 
 ## A roster record has no live pose; use the same specialty check on its worn row.
 static func fits_gear(definition: Dictionary, main: Dictionary, off: Dictionary) -> bool:
 	var family := TYPE_UNARMED if main.is_empty() and on_shield_block(definition) else starter_family_for_item(main)
+	if definition.get("primary_only", false) and family != type_of(definition):
+		return false
 	if not Kit.fits(int(definition.get("weapon_classes", 0)), Kit.for_family(family)):
 		return false
 	if definition.has("starter_profiles") and not is_valid_item_starter(main, str(definition.id)):
@@ -340,7 +376,8 @@ const ABILITIES := [
 		"animation": "Sprint_Loop",
 		"lean": 0.18,
 		"icon": "res://assets/ui/abilities/charge.png",
-		"description": "Lunge forward at double speed for one second.",
+		"element": "physical",
+		"description": "Rush forward at double speed without striking.",
 		# A body-only skill: the beat is presentation. The signature reads it as a
 		# shoulder-first wedge and a footfall of dust, so a charge is never the
 		# dash's clean sprint line.
@@ -360,7 +397,8 @@ const ABILITIES := [
 		"animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/barrage.png",
-		"description": "Rapid fire six half-damage arrows with a spread.",
+		"element": "physical",
+		"description": "Fire six arrows in quick succession across a narrow spread.",
 		"effect": {"kind": "barrage", "damage_scale": 0.5, "shots": 6,
 			"spread_degrees": 4.0, "vertical_spread_degrees": 1.4,
 			"arrow_speed_scale": 1.05},
@@ -387,7 +425,8 @@ const ABILITIES := [
 		"animation": "Bow_Triple_Volley",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/triple_volley.png",
-		"description": "Loose three arrows in one wide fan.",
+		"element": "physical",
+		"description": "Fire three arrows at once in a fan.",
 		"effect": {"kind": "volley", "damage_scale": 0.7, "shots": 3,
 			"spread_degrees": 5.0, "vertical_spread_degrees": 0.5,
 			"arrow_speed_scale": 1.0},
@@ -407,7 +446,8 @@ const ABILITIES := [
 		"animation": "Bow_Piercing_Shot",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/piercing_shot.png",
-		"description": "A heavy arrow that punches through three bodies.",
+		"element": "physical",
+		"description": "Fire one fast, heavy arrow that can hit up to four enemies in a line.",
 		"effect": {"kind": "piercing_shot", "damage_scale": 1.3, "pierce": 3,
 			"arrow_speed_scale": 1.5},
 		"cues": [{"at": 0.0, "cue": "shot"}],
@@ -426,7 +466,8 @@ const ABILITIES := [
 		"animation": "Sword_Double_Slash",
 		"lean": 0.05,
 		"icon": "res://assets/ui/abilities/double_slash.png",
-		"description": "Two fast cuts across the front arc.",
+		"element": "physical",
+		"description": "Swing twice in a wide arc in front of you.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.9, "arc_degrees": 150.0,
 			"radius": 1.9, "stagger": 0.0},
 		"cues": [
@@ -449,7 +490,8 @@ const ABILITIES := [
 		"animation": "Sword_Lunge_Thrust",
 		"lean": 0.12,
 		"icon": "res://assets/ui/abilities/lunge_thrust.png",
-		"description": "A long dash that cuts through everything in its lane.",
+		"element": "physical",
+		"description": "Dash through enemies and thrust ahead. Hit each enemy only once.",
 		# The dash sweeps its lane every tick it travels, so a body it passes
 		# through is hit once; the thrust at the end measures the old 2.45 m
 		# reach with the same shared victim set.
@@ -465,7 +507,7 @@ const ABILITIES := [
 	{
 		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
 		"id": "spin_slash",
-		"name": "SPINNING AOE SPIN",
+		"name": "SPIN SLASH",
 		"item": "sword_great",
 		"stamina_cost": 48.0,
 		"cooldown": 0.0,
@@ -477,7 +519,8 @@ const ABILITIES := [
 		"lean": 0.04,
 		"spin": 1.0,
 		"icon": "res://assets/ui/abilities/spin_slash.png",
-		"description": "One full turn that cuts everything around you.",
+		"element": "physical",
+		"description": "Spin once to hit and stagger enemies on all sides.",
 		"effect": {"kind": "melee_ring", "damage_scale": 1.4, "radius": 2.9,
 			"stagger": 0.2},
 		# The wind-up gathers the blade before the ring cue spends the hit. The
@@ -501,7 +544,8 @@ const ABILITIES := [
 		"animation": "Dagger_Backstab",
 		"lean": 0.16,
 		"icon": "res://assets/ui/abilities/backstab.png",
-		"description": "Blink behind a foe and drive the dagger through its back.",
+		"element": "physical",
+		"description": "Blink behind the enemy under your crosshair and stab them in the back.",
 		# The owning scene preflights the target before spending the cost; the
 		# skill needs a live body under the crosshair to step behind.
 		"effect": {"kind": "backstab", "damage_scale": 2.0, "radius": 1.2,
@@ -525,7 +569,8 @@ const ABILITIES := [
 		"animation": "Staff_Fireball_Sling",
 		"lean": -0.04,
 		"icon": "res://assets/ui/abilities/fireball.png",
-		"description": "Hurl a burning orb that bursts in a three-metre blast.",
+		"element": "fire",
+		"description": "Hurl a fireball that explodes on impact, hitting enemies within 3 m.",
 		"effect": {"kind": "projectile", "projectile": "fireball",
 			"damage_scale": 0.72, "radius": 3.0, "speed": 22.0, "pierce": 0},
 		"cues": [{"at": 0.50, "cue": "cast"}],
@@ -544,12 +589,9 @@ const ABILITIES := [
 		"animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/snap_shot.png",
-		"description": "The cheapest shot in the wood: one light arrow, loosed at "
-			+ "once, whose head keeps working after it lands - 5 damage a second "
-			+ "for 5 s.",
-		# The starter's one edge is the poison: the shaft is cheap, but the body
-		# it opens keeps paying. `warband_abilities` lays the dose on the body the
-		# arrow found, so the figure is the body's loss each second.
+		"element": "nature",
+		"description": "Fire a light poison arrow. A longer draw strengthens the hit and the poison.",
+		# The authored dose replaces the ordinary hit-based Nature share.
 		"effect": {"kind": "barrage", "damage_scale": 0.35, "shots": 1,
 			"spread_degrees": 1.5, "vertical_spread_degrees": 0.0,
 			"arrow_speed_scale": 0.9,
@@ -570,7 +612,8 @@ const ABILITIES := [
 		"animation": "Sword_Quick_Cut",
 		"full_body_strike": true,
 		"icon": "res://assets/ui/abilities/quick_cut.png",
-		"description": "One plain cut across the front arc. The sword's first lesson.",
+		"element": "physical",
+		"description": "Make one quick cut across the enemies in front of you.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.8,
 			"arc_degrees": 90.0, "radius": 1.6, "stagger": 0.0},
 		"cues": [{"at": 0.30, "cue": "arc"}],
@@ -589,7 +632,8 @@ const ABILITIES := [
 		"animation": "Sword_High_Chop", "strike_leap": 0.06,
 		"full_body_strike": true, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/heavy_swing.png",
-		"description": "The greatsword's first lesson: a slow, wide, honest swing.",
+		"element": "physical",
+		"description": "Bring your weapon down in a heavy chop that staggers enemies ahead.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.8,
 			"arc_degrees": 120.0, "radius": 1.9, "stagger": 0.1},
 		"cues": [{"at": 0.38, "cue": "arc"}],
@@ -608,7 +652,8 @@ const ABILITIES := [
 		"animation": "Dagger_Quick_Stab",
 		"full_body_strike": true,
 		"icon": "res://assets/ui/abilities/quick_stab.png",
-		"description": "A short forward stab. The narrow answer a dagger gets for free.",
+		"element": "physical",
+		"description": "Stab straight ahead at close range.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.9,
 			"arc_degrees": 55.0, "radius": 1.3, "stagger": 0.0},
 		"cues": [{"at": 0.22, "cue": "arc"}],
@@ -627,7 +672,8 @@ const ABILITIES := [
 		"animation": "Shield_Shove",
 		"full_body_strike": true,
 		"icon": "res://assets/ui/abilities/shield_shove.png",
-		"description": "Push the foe back with a short shove after your shield stops a blow.",
+		"element": "physical",
+		"description": "After a block, shove your shield forward to stagger nearby enemies.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.4,
 			"arc_degrees": 90.0, "radius": 1.5, "stagger": 0.2},
 		"cues": [{"at": 0.30, "cue": "arc"}],
@@ -646,7 +692,8 @@ const ABILITIES := [
 		"animation": "Ward_Focus",
 		"lean": -0.02,
 		"icon": "res://assets/ui/abilities/focus.png",
-		"description": "For four seconds, a fifth of each blow is paid in stamina.",
+		"element": "ice",
+		"description": "Spend stamina to absorb a fifth of each hit for a short time.",
 		"effect": {"kind": "ward", "absorb": 0.2, "stamina_scale": 1.2,
 			"seconds": 4.0},
 		"cues": [{"at": 0.20, "cue": "ward"}],
@@ -665,7 +712,8 @@ const ABILITIES := [
 		"animation": "Staff_Bone_Spear_Draw",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/bone_spear.png",
-		"description": "A spectral bone lance that impales three bodies.",
+		"element": "physical",
+		"description": "Cast a spear of bone that can hit up to four enemies in a line.",
 		"effect": {"kind": "projectile", "projectile": "bone_spear",
 			"damage_scale": 1.1, "radius": 0.0, "speed": 28.0, "pierce": 3},
 		"cues": [{"at": 0.46, "cue": "cast"}],
@@ -685,7 +733,8 @@ const ABILITIES := [
 		"animation": "Shield_Bash",
 		"lean": 0.10,
 		"icon": "res://assets/ui/abilities/shield_bash.png",
-		"description": "A short head-first shove that staggers the front arc.",
+		"element": "physical",
+		"description": "After a block, step forward and stagger enemies with a headbutt.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.5, "arc_degrees": 100.0,
 			"radius": 1.7, "stagger": 0.55},
 		"cues": [{"at": 0.26, "cue": "arc"}],
@@ -705,7 +754,8 @@ const ABILITIES := [
 		"animation": "Shield_Charge",
 		"lean": 0.14,
 		"icon": "res://assets/ui/abilities/shield_charge.png",
-		"description": "Drive forward behind the shield face and bowl them over.",
+		"element": "physical",
+		"description": "After a block, rush forward and strike twice with your shield.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.0, "arc_degrees": 130.0,
 			"radius": 1.8, "stagger": 0.45},
 		"cues": [
@@ -727,7 +777,8 @@ const ABILITIES := [
 		"animation": "Shield_Ground_Slam",
 		"lean": 0.16,
 		"icon": "res://assets/ui/abilities/shield_slam.png",
-		"description": "Slam the tower shield down and shake everyone nearby.",
+		"element": "physical",
+		"description": "After a block, slam your shield down to stagger enemies all around you.",
 		"effect": {"kind": "melee_ring", "damage_scale": 2.2, "radius": 2.9,
 			"stagger": 0.65},
 		"cues": [{"at": 0.50, "cue": "ring"}],
@@ -748,7 +799,8 @@ const ABILITIES := [
 		"animation": "Sprint_Loop",
 		"lean": 0.18,
 		"icon": "res://assets/ui/abilities/dash.png",
-		"description": "Sprint down the crosshair at double speed for one second.",
+		"element": "physical",
+		"description": "Sprint toward your crosshair instead of striking.",
 		# Presentation only, like the charge: the dash's own beat is the sprint
 		# line, the afterimage and the takeoff ring.
 		"cues": [{"at": 0.0, "cue": "dash"}],
@@ -767,7 +819,8 @@ const ABILITIES := [
 		"animation": "Ward_Energy_Shield",
 		"lean": -0.03,
 		"icon": "res://assets/ui/abilities/energy_shield.png",
-		"description": "For nine seconds, the ward absorbs half of each blow at two stamina per damage absorbed.",
+		"element": "ice",
+		"description": "Spend stamina to absorb half of each hit while the shield lasts.",
 		# The ward is a timed body state, not a beat of damage: `absorb` is the
 		# share of a hit moved onto stamina at `stamina_scale` times the cost.
 		"effect": {"kind": "ward", "absorb": 0.5, "stamina_scale": 2.0,
@@ -783,7 +836,8 @@ const ABILITIES := [
 		"sound": "slash", "animation": "Sword_Double_Slash",
 		"lean": 0.04,
 		"icon": "res://assets/ui/abilities/butchers_cut.png",
-		"description": "A hooked cut that opens the body up.",
+		"element": "physical",
+		"description": "Swing in a long, hooking cut that briefly staggers enemies ahead.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.9, "arc_degrees": 100.0,
 			"radius": 2.2, "stagger": 0.15},
 		"cues": [{"at": 0.30, "cue": "arc"}],
@@ -795,7 +849,8 @@ const ABILITIES := [
 		"cooldown": 0.0, "duration": 0.7, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Undercut", "full_body_strike": true,
 		"icon": "res://assets/ui/abilities/gut_hook.png",
-		"description": "One narrow cut straight up under the ribs.",
+		"element": "physical",
+		"description": "Cut upward in a narrow arc to stagger enemies directly ahead.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.4, "arc_degrees": 45.0,
 			"radius": 2.3, "stagger": 0.2},
 		"cues": [{"at": 0.34, "cue": "arc"}],
@@ -808,7 +863,8 @@ const ABILITIES := [
 		"sound": "stab", "animation": "Sword_Double_Slash",
 		"lean": 0.03,
 		"icon": "res://assets/ui/abilities/knife_work.png",
-		"description": "Three fast stabs thrown from the hip.",
+		"element": "physical",
+		"description": "Stab three times in quick succession at close range.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.8, "arc_degrees": 70.0,
 			"radius": 1.35, "stagger": 0.1},
 		"cues": [{"at": 0.10, "cue": "arc"}, {"at": 0.20, "cue": "arc"},
@@ -821,7 +877,8 @@ const ABILITIES := [
 		"cooldown": 0.0, "duration": 0.85, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/ground_breaker.png",
-		"description": "The haft comes down on the ground and the ring goes out.",
+		"element": "physical",
+		"description": "Smash the ground to hit and stagger enemies within 3 m on all sides.",
 		"effect": {"kind": "melee_ring", "damage_scale": 1.2, "arc_degrees": 360.0,
 			"radius": 3.0, "stagger": 1.5},
 		"cues": [{"at": 0.42, "cue": "ring"}],
@@ -834,7 +891,8 @@ const ABILITIES := [
 		"sound": "slash", "animation": "Sword_Wide_Sweep",
 		"lean": 0.10, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/wide_sweep.png",
-		"description": "Everything in front of you, all at once.",
+		"element": "physical",
+		"description": "Sweep your weapon in a broad arc that reaches past both sides.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.8, "arc_degrees": 220.0,
 			"radius": 2.7, "stagger": 0.3},
 		"cues": [{"at": 0.38, "cue": "arc"}],
@@ -847,7 +905,8 @@ const ABILITIES := [
 		"sound": "slash", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
 		"strike_leap": 0.12,
 		"icon": "res://assets/ui/abilities/executioner.png",
-		"description": "A deliberate overhead that ends a wounded body.",
+		"element": "physical",
+		"description": "Deliver a powerful overhead blow in a narrow arc ahead.",
 		"effect": {"kind": "melee_arc", "damage_scale": 2.2, "arc_degrees": 60.0,
 			"radius": 2.2, "stagger": 0.4},
 		"cues": [{"at": 0.46, "cue": "arc"}],
@@ -860,7 +919,8 @@ const ABILITIES := [
 		"sound": "barrage", "animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/rain_of_ash.png",
-		"description": "Loose eight shafts in a broad, rising spread.",
+		"element": "fire",
+		"description": "Fire eight arrows at once in a wide spread.",
 		"effect": {"kind": "barrage", "damage_scale": 0.5, "shots": 8,
 			"spread_degrees": 6.0, "vertical_spread_degrees": 2.0,
 			"arrow_speed_scale": 1.1},
@@ -879,7 +939,8 @@ const ABILITIES := [
 		"sound": "pierce", "animation": "Bow_Barrage",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/skewer.png",
-		"description": "One shaft down the line, through whoever is standing in it.",
+		"element": "physical",
+		"description": "Fire one heavy arrow that can hit up to six enemies in a line.",
 		"effect": {"kind": "piercing_shot", "damage_scale": 1.9, "pierce": 5},
 		"cues": [{"at": 0.0, "cue": "shot"}],
 	},
@@ -891,7 +952,8 @@ const ABILITIES := [
 		"sound": "fire", "animation": "Staff_Cinder_Lance",
 		"lean": 0.02,
 		"icon": "res://assets/ui/abilities/cinder_lance.png",
-		"description": "A lance of fire down the crosshair, straight through a rank.",
+		"element": "fire",
+		"description": "Cast a lance of fire that can hit up to five enemies in a line.",
 		"effect": {"kind": "projectile", "damage_scale": 1.4, "radius": 0.0,
 			"speed": 26.0, "pierce": 4, "projectile": "fireball"},
 		"cues": [{"at": 0.26, "cue": "cast"}],
@@ -910,7 +972,8 @@ const ABILITIES := [
 		"sound": "fire", "animation": "Staff_Fire_Ray",
 		"lean": -0.02,
 		"icon": "res://assets/ui/abilities/fire_ray.png",
-		"description": "Hold fire on a sixteen-metre line. The burn stops if the channel breaks.",
+		"element": "fire",
+		"description": "Channel a beam of fire that repeatedly hits enemies along its path.",
 		"effect": {"kind": "beam", "damage_scale": 1.0, "range": 16.0,
 			"radius": 0.55, "tick_seconds": 0.2, "stagger": 0.0},
 		"cues": [{"at": 0.0, "cue": "beam"}],
@@ -923,7 +986,8 @@ const ABILITIES := [
 		"sound": "bone", "animation": "Staff_Grave_Bloom",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/grave_bloom.png",
-		"description": "A bloom of bone that opens where the aim point lands.",
+		"element": "nature",
+		"description": "Cast a bone pod that bursts on impact, hitting enemies within 4 m.",
 		"effect": {"kind": "projectile", "damage_scale": 1.0, "radius": 4.0,
 			"speed": 14.0, "pierce": 0, "projectile": "bone"},
 		"cues": [{"at": 0.34, "cue": "cast"}],
@@ -936,7 +1000,8 @@ const ABILITIES := [
 		"sound": "ward", "animation": "Staff_Ember_Ward",
 		"lean": -0.03,
 		"icon": "res://assets/ui/abilities/ember_ward.png",
-		"description": "A short ward: four tenths of every blow paid in stamina.",
+		"element": "fire",
+		"description": "Spend stamina to absorb 40% of each hit while the ward lasts.",
 		"effect": {"kind": "ward", "absorb": 0.4, "stamina_scale": 2.0, "seconds": 6.0},
 		"cues": [{"at": 0.30, "cue": "ward"}],
 	},
@@ -948,7 +1013,8 @@ const ABILITIES := [
 		"sound": "bash", "animation": "Shield_Bash",
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/rebuke.png",
-		"description": "Catch the front rank with the rim of the board and stagger it for a second.",
+		"element": "physical",
+		"description": "After a block, strike with the shield rim to stagger enemies ahead for a second.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.3, "arc_degrees": 90.0,
 			"radius": 2.0, "stagger": 1.0},
 		"cues": [{"at": 0.32, "cue": "arc"}],
@@ -964,7 +1030,8 @@ const ABILITIES := [
 		# blades, so the rig must not re-solve the off arm to the carry pose.
 		"lean": 0.0, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/three_strike.png",
-		"description": "Three sweeping cuts: right blade, left blade, then both together.",
+		"element": "physical",
+		"description": "Make two sweeping cuts and a heavier third cut. Each hits up to three enemies.",
 		# One wave per cue, each on the frame its cut lands in the clip (0.20,
 		# 0.50 and 0.80 of it). Each wave is its own cut through the front arc and
 		# stops at `victims_per_wave` bodies, so the skill reaches at most nine -
@@ -988,7 +1055,8 @@ const ABILITIES := [
 		"sound": "ward", "animation": "Ward_Stone_Skin",
 		"lean": -0.02,
 		"icon": "res://assets/ui/abilities/stone_skin.png",
-		"description": "A ward off the cord: a third of every blow is paid in stamina.",
+		"element": "physical",
+		"description": "Spend stamina to absorb a third of each hit while your skin is hardened.",
 		# `item` is empty on purpose: the cord is the ward, so the skill is the
 		# same on a bare body as on a blade and its damage figure is never read.
 		"effect": {"kind": "ward", "absorb": 0.33, "stamina_scale": 1.6, "seconds": 5.0},
@@ -1005,7 +1073,8 @@ const ABILITIES := [
 		"duration": 0.0,
 		"consume": "bandage",
 		"icon": "res://assets/ui/abilities/bandage.png",
-		"description": "Bind a wound: 35 health over three seconds, standing still.",
+		"element": "physical",
+		"description": "Stand still to wrap a bandage and restore 35 health over time.",
 	},
 	{
 		"weapon_classes": Kit.ALL, "families": [TYPE_ANY],
@@ -1017,7 +1086,8 @@ const ABILITIES := [
 		"duration": 0.0,
 		"consume": "potion",
 		"icon": "res://assets/ui/abilities/healing_potion.png",
-		"description": "Drink a healing potion: 50 health at once.",
+		"element": "nature",
+		"description": "Drink a potion to restore 50 health when you finish.",
 	},
 	# Append only: the rig and runner replicate the index, including the two
 	# consumables above. The signature selects art, never a skill or its clock.
@@ -1028,7 +1098,8 @@ const ABILITIES := [
 		"cooldown": 0.0, "duration": BOW_SHOT_SECONDS, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "volley", "animation": "Bow_Triple_Volley", "signature": "triple_volley",
 		"lean": 0.0, "icon": "res://assets/ui/abilities/twin_nock.png",
-		"description": "Loose two shafts together, one to each side of the crosshair.",
+		"element": "physical",
+		"description": "Fire two arrows at once, one on each side of the crosshair.",
 		"effect": {"kind": "volley", "damage_scale": 0.55, "shots": 2,
 			"spread_degrees": 3.0, "vertical_spread_degrees": 0.0, "arrow_speed_scale": 1.0},
 		"cues": [{"at": 0.0, "cue": "volley"}],
@@ -1040,7 +1111,8 @@ const ABILITIES := [
 		"cooldown": 0.0, "duration": 0.75, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "slash", "animation": "Sword_Double_Slash", "signature": "double_slash",
 		"lean": 0.04, "icon": "res://assets/ui/abilities/crosscut.png",
-		"description": "Cut across the body and back again. Both cuts can catch the same foe.",
+		"element": "physical",
+		"description": "Cut across and back. Both cuts can hit the same enemy.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.58,
 			"arc_degrees": 80.0, "radius": 1.55, "stagger": 0.0},
 		"cues": [{"at": 0.195, "cue": "arc"}, {"at": 0.39, "cue": "arc"}],
@@ -1053,7 +1125,8 @@ const ABILITIES := [
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true, "signature": "ground_breaker",
 		"strike_leap": 0.15,
 		"icon": "res://assets/ui/abilities/fault_stamp.png",
-		"description": "Strike the ground at your feet to stagger foes on every side.",
+		"element": "physical",
+		"description": "Strike the ground to stagger nearby enemies on all sides, except behind cover.",
 		"effect": {"kind": "melee_ring", "damage_scale": 0.55,
 			"arc_degrees": 360.0, "radius": 2.0, "stagger": 0.36, "require_sight": true},
 		"cues": [{"at": 0.49, "cue": "ring"}],
@@ -1065,7 +1138,8 @@ const ABILITIES := [
 		"cooldown": 0.0, "duration": 0.50, "travel_seconds": 0.16, "speed_scale": 1.5,
 		"aim": true, "sound": "stab", "animation": "Dagger_Stab", "signature": "quick_stab",
 		"lean": 0.08, "icon": "res://assets/ui/abilities/needle_rush.png",
-		"description": "Step down the crosshair and drive the point straight ahead.",
+		"element": "physical",
+		"description": "Step toward your crosshair and stab straight ahead.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.2,
 			"arc_degrees": 40.0, "radius": 1.2, "stagger": 0.08},
 		"cues": [{"at": 0.22, "cue": "arc"}],
@@ -1077,7 +1151,8 @@ const ABILITIES := [
 		"cooldown": 0.0, "duration": 0.70, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bone", "animation": "Staff_Bone_Spear_Draw", "signature": "bone_spear",
 		"lean": 0.0, "icon": "res://assets/ui/abilities/splinter_bolt.png",
-		"description": "Send a splinter through the first foe and into the next. No blast.",
+		"element": "ice",
+		"description": "Fire a splinter that pierces one enemy and hits the next.",
 		"effect": {"kind": "projectile", "projectile": "bone_spear", "damage_scale": 0.64,
 			"speed": 34.0, "radius": 0.0, "pierce": 1},
 		"cues": [{"at": 0.28, "cue": "cast"}],
@@ -1089,7 +1164,8 @@ const ABILITIES := [
 		"cooldown": 0.0, "duration": 0.65, "travel_seconds": 0.0, "speed_scale": 0.0,
 		"sound": "bash", "animation": "Shield_Bash", "signature": "shield_bash",
 		"lean": 0.07, "icon": "res://assets/ui/abilities/rim_hook.png",
-		"description": "Catch a foe with the shield rim. A narrower blow with a longer stagger.",
+		"element": "physical",
+		"description": "After a block, hook the shield rim forward to stagger enemies in a narrow arc.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.75,
 			"arc_degrees": 48.0, "radius": 1.4, "stagger": 0.65},
 		"cues": [{"at": 0.22, "cue": "arc"}],
@@ -1104,7 +1180,8 @@ const ABILITIES := [
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
 		"sound": "barrage", "animation": "Bow_Heron_Flight", "full_body_strike": true,
 		"icon": "res://assets/ui/abilities/heron_flight.png",
-		"description": "Loose three light arrows in succession, tracing a shallow fan.",
+		"element": "nature",
+		"description": "Fire three light arrows in quick succession in a shallow fan.",
 		"effect": {"kind": "barrage", "damage_scale": 0.35, "shots": 3,
 			"spread_degrees": 2.5, "arrow_speed_scale": 1.05},
 		"cues": [{"at": 0.0, "cue": "shot"}, {"at": 0.09, "cue": "shot"},
@@ -1118,7 +1195,8 @@ const ABILITIES := [
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
 		"sound": "pierce", "animation": "Bow_Belfry_Bolt", "full_body_strike": true,
 		"icon": "res://assets/ui/abilities/belfry_bolt.png",
-		"description": "Send one heavy bolt through the front rank and into the next.",
+		"element": "ice",
+		"description": "Fire a heavy bolt that pierces one enemy and hits the next.",
 		"effect": {"kind": "piercing_shot", "damage_scale": 0.92,
 			"pierce": 1, "arrow_speed_scale": 1.35},
 		"cues": [{"at": 0.0, "cue": "shot"}],
@@ -1131,7 +1209,8 @@ const ABILITIES := [
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "slash", "animation": "Sword_Silk_Reprise",
 		"icon": "res://assets/ui/abilities/silk_reprise.png",
-		"description": "Brush the guard aside with a light cut, then turn the edge back hard.",
+		"element": "ice",
+		"description": "Make a light cut, then a stronger return cut. Each hits up to two enemies.",
 		"effect": {"kind": "melee_wave", "damage_scale": 1.0, "radius": 1.75,
 			"arc_degrees": 76.0, "stagger": 0.12, "victims_per_wave": 2,
 			"wave_scales": [0.32, 0.85], "wave_sides": [1.0, -1.0]},
@@ -1145,7 +1224,8 @@ const ABILITIES := [
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.04,
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/meridian_fall.png",
-		"description": "Raise the greatsword high and drop its weight across the front rank.",
+		"element": "ice",
+		"description": "Chop down from overhead to stagger enemies across a wide arc.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.15, "radius": 2.25,
 			"arc_degrees": 115.0, "stagger": 0.30},
 		"cues": [{"at": 0.48, "cue": "arc"}],
@@ -1158,7 +1238,8 @@ const ABILITIES := [
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "slam", "animation": "Sword_Amber_Hew",
 		"icon": "res://assets/ui/abilities/amber_hew.png",
-		"description": "Hook the axe head across their line and bring it down to break their footing.",
+		"element": "fire",
+		"description": "Swing your axe down at an angle to stagger enemies in front of you.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.30, "radius": 1.95,
 			"arc_degrees": 125.0, "stagger": 0.72},
 		"cues": [{"at": 0.52, "cue": "arc"}],
@@ -1171,7 +1252,8 @@ const ABILITIES := [
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true, "offhand_authored": true,
 		"sound": "slam", "animation": "Sword_Cairn_Choir",
 		"icon": "res://assets/ui/abilities/cairn_choir.png",
-		"description": "Strike the earth. Two close aftershocks rattle exposed foes on every side.",
+		"element": "physical",
+		"description": "Strike the ground twice to stagger nearby enemies on all sides.",
 		"effect": {"kind": "melee_ring", "damage_scale": 0.85, "radius": 2.15,
 			"arc_degrees": 360.0, "stagger": 0.20, "require_sight": true},
 		"cues": [{"at": 0.42, "cue": "ring"}, {"at": 0.68, "cue": "ring"}],
@@ -1184,7 +1266,8 @@ const ABILITIES := [
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.06,
 		"sound": "stab", "animation": "Dagger_Stab",
 		"icon": "res://assets/ui/abilities/moth_stitch.png",
-		"description": "Slip the point in and out twice through the same narrow opening.",
+		"element": "nature",
+		"description": "Stab twice through the same narrow gap.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.82, "radius": 1.35,
 			"arc_degrees": 36.0, "stagger": 0.05},
 		"cues": [{"at": 0.12, "cue": "arc"}, {"at": 0.24, "cue": "arc"}],
@@ -1197,7 +1280,8 @@ const ABILITIES := [
 		"travel_seconds": 0.18, "speed_scale": 1.65, "aim": true, "full_body_strike": true, "offhand_authored": true,
 		"sound": "lunge", "animation": "Sword_Reedwake",
 		"icon": "res://assets/ui/abilities/reedwake.png",
-		"description": "Step down the crosshair and thrust to the full reach of the shaft.",
+		"element": "nature",
+		"description": "Step toward your crosshair and make a long, narrow thrust.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.32, "radius": 2.85,
 			"arc_degrees": 30.0, "stagger": 0.23},
 		"cues": [{"at": 0.0, "cue": "dash"}, {"at": 0.23, "cue": "arc"}],
@@ -1210,7 +1294,8 @@ const ABILITIES := [
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "fire", "animation": "Staff_Orrery_Seed",
 		"icon": "res://assets/ui/abilities/orrery_seed.png",
-		"description": "Cast a turning seed through one body. Its next impact opens a small starburst.",
+		"element": "nature",
+		"description": "Cast a seed that pierces one enemy, then bursts on the next impact.",
 		"effect": {"kind": "projectile", "projectile": "orrery_seed", "damage_scale": 0.60,
 			"speed": 17.0, "pierce": 1, "radius": 2.4},
 		"cues": [{"at": 0.36, "cue": "cast"}],
@@ -1222,7 +1307,8 @@ const ABILITIES := [
 		"travel_seconds": 0.20, "speed_scale": 0.95, "aim": true, "full_body_strike": true,
 		"sound": "bash", "animation": "Shield_Tidegate",
 		"icon": "res://assets/ui/abilities/tidegate.png",
-		"description": "Step into the line and sweep it back with the broad face of the shield.",
+		"element": "ice",
+		"description": "After a block, step forward and sweep your shield across a wide arc.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.85, "radius": 1.7,
 			"arc_degrees": 138.0, "stagger": 0.72},
 		"cues": [{"at": 0.26, "cue": "arc"}],
@@ -1234,9 +1320,168 @@ const ABILITIES := [
 		"stamina_cost": 18.0,
 		"trigger": "melee_hit", "proc_chance": 0.5,
 		"icon": "res://assets/ui/abilities/ember_edge.png",
-		"description": "Ember Staff only. Melee hits: 50% chance to ignite both ends for 7s; success refreshes. " +
-			"While lit, hits burst for 18 fire (rank 1) in 0.7m, scaling with melee and spell damage. Right click casts Fireball.",
+		"element": "fire",
+		"description": "Melee hits can ignite your staff. While lit, hits cause small fire blasts. Right-click casts Fireball.",
 		"effect": {"kind": "weapon_imbue", "seconds": 7.0, "damage": 18.0, "splash_radius": 0.7},
+	},
+	# Learned techniques. Keep these after every previous wire index.
+	# Each spell has its own projectile and art; signature selects the audio.
+	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
+		"id": "thorn_lance", "name": "THORN LANCE", "item": "staff_bone",
+		"stamina_cost": 34.0, "cooldown": 0.0, "duration": 0.8,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
+		"sound": "bone", "animation": "Staff_Bone_Spear_Draw", "signature": "bone_spear",
+		"icon": "res://assets/ui/abilities/thorn_lance.png",
+		"element": "nature",
+		"description": "Launch a barbed thorn that can hit up to four enemies in a line.",
+		"effect": {"kind": "projectile", "projectile": "thorn_lance", "damage_scale": 0.92,
+			"speed": 36.0, "pierce": 3, "radius": 0.0},
+		"cues": [{"at": 0.35, "cue": "cast"}],
+	},
+	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
+		"id": "sporeburst", "name": "SPOREBURST", "item": "staff_bone",
+		"stamina_cost": 44.0, "cooldown": 0.0, "duration": 0.85,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
+		"sound": "bone", "animation": "Staff_Grave_Bloom", "signature": "grave_bloom",
+		"icon": "res://assets/ui/abilities/sporeburst.png",
+		"element": "nature",
+		"description": "Throw a seed that bursts on impact, hitting enemies within 3.6 m with spores.",
+		"effect": {"kind": "projectile", "projectile": "sporeburst", "damage_scale": 0.86,
+			"speed": 18.0, "pierce": 0, "radius": 3.6},
+		"cues": [{"at": 0.4, "cue": "cast"}],
+	},
+	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
+		"id": "frost_shard", "name": "FROST SHARD", "item": "staff_bone",
+		"stamina_cost": 30.0, "cooldown": 0.0, "duration": 0.6,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
+		"sound": "bone", "animation": "Staff_Cinder_Lance", "signature": "bone_spear",
+		"icon": "res://assets/ui/abilities/frost_shard.png",
+		"element": "ice",
+		"description": "Fire a fast ice shard that can hit up to three enemies in a line.",
+		"effect": {"kind": "projectile", "projectile": "frost_shard", "damage_scale": 1.02,
+			"speed": 42.0, "pierce": 2, "radius": 0.0},
+		"cues": [{"at": 0.25, "cue": "cast"}],
+	},
+	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
+		"id": "winter_star", "name": "WINTER STAR", "item": "staff_bone",
+		"stamina_cost": 42.0, "cooldown": 0.0, "duration": 0.9,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
+		"sound": "bone", "animation": "Staff_Orrery_Seed", "signature": "orrery_seed",
+		"icon": "res://assets/ui/abilities/winter_star.png",
+		"element": "ice",
+		"description": "Cast an ice star that shatters on impact, hitting enemies within 3 m.",
+		"effect": {"kind": "projectile", "projectile": "winter_star", "damage_scale": 0.94,
+			"speed": 21.0, "pierce": 0, "radius": 3.0},
+		"cues": [{"at": 0.45, "cue": "cast"}],
+	},
+	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
+		"id": "sun_cinder", "name": "SUN CINDER", "item": "staff_fire",
+		"stamina_cost": 38.0, "cooldown": 0.0, "duration": 1.0,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
+		"sound": "fire", "animation": "Staff_Fireball_Sling", "signature": "fireball",
+		"icon": "res://assets/ui/abilities/sun_cinder.png",
+		"element": "fire",
+		"description": "Hurl a cinder that pierces one enemy, then bursts in a 2.1 m radius on impact.",
+		"effect": {"kind": "projectile", "projectile": "sun_cinder", "damage_scale": 0.78,
+			"speed": 26.0, "pierce": 1, "radius": 2.1},
+		# Release on the inward pass, not at maximum lateral extension.
+		"cues": [{"at": 0.40, "cue": "cast"}],
+	},
+	{
+		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
+		"id": "blood_needle", "name": "BLOOD NEEDLE", "item": "staff_bone",
+		"stamina_cost": 36.0, "cooldown": 0.0, "duration": 0.5,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
+		"sound": "bone", "animation": "Staff_Cinder_Lance", "signature": "cinder_lance",
+		"icon": "res://assets/ui/abilities/blood_needle.png",
+		"element": "physical",
+		"description": "Shoot a thin spike that can hit up to five enemies in a line.",
+		"effect": {"kind": "projectile", "projectile": "blood_needle", "damage_scale": 0.88,
+			"speed": 46.0, "pierce": 4, "radius": 0.0},
+		"cues": [{"at": 0.2, "cue": "cast"}],
+	},
+	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
+		"id": "rime_fan", "name": "RIME FAN", "item": "bow_recurve",
+		"stamina_cost": 32.0, "cooldown": 0.0, "duration": BOW_SHOT_SECONDS,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
+		"sound": "volley", "animation": "Bow_Triple_Volley",
+		"icon": "res://assets/ui/abilities/rime_fan.png",
+		"element": "ice",
+		"description": "Fire three icy arrows at once in a wide fan.",
+		"effect": {"kind": "volley", "damage_scale": 0.62, "shots": 3,
+			"spread_degrees": 6.0, "vertical_spread_degrees": 0.0, "arrow_speed_scale": 1.15},
+		"cues": [{"at": 0.0, "cue": "volley"}],
+	},
+	{
+		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
+		"id": "briar_volley", "name": "BRIAR VOLLEY", "item": "bow_recurve",
+		"stamina_cost": 28.0, "cooldown": 0.0, "duration": BOW_SHOT_SECONDS,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
+		"sound": "volley", "animation": "Bow_Triple_Volley",
+		"icon": "res://assets/ui/abilities/briar_volley.png",
+		"element": "nature",
+		"description": "Fire two barbed arrows side by side in a tight spread.",
+		"effect": {"kind": "volley", "damage_scale": 0.8, "shots": 2,
+			"spread_degrees": 2.0, "vertical_spread_degrees": 0.0, "arrow_speed_scale": 1.05},
+		"cues": [{"at": 0.0, "cue": "volley"}],
+	},
+	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD], "primary_only": true,
+		"id": "searing_arc", "name": "SEARING ARC", "item": "sword_arming",
+		"stamina_cost": 30.0, "cooldown": 0.0, "duration": 0.70,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
+		"sound": "slash", "animation": "Sword_Quick_Cut",
+		"icon": "res://assets/ui/abilities/searing_arc.png",
+		"element": "fire",
+		"description": "Make one fiery slash across a wide arc in front of you.",
+		"effect": {"kind": "melee_arc", "damage_scale": 1.1, "arc_degrees": 160.0,
+			"radius": 2.1, "stagger": 0.15},
+		"cues": [{"at": 0.30, "cue": "arc"}],
+	},
+	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_TWO_HAND],
+		"id": "glacier_crash", "name": "GLACIER CRASH", "item": "sword_great",
+		"stamina_cost": 48.0, "cooldown": 0.0, "duration": 1.0,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true, "offhand_authored": true,
+		"sound": "slam", "animation": "Sword_High_Chop", "strike_leap": 0.14,
+		"icon": "res://assets/ui/abilities/glacier_crash.png",
+		"element": "ice",
+		"description": "Smash the ground to send a ring of ice through nearby enemies.",
+		"effect": {"kind": "melee_ring", "damage_scale": 1.0, "arc_degrees": 360.0,
+			"radius": 2.65, "stagger": 0.55, "require_sight": true},
+		"cues": [{"at": 0.50, "cue": "ring"}],
+	},
+	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_DAGGER],
+		"id": "viper_fangs", "name": "VIPER FANGS", "item": "dagger_iron",
+		"stamina_cost": 20.0, "cooldown": 0.0, "duration": 0.50,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
+		"sound": "stab", "animation": "Dagger_Quick_Stab",
+		"icon": "res://assets/ui/abilities/viper_fangs.png",
+		"element": "nature",
+		"description": "Stab high, then low. Both strikes can hit the same enemy.",
+		"effect": {"kind": "melee_arc", "damage_scale": 1.1, "arc_degrees": 45.0,
+			"radius": 1.45, "stagger": 0.10},
+		"cues": [{"at": 0.15, "cue": "arc"}, {"at": 0.30, "cue": "arc"}],
+	},
+	{
+		"weapon_classes": Kit.MELEE, "families": [TYPE_SHIELD],
+		"id": "cinder_guard", "name": "CINDER GUARD", "item": "shield_kite",
+		"stamina_cost": 30.0, "cooldown": 0.0, "duration": 0.80,
+		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
+		"sound": "bash", "animation": "Shield_Bash",
+		"icon": "res://assets/ui/abilities/cinder_guard.png",
+		"element": "fire",
+		"description": "After a block, bash with your shield to release a ring of fire around you.",
+		"effect": {"kind": "melee_ring", "damage_scale": 1.75, "arc_degrees": 360.0,
+			"radius": 2.25, "stagger": 0.40, "require_sight": true},
+		"cues": [{"at": 0.35, "cue": "ring"}],
 	},
 ]
 

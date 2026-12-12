@@ -171,8 +171,11 @@ func health_and_economy() -> void:
 	gold = int(director.gold())
 	director.execute_effect(run, {"kind": "currency", "amount": 20})
 	near(director.gold() - gold, 20, "miser's earning delta offsets the contract")
-	grant("glass_cannon", 5)
-	grant("damage_seeker")
+	grant("glass_cannon", 10)
+	grant("damage_seeker", 10)
+	for hit_index in 5:
+		body.health = body.max_health
+		paid_hit()
 	var minimum := float(body.max_health)
 	paid_hit()
 	check(minimum >= run.MIN_POOL, "stacked HP costs leave a playable pool")

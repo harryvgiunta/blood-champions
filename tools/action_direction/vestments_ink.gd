@@ -134,7 +134,7 @@ static func _force_wall(book: Dictionary) -> void:
 			var uv := Vector2(1.73205 * (q + 0.5 * row), 1.5 * row) * 0.218
 			var c := Vector3(uv.x, uv.y, -0.17 + 0.16 * uv.length_squared())
 			p.motion(Vector3.FORWARD * (0.36 - 0.07 * shell), Vector3.FORWARD * 0.055, 0.145 * shell, 0.86 + 0.07 * shell)
-			_lens(p, c, 0.209, 0.092, BRASS if shell == 0 else WATER, Color("277c8931") if shell % 2 else Color("3057743c"))
+			_lens(p, c, 0.209, 0.092, Color("cbf4ff") if shell == 0 else Color("56c7ff"), Color("2779d838") if shell % 2 else Color("3057743c"))
 			if shell == 2 and (q - row) % 3 == 0:
 				var out := Vector3(uv.x, uv.y, -0.14).normalized()
 				p.motion(out * 0.22, Vector3.UP * 0.04, 0.32, 0.94)
@@ -152,7 +152,7 @@ static func _force_wall(book: Dictionary) -> void:
 		var a := TAU * i / 6.0
 		var c := Vector3(0, -0.025, -0.48)
 		if i < 6: c += Vector3(cos(a) * 0.268, sin(a) * 0.268, 0.055)
-		_lens(p, c, 0.149, 0.052, Color("5aaca9") if i < 6 else BRASS, Color("32748428"))
+		_lens(p, c, 0.149, 0.052, Color("58bfff") if i < 6 else Color("b7f4ff"), Color("2e79cb35"))
 	p.finish()
 
 
@@ -359,7 +359,7 @@ static func _cordial(book: Dictionary) -> void:
 		var r := Vector3(cos(a), 0, sin(a))
 		var s := Vector3(cos(b), 0, sin(b))
 		p.motion(Vector3.ZERO, Vector3.ZERO, 0.03, 1.0)
-		p.face(Vector3.UP * -0.113, r * profile[0].x + Vector3.UP * profile[0].y, s * profile[0].x + Vector3.UP * profile[0].y, Color("af2542"), 0.38)
+		p.face(Vector3.UP * -0.113, r * profile[0].x + Vector3.UP * profile[0].y, s * profile[0].x + Vector3.UP * profile[0].y, Color("198746"), 0.38)
 		for j in profile.size() - 1:
 			var low := profile[j]
 			var high := profile[j + 1]
@@ -367,7 +367,7 @@ static func _cordial(book: Dictionary) -> void:
 			var b0 := s * low.x + Vector3.UP * low.y
 			var a1 := r * high.x + Vector3.UP * high.y
 			var b1 := s * high.x + Vector3.UP * high.y
-			var glaze := Color("bf2549").lerp(Color("fb665c"), 0.10 * ((i + j / 2) % 4)) if j < 4 else Color("ba4e6ab0")
+			var glaze := Color("219348").lerp(Color("93eb58"), 0.10 * ((i + j / 2) % 4)) if j < 4 else Color("55b872b0")
 			p.face(a0, b0, b1, glaze, 0.46)
 			p.face(a0, b1, a1, glaze.darkened(0.06), 0.43)
 		if i % 4 == 1:
@@ -385,13 +385,13 @@ static func _cordial(book: Dictionary) -> void:
 			var h := j * 0.034
 			var path := PackedVector3Array([Vector3(s * 0.027, -0.16 + h, -0.20), Vector3(s * 0.091, -0.065 + h, -0.23), Vector3(s * 0.18, 0.036 + h, -0.18), Vector3(s * 0.28, 0.08 + h, -0.09), Vector3(s * 0.33, 0.084 + h, 0.05)])
 			p.motion(Vector3(s * 0.03, 0.105, 0.018), Vector3.UP * 0.037, 0.06 + j * 0.15 + side * 0.03, 0.65 + j * 0.15)
-			_fold(p, path, Vector3.UP, PackedFloat32Array([0.002, 0.020, 0.031, 0.021, 0.003]), 0.42, Color("e77b82") if j % 2 == 0 else HONEY, Color("ffdcc5"), 0.53)
+			_fold(p, path, Vector3.UP, PackedFloat32Array([0.002, 0.020, 0.031, 0.021, 0.003]), 0.42, Color("45e774") if j % 2 == 0 else Color("9aef56"), Color("dcffc5"), 0.53)
 		for i in 11:
 			var t := float(i) / 10
 			var c := Vector3(s * (0.045 + 0.28 * t), -0.15 + t * 0.24 + sin(2.4 * i) * 0.036, -0.23 + t * t * 0.18)
 			var v := Vector3(s * (0.064 + 0.046 * t), 0.16 + 0.055 * sin(i), 0.024)
 			p.motion(v, Vector3.UP * 0.041, 0.12 + t * 0.32, 0.74 + t * 0.25)
-			p.shard(c, v.normalized(), 0.047 - t * 0.014, 0.025 - t * 0.009, HONEY if i % 3 else Color("ffa9ab"), 0.60)
+			p.shard(c, v.normalized(), 0.047 - t * 0.014, 0.025 - t * 0.009, Color("aeff6a") if i % 3 else Color("52c581"), 0.60)
 	p.finish()
 
 

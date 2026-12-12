@@ -42,6 +42,7 @@ class Impression extends MeshInstance3D:
 	var age := 0.0
 	var seconds := 1.0
 	var repeating := false
+	var roll := 0.0
 	var rig: Node3D
 	var follows := false
 	var anchor: String
@@ -95,6 +96,7 @@ class Impression extends MeshInstance3D:
 				hide()
 				queue_free()
 				return
+		if roll != 0.0: rotation.z = age * roll
 		ink.set_shader_parameter(&"phase",fposmod(age/seconds,1.0) if repeating else minf(1.0,age/seconds))
 
 static func _near(parent: Node3D, at: Vector3, reach: float) -> bool:
@@ -115,6 +117,7 @@ static func _make(parent: Node3D, recipe: Dictionary, at: Transform3D, mounted :
 	piece.material_override = piece.ink
 	piece.seconds = recipe.seconds
 	piece.repeating = repeat
+	if mounted: piece.roll = recipe.get("roll", 0.0)
 	piece.visibility_range_end = DRAW_RANGE
 	piece.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	piece.process_priority = 3 # after the fitted rig and displayed missile

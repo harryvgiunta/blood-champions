@@ -1,6 +1,8 @@
 extends SceneTree
 ## Catalog execution, not definition self-comparison. Damage and contact schedules
 ## below are independent rank-one acceptance values for the equipped real kit.
+## Repeat at the cap against the displayed multipliers, with the same contact
+## counts, costs, travel windows, and unranked companions.
 const Body = preload("res://scripts/warband/warband_body.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
 const Effects = preload("res://scripts/warband/warband_abilities.gd")
@@ -51,13 +53,17 @@ const MELEE := {
 	"moth_stitch": ["dagger_iron", [0.12, 0.24], [11.48, 11.48], 0.44],
 	"reedwake": ["javelin_iron", [0.23], [47.52], 0.68],
 	"tidegate": ["sword_short", [0.26], [15.3], 0.64],
+	"searing_arc": ["sword_arming", [0.30], [41.8], 0.70],
+	"glacier_crash": ["sword_great", [0.50], [50.0], 1.0],
+	"viper_fangs": ["dagger_iron", [0.15, 0.30], [15.4, 15.4], 0.50],
+	"cinder_guard": ["sword_short", [0.35], [31.5], 0.80],
 }
-const RINGS := ["spin_slash", "shield_slam", "ground_breaker", "fault_stamp", "cairn_choir"]
+const RINGS := ["spin_slash", "shield_slam", "ground_breaker", "fault_stamp", "cairn_choir", "glacier_crash", "cinder_guard"]
 const STAGGER := {"shield_shove": 0.2, "shield_bash": 0.55,
 	"shield_charge": 0.45, "shield_slam": 0.65, "rebuke": 1.0,
 	"rim_hook": 0.65, "tidegate": 0.72, "ground_breaker": 1.5,
-	"fault_stamp": 0.36, "cairn_choir": 0.2, "backstab": 0.35}
-const SHIELDS := ["shield_shove", "shield_bash", "shield_charge", "shield_slam", "rebuke", "rim_hook", "tidegate"]
+	"fault_stamp": 0.36, "cairn_choir": 0.2, "backstab": 0.35, "glacier_crash": 0.55, "cinder_guard": 0.40}
+const SHIELDS := ["shield_shove", "shield_bash", "shield_charge", "shield_slam", "rebuke", "rim_hook", "tidegate", "cinder_guard"]
 ## Independent travel integrals in metres at the body's 5.5 m/s base speed.
 const TRAVEL := {"lunge_thrust": 5.346, "shield_bash": 0.484,
 	"shield_charge": 4.356, "needle_rush": 1.32, "reedwake": 1.6335,
@@ -74,6 +80,8 @@ const BOW := {
 	"twin_nock": ["bow_short", [0.0], 2, 16.5, 1, 0.26],
 	"heron_flight": ["bow_recurve", [0.0, 0.09, 0.18], 1, 15.694, 1, 0.26],
 	"belfry_bolt": ["xbow_heavy", [0.0], 1, 47.61, 2, 0.26],
+	"rime_fan": ["bow_short", [0.0], 3, 23.56, 1, 0.26],
+	"briar_volley": ["bow_short", [0.0], 2, 30.4, 1, 0.26],
 }
 ## weapon, release time, damage, pierce contacts, blast reaches flank, duration.
 ## Nonstarters deliberately execute beside the guaranteed 36-damage Fireball.
@@ -84,6 +92,12 @@ const STAFF := {
 	"grave_bloom": ["staff_bone", 0.34, 50.0, 1, true, 0.7],
 	"splinter_bolt": ["staff_bone", 0.28, 32.0, 2, false, 0.70],
 	"orrery_seed": ["staff_fire", 0.36, 30.0, 2, true, 0.86],
+	"thorn_lance": ["staff_bone", 0.35, 46.0, 4, false, 0.80],
+	"sporeburst": ["staff_bone", 0.40, 43.0, 1, true, 0.85],
+	"frost_shard": ["staff_bone", 0.25, 51.0, 3, false, 0.60],
+	"winter_star": ["staff_bone", 0.45, 47.0, 1, true, 0.90],
+	"sun_cinder": ["staff_fire", 0.40, 39.0, 2, true, 1.0],
+	"blood_needle": ["staff_bone", 0.20, 44.0, 5, false, 0.50],
 }
 ## weapon, health paid from a 20-point hit, stamina paid, ward life, pose duration.
 const WARDS := {
@@ -103,6 +117,8 @@ var launched: Array = []
 var failures := 0
 var checks := 0
 var case_id := "catalog"
+var case_rank := 1
+var case_power := 1.0
 var elapsed := 0.0
 var moving := false
 var committed_travel := 0.0
@@ -117,7 +133,7 @@ func check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok:
 		failures += 1
-		push_error("ATTACK_CATALOG %s: %s" % [case_id, message])
+		push_error("ATTACK_CATALOG %s rank %d: %s" % [case_id, case_rank, message])
 
 func near(actual: float, expected: float, message: String, tolerance: float = 0.015) -> void:
 	check(absf(actual - expected) <= tolerance,
@@ -183,16 +199,19 @@ func run() -> void:
 		targets.append(target)
 	await physics_frame
 	await physics_frame
-	for id in MELEE:
-		if wants(id): await melee_case(id, MELEE[id])
-	for id in BOW:
-		if wants(id): await bow_case(id, BOW[id])
-	for id in STAFF:
-		if wants(id): await staff_case(id, STAFF[id])
-	for id in WARDS:
-		if wants(id): await ward_case(id, WARDS[id])
-	if wants("fire_ray"): await beam_case()
-	if wants("dash"): await dash_case()
+	for rank in [1, 10]:
+		case_rank = rank
+		for id in MELEE:
+			if wants(id): await melee_case(id, MELEE[id])
+		for id in BOW:
+			if wants(id): await bow_case(id, BOW[id])
+		for id in STAFF:
+			if wants(id): await staff_case(id, STAFF[id])
+		for id in WARDS:
+			if wants(id): await ward_case(id, WARDS[id])
+		if wants("fire_ray"): await beam_case()
+		if wants("dash"): await dash_case()
+	case_rank = 1
 	if wants("charge"): await charge_case()
 	for id in ["bandage", "healing_potion"]:
 		if wants(id): await medicine_case(id)
@@ -206,7 +225,8 @@ func wants(id: String) -> bool:
 
 func prepare(id: String, weapon: String, off: String = "") -> void:
 	case_id = id
-	executed.append(id)
+	executed.append(id if case_rank == 1 else id + "@10")
+	case_power = 1.0 if case_rank == 1 else Rules.proc_power(id, case_rank)
 	elapsed = 0.0
 	moving = false
 	committed_travel = 0.0
@@ -224,6 +244,8 @@ func prepare(id: String, weapon: String, off: String = "") -> void:
 	body.combat.target_mask = 2
 	if id not in ["charge", "bandage", "healing_potion"]:
 		check(Fixture.prepare(body, weapon, id), "real RunPlayer accepts compatible equipped skill")
+		if case_rank > 1:
+			body.roguelite.ability_levels[id] = case_rank
 		body.roguelite.set_physics_process(false)
 		body.roguelite.engine.rng.seed = 413789
 	for i in targets.size():
@@ -316,7 +338,7 @@ func drain() -> void:
 			node._physics_process(9.0)
 			check(not node.flying or node.is_queued_for_deletion(), "no active damaging missile after flight lifetime")
 	near(total_paid(), before, "cleanup cannot deal an unaccounted late hit")
-	check(effects._venoms.is_empty(), "no live damaging poison remains")
+	check(effects.practice_elements.is_empty(), "no live damaging poison remains")
 	await process_frame
 
 func synchronize() -> void:
@@ -349,7 +371,7 @@ func melee_case(id: String, row: Array) -> void:
 			until((float(row[1][i]) - 0.001) / rate, true)
 			near(total_paid(), accumulated, "no wound before authored contact %d" % i)
 		until((float(row[1][i]) + 0.001) / rate)
-		accumulated += float(row[2][i]) * fan
+		accumulated += float(row[2][i]) * fan * case_power
 		near(total_paid(), accumulated, "authored beat %d real health loss" % i)
 		check(receipts() == (i + 1) * fan, "authored beat %d exact paid contacts" % i)
 	until((float(row[3]) - 0.001) / rate, true)
@@ -366,7 +388,7 @@ func melee_case(id: String, row: Array) -> void:
 		check(body.position.z < -1.5 and body.position.distance_to(targets[0].position) < 1.5,
 			"blink moved actual body behind target before the stab")
 	await drain()
-	print("CATALOG_CASE id=", id, " class=player health_loss=", total_paid(), " hits=", receipts())
+	print("CATALOG_CASE id=", id, " rank=", case_rank, " class=player health_loss=", total_paid(), " hits=", receipts())
 
 func bow_case(id: String, row: Array) -> void:
 	prepare(id, row[0])
@@ -400,7 +422,7 @@ func bow_case(id: String, row: Array) -> void:
 	completed(id)
 	var arrows: int = row[1].size() * int(row[2])
 	check(launched.size() == arrows, "exact authored arrow releases")
-	near(total_paid(), float(row[3]) * arrows * int(row[4]), "swept arrows pay expected aggregate health")
+	near(total_paid(), float(row[3]) * arrows * int(row[4]) * case_power, "swept arrows pay expected aggregate health")
 	check(receipts() == arrows * int(row[4]), "exact contacts including pierce exhaustion")
 	if int(row[4]) < 6: near(targets[int(row[4])].health, 10000.0, "body beyond piercing budget is untouched")
 	if id == "snap_shot":
@@ -408,13 +430,13 @@ func bow_case(id: String, row: Array) -> void:
 		effects._physics_process(0.249)
 		near(total_paid(), before, "poison waits for quarter-second tick")
 		effects._physics_process(0.0011)
-		near(total_paid(), before + 1.25, "first poison tick pays real health")
+		near(total_paid(), before + 1.25 * case_power, "first poison tick pays real health")
 		effects._physics_process(4.75)
-		near(total_paid(), before + 25.0, "five-second dose pays exactly twenty ticks")
+		near(total_paid(), before + 25.0 * case_power, "five-second dose pays exactly twenty ticks")
 		effects._physics_process(2.0)
-		near(total_paid(), before + 25.0, "expired poison never pays again")
+		near(total_paid(), before + 25.0 * case_power, "expired poison never pays again")
 	await drain()
-	print("CATALOG_CASE id=", id, " class=player health_loss=", total_paid(), " hits=", receipts())
+	print("CATALOG_CASE id=", id, " rank=", case_rank, " class=player health_loss=", total_paid(), " hits=", receipts())
 
 func staff_case(id: String, row: Array) -> void:
 	prepare(id, row[0])
@@ -433,24 +455,25 @@ func staff_case(id: String, row: Array) -> void:
 	check(not finished.has(id), "spell retains its own authored duration")
 	until((maxf(float(row[5]), 1.2) + 0.02) / rate + 1.5)
 	completed(id)
-	var expected: float = float(row[2]) * (int(row[3]) + (1 if row[4] else 0))
+	var expected: float = float(row[2]) * case_power * (int(row[3]) + (1 if row[4] else 0))
 	if not primary:
 		expected += 36.0
 		if terminal == 0: expected += 36.0
 	near(total_paid(), expected, "real direct/piercing/blast damage plus guaranteed primary")
 	check(launched.size() == (1 if primary else 2), "exact primary and parallel spell launches")
 	near(targets[7].health, 10000.0, "spell cannot wound outside blast radius")
-	if row[4]: near(10000.0 - targets[6].health, float(row[2]) + (36.0 if not primary and terminal == 0 else 0.0), "terminal blast reaches off-axis body exactly once")
+	if row[4]: near(10000.0 - targets[6].health, float(row[2]) * case_power + (36.0 if not primary and terminal == 0 else 0.0), "terminal blast reaches off-axis body exactly once")
 	else: near(targets[6].health, 10000.0, "nonexplosive spell leaves off-axis body untouched")
 	await drain()
-	print("CATALOG_CASE id=", id, " class=player health_loss=", total_paid(), " hits=", receipts())
+	print("CATALOG_CASE id=", id, " rank=", case_rank, " class=player health_loss=", total_paid(), " hits=", receipts())
 
 func ward_case(id: String, row: Array) -> void:
 	prepare(id, row[0])
 	await synchronize()
 	start()
 	var rate: float = body.ability.playback_rate
-	near(body.ward_seconds, float(row[3]), "ward starts on admitted activation, not presentation cue")
+	var life := float(row[3]) * case_power
+	near(body.ward_seconds, life, "ward starts on admitted activation, not presentation cue")
 	body.health = 100.0
 	body.stamina = 100.0
 	body.take_damage(20.0, 99, false, false)
@@ -458,7 +481,7 @@ func ward_case(id: String, row: Array) -> void:
 	near(100.0 - body.stamina, row[2], "ward transfers exact damage price to stamina")
 	until((maxf(float(row[4]), 1.2) + 0.02) / rate)
 	completed(id)
-	body._tick_ward(float(row[3]) - 0.001)
+	body._tick_ward(life - 0.001)
 	check(body.ward_seconds > 0.0, "ward survives until its own lifetime, beyond cast completion")
 	body._tick_ward(0.002)
 	var before: float = body.health
@@ -467,7 +490,7 @@ func ward_case(id: String, row: Array) -> void:
 	near(before - body.health, 20.0, "expired ward no longer absorbs")
 	near(body.stamina, stamina, "expired ward no longer charges stamina")
 	await drain()
-	print("CATALOG_CASE id=", id, " class=player ward_health=", row[1], " ward_stamina=", row[2], " life=", row[3])
+	print("CATALOG_CASE id=", id, " rank=", case_rank, " class=player ward_health=", row[1], " ward_stamina=", row[2], " life=", life)
 
 func beam_case() -> void:
 	prepare("fire_ray", "staff_fire")
@@ -480,12 +503,12 @@ func beam_case() -> void:
 	check(not body.ability.active and not body.ability._layers.is_empty(), "ray layer keeps its own long clock after primary recovery")
 	until(2.42)
 	completed("fire_ray")
-	near(10000.0 - targets[0].health, 156.0, "near body takes 120 beam damage plus 36 primary burst")
-	near(10000.0 - targets[1].health, 120.0, "far body takes full two-point-four-second beam integral")
+	near(10000.0 - targets[0].health, 120.0 * case_power + 36.0, "ranked beam plus unranked primary burst")
+	near(10000.0 - targets[1].health, 120.0 * case_power, "far body takes full two-point-four-second beam integral")
 	near(targets[2].health, 10000.0, "off-axis body never burns")
 	check(targets[1].paid.size() == 12, "twelve authored beam ticks, no finish tick duplication")
 	await drain()
-	print("CATALOG_CASE id=fire_ray class=player health_loss=", total_paid(), " hits=", receipts())
+	print("CATALOG_CASE id=fire_ray rank=", case_rank, " class=player health_loss=", total_paid(), " hits=", receipts())
 
 func dash_case() -> void:
 	prepare("dash", "sword_short")
@@ -493,12 +516,17 @@ func dash_case() -> void:
 	await synchronize()
 	start()
 	var rate: float = body.ability.playback_rate
+	var remote = targets[0].ability
+	remote.apply_snapshot(body.ability.pack_snapshot())
+	var travel: Vector3 = remote.step_velocity(1.0 / rate) / rate
+	near(travel.distance_to(Vector3.FORWARD * 11.0 * case_power), 0.0, "replica predicts the ranked dash without local inventory")
+	remote.reset()
 	until(1.02 / rate)
 	completed("dash")
-	near(committed_travel, 11.0, "dash moves real collision body eleven metres during its travel window", 0.05)
+	near(committed_travel, 11.0 * case_power, "dash moves the collision body its ranked distance", 0.05)
 	near(total_paid(), 0.0, "movement replacement never swings a hidden basic blade")
 	await drain()
-	print("CATALOG_CASE id=dash class=player committed_travel=", committed_travel)
+	print("CATALOG_CASE id=dash rank=", case_rank, " class=player committed_travel=", committed_travel)
 
 func charge_case() -> void:
 	prepare("charge", "")

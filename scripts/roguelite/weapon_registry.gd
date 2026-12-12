@@ -316,7 +316,7 @@ static func _derive(id: String, item: Dictionary, weapon_class: String) -> Dicti
 static func _default_definition(id: String) -> Dictionary:
 	return {
 		"id": id, "name": id, "weapon_class": MELEE, "item_kind": "sword", "item_index": 0,
-		"archetype": "blade", "damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.0,
+		"element": "physical", "archetype": "blade", "damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.0,
 		"pierce": 0, "spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 1, "throw_regen": 1.5,
 		"rarity": RARITY_COMMON, "unlock_cost": 2,

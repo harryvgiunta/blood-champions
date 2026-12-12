@@ -24,6 +24,7 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import prepare_forest_mobs as meshlib
 import forest_surface
+from build_flying_mobs import BAT_RUMP
 
 ROOT = TOOLS.parent
 FPS = 60
@@ -326,24 +327,11 @@ def bat():
             x = sign * (.019 + tooth * .024)
             tube("Upper incisor", [(x, .279, .684), (x * .94, .285, .668 - tooth * .002)], [.0065, .0005], "ivory", "head", 6)
             tube("Lower needle tooth", [(x, .282, .55 + tooth * .009), (x * .95, .292, .573 + tooth * .009)], [.006, .0005], "ivory", "jaw", 6)
-        for tuft in range(6):
-            z = .67 + tuft * .025
-            p = Vector((sign * (.135 + .007 * math.sin(tuft)), .07, z))
-            tube("Cheek and ear-base fur", [p, p + Vector((sign * .035, .005, .005)), p + Vector((sign * (.055 + tuft * .002), -.01, .03))], [.023, .015, .0005], "fur", "head", 5)
         for j in (-1, 0, 1):
             toe = [(sign * .17 + j * .024, .025, .14), (sign * .19 + j * .026, .075, .07), (sign * .19 + j * .027, .105, .035)]
             tube("Leathery toe", toe, [.019, .014, .008], "fur", "foot_" + side, 7)
             tube("Hooked talon tip", [toe[-1], (sign * .19 + j * .027, .13, .02), (sign * .18 + j * .027, .15, .049)], [.009, .006, .0006], "ivory", "foot_" + side, 7)
-    # Silhouette fur locks are oriented tufts, not hair particles; their
-    # narrow tapered tips survive export and share the torso's skin weights.
-    rng = random.Random(SEED)
-    for i in range(100):
-        angle = i * 2.399963
-        z = .29 + .37 * (i / 99)
-        radius = .14 + .045 * math.sin((z - .29) / .37 * math.pi)
-        p = Vector((math.cos(angle) * radius, math.sin(angle) * .125, z))
-        out = Vector((math.cos(angle) * .027, math.sin(angle) * .027, -.035 - rng.random() * .025))
-        tube("Directional fur lock", [p, p + out * .45, p + out], [.017, .012, .0005], "fur", "spine" if z > .43 else "pelvis", 5)
+    # mob_groom grows cheek and body fibres from the exported weighted skin.
     wings("screech_bat")
 
 
@@ -454,6 +442,14 @@ def rotate(name, angle, axis=(1, 0, 0)):
     meshlib.set_axis_rotation(RIG.pose.bones[name], angle, Vector(axis))
 
 
+def rump_contacts():
+    # The final fibre pass is in glTF space, after Blender exports. Evaluate
+    # its two rigid contact points here alongside the rest of the skin.
+    pelvis = RIG.pose.bones["pelvis"]
+    deform = pelvis.matrix @ pelvis.bone.matrix_local.inverted()
+    return [deform @ Vector((x, -z, y)) for x, y, z in BAT_RUMP]
+
+
 def bat_special_pose(clip, time):
     """Baked airborne power stroke or asymmetric loss of lift; root stays put."""
     if clip == "spray":
@@ -502,6 +498,7 @@ def bat_special_pose(clip, time):
     evaluated = MESH.evaluated_get(bpy.context.evaluated_depsgraph_get())
     skin = evaluated.to_mesh()
     minimum = min(v.co.z for v in skin.vertices)
+    minimum = min(minimum, *(point.z for point in rump_contacts()))
     evaluated.to_mesh_clear()
     lift = max(0.0, .015 - minimum)
     meshlib.set_pelvis_offset(RIG, Vector((0, 0, lift - max(0.0, minimum - .015) * settle)))
@@ -597,6 +594,8 @@ def animated_bounds(mesh, clips, include_death=False):
             coords = np.empty(len(evaluated_mesh.vertices) * 3, dtype=np.float32)
             evaluated_mesh.vertices.foreach_get("co", coords)
             coords = coords.reshape(-1, 3)
+            if include_death:
+                coords = np.vstack((coords, np.asarray(rump_contacts(), dtype=np.float32)))
             exported = np.column_stack((coords[:, 0], coords[:, 2], -coords[:, 1]))
             low = np.minimum(low, exported.min(axis=0))
             high = np.maximum(high, exported.max(axis=0))

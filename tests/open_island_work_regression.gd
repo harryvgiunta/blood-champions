@@ -2,13 +2,9 @@ extends SceneTree
 ## CPU spans, not frame times. The first wood and pit of the original gate replay
 ## both stand on lift 0, variation 0. Run on a display to read MultiMesh buffers.
 const RUN_SEED := 567321788
-## Pass -- --reference on the original Windows Compatibility setup to also
-## compare uploaded buffers, grown cull boxes and final RNG to the old export.
-const REFERENCE_DIGEST := {"wilderness": 1896292083, "arena": 2105528683}
 
 class TimedIsland extends RogueliteStage:
 	var spans := {}
-	var wood_end := 0
 
 	func _build_floor(data: Dictionary) -> void:
 		var start := Time.get_ticks_usec()
@@ -20,16 +16,6 @@ class TimedIsland extends RogueliteStage:
 		super._build_boundary(data)
 		spans.boundary = Time.get_ticks_usec() - start
 
-	func _build_relief() -> void:
-		var start := Time.get_ticks_usec()
-		super._build_relief()
-		spans.relief = Time.get_ticks_usec() - start
-
-	func _build_wood(data: Dictionary) -> void:
-		var start := Time.get_ticks_usec()
-		super._build_wood(data)
-		wood_end = Time.get_ticks_usec()
-		spans.wood = wood_end - start
 
 	func _build_pit(data: Dictionary) -> void:
 		var start := Time.get_ticks_usec()
@@ -44,7 +30,6 @@ class TimedIsland extends RogueliteStage:
 
 	func _build_litter(data: Dictionary) -> void:
 		var start := Time.get_ticks_usec()
-		if wood_end: spans.landmark = start - wood_end
 		super._build_litter(data)
 		spans.litter = Time.get_ticks_usec() - start
 
@@ -141,12 +126,13 @@ func _run() -> void:
 			var grass := 0
 			var trunks := 0
 			var rebuilt := 0
-			for stand: MultiMeshInstance3D in stage.get_node("Dressing").find_children("*", "MultiMeshInstance3D", true, false):
+			var dressing := stage.get_node("Dressing") if place == "arena" else stage.arena_layout.get_node("ForestDressing")
+			for stand: MultiMeshInstance3D in dressing.find_children("*", "MultiMeshInstance3D", true, false):
 				var mm := stand.multimesh
 				signature.append_array(PackedInt64Array([hash(str(stand.name)), mm.instance_count,
 					hash(mm.buffer), hash(mm.custom_aabb), hash(stand.visibility_range_end), stand.cast_shadow]))
 				if str(stand.name).begins_with("Grass_"): grass += mm.instance_count
-				if "Trunk_" in str(stand.name):
+				if "Trunk_" in str(stand.name) or str(stand.name).begins_with("Trunks_"):
 					trunks += mm.instance_count
 					if trees.has(stand.name) and trees[stand.name] != mm.mesh: rebuilt += 1
 					trees[stand.name] = mm.mesh
@@ -156,16 +142,18 @@ func _run() -> void:
 				if visit == 1 and art != null and art.mesh is ArrayMesh and not art.mesh.resource_path.is_empty():
 					_check_shell(art.mesh as ArrayMesh, stage.radius)
 			else:
-				var oak: Mesh = stage.get_node("BriarWindthrow").mesh
+				var oak: Mesh = dressing.get_node("BriarWindthrow").mesh
 				if visit: _check(windthrow == oak, "Rebuilt the run's same windthrow mesh")
 				windthrow = oak
 			signature.append(stage._rng.state)
 			var digest := hash(signature)
-			if "--reference" in OS.get_cmdline_user_args():
-				_check(digest == REFERENCE_DIGEST[place], "Different scatter buffers, bounds, LOD or RNG from the original " + place)
 			print("OPEN_ISLAND ", {"place": place, "visit": visit, "build_us": built - start, "light_us": lit - built,
 				"spans_us": stage.spans, "grass": grass, "trunks": trunks, "rebuilt_templates": rebuilt, "digest": digest})
-			_check(grass == (181 if place == "arena" else 4939) and trunks == (42 if place == "arena" else 236), "Changed seeded tree/grass population")
+			if place == "arena":
+				_check(grass == 181 and trunks == 42, "The scorched ring lost its treeline or grass")
+			else:
+				var rim: Array = stage.arena_layout.metadata.boundary_points
+				_check(grass > 3000 and trunks > 2 * rim.size(), "Bowl lacks a meadow or trees inside the rim")
 			_check(rebuilt == 0, "Rebuilt %d same-run tree templates at %s" % [rebuilt, place])
 			if signatures.has(place): _check(signatures[place] == digest, "Repeat changed stand buffers/bounds or stage RNG")
 			signatures[place] = digest

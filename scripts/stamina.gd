@@ -18,7 +18,7 @@ const GUARD_DRAIN_PER_SECOND := 20.0
 ## undone by holding the button.
 const GUARD_MIN := 25.0
 
-## Attack and ability savings are separate; five 10% stacks halve a cost.
+## Attack and ability savings are separate; ten 5% stacks halve a cost.
 static func cost(actor, base_cost: float, ability: bool = false) -> float:
 	var reduction := 0.0
 	var run = actor.roguelite

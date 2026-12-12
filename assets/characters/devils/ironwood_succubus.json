@@ -100,20 +100,21 @@
   ],
   "rest_bounds_max": [
     1.150214,
-    2.100865,
+    1.932138,
     0.442334
   ],
-  "height": 2.109272,
-  "mesh_triangles": 34110,
+  "height": 1.940546,
+  "mesh_triangles": 42516,
   "materials": [
     "Skin_Succubus",
     "Hair_Succubus",
     "Eye_Succubus",
     "Leather_Succubus",
     "Horn_Succubus",
-    "Membrane_Succubus"
+    "Membrane_Succubus",
+    "Groom_Succubus"
   ],
-  "embedded_images": 17,
+  "embedded_images": 20,
   "texture_sets": "source PBR skin/leather/hair + authored horn/bone/membrane/stone/fur/cloth",
   "clips": {
     "idle": {
@@ -159,11 +160,25 @@
     "half_height": 0.095
   },
   "authoring_fps": 60,
-  "source": "CC0 Quaternius female base, female ranger outfit, hair, core animations; original devil modifications",
+  "source": "CC0 Quaternius female base, female ranger outfit, brow maps, core animations; original devil modifications",
   "surface_notes": [
     "source female base and ranger leather",
-    "long hair",
+    "source brows and lashes",
     "bat wings, tail, keratin horns and claws",
     "crimson-grey skin with authored pores/veins"
-  ]
+  ],
+  "groom": {
+    "source": "Original skinned fibre ribbons and embedded pigment/normal/ORM; tools/mob_groom.py",
+    "seed": 1752,
+    "material": "Groom_Succubus",
+    "atlas_size": 512,
+    "triangles": 10656,
+    "locks": 104,
+    "support_clearance_mm": 1.401,
+    "horn_socket_m": [
+      0.051792,
+      1.742138,
+      -0.026318
+    ]
+  }
 }

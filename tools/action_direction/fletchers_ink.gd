@@ -59,22 +59,22 @@ static func _foil(p, root: Vector3, tip: Vector3, sail: Vector3, dark: Color, li
 
 static func _snap(book: Dictionary) -> void:
 	var p = Pen.page(book, "snap_shot/shot", "nock", 0.19)
-	# One short travelling kink in the string, its silver return slightly
+	# One short travelling kink in the string, its venom return slightly
 	# behind the dark, thicker compression. The socket is not a hit.
 	for sign_y in [-1.0, 1.0]:
 		var s := float(sign_y)
 		var line := PackedVector3Array([Vector3.ZERO, Vector3(0.035, s * 0.08, -0.12), Vector3(-0.018, s * 0.21, 0.03), Vector3(0.0, s * 0.44, -0.07)])
 		p.motion(Vector3(0, s * 0.045, -0.10), Vector3(0.018, 0, 0), 0, 0.75)
-		p.tube(line, 0.022, SILVER, 0.28)
-		p.stroke(line, 0.014, PEARL, Vector3.RIGHT, 0.8)
+		p.tube(line, 0.022, Color("51d72e"), 0.28)
+		p.stroke(line, 0.014, Color("b2ff60"), Vector3.RIGHT, 0.8)
 	p.motion(Vector3(0.13, 0.03, -0.12), Vector3(0, 0.07, 0), 0.03, 1)
 	p.spark(Vector3(0.012, -0.012, -0.18), Vector3(0.75, 0.65, -0.4), 0.13, 0.024, PEARL)
 	p.finish()
 	p = Pen.page(book, "snap_shot/flight", "missile", 0.82, true)
-	p.shard(Vector3(0, 0, 0.68), Vector3.BACK, 1.38, 0.041, PEARL, 0.88)
+	p.shard(Vector3(0, 0, 0.68), Vector3.BACK, 1.38, 0.041, Color("baff51"), 0.88)
 	p.motion(Vector3(0, 0.018, 0.22))
-	p.tube(_coil(0.39, 1.63, 0.022, 0.118, 0.48, 1.24, 19), 0.014, SILVER, 0.34)
-	p.stroke(_coil(0.85, 1.41, 0.052, 0.097, 3.32, 0.57, 9), 0.021, PEARL, Vector3.UP, 0.48)
+	p.tube(_coil(0.39, 1.63, 0.022, 0.118, 0.48, 1.24, 19), 0.014, Color("26bc44"), 0.34)
+	p.stroke(_coil(0.85, 1.41, 0.052, 0.097, 3.32, 0.57, 9), 0.021, Color("82ff42"), Vector3.UP, 0.48)
 	p.finish()
 
 static func _pierce(book: Dictionary) -> void:
@@ -378,7 +378,7 @@ static func _heron(book: Dictionary) -> void:
 			p.hoop(Vector3(0, 0.029, 0), Vector3.UP, 0.20 + i * 0.034, 0.019, JADE, a, 1.28)
 		p.finish()
 	var flight = Pen.page(book, "heron_flight/flight", "missile", 0.98, true)
-	flight.tube(_coil(0.04, 1.72, 0.051, 0.19, 0.67, 1.16, 26), 0.037, JADE, 0.56)
+	flight.tube(_coil(0.04, 1.72, 0.051, 0.19, 0.67, 1.16, 26), 0.037, Color("48e572"), 0.56)
 	flight.stroke(_coil(0.08, 1.83, 0.037, 0.211, 1.31, 1.16, 26), 0.051, PEARL, Vector3.UP, 0.67)
 	flight.motion(Vector3(0.19, -0.16, 0.48), Vector3(-0.10, 0.16, 0))
 	_feather(flight, Vector3(0.10, 0.043, 1.18), Vector3(0.20, 0.12, 1.71), Vector3(0.076, 0.054, 0))
@@ -394,31 +394,31 @@ static func _belfry(book: Dictionary) -> void:
 		var a := TAU * i / 5.0 + 0.14
 		var radial := Vector3(cos(a), sin(a), 0)
 		p.motion(radial * (0.14 + 0.041 * i), Vector3(0, 0.045, 0), 0, 0.33 + 0.018 * i)
-		p.tube(_coil(0.27, 0.30, 0.084, 0.126, a, 0.161, 6), 0.025, Color("cb9a79"), 0.33)
+		p.tube(_coil(0.27, 0.30, 0.084, 0.126, a, 0.161, 6), 0.025, Color("62bcff"), 0.33)
 	for i in range(9):
 		var a := TAU * (i + 0.16 * sin(i * 2.3)) / 9.0
 		var direction := Vector3(cos(a), sin(a) * 0.77, -0.39 - 0.21 * cos(i * 1.64)).normalized()
 		var at := muzzle + Vector3(cos(a) * 0.064, sin(a) * 0.043, 0)
 		p.motion(direction * (0.23 + 0.11 * sin(a)) + Vector3.DOWN * 0.096, Vector3.UP * 0.09, i * 0.013, 0.80 + 0.018 * i)
 		p.shard(at + direction * 0.043, direction, 0.21 + 0.08 * cos(2.1 * i), 0.069, IRON, 0.09)
-		p.spark(at, direction, 0.23 + 0.11 * sin(a), 0.039, Color("f0a868"))
+		p.spark(at, direction, 0.23 + 0.11 * sin(a), 0.039, Color("76eaff"))
 	for i in range(3):
 		p.motion(Vector3((i - 1) * 0.24, 0.18 + 0.077 * i, -0.20), Vector3(0, 0.09, 0), 0.016 * i, 1)
-		p.puff(muzzle + Vector3((i - 1) * 0.089, 0.033, 0), 0.59 + 0.1 * i, Color("363136e5"))
+		p.puff(muzzle + Vector3((i - 1) * 0.089, 0.033, 0), 0.59 + 0.1 * i, Color("6187accc"))
 	p.finish()
 	p = Pen.page(book, "belfry_bolt/shot@steel", "nock", 0.32, true)
-	# Paired hot bearing surfaces on the stock bed stay with its recoil.
+	# Frosted bearing surfaces on the stock bed stay with its recoil.
 	for side in [-1.0, 1.0]:
 		var s := float(side)
 		p.motion(Vector3(0, 0.019, 0.047), Vector3(0, 0.023, 0), 0.05, 1)
-		_foil(p, Vector3(s * 0.045, 0.017, 0.28), Vector3(s * 0.043, 0.031, 0.58), Vector3(s * 0.025, 0.011, 0), OXIDE, FIRE)
+		_foil(p, Vector3(s * 0.045, 0.017, 0.28), Vector3(s * 0.043, 0.031, 0.58), Vector3(s * 0.025, 0.011, 0), Color("285fbb"), Color("59eaff"))
 	p.finish()
 	p = Pen.page(book, "belfry_bolt/flight", "missile", 0.55, true)
-	# Hot iron at the point, a single rapidly tapering crack (no parallel
-	# gold rails). A sooty, expanding helix folds over itself behind it.
+	# Blue steel at the point; a fine crack through the ice sheath and
+	# a curling trail of frost behind it.
 	p.shard(Vector3(0, 0, 0.105), Vector3.FORWARD, 0.33, 0.165, IRON, 0.12)
-	p.shard(Vector3(0, 0, 0.45), Vector3.BACK, 0.85, 0.117, OXIDE, 0.38)
-	p.tube(PackedVector3Array([Vector3(0.003, 0.016, -0.06), Vector3(0.074, 0.035, 0.12), Vector3(0.011, 0.066, 0.20), Vector3(-0.033, 0.031, 0.37)]), 0.028, FIRE, 0.70)
+	p.shard(Vector3(0, 0, 0.45), Vector3.BACK, 0.85, 0.117, Color("2677d8"), 0.38)
+	p.tube(PackedVector3Array([Vector3(0.003, 0.016, -0.06), Vector3(0.074, 0.035, 0.12), Vector3(0.011, 0.066, 0.20), Vector3(-0.033, 0.031, 0.37)]), 0.028, Color("62eaff"), 0.70)
 	var smoke := PackedVector3Array()
 	for i in range(11):
 		var t := i / 10.0
@@ -428,7 +428,7 @@ static func _belfry(book: Dictionary) -> void:
 		smoke.append(at)
 		# Zero onset: a six-tick flight must already see the dark plume.
 		p.motion(Vector3(0.13 * sin(a), 0.16 + t * 0.18, 0.24), Vector3(0.07 * cos(a), 0.056, 0))
-		p.puff(at, 0.59 + 0.48 * t + 0.14 * sin(i * 1.81), Color("29272af2"))
+		p.puff(at, 0.59 + 0.48 * t + 0.14 * sin(i * 1.81), Color("517bb7af"))
 	p.motion()
-	p.tube(smoke, 0.067, Color("403c40dc"), 0.04)
+	p.tube(smoke, 0.067, Color("62c4fcdc"), 0.30)
 	p.finish()

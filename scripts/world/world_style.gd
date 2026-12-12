@@ -222,6 +222,22 @@ static func frontier() -> WorldStyle:
 	}
 	return style
 
+## Daylight in the village: the warm paths and mossy rim share the existing
+## wear/height survey. Keep a separate key for the texture library cache.
+static func hearthstead() -> WorldStyle:
+	var style := frontier()
+	style.id = "hearthstead"
+	style.ground.merge({
+		"grass_tint": Color("bcffad"), "grass_dry_tint": Color("ffe3a3"),
+		"litter_tint": Color("e4ca91"), "dirt_tint": Color("ffe4bf"),
+		"rock_tint": Color("a0c3ce"), "litter_cover": 0.09, "dry_cover": 0.18,
+		"normal_strength": 1.15, "detail_fade": Vector2(36.0, 80.0),
+	}, true)
+	style.species_by_id("ironoak").tints = [Color("c5ffcc"), Color("e0ff98"), Color("9deaca"), Color("fff1a1")]
+	style.species_by_id("briar_pine").tints = [Color("a5efe4"), Color("a0f1c6"), Color("cdfcbf"), Color("88cfc5")]
+	return style
+
+
 ## The wood at night: the frontier's own terrain and foliage, one stop down, with
 ## the depth fog replaced by a thick exponential haze the torches have to cut
 ## through. EnvironmentKit writes the density after the fog mode, which is the

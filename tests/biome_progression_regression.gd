@@ -111,6 +111,8 @@ func mirror_state() -> void:
 	expect(guest.level == run.level and guest.biome_id == run.biome_id and guest.run_biome_id == run.run_biome_id,
 		"guest mirrors stage, detour and locked biome independently")
 	expect(guest.stage_variation == run.stage_variation, "guest builds the host's exact shape")
+	expect(guest.stage.floor_number == run.level and run.stage.floor_number == run.level,
+		"guest and host dress this floor, not the previous wave or the block number")
 	var mirrored = guest.players.get(GUEST)
 	expect(is_instance_valid(mirrored) and mirrored.inventory_snapshot() == event.kits[0].inventory,
 		"the guest's field state restores their equipment, stacks and ranks")
@@ -338,6 +340,7 @@ func execute() -> void:
 	guest._client = true
 	guest.run_wiped.connect(func(result, _best, _bank): guest_receipt = result)
 	var last_shape: Dictionary = {}
+	var cycle := {}
 	var last_stage: Node = null
 	var visited: Array[int] = []
 	for floor_number in range(1, 21):
@@ -359,6 +362,10 @@ func execute() -> void:
 		if last_shape.has(run.biome_id):
 			expect(last_shape[run.biome_id] != run.stage_variation, "no consecutive shape repeats within a biome")
 		last_shape[run.biome_id] = run.stage_variation
+		var used: Array = cycle.get_or_add(run.biome_id, [])
+		if used.size() == Director.FLOOR_SHAPES: used.clear()
+		expect(run.stage_variation not in used, "a layout repeated before the other maps were visited")
+		used.append(run.stage_variation)
 		mirror_state()
 		if floor_number == 6: trade_at_market()
 		clear_encounter()

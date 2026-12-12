@@ -218,8 +218,9 @@ func _drive(delta: float) -> void:
 		return
 	# A single swept capsule, with gravity and slide contacts. No arc teleport,
 	# air steering, target correction, or timer-generated landing is possible.
-	velocity.y -= GRAVITY * delta
-	move_and_slide()
+	# Slow the arc's own clock, not its range or landing point.
+	velocity.y -= GRAVITY * delta * _motion_rate
+	MobLod.slide_at_rate(self, _motion_rate, true)
 	_achieved_motion = get_real_velocity()
 	if is_on_ceiling() and velocity.y > 0.0: velocity.y = 0.0
 	if is_on_floor() and velocity.y <= 0.0:

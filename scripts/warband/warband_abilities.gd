@@ -14,6 +14,7 @@ extends Node
 ## the wire and must never spawn a second arrow for the same beat.
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const Elements = preload("res://scripts/elements.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const AbilitySignatures = preload("res://scripts/ability_signatures.gd")
 const ActionInk = preload("res://scripts/vfx/action_ink.gd")
@@ -41,13 +42,6 @@ const MAX_MISSILES := 32
 ## Held beams are counted separately: a beam outlives the cue that made it
 ## for the length of the cast.
 const MAX_BEAMS := 8
-## The skill poison's tick: a quarter-second, the cadence the run's own bleeds,
-## wounds and zones use, so a 5 dps dose reads as five points a second instead of
-## a hundred tiny numbers.
-const POISON_TICK := 0.25
-## The bloom a poisoned body gives off - the altar's poison row uses the same
-## green, so the two doses read as one mechanic.
-const POISON_TINT := Color("7ee06a")
 
 var _world: Node3D
 var _controller
@@ -56,10 +50,8 @@ var _missiles: Array = []
 ## Standing rays, `fire_ray.gd`: their own clock and the caster's ability state
 ## end them, so this list is only what the scene and its regression can see.
 var _beams: Array = []
-## Laid doses: `{target, dps, left, clock, source, run}`. One per body, refreshed
-## rather than stacked, and ticked by this node so a dose outlives the
-## activation that laid it.
-var _venoms: Array = []
+## Training has no RunPlayer and cannot earn gold or trigger an attack chain.
+var practice_elements := Elements.new()
 ## Positive sequence per released missile or ray. The release identifies the
 ## caster's activation by its negative sequence.
 var _next_staff_object := 0
@@ -93,6 +85,7 @@ func bind_body(actor) -> void:
 	if runner == null or not is_instance_valid(runner):
 		return
 	_bind_runner(runner, actor)
+	actor.practice_elements = practice_elements
 	runner.layer_started.connect(_bind_runner.bind(actor))
 	if actor.has_signal("consume_completed"):
 		actor.connect("consume_completed", _on_consume_completed.bind(actor))
@@ -296,14 +289,9 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 		split = int(run.ability_arrow_split(family)) if run.has_method("ability_arrow_split") else 0
 		spiral = run.has_method("ability_spiral") and run.ability_spiral(family)
 	var total := shots + split
-	# A skill may author a venom: the shaft is the dose, so every arrow this beat
-	# looses lays it on the body it opens. The run's own on-hit chain stays behind
-	# it - a poison is a second thing the hit does, never a replacement.
-	var poison_dps: float = float(effect.get("poison_dps", 0.0)) * runner.power * runner.charge
-	var poison_seconds := float(effect.get("poison_seconds", 0.0))
-	var on_hit: Callable = run.hit_hook() if run != null else Callable()
-	if poison_dps > 0.0 and poison_seconds > 0.0:
-		on_hit = _poisoned(on_hit, run, poison_dps, poison_seconds, int(actor.slot))
+	var seconds := float(effect.get("poison_seconds", Elements.LIFE))
+	var poison: float = float(effect.get("poison_dps", 0.0)) * seconds * runner.power * runner.charge
+	var on_hit := projectile_hook(actor, definition.element, poison, seconds)
 	var excluded: Array[RID] = []
 	if actor is CollisionObject3D:
 		excluded.append(actor.get_rid())
@@ -329,6 +317,7 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 			arrow_damage *= 0.25
 		var arrow := Arrow.new()
 		arrow.ability_id = str(definition.id)
+		arrow.element = definition.element
 		arrow.ability_index = pattern_index
 		arrow.source_id = int(actor.slot)
 		arrow.shooter = actor
@@ -343,7 +332,7 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 		arrow.bounce_scale = run.engine.hop_scale() if run != null else 0.9
 		arrow.homing = homing
 		arrow.spiral = 4.0 if spiral else 0.0
-		arrow.on_hit = on_hit
+		arrow.on_hit = projectile_hook(actor, arrow.element, poison * 0.25, seconds) if shot >= shots and poison > 0.0 else on_hit
 		if run != null and run.director != null:
 			arrow.bounce_provider = Callable(run.director, "bounce_target")
 			arrow.homing_provider = Callable(run.director, "nearest_enemy")
@@ -392,16 +381,18 @@ func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void
 		bounces = int(plan.get("bounces", 0))
 	var spell := SpellProjectile.new()
 	spell.performance_id = str(definition.id)
+	spell.element = definition.element
+	spell.on_hit = projectile_hook(actor, spell.element)
 	spell.kind = str(effect.get("projectile", "fireball"))
 	spell.hit_mask = TARGET_MASK
 	spell.shooter = actor
+	spell.source_id = int(actor.slot)
 	spell.authoritative_damage = true
 	spell.crit = bool(plan.get("crit", false))
 	spell.proc_coeff = float(plan.get("proc", 1.0))
 	spell.bounces = bounces
 	if run != null:
 		spell.bounce_scale = run.engine.hop_scale()
-		spell.on_hit = run.hit_hook()
 		if run.director != null:
 			spell.bounce_provider = Callable(run.director, "bounce_target")
 	add_child(spell)
@@ -420,7 +411,7 @@ func _on_spell_detonated(centre: Vector3, _direction: Vector3, spell, combat_ref
 	if spell.blast_radius <= 0.0:
 		return
 	combat_ref.ability_blast(centre, spell.blast_radius, spell.damage,
-		float(spell.get_meta("stagger", 0.0)), spell._victims)
+		float(spell.get_meta("stagger", 0.0)), spell._victims, spell.element)
 
 
 ## Fire Ray: a held beam rather than a shot. The node re-reads the staff head and
@@ -936,9 +927,13 @@ func _backstab(actor, runner, cue: String, index: int, damage: float) -> void:
 				* run.engine.melee_damage_multiplier()
 		# The paid stab is a direct dagger contact even though its special
 		# move bypasses the front guard. Slow Cut banks its usual wound.
+		var element: String = runner.active_definition.element
+		damage *= Elements.multiplier(target, element, actor)
 		var paid := BackstabAbility.strike(actor, target, damage, int(actor.slot))
 		if run != null and paid > 0.0:
-			run.melee_hit(target, "right", paid, false, AbilityRules.Traits.Hit.MELEE)
+			run.melee_hit(target, "right", paid, false, AbilityRules.Traits.Hit.MELEE, element)
+		elif target.has_meta(&"admin_practice"):
+			practice_elements.apply(target, element, paid, actor.slot)
 	if actor.has_meta("backstab_target"):
 		actor.remove_meta("backstab_target")
 
@@ -985,7 +980,7 @@ func _melee(actor, runner, definition: Dictionary, cue: String, index: int,
 	var event := AbilitySignatures.contact_event(id, index)
 	var contact := Callable() if event.is_empty() else _on_melee_contact.bind(actor, id, event, index)
 	runner.combat.ability_strike_cleave(radius, arc, strike_damage,
-		float(effect.get("stagger", 0.0)), ring, require_sight, victims, extra, contact, runner.direction)
+		float(effect.get("stagger", 0.0)), ring, require_sight, victims, extra, contact, runner.direction, definition.element)
 
 func _on_melee_contact(at: Vector3, normal: Vector3, actor, id: String, cue: String, index: int) -> void:
 	if cue == "boss_contact":
@@ -1029,96 +1024,26 @@ func _melee_wave(actor, runner, definition: Dictionary, cue: String, index: int,
 			* run.engine.melee_damage_multiplier()
 		extra = run.ability_cleave(family)
 	runner.combat.ability_strike(radius, arc, strike_damage,
-		float(effect.get("stagger", 0.0)), false, true, {}, per_wave + extra, 0, Callable(), runner.direction)
+		float(effect.get("stagger", 0.0)), false, true, {}, per_wave + extra, 0, Callable(), runner.direction, definition.element)
 
 
-# --- the venom -------------------------------------------------------------
+## Bind at release: a projectile may land during another spell or after a
+## weapon swap. RunPlayer also binds the floor to reject old receipts.
+func projectile_hook(actor, element := Elements.PHYSICAL, poison := 0.0, seconds := Elements.LIFE) -> Callable:
+	var run = actor.get("roguelite")
+	if run != null and is_instance_valid(run.director):
+		return run.hit_hook({}, element, poison, seconds)
+	return _practice_hit.bind(actor.slot, element, poison, seconds)
 
-## The poison's own clock. One quarter-second beat, on the only node every skill's
-## cue passes through, so a dose keeps working after its skill has finished and
-## the arena and the run tick it the same way. A guest never lays a dose - the
-## arrow's `on_hit` is the authority's - so its list stays empty.
+
+func _practice_hit(target, _at: Vector3, paid: float, _crit: bool, _proc: float,
+		source: int, element: String, poison: float, seconds: float) -> void:
+	if target.has_meta(&"admin_practice") or poison > 0.0:
+		practice_elements.apply(target, element, paid, source, null, poison, seconds)
+
+
 func _physics_process(delta: float) -> void:
-	if _venoms.is_empty():
-		return
-	var keep: Array = []
-	for entry in _venoms:
-		var venom: Dictionary = entry
-		var target = venom.get("target")
-		if target == null or not is_instance_valid(target) \
-				or target.get("alive") == false:
-			continue
-		var dps := float(venom.get("dps", 0.0))
-		var left := float(venom.get("left", 0.0))
-		var clock := float(venom.get("clock", 0.0)) + maxf(delta, 0.0)
-		while clock >= POISON_TICK and left > 0.0 and dps > 0.0:
-			clock -= POISON_TICK
-			var step := minf(left, POISON_TICK)
-			left -= step
-			if target.has_method("take_damage"):
-				target.take_damage(dps * step, int(venom.get("source", -1)), false)
-			# A body the venom put down is credited like any other kill of the
-			# run's: the dose is the blow that finished it.
-			if target.get("alive") == false:
-				var run = venom.get("run")
-				if run != null and is_instance_valid(run) \
-						and run.has_method("proc_hit"):
-					run.proc_hit(target, true, dps * step)
-				left = 0.0
-		if left <= 0.0:
-			continue
-		venom["left"] = left
-		venom["clock"] = clock
-		keep.append(venom)
-	_venoms = keep
-
-
-## The shot's landing, with the skill's venom laid on the body it opens. The
-## wrapped hook is the arrow's own `on_hit`, so the run's on-hit chain still
-## resolves first and a poisoned starter reads as the same shot plus a dose.
-func _poisoned(inner: Callable, run, dps: float, seconds: float,
-		source: int) -> Callable:
-	return func(target, at: Vector3, damage: float, crit: bool,
-			proc: float) -> void:
-		if inner.is_valid():
-			inner.call(target, at, damage, crit, proc)
-		_lay_poison(target, at, dps, seconds, source, run)
-
-
-## One dose on one body. A second dose refreshes the clock and only ever raises
-## the rate, so the figure the skill advertises is what the body loses each
-## second rather than a stack of twin poisons.
-func _lay_poison(target, at: Vector3, dps: float, seconds: float, source: int,
-		run) -> void:
-	if dps <= 0.0 or seconds <= 0.0:
-		return
-	if target == null or not is_instance_valid(target):
-		return
-	if not target.has_method("take_damage") or target.get("alive") == false:
-		return
-	var left := maxf(seconds, POISON_TICK)
-	for entry in _venoms:
-		var venom: Dictionary = entry
-		if venom.get("target") != target:
-			continue
-		venom["dps"] = maxf(float(venom.get("dps", 0.0)), dps)
-		venom["left"] = maxf(float(venom.get("left", 0.0)), left)
-		venom["source"] = source
-		if run != null:
-			venom["run"] = run
-		_poison_bloom(at, 0.55)
-		return
-	_venoms.append({"target": target, "dps": dps, "left": left, "clock": 0.0,
-		"source": source, "run": run})
-	_poison_bloom(at, 1.0)
-
-
-## The green bloom at the wound. Presentation only: nothing here reads health.
-func _poison_bloom(at: Vector3, scale: float) -> void:
-	var parent := _fx_parent()
-	if parent == null:
-		return
-	AbilityFx.burst(parent, at, POISON_TINT, clampf(scale, 0.4, 1.2))
+	practice_elements.advance(delta)
 
 
 # --- helpers ---------------------------------------------------------------

@@ -29,6 +29,7 @@ const DuelBrainScript = preload("res://scripts/warband/duel_brain.gd")
 const CombatScript = preload("res://scripts/combat.gd")
 const DemonFireScript = preload("res://scripts/warband/demon_fire.gd")
 const MobLod = preload("res://scripts/mob_lod.gd")
+const Elements = preload("res://scripts/elements.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
 const VoiceScript = preload("res://scripts/audio/voice.gd")
 const VoiceEmitterScript = preload("res://scripts/audio/voice_emitter.gd")
@@ -153,6 +154,7 @@ var _stroke_reach := INF
 var _committed_attack := ""
 var _exchange_step := 0
 var _achieved_motion := Vector3.ZERO
+var _motion_rate := 1.0
 var _replica_poise := 0
 var _surface_target: CharacterBody3D
 var _target_capsule: CapsuleShape3D
@@ -570,6 +572,14 @@ func _physics_process(delta: float) -> void:
 		# attack (or its damage). No animation restarts on a duplicate packet.
 		if state in ["WINDUP", "STRIKE", "RECOVER", "CAST"]:
 			_state_time += delta
+		_advance_presentation()
+		return
+	# Gate the shared watcher, wildkin, ocular and flight clocks before
+	# contact or LOD banking. Keep the simulated velocity (including a leap)
+	# for thaw, but publish no travel while the capsule is held.
+	_motion_rate = Elements.motion(self)
+	if _motion_rate == 0.0:
+		_achieved_motion = Vector3.ZERO
 		_advance_presentation()
 		return
 	if _rite_held:
@@ -1705,7 +1715,7 @@ func _drive(delta: float) -> void:
 	# it is the most expensive thing a mob does per tick - a capsule cast at the
 	# terrain. Half of a stand-off is spent standing or circling on the spot.
 	if MobLod.moving(self):
-		move_and_slide()
+		MobLod.slide_at_rate(self, _motion_rate)
 		_achieved_motion = get_real_velocity()
 	else:
 		_achieved_motion = Vector3.ZERO

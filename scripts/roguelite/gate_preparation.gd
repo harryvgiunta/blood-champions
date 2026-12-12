@@ -68,7 +68,7 @@ func _init() -> void:
 	size = Vector2i(WARM_WIDTH, 240)
 
 
-func prepare(biome: String, run_seed: int, index: int, variation: int) -> void:
+func prepare(biome: String, run_seed: int, index: int, variation: int, floor_number: int) -> void:
 	var tree := get_tree()
 	# The caller may have attached us while its scene was still entering tree.
 	await _next_frame()
@@ -87,6 +87,7 @@ func prepare(biome: String, run_seed: int, index: int, variation: int) -> void:
 	phase = "Raising"
 	stage = RogueliteStage.new()
 	stage.name = "RogueliteIsland"
+	stage.floor_number = floor_number
 	stage.position = RogueliteStage.centre_for(index)
 	add_child(stage)
 	await stage.build_staged(biome, run_seed, index, variation)
@@ -117,7 +118,10 @@ func _chosen_files(biome: String, variation: int) -> PackedStringArray:
 		layers.append_array(PackedStringArray(["terrain_dirt", "terrain_rock"]))
 		if biome == "wilderness":
 			layers.append_array(PackedStringArray(["terrain_dirt_n", "terrain_rock_n",
-				"terrain_grass", "terrain_grass_n", "terrain_litter", "terrain_litter_n"]))
+				"terrain_grass", "terrain_grass_n", "terrain_litter", "terrain_litter_n",
+				"granite", "granite_n", "flowers", "fern", "grass_meadow", "bark_birch",
+				"bark_birch_n", "leaves_birch", "leaves_amber", "bark_oak", "bark_oak_n",
+				"bark_pine", "bark_pine_n", "bark_dead", "bark_dead_n", "leaves_broadleaf", "needles_pine"]))
 	for layer in layers:
 		files.append(TextureLibrary.TEXTURE_DIR + layer + ".png")
 	if biome == "arena":

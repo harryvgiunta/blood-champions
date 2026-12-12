@@ -13,11 +13,13 @@ const SPORE := Color("b4ff76")
 const SAP := Color("40c47f")
 const BONE := Color("eee1bc")
 const CORTEX := Color("9f836a")
-const MARROW := Color("574a47")
-const COLD := Color("9df2de")
-const BRASS := Color("c58b47")
-const PATINA := Color("555851")
-const SKY := Color("c3e6ff")
+const MARROW := Color("bd0b32")
+const CRIMSON := Color("fc1439")
+const COLD := Color("57dfff")
+const GLACIER := Color("257ac9")
+const BRASS := Color("4cc53a")
+const PATINA := Color("21643e")
+const SKY := Color("c1ff8f")
 
 
 static func bake(book: Dictionary) -> void:
@@ -425,17 +427,17 @@ static func _bone_spear(book: Dictionary) -> void:
 		_barb(p,joint+gap,d,0.15+i*0.008)
 		p.shard(joint+gap,Vector3.BACK,0.16,0.083,CORTEX,0.18)
 	p.motion(Vector3.ZERO,Vector3.ZERO,0.28,1.0)
-	p.tube(PackedVector3Array([Vector3.FORWARD*0.58,Vector3.BACK*0.34]),0.039,COLD,0.67)
+	p.tube(PackedVector3Array([Vector3.FORWARD*0.58,Vector3.BACK*0.34]),0.039,CRIMSON,0.67)
 	p.finish()
 
 	p = Pen.page(book,"bone_spear/cast","staff",0.32)
-	# A pale teal pilot flame curling back between newly seated bone plates.
+	# Exposed marrow curls back between the newly seated bone plates.
 	for i in 5:
 		var a := TAU*i/5.0
 		var d := _wheel(a)
 		var side := _wheel(a+PI/2)
 		p.motion(d*0.14+Vector3.BACK*0.28, side*0.14, 0,0.90)
-		_keel(p,Vector3.FORWARD*0.25+d*0.04,d*0.15+Vector3.BACK*0.12,_wheel(a+0.65)*0.31+Vector3.BACK*(0.46+0.09*i),side*0.08,d*0.048,COLD,Color("3eb69e"),0.75)
+		_keel(p,Vector3.FORWARD*0.25+d*0.04,d*0.15+Vector3.BACK*0.12,_wheel(a+0.65)*0.31+Vector3.BACK*(0.46+0.09*i),side*0.08,d*0.048,CRIMSON,MARROW,0.75)
 	p.finish()
 
 	p = Pen.page(book,"bone_spear/flight","missile",0.75,true)
@@ -447,23 +449,23 @@ static func _bone_spear(book: Dictionary) -> void:
 		var d := _wheel(i*PI*0.87)
 		var node := Vector3.BACK*(0.42+0.143*i)
 		_barb(p,node,d,0.25-i*0.016)
-		p.tube(PackedVector3Array([node-d*0.078,node+Vector3.BACK*0.042,node+d*0.09]),0.028,CORTEX,0.15)
+		p.tube(PackedVector3Array([node-d*0.078,node+Vector3.BACK*0.042,node+d*0.09]),0.028,CRIMSON,0.57)
 	for i in 5:
 		var d := _wheel(i*2.4)
 		var chip := Vector3.BACK*(1.53+i*0.17)+d*0.12
 		p.motion(Vector3.BACK*0.15+d*0.06,-d*0.048)
 		p.shard(chip,Vector3.BACK+d*0.27,0.17+0.027*i,0.044,BONE,0.27)
 		if i%2==0:
-			p.puff(chip-Vector3.UP*0.07,0.30+i*0.035,Color("9bc6ba85"))
+			p.puff(chip-Vector3.UP*0.07,0.30+i*0.035,Color("b0113485"))
 	p.finish()
 
 	p = Pen.page(book,"bone_spear/pass","contact",0.26)
-	# Tooth and cold gas stripped from the moving point, not a radial blast.
+	# Tooth and marrow stripped from the moving point, not a radial blast.
 	for h: float in [-1.0,1.0]:
 		var d := Vector3(h,0.68,0.23*h).normalized()
 		p.motion(d*0.24,Vector3.UP*0.07)
 		p.shard(Vector3.UP*0.09+d*0.07,d,0.24,0.052,BONE,0.22)
-	p.puff(Vector3.UP*0.10,0.24,Color("a4ccbf8d"))
+	p.puff(Vector3.UP*0.10,0.24,Color("d61439b5"))
 	p.finish()
 
 	p = Pen.page(book,"bone_spear/impact","contact",0.50)
@@ -473,17 +475,18 @@ static func _bone_spear(book: Dictionary) -> void:
 		var d := _fan(2.39996*i)
 		p.motion(d*(0.24+0.05*(i%3))+Vector3.UP*0.24,Vector3.UP*0.19,0.025*i,1.0)
 		_keel(p,Vector3.UP*0.14,Vector3.UP*0.25+d*0.065,Vector3.UP*(0.36+i*0.036)+d*0.21,_fan(2.39996*i+PI/2)*0.049,d*0.038,CORTEX,BONE,0.17)
+		p.spark(Vector3.UP*0.18+d*0.05,d+Vector3.UP,0.29,0.047,CRIMSON)
 	p.finish()
 
 
 static func _splinter_bolt(book: Dictionary) -> void:
 	var p = Pen.page(book,"splinter_bolt/load","hand",0.28,true)
-	# The snapped wishbone reads crosswise at the wrists, not as a miniature
-	# of the overarm harpoon. Make the bowed stave pale on its tension edge.
+	# A frozen fork reads crosswise at the wrists, not as a miniature
+	# of the overarm harpoon. Keep the tension edge pale.
 	for h: float in [-1.0,1.0]:
 		var elbow := Vector3(0.15*h,0.13,-0.10)
 		p.motion(Vector3(-h*0.038,-0.018,-0.025),Vector3.UP*0.025)
-		_keel(p,Vector3(0,0.20,-0.13),elbow,Vector3(h*0.29,0.035,-0.07),Vector3.UP*0.037,Vector3.BACK*0.032,BONE,CORTEX,0.20)
+		_keel(p,Vector3(0,0.20,-0.13),elbow,Vector3(h*0.29,0.035,-0.07),Vector3.UP*0.037,Vector3.BACK*0.032,GLACIER,COLD,0.20)
 	p.motion(Vector3.ZERO,Vector3.ZERO,0.58,1.0)
 	p.shard(Vector3(0,0.19,-0.14),Vector3(1,0.5,0),0.11,0.025,COLD,0.84)
 	p.finish()
@@ -493,7 +496,7 @@ static func _splinter_bolt(book: Dictionary) -> void:
 		var split := Vector3(0.047*h,0.16,-0.13)
 		var jolt := Vector3(0.25*h,0.07,0.13)
 		p.motion(jolt,Vector3.UP*0.09)
-		_keel(p,split,split+Vector3(0.10*h,-0.015,0.025),split+Vector3(0.23*h,-0.13,0.05),Vector3.UP*0.04,Vector3.BACK*0.035,BONE,CORTEX,0.24)
+		_keel(p,split,split+Vector3(0.10*h,-0.015,0.025),split+Vector3(0.23*h,-0.13,0.05),Vector3.UP*0.04,Vector3.BACK*0.035,GLACIER,COLD,0.24)
 		for j in 3:
 			var d := Vector3(h,0.7-j*0.64,-0.17*j).normalized()
 			p.motion(d*0.21,Vector3.ZERO,0,0.70)
@@ -508,8 +511,8 @@ static func _splinter_bolt(book: Dictionary) -> void:
 		var side := _wheel(i*2.39996+PI/2)
 		var at := d*(0.038*i)+Vector3.BACK*(0.092*i)
 		var heel := at+d*0.035+Vector3.BACK*(0.50+0.06*(i%2))
-		_keel(p,at,at+Vector3.BACK*0.34,heel,side*0.031,d*0.031,BONE,Color("fcf4d8"),0.39)
-		p.tube(PackedVector3Array([heel,heel+Vector3.BACK*0.20,heel+Vector3.BACK*(0.59+0.10*(i%3))]),0.013,Color("ccf3e7b8"),0.42)
+		_keel(p,at,at+Vector3.BACK*0.34,heel,side*0.031,d*0.031,GLACIER,COLD,0.39)
+		p.tube(PackedVector3Array([heel,heel+Vector3.BACK*0.20,heel+Vector3.BACK*(0.59+0.10*(i%3))]),0.013,Color("b6f5ffcc"),0.42)
 	p.finish()
 
 	p = Pen.page(book,"splinter_bolt/pass","contact",0.15)
@@ -523,7 +526,7 @@ static func _splinter_bolt(book: Dictionary) -> void:
 	for i in 5:
 		var d := _fan(i*2.4)
 		var pin := d*(0.036*i) + Vector3.UP*0.04
-		_keel(p,pin,pin+Vector3.UP*0.10,pin+d*0.08+Vector3.UP*(0.21+0.025*i),d*0.028,_fan(i*2.4+PI/2)*0.025,BONE,CORTEX,0.24)
+		_keel(p,pin,pin+Vector3.UP*0.10,pin+d*0.08+Vector3.UP*(0.21+0.025*i),d*0.028,_fan(i*2.4+PI/2)*0.025,GLACIER,COLD,0.24)
 		p.motion(d*0.17+Vector3.UP*0.11,Vector3.ZERO,0.07,0.71)
 		p.spark(pin+Vector3.UP*0.16,d+Vector3.UP,0.10,0.017,COLD)
 		p.motion()
@@ -552,7 +555,7 @@ static func _band(p, c: Vector3, u: Vector3, v: Vector3, r: float, half_width: f
 	p.hoop(c-axis*half_width,axis,r,half_width*0.61,PATINA)
 
 
-static func _sun(p, c: Vector3, r: float) -> void:
+static func _sun(p, c: Vector3, r: float, base := BRASS) -> void:
 	# Lathed jewel, faceted around an offset brilliant cut rather than a
 	# single sprite or the fireball's broken rock. Keep a white polar cap.
 	for i in 12:
@@ -567,7 +570,7 @@ static func _sun(p, c: Vector3, r: float) -> void:
 		p.face(c+Vector3.FORWARD*r,x,y,WHITE,0.96)
 		p.face(x,f,y,GILT,0.83)
 		p.face(x,e,f,WHITE if i%4==0 else GILT,0.84)
-		p.face(e,j,k,BRASS,0.48)
+		p.face(e,j,k,base,0.48)
 		p.face(e,k,f,GILT,0.74)
 		p.face(j,c+Vector3.BACK*r,k,GILT,0.78)
 

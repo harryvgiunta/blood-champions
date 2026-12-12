@@ -98,6 +98,8 @@ func run() -> void:
 	world.add_child(floor_body)
 	await physics_frame
 	await physics_frame
+	rank_curves()
+	capped_rolls()
 	melee()
 	committed_melee(side)
 	shield()
@@ -114,6 +116,47 @@ func run() -> void:
 	world.free()
 	print("ATTACK_PROC_REGRESSION failures=", failures)
 	quit(int(failures != 0))
+
+func rank_curves() -> void:
+	for id in ["bandage", "healing_potion", "unknown"]:
+		check(Rules.proc_chance(id, 10) == 0.0 and Rules.proc_power(id, 10) == 0.0,
+			"%s cannot become a combat proc through ranks" % id)
+	for id in Rules.catalog_ids():
+		if id == "charge": continue # Enemy-only movement.
+		var odds := Rules.proc_chance(id, 1)
+		var power := Rules.proc_power(id, 1)
+		check(odds > 0.0 and power == 1.0 and Rules.proc_chance(id, 0) == 0.0 and Rules.proc_power(id, 0) == 0.0,
+			"%s starts usable only once learned" % id)
+		var initial := odds * power
+		var previous_gain := 0.0
+		for rank in range(2, 11):
+			var chance := Rules.proc_chance(id, rank)
+			var strength := Rules.proc_power(id, rank)
+			var gain := chance * strength - odds * power
+			check(strength > power and (chance > odds if id != "ember_edge" else chance == 0.5),
+				"%s rank %d improves its actual payoff" % [id, rank])
+			check(gain >= previous_gain - 0.00001 and (rank == 2 or gain < previous_gain * 2.5),
+				"%s rank %d avoids a dead upgrade or sudden payoff cliff" % [id, rank])
+			previous_gain = gain
+			odds = chance
+			power = strength
+		check(odds * power / initial <= 1.25 * Rules.proc_power("fireball", 10),
+			"%s rolled growth stays comparable to a guaranteed cast" % id)
+		check(Rules.proc_chance(id, 11) == odds and Rules.proc_power(id, 11) == power,
+			"%s cannot buy extra odds or power above ten" % id)
+
+func capped_rolls() -> void:
+	equip("sword_short")
+	run_player.ability_levels = {"double_slash": 10, "lunge_thrust": 11}
+	die = Rules.proc_chance("double_slash", 10) - 0.000001
+	check(body.combat.begin_melee() and body.ability.active_id == "double_slash",
+		"an over-cap skill cannot outrank an earlier rank-ten success")
+	equip("staff_fire")
+	run_player.ability_levels = {"fireball": 11, "cinder_lance": 11}
+	die = Rules.proc_chance("cinder_lance", 10)
+	check(body.combat.begin_staff() and rolls == 1 and body.ability._layers.is_empty()
+		and body.ability.active_id == "fireball" and body.ability.power == Rules.proc_power("fireball", 10),
+		"a capped layer misses at its quoted boundary without suppressing the guaranteed primary")
 
 func melee() -> void:
 	equip("sword_short")

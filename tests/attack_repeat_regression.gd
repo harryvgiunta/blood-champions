@@ -203,9 +203,9 @@ func reset(weapon: String, skill: String, basic := false, haste := false) -> voi
 	for node in world.get_children():
 		if not fixture_nodes.has(node): node.free()
 	world.receipts.clear()
-	effects._venoms.clear()
+	effects.practice_elements.clear()
 	run._wounds.clear()
-	director._bleeds.clear()
+	director.elements.clear()
 	director._mob_specs.clear()
 	director._mobs = [target, other]
 	director._client = false
@@ -364,7 +364,8 @@ func _timing() -> void:
 				if not basic:
 					var contacts := 6 if kit[1] == "barrage" else (2 if kit[1] == "double_slash" else 1)
 					check(hits == contacts, "independent authored contact count")
-					var authored := {"quick_cut": 24.0, "double_slash": 54.0, "barrage": 90.0, "splinter_bolt": 32.0}
+					# Every previous physical contact exposes the target by another 3%.
+					var authored := {"quick_cut": 24.0, "double_slash": 27.0 * 2.03, "barrage": 15.0 * (6.0 + 0.03 * 15), "splinter_bolt": 32.0}
 					if authored.has(kit[1]): near(100000.0 - paid, authored[kit[1]], "independent authored damage", 0.15)
 				reset(kit[0], kit[1], basic, haste)
 				await synchronize()
@@ -417,7 +418,10 @@ func _patterns() -> void:
 	advance(0.5)
 	check(world.receipts.size() == 8 and starts.size() == 1,
 		"six authored Barrage releases plus two static split shafts remain one attack")
-	near(100000.0 - target.health, 97.5, "static split shafts keep their authored quarter damage", 0.15)
+	var strength: float = run.ability_damage_multiplier("bow")
+	# The first beat carries both extra shafts, before the five later looses.
+	var shares := 1.0 + 0.25 * (1.03 + 1.06) + 5.0 + 0.03 * (3 + 4 + 5 + 6 + 7)
+	near(100000.0 - target.health, 15.0 * shares * strength, "split shafts deal a quarter of a powered arrow with Bleed exposure", 0.15)
 	for basic_root in [true, false]:
 		case_name = "fresh_ability_selection/" + str(basic_root)
 		reset("sword_short", "quick_cut", basic_root)
@@ -683,7 +687,7 @@ func _staff_cadence() -> void:
 				check(variants == ["diagonal_right", "diagonal_left", "diagonal_right"], "successive presses/hold preserve the high-low-high rhythm")
 				if times.size() != 3: continue
 				var elapsed := [times[1] - times[0], times[2] - times[1], clock - times[2]]
-				var rate := 1.18 if haste else 1.0
+				var rate: float = run.engine.melee_attack_scale()
 				for index in 3:
 					near(elapsed[index], 1.02 / (rate * (1.3 if index == 1 else 1.0)), "actual full swing and recovery", delta + DT * 2.0)
 				if weapon == "sword_great":
@@ -718,5 +722,5 @@ func _staff_melee_repeat() -> void:
 			else:
 				near(elapsed, reference[haste], "staff bonus matches actual greatsword bonus recovery", DT * 2.0)
 			near(clock - start_time, interval / (1.3 * 5.0), "staff bonus pays its normal return-cut momentum and five-times clock", DT * 8.0)
-			near(paid - target.health, 100000.0 - paid, "staff melee repeat pays full physical damage", 0.02)
+			near(paid - target.health, (100000.0 - paid) * 1.03, "staff repeat benefits from its first physical Bleed", 0.02)
 			check(target.paid.size() == 2 and world.receipts.is_empty(), "one extra staff swing cannot duplicate its hit or guarantee a spell")

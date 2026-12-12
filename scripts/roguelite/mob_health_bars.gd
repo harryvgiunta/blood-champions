@@ -8,6 +8,10 @@ extends CanvasLayer
 
 ## Under the run's own plate (layer 7) and over the world.
 const LAYER := 6
+const Elements = preload("res://scripts/elements.gd")
+const Rules = preload("res://scripts/ability_rules.gd")
+const EMBLEMS := ["blood_needle", "sporeburst", "sun_cinder", "frost_shard"]
+const BADGE_WIDTH := 26.0
 ## How far a bar is drawn at all. Past this the body is a few pixels and the
 ## number would be unreadable anyway.
 const MAX_DISTANCE := 70.0
@@ -33,11 +37,13 @@ class Bar:
 	var numbers: Vector2i
 	var text: String
 	var half_text_width := 0.0
+	var marks := 0
 
 var world = null
 var director = null
 var _canvas: Control
 var _font: Font
+var _icons: Array[Texture2D] = []
 var _bars: Array[Bar] = []
 var _count := 0
 var _wounded: Array[Node3D] = []
@@ -53,6 +59,7 @@ func setup(world_node: Node3D, director_node) -> void:
 	process_priority = 100
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_font = ThemeDB.fallback_font
+	for id: String in EMBLEMS: _icons.append(Rules.icon_texture(id))
 	_canvas = Control.new()
 	_canvas.name = "HostileBars"
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -124,7 +131,9 @@ func _sync_bars(camera: Camera3D) -> void:
 			_bars.append(Bar.new())
 		var bar := _bars[count]
 		var elite := _elite(mob)
-		if bar.at != at or bar.pair != pair or bar.elite != elite:
+		var marks := int(mob.get_meta(Elements.MARKS, 0))
+		if bar.at != at or bar.pair != pair or bar.elite != elite or bar.marks != marks:
+			bar.marks = marks
 			changed = true
 			bar.at = at
 			bar.elite = elite
@@ -168,6 +177,27 @@ func _draw_one(bar: Bar) -> void:
 		-1, FONT_SIZE, 2, OUTLINE)
 	_canvas.draw_string(_font, baseline, bar.text, HORIZONTAL_ALIGNMENT_LEFT,
 		-1, FONT_SIZE, INK)
+	if bar.marks: _draw_stacks(bar)
+
+
+func _draw_stacks(bar: Bar) -> void:
+	var kinds := 0
+	for element: String in Elements.ORDER:
+		if Elements.count(bar.marks, element): kinds += 1
+	var pos := bar.at + Vector2(-BADGE_WIDTH * kinds * 0.5, 6.0)
+	_canvas.draw_rect(Rect2(pos, Vector2(BADGE_WIDTH * kinds, 15.0)), FRAME)
+	for i in Elements.ORDER.size():
+		var element: String = Elements.ORDER[i]
+		var stacks := Elements.count(bar.marks, element)
+		if stacks == 0: continue
+		_canvas.draw_texture_rect(_icons[i], Rect2(pos, Vector2(15, 15)), false)
+		_canvas.draw_string(_font, pos + Vector2(14, 12), str(stacks), HORIZONTAL_ALIGNMENT_LEFT,
+			-1, FONT_SIZE, Elements.tint(element))
+		pos.x += BADGE_WIDTH
+	if bar.marks & Elements.FROZEN:
+		var label := bar.at + Vector2(-32, 34)
+		_canvas.draw_string_outline(_font, label, "FROZEN", HORIZONTAL_ALIGNMENT_CENTER, 64, 12, 3, OUTLINE)
+		_canvas.draw_string(_font, label, "FROZEN", HORIZONTAL_ALIGNMENT_CENTER, 64, 12, Elements.tint(Elements.ICE))
 
 
 ## A body's pool as it stands. A mob of a family this plate does not know answers

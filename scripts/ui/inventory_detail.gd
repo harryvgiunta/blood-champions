@@ -132,6 +132,7 @@ func present(data: Dictionary) -> void:
 	_type.visible = not _type.text.is_empty()
 	_type.add_theme_color_override("font_color", Ink.accent(rarity))
 	_description.text = str(data.get("detail", ""))
+	_description.add_theme_color_override("font_color", data.get("tint", Ink.INK))
 	_description.visible = not _description.text.is_empty()
 	_numbers.text = str(data.get("stats", ""))
 	_numbers.visible = not _numbers.text.is_empty()

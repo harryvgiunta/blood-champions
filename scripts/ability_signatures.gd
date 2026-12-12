@@ -124,7 +124,9 @@ static func cue(parent: Node3D, rig: Node3D, definition: Dictionary, cue_name: S
 		flat = flat.normalized()
 		LEGACY_ACTIONS[id].cue(parent, rig, definition, cue_name, index, flat, aim)
 		return true
-	if not Staff.SEALS.has(art):
+	# A release may borrow audio from a different school. The performed id
+	# alone selects the mounted projectile and its atlas pages.
+	if not Staff.FLIGHTS.has(id) and not Staff.SEALS.has(art):
 		ActionInk.cancel_load(rig, id)
 		return ActionInk.beat(parent, rig, id, cue_name, index, heading, aim)
 	# The release happens at the head. No target art until the actual ray or

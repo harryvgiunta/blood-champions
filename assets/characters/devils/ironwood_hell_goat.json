@@ -96,15 +96,16 @@
     0.348629
   ],
   "height": 2.010613,
-  "mesh_triangles": 22094,
+  "mesh_triangles": 26950,
   "materials": [
     "Skin_HellGoat",
     "Bone_HellGoat",
     "Dark_HellGoat",
     "Horn_HellGoat",
-    "Fur_HellGoat"
+    "Fur_HellGoat",
+    "Groom_HellGoat"
   ],
-  "embedded_images": 12,
+  "embedded_images": 15,
   "texture_sets": "source PBR skin/leather/hair + authored horn/bone/membrane/stone/fur/cloth",
   "clips": {
     "idle": {
@@ -156,5 +157,13 @@
     "bare goat skull head with empty sockets",
     "no armor, harness, rings or glowing eyes",
     "hunched feral locomotion and claw slam"
-  ]
+  ],
+  "groom": {
+    "source": "Original skinned fibre ribbons and embedded pigment/normal/ORM; tools/mob_groom.py",
+    "seed": 3318,
+    "material": "Groom_HellGoat",
+    "atlas_size": 512,
+    "triangles": 10536,
+    "locks": 878
+  }
 }

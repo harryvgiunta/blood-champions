@@ -60,7 +60,7 @@
   "rest_bounds_max": [
     1.4615793228149414,
     1.1309459209442139,
-    0.15242856740951538
+    0.1686911740658275
   ],
   "animated_bounds_m": {
     "min": [
@@ -92,10 +92,10 @@
     0.68,
     -0.07
   ],
-  "mesh_triangles": 19876,
-  "mesh_vertices": 16461,
+  "mesh_triangles": 21988,
+  "mesh_vertices": 17605,
   "mesh_count": 1,
-  "surface_count": 7,
+  "surface_count": 8,
   "max_skin_influences": 4,
   "materials": [
     "Flying_Fur",
@@ -104,9 +104,10 @@
     "Flying_Membrane",
     "Flying_Rune",
     "Flying_Ivory",
-    "Flying_Vein"
+    "Flying_Vein",
+    "Groom_ScreechBat"
   ],
-  "embedded_images": 23,
+  "embedded_images": 26,
   "material_maps": [
     {
       "name": "Flying_Fur",
@@ -216,6 +217,21 @@
         "index": 19
       },
       "double_sided": true
+    },
+    {
+      "name": "Groom_ScreechBat",
+      "atlas_size": 512,
+      "base_color": {
+        "index": 23
+      },
+      "normal": {
+        "index": 24
+      },
+      "metallic_roughness": {
+        "index": 25
+      },
+      "emission": null,
+      "double_sided": true
     }
   ],
   "texture_convention": "Embedded PNG; pigment sRGB, OpenGL tangent normal and roughness linear; 12-pixel dilated islands; no baked lighting or AO.",
@@ -275,5 +291,13 @@
   "license": "CC-BY-NC-SA-4.0",
   "authoring_tool": "5.1.2",
   "seed": 20261210,
-  "reproducer": "python tools/build_flying_mobs.py screech_bat"
+  "reproducer": "python tools/build_flying_mobs.py screech_bat",
+  "groom": {
+    "source": "Original skinned fibre ribbons and embedded pigment/normal/ORM; tools/mob_groom.py",
+    "seed": 5942,
+    "material": "Groom_ScreechBat",
+    "atlas_size": 512,
+    "triangles": 5472,
+    "locks": 456
+  }
 }

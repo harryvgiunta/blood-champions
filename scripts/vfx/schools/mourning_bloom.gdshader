@@ -4,11 +4,11 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 // Stages: gather, release, flight, contact, burst (driver supplies phase).
 uniform int stage_id = 0;
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
-uniform vec4 plum : source_color = vec4(0.245, 0.119, 0.253, 1.0);
-uniform vec4 dusk : source_color = vec4(0.555, 0.351, 0.637, 1.0);
-uniform vec4 mourning_silk : source_color = vec4(0.813, 0.661, 0.802, 1.0);
-uniform vec4 wax : source_color = vec4(0.968, 0.890, 0.737, 1.0);
-uniform vec4 pollen : source_color = vec4(0.918, 0.644, 0.405, 1.0);
+uniform vec4 plum : source_color = vec4(0.052, 0.185, 0.148, 1.0);
+uniform vec4 dusk : source_color = vec4(0.19, 0.62, 0.28, 1.0);
+uniform vec4 mourning_silk : source_color = vec4(0.56, 0.89, 0.43, 1.0);
+uniform vec4 wax : source_color = vec4(0.87, 0.99, 0.69, 1.0);
+uniform vec4 pollen : source_color = vec4(0.92, 0.95, 0.23, 1.0);
 uniform vec4 root_bark : source_color = vec4(0.290, 0.188, 0.197, 1.0);
 
 varying float wither;

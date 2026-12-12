@@ -9,6 +9,7 @@ extends Node
 ## own locomotion and render combat outcomes chosen on the host.
 
 const NetLimits = preload("res://scripts/net_limits.gd")
+const Elements = preload("res://scripts/elements.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
 const Body = preload("res://scripts/warband/warband_body.gd")
 const WarbandState = preload("res://scripts/warband/warband_state.gd")
@@ -601,8 +602,17 @@ func collect_mob_entries(limit_metres: float, bodies_in: Array = [],
 			var held := not keep.is_empty() and keep.has(str((guard as Node).name))
 			if not held or not _near_any_body(at, body_list, release):
 				continue
-		entries.append([str((guard as Node).name), guard.call("snapshot")])
+		entries.append([str((guard as Node).name), _mob_state(guard)])
 	return entries
+
+
+## Fold the four visible counters into the existing interest/delta stream.
+## No extra reliable messages per hit; missed changes heal on the next refresh.
+static func _mob_state(guard: Node) -> Variant:
+	var state: Variant = guard.call("snapshot")
+	if state is Dictionary and guard.has_meta(Elements.MARKS):
+		state["elm"] = guard.get_meta(Elements.MARKS)
+	return state
 
 ## Apply a batch of mob states to the guards with those names. A name this peer
 ## does not own is dropped before it reaches a node: the wire can never invent a
@@ -632,6 +642,7 @@ func apply_mob_states(tick: int, states: Array) -> void:
 			guard.set("replica", true)
 			if guard is Node3D:
 				guard.visible = true
+		Elements.present(guard, int(state.get("elm", 0)))
 		guard.call("apply_snapshot", state, tick)
 
 ## Poses, reliable deaths and interest leaves share the host's tick, but not
@@ -1550,7 +1561,7 @@ func _mob_candidates(points: PackedVector3Array) -> Array:
 		var at: Vector3 = (guard as Node3D).global_position
 		if not _near_points(at, points, MOB_RELEASE_METRES):
 			continue
-		var state: Variant = guard.call("snapshot")
+		var state: Variant = _mob_state(guard)
 		if typeof(state) != TYPE_DICTIONARY:
 			continue
 		var mob_name := str((guard as Node).name)

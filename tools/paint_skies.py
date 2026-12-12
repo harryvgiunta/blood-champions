@@ -17,12 +17,16 @@ EL = (90 - (np.arange(H, dtype='f') + .5) * 180 / H)[:, None]
 # Zenith, lower vault, horizon, aureole, cloud shadow, light, lining,
 # then three receding land pigments and the nadir. All are display colours.
 PLATES = {
-    'hearthstead': (1749, -19, 16, 2.0,
-        '326a89 82b4c1 f3d7a3 ffd38d 85879b fbd8b0 fff2cb b39a90 888890 567572 344d51',
-        # Cloud gestural masses: bearing, elevation, spans, shear.
-        [(26,22,29,7,.14),(40,30,18,10,.20),(53,34,16,7,-.09),(-43,31,37,4,.18),
-         (-67,25,24,7,.13),(115,14,22,4,-.1),(149,21,39,8,-.15),(173,29,19,10,.08),
-         (227,18,31,5,.11),(249,23,17,8,.1),(282,47,39,4,.24)]),
+    'hearthstead': (1749, -123, 43, 1.32,
+        '1254ad 36b3ed ccf5ef ffe6a2 95bddf fffaf0 fffff3 78abc4 51879d 366e79 294759',
+        # A clear window over the southern pass. Towers of cloud over the
+        # trading halls, their wind-sheared bases below the afternoon sun.
+        [(-46,20,26,5,.07),(-49,28,13,11,-.09),(-25,19,10,5,.16),
+         (17,25,24,6,.08),(36,32,16,13,.17),(59,24,24,7,-.19),
+         (86,14,13,5,-.08),(101,19,18,12,.16),(111,32,11,9,.18),
+         (147,15,22,6,.09),(159,23,9,10,-.02),(193,28,18,7,-.1),
+         (203,36,15,12,.02),(228,23,19,6,-.19),(273,14,16,6,.11),
+         (287,24,12,11,-.14),(324,52,20,4,.23)]),
     'briarwood': (6037, 22, 19, 3.0,
         '183b56 527c8a c3bd95 e9ce92 455766 94a9aa e1d8a4 848e89 536f73 34575b 263e44',
         [(-41,38,27,11,-.32),(-22,28,26,7,-.24),(-6,22,12,4,-.27),(50,14,24,3,.12),
@@ -102,6 +106,35 @@ def cloud_paint(image, seed, az, alt, knots, pigments):
     return mix(image,paint,alpha*(.9+.1*smooth(body)))
 
 
+def high_pass(image, seed, hues):
+    """Rifts of blue ice over three ridgelines. Use angular coordinates so
+    there isn't a horizon seam when the player turns across the north road."""
+    bearings = [0, 12, 22, 35, 53, 65, 81, 107, 129, 148, 162, 172, 180, 189, 201, 220, 248, 261, 283, 301, 316, 334, 349]
+    skyline = [14, 25, 18, 23, 7, 14, 9, 20, 11, 22, 14, 21, 11, 12, 20, 9, 17, 9, 24, 15, 27, 11, 18]
+    contour = np.interp(AZ, bearings, skyline, period=360).astype('f')
+    rock = grain(seed, 68, 1, AZ, 0) + .56 * grain(seed+1, 152, 1, AZ, 0)
+    top = contour + 1.38 * rock + .41 * grain(seed+2, 385, 1, AZ, 0)
+    depth = np.maximum(top-EL, 0)
+    # Triangular planes run downhill from each shoulder. Snow gathers on
+    # shallow shelves rather than tracing the edge of the mountain.
+    spur = AZ + .78 * depth + .68 * grain(seed+4, 83, 5)
+    facet = grain(seed+5, 43, 14, spur, EL) + .39 * grain(seed+6, 160, 4, spur, EL)
+    windward = smooth(2.8 * (facet + .18))
+    stone = mix(hues[1], np.array([164,210,222], dtype='f'), windward)
+    snow = smooth((EL - 14.6 - .31 * depth + 2.1 * facet + 1.12 * rock) / 2.7)
+    snow *= smooth(1.6 + 1.7 * facet - .095 * depth)
+    drift = mix(np.array([181,222,247], dtype='f'), np.array([255,248,222], dtype='f'), windward)
+    face = mix(stone, drift, snow)
+    face = mix(face, np.array([185,233,245], dtype='f'), .25 + .70 * smooth(depth/14))
+    image = mix(image, face, smooth((top-EL)*W/360+.5))
+    for layer in range(2):
+        h = 6.8 - layer*3.1 + 3.8 * grain(seed+22+layer, 24, 1, AZ, 0) + rock*.68
+        h += .70 * grain(seed+41+layer, 402, 1, AZ, 0)
+        forest = mix(hues[1+layer], hues[0], smooth((h-EL)/7))
+        image = mix(image, forest, smooth((h-EL)*W/360+.5))
+    return mix(image, hues[3], smooth((-EL-1)/28))
+
+
 def landscape(image, name, seed, hues, az):
     # A distant backbone with a named pass in the forward sector; foothills
     # and close wooded folds have independent watersheds and lower skylines.
@@ -158,7 +191,10 @@ def paint(name):
         disc *= smooth((eclipse-r*.8)*W/360+.5)
     sky = mix(sky,c[6],disc)
     sky = cloud_paint(sky,seed,az,alt,knots,c[4:7])
-    sky = landscape(sky,name,seed,c[7:],az)
+    if name == 'hearthstead':
+        sky = high_pass(sky, seed+100, c[7:])
+    else:
+        sky = landscape(sky,name,seed,c[7:],az)
     # Sub-LSB stochastic rounding keeps broad washes from banding at full scale.
     rng = np.random.Generator(np.random.PCG64(seed+999))
     rgb = np.clip(sky + rng.random((H,W,1),dtype='f'),0,255).astype('uint8')

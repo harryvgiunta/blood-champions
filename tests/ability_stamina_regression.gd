@@ -204,15 +204,15 @@ func discounts() -> void:
 	var price := float(Rules.by_id("splinter_bolt").stamina_cost)
 	near(Stamina.cost(body, price, true), price, "attack discount does not leak into ability price")
 	check(player.take_mod("efficient_abilities").ok, "ability efficiency can be earned")
-	body.stamina = price * 0.9
+	body.stamina = price * 0.95
 	check(body.combat.begin_staff(), "fractional exact discounted spell cost is admitted")
 	near(body.stamina, 0.0, "spell uses its fractional discounted price without rounding")
 	clock(2.0)
-	for i in 4: check(player.take_mod("efficient_abilities").ok, "ability efficiency stacks")
+	for i in 9: check(player.take_mod("efficient_abilities").ok, "ability efficiency stacks")
 	body.stamina = price * 0.5
 	check(body.combat.begin_staff(), "maximum efficiency halves the spell price")
 	near(body.stamina, 0.0, "discounted spell cannot go negative")
-	near(Stamina.cost(body, 14.0), 12.6, "ability discount does not change attack discount")
+	near(Stamina.cost(body, 14.0), 13.3, "ability discount does not change attack discount")
 
 func authority() -> void:
 	equip("staff_fire")

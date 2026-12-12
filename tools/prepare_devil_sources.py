@@ -1,8 +1,8 @@
 """Build the source-based devil GLBs from the licensed CC0 Quaternius sources.
 
-Usage (Blender 5.1, after tools/devil_source_textures.py):
-    blender --background --python-exit-code 1 --python tools/prepare_devil_sources.py -- all
-    blender --background --python-exit-code 1 --python tools/prepare_devil_sources.py -- succubus
+Use `python tools/build_devils.py succubus` for the finished character. This
+Blender stage exports the base; the wrapper then fits the horns, hair and
+fangs to the exported head with `tools/mob_groom.py`.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 from devil_source_pipeline import (  # noqa: E402
-    BASE_UE, HAIR, OUTFIT_DIR, SOURCE_RUNTIME, DEVILS, FPS, WOLF_GLB,
+    BASE_UE, OUTFIT_DIR, SOURCE_RUNTIME, DEVILS, FPS, WOLF_GLB,
     action_fcurves, add_bone, add_constant_pelvis_offset, add_extra_curves,
     add_group_weight, add_head_jaw_markers, add_tail_bones,
     apply_orientation_and_scale, armature_modifier, assign_action, bake_action,
@@ -154,7 +154,6 @@ def build_succubus() -> dict:
 
     outfit = import_piece(OUTFIT_DIR / "Female_Ranger.gltf", rig,
                           ["Female_Ranger_Body", "Female_Ranger_Feet"])
-    hair = import_piece(HAIR / "Hair_Long.gltf", rig, ["Hair_Long"])
     actions = import_ranger_actions()
     print("ACTIONS", sorted(actions)[:12], "idle_range", actions["Idle_Loop"].frame_range)
 
@@ -184,12 +183,11 @@ def build_succubus() -> dict:
                             roughness_value=0.52)
     dark = simple_material("Dark_Succubus", (0.006, 0.004, 0.004), 0.6)
 
-    replace_materials_bulk(base + outfit + hair,
+    replace_materials_bulk(base + outfit,
                            {"MI_Superhero_Female": skin, "MI_Ranger": leather,
                             "MI_Hair_2": hair_mat, "MI_Eyes": eye,
                             "MI_Regular_Female": skin})
-    # The long hair mesh is the only MI_Hair_2 in the hair import; the base
-    # brows also become hair, which is correct.
+    # Retain the base lashes/brows. mob_groom fits the scalp after export.
 
     # Face/jaw marker weights (tiny; the markers inherit Head).
     add_marker_weights(body, rig)
@@ -197,13 +195,8 @@ def build_succubus() -> dict:
     delete_objects([o for o in bpy.data.objects if o.type == "MESH" and o.name.startswith("Icosphere")])
 
     extras = []
-    # Horns.
-    for side, s in (("l", 1), ("r", -1)):
-        pts = [Vector((0.062 * s, -0.060, 1.730)), Vector((0.104 * s, 0.010, 1.865)),
-               Vector((0.138 * s, 0.100, 1.980)), Vector((0.132 * s, 0.200, 2.055)),
-               Vector((0.095 * s, 0.275, 2.090)), Vector((0.060 * s, 0.315, 2.075))]
-        extras.append(make_horn(rig, side, pts,
-                                [0.052, 0.045, 0.034, 0.022, 0.011, 0.0025], horn, "Head", 48))
+    # mob_groom fits the crown and fangs to the exported scalp and lips.
+    # They share the keratin material with the tail and finger claws.
     # Wings.
     for side in ("l", "r"):
         extras.extend(make_wing(rig, side, membrane, skin, spread=True))
@@ -218,16 +211,11 @@ def build_succubus() -> dict:
                 base_p = bone.tail_local.copy()
                 d = (bone.tail_local - bone.head_local).normalized()
                 extras.append(make_claw(rig, bone.name, base_p, d, 0.036, horn, 8))
-    # Fangs.
-    for s in (-1, 1):
-        extras.append(make_fang(rig, Vector((0.024 * s, -0.108, 1.598)),
-                                Vector((0.0, -0.15, -1.0)), 0.022, horn, "Head"))
-    # Tattered loincloth; no metal waistband.
     # Ensure every extra has an armature modifier and is parented.
     for obj in extras:
         if not any(m.type == "ARMATURE" for m in obj.modifiers):
             armature_modifier(obj, rig)
-    joined = join_all(base + outfit + hair + extras, body, rig)
+    joined = join_all(base + outfit + extras, body, rig)
     apply_orientation_and_scale(rig, joined, 1.0)
     # The female base needs a 17 mm lift to match the male-authored clips.
     pelvis_offset = 0.017
@@ -264,10 +252,10 @@ def build_succubus() -> dict:
              ["Idle_Loop", "Walk_Loop", "Run_Loop", "Attack", "Hit", "Death"]]
     meta = make_scene_export(rig, joined, order, DEVILS / "ironwood_succubus.glb",
                              mob, "Succubus", clips, 0.135, 0.095,
-                             ["source female base and ranger leather", "long hair",
+                             ["source female base and ranger leather", "source brows and lashes",
                               "bat wings, tail, keratin horns and claws",
                               "crimson-grey skin with authored pores/veins"],
-                             "CC0 Quaternius female base, female ranger outfit, hair, core animations; original devil modifications")
+                             "CC0 Quaternius female base, female ranger outfit, brow maps, core animations; original devil modifications")
     render_preview(rig, joined, mob)
     return meta
 
@@ -451,65 +439,6 @@ def cut_head(body, z_cut: float = 1.52) -> None:
     body.data.update()
 
 
-def _fur_clump(rig, material, base: Vector, direction: Vector, length: float,
-               bones: list[str], radius: float = 0.012):
-    d = direction.normalized()
-    down = Vector((0, 0, -1))
-    p1 = base + d * length * 0.32 + down * length * 0.10
-    p2 = base + d * length * 0.60 + down * length * 0.42
-    p3 = base + d * length * 0.72 + down * length * 0.88
-    obj, _ = tube("FurClump", [base, p1, p2, p3],
-                  [radius, radius * 0.72, radius * 0.40, radius * 0.06], 3, material)
-    weight_by_segments(obj, rig, bones, power=1.5, max_bones=2)
-    return obj
-
-
-def make_fur_patches(rig, material, seed: int = 31):
-    rng = np.random.default_rng(seed)
-    parts = []
-
-    def region(bone_name: str, t0: float, t1: float, along: int, around: int,
-               radius: float, length: float, bones: list[str]):
-        bone = rig.data.bones.get(bone_name)
-        if bone is None:
-            return
-        axis = (bone.tail_local - bone.head_local).normalized()
-        up = Vector((0, 0, 1)) if abs(axis.z) < 0.85 else Vector((0, 1, 0))
-        n = axis.cross(up).normalized()
-        b2 = axis.cross(n).normalized()
-        for i in range(along):
-            t = t0 + (t1 - t0) * (i + 0.5) / along
-            center = bone.head_local.lerp(bone.tail_local, t)
-            for j in range(around):
-                a = math.tau * (j + 0.5) / around + (i % 2) * 0.12
-                radial = n * math.cos(a) + b2 * math.sin(a)
-                base = center + radial * radius
-                L = length * (0.78 + 0.42 * float(rng.random()))
-                parts.append(_fur_clump(rig, material, base,
-                                        radial * 0.75 + Vector((0, 0, -0.35)),
-                                        L, bones))
-
-    for side in ("l", "r"):
-        region(f"lowerarm_{side}", 0.12, 0.92, 6, 5, 0.052, 0.10,
-               [f"lowerarm_{side}"])
-        region(f"upperarm_{side}", 0.18, 0.86, 4, 5, 0.062, 0.11,
-               [f"upperarm_{side}"])
-        region(f"calf_{side}", 0.10, 0.92, 7, 6, 0.068, 0.13,
-               [f"calf_{side}"])
-        region(f"thigh_{side}", 0.18, 0.82, 4, 5, 0.085, 0.11,
-               [f"thigh_{side}"])
-    # Chest, back and flanks.
-    for z, count in ((1.22, 14), (1.34, 14), (1.44, 12)):
-        for j in range(count):
-            a = math.tau * j / count
-            base = Vector((math.cos(a) * 0.23, math.sin(a) * 0.17 + 0.01, z))
-            L = 0.095 * (0.8 + 0.5 * float(rng.random()))
-            parts.append(_fur_clump(rig, material, base,
-                                    Vector((math.cos(a), math.sin(a), -0.35)), L,
-                                    ["spine_02", "spine_03"]))
-    return parts
-
-
 def make_hoof_boot(rig, side: str, horn, fur):
     foot = rig.data.bones.get(f"foot_{side}")
     calf = rig.data.bones.get(f"calf_{side}")
@@ -541,28 +470,6 @@ def make_hoof_boot(rig, side: str, horn, fur):
             poly.use_smooth = False
         rigid_skin(obj, rig, f"foot_{side}")
         parts.append(obj)
-    # Fur cuff at the boot top.
-    for j in range(10):
-        a = math.tau * j / 10
-        base = Vector((x + math.cos(a) * 0.085, math.sin(a) * 0.075 + 0.02, 0.34))
-        parts.append(_fur_clump(rig, fur, base,
-                                Vector((math.cos(a), math.sin(a), -0.5)),
-                                0.10, [f"calf_{side}"]))
-    return parts
-
-
-def make_fur_collar(rig, material):
-    collar = make_skirt(rig, 1.565, 1.415, 0.125, 0.205, material, "NeckRuff", 36, 0.012)
-    for vg in list(collar.vertex_groups):
-        collar.vertex_groups.remove(vg)
-    weight_by_segments(collar, rig, ["neck_01", "spine_03"], power=1.8)
-    parts = [collar]
-    for j in range(18):
-        a = math.tau * j / 18
-        base = Vector((math.cos(a) * 0.155, math.sin(a) * 0.145 + 0.01, 1.495))
-        parts.append(_fur_clump(rig, material, base,
-                                Vector((math.cos(a), math.sin(a), -0.55)),
-                                0.105, ["neck_01", "Head"]))
     return parts
 
 
@@ -941,7 +848,6 @@ def build_hell_goat() -> dict:
                                 [0.058, 0.052, 0.043, 0.031, 0.017, 0.003], horn, "Head", 48))
     # Compact black neck, no armor, no fur rings.
     extras.append(make_neck_tube(rig, skin))
-    extras.extend(make_fur_patches(rig, fur))
     for side in ("l", "r"):
         extras.extend(make_hoof_boot(rig, side, horn, fur))
     extras.extend(add_hand_claws(rig, horn, 0.042))

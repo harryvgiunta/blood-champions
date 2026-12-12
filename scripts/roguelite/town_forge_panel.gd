@@ -5,7 +5,7 @@ extends Control
 const State = preload("res://scripts/player_state.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Frame = preload("res://scripts/ui/ledger_frame.gd")
-const ROUTE: Texture2D = preload("res://assets/ui/briar_route.svg")
+const ROUTE: Texture2D = preload("res://assets/ui/briar_route.png")
 
 const INK := Ledger.INK
 const MUTED := Ledger.INK_MUTED
@@ -142,10 +142,11 @@ func _portal_rows(meta) -> void:
 		if not off.is_empty():
 			label += "  +  " + str(off.name)
 	var route := TextureRect.new()
-	route.name = "DepartureWoodcut"
+	route.name = "DepartureVision"
 	route.texture = ROUTE
 	route.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	route.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	route.stretch_mode = TextureRect.STRETCH_SCALE
+	route.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	route.custom_minimum_size.y = 112
 	route.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_body.add_child(route)

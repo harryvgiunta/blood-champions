@@ -16,7 +16,7 @@ extends Node
 ## reliable event - `state` (which level and island), `prop` (which chest, shop or
 ## portal exists, with its serial), and `mob` (a spawned hostile, named so the
 ## session's snapshots find it) - plus unreliable `fx` flashes. Their inputs
-## arrive as requests: start, use a prop, choose a draft, or buy a ware.
+## arrive as requests: start, use a prop, choose a draft, buy a ware or train.
 ## No guest ever spawns a wave, rolls a chest or applies a
 ## proc.
 
@@ -37,9 +37,11 @@ const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
 const ProcProjectile = preload("res://scripts/roguelite/proc_projectile.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const ShopStock = preload("res://scripts/roguelite/shop_stock.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const Elements = preload("res://scripts/elements.gd")
 const State = preload("res://scripts/player_state.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const GearRules = preload("res://scripts/equipment_rules.gd")
@@ -79,8 +81,12 @@ const MARKET_LEVEL := 6
 ## The full shop stands at 9 and 19, immediately before each boss.
 const SHOP_LEVEL := BOSS_EVERY - 1
 ## The market carries fewer wares than the full shop; both add `shop_offers`.
-const MARKET_WARES := 2
-const SHOP_WARES := 3
+const MARKET_WARES := 5
+const SHOP_WARES := 6
+## Enough lessons across the four stops to master a starter without a lucky
+## draft. Even a veteran's banked purse cannot buy rank ten on floor six.
+const MARKET_LESSONS := 2
+const SHOP_LESSONS := 3
 const COMPACTS_PER_STOP := 2
 ## The two island gates that stand their whole level on the map at once: the wood
 ## and the caves put every body the level is worth on the ground the frame the
@@ -327,7 +333,8 @@ var biome_id := "wilderness"
 ## The campaign biome remains locked while `biome_id` can visit the Blood Pit.
 var run_biome_id := "wilderness"
 var stage_variation := 0
-## Last committed shape per biome; a reserved door never spends this history.
+## Shapes already visited in this biome's current set of five. Merely
+## preparing a door must never spend one or change the next draw.
 var _variations: Dictionary = {}
 ## The level inside its island, 1..10. The global level is
 ## `stage_index * LEVELS_PER_ISLAND + wave`.
@@ -352,6 +359,7 @@ var total_kills := 0
 var keys_earned := 0
 var draft_offers: Dictionary = {} # serial -> {peer_id: Array[String]}
 var shop_wares: Dictionary = {}   # serial -> {peer_id: Array[Dictionary]}
+var _lessons_used: Dictionary = {}  # player id -> purchases on this floor
 var _focused_detail: Props.ItemDetail
 var _focus_cover := PhysicsRayQueryParameters3D.new()
 ## The contract the current level was fought under: its trial and the chest it
@@ -445,14 +453,13 @@ var _pending_inventory: Dictionary = {} # peer -> latest absolute inventory rece
 ## Standing damage fields: a shot's own aura, a thrown void, a body's shockwave.
 ## One list, ticked at four a second, so a zone costs a dictionary and not a node.
 var _zones: Array = []
-## Open bleeds and burns: one dictionary per wound, ticked at four a second.
-## Each follows the victim rather than leaving a damage zone on the ground.
-var _bleeds: Array = []
+## Shared by all party members; each wound retains its own source for kills.
+var elements := Elements.new()
 var _proc_serial := 0
 var _proc_visuals: Dictionary = {}
 var _proc_received_serial := 0
-## Bodies put down since the last Bonus Chests payout.
-var _chest_kills := 0
+## Whole percentage points toward the next Bonus Chests payout.
+var _chest_progress := 0
 ## The shared clear has its own remainder; personal scraps follow the runner,
 ## not a transient peer number. Two one-gold kills at half rate pay one coin.
 var _gold_remainder: Dictionary = {}
@@ -600,7 +607,7 @@ func _prepare(plan: Dictionary, contract: Dictionary = {}) -> void:
 	add_child(_work)
 	_show_loading()
 	var job := _work
-	await job.prepare(plan.biome, plan.seed, plan.index, plan.variation)
+	await job.prepare(plan.biome, plan.seed, plan.index, plan.variation, plan.level)
 	if job != _work or not is_inside_tree() or world.is_queued_for_deletion():
 		return
 	_built = true
@@ -833,6 +840,7 @@ func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void
 	keys_earned = 0
 	draft_offers.clear()
 	shop_wares.clear()
+	_lessons_used.clear()
 	_chest_paid.clear()
 	active_contract.clear() # The starter promise needs the entering players' equipment.
 	_route_rng.seed = run_seed
@@ -1113,7 +1121,7 @@ func _spawn_shop_level(market: bool = false) -> void:
 	_reveal_gates_if_ready()
 
 
-func _build_stage(prepared: RogueliteStage = null) -> void:
+func _build_stage(prepared: RogueliteStage = null, destination: int = 0) -> void:
 	if stage != null and is_instance_valid(stage):
 		stage.queue_free()
 	if prepared == null:
@@ -1126,9 +1134,15 @@ func _build_stage(prepared: RogueliteStage = null) -> void:
 	else:
 		stage = prepared
 		stage.reparent(world, false)
-	stage_variation = stage_variation if _client else _next_variation(biome_id, stage_index * LEVELS_PER_ISLAND + wave)
-	_variations[biome_id] = stage_variation
+	# On a synchronous replica the old level/wave are still mounted while we
+	# raise the new ground. Use the incoming level, just like a prepared gate.
+	var number := destination if _client else stage_index * LEVELS_PER_ISLAND + wave
+	stage_variation = stage_variation if _client else _next_variation(biome_id, number)
+	var visited: Array = _variations.get_or_add(biome_id, [])
+	if visited.size() == FLOOR_SHAPES: visited.clear()
+	visited.append(stage_variation)
 	if prepared == null:
+		stage.floor_number = number
 		stage.build(biome_id, run_seed, stage_index, stage_variation)
 	# The host moves the whole party onto the lift in this call. A guest's
 	# position snapshot arrives separately: let its camera cull the square
@@ -1143,8 +1157,13 @@ func _build_stage(prepared: RogueliteStage = null) -> void:
 func _next_variation(target: String, target_level: int) -> int:
 	if not _variations.has(target):
 		return 0
-	var step := 1 + posmod(run_seed ^ (target_level * 3571) ^ target.hash(), FLOOR_SHAPES - 1)
-	return (int(_variations[target]) + step) % FLOOR_SHAPES
+	var visited: Array = _variations[target]
+	var choices := range(FLOOR_SHAPES)
+	if visited.size() == FLOOR_SHAPES:
+		choices.erase(visited.back()) # Never repeat across a set boundary.
+	else:
+		for shape in visited: choices.erase(shape)
+	return choices[hash([run_seed, target_level, target]) % choices.size()]
 
 
 ## Bring the whole field onto the island. A body's own world is the campaign's
@@ -1436,10 +1455,20 @@ func _pop_armor(piece: Dictionary, from: Vector3, run) -> void:
 ## they never roll a reward or run its grant hooks a second time on replay.
 func _inventory_event(run) -> Dictionary:
 	return {"t": "inventory", "seed": run_seed, "field": _floor_serial,
-		"peer": run.peer_id, "player_id": run.player_id, "inventory": run.inventory_snapshot()}
+		"peer": run.peer_id, "player_id": run.player_id, "inventory": run.inventory_snapshot(),
+		"lessons_used": _lessons_used.get(run.player_id, 0)}
 
 
-func _publish_inventory(run) -> void:
+func _publish_inventory(run, sale_serial: int = 0) -> void:
+	# Chest rewards, transfers, welds and lessons can all change a live stall.
+	for serial: int in shop_wares:
+		var stock: Dictionary = shop_wares[serial]
+		if not stock.has(run.peer_id):
+			continue
+		if ShopStock.update(run, stock[run.peer_id], level, stage_index + 1) or serial == sale_serial:
+			Props.payload_of(prop_for_serial(serial))["stock"] = stock
+			_broadcast({"t": "stock", "serial": serial, "peer": run.peer_id,
+				"wares": stock[run.peer_id], "field": _floor_serial, "seed": run_seed})
 	_broadcast(_inventory_event(run))
 	_refresh_personal_stock(run.peer_id)
 	state_changed.emit()
@@ -1456,6 +1485,7 @@ func _receive_inventory(event: Dictionary) -> void:
 	_pending_inventory.erase(peer)
 	if int(event.player_id) != run.player_id:
 		return
+	_lessons_used[run.player_id] = int(event.get("lessons_used", 0))
 	if run.restore_inventory(event.inventory):
 		_dress_weapon(run.body, run.player_id, run.weapon_id)
 	_refresh_personal_stock(peer)
@@ -1481,7 +1511,7 @@ func tick(delta: float) -> void:
 		return
 	_tick_bounds(delta)
 	_tick_zones(delta)
-	_tick_bleeds(delta)
+	elements.advance(delta)
 	if _boss_fell and wave_active:
 		_tick_down_check(delta)
 		if run_active:
@@ -2415,6 +2445,7 @@ func _free_mobs() -> void:
 # Unspent enemies leave without a death, kill income, or a corpse. Keep the
 # actual casualties, personal loot and props in place until the next floor.
 func _dismiss_encounter() -> void:
+	elements.clear()
 	if elite_rites != null: elite_rites.clear()
 	_fire_mirror.clear()
 	_fire_live.clear()
@@ -2491,7 +2522,9 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	var killer = _killer_of(enemy)
 	if killer != null and not enemy.has_meta(&"admin_practice") and not spiderling and not (blood and enemy.state == "BURST"):
 		Fortune.try_drop(self, killer, "mob_card_chance", Fortune.hunt_scale(spec), enemy.global_position)
-	var gain := ceili(maxf(1.0, float(reward)) * 2.5)
+	# Regular encounters contribute part of a purchase. Bosses still carry
+	# the large bounty; swarms pay only for actual kills, never self-bursts.
+	var gain := ceili(maxf(1.0, float(reward)) * (2.5 if main_boss else 0.5))
 	if blood:
 		gain = 1 if reward > 0 and enemy.state != "BURST" else 0
 	elif spiderling:
@@ -2504,13 +2537,12 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 			if (enemy as Object).get("max_health") != null else 120.0
 		ProcFx.kill_pop(stage, (enemy as Node3D).global_position,
 			Color(1.0, 0.7, 0.3), clampf(pool / 120.0, 0.8, 3.0))
-	# Bonus Chests pays on a body count, not on the level: a chest every
-	# `extra_chest_kills` kills, dropped where the body fell.
-	var rhythm := int(round(_party_stat("extra_chest_kills")))
-	if rhythm > 0 and gain > 0 and not blood and not spiderling:
-		_chest_kills += 1
-		if _chest_kills >= rhythm:
-			_chest_kills = 0
+	# Count at the rate held on each kill. Equipping another stack cannot
+	# retroactively multiply the progress earned by the party.
+	if gain > 0 and not blood and not spiderling:
+		_chest_progress += roundi(_party_stat("extra_chest_kills") * 100.0)
+		if _chest_progress >= 100:
+			_chest_progress -= 100
 			_spawn_wild_chest((enemy as Node3D).global_position)
 	if _blast_gold >= 0:
 		_blast_casualty = true
@@ -2694,13 +2726,13 @@ func _clear_stage_props() -> void:
 	_users.clear()
 	draft_offers.clear()
 	shop_wares.clear()
+	_lessons_used.clear()
 	_chest_paid.clear()
 	_owed_chests.clear()
 	_level_raised = false
 	# A standing field belongs to the level that opened it: a new island is a new
-	# set of coordinates and a fresh mob list. A bleed has the same lifetime.
+	# set of coordinates and a fresh mob list.
 	_zones.clear()
-	_bleeds.clear()
 	_proc_visuals.clear()
 	_proc_received_serial = 0
 	if is_instance_valid(stage):
@@ -2841,14 +2873,23 @@ func _opens_island(level_number: int) -> bool:
 	return (int(level_number) - 1) % LEVELS_PER_ISLAND == 0
 
 
-## Owned, non-maxed abilities stay in the draft alongside new abilities.
+## Reserve a rank-up if the shuffled hand missed all known abilities. If all
+## three are rank-ups, make space for a new skill while one still fits.
 func _ability_offers(peer_id: int) -> Array[String]:
 	var run = players.get(peer_id)
 	if not is_instance_valid(run):
 		return []
 	var fits := _ability_pool(run)
 	_fisher_yates(fits)
-	return fits.slice(0, 3)
+	var offers := fits.slice(0, 3)
+	if fits.size() > 3:
+		var known: bool = run.ability_level(offers[0]) > 0
+		for index in range(1, fits.size()):
+			if (run.ability_level(fits[index]) > 0) != known:
+				if index >= offers.size():
+					offers[2] = fits[index]
+				break
+	return offers
 
 
 ## Roll once when standing the chest. IDs and full pieces belong to its host
@@ -3063,10 +3104,11 @@ func _clear_level() -> void:
 	var extra_chance := float(_party_stat("chest_chance"))
 	if extra_chance > 0.0 and _rng.randf() < extra_chance:
 		extra_caches += 1
-	# Care Package and Hoarder bury a chest on a rhythm rather than a chance: one
-	# every `extra_chest_islands` islands, which is a promise a player can count.
-	var island_rhythm := int(round(_party_stat("extra_chest_islands")))
-	if island_rhythm > 0 and (stage_index + 1) % island_rhythm == 0:
+	# Pay whole caches first; a combined chance over 100% still improves.
+	var packages := _party_stat("extra_chest_islands")
+	extra_caches += floori(packages)
+	var remainder := packages - floorf(packages)
+	if remainder > 0.0 and _rng.randf() < remainder:
 		extra_caches += 1
 	_stand_chests(boss_level, extra_caches)
 	if not _reveal_gates_if_ready():
@@ -3260,24 +3302,9 @@ func _offers_for(serial: int, peer_id: int) -> Array:
 
 
 func _shop_wares(run, market: bool = false) -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
-	var island := stage_index + 1
-	var base := MARKET_WARES if market else SHOP_WARES
-	var count := base + roundi(run.engine.stat("shop_offers"))
+	var out := ShopStock.deal(run, level, stage_index + 1,
+		MARKET_WARES if market else SHOP_WARES, market)
 	var tags: Array = run.carrier_tags()
-	var ids := Mods.roll_shelf(_rng, Mods.SOURCE_STALL, island, count,
-		run.luck(), run.maxed_mods(), tags)
-	# Ring Of Value keeps one ware at half price, and it is always the first: a
-	# discount a player cannot find on the shelf is not a discount.
-	var discount := float(run.engine.stat("shop_discount"))
-	for index in ids.size():
-		var id := ids[index]
-		var tier := Mods.rarity_of(id)
-		var price := Mods.stall_price(tier, level)
-		if index == 0 and discount > 0.0:
-			price = maxi(1, int(round(float(price) * (1.0 - discount))))
-		out.append({"id": id, "name": Mods.name_of(id), "price": price,
-			"rarity": tier})
 	# Rotate optional compacts without consuming the reward RNG.
 	var compacts := Mods.compact_ids()
 	var stop := floori(float(level - 1) / BOSS_EVERY) * 2 + (0 if market else 1)
@@ -3561,11 +3588,11 @@ func _open_chest(serial: int, actor) -> void:
 		if not has_choice and not _claim_use(serial, peer):
 			_status("That chest has already given you its share.", 2.0)
 			return
-		var pay_base := 24
+		var pay_base := 8
 		if style != "mini":
 			pay_base = 60 if payout == Mods.PAYOUT_HOARD \
-				else 38 + 26 * Mods.tier_rank(tier)
-		_earn_gold(pay_base + 10 * stage_index, run)
+				else 24 + 8 * maxi(0, Mods.STANDARD_TIERS.find(tier))
+		_earn_gold(pay_base + 6 * stage_index, run)
 		var island := stage_index + 1
 		var excluded: Array = []
 		for id in run.engine.stacks:
@@ -3591,13 +3618,13 @@ func _open_chest(serial: int, actor) -> void:
 				# packed by choose_draft, with no bonus roll or automatic equip.
 				pass
 			Mods.PAYOUT_HOARD:
-				var count := maxi(2, 1 + int(round(run.engine.stat("chest_mods"))))
+				var count := 2 + int(run.engine.chance_roll("chest_mods"))
 				roll = Mods.hoard(_rng, count, int(run.luck()), island, excluded,
 					run.carrier_tags())
 				_take_roll(run, peer, roll, excluded)
 				landed = _roll_and_pack_armor(run, prop, excluded, 0, peer)
 			_:
-				var cache_count := 1 + int(round(run.engine.stat("chest_mods")))
+				var cache_count := 1 + int(run.engine.chance_roll("chest_mods"))
 				roll = Mods.roll_shelf(_rng, Mods.SOURCE_CACHE, island,
 					cache_count, int(run.luck()), excluded, run.carrier_tags())
 				_take_roll(run, peer, roll, excluded)
@@ -3885,20 +3912,55 @@ func shop_wares_for(serial: int, peer: int) -> Array:
 	var stock: Dictionary = shop_wares.get(serial, {})
 	var tags: Array = run.carrier_tags()
 	var wares: Array = []
+	var deliveries := roundi(run.engine.stat("shop_offers"))
 	for ware: Dictionary in stock.get(peer, []):
+		# Keep the actual roll when a perk leaves and returns. Dropping and
+		# picking up Special Delivery cannot fish for a different sale.
+		if int(ware.get("delivery", 0)) > deliveries and not ware.get("sold", false):
+			continue
 		var id := str(ware.id)
 		if Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and (ware.get("sold", false) or run.engine.stacks_of(id) < Mods.max_stacks(id)):
 			wares.append(ware)
 	return wares
 
 
+func training_left(peer: int) -> int:
+	var run = players.get(peer)
+	if not shop_level or not is_instance_valid(run):
+		return 0
+	var limit := MARKET_LESSONS if market_level else SHOP_LESSONS
+	return maxi(0, limit - int(_lessons_used.get(run.player_id, 0)))
+
+
+func training_wares_for(peer: int) -> Array[Dictionary]:
+	var run = players.get(peer)
+	if not shop_level or not is_instance_valid(run):
+		return []
+	return ShopStock.training(run, level)
+
+
 ## Bind what the player actually read, including the body inside the soul's ring.
 ## The host compares the quote; it never accepts a client price or recipient.
 func shop_quote(ware: Dictionary, peer: int) -> Dictionary:
 	var run = players.get(peer)
-	return {"id": str(ware.get("id", "")), "price": int(ware.get("price", -1)),
+	var quote := {"id": str(ware.get("id", "")), "price": int(ware.get("price", -1)),
 		"player_id": int(run.player_id) if is_instance_valid(run) else -1,
 		"seed": run_seed, "field": _floor_serial}
+	if ware.has("rank"):
+		quote["kind"] = ware.kind
+		quote["rank"] = ware.rank
+		quote["lessons"] = training_left(peer)
+	return quote
+
+
+func _stall_refusal(prop: Node3D, run, peer_id: int) -> Dictionary:
+	if Props.prop_kind(prop) != "shop":
+		return {"ok": false, "message": "That stall is gone."}
+	if not is_instance_valid(run) or not is_instance_valid(run.body) or world.controller.body_for_peer(peer_id) != run.body:
+		return {"ok": false, "message": "Only the soul seated in this body can buy for it."}
+	if not run.body.alive or run.body.downed or run.body.global_position.distance_to(prop.global_position) > INTERACT_REACH + 0.5:
+		return {"ok": false, "message": "Stand at the stall in your own living body."}
+	return {}
 
 
 func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary:
@@ -3906,7 +3968,7 @@ func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary
 		send_request({"t": "buy", "serial": serial, "index": index, "quote": quote})
 		return {"ok": true, "message": "Sent to the host."}
 	var prop := prop_for_serial(serial)
-	if not run_active or Props.prop_kind(prop) != "shop":
+	if not run_active:
 		return {"ok": false, "message": "That stall is gone."}
 	var wares := shop_wares_for(serial, peer_id)
 	if index < 0 or index >= wares.size():
@@ -3917,28 +3979,57 @@ func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary
 	if bool(ware.get("sold", false)):
 		return {"ok": false, "message": "That one is already sold."}
 	var run = players.get(peer_id)
-	if not is_instance_valid(run) or not is_instance_valid(run.body) or world.controller.body_for_peer(peer_id) != run.body:
-		return {"ok": false, "message": "Only the soul seated in this body can buy for it."}
-	if not run.body.alive or run.body.downed or run.body.global_position.distance_to(prop.global_position) > INTERACT_REACH + 0.5:
-		return {"ok": false, "message": "Stand at the stall in your own living body."}
-	var price := int(ware.get("price", -1))
+	var refusal := _stall_refusal(prop, run, peer_id)
+	if not refusal.is_empty():
+		return refusal
+	var result := _purchase(run, ware)
+	if result.ok:
+		ware["sold"] = true
+		ware["buyer"] = _peer_name(peer_id)
+		_publish_inventory(run, serial)
+	return result
+
+
+func train(serial: int, peer_id: int, quote: Dictionary) -> Dictionary:
+	if _client:
+		send_request({"t": "train", "serial": serial, "quote": quote})
+		return {"ok": true, "message": "Sent to the host."}
+	if not run_active or not shop_wares.get(serial, {}).has(peer_id) or training_left(peer_id) <= 0:
+		return {"ok": false, "message": "No lessons left here."}
+	var prop := prop_for_serial(serial)
+	var run = players[peer_id]
+	var refusal := _stall_refusal(prop, run, peer_id)
+	if not refusal.is_empty():
+		return refusal
+	# Match an entire fresh host quote, including effective rank, remaining
+	# lessons, and buyer. Replaying a lesson after dropping a rank also fails.
+	for ware in training_wares_for(peer_id):
+		if ware.id != quote.get("id") or quote != shop_quote(ware, peer_id):
+			continue
+		var result := _purchase(run, ware)
+		if result.ok:
+			_lessons_used[run.player_id] = int(_lessons_used.get(run.player_id, 0)) + 1
+			_publish_inventory(run)
+		return result
+	return {"ok": false, "message": "That lesson has changed. Check the current rank and price."}
+
+
+func _purchase(run, ware: Dictionary) -> Dictionary:
+	var price := int(ware.price)
 	if price <= 0 or world.warband == null or world.warband.lent:
 		return {"ok": false, "message": "The stall cannot take payment."}
-	if gold() < price:
-		return {"ok": false, "message": "The stall wants %d gold; the purse holds %d." % [
-			price, gold()]}
-	var result: Dictionary = run.take_mod(str(ware.get("id", "")))
-	if not bool(result.get("ok", false)):
-		return result
-	_spend_gold(price)
-	var buyer := _peer_name(peer_id)
-	ware["sold"] = true
-	ware["buyer"] = buyer
-	var stock: Dictionary = shop_wares[serial]
-	Props.payload_of(prop)["stock"] = stock
-	_broadcast({"t": "stock", "serial": serial, "peer": peer_id, "wares": stock[peer_id],
-		"field": _floor_serial, "seed": run_seed})
-	_publish_inventory(run)
+	var balance := int(world.warband.gold())
+	if balance < price:
+		return {"ok": false, "message": "The stall wants %d gold; the purse holds %d." % [price, balance]}
+	var result: Dictionary
+	if ware.get("kind") == "ability":
+		if not run.gain_ability(ware.id):
+			return {"ok": false, "message": "That skill cannot be raised."}
+		result = {"ok": true, "message": "%s  ·  Rank %d" % [ware.name, run.ability_level(ware.id)]}
+	else:
+		result = run.take_mod(ware.id)
+	if result.ok:
+		_spend_gold(price)
 	return result
 
 
@@ -4141,7 +4232,7 @@ func _close_run() -> void:
 	_saved.clear()
 	_restore_town_seats()
 	_pending_inventory.clear()
-	_chest_kills = 0
+	_chest_progress = 0
 	_gold_remainder.clear()
 	var hud = world.get("roguelite_hud") if world != null else null
 	if hud != null and hud.has_method("close_all"):
@@ -4196,13 +4287,14 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 		else:
 			angle = _rng.randf_range(-spread, spread) * 0.5
 		var shot_direction := direction.rotated(Vector3.UP, angle)
-		# The first arrow carries the full number; the split fan's extras carry
-		# 85% and Split Fletching's carry 25%.
+		# Scatter adds the last pair within the split budget, before fletching.
 		var factor := 1.0
-		if index >= 1 and index < split_end:
-			factor = 0.85
-		elif index >= split_end and index < arrow_split_end:
+		if index >= split_end and index < arrow_split_end:
 			factor = 0.25
+		elif plan.scatter and index >= split_end - 2:
+			factor = 0.4
+		elif index > 0:
+			factor = 0.5
 		var damage := (base * damage_scale + flat) * factor * float(rig.last_arrow_damage_scale)
 		var arrow := ArrowScript.new()
 		arrow.source_id = int(actor.slot)
@@ -4357,6 +4449,8 @@ func execute_effect(run, effect: Dictionary) -> void:
 				_spend_gold(int(-amount), true)
 			else:
 				amount = _earn_gold(amount, run, GoldReceipt.CONTACT)
+			if amount == 0:
+				return
 			ProcFx.gold_glints(world, at, _proc_colour(effect, ProcFx.GOLD),
 				clampf(absf(amount) * 0.2, 0.3, 3.0))
 			_broadcast_fx("gold", at, [], effect, {"power": amount})
@@ -4385,8 +4479,15 @@ func execute_effect(run, effect: Dictionary) -> void:
 			var wound_at := _point_of(effect, at)
 			ProcFx.wound_sear(world, wound_at, _proc_colour(effect, ProcFx.BLOOD))
 			_broadcast_fx("wound", wound_at, [], effect)
+		"affliction":
+			elements.apply(effect.target, effect.element, effect.damage, run.body.slot, run)
 		"bleed":
-			_open_bleed(run, effect)
+			# Bloodletting and its kin add a stronger, three-second wound.
+			if is_instance_valid(effect.target) and effect.target.alive:
+				elements.apply(effect.target, Elements.PHYSICAL, effect.damage, run.body.slot, run, effect.damage, effect.seconds)
+				var wound_at: Vector3 = effect.target.global_position
+				ProcFx.bleed_drip(stage, wound_at, effect.seconds, _proc_colour(effect, ProcFx.BLOOD))
+				_broadcast_fx("bleed", wound_at, [], effect, {"seconds": effect.seconds})
 		"whirlwind":
 			_blast(run, effect, "whirlwind")
 
@@ -4456,10 +4557,11 @@ func _blast(run, effect: Dictionary, visual: String) -> void:
 		if (mob as Node3D).global_position.distance_to(at) > radius:
 			continue
 		if mob.has_method("take_damage"):
-			mob.take_damage(damage, source, false)
+			var amount := damage * Elements.exposure(mob, Elements.PHYSICAL)
+			mob.take_damage(amount, source, false)
 			hit = true
 			if _flag(mob, "alive", true) == false:
-				run.proc_hit(mob, true, damage)
+				run.proc_hit(mob, true, amount)
 	if not hit:
 		return
 	var colour := _proc_colour(effect, ProcFx.SPARK)
@@ -4489,7 +4591,7 @@ func _blast(run, effect: Dictionary, visual: String) -> void:
 ## the light a player sees is the volume they are standing in.
 func _open_zone(run, effect: Dictionary) -> void:
 	var duration: float = maxf(0.1, float(effect.get("duration", 3.0)))
-	var per_tick: float = float(effect.get("damage", 0.0)) * 0.25
+	var per_tick: float = float(effect.get("damage", 0.0)) * 0.25 * (1.0 + run.engine.stat("dot_damage_mult"))
 	if per_tick <= 0.0:
 		return
 	var at: Vector3 = effect.get("position", run.body.global_position if run.body != null else Vector3.ZERO)
@@ -4529,63 +4631,14 @@ func _tick_zones(delta: float) -> void:
 				if (mob as Node3D).global_position.distance_to(at) > radius:
 					continue
 				if mob.has_method("take_damage"):
-					mob.take_damage(amount, source, false)
+					var tick := amount * Elements.exposure(mob, Elements.NATURE)
+					mob.take_damage(tick, source, false)
 					if run != null and _flag(mob, "alive", true) == false:
-						run.proc_hit(mob, true, amount)
+						run.proc_hit(mob, true, tick)
 		zone["left"] = left
 		zone["clock"] = clock
 		keep.append(zone)
 	_zones = keep
-
-
-## A landed hit opens a timed bleed. Its damage is already priced by the
-## proc engine; ticks use only the secondary damage funnel and cannot proc again.
-func _open_bleed(run, effect: Dictionary) -> void:
-	var target = effect.get("target")
-	if target == null or not is_instance_valid(target) or not target.has_method("take_damage"):
-		return
-	var total := maxf(0.0, float(effect.get("damage", 0.0)))
-	var seconds := maxf(0.1, float(effect.get("seconds", 3.0)))
-	if total <= 0.0:
-		return
-	var ticks := maxf(1.0, seconds / 0.25)
-	_bleeds.append({
-		"target": target, "per_tick": total / ticks, "left": seconds,
-		"clock": 0.0, "source": int(run.body.slot) if run.body != null else -1,
-		"run": run,
-	})
-	var at: Vector3 = (target as Node3D).global_position
-	ProcFx.bleed_drip(stage, at, seconds, _proc_colour(effect, ProcFx.BLOOD))
-	_broadcast_fx("bleed", at, [], effect, {"seconds": seconds})
-
-
-func _tick_bleeds(delta: float) -> void:
-	if _bleeds.is_empty():
-		return
-	var keep: Array = []
-	for entry in _bleeds:
-		var target = entry.get("target")
-		if target == null or not is_instance_valid(target) \
-				or not _flag(target, "alive", true):
-			continue
-		var remaining := float(entry.get("left", 0.0))
-		var left := maxf(0.0, remaining - delta)
-		var clock := float(entry.get("clock", 0.0)) + minf(delta, remaining)
-		while clock + 0.000001 >= 0.25:
-			clock = maxf(0.0, clock - 0.25)
-			var amount := float(entry.get("per_tick", 0.0))
-			var run = entry.get("run")
-			target.take_damage(amount, int(entry.get("source", -1)), false)
-			if not _flag(target, "alive", true):
-				if is_instance_valid(run):
-					run.proc_hit(target, true, amount)
-				left = 0.0
-				break
-		if left > 0.0:
-			entry["left"] = left
-			entry["clock"] = clock
-			keep.append(entry)
-	_bleeds = keep
 
 
 ## Rare Treasure deals separately: one player's bow cannot set the other
@@ -4613,25 +4666,25 @@ func _drop_card(_run, effect: Dictionary) -> void:
 	_broadcast_prop(card, "chest", card_payload)
 
 
-## Level Up: two carried rows gain a stack, chosen from what the body holds and
-## has not finished. It is the pool's only row that writes to other rows.
+## A free rank can never silently increase an obligation or level itself.
 func _level_up(run, effect: Dictionary) -> void:
-	var picks := maxi(1, int(effect.get("count", 2)))
 	var rows: Array[String] = []
 	var tags: Array = run.carrier_tags()
 	for id in run.engine.stacks:
+		if id == "level_up" or Mods.rarity_of(id) == Mods.RARITY_GREED:
+			continue
 		if run.engine.stacks_of(id) < Mods.max_stacks(id) and Mods.row_fits_carrier(id, tags):
 			rows.append(str(id))
-	var raised := 0
-	while raised < picks and not rows.is_empty():
-		var index := _rng.randi_range(0, rows.size() - 1)
-		var id := rows[index]
-		rows.remove_at(index)
-		if run.take_mod(id).ok:
-			raised += 1
-	if raised > 0:
+	var skills: Array[String] = run.trainable_abilities()
+	if rows.is_empty() and skills.is_empty():
+		return
+	var index := _rng.randi_range(0, rows.size() + skills.size() - 1)
+	var skill := index >= rows.size()
+	var id := skills[index - rows.size()] if skill else rows[index]
+	var raised: bool = run.gain_ability(id) if skill else run.take_mod(id).ok
+	if raised:
 		_publish_inventory(run)
-		_status("LEVEL UP  ·  %d upgrade%s stronger" % [raised, "" if raised == 1 else "s"], 4.0)
+		_status("LEVEL UP  ·  %s" % (AbilityRules.by_id(id).name if skill else Mods.name_of(id)), 4.0)
 		# The row that raises other rows gets the tallest read in the file: a
 		# column of gold out of the body, so the whole party sees who grew.
 		var at := _body_point(run) - Vector3.UP * 1.1
@@ -4771,9 +4824,10 @@ func _spawn_chain(run, effect: Dictionary) -> void:
 		if found.has_method("take_damage"):
 			if run.body != null and found.has_method("note_attacker"):
 				found.note_attacker(run.body)
-			found.take_damage(damage, int(run.body.slot) if run.body != null else -1, false)
+			var amount := damage * Elements.exposure(found, Elements.ICE)
+			found.take_damage(amount, int(run.body.slot) if run.body != null else -1, false)
 			if _flag(found, "alive", true) == false:
-				run.proc_hit(found, true, damage)
+				run.proc_hit(found, true, amount)
 		cursor = point
 	if points.is_empty():
 		return
@@ -4978,11 +5032,13 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 			var index := int(request.get("index", -1))
 			var answer := choose_draft(peer_id, serial, index, str(request.get("id", "")))
 			_reply_to_draft(peer_id, serial, answer)
-		"buy":
+		"buy", "train":
 			var quote: Variant = request.get("quote")
 			if not quote is Dictionary:
 				return
-			var answer := buy(int(request.get("serial", 0)), int(request.get("index", -1)), peer_id, quote)
+			var serial := int(request.get("serial", 0))
+			var answer := train(serial, peer_id, quote) if request.t == "train" else \
+				buy(serial, int(request.get("index", -1)), peer_id, quote)
 			if not bool(answer.ok):
 				var session = _session()
 				if session != null:
@@ -5219,7 +5275,7 @@ func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 		if not was_running:
 			run_started.emit()
 		stage_variation = int(event.get("variation", 0))
-		_build_stage(prepared)
+		_build_stage(prepared, new_level)
 		_spawn_runners()
 	for kit: Dictionary in event.get("kits", []):
 		_receive_inventory(kit)

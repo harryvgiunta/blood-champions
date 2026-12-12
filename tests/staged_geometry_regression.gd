@@ -190,6 +190,14 @@ func _snapshot(stage: RogueliteStage, biome: String, index: int, label: String) 
 		stage.play_radius(), stage.crowd_box(4.0), stage._rng.state]
 	if biome == "arena":
 		_check(stage.has_node("Props/PaintedAmphitheatre") and stage.has_node("PitPillars"), label + ": missing pit")
+		var space := stage.get_world_3d().direct_space_state
+		# Sample between the old box chords as well as through them. The
+		# physical stop has to be in front of the last visible strip of floor.
+		for i in 192:
+			var dir := Vector3.RIGHT.rotated(Vector3.UP, TAU * i / 192.0)
+			var edge := stage.to_global(dir * (stage.radius + stage.OUTER_DEPTH) + Vector3.UP * 2.0)
+			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(edge - dir * 1.7, edge, 1))
+			_check(not hit.is_empty(), label + ": hole at the end of the pit band " + str(i))
 	else:
 		_check(stage.arena_layout != null and stage.arena_layout.model != null, label + ": missing authored arena")
 		if stage.arena_layout != null:

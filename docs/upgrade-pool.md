@@ -2,9 +2,13 @@
 
 The shipping catalog (`scripts/roguelite/mod_catalog.gd`) spans six grades. Ordinary rewards and shops draw only from implemented rows that fit the recipient's equipment. Opt-in Greed compacts expose both the benefit and the price. The original design and balance history follow these current rules.
 
-**Crescent Wave (Crescent Strike)** activates on a landed melee hit with a fixed **10%** chance, including critical hits. While active, committed swings launch its existing piercing crescents for **5 seconds per owned stack** (5/10/15/20 seconds). Successful activation rolls refresh that duration rather than add time. Each crescent keeps 45% weapon damage plus 15 percentage points per extra stack. Misses and secondary proc hits cannot activate or refresh it; expiry, losing the item, ending the run or equipping an incompatible weapon clears the effect.
+**Ten ranks.** Every live upgrade and combat skill stacks to 10, except for one-time signed compacts. When both are available, an Ability chest includes a rank-up and a new skill. The stall's Training page sells targeted ranks of compatible skills and held items. The final skill rank counts as two power steps. For current prices and progression, see [the run](run.md#one-currency-and-it-is-gold).
 
-**Lucky Charm** is a Common damage mod for every armed weapon class, capped at 10 stacks. Each copy adds **5 percentage points of critical hit chance** alongside other crit bonuses, under the shared 85% cap. It appears in Common Critical chest offers and ordinary shops; each loose copy can be dropped. Critical Sharpshooter remains a separate, unchanged +12-point item.
+Physical limits still apply: three bonus cleave targets or bounces, two bonus pierces or split shafts from skill upgrades, three Arc Split arrows and five extra air jumps. Those upgrades also raise power, speed or movement with every rank. Large chests stop at two extra choices but keep improving gold income.
+
+**Crescent Wave (Crescent Strike)** activates on a landed melee hit with a fixed **10%** chance, including critical hits. While active, committed swings launch its existing piercing crescents for **5 seconds per owned stack** (up to 50 seconds). Successful activation rolls refresh that duration rather than add time. Each crescent keeps 45% weapon damage plus 15 percentage points per extra stack. Misses and secondary proc hits cannot activate or refresh it; expiry, losing the item, ending the run or equipping an incompatible weapon clears the effect.
+
+**Lucky Charm** is a Common damage mod for every armed weapon class, capped at 10 stacks. Each copy adds **5 percentage points of critical hit chance** alongside other crit bonuses, under the shared 85% cap. It appears in Common Critical chest offers and ordinary shops; each loose copy can be dropped. Critical Sharpshooter gives 4 percentage points of crit chance and +0.05 critical damage multiplier per rank.
 
 **Spell Cast** is a Common Speed upgrade for staffs, capped at 10 stacks. Each copy adds **7% casting speed** with no diminishing returns: two copies give +14%, ten give +70%. The bonus multiplies the current attack rate, shortening spell wind-up and recovery, including layered spells and bonus attacks. Spell damage and projectile travel speed are unchanged. It appears in Speed and Weapons rewards and ordinary shops, lives under Upgrades, and each loose copy can be dropped.
 
@@ -12,8 +16,8 @@ The shipping catalog (`scripts/roguelite/mod_catalog.gd`) spans six grades. Ordi
 
 | Card | Grade / stack cap | What one stack buys |
 | --- | --- | --- |
-| Heal on Kill | Common / 8 | Restores 2 HP for each enemy kill credited to you. |
-| Heal on Hit | Common / 8 | Restores 1 HP for each damaging hit, with no cooldown. |
+| Heal on Kill | Common / 10 | Restores 2 HP for each enemy kill credited to you. |
+| Heal on Hit | Common / 10 | Restores 1 HP for each damaging hit, with no cooldown. |
 
 Both work with every weapon class, appear in Health rewards and ordinary shops,
 and live under Upgrades. Healing stacks linearly and cannot exceed maximum HP.
@@ -26,13 +30,13 @@ their gib bonus and one-second cooldown do not apply to the new items.
 | Card | Grade / stack cap | What one stack buys |
 | --- | --- | --- |
 | Stamina on Kill | Common / 10 | Restores 2 stamina for each enemy kill credited to you. |
-| Efficient Attacks | Common / 5 | Weapon attacks use 10% less stamina. |
-| Efficient Abilities | Common / 5 | Spells and triggered abilities use 10% less stamina. |
+| Efficient Attacks | Common / 10 | Weapon attacks use 5% less stamina. |
+| Efficient Abilities | Common / 10 | Spells and triggered abilities use 5% less stamina. |
 
 All three work with every weapon class, appear in **Stamina** rewards and ordinary
 shops, and live under Upgrades. Copies stack linearly: Stamina on Kill restores
 **2 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 18 / 20** stamina at ranks 1–10. Each cost
-reduction allows five stacks and caps at **50%**. Spell costs use Efficient
+reduction allows ten stacks and caps at **50%**. Spell costs use Efficient
 Abilities, not Efficient Attacks.
 Stamina on Kill pays only the credited killer, once per enemy, including kills
 from secondary effects. It cannot overfill maximum stamina or pay while dead or
@@ -42,16 +46,16 @@ downed. Loose copies can be dropped; their bonuses last only for the run.
 
 | Card | Grade / stack cap | What one stack buys |
 | --- | --- | --- |
-| Double Jump | Common / 5 | Adds one air jump per stack on top of the one every fighter starts with. Each fresh **Space** press uses the current WASD direction, or goes straight up with no direction held. Landing restores all jumps. |
-| Damage Slide | Common / 5 | Sprint into a crouch: 12 damage to each hostile the grounded slide actually contacts, once per slide. |
-| Lucky Single | Common / 5 | 8% chance of one full normal attack at 5× current normal speed on an eligible direct hit. |
-| Lucky Pair | Uncommon / 5 | 5.5% chance of two full normal attacks at 5× current normal speed. |
-| Lucky Triple | Rare / 5 | 3.5% chance of three full normal attacks at 5× current normal speed. |
+| Double Jump | Common / 10 | +1 air jump (up to five extra) and +2% movement speed. Jump with WASD to redirect. Landing restores all jumps. |
+| Damage Slide | Common / 10 | 12 damage per enemy contacted, once per slide. |
+| Lucky Single | Common / 10 | 3% chance of one full normal attack at 5× current normal speed on an eligible direct hit. |
+| Lucky Pair | Uncommon / 10 | 1.8% chance of two full normal attacks at 5× current normal speed. |
+| Lucky Triple | Rare / 10 | 1.2% chance of three full normal attacks at 5× current normal speed. |
 | Salvager's Luck | Uncommon / 10 | 5% chance of a personal card when you break a field relic. |
 | Hunter's Luck | Rare / 10 | 1% chance on a kill; 5% on a Hell Goat, Hell Beast, Gargoyle, Matriarch, elite or boss. |
-| Rich Ground | Rare / 5 | Two more safely spaced relics on future combat floors, room permitting. The party uses its strongest stack. Does not add wells or change their flat 25% floor chance. |
+| Rich Ground | Rare / 10 | One more safely spaced relic on future combat floors, room permitting. The party uses its strongest stack. Does not add wells or change their flat 25% floor chance. |
 
-Lucky attacks roll highest tier first on direct contacts against surviving hostiles. The first successful tier queues one, two or three attacks; crit and weapon proc coefficient do not change these chances. Each bonus performs its full normal animation and recovery, deals full normal damage, and rolls normal abilities and on-hit effects. Collect your fortune card with **G**. It grants one legal upgrade for your current kit; it does not pay chest gold or hold a gate closed. Uncommon and Rare are available on the first island. Collector's Bounty moved to Uncommon; its ID, effect and existing stacks are unchanged.
+Lucky attacks roll highest tier first on direct contacts against surviving hostiles. The first successful tier queues one, two or three attacks; crit and weapon proc coefficient do not change these chances. Each bonus performs its full normal animation and recovery, deals full normal damage, and rolls normal abilities and on-hit effects. Collect your fortune card with **G**. It grants one legal upgrade for your current kit; it does not pay chest gold or hold a gate closed. Uncommon and Rare are available on the first island. Collector's Bounty grants +15% earned gold per rank. Markets offer it alongside Special Delivery, which adds a half-price item per rank, favoring upgrades you already carry.
 
 ### Extra attacks
 
@@ -92,6 +96,8 @@ Markets and shops rotate two compacts per stop, through all ten in five stops. S
 Weapon rate is attacks per second, not duration. Taking both rate compacts leaves 0.75× damage and 0.75× rate; faster attacks give more proc rolls over the same interval. Personal earnings use the earner's rate; unowned or shared payouts use the human party's mean. Fractional gold carries across receipts for the run. The tithe cannot overdraw the purse.
 
 ## Source and original design
+
+The following tables preserve the original design and historical tuning, **not the current stack limits, odds or prices**. The live rules above and in [the run](run.md) supersede them.
 
 The job was three parts: lift every upgrade off
 [crabchampions.wiki.gg](https://crabchampions.wiki.gg), store it so it can be
@@ -315,50 +321,19 @@ and the remaining 134 are siblings of a row that did cross** — their fifth cla
 their fourth storm, their third crystal perk. 115 + 46 + 134 = 295, and the
 120-row pool is those 115 plus 5 house rows.
 
-### The mark system
+### Elemental damage and status effects
 
-Five elemental stacks do not cross as elements. Our damage has no spell schools,
-and a Watcher's arrow is not lightning until somebody decides it is. They cross as
-**marks** — the same machinery, a stack count on a body applied by a hit and
-decaying, wearing the vocabulary the setting already uses: blood, ember, rime,
-the Watchers' charge, and the demons' hex.
+[Elemental hits](run.md#elemental-hits) lists the damage, duration, stack limits and control effects. Physical, Nature, Fire and Ice are live together: Bleed, Poison, Burn and Cold do not cancel one another. Each attack hit uses its own element; oils can add another status. Chest and inventory descriptions quote the result at the rank offered or held.
 
-This is the one new subsystem in the document. It is one component, one ledger,
-five kinds, and every mark row in the pool below writes to it.
+The older Storm and Hex proposals further down are not active effects. The following live rewards are all **Damage** cards, with ten ranks each:
 
-| Mark | Mirrors | Applies | Effect per stack | Decay |
-| --- | --- | --- | --- | --- |
-| **Bleed** | arcane (their DoT) | any landed blow | 0.20 damage a second | 10% of stacks a second |
-| **Burn** | fire | any landed blow | 0.35 damage a second | none: the whole stack dies after 4 s |
-| **Chill** | ice | any landed blow | -0.4% move and attack rate, floored at -40% | 8% a second |
-| **Storm** | lightning | any landed blow | at 25 stacks, arcs 8 damage a second to one other body within 6 m; at 60, two bodies for 12 | 12% a second |
-| **Hex** | poison | any landed blow | +0.5% damage taken from every source | 6% a second |
-
-Four rules make the web behave like theirs:
-
-- **Cap 150 stacks** a mark, fixed. Their poison caps at 250 and their arcane is
-  unbounded, but they scale on thousand-point health pools; 150 is the same
-  pressure on our 100-point pool and 22-to-130-point bodies. Their `Toxic` raises
-  the poison cap and is deliberately not taken: a cap that moves is a number the
-  player has to read off the HUD, and marks are already the busiest read in the
-  game.
-- **Annihilation.** One stack of Burn eats one of Chill and the reverse, exactly
-  as fire and ice cancel in their game. A burn-and-chill build is not a thing.
-  That is the point.
-- **Hex amplifies marks as well as blows**, so a hex build is a multiplier on
-  anything else somebody built. Their poison does the same for their elements.
-- **Ticked at 4 Hz, one ledger for the island.** `mob_health_bars.gd` draws every
-  wounded body with one `Control` and one `_draw()`; the marks follow that
-  precedent — one node on the director, keyed by body instance id, ticking four
-  times a second. Twelve mobs with five marks each is sixty numbers, and sixty
-  numbers is one loop, not sixty nodes.
-
-Nothing applies marks for free. A body with no mark rows carries none, and the
-only sources are the 5 mark shots, the 3 mark claws and one legendary perk
-(`conducting_bodies`, which marks on death). The two mark modifiers —
-`mark_expert`, which scales with how many kinds a body carries, and `fire_ring`,
-which trades one kind away — change what a mark does, never whether one exists.
-That keeps a fresh level the same fight it is today.
+| Reward | Tier | Per rank |
+| --- | --- | --- |
+| Lingering Pain | Common | +15% damage over time, including damaging fields and delayed wounds |
+| Honed Steel | Common | +10% physical damage |
+| Venom Oil, Cinder Oil, Rime Oil | Common | +10% Nature, Fire or Ice damage and +10% chance for hits to add the corresponding status |
+| Sanguine Shot, Flaying Edge | Common, Epic | +10% chance for a bow hit or melee hit respectively to add another Bleed |
+| Elemental Expert | Epic | +4% hit damage per distinct active status on the victim |
 
 ## Rarity, and what it now buys
 
@@ -477,29 +452,18 @@ regression asserts each:
 | a weld never carries a legendary or greed, at any luck | `_check_ladder` |
 | a boss's hoard always contains one legendary | `_check_ladder` |
 
-Two rows move the offer count instead, which is what their `Big Chests` and
-`Coral Amulet` do: `big_chests` adds a chest card, `coral_amulet` adds a mod to
-the hoard's payout, `special_delivery` adds a stall ware and `hoarder` takes a
-chest card away.
-
 ### What a tier costs
 
-| Tier | Shop price at level 9 | Note |
-| --- | ---: | --- |
-| common | 67 gold | `22 + 5 x level` |
-| epic | 102 gold | +35 |
-| legendary | 137 gold | +70 |
-| greed | 112 gold | +45 |
+| Tier | Shop price at level 9 | Surcharge on 88 + 4 × level |
+| --- | ---: | ---: |
+| Common | 124 gold | 0 |
+| Uncommon | 140 gold | 16 |
+| Rare | 156 gold | 32 |
+| Epic | 178 gold | 54 |
+| Legendary | 224 gold | 100 |
+| Greed | 200 gold | 76 |
 
-This is live: `Mods.stall_price` is `22 + 5 x level` plus the tier's surcharge,
-and the regression pins the common and the legendary at level 9. The stall used
-to ask 82 for a common and 100 for anything else. Commons get cheaper, so a body
-can actually afford two; legendary stays a decision. `ring_of_value` halves the
-first ware on the shelf, which is where a player will look for it.
-
-A level's gold is the clear award (`12 + 6 x island + 2 x wave`), the kills, and
-the chest's own `38 + 10 x island` - the 14 in an earlier draft of this document
-was the first level's clear alone.
+Training adds 12 gold per rank already held beyond the first. Skills use common pricing. Ring of Value takes 4% off per stack (up to 40%) after Special Delivery halves a price. Greed prices are fixed. Each lesson buys one rank; two lessons per market and three per full shop are available to each player.
 
 ### Why the tiers still do not mean "power"
 
@@ -570,9 +534,7 @@ they sit in Ability.
 | **Fast Shot** | `fast_shot` | 4 | A flat trajectory: +25% arrow speed and a quarter less drop over distance. | `projectile_speed_mult +0.25, drop_mult -0.25` | Fast Shot (C) |
 | **Berserk Rate** | `rapid_fire` | 10 | PINNED ROW. +18% ranged fire rate and melee attack speed per stack. | `attack_mult +0.18` | Rapid Fire (C) |
 | **Heavy Caliber** | `heavy_caliber` | 6 | PINNED ROW. +35% weapon damage and +40% knockback, but -10% fire rate. | `damage_mult +0.35, knockback_mult +0.40, attack_mult -0.10` | High Caliber (C) |
-| **Sanguine Shot** | `bleed_shot` | 5 | The point opens a vein: hits apply 10 Bleed. | `mark_stacks.bleed 10` | Poison Shot (C) |
-| **Cinder Shot** | `burn_shot` | 5 | The point carries an ember: hits apply 10 Burn. | `mark_stacks.burn 10` | Fire Shot (C) |
-| **Rime Shot** | `chill_shot` | 5 | The point is cold enough to hurt: hits apply 10 Chill. | `mark_stacks.chill 10` | Ice Shot (C) |
+| **Sanguine Shot** | `bleed_shot` | 10 | Bow hits can add another Bleed. | `rend_chance +0.10` | Poison Shot (C) |
 | **Wardens' Shot** | `storm_shot` | 5 | The shaft carries the Watchers' charge: hits apply 10 Storm. | `mark_stacks.storm 10` | Lightning Shot (C) |
 | **Hexed Shot** | `hex_shot` | 5 | The shaft is cut with a curse: hits apply 10 Hex. | `mark_stacks.hex 10` | Arcane Shot (C) |
 
@@ -616,7 +578,7 @@ they sit in Ability.
 
 | Upgrade | `id` | Max | Per stack | Writes | Mirrors |
 | --- | --- | ---: | --- | --- | --- |
-| **Flaying Edge** | `bleed_claws` | 5 | The blade is meant to open, not to close: melee hits apply 18 Bleed. | `mark_stacks.bleed 18 (melee)` | Poison Claws (E) |
+| **Flaying Edge** | `bleed_claws` | 10 | Melee hits can add another Bleed. | `rend_chance +0.10` | Poison Claws (E) |
 | **Storm Edge** | `storm_claws` | 5 | A blade that carries the wardens' charge: melee hits apply 18 Storm. | `mark_stacks.storm 18 (melee)` | Lightning Claws (E) |
 
 ### Hand · legendary (1)
@@ -749,7 +711,7 @@ all four at their caps reads 0.31 and never 0.40.
 | **Streamer Loot** | `streamer_loot` | 4 | +1 luck: the tier roll leans away from common and toward epic, and epic toward legendary. | `luck +1` | Streamer Loot (C) |
 | **Danger Close** | `danger_close` | 5 | +15% damage to bodies inside 6 m. The hatchet's whole world. | `damage_close_mult +0.15, close_range 6` | Danger Close (C) |
 | **Eagle Eye** | `eagle_eye` | 5 | +12% damage to bodies beyond 12 m. The bow's whole world. | `damage_far_mult +0.12, far_range 12` | Eagle Eye (C) |
-| **Elemental Expert** | `mark_expert` | 4 | +8% damage per different mark on the body, up to four. | `damage_per_mark +0.08` | Elemental Expert (C) |
+| **Elemental Expert** | `mark_expert` | 10 | +4% hit damage per different status on the enemy, up to four. | `damage_per_mark +0.04` | Elemental Expert (C) |
 | **Featherstep** | `featherstep` | 8 | HOUSE ROW. A step that is never quite where the blow lands: +10% dodge, hyperbolic toward 60%. | `dodge_chance cap .60 half 4` | — (house) |
 | **Lightfoot** | `lightfoot` | 4 | HOUSE ROW. The side step carries a half pace further: +0.30 m of travel on every step. | `step_distance +0.30` | — (house) |
 | **Spring Step** | `spring_step` | 3 | HOUSE ROW. The step comes back sooner: 15% off its recovery, so it chains a beat earlier. | `step_recovery +0.15` | — (house) |
@@ -1019,7 +981,7 @@ Mods.source_tiers(source, island)      # which tiers that source sells at all
 Mods.shelf(surface, tier, carrier_tags, taken)           # one surface's rows
 
 Mods.hoard(rng, count, luck, island, exclude)      # the boss's guaranteed legendary
-Mods.stall_price(tier, level)                      # 22 + 5 x level + the surcharge
+Mods.stall_price(tier, level)                      # 88 + 4 x level + the surcharge
 ```
 
 | Chest | Offer count | Ladder | Price |
@@ -1031,7 +993,7 @@ Mods.stall_price(tier, level)                      # 22 + 5 x level + the surcha
 | A cache (mini, buried, bonus, Rare Treasure) | 1 mod, +`chest_mods` | `SOURCE_CACHE`: the whole ladder | 24 + 10 an island |
 | Warden's Hoard | 2 mods | epic floor, **one legendary** | 60 + 10 an island |
 | A chest's weld | 1 mod, +`chest_mods` | common, epic from island 2, never a legendary | free |
-| Shop stall | 3 + `shop_offers` | all four, legendary from island 3, greed from island 2 | by tier, see above |
+| Market / shop | 5 / 6 + `shop_offers` | all six grades from island 2 | by tier, see above |
 
 Four consequences worth stating, because they are the design:
 
@@ -1091,19 +1053,9 @@ the tables above.
 | 2. The ladder | `draft()` takes a tier row, a luck figure and an island; the surface tables above; `luck` on the plate; the four ladder checks | `mod_catalog.gd`, `run_director.gd` (`_chest_offers`, `_shop_wares`, `_open_chest`, `_stand_stop_chest`), `run_player.gd`, `roguelite_hud.gd` | **landed** |
 | 3. The keys that are arithmetic | conditional damage, crit, health, economy, temporary buffs, shot shape, the blast and aura requests, the deferred wound — the keys with a counter and no new node | `proc_engine.gd`, `run_player.gd`, `run_director.gd`, `combat.gd`, `warband_body.gd`, `arrow.gd`, `thrown_weapon.gd` | **landed** |
 | 4. The verb upgrades | roll charges and refunds, parry window, guard cost, throw charges — the three verbs with **no run hook today** (roll, parry, guard) plus the throw, whose charges are static registry data. `Combat.defense_resolved` is emitted on every guard outcome and has no subscriber, so parry and guard are one connection each | `combat.gd`, `warband_body.gd`, `run_director.gd`, `proc_engine.gd` | pending |
-| 5. The marks | the ledger, the five kinds, the application on hit, the tick, the death marks | new `scripts/roguelite/marks.gd`, `run_director.gd`, `mob_health_bars.gd` | pending |
+| 5. Elements | Bleed, Poison, Burn, Cold and Freeze | [Stacking rules](run.md#elemental-hits) | **landed** |
 
-Two things are out of scope on purpose and are not hidden: **the mark ledger is a
-new subsystem**, and **the verb rows need four event hooks that do not exist**.
-Both are phase 4 and 5 rather than 1. Ember Edge is live independently: its melee fire uses the existing timed-damage path rather than waiting for the general mark ledger.
-
-Because phases 4 and 5 are pending, 30 rows that need them carry
-`"ready": false` in `mod_catalog.gd`: 11 mark rows (the five mark shots, the two
-other mark edges, `conducting_bodies`, `mark_expert`, `fire_ring`,
-`ring_of_protection`) and all 19 verb rows. `Mods.ready_of` is false for those, and
-`draft`, `hoard`, `greed_offer` and `take_mod` all refuse them, so a player never
-sees a card that cannot act. The phase that lands a subsystem deletes its
-`ready: false` lines and nothing else changes.
+Unused designs, including Storm, Hex, the two experimental mark rings and unimplemented verb hooks, stay out of all offers.
 
 ## Verifying
 
@@ -1146,7 +1098,7 @@ rather than edits to old ones:
 | `_check_ladder` hoard | a boss's hoard always contains one legendary |
 | `_check_ladder` roll | The five standard grades sum to a hundred; luck leans away from common; legendary never exceeds 35%. |
 | `_check_ladder` promise | a legendary promise still lays out three legendaries where the island's ladder holds none, and every body it is dealt to can fill a whole hand |
-| `_check_ladder` stall | a common is 67 and a legendary 137 at level 9 |
+| `_check_ladder` stall | common, epic and legendary retain increasing prices at all four stops |
 
 The fourth check the plan asked for - "a body at the pool's ceiling clears a level
 no faster than the pacing table says" - is the kill-time measurement at the foot
@@ -1516,7 +1468,7 @@ Where this document stands against its own four conditions:
   `_check_ladder`), and they were written to fail against the old weighted
   `draft()`, which ignored the tier entirely. The kill-time check is the one still
   open, and it is open because it needs a played run.
-- **The unfinished subsystems remain gated.** The general mark ledger and four verb hooks are pending. Ember Edge now applies real melee fire independently; the other mark and verb rows remain unavailable until their effects work.
+- **Unfinished rewards remain gated.** Only effects with live gameplay support enter the draft.
 
 The number to watch once the last two phases are wired is kill time, and it is not
 on these tables. A run grants about twenty stacks by the end of its first island

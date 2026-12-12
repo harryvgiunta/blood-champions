@@ -4,6 +4,7 @@ extends Node3D
 
 signal impacted(enemy_hit: bool, impact_position: Vector3)
 
+const Elements = preload("res://scripts/elements.gd")
 const Sword = preload("res://scripts/sword.gd")
 const Dagger = preload("res://scripts/dagger.gd")
 const Shield = preload("res://scripts/shield.gd")
@@ -337,7 +338,7 @@ func _land(hit: Dictionary, start: Transform3D, end: Transform3D, set_down: bool
 
 
 func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> void:
-	var amount := _filtered(at)
+	var amount := _filtered(at) * Elements.multiplier(target, Elements.PHYSICAL, shooter)
 	var before: Variant = target.get("health")
 	Shield.damage_ranged(target, amount, source_id, headshot, velocity)
 	if not is_instance_valid(target):

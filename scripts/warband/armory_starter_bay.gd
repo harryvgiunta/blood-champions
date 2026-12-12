@@ -4,6 +4,7 @@ extends Node3D
 ## drawn here participates in physics or registers an interaction.
 
 const Rules = preload("res://scripts/ability_rules.gd")
+const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const Plasma = preload("res://scripts/warband/armory_plasma.gd")
 const Kit = preload("res://scripts/world/village_kit.gd")
 const Tex = preload("res://scripts/world/texture_library.gd")
@@ -25,6 +26,7 @@ class Stand extends Node3D:
 	var icon: Sprite3D
 	var title: Label3D
 	var detail: Label3D
+	var status: Label3D
 	var prompt: Label3D
 	var seal: MeshInstance3D
 	var ability := ""
@@ -76,9 +78,12 @@ func setup() -> void:
 		stand.add_child(stand.icon)
 		stand.title = _letter(stand, "", Vector3(0, 1.20, .862), .0047)
 		stand.prompt = _letter(stand, "", Vector3(0, .96, .862), .0036)
-		stand.detail = _letter(stand, "", Vector3(0, .63, .862), .0021)
-		stand.detail.width = 2.1 / stand.detail.pixel_size
-		stand.detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		stand.detail = _letter(stand, "", Vector3(0, .80, .862), .0021)
+		stand.status = _letter(stand, "", Vector3(0, .80, .862), .0021)
+		for label: Label3D in [stand.detail, stand.status]:
+			label.width = 2.68 / label.pixel_size
+			label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 ## Rows are {ability, selected, slot?}; weapon/service stay in the gallery.
@@ -100,7 +105,7 @@ func show_rows(rows: Array) -> void:
 				continue
 			stand.ability = ability
 			stand.title.text = str(definition.name)
-			stand.detail.text = str(definition.description)
+			_inscribe(stand, AbilityCopy.new(definition, 1, true))
 			var texture := Rules.icon_texture(ability)
 			stand.icon.texture = texture
 			if texture != null:
@@ -110,7 +115,7 @@ func show_rows(rows: Array) -> void:
 			stand.chosen = selected
 			stand.seal.visible = selected
 			var role: String = PLACES[slot].role
-			stand.prompt.text = role + ("   /   CHOSEN" if selected else "   /   G · TAKE")
+			stand.prompt.text = role + "   /   RANK 1" + ("   /   CHOSEN" if selected else "   /   G · TAKE")
 			stand.prompt.modulate = Color("ffd380") if selected else Color("d6eaf0")
 		shown |= 1 << slot
 	for i in _stands.size():
@@ -119,6 +124,23 @@ func show_rows(rows: Array) -> void:
 			_stands[i].visible = used
 	if visible != (shown != 0):
 		visible = shown != 0
+
+
+# Reserve the lower field for the measured lines, below the brass rule. Keep
+# one type size for both inks, even on the longer contact and poison lessons.
+static func _inscribe(stand: Stand, copy: AbilityCopy) -> void:
+	stand.detail.text = copy.compact()
+	stand.status.text = copy.status
+	stand.status.modulate = copy.tint
+	stand.status.visible = not copy.status.is_empty()
+	var width := stand.detail.width
+	var size := stand.detail.font_size
+	var height := LETTER.get_multiline_string_size(stand.detail.text, HORIZONTAL_ALIGNMENT_CENTER, width, size).y
+	var extra := LETTER.get_multiline_string_size(copy.status, HORIZONTAL_ALIGNMENT_CENTER, width, size).y if stand.status.visible else 0.0
+	var pitch := minf(.0021, .61 / (height + extra))
+	stand.detail.pixel_size = pitch
+	stand.status.pixel_size = pitch
+	stand.status.position.y = stand.detail.position.y - height * pitch - .015
 
 
 ## A hanging station tablet, suspended from the transverse hammerbeam, not a
@@ -157,9 +179,9 @@ static func _fixture(p: Dictionary) -> ArrayMesh:
 	# Front tablet is forward of the mist, even from shoulder height.
 	# The stone cap flares to 0.79 m; put the whole inscription ahead of it
 	# rather than letting the cap cut through the technique name at an angle.
-	Kit.add_box(m, Vector3(2.32, .99, .12), Vector3(0, .88, .77), p.brass)
-	Kit.add_box(m, Vector3(2.25, .92, .035), Vector3(0, .88, .836), p.enamel)
-	Kit.add_box(m, Vector3(1.92, .012, .006), Vector3(0, .843, .855), p.brass)
+	Kit.add_box(m, Vector3(2.93, 1.28, .12), Vector3(0, .74, .77), p.brass)
+	Kit.add_box(m, Vector3(2.86, 1.21, .035), Vector3(0, .74, .836), p.enamel)
+	Kit.add_box(m, Vector3(2.58, .012, .006), Vector3(0, .843, .855), p.brass)
 	for side: float in [-1.0, 1.0]:
 		Kit.add_beam(m, Vector3(side * .41, 1.44, -.09), ICON_CENTER + Vector3(side * .68, -.08, -.09), .049, p.brass, 7, .022)
 	Kit.add_ring(m, ICON_CENTER + Vector3.FORWARD * .09, 0, .67, .72, p.brass, PI / 2.0, 36)

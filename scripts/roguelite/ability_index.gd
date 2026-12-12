@@ -4,6 +4,7 @@ extends RefCounted
 ## The combat and upgrade catalogs own compatibility and effect definitions.
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 
 const KIND_ACTIVE := "active"
@@ -15,6 +16,7 @@ static func active_entries() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for id in AbilityRules.catalog_ids():
 		var definition := AbilityRules.by_id(id)
+		var copy := AbilityCopy.new(definition, 1, AbilityRules.is_starter(id))
 		out.append({
 			"id": id,
 			"name": str(definition.get("name", id)),
@@ -23,11 +25,14 @@ static func active_entries() -> Array[Dictionary]:
 			"family": AbilityRules.type_of(definition),
 			"families": AbilityRules.families_of(definition),
 			"category": AbilityRules.type_of(definition),
-			"cost": 0,
+			"cost": float(definition.stamina_cost),
+			"element": copy.element,
+			"tint": copy.tint,
 			"automatic": true,
+			"max_stacks": AbilityRules.MAX_PROC_LEVEL,
 			"starter": AbilityRules.is_starter(id),
 			"ready": true,
-			"description": str(definition.get("description", "")),
+			"description": "Rank 1 · " + copy.description(),
 		})
 	return out
 

@@ -3,7 +3,7 @@
 Five frontier mobs — Hellish goat man, Succubus, Devil spawn, Hell beast and
 Gargoyle — are shipped as reproducible, source-based Blender assets. This is the
 same quality route as the ranger: licensed CC0 Quaternius human bases, outfits,
-hair and skeleton clips, with original devil anatomy, materials, rig additions
+brow maps and skeleton clips, with original devil anatomy, grooms, materials, rig additions
 and attack/death authoring on top.
 
 A sixth — the **Cinder devil** pack enemy — is shipped on the original
@@ -28,7 +28,7 @@ of [LICENSE.md](../LICENSE.md), like the rest of `assets/characters/`.
 | --- | --- |
 | Quaternius — Universal Base Characters: `Superhero_Female_FullBody`, `Superhero_Male_FullBody` | Body, face, eyes, 65-bone skeleton |
 | Quaternius — Modular Character Outfits Fantasy: `Female_Ranger`, `Male_Ranger` | Female corset/boots for the succubus; ranger leather textures. The goat deliberately does not use the ranger outfit. |
-| Quaternius — Universal Base Characters hairstyles: `Hair_Long` | Succubus hair |
+| Ironwood original fibre grooms | Swept locks around the succubus's horns, guard hairs over the goat's dark undercoat |
 | Quaternius — Universal Animation Library 1/2 | Idle, walk, jog/sprint, crouch loops and sword swings re-used for locomotion and attacks |
 | Ironwood `ironwood_wolf.glb` | Hell beast body, wolf skeleton and authored idle/trot/attack/death |
 | Original authoring in this repository | Horns, skull, wings, tails, claws, fangs, hooves, fur mantle, stone treatment, tinted PBR maps, extra bones, attack/hit/death timing |
@@ -45,6 +45,7 @@ photogrammetry scan, paid pack or restricted file is used.
 | `tools/devil_styles.py` | Source-map paths, palettes and per-mob recipes |
 | `tools/devil_source_textures.py` | System-Python PBR pass (Pillow + numpy): source-map tinting and authored horn/bone/membrane/cloth/stone/fur/eye maps |
 | `tools/prepare_devil_sources.py` | Blender assembly, extra anatomy, rig additions, clip authoring, GLB/JSON export |
+| `tools/mob_groom.py` | Swept horns seated in the crown, fitted fangs and skinned hair with masked 512² pigment, normal and roughness maps |
 | `tools/devil_source_pipeline.py` | Shared Blender import, material, mesh, skinning, bake, export and measurement helpers |
 | `assets/characters/devils/ironwood_<mob>.glb` | Runtime skinned, animated, textured mesh |
 | `assets/characters/devils/ironwood_<mob>.json` | Measured bones, bounds, clips, materials, head zone |
@@ -52,7 +53,7 @@ photogrammetry scan, paid pack or restricted file is used.
 | `scripts/devil_mob_visual.gd` | Presentation-only clip sampler, attack impact mapping, material tuning |
 | `scripts/devil_mob.gd` | Gameplay AI, collision, damage, parries, gold, blood, five-minute corpse hold |
 | `scripts/range_world.gd` | 16 `devil_spawns`, including the five-mob starting court |
-| `tests/devil_mobs_regression.gd` | Asset, visual, gameplay, head-zone and frontier coverage |
+| `tools/creature_rehearsal.py` | Rendered gameplay and replica poses for each selected creature and rank |
 
 Ignored intermediates live in `.runtime/devil-source/<mob>/` (`textures/`,
 `captures/`). Do not commit them.
@@ -66,13 +67,21 @@ python tools/build_devils.py succubus
 ```
 
 The wrapper runs the system-Python texture pass, then Blender 5.1 in
-background mode. Override the executable with `IRONWOOD_BLENDER` if needed.
-After a rebuild, reimport in Godot and run the regression:
+background mode, then fits the horns, fangs and hair. Override the executable
+with `IRONWOOD_BLENDER` if needed. To refit just the succubus from her shipped
+model use `python tools/mob_groom.py succubus` (NumPy and Pillow), then run the
+succubus skin, import and cut-table commands below. Omit `succubus` to refit
+all three grooms including the Screech bat. The groom pass needs no downloads.
+Rebuild each affected skin before reviewing combat:
 
 ```powershell
-$Godot = '.\\.runtime\\godot\\Godot_v4.7.2-stable_win64_console.exe'
+python tools/build_devil_skins.py hell_goat
+python tools/build_devil_skins.py succubus
+$Godot = if ($env:GODOT_PATH) { $env:GODOT_PATH } else { '.\.runtime\godot\Godot_v4.7.2-stable_win64_console.exe' }
 & $Godot --headless --editor --path . --import
-& $Godot --headless --path . --script res://tests/devil_mobs_regression.gd
+& $Godot --path . --rendering-method gl_compatibility --script res://tools/bake_sever_inputs.gd -- --no-mouse-capture
+python tests/succubus_horn_fit.py
+python tools/creature_rehearsal.py --ids devil_hell_goat,devil_succubus,screech_bat
 ```
 
 The four **fitted** devil skins also have an immutable CPU-side cut table,
@@ -103,8 +112,8 @@ bones are numbered `wing_01_l`… and `tail_01`…
 
 | Mob | Height | Footprint | Triangles | Bones | Materials | Images |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Hellish goat man | 2.01 m | 2.07 m | 22,094 | 68 | 5 | 12 |
-| Succubus | 2.11 m | 2.30 m | 34,110 | 76 | 6 | 17 |
+| Hellish goat man | 2.01 m | 2.07 m | 26,950 | 68 | 6 | 15 |
+| Succubus | 1.94 m | 2.30 m | 42,516 | 76 | 7 | 20 |
 | Devil spawn | 1.09 m | 0.99 m | 16,054 | 70 | 6 | 15 |
 | Hell beast | 1.78 m | 2.99 m | 16,436 | 37 | 9 | 7 |
 | Gargoyle | 3.35 m | 3.24 m | 33,776 | 76 | 4 | 8 |
@@ -116,8 +125,9 @@ black, and there is no armor, harness, ring or glowing eye. The gargoyle is a
 sockets and ember-slit eyes, a broad fanged muzzle, pointed ears and swept
 crown horns, over a weight-sculpted muscular body with a spinal/shoulder/
 forearm spike ridge, half-raised stone bat wings with finger struts, a heavy
-tail and oversized claws. The succubus uses clean half-open bat wings, large
-black satanic horns and no waistband, belt or loincloth ring.
+tail and oversized claws. The succubus's horns emerge above the temples and
+sweep back, with the hair parted around each root. The roots sit inside the
+skull even without the hair. Her half-open wings and outfit are unchanged.
 
 All meshes are a single joined skinned MeshInstance with multiple PBR material
 surfaces. Feet sit at approximately y = 0; rest minima are within 4 cm of the
@@ -151,7 +161,7 @@ pelvis drop.
 
 ## Material design
 
-Source skin, leather, hair and eye maps are retained at their authored detail
+Source skin, leather, brow and eye maps are retained at their authored detail
 and recoloured in display space, so pores, leather grain, weave and iris
 structure survive. The authored extras use deterministic PBR sets:
 
@@ -159,7 +169,8 @@ structure survive. The authored extras use deterministic PBR sets:
   scars; 2048².
 - **Leather** — 4096² ranger base/normal/ORM resampled to 2048², tinted oxblood
   (succubus/spawn) or weathered brown (goat man).
-- **Hair** — 2048² source cards resampled to 1024² and tinted near-black.
+- **Hair** — 104 curved locks combed over the scalp, divided around the horns.
+  The goat carries 878 guard-hair ribbons. Both have split, masked ends.
 - **Eyes** — 256² iris recoloured amber/red with an emissive iris mask.
 - **Horn** — 1024² keratin with growth rings, longitudinal striations, stained
   base and pale tip; normal + roughness.

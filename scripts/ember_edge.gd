@@ -2,6 +2,7 @@ extends RefCounted
 ## An on-hit staff imbue. The host owns its seven-second life; replicas only show it.
 signal burst(at: Vector3, normal: Vector3, radius: float)
 const Rules = preload("res://scripts/ability_rules.gd")
+const Elements = preload("res://scripts/elements.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const Stamina = preload("res://scripts/stamina.gd")
 const ID := "ember_edge"
@@ -45,9 +46,17 @@ func splash(actor, primary: Node3D, hand: String, landed: float, event: int,
 			continue
 		if unit.has_method("note_attacker"):
 			unit.note_attacker(actor)
-		unit.take_damage(damage, actor.combat.source_id, false)
-		if actor.roguelite != null and is_instance_valid(unit):
-			actor.roguelite.proc_hit(unit, unit.get("alive") == false, damage)
+		var before: Variant = unit.get("health")
+		var amount := damage * Elements.multiplier(unit, Elements.FIRE, actor)
+		unit.take_damage(amount, actor.combat.source_id, false)
+		if not is_instance_valid(unit): continue
+		var paid := amount if before == null else float(before) - float(unit.get("health"))
+		var run = actor.roguelite
+		if run != null and is_instance_valid(run.director) and run.director.fortune_field(run, unit, true) >= 0:
+			run.director.elements.apply(unit, Elements.FIRE, paid, actor.slot, run)
+			run.proc_hit(unit, not unit.alive, paid)
+		elif unit.has_meta(&"admin_practice") and actor.practice_elements != null:
+			actor.practice_elements.apply(unit, Elements.FIRE, paid, actor.slot)
 
 func rank_for(actor) -> int:
 	if not actor.rig.staff_active or not Rules.fits_rig(Rules.by_id(ID), actor.rig):

@@ -13,6 +13,7 @@ extends Node3D
 ## Arrow Nova from eating the frame: eight splinters that each rolled a nova would
 ## be an unbounded fan-out, so the fan-out is exactly one deep by construction.
 
+const Elements = preload("res://scripts/elements.gd")
 const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
 const Ribbon = preload("res://scripts/vfx/flight_ribbon.gd")
@@ -348,6 +349,7 @@ func _apply(collider: Object, at: Vector3) -> void:
 			unit.note_attacker(shooter)
 		if unit.has_method("note_impact"):
 			unit.note_impact(velocity.normalized() * maxf(velocity.length(), 1.0) * 0.33)
+		applied *= Elements.exposure(unit, Elements.FIRE if kind == "bomb" else Elements.PHYSICAL)
 		unit.take_damage(applied, source_id, false)
 		BloodFx.impact(self, at, velocity.normalized(), applied, false)
 		var died: bool = unit.get("alive") == false

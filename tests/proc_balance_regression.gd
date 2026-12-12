@@ -182,7 +182,7 @@ func staff_fire() -> void:
 
 
 func activation_matrix(target: Node) -> void:
-	for rank in range(1, 5):
+	for rank in range(1, 11):
 		for critical in [false, true]:
 			for coefficient in [0.0, 100.0]:
 				for seed_value in [success_seed, refusal_seed]:
@@ -306,15 +306,18 @@ func crit_stacks() -> void:
 			"Lucky Charm rank %d adds exactly five percentage points" % rank)
 	check(not engine.add_mod("lucky_charm"), "Lucky Charm refuses an eleventh rank")
 	engine.add_mod("crit_sharpshooter", 2)
-	check(is_equal_approx(engine.stat("crit_chance"), 0.74), "Lucky Charm adds to unchanged Sharpshooter bonuses")
+	check(is_equal_approx(engine.stat("crit_chance"), 0.58) and is_equal_approx(engine.crit_multiplier(), 2.1),
+		"Sharpshooter trades a point of chance for extra critical damage")
 	engine.add_mod("anti_crit")
-	check(is_equal_approx(engine.stat("crit_chance"), 0.64), "Anti Crit still subtracts its full ten points")
-	engine.add_mod("crit_sharpshooter", 4)
+	check(is_equal_approx(engine.stat("crit_chance"), 0.53), "Anti Crit subtracts five points")
+	engine.add_mod("crit_sharpshooter", 8)
+	engine.remove_acquired("anti_crit")
 	check(is_equal_approx(engine.stat("crit_chance"), 0.85), "combined crit bonuses stop at the shared 85% cap")
 	engine.replace_stacks({"lucky_charm": 1, "anti_crit": 1})
 	check(is_zero_approx(engine.stat("crit_chance")), "crit penalties retain the zero floor")
-	engine.replace_stacks({"crit_sharpshooter": 6})
-	check(is_equal_approx(engine.stat("crit_chance"), 0.72), "Sharpshooter alone remains unchanged")
+	engine.replace_stacks({"crit_sharpshooter": 10})
+	check(is_equal_approx(engine.stat("crit_chance"), 0.4) and is_equal_approx(engine.crit_multiplier(), 2.5),
+		"Sharpshooter alone has ten effective ranks below the shared chance cap")
 
 func reward_inventory(target: Node) -> void:
 	var actor := Body.new()

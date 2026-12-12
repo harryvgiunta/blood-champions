@@ -106,6 +106,7 @@ func run() -> void:
 	_check_steel()
 	world.queue_free()
 	await process_frame
+	await _check_ledge()
 	print("HIT_CONTACT_COST_REGRESSION failures=", failures)
 	quit(0 if failures == 0 else 1)
 
@@ -210,3 +211,47 @@ func _wounds_on_worn_skin(mob: Watcher) -> int:
 				count += 1
 		return count
 	return 0
+
+
+## A high contact beside the lip of a tilted, lifted floor. The next island
+## replaces the floor, not the scene or its blood field.
+func _check_ledge() -> void:
+	var scene := Node3D.new()
+	scene.position = Vector3(3, 620, 5)
+	root.add_child(scene)
+	current_scene = scene
+	var ledge := StaticBody3D.new()
+	ledge.rotation.z = deg_to_rad(15.0)
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(4, 1, 4)
+	shape.shape = box
+	shape.position.y = -0.5
+	ledge.add_child(shape)
+	scene.add_child(ledge)
+	await physics_frame
+	await physics_frame
+	var edge := ledge.to_global(Vector3(1.94, 0, 0))
+	var field := Fx.field_for(scene)
+	Fx.impact(scene, edge + Vector3.UP * 1.8, Vector3.UP, 36.0, true)
+	check(field.surface_stain_count() > 0, "a head-height impact drops blood to the floor")
+	Fx.wound(scene, null, edge + Vector3.UP, 36.0, false, true)
+	field.footprint(edge, Vector3.RIGHT, 1.0)
+	var kinds := {}
+	for mark: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		var kind := str(mark.get_meta("blood_stain", ""))
+		if kind.is_empty(): continue
+		kinds[kind] = true
+		for vertex: Vector3 in mark.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			var p := ledge.to_local(mark.to_global(vertex))
+			if p.y < -0.001 or p.y > 0.015 or maxf(absf(p.x), absf(p.z)) > 2.001:
+				check(false, "%s left the supporting face at %s" % [kind, p])
+				break
+	check(kinds.has_all(["splat", "pool", "footprint"]) and field.is_in_blood(edge),
+		"the ledge still carries spatter, a live pool and a print")
+	ledge.queue_free()
+	await process_frame
+	await process_frame
+	check(field.surface_stain_count() == 0 and not field.is_in_blood(edge),
+		"spatter and pools cannot hang over a replacement floor")
+	scene.queue_free()

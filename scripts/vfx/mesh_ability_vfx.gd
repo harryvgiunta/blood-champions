@@ -10,7 +10,7 @@ const Spells = preload("res://scripts/vfx/spell_signatures.gd")
 const ACTIVE := &"action_impressions"
 const MOVERS := ["charge", "dash", "shield_charge", "silk_reprise", "lunge_thrust", "needle_rush"]
 const EARTH := ["ground_breaker", "fault_stamp", "meridian_fall", "greatsword_overhead"]
-const POINTS := ["quick_stab", "knife_work", "needle_rush", "backstab", "lunge_thrust", "moth_stitch", "reedwake"]
+const POINTS := ["quick_stab", "knife_work", "needle_rush", "backstab", "lunge_thrust", "moth_stitch", "reedwake", "viper_fangs"]
 const EVENTS := ["load", "wind", "dash", "shot", "volley", "arc", "wave", "ring", "stab", "blink",
 	"reentry", "ward", "cast", "beam", "impact", "pass", "hit", "step", "brake", "heel", "complete", "descent", "land", "interrupt"]
 
@@ -89,7 +89,7 @@ static func _charge(parent: Node3D, rig: Node3D, id: String, heading: Vector3, a
 	elif id in ["bandage", "healing_potion"]: anchor = "left_hand" if id == "bandage" else "hand"
 	elif family in [Rules.TYPE_ANY, Rules.TYPE_UNARMED] or id == "backstab": anchor = "chest"
 	if id in Spells.WARDS: anchor = "chest"
-	elif id in Spells.STAFF: anchor = "staff"
+	elif id in Spells.STAFF or definition.get("effect", {}).get("kind") == "projectile": anchor = "staff"
 	var pose := Frames.socket(rig, id, anchor, heading, aim, Vector3.INF, {})
 	if not pose.origin.is_finite(): return
 	var mount := Framed.new()
@@ -177,6 +177,8 @@ static func beat(parent: Node3D, rig: Node3D, id: String, event: String, heading
 		if event == "interrupt":
 			release.core.mesh = Stock.mesh("twisted_funnel")
 			release.age = 0.13 # Start in decay, not another firing punch.
+		elif id in ["thorn_lance", "sporeburst", "frost_shard", "winter_star", "sun_cinder", "blood_needle", "rime_fan", "briar_volley"]:
+			release.core.mesh = Stock.mesh(Palette.core(id))
 		elif event in ["ward", "complete"]:
 			release.core.mesh = Stock.mesh(Palette.core(id))
 			release.core.scale = Vector3.ONE * 0.45
@@ -190,7 +192,7 @@ static func beat(parent: Node3D, rig: Node3D, id: String, event: String, heading
 		portal.core.scale = Vector3.ONE * 0.65
 		stamp(portal, id, event, index)
 		return
-	if id == "shield_slam" and event == "ring":
+	if id in ["shield_slam", "cinder_guard", "glacier_crash"] and event == "ring":
 		_earth(parent, rig, id, heading, aim, origin, ctx, index)
 	var anchor := "edge"
 	if family == Rules.TYPE_SHIELD: anchor = "rim_aim"
@@ -212,7 +214,7 @@ static func beat(parent: Node3D, rig: Node3D, id: String, event: String, heading
 				stamp(Fx.line(parent, stitch.origin - stitch.basis.z, stitch.origin, pigment, 0.07, 0.3, true), id, event, index)
 		return
 	var tilt := (-0.65 if index % 2 == 0 else 0.65)
-	if id in EARTH or id in ["heavy_swing", "executioner", "amber_hew"]: tilt = PI * 0.5
+	if id in EARTH or id in ["heavy_swing", "executioner", "amber_hew", "glacier_crash"]: tilt = PI * 0.5
 	if id == "spin_slash": tilt = 0.0
 	frame.basis *= Basis(Vector3.FORWARD, tilt)
 	var blade := Frames.weapon(rig, "right", heading)
@@ -221,6 +223,7 @@ static func beat(parent: Node3D, rig: Node3D, id: String, event: String, heading
 		cut.core.scale = Vector3.ONE * float(definition.effect.radius) * 0.75
 		cut.sweep = TAU
 	elif id == "wide_sweep": cut.sweep = PI
+	elif id == "searing_arc": cut.sweep = deg_to_rad(160.0)
 	elif family == Rules.TYPE_SHIELD:
 		cut.core.mesh = Stock.mesh("warped_torus")
 		cut.core.scale = Vector3.ONE * 0.65

@@ -116,6 +116,10 @@ static func socket(rig: Node3D, id: String, anchor: String, heading: Vector3, ai
 					at = elbow.lerp(at,0.48) + radial*size*0.006
 					facing = Basis(radial,along,radial.cross(along)).scaled_local(Vector3.ONE*size)
 		"boot", "support":
+			# Radial counters spend their ring around the body, not a foot or
+			# the board. Short support trace keeps the stamp off empty air.
+			if id in ["glacier_crash", "cinder_guard"]:
+				return ground(rig, rig.global_position + Vector3.UP * 0.05, heading)
 			var step := str(ctx.get("foot","right"))
 			at = joints.get(step+"_foot",at)
 			if id == "shield_slam": at = _board(rig,facing).origin

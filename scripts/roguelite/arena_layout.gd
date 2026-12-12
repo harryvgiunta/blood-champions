@@ -6,13 +6,15 @@ extends Node3D
 const IDS := ["open_bowl", "ring", "twin_islands", "terraces", "crossroads"]
 const DIR := "res://assets/world/arenas/"
 const Navigation = preload("res://scripts/roguelite/arena_navigation.gd")
+const Land := preload("res://scripts/roguelite/arena_land.gd")
+const Woodland := preload("res://scripts/roguelite/arena_woodland.gd")
+const Caverns := preload("res://scripts/roguelite/arena_caverns.gd")
 const CELL := 4.0
 const CONTACT_LIFT := 0.12
 const NAV_RADIUS := 1.5
 static var _floors: Dictionary = {}
 static var _walks: Dictionary = {}
 static var _collisions: Dictionary = {}
-static var _trees: Dictionary = {}
 static var _forest_style: WorldStyle
 
 var id := ""
@@ -106,12 +108,18 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 			_forest_style.id = "blender_forest_arenas"
 			_forest_style.ground = _forest_style.ground.duplicate()
 			_forest_style.ground["grass_tint"] = Color("b8d8cd")
+			_forest_style.ground["grass_dry_tint"] = Color("e2d7aa")
 			_forest_style.ground["litter_tint"] = Color("dec6aa")
+			_forest_style.ground["detail_fade"] = Vector2(14, 48)
 			_forest_style.ground["dirt_tint"] = Color("e8d5b8")
 			_forest_style.ground["normal_strength"] = 0.68
-		ground_mat = await TextureLibrary.terrain_material_paced(_forest_style, pace)
-		wall_mat = TextureLibrary.boulder_material(Color("98a58e"))
+		var terrain := await TextureLibrary.terrain_material_paced(_forest_style, pace)
+		ground_mat = terrain.duplicate() # Paths and shadows belong to this floor.
+		wall_mat = Land.woodland_stone()
 	else:
+		if pace.is_valid():
+			var tickets := CaveKit.begin_room_load(area)
+			while CaveKit.room_load_pending(tickets): await pace.call(true)
 		ground_mat = CaveKit.rock_material(area, "floor")
 		wall_mat = CaveKit.rock_material(area, "wall")
 	var indexing := not _floors.has(resource_id)
@@ -161,10 +169,11 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 	navigation.navigation_mesh = navmesh
 	add_child(navigation)
 	if pace.is_valid(): await pace.call(true)
+	await Land.raise_bank(self, resource_id, _floor.faces, wall_mat, pace)
 	if forest:
-		await _dress_forest(seed_value, pace)
+		await Woodland.build(self, _floor.faces, ground_mat, seed_value, pace)
 	else:
-		await _dress_cave(area, seed_value, pace)
+		environment = await Caverns.build(self, area, seed_value, pace)
 
 
 func marker(label: String) -> Vector3:
@@ -200,109 +209,3 @@ func foot(at: Vector2, radius: float = 0.0) -> Vector3:
 			if not is_finite(edge): return Vector3.INF
 			height = maxf(height, edge)
 	return to_global(Vector3(at.x, height + CONTACT_LIFT, at.y))
-
-
-func _dress_forest(seed_value: int, pace: Callable) -> void:
-	var dressing := Node3D.new()
-	dressing.name = "ForestDressing"
-	add_child(dressing)
-	var style := WorldStyle.night()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value ^ id.hash()
-	var points: Array = metadata.dressing_points
-	for species_id: String in ["ironoak", "briar_pine", "hollow_snag"]:
-		var species := style.species_by_id(species_id)
-		if not _trees.has(species_id):
-			var variants: Array[Dictionary] = []
-			await TreeKit.fill_variants(variants, species, 48017 + species_id.hash(), 1, pace)
-			_trees[species_id] = variants[0]
-		var variant: Dictionary = _trees[species_id]
-		var trunks: Array[Dictionary] = []
-		var leaves: Array[Dictionary] = []
-		var phase := ["ironoak", "briar_pine", "hollow_snag"].find(species_id)
-		for i in range(phase, points.size(), 3):
-			var at := vector(points[i])
-			var scale_at := rng.randf_range(0.85, 1.35)
-			var transform_at := Transform3D(Basis(Vector3.UP, rng.randf_range(0, TAU)).scaled(Vector3.ONE * scale_at), at)
-			trunks.append({"transform": transform_at, "color": Color("a5af99")})
-			leaves.append({"transform": transform_at, "color": Color("9caf82")})
-		WorldScatter.cluster(dressing, "Trunks_" + species_id, variant.trunk, TextureLibrary.bark_material(variant.bark), trunks)
-		if variant.leaves != null:
-			WorldScatter.cluster(dressing, "Leaves_" + species_id, variant.leaves,
-				TextureLibrary.foliage_material_tuned(variant.leaves_texture, variant.wind), leaves)
-		if pace.is_valid(): await pace.call()
-	var cover := WorldStyle.new()
-	cover.id = "blender_arena_cover"
-	cover.grass = style.grass.duplicate()
-	cover.grass["count"] = 650
-	cover.grass["radius"] = walk_box.size.length() * 0.5
-	cover.grass["range"] = 75.0
-	cover.grass["height_range"] = Vector2(global_position.y - 10, global_position.y + 15)
-	cover.grass["max_slope"] = 35.0
-	cover.grass["scale"] = Vector2(0.35, 0.7)
-	cover.grass["tints"] = [Color("bbc6a3"), Color("98b7a9"), Color("d9cc95")]
-	cover.ground_cover = {}
-	var fern: Dictionary = style.ground_cover.get("ferns", {}).duplicate()
-	fern.merge({"count": 85, "radius": cover.grass.radius, "range": 75.0,
-		"height_range": cover.grass.height_range, "max_slope": 35.0}, true)
-	cover.ground_cover["ferns"] = fern
-	var centre := global_position
-	var grounded := func(p: Vector2) -> Vector3:
-		var local := p - Vector2(centre.x, centre.z)
-		var height := sample_height(local)
-		return Vector3(p.x, centre.y + height, p.y)
-	var excluded := func(p: Vector2) -> bool:
-		return not ground(p - Vector2(centre.x, centre.z), 1.5)
-	await GrassField.build_paced(dressing, cover, grounded, excluded, seed_value + 977, Callable(), pace)
-
-
-func _dress_cave(area: String, seed_value: int, pace: Callable) -> void:
-	var dressing := Node3D.new()
-	dressing.name = "CaveDressing"
-	add_child(dressing)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value ^ id.hash()
-	var points: Array = metadata.dressing_points
-	for piece: String in ["StalagmiteTall", "BoulderA", "Column"]:
-		var instances: Array[Dictionary] = []
-		var phase := ["StalagmiteTall", "BoulderA", "Column"].find(piece)
-		for i in range(phase, points.size(), 3):
-			var scale_at := rng.randf_range(1.1, 1.9)
-			instances.append({"transform": Transform3D(Basis(Vector3.UP, rng.randf_range(0, TAU))
-				.scaled(Vector3.ONE * scale_at), vector(points[i]))})
-		WorldScatter.cluster(dressing, "Formations_" + piece, CaveKit.formation(piece), CaveKit.formation_material(area), instances)
-		if pace.is_valid(): await pace.call()
-	var fungi: Array[Dictionary] = []
-	for i in range(0, points.size(), 4):
-		var at := vector(points[i])
-		fungi.append({"transform": Transform3D(Basis(Vector3.UP, rng.randf_range(0, TAU)).scaled(Vector3.ONE * 0.9), at)})
-	WorldScatter.cluster(dressing, "Fungi", CaveKit.flora("CapCluster"), CaveKit.flora_material(Color("62cdd7"), 1.4), fungi)
-	var probes: Array = metadata.navigation_test_points
-	for i in mini(6, probes.size()):
-		var at := vector(probes[int(i * probes.size() / mini(6, probes.size()))])
-		var lamp := OmniLight3D.new()
-		lamp.name = "CavernLight%d" % i
-		lamp.position = at + Vector3.UP * 6.5
-		lamp.light_color = Color("88b5d1") if i % 2 == 0 else Color("d6b58e")
-		lamp.light_energy = 3.2
-		lamp.omni_range = 23.0
-		lamp.shadow_enabled = false
-		dressing.add_child(lamp)
-	var look: Dictionary = CaveKit.AREAS[area]
-	environment = Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = look.fog
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = look.ambient
-	environment.ambient_light_energy = 1.0
-	environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
-	environment.fog_enabled = true
-	environment.fog_light_color = look.fog
-	environment.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	environment.fog_density = 0.009
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	environment.tonemap_exposure = 1.12
-	environment.glow_enabled = true
-	environment.glow_intensity = 0.35
-	environment.glow_bloom = 0.0
-	environment.glow_hdr_threshold = 0.95

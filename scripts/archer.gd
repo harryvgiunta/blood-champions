@@ -278,6 +278,9 @@ const MAX_ELEVATION := deg_to_rad(25.0)
 const STANCE_YAW := deg_to_rad(-80.0)
 const MELEE_SAMPLE_SECONDS := 1.0 / 120.0
 const BLEND_SECONDS := 0.12
+# Both the ground jump and a paid kick crest about halfway through this beat.
+# A longer drop goes on into Jump_Loop, never another push off the ground.
+const JUMP_DRIVE_SECONDS := 0.64
 static var _profile: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/characters/ironwood_ranger.json"))
 
 var bow_index := 1
@@ -421,6 +424,8 @@ var _slide_exit_pose: Array[Transform3D] = []
 var _slide_exit_left := 0.0
 var _repeat_takeoff := false
 var _air_time := 0.0
+var _jump_stride: Animation
+var _jump_arm_tracks: Array[Vector2i] = []
 var _landing_weight := 0.0
 ## Set by apply_animation_state(): this rig is posed from the wire, so the one
 ## clock a sample cannot drive from the pose alone - the flip - runs locally
@@ -3082,7 +3087,8 @@ func set_locomotion(world_velocity: Vector3, grounded: bool, facing: Vector3 = V
 	if grounded and not _grounded and _velocity.y < -1.0:
 		_landing_weight = 1.0
 	if not grounded and _grounded:
-		_air_time = 0.0
+		# Stepping off a ledge has no upward impulse to animate.
+		_air_time = JUMP_DRIVE_SECONDS if world_velocity.y < 0.0 else 0.0
 	_velocity = world_velocity
 	_grounded = grounded
 	var heading := facing if facing.is_finite() else world_velocity
@@ -4070,7 +4076,45 @@ func _locomotion_clip(speed: float) -> String:
 		return "Jog_Fwd_Loop"
 	return "Walk_Loop"
 
+# Borrow one counter-swing from the sprint, not a running cycle in midair.
+# Keep the jump's spine and hip frames: a sprinter leans much farther
+# forward, so copying its local leg rotations straightens the tucked knee.
+func _bind_jump_arms() -> void:
+	_jump_stride = _player.get_animation(&"Sprint_Loop")
+	var path := _player.get_node(_player.root_node).get_path_to(skeleton)
+	for part in ["clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r"]:
+		var bone: int = _bones[part]
+		var track := _jump_stride.find_track(NodePath("%s:%s" % [path, part]), Animation.TYPE_ROTATION_3D)
+		assert(track >= 0, "Missing sprint rotation for " + part)
+		_jump_arm_tracks.append(Vector2i(bone, track))
+
+func _sample_jump(clip: String, time: float) -> void:
+	var length := _clip_length(clip)
+	var p := time / length
+	if clip == "Jump_Start":
+		# Frame 5 is toe-off, 20–25 the tuck, 80 the falling pose. The
+		# compression before toe-off belongs on the floor, not after launch.
+		time = lerpf(5.0 / 60.0, length, p * p)
+	_sample_clip(clip, time)
+	if clip == _display_lower_clip:
+		# A draw, throw or cast owns its arms; it only borrows these legs.
+		return
+	if _jump_stride == null:
+		_bind_jump_arms()
+	# Lead with the left arm, drive the right past the raised knee, then
+	# ease into a smaller balancing motion on a sustained fall.
+	var swing := lerpf(0.52, 1.22, p) if clip == "Jump_Start" else \
+		0.22 + 0.12 * smoothstep(0.0, 1.0, 1.0 - absf(2.0 * p - 1.0))
+	var stride_time := fposmod(swing, 1.0) * _jump_stride.length
+	for pair in _jump_arm_tracks:
+		var arm := skeleton.get_bone_pose_rotation(pair.x)
+		var stride := _jump_stride.rotation_track_interpolate(pair.y, stride_time)
+		skeleton.set_bone_pose_rotation(pair.x, arm.slerp(stride, 0.86))
+
 func _sample_body_clip(clip: String, time: float) -> void:
+	if clip == "Jump_Start" or clip == "Jump_Loop":
+		_sample_jump(clip, time)
+		return
 	_sample_clip(clip,time)
 	# The jog's loaded boot still hovers 14–30 mm above the sole plane. Seat
 	# the authored cycle as a whole; never pin the airborne foot or erase its roll.
@@ -4334,8 +4378,12 @@ func _solve_pose(delta: float) -> void:
 	var air_clip := ""
 	var air_sample := 0.0
 	if not _grounded and _roll_progress < 0.0:
-		air_clip = "Jump_Start" if _air_time < 0.15 else "Jump_Loop"
-		air_sample = _air_time/0.15*_clip_length(air_clip) if _air_time < 0.15 else fposmod(_air_time-0.15,_clip_length(air_clip))
+		if _air_time < JUMP_DRIVE_SECONDS:
+			air_clip = "Jump_Start"
+			air_sample = _air_time / JUMP_DRIVE_SECONDS * _clip_length(air_clip)
+		else:
+			air_clip = "Jump_Loop"
+			air_sample = fposmod(_air_time - JUMP_DRIVE_SECONDS, _clip_length(air_clip))
 		if drawing or throwing or bow_ability or full_body:
 			layer_lower_body = true
 			lower_clip = air_clip

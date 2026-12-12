@@ -3,11 +3,11 @@ render_mode unshaded, cull_disabled, blend_mix;
 
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
 uniform bool returning = false;
-uniform vec4 velvet : source_color = vec4(.205,.083,.29,1.0);
-uniform vec4 plum : source_color = vec4(.51,.27,.61,1.0);
-uniform vec4 lilac : source_color = vec4(.77,.58,.82,1.0);
-uniform vec4 nacre : source_color = vec4(.96,.91,.80,1.0);
-uniform vec4 kohl : source_color = vec4(.068,.036,.11,1.0);
+uniform vec4 velvet : source_color = vec4(.044,.26,.13,1.0);
+uniform vec4 plum : source_color = vec4(.26,.78,.31,1.0);
+uniform vec4 lilac : source_color = vec4(.79,.98,.29,1.0);
+uniform vec4 nacre : source_color = vec4(.92,1.0,.73,1.0);
+uniform vec4 kohl : source_color = vec4(.026,.085,.046,1.0);
 varying vec2 chart;
 varying float aperture;
 varying float is_silk;

@@ -4,7 +4,8 @@ shader_type spatial;
 // legs spread along X (`assets/world/cave/cave_fauna.glb`).
 //
 // INSTANCE_CUSTOM: r = how much it is moving (a bat or moth on the wing 1, folded
-// at roost 0; a rat's run 0..1), g = its phase, b = its shade.
+// at roost 0; a rat's run 0..1), g = phase, b = shade, a = flight radius
+// in mesh space. Flying stands include their full orbit in their AABB.
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // 0 bat, 1 rat, 2 spider, 3 moth.
@@ -42,7 +43,7 @@ void vertex() {
 		VERTEX.y += abs(sin(t * 24.0)) * 0.006 * motion;
 		float tail = smoothstep(0.07, 0.25, VERTEX.z);
 		VERTEX.x += sin(t * (4.0 + 9.0 * motion) - VERTEX.z * 18.0) * tail * (0.02 + 0.03 * motion);
-		float head = smoothstep(-0.06, -0.12, VERTEX.z);
+		float head = 1.0 - smoothstep(-0.12, -0.06, VERTEX.z);
 		VERTEX.y += sin(t * 15.0) * 0.004 * head * (1.0 - motion);
 		VERTEX.x += sin(t * 3.1) * 0.006 * head * (1.0 - motion);
 	} else {
@@ -50,6 +51,15 @@ void vertex() {
 		float leg = smoothstep(0.015, 0.05, length(VERTEX.xz));
 		float twitch = step(0.94, sin(t * 0.9)) * sin(t * 31.0);
 		VERTEX.y += leg * twitch * 0.003;
+	}
+	if ((kind == 0 || kind == 3) && motion > 0.0) {
+		float radius = INSTANCE_CUSTOM.a * motion;
+		float angle = t * (kind == 0 ? 1.16 : 1.93);
+		float c = cos(angle), s = sin(angle);
+		mat2 turn = mat2(vec2(c, -s), vec2(s, c));
+		VERTEX.xz = turn * (VERTEX.xz + vec2(radius, 0.0));
+		NORMAL.xz = turn * NORMAL.xz;
+		VERTEX.y += radius * 0.18 * sin(angle * 2.3);
 	}
 }
 

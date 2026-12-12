@@ -89,6 +89,8 @@ static func type_line(item_id: String, item: Dictionary) -> String:
 ## One row per fact, label/value.
 static func detail_rows(item_id: String, item: Dictionary) -> Array:
 	var rows: Array = []
+	if item.get("category") in ["1h", "2h", "bow", "staff"]:
+		rows.append({"label": "BASIC HITS", "value": "Physical · Bleed"})
 	var swung := ItemPassives.class_of(item)
 	if not swung.is_empty():
 		rows.append_array(ItemPassives.effect_rows(swung))

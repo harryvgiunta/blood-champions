@@ -15,8 +15,9 @@ Screech bat", original models, texture pigments and authored animations.
 Redistributed adaptations must credit the creators, identify changes,
 remain noncommercial, and use the same license.
 
-Reproducible source: tools/prepare_flying_mobs.py and
-tools/build_flying_mobs.py. The builder reuses the repository's original
+Reproducible source: tools/prepare_flying_mobs.py, tools/build_flying_mobs.py
+and tools/mob_groom.py (original Screech bat coat and fibre maps).
+The builder reuses the repository's original
 mesh/UV/PBR atlas machinery in tools/prepare_forest_mobs.py and the tangent
 normal-map function in tools/forest_surface.py. No downloaded model,
 texture, motion capture, third-party skin, or generative-image input is

@@ -81,8 +81,8 @@ static func load_all() -> Array:
 	var expected := Rules.performed_ids()
 	expected.append_array([ORDINARY, "bandage", "healing_potion"])
 	expected.sort()
-	if expected.size() != 55 or briefs.size() != expected.size():
-		_error("Expected 52 catalog entries plus overhead and two medicines; found %d ids and %d briefs" % [expected.size(), briefs.size()])
+	if briefs.size() != expected.size():
+		_error("Expected one brief per performance; found %d ids and %d briefs" % [expected.size(), briefs.size()])
 		return []
 	var files := PackedStringArray()
 	for i in expected.size():

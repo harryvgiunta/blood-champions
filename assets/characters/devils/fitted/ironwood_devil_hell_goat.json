@@ -162,31 +162,32 @@
   ],
   "runtime_height": 1.9676,
   "source_height": 1.9676,
-  "mesh_triangles": 16206,
-  "mesh_vertices": 10549,
+  "mesh_triangles": 26742,
+  "mesh_vertices": 21085,
   "max_influences": 4,
   "materials": [
     "Skin_HellGoat",
     "Bone_HellGoat",
     "Dark_HellGoat",
-    "Horn_HellGoat"
+    "Horn_HellGoat",
+    "Groom_HellGoat"
   ],
   "removed_materials": [
     "Fur_HellGoat"
   ],
-  "removed_triangles": 5888,
+  "removed_triangles": 208,
   "materials_from": "res://assets/characters/devils/ironwood_hell_goat.glb",
   "embedded_images": 0,
   "source": "The shipped ironwood_hell_goat.glb mesh, UVs and material slots refitted onto ironwood_ranger.glb's skeleton by tools/prepare_devil_skins.py. No third-party model, texture or motion was added.",
   "source_sha256": {
-    "ironwood_hell_goat.glb": "6ecd520c1699203f3801bf32c1e61fd1798844cc2a6280c88317fb37dbc76b8f",
-    "ironwood_ranger.glb": "d3adc895aeda613d72e74fd19c495b5ba8a7f7c7f28fe2f3df9d62a33da9652f"
+    "ironwood_hell_goat.glb": "3ea5d90d5b3b806b4f3795aed4a6078a1259893d9d10973e0a3eaf624f9c9e0f",
+    "ironwood_ranger.glb": "6daad3e894a9420f3491382a8eeb8c8be71ea15fc970c64b1086614ad651e1f9"
   },
   "reproducer": "python tools/build_devil_skins.py hell_goat",
   "fur": {
     "material": "Skin_HellGoat",
     "albedo": "res://assets/characters/devils/ironwood_devil_fur.png",
     "normal": "res://assets/characters/devils/ironwood_devil_fur_n.png",
-    "rule": "the body surface wears the tiling strand tile at runtime; the removed proxy geometry is what it replaces"
+    "rule": "tiled undercoat on the body beneath the skinned guard hairs"
   }
 }

@@ -55,9 +55,9 @@ void fragment() {
 	// Project it in chest space; no scene read or second-surface ray required.
 	float strip = dot(rest, vec3(-0.38, 1.0, 0.18)) + 0.13 - 0.027*strain;
 	float lens = (1.0 - smoothstep(0.015, 0.069, abs(strip))) * (0.35 + 0.65*polish);
-	vec3 smoke = mix(vec3(0.066, 0.18, 0.21), vec3(0.10, 0.115, 0.106), foot);
-	ALBEDO = mix(smoke, vec3(0.39, 0.55, 0.54), cloud);
-	EMISSION = vec3(0.46, 0.66, 0.64)*(0.39*roll + 0.16*lap + 0.45*lens + 0.19*polish)*(1.0 + 0.55*shock);
+	vec3 smoke = mix(vec3(0.036, 0.18, 0.38), vec3(0.04, 0.09, 0.20), foot);
+	ALBEDO = mix(smoke, vec3(0.24, 0.59, 0.89), cloud);
+	EMISSION = vec3(0.38, 0.79, 1.0)*(0.39*roll + 0.16*lap + 0.45*lens + 0.19*polish)*(1.0 + 0.55*shock);
 	ROUGHNESS = 0.12 + 0.35*cloud + 0.055*foot;
 	METALLIC = 0.0;
 	SPECULAR = 0.62;

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c2fpbstj4yy3k"
-path="res://.godot/imported/briar_route.svg-c50f8085f475eb93383aab448ae91d59.ctex"
+uid="uid://dq34ghdmmdo6t"
+path="res://.godot/imported/cinder_guard.png-80fc390c13251e1c34f56a896452a6b4.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ui/briar_route.svg"
-dest_files=["res://.godot/imported/briar_route.svg-c50f8085f475eb93383aab448ae91d59.ctex"]
+source_file="res://assets/ui/abilities/cinder_guard.png"
+dest_files=["res://.godot/imported/cinder_guard.png-80fc390c13251e1c34f56a896452a6b4.ctex"]
 
 [params]
 
@@ -38,6 +38,3 @@ process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
 detect_3d/compress_to=1
-svg/scale=1.0
-editor/scale_with_editor_scale=false
-editor/convert_colors_with_editor_theme=false

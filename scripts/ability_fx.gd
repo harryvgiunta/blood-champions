@@ -38,11 +38,11 @@ static func rotate_direction(direction: Vector3, yaw: float, pitch: float) -> Ve
 	return result.normalized()
 
 
-## A paid poison application, never a projectile timeout.
+## Poison onset or a confirmed freeze, never a projectile timeout.
 static func burst(parent: Node3D, at: Vector3, color: Color, scale: float = 1.0) -> void:
 	if not is_instance_valid(parent): return
 	var root := Fx.impact(parent, at, color, scale)
-	root.name = "AbilityPoisonBurst"
+	root.name = "ElementBurst"
 
 
 

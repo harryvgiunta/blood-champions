@@ -166,6 +166,21 @@ static func move(body: CharacterBody3D) -> void:
 		body.move_and_slide()
 
 
+## move_and_slide uses the engine's physics delta. Scale the actual sweep,
+## then put its collision response back in the driver's units. Otherwise each
+## frame slows the previous frame's velocity again. Ground gravity isn't gait;
+## flyers and ballistic leaps instead slow all three axes together.
+## A frozen body skips the entire tick, including this sweep.
+static func slide_at_rate(body: CharacterBody3D, rate: float, spatial := false) -> void:
+	if rate == 1.0:
+		body.move_and_slide()
+		return
+	var factor := Vector3(rate, rate if spatial else 1.0, rate)
+	body.velocity *= factor
+	body.move_and_slide()
+	body.velocity /= factor
+
+
 ## Whether this body has anywhere to go this frame: it is off its feet, or it is
 ## moving. The one rule `move` applies and the one a regression can read - a body
 ## with its feet down and no motion asks the world nothing at all.

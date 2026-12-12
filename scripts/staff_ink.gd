@@ -1,8 +1,7 @@
 extends MeshInstance3D
 ## Driver only: cast ownership, solved transforms, normalized impact footprint
-## and cancellation. Routes selected historical staff spells (fireball, grave_bloom,
-## ember_ward, orrery_seed, splinter_bolt) through their bespoke school shaders,
-## and current ActionInk staff spells (bone_spear, cinder_lance, fire_ray) through ActionInk.
+## and cancellation. LEGACY_STAFF retains school sculptures; performed spells
+## outside that set own independent ActionInk pages even when sharing audio.
 const Furnace = preload("res://scripts/vfx/schools/solar_furnace.gd")
 const Lance = preload("res://scripts/vfx/schools/cinnabar_lance.gd")
 const Ossuary = preload("res://scripts/vfx/schools/ossuary_spear.gd")
@@ -17,7 +16,8 @@ const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 enum Motion { FLIGHT, GATHER, RELEASE, STRIKE, VEST, RAY }
 const SEALS := {"fireball": Furnace, "cinder_lance": Lance, "bone_spear": Ossuary,
 	"grave_bloom": Bloom, "fire_ray": Sunbreak, "ember_ward": Mantle, "orrery_seed": Orrery}
-const STAFF_IDS := ["fireball", "cinder_lance", "bone_spear", "grave_bloom", "fire_ray", "ember_ward", "orrery_seed"]
+const STAFF_IDS := ["fireball", "cinder_lance", "bone_spear", "grave_bloom", "fire_ray", "ember_ward", "orrery_seed",
+	"splinter_bolt", "thorn_lance", "sporeburst", "frost_shard", "winter_star", "sun_cinder", "blood_needle"]
 ## Exact catalog IDs using pre-ActionInk school sculptures instead of ActionInk.
 const LEGACY_STAFF := {
 	"fireball": Furnace,
@@ -31,10 +31,16 @@ const LEGACY_STAFF := {
 const FLIGHTS := {
 	"fireball": [Color("ff9e36"), Color("72463d")],
 	"cinder_lance": [Color("ffcc82"), Color("bd7567")],
-	"bone_spear": [Color("f5e2ba"), Color("76b6b0")],
-	"splinter_bolt": [Color("a6ffdc"), Color("86a9a4")],
+	"bone_spear": [Color("ff3754"), Color("96243e")],
+	"splinter_bolt": [Color("66dfff"), Color("448fd4")],
 	"grave_bloom": [Color("a4df65"), Color("56635b")],
-	"orrery_seed": [Color("ffd16d"), Color("8688bb")],
+	"orrery_seed": [Color("84f368"), Color("208451")],
+	"thorn_lance": [Color("43fa72"), Color("107442")],
+	"sporeburst": [Color("c1fa30"), Color("7cae28")],
+	"frost_shard": [Color("55d9ff"), Color("2679ff")],
+	"winter_star": [Color("95efff"), Color("4c94ff")],
+	"sun_cinder": [Color("ff9123"), Color("d73a12")],
+	"blood_needle": [Color("ff1644"), Color("ad002f")],
 }
 var _pigments: Array[ShaderMaterial] = []
 var _motion: Motion
@@ -45,6 +51,7 @@ var _runner: Node
 var _replica_gather := false
 var _id := "" # Canonical school of this impression (also used by the rehearsal).
 var _cast_id := "" # Activation identity, not the school's art selector.
+var _corona: Node3D
 
 
 static func is_legacy_staff(id: String) -> bool:
@@ -151,8 +158,20 @@ static func flight(parent: Node3D, id: String, performed := false) -> MeshInstan
 	parent.add_child(node)
 	if performed:
 		# The interpolated tip already has -Z along travel, +Z in its wake.
-		ActionInk.mount(node, id, "flight")
+		var mount := ActionInk.mount(node, id, "flight")
+		if id == "sun_cinder" and mount != null:
+			for page: MeshInstance3D in mount.get_children():
+				if page.mesh.resource_name == "sun_cinder/flight@corona": node._corona = page
 	return node
+
+
+# Only a confirmed continuation sheds the outer train. Removing the page
+# from the carrier keeps the next leg and any later ricochets bare.
+func shed_corona() -> void:
+	if is_instance_valid(_corona):
+		_corona.hide()
+		_corona.queue_free()
+		_corona = null
 
 
 static func ray(parent: Node3D) -> MeshInstance3D:
@@ -242,7 +261,12 @@ func _setup_school(school_class, id: String, stage: StringName, motion: Motion) 
 	_id = id
 	_motion = motion
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_pigments = school_class.dress(self, stage)
+	# Fortune's native harpoon shares this sculpture. Do not change its
+	# material when binding the frozen leaves to Splinter Bolt.
+	if id == "splinter_bolt":
+		_pigments = Ossuary.dress(self, stage, true)
+	else:
+		_pigments = school_class.dress(self, stage)
 
 
 func _ready() -> void:

@@ -2,6 +2,7 @@ shader_type spatial;
 // One instanced surface: the opaque folded canopy and cutout leaf sprays.
 // Existing bush and litter cards keep their original atlas alpha and tint.
 render_mode cull_disabled, vertex_lighting, diffuse_lambert_wrap, specular_disabled;
+#include "woodwind.gdshaderinc"
 
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec4 tint : source_color = vec4(1.0);
@@ -17,13 +18,10 @@ void vertex() {
 	// A broad travelling gust in world space. Sampling a continuous field, not
 	// one random wave per card, keeps the fringe attached to its scaffold.
 	vec2 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
-	vec2 breeze = vec2(0.932, 0.362);
-	float t = TIME * wind_speed;
-	float gust = sin(t * 0.77 + dot(world, breeze) * wind_scale * 0.31);
-	gust += 0.23 * sin(t * 1.23 + dot(world, vec2(-0.32, 0.52)) * wind_scale + VERTEX.y * 0.11);
-	vec2 axis = normalize(MODEL_MATRIX[0].xz);
-	vec2 local_breeze = vec2(dot(axis, breeze), dot(vec2(-axis.y, axis.x), breeze));
-	VERTEX.xz += local_breeze * (gust * wind_strength * UV2.y);
+	float gust = wind_pressure(world, TIME);
+	float rustle = sin(TIME * wind_speed * 2.3 + dot(world, vec2(-0.32, 0.52)) * wind_scale + VERTEX.y * 0.29);
+	vec2 along = bend_axis(MODEL_MATRIX);
+	VERTEX.xz += along * ((gust + 0.22 * rustle) * wind_strength * UV2.y);
 }
 
 void fragment() {

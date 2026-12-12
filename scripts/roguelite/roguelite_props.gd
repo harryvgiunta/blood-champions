@@ -121,7 +121,7 @@ static func chest(parent: Node3D, at: Vector3, style: String = "chest",
 
 # --- shop ------------------------------------------------------------------
 
-## The shop island's stall: a keeper's counter with three wares and their prices.
+## The keeper displays three samples from the personal shelf.
 static func shop(parent: Node3D, at: Vector3, wares: Array, payload: Dictionary = {}) -> Node3D:
 	var root := Node3D.new()
 	root.name = "ShopIsland"
@@ -212,6 +212,15 @@ class ItemDetail extends Node3D:
 	func add_line(text: String, at: Vector3, ink: Color, tier: String, width: float) -> void:
 		_lines.append(RogueliteProps._plaque.bind(self, text, at, ink, tier, width))
 
+	func set_quote(text: String, tier: String) -> void:
+		_lines.clear()
+		for plaque in get_children():
+			remove_child(plaque)
+			plaque.queue_free()
+		add_line(text, Vector3.UP * 0.46, RogueliteProps._rarity_colour(tier), tier, 2.2)
+		if visible:
+			reveal()
+
 	func reveal() -> void:
 		# A drop changes hands without allocating any sign at all unless this
 		# viewport actually inspects it. Re-selecting does not re-build the text.
@@ -251,9 +260,11 @@ static func update_stock(shop_root: Node3D, wares: Array) -> void:
 			object.scale = Vector3.ONE * 0.64
 			sample.add_child(object)
 			var bounds: AABB = object.get_meta("bounds")
-			var detail := focus_detail(sample, shop_root, (object.transform * bounds).grow(0.07))
-			detail.add_line("%s  ·  %s  ·  %d GOLD" % [ware.name, tier.capitalize(), ware.price],
-				Vector3.UP * 0.46, _rarity_colour(tier), tier, 2.2)
+			focus_detail(sample, shop_root, (object.transform * bounds).grow(0.07))
+		if sample.get_meta("price", -1) != ware.price:
+			sample.set_meta("price", ware.price)
+			var detail := sample.get_node("FocusDetail") as ItemDetail
+			detail.set_quote("%s  ·  %s  ·  %d GOLD" % [ware.name, str(ware.rarity).capitalize(), ware.price], ware.rarity)
 		sample.position = Vector3((shown - 1) * 0.78, 1.48, 0.06)
 		sample.visible = not ware.get("sold", false)
 		if sample.get_index() != shown:

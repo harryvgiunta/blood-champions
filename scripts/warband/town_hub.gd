@@ -41,6 +41,9 @@ const Landmark = preload("res://scripts/warband/town_landmarks.gd")
 const FolkScript = preload("res://scripts/warband/town_folk.gd")
 const GuardScript = preload("res://scripts/warband/town_guard.gd")
 const DressingScript = preload("res://scripts/warband/town_dressing.gd")
+const Market = preload("res://scripts/warband/town_market.gd")
+const Gardens = preload("res://scripts/warband/town_gardens.gd")
+const Vista = preload("res://scripts/warband/town_vista.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const ForgePanelScript = preload("res://scripts/roguelite/town_forge_panel.gd")
 const ArmoryScript = preload("res://scripts/warband/town_armory.gd")
@@ -200,7 +203,6 @@ var flame: MeshInstance3D
 var bodies: Array = []
 
 var _wood: StandardMaterial3D
-var _earth: StandardMaterial3D
 var _ember: StandardMaterial3D
 var _iron: StandardMaterial3D
 ## Every wall, floor and hall collider in the town, on one body: the village kit
@@ -221,6 +223,8 @@ func _ready() -> void:
 		_build_body_layer()
 	_build_services()
 	_build_wood()
+	Gardens.plant(self)
+	Vista.install(self)
 	WorldEnvironmentKit.budget_practicals(self)
 	if host == null:
 		_build_ui()
@@ -293,9 +297,8 @@ func _unhandled_input(event: InputEvent) -> void:
 # --- the square ------------------------------------------------------------
 
 func _build_materials() -> void:
-	_wood = Geo.material(Color(0.20, 0.14, 0.09), 0.0, 0.85)
-	_earth = Geo.material(Color(0.12, 0.105, 0.09), 0.0, 0.97)
-	_iron = Geo.material(Color(0.28, 0.27, 0.26), 0.62, 0.5)
+	_wood = TextureLibrary.building_material("timber", Color("dbba8e"))
+	_iron = Geo.material(Color("505960"), 0.72, 0.4)
 	_ember = StandardMaterial3D.new()
 	_ember.albedo_color = Color(0.98, 0.62, 0.22)
 	_ember.emission_enabled = true
@@ -345,7 +348,7 @@ func _build_ground() -> void:
 		shape.shape = slab
 		shape.position = Vector3(0.0, -0.3, 0.0)
 		ground.add_child(shape)
-		Geo.box(ground, slab.size, Vector3(0.0, -0.3, 0.0), _earth)
+		Geo.box(ground, slab.size, Vector3(0.0, -0.3, 0.0), TextureLibrary.ground_material(WorldStyle.hearthstead()))
 	_build_paving()
 
 
@@ -401,6 +404,9 @@ func _build_north_gate() -> void:
 	SignKit.plank_board(gate, "wood_road", sign_at, 0.0, "GateSign")
 	var top := sign_at.y + SignKit.size_of("wood_road").y * 0.5 + 0.10
 	SignKit.hangers(gate, "wood_road", GATE_HEIGHT - 0.33, top, [0.62, -0.62], 0.14)
+	var tongues := VillageKit.Merged.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = GATE_SEED
 	for side in [-1.0, 1.0]:
 		# An iron bowl lashed to the post, with the fire of the gate in it.
 		Geo.cylinder(gate, 0.24, 0.15, 0.20,
@@ -410,6 +416,9 @@ func _build_north_gate() -> void:
 		var light := _lamp(gate, Vector3(side * (NORTH_GATE_HALF + 0.02), 3.86, 0.0),
 			Color(1.0, 0.66, 0.32), 2.4, 6.0)
 		light.name = "GateBrazier%d" % (1 if side < 0.0 else 2)
+		tongues.base = Transform3D(Basis.IDENTITY, Vector3(side * (NORTH_GATE_HALF + 0.02), 0, 0))
+		FireFx.flame_cards(tongues, VillageKit.materials().flame, rng, 0.65, 3.54)
+	tongues.commit(gate, "BrazierFlames", false)
 
 
 ## The settlement behind the stakes: the halls, the round dwellings and the one
@@ -490,7 +499,7 @@ func _build_wood() -> void:
 	add_child(solids)
 	var mouth := Rect2(-NORTH_GATE_HALF - 1.5, WALL_RADIUS - 2.0,
 		(NORTH_GATE_HALF + 1.5) * 2.0, WOOD_DEPTH + 12.0)
-	wood = ClearingScript.plant_wood(self, WorldStyle.night(),
+	wood = ClearingScript.plant_wood(self, WorldStyle.hearthstead(),
 		Rect2(-WALL_RADIUS, -WALL_RADIUS, WALL_RADIUS * 2.0, WALL_RADIUS * 2.0),
 		WOOD_DEPTH, [mouth, ARMORY_PLOT.grow(3.0)], [], TOWN_WOOD_SEED, solids, "TownWood")
 
@@ -506,6 +515,7 @@ func _build_campfire() -> void:
 	FireFx.flame_cards(merged, mats["flame"], rng, 1.22, 0.22)
 	flame = merged.commit(fire, "FireTongues", false)
 	FireFx.embers(fire, 0.22, 0.55, 26)
+	FireFx.smoke(fire, Vector3(0.12, 1.18, -0.10), 0.10, 9)
 	fire_light = OmniLight3D.new()
 	fire_light.name = "FireLight"
 	fire_light.light_color = Color(1.0, 0.62, 0.28)
@@ -630,6 +640,7 @@ func _build_services() -> void:
 	forge_layer.add_child(forge_panel)
 	forge_panel.configure(self)
 	DressingScript.build(self)
+	Market.garlands(self)
 
 
 ## A single building on the actual east plot, not a shopfront on Vey's hut.
@@ -652,8 +663,8 @@ func _build_run_portal() -> Node3D:
 	add_child(portal)
 	Landmark.waygate(portal)
 	var light := OmniLight3D.new()
-	light.light_color = Color(0.58, 0.82, 0.95)
-	light.light_energy = 2.0
+	light.light_color = Color("51e5ff")
+	light.light_energy = 2.65
 	light.omni_range = 6.8
 	light.position = Vector3(0.0, 2.2, 1.2)
 	portal.add_child(light)
@@ -672,24 +683,7 @@ func _build_quartermaster_desk() -> Node3D:
 	desk.name = "QuartermasterDesk"
 	desk.position = QUARTERMASTER_POINT
 	add_child(desk)
-	Geo.box(desk, Vector3(2.0, 0.12, 0.9), Vector3(0.0, 0.92, 0.0), _wood)
-	for x in [-0.82, 0.82]:
-		Geo.box(desk, Vector3(0.14, 0.86, 0.8), Vector3(x, 0.43, 0.0), _wood)
-	# The medicine chest: a folding of linen on the boards and a crate of
-	# stoppered draughts beside it.
-	var linen := Geo.material(Color(0.86, 0.82, 0.72), 0.0, 0.98)
-	for index in 3:
-		Geo.box(desk, Vector3(0.46, 0.05, 0.3),
-			Vector3(-0.35, 0.985 + float(index) * 0.052, 0.0),
-			linen)
-	Geo.box(desk, Vector3(0.26, 0.2, 0.32), Vector3(0.5, 1.04, 0.0),
-		Geo.material(Color(0.55, 0.44, 0.28), 0.3, 0.7))
-	var potion := Geo.material(Color(0.62, 0.13, 0.12), 0.0, 0.35)
-	for index in 2:
-		Geo.cylinder(desk, 0.04, 0.045, 0.13,
-			Vector3(0.44 + float(index) * 0.12, 1.2, 0.02),
-			potion, 10)
-	Geo.bake_parts(desk)
+	Market.furnish(desk, -1)
 	var lamp := _lamp(desk, Vector3(0.0, 1.5, 0.0), Color(0.78, 0.84, 1.0), 0.95, 5.0)
 	lamp.name = "DeskLamp"
 	return desk
@@ -703,50 +697,9 @@ func _build_vendor_counter(node_name: String, at: Vector3, accent: Color,
 	var counter := Node3D.new()
 	counter.name = node_name
 	counter.position = at
+	counter.rotation.y = atan2(-at.x, -at.z)
 	add_child(counter)
-	var iron := Geo.material(Color(0.30, 0.29, 0.28), 0.6, 0.55)
-	Geo.box(counter, Vector3(2.0, 0.12, 0.9), Vector3(0.0, 0.92, 0.0), _wood)
-	for x in [-0.82, 0.82]:
-		Geo.box(counter, Vector3(0.14, 0.86, 0.8), Vector3(x, 0.43, 0.0), _wood)
-	# Every counter in the market trades in medicine now, so the goods on the
-	# boards are what a band comes to buy: herb, linen and a stoppered draught.
-	var linen := Geo.material(Color(0.86, 0.82, 0.72), 0.0, 0.98)
-	var herb := Geo.material(Color(0.38, 0.44, 0.26), 0.0, 0.95)
-	var draught := Geo.material(Color(0.62, 0.13, 0.12), 0.0, 0.35)
-	match seat:
-		0:
-			# Orla: bundles of dried herb hung off the back bar, a folded stack of
-			# boiled linen laid out in front of them.
-			for index in 4:
-				var slot_x := -0.76 + float(index) * 0.5
-				Geo.beam(counter, Vector3(slot_x, 1.02, -0.26),
-					Vector3(slot_x + 0.06, 1.58, -0.32), 0.016, _wood, 5)
-				Geo.sphere(counter, 0.072, Vector3(slot_x + 0.06, 1.64, -0.32),
-					herb, Vector3(0.8, 1.35, 0.8))
-			for index in 3:
-				Geo.box(counter, Vector3(0.46, 0.045, 0.34),
-					Vector3(-0.34, 0.985 + float(index) * 0.046, 0.16), linen)
-		1:
-			# Brann: rows of stoppered draughts and the mortar that ground them.
-			for row in 3:
-				for column in 3:
-					Geo.cylinder(counter, 0.045, 0.05, 0.16,
-						Vector3(-0.54 + float(column) * 0.17, 1.03,
-							-0.18 + float(row) * 0.16), draught, 10)
-			Geo.sphere(counter, 0.11, Vector3(0.56, 1.01, 0.0), iron,
-				Vector3(1.0, 0.55, 1.0))
-		2:
-			# Vey: the band's medicine in both hands - a stack of dressings for the
-			# patrol and a crate of draughts to send out with it.
-			for index in 4:
-				Geo.box(counter, Vector3(0.52, 0.05, 0.42),
-					Vector3(-0.36, 0.985 + float(index) * 0.052, -0.02), linen)
-			for index in 4:
-				Geo.cylinder(counter, 0.042, 0.048, 0.15,
-					Vector3(0.40 + float(index % 2) * 0.11, 1.04,
-						-0.12 + float(index / 2) * 0.15), draught, 10)
-			Geo.box(counter, Vector3(0.34, 0.2, 0.36), Vector3(0.46, 0.96, -0.02), iron)
-	Geo.bake_parts(counter)
+	Market.furnish(counter, seat)
 	var lamp := _lamp(counter, Vector3(0.0, 1.5, 0.0), accent, 0.85, 4.5)
 	lamp.name = "StallLamp"
 	return counter

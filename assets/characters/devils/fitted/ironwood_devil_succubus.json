@@ -183,13 +183,13 @@
   ],
   "bind_bounds_max": [
     1.1778,
-    2.1512,
+    1.9785,
     0.1807
   ],
-  "runtime_height": 2.1009,
-  "source_height": 2.1009,
-  "mesh_triangles": 34110,
-  "mesh_vertices": 27642,
+  "runtime_height": 1.9321,
+  "source_height": 1.9321,
+  "mesh_triangles": 42516,
+  "mesh_vertices": 32153,
   "max_influences": 4,
   "materials": [
     "Skin_Succubus",
@@ -197,7 +197,8 @@
     "Eye_Succubus",
     "Leather_Succubus",
     "Horn_Succubus",
-    "Membrane_Succubus"
+    "Membrane_Succubus",
+    "Groom_Succubus"
   ],
   "removed_materials": [],
   "removed_triangles": 0,
@@ -205,8 +206,8 @@
   "embedded_images": 0,
   "source": "The shipped ironwood_succubus.glb mesh, UVs and material slots refitted onto ironwood_ranger.glb's skeleton by tools/prepare_devil_skins.py. No third-party model, texture or motion was added.",
   "source_sha256": {
-    "ironwood_succubus.glb": "df7605ef10544cdc56bb6e6091a51b0518f1d8325e0b41e09282b7ca1dc44660",
-    "ironwood_ranger.glb": "d3adc895aeda613d72e74fd19c495b5ba8a7f7c7f28fe2f3df9d62a33da9652f"
+    "ironwood_succubus.glb": "4b725d688dfb3d2fc5ca137c614bb18b1caa324a737d787e9f5bb15eb086afd9",
+    "ironwood_ranger.glb": "6daad3e894a9420f3491382a8eeb8c8be71ea15fc970c64b1086614ad651e1f9"
   },
   "reproducer": "python tools/build_devil_skins.py succubus"
 }

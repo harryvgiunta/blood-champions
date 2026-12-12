@@ -5,10 +5,10 @@ uniform float phase : hint_range(0.0,1.0) = 0.0;
 uniform float span = 1.5;
 uniform float rise = 1.2;
 uniform float clearance = 1.0;
-uniform vec4 bronze : source_color = vec4(0.62,0.34,0.135,1.0);
-uniform vec4 patina : source_color = vec4(0.14,0.30,0.28,1.0);
-uniform vec4 filed : source_color = vec4(0.92,0.69,0.38,1.0);
-uniform vec4 enamel : source_color = vec4(1.0,0.97,0.85,1.0);
+uniform vec4 bronze : source_color = vec4(0.16,0.54,0.86,1.0);
+uniform vec4 patina : source_color = vec4(0.055,0.18,0.40,1.0);
+uniform vec4 filed : source_color = vec4(0.42,0.88,1.0,1.0);
+uniform vec4 enamel : source_color = vec4(0.83,0.97,1.0,1.0);
 
 varying float station;
 varying float radial;

@@ -32,6 +32,7 @@ const PerfOverlayScript = preload("res://scripts/perf_overlay.gd")
 ## as `main.gd` keeps one for the frontier. Without it a warband body could start
 ## a skill's clock and never fire the arrow or the spell the clock was counting.
 const AbilitiesScript = preload("res://scripts/warband/warband_abilities.gd")
+const Elements = preload("res://scripts/elements.gd")
 ## The campaign's Escape window. The frontier's quick menu belongs to a level of
 ## that game; the world opens this one, which writes the same warband save and
 ## leaves for the same title.
@@ -418,7 +419,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-# --- the world's ground and its night --------------------------------------
+# --- the world's ground and sky --------------------------------------------
 
 ## The ground the camp, the trail and the town all stand on: one heightfield
 ## (`terrain.gd`), baked once, with one trimesh collider and one `height_at` the
@@ -428,7 +429,7 @@ func _input(event: InputEvent) -> void:
 ## Under it, the net: a catch floor below the lowest point of the field, so a body
 ## pushed through a collider lands somewhere rather than falling out of the map.
 func _build_ground() -> void:
-	var style: WorldStyle = WorldStyle.night()
+	var style := WorldStyle.hearthstead()
 	_town_at = TOWN_AT
 	_terrain = TerrainScript.install(self, style, load("res://assets/world/hearthstead_ground.res"))
 	# The net: a slab under the strip's lowest point, as wide and as long as the
@@ -825,6 +826,7 @@ func _on_body_shot(origin: Vector3, direction: Vector3, speed: float, charge: fl
 	arrow.hit_mask = PROJECTILE_HIT_MASK
 	arrow.authoritative_damage = true
 	arrow.heal_on_hit = rig.bow_heal_on_hit()
+	arrow.on_hit = abilities.projectile_hook(actor)
 	_arm_projectile(arrow, actor)
 	add_child(arrow)
 	arrow.launch(origin, direction, speed, damage, _projectile_exclude(actor),
@@ -860,6 +862,7 @@ func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: 
 	thrown.shooter = actor
 	thrown.hit_mask = THROWN_HIT_MASK
 	thrown.authoritative_damage = true
+	thrown.on_hit = abilities.projectile_hook(actor)
 	_arm_projectile(thrown, actor)
 	if weapon == "dagger":
 		thrown.blade_length = float(ArcherScript.dagger_profile(weapon_index).length)
@@ -1233,6 +1236,7 @@ func _on_enemy_attack(attacker, amount: float, victim) -> void:
 		return
 	if bool(victim.get("downed")):
 		return
+	amount *= Elements.exposure(victim, Elements.PHYSICAL)
 	var outcome := -1
 	if victim.has_method("receive_melee"):
 		outcome = int(victim.receive_melee(amount, WORLD_SOURCE,

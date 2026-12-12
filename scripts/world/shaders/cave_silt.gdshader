@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode vertex_lighting, diffuse_lambert;
+render_mode diffuse_lambert;
 
 // The walkable heightfield has a natural XZ projection. Keep the chamber's
 // triplanar rock on walls, not on every pixel under the player's feet.
@@ -7,6 +7,11 @@ uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, 
 uniform sampler2D rock_orh : filter_linear_mipmap, repeat_enable;
 uniform sampler2D floor_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D floor_orh : filter_linear_mipmap, repeat_enable;
+uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D floor_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+// Local XZ contact field. White outside the compact arenas.
+uniform sampler2D ground_light : hint_default_white, filter_linear_mipmap, repeat_disable;
+uniform float ground_scale = 0.0;
 uniform sampler2D noise_texture : filter_linear_mipmap, repeat_enable;
 uniform float rock_tile;
 uniform float floor_tile;
@@ -18,6 +23,8 @@ uniform float wetness;
 uniform float pools;
 varying vec2 bank_uv;
 varying vec4 scan_uv;
+varying vec3 plane;
+varying vec2 ground_uv;
 
 void vertex() {
 	// The mesh is already in the floor plan's frame. Moving the island onto
@@ -25,7 +32,8 @@ void vertex() {
 	vec2 p = VERTEX.xz;
 	bank_uv = vec2(p.x + 0.32 * p.y, p.y - 0.18 * p.x) / vec2(55.0, 32.0);
 	scan_uv = vec4(p * rock_tile, p * floor_tile);
-	ROUGHNESS = 0.88 - 0.20 * wetness;
+	plane = NORMAL;
+	ground_uv = p * ground_scale + 0.5;
 }
 
 void fragment() {
@@ -56,10 +64,25 @@ void fragment() {
 	vec3 pigment = mix(ledge, wash, deposit);
 	float film = growth * smoothstep(0.54, 0.74, banks.a) * (1.0 - 0.65 * deposit);
 	pigment = mix(pigment, growth_tint, film * 0.45);
-	float damp = wetness * 0.28 + pools * smoothstep(0.55, 0.75, banks.g) * 0.55;
+	float pool = pools * smoothstep(0.53, 0.70, banks.g - 0.06 * mix(rock.b, silt.b, deposit));
+	float damp = wetness * 0.28 + pool * 0.75;
 	float occlusion = mix(rock.r, silt.r, deposit);
-	ALBEDO = pigment * (1.0 - 0.38 * damp) * mix(0.85, 1.0, occlusion);
-	ROUGHNESS = mix(0.90, 0.46, damp);
-	SPECULAR = 0.18;
+	float contact = texture(ground_light, ground_uv).r;
+	ALBEDO = pigment * (1.0 - 0.38 * damp) * mix(0.85, 1.0, occlusion) * contact;
+	ROUGHNESS = mix(0.90, 0.27, damp);
+	SPECULAR = mix(0.18, 0.46, damp);
+	// Both OpenGL maps run right along +X and up along -Z. Project onto
+	// the actual ramp plane, calming the relief under the water and at range.
+	vec2 relief = vec2(0.0);
+	if (far < 1.0) {
+		vec2 a = vec2(0.0), b = vec2(0.0);
+		if (deposit < 1.0) { a = textureGrad(rock_normal, rock_uv, rx, ry).rg * 2.0 - 1.0; }
+		if (deposit > 0.0) { b = textureGrad(floor_normal, silt_uv, sx, sy).rg * 2.0 - 1.0; }
+		relief = mix(a, b, deposit) * (0.65 - 0.48 * damp) * (1.0 - far);
+	}
+	vec3 n = normalize(plane);
+	vec3 right = normalize(vec3(n.y, -n.x, 0.0));
+	n = normalize(n + right * relief.x + cross(n, right) * relief.y);
+	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(n, 0.0)).xyz);
 	AO = occlusion;
 }

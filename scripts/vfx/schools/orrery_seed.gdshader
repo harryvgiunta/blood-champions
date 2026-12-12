@@ -3,12 +3,12 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 uniform int beat = 0; // FLIGHT, GATHER, RELEASE, CONTACT, BURST
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
-uniform vec4 patina : source_color = vec4(0.16, 0.105, 0.095, 1.0);
-uniform vec4 brass : source_color = vec4(0.78, 0.48, 0.19, 1.0);
-uniform vec4 gilt : source_color = vec4(1.0, 0.82, 0.43, 1.0);
-uniform vec4 umbra : source_color = vec4(0.062, 0.095, 0.19, 1.0);
-uniform vec4 lapis : source_color = vec4(0.28, 0.56, 0.91, 1.0);
-uniform vec4 nacre : source_color = vec4(0.84, 0.96, 1.0, 1.0);
+uniform vec4 patina : source_color = vec4(0.035, 0.19, 0.09, 1.0);
+uniform vec4 brass : source_color = vec4(0.23, 0.74, 0.18, 1.0);
+uniform vec4 gilt : source_color = vec4(0.83, 1.0, 0.28, 1.0);
+uniform vec4 umbra : source_color = vec4(0.022, 0.16, 0.10, 1.0);
+uniform vec4 lapis : source_color = vec4(0.19, 0.88, 0.32, 1.0);
+uniform vec4 nacre : source_color = vec4(0.85, 1.0, 0.64, 1.0);
 
 varying vec3 grain_normal;
 varying float radial_station;
@@ -95,7 +95,7 @@ void fragment() {
 	float edge = pow(1.0 - clamp(abs(dot(normalize(NORMAL), VIEW)), 0.0, 1.0), 2.15);
 	vec3 n = normalize(grain_normal);
 	if (COLOR.b > 0.5) {
-		// Eclipse with a light-catching limb: the bevel goes blue around the
+		// Eclipse with a light-catching limb: the bevel goes jade around the
 		// shadow even looking down either pole. Never a uniform emissive orb.
 		float sky = dot(n, vec3(-0.82, 0.18, 0.54));
 		float crescent = smoothstep(-0.12, 0.31, sky);

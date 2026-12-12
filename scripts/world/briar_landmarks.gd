@@ -12,11 +12,9 @@ const MOSS := Color("858b4e")
 const LEAF := Color("acaa57")
 const COPPER := Color("c29546")
 
-# Only the current run's local mesh and its final RNG draw. The lift and the
-# radius affect placement, not geometry; no stage node is retained.
+# Cache one local mesh, never the stage or its material overrides.
 static var _last_seed: int
 static var _mesh: ArrayMesh
-static var _bearing: float
 
 class Batch:
 	var points := PackedVector3Array()
@@ -39,15 +37,15 @@ class Batch:
 		return mesh
 
 
-static func plant(stage: Node3D, radius: float, seed_value: int, pace: Callable = Callable()) -> void:
+static func plant(stage: Node3D, seed_value: int, pace: Callable = Callable()) -> void:
 	if _mesh == null or seed_value != _last_seed:
 		await _grow(seed_value, pace)
 	var oak := MeshInstance3D.new()
 	oak.name = "BriarWindthrow"
 	oak.mesh = _mesh
-	# Entry is (0, .62r) facing -Z. Local X is tangent to the rim.
-	oak.rotation.y = -_bearing
-	oak.position = Vector3(sin(_bearing), 0.0, -cos(_bearing)) * (radius + 6.1)
+	# Open Bowl: seat the torn stool in the far bank above the doors.
+	oak.position = Vector3(8.5, 8.0, -35.5)
+	oak.rotation.y = 0.14
 	stage.add_child(oak)
 
 
@@ -89,7 +87,6 @@ static func _grow(seed_value: int, pace: Callable) -> void:
 				Color("839652"))
 
 	_mesh = st.finish(mat)
-	_bearing = 0.31 + rng.randf_range(-0.025, 0.025)
 	_last_seed = seed_value
 
 

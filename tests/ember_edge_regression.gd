@@ -403,10 +403,11 @@ func damage_scaling() -> void:
 		var compact := 0.5 if fixture.compact else 1.0
 		var spell_power := 0.1 / 1.1 if fixture.spell else 0.0
 		var profile := float(player.active_profile().damage_mult)
+		var hand_power := float(Player.Mods.get_mod("sharp_claws").stats.melee_damage_mult) * int(fixture.melee)
 		var physical: float = body.rig.melee_base_damage("right") * (1.0 + float(fixture.worn_melee)) \
-			* (1.0 + 0.15 * int(fixture.melee)) * compact * profile
+			* (1.0 + hand_power) * compact * profile
 		var fire := 18.0 * (1.0 + float(fixture.worn_melee) + float(fixture.worn_spell)) \
-			* (1.0 + 0.15 * int(fixture.melee) + spell_power) * compact * profile
+			* (1.0 + hand_power + spell_power) * compact * profile
 		near(strike(), physical + fire, "paid melee contact uses either damage channel, additive fire bonuses and compact once")
 		near(body.combat._swing_state("right").damage, physical, "spell bonus leaves the physical portion unchanged")
 		for event in [Traits.Hit.PROJECTILE, Traits.Hit.AREA, Traits.Hit.TICK, Traits.Hit.PROC]:
@@ -419,7 +420,13 @@ func damage_scaling() -> void:
 	die = 0.499999
 	body.note_attack_landed(target, "right", 10.0, true, Traits.Hit.MELEE)
 	near(body.ember_edge.left, 7.0, "rank ten cannot lengthen the fixed seven-second lifetime")
-	near(body.melee_contact_bonus("right", Traits.Hit.MELEE), 18.0 * 2.35 * float(player.active_profile().damage_mult), "ability rank raises the fire damage")
+	var fire_at_cap := body.melee_contact_bonus("right", Traits.Hit.MELEE)
+	var base_fire := 18.0 * float(player.active_profile().damage_mult)
+	near(fire_at_cap, base_fire * Rules.proc_power("ember_edge", 10), "fire pays the displayed rank multiplier once")
+	player.ability_levels.ember_edge = 9
+	check(body.melee_contact_bonus("right", Traits.Hit.MELEE) < fire_at_cap, "the last rank improves live fire")
+	player.ability_levels.ember_edge = 11
+	near(body.melee_contact_bonus("right", Traits.Hit.MELEE), fire_at_cap, "excess ranks add no fire")
 
 func spell_and_melee_abilities() -> void:
 	equip()

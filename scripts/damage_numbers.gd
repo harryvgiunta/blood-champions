@@ -71,8 +71,13 @@ static func spawn(victim: Node3D, at: Vector3, amount: float, incoming := false,
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.top_level = true
 	victim.get_parent().add_child(label)
-	label._place(at, camera)
 	label._style()
+	# Keep fractional ticks distinct from hits and don't obscure a kill.
+	if finish.is_empty() and victim.has_meta(&"element_tick"):
+		label.modulate = victim.get_meta(&"element_tick")
+		label.text = String.num(amount, 1) if amount >= 0.05 else "<0.1"
+		label.font_size = 55
+	label._place(at, camera)
 	label._pose()
 	_active.append(label)
 	_receipts[label._victim_id] = label

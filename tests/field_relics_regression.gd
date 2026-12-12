@@ -335,7 +335,7 @@ func blast(keg: Body) -> void:
 		if unit is Director.BloodSpawn:
 			payout[0] += int(value > 0 and unit.state != "BURST")
 		else:
-			payout[0] += ceili(maxf(1.0, value) * 2.5)
+			payout[0] += ceili(maxf(1.0, value) * 0.5)
 	for foe in foes: foe.defeated.connect(note_defeat)
 	var purse: int = director.gold()
 	var saves := [0]
@@ -425,7 +425,7 @@ func rich_ground() -> void:
 		return
 	var granted: Dictionary = player.take_mod("rich_ground")
 	check(granted.get("ok", false) and count_before == ledger._live.size(), "a purchase does not regenerate live relics")
-	for count in 4: player.take_mod("rich_ground")
+	for count in 9: player.take_mod("rich_ground")
 	director.wave = 2
 	director._begin_island("arena")
 	director._begin_level()
@@ -437,7 +437,7 @@ func rich_ground() -> void:
 	var base: Array = survey.layout(0)
 	var rich := Posts._survey(director).layout(Posts.bonus_posts(director))
 	check(rich.size() == base.size() + 10 and rich.slice(0, base.size()) == base,
-		"five stacks add ten safe sites without rerolling the ordinary supply (%d -> %d)" % [base.size(), rich.size()])
+		"ten stacks add ten safe sites without rerolling the ordinary supply (%d -> %d)" % [base.size(), rich.size()])
 	well_chances()
 	ledger._physics_process(1.0 / 60.0)
 	check(ledger._live.size() == rich.size(), "the authoritative floor really mounts every earned breakable")

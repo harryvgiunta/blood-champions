@@ -232,6 +232,36 @@ func _test_stride_change(holder: Node3D) -> void:
 	print("GAIT_TRANSITION sprint_entry_m=%.5f max_ankle_step_m=%.4f reverse_step_cycles=%.5f" % [entry,max_step,reverse_step])
 	rig.free()
 
+# The old fall loop spread both arms almost straight out after 150 ms.
+# Measure the silhouette and motion in rig space, not the capsule's ascent.
+func _test_jump_arc(holder: Node3D) -> void:
+	var source := _build(holder)
+	var replica := _build(holder)
+	var apex: Dictionary
+	var widest := 0.0
+	var error := 0.0
+	for frame in 66:
+		var velocity := Vector3(0, 7.0 - 20.0 * frame * FRAME, -5)
+		source.set_locomotion(velocity, false)
+		if frame % SNAPSHOT_FRAMES == 0:
+			replica.receive_locomotion(velocity, false)
+			replica.apply_animation_state(source.get_animation_state())
+		source.advance_animation(FRAME)
+		replica.advance_animation(FRAME)
+		var joints := replica.get_joint_positions()
+		if frame >= 10:
+			widest = maxf(widest, absf(joints.left_wrist.x - joints.right_wrist.x))
+			error = maxf(error, _pose_distance(joints, source.get_joint_positions()))
+		if frame == 20:
+			apex = joints
+		elif frame == 35:
+			check(apex.right_ankle.y - joints.right_ankle.y > 0.20, "The trailing heel unfolds on descent")
+			check(apex.right_wrist.distance_to(joints.right_wrist) > 0.10, "The arms counter-swing past the apex")
+	check(widest < 1.05, "Jump and long fall keep the arms tucked (%.3f m across)" % widest)
+	check(error < 0.005, "The observer follows the jump between snapshots (%.4f m)" % error)
+	source.free()
+	replica.free()
+
 func _test_slide_jump(holder: Node3D) -> void:
 	var rig := _build(holder)
 	rig.set_cover(false,Vector3.ZERO,1.0,false,Vector3.ZERO)
@@ -307,6 +337,7 @@ func run() -> void:
 	_test_shoes(holder,15) # Actual 0.86-scale recruit, face and gear flair included.
 	_test_shoes(holder,189) # Actual 1.14-scale recruit.
 	_test_stride_change(holder)
+	_test_jump_arc(holder)
 	_test_slide_jump(holder)
 	_test_clone_playout(holder)
 	holder.queue_free()

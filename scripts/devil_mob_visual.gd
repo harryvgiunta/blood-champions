@@ -116,8 +116,8 @@ const MOVE_THRESHOLD := 0.22
 ## creature GLB whose PBR atlases it borrows (a skin ships no images of its own),
 ## the node, and the measured fit scale - the creature's neck height over the
 ## ranger's, which is both how the skin was authored and how tall the body stands.
-## `fur` is the one creature whose coat used to be a shell of spike geometry: its
-## body surface wears the strand tile `tools/devil_fur.py` authors instead.
+## The goat's tiled undercoat sits beneath the skinned guard hairs. The latter
+## use the native palette's own cutout material, like the succubus's locks.
 const SPECIES := {
 	"hell_goat": {
 		"skin": "res://assets/characters/devils/fitted/ironwood_devil_hell_goat.glb",
@@ -1063,8 +1063,7 @@ func rank_chest_position() -> Vector3:
 ## Every surface of the skin wears the creature's own material, copied so this
 ## body's paint is its own. A skin ships no images: the PBR atlases come from the
 ## creature's shipped GLB, matched by the material names the fit tool carried
-## across - which is why the fur tile is applied here, on the surface the removed
-## spike proxy used to stand in front of.
+## across. The goat's undercoat tile only replaces the skin, not the guard hairs.
 func _dress_skin() -> void:
 	_paint.clear()
 	_paint_base.clear()

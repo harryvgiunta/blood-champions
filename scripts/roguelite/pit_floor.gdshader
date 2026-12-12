@@ -27,6 +27,6 @@ void fragment() {
 	vec3 stone = rock.rgb * slate_pigment.rgb;
 	vec3 clay = silt.rgb * sand_pigment.rgb;
 	float shade = texture(ground_light, (ground_xz - ground_light_region.xy) * ground_light_region.z).r;
-	ALBEDO = mix(stone, clay, cover) * (0.89 + 0.20 * wash.a) * shade;
+	ALBEDO = mix(stone, clay, cover) * (0.89 + 0.20 * wash.a) * shade * COLOR.rgb;
 	ROUGHNESS = 0.96;
 }

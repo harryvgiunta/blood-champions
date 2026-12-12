@@ -449,7 +449,7 @@ func _drive(delta: float) -> void:
 	velocity.x = move_toward(velocity.x, desired.x, acceleration * delta)
 	velocity.z = move_toward(velocity.z, desired.z, acceleration * delta)
 	velocity.y = clampf((height - global_position.y) * 6.0, -4.0, 5.0)
-	move_and_slide()
+	MobLod.slide_at_rate(self, _motion_rate, true)
 	_achieved_motion = get_real_velocity()
 
 func _choose_flight_goal() -> void:
@@ -513,5 +513,5 @@ func _drive_bat(delta: float) -> void:
 	# Brake at measured clearance even while reversing a fast climb or dive.
 	velocity.y = clampf(velocity.y, minf(0.0, (floor_height + 0.15 - global_position.y) / delta),
 		maxf(0.0, (roof - global_position.y) / delta))
-	move_and_slide()
+	MobLod.slide_at_rate(self, _motion_rate, true)
 	_achieved_motion = get_real_velocity()

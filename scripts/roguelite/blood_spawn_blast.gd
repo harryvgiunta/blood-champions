@@ -2,6 +2,7 @@ extends RefCounted
 ## A burst owns a single overlap query. Bite uses the same world-occlusion rule,
 ## but only tests the quarry it was already committed to.
 
+const Elements = preload("res://scripts/elements.gd")
 const VICTIM_LAYERS := 2 | 4
 const SOURCE_ID := 94  # Hostile family, never a party slot.
 const MAX_SHAPES := 512  # Includes child hurt areas as well as physical bodies.
@@ -78,7 +79,7 @@ static func resolve(source: CharacterBody3D, origin: Vector3, radius: float,
 		# Always use the target's own damage/death path, including other blots.
 		# No faction, roster, or original-quarry filter belongs here.
 		var previous_health: Variant = body.get("health")
-		body.call("take_damage", damage * falloff, SOURCE_ID, false)
+		body.call("take_damage", damage * falloff * Elements.exposure(body, Elements.FIRE), SOURCE_ID, false)
 		if not living(body) or (previous_health != null and body.get("health") >= previous_health):
 			continue  # No physical reaction to a dodge or a fully absorbed blow.
 		if body.has_method("apply_blast_impulse"):

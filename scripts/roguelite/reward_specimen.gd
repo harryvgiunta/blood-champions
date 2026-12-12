@@ -98,7 +98,13 @@ static func build(id: String, kind: String, tier: String) -> Node3D:
 static func _skill_form(id: String) -> String:
 	match id:
 		"barrage": return "barrage"
-		"triple_volley": return "volley"
+		"triple_volley", "rime_fan": return "volley"
+		"briar_volley": return "paired_shafts"
+		"frost_shard", "winter_star", "glacier_crash", "splinter_bolt": return "rime"
+		"blood_needle": return "ichor_vial"
+		"thorn_lance": return "javelin_iron"
+		"sporeburst": return "life_font"
+		"viper_fangs": return "blade_pair"
 		"rain_of_ash": return "rain"
 		"piercing_shot": return "shaft"
 		"snap_shot": return "bow_short"
@@ -110,7 +116,7 @@ static func _skill_form(id: String) -> String:
 		"rebuke": return "shield_wood"
 		"shield_bash", "shield_shove": return "shield_buckler"
 		"bone_spear": return "staff_bone"
-		"fireball": return "fire_seed"
+		"fireball", "sun_cinder": return "fire_seed"
 		"grave_bloom": return "focus_skull_death"
 		"ember_ward": return "breach_seal"
 		"fire_ray": return "staff_fire"

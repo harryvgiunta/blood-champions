@@ -281,12 +281,14 @@ func run() -> void:
 	check(session.world == world, "the session remembers the world it replicates")
 
 	# --- what the host encodes ---------------------------------------------
+	guard.set_meta(&"element_stacks", 0x13012) # Frozen, three Cold, one Poison, two Bleed.
 	var entries: Array = session.collect_mob_entries(70.0)
 	check(entries.size() == 1, "only the guard with a snapshot is encoded (%d)" % entries.size())
 	if entries.size() == 1:
 		var entry: Array = entries[0]
 		check(str(entry[0]) == "CampWatcher1", "the entry is keyed by the guard's name")
 		check(typeof(entry[1]) == TYPE_DICTIONARY, "the entry carries the guard's snapshot")
+		check(entry[1].get("elm", 0) == 0x13012, "the visible wound counts travel with health")
 		check(NetLimits.size(entry) <= NetLimits.PAYLOAD,
 			"one encoded mob fits NetLimits.PAYLOAD (%d)" % NetLimits.size(entry))
 	var batches: Array = NetLimits.batches(entries, [MOB_TICK])
@@ -298,11 +300,14 @@ func run() -> void:
 		"a mob outside the reach is never sent")
 
 	# --- what the guest applies --------------------------------------------
+	guard.remove_meta(&"element_stacks")
 	session.apply_mob_states(MOB_TICK, [
-		["CampWatcher1", {"h": 12.0}],
+		["CampWatcher1", {"h": 12.0, "elm": 0x13012}],
 		["NoSuchGuard", {"h": 1.0}],
 	])
 	check(guard.replica, "applying a state stops the guard's local AI")
+	check(guard.get_meta(&"element_stacks", 0) == 0x13012 and not guard.has_meta(&"element_motion"),
+		"the replica shows Frozen without owning an AI clock")
 	check(is_equal_approx(guard.health, 12.0), "applying a state writes its health (%f)" % guard.health)
 	check(guard.applied_tick == MOB_TICK, "the batch tick reaches the snapshot")
 	check(world.guards.size() == 2, "an unknown name invents no guard")
@@ -310,6 +315,7 @@ func run() -> void:
 	session.receive_mobs(MOB_TICK + 1, [["CampWatcher1", {"h": 4.0}]])
 	check(is_equal_approx(guard.health, 4.0), "the mob RPC applies the same batch")
 	check(guard.applied_tick == MOB_TICK + 1, "the mob RPC carries its own tick")
+	check(not guard.has_meta(&"element_stacks"), "a fresh snapshot removes expired effects")
 
 	# --- the host's one-shot announcements ---------------------------------
 	var loot: Array = session.collect_new_loot()

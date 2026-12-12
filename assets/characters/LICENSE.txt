@@ -364,7 +364,7 @@ proportion only; they are not redistributed and are not build inputs.
 Sources:
   Quaternius — Universal Base Characters (CC0):
     Superhero_Female_FullBody, Superhero_Male_FullBody (body, face, eyes,
-    65-bone skeleton) and the long hair cards.
+    65-bone skeleton) and source maps for the brows and lashes.
   Quaternius — Modular Character Outfits Fantasy (CC0):
     Female_Ranger and Male_Ranger (body, arms, hands, belts, legs, boots,
     hood, pauldron), with their source skin/leather PBR maps.
@@ -379,7 +379,8 @@ Original modifications in this repository:
   - goat: human head removed; jet-black furred body with a bare black goat
     skull, empty sockets, black ram horns, hooves and claws; no armor,
     harness, rings or glowing eyes; compact black neck and feral hunch;
-  - succubus: large black satanic horns, clean half-open bat-wing membranes,
+  - succubus: swept keratin horns rooted in the skull, fitted fangs and
+    parted locks (tools/mob_groom.py), clean half-open bat-wing membranes,
     spade tail and claws; no waistband, belt or loincloth ring;
   - gargoyle: naked basalt stone body, folded stone wings, feral hunch,
     spinal/shoulder/forearm spikes, fangs, crown horns and oversized claws;
@@ -388,6 +389,11 @@ Original modifications in this repository:
     tail;
   - beast cranial horns, spinal ridge, enlarged toe claws and charred/ember
     coat treatment;
+  - original skinned locks, guard hairs and embedded pigment, normal and
+    roughness maps on the succubus, goat and Screech bat (including the
+    fitted devil variants). tools/mob_groom.py grows these from the shipped
+    meshes; the succubus uses the scalp projection in tools/scalp_groom.py.
+    CC BY-NC-SA 4.0, LICENSE.md section 3, like the underlying assets;
   - tinted source skin/leather/hair/eye maps that retain the source pores,
     grain, weave and iris structure; authored bone, horn, membrane, cloth,
     stone and fur maps;
@@ -417,8 +423,10 @@ are not CC0 and may not be used commercially.
 
 Reproduce with:
   python tools/build_devils.py all
+  python tools/build_devil_skins.py all
   Godot_v4.7.2-stable_win64_console.exe --headless --editor --path . --import
-  Godot_v4.7.2-stable_win64_console.exe --headless --path . --script res://tests/devil_mobs_regression.gd
+  Godot_v4.7.2-stable_win64_console.exe --path . --script res://tools/bake_sever_inputs.gd -- --no-mouse-capture
+  python tests/succubus_horn_fit.py
 
 A fresh build reproduces the measured geometry, rigs, clip timing and texture
 recipes; byte-identical output is not promised because Blender's Smart UV
@@ -435,8 +443,8 @@ Final shipped hashes:
   ironwood_hell_goat.json SHA-256: 4a9fc3ef1e571eefcd803db21e839f2a939707b6cd6c5cef617af26ad191bbc8
   ironwood_spawn.glb SHA-256: f9bbd3b1493c29cbced64762504dbe5a6360e4e3b8a81d2a0a5d35ff1d67a866
   ironwood_spawn.json SHA-256: 53e216811dbb905abe6814b3a5860f51a4e9ca4a33cb233e95c6fa6066853ddf
-  ironwood_succubus.glb SHA-256: df7605ef10544cdc56bb6e6091a51b0518f1d8325e0b41e09282b7ca1dc44660
-  ironwood_succubus.json SHA-256: d81d9bb3bcdf6439bc025ebcfe90d034adb23620a6ecb199e500d2a2bf4afdf6
+  ironwood_succubus.glb SHA-256: 4b725d688dfb3d2fc5ca137c614bb18b1caa324a737d787e9f5bb15eb086afd9
+  ironwood_succubus.json SHA-256: cfe296703524fe6440e0af7d71d62cb6dba73d8babe8fa8d48f2528824e985a5
 
 IRONWOOD UNHOLY FOREST MOBS AND MAKESHIFT GEAR — ORIGINAL PROCEDURAL WORK
 

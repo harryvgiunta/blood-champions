@@ -1,11 +1,12 @@
 shader_type spatial;
-// Lit fractured stone. The vertex-lit mesh supplies the planes; the scan
+// Lit fractured stone. The mesh supplies the planes; the scan
 // supplies pigment and cavities. Long clay lenses, not repeating bright
 // lines, separate the cool host rock from the rust left in the cleavage.
-render_mode cull_back, vertex_lighting, diffuse_lambert;
+render_mode cull_back, diffuse_lambert;
 
 uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_orh : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D floor_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 // Linear data, not colour: R broad, G medium, B fine/clumpy, A broad.
 uniform sampler2D noise_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
@@ -35,7 +36,6 @@ void vertex() {
 	plan_normal = NORMAL;
 	// Affine in plan space: identical on a large lintel or a dense wall.
 	bed_uv = vec2(dot(VERTEX, vec3(1.0, 0.26, 0.73)), dot(VERTEX, vec3(0.16, 1.0, -0.31))) / vec2(51.0, 30.0);
-	ROUGHNESS = mix(0.92, 0.68, wetness);
 }
 
 void fragment() {
@@ -63,6 +63,15 @@ void fragment() {
 	vec2 dx_z = dFdx(uv_z);
 	vec2 dy_z = dFdy(uv_z);
 	vec3 albedo, orh;
+	vec3 relief = vec3(0.0);
+	float distance_fade = smoothstep(4.0, 36.0, -VERTEX.z);
+	// Tangent offsets only: no flat-map component to bias a blended face
+	// towards its dominant axis. Match the signed projection on each plane.
+	vec3 tx = vec3(0.0, 0.0, -sg.x);
+	vec3 ty = vec3(sg.y, 0.0, 0.0);
+	vec3 tz = vec3(sg.z, 0.0, 0.0);
+	vec3 up = vec3(0.0, 1.0, 0.0);
+	vec3 back = vec3(0.0, 0.0, -1.0);
 	// On a single-plane face both other axes were already skipped by the
 	// 0.004 cutoff: 0.33^5 < 0.004. Do not compute powers, normalize weights
 	// and traverse three sampling branches just to get back that one texel.
@@ -75,6 +84,10 @@ void fragment() {
 		vec2 dy = px ? dy_x : (py ? dy_y : dy_z);
 		albedo = textureGrad(rock_albedo, uv, dx, dy).rgb;
 		orh = textureGrad(rock_orh, uv, dx, dy).rgb;
+		if (distance_fade < 1.0) {
+			vec2 bump = textureGrad(rock_normal, uv, dx, dy).rg * 2.0 - 1.0;
+			relief = (px ? tx : (py ? ty : tz)) * bump.x + (py ? back : up) * bump.y;
+		}
 	} else {
 		vec3 sq = a * a;
 		vec3 w = sq * sq * a;
@@ -85,19 +98,32 @@ void fragment() {
 		if (w.x > 0.0) {
 			albedo += textureGrad(rock_albedo, uv_x, dx_x, dy_x).rgb * w.x;
 			orh += textureGrad(rock_orh, uv_x, dx_x, dy_x).rgb * w.x;
+			if (distance_fade < 1.0) {
+				vec2 bump = textureGrad(rock_normal, uv_x, dx_x, dy_x).rg * 2.0 - 1.0;
+				relief += (tx * bump.x + up * bump.y) * w.x;
+			}
 		}
 		if (w.y > 0.0) {
 			albedo += textureGrad(rock_albedo, uv_y, dx_y, dy_y).rgb * w.y;
 			orh += textureGrad(rock_orh, uv_y, dx_y, dy_y).rgb * w.y;
+			if (distance_fade < 1.0) {
+				vec2 bump = textureGrad(rock_normal, uv_y, dx_y, dy_y).rg * 2.0 - 1.0;
+				relief += (ty * bump.x + back * bump.y) * w.y;
+			}
 		}
 		if (w.z > 0.0) {
 			albedo += textureGrad(rock_albedo, uv_z, dx_z, dy_z).rgb * w.z;
 			orh += textureGrad(rock_orh, uv_z, dx_z, dy_z).rgb * w.z;
+			if (distance_fade < 1.0) {
+				vec2 bump = textureGrad(rock_normal, uv_z, dx_z, dy_z).rg * 2.0 - 1.0;
+				relief += (tz * bump.x + up * bump.y) * w.z;
+			}
 		}
 	}
 	// At bow range, broad split faces and the shadow below a lip should
 	// survive, not the white edges of a hundred individual chips.
-	float distance_fade = smoothstep(4.0, 36.0, -VERTEX.z);
+	vec3 face = n + (relief - n * dot(relief, n)) * (0.78 * (1.0 - distance_fade));
+	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(face, 0.0)).xyz);
 	albedo = mix(albedo, bed_colour, 0.21 + 0.46 * distance_fade) * rock_tint;
 	float side = 1.0 - abs(n.y);
 	float shelf = smoothstep(0.44, 0.85, n.y);

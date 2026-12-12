@@ -14,13 +14,15 @@ Most town windows share the same frame:
 > a forged iron clamp gripping a torn vellum page, titled on the clamp,
 > sealed in wax, with its action plates on the page.
 
-The departure board uses `LedgerFrame`: an original Briarwood route woodcut,
-the fighter's equipped pair, the actual bank and record, and one focused
-departure button. The title's `hearthstead_plate.png` is an original eclipse
-and waygate illustration (`tools/ui_theme/hearthstead_plate.py`). The release
-crest is drawn in `tools/ui_theme/champions_crest.svg`; `briar_route.svg` is
-its own editable woodcut. All three are original project art under §3 of the
-repository licence. The in-world run receipt stays small and nonblocking.
+The departure board uses `LedgerFrame`: a wide view of the waygate's swirling
+Briarwood, the fighter's equipped pair, the actual bank and record, and one
+focused departure button. The Warden, bat and spider curl around the trail,
+leaving the left side of `briar_route.png` dark for the floor and place names.
+The title's `hearthstead_plate.png` is an original eclipse and waygate
+illustration (`tools/ui_theme/hearthstead_plate.py`). The release crest is
+drawn in `tools/ui_theme/champions_crest.svg`. All three are original project
+art under §3 of the repository licence. The in-world run receipt stays small
+and nonblocking.
 
 Chest drafts are the exception to menu pages: engraved three-dimensional signs
 unfold from the open lid on the owner's screen. Their real faces receive the

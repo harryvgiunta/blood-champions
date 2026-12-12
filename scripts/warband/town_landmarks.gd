@@ -4,6 +4,7 @@ extends RefCounted
 const Kit = preload("res://scripts/world/village_kit.gd")
 const Geo = preload("res://scripts/geo.gd")
 const WAY_SKIN = preload("res://scripts/world/shaders/town_waygate.gdshader")
+const SPRAY = preload("res://scripts/world/shaders/town_spray.gdshader")
 
 # Original Hearthstead sign cuts; source is this script (LICENSE.md §2).
 # All the coloured cuts, nailheads, plank edges and motifs use one paint,
@@ -201,13 +202,13 @@ class Relief:
 
 static func waygate(portal: Node3D) -> void:
 	var sculpt := Relief.new()
-	var granite := TextureLibrary.boulder_material(Color("c1c9bd"))
-	var light_cut := TextureLibrary.boulder_material(Color("e1d8b9"))
-	var bronze := Geo.material(Color("b39358"), 0.42, 0.57)
-	var enamel := Geo.material(Color("89bfba"), 0.17, 0.50)
+	var granite := TextureLibrary.boulder_material(Color("4f8895"))
+	var light_cut := TextureLibrary.boulder_material(Color("ffe4bd"))
+	var bronze := Geo.material(Color("efac4c"), 0.62, 0.29)
+	var enamel := Geo.material(Color("11a7ac"), 0.23, 0.19)
 	enamel.emission_enabled = true
-	enamel.emission = Color("65948e")
-	enamel.emission_energy_multiplier = 0.22
+	enamel.emission = Color("12e8df")
+	enamel.emission_energy_multiplier = 0.77
 	for hand: float in [-1.0, 1.0]:
 		var mirror := Vector2(hand, 1.0)
 		for i in INNER.size()-1:
@@ -228,11 +229,29 @@ static func waygate(portal: Node3D) -> void:
 			var across := ((b+c-a-d)*0.5).normalized()
 			var h := minf((c+d-a-b).length()*0.18, 0.37)
 			for face: float in [-1.0, 1.0]:
+				# Brass lining follows each block's cut and depth, not a
+				# floating ring. Keep a notch at the mortar bed.
+				var foot := a.lerp(d, 0.037)
+				var head := d.lerp(a, 0.037)
+				sculpt.piece(bronze, [foot + across*0.035, foot + across*0.095,
+					head + across*0.095, head + across*0.035], face*(z+0.006), 0.025, 0.06)
 				var tip := mid + axis*h
 				var heel := mid - axis*h
 				var shoulder := mid - across*0.14
 				sculpt.piece(bronze, [tip, mid + across*0.064, heel, shoulder], face*(z+0.012), 0.018)
 				sculpt.piece(enamel, [tip.lerp(mid,0.24), mid, heel.lerp(mid,0.26), shoulder.lerp(mid,0.48)], face*(z+0.032), 0.008)
+		# A swept kingfisher wing breaks the heavy outline of each shoulder.
+		# The three vanes rise away from the gap and the start prompt.
+		for index in 3:
+			var root := Vector2(1.48 + 0.27*index, 3.93 - 0.39*index) * mirror
+			var tip := Vector2(2.51 + 0.19*index, 4.85 - 0.54*index) * mirror
+			var angle := (tip - root).normalized()
+			var rib := Vector2(-angle.y*hand, absf(angle.x))
+			var vane := [root - rib*0.16, root + rib*0.14, root.lerp(tip,0.54) + rib*0.14,
+				tip, root.lerp(tip,0.49) - rib*0.18]
+			sculpt.piece(bronze, vane, 0.0, 0.20)
+			sculpt.piece(granite, [root + angle*0.10, root.lerp(tip,0.53) + rib*0.085,
+				root.lerp(tip,0.84), root.lerp(tip,0.49) - rib*0.10], 0.0, 0.224)
 	# A proud wedge locks the two halves. Its eye and the long descending
 	# needle form a single landmark when the little stones are too far to read.
 	sculpt.piece(light_cut, [Vector2(-0.39,4.79), Vector2(0.0,5.06), Vector2(0.39,4.79),
@@ -242,6 +261,28 @@ static func waygate(portal: Node3D) -> void:
 		sculpt.piece(enamel, [Vector2(0,4.86), Vector2(0.135,4.65), Vector2(0,4.38), Vector2(-0.135,4.65)], face*0.598, 0.035, 0.72)
 	sculpt.commit(portal, "CarvedWaystones")
 	_add_threshold(portal)
+	_add_spray(portal)
+
+
+static func _add_spray(portal: Node3D) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4407
+	var points := SurfaceTool.new()
+	points.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 54:
+		var side := 1.0 if i % 2 else -1.0
+		var root := Vector3(side * rng.randf_range(1.12, 2.57), rng.randf_range(-0.35, 0.48), rng.randf_range(0.44, 1.16))
+		points.set_color(Color("ffb449") if i % 3 == 0 else Color("78fafa"))
+		points.set_uv2(Vector2(rng.randf(), rng.randf()))
+		for uv: Vector2 in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.ZERO, Vector2.ONE, Vector2.DOWN]:
+			points.set_uv(uv)
+			points.add_vertex(root)
+	var paint := ShaderMaterial.new()
+	paint.shader = SPRAY
+	var sparks := Geo.mesh_node(portal, points.commit(), paint)
+	sparks.name = "WaygateSpray"
+	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sparks.custom_aabb = AABB(Vector3(-3.0, -0.5, -0.1), Vector3(6.0, 5.2, 1.8))
 
 
 static func _add_threshold(portal: Node3D) -> void:
@@ -274,6 +315,7 @@ static func _add_threshold(portal: Node3D) -> void:
 					st.add_index(v)
 	var skin := ShaderMaterial.new()
 	skin.shader = WAY_SKIN
+	skin.set_shader_parameter("vision", preload("res://assets/world/briar_vision.png"))
 	skin.set_shader_parameter("brush_grain", preload("res://assets/world/textures/terrain_noise.png"))
 	var node := Geo.mesh_node(portal, st.commit(), skin)
 	node.name = "BeyondTheSill"

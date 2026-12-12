@@ -344,9 +344,9 @@ static func _tidegate(book: Dictionary) -> void:
 			# Leave wind windows under the crest; shade the bowed thickness with
 			# raised flutes and a foam lip instead of painting a fan on the floor.
 			if i >= 2 and (i + row * 2) % 5 != 2:
-				p.face(a,b,c,Color("51979a66"),0.11)
-				p.face(a,c,d,Color("9ad8d263"),0.14)
-			p.tube(PackedVector3Array([a, _swell(m,y) + n * 0.02, b]), 0.013 + 0.005 * row, GREEN)
+				p.face(a,b,c,Color("247bc88b"),0.11)
+				p.face(a,c,d,Color("83daff84"),0.14)
+			p.tube(PackedVector3Array([a, _swell(m,y) + n * 0.02, b]), 0.013 + 0.005 * row, Color("4cbfffc8"))
 		p.tube(PackedVector3Array([_swell(u,1.0), _swell(m,1.0) + Vector3.UP * 0.021, _swell(v,1.0)]), 0.039, FOAM, 0.38)
 		if i >= 3 and i % 4 == 0:
 			var curl := PackedVector3Array()
@@ -369,7 +369,7 @@ static func _tidegate(book: Dictionary) -> void:
 		for j in 5:
 			front.append(_floor_ray(a + (j * 0.25 - 0.50) * 0.31) * 0.64 + Vector3.UP * 0.052)
 		p.motion(n * 0.87, Vector3.UP * 0.039, 0.19 + 0.003 * i, 0.97)
-		p.tube(front, 0.041, Color("bad9bdcb"), 0.21)
+		p.tube(front, 0.041, Color("77ceffcb"), 0.21)
 		if i % 3 == 1:
 			p.motion(n * 0.74, Vector3.UP * 0.10, 0.23 + 0.003 * i, 1.0)
 			p.puff(n * 0.66 + Vector3.UP * 0.052, 0.22, Color("cbb188b0"))

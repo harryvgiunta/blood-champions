@@ -18,14 +18,14 @@ const CASES := {
 }
 ## Expected memberships are authored here, independently of the catalog predicate.
 const CASE_SURFACES := {
-	"piercing_points": ["weapons", "attack"],
+	"piercing_points": ["weapons", "damage", "attack"],
 	"spiral_shot": ["weapons", "damage", "attack"],
 	"hunters_focus": ["weapons", "attack"],
 	"blender": ["weapons", "attack"],
-	"cleaving_steel": ["weapons", "attack"],
+	"cleaving_steel": ["weapons", "damage", "attack"],
 	"bloodstorm": ["weapons", "attack"],
 	"arcane_focus": ["weapons", "damage"],
-	"piercing_hex": ["weapons", "attack"],
+	"piercing_hex": ["weapons", "damage", "attack"],
 	"arcane_surge": ["weapons", "damage"],
 }
 var failures := 0
@@ -113,8 +113,8 @@ func check_inventory_sections() -> void:
 			"the Ember card explains fixed contact odds and refresh duration without promising a cast")
 	check(run.gain_ability("ember_edge"), "selected Ember can receive its first reward rank")
 	var raised := PassiveCard.ability_entry("ember_edge", run.ability_level("ember_edge"), true, true)
-	check(raised.stats.contains(String.num(50.0, 1) + "% chance per melee hit") and raised.stats.contains("1.15× base power"),
-		"ranking Ember increases displayed power, not proc chance")
+	check(raised.stats.contains(String.num(50.0, 1) + "% chance per melee hit") and raised.stats.contains(String.num(20.7, 2) + " base damage"),
+		"ranking Ember raises burst damage from 18 to 20.7 without changing contact odds")
 	free_run(run)
 
 
@@ -327,10 +327,14 @@ func check_staff_hybrid_eligibility() -> void:
 			check(not run.take_mod(id).ok, "%s refuses unrelated modifier %s" % [weapon, id])
 		check(run.take_mod("heavy_arc").ok and run.take_mod("heavy_arc").ok and run.take_mod("broad_arc").ok,
 			"%s can fill its learned two-hand cleave" % weapon)
-		check(not Mods.row_fits_carrier("heavy_arc", run.carrier_tags()) and run.take_mod("broad_arc").ok,
-			"%s rejects capped two-hand cleave but can still improve Three Strike" % weapon)
-		check(run.take_mod("broad_arc").ok and not run.take_mod("broad_arc").ok,
-			"%s refuses more cleave once both melee families are full" % weapon)
+		var before: float = run.ability_damage_multiplier("two_hand")
+		for rank in range(3, 11):
+			check(run.take_mod("heavy_arc").ok and run.ability_cleave("two_hand") == 3
+				and run.ability_damage_multiplier("two_hand") > before,
+				"%s rank %d raises power without exceeding the opening cleave budget" % [weapon, rank])
+			before = run.ability_damage_multiplier("two_hand")
+		check(not run.take_mod("heavy_arc").ok and run.take_mod("broad_arc").ok,
+			"%s caps one card without locking out other useful melee upgrades" % weapon)
 		free_run(run)
 
 
@@ -378,11 +382,13 @@ func check_grants() -> void:
 	check(not run.take_mod("broadhead").ok and run.maxed_mods().has("broadhead"), "A capped mod remained purchasable")
 	for _stack in Mods.max_stacks("bouncing_arrows"):
 		check(run.take_mod("bouncing_arrows").ok, "A bounce upgrade below the shared cap was refused")
-	check(not Mods.shelf("", Mods.RARITY_EPIC, run.carrier_tags()).has("ricochet_rounds")
-		and not run.take_mod("ricochet_rounds").ok and run.ability_bounces("bow") == 3,
-		"A redundant bounce was offered or the owned bonus stopped applying at its ceiling")
+	var flight_before := run.ability_speed_scale("bow")
+	check(Mods.shelf("", Mods.RARITY_EPIC, run.carrier_tags()).has("ricochet_rounds")
+		and run.take_mod("ricochet_rounds").ok and run.ability_bounces("bow") == 3
+		and run.ability_speed_scale("bow") > flight_before,
+		"Ricochet Rounds still speeds up arrows after Bouncing Arrows fills the hop budget")
 	var listed := PassiveCard.carried(run.body).filter(func(entry): return entry.id == "bouncing_arrows")
-	check(listed.size() == 1 and listed[0].active and listed[0].level == 3,
+	check(listed.size() == 1 and listed[0].active and listed[0].level == Mods.max_stacks("bouncing_arrows"),
 		"A fully effective bonus must remain on the HUD even though no more copies can be offered")
 	var saved := run.inventory_snapshot()
 	check(saved.gear.weapon_id == "bow_long" and saved.upgrades.ability_levels.barrage == Rules.MAX_PROC_LEVEL,

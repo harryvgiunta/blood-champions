@@ -8,6 +8,11 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 SPECIES = ("cursed_grimoire", "screech_bat")
 
+# Bind-space contact points of the two rump locks that ground the final
+# death pose. Shared by Blender's skin clearance bake and the groom, in
+# glTF metres, so replacing the locks doesn't alter the pelvis track.
+BAT_RUMP = ((-.024320137, .290156037, .151144654), (.014731624, .250947356, .151841745))
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -23,6 +28,8 @@ def main():
         if args.no_captures: command.append("--no-captures")
         if args.captures_only: command.append("--captures-only")
         subprocess.run(command, cwd=ROOT, check=True)
+        if mob == "screech_bat" and not args.captures_only:
+            subprocess.run([sys.executable, "tools/mob_groom.py", mob], cwd=ROOT, check=True)
     return 0
 
 

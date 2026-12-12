@@ -8,6 +8,7 @@ shader_type spatial;
 // the same light as the ground under it. The lighter tips break up the soft
 // mass without drawing a separate lighting pass per blade.
 render_mode cull_disabled, vertex_lighting, diffuse_lambert_wrap, specular_disabled;
+#include "woodwind.gdshaderinc"
 
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec4 tint : source_color = vec4(1.0);
@@ -19,16 +20,24 @@ uniform float fade_start = 58.0;
 uniform float fade_end = 72.0;
 uniform float base_shade : hint_range(0.0, 1.0) = 0.78;
 uniform float normal_up : hint_range(0.0, 1.0) = 0.6;
+uniform sampler2D ground_light : hint_default_white, filter_linear_mipmap, repeat_disable;
+uniform vec3 ground_light_region = vec3(0.0);
 
 void vertex() {
 	float phase = UV2.x;
 	float weight = UV2.y;
 	float t = TIME * wind_speed;
 	vec2 origin = MODEL_MATRIX[3].xz;
-	float gust = sin(t * 1.3 + phase * 6.283185 + dot(origin, vec2(wind_scale, wind_scale * 0.7)));
-	float flutter = sin(t * 2.9 + phase * 4.1 + origin.x * wind_scale * 2.0);
-	VERTEX.x += (gust + flutter * 0.35) * wind_strength * weight;
-	VERTEX.z += (gust * 0.6 - flutter * 0.25) * wind_strength * weight;
+	float gust = wind_pressure(origin, TIME);
+	float flutter = sin(t * 3.1 + phase * 6.283185 + origin.x * wind_scale * 2.0);
+	vec2 along = bend_axis(MODEL_MATRIX);
+	float bend = max(0.0, weight - 0.05) * wind_strength;
+	VERTEX.xz += (along * gust + vec2(-along.y, along.x) * flutter * 0.26) * bend;
+	VERTEX.y -= 0.20 * bend * gust * gust;
+	if (ground_light_region.z > 0.0) {
+		vec2 uv = (origin - ground_light_region.xy) * ground_light_region.z;
+		COLOR.rgb *= mix(textureLod(ground_light, uv, 0.0).r, 1.0, weight * 0.28);
+	}
 	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), normal_up));
 }
 

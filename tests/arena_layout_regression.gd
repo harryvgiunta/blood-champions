@@ -160,12 +160,25 @@ func _mesh_contract(stage: RogueliteStage, tag: String) -> Dictionary:
 		if has_texture: textured += 1
 		if floor_mesh: check(has_texture, tag + ": untextured imported floor")
 	check(floor_count > 0 and textured > 0, tag + ": no textured authored floor")
+	var groups := {}
 	for stand: MultiMeshInstance3D in layout.find_children("*", "MultiMeshInstance3D", true, false):
 		var mm := stand.multimesh
 		if mm == null or mm.mesh == null or mm.instance_count == 0 or not stand.is_visible_in_tree(): continue
 		dressing_signature.append(str([hash(mm.mesh.get_faces()), mm.instance_count, mm.mesh.get_aabb(), stand.transform]))
+		var kind := str(stand.name).get_slice("_", 0)
+		groups[kind] = groups.get(kind, 0) + mm.instance_count
 	check(not dressing_signature.is_empty(), tag + ": no visible biome dressing")
 	check((roof_count > 0) == (stage.biome_id == "caves"), tag + ": cave roof/open forest distinction lost")
+	if stage.is_chamber():
+		check(groups.has("Shelf") and groups.has("CapCluster") and groups.has("Glowworms"),
+			tag + ": missing wall shelves, floor fungi or living ceiling")
+		check(groups.has("Bat") and groups.has("Moth") and groups.has("StalactiteRibbed"),
+			tag + ": no lit cave life or hanging stone")
+	else:
+		check(groups.get("Trunks", 0) > layout.metadata.dressing_points.size() and groups.has("Hazel"),
+			tag + ": no layered treeline and understory")
+		check(groups.get("Grass", 0) > 2000 and groups.has("Flowers") and groups.has("Ferns"),
+			tag + ": sparse or incomplete meadow on a lifted floor")
 	floor_signature.sort()
 	dressing_signature.sort()
 	return {"floor": hash(floor_signature), "dressing": hash(dressing_signature), "targets": targets}
@@ -206,8 +219,8 @@ func _boundaries(stage: RogueliteStage, tag: String) -> void:
 	check(tested > 0, tag + ": no boundary wall tested")
 	var boundary_points: Array = layout.metadata.get("boundary_points", [])
 	check(not boundary_points.is_empty(), tag + ": missing boundary probes")
-	for value in boundary_points:
-		var local_point := _vector(value)
+	for i in boundary_points.size():
+		var local_point := _vector(boundary_points[i])
 		var centre: Vector3 = layout.to_global(local_point + Vector3.UP)
 		var mounted := false
 		# Metadata marks the floor rim, not the sloped or mitered wall face.
@@ -222,6 +235,13 @@ func _boundaries(stage: RogueliteStage, tag: String) -> void:
 				mounted = mounted or contact.collider == hit.collider
 			if mounted: break
 		check(mounted, tag + ": authored inner wall has no ray/body collision at " + str(local_point))
+		# At the high-jump line rays must still see land on the far side
+		# of every lip. The direction reverses on spires and bridge gaps.
+		var crown := _vector(layout.metadata.dressing_points[i])
+		var out := Vector3(crown.x - local_point.x, 0, crown.z - local_point.z).normalized()
+		var high := centre + Vector3.UP * 6.55
+		var bank := space.intersect_ray(PhysicsRayQueryParameters3D.create(high - out * 1.6, high + out * 3.0, 1))
+		check(not bank.is_empty() and layout.is_ancestor_of(bank.collider), tag + ": open skyline at " + str(local_point))
 		check(not stage.crowd_ground(Vector2(local_point.x, local_point.z), RANK_RADIUS), tag + ": boundary accepts an enemy post")
 	var safe: Vector3 = layout.to_global(layout.marker("Safe"))
 	var overhead := PhysicsRayQueryParameters3D.create(safe + Vector3.UP * 1.9, safe + Vector3.UP * 80.0, 1)

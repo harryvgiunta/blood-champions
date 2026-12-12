@@ -44,6 +44,8 @@ extends RefCounted
 
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
+const Elements = preload("res://scripts/elements.gd")
+const OILS := {"poison_chance": Elements.NATURE, "burn_chance": Elements.FIRE, "cold_chance": Elements.ICE}
 const ECHO_CHANCES := ["echo_one_chance", "echo_two_chance", "echo_three_chance"]
 const LUCKY_MODS := ["lucky_single", "lucky_pair", "lucky_triple"]
 
@@ -60,9 +62,9 @@ const HYPERBOLIC := {
 	"dodge_chance": {"cap": 0.60, "half": 4.0},
 	"mace_chance": {"cap": 0.55, "half": 3.0},
 	"spike_chance": {"cap": 0.70, "half": 4.0},
-	"double_chance": {"cap": 0.70, "half": 4.0},
+	"double_chance": {"cap": 0.40, "half": 4.0},
 	"mega_crit_chance": {"cap": 0.55, "half": 3.0},
-	"drop_chance": {"cap": 0.70, "half": 4.0},
+	"drop_chance": {"cap": 0.12, "half": 4.0},
 	"throw_burst_chance": {"cap": 0.55, "half": 3.0},
 	"triple_throw_chance": {"cap": 0.55, "half": 3.0},
 	"double_burst_chance": {"cap": 0.55, "half": 3.0},
@@ -84,6 +86,10 @@ const TAGGED_CAP := {
 const TAGGED_COUNTS := {"ability_cleave": 3, "projectile_bounce": 3,
 	"ability_pierce": 2, "arrow_split": 2}
 
+## Discrete effects have a physical budget, not a lower item rank cap. Their
+## companion bonuses keep growing. Clamp each source before adding opposites.
+const COUNT_LIMITS := {"air_jumps": 5, "split_shots": 3, "chest_offers": 2, "keep_offer": 2}
+
 ## Stats that describe a shape rather than an amount. Two copies of a row must
 ## not double a radius, a duration or a cap.
 const MAX_KEYS := {
@@ -93,7 +99,7 @@ const MAX_KEYS := {
 	"shock_radius": true, "explode_radius": true, "regen_window": true,
 	"throw_void_radius": true, "throw_spin_radius": true,
 	"death_mark_radius": true, "pierce_growth": true,
-	"wave_chance": true,
+	"wave_chance": true, "melee_delay": true,
 }
 
 ## How much of a max-HP multiplier the greed mods may take away. A stack of
@@ -198,6 +204,8 @@ func replace_stacks(incoming: Dictionary) -> bool:
 	if incoming == acquired:
 		return false
 	acquired = incoming.duplicate()
+	for id in acquired:
+		acquired[id] = clampi(int(acquired[id]), 0, Mods.max_stacks(id))
 	_rebuild_stacks()
 	return true
 
@@ -298,12 +306,11 @@ func stats() -> Dictionary:
 		"damage_per_island": 0.0, "damage_per_stack": 0.0, "damage_per_mark": 0.0,
 		"damage_on_kill": 0.0, "attack_on_kill": 0.0, "attack_per_island": 0.0,
 		"windup_per_shot": 0.0, "windup_cap": 15.0, "streak_per_hit": 0.0,
-		"streak_cap": 12.0, "pierce_growth": 0.15,
+		"streak_cap": 12.0, "pierce_growth": 0.0,
 	}
 	# Chance stacks are counted first, then curved once. Ten copies of two
 	# different chance mods still land on the same cap for their own key.
 	var chance_stacks := {}
-	var mark_types := {}
 	var total := 0
 	for mod_id in stacks:
 		var count := int(stacks[mod_id])
@@ -314,8 +321,6 @@ func stats() -> Dictionary:
 		var row_stats: Dictionary = row.get("stats", {})
 		for key in row_stats:
 			var name := str(key)
-			if name.begins_with("mark_stacks."):
-				mark_types[name.get_slice(".", 1)] = true
 			var value := float(row_stats[key])
 			if HYPERBOLIC.has(name):
 				chance_stacks[name] = float(chance_stacks.get(name, 0.0)) + count
@@ -332,6 +337,8 @@ func stats() -> Dictionary:
 				pass
 			elif MAX_KEYS.has(name):
 				out[name] = maxf(float(out.get(name, 0.0)), value)
+			elif COUNT_LIMITS.has(name):
+				out[name] += value * mini(count, COUNT_LIMITS[name])
 			else:
 				if name == "damage_mult" and value < 0.0:
 					out["damage_penalty"] = float(out.get("damage_penalty", 0.0)) + value * count
@@ -343,7 +350,6 @@ func stats() -> Dictionary:
 		for key in ["flat_damage", "aura_damage", "slide_damage", "explode_on_kill", "shock_on_hurt"]:
 			out[key] = float(out.get(key, 0.0)) * float(out.compact_damage_factor)
 	out["total_stacks"] = total
-	out["mark_kinds"] = mark_types.size()
 	for key in chance_stacks:
 		var curve: Dictionary = HYPERBOLIC[key]
 		var n := float(chance_stacks[key])
@@ -456,10 +462,14 @@ func chance_for(family: String, key: String, crit: bool = false) -> bool:
 	return rng.randf() < chance
 
 
-## How many kinds of mark this body's rows can apply. The marks themselves land
-## in phase 5; the count is what a HUD or a row's own scale reads.
-func mark_kinds() -> int:
-	return int(stats().get("mark_kinds", 0))
+## Elemental Expert reads the victim at impact, not the attacker's inventory.
+func element_power(element: String, marks: int) -> float:
+	var bonus := stat(element + "_damage_mult")
+	var per_kind := stat("damage_per_mark")
+	if per_kind > 0.0 and marks != 0:
+		for kind: String in Elements.ORDER:
+			if Elements.count(marks, kind) > 0: bonus += per_kind
+	return 1.0 + bonus
 
 
 # --- the numbers the controllers read -------------------------------------
@@ -526,7 +536,7 @@ func roll_crit() -> Dictionary:
 	var crit := crit_roll()
 	var mult := crit_multiplier()
 	if crit and chance_roll("mega_crit_chance"):
-		mult = maxf(mult, stat("mega_crit_mult"))
+		mult += stat("mega_crit_mult") - CRIT_MULTIPLIER
 	return {"crit": crit, "mult": mult if crit else 1.0}
 
 
@@ -632,14 +642,10 @@ func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3,
 		"gore": float(profile.get("gore", 1.0)),
 		"proc": float(profile.get("proc", 1.0)) * proc_multiplier(),
 	}
-	# Scatter: a chance to turn one trigger into a burst of three. It rides on
-	# top of the split count rather than replacing it.
+	# Scatter adds its own pair without diluting the original shot or split fan.
 	if chance_roll("scatter_chance", crit):
 		plan["scatter"] = true
 		plan["shots"] = int(plan["shots"]) + 2
-		# Scatter pays 60% a bolt, exactly as its row says; Split Shot's own fan
-		# is a separate budget and keeps the first arrow whole.
-		plan["damage_scale"] = float(plan["damage_scale"]) * 0.6
 	plan["origin"] = origin
 	plan["direction"] = direction
 	return plan
@@ -743,7 +749,7 @@ func on_hit(ctx: Dictionary) -> Array:
 			"damage": damage * stat("shot_aura_damage"),
 			"radius": stat("shot_aura_radius"),
 			"duration": stat("shot_aura_duration"), "target": target})
-	if stat("gold_on_hit") > 0.0:
+	if damage > 0.0 and stat("gold_on_hit") > 0.0:
 		out.append({"kind": "currency", "amount": stat("gold_on_hit"),
 			"mod": "money_shot"})
 	if damage > 0.0 and stat("flat_heal_on_hit") > 0.0:
@@ -774,6 +780,17 @@ func on_hit(ctx: Dictionary) -> Array:
 			if chance_for(family, "whirlwind_chance", crit):
 				out.append({"kind": "whirlwind", "position": position,
 					"damage": damage * 0.8, "radius": 2.5, "target": target})
+	# Coatings add a dose, never an attack or another on-hit roll. No crit
+	# doubling or weapon coefficient: ten ranks guarantee the extra dose.
+	if damage > 0.0 and target.get("alive") == true:
+		for key: String in OILS:
+			if chance_roll(key):
+				out.append({"kind": "affliction", "target": target, "element": OILS[key], "damage": damage})
+		var blade := melee and stacks_of("bleed_claws") > 0
+		var bow: bool = event == Traits.Hit.PROJECTILE and stacks_of("bleed_shot") > 0 \
+			and ctx.has("profile") and ctx.profile.get("item_kind") == "bow"
+		if (blade or bow) and chance_roll("rend_chance"):
+			out.append({"kind": "affliction", "target": target, "element": Elements.PHYSICAL, "damage": damage})
 	# One budget per paid direct contact. Neither crit nor weapon coefficient
 	# changes these linear chances. Zero stacks consume no randomness.
 	if damage > 0.0 and (triggers & Traits.Trigger.FORTUNE) != 0 and bool(ctx.get("fortune_direct", false)):
@@ -842,14 +859,12 @@ func on_player_damaged(amount: float, _source_id: int) -> Dictionary:
 	return {"dodged": dodged, "damage": taken, "requests": requests}
 
 
-## An island cleared. Answers the per-clear heals and the upgrade that pays a
-## stack to two rows every island.
+## Each clear pays healing and rolls at most one bonus rank.
 func on_stage_clear(max_health: float, allow_heal: bool = true) -> Array:
 	var out: Array = []
 	if stat("heal_on_clear") > 0.0 and allow_heal:
 		out.append({"kind": "heal", "amount": max_health * stat("heal_on_clear"),
 			"mod": "field_dressing", "source": "clear"})
-	if stat("levelup_per_island") > 0.0:
-		out.append({"kind": "level_up", "mod": "level_up",
-			"count": int(round(stat("levelup_per_island")))})
+	if chance_roll("levelup_per_island"):
+		out.append({"kind": "level_up", "mod": "level_up"})
 	return out

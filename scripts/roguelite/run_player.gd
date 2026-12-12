@@ -25,6 +25,7 @@ const ArmorData = preload("res://scripts/armor_data.gd")
 const State = preload("res://scripts/player_state.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
+const Elements = preload("res://scripts/elements.gd")
 
 ## How often the standing bleed of Slippery Slope is applied. One tick per frame
 ## would be a hundred tiny damage numbers; four a second reads as a bleed.
@@ -182,6 +183,15 @@ func can_gain_ability(id: String) -> bool:
 		and rank < AbilityRules.MAX_PROC_LEVEL
 
 
+## Includes the implicit starter even before the first paid rank.
+func trainable_abilities() -> Array[String]:
+	var ids: Array[String] = []
+	for id in AbilityRules.catalog_ids():
+		if ability_level(id) > 0 and can_gain_ability(id):
+			ids.append(id)
+	return ids
+
+
 func gain_ability(id: String) -> bool:
 	if not can_gain_ability(id):
 		return false
@@ -220,6 +230,8 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 	var levels_changed := levels != ability_levels
 	if levels_changed:
 		ability_levels = levels.duplicate()
+		for id in ability_levels:
+			ability_levels[id] = clampi(int(ability_levels[id]), 0, AbilityRules.MAX_PROC_LEVEL)
 	var starters_changed: bool = _included_starters != upgrades.included_starters
 	if starters_changed:
 		_included_starters = upgrades.included_starters.duplicate()
@@ -382,6 +394,7 @@ func _apply_aura(step: float) -> void:
 	var dps: float = engine.stat("aura_damage")
 	if dps <= 0.0:
 		return
+	var base: float = dps * step * (1.0 + engine.stat("dot_damage_mult"))
 	var radius: float = engine.stat("aura_radius")
 	var at: Vector3 = (body as Node3D).global_position
 	for mob in director.live_mobs():
@@ -390,7 +403,9 @@ func _apply_aura(step: float) -> void:
 		if (mob as Node3D).global_position.distance_to(at) > radius:
 			continue
 		if mob.has_method("take_damage"):
-			mob.take_damage(dps * step, int(body.get("slot")), false)
+			var tick := base * Elements.multiplier(mob, Elements.NATURE, body)
+			mob.take_damage(tick, int(body.get("slot")), false)
+			if mob.get("alive") == false: proc_hit(mob, true, tick)
 
 
 func _tick_wounds(step: float) -> void:
@@ -410,7 +425,9 @@ func _tick_wounds(step: float) -> void:
 		if tick <= 0.0:
 			continue
 		if target.has_method("take_damage"):
-			target.take_damage(tick, int(entry.get("source", -1)), false)
+			var amount := tick * Elements.exposure(target, Elements.PHYSICAL)
+			target.take_damage(amount, int(entry.get("source", -1)), false)
+			if target.get("alive") == false: proc_hit(target, true, amount)
 		entry["left"] = left - tick
 		if float(entry["left"]) > 0.0001:
 			keep.append(entry)
@@ -472,7 +489,6 @@ func conditional_multiplier() -> float:
 	add += engine.stat("damage_per_kill") * (float(kills) / 20.0)
 	add += engine.stat("damage_per_island") * float(islands)
 	add += engine.stat("damage_per_stack") * float(engine.total_stacks())
-	add += engine.stat("damage_per_mark") * float(engine.mark_kinds())
 	if _planted():
 		add += engine.stat("damage_planted_mult")
 	# Counters (kills, gold, depth) have no terminal value. They buy a shared
@@ -544,6 +560,7 @@ func defer_wound(target, amount: float) -> void:
 	var delay := wound_delay()
 	if delay <= 0.0 or target == null or not is_instance_valid(target) or amount <= 0.0:
 		return
+	amount *= (1.0 + engine.stat("dot_damage_mult")) / Elements.exposure(target, Elements.PHYSICAL)
 	_wounds.append({"target": target, "left": amount, "total": amount,
 		"delay": delay, "source": int(body.get("slot")) if body != null else -1})
 
@@ -601,22 +618,6 @@ func carrier_tags() -> Array[String]:
 	if engine == null:
 		return tags
 	engine.set_carrier(tags)
-	var missile_family := "bow" if tags.has("bow") else "staff" if tags.has("staff") else ""
-	if not missile_family.is_empty():
-		for key in ["projectile_bounce", "arrow_split"]:
-			if engine.stat_for(missile_family, key) >= EngineScript.TAGGED_COUNTS[key]:
-				tags.append("full:" + str(key))
-	if tags.has("sweep"):
-		var any_room := false
-		for family in ["sword", "two_hand", "dagger", "shield", "melee"]:
-			if not tags.has("sweep:" + str(family)):
-				continue
-			if engine.stat_for(family, "ability_cleave") >= EngineScript.TAGGED_COUNTS.ability_cleave:
-				tags.append("full:" + str(family))
-			else:
-				any_room = true
-		if not any_room:
-			tags.append("full:cleave")
 	return tags
 
 
@@ -887,7 +888,7 @@ func ability_radius(family: String) -> float:
 		return bonus
 	# Only widen an existing blast or beam, by at most half its native width.
 	var effect: Dictionary = runner.active_definition.get("effect", {})
-	return minf(bonus, 0.5 * float(effect.get("radius", 0.0)))
+	return EngineScript.soft_bonus(bonus, 0.5 * float(effect.get("radius", 0.0)))
 
 
 func ability_spiral(family: String) -> bool:
@@ -994,8 +995,8 @@ func spell_plan(base_damage: float, family: String = "staff") -> Dictionary:
 	var rolled: Dictionary = engine.roll_crit()
 	var crit := bool(rolled.get("crit", false))
 	# A cast's matching family and spell rows are one pool. Weapon damage
-	# adds to it, never scales it. Keep the first Heavy Caliber whole;
-	# subsequent weapon power (including buffs) approaches +200% in total.
+	# adds to it, never scales it. Keep the first 35 points whole; subsequent
+	# weapon power (including buffs) approaches +200% in total.
 	var penalty: float = engine.stat("damage_penalty")
 	var power: float = engine.stat("damage_mult") - penalty \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
@@ -1017,27 +1018,30 @@ func spell_plan(base_damage: float, family: String = "staff") -> Dictionary:
 
 ## The projectile's `on_hit` for a run body: one callable per profile, so a blow
 ## knows which piece's coefficient it carried.
-func hit_hook(profile: Dictionary = {}) -> Callable:
+func hit_hook(profile: Dictionary = {}, element := Elements.PHYSICAL,
+		poison_total := 0.0, seconds := Elements.LIFE) -> Callable:
 	var resolved := profile if not profile.is_empty() else active_profile()
 	# Still the same missile after a gate, but no longer this floor's attack.
 	if not is_instance_valid(director) or director.is_client():
 		return Callable()
-	return Callable(self, "projectile_hit").bind(resolved, director._floor_serial)
+	return projectile_hit.bind(resolved, director._floor_serial, element, poison_total, seconds)
 
 
 ## A ranged projectile landed. Called from the arrow's own damage frame on the
 ## authority only.
 func projectile_hit(target, at: Vector3, damage: float, crit: bool, proc: float,
-		profile: Dictionary, field: int) -> void:
+		profile: Dictionary, field: int, element: String, poison_total: float, seconds: float) -> void:
 	if not is_instance_valid(director) or field != director._floor_serial:
 		return
 	_landed({"kind": "ranged", "target": target, "position": at, "damage": damage,
-		"crit": crit, "proc": proc, "profile": profile, "event": Traits.Hit.PROJECTILE})
+		"crit": crit, "proc": proc, "profile": profile, "event": Traits.Hit.PROJECTILE,
+		"element": element, "poison_total": poison_total, "seconds": seconds})
 
 
 ## A melee blow landed. Called by `WarbandBody.note_attack_landed`, which the
 ## shared `Combat` resolver already calls for every cut, cleave and skill arc.
-func melee_hit(target, hand: String, damage: float, crit: bool, event: int) -> void:
+func melee_hit(target, hand: String, damage: float, crit: bool, event: int,
+		element := Elements.PHYSICAL, fire_share := 0.0) -> void:
 	if not is_instance_valid(target) or not is_instance_valid(director) or director.is_client():
 		return
 	var family := melee_family(hand)
@@ -1045,6 +1049,7 @@ func melee_hit(target, hand: String, damage: float, crit: bool, event: int) -> v
 	var ctx := {"kind": "melee", "target": target,
 		"position": target.global_position if target is Node3D else Vector3.ZERO,
 		"damage": damage, "crit": crit, "hand": hand,
+		"element": element, "fire_share": fire_share,
 		"family": family,
 		"proc": float(profile.get("proc", 1.0)) * proc_multiplier(),
 		"profile": profile, "event": event}
@@ -1053,8 +1058,18 @@ func melee_hit(target, hand: String, damage: float, crit: bool, event: int) -> v
 
 func _landed(ctx: Dictionary) -> void:
 	var target = ctx.target
-	if engine == null or ctx.damage <= 0.0 or director.fortune_field(self, target, true) < 0:
+	if engine == null or ctx.damage <= 0.0 or not is_instance_valid(target) or director.is_client():
 		return
+	var practice: bool = target.has_meta(&"admin_practice")
+	if not practice and director.fortune_field(self, target, true) < 0:
+		return
+	if ctx.event != Traits.Hit.PROC and target.alive:
+		var fire: float = ctx.damage * float(ctx.get("fire_share", 0.0))
+		var poison := float(ctx.get("poison_total", 0.0))
+		if poison > 0.0: poison *= 1.0 + engine.stat("nature_damage_mult")
+		director.elements.apply(target, ctx.element, ctx.damage - fire, body.slot, self, poison, float(ctx.get("seconds", Elements.LIFE)))
+		if fire > 0.0: director.elements.apply(target, Elements.FIRE, fire, body.slot, self)
+	if practice: return # Training grants neither on-hit rewards nor kills.
 	if bool(ctx.get("crit", false)):
 		DamageNumbers.critical(target)
 	# Credit only the paid contact that actually killed this body. Synchronous

@@ -55,6 +55,8 @@ const NetReplication = preload("res://scripts/net_replication.gd")
 const SeveredHead = preload("res://scripts/severed_head.gd")
 const HostileStatus = preload("res://scripts/warband/hostile_status.gd")
 const EmberEdge = preload("res://scripts/ember_edge.gd")
+const Elements = preload("res://scripts/elements.gd")
+var practice_elements: Elements
 const MAX_HEALTH := 100.0
 const WALK_SPEED := 5.5
 ## Packed focus silhouettes in the `gear` snapshot field: three bits, so the
@@ -1179,7 +1181,7 @@ func apply_trinkets(kit: Dictionary) -> void:
 ## procs (`Trigger.HIT`) roll from here and nowhere else.
 func note_attack_landed(target: Node3D, hand: String,
 		landed: float, crit: bool, event: int, at: Vector3 = Vector3.INF,
-		contact_bonus: float = 0.0) -> void:
+		contact_bonus: float = 0.0, element := Elements.PHYSICAL, fire_share := 0.0) -> void:
 	# Only the body that owns its own simulation deals damage at all, so only it
 	# may roll an attack-side proc: a replica rolling its own die would lay a
 	# second poison on a body the host already poisoned.
@@ -1194,7 +1196,10 @@ func note_attack_landed(target: Node3D, hand: String,
 		return
 	# The arena's on-melee-hit chain: the same landed blow, a second consumer.
 	if roguelite != null:
-		roguelite.melee_hit(target, hand, landed, crit, event)
+		roguelite.melee_hit(target, hand, landed, crit, event, element, fire_share)
+	elif practice_elements != null and target.has_meta(&"admin_practice"):
+		practice_elements.apply(target, element, landed * (1.0 - fire_share), slot)
+		if fire_share > 0.0: practice_elements.apply(target, Elements.FIRE, landed * fire_share, slot)
 
 
 func _clear_ember_edge() -> void:
@@ -2245,7 +2250,8 @@ func _sweep_ability_path(start: Vector3) -> void:
 		damage *= roguelite.ability_damage_multiplier(family) * roguelite.engine.melee_damage_multiplier()
 		cleave = roguelite.ability_cleave(family)
 	combat.sweep_ability_lane(start, global_position, ability.direction, float(effect.get("path_radius", 1.0)),
-		float(effect.get("path_arc_degrees", 180.0)), damage, float(effect.get("stagger", 0.0)), ability.active_victims, cleave)
+		float(effect.get("path_arc_degrees", 180.0)), damage, float(effect.get("stagger", 0.0)), ability.active_victims, cleave,
+		ability.active_definition.element)
 
 func _separation_velocity(actors: Array) -> Vector2:
 	# Hard fighter capsules would stop centres 0.6 m apart and shove a close

@@ -337,7 +337,7 @@ func _check_tagged_casts(actor, abilities) -> void:
 	var total := 0.0
 	for arrow in shots:
 		total += float(arrow.damage)
-	var expected := 127.5 * float(run.active_profile().damage_mult)
+	var expected: float = 127.5 * run.active_profile().damage_mult * run.ability_damage_multiplier("bow")
 	check(shots.size() == 10 and is_equal_approx(total, expected), "eight full shafts plus two quarter shafts per release")
 	check(is_equal_approx(before - actor.stamina, 12.0 + float(AbilityRules.by_id("rain_of_ash").stamina_cost)),
 		"multi-shot proc pays the base shot and one technique cost, not per bonus arrow")
@@ -397,16 +397,15 @@ func _check_starter_venom(world: Node3D, actor, abilities) -> void:
 			abilities._physics_process(0.25)
 		check(is_equal_approx(victim.health, settled),
 			"the dose stops when its clock runs out")
-		# A second hit refreshes the dose; it never stacks a twin on the body.
+		# Each landed shaft keeps its own dose, even within the same beat.
 		var rest: float = victim.health
 		arrow.on_hit.call(victim, victim.global_position, 7.0, false, 1.0)
 		arrow.on_hit.call(victim, victim.global_position, 7.0, false, 1.0)
 		for _step in 20:
 			abilities._physics_process(0.25)
-		check(absf((rest - victim.health) - 25.0) < 0.75,
-			"two doses on one body still pay 25, got %.2f"
-			% (rest - victim.health))
-	abilities._venoms.clear()
+		check(absf((rest - victim.health) - 50.0) < 0.75,
+			"two stacking doses pay 50, got %.2f" % (rest - victim.health))
+	abilities.practice_elements.clear()
 	actor.ability.reset()
 	victim.queue_free()
 

@@ -2,6 +2,9 @@ extends RefCounted
 ## Offline geometric vocabulary. All pieces of one beat occupy one uploaded
 ## indexed surface: UV2 = onset/end, CUSTOM0 = drift+material, CUSTOM1 = loft+heat.
 const SIDES := 6
+# Radians per second around a mounted page's local +Z. The parent retains
+# the solved projectile heading and tip; a stationary spine can have a rotor.
+var roll := 0.0
 var _book: Dictionary
 var _key: String
 var _anchor: String
@@ -164,3 +167,4 @@ func finish() -> void:
 	surface.custom_aabb = _bounds.grow(0.22)
 	surface.resource_name = _key
 	_book[_key] = {"mesh":surface,"anchor":_anchor,"seconds":_seconds,"follow":_follow}
+	if roll != 0.0: _book[_key].roll = roll

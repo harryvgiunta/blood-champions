@@ -17,11 +17,9 @@ const Art = preload("res://scripts/roguelite/card_art.gd")
 
 const WIDTH := 352.0
 const HEIGHT := 232.0
-## The text's inset from the plate's edge: inside the rendered ring, which is the
-## 9-slice margin on screen as well as in the texture. The top and bottom take a
-## little more, because the ring's inner moulding eats into the field there.
+## Keep all four edges of the copy inside the plate's rendered ring.
 const PAD_X := 48.0
-const PAD_Y := 52.0
+const PAD_Y := 48.0
 const SIGIL := 56.0
 const INK := Color(0.96, 0.93, 0.85)
 const MUTED := Color(0.85, 0.80, 0.69)
@@ -35,8 +33,12 @@ var _sigil: TextureRect
 var _name: Label
 var _meta: Label
 var _body: Label
+var _status: Label
 var _value: Label
 var _lit := false
+var _action := ""
+var _price := 0
+var _locked := false
 
 
 func _ready() -> void:
@@ -62,6 +64,7 @@ func compose(title: String, meta: String, body: String, rarity_key: String,
 	_name.text = title
 	_meta.text = meta
 	_body.text = body
+	_status.hide()
 	_value.text = value
 	_value.visible = not value.is_empty()
 	_sigil.texture = emblem if emblem != null else Art.sigil(family)
@@ -89,11 +92,15 @@ func _build() -> void:
 	column.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	column.offset_left = PAD_X
 	column.offset_right = -PAD_X
-	column.offset_top = PAD_Y - 4.0
-	column.offset_bottom = -PAD_Y + 4.0
+	column.offset_top = PAD_Y
+	column.offset_bottom = -PAD_Y
 	column.add_theme_constant_override("separation", 4)
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(column)
+	# Copy is an inset child of a Button, not its container. Propagate the
+	# wrapped height to the grid so a long title, effect or discount never
+	# pushes the price through the frame and into the next row.
+	column.minimum_size_changed.connect(_fit_copy.bind(column))
 
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
@@ -112,8 +119,7 @@ func _build() -> void:
 	head.add_child(titles)
 	_name = _label(titles, 25, INK, Ledger.FONT_DISPLAY)
 	_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_name.max_lines_visible = 2
-	_meta = _label(titles, 13, MUTED, Ledger.FONT_BODY)
+	_meta = _label(titles, 15, MUTED, Ledger.FONT_BODY)
 	_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 	var rule := ColorRect.new()
@@ -122,17 +128,20 @@ func _build() -> void:
 	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(rule)
 
-	_body = _label(column, 15, Color(0.93, 0.90, 0.82), Ledger.FONT_BODY)
+	_body = _label(column, 16, Color(0.93, 0.90, 0.82), Ledger.FONT_BODY)
 	_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_body.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_status = _label(column, 16, INK, Ledger.FONT_BODY)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.hide()
 	# The price sits on the plate's own rule, one margin in from the ring: a
 	# right-aligned label at the field's edge runs into the bevel.
 	var foot := HBoxContainer.new()
 	foot.alignment = BoxContainer.ALIGNMENT_END
+	foot.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(foot)
-	_value = _label(foot, 13, VALUE, Ledger.FONT_BODY)
+	_value = _label(foot, 18, VALUE, Ledger.FONT_BODY)
+	_value.name = "Price"
 	_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	# The foot is a short line by design - a price, a tag - so it takes its own
 	# width. `clip_text` collapsed that width to a pixel, and every price and
@@ -144,6 +153,45 @@ func _build() -> void:
 	mouse_exited.connect(_refresh_lit)
 	focus_entered.connect(_refresh_lit)
 	focus_exited.connect(_refresh_lit)
+
+
+func set_status(words: String, tint: Color) -> void:
+	_status.text = words
+	_status.add_theme_color_override("font_color", tint)
+	_status.visible = not words.is_empty()
+
+
+func _fit_copy(column: VBoxContainer) -> void:
+	custom_minimum_size.y = maxf(HEIGHT, column.get_combined_minimum_size().y + 2.0 * PAD_Y)
+
+
+## A change in the shared purse can unlock an expensive ware, but never
+## reopen a sold one or renew a spent training allowance.
+func set_offer(action: String, price: int, locked: bool) -> void:
+	_action = action
+	_price = price
+	_locked = locked
+	_value.text = ""
+	_value.show()
+
+
+func show_price(gold: int) -> void:
+	var needs_gold := not _locked and _price > gold
+	var spent := _locked or needs_gold
+	if spent == disabled and not _value.text.is_empty():
+		return
+	_value.text = "%s  ·  %d GOLD" % ["NEED GOLD" if needs_gold else _action, _price]
+	set_spent(spent)
+
+
+func set_deal(deal: String) -> void:
+	var column: VBoxContainer = get_node("Copy")
+	var label := _label(column, 16, Color(0.65, 0.91, 0.71), Ledger.FONT_BODY)
+	label.name = "Deal"
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label.text = deal
+	column.move_child(label, _value.get_parent().get_index())
 
 
 func _label(parent: Node, size: int, colour: Color, font: Font) -> Label:

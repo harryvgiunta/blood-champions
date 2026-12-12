@@ -51,8 +51,24 @@ collision geometry from scripts/warband/terrain.gd, baked offline by
 tools/bake_town_ground.gd. No external source data. CC BY-NC-SA 4.0 (§3).
 
 HEARTHSTEAD BUILDINGS
-hearthstead_buildings.res records the eight plots from TownHub.BUILDINGS using
-the original VillageKit seeded geometry, surface palette and collider recipes.
+hearthstead_buildings.res records the seven plots from TownHub.BUILDINGS using
+the original VillageKit seeded geometry, surface palette and collider recipes
+plus the town-specific roofs, glazing and joinery in tools/hearthstead_joinery.gd.
 After importing the project, regenerate changes to these sources with:
 Godot --headless --path . --script res://tools/bake_town_buildings.gd
 The shells share the world texture sources above. CC BY-NC-SA 4.0 (§3).
+
+KINGFISHER FALLS
+hearthstead_falls.res is original scenery using the project's own RockKit,
+world textures and flowing water surface. No external sources. Rebuild with:
+Godot --headless --path . --script res://tools/bake_town_vista.gd
+Distributed under CC BY-NC-SA 4.0 (§3), as for the village shells.
+
+BRIARWOOD WAYGATE
+briar_vision.png and ../ui/briar_route.png — Blood Champions / Ironwood
+contributors. The Open Bowl woodland and original Hollow Warden, Screech Bat
+and Ocular Spider are rendered, warped, lit and composited for the arch and
+expedition board. See ../characters/LICENSE.txt, ../characters/flying/LICENSE.txt
+and ../characters/ocular/LICENSE.txt. No external inputs. CC BY-NC-SA 4.0 (§3).
+After importing the project, rebuild both on a display with NumPy and OpenCV:
+python tools/briar_vision.py
