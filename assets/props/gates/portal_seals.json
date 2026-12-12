@@ -1,0 +1,309 @@
+{
+ "builder": "python tools/build_portal_seals.py",
+ "seed": 437110,
+ "blender": "5.1.2",
+ "license": "Original art, CC BY-NC-SA 4.0 (LICENSE.md section 3)",
+ "frame": "Blender Z up, -Y front; Godot Y up, +Z front. Centred pivot, 1 metre longest portrait axis.",
+ "material": "AstralChasing, UVMap, 1024 square sRGB pigment, tangent +Y normal, linear ORM",
+ "tempest": "768 square, linear RGBA: cloud density, leading edge, dust, lightning",
+ "tempest_sha256": "08901b7b0a7cf721fa0c490c4e6b418854afbc8f64e15c064f58d5a34310d477",
+ "sha256": "703a600e948c09168c4e7a42d5ef2be5fe61536717f363f96d9e69c89a64c44e",
+ "bytes": 7902988,
+ "triangles": 34590,
+ "seals": {
+  "Seal_health": {
+   "vertices": 4188,
+   "triangles": 1964,
+   "min": [
+    -0.5,
+    -0.45104,
+    -0.13542
+   ],
+   "max": [
+    0.5,
+    0.45104,
+    0.13542
+   ]
+  },
+  "Seal_stamina": {
+   "vertices": 1260,
+   "triangles": 504,
+   "min": [
+    -0.36733,
+    -0.5,
+    -0.11914
+   ],
+   "max": [
+    0.36733,
+    0.5,
+    0.11914
+   ]
+  },
+  "Seal_speed": {
+   "vertices": 2151,
+   "triangles": 784,
+   "min": [
+    -0.5,
+    -0.40983,
+    -0.11924
+   ],
+   "max": [
+    0.5,
+    0.40983,
+    0.11924
+   ]
+  },
+  "Seal_luck": {
+   "vertices": 6764,
+   "triangles": 3384,
+   "min": [
+    -0.5,
+    -0.5,
+    -0.11324
+   ],
+   "max": [
+    0.5,
+    0.5,
+    0.11324
+   ]
+  },
+  "Seal_critical": {
+   "vertices": 7078,
+   "triangles": 3316,
+   "min": [
+    -0.5,
+    -0.5,
+    -0.11875
+   ],
+   "max": [
+    0.5,
+    0.5,
+    0.11875
+   ]
+  },
+  "Seal_ability": {
+   "vertices": 1696,
+   "triangles": 804,
+   "min": [
+    -0.5,
+    -0.5,
+    -0.13024
+   ],
+   "max": [
+    0.5,
+    0.5,
+    0.13024
+   ]
+  },
+  "Seal_attack": {
+   "vertices": 1489,
+   "triangles": 528,
+   "min": [
+    -0.43287,
+    -0.5,
+    -0.12551
+   ],
+   "max": [
+    0.43287,
+    0.5,
+    0.12551
+   ]
+  },
+  "Seal_weapons": {
+   "vertices": 4952,
+   "triangles": 2156,
+   "min": [
+    -0.48553,
+    -0.5,
+    -0.13274
+   ],
+   "max": [
+    0.48553,
+    0.5,
+    0.13274
+   ]
+  },
+  "Seal_damage": {
+   "vertices": 3047,
+   "triangles": 1344,
+   "min": [
+    -0.42857,
+    -0.5,
+    -0.13915
+   ],
+   "max": [
+    0.42857,
+    0.5,
+    0.13915
+   ]
+  },
+  "Seal_gear": {
+   "vertices": 4749,
+   "triangles": 2060,
+   "min": [
+    -0.5,
+    -0.48592,
+    -0.15704
+   ],
+   "max": [
+    0.5,
+    0.48592,
+    0.15704
+   ]
+  },
+  "Seal_key": {
+   "vertices": 3891,
+   "triangles": 1850,
+   "min": [
+    -0.42469,
+    -0.5,
+    -0.10794
+   ],
+   "max": [
+    0.42469,
+    0.5,
+    0.10794
+   ]
+  },
+  "Seal_hoard": {
+   "vertices": 5503,
+   "triangles": 2612,
+   "min": [
+    -0.5,
+    -0.38081,
+    -0.12826
+   ],
+   "max": [
+    0.5,
+    0.38081,
+    0.12826
+   ]
+  },
+  "Seal_cards": {
+   "vertices": 1925,
+   "triangles": 922,
+   "min": [
+    -0.5,
+    -0.3996,
+    -0.13255
+   ],
+   "max": [
+    0.5,
+    0.3996,
+    0.13255
+   ]
+  },
+  "Seal_roll": {
+   "vertices": 2568,
+   "triangles": 1558,
+   "min": [
+    -0.46872,
+    -0.5,
+    -0.14289
+   ],
+   "max": [
+    0.46872,
+    0.5,
+    0.14289
+   ]
+  },
+  "Seal_wilderness": {
+   "vertices": 1824,
+   "triangles": 846,
+   "min": [
+    -0.46392,
+    -0.5,
+    -0.12412
+   ],
+   "max": [
+    0.46392,
+    0.5,
+    0.12412
+   ]
+  },
+  "Seal_caves": {
+   "vertices": 1726,
+   "triangles": 864,
+   "min": [
+    -0.46685,
+    -0.5,
+    -0.13279
+   ],
+   "max": [
+    0.46685,
+    0.5,
+    0.13279
+   ]
+  },
+  "Seal_arena": {
+   "vertices": 2012,
+   "triangles": 848,
+   "min": [
+    -0.5,
+    -0.49761,
+    -0.12464
+   ],
+   "max": [
+    0.5,
+    0.49761,
+    0.12464
+   ]
+  },
+  "Seal_market": {
+   "vertices": 3248,
+   "triangles": 1366,
+   "min": [
+    -0.5,
+    -0.47449,
+    -0.11189
+   ],
+   "max": [
+    0.5,
+    0.47449,
+    0.11189
+   ]
+  },
+  "Seal_shop": {
+   "vertices": 5880,
+   "triangles": 2548,
+   "min": [
+    -0.5,
+    -0.46561,
+    -0.11804
+   ],
+   "max": [
+    0.5,
+    0.46561,
+    0.11804
+   ]
+  },
+  "Seal_boss": {
+   "vertices": 3128,
+   "triangles": 1316,
+   "min": [
+    -0.49756,
+    -0.5,
+    -0.14355
+   ],
+   "max": [
+    0.49756,
+    0.5,
+    0.14355
+   ]
+  },
+  "Seal_expedition": {
+   "vertices": 5901,
+   "triangles": 3016,
+   "min": [
+    -0.5,
+    -0.5,
+    -0.11253
+   ],
+   "max": [
+    0.5,
+    0.5,
+    0.11253
+   ]
+  }
+ }
+}

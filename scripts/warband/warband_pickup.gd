@@ -224,7 +224,8 @@ func _build_model() -> void:
 		if pickup_kind in ["ability", "mod"]:
 			var tier := Mods.rarity_of(item_id) if pickup_kind == "mod" else str(Skills.by_id(item_id).get("rarity", "common"))
 			model = Specimen.build(item_id, "skill" if pickup_kind == "ability" else "mod", tier)
-			pose.basis = Basis.IDENTITY.scaled(Vector3.ONE * 0.45)
+			# The reader approaches a floor drop from any side. Keep the cut face up.
+			pose.basis = Basis(Vector3.RIGHT, -PI / 2.0).scaled(Vector3.ONE * 0.45)
 		elif row.slot in ["main", "off"]:
 			model = Exhibits.build_hand(item_id, row, false)
 		elif row.kind == "arrow":

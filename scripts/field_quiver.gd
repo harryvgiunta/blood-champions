@@ -1,6 +1,37 @@
 extends RefCounted
-## A stitched travelling case, open at the wrist's retrieval socket. The five
-## ash shafts, split feathers and case use one immutable mesh across the field.
+## A stitched travelling case. The fixed shafts leave a central lane for the
+## full-size arrow which travels from the case to the string during recovery.
+const PICKUP := 0.36
+const CLEAR := 0.52
+const SEATED := 0.71
+const PALM := Vector3(0,0.31,0)
+const FLETCHING := 0.095
+const LIFT := Vector3(0,0.58,0)
+
+## All beats are fractions of this bow's recovery, not wall time. Take the
+## outside route above the shoulder rather than cutting through the head.
+static func reach(case_frame: Transform3D, start: Vector3, nock: Vector3, shoulder: Vector3,
+		side: Vector3, front: Vector3, fit: float, u: float) -> Vector3:
+	var grip := case_frame*PALM
+	var gate := shoulder+(side*0.18+Vector3.UP*0.29+front*0.07)*fit
+	if u < PICKUP:
+		return start.bezier_interpolate(gate,gate,grip,smoothstep(0.0,PICKUP,u))
+	var high := case_frame*LIFT
+	if u < CLEAR:
+		return grip.lerp(high,smoothstep(0.41,CLEAR,u))
+	var forward := shoulder+(front*0.38+side*0.06+Vector3.UP*0.25)*fit
+	return high.bezier_interpolate(high+front*0.30*fit,forward,nock,smoothstep(CLEAR,SEATED,u))
+
+## One rigid shaft. Let the grip slide along it during extraction, then
+## turn the point forward and slide back to the nock as the fingers close.
+static func arrow_pose(case_frame: Transform3D, palm: Vector3, seated: Transform3D, u: float) -> Transform3D:
+	var turn := smoothstep(CLEAR,SEATED,u)
+	var lifted := smoothstep(PICKUP,CLEAR,u)
+	var grip := (case_frame*PALM).lerp(palm,smoothstep(PICKUP,0.41,u))
+	var distance := lerpf(FLETCHING,0.66,lifted)*(1.0-turn)
+	var case_axis := case_frame.basis.orthonormalized()*Basis(Vector3.RIGHT,-PI*0.5)
+	var basis := case_axis.slerp(seated.basis.orthonormalized(),turn).scaled_local(seated.basis.get_scale())
+	return Transform3D(basis,grip.lerp(seated.origin,smoothstep(0.68,SEATED,u))+basis.z*distance)
 
 static var _mesh: ArrayMesh
 
@@ -9,8 +40,8 @@ static func mesh() -> ArrayMesh:
 		return _mesh
 	var pen := SurfaceTool.new()
 	pen.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var sections := [Vector2(-0.244,0.038), Vector2(-0.225,0.059),
-		Vector2(-0.21,0.064), Vector2(-0.195,0.059), Vector2(-0.12,0.065),
+	var sections := [Vector2(-0.604,0.038), Vector2(-0.585,0.059),
+		Vector2(-0.57,0.064), Vector2(-0.555,0.059), Vector2(-0.12,0.065),
 		Vector2(-0.114,0.070), Vector2(-0.087,0.070), Vector2(-0.083,0.066),
 		Vector2(0.106,0.075), Vector2(0.112,0.080), Vector2(0.141,0.081),
 		Vector2(0.148,0.076), Vector2(0.210,0.080), Vector2(0.220,0.086),

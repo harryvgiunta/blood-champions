@@ -299,6 +299,8 @@ func check_throw() -> void:
 		var thrown = game.projectiles[game.projectiles.size() - 1]
 		check(str(thrown.get("weapon")) == "dagger",
 			"and it is the dagger that left the hand (%s)" % str(thrown.get("weapon")))
+		check(is_equal_approx(thrown.damage, body.rig.melee_damage("right")),
+			"a town tap carries the full dagger hit without a wind-up")
 		var guest_id: int = warband.enlist_player("Field recipient", [player_id])
 		var recipient = game.spawn_peer(117, guest_id, body.global_position + Vector3.RIGHT)
 		check(recipient.lodge_weapon(thrown, thrown.piece_id) and warband.roster.equipped_of(player_id).main.is_empty(),

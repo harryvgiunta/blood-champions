@@ -42,8 +42,9 @@ var _field_bounds: Dictionary[String, AABB] = {}
 var _fields: Dictionary[String, MeshInstance3D] = {}
 var _shown_main := ""
 var _shown_starter := ""
-# Immutable service/slot plans by catalog item; never cache a visitor's access.
-var _rites_by_item := {}
+var _shown_dual := false
+# Immutable plans by grip and main item; never cache a visitor's access.
+var _rites_by_grip := {false: {}, true: {}}
 var _planned := false
 # Signed column and row -> full service word. These two lookups are the only
 # catalog work in the proximity path, including in a completely full hall.
@@ -152,7 +153,7 @@ func service_at(point: Vector3, actor = null) -> String:
 			actor = town.controller.body_for_peer(town.controller.local_peer_id)
 		if _can_study(actor):
 			var item_id := _study_item(actor)
-			for row in _rite_plan(item_id):
+			for row in _rite_plan(item_id, actor.rig.weapon == "dual"):
 				if _near(feet, StarterBay.base(row.slot) + FRONT, FOOT_REACH):
 					return row.service
 	_plan()
@@ -379,20 +380,21 @@ func _study_item(actor) -> String:
 
 ## Both the physical footprint and the visible row come from this item plan.
 ## Never derive an option from a broad ability tag (axes and clubs share one).
-func _rite_plan(id: String) -> Array[Dictionary]:
-	if _rites_by_item.has(id):
-		return _rites_by_item[id]
+func _rite_plan(id: String, dual: bool) -> Array[Dictionary]:
+	var plans: Dictionary = _rites_by_grip[dual]
+	if plans.has(id):
+		return plans[id]
 	var plan: Array[Dictionary] = []
 	var item: Dictionary = State.ITEMS.get(id, {})
 	if not Registry.has(id):
 		return plan
-	var options := Rules.starter_options_for_item(item)
+	var options := Rules.starter_options_for_item(item, dual)
 	for index in mini(options.size(), StarterBay.PLACES.size()):
 		var ability: String = options[index]
 		var slot := index
 		plan.append({"weapon": id, "ability": ability, "slot": slot,
 			"service": STARTER + id + ":" + ability})
-	_rites_by_item[id] = plan
+	plans[id] = plan
 	return plan
 
 
@@ -402,7 +404,7 @@ func _starter_slot(service: String) -> int:
 	var words := service.split(":")
 	if words.size() != 3 or words[0] != "armory_starter":
 		return -1
-	for row in _rite_plan(words[1]):
+	for row in _rite_plan(words[1], words[2] == Rules.DUAL_STARTER):
 		if row.ability == words[2]:
 			return row.slot
 	return -1
@@ -411,12 +413,12 @@ func _starter_slot(service: String) -> int:
 func starter_rows(actor) -> Array[Dictionary]:
 	if not _can_study(actor):
 		return []
-	return _starter_rows(_study_item(actor), Rules.primary_starter(actor.rig))
+	return _starter_rows(_study_item(actor), Rules.primary_starter(actor.rig), actor.rig.weapon == "dual")
 
 
-func _starter_rows(main: String, primary: String) -> Array[Dictionary]:
+func _starter_rows(main: String, primary: String, dual: bool) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
-	for place in _rite_plan(main):
+	for place in _rite_plan(main, dual):
 		var row := place.duplicate()
 		row["selected"] = row.ability == primary
 		rows.append(row)
@@ -428,11 +430,13 @@ func _refresh_bay() -> void:
 	var studying := is_instance_valid(actor) and contains(actor.global_position) and _can_study(actor)
 	var main := _study_item(actor) if studying else ""
 	var chosen := Rules.primary_starter(actor.rig) if not main.is_empty() else ""
-	if _shown_main == main and _shown_starter == chosen:
+	var dual: bool = not main.is_empty() and actor.rig.weapon == "dual"
+	if _shown_main == main and _shown_starter == chosen and _shown_dual == dual:
 		return
 	_shown_main = main
 	_shown_starter = chosen
-	starter_bay.show_rows(_starter_rows(main, chosen))
+	_shown_dual = dual
+	starter_bay.show_rows(_starter_rows(main, chosen, dual))
 
 
 func choose_starter(actor, service: String) -> Dictionary:

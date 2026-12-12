@@ -8,6 +8,8 @@ const Player = preload("res://scripts/roguelite/run_player.gd")
 const Director = preload("res://scripts/roguelite/run_director.gd")
 const Archer = preload("res://scripts/archer.gd")
 const Combat = preload("res://scripts/combat.gd")
+const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
+const Thrown = preload("res://scripts/thrown_weapon.gd")
 
 class Field extends "res://scripts/warband/world_scene.gd":
 	func _ready() -> void:
@@ -143,6 +145,7 @@ func run() -> void:
 	controls.setup(band, camera, world)
 	controls.auto_simulate = false
 	world.controller = controls
+	world._build_abilities()
 	controls.camera_rig.set_process(false)
 	world.warband = band
 	body = controls.spawn_player(1, player_id, Vector3.ZERO, true)
@@ -172,6 +175,7 @@ func run() -> void:
 	melee_families()
 	dual_hands()
 	bows_and_throws()
+	await throw_arsenal()
 	await volley()
 	held_exhaustion()
 	earned_repeats()
@@ -268,7 +272,8 @@ func bows_and_throws() -> void:
 		body.combat.release_draw()
 		near(body.stamina, 100.0, item + " cancellation is free")
 		check(arrows.is_empty() and body.rig.phase == "READY", "cancelled draw has no arrow or recovery")
-	for row in [["dagger_iron", 8.0], ["sword_arming", 14.0], ["sword_great", 24.0]]:
+	for row in [["dagger_iron", 8.0], ["sword_arming", 14.0], ["sword_great", 24.0],
+		["staff_fire", 24.0], ["bow_recurve", 12.0], ["xbow_auto", 12.0]]:
 		for margin: float in [-0.01, 0.0, 4.0]:
 			equip(row[0])
 			check(body.combat.begin_throw(), row[0] + " begins unpaid throw")
@@ -279,6 +284,85 @@ func bows_and_throws() -> void:
 			near(body.stamina, margin if margin >= 0.0 else row[1] + margin, "throw debits once")
 			body.combat.release_throw()
 			near(body.stamina, margin if margin >= 0.0 else row[1] + margin, "duplicate throw release is free")
+			if margin >= 0.0: body.combat.advance(5.0)
+			else: check(body.combat.can_throw(), "unpaid throw does not start cooldown")
+
+## Compare the real basic hit with a T tap, including both sorts of flat bonus,
+## weapon-specific and conditional upgrades, crit rolls and the profile scale.
+func throw_arsenal() -> void:
+	world.roguelite = director
+	var key := InputEventKey.new()
+	key.keycode = KEY_T
+	for id in Weapons.all_ids():
+		equip(id, "sword_short" if id == "dagger_throwing" else "")
+		var rig = body.rig
+		var bow: bool = rig.weapon == "bow"
+		var mods := {"heavy_caliber": 1, "blood_high": 2, "lucky_charm": 10}
+		if bow: mods.merge({"spiral_shot": 2, "broadhead": 3, "split_shot": 1})
+		else: mods.merge({"sharp_claws": 2, "time_claws": 1})
+		player.engine.replace_stacks(mods)
+		player.apply_stats()
+		rig.trinket_stats = {"flat_ranged": 4.0, "ranged_damage": 0.15, "flat_melee": 3.0, "melee_damage": 0.25}
+		var rng_state: int = player.engine.rng.state
+		var expected: float
+		var critical: bool
+		if bow:
+			check(body.combat.begin_draw(), id + " starts a normal shot")
+			rig.advance_animation(rig.charge_seconds() + 0.01)
+			body.combat.release_draw()
+			expected = world.projectiles[0].damage
+			critical = world.projectiles[0].crit
+			clear_arrows()
+		else:
+			check(body.combat.begin_melee("right", "diagonal_right"), id + " starts a normal cut")
+			var swing: Dictionary = body.combat._swing_state("right")
+			expected = swing.damage
+			critical = swing.crit
+		rig.advance_animation(4.0)
+		body.combat.advance(4.0)
+		player.engine.rng.state = rng_state
+		var held: Node3D = rig.main_hand_prop()
+		key.pressed = true
+		controls._command(key)
+		check(rig.phase == "T_DRAW", id + " raises with T")
+		if not capture_dir.is_empty() and id in ["staff_bone", "bow_long", "xbow_heavy"]:
+			rig.advance_animation(rig.charge_seconds())
+			await capture(id + "-windup")
+		key.pressed = false
+		controls._input(key)
+		check(throws == 1 and world.projectiles.size() == 1 and world.projectiles[0] is Thrown,
+			id + " tap releases just the weapon, no extra arrows or spells")
+		if world.projectiles.is_empty(): continue
+		var shot: Thrown = world.projectiles[0]
+		check(shot.weapon == State.ITEMS[id].kind and shot.weapon_index == State.ITEMS[id].index
+			and shot._visual.get_script() == held.get_script() and not held.visible, id + " keeps the equipped model")
+		near(shot.damage, expected, id + " carries the modified basic attack")
+		check(shot.crit == critical and expected > 0, id + " uses one normal crit roll")
+		if not capture_dir.is_empty() and id in ["staff_bone", "bow_long", "xbow_heavy"]:
+			shot.set_physics_process(false)
+			shot._fly(0.045)
+			await capture(id + "-flight", true)
+			rig.advance_animation(0.52)
+			await capture(id + "-return")
+		body.combat.advance(5.0)
+	world.roguelite = null
+	equip("throwing_axe")
+	check(body.combat.begin_throw(), "first throw available")
+	body.combat.release_throw()
+	var after := body.stamina
+	body.rig.advance_animation(2.0)
+	body.combat.advance(2.0)
+	check(not body.combat.begin_throw(), "returned weapon cannot bypass cooldown")
+	near(body.stamina, after, "blocked throw is free")
+	equip("bow_short")
+	check(body.combat.begin_draw(), "cooldown does not block ordinary attacks")
+	body.combat.stop_for_action()
+	body.combat.advance(2.99)
+	check(not body.combat.begin_throw(), "weapon swap cannot bypass five seconds")
+	body.combat.advance(0.01)
+	check(body.combat.begin_throw(), "throw available exactly five seconds after release")
+	body.combat.stop_for_action()
+	check(body.combat.can_throw(), "cancelled windup leaves throw ready")
 
 func volley() -> void:
 	for discount in [0, 1, 5, 10]:

@@ -158,8 +158,9 @@ func _publish(victim: Afflictions, now: float) -> void:
 func advance(delta: float) -> void:
 	if _victims.is_empty(): return
 	_clock += delta
-	var spent: Array[int] = []
-	for id: int in _victims:
+	# A lethal tick can seed a burst on previously unmarked enemies. Process
+	# only the victims present at the start of this step.
+	for id: int in _victims.keys():
 		var victim: Afflictions = _victims[id]
 		var target := victim.target
 		if is_instance_valid(target) and not target.is_queued_for_deletion() and target.get("alive") == true and target.get("replica") != true:
@@ -168,8 +169,7 @@ func advance(delta: float) -> void:
 			if not victim.stacks.is_empty() and is_instance_valid(target) and target.get("alive") == true:
 				continue
 		_reset(target)
-		spent.append(id)
-	for id in spent: _victims.erase(id)
+		_victims.erase(id)
 
 ## Process in time order even on a long frame. Coalesce simultaneous doses
 ## from one owner, so a fan of arrows doesn't emit a fan of tiny numbers.

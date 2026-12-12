@@ -352,8 +352,8 @@ func reward_inventory(target: Node) -> void:
 		"inventory presents the named damage mod, current rank and accumulated crit chance")
 	var icon := entry.icon as AtlasTexture
 	var pendant := InventoryArt.mod_icon("coral_amulet") as AtlasTexture
-	check(icon != null and pendant != null and icon.atlas == pendant.atlas and icon.region == pendant.region,
-		"Lucky Charm visibly reuses the authored pendant instead of the generic critical knives")
+	check(icon != null and pendant != null and (icon.atlas != pendant.atlas or not icon.region.intersects(pendant.region)),
+		"Lucky Charm can be told apart from Coral Amulet when both are carried")
 	var card := Detail.new()
 	root.add_child(card)
 	card.position = Vector2(36, 36)
@@ -370,7 +370,7 @@ func reward_inventory(target: Node) -> void:
 	card.free()
 	var specimen := Specimen.build("lucky_charm", "mod", Mods.RARITY_COMMON)
 	check(not specimen.find_children("*", "MeshInstance3D", true, false).is_empty(),
-		"the world reward has a solid pendant specimen")
+		"the world reward has a solid Lucky Charm specimen")
 	specimen.free()
 	check(player.can_drop_upgrade("mod", "lucky_charm") and player.drop_upgrade("mod", "lucky_charm")
 		and player.engine.stacks_of("lucky_charm") == 1 and is_equal_approx(player.engine.stat("crit_chance"), 0.05),

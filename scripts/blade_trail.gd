@@ -117,13 +117,15 @@ static func pose(rig, hand: String) -> void:
 				if sword.sword_kind == 4: tip += held.global_basis * Vector3(0.045, 0.02, 0.015)
 				inner = tip.move_toward(base, 0.18 if sword.sword_kind == 3 else 0.28)
 			5:
-				# The bright face of Sword._build_axe, offset to the leading side.
-				var z := -0.08 - sword.blade_length * 0.82
-				inner = held.to_global(Vector3(0.10, 0, z + 0.08))
-				tip = held.to_global(Vector3(0.10, 0, z - 0.08))
+				# Follow the exposed bevel, not the centre of the haft.
+				var edge := Vector2(0.121, -0.502)
+				if sword.skin == "hatchet_makeshift": edge = Vector2(0.106, -0.529)
+				if sword.skin == "throwing_axe": edge = Vector2(0.137, -0.469)
+				inner = held.to_global(Vector3(edge.x, 0, edge.y))
+				tip = held.to_global(Vector3(edge.x, 0, sword.contact_tip_z))
 			6: inner = tip.move_toward(base, 0.35)
 	elif held is Dagger:
-		wood = (held as Dagger).dagger_kind >= 1
+		wood = (held as Dagger).dagger_kind == 1
 	# A point driven straight down its own axis sweeps no area on a pure
 	# centreline strip. Pick the nearer shoulder of the point on its actual
 	# local blade face: the cross-section stays attached even on a thrust.

@@ -56,17 +56,8 @@ static func place_beam(node: Node3D, a: Vector3, b: Vector3) -> void:
 	var back := right.cross(up).normalized()
 	node.transform = Transform3D(Basis(right, up * length, back), (a + b) * 0.5)
 
-## Bake every mesh under `host` into one instance, one surface per material, and
-## free the parts. A held weapon is a dozen little primitives - a branch is
-## thirteen - and each `MeshInstance3D` is a draw call: thirteen draws for one
-## length of wood is most of what a crowd of armed bodies costs the renderer.
-##
-## The parts' own transforms are baked, so what is drawn is exactly what stood
-## there; only the number of draws changes. Nothing that keeps a handle on its
-## parts may be baked (the bow's segments rotate as the string is drawn, the
-## shield's fittings swap by variant), which is why this is called by the melee
-## weapons and not by every prop. Returns the merged node, or null if `host` had
-## no meshes under it.
+## Merge static furniture into one instance per host, one surface per material.
+## Do not include independently animated parts. Returns null for an empty host.
 static func bake_parts(host: Node3D) -> MeshInstance3D:
 	var merged := ArrayMesh.new()
 	var tools := {}

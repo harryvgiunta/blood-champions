@@ -2,6 +2,7 @@ extends RefCounted
 ## Receipt-only presentation. No effect clock can book damage or invent contact.
 const Stock = preload("res://scripts/vfx/mesh_vfx_materials.gd")
 const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
+const Elements = preload("res://scripts/elements.gd")
 const Palette = preload("res://scripts/vfx/vfx_palette.gd")
 const Aura = preload("res://scripts/roguelite/proc_aura.gd")
 const Discharge = preload("res://scripts/vfx/proc_discharge.gd")
@@ -147,6 +148,54 @@ static func bomb_charge(parent: Node3D, at: Vector3, radius: float,
 static func blast_front(parent: Node3D, at: Vector3, radius: float, colour: Color) -> void:
 	var root := _impact(parent, at, colour, radius, "ProcBlastFront", true)
 	if root != null: root.core.scale.y *= 0.55
+
+
+## Tendrils reach the contacts the host paid, not a second local target search.
+static func element_burst(parent: Node3D, at: Vector3, radius: float, element: String, points: Array) -> void:
+	var colour := Elements.tint(element)
+	var root := _impact(parent, at, colour, radius, "Proc" + element.capitalize() + "Burst", true)
+	if root == null: return
+	match element:
+		Elements.FIRE:
+			Fx.particles(root, "fractured_orb", Color("ff6428"), {"amount": 14, "size": 0.48,
+				"speed": 4.6, "spread": 65.0, "gravity": Vector3.UP * 1.4})
+		Elements.ICE:
+			root.core.scale.y *= 0.24
+			Fx.particles(root, "crystal_shard", colour, {"amount": 24, "size": 0.54,
+				"speed": 4.0, "spread": 85.0, "gravity": Vector3.DOWN * 7.0})
+		Elements.NATURE:
+			root.core.scale *= Vector3(0.32, 0.56, 0.32)
+			var roots := Node3D.new()
+			root.add_child(roots)
+			roots.position.y = 0.14
+			var start := roots.global_position
+			for tip: Vector3 in points:
+				var reach := tip - start
+				var side := Vector3(-reach.z, 0, reach.x)
+				var bend := side * 0.12 + Vector3.UP * 0.22
+				_branch(roots, start, tip, bend, 0.12, colour)
+				var fork := start + reach * 0.5 + bend
+				_branch(roots, fork, tip + side * 0.25 + Vector3.UP * 0.28, -bend * 0.6, 0.065, colour)
+			roots.scale = Vector3.ONE * 0.05
+			roots.create_tween().tween_property(roots, "scale", Vector3.ONE, 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+static func _branch(parent: Node3D, start: Vector3, tip: Vector3, bend: Vector3, width: float, colour: Color) -> void:
+	var branch := Fx.line(parent, start, tip, colour, width, 0.9, true)
+	var span := tip - start
+	# The trail mesh narrows at point zero, so grow from the other end.
+	branch.points[0] = span
+	branch.points[1] = span * 0.76 - bend * 0.18
+	branch.points[2] = span * 0.5 + bend
+	branch.points[3] = span * 0.24 + bend * 0.32
+	branch.points[4] = Vector3.ZERO
+	branch.custom_aabb = branch.custom_aabb.grow(bend.length())
+	var paint := branch.material_override as ShaderMaterial
+	paint.set_shader_parameter(&"path_points", branch.points)
+	paint.set_shader_parameter(&"path_count", 5)
+	paint.set_shader_parameter(&"tail_erosion", 0.0)
+	paint.set_shader_parameter(&"hot_color", Color("d6ff82"))
+	paint.set_shader_parameter(&"edge_color", Color("563019"))
 
 
 static func splash_gout(parent: Node3D, at: Vector3, radius: float, colour: Color) -> void:

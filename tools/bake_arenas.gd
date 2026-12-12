@@ -12,9 +12,12 @@ func _initialize() -> void:
 
 func _bake() -> void:
 	var ids: Array[String] = []
-	for biome: String in ["wilderness", "caves"]:
-		for variation in Layout.IDS.size():
-			ids.append(Layout.asset_id(biome, variation))
+	ids.assign(OS.get_cmdline_user_args())
+	if ids.is_empty():
+		for biome: String in ["wilderness", "caves"]:
+			for variation in Layout.IDS.size():
+				ids.append(Layout.asset_id(biome, variation))
+		ids.append(Layout.Sanctuary.ID)
 	for id: String in ids:
 		var packed := load(DIR + id + ".glb") as PackedScene
 		if packed == null:
@@ -25,6 +28,10 @@ func _bake() -> void:
 		root.add_child(model)
 		var source := NavigationMeshSourceGeometryData3D.new()
 		for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+			# Include the upright ward, not just the deck. Otherwise Recast
+			# counts partially filled cells across diagonal notches as open.
+			if id == Layout.Sanctuary.ID and not Layout.Sanctuary.solid(mesh.name):
+				continue
 			if str(mesh.name).begins_with("Roof"):
 				continue
 			var faces := mesh.mesh.get_faces()
@@ -43,7 +50,8 @@ func _bake() -> void:
 		var nav := NavigationMesh.new()
 		nav.cell_size = 0.25
 		nav.cell_height = 0.125
-		nav.agent_radius = 1.5
+		# Allow one more raster cell at the star's sharp inside corners.
+		nav.agent_radius = Layout.NAV_RADIUS + (nav.cell_size if id == Layout.Sanctuary.ID else 0.0)
 		nav.agent_height = 5.0
 		nav.agent_max_climb = 0.25
 		nav.agent_max_slope = 35.0

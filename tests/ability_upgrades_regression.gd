@@ -44,6 +44,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	_check_starters()
+	_check_dual_starter()
 	_check_staff_spell_primary()
 	_check_ember_starter()
 	_check_catalog()
@@ -105,6 +106,36 @@ func _check_starters() -> void:
 			and AbilityRules.proc_chance("shield_bash", level) > AbilityRules.proc_chance("shield_bash", level - 1),
 			"rank %d increases the shield proc's chance and power" % level)
 	check(not run.gain_ability("shield_bash"), "the cap refuses a further rank")
+	run.unbind()
+	run.free()
+	actor.free()
+
+
+func _check_dual_starter() -> void:
+	var actor := carrier("sword_short")
+	var pair := State.build_loadout("sword_short", "sword_short", {})
+	pair.starter_choices = {"sword": "three_strike"}
+	actor.rig.apply_loadout(pair)
+	var hands: int = actor.rig.packed_hand_kit
+	var run := RunPlayerScript.new()
+	run.bind(actor, null, 1, 1, "sword_short")
+	check(run.ability_level("three_strike") == 1 and run.ability_level("quick_cut") == 0
+		and not run.can_drop_upgrade("ability", "three_strike"), "only the selected dual technique has a free rank")
+	actor.ability.roll_sample = func() -> float: return 0.0
+	check(actor.combat.begin_melee("right", "diagonal_right") and actor.ability.active_id == "three_strike",
+		"the dual starter can trigger on a main-hand swing before any rewards")
+	actor.combat.stop()
+	check(run.gain_ability("three_strike") and run.ability_level("three_strike") == 2, "a reward upgrades the dual starter")
+	var solo := State.build_loadout("sword_short", "", {})
+	solo.starter_choices = pair.starter_choices
+	actor.rig.apply_loadout(solo)
+	run.apply_stats()
+	check(run.ability_level("quick_cut") == 1 and run.ability_level("three_strike") == 1
+		and run.can_drop_upgrade("ability", "three_strike"), "stowing the offhand removes only the free Three Strike rank")
+	Body.SeatLoadout.restore_hands(actor.rig, hands)
+	run.apply_stats()
+	check(AbilityRules.primary_starter(actor.rig) == "three_strike" and run.ability_level("three_strike") == 2,
+		"replicated hands restore the dual starter and exactly one free rank")
 	run.unbind()
 	run.free()
 	actor.free()

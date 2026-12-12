@@ -38,8 +38,6 @@ const REWARD_COLOURS := {
 	Mods.PAYOUT_HOARD: Color(1.0, 0.61, 0.47),
 	Mods.PAYOUT_ROLL: Color(0.88, 0.72, 0.96),
 	Mods.PAYOUT_CARDS: Color(0.96, 0.93, 0.80),
-	Mods.PAYOUT_SKILLS: Color(0.58, 0.24, 1.0),
-	Mods.PAYOUT_KEYS: Color(1.0, 0.82, 0.12),
 }
 
 
@@ -178,27 +176,39 @@ static func portal(parent: Node3D, at: Vector3, biome_id: String,
 	var model: Node3D = GateVisual.new()
 	model.name = "Model"
 	root.add_child(model)
-	var glow := gate_glow(payload)
-	model.setup(biome_id, glow)
+	var reward := _reward_id(payload)
+	var glow: Color = REWARD_COLOURS.get(reward, REWARD_COLOURS[Mods.PAYOUT_ROLL])
+	var contract: Dictionary = payload.get("contract", {})
+	model.setup(biome_id, glow, reward, str(payload.get("kind", contract.get("kind", "combat"))))
 	# The plates hang clear above the lintel: a sign through a beam is a sign no
 	# one reads.
-	_plaque(root, biome_name, Vector3(0.0, 4.58, 0.0), glow,
-		Mods.RARITY_EPIC, 1.70)
+	_plaque(root, biome_name, Vector3(0.0, 4.74, 0.0), glow,
+		Mods.RARITY_EPIC, 2.10)
 	var contract_label := str(payload.get("label", ""))
 	if not contract_label.is_empty():
+		# Give the challenge its own line instead of shrinking the whole price.
+		contract_label = contract_label.replace("  ·  2X  ·  ", "\n2X  ·  ")
 		_plaque(root, contract_label, Vector3(0.0, 4.10, 0.0),
-			glow, Mods.RARITY_COMMON, 2.20)
+			glow, Mods.RARITY_COMMON, 2.70)
 	tag_prop(root, "portal", payload.merged({"biome": biome_id}, true))
 	return root
 
 
 ## A gate contains a contract; a chest is already its payout payload.
-static func gate_glow(payload: Dictionary) -> Color:
+static func _reward_id(payload: Dictionary) -> String:
 	var contract: Dictionary = payload.get("contract", {})
 	var chest: Dictionary = payload if payload.has("surface") or payload.has("payout") else contract.get("chest", {})
 	var surface := str(chest.get("surface", ""))
-	var reward := surface if not surface.is_empty() else str(chest.get("payout", Mods.PAYOUT_ROLL))
-	return REWARD_COLOURS.get(reward, REWARD_COLOURS[Mods.PAYOUT_ROLL])
+	if not surface.is_empty(): return surface
+	var payout := str(chest.get("payout", Mods.PAYOUT_ROLL))
+	match payout:
+		Mods.PAYOUT_SKILLS: return Mods.CHEST_ABILITY
+		Mods.PAYOUT_KEYS: return Mods.CHEST_KEY
+	return payout
+
+
+static func gate_glow(payload: Dictionary) -> Color:
+	return REWARD_COLOURS.get(_reward_id(payload), REWARD_COLOURS[Mods.PAYOUT_ROLL])
 
 
 # --- helpers ---------------------------------------------------------------
@@ -303,6 +313,9 @@ static func _plaque(parent: Node3D, text: String, at: Vector3, colour: Color,
 	var advance := 0.46 * 64.0
 	var fitting := width * 0.60 / maxf(1.0, float(text.length()) * advance)
 	label.pixel_size = clampf(fitting, 0.0008, 0.0024)
+	if text.contains("\n"):
+		var bounds := DISPLAY_FONT.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, 64)
+		label.pixel_size = minf(width * 0.72 / bounds.x, width * 0.16 / bounds.y)
 	label.modulate = colour.lightened(0.35)
 	label.outline_modulate = Color(0.02, 0.02, 0.03, 0.62)
 	label.outline_size = 8

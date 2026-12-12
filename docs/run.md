@@ -40,7 +40,8 @@ stage or biome transition offers Blood Pit. After the Cave boss's final claim,
 the run ends in victory; there is no stage 21.
 
 Every new stage replaces the ground, even if its biome is unchanged. Each
-biome uses all five authored layouts before drawing another set.
+biome uses all five rotating layouts before drawing another set. The final
+boss gate at the floor 19 shop always opens **Black Sanctuary**, outside that rotation.
 
 Each gate is a **contract**, not just a door: the biome, a trial, and the next
 chest's surface and tier. The three trials:
@@ -49,7 +50,38 @@ chest's surface and tier. The three trials:
 | --- | --- | --- |
 | `open` | none | the gate's own roll: one surface, one tier, one pick |
 | `elite` | one extra elite; budget ×0.9 | the same promise, raised one rung (never below epic) |
-| `swarm` | budget ×1.5, live cap +6 | the same promise, **2X** (two boxes a player) |
+| `double` | one of 20 challenges, shown before travel | the same promise, **2X** (two boxes a player) |
+
+### Double gates
+
+Read the large reward glyph in the swirl and the smaller destination seal below
+it. The sign names the challenge, which stays on your HUD for that floor. Every
+party member fights the same roll. Only **Swarm** adds the old wave surcharge.
+
+Each destination draws from these **16 shared challenges** and **four local elites**:
+
+| Challenge | What changes |
+| --- | --- |
+| Swarm | 50% more wave budget, +6 live cap |
+| Enemy life / damage / speed | Three separate rolls: +50% health, hit damage or movement speed |
+| Explosive rain | Every 3.5 seconds a falling explosive aims at each standing player. Leave the ring before the 1.6-second fuse ends. |
+| Foes return once | Each faction enemy returns once through the spawn queue. Nests and summoned young do not repeat. |
+| Explode on death | Faction kills leave a 1.2-second blast warning. Leave the marked ground. |
+| Two extra elites | Two more ranked enemies on top of the normal wave |
+| Blood Spawn +50% | Half again as many nest arrivals, up to four more at once |
+| Volatile brood | Every ordinary adult Blood Spawn carries a fuse |
+| Swift brood | Fast Blood Spawn with another 25% movement speed |
+| Enemy regeneration | Living enemies recover 3% of maximum life per second |
+| Elite life +100% | Double health for elites only |
+| Glass cannons | Double enemy damage, 30% less life |
+| Juggernauts | Double enemy life, 25% less movement speed |
+| Frenzy | 30% more damage and movement speed |
+
+A local elite roll **adds** the named foe without shrinking the normal roster:
+Forest offers a bat (a runt before stage 3), warden, archer or grimoire; Cave
+offers a bat, hell beast, gargoyle or succubus. The Pit adds an iron, swift or
+vicious clone (+50% life, speed or damage respectively), or a veteran with the
+next depth's kit. The Pit still sends one duelist at a time.
 
 ### The chest surfaces
 
@@ -79,7 +111,7 @@ critical pink, ability violet, attack orange, key gold, gear ice-blue, hoard
 salmon and mixed cache lavender. Labels retain both category and rarity.
 
 The tier is rolled on the biome's ladder with the party's best `luck`; the elite
-trial raises it and the swarm trial doubles the box. A promise is only offered
+trial raises it and the double trial pays two boxes. A promise is only offered
 when the surface
 can lay out a whole hand at that tier (`Mods.SURFACE_MIN_ROWS`, 3), so a chest
 never promises three cards it cannot pay. Greed is never a promise: it arrives at
@@ -101,12 +133,12 @@ speed card buys is therefore measured in metres - 0.15 m of side step, 0.5 m of
 roll, 7% more slide duration - and the roll's clock is the one figure no card moves,
 because the rig animates the roll over `DodgeRoll.DURATION`.
 
-The level's budget is `13 × 1.26^island × 1.13^(wave-1)` times the co-op
-multiplier; the contract's trial multiplies it again (`elite` ×0.9, `swarm`
-×1.5), and the boss level is the same budget with a ten-point boss taken out of
-it first. `13` is half of the tuned `26`: a level is **half the fight it was
-tuned as**, and `LEVEL_LENGTH` in `run_director.gd` scales the bodies and the
-waits together, so the clock halves with the count as well.
+The wave budget is `13 × 1.26^island × 1.13^(wave-1)`. Reserve ten points for
+the Forest boss on level 10, then scale the remaining population: **50% on levels
+1–4**, **25% on levels 5–10**, and **100% from level 11**. Each additional
+player adds 50% of the solo budget for that floor. The contract's trial
+multiplies it again (`elite` ×0.9, `swarm` ×1.5). Enemy costs vary, so the
+number of enemies can differ between waves with the same budget.
 
 A live gate prepares only the chosen island, in a private physics/render world,
 while the previous ground stays usable. The loading line reports progress. The
@@ -115,8 +147,7 @@ are ready. A guest finishes its own preparation; it does not hold up the host or
 apply a new-floor position against old colliders. Every stage, including a
 same-biome gate, has fresh ground and its own loading identity.
 
-The budget buys the level's bodies - about five at level one - and how the level
-puts them on the ground is the gate's business (`MAP_SWEEP_BIOMES`):
+How enemies arrive depends on the destination:
 
 - **The wood and the caves stand the whole level at once.** Every body the
   budget buys is on the map before the level's first drawn frame, spread across
@@ -276,7 +307,9 @@ brain and the blow, never the pool, the kit or the rig.
   an arrow is a real shaft and a spell a real orb, both authoritative. A ground
   beat's reach is the wider of the definition's radius and the clone's own blade.
 
-Every hostile's pool is multiplied by the number of human players in the run. In a two-player party each mob spawns with double health. The scale rides the same `life` dial the depth curve uses: both watcher classes take
+Each additional player adds 50% of solo monster health and 25% of solo monster
+damage. Two players face enemies with 1.5× health and 1.25× damage; three face
+2× health and 1.5× damage. The health scale uses the depth curve: both watcher classes take
 it as `pool_scale` (applied in `_ready`, after the runt rule, so a runt is always
 a third of the pool it stands beside), a devil's `apply_difficulty` and a clone's
 `apply_difficulty` answer it the same way; guests read the scaled pool from the
@@ -374,9 +407,10 @@ covers delivery of the receipt, including the HUD's signal handler.
 
 Every run floor has a separate, finite hatch. It does not spend the faction's
 budget or its random numbers. Packs of three arrive from 4–6 separated nests;
-combat floors budget 24–54 arrivals and usually hatch 12–20 at a time. Bosses
-budget 18, with an ordinary nest cap of six. The market and shop have 12–18 around
-the protected counters. The town is not a run floor.
+solo levels 1–4 budget 12 arrivals with six ordinary attackers at once. Levels
+5–10 use a quarter of the normal hatch, including the trading perimeter and
+boss floor. The Cave uses its full hatch. Each extra player adds 50% of the
+solo arrivals. The town is not a run floor.
 
 Slow bodies pursue at 4.225 m/s and fast ones at 6.825 m/s before level tuning.
 A biter commits to a lane: its jaw tests range, height and cover at 60% of the
@@ -396,7 +430,7 @@ collision and its state machine decide what it hits.
 
 **Maw Matriarch.** From floor 3, non-trading floors divisible by three and
 boss floors reserve one landing for a 3.2× Gullet. She plants her feet, draws
-her jaw open, and holds it while ten 0.55× nonvolatile Blood Spawn crawl over
+her jaw open, and holds it while up to ten 0.55× nonvolatile Blood Spawn crawl over
 the lip in sequence. Her young come from the same finite floor budget. They
 fight and count toward the clear; killing her early stops the remaining births.
 The special litter can temporarily exceed the ordinary nest's live cap.
@@ -405,8 +439,8 @@ The special litter can temporarily exceed the ordinary nest's live cap.
 
 Normal Forest combat fields cursed grimoires from level 2 and screech bats from
 level 3; Cave combat fields screech bats. Both species share the regular flying
-allotment: one per three global levels, rounded up, paid from the existing encounter budget after the
-boss and required elites. Flying elites fill an allotment slot; a flying boss
+allotment: one per three global levels, rounded up, reduced to one on levels
+5–10. Flying elites fill an allotment slot; a flying boss
 does not replace its escorts. A reduced budget can shorten the group. The rest
 of the roster stays grounded. Markets, shops and Blood Pit detours do not add
 these groups.
@@ -468,7 +502,8 @@ shockwave occurs on the actual landing, not a timer.
   armor, and the ground it crosses retains burning vitreous patches.
 - **Petrifying Stare:** the lids peel back and the pupil constricts before a
   wide flash. Looking toward the spider within its cone and clear line of sight
-  causes **1.25 seconds** of paralysis by default. Turn away or get behind cover to avoid it.
+  causes **0.5 seconds** of paralysis in the Forest and **1.25 seconds** in
+  the Cave. Turn away or get behind cover to avoid it.
 - **Leap:** a visible landing warning precedes the jump; move out before impact.
 - **Impaling Skewer:** it rears and drives the front needle legs down into the
   announced strike. Range, elevation, cover and the player's defense still matter.
@@ -476,8 +511,9 @@ shockwave occurs on the actual landing, not a timer.
   dose rather than multiplying its damage rate by the size of the swarm.
 
 From level 7, some adults carry a large white dorsal egg sac. Killing a carrier
-ruptures it into **20–50 real spiderlings**, which sprint, bite and jump. Babies
-never carry sacs or produce another generation. Every newborn counts toward
+releases **5–13 spiderlings in the Forest** or **20–50 in the Cave**. They sprint,
+bite and jump. Babies never carry sacs or produce another generation. Every
+newborn counts toward
 clearing the floor. Dismissing an encounter or changing floors is not a kill
 and cannot hatch a brood. New floors and revival clear hostile ailments.
 
@@ -526,6 +562,7 @@ a chest pays and a re-stood gate is the gate `_spawn_gates` builds.
 | THE ARENA | `KILL EVERYTHING` kills every hostile on the field, empties the inbound queue and lets the level clear; `GOD MODE` is `WarbandBody.god_mode` - a body under it takes no blow, is never put down, and pays no bounds price; the gates' and the chest's **re-spawn** stand last level's board again, the **roll** draws a new one | `admin_kill_all`, `admin_stand_gates`, `admin_stand_chests` |
 | UPGRADES | Grant a compatible modifier to the selected player, up to its cap. | `admin_grant_mod` |
 | WEAPONS | Unlock and fit a weapon as the player's single main weapon. | `admin_give_weapon` |
+| GEAR | Click a piece to wear it in town or on a run. Filter by slot or search by name or set. Choose **Off-Hand** to pair two one-handed weapons. **Equip Set** fits all five armor pieces. Drag the figure to turn it. Base gear has no enchantments, costs nothing and grants no unlocks. Replaced owned gear returns to your pack. | `admin_equip_gear`, `admin_equip_armor_set` |
 | ABILITIES | Grant a compatible automatic ability or raise its run rank. | `admin_give_ability` |
 | BESTIARY | Search by name, role or family. Select a living possessed host or guest, rank, and 1–8 threats. They stand on clear connected ground near that body, in town or on the current floor. Dismiss clears training only. They are real opponents but pay no gold, keys, upgrade drops or floor credit. | `admin_spawn_mob`, `admin_clear_spawned` |
 | TRAVEL | `TO HEARTHSTEAD` closes the run without booking a wipe; `NEXT LEVEL` and `NEXT BOSS` jump the counters; a floor box stands the party on any level. A jump across a depth block rebuilds the island, and the floor landed on carries the surface and tier the route rolls for that depth | `admin_goto_town`, `admin_goto_level` |
@@ -539,8 +576,7 @@ one thing that moves the route board's seed, which is otherwise deterministic in
 
 The console is the **host's**: on a guest every arena press is refused with that
 line rather than half-applied on a machine that does not own the level, the mobs
-or the rolls. The two catalogues still read there, and the ledger grants are the
-player's own.
+or the rolls. Guests can browse the catalogues but cannot equip or grant gear.
 
 ## Arena ground and biome dressing
 
@@ -572,16 +608,42 @@ webs in the Crossroads vault. Glowworms hang from the ceilings.
 The rock cover and tunnel walls stop bodies and direct spell flight; enemies
 route around cover and through the passages on the matching navigation mesh.
 
-A second bank of solid rock backs each rim, including the inner gaps.
+A second bank of solid rock backs each rotating layout's rim, including the inner gaps.
 Player entries, the safe return point, the reward clearing and three gate anchors
 are authored with each layout. Enemy placement samples the actual mesh and the
 capsule-eroded navigation surface, including holes, slopes and cover. Navigation
 routes follow ramps and causeways; local steering still handles nearby bodies.
 
+### Black Sanctuary · floor 20
+
+From the south landing, cross the causeway to the obsidian pentagram. The
+Cave boss starts on the central seal, with escort posts in the chain choir
+(west), throne hall (north) and furnace (east). Follow the sapphire, ruby and
+amber glass to tell them apart. The gilded edge is a ward: it stops both jumps
+and projectiles. The magma below is scenery, not a second floor. Defeat the
+boss and collect every hoard and the shared Key chest at the seal to win.
+
+**Caldera Brood** replaces the ordinary Cave escort on this floor only. The
+central boss and the separate Blood Spawn nests keep their usual rules.
+
+- **Brimstone Rams** lower their horns for just under a second. The glowing
+  chevrons show the full lane, including the run past you. Roll **across**
+  it, not away from the ram. It can't turn once it paints the stone.
+- **Ashen Gargoyles** circle and throw two coals high overhead. The coals
+  rise straight up, then bank slowly as they fall. Cross their path late:
+  they can't double back. A small ring tracks each descending coal below it.
+- **Magma Salamanders** vault over the gilded rim in waves. Their landing
+  spots burn, and they shed another pool as they scuttle across the platform.
+  The pools cool after three seconds. Jump clear or lead the swarm away.
+
+To visit directly during a run, the host can open **F9 → Travel**, enter
+**20** under **Floor** and choose **GO**.
+
 ### Rebuilding the layouts
 
 Requires Blender 5.1 and the project's managed Godot, or `GODOT_PATH`.
-From the repository root, run each generator with Blender; each exports both biomes:
+From the repository root, run the five paired generators and the standalone
+finale. Repainting the sanctuary maps requires Python, NumPy and Pillow:
 
 ```powershell
 $Blender = 'C:\Program Files\Blender Foundation\Blender 5.1\blender.exe'
@@ -589,6 +651,9 @@ foreach ($Shape in 'open_bowl','ring','twin_islands','terraces','crossroads') {
     & $Blender --background --python-exit-code 1 --python "tools/arena_$Shape.py"
     if ($LASTEXITCODE -ne 0) { throw "Arena build failed: $Shape" }
 }
+& $Blender --background --python-exit-code 1 --python tools/arena_black_sanctuary.py
+python tools/sanctuary_glass.py
+python tools/sanctuary_surfaces.py
 $Godot = if ($env:GODOT_PATH) { $env:GODOT_PATH } else {
     '.\.runtime\godot\Godot_v4.7.2-stable_win64_console.exe'
 }
@@ -650,17 +715,27 @@ healing draught, each out of the shared purse and into the band's medicine stock
 `Z` uses a bandage; `V` uses a draught. The keepers do not sell steel. Walk east between Brann and Vey
 into the Armory; its open doorway connects the square directly to the aisles. Press **G** at a stand to fit any weapon or shield without keys. With a one-handed main weapon fitted, **Shift+G** at a one-handed weapon stand selects it for the offhand, including a pair of the same weapon. Two-handed weapons still require both hands. Armor and utility offhands are not issued here. Each practice dummy measures its own incoming damage over two seconds.
 
+Each weapon has its own model, including the three axes and the throwing knife.
+The same piece appears in either hand, on its stand, on the ground and in flight.
+The four shields keep their original guard sizes. The new finishes and motion
+change neither the attack clocks nor the equipment rules.
+
 The armory mounts the stand nearest the local eye first, one per draw. The
-30 hand specimens in `assets/props/armory_hands/` store the loose and mounted
+hand specimens in `assets/props/armory_hands/` store the loose and mounted
 versions separately, so a pickup or chest never acquires the display fork.
-Regenerate them from the equipped models after changing a hand or mount:
-`Godot --headless --path . --script res://tools/bake_armory_hands.gd`.
+To rebuild the original weapon art and shared texture set, run
+`python tools/prepare_weapons.py` (NumPy and Pillow) and import the project with
+`Godot --headless --editor --path . --import`. Regenerate the displays with
+`Godot --headless --path . --script res://tools/bake_armory_hands.gd` and the
+arrow case with `Godot --headless --path . --script res://tools/bake_armory_goods.gd`.
 `armory_exhibits_regression` compares these meshes to the equipped geometry.
 
 All practice exhibits are unsealed in the development build. With a main weapon
 in hand, walk to **Starter Rites** at the back of the gallery.
-Cyan and amber offer the family's two techniques. The
-amethyst **Discipline** pedestal is specific to the implement: swap a club for
+Cyan offers the default technique. With a weapon in each hand, the middle amber
+pedestal offers **Three Strike** instead of Crosscut or Needle Rush. Stow the
+second weapon to restore the original choice. The amethyst **Discipline**
+pedestal is specific to the implement: swap a club for
 an axe and Cairn Choir becomes Amber Hew. Press **G** at a pedestal to select
 it for free. The crown and CHOSEN inscription mark the selection. Shields have no lesson or free skill rank.
 
@@ -700,7 +775,7 @@ a guest's `choose` names its own row. A body no peer is inside is AI: it has no
 box of its own and takes a random one of its cards off the host the moment the
 level clears (`_draft_ai`), booked like any other choice. The `2X` contract
 repeats the whole box - gold and its own three cards - once more for every
-player, so two players under a swarm gate walk up to four chests. A boss's hoard
+player, so two players under a 2X gate walk up to four chests. A boss's hoard
 keeps its auto-roll and is personal. The Key chest beside the hoards is shared:
 one player opens it for everyone. A **cache a kill pays for** (`_spawn_wild_chest`)
 lands where the body fell, a step apart for a party, each box with its own name
@@ -745,6 +820,26 @@ a rank above it, and the third only opens from rank 4 on - mail, plate, or a
 lesser set a better promise has raised that far - at 10% and 20 points a rank.
 Both chances cap at 90%. Welds are rolled against the eligible upgrade pool. They contribute while their piece is worn and stop contributing when it is removed. Removing a weld never costs an independently earned stack of the same modifier; putting the piece back on never grants a second copy.
 
+**Rebuilding the armour art.** Leather layers stamped hide over the Ranger's
+road clothes. Mail uses interlocking rings, Warden plate has a crested sallet
+and fluted steel, and Emberweave has a peaked hood and a split brocade skirt.
+[Makeshift](forest-mobs.md#makeshift-gear) uses bark, hide and antler. The old
+shirt and shorts are the unarmoured body, not a sixth suit.
+
+From an imported checkout with Blender 5.1, Python, NumPy, Pillow and SciPy,
+run the following in order. The final step needs a display. Neither of the
+first two steps needs the original character downloads.
+
+```powershell
+python tools/build_armor.py
+python tools/build_makeshift_armor.py
+$Godot = if ($env:GODOT_PATH) { $env:GODOT_PATH } else { '.\.runtime\godot\Godot_v4.7.2-stable_win64_console.exe' }
+& $Godot --headless --editor --path . --import
+& $Godot --headless --path . --script res://tools/bake_armory_goods.gd -- --armor
+& $Godot --path . playtest/item_studio.tscn -- --armor --no-mouse-capture
+& $Godot --headless --editor --path . --import
+```
+
 ### Equipped hands
 
 In **Gear**, select a carried one-handed weapon and choose the main or off hand. Two owned copies are required to wear two of the same field weapon. A two-handed weapon clears the offhand and returns owned gear to the pack. With two weapons, **left mouse** swings the main hand and **right mouse** the offhand. Hold either button or both; each weapon has its own recovery. Offhand swings deal their own damage and apply on-hit effects, but do not cast the main weapon's starter.
@@ -753,7 +848,9 @@ Hold **right mouse** and face the incoming attack to block arrows, thrown weapon
 
 With a bow, hold **right mouse** to repeat **three-arrow basic volleys**. Each volley costs **36 stamina** before discounts, exactly three times a single shot, and each arrow deals **80%** damage. This volley does not roll a replacement technique. Right mouse takes priority while both buttons are held; left mouse retains ordinary shots and wheel-selected nocks.
 
-Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Throws pay their weapon's melee cost. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Stamina on Kill** restores 2 per stack to the credited killer, once per enemy and never above maximum stamina; it allows ten stacks for a maximum of 20 stamina per kill. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 5% per stack, up to ten stacks / 50%.
+Tap **T** to throw any main-hand weapon, or hold and release for more speed. Each throw deals the modified damage of one normal swing (including a staff sweep) or one fully drawn arrow or bolt. Throwing has a **5-second cooldown** from release, even if you change weapons. Cancelling costs no stamina or cooldown.
+
+Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Throws pay for one basic attack. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Stamina on Kill** restores 2 per stack to the credited killer, once per enemy and never above maximum stamina; it allows ten stacks for a maximum of 20 stamina per kill. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 5% per stack, up to ten stacks / 50%.
 
 ## Abilities
 
@@ -779,11 +876,21 @@ Ordinary swings, offhand attacks, throws and arrows deal **Physical** damage. A 
 | Ice | Cold lasts 4 seconds | 15% slower movement and +4% damage taken from **all** sources per stack. Reaching 3 stacks freezes the enemy for 1 second. A new hit can freeze it again after 4 seconds. |
 | Physical | Bleed deals 16% over 4 seconds | +3% physical damage taken per stack, including Bleed ticks |
 
-The party shares up to **10 stacks of each** on a target. Each expires separately; at the cap, a new stack replaces the oldest. All four effects coexist. Only the strongest slow applies, and freezing stops movement and attacks without recalling shots already in flight. Cold and Bleed bonuses add together. They affect subsequent damage, not the hit that applied them. Status damage can kill and credits its owner, but never rolls another attack or applies more stacks.
+The party shares up to **10 stacks of each** on a target. Each expires separately; at the cap, a new stack replaces the oldest. All four effects coexist. Only the strongest slow applies, and freezing stops movement and attacks without recalling shots already in flight. Cold and Bleed bonuses add together. They affect subsequent damage, not the hit that applied them. A lethal status tick credits its owner and can trigger kill rewards. The tick itself isn't an attack and doesn't add stacks.
 
 Look below a wounded enemy's health bar for the four colored counts. In a chest or your inventory, a skill shows its trigger, base stamina cost, rank-specific result and status. Damage is before gear, run bonuses and enemy defenses. Arrows assume full draw. **Snap Shot** uses a special stacking Poison instead of the standard dose: 5 damage per second for 5 seconds at full draw and rank 1. **Ember Edge** adds a separate Fire portion to melee hits and burns nearby enemies on splash.
 
 **Damage chest** options stack up to rank 10. **Lingering Pain** adds 15% damage over time per rank. **Honed Steel** adds 10% physical damage. **Venom Oil**, **Cinder Oil** and **Rime Oil** each add 10% damage to their element and a 10% chance per rank to add its status on any attack hit. **Sanguine Shot** and **Flaying Edge** add a 10% chance per rank of another Bleed on bow and melee hits respectively. **Elemental Expert** adds 4% hit damage per rank for each distinct status already affecting the enemy.
+
+**Fire Mastery**, **Ice Mastery** and **Nature Mastery** are common Damage cards. Each adds 15% damage per rank to its element, stacking with the matching oil. Mastery alone doesn't add a status to other hits.
+
+Epic Damage chests can also teach **Flashover**, **Cold Snap** and **Rootburst**. Each has an independent **20% chance** when you kill an enemy with the matching status, even if an ally applied it or a damage tick landed the killing blow. Each burst hits enemies within **3 m** of the fallen enemy, benefits from your damage bonuses and applies its element's status to survivors. Ranks raise damage, not chance.
+
+| Ability | Kill an enemy with | Damage per rank |
+| --- | --- | --- |
+| Flashover | Burn | A Fire explosion for 20% of the slain enemy's maximum health |
+| Cold Snap | Cold | 5 Ice damage and one Cold stack, which can trigger a freeze |
+| Rootburst | Poison | Tree tendrils deal 20 Nature damage and spread Poison |
 
 ### The ability catalog
 
@@ -925,8 +1032,7 @@ the staff's base **per second** rather than per hit - 50 damage a second off the
 Ember Staff's 50 - for the 2.4 s base channel. Each tick adds Burn. Stepping out of the line avoids further hits but does not extinguish existing stacks.
 
 An **axe** doubles every blade skill it performs (`AbilityRules.AXE_ABILITY_SCALE`,
-keyed on the piece's class rather than its catalog id): the hafted head carries
-the weight, which is the same bargain as the double it lands when thrown. Swords
+keyed on the piece's class rather than its catalog id), but not its throws. Swords
 and the blunt tier are untouched, and the dagger's own backstab is never doubled
 by the other hand's axe.
 
@@ -982,10 +1088,15 @@ at a specimen with the character's crosshair to read it. Press and release **G**
 **left click** or **pad A** on that same specimen to take it. Esc, Tab or pad B
 closes the draft without spending the chest. Other players do not see your draft.
 
+Each upgrade or ability has its own silver, gold and crystal badge, forged
+like the portal seals. The same shape and stone identify it on the ground,
+on the HUD, in inventory and in the shop. Rank and rarity are separate from
+the badge. [Rebuilding the badges](vfx.md#1-the-icons).
+
 **The shop cards** (`assets/ui/cards/`, `python tools/build_reward_cards.py`):
 the counter menu uses `RogueliteRewardCard` (`scripts/roguelite/reward_card.gd`). A card is the
-rarity's rendered plate (9-sliced, 48 px border, edge strips averaged so a
-stretched edge never smears) under the family's rendered sigil, with the name in
+rarity's rendered plate (9-sliced, 34 px border, edge strips averaged so a
+stretched edge never smears) under the reward's portrait, with the name in
 the display face, the hand and tier in small caps, the catalogue's description
 wrapped under a rule, and the count or the price at the foot. `RogueliteCardArt`
 reads `cards.json` once; a rarity with no render falls back to `neutral` rather
@@ -1032,7 +1143,7 @@ digest of every output.
 | `scripts/roguelite/chest_visual.gd` | the imported chest: variant, tier-tinted stone and lamp |
 | `scripts/roguelite/gate_visual.gd` | the imported gate: variant, the biome's sheet and its lamp |
 | `scripts/roguelite/reward_card.gd` | one upgrade or ware as a card |
-| `scripts/roguelite/card_art.gd` | the card manifest: rarity frames, family sigils, world plaques |
+| `scripts/roguelite/card_art.gd` | the card manifest: rarity frames and world plaques |
 | `scripts/roguelite/roguelite_hud.gd`, `world_draft.gd`, `reward_specimen.gd` | the run HUD, shop board, world-space choice and 3D reward models |
 | `scripts/dodge_roll.gd`, `scripts/dodge_step.gd`, `scripts/running_slide.gd` | the roll, the grounded side step and the sprint slide, each taking the run's Speed keys through `WarbandBody._tune_movement` |
 | `scripts/roguelite/mob_health_bars.gd` | the thin bar and its numbers over a wounded hostile |

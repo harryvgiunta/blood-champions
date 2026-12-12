@@ -7,6 +7,7 @@ const Elements = preload("res://scripts/elements.gd")
 var element := ""
 var tint := Color.WHITE
 var status := ""
+var action: String
 var outcome: String
 var trigger: String
 var cost: String
@@ -49,7 +50,9 @@ func _init(row: Dictionary, rank: int, staff_cast: bool) -> void:
 		if element == Elements.ICE:
 			status += " Freeze cooldown: %ds." % Elements.FREEZE_REST
 	outcome = _result(row, effect, power, damage)
-	if damage == 0.0: outcome = element.capitalize() + " · " + outcome
+	# Keep the specific gesture (a hooked cut, a headbutt, two high/low
+	# stabs) separate from the numbers shared by a whole effect family.
+	action = str(row.description) if damage > 0.0 else element.capitalize() + " · " + outcome
 
 
 func stats() -> String:
@@ -59,7 +62,8 @@ func stats() -> String:
 
 
 func compact() -> String:
-	return "%s\n%s · Base cost: %s stamina" % [outcome, _short_trigger, cost]
+	var effect := action if status.is_empty() else action + "\n" + outcome
+	return "%s\n%s · Base cost: %s stamina" % [effect, _short_trigger, cost]
 
 
 func description() -> String:
@@ -80,50 +84,40 @@ static func _result(row: Dictionary, effect: Dictionary, power: float, damage: f
 		"":
 			if row.id == "dash":
 				return "Dash %s m toward your aim instead of striking." % _num(11.0 * power)
-			return "Charge forward at double speed for %ss." % _num(row.travel_seconds)
+			return "Rush forward at double speed for %ss instead of striking." % _num(row.travel_seconds)
 		"weapon_imbue":
-			return "Ignite or refresh for %d sec. Further melee hits burst for %s in %s m. Right click: Fireball." % [
+			return "Lasts %d sec · %s in a %s m radius per burst" % [
 				int(effect.seconds), hit, _num(effect.splash_radius)]
 		"beam":
-			return "Channel a %s m ray for %ss: %s/s in %ss ticks." % [
-				_num(effect.range), _num(row.duration), hit, _num(effect.tick_seconds)]
+			return "%s/s for %ss · %s m reach · Hits every %ss" % [
+				hit, _num(row.duration), _num(effect.range), _num(effect.tick_seconds)]
 		"backstab":
-			return "Blink behind your aimed target and stab for %s." % hit
+			return "%s · %ss stagger" % [hit, _num(effect.stagger)]
 		"projectile":
-			var pierce := int(effect.pierce)
 			if effect.radius > 0.0:
-				var through := "Pierce %d, then burst" % pierce if pierce > 0 else "Burst on impact"
-				return "%s in a %s m radius · %s" % [through, _num(effect.radius), hit]
-			return "Hit up to %d foes in a line · %s per hit" % [pierce + 1, hit]
+				return "%s · %s m blast radius" % [hit, _num(effect.radius)]
+			return hit + " per enemy"
 		"barrage", "volley", "piercing_shot":
-			var shots := int(effect.get("shots", 1))
-			var action := "Single shot"
-			if kind == "piercing_shot":
-				action = "Shoot through up to %d foes" % (int(effect.pierce) + 1)
-			elif shots > 1:
-				action = "%d-shot %s" % [shots, "fan" if kind == "volley" else "barrage"]
-			return "%s · %s per hit at full draw" % [action, hit]
+			return hit + " per hit at full draw"
 		"melee_wave":
 			var cuts := PackedStringArray()
 			for share: float in effect.wave_scales:
 				cuts.append(_num(damage * share))
-			return "Sweeping cuts: %s base damage in order · %d foes per cut" % [
-				" / ".join(cuts), int(effect.victims_per_wave)]
+			return "%s base damage in order · %d° arc · %s m reach" % [
+				" / ".join(cuts), int(effect.arc_degrees), _num(effect.radius)]
 		"melee_ring", "melee_arc":
 			if effect.get("path_damage", false):
-				return "Lunge %s m · %s once per foe in your path" % [_num(effect.dash_distance), hit]
+				return "%s per enemy · %s m lunge · %ss stagger" % [hit, _num(effect.dash_distance), _num(effect.stagger)]
 			var strikes := 0
 			for cue: Dictionary in row.cues:
 				if cue.cue in ["arc", "ring"]: strikes += 1
-			var action := "Strike all around you (%s m)" % _num(effect.radius)
+			if strikes > 1: hit += " per hit"
 			if kind == "melee_arc":
-				action = "Strike a %d° arc (%s m)" % [int(effect.arc_degrees), _num(effect.radius)]
-			if strikes > 1:
-				action += " %d times" % strikes
-				hit += " each"
+				hit += " · %d° arc · %s m reach" % [int(effect.arc_degrees), _num(effect.radius)]
+			else:
+				hit += " · %s m radius" % _num(effect.radius)
 			if effect.get("stagger", 0.0) > 0.0:
 				hit += " · %ss stagger" % _num(effect.stagger)
 			if effect.get("require_sight", false):
-				hit += " · Cover blocks it"
-			return "%s · %s" % [action, hit]
+				hit += " · Blocked by cover"
 	return hit

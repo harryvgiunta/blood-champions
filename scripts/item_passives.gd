@@ -76,9 +76,6 @@ const PASSIVES := {
 	# A one-handed sword answered in each hand: the pair is quicker than either
 	# blade alone, and the off blade turns a quarter of what reaches the body.
 	"sword": {"name": "Twin edge", "dual_speed": 0.20, "dual_block": 0.25},
-	# The axe is a throwing piece. Its edge is no faster than a sword's; the
-	# whole weapon is balanced to be let go of, and it lands for double.
-	"axe": {"name": "Hurl", "throw_damage": 1.0},
 }
 
 
@@ -182,11 +179,6 @@ static func dual_block_chance(weapon_class: String, off_class: String) -> float:
 	return clampf(_row_value(weapon_class, "dual_block"), 0.0, 1.0)
 
 
-## The damage multiplier this class carries into a throw: an axe is `2.0`.
-static func throw_scale(weapon_class: String) -> float:
-	return 1.0 + _row_value(weapon_class, "throw_damage")
-
-
 ## Chance this class's blow adds to the receiver's own stagger roll. A blade
 ## adds nothing: its weight is already the damage the roll reads.
 static func stagger_bonus(weapon_class: String) -> float:
@@ -228,9 +220,6 @@ static func effect_rows(weapon_class: String) -> Array:
 	var block := float(row.get("dual_block", 0.0))
 	if block > 0.0:
 		rows.append({"label": "TWIN GUARD", "value": "%d%% block" % int(round(block * 100.0))})
-	var thrown := float(row.get("throw_damage", 0.0))
-	if thrown > 0.0:
-		rows.append({"label": "THROWN", "value": "x%d damage" % int(round(1.0 + thrown))})
 	var stagger := float(row.get("stagger", 0.0))
 	if stagger > 0.0:
 		var value := "+%d%% odds" % int(round(stagger * 100.0))

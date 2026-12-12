@@ -50,12 +50,21 @@ func check_boards() -> void:
 		expect(board == preview._gate_contracts(next), "route board is seeded and repeatable")
 		expect(board.size() == 3, "ordinary combat offers three choices")
 		var pits := 0
+		var doubled := 0
 		for contract in board:
+			if contract.chest.mult == 2:
+				doubled += 1
+				var price: Dictionary = contract.trial_params
+				expect(price.has("id") and price.label.to_upper() in contract.label, "gate discloses the rolled challenge before travel")
+				expect(next >= 3 or price.id != "bat", "the first board respects the bat's opening floor")
+			else:
+				expect(not contract.trial_params.has("id"), "no double challenge on another promise")
 			expect(contract.chest.surface != Mods.CHEST_KEY, "random combat gates never promise a Key chest")
 			if contract.biome == "arena":
 				pits += 1
 			else:
 				expect(contract.biome == destination, "combat cannot skip the locked biome")
+		expect(doubled == 1, "one challenge on every combat board")
 		expect(pits <= 1, "a board replaces at most one destination with Blood Pit")
 		blood += pits
 		for fixed in [1, 6, 9, 10, 11, 16, 19, 20]:
@@ -73,6 +82,8 @@ func check_palette() -> void:
 	var stand := Node3D.new()
 	root.add_child(stand)
 	var seen: Array[Color] = []
+	var seals := {}
+	var routes := {}
 	var rewards: Array = Mods.CHEST_SURFACES.duplicate()
 	rewards.append_array([Mods.PAYOUT_HOARD, Mods.PAYOUT_ROLL, Mods.PAYOUT_CARDS])
 	for reward in rewards:
@@ -88,16 +99,39 @@ func check_palette() -> void:
 		expect(Props.gate_glow(better) == colour, "rarity never changes reward identity: " + reward)
 		for biome in ["wilderness", "caves", "arena"]:
 			var portal := Props.portal(stand, Vector3.ZERO, biome, biome, promised)
+			var emblem := check_casting(portal.get_node("Model/Reward"))
+			var route := check_casting(portal.get_node("Model/Route"))
+			expect(seals.get_or_add(emblem, reward) == reward, "no two reward types share a casting")
+			expect(routes.get_or_add(route, biome) == biome and route != emblem, "the destination is distinct from the reward")
 			expect(portal.get_node("Model").glow == colour and portal.get_node("Model").biome == biome,
 				"actual portal model combines destination frame and reward hue")
 			portal.free()
 		var box := Props.chest(stand, Vector3.ZERO, "elite" if reward == Mods.PAYOUT_HOARD else "chest", chest)
 		expect(box.get_node("Model").glow == colour, "the promised hue lands on the actual reward chest")
 		box.free()
+	for kind in ["market", "shop", "boss"]:
+		var portal := Props.portal(stand, Vector3.ZERO, "caves", "CAVES", {"kind": kind})
+		var route := check_casting(portal.get_node("Model/Route"))
+		expect(not routes.has(route), "special destination has its own casting: " + kind)
+		routes[route] = kind
+		portal.free()
 	for pair in [[Mods.PAYOUT_SKILLS, Mods.CHEST_ABILITY], [Mods.PAYOUT_KEYS, Mods.CHEST_KEY], [Mods.PAYOUT_GEAR, Mods.CHEST_GEAR]]:
 		expect(Props.gate_glow({"payout": pair[0]}) == Props.gate_glow({"surface": pair[1]}),
 			"a payout without a typed surface retains its actual reward identity")
 	stand.free()
+
+func check_casting(seal: Node3D) -> Mesh:
+	var front: MeshInstance3D = seal.get_node("Front")
+	var back: MeshInstance3D = seal.get_node("Back")
+	var bounds := front.mesh.get_aabb()
+	expect(bounds.size.z > 0.10 and bounds.size.z < 0.65, "the seal has real depth without filling the doorway")
+	expect(front.mesh == back.mesh and front.basis.z.dot(back.basis.z) < -0.99,
+		"asymmetric marks read from both approaches")
+	for face in [front, back]:
+		var paint: ShaderMaterial = face.material_override
+		for map in ["pigment", "relief", "finish"]:
+			expect(paint.get_shader_parameter(map) is Texture2D, "the casting retains its " + map + " map")
+	return front.mesh
 
 func mirror_state() -> void:
 	var event := run.state()
@@ -111,6 +145,7 @@ func mirror_state() -> void:
 	expect(guest.level == run.level and guest.biome_id == run.biome_id and guest.run_biome_id == run.run_biome_id,
 		"guest mirrors stage, detour and locked biome independently")
 	expect(guest.stage_variation == run.stage_variation, "guest builds the host's exact shape")
+	expect(guest.active_contract == run.active_contract, "the guest inherits the chosen price and reward")
 	expect(guest.stage.floor_number == run.level and run.stage.floor_number == run.level,
 		"guest and host dress this floor, not the previous wave or the block number")
 	var mirrored = guest.players.get(GUEST)
@@ -358,15 +393,29 @@ func execute() -> void:
 			expect(run.biome_id == campaign, "fixed stage cannot be a Blood Pit detour")
 		expect(run.stage != last_stage, "every next stage replaces actual geometry")
 		last_stage = run.stage
-		expect(run.stage_variation >= 0 and run.stage_variation < 5, "shape uses one of five authored choices")
-		if last_shape.has(run.biome_id):
-			expect(last_shape[run.biome_id] != run.stage_variation, "no consecutive shape repeats within a biome")
-		last_shape[run.biome_id] = run.stage_variation
-		var used: Array = cycle.get_or_add(run.biome_id, [])
-		if used.size() == Director.FLOOR_SHAPES: used.clear()
-		expect(run.stage_variation not in used, "a layout repeated before the other maps were visited")
-		used.append(run.stage_variation)
 		mirror_state()
+		if run.boss_level:
+			var audio = root.get_node("Audio")
+			expect(audio.music_track == audio.BOSS_TRACK, "both boss floors use the game's boss theme")
+		if floor_number == Director.FINAL_LEVEL:
+			expect(run.stage.arena_layout.id == "black_sanctuary" and guest.stage.arena_layout.id == "black_sanctuary",
+				"the host and late state both stand on the fixed finale")
+			for mob in run.live_mobs():
+				if run._mob_specs[mob.get_instance_id()].get("boss", false):
+					var at: Vector3 = run._mob_events[str(mob.name)].at
+					var altar: Vector3 = run.stage.global_position
+					if mob is Director.FlyingScript:
+						altar.y += mob.flight_clearance()
+					expect(at.distance_to(altar) < 0.5, "the boss opens at the pentagram at its standing or flying height")
+		else:
+			expect(run.stage_variation >= 0 and run.stage_variation < Director.FLOOR_SHAPES, "shape belongs to the rotation")
+			if last_shape.has(run.biome_id):
+				expect(last_shape[run.biome_id] != run.stage_variation, "no consecutive shape repeats within a biome")
+			last_shape[run.biome_id] = run.stage_variation
+			var used: Array = cycle.get_or_add(run.biome_id, [])
+			if used.size() == Director.FLOOR_SHAPES: used.clear()
+			expect(run.stage_variation not in used, "a layout repeated before the other maps were visited")
+			used.append(run.stage_variation)
 		if floor_number == 6: trade_at_market()
 		clear_encounter()
 		if not run.run_active:
@@ -389,6 +438,8 @@ func execute() -> void:
 		for gate in board:
 			var payload := Props.payload_of(gate)
 			expect(gate.get_node("Model").glow == Props.gate_glow(payload), "live gate model displays its real reward")
+			if next == Director.FINAL_LEVEL:
+				expect(payload.title == "BLACK SANCTUARY", "the final gate names its actual destination")
 			if payload.biome == "arena":
 				selected = payload.contract
 		var forged := selected.duplicate(true)
@@ -401,10 +452,10 @@ func execute() -> void:
 		if fixed:
 			run.advance_level("arena")
 			expect(run.level == floor_number, "fixed stages reject arbitrary Blood Pit requests")
-		if floor_number == 1:
+		if floor_number in [1, 19]:
 			var retained: Node = run.stage
 			run._advance(str(selected.biome), selected, true)
-			expect(run.is_preparing() and run.stage == retained and run.level == 1,
+			expect(run.is_preparing() and run.stage == retained and run.level == floor_number,
 				"private preparation retains the committed stage until ready")
 			var deadline := Time.get_ticks_msec() + 30000
 			while run.is_preparing() and Time.get_ticks_msec() < deadline:

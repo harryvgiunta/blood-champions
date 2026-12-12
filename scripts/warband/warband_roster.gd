@@ -36,8 +36,11 @@ static func sanitise_starter_picks(value: Variant) -> Dictionary:
 			if item_id != key and value.has(item_id):
 				continue
 			var item: Dictionary = State.ITEMS.get(item_id, {})
-			if AbilityRules.is_valid_item_starter(item, value[key]) and value[key] != AbilityRules.STARTER_BY_FAMILY[AbilityRules.starter_family_for_item(item)]:
-				picks[item_id] = value[key]
+			# Keep a dual lesson while the second weapon is stowed. Dressing checks the live grip.
+			var pick: String = value[key]
+			if AbilityRules.is_valid_item_starter(item, pick, pick == AbilityRules.DUAL_STARTER) \
+					and pick != AbilityRules.STARTER_BY_FAMILY[AbilityRules.starter_family_for_item(item)]:
+				picks[item_id] = pick
 	return picks
 
 func clear() -> void:

@@ -71,8 +71,9 @@ func _build() -> void:
 	_panel = PanelContainer.new()
 	_panel.name = "SessionBadge"
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	_panel.offset_left = -16
-	_panel.offset_right = -16
+	# Leave the bottom-right action slot clear for Throw in co-op.
+	_panel.offset_left = -168
+	_panel.offset_right = -168
 	_panel.offset_top = -16
 	_panel.offset_bottom = -16
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN

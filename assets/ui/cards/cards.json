@@ -6,7 +6,6 @@
  "license": "CC BY-NC-SA 4.0 (LICENSE.md section 3); original renders",
  "conventions": {
   "frames": "9-slice; patch margin 34 px, edge strips averaged for stretching",
-  "sigils": "RGBA on transparency, drawn on the card's field",
   "plaques": "RGBA on transparency, drawn as a world billboard"
  },
  "frame_margin": 34,
@@ -16,13 +15,6 @@
   "greed",
   "legendary",
   "neutral"
- ],
- "families": [
-  "shot",
-  "hand",
-  "ability",
-  "perk",
-  "relic"
  ],
  "frames": {
   "common": {
@@ -74,28 +66,6 @@
     "file": "frame_neutral_lit.png",
     "sha256": "ef0be39e2fa85286ed280c41f9cd59ef4d0598408e4c3f2f1bcb0b3256f0eecb"
    }
-  }
- },
- "sigils": {
-  "shot": {
-   "file": "sigil_shot.png",
-   "sha256": "cd98a88489905f2853f2d2acf27f9c9d1f227c8b233c7df83235e42fefbc0723"
-  },
-  "hand": {
-   "file": "sigil_hand.png",
-   "sha256": "00853fb6736e30c848f53a925581fdd6a3daada7b48a397fef17c1abd06536a3"
-  },
-  "ability": {
-   "file": "sigil_ability.png",
-   "sha256": "712e3c25fdb1d3b8a625ccf31e5d2c18717ff7c4dedf5709efb2e690535361f6"
-  },
-  "perk": {
-   "file": "sigil_perk.png",
-   "sha256": "078e70e64522c24c01b0fd97a2af7aff38f31e8373067a25d3a187335211cf06"
-  },
-  "relic": {
-   "file": "sigil_relic.png",
-   "sha256": "cf1c40b3c219486f77feea429fff2c4bde669da3ed6e7ec7eba54e8d244f4790"
   }
  },
  "plaques": {

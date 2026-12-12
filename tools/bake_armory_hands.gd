@@ -76,7 +76,7 @@ static func _bake_hand(item_id: String, row: Dictionary, mounted: bool, pattern:
 					var blade := Sword.new()
 					blade.sword_kind = index
 					blade.blade_length = float(Archer.SWORD_DATA[index].length)
-					blade.skin = "makeshift" if item_id == "sword_makeshift" else ""
+					blade.skin = Sword.skin_for(item_id)
 					blade._build()
 					source = blade
 				"dagger":
@@ -103,7 +103,7 @@ static func _bake_hand(item_id: String, row: Dictionary, mounted: bool, pattern:
 			bow.set_draw(0.0)
 			bow.set_arrow_visible(false)
 			# Use the actual CPU pose, not renderer readback (unavailable on a
-			# headless host). Each tapered cylinder gets its own segment frame.
+			# headless host). Each lamination gets its own segment frame.
 			limb_buffer = bow._limb_buffer
 			mount = bow.grip.position
 			pose = Basis(Vector3.BACK, -0.12) * Basis(Vector3.UP, PI / 2.0)

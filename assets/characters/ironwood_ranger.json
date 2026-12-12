@@ -1,5 +1,5 @@
 {
-  "asset": "ranger_armor.glb",
+  "asset": "ironwood_ranger.glb",
   "skeleton": "Armature/Skeleton3D",
   "bone_count": 65,
   "forward": [
@@ -257,6 +257,8 @@
   "gres_height_scale": 0.5092428046251969,
   "armor": {
     "source": "tools/character_armor.py",
+    "reproducer": "python tools/build_armor.py",
+    "blender": "5.1.2",
     "slots": [
       "head",
       "chest",
@@ -270,29 +272,22 @@
       "plate",
       "cloth"
     ],
-    "extra": {
-      "leather": {
-        "hands": [
-          "Armor_Leather_Hands"
-        ]
-      }
-    },
     "generated": {
-      "plate": {
+      "leather": {
         "head": [
-          "Armor_Plate_Head"
+          "Armor_Leather_Head"
         ],
         "chest": [
-          "Armor_Plate_Chest"
+          "Armor_Leather_Chest"
         ],
         "hands": [
-          "Armor_Plate_Hands"
+          "Armor_Leather_Hands"
         ],
         "legs": [
-          "Armor_Plate_Legs"
+          "Armor_Leather_Legs"
         ],
         "feet": [
-          "Armor_Plate_Feet"
+          "Armor_Leather_Feet"
         ]
       },
       "mail": {
@@ -312,6 +307,23 @@
           "Armor_Mail_Feet"
         ]
       },
+      "plate": {
+        "head": [
+          "Armor_Plate_Head"
+        ],
+        "chest": [
+          "Armor_Plate_Chest"
+        ],
+        "hands": [
+          "Armor_Plate_Hands"
+        ],
+        "legs": [
+          "Armor_Plate_Legs"
+        ],
+        "feet": [
+          "Armor_Plate_Feet"
+        ]
+      },
       "cloth": {
         "head": [
           "Armor_Cloth_Head"
@@ -328,13 +340,522 @@
         "feet": [
           "Armor_Cloth_Feet"
         ]
+      }
+    },
+    "pieces": {
+      "Armor_Cloth_Chest": {
+        "triangles": 8344,
+        "vertices": 5618,
+        "surfaces": 5,
+        "bounds_m": [
+          [
+            -0.685,
+            0.909,
+            -0.18785
+          ],
+          [
+            0.685,
+            1.592,
+            0.16026
+          ]
+        ]
       },
-      "leather": {
-        "hands": [
-          "Armor_Leather_Hands"
+      "Armor_Cloth_Feet": {
+        "triangles": 2756,
+        "vertices": 2026,
+        "surfaces": 6,
+        "bounds_m": [
+          [
+            -0.18073,
+            0.002,
+            -0.154
+          ],
+          [
+            0.18073,
+            0.35832,
+            0.178
+          ]
+        ]
+      },
+      "Armor_Cloth_Hands": {
+        "triangles": 5446,
+        "vertices": 3768,
+        "surfaces": 6,
+        "bounds_m": [
+          [
+            -0.92237,
+            1.35921,
+            -0.14512
+          ],
+          [
+            0.92227,
+            1.52749,
+            0.02559
+          ]
+        ]
+      },
+      "Armor_Cloth_Head": {
+        "triangles": 2672,
+        "vertices": 1786,
+        "surfaces": 5,
+        "bounds_m": [
+          [
+            -0.234,
+            1.379,
+            -0.22
+          ],
+          [
+            0.234,
+            1.93193,
+            0.1712
+          ]
+        ]
+      },
+      "Armor_Cloth_Legs": {
+        "triangles": 4016,
+        "vertices": 2513,
+        "surfaces": 4,
+        "bounds_m": [
+          [
+            -0.31724,
+            0.05479,
+            -0.27288
+          ],
+          [
+            0.31724,
+            1.054,
+            0.19901
+          ]
+        ]
+      },
+      "Armor_Leather_Chest": {
+        "triangles": 10460,
+        "vertices": 7980,
+        "surfaces": 3,
+        "bounds_m": [
+          [
+            -0.2855,
+            1.08677,
+            -0.219
+          ],
+          [
+            0.37318,
+            1.602,
+            0.17514
+          ]
+        ]
+      },
+      "Armor_Leather_Feet": {
+        "triangles": 1956,
+        "vertices": 1572,
+        "surfaces": 3,
+        "bounds_m": [
+          [
+            -0.19717,
+            0.119,
+            -0.17703
+          ],
+          [
+            0.19717,
+            0.50532,
+            0.08491
+          ]
+        ]
+      },
+      "Armor_Leather_Hands": {
+        "triangles": 5062,
+        "vertices": 3810,
+        "surfaces": 3,
+        "bounds_m": [
+          [
+            -0.92237,
+            1.35921,
+            -0.15003
+          ],
+          [
+            0.92227,
+            1.541,
+            0.02559
+          ]
+        ]
+      },
+      "Armor_Leather_Head": {
+        "triangles": 718,
+        "vertices": 567,
+        "surfaces": 3,
+        "bounds_m": [
+          [
+            -0.089,
+            1.525,
+            -0.201
+          ],
+          [
+            0.089,
+            1.874,
+            0.15753
+          ]
+        ]
+      },
+      "Armor_Leather_Legs": {
+        "triangles": 2912,
+        "vertices": 2120,
+        "surfaces": 3,
+        "bounds_m": [
+          [
+            -0.2069,
+            0.45976,
+            -0.15314
+          ],
+          [
+            0.2068,
+            0.887,
+            0.09111
+          ]
+        ]
+      },
+      "Armor_Mail_Chest": {
+        "triangles": 8516,
+        "vertices": 5994,
+        "surfaces": 7,
+        "bounds_m": [
+          [
+            -0.685,
+            0.909,
+            -0.18202
+          ],
+          [
+            0.685,
+            1.592,
+            0.17514
+          ]
+        ]
+      },
+      "Armor_Mail_Feet": {
+        "triangles": 2180,
+        "vertices": 1576,
+        "surfaces": 5,
+        "bounds_m": [
+          [
+            -0.17376,
+            0.002,
+            -0.15294
+          ],
+          [
+            0.17376,
+            0.28732,
+            0.178
+          ]
+        ]
+      },
+      "Armor_Mail_Hands": {
+        "triangles": 4486,
+        "vertices": 3436,
+        "surfaces": 4,
+        "bounds_m": [
+          [
+            -0.92237,
+            1.35921,
+            -0.14512
+          ],
+          [
+            0.92227,
+            1.52749,
+            0.02559
+          ]
+        ]
+      },
+      "Armor_Mail_Head": {
+        "triangles": 2664,
+        "vertices": 1943,
+        "surfaces": 7,
+        "bounds_m": [
+          [
+            -0.193,
+            1.452,
+            -0.197
+          ],
+          [
+            0.193,
+            1.821,
+            0.145
+          ]
+        ]
+      },
+      "Armor_Mail_Legs": {
+        "triangles": 3380,
+        "vertices": 2279,
+        "surfaces": 4,
+        "bounds_m": [
+          [
+            -0.22614,
+            0.082,
+            -0.20318
+          ],
+          [
+            0.22614,
+            1.054,
+            0.12918
+          ]
+        ]
+      },
+      "Armor_Plate_Chest": {
+        "triangles": 14922,
+        "vertices": 9881,
+        "surfaces": 8,
+        "bounds_m": [
+          [
+            -0.685,
+            0.873,
+            -0.221
+          ],
+          [
+            0.685,
+            1.62516,
+            0.2014
+          ]
+        ]
+      },
+      "Armor_Plate_Feet": {
+        "triangles": 5460,
+        "vertices": 3926,
+        "surfaces": 7,
+        "bounds_m": [
+          [
+            -0.16765,
+            0.002,
+            -0.15232
+          ],
+          [
+            0.16777,
+            0.21932,
+            0.17867
+          ]
+        ]
+      },
+      "Armor_Plate_Hands": {
+        "triangles": 6166,
+        "vertices": 4170,
+        "surfaces": 6,
+        "bounds_m": [
+          [
+            -0.92237,
+            1.35921,
+            -0.15003
+          ],
+          [
+            0.92227,
+            1.541,
+            0.02559
+          ]
+        ]
+      },
+      "Armor_Plate_Head": {
+        "triangles": 3548,
+        "vertices": 2378,
+        "surfaces": 6,
+        "bounds_m": [
+          [
+            -0.13769,
+            1.55305,
+            -0.18583
+          ],
+          [
+            0.13769,
+            1.908,
+            0.15318
+          ]
+        ]
+      },
+      "Armor_Plate_Legs": {
+        "triangles": 6396,
+        "vertices": 4375,
+        "surfaces": 5,
+        "bounds_m": [
+          [
+            -0.21051,
+            0.082,
+            -0.171
+          ],
+          [
+            0.21041,
+            1.054,
+            0.103
+          ]
+        ]
+      },
+      "Male_Ranger_Acc_Pauldron": {
+        "triangles": 1376,
+        "vertices": 1100,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            0.1258,
+            1.43734,
+            -0.17372
+          ],
+          [
+            0.35909,
+            1.57451,
+            0.03597
+          ]
+        ]
+      },
+      "Male_Ranger_Arms": {
+        "triangles": 1128,
+        "vertices": 666,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            -0.6389,
+            1.38012,
+            -0.13111
+          ],
+          [
+            0.6389,
+            1.53049,
+            0.02907
+          ]
+        ]
+      },
+      "Male_Ranger_Arms_Bracer": {
+        "triangles": 3636,
+        "vertices": 4338,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            -0.75424,
+            1.38251,
+            -0.14131
+          ],
+          [
+            0.75424,
+            1.51581,
+            0.00618
+          ]
+        ]
+      },
+      "Male_Ranger_Body": {
+        "triangles": 2998,
+        "vertices": 2858,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            -0.21467,
+            0.90854,
+            -0.20595
+          ],
+          [
+            0.21467,
+            1.59974,
+            0.13103
+          ]
+        ]
+      },
+      "Male_Ranger_Body_Belt_1": {
+        "triangles": 804,
+        "vertices": 948,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            -0.14835,
+            1.18364,
+            -0.11597
+          ],
+          [
+            0.14488,
+            1.23578,
+            0.13387
+          ]
+        ]
+      },
+      "Male_Ranger_Body_Belt_2": {
+        "triangles": 804,
+        "vertices": 948,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            -0.15458,
+            1.12531,
+            -0.12144
+          ],
+          [
+            0.14836,
+            1.17918,
+            0.13667
+          ]
+        ]
+      },
+      "Male_Ranger_Feet_Boots": {
+        "triangles": 9172,
+        "vertices": 10508,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            -0.17816,
+            -0.00397,
+            -0.16953
+          ],
+          [
+            0.17816,
+            0.55641,
+            0.16754
+          ]
+        ]
+      },
+      "Male_Ranger_Head_Hood": {
+        "triangles": 2136,
+        "vertices": 1240,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            -0.15163,
+            1.52532,
+            -0.19347
+          ],
+          [
+            0.15163,
+            1.86504,
+            0.14104
+          ]
+        ]
+      },
+      "Male_Ranger_Legs": {
+        "triangles": 1128,
+        "vertices": 644,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            -0.18298,
+            0.42262,
+            -0.15399
+          ],
+          [
+            0.18298,
+            1.05144,
+            0.0734
+          ]
+        ]
+      },
+      "Ranger_Base_Calf": {
+        "triangles": 256,
+        "vertices": 170,
+        "surfaces": 1,
+        "bounds_m": [
+          [
+            -0.161,
+            0.1,
+            -0.135
+          ],
+          [
+            0.161,
+            0.47,
+            0.03
+          ]
         ]
       }
-    }
+    },
+    "maps": "1024 square (trim 1024x128); sRGB pigment, tangent +Y normal, linear R occlusion G roughness B metal",
+    "glove_last_sha256": "f764484348b7f4285542bba77a6c6cc909df0ee132e0b3eb5932ad36c652d3a8"
   },
   "support_clearance": {
     "Sword_Idle": {

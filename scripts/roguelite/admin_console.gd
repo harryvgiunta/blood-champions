@@ -1,6 +1,6 @@
 class_name AdminConsole
 extends CanvasLayer
-## The host's debug door into the loop (`F9`): the arena's switches, the three
+## The host's debug door into the loop (`F9`): the arena's switches, the
 ## catalogues the run is built from, and a way to stand on any floor or back in
 ## Hearthstead.
 ##
@@ -24,6 +24,11 @@ const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
+const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
+const State = preload("res://scripts/player_state.gd")
+const GearRules = preload("res://scripts/equipment_rules.gd")
+const ArmorData = preload("res://scripts/armor_data.gd")
+const CharacterPreview = preload("res://scripts/character_preview.gd")
 const BodyScript = preload("res://scripts/warband/warband_body.gd")
 
 ## Above the plate (7) and the town's counters (9): the console is the last word
@@ -55,6 +60,7 @@ const TABS := [
 	{"id": "arena", "label": "THE ARENA"},
 	{"id": "upgrades", "label": "UPGRADES"},
 	{"id": "weapons", "label": "WEAPONS"},
+	{"id": "gear", "label": "GEAR"},
 	{"id": "abilities", "label": "ABILITIES"},
 	{"id": "travel", "label": "TRAVEL"},
 	{"id": "bestiary", "label": "BESTIARY"},
@@ -84,6 +90,7 @@ var _row_styles: Dictionary = {}
 var _spot: Label
 var _spot_scroll: ScrollContainer
 var _bestiary: BestiaryBoard
+var _gear_preview: CharacterPreview
 var _status: Label
 
 
@@ -228,6 +235,7 @@ func _build() -> void:
 	_left = VBoxContainer.new()
 	_left.name = "Switches"
 	_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_left.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_left.add_theme_constant_override("separation", 6)
 	switches_scroll.add_child(_left)
 
@@ -337,6 +345,7 @@ func _rebuild() -> void:
 		if not lit.button_pressed:
 			lit.set_pressed_no_signal(true)
 	_bestiary = null
+	_gear_preview = null
 	_clear(_left)
 	_clear(_list)
 	var catalog := _is_catalog()
@@ -357,7 +366,7 @@ func _rebuild() -> void:
 
 
 func _is_catalog() -> bool:
-	return _tab in ["upgrades", "weapons", "abilities", "bestiary"]
+	return _tab in ["upgrades", "weapons", "gear", "abilities", "bestiary"]
 
 
 func _build_switches() -> void:
@@ -409,7 +418,7 @@ func _build_switches() -> void:
 			go.disabled = _read_only()
 			floor_box.editable = not _read_only()
 			row.add_child(go)
-			_note(_left, "Jump to a stage of the Forest or Cave. Each stage raises a fresh arena.")
+			_note(_left, "Jump to a Forest or Cave stage. Floor 20 leads to Black Sanctuary.")
 		"upgrades":
 			_head(_left, "EVERY UPGRADE")
 			var run = _local_run()
@@ -424,9 +433,50 @@ func _build_switches() -> void:
 			_note(_left, "%d pieces in the armory, %d open to this player. A click opens "
 				% [Weapons.all_ids().size(), _open_weapons()] + "the piece and wears it in "
 				+ "the hand its class belongs to.")
+		"gear":
+			_build_fitting_room()
 		"abilities":
 			_head(_left, "EVERY ABILITY")
 			_note(_left, "%d abilities acquired this run. Eligible choices grant one rank." % _open_abilities())
+
+
+func _build_fitting_room() -> void:
+	_head(_left, "YOUR GEAR")
+	_note(_left, "Click a piece to equip it without unlocking it. To pair two one-handed weapons, choose Off-Hand for the second.")
+	var row := HBoxContainer.new()
+	_left.add_child(row)
+	var sets := OptionButton.new()
+	sets.name = "ArmorSet"
+	sets.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for id in ArmorData.SET_IDS:
+		sets.add_item("Basic clothing" if id == "naked" else str(id).capitalize())
+	row.add_child(sets)
+	_button(row, "EQUIP SET", "PrimaryButton", _equip_set.bind(sets))
+	_gear_preview = CharacterPreview.new()
+	_gear_preview.custom_minimum_size.y = 190
+	_gear_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_left.add_child(_gear_preview)
+	_gear_preview.mouse_filter = Control.MOUSE_FILTER_STOP
+	_gear_preview.mouse_default_cursor_shape = Control.CURSOR_DRAG
+	_gear_preview.gui_input.connect(_turn_preview)
+	_gear_preview.resized.connect(_gear_preview.flash)
+	_show_gear()
+	_note(_left, "Drag the figure to turn it.").horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+func _show_gear() -> void:
+	var body = world.controller.body_for_peer(_peer())
+	_gear_preview.visible = is_instance_valid(body)
+	if _gear_preview.visible:
+		var rig = body.rig
+		_gear_preview.present(body.appearance, State.build_loadout(rig.held_main_id, rig.held_off_id, rig.armor_pieces))
+		_gear_preview.flash()
+
+
+func _turn_preview(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		_gear_preview.rig.rotate_y(event.relative.x * 0.015)
+		_gear_preview.flash()
 
 
 func _build_groups() -> void:
@@ -439,6 +489,9 @@ func _build_groups() -> void:
 		"upgrades":
 			for family in Mods.FAMILIES:
 				seen.append(str(Mods.FAMILY_LABEL.get(family, family)))
+		"gear":
+			for slot in GearRules.SLOTS:
+				seen.append(GearRules.slot_label(slot))
 		"weapons":
 			seen.append("RANGED")
 			seen.append("MELEE")
@@ -465,6 +518,8 @@ func _build_list() -> void:
 			_build_upgrades()
 		"weapons":
 			_build_weapons()
+		"gear":
+			_build_gear()
 		"abilities":
 			_build_abilities()
 	if _list.get_child_count() == 0:
@@ -492,6 +547,8 @@ func _build_upgrades() -> void:
 			line += "   ·   INERT"
 		var button := _list_button(line, _rarity_ink(Mods.rarity_of(id)),
 			_grant_upgrade.bind(id))
+		_catalogue_icon(button, InventoryArt.mod_icon(id), 30)
+		button.tooltip_text = Mods.description_of(id)
 		button.disabled = button.disabled or run == null or stacks >= cap or not Mods.ready_of(id) or not Mods.row_fits_carrier(id, tags)
 
 
@@ -523,6 +580,28 @@ func _build_weapons() -> void:
 			_give_weapon.bind(id))
 
 
+func _build_gear() -> void:
+	var worn: Dictionary = _warband().roster.equipped_of(_player_id())
+	var run = _local_run()
+	var needle := _search.strip_edges().to_lower()
+	var off_hand := _group == GearRules.slot_label("off")
+	for id: String in State.ITEMS:
+		var item: Dictionary = State.ITEMS[id]
+		# The Off-Hand filter also lets one-handers go in the second hand.
+		var slot := "off" if off_hand else str(item.slot)
+		if not GearRules.allowed(item, slot) or not _grouped(GearRules.slot_label(slot)):
+			continue
+		var line := "%s   ·   %s" % [item.name, GearRules.slot_label(slot)]
+		if not needle.is_empty() and not line.to_lower().contains(needle) and not id.contains(needle):
+			continue
+		var equipped: bool = worn[slot] == id and (run == null or not run.armor.has(slot))
+		if equipped:
+			line += "   ·   EQUIPPED"
+		var button := _list_button(line, TEAL if equipped else INK, _equip_gear.bind(id, slot))
+		_catalogue_icon(button, InventoryArt.item_icon(id), 36)
+		button.tooltip_text = "%s\n%s" % [line, item.summary]
+
+
 func _build_abilities() -> void:
 	var run = _local_run()
 	var cast := AbilityRules.staff_cast(run.body.rig) if run != null and is_instance_valid(run.body) else ""
@@ -547,6 +626,7 @@ func _build_abilities() -> void:
 		var ink := TEAL if rank > 0 else INK
 		if not copy.element.is_empty(): ink = copy.tint.darkened(0.63)
 		var button := _list_button(line, ink, _give_ability.bind(id))
+		_catalogue_icon(button, AbilityRules.icon_texture(id), 48)
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		button.tooltip_text = ""
@@ -622,6 +702,21 @@ func _give_weapon(weapon_id: String) -> void:
 	_build_list()
 
 
+func _equip_gear(item_id: String, slot: String) -> void:
+	_after_fitting(_call("admin_equip_gear", [item_id, slot]))
+
+
+func _equip_set(sets: OptionButton) -> void:
+	_after_fitting(_call("admin_equip_armor_set", [ArmorData.SET_IDS[sets.selected]]))
+
+
+func _after_fitting(answer: Dictionary) -> void:
+	_say(answer)
+	if answer.ok:
+		_show_gear()
+		_build_list()
+
+
 func _give_ability(ability_id: String) -> void:
 	_say(_call("admin_give_ability", [_peer(), ability_id]))
 	_build_list()
@@ -658,7 +753,7 @@ func _readout_text() -> String:
 		return "A GUEST  ·  the arena is the host's; this window reads only."
 	if not bool(director.is_running()):
 		return "NO RUN  ·  the wood is quiet.\nThe portal in Hearthstead opens one; " \
-			+ "the WEAPONS and ABILITIES boards work from the square."
+			+ "try on gear or select a weapon here in town."
 	var state: Dictionary = director.state()
 	var lines: PackedStringArray = []
 	lines.append("LEVEL %d  ·  ISLAND %d  ·  %s" % [int(state.get("level", 0)),
@@ -678,7 +773,8 @@ func _readout_text() -> String:
 		int(state.get("queue", 0))])
 	var contract: Variant = state.get("contract", {})
 	if contract is Dictionary and not (contract as Dictionary).is_empty():
-		var trial := str((contract as Dictionary).get("trial", "open")).to_upper()
+		var params: Dictionary = contract.get("trial_params", {})
+		var trial := "2X · " + str(params.label).to_upper() if params.has("label") else str(contract.get("trial", "open")).to_upper()
 		var chest: Variant = (contract as Dictionary).get("chest", {})
 		var promise := "—"
 		if chest is Dictionary and not (chest as Dictionary).is_empty():
@@ -736,6 +832,11 @@ func _button(parent: Node, text: String, variation: String, action: Callable) ->
 ## A catalogue row is a line written on the ledger's page, not a forged slab: a
 ## hundred and seventy iron plates stacked on vellum read as a wall, and the ink
 ## the rest of the page uses is what a list of names wants.
+static func _catalogue_icon(button: Button, portrait: Texture2D, size_px: int) -> void:
+	button.icon = portrait
+	button.add_theme_constant_override("icon_max_width", size_px)
+	button.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
 func _list_button(text: String, colour: Color, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = text

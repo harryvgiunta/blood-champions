@@ -1,0 +1,129 @@
+{
+  "asset": "ironwood_magma_salamander.glb",
+  "mob": "magma_salamander",
+  "display": "Magma Salamander",
+  "skeleton": "MagmaSalamanderArmature/Skeleton3D",
+  "bone_count": 32,
+  "bone_names": [
+    "root",
+    "pelvis",
+    "spine_01",
+    "spine_02",
+    "chest",
+    "neck_01",
+    "head",
+    "jaw",
+    "upper_front_l",
+    "lower_front_l",
+    "paw_front_l",
+    "toes_front_l",
+    "upper_front_r",
+    "lower_front_r",
+    "paw_front_r",
+    "toes_front_r",
+    "tail_01",
+    "tail_02",
+    "tail_03",
+    "tail_04",
+    "tail_05",
+    "tail_06",
+    "tail_07",
+    "tail_08",
+    "upper_hind_l",
+    "lower_hind_l",
+    "paw_hind_l",
+    "toes_hind_l",
+    "upper_hind_r",
+    "lower_hind_r",
+    "paw_hind_r",
+    "toes_hind_r"
+  ],
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "unit": "metres",
+  "rest_bounds_min": [
+    -0.7713128924369812,
+    0.0014999937266111374,
+    -0.9599999785423279
+  ],
+  "rest_bounds_max": [
+    0.7712662816047668,
+    0.6567930579185486,
+    1.559999942779541
+  ],
+  "mesh_triangles": 28576,
+  "materials": [
+    "MagmaSalamander_Scales",
+    "MagmaSalamander_Glass",
+    "MagmaSalamander_Vents",
+    "MagmaSalamander_Eye",
+    "MagmaSalamander_Void",
+    "MagmaSalamander_Fang"
+  ],
+  "embedded_images": 15,
+  "clips": {
+    "idle": {
+      "name": "MagmaSalamander_Idle",
+      "duration": 2.5,
+      "loop": true
+    },
+    "walk": {
+      "name": "MagmaSalamander_Walk",
+      "duration": 0.6,
+      "loop": true,
+      "stride": 0.84,
+      "duty": 0.57
+    },
+    "run": {
+      "name": "MagmaSalamander_Run",
+      "duration": 0.3,
+      "loop": true,
+      "stride": 1.35,
+      "duty": 0.38
+    },
+    "attack": {
+      "name": "MagmaSalamander_Attack",
+      "duration": 0.9666666666666667,
+      "loop": false,
+      "impact": 0.36
+    },
+    "hit": {
+      "name": "MagmaSalamander_Hit",
+      "duration": 0.4,
+      "loop": false
+    },
+    "death": {
+      "name": "MagmaSalamander_Death",
+      "duration": 1.1,
+      "loop": false
+    }
+  },
+  "animations": {
+    "MagmaSalamander_Idle": 2.5,
+    "MagmaSalamander_Walk": 0.6,
+    "MagmaSalamander_Run": 0.3,
+    "MagmaSalamander_Attack": 0.9666666666666667,
+    "MagmaSalamander_Hit": 0.4,
+    "MagmaSalamander_Death": 1.1
+  },
+  "authoring_fps": 60,
+  "root_translation_channels": 6,
+  "root_translation_drift": 0.0,
+  "source": "Original Ironwood procedural mesh, PBR fields, rig and motion; no external inputs.",
+  "reproducer": "blender -b --python-exit-code 1 -P tools/prepare_magma_salamander.py",
+  "mesh_vertices": 19689,
+  "head_radius": 0.215,
+  "head_half": 0.105,
+  "aim": 0.35,
+  "license": "CC BY-NC-SA 4.0",
+  "blender": "5.1.2",
+  "sha256": "6039b29ee22d8d68c74ab5ad5b997a377280c8f852c783e6141ed3b0ab15f0e9"
+}

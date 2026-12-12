@@ -11,37 +11,16 @@ the character GLB.
 
 ## 1. The icons
 
-`tools/icon_forge.py` is the only source of `assets/ui/abilities/*.png`.
+Each ability and upgrade has its own solid badge. The chest, counter and
+Starter Rites display the actual metalwork. Its portrait identifies it on the
+HUD, in the inventory and on shop cards. The stone colour stays the same as
+the rank changes; rarity belongs to the halo and the frame.
 
-```
-python tools/icon_forge.py                  # all icons at 256 px
-python tools/icon_forge.py --only fireball,dash --master
-python tools/icon_forge.py --sheet --preview 26
-```
-
-Each icon is rendered, not drawn: a **signed distance field** per shape is shaded
-into a lit piece of a material. That is what separates this set from the first
-flat one.
-
-- **Form.** Every shape's distance field is turned into a height profile - a
-  beveled edge rising into a lens-shaped body - and the normal of that profile is
-  lit. A blade therefore has a bevelled spine, a bright edge and a dark fuller
-  because the light says so, not because three polygons were stacked.
-- **One light.** A warm key from the upper left and a cool fill from the lower
-  right, with a Fresnel rim on every piece. Warm-over-cool is what lets a steel
-  edge, a gold guard and a leather grip read as three substances in one picture.
-- **Materials are data.** `MATERIALS` holds core/body/edge albedo, roughness,
-  metalness, grain direction, specular and rim strength, emissive and ink. A new
-  material is one dictionary entry.
-- **A shared ground.** Every icon sits on the same lacquer disc with a
-  family-coloured rim and a low family glow.
-  The disc is inset so the HUD tile's own frame still shows around it.
-- **Boldness is a size decision.** Every mark is at least ~3.5% of the canvas
-  wide so it remains legible on a small HUD tile. Details that only exist at
-  256 px are kept for the 96 px card; nothing load-bearing is thin.
-- **The set is the catalog.** Every combat skill, the bandage and the healing
-  potion have separate artwork. The Armory's
-  starter pedestals display the same glyph as the passive ability tiles.
+Rebuild with `python tools/icon_forge.py` (Blender 5.1, NumPy, Pillow;
+`IRONWOOD_BLENDER` overrides the executable). This produces the gallery in
+`assets/props/gates/reward_badges.glb`, 256 px portraits in `assets/ui/abilities/`,
+and the upgrade sheet `assets/ui/inventory/motifs.png`. Compare the two
+contact sheets under `.runtime/reward-forge/` and check small HUD tiles in play.
 
 `tests/ability_fx_regression.gd` checks for missing, unloadable, wrongly sized or shared icons.
 
@@ -331,7 +310,7 @@ damage centre. Duplicate contacts are rejected; cosmetics never book damage.
 | Attack procs, HUD/character details and medicine | `attack_proc_regression`, `chest_inventory_regression`, `warband_abilities_regression` |
 | The arena's procs, host and guest paths | `roguelite_regression`, `warband_abilities_regression` |
 | Arrow point inside deformed head/body while standing, turning and crouching; mirrored shaft identity, retained life and eviction | `hitbox_regression`, `warband_session_world_unit_regression` |
-| Icons by eye, at 256 and at 26 | `python tools/icon_forge.py --sheet --preview 26` |
+| Portraits and world rewards | `python tools/icon_forge.py`, then `ability_chest_regression` and `warband_ui_regression` on a display |
 | Shared shader ramps, real bloom, full erosion, hit flash and continuous trails | `vfx_foundation_regression` on a display |
 | Effects by eye | `tools/ui_theme/capture_fx.gd` renders one frame per effect from a fixed camera; `tools/ui_theme/capture_hud.gd` captures the live HUD |
 | Live gameplay, both lenses | `python tools/spell_rehearsal.py` renders the equipped skills and medicines, including the chosen starter. `--ids twin_nock,crosscut,fault_stamp,needle_rush,splinter_bolt,rim_hook` isolates the six alternatives. |

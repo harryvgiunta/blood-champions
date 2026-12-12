@@ -25,7 +25,7 @@ func pools() -> void:
 			for sample in 24:
 				dice.seed = sample + 5001
 				rites.seed = sample + 9001
-				var roster := director._roll_wave(level, biome, 45.0, 0, dice, rites)
+				var roster := director._roll_wave(level, biome, 45.0, {}, dice, rites)
 				for spec in roster:
 					if spec.kind != "ocular": continue
 					check(biome != "arena" and level >= 4, "spiders stay out of the opening floors and Blood Pit")
@@ -35,7 +35,7 @@ func pools() -> void:
 					seen[biome + str(spec.egg_sac)] = true
 				dice.seed = sample + 5001
 				rites.seed = sample + 9001
-				check(roster == director._roll_wave(level, biome, 45.0, 0, dice, rites), "private and committed wave rolls agree")
+				check(roster == director._roll_wave(level, biome, 45.0, {}, dice, rites), "private and committed wave rolls agree")
 	for biome in ["wilderness", "caves"]:
 		for carrier in [false, true]: check(seen.has(biome + str(carrier)), "both ocular variants are reachable in " + biome)
 	director.free()
@@ -149,16 +149,22 @@ func live_floor() -> void:
 	if not posts.is_empty():
 		run._spawn_spec({"kind": "ocular", "species": "ocular_spider", "egg_sac": true, "seed": 8191, "brood_count": 20}, posts[0])
 		var mother = run._mobs.back()
+		check(mother.stare_seconds == 0.5, "Forest spiders use the short stare")
 		await physics_frame
 		await physics_frame
 		mother.take_damage(1.0e7, hero.slot)
-		check(run.live_mobs().size() == 20 and not run.level_cleared, "a dying sac cannot clear the level ahead of its living brood")
+		check(run.live_mobs().size() == 5 and not run.level_cleared, "a Forest sac releases a quarter brood that still counts toward the clear")
 		for baby in run.live_mobs():
 			check(baby is Ocular and run._mob_events.has(str(baby.name)) and world.guards.has(baby),
 				"run births participate in targeting, kill accounting and network construction")
 			baby.take_damage(1.0e7, hero.slot)
 		run.tick(0.1)
 		check(run.live_mobs().is_empty() and run.level_cleared, "killing the non-recursive brood completes the real floor")
+		check(run.admin_goto_level(11).ok, "enter the Cave")
+		run._spawn_spec({"kind": "ocular", "species": "ocular_spider", "egg_sac": true, "brood_count": 20}, run.stage.middle())
+		var cave_spider = run._mobs.back()
+		check(cave_spider.stare_seconds == 1.25 and cave_spider.brood_scale == 1.0,
+			"the Cave keeps the full stare and brood")
 	run._close_run()
 	world.queue_free()
 	await process_frame

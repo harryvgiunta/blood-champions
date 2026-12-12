@@ -11,6 +11,8 @@ const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const FlyingSpell = preload("res://scripts/flying_spell.gd")
 const GrimoireSpell = preload("res://scripts/grimoire_spell.gd")
 const OcularAttack = preload("res://scripts/ocular_attack.gd")
+const Ember = preload("res://scripts/sanctuary_ember.gd")
+const Magma = preload("res://scripts/roguelite/magma_mark.gd")
 const ORDER := {"begin": 1, "release": 2, "land": 3, "contact": 3, "echo": 3, "end": 4, "cancel": 5}
 # Leave room for a patch or a missile from an earlier cast to finish after a
 # new windup. Retain terminal stamps, not just live nodes: a replay of an
@@ -76,15 +78,17 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 	var spell := str(event.get("spell", ""))
 	var book := bool(event.get("book", false))
 	var ocular := spell.begins_with("ocular_")
+	var ember := spell == Ember.ID
+	var magma := spell == Magma.WAKE or spell == Magma.POOL
 	if ocular and not OcularAttack.IDS.has(spell.trim_prefix("ocular_")): return
 	if book and not GrimoireSpell.IDS.has(spell): return
 	var row: Dictionary = event.get("row", {}) if book else Fire.SPELLS.get(spell, {})
 	var sonar := spell == "flying_soundwave"
 	if cue == "echo" and not sonar:
 		return
-	if cue == "contact" and not book and not ocular: return
+	if cue == "contact" and not book and not ocular and not ember: return
 	var at: Vector3 = event.get("at", Vector3.INF)
-	if rank <= 3 and ((row.is_empty() and not sonar and not ocular) or not at.is_finite()):
+	if rank <= 3 and ((row.is_empty() and not sonar and not ocular and not ember and not magma) or not at.is_finite()):
 		return
 	if not _mobs.has(mob):
 		_mobs[mob] = {"latest": 0, "casts": {}}
@@ -115,7 +119,7 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 			slot["node"] = node
 		slot["tail"] = is_instance_valid(node) and node.tail
 		return
-	if ocular and rank < 4:
+	if (ocular or ember) and rank < 4:
 		var revision := int(event.get("revision", 0))
 		var previous := int(slot.get("rank", 0))
 		if previous >= 4 or rank < previous or (rank == previous and revision <= int(slot.get("revision", -1))): return
@@ -127,7 +131,8 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 		if is_instance_valid(node) and not node.is_queued_for_deletion():
 			node.apply_receipt(event, maxf(age_seconds, 0.0))
 		else:
-			slot["node"] = OcularAttack.mirror(parent, event, maxf(age_seconds, 0.0))
+			var effect_script := Ember if ember else OcularAttack
+			slot["node"] = effect_script.mirror(parent, event, maxf(age_seconds, 0.0))
 		return
 	if sonar and cue in ["release", "echo"]:
 		var revision := int(event.get("revision", 0))
@@ -153,8 +158,12 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 	slot["window"] = maxi(window, int(slot.get("window", WINDOW)))
 	casts[serial] = slot
 	if rank >= 4:
+		if ember and cue == "end" and at.is_finite(): Ember.impact(parent, at)
 		return
 	var age := maxf(age_seconds, 0.0)
+	if magma:
+		slot["node"] = Magma.draw(parent, event, age)
+		return
 	if book:
 		var node = GrimoireSpell.mirror(parent, event, age)
 		slot["node"] = node

@@ -9,7 +9,7 @@ extends SceneTree
 ## player's ledger and worn in their main hand; that an ability gains ranks
 ## for this run; that the gates and the chest are re-stood and
 ## rolled from the console's own seed; that a floor can be jumped to and the
-## square returned to; and that the three catalogues list every row they own.
+## square returned to; and that base gear reaches the rig without losing loot.
 
 const WORLD := "res://scenes/warband_world.tscn"
 const TEST_STATE := "user://admin_console_state.json"
@@ -18,6 +18,8 @@ const TEST_META := "user://admin_console_meta.json"
 
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
+const State = preload("res://scripts/player_state.gd")
+const Armor = preload("res://scripts/armor_data.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const DirectorScript = preload("res://scripts/roguelite/run_director.gd")
@@ -56,6 +58,7 @@ func execute() -> void:
 	_check_window()
 	await _check_arena()
 	_check_catalogues()
+	_check_field_gear()
 	_check_gates_and_chests()
 	_check_travel()
 	await _check_boards()
@@ -247,6 +250,37 @@ func _check_catalogues() -> void:
 		"nothing about it reaches the player's ledger")
 
 
+func _check_field_gear() -> void:
+	var player = run.players[1]
+	var id: int = player.player_id
+	var band = game.warband
+	var pack = band.pack_of(id)
+	var helmet: int = pack.add("armor_leather_head")
+	check(band.equip_player(id, "head", "armor_leather_head").ok, "an owned helmet is worn")
+	var piece := {"uid":"admin-mail", "slot":"chest", "item_id":"armor_mail_chest",
+		"name":"Mail Hauberk", "level":3, "set":Armor.SET_IDS.find("mail"), "mods":["steady_draw"]}
+	var before: int = player.engine.stacks_of("steady_draw")
+	check(player.pack_armor(piece) and run.inventory_action(1, "equip", "run_pack", piece.uid, "").ok
+		and player.engine.stacks_of("steady_draw") == before + 1, "a welded chest piece is active")
+	check(not run.admin_equip_gear("arrow").ok and not run.admin_equip_gear("armor_plate_feet", "chest").ok
+		and not run.admin_equip_armor_set("unknown").ok and player.armor_piece("chest") == piece,
+		"invalid gear and slots leave the worn piece alone")
+	check(run.admin_equip_gear(piece.item_id).ok and player.armor_piece("chest").is_empty()
+		and player.packed_armor.get(piece.uid) == piece and player.engine.stacks_of("steady_draw") == before
+		and body.rig.armor_piece("chest") == piece.set, "the same base item stows the original and removes only its weld")
+	check(run.admin_equip_armor_set("plate").ok and pack.has_serial("armor_leather_head", helmet)
+		and not pack.owns(piece.item_id), "a full set returns the owned helmet but not the preview loan")
+	for slot in Armor.SLOTS:
+		check(body.rig.armor_piece(slot) == Armor.SET_IDS.find("plate") and band.is_armory_issue(id, slot),
+			"the field rig wears plain plate on " + slot)
+	check(not run.admin_equip_gear("shield_kite").ok and body.rig.held_main_id == "bow_short"
+		and not pack.owns("shield_kite"), "a blocked off hand neither changes the bow nor grants stock")
+	check(run.admin_equip_gear("sword_short").ok and run.admin_equip_gear("shield_kite").ok
+		and body.rig.shield_equipped and player.weapon_id == "sword_short", "the run sees both newly fitted hands")
+	check(run.admin_equip_gear("bow_short").ok and not body.rig.shield_equipped
+		and not pack.owns("shield_kite"), "a two-handed switch retires the preview shield")
+
+
 func _check_gates_and_chests() -> void:
 	check(run.level_cleared and _count_props("portal") == 0, "the clear stands chests before gates")
 	check(not bool(run.admin_stand_gates(false).ok), "an admin re-stand cannot bypass the unclaimed rewards")
@@ -355,7 +389,7 @@ func _check_travel() -> void:
 		"the dagger is worn by the host in town")
 
 
-## The three catalogues, read off the console's own boards: every row the run can
+## The catalogues, read off the console's own boards: every row the run can
 ## be built from is listed, and the filter narrows the list rather than lying
 ## about it.
 func _check_boards() -> void:
@@ -383,6 +417,7 @@ func _check_boards() -> void:
 		"the ability board lists the whole catalog (%d of %d)"
 		% [console._list.get_child_count(), AbilityRules.catalog_ids().size()])
 	check(bool(console._filter.visible), "the catalogues show their filter row")
+	await _check_gear_board(console)
 	console._on_tab("arena")
 	check(not bool(console._filter.visible), "the arena board hides it again")
 	console.close()
@@ -392,6 +427,74 @@ func _check_boards() -> void:
 		inks[console._rarity_ink(tier)] = tier
 	check(inks.size() == 6, "six catalogue rarities have six distinct inks")
 	await _check_bestiary(console)
+
+
+func _check_gear_board(console) -> void:
+	var band = game.warband
+	var id: int = game.controller.player_for_peer(1)
+	var keys: int = meta.keys
+	var practice: String = band.practice_weapon_of(id)
+	await process_frame
+	await process_frame
+	_board_click(console._tab_buttons.gear)
+	await process_frame
+	await process_frame
+	check(console._tab == "gear", "the Gear tab opens in town")
+	if console._tab != "gear": return
+	var offered := {}
+	for row: Button in console._list.get_children():
+		offered[row.text.get_slice("·", 0).strip_edges()] = row.icon
+	for item: Dictionary in State.ITEMS.values():
+		check(offered.has(item.name) == State.EquipmentRules.allowed(item, item.slot)
+			and (not offered.has(item.name) or offered[item.name] != null), "gear catalogue eligibility and icon: " + item.name)
+	console._on_search_changed("torch_hand")
+	await process_frame
+	await process_frame
+	_board_click(console._list.get_child(0))
+	await create_timer(0.25).timeout # HandTorch polls the worn slot every 0.2 s.
+	check(body.rig.held_off_id == "torch_hand" and body.get_node("HandTorch").flame_visible()
+		and console._gear_preview.rig._torch.is_visible_in_tree(), "the field torch lights in town and appears on the figure")
+	var groups: OptionButton = console._group_select
+	for i in groups.item_count:
+		if groups.get_item_text(i) == "Off-Hand": _pick_board_option(groups, i)
+	console._on_search_changed("sword_arming")
+	await process_frame
+	await process_frame
+	_board_click(console._list.get_child(0))
+	check(body.rig.held_main_id == practice and body.rig.held_off_id == "sword_arming"
+		and body.rig.weapon == "dual" and not console._gear_preview.rig._torch.visible,
+		"the Off-Hand filter replaces the torch, not the main weapon")
+	console._on_search_changed("")
+	await process_frame
+	await process_frame
+	var sets: OptionButton = console._left.find_child("ArmorSet", true, false)
+	_pick_board_option(sets, Armor.SET_IDS.find("makeshift"))
+	await process_frame
+	_board_click(_find_button(console._left, "EQUIP SET"))
+	for slot in Armor.SLOTS:
+		check(body.rig.armor_piece(slot) == Armor.SET_IDS.find("makeshift")
+			and console._gear_preview.rig.armor_piece(slot) == body.rig.armor_piece(slot),
+			"the figure and the town character both show makeshift " + slot)
+	check(band.is_in_town(id) and band.pack_of(id).counts().is_empty() and meta.keys == keys
+		and band.to_dict(true).roster.players[0].equipped.chest == "", "fitting creates no town stock, bill or saved armor")
+	var mirror = preload("res://scripts/warband/warband_state.gd").new()
+	mirror.lend(band.to_dict(), band.gold())
+	check(mirror.roster.equipped_of(id) == band.roster.equipped_of(id), "a guest sees the host's live outfit")
+	mirror.free()
+	var preview = console._gear_preview
+	var angle: float = preview.rig.rotation.y
+	var drag := InputEventMouseMotion.new()
+	drag.position = preview.get_global_transform_with_canvas() * (preview.size * 0.5)
+	drag.relative = Vector2(30, 0)
+	drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(drag, true)
+	check(not is_equal_approx(preview.rig.rotation.y, angle), "dragging turns the preview")
+	var path := OS.get_environment("IRONWOOD_GEAR_PROOF")
+	if not path.is_empty() and DisplayServer.get_name() != "headless":
+		await process_frame
+		await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(path) == OK, "save the Gear board")
 
 
 ## Walk the real GUI in the square: keys and pointer events enter the viewport,
@@ -522,6 +625,11 @@ func _check_bestiary(console) -> void:
 	console.open()
 	check(console._bestiary._spawn.disabled and console._bestiary._dismiss.disabled,
 		"guests may inspect the Bestiary but both host actions are disabled")
+	console._on_tab("gear")
+	var original: Dictionary = game.warband.to_dict()
+	check(console._list.get_child(0).disabled and _find_button(console._left, "EQUIP SET").disabled
+		and not run.admin_equip_gear("armor_plate_head").ok and not run.admin_equip_armor_set("mail").ok
+		and original == game.warband.to_dict(), "guests can inspect but cannot change the kit")
 	console._on_tab("arena")
 	check(_find_button(console._left, "KILL EVERYTHING").disabled,
 		"legacy host switches are disabled for guests too")

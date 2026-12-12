@@ -415,6 +415,18 @@ func apply_rank(boss: bool) -> void:
 	_set_rank_visual(size)
 
 
+## Host only, once after difficulty and rank. Walk/run also drive the ranged
+## stances and flight; leave attack clocks and committed strike travel alone.
+func apply_trial(speed: float, damage: float) -> void:
+	profile.walk_speed *= speed
+	profile.run_speed *= speed
+	# The common hit factor covers watcher arrows, fire, flight and ocular
+	# attacks. Scaling profile.damage too would count some projectiles twice.
+	_rank_power *= damage
+	if damage != 1.0:
+		set_meta(&"trial_damage", damage) # Elite rites have their own rank power.
+
+
 func _set_rank_visual(size: float) -> void:
 	_visual.set_rank_size(size)
 

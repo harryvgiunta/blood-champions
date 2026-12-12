@@ -24,8 +24,8 @@ drawn in `tools/ui_theme/champions_crest.svg`. All three are original project
 art under §3 of the repository licence. The in-world run receipt stays small
 and nonblocking.
 
-Chest drafts are the exception to menu pages: engraved three-dimensional signs
-unfold from the open lid on the owner's screen. Their real faces receive the
+Chest drafts are the exception to menu pages: solid reward badges and equipment
+rise from the open lid on the owner's screen. Their real shapes receive the
 click, so a wall blocks selection. Stepping back or cancelling leaves the
 chest available; only the host settling the choice spends it. The stall keeps its ordinary board.
 
@@ -124,7 +124,7 @@ numerals preferred: `I`, `III`). Body copy never sits in Pirata One.
 | Title | wordmark, skull seal, plate stack, no clamp |
 | Quartermaster | narrow clamp, stock rows (mark, name, category, price, BUY), purse and held-count header |
 | Altar | wide clamp, three rubricated columns (unbind / distil / brand), spines with thorns, one brass BRAND |
-| Admin console (`F9`) | wide clamp, five plates as tabs (arena / upgrades / weapons / abilities / travel), a column of switches, catalogue rows written on the page (name, tier ink, family, stacks), a Pirata readout and one lacquer KILL EVERYTHING |
+| Admin console (`F9`) | wide clamp, plate tabs (arena / upgrades / weapons / gear / abilities / travel / bestiary), a column of switches or a turnable gear preview, catalogue rows written on the page (name, tier ink, family, stacks), a Pirata readout and one lacquer KILL EVERYTHING |
 | Lobby (next) | the same clamp and plates; no new furniture |
 
 ## Production status
@@ -151,7 +151,7 @@ battle readout, through `tools/ui_theme/capture_hud.gd`),
 `game_menu.png`, `game_gear.png`, `game_quartermaster.png`,
 `game_altar.png`, `game_title.png`.
 
-Inventory and corpse loot use the Weeping Hollow's dark basalt, upright IM FELL English headings, Barlow body text, and Blender-rendered collectibles. `python tools/build_inventory_art.py --field-only` rebuilds the field from the shipped cave maps; the full command also rebuilds the icon atlases. Playing needs no Blender installation.
+Inventory and corpse loot use the Weeping Hollow's dark basalt, upright IM FELL English headings, Barlow body text, and Blender-rendered collectibles. `python tools/build_inventory_art.py --field-only` rebuilds the field from the shipped cave maps; the full command also rebuilds equipment portraits. For the matching upgrade and ability badges use `python tools/icon_forge.py`. Playing needs no Blender installation.
 
 Polish landed: 256 px page texture with softened fibres (no banding under the
 stretch), focus state = hover plate, keycaps wrapped by an `HFlowContainer`.

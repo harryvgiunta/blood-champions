@@ -1,4 +1,5 @@
 """Prepare the licensed Ranger and retarget selected authored character motions.
+First run: python tools/build_armor.py --paint-only
 Run: blender --background --python tools/prepare_character.py -- SOURCE_DIR OUTPUT_GLB
 SOURCE_DIR contains the unpacked Standard archives and Gres' original .blend;
 see assets/characters/LICENSE.txt for acquisition URLs and original filenames.
@@ -598,7 +599,7 @@ bpy.context.scene.frame_set(0)
 for pose_bone in rig.pose.bones:
     pose_bone.matrix_basis = Matrix.Identity(4)
 bpy.context.view_layer.update()
-armor_objects, armor_metadata = build_character_armor(rig, SOURCE)
+armor_objects, armor_metadata = build_character_armor(rig)
 ranger_objects.update(armor_objects)
 
 # Remove sources and their animation tracks. Export only baked required actions.

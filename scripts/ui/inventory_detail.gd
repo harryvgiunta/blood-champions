@@ -10,6 +10,7 @@ var _title := Label.new()
 var _type := Label.new()
 var _description := Label.new()
 var _numbers := Label.new()
+var _status := Label.new()
 var _restriction := Label.new()
 var _selected := {}
 var _text := VBoxContainer.new()
@@ -45,6 +46,7 @@ func _init() -> void:
 	_plate.size_flags_vertical = SIZE_SHRINK_CENTER
 	header.add_child(_plate)
 	_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_icon.mouse_filter = MOUSE_FILTER_IGNORE
 	_plate.add_child(_icon)
@@ -64,6 +66,7 @@ func _init() -> void:
 	effects.border_width_left = 2
 	effects.border_color = Ink.RULE
 	_numbers.add_theme_stylebox_override("normal", effects)
+	_add_text(_text, _status, 17, Ink.SECONDARY)
 	_add_text(_text, _restriction, 16, Ink.SELECT)
 	bar.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	_update_scroll_focus()
@@ -87,8 +90,9 @@ func set_compact(compact: bool) -> void:
 	_title.add_theme_font_size_override("font_size", 23 if compact else 28)
 	_description.add_theme_font_size_override("font_size", 15 if compact else 18)
 	_numbers.add_theme_font_size_override("font_size", 15 if compact else 17)
+	_status.add_theme_font_size_override("font_size", 15 if compact else 17)
 	_restriction.add_theme_font_size_override("font_size", 14 if compact else 16)
-	for label in [_description, _numbers, _restriction]: label.add_theme_constant_override("line_spacing", 0 if compact else 2)
+	for label in [_description, _numbers, _status, _restriction]: label.add_theme_constant_override("line_spacing", 0 if compact else 2)
 
 func _update_scroll_focus() -> void:
 	_scroll.focus_mode = FOCUS_ALL if _scroll.get_v_scroll_bar().visible else FOCUS_NONE
@@ -132,10 +136,11 @@ func present(data: Dictionary) -> void:
 	_type.visible = not _type.text.is_empty()
 	_type.add_theme_color_override("font_color", Ink.accent(rarity))
 	_description.text = str(data.get("detail", ""))
-	_description.add_theme_color_override("font_color", data.get("tint", Ink.INK))
+	_status.text = str(data.get("status", ""))
+	_status.add_theme_color_override("font_color", data.get("tint", Ink.SECONDARY))
+	_status.visible = not _status.text.is_empty()
 	_description.visible = not _description.text.is_empty()
 	_numbers.text = str(data.get("stats", ""))
 	_numbers.visible = not _numbers.text.is_empty()
 	_restriction.text = str(data.get("restriction", ""))
-	if rarity == "greed" and _restriction.text.is_empty(): _restriction.text = "Greed loot cannot be dropped."
 	_restriction.visible = not _restriction.text.is_empty()

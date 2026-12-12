@@ -1,0 +1,2683 @@
+{
+ "builder": "python tools/icon_forge.py",
+ "seed": 437110,
+ "blender": "5.1.2",
+ "license": "Original art, CC BY-NC-SA 4.0 (LICENSE.md section 3)",
+ "frame": "Blender Z up, -Y front; Godot Y up, +Z front. Centred. Size in metres.",
+ "material": "Portal metal, UVMap: 1024 sRGB pigment, tangent +Y normal, linear ORM. Tint is sRGB.",
+ "sha256": "ae663d1537bb6216e040b9da6767e0c5e0c7a61d15b9a23429c3e1e26e89908b",
+ "bytes": 35686592,
+ "triangles": 257918,
+ "badges": {
+  "charge": {
+   "tint": "ff9d40",
+   "triangles": 954,
+   "vertices": 2374,
+   "size": [
+    1.0,
+    0.82308,
+    0.25837
+   ]
+  },
+  "barrage": {
+   "tint": "ff9632",
+   "triangles": 1584,
+   "vertices": 3886,
+   "size": [
+    0.86336,
+    1.0,
+    0.12765
+   ]
+  },
+  "triple_volley": {
+   "tint": "e45c38",
+   "triangles": 704,
+   "vertices": 1693,
+   "size": [
+    0.9626,
+    1.0,
+    0.21117
+   ]
+  },
+  "piercing_shot": {
+   "tint": "50dfff",
+   "triangles": 988,
+   "vertices": 2592,
+   "size": [
+    0.8627,
+    1.0,
+    0.28453
+   ]
+  },
+  "double_slash": {
+   "tint": "ff5141",
+   "triangles": 808,
+   "vertices": 2296,
+   "size": [
+    1.0,
+    0.90941,
+    0.14752
+   ]
+  },
+  "lunge_thrust": {
+   "tint": "60ceff",
+   "triangles": 704,
+   "vertices": 1749,
+   "size": [
+    1.0,
+    1.0,
+    0.19401
+   ]
+  },
+  "spin_slash": {
+   "tint": "68f5dc",
+   "triangles": 852,
+   "vertices": 2101,
+   "size": [
+    0.96789,
+    1.0,
+    0.1681
+   ]
+  },
+  "backstab": {
+   "tint": "c65aff",
+   "triangles": 738,
+   "vertices": 1750,
+   "size": [
+    1.0,
+    0.97199,
+    0.31007
+   ]
+  },
+  "fireball": {
+   "tint": "ff551c",
+   "triangles": 992,
+   "vertices": 2570,
+   "size": [
+    1.0,
+    0.98906,
+    0.3118
+   ]
+  },
+  "snap_shot": {
+   "tint": "9bea37",
+   "triangles": 780,
+   "vertices": 2074,
+   "size": [
+    1.0,
+    0.99154,
+    0.19551
+   ]
+  },
+  "quick_cut": {
+   "tint": "ffcc45",
+   "triangles": 838,
+   "vertices": 2141,
+   "size": [
+    0.87996,
+    1.0,
+    0.17802
+   ]
+  },
+  "heavy_swing": {
+   "tint": "ff7029",
+   "triangles": 726,
+   "vertices": 1809,
+   "size": [
+    0.79724,
+    1.0,
+    0.21241
+   ]
+  },
+  "quick_stab": {
+   "tint": "f65875",
+   "triangles": 814,
+   "vertices": 1814,
+   "size": [
+    1.0,
+    0.6936,
+    0.16536
+   ]
+  },
+  "shield_shove": {
+   "tint": "53cbff",
+   "triangles": 1336,
+   "vertices": 3245,
+   "size": [
+    1.0,
+    0.75828,
+    0.24968
+   ]
+  },
+  "focus": {
+   "tint": "62e7ff",
+   "triangles": 872,
+   "vertices": 2230,
+   "size": [
+    1.0,
+    0.92864,
+    0.29638
+   ]
+  },
+  "bone_spear": {
+   "tint": "af95ff",
+   "triangles": 806,
+   "vertices": 1877,
+   "size": [
+    0.83049,
+    1.0,
+    0.25587
+   ]
+  },
+  "shield_bash": {
+   "tint": "ff7238",
+   "triangles": 688,
+   "vertices": 1606,
+   "size": [
+    1.0,
+    0.93981,
+    0.24643
+   ]
+  },
+  "shield_charge": {
+   "tint": "54bbff",
+   "triangles": 756,
+   "vertices": 1786,
+   "size": [
+    1.0,
+    0.77188,
+    0.27163
+   ]
+  },
+  "shield_slam": {
+   "tint": "ffae42",
+   "triangles": 964,
+   "vertices": 2416,
+   "size": [
+    1.0,
+    0.90768,
+    0.33605
+   ]
+  },
+  "dash": {
+   "tint": "57ffe2",
+   "triangles": 1146,
+   "vertices": 3041,
+   "size": [
+    1.0,
+    0.80738,
+    0.25634
+   ]
+  },
+  "energy_shield": {
+   "tint": "388aff",
+   "triangles": 1240,
+   "vertices": 2966,
+   "size": [
+    1.0,
+    0.87447,
+    0.32974
+   ]
+  },
+  "butchers_cut": {
+   "tint": "ec293a",
+   "triangles": 1118,
+   "vertices": 2746,
+   "size": [
+    1.0,
+    0.74427,
+    0.16553
+   ]
+  },
+  "gut_hook": {
+   "tint": "ee3845",
+   "triangles": 798,
+   "vertices": 2008,
+   "size": [
+    0.88963,
+    1.0,
+    0.16953
+   ]
+  },
+  "knife_work": {
+   "tint": "ff5c30",
+   "triangles": 1200,
+   "vertices": 2646,
+   "size": [
+    1.0,
+    0.88365,
+    0.17193
+   ]
+  },
+  "ground_breaker": {
+   "tint": "ffa537",
+   "triangles": 774,
+   "vertices": 1832,
+   "size": [
+    0.96555,
+    1.0,
+    0.25182
+   ]
+  },
+  "wide_sweep": {
+   "tint": "79efff",
+   "triangles": 1092,
+   "vertices": 2897,
+   "size": [
+    1.0,
+    0.78829,
+    0.17463
+   ]
+  },
+  "executioner": {
+   "tint": "ff2637",
+   "triangles": 712,
+   "vertices": 1758,
+   "size": [
+    0.78351,
+    1.0,
+    0.19588
+   ]
+  },
+  "rain_of_ash": {
+   "tint": "ff5321",
+   "triangles": 2016,
+   "vertices": 5074,
+   "size": [
+    0.88376,
+    1.0,
+    0.15607
+   ]
+  },
+  "skewer": {
+   "tint": "ff6532",
+   "triangles": 868,
+   "vertices": 2438,
+   "size": [
+    0.63917,
+    1.0,
+    0.22537
+   ]
+  },
+  "cinder_lance": {
+   "tint": "ff4e17",
+   "triangles": 728,
+   "vertices": 1984,
+   "size": [
+    0.95223,
+    1.0,
+    0.20226
+   ]
+  },
+  "fire_ray": {
+   "tint": "ff721d",
+   "triangles": 706,
+   "vertices": 1686,
+   "size": [
+    1.0,
+    0.93215,
+    0.29386
+   ]
+  },
+  "grave_bloom": {
+   "tint": "9ce73c",
+   "triangles": 1122,
+   "vertices": 2264,
+   "size": [
+    1.0,
+    1.0,
+    0.31909
+   ]
+  },
+  "ember_ward": {
+   "tint": "ff692a",
+   "triangles": 712,
+   "vertices": 1958,
+   "size": [
+    1.0,
+    0.96096,
+    0.22635
+   ]
+  },
+  "rebuke": {
+   "tint": "ffb335",
+   "triangles": 1300,
+   "vertices": 3124,
+   "size": [
+    0.89478,
+    1.0,
+    0.23384
+   ]
+  },
+  "three_strike": {
+   "tint": "ff9345",
+   "triangles": 782,
+   "vertices": 2258,
+   "size": [
+    1.0,
+    0.90162,
+    0.2718
+   ]
+  },
+  "stone_skin": {
+   "tint": "48dca5",
+   "triangles": 716,
+   "vertices": 1550,
+   "size": [
+    1.0,
+    0.93,
+    0.2693
+   ]
+  },
+  "bandage": {
+   "tint": "ff3a49",
+   "triangles": 1360,
+   "vertices": 3006,
+   "size": [
+    0.95086,
+    1.0,
+    0.25182
+   ]
+  },
+  "healing_potion": {
+   "tint": "ff2844",
+   "triangles": 906,
+   "vertices": 1995,
+   "size": [
+    0.91551,
+    1.0,
+    0.3053
+   ]
+  },
+  "twin_nock": {
+   "tint": "4cddf5",
+   "triangles": 784,
+   "vertices": 1775,
+   "size": [
+    0.70857,
+    1.0,
+    0.17659
+   ]
+  },
+  "crosscut": {
+   "tint": "ff324f",
+   "triangles": 780,
+   "vertices": 1988,
+   "size": [
+    0.97648,
+    1.0,
+    0.30006
+   ]
+  },
+  "fault_stamp": {
+   "tint": "ffad29",
+   "triangles": 724,
+   "vertices": 1735,
+   "size": [
+    1.0,
+    0.94164,
+    0.22844
+   ]
+  },
+  "needle_rush": {
+   "tint": "ff5094",
+   "triangles": 728,
+   "vertices": 1962,
+   "size": [
+    0.86275,
+    1.0,
+    0.18371
+   ]
+  },
+  "splinter_bolt": {
+   "tint": "59edff",
+   "triangles": 818,
+   "vertices": 2072,
+   "size": [
+    1.0,
+    0.86205,
+    0.3132
+   ]
+  },
+  "rim_hook": {
+   "tint": "be81ff",
+   "triangles": 1402,
+   "vertices": 3482,
+   "size": [
+    0.97091,
+    1.0,
+    0.22675
+   ]
+  },
+  "heron_flight": {
+   "tint": "54eabd",
+   "triangles": 908,
+   "vertices": 2247,
+   "size": [
+    1.0,
+    0.83591,
+    0.20409
+   ]
+  },
+  "belfry_bolt": {
+   "tint": "61d4ff",
+   "triangles": 812,
+   "vertices": 1768,
+   "size": [
+    0.81786,
+    1.0,
+    0.30388
+   ]
+  },
+  "silk_reprise": {
+   "tint": "83ddff",
+   "triangles": 1008,
+   "vertices": 2948,
+   "size": [
+    1.0,
+    0.95871,
+    0.18806
+   ]
+  },
+  "meridian_fall": {
+   "tint": "67caff",
+   "triangles": 1272,
+   "vertices": 3234,
+   "size": [
+    0.96185,
+    1.0,
+    0.21498
+   ]
+  },
+  "amber_hew": {
+   "tint": "ff940c",
+   "triangles": 756,
+   "vertices": 1986,
+   "size": [
+    1.0,
+    0.96003,
+    0.24676
+   ]
+  },
+  "cairn_choir": {
+   "tint": "ffb63b",
+   "triangles": 838,
+   "vertices": 2214,
+   "size": [
+    1.0,
+    0.78826,
+    0.21925
+   ]
+  },
+  "moth_stitch": {
+   "tint": "b4f757",
+   "triangles": 840,
+   "vertices": 1852,
+   "size": [
+    1.0,
+    0.90183,
+    0.26694
+   ]
+  },
+  "reedwake": {
+   "tint": "67e693",
+   "triangles": 860,
+   "vertices": 2378,
+   "size": [
+    0.86198,
+    1.0,
+    0.165
+   ]
+  },
+  "orrery_seed": {
+   "tint": "59ed93",
+   "triangles": 1062,
+   "vertices": 2643,
+   "size": [
+    0.92428,
+    1.0,
+    0.33791
+   ]
+  },
+  "tidegate": {
+   "tint": "31caff",
+   "triangles": 932,
+   "vertices": 2456,
+   "size": [
+    1.0,
+    0.89796,
+    0.24171
+   ]
+  },
+  "ember_edge": {
+   "tint": "ff5018",
+   "triangles": 718,
+   "vertices": 1702,
+   "size": [
+    0.80938,
+    1.0,
+    0.25049
+   ]
+  },
+  "thorn_lance": {
+   "tint": "83de32",
+   "triangles": 738,
+   "vertices": 2065,
+   "size": [
+    0.87206,
+    1.0,
+    0.18527
+   ]
+  },
+  "sporeburst": {
+   "tint": "a4ed44",
+   "triangles": 1256,
+   "vertices": 2942,
+   "size": [
+    0.89093,
+    1.0,
+    0.22544
+   ]
+  },
+  "frost_shard": {
+   "tint": "36caff",
+   "triangles": 650,
+   "vertices": 1746,
+   "size": [
+    0.8958,
+    1.0,
+    0.23659
+   ]
+  },
+  "winter_star": {
+   "tint": "6fe9ff",
+   "triangles": 646,
+   "vertices": 1456,
+   "size": [
+    0.86603,
+    1.0,
+    0.2549
+   ]
+  },
+  "sun_cinder": {
+   "tint": "ff8521",
+   "triangles": 1330,
+   "vertices": 3120,
+   "size": [
+    0.91856,
+    1.0,
+    0.23887
+   ]
+  },
+  "blood_needle": {
+   "tint": "fa143d",
+   "triangles": 782,
+   "vertices": 1958,
+   "size": [
+    1.0,
+    0.99534,
+    0.2711
+   ]
+  },
+  "rime_fan": {
+   "tint": "85eaff",
+   "triangles": 768,
+   "vertices": 1860,
+   "size": [
+    1.0,
+    0.93005,
+    0.19022
+   ]
+  },
+  "briar_volley": {
+   "tint": "87ea39",
+   "triangles": 738,
+   "vertices": 1854,
+   "size": [
+    0.90073,
+    1.0,
+    0.20078
+   ]
+  },
+  "searing_arc": {
+   "tint": "ff4e13",
+   "triangles": 902,
+   "vertices": 2583,
+   "size": [
+    1.0,
+    0.92326,
+    0.20734
+   ]
+  },
+  "glacier_crash": {
+   "tint": "52bdff",
+   "triangles": 842,
+   "vertices": 2227,
+   "size": [
+    0.99233,
+    1.0,
+    0.264
+   ]
+  },
+  "viper_fangs": {
+   "tint": "a8ef26",
+   "triangles": 786,
+   "vertices": 2070,
+   "size": [
+    0.96664,
+    1.0,
+    0.23823
+   ]
+  },
+  "cinder_guard": {
+   "tint": "ff4819",
+   "triangles": 1476,
+   "vertices": 3687,
+   "size": [
+    0.9973,
+    1.0,
+    0.21965
+   ]
+  },
+  "broadhead": {
+   "tint": "ff9138",
+   "triangles": 618,
+   "vertices": 1471,
+   "size": [
+    0.81188,
+    1.0,
+    0.30822
+   ]
+  },
+  "steady_draw": {
+   "tint": "67efac",
+   "triangles": 1008,
+   "vertices": 2500,
+   "size": [
+    1.0,
+    0.94555,
+    0.19154
+   ]
+  },
+  "big_shot": {
+   "tint": "ffbd45",
+   "triangles": 676,
+   "vertices": 1622,
+   "size": [
+    1.0,
+    1.0,
+    0.28365
+   ]
+  },
+  "blind_fire": {
+   "tint": "e399ff",
+   "triangles": 1206,
+   "vertices": 2967,
+   "size": [
+    1.0,
+    0.88717,
+    0.28146
+   ]
+  },
+  "wind_up": {
+   "tint": "ffae33",
+   "triangles": 1282,
+   "vertices": 3490,
+   "size": [
+    0.99742,
+    1.0,
+    0.23222
+   ]
+  },
+  "streak": {
+   "tint": "ff5728",
+   "triangles": 654,
+   "vertices": 1659,
+   "size": [
+    1.0,
+    0.93253,
+    0.23427
+   ]
+  },
+  "ricochet": {
+   "tint": "56dfff",
+   "triangles": 554,
+   "vertices": 1388,
+   "size": [
+    0.99767,
+    1.0,
+    0.23351
+   ]
+  },
+  "fast_shot": {
+   "tint": "7ceaff",
+   "triangles": 788,
+   "vertices": 2104,
+   "size": [
+    1.0,
+    0.66818,
+    0.24136
+   ]
+  },
+  "rapid_fire": {
+   "tint": "ff3a26",
+   "triangles": 1018,
+   "vertices": 2767,
+   "size": [
+    0.94662,
+    1.0,
+    0.23923
+   ]
+  },
+  "heavy_caliber": {
+   "tint": "ff8733",
+   "triangles": 726,
+   "vertices": 1774,
+   "size": [
+    1.0,
+    0.78191,
+    0.31
+   ]
+  },
+  "bleed_shot": {
+   "tint": "ff183d",
+   "triangles": 696,
+   "vertices": 1437,
+   "size": [
+    0.97362,
+    1.0,
+    0.33378
+   ]
+  },
+  "burn_shot": {
+   "tint": "ff5c13",
+   "triangles": 572,
+   "vertices": 1474,
+   "size": [
+    0.79973,
+    1.0,
+    0.34588
+   ]
+  },
+  "chill_shot": {
+   "tint": "66eaff",
+   "triangles": 692,
+   "vertices": 1528,
+   "size": [
+    0.72309,
+    1.0,
+    0.32272
+   ]
+  },
+  "venom_oil": {
+   "tint": "96f729",
+   "triangles": 830,
+   "vertices": 2058,
+   "size": [
+    0.86022,
+    1.0,
+    0.3557
+   ]
+  },
+  "storm_shot": {
+   "tint": "70b9ff",
+   "triangles": 978,
+   "vertices": 2565,
+   "size": [
+    1.0,
+    0.96787,
+    0.21051
+   ]
+  },
+  "hex_shot": {
+   "tint": "cb65ff",
+   "triangles": 566,
+   "vertices": 1469,
+   "size": [
+    0.93985,
+    1.0,
+    0.2931
+   ]
+  },
+  "dagger_arc": {
+   "tint": "ff7835",
+   "triangles": 1332,
+   "vertices": 3587,
+   "size": [
+    1.0,
+    0.94304,
+    0.2511
+   ]
+  },
+  "arrow_nova": {
+   "tint": "a5ed49",
+   "triangles": 860,
+   "vertices": 1876,
+   "size": [
+    1.0,
+    1.0,
+    0.16346
+   ]
+  },
+  "aura_shot": {
+   "tint": "c17fff",
+   "triangles": 1360,
+   "vertices": 3353,
+   "size": [
+    1.0,
+    0.98487,
+    0.32577
+   ]
+  },
+  "chain_lightning": {
+   "tint": "ff214e",
+   "triangles": 970,
+   "vertices": 2298,
+   "size": [
+    0.99512,
+    1.0,
+    0.22637
+   ]
+  },
+  "scatter_shot": {
+   "tint": "5effc4",
+   "triangles": 1088,
+   "vertices": 2418,
+   "size": [
+    1.0,
+    0.98561,
+    0.27811
+   ]
+  },
+  "piercing_wave": {
+   "tint": "40dcff",
+   "triangles": 964,
+   "vertices": 2617,
+   "size": [
+    1.0,
+    0.90683,
+    0.28509
+   ]
+  },
+  "mace_shot": {
+   "tint": "ff8040",
+   "triangles": 530,
+   "vertices": 1128,
+   "size": [
+    1.0,
+    1.0,
+    0.32582
+   ]
+  },
+  "money_shot": {
+   "tint": "ffd036",
+   "triangles": 1078,
+   "vertices": 2457,
+   "size": [
+    1.0,
+    0.92136,
+    0.23801
+   ]
+  },
+  "health_shot": {
+   "tint": "fc335a",
+   "triangles": 1110,
+   "vertices": 2528,
+   "size": [
+    1.0,
+    0.84378,
+    0.21861
+   ]
+  },
+  "homing_bolts": {
+   "tint": "4fffc1",
+   "triangles": 790,
+   "vertices": 1886,
+   "size": [
+    1.0,
+    0.95266,
+    0.21437
+   ]
+  },
+  "sticky_charge": {
+   "tint": "ff1731",
+   "triangles": 766,
+   "vertices": 1822,
+   "size": [
+    0.92051,
+    1.0,
+    0.378
+   ]
+  },
+  "split_shot": {
+   "tint": "93a1ff",
+   "triangles": 808,
+   "vertices": 2076,
+   "size": [
+    0.94607,
+    1.0,
+    0.2027
+   ]
+  },
+  "splash_shot": {
+   "tint": "3fbaff",
+   "triangles": 1162,
+   "vertices": 2836,
+   "size": [
+    1.0,
+    0.93254,
+    0.29346
+   ]
+  },
+  "spike_strike": {
+   "tint": "c3ef54",
+   "triangles": 694,
+   "vertices": 1824,
+   "size": [
+    1.0,
+    1.0,
+    0.2918
+   ]
+  },
+  "double_tap": {
+   "tint": "ffe058",
+   "triangles": 724,
+   "vertices": 1612,
+   "size": [
+    0.95557,
+    1.0,
+    0.26015
+   ]
+  },
+  "grim_harvest": {
+   "tint": "ed3958",
+   "triangles": 842,
+   "vertices": 1924,
+   "size": [
+    0.99652,
+    1.0,
+    0.26916
+   ]
+  },
+  "blender": {
+   "tint": "ff9f32",
+   "triangles": 1018,
+   "vertices": 2753,
+   "size": [
+    1.0,
+    0.95562,
+    0.2539
+   ]
+  },
+  "sharp_claws": {
+   "tint": "ee5244",
+   "triangles": 588,
+   "vertices": 1613,
+   "size": [
+    0.8729,
+    1.0,
+    0.20432
+   ]
+  },
+  "iron_claws": {
+   "tint": "78c5ff",
+   "triangles": 818,
+   "vertices": 1993,
+   "size": [
+    0.82764,
+    1.0,
+    0.24227
+   ]
+  },
+  "big_claws": {
+   "tint": "ff873b",
+   "triangles": 622,
+   "vertices": 1593,
+   "size": [
+    1.0,
+    0.83563,
+    0.26895
+   ]
+  },
+  "time_claws": {
+   "tint": "f0566f",
+   "triangles": 744,
+   "vertices": 1650,
+   "size": [
+    1.0,
+    0.85313,
+    0.23888
+   ]
+  },
+  "bleed_claws": {
+   "tint": "e51d43",
+   "triangles": 662,
+   "vertices": 1598,
+   "size": [
+    1.0,
+    0.92653,
+    0.18985
+   ]
+  },
+  "storm_claws": {
+   "tint": "57caff",
+   "triangles": 632,
+   "vertices": 1564,
+   "size": [
+    0.8682,
+    1.0,
+    0.24396
+   ]
+  },
+  "melee_shockwave": {
+   "tint": "74f5eb",
+   "triangles": 932,
+   "vertices": 2687,
+   "size": [
+    0.91093,
+    1.0,
+    0.18227
+   ]
+  },
+  "brawler": {
+   "tint": "ff6432",
+   "triangles": 746,
+   "vertices": 1550,
+   "size": [
+    0.92391,
+    1.0,
+    0.31489
+   ]
+  },
+  "fleet_roll": {
+   "tint": "60f0d4",
+   "triangles": 1120,
+   "vertices": 2999,
+   "size": [
+    1.0,
+    0.96695,
+    0.20988
+   ]
+  },
+  "heavy_throw": {
+   "tint": "ff773a",
+   "triangles": 830,
+   "vertices": 2173,
+   "size": [
+    1.0,
+    0.95516,
+    0.32907
+   ]
+  },
+  "sticky_throw": {
+   "tint": "ffa52f",
+   "triangles": 1498,
+   "vertices": 3282,
+   "size": [
+    0.93465,
+    1.0,
+    0.2426
+   ]
+  },
+  "wide_burst": {
+   "tint": "ff633e",
+   "triangles": 988,
+   "vertices": 2782,
+   "size": [
+    1.0,
+    0.61447,
+    0.20498
+   ]
+  },
+  "braced_guard": {
+   "tint": "7dea90",
+   "triangles": 620,
+   "vertices": 1396,
+   "size": [
+    0.84,
+    1.0,
+    0.3184
+   ]
+  },
+  "throw_shove": {
+   "tint": "77c9ff",
+   "triangles": 760,
+   "vertices": 1974,
+   "size": [
+    1.0,
+    0.73551,
+    0.21284
+   ]
+  },
+  "throw_burst": {
+   "tint": "ffb331",
+   "triangles": 826,
+   "vertices": 1764,
+   "size": [
+    1.0,
+    1.0,
+    0.21569
+   ]
+  },
+  "throw_ring": {
+   "tint": "f36a46",
+   "triangles": 1498,
+   "vertices": 3638,
+   "size": [
+    1.0,
+    0.76116,
+    0.17693
+   ]
+  },
+  "grenadier": {
+   "tint": "ff5533",
+   "triangles": 904,
+   "vertices": 2036,
+   "size": [
+    1.0,
+    0.95137,
+    0.25858
+   ]
+  },
+  "triple_throw": {
+   "tint": "6bdcff",
+   "triangles": 666,
+   "vertices": 1486,
+   "size": [
+    0.90641,
+    1.0,
+    0.17376
+   ]
+  },
+  "layered_throw": {
+   "tint": "ff7342",
+   "triangles": 896,
+   "vertices": 2393,
+   "size": [
+    0.93775,
+    1.0,
+    0.31552
+   ]
+  },
+  "repulsion": {
+   "tint": "72e3fb",
+   "triangles": 948,
+   "vertices": 2705,
+   "size": [
+    1.0,
+    0.87287,
+    0.17308
+   ]
+  },
+  "black_hole": {
+   "tint": "b36bff",
+   "triangles": 1274,
+   "vertices": 2981,
+   "size": [
+    1.0,
+    0.98408,
+    0.19273
+   ]
+  },
+  "ability_ring": {
+   "tint": "73edbb",
+   "triangles": 1256,
+   "vertices": 3149,
+   "size": [
+    0.99066,
+    1.0,
+    0.234
+   ]
+  },
+  "ammo_ring": {
+   "tint": "61d5ff",
+   "triangles": 1028,
+   "vertices": 2721,
+   "size": [
+    0.96721,
+    1.0,
+    0.23606
+   ]
+  },
+  "dagger_dash": {
+   "tint": "52f6dd",
+   "triangles": 1406,
+   "vertices": 3488,
+   "size": [
+    1.0,
+    0.86483,
+    0.1362
+   ]
+  },
+  "parry_master": {
+   "tint": "f4aa33",
+   "triangles": 792,
+   "vertices": 1940,
+   "size": [
+    1.0,
+    0.96725,
+    0.30474
+   ]
+  },
+  "spinning_blade": {
+   "tint": "fc7352",
+   "triangles": 968,
+   "vertices": 2638,
+   "size": [
+    0.98927,
+    1.0,
+    0.27068
+   ]
+  },
+  "homing_blades": {
+   "tint": "ef4f88",
+   "triangles": 1062,
+   "vertices": 2532,
+   "size": [
+    1.0,
+    0.91833,
+    0.15557
+   ]
+  },
+  "echo_cast": {
+   "tint": "61ecff",
+   "triangles": 864,
+   "vertices": 2377,
+   "size": [
+    1.0,
+    0.81715,
+    0.20757
+   ]
+  },
+  "focused_force": {
+   "tint": "ff8648",
+   "triangles": 564,
+   "vertices": 1244,
+   "size": [
+    1.0,
+    1.0,
+    0.21401
+   ]
+  },
+  "broad_arc": {
+   "tint": "ffb343",
+   "triangles": 966,
+   "vertices": 2604,
+   "size": [
+    1.0,
+    0.83061,
+    0.17783
+   ]
+  },
+  "bloodletting": {
+   "tint": "ff2444",
+   "triangles": 1092,
+   "vertices": 2934,
+   "size": [
+    0.98212,
+    1.0,
+    0.20227
+   ]
+  },
+  "serrated_edge": {
+   "tint": "f32b39",
+   "triangles": 564,
+   "vertices": 1236,
+   "size": [
+    0.91856,
+    1.0,
+    0.19336
+   ]
+  },
+  "opening_vein": {
+   "tint": "f71c50",
+   "triangles": 680,
+   "vertices": 1578,
+   "size": [
+    0.95603,
+    1.0,
+    0.20948
+   ]
+  },
+  "arcane_focus": {
+   "tint": "b875ff",
+   "triangles": 838,
+   "vertices": 1902,
+   "size": [
+    0.84687,
+    1.0,
+    0.25743
+   ]
+  },
+  "spell_cast": {
+   "tint": "74abff",
+   "triangles": 1058,
+   "vertices": 2771,
+   "size": [
+    0.9231,
+    1.0,
+    0.28193
+   ]
+  },
+  "guardians_instinct": {
+   "tint": "31e7d4",
+   "triangles": 774,
+   "vertices": 1586,
+   "size": [
+    0.86974,
+    1.0,
+    0.31665
+   ]
+  },
+  "double_nock": {
+   "tint": "9cf869",
+   "triangles": 596,
+   "vertices": 1156,
+   "size": [
+    0.94671,
+    1.0,
+    0.21605
+   ]
+  },
+  "quick_draw": {
+   "tint": "dcfa67",
+   "triangles": 618,
+   "vertices": 1452,
+   "size": [
+    0.97032,
+    1.0,
+    0.20499
+   ]
+  },
+  "piercing_points": {
+   "tint": "53eec7",
+   "triangles": 1286,
+   "vertices": 3375,
+   "size": [
+    1.0,
+    0.80411,
+    0.27994
+   ]
+  },
+  "long_flight": {
+   "tint": "72dcff",
+   "triangles": 634,
+   "vertices": 1718,
+   "size": [
+    1.0,
+    0.85385,
+    0.215
+   ]
+  },
+  "whirling_fury": {
+   "tint": "ff772d",
+   "triangles": 1628,
+   "vertices": 4550,
+   "size": [
+    1.0,
+    0.99793,
+    0.27384
+   ]
+  },
+  "cleaving_steel": {
+   "tint": "6ccdff",
+   "triangles": 1004,
+   "vertices": 2476,
+   "size": [
+    0.85326,
+    1.0,
+    0.25191
+   ]
+  },
+  "heavy_arc": {
+   "tint": "ff8c39",
+   "triangles": 982,
+   "vertices": 2634,
+   "size": [
+    1.0,
+    0.93691,
+    0.19898
+   ]
+  },
+  "momentum": {
+   "tint": "ffb745",
+   "triangles": 768,
+   "vertices": 1852,
+   "size": [
+    0.91217,
+    1.0,
+    0.2408
+   ]
+  },
+  "heavy_robes": {
+   "tint": "ac68ff",
+   "triangles": 628,
+   "vertices": 1593,
+   "size": [
+    0.94534,
+    1.0,
+    0.22187
+   ]
+  },
+  "spell_siphon": {
+   "tint": "db79ff",
+   "triangles": 548,
+   "vertices": 1242,
+   "size": [
+    0.82125,
+    1.0,
+    0.26532
+   ]
+  },
+  "piercing_hex": {
+   "tint": "ab66ff",
+   "triangles": 556,
+   "vertices": 1328,
+   "size": [
+    1.0,
+    0.92727,
+    0.23894
+   ]
+  },
+  "ember_spread": {
+   "tint": "ff5722",
+   "triangles": 1030,
+   "vertices": 2928,
+   "size": [
+    0.95318,
+    1.0,
+    0.19851
+   ]
+  },
+  "bulwark": {
+   "tint": "56b6ff",
+   "triangles": 828,
+   "vertices": 1868,
+   "size": [
+    0.81649,
+    1.0,
+    0.29843
+   ]
+  },
+  "shield_force": {
+   "tint": "ffae35",
+   "triangles": 886,
+   "vertices": 1892,
+   "size": [
+    1.0,
+    0.92902,
+    0.255
+   ]
+  },
+  "spiral_shot": {
+   "tint": "44ffd0",
+   "triangles": 1306,
+   "vertices": 3628,
+   "size": [
+    1.0,
+    1.0,
+    0.33037
+   ]
+  },
+  "split_fletching": {
+   "tint": "95fa58",
+   "triangles": 504,
+   "vertices": 1096,
+   "size": [
+    0.93478,
+    1.0,
+    0.19804
+   ]
+  },
+  "bouncing_arrows": {
+   "tint": "a3fc69",
+   "triangles": 662,
+   "vertices": 1388,
+   "size": [
+    1.0,
+    0.9384,
+    0.23957
+   ]
+  },
+  "homing_fletching": {
+   "tint": "ff6246",
+   "triangles": 814,
+   "vertices": 1718,
+   "size": [
+    1.0,
+    0.9902,
+    0.20655
+   ]
+  },
+  "ricochet_rounds": {
+   "tint": "55e8ff",
+   "triangles": 762,
+   "vertices": 1674,
+   "size": [
+    1.0,
+    0.88456,
+    0.15991
+   ]
+  },
+  "overcharge": {
+   "tint": "ffbe23",
+   "triangles": 996,
+   "vertices": 2776,
+   "size": [
+    1.0,
+    0.92167,
+    0.20416
+   ]
+  },
+  "chain_cast": {
+   "tint": "52faff",
+   "triangles": 1328,
+   "vertices": 3840,
+   "size": [
+    0.96364,
+    1.0,
+    0.25238
+   ]
+  },
+  "arcane_surge": {
+   "tint": "d162ff",
+   "triangles": 658,
+   "vertices": 1499,
+   "size": [
+    1.0,
+    0.9717,
+    0.27151
+   ]
+  },
+  "shield_wall": {
+   "tint": "3dccff",
+   "triangles": 906,
+   "vertices": 1876,
+   "size": [
+    1.0,
+    0.76398,
+    0.30739
+   ]
+  },
+  "whirlwind_edge": {
+   "tint": "65e5ff",
+   "triangles": 1984,
+   "vertices": 5316,
+   "size": [
+    1.0,
+    0.98619,
+    0.17883
+   ]
+  },
+  "magical_nock": {
+   "tint": "af81ff",
+   "triangles": 1058,
+   "vertices": 2627,
+   "size": [
+    0.95871,
+    1.0,
+    0.24621
+   ]
+  },
+  "bloodstorm": {
+   "tint": "ff1635",
+   "triangles": 1762,
+   "vertices": 4509,
+   "size": [
+    1.0,
+    0.99,
+    0.23886
+   ]
+  },
+  "spellstorm": {
+   "tint": "974fff",
+   "triangles": 862,
+   "vertices": 2072,
+   "size": [
+    0.93357,
+    1.0,
+    0.26007
+   ]
+  },
+  "hunters_focus": {
+   "tint": "84ff61",
+   "triangles": 1430,
+   "vertices": 2834,
+   "size": [
+    1.0,
+    0.96536,
+    0.28217
+   ]
+  },
+  "stamina_on_kill": {
+   "tint": "a7f24d",
+   "triangles": 1256,
+   "vertices": 2662,
+   "size": [
+    0.97593,
+    1.0,
+    0.28131
+   ]
+  },
+  "efficient_attacks": {
+   "tint": "c3f261",
+   "triangles": 734,
+   "vertices": 1946,
+   "size": [
+    1.0,
+    0.97993,
+    0.18842
+   ]
+  },
+  "efficient_abilities": {
+   "tint": "68fac3",
+   "triangles": 772,
+   "vertices": 1898,
+   "size": [
+    1.0,
+    1.0,
+    0.2271
+   ]
+  },
+  "heal_on_kill": {
+   "tint": "ff4559",
+   "triangles": 1846,
+   "vertices": 4121,
+   "size": [
+    0.95969,
+    1.0,
+    0.25252
+   ]
+  },
+  "heal_on_hit": {
+   "tint": "ff6572",
+   "triangles": 818,
+   "vertices": 1928,
+   "size": [
+    0.99996,
+    1.0,
+    0.20111
+   ]
+  },
+  "vitality": {
+   "tint": "ff314a",
+   "triangles": 1592,
+   "vertices": 3310,
+   "size": [
+    1.0,
+    0.88368,
+    0.3153
+   ]
+  },
+  "thick_blood": {
+   "tint": "e72450",
+   "triangles": 1062,
+   "vertices": 2479,
+   "size": [
+    0.91745,
+    1.0,
+    0.18637
+   ]
+  },
+  "fortified_plate": {
+   "tint": "ff566a",
+   "triangles": 1656,
+   "vertices": 3922,
+   "size": [
+    1.0,
+    0.8422,
+    0.25374
+   ]
+  },
+  "field_dressing": {
+   "tint": "fa4046",
+   "triangles": 1636,
+   "vertices": 3775,
+   "size": [
+    1.0,
+    0.96602,
+    0.31093
+   ]
+  },
+  "blood_high": {
+   "tint": "ff3039",
+   "triangles": 1324,
+   "vertices": 3004,
+   "size": [
+    0.93031,
+    1.0,
+    0.20892
+   ]
+  },
+  "regenerator": {
+   "tint": "6dfa9e",
+   "triangles": 1336,
+   "vertices": 3412,
+   "size": [
+    1.0,
+    0.98814,
+    0.21927
+   ]
+  },
+  "hard_target": {
+   "tint": "67c5ff",
+   "triangles": 1150,
+   "vertices": 2332,
+   "size": [
+    1.0,
+    0.88679,
+    0.28604
+   ]
+  },
+  "speed_demon": {
+   "tint": "ff7036",
+   "triangles": 716,
+   "vertices": 1677,
+   "size": [
+    1.0,
+    0.82438,
+    0.19259
+   ]
+  },
+  "crit_sharpshooter": {
+   "tint": "ff572e",
+   "triangles": 706,
+   "vertices": 1696,
+   "size": [
+    1.0,
+    1.0,
+    0.28757
+   ]
+  },
+  "lucky_charm": {
+   "tint": "5feb76",
+   "triangles": 1768,
+   "vertices": 3946,
+   "size": [
+    0.96245,
+    1.0,
+    0.27372
+   ]
+  },
+  "anti_crit": {
+   "tint": "ff3246",
+   "triangles": 722,
+   "vertices": 1772,
+   "size": [
+    1.0,
+    1.0,
+    0.26471
+   ]
+  },
+  "power_punch": {
+   "tint": "ffa534",
+   "triangles": 988,
+   "vertices": 2030,
+   "size": [
+    1.0,
+    1.0,
+    0.26042
+   ]
+  },
+  "collectors_bounty": {
+   "tint": "ffb42a",
+   "triangles": 1246,
+   "vertices": 2648,
+   "size": [
+    1.0,
+    0.98822,
+    0.32991
+   ]
+  },
+  "special_delivery": {
+   "tint": "fb5875",
+   "triangles": 1468,
+   "vertices": 3777,
+   "size": [
+    1.0,
+    0.71832,
+    0.23669
+   ]
+  },
+  "streamer_loot": {
+   "tint": "cf82ff",
+   "triangles": 1048,
+   "vertices": 2439,
+   "size": [
+    1.0,
+    0.80769,
+    0.25452
+   ]
+  },
+  "danger_close": {
+   "tint": "ff4931",
+   "triangles": 1562,
+   "vertices": 3522,
+   "size": [
+    1.0,
+    0.94714,
+    0.20837
+   ]
+  },
+  "eagle_eye": {
+   "tint": "ffc337",
+   "triangles": 852,
+   "vertices": 2025,
+   "size": [
+    1.0,
+    0.82353,
+    0.30103
+   ]
+  },
+  "mark_expert": {
+   "tint": "cf76ff",
+   "triangles": 732,
+   "vertices": 1672,
+   "size": [
+    0.97126,
+    1.0,
+    0.27808
+   ]
+  },
+  "lingering_pain": {
+   "tint": "f43f75",
+   "triangles": 880,
+   "vertices": 1976,
+   "size": [
+    1.0,
+    0.92,
+    0.20196
+   ]
+  },
+  "cold_steel": {
+   "tint": "fff0a6",
+   "triangles": 722,
+   "vertices": 1798,
+   "size": [
+    0.92502,
+    1.0,
+    0.22995
+   ]
+  },
+  "fire_mastery": {
+   "tint": "ff5c1c",
+   "triangles": 672,
+   "vertices": 1752,
+   "size": [
+    0.93173,
+    1.0,
+    0.29611
+   ]
+  },
+  "ice_mastery": {
+   "tint": "58dafa",
+   "triangles": 808,
+   "vertices": 1788,
+   "size": [
+    0.86603,
+    1.0,
+    0.23827
+   ]
+  },
+  "nature_mastery": {
+   "tint": "73ee52",
+   "triangles": 880,
+   "vertices": 2209,
+   "size": [
+    0.93111,
+    1.0,
+    0.21864
+   ]
+  },
+  "flashover": {
+   "tint": "ff511b",
+   "triangles": 1556,
+   "vertices": 3545,
+   "size": [
+    1.0,
+    0.90817,
+    0.24494
+   ]
+  },
+  "cold_snap": {
+   "tint": "6ddaff",
+   "triangles": 1278,
+   "vertices": 2628,
+   "size": [
+    1.0,
+    0.96873,
+    0.22932
+   ]
+  },
+  "rootburst": {
+   "tint": "94ea41",
+   "triangles": 1824,
+   "vertices": 4125,
+   "size": [
+    1.0,
+    0.90819,
+    0.20306
+   ]
+  },
+  "featherstep": {
+   "tint": "91edff",
+   "triangles": 1234,
+   "vertices": 3335,
+   "size": [
+    0.92633,
+    1.0,
+    0.17922
+   ]
+  },
+  "lightfoot": {
+   "tint": "80facc",
+   "triangles": 1022,
+   "vertices": 2220,
+   "size": [
+    0.94169,
+    1.0,
+    0.15278
+   ]
+  },
+  "spring_step": {
+   "tint": "9cf562",
+   "triangles": 1634,
+   "vertices": 4344,
+   "size": [
+    0.96875,
+    1.0,
+    0.24148
+   ]
+  },
+  "quick_heel": {
+   "tint": "ff8325",
+   "triangles": 1090,
+   "vertices": 2654,
+   "size": [
+    1.0,
+    0.80118,
+    0.20089
+   ]
+  },
+  "skirmish_legs": {
+   "tint": "3ae1cc",
+   "triangles": 740,
+   "vertices": 1646,
+   "size": [
+    1.0,
+    0.8807,
+    0.31281
+   ]
+  },
+  "health_is_power": {
+   "tint": "fa3553",
+   "triangles": 700,
+   "vertices": 1680,
+   "size": [
+    0.99024,
+    1.0,
+    0.34472
+   ]
+  },
+  "money_is_power": {
+   "tint": "ff9829",
+   "triangles": 872,
+   "vertices": 2186,
+   "size": [
+    0.94862,
+    1.0,
+    0.34128
+   ]
+  },
+  "checklist": {
+   "tint": "ed4d42",
+   "triangles": 1186,
+   "vertices": 2546,
+   "size": [
+    0.99999,
+    1.0,
+    0.2369
+   ]
+  },
+  "gemstone": {
+   "tint": "37deff",
+   "triangles": 650,
+   "vertices": 1647,
+   "size": [
+    0.97968,
+    1.0,
+    0.23875
+   ]
+  },
+  "collector": {
+   "tint": "b876ff",
+   "triangles": 680,
+   "vertices": 1528,
+   "size": [
+    1.0,
+    0.72697,
+    0.25405
+   ]
+  },
+  "damage_aura": {
+   "tint": "eb446e",
+   "triangles": 1044,
+   "vertices": 2229,
+   "size": [
+    1.0,
+    1.0,
+    0.23481
+   ]
+  },
+  "shockwave": {
+   "tint": "fc3662",
+   "triangles": 1064,
+   "vertices": 2660,
+   "size": [
+    1.0,
+    0.82631,
+    0.15741
+   ]
+  },
+  "exploding_enemies": {
+   "tint": "ff5229",
+   "triangles": 984,
+   "vertices": 2092,
+   "size": [
+    0.9834,
+    1.0,
+    0.2622
+   ]
+  },
+  "big_chests": {
+   "tint": "68f7c0",
+   "triangles": 1130,
+   "vertices": 2232,
+   "size": [
+    1.0,
+    0.90986,
+    0.34479
+   ]
+  },
+  "crit_blast": {
+   "tint": "ff6728",
+   "triangles": 1226,
+   "vertices": 2676,
+   "size": [
+    1.0,
+    1.0,
+    0.2843
+   ]
+  },
+  "mega_crit": {
+   "tint": "ff294f",
+   "triangles": 1158,
+   "vertices": 2500,
+   "size": [
+    1.0,
+    0.96308,
+    0.19745
+   ]
+  },
+  "bonus_chest": {
+   "tint": "f0a037",
+   "triangles": 802,
+   "vertices": 1758,
+   "size": [
+    1.0,
+    0.86584,
+    0.29767
+   ]
+  },
+  "rolling_start": {
+   "tint": "ff591d",
+   "triangles": 1420,
+   "vertices": 3283,
+   "size": [
+    1.0,
+    0.736,
+    0.20417
+   ]
+  },
+  "hunter_pace": {
+   "tint": "85e96a",
+   "triangles": 816,
+   "vertices": 1979,
+   "size": [
+    1.0,
+    0.92858,
+    0.18924
+   ]
+  },
+  "low_slide": {
+   "tint": "6decbe",
+   "triangles": 704,
+   "vertices": 1713,
+   "size": [
+    1.0,
+    0.72853,
+    0.24649
+   ]
+  },
+  "slipstream": {
+   "tint": "58d8ff",
+   "triangles": 744,
+   "vertices": 2028,
+   "size": [
+    1.0,
+    0.9307,
+    0.19095
+   ]
+  },
+  "rare_treasure": {
+   "tint": "db76ff",
+   "triangles": 988,
+   "vertices": 2018,
+   "size": [
+    0.9946,
+    1.0,
+    0.23384
+   ]
+  },
+  "level_up": {
+   "tint": "9efa58",
+   "triangles": 598,
+   "vertices": 1436,
+   "size": [
+    0.88449,
+    1.0,
+    0.28753
+   ]
+  },
+  "bonus_chests": {
+   "tint": "fc9732",
+   "triangles": 2062,
+   "vertices": 4035,
+   "size": [
+    0.91605,
+    1.0,
+    0.35766
+   ]
+  },
+  "care_package": {
+   "tint": "5cdaff",
+   "triangles": 824,
+   "vertices": 1700,
+   "size": [
+    0.96833,
+    1.0,
+    0.25469
+   ]
+  },
+  "faulty_chests": {
+   "tint": "ff5330",
+   "triangles": 1078,
+   "vertices": 2392,
+   "size": [
+    1.0,
+    0.88517,
+    0.2881
+   ]
+  },
+  "conducting_bodies": {
+   "tint": "4fb4ff",
+   "triangles": 1514,
+   "vertices": 3460,
+   "size": [
+    1.0,
+    0.95467,
+    0.18402
+   ]
+  },
+  "long_roll": {
+   "tint": "5ff6ce",
+   "triangles": 692,
+   "vertices": 1726,
+   "size": [
+    1.0,
+    0.87303,
+    0.15463
+   ]
+  },
+  "thoroughbred": {
+   "tint": "ff7937",
+   "triangles": 1052,
+   "vertices": 2582,
+   "size": [
+    1.0,
+    0.96045,
+    0.24125
+   ]
+  },
+  "ground_skimmer": {
+   "tint": "45d7ff",
+   "triangles": 818,
+   "vertices": 2253,
+   "size": [
+    1.0,
+    0.7899,
+    0.22496
+   ]
+  },
+  "glass_cannon": {
+   "tint": "73edff",
+   "triangles": 1012,
+   "vertices": 2064,
+   "size": [
+    1.0,
+    0.9844,
+    0.32759
+   ]
+  },
+  "rising_star": {
+   "tint": "ff7143",
+   "triangles": 670,
+   "vertices": 1391,
+   "size": [
+    0.94007,
+    1.0,
+    0.30538
+   ]
+  },
+  "juggernaut": {
+   "tint": "ff3549",
+   "triangles": 962,
+   "vertices": 2022,
+   "size": [
+    1.0,
+    0.91923,
+    0.27596
+   ]
+  },
+  "up_the_ante": {
+   "tint": "ff3e46",
+   "triangles": 830,
+   "vertices": 2036,
+   "size": [
+    1.0,
+    0.93972,
+    0.1985
+   ]
+  },
+  "double_trouble": {
+   "tint": "f33e58",
+   "triangles": 928,
+   "vertices": 2119,
+   "size": [
+    1.0,
+    0.90184,
+    0.33027
+   ]
+  },
+  "bribe": {
+   "tint": "ff5062",
+   "triangles": 780,
+   "vertices": 1684,
+   "size": [
+    1.0,
+    0.87478,
+    0.29406
+   ]
+  },
+  "damage_seeker": {
+   "tint": "ef2046",
+   "triangles": 1502,
+   "vertices": 3232,
+   "size": [
+    1.0,
+    0.77674,
+    0.27221
+   ]
+  },
+  "brute_force": {
+   "tint": "fd5329",
+   "triangles": 720,
+   "vertices": 1498,
+   "size": [
+    1.0,
+    0.85045,
+    0.31587
+   ]
+  },
+  "slippery_slope": {
+   "tint": "45d7ff",
+   "triangles": 712,
+   "vertices": 1480,
+   "size": [
+    1.0,
+    0.85249,
+    0.15612
+   ]
+  },
+  "hoarder": {
+   "tint": "72e852",
+   "triangles": 934,
+   "vertices": 2090,
+   "size": [
+    0.87503,
+    1.0,
+    0.33303
+   ]
+  },
+  "bloodthirst": {
+   "tint": "f01537",
+   "triangles": 776,
+   "vertices": 1876,
+   "size": [
+    1.0,
+    0.82667,
+    0.24634
+   ]
+  },
+  "cursed_arsenal": {
+   "tint": "b748ff",
+   "triangles": 966,
+   "vertices": 2246,
+   "size": [
+    1.0,
+    0.97333,
+    0.34892
+   ]
+  },
+  "coral_amulet": {
+   "tint": "ff7864",
+   "triangles": 1298,
+   "vertices": 3195,
+   "size": [
+    0.95295,
+    1.0,
+    0.25273
+   ]
+  },
+  "adrenaline_amulet": {
+   "tint": "ff3152",
+   "triangles": 1152,
+   "vertices": 2772,
+   "size": [
+    0.81324,
+    1.0,
+    0.26997
+   ]
+  },
+  "ring_of_defense": {
+   "tint": "599cff",
+   "triangles": 788,
+   "vertices": 1780,
+   "size": [
+    0.91673,
+    1.0,
+    0.36254
+   ]
+  },
+  "turbo_ring": {
+   "tint": "54f3da",
+   "triangles": 1336,
+   "vertices": 3181,
+   "size": [
+    1.0,
+    0.99739,
+    0.21616
+   ]
+  },
+  "ring_of_fury": {
+   "tint": "ff4431",
+   "triangles": 1224,
+   "vertices": 2955,
+   "size": [
+    0.97227,
+    1.0,
+    0.26791
+   ]
+  },
+  "ring_of_precision": {
+   "tint": "e061ff",
+   "triangles": 1188,
+   "vertices": 2348,
+   "size": [
+    1.0,
+    1.0,
+    0.22
+   ]
+  },
+  "fire_ring": {
+   "tint": "ff691f",
+   "triangles": 1018,
+   "vertices": 2555,
+   "size": [
+    0.76142,
+    1.0,
+    0.25585
+   ]
+  },
+  "ring_of_value": {
+   "tint": "ffcf49",
+   "triangles": 1120,
+   "vertices": 2528,
+   "size": [
+    1.0,
+    0.94795,
+    0.28743
+   ]
+  },
+  "ring_of_protection": {
+   "tint": "89ddff",
+   "triangles": 852,
+   "vertices": 1744,
+   "size": [
+    1.0,
+    1.0,
+    0.29952
+   ]
+  },
+  "ring_of_swiftness": {
+   "tint": "45edff",
+   "triangles": 1054,
+   "vertices": 2666,
+   "size": [
+    0.87402,
+    1.0,
+    0.27904
+   ]
+  },
+  "ring_of_luck": {
+   "tint": "55e985",
+   "triangles": 1208,
+   "vertices": 2558,
+   "size": [
+    0.82925,
+    1.0,
+    0.24437
+   ]
+  },
+  "ring_of_tankiness": {
+   "tint": "ff5b6a",
+   "triangles": 1082,
+   "vertices": 2338,
+   "size": [
+    0.89595,
+    1.0,
+    0.28109
+   ]
+  },
+  "double_jump": {
+   "tint": "76ddff",
+   "triangles": 702,
+   "vertices": 1811,
+   "size": [
+    0.94751,
+    1.0,
+    0.19912
+   ]
+  },
+  "damage_slide": {
+   "tint": "ff8c39",
+   "triangles": 770,
+   "vertices": 1841,
+   "size": [
+    1.0,
+    0.66318,
+    0.1988
+   ]
+  },
+  "lucky_single": {
+   "tint": "79efae",
+   "triangles": 712,
+   "vertices": 1612,
+   "size": [
+    0.88004,
+    1.0,
+    0.2859
+   ]
+  },
+  "lucky_pair": {
+   "tint": "42ebca",
+   "triangles": 744,
+   "vertices": 1802,
+   "size": [
+    0.9447,
+    1.0,
+    0.22876
+   ]
+  },
+  "lucky_triple": {
+   "tint": "5baaff",
+   "triangles": 1296,
+   "vertices": 3095,
+   "size": [
+    1.0,
+    0.8772,
+    0.24226
+   ]
+  },
+  "salvagers_luck": {
+   "tint": "4ce5b8",
+   "triangles": 806,
+   "vertices": 2032,
+   "size": [
+    0.9006,
+    1.0,
+    0.23491
+   ]
+  },
+  "hunters_luck": {
+   "tint": "ff924c",
+   "triangles": 996,
+   "vertices": 2436,
+   "size": [
+    1.0,
+    0.93689,
+    0.25672
+   ]
+  },
+  "rich_ground": {
+   "tint": "7cf479",
+   "triangles": 826,
+   "vertices": 1970,
+   "size": [
+    1.0,
+    0.96,
+    0.32725
+   ]
+  },
+  "red_ledger": {
+   "tint": "eb2541",
+   "triangles": 750,
+   "vertices": 1760,
+   "size": [
+    0.8763,
+    1.0,
+    0.34675
+   ]
+  },
+  "lead_lining": {
+   "tint": "ff5365",
+   "triangles": 1060,
+   "vertices": 2382,
+   "size": [
+    1.0,
+    0.95317,
+    0.31708
+   ]
+  },
+  "banquet_bell": {
+   "tint": "ff7469",
+   "triangles": 1116,
+   "vertices": 2383,
+   "size": [
+    1.0,
+    0.9841,
+    0.35341
+   ]
+  },
+  "riot_oath": {
+   "tint": "ff482a",
+   "triangles": 768,
+   "vertices": 1680,
+   "size": [
+    1.0,
+    0.87287,
+    0.23098
+   ]
+  },
+  "slow_hammer": {
+   "tint": "ffba48",
+   "triangles": 668,
+   "vertices": 1292,
+   "size": [
+    0.87101,
+    1.0,
+    0.28167
+   ]
+  },
+  "glass_springs": {
+   "tint": "63deff",
+   "triangles": 1888,
+   "vertices": 5332,
+   "size": [
+    0.99248,
+    1.0,
+    0.32042
+   ]
+  },
+  "misers_tithe": {
+   "tint": "ff5733",
+   "triangles": 1058,
+   "vertices": 2250,
+   "size": [
+    0.94155,
+    1.0,
+    0.34602
+   ]
+  },
+  "hollow_crown": {
+   "tint": "d256ff",
+   "triangles": 850,
+   "vertices": 2168,
+   "size": [
+    1.0,
+    0.9902,
+    0.3282
+   ]
+  },
+  "copper_lungs": {
+   "tint": "ff824c",
+   "triangles": 748,
+   "vertices": 1663,
+   "size": [
+    0.92308,
+    1.0,
+    0.29231
+   ]
+  },
+  "black_contract": {
+   "tint": "cc304f",
+   "triangles": 1088,
+   "vertices": 2382,
+   "size": [
+    1.0,
+    0.93626,
+    0.27686
+   ]
+  }
+ }
+}

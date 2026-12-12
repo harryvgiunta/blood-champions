@@ -223,7 +223,8 @@ func _stare() -> void:
 	_ticks(mob, 38)
 	check(hero.afflictions.petrify_left == 0.0, "stare waits for its visible release")
 	_ticks(mob, 6)
-	check(is_equal_approx(hero.afflictions.petrify_left, 1.0), "stare clamps its minimum to one second")
+	check(is_equal_approx(hero.afflictions.petrify_left, 0.5) and is_equal_approx(hero.combat.stagger_time, 0.5),
+		"a short stare sets the same half-second limit on petrification and movement lock")
 	check(away.afflictions.petrify_left == 0.0 and behind.afflictions.petrify_left == 0.0
 		and covered.afflictions.petrify_left == 0.0, "looking away, behind the cone and cover each defeat stare")
 	_reset(mob, Vector3(0, 0.02, -6))

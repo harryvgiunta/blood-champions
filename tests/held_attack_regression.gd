@@ -290,9 +290,29 @@ func ranged(item: String) -> void:
 	check(is_equal_approx(draw, expected[item][0]) and is_equal_approx(cycle, expected[item][1]),
 		item + ": outside-run draw, release and recovery use the balanced cadence")
 	button(true)
+	var fetched := false
+	var redrawn := false
+	var rig = actor.rig
 	for _tick in ceili((draw + cycle + 0.25) * HZ):
 		await frames(1)
 		if shots.size() >= 2: break
+		if shots.is_empty() or rig.is_crossbow(): continue
+		var bow = rig.active_bow
+		var shoulder: Vector3 = rig.get_joint_positions().left_shoulder
+		check(bow.get_grip_position().y > shoulder.y-0.14*rig.body_scale(), item + ": bow dropped between shots")
+		check(bow.get_arrow_direction().dot(Vector3.FORWARD) > 0.93,item + ": lost aim between shots")
+		var shaft := rig._quiver.get_node_or_null("QuiverArrow") as Node3D
+		if shaft != null and shaft.is_visible_in_tree():
+			check(not bow.nocked_arrow.visible,item + ": duplicate arrow during retrieval")
+			var hand: Vector3 = rig.string_hand.global_position
+			var mouth: Vector3 = rig._quiver.to_global(Vector3(0,0.31,0))
+			if hand.distance_to(mouth) < 0.095*rig.body_scale(): fetched = true
+		if rig.phase == "DRAWING" and not redrawn:
+			redrawn = true
+			check(bow.nocked_arrow.is_visible_in_tree() and rig.string_hand.global_position.distance_to(
+				bow.get_nock_position()) < 0.025*rig.body_scale(),item + ": next draw starts on the string")
+	if not rig.is_crossbow():
+		check(fetched and redrawn,item + ": held cycle reaches the quiver and draws again")
 	check(shots.size() == 2, item + ": one hold releases two arrows")
 	for shot in shots: check(is_equal_approx(shot.charge, 1.0), item + ": automatic shot is exactly full charge")
 	if shots.size() == 2:

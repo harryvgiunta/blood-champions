@@ -159,7 +159,9 @@ func _open(mob: Node3D, victim: Node3D, id: String, multiplier: float) -> Rite:
 	dir = dir.normalized() if dir.length_squared() > 0.0001 else -mob.global_basis.z
 	var cast := _stand(_serial, id, mob, at, victim.global_position, dir,
 		(director.run_seed ^ (_serial * 9923) ^ id.hash()) & 0x7fffffff, false)
-	cast.power = multiplier
+	# Registration precedes the trial. Snapshot only its additional damage
+	# here; the spell's own multiplier already accounts for rank and depth.
+	cast.power = multiplier * float(mob.get_meta(&"trial_damage", 1.0))
 	cast.quarry = victim
 	if mob.has_method("aim_elite_rite"): mob.aim_elite_rite(cast.target, cast.windup)
 	if mob.has_method("hold_elite_rite"): mob.hold_elite_rite(true)

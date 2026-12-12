@@ -1,6 +1,6 @@
 class_name RogueliteCardArt
 extends RefCounted
-## The reward card's rendered art: rarity frames, family sigils and the plate a
+## The reward card's rendered art: rarity frames and the plate a
 ## world prop hangs its name on.
 ##
 ## `assets/ui/cards/cards.json` is the manifest `tools/build_reward_cards.py`
@@ -14,12 +14,10 @@ extends RefCounted
 const DIR := "res://assets/ui/cards/"
 const MANIFEST := DIR + "cards.json"
 const FALLBACK_RARITY := "neutral"
-const FALLBACK_FAMILY := "perk"
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const PAINT_BASE := {"uncommon": "common", "rare": "epic"}
 
 static var _frames: Dictionary = {}
-static var _sigils: Dictionary = {}
 static var _plaques: Dictionary = {}
 static var _textures: Dictionary = {} # filename -> loaded texture
 static var _margin := 48
@@ -43,7 +41,6 @@ static func _load() -> void:
 	var data: Dictionary = parsed
 	_margin = int(data.get("frame_margin", _margin))
 	_frames = data.get("frames", {})
-	_sigils = data.get("sigils", {})
 	_plaques = data.get("plaques", {})
 
 
@@ -75,13 +72,6 @@ static func frame(rarity: String, lit: bool) -> Texture2D:
 static func margin() -> int:
 	_load()
 	return _margin
-
-
-## A family's emblem, drawn on the card's field beside its name.
-static func sigil(family: String) -> Texture2D:
-	_load()
-	var texture := _texture(_sigils.get(family, {}))
-	return texture if texture != null else _texture(_sigils.get(FALLBACK_FAMILY, {}))
 
 
 ## The plate a prop's name stands on, as a world billboard.

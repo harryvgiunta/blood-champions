@@ -61,8 +61,16 @@ func _check_art() -> void:
 	var missing := PackedStringArray()
 	for id: String in State.ITEMS:
 		if Art.item_icon(id) == null: missing.append(id)
+	var used := {}
 	for row in Mods.all():
-		if Mods.ready_of(row.id) and Art.mod_icon(row.id) == null: missing.append(row.id)
+		var icon := Art.mod_icon(row.id) as AtlasTexture
+		if icon == null:
+			missing.append(row.id)
+			continue
+		check(Rect2(Vector2.ZERO, icon.atlas.get_size()).encloses(icon.region) and icon.region.has_area(),
+			"portrait lies inside the sheet: " + row.id)
+		check(not used.has(icon.region), "inventory rewards have distinct portraits: " + row.id)
+		used[icon.region] = true
 	check(missing.is_empty(), "every collectible has an icon: " + ", ".join(missing))
 
 func _layout() -> void:

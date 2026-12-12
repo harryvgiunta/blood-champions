@@ -46,6 +46,11 @@ const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const Elements = preload("res://scripts/elements.gd")
 const OILS := {"poison_chance": Elements.NATURE, "burn_chance": Elements.FIRE, "cold_chance": Elements.ICE}
+const KILL_BURSTS := {
+	Elements.FIRE: {"mod": "flashover", "power": "fire_burst_fraction"},
+	Elements.ICE: {"mod": "cold_snap", "power": "ice_burst_damage"},
+	Elements.NATURE: {"mod": "rootburst", "power": "nature_burst_damage"},
+}
 const ECHO_CHANCES := ["echo_one_chance", "echo_two_chance", "echo_three_chance"]
 const LUCKY_MODS := ["lucky_single", "lucky_pair", "lucky_triple"]
 
@@ -99,7 +104,7 @@ const MAX_KEYS := {
 	"shock_radius": true, "explode_radius": true, "regen_window": true,
 	"throw_void_radius": true, "throw_spin_radius": true,
 	"death_mark_radius": true, "pierce_growth": true,
-	"wave_chance": true, "melee_delay": true,
+	"wave_chance": true, "element_burst_chance": true, "melee_delay": true,
 }
 
 ## How much of a max-HP multiplier the greed mods may take away. A stack of
@@ -617,31 +622,32 @@ func note_miss() -> void:
 ## plan: how many projectiles, how far off-axis, how big, how fast, and what each
 ## one carries.
 func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3,
-		arrow_power: float = 0.0) -> Dictionary:
+		arrow_power: float = 0.0, damage_only := false) -> Dictionary:
 	_shot_times.append(clock)
 	while _shot_times.size() > maxi(1, int(round(stat("windup_cap")))):
 		_shot_times.pop_front()
 	var rolled := roll_crit()
 	var crit := bool(rolled.crit)
 	var plan := {
-		"shots": 1 + int(round(stat("split_shots"))),
-		"scatter": false,
-		"spread": float(profile.get("spread", 0.0)) + stat("spread_add"),
-		"size": maxf(0.1, 1.0 + stat("shot_size")),
-		"speed": maxf(0.2, 1.0 + stat("projectile_speed_mult")),
-		"drop": maxf(0.0, 1.0 + stat("drop_mult")),
 		"damage_scale": maxf(0.0, 1.0 + stat("damage_mult") + arrow_power)
 			* windup_multiplier() * streak_multiplier() * stat("compact_damage_factor"),
 		"damage_add": stat("flat_damage"),
 		"crit": crit,
 		"crit_mult": float(rolled.mult),
-		"pierce": int(profile.get("pierce", 0)) + int(round(stat("pierce"))),
-		"ricochet": int(profile.get("ricochet", 0)) + int(round(stat("ricochet"))),
-		"homing": float(profile.get("homing", 0.0)) + stat("homing") * 18.0,
-		"knockback": float(profile.get("knockback", 1.0)) * knockback_multiplier(),
-		"gore": float(profile.get("gore", 1.0)),
-		"proc": float(profile.get("proc", 1.0)) * proc_multiplier(),
 	}
+	if damage_only: return plan
+	plan["shots"] = 1 + int(round(stat("split_shots")))
+	plan["scatter"] = false
+	plan["spread"] = float(profile.get("spread", 0.0)) + stat("spread_add")
+	plan["size"] = maxf(0.1, 1.0 + stat("shot_size"))
+	plan["speed"] = maxf(0.2, 1.0 + stat("projectile_speed_mult"))
+	plan["drop"] = maxf(0.0, 1.0 + stat("drop_mult"))
+	plan["pierce"] = int(profile.get("pierce", 0)) + int(round(stat("pierce")))
+	plan["ricochet"] = int(profile.get("ricochet", 0)) + int(round(stat("ricochet")))
+	plan["homing"] = float(profile.get("homing", 0.0)) + stat("homing") * 18.0
+	plan["knockback"] = float(profile.get("knockback", 1.0)) * knockback_multiplier()
+	plan["gore"] = float(profile.get("gore", 1.0))
+	plan["proc"] = float(profile.get("proc", 1.0)) * proc_multiplier()
 	# Scatter adds its own pair without diluting the original shot or split fan.
 	if chance_roll("scatter_chance", crit):
 		plan["scatter"] = true
@@ -653,9 +659,17 @@ func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3,
 
 ## A committed cut. Answers the melee-swing effects (the crescent) and the crit
 ## the blow carries, and lets the caller scale the swing's damage.
-func on_melee_swing(profile: Dictionary, forward: Vector3) -> Dictionary:
+func on_melee_swing(profile: Dictionary, forward: Vector3, damage_only := false) -> Dictionary:
 	var rolled := roll_crit()
 	var crit := bool(rolled.crit)
+	var share := stat("melee_delay_share")
+	var plan := {
+		"crit": crit, "crit_mult": float(rolled.mult),
+		"damage_scale": melee_damage_multiplier() * maxf(0.0, 1.0 - share) * float(rolled.mult),
+	}
+	if damage_only:
+		plan["wound_share"] = share
+		return plan
 	var requests: Array = []
 	if clock < _crescent_until and stat("wave_damage") > 0.0:
 		requests.append({
@@ -665,18 +679,19 @@ func on_melee_swing(profile: Dictionary, forward: Vector3) -> Dictionary:
 			"crit": crit, "crit_mult": float(rolled.mult),
 			"proc": float(profile.get("proc", 1.0)) * proc_multiplier(),
 		})
-	return {
-		"crit": crit,
-		"crit_mult": float(rolled.mult),
-		# A crit is a bigger blow, exactly as it is for a shot: the controller
-		# scales the cut here and carries the flag on to the proc roll. The slice
-		# Slow Cut deferred is taken out of the contact and paid in `on_hit`.
-		"damage_scale": melee_damage_multiplier()
-			* maxf(0.0, 1.0 - stat("melee_delay_share")) * float(rolled.mult),
-		"knockback": knockback_multiplier(),
-		"reach": stat("melee_reach"),
-		"requests": requests,
-	}
+	plan["knockback"] = knockback_multiplier()
+	plan["reach"] = stat("melee_reach")
+	plan["requests"] = requests
+	return plan
+
+
+## An oil or proc inherits its paid hit. Only the portion converted from a
+## different element still needs this element's bonus, including on Ember Edge.
+func _converted_damage(ctx: Dictionary, element: String) -> float:
+	var fire := float(ctx.get("fire_share", 0.0))
+	var native := fire if element == Elements.FIRE else 0.0
+	if ctx.get("element") == element: native += 1.0 - fire
+	return float(ctx.get("damage", 0.0)) * (1.0 + (1.0 - native) * stat(element + "_damage_mult"))
 
 
 ## A landed blow. `ctx`:
@@ -716,12 +731,12 @@ func on_hit(ctx: Dictionary) -> Array:
 	if stat("chain_chance") > 0.0 and chance_roll("chain_chance", crit):
 		out.append({"kind": "chain", "target": target, "position": position,
 			"mod": "chain_lightning",
-			"damage": damage * 0.4, "proc": proc * 0.4,
+			"damage": _converted_damage(ctx, Elements.ICE) * 0.4, "proc": proc * 0.4,
 			"targets": 3 + stacks_of("chain_lightning")})
 	if stat("bomb_chance") > 0.0 and chance_roll("bomb_chance", crit):
 		out.append({"kind": "bomb", "target": target, "position": position,
 			"mod": "sticky_charge",
-			"damage": damage * 1.2, "proc": proc * 0.5, "radius": 3.0,
+			"damage": _converted_damage(ctx, Elements.FIRE) * 1.2, "proc": proc * 0.5, "radius": 3.0,
 			"delay": 1.2})
 	if stat("mace_chance") > 0.0 and chance_roll("mace_chance", crit):
 		out.append({"kind": "blast", "target": target, "position": position,
@@ -746,7 +761,7 @@ func on_hit(ctx: Dictionary) -> Array:
 			"radius": stat("crit_burst_radius"), "proc": 0.0})
 	if stat("shot_aura_damage") > 0.0 and not melee:
 		out.append({"kind": "zone", "position": position, "mod": "aura_shot",
-			"damage": damage * stat("shot_aura_damage"),
+			"damage": _converted_damage(ctx, Elements.NATURE) * stat("shot_aura_damage"),
 			"radius": stat("shot_aura_radius"),
 			"duration": stat("shot_aura_duration"), "target": target})
 	if damage > 0.0 and stat("gold_on_hit") > 0.0:
@@ -762,10 +777,10 @@ func on_hit(ctx: Dictionary) -> Array:
 	if melee and stat("melee_lifesteal") > 0.0:
 		out.append({"kind": "heal", "amount": damage * stat("melee_lifesteal"),
 			"mod": "bloodthirst", "source": "melee"})
-	if melee and stat("melee_delay_share") > 0.0:
-		# Slow Cut's share: the contact paid the rest, and this is paid over the
-		# row's own delayed clock.
-		var share := stat("melee_delay_share")
+	# A thrown melee weapon carries Slow Cut's unpaid share without turning
+	# the projectile into a melee contact for other trigger rolls.
+	var share := stat("melee_delay_share") if melee else float(ctx.get("wound_share", 0.0))
+	if share > 0.0:
 		out.append({"kind": "wound", "target": target,
 			"mod": "time_claws",
 			"damage": damage * share / maxf(0.05, 1.0 - share),
@@ -785,7 +800,9 @@ func on_hit(ctx: Dictionary) -> Array:
 	if damage > 0.0 and target.get("alive") == true:
 		for key: String in OILS:
 			if chance_roll(key):
-				out.append({"kind": "affliction", "target": target, "element": OILS[key], "damage": damage})
+				var element: String = OILS[key]
+				out.append({"kind": "affliction", "target": target, "element": element,
+					"damage": damage if element == Elements.ICE else _converted_damage(ctx, element)})
 		var blade := melee and stacks_of("bleed_claws") > 0
 		var bow: bool = event == Traits.Hit.PROJECTILE and stacks_of("bleed_shot") > 0 \
 			and ctx.has("profile") and ctx.profile.get("item_kind") == "bow"
@@ -827,15 +844,28 @@ func on_kill(ctx: Dictionary) -> Array:
 		out.append({"kind": "nova", "target": ctx.get("target"), "position": position,
 			"mod": "arrow_nova",
 			"damage": damage * 0.55, "proc": proc * 0.4, "count": 8})
+	var target = ctx.get("target")
 	if stat("explode_on_kill") > 0.0:
 		var pool := 0.0
-		var target = ctx.get("target")
 		if target != null and is_instance_valid(target):
 			pool = float(target.get("max_health")) if target.get("max_health") != null else 0.0
 		out.append({"kind": "blast", "target": target, "position": position,
 			"mod": "exploding_enemies",
 			"damage": pool * stat("explode_on_kill"),
 			"radius": stat("explode_radius"), "proc": 0.0})
+	# One independent roll per owned effect and active status, not per dose.
+	# The finisher can be physical, a teammate's mark can qualify, and a
+	# lethal tick still carries its mark until this receipt returns.
+	if stat("element_burst_chance") > 0.0 and is_instance_valid(target):
+		var marks := int(target.get_meta(Elements.MARKS, 0))
+		for element: String in KILL_BURSTS:
+			if Elements.count(marks, element) == 0: continue
+			var burst: Dictionary = KILL_BURSTS[element]
+			var base := stat(burst.power)
+			if base <= 0.0 or not chance_roll("element_burst_chance"): continue
+			if element == Elements.FIRE: base *= float(target.max_health)
+			out.append({"kind": "element_burst", "mod": burst.mod, "element": element,
+				"target": target, "damage": base, "radius": 3.0})
 	if stat("drop_chance") > 0.0 and chance_roll("drop_chance"):
 		out.append({"kind": "drop_card", "position": position,
 			"mod": "rare_treasure"})

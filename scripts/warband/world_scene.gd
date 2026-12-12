@@ -19,7 +19,7 @@ const Perf = preload("res://scripts/perf_probe.gd")
 ## The arena loop: the director that runs a wave campaign and the plate it reads.
 const RogueliteDirectorScript = preload("res://scripts/roguelite/run_director.gd")
 const RogueliteHudScript = preload("res://scripts/roguelite/roguelite_hud.gd")
-## The host's debug console (`F9`): the arena's switches, the three catalogues and
+## The host's debug console (`F9`): the arena's switches, the catalogues and
 ## the way between floors. Built with the plate so the world can answer a press
 ## before the first run.
 const AdminConsoleScript = preload("res://scripts/roguelite/admin_console.gd")
@@ -48,7 +48,6 @@ const State = preload("res://scripts/player_state.gd")
 const ArrowScript = preload("res://scripts/arrow.gd")
 const ThrownScript = preload("res://scripts/thrown_weapon.gd")
 const CombatScript = preload("res://scripts/combat.gd")
-const ArcherScript = preload("res://scripts/archer.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const TerrainScript = preload("res://scripts/warband/terrain.gd")
 const GroundShade = preload("res://scripts/world/ground_shade.gd")
@@ -818,8 +817,7 @@ func _on_body_shot(origin: Vector3, direction: Vector3, speed: float, charge: fl
 	if not spend_arrow():
 		return
 	var rig = actor.rig
-	var damage := float(CombatScript.damage_for(int(rig.bow_index), charge,
-		rig.ranged_scale(), rig.flat_bonus("flat_ranged"))) * float(rig.last_arrow_damage_scale)
+	var damage := CombatScript.bow_damage(rig, charge) * float(rig.last_arrow_damage_scale)
 	var arrow := ArrowScript.new()
 	arrow.source_id = int(actor.slot)
 	arrow.shooter = actor
@@ -843,7 +841,7 @@ func _claim_thrown_piece(target, shooter: Node3D, peer: int, player_id: int, cla
 	return bool(warband.take_player_drop(player_id, "worn", "main", claim.item).ok)
 
 
-## A blade let go of mid-swing. Same authority, same layers.
+## T releases the main weapon, never its ammunition or a spell.
 func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: float,
 		weapon: String, weapon_index: int, actor) -> void:
 	if not _projectile_authority(actor):
@@ -852,23 +850,13 @@ func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: 
 			and roguelite.throw_weapon(actor, origin, direction, speed, charge,
 				weapon, weapon_index):
 		return
-	var rig = actor.rig
-	var damage := float(CombatScript.throw_damage(weapon, weapon_index, charge,
-		rig.throw_scale()))
+	var damage := CombatScript.throw_damage(actor.rig)
 	var thrown := ThrownScript.new()
-	thrown.weapon = weapon
-	thrown.weapon_index = weapon_index
-	thrown.source_id = int(actor.slot)
-	thrown.shooter = actor
+	thrown.equip(actor, weapon, weapon_index)
 	thrown.hit_mask = THROWN_HIT_MASK
 	thrown.authoritative_damage = true
 	thrown.on_hit = abilities.projectile_hook(actor)
 	_arm_projectile(thrown, actor)
-	if weapon == "dagger":
-		thrown.blade_length = float(ArcherScript.dagger_profile(weapon_index).length)
-	else:
-		thrown.blade_length = float(ArcherScript.SWORD_DATA[
-			clampi(weapon_index, 0, ArcherScript.SWORD_DATA.size() - 1)].length)
 	add_child(thrown)
 	var peer := int(actor.peer_id)
 	var player_id := _loot_owner(peer)

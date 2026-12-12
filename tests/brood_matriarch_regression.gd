@@ -95,7 +95,7 @@ func observe_birth(spec: Dictionary, at: Vector3) -> void:
 	check(baby._mother == mother and mother.get_collision_exceptions().has(baby) and baby.collision_mask == 1,
 		"stable mother name resolves in this field and kin cannot jam the exit")
 
-func plant(use_nest: bool) -> bool:
+func plant(use_nest: bool, budget := 0) -> bool:
 	stamps.clear()
 	seeds.clear()
 	quarry.downed = false
@@ -104,6 +104,7 @@ func plant(use_nest: bool) -> bool:
 		var party: Array[Vector3] = [quarry.global_position]
 		var posts: Array[Vector3] = []
 		var nest := Brood.new(478, 3, false, false, party, posts)
+		if budget > 0: nest.total = budget
 		nest.hatch(stage, nest.cap, party, director._spawn_spec)
 	else:
 		director._spawn_spec({"kind": Brood.KIND, "elite": true, "matriarch": true,
@@ -253,6 +254,11 @@ func run() -> void:
 		nest.hatch(stage, nest.cap, party, func(spec, _at): found.append(spec.get("matriarch", false)))
 		check(not found.is_empty() and found.count(true) == int(rule[3]), "earned floor schedule: " + str(rule))
 	await full_litter()
+	await clear_field()
+	if await plant(true, 5):
+		await frames(320)
+		check(stamps.size() == 4 and director.live_mobs().size() == 5,
+			"a five-body nest cannot issue ten children on top of the mother")
 	await clear_field()
 	for mode in ["death", "wipe", "transition", "clear"]:
 		await interrupted(mode)

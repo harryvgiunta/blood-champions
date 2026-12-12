@@ -5,6 +5,7 @@ extends Node3D
 
 const Rules = preload("res://scripts/ability_rules.gd")
 const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
+const Specimen = preload("res://scripts/roguelite/reward_specimen.gd")
 const Plasma = preload("res://scripts/warband/armory_plasma.gd")
 const Kit = preload("res://scripts/world/village_kit.gd")
 const Tex = preload("res://scripts/world/texture_library.gd")
@@ -23,7 +24,7 @@ const FIELD := AABB(Vector3(-.69, 1.44, -.25), Vector3(1.38, 1.40, .50))
 const INK := Color("fff1cf")
 
 class Stand extends Node3D:
-	var icon: Sprite3D
+	var icon: MeshInstance3D
 	var title: Label3D
 	var detail: Label3D
 	var status: Label3D
@@ -67,14 +68,9 @@ func setup() -> void:
 		stand.seal.hide()
 		var mist := Plasma.shell(FIELD, PLACES[i].tint)
 		stand.add_child(mist)
-		stand.icon = Sprite3D.new()
+		stand.icon = MeshInstance3D.new()
 		stand.icon.name = "RiteIcon"
 		stand.icon.position = ICON_CENTER
-		# Cutout writes depth: the icon doesn't sort on top of all the vapour
-		# just because it has a transparent border. Keep the illustration unlit.
-		stand.icon.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-		stand.icon.double_sided = false
-		stand.icon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		stand.add_child(stand.icon)
 		stand.title = _letter(stand, "", Vector3(0, 1.20, .862), .0047)
 		stand.prompt = _letter(stand, "", Vector3(0, .96, .862), .0036)
@@ -106,15 +102,12 @@ func show_rows(rows: Array) -> void:
 			stand.ability = ability
 			stand.title.text = str(definition.name)
 			_inscribe(stand, AbilityCopy.new(definition, 1, true))
-			var texture := Rules.icon_texture(ability)
-			stand.icon.texture = texture
-			if texture != null:
-				stand.icon.pixel_size = 1.16 / maxf(texture.get_width(), texture.get_height())
+			Specimen.mount_badge(stand.icon, ability)
 		var selected := bool(row.get("selected", false))
 		if changed or selected != stand.chosen:
 			stand.chosen = selected
 			stand.seal.visible = selected
-			var role: String = PLACES[slot].role
+			var role: String = "DUAL WIELD" if ability == Rules.DUAL_STARTER else PLACES[slot].role
 			stand.prompt.text = role + "   /   RANK 1" + ("   /   CHOSEN" if selected else "   /   G · TAKE")
 			stand.prompt.modulate = Color("ffd380") if selected else Color("d6eaf0")
 		shown |= 1 << slot

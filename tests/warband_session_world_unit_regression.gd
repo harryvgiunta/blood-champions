@@ -164,6 +164,7 @@ func _shaft_packets(world: FakeWorld, guest: SessionScript, other: Node3D) -> vo
 	for mode in ["short", "scanned", "special"]:
 		sender.packets.clear()
 		var shaft := SessionScript.ArrowScript.new()
+		shaft.bolt = mode != "special" # A short quarrel with or without the lossy birth.
 		if mode == "special": shaft.ability_id = "skewer"
 		world.add_child(shaft)
 		var at := Vector3(0, 1.2, -1)
@@ -202,6 +203,9 @@ func _shaft_packets(world: FakeWorld, guest: SessionScript, other: Node3D) -> vo
 			check(is_instance_valid(mirror) and not mirror.flying and mirror.hit_mask == 0 and not mirror.authoritative_damage,
 				"%s terminal seats one harmless mirror, even without its birth" % mode)
 			if is_instance_valid(mirror):
+				check(mirror._visual.get_node("Model").mesh == shaft._visual.get_node("Model").mesh
+					and mirror._visual.get_node("ArrowTip").global_position.distance_to(mirror.global_position) < .001,
+					"%s retains the correct shaft and puts its visible point on the receipt" % mode)
 				check((mode == "short" or flight == mirror) and other.get("flying"),
 					"%s seats only its own flight, not an identical neighbour" % mode)
 				check(actor.is_ancestor_of(mirror) and mirror.get_parent().bone_name == &"spine_02"

@@ -231,6 +231,7 @@ func configure(spec: Dictionary, life: float, rate: float, damage_scale: float) 
 	_stroke = _strokes[form]
 	if matriarch:
 		_litter = Brood.Litter.new(_stroke.lower[0].lerp(_stroke.upper[0], 0.5))
+		_litter.count = int(spec.get("litter_count", Brood.LITTER_COUNT))
 	_stroke_seconds = maxf(0.62, _stroke.seconds * (0.88 if fast else 1.0) / pace)
 	_recovery = (0.40 if fast else 0.50) / pace
 	_damage = (6.5 if fast else 8.0) * maxf(0.0, damage_scale)
@@ -250,6 +251,14 @@ func configure(spec: Dictionary, life: float, rate: float, damage_scale: float) 
 		_stroke_seconds /= rank_pace
 		_recovery /= rank_pace
 	_stride = float(posmod(phase_seed, 997)) / 997.0
+
+
+## Apply after configure's pace cap and rank, not to the bite or birth clocks.
+func apply_trial(speed: float, damage: float) -> void:
+	_speed *= speed
+	_accel *= speed
+	_damage *= damage
+	_blast_damage *= damage
 
 
 func _ready() -> void:
@@ -678,7 +687,7 @@ func _birth_step() -> void:
 		return
 	if _age < _next_birth:
 		return
-	if _born == Brood.LITTER_COUNT:
+	if _born == _litter.count:
 		_brood_spent = true
 		_enter("MAW_CLOSE")
 		return
@@ -895,6 +904,8 @@ func _pursuit(delta: float) -> Vector3:
 		_enter("BITE" if jaw else "STROKE")
 		_sound_attempt()
 		return Vector3.ZERO
+	if _speed == 0.0:
+		return Vector3.ZERO # No flank to time at zero travel speed.
 	# Decelerate before overrunning a stationary quarry, not after crossing it.
 	var room := maxf(0.0, distance - _reach(0.7))
 	if planted and distance <= reach and not posted:

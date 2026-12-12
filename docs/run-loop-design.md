@@ -655,8 +655,8 @@ regression's ladder assertions must be updated deliberately.
 
 ### 4.7 The trials
 
-**First slice:** only `open`, `elite` and `swarm` are live. The rows below are
-the next trials, not the current build.
+**Live rules:** see [Double gates](run.md#double-gates). Swarm is now one of
+20 possible challenges on a 2X gate. The original proposal follows.
 
 Launch set (no new objective code; all reuse the existing wave queue):
 

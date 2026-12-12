@@ -31,6 +31,7 @@ const TIMINGS := {"gaze": Vector2(0.8, 2.4), "stare": Vector2(0.7, 1.5),
 const COOLDOWNS := {"gaze": 8.5, "stare": 10.0, "leap": 5.5, "skewer": 3.5, "bite": 1.2}
 var egg_sac := false
 var brood_count := 0
+var brood_scale := 1.0
 var ocular_seed := 1
 var stare_seconds := 1.25
 var _action := ""
@@ -325,7 +326,7 @@ func _stare() -> void:
 		if is_instance_valid(rig): facing = -rig.global_basis.z
 		if facing.normalized().dot(_aim(victim).direction_to(get_aim_position())) < 0.5: continue
 		if DemonFireScript.cover_clips(self, get_aim_position(), _aim(victim)): continue
-		_status(victim, "petrify", clampf(stare_seconds, 1.0, 3.0), 0.0)
+		_status(victim, "petrify", clampf(stare_seconds, 0.5, 3.0), 0.0)
 
 func _landing_blast() -> void:
 	for victim in _candidates():
@@ -514,6 +515,7 @@ func _enter_dead(announce: bool, severed := Vector3.ZERO, damage := 0.0, cleaved
 func _brood_specs() -> Array[Dictionary]:
 	var specs: Array[Dictionary] = []
 	var count := brood_count if brood_count > 0 else _rng.randi_range(20, 50)
+	count = roundi(count * brood_scale)
 	var shape := CapsuleShape3D.new()
 	shape.radius = BABY_RADIUS
 	shape.height = BABY_HEIGHT

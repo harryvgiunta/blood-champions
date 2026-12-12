@@ -72,16 +72,21 @@ func execute() -> void:
 ## Draft, shop and unopened fortune displays scale the same local frame.
 func _check_specimens() -> void:
 	var profiles := {}
-	for pair: Array in [["skill", "triple_volley"], ["skill", "shield_slam"], ["mod", "broadhead"],
-			["mod", "rich_ground"], ["skill", "ember_ward"], ["skill", "charge"], ["mod", "sticky_charge"],
-			["mod", "ring_of_precision"], ["mod", "field_dressing"], ["fortune", ""]]:
+	var castings := {}
+	var offers: Array = [["fortune", ""]]
+	for row in Mods.all(): offers.append(["mod", row.id])
+	for id in AbilityRules.catalog_ids(): offers.append(["skill", id])
+	for pair: Array in offers:
 		var sample := Specimen.build(pair[1], pair[0], Mods.RARITY_COMMON)
-		var field_kind: String = {"rich_ground": "guild_cache", "ember_ward": "breach_seal",
-			"charge": "wind_font", "sticky_charge": "powder_keg"}.get(pair[1], "")
-		if not field_kind.is_empty():
+		if pair[0] != "fortune":
 			var bodies := sample.find_children("*", "MeshInstance3D", true, false)
-			check(bodies.size() == 1 and bodies[0].mesh == Specimen.FieldArt.specimen_mesh(field_kind),
-				"the offer keeps its authored field mesh, never a live vessel or sealed fallback: " + field_kind)
+			check(bodies.size() == 1, "one solid casting, not a live field prop: " + pair[1])
+			var die := (bodies[0] as MeshInstance3D).mesh
+			check(not castings.has(die), "distinct rewards never share a silhouette: " + pair[1])
+			castings[die] = true
+			var stock := die.surface_get_material(0) as BaseMaterial3D
+			check(stock != null and stock.albedo_texture != null and stock.normal_texture != null,
+				"badge retains its metal pigment and relief: " + pair[1])
 		var bounds := AABB()
 		var first := true
 		for part: MeshInstance3D in sample.find_children("*", "MeshInstance3D", true, false):
@@ -109,7 +114,7 @@ func _check_specimens() -> void:
 				and twin.get_meta("bounds").is_equal_approx(bounds), "sealed fortunes share art and framing, never a live node")
 			twin.free()
 		sample.free()
-	check(profiles.size() >= 5, "the shaft, volley, board, bandage, ring and sealed fortune have distinct profiles")
+	check(profiles.size() >= 5, "cutout rewards retain distinct proportions, not uniform plaques")
 
 
 ## Skill chests and boss Key chests are both physical rewards, but only skills
@@ -645,7 +650,7 @@ func _check_gate_promise() -> void:
 			labelled += 1
 	check(labelled == texts.size(),
 		"and every one says so on its lintel (%s)" % str(texts.keys()))
-	# The transition is not a swarm trial or a Blood Pit opportunity.
+	# The transition is not a double trial or a Blood Pit opportunity.
 	var doubled := 0
 	for contract in contracts:
 		var chest: Dictionary = (contract as Dictionary).get("chest", {})

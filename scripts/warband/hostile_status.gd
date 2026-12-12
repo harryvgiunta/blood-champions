@@ -25,7 +25,7 @@ func apply(body, id: String, seconds: float, magnitude: float, source: int) -> v
 			corrosion_left = maxf(corrosion_left, seconds)
 			corrosion = maxf(corrosion, clampf(magnitude, 0.0, 1.0))
 		"petrify":
-			petrify_left = maxf(petrify_left, clampf(seconds, 1.0, 3.0))
+			petrify_left = maxf(petrify_left, minf(seconds, 3.0))
 			body.ability.reset()
 			body.roll.reset()
 			body.slide.reset()

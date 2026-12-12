@@ -17,6 +17,7 @@ render_mode cull_disabled;
 uniform vec4 albedo : source_color = vec4(1.0);
 uniform sampler2D albedo_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float roughness = 1.0;
+uniform bool packed_cavity = false;
 uniform sampler2D roughness_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform vec4 roughness_channel = vec4(1.0, 0.0, 0.0, 0.0);
 uniform float metallic = 0.0;
@@ -384,7 +385,8 @@ float paint_wear(vec3 p) {
 void fragment() {
 	vec4 tex = texture(albedo_texture, UV);
 	vec3 base = albedo.rgb * tex.rgb;
-	float rough = roughness * dot(texture(roughness_texture, UV), roughness_channel);
+	vec4 finish_map = texture(roughness_texture, UV);
+	float rough = roughness * dot(finish_map, roughness_channel);
 	float metal = metallic * dot(texture(metallic_texture, UV), metallic_channel);
 	vec3 nmap = normal_enabled ? texture(normal_texture, UV).rgb : vec3(0.5, 0.5, 1.0);
 	float depth = normal_enabled ? normal_scale : 0.0;
@@ -421,7 +423,9 @@ void fragment() {
 	} else if (role == ROLE_HIDE) {
 		color = stain_color.rgb * clamp(lum / max(veil, 1.0e-4), 0.40, 1.60);
 	} else if (role == ROLE_FITTINGS) {
-		color = fittings_color.rgb * clamp(lum / max(veil, 1.0e-4), 0.55, 1.30);
+		// Dye the wire, not the velvet and stones in the braid.
+		vec3 dyed = fittings_color.rgb * clamp(lum / max(veil, 1.0e-4), 0.55, 1.30);
+		color = mix(base, dyed, smoothstep(0.08, 0.6, metal));
 	} else if (role == ROLE_BONE) {
 		color = bone_color.rgb * clamp(lum / max(veil, 1.0e-4), 0.50, 1.25);
 	} else if (role == ROLE_PLATE || role == ROLE_MAIL || role == ROLE_STEEL) {
@@ -498,6 +502,7 @@ void fragment() {
 	}
 
 	ALBEDO = color;
+	AO = packed_cavity ? mix(finish_map.r, 1.0, coat) : 1.0;
 	ROUGHNESS = clamp(rough, 0.04, 1.0);
 	METALLIC = clamp(metal, 0.0, 1.0);
 	if (normal_enabled) {

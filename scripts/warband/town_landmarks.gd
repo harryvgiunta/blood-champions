@@ -4,6 +4,7 @@ extends RefCounted
 const Kit = preload("res://scripts/world/village_kit.gd")
 const Geo = preload("res://scripts/geo.gd")
 const WAY_SKIN = preload("res://scripts/world/shaders/town_waygate.gdshader")
+const PortalSeal = preload("res://scripts/roguelite/portal_seal.gd")
 const SPRAY = preload("res://scripts/world/shaders/town_spray.gdshader")
 
 # Original Hearthstead sign cuts; source is this script (LICENSE.md §2).
@@ -261,6 +262,7 @@ static func waygate(portal: Node3D) -> void:
 		sculpt.piece(enamel, [Vector2(0,4.86), Vector2(0.135,4.65), Vector2(0,4.38), Vector2(-0.135,4.65)], face*0.598, 0.035, 0.72)
 	sculpt.commit(portal, "CarvedWaystones")
 	_add_threshold(portal)
+	PortalSeal.new().mount(portal, "Compass", "expedition", Vector3(0.0, 1.92, -0.5), 1.34, Color("52e5ff"))
 	_add_spray(portal)
 
 
@@ -315,6 +317,7 @@ static func _add_threshold(portal: Node3D) -> void:
 					st.add_index(v)
 	var skin := ShaderMaterial.new()
 	skin.shader = WAY_SKIN
+	skin.set_shader_parameter("tempest", preload("res://assets/props/gates/portal_tempest.png"))
 	skin.set_shader_parameter("vision", preload("res://assets/world/briar_vision.png"))
 	skin.set_shader_parameter("brush_grain", preload("res://assets/world/textures/terrain_noise.png"))
 	var node := Geo.mesh_node(portal, st.commit(), skin)

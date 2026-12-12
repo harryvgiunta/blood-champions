@@ -1,6 +1,6 @@
 class_name RogueliteStage
 extends Node3D
-## Every run floor owns its ground, collision and spawn frame. The ten Blender
+## Every run floor owns its ground, collision and spawn frame. The Blender
 ## layouts go through ArenaLayout. Only the Blood Pit uses a circular floor.
 
 const Geo = preload("res://scripts/geo.gd")
@@ -77,7 +77,7 @@ var _dressing: Node3D
 ## and no other, rolled once in `build` and shared by every vertex of the mesh.
 var _floor_phase := Vector3.ZERO
 var arena_layout: ArenaLayout
-## Index into the five authored layouts, independent of biome dressing.
+## A shuffled layout or the fixed finale, independent of biome dressing.
 var _variation := 0
 ## Relative density of the panorama haze and the pit's three mist veils.
 var _fog_scale := 1.0
@@ -121,17 +121,13 @@ func _set_weather(data: Dictionary) -> void:
 		_fog_scale *= 1.0 + 0.22 * dusk
 
 
-## Layout names are shared by both biome skins; the Blood Pit is not a roll.
-func _layout() -> String:
-	return Arena.IDS[_variation] if biome_id != "arena" else ""
+func is_sanctuary() -> bool:
+	return biome_id == "caves" and _variation == Arena.SANCTUARY
 
 
 ## The shape shown on the floor's title plate.
 func variation_name() -> String:
-	var name := _layout()
-	if name.is_empty():
-		return ""
-	return name.replace("_", " ").to_upper()
+	return arena_layout.id.replace("_", " ").to_upper() if arena_layout != null else ""
 
 
 static func centre_for(index: int) -> Vector3:
@@ -190,7 +186,7 @@ func _build_geometry(biome_key: String, run_seed: int, index: int, variation: in
 	biome_id = biome_key
 	stage_index = maxi(0, index)
 	seed_value = run_seed
-	_variation = posmod(variation, Arena.IDS.size())
+	_variation = variation
 	var data := biome(biome_key)
 	_set_weather(data)
 	radius = float(data.get("radius", 34.0))
@@ -399,9 +395,13 @@ func entry_posts(count: int) -> Array[Vector3]:
 	if arena_layout != null:
 		var anchor := arena_layout.marker("Entry")
 		var posts: Array[Vector3] = []
+		# A late join probes twice the party width. Fold those extra probes
+		# onto a second row instead of testing points over the magma.
+		var width := mini(count, 9) if is_sanctuary() else count
 		for index in count:
-			var offset := (float(index) - float(count - 1) * 0.5) * 2.0
-			posts.append(arena_layout.foot(Vector2(anchor.x + offset, anchor.z), MOB_RADIUS))
+			var offset := float(2 * (index % width) - (width - 1))
+			var row := floori(float(index) / width)
+			posts.append(arena_layout.foot(Vector2(anchor.x + offset, anchor.z + row * 2.0), MOB_RADIUS))
 		return posts
 	var out: Array[Vector3] = []
 	for index in count:
@@ -457,11 +457,12 @@ func air() -> Environment:
 
 
 func room_label() -> String:
+	if is_sanctuary(): return variation_name()
 	return "THE " + variation_name() if biome_id == "caves" else ""
 
 
 func is_chamber() -> bool:
-	return biome_id == "caves" and arena_layout != null
+	return biome_id == "caves" and arena_layout != null and not is_sanctuary()
 
 
 ## Used by relic surveys to distinguish walkable ground from cover and rim hits.
@@ -808,7 +809,7 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 
 
 func apply_lighting(atmosphere: WorldEnvironmentKit) -> void:
-	if is_chamber():
+	if air() != null:
 		atmosphere.indoors(air())
 	else:
 		atmosphere.outdoors(biome_id, _sky_tint, _fog_scale)

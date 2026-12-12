@@ -155,15 +155,31 @@ func run() -> void:
 	press("sword_arming", true)
 	check(main_hand() == "sword_arming" and body.rig.held_off_id == "sword_arming" and band.is_armory_issue(player_id, "off") and ledger.keys == 0 and not band.pack_of(player_id).owns("sword_arming"),
 		"both practice hands are available without minting a tradable copy")
+	check(Rules.primary_starter(body.rig) == "quick_cut" and not band.choose_starter(player_id, "sword_arming", "crosscut").ok,
+		"a matching pair neither auto-selects Three Strike nor accepts the displaced alternate")
 	press("dagger_ironwood")
 	check(main_hand() == "dagger_ironwood" and body.rig.weapon == "dual" and body.rig.main_hand_kind == "dagger", "G fits the dagger in the main hand beside the selected sword")
 	check(Rules.primary_starter(body.rig) == "quick_stab", "the dagger does not inherit a sword lesson")
 	check(body.rig.held_off_id == "sword_arming" and not world.town.armory.starter_rows(body).any(func(row): return row.weapon == "sword_arming"),
 		"a different main preserves the offhand sword without teaching its lesson")
+	var gallery = world.town.armory
+	var alternate := "armory_starter:dagger_ironwood:needle_rush"
+	var dual_rite := "armory_starter:dagger_ironwood:three_strike"
+	var middle: Vector3 = gallery.service_point(alternate)
+	gallery._refresh_bay()
+	var stand = gallery.starter_bay.get_node("Rite1")
+	check(gallery.starter_rows(body).map(func(row): return row.ability) == ["quick_stab", "three_strike", "moth_stitch"]
+		and gallery.service_at(middle, body) == dual_rite and stand.title.text == "THREE STRIKE"
+		and stand.prompt.text.contains("DUAL WIELD") and not gallery.starter_bay.get_node("Rite3").visible,
+		"a mixed pair replaces only the middle lesson, on the stand and at its interaction point")
 	var stale := "armory_starter:sword_arming:crosscut"
 	check(not world.town.armory.use(body, stale), "the other weapon's pedestal cannot change this kit")
 	press("shield_wood")
 	check(not band.pack_of(player_id).owns("sword_arming"), "replacing a practice weapon grants no copy")
+	gallery._refresh_bay()
+	check(stand.ability == "needle_rush" and gallery.service_at(middle, body) == alternate
+		and not band.choose_starter(player_id, "dagger_ironwood", "three_strike").ok,
+		"a shield restores the original stand even with the same main and chosen starter, and rejects a stale dual pick")
 	# A different, nonexistent personal file has the same default access, but
 	# does not inherit the first player's currency.
 	ledger.award_keys(7)
@@ -174,6 +190,13 @@ func run() -> void:
 	press("sword_arming", true)
 	check(main_hand() == "dagger_ironwood" and body.rig.held_off_id == "sword_arming" and ledger.keys == 0,
 		"a second player's zero-key profile can fit the offhand independently")
+	learn("dagger_ironwood", "three_strike")
+	check(stand.seal.visible and ledger.keys == 0, "taking the dual lesson marks the middle stand for free")
+	press("shield_wood")
+	check(Rules.primary_starter(body.rig) == "quick_stab", "the dual lesson grants nothing with a shield")
+	check(band.save_state() and band.load_state(), "save and restore with the dual lesson stowed")
+	press("sword_arming", true)
+	check(Rules.primary_starter(body.rig) == "three_strike", "the saved dual lesson returns with the offhand weapon")
 	press("sword_arming")
 	check(ledger.keys == 0 and main_hand() == "sword_arming" and body.rig.held_off_id == "sword_arming", "G selects the same weapon for the main hand")
 	ledger.save_meta()

@@ -251,6 +251,8 @@ func _head_half_height() -> float:
 ## Use the world rig's sockets, equipment rules and idle pose. Only the selected
 ## weapon needs a mesh on the portrait stage.
 class PreviewRig extends Archer:
+	const Torch = preload("res://scripts/warband/torch_light.gd")
+	var _torch: Node3D
 	var _dressing := true # The first pose is the dressed one, not a throwaway neutral.
 	var _mounted_sets := {}
 
@@ -309,6 +311,15 @@ class PreviewRig extends Archer:
 			_sync_dagger_model()
 		_fit_held_blade_skins()
 		_update_pose(0.0)
+		# In the world the body carries this prop, not the archer. The portrait
+		# only needs its mesh on the posed hand, not a polling light controller.
+		if held_off_id == Torch.ITEM_ID:
+			if _torch == null:
+				_torch = Torch.build_visual()
+				add_child(_torch)
+			_torch.global_transform = offhand_anchor().translated_local(Vector3.UP * Torch.FLAME_LIFT)
+		if _torch != null:
+			_torch.visible = held_off_id == Torch.ITEM_ID
 
 	func _make_bow(index: int) -> Bow:
 		return null if _dressing else super._make_bow(index)

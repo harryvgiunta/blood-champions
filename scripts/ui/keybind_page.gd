@@ -71,7 +71,11 @@ const HEAD_W := 6.0
 ## Two actions on one key (`WHEEL` up and down, `Q`/`E` sidestep) enter the label
 ## on two threads a few pixels apart instead of one doubled line.
 const TWIN_OFFSET := 2.5
-const FOOTNOTE := "Shift + LMB: technique.    Shift + Space: roll.    Ctrl + Wheel: zoom.\nWheel: 1h stab / overhead; 2h overhead either way (2x damage).\nBow RMB: hold for 3 arrows (3x stamina). Wheel: add / remove nocks.\nBow extras: -10% damage each, reset on shot. Attacks and abilities need stamina.\nDual: wheel guards for 1s.    Staff: LMB swings, RMB casts, wheel overheads."
+const FOOTNOTE := """Shift + LMB: technique.    Shift + Space: roll.    Ctrl + Wheel: zoom.
+Wheel: 1h stab / overhead; 2h overhead either way (2x damage).
+Dual: wheel guards for 1s. With a main-hand dagger, wheel up does a fast stab instead.
+Bow RMB: hold for 3 arrows (3x stamina). Wheel: add / remove nocks (-10% damage each, reset on shot).
+Staff: LMB swings, RMB casts, wheel overheads. Attacks and abilities need stamina."""
 
 # --- the action table --------------------------------------------------------
 ## Warband keys as the scenes implement them. `[label, key, band]`; every key is

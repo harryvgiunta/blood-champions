@@ -7,8 +7,8 @@ const Armor = Goods.Armor
 const Bow = preload("res://scripts/bow.gd")
 const LEATHER := {
 	"head": ["Male_Ranger_Head_Hood"],
-	"chest": ["Male_Ranger_Body", "Male_Ranger_Body_Belt_1", "Male_Ranger_Body_Belt_2", "Male_Ranger_Acc_Pauldron"],
-	"hands": ["Male_Ranger_Arms_Bracer", "Armor_Leather_Hands"],
+	"chest": ["Male_Ranger_Body", "Male_Ranger_Body_Belt_1", "Male_Ranger_Body_Belt_2", "Male_Ranger_Acc_Pauldron", "Male_Ranger_Arms"],
+	"hands": ["Male_Ranger_Arms_Bracer"],
 	"legs": ["Male_Ranger_Legs", "Ranger_Base_Calf"], "feet": ["Male_Ranger_Feet_Boots"],
 }
 static var _bronze: StandardMaterial3D
@@ -19,11 +19,14 @@ func _initialize() -> void:
 func _run() -> void:
 	var sheets := {}
 	var libraries := {}
+	var armor_only := OS.get_cmdline_user_args().has("--armor")
 	for id: String in Catalog.ITEMS:
 		var item: Dictionary = Catalog.ITEMS[id]
 		if item.slot in ["main", "off"]:
 			continue
 		var path := Goods.source_path(item)
+		if armor_only and path not in [Goods.RANGER, Goods.MAKESHIFT]:
+			continue
 		if not sheets.has(path):
 			sheets[path] = Goods.Sheet.new()
 			libraries[path] = Goods.source_meshes(load(path) as PackedScene)
@@ -142,7 +145,7 @@ static func _armor(root: Node3D, item: Dictionary, library: Dictionary) -> bool:
 	var cast := bare and slot in ["head", "feet", "hands"]
 	var parts: Array = ["Armor_%s_%s" % [set_name.capitalize(), slot.capitalize()]]
 	if set_name == "leather":
-		parts = LEATHER[slot]
+		parts.append_array(LEATHER[slot])
 	elif bare and slot == "head":
 		parts = ["Ranger_Head_SuperHero_Male", "Ranger_Head_Eyes"]
 	for part: String in parts:

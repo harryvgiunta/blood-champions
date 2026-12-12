@@ -58,7 +58,9 @@ func observe(m: Dictionary, side: String, model: Node3D, rear: bool, closed: boo
 			m.rear_min = minf(m.rear_min,measured.z)
 			m.rear_max = maxf(m.rear_max,measured.z)
 		else:
-			m.back = minf(m.back,dorsal.dot(-model.global_basis.y.normalized()))
+			var back := model.global_basis.y.normalized()
+			if side != "r" or rig.swing_weapon_class("right") != "axe": back = -back
+			m.back = minf(m.back,dorsal.dot(back))
 	# Roll must be continuous relative to the forearm, even in acquisition
 	# and recovery where the rear palm need not yet be on the same handle.
 	var hand := rig.skeleton.find_bone("hand_"+side)

@@ -22,6 +22,7 @@ func configure(data: Dictionary, edge: int) -> void:
 	size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	expand_icon = true
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	icon = data.get("icon")
 	self_modulate = Color.WHITE if data.get("active", true) else Color(0.74, 0.8, 0.84)
 	var caption := str(data.get("name", "Empty slot"))

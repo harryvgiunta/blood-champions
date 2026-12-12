@@ -13,6 +13,7 @@ func configure(data: Dictionary, extent: float = 54.0) -> void:
 	id = data.id
 	level = data.level
 	icon = data.icon
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	tooltip_text = Card.tip(data)
 	custom_minimum_size = Vector2(extent, extent)
 	expand_icon = true

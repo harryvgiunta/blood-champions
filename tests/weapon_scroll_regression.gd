@@ -139,6 +139,7 @@ func run() -> void:
 	player = null
 	world.roguelite = null
 	director.players.clear()
+	await dagger_shanks()
 	await dual_guard()
 	await staff_controls()
 	await two_handed()
@@ -217,6 +218,29 @@ func bows(in_run: bool) -> void:
 	button(MOUSE_BUTTON_WHEEL_UP)
 	controls.cancel_attack()
 	check(body.rig.nock_arrows() == 1, "cancelled draw discards its extra arrows")
+
+func dagger_shanks() -> void:
+	for kit: Array in [["dagger_iron", "", 0.5], ["dagger_iron", "dagger_ironwood", 0.5],
+			["dagger_ironwood", "sword_short", 0.55], ["dagger_throwing", "dagger_iron", 0.45]]:
+		var main: String = kit[0]
+		var off: String = kit[1]
+		var seconds: float = kit[2] / 3.0
+		equip(main, off)
+		var stamina: float = body.stamina
+		button(MOUSE_BUTTON_WHEEL_UP)
+		check(body.rig.has_melee("right") and body.rig.melee_variant("right") == "stab" and not body.combat.blocking,
+			main + " + " + off + ": wheel-up stabs with the main dagger instead of guarding")
+		check(is_equal_approx(body.rig.melee_seconds("right"), seconds) and is_equal_approx(body.stamina, stamina - Combat.DAGGER_STAMINA),
+			main + ": Prison shank triples stab speed and costs one dagger attack")
+		clock(seconds * 0.6)
+		await capture(main + "-shank-" + off)
+		clock(seconds * 0.4 + 0.001)
+		check(not body.rig.is_melee(), main + ": a single notch finishes on the fast stab clock")
+		button(MOUSE_BUTTON_WHEEL_DOWN)
+		if off.is_empty():
+			check(body.rig.has_melee("right") and body.rig.melee_variant("right") == "overhead", "solo dagger keeps its wheel-down overhead")
+		else:
+			check(body.combat.blocking and not body.rig.is_melee(), main + ": dual wheel-down still guards")
 
 func dual_guard() -> void:
 	for wheel: MouseButton in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:

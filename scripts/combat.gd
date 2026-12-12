@@ -20,6 +20,7 @@ const ImpactRules = preload("res://scripts/impact_rules.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
 const Stamina = preload("res://scripts/stamina.gd")
 const BOW_STAMINA := 12.0
+const THROW_COOLDOWN := 5.0
 const DAGGER_STAMINA := 8.0
 const ONE_HAND_STAMINA := 14.0
 const TWO_HAND_STAMINA := 24.0
@@ -95,6 +96,8 @@ var _auto_exposure := false
 var _release_pending := false
 var _shaft_grace := 0.0
 var _pending_throw := false
+## Per body, not per weapon. Neither haste nor changing gear resets this clock.
+var throw_cooldown := 0.0
 var target_mask := 2
 var source_id := -1
 var damage_enabled := true
@@ -399,11 +402,14 @@ func begin_draw(arrows: int = 1, basic_only: bool = false) -> bool:
 	update_aim()
 	return true
 
+func _throw_available() -> bool:
+	if throw_cooldown > 0.000001: return false
+	var run = actor.get("roguelite") if is_instance_valid(actor) else null
+	return not is_instance_valid(run) or run.has_throw()
+
 func can_throw() -> bool:
-	# Thrown steel answers the same rule as the bow: the hand is free in the air.
-	return rig.weapon in ["sword","dagger","dual"] and not (weapon_attack.is_valid() and rig.staff_active) \
-		and rig.hands_ready_for_action() and rig._roll_progress < 0.0 \
-		and stagger_time <= 0.0 and melee_progress >= 1.0-0.000001
+	return rig.can_prepare_throw() and stagger_time <= 0.0 \
+		and melee_progress >= 1.0-0.000001 and _throw_available()
 
 func begin_throw() -> bool:
 	if not _human_ready() or not can_throw() or not _accept_cover_draw():
@@ -415,8 +421,7 @@ func begin_throw() -> bool:
 	return true
 
 func release_throw() -> void:
-	if rig.phase not in ["T_DRAW","T_HOLD"] or rig.weapon not in ["sword","dagger","dual"] \
-			or _release_pending:
+	if rig.phase not in ["T_DRAW","T_HOLD"] or _release_pending:
 		return
 	if _cover_attack and not _cover_attached():
 		stop_for_action()
@@ -438,10 +443,10 @@ func release_throw() -> void:
 	_release_thrown()
 
 func _release_thrown() -> void:
-	if weapon_attack.is_valid() and (not _human_ready() or stagger_time > 0.0):
+	if rig.weapon == "none" or not _human_ready() or stagger_time > 0.0 or not _throw_available():
 		rig.cancel_draw()
 		return
-	if not _pay_attack(_melee_stamina()):
+	if not _pay_attack(BOW_STAMINA if rig.weapon == "bow" else _melee_stamina()):
 		rig.cancel_draw()
 		return
 	rig.release_throw()
@@ -1994,6 +1999,8 @@ func get_attack_interval(hand: String = "") -> float:
 	return Archer.RELEASE_SECONDS + Archer.RECOVER_SECONDS
 
 func advance(delta: float) -> void:
+	if throw_cooldown > 0.0:
+		throw_cooldown = maxf(0.0, throw_cooldown - delta)
 	if stagger_time > 0.0:
 		stagger_time = maxf(0.0,stagger_time-delta)
 	if clash_cooldown > 0.0:
@@ -2036,7 +2043,8 @@ func advance(delta: float) -> void:
 	update_aim()
 
 func update_aim() -> void:
-	if rig.phase in ["RELEASE","RECOVER","T_RELEASE","T_RECOVER"] and not rig.repeater_shouldered():
+	var fetching: bool = rig.phase == "RECOVER" and rig.weapon == "bow" and not rig.is_crossbow()
+	if rig.phase in ["RELEASE","RECOVER","T_RELEASE","T_RECOVER"] and not fetching and not rig.repeater_shouldered():
 		return
 	# The camera point itself is never changed: movement, the reticle and every
 	# combat query still read it. A committed shortsword can present a lower cut.
@@ -2067,11 +2075,12 @@ static func damage_for(bow_index: int, charge: float, scale: float = 1.0,
 	return float(BASE_DAMAGE[clampi(bow_index, 0, BASE_DAMAGE.size() - 1)]) \
 		* clampf(charge, 0.0, 1.0) * maxf(scale, 0.0) + flat
 
-static func throw_damage(weapon_name: String, weapon_index: int, charge: float,
-		scale: float = 1.0) -> float:
-	var base := float(Archer.dagger_profile(weapon_index).damage) if weapon_name == "dagger" \
-		else float(Archer.SWORD_DATA[clampi(weapon_index,0,Archer.SWORD_DATA.size()-1)].damage)
-	return base * clampf(charge, 0.0, 1.0) * maxf(scale, 0.0)
+static func bow_damage(archer, charge: float) -> float:
+	return damage_for(archer.bow_index, charge, archer.ranged_scale(), archer.flat_bonus("flat_ranged"))
+
+## One ordinary main-hand hit. Never inherit a previous overhead or volley.
+static func throw_damage(archer) -> float:
+	return bow_damage(archer, 1.0) if archer.weapon == "bow" else archer.melee_damage("right")
 
 
 func _on_rig_shot(origin: Vector3, direction: Vector3, speed: float, charge: float) -> void:
@@ -2081,5 +2090,6 @@ func _on_rig_shot(origin: Vector3, direction: Vector3, speed: float, charge: flo
 
 func _on_rig_throw(origin: Vector3, direction: Vector3, speed: float, charge: float,
 		weapon_name: String, weapon_index: int) -> void:
+	throw_cooldown = THROW_COOLDOWN
 	attack_progress = 0.0
 	thrown.emit(origin, direction, speed, clampf(charge, 0.0, 1.0), weapon_name, weapon_index)

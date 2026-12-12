@@ -443,6 +443,10 @@ func _move_flight() -> void:
 	air.after_move(is_on_floor())
 	_last_contact_position = position
 
+func refill_stamina() -> void:
+	stamina = max_stamina
+	_exhausted = false
+
 ## Stand the body up fresh at its spawn point: full pools, no stance and no
 ## prediction history. `configure()` calls it, and so does a fixture that reuses
 ## a body.
@@ -469,12 +473,11 @@ func revive() -> void:
 	_regen_elapsed = 0.0
 	_one_health_grace_left = 0.0
 	weapon_blood = 0.0
-	stamina = max_stamina
+	refill_stamina()
 	ward_seconds = 0.0
 	_ward_lives.fill(0.0)
 	rig.set_ward(false)
 	_clear_ember_edge()
-	_exhausted = false
 	ability.reset()
 	consume_kind = ""
 	_consume_elapsed = 0.0
@@ -2302,7 +2305,7 @@ func _weapon_index() -> int:
 const BODY_WIRE_KEYS := ["slot", "peer", "position", "velocity", "health", "maxh",
 	"ward", "alive", "weapon_index", "armor", "weapon", "gear", "weapon_blood",
 	"stamina", "ability", "animation", "progress", "movement", "aim", "grounded",
-	"cover", "air", "wi", "ack", "sever", "hit", "afflictions", "ember"]
+	"cover", "air", "wi", "ack", "sever", "hit", "afflictions", "ember", "throw_cooldown"]
 
 func pack_body_snapshot() -> Array:
 	var flight: Variant = null
@@ -2321,7 +2324,8 @@ func pack_body_snapshot() -> Array:
 		combat.aim_point, is_on_floor(), cover.pack_snapshot(), flight,
 		_ward_style if ward_seconds > 0.0 and _ward_style != 0 else null, ack,
 		Vector4(_sever.x, _sever.y, _sever.z, 1.0) if not alive and _sever != Vector3.ZERO else null,
-		_hit_serial, afflictions.packet(), ember_edge.left if ember_edge.left > 0.0 else null]
+		_hit_serial, afflictions.packet(), ember_edge.left if ember_edge.left > 0.0 else null,
+		combat.throw_cooldown if combat.throw_cooldown > 0.0 else null]
 
 static func unpack_body_snapshot(packed: Array) -> Dictionary:
 	if packed.size() != BODY_WIRE_KEYS.size():
@@ -2473,6 +2477,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	if not authoritative and alive and not downed:
 		AbilitySignatures.observe_pose(get_parent() as Node3D, rig, tick, ability)
 	combat.attack_progress = state.progress
+	# Guests display the authority's clock, including across gear changes.
+	combat.throw_cooldown = float(state.get("throw_cooldown", 0.0))
 	combat.movement_mode = state.movement
 	combat.aim_point = state.aim
 	combat.blocking = rig.is_blocking()

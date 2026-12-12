@@ -62,6 +62,7 @@ func setup(world_node: Node3D, director_node) -> void:
 	for id: String in EMBLEMS: _icons.append(Rules.icon_texture(id))
 	_canvas = Control.new()
 	_canvas.name = "HostileBars"
+	_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_canvas.draw.connect(_draw_bars)

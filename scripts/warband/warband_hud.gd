@@ -6,6 +6,7 @@ const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Contracts = preload("res://scripts/warband/warband_contracts.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilitySlotScript = preload("res://scripts/ability_slot.gd")
+const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
 const PassiveCard = preload("res://scripts/warband/skill_card.gd")
 const CharacterPreview = preload("res://scripts/character_preview.gd")
 const Looks = preload("res://scripts/warband/warband_looks.gd")
@@ -65,6 +66,10 @@ var _portrait_pending := false
 var _portrait_state := -2
 var _identity: GridContainer
 var _emblems: GridContainer
+var _throw_panel: PanelContainer
+var _throw_icon: TextureRect
+var _throw_timer: Label
+var _throw_tenths := -1
 var _detail: Label
 var _overflow: Label
 var _starter := ""
@@ -240,10 +245,12 @@ func _notice(parent: Control, id: String, font_size: int, ink: Color) -> Label:
 func _build_soul_plate(parent: Control) -> void:
 	var column := VBoxContainer.new()
 	column.name = "SoulColumn"
-	column.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	# Only the action row spans the screen. The vitals and spell details
+	# keep their original width at the left edge.
+	column.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	column.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	column.offset_left = MARGIN
-	column.offset_right = MARGIN + SOUL_WIDTH
+	column.offset_right = -MARGIN
 	column.offset_top = -MARGIN
 	column.offset_bottom = -MARGIN
 	column.add_theme_constant_override("separation", 1)
@@ -318,20 +325,74 @@ func _build_soul_plate(parent: Control) -> void:
 	_stamina_label = stamina[1]
 	_stamina_bar.name = "Stamina"
 
+	var actions := HBoxContainer.new()
+	actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(actions)
 	_emblems = GridContainer.new()
 	_emblems.name = "Passives"
 	_emblems.columns = 4
+	_emblems.size_flags_horizontal = Control.SIZE_EXPAND | Control.SIZE_SHRINK_BEGIN
 	_emblems.add_theme_constant_override("h_separation", 3)
 	_emblems.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(_emblems)
+	actions.add_child(_emblems)
+	_build_throw(actions)
 	_overflow = _text(column, "", 14, BONE_DIM)
 	_overflow.hide()
 	_detail = _text(column, "", 16, BONE)
 	_detail.custom_minimum_size.x = SOUL_WIDTH
+	_detail.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_detail.add_theme_color_override("font_outline_color", Color.BLACK)
 	_detail.add_theme_constant_override("outline_size", 4)
 	_detail.hide()
+
+
+## The opposite end of the spell bar, aligned with its first row.
+func _build_throw(parent: Control) -> void:
+	_throw_panel = PanelContainer.new()
+	_throw_panel.name = "Throw"
+	_throw_panel.custom_minimum_size = Vector2(126, 46)
+	_throw_panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_throw_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel := Ledger.iron_panel()
+	panel.content_margin_left = 6
+	panel.content_margin_right = 6
+	_throw_panel.add_theme_stylebox_override("panel", panel)
+	parent.add_child(_throw_panel)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_throw_panel.add_child(row)
+	_throw_icon = TextureRect.new()
+	_throw_icon.texture = InventoryArt.item_icon("throwing_axe")
+	_throw_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_throw_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_throw_icon.custom_minimum_size = Vector2(38, 38)
+	_throw_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_throw_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_throw_icon)
+	var caption := VBoxContainer.new()
+	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	caption.add_theme_constant_override("separation", 0)
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(caption)
+	_text(caption, "[T] THROW", 14, BRASS).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_throw_timer = _text(caption, "", 17, BONE)
+	_throw_timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+func _refresh_throw() -> void:
+	_throw_panel.visible = _painted_state == Contracts.HealthState.ALIVE and _body.rig.weapon != "none"
+	if not _throw_panel.visible:
+		return
+	# Round up so the last fraction never reads zero before release is legal.
+	var tenths := ceili((float(_body.combat.throw_cooldown) - 0.000001) * 10.0)
+	if tenths == _throw_tenths:
+		return
+	_throw_tenths = tenths
+	_throw_timer.text = "%.1fs" % (tenths * 0.1) if tenths > 0 else "READY"
+	_throw_timer.add_theme_color_override("font_color", BONE if tenths > 0 else ALIVE_INK)
+	_throw_icon.modulate.a = 0.5 if tenths > 0 else 1.0
 
 
 ## The bust: the body in the iron clamp the menus are built out of. It renders
@@ -495,6 +556,7 @@ func _refresh_body(force: bool = false) -> void:
 		_health_label.text = ""
 		_stamina_bar.value = 0.0
 		_stamina_label.text = ""
+		_throw_panel.hide()
 		_clear_passives()
 		_tint_portrait(-1)
 		return
@@ -513,6 +575,7 @@ func _refresh_body(force: bool = false) -> void:
 		Vector2(health, max_health))
 	_stamina_readout = _update_meter(_stamina_bar, _stamina_label, _stamina_readout,
 		Vector2(float(_body.stamina), maxf(1.0, float(_body.max_stamina))))
+	_refresh_throw()
 	_refresh_passives(force)
 	_tint_portrait(state)
 

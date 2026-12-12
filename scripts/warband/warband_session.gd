@@ -680,7 +680,7 @@ func collect_new_loot() -> Array:
 		out.append([item_id, (pickup as Node3D).global_position, key, pickup.label_text(), pickup.pickup_kind])
 	return out
 
-## New arrow flights as `[origin, direction, speed, key]`, or the longer throw record.
+## New shaft flights as `[origin, direction, speed, key, optional bolt]` or a throw record.
 ## A guest only draws them; the host is the only place a hit is resolved.
 func collect_new_missiles() -> Array:
 	var out: Array = []
@@ -714,10 +714,12 @@ func collect_new_missiles() -> Array:
 			# current attitude and flight age so its spin continues, not restarts.
 			entry.append_array([key,missile.weapon,missile.weapon_index,missile.blade_length,
 				missile.gravity_scale,missile.age,missile.global_basis,missile._release_rotation,missile._release_scale])
-			if missile.makeshift_blade:
-				entry.append(true)
+			if not missile.sword_skin.is_empty():
+				entry.append(missile.sword_skin)
 		else:
 			entry.append(-key)
+			if missile is ArrowScript and missile.bolt:
+				entry.append(true)
 		out.append(entry)
 	return out
 
@@ -775,7 +777,7 @@ func receive_field_sound(event: String, at: Vector3) -> void:
 ## Host -> everyone: a shot. Visual only - a guest's copy can
 ## draw the flight but its mask is empty, so it can never resolve a hit.
 @rpc("authority", "call_remote", "unreliable")
-func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int) -> void:
+func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int, bolt := false) -> void:
 	if world == null or speed <= 0.0 or key >= 0:
 		return
 	var heading := direction.normalized()
@@ -785,6 +787,7 @@ func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int) 
 		return
 	_remember(_delivered_arrows, key)
 	var arrow := ArrowScript.new()
+	arrow.bolt = bolt
 	arrow.authoritative_damage = false
 	arrow.hit_mask = 0
 	world.add_child(arrow)
@@ -795,7 +798,7 @@ func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int) 
 ## No hit query layer, shooter, lodgeable item, callbacks or damage on a guest.
 @rpc("authority", "call_remote", "unreliable")
 func receive_throw(entry: Array) -> void:
-	if world == null or entry.size() not in [12,13] or str(entry[4]) not in ["sword","dagger"]:
+	if world == null or entry.size() not in [12,13] or str(entry[4]) not in ["sword","dagger","staff","bow"]:
 		return
 	var id := int(entry[3])
 	var key := "throw:%s" % id
@@ -805,7 +808,7 @@ func receive_throw(entry: Array) -> void:
 	var copy := ThrownScript.new()
 	copy.weapon = str(entry[4])
 	copy.weapon_index = int(entry[5])
-	copy.makeshift_blade = entry.size()==13 and bool(entry[12]) and copy.weapon=="sword" and copy.weapon_index==0
+	if entry.size() == 13: copy.sword_skin = str(entry[12])
 	copy.blade_length = float(entry[6])
 	copy.gravity_scale = float(entry[7])
 	copy.authoritative_damage = false
@@ -857,7 +860,7 @@ func _throw_rest(blade: ThrownScript) -> Dictionary:
 		moving = anchor != dummy
 		pose = anchor.global_transform.affine_inverse() * pose
 	return {"weapon": blade.weapon, "index": blade.weapon_index, "length": blade.blade_length,
-		"makeshift": blade.makeshift_blade, "fixture": fixture, "moving": moving, "pose": pose,
+		"skin": blade.sword_skin, "fixture": fixture, "moving": moving, "pose": pose,
 		"age": blade.age, "tick": controller.sim_tick() if controller != null else 0}
 
 
@@ -899,7 +902,7 @@ func receive_throw_end(key: int, rest: Dictionary) -> void:
 		copy.weapon = str(rest.weapon)
 		copy.weapon_index = int(rest.index)
 		copy.blade_length = float(rest.length)
-		copy.makeshift_blade = bool(rest.makeshift)
+		copy.sword_skin = str(rest.skin)
 		copy.hit_mask = 0
 		copy.authoritative_damage = false
 		copy.flying = false
@@ -931,6 +934,7 @@ func _on_special_launch(shaft: ArrowScript) -> void:
 		"velocity": shaft.velocity, "gravity": shaft.gravity_scale, "spiral": shaft.spiral,
 		"tick": controller.sim_tick()}
 	event["hostile"] = shaft.hostile_visuals
+	if shaft.bolt: event["bolt"] = true
 	if shaft.has_meta(&"practice_epoch"):
 		event["practice_epoch"] = shaft.get_meta(&"practice_epoch")
 	send_roguelite_event(event)
@@ -956,6 +960,7 @@ func _shaft_embedded(body: Node3D, bone: StringName, local_tip: Transform3D,
 		"player_id": player_id, "bone": bone, "local_tip": local_tip, "left": ArrowScript.STUCK_LIFETIME - shaft.age,
 		"id": shaft.ability_id, "index": shaft.ability_index}
 	event["hostile"] = shaft.hostile_visuals
+	if shaft.bolt: event["bolt"] = true
 	if shaft.has_meta(&"practice_epoch"):
 		event["practice_epoch"] = shaft.get_meta(&"practice_epoch")
 	_retained_embeds[shaft] = event
@@ -1016,6 +1021,7 @@ func _apply_shaft(event: Dictionary) -> void:
 					return # The whole flight passed before the guest could draw it.
 			var v: Vector3 = event.velocity
 			arrow = ArrowScript.new()
+			arrow.bolt = bool(event.get("bolt", false))
 			arrow.ability_id = str(event.id)
 			arrow.ability_index = int(event.index)
 			arrow.hostile_visuals = bool(event.get("hostile", false))
@@ -1073,6 +1079,7 @@ func _seat_shaft(key: int, arrow: ArrowScript, event: Dictionary) -> bool:
 		return false
 	if not is_instance_valid(arrow) or arrow.is_queued_for_deletion():
 		arrow = ArrowScript.new()
+		arrow.bolt = bool(event.get("bolt", false))
 		arrow.ability_id = str(event.id)
 		arrow.ability_index = int(event.index)
 		arrow.hostile_visuals = bool(event.get("hostile", false))
@@ -1773,11 +1780,12 @@ func _send_missiles() -> void:
 		var origin: Vector3 = entry[0]
 		var heading: Vector3 = entry[1]
 		var speed := float(entry[2])
-		if entry.size() > 4:
+		var key := int(entry[3])
+		if key > 0:
 			_stream(func(): receive_throw.rpc(entry), 0, true)
 		else:
-			var key := int(entry[3])
-			_stream(func(): receive_arrow.rpc(origin, heading, speed, key), 0, true)
+			var bolt: bool = entry.size() == 5
+			_stream(func(): receive_arrow.rpc(origin, heading, speed, key, bolt), 0, true)
 	if not _homing_shafts.is_empty() and Engine.get_physics_frames() % (2 * MISSILE_SEND_TICKS) == 0:
 		var tick := controller.sim_tick()
 		for key: int in _homing_shafts:

@@ -340,6 +340,15 @@ func apply_rank(boss: bool) -> void:
 	rig.set_body_height(size)
 
 
+## After rank, _pace and _outgoing_scale cover every gait and kit attack
+## without editing the shared AI tier or the ability performance clock.
+func apply_trial(speed: float, damage: float) -> void:
+	_rank_pace *= speed
+	damage_scale *= damage
+	if damage != 1.0:
+		set_meta(&"trial_damage", damage)
+
+
 func rank_tag_height() -> float:
 	return RankBody.tag_height(self, _collider, head_hitbox_center(), head_hit_profile().y)
 

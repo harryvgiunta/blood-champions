@@ -23,6 +23,9 @@ const ALTERNATE_BY_FAMILY := {
 	TYPE_DAGGER: "needle_rush",
 	TYPE_STAFF: "splinter_bolt",
 }
+## A second weapon replaces the family alternate, not the weapon's discipline.
+## Three Strike also remains an ordinary earnable melee technique.
+const DUAL_STARTER := "three_strike"
 const TYPE_ANY := "any"
 const TYPE_UNARMED := "unarmed"
 const TYPE_BOW := "bow"
@@ -144,20 +147,26 @@ static func requirement_label(definition: Dictionary) -> String:
 	return " or ".join(labels)
 
 
+static func _alternate(family: String, dual: bool) -> String:
+	if dual and family in [TYPE_SWORD, TYPE_DAGGER]:
+		return DUAL_STARTER
+	return ALTERNATE_BY_FAMILY[family]
+
+
 ## Family-wide choices also work on rigs without a catalog item.
-static func starter_options(family: String) -> Array[String]:
+static func starter_options(family: String, dual: bool = false) -> Array[String]:
 	var out: Array[String] = []
 	if ALTERNATE_BY_FAMILY.has(family):
 		out.append(STARTER_BY_FAMILY[family])
-		out.append(ALTERNATE_BY_FAMILY[family])
+		out.append(_alternate(family, dual))
 	return out
 
 
 ## Add the specialties for this particular equipment profile in catalog order.
 ## The index is scoped to the starter family: bow 3 is a crossbow, two-hand 4 a limb.
-static func starter_options_for_item(item: Dictionary) -> Array[String]:
+static func starter_options_for_item(item: Dictionary, dual: bool = false) -> Array[String]:
 	var family := starter_family_for_item(item)
-	var out := starter_options(family)
+	var out := starter_options(family, dual)
 	out.append_array(_specialties_for(family, item))
 	return out
 
@@ -167,15 +176,15 @@ static func _specialties_for(family: String, item: Dictionary) -> Array:
 	return profiles.get(item.get("index"), [])
 
 
-static func is_valid_item_starter(item: Dictionary, id: String) -> bool:
+static func is_valid_item_starter(item: Dictionary, id: String, dual: bool = false) -> bool:
 	var family := starter_family_for_item(item)
-	return is_valid_starter_choice(family, id) \
+	return is_valid_starter_choice(family, id, dual) \
 		or id in _specialties_for(family, item)
 
 
-static func is_valid_starter_choice(family: String, id: String) -> bool:
+static func is_valid_starter_choice(family: String, id: String, dual: bool = false) -> bool:
 	return ALTERNATE_BY_FAMILY.has(family) and (
-		id == STARTER_BY_FAMILY[family] or id == ALTERNATE_BY_FAMILY[family])
+		id == STARTER_BY_FAMILY[family] or id == _alternate(family, dual))
 
 
 static func is_starter(id: String) -> bool:
@@ -351,10 +360,8 @@ const BOW_ITEMS := ["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_
 const SWORD_ITEMS := ["sword_short", "sword_arming", "sword_great"]
 const STAFF_ITEMS := ["staff_fire", "staff_bone"]
 const SHIELD_ITEMS := ["shield_buckler", "shield_kite", "shield_tower"]
-## A blade skill performed with an axe pays double. The hafted head carries
-## weight a sword's edge does not, which is the same reason the piece lands for
-## double when it is thrown (`ItemPassives.throw_scale`); the class, never the
-## catalog id, decides it.
+## A blade skill performed with an axe pays double. Ordinary swings and throws
+## use normal weapon damage; this bonus belongs only to the skill.
 const AXE_ABILITY_SCALE := 2.0
 ## The melee effect kinds the axe's own weight rides. A backstab is the dagger's
 ## own lesson and stays dagger-priced however the other hand is filled.
@@ -467,7 +474,7 @@ const ABILITIES := [
 		"lean": 0.05,
 		"icon": "res://assets/ui/abilities/double_slash.png",
 		"element": "physical",
-		"description": "Swing twice in a wide arc in front of you.",
+		"description": "Slash twice across the enemies in front of you.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.9, "arc_degrees": 150.0,
 			"radius": 1.9, "stagger": 0.0},
 		"cues": [
@@ -545,7 +552,7 @@ const ABILITIES := [
 		"lean": 0.16,
 		"icon": "res://assets/ui/abilities/backstab.png",
 		"element": "physical",
-		"description": "Blink behind the enemy under your crosshair and stab them in the back.",
+		"description": "Blink behind the enemy under your crosshair and stab them.",
 		# The owning scene preflights the target before spending the cost; the
 		# skill needs a live body under the crosshair to step behind.
 		"effect": {"kind": "backstab", "damage_scale": 2.0, "radius": 1.2,
@@ -570,7 +577,7 @@ const ABILITIES := [
 		"lean": -0.04,
 		"icon": "res://assets/ui/abilities/fireball.png",
 		"element": "fire",
-		"description": "Hurl a fireball that explodes on impact, hitting enemies within 3 m.",
+		"description": "Hurl a fireball that explodes on impact.",
 		"effect": {"kind": "projectile", "projectile": "fireball",
 			"damage_scale": 0.72, "radius": 3.0, "speed": 22.0, "pierce": 0},
 		"cues": [{"at": 0.50, "cue": "cast"}],
@@ -613,7 +620,7 @@ const ABILITIES := [
 		"full_body_strike": true,
 		"icon": "res://assets/ui/abilities/quick_cut.png",
 		"element": "physical",
-		"description": "Make one quick cut across the enemies in front of you.",
+		"description": "Flick your blade across enemies at close range.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.8,
 			"arc_degrees": 90.0, "radius": 1.6, "stagger": 0.0},
 		"cues": [{"at": 0.30, "cue": "arc"}],
@@ -673,7 +680,7 @@ const ABILITIES := [
 		"full_body_strike": true,
 		"icon": "res://assets/ui/abilities/shield_shove.png",
 		"element": "physical",
-		"description": "After a block, shove your shield forward to stagger nearby enemies.",
+		"description": "Shove your shield forward to stagger nearby enemies.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.4,
 			"arc_degrees": 90.0, "radius": 1.5, "stagger": 0.2},
 		"cues": [{"at": 0.30, "cue": "arc"}],
@@ -734,7 +741,7 @@ const ABILITIES := [
 		"lean": 0.10,
 		"icon": "res://assets/ui/abilities/shield_bash.png",
 		"element": "physical",
-		"description": "After a block, step forward and stagger enemies with a headbutt.",
+		"description": "Step into a headbutt that staggers enemies ahead.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.5, "arc_degrees": 100.0,
 			"radius": 1.7, "stagger": 0.55},
 		"cues": [{"at": 0.26, "cue": "arc"}],
@@ -755,7 +762,7 @@ const ABILITIES := [
 		"lean": 0.14,
 		"icon": "res://assets/ui/abilities/shield_charge.png",
 		"element": "physical",
-		"description": "After a block, rush forward and strike twice with your shield.",
+		"description": "Rush forward and strike twice with your shield.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.0, "arc_degrees": 130.0,
 			"radius": 1.8, "stagger": 0.45},
 		"cues": [
@@ -778,7 +785,7 @@ const ABILITIES := [
 		"lean": 0.16,
 		"icon": "res://assets/ui/abilities/shield_slam.png",
 		"element": "physical",
-		"description": "After a block, slam your shield down to stagger enemies all around you.",
+		"description": "Slam your shield down to stagger enemies on all sides.",
 		"effect": {"kind": "melee_ring", "damage_scale": 2.2, "radius": 2.9,
 			"stagger": 0.65},
 		"cues": [{"at": 0.50, "cue": "ring"}],
@@ -878,7 +885,7 @@ const ABILITIES := [
 		"sound": "slam", "animation": "Sword_High_Chop", "full_body_strike": true, "offhand_authored": true,
 		"icon": "res://assets/ui/abilities/ground_breaker.png",
 		"element": "physical",
-		"description": "Smash the ground to hit and stagger enemies within 3 m on all sides.",
+		"description": "Smash the ground to stagger enemies on all sides.",
 		"effect": {"kind": "melee_ring", "damage_scale": 1.2, "arc_degrees": 360.0,
 			"radius": 3.0, "stagger": 1.5},
 		"cues": [{"at": 0.42, "cue": "ring"}],
@@ -987,7 +994,7 @@ const ABILITIES := [
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/grave_bloom.png",
 		"element": "nature",
-		"description": "Cast a bone pod that bursts on impact, hitting enemies within 4 m.",
+		"description": "Hurl a bone pod that bursts on impact.",
 		"effect": {"kind": "projectile", "damage_scale": 1.0, "radius": 4.0,
 			"speed": 14.0, "pierce": 0, "projectile": "bone"},
 		"cues": [{"at": 0.34, "cue": "cast"}],
@@ -1014,7 +1021,7 @@ const ABILITIES := [
 		"lean": 0.0,
 		"icon": "res://assets/ui/abilities/rebuke.png",
 		"element": "physical",
-		"description": "After a block, strike with the shield rim to stagger enemies ahead for a second.",
+		"description": "Strike with the rim of your shield to stagger enemies ahead.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.3, "arc_degrees": 90.0,
 			"radius": 2.0, "stagger": 1.0},
 		"cues": [{"at": 0.32, "cue": "arc"}],
@@ -1126,7 +1133,7 @@ const ABILITIES := [
 		"strike_leap": 0.15,
 		"icon": "res://assets/ui/abilities/fault_stamp.png",
 		"element": "physical",
-		"description": "Strike the ground to stagger nearby enemies on all sides, except behind cover.",
+		"description": "Stamp the ground to stagger nearby enemies on all sides.",
 		"effect": {"kind": "melee_ring", "damage_scale": 0.55,
 			"arc_degrees": 360.0, "radius": 2.0, "stagger": 0.36, "require_sight": true},
 		"cues": [{"at": 0.49, "cue": "ring"}],
@@ -1165,7 +1172,7 @@ const ABILITIES := [
 		"sound": "bash", "animation": "Shield_Bash", "signature": "shield_bash",
 		"lean": 0.07, "icon": "res://assets/ui/abilities/rim_hook.png",
 		"element": "physical",
-		"description": "After a block, hook the shield rim forward to stagger enemies in a narrow arc.",
+		"description": "Hook your shield forward to catch enemies in a narrow arc.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.75,
 			"arc_degrees": 48.0, "radius": 1.4, "stagger": 0.65},
 		"cues": [{"at": 0.22, "cue": "arc"}],
@@ -1267,7 +1274,7 @@ const ABILITIES := [
 		"sound": "stab", "animation": "Dagger_Stab",
 		"icon": "res://assets/ui/abilities/moth_stitch.png",
 		"element": "nature",
-		"description": "Stab twice through the same narrow gap.",
+		"description": "Thread two quick stabs through the same narrow opening.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.82, "radius": 1.35,
 			"arc_degrees": 36.0, "stagger": 0.05},
 		"cues": [{"at": 0.12, "cue": "arc"}, {"at": 0.24, "cue": "arc"}],
@@ -1308,7 +1315,7 @@ const ABILITIES := [
 		"sound": "bash", "animation": "Shield_Tidegate",
 		"icon": "res://assets/ui/abilities/tidegate.png",
 		"element": "ice",
-		"description": "After a block, step forward and sweep your shield across a wide arc.",
+		"description": "Step forward and sweep your shield across a wide arc.",
 		"effect": {"kind": "melee_arc", "damage_scale": 0.85, "radius": 1.7,
 			"arc_degrees": 138.0, "stagger": 0.72},
 		"cues": [{"at": 0.26, "cue": "arc"}],
@@ -1321,7 +1328,7 @@ const ABILITIES := [
 		"trigger": "melee_hit", "proc_chance": 0.5,
 		"icon": "res://assets/ui/abilities/ember_edge.png",
 		"element": "fire",
-		"description": "Melee hits can ignite your staff. While lit, hits cause small fire blasts. Right-click casts Fireball.",
+		"description": "Ignite or refresh your staff. While lit, melee hits cause fire blasts. Right-click casts Fireball.",
 		"effect": {"kind": "weapon_imbue", "seconds": 7.0, "damage": 18.0, "splash_radius": 0.7},
 	},
 	# Learned techniques. Keep these after every previous wire index.
@@ -1347,7 +1354,7 @@ const ABILITIES := [
 		"sound": "bone", "animation": "Staff_Grave_Bloom", "signature": "grave_bloom",
 		"icon": "res://assets/ui/abilities/sporeburst.png",
 		"element": "nature",
-		"description": "Throw a seed that bursts on impact, hitting enemies within 3.6 m with spores.",
+		"description": "Throw a seed that scatters poisonous spores on impact.",
 		"effect": {"kind": "projectile", "projectile": "sporeburst", "damage_scale": 0.86,
 			"speed": 18.0, "pierce": 0, "radius": 3.6},
 		"cues": [{"at": 0.4, "cue": "cast"}],
@@ -1373,7 +1380,7 @@ const ABILITIES := [
 		"sound": "bone", "animation": "Staff_Orrery_Seed", "signature": "orrery_seed",
 		"icon": "res://assets/ui/abilities/winter_star.png",
 		"element": "ice",
-		"description": "Cast an ice star that shatters on impact, hitting enemies within 3 m.",
+		"description": "Cast a star of ice that shatters on impact.",
 		"effect": {"kind": "projectile", "projectile": "winter_star", "damage_scale": 0.94,
 			"speed": 21.0, "pierce": 0, "radius": 3.0},
 		"cues": [{"at": 0.45, "cue": "cast"}],
@@ -1386,7 +1393,7 @@ const ABILITIES := [
 		"sound": "fire", "animation": "Staff_Fireball_Sling", "signature": "fireball",
 		"icon": "res://assets/ui/abilities/sun_cinder.png",
 		"element": "fire",
-		"description": "Hurl a cinder that pierces one enemy, then bursts in a 2.1 m radius on impact.",
+		"description": "Hurl a cinder that pierces one enemy and bursts on the next impact.",
 		"effect": {"kind": "projectile", "projectile": "sun_cinder", "damage_scale": 0.78,
 			"speed": 26.0, "pierce": 1, "radius": 2.1},
 		# Release on the inward pass, not at maximum lateral extension.
@@ -1400,7 +1407,7 @@ const ABILITIES := [
 		"sound": "bone", "animation": "Staff_Cinder_Lance", "signature": "cinder_lance",
 		"icon": "res://assets/ui/abilities/blood_needle.png",
 		"element": "physical",
-		"description": "Shoot a thin spike that can hit up to five enemies in a line.",
+		"description": "Drive a needle of blood through up to five enemies in a line.",
 		"effect": {"kind": "projectile", "projectile": "blood_needle", "damage_scale": 0.88,
 			"speed": 46.0, "pierce": 4, "radius": 0.0},
 		"cues": [{"at": 0.2, "cue": "cast"}],
@@ -1439,7 +1446,7 @@ const ABILITIES := [
 		"sound": "slash", "animation": "Sword_Quick_Cut",
 		"icon": "res://assets/ui/abilities/searing_arc.png",
 		"element": "fire",
-		"description": "Make one fiery slash across a wide arc in front of you.",
+		"description": "Sweep a burning blade through the enemies ahead.",
 		"effect": {"kind": "melee_arc", "damage_scale": 1.1, "arc_degrees": 160.0,
 			"radius": 2.1, "stagger": 0.15},
 		"cues": [{"at": 0.30, "cue": "arc"}],
@@ -1478,7 +1485,7 @@ const ABILITIES := [
 		"sound": "bash", "animation": "Shield_Bash",
 		"icon": "res://assets/ui/abilities/cinder_guard.png",
 		"element": "fire",
-		"description": "After a block, bash with your shield to release a ring of fire around you.",
+		"description": "Bash with your shield to release a ring of fire around you.",
 		"effect": {"kind": "melee_ring", "damage_scale": 1.75, "arc_degrees": 360.0,
 			"radius": 2.25, "stagger": 0.40, "require_sight": true},
 		"cues": [{"at": 0.35, "cue": "ring"}],
@@ -1610,17 +1617,22 @@ static func staff_cast(rig) -> String:
 static func _rig_choice(rig, family: String) -> String:
 	var choices: Variant = rig.get("starter_choices")
 	var choice: Variant = choices.get(family) if choices is Dictionary else null
-	if not choice is String:
-		return str(STARTER_BY_FAMILY.get(family, ""))
-	if is_valid_starter_choice(family, choice):
-		return choice
-	return _starter_pick(family, choice, _rig_starter_item(rig, family))
+	if choice is String and not choice.is_empty():
+		if is_valid_starter_choice(family, choice, rig.get("weapon") == "dual"):
+			return choice
+		var item := _rig_starter_item(rig, family)
+		if starter_family_for_item(item) == family and choice in _specialties_for(family, item):
+			return choice
+	return STARTER_BY_FAMILY.get(family, "")
 
 
 ## The same selection without a pose, for the canonical run inventory.
-static func starter_for_item(item: Dictionary, choices: Dictionary) -> String:
+static func starter_for_item(item: Dictionary, choices: Dictionary, dual: bool = false) -> String:
 	var family := starter_family_for_item(item)
-	return _starter_pick(family, choices.get(family), item)
+	var choice: Variant = choices.get(family)
+	if choice is String and is_valid_item_starter(item, choice, dual):
+		return choice
+	return STARTER_BY_FAMILY.get(family, "")
 
 
 ## A catalog item has one starter family: staff keeps its own choice even when
@@ -1635,17 +1647,6 @@ static func starter_family_for_item(item: Dictionary) -> String:
 			if category == "1h": return TYPE_SWORD
 			if category == "2h": return TYPE_TWO_HAND
 	return ""
-
-
-## Only a real matching item can extend the family pair. A stale pick, an
-## unknown family choice or a legacy body without item identity gets its default.
-static func _starter_pick(family: String, choice: Variant, item: Dictionary) -> String:
-	if choice is String and not choice.is_empty():
-		if is_valid_starter_choice(family, choice):
-			return choice
-		if starter_family_for_item(item) == family and choice in _specialties_for(family, item):
-			return choice
-	return STARTER_BY_FAMILY.get(family, "")
 
 
 ## Archer resolves its held catalog ID against the current pose and index. Do
@@ -1696,8 +1697,7 @@ static func damage_for(definition: Dictionary, rig) -> float:
 
 ## True when the swinging hand holds an axe. The class is the rig's own answer -
 ## `swing_weapon_class` is the level every replica knows from the wire - so a
-## skin that swaps the mesh keeps the rule, exactly as the throw's multiplier
-## reads it.
+## skin that swaps the mesh keeps the rule.
 static func swings_an_axe(rig) -> bool:
 	if not is_instance_valid(rig) or not rig.has_method("swing_weapon_class"):
 		return false

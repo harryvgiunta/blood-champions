@@ -53,7 +53,7 @@ def main():
         with log.open('wb') as stream:
             run = subprocess.run(command, cwd=sandbox, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=120)
         text = log.read_text(encoding='utf-8', errors='replace')
-        if run.returncode or 'ERROR:' in text or 'ARENA_LOOKBOOK sets=11' not in text:
+        if run.returncode or 'ERROR:' in text or 'ARENA_LOOKBOOK sets=12' not in text:
             errors = [line for line in text.splitlines() if 'ERROR:' in line]
             raise SystemExit(f'Lookbook failed. {log}\n' + ('\n'.join(errors[:12]) or text[-1500:]))
     rows = [json.loads(line.removeprefix('ARENA_PLATE ')) for line in text.splitlines() if line.startswith('ARENA_PLATE ')]

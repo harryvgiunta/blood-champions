@@ -4,6 +4,7 @@ extends Node3D
 ##
 ##     godot --path . playtest/item_studio.tscn
 ##     godot --path . playtest/item_studio.tscn -- --probe
+##     godot --path . playtest/item_studio.tscn -- --armor
 ##
 ## Armour is framed on the body region it covers (gloves and boots bring both
 ## sides together in one picture); weapons are the held models, shot alone on a
@@ -12,6 +13,7 @@ extends Node3D
 
 const Archer = preload("res://scripts/archer.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
+const Goods = preload("res://scripts/warband/armory_goods.gd")
 const Bow = preload("res://scripts/bow.gd")
 const ShieldScript = preload("res://scripts/shield.gd")
 const StateScript = preload("res://scripts/player_state.gd")
@@ -36,6 +38,8 @@ const PAIR_GAP := 8
 
 var _viewport: SubViewport
 var _camera: Camera3D
+var _armor_sky: Environment
+var _armor_key: DirectionalLight3D
 var _rig
 var _probe := false
 
@@ -87,6 +91,25 @@ func _build_stage() -> void:
 	env.ambient_light_energy = 1.45
 	environment.environment = env
 	_viewport.add_child(environment)
+	# Bare steel needs a horizon to reflect even on the alpha stage. Light
+	# the worn pieces from -Z; the laid-out pairs already face the +Z key.
+	var sky_paint := ProceduralSkyMaterial.new()
+	sky_paint.sky_top_color = Color("8197b9")
+	sky_paint.sky_horizon_color = Color("efebe1")
+	sky_paint.ground_horizon_color = Color("cebd9f")
+	sky_paint.ground_bottom_color = Color("52515b")
+	_armor_sky = env.duplicate() as Environment
+	_armor_sky.ambient_light_color = Color("c1ccd9")
+	_armor_sky.ambient_light_energy = 0.9
+	_armor_sky.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	_armor_sky.sky = Sky.new()
+	_armor_sky.sky.sky_material = sky_paint
+	_armor_key = DirectionalLight3D.new()
+	_armor_key.rotation_degrees = Vector3(-32.0, -138.0, 0.0)
+	_armor_key.light_color = Color("ffe3c5")
+	_armor_key.light_energy = 0.95
+	_armor_key.visible = false
+	_viewport.add_child(_armor_key)
 	_rig = Archer.new()
 	_viewport.add_child(_rig)
 	# The studio poses the rig once per item; nothing should advance the idle
@@ -99,6 +122,20 @@ func _render_all() -> void:
 	var ids: Array = StateScript.ITEMS.keys()
 	# `-- --only <item id>` re-shoots one icon without rewriting the other sixty.
 	var args := OS.get_cmdline_user_args()
+	if args.has("--armor"):
+		for item_id: String in ids:
+			var item: Dictionary = StateScript.ITEMS[item_id]
+			if item.category == "armor" and ArmorData.SET_IDS[item["set"]] != "naked":
+				await _render_item(item_id, "%s/%s.png" % [OUT_DIR, item_id])
+				print("ITEM_ICON ", item_id)
+		# The existing bundle portraits no longer have individual shop rows.
+		_armor_key.visible = true
+		for kind in ["leather", "mail", "plate"]:
+			_show_character()
+			_apply_armor_set(ArmorData.SET_IDS.find(kind))
+			await _capture_alpha(Vector3(0, 0.96, 0), 1.03, Vector3(0.22, 0.08, -1),
+				"%s/armor_%s.png" % [OUT_DIR, kind])
+		return
 	var at_index := args.find("--only")
 	if at_index >= 0 and at_index + 1 < args.size():
 		var only := str(args[at_index + 1])
@@ -124,8 +161,23 @@ func _render_item(item_id: String, output: String) -> void:
 	_viewport.size = Vector2i(RENDER_SIZE,RENDER_SIZE)
 	var category := str(item.get("category",""))
 	var slot := str(item.get("slot",""))
+	var armor: bool = category == "armor" and ArmorData.SET_IDS[item["set"]] != "naked"
+	_camera.environment = _armor_sky if armor else null
+	_armor_key.visible = armor and slot not in ["hands", "feet"]
 	if category == "armor" and slot in ["hands","feet"]:
-		await _render_pair(item,slot,output)
+		if not armor:
+			await _render_pair(item, slot, output)
+		else:
+			# The display pose brings both hands together without cropping the
+			# vambraces. Frame the entire pair, including the tallest boot tops.
+			_rig.visible = false
+			var pair := Goods.build(item_id)
+			_viewport.add_child(pair)
+			var bounds := _node_world_bounds(pair)
+			var direction := Vector3(0.32, 1.0, 0.52) if slot == "hands" else Vector3(0.72, 0.24, 1.0)
+			await _capture_alpha(bounds.get_center(), bounds.size.length() * 0.52, direction, output, -18.0 if slot == "hands" else 0.0)
+			pair.free()
+			_rig.visible = true
 		return
 	if str(item.get("kind", "")) == "torch":
 		_apply_torch(item_id)
@@ -463,9 +515,10 @@ func _capture_alpha(center: Vector3, radius: float, direction: Vector3, output: 
 		_frame_region({"center":center, "radius":radius, "dir":direction, "roll":roll})
 		image = await _capture()
 		var used := image.get_used_rect()
+		var bleed := 30 if _camera.environment == _armor_sky else 1
 		if used.size.x > 2 and used.size.y > 2 \
-				and used.position.x > 1 and used.position.y > 1 \
-				and used.end.x < RENDER_SIZE - 1 and used.end.y < RENDER_SIZE - 1:
+				and used.position.x > bleed and used.position.y > bleed \
+				and used.end.x < RENDER_SIZE - bleed and used.end.y < RENDER_SIZE - bleed:
 			break
 		radius *= 1.35
 	image = _crop_used(image)

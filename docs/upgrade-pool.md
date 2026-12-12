@@ -331,9 +331,15 @@ The older Storm and Hex proposals further down are not active effects. The follo
 | --- | --- | --- |
 | Lingering Pain | Common | +15% damage over time, including damaging fields and delayed wounds |
 | Honed Steel | Common | +10% physical damage |
+| Fire Mastery, Ice Mastery, Nature Mastery | Common | +15% damage with the named element |
 | Venom Oil, Cinder Oil, Rime Oil | Common | +10% Nature, Fire or Ice damage and +10% chance for hits to add the corresponding status |
 | Sanguine Shot, Flaying Edge | Common, Epic | +10% chance for a bow hit or melee hit respectively to add another Bleed |
 | Elemental Expert | Epic | +4% hit damage per distinct active status on the victim |
+| Flashover | Epic | Killing a burning enemy: 20% chance to explode for 20% of its max health as Fire damage |
+| Cold Snap | Epic | Killing an enemy with Cold: 20% chance to deal 5 Ice damage and apply Cold |
+| Rootburst | Epic | Killing a poisoned enemy: 20% chance for tree tendrils to deal 20 Nature damage and spread Poison |
+
+Each burst hits enemies within 3 m. The chance stays at 20% at every rank; only damage stacks. Look under **Abilities** for the three bursts and **Damage Mods** for the masteries.
 
 ## Rarity, and what it now buys
 
@@ -404,8 +410,8 @@ land its pose before the body did.
 
 Three sentences cover it. **The chest is the commons shelf** - three cards at a
 time, of the one rarity the gate promised. **A legendary is a promise**: the
-island's ladder rolls it, the elite trial raises the promise a rung and the swarm
-trial doubles the box. **Greed is never a promise**: it is the totem's one offer and
+island's ladder rolls it, the elite trial raises the promise a rung and the 2X
+trial pays two boxes. **Greed is never a promise**: it is the totem's one offer and
 the boss's hoard.
 
 ### The roll

@@ -237,6 +237,8 @@ func _material(authored: BaseMaterial3D, spec: Dictionary, slot: String, set_ind
 	material.set_shader_parameter("roughness", authored.roughness)
 	material.set_shader_parameter("roughness_texture", authored.roughness_texture)
 	material.set_shader_parameter("roughness_channel", CHANNELS[authored.roughness_texture_channel])
+	material.set_shader_parameter("packed_cavity", authored.ao_enabled and authored.ao_texture != null
+		and authored.ao_texture == authored.roughness_texture and authored.ao_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_RED)
 	material.set_shader_parameter("metallic", authored.metallic)
 	material.set_shader_parameter("metallic_texture", authored.metallic_texture)
 	material.set_shader_parameter("metallic_channel", CHANNELS[authored.metallic_texture_channel])

@@ -7,7 +7,7 @@ extends RefCounted
 ## inventory behaviour. This file is the layer above it: what each piece does in
 ## the arena loop, expressed in numbers the proc engine and the firing controllers
 ## actually read - a damage multiplier over the rig's own base, a rate multiplier,
-## a proc coefficient, a pierce budget, a spread, and whether the piece throws.
+## a proc coefficient, a pierce budget, a spread, and any throw charges.
 ##
 ## Everything already in the repo is registered automatically (`_derive`), so a
 ## weapon added to the catalog tomorrow appears in the pool without a second list
@@ -95,8 +95,7 @@ const AUTHORED := {
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.5, "gore": 2.0, "throw_charges": 3, "throw_regen": 1.1,
 		"rarity": RARITY_COMMON, "unlock_cost": 2,
-		"description": "A hafted head balanced to throw. Three charges, a heavy " +
-"arc, and a gore multiplier that takes limbs off.",
+		"description": "A hafted head balanced to throw, with a heavy arc and high gore.",
 	},
 	"throwing_axe": {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "throwing_axe",
@@ -104,7 +103,7 @@ const AUTHORED := {
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.6, "gore": 2.2, "throw_charges": 3, "throw_regen": 1.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 4,
-		"description": "The arena's own throwing axe: three heavy arcs, a gore " +
+		"description": "The arena's own throwing axe: a heavy arc, a gore " +
 "multiplier that opens a body, and enough stagger to stop a charge.",
 	},
 	"dagger_throwing": {
@@ -113,8 +112,7 @@ const AUTHORED := {
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.8, "gore": 1.1, "throw_charges": 5, "throw_regen": 0.45,
 		"rarity": RARITY_COMMON, "unlock_cost": 2,
-		"description": "A balanced knife and a fast hand: five quick throws on a " +
-"short recharge, and the best proc coefficient on the makeshift tier.",
+		"description": "A fast, balanced knife with the best proc coefficient on the makeshift tier.",
 	},
 	"javelin_iron": {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 6, "archetype": "javelin",
@@ -123,7 +121,7 @@ const AUTHORED := {
 		"knockback": 1.8, "gore": 2.4, "throw_charges": 2, "throw_regen": 2.2,
 		"rarity": RARITY_LEGENDARY, "unlock_cost": 6,
 		"description": "A whole iron-headed shaft, thrown for stagger and " +
-"dismemberment. Two charges on a long recharge, and it punches through.",
+"dismemberment.",
 	},
 	"dagger_ironwood": {
 		"weapon_class": MELEE, "item_kind": "dagger", "item_index": 1, "archetype": "shiv",
@@ -132,7 +130,7 @@ const AUTHORED := {
 		"knockback": 0.8, "gore": 0.9, "throw_charges": 4, "throw_regen": 0.6,
 		"rarity": RARITY_COMMON, "unlock_cost": 0,
 		"description": "The wood's own shiv, quick in the hand and quicker out " +
-"of it. Four throws on a short recharge. Free from the first level.",
+"of it. Free from the first level.",
 	},
 }
 

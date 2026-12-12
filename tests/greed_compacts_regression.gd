@@ -48,6 +48,7 @@ func attack(id: String, kind: String) -> Vector3:
 		var swing_damage := float(body.combat._swing_state("right").damage)
 		return Vector3(ticks_to("READY"), 0, swing_damage)
 	var throwing := kind == "throw"
+	if throwing: body.combat.advance(body.combat.throw_cooldown)
 	check(body.combat.begin_throw() if throwing else body.combat.begin_draw(), "begin " + id)
 	var charge := ticks_to("T_HOLD" if throwing else "HOLDING")
 	var previous = game.projectiles.back() if not game.projectiles.is_empty() else null

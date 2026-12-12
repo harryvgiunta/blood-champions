@@ -1002,7 +1002,7 @@ func _check_run() -> void:
 	check(run.stands_whole_map(), "level one is the wood, which stands its map")
 	check(run._queue.is_empty(), "the wood holds no faction body back")
 	var crowd: Array = run.live_mobs()
-	check(crowd.size() == run._roster.size() and crowd.size() >= 4,
+	check(crowd.size() == run._roster.size() and not crowd.is_empty(),
 		"the whole wave is standing on the opening frame (%d of %d)"
 		% [crowd.size(), run._roster.size()])
 	var outside := 0
@@ -1186,9 +1186,14 @@ func _check_waves() -> void:
 	var wave_total: int = run._roster.size()
 	print("ROGUELITE_WAVE level=%d bodies=%d budget=%.1f" % [run.level, wave_total,
 		run.wave_budget()])
-	check(wave_total >= 4, "a level is a crowd, not a skirmish (%d bodies)" % wave_total)
-	check(run.live_mobs().size() >= 4,
-		"and the crowd is on the field, not queued (%d)" % run.live_mobs().size())
+	var opening_budget := DirectorScript.LEVEL_BUDGET * 0.5
+	var spent := 0.0
+	for spec in run._roster:
+		spent += float(spec.cost)
+	check(spent >= opening_budget and spent - float(run._roster.back().cost) < opening_budget,
+		"the opening wave stops as soon as it spends half the normal budget")
+	check(run.live_mobs().size() - run._blood_live() == wave_total,
+		"the whole faction wave is on the field, not queued")
 	var listed := 0
 	for mob in run.live_mobs():
 		if game.guards.has(mob):
@@ -1316,9 +1321,17 @@ func _check_waves() -> void:
 	# level still owes a fight, never an early chest. Drain it through tick,
 	# not admin kill (which intentionally cancels all unfielded bodies).
 	var brood = run._brood
-	check(brood != null and brood.total >= 18, "an extra combat brood was rolled")
+	check(brood != null and brood.total == 12 and brood.cap == 6,
+		"the first solo floor halves both nest arrivals and simultaneous attackers")
+	var forms := {}
+	var speeds := {}
+	var fuses := {}
 	for _round in 24:
 		for mob in run.live_mobs():
+			if mob.is_in_group("blood_spawn"):
+				forms[mob.form] = true
+				speeds[mob.fast] = true
+				fuses[mob.volatile_body] = true
 			mob.take_damage(4096.0, 1)
 		if run._brood_pending() > 0:
 			run.tick(0.01)
@@ -1328,6 +1341,8 @@ func _check_waves() -> void:
 		if run.level_cleared:
 			break
 		check(run._blood_live() <= brood.cap, "blood bodies obey their own live cap")
+	check(forms.size() == 4 and speeds.size() == 2 and fuses.size() == 2,
+		"the real hatch fields all four forms, both paces and volatile individuals")
 	check(brood != null and brood.posts.size() >= 4 and brood.posts.size() <= 6,
 		"the brood stalks the map from four to six distinct nests")
 	var clear_gold: int = run.gold()
@@ -1543,8 +1558,8 @@ func _check_rewards() -> void:
 		if int(contract_chest.get("mult", 1)) > 1:
 			doubles += 1
 	trials.sort()
-	check(trials == ["elite", "open", "swarm"],
-		"one gate each of open, elite and swarm (%s)" % str(trials))
+	check(trials == ["double", "elite", "open"],
+		"one gate each of open, elite and double (%s)" % str(trials))
 	check(unpaid == 0,
 		"every gate promises a real surface at a tier it can pay (%s)" % str(surfaces))
 	check(not surfaces.has(Mods.CHEST_KEY), "no combat gate promises the boss's keys")
@@ -1557,7 +1572,7 @@ func _check_rewards() -> void:
 			% broken_hands)
 	check(off_contract == 0,
 		"and every card in it is the rarity the gate promised (%d off)" % off_contract)
-	check(doubles == 1, "the swarm gate promises a 2X chest (%d)" % doubles)
+	check(doubles == 1, "exactly one gate promises a 2X chest (%d)" % doubles)
 	check(str(Props.payload_of(gates[0]).get("title", "")) == str(StageScript.biome(biomes[0]).name),
 		"a gate's lintel carries its own biome")
 	var first_label := str(Props.payload_of(gates[0]).get("label", ""))
@@ -1566,8 +1581,9 @@ func _check_rewards() -> void:
 		.get("chest", {}).get("surface", ""))
 	check(first_label.find(Mods.surface_label(first_surface)) >= 0,
 		"the lintel names the chest it promises (%s)" % first_label)
-	var first_trial := str(Props.payload_of(gates[0]).get("contract", {}).get("trial", ""))
-	check(first_label.find(str(first_trial).to_upper()) >= 0,
+	var first_contract: Dictionary = Props.payload_of(gates[0]).contract
+	var first_trial := str(first_contract.trial_params.get("label", first_contract.trial))
+	check(first_label.find(first_trial.to_upper()) >= 0,
 		"and the trial that prices it (%s)" % first_label)
 	var closest := INF
 	for first in gates.size():
@@ -1706,7 +1722,7 @@ func _check_prop_models() -> void:
 		visual.free()
 	for biome in ["wilderness", "caves", "arena"]:
 		var visual: Node3D = GateVisual.new()
-		visual.setup(biome, Color.WHITE)
+		visual.setup(biome, Color.WHITE, Mods.CHEST_ABILITY, "combat")
 		var box := _model_bounds(visual)
 		check(box.size.x > 0.0 and absf(box.get_center().x) < 0.02,
 			"the %s gate is centred on the prop its sheet and plates hang from (%.2f m off)"
@@ -1986,26 +2002,21 @@ func _check_shop_and_boss() -> void:
 	await physics_frame
 	var boss_blood := 0
 	var mothers := 0
-	var forms := {}
-	var speeds := {}
-	var fuses := {}
+	var reserved_young := 0
 	for _round in 60:
 		run.tick(2.5)
 		for mob in run.live_mobs():
 			if mob.is_in_group("blood_spawn"):
 				boss_blood += 1
-				if mob.matriarch: mothers += 1
-				forms[mob.form] = true
-				speeds[mob.fast] = true
-				fuses[mob.volatile_body] = true
+				if mob.matriarch:
+					mothers += 1
+					reserved_young += mob._litter.count
 				mob.take_damage(4096.0, 1)
 		run.tick(0.2)
 		if run._brood_pending() == 0 and run._blood_live() == 0:
 			break
-	check(mothers == 1 and boss_blood + 10 * mothers == 18,
-		"the killed-before-birth matriarch takes her ten reserved young with her (%d born, %d mothers)" % [boss_blood, mothers])
-	check(forms.size() == 4 and speeds.size() == 2 and fuses.size() == 2,
-		"the real hatch fields all four forms, both paces and volatile individuals")
+	check(mothers == 1 and reserved_young > 0 and boss_blood + reserved_young == roundi(18 * 0.25),
+		"the matriarch and her unhatched young share the reduced Forest boss allowance")
 	check(not run.level_cleared and int(meta.keys) == keys_before, "the brood is not the floor boss")
 	check(run.live_mobs().size() > 1, "the boss still has an escort")
 	for mob in run.live_mobs():
@@ -2103,7 +2114,8 @@ func _check_shop_and_boss() -> void:
 ## inside the sanctuary even on the Hollow's offset and settled floor.
 func _check_perimeter() -> void:
 	var hatch = run._brood
-	check(hatch != null and hatch.pending() > 0, "the stop has a finite perimeter brood")
+	check(hatch != null and hatch.total >= 3 and hatch.total <= 5 and hatch.cap == 2,
+		"the Forest trading perimeter has a quarter-sized brood")
 	if hatch == null:
 		return
 	await physics_frame
@@ -2118,7 +2130,7 @@ func _check_perimeter() -> void:
 			"even a volatile perimeter spawn cannot burst into the shop")
 
 
-## A swarm contract promises a 2X chest, and a chest is stood one a soul: a 2X
+## A double contract promises a 2X chest, and a chest is stood one a soul: a 2X
 ## promise under a party of two is four boxes, two for each player, each with its
 ## own three offers and its owner's name on the plate.
 func _check_double_chest() -> void:
@@ -2129,8 +2141,8 @@ func _check_double_chest() -> void:
 	run._clear_stage_props()
 	run.active_contract = {
 		"kind": "combat", "biome": run.biome_id, "faction": "clones",
-		"trial": "swarm",
-		"trial_params": {"budget_mult": 1.5, "live_cap_add": 6},
+		"trial": "double",
+		"trial_params": {"id": "swarm", "label": "Swarm", "budget_mult": 1.5, "live_cap_add": 6},
 		"chest": {"surface": Mods.CHEST_ATTACK, "tier": Mods.RARITY_COMMON,
 			"mult": 2},
 		"label": "ATTACK  ·  COMMON  ·  2X  ·  SWARM",
@@ -2369,7 +2381,16 @@ func _check_island_carry() -> void:
 	run.tick(0.05)
 	for serial in run._owed_chests.keys():
 		_claim_test_chest(run.prop_for_serial(serial), 1)
+	var carried_health: float = body.max_health * 0.5
+	var stamina_cap: float = body.max_stamina + 20.0
+	body.health = carried_health
+	body.max_stamina = stamina_cap
+	body.stamina = 0.0
+	body._exhausted = true
 	run.advance_level("caves")
+	check(body.health == carried_health, "the gate carries current health without healing")
+	check(body.stamina == stamina_cap and not body._exhausted,
+		"the gate restores the player's full stamina and clears sprint exhaustion")
 	check(run.stage_index == 1 and run.level == 11,
 		"level eleven is a new island (island %d, level %d)" % [run.stage_index, run.level])
 	var carried = run.players.get(1)

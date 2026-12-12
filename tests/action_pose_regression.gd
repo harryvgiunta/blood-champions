@@ -527,6 +527,54 @@ func check_run_carry(rig: Node3D) -> void:
 	rig.advance_animation(0.2)
 
 
+## A correct tip and socket can still mask a half-turn at the wrist. Read the
+## visible joints during both handoffs and after each hand has cut separately.
+func check_paired_axes(rig: Archer) -> void:
+	rig.apply_loadout(Kit.build_loadout("axe_makeshift","hatchet_makeshift",{}))
+	rig.set_locomotion(Vector3.ZERO,true)
+	rig.advance_animation(0.3)
+	var worst_wrist := 0.0
+	var worst_fold := 0.0
+	var worst_step := 0.0
+	var edge_alignment := 1.0
+	var previous := {}
+	for beat: String in ["idle","run","stop","guard","lower","right","left"]:
+		var frames := 240 if beat == "idle" else (60 if beat == "run" else 20)
+		rig.set_locomotion(Vector3.FORWARD*6.4 if beat == "run" else Vector3.ZERO,true)
+		if beat == "guard" or beat == "lower":
+			rig.set_blocking(beat == "guard",Vector3.FORWARD)
+		if beat == "right" or beat == "left":
+			check(rig.begin_melee(beat,"diagonal_"+beat),beat+" axe starts its cut")
+			frames += ceili(60.0*rig.melee_seconds(beat))
+		for frame in frames:
+			rig.advance_animation(1.0/60.0)
+			for arm in 2:
+				var chain := rig._arms[arm]
+				# Measure the resting arm throughout the other hand's attack,
+				# and the swinging arm from its last key into the ready hold.
+				if rig.has_melee("left" if arm == 0 else "right"):
+					for bone in chain: previous.erase(bone)
+					continue
+				var wrist := rig._bone_world(chain[2]).origin
+				var ulna := wrist-rig._bone_world(chain[1]).origin
+				var middle := rig._bone_world(rig._bones.middle_01_l if arm == 0 else rig._bones.middle_01_r).origin
+				var q := rig.skeleton.get_bone_pose_rotation(chain[2])
+				var rest := rig.skeleton.get_bone_rest(chain[2]).basis.get_rotation_quaternion()
+				worst_wrist = maxf(worst_wrist,q.angle_to(rest))
+				worst_fold = maxf(worst_fold,ulna.angle_to(middle-wrist))
+				# Both sculptures have the cutting edge on +X, toward the knuckles.
+				var axe := rig.active_off_weapon if arm == 0 else rig.active_sword
+				var model := axe.get_node("Model") as MeshInstance3D
+				edge_alignment = minf(edge_alignment,model.global_basis.x.normalized().dot(wrist.direction_to(middle)))
+				for bone in chain:
+					var turn := rig.skeleton.get_bone_pose_rotation(bone)
+					if previous.has(bone): worst_step = maxf(worst_step,turn.angle_to(previous[bone]))
+					previous[bone] = turn
+	check(worst_wrist < deg_to_rad(80.0),"Paired axe wrists stay near neutral (%.1f degrees)" % rad_to_deg(worst_wrist))
+	check(worst_fold < deg_to_rad(75.0),"Paired axe palms follow the forearms (%.1f degrees)" % rad_to_deg(worst_fold))
+	check(worst_step < deg_to_rad(25.0),"No joint snap between axe holds (%.1f degrees/frame)" % rad_to_deg(worst_step))
+	check(edge_alignment > 0.95,"Both axe edges face away from the wrists (%.2f)" % edge_alignment)
+
 func run() -> void:
 	var holder := Node3D.new()
 	root.add_child(holder)
@@ -570,6 +618,7 @@ func run() -> void:
 	check_guard(rig,2)
 	check_guard(rig,4)
 	check_run_carry(rig)
+	check_paired_axes(rig)
 	var replica := Archer.new()
 	holder.add_child(replica)
 	replica.set_physics_process(false)

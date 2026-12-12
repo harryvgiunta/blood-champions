@@ -6,7 +6,6 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
-const Art = preload("res://scripts/roguelite/card_art.gd")
 const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
 const GROUP_LABEL := {Mods.INVENTORY_DAMAGE: "damage mod", Mods.INVENTORY_ABILITY: "ability mod",
 	Mods.INVENTORY_UPGRADE: "upgrade"}
@@ -46,7 +45,6 @@ const PERCENT_LABEL := {
 	"splash_frac": "Hit damage dealt as splash",
 	"spike_chance": "Chance of a thorn eruption",
 	"double_chance": "Chance of a bonus attack",
-	"wave_damage": "Weapon damage per crescent",
 	"wave_chance": "Chance to empower swings on melee hit",
 	"throw_damage_mult": "Throw damage bonus",
 	"throw_speed_mult": "Throw speed bonus",
@@ -89,6 +87,8 @@ const PERCENT_LABEL := {
 	"damage_per_stack": "Damage per upgrade stack (before diminishing returns)",
 	"shock_on_hurt": "Damage taken returned to enemies",
 	"explode_on_kill": "Victim health dealt as damage",
+	"fire_burst_fraction": "Victim's max health as Fire damage",
+	"element_burst_chance": "Chance on a matching kill",
 	"crit_burst": "Critical hit damage dealt as splash",
 	"mega_crit_chance": "Chance to upgrade a critical hit",
 	"chest_chance": "Chance of an extra chest",
@@ -101,7 +101,6 @@ const PERCENT_LABEL := {
 	"enemy_health_mult": "Enemy health bonus",
 	"standing_drain": "Max health lost per second standing still",
 	"melee_lifesteal": "Melee damage restored as health",
-	"proc_coeff_mult": "On-hit effect strength bonus",
 	"attack_on_kill": "Attack speed bonus after a kill",
 	"attack_per_island": "Attack speed bonus per island (before diminishing returns)",
 	"damage_on_kill": "Damage bonus after a kill",
@@ -171,6 +170,8 @@ const QUANTITY_FORMAT := {
 	"aura_radius": "Aura radius: %s m",
 	"shock_radius": "Retaliation radius: %s m",
 	"explode_radius": "Blast radius: %s m",
+	"ice_burst_damage": "Base Ice damage: %s",
+	"nature_burst_damage": "Base Nature damage: %s",
 	"chest_offers": "Change in chest choices: %s",
 	"crit_burst_radius": "Burst radius: %s m",
 	"mega_crit_mult": "Mega critical damage: %s×",
@@ -213,9 +214,9 @@ static func ability_entry(id: String, rank: int, starter: bool, staff: bool) -> 
 		stats += "\nRank 1 comes from gear and cannot be dropped."
 	return {"id": id, "source": "ability", "level": rank, "name": str(row.get("name", id.capitalize())), "active": true,
 		"group": Mods.INVENTORY_ABILITY, "rarity": "ability",
-		"kind": "Starter ability" if starter else "Ability", "icon": art if art != null else Art.sigil("ability"),
+		"kind": "Starter ability" if starter else "Ability", "icon": art,
 		"element": copy.element, "tint": copy.tint, "brief": copy.trigger, "stats": stats,
-		"detail": copy.outcome if copy.status.is_empty() else copy.status}
+		"detail": copy.action, "status": copy.status}
 
 static func mod_entry(id: String, rank: int, engine, family: String) -> Dictionary:
 	var rarity := Mods.rarity_of(id)
@@ -223,7 +224,7 @@ static func mod_entry(id: String, rank: int, engine, family: String) -> Dictiona
 	var group := Mods.inventory_group_of(id)
 	var detail := Mods.description_of(id)
 	if rarity == Mods.RARITY_GREED:
-		detail += " Signed Greed bargains cannot be dropped."
+		detail += " Greed upgrades cannot be dropped."
 	var active: bool = engine.fits_equipment(id)
 	var lines := PackedStringArray()
 	if active:
@@ -246,12 +247,15 @@ static func mod_entry(id: String, rank: int, engine, family: String) -> Dictiona
 static func _stat_line(engine, family: String, key: String, tagged: bool) -> String:
 	match key:
 		"wave_step": return "" # Already reflected in wave_damage.
+		"proc_coeff_mult": return "" # Projectile metadata, not a bonus to damage or odds.
 		"bow_no_nock": return "Automatic nocking"
 		"bow_spiral": return "Spiral flight"
 		"throw_homing": return "Homing throws"
 		"mark_lockout.chill": return "Chill disabled"
 		"ability_damage_mult", "spell_damage_mult", "arrow_damage_mult": key = "skill_power"
 	var value: float = engine.stat_for(family, key) if tagged else engine.stat(key)
+	# The wave scales a fixed base, not the swing that released it.
+	if key == "wave_damage": return "Base damage per crescent: %s" % String.num(value * 60.0, 2)
 	if PERCENT_LABEL.has(key):
 		return "%s: %s%%" % [PERCENT_LABEL[key], String.num(value * 100.0, 2)]
 	if key == "crit_mult_flat": value = engine.crit_multiplier()
@@ -287,7 +291,7 @@ static func carried(body) -> Array[Dictionary]:
 	return entries
 
 static func tip(entry: Dictionary) -> String:
-	return ("%s  ·  Rank %d\n%s\n%s" % [entry.name, entry.level, entry.stats, entry.detail]).strip_edges()
+	return ("%s  ·  Rank %d\n%s\n%s\n%s" % [entry.name, entry.level, entry.detail, entry.stats, entry.get("status", "")]).strip_edges()
 
 func compose(entry: Dictionary) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -309,18 +313,35 @@ func compose(entry: Dictionary) -> void:
 	column.custom_minimum_size.x = CONTENT
 	margin.add_child(column)
 
-	_text(column, str(entry.kind), 11, TEAL)
-	var title := _text(column, str(entry.name), 21, GOLD, HORIZONTAL_ALIGNMENT_LEFT, Ledger.FONT_DISPLAY)
+	var heading := HBoxContainer.new()
+	heading.add_theme_constant_override("separation", 9)
+	column.add_child(heading)
+	var art := TextureRect.new()
+	art.custom_minimum_size = Vector2(54, 54)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	art.texture = entry.icon
+	heading.add_child(art)
+	var names := VBoxContainer.new()
+	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	names.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	heading.add_child(names)
+	_text(names, str(entry.kind), 11, TEAL)
+	var title := _text(names, str(entry.name), 21, GOLD, HORIZONTAL_ALIGNMENT_LEFT, Ledger.FONT_DISPLAY)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var cap := AbilityRules.MAX_PROC_LEVEL if entry.source == "ability" else Mods.max_stacks(entry.id)
 	_stat(column, "RANK", "%d/%d" % [entry.level, cap])
 	_rule(column)
 	if not str(entry.detail).is_empty():
-		var detail := _text(column, str(entry.detail), 15, entry.get("tint", CREAM))
+		var detail := _text(column, str(entry.detail), 15, CREAM)
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if not str(entry.stats).is_empty():
 		var stats := _text(column, str(entry.stats), 14, TEAL)
 		stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if not str(entry.get("status", "")).is_empty():
+		var status := _text(column, entry.status, 14, entry.tint)
+		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func _panel_style() -> StyleBoxFlat:

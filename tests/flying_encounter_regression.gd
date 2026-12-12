@@ -33,18 +33,18 @@ func pools() -> void:
 			dice.seed = 417 + sample
 			rites.seed = 883 + sample
 			var level := 10 if biome == "wilderness" else 20
-			var wave := director._roll_wave(level, biome, 10.0, 0, dice, rites)
+			var wave := director._roll_wave(level, biome, 10.0, {}, dice, rites)
 			check(wave.size() == 1 and wave[0].get("boss", false), "one paid boss, not two overlapping objectives")
 			if wave.is_empty(): continue
 			seen[wave[0].species] = true
 			dice.seed = 417 + sample
 			rites.seed = 883 + sample
-			check(wave == director._roll_wave(level, biome, 10.0, 0, dice, rites), "preview and commit choose the same seeded boss")
+			check(wave == director._roll_wave(level, biome, 10.0, {}, dice, rites), "preview and commit choose the same seeded boss")
 		for level in [1, 2, 3, 4, 11]:
 			dice.seed = 1099 + sample
 			rites.seed = 773 + sample
 			var biome := "caves" if level == 11 else "wilderness"
-			for spec in director._roll_wave(level, biome, 20.0, 0, dice, rites):
+			for spec in director._roll_wave(level, biome, 20.0, {}, dice, rites):
 				if spec.kind == "flying":
 					check(level != 1, "opening tutorial floor does not roll flyers")
 					check(spec.species in (["screech_bat"] if biome == "caves" else ["cursed_grimoire", "screech_bat"]), "flying species belongs to its biome")
@@ -80,35 +80,44 @@ func progression() -> void:
 			var budget := director._budget_at(index, step, 1.0)
 			dice.seed = 1201 + sample
 			rites.seed = 7001 + sample
-			var wave := director._roll_wave(level, biome, budget, 0, dice, rites)
+			var wave := director._roll_wave(level, biome, budget, {}, dice, rites)
 			var flyers := flyer_count(wave)
-			check(flyers >= previous, "later combat floors never reduce the ordinary flying allotment")
+			if level == 5:
+				check(flyers < previous, "the smaller Forest waves also thin the flying group")
+			else:
+				check(flyers >= previous, "the flying group grows within each population band")
 			check(flyers == counts.get(level, flyers), "the flying allotment does not depend on a lucky seed or elite roll")
 			check(flyers == 0 if level == 1 else flyers > 0, "the opening stays grounded; subsequent combat includes flyers")
 			var spent := 0.0
 			for spec in wave:
 				spent += float(spec.cost)
 				if spec.kind == "flying":
-					check(spec.species in (["screech_bat"] if biome == "caves" else ["cursed_grimoire", "screech_bat"]), "progression keeps the biome's flying species")
+					if level == Director.FINAL_LEVEL and not spec.get("boss", false):
+						check(spec.species == "ashen_gargoyle", "Sanctuary replaces the ordinary bat escort, not the seeded boss")
+					else:
+						check(spec.species in (["screech_bat"] if biome == "caves" else ["cursed_grimoire", "screech_bat"]), "progression keeps the biome's flying species")
 					check(spec.species != "screech_bat" or level >= 3, "progression respects the bat introduction floor")
 					if spec.get("elite", false): saw_flying_elite = true
-			check(spent - float(wave.back().cost) < budget, "flyers spend the existing budget rather than adding an unpaid wave")
+			# A guaranteed elite is posted first but charged after reserved flyers.
+			var last := wave.back() as Dictionary
+			if last.kind == "flying" and wave.front().get("elite", false): last = wave.front()
+			check(spent - float(last.cost) < budget, "flyers spend the existing budget rather than adding an unpaid wave")
 			dice.seed = 1201 + sample
 			rites.seed = 7001 + sample
-			check(wave == director._roll_wave(level, biome, budget, 0, dice, rites), "prepared and committed flying rosters remain identical")
+			check(wave == director._roll_wave(level, biome, budget, {}, dice, rites), "prepared and committed flying rosters remain identical")
 			counts[level] = flyers
 			previous = flyers
-	check(counts[10] > counts[2] and counts[20] > counts[11], "both biomes build to a larger flying group")
+	check(counts[11] > counts[10] and counts[20] > counts[11], "the Cave restores the full flying group and builds toward its boss")
 	check(saw_flying_elite, "the level allotment still admits ranked flyers")
 	for level in [2, 8, 11, 20]:
-		check(flyer_count(director._roll_wave(level, "arena", 40.0, 0, dice, rites)) == 0, "Blood Pit remains a clone encounter")
+		check(flyer_count(director._roll_wave(level, "arena", 40.0, {}, dice, rites)) == 0, "Blood Pit remains a clone encounter")
 	var bat_cost := 0.0
 	for row: Dictionary in Director.FACTIONS.demons:
 		if row.species == "screech_bat": bat_cost = float(row.cost)
 	for affordable in range(3):
-		var wave := director._roll_wave(11, "caves", bat_cost * affordable, 0, dice, rites)
+		var wave := director._roll_wave(11, "caves", bat_cost * affordable, {}, dice, rites)
 		check(wave.size() == affordable and flyer_count(wave) == affordable, "an exhausted budget cannot create free flying reinforcements")
-	check(flyer_count(director._roll_wave(11, "caves", bat_cost - 0.01, 0, dice, rites)) == 0, "an unaffordable flyer is not replaced by an over-budget random one")
+	check(flyer_count(director._roll_wave(11, "caves", bat_cost - 0.01, {}, dice, rites)) == 0, "an unaffordable flyer is not replaced by an over-budget random one")
 	print("FLYING_LEVEL_COUNTS ", counts)
 	director.free()
 

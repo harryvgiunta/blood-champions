@@ -235,11 +235,13 @@ func _run() -> void:
 	seed(SEED)
 	var accepted := director.request_start_run()
 	check(accepted.get("ok", false) and director.is_preparing(), "Town request must begin preparation")
+	var pending = director._work
 	director.request_start_run() # Double press must neither reroll nor restart the floor.
+	check(director._work == pending, "Duplicate press restarted preparation")
 	if not await ready(director):
 		quit(1)
 		return
-	check(director.run_seed == RUN_SEED and director.level == 1 and director._roster.size() == 6,
+	check(director.run_seed == RUN_SEED and director.level == 1 and not director._roster.is_empty(),
 		"Duplicate press changed the opening roll")
 	# Start at the final forest floor; the next two real paid gates exercise
 	# both the biome handoff and a fresh layout within the cave block.

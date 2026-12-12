@@ -67,7 +67,7 @@ func run() -> void:
 	host.health = host.max_health
 	host.take_damage(20.0, 96, false, false)
 	check(is_equal_approx(host.max_health - host.health, protected), "armor protection returns when the vitreous film expires")
-	for seconds in [1.0, 1.25, 3.0]:
+	for seconds in [0.5, 1.0, 1.25, 3.0]:
 		host.clear_hostile_status()
 		host.apply_hostile_status("petrify", seconds, 0.0, 96)
 		var at: Vector3 = host.global_position

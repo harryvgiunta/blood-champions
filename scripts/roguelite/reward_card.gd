@@ -2,12 +2,8 @@ class_name RogueliteRewardCard
 extends Button
 ## One upgrade or ware, drawn as a card instead of a line of text.
 ##
-## The plate is the rarity's rendered frame (`RogueliteCardArt`), the emblem is
-## its family's sigil, and the words are laid inside the frame in the ledger's
-## own faces: a display name, a small-caps line naming the hand and the tier, and
-## the catalogue's description wrapped under a rule. A card does not know the
-## catalogue - the caller passes the strings and the two keys the art reads - so
-## the draft, the shop and any later surface share one component.
+## The caller supplies the actual reward portrait and ranked copy. The frame
+## keeps its rarity colours when the shop switches to training or compacts.
 ##
 ## It is a `Button` on purpose: focus, hover, activation and the keyboard all
 ## already work, and a card that cannot be chosen with a gamepad is a picture.
@@ -20,14 +16,13 @@ const HEIGHT := 232.0
 ## Keep all four edges of the copy inside the plate's rendered ring.
 const PAD_X := 48.0
 const PAD_Y := 48.0
-const SIGIL := 56.0
+const SIGIL := 70.0
 const INK := Color(0.96, 0.93, 0.85)
 const MUTED := Color(0.85, 0.80, 0.69)
 const RULE := Color(0.32, 0.27, 0.20)
 const VALUE := Color(0.90, 0.79, 0.48)
 
 var rarity := "common"
-var family := "perk"
 var _plate: NinePatchRect
 var _sigil: TextureRect
 var _name: Label
@@ -47,10 +42,8 @@ func _ready() -> void:
 	_apply_art()
 
 
-func compose(title: String, meta: String, body: String, rarity_key: String,
-		family_key: String, value: String = "", count: int = 0, emblem: Texture2D = null) -> void:
+func compose(title: String, meta: String, body: String, rarity_key: String, emblem: Texture2D) -> void:
 	rarity = Art.rarity_key(rarity_key)
-	family = family_key
 	custom_minimum_size = Vector2(WIDTH, HEIGHT)
 	size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -65,13 +58,7 @@ func compose(title: String, meta: String, body: String, rarity_key: String,
 	_meta.text = meta
 	_body.text = body
 	_status.hide()
-	_value.text = value
-	_value.visible = not value.is_empty()
-	_sigil.texture = emblem if emblem != null else Art.sigil(family)
-	# A second copy of a row already carried: the number is on the card, because
-	# the plate below the draft is not where a choice is made.
-	if count > 0:
-		_meta.text = "%s   ×%d" % [meta, count]
+	_sigil.texture = emblem
 	_apply_art()
 
 
@@ -107,6 +94,7 @@ func _build() -> void:
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(head)
 	_sigil = TextureRect.new()
+	_sigil.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_sigil.custom_minimum_size = Vector2(SIGIL, SIGIL)
 	_sigil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_sigil.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

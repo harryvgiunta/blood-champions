@@ -120,12 +120,12 @@ func _melee_profile(hand: String) -> Dictionary:
 	return Weapons.get_weapon(body.rig.held_off_id) if hand == "left" else _profile
 
 
+func has_throw() -> bool:
+	return throw_charges > 0 or int(_profile.get("throw_charges", 0)) == 0
+
 func spend_throw() -> bool:
-	if int(_profile.get("throw_charges", 0)) == 0:
-		return true
-	if throw_charges <= 0:
-		return false
-	throw_charges -= 1
+	if not has_throw(): return false
+	if throw_charges > 0: throw_charges -= 1
 	return true
 
 
@@ -163,7 +163,9 @@ func _choices() -> Dictionary:
 
 
 func _primary() -> String:
-	return AbilityRules.starter_for_item(_main_row(), _choices())
+	var choices := _choices()
+	var dual: bool = not choices.is_empty() and _off_row().get("category") == "1h"
+	return AbilityRules.starter_for_item(_main_row(), choices, dual)
 
 
 func _free_rank(id: String) -> int:
@@ -931,14 +933,15 @@ func passive_block_roll() -> bool:
 
 ## A bow or a staff released. Answers the shot plan(s) the firing controllers
 ## execute: count, fan, size, speed, crit, pierce, ricochet, homing, proc.
-func fire_plan(origin: Vector3, direction: Vector3) -> Dictionary:
+func fire_plan(origin: Vector3, direction: Vector3, damage_only := false) -> Dictionary:
 	if engine == null:
 		return {}
 	# A regular draw uses arrow bonuses, not ability-only power.
 	var arrow_power: float = engine.stat_for("bow", "arrow_damage_mult")
-	var plan: Dictionary = engine.on_weapon_fire(active_profile(), origin, direction, arrow_power)
+	var plan: Dictionary = engine.on_weapon_fire(active_profile(), origin, direction, arrow_power, damage_only)
 	plan["damage_scale"] = float(plan.get("damage_scale", 1.0)) \
 		* conditional_multiplier() * timed_damage_multiplier()
+	if damage_only: return plan
 	var base_shots := maxi(1, int(plan.get("shots", 1)))
 	var arrow_split := int(engine.stat_for("bow", "arrow_split"))
 	if engine.chance_for("bow", "extra_arrow_chance"):
@@ -967,13 +970,14 @@ func note_shot_impact(enemy_hit: bool, _at: Vector3) -> void:
 
 ## One committed melee swing. The caller scales `state.damage` by the returned
 ## `damage_scale` and carries `crit` into the contact.
-func melee_swing(forward: Vector3, hand := "right") -> Dictionary:
+func melee_swing(forward: Vector3, hand := "right", damage_only := false) -> Dictionary:
 	if engine == null:
 		return {"crit": false, "damage_scale": 1.0}
 	var profile := _melee_profile(hand)
-	var out: Dictionary = engine.on_melee_swing(profile, forward)
+	var out: Dictionary = engine.on_melee_swing(profile, forward, damage_only)
 	out["damage_scale"] = float(out.get("damage_scale", 1.0)) \
 		* conditional_multiplier() * timed_damage_multiplier() * float(profile.get("damage_mult", 1.0))
+	if damage_only: return out
 	# While Crescent Wave is empowered by a landed hit, its crescents leave on
 	# committed swings rather than waiting for another contact behind the blade.
 	# The profile's own weight rides the knockback too: a javelin throws a body
@@ -1019,23 +1023,23 @@ func spell_plan(base_damage: float, family: String = "staff") -> Dictionary:
 ## The projectile's `on_hit` for a run body: one callable per profile, so a blow
 ## knows which piece's coefficient it carried.
 func hit_hook(profile: Dictionary = {}, element := Elements.PHYSICAL,
-		poison_total := 0.0, seconds := Elements.LIFE) -> Callable:
+		poison_total := 0.0, seconds := Elements.LIFE, wound_share := 0.0) -> Callable:
 	var resolved := profile if not profile.is_empty() else active_profile()
 	# Still the same missile after a gate, but no longer this floor's attack.
 	if not is_instance_valid(director) or director.is_client():
 		return Callable()
-	return projectile_hit.bind(resolved, director._floor_serial, element, poison_total, seconds)
+	return projectile_hit.bind(resolved, director._floor_serial, element, poison_total, seconds, wound_share)
 
 
 ## A ranged projectile landed. Called from the arrow's own damage frame on the
 ## authority only.
 func projectile_hit(target, at: Vector3, damage: float, crit: bool, proc: float,
-		profile: Dictionary, field: int, element: String, poison_total: float, seconds: float) -> void:
+		profile: Dictionary, field: int, element: String, poison_total: float, seconds: float, wound_share: float) -> void:
 	if not is_instance_valid(director) or field != director._floor_serial:
 		return
 	_landed({"kind": "ranged", "target": target, "position": at, "damage": damage,
 		"crit": crit, "proc": proc, "profile": profile, "event": Traits.Hit.PROJECTILE,
-		"element": element, "poison_total": poison_total, "seconds": seconds})
+		"element": element, "poison_total": poison_total, "seconds": seconds, "wound_share": wound_share})
 
 
 ## A melee blow landed. Called by `WarbandBody.note_attack_landed`, which the

@@ -185,7 +185,7 @@ func _snapshot(stage: RogueliteStage, biome: String, index: int, label: String) 
 	var rows := {}
 	_geometry(stage, ".", rows, {})
 	_check(stage.global_position == RogueliteStage.centre_for(index) and stage.biome_id == biome
-		and stage.is_chamber() == (biome == "caves"), label + ": wrong biome/lift")
+		and stage.is_chamber() == (biome == "caves" and not stage.is_sanctuary()), label + ": wrong biome/lift")
 	var layout := [stage.seed_value, stage.stage_index, stage.variation_name(), stage.room_label(),
 		stage.play_radius(), stage.crowd_box(4.0), stage._rng.state]
 	if biome == "arena":
@@ -303,6 +303,7 @@ func _cancel() -> void:
 func _run() -> void:
 	await _case("wilderness", RUN_SEED, 2, 1)
 	await _case("caves", RUN_SEED, 3, 2)
+	await _case("caves", RUN_SEED, 1, ArenaLayout.SANCTUARY)
 	await _case("arena", RUN_SEED + 1, 4, 0)
 	await _cancel()
 	print("STAGED_GEOMETRY_REGRESSION failures=", failures)

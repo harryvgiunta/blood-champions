@@ -43,15 +43,20 @@ func check_limb_chain(bow: Bow, segments: int) -> PackedFloat32Array:
 		"both full limbs are in the rendered batch")
 	if rows.size() != segments * 24:
 		return lengths
-	var section := mesh.mesh as CylinderMesh
+	# A laminated section has a small lip either side of its unit span.
+	# Measure the real imported cross section, not a primitive's radius.
+	var section := mesh.mesh.get_aabb()
+	check(section.position.y <= -0.5 and section.end.y >= 0.5 and section.size.y < 1.1,
+		"the rendered stave covers the span between both joints")
+	var section_radius := section.size.x*0.5
 	for side in 2:
 		var previous := Vector3(0, 0.004, Bow.CB_PROD_Z) if bow.style == "crossbow" else Vector3.ZERO
 		var previous_radius := INF
 		for joint in segments:
 			var i := (side * segments + joint) * 12
 			var centre := Vector3(rows[i+3], rows[i+7], rows[i+11])
-			var axis := Vector3(rows[i+1], rows[i+5], rows[i+9]) * section.height
-			var radius := Vector3(rows[i], rows[i+4], rows[i+8]).length() * section.bottom_radius
+			var axis := Vector3(rows[i+1], rows[i+5], rows[i+9])
+			var radius := Vector3(rows[i], rows[i+4], rows[i+8]).length() * section_radius
 			check(axis.length() > 0.01 and radius > 0.0 and radius < previous_radius,
 				"the drawn section has length and tapers towards the tip")
 			check((centre - axis * 0.5).distance_to(previous) < 0.0001,
@@ -302,12 +307,69 @@ func check_ranged_contact(rig: Archer, label: String) -> void:
 		check(twist < deg_to_rad(68.0),label+" wrist does not take a half-turn at the joint")
 
 
+## Sample a partial shot, its hand-carried arrow and an immediate second
+## press. A remote can receive the new draw without ever seeing READY.
+func check_quiver_link(holder: Node3D) -> void:
+	var rig := Archer.new()
+	var guest := Archer.new()
+	for r in [rig,guest]:
+		holder.add_child(r)
+		r.set_physics_process(false)
+		r.set_locomotion(Vector3.ZERO,true)
+		r.set_body_height(0.91)
+		r.aim_at(Vector3(0,1.47,-20))
+	for kind in 3:
+		rig.set_bow(kind)
+		guest.set_bow(kind)
+		rig.begin_draw()
+		rig.advance_animation(rig.charge_seconds()*0.74)
+		rig.release_string()
+		rig.advance_animation(rig.release_seconds())
+		var bow := rig.active_bow
+		var shaft := rig._quiver.get_node("QuiverArrow") as Node3D
+		var tip := shaft.get_node("ArrowTip") as Node3D
+		var scale_m := rig.body_scale()
+		var dt := rig.recover_seconds()/100.0
+		var lift := 0.0
+		for i in 100:
+			if i in [38,52,62,70]:
+				var hand := rig.string_hand.global_position
+				var nearest := Geometry3D.get_closest_point_to_segment(hand,shaft.global_position,tip.global_position)
+				check(shaft.is_visible_in_tree() and not bow.nocked_arrow.visible and hand.distance_to(nearest) < 0.02*scale_m,
+					"retrieved arrow stays in the posed fingers, not on the bow")
+				check(absf(shaft.global_position.distance_to(tip.global_position)/scale_m-Bow.ARROW_LENGTH) < 0.002,
+					"full-length arrow never stretches during pickup")
+				if i == 38: lift = rig._quiver.to_local(shaft.global_position).y
+				if i == 52: check(rig._quiver.to_local(shaft.global_position).y-lift > 0.55,"shaft emerges from the case")
+				if i == 70: check(shaft.global_position.distance_to(bow.get_nock_position()) < 0.035,"nock arrives before the prop changes")
+				guest.apply_animation_state(rig.pack_animation_state(rig.get_animation_state()))
+				var copy := guest._quiver.get_node("QuiverArrow") as Node3D
+				check(copy.is_visible_in_tree() and copy.global_position.distance_to(shaft.global_position) < 0.025,
+					"guest can join the quiver pass without a local press")
+			rig.advance_animation(dt)
+		check(rig.phase == "READY" and not shaft.visible and bow.nocked_arrow.visible,"exactly one shaft after nocking")
+		rig.advance_animation(0.05)
+		var before := bow.get_grip_position()
+		rig.begin_draw()
+		guest.apply_animation_state(rig.pack_animation_state(rig.get_animation_state()))
+		check(before.distance_to(bow.get_grip_position()) < 0.01 and before.distance_to(guest.active_bow.get_grip_position()) < 0.02,
+			"consecutive draw preserves the high grip across READY on both peers")
+		rig.advance_animation(rig.charge_seconds())
+		rig.release_string()
+		rig.advance_animation(rig.release_seconds()+rig.recover_seconds())
+		rig.advance_animation(0.50)
+		check(rig.bow_hand.global_position.y < rig.get_joint_positions().left_shoulder.y-0.18,
+			"the arm lowers after shooting stops")
+	rig.free()
+	guest.free()
+
 func run() -> void:
 	var holder := Node3D.new()
 	root.add_child(holder)
 	check_bows(holder)
 	check_crossbows(holder)
 	check_crossbow_hold(holder)
+	check_quiver_link(holder)
 	check_ranged_hands(holder)
 	var a := Vector3(0.1, 1.2, -0.6)
 	var b := Vector3(0.0, 1.5, -0.42)

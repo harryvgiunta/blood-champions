@@ -1,6 +1,6 @@
 IRONWOOD GATE - LICENSE AND PROVENANCE
 
-Everything under this directory (assets/props/gates/) is built by one command:
+The doorway frames under assets/props/gates/ are built with:
 
     python tools/build_gate_assets.py
 
@@ -10,10 +10,29 @@ output and every texture map, and the measured bounds of the three doors. No
 downloaded model, scan or texture is used: the geometry, the analytic surface
 fields and the Cycles bakes are authored by that script from nothing.
 
+The floating emblems and storm are original Blender geometry and analytic
+textures, rebuilt with Python, NumPy, Pillow and Blender 5.1:
+
+    python tools/build_portal_seals.py
+
+The builder paints the four finishes and cloud field; prepare_portal_seals.py
+exports the castings from portal_metalwork.py, portal_rewards.py,
+portal_relics.py and portal_waymarks.py. No external art sources are used.
+
+The rewards use the same original four finishes. Rebuild their solid castings
+and matching portraits with python tools/icon_forge.py (Blender 5.1, NumPy,
+Pillow). The dies are drawn in tools/badge_*.py; prepare_reward_badges.py uses
+the portal caster and photographs the finished pieces. No outside assets.
+
 WHAT IS HERE
 
   ironwood_gates.glb          Gate_Watchers, Gate_Demons, Gate_Clones
   ironwood_gates.json         the build record
+  reward_badges.glb          upgrade and ability castings, embedded materials
+  reward_badges.json         dimensions, mesh counts, stone tints and checksum
+  portal_seals.glb           21 reliefs on one embedded pigment/normal/ORM set
+  portal_seals.json          bounds, counts, axes, texture key and checksums
+  portal_tempest.png         density, exposed edges, sparks and discharge mask
   textures/gate_<group>_*.png the shipped maps, one set per material:
                               granite (2048), basalt, bone, flesh and iron (1024
                               each). Albedo is sRGB pigment only, the normal is

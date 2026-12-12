@@ -17,6 +17,7 @@ const LITTER_COUNT := 10
 # The socket is measured between the open incisor vertices by the VAT bake.
 class Litter:
 	var jaw_center: Vector3
+	var count := LITTER_COUNT
 	const WIDTH := 5
 	const LANES := WIDTH * 3
 	var query := PhysicsShapeQueryParameters3D.new()
@@ -86,9 +87,9 @@ class Litter:
 		for lane in LANES:
 			if landing(space, pose, lip_foot, lane).is_finite():
 				clear += 1
-				if clear == LITTER_COUNT:
+				if clear == count:
 					return true
-			elif LANES - lane - 1 + clear < LITTER_COUNT:
+			elif LANES - lane - 1 + clear < count:
 				break
 		return false
 
@@ -299,10 +300,11 @@ func hatch(stage, vacancies: int, party: Array[Vector3], spawn: Callable) -> voi
 			"fast": posmod(index + int(_seed / 8), 7) < 4}
 		if _maw_pending:
 			_maw_pending = false
-			# Her ten children spend nest slots, not an extra floor's worth of
-			# rewards. Killing her in the load cancels those unissued bodies.
-			issued = mini(total, issued + LITTER_COUNT)
-			spec.merge({"species": "maw_matriarch", "matriarch": true, "elite": true,
+			# The Forest boss can afford fewer than ten children. Reserve only
+			# the remaining slots and pass that same limit to the mother.
+			var litter_count := mini(LITTER_COUNT, total - issued)
+			issued += litter_count
+			spec.merge({"species": "maw_matriarch", "matriarch": true, "elite": true, "litter_count": litter_count,
 				"form": 0, "volatile": false, "fast": true}, true)
 			spawn.call(spec, at)
 			break # Keep the rest of this pack off her feet on the landing tick.

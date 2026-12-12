@@ -13,8 +13,8 @@ extends CanvasLayer
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
+const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
-const Stage = preload("res://scripts/roguelite/roguelite_stage.gd")
 const Draft = preload("res://scripts/roguelite/world_draft.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const ChestLocator = preload("res://scripts/roguelite/chest_locator.gd")
@@ -153,6 +153,7 @@ func _build() -> void:
 	# battlefield. Only the modifier version repaints this document.
 	_mods = RichTextLabel.new()
 	_mods.name = "Upgrades"
+	_mods.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_mods.visible = false
 	_mods.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_mods.fit_content = true
@@ -334,9 +335,9 @@ func _refresh() -> void:
 
 func _refresh_level() -> void:
 	var biome: String = director.biome_id
-	if biome != _last_biome:
+	if biome != _last_biome or director.level != _last_level:
 		_last_biome = biome
-		_island_label.text = str(Stage.biome(biome).name).capitalize()
+		_island_label.text = RunDirector.floor_name(biome, director.level).capitalize()
 	var stop := ""
 	if director.market_level:
 		stop = "Market"
@@ -347,7 +348,8 @@ func _refresh_level() -> void:
 	elif director.level_cleared:
 		stop = "Cleared"
 	var contract: Dictionary = director.active_contract
-	var trial := str(contract.get("trial", ""))
+	var params: Dictionary = contract.get("trial_params", {})
+	var trial := str(params.get("label", contract.get("trial", "")))
 	var chest: Variant = contract.get("chest")
 	var doubled := chest is Dictionary and int(chest.get("mult", 1)) > 1 and not bool(director.boss_level)
 	var level: int = director.level
@@ -364,7 +366,7 @@ func _refresh_level() -> void:
 		if not stop.is_empty():
 			tags.append(stop)
 		if not trial.is_empty() and (stop.is_empty() or trial != "open"):
-			tags.append(trial.capitalize() + " trial")
+			tags.append(trial if doubled else trial.capitalize() + " trial")
 		if doubled:
 			tags.append("2× reward")
 		_trial_label.text = "  ·  ".join(tags)
@@ -415,7 +417,9 @@ func _write_mods(rows: Array) -> void:
 			_mods.add_text(str(Mods.FAMILY_LABEL.get(held, "UPGRADE")) + "   ")
 			_mods.pop()
 		else:
-			_mods.add_text("   ·   ")
+			_mods.add_text("   ")
+		_mods.add_image(InventoryArt.mod_icon(row.id), 18, 18)
+		_mods.add_text(" ")
 		_mods.push_color(Mods.RARITY_COLOUR.get(str(row.get("rarity", "common")), INK))
 		_mods.add_text(str(row.get("name", row.get("id", ""))))
 		var stacks := int(row.get("stacks", 1))
@@ -490,7 +494,7 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	_refresh() # Retire the combat plate even on a guest between physics ticks.
 	_recap_title.text = "Victory — the Cave is conquered" if receipt.get("reason") == "victory" else "The band has fallen"
 	var reached := int(receipt.level)
-	_recap_floor.text = "Floor %d   ·   %s" % [reached, str(Stage.biome(str(receipt.biome)).name).capitalize()]
+	_recap_floor.text = "Floor %d   ·   %s" % [reached, RunDirector.floor_name(str(receipt.biome), reached).capitalize()]
 	_recap_record.visible = previous_best >= 0
 	if previous_best >= 0:
 		var record := "Best remains floor %d" % previous_best
@@ -812,10 +816,9 @@ func _shop_card(ware: Dictionary, runner, left: int) -> Card:
 		rank = int(runner.engine.stacks_of(id))
 	var cap := AbilityRules.MAX_PROC_LEVEL if skill else Mods.max_stacks(id)
 	var rarity := str(ware.rarity) if training else Mods.rarity_of(id)
-	var family := "ability" if skill else Mods.family_of(id)
 	var meta: String
 	var terms: String
-	var icon: Texture2D
+	var icon := AbilityRules.icon_texture(id) if skill else InventoryArt.mod_icon(id)
 	var copy: AbilityCopy
 	if skill:
 		var definition := AbilityRules.by_id(id)
@@ -823,7 +826,6 @@ func _shop_card(ware: Dictionary, runner, left: int) -> Card:
 		var manual := is_instance_valid(runner) and is_instance_valid(runner.body) and AbilityRules.staff_cast(runner.body.rig) == id
 		copy = AbilityCopy.new(definition, mini(rank + 1, cap), manual)
 		terms = ("Next: " if rank < cap else "") + copy.compact()
-		icon = AbilityRules.icon_texture(id)
 	elif compacts:
 		var row := Mods.get_mod(id)
 		meta = "GREED  ·  OWN %d/%d" % [rank, cap]
@@ -850,7 +852,7 @@ func _shop_card(ware: Dictionary, runner, left: int) -> Card:
 	var card := Card.new()
 	if training:
 		card.name = ("TrainAbility_" if skill else "TrainMod_") + id
-	card.compose(str(ware.name), meta, terms, rarity, family, "", 0, icon)
+	card.compose(str(ware.name), meta, terms, rarity, icon)
 	if skill:
 		card.set_status(copy.status, copy.tint)
 	card.set_offer(action, price, not is_instance_valid(runner) or not unavailable.is_empty())

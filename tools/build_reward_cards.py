@@ -3,8 +3,8 @@
     python tools/build_reward_cards.py
 
 Runs Blender 5.1 in background mode on `tools/prepare_reward_cards.py`, which
-writes `assets/ui/cards/`: the rarity frames (idle and hover), the five family
-sigils, the world plaques and `cards.json`, the manifest the HUD reads. Override
+writes `assets/ui/cards/`: the rarity frames (idle and hover), world plaques
+and `cards.json`, the manifest the HUD reads. Override
 the executable with ``IRONWOOD_BLENDER``.
 
 Everything is rendered here - no source pack, no download - so there is no
@@ -60,7 +60,6 @@ def main() -> None:
     report = build()
     for rarity, states in report["frames"].items():
         print(f"  frame {rarity:10s} {', '.join(sorted(states))}")
-    print(f"  sigils {', '.join(sorted(report['sigils']))}")
     print(f"  plaques {', '.join(sorted(report['plaques']))}")
     print(f"  margin {report['frame_margin']} px   build {report['build_seconds']} s")
 

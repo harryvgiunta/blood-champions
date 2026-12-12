@@ -1,9 +1,6 @@
 class_name InventoryArt
 extends RefCounted
-## A mod's subject is shared with its 3D reward specimen. Each motif is one
-## immutable region, however many ranks, rows or players use it.
-const Subject = preload("res://scripts/ui/reward_subject.gd")
-const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+## A portrait and its casting share a catalog id, never a generic family motif.
 const Items = preload("res://scripts/player_state.gd")
 const ATLAS = preload("res://assets/ui/inventory/motifs.png")
 const EQUIPMENT = preload("res://assets/ui/inventory/equipment.png")
@@ -16,30 +13,14 @@ static var _icons: Dictionary[String, Texture2D] = {}
 
 
 static func mod_icon(id: String) -> Texture2D:
-	var row := Mods.get_mod(id)
-	if row.is_empty():
-		return null
-	var subject := Subject.mod_form(id)
-	if id == "hollow_crown":
-		subject = "crown"
-	elif id in ["storm_shot", "storm_claws", "chain_lightning", "conducting_bodies"]:
-		subject = "storm"
-	elif subject == "pendant" and row.family == Mods.FAMILY_PERK and id != "lucky_charm":
-		# A generic charm on a body-wide perk can show what its bonus acts on.
-		var surfaces := Mods.chest_surfaces_of(id)
-		if surfaces.has(Mods.CHEST_LUCK): subject = "coin"
-		elif surfaces.has(Mods.CHEST_HEALTH): subject = "healing_potion"
-		elif surfaces.has(Mods.CHEST_CRITICAL): subject = "knife_fan"
-		elif surfaces.has(Mods.CHEST_DAMAGE): subject = "warhammer"
-		elif surfaces.has(Mods.CHEST_STAMINA): subject = "wind_font"
-	if _icons.has(subject):
-		return _icons[subject]
+	if _icons.has(id):
+		return _icons[id]
 	if _regions.is_empty():
 		_regions = _layout("motifs")
-	if not _regions.has(subject):
-		return item_icon(subject)
-	var texture := _slice(ATLAS, _regions[subject])
-	_icons[subject] = texture
+	if not _regions.has(id):
+		return null
+	var texture := _slice(ATLAS, _regions[id])
+	_icons[id] = texture
 	return texture
 
 

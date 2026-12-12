@@ -139,7 +139,8 @@ const CHEST_KEYS := {
 		"damage_close_mult", "damage_far_mult", "damage_per_hp",
 		"damage_per_gold", "damage_per_kill", "damage_per_island",
 		"damage_per_stack", "damage_per_mark", "damage_on_kill", "aura_damage",
-		"splash_frac", "explode_on_kill", "shock_on_hurt"],
+		"splash_frac", "explode_on_kill", "shock_on_hurt",
+		"fire_burst_fraction", "ice_burst_damage", "nature_burst_damage"],
 	CHEST_HEALTH: ["max_hp_mult", "max_hp_flat", "max_hp_flat_on_hit",
 		"heal_on_kill", "heal_on_clear", "heal_on_hit", "melee_lifesteal",
 		"flat_heal_on_kill", "flat_heal_on_hit",
@@ -510,8 +511,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "broadhead", "name": "Broadhead", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Each shaft carries a heavier point: +1 flat damage. Flat " +
-"damage is what a light bow lacks most.",
+		"description": "+1 flat damage per stack on bow shots, added after critical hit bonuses.",
 		"stats": {"flat_damage": 1.0}, "flags": {},
 	},
 	{
@@ -520,7 +520,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "steady_draw", "name": "Steady Draw", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "More damage while planted. Conditional damage bonuses stack with diminishing returns.",
+		"description": "+12% damage per stack while standing still, before shared diminishing returns.",
 		"stats": {"damage_planted_mult": 0.12}, "flags": {},
 	},
 	{
@@ -544,7 +544,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "wind_up", "name": "Wind Up", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+1% damage per stack for each arrow fired in the last two seconds, counting up to 15.",
+		"description": "+1% shot damage per stack for each shot fired in the last 2 seconds, up to 15 shots including this one.",
 		"stats": {"windup_per_shot": 0.01, "windup_cap": 15.0}, "flags": {},
 	},
 	{
@@ -552,7 +552,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "streak", "name": "Hot Streak", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+1.25% damage per stack for each consecutive hit, up to 12. Misses break the streak.",
+		"description": "+1.25% shot damage per stack for each consecutive hit, up to 12 hits. A miss or 2 seconds without a hit resets the streak.",
 		"stats": {"streak_per_hit": 0.0125, "streak_cap": 12.0}, "flags": {},
 	},
 	{
@@ -560,8 +560,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "ricochet", "name": "Ricochet", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "A shaft that lands begins again: it hops to one more body " +
-"within 12 m at 70% damage, plus one hop a stack.",
+		"description": "Arrows bounce to 1 more enemy per stack within 12 m. Each bounce retains 70% damage.",
 		"stats": {"ricochet": 1.0}, "flags": {},
 	},
 	{
@@ -596,7 +595,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "bleed_shot", "name": "Sanguine Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Bow hits gain a 10% chance per rank to add another Bleed. Each stack exposes the target to 3% more physical damage.",
+		"description": "Bow hits gain a 10% chance per rank to add Bleed: 16% of the hit over 4s and +3% physical damage taken per Bleed stack.",
 		"stats": {"rend_chance": 0.10}, "flags": {},
 	},
 	{
@@ -612,7 +611,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "chill_shot", "name": "Rime Oil", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+10% Ice damage and +10% chance per rank for any hit to add Cold (+4% damage taken for 4s). At 3 stacks, freeze for 1s.",
+		"description": "Per rank: +10% Ice damage and +10% chance on hit to add Cold. For 4s, Cold slows by 15% and adds 4% damage taken per stack. At 3+ stacks, freeze for 1s (4s cooldown).",
 		"stats": {"cold_chance": 0.10, "ice_damage_mult": 0.10}, "flags": {},
 	},
 	{
@@ -628,8 +627,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "storm_shot", "name": "Wardens' Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The shaft carries the Watchers' charge: hits apply 10 " +
-"Storm.",
+		"description": "Arrow hits apply 10 Storm.",
 		"stats": {"mark_stacks.storm": 10.0}, "flags": {},
 	},
 	{
@@ -637,7 +635,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "hex_shot", "name": "Hexed Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The shaft is cut with a curse: hits apply 10 Hex.",
+		"description": "Arrow hits apply 10 Hex.",
 		"stats": {"mark_stacks.hex": 10.0}, "flags": {},
 	},
 	{
@@ -645,8 +643,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "dagger_arc", "name": "Hatchet Arc", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Chance on any landed blow to spin a throwing blade at a " +
-"nearby body for 140% weapon damage.",
+		"description": "Hits have a 13.75% chance to launch a homing blade at the target for 140% of the hit’s damage. Stacks raise the chance; crits double it.",
 		"stats": {"arc_chance": 1.0}, "flags": {},
 	},
 	{
@@ -654,8 +651,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "arrow_nova", "name": "Thorn Nova", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "A landed shaft bursts a ring of eight splinters, and a " +
-"kill does it outright, at 55% weapon damage.",
+		"description": "Hits have a 13.75% chance to fire 8 splinters for 55% of the hit’s damage each. Stacks raise the chance; crits double it. Kills always trigger a burst.",
 		"stats": {"nova_chance": 1.0}, "flags": {},
 	},
 	{
@@ -663,7 +659,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "aura_shot", "name": "Aura Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Impacts leave a field for 3 seconds, dealing 12% of hit damage per second per stack.",
+		"description": "Non-melee hits leave a 2.5 m field for 3s. It deals 12% of the hit’s damage as Nature damage per second per stack.",
 		"stats": {"shot_aura_damage": 0.12, "shot_aura_duration": 3.0},
 		"flags": {},
 	},
@@ -672,8 +668,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "chain_lightning", "name": "Blood Arc", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Chance on hit to arc to three bodies for 40% weapon " +
-"damage each; a stack adds a body.",
+		"description": "Hits have a 17.5% chance to arc to 4 other enemies for 40% of the hit as Ice damage each. Each extra stack adds 1 target and raises the chance. Crits double it.",
 		"stats": {"chain_chance": 1.0}, "flags": {},
 	},
 	{
@@ -681,7 +676,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "scatter_shot", "name": "Scatter Burst", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Chance to add two arrows to a shot. Each deals 40% damage. Further stacks raise the chance.",
+		"description": "Shots have about a 17% chance to fire 2 extra arrows at 40% damage each. Stacks raise the chance; crits double it.",
 		"stats": {"scatter_chance": 1.0}, "flags": {},
 	},
 	{
@@ -689,7 +684,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "piercing_wave", "name": "Piercing Wave", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Pierce one more target per stack. Damage increases 5% per target pierced.",
+		"description": "Arrows pierce one more enemy per stack. Each pierce increases the arrow’s damage by 5%, regardless of rank.",
 		"stats": {"pierce": 1.0, "pierce_growth": 0.05}, "flags": {},
 	},
 	{
@@ -697,8 +692,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "mace_shot", "name": "Mace Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Chance to loose a hafted head instead: 120% damage in a " +
-"1.8 m burst and a committed stagger.",
+		"description": "Hits have a 13.75% chance to deal 120% of the hit’s damage to other enemies within 1.8 m. Stacks raise the chance; crits double it.",
 		"stats": {"mace_chance": 1.0}, "flags": {},
 	},
 	{
@@ -714,8 +708,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "health_shot", "name": "Leech Shot", "family": FAMILY_SHOT,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "A wound for a wound: the first landed blow each second " +
-"restores 2 HP.",
+		"description": "Restore 2 HP per stack on hit. Triggers at most once per second.",
 		"stats": {"heal_on_hit": 2.0}, "flags": {},
 	},
 	{
@@ -723,8 +716,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "homing_bolts", "name": "Homing Bolts", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "The shaft turns in the air toward the nearest body inside " +
-"the aim cone; each stack turns harder.",
+		"description": "Arrows seek the nearest enemy within 30 m. Each stack makes them turn more sharply.",
 		"stats": {"homing": 1.0}, "flags": {},
 	},
 	{
@@ -732,8 +724,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "sticky_charge", "name": "Blood Charge", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "A landed shaft plants a charge that detonates after 1.2 s " +
-"for 120% weapon damage in a 3 m gore burst.",
+		"description": "Hits have a 15% chance to plant a charge. After 1.2s it deals 120% of the hit as Fire damage within 3 m. Stacks raise the chance; crits double it.",
 		"stats": {"bomb_chance": 1.0}, "flags": {},
 	},
 	{
@@ -749,7 +740,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "splash_shot", "name": "Splash Damage", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Splash 15% of hit damage per stack in a 2.5 m radius.",
+		"description": "Hits deal 15% of their damage per stack to other enemies within 2.5 m.",
 		"stats": {"splash_frac": 0.15, "splash_radius": 2.5}, "flags": {},
 	},
 	{
@@ -757,8 +748,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "spike_strike", "name": "Spike Strike", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "The ground answers the arrow: thorns erupt under the body " +
-"for 70% weapon damage in 3 m.",
+		"description": "Hits have a 14% chance to erupt in spikes, dealing 70% of the hit’s damage to other enemies within 3 m. Stacks raise the chance; crits double it.",
 		"stats": {"spike_chance": 1.0}, "flags": {},
 	},
 	{
@@ -766,7 +756,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "double_tap", "name": "Double Tap", "family": FAMILY_SHOT,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "A landed arrow can queue a full normal attack at 5x normal speed, with normal ability and on-hit rolls. Bonuses can chain.",
+		"description": "Hits have an 8% chance to queue a full attack at 5x speed. Stacks raise the chance; crits double it. Bonus attacks can chain.",
 		"stats": {"double_chance": 1.0}, "flags": {},
 	},
 
@@ -776,7 +766,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "grim_harvest", "name": "Grim Harvest", "family": FAMILY_HAND,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Killing or gibbing a body restores 1 + stack HP.",
+		"description": "Heal 2 HP per kill, plus 1 HP per extra stack. Dismembering the enemy doubles the healing.",
 		"stats": {"heal_on_kill": 1.0}, "flags": {},
 	},
 	{
@@ -817,7 +807,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "time_claws", "name": "Slow Cut", "family": FAMILY_HAND,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+16% melee damage per stack, paid as a wound over 1.2 seconds.",
+		"description": "+16% melee damage per stack. The bonus damage is dealt as a wound over 1.2 seconds.",
 		"stats": {"melee_damage_mult": 0.16, "melee_delay": 1.2}, "flags": {},
 	},
 	{
@@ -825,7 +815,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "bleed_claws", "name": "Flaying Edge", "family": FAMILY_HAND,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Melee hits gain a 10% chance per rank to add another Bleed. Each stack exposes the target to 3% more physical damage.",
+		"description": "Melee hits gain a 10% chance per rank to add Bleed: 16% of the hit over 4s and +3% physical damage taken per Bleed stack.",
 		"stats": {"rend_chance": 0.10}, "flags": {}, "scope": "melee",
 	},
 	{
@@ -833,8 +823,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "storm_claws", "name": "Storm Edge", "family": FAMILY_HAND,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "A blade that carries the wardens' charge: melee hits " +
-"apply 18 Storm.",
+		"description": "Melee hits apply 18 Storm.",
 		"stats": {"mark_stacks.storm": 18.0}, "flags": {}, "scope": "melee",
 	},
 	{
@@ -842,10 +831,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "melee_shockwave", "name": "Crescent Wave", "family": FAMILY_HAND,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Melee hits have a fixed 10% chance to empower swings with " +
-"piercing crescents for 5 seconds per stack. A successful roll refreshes the duration. " +
-"Crescents deal 45% weapon damage, +15 percentage points per extra stack; " +
-"their hits cannot activate this effect, and critical hits do not increase its chance.",
+		"description": "Melee hits have a 10% chance to make each swing launch a piercing wave for 5s per stack. Waves deal 27 base damage (+9 per extra stack), scaled by weapon. Waves can’t trigger this effect.",
 		"stats": {"wave_damage": 0.45, "wave_step": 0.15,
 			"wave_chance": 0.10, "wave_duration": 5.0}, "flags": {},
 	},
@@ -854,7 +840,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "brawler", "name": "Brawler", "family": FAMILY_HAND,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "+30% melee damage, -12% all weapon damage per stack.",
+		"description": "+30% melee damage but -12% damage with all weapons per stack. Net melee bonus: +18% per stack.",
 		"stats": {"melee_damage_mult": 0.3, "damage_mult": -0.12}, "flags": {},
 	},
 
@@ -864,8 +850,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "fleet_roll", "name": "Fleet Roll", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "One more roll before the ground claims you: +1 roll " +
-"charge on a 1.6 s regen.",
+		"description": "+1 roll charge. Recover a charge every 1.6 seconds.",
 		"stats": {"roll_charges": 1.0, "roll_regen": 1.6}, "flags": {},
 	},
 	{
@@ -873,8 +858,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "heavy_throw", "name": "Heavy Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "+25% thrown damage, but the piece travels 20% slower and " +
-"drops harder.",
+		"description": "Throws deal 25% more damage but travel 20% slower and drop faster.",
 		"stats": {"throw_damage_mult": 0.25, "throw_speed_mult": -0.2},
 		"flags": {},
 	},
@@ -883,8 +867,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "sticky_throw", "name": "Sticky Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The piece bites and waits: +45% throw damage, paid 0.6 s " +
-"after it lands.",
+		"description": "Throws deal 45% more damage, delayed until 0.6 seconds after impact.",
 		"stats": {"throw_damage_mult": 0.45, "throw_delay": 0.6}, "flags": {},
 	},
 	{
@@ -892,8 +875,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "wide_burst", "name": "Wide Burst", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "+0.7 m of blast radius on every thrown piece and every " +
-"burst it leaves.",
+		"description": "+0.7 m blast radius for throws and their explosions.",
 		"stats": {"blast_radius": 0.7}, "flags": {},
 	},
 	{
@@ -901,8 +883,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "braced_guard", "name": "Braced Guard", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The arm is set before the blow: guard costs 25% less " +
-"stamina a second.",
+		"description": "Guarding costs 25% less stamina per second.",
 		"stats": {"guard_cost_mult": -0.25}, "flags": {},
 	},
 	{
@@ -910,8 +891,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "throw_shove", "name": "Throw Shove", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "A thrown piece parts the crowd: +40% knockback and a " +
-"0.25 s stagger on every body it hits.",
+		"description": "Throws gain 40% knockback and stagger each enemy hit for 0.25 seconds.",
 		"stats": {"knockback_mult": 0.4, "throw_stagger": 0.25}, "flags": {},
 	},
 	{
@@ -919,8 +899,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "throw_burst", "name": "Burst Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The landing throws sparks: an eight-splinter ring at 55% " +
-"weapon damage.",
+		"description": "On impact, throws release a ring of 8 splinters, each dealing 55% weapon damage.",
 		"stats": {"throw_burst_chance": 1.0}, "flags": {},
 	},
 	{
@@ -928,8 +907,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "throw_ring", "name": "Ring of Daggers", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The piece comes apart into six blades fanned forward, 70% " +
-"weapon damage each.",
+		"description": "Throws split into a forward fan of 6 blades, each dealing 70% weapon damage.",
 		"stats": {"throw_fan": 6.0, "throw_fan_scale": 0.7}, "flags": {},
 	},
 	{
@@ -937,7 +915,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "grenadier", "name": "Grenadier", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "A deeper belt: +2 throw charges.",
+		"description": "+2 throw charges.",
 		"stats": {"throw_charges_flat": 2.0}, "flags": {},
 	},
 	{
@@ -945,8 +923,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "triple_throw", "name": "Triple Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "Chance to loose three pieces in one motion, the extras " +
-"paying 70%.",
+		"description": "Throws have a 13.75% chance to launch 2 extra projectiles at 70% damage each. Stacks raise the chance.",
 		"stats": {"triple_throw_chance": 1.0}, "flags": {},
 	},
 	{
@@ -954,8 +931,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "layered_throw", "name": "Layered Throw", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "Chance the landing bursts a second time for half the " +
-"first.",
+		"description": "Thrown explosives have a 13.75% chance to explode again for half damage. Stacks raise the chance.",
 		"stats": {"double_burst_chance": 1.0}, "flags": {},
 	},
 	{
@@ -963,8 +939,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "repulsion", "name": "Repulsion", "family": FAMILY_ABILITY,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The roll turns arrows aside: enemy shafts inside 3 m are " +
-"knocked off their line.",
+		"description": "Rolling deflects enemy arrows within 3 m.",
 		"stats": {"roll_repel": 3.0}, "flags": {},
 	},
 	{
@@ -972,8 +947,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "black_hole", "name": "Black Hole", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The piece opens a 2.5 m void for 1.2 s that drags bodies " +
-"in and deals 30% weapon damage every 0.25 s.",
+		"description": "Throws create a 2.5 m vortex for 1.2s. It pulls enemies in and deals 30% weapon damage every 0.25s.",
 		"stats": {"throw_void": 0.3, "throw_void_radius": 2.5}, "flags": {},
 	},
 	{
@@ -981,7 +955,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "ability_ring", "name": "Ability Ring", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The belt refills itself: throw regen 40% faster.",
+		"description": "Throw charges recharge 40% faster.",
 		"stats": {"throw_regen_mult": 0.4}, "flags": {},
 	},
 	{
@@ -989,8 +963,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "ammo_ring", "name": "Ammo Ring", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "A roll returns a piece to the hand: every roll restores " +
-"one throw charge.",
+		"description": "Each roll restores 1 throw charge.",
 		"stats": {"roll_refund_throw": 1.0}, "flags": {},
 	},
 	{
@@ -998,8 +971,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "dagger_dash", "name": "Dagger Dash", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The roll throws a fan of five blades in the look " +
-"direction, 60% weapon damage each.",
+		"description": "Rolling launches 5 blades in a fan where you aim. Each deals 60% weapon damage.",
 		"stats": {"roll_blades": 5.0, "roll_blade_scale": 0.6}, "flags": {},
 	},
 	{
@@ -1007,8 +979,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "parry_master", "name": "Parry Master", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The parry window widens by 0.06 s, and a parry returns a " +
-"throw charge and 15 stamina.",
+		"description": "+0.06 seconds to the parry window. Each parry restores 1 throw charge and 15 stamina.",
 		"stats": {"parry_window_add": 0.06, "parry_refund": 1.0}, "flags": {},
 	},
 	{
@@ -1016,8 +987,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "spinning_blade", "name": "Spinning Blade", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "A thrown piece that does not come down: it spins in place " +
-"for 3 s, cutting 45% weapon damage a second in 2 m.",
+		"description": "Thrown blades spin in place for 3s, dealing 45% weapon damage per second to enemies within 2 m.",
 		"stats": {"throw_spin": 0.45, "throw_spin_radius": 2.0}, "flags": {},
 	},
 	{
@@ -1025,8 +995,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "homing_blades", "name": "Homing Blades", "family": FAMILY_ABILITY,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "The thrown piece decides for itself: it curves to the " +
-"nearest body and strikes for 130%.",
+		"description": "Throws curve toward the nearest enemy and deal 30% more damage.",
 		"stats": {"throw_homing": 1.0, "throw_damage_mult": 0.3}, "flags": {},
 	},
 
@@ -1039,7 +1008,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "echo_cast", "name": "Echo Cast", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "An attack skill can queue a full normal attack at 5x normal speed, with fresh ability and on-hit rolls. Bonuses can chain.",
+		"description": "Attack skills have an 8% chance to queue a full attack at 5x speed. Stacks raise the chance with diminishing returns. Bonus attacks can chain.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
@@ -1055,7 +1024,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "broad_arc", "name": "Broad Arc", "family": FAMILY_ABILITY,
 		"tags": ["melee"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+1 opening cleave target (up to three extra). Each stack also boosts melee skill power, with diminishing returns.",
+		"description": "Melee skills cleave 1 more enemy per stack on the opening strike (up to 3 extra). Skill damage rises by about 4% at first, then less per stack.",
 		"stats": {"ability_cleave": 1.0, "ability_damage_mult": 0.04}, "flags": {},
 	},
 	{
@@ -1063,7 +1032,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "bloodletting", "name": "Bloodletting", "family": FAMILY_ABILITY,
 		"tags": ["melee"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Melee hits have a chance to open a bleed.",
+		"description": "Melee hits have about a 4.5% chance to add Bleed for 20% of the hit’s damage over 3s. Stacks raise the chance; crits double it up to 50%.",
 		"stats": {"bleed_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1071,7 +1040,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "serrated_edge", "name": "Serrated Edge", "family": FAMILY_ABILITY,
 		"tags": ["sword"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Sword hits have a chance to bleed.",
+		"description": "Sword hits have about a 4.5% chance to add Bleed for 20% of the hit’s damage over 3s. Stacks raise the chance; crits double it up to 50%.",
 		"stats": {"bleed_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1079,7 +1048,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "opening_vein", "name": "Opening Vein", "family": FAMILY_ABILITY,
 		"tags": ["dagger"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Dagger hits have a chance to bleed.",
+		"description": "Dagger hits have about a 4.5% chance to add Bleed for 20% of the hit’s damage over 3s. Stacks raise the chance; crits double it up to 50%.",
 		"stats": {"bleed_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1104,7 +1073,7 @@ const MODS := [
 		"id": "guardians_instinct", "name": "Guardian's Instinct",
 		"family": FAMILY_ABILITY, "tags": ["shield"], "rarity": RARITY_COMMON,
 		"max_stacks": MAX_STACKS,
-		"description": "A shield blocks attacks even when not raised, up to 75%.",
+		"description": "With your shield lowered, gain about a 4.5% chance to block a hit. Block bonuses stack with diminishing returns toward 75%.",
 		"stats": {"passive_block_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1112,7 +1081,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "double_nock", "name": "Double Nock", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Once per draw or bow skill, a chance for a full normal attack at 5x normal speed. It draws, fires and rolls abilities and procs; bonuses can chain.",
+		"description": "Once per draw or bow skill, gain about an 8.5% chance to queue a full attack at 5x speed. Stacks raise the chance; bonus attacks can chain.",
 		"stats": {"extra_arrow_chance": 0.1}, "flags": {},
 	},
 	{
@@ -1128,7 +1097,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "piercing_points", "name": "Piercing Points", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Pierce one more body (up to two extra). Each stack also increases arrow power, with diminishing returns.",
+		"description": "Arrows pierce 1 extra enemy per stack (up to 2 extra). Arrow damage rises by about 4% at first, then less per stack.",
 		"stats": {"ability_pierce": 1.0, "arrow_damage_mult": 0.04}, "flags": {},
 	},
 	{
@@ -1136,7 +1105,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "long_flight", "name": "Long Flight", "family": FAMILY_ABILITY,
 		"tags": ["projectile"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Faster arrows and spells, with diminishing returns.",
+		"description": "Arrows and spell projectiles travel about 12% faster at rank 1 and 45% faster at rank 10.",
 		"stats": {"ability_speed_mult": 0.15}, "flags": {},
 	},
 	{
@@ -1144,7 +1113,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "whirling_fury", "name": "Whirling Fury", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "A landed two-hand hit has a chance to whirlwind.",
+		"description": "Two-handed hits have about a 4.4% chance to hit other enemies within 2.5 m for 80% damage. Stacks raise the chance; crits double it up to 35%.",
 		"stats": {"whirlwind_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1152,7 +1121,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "cleaving_steel", "name": "Cleaving Steel", "family": FAMILY_ABILITY,
 		"tags": ["sword"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "+1 opening cleave target (up to three extra). Each stack also boosts sword skill power, with diminishing returns.",
+		"description": "Sword skills cleave 1 more enemy per stack on the opening strike (up to 3 extra). Skill damage rises by about 7.4% at first, then less per stack.",
 		"stats": {"ability_cleave": 1.0, "ability_damage_mult": 0.08}, "flags": {},
 	},
 	{
@@ -1160,7 +1129,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "heavy_arc", "name": "Heavy Arc", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "+1 opening cleave target (up to three extra). Each stack also boosts two-hand skill power, with diminishing returns.",
+		"description": "Two-handed skills cleave 1 more enemy per stack on the opening strike (up to 3 extra). Skill damage rises by about 7.4% at first, then less per stack.",
 		"stats": {"ability_cleave": 1.0, "ability_damage_mult": 0.08}, "flags": {},
 	},
 	{
@@ -1185,7 +1154,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "spell_siphon", "name": "Spell Siphon", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "A staff attack can queue a full normal cast at 5x normal speed, with fresh ability and on-hit rolls. Bonuses can chain.",
+		"description": "Attack spells have an 8% chance to queue a full cast at 5x speed. Shares a roll with Echo Cast. Stacks raise the chance; bonus attacks can chain.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
@@ -1193,7 +1162,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "piercing_hex", "name": "Piercing Hex", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Spells pierce one more body (up to two extra). Each stack also increases spell power, with diminishing returns.",
+		"description": "Spell projectiles pierce 1 extra enemy per stack (up to 2 extra). Spell damage rises by about 7.4% at first, then less per stack.",
 		"stats": {"ability_pierce": 1.0, "spell_damage_mult": 0.08}, "flags": {},
 	},
 	{
@@ -1201,7 +1170,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "ember_spread", "name": "Ember Spread", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Widen existing spell blasts and rays; never more than half their native radius again.",
+		"description": "Widen spell blasts and beams by up to 0.25 m at rank 1. Extra stacks add less. The bonus stays below half the original radius.",
 		"stats": {"ability_radius": 0.35}, "flags": {},
 	},
 	{
@@ -1209,7 +1178,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "bulwark", "name": "Bulwark", "family": FAMILY_ABILITY,
 		"tags": ["shield"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "A lowered shield can block. Stacks share a chance capped at 75%.",
+		"description": "With your shield lowered, gain about a 4.5% chance to block a hit. Block bonuses stack with diminishing returns toward 75%.",
 		"stats": {"passive_block_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1225,7 +1194,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "spiral_shot", "name": "Spiral Shot", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Arrows corkscrew and hit harder, on both normal draws and bow skills.",
+		"description": "Normal arrows and bow skill shots fly in a spiral. Arrow damage rises by about 13% at first, then less per stack.",
 		"stats": {"bow_spiral": 1.0, "arrow_damage_mult": 0.15}, "flags": {},
 	},
 	{
@@ -1233,7 +1202,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "split_fletching", "name": "Split Fletching", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "+1 shaft at 25% damage (up to two extra). Each stack also raises arrow power, with diminishing returns.",
+		"description": "Draws and bow skills fire 1 extra arrow per stack at 25% damage (up to 2 extra). Arrow damage rises by about 5.7% at first, then less per stack.",
 		"stats": {"arrow_split": 1.0, "arrow_damage_mult": 0.06}, "flags": {},
 	},
 	{
@@ -1241,7 +1210,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "bouncing_arrows", "name": "Bouncing Arrows", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "+1 bounce (up to three extra). Each stack also raises arrow power, with diminishing returns.",
+		"description": "Arrows bounce once more per stack (up to 3 extra), retaining 70% damage per bounce. Arrow damage rises by about 5.7% at first, then less per stack.",
 		"stats": {"projectile_bounce": 1.0, "arrow_damage_mult": 0.06}, "flags": {},
 	},
 	{
@@ -1249,7 +1218,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "homing_fletching", "name": "Homing Fletching", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Arrows steer toward the nearest body.",
+		"description": "Normal arrows and bow skill shots seek the nearest enemy within 30 m. Each stack adds less steering than the last.",
 		"stats": {"arrow_homing": 1.0}, "flags": {},
 	},
 	{
@@ -1257,7 +1226,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "ricochet_rounds", "name": "Ricochet Rounds", "family": FAMILY_ABILITY,
 		"tags": ["projectile"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "+1 bounce (up to three extra). Each stack also speeds up arrows and spells, with diminishing returns.",
+		"description": "Arrows and spell projectiles gain 1 bounce per stack (up to 3 extra) at 70% damage per bounce. Speed rises by about 8.7% at first, then less per stack.",
 		"stats": {"projectile_bounce": 1.0, "ability_speed_mult": 0.1}, "flags": {},
 	},
 	{
@@ -1273,7 +1242,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "chain_cast", "name": "Chain Cast", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Adds to Echo Cast's chance of a full normal attack at 5x normal speed, with fresh ability and on-hit rolls. Bonuses can chain.",
+		"description": "Attack skills have an 8% chance to queue a full attack at 5x speed. Shares a roll with Echo Cast. Stacks raise the chance; bonus attacks can chain.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
@@ -1289,7 +1258,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "shield_wall", "name": "Shield Wall", "family": FAMILY_ABILITY,
 		"tags": ["shield"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "A lowered shield can block. Stacks share a chance capped at 75%.",
+		"description": "With your shield lowered, gain about a 4.5% chance to block a hit. Block bonuses stack with diminishing returns toward 75%.",
 		"stats": {"passive_block_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1297,7 +1266,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "whirlwind_edge", "name": "Whirlwind Edge", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Two-hand hits can trigger a whirlwind. Stacks improve the chance with diminishing returns.",
+		"description": "Two-handed hits have about a 4.4% chance to hit other enemies within 2.5 m for 80% damage. Stacks raise the chance; crits double it up to 35%.",
 		"stats": {"whirlwind_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1305,7 +1274,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "magical_nock", "name": "Magical Nock", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Arrows nock themselves. Each stack also quickens the draw, with diminishing returns.",
+		"description": "Arrows nock automatically with a 0.3s base recovery. Draw speed rises by about 7% at first, then less per stack.",
 		"stats": {"bow_no_nock": 1.0, "bow_draw_mult": 0.08}, "flags": {},
 	},
 	{
@@ -1313,7 +1282,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "bloodstorm", "name": "Bloodstorm", "family": FAMILY_ABILITY,
 		"tags": ["melee"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Melee hits gain a chance to bleed and a separate chance to whirlwind.",
+		"description": "Melee hits roll separately for Bleed (20% of hit over 3s) and a whirlwind (80% to other enemies within 2.5 m). Chances start near 4.5% and 4.4%, rise with stacks and double on crits up to 50% and 35%.",
 		"stats": {"bleed_chance": 0.05, "whirlwind_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1321,7 +1290,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "spellstorm", "name": "Spellstorm", "family": FAMILY_ABILITY,
 		"tags": ["staff"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "More spell power and a chance for a full normal cast at 5x normal speed, with fresh ability and on-hit rolls. Bonuses can chain.",
+		"description": "About +13% spell damage and an 8% chance on attack spells to queue a full cast at 5x speed. Both stack with diminishing returns. Bonus attacks can chain.",
 		"stats": {"ability_recast_chance": 1.0, "spell_damage_mult": 0.15},
 		"flags": {},
 	},
@@ -1330,7 +1299,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "hunters_focus", "name": "Hunter's Focus", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Adds split shafts (two maximum) and a chance for a full normal attack at 5x normal speed. Bonus attacks roll abilities and procs and can chain.",
+		"description": "Draws and bow skills gain 1 extra arrow per stack at 25% damage (up to 2 extra) and a rising chance to chain a full attack at 5x speed, starting at about 8.5%.",
 		"stats": {"arrow_split": 1.0, "extra_arrow_chance": 0.1}, "flags": {},
 	},
 
@@ -1396,7 +1365,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "fortified_plate", "name": "Fortified Plate", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+6 maximum HP and heal 3% of maximum HP on each clear per stack.",
+		"description": "Per stack: +6 maximum HP and restore 3% of maximum HP on each combat clear.",
 		"stats": {"max_hp_flat": 6.0, "heal_on_clear": 0.03}, "flags": {},
 	},
 	{
@@ -1404,8 +1373,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "field_dressing", "name": "Field Dressing", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "A bandage between islands instead of a prayer: heal 6% of " +
-"the pool on every clear.",
+		"description": "Restore 6% of maximum HP per stack on each combat clear.",
 		"stats": {"heal_on_clear": 0.06}, "flags": {},
 	},
 	{
@@ -1414,7 +1382,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "blood_high", "name": "Blood High", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "More damage above 75% health, sharing the conditional damage ceiling.",
+		"description": "+20% damage per stack at 75% health or higher, before shared diminishing returns.",
 		"stats": {"damage_high_hp_mult": 0.2}, "flags": {},
 	},
 	{
@@ -1422,8 +1390,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "regenerator", "name": "Regenerator", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "0.4 HP a second while a wave is live, for the first 60 s " +
-"of it.",
+		"description": "Regenerate 0.4 HP per second per stack for the first 60 seconds of each wave.",
 		"stats": {"regen_hp_per_s": 0.4, "regen_window": 60.0}, "flags": {},
 	},
 	{
@@ -1431,8 +1398,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "hard_target", "name": "Hard Target", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Incoming damage -5% a stack, toward a floor of a quarter " +
-"of the blow.",
+		"description": "Take 5% less damage per stack. Combined damage reduction from upgrades caps at 75%.",
 		"stats": {"damage_taken_mult": -0.05}, "flags": {},
 	},
 	{
@@ -1440,7 +1406,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "speed_demon", "name": "Speed Demon", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+5% movement speed.",
+		"description": "+5% movement speed per stack.",
 		"stats": {"move_mult": 0.05}, "flags": {},
 	},
 	{
@@ -1477,8 +1443,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "power_punch", "name": "Power Punch", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+0.20 to the crit multiplier, so a crit pays 2.2x and " +
-"then 2.4x.",
+		"description": "+0.20 to the critical damage multiplier per stack, starting from 2x.",
 		"stats": {"crit_mult_flat": 0.2}, "flags": {},
 	},
 	{
@@ -1486,7 +1451,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "collectors_bounty", "name": "Collector's Bounty",
 		"family": FAMILY_PERK, "rarity": RARITY_UNCOMMON, "max_stacks": MAX_STACKS,
-		"description": "+15% earned gold per stack, including kills, chests and clears. Buy more ranks at the stall.",
+		"description": "+15% earned gold per stack from hits, kills, chests and clears. Clears use the party average.",
 		"stats": {"currency_mult": 0.15}, "flags": {},
 	},
 	{
@@ -1502,8 +1467,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "streamer_loot", "name": "Streamer Loot", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+1 luck: the tier roll leans away from common and toward " +
-"epic, and epic toward legendary.",
+		"description": "+1 luck per stack. Higher luck shifts reward rolls toward rarer tiers without unlocking new tiers.",
 		"stats": {"luck": 1.0}, "flags": {},
 	},
 	{
@@ -1512,8 +1476,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "danger_close", "name": "Danger Close", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+15% damage to bodies inside 6 m. The hatchet's whole " +
-"world.",
+		"description": "+15% damage per stack against enemies 6 m away or closer.",
 		"stats": {"damage_close_mult": 0.15, "close_range": 6.0}, "flags": {},
 	},
 	{
@@ -1521,7 +1484,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "eagle_eye", "name": "Eagle Eye", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+12% damage to bodies beyond 12 m. The bow's whole world.",
+		"description": "+12% damage per stack against enemies at least 12 m away.",
 		"stats": {"damage_far_mult": 0.12, "far_range": 12.0}, "flags": {},
 	},
 	{
@@ -1547,6 +1510,54 @@ const MODS := [
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
 		"description": "+10% Physical damage per rank. Improves basic attacks, physical techniques and the Bleeds they inflict.",
 		"stats": {"physical_damage_mult": 0.10}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
+		"id": "fire_mastery", "name": "Fire Mastery", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "+15% Fire damage per rank. Also strengthens Burn.",
+		"stats": {"fire_damage_mult": 0.15}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
+		"id": "ice_mastery", "name": "Ice Mastery", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "+15% Ice damage per rank. Cold and freeze duration stay the same.",
+		"stats": {"ice_damage_mult": 0.15}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed",
+		"inventory": INVENTORY_DAMAGE,
+		"id": "nature_mastery", "name": "Nature Mastery", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "+15% Nature damage per rank. Also strengthens Poison.",
+		"stats": {"nature_damage_mult": 0.15}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed",
+		"inventory": INVENTORY_ABILITY,
+		"id": "flashover", "name": "Flashover", "family": FAMILY_PERK,
+		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
+		"description": "Kill a burning enemy for a 20% chance to ignite enemies within 3 m and deal 20% of the victim’s maximum HP per rank as Fire damage.",
+		"stats": {"fire_burst_fraction": 0.20, "element_burst_chance": 0.20}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed",
+		"inventory": INVENTORY_ABILITY,
+		"id": "cold_snap", "name": "Cold Snap", "family": FAMILY_PERK,
+		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
+		"description": "Killing an enemy affected by Cold has a 20% chance to deal 5 Ice damage per rank and apply Cold to enemies within 3 m.",
+		"stats": {"ice_burst_damage": 5.0, "element_burst_chance": 0.20}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed",
+		"inventory": INVENTORY_ABILITY,
+		"id": "rootburst", "name": "Rootburst", "family": FAMILY_PERK,
+		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
+		"description": "Killing a poisoned enemy has a 20% chance to unleash tree tendrils, dealing 20 Nature damage per rank and spreading Poison within 3 m.",
+		"stats": {"nature_burst_damage": 20.0, "element_burst_chance": 0.20}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.ALL,
@@ -1585,8 +1596,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "skirmish_legs", "name": "Skirmish Legs", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "The walk keeps up with the fight: +4% movement speed and " +
-"0.10 m more on every side step.",
+		"description": "+4% movement speed and +0.10 m side step distance per stack.",
 		"stats": {"move_mult": 0.04, "step_distance": 0.10}, "flags": {},
 	},
 	{
@@ -1595,7 +1605,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "health_is_power", "name": "Health Is Power", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Carried health raises damage. Conditional bonuses share a +100% ceiling.",
+		"description": "Each stack adds 1% damage per 10 current HP, before shared diminishing returns.",
 		"stats": {"damage_per_hp": 0.01}, "flags": {},
 	},
 	{
@@ -1613,7 +1623,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "checklist", "name": "Checklist", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Kills raise damage. Conditional bonuses share a +100% ceiling.",
+		"description": "Each stack adds 1% damage per 20 kills this run, before shared diminishing returns.",
 		"stats": {"damage_per_kill": 0.01}, "flags": {},
 	},
 	{
@@ -1622,7 +1632,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "gemstone", "name": "Gemstone", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Cleared islands raise damage. Conditional bonuses share a +100% ceiling.",
+		"description": "Each stack adds 10% damage per combat floor cleared this run, before shared diminishing returns.",
 		"stats": {"damage_per_island": 0.1}, "flags": {},
 	},
 	{
@@ -1631,7 +1641,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "collector", "name": "Collector", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Carried upgrade stacks raise damage. Conditional bonuses share a +100% ceiling.",
+		"description": "Each stack adds 2% damage per active upgrade stack, including Collector itself, before shared diminishing returns.",
 		"stats": {"damage_per_stack": 0.02}, "flags": {},
 	},
 	{
@@ -1639,7 +1649,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "damage_aura", "name": "Damage Aura", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Enemies within 3.5 m take 4 damage per second per stack.",
+		"description": "Enemies within 3.5 m take 4 Nature damage per second per stack.",
 		"stats": {"aura_damage": 4.0, "aura_radius": 3.5}, "flags": {},
 	},
 	{
@@ -1663,7 +1673,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "big_chests", "name": "Big Chests", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "+1 card to choose from (up to two extra). Every stack adds 4% earned gold.",
+		"description": "Choose from 1 more upgrade card per stack in chest drafts (up to 2 extra). Every stack adds 4% earned gold.",
 		"stats": {"chest_offers": 1.0, "currency_mult": 0.04}, "flags": {},
 	},
 	{
@@ -1672,7 +1682,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "crit_blast", "name": "Critical Blast", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Critical hits splash 20% of the blow per stack in a 2.5 m radius.",
+		"description": "Critical hits deal 20% of their damage per stack to other enemies within 2.5 m.",
 		"stats": {"crit_burst": 0.2, "crit_burst_radius": 2.5}, "flags": {},
 	},
 	{
@@ -1681,7 +1691,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "mega_crit", "name": "Mega Crit", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "A critical hit can deal an extra 1× base damage. Stacks improve the chance.",
+		"description": "Critical hits can deal an extra 1× base damage. The chance rises from 13.75% at rank 1 to about 42% at rank 10.",
 		"stats": {"mega_crit_chance": 1.0, "mega_crit_mult": 3.0}, "flags": {},
 	},
 	{
@@ -1689,7 +1699,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "bonus_chest", "name": "Buried Cache", "family": FAMILY_PERK,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Chance of an extra cache on clearing a combat floor. About 19% at rank 1, 58% at rank 10.",
+		"description": "On combat clear, roll for an extra cache: about 19% at rank 1 and 58% at rank 10. Only the party’s best chance counts.",
 		"stats": {"chest_chance": 1.0}, "flags": {},
 	},
 	{
@@ -1737,7 +1747,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "level_up", "name": "Level Up", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Each combat clear has a 10% chance per stack to raise another carried upgrade by one rank.",
+		"description": "Each combat clear has a 10% chance per stack to raise a random eligible skill or other non-Greed upgrade by 1 rank.",
 		"stats": {"levelup_per_island": 0.1}, "flags": {},
 	},
 	{
@@ -1745,7 +1755,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "bonus_chests", "name": "Bonus Chests", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Every credited enemy, excluding swarms of Blood Spawn and spiderlings, fills 1% of a bonus chest per stack.",
+		"description": "Each kill adds 1% per stack toward a bonus chest. Blood Spawn and spiderlings don’t count. Only the party’s highest rank applies.",
 		"stats": {"extra_chest_kills": 0.01}, "flags": {},
 	},
 	{
@@ -1753,7 +1763,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "care_package", "name": "Care Package", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Each combat clear has a 5% chance per stack to grant an extra cache. Independent of Buried Cache.",
+		"description": "+5% chance per stack of an extra cache on combat clear. Adds to Hoarder and Faulty Chests. Buried Cache rolls separately.",
 		"stats": {"extra_chest_islands": 0.05}, "flags": {},
 	},
 	{
@@ -1761,7 +1771,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "faulty_chests", "name": "Faulty Chests", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Keep one unchosen card per chest (up to two). Every stack adds 3% chance of a bonus cache on clear.",
+		"description": "After a chest draft, collect 1 unchosen card per stack (up to 2). Each stack also adds 3% to the chance of an extra cache on combat clear.",
 		"stats": {"keep_offer": 1.0, "extra_chest_islands": 0.03}, "flags": {},
 	},
 	{
@@ -1770,8 +1780,7 @@ const MODS := [
 		"id": "conducting_bodies", "name": "Conducting Bodies",
 		"family": FAMILY_PERK, "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
 		"ready": false,
-		"description": "A body put down discharges 25 Storm into everything within " +
-"5 m.",
+		"description": "Kills apply 25 Storm to enemies within 5 m.",
 		"stats": {"death_marks.storm": 25.0, "death_mark_radius": 5.0},
 		"flags": {},
 	},
@@ -1813,7 +1822,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "rising_star", "name": "Rising Star", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "+25% earned gold and +10% enemies per wave per stack.",
+		"description": "Per stack: +25% earned gold, but the party faces larger waves (+10% enemy budget).",
 		"stats": {"currency_mult": 0.25, "enemy_count_mult": 0.1}, "flags": {},
 	},
 	{
@@ -1821,7 +1830,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "juggernaut", "name": "Juggernaut", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "+15% maximum HP and +10% enemies per wave per stack.",
+		"description": "Per stack: +15% maximum HP, but the party faces larger waves (+10% enemy budget).",
 		"stats": {"max_hp_mult": 0.15, "enemy_count_mult": 0.1}, "flags": {},
 	},
 	{
@@ -1830,7 +1839,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "up_the_ante", "name": "Up The Ante", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "+25% damage, +12% enemies and +5% enemy speed per stack.",
+		"description": "Per stack: +25% damage, but waves grow larger (+12% enemy budget) and enemies move 5% faster.",
 		"stats": {"damage_mult": 0.25, "enemy_count_mult": 0.12, "enemy_speed_mult": 0.05}, "flags": {},
 	},
 	{
@@ -1846,7 +1855,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "bribe", "name": "Bribe", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "+20% maximum HP per stack. Lose 4 gold per stack when hit.",
+		"description": "+20% maximum HP per stack. Each hit taken costs the party 4 gold per stack.",
 		"stats": {"max_hp_mult": 0.2, "gold_on_hit_taken": 4.0}, "flags": {},
 	},
 	{
@@ -1855,7 +1864,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "damage_seeker", "name": "Damage Seeker", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "+30% damage per stack. Each hit taken costs 1 maximum HP per stack for this run.",
+		"description": "+30% damage per stack. Each hit taken costs 1 maximum HP per stack for this run, down to 25% of base HP or 25 HP, whichever is higher.",
 		"stats": {"damage_mult": 0.3, "max_hp_flat_on_hit": -1.0}, "flags": {},
 	},
 	{
@@ -1872,7 +1881,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "slippery_slope", "name": "Slippery Slope", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "+35% earned gold. Lose 1% of maximum HP per second per stack while standing still in combat.",
+		"description": "Per stack: +35% earned gold, but standing still in combat drains 1% of maximum HP per second. Minimum drain: 1 HP every 0.25s.",
 		"stats": {"currency_mult": 0.35, "standing_drain": 0.01}, "flags": {},
 	},
 	{
@@ -1880,7 +1889,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "hoarder", "name": "Hoarder", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "+10% chance of a cache per combat clear per stack, but one fewer card to choose from (up to two fewer).",
+		"description": "+10% chance per stack of an extra cache on combat clear, but 1 fewer card per stack in chest drafts (up to 2 fewer).",
 		"stats": {"extra_chest_islands": 0.1, "chest_offers": -1.0},
 		"flags": {},
 	},
@@ -1889,7 +1898,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "bloodthirst", "name": "Bloodthirst", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "Passive healing stops. Recover 3% of melee damage as health per stack.",
+		"description": "Heal for 3% of melee damage per stack. You can’t use medicine, regenerate HP or receive healing from upgrades on clear.",
 		"stats": {"melee_lifesteal": 0.03}, "flags": {"bloodthirst": true},
 	},
 	{
@@ -1898,7 +1907,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "cursed_arsenal", "name": "Cursed Arsenal", "family": FAMILY_PERK,
 		"rarity": RARITY_GREED, "max_stacks": MAX_STACKS,
-		"description": "+32% weapon damage and +10% proc strength, but -6% maximum HP per stack.",
+		"description": "+32% weapon damage at the cost of 6% maximum HP per stack.",
 		"stats": {"damage_mult": 0.32, "proc_coeff_mult": 0.1, "max_hp_mult": -0.06}, "flags": {},
 	},
 
@@ -1917,7 +1926,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "adrenaline_amulet", "name": "Adrenaline Amulet",
 		"family": FAMILY_RELIC, "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+10% attack rate per stack for 4 seconds after a kill.",
+		"description": "+10% attack rate per stack for 4 seconds after a kill. Further kills refresh the timer.",
 		"stats": {"attack_on_kill": 0.1}, "flags": {},
 	},
 	{
@@ -1925,7 +1934,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "ring_of_defense", "name": "Ring Of Defense", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Take 6% less damage per stack. All defenses together cannot reduce hits below 25%.",
+		"description": "Take 6% less damage per stack. Combined damage reduction from upgrades caps at 75%.",
 		"stats": {"damage_taken_mult": -0.06}, "flags": {},
 	},
 	{
@@ -1934,7 +1943,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "turbo_ring", "name": "Turbo Ring", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Each cleared island adds a little less attack rate, toward a +75% ceiling.",
+		"description": "+3% attack rate per stack for each combat floor cleared this run, with diminishing returns toward +75%.",
 		"stats": {"attack_per_island": 0.03}, "flags": {},
 	},
 	{
@@ -1943,7 +1952,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "ring_of_fury", "name": "Ring Of Fury", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "+15% damage per stack for 4 seconds after every kill.",
+		"description": "+15% damage per stack for 4 seconds after a kill. Further kills refresh the timer.",
 		"stats": {"damage_on_kill": 0.15}, "flags": {},
 	},
 	{
@@ -1960,8 +1969,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "fire_ring", "name": "Fire Ring", "family": FAMILY_RELIC,
 		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "Burn is 150% stronger, and Chill no longer applies to " +
-"anything you touch.",
+		"description": "+150% Burn potency, but you can no longer apply Chill.",
 		"stats": {"mark_potency.burn": 1.5, "mark_lockout.chill": 1.0},
 		"flags": {},
 	},
@@ -1979,7 +1987,7 @@ const MODS := [
 		"id": "ring_of_protection", "name": "Ring Of Protection",
 		"family": FAMILY_RELIC, "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
 		"ready": false,
-		"description": "Damage from marks lands on you at a quarter of its value.",
+		"description": "Take 75% less damage from marks.",
 		"stats": {"mark_damage_taken_mult": -0.75}, "flags": {},
 	},
 	{
@@ -1995,7 +2003,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "ring_of_luck", "name": "Ring Of Luck", "family": FAMILY_RELIC,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "+1 luck and +10% proc strength per stack.",
+		"description": "+1 luck per stack. Reward rolls favor rarer tiers.",
 		"stats": {"luck": 1.0, "proc_coeff_mult": 0.1}, "flags": {},
 	},
 	{
@@ -2030,7 +2038,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "lucky_single", "name": "Lucky Single", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Direct hits: +3% chance per stack of a full attack at 5x speed. Higher tiers roll first. Bonuses can chain.",
+		"description": "Nonlethal direct hits have a 3% chance per stack to queue a full attack at 5x speed. Higher tiers roll first. Bonuses can chain.",
 		"stats": {"echo_one_chance": 0.03}, "flags": {},
 	},
 	{
@@ -2039,7 +2047,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "lucky_pair", "name": "Lucky Pair", "family": FAMILY_PERK,
 		"rarity": RARITY_UNCOMMON, "max_stacks": MAX_STACKS,
-		"description": "Direct hits: +1.8% chance per stack of two full attacks at 5x speed. Triples roll first. Bonuses can chain.",
+		"description": "Nonlethal direct hits have a 1.8% chance per stack to queue 2 full attacks at 5x speed. Triples roll first. Bonuses can chain.",
 		"stats": {"echo_two_chance": 0.018}, "flags": {},
 	},
 	{
@@ -2048,7 +2056,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "lucky_triple", "name": "Lucky Triple", "family": FAMILY_PERK,
 		"rarity": RARITY_RARE, "max_stacks": MAX_STACKS,
-		"description": "Direct hits: +1.2% chance per stack of three full attacks at 5x speed instead of singles or pairs. Bonuses can chain.",
+		"description": "Nonlethal direct hits have a 1.2% chance per stack to queue 3 full attacks at 5x speed instead of singles or pairs. Bonuses can chain.",
 		"stats": {"echo_three_chance": 0.012}, "flags": {},
 	},
 	{
@@ -2064,7 +2072,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "hunters_luck", "name": "Hunter's Luck", "family": FAMILY_PERK,
 		"rarity": RARITY_RARE, "max_stacks": MAX_STACKS,
-		"description": "Your kills have +1% chance per stack to drop a personal upgrade card; five times that chance on large foes and elites.",
+		"description": "Your kills have a 1% chance per stack to drop a personal upgrade card (5% for large foes, elites and bosses). Spiderlings and self-destructing Blood Spawn don’t count.",
 		"stats": {"mob_card_chance": 0.01}, "flags": {},
 	},
 	{
@@ -2100,7 +2108,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "banquet_bell", "name": "Banquet Bell", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
-		"benefit": "+25% max HP", "cost": "+30% enemies per wave",
+		"benefit": "+25% max HP", "cost": "Larger waves (+30% enemy budget)",
 		"stats": {"max_hp_mult": 0.25, "enemy_count_mult": 0.30}, "flags": {},
 	},
 	{
@@ -2109,7 +2117,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "riot_oath", "name": "Riot Oath", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
-		"benefit": "+30% outgoing damage", "cost": "+30% enemies per wave",
+		"benefit": "+30% outgoing damage", "cost": "Larger waves (+30% enemy budget)",
 		"stats": {"compact_damage_factor": 1.30, "enemy_count_mult": 0.30}, "flags": {},
 	},
 	{
@@ -2135,7 +2143,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "misers_tithe", "name": "Miser's Tithe", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
-		"benefit": "+50% earned gold", "cost": "Lose 12 gold per enemy hit taken",
+		"benefit": "+50% earned gold", "cost": "The party loses 12 gold per hit you take",
 		"stats": {"currency_mult": 0.50, "gold_on_hit_taken": 12.0}, "flags": {},
 	},
 	{
@@ -2144,7 +2152,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "hollow_crown", "name": "Hollow Crown", "family": FAMILY_RELIC,
 		"rarity": RARITY_GREED, "manual_offer": true, "max_stacks": 1,
-		"benefit": "+50% attack speed", "cost": "−45% max HP",
+		"benefit": "+50% attack rate", "cost": "−45% max HP",
 		"stats": {"attack_mult": 0.50, "max_hp_mult": -0.45}, "flags": {},
 	},
 	{

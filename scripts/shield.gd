@@ -1,13 +1,14 @@
 extends AnimatableBody3D
-## Equipped round shield. The face is local -Z, so a look-at basis points the
+## Equipped shield. The face is local -Z, so a look-at basis points the
 ## boss at the blocker's forward. It is a moving physical body on the shield
 ## layer so arrows can strike it passively, without adding a hitbox to the
 ## character capsule.
 
 const Geo = preload("res://scripts/geo.gd")
+const Art = preload("res://scripts/weapon_art.gd")
+const MODELS := ["shield_buckler", "shield_kite", "shield_tower", "shield_wood"]
 const SHIELD_LAYER := 8
-## The kite shield is the authored default; buckler and tower keep the same
-## construction and only change the silhouette and collision radius.
+## All four sculptures share the kite's grip frame, not its outline.
 const RADIUS := 0.36
 const THICKNESS := 0.06
 ## Buckler, kite, tower, and the lashed planks of the makeshift tier.
@@ -22,11 +23,7 @@ var variant := 1
 var bearer: Node3D
 var _visual: Node3D
 var _shape: CylinderShape3D
-var _kite_spine: Node3D
-var _tower_bands: Array[Node3D] = []
-## Forged fittings and the plank build: the wooden shield swaps one for the other.
-var _iron_parts: Array[Node3D] = []
-var _plank_parts: Array[Node3D] = []
+var _board: MeshInstance3D
 
 func _ready() -> void:
 	collision_layer = SHIELD_LAYER
@@ -48,56 +45,20 @@ func _ready() -> void:
 	set_active(false)
 
 func _build() -> void:
-	var wood := Geo.material(Color("5a3b26"))
-	var grain := Geo.material(Color("6f4a2e"))
-	var iron := Geo.material(Color("8e9a9c"),0.7,0.38)
-	var boss := Geo.material(Color("b9c4c3"),0.85,0.28)
-	var disc := Geo.cylinder(_visual,RADIUS,RADIUS,THICKNESS,Vector3.ZERO,wood,24)
-	disc.rotation.x = PI * 0.5
-	var inner := Geo.cylinder(_visual,RADIUS*0.82,RADIUS*0.82,THICKNESS+0.006,Vector3(0,0,-0.002),grain,24)
-	inner.rotation.x = PI * 0.5
-	var ring := TorusMesh.new()
-	ring.inner_radius = RADIUS*0.9
-	ring.outer_radius = RADIUS*1.04
-	ring.rings = 24
-	ring.ring_segments = 8
-	var rim := Geo.mesh_node(_visual,ring,iron,Vector3(0,0,-0.01))
-	rim.rotation.x = PI * 0.5
-	_iron_parts.append(Geo.box(_visual,Vector3(0.045,RADIUS*1.55,0.022),Vector3(0,0,-0.045),iron))
-	_iron_parts.append(Geo.box(_visual,Vector3(RADIUS*1.55,0.045,0.022),Vector3(0,0,-0.046),iron))
-	_iron_parts.append(Geo.sphere(_visual,0.085,Vector3(0,0,-0.062),boss,Vector3(1.0,1.0,0.55)))
-	var boss_cap := Geo.cylinder(_visual,0.045,0.045,0.035,Vector3(0,0,-0.095),boss,10)
-	boss_cap.rotation.x = PI * 0.5
-	_iron_parts.append(boss_cap)
-	# All four variants need a handle, including the plank shield. Two returns
-	# bridge the space to the back of the board; there is room for the fingers.
+	_board = Art.mount(_visual, MODELS[clampi(variant,0,MODELS.size()-1)])
+	# A separate, measured palm contact on the real raised bar. Sample the
+	# leather patch of the same atlas instead of stretching the whole sheet.
+	var hide := Geo.material(Color("edddcf"))
+	hide.albedo_texture = load("res://assets/props/weapons/armory_albedo.png")
+	hide.normal_enabled = true
+	hide.normal_texture = load("res://assets/props/weapons/armory_normal.png")
+	hide.roughness_texture = load("res://assets/props/weapons/armory_orm.png")
+	hide.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	hide.uv1_scale = Vector3(.228,.228,1)
+	hide.uv1_offset = Vector3(.011,.511,0)
 	var bar := Geo.cylinder(_visual,GRIP_RADIUS,GRIP_RADIUS,GRIP_LENGTH,
-		Vector3(0,0,GRIP_Z),grain,10)
+		Vector3(0,0,GRIP_Z),hide,16)
 	bar.name = "GripBar"
-	for end in [-1,1]:
-		Geo.box(_visual,Vector3(0.042,0.032,GRIP_Z-THICKNESS*0.5),
-			Vector3(0,end*GRIP_LENGTH*0.5,(GRIP_Z+THICKNESS*0.5)*0.5),wood)
-	# The makeshift shield: planks off a hut wall, a hide facing, and two lashings
-	# of cord instead of a steel rim.
-	var plank_wood := Geo.material(Color("6a5136"),0.0,0.94)
-	var plank_dark := Geo.material(Color("3f2f21"),0.0,0.96)
-	var hide := Geo.material(Color("4b3626"),0.0,0.9)
-	for index in 3:
-		var plank := Geo.box(_visual,Vector3(RADIUS*1.86,0.088,THICKNESS+0.012),
-			Vector3(0,-0.10+RADIUS*0.26*float(index)*2.0,0),plank_wood)
-		_plank_parts.append(plank)
-	var facing := Geo.cylinder(_visual,RADIUS*0.9,RADIUS*0.9,0.014,Vector3(0,0,-0.036),hide,16)
-	facing.rotation.x = PI * 0.5
-	_plank_parts.append(facing)
-	for offset in [-0.20, 0.20]:
-		var lash := Geo.box(_visual,Vector3(RADIUS*1.9,0.030,0.020),
-			Vector3(0,float(offset),-0.050),plank_dark)
-		_plank_parts.append(lash)
-	# The kite keeps a long central spine; the tower adds heavy horizontal
-	# bands. The buckler stays a plain small boss-faced disc.
-	_kite_spine = Geo.box(_visual,Vector3(0.050,RADIUS*1.24,0.030),Vector3(0,0,-0.058),iron)
-	for offset in [-0.19, 0.19]:
-		_tower_bands.append(Geo.box(_visual,Vector3(RADIUS*1.62,0.055,0.032),Vector3(0,float(offset),-0.056),iron))
 
 func set_variant(index: int) -> void:
 	variant = clampi(index,0,VARIANT_RADII.size()-1)
@@ -109,15 +70,8 @@ func set_variant(index: int) -> void:
 		# The shared construction scales to the variant; thickness included.
 		var factor := target/RADIUS
 		_visual.scale = Vector3(factor,factor,factor)
-	var wooden := variant == 3
-	for part in _iron_parts:
-		part.visible = not wooden
-	for part in _plank_parts:
-		part.visible = wooden
-	if _kite_spine != null:
-		_kite_spine.visible = variant == 1
-	for band in _tower_bands:
-		band.visible = variant == 2
+	if _board != null:
+		_board.mesh = Art.model(MODELS[variant])
 
 func radius() -> float:
 	return float(VARIANT_RADII[clampi(variant,0,VARIANT_RADII.size()-1)])
@@ -132,8 +86,6 @@ func present_offset(offset: Transform3D) -> void:
 func grip_depth() -> float:
 	return GRIP_Z*radius()/RADIUS
 
-## The altar's record of this copy. The face is rebuilt only when the rung moves,
-## and the studs follow the variant's own radius because they hang off `_visual`.
 func set_active(active: bool) -> void:
 	visible = active
 	collision_layer = SHIELD_LAYER if active else 0

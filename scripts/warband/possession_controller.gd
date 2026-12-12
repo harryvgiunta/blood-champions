@@ -862,7 +862,6 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 			_act("attack_down", {"aim": sample["point"], "variant": variant}, sample["origin"])
 			if weapon == "bow" and actor.combat.quiver_empty(): draw_refused.emit(local_peer_id)
 		MOUSE_BUTTON_RIGHT:
-			_throw_held = false
 			if _right_button != RightButton.UP: return
 			if weapon == "bow":
 				_right_button = RightButton.VOLLEY
@@ -892,10 +891,10 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 				_act("nock", notch)
 			elif actor.rig.staff_active:
 				_melee("overhead", sample)
-			elif weapon == "dual":
+			elif weapon == "dual" and not (notch > 0 and actor.rig.main_hand_kind == "dagger"):
 				var look: Vector3 = camera_rig.aim_ray().direction if camera_rig != null else Vector3.FORWARD
 				_act("dual_block", look)
-			elif weapon in ["sword", "dagger"]:
+			elif weapon in ["sword", "dagger", "dual"]:
 				var variant := "overhead" if actor.rig.swings_two_handed() or notch < 0 else "stab"
 				_melee(variant, sample)
 

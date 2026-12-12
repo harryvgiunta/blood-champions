@@ -1,9 +1,11 @@
 class_name ArenaLayout
 extends Node3D
-## Blender-authored Forest ground and compact Cave variants. Physics, placement
-## and navigation all read the exported surfaces, including solid tunnel shells.
+## Physics, placement and navigation read the same Blender-authored surfaces.
 
 const IDS := ["open_bowl", "ring", "twin_islands", "terraces", "crossroads"]
+## Separate wire value: this fixed Cave finale never enters the shuffle bag.
+const SANCTUARY := 5
+const Sanctuary := preload("res://scripts/roguelite/black_sanctuary.gd")
 const DIR := "res://assets/world/arenas/"
 const Navigation = preload("res://scripts/roguelite/arena_navigation.gd")
 const Land := preload("res://scripts/roguelite/arena_land.gd")
@@ -82,14 +84,17 @@ static func vector(value: Array) -> Vector3:
 
 
 static func asset_id(biome: String, variation: int) -> String:
+	if biome == "caves" and variation == SANCTUARY:
+		return Sanctuary.ID
 	var shape: String = IDS[posmod(variation, IDS.size())]
 	return "cave_" + shape if biome == "caves" else shape
 
 
 func build(biome: String, variation: int, seed_value: int, pace: Callable = Callable()) -> void:
 	_biome = biome
-	id = IDS[posmod(variation, IDS.size())]
 	var resource_id := asset_id(biome, variation)
+	var sanctuary := resource_id == Sanctuary.ID
+	id = resource_id.trim_prefix("cave_")
 	metadata = JSON.parse_string(FileAccess.get_file_as_string(DIR + resource_id + ".json"))
 	assert(int(metadata.get("schema", 0)) == 1, "Unsupported Blender arena metadata")
 	var packed := load(DIR + resource_id + ".glb") as PackedScene
@@ -102,7 +107,9 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 	var area: String = ["rooted", "gallery", "workings", "ring", "ossuary"][posmod(variation, IDS.size())]
 	var ground_mat: Material
 	var wall_mat: Material
-	if forest:
+	if sanctuary:
+		ground_mat = Sanctuary.pavement()
+	elif forest:
 		if _forest_style == null:
 			_forest_style = WorldStyle.night()
 			_forest_style.id = "blender_forest_arenas"
@@ -128,7 +135,12 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 		var label := str(piece.name)
 		var roof := label.begins_with("Roof")
 		var floor_piece := label.begins_with("Floor")
-		piece.visible = not (forest and roof)
+		if sanctuary and not Sanctuary.solid(label):
+			# Only the skirt and coping are in place. The other meshes are
+			# local casting masters, neither obstructions nor walkable ground.
+			piece.visible = not label.contains("_")
+			continue
+		piece.visible = floor_piece if sanctuary else not (forest and roof)
 		piece.material_override = ground_mat if floor_piece else wall_mat
 		if roof and not forest:
 			piece.material_override = CaveKit.rock_material(area, "roof")
@@ -169,6 +181,9 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 	navigation.navigation_mesh = navmesh
 	add_child(navigation)
 	if pace.is_valid(): await pace.call(true)
+	if sanctuary:
+		environment = await Sanctuary.build(self, seed_value, pace)
+		return
 	await Land.raise_bank(self, resource_id, _floor.faces, wall_mat, pace)
 	if forest:
 		await Woodland.build(self, _floor.faces, ground_mat, seed_value, pace)

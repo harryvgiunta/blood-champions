@@ -10,6 +10,7 @@ const Torch = preload("res://scripts/warband/torch_light.gd")
 const MOUNT_COLOR := "4f4438ff"
 var failures := 0
 var rig
+var _mounted_ids := {}
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -106,6 +107,19 @@ func _compare_hand(id: String, row: Dictionary, exhibit: Node3D) -> void:
 	_check(held != null, id + ": no equipped reference")
 	if held == null:
 		return
+	# Same-index equipment must remain distinguishable after swapping the
+	# actual rig: in particular, three axes and three different short knives.
+	if row.kind in ["sword","dagger","staff","shield","bow"]:
+		var path := "Model"
+		if row.kind == "shield": path = "Visual/Model"
+		if row.kind == "bow": path = "Furniture/Model" if rig.is_crossbow() else "Grip/Model"
+		var part := held.get_node(path) as MeshInstance3D
+		_check(not _mounted_ids.has(part.mesh), id + ": same sculpture as " + str(_mounted_ids.get(part.mesh)))
+		_mounted_ids[part.mesh] = id
+		for s in part.mesh.get_surface_count():
+			var paint := part.get_active_material(s) as BaseMaterial3D
+			_check(paint != null and paint.albedo_texture != null and paint.normal_enabled and paint.normal_texture != null,
+				id + ": missing pigment or normal map")
 	var expected := {}
 	var actual := {}
 	var buffer := PackedFloat32Array()
@@ -194,6 +208,8 @@ func _measure(mesh: Mesh, s: int, mat: Material, at: Transform3D, book: Dictiona
 	var key := "default"
 	if mat is StandardMaterial3D:
 		key = "%s/%.2f/%.2f/%s/%d" % [mat.albedo_color.to_html(), mat.metallic, mat.roughness, mat.emission_enabled, mat.shading_mode]
+	elif mat is ORMMaterial3D:
+		key = "%s/%s/%s" % [mat.resource_name, mat.albedo_color.to_html(), mat.emission_enabled]
 	elif mat is ShaderMaterial:
 		key = mat.shader.resource_path
 	if not book.has(key):

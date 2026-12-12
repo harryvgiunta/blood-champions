@@ -258,22 +258,16 @@ combat distance before shipping.
 The salvage set the ranger starts in, and the blades the smith sells beside the
 forged kit. It is the forest's own material language applied to worn gear.
 
-- **Armour** — five slots, set index 4 in `scripts/armor_data.gd`, and it is
-  **bone over cured hide**, matching the stalker's own kit: a bone helm with
-  lapped crown plates, brow band, cheek guards and a split-antler crown; a hide
-  vest with bone rib bars, sternum, spine ridge, one bone spaulder and one bare
-  strapped shoulder; hide bracers with a bone knuckle plate and spikes; hide
-  leggings with domed bone knee cops, a bone shin plate and a hanging loin
-  panel; hide boots with bone toe caps and heel spurs. Built by
-  `tools/prepare_makeshift_armor.py` (one-command rebuild:
-  `python tools/build_makeshift_armor.py`) into
-  `assets/characters/armor/ironwood_makeshift.glb` — 17,732 triangles, 65 bones,
-  3 materials (leather, bone, antler), 9 embedded images, inside a
-  22,000-triangle budget, measured in the adjacent JSON. The pieces are skinned to a copy of the ranger's 65-bone skeleton and
-  named `Armor_Makeshift_<Slot>`; `Archer._attach_makeshift_armor()` repoints
-  each skin at the live ranger skeleton and registers it per slot, so the set
-  comes and goes with `_apply_armor_visibility()` exactly like the four forged
-  sets. Do not hide the imported skeleton node: the pieces hang off it.
+- **Armour** — set index 4 in `scripts/armor_data.gd`. A split-antler helm,
+  layered bark cuirass, thorn gloves, strapped hide leggings and root-wrapped
+  boots. The painted cuts share three PBR atlases: hide and bark at 2048,
+  bone at 1024 and antler at 512. `python tools/build_makeshift_armor.py`
+  uses the shipped Ranger rig and the bare hand and foot meshes, and writes
+  `assets/characters/armor/ironwood_makeshift.glb` and its measurements:
+  21,698 of 22,000 triangles, 65 bones and nine embedded images. The five
+  `Armor_Makeshift_<Slot>` meshes mount on the live Ranger skeleton through
+  `Archer._attach_armor_file()`. See [the gear workflow](run.md#the-gear-chests-armour)
+  for display and icon baking.
 - **Guard** — the salvage skin is now a real starter set on both reduction
   channels: Makeshift and Ranger leather guard **20% against head hits and 10%
   across the body**. Mail is 30% / 25% and plate 50% / 30%; the helmet answers

@@ -14,6 +14,8 @@ const Spell = preload("res://scripts/spell_projectile.gd")
 const Arrow = preload("res://scripts/arrow.gd")
 const Throw = preload("res://scripts/thrown_weapon.gd")
 const Copy = preload("res://scripts/ui/ability_copy.gd")
+const Card = preload("res://scripts/warband/skill_card.gd")
+const BURSTS := {"fire": "flashover", "ice": "cold_snap", "nature": "rootburst"}
 
 var room := Node3D.new()
 var host := Director.new()
@@ -71,6 +73,8 @@ func run() -> void:
 	check_contacts(enemy, a, b)
 	check_rewards(enemy, a, b)
 	check_authority(a, b)
+	check_masteries(a, b)
+	check_bursts(a, b)
 	check_copy()
 	host.free()
 	room.free()
@@ -215,6 +219,108 @@ func check_authority(a: Player, b: Player) -> void:
 	check(not enemy.alive and a.kills == 0 and b.kills == 1 and b.body.stamina == 7.0,
 		"only the owner of the lethal dose receives the kill and refund")
 	check(host.elements.is_empty(), "death cancels pending ticks")
+
+func check_masteries(a: Player, b: Player) -> void:
+	var enemy := hostile()
+	var oils := {"fire": "burn_shot", "ice": "chill_shot", "nature": "venom_oil"}
+	var common := b.chest_draft(Mods.CHEST_DAMAGE, Mods.RARITY_COMMON, 200)
+	var epic := b.chest_draft(Mods.CHEST_DAMAGE, Mods.RARITY_EPIC, 200)
+	for element: String in BURSTS:
+		var mastery := element + "_mastery"
+		var burst: String = BURSTS[element]
+		a.engine.replace_stacks({})
+		check(common.has(mastery) and epic.has(burst) and a.take_mod(mastery).ok and a.take_mod(burst).ok,
+			element + " rewards fit bow and staff Damage drafts")
+		check(a.take_mod(mastery).ok and a.take_mod(burst).ok, element + " rewards stack")
+		var card := Card.mod_entry(burst, 2, a.engine, "staff")
+		check(card.group == Mods.INVENTORY_ABILITY and card.stats.contains(String.num(20.0, 2) + "%") and card.icon != null,
+			burst + " shows its fixed chance in Abilities")
+		for other: String in Elements.ORDER:
+			near(Elements.multiplier(enemy, other, a.body), 1.30 if other == element else 1.0, mastery + " only boosts " + element)
+		near(Elements.multiplier(enemy, element, b.body), 1.0, mastery + " is personal")
+		var hp := enemy.health
+		var spell := Spell.new()
+		spell.shooter = a.body
+		spell.source_id = a.body.slot
+		spell.element = element
+		spell.on_hit = a.hit_hook({}, element)
+		spell.damage = 20.0
+		spell._apply_direct(enemy, enemy.get_aim_position())
+		spell.free()
+		near(hp - enemy.health, 26.0, mastery + " prices the actual contact")
+		host.elements.advance(4.0)
+		near(hp - enemy.health, 26.0 * (1.0 + float(Elements.DOT.get(element, 0.0))), mastery + " prices the dose only once")
+		a.engine.add_mod(oils[element], 10)
+		near(Elements.multiplier(enemy, element, a.body), 2.30, mastery + " adds to the oil")
+		if element != "ice":
+			hp = enemy.health
+			a.hit_hook().call(enemy, enemy.global_position, 10.0, false, 1.0)
+			host.elements.advance(4.0)
+			near(hp - enemy.health, 10.0 * (0.16 * 1.03 + 2.30 * Elements.DOT[element]), mastery + " boosts oil on a physical hit")
+			hp = enemy.health
+			a.hit_hook({}, element).call(enemy, enemy.global_position, 23.0, false, 1.0)
+			host.elements.advance(4.0)
+			near(hp - enemy.health, 2.0 * 23.0 * Elements.DOT[element], mastery + " doesn't boost the same damage twice on a matching oil hit")
+
+func check_bursts(a: Player, b: Player) -> void:
+	var marked := hostile()
+	a.engine.replace_stacks({"flashover": 10, "rootburst": 10, "cold_snap": 10})
+	for element: String in BURSTS:
+		for i in 3: host.elements.apply(marked, element, 10.0, b.body.slot, b)
+	marked.take_damage(marked.health, a.body.slot)
+	var oracle := RandomNumberGenerator.new()
+	oracle.seed = 407
+	a.engine.rng.seed = oracle.seed
+	var win := 0
+	for i in 64:
+		var expected := 0
+		for element: String in BURSTS:
+			var state := oracle.state
+			if oracle.randf() < 0.20:
+				expected += 1
+				win = state
+		var effects: Array = a.engine.on_kill({"target": marked, "crit": true, "proc": 5.0})
+		check(effects.size() == expected and a.engine.rng.state == oracle.state,
+			"each marked element rolls exactly once at 20% despite ranks, doses, crit and proc strength")
+	host.elements.clear()
+	var cursor: int = a.engine.rng.state
+	check(a.engine.on_kill({"target": marked}).is_empty() and a.engine.rng.state == cursor, "no rolls without a live status")
+	for element: String in BURSTS:
+		var burst: String = BURSTS[element]
+		a.engine.replace_stacks({burst: 2, element + "_mastery": 1, "heavy_caliber": 1, "danger_close": 1})
+		var origin := hostile()
+		origin.max_health = 240.0
+		origin.health = 1.0
+		var neighbour := hostile()
+		neighbour.position.x = 2.95
+		var fragile := hostile()
+		fragile.position.x = -2.0
+		fragile.health = 1.0
+		var far := hostile()
+		far.position.x = 3.05
+		host._mobs = [origin, neighbour, fragile, far]
+		if element == "ice":
+			for i in 2: host.elements.apply(neighbour, element, 10.0, b.body.slot, b)
+		var kills := a.kills
+		var events: int = a.engine.events
+		a.engine.rng.state = win
+		if element == "nature":
+			host.elements.apply(origin, element, 100.0, a.body.slot, a)
+			host.elements.advance(1.0) # Lethal Poison spreads during the status clock.
+		else:
+			host.elements.apply(origin, element, 10.0, b.body.slot, b)
+			origin.take_damage(1.0, a.body.slot)
+			a.hit_hook().call(origin, origin.get_aim_position(), 1.0, false, 1.0)
+		a.proc_hit(origin, true, 1.0) # A duplicate death cannot spend the mark again.
+		var base := 48.0 if element == "fire" else (5.0 if element == "ice" else 20.0)
+		var damage := base * 2.0 * 1.16 * 1.15 * 1.15 * (1.08 if element == "ice" else 1.0)
+		near(neighbour.max_health - neighbour.health, damage, burst + " uses its own base, global, range and elemental bonuses once")
+		check(Elements.count(neighbour.get_meta(Elements.MARKS, 0), element) == (3 if element == "ice" else 1), burst + " applies one matching status")
+		if element == "ice": near(Elements.motion(neighbour), 0.0, "Cold Snap can freeze a chilled enemy")
+		check(far.health == far.max_health and not far.has_meta(Elements.MARKS), burst + " stays within 3 m of the corpse")
+		check(not fragile.alive and a.kills == kills + 2 and a.engine.events == events + 1, burst + " credits each kill once without on-hit rolls")
+		host.elements.clear()
+	host._mobs.clear()
 
 func check_copy() -> void:
 	for id in Rules.catalog_ids():

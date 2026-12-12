@@ -30,6 +30,8 @@ signal run_wiped(receipt: Dictionary, previous_best: int, banked_keys: int)
 const Perf = preload("res://scripts/perf_probe.gd")
 const StageScript = preload("res://scripts/roguelite/roguelite_stage.gd")
 const GatePreparation = preload("res://scripts/roguelite/gate_preparation.gd")
+const GateTrials = preload("res://scripts/roguelite/gate_trials.gd")
+const TrialBlasts = preload("res://scripts/roguelite/trial_blasts.gd")
 const Practice = preload("res://scripts/roguelite/admin_spawn_service.gd")
 const Wildkin = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 const PlayerScript = preload("res://scripts/roguelite/run_player.gd")
@@ -48,7 +50,6 @@ const GearRules = preload("res://scripts/equipment_rules.gd")
 const CombatScript = preload("res://scripts/combat.gd")
 const CorpseHold = preload("res://scripts/corpse_hold.gd")
 const ArrowScript = preload("res://scripts/arrow.gd")
-const PlayerArcher = preload("res://scripts/archer.gd")
 const ThrownScript = preload("res://scripts/thrown_weapon.gd")
 const WatcherScript = preload("res://scripts/warband/cage_watcher.gd")
 const ArcherScript = preload("res://scripts/warband/watcher_archer.gd")
@@ -56,6 +57,9 @@ const CasterScript = preload("res://scripts/warband/watcher_caster.gd")
 const DemonFireScript = preload("res://scripts/warband/demon_fire.gd")
 const DevilScript = preload("res://scripts/devil_mob.gd")
 const FlyingScript = preload("res://scripts/flying_mob.gd")
+const Sanctuary = preload("res://scripts/roguelite/black_sanctuary.gd")
+const SanctuaryMob = preload("res://scripts/sanctuary_mob.gd")
+const AshenGargoyle = preload("res://scripts/ashen_gargoyle.gd")
 const OcularScript = preload("res://scripts/ocular_mob.gd")
 const BloodSpawn = preload("res://scripts/roguelite/blood_spawn.gd")
 const Brood = preload("res://scripts/roguelite/blood_spawn_brood.gd")
@@ -162,6 +166,10 @@ const NO_SAFE_RING := Vector3.INF
 const LEVEL_BUDGET := 26.0 * LEVEL_LENGTH
 const ISLAND_GROWTH := 1.26
 const WAVE_GROWTH := 1.13
+const OPENING_SPAWN_SCALE := 0.5
+const LIGHT_FOREST_START := 5
+const LIGHT_FOREST_SCALE := 0.25
+const BOSS_COST := 10.0
 ## Reserve one regular flyer per three global levels, within the encounter budget.
 const FLYING_LEVEL_STEP := 3
 ## The run opens under its own line. Level one is the first wave a new player
@@ -229,32 +237,24 @@ const FACTIONS := {
 ## The faction's final wave draws one boss from its seeded pool.
 const BOSSES := {
 	"watchers": [
-		{"kind": "archer", "species": "hollow_warden", "cost": 10.0, "boss": true},
-		{"kind": "flying", "species": "cursed_grimoire", "cost": 10.0, "boss": true},
+		{"kind": "archer", "species": "hollow_warden", "cost": BOSS_COST, "boss": true},
+		{"kind": "flying", "species": "cursed_grimoire", "cost": BOSS_COST, "boss": true},
 	],
 	"demons": [
-		{"kind": "devil", "species": "gargoyle", "cost": 10.0, "boss": true},
-		{"kind": "flying", "species": "screech_bat", "cost": 10.0, "boss": true},
+		{"kind": "devil", "species": "gargoyle", "cost": BOSS_COST, "boss": true},
+		{"kind": "flying", "species": "screech_bat", "cost": BOSS_COST, "boss": true},
 	],
-	"clones": [{"kind": "clone", "species": "", "cost": 10.0, "boss": true}],
+	"clones": [{"kind": "clone", "species": "", "cost": BOSS_COST, "boss": true}],
 }
 
 ## Ordinary combat offers three reward contracts in the current run biome.
 ## A seeded coin toss replaces exactly one destination with the Blood Pit.
 
-## A gate is a contract now: a destination, a trial, and the chest the next
-## level keeps. Trials are the only combat modifiers in this first slice; the
-## opening/elite/swarm three are enough to make the choice read without adding
-## a new objective.
+## Double describes the payout. Its price is rolled into the gate's trial_params.
 const TRIAL_OPEN := "open"
 const TRIAL_ELITE := "elite"
-const TRIAL_SWARM := "swarm"
-const TRIALS := [TRIAL_OPEN, TRIAL_ELITE, TRIAL_SWARM]
-const TRIAL_LABEL := {
-	TRIAL_OPEN: "OPEN",
-	TRIAL_ELITE: "ELITE",
-	TRIAL_SWARM: "SWARM",
-}
+const TRIAL_DOUBLE := "double"
+const TRIALS := [TRIAL_OPEN, TRIAL_ELITE, TRIAL_DOUBLE]
 ## What a faction's bodies are worth before depth is asked for. These are the
 ## base values: the island and wave curve below is one multiplier on all of them,
 ## so the three gates are a choice of *kind*, and how deep the party has gone is
@@ -365,9 +365,9 @@ var _focus_cover := PhysicsRayQueryParameters3D.new()
 ## The contract the current level was fought under: its trial and the chest it
 ## promised. Set at run start, then by the gate the party takes.
 var active_contract: Dictionary = {}
-var _trial_budget_mult := 1.0
-var _trial_live_cap_add := 0
-var _trial_extra_elites := 0
+var _trial: Dictionary = {}
+var _trial_clock := 0.0
+var _blasts := TrialBlasts.new()
 ## The crowd the frame has earned: how many bodies the island keeps on the floor
 ## right now, between `BUDGET_FLOOR` and the depth cap (`_live_cap`). 0 until the
 ## island has measured a frame, which reads as the depth cap.
@@ -557,6 +557,10 @@ func local_peer() -> int:
 
 
 func party_size() -> int:
+	# The first gate prepares before runners are bound. Once in the field,
+	# count the actual players for both the wave and each enemy's stats.
+	if not players.is_empty():
+		return players.size()
 	var session = _session()
 	if session != null and session.has_method("peer_count"):
 		return maxi(1, int(session.peer_count()))
@@ -658,12 +662,11 @@ func _prepare_crowd(plan: Dictionary, contract: Dictionary, job: GatePreparation
 		rites.state = _rite_rng.state
 	var params: Dictionary = contract.get("trial_params", {})
 	var budget := _budget_at(plan.index, step, float(params.get("budget_mult", 1.0)))
-	var extra := int(params.get("extra_elites", 0))
 	var party := _collect_party()
 	var skip := job.stage.entry_posts(party.size())
-	_opening = {"dice": dice.state, "rites": rites.state, "budget": budget, "extra": extra, "skip": skip}
-	var rolls := _roll_wave(plan.level, plan.biome, budget, extra, dice, rites)
-	var posts := _crowd_posts(job.stage, plan.seed, plan.level, rolls.size(), skip)
+	_opening = {"dice": dice.state, "rites": rites.state, "budget": budget, "trial": params, "skip": skip}
+	var rolls := _roll_wave(plan.level, plan.biome, budget, params, dice, rites)
+	var posts := _crowd_posts(job.stage, plan.seed, plan.level, rolls, skip)
 	_opening.merge({"rolls": rolls, "after_dice": dice.state, "after_rites": rites.state, "posts": posts})
 	var serial := 0 if plan.level == 1 else _mob_serial
 	job.phase = "Mustering"
@@ -796,7 +799,7 @@ func _process(_delta: float) -> void:
 	if _client and _built and _held.is_empty() and Time.get_ticks_msec() >= _hint_expires:
 		_cancel_door()
 		return
-	_loading.text = "%s  ·  %s" % [StageScript.biome(_door.biome).name,
+	_loading.text = "%s  ·  %s" % [floor_name(_door.biome, _door.level),
 		"Waiting for the gate" if _client and _built and not _guest_assembling else _work.phase]
 
 func _start(live: bool) -> Dictionary:
@@ -847,9 +850,6 @@ func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void
 	_rite_rng.seed = run_seed ^ RITE_SALT
 	_fortune_rng.seed = run_seed ^ 0x4672746e
 	_gate_salt = 0
-	_trial_budget_mult = 1.0
-	_trial_live_cap_add = 0
-	_trial_extra_elites = 0
 	# The crowd the last run's frames earned is not this machine's answer for this
 	# one: the island measures its own frame before it thins anything.
 	_earned_cap = 0
@@ -939,7 +939,8 @@ func _begin_level() -> void:
 	_free_mobs()
 	if active_contract.is_empty():
 		active_contract = _starter_contract()
-	_apply_contract()
+	_trial = active_contract.get("trial_params", {})
+	_trial_clock = 0.0
 	if shop_level:
 		# Guests clear the previous level's props on this state, before the new
 		# stop's chests arrive.
@@ -957,12 +958,12 @@ func _begin_level() -> void:
 	_broadcast_state()
 	var budget := wave_budget()
 	if not _opening.is_empty() and _opening.dice == _rng.state and _opening.rites == _rite_rng.state \
-			and _opening.budget == budget and _opening.extra == _trial_extra_elites:
+			and _opening.budget == budget and _opening.trial == _trial:
 		_rng.state = _opening.after_dice
 		_rite_rng.state = _opening.after_rites
 		_queue = _opening.rolls
 	else:
-		_queue = _roll_wave(level, biome_id, budget, _trial_extra_elites, _rng, _rite_rng)
+		_queue = _roll_wave(level, biome_id, budget, _trial, _rng, _rite_rng)
 	_roster = _queue.duplicate()
 	_prepare_brood()
 	# The wood and the caves stand the level on the ground it is fought on: every
@@ -983,25 +984,35 @@ func _begin_level() -> void:
 
 # Both the private entry and a direct tool roll exactly this roster. Preview
 # dice are independent: cancelling a door cannot spend the live field's RNG.
-func _roll_wave(at_level: int, biome: String, budget: float, extra: int,
+func _roll_wave(at_level: int, biome: String, budget: float, params: Dictionary,
 		dice: RandomNumberGenerator, rites: RandomNumberGenerator) -> Array[Dictionary]:
 	var rolled: Array[Dictionary] = []
+	var extra := int(params.get("extra_elites", 0))
 	var step := posmod(at_level - 1, LEVELS_PER_ISLAND) + 1
 	var faction := str(StageScript.biome(biome).faction)
+	var sanctuary := biome == "caves" and at_level == FINAL_LEVEL
+	var escort: Array = Sanctuary.ESCORT if sanctuary else FACTIONS[faction]
 	if step == BOSS_EVERY:
 		var pool: Array = BOSSES[faction]
 		var boss: Dictionary = pool[dice.randi_range(0, pool.size() - 1)].duplicate(true)
 		rolled.append(_draw_rite(boss, at_level, rites))
-		budget -= 10.0
+		budget -= BOSS_COST
 	elif step >= 2:
 		extra += 1
+	# Reserve the normal flyer slots before charging the guaranteed elite.
+	# On a small floor the elite can be the last spend across the budget,
+	# rather than a costly elite randomly removing the first flying threat.
+	var elite_cost := 0.0
 	for _i in extra:
 		var elite := _draw_spec(true, at_level, biome, dice, rites)
 		if not elite.is_empty():
 			rolled.append(elite)
-			budget -= float(elite.cost)
+			elite_cost += float(elite.cost)
 	# Elites can fill a flying slot; a faction boss is a separate objective.
 	var flying_left := ceili(float(at_level) / float(FLYING_LEVEL_STEP))
+	# A full flying group would consume the entire reduced Forest wave.
+	if at_level >= LIGHT_FOREST_START and at_level <= LEVELS_PER_ISLAND:
+		flying_left = ceili(flying_left * LIGHT_FOREST_SCALE)
 	for spec in rolled:
 		if spec.kind == "flying" and not spec.get("boss", false):
 			flying_left -= 1
@@ -1009,7 +1020,7 @@ func _roll_wave(at_level: int, biome: String, budget: float, extra: int,
 	# only the first flyer in the faction's table.
 	while flying_left > 0:
 		var added_flying := false
-		for row: Dictionary in FACTIONS[faction]:
+		for row: Dictionary in escort:
 			if flying_left <= 0:
 				break
 			if row.kind != "flying" or at_level < int(row.get("min_level", 0)):
@@ -1023,12 +1034,31 @@ func _roll_wave(at_level: int, biome: String, budget: float, extra: int,
 			added_flying = true
 		if not added_flying:
 			break
+	budget -= elite_cost
+	# A ram leads each clutch. Don't let a lucky draw fill the entire
+	# pentagram with crossing lanes or remove the swarm on a solo run.
+	var ground_slot := 0
 	while budget > 0.0:
-		var spec := _draw_spec(false, at_level, biome, dice, rites, false)
+		var spec: Dictionary
+		if sanctuary:
+			spec = (Sanctuary.RAM if ground_slot % 5 == 0 else Sanctuary.SALAMANDER).duplicate()
+			ground_slot += 1
+		else:
+			spec = _draw_spec(false, at_level, biome, dice, rites, false)
 		if spec.is_empty():
 			break
 		rolled.append(spec)
 		budget -= maxf(0.5, float(spec.cost))
+	# An advertised addition must not consume the ordinary roster's budget
+	# or flyer slots. This same roll is used by private staging and live entry.
+	for _i in int(params.get("bonus_elites", 0)):
+		rolled.append(_draw_spec(true, at_level, biome, dice, rites))
+	if params.has("champion"):
+		var champion: Dictionary = params.champion.duplicate()
+		champion["elite"] = true
+		if champion.get("veteran", false):
+			champion["depth"] = 2 + int((at_level - 1) / LEVELS_PER_ISLAND)
+		rolled.append(_draw_rite(champion, at_level, rites))
 	return rolled
 
 
@@ -1047,6 +1077,14 @@ func _prepare_brood() -> void:
 		fixtures.append_array(stage.entry_posts(maxi(1, players.size())))
 	var seed_value := (run_seed ^ (level * 104729) ^ biome_id.hash()) & 0x7fffffff
 	_brood = Brood.new(seed_value, level, boss_level, shop_level, _party_ground(), fixtures)
+	var population := _floor_population(level) * _party_multiplier(0.5)
+	_brood.total = roundi(_brood.total * population)
+	# Fewer at once in the opening; larger parties get more packs, not an
+	# unbounded number of live bodies around the shop or boss.
+	_brood.cap = mini(_brood.cap, roundi(_brood.cap * population))
+	if _trial.get("id") == "tide":
+		_brood.total += int(_brood.total / 2)
+		_brood.cap += 4
 
 
 ## Whether this level stands its whole crowd on the map the frame it opens.
@@ -1066,7 +1104,7 @@ func _field_crowd() -> void:
 	if not _opening.is_empty() and _opening.posts.size() == count and _opening.skip == skip:
 		posts = _opening.posts
 	else:
-		posts = _crowd_posts(stage, run_seed, level, count, skip)
+		posts = _crowd_posts(stage, run_seed, level, _queue, skip)
 	for index in posts.size():
 		var spec: Dictionary = _queue[index]
 		_spawn_spec(spec, posts[index])
@@ -1077,12 +1115,12 @@ func _field_crowd() -> void:
 	_spawn_clock = 0.0
 
 
-func _crowd_posts(ground, chosen_seed: int, target: int, count: int, skip: Array[Vector3]) -> Array[Vector3]:
+func _crowd_posts(ground, chosen_seed: int, target: int, rolls: Array[Dictionary], skip: Array[Vector3]) -> Array[Vector3]:
 	_crowd_rng.seed = chosen_seed * 31 + target
-	var posts: Array[Vector3] = []
-	if is_instance_valid(ground):
-		posts = ground.spread_points(_crowd_rng, count, skip, MAP_SWEEP_MARGIN, MAP_SWEEP_PARTY_CLEAR)
-	return posts
+	if not is_instance_valid(ground): return []
+	if ground.is_sanctuary():
+		return Sanctuary.posts(ground, _crowd_rng, rolls, skip, MAP_SWEEP_MARGIN, MAP_SWEEP_PARTY_CLEAR)
+	return ground.spread_points(_crowd_rng, rolls.size(), skip, MAP_SWEEP_MARGIN, MAP_SWEEP_PARTY_CLEAR)
 
 
 ## The ground the party is already standing on when a level opens, which no body
@@ -1138,9 +1176,10 @@ func _build_stage(prepared: RogueliteStage = null, destination: int = 0) -> void
 	# raise the new ground. Use the incoming level, just like a prepared gate.
 	var number := destination if _client else stage_index * LEVELS_PER_ISLAND + wave
 	stage_variation = stage_variation if _client else _next_variation(biome_id, number)
-	var visited: Array = _variations.get_or_add(biome_id, [])
-	if visited.size() == FLOOR_SHAPES: visited.clear()
-	visited.append(stage_variation)
+	if stage_variation != ArenaLayout.SANCTUARY:
+		var visited: Array = _variations.get_or_add(biome_id, [])
+		if visited.size() == FLOOR_SHAPES: visited.clear()
+		visited.append(stage_variation)
 	if prepared == null:
 		stage.floor_number = number
 		stage.build(biome_id, run_seed, stage_index, stage_variation)
@@ -1153,8 +1192,14 @@ func _build_stage(prepared: RogueliteStage = null, destination: int = 0) -> void
 		stage.apply_lighting(world.atmosphere)
 
 
+static func floor_name(biome: String, number: int) -> String:
+	return "BLACK SANCTUARY" if number == FINAL_LEVEL and biome == "caves" else str(StageScript.biome(biome).name)
+
+
 ## Independent of encounter/reward RNG and stable across reserved/direct builds.
 func _next_variation(target: String, target_level: int) -> int:
+	if target_level == FINAL_LEVEL and target == "caves":
+		return ArenaLayout.SANCTUARY
 	if not _variations.has(target):
 		return 0
 	var visited: Array = _variations[target]
@@ -1207,6 +1252,7 @@ func _move_party_in(field: Array, posts: Array[Vector3] = []) -> void:
 		(body as Node3D).rotation.y = yaw
 		(body as Node3D).velocity = Vector3.ZERO
 		body.clear_hostile_status()
+		body.refill_stamina()
 		if body.has_method("revive_from_downed") and _flag(body, "downed", false):
 			body.revive_from_downed(1.0)
 
@@ -1286,10 +1332,6 @@ func peer_departed(peer: int) -> void:
 		stock.erase(peer)
 	_on_reward_owner_left(peer)
 	state_changed.emit()
-
-
-func _player_count() -> int:
-	return maxi(1, players.size())
 
 
 func refresh_runner_gear(body) -> bool:
@@ -1506,6 +1548,8 @@ func tick(delta: float) -> void:
 	_tick_throw_regen(delta)
 	if elite_rites != null:
 		elite_rites.step(delta)
+	if wave_active and _blasts.active():
+		_blasts.step(delta, [] if _client else _standing_bodies())
 	if _client:
 		state_changed.emit()
 		return
@@ -1545,6 +1589,7 @@ func tick(delta: float) -> void:
 	if not stands_whole_map():
 		_tick_budget(delta)
 	_tick_spawn(delta)
+	_tick_trial(delta)
 	_tick_down_check(delta)
 	# A wipe ends the run in that call: the stage is gone, the party is unbound,
 	# and `_clear_level` would stand its props on nothing.
@@ -1644,21 +1689,29 @@ func _tick_down_check(_delta: float) -> void:
 
 # --- levels ----------------------------------------------------------------
 
-## The level's spend. The island's base grows every ten levels, the level inside
-## it grows every wave, and co-op scales the whole thing by +50% for every player
-## past the first: two bodies do not fight the same wave.
+## All co-op bonuses add to the solo baseline, never to the previous party size.
+func _party_multiplier(per_extra: float) -> float:
+	return 1.0 + per_extra * (party_size() - 1)
+
+
+func _floor_population(at_level: int) -> float:
+	if at_level > LEVELS_PER_ISLAND:
+		return 1.0
+	return OPENING_SPAWN_SCALE if at_level < LIGHT_FOREST_START else LIGHT_FOREST_SCALE
+
+
 func wave_budget() -> float:
-	return _budget_at(stage_index, wave, _trial_budget_mult)
+	return _budget_at(stage_index, wave, float(_trial.get("budget_mult", 1.0)))
 
 
 func _budget_at(index: int, step: int, trial_mult: float) -> float:
 	var base := LEVEL_BUDGET * pow(ISLAND_GROWTH, float(maxi(0, index)))
 	var growth := pow(WAVE_GROWTH, float(maxi(0, step - 1)))
-	var party := 1.0 + 0.5 * float(maxi(0, party_size() - 1))
-	# The greed rows that buy bodies are paid for in bodies: Rising Star, Up The
-	# Ante and Juggernaut all add to the wave's own budget.
-	return base * growth * party * (1.0 + _party_stat("enemy_count_mult")) \
-		* trial_mult
+	# Reserve the Forest boss before thinning its escort. The Cave keeps its
+	# original budget, including its party and trial multipliers.
+	var fixed := BOSS_COST if index == 0 and step == BOSS_EVERY else 0.0
+	var population := _floor_population(index * LEVELS_PER_ISLAND + step) * _party_multiplier(0.5)
+	return fixed + (base * growth - fixed) * population * (1.0 + _party_stat("enemy_count_mult")) * trial_mult
 
 
 func _pick_spec(force_elite: bool) -> Dictionary:
@@ -1669,6 +1722,7 @@ func _draw_spec(force_elite: bool, at_level: int, biome: String,
 		dice: RandomNumberGenerator, rites: RandomNumberGenerator, allow_flying: bool = true) -> Dictionary:
 	var faction := str(StageScript.biome(biome).faction)
 	var pool: Array = FACTIONS.get(faction, FACTIONS["watchers"])
+	if at_level == FINAL_LEVEL and biome == "caves": pool = Sanctuary.ESCORT
 	var rows: Array[Dictionary] = []
 	var total := 0.0
 	for raw in pool:
@@ -1745,7 +1799,7 @@ func _live_cap() -> int:
 ## What this level means to press with, before the frame is asked (`_live_cap`).
 func _depth_cap() -> int:
 	return LIVE_CAP_BASE + LIVE_CAP_PER_ISLAND * maxi(0, stage_index) \
-		+ LIVE_CAP_PER_PLAYER * maxi(0, party_size() - 1) + _trial_live_cap_add
+		+ LIVE_CAP_PER_PLAYER * maxi(0, party_size() - 1) + int(_trial.get("live_cap_add", 0))
 
 
 ## The frame's own say in the crowd above. `TIME_PROCESS` is the last drawn frame
@@ -1787,6 +1841,7 @@ func spawn_interval(index: int) -> float:
 
 
 func queue_clear() -> void:
+	_blasts.clear()
 	_queue.clear()
 	_placement_retry = 0.0
 	_brood = null
@@ -2000,8 +2055,7 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 		# families adjust their actual travel and swing cadence in apply_rank.
 		if spec.get("kind") == Brood.KIND:
 			rate *= 1.12
-	# Enemy health scales with the number of human players on this field.
-	life *= float(_player_count())
+	life *= _party_multiplier(0.5)
 	# The greed mods that make enemies crueller are the party's own: the worst
 	# case of every player is what the island answers with.
 	var enemy_damage := faction_scale("damage")
@@ -2015,13 +2069,25 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	rate *= enemy_speed
 	# Double Trouble's own cost: every body arrives with a bigger pool.
 	life *= 1.0 + _party_stat("enemy_health_mult")
+	life *= float(_trial.get("life", 1.0)) * float(spec.get("life", 1.0))
+	if spec.get("elite", false):
+		life *= float(_trial.get("elite_life", 1.0))
+	var speed := float(_trial.get("speed", 1.0)) * float(spec.get("speed", 1.0))
+	# The post-rank damage factor covers clones and elite spells as well as
+	# regular attacks. Applying it to the faction profile too would double it.
+	var damage := _party_multiplier(0.25) * float(_trial.get("damage", 1.0)) * float(spec.get("damage", 1.0))
 	var mob = null
 	match str(spec.get("kind", "watcher")):
 		Brood.KIND:
+			if _trial.get("id") == "volatile":
+				spec["volatile"] = true
+			elif _trial.get("id") == "hunters":
+				spec["fast"] = true
+				speed *= 1.25
 			_blood_serial += 1
 			var label := "RogueB_%08x_%04d" % [run_seed, _blood_serial]
 			mob = _build_blood(spec, at, life, rate, enemy_damage, label, false)
-		"devil", "flying", "ocular":
+		"devil", "flying", "ocular", "sanctuary":
 			mob = _build_devil(spec, at, life, rate, enemy_damage)
 		"archer":
 			mob = _build_watcher(spec, at, life, rate, enemy_damage, true)
@@ -2040,14 +2106,16 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	if world != null and world.get("guards") is Array:
 		world.guards.append(mob)
 	var event := {"t": "mob", "name": str(mob.name), "spec": spec,
-		"at": mob.global_position, "life": life, "rate": rate, "damage": enemy_damage,
+		"at": mob.global_position, "life": life, "rate": rate, "damage": enemy_damage * damage,
 		"seed": run_seed, "field": _floor_serial, "serial": _mob_serial}
 	_mob_events[str(mob.name)] = event
 	_broadcast(event)
 	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
 		_mark_elite(mob, bool(spec.get("boss", false)))
-		if elite_rites != null and not mob is BloodSpawn and not mob is FlyingScript and not mob is OcularScript:
+		if elite_rites != null and not mob is BloodSpawn and not mob is FlyingScript and not mob is OcularScript and not mob is SanctuaryMob:
 			elite_rites.register(mob, str(StageScript.biome(biome_id).faction), bool(spec.get("boss", false)), level, run_seed)
+	if speed != 1.0 or damage != 1.0:
+		mob.apply_trial(speed, damage)
 
 
 # The marker must exist before _ready/node_added: network and combat hooks may
@@ -2130,11 +2198,23 @@ func _wave_label(prefix: String, index: int, serial: int) -> String:
 func _prefix_for(kind: String) -> String:
 	match kind:
 		"devil", "native": return "D"
+		"sanctuary": return "S"
 		"flying": return "F"
 		"ocular": return "O"
 		"caster": return "C"
 		"archer": return "A"
 	return "W"
+
+
+# Both the staged host and an incoming guest must choose the same controller
+# before _ready builds a rig or resolves the species profile.
+func _creature(kind: String, species: String):
+	match kind:
+		"flying": return AshenGargoyle.new() if species == "ashen_gargoyle" else FlyingScript.new()
+		"sanctuary": return SanctuaryMob.new()
+		"ocular": return OcularScript.new()
+		"native": return Wildkin.new()
+	return DevilScript.new()
 
 
 func _birth_sweep(spec: Dictionary, label: String, at: Vector3, life: float, parent: Node3D,
@@ -2158,10 +2238,7 @@ func _birth_sweep(spec: Dictionary, label: String, at: Vector3, life: float, par
 		match kind:
 			"caster": mob = CasterScript.new()
 			"archer": mob = ArcherScript.new()
-			"devil": mob = DevilScript.new()
-			"flying": mob = FlyingScript.new()
-			"ocular": mob = OcularScript.new()
-			"native": mob = Wildkin.new()
+			"devil", "flying", "sanctuary", "ocular", "native": mob = _creature(kind, species)
 			_: mob = WatcherScript.new()
 		if mob is Wildkin:
 			mob.configure(spec)
@@ -2264,6 +2341,9 @@ func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
 	mob.targets = _body_targets()
 	if parent == null: mob.defeated.connect(_on_enemy_defeated)
 	if parent == null and mob is OcularScript:
+		if mob.mob_id == "ocular_spider" and level <= LEVELS_PER_ISLAND:
+			mob.stare_seconds = 0.5
+			mob.brood_scale = _floor_population(level)
 		mob.brood_released.connect(_on_ocular_brood.bind(mob, _floor_serial))
 	if parent == null and world.has_method("_on_enemy_attack"):
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
@@ -2275,6 +2355,8 @@ func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
 		if bool(spec.get("boss", false)) or bool(spec.get("elite", false)):
 			mob.apply_rank(bool(spec.get("boss", false)))
 		mob.place_in_flight(at)
+	elif mob is SanctuaryMob and spec.has("vent"):
+		mob.erupt_from(spec.vent, spec.delay)
 	_engage(mob, at)
 	return mob
 
@@ -2345,18 +2427,15 @@ func _build_replica(event: Dictionary, parent: Node3D):
 	if kind == Brood.KIND:
 		mob = _build_blood(spec, at, float(event.life), float(event.rate),
 			float(event.damage), label, true, parent)
-	elif kind in ["native", "devil", "flying", "ocular"]:
-		match kind:
-			"flying": mob = FlyingScript.new()
-			"ocular": mob = OcularScript.new()
-			"native": mob = Wildkin.new()
-			_: mob = DevilScript.new()
+	elif kind in ["native", "devil", "flying", "ocular", "sanctuary"]:
+		var species := str(spec.get("species", "hell_goat"))
+		mob = _creature(kind, species)
 		if kind in ["native", "ocular"]: mob.configure(spec)
-		else: mob.mob_id = str(spec.get("species", "hell_goat"))
-		if kind in ["flying", "ocular"]: mob.replica = true
+		else: mob.mob_id = species
+		if kind in ["flying", "ocular", "sanctuary"]: mob.replica = true
 		_attach_mob(parent, mob, spec)
 		mob.global_position = at
-		if kind in ["flying", "ocular"]: mob.apply_difficulty(float(event.life), float(event.rate))
+		if kind in ["flying", "ocular", "sanctuary"]: mob.apply_difficulty(float(event.life), float(event.rate))
 	elif kind == "clone":
 		mob = CloneScript.new()
 		_attach_mob(parent, mob, spec)
@@ -2449,6 +2528,7 @@ func _dismiss_encounter() -> void:
 	if elite_rites != null: elite_rites.clear()
 	_fire_mirror.clear()
 	_fire_live.clear()
+	_blasts.clear()
 	# Arrows and clone spells fly as world siblings, not children of the
 	# shooter. Don't let a paid boss's last shaft down the last chest owner.
 	if is_instance_valid(world) and (not _mobs.is_empty() or not corpses.is_empty()):
@@ -2509,6 +2589,19 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	var main_boss := boss_level and wave_active and bool(spec.get("boss", false))
 	if main_boss:
 		_boss_fell = true
+	# Faction deaths only. A nest, self-burst or summoned child must not
+	# multiply into another litter or a chain of dozens of overlapping blasts.
+	if wave_active and not blood and not spiderling and not main_boss:
+		match _trial.get("id"):
+			"respawn":
+				if not spec.get("returned", false):
+					var echo := spec.duplicate()
+					echo["returned"] = true
+					if spec.kind == "clone": echo["slot"] = enemy.clone_id
+					if spec.kind == "ocular": echo["egg_sac"] = false
+					_queue.append(echo)
+			"rupture":
+				_warn_blast(enemy.global_position, false)
 	if blood or spiderling or main_boss:
 		_broadcast({"t": "mob_dead", "name": str(enemy.name), "snapshot": enemy.snapshot(),
 			"seed": run_seed, "field": _floor_serial})
@@ -2765,23 +2858,12 @@ func _skill_promise(promise: Dictionary) -> Dictionary:
 	return Mods.promise(Mods.CHEST_ABILITY, tier)
 
 
-func _trial_params(trial: String) -> Dictionary:
-	match trial:
-		TRIAL_ELITE:
-			return {"budget_mult": 0.9, "extra_elites": 1}
-		TRIAL_SWARM:
-			return {"budget_mult": 1.5, "live_cap_add": 6}
-	return {}
-
-
-## What the trial pays on top of the promise it already priced: a swarm gate
-## doubles it. The rung an elite gate buys is part of the promise the gate rolled,
-## so there is nothing about the tier left to do here - which is exactly why a
-## second raise could never be added back by accident.
+## The elite tier is already priced into the promise. Only double changes
+## the number of personal boxes, regardless of which challenge it drew.
 func _contract_chest(trial: String, promise: Dictionary) -> Dictionary:
 	return {"surface": str(promise.get("surface", "")),
 		"tier": str(promise.get("tier", "")),
-		"mult": 2 if trial == TRIAL_SWARM else 1}
+		"mult": 2 if trial == TRIAL_DOUBLE else 1}
 
 
 ## The line under a gate's lintel: what it promises and what it costs.
@@ -2791,7 +2873,7 @@ func _contract_label(chest: Dictionary, trial: String) -> String:
 		str(chest.get("tier", Mods.RARITY_COMMON)).to_upper()]
 	if int(chest.get("mult", 1)) > 1:
 		label += "  ·  2X"
-	return "%s  ·  %s" % [label, str(TRIAL_LABEL.get(trial, trial.to_upper()))]
+	return "%s  ·  %s" % [label, trial.to_upper()]
 
 
 func _shuffle(items: Array) -> void:
@@ -2823,6 +2905,7 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 	var hands := _party_hands()
 	var skill_available := _ability_promise_available()
 	var promised: Array = []
+	var doubled: Dictionary = {}
 	for slot in choices:
 		var gate_biome := "arena" if slot == blood_slot else destination
 		var trial := str(trials[slot]) if choices == COMBAT_GATE_COUNT else TRIAL_OPEN
@@ -2843,10 +2926,19 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 				label = kind.to_upper() + "  ·  " + label
 			elif transition:
 				label = "ENTER THE CAVE  ·  " + label + "  +  DAMAGE CHEST"
-		out.append({"kind": kind, "biome": gate_biome,
+		var params := {"budget_mult": 0.9, "extra_elites": 1} if trial == TRIAL_ELITE else {}
+		var contract := {"kind": kind, "biome": gate_biome,
 			"faction": str(StageScript.biome(gate_biome).faction),
-			"trial": trial, "trial_params": _trial_params(trial),
-			"chest": chest, "label": label, "next_level": next_level})
+			"trial": trial, "trial_params": params,
+			"chest": chest, "label": label, "next_level": next_level}
+		out.append(contract)
+		if trial == TRIAL_DOUBLE:
+			doubled = contract
+	# Last, so adding a challenge cannot change the seeded destinations or
+	# promises. The chosen row travels with the contract, never rerolled on use.
+	if not doubled.is_empty():
+		doubled.trial_params = GateTrials.roll(_route_rng, doubled.biome, next_level)
+		doubled.label = _contract_label(doubled.chest, doubled.trial_params.label)
 	return out
 
 
@@ -3074,15 +3166,34 @@ func _stand_reward_chest(box: Dictionary, owner: int, at: Vector3) -> Node3D:
 	return chest
 
 
-func _apply_contract() -> void:
-	_trial_budget_mult = 1.0
-	_trial_live_cap_add = 0
-	_trial_extra_elites = 0
-	var params: Variant = active_contract.get("trial_params", {})
-	if params is Dictionary:
-		_trial_budget_mult = float((params as Dictionary).get("budget_mult", 1.0))
-		_trial_live_cap_add = int((params as Dictionary).get("live_cap_add", 0))
-		_trial_extra_elites = int((params as Dictionary).get("extra_elites", 0))
+## Periodic challenges run only on an active host field. No timers or delayed
+## damage callbacks survive a last kill, gate change or return to town.
+func _tick_trial(delta: float) -> void:
+	var id: String = _trial.get("id", "")
+	if id != "rain" and id != "regen": return
+	_trial_clock += delta
+	var interval := 3.5 if id == "rain" else 1.0
+	if _trial_clock < interval: return
+	_trial_clock = 0.0
+	if id == "regen":
+		for mob in _mobs:
+			if is_instance_valid(mob) and mob.alive:
+				mob.health = minf(mob.max_health, mob.health + 0.03 * mob.max_health)
+	elif not _mobs.is_empty() or not _queue.is_empty() or _brood_pending() > 0:
+		for body in _standing_bodies():
+			_warn_blast(body.global_position, true)
+
+
+func _warn_blast(at: Vector3, rain: bool) -> void:
+	var event := TrialBlasts.warning(stage, at, rain)
+	if event.is_empty(): return
+	_blasts.show(stage, event)
+	_broadcast(_blast_event(event))
+
+
+func _blast_event(event: Dictionary) -> Dictionary:
+	event.merge({"t": "trial_blast", "seed": run_seed, "field": _floor_serial})
+	return event
 
 
 ## A cleared stage pays its promised rewards before any route can be revealed.
@@ -3172,14 +3283,15 @@ func _spawn_gates(next_level: int) -> void:
 		var contract: Dictionary = contracts[slot]
 		var gate_biome := str(contract.get("biome", "wilderness"))
 		var label := str(contract.get("label", ""))
+		var destination := floor_name(gate_biome, next_level)
 		var payload := {
 			"next_level": next_level,
 			"kind": str(contract.get("kind", "combat")),
 			"biome": gate_biome,
 			"faction": str(contract.get("faction", "watchers")),
-			"title": str(StageScript.biome(gate_biome).name),
+			"title": destination,
 			"label": label,
-			"name": "%s  ·  %s" % [label, str(StageScript.biome(gate_biome).name)],
+			"name": "%s  ·  %s" % [label, destination],
 			"contract": contract,
 			# The Hollow's gates turn to face the party's own line; an island's
 			# gates stand in their frame as the far rim always has.
@@ -4183,9 +4295,7 @@ func _close_run() -> void:
 	wave = 0
 	active_contract.clear()
 	_chest_paid.clear()
-	_trial_budget_mult = 1.0
-	_trial_live_cap_add = 0
-	_trial_extra_elites = 0
+	_trial = {}
 	# No island is measuring anything now; the next run starts from its depth.
 	_earned_cap = 0
 	_frame_ms = 0.0
@@ -4242,6 +4352,13 @@ func _close_run() -> void:
 
 # --- firing and throwing ---------------------------------------------------
 
+## The ordinary primary shaft, before a volley or split divides its damage.
+## Broadhead adds its points after the profile and critical multipliers.
+func _shot_damage(base: float, plan: Dictionary, profile: Dictionary) -> float:
+	var scale := float(plan.damage_scale) * float(profile.get("damage_mult", 1.0))
+	if plan.crit: scale *= float(plan.crit_mult)
+	return base * scale + maxf(0.0, float(plan.damage_add))
+
 ## A run body released a bow or a staff. Answers true when the run owned the
 ## shot; false leaves the campaign's own firing path to spend it.
 func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: float) -> bool:
@@ -4257,9 +4374,8 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 	# stock of shafts. `_spawn_runners` clears the body's ammo gate for the run and
 	# `_close_run` hands the campaign's gate back.
 	var rig = actor.rig
-	var base := float(CombatScript.damage_for(int(rig.bow_index), charge,
-		rig.ranged_scale(), rig.flat_bonus("flat_ranged")))
 	var profile: Dictionary = run.active_profile()
+	var primary := _shot_damage(CombatScript.bow_damage(rig, charge), plan, profile)
 	var shots := maxi(1, int(plan.get("shots", 1)))
 	var split_shots := maxi(0, int(plan.get("split_shots", 0)))
 	var arrow_split := maxi(0, int(plan.get("arrow_split", 0)))
@@ -4270,13 +4386,7 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 	# extra shafts a couple of degrees apart, or they would fly as one arrow.
 	if shots > 1:
 		spread = maxf(spread, deg_to_rad(2.5))
-	var damage_scale := float(plan.get("damage_scale", 1.0)) * float(profile.get("damage_mult", 1.0))
 	var crit := bool(plan.get("crit", false))
-	if crit:
-		damage_scale *= float(plan.get("crit_mult", 2.0))
-	# Broadhead's point: a point of damage on every shaft, added after the
-	# multipliers so a share of the base never dilutes it.
-	var flat := maxf(0.0, float(plan.get("damage_add", 0.0)))
 	var size := float(plan.get("size", 1.0))
 	var travel := maxf(0.2, float(plan.get("speed", 1.0)))
 	var fall := maxf(0.0, float(plan.get("drop", 1.0)))
@@ -4295,7 +4405,7 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 			factor = 0.4
 		elif index > 0:
 			factor = 0.5
-		var damage := (base * damage_scale + flat) * factor * float(rig.last_arrow_damage_scale)
+		var damage := primary * factor * float(rig.last_arrow_damage_scale)
 		var arrow := ArrowScript.new()
 		arrow.source_id = int(actor.slot)
 		arrow.shooter = actor
@@ -4334,10 +4444,10 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 	return true
 
 
-## A run body let a blade go. Multi-charge throwing weapons keep their own clock;
-## anything else is one throw on a rhythm, exactly as the campaign has it.
+## Charge already determined flight speed. Price one basic attack, without
+## firing spare arrows, queuing extra draws or emitting a swing's crescent.
 func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
-		charge: float, weapon: String, weapon_index: int) -> bool:
+		_charge: float, weapon: String, weapon_index: int) -> bool:
 	var run = player_for(actor)
 	if run == null or not is_instance_valid(run):
 		return false
@@ -4349,31 +4459,28 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 		return true
 	if int(profile.get("throw_charges", 0)) > 0:
 		_publish_inventory(run)
-	var rolled: Dictionary = run.engine.roll_crit()
-	var crit: bool = bool(rolled.get("crit", false))
-	var damage: float = float(CombatScript.throw_damage(weapon, weapon_index, charge,
-		actor.rig.throw_scale()))
-	damage *= run.damage_multiplier() * float(profile.get("damage_mult", 1.0))
-	if crit:
-		damage *= float(rolled.get("mult", 2.0))
+	var damage := CombatScript.throw_damage(actor.rig)
+	var plan: Dictionary
+	if weapon == "bow":
+		plan = run.fire_plan(origin, direction, true)
+		damage = _shot_damage(damage, plan, profile)
+	else:
+		plan = run.melee_swing(direction, "right", true)
+		damage *= float(plan.damage_scale)
 	var thrown := ThrownScript.new()
-	thrown.weapon = weapon
-	thrown.weapon_index = weapon_index
-	thrown.source_id = int(actor.slot)
-	thrown.shooter = actor
+	thrown.equip(actor, weapon, weapon_index)
 	thrown.hit_mask = 1 | 2 | 4
 	thrown.authoritative_damage = true
-	thrown.crit = crit
+	thrown.crit = plan.crit
 	thrown.proc_coeff = float(profile.get("proc", 1.0)) * run.proc_multiplier()
 	thrown.gore_mult = float(profile.get("gore", 1.0))
 	thrown.impact_scale = maxf(0.0, float(profile.get("knockback", 1.0))
 		* run.engine.knockback_multiplier())
 	thrown.gravity_scale = 1.35 if str(profile.get("archetype", "")) in [
 		"throwing_axe", "javelin"] else 1.0
-	thrown.on_hit = run.hit_hook(profile)
+	thrown.on_hit = run.hit_hook(profile, Elements.PHYSICAL, 0.0, Elements.LIFE, float(plan.get("wound_share", 0.0)))
 	thrown.damage_filter = run.damage_filter()
-	thrown.blade_length = float(PlayerArcher.dagger_profile(weapon_index).length) if weapon == "dagger" else float(PlayerArcher.SWORD_DATA[
-			clampi(weapon_index, 0, PlayerArcher.SWORD_DATA.size() - 1)].length)
+	if weapon == "bow": thrown.impacted.connect(run.note_shot_impact)
 	world._arm_projectile(thrown, actor)
 	world.add_child(thrown)
 	thrown.piece_id = ""
@@ -4468,6 +4575,8 @@ func execute_effect(run, effect: Dictionary) -> void:
 			_spawn_shockwave(run, effect)
 		"blast", "spike", "splash":
 			_blast(run, effect, str(effect.get("kind", "blast")))
+		"element_burst":
+			_element_burst(run, effect)
 		"zone":
 			_open_zone(run, effect)
 		"drop_card":
@@ -4533,6 +4642,38 @@ func _proc_colour(effect: Dictionary, base: Color) -> Color:
 	var rarity := Mods.rarity_of(mod)
 	var tint: Color = Mods.RARITY_COLOUR.get(rarity, base)
 	return base.lerp(tint, 0.45)
+
+
+## Unlike splash, these start from flat damage or the corpse's maximum HP,
+## never the killing hit. Only paid hits spread a dose; they aren't attacks.
+func _element_burst(run, effect: Dictionary) -> void:
+	if fortune_field(run, effect.target, true) < 0: return
+	var at: Vector3 = effect.target.global_position
+	var element: String = effect.element
+	var radius: float = effect.radius
+	var damage: float = effect.damage * run.damage_multiplier()
+	var points: Array[Vector3] = []
+	# Defeat removes a mob synchronously and may book another kill.
+	for mob in _mobs.duplicate():
+		if fortune_field(run, mob) < 0 or _flag(mob, "replica"): continue
+		if at.distance_squared_to(mob.global_position) > radius * radius: continue
+		if mob.has_method("note_attacker"): mob.note_attacker(run.body)
+		var before: float = mob.health
+		var amount: float = damage * run.proximity_multiplier(mob.global_position) \
+			* Elements.multiplier(mob, element, run.body)
+		mob.take_damage(amount, run.body.slot, false)
+		var paid: float = before - mob.health
+		if paid <= 0.0: continue
+		if element == Elements.NATURE:
+			points.append(mob.get_aim_position() if mob.has_method("get_aim_position") else mob.global_position)
+		if mob.alive:
+			elements.apply(mob, element, paid, run.body.slot, run)
+		else:
+			run.proc_hit(mob, true, paid)
+	var floor_at := _ground(at)
+	ProcFx.element_burst(stage, floor_at, radius, element, points)
+	_broadcast_fx("element_burst", floor_at, points, effect, {"radius": radius,
+		"element": element, "seed": run_seed, "field": _floor_serial})
 
 
 ## One blow's spill: everything alive inside `radius` pays `damage`, never the
@@ -5011,6 +5152,8 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 				if practice != null: practice.sync_peer(peer_id)
 				var session = _session()
 				if session != null and session.has_method("send_roguelite_to"):
+					for warning in _blasts.pending():
+						session.send_roguelite_to(peer_id, _blast_event(warning))
 					for phase_row: Array in _fire_live.values():
 						var packet: Dictionary = phase_row[0].duplicate()
 						packet["age"] = float(Engine.get_physics_frames() - int(phase_row[1])) / Engine.physics_ticks_per_second
@@ -5141,6 +5284,9 @@ func apply_event(event: Dictionary) -> void:
 			if _client and practice != null: practice.receive(event)
 		"elite_rite":
 			if _client and elite_rites != null and _current_field(event): elite_rites.receive(event)
+		"trial_blast":
+			if _client and wave_active and _current_field(event):
+				_blasts.show(stage, event)
 		"infernal":
 			if _client and _current_field(event) and is_instance_valid(stage):
 				_fire_mirror.receive(stage, event, float(event.get("age", 0.0)))
@@ -5282,6 +5428,7 @@ func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 	level = new_level
 	wave = int(event.get("wave", wave))
 	wave_active = bool(event.get("active", false))
+	if not wave_active: _blasts.clear()
 	level_cleared = bool(event.get("cleared", false))
 	shop_level = bool(event.get("shop_level", false))
 	market_level = bool(event.get("market_level", false))
@@ -5408,6 +5555,9 @@ func _apply_fx(event: Dictionary) -> void:
 				wave_forward = ((points[0] as Vector3) - at).normalized()
 			ProcFx.shockwave_arc(world, at, wave_forward,
 				_proc_colour(effect, ProcFx.SPARK))
+		"element_burst":
+			if _client and _current_field(event):
+				ProcFx.element_burst(stage, at, radius, event.element, points)
 		"blast":
 			ProcFx.blast_front(world, at, radius, _proc_colour(effect,
 				ProcFx.SPARK))
@@ -5582,6 +5732,50 @@ func admin_give_weapon(peer_id: int, weapon_id: String) -> Dictionary:
 	return result
 
 
+## The Gear board fits plain catalogue items on the host's own character. Unlike
+## the Weapons board it never grants an unlock or creates a transferable copy.
+func admin_equip_gear(item_id: String, slot: String = "") -> Dictionary:
+	var item: Dictionary = State.ITEMS.get(item_id, {})
+	if slot.is_empty():
+		slot = str(item.get("slot", ""))
+	return _admin_fit({slot: item_id}, GearRules.item_name(item))
+
+
+func admin_equip_armor_set(set_id: String) -> Dictionary:
+	var index := ArmorData.SET_IDS.find(set_id)
+	if index < 0:
+		return {"ok": false, "message": "Unknown armor set."}
+	var pieces := {}
+	for slot in ArmorData.SLOTS:
+		pieces[slot] = ArmorData.item_id(index, slot)
+	return _admin_fit(pieces, "basic clothing" if set_id == "naked" else set_id + " armor")
+
+
+func _admin_fit(pieces: Dictionary, title: String) -> Dictionary:
+	if _client:
+		return {"ok": false, "message": "The admin console is the host's."}
+	if world == null or world.controller == null or world.warband == null or world.warband.lent:
+		return {"ok": false, "message": "No local warband to equip."}
+	var peer := local_peer()
+	var body = world.controller.body_for_peer(peer)
+	var player_id := int(world.controller.player_for_peer(peer))
+	if not is_instance_valid(body) or not body.alive or body.downed or not world.warband.roster.has(player_id) \
+			or (run_active and _inventory_owner(peer) == null):
+		return {"ok": false, "message": "You need a living character to equip gear."}
+	for slot: String in pieces:
+		if not GearRules.allowed(State.ITEMS.get(pieces[slot], {}), slot):
+			return {"ok": false, "message": "That piece cannot be equipped in this slot."}
+	# Only armor has overlays. Stow them before the single armed notification
+	# dresses the body and publishes the new kit, even for the same base item.
+	if run_active:
+		for slot: String in pieces:
+			uncover_armor(peer, slot)
+	var result: Dictionary = world.warband.fit_admin_gear(player_id, pieces)
+	if result.ok:
+		result.message = "Equipped %s." % title
+	return result
+
+
 ## Grant one rank of a compatible ability to the selected player for this run.
 func admin_give_ability(peer_id: int, ability_id: String) -> Dictionary:
 	if _client:
@@ -5702,7 +5896,7 @@ func admin_goto_level(target: int) -> Dictionary:
 	_begin_island(biome_id)
 	_begin_level()
 	_broadcast_state()
-	var line := "ADMIN  ·  LEVEL %d  ·  %s" % [level, str(StageScript.biome(biome_id).name)]
+	var line := "ADMIN  ·  LEVEL %d  ·  %s" % [level, floor_name(biome_id, level)]
 	_status(line, 4.0)
 	return {"ok": true, "level": level, "island": stage_index + 1, "message": line}
 
@@ -5775,7 +5969,7 @@ func state() -> Dictionary:
 		"variation": stage_variation,
 		"seed": run_seed,
 		"field": _floor_serial,
-		"biome_name": str(StageScript.biome(biome_id).name),
+		"biome_name": floor_name(biome_id, level),
 		"faction": str(StageScript.biome(biome_id).faction),
 		"stage": stage_index + 1,
 		"island": stage_index + 1,

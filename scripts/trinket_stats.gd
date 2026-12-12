@@ -26,7 +26,6 @@ const DEFAULT := {
 	"spell_damage": 0.0,
 	"flat_melee": 0.0,
 	"flat_ranged": 0.0,
-	"throw_damage": 0.0,
 	"move_speed": 0.0,
 	"attack_speed": 0.0,
 	"guard": 0.0,
@@ -163,9 +162,6 @@ static func effect_rows(id: String) -> Array:
 	var flat_ranged := float(stats.get("flat_ranged", 0.0))
 	if not is_zero_approx(flat_ranged):
 		rows.append({"label":"ARROW DAMAGE", "value":"%+d" % int(round(flat_ranged))})
-	var thrown := float(stats.get("throw_damage", 0.0))
-	if thrown > 0.0:
-		rows.append({"label":"THROWN DAMAGE", "value":"+%d%%" % int(round(thrown * 100.0))})
 	var move := float(stats.get("move_speed", 0.0))
 	if move > 0.0:
 		rows.append({"label":"MOVE SPEED", "value":"+%d%%" % int(round(move * 100.0))})

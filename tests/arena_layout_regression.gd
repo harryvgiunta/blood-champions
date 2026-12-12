@@ -168,8 +168,15 @@ func _mesh_contract(stage: RogueliteStage, tag: String) -> Dictionary:
 		var kind := str(stand.name).get_slice("_", 0)
 		groups[kind] = groups.get(kind, 0) + mm.instance_count
 	check(not dressing_signature.is_empty(), tag + ": no visible biome dressing")
-	check((roof_count > 0) == (stage.biome_id == "caves"), tag + ": cave roof/open forest distinction lost")
-	if stage.is_chamber():
+	check((roof_count > 0) == stage.is_chamber(), tag + ": chamber roof/open sky distinction lost")
+	if stage.is_sanctuary():
+		for kind in ["Arch", "Skull", "Brazier", "Throne", "Chains", "Pyre"]:
+			check(groups.has(kind), tag + ": missing sanctuary casting " + kind)
+		for gap in [Vector2(-18, 22), Vector2(15, 32), Vector2(-19, -24), Vector2(19, -24)]:
+			check(not stage.contains(stage.to_global(Vector3(gap.x, 0, gap.y))) and not layout.ground(gap),
+				tag + ": magma gap accepted as ground")
+		_capsules(stage, stage.entry_posts(17), 0.3, 1.9, tag + " late join")
+	elif stage.is_chamber():
 		check(groups.has("Shelf") and groups.has("CapCluster") and groups.has("Glowworms"),
 			tag + ": missing wall shelves, floor fungi or living ceiling")
 		check(groups.has("Bat") and groups.has("Moth") and groups.has("StalactiteRibbed"),
@@ -403,7 +410,8 @@ func _run() -> void:
 	var forest_dressing := {}
 	for biome: String in ["wilderness", "caves"]:
 		var signatures := {}
-		for variation in 5:
+		var shapes := ArenaLayout.IDS.size() + (1 if biome == "caves" else 0)
+		for variation in shapes:
 			var tag := "%s/%d" % [biome, variation]
 			var viewport := SubViewport.new()
 			viewport.world_3d = World3D.new()
@@ -426,7 +434,7 @@ func _run() -> void:
 			if biome == "wilderness":
 				forest_bounds[variation] = layout.walk_box.size
 				forest_dressing[variation] = appearance.dressing
-			else:
+			elif not stage.is_sanctuary():
 				var forest_size: Vector2 = forest_bounds[variation]
 				check(layout.walk_box.size.x < forest_size.x and layout.walk_box.size.y < forest_size.y,
 					tag + ": cave is not more compact than the outdoor layout")
@@ -481,8 +489,8 @@ func _run() -> void:
 				targets.append_array(safe)
 				targets.append_array(enemies)
 				for i in targets.size(): _path(stage, entries[0], targets[i], "%s destination %d" % [tag, i])
-				if biome == "caves": _tunnels(stage, tag)
+				if stage.is_chamber(): _tunnels(stage, tag)
 			viewport.free()
-		check(signatures.size() == 5, biome + ": five distinct playable shapes required")
+		check(signatures.size() == shapes, biome + ": distinct playable shapes required")
 	print("ARENA_LAYOUT_REGRESSION checks=", checks, " failures=", failures)
 	quit(1 if failures else 0)

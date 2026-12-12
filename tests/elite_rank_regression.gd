@@ -157,6 +157,13 @@ func pair(script: Script, species: String) -> void:
 		if ranked is Clone:
 			ranked._equip_mode("sword")
 		strike(ranked, copy, base_reach * 1.4, base_blow * 1.65)
+	# A gate surcharge must affect real movement and strikes once, without
+	# modifying the profile used by another instance of the same species.
+	var prior := blow(normal)
+	var peer_blow := blow(ranked)
+	normal.apply_trial(1.5, 1.5)
+	check(is_equal_approx(drive(normal), normal_speed * 1.5), species + ": faster gate travel")
+	check(is_equal_approx(blow(normal), prior * 1.5) and is_equal_approx(blow(ranked), peer_blow), species + ": local gate damage")
 	plant(ranked, copy)
 	normal.free()
 	death_pair(ranked, copy, species)
@@ -255,7 +262,9 @@ func drive(mob) -> float:
 	mob.velocity = Vector3.ZERO
 	if mob is Clone:
 		mob._move_speed = mob._pace(5.8)
-		mob._apply_motion(1.0, Vector3.ZERO)
+		# This lane has no floor yet: at 8 m/s² the fast gate needs more
+		# than one second to reach cruise, unlike a normal or ranked clone.
+		mob._apply_motion(2.0, Vector3.ZERO)
 	else:
 		mob._move_speed = float(mob.profile.run_speed)
 		mob._drive(1.0)

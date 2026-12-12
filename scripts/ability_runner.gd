@@ -269,7 +269,7 @@ func advance(delta: float) -> void:
 	_emit_due_cues()
 	if elapsed >= duration:
 		if not layered and rig.is_ability() and rig.ability_id == active_id:
-			rig.cancel_ability()
+			rig.finish_ability()
 		_finish(true)
 
 

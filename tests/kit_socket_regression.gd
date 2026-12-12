@@ -89,7 +89,7 @@ func run() -> void:
 			staff(id,direction)
 		for id in Rack.all_ids():
 			var piece := Rack.get_weapon(id)
-			if piece.item_kind in ["sword","dagger"] and int(piece.throw_charges)>0:
+			if piece.item_kind in ["sword", "dagger", "staff", "bow"]:
 				throw_piece(id)
 	check(guest_releases == 0,"No remote draw, release or return re-emits a throw")
 	stream.free()
@@ -268,8 +268,8 @@ func mesh_lowest(piece: Node3D) -> float:
 func throw_piece(id: String) -> void:
 	dress(id)
 	var rig = host.rig
-	var held: Node3D = rig.active_dagger if rig.weapon=="dagger" else rig.active_sword
-	var held_index: int = rig.dagger_index if rig.weapon=="dagger" else rig.sword_index
+	var held: Node3D = rig.main_hand_prop()
+	var held_index: int = rig.throw_weapon_index()
 	var entry: Dictionary = State.ITEMS[id]
 	check(held_index==int(entry.index),id+" uses the catalog piece")
 	if rig.weapon=="dagger":
@@ -296,9 +296,17 @@ func throw_piece(id: String) -> void:
 			load_left -= dt
 		snapshot()
 		check(rig.phase==("T_HOLD" if full else "T_DRAW"),id+" chamber uses the charge clock")
-		var local := held.to_local(rig.string_hand.global_position)
-		var radius := 0.021 if rig.weapon=="dagger" else 0.032
-		check(Vector2(local.x,local.y).length()<radius and absf(local.z)<0.058,id+" palm on the real leather wrap")
+		if entry.kind == "bow":
+			check(held.get_grip_position().distance_to(rig.bow_hand.global_position) < 0.01,
+				id + " stays at the support palm")
+		elif entry.kind == "staff":
+			var grip := held.to_local(rig.string_hand.global_position)
+			check(Vector2(grip.x, grip.y).length() < 0.035 and grip.z < Staff.SHAFT_START,
+				id + " stays on the staff shaft")
+		else:
+			var local := held.to_local(rig.string_hand.global_position)
+			var radius := 0.021 if rig.weapon=="dagger" else 0.032
+			check(Vector2(local.x,local.y).length()<radius and absf(local.z)<0.058,id+" palm on the real leather wrap")
 		var old := held.global_transform
 		var before := host_releases
 		rig.release_throw()
@@ -307,10 +315,11 @@ func throw_piece(id: String) -> void:
 		check(not held.visible and rig.phase=="T_RELEASE" and guest.rig.phase=="T_RELEASE",id+" leaves the hand on both peers")
 		if missile != null:
 			check(missile._visual.global_position.distance_to(old.origin)<0.001 and missile._visual.global_basis.is_equal_approx(old.basis),id+" starts in the actual held socket, including partial loads")
-			if rig.weapon=="dagger":
-				check(missile._visual.dagger_kind==held_index,id+" does not turn into another knife in flight")
-			else:
-				check(missile._visual.skin==held.skin,id+" retains the held sword skin at release")
+			match entry.kind:
+				"dagger": check(missile._visual.dagger_kind==held_index,id+" does not turn into another knife in flight")
+				"sword": check(missile._visual.skin==held.skin,id+" retains the held sword skin at release")
+				"staff": check(missile._visual.staff_kind==held_index,id+" retains the staff head")
+				"bow": check(missile._visual.bow_kind==held_index and not missile._visual.nocked_arrow.visible,id+" flies without an arrow")
 			missile._fly(0.15)
 			# The campaign and the run set their own gravity; the fanout must
 			# not silently default to the campaign weight on a guest.
@@ -329,7 +338,8 @@ func throw_piece(id: String) -> void:
 				check(world.get_child_count()==children+1 and replica!=null,id+" guest receives one thrown mesh, not an arrow")
 				if replica!=null:
 					check(replica.weapon_index==missile.weapon_index and not replica.authoritative_damage and replica.hit_mask==0 and replica.piece_id.is_empty(),id+" copy cannot damage or become loot")
-					if rig.weapon!="dagger":
+					check(replica._visual.get_script() == held.get_script(), id + " guest sees the equipped weapon family")
+					if entry.kind == "sword":
 						check(replica._visual.skin==held.skin,id+" retains the held skin on the guest flight")
 					check(replica._visual.global_transform.is_equal_approx(missile._visual.global_transform),id+" late birth matches the actual flight sample")
 					missile._fly(0.05)
@@ -370,12 +380,9 @@ func throw_piece(id: String) -> void:
 func _on_release(origin: Vector3,direction: Vector3,speed: float,_charge: float,weapon: String,index: int) -> void:
 	host_releases += 1
 	missile = Thrown.new()
-	missile.shooter = host
-	missile.weapon = weapon
-	missile.weapon_index = index
+	missile.equip(host, weapon, index)
 	missile.hit_mask = 0
 	missile.gravity_scale = 1.35 if weapon=="sword" and index in [5,6] else 1.0
-	missile.blade_length = host.rig.active_dagger.blade_length if weapon=="dagger" else host.rig.active_sword.blade_length
 	world.add_child(missile)
 	missile.set_physics_process(false)
 	missile.launch(origin,direction,speed,0.0,[])

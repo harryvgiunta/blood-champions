@@ -21,15 +21,17 @@ Moving or attacking brings it back into play immediately; there's no draw delay.
 
 **Dual wield:** left mouse swings the main weapon; right mouse swings the offhand. Hold either or both to repeat on each weapon's own clock. **With a shield instead**, hold right mouse toward incoming arrows, thrown weapons, or spells to block them. Blocking costs stamina and needs no skill. Bows, staves, and other two-handed weapons leave no offhand free.
 
-**Stamina:** every committed attack costs stamina: daggers **8**, one-handed melee **14**, two-handed melee and physical staff swings **24**, bows/crossbows **12 per arrow**. Throws use their weapon's melee price. Spells use their listed ability cost. A triggered technique, shield counter or extra spell pays its own listed cost in addition to the initiating attack or block; unaffordable abilities do not activate. An unaffordable attack waits for stamina to recover, and cancelling a bow draw costs nothing.
+**Stamina:** every committed attack costs stamina: daggers **8**, one-handed melee **14**, two-handed melee and physical staff swings **24**, bows/crossbows **12 per arrow**. Throws cost the same as one basic attack. Spells use their listed ability cost. A triggered technique, shield counter or extra spell pays its own listed cost in addition to the initiating attack or block; unaffordable abilities do not activate. An unaffordable attack waits for stamina to recover, and cancelling a bow draw costs nothing.
+
+**Throw:** tap **T** to throw any main-hand weapon, including bows, crossbows and staves. Hold and release for more speed, not more damage. A throw deals one normal swing or full single shot with your damage modifiers. The **5-second cooldown** starts at release and follows you across weapon swaps. The axe icon at the bottom right, level with the spell bar, shows the time remaining.
 
 **Bow right-click:** hold to draw and repeat a **three-arrow volley**, costing **36 stamina** before discounts—exactly three single shots. These are basic arrows, not replacement techniques; each deals 80% normal damage under the existing multi-nock rule. Right-click takes priority while both attack buttons are held; left-click keeps ordinary shots and wheel-selected nocks.
 
-**Mouse wheel by weapon:** while drawing a bow, scroll up to nock another arrow (up to four total), or down to remove one. Each extra arrow reduces every arrow's damage by 10%: two arrows deal 90% each, three 80%, four 70%. The shot fans out in an arc and spends the extra nocks; scroll again for the next volley. With dual weapons, either direction raises a one-second melee guard. With a staff, either direction performs a physical overhead swing. With a two-handed melee weapon, either direction performs an overhead for **double damage**; it has no quick stab. One-handed melee keeps wheel-up stab / wheel-down overhead. **Ctrl + wheel** still zooms without attacking.
+**Mouse wheel by weapon:** while drawing a bow, scroll up to nock another arrow (up to four total), or down to remove one. Each extra arrow reduces every arrow's damage by 10%: two arrows deal 90% each, three 80%, four 70%. The shot fans out in an arc and spends the extra nocks; scroll again for the next volley. With dual weapons, scroll down for a one-second melee guard. Scroll up for a **fast stab** with a main-hand dagger, or the same guard with any other main weapon. With a staff, either direction performs a physical overhead swing. With a two-handed melee weapon, either direction performs an overhead for **double damage**; it has no quick stab. One-handed melee keeps wheel-up stab / wheel-down overhead. **Ctrl + wheel** still zooms without attacking.
 
 **1-HP grace:** a hit that leaves you standing at 1 HP or less grants **0.5 seconds of immunity to further damage**, once every **60 seconds per player**. Healing and reviving do not reset that cooldown. This protects against follow-up hits, not a blow that takes you straight to zero.
 
-At **Starter Rites**, press **G** to select a technique for the main weapon. A main-hand attack can trigger its technique. With a staff, **left click alternates two-handed high and low sweeps at greatsword speed** and **right click casts the selected spell**; hold either to repeat. The wheel keeps the overhead swing. Physical staff swings can also trigger the starter and learned spells, alongside a two-handed melee technique. Shields give no starter. Earned shield techniques roll as counters when the shield blocks a hit, not when you raise it or swing your weapon.
+At **Starter Rites**, press **G** to select a technique for the main weapon. A main-hand attack can trigger its technique. **Dual wielding** replaces the middle choice with **Three Strike**. With a staff, **left click alternates two-handed high and low sweeps at greatsword speed** and **right click casts the selected spell**; hold either to repeat. The wheel keeps the overhead swing. Physical staff swings can also trigger the starter and learned spells, alongside a two-handed melee technique. Shields give no starter. Earned shield techniques roll as counters when the shield blocks a hit, not when you raise it or swing your weapon.
 
 [Watch all ten weapon disciplines in combat](media/weapon-disciplines.mp4) · [Icons and in-game effects](media/weapon-disciplines.webp) · [See a weapon unlock](media/armory-starter-rites.webp)
 
@@ -64,7 +66,8 @@ levels 7..8   fight a wave
 level  9      SHOP LEVEL - a protected stall and a personal reward chest;
               claim the rewards to reveal the boss gate
 level 10      BOSS - the faction's boss, and its escort
-levels 11..20 repeat the cadence in the Cave; claim all level-20 rewards for VICTORY
+levels 11..19 repeat the cadence in the Cave
+level 20      BLACK SANCTUARY - defeat the Cave boss and claim all rewards for VICTORY
 ```
 
 Defeat the **faction boss** to clear its floor. Its remaining escort and unborn brood leave without paying extra kills. Each player gets a hoard, and the party gets one shared Key chest. Claim **all** the Forest boss rewards to reveal **one Cave transition portal**; claim all the Cave boss rewards to win and return to Hearthstead. There is no level 21.
@@ -93,23 +96,27 @@ category and tier, and the body keeps one. If gear or capped upgrades leave fewe
 choices, it offers fewer—not unrelated replacements. Co-op players receive their
 own named reward boxes and cannot open another player's box. The boss Key chest
 is shared. A harder gate can
-promise a **2X chest** - the same promise twice, so a party of two under a swarm
-gate walks up to four boxes. Every chest pays gold. The first floor reward chest
+promise a **2X chest** — the same promise twice, so a party of two walks up
+to four boxes. Every chest pays gold. The first floor reward chest
 revives downed players at half health. When you open a choice chest,
 glowing 3D items rise from its lid. Look at one with the crosshair to read its
 name and effect, then confirm with **G**, **left click** or **pad A**. Esc/B
 leaves the box for later. Only when the party has **claimed all its floor
 chests** do exits appear, on trading floors too. Optional enemy loot needn't be
 collected. Before a combat stage, three gates promise different rewards and
-trials (open, elite or swarm) in the current run biome. A seeded **50% chance**
+trials (open, elite or 2X) in the current run biome. A seeded **50% chance**
 replaces exactly one with a **Blood Pit** detour; it does not change your Forest
 or Cave progress. Markets, shops and bosses have **one current-biome gate**;
 the Forest-to-Cave transition is also a single gate and never a Blood Pit.
-Portal frames show the destination, while their glow shows the **reward type**,
+Taking a gate preserves your current health and fully restores your stamina.
+A floating metal emblem in the storm shows the **reward type**. The smaller
+seal below it marks the destination. The glow matches the reward,
 not rarity: weapons steel-blue, damage red, health green, stamina teal, speed
 blue, luck lime, critical pink, ability violet, attack orange, keys gold, gear
 ice-blue, hoards salmon, mixed caches lavender and untyped card rewards ivory. The written promise still
-names rarity. Elite raises the reward tier and swarm doubles the box. Greed
+names rarity. Elite raises the reward tier. Each **2X** gate names one of
+[20 possible challenges](docs/run.md#double-gates) before you enter, from an
+extra elite bat to explosive rain. It lasts for that floor only. Greed
 rows arrive from the boss's hoard and the stall; there is no totem bargain.
 
 **All combat skills and ordinary upgrades go to rank 10.** Ability chests offer
@@ -127,8 +134,12 @@ is shared in co-op; offers and lesson limits are personal.
 Every wave is a level. The wood and the caves stand their whole wave on the map
 the level opens - every body of it, spread across the ground - so the level is
 cleared by sweeping the map; the pit keeps a queue and feeds its duellists in
-one at a time. Each biome is ten stages; **every stage rebuilds the ground**,
-choosing from five layouts without repeating that biome's previous shape.
+one at a time. Each biome is ten stages; **every stage rebuilds the ground**.
+The ordinary layouts rotate without repeats. The last gate always leads to
+**Black Sanctuary**: cross the southern causeway to meet the Cave boss on a
+gilded pentagram above magma. Its **Caldera Brood** escort holds the three
+wings. Roll across a Brimstone Ram's glowing lane, cut under the slow-turning
+embers of an Ashen Gargoyle, and keep off the pools left by Magma Salamanders.
 The depth curve is shared by all destinations. Watchers are the yardstick, demons
 carry far more pool and a heavier blow between crowds of spawns, and the blood
 clones fight with a ranger's kit - a light one on the first levels, the great
@@ -156,7 +167,8 @@ depth record. Closing it does not pause the party or pay the rewards again.
   A rank-1 performed technique has a 15% roll and 1× power. Rank 10 gives a double step: ordinary techniques reach 23% and 2× power, high-output attacks 23% and 1.7×. Starter spells reach 2.5× power with an 18% swing chance. **Ember Edge** is a selectable starter exclusive to the **Ember Staff**, not a Damage Mod: each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**, refreshed on success. Subsequent melee hits add **18 fire damage** at rank 1 and make a tiny explosion with a **0.7 m splash radius**. Nearby enemies take the fire damage; the struck target receives it only once. Ranks increase fire power, not chance or duration; melee and spell damage bonuses strengthen it. Misses, ranged hits and secondary damage cannot ignite it. The Bone Staff retains its own starter choices.
 - At a chest, aim at an offer and confirm with **G**, **left click** or **pad A**. **Esc** or **pad B** leaves it unspent.
 - **Arrows are unlimited.** There is no quiver to buy, count or empty; a bow is
-  never refused.
+  never refused. The ranger keeps the bow up between shots, reaching back to
+  the quiver and bringing the next arrow to the string. Magical Nock skips the reach.
   Arrow skills leave short streaks along the actual shafts’ paths, including
   each arrow in a fan. The repeating crossbow shoulders once while the trigger
   is held; each bolt recoils without replaying the whole raising animation.
@@ -182,7 +194,7 @@ depth record. Closing it does not pause the party or pay the rewards again.
 | Island | Art | Faction | Bodies |
 | --- | --- | --- | --- |
 | **The Briarwood** | Wind through layered groves, meadow trails and mossy outcrops | Watchers | hollow runts, wardens, high wardens with bows (casting a random fire rite from level 2), and from level 5 a dedicated caster |
-| **The Hollow Beneath** | Five vaulted chambers with tunnels, dripstone, luminous fungus and small cave life | Demons | spawn, hell goats, succubi, beasts, gargoyles |
+| **The Hollow Beneath** | Five vaulted chambers with tunnels, dripstone and luminous fungus, then the open-air Black Sanctuary | Demons | spawn, hell goats, succubi, beasts, gargoyles |
 | **The Blood Pit** | Ember-lit colonnade, gibbets, cages and an outer bank of slag | Blood Clones | ranger clones, warden archers |
 
 All three islands also field **Blood Spawn**. The Gullet is nearly all mouth;
@@ -211,7 +223,7 @@ Bosses get the full five-spell book. Elite and boss windups are shorter: once a 
 lists all fifteen attacks and how to avoid them.
 
 On selected combat floors and boss floors, the **Maw Matriarch** opens her
-mouth and delivers **ten small Blood Spawn**. They crawl out as living enemies;
+mouth and delivers **up to ten small Blood Spawn**. They crawl out as living enemies;
 killing her during the delivery stops the ones that haven't emerged.
 
 **Breakables are part of combat.** A powder keg deals 35 base damage to nearby
@@ -223,22 +235,24 @@ during combat calls a cluster of the island's elites, which count toward the
 clear. Leaving scenery intact never blocks the rewards.
 
 The Forest fields watchers, the Cave fields demons, and an optional Blood Pit
-combat detour fields clones without changing biome progression. The budget
-grows with the biome and local stage; co-op scales it by +50%
-for every player past the first. Every hostile's health is multiplied by the
-number of human players in the run: a host and a guest face enemies with twice the solo health pool.
+combat detour fields clones without changing biome progression. **Levels 1–4**
+use half the normal population, **levels 5–10** use a quarter, and the Cave
+returns to normal at level 11. This scales the enemies around the boss, not the
+boss itself. Forest spiders petrify you for **0.5 seconds** instead of 1.25.
 
-A level's bodies arrive one at a time: the first after five seconds, then 4.5,
-four, 3.5, three, 2.5, two, 1.6, 1.1 and 0.5 - slow at the front, quicker at the
-end - with any deeper queue's extra bodies at the half-second tail. `13` budget
-(a level is `LEVEL_LENGTH` 0.5 of the tuned 26, so half the bodies and half the
-clock: about five bodies at level one), and ten stand at once on the first block
-(two more per block and per extra connected player). A field with nothing on it
-pulls the next body in immediately.
+Each additional player adds **50% more enemies, 50% more enemy health and 25%
+more enemy damage** relative to solo play. Enemy counts vary with the mix of
+monsters and guaranteed encounters. With three players, for example, the wave
+budget and monster health double, while monster damage increases by 50%.
+
+Forest and Cave enemies start on the map. Blood Pit clones arrive one at a
+time: the first after five seconds, then 4.5, four, 3.5, three, 2.5, two, 1.6,
+1.1 and 0.5 seconds, with any deeper queue at the half-second tail. A field
+with nothing on it pulls the next body in immediately.
 
 Forest and Cave each draw from [five layouts](docs/run.md#arena-ground-and-biome-dressing).
-Visit all five before the next set begins. A Blood Pit detour doesn't spend a
-layout. Rock banks guard the rims and gaps between causeways. The Blood Pit
+Visit all five before the next set begins. Neither the fixed finale nor a Blood
+Pit detour spends a layout. Rock banks guard the rotating layouts. The Blood Pit
 still has a walkable warning band: heed `RETURN TO THE FIGHT` within six seconds
 or return to the middle at a cost of 30% of your remaining life.
 
@@ -255,12 +269,12 @@ or return to the middle at a cost of 30% of your remaining life.
 | Hold left click | repeat melee swings (including staves) or ranged shots at the weapon's normal cadence. Bows and windlass crossbows auto-release at 100% draw; let go earlier for a partial shot. The automatic crossbow cancels an incomplete feed when released. |
 | Shift + hold left click | the shortsword keeps alternating right and left cuts, even while sprinting. Other single-wielded one-handed blades use rising returns; two-handed melee weapons use hewing cuts. |
 | Right click | hold for three-arrow bow volleys (3x stamina), cast with a staff (hold to repeat), swing an offhand weapon, guard, or quick-loot the ground; in the inventory, drop the clicked transferable item |
-| `T` | throw the melee piece (throwing weapons have charges) |
+| `T` | throw your main weapon; hold for more speed (5-second cooldown) |
 | `G` | interact: select an Armory pedestal or use a gate, chest or shop |
 | `K` | collect the selected piece into your personal pack |
 | `I` | inspect, equip, replace or drop items from your inventory |
 | `ESC` | close the open window, then the menu |
-| `F9` | admin console. In **Bestiary**, search a creature, choose a living player's body, supported rank and count, then **Spawn Practice Threats**. Only the host can spawn or dismiss. |
+| `F9` | Admin console (host only). In **Gear**, click a piece to equip it or choose **Equip Set** for a full armor set. Drag the figure to inspect it. In **Bestiary**, choose a creature, a living player's body, rank and count, then **Spawn Practice Threats**. |
 | `F12` | performance overlay |
 
 Crouch during a sprint to slide. A slope changes the distance, not the slide's
@@ -495,6 +509,10 @@ lit by each lantern, and triangles wholly beneath the opaque paving aren't
 drawn a second time.
 
 The run uses the [Blender arena workflow](docs/run.md#rebuilding-the-layouts).
+Rebuild the floating portal emblems and their storm texture with
+`python tools/build_portal_seals.py` (Blender 5.1, NumPy and Pillow), then
+reimport the project in Godot. Set `IRONWOOD_BLENDER` for a custom Blender path.
+
 The following tools are only for the separate Weeping Hollow room library,
 not the run's five cave maps. After changing that library's plan or cave recipe,
 regenerate in order with the imported project:

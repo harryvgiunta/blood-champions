@@ -102,11 +102,6 @@ func check_classes() -> void:
 		"a matched pair turns a quarter of what reaches the body")
 	check(is_zero_approx(ItemPassives.dual_block_chance("sword", "dagger")),
 		"a sword and a shiv turn nothing")
-	# The axe's balance.
-	check(is_equal_approx(ItemPassives.throw_scale("axe"), 2.0),
-		"an axe is thrown for double")
-	check(is_equal_approx(ItemPassives.throw_scale("sword"), 1.0),
-		"a sword is not")
 
 
 # --- 2. the blow on the rig ------------------------------------------------
@@ -212,12 +207,13 @@ func check_new_blows(holder: Node3D) -> void:
 	check(is_zero_approx(rig.dual_block_chance()),
 		"a sword beside a shiv turns nothing")
 
-	# The axe leaves the hand for double.
+	# The axe's double damage is reserved for skills.
 	rig.set_weapon("sword")
 	rig.set_sword(5)
 	check(rig.swing_weapon_class("right") == "axe", "the axe reads as an axe")
-	check(is_equal_approx(rig.throw_scale(), 2.0),
-		"the axe's throw is worth double (%.2f)" % rig.throw_scale())
+	rig.trinket_stats = {"melee_damage": 0.25, "flat_melee": 3.0}
+	check(is_equal_approx(Combat.throw_damage(rig), 20.5), "the axe carries its normal scaled hit plus flat damage")
+	rig.apply_trinkets({})
 	check(is_equal_approx(rig.throw_speed(), 28.0), "and it flies on its own speed")
 	check(rig.begin_melee("right", "overhead"), "the axe starts its overhand")
 	check(absf(float(rig.melee_seconds("right")) - 1.0) < 0.0001,
@@ -226,7 +222,7 @@ func check_new_blows(holder: Node3D) -> void:
 
 	# The axe's blade skills pay double as well, and only the axe's: the same cut
 	# is priced off the same row whichever hand holds it, but the hafted head
-	# carries weight the other classes do not, exactly as it does when thrown.
+	# carries weight the other classes do not.
 	var cut: Dictionary = AbilityRules.by_id("quick_cut")
 	var axe_cut: float = AbilityRules.damage_for(cut, rig)
 	rig.set_sword(0)

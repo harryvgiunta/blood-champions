@@ -88,6 +88,8 @@ var _query := PhysicsRayQueryParameters3D.new()
 var _exclude: Array[RID] = []
 var _passed_units: Dictionary = {} # Instance IDs for providers; _exclude holds physics RIDs.
 var _visual: Node3D
+var bolt := false
+var _shaft_length := Bow.ARROW_LENGTH
 var _visual_start := Vector3.ZERO
 var _spawn_position := Vector3.ZERO
 var _visual_elapsed := VISUAL_BLEND_SECONDS
@@ -101,8 +103,13 @@ var _skill_spill: OmniLight3D
 var _streak_world := Vector3.ZERO
 
 func _ready() -> void:
-	_visual = Bow.create_arrow_visual()
-	_visual.position.z = Bow.ARROW_LENGTH
+	if is_instance_valid(shooter):
+		var rig = shooter.get("rig")
+		if is_instance_valid(rig) and rig.has_method("is_crossbow"):
+			bolt = rig.is_crossbow()
+	_shaft_length = Bow.CB_BOLT_LENGTH if bolt else Bow.ARROW_LENGTH
+	_visual = Bow.create_bolt_visual() if bolt else Bow.create_arrow_visual()
+	_visual.position.z = _shaft_length
 	add_child(_visual)
 	_query.collision_mask = hit_mask
 
@@ -125,10 +132,10 @@ func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: floa
 	if ArrowPlumage.PALETTE.has(ability_id) and flying:
 		if hostile_visuals:
 			_skill_core = ArrowPlumage.hostile_flight(_visual, ability_id, ability_index)
-			_skill_core.position = Vector3.FORWARD * Bow.ARROW_LENGTH
+			_skill_core.position = Vector3.FORWARD * _shaft_length
 			_streak = ArrowPlumage.hostile_streak(get_parent(), ability_id, ability_index)
 		else:
-			var seat := Transform3D(Basis.IDENTITY, Vector3.FORWARD * Bow.ARROW_LENGTH)
+			var seat := Transform3D(Basis.IDENTITY, Vector3.FORWARD * _shaft_length)
 			_flight_page = ArrowPlumage.ActionInk.mount(_visual, ability_id, "flight", seat, ability_index)
 			if _flight_page != null:
 				for piece in _flight_page.get_children():
@@ -413,7 +420,7 @@ func _mount_shaft(rig: Node3D, bone: StringName, local_tip: Transform3D) -> bool
 	reparent(mount, false)
 	transform = local_tip
 	_visual_elapsed = VISUAL_BLEND_SECONDS
-	_visual.transform = Transform3D(Basis.IDENTITY, Vector3.BACK * Bow.ARROW_LENGTH)
+	_visual.transform = Transform3D(Basis.IDENTITY, Vector3.BACK * _shaft_length)
 	tree_exiting.connect(mount.queue_free, CONNECT_ONE_SHOT)
 	return true
 
@@ -593,8 +600,8 @@ func _place_visual() -> void:
 	if not is_instance_valid(_visual):
 		return
 	var tip := _displayed_tip()
-	# The visual tip sits ARROW_LENGTH down local -Z from its nock.
-	_visual.global_transform = Transform3D(global_basis,tip + global_basis.z * Bow.ARROW_LENGTH)
+	# The root is the tip, even on the shorter quarrel.
+	_visual.global_transform = Transform3D(global_basis,tip + global_basis.z * _shaft_length)
 	_streak_world = global_position
 	if _page_start.is_finite() and _flight_page != null:
 		var travel := (tip - _page_start).dot(-global_basis.z.normalized())

@@ -275,36 +275,30 @@ Reproduce with (after unpacking the pack into .runtime/character-source):
 
 IRONWOOD ARMOR — ASSET LICENSE AND PROVENANCE
 
-The swappable armor pieces are original procedural work authored for this
-repository. The mail, plate and Emberweave cloth sets, the leather gloves and
-the dark hose underlayer do not derive from any additional third-party source;
-the CC0 Quaternius Ranger outfit above supplies the leather hood, jerkin, belt,
-pauldron, bracers, trousers and boots that are grouped by slot at runtime.
+The four forged sets use the CC0 Quaternius sources credited above and original
+pattern cutting, sculpting and surface art. The leather outfit retains the fitted
+Ranger hood, jerkin, belts, left pauldron, bracers, trousers and riding boots;
+new cutwork follows them in all five slots. The sleeves are cut back to the
+cuffs. All four pairs of gloves use the distal topology and skin weights of the
+checked-in Quaternius-derived Armor_Naked_Hands as a last, not its pigment.
+No new downloads or changes to the original action library are required.
 
-Authoring source: tools/character_armor.py (deterministic Blender Python),
-called by tools/prepare_character.py after the Ranger animations are baked.
-Authoring tool: Blender 5.1.2 (build 2026-05-19), scene unit metres, 60 fps.
-Runtime outputs (inside the Ranger GLB/JSON):
-  Armor_<Set>_<Slot> for set in Mail, Plate, Cloth and slot in Head, Chest,
-  Hands, Legs, Feet; Armor_Leather_Hands; Ranger_Base_Calf
-  armor.generated metadata in ironwood_ranger.json
-  embedded 512 x 512 sRGB albedo and normal textures generated in Blender
+Authoring: tools/character_armor.py, armor_cut.py, armor_coats.py, armor_limbs.py
+and armor_paint.py. Blender 5.1.2, Python with NumPy, Pillow and SciPy. Four sets
+of five Armor_<Set>_<Slot> meshes and Ranger_Base_Calf share the Ranger's named
+65-joint skin (+Y up, +Z forward, metres). Measurements in ironwood_ranger.json.
+The forged swatches are 1024-square, the braid 1024 x 128: sRGB pigment, tangent
++Y normal and linear occlusion/roughness/metallic (R/G/B). Dark cuts share maps.
 
-The pieces are skinned to the Ranger's 65-bone rest skeleton with explicit
-weights, authored in armature space (+X character left, -Y forward, +Z up) and
-exported in the same GLB as the animated body. The base calf is always visible
-so short sabatons can be mixed with the short leather trousers without an empty
-shin. The leather outfit is the licensed Quaternius mesh above, split by node
-name; no pixels or vertices from a restricted source are used.
+Rebuild from the shipped Ranger and ironwood_naked.glb:
+  python tools/build_armor.py
+For a complete Ranger rebuild from the archives instead, prepare the maps with
+  python tools/build_armor.py --paint-only
+before running tools/prepare_character.py. Reimport and rebake displays and
+portraits as described under the Gear chest in docs/run.md.
 
-Reproduce with:
-  blender --background --python-exit-code 1 --python tools/prepare_character.py -- \
-      .runtime/character-source assets/characters/ironwood_ranger.glb
-  Godot_v4.7.2-stable_win64_console.exe --headless --editor --path . --import
-
-The armor is distributed under CC BY-NC-SA 4.0 (LICENSE.md, section 3): the
-Quaternius leather underneath stays CC0, the generated mail, plate, cloth and
-hose do not.
+The shipped armor is CC BY-NC-SA 4.0 (LICENSE.md, section 3); the upstream
+Quaternius sources remain CC0.
 
 IRONWOOD BRIAR WOLF — ASSET LICENSE AND PROVENANCE
 
@@ -351,6 +345,25 @@ packing can vary. The hashes below identify the shipped artifacts.
 
 GLB SHA-256: 8124663196ee2fdd18f8a051c7140311b114d570fd2cc1080e764b56bbe135eb
 Metadata JSON SHA-256: 77bfb0b985cb56e63d3a10d70f7eebfdc2877eb92a517738939dc06bdc56cce7
+
+BLACK SANCTUARY — CALDERA BROOD
+
+assets/characters/sanctuary/ironwood_brimstone_ram.glb and
+ironwood_magma_salamander.glb are original procedural meshes, materials,
+skins and motion. tools/prepare_brimstone_ram.py and
+tools/prepare_magma_salamander.py use the repository's wolf rig and/or
+forest mesh and atlas helpers. Rebuild each with Blender 5.1:
+  blender -b --python-exit-code 1 -P tools/prepare_brimstone_ram.py
+  blender -b --python-exit-code 1 -P tools/prepare_magma_salamander.py
+
+ironwood_ashen_gargoyle.glb adapts the existing Gargoyle below (including
+its Quaternius CC0 base) with new swept wings, ashen stone and glowing
+fissures, flight and cast animations. Rebuild from the shipped Gargoyle
+with NumPy, SciPy and Pillow:
+  python -B tools/prepare_ashen_gargoyle.py
+
+No additional third-party sources. The three GLBs and adjacent measured
+metadata are licensed under CC BY-NC-SA 4.0, LICENSE.md section 3.
 
 IRONWOOD DEVIL MOBS — SOURCE-BASED WORK AND PROVENANCE
 
@@ -461,7 +474,8 @@ Authoring sources:
   tools/prepare_forest_mobs.py       geometry, rigs, skinning, clips, export
   tools/forest_surface.py            analytic PBR surface fields
   tools/forest_styles.py             recipes, palettes, clip timings
-  tools/prepare_makeshift_armor.py   the five Makeshift armour pieces
+  tools/prepare_makeshift_armor.py, tools/makeshift_patterns.py and
+  tools/makeshift_surface.py         the five Makeshift armour pieces
 Authoring tool: Blender 5.1.2, scene unit metres, 60 fps, deterministic seeds.
 Runtime engine: Godot 4.7.2.
 
@@ -485,9 +499,11 @@ feet sit at y = 0. Measured assets:
   Ossuary stalker  49,214 tris  43 bones  6 materials  18 images  height 2.47 m
   Gallowsroot      46,538 tris  35 bones  8 materials  25 images  height 2.89 m
 
-The Makeshift set is bone over cured hide (17,732 tris, 65 bones, 3 materials,
-9 embedded images) and guards nothing by design: it changes what the ranger
-looks like, not what a blow costs.
+Makeshift: original cut bark, hide, bone and antler (21,698 tris, 65 bones,
+3 materials, 9 embedded images). The glove last is the same Quaternius-derived
+hand as the forged sets; the Ranger supplies the bind and fitting landmarks.
+The 2048 hide/bark, 1024 bone and 512 antler atlases use cut-aligned grain,
+pigment, tangent normal and roughness. The shipped work is CC BY-NC-SA 4.0.
 
 The three **watcher skins** are the same original creatures refitted onto the
 ranger's 65-bone skeleton by `tools/prepare_watcher_skins.py` (build:

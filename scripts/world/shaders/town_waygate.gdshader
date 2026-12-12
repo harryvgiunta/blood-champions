@@ -3,6 +3,7 @@ shader_type spatial;
 // Pull them through the arch at different speeds without a second live world.
 render_mode unshaded, cull_disabled, blend_mix, depth_draw_never, shadows_disabled;
 
+#include "res://scripts/roguelite/portal_storm.gdshaderinc"
 uniform sampler2D brush_grain : repeat_enable, filter_linear_mipmap;
 uniform sampler2D vision : source_color, repeat_disable, filter_linear_mipmap_anisotropic;
 uniform vec3 foam : source_color = vec3(0.45, 0.97, 1.0);
@@ -37,6 +38,10 @@ void fragment() {
 	float wave = 0.5 + 0.5 * sin(128.0 * edge + t + grain.g * 6.0);
 	ink = mix(ink, vec3(0.01, 0.27, 0.48), 0.48 * smoothstep(0.71, 0.94, edge));
 	ink += foam * (0.55 + wave * wave + grain.b) * smoothstep(0.81, 0.97, edge);
-	ALBEDO = ink;
+	// Leave the distant trail visible through gaps in the compass's storm.
+	vec2 sky = (UV - vec2(0.5, 0.46)) * vec2(2.3, -2.52);
+	vec3 vapour = thunderhead(sky, local_eye, foam, TIME, 1.93);
+	float clear = smoothstep(0.24, 0.59, length(sky));
+	ALBEDO = mix(ink * (0.28 + 0.72 * clear), vapour, (0.76 - 0.31 * clear) * (1.0 - smoothstep(0.68, 0.96, r)));
 	ALPHA = 1.0 - smoothstep(0.968, 1.0, r);
 }

@@ -1,0 +1,721 @@
+{
+  "license": "CC BY-NC-SA 4.0; LICENSE.md section 3",
+  "source": "Original procedural art: tools/prepare_weapons.py, weapon_{mesh,blades,crests,fletching,paint}.py",
+  "units": "metres, +Y up, -Z forward, hand socket origin. Shields normalized to 0.36 m radius; limbs and cords along +Y between y=-0.5 and +0.5; caps and winches in joint space.",
+  "maps": "2048 square: sRGB pigment; linear occlusion/roughness/metallic; OpenGL tangent normal",
+  "swatches": [
+    "steel",
+    "edge",
+    "iron",
+    "brass",
+    "oak",
+    "ash",
+    "bark",
+    "bone",
+    "leather",
+    "red",
+    "teal",
+    "cord",
+    "flint",
+    "ember",
+    "linen",
+    "char"
+  ],
+  "meshes": {
+    "sword_short": {
+      "vertices": 3488,
+      "triangles": 3386,
+      "materials": [
+        "Metal",
+        "Organic"
+      ],
+      "min": [
+        -0.158519,
+        -0.04396,
+        -0.89
+      ],
+      "max": [
+        0.158519,
+        0.04396,
+        0.182
+      ]
+    },
+    "sword_arming": {
+      "vertices": 3608,
+      "triangles": 3802,
+      "materials": [
+        "Metal",
+        "Organic"
+      ],
+      "min": [
+        -0.186773,
+        -0.04396,
+        -1.14
+      ],
+      "max": [
+        0.186773,
+        0.04396,
+        0.20289
+      ]
+    },
+    "sword_great": {
+      "vertices": 5753,
+      "triangles": 6600,
+      "materials": [
+        "Metal",
+        "Organic"
+      ],
+      "min": [
+        -0.19364,
+        -0.04396,
+        -1.49
+      ],
+      "max": [
+        0.19364,
+        0.04396,
+        0.32856
+      ]
+    },
+    "dagger_iron": {
+      "vertices": 2483,
+      "triangles": 2730,
+      "materials": [
+        "Metal",
+        "Organic"
+      ],
+      "min": [
+        -0.086423,
+        -0.025679,
+        -0.43
+      ],
+      "max": [
+        0.086423,
+        0.025679,
+        0.11
+      ]
+    },
+    "dagger_throwing": {
+      "vertices": 1893,
+      "triangles": 2486,
+      "materials": [
+        "Metal",
+        "Organic"
+      ],
+      "min": [
+        -0.032,
+        -0.019163,
+        -0.324
+      ],
+      "max": [
+        0.032,
+        0.019163,
+        0.11862
+      ]
+    },
+    "dagger_ironwood": {
+      "vertices": 1717,
+      "triangles": 2212,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.02161,
+        -0.021696,
+        -0.304
+      ],
+      "max": [
+        0.022,
+        0.021476,
+        0.084
+      ]
+    },
+    "club_makeshift": {
+      "vertices": 3094,
+      "triangles": 3108,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.073168,
+        -0.097119,
+        -0.7625
+      ],
+      "max": [
+        0.107793,
+        0.090639,
+        0.132
+      ]
+    },
+    "branch_heavy": {
+      "vertices": 3775,
+      "triangles": 3834,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.096975,
+        -0.051834,
+        -0.961339
+      ],
+      "max": [
+        0.137576,
+        0.087862,
+        0.22
+      ]
+    },
+    "sword_makeshift": {
+      "vertices": 2886,
+      "triangles": 3544,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.066,
+        -0.037998,
+        -0.5128
+      ],
+      "max": [
+        0.101,
+        0.037981,
+        0.175
+      ]
+    },
+    "axe_makeshift": {
+      "vertices": 2713,
+      "triangles": 3792,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.073,
+        -0.041665,
+        -0.6898
+      ],
+      "max": [
+        0.135684,
+        0.041705,
+        0.145
+      ]
+    },
+    "hatchet_makeshift": {
+      "vertices": 2665,
+      "triangles": 3768,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.044,
+        -0.041665,
+        -0.6898
+      ],
+      "max": [
+        0.120684,
+        0.041705,
+        0.145
+      ]
+    },
+    "throwing_axe": {
+      "vertices": 3165,
+      "triangles": 4228,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.076,
+        -0.04216,
+        -0.6898
+      ],
+      "max": [
+        0.151684,
+        0.04216,
+        0.145
+      ]
+    },
+    "javelin_iron": {
+      "vertices": 2891,
+      "triangles": 3976,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.05,
+        -0.031755,
+        -1.39
+      ],
+      "max": [
+        0.05,
+        0.031755,
+        0.178
+      ]
+    },
+    "staff_fire": {
+      "vertices": 4242,
+      "triangles": 3394,
+      "materials": [
+        "Organic",
+        "Metal",
+        "Ember"
+      ],
+      "min": [
+        -0.103769,
+        -0.103769,
+        -1.962
+      ],
+      "max": [
+        0.103769,
+        0.103769,
+        -0.09
+      ]
+    },
+    "staff_bone": {
+      "vertices": 3373,
+      "triangles": 4186,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.181003,
+        -0.084577,
+        -1.8075
+      ],
+      "max": [
+        0.181003,
+        0.083964,
+        -0.09
+      ]
+    },
+    "shield_wood": {
+      "vertices": 2948,
+      "triangles": 3096,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.329,
+        -0.357,
+        -0.052
+      ],
+      "max": [
+        0.329,
+        0.356,
+        0.16982
+      ]
+    },
+    "shield_tower": {
+      "vertices": 4972,
+      "triangles": 3296,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.217,
+        -0.307,
+        -0.0665
+      ],
+      "max": [
+        0.217,
+        0.307,
+        0.16982
+      ]
+    },
+    "shield_kite": {
+      "vertices": 2416,
+      "triangles": 1736,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.235,
+        -0.36,
+        -0.084
+      ],
+      "max": [
+        0.235,
+        0.311,
+        0.16982
+      ]
+    },
+    "shield_buckler": {
+      "vertices": 4675,
+      "triangles": 3438,
+      "materials": [
+        "Metal"
+      ],
+      "min": [
+        -0.36,
+        -0.36,
+        -0.17412
+      ],
+      "max": [
+        0.36,
+        0.36,
+        0.16982
+      ]
+    },
+    "bow_short": {
+      "vertices": 2382,
+      "triangles": 2630,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.045,
+        -0.17,
+        -0.05
+      ],
+      "max": [
+        0.047,
+        0.17,
+        0.051
+      ]
+    },
+    "bow_short_tip": {
+      "vertices": 294,
+      "triangles": 308,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.017655,
+        -0.038,
+        -0.016791
+      ],
+      "max": [
+        0.017655,
+        0.021,
+        0.016791
+      ]
+    },
+    "bow_recurve": {
+      "vertices": 2670,
+      "triangles": 3166,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.045915,
+        -0.246,
+        -0.059598
+      ],
+      "max": [
+        0.047,
+        0.246,
+        0.116
+      ]
+    },
+    "bow_recurve_tip": {
+      "vertices": 334,
+      "triangles": 364,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.01819,
+        -0.038,
+        -0.01835
+      ],
+      "max": [
+        0.01819,
+        0.021,
+        0.01819
+      ]
+    },
+    "bow_long": {
+      "vertices": 3240,
+      "triangles": 3158,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.051,
+        -0.204,
+        -0.069
+      ],
+      "max": [
+        0.051,
+        0.204,
+        0.06
+      ]
+    },
+    "bow_long_tip": {
+      "vertices": 406,
+      "triangles": 252,
+      "materials": [
+        "Metal",
+        "Organic"
+      ],
+      "min": [
+        -0.018725,
+        -0.038,
+        -0.018725
+      ],
+      "max": [
+        0.018725,
+        0.021,
+        0.018725
+      ]
+    },
+    "xbow_heavy": {
+      "vertices": 4986,
+      "triangles": 3208,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.075827,
+        -0.159,
+        -0.46
+      ],
+      "max": [
+        0.076475,
+        0.029,
+        0.443
+      ]
+    },
+    "xbow_heavy_tip": {
+      "vertices": 406,
+      "triangles": 252,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.018725,
+        -0.038,
+        -0.018725
+      ],
+      "max": [
+        0.018725,
+        0.021,
+        0.018725
+      ]
+    },
+    "xbow_auto": {
+      "vertices": 5596,
+      "triangles": 3392,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.058,
+        -0.159,
+        -0.46
+      ],
+      "max": [
+        0.058,
+        0.082,
+        0.443
+      ]
+    },
+    "xbow_auto_tip": {
+      "vertices": 326,
+      "triangles": 196,
+      "materials": [
+        "Metal",
+        "Organic"
+      ],
+      "min": [
+        -0.012305,
+        -0.038,
+        -0.010656
+      ],
+      "max": [
+        0.012305,
+        0.021,
+        0.010656
+      ]
+    },
+    "xbow_heavy_winch": {
+      "vertices": 2108,
+      "triangles": 2130,
+      "materials": [
+        "Metal",
+        "Organic"
+      ],
+      "min": [
+        -0.083,
+        -0.0635,
+        -0.043
+      ],
+      "max": [
+        0.104,
+        0.043,
+        0.043
+      ]
+    },
+    "xbow_auto_winch": {
+      "vertices": 823,
+      "triangles": 766,
+      "materials": [
+        "Metal",
+        "Organic"
+      ],
+      "min": [
+        -0.019,
+        -0.0455,
+        -0.039
+      ],
+      "max": [
+        0.034,
+        0.039,
+        0.039
+      ]
+    },
+    "arrow": {
+      "vertices": 2243,
+      "triangles": 2106,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.030949,
+        -0.019419,
+        -0.98
+      ],
+      "max": [
+        0.031977,
+        0.036002,
+        0.0
+      ]
+    },
+    "bolt": {
+      "vertices": 1861,
+      "triangles": 1894,
+      "materials": [
+        "Organic",
+        "Metal"
+      ],
+      "min": [
+        -0.031005,
+        -0.01778,
+        -0.62
+      ],
+      "max": [
+        0.031005,
+        0.01778,
+        0.0
+      ]
+    },
+    "bow_short_limb": {
+      "vertices": 84,
+      "triangles": 52,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.016,
+        -0.54,
+        -0.024
+      ],
+      "max": [
+        0.016,
+        0.54,
+        0.024
+      ]
+    },
+    "bow_recurve_limb": {
+      "vertices": 84,
+      "triangles": 52,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.017,
+        -0.54,
+        -0.029
+      ],
+      "max": [
+        0.017,
+        0.54,
+        0.029
+      ]
+    },
+    "bow_long_limb": {
+      "vertices": 84,
+      "triangles": 52,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.019,
+        -0.54,
+        -0.027
+      ],
+      "max": [
+        0.019,
+        0.54,
+        0.027
+      ]
+    },
+    "xbow_heavy_limb": {
+      "vertices": 84,
+      "triangles": 52,
+      "materials": [
+        "Metal"
+      ],
+      "min": [
+        -0.017,
+        -0.54,
+        -0.025
+      ],
+      "max": [
+        0.017,
+        0.54,
+        0.025
+      ]
+    },
+    "xbow_auto_limb": {
+      "vertices": 84,
+      "triangles": 52,
+      "materials": [
+        "Metal"
+      ],
+      "min": [
+        -0.012,
+        -0.54,
+        -0.016
+      ],
+      "max": [
+        0.012,
+        0.54,
+        0.016
+      ]
+    },
+    "string": {
+      "vertices": 238,
+      "triangles": 196,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.0036,
+        -0.5,
+        -0.0036
+      ],
+      "max": [
+        0.0036,
+        0.5,
+        0.0036
+      ]
+    }
+  },
+  "sha256": {
+    "armory_albedo.png": "3e8918b0d74c83fe5868042459361b54183a8df44ab9b8d46ff7fd6b413624bd",
+    "armory_orm.png": "178ae43a10cfa82ca3e64c84ed025608b5ebc07de41e3c4453462112f60ad1f5",
+    "armory_normal.png": "34024097b616117099bdcd1242aa6ab7eead965d37cc91213dd613177388ffde",
+    "armory.glb": "23fd3d6b01572479ff5b8c27ab206aadfc9ab682fe59dbe517d80c2ff252ba13"
+  }
+}

@@ -1,0 +1,163 @@
+{
+  "asset": "ironwood_brimstone_ram.glb",
+  "mob": "brimstone_ram",
+  "display": "Brimstone ram",
+  "skeleton": "BrimstoneRamArmature/Skeleton3D",
+  "bone_names": [
+    "root",
+    "pelvis",
+    "spine_01",
+    "spine_02",
+    "chest",
+    "neck_01",
+    "neck_02",
+    "head",
+    "jaw",
+    "ear_l",
+    "ear_r",
+    "scapula_l",
+    "upper_fore_l",
+    "lower_fore_l",
+    "carpus_l",
+    "front_paw_l",
+    "front_toes_l",
+    "scapula_r",
+    "upper_fore_r",
+    "lower_fore_r",
+    "carpus_r",
+    "front_paw_r",
+    "front_toes_r",
+    "tail_01",
+    "tail_02",
+    "tail_03",
+    "tail_04",
+    "thigh_l",
+    "shin_l",
+    "hock_l",
+    "hind_paw_l",
+    "hind_toes_l",
+    "thigh_r",
+    "shin_r",
+    "hock_r",
+    "hind_paw_r",
+    "hind_toes_r"
+  ],
+  "bone_count": 37,
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "rest_bounds_min": [
+    -0.7606067061424255,
+    0.004999999888241291,
+    -1.6046775579452515
+  ],
+  "rest_bounds_max": [
+    0.7606067061424255,
+    1.9852123260498047,
+    1.1286929845809937
+  ],
+  "shoulder_height": 1.347,
+  "head_rest": [
+    0,
+    1.385,
+    -1.105
+  ],
+  "head_radius": 0.32,
+  "head_half": 0.16,
+  "aim_height": 1.0,
+  "mesh_triangles": 34816,
+  "mesh_vertices": 26800,
+  "materials": [
+    "BrimstoneRam_Hide",
+    "BrimstoneRam_Horn",
+    "BrimstoneRam_Jet",
+    "BrimstoneRam_Ember"
+  ],
+  "embedded_images": 8,
+  "atlas_size": 1024,
+  "clips": {
+    "idle": {
+      "name": "BrimstoneRam_Idle",
+      "duration": 2.6,
+      "loop": true
+    },
+    "walk": {
+      "name": "BrimstoneRam_Walk",
+      "duration": 0.6,
+      "loop": true,
+      "stride": 1.8,
+      "duty": 0.42,
+      "contact_offsets": {
+        "hind_l": 0,
+        "hind_r": 0.5,
+        "fore_l": 0.5,
+        "fore_r": 0
+      },
+      "speed": 3.0
+    },
+    "run": {
+      "name": "BrimstoneRam_Run",
+      "duration": 0.4,
+      "loop": true,
+      "stride": 5.6,
+      "duty": 0.17,
+      "contact_offsets": {
+        "hind_l": 0,
+        "hind_r": 0.125,
+        "fore_l": 0.46,
+        "fore_r": 0.585
+      },
+      "speed": 14.0
+    },
+    "attack": {
+      "name": "BrimstoneRam_Attack",
+      "duration": 1.8,
+      "loop": false,
+      "impact": 0.95,
+      "impact_frame": 57
+    },
+    "hit": {
+      "name": "BrimstoneRam_Hit",
+      "duration": 0.5,
+      "loop": false
+    },
+    "death": {
+      "name": "BrimstoneRam_Death",
+      "duration": 1.1,
+      "loop": false
+    }
+  },
+  "animations": {
+    "BrimstoneRam_Idle": 2.6,
+    "BrimstoneRam_Walk": 0.6,
+    "BrimstoneRam_Run": 0.4,
+    "BrimstoneRam_Attack": 1.8,
+    "BrimstoneRam_Hit": 0.5,
+    "BrimstoneRam_Death": 1.1
+  },
+  "authoring_fps": 60,
+  "root_translation_channels": 6,
+  "root_translation_drift": 0.0,
+  "max_stance_target_error_m": {
+    "idle": 0.0,
+    "walk": 0.0,
+    "run": 0.0,
+    "attack": 0.0,
+    "hit": 0.0,
+    "death": 0
+  },
+  "seed": 67193,
+  "blender": "5.1.2",
+  "source": "Original ram mesh, materials and motion; repository wolf joint hierarchy and pose helpers, forest mesh and atlas helpers. No external inputs.",
+  "license": "CC BY-NC-SA 4.0 (LICENSE.md section 3)",
+  "sha256": "58d378bab04e7884c04708244b820d0b8cf948d3b37b06046f723e40f9eaaace",
+  "reproducer": "blender -b --python-exit-code 1 -P tools/prepare_brimstone_ram.py"
+}

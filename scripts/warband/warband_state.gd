@@ -157,6 +157,9 @@ static func _set_practice_kit(player: Dictionary, claims: Dictionary) -> void:
 	player.equipped = RosterScript.empty_equipment()
 	player.equipped.main = player.practice_weapon
 	player.equipped.off = player.practice_offhand
+	_claim_town_kit(player, claims)
+
+static func _claim_town_kit(player: Dictionary, claims: Dictionary) -> void:
 	for slot in EquipmentRules.SLOTS:
 		var key := _copy_key(player.player_id, slot)
 		var id: String = player.equipped[slot]
@@ -205,17 +208,38 @@ func fit_armory(player_id: int, slot: String, item_id: String, issue: bool) -> D
 	if lent or not roster.has(player_id) or not is_in_town(player_id) or not issue or not Weapons.armory_fits_slot(item_id, slot):
 		return _refuse("Choose practice gear for this hand at the town armory.")
 	var player := roster.find(player_id)
-	if player.equipped[slot] != item_id:
-		var result := roster.equip(player_id, slot, item_id)
+	var practice: String = player.practice_weapon if slot == "main" else player.practice_offhand
+	if player.equipped[slot] != item_id or practice != item_id:
+		var result := _fit_issue(player_id, slot, item_id)
 		if not result.ok: return result
 		player.practice_weapon = player.equipped.main
-		player.practice_offhand = player.equipped.off
-		for displaced in result.displaced:
-			worn_copies.erase(_copy_key(player_id, displaced))
-		worn_copies[_copy_key(player_id, slot)] = {"item":item_id, "ordinal":PackScript.ARMORY_ISSUE}
+		player.practice_offhand = player.equipped.off if Weapons.armory_fits_slot(player.equipped.off, "off") else ""
 		armed.emit([player_id])
 		changed.emit()
 	return {"ok":true, "item_id":item_id, "message":"Practice gear selected."}
+
+## F9 loans change the live kit, not the chosen practice kit or the player's
+## unlocks. The director supplies one piece or a complete, validated armor set.
+func fit_admin_gear(player_id: int, pieces: Dictionary) -> Dictionary:
+	if lent:
+		return _refuse(LENT_MESSAGE)
+	for slot: String in pieces:
+		var result := _fit_issue(player_id, slot, pieces[slot])
+		if not result.ok: return result
+	armed.emit([player_id])
+	changed.emit()
+	return {"ok":true}
+
+func _fit_issue(player_id: int, slot: String, item_id: String) -> Dictionary:
+	# An identical owned piece must keep its serial, even under a run overlay.
+	if roster.find(player_id).equipped[slot] == item_id:
+		return {"ok":true}
+	var result := roster.equip(player_id, slot, item_id)
+	if result.ok:
+		for displaced in result.displaced:
+			_return_piece(player_id, displaced, result.displaced[displaced])
+		worn_copies[_copy_key(player_id, slot)] = {"item":item_id, "ordinal":PackScript.ARMORY_ISSUE}
+	return result
 
 func unequip_player(player_id: int, slot: String) -> String:
 	if lent:
@@ -234,8 +258,8 @@ func _remove_worn(player_id: int, slot: String, drop: bool) -> String:
 	var town := is_in_town(player_id)
 	if town:
 		var player := roster.find(player_id)
-		player.practice_weapon = player.equipped.main
-		player.practice_offhand = player.equipped.off
+		if removed.has("main"): player.practice_weapon = ""
+		if removed.has("off"): player.practice_offhand = ""
 	for hand: String in removed:
 		if town or (drop and hand == slot):
 			worn_copies.erase(_copy_key(player_id, hand))
@@ -296,7 +320,8 @@ func choose_starter(player_id: int, weapon_id: String, ability_id: String) -> Di
 		return _refuse("Choose a starter on your living character in town.")
 	var gear := roster.equipped_of(player_id)
 	var item: Dictionary = State.ITEMS.get(weapon_id, {})
-	if weapon_id != gear.main or not AbilityRules.is_valid_item_starter(item, ability_id):
+	var dual: bool = State.ITEMS.get(gear.off, {}).get("category") == "1h"
+	if weapon_id != gear.main or not AbilityRules.is_valid_item_starter(item, ability_id, dual):
 		return _refuse("That starter does not belong to the held weapon.")
 	var picks: Dictionary = roster.find(player_id).starter_picks
 	var normal: String = AbilityRules.STARTER_BY_FAMILY[AbilityRules.starter_family_for_item(item)]
@@ -358,7 +383,7 @@ func to_dict(for_disk: bool = false) -> Dictionary:
 	var trail := checkpoint_area() == "trail"
 	for player in saved.players:
 		var id := int(player.player_id)
-		if player.gear_area == "town":
+		if player.gear_area == "town" and not for_disk:
 			continue
 		if not for_disk or (trail and player.gear_area == "trail"):
 			player["pack"] = pack_of(id).to_dict()
@@ -427,10 +452,14 @@ func from_dict(data: Dictionary, live: bool = false, force_town: bool = false) -
 	for entry in records:
 		var id := int(entry.get("id" if legacy else "player_id", 0))
 		if seen.erase(id):
-			if is_in_town(id):
-				_restore_town_kit(id)
-			else:
+			if not is_in_town(id):
 				_restore_gear(id, entry, claims, legacy)
+			elif live and not force_town:
+				# Mirror the actual issued outfit, including the host's F9 choices.
+				pack_of(id).discard_for_town()
+				_claim_town_kit(roster.find(id), worn_copies)
+			else:
+				_restore_town_kit(id)
 	if lent:
 		for id in _packs:
 			pack_of(id).read_only = true

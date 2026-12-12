@@ -15,6 +15,7 @@ const SHIELD := "shield_kite"
 const SHIELD_STAND := "armory_item:" + SHIELD
 const BLADE := "sword_arming"
 const BLADE_STAND := "armory_item:" + BLADE
+const DUAL_PICK := "armory_starter:" + BLADE + ":three_strike"
 
 func _guest_ready() -> void:
 	_submit({"kind": "gear", "tag": "gear", "player_id": _own_player()})
@@ -159,6 +160,10 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 	if not await _probe_guest(peer, "armory_blade_both"): return
 	check(guest.rig.held_main_id == BLADE and guest.rig.held_off_id == BLADE and meta.keys == 0 and not warband.pack_of(player_id).owns(BLADE),
 		"a guest can practice with two identical blades without spending keys or minting another copy")
+	_stage(guest, hall.service_point(DUAL_PICK))
+	if not await _probe_guest(peer, "armory_dual_pick"): return
+	check(Skills.primary_starter(guest.rig) == "three_strike" and Skills.primary_starter(host.rig) == "moth_stitch",
+		"a guest can take the dual lesson while the host keeps a single-weapon discipline")
 	var cost: int = State.ITEMS.bandage_linen.price
 	warband.award_gold(cost)
 	var balance: int = warband.gold()
@@ -253,17 +258,18 @@ func _on_probe(tag: String) -> void:
 		"armory_wrong_pick":
 			# Standing at the weapon exhibit, not its separate starter station.
 			ok = await _refused_request(false, false, PICK)
-		"armory_free_pick":
-			ok = await _wait_until(func(): return hall.can_use(actor, FREE_PICK), 3.0)
+		"armory_free_pick", "armory_dual_pick":
+			var pick := DUAL_PICK if tag == "armory_dual_pick" else FREE_PICK
+			ok = await _wait_until(func(): return hall.can_use(actor, pick), 3.0)
 			if ok:
 				world._try_interact()
-				ok = wire.pending.get("service") == FREE_PICK
+				ok = wire.pending.get("service") == pick
 				if ok:
 					# Don't answer an offer: free kit must settle on the press alone.
 					wire.pending.offered = true
 					ok = await _wait_until(func(): return wire.pending.is_empty(), 3.0)
-			ok = ok and warband.roster.starter_picks_of(_own_player()).get("bow_long") == "heron_flight" \
-				and Skills.primary_starter(actor.rig) == "heron_flight"
+			ok = ok and warband.roster.starter_picks_of(_own_player()).get(pick.get_slice(":", 1)) == pick.get_slice(":", 2) \
+				and Skills.primary_starter(actor.rig) == pick.get_slice(":", 2)
 		"armory_choose_pick":
 			ok = await _wait_until(func(): return warband.roster.equipped_of(_own_player()).main == KIT \
 				and hall.can_use(actor, PICK) and hall.prompt_line(actor).contains(Skills.by_id("belfry_bolt").name), 3.0)

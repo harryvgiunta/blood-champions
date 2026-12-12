@@ -1,4 +1,4 @@
-"""Rebuild the inventory art, or just the basalt field with --field-only."""
+"""Rebuild equipment portraits and basalt. Use icon_forge.py for upgrades and abilities."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -50,7 +50,7 @@ def finish_basalt(work, output):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--field-only', action='store_true', help='leave the icon atlases untouched')
+    parser.add_argument('--field-only', action='store_true', help='leave equipment portraits untouched')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     out = root / 'assets/ui/inventory'
