@@ -138,33 +138,33 @@
     "upper_arm_r": 0.8196
   },
   "bind_bounds_min": [
-    -0.4884,
+    -0.3528,
     -0.0229,
-    -0.3067
+    -0.2546
   ],
   "bind_bounds_max": [
-    0.4627,
-    2.4125,
-    0.203
+    0.3829,
+    2.0922,
+    0.1849
   ],
-  "runtime_height": 2.4752,
+  "runtime_height": 2.1466,
   "source_height": 2.4752,
   "face_bind_gltf_metres": {
     "bone": "Head",
     "bounds_min": [
-      -0.0906,
-      1.6529,
-      -0.0217
+      -0.0871,
+      1.6588,
+      -0.0833
     ],
     "bounds_max": [
-      0.0906,
-      1.8323,
-      0.1251
+      0.0896,
+      1.83,
+      0.1317
     ],
-    "triangles": 316
+    "triangles": 1766
   },
-  "mesh_triangles": 45064,
-  "mesh_vertices": 31106,
+  "mesh_triangles": 67128,
+  "mesh_vertices": 44166,
   "max_influences": 4,
   "materials": [
     "Forest_Leather",
@@ -178,13 +178,15 @@
   "face_material": {
     "surface": "Forest_Void",
     "albedo": "watcher_masks_albedo.png",
-    "normal": "watcher_masks_normal.png"
+    "normal": "watcher_masks_normal.png",
+    "orm": "watcher_masks_orm.png"
   },
+  "vertex_colors": "COLOR_0: linear costume patina and local occlusion",
   "embedded_images": 0,
-  "source": "Original procedural forest costume refitted by tools/prepare_watcher_skins.py; Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
+  "source": "Original forest costume refitted and weathered by tools/prepare_watcher_skins.py, drape and crown by tools/watcher_tailoring.py; Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
   "source_sha256": {
     "ironwood_ossuary_stalker.glb": "f5a4ea5e2d5688b53d36b20f773bbfc6a321afe4842f1e73429f38cb2b924f36",
-    "ironwood_ranger.glb": "b553fcdc0b3071ea770bdcbb846ae3261ecac88d0bfb27747644ff1ed2e51912"
+    "ironwood_ranger.glb": "fcc8117acc863261b74d38be86cf3fa1198180ff41242220247fedfb9bb4a77a"
   },
   "reproducer": "python tools/build_watcher_skins.py ossuary_stalker"
 }

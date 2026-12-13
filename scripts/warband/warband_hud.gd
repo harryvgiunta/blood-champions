@@ -37,6 +37,9 @@ const METER_BACK := Color("14181a")
 const METER_EDGE := Color("46443f")
 const SOUL_WIDTH := 330.0
 const MAX_EMBLEMS := 8
+const DEFENSE_SECONDS := 0.75
+const BLOCK_INK := Color("a9f6e5")
+const PARRY_INK := Color("ffda84")
 ## Nothing in the warband is clicked while the pointer is captured, so the
 ## reticle is the only thing that says where the soul is aiming. It is drawn by
 ## `Reticle` below, which carries its own measurements.
@@ -85,6 +88,8 @@ var _purse_label: Label
 var _prompt_label: Label
 var _status_label: Label
 var _status_seconds := 0.0
+var _defense_label: Label
+var _defense_left := 0.0
 ## A pad can inspect the world hand without an OS mouse capture.
 var draft_aiming := false
 var _reticle: Reticle
@@ -111,6 +116,11 @@ func _on_warband_changed() -> void:
 	_refresh_portrait()
 
 func set_body(body, player_name: String = "", player_id: int = -1) -> void:
+	if _body != body:
+		if is_instance_valid(_body): _body.defense_confirmed.disconnect(_show_defense)
+		if is_instance_valid(body): body.defense_confirmed.connect(_show_defense)
+		_defense_left = 0.0
+		if _defense_label != null: _defense_label.hide()
 	_body = body
 	var source = body.get("rig") if is_instance_valid(body) and DisplayServer.get_name() != "headless" else null
 	if source != _portrait_source:
@@ -172,11 +182,31 @@ func set_status(text: String, seconds: float = 2.5) -> void:
 	_status_seconds = maxf(0.0, seconds)
 	_status_label.modulate.a = 1.0
 
+## The latest defense replaces the previous one without covering the prompt
+## or overwriting the guard-break banner on a last-stamina block.
+func _show_defense(parried: bool) -> void:
+	_defense_left = DEFENSE_SECONDS
+	_defense_label.text = "Parry!" if parried else "Blocked!"
+	_defense_label.add_theme_color_override("font_color", PARRY_INK if parried else BLOCK_INK)
+	_defense_label.show()
+	_update_defense(0.0)
+
+func _update_defense(delta: float) -> void:
+	_defense_left = maxf(0.0, _defense_left - delta)
+	if _defense_left == 0.0 or not is_instance_valid(_body) or not _body.alive or _body.downed:
+		_defense_left = 0.0
+		_defense_label.hide()
+		return
+	_defense_label.scale = Vector2.ONE * (1.0 + 0.16 * smoothstep(DEFENSE_SECONDS - 0.12, DEFENSE_SECONDS, _defense_left))
+	_defense_label.modulate.a = smoothstep(0.0, 0.30, _defense_left)
+
 func _process(delta: float) -> void:
 	Perf.begin("hud")
 	# One optical centre for the possessed eye, the live draft and capture tools.
 	if _reticle != null:
 		_reticle.visible = (draft_aiming or PointerGate.aiming()) and is_instance_valid(_body)
+	if _defense_left > 0.0:
+		_update_defense(delta)
 	if _status_seconds > 0.0:
 		_status_seconds -= delta
 		if _status_seconds < 0.38:
@@ -201,6 +231,15 @@ func _build() -> void:
 	_reticle.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_control.add_child(_reticle)
+
+	_defense_label = _notice(root_control, "DefenseNotice", 30, BLOCK_INK)
+	_defense_label.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	_defense_label.set_anchors_preset(Control.PRESET_CENTER)
+	_defense_label.offset_left = -90
+	_defense_label.offset_right = 90
+	_defense_label.offset_top = -80
+	_defense_label.offset_bottom = -32
+	_defense_label.pivot_offset = Vector2(90, 24)
 
 	_build_soul_plate(root_control)
 	_purse_label = _notice(root_control, "Purse", 18, BRASS)

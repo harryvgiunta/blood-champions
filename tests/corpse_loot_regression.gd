@@ -1,7 +1,7 @@
 extends SceneTree
 ## Corpse looting regression for Ghost of the Warband: a fallen enemy as a
 ## container instead of a pile on the floor, the single booking path into the
-## collector's personal pack, a second player's claim, a freed body that reports
+## collector's kit, a second player's claim, a freed body that reports
 ## empty instead of crashing, and the corpse screen itself - open, list, take,
 ## strip, and refuse a piece that is already gone.
 
@@ -107,7 +107,7 @@ func _body(kit: Array[String], at: Vector3, tag: String) -> DummyCorpse:
 	return body
 
 func _host_count(item_id: String) -> int:
-	return int(_warband.pack_of(_host_id).count(item_id))
+	return int(_warband.pack_of(_host_id).count(item_id)) + _warband.roster.equipped_of(_host_id).values().count(item_id)
 
 func _ids(items: Array) -> String:
 	return str(items)
@@ -153,9 +153,8 @@ func check_single_take() -> void:
 	var taken := _loot.take_from_corpse(_single_corpse, BLADE, 1)
 	check(bool(taken.get("ok", false)), "a piece can be taken off a body")
 	check(str(taken.get("item_id", "")) == BLADE, "the take names the piece")
-	check(str(taken.get("message", "")).contains("pack"),
-		"the take says where the piece went, got %s" % str(taken.get("message", "")))
-	check(_host_count(BLADE) == 1, "the piece enters the host pack")
+	check(taken.message.contains("Equipped") and _warband.roster.equipped_of(_host_id).main == BLADE
+		and _host_count(BLADE) == 1, "the single take equips the host and reports it")
 	check(int(taken.get("remaining", -1)) == 1, "the take counts what is left")
 	check(_loot.corpse_items(_single_corpse).size() == 1
 		and _loot.corpse_items(_single_corpse)[0] == RAG,
@@ -180,7 +179,7 @@ func check_claim() -> void:
 	check((claimed.get("ids", []) as Array).has(RAG), "the claim names the piece")
 	check(int(claimed.get("value", -1)) == Pack.value_of(RAG),
 		"the claim values the piece by its catalog price")
-	check(_warband.pack_of(_guest_id).count(RAG) == 1 and _host_count(RAG) == 0, "the guest alone holds the rag")
+	check(_warband.roster.equipped_of(_guest_id).chest == RAG and _host_count(RAG) == 0, "the guest alone wears the rag")
 	check(_loot.corpse_items(_single_corpse).is_empty(), "an empty corpse reports empty")
 	check(not _loot.corpse_ids().has(_single_corpse), "a stripped body drops out of the loot list")
 	check(_loot.corpse_at(_single_body.global_position, 5.0) == 0,
@@ -189,7 +188,8 @@ func check_claim() -> void:
 	var again := _loot.take_all_from_corpse(_single_corpse, 1)
 	check(not bool(again.get("ok", true)), "a second claim reports empty")
 	check(int(again.get("count", -1)) == 0, "a second claim takes nothing")
-	check(_warband.pack_of(_guest_id).count(RAG) == 1 and _host_count(RAG) == 0, "a second claim cannot duplicate a piece")
+	check(not _warband.pack_of(_guest_id).owns(RAG) and _warband.roster.equipped_of(_guest_id).chest == RAG
+		and _host_count(RAG) == 0, "a second claim cannot duplicate a piece")
 	check(not _loot.has_corpse(_single_corpse), "a stripped body is no longer offered")
 
 	var late := _loot.take_from_corpse(_single_corpse, RAG, 117)
@@ -204,7 +204,8 @@ func check_claim() -> void:
 	check(club_corpse != _single_corpse, "every body gets its own stable id")
 	var claimed_club := _loot.take_all_from_corpse(club_corpse, 1)
 	check(int(claimed_club.get("count", -1)) == 1, "take all collects only the chosen corpse's kit")
-	check(_host_count(CLUB) == 1, "the club reaches the host once")
+	check(_warband.roster.equipped_of(_host_id).main == CLUB and _loot.pickups().size() == 1
+		and _loot.pickups()[0].item_id == BLADE, "taking a replacement leaves the old blade on the ground")
 	check(int(_loot.take_all_from_corpse(club_corpse, 117).get("count", -1)) == 0,
 		"the same id cannot claim twice")
 	check(_host_count(CLUB) == 1, "the club is still one copy")
@@ -276,7 +277,8 @@ func check_panel() -> void:
 
 	var taken: Dictionary = panel.take_piece(PANEL_BOW)
 	check(bool(taken.get("ok", false)), "the last piece can be taken on demand")
-	check(_host_count(PANEL_BOW) == 1, "the last piece is in the host pack")
+	check(_host_count(PANEL_BOW) == 1 and _warband.roster.equipped_of(_host_id).main == PANEL_BOW,
+		"the last piece is worn by the host")
 	check(panel.corpse_rows.is_empty(), "a stripped body lists nothing")
 
 	var stale: Dictionary = panel.take_piece(PANEL_BOW)
@@ -298,7 +300,7 @@ func check_panel() -> void:
 	panel.open(_host_id)
 	check(panel.is_open() and not panel.showing_corpse(),
 		"the same screen opens the warband's gear")
-	check(panel.selected_player == _host_id and panel.slot_rows["main"]["item_id"] == "bow_long",
+	check(panel.selected_player == _host_id and panel.slot_rows["main"]["item_id"] == PANEL_BOW,
 		"the host's own bow replaces the corpse's emptied main-hand row")
 	panel.close()
 

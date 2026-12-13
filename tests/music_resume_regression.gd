@@ -70,8 +70,14 @@ func run() -> void:
 	_expect_position(0.0, "first chill playback starts at the beginning")
 	await _seek(20.0)
 	var main_position := _live().get_playback_position()
-	var combat: String = audio.play_combat_music(1, 0.05)
-	_finish_fade()
+	var main_bed := _live()
+	var combat: String = audio.play_combat_music(1)
+	audio._fade.custom_step(2.5)
+	check(main_bed.playing and absf(main_bed.volume_linear - 0.707) < 0.01
+		and absf(_live().volume_linear - 0.707) < 0.01, "music dipped or cut at the crossfade midpoint")
+	audio._fade.custom_step(2.51)
+	check(not main_bed.playing and is_equal_approx(_live().volume_linear, 1.0),
+		"the five-second crossfade did not finish at full volume")
 	await _tick()
 	_expect_position(0.0, "first combat playback starts at the beginning")
 	await _seek(40.0)
@@ -110,7 +116,7 @@ func run() -> void:
 
 	# Return before fade-out finishes: the same performance keeps advancing.
 	await _seek(45.0)
-	var main_bed := _live()
+	main_bed = _live()
 	audio.play_music(combat)
 	await _tick()
 	main_position = main_bed.get_playback_position()
@@ -120,14 +126,18 @@ func run() -> void:
 	check(_live().get_playback_position() >= main_position, "rapid return rewound the fade-out")
 	_finish_fade()
 
-	# A third cue reuses a bed before its retirement callback can run.
+	# A third cue must fade both audible songs rather than cut either one.
 	await _seek(55.0)
 	main_bed = _live()
 	audio.play_music(combat)
-	await _tick()
+	var combat_bed := _live()
+	audio._fade.custom_step(2.5)
 	main_position = main_bed.get_playback_position()
 	audio.play_music(audio.BOSS_TRACK)
+	check(main_bed.playing and combat_bed.playing and main_bed.volume_linear > 0.6
+		and combat_bed.volume_linear > 0.6, "third cue cut off an audible track")
 	_finish_fade()
+	check(not main_bed.playing and not combat_bed.playing, "third cue left a faded song playing")
 	audio.play_music(chill, 0.05)
 	_finish_fade()
 	await _tick()
@@ -140,7 +150,8 @@ func run() -> void:
 	await _tick()
 	main_position = main_bed.get_playback_position()
 	_finish_fade()
-	check(not audio._beds[0].playing and not audio._beds[1].playing, "stop left a music bed playing")
+	for bed in audio._beds:
+		check(not bed.playing, "stop left a music bed playing")
 	await _tick()
 	audio.play_music(chill, 0.05)
 	_finish_fade()

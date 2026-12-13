@@ -156,9 +156,11 @@ func sample() -> Dictionary:
 	if visual != null and visual.has_method("get_clip_name"): result["sampler"] = visual.get_clip_name()
 	if rig != null and rig.is_melee():
 		result["sampled_swing"] = rig.melee_variant("right")
-		# A staff or spear is a two-hand stroke on its own shaft. The clip
-		# used by the timer is not a witness to the visible weapon's path.
-		if rig.weapon == "sword" and (rig.staff_active or rig.sword_index == 6):
+		# A planted diagonal keeps the feet of its guard/idle and solves the
+		# sweep above them. Like a staff or spear, its evidence is the held
+		# piece's travel and rotation, not the timer's overhead clip name.
+		var planted: bool = rig.is_diagonal_swing("right") and rig._swing_stance_valid
+		if planted or (rig.weapon == "sword" and (rig.staff_active or rig.sword_index == 6)):
 			result["shaft_stroke"] = true
 		else:
 			result["expected_hand_clip"] = str(rig._melee_clip().name)

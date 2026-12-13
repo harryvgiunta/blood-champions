@@ -1,7 +1,8 @@
 class_name WarbandLoot
 extends Node
 ## Authoritative physical drops and corpse containers. A deliberate take credits
-## only the living character mapped to the collecting peer. Nothing equips here.
+## only the living character mapped to the collecting peer. Wearable loot swaps
+## with the worn copy at the take point; supplies go to the personal pack.
 signal booked(item_id: String, collector_peer: int, display_name: String)
 ## A body became a container. The host's session copies this record to every
 ## guest the moment it exists, wherever the kill was booked (a camp, the trail,
@@ -32,7 +33,7 @@ var _spawned: Array[WarbandPickup] = []
 var _gathered: Array[String] = []
 ## Registered bodies, keyed by corpse id: `{id, enemy, items}`. The record is not
 ## an inventory of its own - `items` is what the enemy answered to `gear_items()`
-## when it fell, and a piece leaves it only through `_book_piece()`. An empty
+## when it fell, and a piece leaves it only through a take. An empty
 ## `items` list means the body is stripped; a freed enemy takes the record with
 ## it, so a stale position is never reported.
 var _corpses: Dictionary = {}
@@ -81,33 +82,54 @@ func quick_loot(pickup: WarbandPickup, collector_peer: int) -> Dictionary:
 		return _refused("That drop has already been taken.", pickup.item_id)
 	if pickup.item_id.is_empty():
 		return _refused("That drop holds nothing.", "")
-	if not _on_field(pickup.global_position): return _refused("Gear cannot enter town.", pickup.item_id)
-	var pack = _pack(collector_peer)
-	if pack == null:
-		return _refused("No eligible collector.", pickup.item_id)
 	var item_id := pickup.item_id
 	var at := pickup.global_position
 	pickup.claiming = true # A synchronous change listener cannot claim it again.
-	if pickup.run_payload.is_empty():
-		pickup.collect()
-		_book_piece(pack, item_id, collector_peer)
-		_notify_warband()
-	else:
-		var accepted: Dictionary = collect_run_drop.call(collector_peer, pickup.run_payload)
-		if not accepted.ok:
-			pickup.claiming = false
-			return accepted
-		pickup.collect()
-		booked.emit(item_id, collector_peer, pickup.label_text())
+	var result := receive_item(collector_peer, item_id, at, pickup.run_payload)
+	if not result.ok:
+		pickup.claiming = false
+		return result
+	pickup.collect()
+	if pickup.run_payload.is_empty(): _gathered.append(item_id)
+	booked.emit(item_id, collector_peer, pickup.label_text())
 	SfxScript.pickup(at)
-	return {"ok": true, "item_id": item_id, "summary_id":item_id if pickup.run_payload.is_empty() else pickup.label_text(),
-		"message":"%s collected." % pickup.label_text()}
+	result.summary_id = item_id if pickup.run_payload.is_empty() else pickup.label_text()
+	return result
 
-func _pack(peer_id: int):
+## Only authoritative sources supply the item and any rolled armor payload.
+## Never mint a pack spare on the way to a worn slot, or consume one instead.
+func receive_item(peer: int, item_id: String, at: Vector3, payload: Dictionary = {}) -> Dictionary:
+	if not _on_field(at): return _refused("Gear cannot enter town.", item_id)
+	var owner := _owner(peer)
+	if owner <= 0: return _refused("No eligible collector.", item_id)
+	return _receive(owner, peer, item_id, at, payload)
+
+func _receive(owner: int, peer: int, item_id: String, at: Vector3, payload: Dictionary = {}) -> Dictionary:
+	var expedition: bool = _warband.roster.find(owner).gear_area == "expedition"
+	var result: Dictionary
+	if expedition and collect_run_drop.is_valid():
+		result = collect_run_drop.call(peer, item_id, payload)
+	elif payload.is_empty():
+		result = _warband.pickup_gear(owner, item_id)
+	else:
+		return _refused("That item belongs to a run.", item_id)
+	result.item_id = item_id
+	if not result.ok: return result
+	if result.has("displaced"):
+		for slot in result.displaced:
+			var drop := spawn(result.displaced[slot], at)
+			drop.floor_bound = expedition
+	if result.has("armor_drop"):
+		var piece: Dictionary = result.armor_drop
+		var drop := spawn(piece.item_id, at, piece.name, "run_armor", {"kind":"run_armor", "piece":piece})
+		drop.floor_bound = true
+	return result
+
+func _owner(peer_id: int) -> int:
 	if not is_instance_valid(_warband) or _warband.lent or not collector_owner.is_valid():
-		return null
+		return -1
 	var id := int(collector_owner.call(peer_id))
-	return _warband.pack_of(id) if id > 0 and not _warband.is_in_town(id) else null
+	return id if id > 0 and not _warband.is_in_town(id) and _warband.roster.is_alive(id) else -1
 
 func _on_field(at: Vector3) -> bool:
 	return not field_point.is_valid() or bool(field_point.call(at))
@@ -304,7 +326,7 @@ func corpse_label(corpse_id: int) -> String:
 			return named
 	return str(enemy.name)
 
-## Take one physical copy from the corpse into the collector's pack.
+## Reserve one physical copy before equipment changes notify observers.
 func take_from_corpse(corpse_id: int, item_id: String, collector_peer: int) -> Dictionary:
 	var record := _corpse_record(corpse_id)
 	if record.is_empty():
@@ -315,37 +337,40 @@ func take_from_corpse(corpse_id: int, item_id: String, collector_peer: int) -> D
 	var index := items.find(item_id)
 	if index < 0:
 		return _refused("%s is not on that body." % WarbandPickup.item_name(item_id), item_id)
-	var pack = _pack(collector_peer)
-	if pack == null or not _on_field(corpse_position(corpse_id)):
+	var owner := _owner(collector_peer)
+	var at := corpse_position(corpse_id)
+	if owner <= 0 or not _on_field(at):
 		return _refused("No eligible collector.", item_id)
 	items.remove_at(index)
-	record["items"] = items
-	_book_piece(pack, item_id, collector_peer)
+	var result := _book_piece(owner, item_id, collector_peer, at)
+	if not result.ok:
+		items.insert(index, item_id)
+		return result
 	corpse_changed.emit(corpse_id, items.duplicate())
-	_notify_warband()
-	return {"ok": true, "item_id": item_id, "remaining": items.size(),
-		"message": "%s added to your pack." % WarbandPickup.item_name(item_id)}
+	result.remaining = items.size()
+	return result
 
 ## A whole corpse is reserved before any pickup notifications fire.
 func take_all_from_corpse(corpse_id: int, collector_peer: int) -> Dictionary:
 	var ids: Array[String] = []
 	var value := 0
-	var pack = _pack(collector_peer)
-	if pack == null or not _on_field(corpse_position(corpse_id)):
+	var owner := _owner(collector_peer)
+	var at := corpse_position(corpse_id)
+	if owner <= 0 or not _on_field(at):
 		return {"ok": false, "ids": ids, "count": 0, "value": 0}
 	var record := _corpse_record(corpse_id)
 	if not record.is_empty():
 		var items: Array[String] = record["items"]
 		# Detach the whole batch before any booking emits a signal.
-		var empty: Array[String] = []
-		record["items"] = empty
+		var remaining: Array[String] = []
+		record["items"] = remaining
 		for item_id in items:
-			_book_piece(pack, item_id, collector_peer)
+			if not _book_piece(owner, item_id, collector_peer, at).ok:
+				remaining.append(item_id)
+				continue
 			ids.append(item_id)
 			value += PackScript.value_of(item_id)
-	if not ids.is_empty():
-		corpse_changed.emit(corpse_id, [])
-		_notify_warband()
+		if not ids.is_empty(): corpse_changed.emit(corpse_id, remaining.duplicate())
 	return {"ok": not ids.is_empty(), "ids": ids, "count": ids.size(), "value": value}
 
 
@@ -362,12 +387,12 @@ func describe() -> String:
 
 # --- internals -------------------------------------------------------------
 
-# --- the one booking path --------------------------------------------------
-
-func _book_piece(pack, item_id: String, collector_peer: int) -> void:
-	pack.add(item_id)
-	_gathered.append(item_id)
-	booked.emit(item_id, collector_peer, WarbandPickup.item_name(item_id))
+func _book_piece(owner: int, item_id: String, collector_peer: int, at: Vector3) -> Dictionary:
+	var result := _receive(owner, collector_peer, item_id, at)
+	if result.ok:
+		_gathered.append(item_id)
+		booked.emit(item_id, collector_peer, WarbandPickup.item_name(item_id))
+	return result
 
 # --- corpse bookkeeping ----------------------------------------------------
 
@@ -430,10 +455,6 @@ func _pickup_host() -> Node:
 		if scene != null:
 			return scene
 	return null
-
-func _notify_warband() -> void:
-	if _warband != null and is_instance_valid(_warband) and _warband.has_signal("changed"):
-		_warband.changed.emit()
 
 func _refused(message: String, item_id: String) -> Dictionary:
 	return {"ok": false, "message": message, "item_id": item_id}

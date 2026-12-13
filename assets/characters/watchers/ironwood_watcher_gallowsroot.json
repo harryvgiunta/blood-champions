@@ -134,33 +134,33 @@
     "upper_arm_r": 0.8309
   },
   "bind_bounds_min": [
-    -0.5208,
+    -0.4028,
     -0.01,
-    -0.3739
+    -0.2968
   ],
   "bind_bounds_max": [
-    0.6254,
-    2.5301,
-    0.3504
+    0.4248,
+    2.1431,
+    0.2941
   ],
-  "runtime_height": 2.8954,
+  "runtime_height": 2.4525,
   "source_height": 2.8954,
   "face_bind_gltf_metres": {
     "bone": "Head",
     "bounds_min": [
-      -0.1057,
-      1.6125,
-      -0.053
+      -0.0956,
+      1.6072,
+      -0.0833
     ],
     "bounds_max": [
-      0.1057,
-      1.8134,
-      0.1407
+      0.0979,
+      1.7864,
+      0.141
     ],
-    "triangles": 244
+    "triangles": 1766
   },
-  "mesh_triangles": 39378,
-  "mesh_vertices": 27367,
+  "mesh_triangles": 56756,
+  "mesh_vertices": 37707,
   "max_influences": 4,
   "materials": [
     "Forest_Leather",
@@ -176,13 +176,15 @@
   "face_material": {
     "surface": "Forest_Void",
     "albedo": "watcher_masks_albedo.png",
-    "normal": "watcher_masks_normal.png"
+    "normal": "watcher_masks_normal.png",
+    "orm": "watcher_masks_orm.png"
   },
+  "vertex_colors": "COLOR_0: linear costume patina and local occlusion",
   "embedded_images": 0,
-  "source": "Original procedural forest costume refitted by tools/prepare_watcher_skins.py; Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
+  "source": "Original forest costume refitted and weathered by tools/prepare_watcher_skins.py, drape and crown by tools/watcher_tailoring.py; Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
   "source_sha256": {
     "ironwood_gallowsroot.glb": "4a5e09949357204668029ab23adc69a43c4b4bfc3ba5fae81255a4633c5ca1e2",
-    "ironwood_ranger.glb": "b553fcdc0b3071ea770bdcbb846ae3261ecac88d0bfb27747644ff1ed2e51912"
+    "ironwood_ranger.glb": "fcc8117acc863261b74d38be86cf3fa1198180ff41242220247fedfb9bb4a77a"
   },
   "reproducer": "python tools/build_watcher_skins.py gallowsroot"
 }

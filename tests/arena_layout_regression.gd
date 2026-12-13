@@ -303,6 +303,74 @@ func _sweep_boundary(stage: RogueliteStage, tag: String) -> void:
 	actor.free()
 
 
+## The Ring's inner wall used to pinch a capsule between the ledge and the
+## floor. A ray still hits that wall; the failure was sliding *along* it.
+func _stone_passage(stage: RogueliteStage, tag: String) -> void:
+	var layout := stage.arena_layout
+	var actor := CharacterBody3D.new()
+	actor.collision_layer = 0
+	actor.collision_mask = 1
+	actor.floor_snap_length = 0.5
+	var holder := CollisionShape3D.new()
+	actor.add_child(holder)
+	stage.add_child(actor)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.collision_mask = 1
+	var space := stage.get_world_3d().direct_space_state
+	var stones := layout.model.find_children("Cover*", "MeshInstance3D", true, false)
+	for stone: MeshInstance3D in stones:
+		# The Bowl's high monoliths straddle the edge of a slope. The
+		# downhill heel must reach the visible meadow, not hang above it.
+		var bottom := stone.get_aabb().position.y
+		var gap := -INF
+		for vertex: Vector3 in stone.mesh.get_faces():
+			if vertex.y > bottom + 0.001: continue
+			var local := layout.to_local(stone.to_global(vertex))
+			var floor_y := layout.sample_height(Vector2(local.x, local.z))
+			if is_finite(floor_y): gap = maxf(gap, local.y - floor_y)
+		check(gap < 0.0, tag + ": daylight under " + str(stone.name))
+	for size: Vector2 in [Vector2(0.30, 1.80), Vector2(0.50, 2.20), Vector2(0.40, 0.95)]:
+		var capsule := CapsuleShape3D.new()
+		capsule.radius = size.x
+		capsule.height = size.y
+		holder.shape = capsule
+		holder.position.y = size.y * 0.5
+		query.shape = capsule
+		for stone: MeshInstance3D in stones:
+			var centre := stone.to_global(stone.get_aabb().get_center())
+			var floor_y := layout.sample_height(Vector2(centre.x, centre.z))
+			centre.y = layout.global_position.y + (floor_y if is_finite(floor_y) else 0.0) + 0.10 + size.y * 0.5
+			query.transform.origin = centre
+			var filled := false
+			for hit in space.intersect_shape(query):
+				if hit.collider.name == str(stone.name) + "Collision": filled = true
+			check(filled, "%s: %s admits a %s capsule inside the stone" % [tag, stone.name, size])
+			if str(stone.name).begins_with("CoverOuterMonolith"):
+				# A visible lane on the bank side must have room to walk out.
+				var local := layout.to_local(centre)
+				var outward := local.slide(Vector3.UP).normalized()
+				var lane := local.slide(Vector3.UP) + outward * (stone.get_aabb().size.x * 0.5 + size.x + 0.1)
+				actor.position = lane + Vector3.UP * (layout.sample_height(Vector2(lane.x, lane.z)) + 0.05)
+				check(not actor.test_move(actor.global_transform, outward * 0.75 + Vector3.UP * 0.12),
+					"%s: %s trapped between %s and the rim" % [tag, size, stone.name])
+		if layout.id != "ring": continue
+		var radius := float(layout.metadata.layout.central_impassable_apothem_m)
+		for side in 8:
+			var out := Vector3.RIGHT.rotated(Vector3.UP, side * TAU / 8.0)
+			var across := out.cross(Vector3.UP)
+			for direction: float in [-1.0, 1.0]:
+				actor.position = out * (radius + size.x + 0.6) - across * direction * 3.5 + Vector3.UP * 0.02
+				var hit := actor.move_and_collide(-out * 1.2)
+				check(hit != null and hit.get_normal().dot(out) > 0.95, tag + ": broken inner face on side " + str(side))
+				var start := actor.position
+				for step in 56:
+					actor.velocity = (across * direction - out * 0.16) * 7.2 + Vector3.DOWN * 0.45
+					actor.move_and_slide()
+				var travel := (actor.position - start).dot(across) * direction
+				check(travel > 6.0 and actor.is_on_floor(), "%s: %s stuck on spire face %d after %.2fm" % [tag, size, side, travel])
+	actor.free()
+
+
 ## Exercise the same physical face with a moving body and both factions' spells.
 func _blocked_contact(stage: RogueliteStage, hit: Dictionary, tag: String) -> void:
 	var outward: Vector3 = hit.normal
@@ -375,6 +443,31 @@ func _cover(stage: RogueliteStage, tag: String) -> void:
 		_blocked_contact(stage, hit, tag + "/" + str(mesh.name))
 		tested += 1
 	check(tested > 0, tag + ": no interior cover exercised")
+
+
+## Cast from the playable side of both wedges at every ramp corner. A
+## two-sided ray would still hit a reversed face that the player sees through.
+func _ramp_sides(stage: RogueliteStage, tag: String) -> void:
+	var layout := stage.arena_layout
+	var plan: Dictionary = layout.metadata.layout
+	var space := stage.get_world_3d().direct_space_state
+	for axis: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		var tier := 0 if axis.x != 0.0 else 1
+		var start := float(plan.tier_apothems_m[tier][1])
+		var low := float(plan.tier_heights_m[tier])
+		var high := float(plan.tier_heights_m[tier + 1])
+		for direction: float in [-1.0, 1.0]:
+			var side := axis.cross(Vector3.UP) * direction
+			var edge := axis + side * tan(PI / 8.0)
+			for t: float in [0.25, 0.75]:
+				var at := edge * (start + t * float(plan.ramp_run_m))
+				at.y = (lerpf(low, high, t) + (low if t < 0.5 else high)) * 0.5
+				var offset := side * (0.5 if t < 0.5 else -0.5)
+				var ray := PhysicsRayQueryParameters3D.create(layout.to_global(at + offset), layout.to_global(at - offset), 1)
+				ray.hit_back_faces = false
+				var hit := space.intersect_ray(ray)
+				check(not hit.is_empty() and hit.position.distance_to(layout.to_global(at)) < 0.01,
+					tag + ": open ramp side at " + str(at))
 
 
 func _tunnels(stage: RogueliteStage, tag: String) -> void:
@@ -467,7 +560,10 @@ func _run() -> void:
 						tag + ": enemy overlaps party")
 			_boundaries(stage, tag)
 			await _sweep_boundary(stage, tag)
-			if biome == "wilderness": _cover(stage, tag)
+			if layout.id == "terraces": _ramp_sides(stage, tag)
+			if biome == "wilderness":
+				_cover(stage, tag)
+				if layout.id in ["ring", "open_bowl"]: _stone_passage(stage, tag)
 			var region := layout.navigation as ArenaNavigation
 			check(region != null and region.navigation_mesh != null and region.navigation_mesh.get_polygon_count() > 0,
 				tag + ": missing baked navigation")

@@ -6,7 +6,7 @@ extends Node
 ## One gesture, no window and no channel. The press resolves what is under the
 ## crosshair and in the body's own reach through `target_at`, and `take_now` books
 ## it: a corpse gives its whole list, and a drop gives itself and every piece
-## piled beside it. Every physical piece goes to the collecting player's pack.
+## piled beside it. The targeted piece wins if two pieces need the same slot.
 ##
 ## Every piece goes through the vacuum's authoritative booking path.
 ##
@@ -129,6 +129,8 @@ func take_now(actor, target: Dictionary, peer_id: int = 0) -> Array[String]:
 		return ids
 	var anchor := Vector3.ZERO
 	var kind := str(target.get("kind", ""))
+	# Freeze the pile before even a corpse take can drop the old kit beside it.
+	var pile: Array = _loot.pickups().duplicate()
 	if kind == KIND_CORPSE:
 		var corpse_id := int(target.get("corpse_id", 0))
 		if not _loot.has_corpse(corpse_id):
@@ -146,9 +148,11 @@ func take_now(actor, target: Dictionary, peer_id: int = 0) -> Array[String]:
 		anchor = first.global_position
 		if actor.global_position.distance_to(anchor) > _reach:
 			return ids
+		pile.erase(first)
+		pile.append(first)
 	else:
 		return ids
-	for pickup in _loot.pickups().duplicate():
+	for pickup in pile:
 		if not is_instance_valid(pickup) or pickup.collected:
 			continue
 		if pickup.global_position.distance_to(anchor) > PILE_RADIUS or actor.global_position.distance_to(pickup.global_position) > _reach:

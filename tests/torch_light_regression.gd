@@ -108,9 +108,8 @@ func _check_world() -> void:
 	game.sync_field_access(body)
 	var pack = warband.pack_of(player_id)
 	var ground = game.spawn_pickup("torch_hand", body.global_position)
-	check(game.loot.quick_loot(ground, 1).ok and pack.count("torch_hand") == 1, "a field torch enters the pack")
-	var worn: Dictionary = warband.equip_player(player_id, "off", "torch_hand")
-	check(bool(worn.get("ok", false)), "the torch goes into the off hand (%s)" % str(worn.get("reason", "")))
+	check(game.loot.quick_loot(ground, 1).ok and not pack.owns("torch_hand")
+		and warband.roster.equipped_of(player_id).off == "torch_hand", "a field torch goes straight into the off hand")
 	await create_timer(0.5).timeout
 
 	var torch = body.get_node_or_null("HandTorch")
@@ -195,8 +194,8 @@ func _check_ground_focus(body) -> void:
 	var count: int = pack.count(sighted.item_id)
 	check(game._loot_click(click) and sighted.collected and not near_drop.collected,
 		"the highlighted shield, not the nearer bandage outside its pile, answers RMB")
-	check(pack.count(sighted.item_id) == count + 1 and game.prompt_text().is_empty(),
-		"a click books once without dressing and clears the detail immediately")
+	check(pack.count(sighted.item_id) == count and warband.roster.equipped_of(game.controller.player_for_peer(1)).off == sighted.item_id
+		and game.prompt_text().is_empty(), "a click equips the shield and clears the detail immediately")
 	var remains := FallenWarden.new()
 	remains.name = "Test Warden"
 	game.add_child(remains)

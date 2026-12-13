@@ -371,7 +371,7 @@ func _shoot(id: String, view: String) -> void:
 	if not actor.is_on_floor():
 		error = "No floor under caster"
 		return
-	if bow and not await _draw_shot(actor):
+	if bow and not actor.rig.is_crossbow() and not await _draw_shot(actor):
 		error = "Could not reach full draw before release"
 		return
 	at_press = Engine.get_physics_frames()

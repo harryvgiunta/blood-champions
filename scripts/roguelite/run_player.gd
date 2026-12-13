@@ -734,14 +734,14 @@ func pack_armor(piece: Dictionary) -> bool:
 	return true
 
 
-func equip_packed(uid: String) -> bool:
+func equip_packed(uid: String, keep_displaced: bool = true) -> bool:
 	var piece: Dictionary = packed_armor.get(uid, {})
 	if piece.is_empty():
 		return false
 	var slot := str(piece.slot)
 	var displaced := armor_piece(slot)
 	packed_armor.erase(uid)
-	if not displaced.is_empty():
+	if keep_displaced and not displaced.is_empty():
 		packed_armor[displaced.uid] = displaced
 	armor[slot] = piece
 	engine.set_worn(armor)

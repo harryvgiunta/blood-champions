@@ -72,6 +72,8 @@ func run() -> void:
 				"%s backstep spans the forward stride: %s" % [species, periods])
 			strides[species] = Vector2(periods.left, build)
 			await brake(prior)
+			await pursuit(false)
+			await pursuit(true)
 			if species == "hollow_warden":
 				await exchange()
 		body.free()
@@ -292,6 +294,52 @@ func brake(velocity: Vector3) -> void:
 	check(jump < 0.20 * build + SPEED * DT, "%s snapped %.3fm/tick" % [tag, jump])
 	check(drift < 0.065 * build, "%s continues stepping at rest (%.3fm)" % [tag, drift])
 
+# At chase speed a player-sized jog scaled to a tall warden used to take
+# several metres per step. Measure successive swings on the *drawn* limbs,
+# including a replica cutting diagonally with its shoulders still facing us.
+func pursuit(oblique: bool) -> void:
+	var origin := body.global_position
+	var tag := str(vis.species()) + ("_oblique" if oblique else "_chase")
+	var lane_axis := Vector3(-1, 0, -1).normalized() if oblique else Vector3.FORWARD
+	var velocity := body.global_basis * lane_axis * float(body.profile.run_speed)
+	var heading := velocity.normalized()
+	var spans: Array[float] = []
+	var loads := PackedInt32Array([0, 0])
+	var swings := PackedInt32Array()
+	var loaded := false
+	body.replica = oblique
+	for tick in 36:
+		step(velocity * minf(1.0, tick / 12.0))
+	jump = 0.0
+	for tick in 180:
+		var before := previous
+		var pair := step(velocity)
+		var lead := (pair[0] - pair[1]).dot(heading)
+		if lead < -0.10 * build:
+			loaded = true
+		elif loaded and lead > 0.10 * build:
+			swings.append(tick)
+			loaded = false
+		for side in 2:
+			var slip := flat(pair[side] - before[side]).length()
+			if pair[side].y < 0.045 * build and slip < 0.28 * velocity.length() * DT:
+				loads[side] += 1
+		if capture and tick >= 30 and tick < 62 and (tick - 30) % 4 == 0:
+			frame_body(body.global_position, "forward")
+			await save_frame("%s_%02d" % [tag, tick])
+	for i in range(1, swings.size()):
+		spans.append((swings[i] - swings[i - 1]) * velocity.length() * DT / build)
+	print(tag, " cycles in rig metres=", spans, " quiet sole ticks=", loads, " jump=", jump)
+	check(not spans.is_empty() and spans.min() > 0.95 and spans.max() < 2.90, tag + " lost its running cadence")
+	check(loads[0] >= 20 and loads[1] >= 20, tag + " slides through support")
+	check(jump < 0.24 * build + velocity.length() * DT, tag + " skipped a step")
+	body.replica = false
+	body.global_position = origin
+	vis.rig.cut_locomotion()
+	previous.clear()
+	for tick in 30:
+		step(Vector3.ZERO)
+
 # Give control back to the real pursuit, brake, brace and attack clocks on a
 # physical floor. Neither the state nor the strike timer is set by this test.
 func exchange() -> void:
@@ -438,7 +486,7 @@ func studio() -> void:
 	root.add_child(caption)
 
 func frame_body(center: Vector3, direction: String) -> void:
-	var height := 3.45 * build if vis.species() in ["hollow_warden", "hollow_runt"] else 2.65 * build
+	var height := 2.65 * build
 	var focus := center + Vector3.UP * height * 0.5
 	var view := Vector3(0.16, 0.18, -1.0) if direction in ["left", "right"] else Vector3(1.0, 0.20, -0.4)
 	camera.size = height * 1.30

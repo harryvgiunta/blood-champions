@@ -17,6 +17,7 @@ const NAV_RADIUS := 1.5
 static var _floors: Dictionary = {}
 static var _walks: Dictionary = {}
 static var _collisions: Dictionary = {}
+static var _stone_feet: Dictionary = {}
 static var _forest_style: WorldStyle
 
 var id := ""
@@ -130,6 +131,7 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 		ground_mat = CaveKit.rock_material(area, "floor")
 		wall_mat = CaveKit.rock_material(area, "wall")
 	var indexing := not _floors.has(resource_id)
+	var rock_feet: Dictionary = metadata.get("rock_feet", {})
 	_floor = SurfaceIndex.new() if indexing else _floors[resource_id]
 	for piece: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		var label := str(piece.name)
@@ -157,9 +159,17 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 			body.transform = transform_at
 			var shape := CollisionShape3D.new()
 			if not _collisions.has(piece.mesh):
-				_collisions[piece.mesh] = piece.mesh.create_trimesh_shape()
+				if rock_feet.has(label):
+					_cache_stone(piece.mesh, rock_feet[label])
+				else:
+					_collisions[piece.mesh] = piece.mesh.create_trimesh_shape()
 			shape.shape = _collisions[piece.mesh]
 			body.add_child(shape)
+			if rock_feet.has(label):
+				var foot := CollisionShape3D.new()
+				foot.shape = _stone_feet[piece.mesh]
+				foot.position = vector(rock_feet[label].center)
+				body.add_child(foot)
 			add_child(body)
 			if floor_piece: floor_bodies.append(body)
 		if pace.is_valid(): await pace.call()
@@ -189,6 +199,25 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 		await Woodland.build(self, _floor.faces, ground_mat, seed_value, pace)
 	else:
 		environment = await Caverns.build(self, area, seed_value, pace)
+
+
+## One continuous contact around the foot, not two competing colliders on
+## every facet. Keep the actual crown triangles for climbing and sightlines.
+static func _cache_stone(mesh: Mesh, profile: Dictionary) -> void:
+	var foot := CylinderShape3D.new()
+	foot.radius = profile.radius
+	foot.height = profile.height
+	_stone_feet[mesh] = foot
+	var shoulder := vector(profile.center).y + foot.height * 0.5
+	var faces := mesh.get_faces()
+	var crown := PackedVector3Array()
+	for i in range(0, faces.size(), 3):
+		if maxf(faces[i].y, maxf(faces[i + 1].y, faces[i + 2].y)) <= shoulder + 0.001:
+			continue
+		for j in 3: crown.append(faces[i + j])
+	var top := ConcavePolygonShape3D.new()
+	top.set_faces(crown)
+	_collisions[mesh] = top
 
 
 func marker(label: String) -> Vector3:

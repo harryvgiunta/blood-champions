@@ -29,25 +29,28 @@ def transition(floor, cliff, inner_r, outer_r, low, high, ramp_sides):
     count = len(low_inner)
     for i in range(count):
         j = (i + 1) % count
-        ramp = i // N in ramp_sides
-        if ramp:
+        if i // N in ramp_sides:
             floor.quad(low_inner[i], mid_ramp[i], mid_ramp[j], low_inner[j])
             floor.quad(mid_ramp[i], high_outer[i], high_outer[j], mid_ramp[j])
+            continue
+        floor.quad(low_inner[i], mid_low[i], mid_low[j], low_inner[j])
+        floor.quad(mid_high[i], high_outer[i], high_outer[j], mid_high[j])
+
+        # Split each end of the riser where it meets the ramp halfway up.
+        # Both rendering and collision are one-sided: the lower wedge faces
+        # the flat, but the upper wedge faces the ramp. Mirror at the far end.
+        if ((i - 1) % count) // N in ramp_sides:
+            cliff.quad(mid_high[j], mid_low[i], mid_ramp[i], mid_high[i])
+            cliff.triangle(low_inner[i], mid_ramp[i], mid_low[i])
+            cliff.triangle(mid_ramp[i], high_outer[i], mid_high[i])
         else:
-            floor.quad(low_inner[i], mid_low[i], mid_low[j], low_inner[j])
-            floor.quad(mid_high[i], high_outer[i], high_outer[j], mid_high[j])
-            cliff.quad(mid_low[i], mid_high[i], mid_high[j], mid_low[j])
-        previous_ramp = ((i - 1) % count) // N in ramp_sides
-        if ramp != previous_ramp:
-            # Shared radial edge; normals are two-sided material-independent static
-            # collision faces. Winding faces the lower neighboring platform.
-            a, b, c, d = low_inner[i], mid_low[i], mid_ramp[i], mid_high[i]
-            if ramp:
-                cliff.triangle(a, c, b)
-                cliff.triangle(c, high_outer[i], d)
-            else:
-                cliff.triangle(a, b, c)
-                cliff.triangle(c, d, high_outer[i])
+            cliff.triangle(mid_low[i], mid_high[i], mid_high[j])
+        if j // N in ramp_sides:
+            cliff.quad(mid_low[i], mid_high[j], mid_ramp[j], mid_low[j])
+            cliff.triangle(low_inner[j], mid_low[j], mid_ramp[j])
+            cliff.triangle(mid_ramp[j], mid_high[j], high_outer[j])
+        else:
+            cliff.triangle(mid_low[i], mid_high[j], mid_low[j])
 
 
 def build():

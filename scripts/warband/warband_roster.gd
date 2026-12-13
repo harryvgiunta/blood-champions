@@ -161,19 +161,22 @@ func worn_entries(player_id: int) -> Array[Dictionary]:
 				result.append({"slot":slot, "item":gear[slot]})
 	return result
 
-## The owner's pack receives the displaced physical copies.
-func equip(player_id: int, slot: String, item_id: String) -> Dictionary:
+## Return every displaced slot so the owner can pack it or put it on the ground.
+func equip(player_id: int, slot: String, item_id: String, pickup: bool = false) -> Dictionary:
 	if not has(player_id):
 		return {"ok":false, "message":"Unknown player.", "displaced":{}}
 	var item: Dictionary = State.ITEMS.get(item_id, {})
 	if not EquipmentRules.allowed(item, slot):
 		return {"ok":false, "message":"That item cannot go in this slot.", "displaced":{}}
 	var gear: Dictionary = _players[player_id].equipped
-	if slot == "off" and not EquipmentRules.off_allowed(State.ITEMS.get(gear.main, {}), item):
-		var reason := "Equip a one-handed main weapon first." if item.category == "1h" else "Your weapon requires both hands."
-		return {"ok":false, "message":reason, "displaced":{}}
 	var displaced := {}
-	if gear[slot] != item_id and gear[slot] != "":
+	if slot == "off" and not EquipmentRules.off_allowed(State.ITEMS.get(gear.main, {}), item):
+		if not pickup or item.category == "1h":
+			var reason := "Equip a one-handed main weapon first." if item.category == "1h" else "Your weapon requires both hands."
+			return {"ok":false, "message":reason, "displaced":{}}
+		displaced.main = gear.main
+		gear.main = ""
+	if gear[slot] != "" and (pickup or gear[slot] != item_id):
 		displaced[slot] = gear[slot]
 	if slot == "main" and EquipmentRules.two_handed(item) and gear.off != "":
 		displaced.off = gear.off

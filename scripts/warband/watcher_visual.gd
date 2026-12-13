@@ -3,7 +3,7 @@ extends Node3D
 ##
 ## A watcher is one of the wood's three creatures - the Hollow warden, the
 ## Ossuary stalker or the Gallowsroot - standing on the warband's own rig: the
-## ranger's 65 bones, its authored walk, run, swing, guard, flinch and fall, and
+## ranger's 65 bones, fitted steps, authored swing, guard, flinch and fall, and
 ## a body skin made from the creature's own mesh (`tools/prepare_watcher_skins.py`
 ## fits that mesh onto this skeleton, so the skin *is* the creature and the
 ## clips are a human's). That is the whole point of this node: the wood's mobs
@@ -33,6 +33,7 @@ const MobLod = preload("res://scripts/mob_lod.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const MASK_PAINT = preload("res://assets/characters/watchers/watcher_masks_albedo.png")
 const MASK_NORMAL = preload("res://assets/characters/watchers/watcher_masks_normal.png")
+const MASK_ORM = preload("res://assets/characters/watchers/watcher_masks_orm.png")
 
 ## The watcher species, by the mob id a scene sets: the skin the fit tool
 ## exported, the creature GLB whose PBR atlases it borrows (the skin ships no
@@ -478,7 +479,7 @@ func set_silhouette(scale: float) -> void:
 func set_tint(tint: Color) -> void:
 	_tint = tint
 	for index in _paint.size():
-		_paint[index].albedo_color = _base[index] * tint
+		_paint[index].albedo_color = _base[index] * _dye(_paint[index].resource_name)
 
 
 func tint() -> Color:
@@ -599,7 +600,7 @@ func _forward_point() -> Vector3:
 ## Give every surface of the skin the creature's own material, copied so the
 ## tint is this body's.
 func _dress_surfaces() -> void:
-	var sources := DevilVisual.source_palette(str(SPECIES[_species].materials)).slots
+	var sources := DevilVisual.source_palette(str(SPECIES[_species].materials)).named
 	_paint.clear()
 	_base.clear()
 	if not is_instance_valid(rig):
@@ -608,17 +609,21 @@ func _dress_surfaces() -> void:
 		if mesh == null or mesh.mesh == null:
 			continue
 		for surface in mesh.mesh.get_surface_count():
-			if surface >= sources.size():
-				continue
-			var source := sources[surface] as StandardMaterial3D
+			# Recut panels may be emitted in a different order from the native
+			# forest mesh. Never bind e.g. the socket atlas to a cloth panel.
+			var slot := mesh.mesh.surface_get_material(surface) as Material
+			var source := sources.get(slot.resource_name) as StandardMaterial3D
 			if source == null:
 				continue
 			var tuned := source.duplicate() as StandardMaterial3D
 			if tuned == null:
 				continue
 			tuned.albedo_color *= _atlas_gain(source.resource_name)
+			tuned.resource_name = source.resource_name
+			tuned.vertex_color_use_as_albedo = true
+			tuned.vertex_color_is_srgb = false
 			if source.resource_name == "Forest_Ember":
-				tuned.emission_energy_multiplier = 0.65
+				tuned.emission_energy_multiplier = 0.74
 			elif source.resource_name == "Forest_Void":
 				# The fitter reserves this head-only surface for the carved mask
 				# and its sockets. Never change the bark on a coat to dress a face.
@@ -626,32 +631,46 @@ func _dress_surfaces() -> void:
 				tuned.albedo_texture = MASK_PAINT
 				tuned.normal_enabled = true
 				tuned.normal_texture = MASK_NORMAL
-				tuned.normal_scale = 0.80
-				tuned.roughness_texture = null
-				tuned.roughness = 0.94
-				tuned.metallic_specular = 0.18
+				tuned.normal_scale = 1.0
+				tuned.roughness = 1.0
+				tuned.roughness_texture = MASK_ORM
+				tuned.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+				tuned.ao_enabled = true
+				tuned.ao_texture = MASK_ORM
+				tuned.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+				tuned.metallic_specular = 0.34
 				tuned.emission_enabled = false
 			tuned.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			mesh.set_surface_override_material(surface, tuned)
 			_paint.append(tuned)
 			_base.append(tuned.albedo_color)
-			tuned.albedo_color *= _tint
+			tuned.albedo_color *= _dye(source.resource_name)
+
+
+## Dye soaks into cloth, less into hide. Bone, smoke-black horn and wood
+## keep their own pigments instead of inheriting a purple or green wash.
+func _dye(surface_name: String) -> Color:
+	match surface_name:
+		"Forest_Cloth": return _tint
+		"Forest_Leather", "Forest_Moss": return Color.WHITE.lerp(_tint, 0.55)
+		"Forest_Bark", "Forest_Antler": return Color.WHITE.lerp(_tint, 0.22)
+	return Color.WHITE
 
 
 ## Multipliers on the authored sRGB maps, not flat replacement colours. The
 ## warden's grave-cloth is only about RGB(36, 21, 25) before light or dye;
-## pull its woven folds up to faded plum. The other two wear lighter sackcloth
+## pull its woven folds up to charcoal. The other two wear lighter sackcloth
 ## over brown hide. Keep the hood cavity and the stalker's sockets black.
 func _atlas_gain(surface_name: String) -> Color:
 	match surface_name:
 		"Forest_Cloth":
 			if _species == WARDEN_ID or _species == "hollow_runt":
-				return Color(3.15, 4.25, 4.0)
-			return Color(1.90, 2.05, 2.06)
-		"Forest_Leather": return Color(1.38, 1.46, 1.52)
-		"Forest_Bark": return Color(1.48, 1.40, 1.32)
-		"Forest_Moss": return Color(1.66, 1.78, 1.46)
-		"Forest_Antler": return Color(1.35, 1.42, 1.48)
-		"Forest_Bone": return Color(1.12, 1.13, 1.14)
+				return Color(2.28, 3.46, 3.28)
+			return Color(1.60, 1.94, 2.04)
+		"Forest_Leather": return Color(1.26, 1.46, 1.55)
+		"Forest_Bark": return Color(1.13, 1.19, 1.14)
+		"Forest_Moss": return Color(1.36, 1.48, 1.31)
+		"Forest_Antler": return Color(0.86, 0.93, 0.97)
+		"Forest_Bone": return Color(0.93, 0.94, 0.92)
 	return Color.WHITE
 

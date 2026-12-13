@@ -33,6 +33,7 @@ const GatePreparation = preload("res://scripts/roguelite/gate_preparation.gd")
 const GateTrials = preload("res://scripts/roguelite/gate_trials.gd")
 const TrialBlasts = preload("res://scripts/roguelite/trial_blasts.gd")
 const Practice = preload("res://scripts/roguelite/admin_spawn_service.gd")
+const TrainingDummy = preload("res://scripts/warband/training_dummy.gd")
 const Wildkin = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 const PlayerScript = preload("res://scripts/roguelite/run_player.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
@@ -87,8 +88,9 @@ const SHOP_LEVEL := BOSS_EVERY - 1
 ## The market carries fewer wares than the full shop; both add `shop_offers`.
 const MARKET_WARES := 5
 const SHOP_WARES := 6
+const REROLL_BASE := 20
 ## Enough lessons across the four stops to master a starter without a lucky
-## draft. Even a veteran's banked purse cannot buy rank ten on floor six.
+## draft. Even a wealthy party cannot buy rank ten on floor six.
 const MARKET_LESSONS := 2
 const SHOP_LESSONS := 3
 const COMPACTS_PER_STOP := 2
@@ -201,8 +203,6 @@ const FACTIONS := {
 		# a wave still reads as the wood's bodies with a caster in it.
 		{"kind": "caster", "species": "hollow_warden", "cost": 4.5,
 			"weight": 3, "min_level": 5},
-		{"kind": "flying", "species": "screech_bat", "cost": 2.5,
-			"weight": 3, "min_level": 3},
 		{"kind": "flying", "species": "cursed_grimoire", "cost": 3.5,
 			"weight": 2, "min_level": 2},
 		{"kind": "ocular", "species": "ocular_spider", "cost": 6.0,
@@ -359,7 +359,9 @@ var total_kills := 0
 var keys_earned := 0
 var draft_offers: Dictionary = {} # serial -> {peer_id: Array[String]}
 var shop_wares: Dictionary = {}   # serial -> {peer_id: Array[Dictionary]}
+var market_dummy: TrainingDummy
 var _lessons_used: Dictionary = {}  # player id -> purchases on this floor
+var _shop_rolls: Dictionary[int, Vector2i] = {} # player id -> market, gear on this floor
 var _focused_detail: Props.ItemDetail
 var _focus_cover := PhysicsRayQueryParameters3D.new()
 ## The contract the current level was fought under: its trial and the chest it
@@ -827,6 +829,10 @@ func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void
 	run_seed = chosen_seed
 	_rng.seed = run_seed
 	run_active = true
+	# Commit once on the host, never on a pending portal request, floor
+	# transition or late join. The opening state carries the new balance.
+	world.warband.reset_gold()
+	gold_mirror = gold()
 	run_started.emit()
 	stage_index = 0
 	run_biome_id = RUN_BIOMES[0]
@@ -837,13 +843,12 @@ func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void
 	shop_level = false
 	market_level = false
 	boss_level = false
-	# The purse is not reset: gold is the player's, and a run spends what the
-	# town's racks, vendors and bosses have filled.
 	total_kills = 0
 	keys_earned = 0
 	draft_offers.clear()
 	shop_wares.clear()
 	_lessons_used.clear()
+	_shop_rolls.clear()
 	_chest_paid.clear()
 	active_contract.clear() # The starter promise needs the entering players' equipment.
 	_route_rng.seed = run_seed
@@ -1070,6 +1075,7 @@ func _prepare_brood() -> void:
 		for prop in _props:
 			if is_instance_valid(prop):
 				fixtures.append(prop.global_position)
+		if is_instance_valid(market_dummy): fixtures.append(market_dummy.global_position)
 		# Reserve safe ground for the exits now, without creating any visible
 		# doorway, label, lamp, collider or interaction before the chests settle.
 		for slot in COMBAT_GATE_COUNT:
@@ -1141,7 +1147,7 @@ func _party_ground() -> Array[Vector3]:
 
 
 ## A shop stop stands its business before the optional perimeter hatch. Trading
-## and the gates never depend on clearing it. Weapons are fitted only in town.
+## and the gates never depend on clearing it. Both shelves share the stall.
 func _spawn_shop_level(market: bool = false) -> void:
 	var stock := {}
 	for peer in player_peers():
@@ -1307,9 +1313,7 @@ func peer_field_ready(peer: int) -> void:
 		for serial in shop_wares:
 			var stock: Dictionary = shop_wares[serial]
 			stock[peer] = _shop_wares(players[peer], market_level)
-			Props.payload_of(prop_for_serial(serial))["stock"] = stock
-			_broadcast({"t": "stock", "serial": serial, "peer": peer, "wares": stock[peer],
-				"field": _floor_serial, "seed": run_seed})
+			_send_stock(serial, peer)
 		_broadcast_state(true)
 
 
@@ -1446,19 +1450,45 @@ func uncover_armor(peer: int, slot: String) -> void:
 		run.remove_worn(slot, str(run.armor[slot].uid), true)
 
 
-## Payloads come from the host's single-use ground pickup, never the request.
-func collect_inventory_drop(peer: int, payload: Dictionary) -> Dictionary:
+## Ground copies and chosen Gear rewards carry host-owned payloads. Remove a
+## worn overlay before the roster's armed signal refreshes the live body.
+func collect_inventory_drop(peer: int, item_id: String, payload: Dictionary) -> Dictionary:
 	var run = _inventory_owner(peer)
-	var accepted := false
-	if run != null:
-		var key := str(payload.get("key", ""))
-		match payload.get("kind", ""):
-			"run_armor": accepted = run.pack_armor(payload.piece)
-			"ability": accepted = run.gain_ability(key)
-			"mod": accepted = run.take_mod(key).ok
-	if accepted:
-		_publish_inventory(run)
-	return {"ok": accepted, "message": "Collected." if accepted else "Your current kit cannot take that item."}
+	var refused := {"ok":false, "message":"Your current kit cannot take that item."}
+	if run == null: return refused
+	var band = world.warband
+	if payload.is_empty():
+		var slot := str(State.ITEMS[item_id].get("slot", ""))
+		if not run.armor.has(slot) or GearRules.bare_garment(item_id):
+			return band.pickup_gear(run.player_id, item_id)
+		var old: Dictionary = run.remove_worn(slot, run.armor[slot].uid, false)
+		var swap: Dictionary = band.pickup_gear(run.player_id, item_id)
+		swap.armor_drop = old
+		return swap
+	var result := {"ok":true, "message":"Collected."}
+	match payload.kind:
+		"run_armor":
+			var piece: Dictionary = payload.piece
+			if piece.item_id != item_id or not run.pack_armor(piece): return refused
+			var slot := str(piece.slot)
+			if run.armor.has(slot): result.armor_drop = run.armor[slot]
+			run.equip_packed(piece.uid, false)
+			result.message = "Equipped %s." % piece.name
+			var base := str(band.roster.find(run.player_id).equipped[slot])
+			if not base.is_empty() and not GearRules.bare_garment(base) and not band.is_armory_issue(run.player_id, slot):
+				# This also refreshes the rig and publishes the new armor.
+				band.take_player_drop(run.player_id, "worn", slot, base)
+				result.displaced = {slot:base}
+				return result
+			_dress_weapon(run.body, run.player_id, run.weapon_id)
+		"ability":
+			if not run.gain_ability(payload.key): return refused
+		"mod":
+			if not run.take_mod(payload.key).ok: return refused
+		_:
+			return refused
+	_publish_inventory(run)
+	return result
 
 
 ## What a body wears right now, in the shape the loot's floor reads. The rig is
@@ -1477,7 +1507,7 @@ func _worn_armor(run) -> Dictionary:
 	return worn
 
 
-## Presentation only: the catalog piece is already in its owner's pack.
+## Presentation only: ownership has already been settled.
 func _pop_armor(piece: Dictionary, from: Vector3, run) -> void:
 	var to := from
 	var hover := from + Vector3.UP * 1.35
@@ -1498,7 +1528,15 @@ func _pop_armor(piece: Dictionary, from: Vector3, run) -> void:
 func _inventory_event(run) -> Dictionary:
 	return {"t": "inventory", "seed": run_seed, "field": _floor_serial,
 		"peer": run.peer_id, "player_id": run.player_id, "inventory": run.inventory_snapshot(),
-		"lessons_used": _lessons_used.get(run.player_id, 0)}
+		"lessons_used": _lessons_used.get(run.player_id, 0),
+		"shop_rolls": _shop_rolls.get(run.player_id, Vector2i.ZERO)}
+
+
+func _send_stock(serial: int, peer: int) -> void:
+	var stock: Dictionary = shop_wares[serial]
+	Props.payload_of(prop_for_serial(serial))["stock"] = stock
+	_broadcast({"t": "stock", "serial": serial, "peer": peer, "wares": stock[peer],
+		"field": _floor_serial, "seed": run_seed})
 
 
 func _publish_inventory(run, sale_serial: int = 0) -> void:
@@ -1507,10 +1545,9 @@ func _publish_inventory(run, sale_serial: int = 0) -> void:
 		var stock: Dictionary = shop_wares[serial]
 		if not stock.has(run.peer_id):
 			continue
-		if ShopStock.update(run, stock[run.peer_id], level, stage_index + 1) or serial == sale_serial:
-			Props.payload_of(prop_for_serial(serial))["stock"] = stock
-			_broadcast({"t": "stock", "serial": serial, "peer": run.peer_id,
-				"wares": stock[run.peer_id], "field": _floor_serial, "seed": run_seed})
+		var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
+		if ShopStock.update(run, stock[run.peer_id], level, stage_index + 1, rolls.x) or serial == sale_serial:
+			_send_stock(serial, run.peer_id)
 	_broadcast(_inventory_event(run))
 	_refresh_personal_stock(run.peer_id)
 	state_changed.emit()
@@ -1528,6 +1565,7 @@ func _receive_inventory(event: Dictionary) -> void:
 	if int(event.player_id) != run.player_id:
 		return
 	_lessons_used[run.player_id] = int(event.get("lessons_used", 0))
+	_shop_rolls[run.player_id] = event.get("shop_rolls", Vector2i.ZERO)
 	if run.restore_inventory(event.inventory):
 		_dress_weapon(run.body, run.player_id, run.weapon_id)
 	_refresh_personal_stock(peer)
@@ -2773,6 +2811,14 @@ func _spawn_prop(kind: String, at: Vector3, payload: Dictionary, serial: int = 0
 		"shop":
 			var stock: Dictionary = payload.get("stock", {})
 			node = Props.shop(stage, at, stock.get(local_peer(), []), payload)
+			if shop_level:
+				# The flat reward clearing faces the entry (+Z). Stay outside G
+				# reach of the counter, with the foot flush to the actual floor.
+				market_dummy = TrainingDummy.new()
+				market_dummy.name = "MarketDummy_%d" % _floor_serial
+				market_dummy.style = 1
+				market_dummy.position = Vector3(4.2, -ArenaLayout.CONTACT_LIFT, 0.0)
+				node.add_child(market_dummy)
 		Fortune.KIND:
 			var card := Fortune.new()
 			card.stand(self, at, payload)
@@ -2806,6 +2852,7 @@ func _broadcast_prop(node: Node3D, kind: String, payload: Dictionary) -> void:
 
 func _clear_stage_props() -> void:
 	clear_item_focus()
+	market_dummy = null # The stall owns its lifetime, not the enemy or interaction lists.
 	if world != null and world.has_method("clear_run_inventory_drops"):
 		world.clear_run_inventory_drops()
 	if field_relics != null:
@@ -2820,6 +2867,7 @@ func _clear_stage_props() -> void:
 	draft_offers.clear()
 	shop_wares.clear()
 	_lessons_used.clear()
+	_shop_rolls.clear()
 	_chest_paid.clear()
 	_owed_chests.clear()
 	_level_raised = false
@@ -2937,7 +2985,7 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 	# Last, so adding a challenge cannot change the seeded destinations or
 	# promises. The chosen row travels with the contract, never rerolled on use.
 	if not doubled.is_empty():
-		doubled.trial_params = GateTrials.roll(_route_rng, doubled.biome, next_level)
+		doubled.trial_params = GateTrials.roll(_route_rng, doubled.biome)
 		doubled.label = _contract_label(doubled.chest, doubled.trial_params.label)
 	return out
 
@@ -3414,8 +3462,9 @@ func _offers_for(serial: int, peer_id: int) -> Array:
 
 
 func _shop_wares(run, market: bool = false) -> Array[Dictionary]:
+	var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
 	var out := ShopStock.deal(run, level, stage_index + 1,
-		MARKET_WARES if market else SHOP_WARES, market)
+		MARKET_WARES if market else SHOP_WARES, market, rolls.x)
 	var tags: Array = run.carrier_tags()
 	# Rotate optional compacts without consuming the reward RNG.
 	var compacts := Mods.compact_ids()
@@ -3426,6 +3475,7 @@ func _shop_wares(run, market: bool = false) -> Array[Dictionary]:
 			continue
 		out.append({"id": id, "name": Mods.name_of(id), "rarity": Mods.RARITY_GREED,
 			"price": Mods.stall_price(Mods.RARITY_GREED, level), "compact": true})
+	out.append_array(ShopStock.gear(run, level, _floor_serial, rolls.y))
 	return out
 
 
@@ -3899,20 +3949,16 @@ func choose_draft(peer_id: int, serial: int, index: int, expected_id: String) ->
 func _take_gear(peer: int, serial: int, prop: Node3D, picked: String) -> Dictionary:
 	var run = players[peer]
 	var piece: Dictionary = Props.payload_of(prop).gear[picked]
-	var accepted := false
-	if str(piece.slot) in ArmorData.SLOTS:
-		accepted = run.pack_armor(piece)
-	else:
-		accepted = bool(world.warband.grant_gear(run.player_id, str(piece.item_id)).get("ok", false))
-	if not accepted:
-		return {"ok": false, "message": "That piece could not be added to your pack.", "offers": _offers_for(serial, peer)}
+	var payload := {"kind":"run_armor", "piece":piece} if str(piece.slot) in ArmorData.SLOTS else {}
+	var result: Dictionary = world.loot.receive_item(peer, piece.item_id, run.body.global_position, payload)
+	if not result.ok:
+		return {"ok": false, "message": result.message, "offers": _offers_for(serial, peer)}
 	_claim_use(serial, peer)
-	_publish_inventory(run)
 	_pop_armor(piece, prop.global_position, run)
 	_broadcast({"t": "armor_drop", "peer": peer, "piece": piece,
 		"at": prop.global_position, "field": _floor_serial, "seed": run_seed})
 	_release_if_spent(serial, "chest", prop)
-	var message := "%s  ·  Carried. Equip in Inventory." % str(piece.name)
+	var message := "%s  ·  Equipped" % str(piece.name)
 	_status(message, 4.0)
 	return {"ok": true, "id": picked, "message": message}
 
@@ -4026,6 +4072,7 @@ func shop_wares_for(serial: int, peer: int) -> Array:
 	var wares: Array = []
 	var deliveries := roundi(run.engine.stat("shop_offers"))
 	for ware: Dictionary in stock.get(peer, []):
+		if ware.has("piece"): continue
 		# Keep the actual roll when a perk leaves and returns. Dropping and
 		# picking up Special Delivery cannot fish for a different sale.
 		if int(ware.get("delivery", 0)) > deliveries and not ware.get("sold", false):
@@ -4034,6 +4081,61 @@ func shop_wares_for(serial: int, peer: int) -> Array:
 		if Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and (ware.get("sold", false) or run.engine.stacks_of(id) < Mods.max_stacks(id)):
 			wares.append(ware)
 	return wares
+
+
+func gear_wares_for(serial: int, peer: int) -> Array[Dictionary]:
+	var gear: Array[Dictionary] = []
+	for ware: Dictionary in shop_wares.get(serial, {}).get(peer, []):
+		if ware.has("piece"): gear.append(ware)
+	return gear
+
+
+## Each shelf has its own escalating fee. A second press on a guest's old
+## quote cannot buy another roll before the first receipt reaches the guest.
+func reroll_quote(serial: int, peer: int, gear: bool) -> Dictionary:
+	var run = players.get(peer)
+	if not shop_level or not is_instance_valid(run) or not shop_wares.get(serial, {}).has(peer):
+		return {}
+	var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
+	var count := rolls.y if gear else rolls.x
+	if count >= 59: return {} # The next fee would exceed a signed 64-bit purse.
+	return {"kind":"gear" if gear else "market", "price":REROLL_BASE << count,
+		"player_id":run.player_id, "serial":serial, "field":_floor_serial, "seed":run_seed}
+
+
+func reroll(serial: int, peer: int, quote: Dictionary) -> Dictionary:
+	if _client:
+		send_request({"t":"reroll", "serial":serial, "quote":quote})
+		return {"ok":true, "message":"Sent to the host."}
+	var gear: bool = quote.get("kind") == "gear"
+	if not run_active or quote.is_empty() or quote != reroll_quote(serial, peer, gear):
+		return {"ok":false, "message":"That reroll price has changed. Read the stall again."}
+	var run = players[peer]
+	var refusal := _stall_refusal(prop_for_serial(serial), run, peer)
+	if not refusal.is_empty(): return refusal
+	var cost := int(quote.price)
+	if world.warband.lent or world.warband.gold() < cost:
+		return {"ok":false, "message":"Rerolling costs %d gold." % cost}
+	var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
+	var fresh: Array[Dictionary]
+	if gear:
+		rolls.y += 1
+		fresh = ShopStock.gear(run, level, _floor_serial, rolls.y)
+	else:
+		rolls.x += 1
+		fresh = ShopStock.deal(run, level, stage_index + 1,
+			MARKET_WARES if market_level else SHOP_WARES, market_level, rolls.x)
+	if fresh.is_empty():
+		return {"ok":false, "message":"No new stock is available."}
+	# Keep the other shelf and signed or unsigned compacts exactly as they were.
+	for ware: Dictionary in shop_wares[serial][peer]:
+		if ware.get("compact", false) or ware.has("piece") != gear:
+			fresh.append(ware)
+	_shop_rolls[run.player_id] = rolls
+	shop_wares[serial][peer] = fresh
+	_spend_gold(cost)
+	_publish_inventory(run, serial)
+	return {"ok":true, "message":"New stock  ·  Spent %d gold." % cost}
 
 
 func training_left(peer: int) -> int:
@@ -4058,6 +4160,8 @@ func shop_quote(ware: Dictionary, peer: int) -> Dictionary:
 	var quote := {"id": str(ware.get("id", "")), "price": int(ware.get("price", -1)),
 		"player_id": int(run.player_id) if is_instance_valid(run) else -1,
 		"seed": run_seed, "field": _floor_serial}
+	if ware.has("roll"): quote["roll"] = ware.roll
+	if ware.has("piece"): quote["kind"] = "gear"
 	if ware.has("rank"):
 		quote["kind"] = ware.kind
 		quote["rank"] = ware.rank
@@ -4082,7 +4186,8 @@ func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary
 	var prop := prop_for_serial(serial)
 	if not run_active:
 		return {"ok": false, "message": "That stall is gone."}
-	var wares := shop_wares_for(serial, peer_id)
+	var gear: bool = quote.get("kind") == "gear"
+	var wares: Array = gear_wares_for(serial, peer_id) if gear else shop_wares_for(serial, peer_id)
 	if index < 0 or index >= wares.size():
 		return {"ok": false, "message": "That is not one of the wares."}
 	var ware: Dictionary = wares[index]
@@ -4094,10 +4199,17 @@ func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary
 	var refusal := _stall_refusal(prop, run, peer_id)
 	if not refusal.is_empty():
 		return refusal
+	# Equipping armor can synchronously refresh stock and discounts. Reserve
+	# the quoted row first so that refresh cannot reprice it or sell it twice.
+	ware["sold"] = true
+	ware["buyer"] = _peer_name(peer_id)
 	var result := _purchase(run, ware)
-	if result.ok:
-		ware["sold"] = true
-		ware["buyer"] = _peer_name(peer_id)
+	if not result.ok:
+		ware.erase("sold")
+		ware.erase("buyer")
+	elif gear:
+		_send_stock(serial, peer_id) # The pickup already published the worn kit.
+	else:
 		_publish_inventory(run, serial)
 	return result
 
@@ -4134,7 +4246,11 @@ func _purchase(run, ware: Dictionary) -> Dictionary:
 	if balance < price:
 		return {"ok": false, "message": "The stall wants %d gold; the purse holds %d." % [price, balance]}
 	var result: Dictionary
-	if ware.get("kind") == "ability":
+	if ware.get("kind") == "gear":
+		var piece: Dictionary = ware.piece
+		result = world.loot.receive_item(run.peer_id, piece.item_id, run.body.global_position,
+			{"kind":"run_armor", "piece":piece})
+	elif ware.get("kind") == "ability":
 		if not run.gain_ability(ware.id):
 			return {"ok": false, "message": "That skill cannot be raised."}
 		result = {"ok": true, "message": "%s  ·  Rank %d" % [ware.name, run.ability_level(ware.id)]}
@@ -4352,12 +4468,13 @@ func _close_run() -> void:
 
 # --- firing and throwing ---------------------------------------------------
 
-## The ordinary primary shaft, before a volley or split divides its damage.
-## Broadhead adds its points after the profile and critical multipliers.
-func _shot_damage(base: float, plan: Dictionary, profile: Dictionary) -> float:
+## Shots and thrown bows use the same base, including Broadhead, before
+## draw, gear, run and critical scaling. Only then can a volley divide it.
+func _shot_damage(rig, charge: float, plan: Dictionary, profile: Dictionary) -> float:
+	var damage := CombatScript.bow_damage(rig, charge, float(plan.damage_add))
 	var scale := float(plan.damage_scale) * float(profile.get("damage_mult", 1.0))
 	if plan.crit: scale *= float(plan.crit_mult)
-	return base * scale + maxf(0.0, float(plan.damage_add))
+	return damage * scale
 
 ## A run body released a bow or a staff. Answers true when the run owned the
 ## shot; false leaves the campaign's own firing path to spend it.
@@ -4375,7 +4492,7 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 	# `_close_run` hands the campaign's gate back.
 	var rig = actor.rig
 	var profile: Dictionary = run.active_profile()
-	var primary := _shot_damage(CombatScript.bow_damage(rig, charge), plan, profile)
+	var primary := _shot_damage(rig, charge, plan, profile)
 	var shots := maxi(1, int(plan.get("shots", 1)))
 	var split_shots := maxi(0, int(plan.get("split_shots", 0)))
 	var arrow_split := maxi(0, int(plan.get("arrow_split", 0)))
@@ -4459,14 +4576,14 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 		return true
 	if int(profile.get("throw_charges", 0)) > 0:
 		_publish_inventory(run)
-	var damage := CombatScript.throw_damage(actor.rig)
+	var damage: float
 	var plan: Dictionary
 	if weapon == "bow":
 		plan = run.fire_plan(origin, direction, true)
-		damage = _shot_damage(damage, plan, profile)
+		damage = _shot_damage(actor.rig, 1.0, plan, profile)
 	else:
 		plan = run.melee_swing(direction, "right", true)
-		damage *= float(plan.damage_scale)
+		damage = CombatScript.throw_damage(actor.rig) * float(plan.damage_scale)
 	var thrown := ThrownScript.new()
 	thrown.equip(actor, weapon, weapon_index)
 	thrown.hit_mask = 1 | 2 | 4
@@ -4479,6 +4596,7 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 	thrown.gravity_scale = 1.35 if str(profile.get("archetype", "")) in [
 		"throwing_axe", "javelin"] else 1.0
 	thrown.on_hit = run.hit_hook(profile, Elements.PHYSICAL, 0.0, Elements.LIFE, float(plan.get("wound_share", 0.0)))
+	thrown.on_splash = Callable(run, "proc_hit")
 	thrown.damage_filter = run.damage_filter()
 	if weapon == "bow": thrown.impacted.connect(run.note_shot_impact)
 	world._arm_projectile(thrown, actor)
@@ -5175,13 +5293,16 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 			var index := int(request.get("index", -1))
 			var answer := choose_draft(peer_id, serial, index, str(request.get("id", "")))
 			_reply_to_draft(peer_id, serial, answer)
-		"buy", "train":
+		"buy", "train", "reroll":
 			var quote: Variant = request.get("quote")
 			if not quote is Dictionary:
 				return
 			var serial := int(request.get("serial", 0))
-			var answer := train(serial, peer_id, quote) if request.t == "train" else \
-				buy(serial, int(request.get("index", -1)), peer_id, quote)
+			var answer: Dictionary
+			match request.t:
+				"train": answer = train(serial, peer_id, quote)
+				"reroll": answer = reroll(serial, peer_id, quote)
+				"buy": answer = buy(serial, int(request.get("index", -1)), peer_id, quote)
 			if not bool(answer.ok):
 				var session = _session()
 				if session != null:
@@ -5399,6 +5520,7 @@ func _apply_mob_terminal(event: Dictionary) -> void:
 
 func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 	var was_running := run_active
+	gold_mirror = int(event.get("gold", gold_mirror))
 	var next_field := int(event.get("field", _floor_serial))
 	run_seed = int(event.get("seed", run_seed))
 	var new_stage := maxi(0, int(event.get("island", int(event.get("stage", 1)))) - 1)
@@ -5442,7 +5564,6 @@ func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 	var contract: Variant = event.get("contract", {})
 	if contract is Dictionary and not (contract as Dictionary).is_empty():
 		active_contract = contract
-	gold_mirror = int(event.get("gold", gold_mirror))
 	total_kills = int(event.get("kills", total_kills))
 	keys_earned = maxi(keys_earned if was_running else 0, int(event.get("keys_earned", 0)))
 	state_changed.emit()

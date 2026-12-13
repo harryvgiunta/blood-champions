@@ -1,12 +1,12 @@
 extends Node
-## One audio authority: four buses, two music beds and the one-shot pool.
+## One audio authority: four buses, music beds and the one-shot pool.
 ##
 ## Scenes open on the chill rotation. Active run floors switch to the combat
 ## rotation or the boss theme. Each track resumes where it stopped, unless it
 ## played to the end.
 ##
-## The two beds crossfade into the next song at the end of a track. Only the
-## boss theme loops back to itself.
+## Track changes and song endings use the same crossfade. Only the boss theme
+## loops back to itself.
 ##
 ## Volume lives on the buses, never on the voices. The effects slider owns
 ## both the dry world and the flat UI bus; Reverb returns into SFX. A click
@@ -50,10 +50,7 @@ const COMBAT_ROTATION: Array[String] = [
 	"medieval_jungle",
 	"iron_and_shimmer",
 ]
-const FADE_SECONDS := 1.2
-## Crossfade into the next song over the last few seconds of this one.
-const LOOP_FADE_SECONDS := 3.0
-const BED_SILENCE_DB := -60.0
+const FADE_SECONDS := 5.0
 const VOICES_3D := 12
 const VOICES_2D := 6
 ## Footfalls have their own pool. A walk in a fight produces two steps a second
@@ -105,7 +102,7 @@ var last_event_position: Variant = null
 var _beds: Array[AudioStreamPlayer] = []
 var _bed_index := 0
 ## A completed tail no longer owns a bookmark, even while it is fading out.
-var _bed_tracks: Array[String] = ["", ""]
+var _bed_tracks: Array[String] = []
 ## Per-track bookmarks last for this session, advancing only while a bed plays.
 var _track_positions: Dictionary = {}
 var _streams: Dictionary = {}
@@ -148,7 +145,7 @@ func _ready() -> void:
 	if DisplayServer.get_name() == "headless" and OS.get_cmdline_args().has("--script"):
 		save_path = "user://audio_settings_test.json"
 	_ensure_buses()
-	_build_beds()
+	_bed_index = _idle_bed()
 	_build_voices()
 	_load_settings()
 	_apply_buses()
@@ -366,29 +363,33 @@ func play_music(track: String, fade: float = FADE_SECONDS) -> void:
 func _arm_track(track: String, fade: float) -> void:
 	if not is_available() or not TRACKS.has(track):
 		return
+	_bed_index = _bed_tracks.find(track)
+	if _bed_index < 0:
+		_bed_index = _idle_bed()
+	var to := _beds[_bed_index]
+	if not to.playing:
+		_remember_bed(_bed_index)
+		to.stream = _stream_for(track)
+		to.volume_linear = 0.0
+		to.play(float(_track_positions.get(track, 0.0)))
+		_bed_tracks[_bed_index] = track
+	_fade_to(to, fade)
+
+
+## Sine in and cosine out on linear gain keep both songs audible at halfway.
+## A straight dB ramp would put both songs near silence there.
+func _fade_to(target: AudioStreamPlayer, fade: float) -> void:
 	if _fade != null and _fade.is_valid():
 		_fade.kill()
-	var next_index := 1 - _bed_index
-	if _bed_tracks[_bed_index] == track and _beds[_bed_index].playing:
-		next_index = _bed_index
-	_remember_bed(_bed_index)
-	var to := _beds[next_index]
-	if _bed_tracks[next_index] != track or not to.playing:
-		# A rapid third cue can replace a bed before its fade-out retires it.
-		_remember_bed(next_index)
-		to.stream = _stream_for(track)
-		to.volume_db = BED_SILENCE_DB
-		to.play(float(_track_positions.get(track, 0.0)))
-		_bed_tracks[next_index] = track
-	_bed_index = next_index
-	var from := _beds[1 - _bed_index]
 	var seconds := clampf(fade, 0.05, 8.0)
-	_fade = create_tween()
-	_fade.set_parallel(true)
-	_fade.tween_property(to, "volume_db", 0.0, seconds)
-	if from.playing:
-		_fade.tween_property(from, "volume_db", BED_SILENCE_DB, seconds)
-		_fade.chain().tween_callback(_retire.bind(from))
+	_fade = create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
+	_fade.set_ignore_time_scale(true)
+	for bed in _beds:
+		if bed == target:
+			_fade.tween_property(bed, "volume_linear", 1.0, seconds).set_ease(Tween.EASE_OUT)
+		elif bed.playing:
+			_fade.tween_property(bed, "volume_linear", 0.0, seconds).set_ease(Tween.EASE_IN)
+	_fade.chain().tween_callback(_retire_others.bind(target))
 
 
 ## Carry the current chill song across the title-to-world handoff.
@@ -400,9 +401,9 @@ func start_run_music() -> void:
 ## `length`-second stream. Pure, so the headless regression can prove the window
 ## without a device.
 func seam_due(position: float, length: float) -> bool:
-	if length <= LOOP_FADE_SECONDS * 2.0:
+	if length <= FADE_SECONDS * 2.0:
 		return false
-	return position >= length - LOOP_FADE_SECONDS
+	return position >= length - FADE_SECONDS
 
 
 ## A stalled frame can miss the whole fade window. A stopped live bed still
@@ -430,25 +431,15 @@ func _seam() -> void:
 	# retirement should restore the last seconds of a completed song.
 	_track_positions.erase(finished)
 	_bed_tracks[_bed_index] = ""
-	_arm_track(music_track, LOOP_FADE_SECONDS if _beds[_bed_index].playing else 0.05)
+	_arm_track(music_track, FADE_SECONDS)
 	_note("music", {"track": music_track, "seam": true})
 
 
-func stop_music(fade: float = 0.4) -> void:
+func stop_music(fade: float = FADE_SECONDS) -> void:
 	music_track = ""
 	_note("music", {"track": "", "available": is_available()})
-	if not is_available():
-		return
-	var seconds := clampf(fade, 0.05, 8.0)
-	if _fade != null and _fade.is_valid():
-		_fade.kill()
-	_fade = create_tween()
-	_fade.set_parallel(true)
-	for bed in _beds:
-		if bed.playing:
-			_fade.tween_property(bed, "volume_db", BED_SILENCE_DB, seconds)
-	_fade.chain().tween_callback(_retire.bind(_beds[1 - _bed_index]))
-	_fade.chain().tween_callback(_retire.bind(_beds[_bed_index]))
+	if is_available():
+		_fade_to(null, fade)
 
 
 ## The bed this manager is actually playing into ("" when silent). Tests and the
@@ -556,16 +547,20 @@ func _make_reverb() -> AudioEffectReverb:
 	return reverb
 
 
-func _build_beds() -> void:
-	for _index in 2:
-		var bed := AudioStreamPlayer.new()
-		bed.name = "MusicBed%d" % _beds.size()
-		bed.bus = BUS_MUSIC
-		bed.volume_db = BED_SILENCE_DB
-		# A menu that pauses the tree still sings.
-		bed.process_mode = Node.PROCESS_MODE_ALWAYS
-		add_child(bed)
-		_beds.append(bed)
+## Normally two beds suffice. A third cue during a crossfade must not steal
+## either audible bed; reuse the extra player once its song fades out.
+func _idle_bed() -> int:
+	for index in _beds.size():
+		if not _beds[index].playing:
+			return index
+	var bed := AudioStreamPlayer.new()
+	bed.name = "MusicBed%d" % _beds.size()
+	bed.bus = BUS_MUSIC
+	bed.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(bed)
+	_beds.append(bed)
+	_bed_tracks.append("")
+	return _beds.size() - 1
 
 
 func _build_voices() -> void:
@@ -658,19 +653,15 @@ func _remember_bed(index: int) -> void:
 	_track_positions[track] = fposmod(position, bed.stream.get_length())
 
 
-## Park a finished bed and let go of the master it was holding. A bed faded to
-## `BED_SILENCE_DB` is still playing, which is what used to keep every retired
-## bed (and its stream) alive for the rest of the session: silence is not a stop.
-func _retire(bed: AudioStreamPlayer) -> void:
-	if not is_instance_valid(bed):
-		return
-	var index := _beds.find(bed)
-	if index >= 0:
+## Bookmark the last audible position, then stop the silent players.
+func _retire_others(target: AudioStreamPlayer) -> void:
+	for index in _beds.size():
+		var bed := _beds[index]
+		if bed == target or bed.stream == null:
+			continue
 		_remember_bed(index)
-	bed.stop()
-	bed.stream = null
-	bed.volume_db = BED_SILENCE_DB
-	if index >= 0:
+		bed.stop()
+		bed.stream = null
 		_bed_tracks[index] = ""
 	_purge_streams()
 

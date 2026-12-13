@@ -279,6 +279,9 @@ func start() -> void:
 		check(body.combat.begin_staff(), "normal staff admission")
 	elif body.rig.weapon == "bow":
 		check(body.combat.begin_draw(), "normal bow admission")
+		if body.rig.is_crossbow():
+			check(body.rig.phase in ["RELEASE", "ABILITY"], "a crossbow commits on the press")
+			return
 		var deadline := clock + 4.0
 		while body.rig.phase == "DRAWING" and clock < deadline: tick()
 		check(body.rig.phase == "HOLDING", "baseline draw reaches full charge")
@@ -290,8 +293,8 @@ func _bow_profiles() -> void:
 	for row in [["bow_short", 1.0, 0.28, 0.475, 3.0, 1.0, 35.0, 1.0],
 		["bow_recurve", 2.0, 0.28, 0.95, 2.25, 1.0, 38.0, 1.18],
 		["bow_long", 3.0, 0.28, 0.95, 1.5, 1.0, 60.0, 1.36],
-		["xbow_heavy", 2.4, 0.16, 0.55, 1.0, 0.8, 45.0, 1.15],
-		["xbow_auto", 0.2, 0.14, 0.12, 1.0, 1.0, 16.0, 0.55]]:
+		["xbow_heavy", 0.0, 0.16, 2.95, 1.0, 0.8, 90.0, 1.15],
+		["xbow_auto", 0.0, 0.14, 0.32, 1.0, 1.0, 16.0, 0.55]]:
 		case_name = "base_cadence/" + row[0]
 		reset(row[0], "snap_shot", true)
 		near(body.rig.charge_seconds(), row[1] / (row[4] * row[5]), "base draw and unchanged run modifier")
@@ -303,7 +306,7 @@ func _bow_profiles() -> void:
 		check(options.has("belfry_bolt") == crossbow and options.has("heron_flight") != crossbow,
 			"compacted bow indices keep their distinct starter specialties")
 		for charge in [0.0, 0.4, 1.0]:
-			near(Combat.damage_for(body.rig.bow_index, charge), row[6] * charge, "base damage follows actual charge")
+			near(Combat.damage_for(body.rig.bow_index, charge), row[6] if crossbow else row[6] * charge, "only drawn bows scale with charge")
 		if row[0] in ["bow_long", "xbow_heavy", "xbow_auto"]:
 			near(Rules.damage_for({"effect": {"kind": "projectile"}}, body.rig), row[6], "ability fallback uses this bow's damage")
 		start()
@@ -311,7 +314,22 @@ func _bow_profiles() -> void:
 		if world.projectiles.size() == 1:
 			near(world.projectiles[0].damage, row[6] * row[7], "actual run shot retains its damage modifier")
 		finish()
-		near(clock, (row[1] / row[5] + row[2] + row[3]) / row[4], "actual complete draw, release and recovery cadence", DT * 3.0)
+		var cycle: float = (row[1] / row[5] + row[2] + row[3]) / row[4]
+		near(clock, cycle / row[5] if crossbow else cycle, "complete shot cadence with the equipped profile", DT * 3.0)
+	case_name = "flat_damage_before_multipliers"
+	reset("bow_recurve", "snap_shot", true)
+	run.engine.replace_stacks({"broadhead": 3, "heavy_caliber": 1, "slow_hammer": 1, "lucky_charm": 1})
+	run.apply_stats()
+	body.rig.trinket_stats = {"flat_ranged": 4.0, "ranged_damage": 0.25}
+	check(body.combat.begin_draw(), "start a half-draw with both flat bonuses")
+	advance(body.rig.charge_seconds() * 0.5)
+	run.engine.rng.seed = success_seed
+	body.combat.release_draw()
+	check(world.projectiles.size() == 1 and world.projectiles[0].crit, "one real critical arrow")
+	if world.projectiles.size() == 1:
+		var expected := (38.0 + 4.0 + 3.0) * 0.5 * 1.25 * 1.16 * 1.5 * 1.18 * 2.0
+		near(world.projectiles[0].damage, expected, "both flats scale with draw, gear, Heavy Caliber, Slow Hammer, profile and crit exactly once")
+	finish()
 	case_name = "removed_weapon"
 	check(not Weapons.has("bow_twig") and Weapons.get_weapon("bow_twig").is_empty(), "removed weapon cannot enter the armory")
 	run.set_weapon("bow_twig")
@@ -551,12 +569,13 @@ func _input_cases() -> void:
 		while not run.extra_attacks.active and clock < deadline:
 			controls._step_attack(body)
 			tick()
-		check(run.extra_attacks.active and body.rig.phase == "DRAWING", "queued bonus takes priority over held next draw")
+		var phase := "ABILITY" if body.rig.is_crossbow() else "DRAWING"
+		check(run.extra_attacks.active and body.rig.phase == phase, "queued bonus takes priority over held next shot")
 		advance(body.rig.charge_seconds() * 0.25)
 		var before := starts.size()
 		controls._perform(body, "attack_up", target.get_aim_position())
-		check(run.extra_attacks.active and body.rig.phase == "DRAWING" and starts.size() == before,
-			"ordinary mouse-up neither cancels nor prematurely releases committed bonus draw")
+		check(run.extra_attacks.active and body.rig.phase == phase and starts.size() == before,
+			"ordinary mouse-up neither cancels nor repeats a committed bonus shot")
 		finish()
 		advance(0.5)
 		check(starts.size() == 2, "held root plus one bonus, no stolen extra normal attack")

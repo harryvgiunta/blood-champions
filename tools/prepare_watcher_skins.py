@@ -10,8 +10,8 @@ a whole-body skin for that skeleton:
     Watcher_OssuaryStalker  the fitted tunic, bone mask, bracers, lashed antlers
     Watcher_Gallowsroot     the long coat, bark plates, wooden mask, branch crown
 
-The fitted costume keeps its source UVs, materials and bind. Its face alone is
-recut in the fitted skin, not in the forest mob shared with the frontier:
+The fitted costume keeps its source UVs, materials and bind. The new cuts,
+crowns and masks belong to the fitted skin, not the frontier's forest mob:
 
 1.  Both GLBs are imported. The creature is turned to the ranger's facing and
     scaled by ``1 / fit_scale``, where ``fit_scale`` is the creature's neck
@@ -38,6 +38,8 @@ recut in the fitted skin, not in the forest mob shared with the frontier:
 5.  Replace the fitted mask, socket inserts and void bowl with the Watcher
     shell in ``watcher_faces.py``. The shared mask atlas supplies its carved
     surfaces; the jaw and sockets follow Head with the original neck fit.
+6.  Tailor the drape and reduce the crown, then bake short-range occlusion
+    and weathering on the finished costume into its vertex colours.
 
 The skin is exported without images: its surfaces keep the creature's material
 names, and ``scripts/warband/watcher_visual.gd`` dresses them with the shipped
@@ -64,10 +66,12 @@ from pathlib import Path
 import numpy as np
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from watcher_faces import FACE_NORMAL, FACE_PAINT, bake_face_atlas, replace_face
+from watcher_faces import FACE_NORMAL, FACE_ORM, FACE_PAINT, bake_face_atlas, replace_face
+from watcher_tailoring import tailor
 
 RANGER = ROOT / "assets" / "characters" / "ironwood_ranger.glb"
 FOREST = ROOT / "assets" / "characters" / "forest"
@@ -605,6 +609,61 @@ def build_skin(creature: Creature, rig: bpy.types.Object, node: str, fitted: np.
     return skin
 
 
+def weather_costume(mesh: bpy.types.Mesh) -> None:
+    """Short-range, direction-independent dirt accumulation, in linear RGB.
+
+    Sample on the tailored bind pose, not the unposed forest UV sheets. A
+    limited radius picks up lashings, overlaps and cloth folds without baking
+    an arm's shadow onto the ribs or painting a permanent light direction.
+    """
+    tree = BVHTree.FromPolygons([v.co for v in mesh.vertices], [p.vertices[:] for p in mesh.polygons])
+    colors = mesh.color_attributes.new(name="Patina", type="FLOAT_COLOR", domain="POINT")
+    mesh.color_attributes.active_color = colors
+    fabric = {i for i, mat in enumerate(mesh.materials) if mat.name in ("Forest_Cloth", "Forest_Leather")}
+    skip = {i for i, mat in enumerate(mesh.materials) if mat.name in ("Forest_Void", "Forest_Ember")}
+    material = np.zeros(len(mesh.vertices), dtype=np.int32)
+    for face in mesh.polygons:
+        material[list(face.vertices)] = face.material_index
+    # A cosine-weighted golden spiral over the outward hemisphere. Use the
+    # authored split normals and share samples at duplicate UV seam points.
+    normals = np.zeros((len(mesh.vertices), 3))
+    for loop, corner in zip(mesh.loops, mesh.corner_normals):
+        normals[loop.vertex_index] += corner.vector
+    samples = []
+    for i in range(32):
+        r = math.sqrt((i + 0.5) / 32)
+        theta = i * math.pi * (3.0 - math.sqrt(5.0))
+        samples.append(Vector((r * math.cos(theta), r * math.sin(theta), math.sqrt(1.0 - r*r))))
+    seen = {}
+    for v, rgb, normal, slot in zip(mesh.vertices, colors.data, normals, material):
+        if slot in skip:
+            rgb.color = (1.0, 1.0, 1.0, 1.0)
+            continue
+        n = Vector(normal).normalized()
+        p = v.co
+        key = (p.to_tuple(5), n.to_tuple(2))
+        if key not in seen:
+            frame = n.to_track_quat('Z', 'Y')
+            origin = p + n * 0.0015
+            occlusion = 0.0
+            for ray in samples:
+                distance = tree.ray_cast(origin, frame @ ray, 0.112)[3]
+                if distance is not None:
+                    occlusion += (1.0 - distance / 0.112) ** 2
+            seen[key] = 1.0 - 0.76 * occlusion / len(samples)
+        shade = seen[key]
+        # Uneven wet hem; high, exposed threads bleach cooler. No screen-space
+        # noise and no extra shader or texture fetch on the crowd path.
+        if slot in fabric:
+            height = p.z + 0.041 * math.sin(21*p.x + 7*p.y) + 0.018 * math.sin(47*p.y - 13*p.x)
+            wet = min(1.0, max(0.0, (0.60 - height) / 0.54))
+            shade *= 1.0 - 0.38 * wet
+            rgb.color = (shade * (0.87 + 0.13 * wet), shade * (0.96 - 0.09 * wet),
+                         shade * (1.0 - 0.32 * wet), 1.0)
+        else:
+            rgb.color = (shade, shade, shade, 1.0)
+
+
 def export(rig: bpy.types.Object, skin: bpy.types.Object, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     for obj in bpy.context.selected_objects:
@@ -621,6 +680,7 @@ def export(rig: bpy.types.Object, skin: bpy.types.Object, path: Path) -> None:
         export_yup=True,
         export_materials="EXPORT",
         export_image_format="NONE",
+        export_vertex_color="ACTIVE",
         export_texcoords=True,
         export_normals=True,
         export_tangents=True,
@@ -637,6 +697,8 @@ def write_metadata(species: str, path: Path, source: Path, creature: Creature,
                    fits: dict[str, Fit], skin: bpy.types.Object,
                    points: np.ndarray, mapped: np.ndarray, ranger_names: list[str], face: dict) -> dict:
     document = glb_document(path)
+    if not all("COLOR_0" in p["attributes"] for p in document["meshes"][0]["primitives"]):
+        raise ValueError(f"{species}: costume patina missing after export")
     skin_doc = document["skins"][0]
     nodes = document["nodes"]
     joints = [nodes[index].get("name", "") for index in skin_doc["joints"]]
@@ -675,9 +737,12 @@ def write_metadata(species: str, path: Path, source: Path, creature: Creature,
         "max_influences": MAX_INFLUENCES,
         "materials": [material.name for material in skin.data.materials if material is not None],
         "materials_from": "res://assets/characters/forest/" + source.name,
-        "face_material": {"surface": "Forest_Void", "albedo": FACE_PAINT, "normal": FACE_NORMAL},
+        "face_material": {"surface": "Forest_Void", "albedo": FACE_PAINT, "normal": FACE_NORMAL,
+                          "orm": FACE_ORM},
+        "vertex_colors": "COLOR_0: linear costume patina and local occlusion",
         "embedded_images": len(document.get("images", [])),
-        "source": "Original procedural forest costume refitted by tools/prepare_watcher_skins.py; "
+        "source": "Original forest costume refitted and weathered by tools/prepare_watcher_skins.py, "
+                  "drape and crown by tools/watcher_tailoring.py; "
                   "Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using "
                   "the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
         "source_sha256": {source.name: sha256(source), RANGER.name: sha256(RANGER)},
@@ -811,6 +876,8 @@ def build(species: str, captures: bool) -> dict:
     rig = build_export_rig(ranger, basis)
     skin = build_skin(creature, rig, spec["node"], fitted, normals, mapped, ranger_names)
     face = replace_face(species, skin, creature, fits["head"], normals)
+    tailor(species, skin, creature)
+    weather_costume(skin.data)
     export(rig, skin, output)
     metadata = write_metadata(species, output, source, creature, fits, skin, points,
                               mapped, ranger_names, face)

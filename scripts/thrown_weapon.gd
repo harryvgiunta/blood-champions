@@ -1,6 +1,6 @@
 extends Node3D
-## The root follows the original socket ray for combat. The drawn piece carries
-## its own balance and a small set of scenery-only material contact stations.
+## The socket ray keeps precise hits. Only hostiles get the wider sweep;
+## the visible piece still settles against scenery on its own contact points.
 
 signal impacted(enemy_hit: bool, impact_position: Vector3)
 
@@ -16,6 +16,12 @@ const Hitbox = preload("res://scripts/hitbox.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
+const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
+const HOSTILES := 2
+# A ray has no width. Widen a standard 0.30 m body to 0.90 m effective radius.
+const HIT_RADIUS := 0.30 * (3.0 - 1.0)
+const SPLASH_RADIUS := 1.5
+const SPLASH_SHARE := 0.40
 const GRAVITY := Vector3(0.0, -4.0, 0.0)
 const SPIN_SPEED := 11.0
 const REST_EXPIRY := 10.0 # From launch, not ten more seconds on a late receipt.
@@ -52,6 +58,8 @@ var impact_scale := 1.0
 var gravity_scale := 1.0
 ## `(target, position, damage, crit, proc_coeff)` on the authority.
 var on_hit: Callable = Callable()
+var on_splash: Callable # Secondary kill credit only; never a second attack roll.
+var splash_at := Vector3.INF
 ## `(impact_position) -> multiplier`, asked at the body the blade is about to land
 ## in. Danger Close and Eagle Eye are the only rows that read it.
 var damage_filter: Callable = Callable()
@@ -63,6 +71,8 @@ var _release_rotation := Quaternion.IDENTITY
 var _release_scale := Vector3.ONE
 var _query := PhysicsRayQueryParameters3D.new()
 var _material_query := PhysicsRayQueryParameters3D.new()
+var _sweep: PhysicsShapeQueryParameters3D
+var _sight: PhysicsRayQueryParameters3D
 var _balance := Vector3.ZERO # Socket-local approximate centre of mass.
 var _stations := PackedVector3Array()
 var _vertices := PackedVector3Array()
@@ -183,6 +193,16 @@ func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: floa
 	damage = shot_damage
 	_query.exclude = excluded
 	_material_query.exclude = excluded
+	if authoritative_damage and (hit_mask & HOSTILES) != 0:
+		var sphere := SphereShape3D.new()
+		sphere.radius = HIT_RADIUS
+		_sweep = PhysicsShapeQueryParameters3D.new()
+		_sweep.shape = sphere
+		_sweep.collision_mask = HOSTILES
+		_sweep.exclude = excluded
+		_sight = PhysicsRayQueryParameters3D.new()
+		_sight.collision_mask = 1
+		_sight.hit_from_inside = true
 	if not direction.is_zero_approx():
 		global_basis = Basis(Quaternion(Vector3.FORWARD, direction.normalized()))
 	if is_instance_valid(shooter):
@@ -246,13 +266,23 @@ func _fly(delta: float) -> void:
 	var hit := space.intersect_ray(_query)
 	var rewind := authoritative_damage and lag_comp != null and lag_ticks > 0
 	var refused := not hit.is_empty() and rewind and bool(lag_comp.refuses(
-		int(hit.collider_id), lag_comp.latest_tick() - lag_ticks, from, next, 0.05))
+		int(hit.collider_id), lag_comp.latest_tick() - lag_ticks, from, next,
+		HIT_RADIUS if _hostile(hit.collider) else 0.05))
 	if refused:
 		hit = {}
 	if not hit.is_empty():
 		hit.fraction = _fraction(from, next, hit.position)
 	hit = _scenery_sweep(space, hit, start, _visual.global_transform, age == delta)
-	if hit.is_empty() and rewind and not refused and _lag_historical_hit(from, next):
+	# Keep an aimed hit ahead of a graze, and stop the assist at the first
+	# material contact. The broad volume must not snag floors or party members.
+	if _sweep != null and (hit.is_empty() or _scenery(hit.collider)):
+		var limit := float(hit.get("fraction", 1.0))
+		if limit > 0.0:
+			var aided := _sweep_hostiles(space, from, (next - from) * limit, rewind)
+			if not aided.is_empty():
+				aided.fraction *= limit
+				hit = aided
+	if hit.is_empty() and rewind and _sweep != null and not refused and _lag_historical_hit(from, next):
 		return
 	if not hit.is_empty():
 		var end := _visual.global_transform
@@ -290,12 +320,13 @@ func _fly(delta: float) -> void:
 				# two-handed blade does.
 				if gore_mult >= 1.5 and collider.has_method("note_cleave"):
 					collider.note_cleave(velocity, "horizontal")
-				_apply_body_hit(collider, hit.position, headshot)
+				if _apply_body_hit(collider, hit.position, headshot):
+					_splash(hit.position, hit.collider_id)
 				# A body takes the blade with it: the piece stays where it landed
 				# and is the thrower's to pull back out (`WarbandBody.lodge_weapon`).
-				if not piece_id.is_empty() and collider.has_method("lodge_weapon") \
+				if not piece_id.is_empty() and is_instance_valid(collider) and collider.has_method("lodge_weapon") \
 						and bool(collider.lodge_weapon(self, piece_id)):
-					# The original ray earned this piece. Bring the closest material
+					# The direct hit earned this piece. Bring the closest material
 					# station to the wound rather than lodging an empty visual pivot.
 					var pose := start.interpolate_with(end, hit.fraction)
 					var nearest := pose * _stations[0]
@@ -308,6 +339,9 @@ func _fly(delta: float) -> void:
 					impacted.emit(true, hit.position)
 					return
 			visible = false
+		elif _scenery(collider):
+			# Keep the blast on the near side of the struck wall or floor.
+			_splash(hit.position + hit.normal * 0.02, hit.collider_id)
 		impacted.emit(hit_enemy, global_position)
 		return
 	_expire_flight()
@@ -386,18 +420,102 @@ func _land(hit: Dictionary, start: Transform3D, end: Transform3D, set_down: bool
 	_visual.global_transform = pose
 
 
-func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> void:
+# A body in a saved frame or an overlap list may already have been freed.
+func _hostile(unit: Variant) -> bool:
+	return is_instance_valid(unit) and unit != shooter and (unit.collision_layer & HOSTILES) != 0 \
+		and not unit.has_meta(&"ironwood_player") and unit.has_method("take_damage") and unit.get("alive") != false
+
+
+func _clear(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> bool:
+	_sight.from = from
+	_sight.to = to
+	return from.is_equal_approx(to) or space.intersect_ray(_sight).is_empty()
+
+
+## Cast the whole flight segment, not just the endpoints of a fast tick.
+## cast_motion ignores initial overlaps, including a point-blank release.
+func _sweep_hostiles(space: PhysicsDirectSpaceState3D, from: Vector3, motion: Vector3, rewind: bool) -> Dictionary:
+	var skipped: Array[RID]
+	for attempt in 8:
+		_sweep.transform = Transform3D(Basis.IDENTITY, from)
+		_sweep.motion = Vector3.ZERO
+		var contact := space.get_rest_info(_sweep)
+		var fraction := 0.0
+		if contact.is_empty():
+			_sweep.motion = motion
+			fraction = space.cast_motion(_sweep)[1]
+			if fraction >= 1.0: break
+			_sweep.motion = Vector3.ZERO
+			_sweep.transform.origin = from + motion * fraction
+			contact = space.get_rest_info(_sweep)
+			if contact.is_empty(): break
+		var unit := instance_from_id(contact.collider_id) as CollisionObject3D
+		if _hostile(unit):
+			# Test the shape centre, not a flank protruding through thin cover.
+			var owner_id := unit.shape_find_owner(contact.shape)
+			var centre := unit.to_global(unit.shape_owner_get_transform(owner_id).origin)
+			if _clear(space, _sweep.transform.origin, centre) and not (rewind and lag_comp.refuses(
+					contact.collider_id, lag_comp.latest_tick() - lag_ticks, from, from + motion, HIT_RADIUS)):
+				if attempt > 0: _sweep.exclude = _query.exclude
+				contact.collider = unit
+				contact.position = contact.point
+				contact.fraction = fraction
+				return contact
+		# A training pad, breakable or covered target is not a combat catch.
+		if attempt == 0: skipped = _query.exclude
+		skipped.append(contact.rid)
+		_sweep.exclude = skipped
+	if not skipped.is_empty(): _sweep.exclude = _query.exclude
+	return {}
+
+
+static func show_splash(parent: Node3D, at: Vector3) -> void:
+	if DisplayServer.get_name() != "headless":
+		ProcFx.blast_front(parent, at, SPLASH_RADIUS, ProcFx.SPARK)
+
+
+## A single physical shockwave on the host. The spent sphere can now serve
+## as the overlap query. No headshots, lodging or on-hit chains from splash.
+func _splash(at: Vector3, primary_id: int) -> void:
+	if _sweep == null or damage <= 0.0: return
+	splash_at = at
+	show_splash(get_parent() as Node3D, at)
+	var space := get_world_3d().direct_space_state
+	(_sweep.shape as SphereShape3D).radius = SPLASH_RADIUS
+	_sweep.motion = Vector3.ZERO
+	_sweep.transform = Transform3D(Basis.IDENTITY, at)
+	var spent := {primary_id: true}
+	for hit in space.intersect_shape(_sweep, 128):
+		var unit = hit.collider
+		if spent.has(hit.collider_id) or not _hostile(unit): continue
+		spent[hit.collider_id] = true
+		var centre: Vector3 = unit.get_aim_position() if unit.has_method("get_aim_position") else unit.global_position
+		if not _clear(space, at, centre): continue
+		if is_instance_valid(shooter) and unit.has_method("note_attacker"):
+			unit.note_attacker(shooter)
+		if unit.has_method("note_impact"):
+			unit.note_impact(ImpactRules.radial_force(at, centre))
+		var amount := _filtered(centre) * SPLASH_SHARE * Elements.multiplier(unit, Elements.PHYSICAL, shooter)
+		var before: Variant = unit.get("health")
+		unit.take_damage(amount, source_id, false)
+		if on_splash.is_valid() and is_instance_valid(unit) and unit.get("alive") == false:
+			var paid := amount if before == null else float(before) - float(unit.health)
+			on_splash.call(unit, true, paid)
+
+
+func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 	var amount := _filtered(at) * Elements.multiplier(target, Elements.PHYSICAL, shooter)
 	var before: Variant = target.get("health")
 	Shield.damage_ranged(target, amount, source_id, headshot, velocity)
 	if not is_instance_valid(target):
-		return
+		return true
 	var paid := amount if before == null else float(before) - float(target.get("health"))
 	if paid <= 0.0:
-		return
+		return false
 	BloodFx.impact(self, at, velocity, paid, headshot)
 	if on_hit.is_valid():
 		on_hit.call(target, at, paid, crit, proc_coeff)
+	return true
 
 
 ## The wound's own price, asked at the point the blade is about to land in.
@@ -413,28 +531,25 @@ func _lag_historical_hit(from: Vector3, to: Vector3) -> bool:
 	if frame.is_empty():
 		return false
 	var nodes: Array = frame.nodes
+	var excluded := _query.exclude
 	for row in nodes.size():
 		var candidate = nodes[row]
-		if not is_instance_valid(candidate) or not candidate.has_method("take_damage"):
+		if not _hostile(candidate) or excluded.has(frame.rids[row]) \
+				or not lag_comp.segment_hits_row(frame, row, from, to, HIT_RADIUS):
 			continue
-		if candidate.get("alive") != true or candidate.has_meta("ironwood_player"):
+		var point: Vector3 = frame.pos[row] + frame.offset[row]
+		if not point.is_finite() or not _clear(get_world_3d().direct_space_state, from, point):
 			continue
-		if _query.exclude.has(candidate.get_rid()) \
-				or not lag_comp.segment_hits_row(frame,row,from,to,0.05):
-			continue
-		var point: Vector3 = frame.pos[row]
-		if not point.is_finite():
-			continue
-		global_position = to
+		global_position = point
 		flying = false
 		visible = false
-		if authoritative_damage:
-			var headshot := Hitbox.is_headshot(candidate,point+Vector3.UP*1.1)
-			if is_instance_valid(shooter) and candidate.has_method("note_attacker"):
-				candidate.note_attacker(shooter)
-			if candidate.has_method("note_impact"):
-				candidate.note_impact(ImpactRules.projectile_force(velocity))
-			_apply_body_hit(candidate, point, headshot)
-		impacted.emit(true,point)
+		if is_instance_valid(shooter) and candidate.has_method("note_attacker"):
+			candidate.note_attacker(shooter)
+		if candidate.has_method("note_impact"):
+			candidate.note_impact(ImpactRules.projectile_force(velocity) * impact_scale)
+		var id: int = candidate.get_instance_id()
+		if _apply_body_hit(candidate, point, Hitbox.is_headshot(candidate, point)):
+			_splash(point, id)
+		impacted.emit(true, point)
 		return true
 	return false

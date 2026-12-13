@@ -95,6 +95,17 @@ class ShaftHost extends SessionScript:
 		send_roguelite_event(event)
 
 
+class FakeRunReceiver:
+	extends RefCounted
+	var sink: Dictionary
+
+	func _init(target: Dictionary) -> void:
+		sink = target
+
+	func apply_event(event: Dictionary) -> void:
+		sink["event"] = event
+
+
 class FakeWorld:
 	extends Node3D
 	var guards: Array = []
@@ -602,6 +613,124 @@ func run() -> void:
 	flow.leave_warband()
 	check(str(flow.warband_role()) == "offline" and flow.warband_intent.is_empty(),
 		"leaving a join that never landed drops the socket and the intent")
+
+	# --- MTU-safe reliable chunking & late-roster seating ------------------
+	var chunk_host: Variant = SessionScript.new()
+	chunk_host.name = "ChunkHost"
+	root.add_child(chunk_host)
+	var chunk_guest: Variant = SessionScript.new()
+	chunk_guest.name = "ChunkGuest"
+	root.add_child(chunk_guest)
+	chunk_guest._role = "client"
+	chunk_guest.warband = warband
+	chunk_guest.world = world
+
+	var big_warband_state: Variant = WarbandStateScript.new()
+	big_warband_state.save_path = WARBAND_SAVE
+	big_warband_state.reset_state()
+	for idx in 8:
+		var pid: int = big_warband_state.enlist_player("Champion_%d" % idx)
+		big_warband_state.grant_gear(pid, "iron_sword", 6)
+	var big_json := JSON.stringify(big_warband_state.to_dict())
+	var big_campaign := {
+		"warband": big_json,
+		"gold": 4321,
+		"players": {1: 1},
+		"positions": {1: Vector3(3.0, 0.5, -12.0)},
+		"layout": {"start": "town"},
+	}
+	check(not NetLimits.fits([big_campaign]),
+		"oversized campaign fixture exceeds a single NetLimits datagram (%d bytes)"
+			% NetLimits.message_size([big_campaign]))
+	var campaign_frames: Array = chunk_host.pack_chunks("campaign", big_campaign)
+	check(not campaign_frames.is_empty(), "oversized campaign packs into chunks")
+	var all_campaign_fit := true
+	for frame: Array in campaign_frames:
+		if not NetLimits.fits(frame):
+			all_campaign_fit = false
+	check(all_campaign_fit, "every campaign chunk fits inside NetLimits.PAYLOAD")
+	var got_campaign := {"payload": {}}
+	chunk_guest.campaign_received.connect(func(p: Dictionary) -> void: got_campaign["payload"] = p)
+	# Feed chunks including a duplicate index to confirm deduplication.
+	for frame: Array in campaign_frames:
+		chunk_guest.receive_chunk(frame[0], frame[1], frame[2], frame[3], frame[4])
+		if int(frame[2]) == 0 and campaign_frames.size() > 1:
+			chunk_guest.receive_chunk(frame[0], frame[1], frame[2], frame[3], frame[4])
+	check(int(got_campaign["payload"].get("gold", -1)) == 4321
+			and str(got_campaign["payload"].get("warband", "")) == big_json,
+		"chunked campaign round-trips intact through receive_chunk")
+
+	# Oversized roguelite sync dictionary also stays under NetLimits.PAYLOAD per chunk.
+	var big_entries: Array = []
+	for i in 60:
+		big_entries.append({"id": i, "name": "island_prop_%02d" % i, "at": Vector3(i, 0, -i)})
+	var big_run := {"t": "sync", "props": big_entries}
+	check(not NetLimits.fits([big_run]), "oversized roguelite sync exceeds a single datagram")
+	var run_frames: Array = chunk_host.pack_chunks("roguelite", big_run)
+	var all_run_fit := true
+	for frame: Array in run_frames:
+		if not NetLimits.fits(frame):
+			all_run_fit = false
+	check(all_run_fit, "every roguelite chunk fits inside NetLimits.PAYLOAD")
+	var received_run := {"event": {}}
+	var fake_run := FakeRunReceiver.new(received_run)
+	world.roguelite = fake_run
+	for frame: Array in run_frames:
+		chunk_guest.receive_chunk(frame[0], frame[1], frame[2], frame[3], frame[4])
+	check(str(received_run["event"].get("t", "")) == "sync"
+			and (received_run["event"].get("props", []) as Array).size() == 60,
+		"chunked roguelite sync round-trips intact through receive_chunk")
+	world.roguelite = null
+
+	# Out-of-order receive_ownership before chunked receive_warband still seats the guest body.
+	var seat_warband: Variant = WarbandStateScript.new()
+	seat_warband.save_path = WARBAND_SAVE
+	seat_warband.reset_state()
+	var host_only_dict: Dictionary = seat_warband.to_dict()
+	var late_id: int = seat_warband.enlist_player("LateBuddy")
+	var with_guest_json := JSON.stringify(seat_warband.to_dict())
+	var lent_copy: Variant = WarbandStateScript.new()
+	lent_copy.save_path = WARBAND_SAVE
+	lent_copy.reset_state()
+	lent_copy.lend(host_only_dict, 50)
+	var seat_ctrl := PossessionController.new()
+	world.add_child(seat_ctrl)
+	var seat_cam := Camera3D.new()
+	world.add_child(seat_cam)
+	seat_ctrl.setup(lent_copy, seat_cam, world)
+	seat_ctrl.local_peer_id = 42
+	chunk_guest.controller = seat_ctrl
+	chunk_guest.warband = lent_copy
+	chunk_guest.world = null
+	# Ownership arrives before warband has `late_id`: guest cannot spawn yet.
+	chunk_guest.receive_ownership({42: late_id}, {42: "LateBuddy"}, {42: Vector3(4.0, 0.0, -5.0)})
+	check(seat_ctrl.body_for_peer(42) == null,
+		"ownership before warband update skips missing roster entry without error")
+	# Chunked warband update arrives next and immediately seats the pending peer.
+	var wb_frames: Array = chunk_host.pack_chunks("warband", [with_guest_json, 777])
+	var all_wb_fit := true
+	for frame: Array in wb_frames:
+		if not NetLimits.fits(frame):
+			all_wb_fit = false
+	check(all_wb_fit, "every warband chunk fits inside NetLimits.PAYLOAD")
+	for frame: Array in wb_frames:
+		chunk_guest.receive_chunk(frame[0], frame[1], frame[2], frame[3], frame[4])
+	var seated_body = seat_ctrl.body_for_peer(42)
+	check(seated_body != null and seat_ctrl.player_for_peer(42) == late_id
+			and lent_copy.gold() == 777,
+		"chunked receive_warband seats a peer whose ownership arrived earlier")
+	if seated_body != null:
+		check(seated_body.spawn_point.distance_to(Vector3(4.0, 0.0, -5.0)) < 0.01,
+			"late-seated peer uses cached ownership position")
+	chunk_guest.controller = null
+	chunk_guest.warband = null
+	seat_ctrl.queue_free()
+	seat_cam.queue_free()
+	chunk_host.queue_free()
+	chunk_guest.queue_free()
+	big_warband_state.free()
+	seat_warband.free()
+	lent_copy.free()
 
 	# --- cleanup -----------------------------------------------------------
 	flow.active = false

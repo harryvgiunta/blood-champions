@@ -11,8 +11,7 @@ const EquipmentRules = preload("res://scripts/equipment_rules.gd")
 ## The sealed save container: AES-256 over a binary payload with an HMAC tail.
 const SaveFileScript = preload("res://scripts/save_file.gd")
 
-## Enough for two draughts or eight dressings before the first expedition.
-## Applies to fresh purses only; an existing world's balance is never rebased.
+## Starting purse for a fresh campaign and each new expedition.
 const STARTING_CREDITS := 50
 const DEFAULT_SAVE_PATH := "user://player_state.json"
 
@@ -132,11 +131,11 @@ const ITEMS := {
 	"xbow_heavy": {"name":"Heavy Crossbow", "short":"Hvy Xbow", "kind":"bow", "index":3, "price":360,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"A windlass crossbow of iron and horn",
-		"detail":"45 damage / slow reload / the bolt passes through one body / 1.5x proc"},
+		"detail":"90 damage / 200 m/s / fires instantly / 3.11 s base cycle / pierces one body / 1.5x proc"},
 	"xbow_auto": {"name":"Automatic Crossbow", "short":"Auto Xbow", "kind":"bow", "index":4, "price":320,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"A crank-fed repeater that empties a magazine as fast as the hand turns",
-		"detail":"16 damage / hold to fire / wide spread / 0.5x proc, built to feed chains"},
+		"detail":"16 damage / 70 m/s / fires instantly / 0.46 s base cycle / wide spread / 0.5x proc"},
 	"throwing_axe": {"name":"Throwing Axe", "short":"Throw Axe", "kind":"sword", "index":5, "price":45,
 		"category":"1h", "grip":"1h", "slot":"main",
 		"summary":"A short-hafted axe balanced to turn end over end",
@@ -449,7 +448,7 @@ func _exit_tree() -> void:
 func flush_purse() -> bool:
 	return not _purse_dirty or save_state()
 
-## A new campaign starts with the starting purse.
+## Reset only the purse, not the band's gear or banked keys.
 func reset(persist: bool = true) -> void:
 	if not persist and not flush_purse():
 		return # A memory-only reset must not discard an earned balance.

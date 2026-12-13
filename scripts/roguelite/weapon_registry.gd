@@ -59,7 +59,7 @@ const AUTHORED := {
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 0,
 		"description": "The bow a prisoner walks out of the wood with. A two-second " +
-"draw, the hardest shaft in the armory, and a 1.2x proc coefficient.",
+"draw, the hardest arrow among the bows, and a 1.2x proc coefficient.",
 	},
 	STARTER_MELEE: {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "hatchet",
@@ -76,8 +76,8 @@ const AUTHORED := {
 		"spread": 0.0, "projectile": "bolt", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.4, "gore": 1.6, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 4,
-		"description": "A slow, crushing bolt that passes through the first body " +
-"it meets. 1.5x proc coefficient.",
+		"description": "Fires a fast, heavy bolt instantly. Hold to repeat after a slow reload. " +
+"Pierces one body. 1.5x proc coefficient.",
 	},
 	"xbow_auto": {
 		"weapon_class": RANGED, "item_kind": "bow", "item_index": 4, "archetype": "repeater",

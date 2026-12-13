@@ -1,6 +1,5 @@
 extends SceneTree
-## Physics fixtures for the two separate contracts: where the visible steel
-## stops, and where the original throw ray may actually book a wound/pickup.
+## The material, primary hit, and secondary burst have separate contact rules.
 
 const Blade = preload("res://scripts/thrown_weapon.gd")
 const Archer = preload("res://scripts/archer.gd")
@@ -9,6 +8,18 @@ const Dummy = preload("res://scripts/warband/training_dummy.gd")
 const Body = preload("res://scripts/warband/warband_body.gd")
 const Limits = preload("res://scripts/net_limits.gd")
 const STEP := 1.0/60.0
+const History = preload("res://scripts/lag_compensation.gd")
+
+class Target extends StaticBody3D:
+	var alive := true
+	var health := 100.0
+	var hits := 0
+	var source := -1
+	func take_damage(amount: float, who: int, _headshot: bool) -> void:
+		hits += 1
+		source = who
+		health -= amount
+		alive = health > 0.0
 
 class Town extends Node3D:
 	var armory := Node3D.new()
@@ -97,6 +108,7 @@ func run() -> void:
 	check(not axe.flying and absf(nearest_material(axe,side.global_position+Vector3.LEFT*0.03,Vector3.LEFT))<0.001, "The turning haft clips a parallel wall the entire socket ray misses")
 	pell_end_before_birth(dummy)
 	body_booking(body)
+	await wide_throw()
 	stream._reset_world_trackers()
 	stream.free()
 	world.queue_free()
@@ -198,5 +210,80 @@ func body_booking(body: Body) -> void:
 	var end := stream._throw_rest(spear)
 	stream.receive_throw_end(packet[3],end)
 	stream.receive_throw(packet)
-	check(end.is_empty() and copy.is_queued_for_deletion() and not copy.visible, "Lodged host steel retires its replica instead of creating another recoverable piece")
+	check(not end.has("pose") and copy.is_queued_for_deletion() and not copy.visible, "Lodged host steel retires its replica instead of creating another recoverable piece")
 	check(body.take_lodged()=="javelin_iron" and body.take_lodged().is_empty(), "There is exactly one piece to recover")
+
+
+func target(at: Vector3, layer := 2, shapes := 1) -> Target:
+	var unit := Target.new()
+	unit.collision_layer = layer
+	unit.position = at
+	for i in shapes:
+		var shape := CollisionShape3D.new()
+		var sphere := SphereShape3D.new()
+		sphere.radius = 0.30
+		shape.shape = sphere
+		unit.add_child(shape)
+	world.add_child(unit)
+	return unit
+
+
+func wide_throw() -> void:
+	var at := Vector3(48, 2, 0)
+	var primary := target(at + Vector3.RIGHT * 0.87)
+	var neighbour := target(at + Vector3.RIGHT * 1.95, 2, 2)
+	neighbour.health = 2.0
+	var distant := target(at + Vector3.RIGHT * 3.1)
+	var ally := target(at + Vector3(1.1, 0.6, 0), 4)
+	var caster := target(at + Vector3.LEFT * 0.55)
+	var covered := target(at + Vector3(0.9, 0, -1.1))
+	slab(at + Vector3(1, 0, -0.65), Vector3(2, 2, 0.04))
+	var miss := target(at + Vector3(10.94, 0, 0))
+	var past := target(at + Vector3(20.85, 0, 0))
+	var history := History.new()
+	history.record(1, [past])
+	past.position.x += 5.0
+	history.record(2, [past])
+	var wall_at := at + Vector3.RIGHT * 30.0
+	slab(wall_at, Vector3(5, 3, 0.06))
+	var near_wall := target(wall_at + Vector3(1.2, 0, 0.5))
+	var behind := target(wall_at + Vector3(0.3, 0, -0.4))
+	await physics_frame
+	await physics_frame
+	var hits: Array = []
+	var kills: Array = []
+	var blade := shot("dagger", 2, at + Vector3.BACK * 2.0, Vector3.FORWARD, 68, 7)
+	blade.shooter = caster
+	blade.on_hit = func(unit, _where, _paid, _crit, _proc): hits.append(unit)
+	blade.on_splash = func(unit, died, _paid):
+		if died: kills.append(unit)
+	blade._fly(0.06) # Both endpoints miss the target, even with padding.
+	blade._fly(STEP)
+	check(not blade.flying and hits == [primary] and primary.health == 93.0 and primary.hits == 1,
+		"a fast flank graze inside three body radii pays one full direct hit")
+	check(neighbour.hits == 1 and is_equal_approx(neighbour.health, -0.8) and neighbour.source == 3 and kills == [neighbour],
+		"a two-shape neighbour takes only 40% and credits its kill to the thrower")
+	check(distant.hits == 0 and ally.hits == 0 and caster.hits == 0 and covered.hits == 0,
+		"splash respects distance, cover, the thrower and the party")
+	var wide := shot("dagger", 2, at + Vector3(10, 0, 2), Vector3.FORWARD, 68, 3)
+	wide._fly(0.06)
+	check(wide.flying and miss.hits == 0, "outside triple width the throw continues without a phantom burst")
+	var late := shot("dagger", 2, at + Vector3(20, 0, 2), Vector3.FORWARD, 68, 3)
+	late.lag_comp = history
+	late.lag_ticks = 1
+	late._fly(0.06)
+	check(not late.flying and past.hits == 1 and past.health == 93.0, "rewind accepts the same wide graze")
+	var wall_hit := shot("dagger", 2, wall_at + Vector3.BACK * 2.0, Vector3.FORWARD, 68, 3)
+	wall_hit._fly(0.06)
+	check(not wall_hit.flying and near_wall.hits == 1 and is_equal_approx(near_wall.health, 97.2) and behind.hits == 0,
+		"an impact on scenery splashes only the near side, never catching a body through the wall")
+	var close := shot("dagger", 0, miss.position + Vector3.LEFT * 0.65, Vector3.FORWARD, 60, 3)
+	close._fly(STEP)
+	check(not close.flying and miss.health == 93.0, "an overlap at release counts even if the throw immediately exits")
+	var receipt: Dictionary = bytes_to_var(var_to_bytes(stream._throw_rest(blade)))
+	check(receipt.has("splash") and receipt.splash.is_equal_approx(blade.global_position) and not receipt.has("pose"),
+		"a body impact sends only the actual burst location to the guest")
+	stream.receive_throw_end(405, receipt)
+	stream.receive_throw_end(405, receipt)
+	check(primary.hits == 1 and neighbour.hits == 1 and not stream._throw_mirrors.has(405),
+		"a replicated impact without a birth cannot repeat damage or create loot")

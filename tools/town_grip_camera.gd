@@ -144,9 +144,10 @@ func sequence(kit: Array) -> void:
 		await beat("lower", 18)
 	if actor.rig.weapon == "bow":
 		if not actor.combat.begin_draw(): push_error("refused draw: " + prefix)
-		await beat("aim", 180)
-		if actor.rig.draw_amount < 0.7: push_error("Bow did not reach aim: " + prefix)
-		actor.combat.release_draw()
+		if not actor.rig.is_crossbow():
+			await beat("aim", 180)
+			if actor.rig.draw_amount < 0.7: push_error("Bow did not reach aim: " + prefix)
+			actor.combat.release_draw()
 		await beat("release", 12)
 	elif actor.rig.staff_active:
 		if not actor.combat.begin_staff(): bad[prefix] = "Refused staff primary"

@@ -55,7 +55,7 @@ func check_cycle(r: Archer, height: float, label: String) -> void:
 		check(piece.get_arrow_direction().dot(-side) > 0.6, label + ": rail crosses body")
 		check(right.distance_to(piece.to_global(Bow.CB_TRIGGER)) < 0.012 * height, label + ": palm on trigger grip")
 		check(r._bone_world(r._ranged_fingers[1][2]).origin.distance_to(face) < 0.022 * height, label + ": index on trigger face")
-		check(piece.nocked_arrow.visible == r.is_automatic(), label + ": only self-cocking piece displays ready bolt")
+		check(piece.nocked_arrow.visible and piece.normalized_draw > 0.99, label + ": crossbow rests loaded")
 	else:
 		check(left.y < ls.y - 0.36 * height and right.y < rs.y - 0.30 * height, label + ": arms hang low")
 		check(right.distance_to(piece.get_nock_position()) > 0.32 * height, label + ": spare palm clear of cord")
@@ -67,8 +67,12 @@ func check_cycle(r: Archer, height: float, label: String) -> void:
 	check(r.phase == "READY" and emitted == before, label + ": resting never looses")
 	var rotation := piece.global_basis.orthonormalized().get_rotation_quaternion()
 	r.begin_draw() # This immediately solves the pose with zero elapsed time.
-	check(r.phase == "DRAWING" and left.distance_to(r.bow_hand.global_position) < 0.025 * height and right.distance_to(r.string_hand.global_position) < 0.025 * height, label + ": first press retains both hands")
-	check(rotation.angle_to(piece.global_basis.orthonormalized().get_rotation_quaternion()) < deg_to_rad(8), label + ": first press retains piece orientation")
+	if r.is_crossbow():
+		check(r.phase == "HOLDING" and r.draw_amount == 1.0 and piece.normalized_draw > 0.99, label + ": trigger is ready immediately")
+		check(r.bow_hand.global_position.distance_to(piece.get_grip_position()) < 0.002 * height and r.string_hand.global_position.distance_to(piece.to_global(Bow.CB_TRIGGER)) < 0.012 * height, label + ": both hands stay on the raised stock")
+	else:
+		check(r.phase == "DRAWING" and left.distance_to(r.bow_hand.global_position) < 0.025 * height and right.distance_to(r.string_hand.global_position) < 0.025 * height, label + ": first press retains both hands")
+		check(rotation.angle_to(piece.global_basis.orthonormalized().get_rotation_quaternion()) < deg_to_rad(8), label + ": first press retains piece orientation")
 	check(emitted == before, label + ": raising never looses")
 	if height > 1.0:
 		r.advance_animation(r.charge_seconds())

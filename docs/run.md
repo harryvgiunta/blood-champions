@@ -78,7 +78,7 @@ Each destination draws from these **16 shared challenges** and **four local elit
 | Frenzy | 30% more damage and movement speed |
 
 A local elite roll **adds** the named foe without shrinking the normal roster:
-Forest offers a bat (a runt before stage 3), warden, archer or grimoire; Cave
+Forest offers a runt, warden, archer or grimoire; Cave
 offers a bat, hell beast, gargoyle or succubus. The Pit adds an iron, swift or
 vicious clone (+50% life, speed or damage respectively), or a veteran with the
 next depth's kit. The Pit still sends one duelist at a time.
@@ -326,7 +326,7 @@ one.
 
 | Purse | What it is |
 | --- | --- |
-| `Warband.gold()` | the player's gold, kept in `PlayerState`; the town's vendors, the altar and the island's stall all spend it |
+| `Warband.gold()` | the party's shared gold, spent at town vendors, the altar and island stalls. Each new run starts with 50 gold. |
 | `Roguelite.keys` | personal, permanent boss rewards; banked as before, but not required for Armory access in the development build |
 
 A hostile pays **gold and nothing else**. It drops no steel, wears no loot and is
@@ -339,11 +339,24 @@ Full reward chests pay 24/32/40/48/56 by grade, mini chests 8 and hoards 60;
 add 6 in the Cave. Kill, clear and chest payouts all benefit from gold bonuses.
 Armory keys are paid separately, when a boss's Key chest is opened.
 
-Markets offer five goods, full shops six. Markets reserve two of those places
+Markets offer five goods, full shops six. Markets initially reserve two places
 for Collector's Bounty and Special Delivery unless capped. Every Special Delivery
 rank adds another half-price offer immediately, favoring legal copies of held
 items. Removing and re-equipping the perk does not reroll them. Ring of Value
 reduces non-Greed prices by 4% per rank, including training and deliveries.
+
+A **DPS dummy** stands to the right of every market and shop stall, inside the
+protected area. Its meter shows the party's combined damage per second over the
+last two seconds. Practice hits don't grant gold or loot.
+
+The **Gear Shop** at each stall sells makeshift and leather armor for all five
+slots. One or two pieces carry a magic effect shown on the card. Buying equips
+the displayed piece and drops any replaced owned gear at your feet.
+
+**Re-roll** refreshes only the current shelf, including sold spaces. It costs
+20 gold, doubling each time you re-roll that shelf. Wares and Gear Shop prices
+are personal and reset at the next stop, not when you close the window.
+Training allowances and Greed compacts are unchanged. Gold is shared.
 
 Training buys one rank of an equipped starter, learned skill or usable carried
 upgrade. Each player has two lessons per market and three per full shop. Lessons
@@ -398,6 +411,8 @@ biome, total kills, keys earned and party purse before teardown. Each seat
 books the result once and compares it to its own previous best. The ledger
 closes locally or on the next run; an admin return to town records no loss.
 On return, each player revives, loses run upgrades and wears their town gear again.
+The final purse is available in town until the next run opens. Changing floors,
+reviving or joining a run in progress does not reset the party's gold.
 The HUD fills an existing, non-modal receipt;
 it does not load the ledger skin or build the page on the last hit. In the
 frame profiler, `wipe.restore` covers town and body restoration, and `wipe.recap`
@@ -437,9 +452,9 @@ The special litter can temporarily exceed the ordinary nest's live cap.
 
 ### Flying threats
 
-Normal Forest combat fields cursed grimoires from level 2 and screech bats from
-level 3; Cave combat fields screech bats. Both species share the regular flying
-allotment: one per three global levels, rounded up, reduced to one on levels
+Forest combat fields cursed grimoires from level 2. Screech bats appear only
+in the Cave, starting at level 11. The regular flying allotment is one per
+three global levels, rounded up, reduced to one on levels
 5–10. Flying elites fill an allotment slot; a flying boss
 does not replace its escorts. A reduced budget can shorten the group. The rest
 of the roster stays grounded. Markets, shops and Blood Pit detours do not add
@@ -456,8 +471,9 @@ warden or the grimoire. The former rune-disc missiles are gone.
 
 **Screech bats** cross the arena in climbing, diving and banking passes instead
 of keeping one hover ring. After a half-second warning, each ordinary bat sprays
-calls in randomized directions for **0.3–2 seconds**, then recovers. Its **5× boss**
-sprays for **2.5–4 seconds**, distributing larger calls across a nearly full circle.
+calls every **0.20–0.32 seconds** for **0.3–2 seconds**, then recovers. Its **5× boss**
+sprays for **2.5–4 seconds**, sending a group of larger calls every **0.24–0.36
+seconds** across a nearly full circle.
 Thin, imperfect **orange rings** spread as they travel. A player, mob, wall or
 pillar returns a weaker **green echo**;
 the incident call lingers briefly, and overlapping fronts blend additively.
@@ -803,14 +819,16 @@ the remaining experimental rows marked `ready: false`, which are never offered.
 
 ### The Gear chest's armour
 
-A Gear chest offers **three items** above its lid: two armor pieces for different slots and one field weapon, shield or focus. Choose one with **G**, **left click** or **pad A**; only that item enters your pack, and nothing equips automatically. Cancelling or reopening preserves the same offers. Tier raises armor quality, not the number of items awarded. A legendary chest can offer mail on the first island. A cache or boss hoard still pays one armor piece; card and key chests pay none. Armor slots are random;
+A Gear chest offers **three items** above its lid: two armor pieces for different slots and one field weapon, shield or focus. Choose one with **G**, **left click** or **pad A** to equip it immediately. Cancelling or reopening preserves the same offers. Tier raises armor quality, not the number of items awarded. A legendary chest can offer mail on the first island. A cache or boss hoard still pays one armor piece; card and key chests pay none. Armor slots are random;
 the set comes off the level's ladder (makeshift and leather on island 1, mail
 from island 2, plate from island 4, all of it by island 5), raised by the
 promise's own rank, and is never worse than the piece the body already wears
 there. Naked and cloth are never rolled: one guards nothing and the other is the
 town's own robe.
 
-Each chosen piece appears in **Gear → Carried** with its own identity, even if another piece has the same name. Inspect it on the right to compare guard, level and welded modifiers. It has no effect until you choose **Equip** or **Replace** for its dedicated slot: Main Hand, Off-Hand, Head, Chest, Hands, Legs or Boots. A replaced owned piece goes back into your pack. **Unequip** keeps a worn piece; **right-click** a transferable item or choose **Drop** to put it on the ground and free its slot for another piece. Collecting dropped gear never equips it. Armory issues cannot be dropped. Run pieces expire when the expedition ends.
+Gear you pick up from the ground, take from a body or choose from a Gear chest fills its slot immediately. Replaced gear lands on the ground with its welded modifiers intact. A two-handed pickup replaces both hands; picking up a shield or focus puts down a two-handed weapon. Armory loans never become loose loot. Supplies go into your pack.
+
+In **Gear → Carried**, inspect guard, level and welded modifiers. Manual **Equip** or **Replace** keeps displaced gear in your pack. **Unequip** puts a worn piece away; **right-click** a transferable item or choose **Drop** to leave it on the ground. Run pieces expire when the expedition ends.
 
 A piece carries **one to three welded modifiers**, and the first is not a roll:
 every piece a chest pays comes welded. Quality buys the rest
@@ -846,9 +864,11 @@ In **Gear**, select a carried one-handed weapon and choose the main or off hand.
 
 Hold **right mouse** and face the incoming attack to block arrows, thrown weapons and directional spells with an equipped shield. The guard covers a 66-degree cone to either side of your aim. Each stopped hit costs 18 stamina; a shield never parries. Shots from behind and burning ground still hurt. A shield technique is never required to guard.
 
+A successful parry flashes **Parry!** in gold above your crosshair. A full block, including a passive shield block, flashes **Blocked!** in teal. Raising your guard alone doesn't trigger either notice.
+
 With a bow, hold **right mouse** to repeat **three-arrow basic volleys**. Each volley costs **36 stamina** before discounts, exactly three times a single shot, and each arrow deals **80%** damage. This volley does not roll a replacement technique. Right mouse takes priority while both buttons are held; left mouse retains ordinary shots and wheel-selected nocks.
 
-Tap **T** to throw any main-hand weapon, or hold and release for more speed. Each throw deals the modified damage of one normal swing (including a staff sweep) or one fully drawn arrow or bolt. Throwing has a **5-second cooldown** from release, even if you change weapons. Cancelling costs no stamina or cooldown.
+Tap **T** to throw any main-hand weapon, or hold and release for more speed. A throw can catch enemies up to 0.6 m beyond their outline. The first hit deals the modified damage of one normal swing (including a staff sweep) or one fully drawn arrow or bolt. Hitting an enemy or scenery sends out a **1.5 m shockwave** for **40% damage**. It won't hit the same enemy twice, hurt allies or pass through walls. Throwing has a **5-second cooldown** from release, even if you change weapons. Cancelling costs no stamina or cooldown.
 
 Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Throws pay for one basic attack. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Stamina on Kill** restores 2 per stack to the credited killer, once per enemy and never above maximum stamina; it allows ten stacks for a maximum of 20 stamina per kill. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 5% per stack, up to ten stacks / 50%.
 
@@ -949,10 +969,16 @@ Performed skills start at 15% and 1× power. Ranks 2–9 add one step each; rank
 
 Shortbow, Recurve (composite) and Longbow scale their entire attack cadence across
 draw, release and re-nock. Their unmodified full draws are approximately **0.33 s**,
-**0.89 s** and **2.0 s** respectively. Arrow velocity and crossbow timings are
-unchanged; normal haste and the bonus-attack rate compose on top. Longbow deals
+**0.89 s** and **2.0 s** respectively. Normal haste and the bonus-attack rate
+compose on top. Longbow deals
 **60 damage** at full draw. Twig Bow is no longer available; watchers and town
 archers carry Shortbows instead.
+
+Crossbows start loaded. Click to fire at full power, or hold to fire again after
+each reload. Releasing the button stops repetition without firing another bolt.
+The Heavy Crossbow deals **90 base damage** at **200 m/s** every **3.11 s**;
+the Automatic Crossbow deals **16** at **70 m/s** every **0.46 s**. These are
+base cycles before run modifiers and haste.
 
 Iron Dagger keeps its fast wheel-up **Prison shank**: a **0.5 s** base forward
 stab with **+200% attack speed**, resolving to **0.167 s** before other haste.
@@ -967,7 +993,7 @@ alongside other crit bonuses and subject to the existing 85% total crit cap.
 
 **Chance-based extra attacks are real normal attacks at exactly 5× the current
 normal attack speed, including normal haste.** They perform the whole melee
-swing, bow/crossbow draw and release, or staff cast and recovery, using live aim
+swing, bow draw and release, crossbow shot and reload, or staff cast and recovery, using live aim
 and the equipped weapon. They deal full normal damage through real arrows,
 spells and ability cues, not copied damage or ghost hits. Every bonus attack
 rolls normal abilities and all eligible on-hit effects again.

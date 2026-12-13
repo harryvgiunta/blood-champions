@@ -914,13 +914,20 @@ func check_sampler() -> void:
 		"and the body comes down with it (%.2f -> %.2f)"
 		% [standing_head, walker.head_hitbox_center().y])
 	walker.set_poise(false, false)
-	# This is the ordinary forward walk; watcher_motion measures signed travel.
-	for frame in 16:
+	# Check actual motion after the crouch releases, not the name of the
+	# last take sampled in a multi-clip blend.
+	var skeleton: Skeleton3D = walker.rig.skeleton
+	var lead := skeleton.find_bone("foot_l")
+	var trail := skeleton.find_bone("foot_r")
+	var separation := Vector2(INF, -INF)
+	for frame in 64:
 		walker.set_motion(Vector3.FORWARD * 2.0, true)
 		await physics_frame
-	var walking := walker.get_clip_name()
-	check(walking == "Walk_Loop" or walking == "Jog_Fwd_Loop",
-		"and a moving body walks on the rig's own cycle (%s)" % walking)
+		if frame >= 16:
+			var step_z := skeleton.get_bone_global_pose(lead).origin.z - skeleton.get_bone_global_pose(trail).origin.z
+			separation = Vector2(minf(separation.x, step_z), maxf(separation.y, step_z))
+	check(separation.x < -0.16 and separation.y > 0.16,
+		"after releasing cover both boots must come through (%s)" % separation)
 	# Walk and run are blended at matched foot phases, not merely selected
 	# by a threshold. Probe the real rig through acceleration and braking.
 	var gait = walker.rig

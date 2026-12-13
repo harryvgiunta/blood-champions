@@ -9,7 +9,7 @@
   "up_axis": "Y",
   "glb": {
     "file": "cave_open_bowl.glb",
-    "sha256": "21aa9374861ba0ae1750ad8b919cebc95d6193bd3eb0627bb7d468f2c80388bb"
+    "sha256": "700ab717e1279885a04ac68c8104406e1d718f7e9898f479aae20424dbfaa9dd"
   },
   "markers": {
     "Entry": [
@@ -441,7 +441,7 @@
   ],
   "geometry": {
     "meshes": 16,
-    "vertices": 15806,
+    "vertices": 15897,
     "triangles": 6712,
     "materials": 2,
     "embedded_images": 4,
@@ -457,7 +457,7 @@
         34.20000076293945
       ]
     },
-    "exported_uv_max_relative_edge_error": 5.6926752872943354e-05,
+    "exported_uv_max_relative_edge_error": 8.263351675974473e-05,
     "accessors_validated": 81,
     "source_meshes": [
       {
@@ -570,7 +570,7 @@
   },
   "uv": {
     "repeats_per_meter": 0.25,
-    "rock_max_relative_edge_error": 5.513591490391434e-05,
+    "rock_max_relative_edge_error": 8.263351675974473e-05,
     "floor_max_relative_edge_error": 1.3771997411371473e-06,
     "zero_area_triangles": 0,
     "floor_charts": "Continuous metric planar charts, seams only at slope creases",
@@ -580,7 +580,7 @@
     "scripts": [
       {
         "file": "tools/arena_mesh.py",
-        "sha256": "dc6a4d16524f54f92f8f9af35f3f459eb11087b7520241ef36d3484f67a17825"
+        "sha256": "a891fce835156b612f5ae6371142de71b9973115340c919f76e9cea766ea7cf0"
       },
       {
         "file": "tools/arena_caves.py",
@@ -588,7 +588,7 @@
       },
       {
         "file": "tools/arena_open_bowl.py",
-        "sha256": "b9f0620a9df6d589d1a98a106082f6c13d84410b56b328544bad9b246891b4a9"
+        "sha256": "eef863ab2cc35f5f9f14bdd6c6dba4ec129150209ba4668d5d3c61462c677e21"
       }
     ],
     "textures": [

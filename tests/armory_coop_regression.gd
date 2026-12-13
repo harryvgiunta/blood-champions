@@ -180,6 +180,8 @@ func _store_report(payload: Dictionary) -> void:
 	super(payload)
 	if payload.get("tag") == "strike_pell":
 		world.town.armory.get_node("PracticeHide").receive_training_hit(Vector3.FORWARD, 80.0)
+	elif payload.get("tag") == "strike_market":
+		world.roguelite.market_dummy.receive_training_hit(Vector3.FORWARD, 80.0)
 
 
 ## Bypass the local G guard, not the host. Keep a correlated caller waiting
@@ -316,6 +318,11 @@ func _on_probe(tag: String) -> void:
 			var keys: int = meta.keys
 			if ok: ok = await _refused_request(false, false, "field_armory_item:staff_fire")
 			ok = ok and meta.keys == keys
+			if ok:
+				_submit({"tag":"strike_market"})
+				ok = await _wait_until(func():
+					var target = world.roguelite.market_dummy
+					return is_instance_valid(target) and target.get_node("DpsMeter").text == "40.0 DPS", 3.0)
 		_:
 			var service := OTHER_STAND if tag == "armory_other" else STAND
 			var item := OTHER if tag == "armory_other" else KIT

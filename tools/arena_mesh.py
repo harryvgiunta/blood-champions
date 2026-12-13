@@ -204,6 +204,7 @@ class Arena:
         self.uv_errors = {"floor": 0.0, "rock": 0.0}
         self.slope = 0.0
         self.mesh_records = []
+        self.rock_feet = {}
 
     def mesh(self, name, surface, floor=False, closed=False):
         if not surface.faces:
@@ -300,7 +301,7 @@ class Arena:
                 surface.quad(a[i], a[j], b[j], b[i])
         self.mesh(name, surface, closed=True)
 
-    def rock(self, name, center, radius, height, sides=14):
+    def rock(self, name, center, radius, height, sides=14, *, footing=False):
         """Authored fractured strata with offset crowns, not a scaled stock primitive."""
         surface = Surface()
         cx, cy, z = center
@@ -316,6 +317,16 @@ class Arena:
                              cy + math.sin(a) * r - level * radius * 0.09,
                              z + level * height + (self.rng.uniform(-0.025, 0.025) * height if level > 0.8 else 0)))
             rings.append(ring)
+        if footing:
+            # A continuous rounded foot up to the first shoulder. Keep the
+            # fractured faces above it and the random stream for later rocks.
+            rise = height * factors[1][0]
+            for j, level in enumerate((z, z + rise)):
+                rings[j] = [(cx + math.cos(i * math.tau / sides) * radius,
+                             cy + math.sin(i * math.tau / sides) * radius, level)
+                            for i in range(sides)]
+            self.rock_feet[name] = {"center": godot((cx, cy, z + rise / 2)),
+                                    "radius": radius, "height": rise}
         for a, b in zip(rings, rings[1:]):
             for i in range(sides):
                 j = (i + 1) % sides
@@ -486,6 +497,8 @@ class Arena:
                        "provenance": "Original geometry authored for Blood Champions through the included deterministic Blender scripts. Existing repository procedural terrain_dirt and granite textures reused unchanged; no external models or texture downloads."},
             "layout": layout,
         }
+        if self.rock_feet:
+            metadata["rock_feet"] = self.rock_feet
         (DEST / f"{self.name}.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         print("ARENA_RESULT " + json.dumps({"id": self.name, "geometry": evidence,
                                            "uv": metadata["uv"], "slope": self.slope,

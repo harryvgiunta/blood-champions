@@ -19,15 +19,17 @@ def build():
             floor.quad(inner[i], outer[i], outer[j], inner[j])
     arena.mesh("FloorOpenClearing", floor, floor=True)
     arena.wall(rings[-1])
-    for i, (x, y) in enumerate(((-29, -14), (29, -12), (-28, 16), (29, 14))):
-        arena.rock(f"CoverOuterMonolith{i}", (x, y, 0.12), 1.4, 6.2 + i * 0.6)
+    # Set the heels just inside the flat meadow. A gap narrower than two
+    # ranked capsules between a monolith and the rising bank is a dead end.
+    for i, (x, y) in enumerate(((-25, -12), (26, -10), (-24, 13), (25, 12))):
+        arena.rock(f"CoverOuterMonolith{i}", (x, y, -0.18), 1.4, 6.5 + i * 0.6, footing=True)
     # Stagger cover through the fighting floor, leaving the reward disc and
     # widened entry line open even in the smaller cave export.
     pockets = [(-14, -10, 2.2, 3.8), (13, -8, 1.8, 3.2),
                (-16, 7, 2.3, 4.3), (15, 9, 2.0, 3.7),
                (-11, 18, 1.6, 2.9), (14, -19, 1.7, 3.4)]
     for i, (x, y, radius, height) in enumerate(pockets):
-        arena.rock(f"CoverInteriorBoulder{i}", (x, y, -0.18), radius, height)
+        arena.rock(f"CoverInteriorBoulder{i}", (x, y, -0.18), radius, height, footing=True)
     for name, point in {"Entry": (0, -23, 0), "Reward": (0, 3, 0),
                         "Gate0": (-8, 25, 0), "Gate1": (0, 25, 0),
                         "Gate2": (8, 25, 0), "Safe": (0, -12, 0)}.items():

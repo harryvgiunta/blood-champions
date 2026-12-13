@@ -122,7 +122,8 @@ func equip(item: String) -> bool:
 	check(ok, "equip %s on the field: %s" % [item, result])
 	if ok:
 		var index := 4 if item == "xbow_auto" else 3
-		check(rig.bow_index == index and rig.is_crossbow() and rig.is_automatic() == (item == "xbow_auto"),
+		observer.set_bow(index)
+		check(rig.bow_index == index and rig.is_crossbow() and rig.is_automatic(),
 			"compacted catalog preserves %s identity and trigger behavior" % item)
 	return ok
 
@@ -192,11 +193,12 @@ func burst() -> void:
 	var feed_snapshot := false
 	var start_tick: int = controller.sim_tick()
 	button(true)
+	check(bolt_ticks == [start_tick], "first press launches without a draw tick")
 	for i in 240:
 		await frame()
 		var phase := rig.phase
 		var p := measure(rig)
-		if braced.is_empty() and phase == "HOLDING": braced = p
+		if braced.is_empty() and phase == "RELEASE": braced = p
 		if not braced.is_empty():
 			# Recoil is a pitch kick, not a side swing. The more generous release
 			# cone does not apply to the feed or to the next raise.
@@ -209,7 +211,7 @@ func burst() -> void:
 			if phase != previous:
 				print("REPEATER_BOUNDARY tick=%d bolts=%d %s->%s pocket=%.3f aim_deg=%.2f model_yaw=%.2f chest_yaw=%.2f" %
 					[controller.sim_tick(), bolt_ticks.size(), previous, phase, p.seat, p.error, p.model, p.chest])
-				if previous == "READY" and phase == "DRAWING":
+				if previous == "READY" and phase == "RELEASE":
 					seen_restarts += 1
 					var rail_step := rad_to_deg((previous_pose.axis as Vector3).angle_to(p.axis))
 					check(rail_step < 3.0 and absf(previous_pose.height - p.height) < 0.035
@@ -231,8 +233,8 @@ func burst() -> void:
 	check(not braced.is_empty() and feed_snapshot and turned_release and turned_feed,
 		"observed full acquisition, retargets and feeding snapshot")
 	check(bolt_ticks.size() >= 4 and seen_restarts >= 3 and previous == "RECOVER",
-		"one trigger produced four physical bolts and three sampled READY-to-DRAW boundaries: %s / %d" % [bolt_ticks, seen_restarts])
-	var cycle := rig.charge_seconds() + rig.release_seconds() + rig.recover_seconds()
+		"one trigger produced four physical bolts and three READY-to-RELEASE boundaries: %s / %d" % [bolt_ticks, seen_restarts])
+	var cycle := rig.release_seconds() + rig.recover_seconds()
 	for i in range(1, bolt_ticks.size()):
 		var elapsed := float(bolt_ticks[i] - bolt_ticks[i-1]) / Engine.physics_ticks_per_second
 		check(absf(elapsed - cycle) < 0.09, "physical bolts %d/%d: %.3f s vs %.3f s cycle" % [i, i+1, elapsed, cycle])
@@ -259,15 +261,13 @@ func burst() -> void:
 
 func restart_and_swap() -> void:
 	var stopped := bolt_ticks.size()
-	# Unlike a windlass, releasing before the drum is ready must not spend a
-	# partial bolt or leave a retry pending. Then press once more from READY.
 	button(true)
-	await frames(3)
-	check(rig.phase == "DRAWING", "short trigger press began acquisition")
+	check(rig.phase == "RELEASE" and bolt_ticks.size() == stopped + 1, "short press fires immediately")
 	button(false)
 	await frames(60)
+	stopped += 1
 	check(rig.phase == "READY" and low() and bolt_ticks.size() == stopped,
-		"button-up before the first bolt cancels rather than firing on release")
+		"button-up neither cancels nor duplicates the paid bolt")
 	button(true)
 	for i in 100:
 		await frame()
@@ -280,8 +280,8 @@ func restart_and_swap() -> void:
 	# Same weapon mode, different piece. Do not lift the button for the swap:
 	# otherwise the input latch, rather than the gear change, stops the burst.
 	if not equip("xbow_heavy"): return
-	await frames(90)
-	check(not rig.is_automatic() and rig.phase == "READY" and low() and stopped == bolt_ticks.size(),
+	await frames(200)
+	check(rig.is_automatic() and rig.phase == "READY" and low() and stopped == bolt_ticks.size(),
 		"new windlass lowered; no draw or bolt inherited from a held repeater")
 	button(false)
 	check(stopped == bolt_ticks.size(), "releasing the stale press did not loose a windlass bolt")
@@ -289,12 +289,19 @@ func restart_and_swap() -> void:
 func windlass() -> void:
 	var before := bolt_ticks.size()
 	button(true)
-	await frames(180) # Beyond the windlass's full 2.4 s wind, inside its recovery.
-	check(rig.is_crossbow() and not rig.is_automatic() and bolt_ticks.size() == before + 1,
-		"windlass automatically looses at full draw without shortening its wind or recovery")
+	check(rig.phase == "RELEASE" and bolt_ticks.size() == before + 1, "heavy fires on press")
+	await frames(60)
+	check(rig.phase == "RECOVER" and not rig.active_bow.nocked_arrow.visible, "heavy reload starts with an empty rail")
+	witness_peer("heavy_reload", measure(rig))
+	capture("heavy_reload")
+	await frames(120)
+	check(bolt_ticks.size() == before + 1 and rig.active_bow.nocked_arrow.visible, "heavy feeds the bolt before it can fire again")
+	await frames(12)
+	check(bolt_ticks.size() == before + 2, "heavy repeats only after reloading")
+	capture("heavy_repeat")
 	button(false)
-	await frames(68)
-	check(rig.phase == "READY" and low() and bolt_ticks.size() == before + 1, "button-up during windlass recovery stops repetition without an extra bolt")
+	await frames(190)
+	check(rig.phase == "READY" and low() and bolt_ticks.size() == before + 2, "button-up during heavy recovery stops repetition without an extra bolt")
 
 func skill() -> void:
 	if not equip("xbow_auto"): return

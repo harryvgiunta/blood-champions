@@ -296,16 +296,16 @@ forged kit. It is the forest's own material language applied to worn gear.
 The campaign's watchers are these creatures and a human's fight at the same time.
 `tools/prepare_watcher_skins.py` turns each shipped creature mesh into a
 **whole-body skin for `ironwood_ranger.glb`'s 65-bone skeleton**, so
-`scripts/warband/watcher_visual.gd` can drive it with the warband's authored
-walk, run, swing, guard, flinch and fall instead of the six creature clips.
+`scripts/warband/watcher_visual.gd` can drive it with Watcher steps and the
+warband's swing, guard, flinch and fall instead of the six creature clips.
 
 What the tool does, in order:
 
 1. Both GLBs are imported and the creature is turned to the ranger's facing and
    scaled by `1 / fit_scale`, where `fit_scale` is the creature's `neck_01`
    height over the ranger's (warden 1.1312, stalker 1.0260, gallowsroot 1.1444).
-   The runtime scales the rig back up by the same number, so a watcher stands
-   exactly as tall as the creature it was.
+   The runtime scales the rig back up by the same number. Neck heights and
+   combat volumes stay the same; the new crowns sit lower.
 2. The ranger's arms are posed onto the creature's hanging arms (clavicle, upper
    arm, forearm, hand). That pose is the **bind**: the skin is weighted in it and
    exported on a skeleton whose rest *is* it, so the ranger's clips swing the
@@ -325,12 +325,17 @@ What the tool does, in order:
 5. `tools/watcher_faces.py` replaces the rigid face parts, not the hood, with a
    fitted shell on `Head`: smoke-dark horn for the warden and runt, chipped
    bone for the stalker, and split wood for Gallowsroot. Socket recesses and
-   mask share the existing head material slot and a pair of 512px pigment and
-   normal sheets. The warden's ember slits sit behind the brow, not on it.
+   mask share the head material slot and three 1024px sheets: sRGB pigment,
+   tangent normal and packed occlusion/roughness/metalness. The warden's
+   ember slits sit behind the brow, not on it.
+6. `tools/watcher_tailoring.py` cuts a narrower pleated robe, short slung
+   apron or heavy coat, and reworks the branching crowns. The finished
+   cloth and fittings carry local occlusion, fading and damp hems in the
+   mesh's vertex colours; each variant dyes cloth more strongly than hide.
 
 Each skin is one joined skinned mesh with the creature's material slots and **no
 embedded images**. `scripts/warband/watcher_visual.gd` copies the forest materials
-per body, binds the two mask maps to `Forest_Void`, and applies the variant tint.
+per body and binds the three mask maps to `Forest_Void` by name.
 Native forest mobs keep their original meshes and materials.
 
 ```powershell
@@ -343,20 +348,20 @@ The wrapper runs Blender 5.1 in background mode (`IRONWOOD_BLENDER` overrides th
 executable). Intermediates and the review captures land in
 `.runtime/watcher-skins/<species>/captures/`: the bind pose beside the source
 creature, then the ranger's own idle, walk, run, overhead, guard, stab and
-crouch, textured and in clay. Reimport in Godot and run
-`tests/watcher_variants_regression.gd` after a rebuild; it compares each skin
+crouch, textured and in clay. Those are fitting checks, not the game's gait.
+Reimport in Godot, rebake `tools/bake_blood_profiles.gd` for the new garments,
+then run `tests/watcher_variants_regression.gd`; it compares each skin
 against its adjacent JSON (fit scale, 65 bones, no images, node name) and the
 live bodies against the rig.
 
 | Skin | Triangles | Bones | Deforming bones | Bind height | Vertices |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Hollow warden | 28,470 | 65 | 22 | 3.76 m | 22,069 |
-| Ossuary stalker | 45,064 | 65 | 22 | 2.48 m | 31,106 |
-| Gallowsroot | 39,378 | 65 | 22 | 2.90 m | 27,367 |
+| Hollow warden | 37,508 | 65 | 22 | 2.68 m | 25,337 |
+| Ossuary stalker | 67,128 | 65 | 22 | 2.15 m | 44,166 |
+| Gallowsroot | 56,756 | 65 | 22 | 2.45 m | 37,707 |
 
-Measured from the exported GLBs. The height is the creature's own (the antler
-crown included, not in the collision capsule) and the runtime reproduces it
-exactly: `Archer.body_scale()` is `fit_scale x variant silhouette`, and
+Measured from the exported GLBs. Height includes the crown, which does not
+extend the collision capsule. `Archer.body_scale()` is `fit_scale x variant silhouette`, and
 `tests/watcher_variants_regression` asserts that a body earns the material it
 dresses with, that the ranger's own meshes are hidden under the skin, and that
 the head zone rides the rig's head.
@@ -368,21 +373,23 @@ for the watcher's AnimationPlayer, not a replacement for the Ranger GLB. Mount i
 as `watcher`; each clip contains a full pose on the same 65 bones. Left and right
 are the **actor's** sides when facing gameplay −Z, not the imported model's axes.
 
-| Player clip | Actor travel | Metres per full cycle¹ | Peak sole clearance¹ |
+| Player clip | Actor travel | Walk (m/cycle) | `_Fast` (m/cycle) |
 | --- | --- | ---: | ---: |
-| `watcher/Watcher_Side_Left` | −X | 0.640 | 0.088 m |
-| `watcher/Watcher_Side_Right` | +X | 0.640 | 0.088 m |
-| `watcher/Watcher_Backstep` | +Z (walk backward) | 0.900 | 0.104 m |
+| `watcher/Watcher_Walk` | −Z | 1.36 | 2.42 |
+| `watcher/Watcher_Side_Left` | −X | 0.80 | 1.48 |
+| `watcher/Watcher_Side_Right` | +X | 0.80 | 1.48 |
+| `watcher/Watcher_Backstep` | +Z | 1.04 | 1.80 |
 
-¹ Unscaled Ranger metres. The baker measures stride from the evaluated support
-ankle's travel divided by its stance fraction, and clearance at the Ranger boot
-landmarks. Multiply stride by `body_scale()` for the fitted watcher's metres.
-Each clip loops in 1.0 s, baked at 60 Hz; phase 0 is left touchdown and 0.50
-is right touchdown. Each foot supports for 60% of the cycle: left 0.00–0.60,
-right 0.50–1.00 and 0.00–0.10. Swing clearance peaks at 0.80 (L) and 0.30 (R).
-The root stays still. The pelvis transfers weight as the knees flex and the
-stance foot counter-travels at constant speed; advance phase by distance, not
-by elapsed time at an assumed speed.
+Distances are unscaled Ranger metres. Each direction has a walk with double
+support and a faster take with a flight phase, baked at 60 Hz. The left and
+right legs carry weight at phases 0.30 and 0.80 respectively; each foot is
+down for 34 frames while walking and 20 on the fast take. The root stays
+still. The mixer aligns steps with actual travel, including diagonals, and
+advances by distance divided by the blended stride and the body's scale.
+The host uses post-collision motion; a guest uses the motion it displays.
+`tests/watcher_motion_regression.gd` measures the fitted feet through the
+walk, pursuit, reversal, braking, guard and strike. Append `-- --capture`
+to a rendered run at 60 fixed fps for frames in `.runtime/watcher-motion/`.
 
 Rebuild from the project root with the managed Godot 4.7.2 console executable
 (or `GODOT_PATH`), using the shipped `ironwood_ranger.glb` and its tracked import

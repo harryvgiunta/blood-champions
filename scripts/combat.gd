@@ -28,7 +28,7 @@ const TWO_HAND_STAMINA := 24.0
 ## the arena's two crossbows. The scout bow is priced for a rapid hand - almost
 ## a recurve's shaft (35) on a nock clock (`Archer.BOW_DATA`'s
 ## `recover_seconds`) that runs at half a war bow's.
-const BASE_DAMAGE := [35.0, 38.0, 60.0, 45.0, 16.0]
+const BASE_DAMAGE := [35.0, 38.0, 60.0, 90.0, 16.0]
 ## How far from a body an aim point may lie and still be a place that body could
 ## be shooting at. The longest ray either mode casts is 120 m, so this is the
 ## sanity bound with room to spare, not a reach.
@@ -399,7 +399,12 @@ func begin_draw(arrows: int = 1, basic_only: bool = false) -> bool:
 	rig.begin_draw()
 	_basic_bow_draw = basic_only
 	if arrows > 1: rig.stack_nock(arrows - 1)
-	update_aim()
+	if rig.is_crossbow():
+		# Commit through the ordinary release gate now, not on button-up.
+		# Only a blocked cover shot can be deferred until exposure.
+		release_draw()
+	else:
+		update_aim()
 	return true
 
 func _throw_available() -> bool:
@@ -670,8 +675,7 @@ func _release_archer() -> void:
 				or not _pay_attack(BOW_STAMINA * rig.nock_arrows()):
 			rig.cancel_draw()
 			return
-		var seconds: float = (rig.release_seconds() + rig.recover_seconds()) / maxf(rig.run_compact_rate * rig.extra_attack_rate, 0.01)
-		if not _basic_bow_draw and weapon_attack.call(seconds, clampf(rig.draw_amount, 0.0, 1.0)):
+		if not _basic_bow_draw and weapon_attack.call(get_attack_interval(), clampf(rig.draw_amount, 0.0, 1.0)):
 			return
 	if launch_origin.is_finite() and launch_direction.length_squared() > 0.5:
 		rig.release_string(launch_origin,launch_direction)
@@ -1995,7 +1999,7 @@ func get_attack_interval(hand: String = "") -> float:
 	if rig.weapon in ["sword","dagger","dual"] and rig.phase not in ["RELEASE", "RECOVER", "T_RELEASE", "T_RECOVER"]:
 		return rig.melee_seconds(hand)
 	if rig.weapon == "bow":
-		return rig.release_seconds() + rig.recover_seconds()
+		return (rig.release_seconds() + rig.recover_seconds()) / maxf(rig.bow_cycle_rate(), 0.01)
 	return Archer.RELEASE_SECONDS + Archer.RECOVER_SECONDS
 
 func advance(delta: float) -> void:
@@ -2068,15 +2072,15 @@ static func aim_point_valid(at: Vector3, point: Vector3) -> bool:
 		return false
 	return point.distance_squared_to(at) <= AIM_REACH * AIM_REACH
 
-## `scale` is the shooter's trinket multiplier; enemies pass nothing. `flat` is
-## the arrow's additive bonus, added once after the draw multiplier.
+## All flat points join the base before draw strength and gear scaling.
 static func damage_for(bow_index: int, charge: float, scale: float = 1.0,
 		flat: float = 0.0) -> float:
-	return float(BASE_DAMAGE[clampi(bow_index, 0, BASE_DAMAGE.size() - 1)]) \
-		* clampf(charge, 0.0, 1.0) * maxf(scale, 0.0) + flat
+	var power := 1.0 if Archer.crossbow_profile(bow_index) else clampf(charge, 0.0, 1.0)
+	var base := float(BASE_DAMAGE[clampi(bow_index, 0, BASE_DAMAGE.size() - 1)]) + flat
+	return base * power * maxf(scale, 0.0)
 
-static func bow_damage(archer, charge: float) -> float:
-	return damage_for(archer.bow_index, charge, archer.ranged_scale(), archer.flat_bonus("flat_ranged"))
+static func bow_damage(archer, charge: float, shot_bonus: float = 0.0) -> float:
+	return damage_for(archer.bow_index, charge, archer.ranged_scale(), archer.flat_bonus("flat_ranged") + shot_bonus)
 
 ## One ordinary main-hand hit. Never inherit a previous overhead or volley.
 static func throw_damage(archer) -> float:

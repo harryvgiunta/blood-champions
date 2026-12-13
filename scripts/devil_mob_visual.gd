@@ -499,10 +499,15 @@ class FittedRig extends Archer:
 		# the thrust is almost extended on contact, the chop partway down.
 		var contact := 0.30 if is_diagonal_swing("right") else (0.90 if _right_variant == "stab" else 0.56)
 		var impact := lerpf(window.x, window.y, contact)
-		# Start the chop's descent on the last beat of the warning. Compressing
-		# the whole downswing into .05 s moved the branch 70 cm in one sample.
+		# Start the descent on the last beat of the warning. A fast fitted
+		# sweep (44 ms on the stalker) needs time for the shoulder to uncoil
+		# before the strike. Slow sweeps already have it. All arrive at the
+		# original impact sample on the exact same gameplay tick.
+		var contact_delay := strike * STRIKE_DAMAGE_SHARE
 		var lead := minf(0.11, windup * 0.32) if variant == "overhead" else 0.0
-		var early := lerpf(window.x, impact, lead / maxf(0.001, lead + strike * STRIKE_DAMAGE_SHARE))
+		if is_diagonal_swing("right"):
+			lead = clampf(0.080 - contact_delay, 0.0, windup * 0.14)
+		var early := lerpf(window.x, impact, lead / maxf(0.001, lead + contact_delay))
 		match state:
 			"WINDUP":
 				if lead > 0.0 and elapsed > windup - lead:
@@ -530,6 +535,31 @@ class FittedRig extends Archer:
 		# continues normally, still at its own view/LOD solve cadence.
 		_advance_motion(delta)
 		_update_pose(delta)
+
+	func _diagonal_chamber_wrist(wrist: Vector3, axis: Vector3, lane: Vector3, grip: Transform3D,
+			held: Node3D, weight: float) -> Vector3:
+		# Fitted bodies don't wear Ranger helmets. Projecting the whole
+		# bounding box against the face could displace a wrist by a quarter
+		# metre in a single frame as the piece turned. Test the
+		# nearest station on the carried piece against the rounded hood instead.
+		# Empty claws have no visible piece to steer around the head.
+		if bare_claws or weight <= 0.0 or held == null:
+			return wrist
+		var model := held.get_node_or_null("Model") as MeshInstance3D
+		if model == null:
+			return wrist
+		var box := model.get_aabb()
+		var centre := _bone_world(_bones.Head) * Vector3(0.0, 0.09, 0.01)
+		var offset := (wrist - centre) / _looks_height + axis * grip.origin.dot(-grip.basis.z.normalized())
+		var closest := offset + axis * clampf(-offset.dot(axis), -box.end.z, -box.position.z)
+		var radius := 0.165 + 0.5 * maxf(box.size.x, box.size.y)
+		var gap := radius - closest.length()
+		if gap <= 0.0:
+			return wrist
+		# Bias the normal towards the authored passing side before the
+		# closest point reaches the centre. Never flip the bend plane there.
+		var outward := closest + lane * maxf(0.0, 0.075 - closest.dot(lane))
+		return wrist + outward.normalized() * (gap * weight * _looks_height)
 
 	func _fit_edge_wrist(arm: int, axis: Vector3, grip: Transform3D, delta: float,
 			contact := Vector3.INF) -> void:

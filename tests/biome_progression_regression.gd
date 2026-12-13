@@ -56,7 +56,7 @@ func check_boards() -> void:
 				doubled += 1
 				var price: Dictionary = contract.trial_params
 				expect(price.has("id") and price.label.to_upper() in contract.label, "gate discloses the rolled challenge before travel")
-				expect(next >= 3 or price.id != "bat", "the first board respects the bat's opening floor")
+				expect(contract.biome == "caves" or price.id != "bat", "only Cave destinations can promise an elite bat")
 			else:
 				expect(not contract.trial_params.has("id"), "no double challenge on another promise")
 			expect(contract.chest.surface != Mods.CHEST_KEY, "random combat gates never promise a Key chest")
@@ -300,11 +300,12 @@ func claim_rewards() -> void:
 				expect(player.ability_level(chosen) == rank_before + 1, "ability promise grants one rank of the chosen skill")
 			elif payout == Mods.PAYOUT_GEAR:
 				if str(gear.get("slot", "")) in ["main", "off"]:
-					expect(world.warband.pack_of(player.player_id).count(gear_id) == hand_count + 1
-						and player.packed_armor.size() == packed, "gear promise grants only the chosen hand item")
+					expect(world.warband.pack_of(player.player_id).count(gear_id) == hand_count
+						and world.warband.roster.equipped_of(player.player_id)[gear.slot] == gear_id,
+						"gear promise equips the chosen hand item")
 				else:
-					expect(player.packed_armor.size() == packed + 1 and player.packed_armor.has(chosen),
-						"gear promise packs only the chosen armor")
+					expect(player.packed_armor.size() == packed and player.armor_piece(gear.slot).get("uid") == chosen,
+						"gear promise equips only the chosen armor")
 			else:
 				expect(player.engine.stacks_of(chosen) == stacks + 1, "card promise grants the chosen upgrade")
 		elif payout == Mods.PAYOUT_KEYS:

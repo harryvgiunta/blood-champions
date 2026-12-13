@@ -61,6 +61,7 @@ var input_enabled := true:
 ## Authority-side handling for scene interactions (revive, loot and climb out).
 var world_action: Callable = Callable()
 var field_access := Callable()
+var loot: WarbandLoot
 ## Spectating changes the camera target, never input ownership.
 var watched: Actor = null
 
@@ -523,7 +524,7 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			var holds := _held_offhands if hand == "left" else _held_attacks
 			if holds.has(actor): return true
 			var held := HeldAttack.new()
-			held.mode = "repeater" if mode == "bow" and actor.rig.is_automatic() else mode
+			held.mode = mode
 			held.variant = value.variant
 			if not _held_attacks.has(actor) and not _held_offhands.has(actor):
 				var cancel := _end_attacks.bind(actor)
@@ -678,10 +679,10 @@ const LODGED_REACH := 2.6
 
 
 ## The body's `K`: the nearest body carrying a thrown blade gives one back, and
-## the piece goes into its collector's pack. The soul's own back is asked too, so a
+## the piece goes into its collector's hand. The soul's own back is asked too, so a
 ## blade that stuck in the thrower can be recovered. Answers whether one came out.
 func pull_lodged(actor: Actor) -> bool:
-	if not is_instance_valid(actor) or not actor.alive or actor.downed or _warband == null or _warband.lent or player_of(actor) <= 0:
+	if loot == null or not is_instance_valid(actor) or not actor.alive or actor.downed or _warband == null or _warband.lent or player_of(actor) <= 0:
 		return false
 	if (field_access.is_valid() and not field_access.call(actor)) or _warband.is_in_town(player_of(actor)):
 		return false
@@ -703,10 +704,10 @@ func pull_lodged(actor: Actor) -> bool:
 		found = actor
 	if found == null:
 		return false
-	var piece := str(found.take_lodged())
-	if piece.is_empty():
+	var piece := str(found.lodged_pieces().back())
+	if piece.is_empty() or not loot.receive_item(actor.peer_id, piece, actor.global_position).ok:
 		return false
-	_warband.grant_gear(player_of(actor), piece)
+	found.take_lodged()
 	SfxScript.pickup(actor.global_position + Vector3.UP)
 	return true
 
@@ -919,12 +920,12 @@ func _step_attack(actor: Actor, first_press := false, hand := "right") -> bool:
 	arm_lag(actor, actor.view_tick if actor != active_actor else -1)
 	actor.update_combat_cover_side()
 	match held.mode:
-		"bow", "repeater", "volley":
+		"bow", "volley":
 			if rig.phase == "HOLDING" and not rig.charge_frozen:
 				actor.combat.release_draw()
 				return true
 			if actor.combat.begin_draw(3 if held.mode == "volley" else 1, held.mode == "volley"):
-				if held.mode == "repeater": rig.set_repeater_held(true)
+				if rig.is_automatic(): rig.set_repeater_held(true)
 				return true
 		"staff":
 			return actor.combat.begin_staff()
@@ -952,17 +953,18 @@ func _end_attack(actor: Actor, release := false, hand := "right") -> void:
 	if actor == active_actor:
 		if hand == "left": _right_button = RightButton.UP
 		else: _attack_held = false
-	if held.mode not in ["bow", "repeater", "volley"]: return
-	if held.mode == "repeater": actor.rig.set_repeater_held(false)
+	if held.mode not in ["bow", "volley"]: return
+	if actor.rig.is_automatic():
+		actor.rig.set_repeater_held(_held_attacks.has(actor) or _held_offhands.has(actor))
 	if hand == "right" and _held_offhands.has(actor) and _held_offhands[actor].mode == "volley": return
 	var run = actor.roguelite
 	var bonus: bool = is_instance_valid(run) and run.extra_attacks.active
 	actor.update_combat_cover_side()
 	if not bonus and actor.rig.phase in ["DRAWING", "HOLDING"]:
-		# Ordinary bows/windlasses can release their current partial draw.
-		# A repeater still cancels an incomplete feed on button-up.
-		if release and held.mode in ["bow", "volley"]: actor.combat.release_draw()
-		else: actor.combat.stop_for_action()
+		# Only a bow has a partial draw. A crossbow press already committed
+		# its release, even when cover is still waiting for a clear shot.
+		if not release: actor.combat.stop_for_action()
+		elif not actor.rig.is_automatic(): actor.combat.release_draw()
 
 ## Menus, drafts and lost focus cannot leave a trigger running behind the UI.
 func cancel_attack() -> void:

@@ -84,7 +84,10 @@ func _inventory() -> Array:
 func _total_gear() -> int:
 	var total: int = player.packed_armor.size() + player.armor.size()
 	for count in game.warband.pack_of(player.player_id).counts().values(): total += int(count)
-	return total
+	for slot in Equipment.SLOTS:
+		if not game.warband.roster.find(player.player_id).equipped[slot].is_empty() and not game.warband.is_armory_issue(player.player_id, slot):
+			total += 1
+	return total + game.pickups.size()
 
 func _chest(tier: String, chosen_index: int) -> void:
 	var hud = game.roguelite_hud
@@ -168,26 +171,28 @@ func _chest(tier: String, chosen_index: int) -> void:
 	var packed: Dictionary = player.packed_armor.duplicate(true)
 	var pack: Dictionary = game.warband.pack_of(player.player_id).counts().duplicate()
 	var worn: Dictionary = player.armor.duplicate(true)
-	var stacks: Dictionary = player.engine.stacks.duplicate()
 	var props_before: int = director._props.size()
 	Aim.key(game, KEY_G)
 	check(director.prop_for_serial(serial) == null and not director._owed_chests.has(serial), "one confirmed choice spends and releases its chest")
 	check(_total_gear() == total + 1 and director._props.size() == props_before - 1, "one grant only, with no random bonus or Faulty Chests leftovers")
-	check(player.armor == worn and player.engine.stacks == stacks and director._worn_armor(player) == before[4]
-		and str(body.rig.held_main_id) == before[5], "a claim neither equips nor activates welded modifiers")
+	check(player.packed_armor == packed and game.warband.pack_of(player.player_id).counts() == pack,
+		"picking a reward leaves carried spares untouched")
 	if chosen.slot in Armor.SLOTS:
-		check(player.packed_armor.get(chosen.uid) == chosen and player.packed_armor.size() == packed.size() + 1
-			and game.warband.pack_of(player.player_id).counts() == pack, "only the chosen complete armor piece enters carried armor")
+		worn[chosen.slot] = chosen
+		check(player.armor == worn and body.rig.armor_piece(chosen.slot) == int(chosen.set), "the chosen armor is worn immediately")
+		for id: String in chosen.mods: check(player.engine.stacks_of(id) > 0, "the chosen armor activates its welded effects")
 	else:
-		pack[chosen.item_id] = int(pack.get(chosen.item_id, 0)) + 1
-		check(player.packed_armor == packed and game.warband.pack_of(player.player_id).counts() == pack, "only the chosen hand copy enters the personal pack")
+		check(player.armor == worn and game.warband.roster.equipped_of(player.player_id)[chosen.slot] == chosen.item_id,
+			"the chosen hand item goes straight into its slot")
 	var claimed := _inventory()
 	check(not director.choose_draft(1, serial, chosen_index, str(chosen.uid)).ok and _inventory() == claimed, "a duplicate choice cannot grant twice")
 	hud.close_all()
-	if chosen_index == 0 and player.packed_armor.has(chosen.uid): await _equip_and_drop(chosen)
+	if chosen_index == 0 and player.armor_piece(chosen.slot) == chosen: await _equip_and_drop(chosen)
 
 func _equip_and_drop(piece: Dictionary) -> void:
 	var sheet = game.paperdoll
+	if not check(game.inventory_action("unequip", "run_worn", piece.slot, piece.uid).ok,
+		"the newly equipped reward can be put away for manual inspection"): return
 	sheet.open(player.player_id)
 	await process_frame
 	await process_frame
@@ -197,13 +202,12 @@ func _equip_and_drop(piece: Dictionary) -> void:
 	sheet._shelves.ensure_control_visible(tile)
 	await process_frame
 	var slot := str(piece.slot)
-	var expected := str(sheet.run_pack_rows[piece.uid].entry.expected)
 	check(not director.inventory_action(1, "equip", "run_pack", piece.uid, "stale-slot").ok
 		and player.packed_armor.has(piece.uid), "explicit equip also refuses a stale expected slot identity")
 	await _capture("gear-inventory-carried")
 	_click(sheet.action_buttons.equip, MOUSE_BUTTON_LEFT)
 	check(player.armor_piece(slot) == piece and not player.packed_armor.has(piece.uid)
-		and body.rig.armor_piece(slot) == int(piece.set), "only the explicit Equip button fills that armor slot")
+		and body.rig.armor_piece(slot) == int(piece.set), "the explicit Equip button still fills that armor slot")
 	check(sheet.slot_rows[slot].run_piece == piece, "the worn inventory slot displays the equipped instance")
 	for id: String in piece.mods: check(player.engine.stacks_of(id) > 0, "explicit equip activates the piece's welded effects")
 	await process_frame
@@ -223,10 +227,8 @@ func _equip_and_drop(piece: Dictionary) -> void:
 	if not check(copies == 1 and drop != null, "right-click creates exactly one real ground pickup for the same piece"): return
 	check(not game.inventory_for_peer(1, "drop", "run_worn", slot, piece.uid).ok, "replaying the old worn identity cannot drop another copy")
 	check(game.loot.quick_loot(drop, 1).ok and not game.loot.quick_loot(drop, 1).ok
-		and player.packed_armor.get(piece.uid) == piece, "the ground instance can be collected only once, still carried")
-	expected = str(player.armor_piece(slot).get("uid", game.warband.roster.equipped_of(player.player_id).get(slot, "")))
-	check(game.inventory_for_peer(1, "equip", "run_pack", piece.uid, expected).ok
-		and player.armor_piece(slot) == piece, "the vacated dedicated slot can be explicitly refilled")
+		and player.armor_piece(slot) == piece and not player.packed_armor.has(piece.uid),
+		"the ground instance refills the slot and can be collected only once")
 	await _capture("gear-inventory-refilled")
 	sheet.close()
 

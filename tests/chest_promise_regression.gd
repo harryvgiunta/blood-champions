@@ -394,10 +394,24 @@ func _check_trading() -> void:
 		if not check(host.shop_wares.size() == 1, "one stall at stop %d" % stop): return
 		var serial: int = host.shop_wares.keys()[0]
 		var stall := host.prop_for_serial(serial)
+		await physics_frame
+		var dummy := host.market_dummy
+		if not check(is_instance_valid(dummy), "a practice target stands at stop %d" % stop): return
+		var aim := dummy.get_aim_position()
+		var lane := PhysicsRayQueryParameters3D.create(aim + Vector3.BACK * 3.0, aim, 1 | 2)
+		var hit := dummy.get_world_3d().direct_space_state.intersect_ray(lane)
+		check(hit.get("collider") == dummy and host._brood.sheltered(dummy.global_position, -3.4),
+			"the protected practice lane reaches the dummy on floor %d" % stop)
+		check(dummy.get_node("DpsMeter").text == "0.0 DPS" and not host.live_mobs().has(dummy),
+			"each stop starts a fresh meter outside the encounter")
 		buyer.body.global_position = stall.global_position + Vector3.BACK
 		other.body.global_position = stall.global_position + Vector3.BACK + Vector3.RIGHT
 		var capacity := 2 if stop in [6, 16] else 3
 		check(host.training_left(GUEST) == capacity, "a new floor refreshes the lesson budget")
+		check(host.reroll_quote(serial, 1, false).price == Director.REROLL_BASE
+			and host.reroll_quote(serial, 1, true).price == Director.REROLL_BASE,
+			"a new market or full shop resets both reroll fees")
+		_check_armor_stock(host.gear_wares_for(serial, 1))
 		if stop == 6:
 			await _shop_investments(serial, buyer, hud)
 			guest._floor_serial = host._floor_serial
@@ -406,6 +420,7 @@ func _check_trading() -> void:
 			guest.level = stop
 			guest.apply_event(host._inventory_event(other))
 			check(guest.training_wares_for(GUEST) == host.training_wares_for(GUEST), "guest sees the same lessons as the host")
+			await _check_rerolls(stall, serial, buyer, hud)
 		for lesson in capacity:
 			var quote := _lesson(GUEST, starter)
 			if rank == Rules.MAX_PROC_LEVEL:
@@ -437,6 +452,115 @@ func _check_trading() -> void:
 		if rank < Rules.MAX_PROC_LEVEL:
 			check(not host.train(serial, GUEST, _lesson(GUEST, starter)).ok, "no extra lesson on a spent floor")
 	check(rank == 10 and other.ability_level(starter) == 10, "four regular stops can master a starter without random ranks")
+
+
+func _check_armor_stock(gear: Array) -> void:
+	var slots := {}
+	var magic := 0
+	for ware: Dictionary in gear:
+		var piece: Dictionary = ware.piece
+		var item: Dictionary = State.ITEMS[piece.item_id]
+		check(ware.price > 0 and item.slot == piece.slot and item.set == piece.set
+			and (piece.item_id.begins_with("armor_leather_") or piece.item_id.begins_with("armor_makeshift_")),
+			"the gear shop sells basic armor for real gold")
+		slots[piece.slot] = true
+		if not piece.mods.is_empty():
+			magic += 1
+			check(piece.mods.size() == 1 and Mods.ready_of(piece.mods[0]), "magic stock carries a real effect")
+	check(slots.size() == 5 and magic in [1, 2], "one offer per armor slot with one or two magic pieces")
+
+
+func _check_rerolls(stall: Node3D, serial: int, buyer, hud) -> void:
+	var market := host.shop_wares_for(serial, 1).duplicate(true)
+	var neighbor: Array = host.shop_wares[serial][GUEST].duplicate(true)
+	var gear := host.gear_wares_for(serial, 1)
+	var lessons := host.training_left(1)
+	var initial := host.reroll_quote(serial, 1, true)
+	var price := int(initial.price)
+	var cash := host.gold()
+	hud.open_shop(serial, market)
+	hud._gear_button.pressed.emit()
+	await _shop_picture("gear")
+	var grid: GridContainer = hud._overlay_body.get_node("Cards")
+	check(grid.get_child_count() == gear.size() and hud._reroll_button.is_visible_in_tree()
+		and hud._reroll_button.text.contains(str(price)), "the gear shelf displays a priced reroll")
+	var idx := gear.find_custom(func(row): return not row.piece.mods.is_empty())
+	if not check(idx >= 0, "a magic item is available to buy"): return
+	var item: Dictionary = gear[idx]
+	var quote := host.shop_quote(item, 1)
+	var card = grid.get_child(idx)
+	var effect := str(item.piece.mods[0])
+	var before := int(buyer.engine.stacks_of(effect))
+	check(card._body.text.contains(Mods.name_of(effect)) and card._value.text.contains(str(item.price))
+		and card._sigil.texture != null, "the magic item's effect, price and icon are visible before purchase")
+	game.warband.spend_gold(cash)
+	hud._refresh()
+	check(hud._reroll_button.disabled and card.disabled and not host.reroll(serial, 1, initial).ok
+		and not host.buy(serial, idx, 1, quote).ok and not item.get("sold", false)
+		and host.reroll_quote(serial, 1, true) == initial, "insufficient gold neither consumes equipment nor raises the reroll fee")
+	game.warband.award_gold(cash)
+	hud._refresh()
+	card.pressed.emit()
+	cash -= int(item.price)
+	check(host.gold() == cash and buyer.armor_piece(item.piece.slot) == item.piece
+		and buyer.engine.stacks_of(effect) == before + 1 and not host.buy(serial, idx, 1, quote).ok,
+		"the magic purchase equips and charges exactly once")
+	var ordinary := gear.find_custom(func(row): return row.piece.mods.is_empty())
+	var plain: Dictionary = gear[ordinary]
+	check(host.buy(serial, ordinary, 1, host.shop_quote(plain, 1)).ok and buyer.armor_piece(plain.piece.slot) == plain.piece
+		and host.gold() == cash - int(plain.price), "a plain piece also equips for the quoted gold")
+	cash = host.gold()
+	var unsold := gear.find_custom(func(row): return not row.get("sold", false))
+	var stale := host.shop_quote(gear[unsold], 1)
+	var stock_before := host.shop_wares_for(serial, 1).duplicate(true)
+	var next_reward := host._rng.state
+	hud._reroll_button.pressed.emit()
+	cash -= price
+	var rolled := host.gear_wares_for(serial, 1)
+	_check_armor_stock(rolled)
+	check(host.gold() == cash and not rolled.any(func(row): return row.get("sold", false))
+		and host.shop_wares_for(serial, 1) == stock_before and host.reroll_quote(serial, 1, false).price == price,
+		"gear reroll refills sold slots without touching market wares or price")
+	check(not host.buy(serial, unsold, 1, stale).ok and not host.reroll(serial, 1, initial).ok
+		and host.reroll_quote(serial, 1, true).price == 2 * price and host.gold() == cash,
+		"old purchases and reroll requests cannot spend gold against the new shelf")
+	hud.close_all()
+	host._open_shop(serial, buyer.body)
+	hud._gear_button.pressed.emit()
+	check(hud._reroll_button.text.contains(str(2 * price)), "closing the shop does not reset a reroll")
+	hud._reroll_button.pressed.emit()
+	cash -= 2 * price
+	check(host.gold() == cash and host.reroll_quote(serial, 1, true).price == 4 * price,
+		"second gear reroll costs double and raises the next charge again")
+	var kept := host.gear_wares_for(serial, 1).duplicate(true)
+	hud._gear_button.pressed.emit()
+	var compacts := stock_before.filter(func(w): return w.get("compact", false))
+	var old_ware := host.shop_quote(stock_before[0], 1)
+	hud._reroll_button.pressed.emit()
+	var refreshed := host.shop_wares_for(serial, 1)
+	check(host.gold() == cash - price and host.reroll_quote(serial, 1, false).price == price * 2
+		and refreshed != stock_before and not host.buy(serial, 0, 1, old_ware).ok, "market reroll replaces old quotes and doubles its own price")
+	check(kept == host.gear_wares_for(serial, 1) and host.training_left(1) == lessons
+		and refreshed.filter(func(w): return w.get("compact", false)) == compacts and host._rng.state == next_reward,
+		"rerolls preserve the other shelf, compacts, lesson allowance and upcoming encounter rolls")
+	check(host.shop_wares[serial][GUEST] == neighbor, "a buyer cannot reroll the other player's shelf")
+	hud.close_all()
+	_mirror_prop(stall)
+	var request := {"t":"reroll", "serial":serial, "quote":guest.reroll_quote(serial, GUEST, true)}
+	cash = host.gold()
+	host.handle_request(GUEST, request.merged({"quote":initial}, true))
+	host.handle_request(GUEST, request.merged({"quote":request.quote.merged({"price":1}, true)}, true))
+	host.players[GUEST].body.global_position += Vector3.BACK * 10
+	host.handle_request(GUEST, request)
+	host.players[GUEST].body.global_position -= Vector3.BACK * 10
+	check(host.gold() == cash and host.shop_wares[serial][GUEST] == neighbor, "foreign, altered and out-of-reach rerolls fail without spending")
+	host.handle_request(GUEST, request)
+	host.handle_request(GUEST, request)
+	guest.apply_event({"t":"stock", "peer":GUEST, "serial":serial, "wares":host.shop_wares[serial][GUEST].duplicate(true),
+		"field":host._floor_serial, "seed":host.run_seed})
+	guest.apply_event(host._inventory_event(host.players[GUEST]))
+	check(host.gold() == cash - price and guest.gear_wares_for(serial, GUEST) == host.gear_wares_for(serial, GUEST)
+		and guest.reroll_quote(serial, GUEST, true).price == 2 * price, "one guest reroll spends once and mirrors the new gear and fee")
 
 
 func _shop_investments(serial: int, buyer, hud) -> void:

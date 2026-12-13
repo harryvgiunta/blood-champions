@@ -140,7 +140,7 @@ func run() -> void:
 	for item: String in ["sword_arming", "dagger_iron", "sword_great", "staff_fire", "staff_bone"]: await melee(item)
 	await melee("sword_arming", true)
 	await paired()
-	for item: String in ["bow_short", "bow_recurve", "bow_long", "xbow_heavy"]:
+	for item: String in ["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto"]:
 		await ranged(item)
 	await spell()
 	await interruptions()
@@ -285,7 +285,8 @@ func ranged(item: String) -> void:
 		"bow_short": [1.0 / 3.0, 1.755 / 3.0],
 		"bow_recurve": [2.0 / 2.25, 3.23 / 2.25],
 		"bow_long": [2.0, 4.23 / 1.5],
-		"xbow_heavy": [2.4, 3.11],
+		"xbow_heavy": [0.0, 3.11],
+		"xbow_auto": [0.0, 0.46],
 	}
 	check(is_equal_approx(draw, expected[item][0]) and is_equal_approx(cycle, expected[item][1]),
 		item + ": outside-run draw, release and recovery use the balanced cadence")
@@ -325,6 +326,18 @@ func ranged(item: String) -> void:
 	check(shots.size() == count and actor.rig.phase == "READY", item + ": up during recovery cannot invent a shot")
 	shots.clear()
 	button(true)
+	if rig.is_crossbow():
+		check(shots.size() == 1 and rig.phase == "RELEASE", item + ": one physical bolt on button-down")
+		if not shots.is_empty():
+			check(shots[0].charge == 1.0 and is_equal_approx(shots[0].speed, 200.0 if item == "xbow_heavy" else 70.0),
+				item + ": a tap has full power and full bolt speed")
+		button(false)
+		await frames(12)
+		button(true)
+		button(false)
+		await frames(ceili(cycle * HZ))
+		check(shots.size() == 1 and rig.phase == "READY", item + ": tapping during reload cannot queue a second shot")
+		return
 	await frames(maxi(2, floori(draw * HZ * 0.35)))
 	if item == "bow_short": await capture("bow_partial_draw")
 	var fraction: float = actor.rig.draw_amount

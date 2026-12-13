@@ -51,6 +51,7 @@ static func perform(actor, id: String) -> bool:
 	if actor.rig.staff_active:
 		return actor.combat.begin_staff()
 	if actor.rig.weapon == "bow":
+		if actor.rig.is_crossbow(): return actor.combat.begin_draw() and actor.ability.active
 		if actor.rig.draw_amount < 0.98: return false
 		actor.combat.release_draw()
 		return actor.ability.active

@@ -14,6 +14,7 @@ const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
+const Armor = preload("res://scripts/armor_data.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Draft = preload("res://scripts/roguelite/world_draft.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
@@ -23,7 +24,7 @@ const PointerGate = preload("res://scripts/pointer_gate.gd")
 const LAYER := 7
 ## How many carried upgrades the plate lists before it says "and more".
 const MOD_ROWS_SHOWN := 12
-enum ShopPage { WARES, TRAINING, COMPACTS }
+enum ShopPage { WARES, TRAINING, COMPACTS, GEAR }
 const CARD_COLUMNS := 3
 const CARD_GAP := 14
 const SHOP_CARD_WIDTH := 380.0
@@ -70,6 +71,9 @@ var _shop_heading := ""
 var _shop_gold := 0
 var _shop_scroll: ScrollContainer
 var _training_button: Button
+var _gear_button: Button
+var _reroll_button: Button
+var _reroll_quote := {}
 var _close_shop: Button
 var _draft: Draft
 var _shop_buttons: Array[Button] = []
@@ -208,15 +212,26 @@ func _build() -> void:
 	_overlay_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_overlay_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_overlay_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_training_button = Button.new()
-	_training_button.name = "Training"
-	_training_button.pressed.connect(_turn_training)
-	header.add_child(_training_button)
 	_close_shop = Button.new()
 	_close_shop.name = "CloseShop"
 	_close_shop.text = "LEAVE SHOP"
 	_close_shop.pressed.connect(close_all)
 	header.add_child(_close_shop)
+	var shelves := _ledger_row(column)
+	_gear_button = Button.new()
+	_gear_button.name = "GearShop"
+	_gear_button.pressed.connect(_turn_gear)
+	_training_button = Button.new()
+	_training_button.name = "Training"
+	_training_button.pressed.connect(_turn_training)
+	_reroll_button = Button.new()
+	_reroll_button.name = "Reroll"
+	_reroll_button.theme_type_variation = &"PrimaryButton"
+	_reroll_button.tooltip_text = "Refresh this shelf. The price doubles until the next stop."
+	_reroll_button.pressed.connect(_on_reroll_pressed)
+	for button in [_gear_button, _training_button, _reroll_button]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		shelves.add_child(button)
 
 	_shop_scroll = ScrollContainer.new()
 	_shop_scroll.name = "ShopScroll"
@@ -466,9 +481,9 @@ func _build_recap() -> void:
 	_recap_bank_caption = _ledger_label(totals, 18, Ledger.BONE_DIM, "Keys in your bank")
 	_recap_bank_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_recap_bank = _recap_value(totals)
-	_recap_gold = _recap_row(totals, "Gold in the party purse")
+	_recap_gold = _recap_row(totals, "Gold (resets next run)")
 	page.add_child(HSeparator.new())
-	_ledger_label(page, 17, Ledger.BONE, "Kept: gold, unspent keys and weapon unlocks.")
+	_ledger_label(page, 17, Ledger.BONE, "Kept: unspent keys and weapon unlocks.")
 	_ledger_label(page, 17, Ledger.BONE, "Lost: run upgrades, chest armour and run skills.")
 	_recap_guide = _ledger_label(page, 18, BRASS)
 	_recap_guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -667,9 +682,22 @@ func refresh_shop(serial: int, wares: Array) -> void:
 func _show_shop_gold(gold: int) -> void:
 	_shop_gold = gold
 	_overlay_title.text = "%s  ·  %d GOLD" % [_shop_heading, gold]
+	_reroll_button.disabled = _reroll_quote.is_empty() or gold < int(_reroll_quote.price)
 	for button in _shop_buttons:
 		if button is Card:
 			button.show_price(gold)
+
+
+func _turn_gear() -> void:
+	if _shop_open:
+		_draw_shop(ShopPage.WARES if _shop_page == ShopPage.GEAR else ShopPage.GEAR)
+
+
+func _on_reroll_pressed() -> void:
+	if not _shop_open or _reroll_button.disabled or _reroll_quote.is_empty(): return
+	var result: Dictionary = director.reroll(_overlay_serial, director.local_peer(), _reroll_quote)
+	_overlay_hint.text = result.message
+	if result.ok: _shop_scroll.scroll_vertical = 0
 
 
 func _turn_training() -> void:
@@ -690,10 +718,16 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 	var runner = _local_player()
 	var left := int(director.training_left(peer))
 	var training := page == ShopPage.TRAINING
+	var gear := page == ShopPage.GEAR
+	var rows: Array = _shop_wares
+	if training:
+		rows = director.training_wares_for(peer)
+	elif gear:
+		rows = director.gear_wares_for(_overlay_serial, peer)
 	var compact_count := 0
 	var in_stock := 0
 	if not training:
-		for ware: Dictionary in _shop_wares:
+		for ware: Dictionary in rows:
 			if ware.get("compact", false):
 				compact_count += 1
 			elif not ware.get("sold", false):
@@ -708,8 +742,14 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 	elif compacts:
 		_shop_heading = "GREED COMPACTS"
 	else:
+		if gear: _shop_heading = "GEAR SHOP"
 		_shop_heading += "  ·  %d IN STOCK" % in_stock
+	_gear_button.text = "BACK TO WARES" if gear else "GEAR SHOP"
 	_training_button.text = "BACK TO WARES" if training else "TRAINING  ·  %d LEFT" % left
+	_reroll_quote = {} if training or compacts else director.reroll_quote(_overlay_serial, peer, gear)
+	_reroll_button.visible = not _reroll_quote.is_empty()
+	if _reroll_button.visible:
+		_reroll_button.text = "RE-ROLL  ·  %d GOLD" % _reroll_quote.price
 
 	var turn: Button
 	if compact_count > 0:
@@ -725,14 +765,13 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 	grid.add_theme_constant_override("v_separation", CARD_GAP)
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_overlay_body.add_child(grid)
-	var rows: Array = director.training_wares_for(peer) if training else _shop_wares
 	for index in rows.size():
 		var ware: Dictionary = rows[index]
 		if bool(ware.get("compact", false)) != compacts:
 			continue
 		var card := _shop_card(ware, runner, left)
 		if not training:
-			card.name = "Ware_%d" % index
+			card.name = ("Gear_%d" if gear else "Ware_%d") % index
 		# A shelf index is not a purchase index. Keep the director's original
 		# position and the quote for this exact rendering, never a fresh quote
 		# for whatever might be in that slot when the button is released.
@@ -750,16 +789,21 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 	_overlay.show()
 	if not refreshing:
 		_shop_scroll.scroll_vertical = 0
-		_overlay_hint.text = "Shared gold  ·  Personal stock"
-		if training:
+		_overlay_hint.text = "Shared gold  ·  Personal stock  ·  Re-rolls double in price until the next stop."
+		if gear:
+			_overlay_hint.text = "Purchases equip immediately. Replaced gear drops at your feet."
+		elif compacts:
+			_overlay_hint.text = "Read the cost before signing. Compacts cannot be re-rolled."
+		elif training:
 			_overlay_hint.text = "Raise one owned skill or item by one rank." if left > 0 else "Training spent. You can still browse your upgrades."
 	# Replacing the grid may happen inside buy/train, before this frame's
 	# layout pass. Don't scroll to a new card's temporary origin on refresh.
 	_shop_scroll.follow_focus = not refreshing
 	var target := _training_button
 	if refreshing:
-		if previous == _close_shop.name:
-			target = _close_shop
+		for button: Button in [_gear_button, _reroll_button, _close_shop]:
+			if button.name == previous and button.visible and not button.disabled:
+				target = button
 		for button in _shop_buttons:
 			if button.name == previous:
 				target = button
@@ -777,16 +821,20 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 func _link_shop_focus(grid: GridContainer) -> void:
 	var turn: Button = _overlay_body.get_node_or_null("TurnLedger")
 	var count := grid.get_child_count()
-	var first := _shop_buttons[0] if count > 0 else _training_button
-	var above := turn if turn != null else _training_button
+	var first := _shop_buttons[0] if count > 0 else _gear_button
+	var above := turn if turn != null else _gear_button
 	var entry := turn if turn != null else first
-	_training_button.focus_neighbor_right = _training_button.get_path_to(_close_shop)
-	_close_shop.focus_neighbor_left = _close_shop.get_path_to(_training_button)
-	_close_shop.focus_next = _close_shop.get_path_to(entry)
-	for button in [_training_button, _close_shop]:
+	var controls: Array[Button] = [_gear_button, _training_button]
+	if _reroll_button.visible: controls.append(_reroll_button)
+	_close_shop.focus_neighbor_bottom = _close_shop.get_path_to(_gear_button)
+	for i in controls.size():
+		var button := controls[i]
+		button.focus_neighbor_top = button.get_path_to(_close_shop)
 		button.focus_neighbor_bottom = button.get_path_to(entry)
+		button.focus_neighbor_left = button.get_path_to(controls[maxi(0, i - 1)])
+		button.focus_neighbor_right = button.get_path_to(controls[mini(i + 1, controls.size() - 1)])
 	if turn != null:
-		turn.focus_neighbor_top = turn.get_path_to(_training_button)
+		turn.focus_neighbor_top = turn.get_path_to(_gear_button)
 		turn.focus_neighbor_bottom = turn.get_path_to(first)
 	for i in count:
 		var card := _shop_buttons[i]
@@ -797,14 +845,28 @@ func _link_shop_focus(grid: GridContainer) -> void:
 		card.focus_neighbor_left = card.get_path_to(_shop_buttons[maxi(0, i - 1)])
 		card.focus_neighbor_right = card.get_path_to(_shop_buttons[mini(count - 1, i + 1)])
 	# The tree order already runs header -> optional ledger -> cards.
-	var last := _shop_buttons[count - 1] if count > 0 else (turn if turn != null else _close_shop)
-	last.focus_next = last.get_path_to(_training_button)
-	_training_button.focus_previous = _training_button.get_path_to(last)
-	_training_button.focus_neighbor_top = _training_button.focus_previous
-	_close_shop.focus_neighbor_top = _close_shop.get_path_to(last)
+	var last := _shop_buttons[count - 1] if count > 0 else (turn if turn != null else controls.back() as Button)
+	last.focus_next = last.get_path_to(_close_shop)
+	_close_shop.focus_previous = _close_shop.get_path_to(last)
+	_close_shop.focus_neighbor_top = _close_shop.focus_previous
+
+
+func _gear_card(ware: Dictionary, runner) -> Card:
+	var piece: Dictionary = ware.piece
+	var guard := String.num(Armor.reduction_for(piece.set, piece.slot) * 100.0, 1)
+	var meta := "%s  ·  %s%% %s guard" % [Armor.slot_label(piece.slot), guard, "head" if piece.slot == "head" else "body"]
+	var terms := "Basic armor  ·  No enchantment"
+	if not piece.mods.is_empty():
+		var enchantment: String = piece.mods[0]
+		terms = "Magic  ·  %s\n%s" % [Mods.name_of(enchantment), Mods.description_of(enchantment)]
+	var card := Card.new()
+	card.compose(piece.name, meta, terms, ware.rarity, InventoryArt.item_icon(piece.item_id))
+	var sold := bool(ware.get("sold", false))
+	return _price_card(card, ware, "SOLD" if sold else "BUY & EQUIP", sold or not is_instance_valid(runner))
 
 
 func _shop_card(ware: Dictionary, runner, left: int) -> Card:
+	if _shop_page == ShopPage.GEAR: return _gear_card(ware, runner)
 	var training := _shop_page == ShopPage.TRAINING
 	var compacts := _shop_page == ShopPage.COMPACTS
 	var skill := training and str(ware.kind) == "ability"
@@ -833,7 +895,6 @@ func _shop_card(ware: Dictionary, runner, left: int) -> Card:
 	else:
 		meta = "%s  ·  %s" % [Mods.family_label_of(id), rarity.capitalize()]
 		terms = Mods.description_of(id)
-	var price := int(ware.price)
 	var sold := bool(ware.get("sold", false))
 	if not compacts:
 		meta += "\nRank %d/%d" % [rank, cap]
@@ -855,7 +916,12 @@ func _shop_card(ware: Dictionary, runner, left: int) -> Card:
 	card.compose(str(ware.name), meta, terms, rarity, icon)
 	if skill:
 		card.set_status(copy.status, copy.tint)
-	card.set_offer(action, price, not is_instance_valid(runner) or not unavailable.is_empty())
+	return _price_card(card, ware, action, not is_instance_valid(runner) or not unavailable.is_empty())
+
+
+func _price_card(card: Card, ware: Dictionary, action: String, locked: bool) -> Card:
+	var price := int(ware.price)
+	card.set_offer(action, price, locked)
 	card.custom_minimum_size.x = SHOP_CARD_WIDTH
 	card.size_flags_vertical = Control.SIZE_FILL
 	var deal := "Special Delivery  ·  Half price" if ware.get("bargain", false) else ""
@@ -881,6 +947,7 @@ func _on_shop_pressed(card: Button, serial: int, peer: int, index: int, quote: D
 	# change the cards, ranks, purse or training allowance.
 	if _shop_open and serial == _overlay_serial:
 		_overlay_hint.text = str(result.message)
+		_show_shop_gold(int(director.gold()))
 	if result.ok:
 		director._status(str(result.message), 3.5)
 

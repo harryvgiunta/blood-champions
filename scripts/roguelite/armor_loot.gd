@@ -219,7 +219,7 @@ static func offer_description(piece: Dictionary) -> String:
 			lines.append(detail)
 	for id in _mods_of(piece):
 		lines.append("%s: %s" % [Mods.name_of(str(id)), Mods.description_of(str(id))])
-	lines.append("Carried until you Equip in Inventory.")
+	lines.append("Equips on pickup. Replaced gear drops to the ground.")
 	return "\n".join(lines)
 
 

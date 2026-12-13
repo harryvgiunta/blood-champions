@@ -511,7 +511,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "broadhead", "name": "Broadhead", "family": FAMILY_SHOT,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+1 flat damage per stack on bow shots, added after critical hit bonuses.",
+		"description": "+1 base damage per stack on bow and crossbow shots, before all multipliers including critical hits.",
 		"stats": {"flat_damage": 1.0}, "flags": {},
 	},
 	{

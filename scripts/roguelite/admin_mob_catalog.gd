@@ -16,8 +16,8 @@ const MINI: Array[String] = ["normal"]
 const MATRIARCH: Array[String] = ["elite"] # Her authored giant physique/litter replaces the ordinary rank curve.
 # Enclosing radius and crown height, not melee reach or a replacement hitbox.
 # Rounded up from the fitted/native GLB bounds (the warden's antlers count).
-const WOOD := {"hollow_warden": Vector2(1.17, 3.80), "ossuary_stalker": Vector2(0.62, 2.50),
-	"gallowsroot": Vector2(0.85, 2.94), "hollow_runt": Vector2(1.17, 3.80)}
+const WOOD := {"hollow_warden": Vector2(0.80, 2.75), "ossuary_stalker": Vector2(0.62, 2.25),
+	"gallowsroot": Vector2(0.85, 2.55), "hollow_runt": Vector2(0.80, 2.75)}
 const DEVILS := {"hell_goat": Vector2(1.13, 2.06), "succubus": Vector2(1.26, 2.16),
 	"spawn": Vector2(0.65, 1.12), "beast": Vector2(1.64, 1.83), "gargoyle": Vector2(1.86, 3.40)}
 const FORMS := ["Gullet", "Hook", "Strider", "Crown"]
@@ -84,19 +84,20 @@ static func _watchers() -> void:
 			_add("watcher_" + str(v.name).to_lower().replace(" ", "_"), v.name, "Watchers", "watchers",
 				"%s • %s, %s opening, %d%% guard." % [title, Items.ITEMS[v.main].name, v.swing, roundi(100 * float(v.guard))],
 				STANDARD, {"kind": "watcher", "species": species, "variant_index": j, "arm": v.main}, bounds)
-		# Archers retain the species variant and wear a shortbow; the caster overrides
-		# the skin tint, kit and silhouette with its own single authored variant.
-		var bow_bounds: Vector2 = WOOD[species] * float(table[0].scale)
-		bow_bounds.x = maxf(bow_bounds.x, 0.85)
+		# Both ranged roles keep variant zero's silhouette. The caster
+		# changes its dye and kit, not the size of the underlying creature.
+		var ranged_bounds: Vector2 = WOOD[species] * float(table[0].scale)
+		ranged_bounds.x = maxf(ranged_bounds.x, 0.85)
 		var ranks := RANKED if species == Watcher.WARDEN_ID else STANDARD
 		var bow := {"kind": "archer", "species": species, "variant_index": 0, "spell": ""}
-		_add("archer_" + species, title + " archer", "Watchers", "watchers", "Shortbow; keeps a shooting lane.", ranks, bow, bow_bounds)
+		_add("archer_" + species, title + " archer", "Watchers", "watchers",
+			"Shortbow; keeps a shooting lane.", ranks, bow, ranged_bounds)
 		var rite: String = bow_rites[i]
 		_add("rite_archer_" + species, title + " spellbow", "Watchers", "watchers", "Shortbow and " + rite.capitalize() + ".",
-			ranks, bow.merged({"spell": rite}, true), bow_bounds)
+			ranks, bow.merged({"spell": rite}, true), ranged_bounds)
 		rite = caster_rites[i]
 		_add("caster_" + species, title + " caster", "Watchers", "watchers", "Club at contact; casts " + rite.capitalize() + ".",
-			STANDARD, {"kind": "caster", "species": species, "variant_index": 0, "spell": rite}, WOOD[species] * 0.98)
+			STANDARD, {"kind": "caster", "species": species, "variant_index": 0, "spell": rite}, ranged_bounds)
 
 static func _flying() -> void:
 	for species: String in ["cursed_grimoire", "screech_bat"]:

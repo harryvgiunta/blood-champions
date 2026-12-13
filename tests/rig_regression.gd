@@ -145,7 +145,7 @@ func check_crossbow_hold(holder: Node3D) -> void:
 	rig.begin_draw()
 	for step in 16:
 		rig.advance_animation(1.0 / 60.0)
-	check(rig.phase == "HOLDING", "the repeater charges on its short clock")
+	check(rig.phase == "HOLDING" and is_zero_approx(rig.charge_seconds()), "the repeater needs no draw time")
 	var joints := rig.get_joint_positions()
 	var piece: Node3D = rig.active_bow
 	var shoulder: Vector3 = joints.right_shoulder
@@ -182,7 +182,7 @@ func check_crossbow_hold(holder: Node3D) -> void:
 		rig.advance_animation(1.0 / 240.0)
 		cycle += 1.0 / 240.0
 	check(rig.phase == "READY", "the piece is back at the trigger")
-	check(cycle < 0.40, "in under half a second (%.2f s)" % cycle)
+	check(cycle < 0.50, "in under half a second (%.2f s)" % cycle)
 	check(piece.nocked_arrow.visible, "with the next bolt already fed")
 	rig.queue_free()
 
@@ -220,10 +220,11 @@ func check_ranged_hands(holder: Node3D) -> void:
 				var label := "%s shoulder %d posture %d" % [id,eye.side,posture]
 				var carry := rig.bow_hand.global_position
 				rig.begin_draw()
-				check(carry.distance_to(rig.bow_hand.global_position) < 0.025,label+" no support-hand pop at press")
-				# Once raised, the hook travels with the cord. A repeater reaches
-				# full charge before a drawn bow has even finished its raise.
-				advance_ranged_smooth(rig,minf(rig.charge_seconds()*0.75,0.50),label+" raise")
+				if rig.is_crossbow():
+					check(rig.phase == "HOLDING" and rig.draw_amount == 1.0,label+" loaded on the press")
+				else:
+					check(carry.distance_to(rig.bow_hand.global_position) < 0.025,label+" no support-hand pop at press")
+					advance_ranged_smooth(rig,minf(rig.charge_seconds()*0.75,0.50),label+" raise")
 				check_ranged_contact(rig,label+" drawing")
 				rig.advance_animation(rig.charge_seconds())
 				check(rig.phase == "HOLDING",label+" reaches held use")

@@ -72,16 +72,17 @@ func _start_before_join() -> void:
 		check(offers.size() == 3 and player.packed_armor.size() == before,
 			"Host Gear chest opens three choices without granting armor")
 		if offers.size() != 3: return
+		var chosen: Dictionary = Props.payload_of(box).gear[offers[pick]]
 		check(director.choose_draft(1, serial, pick, str(offers[pick])).ok, "Host claims only the selected gear")
 		world.roguelite_hud.close_all()
-	check(player.packed_armor.size() == 2 and player.armor.is_empty(), "Host carries its two selected armor pieces without wearing either")
-	if not player.packed_armor.is_empty():
-		var uid := str(player.packed_armor.keys()[0])
-		var slot := str(player.packed_armor[uid].slot)
-		var expected := str(world.warband.roster.equipped_of(player.player_id).get(slot, ""))
-		check(not world.inventory_action("equip", "run_pack", uid, "stale").ok and player.packed_armor.has(uid),
-			"a stale Replace cannot change the current slot")
-		check(world.inventory_action("equip", "run_pack", uid, expected).ok, "Host wears one run piece before the join")
+		if pick == 2:
+			check(world.inventory_action("unequip", "worn", chosen.slot, chosen.item_id).ok, "Host carries the selected hand item")
+			check(director.admin_equip_gear(HOST_WEAPON, "main").ok, "Restore the starting hand for the guest's skill check")
+		elif before == 0:
+			check(world.inventory_action("unequip", "run_worn", chosen.slot, chosen.uid).ok, "Host puts away the first auto-equipped piece")
+			check(not world.inventory_action("equip", "run_pack", chosen.uid, "stale").ok and player.packed_armor.has(chosen.uid),
+				"a stale Replace cannot change the current slot")
+	check(player.packed_armor.size() == 1 and player.armor.size() == 1, "Host carries one piece and wears the second before the join")
 	check(director.admin_grant_mod(1, MOD).ok and world.inventory_action("drop", "mod", MOD).ok,
 		"Host drops one earned rank on the island before the join")
 

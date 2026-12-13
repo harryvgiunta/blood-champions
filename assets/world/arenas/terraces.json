@@ -9,7 +9,7 @@
   "up_axis": "Y",
   "glb": {
     "file": "terraces.glb",
-    "sha256": "5183e1863f395eeec28a0922ebda6532d49fa1d3649877a93e9ba034ca44321f"
+    "sha256": "f8437703de7e6ebc04f1c6d73049cc7bb9ede3cdfc18d53f91217896f1fcb3a1"
   },
   "markers": {
     "Entry": [
@@ -441,8 +441,8 @@
   ],
   "geometry": {
     "meshes": 9,
-    "vertices": 13286,
-    "triangles": 6704,
+    "vertices": 13294,
+    "triangles": 6712,
     "materials": 2,
     "embedded_images": 4,
     "bounds": {
@@ -469,7 +469,7 @@
       {
         "name": "CoverTerraceRockRisers",
         "vertices": 416,
-        "triangles": 400,
+        "triangles": 408,
         "closed_solid": false
       },
       {
@@ -538,11 +538,11 @@
     "scripts": [
       {
         "file": "tools/arena_mesh.py",
-        "sha256": "dc6a4d16524f54f92f8f9af35f3f459eb11087b7520241ef36d3484f67a17825"
+        "sha256": "a891fce835156b612f5ae6371142de71b9973115340c919f76e9cea766ea7cf0"
       },
       {
         "file": "tools/arena_terraces.py",
-        "sha256": "ef62ec83132671a6ddaad33d769759d7d6d3922d461241ba9161d1fdbef5a4c1"
+        "sha256": "bdeb1b56ad8823e5a4753532d36409d763f0d0e6ac08193553e784d914ec877c"
       },
       {
         "file": "tools/arena_caves.py",

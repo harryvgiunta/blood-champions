@@ -508,9 +508,10 @@ pigment, tangent normal and roughness. The shipped work is CC BY-NC-SA 4.0.
 The three **watcher skins** are the same original creatures refitted onto the
 ranger's 65-bone skeleton by `tools/prepare_watcher_skins.py` (build:
 `tools/build_watcher_skins.py`), so the campaign's watchers can fight on the
-warband's authored clips. The clothes and crowns retain the original forest
-meshes, weights and PBR atlases. tools/watcher_faces.py creates the fitted
-facial geometry and shared 512px watcher_masks_{albedo,normal}.png sheets;
+warband's authored clips. tools/watcher_tailoring.py recuts the clothing and
+crowns using the original forest PBR atlases; the fitter bakes weathering and
+local occlusion. tools/watcher_faces.py creates the fitted facial geometry
+and shared 1024px watcher_masks_{albedo,normal,orm}.png sheets;
 the existing face material slot takes these at runtime. No new third-party
 content. Runtime outputs (CC BY-NC-SA 4.0, LICENSE.md section 3):
 
@@ -518,14 +519,14 @@ content. Runtime outputs (CC BY-NC-SA 4.0, LICENSE.md section 3):
   assets/characters/watchers/ironwood_watcher_ossuary_stalker.glb + .json + .glb.import
   assets/characters/watchers/ironwood_watcher_gallowsroot.glb     + .json + .glb.import
 
-  Hollow warden skin    28,470 tris  65 bones  0 embedded images  fit 1.1312  height 3.76 m
-  Ossuary stalker skin  45,064 tris  65 bones  0 embedded images  fit 1.0260  height 2.48 m
-  Gallowsroot skin      39,378 tris  65 bones  0 embedded images  fit 1.1444  height 2.90 m
+  Hollow warden skin    37,508 tris  65 bones  0 embedded images  fit 1.1312  height 2.68 m
+  Ossuary stalker skin  67,128 tris  65 bones  0 embedded images  fit 1.0260  height 2.15 m
+  Gallowsroot skin      56,756 tris  65 bones  0 embedded images  fit 1.1444  height 2.45 m
 
 Watcher directional gait library (CC BY-NC-SA 4.0, LICENSE.md section 3):
   assets/characters/watchers/watcher_locomotion.res
   tools/bake_watcher_locomotion.gd takes the standing upper-body pose from the
-  shipped Ranger's Idle_Loop and authors three new contact-keyed skeletal gaits
+  shipped Ranger's Idle_Loop and authors eight contact-keyed skeletal gaits
   on the same rig. No additional third-party model or motion capture. Rebuild
   command, distances and contact windows: docs/forest-mobs.md, Watcher skins.
 

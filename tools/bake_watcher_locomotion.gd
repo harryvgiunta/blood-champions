@@ -5,7 +5,11 @@ extends SceneTree
 const SOURCE := "res://assets/characters/ironwood_ranger.glb"
 const OUTPUT := "res://assets/characters/watchers/watcher_locomotion.res"
 const FPS := 60
-const DUTY := 0.6
+# Contact pairs are centred on the same samples across every take. The walk
+# double-supports for four frames; pursuit has ten frames of flight per step.
+const MID := 0.30
+const WALK_DUTY := 34.0 / FPS
+const RUN_DUTY := 20.0 / FPS
 const SIDES := ["l", "r"]
 
 var skel: Skeleton3D
@@ -38,12 +42,18 @@ func _bake() -> void:
 		bone[skel.get_bone_name(i)] = i
 		neutral.append(skel.get_bone_pose(i))
 	var library := AnimationLibrary.new()
-	for spec in [["Watcher_Side_Left", Vector3.RIGHT, 0.64],
-			["Watcher_Side_Right", Vector3.LEFT, 0.64], ["Watcher_Backstep", Vector3.FORWARD, 0.90]]:
-		var clip := _make_clip(spec[0], spec[1], spec[2])
-		if clip == null or library.add_animation(spec[0], clip) != OK:
-			quit(1)
-			return
+	library.set_meta(&"midstance", MID)
+	library.set_meta(&"support", Vector2(WALK_DUTY, RUN_DUTY))
+	for spec in [["Watcher_Walk", Vector3.BACK, 1.36, 2.42],
+			["Watcher_Side_Left", Vector3.RIGHT, 0.80, 1.48],
+			["Watcher_Side_Right", Vector3.LEFT, 0.80, 1.48],
+			["Watcher_Backstep", Vector3.FORWARD, 1.04, 1.80]]:
+		for running in [false, true]:
+			var label := str(spec[0]) + ("_Fast" if running else "")
+			var clip := _make_clip(label, spec[1], spec[3 if running else 2], running)
+			if clip == null or library.add_animation(label, clip) != OK:
+				quit(1)
+				return
 	var err := ResourceSaver.save(library, OUTPUT, ResourceSaver.FLAG_COMPRESS)
 	if err != OK:
 		push_error("Cannot save %s: %s" % [OUTPUT, error_string(err)])
@@ -58,28 +68,40 @@ func _turn(id: int, axis: Vector3, angle: float) -> void:
 	pose.basis = Basis(axis, angle) * pose.basis
 	skel.set_bone_global_pose(id, pose)
 
-func _pose_upper(phase: float, lateral: bool) -> void:
+func _pose_upper(phase: float, travel: Vector3, running: bool) -> void:
 	for i in neutral.size():
 		skel.set_bone_pose(i, neutral[i])
 	skel.reset_bone_pose(bone.root)
 	skel.reset_bone_pose(bone.pelvis)
-	var transfer := cos(TAU * (phase - 0.30)) # Loaded over the middle of stance.
-	var exchange := sin(TAU * (phase - 0.30))
+	var lateral := travel.x != 0.0
+	var beat := TAU * (phase - MID)
+	var load := cos(beat)
+	var reach := sin(beat) * (0.38 if lateral else travel.z)
 	var pelvis := skel.get_bone_global_rest(bone.pelvis)
-	pelvis.origin += Vector3((0.106 if lateral else 0.073) * transfer,
-			-0.107 + 0.015 * cos(2.0 * TAU * (phase - 0.30)), 0.009 * exchange)
-	pelvis.basis = Basis(Vector3.BACK, -0.049 * transfer) * Basis(Vector3.UP,
-			(0.049 if lateral else 0.104) * exchange) * pelvis.basis
+	# On a walk the body vaults over a straightening leg. On a run it
+	# compresses on that very beat, rising only after the trailing push.
+	var sway := (0.052 if lateral else 0.032) * (0.72 if running else 1.0)
+	var sink := -0.103 - 0.031 * cos(2.0 * beat + 0.25) if running else -0.079 + 0.023 * cos(2.0 * beat)
+	pelvis.origin += Vector3(sway * load, sink - (0.029 if lateral else 0.0), 0.011 * sin(2.0 * beat))
+	var hip_turn := (0.162 if running else 0.115) * reach
+	pelvis.basis = Basis(Vector3.BACK, 0.044 * load) * Basis(Vector3.UP, hip_turn) * pelvis.basis
 	skel.set_bone_global_pose(bone.pelvis, pelvis)
-	_turn(bone.spine_01, Vector3.RIGHT, 0.045) # Cautious, knees soft, slight lean forward.
-	_turn(bone.spine_02, Vector3.BACK, 0.057 * transfer)
-	_turn(bone.spine_03, Vector3.UP, -(0.08 if lateral else 0.16) * exchange)
-	_turn(bone.neck_01, Vector3.UP, 0.032 * exchange)
+	var pitch := (0.19 if running and travel.z > 0.0 else 0.085) + 0.016 * sin(2.0 * beat)
+	_turn(bone.spine_01, Vector3.RIGHT, pitch)
+	_turn(bone.spine_02, Vector3.BACK, -0.062 * load - travel.x * (0.10 if running else 0.05))
+	_turn(bone.spine_02, Vector3.UP, -hip_turn)
+	_turn(bone.spine_03, Vector3.UP, -0.103 * reach)
+	_turn(bone.neck_01, Vector3.RIGHT, -pitch * 0.70)
+	_turn(bone.neck_01, Vector3.UP, 0.085 * reach)
+	# Opposite shoulder leads. Keep the loaded right arm closer to the
+	# ribs; the free elbow drives further and follows the shoulder late.
 	for side: String in SIDES:
-		var sign_x := 1.0 if side == "l" else -1.0
-		_turn(bone["upperarm_" + side], Vector3.BACK, sign_x * (0.045 + 0.041 * sign_x * transfer))
-		_turn(bone["upperarm_" + side], Vector3.RIGHT, sign_x * (0.059 if lateral else 0.142) * exchange)
-		_turn(bone["lowerarm_" + side], Vector3.RIGHT, -0.095 + sign_x * 0.038 * transfer)
+		var s := 1.0 if side == "l" else -1.0
+		var drive := (0.44 if running else 0.23) * (1.0 if side == "l" else 0.72)
+		_turn(bone["clavicle_" + side], Vector3.UP, -0.045 * reach)
+		_turn(bone["upperarm_" + side], Vector3.BACK, s * 0.09 + 0.04 * load)
+		_turn(bone["upperarm_" + side], Vector3.RIGHT, (0.17 if running else 0.05) - s * drive * reach)
+		_turn(bone["lowerarm_" + side], Vector3.RIGHT, (-0.65 if running else -0.24) + s * 0.10 * cos(beat - 0.38))
 
 # Aim the *measured* bind segment, preserving its twist and fixed length.
 func _aim(id: int, child: int, end: Vector3) -> void:
@@ -99,34 +121,52 @@ func _sole(side: String) -> float:
 			(foot * Vector3(0.042*s, 0.079, 0.060)).y), minf((foot * Vector3(-0.033*s, 0.092, 0.054)).y,
 			minf((ball * Vector3(-0.062*s, 0.048, -0.018)).y, (tip * Vector3(-0.007*s, 0.034, -0.003)).y)))
 
-func _pose_leg(side: String, phase: float, travel: Vector3, stride: float) -> bool:
+# Author the ankle in skeleton space. Sweep velocity matches across the
+# loop and both contact edges. Roll about the heel on arrival and the ball
+# of the foot at push-off, not about an ankle suspended above the floor.
+func _ankle(side: String, phase: float, travel: Vector3, stride: float, running: bool) -> Transform3D:
+	var foot: int = bone["foot_" + side]
+	var ball: int = bone["ball_" + side]
+	for part in ["thigh_", "calf_", "foot_", "ball_", "ball_leaf_"]:
+		skel.reset_bone_pose(bone[part + side])
+	var s := 1.0 if side == "l" else -1.0
+	var lateral := travel.x != 0.0
+	var duty := RUN_DUTY if running else WALK_DUTY
+	var q := fposmod(phase - MID + 0.5 * duty + (0.5 if side == "r" else 0.0), 1.0)
+	var swing := clampf((q - duty) / (1.0 - duty), 0.0, 1.0)
+	var sweep := stride * (duty * 0.5 - q + smoothstep(0.0, 1.0, swing))
+	var lift := sin(PI * swing) ** 2
+	var roll := smoothstep(0.70 * duty, duty, q) * (1.0 - smoothstep(0.25, 0.90, swing))
+	var land := 1.0 - smoothstep(0.0, 0.26 * duty, q) + smoothstep(0.65, 1.0, swing)
+	var pitch := 0.0
+	if travel.z > 0.0:
+		pitch = (0.49 if running else 0.32) * roll - (0.065 if running else 0.12) * land
+	elif travel.z < 0.0:
+		pitch = 0.16 * land - 0.09 * roll
+	else:
+		pitch = 0.075 * roll
+	var spin := Basis(Vector3.RIGHT, pitch)
+	var pivot := Vector3(0.0, -0.095, 0.148 if pitch > 0.0 else -0.020)
+	var pose := skel.get_bone_global_rest(foot)
+	pose.origin.x = s * (0.253 if lateral else (0.082 if running else 0.109))
+	pose.origin.z += 0.035 + s * (0.048 if lateral else 0.009)
+	pose.origin += travel * sweep
+	if lateral:
+		# The closing shoe gathers under the body before changing direction.
+		pose.origin.x = s * maxf(0.048, s * pose.origin.x)
+	var clearance := (0.112 if lateral else 0.178) if running else (0.067 if lateral else 0.082)
+	pose.origin.y = 0.103 + clearance * lift * (1.0 + 0.24 * sin(TAU * swing))
+	pose.origin += pivot - spin * pivot
+	pose.basis = spin * pose.basis
+	_turn(ball, Vector3.RIGHT, -0.72 * maxf(0.0, pitch) * (1.0 - lift))
+	return pose
+
+
+func _pose_leg(side: String, foot_pose: Transform3D, phase: float) -> bool:
 	var thigh: int = bone["thigh_" + side]
 	var calf: int = bone["calf_" + side]
 	var foot: int = bone["foot_" + side]
-	var ball: int = bone["ball_" + side]
-	var tip: int = bone["ball_leaf_" + side]
-	for id: int in [thigh, calf, foot, ball, tip]:
-		skel.reset_bone_pose(id)
 	var sign_x := 1.0 if side == "l" else -1.0
-	var lateral := travel.x != 0.0
-	var q := fposmod(phase - (0.0 if side == "l" else 0.5), 1.0)
-	var swing := clampf((q - DUTY) / (1.0 - DUTY), 0.0, 1.0)
-	var lift := sin(PI * swing) ** 2
-	# During stance the sole moves opposite actual travel at constant speed.
-	# Cubic recovery has the same velocity at takeoff and touchdown; neither
-	# the lift nor the swing ankle roll adds a kink across the loop seam.
-	var sweep := stride * (DUTY * 0.5 - q + smoothstep(0.0, 1.0, swing))
-	var rest := skel.get_bone_global_rest(foot)
-	var foot_pose := rest
-	foot_pose.origin.x = sign_x * (0.226 if lateral else 0.132)
-	foot_pose.origin.z += sign_x * (0.030 if lateral else 0.012)
-	foot_pose.origin += travel * sweep
-	foot_pose.basis = Basis(Vector3.RIGHT, (-0.050 if lateral else -0.128) * lift) * rest.basis
-	skel.set_bone_global_pose(foot, foot_pose)
-	_turn(ball, Vector3.RIGHT, -0.080 * lift)
-	foot_pose.origin.y += (0.088 if lateral else 0.104) * lift - _sole(side)
-	# Solve a two-link knee analytically; reject impossible targets instead of
-	# stretching a thigh or writing a compensating translation onto the ankle.
 	var hip := skel.get_bone_global_pose(thigh).origin
 	var line := foot_pose.origin - hip
 	var length := line.length()
@@ -148,7 +188,7 @@ func _pose_leg(side: String, phase: float, travel: Vector3, stride: float) -> bo
 	skel.set_bone_global_pose(foot, solved)
 	return true
 
-func _make_clip(label: String, travel: Vector3, stride: float) -> Animation:
+func _make_clip(label: String, travel: Vector3, stride: float, running: bool) -> Animation:
 	var clip := Animation.new()
 	clip.resource_name = label
 	clip.length = 1.0
@@ -158,22 +198,37 @@ func _make_clip(label: String, travel: Vector3, stride: float) -> Animation:
 		var path := NodePath("%s:%s" % [skel_path, skel.get_bone_name(i)])
 		for kind: Animation.TrackType in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]:
 			clip.track_set_path(clip.add_track(kind), path)
-	var start := Vector3.ZERO
-	var travel_measured := 0.0
+	var support_start := Vector3.ZERO
+	var support_end := Vector3.ZERO
 	var max_clearance := 0.0
 	for frame in FPS + 1:
 		var t := float(frame) / FPS
 		var phase := fmod(t, 1.0)
-		_pose_upper(phase, travel.x != 0.0)
+		_pose_upper(phase, travel, running)
+		var ankles := []
+		var drop := 0.0
 		for side: String in SIDES:
-			if not _pose_leg(side, phase, travel, stride):
+			var goal := _ankle(side, phase, travel, stride, running)
+			ankles.append(goal)
+			# Lower the shared pelvis for a long reach, leaving both knees
+			# soft. Never stretch the shin or translate the ankle in its socket.
+			var reach := skel.get_bone_rest(bone["calf_" + side]).origin.length() \
+				+ skel.get_bone_rest(bone["foot_" + side]).origin.length() - 0.009
+			var span := skel.get_bone_global_pose(bone["thigh_" + side]).origin - goal.origin
+			drop = maxf(drop, span.y - sqrt(maxf(0.0, reach * reach - span.x * span.x - span.z * span.z)))
+		var pelvis := skel.get_bone_global_pose(bone.pelvis)
+		pelvis.origin.y -= drop
+		skel.set_bone_global_pose(bone.pelvis, pelvis)
+		for i in SIDES.size():
+			if not _pose_leg(SIDES[i], ankles[i], phase):
 				return null
-			max_clearance = maxf(max_clearance, _sole(side))
-		var left := skel.get_bone_global_pose(bone.foot_l).origin
-		if frame == 0:
-			start = left
-		if frame == roundi(FPS * DUTY):
-			travel_measured = (start - left).dot(travel) / DUTY
+			max_clearance = maxf(max_clearance, _sole(SIDES[i]))
+		# Measure the flat part between heel strike and toe roll. This is
+		# also the stride used for distance matching by the live mixer.
+		if frame == roundi(MID * FPS) - 3:
+			support_start = skel.get_bone_global_pose(bone.foot_l).origin
+		if frame == roundi(MID * FPS) + 3:
+			support_end = skel.get_bone_global_pose(bone.foot_l).origin
 		for i in neutral.size():
 			clip.position_track_insert_key(i*3, t, skel.get_bone_pose_position(i))
 			clip.rotation_track_insert_key(i*3+1, t, skel.get_bone_pose_rotation(i).normalized())
@@ -190,5 +245,10 @@ func _make_clip(label: String, travel: Vector3, stride: float) -> Animation:
 		if constant:
 			for key in range(clip.track_get_key_count(track)-1, 0, -1):
 				clip.track_remove_key(track, key)
+	var travel_measured := (support_start - support_end).dot(travel) * FPS / 6.0
+	if absf(travel_measured - stride) > 0.001:
+		push_error("%s measured %.4f m per cycle, wanted %.4f" % [label, travel_measured, stride])
+		return null
+	clip.set_meta(&"stride", stride)
 	print("%s: %.4f m/cycle, %.4f m peak sole clearance" % [label, travel_measured, max_clearance])
 	return clip

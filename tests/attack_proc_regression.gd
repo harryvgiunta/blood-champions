@@ -302,9 +302,8 @@ func ranged() -> void:
 	var controller := Controller.new()
 	controller._perform(body, "attack_down", {"aim": body.combat.aim_point, "variant": ""})
 	for i in 3:
-		check(body.rig.phase == "DRAWING" and rolls == i, "repeater feed is not a shot")
-		body.rig.advance_animation(body.rig.charge_seconds() + 0.001)
-		check(controller._step_attack(body) and rolls == i + 1 and body.ability.active_id == "snap_shot", "each paid repeater bolt gets one override")
+		check(rolls == i + 1 and body.ability.active_id == "snap_shot", "each trigger commits exactly one replacement immediately")
+		check(not controller._step_attack(body) and rolls == i + 1, "reload cannot roll another replacement")
 		clock(body.rig.release_seconds() + body.rig.recover_seconds() + 0.01)
 		if i < 2: controller._step_attack(body)
 	controller._perform(body, "attack_up", body.combat.aim_point)

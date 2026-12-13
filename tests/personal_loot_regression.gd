@@ -94,7 +94,7 @@ func check_coverage() -> void:
 
 # --- what a body keeps when it falls --------------------------------------
 
-## A physical drop uses the catalog mesh and changes no worn slot when taken.
+## A physical drop swaps places with the owned piece in its slot.
 func check_gear_drop() -> void:
 	var player_id: int = _warband.ensure_host_player()
 	_warband.grant_gear(player_id, "hatchet_makeshift")
@@ -129,10 +129,25 @@ func check_gear_drop() -> void:
 	# The round trip a player makes with `K`: the piece walks back out of the world
 	# and into the warband's hands.
 	var back: Dictionary = vacuum.quick_loot(drop, 1)
-	check(bool(back.get("ok", false)) and _warband.roster.equipped_of(player_id).main == "hatchet_makeshift",
-		"accepting the sword leaves the existing weapon equipped")
-	check(not vacuum.quick_loot(drop, 1).ok and _warband.pack_of(player_id).count("sword_arming") == 1,
-		"the exact sword enters its collector's pack once")
+	check(back.ok and _warband.roster.equipped_of(player_id).main == "sword_arming",
+		"taking the sword equips it in place of the hatchet")
+	check(not vacuum.quick_loot(drop, 1).ok and not _warband.pack_of(player_id).owns("sword_arming")
+		and vacuum.pickups().size() == 1 and vacuum.pickups()[0].item_id == "hatchet_makeshift"
+		and vacuum.pickups()[0].global_position == at, "only the replaced hatchet is on the ground")
+	var pack = _warband.pack_of(player_id)
+	var spare: int = pack.add("sword_arming")
+	var duplicate := vacuum.spawn("sword_arming", at)
+	check(vacuum.quick_loot(duplicate, 1).ok and pack.has_serial("sword_arming", spare)
+		and vacuum.pickups().size() == 2 and vacuum.pickups()[1].item_id == "sword_arming",
+		"same-name gear still exchanges one copy without consuming a spare")
+	check(vacuum.quick_loot(vacuum.spawn("shield_wood", at), 1).ok and _warband.roster.equipped_of(player_id).off == "shield_wood",
+		"an empty offhand fills immediately")
+	check(vacuum.quick_loot(vacuum.spawn("sword_great", at), 1).ok and _warband.roster.equipped_of(player_id).off.is_empty()
+		and vacuum.pickups().size() == 4 and vacuum.pickups()[2].item_id == "sword_arming" and vacuum.pickups()[3].item_id == "shield_wood",
+		"a two-handed pickup grounds both owned hand items")
+	check(vacuum.quick_loot(vacuum.pickups()[3], 1).ok and _warband.roster.equipped_of(player_id).main.is_empty()
+		and _warband.roster.equipped_of(player_id).off == "shield_wood" and vacuum.pickups().back().item_id == "sword_great",
+		"an offhand pickup puts down the incompatible two-handed item")
 	await _check_deck_contacts(field, vacuum)
 
 	check(StateScript.ITEMS.has("bandage_linen"), "the catalog carries a linen bandage")
@@ -299,7 +314,8 @@ func check_drops_and_quick_loot() -> void:
 	var result := _loot.quick_loot(take, 1)
 	check(bool(result.get("ok", false)), "a human quick-loots the drop under the crosshair")
 	check(str(result.get("item_id", "")) == QUICK_TAKE, "the pick names the piece")
-	check(pack.count(QUICK_TAKE) == 1, "the piece enters its owner's pack once")
+	check(not pack.owns(QUICK_TAKE) and _warband.roster.equipped_of(_warband.host_player_id).main == QUICK_TAKE
+		and _loot.pickups().size() == DROP_IDS.size() - 1, "the pickup replaces the issued bow without creating a tradable loan")
 	check(take.collected, "the drop reports itself taken")
 	check(take.get_parent() == null and not take.is_inside_tree(), "the drop left the world")
 	check(taken_ids.size() == 1 and taken_ids[0] == QUICK_TAKE,
@@ -310,7 +326,7 @@ func check_drops_and_quick_loot() -> void:
 	check(not bool(again.get("ok", true)), "a second pick of the same node is refused")
 	check(str(again.get("message", "")).contains("already"),
 		"the refusal explains itself, got %s" % str(again.get("message", "")))
-	check(pack.count(QUICK_TAKE) == 1, "a refused pick pays nothing")
+	check(not pack.owns(QUICK_TAKE) and _loot.pickups().size() == DROP_IDS.size() - 1, "a refused pick pays nothing")
 	check(taken_ids.size() == 1 and changes[0] == 1, "a refused pick announces nothing")
 
 func check_unclaimed_drops() -> void:

@@ -79,7 +79,7 @@ const BOW := {
 	"skewer": ["bow_short", [0.0], 1, 114.0, 6, 0.26],
 	"twin_nock": ["bow_short", [0.0], 2, 16.5, 1, 0.26],
 	"heron_flight": ["bow_recurve", [0.0, 0.09, 0.18], 1, 15.694, 1, 0.26],
-	"belfry_bolt": ["xbow_heavy", [0.0], 1, 47.61, 2, 0.26],
+	"belfry_bolt": ["xbow_heavy", [0.0], 1, 95.22, 2, 0.26],
 	"rime_fan": ["bow_short", [0.0], 3, 23.56, 1, 0.26],
 	"briar_volley": ["bow_short", [0.0], 2, 30.4, 1, 0.26],
 }

@@ -41,6 +41,12 @@ func gold() -> int:
 	var state := get_node_or_null("/root/PlayerState") if is_inside_tree() else null
 	return int(state.credits) if state != null else 0
 
+func reset_gold() -> void:
+	if lent or not is_inside_tree():
+		return
+	get_node("/root/PlayerState").reset()
+	changed.emit()
+
 func spend_gold(amount: int, combat_receipt: bool = false) -> bool:
 	if lent:
 		return false
@@ -199,6 +205,25 @@ func equip_player(player_id: int, slot: String, item_id: String) -> Dictionary:
 	for old_slot in result.displaced:
 		_return_piece(player_id, old_slot, result.displaced[old_slot])
 	worn_copies[_copy_key(player_id, slot)] = {"item":item_id, "ordinal":serial}
+	armed.emit([player_id])
+	changed.emit()
+	return result
+
+## A pickup owns a new physical copy even if the pack or the worn slot already
+## contains the same catalog id. Only owned equipment can become loose loot.
+func pickup_gear(player_id: int, item_id: String) -> Dictionary:
+	if lent or is_in_town(player_id) or not roster.is_alive(player_id):
+		return _refuse("Cannot collect gear now.")
+	var slot := EquipmentRules.auto_slot(State.ITEMS.get(item_id, {}), roster.find(player_id).equipped)
+	if slot.is_empty() or EquipmentRules.bare_garment(item_id):
+		return grant_gear(player_id, item_id)
+	var result := roster.equip(player_id, slot, item_id, true)
+	if not result.ok: return result
+	for old_slot: String in result.displaced.keys():
+		if is_armory_issue(player_id, old_slot) or EquipmentRules.bare_garment(result.displaced[old_slot]):
+			result.displaced.erase(old_slot)
+		worn_copies.erase(_copy_key(player_id, old_slot))
+	worn_copies[_copy_key(player_id, slot)] = {"item":item_id, "ordinal":pack_of(player_id).mint_serial(item_id)}
 	armed.emit([player_id])
 	changed.emit()
 	return result

@@ -56,9 +56,10 @@ func check_pool(biome: String) -> void:
 	var seen := {}
 	var level := 13 if biome == "caves" else 3
 	for _sample in 512:
-		var price := Trials.roll(dice, biome, level)
+		var price := Trials.roll(dice, biome)
 		seen[price.id] = price
 	check(seen.size() == 20, "%s: exactly twenty reachable prices" % biome)
+	check(seen.has("bat") == (biome == "caves"), "only Cave gates offer an elite bat")
 	if biome == "wilderness": prices = seen
 	var base := roster(level, biome, {})
 	var champion_count := 0
@@ -70,6 +71,7 @@ func check_pool(biome: String) -> void:
 			price.label + " adds to the ordinary fight, never pays for itself from the wave")
 		for newcomer in wave.slice(base.size()):
 			check(newcomer.elite and (biome != "arena" or newcomer.kind == "clone"), "real ranked addition in " + biome)
+			check(biome == "caves" or newcomer.get("species") != "screech_bat", "no extra bats outside the Cave")
 		if price.has("champion"):
 			champion_count += 1
 			if price.id == "bat":
@@ -122,8 +124,8 @@ func check_floor_effects() -> void:
 	enter("hunters")
 	var hunter = blood()
 	check(hunter.fast and hunter._speed > speed, "the slow form joins the fast pack")
-	enter("bat")
-	check(run._mobs.back().mob_id == "screech_bat" and run._mobs.back().has_node(Director.CorpseHold.RANK_TAG), "named elite stands on the field")
+	enter("runt")
+	check(run._mobs.back().mob_id == "hollow_runt" and run._mobs.back().has_node(Director.CorpseHold.RANK_TAG), "the Forest gate adds an elite runt")
 	enter("giants")
 	check(is_equal_approx(run._mobs[0].max_health, elite * 2.0) and is_equal_approx(blood().max_health, life), "only ranked pools double")
 	for row in [["life", 1.5, 1.0, 1.0], ["damage", 1.0, 1.5, 1.0], ["speed", 1.0, 1.0, 1.5],

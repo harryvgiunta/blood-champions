@@ -451,7 +451,8 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		if not emptied or not is_instance_valid(combat_actor):
 			return
 		for id in body_items:
-			check(warband.pack_of(guest_character).count(id) == int(before_guest.get(id, 0)) + body_items.count(id),
+			var worn_count: int = warband.roster.equipped_of(guest_character).values().count(id)
+			check(warband.pack_of(guest_character).count(id) + worn_count == int(before_guest.get(id, 0)) + body_items.count(id),
 				"the corpse's %s went to the guest who claimed it" % id)
 		check(warband.pack_of(host_character).counts() == before_host, "the host receives none of the guest's corpse haul")
 		# And a drop on the host's ground is a drop the guest's K can take.
@@ -472,10 +473,10 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 		check(taken, "The guest's K takes the host's drop")
 		var confirmed := await _wait_until(func(): return reports.has("drop"), 5.0)
 		check(confirmed and reports.drop.get("cleared", false), "the guest retires that exact ground copy")
-		check(warband.pack_of(guest_character).count("sword_short") == 1
-			and warband.pack_of(host_character).count("sword_short") == 0
-			and warband.roster.equipped_of(guest_character).main == "sword_arming",
-			"K stows the sword only for its actual collector without replacing worn steel")
+		check(not warband.pack_of(guest_character).owns("sword_short") and not warband.pack_of(host_character).owns("sword_short")
+			and warband.roster.equipped_of(guest_character).main == "sword_short"
+			and warband.roster.equipped_of(guest_character).off == "sword_arming",
+			"K replaces only the collecting guest's main hand")
 		# The booking happens on the host, so the guest's own looted list can only
 		# be fed from the wire: the list is how a guest reads what the warband is
 		# winning, and an empty one for a whole session is the "no loot stream"
@@ -505,15 +506,15 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 	host_body.teleport_to(guest_at + Vector3.RIGHT, 0.0)
 	report.probe.rpc_id(guest_peer, "handoff")
 	var handed := await _wait_until(func(): return reports.has("handoff"), 8.0)
-	check(handed and reports.handoff.get("drop_id", 0) > 0, "The guest sees its dropped spare on the ground: %s" % str(reports.get("handoff", {})))
+	check(handed and reports.handoff.get("drop_id", 0) > 0, "The guest sees the displaced weapon on the ground: %s" % str(reports.get("handoff", {})))
 	if not handed or int(reports.handoff.drop_id) <= 0:
 		return
 	var transfer_id := int(reports.handoff.drop_id)
 	check(warband.pack_of(guest_character).count("sword_short") == 0 and warband.roster.equipped_of(guest_character).main == "sword_arming",
 		"a stale worn request cannot remove the equipped arming sword")
 	check(world.loot_for_peer(1, "quick", transfer_id) and not world.loot_for_peer(1, "quick", transfer_id)
-		and warband.pack_of(host_character).count("sword_short") == 1,
-		"the other player takes the guest's drop exactly once")
+		and warband.roster.equipped_of(host_character).main == "sword_short" and not warband.pack_of(host_character).owns("sword_short"),
+		"the other player equips the guest's drop exactly once")
 	# One actual stride over the north gate clears the carrier without touching
 	# the guest's distant kit. Try to trade through the gate before the next tick.
 	var rim: Vector3 = square + Vector3.BACK * (world.town.WALL_RADIUS + 2.15)
@@ -681,9 +682,11 @@ func _check_guest_chests(peer: int) -> void:
 	guest.teleport_to(world.town.service_point("roguelite_portal") + Vector3.RIGHT * 2, 0.0)
 	# The guest sends the real start request twice, then pumps only the wire:
 	# the host must finish without that guest contributing even one build frame.
+	var town_gold: int = run.gold()
 	report.probe.rpc_id(peer, "slow_gate_start")
 	var pending := await _wait_until(func(): return run.is_preparing(), 8.0)
 	check(pending, "The host accepted one preparation from the guest")
+	check(run.gold() == town_gold, "the pending portal leaves town gold alone")
 	var first_hint: Dictionary = run._door.duplicate(true)
 	var opened := await _wait_until(func(): return run.run_active and not run.is_preparing(), 15.0)
 	check(opened, "The host completed the seated guest's portal request without waiting for its renderer")
@@ -892,6 +895,7 @@ func _slow_gate_start() -> void:
 		"Slow guest applied a state or constructor before it had ground")
 	var plan: Dictionary = run._door
 	var state_receipt: Dictionary = {} if run._held.is_empty() else run._held.front()
+	check(state_receipt.get("gold", -1) == State.STARTING_CREDITS, "the guest receives the fresh party purse on entry")
 	check(plan.get("t") == "gate_prepare" and state_receipt.get("t") == "state" and run._encounter_sent
 		and plan.get("biome") == "wilderness" and plan.get("level") == 1 and plan.get("index") == 0
 		and plan.get("variation") == 0 and plan.get("seed", -1) == state_receipt.get("seed", -2)
@@ -1381,26 +1385,28 @@ func _on_probe(tag: String) -> void:
 		return
 	elif tag == "handoff":
 		var local_id := _own_player()
-		world.inventory_action("drop", "worn", "main", "sword_short") # Stale selection.
-		var doll = world.paperdoll
-		doll.open(local_id)
-		var carried := await _wait_until(func(): return doll.pack_rows.has("sword_short"), 3.0)
+		var former := [0]
+		var equipped := await _wait_until(func():
+			if warband.roster.equipped_of(local_id).main != "sword_short": return false
+			for piece in world.pickups:
+				if is_instance_valid(piece) and piece.item_id == "sword_arming":
+					former[0] = piece.drop_id
+					return true
+			return false, 3.0)
 		var previous := {}
 		for piece in world.pickups:
 			if is_instance_valid(piece): previous[piece.drop_id] = true
-		if carried:
-			doll.pack_rows.sword_short.pressed.emit()
-			doll.action_buttons.drop.pressed.emit()
-		doll.close()
+		if equipped: world.controller.act("loot", {"kind":"quick", "id":former[0]})
 		var found := [0]
 		await _wait_until(func():
-			if warband.pack_of(local_id).owns("sword_short"): return false
+			if warband.roster.equipped_of(local_id).main != "sword_arming": return false
 			for piece in world.pickups:
 				if is_instance_valid(piece) and not piece.collected and piece.item_id == "sword_short" and not previous.has(piece.drop_id):
 					found[0] = piece.drop_id
 					return true
 			return false, 3.0)
-		_submit({"tag":tag, "drop_id":found[0], "carried_before":carried, "remaining":warband.pack_of(local_id).count("sword_short")})
+		world.inventory_action("drop", "worn", "main", "sword_short") # Stale after swapping back.
+		_submit({"tag":tag, "drop_id":found[0], "equipped_before":equipped, "remaining":warband.pack_of(local_id).count("sword_short")})
 		return
 	elif tag == "drop":
 		# The host's K test: the guest's own hand on its own world's drop, which

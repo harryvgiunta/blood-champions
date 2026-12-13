@@ -13,6 +13,8 @@ const SPRAY_MAX := 2.0
 const BOSS_SPRAY_MIN := 2.5
 const BOSS_SPRAY_MAX := 4.0
 const SPRAY_RECOVER := 0.35
+const BAT_ATTACK_RATE := 0.5
+const BAT_FLIGHT_RATE := 0.7
 const FLIGHT_CLEARANCE := 1.1
 const HOLD_FAR := 14.0
 const ZIG_PERIODS := [0.19, 0.31, 0.23, 0.27, 0.17, 0.29]
@@ -30,10 +32,10 @@ const FLYING_PROFILES := {
 	"screech_bat": {
 		"display": "Screech bat", "kind": 95,
 		"health": 38.0, "damage": 7.0, "reach": 16.0,
-		"walk_speed": 3.0, "run_speed": 6.8, "orbit": 11.0,
+		"walk_speed": 3.0 * BAT_FLIGHT_RATE, "run_speed": 6.8 * BAT_FLIGHT_RATE, "orbit": 11.0,
 		"sight": 32.0, "gold": 10, "radius": 0.21, "height": 0.90, "aim": 0.59,
 		"windup": 0.5, "strike": 0.24, "recover": SPRAY_RECOVER,
-		"cooldown": 1.5, "lunge": 0.0, "turn": 14.0,
+		"cooldown": 1.5 / BAT_ATTACK_RATE, "lunge": 0.0, "turn": 14.0,
 		"behaviour": "flyer", "strafe": 1.0, "blood": 0.65,
 		"packed": false, "roam": 6.0,
 	},
@@ -266,7 +268,8 @@ func _advance_cast(delta: float) -> void:
 				return # A release listener may interrupt or kill this body.
 			# Schedule from the actual release, not a backlog: a delayed host
 			# tick must not flood the arena with several groups at once.
-			_next_spray_at = _state_time + (_rng.randf_range(0.12, 0.18) if boss else _rng.randf_range(0.10, 0.16))
+			var interval := _rng.randf_range(0.12, 0.18) if boss else _rng.randf_range(0.10, 0.16)
+			_next_spray_at = _state_time + interval / BAT_ATTACK_RATE
 		if _state_time + 0.000001 >= end:
 			var overshoot := maxf(0.0, _state_time - end)
 			_cancel_cast()
@@ -507,9 +510,11 @@ func _drive_bat(delta: float) -> void:
 		if not ceiling.is_empty():
 			roof = minf(roof, Vector3(ceiling.position).y - float(profile.height) - 0.12)
 	height = minf(height, roof)
-	velocity.x = move_toward(velocity.x, desired.x, 18.0 * delta)
-	velocity.z = move_toward(velocity.z, desired.z, 18.0 * delta)
-	velocity.y = move_toward(velocity.y, clampf((height - global_position.y) * 3.0, -4.5, 4.5), 12.0 * delta)
+	var planar_step := 18.0 * BAT_FLIGHT_RATE * delta
+	velocity.x = move_toward(velocity.x, desired.x, planar_step)
+	velocity.z = move_toward(velocity.z, desired.z, planar_step)
+	var climb := clampf((height - global_position.y) * 3.0, -4.5, 4.5) * BAT_FLIGHT_RATE
+	velocity.y = move_toward(velocity.y, climb, 12.0 * BAT_FLIGHT_RATE * delta)
 	# Brake at measured clearance even while reversing a fast climb or dive.
 	velocity.y = clampf(velocity.y, minf(0.0, (floor_height + 0.15 - global_position.y) / delta),
 		maxf(0.0, (roof - global_position.y) / delta))

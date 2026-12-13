@@ -536,8 +536,10 @@ func _build_loot() -> void:
 	add_child(ground)
 	loot.setup(warband, ground)
 	loot.collector_owner = _loot_owner
-	loot.collect_run_drop = _collect_run_drop
 	loot.field_point = is_field_point
+	pickups = loot.pickups()
+	loot.drop_taken.connect(_on_pickup_taken)
+	controller.loot = loot
 	# The take-it-all. It lives beside the vacuum because it is the vacuum's other
 	# hand: the same booking path, started by a gesture instead of a key.
 	loot_hand = LootHandScript.new()
@@ -623,6 +625,7 @@ func _build_roguelite() -> void:
 	roguelite.name = "Roguelite"
 	add_child(roguelite)
 	roguelite.setup(self)
+	loot.collect_run_drop = roguelite.collect_inventory_drop
 	roguelite.run_started.connect(func() -> void:
 		if tips != null and tips.current_tip() == "first_waygate":
 			tips.hide())
@@ -657,8 +660,10 @@ func _on_roguelite_announcement(text: String) -> void:
 func _seat_warband() -> void:
 	if _client:
 		var field := _guest_field()
-		for peer: int in field.players:
-			spawn_peer(peer, int(field.players[peer]), field.positions[peer])
+		var players: Dictionary = field.get("players", {})
+		var positions: Dictionary = field.get("positions", {})
+		for peer: int in players:
+			spawn_peer(peer, int(players[peer]), positions.get(peer))
 	else:
 		spawn_peer(1, warband.ensure_host_player(), _campaign_post(0))
 
@@ -1104,9 +1109,6 @@ func inventory_for_peer(peer: int, verb: String, kind: String, key: String, expe
 		drop.floor_bound = run != null
 	return result
 
-func _collect_run_drop(peer: int, payload: Dictionary) -> Dictionary:
-	return roguelite.collect_inventory_drop(peer, payload)
-
 func clear_run_inventory_drops() -> void:
 	if _client:
 		return # The reliable removal of each exact copy is sufficient on guests.
@@ -1142,12 +1144,7 @@ func spawn_pickup(item_id: String, at: Vector3, announced: bool = false, label: 
 		return null
 	if loot == null or item_id.is_empty():
 		return null
-	var pickup = loot.spawn(item_id, at, label, kind, payload)
-	if pickup == null:
-		return null
-	pickup.taken.connect(_on_pickup_taken)
-	pickups.append(pickup)
-	return pickup
+	return loot.spawn(item_id, at, label, kind, payload)
 
 
 ## Drop the enemy's held weapon separately so its corpse cannot award the same item twice.
@@ -1323,9 +1320,8 @@ func _hostile_near(at: Vector3, radius: float) -> bool:
 	return false
 
 
-func _on_pickup_taken(pickup) -> void:
-	pickups.erase(pickup)
-	if _focus_pickup == pickup:
+func _on_pickup_taken(drop_id: int) -> void:
+	if is_instance_valid(_focus_pickup) and _focus_pickup.drop_id == drop_id:
 		_focus_pickup = null
 		_write_prompt("")
 
@@ -1576,8 +1572,7 @@ func _guest_counter(service: String) -> bool:
 ## A right click on lootable ground is the loot, not the guard - and it is the
 ## take itself, at once, with no window and no channel (`WarbandLootHand.take_now`):
 ## a corpse gives its whole list, a drop gives itself and the pile it fell in, and
-## a weapon lying on the dirt is picked up. Nothing is dressed onto the body that
-## searched; `K` takes only the nearest piece.
+## wearable pieces replace the collector's gear. `K` takes only the nearest piece.
 ##
 ## The world sees the press before the player controller does (`_input` runs ahead of
 ## `_unhandled_input`, and consuming the event stops it reaching the guard), so a
@@ -1619,7 +1614,6 @@ func _loot_click(event: InputEvent) -> bool:
 		_request_take(target)
 		get_viewport().set_input_as_handled()
 		return true
-	# A deliberate gather collects the target and its pile without changing gear.
 	if loot_hand.take_now(actor, target).is_empty():
 		return false
 	get_viewport().set_input_as_handled()
@@ -1684,7 +1678,7 @@ func _try_loot() -> void:
 	var pickup = _nearest_pickup()
 	if pickup == null:
 		# A blade thrown into a body is a take too: K pulls the nearest one back
-		# out of whoever is wearing it and into the collector's pack.
+		# out of whoever is wearing it and into the collector's hand.
 		if controller != null and bool(controller.act("loot_stuck")):
 			if hud != null:
 				hud.set_status("Pulled a blade back out.", 2.0)

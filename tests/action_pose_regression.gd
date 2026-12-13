@@ -529,11 +529,14 @@ func check_run_carry(rig: Node3D) -> void:
 
 ## A correct tip and socket can still mask a half-turn at the wrist. Read the
 ## visible joints during both handoffs and after each hand has cut separately.
-func check_paired_axes(rig: Archer) -> void:
-	rig.apply_loadout(Kit.build_loadout("axe_makeshift","hatchet_makeshift",{}))
+func check_paired_carry(rig: Archer, main: String, off: String) -> void:
+	var label := main+"/"+off
+	rig.apply_loadout(Kit.build_loadout(main,off,{}))
+	check(rig.weapon == "dual",label+" equips both hands")
 	rig.set_locomotion(Vector3.ZERO,true)
 	rig.advance_animation(0.3)
 	var worst_wrist := 0.0
+	var worst_twist := 0.0
 	var worst_fold := 0.0
 	var worst_step := 0.0
 	var edge_alignment := 1.0
@@ -544,7 +547,7 @@ func check_paired_axes(rig: Archer) -> void:
 		if beat == "guard" or beat == "lower":
 			rig.set_blocking(beat == "guard",Vector3.FORWARD)
 		if beat == "right" or beat == "left":
-			check(rig.begin_melee(beat,"diagonal_"+beat),beat+" axe starts its cut")
+			check(rig.begin_melee(beat,"diagonal_"+beat),label+" "+beat+" starts its cut")
 			frames += ceili(60.0*rig.melee_seconds(beat))
 		for frame in frames:
 			rig.advance_animation(1.0/60.0)
@@ -562,18 +565,28 @@ func check_paired_axes(rig: Archer) -> void:
 				var rest := rig.skeleton.get_bone_rest(chain[2]).basis.get_rotation_quaternion()
 				worst_wrist = maxf(worst_wrist,q.angle_to(rest))
 				worst_fold = maxf(worst_fold,ulna.angle_to(middle-wrist))
-				# Both sculptures have the cutting edge on +X, toward the knuckles.
-				var axe := rig.active_off_weapon if arm == 0 else rig.active_sword
-				var model := axe.get_node("Model") as MeshInstance3D
-				edge_alignment = minf(edge_alignment,model.global_basis.x.normalized().dot(wrist.direction_to(middle)))
+				# Separate roll around the forearm's local +Y from elbow flexion.
+				var fore := rig.skeleton.get_bone_rest(chain[1]).basis.get_rotation_quaternion().inverse() * rig.skeleton.get_bone_pose_rotation(chain[1])
+				worst_twist = maxf(worst_twist,2.0*atan2(absf(fore.y),absf(fore.w)))
+				var hand := "left" if arm == 0 else "right"
+				var model := rig.blood_weapon_anchor(hand).get_node("Model") as MeshInstance3D
+				# Only the main axe has its sculpture turned around the shaft.
+				var sign_x := -1.0 if arm == 1 and rig.swing_weapon_class(hand) != "axe" else 1.0
+				edge_alignment = minf(edge_alignment,sign_x*model.global_basis.x.normalized().dot(wrist.direction_to(middle)))
 				for bone in chain:
 					var turn := rig.skeleton.get_bone_pose_rotation(bone)
 					if previous.has(bone): worst_step = maxf(worst_step,turn.angle_to(previous[bone]))
 					previous[bone] = turn
-	check(worst_wrist < deg_to_rad(80.0),"Paired axe wrists stay near neutral (%.1f degrees)" % rad_to_deg(worst_wrist))
-	check(worst_fold < deg_to_rad(75.0),"Paired axe palms follow the forearms (%.1f degrees)" % rad_to_deg(worst_fold))
-	check(worst_step < deg_to_rad(25.0),"No joint snap between axe holds (%.1f degrees/frame)" % rad_to_deg(worst_step))
-	check(edge_alignment > 0.95,"Both axe edges face away from the wrists (%.2f)" % edge_alignment)
+	check(worst_wrist < deg_to_rad(80.0),label+" wrists stay near neutral (%.1f degrees)" % rad_to_deg(worst_wrist))
+	check(worst_twist < deg_to_rad(65.0),label+" no wound-up forearm (%.1f degrees)" % rad_to_deg(worst_twist))
+	check(worst_fold < deg_to_rad(75.0),label+" palms follow the forearms (%.1f degrees)" % rad_to_deg(worst_fold))
+	check(worst_step < deg_to_rad(25.0),label+" no joint snap between holds (%.1f degrees/frame)" % rad_to_deg(worst_step))
+	check(edge_alignment > 0.95,label+" both grips follow the knuckles (%.2f)" % edge_alignment)
+	var before := rig._bone_world(rig._arms[0][2])
+	check(rig.begin_melee("left","stab"),label+" offhand thrust starts")
+	var press := rig._bone_world(rig._arms[0][2])
+	check(before.origin.distance_to(press.origin) < 0.01 and before.basis.get_rotation_quaternion().angle_to(press.basis.get_rotation_quaternion()) < deg_to_rad(5.0),label+" offhand thrust leaves from the visible grasp")
+	rig.advance_animation(rig.melee_seconds("left")+0.2)
 
 func run() -> void:
 	var holder := Node3D.new()
@@ -618,7 +631,10 @@ func run() -> void:
 	check_guard(rig,2)
 	check_guard(rig,4)
 	check_run_carry(rig)
-	check_paired_axes(rig)
+	check_paired_carry(rig,"axe_makeshift","hatchet_makeshift")
+	check_paired_carry(rig,"sword_arming","sword_arming")
+	check_paired_carry(rig,"sword_arming","dagger_iron")
+	check_paired_carry(rig,"dagger_iron","sword_arming")
 	var replica := Archer.new()
 	holder.add_child(replica)
 	replica.set_physics_process(false)

@@ -231,13 +231,14 @@ func _spray_windows() -> void:
 			check(mob.state == "RECOVER", "recovery holds for the full 0.35s")
 			mob._advance_strike(0.001001)
 			check(mob.state == "CIRCLE", "recovery returns to ordinary flight at 0.35s")
-			check(times[-1] < 0.5 + duration and times[-1] >= 0.5 + duration - 0.19,
+			var max_gap := 0.36 if ranked else 0.32
+			check(times[-1] < 0.5 + duration and times[-1] >= 0.5 + duration - max_gap - 0.011,
 				"spray spans the selected duration without any shot on or beyond its closing boundary")
 			var gaps: Array[float] = []
 			for i in range(1, times.size()):
 				var gap := times[i] - times[i - 1]
 				gaps.append(gap)
-				check(gap >= (0.12 if ranked else 0.10) - 0.011 and gap <= (0.18 if ranked else 0.16) + 0.011,
+				check(gap >= (0.24 if ranked else 0.20) - 0.011 and gap <= max_gap + 0.011,
 					"release cadence stays sparse and within its randomized interval")
 			if duration >= 2.0:
 				check(gaps.max() - gaps.min() >= 0.02, "cadence varies during one sustained spray")
@@ -270,7 +271,7 @@ func _spray_windows() -> void:
 	check(_releases(events).size() == 1, "late release cadence starts from actual firing time without a backlog")
 	late.fire_stage.connect(func(event: Dictionary) -> void:
 		if event.cue == "release": late.stagger(0.5))
-	late._advance_cast(0.2)
+	late._advance_cast(0.32)
 	late._advance_cast(1.0)
 	check(_releases(events).size() == 2 and late.state == "STAGGER",
 		"an interruption during the release callback cannot schedule further spray groups")

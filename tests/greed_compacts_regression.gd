@@ -49,12 +49,14 @@ func attack(id: String, kind: String) -> Vector3:
 		return Vector3(ticks_to("READY"), 0, swing_damage)
 	var throwing := kind == "throw"
 	if throwing: body.combat.advance(body.combat.throw_cooldown)
-	check(body.combat.begin_throw() if throwing else body.combat.begin_draw(), "begin " + id)
-	var charge := ticks_to("T_HOLD" if throwing else "HOLDING")
 	var previous = game.projectiles.back() if not game.projectiles.is_empty() else null
+	check(body.combat.begin_throw() if throwing else body.combat.begin_draw(), "begin " + id)
+	var charge := 0
 	if throwing:
+		charge = ticks_to("T_HOLD")
 		body.combat.release_throw()
-	else:
+	elif not body.rig.is_crossbow():
+		charge = ticks_to("HOLDING")
 		body.combat.release_draw()
 	var missile = game.projectiles.back() if not game.projectiles.is_empty() else null
 	check(is_instance_valid(missile) and missile != previous, "launched " + id)
@@ -100,7 +102,7 @@ func compare_hands(base: Dictionary, rate: float, damage: float) -> void:
 	for id in now:
 		var first: Vector3 = base[id]
 		var next: Vector3 = now[id]
-		check(first.x > 0 and first.z > 0, "nonzero baseline for " + str(id))
+		check(first.x + first.y > 0 and first.z > 0, "nonzero cycle and damage for " + str(id))
 		near(next.x, first.x / rate, str(id) + " charge/cut ticks", 2.0)
 		near(next.y, first.y / rate, str(id) + " release/recovery ticks", 2.0)
 		near(next.z, first.z * damage, str(id) + " committed damage")

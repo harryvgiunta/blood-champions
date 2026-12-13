@@ -22,6 +22,19 @@ func _gallery(s):
 	var town = s.world.get("town") if is_instance_valid(s.world) else null
 	return town.get("armory") if is_instance_valid(town) else null
 
+func _market_dummy(s):
+	var director = s.world.get("roguelite") if is_instance_valid(s.world) else null
+	return director.market_dummy if is_instance_valid(director) else null
+
+## Only authored targets may receive a meter or a resting projectile. The
+## market name includes its floor serial so late hits cannot move a new target.
+func practice_target(s, fixture: String):
+	if fixture in PRACTICE_TARGETS:
+		var gallery = _gallery(s)
+		return gallery.get_node_or_null(fixture) if gallery != null else null
+	var dummy = _market_dummy(s)
+	return dummy if is_instance_valid(dummy) and dummy.name == fixture else null
+
 func _item(service: String) -> String:
 	if service.begins_with(ITEM): return service.substr(ITEM.length())
 	if service.begins_with(STARTER): return service.get_slice(":", 1)
@@ -213,9 +226,8 @@ func event(s, packet: Dictionary) -> void:
 				s.get_node("/root/Roguelite").refund_armory_unlock(order.bought)
 			_notice(s, str(order.get("reason", packet.message)))
 		"armory_dummy":
-			var gallery = _gallery(s)
-			if gallery != null and packet.get("world") == world_tag and packet.get("dummy") in PRACTICE_TARGETS:
-				var dummy = gallery.get_node_or_null(str(packet.dummy))
+			if packet.get("world") == world_tag:
+				var dummy = practice_target(s, str(packet.get("dummy", "")))
 				if dummy != null: dummy.apply_practice_receipt(packet)
 
 ## A field-ready guest sees the current meters without a fake impact. Normal
@@ -227,6 +239,9 @@ func send_dummy_meters(s, peer: int) -> void:
 		var dummy = gallery.get_node_or_null(fixture)
 		if dummy != null:
 			s.send_roguelite_to(peer, dummy.practice_meter_packet(s.world.get_instance_id()))
+	var market = _market_dummy(s)
+	if is_instance_valid(market):
+		s.send_roguelite_to(peer, market.practice_meter_packet(s.world.get_instance_id()))
 
 func field_ready(s, peer: int) -> void:
 	var gallery = _gallery(s)

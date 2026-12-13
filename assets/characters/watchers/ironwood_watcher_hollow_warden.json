@@ -138,33 +138,33 @@
     "upper_arm_r": 0.8564
   },
   "bind_bounds_min": [
-    -0.8407,
+    -0.4424,
     -0.0151,
-    -0.5536
+    -0.4332
   ],
   "bind_bounds_max": [
-    0.6957,
-    3.3234,
-    0.4094
+    0.4526,
+    2.3718,
+    0.2581
   ],
-  "runtime_height": 3.7594,
+  "runtime_height": 2.683,
   "source_height": 3.7594,
   "face_bind_gltf_metres": {
     "bone": "Head",
     "bounds_min": [
-      -0.1211,
-      1.6775,
-      -0.0725
+      -0.1041,
+      1.6717,
+      -0.1643
     ],
     "bounds_max": [
-      0.1211,
-      1.8457,
-      0.1074
+      0.1062,
+      1.8695,
+      0.0965
     ],
-    "triangles": 364
+    "triangles": 1766
   },
-  "mesh_triangles": 28470,
-  "mesh_vertices": 22069,
+  "mesh_triangles": 37508,
+  "mesh_vertices": 25337,
   "max_influences": 4,
   "materials": [
     "Forest_Cloth",
@@ -178,13 +178,15 @@
   "face_material": {
     "surface": "Forest_Void",
     "albedo": "watcher_masks_albedo.png",
-    "normal": "watcher_masks_normal.png"
+    "normal": "watcher_masks_normal.png",
+    "orm": "watcher_masks_orm.png"
   },
+  "vertex_colors": "COLOR_0: linear costume patina and local occlusion",
   "embedded_images": 0,
-  "source": "Original procedural forest costume refitted by tools/prepare_watcher_skins.py; Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
+  "source": "Original forest costume refitted and weathered by tools/prepare_watcher_skins.py, drape and crown by tools/watcher_tailoring.py; Watcher-only facial geometry and mask atlases by tools/watcher_faces.py, using the shipped Ranger skeleton. See assets/characters/LICENSE.txt.",
   "source_sha256": {
     "ironwood_hollow_warden.glb": "37e0cbe294cdc7c601af31d4e7aba2fc265eb9c8d45dce83db7959c9c31c6c92",
-    "ironwood_ranger.glb": "b553fcdc0b3071ea770bdcbb846ae3261ecac88d0bfb27747644ff1ed2e51912"
+    "ironwood_ranger.glb": "fcc8117acc863261b74d38be86cf3fa1198180ff41242220247fedfb9bb4a77a"
   },
   "reproducer": "python tools/build_watcher_skins.py hollow_warden"
 }

@@ -60,6 +60,22 @@ const MAX_CLIENTS := 8
 ## out. The first change after a quiet spell leaves on the next tick, so a TAB a
 ## guest asked for is back on its screen within a round trip.
 const MIRROR_TICKS := 15
+## ENet peer timeouts raised above the default 5 s floor once connected so a
+## guest compiling shaders or constructing `WarbandWorld` synchronously on its
+## main thread is not dropped before it can send `field_ready`.
+const PEER_TIMEOUT_LIMIT := 32
+const PEER_TIMEOUT_MIN_MS := 30000
+const PEER_TIMEOUT_MAX_MS := 60000
+## Maximum raw byte slice in a single reliable chunk RPC so each wire datagram
+## stays safely below `NetLimits.MTU` (1200 bytes, under IPv6/Tailscale 1280-byte
+## links) and avoids ENet fragmentation blackholes.
+const CHUNK_BYTES := 900
+## Upper bound on reassembled reliable payloads to prevent unbounded buffering.
+const MAX_CHUNK_BYTES := 1024 * 1024
+## How often an unseated guest retries `field_ready` if its body has not arrived
+## yet (e.g. if the host was mid-reload when the first call landed).
+const FIELD_READY_RETRY_MS := 1500
+const FIELD_READY_MAX_RETRIES := 5
 
 ## Every stream and the stride it fires on, by name - the cadence contract in one
 ## place. Each stride divides `TICK_HZ` exactly, or a rate stops being the rate it
@@ -139,6 +155,17 @@ func _stream(send: Callable, peer_id: int = 0, lossy: bool = false) -> void:
 var shared_warband := false
 ## Host only: guests whose world is ready for their character.
 var _fielded: Dictionary = {}
+## Client only: last ownership positions received, so a subsequent warband sync
+## can seat any peer whose roster record arrived late.
+var _last_positions: Dictionary = {}
+## Client only: whether `report_fielded()` was called for the current world and
+## when to retry if this peer still has no body.
+var _field_reported := false
+var _field_retry_msec := 0
+var _field_retries := 0
+## Reliable chunk framing sequence (host) and reassembly inbox (client).
+var _chunk_seq := 0
+var _chunk_inbox: Dictionary = {}
 var _mirror_dirty := false
 ## The tick the last campaign copy went out on (`MIRROR_TICKS` since then).
 var _mirror_tick := -10 ** 9
@@ -224,6 +251,10 @@ func detach_scene() -> void:
 	controller = null
 	_detach_world()
 	_fielded.clear()
+	_last_positions.clear()
+	_field_reported = false
+	_field_retry_msec = 0
+	_field_retries = 0
 	# A new scene's mobs are new bodies: the delta book and the one-shot books
 	# belong to the wood that is going away.
 	_mob_sent.clear()
@@ -281,6 +312,7 @@ func host(port: int, host_name: String) -> bool:
 	controller.local_peer_id = 1
 	_role = "host"
 	_wire_signals()
+	_log_net("host_open", {"port": port, "name": _player_name})
 	role_changed.emit(_role)
 	return true
 
@@ -304,6 +336,7 @@ func join(address: String, port: int, guest_name: String) -> bool:
 	# its mobs; a guest never runs their AI, so they become replicas now.
 	_mark_world_replicas()
 	_wire_signals()
+	_log_net("client_join", {"address": address.strip_edges(), "port": port, "name": _player_name})
 	role_changed.emit(_role)
 	return true
 
@@ -334,8 +367,10 @@ func announce(guest_name: String) -> void:
 	_names[sender] = guest_name.strip_edges().left(64)
 	if str(_names[sender]).is_empty():
 		_names[sender] = "Guest"
+	_log_net("host_announce", {"peer": sender, "name": _names[sender],
+		"shared": shared_warband, "controller_ready": controller != null})
 	if shared_warband and controller != null:
-		receive_campaign.rpc_id(sender, campaign_payload())
+		_send_campaign(campaign_payload(), sender)
 	_broadcast_ownership()
 
 ## Host -> everyone: the occupancy map plus the names that go with it.
@@ -343,6 +378,7 @@ func announce(guest_name: String) -> void:
 func receive_ownership(assignments: Dictionary, names: Dictionary, positions: Dictionary) -> void:
 	_names = names.duplicate()
 	_players = assignments
+	_last_positions = positions.duplicate()
 	_sync_players(positions)
 
 ## A ready world can receive reliable character and run receipts in order.
@@ -364,6 +400,7 @@ func field_ready() -> void:
 	if player_id <= 0:
 		player_id = warband.enlist_player(name_of(sender), _players.values())
 		_players[sender] = player_id
+	_log_net("host_field_ready", {"peer": sender, "player_id": player_id, "name": name_of(sender)})
 	_spawn_peer(sender, player_id)
 	if shared_warband:
 		_push_warband(true)
@@ -409,7 +446,13 @@ func _send_corpses() -> void:
 
 ## The guest's half of `field_ready`.
 func report_fielded() -> void:
-	if _role == "client" and _has_peers():
+	if _role != "client":
+		return
+	_field_reported = true
+	_field_retries = 0
+	_field_retry_msec = Time.get_ticks_msec() + FIELD_READY_RETRY_MS
+	if _has_peers():
+		_log_net("client_field_ready_sent", {"peer": multiplayer.get_unique_id()})
 		field_ready.rpc_id(1)
 
 ## Host -> one guest (or every guest): the campaign it is about to play.
@@ -417,6 +460,10 @@ func report_fielded() -> void:
 func receive_campaign(payload: Dictionary) -> void:
 	if _role != "client":
 		return
+	_log_net("client_campaign_received", {
+		"players": payload.get("players", {}).size() if payload.get("players") is Dictionary else 0,
+		"warband_bytes": str(payload.get("warband", "")).length(),
+	})
 	campaign_received.emit(payload)
 
 ## Host -> every guest: the warband as it stands now. A guest's lent copy is
@@ -432,6 +479,121 @@ func receive_warband(text: String, gold_amount: int) -> void:
 	var worn := _worn_signatures(target)
 	target.lend(parsed, gold_amount)
 	_redress(target, worn)
+	if controller != null and not _players.is_empty():
+		_sync_players(_last_positions)
+
+## Reliable chunked carrier for campaign/warband/roguelite payloads that exceed
+## `NetLimits.PAYLOAD`. Rides the same reliable channel 0 as the direct RPCs so
+## delivery stays strictly ordered with `receive_ownership`.
+@rpc("authority", "call_remote", "reliable")
+func receive_chunk(kind: String, seq: int, index: int, total: int, part: PackedByteArray) -> void:
+	if _role != "client" or total <= 0 or index < 0 or index >= total:
+		return
+	if part.is_empty() or part.size() > CHUNK_BYTES \
+			or total > ceili(float(MAX_CHUNK_BYTES) / float(CHUNK_BYTES)) + 2:
+		return
+	if not _chunk_inbox.has(seq):
+		if _chunk_inbox.size() >= 32:
+			_chunk_inbox.clear()
+		var fresh: Array = []
+		fresh.resize(total)
+		_chunk_inbox[seq] = {"kind": kind, "total": total, "received": 0, "parts": fresh, "bytes": 0}
+	var entry: Dictionary = _chunk_inbox[seq]
+	if str(entry.kind) != kind or int(entry.total) != total:
+		_chunk_inbox.erase(seq)
+		return
+	var slots: Array = entry.parts
+	if slots[index] is PackedByteArray and not (slots[index] as PackedByteArray).is_empty():
+		return
+	entry.bytes = int(entry.bytes) + part.size()
+	if int(entry.bytes) > MAX_CHUNK_BYTES:
+		_chunk_inbox.erase(seq)
+		return
+	slots[index] = part
+	entry.received = int(entry.received) + 1
+	if int(entry.received) < total:
+		return
+	_chunk_inbox.erase(seq)
+	var combined := PackedByteArray()
+	for slice in slots:
+		if slice is PackedByteArray:
+			combined.append_array(slice)
+	var raw := combined.decompress_dynamic(MAX_CHUNK_BYTES, FileAccess.COMPRESSION_DEFLATE)
+	if raw.is_empty():
+		_log_net("chunk_decompress_failed", {"kind": kind, "seq": seq, "bytes": combined.size()}, true)
+		return
+	_log_net("chunk_received", {"kind": kind, "seq": seq, "chunks": total,
+		"packed_bytes": combined.size(), "raw_bytes": raw.size()})
+	var decoded: Variant = bytes_to_var(raw)
+	_dispatch_chunk(kind, decoded)
+
+func _dispatch_chunk(kind: String, decoded: Variant) -> void:
+	match kind:
+		"campaign":
+			if decoded is Dictionary:
+				receive_campaign(decoded)
+		"warband":
+			if decoded is Array and (decoded as Array).size() == 2:
+				receive_warband(str(decoded[0]), int(decoded[1]))
+		"roguelite":
+			if decoded is Dictionary:
+				receive_roguelite(decoded)
+
+## Pack a large reliable payload into DEFLATE-compressed `receive_chunk` frames
+## that each satisfy `NetLimits.fits(...)`.
+func pack_chunks(kind: String, payload: Variant) -> Array:
+	var raw := var_to_bytes(payload)
+	var packed := raw.compress(FileAccess.COMPRESSION_DEFLATE)
+	if packed.is_empty():
+		return []
+	_chunk_seq += 1
+	var seq := _chunk_seq
+	var total := maxi(1, ceili(float(packed.size()) / float(CHUNK_BYTES)))
+	var frames: Array = []
+	for index in total:
+		var start := index * CHUNK_BYTES
+		var stop := mini(packed.size(), start + CHUNK_BYTES)
+		frames.append([kind, seq, index, total, packed.slice(start, stop)])
+	return frames
+
+func _send_chunked(kind: String, payload: Variant, peer_id: int = 0) -> void:
+	var frames := pack_chunks(kind, payload)
+	if frames.is_empty():
+		return
+	var packed_bytes := 0
+	for frame: Array in frames:
+		packed_bytes += (frame[4] as PackedByteArray).size()
+	_log_net("chunk_send", {"kind": kind, "seq": frames[0][1], "chunks": frames.size(),
+		"packed_bytes": packed_bytes, "peer": peer_id})
+	for frame: Array in frames:
+		if peer_id > 0:
+			receive_chunk.rpc_id(peer_id, frame[0], frame[1], frame[2], frame[3], frame[4])
+		else:
+			receive_chunk.rpc(frame[0], frame[1], frame[2], frame[3], frame[4])
+
+func _send_campaign(payload: Dictionary, peer_id: int = 0) -> void:
+	if NetLimits.fits([payload]):
+		if peer_id > 0:
+			receive_campaign.rpc_id(peer_id, payload)
+		else:
+			receive_campaign.rpc(payload)
+		return
+	_send_chunked("campaign", payload, peer_id)
+
+func _send_warband(text: String, gold_amount: int, peer_id: int = 0) -> void:
+	if NetLimits.fits([text, gold_amount]):
+		if peer_id > 0:
+			receive_warband.rpc_id(peer_id, text, gold_amount)
+		else:
+			receive_warband.rpc(text, gold_amount)
+		return
+	_send_chunked("warband", [text, gold_amount], peer_id)
+
+func _send_roguelite(event: Dictionary, peer_id: int) -> void:
+	if NetLimits.fits([event]):
+		receive_roguelite.rpc_id(peer_id, event)
+		return
+	_send_chunked("roguelite", event, peer_id)
 
 ## Host -> every guest: the host's purse, when it moved and the books did not.
 @rpc("authority", "call_remote", "reliable")
@@ -502,7 +664,7 @@ func broadcast_campaign() -> void:
 		if not warband.roster.has(_players[peer_id]) or warband.roster.name_of(_players[peer_id]) != name_of(peer_id):
 			_players[peer_id] = warband.enlist_player(name_of(peer_id), _players.values())
 		_spawn_peer(peer_id, _players[peer_id])
-	receive_campaign.rpc(campaign_payload())
+	_send_campaign(campaign_payload())
 
 ## Initial campaign state, peer-to-character assignments and world layout for a guest.
 func campaign_payload() -> Dictionary:
@@ -844,10 +1006,12 @@ func _throw_impact(_enemy: bool, _at: Vector3, blade: ThrownScript) -> void:
 
 
 ## Self-contained: the first physics tick may land before the birth scanner.
-## A hidden or lodged blade needs only a tombstone; never replicate a pickup.
+## A hit can have a shockwave but no resting model. Never replicate a pickup.
 func _throw_rest(blade: ThrownScript) -> Dictionary:
+	var end := {}
+	if blade.splash_at.is_finite(): end["splash"] = blade.splash_at
 	if blade.lodged or not blade.visible:
-		return {}
+		return end
 	var anchor := blade.get_parent() as Node3D
 	var dummy := anchor as TrainingDummy
 	if dummy == null:
@@ -855,13 +1019,14 @@ func _throw_rest(blade: ThrownScript) -> Dictionary:
 	var pose := blade._visual.global_transform
 	var fixture := ""
 	var moving := false
-	if dummy != null and str(dummy.name) in ["PracticeHide", "PracticeStraw"]:
+	if dummy != null and armory_wire.practice_target(self, str(dummy.name)) == dummy:
 		fixture = str(dummy.name)
 		moving = anchor != dummy
 		pose = anchor.global_transform.affine_inverse() * pose
-	return {"weapon": blade.weapon, "index": blade.weapon_index, "length": blade.blade_length,
+	end.merge({"weapon": blade.weapon, "index": blade.weapon_index, "length": blade.blade_length,
 		"skin": blade.sword_skin, "fixture": fixture, "moving": moving, "pose": pose,
-		"age": blade.age, "tick": controller.sim_tick() if controller != null else 0}
+		"age": blade.age, "tick": controller.sim_tick() if controller != null else 0})
+	return end
 
 
 ## Reparenting a landed blade only retires the host's birth tracker. A cap
@@ -882,16 +1047,17 @@ func receive_throw_end(key: int, rest: Dictionary) -> void:
 	_ended_throws[key] = true
 	var copy: ThrownScript = _throw_mirrors.get(key)
 	var anchor := world
-	if not rest.is_empty() and rest.fixture != "":
-		anchor = null
-		var gallery: Node = armory_wire._gallery(self)
-		if gallery != null and rest.fixture in ["PracticeHide", "PracticeStraw"]:
-			var dummy := gallery.get_node_or_null(str(rest.fixture)) as TrainingDummy
-			if dummy != null:
-				anchor = dummy._pivot if rest.moving else dummy
+	# The terminal receipt is reliable and deduplicated, even before birth.
+	# A body hit can show the burst without leaving a recoverable copy.
+	if rest.has("splash"):
+		ThrownScript.show_splash(world, rest.splash)
+	if rest.get("fixture", "") != "":
+		var dummy := armory_wire.practice_target(self, str(rest.fixture)) as TrainingDummy
+		anchor = dummy
+		if dummy != null and rest.moving: anchor = dummy._pivot
 	var late := maxi(0, controller.view_tick() - int(rest.get("tick", 0))) if controller != null else 0
 	var age := float(rest.get("age", 0.0)) + float(late) / TICK_HZ
-	if rest.is_empty() or anchor == null or age >= ThrownScript.REST_EXPIRY:
+	if not rest.has("pose") or anchor == null or age >= ThrownScript.REST_EXPIRY:
 		if copy != null:
 			copy.flying = false
 			copy.hide()
@@ -1214,14 +1380,14 @@ func send_roguelite_event(event: Dictionary) -> void:
 	if _role != "host":
 		return
 	for peer_id in _guest_ids():
-		receive_roguelite.rpc_id(peer_id, event)
+		_send_roguelite(event, peer_id)
 
 
 ## An answer to one player's world-space plaque selection; never hand a private
 ## redraw or choice receipt to another player looking at their own chest.
 func send_roguelite_to(peer_id: int, event: Dictionary) -> void:
 	if _role == "host" and _guest_ids().has(peer_id):
-		receive_roguelite.rpc_id(peer_id, event)
+		_send_roguelite(event, peer_id)
 
 
 func send_roguelite_request(request: Dictionary) -> void:
@@ -1336,7 +1502,9 @@ func _broadcast_ownership() -> void:
 func _player_positions() -> Dictionary:
 	var positions := {}
 	for peer_id: int in _players:
-		positions[peer_id] = controller.body_for_peer(peer_id).global_position
+		var body = controller.body_for_peer(peer_id)
+		if is_instance_valid(body):
+			positions[peer_id] = body.global_position
 	return positions
 
 func _has_peers() -> bool:
@@ -1362,7 +1530,7 @@ func _remove_peer(peer_id: int) -> void:
 
 
 func _sync_players(positions: Dictionary) -> void:
-	if controller == null or _role != "client":
+	if controller == null or warband == null or _role != "client":
 		return
 	_sync_local_peer()
 	for peer_id in controller.possessing_peers():
@@ -1372,7 +1540,7 @@ func _sync_players(positions: Dictionary) -> void:
 		var player_id: int = _players[peer_id]
 		if controller.player_for_peer(peer_id) == player_id or not warband.roster.has(player_id):
 			continue
-		_spawn_peer(peer_id, player_id, positions[peer_id])
+		_spawn_peer(peer_id, player_id, positions.get(peer_id))
 		var director = world.get("roguelite") if is_instance_valid(world) else null
 		if director != null:
 			director.peer_field_ready(peer_id)
@@ -1405,6 +1573,7 @@ func _physics_process(_delta: float) -> void:
 		_flush_signs()
 		# Guests predict their own movement and receive host snapshots.
 		_sync_local_peer()
+		_tick_field_ready_retry()
 		return
 	if _role != "host" or controller == null or warband == null:
 		return
@@ -1475,7 +1644,7 @@ func _push_warband(force: bool = false) -> void:
 	_mirror_sent = true
 	_mirror_text = text
 	_mirror_gold = gold_amount
-	receive_warband.rpc(text, gold_amount)
+	_send_warband(text, gold_amount)
 
 ## Compare only the equipment and starter choices that affect a player's rig.
 func _worn_signatures(target: WarbandState) -> Dictionary:
@@ -1639,7 +1808,8 @@ func _stream_mobs_to(peer_id: int, tick: int, candidates: Array) -> void:
 		# be sent again even if it has not moved a millimetre since.
 		book.erase(mob_name)
 	if not left.is_empty():
-		_stream(func(): receive_mob_leaves.rpc_id(peer_id, tick, left), peer_id)
+		for batch in NetLimits.batches(left, [tick]):
+			_stream(func(): receive_mob_leaves.rpc_id(peer_id, tick, batch), peer_id)
 	_mob_live[peer_id] = live
 	if streamed.is_empty():
 		return
@@ -2023,6 +2193,11 @@ func _teardown() -> void:
 		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	_names.clear()
 	_fielded.clear()
+	_last_positions.clear()
+	_field_reported = false
+	_field_retry_msec = 0
+	_field_retries = 0
+	_chunk_inbox.clear()
 	_mob_sent.clear()
 	_mirror_sent = false
 	_mirror_text = ""
@@ -2030,11 +2205,47 @@ func _teardown() -> void:
 	_mirror_tick = -10 ** 9
 	_beat_tick = -1
 
+func _configure_peer_timeout(peer_id: int) -> void:
+	if _peer == null or peer_id <= 0:
+		return
+	var packet_peer := _peer.get_peer(peer_id)
+	if packet_peer != null:
+		packet_peer.set_timeout(PEER_TIMEOUT_LIMIT, PEER_TIMEOUT_MIN_MS, PEER_TIMEOUT_MAX_MS)
+
+func _tick_field_ready_retry() -> void:
+	if not _field_reported or controller == null or not _has_peers():
+		return
+	if controller.local_peer_id > 1 and controller.body_for_peer(controller.local_peer_id) != null:
+		_field_reported = false
+		return
+	if _field_retries >= FIELD_READY_MAX_RETRIES:
+		_field_reported = false
+		return
+	var now := Time.get_ticks_msec()
+	if now < _field_retry_msec:
+		return
+	_field_retries += 1
+	_field_retry_msec = now + FIELD_READY_RETRY_MS
+	_log_net("client_field_ready_retry", {"peer": controller.local_peer_id, "attempt": _field_retries})
+	field_ready.rpc_id(1)
+
+func _log_net(event_name: String, data: Dictionary = {}, warn: bool = false) -> void:
+	if not is_inside_tree():
+		return
+	var logger := get_node_or_null("/root/Log")
+	if logger == null or not logger.has_method("event"):
+		return
+	logger.event("net", event_name, data, logger.LEVEL_WARN if warn else logger.LEVEL_INFO)
+
 func _on_connected() -> void:
+	_configure_peer_timeout(1)
 	_sync_local_peer()
+	_log_net("client_connected", {"peer": multiplayer.get_unique_id()})
 	announce.rpc_id(1, _player_name)
 
 func _on_peer_connected(peer_id: int) -> void:
+	_configure_peer_timeout(peer_id)
+	_log_net("peer_connected", {"role": _role, "peer": peer_id})
 	# Somebody can now send us an action, so the host starts keeping the frames it
 	# would be rewound into. A solo party keeps none.
 	if _role == "host" and controller != null:
@@ -2043,6 +2254,8 @@ func _on_peer_connected(peer_id: int) -> void:
 	peer_joined.emit(peer_id)
 
 func _on_peer_disconnected(peer_id: int) -> void:
+	var was_fielded := _fielded.has(peer_id)
+	_log_net("peer_disconnected", {"role": _role, "peer": peer_id, "was_fielded": was_fielded}, true)
 	armory_wire.seen.erase(peer_id)
 	armory_wire.offers.erase(peer_id)
 	_fielded.erase(peer_id)
@@ -2060,9 +2273,11 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	peer_left.emit(peer_id)
 
 func _on_connection_failed() -> void:
+	_log_net("connection_failed", {"role": _role}, true)
 	_end("Could not join.")
 
 func _on_server_disconnected() -> void:
+	_log_net("server_disconnected", {"role": _role}, true)
 	_end("The host left.")
 
 func _end(reason: String) -> void:

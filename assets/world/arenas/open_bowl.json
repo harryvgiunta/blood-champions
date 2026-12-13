@@ -9,7 +9,7 @@
   "up_axis": "Y",
   "glb": {
     "file": "open_bowl.glb",
-    "sha256": "f89259552cdae487051bf0df7e6fab673f89988eefb6d6efee50bbcd3e8ac951"
+    "sha256": "e918016d9e0f51ebc50fcc69c299f322566e148ed98099fc7a9d304dcf91c30e"
   },
   "markers": {
     "Entry": [
@@ -411,7 +411,7 @@
   ],
   "geometry": {
     "meshes": 14,
-    "vertices": 14164,
+    "vertices": 14285,
     "triangles": 6096,
     "materials": 2,
     "embedded_images": 4,
@@ -427,7 +427,7 @@
         38.0
       ]
     },
-    "exported_uv_max_relative_edge_error": 6.796844978529393e-05,
+    "exported_uv_max_relative_edge_error": 7.037934618947528e-05,
     "accessors_validated": 71,
     "source_meshes": [
       {
@@ -528,7 +528,7 @@
   },
   "uv": {
     "repeats_per_meter": 0.25,
-    "rock_max_relative_edge_error": 6.796844978529393e-05,
+    "rock_max_relative_edge_error": 7.037934618947528e-05,
     "floor_max_relative_edge_error": 1.4463244125684227e-06,
     "zero_area_triangles": 0,
     "floor_charts": "Continuous metric planar charts, seams only at slope creases",
@@ -538,11 +538,11 @@
     "scripts": [
       {
         "file": "tools/arena_mesh.py",
-        "sha256": "dc6a4d16524f54f92f8f9af35f3f459eb11087b7520241ef36d3484f67a17825"
+        "sha256": "a891fce835156b612f5ae6371142de71b9973115340c919f76e9cea766ea7cf0"
       },
       {
         "file": "tools/arena_open_bowl.py",
-        "sha256": "b9f0620a9df6d589d1a98a106082f6c13d84410b56b328544bad9b246891b4a9"
+        "sha256": "eef863ab2cc35f5f9f14bdd6c6dba4ec129150209ba4668d5d3c61462c677e21"
       },
       {
         "file": "tools/arena_caves.py",
@@ -582,5 +582,97 @@
     "outer_columns": 4,
     "interior_boulders": 6,
     "cover_layout": "staggered flanking pockets around an open central court"
+  },
+  "rock_feet": {
+    "CoverOuterMonolith0": {
+      "center": [
+        -25,
+        0.5025,
+        12
+      ],
+      "radius": 1.4,
+      "height": 1.365
+    },
+    "CoverOuterMonolith1": {
+      "center": [
+        26,
+        0.5655,
+        10
+      ],
+      "radius": 1.4,
+      "height": 1.4909999999999999
+    },
+    "CoverOuterMonolith2": {
+      "center": [
+        -24,
+        0.6285,
+        -13
+      ],
+      "radius": 1.4,
+      "height": 1.617
+    },
+    "CoverOuterMonolith3": {
+      "center": [
+        25,
+        0.6915,
+        -12
+      ],
+      "radius": 1.4,
+      "height": 1.743
+    },
+    "CoverInteriorBoulder0": {
+      "center": [
+        -14,
+        0.219,
+        10
+      ],
+      "radius": 2.2,
+      "height": 0.7979999999999999
+    },
+    "CoverInteriorBoulder1": {
+      "center": [
+        13,
+        0.156,
+        8
+      ],
+      "radius": 1.8,
+      "height": 0.672
+    },
+    "CoverInteriorBoulder2": {
+      "center": [
+        -16,
+        0.2715,
+        -7
+      ],
+      "radius": 2.3,
+      "height": 0.9029999999999999
+    },
+    "CoverInteriorBoulder3": {
+      "center": [
+        15,
+        0.2085,
+        -9
+      ],
+      "radius": 2.0,
+      "height": 0.777
+    },
+    "CoverInteriorBoulder4": {
+      "center": [
+        -11,
+        0.1245,
+        -18
+      ],
+      "radius": 1.6,
+      "height": 0.609
+    },
+    "CoverInteriorBoulder5": {
+      "center": [
+        14,
+        0.177,
+        19
+      ],
+      "radius": 1.7,
+      "height": 0.714
+    }
   }
 }

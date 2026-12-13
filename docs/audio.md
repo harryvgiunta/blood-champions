@@ -100,12 +100,12 @@ and shops. The game picks a random chill song at launch and a random fight song
 on the first fighting floor of each run. After that, each playlist advances in
 order on its own floors. A boss floor plays only the boss theme until the boss falls.
 
-During uninterrupted playback, the last 3 s of each song crossfade into the next
-one in the same playlist, wrapping back to the first. The boss theme loops to
-itself. The Ogg streams never hard-loop.
+When combat, chill or boss music changes, the current song fades out over 5 s
+while the next fades in over the same 5 s. During uninterrupted playback, this
+crossfade begins 5 s before the song ends. Each playlist wraps back to the first
+song, and the boss theme crossfades into itself.
 
-Switching between combat, chill and boss music uses a 1.2 s crossfade. An
-interrupted song resumes where it faded out; a completed one starts fresh on
+An interrupted song resumes where it faded out; a completed one starts fresh on
 its next turn. Returning to a song still fading out doesn't restart it. Moving
 from the title into Hearthstead continues the current chill song, and closing
 the game clears the bookmarks.

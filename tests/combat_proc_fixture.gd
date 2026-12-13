@@ -38,6 +38,7 @@ static func prepare(body, weapon: String, id: String) -> bool:
 static func loose(body) -> bool:
 	if not body.combat.begin_draw():
 		return false
-	body.rig.advance_animation(body.rig.charge_seconds())
-	body.combat.release_draw()
+	if not body.rig.is_crossbow():
+		body.rig.advance_animation(body.rig.charge_seconds())
+		body.combat.release_draw()
 	return body.ability.active

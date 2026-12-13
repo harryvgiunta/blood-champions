@@ -91,10 +91,10 @@ func _print_basic(body, run, hand: String) -> void:
 	var rig = body.rig
 	if rig.weapon == "bow":
 		var plan: Dictionary = run.fire_plan(Vector3.ZERO, Vector3.FORWARD)
-		var damage := Combat.damage_for(rig.bow_index, 1.0, rig.ranged_scale(), rig.flat_bonus("flat_ranged"))
+		var damage := Combat.bow_damage(rig, 1.0, float(plan.damage_add))
 		damage *= float(plan.damage_scale) * float(run.active_profile().damage_mult)
-		var cycle: float = rig.charge_seconds() + rig.release_seconds() + rig.recover_seconds()
-		print("  full draw: %.2f HP / %.3f s = %.2f DPS" % [damage, cycle, damage / cycle])
+		var cycle: float = rig.charge_seconds() + body.combat.get_attack_interval()
+		print("  full shot: %.2f HP / %.3f s = %.2f DPS" % [damage, cycle, damage / cycle])
 		return
 	for variant in ["overhead", "stab"]:
 		var damage: float = rig.melee_damage(hand) * rig.variant_damage_scale(hand, variant)
@@ -108,7 +108,7 @@ func _sample(body, target, effects, id: String) -> void:
 	Attack.prepare(body, id, body.rig.held_main_id)
 	body.stamina = body.max_stamina
 	target.health = target.max_health
-	if body.rig.weapon == "bow":
+	if body.rig.weapon == "bow" and not body.rig.is_crossbow():
 		if not body.combat.begin_draw():
 			push_error("Probe refused bow draw")
 			failed = true

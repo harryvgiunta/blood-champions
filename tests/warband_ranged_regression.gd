@@ -281,7 +281,8 @@ func check_throw() -> void:
 	var worn: Dictionary = warband.equip_player(player_id, "main", "dagger_ironwood")
 	check(bool(worn.get("ok", false)), "the body can wear a dagger")
 	await settle(3)
-	var before: int = game.projectiles.size()
+	# Booking the throw also prunes expired bolts from the preceding burst.
+	var before: Array = game.projectiles.duplicate()
 	var keys := InputEventKey.new()
 	keys.keycode = KEY_T
 	keys.pressed = true
@@ -292,11 +293,10 @@ func check_throw() -> void:
 	controller._input(release)
 	await physics_frame
 	await physics_frame
-	check(game.projectiles.size() == before + 1,
-		"a thrown blade is a real missile too (%d -> %d)"
-		% [before, game.projectiles.size()])
-	if game.projectiles.size() > before:
-		var thrown = game.projectiles[game.projectiles.size() - 1]
+	var launched: Array = game.projectiles.filter(func(missile): return not before.has(missile))
+	check(launched.size() == 1, "a throw launches exactly one new missile (%d)" % launched.size())
+	if launched.size() == 1:
+		var thrown = launched[0]
 		check(str(thrown.get("weapon")) == "dagger",
 			"and it is the dagger that left the hand (%s)" % str(thrown.get("weapon")))
 		check(is_equal_approx(thrown.damage, body.rig.melee_damage("right")),
@@ -306,8 +306,8 @@ func check_throw() -> void:
 		check(recipient.lodge_weapon(thrown, thrown.piece_id) and warband.roster.equipped_of(player_id).main.is_empty(),
 			"lodging debits the actual worn dagger before making it recoverable")
 		check(controller.pull_lodged(recipient) and not controller.pull_lodged(recipient)
-			and warband.pack_of(guest_id).count("dagger_ironwood") == 1,
-			"the recipient pulls the same single physical dagger into their pack")
+			and warband.roster.equipped_of(guest_id).main == "dagger_ironwood" and not warband.pack_of(guest_id).owns("dagger_ironwood"),
+			"the recipient equips the single recovered dagger")
 		var town_post: Vector3 = game.town.global_position
 		body.teleport_to(town_post, 0)
 		game.sync_field_access(body)
@@ -367,8 +367,7 @@ func check_quiver() -> void:
 
 # --- 8. the automatic crossbow ---------------------------------------------
 
-## Both crossbows repeat at their own cadence. The windlass still permits an
-## early partial release; the repeater's incomplete feed is cancelled instead.
+## Both crossbows fire on press and repeat only after their own reload.
 func check_auto_crossbow() -> void:
 	var player_id: int = controller.player_for_peer(1)
 	var press := InputEventMouseButton.new()
@@ -391,44 +390,36 @@ func check_auto_crossbow() -> void:
 			_charge: float) -> void: shots[0] += 1)
 	var before: int = shots[0]
 	controller._mouse_press(press)
-	# One repeater cycle is about 0.46 s (draw, trigger, drum). A second and a
+	check(shots[0] == before + 1, "the first bolt fires on press")
+	# One repeater cycle is about 0.46 s (recoil and reload). A second and a
 	# half of held button must put more than one bolt in the air with no release.
 	await create_timer(1.5).timeout
 	var held: int = shots[0] - before
 	check(held >= 2, "a held trigger keeps firing the repeater (%d bolt(s))" % held)
 	controller._mouse_release(release)
-	# The release may still loose the bolt already on the rail; what must not
-	# happen is another draw starting behind it.
+	check(shots[0] == before + held, "button-up never launches another bolt")
 	await create_timer(0.35).timeout
 	var stopped: int = shots[0]
 	await create_timer(0.9).timeout
 	check(shots[0] == stopped,
 		"and letting go ends the burst (%d -> %d)" % [stopped, shots[0]])
 
-	# A windlass may still be released before its full-draw automatic shot.
+	# The heavy uses the same trigger, with a much longer reload.
 	await create_timer(0.6).timeout
 	warband.grant_gear(player_id, "xbow_heavy")
 	worn = warband.equip_player(player_id, "main", "xbow_heavy")
 	check(bool(worn.get("ok", false)),
 		"the body can wear the windlass crossbow (%s)" % str(worn.get("message", "")))
 	await settle(4)
-	check(str(body.rig.weapon) == "bow" and not bool(body.rig.is_automatic()),
-		"the windlass is not an automatic (%s)" % str(body.rig.weapon))
+	check(body.rig.is_automatic(), "the heavy repeats while held")
 	var heavy_before: int = shots[0]
 	controller._mouse_press(press)
+	check(shots[0] == heavy_before + 1, "the heavy fires on the same tick as the press")
 	await create_timer(1.2).timeout
-	check(shots[0] == heavy_before,
-		"a held windlass crossbow stays a draw, not a burst (%d -> %d)"
-		% [heavy_before, shots[0]])
+	check(shots[0] == heavy_before + 1 and body.rig.phase == "RECOVER", "the heavy is reloading, not charging")
 	controller._mouse_release(release)
-	await physics_frame
-	await physics_frame
-	check(shots[0] == heavy_before + 1,
-		"and its release still looses the bolt (%d -> %d)"
-		% [heavy_before, shots[0]])
-	# Let the windlass's own launch-and-winch clock finish before the next section
-	# takes the hands; the throw it asks for refuses a bow still recovering.
-	await create_timer(0.9).timeout
+	await create_timer(2.1).timeout
+	check(shots[0] == heavy_before + 1 and body.rig.phase == "READY", "button-up finishes reload without firing again")
 	print("RANGED_AUTO_CROSSBOW held=%d stopped=%d heavy=%d"
 		% [held, stopped - before, heavy_before])
 

@@ -3,26 +3,30 @@ extends "res://scripts/devil_mob_visual.gd".FittedRig
 ## clips are in-place, with the anatomical left foot loaded on the SAME beat.
 
 const TRAVEL_LIBRARY := preload("res://assets/characters/watchers/watcher_locomotion.res")
+const WALK := "watcher/Watcher_Walk"
 const SIDE_L := "watcher/Watcher_Side_Left"
 const SIDE_R := "watcher/Watcher_Side_Right"
 const BACK := "watcher/Watcher_Backstep"
-const SIDE_STRIDE := 0.64
-const BACK_STRIDE := 0.90
-# Archer's phase .12 is left midstance. The new takes touch down at 0 and
-# spend .60 of the cycle in support: midstance is at .30.
-const CONTACT_OFFSET := 0.18
-const DUTY := 0.60
+const FAST := {WALK: WALK + "_Fast", SIDE_L: SIDE_L + "_Fast", SIDE_R: SIDE_R + "_Fast", BACK: BACK + "_Fast"}
+# Align every take to Archer's left midstance at .12, even as the time in
+# support contracts from double support to a true run with a flight phase.
+const LOADED := 0.12
 
 var read_playout := false
 var _playout_origin := Vector3.INF
 var _meter_bank := 0.0
 var _time_bank := 0.0
-var _along_clip := "Walk_Loop"
+var _along_clip := WALK
 var _side_clip := SIDE_R
 var _side_share := 0.0
-var _primary := "Walk_Loop"
-var _sprinting := false
+var _primary := WALK
+var _along_turn := 0.0
+var _side_turn := 0.0
+var _stride_lengths := {}
+var _support: Vector2
+var _contact_offset: float
 var _axis_source: Array[Transform3D] = []
+var _axis_feet := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 var _support_cycle := 0.0
 var _plant_ids := PackedInt64Array([-1, -1])
 var _planted_points := PackedInt32Array([0, 2])
@@ -33,7 +37,13 @@ var _strike_plant_origin := Vector3.ZERO
 func _ready() -> void:
 	super()
 	_player.add_animation_library(&"watcher", TRAVEL_LIBRARY)
+	_support = TRAVEL_LIBRARY.get_meta(&"support")
+	_contact_offset = float(TRAVEL_LIBRARY.get_meta(&"midstance")) - LOADED
+	for clip: String in FAST:
+		_stride_lengths[clip] = Vector2(_player.get_animation(clip).get_meta(&"stride"),
+			_player.get_animation(FAST[clip]).get_meta(&"stride"))
 	_axis_source.resize(_bone_count)
+	_gait_source.resize(_bone_count)
 
 
 func cut_locomotion() -> void:
@@ -102,8 +112,8 @@ func _advance_fitted_gait(delta: float, forward: Vector3) -> float:
 	# Slew the pose share as well as the velocity: the two imported takes have
 	# very different stride lengths, and the supporting heel must not traverse
 	# the difference in a single frame. Cadence below uses this same share.
-	_jog_weight = move_toward(_jog_weight, smoothstep(_jog_start, _jog_full, speed), 4.0 * delta)
-	_sprinting = speed > (6.7 if _sprinting else 7.1)
+	var jog := smoothstep(maxf(_jog_start, 1.65 * _looks_height), maxf(_jog_full, 2.75 * _looks_height), speed)
+	_jog_weight = move_toward(_jog_weight, jog, 6.0 * delta)
 	if not _grounded or slide_progress >= 0.0:
 		_plant_ids.fill(-1)
 		return _locomotion_phase
@@ -116,26 +126,22 @@ func _advance_fitted_gait(delta: float, forward: Vector3) -> float:
 
 
 func _update_axes(forward: Vector3, speed: float) -> float:
-	var x := _filtered_travel.dot(forward.cross(Vector3.UP))
-	var z := _filtered_travel.dot(forward)
-	var forward_stride := SPRINT_STRIDE if _sprinting else lerpf(WALK_STRIDE, JOG_STRIDE, _jog_weight)
 	if speed < 0.05:
-		return SIDE_STRIDE # Below the visible threshold: don't change the support family.
-	var along_stride := BACK_STRIDE if z < 0.0 else forward_stride
-	_along_clip = BACK if z < 0.0 else ("Sprint_Loop" if _sprinting else super._locomotion_clip(speed))
-	_side_clip = SIDE_L if x < 0.0 else SIDE_R
-	# A short side-step and a long run do NOT mix 50:50 on a 45-degree lane:
-	# weight each by the number of that clip's cycles needed for its component.
-	var lateral := absf(x) / SIDE_STRIDE
-	var along := absf(z) / along_stride
-	_side_share = lateral / maxf(0.00001, lateral + along)
-	if _side_share < 0.018:
-		_side_share = 0.0
-	elif _side_share > 0.982:
-		_side_share = 1.0
+		return _stride_for(_primary)
+	# Anatomical left is +X in the imported skeleton. Aim BOTH takes down
+	# the achieved lane before blending. An unwarped 45-degree mix shortens
+	# a stride by at least 29%, turning a diagonal pursuit into a scurry.
+	var left := _filtered_travel.dot(Vector3.UP.cross(forward))
+	var along := _filtered_travel.dot(forward)
+	var angle := atan2(left, along)
+	_along_clip = BACK if along < 0.0 else WALK
+	_side_clip = SIDE_L if left > 0.0 else SIDE_R
+	_along_turn = angle_difference(PI if along < 0.0 else 0.0, angle)
+	_side_turn = angle_difference(PI * 0.5 if left > 0.0 else -PI * 0.5, angle)
+	_side_share = smoothstep(0.42, 1.15, absf(_along_turn))
 	var was_side := _primary == SIDE_L or _primary == SIDE_R
 	_primary = _side_clip if _side_share > (0.42 if was_side else 0.58) else _along_clip
-	return Vector2(_side_share * SIDE_STRIDE, (1.0 - _side_share) * along_stride).length()
+	return lerpf(_stride_for(_along_clip), _stride_for(_side_clip), _side_share)
 
 
 func _locomotion_clip(_speed: float) -> String:
@@ -143,15 +149,15 @@ func _locomotion_clip(_speed: float) -> String:
 
 
 func _stride_for(clip: String) -> float:
-	match clip:
-		SIDE_L, SIDE_R: return SIDE_STRIDE
-		BACK: return BACK_STRIDE
-	return super._stride_for(clip)
+	if not _stride_lengths.has(clip):
+		return super._stride_for(clip)
+	var lengths: Vector2 = _stride_lengths[clip]
+	return lerpf(lengths.x, lengths.y, _jog_weight)
 
 
 func _locomotion_clip_time(clip: String) -> float:
-	if clip == SIDE_L or clip == SIDE_R or clip == BACK:
-		return fposmod(_locomotion_phase + CONTACT_OFFSET, 1.0) * _clip_length(clip)
+	if FAST.has(clip):
+		return fposmod(_locomotion_phase + _contact_offset, 1.0) * _clip_length(clip)
 	return super._locomotion_clip_time(clip)
 
 
@@ -171,15 +177,50 @@ func _sample_gait(clip: String, time: float, _weight: float) -> void:
 	var other := _along_clip if clip == _side_clip else _side_clip
 	var other_share := 1.0 - _side_share if clip == _side_clip else _side_share
 	if other_share > 0.0:
-		super._sample_gait(other, _locomotion_clip_time(other), 1.0)
+		_sample_direction(other, time, legs_only)
 		_capture_axis(_axis_source, legs_only)
+		for side in 2:
+			_axis_feet[side] = _bone_world(_legs[side][2]).origin
 	# Archer crossfades to/from idle at the travel edge. A second idle blend
 	# driven by today's speed would reconstruct yesterday's side-step with the
 	# wrong weight on reversal, moving a boot by almost the width of its stance.
-	super._sample_gait(clip, time, 1.0)
+	_sample_direction(clip, time, legs_only)
 	if other_share > 0.0:
+		# Crossfading local rotations alone cuts inside the arc, shortening
+		# both legs' signed travel. Interpolate the two warped endpoints in
+		# world space instead, preserving the blended knee plane and foot roll.
+		for side in 2:
+			_axis_feet[side] = _bone_world(_legs[side][2]).origin.lerp(_axis_feet[side], other_share)
 		_mix_axis(_axis_source, other_share, legs_only)
+		for side in 2:
+			_solve_limb(_legs[side], _axis_feet[side], _bone_world(_legs[side][2]).basis)
 
+
+func _sample_direction(clip: String, time: float, legs_only: bool) -> void:
+	# Only the transition band needs two samples. Sample the dominant one
+	# last so current_clip() still reports the take we actually see.
+	var fast: String = FAST[clip]
+	var running := _jog_weight >= 0.5
+	var other_weight := 1.0 - _jog_weight if running else _jog_weight
+	if other_weight > 0.0:
+		_sample_clip(clip if running else fast, time)
+		_capture_axis(_gait_source, legs_only)
+	_sample_clip(fast if running else clip, time)
+	if other_weight > 0.0:
+		_mix_axis(_gait_source, other_weight, legs_only)
+	var turn := _side_turn if clip == _side_clip else _along_turn
+	if absf(turn) < 0.001:
+		return
+	# Rotate the pelvis about the root, not the hip: the weight shift has
+	# to follow the tread. Counter the yaw above the belt so eyes stay on
+	# target. A guard or draw supplies its own torso on the upper layer.
+	var pelvis := skeleton.get_bone_global_pose(_bones.pelvis)
+	var chest := skeleton.get_bone_global_pose(_bones.spine_01).basis
+	skeleton.set_bone_global_pose(_bones.pelvis, pelvis.rotated(Vector3.UP, turn))
+	if not legs_only:
+		var spine := skeleton.get_bone_global_pose(_bones.spine_01)
+		spine.basis = chest
+		skeleton.set_bone_global_pose(_bones.spine_01, spine)
 
 
 func _capture_axis(buffer: Array[Transform3D], legs_only: bool) -> void:
@@ -238,17 +279,18 @@ func _apply_cover_crouch(lower_only: bool, preserve_strike: bool) -> void:
 
 func _place_feet() -> void:
 	super()
-	if _soles.is_empty() or _move_weight <= 0.01 or _invoking or _invoke_weight > 0.0 or is_melee() or _hit_react > 0.0 or (_side_share <= 0.02 and _along_clip != BACK):
+	if _soles.is_empty() or _move_weight <= 0.01 or _invoking or _invoke_weight > 0.0 or is_melee() or _hit_react > 0.0:
 		_plant_ids.fill(-1)
 		return
 	# Residual only: the fitted animal has different sole/talon lengths from
 	# the authoring rig. Lock the lower of its measured sole points, on the
 	# support plane, through load; never drag a planted ankle through a pivot.
+	var duty := lerpf(_support.x, _support.y, _jog_weight)
 	for side in 2:
-		var phase_at := _support_cycle + CONTACT_OFFSET + 0.5 * side
+		var phase_at := _support_cycle - LOADED + 0.5 * (duty + side)
 		var cycle_id := floori(phase_at)
 		var p := fposmod(phase_at, 1.0)
-		if p >= DUTY:
+		if p >= duty:
 			_plant_ids[side] = -1
 			continue
 		var k := side * 2
@@ -265,7 +307,8 @@ func _place_feet() -> void:
 		var contact := _bone_world(_sole_joints[joint]) * _soles[joint]
 		var error := (_plants[side] - contact).limit_length(0.065 * _looks_height)
 		_plants[side] = contact + error
-		error *= smoothstep(0.0, 0.06, p) * (1.0 - smoothstep(0.50, DUTY, p)) * _move_weight
+		var stance := p / duty
+		error *= smoothstep(0.0, 0.16, stance) * (1.0 - smoothstep(0.70, 1.0, stance)) * _move_weight
 		if error.length_squared() > 0.000004:
 			var foot := _bone_world(_legs[side][2])
 			_solve_limb(_legs[side], foot.origin + error, foot.basis)

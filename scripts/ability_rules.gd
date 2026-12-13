@@ -341,7 +341,7 @@ const ITEM_DAMAGE := {
 	"bow_short": 30.0,
 	"bow_recurve": 38.0,
 	"bow_long": 60.0,
-	"xbow_heavy": 45.0,
+	"xbow_heavy": 90.0,
 	"xbow_auto": 16.0,
 	"sword_short": 30.0,
 	"sword_arming": 38.0,
@@ -1686,9 +1686,9 @@ static func damage_for(definition: Dictionary, rig) -> float:
 				return base * spell_scale(rig) * share
 			# A flat weld belongs to the weapon. A fractional shaft takes that
 			# same fraction, not a full basic strike's weld on each of six arrows.
-			return (base * ranged_scale(rig) + flat_bonus(rig, "flat_ranged")) * share
+			return (base + flat_bonus(rig, "flat_ranged")) * ranged_scale(rig) * share
 		"melee_arc", "melee_ring", "melee_wave", "backstab":
-			var melee := (base * melee_scale(rig) + flat_bonus(rig, "flat_melee")) * share
+			var melee := (base + flat_bonus(rig, "flat_melee")) * melee_scale(rig) * share
 			if AXE_EFFECTS.has(str(effect.get("kind", ""))) and swings_an_axe(rig):
 				melee *= AXE_ABILITY_SCALE
 			return melee
@@ -1724,7 +1724,7 @@ static func spell_scale(rig) -> float:
 	return float(rig.spell_scale())
 
 
-## Flat damage, additive after every multiplier, in the weapon's own class.
+## Flat damage joins the matching weapon's base before any multiplier.
 static func flat_bonus(rig, key: String) -> float:
 	if not is_instance_valid(rig) or not rig.has_method("flat_bonus"):
 		return 0.0

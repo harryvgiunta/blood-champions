@@ -47,15 +47,14 @@ func pools() -> void:
 			for spec in director._roll_wave(level, biome, 20.0, {}, dice, rites):
 				if spec.kind == "flying":
 					check(level != 1, "opening tutorial floor does not roll flyers")
-					check(spec.species in (["screech_bat"] if biome == "caves" else ["cursed_grimoire", "screech_bat"]), "flying species belongs to its biome")
-					check(spec.species != "screech_bat" or level >= 3, "bats wait until the third floor")
-					seen["normal_" + str(spec.species)] = true
-					if biome == "wilderness" and not spec.get("elite", false):
-						seen["forest_%d_%s" % [level, spec.species]] = true
+					check(spec.species == ("screech_bat" if biome == "caves" else "cursed_grimoire"), "flying species belongs to its biome")
+					if not spec.get("elite", false):
+						seen["normal_" + str(spec.species)] = true
+						seen["%d_%s" % [level, spec.species]] = true
 	for key in ["hollow_warden", "gargoyle", "cursed_grimoire", "screech_bat", "normal_cursed_grimoire", "normal_screech_bat"]:
 		check(seen.has(key), "reachable encounter: " + key)
-	for key in ["forest_3_screech_bat", "forest_4_screech_bat", "forest_4_cursed_grimoire"]:
-		check(seen.has(key), "early regular flyer is reachable without an elite roll: " + key)
+	for key in ["2_cursed_grimoire", "3_cursed_grimoire", "4_cursed_grimoire", "11_screech_bat"]:
+		check(seen.has(key), "regular flyer is reachable without an elite roll: " + key)
 	director.free()
 
 func flyer_count(specs: Array[Dictionary]) -> int:
@@ -95,8 +94,7 @@ func progression() -> void:
 					if level == Director.FINAL_LEVEL and not spec.get("boss", false):
 						check(spec.species == "ashen_gargoyle", "Sanctuary replaces the ordinary bat escort, not the seeded boss")
 					else:
-						check(spec.species in (["screech_bat"] if biome == "caves" else ["cursed_grimoire", "screech_bat"]), "progression keeps the biome's flying species")
-					check(spec.species != "screech_bat" or level >= 3, "progression respects the bat introduction floor")
+						check(spec.species == ("screech_bat" if biome == "caves" else "cursed_grimoire"), "only Cave encounters field bats, including elites and bosses")
 					if spec.get("elite", false): saw_flying_elite = true
 			# A guaranteed elite is posted first but charged after reserved flyers.
 			var last := wave.back() as Dictionary

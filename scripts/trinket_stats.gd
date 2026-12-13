@@ -98,10 +98,7 @@ static func damage_scale(stats: Dictionary, key: String) -> float:
 	return maxf(0.0, 1.0 + float(stats.get(key, 0.0)))
 
 
-## Flat damage rides the weapon that lands the blow, not the blow's class: a
-## blade's weld adds `flat_melee` to every swing, a bow's adds `flat_ranged` to
-## every arrow. Scaling stays multiplicative and this stays additive, so a flat
-## weld is worth more the faster the carrier attacks and never less than itself.
+## Raw points added to the matching weapon's base before damage multipliers.
 static func flat_damage(stats: Dictionary, key: String) -> float:
 	return float(stats.get(key, 0.0))
 

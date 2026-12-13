@@ -255,17 +255,27 @@ func bows_and_throws() -> void:
 	for item: String in ["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto"]:
 		for margin: float in [-0.01, 0.0, 5.0]:
 			equip(item)
-			check(body.combat.begin_draw(), item + " begins unpaid draw")
-			near(body.stamina, 100.0, "drawing itself is free")
-			advance(body.rig.charge_seconds())
-			body.stamina = 12.0 + margin
-			body.combat.release_draw()
+			if body.rig.is_crossbow():
+				body.stamina = 12.0 + margin
+				check(body.combat.begin_draw() == (margin >= 0.0), item + " pays on press")
+			else:
+				check(body.combat.begin_draw(), item + " begins unpaid draw")
+				near(body.stamina, 100.0, "drawing itself is free")
+				advance(body.rig.charge_seconds())
+				body.stamina = 12.0 + margin
+				body.combat.release_draw()
 			check(arrows.size() == (1 if margin >= 0.0 else 0), item + " rechecks affordability at release")
 			near(body.stamina, margin if margin >= 0.0 else 12.0 + margin, item + " release debit")
 			body.combat.release_draw()
 			near(body.stamina, margin if margin >= 0.0 else 12.0 + margin, "duplicate release cannot debit")
 			if margin < 0.0: check(body.rig.phase == "READY" and rolls == 0, "unpaid release has no proc or recovery")
 		equip(item)
+		if body.rig.is_crossbow():
+			check(body.combat.begin_draw() and arrows.size() == 1, item + " tap fires immediately")
+			body.combat.stop_for_action()
+			check(not body.combat.begin_draw() and arrows.size() == 1, "stopping cannot skip reload")
+			near(body.stamina, 88.0, "stopping does not refund or charge twice")
+			continue
 		check(body.combat.begin_draw(), "cancellable draw starts")
 		advance(body.rig.charge_seconds() * 0.5)
 		body.combat.stop_for_action()
@@ -328,6 +338,7 @@ func throw_arsenal() -> void:
 		if not capture_dir.is_empty() and id in ["staff_bone", "bow_long", "xbow_heavy"]:
 			rig.advance_animation(rig.charge_seconds())
 			await capture(id + "-windup")
+		var charge: float = rig.draw_amount
 		key.pressed = false
 		controls._input(key)
 		check(throws == 1 and world.projectiles.size() == 1 and world.projectiles[0] is Thrown,
@@ -336,6 +347,8 @@ func throw_arsenal() -> void:
 		var shot: Thrown = world.projectiles[0]
 		check(shot.weapon == State.ITEMS[id].kind and shot.weapon_index == State.ITEMS[id].index
 			and shot._visual.get_script() == held.get_script() and not held.visible, id + " keeps the equipped model")
+		var base := 24.0 if shot.weapon in ["bow", "staff"] else float(rig.profile_for_hand("right").throw_speed)
+		near(shot.velocity.length(), base * 2.0 * lerpf(0.45, 1.0, charge), id + " doubles the tap and hold flight speed")
 		near(shot.damage, expected, id + " carries the modified basic attack")
 		check(shot.crit == critical and expected > 0, id + " uses one normal crit roll")
 		if not capture_dir.is_empty() and id in ["staff_bone", "bow_long", "xbow_heavy"]:

@@ -21,14 +21,15 @@ const COMMON := [
 	{"id": "frenzy", "label": "Frenzy", "damage": 1.3, "speed": 1.3},
 ]
 
-const BAT := {"id": "bat", "label": "Elite bat", "champion": {"kind": "flying", "species": "screech_bat"}}
 const CHAMPIONS := {
-	"wilderness": [BAT,
+	"wilderness": [
+		{"id": "runt", "label": "Elite runt", "champion": {"kind": "watcher", "species": "hollow_runt"}},
 		{"id": "warden", "label": "Elite warden", "champion": {"kind": "watcher", "species": "hollow_warden"}},
 		{"id": "archer", "label": "Elite archer", "champion": {"kind": "archer", "species": "hollow_warden"}},
 		{"id": "grimoire", "label": "Elite grimoire", "champion": {"kind": "flying", "species": "cursed_grimoire"}},
 	],
-	"caves": [BAT,
+	"caves": [
+		{"id": "bat", "label": "Elite bat", "champion": {"kind": "flying", "species": "screech_bat"}},
 		{"id": "beast", "label": "Elite hell beast", "champion": {"kind": "devil", "species": "beast"}},
 		{"id": "gargoyle", "label": "Elite gargoyle", "champion": {"kind": "devil", "species": "gargoyle"}},
 		{"id": "succubus", "label": "Elite succubus", "champion": {"kind": "devil", "species": "succubus"}},
@@ -42,12 +43,8 @@ const CHAMPIONS := {
 }
 
 
-static func roll(dice: RandomNumberGenerator, biome: String, level: int) -> Dictionary:
+static func roll(dice: RandomNumberGenerator, biome: String) -> Dictionary:
 	var champions: Array = CHAMPIONS[biome]
 	var index := dice.randi_range(0, COMMON.size() + champions.size() - 1)
 	if index < COMMON.size(): return COMMON[index]
-	var price: Dictionary = champions[index - COMMON.size()]
-	# The bat opens at floor three. The first board still has four elites.
-	if level < 3 and price.id == "bat":
-		return {"id": "runt", "label": "Elite runt", "champion": {"kind": "watcher", "species": "hollow_runt"}}
-	return price
+	return champions[index - COMMON.size()]

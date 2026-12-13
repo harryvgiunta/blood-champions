@@ -13,6 +13,8 @@ signal downed_started(slot: int)
 signal downed_ended(slot: int)
 ## Receipts for a confirmed hostile contact (including an intercepted blow).
 signal struck_by(attacker: Node3D)
+## Only a parry or a full block, never the guard input or a partial deflection.
+signal defense_confirmed(parried: bool)
 ## A held guard came down because the pool behind it ran out. A stopped blow never
 ## emits this - it spends the pool and leaves the arm up - so this is the one
 ## drop the player did not ask for, and the scene says so on the soul's own body:
@@ -102,6 +104,7 @@ var _one_health_grace_left := 0.0
 ## Belongs to this player across healing, revives and island transitions.
 var _one_health_grace_cooldown_left := 0.0
 var _hit_serial := 0
+var _defense_receipt := 0
 var _hit_feedback: Node
 var weapon_blood := 0.0
 var alive := true
@@ -883,6 +886,7 @@ func block_ranged(incoming: Vector3, source_id: int, attacker: Node3D, at: Vecto
 	if -incoming.normalized().dot(combat.block_normal) < cos(Combat.SHIELD_BLOCK_HALF_ANGLE):
 		return false
 	_pay_guard(incoming)
+	_confirm_defense(false)
 	note_attacker(attacker)
 	Sfx.shaft_contact(at, false, rig.active_shield)
 	_on_shield_block()
@@ -908,6 +912,12 @@ func _finish_counter_guard(_id: String) -> void:
 	if ability.finished_normally and alive and not downed and rig.shield_equipped \
 			and stamina > 0.0 and input_age <= 0.65:
 		combat.start_block(guard)
+
+func _confirm_defense(parried: bool) -> void:
+	# The upper bits count confirmations. The low bit identifies the latest
+	# one, even if a block and a parry both landed between two snapshots.
+	_defense_receipt = ((_defense_receipt & ~1) + 2) | int(parried)
+	defense_confirmed.emit(parried)
 
 func _pay_guard(push: Vector3) -> void:
 	stamina = maxf(0.0, stamina - combat.block_stamina_cost())
@@ -937,6 +947,7 @@ func receive_melee(amount: float, source_id: int, attacker_position: Vector3, he
 		return Combat.DEFENSE_NONE
 	var outcome: int = combat.resolve_melee_defense(attacker_position,strike_at)
 	if outcome == Combat.DEFENSE_PARRY:
+		if amount > 0.0: _confirm_defense(true)
 		return outcome
 	if outcome == Combat.DEFENSE_BLOCK or outcome == Combat.DEFENSE_WEAK_BLOCK:
 		# A stopped blow is paid for in wind and in ground, never in guard: the
@@ -947,9 +958,10 @@ func receive_melee(amount: float, source_id: int, attacker_position: Vector3, he
 		# simply costs less.
 		if rig.weapon != "dual" or combat.blocking:
 			_pay_guard(global_position - attacker_position)
-		if outcome == Combat.DEFENSE_BLOCK and rig.shield_equipped:
-			_on_shield_block()
-		if outcome == Combat.DEFENSE_WEAK_BLOCK:
+		if outcome == Combat.DEFENSE_BLOCK:
+			if amount > 0.0: _confirm_defense(false)
+			if rig.shield_equipped: _on_shield_block()
+		else:
 			# The raised dagger absorbs the impact: half damage, and the attacker's
 			# swing continues. A turned blow rolls no stagger, blunt or not.
 			take_damage(amount * Combat.WEAK_BLOCK_DAMAGE_SCALE,source_id,headshot,false,strike)
@@ -1389,6 +1401,7 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 	if roguelite != null:
 		var answer: Dictionary = roguelite.filter_incoming(amount, source_id)
 		if bool(answer.get("blocked", false)):
+			if amount > 0.0: _confirm_defense(false)
 			# A passive intercept needs an actual front-facing impact to counter;
 			# ambient damage and rear hits carry no such opportunity.
 			if amount > 0.0 and incoming.normalized().dot(rig.global_basis.z) >= cos(Combat.SHIELD_BLOCK_HALF_ANGLE):
@@ -2305,7 +2318,7 @@ func _weapon_index() -> int:
 const BODY_WIRE_KEYS := ["slot", "peer", "position", "velocity", "health", "maxh",
 	"ward", "alive", "weapon_index", "armor", "weapon", "gear", "weapon_blood",
 	"stamina", "ability", "animation", "progress", "movement", "aim", "grounded",
-	"cover", "air", "wi", "ack", "sever", "hit", "afflictions", "ember", "throw_cooldown"]
+	"cover", "air", "wi", "ack", "sever", "hit", "afflictions", "ember", "throw_cooldown", "defense"]
 
 func pack_body_snapshot() -> Array:
 	var flight: Variant = null
@@ -2325,7 +2338,7 @@ func pack_body_snapshot() -> Array:
 		_ward_style if ward_seconds > 0.0 and _ward_style != 0 else null, ack,
 		Vector4(_sever.x, _sever.y, _sever.z, 1.0) if not alive and _sever != Vector3.ZERO else null,
 		_hit_serial, afflictions.packet(), ember_edge.left if ember_edge.left > 0.0 else null,
-		combat.throw_cooldown if combat.throw_cooldown > 0.0 else null]
+		combat.throw_cooldown if combat.throw_cooldown > 0.0 else null, _defense_receipt]
 
 static func unpack_body_snapshot(packed: Array) -> Dictionary:
 	if packed.size() != BODY_WIRE_KEYS.size():
@@ -2493,6 +2506,14 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		combat.stagger_time = maxf(rig._hit_react, afflictions.petrify_left)
 	if not authoritative:
 		HitFeedback.observe(self, int(state.get("hit", _hit_serial)), not had_pose or replaced, rig)
+		# The first pose seeds the count. Later packets can recover a missed
+		# confirmation without replaying it when the same pose is repeated.
+		var receipt := int(state.get("defense", _defense_receipt))
+		if not had_pose or replaced:
+			_defense_receipt = receipt
+		elif receipt > _defense_receipt:
+			_defense_receipt = receipt
+			if alive and not downed: defense_confirmed.emit(bool(receipt & 1))
 	if not alive:
 		HitFeedback.stop(self)
 

@@ -10,7 +10,7 @@ const PAIRS := [["sword_short", ""], ["sword_arming", "sword_arming"],
 	["sword_makeshift", "dagger_ironwood"], ["sword_short", "sword_makeshift"],
 	["dagger_iron", "shield_tower"], ["dagger_ironwood", "shield_buckler"],
 	["dagger_throwing", ""], ["hatchet_makeshift", "shield_wood"],
-	["throwing_axe", "shield_kite"], ["axe_makeshift", "focus_skull"],
+	["throwing_axe", "shield_kite"], ["", "shield_kite"], ["axe_makeshift", "focus_skull"],
 	["club_makeshift", "focus_skull_life"], ["dagger_iron", "focus_skull_death"],
 	["sword_arming", "focus_tome"], ["club_makeshift", "torch_hand"]]
 var failures := 0
@@ -69,10 +69,39 @@ func clear_limb(model: Node3D, solid: TriangleMesh, a: Vector3, b: Vector3, radi
 			return false
 	return true
 
+## A grip can be perfectly attached and still swing behind the runner or
+## fold the wrist back over the bracer. Check the arm through whole strides
+## and the rendered face once the physical board has caught up.
+func shield_carry(r: Archer, m: float, label: String) -> void:
+	var forward := -r.global_basis.z
+	var board: Node3D = r.active_shield
+	var bar := board.get_node("Visual/GripBar") as MeshInstance3D
+	for speed: float in [5.5,8.5,0.0]:
+		r.set_locomotion(forward*speed,true)
+		var worst_bend := 0.0
+		var lead := INF
+		for tick in 60:
+			r.advance_animation(1.0/60.0)
+			var shoulder := r._bone_world(r._arms[0][0]).origin
+			var elbow := r._bone_world(r._arms[0][1]).origin
+			var wrist := r._bone_world(r._arms[0][2]).origin
+			var knuckle := r._bone_world(r._bones.middle_01_l).origin
+			worst_bend = maxf(worst_bend,(wrist-elbow).angle_to(knuckle-wrist))
+			lead = minf(lead,forward.dot(wrist-shoulder)/m)
+		await physics_frame
+		await physics_frame
+		var pose := label+" "+r._display_clip
+		check(lead > 0.04 and worst_bend < deg_to_rad(50.0),pose+" arm trails or folds: "+str(Vector2(lead,rad_to_deg(worst_bend))))
+		var face: Vector3 = -board.visible_basis().z
+		check(face.dot(forward)>0.3 and face.dot(-r.global_basis.x)>0.45,pose+" not facing forward and out: "+str(face))
+		var socket := r._bone_world(r._arms[0][2])*r._sword_grip_left
+		check(bar.to_local(socket.origin).length()<0.005 and -socket.basis.z.normalized().dot(bar.global_basis.y.normalized())>0.99,pose+" lost the centre of the bar")
+
 func inspect(r: Archer, main: String, off: String, m: float) -> void:
 	var label := "%s/%s %.2f" % [main,off,m]
 	check(r._rest_weight > 0.99,label+" never settled")
-	blade(r,r.active_dagger if r.weapon == "dagger" else r.active_sword,1,m,label+" main")
+	if not main.is_empty():
+		blade(r,r.active_dagger if r.weapon == "dagger" else r.active_sword,1,m,label+" main")
 	var left := r._bone_world(r._arms[0][2])
 	var socket := left*r._sword_grip_left
 	if off.begins_with("shield_"):
@@ -122,6 +151,8 @@ func run() -> void:
 			await physics_frame # AnimatableBody3D commits the shield to physics
 			await physics_frame
 			inspect(r,pair[0],pair[1],m)
+			if r.shield_equipped:
+				await shield_carry(r,m,pair[1])
 			cases += 1
 		r.free()
 		skin = HandSamples.new()

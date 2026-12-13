@@ -257,7 +257,7 @@ static func update_stock(shop_root: Node3D, wares: Array) -> void:
 	var samples := shop_root.get_node("Samples")
 	var shown := 0
 	for ware: Dictionary in wares:
-		if ware.get("compact", false) or shown >= 3:
+		if ware.get("compact", false) or ware.has("piece") or shown >= 3:
 			continue
 		var id := str(ware.id)
 		var sample := samples.get_node_or_null(NodePath(id)) as Node3D

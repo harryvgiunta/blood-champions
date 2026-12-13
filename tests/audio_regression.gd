@@ -233,16 +233,11 @@ func _check_tracks() -> void:
 		check(stream is AudioStreamOggVorbis, "%s track is not a Vorbis stream" % track_id)
 		if stream is AudioStreamOggVorbis:
 			check(not bool(stream.loop), "%s must loop via the managed seam, not hard Ogg loop" % track_id)
-	check(float(audio.LOOP_FADE_SECONDS) >= 2.0 and float(audio.LOOP_FADE_SECONDS) <= 5.0,
-		"the loop seam window is not a few seconds")
 
-	# The seam window itself: not due at the top, due inside the last seconds,
-	# and never on a stream shorter than two windows.
+	# Allow a full five seconds for the crossfade, but never overlap two windows.
 	check(not audio.seam_due(0.0, 180.0), "the seam is due at the start of the score")
-	check(not audio.seam_due(180.0 - float(audio.LOOP_FADE_SECONDS) - 1.0, 180.0),
-		"the seam fired before its window")
-	check(audio.seam_due(180.0 - float(audio.LOOP_FADE_SECONDS), 180.0),
-		"the seam did not fire inside its window")
+	check(not audio.seam_due(174.99, 180.0), "the seam fired before the last five seconds")
+	check(audio.seam_due(175.0, 180.0), "the seam left less than five seconds to fade")
 	check(audio.seam_due(179.0, 180.0), "the seam did not fire at the end of the score")
 	check(not audio.seam_due(1.0, 4.0), "a stream shorter than two windows seamed")
 

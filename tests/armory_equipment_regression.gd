@@ -253,6 +253,11 @@ func run() -> void:
 	var started: Dictionary = director.start_run()
 	check(started.ok and director.level == 1, "stage one opens")
 	if started.ok:
+		check(director.gold() == State.STARTING_CREDITS and band.gold() == State.STARTING_CREDITS,
+			"the opening floor replaces the accumulated town balance with starting gold")
+		band.award_gold(37, true)
+		check(not director.start_run().ok and director.gold() == State.STARTING_CREDITS + 37,
+			"a rejected second start cannot erase a live run's earnings")
 		var runner = director.player_for(body)
 		check(runner.weapon_id == "sword_arming" and body.rig.held_off_id == "shield_buckler" and runner.armor.is_empty() and not world.inventory_action("drop", "worn", "off", "shield_buckler").ok,
 			"stage one fields the practice pair but cannot drop an issued shield")
@@ -272,6 +277,10 @@ func run() -> void:
 		"a mixed weapon pair survives campaign reload as practice issues")
 	body.global_position = world.town.service_point("roguelite_portal")
 	if director.start_run().ok:
+		check(director.gold() == State.STARTING_CREDITS and ledger.keys == keys_before,
+			"starting over after a wipe resets gold but keeps banked keys")
+		purse.load_state()
+		check(band.gold() == State.STARTING_CREDITS, "reloading the purse cannot restore the previous run's gold")
 		var runner = director.player_for(body)
 		check(runner.weapon_id == "sword_arming" and body.rig.held_off_id == "dagger_ironwood" and runner.ability_level("silk_reprise") == 1 and runner.ability_level("quick_stab") == 0,
 			"floor one keeps the offhand blade and grants only the main sword's chosen technique")

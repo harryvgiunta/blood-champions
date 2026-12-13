@@ -15,29 +15,15 @@ static func _frame(r: Node3D) -> Transform3D:
 	var side := (right-left).slide(Vector3.UP).normalized()
 	return Transform3D(Basis(side,Vector3.UP,side.cross(Vector3.UP)),(left+right)*0.5)
 
-## Immediately BEFORE _update_shield_pose. Lower its source wrist, then let
-## _fit_shield_hand seat it on the real variant's bar and place the blocker.
-## Never write the shield arm again at the final weapon-socket stage.
-static func apply_off(r: Node3D, weight: float) -> void:
-	if weight <= 0.0 or r.phase != "READY" or r._blocking:
-		return
-	if r.weapon == "none" and r.held_off_id == "torch_hand":
-		_torch(r,_frame(r),weight) # external torch still follows offhand_anchor
-	elif r.shield_equipped and r.active_shield != null and r.can_equip_shield():
-		var frame := _frame(r)
-		var hand: Transform3D = r._bone_world(r._arms[0][2])
-		var m := hand.basis.y.length()
-		var wrist := frame * (Vector3(-0.34,-0.46,-0.09)*m)
-		r._solve_limb(r._arms[0],wrist,hand.basis,frame.basis.z-frame.basis.x*0.30,weight)
-		# _select_hand_contacts restores the loose tool socket each pose. As
-		# the fingers close, the bar moves from that anchor into their crease.
-		r._sword_grip_left.origin = r._tool_grip_left.lerp(Grip.socket_center(0,Grip.SLIM),weight)
-		r._digit_contact.wrap(0,Grip.SLIM,weight)
-
 ## After the normal wrist/swap layers, BEFORE _update_hand_contacts and
 ## _wrap_melee_fingers. Those same measured grips seat the visible blades.
 static func apply(r: Node3D, weight: float) -> void:
-	if weight <= 0.0 or r.phase != "READY" or r._blocking or not _one_hander(r):
+	if weight <= 0.0 or r.phase != "READY" or r._blocking:
+		return
+	if r.weapon == "none" and r.held_off_id == "torch_hand":
+		_torch(r,_frame(r),weight)
+		return
+	if not _one_hander(r):
 		return
 	var main: Node3D = r.active_dagger if r.main_hand_kind == "dagger" else r.active_sword
 	var frame := _frame(r)

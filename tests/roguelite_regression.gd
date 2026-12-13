@@ -1084,7 +1084,10 @@ func _check_faction_opening() -> void:
 ## and welds; selecting the worn slot must not strip it or its roster underlay.
 func _check_run_kit() -> void:
 	var opener = run.players[1]
-	check(not opener.packed_armor.is_empty(), "the Gear chest left carried pieces to inspect")
+	if opener.packed_armor.is_empty() and not opener.armor.is_empty():
+		var worn: Dictionary = opener.armor.values()[0]
+		check(game.inventory_action("unequip", "run_worn", worn.slot, worn.uid).ok, "put away the auto-equipped reward for inspection")
+	check(not opener.packed_armor.is_empty(), "the owner has a carried piece to inspect")
 	if opener.packed_armor.is_empty(): return
 	var uid := str(opener.packed_armor.keys()[0])
 	var piece: Dictionary = opener.packed_armor[uid]
@@ -1615,23 +1618,20 @@ func _check_rewards() -> void:
 	check(run.choose_draft(1, gear_serial, 0, str(gear_offers[0])).get("ok", false),
 		"the owner chooses one of the actual gear offers")
 	game.roguelite_hud.close_all()
-	check(opener.packed_armor.size() == 1 and hand_pack.counts() == hands_before
+	check(opener.armor.size() == 1 and opener.packed_armor.is_empty() and hand_pack.counts() == hands_before
 		and game.warband.roster.equipped_of(opener.player_id) == worn_before,
-		"the selected armor alone enters the pack without fitting it or granting bonus hand gear")
+		"only the selected armor is equipped, without granting bonus hand gear")
+	if opener.armor.is_empty(): return
 	var floor_rank := ArmorLoot.quality_rank(ArmorData.NONE) + Mods.tier_rank(
 		Mods.RARITY_LEGENDARY)
-	var low_pieces := 0
-	for uid in opener.packed_armor:
-		var won: Dictionary = opener.packed_armor[uid]
-		if ArmorLoot.quality_rank(int(won.get("set", ArmorData.NONE))) < floor_rank:
-			low_pieces += 1
-		check(uid == won.uid and not _piece_mods(won).is_empty(), "a held piece retains its identity and welds")
-	check(low_pieces == 0, "every piece clears the set floor its tier welds on")
-	check(opener.armor.is_empty() and opener.engine.stacks == before_welds,
-		"a gear chest activates neither armor nor proc stacks")
+	var gear_piece: Dictionary = opener.armor.values()[0]
+	check(ArmorLoot.quality_rank(int(gear_piece.set)) >= floor_rank, "the equipped piece clears the tier floor")
+	check(gear_piece.uid == gear_offers[0] and not _piece_mods(gear_piece).is_empty(), "a worn piece retains its identity and welds")
+	for id in _piece_mods(gear_piece):
+		check(opener.engine.stacks_of(id) == mini(Mods.max_stacks(id), int(before_welds.get(id, 0)) + 1),
+			"a gear choice activates its welded stack: " + str(id))
 	check(not run._props_by_serial.has(gear_serial),
 		"the Gear chest is spent only after its choice")
-	var gear_piece: Dictionary = opener.packed_armor.values()[0]
 	print("ROGUELITE_ARMOUR %s" % ArmorLoot.status_line(gear_piece))
 	# The card is where the piece is read. A welded row that never reaches it
 	# leaves the player holding what looks like plain armour.
@@ -1652,7 +1652,7 @@ func _check_rewards() -> void:
 	var packed_before: Dictionary = opener.packed_armor.duplicate(true)
 	run._open_chest(gear_serial, body)
 	run.refresh_runner_gear(body)
-	check(opener.packed_armor == packed_before and opener.armor.is_empty(),
+	check(opener.packed_armor == packed_before and opener.armor.size() == 1 and opener.armor_piece(gear_piece.slot) == gear_piece,
 		"a spent chest and gear refresh neither grant nor equip another piece")
 	# Two copies of one base piece are not interchangeable. Only worn welds
 	# affect combat; dropping or swapping them cannot destroy capped ownership.
@@ -1950,9 +1950,10 @@ func _check_shop_and_boss() -> void:
 		check(gear_offers.size() == 3 and market_player.packed_armor.size() == packed_before,
 			"the market Gear chest offers three pieces without granting on open")
 		if gear_offers.size() != 3: return
+		var chosen: Dictionary = Props.payload_of(run.prop_for_serial(market_serial)).gear[gear_offers[0]]
 		check(run.choose_draft(1, market_serial, 0, str(gear_offers[0])).get("ok", false)
-			and market_player.packed_armor.size() == packed_before + 1,
-			"the market packs only the chosen piece")
+			and market_player.armor_piece(chosen.slot) == chosen and market_player.packed_armor.size() == packed_before,
+			"the market equips only the chosen piece")
 	var market_gates := _gates()
 	check(run._opened.has("chest") and market_gates.size() == 3, "the spent market box reveals all three gates")
 	var all_combat := true

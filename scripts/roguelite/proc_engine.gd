@@ -348,11 +348,10 @@ func stats() -> Dictionary:
 				if name == "damage_mult" and value < 0.0:
 					out["damage_penalty"] = float(out.get("damage_penalty", 0.0)) + value * count
 				out[name] = float(out.get(name, 0.0)) + value * float(count)
-	# These attacks start from flat points, a victim's pool or incoming damage,
-	# not the paid strike. Price them once. Splash, bleed and echoes already
-	# inherit the priced strike; touching their shares would charge twice.
+	# Only independent effects need the compact here. Broadhead is part of
+	# the shot's base, so the shot multiplier already covers those points.
 	if float(out.compact_damage_factor) != 1.0:
-		for key in ["flat_damage", "aura_damage", "slide_damage", "explode_on_kill", "shock_on_hurt"]:
+		for key in ["aura_damage", "slide_damage", "explode_on_kill", "shock_on_hurt"]:
 			out[key] = float(out.get(key, 0.0)) * float(out.compact_damage_factor)
 	out["total_stacks"] = total
 	for key in chance_stacks:

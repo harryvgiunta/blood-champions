@@ -474,8 +474,9 @@ Training adds 12 gold per rank already held beyond the first. Skills use common 
 ### Why the tiers still do not mean "power"
 
 The source's own wiki warns against reading tier as strength, and the re-cut
-keeps that. `broadhead` is common and adds 1 damage per stack to a shot
-(about 2.9% of the Shortbow's 35 base damage). `split_shot` is legendary
+keeps that. `broadhead` is common and adds 1 base damage per stack to a shot
+(about 2.9% of the Shortbow's 35 base damage). All flat damage bonuses apply
+before multipliers, including draw strength and critical hits. `split_shot` is legendary
 because Firepower is. The tier says where it lives.
 
 ## The pool

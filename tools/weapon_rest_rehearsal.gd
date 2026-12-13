@@ -230,6 +230,9 @@ func take(kit: Array) -> void:
 	var hand := "right"
 	row.input = "jump" if not row.main else ("draw" if bow else ("spell" if rig.staff_active else "cut"))
 	var attacking: bool = rig.phase in ["DRAWING", "HOLDING"] if bow else (body.ability.active if rig.staff_active else rig.has_melee(hand))
+	if bow and rig.is_crossbow():
+		row.input = "shoot"
+		attacking = rig.phase == "RELEASE"
 	if row.main and not attacking: fail("first LMB lost")
 	if rig.staff_active and (rig.has_melee("right") or body.ability.active_id != load("res://scripts/ability_rules.gd").primary_starter(rig)):
 		fail("staff click did not cast the selected starter")

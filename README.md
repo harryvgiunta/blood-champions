@@ -23,7 +23,7 @@ Moving or attacking brings it back into play immediately; there's no draw delay.
 
 **Stamina:** every committed attack costs stamina: daggers **8**, one-handed melee **14**, two-handed melee and physical staff swings **24**, bows/crossbows **12 per arrow**. Throws cost the same as one basic attack. Spells use their listed ability cost. A triggered technique, shield counter or extra spell pays its own listed cost in addition to the initiating attack or block; unaffordable abilities do not activate. An unaffordable attack waits for stamina to recover, and cancelling a bow draw costs nothing.
 
-**Throw:** tap **T** to throw any main-hand weapon, including bows, crossbows and staves. Hold and release for more speed, not more damage. A throw deals one normal swing or full single shot with your damage modifiers. The **5-second cooldown** starts at release and follows you across weapon swaps. The axe icon at the bottom right, level with the spell bar, shows the time remaining.
+**Throw:** tap **T** to throw any main-hand weapon, including bows, crossbows and staves. Hold and release for more speed, not more damage. A glancing hit counts as a full swing or shot. Impact also deals 40% damage to other enemies within 1.5 m, even if you hit the ground. The **5-second cooldown** starts at release and follows you across weapon swaps. The axe icon at the bottom right, level with the spell bar, shows the time remaining.
 
 **Bow right-click:** hold to draw and repeat a **three-arrow volley**, costing **36 stamina** before discounts—exactly three single shots. These are basic arrows, not replacement techniques; each deals 80% normal damage under the existing multi-nock rule. Right-click takes priority while both attack buttons are held; left-click keeps ordinary shots and wheel-selected nocks.
 
@@ -39,7 +39,7 @@ At **Starter Rites**, press **G** to select a technique for the main weapon. A m
 
 [Watch the earlier performance comparison](media/ability-performances.mp4) · [Individual films and stills](media/ability-performances/) · [Chapter index and gameplay receipts](media/ability-performances.json). The current set includes twelve new elemental techniques. [Motion and effects briefs](tools/action_direction/briefs.json).
 
-A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing draught costs 25. Existing saves keep their balance.
+A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing draught costs 25. You can spend leftover gold in town, but **each new run starts with 50 shared gold**.
 
 [Bestiary, Double Jump and optional Greed ledger — live gameplay](media/bestiary-and-compacts.mp4)
 
@@ -116,7 +116,7 @@ blue, luck lime, critical pink, ability violet, attack orange, keys gold, gear
 ice-blue, hoards salmon, mixed caches lavender and untyped card rewards ivory. The written promise still
 names rarity. Elite raises the reward tier. Each **2X** gate names one of
 [20 possible challenges](docs/run.md#double-gates) before you enter, from an
-extra elite bat to explosive rain. It lasts for that floor only. Greed
+extra elite bat in the Cave to explosive rain. It lasts for that floor only. Greed
 rows arrive from the boss's hoard and the stall; there is no totem bargain.
 
 **All combat skills and ordinary upgrades go to rank 10.** Ability chests offer
@@ -124,6 +124,11 @@ both a rank-up and a new skill when possible. At a stall, open **Training** to
 buy a rank of a compatible skill or item you already have. Markets (6, 16) sell
 two lessons each, full shops (9, 19) sell three. That's enough to master a
 starter without drawing a duplicate. Signed Greed compacts remain one-time deals.
+
+**Gear Shop:** open the stall and choose **Gear Shop** for makeshift and leather
+armor, including one or two magic pieces. Buying equips the piece. **Re-roll**
+refreshes the current shelf for 20 gold, then 40, 80 and so on. Wares and gear
+have separate prices per player, reset at each new stop.
 
 **Investing early:** markets reserve space for **Collector's Bounty** (+15%
 earned gold per rank) and **Special Delivery** (one extra half-price offer per
@@ -160,7 +165,7 @@ depth record. Closing it does not pause the party or pay the rewards again.
 - **The development Armory starts fully unlocked.** Every weapon and shield is available to new and existing players, including co-op guests, without keys or admin commands. Select a practice piece at its stand; existing keys and purchased rights are preserved.
 - **Armory issues are not loot.** Your selected weapons or weapon and shield go into the run. Worn and carried field loot is cleared on returning to town; your practice selections, keys and unlocks are kept. Armor and utility offhands still come from the field. Medicine is **Z** (bandage) or **V** (draught).
 - **Press `I` for your inventory.** **Damage Mods** improve your hits. **Abilities** are techniques, spells, and extra attacks. **Upgrades** cover speed, defense, health, and other bonuses. **Gear** shows what you wear and what you carry. The selected item's full description and available actions are on the right.
-  Gear chests raise three items above the lid; choose one with **G**, **left click** or **pad A**. Opening the chest never grants or equips gear. The chosen piece goes to **Carried**; select it, then **Equip** or **Replace** to fit its dedicated slot: Main Hand, Off-Hand, Head, Chest, Hands, Legs or Boots. Replaced owned gear returns to your pack. **Right-click an item** or choose **Drop** to leave one transferable item or rank on the ground and free its slot. Picking it up does not equip it. Armory issues, the free starter rank and bound Greed rewards cannot be traded this way.
+  Gear chests raise three items above the lid; choose one with **G**, **left click** or **pad A**. Gear you choose or pick up equips immediately. Anything you own that it replaces drops to the ground. To swap without dropping gear, use **Equip** or **Replace** on a carried item in **Gear**. **Right-click an item** or choose **Drop** to leave one transferable item or rank on the ground. Armory issues, the free starter rank and bound Greed rewards cannot be traded this way.
 - **Boss Key chests still bank keys.** Each of the two bosses leaves three keys per player, kept through a wipe or victory. The development build does not charge keys for Armory access. Elites pay gold, not keys.
 - **Abilities are run rewards.** An Ability chest offers up to three choices that fit your current weapon class and gear, including explicitly universal abilities. Choose a new ability or rank up an existing one. At its rank cap it is no longer offered. A short eligible pool stays short. Shops, upgrades and welded modifiers also respect your equipped kit.
 - **Techniques trigger in combat.** Each committed main-hand swing or shot can trigger a weapon technique. Each successful shield block can trigger a learned shield counter. At most one melee technique wins each roll: highest rank first, then catalog order. A staff's right-click cast guarantees its selected spell starter, or Fireball when Ember Edge is selected. Physical swings roll spell starters instead. Other successful spells fire alongside either attack without replacing the swing. Staves qualify for two-handed melee and spell upgrades. The HUD and inventory show current chance and power. Run ranks reset in town.
@@ -170,8 +175,9 @@ depth record. Closing it does not pause the party or pay the rewards again.
   never refused. The ranger keeps the bow up between shots, reaching back to
   the quiver and bringing the next arrow to the string. Magical Nock skips the reach.
   Arrow skills leave short streaks along the actual shafts’ paths, including
-  each arrow in a fan. The repeating crossbow shoulders once while the trigger
-  is held; each bolt recoils without replaying the whole raising animation.
+  each arrow in a fan. Both crossbows fire at full power on click. Hold to fire
+  again after each reload. The Heavy Crossbow hits for 90 base damage at 200 m/s;
+  the Automatic Crossbow trades power for a much shorter reload.
   [When an arrow lodges in a fighter](media/arrow-embedding.webp), its tip sits inside the struck garment and
   follows that bone through turns and crouches. Co-op guests receive that socket;
   they do not roll a second hit.
@@ -266,7 +272,7 @@ or return to the middle at a cost of 30% of your remaining life.
 | `V` | healing potion |
 | `Space` | jump; press again in midair for a second jump. Hold a `WASD` direction to launch that way, or release the movement keys to jump straight up. Landing restores your air jumps. |
 | `Shift` + `Space` | roll on the ground; in midair, use an available air jump instead. |
-| Hold left click | repeat melee swings (including staves) or ranged shots at the weapon's normal cadence. Bows and windlass crossbows auto-release at 100% draw; let go earlier for a partial shot. The automatic crossbow cancels an incomplete feed when released. |
+| Hold left click | repeat melee swings (including staves) or ranged shots. Bows auto-release at full draw; release earlier for a partial shot. Crossbows fire immediately and repeat after reloading. |
 | Shift + hold left click | the shortsword keeps alternating right and left cuts, even while sprinting. Other single-wielded one-handed blades use rising returns; two-handed melee weapons use hewing cuts. |
 | Right click | hold for three-arrow bow volleys (3x stamina), cast with a staff (hold to repeat), swing an offhand weapon, guard, or quick-loot the ground; in the inventory, drop the clicked transferable item |
 | `T` | throw your main weapon; hold for more speed (5-second cooldown) |

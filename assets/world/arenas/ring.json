@@ -9,7 +9,7 @@
   "up_axis": "Y",
   "glb": {
     "file": "ring.glb",
-    "sha256": "d66f5f3bdd2bf332be92947677188f5aa76cc2ba6e08c9513e7ec3b65503bc62"
+    "sha256": "b6afb3f385b79b5acc7abcf79a865d1a8014e84dc9adaa3dad9cf7c276d8f4f9"
   },
   "markers": {
     "Entry": [
@@ -577,74 +577,74 @@
       14.709802
     ],
     [
-      -8.7,
+      -9.2,
       6.735476,
-      3.603658
+      3.810765
     ],
     [
-      -8.468599,
+      -9.0576,
       6.737598,
       -1.380712
     ],
     [
-      -7.176785,
+      -7.511629,
       7.920382,
-      -5.224164
+      -5.559008
     ],
     [
-      -3.691035,
+      -3.864535,
       7.753416,
-      -8.910947
+      -9.329814
     ],
     [
       -1.380712,
       6.337392,
-      -8.568489
+      -9.11907
     ],
     [
       2.761424,
       5.425826,
-      -8.528151
+      -9.094247
     ],
     [
-      5.304637,
+      5.608529,
       6.209878,
-      -7.257258
+      -7.561151
     ],
     [
-      8.817561,
+      9.272346,
       6.681802,
-      -3.652354
+      -3.840731
     ],
     [
-      8.482448,
+      9.066121,
       5.871353,
       -1.380712
     ],
     [
-      8.647118,
+      9.167457,
       6.67432,
       2.761424
     ],
     [
-      7.29309,
+      7.583201,
       7.138252,
-      5.340468
+      5.630579
     ],
     [
-      3.596836,
+      3.806566,
       7.39658,
-      8.68353
+      9.189864
     ],
     [
       -1.380712,
       6.78252,
-      8.471622
+      9.05946
     ],
     [
-      -5.235175,
+      -5.565784,
       6.057105,
-      7.187797
+      7.518405
     ]
   ],
   "navigation_test_points": [
@@ -691,7 +691,7 @@
   ],
   "geometry": {
     "meshes": 10,
-    "vertices": 18441,
+    "vertices": 17793,
     "triangles": 8790,
     "materials": 2,
     "embedded_images": 4,
@@ -794,11 +794,11 @@
     "scripts": [
       {
         "file": "tools/arena_mesh.py",
-        "sha256": "dc6a4d16524f54f92f8f9af35f3f459eb11087b7520241ef36d3484f67a17825"
+        "sha256": "a891fce835156b612f5ae6371142de71b9973115340c919f76e9cea766ea7cf0"
       },
       {
         "file": "tools/arena_ring.py",
-        "sha256": "954ccd214589f92c27f91d7e8047af9a3dc3f7091fb63587e6f6d9d50a4c59db"
+        "sha256": "4ce1a3788e88a9a9c98d8d9f05f26dc561268b380373f3d6eff13f8d712fb522"
       },
       {
         "file": "tools/arena_caves.py",
@@ -835,5 +835,52 @@
     "reward_clear_radius_m": 8,
     "entry_clear_line_m": 14,
     "cover_layout": "central spire with separated outcrops along the broad track"
+  },
+  "rock_feet": {
+    "CoverCentralSpire": {
+      "center": [
+        0,
+        1.3325,
+        0
+      ],
+      "radius": 9.7,
+      "height": 3.465
+    },
+    "CoverAnnularOutcrop0": {
+      "center": [
+        -23,
+        0.1875,
+        9
+      ],
+      "radius": 2.0,
+      "height": 0.735
+    },
+    "CoverAnnularOutcrop1": {
+      "center": [
+        -17,
+        0.135,
+        -12
+      ],
+      "radius": 1.7,
+      "height": 0.63
+    },
+    "CoverAnnularOutcrop2": {
+      "center": [
+        15,
+        0.198,
+        17
+      ],
+      "radius": 1.8,
+      "height": 0.756
+    },
+    "CoverAnnularOutcrop3": {
+      "center": [
+        26,
+        0.156,
+        -14
+      ],
+      "radius": 1.6,
+      "height": 0.672
+    }
   }
 }
