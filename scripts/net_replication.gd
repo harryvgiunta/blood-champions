@@ -29,6 +29,21 @@ static func requested_link() -> Vector3:
 		drop = clampf(float(OS.get_environment("IRONWOOD_COOP_DROP")), 0.0, 1.0)
 	return Vector3(lag, maxf(0.0, jitter), drop)
 
+
+## Optional Gilbert-Elliott burst-loss continuation probability (`--coop-burst`
+## or `IRONWOOD_COOP_BURST`, 0..0.9) simulating real Wi-Fi/WAN micro-outages and
+## ENet reliable-channel retransmit head-of-line stalls. Defaults to 0.0 so
+## existing uniform-loss tests remain bit-for-bit deterministic.
+static func requested_burst() -> float:
+	var burst := 0.0
+	var args := OS.get_cmdline_user_args()
+	var index := args.find("--coop-burst")
+	if index >= 0 and args.size() > index + 1:
+		burst = clampf(float(args[index + 1]), 0.0, 0.9)
+	if burst <= 0.0 and OS.has_environment("IRONWOOD_COOP_BURST"):
+		burst = clampf(float(OS.get_environment("IRONWOOD_COOP_BURST")), 0.0, 0.9)
+	return burst
+
 ## The wire's tick rate: one tick per physics frame, held at 60 for every machine
 ## by `physics/common/physics_ticks_per_second`. Every stride a session fires on
 ## and every timeline a replica renders from is counted in these ticks, so this
@@ -356,8 +371,14 @@ class LagQueue:
 	## dropping a reliable intent would be the harness failing the game, not the
 	## game failing the link.
 	var drop := 0.0
+	## Gilbert-Elliott burst continuation probability (0 = independent drops).
+	var burst_loss := 0.0
 	## Lossy packets thrown away since `configure`.
 	var discarded := 0
+	## Consecutive burst-loss drops observed (proves real internet burstiness).
+	var burst_drops := 0
+	## Simulated ENet reliable-channel retransmission stalls.
+	var reliable_retransmits := 0
 	## Seconds spent *in the queue* by every released packet - from the moment it
 	## was deferred to the moment it was let go, not the overshoot past its due
 	## time - and how many were released. `mean_wait()` is how a run proves the
@@ -372,18 +393,25 @@ class LagQueue:
 	var released := 0
 	var _items: Array = []
 	var _rng := RandomNumberGenerator.new()
+	var _in_burst := false
+	var _reliable_due := 0.0
 
-	func configure(seconds: float, spread_seconds: float, loss: float = 0.0) -> void:
+	func configure(seconds: float, spread_seconds: float, loss: float = 0.0, burst: float = 0.0) -> void:
 		lag = maxf(seconds,0.0)
 		# Jitter wider than the lag would time-travel a packet into the past.
 		jitter = clampf(spread_seconds,0.0,lag)
 		drop = clampf(loss,0.0,1.0)
+		burst_loss = clampf(burst, 0.0, 0.9)
 		# Seeded so a repeated run measures the same link.
 		_rng.seed = 0x51ED
 		_items.clear()
 		held = 0
 		released = 0
 		discarded = 0
+		burst_drops = 0
+		reliable_retransmits = 0
+		_in_burst = false
+		_reliable_due = 0.0
 		waited = 0.0
 		delivered = 0
 
@@ -398,12 +426,37 @@ class LagQueue:
 		if not active():
 			call.call()
 			return
-		if lossy and drop > 0.0 and _rng.randf() < drop:
-			discarded += 1
-			return
+		if lossy and drop > 0.0:
+			if burst_loss > 0.0:
+				var lost := false
+				if _in_burst:
+					lost = _rng.randf() < burst_loss
+					if lost:
+						burst_drops += 1
+					else:
+						_in_burst = false
+				else:
+					lost = _rng.randf() < drop
+					if lost:
+						_in_burst = true
+				if lost:
+					discarded += 1
+					return
+			elif _rng.randf() < drop:
+				discarded += 1
+				return
 		var now := Time.get_ticks_msec()/1000.0
-		_items.append({"at":now+maxf(0.0,lag+_rng.randf_range(-jitter,jitter)),
-			"from":now,"call":call})
+		var due := now + maxf(0.0, lag + _rng.randf_range(-jitter, jitter))
+		if not lossy and burst_loss > 0.0:
+			# Real ENet reliable-ordered channels preserve order and stall on
+			# retransmission rather than dropping or reordering reliable RPCs.
+			if drop > 0.0 and _rng.randf() < drop:
+				due += maxf(0.04, lag * 1.6 + _rng.randf_range(0.0, jitter))
+				reliable_retransmits += 1
+			if due < _reliable_due:
+				due = _reliable_due
+			_reliable_due = due
+		_items.append({"at": due, "from": now, "call": call})
 		held = _items.size()
 
 	## Releases what the wall clock has made due. The caller owns the tick: a peer
@@ -437,5 +490,9 @@ class LagQueue:
 		held = 0
 		released = 0
 		discarded = 0
+		burst_drops = 0
+		reliable_retransmits = 0
+		_in_burst = false
+		_reliable_due = 0.0
 		waited = 0.0
 		delivered = 0

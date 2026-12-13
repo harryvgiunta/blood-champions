@@ -210,12 +210,15 @@ func inventory_snapshot() -> Dictionary:
 			"armor": armor.duplicate(true), "packed_armor": packed_armor.duplicate(true)},
 		"upgrades": {"ability_levels": ability_levels.duplicate(), "included_starters": _included_starters.duplicate(),
 			"stacks": engine.acquired.duplicate()},
+		"state": {"kills": kills, "islands": islands, "rate_window": _rate_window,
+			"damage_window": _damage_window, "pool_debt": _pool_debt},
 	}
 
 
 func restore_inventory(snapshot: Dictionary) -> bool:
 	var gear: Dictionary = snapshot.gear
 	var upgrades: Dictionary = snapshot.upgrades
+	var state: Dictionary = snapshot.get("state", {})
 	var main := str(gear.weapon_id)
 	var changed := main != weapon_id
 	set_weapon(main)
@@ -244,9 +247,21 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 			if int(ability_levels.get(id, 0)) <= 1:
 				ability_levels.erase(id)
 				_included_starters.erase(id)
+	var state_changed := false
+	if not state.is_empty():
+		var next_kills := int(state.get("kills", kills))
+		var next_islands := int(state.get("islands", islands))
+		var next_debt := float(state.get("pool_debt", _pool_debt))
+		if next_kills != kills or next_islands != islands or absf(next_debt - _pool_debt) > 0.001:
+			state_changed = true
+		kills = next_kills
+		islands = next_islands
+		_pool_debt = next_debt
+		_rate_window = maxf(0.0, float(state.get("rate_window", _rate_window)))
+		_damage_window = maxf(0.0, float(state.get("damage_window", _damage_window)))
 	var stacks_changed: bool = engine.replace_stacks(upgrades.stacks)
 	# The caller dresses changed gear and refreshes once against the finished rig.
-	if not changed and (stacks_changed or levels_changed or starters_changed):
+	if not changed and (stacks_changed or levels_changed or starters_changed or state_changed):
 		apply_stats()
 	return changed
 
@@ -278,6 +293,9 @@ func _physics_process(delta: float) -> void:
 		clear_extra_attacks()
 		return
 	if director != null and director.is_client():
+		_damage_window = maxf(0.0, _damage_window - delta)
+		_rate_window = maxf(0.0, _rate_window - delta)
+		_apply_rate()
 		extra_attacks.advance(self, delta)
 		return
 	if engine != null:

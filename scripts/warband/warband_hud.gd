@@ -205,6 +205,7 @@ func _process(delta: float) -> void:
 	# One optical centre for the possessed eye, the live draft and capture tools.
 	if _reticle != null:
 		_reticle.visible = (draft_aiming or PointerGate.aiming()) and is_instance_valid(_body)
+		_reticle.advance_hit(delta)
 	if _defense_left > 0.0:
 		_update_defense(delta)
 	if _status_seconds > 0.0:
@@ -788,18 +789,61 @@ func _refresh_purse() -> void:
 
 
 
+func show_hitmarker(headshot: bool = false, crit: bool = false, kill: bool = false) -> void:
+	if _reticle != null:
+		_reticle.pulse_hit(headshot, crit, kill)
+
+func hitmarker_count() -> int:
+	return _reticle.hit_count if _reticle != null else 0
+
+func last_hitmarker_kind() -> String:
+	return _reticle.last_kind if _reticle != null else ""
+
 ## Ranged hands get open sights; melee keeps just the aim bead so a blade's
 ## target and a lootable corpse are still addressable. In both cases the
 ## centre is exactly the projection used by the possession camera.
 class Reticle extends Control:
 	const INK := Color("181614c8")
 	const IVORY := Color("f3ebd7")
+	const GOLD := Color("ffcb69")
+	const KILL := Color("ff7860")
 	var _sights := false
+	var _hit_left := 0.0
+	var _hit_total := 0.18
+	var _hit_color := IVORY
+	var _hit_kill := false
+	var hit_count := 0
+	var last_kind := ""
 
 	func set_sights(ranged: bool) -> void:
 		if ranged != _sights:
 			_sights = ranged
 			queue_redraw()
+
+	func pulse_hit(headshot: bool, crit: bool, kill: bool) -> void:
+		hit_count += 1
+		_hit_kill = kill
+		_hit_total = 0.26 if kill else (0.22 if headshot or crit else 0.17)
+		_hit_left = _hit_total
+		if kill:
+			_hit_color = KILL
+			last_kind = "kill"
+		elif headshot:
+			_hit_color = GOLD
+			last_kind = "headshot"
+		elif crit:
+			_hit_color = GOLD
+			last_kind = "crit"
+		else:
+			_hit_color = IVORY
+			last_kind = "hit"
+		queue_redraw()
+
+	func advance_hit(delta: float) -> void:
+		if _hit_left <= 0.0:
+			return
+		_hit_left = maxf(0.0, _hit_left - delta)
+		queue_redraw()
 
 	func _draw() -> void:
 		var centre := size * 0.5
@@ -807,5 +851,18 @@ class Reticle extends Control:
 			for axis: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 				draw_line(centre + axis * 5, centre + axis * 12, INK, 3.0, true)
 				draw_line(centre + axis * 5, centre + axis * 12, IVORY, 1.2, true)
+		if _hit_left > 0.0:
+			var t := _hit_left / maxf(_hit_total, 0.001)
+			var alpha := smoothstep(0.0, 0.35, t)
+			var punch := (1.0 - smoothstep(0.0, 0.25, 1.0 - t)) * (4.0 if _hit_kill else 2.2)
+			var inner := 4.5 + punch
+			var outer := (13.0 if _hit_kill else 10.5) + punch
+			var ink := Color(INK.r, INK.g, INK.b, INK.a * alpha)
+			var fill := Color(_hit_color.r, _hit_color.g, _hit_color.b, alpha)
+			var width := 2.2 if _hit_kill else 1.6
+			for diag: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+				var dir := diag.normalized()
+				draw_line(centre + dir * inner, centre + dir * outer, ink, width + 2.0, true)
+				draw_line(centre + dir * inner, centre + dir * outer, fill, width, true)
 		draw_circle(centre, 2.8, INK, true, -1.0, true)
 		draw_circle(centre, 1.5, IVORY, true, -1.0, true)

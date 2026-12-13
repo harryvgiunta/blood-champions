@@ -17,6 +17,7 @@ signal drop_taken(drop_id: int)
 const PackScript = preload("res://scripts/warband/player_pack.gd")
 const State = preload("res://scripts/player_state.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 
 ## The warband this vacuum feeds. Kept untyped because `Warband` is an autoload
 ## script with no class name of its own.
@@ -93,6 +94,7 @@ func quick_loot(pickup: WarbandPickup, collector_peer: int) -> Dictionary:
 	if pickup.run_payload.is_empty(): _gathered.append(item_id)
 	booked.emit(item_id, collector_peer, pickup.label_text())
 	SfxScript.pickup(at)
+	CombatReceipts.record_fx("pickup", at)
 	result.summary_id = item_id if pickup.run_payload.is_empty() else pickup.label_text()
 	return result
 

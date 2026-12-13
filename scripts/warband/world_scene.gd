@@ -48,6 +48,8 @@ const State = preload("res://scripts/player_state.gd")
 const ArrowScript = preload("res://scripts/arrow.gd")
 const ThrownScript = preload("res://scripts/thrown_weapon.gd")
 const CombatScript = preload("res://scripts/combat.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
+const SfxScript = preload("res://scripts/audio/sfx.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const TerrainScript = preload("res://scripts/warband/terrain.gd")
 const GroundShade = preload("res://scripts/world/ground_shade.gd")
@@ -223,6 +225,32 @@ func _ready() -> void:
 		# `bind()` is where the flow seats the session on these bodies: a host
 		# opens its socket, a guest tells the host it can be put into one.
 		flow.bind(self)
+	CombatReceipts.local_hit_listener = _on_local_hit_feedback
+	_wire_open_world_fire_stages()
+
+
+func _exit_tree() -> void:
+	if CombatReceipts.local_hit_listener == _on_local_hit_feedback:
+		CombatReceipts.local_hit_listener = Callable()
+
+
+func _on_local_hit_feedback(attacker_slot: int, headshot: bool, crit: bool, kill: bool) -> void:
+	if hud == null or not is_instance_valid(hud):
+		return
+	var soul = _soul()
+	if not is_instance_valid(soul) or int(soul.slot) != attacker_slot:
+		return
+	hud.show_hitmarker(headshot, crit, kill)
+
+
+func _wire_open_world_fire_stages() -> void:
+	if _client or roguelite == null or not roguelite.has_method("_on_fire_stage"):
+		return
+	for guard in guards:
+		if is_instance_valid(guard) and guard.has_signal("fire_stage"):
+			var cb := Callable(roguelite, "_on_fire_stage")
+			if not guard.fire_stage.is_connected(cb):
+				guard.fire_stage.connect(cb)
 
 
 func _process(delta: float) -> void:
@@ -810,6 +838,9 @@ func spend_arrow() -> bool:
 func _on_body_shot(origin: Vector3, direction: Vector3, speed: float, charge: float,
 		actor) -> void:
 	if not _projectile_authority(actor):
+		if is_instance_valid(actor) and bool(actor.get("predicting")) and bool(actor.get("is_local")) \
+				and bool(actor.get("alive")) and not bool(actor.get("downed")):
+			_spawn_predicted_arrow(actor, origin, direction, speed)
 		return
 	# An arena run owns its own shot: the plan, the spend and the fan all go
 	# through the director, which is the only thing that knows this body's mods.
@@ -829,12 +860,34 @@ func _on_body_shot(origin: Vector3, direction: Vector3, speed: float, charge: fl
 	arrow.hit_mask = PROJECTILE_HIT_MASK
 	arrow.authoritative_damage = true
 	arrow.heal_on_hit = rig.bow_heal_on_hit()
-	arrow.on_hit = abilities.projectile_hook(actor)
+	if is_instance_valid(abilities):
+		arrow.on_hit = abilities.projectile_hook(actor)
+	if int(actor.get("pending_shot_seq")) > 0:
+		arrow.shot_seq = int(actor.pending_shot_seq)
+		arrow.shooter_peer = int(actor.peer_id)
+		actor.pending_shot_seq = 0
 	_arm_projectile(arrow, actor)
 	add_child(arrow)
 	arrow.launch(origin, direction, speed, damage, _projectile_exclude(actor),
 		rig.last_arrow_visual_origin, 0)
 	_keep_projectile(arrow)
+
+
+func _spawn_predicted_arrow(actor, origin: Vector3, direction: Vector3, speed: float) -> void:
+	var arrow := ArrowScript.new()
+	arrow.bolt = is_instance_valid(actor.rig) and actor.rig.is_crossbow()
+	arrow.shooter = actor
+	arrow.authoritative_damage = false
+	arrow.predicted_cosmetic = true
+	arrow.hit_mask = PROJECTILE_HIT_MASK
+	add_child(arrow)
+	var visual_start: Vector3 = actor.rig.last_arrow_visual_origin if is_instance_valid(actor.rig) else Vector3.INF
+	arrow.launch(origin, direction, speed, 0.0, _projectile_exclude(actor), visual_start, 0)
+	var shot_seq := int(actor.get("pending_predicted_shot_seq"))
+	arrow.shot_seq = shot_seq
+	arrow.shooter_peer = int(actor.peer_id)
+	if flow != null and flow.session != null and flow.session.has_method("register_predicted_arrow"):
+		flow.session.register_predicted_arrow(shot_seq, arrow)
 
 
 ## Only the matching physical copy can lodge. A miss never disarms its owner.
@@ -850,6 +903,9 @@ func _claim_thrown_piece(target, shooter: Node3D, peer: int, player_id: int, cla
 func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: float,
 		weapon: String, weapon_index: int, actor) -> void:
 	if not _projectile_authority(actor):
+		if is_instance_valid(actor) and bool(actor.get("predicting")) and bool(actor.get("is_local")) \
+				and bool(actor.get("alive")) and not bool(actor.get("downed")):
+			_spawn_predicted_throw(actor, origin, direction, speed, weapon, weapon_index)
 		return
 	if roguelite != null and roguelite.is_running() \
 			and roguelite.throw_weapon(actor, origin, direction, speed, charge,
@@ -860,7 +916,12 @@ func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: 
 	thrown.equip(actor, weapon, weapon_index)
 	thrown.hit_mask = THROWN_HIT_MASK
 	thrown.authoritative_damage = true
-	thrown.on_hit = abilities.projectile_hook(actor)
+	if is_instance_valid(abilities):
+		thrown.on_hit = abilities.projectile_hook(actor)
+	if int(actor.get("pending_shot_seq")) > 0:
+		thrown.shot_seq = int(actor.pending_shot_seq)
+		thrown.shooter_peer = int(actor.peer_id)
+		actor.pending_shot_seq = 0
 	_arm_projectile(thrown, actor)
 	add_child(thrown)
 	var peer := int(actor.peer_id)
@@ -872,6 +933,22 @@ func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: 
 			thrown.claim_piece = _claim_thrown_piece.bind(actor, peer, player_id, claim)
 	thrown.launch(origin, direction, speed, damage, _projectile_exclude(actor))
 	_keep_projectile(thrown)
+
+
+func _spawn_predicted_throw(actor, origin: Vector3, direction: Vector3, speed: float,
+		weapon: String, weapon_index: int) -> void:
+	var thrown := ThrownScript.new()
+	thrown.equip(actor, weapon, weapon_index)
+	thrown.hit_mask = THROWN_HIT_MASK
+	thrown.authoritative_damage = false
+	thrown.predicted_cosmetic = true
+	add_child(thrown)
+	thrown.launch(origin, direction, speed, 0.0, _projectile_exclude(actor))
+	var shot_seq := int(actor.get("pending_predicted_shot_seq"))
+	thrown.shot_seq = shot_seq
+	thrown.shooter_peer = int(actor.peer_id)
+	if flow != null and flow.session != null and flow.session.has_method("register_predicted_throw"):
+		flow.session.register_predicted_throw(shot_seq, thrown)
 
 
 ## A missile the host spawns for a peer's body is resolved against the bodies that
@@ -1231,6 +1308,15 @@ func _on_enemy_attack(attacker, amount: float, victim) -> void:
 		outcome = CombatScript.DEFENSE_NONE
 	if outcome == CombatScript.DEFENSE_PARRY and attacker.has_method("stagger"):
 		attacker.stagger(CombatScript.PARRY_STAGGER)
+	if outcome in [CombatScript.DEFENSE_PARRY, CombatScript.DEFENSE_BLOCK, CombatScript.DEFENSE_WEAK_BLOCK]:
+		var hit_at: Vector3 = victim.get_aim_position() if victim.has_method("get_aim_position") else victim.global_position + Vector3.UP * 1.15
+		var is_parry := outcome == CombatScript.DEFENSE_PARRY
+		SfxScript.defense(hit_at, is_parry, victim)
+		CombatScript.spawn_impact(self, hit_at, "parry" if is_parry else "block")
+		var def_kind := CombatReceipts.DefenseKind.PARRY if is_parry else (
+			CombatReceipts.DefenseKind.BLOCK if outcome == CombatScript.DEFENSE_BLOCK else CombatReceipts.DefenseKind.WEAK_BLOCK)
+		var def_slot := int(victim.get("slot")) if victim.get("slot") != null else -1
+		CombatReceipts.record_defense(hit_at, def_kind, SfxScript.defense_event(is_parry, victim), def_slot, WORLD_SOURCE)
 
 
 func _on_body_downed(_slot: int, actor) -> void:
@@ -1679,7 +1765,8 @@ func _try_loot() -> void:
 	if pickup == null:
 		# A blade thrown into a body is a take too: K pulls the nearest one back
 		# out of whoever is wearing it and into the collector's hand.
-		if controller != null and bool(controller.act("loot_stuck")):
+		var has_local_lodged := _has_lodged_in_reach(actor)
+		if controller != null and (not _client or has_local_lodged) and bool(controller.act("loot_stuck")):
 			if hud != null:
 				hud.set_status("Pulled a blade back out.", 2.0)
 			return
@@ -1775,6 +1862,19 @@ func _begin_revive() -> void:
 			hud.set_status("Reviving %s..." % player_name, Contracts.REVIVE_CHANNEL_SECONDS)
 	elif hud != null:
 		hud.set_status("That one cannot be brought back.", 2.0)
+
+
+func _has_lodged_in_reach(actor) -> bool:
+	if not is_instance_valid(actor):
+		return false
+	for body in bodies:
+		if not is_instance_valid(body) or not body.has_method("lodged_pieces"):
+			continue
+		if body.lodged_pieces().is_empty():
+			continue
+		if body == actor or body.global_position.distance_to(actor.global_position) <= ControllerScript.LODGED_REACH:
+			return true
+	return false
 
 
 func _cancel_revive() -> void:

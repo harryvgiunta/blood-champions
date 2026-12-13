@@ -213,7 +213,7 @@ ATTACK_TESTS = [
 ]
 ## ENet tests: two real processes on one machine, so they never share the pool.
 SERIAL = ["warband_session_regression", "warband_coop_campaign_regression", "warband_late_run_coop_regression",
-          "admin_spawn_coop_regression", "armory_coop_regression"]
+          "warband_wan_parity_coop_regression", "admin_spawn_coop_regression", "armory_coop_regression"]
 ## Tests that walk real game time. A fixed clock lets them run as fast as the CPU
 ## can instead of at the wall clock, which is the difference between 90 s and 40 s;
 ## their assertions are distances and states, not frame counts.

@@ -10,6 +10,7 @@ const Visual = preload("res://scripts/roguelite/blood_spawn_visual.gd")
 const Fx = preload("res://scripts/roguelite/blood_spawn_fx.gd")
 const Blast = preload("res://scripts/roguelite/blood_spawn_blast.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
 const Senses = preload("res://scripts/mob_senses.gd")
@@ -1079,6 +1080,8 @@ func take_damage(amount: float, source_id: int, headshot := false) -> void:
 		if _handle != null:
 			_handle.paid_hit()
 	DamageNumbers.spawn(self, get_aim_position(), paid, false, headshot, "SLAIN" if health <= 0.0 else "")
+	CombatReceipts.record_damage(self, get_aim_position(), paid, source_id, headshot,
+		health <= 0.0, false, health, true)
 	if health <= 0.0:
 		_finish("DEAD")  # Slain in fuse: clean death, no blast transaction.
 		defeated.emit(self, 1)
@@ -1188,6 +1191,11 @@ func set_streamed(value: bool, tick := -1) -> void:
 	_present()
 
 
+func pulse_receipt_hit() -> void:
+	if _handle != null:
+		_handle.paid_hit()
+
+
 func apply_snapshot(snap: Dictionary, tick := -1) -> void:
 	if not replica or not alive:
 		return
@@ -1204,9 +1212,15 @@ func apply_snapshot(snap: Dictionary, tick := -1) -> void:
 	_hit_serial = serial if first else maxi(_hit_serial, serial)
 	var yaw := float(snap.y)
 	var incoming := str(snap.s)
+	var previous_health := health
 	_received = true
-	health = float(snap.h)
+	var next_health := float(snap.h)
+	if terminal or tick < 0 or tick >= int(get_meta(&"receipt_hp_tick", -1)):
+		health = next_health
 	max_health = float(snap.get("m", max_health))
+	if not first and not CombatReceipts.client_receipt_driven and health < previous_health:
+		DamageNumbers.spawn(self, get_aim_position(), previous_health - health, false, false,
+			"SLAIN" if health <= 0.0 or terminal else "")
 	var q: Vector2 = snap.get("q", Vector2.ZERO)
 	if first:
 		_stride = q.x

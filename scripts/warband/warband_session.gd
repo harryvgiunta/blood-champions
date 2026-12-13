@@ -20,6 +20,13 @@ const Perf = preload("res://scripts/perf_probe.gd")
 const Sounds = preload("res://scripts/audio/sfx.gd")
 const ArmoryWire = preload("res://scripts/warband/armory_session.gd")
 const EnemyAbilityVfx = preload("res://scripts/vfx/enemy_ability_vfx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
+const DamageNumbers = preload("res://scripts/damage_numbers.gd")
+const BloodFx = preload("res://scripts/blood_fx.gd")
+const BladeTrail = preload("res://scripts/blade_trail.gd")
+const HitFeedback = preload("res://scripts/vfx/hit_feedback.gd")
+const CombatScript = preload("res://scripts/combat.gd")
+const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
 
 ## Every stream below is keyed on the **physics tick**, one per frame at 60 Hz,
 ## and every rate is an exact divisor of that clock: 3 ticks is 20 Hz, 4 is 15,
@@ -222,6 +229,9 @@ var _delivered_embeds: Dictionary = {} # sparse terminal receipts outlive their 
 var _shaft_contacts: Dictionary = {} # shaft/contact pairs, bounded like retained receipts
 var _pending_signs: Array[Dictionary] = []
 var _pending_ends: Dictionary = {} # shaft serial -> known terminal tick
+## Client-side Frame-0 predicted missiles keyed by shot_seq, awaiting host adoption.
+var _predicted_arrows: Dictionary = {}
+var _predicted_throws: Dictionary = {}
 var _world_watch := false
 
 ## Bind scene ownership and replication. The controller handles input RPCs.
@@ -232,10 +242,11 @@ func setup(possession_controller: PossessionController, warband_node: WarbandSta
 		push_error("WarbandSession needs a PossessionController")
 		return
 	var asked := NetReplication.requested_link()
-	_link.configure(asked.x, asked.y, asked.z)
+	_link.configure(asked.x, asked.y, asked.z, NetReplication.requested_burst())
 	# A world opened under a socket that already has a guest on it keeps the
 	# rewind history from its first frame, not from the next connection.
 	controller.lag_tracking = _role == "host" and peer_count() > 1
+	_sync_receipt_mode()
 	if warband != null and not warband.changed.is_connected(_on_warband_changed):
 		warband.changed.connect(_on_warband_changed)
 	var purse := get_node_or_null("/root/PlayerState")
@@ -736,6 +747,7 @@ func attach_world(world_node: Node3D) -> void:
 		add_to_group(Sounds.FIELD_SOUND_SENDERS)
 	if _role == "client":
 		_mark_world_replicas()
+	_sync_receipt_mode()
 
 ## Every living mob in `world.guards` within `limit_metres` of any body in
 ## `bodies_in` (the whole field when it is empty), as `[name, snapshot]`. A name
@@ -878,10 +890,34 @@ func collect_new_missiles() -> Array:
 				missile.gravity_scale,missile.age,missile.global_basis,missile._release_rotation,missile._release_scale])
 			if not missile.sword_skin.is_empty():
 				entry.append(missile.sword_skin)
+			var thrown_seq: int = int(missile.shot_seq) if "shot_seq" in missile else int(missile.get_meta(&"shot_seq", 0))
+			if thrown_seq > 0:
+				var thrown_peer: int = int(missile.shooter_peer) if "shooter_peer" in missile else int(missile.get_meta(&"shooter_peer", 0))
+				if entry.size() == 12:
+					entry.append("")
+				entry.append({"seq": thrown_seq, "peer": thrown_peer})
 		else:
-			entry.append(-key)
-			if missile is ArrowScript and missile.bolt:
-				entry.append(true)
+			var arrow_key := -key
+			entry.append(arrow_key)
+			var is_bolt: bool = missile is ArrowScript and bool(missile.bolt)
+			var meta := {}
+			if missile is ArrowScript:
+				if absf(missile.gravity_scale - 1.0) > 0.001:
+					meta["g"] = missile.gravity_scale
+				if absf(missile.scale.x - 1.0) > 0.001:
+					meta["sc"] = missile.scale.x
+				if absf(missile.spiral) > 0.001:
+					meta["sp"] = missile.spiral
+				if missile.homing > 0.0:
+					_homing_shafts[arrow_key] = missile
+				var arrow_seq: int = int(missile.shot_seq) if "shot_seq" in missile else int(missile.get_meta(&"shot_seq", 0))
+				if arrow_seq > 0:
+					meta["seq"] = arrow_seq
+					meta["peer"] = int(missile.shooter_peer) if "shooter_peer" in missile else int(missile.get_meta(&"shooter_peer", 0))
+			if is_bolt or not meta.is_empty():
+				entry.append(is_bolt)
+			if not meta.is_empty():
+				entry.append(meta)
 		out.append(entry)
 	return out
 
@@ -936,10 +972,237 @@ func receive_field_sound(event: String, at: Vector3) -> void:
 	if _role == "client" and is_instance_valid(world):
 		Sounds.field_sound(event, at) # Finite point + explicit material allowlist; never re-send.
 
+
+## Host -> everyone (60 Hz flushed reliable): authoritative combat hits, damage
+## numbers, crits/headshots, directional blood, melee/defense audio, kill quips
+## and hit confirmations so guests have identical hit feel to Player 1.
+@rpc("authority", "call_remote", "reliable")
+func receive_combat_receipts(tick: int, batch: Array) -> void:
+	if _role != "client" or not is_instance_valid(world):
+		return
+	for entry in batch:
+		if typeof(entry) == TYPE_ARRAY and not (entry as Array).is_empty():
+			_apply_combat_receipt(tick, entry as Array)
+
+
+func _sync_receipt_mode() -> void:
+	CombatReceipts.recording = _role == "host" and _has_peers()
+	CombatReceipts.client_receipt_driven = _role == "client" and is_instance_valid(world)
+	if not CombatReceipts.recording:
+		CombatReceipts.drain()
+
+
+func _flush_combat_receipts(tick: int) -> void:
+	CombatReceipts.recording = _role == "host" and _has_peers()
+	if not CombatReceipts.recording:
+		return
+	var receipts := CombatReceipts.drain()
+	if receipts.is_empty():
+		return
+	for batch in NetLimits.batches(receipts, [tick]):
+		_stream(func(): receive_combat_receipts.rpc(tick, batch), 0, false)
+
+
+func _body_for_slot(slot_id: int):
+	if controller == null or slot_id < 0:
+		return null
+	for body in controller.bodies():
+		if is_instance_valid(body) and int(body.slot) == slot_id:
+			return body
+	return null
+
+
+func _guard_or_corpse_named(guard_name: String):
+	var found = _guard_named(guard_name)
+	if is_instance_valid(found):
+		return found
+	for source in _world_dead_lists():
+		for guard in source:
+			if is_instance_valid(guard) and guard is Node and str((guard as Node).name) == guard_name:
+				return guard
+	return null
+
+
+func _fx_stage() -> Node3D:
+	if not is_instance_valid(world):
+		return null
+	var run = world.get("roguelite")
+	if is_instance_valid(run):
+		var stage = run.get("stage")
+		if is_instance_valid(stage) and stage is Node3D:
+			return stage as Node3D
+	return world
+
+
+func _apply_combat_receipt(tick: int, entry: Array) -> void:
+	var kind := int(entry[0])
+	var local_actor = controller.active_actor if controller != null else null
+	var local_slot := int(local_actor.slot) if is_instance_valid(local_actor) else -999
+	match kind:
+		CombatReceipts.Kind.HIT:
+			if entry.size() < 9:
+				return
+			CombatReceipts.received_hits += 1
+			var target_kind := int(entry[1])
+			var target_key = entry[2]
+			var at: Vector3 = entry[3]
+			var amount := float(entry[4])
+			var flags := int(entry[5])
+			var source_id := int(entry[6])
+			var after_hp := float(entry[7])
+			var extra: Variant = entry[8]
+			var headshot := (flags & CombatReceipts.FLAG_HEADSHOT) != 0
+			var is_crit := (flags & CombatReceipts.FLAG_CRIT) != 0
+			var lethal := (flags & CombatReceipts.FLAG_LETHAL) != 0
+			var downed_only := (flags & CombatReceipts.FLAG_DOWNED_ONLY) != 0
+			var is_elem_tick := (flags & CombatReceipts.FLAG_ELEMENT_TICK) != 0
+			var impact_blood := (flags & CombatReceipts.FLAG_IMPACT_BLOOD) != 0
+			var kill_spatter := (flags & CombatReceipts.FLAG_KILL_SPATTER) != 0
+			var blade_landed := (flags & CombatReceipts.FLAG_BLADE_LANDED) != 0
+			var left_hand := (flags & CombatReceipts.FLAG_LEFT_HAND) != 0
+			var no_wound := (flags & CombatReceipts.FLAG_NO_WOUND) != 0
+			var finish := ("DOWN" if downed_only else "SLAIN") if lethal else ""
+			var tick_color := Color.TRANSPARENT
+			if is_elem_tick and extra is Dictionary and extra.get("ec") is Color:
+				tick_color = extra.ec
+			var victim = _body_for_slot(int(target_key)) if target_kind == CombatReceipts.TargetKind.BODY \
+				else _guard_or_corpse_named(str(target_key))
+			var incoming := target_kind == CombatReceipts.TargetKind.BODY and int(target_key) == local_slot
+			if is_instance_valid(victim) and victim is Node3D and victim.is_inside_tree():
+				if after_hp >= 0.0 and tick >= int(victim.get_meta(&"receipt_hp_tick", -1)):
+					victim.set_meta(&"receipt_hp_tick", tick)
+					victim.set("health", after_hp)
+				var number_at: Vector3 = at if at.is_finite() else ((victim as Object).call("get_aim_position") if victim.has_method("get_aim_position") else (victim as Node3D).global_position)
+				if is_elem_tick and tick_color.a > 0.0:
+					victim.set_meta(&"element_tick", tick_color)
+				DamageNumbers.spawn(victim as Node3D, number_at, amount, incoming, headshot, finish)
+				if is_elem_tick:
+					victim.remove_meta(&"element_tick")
+				if is_crit:
+					DamageNumbers.critical(victim)
+				if victim.has_method("pulse_receipt_hit"):
+					victim.call("pulse_receipt_hit")
+				else:
+					var hit_rig = victim.blood_rig() if victim.has_method("blood_rig") else victim.get("rig")
+					if is_instance_valid(hit_rig):
+						HitFeedback.pulse(victim, hit_rig)
+				if not no_wound:
+					var wound_rig = victim.blood_rig() if victim.has_method("blood_rig") else victim.get("rig")
+					var bscale := float(victim.blood_scale()) if victim.has_method("blood_scale") else 1.0
+					if is_instance_valid(wound_rig):
+						BloodFx.wound(victim, wound_rig, number_at, amount, headshot, lethal, bscale)
+				if target_kind == CombatReceipts.TargetKind.BODY and not lethal:
+					var voice = victim.get("_voice")
+					if voice != null:
+						voice.damage(amount / maxf(float(victim.max_health), 1.0))
+			elif at.is_finite():
+				DamageNumbers.spawn_world(world, at, amount, incoming, headshot, is_crit, finish, tick_color)
+			var dir: Vector3 = extra.d if extra is Dictionary and extra.get("d") is Vector3 else Vector3.UP
+			if impact_blood and at.is_finite():
+				BloodFx.impact(world, at, dir, amount, headshot)
+			var attacker = _body_for_slot(source_id)
+			if is_instance_valid(attacker) and is_instance_valid(attacker.rig):
+				if blade_landed:
+					BladeTrail.landed(attacker.rig, "left" if left_hand else "right")
+				if kill_spatter and at.is_finite():
+					BloodFx.spatter_kill(attacker, attacker.rig, at, amount)
+			if extra is Dictionary:
+				var foley := str(extra.get("s", ""))
+				if not foley.is_empty() and at.is_finite():
+					Sounds.play(foley, at)
+			if source_id >= 0 and not incoming and not is_elem_tick:
+				CombatReceipts.notify_local_hit(source_id, headshot, is_crit, lethal)
+		CombatReceipts.Kind.DEFENSE:
+			if entry.size() < 6:
+				return
+			CombatReceipts.received_defenses += 1
+			var def_kind := int(entry[1])
+			var at: Vector3 = entry[2]
+			var sfx_event := str(entry[3])
+			var defender_slot := int(entry[4])
+			if not sfx_event.is_empty() and at.is_finite():
+				Sounds.play(sfx_event, at)
+			if at.is_finite() and def_kind in [CombatReceipts.DefenseKind.BLOCK,
+					CombatReceipts.DefenseKind.PARRY, CombatReceipts.DefenseKind.WEAK_BLOCK,
+					CombatReceipts.DefenseKind.CLASH]:
+				CombatScript.spawn_impact(world, at, "parry" if def_kind in [
+					CombatReceipts.DefenseKind.PARRY, CombatReceipts.DefenseKind.CLASH] else "block")
+			if defender_slot >= 0:
+				var defender = _body_for_slot(defender_slot)
+				if is_instance_valid(defender):
+					if def_kind == CombatReceipts.DefenseKind.GUARD_BROKEN:
+						defender.combat.break_guard()
+						defender.guard_broken.emit(defender.slot)
+					elif def_kind in [CombatReceipts.DefenseKind.BLOCK, CombatReceipts.DefenseKind.PARRY] \
+							and defender.alive and not defender.downed:
+						defender.note_defense_receipt(def_kind == CombatReceipts.DefenseKind.PARRY)
+		CombatReceipts.Kind.FX:
+			if entry.size() < 4:
+				return
+			CombatReceipts.received_fx += 1
+			var fx_name := str(entry[1])
+			var at: Vector3 = entry[2]
+			var extra: Variant = entry[3]
+			match fx_name:
+				"swing":
+					if extra is Array and (extra as Array).size() >= 2:
+						var swing_slot := int(extra[1])
+						if swing_slot != local_slot and at.is_finite():
+							Sounds.play(str(extra[0]), at)
+				"pickup":
+					if at.is_finite():
+						Sounds.pickup(at)
+				"slide":
+					if int(extra) != local_slot and at.is_finite():
+						Sounds.play("body", at)
+				"kill_quip":
+					var killer = _body_for_slot(int(extra))
+					if is_instance_valid(killer):
+						killer.voice_kill_quip()
+				"kill_pop":
+					if extra is Array and (extra as Array).size() >= 2 and at.is_finite():
+						ProcFx.kill_pop(_fx_stage(), at, extra[0], float(extra[1]))
+				"flare":
+					if extra is Array and (extra as Array).size() >= 2 and at.is_finite():
+						ProcFx.flare(_fx_stage(), at, extra[0], float(extra[1]))
+				"contact":
+					if extra is Dictionary and at.is_finite():
+						if bool(extra.get("b", false)):
+							BloodFx.impact(world, at, extra.get("d", Vector3.UP), 12.0, false)
+						var sfx := str(extra.get("s", ""))
+						if not sfx.is_empty():
+							Sounds.play(sfx, at)
+		CombatReceipts.Kind.PING:
+			if entry.size() < 4:
+				return
+			var ping_slot := int(entry[1])
+			var ping_flags := int(entry[3])
+			CombatReceipts.notify_local_hit(ping_slot, false, false,
+				(ping_flags & CombatReceipts.FLAG_LETHAL) != 0)
+
+func register_predicted_arrow(shot_seq: int, arrow: ArrowScript) -> void:
+	if shot_seq <= 0 or not is_instance_valid(arrow):
+		return
+	_predicted_arrows[shot_seq] = arrow
+	arrow.tree_exiting.connect(func():
+		if _predicted_arrows.get(shot_seq) == arrow:
+			_predicted_arrows.erase(shot_seq), CONNECT_ONE_SHOT)
+
+
+func register_predicted_throw(shot_seq: int, blade: ThrownScript) -> void:
+	if shot_seq <= 0 or not is_instance_valid(blade):
+		return
+	_predicted_throws[shot_seq] = blade
+	blade.tree_exiting.connect(func():
+		if _predicted_throws.get(shot_seq) == blade:
+			_predicted_throws.erase(shot_seq), CONNECT_ONE_SHOT)
+
+
 ## Host -> everyone: a shot. Visual only - a guest's copy can
 ## draw the flight but its mask is empty, so it can never resolve a hit.
 @rpc("authority", "call_remote", "unreliable")
-func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int, bolt := false) -> void:
+func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int,
+		bolt := false, meta: Dictionary = {}) -> void:
 	if world == null or speed <= 0.0 or key >= 0:
 		return
 	var heading := direction.normalized()
@@ -948,11 +1211,49 @@ func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int, 
 	if _delivered_arrows.has(key) or _shaft_mirrors.has(key) or _delivered_embeds.has(key):
 		return
 	_remember(_delivered_arrows, key)
+	# Reconcile our own Frame-0 predicted arrow seamlessly instead of spawning a duplicate!
+	var local_peer := controller.local_peer_id if controller != null else 0
+	var shot_seq := int(meta.get("seq", 0))
+	var matched_key := 0
+	if shot_seq > 0 and int(meta.get("peer", 0)) == local_peer and _predicted_arrows.has(shot_seq):
+		matched_key = shot_seq
+	elif not _predicted_arrows.is_empty():
+		var local_actor = controller.active_actor if controller != null else null
+		var from_local := int(meta.get("peer", 0)) == local_peer or (is_instance_valid(local_actor) \
+			and origin.distance_squared_to((local_actor as Node3D).global_position) <= 16.0)
+		if from_local:
+			var best_dot := 0.85
+			for pseq in _predicted_arrows.keys():
+				var cand: ArrowScript = _predicted_arrows[pseq]
+				if not is_instance_valid(cand) or cand.is_queued_for_deletion() or cand.age > 0.65:
+					continue
+				if bool(cand.bolt) != bolt:
+					continue
+				var cdir: Vector3 = cand.velocity.normalized() if cand.velocity.length_squared() > 0.01 else heading
+				var d := cdir.dot(heading)
+				if d >= best_dot:
+					best_dot = d
+					matched_key = int(pseq)
+	if matched_key > 0 and _predicted_arrows.has(matched_key):
+		var predicted: ArrowScript = _predicted_arrows.get(matched_key)
+		_predicted_arrows.erase(matched_key)
+		if is_instance_valid(predicted) and not predicted.is_queued_for_deletion():
+			predicted.adopt_authoritative(origin, heading, speed, meta)
+			_track_shaft(key, predicted)
+			return
 	var arrow := ArrowScript.new()
 	arrow.bolt = bolt
 	arrow.authoritative_damage = false
 	arrow.hit_mask = 0
+	if meta.has("g"):
+		arrow.gravity_scale = float(meta.g)
+	if meta.has("sp"):
+		arrow.spiral = float(meta.sp)
 	world.add_child(arrow)
+	if meta.has("sc"):
+		var s := float(meta.sc)
+		if s > 0.05:
+			arrow.scale = Vector3.ONE * s
 	arrow.launch(origin, heading, speed, 0.0, [])
 	_track_shaft(key, arrow)
 
@@ -960,17 +1261,39 @@ func receive_arrow(origin: Vector3, direction: Vector3, speed: float, key: int, 
 ## No hit query layer, shooter, lodgeable item, callbacks or damage on a guest.
 @rpc("authority", "call_remote", "unreliable")
 func receive_throw(entry: Array) -> void:
-	if world == null or entry.size() not in [12,13] or str(entry[4]) not in ["sword","dagger","staff","bow"]:
+	if world == null or entry.size() not in [12, 13, 14] or str(entry[4]) not in ["sword","dagger","staff","bow"]:
 		return
 	var id := int(entry[3])
 	var key := "throw:%s" % id
 	if _delivered_arrows.has(key) or _throw_mirrors.has(id) or _ended_throws.has(id):
 		return
 	_remember(_delivered_arrows, key)
+	var tmatched := 0
+	var local_peer := controller.local_peer_id if controller != null else 0
+	if entry.size() == 14 and entry[13] is Dictionary:
+		var tmeta: Dictionary = entry[13]
+		var tseq := int(tmeta.get("seq", 0))
+		if tseq > 0 and int(tmeta.get("peer", 0)) == local_peer and _predicted_throws.has(tseq):
+			tmatched = tseq
+	if tmatched == 0 and not _predicted_throws.is_empty():
+		var local_actor = controller.active_actor if controller != null else null
+		if is_instance_valid(local_actor) and Vector3(entry[0]).distance_squared_to((local_actor as Node3D).global_position) <= 16.0:
+			for pseq in _predicted_throws.keys():
+				var cand: ThrownScript = _predicted_throws[pseq]
+				if is_instance_valid(cand) and not cand.is_queued_for_deletion() and cand.age <= 0.65:
+					tmatched = int(pseq)
+					break
+	if tmatched > 0 and _predicted_throws.has(tmatched):
+		var pblade: ThrownScript = _predicted_throws.get(tmatched)
+		_predicted_throws.erase(tmatched)
+		if is_instance_valid(pblade) and not pblade.is_queued_for_deletion():
+			pblade.adopt_authoritative(entry[0], entry[1], float(entry[2]), float(entry[7]))
+			_track_throw(id, pblade)
+			return
 	var copy := ThrownScript.new()
 	copy.weapon = str(entry[4])
 	copy.weapon_index = int(entry[5])
-	if entry.size() == 13: copy.sword_skin = str(entry[12])
+	if entry.size() >= 13 and not str(entry[12]).is_empty(): copy.sword_skin = str(entry[12])
 	copy.blade_length = float(entry[6])
 	copy.gravity_scale = float(entry[7])
 	copy.authoritative_damage = false
@@ -1101,6 +1424,13 @@ func _on_special_launch(shaft: ArrowScript) -> void:
 		"tick": controller.sim_tick()}
 	event["hostile"] = shaft.hostile_visuals
 	if shaft.bolt: event["bolt"] = true
+	if is_instance_valid(shaft.shooter) and shaft.shooter is Body:
+		var shooter_pid := controller.player_of(shaft.shooter)
+		if shooter_pid > 0:
+			event["player_id"] = shooter_pid
+	var shaft_seq: int = int(shaft.shot_seq) if "shot_seq" in shaft else int(shaft.get_meta(&"shot_seq", 0))
+	if shaft_seq > 0:
+		event["shot_seq"] = shaft_seq
 	if shaft.has_meta(&"practice_epoch"):
 		event["practice_epoch"] = shaft.get_meta(&"practice_epoch")
 	send_roguelite_event(event)
@@ -1124,7 +1454,7 @@ func _shaft_embedded(body: Node3D, bone: StringName, local_tip: Transform3D,
 	_homing_shafts.erase(key)
 	var event := {"t": "shaft_fx", "beat": "end", "seq": key, "tick": controller.sim_tick(),
 		"player_id": player_id, "bone": bone, "local_tip": local_tip, "left": ArrowScript.STUCK_LIFETIME - shaft.age,
-		"id": shaft.ability_id, "index": shaft.ability_index}
+		"id": shaft.ability_id, "index": shaft.ability_index, "dmg": shaft.damage}
 	event["hostile"] = shaft.hostile_visuals
 	if shaft.bolt: event["bolt"] = true
 	if shaft.has_meta(&"practice_epoch"):
@@ -1181,6 +1511,26 @@ func _apply_shaft(event: Dictionary) -> void:
 			var parent: Node3D = world.effect_root(event) if event.has("practice_epoch") else world
 			if not is_instance_valid(parent):
 				return
+			var special_seq := int(event.get("shot_seq", 0))
+			var retire_key := 0
+			if special_seq > 0 and _predicted_arrows.has(special_seq):
+				retire_key = special_seq
+			elif not _predicted_arrows.is_empty() and not bool(event.get("hostile", false)):
+				var local_pid := controller.player_for_peer(controller.local_peer_id) if controller != null else -1
+				if local_pid > 0 and int(event.get("player_id", -2)) == local_pid:
+					for pseq in _predicted_arrows.keys():
+						var cand: ArrowScript = _predicted_arrows[pseq]
+						if is_instance_valid(cand) and not cand.is_queued_for_deletion() and cand.age <= 1.2 \
+								and bool(cand.bolt) == bool(event.get("bolt", false)):
+							retire_key = int(pseq)
+							break
+			if retire_key > 0 and _predicted_arrows.has(retire_key):
+				var pred: ArrowScript = _predicted_arrows.get(retire_key)
+				_predicted_arrows.erase(retire_key)
+				if is_instance_valid(pred):
+					pred.hide()
+					pred.set_physics_process(false)
+					pred.queue_free()
 			if _pending_ends.has(key):
 				var view := controller.view_tick() if controller != null else 0
 				if view <= 0 or int(_pending_ends[key]) <= view:
@@ -1252,7 +1602,7 @@ func _seat_shaft(key: int, arrow: ArrowScript, event: Dictionary) -> bool:
 		arrow.hit_mask = 0
 		arrow.authoritative_damage = false
 		parent.add_child(arrow)
-	if not arrow.seat_mirrored(body, event.bone, event.local_tip, left):
+	if not arrow.seat_mirrored(body, event.bone, event.local_tip, left, float(event.get("dmg", 0.0))):
 		arrow.hide()
 		arrow.queue_free()
 		return false
@@ -1285,7 +1635,7 @@ func receive_shaft_course(key: int, tick: int, at: Vector3, v: Vector3) -> void:
 func _apply_course(key: int, tick: int, at: Vector3, v: Vector3) -> void:
 	var arrow: ArrowScript = _shaft_mirrors.get(key)
 	if not is_instance_valid(arrow) or not arrow.flying or arrow.is_queued_for_deletion() \
-			or tick < int(arrow.get_meta("course_tick")):
+			or tick < int(arrow.get_meta("course_tick", -1)):
 		return
 	arrow.set_meta("course_tick", tick)
 	arrow.global_position = at
@@ -1343,6 +1693,15 @@ func _apply_roguelite_event(event: Dictionary) -> void:
 			# Parking their contact behind a sign would let them fly past the wearer.
 			if event.t == "shaft_fx" and int(event.seq) < 0:
 				_apply_shaft(event)
+				return
+			# Never park the local guest's OWN signs/ability shafts 120–250 ms
+			# behind `view_tick`: the local predicted body is in present time!
+			var local_pid := controller.player_for_peer(controller.local_peer_id) if controller != null else -1
+			if local_pid > 0 and int(event.get("player_id", -1)) == local_pid \
+					and not bool(event.get("hostile", false)):
+				if event.t == "shaft_fx" and event.beat == "end":
+					_pending_ends[int(event.seq)] = int(event.tick)
+				_draw_sign(event)
 				return
 			# One reliable batch can contain both launch and terminal. Remember
 			# the terminal before playout so a late batch can't resurrect a shaft.
@@ -1605,6 +1964,7 @@ func _tick_session(tick: int) -> void:
 		Perf.end()
 	Perf.begin("net.world")
 	_tick_world(tick)
+	_flush_combat_receipts(tick)
 	Perf.end()
 
 # --- internals: the shared warband -------------------------------------------
@@ -1698,8 +2058,8 @@ func _tick_world(tick: int) -> void:
 		_send_mobs(tick)
 	if tick % LOOT_SEND_TICKS == 0:
 		_send_loot()
-	if tick % MISSILE_SEND_TICKS == 0:
-		_send_missiles()
+	# Flush newly launched missiles immediately on every physics tick (zero 50ms poll lag).
+	_send_missiles()
 
 func _send_mobs(tick: int) -> void:
 	var peers := _guest_ids()
@@ -1954,15 +2314,25 @@ func _send_missiles() -> void:
 		if key > 0:
 			_stream(func(): receive_throw.rpc(entry), 0, true)
 		else:
-			var bolt: bool = entry.size() == 5
-			_stream(func(): receive_arrow.rpc(origin, heading, speed, key, bolt), 0, true)
+			var bolt: bool = entry.size() >= 5 and bool(entry[4])
+			var meta: Dictionary = entry[5] if entry.size() >= 6 and entry[5] is Dictionary else {}
+			if meta.is_empty():
+				_stream(func(): receive_arrow.rpc(origin, heading, speed, key, bolt), 0, true)
+			else:
+				_stream(func(): receive_arrow.rpc(origin, heading, speed, key, bolt, meta), 0, true)
 	if not _homing_shafts.is_empty() and Engine.get_physics_frames() % (2 * MISSILE_SEND_TICKS) == 0:
 		var tick := controller.sim_tick()
+		var stale_keys: Array = []
 		for key: int in _homing_shafts:
 			var shaft: ArrowScript = _homing_shafts[key]
+			if not is_instance_valid(shaft) or not shaft.flying:
+				stale_keys.append(key)
+				continue
 			var at := shaft.global_position
 			var v := shaft.velocity
 			_stream(func(): receive_shaft_course.rpc(key, tick, at, v), 0, true)
+		for key in stale_keys:
+			_homing_shafts.erase(key)
 
 func _world_guards() -> Array:
 	if world == null:
@@ -2067,8 +2437,13 @@ func _on_world_node_added(node: Node) -> void:
 		if not node.ability_id.is_empty() or node.has_meta(&"practice_epoch"):
 			node.special_launched.connect(_on_special_launch.bind(node), CONNECT_ONE_SHOT)
 		else:
-			# Observe at birth: a close-range hit can precede the first 20 Hz scan.
-			node.body_embedded.connect(_shaft_embedded.bind(node, -node.get_instance_id()), CONNECT_ONE_SHOT)
+			# Observe at birth: a close-range hit can precede the first scan,
+			# and ordinary hits on walls/mobs/shields/pierces/bounces must end
+			# or redirect the guest mirror instead of flying through walls for 8s.
+			var ordinary_key := -node.get_instance_id()
+			node.body_embedded.connect(_shaft_embedded.bind(node, ordinary_key), CONNECT_ONE_SHOT)
+			node.impacted.connect(_shaft_impact.bind(node, ordinary_key))
+			node.tree_exiting.connect(_shaft_exit.bind(node, ordinary_key), CONNECT_ONE_SHOT)
 	if _role != "client":
 		return
 	# `node_added` fires before `_ready`, so the group may not be joined yet; the
@@ -2118,6 +2493,7 @@ func _detach_world() -> void:
 		remove_from_group(Sounds.FIELD_SOUND_SENDERS)
 	world = null
 	_reset_world_trackers()
+	_sync_receipt_mode()
 
 func _reset_world_trackers() -> void:
 	armory_wire = ArmoryWire.new()
@@ -2142,6 +2518,14 @@ func _reset_world_trackers() -> void:
 	_shaft_contacts.clear()
 	_pending_signs.clear()
 	_pending_ends.clear()
+	for arrow in _predicted_arrows.values():
+		if is_instance_valid(arrow):
+			arrow.queue_free()
+	_predicted_arrows.clear()
+	for blade in _predicted_throws.values():
+		if is_instance_valid(blade):
+			blade.queue_free()
+	_predicted_throws.clear()
 	_mob_live.clear()
 	_mob_sent_by_peer.clear()
 	_mob_sent.clear()
@@ -2204,6 +2588,7 @@ func _teardown() -> void:
 	_mirror_gold = -1
 	_mirror_tick = -10 ** 9
 	_beat_tick = -1
+	_sync_receipt_mode()
 
 func _configure_peer_timeout(peer_id: int) -> void:
 	if _peer == null or peer_id <= 0:
@@ -2251,6 +2636,7 @@ func _on_peer_connected(peer_id: int) -> void:
 	if _role == "host" and controller != null:
 		controller.clear_lag_history()
 		controller.lag_tracking = true
+	_sync_receipt_mode()
 	peer_joined.emit(peer_id)
 
 func _on_peer_disconnected(peer_id: int) -> void:
@@ -2270,6 +2656,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	_dead_sent.erase(peer_id)
 	if _role == "host":
 		_broadcast_ownership()
+	_sync_receipt_mode()
 	peer_left.emit(peer_id)
 
 func _on_connection_failed() -> void:

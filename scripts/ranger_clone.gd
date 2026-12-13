@@ -26,6 +26,7 @@ const NetReplication = preload("res://scripts/net_replication.gd")
 const Arrow = preload("res://scripts/arrow.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const HitFeedback = preload("res://scripts/vfx/hit_feedback.gd")
 const CorpseHold = preload("res://scripts/corpse_hold.gd")
@@ -1601,6 +1602,11 @@ func _on_bow_released(origin: Vector3, direction: Vector3, speed: float, charge:
 	if is_instance_valid(rig.active_shield):
 		excluded.append(rig.active_shield.get_rid())
 	arrow.launch(origin,direction.normalized(),speed,damage,excluded)
+	var holder := get_parent()
+	while holder != null and not holder.has_method("_keep_projectile"):
+		holder = holder.get_parent()
+	if holder != null:
+		holder.call("_keep_projectile", arrow)
 	arrow_fired.emit(origin,direction,speed,damage)
 
 
@@ -1621,6 +1627,8 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, _react: 
 	HitFeedback.paid(self, before, health, rig)
 	DamageNumbers.spawn(self, get_aim_position(), applied, false, headshot, "SLAIN" if health <= 0.0 else "")
 	BloodFx.wound(self,blood_rig(),get_aim_position(),applied,headshot,health <= 0.0,blood_scale())
+	CombatReceipts.record_damage(self, get_aim_position(), applied, source_id, headshot,
+		health <= 0.0, false, health)
 	if health <= 0.0:
 		_die(true)
 
@@ -1735,7 +1743,9 @@ func apply_snapshot(snapshot_state: Dictionary, tick: int = -1) -> void:
 	velocity = next_velocity
 	_net_grounded = bool(snapshot_state.get("g",true))
 	max_health = float(snapshot_state.get("max_health",max_health))
-	health = float(snapshot_state.get("health",snapshot_state.get("h",health)))
+	var next_health := float(snapshot_state.get("health",snapshot_state.get("h",health)))
+	if not living or tick < 0 or tick >= int(get_meta(&"receipt_hp_tick", -1)):
+		health = next_health
 	alive = living
 	var was_planting := state == "RITE"
 	state = str(snapshot_state.get("state",snapshot_state.get("s",state)))
@@ -1759,8 +1769,10 @@ func apply_snapshot(snapshot_state: Dictionary, tick: int = -1) -> void:
 		if not rig.is_ability():
 			AbilitySignatures.observe_pose(_fx_parent(), rig, tick)
 	HitFeedback.observe(self, int(snapshot_state.get("hit", _hit_serial)), not had_pose, rig)
-	if had_pose and previous_health - health > 0.01:
-		BloodFx.wound(self,blood_rig(),get_aim_position(),previous_health - health,
+	if had_pose and not CombatReceipts.client_receipt_driven and previous_health - health > 0.01:
+		var applied := previous_health - health
+		DamageNumbers.spawn(self, get_aim_position(), applied, false, false, "SLAIN" if health <= 0.0 else "")
+		BloodFx.wound(self,blood_rig(),get_aim_position(),applied,
 			false,health <= 0.0,blood_scale())
 	if not alive and not _death_handled:
 		_die(false)

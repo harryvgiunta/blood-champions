@@ -244,7 +244,7 @@ func _solve_line(delta: float = 0.0) -> void:
 			direction = -rig.global_basis.z if is_instance_valid(rig) \
 				else Vector3.FORWARD
 		direction = direction.normalized()
-		if _mirror and _ink.visible and delta > 0.0:
+		if _mirror and _ink.visible and delta > 0.0 and not (is_instance_valid(caster) and caster.get("live_aim_predicted") == true):
 			direction = beam_direction.slerp(direction, 1.0 - exp(-24.0 * delta)).normalized()
 		# A staff head can already be on the far side of thin cover. Test the
 		# socket's approach first; only the last exposed sliver reaches the wall.

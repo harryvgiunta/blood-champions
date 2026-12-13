@@ -2,6 +2,7 @@ extends Label3D
 ## A world-anchored hit receipt. The victim books the paid amount; an attacker
 ## that already knows it crit can accent that exact receipt, never a second hit.
 
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const FIGURES := preload("res://assets/ui/fonts/PirataOne-Regular.ttf")
 const LETTERS := preload("res://assets/ui/fonts/IMFellEnglish-Regular.ttf")
 const BONE := Color("ffeccd")
@@ -40,12 +41,49 @@ static func begin_hit(victim: Node) -> void:
 static func critical(victim) -> void:
 	if not is_instance_valid(victim) or not victim is Node:
 		return
+	CombatReceipts.mark_critical(victim)
 	var id: int = victim.get_instance_id()
 	var figure = _receipts.get(id)
 	_receipts.erase(id)
 	if is_instance_valid(figure) and figure._tick == Engine.get_physics_frames():
 		figure._critical = true
 		figure._style()
+
+
+## Spawn a receipt directly under `parent` (used when a guest receives a hit for
+## a target whose node already left the tree or has not streamed in yet).
+static func spawn_world(parent: Node3D, at: Vector3, amount: float, incoming := false,
+		headshot := false, is_crit := false, finish := "", tick_color := Color.TRANSPARENT) -> void:
+	if not is_instance_valid(parent) or not parent.is_inside_tree() or amount <= 0.0 or _active.size() >= BUDGET:
+		return
+	var camera := parent.get_viewport().get_camera_3d()
+	if camera != null and camera.is_position_behind(at):
+		return
+	var label = new()
+	label.name = "DamageNumber"
+	label._victim_id = 0
+	label._tick = Engine.get_physics_frames()
+	label._incoming = incoming
+	label._head = headshot
+	label._critical = is_crit
+	label._finish = finish
+	label.text = ("−%d" if incoming else "%d") % ceili(amount)
+	label.font = FIGURES
+	label.font_size = 72
+	label.pixel_size = 0.0063
+	label.outline_size = 8
+	label.outline_modulate = INK
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.top_level = true
+	parent.add_child(label)
+	label._style()
+	if finish.is_empty() and tick_color.a > 0.0:
+		label.modulate = tick_color
+		label.text = String.num(amount, 1) if amount >= 0.05 else "<0.1"
+		label.font_size = 55
+	label._place(at, camera)
+	label._pose()
+	_active.append(label)
 
 
 static func spawn(victim: Node3D, at: Vector3, amount: float, incoming := false,

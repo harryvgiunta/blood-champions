@@ -72,7 +72,8 @@ func _present_maneuver() -> void:
 	add_child(_maneuver_fx)
 	_maneuver_fx.position.y = 0.25 if next in ["STEP", "SLIDE"] else 0.65
 	var colour := Palette.colour("cinder_lance")
-	Fx.cast(_maneuver_fx, _maneuver_fx.global_position, _maneuver_line, colour)
+	var line := _maneuver_line if _maneuver_line.length_squared() > 0.001 else -global_basis.z
+	Fx.cast(_maneuver_fx, _maneuver_fx.global_position, line, colour)
 	var core := Stock.node(_maneuver_fx, "muzzle_burst" if next == "DIVE" else "warped_torus", Stock.material(colour), "ManeuverCore")
 	core.scale = Vector3.ONE * (0.25 if next == "STEP" else 0.38)
 	(core.material_override as ShaderMaterial).set_shader_parameter(&"spin", 5.0)
@@ -172,6 +173,7 @@ func snapshot() -> Dictionary:
 func apply_snapshot(packet: Dictionary, tick: int = -1) -> void:
 	if _obsolete_sample(tick):
 		return
+	var admission := not _received_pose or stale
 	var previous := health
 	if weapon == "bow" and packet.s != "CAST":
 		var action: Vector4 = packet.get("x", Vector4.ZERO)
@@ -179,7 +181,7 @@ func apply_snapshot(packet: Dictionary, tick: int = -1) -> void:
 		_visual.bow_pitch = float(packed >> 1) / 1024.0
 		_visual.loosed = (packed & 1) != 0
 	super(packet, tick)
-	if alive and health < previous and state != "STAGGER":
+	if not admission and alive and health < previous and state != "STAGGER":
 		_visual.wound()
 
 

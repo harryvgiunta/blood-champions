@@ -22,6 +22,7 @@ signal presented(at: Vector3, motion: Vector3, age: float, finished: bool)
 signal contacted(at: Vector3, normal: Vector3, terrain: bool, sequence: int)
 const Hitbox = preload("res://scripts/hitbox.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 
 const GRAVITY := Vector3(0.0, -5.0, 0.0)
 const WORLD := 1
@@ -352,6 +353,7 @@ func _apply(collider: Object, at: Vector3) -> void:
 		applied *= Elements.exposure(unit, Elements.FIRE if kind == "bomb" else Elements.PHYSICAL)
 		unit.take_damage(applied, source_id, false)
 		BloodFx.impact(self, at, velocity.normalized(), applied, false)
+		CombatReceipts.enrich_contact(unit, at, velocity.normalized(), "", "right", false, false, true, source_id)
 		var died: bool = unit.get("alive") == false
 		if hit_callback.is_valid():
 			hit_callback.call(unit, died, applied)

@@ -121,37 +121,60 @@ static func pickup(at: Variant = null) -> void:
 	play("pickup", at)
 
 
+static func swing_event(source: Variant, hand: String = "right", variant: String = "") -> String:
+	var kind := kind_of(source, hand)
+	if bool(kind.get("dagger")):
+		return "stab_dagger" if variant == "stab" else "swing_dagger"
+	if kind.get("staff", false):
+		return "staff_air"
+	if bool(kind.get("blunt")) and not bool(kind.get("two_handed")):
+		return "swing_haft"
+	return "swing_2h" if bool(kind.get("two_handed")) else "swing_1h"
+
+
+static func landed_event(source: Variant, hand: String = "right") -> String:
+	var kind := kind_of(source, hand)
+	if bool(kind.get("dagger")):
+		return "hit_dagger"
+	if kind.get("staff", false):
+		return "staff_knock"
+	if bool(kind.get("blunt")):
+		return "hit_blunt"
+	return "hit_blade"
+
+
+static func defense_event(parried: bool = false, defender: Variant = null) -> String:
+	var guard: Variant = _guard_of(defender)
+	if parried:
+		var p_kind := kind_of(guard)
+		if bool(p_kind.get("dagger")):
+			return "block_dagger"
+		if bool(p_kind.get("blunt")):
+			return "block_wood"
+		return "parry"
+	if _property(guard, "shield_equipped") == true:
+		if int(_property(guard, "shield_variant")) == WOODEN_SHIELD:
+			return "block_wood"
+		return "block"
+	var kind := kind_of(guard)
+	if bool(kind.get("dagger")):
+		return "block_dagger"
+	if bool(kind.get("blunt")):
+		return "block_wood"
+	return "block"
+
+
 ## Use the committed attack's hand and variant: enemy rigs can swing a pair,
 ## and a dagger stab is shorter than a diagonal cut with the same knife.
 static func swing(source: Variant, at: Variant = null, hand: String = "right",
 		variant: String = "") -> void:
-	var kind := kind_of(source, hand)
-	if bool(kind.get("dagger")):
-		# A stab is a push, not an arc: it gets the quietest take there is, so
-		# the slit of the impact is what the blow is heard as.
-		play("stab_dagger" if variant == "stab" else "swing_dagger", at)
-		return
-	if kind.get("staff", false):
-		play("staff_air", at)
-		return
-	if bool(kind.get("blunt")) and not bool(kind.get("two_handed")):
-		play("swing_haft", at)
-		return
-	play("swing_2h" if bool(kind.get("two_handed")) else "swing_1h", at)
+	play(swing_event(source, hand, variant), at)
 
 
 ## A blow got through: the blade opens a body, the club crushes one, and a
 ## dagger's cut is the same recording held small.
 static func landed(source: Variant, at: Variant = null, hand: String = "right") -> void:
-	var kind := kind_of(source, hand)
-	if bool(kind.get("dagger")):
-		play("hit_dagger", at)
-	elif kind.get("staff", false):
-		play("staff_knock", at)
-	elif bool(kind.get("blunt")):
-		play("hit_blunt", at)
-	else:
-		play("hit_blade", at)
+	play(landed_event(source, hand), at)
 
 
 ## Steel met steel - or wood, or a knife. A parry rings; a held block answers
@@ -159,33 +182,7 @@ static func landed(source: Variant, at: Variant = null, hand: String = "right") 
 ## thuds, a dagger whispers, and only an edged guard rings.
 static func defense(at: Variant = null, parried: bool = false,
 		defender: Variant = null) -> void:
-	var guard: Variant = _guard_of(defender)
-	if parried:
-		# A stick or a club can turn a blade too, and it knocks rather than rings;
-		# a dagger never parries, but if a weak guard is reported as one it must
-		# still be the knife's whisper and not steel.
-		var p_kind := kind_of(guard)
-		if bool(p_kind.get("dagger")):
-			play("block_dagger", at)
-		elif bool(p_kind.get("blunt")):
-			play("block_wood", at)
-		else:
-			play("parry", at)
-		return
-	if _property(guard, "shield_equipped") == true:
-		if int(_property(guard, "shield_variant")) == WOODEN_SHIELD:
-			play("block_wood", at)
-			return
-		play("block", at)
-		return
-	var kind := kind_of(guard)
-	if bool(kind.get("dagger")):
-		play("block_dagger", at)
-		return
-	if bool(kind.get("blunt")):
-		play("block_wood", at)
-		return
-	play("block", at)
+	play(defense_event(parried, defender), at)
 
 
 ## The body (or its replica) owns the transition. No sound from polling its
@@ -264,7 +261,7 @@ static func field_sound(event: String, at: Vector3, share: bool = false) -> void
 	match event:
 		"arrow_land", "tap_stone", "block_wood", "block": budget = _shaft_hits
 		"cinder_land": budget = _spell_hits
-		"cinder_loose", "ray": budget = _demon_casts
+		"cinder_loose", "ray", "grimoire_cast": budget = _demon_casts
 		_: return # No arbitrary event names, UI, or second sound for staff/relic FX.
 	if share:
 		var tree := Engine.get_main_loop() as SceneTree

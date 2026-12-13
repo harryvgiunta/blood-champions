@@ -57,6 +57,22 @@ static func summary(element: String) -> String:
 static func motion(target: Node) -> float:
 	return float(target.get_meta(MOTION, 1.0))
 
+## Visual motion factor for replicas (which carry MARKS without owning an AI MOTION clock).
+static func visual_motion(target: Node) -> float:
+	if not is_instance_valid(target):
+		return 1.0
+	if target.has_meta(MOTION):
+		return float(target.get_meta(MOTION))
+	var marks := int(target.get_meta(MARKS, 0))
+	if marks == 0:
+		return 1.0
+	if marks & FROZEN:
+		return 0.0
+	var speed := 1.0
+	if count(marks, NATURE): speed *= 1.0 - POISON_SLOW
+	if count(marks, ICE): speed *= 1.0 - COLD_SLOW
+	return speed
+
 static func count(marks: int, element: String) -> int:
 	return (marks >> int(SHIFTS[element])) & 15
 

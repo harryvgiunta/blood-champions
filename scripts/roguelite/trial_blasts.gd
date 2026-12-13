@@ -55,9 +55,11 @@ static func warning(stage: Node3D, at: Vector3, rain: bool) -> Dictionary:
 		"left": RAIN_FUSE if rain else DEATH_FUSE}
 
 
-func show(stage: Node3D, event: Dictionary) -> void:
-	var left := float(event.get("left", 0.0))
-	if left <= 0.0: return
+func show(stage: Node3D, event: Dictionary, lag_seconds: float = 0.0) -> void:
+	var raw_left := float(event.get("left", 0.0))
+	if raw_left <= 0.0: return
+	var fuse := RAIN_FUSE if bool(event.rain) else DEATH_FUSE
+	var left := maxf(0.05, raw_left - maxf(0.0, lag_seconds))
 	var tell := Tell.new()
 	tell.rain = event.rain
 	tell.left = left
@@ -91,8 +93,8 @@ func show(stage: Node3D, event: Dictionary) -> void:
 		Fx.line(tell.core, head + Vector3.UP * 3.6, head, Palette.colour("cinder_lance"), 0.32, 0.0, true)
 		Fx.particles(tell.core, "sharp_splinter", tell.colour, {"amount": 16, "life": 0.38,
 			"size": 0.16, "speed": 1.1, "spread": 35.0, "gravity": Vector3.UP, "one_shot": false})
-		if left == RAIN_FUSE: Sounds.rite("fireball", "cast", tell.global_position)
-	elif left == DEATH_FUSE:
+		if raw_left >= fuse - 0.001: Sounds.rite("fireball", "cast", tell.global_position)
+	elif raw_left >= fuse - 0.001:
 		Sounds.brood("prime", tell.global_position)
 
 

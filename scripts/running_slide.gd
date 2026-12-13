@@ -1,6 +1,7 @@
 extends Node
 ## A grounded sprint-crouch burst. The owning controller still resolves all collisions.
 const SlideSfx = preload("res://scripts/audio/sfx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const DURATION := 0.75
 const START_SPEED := 10.5
 const END_SPEED := 2.2
@@ -191,3 +192,4 @@ func _pay_contact(space: PhysicsDirectSpaceState3D, hit: Dictionary, body: Chara
 	target.call("take_damage", contact_damage, source)
 	if not is_instance_valid(target) or float(target.get("health")) < hp:
 		SlideSfx.play("body", _wall.from)
+		CombatReceipts.record_fx("slide", _wall.from, source)

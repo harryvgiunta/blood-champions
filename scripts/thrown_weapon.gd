@@ -12,6 +12,7 @@ const Sword = preload("res://scripts/sword.gd")
 const Dagger = preload("res://scripts/dagger.gd")
 const Shield = preload("res://scripts/shield.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
@@ -46,6 +47,9 @@ var source_id := -1
 var shooter: Node3D
 var hit_mask := 1 | 2
 var authoritative_damage := true
+var predicted_cosmetic := false
+var shot_seq := 0
+var shooter_peer := 0
 ## The arena's reading of this throw: whether it rolled a crit, how heavy the arc
 ## is, and the proc coefficient the on-hit chain reads. A campaign throw leaves
 ## all three at the defaults and flies exactly as it always did.
@@ -259,6 +263,20 @@ func _fly(delta: float) -> void:
 	if hit_mask == 0:
 		_expire_flight()
 		return
+	if predicted_cosmetic and not authoritative_damage:
+		_query.from = from
+		_query.to = next
+		_query.collision_mask = hit_mask
+		var p_hit := get_world_3d().direct_space_state.intersect_ray(_query)
+		if p_hit.is_empty():
+			_expire_flight()
+		else:
+			global_position = p_hit.position
+			flying = false
+			var p_col: Object = p_hit.collider
+			if p_col != null and (p_col.has_method("take_damage") or p_col.has_method("receive_relic_hit")):
+				visible = false
+		return
 	var space := get_world_3d().direct_space_state
 	_query.from = from
 	_query.to = next
@@ -294,12 +312,14 @@ func _fly(delta: float) -> void:
 		if collider.has_method("receive_training_hit"):
 			if authoritative_damage:
 				collider.call("receive_training_hit", velocity, _filtered(hit.position))
+				CombatReceipts.record_target_ping(source_id, hit.position)
 			reparent(collider.training_anchor(int(hit.shape)), true)
 			impacted.emit(false, hit.position)
 			return
 		if collider.has_method("receive_relic_hit"):
 			if authoritative_damage:
 				collider.call("receive_relic_hit", _filtered(hit.position), source_id)
+				CombatReceipts.record_target_ping(source_id, hit.position, collider.get("alive") == false)
 			visible = false
 			impacted.emit(false, hit.position)
 			return
@@ -513,6 +533,7 @@ func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 	if paid <= 0.0:
 		return false
 	BloodFx.impact(self, at, velocity, paid, headshot)
+	CombatReceipts.enrich_contact(target, at, velocity, "", "right", false, false, true, source_id)
 	if on_hit.is_valid():
 		on_hit.call(target, at, paid, crit, proc_coeff)
 	return true
@@ -525,7 +546,27 @@ func _filtered(at: Vector3) -> float:
 	return maxf(0.0, damage * maxf(0.0, float(damage_filter.call(at))))
 
 
+## Reconcile a guest's Frame-0 predicted throw with the host's authoritative launch.
+func adopt_authoritative(origin: Vector3, heading: Vector3, speed: float, g_scale: float) -> void:
+	predicted_cosmetic = false
+	authoritative_damage = false
+	hit_mask = 0
+	gravity_scale = g_scale
+	if not flying:
+		return
+	var dir := heading.normalized()
+	if dir.length_squared() < 0.5:
+		return
+	var auth_vel := dir * speed
+	var grav := GRAVITY * maxf(gravity_scale, 0.0)
+	var t := clampf(age, 0.0, 0.35)
+	global_position = origin + auth_vel * t + grav * (0.5 * t * t)
+	velocity = auth_vel + grav * t
+	_pose_flight()
+
+
 ## A body the thrower's frame put under this swept blade, resolved now.
+## Preserves real headshots (shifted to live skull), shields, cleave gore & lodging.
 func _lag_historical_hit(from: Vector3, to: Vector3) -> bool:
 	var frame: Dictionary = lag_comp.frame_for(lag_comp.latest_tick() - lag_ticks)
 	if frame.is_empty():
@@ -537,19 +578,42 @@ func _lag_historical_hit(from: Vector3, to: Vector3) -> bool:
 		if not _hostile(candidate) or excluded.has(frame.rids[row]) \
 				or not lag_comp.segment_hits_row(frame, row, from, to, HIT_RADIUS):
 			continue
-		var point: Vector3 = frame.pos[row] + frame.offset[row]
-		if not point.is_finite() or not _clear(get_world_3d().direct_space_state, from, point):
+		var feet: Vector3 = frame.pos[row]
+		var centre: Vector3 = feet + frame.offset[row]
+		if not centre.is_finite():
 			continue
-		global_position = point
+		var half := float(frame.axis[row])
+		var hit_point := centre
+		if from != to:
+			if half > 0.0001:
+				var axis_vec := Vector3.UP * half
+				hit_point = Geometry3D.get_closest_points_between_segments(from, to,
+					centre - axis_vec, centre + axis_vec)[0]
+			else:
+				hit_point = Geometry3D.get_closest_point_to_segment(centre, from, to)
+		if not _clear(get_world_3d().direct_space_state, from, hit_point):
+			continue
+		global_position = hit_point
 		flying = false
-		visible = false
+		if authoritative_damage and Shield.intercept(candidate, velocity, source_id, shooter, hit_point) != null:
+			hide()
+			impacted.emit(false, hit_point)
+			return true
 		if is_instance_valid(shooter) and candidate.has_method("note_attacker"):
 			candidate.note_attacker(shooter)
 		if candidate.has_method("note_impact"):
 			candidate.note_impact(ImpactRules.projectile_force(velocity) * impact_scale)
+		if gore_mult >= 1.5 and candidate.has_method("note_cleave"):
+			candidate.note_cleave(velocity, "horizontal")
 		var id: int = candidate.get_instance_id()
-		if _apply_body_hit(candidate, point, Hitbox.is_headshot(candidate, point)):
-			_splash(point, id)
-		impacted.emit(true, point)
+		var shifted_hit: Vector3 = hit_point + ((candidate as Node3D).global_position - feet)
+		if _apply_body_hit(candidate, hit_point, Hitbox.is_headshot(candidate, shifted_hit)):
+			_splash(hit_point, id)
+		if not piece_id.is_empty() and is_instance_valid(candidate) and candidate.has_method("lodge_weapon") \
+				and bool(candidate.lodge_weapon(self, piece_id)):
+			impacted.emit(true, hit_point)
+			return true
+		visible = false
+		impacted.emit(true, hit_point)
 		return true
 	return false

@@ -58,6 +58,7 @@ const SeveredHead = preload("res://scripts/severed_head.gd")
 const HostileStatus = preload("res://scripts/warband/hostile_status.gd")
 const EmberEdge = preload("res://scripts/ember_edge.gd")
 const Elements = preload("res://scripts/elements.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 var practice_elements: Elements
 const MAX_HEALTH := 100.0
 const WALK_SPEED := 5.5
@@ -105,7 +106,20 @@ var _one_health_grace_left := 0.0
 var _one_health_grace_cooldown_left := 0.0
 var _hit_serial := 0
 var _defense_receipt := 0
+var _receipt_defense_time := -1.0
 var _hit_feedback: Node
+## Host-side freshest aim & release correlation for remote peers.
+var latest_aim_point := Vector3.INF
+var latest_aim_origin := Vector3.INF
+var pending_shot_seq := 0
+var pending_release_aim := Vector3.INF
+var pending_release_origin := Vector3.INF
+var pending_release_until := 0.0
+## Guest-side shot_seq attached to the next locally predicted projectile.
+var pending_predicted_shot_seq := 0
+var _local_action_until := 0.0
+## True once a real local guest camera drives live 60 Hz aim prediction on this body.
+var live_aim_predicted := false
 var weapon_blood := 0.0
 var alive := true
 ## The arena run this body is fighting, when one is on (`RoguelitePlayer`). Null
@@ -308,14 +322,12 @@ const RIG_DRAW_STEP := 0.35
 ## The most the model may trail its body, in metres. Beyond this the offset is
 ## stale (a death, a revive, a scene hand-off) and is dropped instead of glided.
 const RIG_DRAW_LIMIT := 2.5
-## Movement frames each packet repeats behind its own. A frame the transport
-## drops would otherwise cost its travel forever: the authority keeps walking
-## short of the peer that sent it.
-const INPUT_REDUNDANCY := 3
-## Absorb a poll burst, but never spend more than one input on a host physics
-## tick. Beyond a full engine catch-up window favour recent steering over a
-## growing queue of stale commands.
-const INPUT_QUEUE_LIMIT := 8
+## Movement frames each packet repeats behind its own. Six frames recover
+## 100 ms burst drops over real internet links while staying well under MTU.
+const INPUT_REDUNDANCY := 6
+## Absorb real-world internet jitter bursts without dropping frames; the host
+## drains excess backlog smoothly when depth reaches 6+.
+const INPUT_QUEUE_LIMIT := 12
 var _floor_query := PhysicsRayQueryParameters3D.new()
 ## Prints a bloody trail when this body walks out of a death pool.
 var _bloody_feet := BloodyFeet.new()
@@ -825,7 +837,7 @@ func _arm_takeoff(roll_requested: bool, motion: Vector2, facing: Vector3) -> voi
 		jump_requested = true
 
 func set_block(pressed: bool, forward: Vector3) -> void:
-	if not authoritative or not alive or downed:
+	if (not authoritative and not predicting) or not alive or downed:
 		return
 	if pressed:
 		# No wind, no guard: an empty pool cannot hold a blade up, so the player
@@ -904,6 +916,8 @@ func _on_shield_block() -> void:
 			_counter_guard = guard
 		else:
 			guard_broken.emit(slot)
+			CombatReceipts.record_defense(global_position + Vector3.UP * 1.2,
+				CombatReceipts.DefenseKind.GUARD_BROKEN, "", slot)
 
 func _finish_counter_guard(_id: String) -> void:
 	if _counter_guard.is_zero_approx(): return
@@ -917,6 +931,11 @@ func _confirm_defense(parried: bool) -> void:
 	# The upper bits count confirmations. The low bit identifies the latest
 	# one, even if a block and a parry both landed between two snapshots.
 	_defense_receipt = ((_defense_receipt & ~1) + 2) | int(parried)
+	defense_confirmed.emit(parried)
+
+
+func note_defense_receipt(parried: bool) -> void:
+	_receipt_defense_time = Time.get_ticks_msec() * 0.001
 	defense_confirmed.emit(parried)
 
 func _pay_guard(push: Vector3) -> void:
@@ -1358,6 +1377,7 @@ func pay_cost(fraction: float) -> float:
 		return 0.0
 	health = maxf(0.0, health - paid)
 	DamageNumbers.spawn(self, get_aim_position(), paid, is_local)
+	CombatReceipts.record_damage(self, get_aim_position(), paid, -1, false, false, false, health, true)
 	return paid
 
 ## A campaign body dies by the ground, never by the blow: a lethal hit leaves it
@@ -1429,6 +1449,8 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 	HitFeedback.paid(self, before, health, rig)
 	DamageNumbers.spawn(self, get_aim_position(), applied, is_local, headshot, "DOWN" if health <= 0.0 else "")
 	BloodFx.wound(self,rig,get_aim_position(),applied,headshot,health <= 0,1.0)
+	CombatReceipts.record_damage(self, get_aim_position(), applied, source_id, headshot,
+		health <= 0.0, true, health)
 	if react:
 		var seconds: float = combat.stagger_from_damage(applied,max_health,strike)
 		rig.set_hit_react(seconds)
@@ -1802,6 +1824,9 @@ func _resolve_motion(delta: float, simulation_tick: int, travel: Vector3) -> Dic
 		# undone by a press on the same frame.
 		combat.break_guard()
 		guard_broken.emit(slot)
+		if authoritative:
+			CombatReceipts.record_defense(global_position + Vector3.UP * 1.2,
+				CombatReceipts.DefenseKind.GUARD_BROKEN, "", slot)
 	if stamina <= Stamina.SPRINT_EXHAUSTED:
 		_exhausted = true
 	elif stamina >= Stamina.SPRINT_RESUME:
@@ -1957,11 +1982,18 @@ func _roll_baseline() -> Vector4:
 ## it acknowledges always belongs to the same numbered frame the client
 ## recorded, and the frames behind the newest fill any gap a lost datagram left.
 func accept_network_input(direction: Vector2, running: bool, seq: int = -1, view: int = -1,
-		history: Array = [], jump: int = 0) -> void:
+		history: Array = [], jump: int = 0, aim_point_in: Variant = null,
+		aim_origin_in: Variant = null) -> void:
 	if not direction.is_finite():
 		return
 	if view >= 0:
 		view_tick = view
+	if typeof(aim_point_in) == TYPE_VECTOR3 and (aim_point_in as Vector3).is_finite():
+		latest_aim_point = aim_point_in
+		if typeof(aim_origin_in) == TYPE_VECTOR3 and (aim_origin_in as Vector3).is_finite():
+			latest_aim_origin = aim_origin_in
+		else:
+			latest_aim_origin = Vector3.INF
 	if seq >= 0:
 		frame_driven = true
 		# A frame the authority has already simulated can never be a fresh
@@ -1981,14 +2013,38 @@ func accept_network_input(direction: Vector2, running: bool, seq: int = -1, view
 				int(entry[3]) if entry.size() >= 4 and typeof(entry[3]) == TYPE_INT else 0)
 		if not _input_queue.is_empty() and seq <= int(_input_queue[-1].seq):
 			return
-	_queue_input_frame(direction,running,seq,jump)
+	_queue_input_frame(direction,running,seq,jump,aim_point_in,aim_origin_in)
 
-func _queue_input_frame(direction: Vector2, running: bool, seq: int, jump: int) -> void:
-	_input_queue.append({"dir": direction.limit_length(), "run": running, "seq": seq, "jump": jump})
+func _queue_input_frame(direction: Vector2, running: bool, seq: int, jump: int,
+		aim_point_in: Variant = null, aim_origin_in: Variant = null) -> void:
+	var item := {"dir": direction.limit_length(), "run": running, "seq": seq, "jump": jump}
+	if typeof(aim_point_in) == TYPE_VECTOR3 and (aim_point_in as Vector3).is_finite():
+		item["aim"] = aim_point_in
+		if typeof(aim_origin_in) == TYPE_VECTOR3 and (aim_origin_in as Vector3).is_finite():
+			item["origin"] = aim_origin_in
+	_input_queue.append(item)
 	while _input_queue.size() > INPUT_QUEUE_LIMIT:
 		# A stalled or saturated stream: keep the freshest frames so the body
 		# follows the input the player is actually holding.
 		_input_queue.pop_front()
+
+func queued_input_count() -> int:
+	return _input_queue.size()
+
+## Consume one extra queued movement frame on a host tick when a WAN jitter
+## burst has stacked 6+ frames, draining back toward low latency without
+## dropping inputs or double-ticking combat/ability clocks.
+func step_catchup(delta: float, actors: Array, simulation_tick: int = 0) -> void:
+	if not authoritative or not frame_driven or not alive or downed or _input_queue.is_empty():
+		return
+	if ability.locks_actions() or combat.stagger_time > 0.0:
+		return
+	if not _consume_input_frame():
+		return
+	var motion := _resolve_motion(delta, simulation_tick, Vector3.ZERO)
+	_integrate(delta, motion, actors)
+	_glide_rig(delta)
+	_commit_acknowledgement()
 
 ## One frame of client intent becomes this tick's movement, and the frame it
 ## came from becomes the acknowledgement the next snapshot carries.
@@ -2027,6 +2083,21 @@ func _apply_input_frame(frame: Dictionary) -> void:
 	var seq := int(frame.seq)
 	if seq > ack_seq:
 		_pending_seq = seq
+	# Apply frame-synchronized aim when no fresh explicit combat release owns it.
+	if frame.has("aim") and Time.get_ticks_msec() * 0.001 > pending_release_until:
+		var pt: Vector3 = frame.aim
+		if Combat.aim_point_valid(global_position, pt):
+			combat.set_aim(pt)
+			if frame.has("origin"):
+				var from: Vector3 = frame.origin
+				var ray := pt - from
+				if from.is_finite() and from.distance_squared_to(global_position) <= 256.0 \
+						and ray.is_finite() and ray.length_squared() > 0.01:
+					combat.set_camera_ray(from, ray)
+			if combat.blocking:
+				var facing := pt - (global_position + Vector3.UP * Combat.BLOCK_CHEST_HEIGHT)
+				if facing.length_squared() > 0.000001:
+					combat.face_block(facing.normalized())
 
 func _apply_jump_word(word: int) -> void:
 	if word != 0 and (word >> 2) == _flight_epoch and (word & 3) in [AirJump.Edge.JUMP, AirJump.Edge.ROLL]:
@@ -2071,17 +2142,21 @@ func input_history(count: int = INPUT_REDUNDANCY) -> Array:
 		out.append(entry)
 	return out
 
-## Client-side mirror of the locomotion intents: the owning peer applies the
-## same state change it just sent, so a jump, roll, dodge or cover attach starts
-## on the frame the key went down instead of a round trip later. Combat, kits,
-## consumables and skills stay authority-only, so no client ever guesses a hit.
-func predict_action(action: String, value: Variant) -> void:
+func _mark_local_action(seconds: float = 0.45) -> void:
+	_local_action_until = maxf(_local_action_until, Time.get_ticks_msec() * 0.001 + seconds)
+
+
+## Client-side cosmetic prediction of locomotion and combat actions: the owning
+## peer starts swings, bow draws/releases, guards, throws, slides, steps and
+## jumps on frame 0 with zero damage authority while the host remains truth.
+func predict_action(action: String, value: Variant, origin: Variant = null) -> void:
 	if not predicting or not alive:
 		return
 	match action:
 		"jump":
 			if typeof(value) == TYPE_BOOL:
 				_next_jump = AirJump.Edge.ROLL if value else AirJump.Edge.JUMP
+				_mark_local_action(0.45)
 		"step":
 			if typeof(value) != TYPE_VECTOR3:
 				return
@@ -2091,12 +2166,125 @@ func predict_action(action: String, value: Variant) -> void:
 			var flat := Vector3(direction.x,0,direction.z)
 			if absf(flat.length()-1.0) > 0.1:
 				return
-			try_step(flat)
+			if try_step(flat):
+				_mark_local_action(0.45)
+		"crouch":
+			if typeof(value) == TYPE_BOOL:
+				var was_sliding: bool = slide.active
+				set_crouch(bool(value))
+				_mark_local_action(0.35)
+				if not was_sliding and slide.active:
+					Combat.SfxScript.play("body", global_position)
 		"nock":
 			# The stack is the shooter's own screen before the host confirms it:
 			# the string hand draws the bundle on the frame the wheel turns.
 			if typeof(value) == TYPE_INT:
 				stack_nock(int(value))
+				_mark_local_action(0.35)
+		"block":
+			if typeof(value) == TYPE_DICTIONARY and typeof(value.get("pressed")) == TYPE_BOOL \
+					and typeof(value.get("forward")) == TYPE_VECTOR3:
+				var forward: Vector3 = value.forward
+				if forward.is_finite() and (not bool(value.pressed) or forward.length_squared() >= 0.25):
+					if not (bool(value.pressed) and rig.weapon == "dual"):
+						set_block(bool(value.pressed), forward.normalized() if bool(value.pressed) else Vector3.ZERO)
+						_mark_local_action(0.45)
+		"dual_block":
+			if not downed and rig.weapon == "dual" and typeof(value) == TYPE_VECTOR3:
+				var forward: Vector3 = value
+				if forward.is_finite() and forward.length_squared() >= 0.25:
+					set_block(true, forward.normalized())
+					_mark_local_action(0.6)
+		"attack_down", "off_attack_down", "volley_down":
+			if downed or typeof(value) != TYPE_DICTIONARY or typeof(value.get("aim")) != TYPE_VECTOR3:
+				return
+			_apply_predicted_aim(value.aim, origin)
+			var hand := "right" if action == "attack_down" else "left"
+			var shot_seq := int(value.get("shot_seq", 0))
+			if shot_seq > 0:
+				pending_predicted_shot_seq = shot_seq
+			if action == "volley_down" and rig.weapon == "bow":
+				if combat.predict_draw(3, true):
+					_mark_local_action(0.6)
+			elif action == "attack_down" and rig.weapon == "bow":
+				if combat.predict_draw(1, false):
+					if rig.is_automatic():
+						rig.set_repeater_held(true)
+					_mark_local_action(0.6)
+			elif action == "off_attack_down" and rig.weapon == "dual":
+				if combat.predict_melee("left", str(value.get("variant", "diagonal_left"))):
+					_mark_local_action(0.55)
+			elif action == "attack_down" and rig.weapon in ["sword", "dagger", "dual"]:
+				if combat.predict_melee("right", str(value.get("variant", "diagonal_right"))):
+					_mark_local_action(0.55)
+			pending_predicted_shot_seq = 0
+		"attack_up", "volley_up":
+			var aim_pt: Variant = value.get("aim") if typeof(value) == TYPE_DICTIONARY else value
+			var shot_seq := int(value.get("shot_seq", 0)) if typeof(value) == TYPE_DICTIONARY else 0
+			if typeof(aim_pt) == TYPE_VECTOR3:
+				_apply_predicted_aim(aim_pt, origin)
+			if rig.weapon == "bow":
+				if rig.is_automatic():
+					rig.set_repeater_held(false)
+				elif rig.phase in ["DRAWING", "HOLDING"]:
+					pending_predicted_shot_seq = shot_seq
+					if combat.predict_release_draw():
+						_mark_local_action(0.5)
+					pending_predicted_shot_seq = 0
+		"draw":
+			if typeof(value) == TYPE_VECTOR3:
+				_apply_predicted_aim(value, origin)
+				if combat.predict_draw():
+					_mark_local_action(0.55)
+		"release":
+			var aim_pt: Variant = value.get("aim") if typeof(value) == TYPE_DICTIONARY else value
+			var shot_seq := int(value.get("shot_seq", 0)) if typeof(value) == TYPE_DICTIONARY else 0
+			if typeof(aim_pt) == TYPE_VECTOR3:
+				_apply_predicted_aim(aim_pt, origin)
+				pending_predicted_shot_seq = shot_seq
+				if combat.predict_release_draw():
+					_mark_local_action(0.5)
+				pending_predicted_shot_seq = 0
+		"melee":
+			if typeof(value) == TYPE_DICTIONARY and typeof(value.get("aim")) == TYPE_VECTOR3:
+				_apply_predicted_aim(value.aim, origin)
+				if combat.predict_melee("right", str(value.get("variant", "overhead"))):
+					_mark_local_action(0.55)
+		"throw":
+			if typeof(value) == TYPE_VECTOR3:
+				_apply_predicted_aim(value, origin)
+				if combat.predict_throw():
+					_mark_local_action(0.55)
+		"throw_release":
+			var aim_pt: Variant = value.get("aim") if typeof(value) == TYPE_DICTIONARY else value
+			var shot_seq := int(value.get("shot_seq", 0)) if typeof(value) == TYPE_DICTIONARY else 0
+			if typeof(aim_pt) == TYPE_VECTOR3:
+				_apply_predicted_aim(aim_pt, origin)
+				pending_predicted_shot_seq = shot_seq
+				if combat.predict_release_throw():
+					_mark_local_action(0.55)
+				pending_predicted_shot_seq = 0
+		"stop":
+			set_block(false, Vector3.ZERO)
+			peek_requested = false
+			combat.stop()
+
+
+func _apply_predicted_aim(point: Vector3, origin: Variant = null) -> void:
+	if not Combat.aim_point_valid(global_position, point):
+		return
+	live_aim_predicted = true
+	combat.set_aim(point)
+	if typeof(origin) == TYPE_VECTOR3:
+		var from: Vector3 = origin
+		var ray := point - from
+		if from.is_finite() and from.distance_squared_to(global_position) <= 256.0 \
+				and ray.is_finite() and ray.length_squared() > 0.01:
+			combat.set_camera_ray(from, ray)
+	if combat.blocking:
+		var facing := point - (global_position + Vector3.UP * Combat.BLOCK_CHEST_HEIGHT)
+		if facing.length_squared() > 0.000001:
+			combat.face_block(facing.normalized())
 
 
 ## One frame of the owning peer's own movement: the same `step()` the authority
@@ -2129,13 +2317,21 @@ func _predict_body(delta: float, actors: Array) -> void:
 	frame["air"] = _flight_word()
 	frame["vy"] = velocity.y
 	frame["roll"] = _roll_baseline()
-	# The owner's feet are its own: the wire's motion clock is the host's body,
-	# and a host that is holding a frame must not freeze the run this peer is
-	# actually making. Combat and ability clips still read the snapshot.
+	# The owner's feet, hands, aim, guard, footsteps and bloody prints run at
+	# full 60 Hz locally so guest game feel matches Player 1; authoritative
+	# interrupts (stagger, abilities, consumables, downed) still reconcile cleanly.
 	if prediction_active():
+		rig.set_cover(cover.active, cover.normal, cover.crouch_amount, cover.peeking, cover.lean)
+		rig.set_slide(slide.progress if slide.active else -1.0, slide.direction)
+		rig.set_step(dodge.progress if dodge.active else -1.0, dodge.direction)
 		rig.set_locomotion(_last_motion,is_on_floor() and not roll.active,
 			Vector3(move_direction.x,0.0,move_direction.y))
 		rig.set_roll(roll.progress if roll.active else -1.0, roll.direction)
+		combat.set_motion(_last_motion, _last_running or slide.active or roll.active or dodge.active,
+			is_on_floor() and not roll.active)
+		combat.advance(delta)
+		_bloody_feet.update(delta, self, rig)
+		_footsteps.update(delta, self, rig, is_local)
 
 
 ## True while this peer owns and integrates the body itself. Cover is a
@@ -2367,9 +2563,11 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	var previous_health := health
 	var previous_weapon_blood := weapon_blood
 	var had_pose := _received_pose
-	health = state.health
+	var next_health := float(state.health)
 	var was_downed := downed
 	alive = state.alive
+	if not alive or next_health <= 0.0 or tick < 0 or tick >= int(get_meta(&"receipt_hp_tick", -1)):
+		health = next_health
 	downed = alive and health <= 0.0
 	afflictions.receive(state.get("afflictions"))
 	var word := int(state.get("air", 0))
@@ -2393,20 +2591,29 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	if is_instance_valid(rig):
 		_ward_style = clampi(int(state.get("wi", 0)), 0, WARD_IDS.size() - 1)
 		rig.set_ward(ward_seconds > 0.0, WARD_IDS[_ward_style])
-	stamina = float(state.get("stamina",stamina))
+	var host_stamina := float(state.get("stamina", stamina))
+	if prediction_active() and had_pose and not replaced:
+		var now_sec := Time.get_ticks_msec() * 0.001
+		if absf(stamina - host_stamina) > 22.0 or host_stamina <= 0.01:
+			stamina = host_stamina
+		elif now_sec > _local_action_until and not run_requested and not combat.blocking:
+			stamina = lerpf(stamina, host_stamina, 0.35)
+		else:
+			stamina = lerpf(stamina, host_stamina, 0.12)
+	else:
+		stamina = host_stamina
 	ability.apply_snapshot(state.get("ability",{}))
 	weapon_blood = float(state.get("weapon_blood",weapon_blood))
 	var fresh_weapon_blood := 0.0
 	if not authoritative and had_pose and not replaced and weapon_blood-previous_weapon_blood > 0.01:
 		fresh_weapon_blood = weapon_blood-previous_weapon_blood
-	if not authoritative and had_pose and not replaced and previous_health-health > 0.01:
+	if not authoritative and not CombatReceipts.client_receipt_driven and had_pose and not replaced and previous_health-health > 0.01:
 		DamageNumbers.spawn(self, get_aim_position(), previous_health-health, is_local, false,
 			("DOWN" if alive else "SLAIN") if health <= 0.0 else "")
 		BloodFx.wound(self,rig,get_aim_position(),previous_health-health,false,health <= 0.0,1.0)
-		# The peer that does not simulate this body still has to hear its own
-		# voice: the host applied the blow, the ears are here. A blow that leaves
-		# the body at zero is the downed branch below, not a grunt.
-		if is_local and _voice != null and health > 0.0:
+		# Every standing body's hurt voice plays on guests too (flat for local,
+		# spatial for teammates), matching what Player 1 hears on the host.
+		if _voice != null and health > 0.0:
 			_voice.damage((previous_health-health) / maxf(max_health, 1.0))
 	if was_downed != downed:
 		downed_seconds = 0.0
@@ -2421,8 +2628,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		# wire - which carries no presentation flag - is enough to say so.
 		if downed:
 			_begin_downed_state()
-			# The guest's own body: it went down on the host, it moans here.
-			if is_local and _voice != null:
+			# Play downed voice and arm bleed moans for BOTH local and teammates.
+			if _voice != null:
 				_voice.downed()
 			downed_started.emit(slot)
 		else:
@@ -2449,6 +2656,9 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	var shield_state := (int(state.armor) & ArmorData.SHIELD_BIT) != 0
 	if rig.armor_bits() != armor_bits:
 		rig.set_armor_bits(armor_bits)
+	var prev_weapon := str(rig.weapon)
+	var prev_staff := bool(rig.staff_active)
+	var prev_bow := int(rig.bow_index)
 	var kind := str(state.weapon)
 	var index := int(state.weapon_index)
 	var mode := "sword" if kind == "staff" else kind
@@ -2469,6 +2679,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 			if rig.sword_index != index: rig.set_sword(index)
 		"staff":
 			if not rig.staff_active or rig.staff_index != index: rig.set_staff(index, true)
+	var weapon_changed: bool = prev_weapon != str(rig.weapon) or prev_staff != bool(rig.staff_active) \
+		or (str(rig.weapon) == "bow" and prev_bow != int(rig.bow_index))
 	if gear != _gear_bits:
 		_gear_bits = gear
 		var focus_code := gear & 7
@@ -2481,39 +2693,78 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	if not alive:
 		_reset_rig_glide()
 		reset_stance()
-	rig.set_cover(cover.active,cover.normal,cover.crouch_amount,cover.peeking,cover.lean)
 	rig.local_locomotion = prediction_active()
-	if not rig.local_locomotion:
+	if rig.local_locomotion:
+		# Local prediction owns live aim, yaw, crouch/slide/step/roll and basic
+		# combat animations so 20 Hz RTT-lagged snapshots never rewind the
+		# guest's character. Authoritative host states (STAGGER, ABILITY,
+		# BANDAGE, DRINK, weapon swap, or host-driven extra attacks when idle)
+		# still take over cleanly.
+		var anim_dict: Dictionary = Archer.unpack_animation_state(state.animation) \
+			if typeof(state.animation) == TYPE_ARRAY else state.animation
+		var host_phase := str(anim_dict.get("phase", "READY"))
+		rig.extra_attack_rate = float(anim_dict.get("extra_rate", 1.0))
+		var saved_aim: Vector3 = combat.aim_point
+		var now_sec := Time.get_ticks_msec() * 0.001
+		if host_phase in ["STAGGER", "ABILITY", "BANDAGE", "DRINK"] or ability.active or weapon_changed:
+			if host_phase in ["STAGGER", "BANDAGE", "DRINK"] or ability.locks_actions():
+				combat.stop_block()
+			rig.apply_animation_state(anim_dict)
+			if host_phase == "ABILITY" or ability.active:
+				combat.blocking = rig.is_blocking()
+			if host_phase == "STAGGER":
+				combat.stagger_time = maxf(rig._hit_react, afflictions.petrify_left)
+			else:
+				combat.stagger_time = afflictions.petrify_left
+			if not ability.locks_actions() and host_phase != "STAGGER" and saved_aim.is_finite():
+				combat.aim_point = saved_aim
+				rig.aim_at(saved_aim, false)
+		else:
+			if rig.phase == "ABILITY":
+				rig.cancel_ability()
+			if rig.is_consuming():
+				rig.end_consumable()
+			if rig._hit_react > 0.0:
+				rig.set_hit_react(0.0)
+			combat.stagger_time = afflictions.petrify_left
+			# Host-initiated roguelite bonus/extra attacks when local guest is idle
+			# (never replay RTT-delayed echoes of the guest's own normal actions).
+			if rig.extra_attack_rate > 1.01 and now_sec > _local_action_until and rig.phase == "READY" \
+					and not combat.blocking and host_phase not in ["READY", "GUARD", "STEP"]:
+				rig.apply_animation_state(anim_dict)
+				if saved_aim.is_finite():
+					combat.aim_point = saved_aim
+					rig.aim_at(saved_aim, false)
+		var host_throw_cd := float(state.get("throw_cooldown", 0.0))
+		if host_throw_cd > combat.throw_cooldown + 0.35 or (now_sec > _local_action_until and absf(host_throw_cd - combat.throw_cooldown) > 0.25):
+			combat.throw_cooldown = host_throw_cd
+	else:
+		rig.set_cover(cover.active,cover.normal,cover.crouch_amount,cover.peeking,cover.lean)
 		rig.receive_locomotion(velocity,bool(state.grounded) and Archer.animation_roll(state.animation) < 0)
-	rig.apply_animation_state(state.animation)
+		rig.apply_animation_state(state.animation)
+		combat.attack_progress = state.progress
+		combat.throw_cooldown = float(state.get("throw_cooldown", 0.0))
+		combat.movement_mode = state.movement
+		combat.aim_point = state.aim
+		combat.blocking = rig.is_blocking()
+		combat.block_time = 0.0
+		if predicting:
+			combat.stagger_time = maxf(rig._hit_react, afflictions.petrify_left)
 	ember_edge.receive(self, float(state.get("ember", 0.0)))
 	if not authoritative and alive and not downed:
 		AbilitySignatures.observe_pose(get_parent() as Node3D, rig, tick, ability)
-	combat.attack_progress = state.progress
-	# Guests display the authority's clock, including across gear changes.
-	combat.throw_cooldown = float(state.get("throw_cooldown", 0.0))
-	combat.movement_mode = state.movement
-	combat.aim_point = state.aim
-	combat.blocking = rig.is_blocking()
-	# Guard timing stays host-authoritative; a replica HUD shows GUARDING rather
-	# than inventing a parry window from snapshot arrival time.
-	combat.block_time = 0.0
-	if predicting:
-		# The owning peer never advances the combat clock, so the only movement
-		# gate it cannot derive locally — a stagger — is read off the pose it
-		# was handed. STAGGER carries the remaining reaction in its time field,
-		# and apply_animation_state() has already turned it into _hit_react.
-		combat.stagger_time = maxf(rig._hit_react, afflictions.petrify_left)
 	if not authoritative:
 		HitFeedback.observe(self, int(state.get("hit", _hit_serial)), not had_pose or replaced, rig)
 		# The first pose seeds the count. Later packets can recover a missed
-		# confirmation without replaying it when the same pose is repeated.
+		# confirmation without replaying it when the same pose is repeated or
+		# when the immediate CombatReceipts defense packet already announced it.
 		var receipt := int(state.get("defense", _defense_receipt))
 		if not had_pose or replaced:
 			_defense_receipt = receipt
 		elif receipt > _defense_receipt:
 			_defense_receipt = receipt
-			if alive and not downed: defense_confirmed.emit(bool(receipt & 1))
+			if alive and not downed and Time.get_ticks_msec() * 0.001 - _receipt_defense_time > 0.35:
+				defense_confirmed.emit(bool(receipt & 1))
 	if not alive:
 		HitFeedback.stop(self)
 
@@ -2609,6 +2860,8 @@ func _process(delta: float) -> void:
 		velocity = sample.vel
 		if alive and not downed:
 			rig.set_playout_travel((position-before)/maxf(delta,0.0001))
+			_bloody_feet.update(delta, self, rig)
+			_footsteps.update(delta, self, rig, false)
 	_tick_downed_presentation(delta)
 	_update_body_marks()
 	Perf.end()

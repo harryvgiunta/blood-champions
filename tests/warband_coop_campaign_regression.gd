@@ -1456,7 +1456,7 @@ func _on_strike(feet: Vector3, first_tick: int) -> void:
 		# not just that a synthetic input event was constructed.
 		var held := int(controller.sync._link.held)
 		var click := InputEventMouseButton.new()
-		click.button_index = MOUSE_BUTTON_WHEEL_DOWN # The original right-hand overhead, via its binding.
+		click.button_index = MOUSE_BUTTON_LEFT
 		click.position = root.get_visible_rect().get_center()
 		click.pressed = true
 		root.push_input(click, true)

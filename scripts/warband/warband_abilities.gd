@@ -338,6 +338,12 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 			arrow.homing_provider = Callable(run.director, "nearest_enemy")
 		if run != null and not arrow.impacted.is_connected(run.note_shot_impact):
 			arrow.impacted.connect(run.note_shot_impact)
+		if is_instance_valid(_world) and _world.has_method("_arm_projectile"):
+			_world.call("_arm_projectile", arrow, actor)
+		if shot == 0 and int(actor.get("pending_shot_seq")) > 0:
+			arrow.shot_seq = int(actor.pending_shot_seq)
+			arrow.shooter_peer = int(actor.peer_id)
+			actor.pending_shot_seq = 0
 		add_child(arrow)
 		arrow.launch(origin, direction, speed, arrow_damage, excluded, origin, pierce)
 		_track(arrow)
@@ -395,6 +401,8 @@ func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void
 		spell.bounce_scale = run.engine.hop_scale()
 		if run.director != null:
 			spell.bounce_provider = Callable(run.director, "bounce_target")
+	if is_instance_valid(_world) and _world.has_method("_arm_projectile"):
+		_world.call("_arm_projectile", spell, actor)
 	add_child(spell)
 	spell.launch(ray.at, ray.direction, speed, spell_damage,
 		excluded, spell.hit_mask, true, rig.global_position,
@@ -843,7 +851,8 @@ func apply_staff_fx(event: Dictionary) -> void:
 					ray.launch_mirror(actor, event.aim, event.life, event.reach, event.radius)
 					AbilitySignatures.note_receipt(actor.rig, id, int(event.get("tick", -1)))
 					ActionInk.cancel_load(actor.rig, id)
-					ray.open_ink(event.at, event.direction)
+					if event.has("at") and event.has("direction"):
+						ray.open_ink(event.at, event.direction)
 					_remember_staff(key, ray)
 		"flight":
 			var spell := SpellProjectile.new()
@@ -942,8 +951,35 @@ func _backstab_target(actor) -> Node3D:
 	var exclude: Array[RID] = []
 	if actor is CollisionObject3D:
 		exclude.append(actor.get_rid())
-	return BackstabAbility.find_target(_space(), actor.global_position,
+	var target := BackstabAbility.find_target(_space(), actor.global_position,
 		actor.combat.aim_point, TARGET_MASK, BACKSTAB_RANGE, exclude)
+	if target != null or actor.combat == null or actor.combat.lag_ticks <= 0 \
+			or not is_instance_valid(actor.combat.lag_rewind):
+		return target
+	var frame: Dictionary = actor.combat.lag_rewind.frame_for(actor.combat.lag_tick - actor.combat.lag_ticks)
+	if frame.is_empty():
+		return null
+	var eye: Vector3 = actor.global_position + Vector3.UP * 1.2
+	var to_aim: Vector3 = actor.combat.aim_point - eye
+	if to_aim.length_squared() < 0.0001:
+		return null
+	var ray_end := eye + to_aim.normalized() * BACKSTAB_RANGE
+	var best: Node3D = null
+	var best_dist := INF
+	var nodes: Array = frame.nodes
+	for row in nodes.size():
+		var candidate = nodes[row]
+		if not is_instance_valid(candidate) or not candidate is CollisionObject3D or candidate == actor:
+			continue
+		if candidate.get("alive") != true or (candidate.collision_layer & TARGET_MASK) == 0:
+			continue
+		if not actor.combat.lag_rewind.segment_hits_row(frame, row, eye, ray_end, 0.35):
+			continue
+		var dist := eye.distance_to(frame.pos[row])
+		if dist < best_dist and dist <= BACKSTAB_RANGE:
+			best_dist = dist
+			best = candidate
+	return best
 
 
 # --- melee -----------------------------------------------------------------

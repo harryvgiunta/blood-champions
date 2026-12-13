@@ -106,6 +106,9 @@ func _physics_process(delta: float) -> void:
 func _watch_post(delta: float) -> void:
 	if rig == null:
 		return
+	# Guests never run authoritative town guard AI or fire damaging arrows at replicas.
+	if _host != null and bool(_host.get("_client")):
+		return
 	if _cooldown > 0.0:
 		_cooldown = maxf(_cooldown - delta, 0.0)
 	if _draw > 0.0:
@@ -196,6 +199,8 @@ func _release() -> void:
 	arrow.authoritative_damage = true
 	add_child(arrow)
 	arrow.launch(muzzle, direction, SPEED, damage, [], Vector3.INF, 0)
+	if _host != null and _host.has_method("_keep_projectile"):
+		_host.call("_keep_projectile", arrow)
 	shots += 1
 	# The draw is spent: the body comes back to its rest pose over the recover
 	# the rig already owns, rather than staying bent at full draw forever.

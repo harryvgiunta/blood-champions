@@ -222,7 +222,7 @@ func _head_point(mob) -> Vector3:
 
 
 func _elite(mob) -> bool:
-	return mob.get("elite") == true or mob.get("boss") == true
+	return mob.get("elite") == true or mob.get("boss") == true or mob.get_meta(&"elite_bar", false) == true
 
 
 func _panels_open() -> bool:

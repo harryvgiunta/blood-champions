@@ -71,6 +71,7 @@ const InfernalMirror = preload("res://scripts/roguelite/infernal_mirror.gd")
 const CloneScript = preload("res://scripts/ranger_clone.gd")
 const CloneAi = preload("res://scripts/clone_ai.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 
 ## Two ten-stage biomes: combat 1–5, market 6, combat 7–8, shop 9, boss 10.
 ## Blood Pit is a combat detour, never a change to the run's biome progression.
@@ -416,6 +417,9 @@ var corpses: Array = []
 var _mob_specs: Dictionary = {}   # instance id -> spec
 var _mob_events: Dictionary = {}  # name -> live authoritative constructor event
 var _replicas: Dictionary = {}  # label -> node, or null once terminal this floor
+var _synced_living := -1
+var _deferring_prop_gone := false
+var _defer_prop_gone: Array[Dictionary] = []
 var _brood: Brood
 var practice: Practice
 var field_relics: FieldRelics
@@ -1672,15 +1676,15 @@ func _tick_bounds(delta: float) -> void:
 			continue
 		_outside[peer] = seconds
 		soonest = minf(soonest, BOUNDS_SECONDS - seconds)
-	if soonest == INF:
+	if not _outside.is_empty():
+		_outside_notice += delta
+		if _outside_notice >= 1.0 or _outside_notice == delta:
+			_outside_notice = 0.0
+			for peer in _outside.keys():
+				var left := maxi(1, int(ceil(BOUNDS_SECONDS - float(_outside[peer]))))
+				_notice_peer(int(peer), "RETURN TO THE FIGHT  ·  %d" % left, 1.2)
+	else:
 		_outside_notice = 0.0
-		return
-	# The warning is the only thing between a body and its life, so it goes out on
-	# the first frame outside and then once a second.
-	_outside_notice += delta
-	if _outside_notice >= 1.0 or _outside_notice == delta:
-		_outside_notice = 0.0
-		_status("RETURN TO THE FIGHT  ·  %d" % maxi(1, int(ceil(soonest))), 1.2)
 
 
 ## Put a stray back in the middle of the island and charge it for the walk. The
@@ -1696,10 +1700,13 @@ func _pull_back(body) -> void:
 		(body as Node3D).velocity = Vector3.ZERO
 		if body.has_method("accept_network_input"):
 			body.accept_network_input(Vector2.ZERO, false)
-	_status("OUT OF THE FIGHT  ·  %d life gone  ·  the middle of the ring" % roundi(paid), 4.0)
+	var peer := int(body.peer_id) if body != null and is_instance_valid(body) and "peer_id" in body else local_peer()
+	_notice_peer(peer, "OUT OF THE FIGHT  ·  %d life gone  ·  the middle of the ring" % roundi(paid), 4.0)
 
 
 func _tick_throw_regen(delta: float) -> void:
+	if _client:
+		return
 	for peer in players:
 		var run = players[peer]
 		if run == null or not is_instance_valid(run):
@@ -1955,6 +1962,12 @@ func _live_mobs() -> int:
 		if is_instance_valid(mob) and _flag(mob, "alive", true):
 			live += 1
 	return live
+
+
+func live_hostile_count() -> int:
+	if _client and _synced_living >= 0:
+		return _synced_living
+	return _live_mobs()
 
 
 func _blood_live() -> int:
@@ -2473,7 +2486,7 @@ func _build_replica(event: Dictionary, parent: Node3D):
 		if kind in ["flying", "ocular", "sanctuary"]: mob.replica = true
 		_attach_mob(parent, mob, spec)
 		mob.global_position = at
-		if kind in ["flying", "ocular", "sanctuary"]: mob.apply_difficulty(float(event.life), float(event.rate))
+		if mob.has_method("apply_difficulty"): mob.apply_difficulty(float(event.get("life", 1.0)), float(event.get("rate", 1.0)))
 	elif kind == "clone":
 		mob = CloneScript.new()
 		_attach_mob(parent, mob, spec)
@@ -2481,6 +2494,7 @@ func _build_replica(event: Dictionary, parent: Node3D):
 		mob.configure(int(spec.get("slot", event.get("serial", 0))),
 			int(spec.get("depth", stage_index + 1 + int(bool(spec.get("boss", false))))), false, "scene")
 		mob.spawn_at(at)
+		if mob.has_method("apply_difficulty"): mob.apply_difficulty(float(event.get("life", 1.0)), float(event.get("rate", 1.0)))
 	else:
 		if kind == "caster":
 			mob = CasterScript.new()
@@ -2524,6 +2538,11 @@ func _build_replica(event: Dictionary, parent: Node3D):
 func _mark_elite(mob, boss: bool) -> void:
 	if mob == null or not is_instance_valid(mob):
 		return
+	mob.set_meta(&"elite_bar", true)
+	if "elite" in mob:
+		mob.elite = true
+	if boss and "boss" in mob:
+		mob.boss = true
 	if mob.has_method("apply_rank"):
 		mob.apply_rank(boss)
 	var label := Label3D.new()
@@ -2549,6 +2568,7 @@ func _mark_elite(mob, boss: bool) -> void:
 func _free_mobs() -> void:
 	if practice != null: practice.close()
 	_boss_fell = false
+	_synced_living = -1
 	_dismiss_encounter()
 	# The field's dead go with the field's living: a corpse belongs to the level
 	# it fell on, and the hold that would have kept it for five minutes is not
@@ -2666,8 +2686,10 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 		# scatter of ashes and a moment of dark red, sized to the body's pool.
 		var pool := float((enemy as Object).get("max_health")) \
 			if (enemy as Object).get("max_health") != null else 120.0
-		ProcFx.kill_pop(stage, (enemy as Node3D).global_position,
-			Color(1.0, 0.7, 0.3), clampf(pool / 120.0, 0.8, 3.0))
+		var pop_scale := clampf(pool / 120.0, 0.8, 3.0)
+		var pop_color := Color(1.0, 0.7, 0.3)
+		ProcFx.kill_pop(stage, (enemy as Node3D).global_position, pop_color, pop_scale)
+		CombatReceipts.record_fx("kill_pop", (enemy as Node3D).global_position, [pop_color, pop_scale])
 	# Count at the rate held on each kill. Equipping another stack cannot
 	# retroactively multiply the progress earned by the party.
 	if gain > 0 and not blood and not spiderling:
@@ -3240,7 +3262,8 @@ func _warn_blast(at: Vector3, rain: bool) -> void:
 
 
 func _blast_event(event: Dictionary) -> Dictionary:
-	event.merge({"t": "trial_blast", "seed": run_seed, "field": _floor_serial})
+	var tick := int(world.controller.sim_tick()) if is_instance_valid(world) and world.get("controller") != null and world.controller.has_method("sim_tick") else 0
+	event.merge({"t": "trial_blast", "seed": run_seed, "field": _floor_serial, "tick": tick})
 	return event
 
 
@@ -3718,13 +3741,13 @@ func _open_chest(serial: int, actor) -> void:
 	var peer := int(run.peer_id)
 	var payload := Props.payload_of(prop)
 	if not _valid_chest_payload(payload):
-		_status("That chest does not match its promised reward.", 2.5)
+		_notice_peer(peer, "That chest does not match its promised reward.", 2.5)
 		return
 	var owner := int(payload.get("owner", 0))
 	if owner > 0 and owner != peer:
 		# A box is stood for one soul. The press on somebody else's is answered
 		# with whose it is, and nothing of theirs is spent.
-		_status("%s'S CHEST  ·  open your own" % str(
+		_notice_peer(peer, "%s'S CHEST  ·  open your own" % str(
 			payload.get("owner_name", "ANOTHER SOUL")).to_upper(), 2.5)
 		return
 	var payout := str(payload.get("payout", Mods.PAYOUT_ROLL))
@@ -3735,7 +3758,7 @@ func _open_chest(serial: int, actor) -> void:
 		and offers_table is Dictionary and not (offers_table as Dictionary).is_empty()
 	var users: Dictionary = _users.get(serial, {})
 	if has_choice and users.has(peer):
-		_status("You have already taken your choice from this chest.", 2.0)
+		_notice_peer(peer, "You have already taken your choice from this chest.", 2.0)
 		return
 	# A choice chest can be opened again by the same body until it picks; its
 	# payout is paid once, not once per look.
@@ -3748,7 +3771,7 @@ func _open_chest(serial: int, actor) -> void:
 		paid[peer] = true
 		_chest_paid[serial] = paid
 		if not has_choice and not _claim_use(serial, peer):
-			_status("That chest has already given you its share.", 2.0)
+			_notice_peer(peer, "That chest has already given you its share.", 2.0)
 			return
 		var pay_base := 8
 		if style != "mini":
@@ -3793,7 +3816,7 @@ func _open_chest(serial: int, actor) -> void:
 				landed = _roll_and_pack_armor(run, prop, excluded, 0, peer)
 		_raise_on_first_chest(serial)
 	if not landed.is_empty():
-		_status(ArmorLoot.status_line(landed), 4.5)
+		_notice_peer(peer, ArmorLoot.status_line(landed), 4.5)
 	# A key chest's own line is the last thing read: it is what it paid.
 	if not payout_line.is_empty():
 		_status(payout_line, 4.5)
@@ -3802,7 +3825,7 @@ func _open_chest(serial: int, actor) -> void:
 		if offers.is_empty():
 			_claim_use(serial, peer)
 			_release_if_spent(serial, "chest", prop)
-			_status("This chest holds nothing you have not already taken.", 2.5)
+			_notice_peer(peer, "This chest holds nothing you have not already taken.", 2.5)
 			state_changed.emit()
 			return
 		if int(run.peer_id) == local_peer():
@@ -3838,14 +3861,14 @@ func _roll_and_pack_armor(run, prop: Node3D, excluded: Array, floor_add: int,
 
 
 ## Batch the resulting stacks into a single authoritative receipt.
-func _take_roll(run, _peer: int, roll: Array[String], excluded: Array) -> void:
+func _take_roll(run, peer: int, roll: Array[String], excluded: Array) -> void:
 	for id in roll:
 		excluded.append(str(id))
 		var result: Dictionary = run.take_mod(str(id))
 		if not bool(result.get("ok", false)):
 			continue
 		# The following armor grant publishes both parts of the chest together.
-		_status(str(result.get("message", "")), 4.0)
+		_notice_peer(peer, str(result.get("message", "")), 4.0)
 
 
 ## Book one peer's use of a shared prop. False when this peer has already had
@@ -3884,7 +3907,11 @@ func _release_if_spent(serial: int, fx_kind: String, prop: Node3D) -> bool:
 	if prop != null and is_instance_valid(prop):
 		_props.erase(prop)
 		_props_by_serial.erase(serial)
-		_broadcast({"t": "prop_gone", "serial": serial, "fx": fx_kind})
+		var gone := {"t": "prop_gone", "serial": serial, "fx": fx_kind}
+		if _deferring_prop_gone:
+			_defer_prop_gone.append(gone)
+		else:
+			_broadcast(gone)
 		if fx_kind == "chest":
 			ProcFx.ring(stage, prop.global_position, Color(1.0, 0.8, 0.4), 2.4)
 		prop.hide()
@@ -3959,7 +3986,7 @@ func _take_gear(peer: int, serial: int, prop: Node3D, picked: String) -> Diction
 		"at": prop.global_position, "field": _floor_serial, "seed": run_seed})
 	_release_if_spent(serial, "chest", prop)
 	var message := "%s  ·  Equipped" % str(piece.name)
-	_status(message, 4.0)
+	_notice_peer(peer, message, 4.0)
 	return {"ok": true, "id": picked, "message": message}
 
 
@@ -4046,7 +4073,7 @@ func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) 
 	var rank := int(run.ability_level(ability_id))
 	var line := "%s  ·  Lv %d" % [str(AbilityRules.by_id(ability_id).name).capitalize(), rank]
 	_publish_inventory(run)
-	_status("THE ABILITY CHEST PAYS  ·  " + line, 5.0)
+	_notice_peer(peer_id, "THE ABILITY CHEST PAYS  ·  " + line, 5.0)
 	_release_if_spent(serial, Props.prop_kind(prop), prop)
 	return {"ok": true, "id": ability_id, "level": rank, "message": line}
 
@@ -4507,6 +4534,9 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 	var size := float(plan.get("size", 1.0))
 	var travel := maxf(0.2, float(plan.get("speed", 1.0)))
 	var fall := maxf(0.0, float(plan.get("drop", 1.0)))
+	var shot_seq := int(actor.pending_shot_seq) if "pending_shot_seq" in actor else 0
+	if "pending_shot_seq" in actor:
+		actor.pending_shot_seq = 0
 	for index in shots:
 		var angle := 0.0
 		if shots > 1:
@@ -4526,6 +4556,9 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 		var arrow := ArrowScript.new()
 		arrow.source_id = int(actor.slot)
 		arrow.shooter = actor
+		if index == 0 and shot_seq > 0:
+			arrow.shot_seq = shot_seq
+			arrow.shooter_peer = int(actor.peer_id) if "peer_id" in actor else 1
 		arrow.hit_mask = 1 | 2
 		arrow.authoritative_damage = true
 		arrow.heal_on_hit = rig.bow_heal_on_hit()
@@ -4558,6 +4591,7 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 		world._keep_projectile(arrow)
 	if shots > 1 or bool(plan.get("scatter", false)):
 		ProcFx.flare(stage, origin, Color(0.85, 0.9, 1.0), 0.2)
+		CombatReceipts.record_fx("flare", origin, [Color(0.85, 0.9, 1.0), 0.2])
 	return true
 
 
@@ -4572,7 +4606,7 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 		return true
 	var profile: Dictionary = run.active_profile()
 	if not run.spend_throw():
-		_status("No throw left in the hand  ·  it comes back.", 1.5)
+		_notice_peer(int(run.peer_id), "No throw left in the hand  ·  it comes back.", 1.5)
 		return true
 	if int(profile.get("throw_charges", 0)) > 0:
 		_publish_inventory(run)
@@ -4586,6 +4620,10 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 		damage = CombatScript.throw_damage(actor.rig) * float(plan.damage_scale)
 	var thrown := ThrownScript.new()
 	thrown.equip(actor, weapon, weapon_index)
+	if "pending_shot_seq" in actor and int(actor.pending_shot_seq) > 0:
+		thrown.shot_seq = int(actor.pending_shot_seq)
+		thrown.shooter_peer = int(actor.peer_id) if "peer_id" in actor else 1
+		actor.pending_shot_seq = 0
 	thrown.hit_mask = 1 | 2 | 4
 	thrown.authoritative_damage = true
 	thrown.crit = plan.crit
@@ -4830,7 +4868,7 @@ func _blast(run, effect: Dictionary, visual: String) -> void:
 	if str(effect.get("mod", "")) == "crit_blast":
 		ProcFx.crit_star(world, at + Vector3.UP * 1.0, colour)
 		ProcFx.blast_front(world, floor_at, radius, colour)
-		_broadcast_fx("crit", floor_at, [], effect, {"radius": radius})
+		_broadcast_fx("crit", at, [], effect, {"radius": radius, "floor": floor_at})
 		return
 	match visual:
 		"spike":
@@ -4943,7 +4981,7 @@ func _level_up(run, effect: Dictionary) -> void:
 	var raised: bool = run.gain_ability(id) if skill else run.take_mod(id).ok
 	if raised:
 		_publish_inventory(run)
-		_status("LEVEL UP  ·  %s" % (AbilityRules.by_id(id).name if skill else Mods.name_of(id)), 4.0)
+		_notice_peer(int(run.peer_id), "LEVEL UP  ·  %s" % (AbilityRules.by_id(id).name if skill else Mods.name_of(id)), 4.0)
 		# The row that raises other rows gets the tallest read in the file: a
 		# column of gold out of the body, so the whole party sees who grew.
 		var at := _body_point(run) - Vector3.UP * 1.1
@@ -5291,8 +5329,13 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 		"choose":
 			var serial := int(request.get("serial", 0))
 			var index := int(request.get("index", -1))
+			_deferring_prop_gone = true
 			var answer := choose_draft(peer_id, serial, index, str(request.get("id", "")))
+			_deferring_prop_gone = false
 			_reply_to_draft(peer_id, serial, answer)
+			for gone in _defer_prop_gone:
+				_broadcast(gone)
+			_defer_prop_gone.clear()
 		"buy", "train", "reroll":
 			var quote: Variant = request.get("quote")
 			if not quote is Dictionary:
@@ -5303,17 +5346,18 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 				"train": answer = train(serial, peer_id, quote)
 				"reroll": answer = reroll(serial, peer_id, quote)
 				"buy": answer = buy(serial, int(request.get("index", -1)), peer_id, quote)
-			if not bool(answer.ok):
+			var msg := str(answer.get("message", ""))
+			if not msg.is_empty():
 				var session = _session()
-				if session != null:
-					session.send_roguelite_to(peer_id, {"t": "notice", "text": answer.message, "seconds": 3.5})
+				if session != null and session.has_method("send_roguelite_to"):
+					session.send_roguelite_to(peer_id, {"t": "notice", "text": msg, "seconds": 3.5, "shop": true})
 
 
 func _reply_to_draft(peer: int, serial: int, answer: Dictionary) -> void:
 	var session = _session()
 	if session != null and session.has_method("send_roguelite_to"):
 		session.send_roguelite_to(peer, {"t": "draft_reply", "serial": serial, "field": _floor_serial,
-			"claimed": (_users.get(serial, {}) as Dictionary).has(peer),
+			"claimed": bool(answer.get("ok", false)) or (_users.get(serial, {}) as Dictionary).has(peer),
 			"seed": run_seed, "ok": bool(answer.get("ok", false)), "offers": answer.get("offers", []),
 			"message": str(answer.get("message", ""))})
 
@@ -5407,7 +5451,20 @@ func apply_event(event: Dictionary) -> void:
 			if _client and elite_rites != null and _current_field(event): elite_rites.receive(event)
 		"trial_blast":
 			if _client and wave_active and _current_field(event):
-				_blasts.show(stage, event)
+				var lag := 0.0
+				var ctrl = world.get("controller") if is_instance_valid(world) else null
+				if ctrl != null:
+					if event.has("tick") and ctrl.get("_clock") != null and ctrl._clock.newest_tick() >= 0:
+						lag += maxf(0.0, float(ctrl._clock.newest_tick() - int(event.tick)) / 60.0)
+					var actor = ctrl.active_body()
+					if is_instance_valid(actor) and actor.prediction_active() and actor.ack_seq > 0 \
+							and actor.has_method("input_history"):
+						var hist: Array = actor.input_history(1)
+						if not hist.is_empty():
+							var latest_seq := int((hist[0] as Array)[0])
+							if latest_seq > actor.ack_seq:
+								lag += clampf(float(latest_seq - actor.ack_seq) * 0.5 / 60.0, 0.0, 0.25)
+				_blasts.show(stage, event, clampf(lag, 0.0, 0.45))
 		"infernal":
 			if _client and _current_field(event) and is_instance_valid(stage):
 				_fire_mirror.receive(stage, event, float(event.get("age", 0.0)))
@@ -5487,7 +5544,11 @@ func apply_event(event: Dictionary) -> void:
 				shop_wares[serial][peer] = event.wares
 				_refresh_personal_stock(peer)
 		"notice":
-			_status(str(event.get("text", "")), float(event.get("seconds", 3.0)))
+			var notice_text := str(event.get("text", ""))
+			_status(notice_text, float(event.get("seconds", 3.0)))
+			if bool(event.get("shop", false)) and is_instance_valid(world) and world.get("roguelite_hud") != null \
+					and world.roguelite_hud.has_method("show_shop_notice"):
+				world.roguelite_hud.show_shop_notice(notice_text)
 		"end":
 			# An end belongs only to the run this seat joined. Never let a
 			# duplicate book it twice, or a late end close the next island.
@@ -5565,6 +5626,8 @@ func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 	if contract is Dictionary and not (contract as Dictionary).is_empty():
 		active_contract = contract
 	total_kills = int(event.get("kills", total_kills))
+	if event.has("living"):
+		_synced_living = int(event.get("living", -1))
 	keys_earned = maxi(keys_earned if was_running else 0, int(event.get("keys_earned", 0)))
 	state_changed.emit()
 
@@ -5684,7 +5747,7 @@ func _apply_fx(event: Dictionary) -> void:
 				ProcFx.SPARK))
 		"splash":
 			ProcFx.splash_gout(world, at, radius, _proc_colour(effect,
-				ProcFx.BLOOD))
+				ProcFx.SPARK))
 		"spike":
 			ProcFx.spike_ring(world, at, radius, _proc_colour(effect,
 				ProcFx.SPARK))
@@ -5694,7 +5757,8 @@ func _apply_fx(event: Dictionary) -> void:
 		"crit":
 			ProcFx.crit_star(world, at + Vector3.UP * 1.0,
 				_proc_colour(effect, ProcFx.SPARK))
-			ProcFx.blast_front(world, at, radius, _proc_colour(effect,
+			var crit_floor: Vector3 = event.get("floor", at)
+			ProcFx.blast_front(world, crit_floor, radius, _proc_colour(effect,
 				ProcFx.SPARK))
 		"zone":
 			ProcFx.zone_field(stage, at, radius, seconds,
@@ -6127,6 +6191,21 @@ func _status(text: String, seconds: float = 3.0) -> void:
 	# line goes to every guest so a press that did nothing says why there too.
 	if not _client and not text.is_empty():
 		_broadcast({"t": "notice", "text": text, "seconds": seconds})
+
+
+## A personal line meant for one peer (bounds countdown, chest refusal, private
+## upgrade confirmation) so another player's action does not clobber everyone's
+## status banner.
+func _notice_peer(peer_id: int, text: String, seconds: float = 3.0) -> void:
+	if text.is_empty():
+		return
+	if _client or peer_id == local_peer():
+		if world != null and world.get("hud") != null and world.hud.has_method("set_status"):
+			world.hud.set_status(text, seconds)
+		return
+	var session = _session()
+	if session != null and session.has_method("send_roguelite_to"):
+		session.send_roguelite_to(peer_id, {"t": "notice", "text": text, "seconds": seconds})
 
 
 ## `Object.get` takes a property name and nothing else, while `Dictionary.get`

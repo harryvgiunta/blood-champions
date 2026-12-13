@@ -14,6 +14,7 @@ const ActionInk = preload("res://scripts/vfx/action_ink.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const BladeTrail = preload("res://scripts/blade_trail.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const Geo = preload("res://scripts/geo.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
@@ -329,13 +330,23 @@ func set_camera_ray(ray_origin: Vector3, ray_direction: Vector3) -> void:
 		return
 	var anchor: Vector3 = actor.global_position
 	anchor.y += cover.camera_height() if is_instance_valid(cover) else 1.2
+	if ray_origin.distance_squared_to(anchor) > 256.0:
+		return
 	var anchor_offset := anchor - ray_origin
 	var actor_depth := maxf(0.0,anchor_offset.dot(direction))
 	# A legitimate shoulder-camera ray passes within a shoulder offset of the
-	# actor. Reject a client-supplied ray that would spawn the projectile away
-	# from its shooter.
+	# actor. When a remote peer is sprinting/rolling under internet latency,
+	# their predicted camera ray can sit >2 m laterally from the host's lagged
+	# position: re-anchor cleanly onto the host body aimed at `aim_point`
+	# instead of silently discarding the camera ray and firing crooked.
 	if (anchor_offset - direction * actor_depth).length() > 2.0:
-		return
+		var reanchored := aim_point - anchor
+		if not reanchored.is_finite() or reanchored.length_squared() <= 0.04:
+			return
+		ray_origin = anchor
+		direction = reanchored.normalized()
+		anchor_offset = Vector3.ZERO
+		actor_depth = 0.0
 	var aim_depth := (aim_point-ray_origin).dot(direction)
 	if not is_finite(aim_depth) or aim_depth <= actor_depth + CAMERA_MUZZLE_FORWARD + 0.02:
 		return
@@ -899,7 +910,10 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 	# the off hand of a dual pair may be the dagger, and a dagger must not sound
 	# like the sword beside it. The variant matters too: a stab is a push, not
 	# an arc.
-	SfxScript.swing(rig, _sound_point(), key, requested)
+	var sound_at := _sound_point()
+	SfxScript.swing(rig, sound_at, key, requested)
+	if damage_enabled:
+		CombatReceipts.record_fx("swing", sound_at, [SfxScript.swing_event(rig, key, requested), source_id])
 	return true
 
 
@@ -1430,14 +1444,27 @@ func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vect
 			continue
 		if not lag_rewind.segment_hits_row(frame,row,base,tip,radius):
 			continue
-		var contact: Vector3 = historical+Vector3.UP*1.1
+		var centre: Vector3 = historical + frame.offset[row]
+		var half := float(frame.axis[row])
+		var contact: Vector3 = centre
+		if base != tip:
+			if half > 0.0001:
+				var axis_vec := Vector3.UP * half
+				contact = Geometry3D.get_closest_points_between_segments(base, tip,
+					centre - axis_vec, centre + axis_vec)[0]
+			else:
+				contact = Geometry3D.get_closest_point_to_segment(centre, base, tip)
 		_melee_sight_query.from = actor.global_position + Vector3(0, 1.1, 0)
 		_melee_sight_query.to = contact
 		_melee_sight_query.exclude = state.exclude
 		if not space.intersect_ray(_melee_sight_query).is_empty():
 			continue
 		state.exclude.append(candidate.get_rid())
-		_resolve_melee_contact(hand,state,candidate,contact,false)
+		var shift: Vector3 = candidate.global_position - historical
+		var headshot: bool = not rig.is_diagonal_swing(hand) and (
+			Hitbox.blade_headshot(candidate, base + shift, tip + shift, radius)
+			or Hitbox.is_headshot(candidate, contact + shift))
+		_resolve_melee_contact(hand,state,candidate,contact,headshot)
 
 
 func _impact_force(state: Dictionary, at: Vector3, unit: Node3D) -> Vector3:
@@ -1494,11 +1521,13 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		contact_bonus *= proximity
 	if unit.has_method("receive_training_hit"):
 		unit.call("receive_training_hit", _impact_force(state, at, unit), damage)
+		CombatReceipts.record_target_ping(source_id, at)
 		if damage > 0.0 and actor.has_method("note_attack_landed"):
 			actor.note_attack_landed(unit, hand, damage, bool(state.get("crit", false)), event, at, contact_bonus)
 		return DEFENSE_NONE
 	if unit.has_method("receive_relic_hit"):
 		unit.call("receive_relic_hit", damage, source_id)
+		CombatReceipts.record_target_ping(source_id, at, unit.get("alive") == false)
 		return DEFENSE_NONE
 	var outcome := DEFENSE_NONE
 	# Name the striker before the blow lands so a mob can turn on the ranger
@@ -1550,7 +1579,8 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		# spent the blow, so a landed makeshift club thuds instead of cutting and
 		# a dagger's cut stays small.
 		# Remote blasts and beam ticks share this damage path, not its foley.
-		if state.get("melee_foley", true):
+		var melee_foley := bool(state.get("melee_foley", true))
+		if melee_foley:
 			SfxScript.landed(rig, at, hand)
 		if actor.has_method("note_weapon_blood"):
 			actor.note_weapon_blood(damage)
@@ -1562,6 +1592,9 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		if killed_by_contact:
 			# The kill throws blood back over the body that landed it.
 			BloodFx.spatter_kill(actor,rig,at,damage)
+		CombatReceipts.enrich_contact(unit, at, at - actor.global_position,
+			SfxScript.landed_event(rig, hand) if melee_foley else "", hand,
+			variant != "ability", killed_by_contact, true, source_id)
 	return outcome
 
 ## One radial beat of an item skill: an arc in front of the body or a full
@@ -1699,6 +1732,40 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 				target_combat.stagger(stagger_seconds)
 			elif unit.has_method("stagger"):
 				unit.stagger(stagger_seconds)
+	# Lag-compensated beam contacts for guests whose view trails moving mobs.
+	if lag_ticks > 0 and is_instance_valid(lag_rewind) and struck < ABILITY_MAX_VICTIMS:
+		var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks)
+		if not frame.is_empty():
+			var nodes: Array = frame.nodes
+			var beam_end := origin + line * length
+			for row in nodes.size():
+				if struck >= ABILITY_MAX_VICTIMS:
+					break
+				var candidate = nodes[row]
+				if not is_instance_valid(candidate) or not candidate is CollisionObject3D or not _strikeable(candidate) or candidate == actor:
+					continue
+				if (candidate.collision_layer & target_mask) == 0 or victims.has(candidate.get_instance_id()):
+					continue
+				if not lag_rewind.segment_hits_row(frame, row, origin, beam_end, radius):
+					continue
+				var hist_centre: Vector3 = frame.pos[row] + frame.offset[row]
+				if not hist_centre.is_finite():
+					continue
+				_melee_sight_query.from = origin
+				_melee_sight_query.to = hist_centre
+				_melee_sight_query.exclude = excluded
+				if not space.intersect_ray(_melee_sight_query).is_empty():
+					continue
+				var along := clampf((hist_centre - origin).dot(line), 0.0, length)
+				state["force_origin"] = origin + line * along
+				var outcome := _resolve_melee_contact("right", state, candidate, hist_centre, false)
+				struck += 1
+				if outcome == DEFENSE_NONE and stagger_seconds > 0.0:
+					var target_combat = candidate.get("combat")
+					if is_instance_valid(target_combat) and target_combat.has_method("stagger"):
+						target_combat.stagger(stagger_seconds)
+					elif candidate.has_method("stagger"):
+						candidate.stagger(stagger_seconds)
 	return struck
 
 
@@ -1901,6 +1968,7 @@ func _resolve_clash(unit: Node, target_combat, at: Vector3) -> void:
 	clash_cooldown = CLASH_BOT_DELAY
 	target_combat.clash_cooldown = 0.0
 	SfxScript.defense(at, true)
+	CombatReceipts.record_defense(at, CombatReceipts.DefenseKind.CLASH, "parry", -1, source_id)
 	clash.emit(at)
 
 func abort_melee_to_neutral() -> void:
@@ -1937,6 +2005,10 @@ func _block_feedback(unit: Node, at: Vector3, parried: bool,
 	# what it was made of, so the impact is heard as the shield the defender is
 	# actually holding rather than as one generic clash.
 	SfxScript.defense(at, parried, unit)
+	var def_kind := CombatReceipts.DefenseKind.PARRY if parried else (
+		CombatReceipts.DefenseKind.BLOCK if reset_attacker else CombatReceipts.DefenseKind.WEAK_BLOCK)
+	CombatReceipts.record_defense(at, def_kind, SfxScript.defense_event(parried, unit),
+		defender_slot, source_id)
 	if not parried and reset_attacker:
 		# A held block knocks aside the swing that contacted it. A dual wielder's
 		# other hand keeps its own clock and can continue into the opening.
@@ -2085,6 +2157,104 @@ static func bow_damage(archer, charge: float, shot_bonus: float = 0.0) -> float:
 ## One ordinary main-hand hit. Never inherit a previous overhead or volley.
 static func throw_damage(archer) -> float:
 	return bow_damage(archer, 1.0) if archer.weapon == "bow" else archer.melee_damage("right")
+
+
+func _predict_ready() -> bool:
+	return not damage_enabled and is_instance_valid(actor) and bool(actor.get("predicting")) \
+		and actor.get("alive") == true and actor.get("downed") == false \
+		and (actor.get("ability") == null or not actor.get("ability").active)
+
+
+## Client-side cosmetic prediction for melee swings (zero damage authority).
+func predict_melee(hand: String = "right", variant: String = "overhead") -> bool:
+	if not _predict_ready() or stagger_time > 0.0:
+		return false
+	var key := "left" if hand == "left" else "right"
+	if key == "left":
+		if rig.weapon != "dual": return false
+	elif rig.weapon not in ["sword", "dagger", "dual"]:
+		return false
+	if not rig.accepts_melee_variant(key, variant):
+		return false
+	if melee_progress_for(key) < 1.0 - 0.000001 or not rig.can_begin_melee(key):
+		return false
+	var other_active: bool = rig.is_melee()
+	if other_active and rig.weapon != "dual":
+		return false
+	var cost := _melee_stamina(key)
+	if not Stamina.can_pay(actor, cost):
+		return false
+	Stamina.spend(actor, cost)
+	if other_active:
+		stop_block()
+	else:
+		stop_for_action()
+	update_aim()
+	staff_melee = bool(rig.staff_active)
+	if not rig.begin_melee(key, variant):
+		return false
+	_set_melee_progress(key, 0.0)
+	attack_progress = 0.0
+	_sync_display_progress()
+	SfxScript.swing(rig, _sound_point(), key, variant)
+	return true
+
+
+## Client-side cosmetic prediction for bow/crossbow draw (zero damage authority).
+func predict_draw(arrows: int = 1, basic_only: bool = false) -> bool:
+	if not _predict_ready() or not can_draw():
+		return false
+	if not Stamina.can_pay(actor, BOW_STAMINA * arrows):
+		return false
+	stop_block()
+	rig.begin_draw()
+	_basic_bow_draw = basic_only
+	if arrows > 1:
+		rig.stack_nock(arrows - 1)
+	if rig.is_crossbow():
+		predict_release_draw()
+	else:
+		update_aim()
+	return true
+
+
+## Client-side cosmetic prediction for bow/crossbow release (spawns local visual
+## arrow via `shot` signal; host resolves actual damage and reconciles via shot_seq).
+func predict_release_draw() -> bool:
+	if not _predict_ready() or rig.phase not in ["DRAWING", "HOLDING"]:
+		return false
+	if quiver_empty() or stagger_time > 0.0 or not Stamina.spend(actor, BOW_STAMINA * rig.nock_arrows()):
+		rig.cancel_draw()
+		return false
+	update_aim()
+	if launch_origin.is_finite() and launch_direction.length_squared() > 0.5:
+		rig.release_string(launch_origin, launch_direction)
+	else:
+		rig.release_string()
+	return true
+
+
+## Client-side cosmetic prediction for weapon throw draw/release.
+func predict_throw() -> bool:
+	if not _predict_ready() or not can_throw():
+		return false
+	stop_block()
+	if not rig.begin_throw():
+		return false
+	update_aim()
+	return true
+
+
+func predict_release_throw() -> bool:
+	if not _predict_ready() or rig.phase not in ["T_DRAW", "T_HOLD"] or rig.weapon == "none":
+		return false
+	if stagger_time > 0.0 or not _throw_available() \
+			or not Stamina.spend(actor, BOW_STAMINA if rig.weapon == "bow" else _melee_stamina()):
+		rig.cancel_draw()
+		return false
+	update_aim()
+	rig.release_throw()
+	return true
 
 
 func _on_rig_shot(origin: Vector3, direction: Vector3, speed: float, charge: float) -> void:

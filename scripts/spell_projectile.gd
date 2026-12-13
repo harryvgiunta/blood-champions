@@ -18,6 +18,7 @@ const EnemyAbilityVfx = preload("res://scripts/vfx/enemy_ability_vfx.gd")
 const Ribbon = preload("res://scripts/vfx/flight_ribbon.gd")
 const PlayerRibbon = preload("res://scripts/vfx/player_flight_ribbon.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
@@ -56,6 +57,9 @@ var bounce_provider: Callable = Callable()
 var source_rig
 ## The caster's body; mobs read it through `note_attacker`.
 var shooter: Node3D
+## Backward reconciliation for guest-cast staff bolts.
+var lag_comp = null
+var lag_ticks := 0
 var attacker_position := Vector3.ZERO
 var visual_only := false
 ## A reliable staff mirror travels along the host's ray; it never queries local
@@ -267,6 +271,14 @@ func _fly(delta: float) -> void:
 			_query.from = global_position
 			_query.to = end
 			var hit := space.intersect_ray(_query)
+			if lag_comp != null and lag_ticks > 0:
+				if hit.is_empty():
+					var hist := _lag_historical_hit(global_position, end)
+					if not hist.is_empty():
+						hit = hist
+				elif hit.collider != null and (hit.collider.has_method("take_damage") or hit.collider.has_method("receive_melee")) \
+						and lag_comp.refuses(int(hit.collider_id), lag_comp.latest_tick() - lag_ticks, global_position, end, 0.08):
+					hit = _lag_historical_hit(global_position, end)
 			if hit.is_empty():
 				global_position = end
 				break
@@ -336,8 +348,10 @@ func _handle_hit(hit: Dictionary) -> Leg:
 	elif authoritative_damage and not unit and blast_radius <= 0.0:
 		if collider.has_method("receive_training_hit"):
 			collider.call("receive_training_hit", velocity, damage)
+			CombatReceipts.record_target_ping(source_id, hit.position)
 		elif collider.has_method("receive_relic_hit"):
 			collider.call("receive_relic_hit", damage, source_id)
+			CombatReceipts.record_target_ping(source_id, hit.position, collider.get("alive") == false)
 	if leg != Leg.STOP:
 		_excluded.append(hit.rid) # Not the body we're aiming at next.
 		_query.exclude = _excluded
@@ -377,6 +391,42 @@ func _try_bounce(collider: Object, at: Vector3) -> bool:
 	return true
 
 
+func _lag_historical_hit(from: Vector3, to: Vector3) -> Dictionary:
+	if lag_comp == null or lag_ticks <= 0:
+		return {}
+	var frame: Dictionary = lag_comp.frame_for(lag_comp.latest_tick() - lag_ticks)
+	if frame.is_empty():
+		return {}
+	var nodes: Array = frame.nodes
+	for row in nodes.size():
+		var candidate = nodes[row]
+		if not is_instance_valid(candidate) or not candidate is CollisionObject3D:
+			continue
+		if candidate.get("alive") != true or candidate == shooter or candidate.has_meta("ironwood_player"):
+			continue
+		if not (candidate.has_method("take_damage") or candidate.has_method("receive_melee")):
+			continue
+		if (candidate.collision_layer & hit_mask) == 0:
+			continue
+		if _excluded.has(frame.rids[row]) or _victims.has(candidate.get_instance_id()):
+			continue
+		if not lag_comp.segment_hits_row(frame, row, from, to, 0.08):
+			continue
+		var centre: Vector3 = frame.pos[row] + frame.offset[row]
+		if not centre.is_finite():
+			continue
+		var hit_point := Geometry3D.get_closest_point_to_segment(centre, from, to) if from != to else to
+		var normal := -velocity.normalized() if velocity.length_squared() > 0.001 else Vector3.UP
+		return {
+			"collider": candidate,
+			"collider_id": candidate.get_instance_id(),
+			"rid": frame.rids[row],
+			"position": hit_point,
+			"normal": normal,
+		}
+	return {}
+
+
 func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amount: float = damage) -> void:
 	var direction := incoming.normalized()
 	if is_instance_valid(shooter) and unit.has_method("note_attacker"):
@@ -397,6 +447,8 @@ func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amou
 		return
 	if is_instance_valid(source_rig):
 		BloodFx.impact(source_rig, at, direction, paid, false)
+	CombatReceipts.enrich_contact(unit, at, direction, "", "right", false, false,
+		is_instance_valid(source_rig), source_id)
 	if on_hit.is_valid():
 		on_hit.call(unit, at, paid, crit, proc_coeff)
 

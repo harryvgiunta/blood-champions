@@ -19,7 +19,7 @@ func setup(possession_controller) -> void:
 	# leave, and the host's answers take it to come back, which is a round trip.
 	var asked := NetReplication.requested_link()
 	_reliable_actions.clear()
-	_link.configure(asked.x, asked.y, asked.z)
+	_link.configure(asked.x, asked.y, asked.z, NetReplication.requested_burst())
 
 
 ## The simulated link's own clock. A deferred packet lands on the physics frame

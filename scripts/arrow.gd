@@ -18,6 +18,7 @@ const Surface = preload("res://scripts/blood_surface.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const ArrowPlumage = preload("res://scripts/vfx/arrow_plumage.gd")
 const GRAVITY := Vector3(0.0, -4.0, 0.0)
@@ -41,6 +42,13 @@ var hostile_visuals := false
 var shooter: Node3D
 var hit_mask := 1 | 2
 var authoritative_damage := true
+## True for a guest's Frame-0 locally predicted cosmetic shaft before the host's
+## authoritative launch reconciles it. Stops visually on walls/mobs; zero damage.
+var predicted_cosmetic := false
+## Guest correlation sequence & peer echoed on authoritative launches for
+## duplicate-free prediction adoption on the shooting client.
+var shot_seq := 0
+var shooter_peer := 0
 var pierce := 0
 ## The arena's own reading of this shaft. `crit` is whether the shot rolled one
 ## (damage is already multiplied by the shooter); `proc_coeff` is the profile's
@@ -210,11 +218,32 @@ func _fly(delta: float) -> void:
 	var fall := GRAVITY * maxf(gravity_scale, 0.0)
 	var remaining := delta + _pending_flight
 	_pending_flight = 0.0
-	if not authoritative_damage or hit_mask == 0:
+	if not authoritative_damage and not predicted_cosmetic or hit_mask == 0:
 		# A mirror integrates the host's course; it never judges a contact.
 		global_position += velocity * remaining + fall * (0.5 * remaining * remaining)
 		if _streak != null: _record_flight(_displayed_tip())
 		velocity += fall * remaining
+	elif predicted_cosmetic and not authoritative_damage:
+		# Visual-only local predicted arrow: stops cleanly on walls/mobs with
+		# zero gameplay damage, sound, blood, or authoritative callbacks.
+		var from := global_position
+		var next := from + velocity * remaining + fall * (0.5 * remaining * remaining)
+		_query.from = from
+		_query.to = next
+		var hit := get_world_3d().direct_space_state.intersect_ray(_query) if from != next else {}
+		if hit.is_empty():
+			global_position = next
+			if _streak != null: _record_flight(_displayed_tip())
+			velocity += fall * remaining
+		else:
+			global_position = hit.position
+			flying = false
+			var collider: Object = hit.collider
+			if collider != null and (collider.has_method("take_damage") or collider.has_method("receive_relic_hit")):
+				visible = false
+			_visual_elapsed = VISUAL_BLEND_SECONDS
+			_place_visual()
+			flight_stopped.emit()
 	else:
 		var contacts := 0
 		while remaining > 0.0:
@@ -304,6 +333,7 @@ func _handle_hit(hit: Dictionary) -> void:
 		flying = false
 		if authoritative_damage:
 			collider.call("receive_training_hit", velocity, _filtered(collider, hit.position))
+			CombatReceipts.record_target_ping(source_id, hit.position)
 		var anchor: Node3D = collider.training_anchor(int(hit.shape))
 		reparent(anchor, true)
 		_visual_elapsed = VISUAL_BLEND_SECONDS
@@ -317,6 +347,7 @@ func _handle_hit(hit: Dictionary) -> void:
 	if collider.has_method("receive_relic_hit"):
 		if authoritative_damage:
 			collider.call("receive_relic_hit", _filtered(collider, hit.position), source_id)
+			CombatReceipts.record_target_ping(source_id, hit.position, collider.get("alive") == false)
 		flying = false
 		visible = false
 		flight_stopped.emit()
@@ -396,15 +427,53 @@ func _handle_hit(hit: Dictionary) -> void:
 		visible = false
 	impacted.emit(hit_enemy, hit.position)
 
+## Reconcile a guest's Frame-0 predicted arrow with the host's authoritative
+## launch: keep flying seamlessly (no duplicate arrow or backward teleport),
+## apply authoritative modifiers, and hand terminal/redirect control to the host.
+func adopt_authoritative(origin: Vector3, heading: Vector3, speed: float, meta: Dictionary = {}) -> void:
+	predicted_cosmetic = false
+	authoritative_damage = false
+	hit_mask = 0
+	if meta.has("g"):
+		gravity_scale = float(meta.g)
+	if meta.has("sc"):
+		var s := float(meta.sc)
+		if s > 0.05:
+			scale = Vector3.ONE * s
+	if meta.has("sp"):
+		spiral = float(meta.sp)
+	var dir := heading.normalized()
+	if dir.length_squared() < 0.5:
+		return
+	var auth_vel := dir * speed
+	var fall := GRAVITY * maxf(gravity_scale, 0.0)
+	var t := clampf(age, 0.0, 0.35)
+	var projected := origin + auth_vel * t + fall * (0.5 * t * t)
+	var projected_vel := auth_vel + fall * t
+	if flying:
+		_visual_start = _displayed_tip()
+		_spawn_position = projected
+		_has_visual_start = true
+		_visual_elapsed = 0.0
+		global_position = projected
+		velocity = projected_vel
+		_spiral_axis = dir
+		_face(velocity)
+		_place_visual()
+
+
 ## A mirror accepts a finished socket from the host. It neither measures skin
 ## nor queries physics, and cannot pay a wound or replay a launch sound.
-func seat_mirrored(body: Node3D, bone: StringName, local_tip: Transform3D, seconds_left: float) -> bool:
+func seat_mirrored(body: Node3D, bone: StringName, local_tip: Transform3D, seconds_left: float,
+		stained_damage: float = 0.0) -> bool:
 	if authoritative_damage or hit_mask != 0 or not is_instance_valid(body) or seconds_left <= 0.0:
 		return false
 	if not _mount_shaft(body.get("rig") as Node3D, bone, local_tip): return false
 	flying = false
 	age = STUCK_LIFETIME - clampf(seconds_left, 0.0, STUCK_LIFETIME)
 	visible = true
+	if stained_damage > 0.0:
+		BloodFx.stain_projectile(_visual, stained_damage)
 	flight_stopped.emit()
 	return true
 
@@ -499,6 +568,7 @@ func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 	if paid <= 0.0:
 		return false
 	BloodFx.impact(self, at, velocity, paid, headshot)
+	CombatReceipts.enrich_contact(target, at, velocity, "", "right", false, false, true, source_id)
 	if on_hit.is_valid():
 		on_hit.call(target, at, paid, crit, proc_coeff)
 	if not target.has_meta(&"admin_practice"):
@@ -526,8 +596,9 @@ func _filtered(_target, at: Vector3) -> float:
 	return maxf(0.0, damage * maxf(0.0, float(damage_filter.call(at))))
 
 
-## A body the shooter's frame put under this swept shaft, resolved now. The
-## first such body takes the impact exactly like a present-time hit would.
+## A body the shooter's frame put under this swept shaft, resolved now.
+## Preserves real headshots (shifted from historical capsule to live skull),
+## shields, plumage contact ink, piercing and ricochets for full guest parity.
 func _lag_historical_hit(from: Vector3, to: Vector3, step: float, fall: Vector3) -> bool:
 	var frame: Dictionary = lag_comp.frame_for(lag_comp.latest_tick() - lag_ticks)
 	if frame.is_empty():
@@ -545,24 +616,66 @@ func _lag_historical_hit(from: Vector3, to: Vector3, step: float, fall: Vector3)
 		var point: Vector3 = frame.pos[row]
 		if not point.is_finite():
 			continue
-		# History tests a full capsule and reports its feet, not a surface
-		# normal. Project its centre onto the sweep for the impact velocity.
-		var centre := point + Vector3.UP * 1.1
-		velocity += fall * _contact_time(from, to, centre, Vector3.ZERO, step, fall)
-		global_position = to
-		if _streak != null: _record_flight(Geometry3D.get_closest_point_to_segment(centre, from, to) if from != to else to)
+		var centre: Vector3 = point + frame.offset[row]
+		var half := float(frame.axis[row])
+		var axis_vec := Vector3.UP * half
+		var hit_point := to
+		if from != to:
+			if half > 0.0001:
+				var pair := Geometry3D.get_closest_points_between_segments(from, to,
+					centre - axis_vec, centre + axis_vec)
+				hit_point = pair[0]
+			else:
+				hit_point = Geometry3D.get_closest_point_to_segment(centre, from, to)
+		velocity += fall * _contact_time(from, to, hit_point, Vector3.ZERO, step, fall)
+		global_position = hit_point
+		if ArrowPlumage.PALETTE.has(ability_id):
+			var world := get_parent()
+			while world != null and not world is Node3D: world = world.get_parent()
+			var outward := -velocity.normalized() if velocity.length_squared() > 0.001 else Vector3.UP
+			if hostile_visuals:
+				ArrowPlumage.hostile_contact(world as Node3D, ability_id, hit_point, outward, false)
+			else:
+				ArrowPlumage.contact(world as Node3D, ability_id, hit_point, outward, false)
+			ink_contact.emit(hit_point, outward, false)
+		if _streak != null: _record_flight(hit_point)
+		var defender := Shield.intercept(candidate, velocity, source_id, shooter, hit_point) if authoritative_damage else null
+		if defender != null:
+			flying = false
+			hide()
+			flight_stopped.emit()
+			impacted.emit(false, hit_point)
+			return true
+		var shifted_hit: Vector3 = hit_point + ((candidate as Node3D).global_position - point)
+		var headshot := Hitbox.is_headshot(candidate, shifted_hit)
+		SfxScript.shaft_contact(hit_point, true)
+		var fake_hit := {"collider": candidate, "collider_id": candidate.get_instance_id(),
+			"rid": candidate.get_rid(), "position": hit_point}
+		if pierce > 0:
+			if authoritative_damage:
+				_note_attacker(candidate)
+				_note_impact(candidate)
+				if headshot:
+					_note_headshot(candidate)
+				_apply_body_hit(candidate, hit_point, headshot)
+			pierce -= 1
+			damage *= 1.0 + maxf(pierce_growth, 0.0)
+			_pass_body(fake_hit)
+			impacted.emit(true, hit_point)
+			return true
 		flying = false
-		visible = false
+		var applied_hit := false
 		if authoritative_damage:
-			var headshot := Hitbox.is_headshot(candidate,point+Vector3.UP*1.1)
 			_note_attacker(candidate)
 			_note_impact(candidate)
 			if headshot:
 				_note_headshot(candidate)
-			_apply_body_hit(candidate, point, headshot)
-		SfxScript.shaft_contact(point, true)
+			applied_hit = _apply_body_hit(candidate, hit_point, headshot)
+		if applied_hit and _try_bounce(fake_hit):
+			return true
+		visible = false
 		flight_stopped.emit()
-		impacted.emit(true,point)
+		impacted.emit(true, hit_point)
 		return true
 	return false
 

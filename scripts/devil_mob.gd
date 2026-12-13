@@ -31,6 +31,7 @@ const DemonFireScript = preload("res://scripts/warband/demon_fire.gd")
 const MobLod = preload("res://scripts/mob_lod.gd")
 const Elements = preload("res://scripts/elements.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const VoiceScript = preload("res://scripts/audio/voice.gd")
 const VoiceEmitterScript = preload("res://scripts/audio/voice_emitter.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
@@ -582,8 +583,9 @@ func _physics_process(delta: float) -> void:
 	if replica:
 		# Between packet corrections, sample this phase, never predict the next
 		# attack (or its damage). No animation restarts on a duplicate packet.
-		if state in ["WINDUP", "STRIKE", "RECOVER", "CAST"]:
-			_state_time += delta
+		_motion_rate = Elements.visual_motion(self)
+		if _motion_rate > 0.0 and state in ["WINDUP", "STRIKE", "RECOVER", "CAST", "ERUPT"]:
+			_state_time += delta * _motion_rate
 		_advance_presentation()
 		return
 	# Gate the shared watcher, wildkin, ocular and flight clocks before
@@ -1827,9 +1829,9 @@ func note_impact(force: Vector3) -> void:
 
 
 func take_damage(amount: float, source_id: int, headshot: bool = false) -> void:
-	DamageNumbers.begin_hit(self)
-	if not alive:
+	if replica or not alive:
 		return
+	DamageNumbers.begin_hit(self)
 	# A headshot is only worth a head, and a chop only worth a split, if this is
 	# the blow that named it.
 	var flight := _head_shot
@@ -1856,6 +1858,8 @@ func take_damage(amount: float, source_id: int, headshot: bool = false) -> void:
 	DamageNumbers.spawn(self, get_aim_position(), applied, false, headshot, "SLAIN" if health <= 0.0 else "")
 	BloodFx.wound(self, blood_rig(), get_aim_position(), applied, headshot,
 		health <= 0.0, blood_scale())
+	CombatReceipts.record_damage(self, get_aim_position(), applied, source_id, headshot,
+		health <= 0.0, false, health)
 	if health <= 0.0:
 		_enter_dead(true, flight, applied, chop)
 		return
@@ -1973,6 +1977,7 @@ func _enter_dead(announce: bool, severed := Vector3.ZERO, damage := 0.0,
 		# Only the authority resolves a killer's `last_hitter` id, so only it
 		# asks the killer for a line.
 		VoiceScript.kill_quip(last_hitter)
+		CombatReceipts.record_fx("kill_quip", global_position, last_hitter)
 		Perf.end()
 	# Keep the settled body intact for the shared five minutes.
 	Perf.begin("corpse.hold")
@@ -2106,8 +2111,10 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 	# The pool the host scaled this body to: a wave's life rides on it, and a bar
 	# that only knew the authored pool would read a doubled body as half dead.
 	max_health = float(state.get("m", max_health))
-	health = state.h
+	var next_health := float(state.h)
 	alive = state.a
+	if not alive or tick < 0 or tick >= int(get_meta(&"receipt_hp_tick", -1)):
+		health = next_health
 	velocity = state.v
 	_replica_grounded = bool(state.get("g", true))
 	_state_at = Time.get_ticks_msec() / 1000.0
@@ -2126,11 +2133,14 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 	if alive and is_instance_valid(_visual):
 		_advance_presentation()
 	HitFeedback.observe(self, int(state.get("hit", _hit_serial)), hit_admission, blood_rig())
-	# The host commits the swing; the guest hears the windup off the state change
-	# the snapshot carries, which is the authority's own rule one packet late.
-	if previous_state != "WINDUP" and self.state == "WINDUP":
+	# The host commits the swing; the guest hears the windup/cast off the state change
+	# the snapshot carries, and the melee swing whoosh on STRIKE entry.
+	if (previous_state != "WINDUP" and self.state == "WINDUP") \
+			or (previous_state != "CAST" and self.state == "CAST"):
 		_voice.say("attack")
-	if health < previous_health:
+	if previous_state != "STRIKE" and self.state == "STRIKE" and _committed_attack != "bow":
+		SfxScript.swing(self, blood_strike_point())
+	if not hit_admission and not CombatReceipts.client_receipt_driven and health < previous_health:
 		var applied: float = previous_health - health
 		DamageNumbers.spawn(self, get_aim_position(), applied, false, false, "SLAIN" if health <= 0.0 else "")
 		BloodFx.wound(self, blood_rig(), get_aim_position(), applied, false,
@@ -2138,15 +2148,19 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 	if was_alive and not alive:
 		var cause: Vector4 = state.get("k", Vector4.ZERO)
 		_cleave_kind = "vertical" if cause.w > 2.5 else "horizontal"
+		var sever_damage := maxf(previous_health - health, 30.0)
 		_enter_dead(false,
 			Vector3(cause.x, cause.y, cause.z) if cause.w > 0.5 and cause.w < 1.5 \
 				else Vector3.ZERO,
-			0.0,
+			sever_damage,
 			Vector3(cause.x, cause.y, cause.z) if cause.w > 1.5 else Vector3.ZERO)
 		# Clear the replica's copy of the kit after the pose is pinned, just as
 		# on the authority. Taking it earlier can solve an empty-handed stance.
-		if replica and has_method("take_weapon_item"):
-			call("take_weapon_item")
+		if replica:
+			if has_method("take_weapon_item"):
+				call("take_weapon_item")
+			if has_method("take_off_item"):
+				call("take_off_item")
 
 
 func get_aim_position() -> Vector3:

@@ -71,7 +71,7 @@ func step(delta: float) -> void:
 			continue
 		# The warning still belongs to the caster. A field already released
 		# is independent, and mirrors still wait for the host's release cue.
-		if not cast.released and not cast.mirror and Elements.motion(cast.caster) == 0.0:
+		if not cast.released and is_instance_valid(cast.caster) and Elements.visual_motion(cast.caster) == 0.0:
 			continue
 		var now := cast.age + delta
 		if not cast.released:
@@ -235,7 +235,7 @@ func sync_peer(peer: int) -> void:
 func live_packets() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for cast: Rite in _live.values():
-		if _alive(cast.caster): out.append(_packet(cast, "sync"))
+		if cast.released or _alive(cast.caster): out.append(_packet(cast, "sync"))
 	return out
 
 func receive(event: Dictionary) -> void:
@@ -259,8 +259,8 @@ func receive(event: Dictionary) -> void:
 	var reconstructed := cast == null
 	if cast == null:
 		var mob: Node3D = director._replicas.get(str(event.mob))
-		if not is_instance_valid(mob) or _live.size() >= MAX_ACTIVE: return
-		cast = _stand(seq, id, mob, at, fixed, direction, int(event.style), true)
+		if (not is_instance_valid(mob) and not bool(event.get("released", false))) or _live.size() >= MAX_ACTIVE: return
+		cast = _stand(seq, id, mob if is_instance_valid(mob) else null, at, fixed, direction, int(event.style), true)
 	if cast.rite != id: return
 	if bool(event.released) and not cast.released:
 		cast.release(fixed)

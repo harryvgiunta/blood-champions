@@ -125,7 +125,7 @@ static func launch_volley(parent: Node3D, event: Dictionary, owner_body: Node3D,
 
 static func mirror(parent: Node3D, event: Dictionary, age: float) -> Node3D:
 	if age >= SONAR_LIFE: return null
-	var group := launch_volley(parent, event, null, true, event.cue == "release" and age <= 0.08)
+	var group := launch_volley(parent, event, null, true, event.cue == "release" and age <= 0.35)
 	for child in group.get_children(): child.advance_mirror(age)
 	return null if group.ended else group
 

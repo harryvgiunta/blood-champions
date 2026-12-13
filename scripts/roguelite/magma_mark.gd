@@ -35,7 +35,7 @@ static func draw(parent: Node3D, event: Dictionary, age := 0.0) -> Node3D:
 	if not lane: t.tween_callback(mark.queue_free)
 	if age > 0.0: t.custom_step(age)
 	if lane:
-		if age < 0.08: Sfx.play("stone_lock", event.at)
+		if age < 0.35: Sfx.play("stone_lock", event.at)
 	else:
 		Fx.particles(mark, "diamond_ember", Color("ff7520"), {"amount": 12, "life": 0.64,
 			"radius": radius * 0.78, "size": 0.11, "speed": 1.0, "gravity": Vector3.UP * 0.7, "one_shot": false})

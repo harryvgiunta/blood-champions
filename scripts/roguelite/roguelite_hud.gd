@@ -328,10 +328,10 @@ func _refresh() -> void:
 	var mob_slots: int = director._mobs.size()
 	var kills: int = director.total_kills
 	var hostiles := _last_hostiles
-	if mob_slots != _last_mob_slots or kills != _last_kills:
+	if director.is_client() or mob_slots != _last_mob_slots or kills != _last_kills:
 		_last_mob_slots = mob_slots
 		_last_kills = kills
-		hostiles = int(director._live_mobs())
+		hostiles = int(director.live_hostile_count()) if director.has_method("live_hostile_count") else int(director._live_mobs())
 	if hostiles != _last_hostiles:
 		_last_hostiles = hostiles
 		_hostile_label.text = "%d %s" % [hostiles, "hostile" if hostiles == 1 else "hostiles"]
@@ -525,8 +525,7 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	_recap_bank.visible = banked_keys >= 0
 	_recap_bank.text = str(banked_keys)
 	_recap_gold.text = str(int(receipt.gold))
-	_recap_guide.text = "Your host can begin the next run at the Start Run Portal." if director.is_client() \
-		else "Ready to go again? Press G at the blue waygate."
+	_recap_guide.text = "Ready to go again? Press G at the blue waygate."
 	_recap.reset_size()
 	_recap.show()
 	# Offer a cursor once, not every frame. Clicking anywhere else still plays
@@ -677,6 +676,11 @@ func refresh_shop(serial: int, wares: Array) -> void:
 	if _shop_open and _overlay_serial == serial:
 		_shop_wares = wares
 		_draw_shop(_shop_page, true)
+
+
+func show_shop_notice(text: String) -> void:
+	if _shop_open and is_instance_valid(_overlay_hint) and not text.is_empty():
+		_overlay_hint.text = text
 
 
 func _show_shop_gold(gold: int) -> void:

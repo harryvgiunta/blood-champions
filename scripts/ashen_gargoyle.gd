@@ -78,7 +78,7 @@ func _advance_cast(delta: float) -> void:
 			_visual._animate(0.0)
 			var hand: Vector3 = _visual.strike_hand_position()
 			var side := global_basis.x * global_basis.x.dot(hand - global_position)
-			SfxScript.rite("fireball", "cast", hand)
+			SfxScript.rite("fireball", "cast", hand, true)
 			for sign_x in [-1.0, 1.0]:
 				_fire_serial += 1
 				var shot := Ember.new()
