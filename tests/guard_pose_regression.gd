@@ -54,6 +54,7 @@ var binds: Array[Transform3D] = []
 var transforms: Array[Transform3D] = []
 var influences := 4
 var skinned := PackedVector3Array()
+var hit_bone := ""
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -76,6 +77,7 @@ func run() -> void:
 		dress(str(kit[0]),int(kit[1]),bool(kit[2]))
 		for look in LOOKS:
 			check_guard(str(kit[0]),int(kit[1]),bool(kit[2]),look)
+	check_staff_attacks()
 	rig.set_staff(0,false)
 	check_armored_carry()
 	holder.queue_free()
@@ -138,6 +140,42 @@ func check_armored_carry() -> void:
 			var label := "Sword %d, plate at %.2f" % [kind,height]
 			check(crossing == 0, "%s: pommel, crossguard and blade must clear the armor (%d intersections)" % [label,crossing])
 			check(side > 0.20 and rise > 0.40, "%s: ready steel is raised on the sword side, not level from the belt (%.3f m out, %.3f up)" % [label,side,rise])
+
+## The moving heel used to go through the chest between two perfectly
+## seated palms. Check the final bar against the skinned coat and plate,
+## including the handoff to carry, not just the damaging interval.
+func check_staff_attacks() -> void:
+	for setup in [["leather", "Male_Ranger_Body", 1.0, Vector3.ZERO, 0.0],
+			["plate", "Armor_Plate_Chest", 1.14, Vector3.RIGHT * 3.0, 0.0],
+			["plate", "Armor_Plate_Chest", 0.86, Vector3.ZERO, 1.0]]:
+		rig.set_body_height(setup[2])
+		rig.set_armor(Archer.ArmorData.SET_IDS.find(setup[0]))
+		var shell := rig.find_child(setup[1], true, false) as MeshInstance3D
+		check(shell != null and shell.is_visible_in_tree(), "staff test wears " + str(setup[1]))
+		if shell == null: continue
+		for surface in shell.mesh.get_surface_count():
+			bind_surface(shell, surface)
+			for kind in 2:
+				dress("sword", kind, true)
+				rig.set_cover(false, Vector3.ZERO, setup[4], false, Vector3.ZERO)
+				rig.set_locomotion(setup[3], true, Vector3.FORWARD)
+				rig.advance_animation(0.3)
+				for variant in ["diagonal_right", "diagonal_left", "overhead"]:
+					check_staff_stroke(variant, surface, setup[2], "%s %.2f staff %d %s" % [setup[0], setup[2], kind, variant])
+	rig.set_cover(false, Vector3.ZERO, 0.0, false, Vector3.ZERO)
+
+func check_staff_stroke(variant: String, surface: int, height: float, label: String) -> void:
+	check(rig.begin_melee("right", variant), label + ": starts")
+	# The overhead traverses its entire contact arc in a tenth of the clip.
+	var rate := 120 if variant == "overhead" else 60
+	var dt: float = rig.melee_seconds("right") / rate
+	for frame in range(rate + rate / 6):
+		skin_body()
+		var base: Vector3 = rig.get_blade_base("right")
+		var tip: Vector3 = rig.get_blade_tip("right")
+		var overlap := weapon_embedded(base, tip, 0.04 * height)
+		check(overlap == 0, label + ": shaft intersects surface %d near %s at frame %d" % [surface, hit_bone, frame])
+		rig.advance_animation(dt)
 
 func dress(weapon: String, index: int, staff: bool) -> void:
 	rig.set_staff(0,false)
@@ -207,15 +245,16 @@ func held_ahead(staff: bool, forward: Vector3) -> float:
 ## One frame's weapon against the skinned body: an axis-exact crossing plus four
 ## offsets the width of a shaft, so a piece held through a rib cannot slip between
 ## two triangles and pass.
-func weapon_embedded(base: Vector3, tip: Vector3) -> int:
+func weapon_embedded(base: Vector3, tip: Vector3, radius := 0.03) -> int:
 	var along := tip-base
 	var across := along.cross(Vector3.UP).normalized()
 	var around := along.cross(across).normalized()
-	for displacement in [Vector3.ZERO,across*0.03,-across*0.03,around*0.03,-around*0.03]:
+	for displacement in [Vector3.ZERO,across*radius,-across*radius,around*radius,-around*radius]:
 		for triangle in range(0,indices.size(),3):
 			if Geometry3D.segment_intersects_triangle(base+displacement,tip+displacement,
 					skinned[indices[triangle]],skinned[indices[triangle+1]],
 					skinned[indices[triangle+2]]) != null:
+				hit_bone = str(rig.skeleton.get_bone_name(bind_bones[joints[indices[triangle] * influences]]))
 				return 1
 	return 0
 

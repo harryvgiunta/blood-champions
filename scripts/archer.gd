@@ -205,16 +205,6 @@ const DIAGONAL_BLADE = [
 		"pelvis_load":0.44, "pelvis_cross":0.30, "chest_load":0.84, "chest_cross":0.38,
 		"lean_load":0.15, "lean_cross":0.30, "clavicle":0.16},
 ]
-## Two-handed horizontal cuts: chamber across the shoulder/chest, unwind from
-## the hips, and catch the head on a forward diagonal. The return-side cut is
-## lowered to the waist by the staff solve, not a mirrored sword-hilt orbit.
-const DIAGONAL_STAFF = {
-	"yaw_load":1.02, "yaw_cross":0.55, "rad_load":0.26, "rad_cross":0.32,
-	"fwd_load":0.16, "fwd_cross":0.54, "up_load":0.22, "up_cross":-0.26,
-	"blade_load":1.62, "blade_cross":0.58, "tip_load":0.10, "tip_down":-0.04,
-	"pelvis_load":0.46, "pelvis_cross":0.32, "chest_load":0.72, "chest_cross":0.50,
-	"lean_load":0.04, "lean_cross":0.10, "clavicle":0.16,
-}
 const STAFF_SUPPORT_SPAN := 0.23
 const STAFF_SWEEP_SPAN := 0.46
 const STAFF_REACH = [1.60,1.50]
@@ -549,6 +539,7 @@ var _display_full_body := false
 var _display_weapon := ""
 var _display_drawing := false
 var _display_diagonal := 0
+var _display_staff_chop := false
 var _blend_time := BLEND_SECONDS
 var _chop_wrist_key := Quaternion.IDENTITY
 var _display_time := 0.0
@@ -3808,6 +3799,18 @@ func _pose_melee_shoulders() -> void:
 	# On a dual overhead move only the chopping arm, not the other shoulder.
 	var dual := weapon == "dual"
 	if dual and (_melee_hand == "left" or _right_variant != "overhead"): return
+	if _display_staff_chop:
+		# Bring the support shoulder forward so the hands can extend together
+		# outside the right ribs instead of pulling the heel into the body.
+		var p := melee_progress_for("right")
+		var turn := 0.56 * smoothstep(0.12, 0.47, p) * (1.0 - smoothstep(0.63, 0.91, p))
+		var spine := _bone_world(_bones.spine_02)
+		spine.basis = Basis(Vector3.UP, -turn) * spine.basis
+		_set_bone_world(_bones.spine_02, spine)
+		var head := _bone_world(_bones.Head)
+		head.basis = Basis(Vector3.UP, turn * 0.8) * head.basis
+		_set_bone_world(_bones.Head, head)
+		return
 	var window := _melee_window()
 	if is_heavy_overhead(): window.x = chop_flight_window().x
 	var beat := WeaponMotion.beat(_phase_time, window, melee_seconds())
@@ -4245,8 +4248,8 @@ func _capture_authored_transition(whole_body: bool) -> void:
 			_lower_blend_pose[index] = skeleton.get_bone_pose(_leg_bones[index])
 
 func _compose_authored(diagonal_id: int) -> void:
-	if diagonal_id != 0 and diagonal_id != POSE_RETURN and _display_clip == _profile.clips.overhead.name:
-		if diagonal_id % 2 == 0:
+	if _display_clip == _profile.clips.overhead.name and (_display_staff_chop or (diagonal_id != 0 and diagonal_id != POSE_RETURN)):
+		if not _display_staff_chop and diagonal_id % 2 == 0:
 			for index in 5:
 				var left_pose := skeleton.get_bone_pose(_leg_bones[index])
 				var right_pose := skeleton.get_bone_pose(_leg_bones[index+5])
@@ -4647,6 +4650,9 @@ func _solve_pose(delta: float) -> void:
 		_display_drawing = drawing
 		_display_diagonal = diagonal_id
 	_display_time = time
+	# Borrow the overhead's body, never its sword wrists, including when
+	# rebuilding the outgoing pose for the transition back to guard.
+	_display_staff_chop = not roll_grip and _staff_shown() and has_melee("right") and _right_variant == "overhead"
 	# A spell in motion borrows the entire gait, including its pelvis. Its
 	# torso and arms still come from the authored performance above it.
 	_display_full_body = (full_body and not _spell_pose) or great_overhead or (high_chop and lower_clip == "Sword_Meridian_Fall")
@@ -4668,9 +4674,9 @@ func _solve_pose(delta: float) -> void:
 		for bone in _bone_count:
 			var pose := skeleton.get_bone_pose(bone)
 			_crouch_pose[bone] = pose.interpolate_with(_slide_crouch_pose[bone],slide_blend) if sliding else pose
-	if arm_overlay or (diagonal_body and not staff_sweep and clip == _profile.clips.overhead.name):
+	if arm_overlay or _display_staff_chop or (diagonal_body and not staff_sweep and clip == _profile.clips.overhead.name):
 		var carry_clip := "Sword_Idle"
-		if diagonal_body:
+		if diagonal_body or _display_staff_chop:
 			carry_clip = "Sword_Block_Loop" if weapon == "sword" and (swings_two_handed() or _staff_shown()) else "Sword_Idle_OneHand"
 		_sample_clip(carry_clip,fposmod(_motion_time,_clip_length(carry_clip)))
 		for index in _guard_bones.size():
@@ -4985,7 +4991,9 @@ func _solve_pose(delta: float) -> void:
 				_balance_ulna_roll(0)
 		if _short_return >= 0.0:
 			_return_short_arm()
-		if not roll_grip and _staff_shown() and (throwing or (has_melee("right") and _right_variant == "overhead")):
+		if _display_staff_chop:
+			_pose_staff_overhead()
+		elif not roll_grip and _staff_shown() and throwing:
 			_fit_staff_support()
 		if authored_grasp and not downed_pose and _roll_progress < 0.0:
 			_fit_baked_grasp()
@@ -5139,8 +5147,8 @@ func _begin_kit_transition(delta: float) -> void:
 	if shield_equipped:
 		key = 10 + (1 if _blocking else (2 if phase == "ABILITY" else 0))
 	elif _staff_shown():
-		# Sweep and thrust leave from and return to the coupled carry itself.
-		key = 20 + (1 if _blocking else (2 if is_ability() else (3 if has_melee("right") and _right_variant == "overhead" else 0)))
+		# All physical staff attacks leave from and regain the coupled carry.
+		key = 20 + (1 if _blocking else (2 if is_ability() else 0))
 	elif phase.begins_with("T_"):
 		# Raising any piece (also the branch or greatsword) has to take the
 		# actual support hand from carry into its authored throw chamber.
@@ -5317,37 +5325,87 @@ func _relieve_staff_sling_roll() -> void:
 	skeleton.set_bone_pose(bone,pose)
 	_set_bone_world(_arms[1][2],hand)
 
-## The two stations are on one rigid bar. Author their midpoint and the
-## head's azimuth/elevation, then place both wrists inside their common reach.
-## No previous-frame state: a guest can evaluate any sample of the cut.
+## The high blow leads with the heel. The return sits on the rear leg, then
+## drives the head up from below. Both depart from the same two-hand guard.
+## Turn the hips before the shoulders, and let the bar overtake both.
+func _staff_sweep_timeline(p: float, side: float) -> Dictionary:
+	var low := side < 0.0
+	var load := smoothstep(0.0, 0.20 if low else 0.25, p)
+	var hips := smoothstep(0.19 if low else 0.22, 0.46, p)
+	var shoulders := smoothstep(0.26, 0.56 if low else 0.51, p)
+	var drive := smoothstep(0.30 if low else 0.24, 0.55 if low else 0.48, p)
+	var release := smoothstep(SWING_FOLLOW_END, 1.0, p)
+	var chest := side * lerpf((-0.58 if low else -0.80) * load, 1.12, shoulders)
+	var lean := lerpf(0.24, -0.04, drive) if low else lerpf(-0.04, 0.13, drive)
+	var beat := WeaponMotion.beat(p, Vector2(SWING_LOAD_END, SWING_FOLLOW_END), 1.0)
+	return {
+		"load":load, "drive":drive, "release":release, "side":side,
+		"cut":_swing_chain(p, SWING_CHAIN_BLADE), "beat":beat,
+		"pelvis":side * lerpf(-0.46 * load, 0.55, hips), "chest":chest,
+		"chest_pitch":lean, "head_yaw":-0.74 * chest, "head_pitch":-0.72 * lean * load,
+		"clavicle":0.14,
+		"forward_transfer":(0.12 if low else 0.07) * drive,
+	}
+
 func _pose_staff_sweep(swing: Dictionary) -> void:
+	var side := float(swing.side)
+	var low := side < 0.0
+	var cut := float(swing.cut)
+	var beat := float(swing.beat)
+	var motion := WeaponMotion.sample(_melee_motion_keys("right"), beat)
+	var weight := smoothstep(-1.0, -0.24, beat) * (1.0 - smoothstep(0.28, 1.0, beat))
+	var collect := smoothstep(0.0, 0.82, beat)
+	# A centre grip cannot swing like a sword: aiming the head straight out
+	# from the sternum puts the other half through the ribs. Orbit the palms
+	# on the OUTSIDE of the turn, with the shaft tangent to that orbit.
+	var turn := lerpf(-0.38 if low else -0.61, 1.57 if low else 1.66, cut)
+	turn = lerpf(turn, 0.0, collect)
+	var outside := global_basis.x.normalized() * side
+	var forward := -global_basis.z.normalized()
+	var along := outside * cos(turn) + forward * sin(turn)
+	var outward := forward * cos(turn) - outside * sin(turn)
+	# The heel falls across the shoulder line and checks short. The low
+	# return reaches farther, then rises into a diagonal guard on the pullback.
+	var pitch := lerpf(-0.36, 0.12, cut) if low else lerpf(0.35, -0.21, cut)
+	pitch = lerpf(pitch, side * -0.49, collect) + motion.w * 0.45
+	var axis := -side * (along * cos(pitch) + Vector3.UP * sin(pitch))
+	var lift := lerpf(-0.34, -0.26, cut) if low else lerpf(0.025, -0.10, cut)
+	var extension := lerpf(-0.05, 0.19 if low else 0.12, float(swing.drive))
+	var offset := outward * (0.37 + 0.055 * sin(PI * cut) + motion.z) \
+		+ along * (lerpf(extension, -0.06, collect) + motion.x) \
+		+ Vector3.UP * (lerpf(lift, -0.14, collect) + motion.y)
+	_grip_staff(offset, axis, (0.15 if low else 0.64) * (1.0 - cut), weight, STAFF_SWEEP_SPAN)
+
+## The authored overhead supplies the weight transfer. Key the short clasp
+## and the direction of the whole bar instead of rotating about a sword hilt.
+func _pose_staff_overhead() -> void:
+	var p := melee_progress_for("right")
+	var window := _melee_window("right") / _right_melee_duration
+	var load := smoothstep(0.09, 0.40, p) * (1.0 - smoothstep(window.y, 0.89, p))
+	var fall := smoothstep(window.x - 0.045, window.y + 0.01, p)
+	var take := smoothstep(0.0, 0.21, p) * (1.0 - smoothstep(0.77, 1.0, p))
 	var right := global_basis.x.normalized()
 	var forward := -global_basis.z.normalized()
-	var side := float(swing.side)
-	var drive := float(swing.drive)
-	var motion: Vector4 = swing.motion
-	var yaw := float(swing.blade_yaw) + side * float(swing.drag)
-	var pitch := float(swing.blade_pitch) + motion.w * 0.65
-	var heading := forward*cos(yaw)+right*sin(yaw)
-	var axis := heading*cos(pitch)+Vector3.UP*sin(pitch)
-	var low := side < 0.0
-	# Slide the widely separated palms sideways together. Keep the shaft nearly
-	# level through contact instead of pitching its head down like a wheelbarrow.
-	var offset := right*(side*lerpf(0.16,-0.16,drive)) \
-		+ forward*(0.34+0.10*sin(PI*drive)+0.04*drive) \
-		+ Vector3.UP*lerpf(-0.04 if not low else -0.38,-0.07 if not low else -0.44,drive)
-	# Shift the midpoint, not a single fist. The low sweep scoops up on
-	# the way home rather than running the high sweep in reverse.
-	offset += right * (side * motion.x) + forward * motion.z + Vector3.UP * (motion.y * (-0.7 if low else 1.0))
-	var weight := float(swing.load)*(1.0-float(swing.release))
-	# The loose casting socket is not the centre of the skinned closed fist.
-	# Acquire the existing cylindrical grasp only for these physical sweeps;
-	# the overhead, guard and open spell gestures retain their authored hands.
-	_sword_grip.origin = _tool_grip.lerp(MeleeGrip.socket_center(1,MeleeGrip.STEEL),weight)
-	_sword_grip_left.origin = _tool_grip_left.lerp(MeleeGrip.socket_center(0,MeleeGrip.STEEL),weight)
-	_seat_staff(offset,axis,drive,weight,STAFF_SWEEP_SPAN)
-	_digit_contact.wrap(1,MeleeGrip.STEEL,weight)
-	_digit_contact.wrap(0,MeleeGrip.STEEL,weight)
+	var guard := (-right * 0.94 + Vector3.UP * 0.32 + forward * 0.12).normalized()
+	var elevation := lerpf(2.13, -0.42, fall)
+	# Lead with the downward motion. Turning inward too early sweeps the
+	# heel across the driving cuff while the arm is still extending.
+	var close := fall * fall * fall
+	var arc := forward * cos(elevation) + Vector3.UP * sin(elevation) + right * lerpf(0.22, -0.30, close)
+	var axis := guard.slerp(arc.normalized(), load)
+	var gather := forward * 0.41 - Vector3.UP * 0.23 - right * 0.04
+	var reach := right * 0.21 + forward * lerpf(0.33, 0.36, fall) + Vector3.UP * lerpf(0.21, -0.09, fall)
+	_grip_staff(gather.lerp(reach, load), axis, load * (1.0 - fall), take, STAFF_SUPPORT_SPAN)
+
+## Close on the wood before extending either arm. The loose casting socket
+## sits back by the wrist; rotating there drags the bar through the cuffs.
+func _grip_staff(offset: Vector3, axis: Vector3, elbow: float, weight: float, span: float) -> void:
+	var clasp := smoothstep(0.0, 0.24, weight)
+	_sword_grip.origin = _tool_grip.lerp(MeleeGrip.socket_center(1, MeleeGrip.STEEL), clasp)
+	_sword_grip_left.origin = _tool_grip_left.lerp(MeleeGrip.socket_center(0, MeleeGrip.STEEL), clasp)
+	_seat_staff(offset, axis, elbow, weight, span)
+	_digit_contact.wrap(1, MeleeGrip.STEEL, clasp)
+	_digit_contact.wrap(0, MeleeGrip.STEEL, clasp)
 
 func _pose_staff_thrust() -> void:
 	var window := _melee_window("right")
@@ -5387,10 +5445,34 @@ func _seat_staff(offset_from_shoulders: Vector3, axis: Vector3, drive: float, we
 	var shaft := axis if weight >= 1.0 else carry_axis.slerp(axis,weight).normalized()
 	var carry_centre := handle.origin-handle.basis.z*(0.5*STAFF_SUPPORT_SPAN)
 	centre = carry_centre.lerp(centre,weight)
+	if is_diagonal_swing("right"):
+		# The blended carry has its own angle, particularly over a running
+		# stride. Keep the entire line outside the posed chest, not just the
+		# two grip points. Bend the elbows in the turning shoulder frame.
+		var normal := shaft.cross(Vector3.UP).normalized()
+		var ribs := _bone_world(_bones.spine_03).origin
+		var waist := _bone_world(_bones.spine_01).origin
+		var depth := minf(normal.dot(centre-ribs), normal.dot(centre-waist))
+		centre += normal * maxf(0.0, 0.32 * scale_m - depth)
+		right = (rs-ls).slide(Vector3.UP).normalized()
 	var rp := (re-rs).normalized().lerp((right-Vector3.UP*(1.0-drive)).normalized(),weight)
 	var lp := (le-ls).normalized().lerp((-right*0.82-Vector3.UP*0.72).normalized(),weight)
 	var front := shaft*(span*0.5)
 	var r_basis := _staff_sweep_grasp(main,_sword_grip,rs,re,centre-front,shaft,rp,weight,1)
+	if _display_staff_chop:
+		# As the head comes down, the heel travels back along the driving
+		# forearm. Roll the wrist and elbow under it together; the grip axis
+		# and the hand stations are unchanged by this rotation.
+		var p := melee_progress_for("right")
+		var tuck := smoothstep(0.46, 0.55, p) * (1.0 - smoothstep(0.73, 0.86, p))
+		if tuck > 0.0:
+			# Keep the elbow out until the staff is nearly level. Folding
+			# straight down while it is still upright traps the sleeve.
+			var lower := smoothstep(0.535, 0.59, p)
+			var under := (right * (1.0 - 0.72 * lower) - Vector3.UP * lower).slide(shaft).normalized()
+			var wrist := (r_basis * (-_sword_grip.origin)).slide(shaft)
+			r_basis = Basis(shaft, wrist.signed_angle_to(under, shaft) * tuck) * r_basis
+			rp = rp.lerp(under, tuck)
 	var l_basis := _staff_sweep_grasp(support,_sword_grip_left,ls,le,centre+front,shaft,lp,weight,0)
 	var rear := centre-shaft*(span*0.5)-r_basis*(_sword_grip.origin*main.basis.get_scale())
 	var lead := centre+shaft*(span*0.5)-l_basis*(_sword_grip_left.origin*support.basis.get_scale())
@@ -5444,19 +5526,7 @@ func _fit_staff_support() -> void:
 	var primary_elbow := _bone_world(_arms[1][1]).origin
 	var right_reach := primary.distance_to(primary_elbow)+primary_elbow.distance_to(hand.origin)
 	var left_reach := shoulder.distance_to(elbow)+elbow.distance_to(support.origin)
-	var wrist := hand.origin
-	if has_melee("right") and _right_variant == "overhead":
-		# A middle-gripped pole has a heel behind the hands. Carry the entire
-		# shaft around the weapon shoulder on the way up, then down the sightline.
-		# Use the paid window; floor clearance and the support fit still run.
-		var window := _melee_window("right")
-		var lift := smoothstep(0.0, window.x * 0.4, _right_melee_time) * (1.0-smoothstep(window.y, lerpf(window.y, melee_seconds("right"), 0.55), _right_melee_time))
-		wrist += (global_basis.x * 0.106 - global_basis.z * 0.142) * (_looks_height * lift)
-		if _wears_cowl():
-			# The heel passes the hanging bib *after* passing the visor.
-			var descend := smoothstep(window.x, window.y, _right_melee_time)
-			wrist += (global_basis.x * 0.195 - Vector3.UP * lerpf(0.07,0.235,descend) - global_basis.z * 0.036) * (_looks_height * lift)
-	var shared := _two_hand_wrist_target(wrist,primary,right_reach-0.004,
+	var shared := _two_hand_wrist_target(hand.origin,primary,right_reach-0.004,
 		shoulder-offset,left_reach-0.004,-global_basis.z)
 	if shared.distance_squared_to(hand.origin) > 0.000001:
 		_solve_limb(_arms[1],shared,hand.basis,primary_elbow-primary)
@@ -5709,10 +5779,11 @@ func _diagonal_swing_timeline(hand: String) -> Dictionary:
 	var time := _left_melee_time if hand == "left" else _right_melee_time
 	var progress := clampf(time/maxf(duration,0.001),0.0,1.0)
 	var side := 1.0 if melee_variant(hand) == "diagonal_right" else -1.0
+	if _staff_shown():
+		return _staff_sweep_timeline(progress, side)
 	var size := off_weapon_index if hand == "left" else sword_index
 	var dagger := off_weapon_kind != "sword" if hand == "left" else main_hand_kind == "dagger"
-	var staff := _staff_shown()
-	var spec: Dictionary = DIAGONAL_STAFF if staff else DIAGONAL_BLADE[
+	var spec: Dictionary = DIAGONAL_BLADE[
 		0 if dagger else clampi(size, 0, DIAGONAL_BLADE.size() - 1)]
 	# Every joint runs the same strike curve on its own clock offset, so the
 	# coil unwinds from the ground up and the blade arrives last.
@@ -5732,7 +5803,7 @@ func _diagonal_swing_timeline(hand: String) -> Dictionary:
 	var fwd_load := float(spec.fwd_load)+0.12*cushion
 	var up_load := float(spec.up_load)
 	var blade_load := float(spec.blade_load)
-	if cross_body and not staff:
+	if cross_body:
 		# A backhand chamber crosses the chest, so it is pulled back and cocked
 		# harder: the blade passes over the far shoulder instead of through the
 		# face, and the shoulder girdle's own turn does not drag it forward.
@@ -5759,7 +5830,7 @@ func _diagonal_swing_timeline(hand: String) -> Dictionary:
 	# shoulder forward; the hips are already through by then.
 	var pelvis_yaw := -side*lerpf(float(spec.pelvis_load)*load,-float(spec.pelvis_cross),pelvis)
 	var chest_yaw := -side*lerpf(float(spec.chest_load)*load,-float(spec.chest_cross),chest)
-	if cross_body and hand == "right" and swings_two_handed() and not staff:
+	if cross_body and hand == "right" and swings_two_handed():
 		# Bring the guard past the face with the shoulders still open. Coiling
 		# early takes the off shoulder away from its own wrist-reach sphere.
 		chest_yaw *= smoothstep(0.50,1.0,load)
@@ -5800,7 +5871,7 @@ func _diagonal_swing_timeline(hand: String) -> Dictionary:
 		drag = -signf(beat) * rhythm.w * WeaponMotion.envelope(WeaponMotion.phrase(u, -rhythm.w))
 		if weapon != "dual":
 			var coil := signf(beat) * WeaponMotion.envelope(u)
-			chest_yaw += side * deg_to_rad(rhythm.z) * coil * (0.35 if cross_body and not staff else 0.8)
+			chest_yaw += side * deg_to_rad(rhythm.z) * coil * (0.35 if cross_body else 0.8)
 			chest_pitch -= motion.y * 0.55
 	return {
 		"load":load, "drive":drive, "cut":blade_drive, "release":recover,
@@ -5848,7 +5919,10 @@ func _drive_strike_stance(load: float, drive: float, release: float, yaw: float,
 	var unshifted := pelvis.origin
 	# Cock over the back leg, then go through AND down toward the front knee.
 	var travel := transfer * lerpf(-0.074, 0.106, drive) - global_basis.z * (0.035 * drive + forward_transfer)
-	travel.y = lerpf(0.024, -0.132, drive) - 0.30 * forward_transfer
+	var rear_height := 0.024
+	if _staff_shown() and is_diagonal_swing("right"):
+		rear_height = -0.156 if _right_variant == "diagonal_left" else -0.031
+	travel.y = lerpf(rear_height, -0.132, drive) - 0.30 * forward_transfer
 	pelvis.origin += travel * weight * amplitude * _looks_height
 	var turn := Basis(Vector3.UP, yaw)
 	pelvis.basis = turn * pelvis.basis
@@ -5914,7 +5988,8 @@ func _apply_melee_swing_path(hand: String, swing: Dictionary) -> void:
 			_solve_limb(_legs[side],_swing_stance[side].origin,_swing_stance[side].basis,stance_pole)
 	else:
 		_swing_stance_valid = false # Don't reacquire stale world plants after running or jumping.
-		spine_yaw += pelvis_yaw
+		if not _staff_shown(): # Staff shoulders already follow the whole orbit.
+			spine_yaw += pelvis_yaw
 	# Rebuild the torso in the character frame independently of the hips:
 	# the shoulder winds back, then the chest drives over the leading leg.
 	var up := Vector3.UP
@@ -8161,12 +8236,14 @@ func _staff_mesh_offset(grip: Transform3D) -> float:
 		var spread := clampf(inverse_lerp(STAFF_SUPPORT_SPAN,STAFF_SWEEP_SPAN,span),0.0,1.0)
 		offset = lerpf(middle,length*0.5-Staff.SHAFT_START-span*0.5,spread)
 	if has_melee("right") and melee_variant("right") in ["overhead","stab"]:
-		# The 9 cm in front of the mesh origin isn't a handle. Leave a
-		# hand's breadth of actual wood behind the driving palm.
+		# Grip just inside the heel on the descent: a half palm plus 2 cm
+		# of exposed wood. A longer tail catches the rear bracer on the way down.
+		var chop := _right_variant == "overhead"
+		var depth := 0.065 if chop else GUARD_SUPPORT_DEPTH
 		var duration := melee_seconds("right")
-		var slide := smoothstep(0.0,duration*0.20,_right_melee_time)
+		var slide := smoothstep(0.0, duration * (0.32 if chop else 0.20), _right_melee_time)
 		var restore := smoothstep(duration*0.78,duration,_right_melee_time)
-		offset = lerpf(middle,-Staff.SHAFT_START+GUARD_SUPPORT_DEPTH,slide*(1.0-restore))
+		offset = lerpf(middle, -Staff.SHAFT_START + depth, slide * (1.0 - restore))
 	if not _grounded:
 		return offset
 	var carried_offset := offset

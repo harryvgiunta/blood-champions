@@ -51,6 +51,9 @@ func run() -> void:
 func contact(hand: String, _old_base: Vector3, _old_tip: Vector3,
 		base: Vector3, tip: Vector3, radius: float) -> void:
 	contacts += 1
+	var window := host._melee_window(hand)
+	check(host._right_melee_time >= window.x - 0.00001 and host._right_melee_time <= window.y + 0.00001,
+		"the chamber and recovery cannot award extra hits")
 	var held := host.active_staff as Node3D
 	var model := held.get_node("Model") as MeshInstance3D
 	var bounds := model.mesh.get_aabb()
@@ -100,13 +103,27 @@ func sweep(item: String, variant: String) -> float:
 	var load_chest := Basis.IDENTITY
 	var height := 0.0
 	var count := 0
+	var side := 1.0 if variant == "diagonal_right" else -1.0
+	var previous := -host.active_staff.global_basis.z.normalized()
+	var wrist := host._bone_world(host._arms[1][2]).basis.get_rotation_quaternion()
 	for frame in range(1, 49):
 		host.advance_animation(duration * PHASE_STEP)
 		guest.advance_animation(duration * PHASE_STEP)
 		var p := float(frame) * PHASE_STEP
-		if p < 0.30 or p > 0.65: continue
 		var label := "%s %s p=%.3f" % [item, variant, p]
-		grasp(host, label, true)
+		var axis := -host.active_staff.global_basis.z.normalized()
+		check(axis.angle_to(previous) < 0.8, label + ": no end-for-end pop through a wrist change")
+		previous = axis
+		var next_wrist := host._bone_world(host._arms[1][2]).basis.get_rotation_quaternion()
+		check(wrist.angle_to(next_wrist) < 1.25, label + ": driving hand rolls without snapping around the shaft")
+		wrist = next_wrist
+		var joints := host.get_joint_positions()
+		var shoulders: Vector3 = (joints.left_shoulder + joints.right_shoulder) * 0.5
+		var hips := host._bone_world(host._bones.pelvis).origin
+		check(host._sleeve_gap(hips, shoulders, host.get_blade_base("right"), host.get_blade_tip("right")) > 0.20,
+			label + ": the bar orbits outside the body throughout the cut")
+		var live := p >= 0.30 and p <= 0.65
+		grasp(host, label, live)
 		# Send the actual packed animation payload. Late snapshots must retain
 		# the committed clock even if the replica has different local haste.
 		guest.run_rate_scale = 3.0
@@ -116,22 +133,23 @@ func sweep(item: String, variant: String) -> float:
 		check(guest.get_blade_tip("right").distance_to(host.get_blade_tip("right")) < 0.035
 			and guest.get_blade_base("right").distance_to(host.get_blade_base("right")) < 0.035,
 			label + ": host and replica draw the same shaft endpoints")
-		var axis := -host.active_staff.global_basis.z.normalized()
-		check(absf(axis.y) < 0.20, label + ": contact is a sideways sweep, not a pitching chop")
+		if not live: continue
+		check(absf(axis.y) < 0.45, label + ": contact stays a sweep, not an overhead chop")
+		var leading := host.get_blade_base("right") if side > 0 else host.get_blade_tip("right")
 		if count == 0:
-			load_tip = host.get_blade_tip("right")
+			load_tip = leading
 			load_chest = host._bone_world(host._bones.spine_03).basis.orthonormalized()
-		follow_tip = host.get_blade_tip("right")
+		follow_tip = leading
 		height += (host._bone_world(host._arms[0][2]) * host._sword_grip_left.origin).y
 		count += 1
 		if p > 0.62:
-			check(axis.dot(Vector3.FORWARD) > 0.70, label + ": follow-through points toward the target")
+			check((-side * axis).dot(Vector3.FORWARD) > 0.70, label + ": striking end follows through toward the target")
 			var chest := host._bone_world(host._bones.spine_03).basis.orthonormalized()
 			check(load_chest.get_rotation_quaternion().angle_to(chest.get_rotation_quaternion()) > 0.35,
 				label + ": torso unwinds with the arms")
-	var side := 1.0 if variant == "diagonal_right" else -1.0
+	check((load_tip.y - follow_tip.y) * side > 0.15, item + " " + variant + ": high heel falls, low head rises")
 	check(load_tip.x * side > 0.10 and follow_tip.x * side < -0.10,
-		item + " " + variant + ": the visible head crosses the target from chamber to follow-through")
+		item + " " + variant + ": the striking end crosses the target from chamber to follow-through")
 	check(contacts >= 6, item + " " + variant + ": real contact window emits chronological shaft samples")
 	host.advance_animation(0.02)
 	check(not host.is_melee(), item + ": complete recovery returns control")
@@ -146,10 +164,14 @@ func overhead(item: String) -> void:
 	check(window.distance_to(Vector2(0.495, 0.595)) < 0.0001,
 		item + ": overhead keeps its original normalized windup and descent")
 	guest.apply_animation_state(host.get_animation_state())
+	var crest := 0.0
 	for frame in range(1, 48):
 		host.advance_animation(duration * PHASE_STEP)
 		guest.advance_animation(duration * PHASE_STEP)
 		var p := float(frame) * PHASE_STEP
+		if p < window.x:
+			crest = maxf(crest, host.get_blade_tip("right").y)
+			grasp(host, "%s overhead gather p=%.3f" % [item, p], false)
 		if p < 0.28: continue
 		check(host.current_clip() == str(host._profile.clips.overhead.name),
 			item + ": overhead retains its existing authored clip")
@@ -165,4 +187,5 @@ func overhead(item: String) -> void:
 		var b := held.to_local(host._bone_world(host._arms[0][2]) * host._sword_grip_left.origin)
 		check(absf(a.z - b.z - 0.23) < 0.015,
 			item + ": overhead keeps its original support station, not the new sweep clasp")
+	check(crest > host.head_hitbox_center().y + 0.5, item + ": clear overhead lift before the descent")
 	host.advance_animation(duration)

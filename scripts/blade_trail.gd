@@ -100,15 +100,17 @@ static func pose(rig, hand: String) -> void:
 		return
 	var wake := _take(rig, hand)
 	if wake == null: return
-	var base: Vector3 = rig.get_blade_base(hand)
-	var tip: Vector3 = rig.get_blade_tip(hand)
+	# On the high staff cut the right hand drives the heel, not the crown.
+	var heel := held is Staff and key == "diagonal_right"
+	var base: Vector3 = rig.get_blade_tip(hand) if heel else rig.get_blade_base(hand)
+	var tip: Vector3 = rig.get_blade_base(hand) if heel else rig.get_blade_tip(hand)
 	var inner := base.lerp(tip, 0.53 if skill.is_empty() else 0.28)
 	var wood := held is Staff
 	var heavy: bool = rig.swings_two_handed() or wood
 	# Most weapons' physical socket already ends in the visible point. On
 	# hafted pieces mark just the striking head, not a glowing metre of haft.
 	if held is Staff:
-		inner = tip.move_toward(base, 0.20)
+		inner = tip.move_toward(base, 0.11 if heel else 0.20)
 	elif held is Sword:
 		var sword := held as Sword
 		match sword.sword_kind:
