@@ -57,7 +57,7 @@ func run() -> void:
 
 	flow.active = true
 	var port := _free_udp_port()
-	flow.play(port, "Host")
+	flow.play(port, "Rowan")
 	var world = await _wait_scene(WORLD, 12.0)
 	check(world != null, "PLAY opens the world")
 	if world == null:
@@ -67,6 +67,7 @@ func run() -> void:
 	check(world.bodies.size() == 1 and warband.roster.count() == 1,
 		"a new solo campaign fields and records only its host")
 	var first: int = world.controller.player_for_peer(1)
+	check(world.hud.body_lines()[0] == "Rowan", "a new host's portrait shows the name entered for PLAY")
 	var gear: Dictionary = warband.roster.equipped_of(first)
 	check(gear.get("main") == "bow_long" and gear.get("off") == "",
 		"the host starts with one bow and an empty off hand")
@@ -105,7 +106,7 @@ func run() -> void:
 	check(warband.roster.health_of(player_id)
 		>= warband.roster.max_health_of(player_id) * 0.5,
 		"at half its own pool (%f)" % warband.roster.health_of(player_id))
-	flow.play(port, "Host")
+	flow.play(port, "Kestrel")
 	var resumed = await _wait_scene(WORLD, 12.0)
 	check(resumed != null, "a second PLAY opens the world")
 	if resumed == null:
@@ -119,6 +120,8 @@ func run() -> void:
 		"the square fields the host, not a disconnected guest")
 	check(resumed.controller.player_of(host_body) == player_id and warband.roster.has(other_id),
 		"the host resumes the same character without discarding the guest's record")
+	check(resumed.hud.body_lines()[0] == "Kestrel" and host_body.display_name == "Kestrel"
+		and warband.roster.name_of(other_id) == "Het", "a new PLAY name updates the returning host, not the guest")
 	check(warband.is_in_town(other_id) and warband.pack_of(other_id).counts().is_empty() and warband.pack_of(player_id).counts().is_empty(), "PLAY returns the whole campaign to town; a disconnected guest cannot recover field stock by rejoining.")
 
 	# --- EXIT TO TITLE leaves the flow usable -------------------------------

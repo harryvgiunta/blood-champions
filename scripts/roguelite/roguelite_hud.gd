@@ -1,7 +1,7 @@
 class_name RogueliteHud
 extends CanvasLayer
-## A field ledger for encounter, resources and carried upgrades. Shops use a
-## board; a chest's private hand stands in the island itself.
+## A field ledger for the encounter and resources. Shops use a board;
+## a chest's private hand stands in the island itself.
 ##
 ## Combat counters read the live run, including changes that don't emit
 ## state_changed (spawns, revives and gold drain). Each part of the plate
@@ -23,8 +23,6 @@ const ChestLocator = preload("res://scripts/roguelite/chest_locator.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
 
 const LAYER := 7
-## How many carried upgrades the plate lists before it says "and more".
-const MOD_ROWS_SHOWN := 12
 enum ShopPage { WARES, TRAINING, COMPACTS, GEAR }
 const CARD_COLUMNS := 3
 const CARD_GAP := 14
@@ -47,7 +45,6 @@ var _hostile_label: Label
 var _purse_label: Label
 var _luck_label: Label
 var _trial_label: Label
-var _mods: RichTextLabel
 var _downed_label: Label
 var _recap: PanelContainer
 var _recap_title: Label
@@ -90,7 +87,6 @@ var _last_mob_slots := -1
 var _last_kills := -1
 var _last_gold := -1
 var _last_keys := -1
-var _last_stats: Variant = null
 var _last_luck := 0
 var _last_physics_frame := -1
 @onready var _meta = get_node_or_null("/root/Roguelite")
@@ -116,7 +112,7 @@ func _build() -> void:
 	_root.add_child(_locator)
 	_locator.setup(director)
 
-	# Let the ledger shrink as well as grow when a new soul has fewer perks.
+	# Let the ledger shrink again when a long floor or trial name changes.
 	var corner := VBoxContainer.new()
 	corner.position = Vector2(14, 14)
 	corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -155,18 +151,6 @@ func _build() -> void:
 	_purse_label = _ledger_label(counts, 16, BRASS)
 	_luck_label = _ledger_label(counts, 16, BRASS)
 	_luck_label.hide()
-	# Flow carried names as lines of type, not a second tower across the
-	# battlefield. Only the modifier version repaints this document.
-	_mods = RichTextLabel.new()
-	_mods.name = "Upgrades"
-	_mods.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	_mods.visible = false
-	_mods.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_mods.fit_content = true
-	_mods.scroll_active = false
-	_mods.add_theme_font_override("normal_font", Ledger.FONT_BODY)
-	_mods.add_theme_font_size_override("normal_font_size", 16)
-	ledger.add_child(_mods)
 
 	_downed_label = Label.new()
 	_downed_label.name = "Downed"
@@ -326,7 +310,7 @@ func _refresh() -> void:
 		_downed_label.visible = downed
 	# The director adds on spawn, erases on defeat, and clears on stage change.
 	# Preserve its count semantics (notably replica exclusion) without walking
-	# the encounter again for a purse, perk or downed-body update.
+	# the encounter again for a purse, luck or downed-body update.
 	var mob_slots: int = director._mobs.size()
 	var kills: int = director.total_kills
 	var hostiles := _last_hostiles
@@ -343,11 +327,15 @@ func _refresh() -> void:
 		_last_gold = gold
 		_last_keys = keys
 		_purse_label.text = "%d gold   ·   %d %s" % [gold, keys, "key" if keys == 1 else "keys"]
+	var luck := int(local.luck()) if is_instance_valid(local) else 0
+	if luck != _last_luck:
+		_last_luck = luck
+		_luck_label.text = "Luck %d" % luck
+		_luck_label.visible = luck > 0
 	# Shared payouts and other shoppers change affordability, not these
 	# offers. Leave the exact quotes, scroll and any held button in place.
 	if _shop_open and gold != _shop_gold:
 		_show_shop_gold(gold)
-	_refresh_upgrades(local)
 
 
 func _refresh_level() -> void:
@@ -389,26 +377,9 @@ func _refresh_level() -> void:
 		_trial_label.text = "  ·  ".join(tags)
 
 
-func _refresh_upgrades(local) -> void:
-	var engine = local.engine if is_instance_valid(local) else null
-	# stats() returns the same dictionary until add_mod dirties it, including
-	# stack-only gains. A newly seated runner has its own engine and dictionary.
-	var stats: Variant = engine.stats() if engine != null else null
-	if is_same(stats, _last_stats):
-		return
-	_last_stats = stats
-	var luck := int(local.luck()) if engine != null else 0
-	if luck != _last_luck:
-		_last_luck = luck
-		_luck_label.text = "Luck %d" % luck
-		_luck_label.visible = luck > 0
-	_write_mods(engine.mod_list() if engine != null else [])
-
-
 ## The ledger keeps the keys banked from boss chests even after a wipe.
 func _banked_keys() -> int:
 	return int(_meta.keys) if _meta != null else 0
-
 
 
 func _local_player():
@@ -417,34 +388,6 @@ func _local_player():
 	if world != null and world.get("controller") != null:
 		return director.players.get(int(world.controller.local_peer_id))
 	return director.players.get(1)
-
-
-func _write_mods(rows: Array) -> void:
-	_mods.clear()
-	_mods.visible = not rows.is_empty()
-	var family := ""
-	for index in mini(rows.size(), MOD_ROWS_SHOWN):
-		var row: Dictionary = rows[index]
-		var held := str(row.get("family", ""))
-		if held != family or index == 0:
-			family = held
-			if index != 0:
-				_mods.newline()
-			_mods.push_color(BRASS)
-			_mods.add_text(str(Mods.FAMILY_LABEL.get(held, "UPGRADE")) + "   ")
-			_mods.pop()
-		else:
-			_mods.add_text("   ")
-		_mods.add_image(InventoryArt.mod_icon(row.id), 18, 18)
-		_mods.add_text(" ")
-		_mods.push_color(Mods.RARITY_COLOUR.get(str(row.get("rarity", "common")), INK))
-		_mods.add_text(str(row.get("name", row.get("id", ""))))
-		var stacks := int(row.get("stacks", 1))
-		if stacks > 1:
-			_mods.add_text(" ×%d" % stacks)
-		_mods.pop()
-	if rows.size() > MOD_ROWS_SHOWN:
-		_mods.add_text("   +%d more" % (rows.size() - MOD_ROWS_SHOWN))
 
 
 # --- the last page ----------------------------------------------------------

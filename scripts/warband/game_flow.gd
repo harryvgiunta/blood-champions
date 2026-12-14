@@ -167,7 +167,6 @@ func _fresh_campaign(warband) -> void:
 	if warband != null:
 		warband.reset_state()
 		warband.ensure_host_player()
-		warband.save_state()
 	world_start = "town"
 
 ## Restore character records and gear from the checkpoint. Loading wakes downed
@@ -377,13 +376,12 @@ func play(port: int, player_name: String, password: String = "") -> void:
 	_end_warband_link("a new game")
 	_begin_title_entry("Loading Hearthstead…")
 	active = true
-	_request_warband({"mode": "host", "address": "127.0.0.1", "port": port,
-		"name": player_name, "password": password.strip_edges(), "scene": WORLD_SCENE})
 	if warband.load_state(true) and warband.roster.count() > 0:
 		world_start = "town"
-		warband.save_state() # PLAY returns all characters to town, including disconnected guests.
 	else:
 		_fresh_campaign(warband)
+	_request_host(warband, port, player_name, password)
+	warband.save_state() # PLAY returns all characters to town, including disconnected guests.
 	_open_campaign_world()
 
 
@@ -399,9 +397,14 @@ func host_campaign(port: int, player_name: String, start: String = HOST_NEW, pas
 		world_start = "checkpoint" if warband.has_checkpoint() else "town"
 	else:
 		_fresh_campaign(warband)
+	_request_host(warband, port, player_name, password)
+	goto(WORLD_SCENE)
+
+func _request_host(warband, port: int, player_name: String, password: String) -> void:
+	# The body and portrait read the roster before the host socket opens.
+	warband.roster.rename(warband.ensure_host_player(), player_name)
 	_request_warband({"mode": "host", "address": "127.0.0.1", "port": port,
 		"name": player_name, "password": password.strip_edges(), "scene": WORLD_SCENE})
-	goto(WORLD_SCENE)
 
 ## JOIN GAME. The socket opens here, on the title; the host answers with its
 ## campaign (`_on_campaign_received`), and only then does the world open.
