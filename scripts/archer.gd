@@ -15,6 +15,7 @@ const Sword = preload("res://scripts/sword.gd")
 const Dagger = preload("res://scripts/dagger.gd")
 const Shield = preload("res://scripts/shield.gd")
 const Staff = preload("res://scripts/staff.gd")
+const WeaponFlame = preload("res://scripts/weapon_flame.gd")
 const FocusItem = preload("res://scripts/focus_item.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
@@ -307,6 +308,7 @@ var _downed_blend := 0.0
 var _bandage_prop: Node3D
 var _potion_prop: Node3D
 var active_staff: Node3D
+var _edge_flames: Array[WeaponFlame] = []
 var active_off_weapon: Node3D
 var active_focus: Node3D
 var staff_index := 0
@@ -613,6 +615,7 @@ var _swing_stance_offset := Vector3.ZERO
 var _swing_rear := 1
 var _swing_ball: Array[Transform3D] = [Transform3D.IDENTITY, Transform3D.IDENTITY]
 var _swing_stance_valid := false
+var strafing := false
 var _step_progress := -1.0
 var _step_direction := Vector3.RIGHT
 var _step_facing_hold := 0.0
@@ -676,7 +679,7 @@ static func _performance_library() -> AnimationLibrary:
 		if library == null:
 			push_error("Missing ranger AnimationLibrary: " + PERFORMANCE_PATH)
 			return null
-		var required := AbilityRules.performed_ids()
+		var required := AbilityRules.catalog_ids()
 		required.append_array(["bandage", "healing_potion", "greatsword_overhead"])
 		for id in required:
 			if not library.has_animation(id) or not is_equal_approx(library.get_animation(id).length, 1.0):
@@ -1822,12 +1825,47 @@ func set_staff(index: int, active: bool) -> void:
 	loadout_changed.emit()
 
 
-## Authoritative buff transitions drive this; only the selected staff burns.
+## Bind to physical sockets, not world-space guesses. The cap transforms move
+## as the string bends and the shield's Visual follows the rendered guard pose.
 func set_ember_edge(active: bool) -> void:
-	for index in _staffs.size():
-		var staff := _staffs[index] as Staff
+	for flame in _edge_flames:
+		if is_instance_valid(flame): flame.set_active(false)
+	_edge_flames.clear()
+	for staff in _staffs:
 		if staff != null:
-			staff.set_ember_edge(active and _staff_shown() and index == staff_index)
+			staff.set_ember_edge(active and _staff_shown() and staff == active_staff)
+	if not active or _staff_shown(): return
+	if weapon == "bow":
+		for cap in active_bow._tip_caps:
+			_light_socket(cap, Vector3.ZERO, 0.0, 0.64)
+		_light_socket(active_bow.arrow_tip, Vector3.ZERO, -PI * 0.5, 0.48)
+		return
+	if weapon in ["sword", "dual", "dagger"]:
+		_light_blade(active_dagger if main_hand_kind == "dagger" else active_sword)
+		if weapon == "dual": _light_blade(active_off_weapon)
+	if shield_equipped:
+		_light_socket(active_shield.get_node("Visual"), Vector3(0, Shield.RADIUS * 0.76, -0.055), 0.0, 0.8, 0.44)
+
+
+func _light_blade(blade: Node3D) -> void:
+	var z := float(blade.get("contact_tip_z"))
+	var size := clampf(0.4 - z * 0.58, 0.58, 1.0)
+	_light_socket(blade, Vector3(0, 0, z), -PI * 0.5, size, maxf(0.0, -z - 0.19))
+
+
+func _light_socket(socket: Node3D, at: Vector3, pitch: float, size: float, span := 0.0) -> void:
+	var flame := socket.get_node_or_null("EmberEdge") as WeaponFlame
+	if flame == null:
+		flame = WeaponFlame.new()
+		flame.name = "EmberEdge"
+		flame.position = at
+		flame.rotation.x = pitch
+		flame.scale = Vector3.ONE * size
+		flame.wick = span / size
+		socket.add_child(flame)
+	flame.set_active(true)
+	_edge_flames.append(flame)
+
 
 func set_off_weapon(kind: String, index: int, active: bool) -> void:
 	off_weapon_kind = kind if kind in ["dagger","sword"] else ""
@@ -3197,6 +3235,8 @@ func get_animation_state() -> Dictionary:
 		presentation = "STEP"
 		presentation_time = _step_progress
 	elif presentation == "READY":
+		if strafing:
+			presentation = "STRAFE"
 		# Exact binary fractions keep a single-precision time on the wire.
 		presentation_time = roundf(_rest_clock * 1024.0) / 1024.0
 	# Both repeater hands are solved from live stock sockets. Its otherwise
@@ -3235,6 +3275,9 @@ func apply_animation_state(state: Variant) -> void:
 		state = unpack_animation_state(state)
 	extra_attack_rate = float(state.get("extra_rate", 1.0))
 	var replicated_phase := str(state.phase)
+	strafing = replicated_phase == "STRAFE"
+	if strafing:
+		replicated_phase = "READY"
 	if replicated_phase == "DRAWING" and phase == "READY":
 		_rest_draw_from = _rest_weight
 	if is_ability() and replicated_phase != "ABILITY":
@@ -3713,7 +3756,7 @@ func _advance_motion(delta: float) -> void:
 	if _grounded and slide_progress < 0.0 and speed > 0.0:
 		# Roll the shoes backwards instead of twisting a pelvis 180 degrees
 		# underneath fixed shoulders. Hysteresis keeps a pure strafe stable.
-		if body_skin.is_empty() and (_blocking or phase != "READY" or _cover_active):
+		if body_skin.is_empty() and (strafing or _blocking or phase != "READY" or _cover_active):
 			var along := travel.dot(-global_basis.z)/speed
 			_backpedal = along < (0.18 if _backpedal else -0.18)
 		else:
@@ -4513,7 +4556,9 @@ func _solve_pose(delta: float) -> void:
 			air_sample = lerpf(0.14, 0.47, p)
 			lower_weight = smoothstep(0.0, 0.18, p) * (1.0 - smoothstep(0.72, 1.0, p))
 			layer_lower_body = true
-	var turning_legs := moving and layer_lower_body
+	# A free strafe uses the same traveling legs as an aimed shot, without
+	# taking either hand out of its normal locomotion pose.
+	var turning_legs := moving and (layer_lower_body or (strafing and phase == "READY"))
 	var archery := _archery_weight() if aim_bow else 0.0
 	if _roll_progress < 0.0 and not consuming and not ability and (phase != "READY" or burst or _cover_active):
 		var offset := _aim_point-global_position

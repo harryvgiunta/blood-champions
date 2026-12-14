@@ -5,9 +5,7 @@ extends RefCounted
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Skills = preload("res://scripts/ability_rules.gd")
 const Armor = preload("res://scripts/armor_data.gd")
-const State = preload("res://scripts/player_state.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
-const EXTRA_STAT_PRICE := 60
 const MARKET_INVESTMENTS := ["collectors_bounty", "special_delivery"]
 const TRAINING_STEP := 12
 
@@ -57,9 +55,9 @@ static func gear(run, level: int, field: int, roll: int) -> Array[Dictionary]:
 		var premium := not ordinary.has(slot)
 		var piece := ArmorLoot.make_piece(rng, level, slot, set_id, ArmorLoot.quality_rank(set_id), 3 if premium else 2)
 		piece.uid = "shop:%d:%d:%d:%d:%s" % [run.engine.run_seed, field, run.player_id, roll, slot]
+		piece.rarity = Mods.RARITY_UNCOMMON if premium else Mods.RARITY_COMMON
 		var ware := {"id":piece.uid, "name":piece.name, "kind":"gear", "piece":piece,
-			"rarity":Mods.RARITY_UNCOMMON if premium else Mods.RARITY_COMMON,
-			"list_price":3 * int(State.ITEMS[piece.item_id].price) + (EXTRA_STAT_PRICE if premium else 0)}
+			"rarity":piece.rarity, "list_price":Mods.stall_price(piece.rarity, level)}
 		ware.price = _price(ware, discount)
 		stock.append(ware)
 	return stock
@@ -132,7 +130,7 @@ static func training(run, level: int) -> Array[Dictionary]:
 			"kind": "ability", "rank": run.ability_level(id), "rarity": Mods.RARITY_COMMON})
 	for row in run.engine.mod_list():
 		var id: String = row.id
-		if row.stacks >= Mods.max_stacks(id) or not Mods.row_fits_carrier(id, tags):
+		if run.mod_at_cap(id) or not Mods.row_fits_carrier(id, tags):
 			continue
 		offers.append({"id": id, "name": row.name, "kind": "mod", "rank": row.stacks, "rarity": row.rarity})
 	for ware in offers:

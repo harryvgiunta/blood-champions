@@ -78,7 +78,7 @@ static func load_all() -> Array:
 	var briefs := _read_object(BRIEFS)
 	if briefs.is_empty():
 		return []
-	var expected := Rules.performed_ids()
+	var expected := Rules.catalog_ids()
 	expected.append_array([ORDINARY, "bandage", "healing_potion"])
 	expected.sort()
 	if briefs.size() != expected.size():

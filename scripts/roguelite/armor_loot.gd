@@ -39,7 +39,7 @@ static func roll(rng: RandomNumberGenerator, level: int, island: int,
 	return make_piece(rng, level, slot, set_index, rank + floor_add, count)
 
 
-## Shops use the same stats with their own fixed materials and price bands.
+## Shops use the same stats with their own fixed materials and grades.
 static func make_piece(rng: RandomNumberGenerator, level: int, slot: String,
 		set_index: int, rank: int, count: int) -> Dictionary:
 	var item_id: String = GearStats.JEWELRY[slot] if slot in GearStats.JEWELRY else ArmorData.item_id(set_index, slot)
@@ -115,8 +115,17 @@ static func offer_description(piece: Dictionary) -> String:
 	return "\n".join(lines)
 
 
-static func colour_of(piece: Dictionary) -> Color:
+## A named chest or shelf grade wins over a lucky extra stat. Untyped cache
+## rolls use the same stat-count bands as their loot flash.
+static func rarity_of(piece: Dictionary) -> String:
+	if piece.has("rarity"): return piece.rarity
+	if piece.is_empty(): return Mods.RARITY_COMMON
 	match piece.stats.size():
-		4: return Mods.RARITY_COLOUR[Mods.RARITY_LEGENDARY]
-		3: return Mods.RARITY_COLOUR[Mods.RARITY_EPIC]
-	return STEEL
+		4: return Mods.RARITY_LEGENDARY
+		3: return Mods.RARITY_EPIC
+	return Mods.RARITY_COMMON
+
+
+static func colour_of(piece: Dictionary) -> Color:
+	var rarity := rarity_of(piece)
+	return STEEL if rarity == Mods.RARITY_COMMON else Mods.RARITY_COLOUR[rarity]

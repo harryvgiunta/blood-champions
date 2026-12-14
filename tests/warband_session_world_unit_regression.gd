@@ -146,8 +146,9 @@ class FakeWorld:
 	## Every `spawn_pickup` this peer was asked for, so a repeat is countable.
 	var spawned: Array = []
 
-	func spawn_pickup(item_id: String, at: Vector3, announced: bool = false, label: String = "", kind: String = "gear") -> WarbandPickup:
+	func spawn_pickup(item_id: String, at: Vector3, announced: bool = false, label: String = "", kind: String = "gear", payload: Dictionary = {}) -> WarbandPickup:
 		var pickup := WarbandPickup.new()
+		pickup.run_payload = payload
 		pickup.setup(item_id, label, kind)
 		add_child(pickup)
 		pickup.global_position = at
@@ -548,6 +549,8 @@ func run() -> void:
 	session.receive_loot("sword_short", spot, 73)
 	check(world.spawned.size() == 3 and not world.spawned[2][3].collected,
 		"a fresh drop at the same spot is not suppressed by a stale receipt")
+	session.receive_loot("ring_blood", spot, 74, "Signet", "run_armor", "epic")
+	check(world.spawned[3][3].rarity == "epic", "the guest quotes the host's actual gear grade, not a catalog default")
 
 	var before := world.get_child_count()
 	var key := -missile.get_instance_id()

@@ -45,10 +45,10 @@ func _shoulder() -> int:
 ## along, so the host simulates exactly the intents that peer recorded.
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
 func move_input(player_id: int, direction: Vector2, running: bool, point: Variant,
-		origin: Variant, seq: int, view: int, history: Array, jump: int, shoulder: int, field: int) -> void:
+		origin: Variant, seq: int, view: int, history: Array, jump: int, shoulder: int, field: int, strafing: bool) -> void:
 	if not is_host() or not _owns_player(player_id) or seq < 0 or field != field_token.call():
 		return
-	controller.apply_move(player_id, direction, running, point, origin, seq, view, history, jump, shoulder)
+	controller.apply_move(player_id, direction, running, point, origin, seq, view, history, jump, shoulder, strafing)
 
 ## Client -> host combat verb. Only the host resolves damage, parry or stamina,
 ## so a guest can never invent its own hit - and `view` is the tick that guest
@@ -66,7 +66,7 @@ func action_input(player_id: int, action: String, value: Variant, origin: Varian
 
 ## This peer's own frame, on its way to the host.
 func send_move(player_id: int, direction: Vector2, running: bool, point: Variant,
-		origin: Variant, seq: int, view: int, history: Array, jump: int = 0) -> void:
+		origin: Variant, seq: int, view: int, history: Array, jump: int, strafing: bool) -> void:
 	if is_host() or multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return
 	var shoulder := _shoulder()
@@ -78,7 +78,7 @@ func send_move(player_id: int, direction: Vector2, running: bool, point: Variant
 		if multiplayer == null or not multiplayer.has_multiplayer_peer() \
 				or multiplayer.get_peers().is_empty():
 			return
-		move_input.rpc_id(1, player_id, direction, running, point, origin, seq, view, history, jump, shoulder, field)
+		move_input.rpc_id(1, player_id, direction, running, point, origin, seq, view, history, jump, shoulder, field, strafing)
 	_link.defer(guarded, true, 1, 1)
 
 func send_action(player_id: int, action: String, value: Variant, origin: Variant,

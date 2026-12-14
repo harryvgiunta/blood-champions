@@ -12,18 +12,20 @@ Physical limits still apply: three bonus cleave targets or bounces, two bonus pi
 
 **Spell Cast** is a Common Speed upgrade for staffs, capped at 10 stacks. Each copy adds **7% casting speed** with no diminishing returns: two copies give +14%, ten give +70%. The bonus multiplies the current attack rate, shortening spell wind-up and recovery, including layered spells and bonus attacks. Spell damage and projectile travel speed are unchanged. It appears in Speed and Weapons rewards and ordinary shops, lives under Upgrades, and each loose copy can be dropped.
 
-## Throw upgrades
+## Skill upgrades
 
-Press **T** for an instant, full-speed throw worth twice a normal attack. Each item deals full throw damage and creates its own 40% shockwave. Manual and automatic throws use one attack’s stamina, one charge and the same cooldown per volley. These upgrades stack to ten ranks.
+Choose one skill at the Armory’s **Skill Lectern**. These upgrades apply to that skill, regardless of weapon. They stack to ten ranks per run. Manual and automatic uses pay for a single basic attack and one charge, even if the skill repeats.
 
 | Chest | Upgrade | Per rank |
 | --- | --- | --- |
-| Luck | Double Throw (Common) | 10% chance to throw two items if Triple Throw didn't trigger. |
-| Luck | Triple Throw (Rare) | 5% chance to throw three items instead of one. Rolls first. |
-| Luck | Reflex Throw (Uncommon, melee) | 5% chance on a damaging melee hit to throw at the farthest other enemy within 12 m when ready. The enemy you hit is the fallback. |
-| Damage | Heavy Throw (Common) | +100% throw damage, including shockwaves. |
+| Luck | Double Skill (Common) | 10% chance for two uses if Triple Skill did not trigger. |
+| Luck | Triple Skill (Rare) | 5% chance for three uses. Rolls first. |
+| Luck | Melee Reflex (Uncommon, melee) | 5% chance on a damaging melee hit to use the ready skill, aiming at the farthest other enemy within 12 m when ready. The enemy you hit is the fallback. |
+| Damage | Heavy Skill (Common) | +100% skill damage and +20% of base cooldown. One Heavy and one Quick turn a 5-second cooldown into 5.5 seconds. |
+| Stamina | Efficient Skill (Common) | −8 stamina per T activation after attack discounts, minimum 0. |
+| Damage | Level Up Skill (Common) | +1 to the equipped skill’s level, up to level 11. The lectern and inventory show its growth. |
 | Damage | Cold Throw, Fire Throw, Nature Throw (Common) | One stack of Cold, Burn or Poison respectively per direct or shockwave hit. All three can coexist. |
-| Speed | Quick Throw (Common) | −10% of the 5-second base cooldown, minimum 0.25 seconds. |
+| Speed | Quick Skill (Common) | −10% of the equipped skill’s base cooldown, minimum 0.25 seconds. |
 
 ## Combat healing
 
@@ -42,17 +44,21 @@ their gib bonus and one-second cooldown do not apply to the new items.
 
 | Card | Grade / stack cap | What one stack buys |
 | --- | --- | --- |
-| Stamina on Kill | Common / 10 | Restores 2 stamina for each enemy kill credited to you. |
+| Deep Reserves | Common / 10 | +10% base maximum stamina. |
+| Stamina on Kill | Common / 10 | Restores 20 stamina for each enemy kill credited to you. |
+| Victor's Breath | Common / 10 | Restores 20 stamina per credited kill. |
 | Efficient Attacks | Common / 10 | Weapon attacks use 5% less stamina. |
 | Efficient Abilities | Common / 10 | Spells and triggered abilities use 5% less stamina. |
+| Efficient Skill | Common / 10 | T costs 8 less stamina after Efficient Attacks. No further copies are offered while T is free. |
 
-All three work with every weapon class, appear in **Stamina** rewards and ordinary
-shops, and live under Upgrades. Copies stack linearly: Stamina on Kill restores
-**2 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 18 / 20** stamina at ranks 1–10. Each cost
-reduction allows ten stacks and caps at **50%**. Spell costs use Efficient
-Abilities, not Efficient Attacks.
-Stamina on Kill pays only the credited killer, once per enemy, including kills
-from secondary effects. It cannot overfill maximum stamina or pay while dead or
+All six work with every weapon class, appear in **Stamina** rewards and ordinary
+shops, and live under Upgrades. Copies stack linearly. At ten stacks, Deep
+Reserves doubles base stamina, while Stamina on Kill and Victor's Breath each
+restore 200 stamina per kill regardless of capacity. Each percentage reduction caps at
+**50%**. Spell costs use Efficient Abilities, not Efficient Attacks.
+
+Refunds add together and pay only the credited killer, once per enemy, including
+kills from secondary effects. They cannot overfill the bar or pay while dead or
 downed. Loose copies can be dropped; their bonuses last only for the run.
 
 ## Movement and fortune
@@ -270,9 +276,9 @@ chests grant compatible techniques and earned ranks for the run; weapon
 starters are chosen in the Armory. The ability rows below are modifiers, not
 starter lessons. The combined ability index distinguishes those two kinds.
 
-The run reads the main weapon's class and family and the fitted offhand when dealing a reward. A main-hand swing or shot can turn into a learned weapon technique. Staves qualify for two-handed melee and spell upgrades: left click swings, right click casts, and either wheel direction overheads. Right-click casts guarantee the selected spell starter, or base Fireball with Ember Edge selected; physical swings roll spell starters instead. Both can add learned spell layers. An offhand weapon deals its own hits. Learned shield techniques instead roll on successful shield blocks. See [the run guide](run.md#abilities) for ranks and triggers.
+The run reads the main weapon's class and family and the fitted offhand when dealing a reward. A main-hand swing or shot can turn into a learned weapon technique. Staves qualify for two-handed melee and spell upgrades: left click swings, right click casts, and either wheel direction overheads. Right-click casts guarantee the selected spell starter; physical swings roll spell starters instead. Both can add learned spell layers. An offhand weapon deals its own hits. Learned shield techniques instead roll on successful shield blocks. See [the run guide](run.md#abilities) for ranks and triggers.
 
-**Ember Edge** (`ember_edge`) is a selectable **starter ability exclusive to the Ember Staff**, not a Damage Mod or gear stat. The Bone Staff retains its own starter lessons and cannot use Ember Edge. Each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**; each successful activation or refresh costs **18 base stamina**, reduced by Efficient Abilities. An unaffordable roll cannot activate or refresh the effect. Success refreshes the window, never stacks duration. Subsequent melee hits add **18 fire damage at rank 1**, increased by rank power and both melee and spell damage bonuses. Chance and duration stay fixed at every rank. Misses, ranged hits and secondary damage cannot activate it. Its fire is immediate contact damage, not a victim damage-over-time effect; right click remains Fireball.
+**Ember Edge** is an active skill on T, independent of Starter Rites. It ignites your attacks for seven seconds. Level Up Skill increases its fire damage and splash radius; Double and Triple Skill amplify the fire in the same window.
 
 Weapon attacks pay their base stamina cost when committed. A triggered ability
 then pays its authored stamina cost separately; every additional layer pays its
@@ -373,8 +379,8 @@ chests use Common, Epic and Legendary. The boss-only Key chest is Legendary.
 | Weapons | upgrades for a particular weapon class or family | upgrade cards |
 | Damage | outgoing damage, conditional power, splashes and bursts | upgrade cards |
 | Health | maximum HP, healing, lifesteal, regeneration, mitigation, dodge and block | upgrade cards |
-| Stamina | stamina on kill and reduced attack or ability costs | upgrade cards |
-| Speed | movement, jumps, rolls, steps and slides | upgrade cards |
+| Stamina | maximum stamina, stamina on kill and reduced attack or ability costs | upgrade cards |
+| Speed | movement, air jumps, rolls, slides, spell casting speed and skill cooldown | upgrade cards |
 | Luck | reward chances, chests, shops, gold and lucky follow-up hits | upgrade cards |
 | Critical | improved critical chance, multipliers and bursts | upgrade cards |
 | Ability | compatible automatic attack techniques and spell ranks | skills, not upgrade cards |
@@ -393,33 +399,23 @@ Heavy Robes is not Speed, Anti Crit is not Critical, and Glass Cannon is not
 Health. Projectile drop means gravity, not loot luck. Spell power, recasts and
 blast size do not save or restore stamina, so they are not Stamina upgrades.
 
-**Speed** is the only shelf whose whole content is a verb rather than a stat:
-`move_mult` is the walk, `roll_distance` / `roll_speed` / `roll_charges` / `roll_regen`
-the roll, `step_distance` / `step_speed` / `step_recovery` the grounded side step,
-`slide_speed` / `slide_duration` the sprint slide. Speed Demon and Ring Of
-Swiftness belong here, not to Stamina. The metres they buy, measured off the three
-state machines at 60 Hz on an island floor:
+**Speed** improves both travel and attack timing. Speed Demon and Ring Of
+Swiftness improve movement, not stamina. Featherstep belongs to **Health**:
+its passive dodge chance starts at 12% and reaches about 43% at rank 10.
 
-| Card | Effect | Measured |
-| --- | --- | ---: |
-| *(none)* | the body's own constants | step 1.62 m, roll 5.81 m, slide 4.66 m |
-| Lightfoot ×1 | `step_distance +0.30` | step 1.94 m |
-| Quick Heel ×1 | `step_speed +0.15` | the same step in 1.64 m / 0.27 s instead of 1.62 m / 0.30 s |
-| Spring Step ×1 | `step_recovery 0.15` | step cooldown 0.85 s → 0.72 s |
-| Long Roll ×1 / ×2 | `roll_distance +1.5` | roll 7.32 m / 8.82 m |
-| Rolling Start ×4 | `roll_speed +0.48` | roll 8.60 m |
-| Low Slide + Slipstream ×1 | `slide_duration 0.18`, `slide_speed 0.12` | slide 6.21 m in 0.89 s |
-| Ground Skimmer ×2 | `slide_speed 0.50`, `slide_duration 0.50` | slide 10.58 m in 1.13 s |
-| Hunter's Pace ×3 | `move_mult +0.30` | walk 5.5 → 7.15 m/s |
+| Movement card | Current benefit per rank |
+| --- | --- |
+| Speed Demon / Hunter's Pace / Thoroughbred | +5% / +7% / +9% movement speed |
+| Ring Of Swiftness | +6% movement speed and +0.3 m roll distance |
+| Long Roll | +0.5 m roll distance |
+| Rolling Start | +6% roll speed |
+| Low Slide | +7% slide duration |
+| Slipstream | +6% slide speed |
+| Ground Skimmer | +8% slide speed and duration |
 
-The walk is the one figure on the whole shelf that the rig already knew: the body
-asks `RunPlayer.move_scale()` for it, and 2.2 m/s (crouched), 5.5 (walk) and 8.5
-(sprint) are all multiplied by the same scale, floored at 0.2. The other six keys
-are read by `WarbandBody._tune_movement` once a frame and written into
-`DodgeRoll.speed`, `DodgeStep.travel` / `recovery` and `RunningSlide.duration` /
-`start_speed` / `end_speed`; the roll's *clock* is never touched, because the rig
-animates the roll over `DodgeRoll.DURATION` and a roll whose clock moved would
-land its pose before the body did.
+Movement speed bonuses apply to crouching, walking and sprinting. A longer or
+faster roll covers more ground in the same time. Slide speed and duration can
+increase independently. Double Jump and Damage Slide are also Speed rewards.
 
 Three sentences cover it. **The chest is the commons shelf** - three cards at a
 time, of the one rarity the gate promised. **A legendary is a promise**: the
@@ -473,14 +469,18 @@ regression asserts each:
 
 ### What a tier costs
 
-| Tier | Shop price at level 9 | Surcharge on 88 + 4 × level |
-| --- | ---: | ---: |
-| Common | 124 gold | 0 |
-| Uncommon | 140 gold | 16 |
-| Rare | 156 gold | 32 |
-| Epic | 178 gold | 54 |
-| Legendary | 224 gold | 100 |
-| Greed | 200 gold | 76 |
+| Tier | Sell at level 1 | Sell at level 10 | Sell at level 20 |
+| --- | ---: | ---: | ---: |
+| Common | 20 | 200 | 314 |
+| Uncommon | 40 | 220 | 334 |
+| Rare | 80 | 260 | 374 |
+| Epic | 150 | 330 | 444 |
+| Legendary | 240 | 420 | 534 |
+
+Items, gear and earned ranks sell for a quarter of list price. The level bonus
+starts at zero, rises fastest in the Forest, then tapers in the Cave. The
+bonus is `round(360 × d² / (81 + d²))` gold with `d = current level − 1`.
+Greed costs 760 plus four times that bonus and remains bound.
 
 Training adds 12 gold per rank already held beyond the first. Skills use common pricing. Ring of Value takes 4% off per stack (up to 40%) after Special Delivery halves a price. Greed prices are fixed. Each lesson buys one rank; two lessons per market and three per full shop are available to each player.
 
@@ -494,14 +494,12 @@ because Firepower is. The tier says where it lives.
 
 ## The pool
 
-The original re-cut was 120 rows: 47 common, 36 epic, 23 legendary, 14 greed. The
-pre-compact pool added 42 ability rows and 11 speed rows for 67/55/37/14. Every re-cut
-row names the source row it mirrors and that row's tier; `— (house)` marks a row
-with no source, and there are fifteen of those: our crescent, our parry, our
-dodge, the two bargain rows the old pool already shipped (`bloodthirst`,
-`cursed_arsenal`) and the eleven movement rows the Speed chest added - their verbs
-are the body's own walk, roll, step and slide, which the source's grenade-shaped
-pool never priced. The other twenty-two rows of the old pool are in the tables
+The original re-cut was 120 rows: 47 common, 36 epic, 23 legendary, 14 greed.
+The historical comparison below includes 42 ability rows and the seven retained
+movement rows. `— (house)` marks a row with no source: the crescent, parry,
+passive dodge, the two bargains (`bloodthirst`, `cursed_arsenal`) and the
+movement upgrades for walking, rolling and sliding.
+The other twenty-two rows of the old pool are in the tables
 with a source row, because the migration moved them to the tier their source
 carries. The 41 ability weapon rows name a `Tag` instead, for the reason *Ability
 weapon* gives.
@@ -510,21 +508,19 @@ The catalog carries ids, tiers, caps, stats, tags and flags. The `Mirrors` and
 `Tag` columns live here, in the design record, so the code has one fewer field to
 drift.
 
-Historical comparison before the movement, fortune and compact pass:
+Historical comparison before the fortune and compact pass:
 
-| Tier | Source | Re-cut (120) | Pool (173) |
+| Tier | Source | Re-cut (120) | Retained pool (169) |
 | --- | ---: | ---: | ---: |
-| common | 39.3% | 39.2% | 38.7% |
-| epic | 32.2% | 30.0% | 31.8% |
-| legendary | 22.4% | 19.2% | 21.4% |
-| greed | 6.1% | 11.7% | 8.1% |
+| common | 39.3% | 39.2% | 37.3% |
+| epic | 32.2% | 30.0% | 32.5% |
+| legendary | 22.4% | 19.2% | 21.9% |
+| greed | 6.1% | 11.7% | 8.3% |
 
-The 53 non-re-cut rows are 16 common, 15 epic, 11 legendary and no greed in the
-ability half, and 4 common, 4 epic, 3 legendary in the speed half, so the two
-passes lift the epics and legendaries back toward the source's share: greed is
-still over-weight, by +2.0 rather than +5.6.
+The ability additions are 16 common, 15 epic and 11 legendary. The movement
+additions are four epic and three legendary.
 
-Greed is deliberately over-weight, and it is the only tier that is. Their greed
+Greed has the largest deliberate increase over its source share. Their greed
 lives behind a chest that shows a single option; ours lives on the shop's shelf
 and in a boss's hoard, both from the second island on, so a body is offered a
 bargain about once an island however the chests fall. Fourteen rows is the
@@ -618,7 +614,7 @@ they sit in Ability.
 | Upgrade | `id` | Max | Per stack | Writes | Mirrors |
 | --- | --- | ---: | --- | --- | --- |
 | **Fleet Roll** | `fleet_roll` | 3 | One more roll before the ground claims you: +1 roll charge on a 1.6 s regen. | `roll_charges +1, roll_regen 1.6` | Stamina (C) |
-| **Heavy Throw** | `heavy_throw` | 10 | +100% throw damage per rank. | `throw_damage_mult +1.0` | Heavy Grenade (C) |
+| **Heavy Skill** | `heavy_throw` | 10 | +100% skill damage and +20% base cooldown per rank. | `throw_damage_mult +1.0, throw_cooldown_reduction −0.20` | Heavy Grenade (C) |
 | **Sticky Throw** | `sticky_throw` | 4 | The piece bites and waits: +45% throw damage, paid 0.6 s after it lands. | `throw_damage_mult +0.45, throw_delay 0.6` | Glue Grenade (C) |
 | **Wide Burst** | `wide_burst` | 4 | +0.7 m of blast radius on every thrown piece and every burst it leaves. | `blast_radius +0.7` | Bigger Boom (C) |
 | **Braced Guard** | `braced_guard` | 4 | The arm is set before the blow: guard costs 25% less stamina a second. | `guard_cost_mult -0.25` | Bulletproof (C) |
@@ -631,7 +627,7 @@ they sit in Ability.
 | **Burst Throw** | `throw_burst` | 4 | The landing throws sparks: an eight-splinter ring at 55% weapon damage. | `throw_burst_chance cap .55 half 3` | Spark Explosion (E) |
 | **Ring of Daggers** | `throw_ring` | 3 | The piece comes apart into six blades fanned forward, 70% weapon damage each. | `throw_fan 6, throw_fan_scale 0.70` | Dagger Blast (E) |
 | **Grenadier** | `grenadier` | 4 | A deeper belt: +2 throw charges. | `throw_charges_flat +2` | Grenadier (E) |
-| **Triple Throw** | `triple_throw` | 10 | 5% chance per rank to throw three items at full damage. | `triple_throw_chance +0.05` | Triple Grenade (E) |
+| **Triple Skill** | `triple_throw` | 10 | 5% chance per rank to activate the skill three times. | `triple_throw_chance +0.05` | Triple Grenade (E) |
 | **Layered Throw** | `layered_throw` | 3 | Chance the landing bursts a second time for half the first. | `double_burst_chance cap .55 half 3` | Layered Grenade (E) |
 | **Repulsion** | `repulsion` | 3 | The roll turns arrows aside: enemy shafts inside 3 m are knocked off their line. | `roll_repel 3.0` | Ring Of Repulsion (E) |
 
@@ -710,7 +706,7 @@ all four at their caps reads 0.31 and never 0.40.
 | **Spellstorm** | `spellstorm` | 2 | More spell power and a chance for a full normal cast at 5× normal speed, with normal ability/proc rolls and unrestricted chains. | `ability_recast_chance cap .40 half 4, spell_damage_mult +0.15` | `staff` |
 | **Hunter's Focus** | `hunters_focus` | 2 | Static split shafts and a chance for a full normal attack at 5× normal speed, with normal ability/proc rolls and unrestricted chains. | `arrow_split +1, extra_arrow_chance +0.10 (cap .55)` | `bow` |
 
-### Perk · common (23)
+### Perk · common (19)
 
 | Upgrade | `id` | Max | Per stack | Writes | Mirrors |
 | --- | --- | ---: | --- | --- | --- |
@@ -732,11 +728,7 @@ all four at their caps reads 0.31 and never 0.40.
 | **Danger Close** | `danger_close` | 5 | +15% damage to bodies inside 6 m. The hatchet's whole world. | `damage_close_mult +0.15, close_range 6` | Danger Close (C) |
 | **Eagle Eye** | `eagle_eye` | 5 | +12% damage to bodies beyond 12 m. The bow's whole world. | `damage_far_mult +0.12, far_range 12` | Eagle Eye (C) |
 | **Elemental Expert** | `mark_expert` | 10 | +4% hit damage per different status on the enemy, up to four. | `damage_per_mark +0.04` | Elemental Expert (C) |
-| **Featherstep** | `featherstep` | 8 | HOUSE ROW. A step that is never quite where the blow lands: +10% dodge, hyperbolic toward 60%. | `dodge_chance cap .60 half 4` | — (house) |
-| **Lightfoot** | `lightfoot` | 4 | HOUSE ROW. The side step carries a half pace further: +0.30 m of travel on every step. | `step_distance +0.30` | — (house) |
-| **Spring Step** | `spring_step` | 3 | HOUSE ROW. The step comes back sooner: 15% off its recovery, so it chains a beat earlier. | `step_recovery +0.15` | — (house) |
-| **Quick Heel** | `quick_heel` | 3 | HOUSE ROW. The same step, taken quicker: +15% side step speed, same distance off the same floor. | `step_speed +0.15` | — (house) |
-| **Skirmish Legs** | `skirmish_legs` | 5 | HOUSE ROW. The walk keeps up with the fight: +4% movement speed and 0.10 m more on every side step. | `move_mult +0.04, step_distance +0.10` | — (house) |
+| **Featherstep** | `featherstep` | 8 | HOUSE ROW. Passive chance to dodge incoming hits, hyperbolic toward 60%. | `dodge_chance cap .60 half 4` | — (house) |
 
 ### Perk · epic (16)
 
@@ -907,7 +899,7 @@ not ranks, and does not count toward any upgrade ceiling.
 | `enemy_count_mult` | +2.25 | 3 | greed only: ×3.25 bodies |
 | `currency_mult` | +7.25 | 3 | ×8.25 gold; greed pays for its bargains |
 | `luck` | +6 | 2 | moves 36 points of common into epic and 24 into legendary, where the surface allows legendary at all |
-| `move_mult` | +1.41 | 6 | ×2.41 the walk and the sprint, floored at 0.2: `speed_demon`, `skirmish_legs`, `hunter_pace`, `thoroughbred`, Ring Of Swiftness and Ring Of Tankiness' -0.35 all land on one scale, so a Speed build is fast and never untouchable |
+| `move_mult` | +1.21 | 5 | ×2.21 walk and sprint in this historical model: `speed_demon`, `hunter_pace`, `thoroughbred`, Ring Of Swiftness and Ring Of Tankiness share one scale, floored at 0.2 |
 
 Three caps are new and exist for one reason each:
 
@@ -958,7 +950,7 @@ the real cost of a pool this size; the alternative is a pool of forty rows.
 | Conditional damage | `damage_high_hp_mult`, `damage_planted_mult`, `damage_close_mult`, `close_range`, `damage_far_mult`, `far_range`, `damage_per_hp`, `damage_per_gold`, `damage_per_kill`, `damage_per_island`, `damage_per_stack`, `damage_per_mark` | linear, each with its own counter; `close_range` and `far_range` by maximum |
 | Bursts on an event | `shock_on_hurt`, `shock_radius`, `explode_on_kill`, `explode_radius` | linear, both radii by maximum |
 | Temporary damage | `damage_on_kill`, `attack_on_kill`, `attack_per_island` | linear, timed or persistent |
-| Speed | `move_mult`, `roll_distance`, `roll_speed`, `roll_charges`, `roll_regen`, `step_distance`, `step_speed`, `step_recovery`, `slide_speed`, `slide_duration` | linear; the roll's clock and the slide's steering are constants, not keys, and the step's clock is `step_speed`'s own business |
+| Speed | `move_mult`, `roll_distance`, `roll_speed`, `roll_charges`, `roll_regen`, `slide_speed`, `slide_duration` | linear; roll duration and slide steering stay fixed |
 | Health over time | `regen_hp_per_s`, `regen_window`, `heal_on_hit` | linear, `regen_window` by maximum |
 | Economy and loot | `luck`, `shop_offers`, `shop_discount`, `chest_mods`, `chest_offers`, `keep_offer`, `extra_chest_kills`, `extra_chest_islands`, `gold_on_hit`, `gold_on_hit_taken`, `drop_chance` | linear except `drop_chance` |
 | Enemy pressure | `enemy_count_mult`, `enemy_health_mult`, `max_hp_flat_on_hit` | linear, greed only |
@@ -1000,7 +992,8 @@ Mods.source_tiers(source, island)      # which tiers that source sells at all
 Mods.shelf(surface, tier, carrier_tags, taken)           # one surface's rows
 
 Mods.hoard(rng, count, luck, island, exclude)      # the boss's guaranteed legendary
-Mods.stall_price(tier, level)                      # 88 + 4 x level + the surcharge
+Mods.stall_price(tier, level)                      # list price before discounts
+Mods.sell_price(tier, level)                       # quarter of list for tradable loot
 ```
 
 | Chest | Offer count | Ladder | Price |
@@ -1111,13 +1104,13 @@ rather than edits to old ones:
 | --- | --- |
 | `_check_pool` eligibility | Unique IDs; Uncommon and Rare Luck chests can deal whole hands; the automatic fallback returns nothing when only opt-in compacts remain. |
 | `_check_pool` aggregate | All rows at cap include +3.89 max HP multiplier and +2.85 wave budget; the original flat, critical and movement effects are preserved. |
-| `_check_speed_shelf` | the Speed chest lays out a whole hand at every tier (five common, four epic, four legendary), every one of those cards writes a key the body's own walk, roll, step or slide reads, and a promise on it pays its promised tier |
-| `_check_waves` speed | a Speed card reaches the body's own state machines: Lightfoot's +0.30 m on `DodgeStep.travel`, Long Roll's metre on `DodgeRoll.speed`, Low Slide's +18% on `RunningSlide.duration` |
+| `_check_speed_shelf` | Common, Epic and Legendary Speed chests can each deal a full hand at the promised tier. Movement bonuses stack, and passive dodge comes from Health. |
+| `_check_bounds` speed | Long Roll adds 0.5 m without changing roll time and Low Slide increases slide duration by 7%. |
 | `_check_ladder` shelf | luck cannot unlock a forbidden rarity in a cache, shop or hoard |
 | `_check_ladder` hoard | a boss's hoard always contains one legendary |
 | `_check_ladder` roll | The five standard grades sum to a hundred; luck leans away from common; legendary never exceeds 35%. |
 | `_check_ladder` promise | a legendary promise still lays out three legendaries where the island's ladder holds none, and every body it is dealt to can fill a whole hand |
-| `_check_ladder` stall | common, epic and legendary retain increasing prices at all four stops |
+| `_check_ladder` stall | resale rises by level and grade but stays below the deepest discount at all six stops |
 
 The fourth check the plan asked for - "a body at the pool's ceiling clears a level
 no faster than the pacing table says" - is the kill-time measurement at the foot

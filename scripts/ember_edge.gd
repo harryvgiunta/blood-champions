@@ -1,12 +1,15 @@
 extends RefCounted
-## An on-hit staff imbue. The host owns its seven-second life; replicas only show it.
+## T pays for one fixed window. Only the authority samples weapon contacts;
+## guests receive the remaining time, never a cast, a proc roll or a damage cue.
 signal burst(at: Vector3, normal: Vector3, radius: float)
-const Rules = preload("res://scripts/ability_rules.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
 const Elements = preload("res://scripts/elements.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
-const Stamina = preload("res://scripts/stamina.gd")
 const ID := "ember_edge"
+const SECONDS := 7.0
 var left := 0.0
+var _damage := 0.0
+var _radius := 0.0
 var _shape := SphereShape3D.new()
 var _overlap := PhysicsShapeQueryParameters3D.new()
 var _sight := PhysicsRayQueryParameters3D.new()
@@ -16,23 +19,95 @@ func _init() -> void:
 	_sight.collision_mask = 1
 	_sight.hit_from_inside = true
 
-## A paid contact's already-sampled fire, never a second fire hit on its victim.
-## Secondary damage uses the same hostile mask and scenery sight as melee, but
-## is not another attack: only its kill credit may enter the run's proc path.
-func splash(actor, primary: Node3D, hand: String, landed: float, event: int,
-		at: Vector3, damage: float) -> void:
-	if damage <= 0.0 or landed <= 0.0 or not at.is_finite() \
-			or not actor.authoritative or not actor.alive or actor.downed \
-			or not actor.combat.damage_enabled or hand != "right" or event != Traits.Hit.MELEE:
+
+func activate(actor, level: int, copies: int) -> void:
+	if not actor.authoritative or not actor.alive or actor.downed or actor.rig.weapon == "none":
 		return
-	var radius := float(Rules.by_id(ID).effect.splash_radius)
-	burst.emit(at, at.direction_to(actor.get_aim_position()), radius)
-	_shape.radius = radius
+	var bonus := clampi(level, 1, Skills.MAX_LEVEL) - 1
+	# Fold repeated casts into one stronger flame, not extra contact receipts.
+	_damage = (18.0 + 3.0 * bonus) * clampi(copies, 1, 3)
+	_radius = 0.7 + 0.08 * bonus
+	_set_left(actor, SECONDS)
+
+
+func contact_damage(actor, hand: String, event: int) -> float:
+	if left <= 0.0 or not actor.authoritative or not actor.alive or actor.downed \
+			or not actor.combat.damage_enabled or event == Traits.Hit.PROC:
+		return 0.0
+	var rig = actor.rig
+	var melee := event == Traits.Hit.MELEE
+	var bow: bool = rig.weapon == "bow"
+	var worn: float
+	if rig.staff_active:
+		# The staff is a hybrid: the worn channels add, the base counts once.
+		worn = rig.spell_scale()
+		if melee: worn += rig.melee_scale() - 1.0
+	else:
+		worn = rig.ranged_scale() if bow else rig.melee_scale()
+	var damage := _damage * maxf(0.0, worn)
+	# A held ray spends a second's fire across its five ticks. Periodic status
+	# damage and secondary procs do not enter the weapon resolver at all.
+	if event == Traits.Hit.TICK:
+		damage *= 0.2
+	var run = actor.roguelite
+	if run == null:
+		return damage
+	var engine = run.engine
+	var power: float = 1.0 + engine.stat("damage_mult")
+	if melee:
+		power += engine.stat("melee_damage_mult") + engine.stat_for(run.melee_family(hand), "ability_damage_mult")
+		# The ordinary melee receipt owns the delayed wound.
+		damage *= maxf(0.0, 1.0 - engine.stat("melee_delay_share"))
+	if rig.staff_active:
+		power += engine.stat_for("staff", "spell_damage_mult")
+	elif bow:
+		power += engine.stat_for("bow", "arrow_damage_mult")
+	return damage * maxf(0.0, power) * (1.0 + engine.stat("throw_damage_mult")) \
+		* engine.stat("compact_damage_factor") * run.conditional_multiplier() \
+		* run.timed_damage_multiplier() * float(run.active_profile().get("damage_mult", 1.0))
+
+
+## A projectile can pierce, bounce, or arrive after the window closes. Sample
+## once per actual body contact. X is the unexposed splash price; Y joins the
+## original attack through defense and is apportioned by paid health loss.
+static func projectile_fire(actor, unit: Node, amount: float) -> Vector2:
+	if amount <= 0.0 or not is_instance_valid(actor):
+		return Vector2.ZERO
+	var edge = actor.get("ember_edge")
+	if edge == null or edge.left <= 0.0:
+		return Vector2.ZERO
+	var base: float = edge.contact_damage(actor, "right", Traits.Hit.PROJECTILE)
+	return Vector2(base, base * Elements.multiplier(unit, Elements.FIRE, actor))
+
+
+static func projectile_hit(actor, unit: Node3D, at: Vector3, paid: float, amount: float,
+		fire: Vector2, hook: Callable, crit: bool, proc: float) -> void:
+	if fire.x > 0.0 and is_instance_valid(actor):
+		var share := fire.y / amount
+		actor.ember_edge.splash(actor, unit, at, fire.x, paid * share)
+		if hook.is_valid(): hook.call(unit, at, paid, crit, proc, share)
+	elif hook.is_valid():
+		hook.call(unit, at, paid, crit, proc)
+
+
+## The original receipt owns primary damage, native status and on-hit procs.
+## Only adjacent enemies take another hit, each with its own fire exposure.
+func splash(actor, primary: Node3D, at: Vector3, damage: float, paid_fire: float) -> void:
+	if left <= 0.0 or damage <= 0.0 or not at.is_finite() or not actor.authoritative or not actor.alive \
+			or actor.downed or not actor.combat.damage_enabled:
+		return
+	var run = actor.roguelite
+	var in_run := run != null and is_instance_valid(run.director)
+	if in_run and paid_fire > 0.0 and primary.get("alive") == true \
+			and (primary.has_meta(&"admin_practice") or run.director.fortune_field(run, primary) >= 0):
+		run.apply_skill_coatings(primary, paid_fire)
+	burst.emit(at, at.direction_to(actor.get_aim_position()), _radius)
+	_shape.radius = _radius
 	_overlap.transform = Transform3D(Basis.IDENTITY, at)
 	_overlap.collision_mask = actor.combat.target_mask
 	_overlap.exclude = [actor.get_rid()]
 	_sight.from = at
-	_sight.exclude = [actor.get_rid()]
+	_sight.exclude = _overlap.exclude
 	var space: PhysicsDirectSpaceState3D = actor.get_world_3d().direct_space_state
 	var victims := {primary.get_instance_id(): true}
 	for hit in space.intersect_shape(_overlap, actor.combat.MAX_CLEAVE_CONTACTS):
@@ -51,68 +126,26 @@ func splash(actor, primary: Node3D, hand: String, landed: float, event: int,
 		unit.take_damage(amount, actor.combat.source_id, false)
 		if not is_instance_valid(unit): continue
 		var paid := amount if before == null else float(before) - float(unit.get("health"))
-		var run = actor.roguelite
-		if run != null and is_instance_valid(run.director) and run.director.fortune_field(run, unit, true) >= 0:
-			run.director.elements.apply(unit, Elements.FIRE, paid, actor.slot, run)
-			run.proc_hit(unit, not unit.alive, paid)
+		if paid <= 0.0: continue
+		if in_run and (unit.has_meta(&"admin_practice") or run.director.fortune_field(run, unit, true) >= 0):
+			run.skill_hit(unit, paid, Elements.FIRE, false, false)
 		elif unit.has_meta(&"admin_practice") and actor.practice_elements != null:
 			actor.practice_elements.apply(unit, Elements.FIRE, paid, actor.slot)
 
-func rank_for(actor) -> int:
-	if not actor.rig.staff_active or not Rules.fits_rig(Rules.by_id(ID), actor.rig):
-		return 0
-	return actor.roguelite.ability_level(ID) if actor.roguelite != null \
-		else int(Rules.primary_starter(actor.rig) == ID)
-
-func on_hit(actor, hand: String, damage: float, event: int) -> void:
-	if not actor.authoritative or not actor.alive or actor.downed \
-			or hand != "right" or event != Traits.Hit.MELEE or damage <= 0.0:
-		return
-	var rank := rank_for(actor)
-	var definition := Rules.by_id(ID)
-	if rank <= 0 or not Stamina.can_pay(actor, float(definition.stamina_cost), true):
-		return
-	var sample: float = actor.ability.roll_sample.call() if actor.ability.roll_sample.is_valid() \
-		else actor.ability.proc_rng.randf()
-	if sample < Rules.proc_chance(ID, rank) and Stamina.spend(actor, float(definition.stamina_cost), true):
-		_set_left(actor, float(definition.effect.seconds))
-
-func contact_damage(actor, hand: String, event: int) -> float:
-	if left <= 0.0 or not actor.authoritative or not actor.alive or actor.downed \
-			or hand != "right" or event != Traits.Hit.MELEE:
-		return 0.0
-	var rank := rank_for(actor)
-	if rank <= 0:
-		return 0.0
-	# Both worn channels improve one melee fire hit; the base is counted once.
-	var worn: float = maxf(0.0, actor.rig.melee_scale() + actor.rig.spell_scale() - 1.0)
-	var damage := float(Rules.by_id(ID).effect.damage) * Rules.proc_power(ID, rank) * worn
-	var run = actor.roguelite
-	if run == null:
-		return damage
-	var engine = run.engine
-	var power: float = 1.0 + engine.stat("damage_mult") + engine.stat("melee_damage_mult") \
-		+ engine.stat_for("two_hand", "ability_damage_mult") + engine.stat_for("staff", "spell_damage_mult")
-	# The delayed wound receives the withheld share through the ordinary melee hit.
-	return damage * maxf(0.0, power) * engine.stat("compact_damage_factor") \
-		* maxf(0.0, 1.0 - engine.stat("melee_delay_share")) \
-		* run.conditional_multiplier() * run.timed_damage_multiplier() \
-		* float(run.active_profile().get("damage_mult", 1.0))
 
 func advance(actor, delta: float) -> void:
-	if left <= 0.0:
-		return
-	if not actor.alive or actor.downed or rank_for(actor) <= 0:
-		clear(actor)
-	else:
-		_set_left(actor, maxf(0.0, left - delta))
+	if left > 0.0:
+		_set_left(actor, maxf(0.0, left - delta) if actor.alive and not actor.downed else 0.0)
+
 
 func clear(actor) -> void:
 	_set_left(actor, 0.0)
 
+
 func receive(actor, seconds: float) -> void:
-	_set_left(actor, clampf(seconds, 0.0, float(Rules.by_id(ID).effect.seconds)) \
-		if actor.alive and not actor.downed and Rules.fits_rig(Rules.by_id(ID), actor.rig) else 0.0)
+	_set_left(actor, clampf(seconds, 0.0, SECONDS) if actor.alive and not actor.downed \
+		and actor.skill_id == ID and actor.rig.weapon != "none" else 0.0)
+
 
 func _set_left(actor, seconds: float) -> void:
 	var was_lit := left > 0.0

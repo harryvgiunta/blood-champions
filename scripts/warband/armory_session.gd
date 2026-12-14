@@ -10,6 +10,7 @@ const QM = preload("res://scripts/warband/armory_quartermaster.gd")
 const PRACTICE_TARGETS := ["PracticeHide", "PracticeStraw"]
 const ITEM := "armory_item:"
 const STARTER := "armory_starter:"
+const SKILL := "armory_skill:"
 const MOVED := "Stand beside the exhibit in your living body."
 
 var sequence := 0
@@ -48,7 +49,7 @@ func _present(s, peer: int, actor, service: String) -> bool:
 	var gallery = _gallery(s)
 	if gallery == null: return false
 	var d = s.world.roguelite
-	return (service.begins_with(ITEM) or service.begins_with(STARTER)) \
+	return (service.begins_with(ITEM) or service.begins_with(STARTER) or service.begins_with(SKILL)) \
 		and (d == null or not d.run_active) and gallery.can_use(actor, service)
 
 ## A pose snapshot can arrive after a newer gear receipt. Purchases describe
@@ -85,7 +86,9 @@ func use(s, actor, service: String, slot: String) -> bool:
 		if world_tag == 0 or not _connected(s):
 			_notice(s, "The host is not reachable.")
 			return true
-		if not pending.is_empty(): return true
+		if not pending.is_empty():
+			_notice(s, "Wait for the previous Armory request to settle.")
+			return true
 		sequence += 1
 		pending = {"n": sequence, "service": service, "slot": slot, "player_id": player_id, "field": _field(s),
 			"main": gear.main, "off": gear.off}
@@ -106,7 +109,9 @@ func _reply(s, peer: int, n: int, ok: bool, message: String) -> void:
 func _perform(s, peer: int, actor, service: String, slot: String, n: int) -> void:
 	var town = s.world.town
 	var result: Dictionary
-	if service.begins_with(STARTER):
+	if service.begins_with(SKILL):
+		result = town.armory.choose_skill(actor, service)
+	elif service.begins_with(STARTER):
 		result = town.armory.choose_starter(actor, service)
 	elif peer == 1:
 		result = QM.use(town, actor, _item(service), slot)
@@ -136,8 +141,16 @@ func request(s, peer: int, packet: Dictionary) -> void:
 				or not _same_hands(s, packet):
 			_reply(s, peer, n, false, MOVED)
 			return
-		var item := _item(service)
 		var slot: String = packet.slot
+		# Free bindings are never item offers. The gallery validated both the
+		# exact catalog ID and the sender's real reach at the lectern above.
+		if service.begins_with(SKILL):
+			if slot != "main":
+				_reply(s, peer, n, false, MOVED)
+				return
+			_perform(s, peer, actor, service, slot, n)
+			return
+		var item := _item(service)
 		if service.begins_with(STARTER):
 			if slot != "main":
 				_reply(s, peer, n, false, MOVED)
@@ -176,7 +189,7 @@ func _seal(ticket: Dictionary) -> PackedByteArray:
 
 func _offer(s, ticket: Dictionary) -> void:
 	if ticket.get("world") != world_tag or pending.is_empty() or pending.has("offered") or not is_instance_valid(s.controller): return
-	if not _connected(s): return
+	if not _connected(s) or pending.service.begins_with(SKILL): return
 	var peer: int = s.controller.local_peer_id
 	if ticket.get("peer") != peer or ticket.get("n") != pending.n or ticket.get("service") != pending.service \
 			or ticket.get("field") != pending.field or ticket.get("player_id") != pending.player_id or ticket.get("slot") != pending.slot \

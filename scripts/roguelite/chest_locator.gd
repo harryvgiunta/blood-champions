@@ -12,8 +12,20 @@ const DIAL := Vector2(34, 31)
 const RADIUS := 18.0
 const SECTORS := ["Ahead", "Ahead-right", "Right", "Behind-right", "Behind", "Behind-left", "Left", "Ahead-left"]
 
+# A dark keyline keeps the gold pointer legible against sunlit grass and snow.
+const OWNER_ICON := """<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+<g stroke="#21190e" stroke-width="4" stroke-linejoin="round">
+ <path d="M4 16L24 25L44 16L24 44Z" fill="#ffb52d"/>
+ <path d="M24 3L33 12L24 21L15 12Z" fill="#fff1ad"/>
+</g>
+<path d="M10 21L24 27L38 21L24 34Z" fill="#fff8ce"/>
+<path d="M18 12L24 18L30 12L24 14Z" fill="#ffac22"/>
+</svg>"""
+
 var _director
 var _tracked: Array[Node3D] = []
+var _pins: Dictionary[Node3D, Sprite3D] = {}
+var _icon: Texture2D
 var _plate := Ledger.iron_panel()
 var _pips := PackedVector2Array()
 var _count := 0
@@ -50,11 +62,49 @@ func _track(prop: Node3D) -> void:
 
 func _forget(prop: Node3D) -> void:
 	_tracked.erase(prop)
+	_pins.erase(prop) # The prop owns its sprite and retires it with the lid.
 	if _tracked.is_empty():
 		clear_target()
 
 
+## Keep the tip anchored just above the lid, or above its name when focused.
+## Only this viewport creates the sprite; no interaction volume or wire state.
+func _make_pin(prop: Node3D) -> void:
+	if _icon == null:
+		var image := Image.new()
+		image.load_svg_from_string(OWNER_ICON, 2.0)
+		image.fix_alpha_edges()
+		image.generate_mipmaps()
+		_icon = ImageTexture.create_from_image(image)
+	var pin := Sprite3D.new()
+	pin.name = "PersonalChestMarker"
+	pin.texture = _icon
+	pin.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	pin.fixed_size = true
+	pin.pixel_size = 0.00045
+	pin.offset.y = _icon.get_height() * 0.5
+	pin.no_depth_test = true
+	pin.render_priority = 1
+	pin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	prop.add_child(pin)
+	var lid: float = Props.ChestVisual.TOPS[prop.get_node(^"Model").style]
+	var detail := prop.get_node(^"FocusDetail") as Node3D
+	var place := func(): pin.position.y = lid + (1.35 if detail.visible else 0.16)
+	detail.visibility_changed.connect(place)
+	place.call()
+	_pins[prop] = pin
+
+
+func _exit_tree() -> void:
+	for prop in _pins:
+		_pins[prop].queue_free()
+	_pins.clear()
+
+
 func clear_target() -> void:
+	if visible:
+		for prop in _pins:
+			_pins[prop].hide()
 	target_serial = 0
 	_count = 0
 	hide()
@@ -89,8 +139,17 @@ func locate(at: Vector3, view: Basis, peer: int) -> void:
 	var serial := 0
 	var count := 0
 	var changed := false
+	var co_op: bool = peer > 0 and _director.party_size() > 1
 	for prop in _tracked:
-		if not _director.chest_available(prop, peer):
+		var available: bool = _director.chest_available(prop, peer)
+		# Shared chests still get compass pips, never a personal marker.
+		var mine := co_op and available and int(Props.payload_of(prop).get("owner", 0)) == peer
+		var pin: Sprite3D = _pins.get(prop)
+		if mine and pin == null:
+			_make_pin(prop)
+		elif pin != null and pin.visible != mine:
+			pin.visible = mine
+		if not available:
 			continue
 		var delta := prop.global_position - at
 		var pip := Vector2(delta.dot(right), delta.dot(back))

@@ -67,7 +67,7 @@ func check_boards() -> void:
 		expect(doubled == 1, "one challenge on every combat board")
 		expect(pits <= 1, "a board replaces at most one destination with Blood Pit")
 		blood += pits
-		for fixed in [1, 6, 9, 10, 11, 16, 19, 20]:
+		for fixed in [1, 3, 6, 9, 10, 11, 13, 16, 19, 20]:
 			var fixed_board := preview._gate_contracts(fixed)
 			expect(fixed_board.size() == 1, "fixed stage and transition have one gate")
 			expect(fixed_board[0].biome == ("wilderness" if fixed <= 10 else "caves"),
@@ -381,9 +381,9 @@ func execute() -> void:
 		var campaign := "wilderness" if floor_number <= 10 else "caves"
 		var local_stage := (floor_number - 1) % 10 + 1
 		expect(run.level == floor_number and run.run_biome_id == campaign, "fixed global and local biome progress")
-		expect(run.market_level == (local_stage == 6) and run.shop_level == (local_stage in [6, 9]) and run.boss_level == (local_stage == 10),
-			"cadence is combat 1–5, market6, combat7–8, shop9, boss10")
-		if local_stage in [1, 6, 9, 10]:
+		expect(run.market_level == (local_stage in [3, 6]) and run.shop_level == (local_stage in [3, 6, 9]) and run.boss_level == (local_stage == 10),
+			"each biome has two markets, a full shop and a tenth-floor boss")
+		if local_stage in [1, 3, 6, 9, 10]:
 			expect(run.biome_id == campaign, "fixed stage cannot be a Blood Pit detour")
 		expect(run.stage != last_stage, "every next stage replaces actual geometry")
 		last_stage = run.stage
@@ -424,7 +424,7 @@ func execute() -> void:
 			break
 		var board := gates()
 		var next := floor_number + 1
-		var fixed := next in [6, 9, 10, 11, 16, 19, 20]
+		var fixed := next in [3, 6, 9, 10, 11, 13, 16, 19, 20]
 		expect(board.size() == (1 if fixed else 3), "physical gate count follows next-stage cadence")
 		if board.is_empty():
 			break

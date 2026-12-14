@@ -11,8 +11,8 @@ const BASE := {
 	"legs": "stamina", "feet": "move_mult", "ring": "power", "neck": "crit_chance",
 }
 const SPECIALTIES := {
-	"head": ["damage_taken_mult", "stamina_regen", "stamina", "flat_heal_on_kill"],
-	"chest": ["max_hp_flat", "damage_taken_mult", "stamina", "flat_heal_on_kill"],
+	"head": ["damage_taken_mult", "stamina_regen", "stamina", "flat_heal_on_kill", "max_stamina_mult"],
+	"chest": ["max_hp_flat", "damage_taken_mult", "stamina", "flat_heal_on_kill", "max_stamina_mult"],
 	"hands": ["attack_mult", "crit_chance", "damage_fresh", "damage_on_kill"],
 	"legs": ["damage_moving", "damage_fresh", "power", "damage_wounded"],
 	"feet": ["stamina_regen", "stamina_on_kill", "stamina", "damage_taken_mult"],
@@ -20,7 +20,7 @@ const SPECIALTIES := {
 	"neck": ["crit_mult_flat", "damage_fresh", "damage_wounded", "damage_mult"],
 }
 const EXTRA := ["max_hp_flat", "stamina", "move_mult", "stamina_regen",
-	"damage_taken_mult", "stamina_on_kill", "currency_mult"]
+	"damage_taken_mult", "stamina_on_kill", "currency_mult", "max_stamina_mult"]
 
 ## Roll whole displayed units. Bounds run from weakest to strongest, including
 ## reductions. Never offer a weapon-specific stat a different kit cannot use.
@@ -28,9 +28,10 @@ const STATS := {
 	"max_hp_flat": {"label":"max life", "low":7, "high":18, "flat":true, "title":"Oakheart"},
 	"damage_taken_flat": {"label":"incoming damage per hit", "low":-1, "high":-3, "flat":true},
 	"damage_taken_mult": {"label":"all damage taken", "low":-2, "high":-5, "title":"Ironbark"},
-	"stamina": {"label":"max stamina", "low":8, "high":20, "flat":true, "title":"Deepwell"},
+	"stamina": {"label":"max stamina", "low":80, "high":200, "step":10, "flat":true, "title":"Deepwell"},
+	"max_stamina_mult": {"label":"base max stamina", "low":5, "high":12, "title":"Tireless"},
 	"stamina_regen": {"label":"stamina recovery", "low":5, "high":14, "title":"Windwoven"},
-	"stamina_on_kill": {"label":"stamina on kill", "low":2, "high":6, "flat":true, "title":"Second Wind"},
+	"stamina_on_kill": {"label":"stamina on kill", "low":20, "high":60, "step":10, "flat":true, "title":"Second Wind"},
 	"flat_heal_on_kill": {"label":"life on kill", "low":1, "high":3, "flat":true, "title":"Lifedrinker"},
 	"move_mult": {"label":"move speed", "low":3, "high":8},
 	"currency_mult": {"label":"gold earned", "low":4, "high":11},
@@ -60,7 +61,9 @@ static func roll_into(piece: Dictionary, rng: RandomNumberGenerator, rank: int, 
 	var stats := {}
 	for key: String in keys:
 		var row: Dictionary = STATS[key]
-		var points := roundi(lerpf(row.low, row.high, strength + rng.randf() * 0.25))
+		var step := int(row.get("step", 1))
+		var roll := lerpf(row.low, row.high, strength + rng.randf() * 0.25)
+		var points := roundi(roll / step) * step
 		stats[key] = points if row.get("flat", false) else points / 100.0
 	piece.name = "%s %s" % [STATS[signature].title, piece.name]
 	piece.stats = stats
@@ -80,7 +83,11 @@ static func total(worn: Dictionary) -> Dictionary:
 static func lines(stats: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray()
 	for key in stats:
-		var row: Dictionary = STATS[key]
+		var row: Variant = STATS.get(key)
+		if row == null:
+			# Preserve the rest of the host's roll without guessing this bonus's units.
+			out.append("%s: %s" % [str(key).capitalize(), stats[key]])
+			continue
 		var value := float(stats[key])
 		var number := "%+d" % roundi(value) if row.get("flat", false) else "%+d%%" % roundi(value * 100.0)
 		out.append("%s %s" % [number, row.label])

@@ -316,6 +316,13 @@ func crit_stacks() -> void:
 	engine.replace_stacks({"crit_sharpshooter": 10})
 	check(is_equal_approx(engine.stat("crit_chance"), 0.4) and is_equal_approx(engine.crit_multiplier(), 2.5),
 		"Sharpshooter alone has ten effective ranks below the shared chance cap")
+	var skill_only := sample_seed(0.41, 0.59)
+	engine.rng.seed = skill_only
+	check(engine.roll_crit(0.2).crit, "a skill adds its crit bonus to the carrier's chance")
+	engine.rng.seed = skill_only
+	check(not engine.roll_crit().crit, "a skill bonus never leaks into an ordinary attack")
+	engine.rng.seed = sample_seed(0.86, 1.0)
+	check(not engine.roll_crit(1.0).crit, "skill bonuses obey the shared crit cap")
 
 func reward_inventory(target: Node) -> void:
 	var actor := Body.new()

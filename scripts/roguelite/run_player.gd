@@ -55,6 +55,9 @@ var ability_levels: Dictionary = {}
 ## Only earned ranks appear in ability_levels, at their effective rank. Track
 ## which totals include a starter point so changing hands cannot mint one.
 var _included_starters: Dictionary = {}
+## Only non-common ability rewards need a record. Index by earned rank, so
+## swapping the weapon that supplies a free rank never changes the next drop.
+var ability_tiers: Dictionary = {}
 ## The layer currently spending a cue. Its own radius and echo apply, not the primary cast's.
 var cue_runner: Node
 var kills := 0
@@ -136,8 +139,8 @@ func regen_throws(delta: float) -> void:
 	var regen := float(_profile.get("throw_regen", 0.0))
 	if throw_charges >= cap or regen <= 0.0:
 		return
-	# The weapon's return must not make a ready Quick Throw unusable.
-	regen = minf(regen, Combat.throw_interval(engine.stat("throw_cooldown_reduction")))
+	# A weapon's charge must not make a ready skill unusable.
+	regen = minf(regen, body.combat.skill_interval())
 	_throw_clock += delta
 	if _throw_clock + 0.000001 >= regen:
 		var gained := floori((_throw_clock + 0.000001) / regen)
@@ -199,12 +202,24 @@ func trainable_abilities() -> Array[String]:
 	return ids
 
 
-func gain_ability(id: String) -> bool:
+func _earned_ranks(id: String) -> int:
+	return int(ability_levels.get(id, 0)) - int(_included_starters.has(id))
+
+
+func upgrade_rarity(kind: String, id: String) -> String:
+	if kind == "mod": return Mods.rarity_of(id)
+	if not ability_tiers.has(id): return Mods.RARITY_COMMON
+	return ability_tiers[id].get(_earned_ranks(id), Mods.RARITY_COMMON)
+
+
+func gain_ability(id: String, tier: String = Mods.RARITY_COMMON) -> bool:
 	if not can_gain_ability(id):
 		return false
 	ability_levels[id] = ability_level(id) + 1
 	if _free_rank(id) > 0:
 		_included_starters[id] = true
+	if tier != Mods.RARITY_COMMON:
+		ability_tiers.get_or_add(id, {})[_earned_ranks(id)] = tier
 	apply_stats()
 	return true
 
@@ -214,7 +229,7 @@ func inventory_snapshot() -> Dictionary:
 		"gear": {"weapon_id": weapon_id, "throw_charges": throw_charges,
 			"armor": armor.duplicate(true), "packed_armor": packed_armor.duplicate(true)},
 		"upgrades": {"ability_levels": ability_levels.duplicate(), "included_starters": _included_starters.duplicate(),
-			"stacks": engine.stacks.duplicate()},
+			"ability_tiers": ability_tiers.duplicate(true), "stacks": engine.stacks.duplicate()},
 		"state": {"kills": kills, "islands": islands, "rate_window": _rate_window,
 			"damage_window": _damage_window, "pool_debt": _pool_debt},
 	}
@@ -240,8 +255,13 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 	var levels_changed := levels != ability_levels
 	if levels_changed:
 		ability_levels = levels.duplicate()
+		ability_levels.erase("ember_edge") # Now an Armory skill, not a learned technique.
 		for id in ability_levels:
 			ability_levels[id] = clampi(int(ability_levels[id]), 0, AbilityRules.MAX_PROC_LEVEL)
+	var tiers: Dictionary = upgrades.get("ability_tiers", {})
+	if tiers != ability_tiers:
+		ability_tiers = tiers.duplicate(true)
+		ability_tiers.erase("ember_edge")
 	var starters_changed: bool = _included_starters != upgrades.included_starters
 	if starters_changed:
 		_included_starters = upgrades.included_starters.duplicate()
@@ -280,6 +300,7 @@ func unbind() -> void:
 		body.roguelite_hold_downed = false
 		body.max_health = _base_max_health
 		body.health = minf(float(body.health), _base_max_health)
+		body.refresh_stamina_limit()
 		if is_instance_valid(body.rig):
 			if body.rig.loadout_changed.is_connected(clear_extra_attacks):
 				body.rig.loadout_changed.disconnect(clear_extra_attacks)
@@ -476,7 +497,7 @@ func apply_stats() -> void:
 		return
 	var primary := _primary()
 	for id in ability_levels:
-		var paid := int(ability_levels[id]) - int(_included_starters.has(id))
+		var paid := _earned_ranks(id)
 		if id == primary and paid < AbilityRules.MAX_PROC_LEVEL:
 			_included_starters[id] = true
 			ability_levels[id] = paid + 1
@@ -490,6 +511,7 @@ func apply_stats() -> void:
 	if absf(float(body.max_health) - pool) > 0.01:
 		body.max_health = pool
 		body.health = minf(float(body.health), pool)
+	body.refresh_stamina_limit()
 	_apply_rate()
 
 
@@ -572,10 +594,8 @@ func move_scale() -> float:
 	return 1.0 if engine == null else engine.move_scale()
 
 
-## The Speed chest's whole business: the walk's own scale and the tuning the
-## roll, the grounded side step and the sprint slide ask for. It hands back the
-## engine's own aggregate rather than a copy, so a body tuning itself every frame
-## allocates nothing; the keys are the surface's own list in `mod_catalog.gd`.
+## Roll and slide tuning reads the engine's cached aggregate each frame.
+## Treat it as read-only; returning it directly avoids a per-frame copy.
 func movement() -> Dictionary:
 	if engine == null:
 		return {}
@@ -679,8 +699,6 @@ func _kit_tags() -> Array[String]:
 	var primary := _primary()
 	if not primary.is_empty():
 		_add_effect_tags(out, primary)
-	if family == "staff" and AbilityRules.on_melee_hit(AbilityRules.by_id(primary)):
-		_add_effect_tags(out, AbilityRules.STARTER_BY_FAMILY[AbilityRules.TYPE_STAFF])
 	for id in ability_levels:
 		if fits_carried_gear(AbilityRules.by_id(str(id))):
 			_add_effect_tags(out, str(id))
@@ -704,6 +722,13 @@ static func _add_effect_tags(tags: Array[String], id: String) -> void:
 		tags.append("shield_proc")
 
 
+## A different weapon can make the next flat saving useful again. Keep the
+## owned ranks intact, but don't offer a dead rank while this kit casts free.
+func mod_at_cap(id: String) -> bool:
+	return engine.stacks_of(id) >= Mods.max_stacks(id) or (id == "efficient_skill" \
+		and is_instance_valid(body) and body.rig.weapon != "none" and Combat.skill_stamina(body) <= 0.0)
+
+
 ## Every row this body cannot take again: the ones already at their ceiling. A
 ## promise asks for this before it is made, so the chest it stands can still fill
 ## this body's hand.
@@ -712,7 +737,7 @@ func maxed_mods() -> Array[String]:
 	if engine == null:
 		return out
 	for id in engine.stacks:
-		if int(engine.stacks[id]) >= Mods.max_stacks(str(id)):
+		if mod_at_cap(id):
 			out.append(str(id))
 	return out
 
@@ -736,7 +761,7 @@ func take_mod(mod_id: String) -> Dictionary:
 	var tags := carrier_tags()
 	if not Mods.row_fits_carrier(mod_id, tags):
 		return {"ok": false, "message": "%s does not fit this body's hands." % Mods.name_of(mod_id)}
-	if int(engine.stacks.get(mod_id, 0)) >= Mods.max_stacks(mod_id):
+	if mod_at_cap(mod_id):
 		return {"ok": false, "message": "%s is already at its ceiling." % Mods.name_of(mod_id)}
 	if not engine.add_mod(mod_id):
 		return {"ok": false, "message": "That mod will not take."}
@@ -795,7 +820,7 @@ func remove_worn(slot: String, expected: String, pack: bool) -> Dictionary:
 
 func can_drop_upgrade(kind: String, key: String) -> bool:
 	if kind == "ability":
-		return int(ability_levels.get(key, 0)) > int(_included_starters.has(key))
+		return _earned_ranks(key) > 0
 	return kind == "mod" and engine != null and engine.stacks_of(key) > 0 \
 		and Mods.rarity_of(key) != Mods.RARITY_GREED
 
@@ -804,7 +829,10 @@ func drop_upgrade(kind: String, key: String) -> bool:
 	if not can_drop_upgrade(kind, key):
 		return false
 	if kind == "ability":
-		var paid := int(ability_levels[key]) - int(_included_starters.has(key)) - 1
+		var paid := _earned_ranks(key) - 1
+		if ability_tiers.has(key):
+			ability_tiers[key].erase(paid + 1)
+			if ability_tiers[key].is_empty(): ability_tiers.erase(key)
 		_included_starters.erase(key)
 		if paid == 0:
 			ability_levels.erase(key)
@@ -1062,18 +1090,34 @@ func hit_hook(profile: Dictionary = {}, element := Elements.PHYSICAL,
 	# Still the same missile after a gate, but no longer this floor's attack.
 	if not is_instance_valid(director) or director.is_client():
 		return Callable()
-	return projectile_hit.bind(resolved, director._floor_serial, element, poison_total, seconds, wound_share, kind)
+	var field: int = director._floor_serial
+	return func(target, at: Vector3, paid: float, crit: bool, proc: float, fire_share := 0.0):
+		projectile_hit(target, at, paid, crit, proc, resolved, field, element, poison_total, seconds, wound_share, kind, fire_share)
 
 
 ## A ranged projectile landed. Called from the arrow's own damage frame on the
 ## authority only.
 func projectile_hit(target, at: Vector3, damage: float, crit: bool, proc: float,
-		profile: Dictionary, field: int, element: String, poison_total: float, seconds: float, wound_share: float, kind: String) -> void:
+		profile: Dictionary, field: int, element: String, poison_total: float, seconds: float,
+		wound_share: float, kind: String, fire_share := 0.0) -> void:
 	if not is_instance_valid(director) or field != director._floor_serial:
 		return
 	_landed({"kind": kind, "target": target, "position": at, "damage": damage,
 		"crit": crit, "proc": proc, "profile": profile, "event": Traits.Hit.PROJECTILE,
-		"element": element, "poison_total": poison_total, "seconds": seconds, "wound_share": wound_share})
+		"element": element, "poison_total": poison_total, "seconds": seconds, "wound_share": wound_share,
+		"fire_share": fire_share})
+
+
+## A skill may have dozens of overlapping contacts. Status and kill credit
+## belong to the paid hit, not a new weapon attack or Reflex activation.
+func skill_hit(target: Node3D, damage: float, element: String, crit: bool, serrated: bool) -> void:
+	if crit: DamageNumbers.critical(target)
+	if target.alive:
+		director.elements.apply(target, element, damage, body.slot, self)
+		if serrated: director.elements.apply(target, Elements.PHYSICAL, damage, body.slot, self)
+		apply_skill_coatings(target, damage)
+	elif not target.has_meta(&"admin_practice"):
+		proc_hit(target, true, damage)
 
 
 ## The shockwave delivers coatings and kill credit, never another on-hit roll.
@@ -1083,10 +1127,10 @@ func throw_splash(target, died: bool, damage: float, field: int) -> void:
 	if died:
 		proc_hit(target, true, damage)
 	elif director.fortune_field(self, target) >= 0:
-		_apply_throw_coatings(target, damage)
+		apply_skill_coatings(target, damage)
 
 
-func _apply_throw_coatings(target, damage: float) -> void:
+func apply_skill_coatings(target, damage: float) -> void:
 	for key: String in THROW_COATINGS:
 		var count := int(engine.stat(key))
 		if count == 0: continue
@@ -1127,7 +1171,7 @@ func _landed(ctx: Dictionary) -> void:
 		if poison > 0.0: poison *= 1.0 + engine.stat("nature_damage_mult")
 		director.elements.apply(target, ctx.element, ctx.damage - fire, body.slot, self, poison, float(ctx.get("seconds", Elements.LIFE)))
 		if fire > 0.0: director.elements.apply(target, Elements.FIRE, fire, body.slot, self)
-		if ctx.kind == "throw": _apply_throw_coatings(target, ctx.damage)
+		if ctx.kind == "throw": apply_skill_coatings(target, ctx.damage)
 	if practice: return # Training grants neither on-hit rewards nor kills.
 	if bool(ctx.get("crit", false)):
 		DamageNumbers.critical(target)
@@ -1171,7 +1215,9 @@ func _kill(ctx: Dictionary) -> void:
 	target.set_meta(&"run_kill_booked", true)
 	kills += 1
 	if not is_downed():
-		var refund: float = engine.stat("stamina_on_kill")
+		# The engine includes worn rolls and perks; only the off-hand focus
+		# contributes a kill refund through the rig.
+		var refund: float = engine.stat("stamina_on_kill") + float(body.trinket_stats.get("stamina_on_kill", 0.0))
 		if refund > 0.0:
 			body.stamina = minf(float(body.max_stamina), float(body.stamina) + refund)
 	# A kill is the trigger the temporary rows read: Ring Of Fury and Adrenaline

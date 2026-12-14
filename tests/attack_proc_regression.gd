@@ -118,7 +118,7 @@ func run() -> void:
 	quit(int(failures != 0))
 
 func rank_curves() -> void:
-	for id in ["bandage", "healing_potion", "unknown"]:
+	for id in ["bandage", "healing_potion", "ember_edge", "unknown"]:
 		check(Rules.proc_chance(id, 10) == 0.0 and Rules.proc_power(id, 10) == 0.0,
 			"%s cannot become a combat proc through ranks" % id)
 	for id in Rules.catalog_ids():
@@ -133,7 +133,7 @@ func rank_curves() -> void:
 			var chance := Rules.proc_chance(id, rank)
 			var strength := Rules.proc_power(id, rank)
 			var gain := chance * strength - odds * power
-			check(strength > power and (chance > odds if id != "ember_edge" else chance == 0.5),
+			check(strength > power and chance > odds,
 				"%s rank %d improves its actual payoff" % [id, rank])
 			check(gain >= previous_gain - 0.00001 and (rank == 2 or gain < previous_gain * 2.5),
 				"%s rank %d avoids a dead upgrade or sudden payoff cliff" % [id, rank])

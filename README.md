@@ -21,11 +21,11 @@ Moving or attacking brings it back into play immediately; there's no draw delay.
 
 **Dual wield:** left mouse swings the main weapon; right mouse swings the offhand. Hold either or both to repeat on each weapon's own clock. **With a shield instead**, hold right mouse toward incoming arrows, thrown weapons, or spells to block them. Blocking costs stamina and needs no skill. Bows, staves, and other two-handed weapons leave no offhand free.
 
-**Stamina:** every committed attack costs stamina: daggers **8**, one-handed melee **14**, two-handed melee and physical staff swings **24**, bows/crossbows **12 per arrow**. Throws cost the same as one basic attack. Spells use their listed ability cost. A triggered technique, shield counter or extra spell pays its own listed cost in addition to the initiating attack or block; unaffordable abilities do not activate. An unaffordable attack waits for stamina to recover, and cancelling a bow draw costs nothing.
+**Stamina:** every committed attack costs stamina: daggers **8**, one-handed melee **14**, two-handed melee and physical staff swings **24**, bows/crossbows **12 per arrow**. An equipped T skill costs one basic attack. Spells use their listed ability cost. A triggered technique, shield counter or extra spell pays its own listed cost in addition to the initiating attack or block; unaffordable abilities do not activate. An unaffordable attack waits for stamina to recover, and cancelling a bow draw costs nothing.
 
-**Throw:** press **T** to instantly launch any main-hand weapon at full speed, including bows, crossbows and staves. Even a glancing hit deals **twice** the damage of a normal swing or fully drawn shot. Impact also deals 40% damage to other enemies within 1.5 m, even if you hit the ground. The axe icon shows the **5-second cooldown**, shared across weapons and automatic throws.
+**Equip a skill on T:** press **G** at the teal **Skill Lectern** just inside the Armory on the right. Preview the 19 skills, then press **Enter** or **Equip on T**. Any weapon can use any skill. Your character remembers one choice, separate from the weapon starter. The HUD shows its level and remaining cooldown. [Skill guide](docs/special-abilities.html)
 
-**Throw upgrades:** Luck offers Double Throw, Triple Throw and Reflex Throw (a 5% chance per rank on melee hit to throw at the farthest other enemy within 12 m when ready, falling back to the one you hit). Damage offers Heavy Throw (+100% per rank), Cold Throw, Fire Throw and Nature Throw. Speed offers Quick Throw (−10% of the base cooldown per rank, minimum 0.25 seconds). A volley costs one throw.
+**Throw** is the default: twice normal damage and a 40% shockwave within 1.5 m. Try **Fan of Knives** on a caster, or **Ember Edge** with sword and shield. **Level Up Skill** adds up to ten run levels with different benefits for each choice. Damage, cooldown, elemental and repeat upgrades apply to the equipped skill. [Skill upgrades](docs/upgrade-pool.md#skill-upgrades)
 
 **Bow right-click:** hold to draw and repeat a **three-arrow volley**, costing **36 stamina** before discounts—exactly three single shots. These are basic arrows, not replacement techniques; each deals 80% normal damage under the existing multi-nock rule. Right-click takes priority while both attack buttons are held; left-click keeps ordinary shots and wheel-selected nocks.
 
@@ -57,18 +57,19 @@ A fresh band has 50 gold for provisions. A linen bandage costs 6; a healing drau
 
 ```
 Hearthstead
-  ├─ Armory .............. gear, Starter Rites and practice dummies
+  ├─ Armory .............. gear, Skill Lectern, Starter Rites and practice dummies
   ├─ vendors ............. the band's medicine: bandages and healing draughts
   └─ Start Run Portal .... begin level 1
 
-levels 1..5   fight a wave
-level  6      MARKET LEVEL - the stalls and gates are safe; Blood Spawn hunt
-              around the perimeter
+levels 1..2   fight a wave
+level  3      MARKET - safe stalls and gates, Blood Spawn on the perimeter
+levels 4..5   fight a wave
+level  6      MARKET - fresh wares, gear and lessons
 levels 7..8   fight a wave
 level  9      SHOP LEVEL - a protected stall and a personal reward chest;
               claim the rewards to reveal the boss gate
 level 10      BOSS - the faction's boss, and its escort
-levels 11..19 repeat the cadence in the Cave
+levels 11..19 repeat in the Cave: markets at 13 and 16, full shop at 19
 level 20      BLACK SANCTUARY - defeat the Cave boss and claim all rewards for VICTORY
 ```
 
@@ -87,17 +88,18 @@ surface pays. Clearing the first stage of each biome (floors **1** and **11**) a
 | Key (boss only) | three armory keys per player when anyone opens the shared chest; never a portal reward |
 | Gear | choose one of two armor pieces or a ring/amulet. Higher tiers improve the set and add stats. Neither hand changes. |
 
-Stamina chests can now offer **Stamina on Kill** (+2 stamina per kill per stack,
-up to 10 stacks / 20 stamina), **Efficient Attacks** (attacks cost 5% less per
-stack), and **Efficient Abilities** (spells and triggered abilities cost 5% less
-per stack). Both cost reductions stack ten times and cap at 50%; kill refunds
-cannot exceed maximum stamina.
+Stamina chests offer **Deep Reserves** (+10% base maximum stamina), **Stamina
+on Kill** and **Victor's Breath** (+20 stamina per kill each). **Efficient Attacks**
+and **Efficient Abilities** cut their respective costs by 5% per rank. **Efficient Skill**
+subtracts 8 stamina per rank from T after discounts, down to zero. **Heavy Skill**
+from Damage chests doubles base skill damage at rank one but adds 20% of the base
+cooldown per rank. Kill refunds add together but cannot overfill the bar.
 
 A card surface offers up to three eligible rows per body at exactly the promised
 category and tier, and the body keeps one. If gear or capped upgrades leave fewer
 choices, it offers fewer—not unrelated replacements. Co-op players receive their
-own named reward boxes and cannot open another player's box. The boss Key chest
-is shared. A harder gate can
+own named reward boxes and cannot open another player's box. **A gold arrow marks
+your unopened chests in co-op.** The shared boss Key chest has no arrow. A harder gate can
 promise a **2X chest** — the same promise twice, so a party of two walks up
 to four boxes. Every chest pays gold. The first floor reward chest
 revives downed players at half health. When you open a choice chest,
@@ -123,11 +125,11 @@ rows arrive from the boss's hoard and the stall; there is no totem bargain.
 
 **All combat skills and ordinary upgrades go to rank 10.** Ability chests offer
 both a rank-up and a new skill when possible. At a stall, open **Training** to
-buy a rank of a compatible skill or item you already have. Markets (6, 16) sell
+buy a rank of a compatible skill or item you already have. Markets (3, 6, 13, 16) sell
 two lessons each, full shops (9, 19) sell three. That's enough to master a
 starter without drawing a duplicate. Signed Greed compacts remain one-time deals.
 
-**Gear Stall:** at markets (6, 16), press **G** at the blue counter to the left
+**Gear Stall:** at markets (3, 6, 13, 16), press **G** at the blue counter to the left
 of the main stall. Browse five random pieces of makeshift or leather armor.
 Common pieces have two stats; one or two Uncommon pieces have three. Buying
 equips the piece. The main stall's **Gear Shop** opens the same shelf and is
@@ -171,11 +173,12 @@ depth record. Closing it does not pause the party or pay the rewards again.
 - **Armory issues are not loot.** Your selected weapons or weapon and shield go into the run. Worn and carried field loot is cleared on returning to town; your practice selections, keys and unlocks are kept. Armor and utility offhands still come from the field. Medicine is **Z** (bandage) or **V** (draught).
 - **Press `I` to review your upgrades and gear in the inventory.** **Damage Mods** improve your hits. **Abilities** are techniques, spells, and extra attacks. **Upgrades** cover speed, defense, health, and other bonuses. **Gear** shows what you wear and what you carry. The selected item's full description and available actions are on the right.
   Gear chests raise three items above the lid; choose one with **G**, **left click** or **pad A**. Gear you choose or pick up equips immediately. Anything you own that it replaces drops to the ground. To swap without dropping gear, use **Equip** or **Replace** on a carried item in **Gear**. **Right-click an item** or choose **Drop** to leave one transferable item or rank on the ground. Armory issues, the free starter rank and bound Greed rewards cannot be traded this way.
+- **Sell loose loot:** close inventory, stand near a drop and **hold X** for 0.8 seconds. Aim to pick one piece out of a pile. Release early to cancel. Gear, items, upgrades and ability ranks pay the same gold for the same rarity and current floor: 25% of shop list price, straight into the shared purse. No shop visit needed.
 - **Gear has its own stats, not upgrade ranks.** Gloves and rings add base damage, boots add speed, and leg armor adds stamina plus an attack bonus. Look for **Stampede** to hit harder while moving or **Last Stand** to fight below half life. [Slot bonuses and rolls](docs/run.md#the-gear-chests-armour) apply only while worn.
 - **Boss Key chests still bank keys.** Each of the two bosses leaves three keys per player, kept through a wipe or victory. The development build does not charge keys for Armory access. Elites pay gold, not keys.
 - **Abilities are run rewards.** An Ability chest offers up to three choices that fit your current weapon class and gear, including explicitly universal abilities. Choose a new ability or rank up an existing one. At its rank cap it is no longer offered. A short eligible pool stays short. Shop upgrades also respect your equipped kit.
-- **Techniques trigger in combat.** Each committed main-hand swing or shot can trigger a weapon technique. Each successful shield block can trigger a learned shield counter. At most one melee technique wins each roll: highest rank first, then catalog order. A staff's right-click cast guarantees its selected spell starter, or Fireball when Ember Edge is selected. Physical swings roll spell starters instead. Other successful spells fire alongside either attack without replacing the swing. Staves qualify for two-handed melee and spell upgrades. The HUD and inventory show current chance and power. Run ranks reset in town.
-  A rank-1 performed technique has a 15% roll and 1× power. Rank 10 gives a double step: ordinary techniques reach 23% and 2× power, high-output attacks 23% and 1.7×. Starter spells reach 2.5× power with an 18% swing chance. **Ember Edge** is a selectable starter exclusive to the **Ember Staff**, not a Damage Mod: each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**, refreshed on success. Subsequent melee hits add **18 fire damage** at rank 1 and make a tiny explosion with a **0.7 m splash radius**. Nearby enemies take the fire damage; the struck target receives it only once. Ranks increase fire power, not chance or duration; melee and spell damage bonuses strengthen it. Misses, ranged hits and secondary damage cannot ignite it. The Bone Staff retains its own starter choices.
+- **Techniques trigger in combat.** Each committed main-hand swing or shot can trigger a weapon technique. Each successful shield block can trigger a learned shield counter. At most one melee technique wins each roll: highest rank first, then catalog order. A staff's right-click cast guarantees its selected spell starter. Physical swings roll spell starters instead. Other successful spells fire alongside either attack without replacing the swing. Staves qualify for two-handed melee and spell upgrades. The HUD and inventory show current chance and power. Run ranks reset in town.
+  A rank-1 performed technique has a 15% roll and 1× power. Rank 10 gives a double step: ordinary techniques reach 23% and 2× power, high-output attacks 23% and 1.7×. Starter spells reach 2.5× power with an 18% swing chance.
 - At a chest, aim at an offer and confirm with **G**, **left click** or **pad A**. **Esc** or **pad B** leaves it unspent.
 - **Arrows are unlimited.** There is no quiver to buy, count or empty; a bow is
   never refused. The ranger keeps the bow up between shots, reaching back to
@@ -212,7 +215,7 @@ depth record. Closing it does not pause the party or pay the rewards again.
 All three islands also field **Blood Spawn**. The Gullet is nearly all mouth;
 the Hook has one clawed arm; the Strider runs on four extra legs; the Crown
 has three reaching claws. A gold, swollen sac marks a volatile individual
-in any of the four forms. They charge directly at the band. Sidestep a bite
+in any of the four forms. They charge directly at the band. Strafe clear of a bite
 after it commits, or lure a volatile into a pack: when its warning ring runs
 out, the blast hurts *every* exposed faction within reach. Killing it during
 the fuse prevents the blast. Hearthstead itself does not hatch a brood.
@@ -230,7 +233,7 @@ Faction elites are **30% larger**, move **12% faster**, have **90% more health**
 and deal **35% more damage** with their basic attacks than their ordinary
 counterparts on the same floor. Each gets three of its faction's five major
 spells. Look for the gaps in radial beams, wait for the suspended ice shards
-to aim before sidestepping, and leave the patch when a black acid cloud forms.
+to aim before strafing, and leave the patch when a black acid cloud forms.
 Bosses get the full five-spell book. Elite and boss windups are shorter: once a spell launches, its caster can chase and attack while the effect runs its full course. The [encounter guide](docs/run.md#elite-encounters)
 lists all fifteen attacks and how to avoid them.
 
@@ -246,7 +249,7 @@ its pulse, or crack the guild coffer for party gold. The violet **breach seal** 
 during combat calls a cluster of the island's elites, which count toward the
 clear. Leaving scenery intact never blocks the rewards.
 
-**Markets (levels 6 and 16)** have **1–4 breakable health fountains** near the stalls. Break one to restore 35 HP to each nearby player within 4 m.
+**Markets (levels 3, 6, 13 and 16)** have **1–4 breakable health fountains** near the stalls. Break one to restore 35 HP to each nearby player within 4 m.
 
 The Forest fields watchers, the Cave fields demons, and an optional Blood Pit
 combat detour fields clones without changing biome progression. **Levels 1–4**
@@ -276,17 +279,21 @@ or return to the middle at a cost of 30% of your remaining life.
 | --- | --- |
 | `WASD`, mouse | walk and look |
 | `Shift` | sprint |
-| `Z` | bandage |
-| `V` | healing potion |
+| Hold `Q` or `E` | strafe left (`Q`) or right (`E`) relative to the camera. Keep holding to keep moving. |
 | `Space` | jump; press again in midair for a second jump. Hold a `WASD` direction to launch that way, or release the movement keys to jump straight up. Landing restores your air jumps. |
 | `Shift` + `Space` | roll on the ground; in midair, use an available air jump instead. |
+| Hold `Q` or `E`, then press `Shift` + `Space` | dive left (`Q`) or right (`E`) on the ground to dodge a projectile. Keep the strafe key held as you press the combo. |
+| `C` | toggle crouch; press while sprinting to slide |
+| `F` | take or leave cover |
+| `Z` | bandage |
+| `V` | healing potion |
 | Hold left click | repeat melee swings (including staves) or ranged shots. Bows auto-release at full draw; release earlier for a partial shot. Crossbows fire immediately and repeat after reloading. |
 | Shift + hold left click | the shortsword keeps alternating right and left cuts, even while sprinting. Other single-wielded one-handed blades use rising returns; two-handed melee weapons use hewing cuts. |
 | Right click | hold for three-arrow bow volleys (3x stamina), cast with a staff (hold to repeat), swing an offhand weapon, guard, or quick-loot the ground; in the inventory, drop the clicked transferable item |
-| `T` | instantly throw your main weapon (5-second base cooldown) |
+| `T` | use your equipped skill (Throw by default) |
 | `G` | interact: select an Armory pedestal or use a gate, chest or shop (hold near a downed ally to revive) |
 | `Middle Click` / `B` | drop a 3D world ping visible to all teammates (marks threats, loot, or ground) |
-| `X` | cancel an active co-op gate ready countdown |
+| `X` | tap to swap shoulders, hold to sell one loose drop, or cancel an active co-op gate countdown |
 | `K` | collect the selected piece into your personal pack |
 | `I` | inspect, equip, replace or drop items from your inventory |
 | `ESC` | close the open window, then the menu |
@@ -341,7 +348,9 @@ actions and receive the host's resulting movement, attacks, rewards and equipmen
 Every player has the full practice Armory from the start in this development
 build. Personal keys, purchased rights and chosen starter techniques remain separate.
 
-Use the **same game build** on the host and every guest (the protocol and snapshot schema are verified automatically on join). Set your name and UDP port on the title screen before pressing **PLAY**. Your portrait uses that name even when you resume an existing world. To join a friend, paste `host:port` / `[ipv6]:port` into **JOIN GAME**. While hosting, open **Esc** to copy your detected Tailscale/UPnP/LAN join address, switch room privacy (**Open**, **Solo (Locked)**, or **Password**), inspect guest ping/loss, or kick a player. Automatic **UPnP** UDP forwarding runs in the background when supported by your router; for Tailscale play on Windows, double-click **`Allow Tailscale Host.cmd`** beside `Blood Champions.exe` to configure Windows Firewall automatically.
+Use the **same game build** on the host and every guest. Joining checks that both games agree on player data and gear bonuses. If you see **Version mismatch**, update both games to the same build and restart them.
+
+Set your name and UDP port on the title screen before pressing **PLAY**. Your portrait uses that name even when you resume an existing world. To join a friend, paste `host:port` / `[ipv6]:port` into **JOIN GAME**. While hosting, open **Esc** to copy your detected Tailscale/UPnP/LAN join address, switch room privacy (**Open**, **Solo (Locked)**, or **Password**), inspect guest ping/loss, or kick a player. Automatic **UPnP** UDP forwarding runs in the background when supported by your router; for Tailscale play on Windows, double-click **`Allow Tailscale Host.cmd`** beside `Blood Champions.exe` to configure Windows Firewall automatically.
 
 Guest movement and basic combat (swings, guards, bow draws, crossbow bursts, staff casts, throws) predict locally on Frame 0 while the host remains authoritative. Each input packet names the body it was meant for and repeats unacknowledged frames, and time-critical combat receipts, enemy telegraphs, VFX, and state streams travel on separate ENet channels to eliminate head-of-line blocking.
 

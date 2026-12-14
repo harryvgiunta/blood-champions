@@ -187,7 +187,7 @@ const ITEMS := {
 	"focus_skull_death": {"name":"Skull of Death", "short":"Death Skull", "kind":"focus", "index":3, "price":260,
 		"category":"focus", "slot":"off", "focus":"skull_death",
 		"summary":"A skull lit violet from the inside",
-		"detail":"Off hand only / +15 stamina on every kill"},
+		"detail":"Off hand only / +150 stamina on every kill"},
 	"armor_leather_head": {"name":"Leather Hood", "short":"L Hood", "kind":"head", "index":0, "set":0, "price":10,
 		"category":"armor", "slot":"head",
 		"summary":"A soft hood stained by the road",

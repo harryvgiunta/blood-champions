@@ -40,7 +40,7 @@ func pools() -> void:
 			dice.seed = 417 + sample
 			rites.seed = 883 + sample
 			check(wave == director._roll_wave(level, biome, 10.0, {}, dice, rites), "preview and commit choose the same seeded boss")
-		for level in [1, 2, 3, 4, 11]:
+		for level in [1, 2, 4, 5, 11]:
 			dice.seed = 1099 + sample
 			rites.seed = 773 + sample
 			var biome := "caves" if level == 11 else "wilderness"
@@ -53,7 +53,7 @@ func pools() -> void:
 						seen["%d_%s" % [level, spec.species]] = true
 	for key in ["hollow_warden", "gargoyle", "cursed_grimoire", "screech_bat", "normal_cursed_grimoire", "normal_screech_bat"]:
 		check(seen.has(key), "reachable encounter: " + key)
-	for key in ["2_cursed_grimoire", "3_cursed_grimoire", "4_cursed_grimoire", "11_screech_bat"]:
+	for key in ["2_cursed_grimoire", "4_cursed_grimoire", "5_cursed_grimoire", "11_screech_bat"]:
 		check(seen.has(key), "regular flyer is reachable without an elite roll: " + key)
 	director.free()
 
@@ -73,7 +73,7 @@ func progression() -> void:
 		var previous := 0
 		for level in range(1, Director.FINAL_LEVEL + 1):
 			var step := posmod(level - 1, Director.LEVELS_PER_ISLAND) + 1
-			if step in [Director.MARKET_LEVEL, Director.SHOP_LEVEL]: continue
+			if step in Director.SHOP_STOPS: continue
 			var biome := "wilderness" if level <= 10 else "caves"
 			var index := 0 if level <= 10 else 1
 			var budget := director._budget_at(index, step, 1.0)

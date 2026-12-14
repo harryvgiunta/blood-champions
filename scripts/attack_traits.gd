@@ -30,7 +30,6 @@ const SHAPES := {
 	"melee_ring": Trait.MELEE | Trait.CLEAVE,
 	"melee_wave": Trait.MELEE | Trait.CLEAVE,
 	"backstab": Trait.MELEE,
-	"weapon_imbue": Trait.MELEE,
 	"barrage": ARROW_TRAITS,
 	"volley": ARROW_TRAITS,
 	"piercing_shot": ARROW_TRAITS,
@@ -66,9 +65,7 @@ static func of(definition: Dictionary) -> int:
 	var effect: Dictionary = definition.get("effect", EMPTY_EFFECT)
 	var traits: int = SHAPES.get(effect.get("kind", ""), 0)
 	if traits & (Trait.MELEE | Trait.PROJECTILE | Trait.BEAM) and (effect.has("damage") or effect.has("damage_scale")):
-		traits |= Trait.DAMAGE
-		if definition.get("trigger", "") != "melee_hit":
-			traits |= Trait.REPEAT
+		traits |= Trait.DAMAGE | Trait.REPEAT
 	if float(effect.get("radius", 0.0)) > 0.0:
 		if traits & Trait.PROJECTILE:
 			traits |= Trait.BLAST | Trait.RADIUS

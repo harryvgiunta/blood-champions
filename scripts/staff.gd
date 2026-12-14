@@ -38,10 +38,13 @@ func _sync_ember_edge() -> void:
 		add_child(_ember_edge)
 		_ember_heel = WeaponFlame.new()
 		_ember_heel.name = "Heel"
+		_ember_heel.scale = Vector3.ONE * 0.74
+		_ember_heel.wick = 0.36
 		_ember_heel.rotation.x = PI * 0.5
 		_ember_edge.add_child(_ember_heel)
 		_ember_head = WeaponFlame.new()
 		_ember_head.name = "Head"
+		_ember_head.wick = 0.52
 		_ember_head.rotation.x = -PI * 0.5
 		_ember_edge.add_child(_ember_head)
 		_place_ember_edge()

@@ -6,7 +6,8 @@ const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Contracts = preload("res://scripts/warband/warband_contracts.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilitySlotScript = preload("res://scripts/ability_slot.gd")
-const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
+const SkillIcons = preload("res://scripts/skills/skill_icons.gd")
 const PassiveCard = preload("res://scripts/warband/skill_card.gd")
 const CharacterPreview = preload("res://scripts/character_preview.gd")
 const Looks = preload("res://scripts/warband/warband_looks.gd")
@@ -69,10 +70,18 @@ var _portrait_pending := false
 var _portrait_state := -2
 var _identity: GridContainer
 var _emblems: GridContainer
-var _throw_panel: PanelContainer
-var _throw_icon: TextureRect
-var _throw_timer: Label
-var _throw_tenths := -1
+var _skill_panel: PanelContainer
+var _skill_icon: TextureRect
+var _skill_sweep: SkillSweep
+var _skill_name: Label
+var _skill_level: Label
+var _skill_timer: Label
+var _skill_active: Label
+var _skill_id := ""
+var _display_level := 0
+var _skill_tenths := -1
+var _skill_charged := true
+var _active_tenths := 0
 var _detail: Label
 var _overflow: Label
 var _starter := ""
@@ -277,6 +286,7 @@ func _build() -> void:
 	_defense_label.pivot_offset = Vector2(90, 24)
 
 	_build_soul_plate(root_control)
+	_build_skill(root_control)
 	_purse_label = _notice(root_control, "Purse", 18, BRASS)
 	_purse_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_purse_label.offset_left = -200
@@ -491,12 +501,10 @@ func _notice(parent: Control, id: String, font_size: int, ink: Color) -> Label:
 func _build_soul_plate(parent: Control) -> void:
 	var column := VBoxContainer.new()
 	column.name = "SoulColumn"
-	# Only the action row spans the screen. The vitals and spell details
-	# keep their original width at the left edge.
-	column.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	column.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	column.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	column.offset_left = MARGIN
-	column.offset_right = -MARGIN
+	column.offset_right = MARGIN + SOUL_WIDTH
 	column.offset_top = -MARGIN
 	column.offset_bottom = -MARGIN
 	column.add_theme_constant_override("separation", 1)
@@ -571,17 +579,13 @@ func _build_soul_plate(parent: Control) -> void:
 	_stamina_label = stamina[1]
 	_stamina_bar.name = "Stamina"
 
-	var actions := HBoxContainer.new()
-	actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(actions)
 	_emblems = GridContainer.new()
 	_emblems.name = "Passives"
 	_emblems.columns = 4
 	_emblems.size_flags_horizontal = Control.SIZE_EXPAND | Control.SIZE_SHRINK_BEGIN
 	_emblems.add_theme_constant_override("h_separation", 3)
 	_emblems.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	actions.add_child(_emblems)
-	_build_throw(actions)
+	column.add_child(_emblems)
 	_overflow = _text(column, "", 14, BONE_DIM)
 	_overflow.hide()
 	_detail = _text(column, "", 16, BONE)
@@ -593,52 +597,123 @@ func _build_soul_plate(parent: Control) -> void:
 	_detail.hide()
 
 
-## The opposite end of the spell bar, aligned with its first row.
-func _build_throw(parent: Control) -> void:
-	_throw_panel = PanelContainer.new()
-	_throw_panel.name = "Throw"
-	_throw_panel.custom_minimum_size = Vector2(126, 46)
-	_throw_panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	_throw_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var panel := Ledger.iron_panel()
-	panel.content_margin_left = 6
-	panel.content_margin_right = 6
-	_throw_panel.add_theme_stylebox_override("panel", panel)
-	parent.add_child(_throw_panel)
+## Independent of passive rows and hover text. Stay inside the 168px reserved
+## to the right of the session badge, even for a two-digit skill level.
+func _build_skill(parent: Control) -> void:
+	_skill_panel = PanelContainer.new()
+	_skill_panel.name = "EquippedSkill"
+	_skill_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_skill_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_skill_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_skill_panel.offset_left = -MARGIN - 148
+	_skill_panel.offset_right = -MARGIN
+	_skill_panel.offset_top = -MARGIN
+	_skill_panel.offset_bottom = -MARGIN
+	var panel := _plate_style()
+	panel.content_margin_left = 7
+	panel.content_margin_right = 7
+	_skill_panel.add_theme_stylebox_override("panel", panel)
+	parent.add_child(_skill_panel)
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 2)
+	_skill_panel.add_child(column)
+	_skill_name = _text(column, "", 19, BONE)
+	_skill_name.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	_skill_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_skill_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_throw_panel.add_child(row)
-	_throw_icon = TextureRect.new()
-	_throw_icon.texture = InventoryArt.item_icon("throwing_axe")
-	_throw_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_throw_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_throw_icon.custom_minimum_size = Vector2(38, 38)
-	_throw_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_throw_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(_throw_icon)
+	row.add_theme_constant_override("separation", 6)
+	column.add_child(row)
+	_skill_icon = TextureRect.new()
+	_skill_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_skill_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_skill_icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_skill_icon.custom_minimum_size = Vector2(56, 56)
+	_skill_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_skill_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_skill_icon)
+	_skill_sweep = SkillSweep.new()
+	_skill_sweep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_icon.add_child(_skill_sweep)
+	_skill_sweep.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_skill_active = _text(_skill_icon, "", 15, Color("ffdf85"))
+	_skill_active.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_skill_active.add_theme_constant_override("outline_size", 5)
+	_skill_active.add_theme_color_override("font_outline_color", Color("32130c"))
+	_skill_active.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_skill_active.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_skill_active.hide()
 	var caption := VBoxContainer.new()
 	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	caption.add_theme_constant_override("separation", 0)
 	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(caption)
-	_text(caption, "[T] THROW", 14, BRASS).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_throw_timer = _text(caption, "", 17, BONE)
-	_throw_timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var binding := HBoxContainer.new()
+	binding.alignment = BoxContainer.ALIGNMENT_CENTER
+	binding.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caption.add_child(binding)
+	var key := _text(binding, "T", 16, METER_BACK)
+	key.name = "Key"
+	key.custom_minimum_size.x = 22
+	key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	key.add_theme_stylebox_override("normal", _meter_fill(BRASS))
+	_skill_level = _text(binding, "", 15, BRASS)
+	_skill_timer = _text(caption, "", 17, BONE)
+	_skill_timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
-func _refresh_throw() -> void:
-	_throw_panel.visible = _painted_state == Contracts.HealthState.ALIVE and _body.rig.weapon != "none"
-	if not _throw_panel.visible:
-		return
-	# Round up so the last fraction never reads zero before release is legal.
-	var tenths := ceili((float(_body.combat.throw_cooldown) - 0.000001) * 10.0)
-	if tenths == _throw_tenths:
-		return
-	_throw_tenths = tenths
-	_throw_timer.text = "%.1fs" % (tenths * 0.1) if tenths > 0 else "READY"
-	_throw_timer.add_theme_color_override("font_color", BONE if tenths > 0 else ALIVE_INK)
-	_throw_icon.modulate.a = 0.5 if tenths > 0 else 1.0
+func _refresh_skill() -> void:
+	_skill_panel.visible = _painted_state == Contracts.HealthState.ALIVE and _body.rig.weapon != "none"
+	if not _skill_panel.visible: return
+	var id: String = _body.skill_id
+	if id != _skill_id:
+		_skill_id = id
+		_skill_icon.texture = SkillIcons.icon(id)
+		_skill_name.text = Skills.title(id)
+	var level := Skills.level(_body)
+	if level != _display_level:
+		_display_level = level
+		_skill_level.text = "Lv %d" % level
+	# Read the replicated clocks, not a tween: pauses, cooldown refunds, joining
+	# mid-cast and swapping weapons all retain the authoritative remaining time.
+	var left := float(_body.combat.throw_cooldown)
+	_skill_sweep.remaining = minf(1.0, left / _body.combat.skill_interval()) if left > 0.0 else 0.0
+	var tenths := maxi(1, ceili((left - 0.000001) * 10.0)) if left > 0.0 else 0
+	var run = _body.get("roguelite")
+	var charged: bool = not is_instance_valid(run) or run.has_throw()
+	if tenths != _skill_tenths or charged != _skill_charged:
+		_skill_tenths = tenths
+		_skill_charged = charged
+		_skill_timer.text = "%.1fs" % (tenths * 0.1) if tenths > 0 else ("READY" if charged else "Refilling")
+		_skill_timer.add_theme_color_override("font_color", ALIVE_INK if tenths == 0 and charged else BONE)
+	var active := ceili(float(_body.ember_edge.left) * 10.0) if id == "ember_edge" else 0
+	if active != _active_tenths:
+		_active_tenths = active
+		_skill_active.visible = active > 0
+		_skill_active.text = "%.1fs" % (active * 0.1)
+
+
+## A translucent shutter clears clockwise from twelve. Its leading glint and
+## thin ring carry progress independently of the tenths readout.
+class SkillSweep extends Control:
+	var remaining := 0.0:
+		set(value):
+			if remaining == value: return
+			remaining = value
+			queue_redraw()
+
+	func _draw() -> void:
+		if remaining <= 0.0: return
+		var center := size * 0.5
+		var radius := center.x - 3.0
+		var end := TAU * 0.75
+		var angle := end - TAU * remaining
+		draw_arc(center, radius * 0.5, angle, end, 48, Color("070914ac"), radius, true)
+		draw_arc(center, radius, angle, end, 48, Color("f1bc6f"), 2.0, true)
+		draw_circle(center + Vector2.from_angle(angle) * radius, 2.3, Color("fff7ce"), true, -1, true)
 
 
 ## The bust: the body in the iron clamp the menus are built out of. It renders
@@ -773,6 +848,7 @@ func passive_tiles() -> Array:
 
 func refresh_inventory() -> void:
 	if is_instance_valid(_body) and _emblems != null:
+		_refresh_skill()
 		_refresh_passives()
 
 func _refresh_body(force: bool = false) -> void:
@@ -802,7 +878,7 @@ func _refresh_body(force: bool = false) -> void:
 		_health_label.text = ""
 		_stamina_bar.value = 0.0
 		_stamina_label.text = ""
-		_throw_panel.hide()
+		_skill_panel.hide()
 		_clear_passives()
 		_tint_portrait(-1)
 		return
@@ -821,7 +897,7 @@ func _refresh_body(force: bool = false) -> void:
 		Vector2(health, max_health))
 	_stamina_readout = _update_meter(_stamina_bar, _stamina_label, _stamina_readout,
 		Vector2(float(_body.stamina), maxf(1.0, float(_body.max_stamina))))
-	_refresh_throw()
+	_refresh_skill()
 	_refresh_passives(force)
 	_tint_portrait(state)
 

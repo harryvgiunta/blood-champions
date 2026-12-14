@@ -113,6 +113,7 @@ func _chest(tier: String, chosen_index: int) -> void:
 		var item: Dictionary = State.ITEMS[piece.item_id]
 		check(piece.uid == id and item.slot == piece.slot and item.category in ["armor", "jewelry"], "no hand item can enter the deal")
 		check(int(piece.level) == director.level and not piece.stats.is_empty(), "every choice has a level and rolled stats")
+		check(Loot.rarity_of(piece) == tier, "armor and jewelry retain the grade of the chest, even with an extra stat")
 		if piece.slot in Armor.SLOTS:
 			check(Loot.quality_rank(int(piece.set)) >= mini(5, Loot.quality_rank(int(director._worn_armor(player)[piece.slot])) + Mods.tier_rank(tier)), "tier raises armor quality, not quantity")
 	body.teleport_to(at + Vector3.BACK * 2.6, 0.0)

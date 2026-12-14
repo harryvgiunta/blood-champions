@@ -1,12 +1,17 @@
 extends SceneTree
-## Real staff contacts, on-hit boundaries, buff lifetime and replicated endpoint fire.
+## A paid manual imbue, real weapon contacts, guest visuals and run modifiers.
 const Body = preload("res://scripts/warband/warband_body.gd")
 const State = preload("res://scripts/player_state.gd")
 const Rules = preload("res://scripts/ability_rules.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const Player = preload("res://scripts/roguelite/run_player.gd")
 const Effects = preload("res://scripts/warband/warband_abilities.gd")
-const Card = preload("res://scripts/warband/skill_card.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
+const Runner = preload("res://scripts/skills/skill_runner.gd")
+const Arrow = preload("res://scripts/arrow.gd")
+const Spell = preload("res://scripts/spell_projectile.gd")
+const Elements = preload("res://scripts/elements.gd")
+const Director = preload("res://scripts/roguelite/run_director.gd")
 const StaffInk = preload("res://scripts/staff_ink.gd")
 const DT := 1.0 / 120.0
 
@@ -54,12 +59,12 @@ func sample() -> float:
 	rolls += 1
 	return die
 
-func equip(weapon := "staff_fire") -> void:
+func equip(weapon := "staff_fire", off := "") -> void:
 	body.revive()
+	body.skill_id = "ember_edge"
+	body.combat.throw_cooldown = 0.0
 	body.position = Vector3.ZERO
-	var kit := State.build_loadout(weapon, "", {})
-	kit.starter_choices = {"staff": "ember_edge"}
-	body.rig.apply_loadout(kit)
+	body.rig.apply_loadout(State.build_loadout(weapon, off, {}))
 	body.combat.set_motion(Vector3.ZERO, false, true)
 	body.combat.set_aim(Vector3(0, 1.0, -20))
 	body.ability.roll_sample = sample
@@ -72,7 +77,7 @@ func equip(weapon := "staff_fire") -> void:
 		body.rig.trinket_stats = {}
 		player.apply_stats()
 	rolls = 0
-	die = 0.0
+	die = 1.0 # Decline the independent starter, not the imbue.
 	target.hits.clear()
 	bursts.clear()
 
@@ -125,6 +130,7 @@ func run() -> void:
 	replica.position = Vector3(3, 0, 0)
 	replica.hide()
 	body.combat.damage_enabled = true
+	body.combat.skill_requested.connect(func(point: Vector3): Runner.launch(world, body, point))
 	body.combat.target_mask = 2
 	var shape := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
@@ -179,11 +185,12 @@ func run() -> void:
 	await splash_contacts()
 	blocking()
 	replication()
+	await weapons()
+	await projectile_hits()
 	damage_scaling()
 	spell_and_melee_abilities()
-	bone_staff_exclusion()
+	await coatings()
 	cleanup()
-	await starter_bay_capture()
 	if player != null:
 		player.unbind()
 		player.free()
@@ -195,32 +202,29 @@ func run() -> void:
 	quit(int(failures != 0))
 
 func contact_lifetime() -> void:
-	check(Rules.primary_starter(body.rig) == "ember_edge", "staff equips Ember Edge as its starter")
-	check(not lit(body.rig), "staff is not permanently ignited at equip")
-	die = 0.5
+	check(Rules.primary_starter(body.rig) == "fireball", "Ember selection keeps the staff starter")
 	var base: float = body.rig.melee_damage("right")
-	near(strike(), base, "a failed activation still pays ordinary staff damage")
-	check(rolls == 1 and body.ember_edge.left == 0.0, "a landed hit rolls once; exactly 50 percent fails")
-	die = 0.499999
-	near(strike("diagonal_left"), base, "the igniting contact is physical; subsequent hits gain fire")
-	check(rolls == 2 and body.ember_edge.left > 0.0 and lit(body.rig), "a roll just below 50 percent ignites both ends")
-	check(bursts.is_empty(), "the first igniting contact cannot prematurely explode")
-	die = 0.5
-	near(strike("overhead"), base + 18.0, "active overhead gains melee fire without requiring a refresh")
+	near(strike(), base, "ordinary staff damage before T")
+	check(not lit(body.rig) and bursts.is_empty() and rolls == 1, "only the starter rolls on an ordinary swing")
+	die = 0.0
+	body.note_attack_landed(target, "right", 10.0, false, Traits.Hit.MELEE)
+	check(not lit(body.rig) and rolls == 1, "even a perfect roll cannot ignite on hit")
+	check(body.combat.begin_throw() and lit(body.rig), "T immediately ignites both ends")
+	near(body.combat.throw_cooldown, Skills.cooldown("ember_edge"), "T commits the skill cooldown")
+	near(body.ember_edge.left, 7.0, "ignition always lasts seven seconds")
+	die = 1.0
+	near(strike("overhead"), base + 18.0, "the first paid contact gains fire")
 	check(bursts.size() == 1 and bursts[0].at.distance_to(body.global_position) > 0.5,
-		"burning training contact makes one burst at the sampled weapon impact, not the feet")
+		"training contact bursts once, on the impact rather than the caster")
 	var before: float = body.ember_edge.left
 	body.note_attack_landed(target, "right", 1.0, false, Traits.Hit.MELEE)
-	near(body.ember_edge.left, before, "failed refresh does not extend ignition")
-	die = 0.0
-	body.note_attack_landed(target, "right", 1.0, false, Traits.Hit.MELEE)
-	near(body.ember_edge.left, 7.0, "successful on-hit refresh resets to seven seconds")
-	body.ember_edge.advance(body, 6.999)
-	check(lit(body.rig) and body.melee_contact_bonus("right", Traits.Hit.MELEE) > 0.0, "fire remains active just before seven seconds")
+	check(not body.combat.begin_throw(), "T cannot refresh during cooldown")
+	near(body.ember_edge.left, before, "neither a hit nor refused T extends the window")
+	body.ember_edge.advance(body, before - 0.001)
+	check(lit(body.rig) and body.melee_contact_bonus("right", Traits.Hit.MELEE) > 0.0, "the last instant is still lit")
 	body.ember_edge.advance(body, 0.0011)
-	check(body.ember_edge.left == 0.0 and not lit(body.rig), "fire expires at seven seconds without another success")
-	die = 0.5
-	near(strike(), base, "expired staff returns to physical damage even while attacking")
+	check(body.ember_edge.left == 0.0 and not lit(body.rig), "duration expires independently of cooldown")
+	near(strike(), base, "expired staff returns to ordinary damage")
 
 func boundaries() -> void:
 	equip()
@@ -236,25 +240,27 @@ func boundaries() -> void:
 	await physics_frame
 	check(body.combat.begin_melee("right", "diagonal_right"), "a deliberate miss can swing")
 	advance(body.rig.melee_seconds("right") + DT)
-	check(rolls == 0 and not lit(body.rig), "missing the target never ignites the staff")
-	body.ember_edge.receive(body, 7.0)
+	check(not lit(body.rig), "missing the target never ignites the staff")
+	body.ember_edge.activate(body, 1, 1)
 	check(body.combat.begin_melee("right", "diagonal_left"), "burning staff can miss")
 	advance(body.rig.melee_seconds("right") + DT)
-	check(rolls == 0 and bursts.is_empty(), "a burning miss cannot explode or refresh")
+	check(bursts.is_empty() and body.ember_edge.left < 7.0, "a burning miss cannot explode or refresh")
 	target.position = target_at
 	target.force_update_transform()
 	await physics_frame
 	body.authoritative = false
-	body.note_attack_landed(target, "right", 20.0, false, Traits.Hit.MELEE)
-	check(rolls == 0 and body.melee_contact_bonus("right", Traits.Hit.MELEE) == 0.0, "replica cannot roll or apply fire damage")
+	var remaining: float = body.ember_edge.left
+	body.ember_edge.activate(body, 11, 3)
+	check(body.ember_edge.left == remaining and body.melee_contact_bonus("right", Traits.Hit.MELEE) == 0.0,
+		"replica cannot activate or apply fire damage")
 	body.authoritative = true
 	body.enter_downed()
-	body.note_attack_landed(target, "right", 20.0, false, Traits.Hit.MELEE)
-	check(rolls == 0, "downed bodies cannot ignite")
+	body.ember_edge.activate(body, 1, 1)
+	check(not lit(body.rig), "downed bodies cannot ignite")
 
 func blocking() -> void:
 	equip()
-	body.ember_edge.receive(body, 7.0)
+	body.ember_edge.activate(body, 1, 1)
 	var defender := Body.new()
 	defender.authoritative = true
 	world.add_child(defender)
@@ -308,9 +314,9 @@ func splash_contacts() -> void:
 	await physics_frame
 	await physics_frame
 	splash_contact(primary, at)
-	near(primary.hits[0], 9.0, "activation contact pays physical damage only")
-	check(close.hits.is_empty() and bursts.is_empty() and rolls == 1,
-		"activation cannot splash before its on-hit roll")
+	near(primary.hits[0], 9.0, "unlit contact pays physical damage only")
+	check(close.hits.is_empty() and bursts.is_empty() and rolls == 0, "no splash or roll before ignition")
+	body.ember_edge.activate(body, 1, 1)
 	var health := body.health
 	splash_contact(primary, at)
 	check(primary.hits.size() == 2, "splash excludes the primary instead of paying it twice")
@@ -319,18 +325,17 @@ func splash_contacts() -> void:
 	if not close.hits.is_empty(): near(close.hits[0], 18.0, "nearby hostile receives rank-one fire only")
 	check(outside.hits.is_empty() and friendly.hits.is_empty() and covered.hits.is_empty(),
 		"splash excludes outside, friendly and wall-obstructed bodies")
-	check(body.health == health and rolls == 2 and bursts.size() == 1,
+	check(body.health == health and rolls == 0 and bursts.size() == 1,
 		"splash cannot damage the caster or recursively roll ignition")
 	if not bursts.is_empty():
 		check(bursts[0].at.is_equal_approx(at), "burst preserves the exact contact point")
 		near(bursts[0].radius, 0.7, "contact burst is only seven tenths of a metre")
-	for event in [Traits.Hit.PROC, Traits.Hit.TICK, Traits.Hit.AREA, Traits.Hit.PROJECTILE]:
-		splash_contact(primary, at, event)
-	check(close.hits.size() == 1 and rolls == 2 and bursts.size() == 1,
-		"secondary/status/area/ranged damage cannot explode or roll extra attacks")
+	splash_contact(primary, at, Traits.Hit.PROC)
+	check(close.hits.size() == 1 and rolls == 0 and bursts.size() == 1,
+		"secondary damage cannot explode or roll extra attacks")
 	body.authoritative = false
 	body.note_attack_landed(primary, "right", 27.0, false, Traits.Hit.MELEE, at, 18.0)
-	check(close.hits.size() == 1 and bursts.size() == 1 and rolls == 2,
+	check(close.hits.size() == 1 and bursts.size() == 1 and rolls == 0,
 		"replica ignores a contact receipt's gameplay payload")
 	body.authoritative = true
 	# The existing reliable contact packet is presentation-only, even with live victims nearby.
@@ -338,7 +343,7 @@ func splash_contacts() -> void:
 		"seq": 8001, "id": "ember_edge", "beat": "contact", "at": at,
 		"normal": Vector3.UP, "radius": 0.7}))
 	effects.apply_staff_fx(packet)
-	check(close.hits.size() == 1 and rolls == 2 and bursts.size() == 1,
+	check(close.hits.size() == 1 and rolls == 0 and bursts.size() == 1,
 		"remote compact explosion never resolves damage or another attack")
 	var spark: StaffInk
 	for node in world.get_children():
@@ -366,7 +371,7 @@ func splash_contacts() -> void:
 
 func replication() -> void:
 	equip("staff_fire")
-	body.note_attack_landed(target, "right", 10.0, false, Traits.Hit.MELEE)
+	body.ember_edge.activate(body, 1, 1)
 	body.ember_edge.advance(body, 1.25)
 	replica.show()
 	var packet: Array = bytes_to_var(var_to_bytes(body.pack_body_snapshot()))
@@ -379,12 +384,105 @@ func replication() -> void:
 	check(not lit(replica.rig), "expiry snapshot extinguishes the remote staff")
 	replica.apply_snapshot(Body.unpack_body_snapshot(packet), 1)
 	check(not lit(replica.rig), "stale active snapshot cannot reignite an expired remote staff")
+	equip("xbow_auto")
+	var budget := var_to_bytes(body.pack_body_snapshot()).size()
+	var tick_id := 3
+	for id in Skills.IDS:
+		body.skill_id = id
+		var bytes := var_to_bytes(body.pack_body_snapshot())
+		check(bytes.size() == budget, "skill selection never grows the datagram: " + id)
+		replica.apply_snapshot(Body.unpack_body_snapshot(bytes_to_var(bytes)), tick_id)
+		check(replica.skill_id == id and replica.rig.bow_index == body.rig.bow_index,
+			"weapon profile survives skill replication: " + id)
+		tick_id += 1
 	replica.hide()
+
+func weapons() -> void:
+	var tick_id := 100
+	replica.show()
+	for id in Player.Weapons.all_ids():
+		equip(id)
+		check(body.combat.begin_throw(), id + " accepts Ember Edge on T")
+		var ranged: bool = body.rig.weapon == "bow"
+		var event := Traits.Hit.PROJECTILE if ranged else Traits.Hit.MELEE
+		near(body.melee_contact_bonus("right", event), 18.0, id + " ignites without a proc rank")
+		replica.apply_snapshot(body.snapshot(), tick_id)
+		tick_id += 1
+		for rig in [body.rig, replica.rig]:
+			if rig.staff_active:
+				check(lit(rig), id + " lights the equipped staff")
+			elif ranged:
+				for cap in rig.active_bow._tip_caps:
+					check(cap.get_node("EmberEdge").is_visible_in_tree(), id + " lights both flexible limb caps")
+			else:
+				var blade: Node3D = rig.blood_weapon_anchor()
+				check(blade.get_node("EmberEdge/Edge").is_visible_in_tree(), id + " carries flame down the blade")
+				near(blade.get_node("EmberEdge").position.z, blade.contact_tip_z, id + " keeps the real contact tip")
+		await capture(id + "-imbued")
+	for off in ["dagger_iron", "shield_kite"]:
+		equip("sword_short", off)
+		body.ember_edge.activate(body, 1, 1)
+		var fixture: Node3D = body.rig.active_shield.get_node("Visual") if off == "shield_kite" else body.rig.active_off_weapon
+		var flame: Node3D = fixture.get_node("EmberEdge")
+		check(flame.is_visible_in_tree(), off + " offhand is lit too")
+		var unit := splash_target(Vector3(4, 1, -4))
+		body.combat._resolve_melee_contact("left", {"damage": 8.0, "victims": {}, "variant": "ability"}, unit, unit.position, false)
+		check(unit.hits.size() == 1 and unit.hits[0] == 26.0, off + " contact gains fire through one damage receipt")
+		unit.free()
+		await capture(off + "-offhand")
+		body.ember_edge.advance(body, 7.0)
+		check(not flame.visible and not flame.get_node("FireEmbers").emitting, off + " extinguishes with the main hand")
+	replica.hide()
+
+func projectile_hits() -> void:
+	for id in ["bow_short", "xbow_auto", "staff_bone"]:
+		equip(id)
+		var at := Vector3(5.0, 1.2, -4.0)
+		var unit := splash_target(at)
+		unit.set_meta(&"admin_practice", true)
+		var adjacent := splash_target(at + Vector3.RIGHT * 0.6)
+		await physics_frame
+		body.ember_edge.activate(body, 1, 1)
+		var hook := effects.projectile_hook(body, Elements.PHYSICAL)
+		if body.rig.staff_active:
+			var bolt := Spell.new()
+			bolt.shooter = body
+			bolt.element = Elements.PHYSICAL
+			bolt.on_hit = hook
+			bolt._apply_direct(unit, at, Vector3.FORWARD, 12.0)
+			bolt.free()
+		else:
+			var arrow := Arrow.new()
+			arrow.shooter = body
+			world.add_child(arrow)
+			arrow.on_hit = hook
+			arrow.damage = 12.0
+			arrow.velocity = Vector3.FORWARD * 30.0
+			arrow._apply_body_hit(unit, at, false)
+			arrow.free()
+		check(unit.hits.size() == 1 and unit.hits[0] == 30.0 and adjacent.hits.size() == 1
+			and adjacent.hits[0] == 18.0 and bursts.size() == 1,
+			id + " projectile pays a single mixed hit and one fire splash")
+		var marks := int(unit.get_meta(Elements.MARKS, 0))
+		check(Elements.count(marks, Elements.FIRE) == 1 and Elements.count(marks, Elements.PHYSICAL) == 1,
+			id + " pays both native and fire statuses")
+		effects.practice_elements.clear()
+		unit.free()
+		adjacent.free()
+	equip("staff_fire")
+	var victim := splash_target(Vector3(4, 1, -4))
+	await physics_frame
+	body.ember_edge.activate(body, 1, 1)
+	body.combat.ability_blast(victim.global_position, 0.45, 10.0)
+	check(victim.hits.size() == 1 and victim.hits[0] == 28.0 and bursts.size() == 1,
+		"an area spell also gets fire on its solved contact")
+	victim.free()
 
 func damage_scaling() -> void:
 	player = Player.new()
 	body.add_child(player)
 	player.bind(body, null, 1, 1, "staff_fire")
+	player.set_physics_process(false)
 	for fixture in [
 		{"melee": 0, "spell": 0, "worn_melee": 0.0, "worn_spell": 0.0, "compact": false},
 		{"melee": 1, "spell": 0, "worn_melee": 0.0, "worn_spell": 0.0, "compact": false},
@@ -398,8 +496,7 @@ func damage_scaling() -> void:
 		if fixture.compact: check(player.take_mod("glass_springs").ok, "compact fits staff")
 		body.rig.trinket_stats = {"melee_damage": fixture.worn_melee, "spell_damage": fixture.worn_spell}
 		player.apply_stats()
-		body.note_attack_landed(target, "right", 10.0, false, Traits.Hit.MELEE)
-		die = 0.5
+		body.ember_edge.activate(body, 1, 1)
 		var compact := 0.5 if fixture.compact else 1.0
 		var spell_power := 0.1 / 1.1 if fixture.spell else 0.0
 		var profile := float(player.active_profile().damage_mult)
@@ -410,41 +507,77 @@ func damage_scaling() -> void:
 			* (1.0 + hand_power + spell_power) * compact * profile
 		near(strike(), physical + fire, "paid melee contact uses either damage channel, additive fire bonuses and compact once")
 		near(body.combat._swing_state("right").damage, physical, "spell bonus leaves the physical portion unchanged")
-		for event in [Traits.Hit.PROJECTILE, Traits.Hit.AREA, Traits.Hit.TICK, Traits.Hit.PROC]:
-			near(body.melee_contact_bonus("right", event), 0.0, "fire never leaks into a non-melee payload")
+		near(body.melee_contact_bonus("right", Traits.Hit.PROC), 0.0, "secondary effects never inherit fire")
 	equip()
-	player.ability_levels = {"ember_edge": 10}
-	die = 0.5
-	body.note_attack_landed(target, "right", 10.0, true, Traits.Hit.MELEE)
-	check(not lit(body.rig), "rank ten and critical hits cannot raise the fixed fifty-percent chance")
-	die = 0.499999
-	body.note_attack_landed(target, "right", 10.0, true, Traits.Hit.MELEE)
-	near(body.ember_edge.left, 7.0, "rank ten cannot lengthen the fixed seven-second lifetime")
-	var fire_at_cap := body.melee_contact_bonus("right", Traits.Hit.MELEE)
-	var base_fire := 18.0 * float(player.active_profile().damage_mult)
-	near(fire_at_cap, base_fire * Rules.proc_power("ember_edge", 10), "fire pays the displayed rank multiplier once")
-	player.ability_levels.ember_edge = 9
-	check(body.melee_contact_bonus("right", Traits.Hit.MELEE) < fire_at_cap, "the last rank improves live fire")
-	player.ability_levels.ember_edge = 11
-	near(body.melee_contact_bonus("right", Traits.Hit.MELEE), fire_at_cap, "excess ranks add no fire")
+	var profile_scale := float(player.active_profile().damage_mult)
+	for level in [1, 5, 11, 12]:
+		for copies in [1, 2, 3]:
+			body.ember_edge.activate(body, level, copies)
+			near(body.ember_edge.left, 7.0, "power does not change duration")
+			var bonus := mini(level, 11) - 1
+			var expected := (18.0 + 3.0 * bonus) * int(copies) * profile_scale
+			near(body.melee_contact_bonus("right", Traits.Hit.MELEE), expected, "level and repetitions price the same contact")
+			splash_contact(target, target.position)
+			near(bursts.back().radius, 0.7 + 0.08 * bonus, "only level grows the radius")
 
 func spell_and_melee_abilities() -> void:
 	equip()
-	check(player.carrier_tags().has("spell_radius"), "Ember starter still offers upgrades for its real right-click Fireball")
+	check(player.carrier_tags().has("spell_radius"), "equipping Ember retains right-click Fireball upgrades")
 	var before := effects.missiles().size()
-	check(body.combat.begin_staff() and body.ability.active_id == "fireball", "Ember starter retains a real right-click spell")
+	check(body.combat.begin_staff() and body.ability.active_id == "fireball", "the staff retains its right-click spell")
 	advance(body.ability.duration / body.ability.playback_rate + DT)
 	check(effects.missiles().size() == before + 1 and not lit(body.rig), "ranged spell casts without activating melee ignition")
 	check(player.gain_ability("spin_slash"), "staff with Ember Edge earns a two-handed melee ability")
+	body.ember_edge.activate(body, 1, 1)
+	die = 0.0
 	check(body.combat.begin_melee("right", "diagonal_right") and body.ability.active_id == "spin_slash", "staff performs the earned melee ability")
 	advance(body.ability.duration / body.ability.playback_rate + DT)
-	check(lit(body.rig), "paid melee ability hits can activate Ember Edge")
+	check(lit(body.rig) and body.ember_edge.left < 7.0 and not bursts.is_empty(),
+		"a paid melee ability receives fire without resetting its timer")
 	body.combat.stop()
+
+func coatings() -> void:
+	equip("bow_short")
+	var director := Director.new()
+	director.world = world
+	director.stage = world
+	director.run_active = true
+	director.players[player.peer_id] = player
+	player.director = director
+	for id in ["heavy_throw", "cold_throw", "fire_throw", "nature_throw", "level_up_skill"]:
+		check(player.take_mod(id).ok, "run grants " + id)
+	var at := Vector3(5.0, 1.2, -4.0)
+	var primary := splash_target(at)
+	var adjacent := splash_target(at + Vector3.RIGHT * 0.8)
+	for unit in [primary, adjacent]: director._mob_specs[unit.get_instance_id()] = {"kind": "blood_spawn"}
+	await physics_frame
+	check(body.combat.begin_throw(), "live run accepts upgraded Ember")
+	var arrow := Arrow.new()
+	arrow.shooter = body
+	arrow.on_hit = player.hit_hook()
+	arrow.damage = 10.0
+	arrow.velocity = Vector3.FORWARD * 30.0
+	world.add_child(arrow)
+	arrow._apply_body_hit(primary, at, false)
+	arrow.free()
+	var fire := 42.0 * float(player.active_profile().damage_mult)
+	check(primary.hits.size() == 1 and adjacent.hits.size() == 1, "upgraded shot hits each target once")
+	if not primary.hits.is_empty(): near(primary.hits[0], 10.0 + fire, "level and skill damage apply once, only to fire")
+	if not adjacent.hits.is_empty(): near(adjacent.hits[0], fire, "upgraded reach and damage apply to splash")
+	for unit in [primary, adjacent]:
+		var marks := int(unit.get_meta(Elements.MARKS, 0))
+		check(Elements.count(marks, Elements.ICE) == 1 and Elements.count(marks, Elements.NATURE) == 1
+			and Elements.count(marks, Elements.FIRE) == 2, "primary and splash each carry coatings once, plus innate burn")
+	director.elements.clear()
+	player.director = null
+	director.free()
+	primary.free()
+	adjacent.free()
 
 func cleanup() -> void:
 	for transition in ["gear", "downed", "dead", "revive", "unbind"]:
 		equip()
-		body.note_attack_landed(target, "right", 10.0, false, Traits.Hit.MELEE)
+		body.ember_edge.activate(body, 1, 1)
 		var old_staff = body.rig.active_staff
 		check(lit(body.rig), transition + " starts with active fire")
 		match transition:
@@ -458,10 +591,10 @@ func cleanup() -> void:
 			check(not old_staff.get_node("EmberEdge/" + end + "/FireEmbers").emitting, transition + " stops " + end + " particles")
 
 func flames(weapon: String) -> void:
-	die = 0.0
+	equip(weapon)
 	var staff = body.rig.active_staff
 	var tip: float = staff.contact_tip_z
-	body.note_attack_landed(target, "right", 10.0, false, Traits.Hit.MELEE)
+	body.ember_edge.activate(body, 1, 1)
 	for variant in ["diagonal_right", "diagonal_left", "overhead"]:
 		check(body.combat.begin_melee("right", variant), "flaming staff admits " + variant)
 		for phase: float in [0.25, 0.55, 0.85]:
@@ -476,7 +609,7 @@ func flames(weapon: String) -> void:
 			await capture("%s-%s-%02d" % [weapon, variant, int(phase * 100)])
 		advance(body.rig.melee_seconds("right") + DT)
 	near(staff.contact_tip_z, tip, "flame geometry never extends staff collision reach")
-	body.note_attack_landed(target, "right", 10.0, false, Traits.Hit.MELEE)
+	body.ember_edge.activate(body, 1, 1)
 	check(body.combat.begin_staff(), "ignition does not block right-click casting")
 	advance(body.ability.duration * 0.55 / body.ability.playback_rate)
 	await capture(weapon + "-cast")
@@ -486,33 +619,6 @@ func flames(weapon: String) -> void:
 	body.ember_edge.advance(body, 7.0)
 	await capture(weapon + "-off")
 	check(not lit(body.rig), "both ends extinguish together")
-	if not capture_dir.is_empty():
-		var card := Card.new()
-		root.add_child(card)
-		card.position = Vector2(24, 24)
-		card.compose(Card.ability_entry("ember_edge", 1, true, true))
-		await capture(weapon + "-starter")
-		card.free()
-
-
-func starter_bay_capture() -> void:
-	if capture_dir.is_empty(): return
-	var bay := preload("res://scripts/warband/armory_starter_bay.gd").new()
-	world.add_child(bay)
-	var eye := world.get_viewport().get_camera_3d()
-	for weapon in ["staff_fire", "staff_bone"]:
-		var rows: Array = []
-		var options := Rules.starter_options_for_item(State.ITEMS[weapon])
-		for slot in options.size():
-			rows.append({"ability": options[slot], "slot": slot, "selected": options[slot] == "ember_edge"})
-		bay.show_rows(rows)
-		check(bay.get_node("Rite3").visible == (weapon == "staff_fire"), "only Ember Staff displays the Ember Edge starter stand")
-		if weapon == "staff_fire":
-			eye.look_at_from_position(Vector3(4, 2.1, -8.3), Vector3(4, 1.3, -12.2))
-		else:
-			eye.look_at_from_position(Vector3(0, 5, 9), Vector3(0, 1.7, -12.2))
-		await capture(weapon + "-starter-rites")
-	bay.free()
 
 
 func wall_obstruction() -> void:
@@ -529,32 +635,7 @@ func wall_obstruction() -> void:
 	await physics_frame
 	check(body.combat.begin_melee("right", "diagonal_right"), "staff can attempt a cut toward a wall")
 	advance(body.rig.melee_seconds("right") + DT)
-	check(target.hits.is_empty() and rolls == 0 and not lit(body.rig), "real wall contact stops the staff without triggering ignition behind it")
+	check(target.hits.is_empty() and not lit(body.rig), "real wall contact stops the staff without triggering ignition behind it")
 	wall.queue_free()
 	await physics_frame
 	await physics_frame
-
-
-func bone_staff_exclusion() -> void:
-	equip("staff_fire")
-	player.ability_levels = {"ember_edge": 4}
-	body.note_attack_landed(target, "right", 10.0, false, Traits.Hit.MELEE)
-	check(lit(body.rig), "Ember Staff activates its owned Ember Edge ranks")
-	body.rig.apply_loadout(State.build_loadout("staff_bone", "", {}))
-	player.set_weapon("staff_bone")
-	body.rig.starter_choices = {"staff": "ember_edge"}
-	player.apply_stats()
-	check(Rules.primary_starter(body.rig) == "fireball" and not player.can_gain_ability("ember_edge"),
-		"a stale Ember selection cannot supply a Bone Staff starter or reward")
-	var before := rolls
-	body.note_attack_landed(target, "right", 10.0, false, Traits.Hit.MELEE)
-	check(rolls == before and body.ember_edge.left == 0.0 and not lit(body.rig),
-		"earned Ember ranks cannot ignite the Bone Staff or spend a proc roll")
-	near(body.melee_contact_bonus("right", Traits.Hit.MELEE), 0.0, "Bone Staff never receives Ember fire damage")
-	replica.show()
-	var packet := body.snapshot()
-	packet.ember = 7.0
-	replica.apply_snapshot(packet, 3)
-	check(replica.ember_edge.left == 0.0 and not lit(replica.rig),
-		"a stale ignition snapshot cannot light the Bone Staff")
-	replica.hide()

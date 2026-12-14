@@ -962,6 +962,8 @@ func _update_prompt() -> void:
 	hud.set_prompt(prompt_line(actor))
 
 func _hide_panels() -> void:
+	if is_instance_valid(armory):
+		armory.close_picker()
 	if paperdoll != null and paperdoll.is_open():
 		paperdoll.close()
 	if quartermaster != null and quartermaster.is_open():
@@ -975,5 +977,6 @@ func _panel_open() -> bool:
 	return (paperdoll != null and paperdoll.is_open()) \
 		or (quartermaster != null and quartermaster.is_open()) \
 		or (vendor_menu != null and vendor_menu.is_open()) \
-		or (forge_panel != null and forge_panel.is_open())
+		or (forge_panel != null and forge_panel.is_open()) \
+		or (is_instance_valid(armory) and armory.picking_skill())
 

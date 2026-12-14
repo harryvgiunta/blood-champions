@@ -55,9 +55,23 @@ func _check_board() -> void:
 
 	var labels: Array[String] = page.action_labels()
 	for wanted in ["MOVE", "SPRINT", "JUMP", "CROUCH", "COVER", "SHOULDER", "ATTACK",
-			"GUARD / CUT", "STAB", "OVERHEAD", "THROW", "SIDESTEP", "BANDAGE", "POTION",
+			"GUARD / CUT", "STAB", "OVERHEAD", "SKILL", "STRAFE", "BANDAGE", "POTION",
 			"USE · LATCH", "TAKE", "GEAR", "MENU"]:
 		check(labels.has(wanted), "the sheet names %s (%s)" % [wanted, str(labels)])
+
+	var movement := page.get_node("Movement") as Label
+	var foot := page.get_node("Footnote") as Label
+	var hint := movement.text.to_lower()
+	check(page.leaders().any(func(line): return line.key == "T" and line.label == "SKILL")
+		and foot.text.contains("Armory skill"), "T points to the chosen Armory skill, not a weapon-specific action")
+	check(movement.is_visible_in_tree() and hint.contains("hold q to strafe left")
+		and hint.contains("hold e to strafe right"), "the sheet teaches both held directions")
+	check(hint.contains("hold q or e and press shift + space to dive"),
+		"the dive needs a held direction as well as the roll chord")
+	check(foot.is_visible_in_tree() and foot.text.contains("Space: jump")
+		and foot.text.contains("Shift + Space: roll"), "ordinary jump and roll remain visible")
+	check(not (" ".join(labels) + hint + foot.text).to_lower().contains("sidestep"),
+		"the sheet does not advertise a retired move")
 
 	# Every bound key is lit, and nothing that is dead is.
 	var lit: Array[String] = page.lit_keys()
@@ -66,22 +80,7 @@ func _check_board() -> void:
 	for unbound in ["TAB", "F1", "F5", "[", "]", "B", "R", "1", "5", "9", "0"]:
 		check(not lit.has(unbound), "%s must not advertise a removed control" % unbound)
 
-	# One arrowhead per action key, each ending on its own label.
-	var leaders: Array[Dictionary] = page.leaders()
-	check(leaders.size() == page.arrow_count(),
-		"every thread is carried in the sheet's own list")
-	for run in leaders:
-		var label := String(run["label"])
-		var rect: Rect2 = page.action_rect(label)
-		check(rect.size.x > 0.0, "%s has a label rect" % label)
-		if rect.size.x <= 0.0:
-			continue
-		var tip: Vector2 = run["tip"]
-		# The head stops on the label's inner edge, whichever side it comes from.
-		var near_x := tip.x >= rect.position.x - 2.0 and tip.x <= rect.end.x + 2.0
-		var near_y := tip.y >= rect.position.y - 2.0 and tip.y <= rect.end.y + 2.0
-		check(near_x and near_y, "%s's arrow ends on its label (%s vs %s)"
-			% [label, str(tip), str(rect)])
+	_check_layout(page)
 
 	# No tile sits on another, and none leaves the board it is drawn on.
 	var tokens: Array = []
@@ -100,15 +99,6 @@ func _check_board() -> void:
 				% [tokens[i][0], tokens[j][0], str(a.position), str(b.position)])
 	var board: Vector2 = page.board_size()
 	check(board.x > 0.0 and board.y > 0.0, "the board has a size (%s)" % str(board))
-	check(board.x <= 1100.0 - 132.0 - 96.0, "the board fits between the gutters (%s)" % str(board))
-
-	# Labels do not collide with one another either.
-	for i in labels.size():
-		var a: Rect2 = page.action_rect(labels[i])
-		for j in range(i + 1, labels.size()):
-			var b: Rect2 = page.action_rect(labels[j])
-			check(not a.intersects(b), "%s and %s have room (%s / %s)"
-				% [labels[i], labels[j], str(a), str(b)])
 
 	# A small page shrinks the board instead of piling labels on keys.
 	page.size = Vector2(700, 480)
@@ -117,13 +107,45 @@ func _check_board() -> void:
 	var small: Vector2 = page.board_size()
 	check(small.x < board.x, "a smaller page scales the board down (%s < %s)"
 		% [str(small), str(board)])
-	for run in page.leaders():
-		var rect: Rect2 = page.action_rect(String(run["label"]))
-		check(rect.end.x <= 700.0 + 1.0 and rect.end.y <= 480.0 + 1.0,
-			"%s's label stays on a narrow page (%s)" % [String(run["label"]), str(rect)])
+	_check_layout(page)
+	page.size = page.custom_minimum_size
+	await process_frame
+	_check_layout(page)
 
 	page.queue_free()
 	await process_frame
+
+
+func _check_layout(page: PageScript) -> void:
+	var bounds := Rect2(Vector2.ZERO, page.size).grow(0.5)
+	var board := page.get_node("Board") as Control
+	var plate := Rect2(board.position, board.size * board.scale).grow(-0.5)
+	check(bounds.encloses(plate), "keyboard and mouse fit on the page at %s" % page.size)
+	var labels: Array[Label] = []
+	for child in page.get_children():
+		if not child is Label:
+			continue
+		var rect: Rect2 = child.get_rect()
+		check(bounds.encloses(rect) and not rect.intersects(plate),
+			"%s fits clear of the board at %s (%s)" % [child.text, page.size, rect])
+		for other in labels:
+			check(not rect.intersects(other.get_rect()), "%s and %s have room at %s"
+				% [child.text, other.text, page.size])
+		labels.append(child)
+
+	var strafe := {}
+	var leaders := page.leaders()
+	check(leaders.size() == page.arrow_count(), "every drawn thread is listed")
+	for run in leaders:
+		var label := String(run["label"])
+		var rect := page.action_rect(label)
+		var tip: Vector2 = run["tip"]
+		check(rect.has_area() and rect.grow(0.5).has_point(tip),
+			"%s's arrow ends on its label at %s (%s vs %s)" % [label, page.size, tip, rect])
+		if label == "STRAFE":
+			strafe[run["key"]] = tip
+	check(strafe.has("Q") and strafe.has("E") and strafe["Q"] != strafe["E"],
+		"Q and E have distinct arrows to STRAFE at %s" % page.size)
 
 
 # --- the two windows -------------------------------------------------------

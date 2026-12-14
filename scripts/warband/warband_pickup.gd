@@ -21,7 +21,7 @@ const Bow = preload("res://scripts/bow.gd")
 const Radiance = preload("res://scripts/world/item_radiance.gd")
 const Specimen = preload("res://scripts/roguelite/reward_specimen.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
-const Skills = preload("res://scripts/ability_rules.gd")
+const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
 
 ## The command point is normally at a body's feet. Allow a step uphill or a
 ## short fall; a missed probe leaves the visual at that point, not on a distant
@@ -42,6 +42,7 @@ var collected := false
 var claiming := false
 var run_payload: Dictionary = {}
 var pickup_kind := "gear"
+var rarity := Mods.RARITY_COMMON
 var _model_key := ""
 var floor_bound := false
 ## The host's unique identity for this physical copy (never a position hash).
@@ -71,7 +72,13 @@ func setup(id: String, label: String = "", kind: String = "gear") -> void:
 		return
 	item_id = id
 	pickup_kind = kind
-	_model_key = kind + ":" + id if kind in ["ability", "mod"] else id
+	if kind == "mod":
+		rarity = Mods.rarity_of(id)
+	elif run_payload.has("piece"):
+		rarity = ArmorLoot.rarity_of(run_payload.piece)
+	else:
+		rarity = run_payload.get("rarity", Mods.RARITY_COMMON)
+	_model_key = kind + ":" + id + ":" + rarity if kind in ["ability", "mod"] else id
 	if id == TorchScript.ITEM_ID:
 		_build_torch()
 	else:
@@ -222,8 +229,7 @@ func _build_model() -> void:
 		var model: Node3D
 		var pose := Transform3D.IDENTITY
 		if pickup_kind in ["ability", "mod"]:
-			var tier := Mods.rarity_of(item_id) if pickup_kind == "mod" else str(Skills.by_id(item_id).get("rarity", "common"))
-			model = Specimen.build(item_id, "skill" if pickup_kind == "ability" else "mod", tier)
+			model = Specimen.build(item_id, "skill" if pickup_kind == "ability" else "mod", rarity)
 			# The reader approaches a floor drop from any side. Keep the cut face up.
 			pose.basis = Basis(Vector3.RIGHT, -PI / 2.0).scaled(Vector3.ONE * 0.45)
 		elif row.slot in ["main", "off"]:

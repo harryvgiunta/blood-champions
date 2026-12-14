@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fan of Knives &amp; weapon specials | Blood Champions</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --iron: #171c1d;
+    --bone: #f3ead6;
+    --muted: #c2bba9;
+    --gold: #edc17e;
+    --brass: #8d734c;
+    --rule: #4d493c;
+    --soul: #8ce6d7;
+    --ember: #ff9c77;
+    --ink: #312216;
+    --book: Georgia, 'Times New Roman', serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--bone); background: #101415;
+    font: 16px/1.5 system-ui, sans-serif;
+  }
+  header { border-bottom: 1px solid var(--rule); background: var(--iron); }
+  nav, main { width: min(1120px, 93%); margin: auto; }
+  nav, nav div, .key, .legend, .aim, .section-title { display: flex; align-items: center; }
+  nav { justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; padding: 16px 0; }
+  nav a { text-decoration: none; color: var(--muted); }
+  nav a:hover, nav a:focus-visible { color: var(--gold); text-decoration: underline; }
+  nav div { gap: 6px 20px; flex-wrap: wrap; font-size: .87rem; }
+  .brand { font: bold 1.2rem var(--book); color: var(--bone); font-variant: small-caps; letter-spacing: .065em; }
+  h1, h2, h3, p, figure, dl, dd { margin: 0; }
+  h1, h2, h3 { font-family: var(--book); font-weight: 500; line-height: 1.08; text-wrap: balance; }
+  h1 { font-size: clamp(2.6rem, 5.9vw, 4.8rem); letter-spacing: -.045em; }
+  h2 { font-size: clamp(1.85rem, 4vw, 2.5rem); }
+  h3 { font-size: 1.45rem; }
+  p, dd { color: var(--muted); }
+  strong { color: var(--bone); }
+  .key, .tag, .chapter, .plate-label {
+    color: var(--gold); font-size: .73rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
+  }
+  .key { gap: 12px; }
+  kbd { background: var(--bone); border-radius: 3px; border-bottom: 3px solid #ac926b; padding: 2px 9px; color: var(--ink); font: bold 1.08rem var(--book); }
+  main { padding: clamp(20px, 3vw, 40px) 0 60px; }
+  section { scroll-margin-top: 16px; }
+  .feature {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+    grid-template-areas: 'arena title' 'arena numbers'; column-gap: clamp(22px, 4vw, 52px); row-gap: 20px;
+    align-items: center;
+  }
+  .intro { grid-area: title; align-self: end; }
+  .intro h1 { margin: 9px 0 12px; }
+  .intro p { font-size: 1.04rem; }
+  .stats { grid-area: numbers; align-self: start; }
+  table { border-collapse: collapse; width: 100%; font-size: .92rem; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 4px; text-align: left; border-bottom: 1px solid var(--rule); }
+  th { font-weight: 500; color: var(--muted); }
+  thead th { font-weight: 650; color: var(--bone); }
+  td:last-child, thead th:last-child { color: var(--soul); }
+  .stats p { font-size: .89rem; margin-top: 14px; }
+  .plate, .mini {
+    background: radial-gradient(ellipse at center, #213232, #12191a 85%);
+    border: 1px solid var(--brass); position: relative;
+  }
+  .plate { grid-area: arena; padding: 16px 12px; box-shadow: inset 0 0 0 4px #14191a, inset 0 0 0 5px #51452f; }
+  .plate-label { text-align: center; font-size: .68rem; }
+  .arena {
+    position: relative; width: min(100%, 424px); aspect-ratio: 1; margin: 5px auto 10px;
+    background: repeating-radial-gradient(circle closest-side, transparent 0 calc(24% - 1px), #96c0ad21 calc(24% - 1px) 24%);
+    border-radius: 50%; overflow: hidden;
+  }
+  .arena::before, .arena::after { content: ''; position: absolute; inset: 0; border-radius: 50%; }
+  .arena::before { background: repeating-conic-gradient(#bfa57d77 0deg .38deg, transparent .38deg 6deg); mask: radial-gradient(closest-side, transparent 97%, black 97%); }
+  .arena::after { inset: 1%; border: 1px solid #8d734c70; }
+  .volley, .ray { position: absolute; inset: 0; }
+  .ray { transform: rotate(var(--angle)); }
+  .ray::before {
+    content: ''; position: absolute; left: calc(50% - 1px); width: 2px; top: 12%; bottom: 56%;
+    background: linear-gradient(var(--soul), #8ce6d72b); box-shadow: 0 0 7px #8ce6d767;
+  }
+  .ray::after {
+    content: ''; position: absolute; height: 12%; width: 4.7%; left: 47.65%; top: 3%;
+    background: linear-gradient(90deg, #65b8af, #edfffc 49%, #8ce6d7 50%, #348477);
+    clip-path: polygon(50% 0, 84% 53%, 69% 65%, 100% 69%, 100% 74%, 61% 74%, 61% 95%, 68% 100%, 32% 100%, 39% 95%, 39% 74%, 0 74%, 0 69%, 31% 65%, 16% 53%);
+  }
+  .player, .foe, .mark { position: absolute; border-radius: 50%; transform: translate(-50%, -50%); }
+  .player { width: 9%; aspect-ratio: 1; top: 50%; left: 50%; border: 1px solid var(--gold); background: #423523; box-shadow: 0 0 13px #dfad5740; }
+  .player::before { content: ''; position: absolute; inset: 16%; clip-path: polygon(50% 0, 97% 98%, 50% 76%, 3% 98%); background: var(--gold); }
+  .foe { width: 6.4%; aspect-ratio: 1; left: var(--x); top: var(--y); }
+  .foe, .sample { border: 2px solid #b8b9b4; background: #242c2d; }
+  .hit, .sample.struck, #turn:checked ~ .arena .miss {
+    border-color: var(--ember); background: #8f412c; box-shadow: 0 0 11px #ff936035;
+  }
+  .hit::before, .sample.struck::before, #turn:checked ~ .arena .miss::before {
+    content: ''; position: absolute; inset: 20%; background: #ffe2cd;
+    clip-path: polygon(0 15%, 15% 0, 50% 35%, 85% 0, 100% 15%, 65% 50%, 100% 85%, 85% 100%, 50% 65%, 15% 100%, 0 85%, 35% 50%);
+  }
+  #turn { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  #turn:checked ~ .arena .volley { transform: rotate(18deg); }
+  #turn:checked ~ .arena .hit { border-color: #b8b9b4; background: #242c2d; box-shadow: none; }
+  #turn:checked ~ .arena .hit::before, #turn:checked ~ figcaption .straight, #turn:not(:checked) ~ figcaption .turned { display: none; }
+  .legend, .aim { flex-wrap: wrap; justify-content: center; gap: 10px 20px; font-size: .87rem; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sample { display: inline-block; width: 15px; height: 15px; border-radius: 50%; position: relative; }
+  .sample.you { border: 0; border-radius: 0; background: var(--gold); clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%); }
+  .aim { margin-top: 12px; }
+  .aim label { min-width: 8.8rem; cursor: pointer; background: #352c20; color: var(--gold); border: 1px solid var(--brass); text-align: center; padding: 9px; font-weight: 600; }
+  .aim label:hover { background: #493b28; }
+  #turn:focus-visible ~ figcaption label { outline: 2px solid var(--soul); outline-offset: 3px; }
+  .aim b { color: var(--bone); font-variant-numeric: tabular-nums; }
+  .selection { background: #d9c299; color: var(--ink); margin-top: 28px; padding: 18px 24px; font: 1.17rem/1.45 var(--book); border-left: 5px solid #8e3028; }
+  .selection strong { color: #731e19; }
+  .section-title { margin: 44px 0 19px; gap: 16px; }
+  .section-title::after { content: ''; flex: 1; height: 1px; background: var(--rule); }
+  .chapter { font: 1.15rem var(--book); color: var(--gold); }
+  .upgrades, .two, .shapes { display: grid; gap: 20px 32px; }
+  .upgrades { grid-template-columns: repeat(4, 1fr); }
+  .two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  dl div, .shapes article { break-inside: avoid; }
+  dt { color: var(--gold); font: 1.2rem/1.3 var(--book); margin-bottom: 4px; }
+  dd, .shapes p { font-size: .94rem; }
+  .shapes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px 20px; }
+  .shapes h3 { margin: 6px 0; }
+  .mini { height: 160px; border-color: var(--rule); margin-bottom: 12px; overflow: hidden; }
+  .mini .player { width: 19px; top: 86%; }
+  .mini .mark { left: 50%; top: 29%; width: 21px; height: 21px; border: 2px solid var(--ember); background: #6b3024; }
+  .mini .mark::after { content: ''; position: absolute; inset: 34%; background: #ffdbbd; border-radius: 50%; }
+  .throw::before, .throw::after, .quake::before, .split::before, .meteor::before, .meteor::after, .wall::before, .wall::after {
+    content: ''; position: absolute; left: 50%; transform: translate(-50%, -50%);
+  }
+  .throw::before { top: 58%; width: 3px; height: 53%; background: linear-gradient(var(--soul), #8ce6d730); }
+  .throw::after, .meteor::before { top: 29%; width: 62px; height: 62px; border-radius: 50%; border: 1px solid var(--ember); background: #e06b3520; }
+  .split::before {
+    top: 43%; width: 102px; height: 120px; background: linear-gradient(#da8342, #ffdfa2);
+    clip-path: polygon(50% 0, 44% 16%, 55% 27%, 72% 23%, 100% 9%, 76% 26%, 62% 29%, 40% 47%, 61% 62%, 51% 77%, 73% 79%, 92% 66%, 75% 83%, 49% 81%, 50% 100%, 40% 79%, 52% 63%, 30% 47%, 10% 45%, 0 29%, 13% 42%, 31% 43%, 50% 30%, 38% 16%);
+  }
+  .quake .player { top: 50%; }
+  .quake::before { top: 50%; width: 146px; height: 146px; border-radius: 50%; background: repeating-radial-gradient(circle closest-side, transparent 0 19px, var(--gold) 20px 21px, #edc17e40 22px, transparent 23px); }
+  .shrapnel i:not(.player) { position: absolute; bottom: 14%; left: calc(50% - 2px); width: 4px; height: 115px; transform-origin: 50% 100%; transform: rotate(var(--angle)); background: repeating-linear-gradient(var(--bone) 0 10px, transparent 10px 18px); }
+  .meteor::before { top: 39%; width: 98px; height: 98px; border-style: dashed; background: radial-gradient(#ffaf6c66, #ff72301a 65%); }
+  .meteor .mark { top: 39%; width: 32px; height: 32px; }
+  .meteor::after { top: 39%; width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--ember); }
+  .wall::before { top: 42%; width: 68%; height: 16px; background: linear-gradient(#9d3b25, #ffcf87, #9d3b25); box-shadow: 0 0 24px #ff601e85; }
+  .wall::after { top: 32%; width: 68%; height: 32px; background: linear-gradient(#f06933, #ffc57e); clip-path: polygon(0 100%, 7% 36%, 11% 71%, 22% 0, 19% 72%, 26% 42%, 32% 86%, 39% 17%, 42% 64%, 51% 5%, 50% 77%, 60% 29%, 64% 73%, 74% 6%, 71% 74%, 81% 33%, 86% 76%, 97% 7%, 95% 80%, 100% 100%); }
+  .list div { padding: 14px 0; border-top: 1px solid var(--rule); }
+  .two h3 { margin-bottom: 15px; }
+  .note { margin-top: 20px; font-size: .93rem; }
+  @media (max-width: 890px) {
+    .upgrades, .shapes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    .feature { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'title' 'arena' 'numbers'; }
+    .two { grid-template-columns: 1fr; gap: 0; }
+    .two article + article { margin-top: 22px; }
+    .section-title { gap: 10px; }
+    .selection { padding: 16px; }
+  }
+  @media (max-width: 510px) {
+    .shapes { grid-template-columns: 1fr; }
+    .upgrades { gap: 18px 16px; }
+    table { font-size: .82rem; }
+    nav div { column-gap: 14px; }
+    .legend, .aim { column-gap: 11px; }
+    .aim label { min-width: 7.1rem; }
+    .key, .tag { font-size: .67rem; }
+  }
+  @media print {
+    * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    nav div, .aim label { display: none; }
+    .plate, .stats, .selection { break-inside: avoid; }
+    .section-title, h3 { break-after: avoid; }
+  }
+</style>
+</head>
+<body id="top">
+<header>
+  <nav aria-label="Special abilities">
+    <a class="brand" href="#top">Blood Champions</a>
+    <div><a href="#upgrades">Upgrades</a><a href="#patterns">Attack shapes</a><a href="#weapons">Weapons</a><a href="#staves">Staves</a></div>
+  </nav>
+</header>
+<main>
+  <section class="feature" aria-labelledby="fan">
+    <div class="intro">
+      <div class="key"><kbd>T</kbd> Armory skill &nbsp; / &nbsp; Any weapon</div>
+      <h1 id="fan">Fan of Knives</h1>
+      <p>Ten fast knives fly out in a full circle, one straight ahead and the rest spaced 36° apart. Each rolls its own critical hit and stops at the first enemy it touches. <strong>Enemies in the gaps take no damage.</strong></p>
+    </div>
+    <figure class="plate" aria-label="Fan of Knives targeting example">
+      <input type="checkbox" id="turn" aria-label="Rotate the fan by 18 degrees" aria-describedby="outcome">
+      <div class="plate-label">Top view &nbsp; / &nbsp; 360° spread</div>
+      <div class="arena" role="img" aria-label="Ten narrow paths radiate from the player. Five of eight enemies line up with the original paths. The other three line up after an 18-degree turn.">
+        <div class="volley">
+          <i class="ray" style="--angle:0deg"></i><i class="ray" style="--angle:36deg"></i>
+          <i class="ray" style="--angle:72deg"></i><i class="ray" style="--angle:108deg"></i>
+          <i class="ray" style="--angle:144deg"></i><i class="ray" style="--angle:180deg"></i>
+          <i class="ray" style="--angle:216deg"></i><i class="ray" style="--angle:252deg"></i>
+          <i class="ray" style="--angle:288deg"></i><i class="ray" style="--angle:324deg"></i>
+          <i class="player"></i>
+        </div>
+        <i class="foe hit" style="--x:50%;--y:21%"></i><i class="foe hit" style="--x:80.43%;--y:40.11%"></i>
+        <i class="foe hit" style="--x:64.69%;--y:70.23%"></i><i class="foe hit" style="--x:20.52%;--y:59.58%"></i>
+        <i class="foe hit" style="--x:35.89%;--y:30.58%"></i><i class="foe miss" style="--x:67.8%;--y:37.07%"></i>
+        <i class="foe miss" style="--x:40.42%;--y:79.48%"></i><i class="foe miss" style="--x:25%;--y:50%"></i>
+      </div>
+      <figcaption>
+        <div class="legend"><span><i class="sample you"></i>You</span><span><i class="sample struck"></i>Hit</span><span><i class="sample"></i>Miss</span></div>
+        <div class="aim">
+          <label for="turn"><span class="straight">Rotate 18°</span><span class="turned">Reset aim</span></label>
+          <b id="outcome" aria-live="polite"><span class="straight">5 hits · 3 misses</span><span class="turned">3 hits · 5 misses</span></b>
+        </div>
+      </figcaption>
+    </figure>
+    <div class="stats">
+      <table aria-label="Level one skills with a dagger equipped">
+        <thead><tr><th scope="col">Dagger example</th><th scope="col">Throw</th><th scope="col">Fan of Knives</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Projectiles</th><td>1</td><td>10</td></tr>
+          <tr><th scope="row">Damage</th><td>2× weapon damage</td><td>6 per knife</td></tr>
+          <tr><th scope="row">Crit chance</th><td>Normal</td><td>+40 points</td></tr>
+          <tr><th scope="row">Speed</th><td>1×</td><td>1.75×</td></tr>
+          <tr><th scope="row">Extra hit radius</th><td>0.6 m</td><td>0.08 m</td></tr>
+          <tr><th scope="row">Splash</th><td>40% within 1.5 m</td><td>None</td></tr>
+          <tr><th scope="row">Piercing</th><td>None</td><td>None</td></tr>
+          <tr><th scope="row">Cooldown</th><td>5 s</td><td>5 s</td></tr>
+          <tr><th scope="row">Stamina</th><td>8</td><td>8</td></tr>
+        </tbody>
+      </table>
+      <p>Take <strong>Throw</strong> to pick off a distant caster. Take <strong>Fan of Knives</strong> to slip into a crowd and hit enemies on every side.</p>
+    </div>
+  </section>
+  <p class="selection"><strong>One T skill for any weapon.</strong> At the teal Skill Lectern just inside the Armory on the right, press G. Preview a skill, then press Enter to equip it. Throw is the default. Your choice stays with you when you change weapons and doesn’t replace your starter.</p>
+
+  <section id="upgrades">
+    <div class="section-title"><span class="chapter">I</span><h2>Fan of Knives upgrades</h2></div>
+    <dl class="upgrades">
+      <div><dt>Extra Knives</dt><dd>Add two knives per rank, narrowing the gaps.</dd></div>
+      <div><dt>Razor Sharp</dt><dd>Gain 25% critical damage per rank.</dd></div>
+      <div><dt>Serrated Knives</dt><dd><strong>Level 3.</strong> Critical hits apply extra Bleed.</dd></div>
+      <div><dt>Ricochet Knives</dt><dd><strong>Level 4.</strong> Each knife can bounce off terrain once.</dd></div>
+      <div><dt>Blood Rush</dt><dd><strong>Level 5.</strong> Refund 0.2 seconds per distinct enemy hit, up to 2 seconds.</dd></div>
+      <div><dt>Second Fan</dt><dd><strong>Level 6.</strong> Fire a second fan through the first fan’s gaps.</dd></div>
+      <div><dt>Returning Knives</dt><dd><strong>Level 8.</strong> Knives that reach maximum range fly back toward you.</dd></div>
+      <div><dt>Knife Storm</dt><dd><strong>Level 11.</strong> Fire three fans in succession, rotating between bursts.</dd></div>
+    </dl>
+    <p class="note"><strong>Level Up Skill</strong> adds one level to your T skill for the run, up to level 11. <strong>Heavy Skill</strong> adds 100% damage and 20% of base cooldown per rank. <strong>Efficient Skill</strong> saves 8 stamina per rank after discounts, down to zero. Both work with every skill. Melee Reflex can fire the equipped skill on a melee hit. Extra copies share one stamina cost and cooldown.</p>
+  </section>
+
+  <section id="patterns">
+    <div class="section-title"><span class="chapter">II</span><h2>Attack shapes</h2></div>
+    <div class="shapes">
+      <article>
+        <div class="mini throw" aria-hidden="true"><i class="player"></i><i class="mark"></i></div>
+        <span class="tag">Default skill</span><h3>Throw</h3><p>One heavy projectile. A small shockwave hits nearby enemies even on a ground impact.</p>
+      </article>
+      <article>
+        <div class="mini split" aria-hidden="true"><i class="player"></i></div>
+        <span class="tag">Greatsword</span><h3>Earthsplitter</h3><p>A fissure races forward. Line up a column of enemies for one strike, but watch for fliers.</p>
+      </article>
+      <article>
+        <div class="mini quake" aria-hidden="true"><i class="player"></i></div>
+        <span class="tag">Club</span><h3>Earthquake</h3><p>Concentric shockwaves spread from your feet. Stand in the middle of the pack for full coverage.</p>
+      </article>
+      <article>
+        <div class="mini shrapnel" aria-hidden="true">
+          <i style="--angle:-44deg"></i><i style="--angle:-33deg"></i><i style="--angle:-22deg"></i><i style="--angle:-11deg"></i><i style="--angle:0deg"></i><i style="--angle:11deg"></i><i style="--angle:22deg"></i><i style="--angle:33deg"></i><i style="--angle:44deg"></i><i class="player"></i>
+        </div>
+        <span class="tag">Bone Staff</span><h3>Bone Shrapnel</h3><p>A wide cone of weak fragments. Get close enough for several to strike the same target.</p>
+      </article>
+      <article>
+        <div class="mini meteor" aria-hidden="true"><i class="player"></i><i class="mark"></i></div>
+        <span class="tag">Ember Staff</span><h3>Meteor</h3><p>Mark a location. A meteor lands 1.5 seconds later, rewarding a good read on enemy movement.</p>
+      </article>
+      <article>
+        <div class="mini wall" aria-hidden="true"><i class="player"></i></div>
+        <span class="tag">Ember Staff</span><h3>Flame Wall</h3><p>Raise a line of fire across your path. Lead pursuing enemies back through it.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="weapons">
+    <div class="section-title"><span class="chapter">III</span><h2>More weapon specials</h2></div>
+    <p>These pairings are examples, not requirements. A caster can use Blade Dance and a sword user can call down a Meteor.</p>
+    <div class="two">
+      <dl class="list">
+        <div><dt>Whirling Axe · Axe</dt><dd>A spinning axe cuts through enemies on its way out and back. Sidestep to change the return path.</dd></div>
+        <div><dt>Blade Dance · Sword</dt><dd>Advance through three successive cuts, steering between each one.</dd></div>
+      </dl>
+      <dl class="list">
+        <div><dt>Impale · Javelin</dt><dd>A fast, narrow projectile pierces an entire line of enemies.</dd></div>
+        <div><dt>Bladestorm · Dual wield</dt><dd>Move freely while spinning and repeatedly striking nearby enemies.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section id="staves">
+    <div class="section-title"><span class="chapter">IV</span><h2>Magic for every weapon</h2></div>
+    <p class="selection"><strong>Ember Edge.</strong> Press T to ignite your attacks for seven seconds. Each level adds 3 fire damage and 0.08 m of splash radius to the starting 18 damage and 0.7 m. No proc roll or staff required.</p>
+    <div class="two">
+      <article>
+        <h3>Fire skills</h3>
+        <p>Alongside <a href="#patterns" style="color:inherit">Meteor and Flame Wall</a>:</p>
+        <dl class="list">
+          <div><dt>Fire Tornado</dt><dd>A slow vortex burns enemies and pulls smaller ones together. Aim a Fireball into the cluster.</dd></div>
+          <div><dt>Fire Nova</dt><dd>An expanding ring pushes nearby enemies away and applies Burn. Save it for the moment you get surrounded.</dd></div>
+          <div><dt>Phoenix</dt><dd>Launch upward in an explosion and rain embers down as you descend.</dd></div>
+        </dl>
+      </article>
+      <article>
+        <h3>Bone skills</h3>
+        <p>Alongside <a href="#patterns" style="color:inherit">Bone Shrapnel</a>:</p>
+        <dl class="list">
+          <div><dt>Bone Prison</dt><dd>A ring of bones erupts around your target, briefly trapping the group inside.</dd></div>
+          <div><dt>Raise Dead</dt><dd>Turn nearby fallen enemies into temporary servants.</dd></div>
+          <div><dt>Soul Harvest</dt><dd>Spectral tendrils drain health from nearby enemies and return it to you.</dd></div>
+          <div><dt>Corpse Explosion</dt><dd>Detonate nearby corpses. Their former maximum health determines the damage.</dd></div>
+        </dl>
+      </article>
+    </div>
+    <p class="selection"><strong>Staff controls:</strong> Right-click still casts the starter. Left-click still sweeps. T adds a deliberate choice: herd a pack into a spell, escape a swarm, or turn a fallen enemy into an ally.</p>
+  </section>
+</main>
+</body>
+</html>

@@ -151,7 +151,6 @@ func run() -> void:
 			check(not coverage.has(id), "duplicate coverage " + id)
 			coverage[id] = true
 	for definition in Rules.ABILITIES:
-		if Rules.on_melee_hit(definition): continue # On-hit states are covered by the melee-contact regressions.
 		check(coverage.has(definition.id), "new catalog row needs execution coverage: " + str(definition.id))
 	for id in coverage:
 		check(not Rules.by_id(id).is_empty(), "removed catalog row retains stale coverage: " + id)

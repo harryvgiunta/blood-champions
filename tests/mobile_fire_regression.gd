@@ -217,15 +217,14 @@ func _check_evading_casts() -> void:
 	_start_fireball()
 	_cast_ticks(20)
 	start = caster.position
-	var paid := caster.stamina
-	check(caster.try_step(Vector3.RIGHT) and is_equal_approx(paid - caster.stamina, Actor.DodgeStep.STAMINA_COST),
-		"a step can be bought during the staff wind-up")
+	caster.update_input(Vector2.RIGHT, false)
+	caster.press_jump(true)
 	_cast_ticks(12)
-	check(caster.dodge.active and caster.position.x - start.x > 0.9,
-		"the grounded evasion moves the capsule across the cast beat without walk input")
-	_expect_fireball("step during cast")
+	check(caster.roll.active and caster.position.x - start.x > 1.5,
+		"a lateral dive during wind-up carries the caster across the release beat")
+	_expect_fireball("dive during cast")
 	_cast_ticks(6)
-	check(caster.position.x - start.x > 1.3, "the paid step keeps its travel after the bolt leaves")
+	check(caster.position.x - start.x > 2.3, "the dive keeps its travel after the bolt leaves")
 
 
 func _check_guard_cast(guard_first: bool) -> void:

@@ -61,7 +61,9 @@ var auto_simulate := true
 ## which is why the controller itself never touches `Input.mouse_mode` policy.
 var input_enabled := true:
 	set(value):
-		if input_enabled and not value: cancel_attack()
+		if input_enabled and not value:
+			cancel_attack()
+			_dive_direction = Vector2.ZERO
 		input_enabled = value
 ## Authority-side handling for scene interactions (revive, loot and climb out).
 var world_action: Callable = Callable()
@@ -80,6 +82,7 @@ var _tick := 0
 var _query := PhysicsRayQueryParameters3D.new()
 var _last_step_frame := -1
 var _attack_held := false
+var _dive_direction := Vector2.ZERO
 enum RightButton { UP, GUARD, OFFHAND, CAST, VOLLEY }
 var _right_button := RightButton.UP
 ## Reliable button edges start/stop intent; only the host reads combat readiness.
@@ -179,6 +182,7 @@ func spawn_player(peer_id: int, player_id: int, at: Vector3, authoritative: bool
 
 ## Dress both hands from the same equipped slots used by the inventory screen.
 func _apply_gear(actor: Actor, player_id: int) -> void:
+	actor.skill_id = _warband.skill_for(player_id)
 	var gear: Dictionary = _warband.roster.equipped_of(player_id)
 	var main_id := str(gear.get("main", ""))
 	var off_id := str(gear.get("off", ""))
@@ -248,6 +252,7 @@ func refresh_gear(player_id: int) -> bool:
 	if is_instance_valid(actor.roguelite):
 		var director = actor.roguelite.get("director")
 		if is_instance_valid(director) and director.refresh_runner_gear(actor):
+			actor.skill_id = _warband.skill_for(player_id)
 			return true
 	_apply_gear(actor, player_id)
 	return true
@@ -280,6 +285,7 @@ func _on_body_exiting(actor: Actor) -> void:
 		watched = null
 	if active_actor == actor:
 		active_actor = null
+		_dive_direction = Vector2.ZERO
 		_attack_held = false
 		_right_button = RightButton.UP
 	possession_changed.emit(peer_id, -1)
@@ -400,26 +406,35 @@ func _update_watch() -> void:
 	else:
 		camera_rig.follow(target, false)
 
-## The possessed body's intent for this frame, read from the same bindings the
-## arena uses: WASD relative to the camera, Shift to sprint, the centre ray as
-## the aim. A guest integrates its own body and tells the host; the host applies
-## it directly.
+static func _strafe_axis() -> int:
+	return int(Input.is_physical_key_pressed(KEY_E)) - int(Input.is_physical_key_pressed(KEY_Q))
+
+## WASD turns into travel; Q/E keep the body facing down the camera instead.
 func _drive(actor: Actor) -> void:
 	if not actor.alive:
+		_dive_direction = Vector2.ZERO
 		return
 	if not input_enabled:
+		actor.rig.strafing = false
 		# Menus suppress keys, not the network clock. Simulate and send the
 		# same neutral input rather than predicting a walk the host never got.
 		if actor.predicting:
 			_guest_move(actor, Vector2.ZERO, false, null, null)
 		return
-	var x := float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
+	var side := _strafe_axis()
+	actor.rig.strafing = side != 0
+	var x := side if side != 0 else int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A))
 	var z := float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 	var motion := Vector2(x, z).limit_length()
 	var yaw := camera_rig.yaw if camera_rig != null else 0.0
 	var right := Vector2(cos(yaw), -sin(yaw))
 	var back := Vector2(sin(yaw), cos(yaw))
 	var direction := right * motion.x + back * motion.y
+	if _dive_direction != Vector2.ZERO:
+		# The guest's jump edge and its lateral heading must share one numbered
+		# frame, even if a key is released or the camera turns before this tick.
+		direction = _dive_direction
+		_dive_direction = Vector2.ZERO
 	# A peek leans out of the shoulder the eye is on, so the side is read from
 	# the same camera that draws the crosshair. `cover.normal` only exists in
 	# cover; the actor's own step already tolerates the call outside it.
@@ -443,7 +458,7 @@ func _guest_move(actor: Actor, direction: Vector2, running: bool, point: Variant
 	actor.update_input(direction, running, view)
 	if sync != null:
 		sync.send_move(player_of(actor), direction, running, point, origin,
-			actor.latest_prediction_seq(), view, actor.input_history(), actor.latest_jump_word())
+			actor.latest_prediction_seq(), view, actor.input_history(), actor.latest_jump_word(), actor.rig.strafing)
 
 ## The centre ray of the view plus the first thing it hits, which is what the
 ## possessed body aims at. The possessed body itself and nothing else is
@@ -525,10 +540,11 @@ func _remote_cover_view(actor: Actor, point: Variant, origin: Variant, shoulder:
 ## answer for the pose it produced.
 func apply_move(player_id: int, direction: Vector2, running: bool, point: Variant = null,
 		origin: Variant = null, seq: int = -1, view: int = -1,
-		history: Array = [], jump: int = 0, shoulder: int = 1) -> bool:
+		history: Array = [], jump: int = 0, shoulder: int = 1, strafing: bool = false) -> bool:
 	var actor := body_of(player_id)
 	if actor == null or not actor.authoritative or actor.floor_pending:
 		return false
+	actor.rig.strafing = strafing
 	if typeof(point) == TYPE_VECTOR3:
 		_remote_cover_view(actor, point, origin, shoulder)
 		actor.aim_snapshot_tick = _tick
@@ -552,6 +568,10 @@ func apply_action(player_id: int, action: String, value: Variant = null,
 	# the bodies that peer was looking at, not against the ones that have moved
 	# since. The window is cleared for the host's own body by `lag_ticks = 0`.
 	arm_lag(actor, view)
+	# Manual skills predict the cooldown, not a projectile. Even a stale
+	# Throw packet must not replace or settle a bow draw's sequence.
+	if action == "throw" and actor.skill_id != "throw":
+		return _perform(actor, action, value, origin)
 	var seq := 0
 	if value is Dictionary and value.get("shot_seq") is int and action in ["attack_down", "volley_down",
 			"attack_up", "volley_up", "aim_release", "release", "throw"]:
@@ -754,16 +774,6 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 				return false
 			actor.toggle_cover(facing.normalized())
 			return true
-		"step":
-			if typeof(value) != TYPE_VECTOR3:
-				return false
-			var side: Vector3 = value
-			if not side.is_finite() or absf(side.y) > 0.01:
-				return false
-			var flat := Vector3(side.x, 0, side.z)
-			if absf(flat.length() - 1.0) > 0.1:
-				return false
-			return actor.try_step(flat)
 		"consume":
 			if typeof(value) != TYPE_STRING or value not in ["bandage", "potion"]:
 				return false
@@ -914,7 +924,6 @@ func mouse_look(event: InputEventMouseMotion) -> void:
 func _command(event: InputEventKey) -> bool:
 	var actor := active_actor
 	var yaw := camera_rig.yaw if camera_rig != null else 0.0
-	var right := Vector3(cos(yaw), 0, -sin(yaw))
 	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
 	match event.keycode:
 		KEY_Z:
@@ -922,7 +931,17 @@ func _command(event: InputEventKey) -> bool:
 		KEY_V:
 			_act("consume", "potion")
 		KEY_SPACE:
-			_act("jump", event.shift_pressed)
+			var roll := event.shift_pressed or Input.is_physical_key_pressed(KEY_SHIFT)
+			var side := _strafe_axis() if roll else 0
+			if side != 0:
+				# Commit straight across the view, not along a held W/S diagonal
+				# or the previous tick's movement. The host takes off immediately.
+				var lateral := Vector2(cos(yaw), -sin(yaw)) * side
+				if actor.authoritative:
+					actor.move_direction = lateral
+				else:
+					_dive_direction = lateral
+			_act("jump", roll)
 		KEY_C:
 			_act("crouch", not actor.cover.crouch_requested)
 		KEY_F:
@@ -938,14 +957,10 @@ func _command(event: InputEventKey) -> bool:
 				camera_rig.swap()
 		KEY_T:
 			var sample := aim_sample()
-			if actor.authoritative:
+			if actor.authoritative or actor.skill_id != "throw":
 				_act("throw", sample.point, sample.origin)
 			else:
 				_act("throw", {"aim": sample.point, "shot_seq": _next_shot_seq()}, sample.origin)
-		KEY_Q:
-			_act("step", right * -1.0)
-		KEY_E:
-			_act("step", right)
 		_:
 			return false
 	return true

@@ -12,12 +12,14 @@ const NetLimits = preload("res://scripts/net_limits.gd")
 const Elements = preload("res://scripts/elements.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
 const Body = preload("res://scripts/warband/warband_body.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const WarbandState = preload("res://scripts/warband/warband_state.gd")
 const ArrowScript = preload("res://scripts/arrow.gd")
 const ThrownScript = preload("res://scripts/thrown_weapon.gd")
 const TrainingDummy = preload("res://scripts/warband/training_dummy.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const Sounds = preload("res://scripts/audio/sfx.gd")
+const SkillFeedback = preload("res://scripts/skills/skill_feedback.gd")
 const ArmoryWire = preload("res://scripts/warband/armory_session.gd")
 const EnemyAbilityVfx = preload("res://scripts/vfx/enemy_ability_vfx.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
@@ -85,7 +87,10 @@ const FIELD_READY_RETRY_MS := 1500
 const FIELD_READY_MAX_RETRIES := 5
 ## Wire protocol version verified on `announce`. Bump whenever an RPC signature
 ## or wire layout changes so mismatched clients receive a clear error message.
-const PROTOCOL_VERSION := 2
+const PROTOCOL_VERSION := 4
+## The guest renders host rolls locally. A matching body field count alone
+## says nothing about which bonuses it can describe or apply.
+static var _wire_schema := hash([Body.BODY_WIRE_KEYS, GearStats.STATS])
 ## Explicit ENet transfer channels to eliminate Head-of-Line blocking across
 ## unrelated traffic classes:
 ##   0 = lifecycle, ownership, chunks, inventory, revives, run state
@@ -529,20 +534,18 @@ func receive_reject(reason: String) -> void:
 
 ## Guest handshake: verify protocol/schema/password, then send campaign & ownership.
 @rpc("any_peer", "call_remote", "reliable", 0)
-func announce(guest_name: String, guest_id: String, protocol: int = PROTOCOL_VERSION,
-		schema_len: int = Body.BODY_WIRE_KEYS.size(), password: String = "") -> void:
+func announce(guest_name: String, guest_id: String, protocol: int = 0,
+		schema: int = 0, password: String = "") -> void:
 	if _role != "host":
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if sender <= 1 or _names.has(sender) or _closing_peers.has(sender):
 		return
-	if protocol != PROTOCOL_VERSION or schema_len != Body.BODY_WIRE_KEYS.size():
+	if protocol != PROTOCOL_VERSION or schema != _wire_schema:
 		_log_net("host_reject_version", {"peer": sender, "protocol": protocol,
-			"expected_protocol": PROTOCOL_VERSION, "schema": schema_len,
-			"expected_schema": Body.BODY_WIRE_KEYS.size()}, true)
-		_reject_and_close(sender,
-			"Version mismatch (host protocol v%d, yours v%d). Update Blood Champions to match."
-				% [PROTOCOL_VERSION, protocol])
+			"expected_protocol": PROTOCOL_VERSION, "schema": schema,
+			"expected_schema": _wire_schema}, true)
+		_reject_and_close(sender, "Version mismatch. Update both games to the same Blood Champions build.")
 		return
 	if not allow_joins:
 		_log_net("host_reject_closed", {"peer": sender}, true)
@@ -669,7 +672,7 @@ func _send_loot_to(peer_id: int) -> void:
 		var key: int = (pickup as Node).get_instance_id()
 		_sent_loot[key] = true
 		receive_loot.rpc_id(peer_id, item_id, (pickup as Node3D).global_position,
-			key, pickup.label_text(), pickup.pickup_kind)
+			key, pickup.label_text(), pickup.pickup_kind, pickup.rarity)
 
 ## The guest's half of `field_ready`.
 func report_fielded() -> void:
@@ -1123,7 +1126,7 @@ func collect_new_loot() -> Array:
 		if item_id.is_empty():
 			continue
 		_sent_loot[key] = true
-		out.append([item_id, (pickup as Node3D).global_position, key, pickup.label_text(), pickup.pickup_kind])
+		out.append([item_id, (pickup as Node3D).global_position, key, pickup.label_text(), pickup.pickup_kind, pickup.rarity])
 	return out
 
 ## New shaft flights as `[origin, direction, speed, key, optional bolt]` or a throw record.
@@ -1229,7 +1232,7 @@ func receive_mob_leaves(tick: int, names: Array, field: int) -> void:
 ## Host -> everyone: a piece of loot hit the ground. Reliable, because a drop
 ## that is missed is a piece the guest can never see or take.
 @rpc("authority", "call_remote", "reliable", 0)
-func receive_loot(item_id: String, at: Vector3, drop_id: int, label: String = "", kind: String = "gear") -> void:
+func receive_loot(item_id: String, at: Vector3, drop_id: int, label: String = "", kind: String = "gear", rarity: String = "common") -> void:
 	_note_host_rx()
 	if world == null or drop_id <= 0 or _delivered_loot.has(drop_id):
 		return
@@ -1244,7 +1247,8 @@ func receive_loot(item_id: String, at: Vector3, drop_id: int, label: String = ""
 			for oldest_id in _delivered_loot:
 				_delivered_loot.erase(oldest_id)
 				break
-	var pickup = world.spawn_pickup(item_id, at, true, label, kind)
+	# Replicate the grade for the preview, never the collectible payload.
+	var pickup = world.spawn_pickup(item_id, at, true, label, kind, {"rarity": rarity})
 	if is_instance_valid(pickup):
 		pickup.drop_id = drop_id
 		_delivered_loot[drop_id] = pickup
@@ -1472,6 +1476,9 @@ func _apply_combat_receipt(tick: int, entry: Array) -> void:
 			var at: Vector3 = entry[2]
 			var extra: Variant = entry[3]
 			match fx_name:
+				"skill":
+					if extra is Array and extra.size() == 5 and at.is_finite():
+						SkillFeedback.play(_fx_stage(), at, extra[0], extra[1], extra[2], extra[3], extra[4])
 				"swing":
 					if extra is Array and (extra as Array).size() >= 2:
 						var swing_slot := int(extra[1])
@@ -2433,7 +2440,7 @@ func _push_warband(force: bool = false) -> void:
 	_mirror_gold = gold_amount
 	_send_warband(text, gold_amount)
 
-## Compare only the equipment and starter choices that affect a player's rig.
+## Redress only for changed equipment, starter choices or the universal T skill.
 func _worn_signatures(target: WarbandState) -> Dictionary:
 	var out := {}
 	if controller == null:
@@ -2445,7 +2452,7 @@ func _worn_signatures(target: WarbandState) -> Dictionary:
 	return out
 
 func _dressing_signature(target: WarbandState, player_id: int) -> String:
-	return "%s|%s" % [str(target.roster.equipped_of(player_id)), str(target.roster.starter_picks_of(player_id))]
+	return "%s|%s|%s" % [str(target.roster.equipped_of(player_id)), str(target.roster.starter_picks_of(player_id)), target.skill_for(player_id)]
 
 func _redress(target: WarbandState, before: Dictionary, gear_tick: int = -1) -> void:
 	if controller == null:
@@ -2754,7 +2761,7 @@ func _push_corpse_list(lists: Array, owner) -> void:
 
 func _send_loot() -> void:
 	for entry in collect_new_loot():
-		receive_loot.rpc(str(entry[0]), entry[1], int(entry[2]), str(entry[3]), str(entry[4]))
+		receive_loot.rpc(str(entry[0]), entry[1], int(entry[2]), str(entry[3]), str(entry[4]), str(entry[5]))
 
 func _send_missiles() -> void:
 	for entry in collect_new_missiles():
@@ -3090,7 +3097,7 @@ func _on_connected() -> void:
 	_log_net("client_connected", {"peer": multiplayer.get_unique_id()})
 	var identity: String = get_node("/root/NetCache").guest_identity()
 	announce.rpc_id(1, _player_name, identity.sha256_text(),
-		PROTOCOL_VERSION, Body.BODY_WIRE_KEYS.size(), room_password)
+		PROTOCOL_VERSION, _wire_schema, room_password)
 
 func _on_peer_connected(peer_id: int) -> void:
 	_configure_peer_timeout(peer_id)

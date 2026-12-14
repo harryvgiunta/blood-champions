@@ -346,6 +346,8 @@ func _run_wan_scenarios(guest_peer: int) -> void:
 		check(float(s1.get("max_snap", 99.0)) < 1.0 and float(s1.get("moved_dist", 0.0)) > 1.0,
 			"Guest locomotion is responsive with zero rubber-band snaps under 180ms WAN (moved=%.2fm max_snap=%.2fm)" % [
 				float(s1.get("moved_dist", 0.0)), float(s1.get("max_snap", 99.0))])
+		check(bool(s1.get("strafed", false)) and bool(s1.get("dived", false)),
+			"The guest can strafe right and dive left before the host's reply")
 		check(bool(s1.get("footsteps_local", false)),
 			"Guest local footsteps/bloody-feet prediction ticks without waiting on host")
 
@@ -723,7 +725,8 @@ func _push_key(keycode: Key, pressed: bool, shift := false) -> void:
 	ev.physical_keycode = keycode
 	ev.pressed = pressed
 	ev.shift_pressed = shift
-	root.push_input(ev, true)
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
 
 
 func _count_live_arrows() -> int:
@@ -775,19 +778,30 @@ func _guest_s1_prediction(data: Dictionary) -> void:
 	camera.rotate_view(-camera.yaw, -camera.pitch)
 	await physics_frame
 
-	# 1. Locomotion under 180ms WAN + burst loss: predicted walk (proving real local footsteps)
-	# plus dodge-steps verifying zero visible rubber-banding on the glided character & camera.
+	# 1. Walk, strafe and reverse into a dive under burst loss. Release Q
+	# before the next frame to catch a lost or stale takeoff direction.
 	var start_pos: Vector3 = actor.rig.global_position
 	var prev_pos := start_pos
 	var max_snap := 0.0
 	var peak_moved := 0.0
 	var foot_active := false
-	var walk_down := InputEventKey.new()
-	walk_down.keycode = KEY_W
-	walk_down.physical_keycode = KEY_W
-	walk_down.pressed = true
-	Input.parse_input_event(walk_down)
-	for i in 28:
+	var strafe_start := Vector3.ZERO
+	var dive_start := Vector3.ZERO
+	var strafed := false
+	_push_key(KEY_W, true)
+	for i in 70:
+		if i == 28:
+			_push_key(KEY_W, false)
+			strafe_start = actor.global_position
+			_push_key(KEY_E, true)
+		elif i == 50:
+			strafed = actor.global_position.x - strafe_start.x > 0.9 and actor.rig.global_basis.z.z > 0.95
+			_push_key(KEY_E, false)
+			dive_start = actor.global_position
+			_push_key(KEY_Q, true)
+			_push_key(KEY_SPACE, true, true)
+			_push_key(KEY_SPACE, false, true)
+			_push_key(KEY_Q, false)
 		await physics_frame
 		var cur: Vector3 = actor.rig.global_position
 		if i > 1:
@@ -796,31 +810,7 @@ func _guest_s1_prediction(data: Dictionary) -> void:
 		if actor.get("_footsteps") != null and (actor._footsteps._gap[0] > 0.0 or actor._footsteps._gap[1] > 0.0):
 			foot_active = true
 		prev_pos = cur
-	var walk_up := InputEventKey.new()
-	walk_up.keycode = KEY_W
-	walk_up.physical_keycode = KEY_W
-	walk_up.pressed = false
-	Input.parse_input_event(walk_up)
-	controller.act("step", Vector3.RIGHT)
-	for i in 22:
-		await physics_frame
-		var cur: Vector3 = actor.rig.global_position
-		if i > 1:
-			max_snap = maxf(max_snap, prev_pos.distance_to(cur))
-		peak_moved = maxf(peak_moved, start_pos.distance_to(cur))
-		if actor.get("_footsteps") != null and (actor._footsteps._gap[0] > 0.0 or actor._footsteps._gap[1] > 0.0):
-			foot_active = true
-		prev_pos = cur
-	controller.act("step", Vector3.LEFT)
-	for i in 20:
-		await physics_frame
-		var cur: Vector3 = actor.rig.global_position
-		max_snap = maxf(max_snap, prev_pos.distance_to(cur))
-		if actor.get("_footsteps") != null and (actor._footsteps._gap[0] > 0.0 or actor._footsteps._gap[1] > 0.0):
-			foot_active = true
-		prev_pos = cur
-	var moved_dist := peak_moved
-	var footsteps_local: bool = foot_active
+	var dived: bool = actor.roll.active and actor.roll.direction.x < -0.99 and dive_start.x - actor.global_position.x > 2.0
 
 	# Wait for recovery before testing Frame-0 combat swings.
 	await _wait_until(func():
@@ -871,8 +861,9 @@ func _guest_s1_prediction(data: Dictionary) -> void:
 		"throw_predicted": throw_predicted,
 		"throw_dupes": max_live_throws,
 		"max_snap": max_snap,
-		"moved_dist": moved_dist,
-		"footsteps_local": footsteps_local,
+		"moved_dist": peak_moved,
+		"strafed": strafed, "dived": dived,
+		"footsteps_local": foot_active,
 	})
 
 

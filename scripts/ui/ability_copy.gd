@@ -20,9 +20,7 @@ func _init(row: Dictionary, rank: int, staff_cast: bool) -> void:
 	var odds := String.num(Rules.proc_chance(id, rank) * 100.0, 1) + "%"
 	cost = String.num(float(row.stamina_cost), 2)
 	var event := "main-hand swing"
-	if Rules.on_melee_hit(row):
-		event = "melee hit"
-	elif Rules.on_shield_block(row):
+	if Rules.on_shield_block(row):
 		event = "shield block"
 	elif Rules.type_of(row) == Rules.TYPE_BOW:
 		event = "primary shot"
@@ -85,9 +83,6 @@ static func _result(row: Dictionary, effect: Dictionary, power: float, damage: f
 			if row.id == "dash":
 				return "Dash %s m toward your aim instead of striking." % _num(11.0 * power)
 			return "Rush forward at double speed for %ss instead of striking." % _num(row.travel_seconds)
-		"weapon_imbue":
-			return "Lasts %d sec · %s in a %s m radius per burst" % [
-				int(effect.seconds), hit, _num(effect.splash_radius)]
 		"beam":
 			return "%s/s for %ss · %s m reach · Hits every %ss" % [
 				hit, _num(row.duration), _num(effect.range), _num(effect.tick_seconds)]

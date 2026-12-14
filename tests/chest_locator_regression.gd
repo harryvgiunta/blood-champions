@@ -1,5 +1,5 @@
 extends SceneTree
-## The field compass only. The ability-chest rehearsal owns real walking, the
+## Compass and personal markers. The ability-chest rehearsal owns real walking, the
 ## G prompt, opening/closing a draft and the rendered view through both shoulders.
 
 const Director = preload("res://scripts/roguelite/run_director.gd")
@@ -19,6 +19,11 @@ func _initialize() -> void:
 	call_deferred("exercise")
 
 
+func marked(chest: Node3D) -> bool:
+	var pin := chest.get_node_or_null("PersonalChestMarker") as Sprite3D
+	return pin != null and pin.is_visible_in_tree() and pin.texture != null
+
+
 func exercise() -> void:
 	var field := Node3D.new()
 	root.add_child(field)
@@ -31,14 +36,14 @@ func exercise() -> void:
 	d._floor_serial = 8
 	# Install the HUD after the first wave drop; the nearer wrong-colour
 	# personal box must not win. Later boxes arrive through the spawn signal.
-	d._spawn_prop("chest", Vector3(0, 0, 2), {"owner": 7})
+	var other := d._spawn_prop("chest", Vector3(0, 0, 2), {"owner": 7, "style": "mini"})
 	var first := d._spawn_prop("chest", Vector3(0, 0, 12), {"owner": 1})
 	var locator := Locator.new()
 	field.add_child(locator)
 	locator.setup(d)
 	d._spawn_prop("shop", Vector3.ZERO, {"stock": {1: []}})
 	d._spawn_prop("portal", Vector3.ZERO, {"biome": "wilderness"})
-	var second := d._spawn_prop("chest", Vector3(16, 0, 0), {"owner": 1})
+	var second := d._spawn_prop("chest", Vector3(16, 0, 0), {"owner": 1, "style": "elite"})
 	locator.locate(Vector3.ZERO, Basis.IDENTITY, 1)
 	check(locator.target_serial == first.get_meta("serial") and locator._count == 2,
 		"both of my chests have pips, never a paid stall, gate or another soul's reward")
@@ -50,9 +55,30 @@ func exercise() -> void:
 	check(locator.target_serial == second.get_meta("serial") and locator.metres == 1
 		and locator._pips[locator._nearest].is_equal_approx(Vector2.RIGHT),
 		"walking selects the new nearest; steep pitch preserves the right-hand bearing")
+	check(not marked(first) and not marked(second), "a solo player has no ownership clutter")
+	for peer: int in [1, 7]:
+		var player := Player.new()
+		field.add_child(player)
+		player.bind(null, d, peer, peer, "bow_long")
+		d.players[peer] = player
+	var shared := d._spawn_prop("chest", Vector3(4, 0, 0), {"owner": 0})
+	locator.locate(Vector3.ZERO, Basis.IDENTITY, 1)
+	check(marked(first) and marked(second) and not marked(other) and not marked(shared),
+		"when a guest joins, all of my boxes get markers, not just the nearest one or the shared Key")
+	var pin := first.get_node("PersonalChestMarker") as Sprite3D
+	var low := pin.position.y
+	var detail := first.get_node("FocusDetail") as Node3D
+	detail.show()
+	check(pin.position.y > low + 1.0, "the marker clears the owner plaque during inspection")
+	detail.hide()
+	locator.refresh(field, null, true)
+	check(not marked(first) and not marked(second), "a draft leaves the view clear of ownership icons")
+	locator.locate(Vector3.ZERO, Basis.IDENTITY, 7)
+	check(marked(other) and not marked(first) and not marked(second) and not marked(shared),
+		"the guest sees only the guest's own mini cache")
 	d._door = {"ticket": 14}
 	locator.refresh(field, null, false)
-	check(not locator.visible and locator.target_serial == 0, "a pending gate has no live route")
+	check(not locator.visible and locator.target_serial == 0 and not marked(other), "a pending gate has no live route or markers")
 	d._door.clear()
 	d._clear_stage_props()
 	locator.locate(Vector3.ZERO, Basis.IDENTITY, 1)
@@ -61,11 +87,6 @@ func exercise() -> void:
 	# Reliable replay: the shared kill card was only dealt to two players.
 	# A guest's receipt can spend its helping while the prop stays on the floor.
 	d._client = true
-	for peer: int in [1, 7]:
-		var player := Player.new()
-		field.add_child(player)
-		player.bind(null, d, peer, peer, "bow_long")
-		d.players[peer] = player
 	var payload := {"payout": "cards", "style": "mini", "offers": {1: ["broadhead"], 7: ["broadhead"]}}
 	var event := {"t": "prop", "kind": "chest", "serial": 81, "at": Vector3(4, 0, 0), "payload": payload}
 	d.apply_event(event)

@@ -11,6 +11,9 @@ const Quartermaster = preload("res://scripts/warband/armory_quartermaster.gd")
 const Dummy = preload("res://scripts/warband/training_dummy.gd")
 const Plasma = preload("res://scripts/warband/armory_plasma.gd")
 const StarterBay = preload("res://scripts/warband/armory_starter_bay.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
+const Lectern = preload("res://scripts/warband/armory_skill_lectern.gd")
+const Picker = preload("res://scripts/warband/armory_skill_picker.gd")
 const Rules = preload("res://scripts/ability_rules.gd")
 const Geo = preload("res://scripts/geo.gd")
 const Tex = preload("res://scripts/world/texture_library.gd")
@@ -28,6 +31,8 @@ const FLOOR_SLOP := 0.48
 const DRESS_DISTANCE := 22.0 # metres from the nearest face, not the centre
 const ITEM := "armory_item:"
 const STARTER := "armory_starter:"
+const SKILL := "armory_skill:"
+const SKILL_STATION := "armory_skills"
 # A small shared ward palette, rather than one shader material per exhibit.
 const WARD_TINTS := [Color("699ff0"), Color("c484eb"), Color("49d3be"), Color("f29b72")]
 const ZONE_MELEE := "EDGE & HAFT"
@@ -37,6 +42,10 @@ const ZONE_SHIELD := "SHIELDS"
 
 var town
 var starter_bay: StarterBay
+var skill_picker: Picker
+var _reader: WarbandBody
+var _resume_reader := false
+var _reading_spot := Lectern.BASE + FRONT.rotated(Vector3.UP, Lectern.YAW)
 var _ledger: RogueliteMeta
 var _field_bounds: Dictionary[String, AABB] = {}
 var _fields: Dictionary[String, MeshInstance3D] = {}
@@ -126,6 +135,8 @@ func _plan() -> void:
 ## A world-space foot point, not the centre of a collision box. Asking a route
 ## question can plan the numbered bays but must never instantiate their art.
 func service_point(service: String) -> Vector3:
+	if service == SKILL_STATION or _skill_order(service):
+		return to_global(_reading_spot)
 	if service.begins_with(STARTER):
 		var slot := _starter_slot(service)
 		if slot >= 0:
@@ -146,6 +157,8 @@ func service_at(point: Vector3, actor = null) -> String:
 	var feet := to_local(point)
 	if absf(feet.y) > FLOOR_SLOP or absf(feet.x) > HALF.x or absf(feet.z) > HALF.y:
 		return ""
+	if _near(feet, _reading_spot, 1.10):
+		return SKILL_STATION
 	# Only ask for a visitor's hands at the rites, never in the stock lookup
 	# (or on the far side of town). Default to this machine's seat, not its camera.
 	if absf(feet.z - (StarterBay.BAY_Z + FRONT.z)) <= FOOT_REACH:
@@ -187,6 +200,7 @@ func _build_fixtures() -> void:
 	starter_bay.name = "StarterRites"
 	add_child(starter_bay)
 	starter_bay.setup()
+	Lectern.build(self, solids)
 	for index in 2:
 		var dummy := Dummy.new()
 		dummy.name = "PracticeHide" if index == 0 else "PracticeStraw"
@@ -449,11 +463,65 @@ func choose_starter(actor, service: String) -> Dictionary:
 	return result
 
 
+static func _skill_order(service: String) -> bool:
+	return service.begins_with(SKILL) and Skills.lectern_ids.has(service.trim_prefix(SKILL))
+
+
+func choose_skill(actor, service: String) -> Dictionary:
+	if not _skill_order(service) or not can_use(actor, service) or not actor.authoritative:
+		return {"ok": false, "message": "Approach the Skill Lectern in your living body."}
+	return town.warband.choose_skill(town.controller.player_of(actor), service.trim_prefix(SKILL))
+
+
+func picking_skill() -> bool:
+	return is_instance_valid(skill_picker) and skill_picker.visible
+
+
+func close_picker() -> void:
+	if not picking_skill(): return
+	skill_picker.hide()
+	_reader = null
+	if _resume_reader:
+		_resume_reader = false
+		town.controller.input_enabled = true
+
+
+func _open_picker(actor: WarbandBody) -> bool:
+	if town.panels_open() or (town.host != null and town.host._panel_open()):
+		return false
+	if skill_picker == null:
+		skill_picker = Picker.new()
+		skill_picker.name = "SkillPicker"
+		add_child(skill_picker)
+		skill_picker.dismissed.connect(close_picker)
+		skill_picker.equipped.connect(_submit_skill)
+	_reader = actor
+	skill_picker.open(town.warband.skill_for(town.controller.player_of(actor)))
+	# Apply the existing scene gate now, not one frame after the opening G.
+	if town.host != null:
+		town.host._tick_frame(0.0)
+	else:
+		_resume_reader = town.controller.input_enabled
+		town.controller.input_enabled = false
+	return true
+
+
+func _submit_skill(id: String) -> void:
+	var actor := _reader
+	close_picker()
+	if not _controlled(actor) or not _local(actor) or service_at(actor.global_position, actor) != SKILL_STATION:
+		if town.hud != null:
+			town.hud.set_status("Return to the Skill Lectern to equip a skill.", 2.8)
+		return
+	use(actor, SKILL + id)
+
+
 ## Use re-reads the actual body's feet; never trust a point or item in a packet.
 ## The service footprint is strictly in the open front aisle. The eye trace on
 ## action additionally refuses a use across world geometry (including the door).
 func can_use(actor, service: String) -> bool:
-	if service.is_empty() or not _controlled(actor) or service_at(actor.global_position, actor) != service:
+	var station := SKILL_STATION if _skill_order(service) else service
+	if service.is_empty() or not _controlled(actor) or actor.floor_pending or service_at(actor.global_position, actor) != station:
 		return false
 	if town.host != null and town.host.roguelite != null and town.host.roguelite.is_running():
 		return false
@@ -461,7 +529,10 @@ func can_use(actor, service: String) -> bool:
 		_los = PhysicsRayQueryParameters3D.new()
 		_los.collision_mask = 1
 	_los.from = actor.global_position + Vector3.UP * 1.28
-	_los.to = service_point(service) + Vector3.UP * 1.22 - global_basis.z * FRONT.z
+	if station == SKILL_STATION:
+		_los.to = to_global(Lectern.BASE + Vector3.UP * 1.55)
+	else:
+		_los.to = service_point(service) + Vector3.UP * 1.22 - global_basis.z * FRONT.z
 	return get_world_3d().direct_space_state.intersect_ray(_los).is_empty()
 
 
@@ -473,6 +544,9 @@ func prompt_line(actor) -> String:
 		return ""
 	var service := service_at(actor.global_position, actor)
 	_focus_on(service)
+	if service == SKILL_STATION:
+		if not Skills.lectern_ids.has(actor.skill_id): return "G - Choose a new T skill for any weapon"
+		return "G - Choose a T skill for any weapon  ·  Equipped: %s" % Skills.title(actor.skill_id)
 	if service.begins_with(STARTER):
 		var words := service.split(":")
 		var item: Dictionary = State.ITEMS[words[1]]
@@ -514,13 +588,15 @@ func _focus_on(service: String) -> void:
 func use(actor, service: String, off_hand: bool = false) -> bool:
 	if not can_use(actor, service) or not _local(actor):
 		return false
+	if service == SKILL_STATION:
+		return _open_picker(actor)
 	# A swap between reading a prompt and pressing G must not silently take
 	# a different weapon's lesson from under the same pair of feet.
 	if service.begins_with(STARTER) and _focused.begins_with(STARTER) and _focused != service \
 			and _near(to_local(actor.global_position), _focused_rite_foot, FOOT_REACH):
 		return false
 	_next_read = 0
-	var slot := "main" if service.begins_with(STARTER) else Registry.armory_slot(service.trim_prefix(ITEM))
+	var slot := Registry.armory_slot(service.trim_prefix(ITEM)) if service.begins_with(ITEM) else "main"
 	if off_hand and service.begins_with(ITEM):
 		slot = "off"
 	if town.host != null and town.host.flow != null:
@@ -529,8 +605,8 @@ func use(actor, service: String, off_hand: bool = false) -> bool:
 			return session.armory_use(actor, service, slot)
 	if not actor.authoritative:
 		return false
-	if service.begins_with(STARTER):
-		var result := choose_starter(actor, service)
+	if service.begins_with(STARTER) or service.begins_with(SKILL):
+		var result := choose_skill(actor, service) if service.begins_with(SKILL) else choose_starter(actor, service)
 		if town.hud != null:
 			town.hud.set_status(str(result.message), 2.8)
 		return bool(result.ok)
@@ -543,6 +619,13 @@ func use(actor, service: String, off_hand: bool = false) -> bool:
 
 
 func _process(_delta: float) -> void:
+	if picking_skill() and (not is_visible_in_tree() or not _controlled(_reader) or _reader.floor_pending or not _local(_reader) \
+			or service_at(_reader.global_position, _reader) != SKILL_STATION \
+			or (town.host != null and town.host.roguelite != null and town.host.roguelite.is_running())):
+		close_picker()
+	elif picking_skill():
+		# The reader may reopen before the guest's last receipt arrives.
+		skill_picker.sync_binding(_reader.skill_id)
 	if _stock == null or not is_visible_in_tree():
 		return
 	var camera := get_viewport().get_camera_3d()

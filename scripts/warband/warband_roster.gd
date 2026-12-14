@@ -6,6 +6,7 @@ const Contracts = preload("res://scripts/warband/warband_contracts.gd")
 const EquipmentRules = preload("res://scripts/equipment_rules.gd")
 const State = preload("res://scripts/player_state.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
 
 const KEY_STARTER_PICKS := "starter_picks"
 const DEFAULT_HOST_NAME := "Aldous"
@@ -268,6 +269,16 @@ func from_dict(data: Dictionary, allow_identities: bool = true) -> void:
 				_guest_identities[id] = entry.identity_hash
 	_next_id = maxi(_next_id, int(data.get("next_id", 1)))
 
+## Only the Ember Staff ever granted this lesson. An explicit new choice
+## (including a deliberate return to Throw) always outranks the old lesson.
+static func _saved_skill(source: Dictionary) -> String:
+	if not source.has("skill_id"):
+		var picks: Variant = source.get(KEY_STARTER_PICKS)
+		if picks is Dictionary and picks.get("staff_fire") == "ember_edge":
+			return "ember_edge"
+	var id: Variant = source.get("skill_id")
+	return id if id is String and Skills.valid(id) else "throw"
+
 func _restore(id: int, source: Dictionary) -> void:
 	var max_hp := maxf(1.0, float(source.get("max_health", Contracts.BASE_MAX_HEALTH)))
 	var state := clampi(int(source.get("state", Contracts.HealthState.ALIVE)), Contracts.HealthState.ALIVE, Contracts.HealthState.DEAD)
@@ -278,6 +289,7 @@ func _restore(id: int, source: Dictionary) -> void:
 		"downed_seconds":maxf(0.0, float(source.get("downed_seconds", 0.0))) if state == Contracts.HealthState.DOWNED else 0.0,
 		"equipped":_equipment(source.get("equipped")),
 		"gear_area":"town", "practice_weapon":"", "practice_offhand":"",
-		"starter_picks":sanitise_starter_picks(source.get("starter_picks")),
+		"starter_picks":sanitise_starter_picks(source.get(KEY_STARTER_PICKS)),
+		"skill_id":_saved_skill(source),
 	}
 	_next_id = maxi(_next_id, id + 1)

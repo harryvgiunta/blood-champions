@@ -304,8 +304,15 @@ func _check_sparse_shelf() -> void:
 func _check_stamina_cards() -> void:
 	for peer in [1, GUEST]:
 		var run = host.players[peer]
-		for id in ["stamina_on_kill", "efficient_attacks", "efficient_abilities"]:
+		# The largest hand is five. Cap one of the two kill refunds during
+		# each deal, leaving exactly five eligible cards in the six-card pool.
+		check(run.take_mod("big_chests").ok and run.take_mod("big_chests").ok, "expand Stamina drafts by two")
+		for id in ["stamina_on_kill", "efficient_attacks", "efficient_abilities", "efficient_skill", "deep_reserves", "victors_breath"]:
+			var held: Dictionary = run.engine.stacks.duplicate()
+			var hidden := "stamina_on_kill" if id == "victors_breath" else "victors_breath"
+			run.engine.add_mod(hidden, Mods.max_stacks(hidden))
 			var chest := _stand(Mods.CHEST_STAMINA, Mods.RARITY_COMMON, peer)
+			run.engine.replace_stacks(held)
 			var serial := int(chest.get_meta("serial"))
 			var offers := host._offers_for(serial, peer)
 			if not check(offers.has(id), "actual Stamina chest offers %s to peer %d" % [id, peer]): continue
@@ -317,8 +324,11 @@ func _check_stamina_cards() -> void:
 			if peer == GUEST:
 				guest.apply_event(host._inventory_event(run))
 				guest.apply_event(host._inventory_event(run))
-				check(guest.players[GUEST].engine.stacks_of(id) == before + 1,
-					"repeated inventory replication preserves the exact stamina rank: " + id)
+				check(guest.players[GUEST].engine.stacks_of(id) == before + 1
+					and is_equal_approx(guest.players[GUEST].body.max_stamina, run.body.max_stamina),
+					"repeated inventory replication preserves the exact stamina rank and capacity: " + id)
+		run.drop_upgrade("mod", "big_chests")
+		run.drop_upgrade("mod", "big_chests")
 	game.roguelite_hud.close_all()
 
 
@@ -404,14 +414,14 @@ func _check_trading() -> void:
 	if not check(not starter.is_empty() and other.ability_level(starter) == 1, "guest starts with the staff's free rank"): return
 	for id in ["vitality", "rapid_fire", "speed_demon", "power_punch", "lucky_charm", "thick_blood"]:
 		check(buyer.take_mod(id).ok, "holder can use a bargain copy of " + id)
-	game.warband.award_gold(5000)
+	game.warband.award_gold(20000)
 	var hud = game.roguelite_hud
 	var rank := 1
-	for stop in [6, 9, 16, 19]:
+	for stop in [3, 6, 9, 13, 16, 19]:
 		host.admin_goto_level(stop)
 		if not check(host.shop_wares.size() == 1, "one personal stock per stop %d" % stop): return
 		var counters := host._props.filter(func(prop): return Props.prop_kind(prop) == Props.GEAR_STALL)
-		if not check(counters.size() == int(stop in [6, 16]), "a separate gear stall only at markets: %d" % stop): return
+		if not check(counters.size() == int(stop in [3, 6, 13, 16]), "a separate gear stall only at markets: %d" % stop): return
 		var serial: int = host.shop_wares.keys()[0]
 		var stall := host.prop_for_serial(serial)
 		await physics_frame
@@ -426,7 +436,7 @@ func _check_trading() -> void:
 			"each stop starts a fresh meter outside the encounter")
 		buyer.body.global_position = stall.global_position + Vector3.BACK
 		other.body.global_position = stall.global_position + Vector3.BACK + Vector3.RIGHT
-		var capacity := 2 if stop in [6, 16] else 3
+		var capacity := 2 if stop in [3, 6, 13, 16] else 3
 		check(host.training_left(GUEST) == capacity, "a new floor refreshes the lesson budget")
 		check(host.reroll_quote(serial, 1, false).price == Director.REROLL_BASE
 			and host.reroll_quote(serial, 1, true).price == Director.REROLL_BASE,
@@ -473,7 +483,7 @@ func _check_trading() -> void:
 					and guest.players[GUEST].ability_level(starter) == rank, "absolute lesson receipts reach the guest")
 		if rank < Rules.MAX_PROC_LEVEL:
 			check(not host.train(serial, GUEST, _lesson(GUEST, starter)).ok, "no extra lesson on a spent floor")
-	check(rank == 10 and other.ability_level(starter) == 10, "four regular stops can master a starter without random ranks")
+	check(rank == 10 and other.ability_level(starter) == 10, "regular stops can master a starter without random ranks")
 
 
 func _check_gear_stall(counter: Node3D, market: int, buyer, hud) -> void:
@@ -525,6 +535,8 @@ func _check_armor_stock(gear: Array) -> void:
 			"the gear shop sells basic armor for real gold")
 		slots[piece.slot] = true
 		check(piece.stats.size() in [2, 3] and not piece.has("mods"), "even basic shop armor has stats, not ranks")
+		check(piece.rarity == ware.rarity and ware.list_price == Mods.stall_price(piece.rarity, host.level)
+			and ware.price > Mods.sell_price(piece.rarity, host.level), "gear keeps its shelf grade and cannot be flipped for profit")
 		check(ware.rarity == (Mods.RARITY_UNCOMMON if piece.stats.size() == 3 else Mods.RARITY_COMMON),
 			"each gear roll offers only common two-stat and uncommon three-stat pieces")
 		if piece.stats.size() == 3: premium += 1
@@ -669,7 +681,8 @@ func _shop_investments(serial: int, buyer, hud) -> void:
 		unique[ware.id] = true
 		if ware.get("bargain", false):
 			bargains += 1
-			check(ware.price == roundi(ware.list_price * 0.30) and ware.price > 0, "both discounts apply once")
+			check(ware.price == roundi(ware.list_price * 0.30) and ware.price > Mods.sell_price(ware.rarity, host.level),
+				"even a fully discounted delivery costs more than its resale value")
 	check(bargains == 10 and host.shop_wares_for(serial, GUEST) == peer_stock, "ten delivery slots stay personal")
 	await _shop_picture("training")
 	train.pressed.emit()

@@ -3,6 +3,7 @@ extends PanelContainer
 ## Shared readout for passive ability ranks and carried modifiers.
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const SkillRules = preload("res://scripts/skills/skill_rules.gd")
 const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
@@ -27,7 +28,7 @@ const PERCENT_LABEL := {
 	"attack_mult": "Attack speed bonus",
 	"melee_damage_mult": "Melee damage bonus",
 	"melee_attack_mult": "Melee speed bonus",
-	"skill_power": "Skill damage bonus",
+	"skill_power": "Ability damage bonus",
 	"shot_size": "Arrow size bonus",
 	"projectile_speed_mult": "Arrow speed bonus",
 	"drop_mult": "Arrow drop adjustment",
@@ -47,15 +48,16 @@ const PERCENT_LABEL := {
 	"spike_chance": "Chance of a thorn eruption",
 	"double_chance": "Chance of a bonus attack",
 	"wave_chance": "Chance to empower swings on melee hit",
-	"throw_damage_mult": "Throw damage bonus",
-	"double_throw_chance": "Chance of a double throw",
-	"melee_throw_chance": "Throw chance on melee hit",
+	"throw_damage_mult": "Equipped skill damage bonus",
+	"double_throw_chance": "Chance to use skill twice",
+	"melee_throw_chance": "Skill chance on melee hit",
 	"guard_cost_mult": "Guard stamina cost change",
+	"max_stamina_mult": "Max stamina bonus",
 	"attack_stamina_reduction": "Attack stamina cost reduction",
 	"ability_stamina_reduction": "Ability stamina cost reduction",
 	"throw_burst_chance": "Chance of splinters",
 	"throw_fan_scale": "Weapon damage per blade",
-	"triple_throw_chance": "Chance of a triple throw",
+	"triple_throw_chance": "Chance to use skill three times",
 	"double_burst_chance": "Chance of a second blast",
 	"throw_void": "Weapon damage per pulse",
 	"throw_regen_mult": "Throw recharge bonus",
@@ -80,8 +82,6 @@ const PERCENT_LABEL := {
 	"damage_far_mult": "Long-range damage bonus",
 	"damage_per_mark": "Damage bonus per distinct status",
 	"dodge_chance": "Chance to dodge",
-	"step_recovery": "Step recovery reduction",
-	"step_speed": "Step speed bonus",
 	"damage_per_hp": "Damage per 10 health (before diminishing returns)",
 	"damage_per_gold": "Damage per 100 gold (before diminishing returns)",
 	"damage_per_kill": "Damage per 20 kills (before diminishing returns)",
@@ -137,13 +137,14 @@ const QUANTITY_FORMAT := {
 	"heal_on_kill": "Health per kill: %s",
 	"flat_heal_on_kill": "Health per kill: %s",
 	"stamina_on_kill": "Stamina per kill: %s",
+	"skill_stamina_flat": "Skill stamina cost reduction: %s",
 	"melee_reach": "Extra melee reach: %s m",
 	"melee_delay": "Wound duration: %s s",
 	"roll_charges": "Extra roll charges: %s",
 	"roll_regen": "Roll recharge: %s s",
-	"throw_cold": "Cold stacks per throw hit: %s",
-	"throw_fire": "Burn stacks per throw hit: %s",
-	"throw_nature": "Poison stacks per throw hit: %s",
+	"throw_cold": "Cold stacks per skill hit: %s",
+	"throw_fire": "Burn stacks per skill hit: %s",
+	"throw_nature": "Poison stacks per skill hit: %s",
 	"throw_delay": "Throw delay: %s s",
 	"blast_radius": "Extra blast radius: %s m",
 	"throw_stagger": "Stagger duration: %s s",
@@ -170,7 +171,6 @@ const QUANTITY_FORMAT := {
 	"luck": "Added luck: %s",
 	"close_range": "Within %s m",
 	"far_range": "Beyond %s m",
-	"step_distance": "Extra step distance: %s m",
 	"aura_damage": "Damage per second: %s",
 	"aura_radius": "Aura radius: %s m",
 	"shock_radius": "Retaliation radius: %s m",
@@ -223,7 +223,7 @@ static func ability_entry(id: String, rank: int, starter: bool, staff: bool) -> 
 		"element": copy.element, "tint": copy.tint, "brief": copy.trigger, "stats": stats,
 		"detail": copy.action, "status": copy.status}
 
-static func mod_entry(id: String, rank: int, engine, family: String) -> Dictionary:
+static func mod_entry(id: String, rank: int, engine, family: String, skill_id: String = "throw") -> Dictionary:
 	var rarity := Mods.rarity_of(id)
 	var row := Mods.get_mod(id)
 	var group := Mods.inventory_group_of(id)
@@ -237,10 +237,12 @@ static func mod_entry(id: String, rank: int, engine, family: String) -> Dictiona
 		if tagged and not engine.row_matches(family, row):
 			family = str(row.tags[0]) # A shield quotes the shield, not the sword beside it.
 		for key in row.get("stats", {}):
-			var line := _stat_line(engine, family, str(key), tagged)
+			var line := _stat_line(engine, family, str(key), tagged, skill_id)
 			if not line.is_empty(): lines.append(line)
 	var brief := str(lines[0]) if not lines.is_empty() else rarity.capitalize()
 	var stats := "Current totals: " + "  ·  ".join(lines) if not lines.is_empty() else ""
+	if id == "level_up_skill":
+		stats += "\n" + SkillRules.growth(skill_id)
 	if not active:
 		brief = "Inactive"
 		stats = "Inactive with current equipment"
@@ -249,7 +251,7 @@ static func mod_entry(id: String, rank: int, engine, family: String) -> Dictiona
 		"name": Mods.name_of(id), "detail": detail, "icon": InventoryArt.mod_icon(id), "stats": stats}
 
 
-static func _stat_line(engine, family: String, key: String, tagged: bool) -> String:
+static func _stat_line(engine, family: String, key: String, tagged: bool, skill_id: String) -> String:
 	match key:
 		"wave_step": return "" # Already reflected in wave_damage.
 		"proc_coeff_mult": return "" # Projectile metadata, not a bonus to damage or odds.
@@ -261,7 +263,10 @@ static func _stat_line(engine, family: String, key: String, tagged: bool) -> Str
 	var value: float = engine.stat_for(family, key) if tagged else engine.stat(key)
 	# The wave scales a fixed base, not the swing that released it.
 	if key == "wave_damage": return "Base damage per crescent: %s" % String.num(value * 60.0, 2)
-	if key == "throw_cooldown_reduction": return "Throw cooldown: %s s" % String.num(Combat.throw_interval(value), 2)
+	if key == "throw_cooldown_reduction":
+		return "Skill cooldown: %s s" % String.num(Combat.throw_interval(value, skill_id), 2)
+	if key == "skill_level":
+		return "%s · Level %d/%d" % [SkillRules.title(skill_id), 1 + int(value), SkillRules.MAX_LEVEL]
 	if PERCENT_LABEL.has(key):
 		return "%s: %s%%" % [PERCENT_LABEL[key], String.num(value * 100.0, 2)]
 	if key == "crit_mult_flat": value = engine.crit_multiplier()
@@ -290,7 +295,7 @@ static func carried(body) -> Array[Dictionary]:
 			entries.append(entry)
 	var family := AbilityRules.primary_family(rig)
 	for row in run.engine.mod_list():
-		entries.append(mod_entry(row.id, row.stacks, run.engine, family))
+		entries.append(mod_entry(row.id, row.stacks, run.engine, family, body.skill_id))
 	return entries
 
 static func tip(entry: Dictionary) -> String:

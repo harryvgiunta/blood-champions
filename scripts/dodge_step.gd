@@ -1,12 +1,7 @@
 extends Node
-## Fast grounded side-step shared by the frontier and arena controllers.
-## Short travel, short recovery, and no invulnerability: unlike the roll this
-## is a positioning move that can be chained after a brief cooldown.
+## Grounded lateral evasion for clones and Cinder devils, not player input.
 
 const DURATION := 0.30
-## The default Q/E travel: a step, not a dive. It was 2.95 m - a body length and
-## a half of sideways launch - and the player asked for it halved: 1.5 m keeps the
-## move as positioning, where the roll is the way out of trouble.
 const TRAVEL := 1.5
 const COOLDOWN := 0.55
 const STAMINA_COST := 7.0
@@ -15,13 +10,9 @@ var active := false
 var direction := Vector3.RIGHT
 var progress := 0.0
 var cooldown_left := 0.0
-## Per-instance tuning. The player keeps the defaults above; the half-size
-## cinder devils configure a shorter, quicker step.
+## Cinder devils configure a shorter, quicker step than clones.
 var travel := TRAVEL
 var duration := DURATION
-## A run's `step_recovery` cuts this: 1.0 is the printed cooldown, 0.85 is one
-## Speed card's 15% off it. Floored by the body that hands it over.
-var recovery := 1.0
 
 func can_step(grounded: bool, rolling: bool) -> bool:
 	return grounded and not rolling and not active and cooldown_left <= 0.0
@@ -35,7 +26,7 @@ func try_step(planar: Vector3, grounded: bool, rolling: bool) -> bool:
 	direction = flat.normalized()
 	active = true
 	progress = 0.0
-	cooldown_left = (COOLDOWN + duration) * recovery
+	cooldown_left = COOLDOWN + duration
 	return true
 
 func advance(delta: float, grounded: bool) -> void:

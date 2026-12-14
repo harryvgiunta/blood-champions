@@ -73,8 +73,6 @@ static func proc_chance(id: String, level: int) -> float:
 	var definition := by_id(id)
 	if level <= 0 or definition.is_empty() or CONSUMABLE_IDS.has(id):
 		return 0.0
-	if on_melee_hit(definition):
-		return float(definition.proc_chance)
 	var step := 0.003 if TYPE_STAFF in definition.families and is_starter(id) else 0.008
 	return 0.15 + step * _rank_steps(level)
 
@@ -86,7 +84,6 @@ static func proc_power(id: String, level: int) -> float:
 	var step := 0.10
 	var effect: Dictionary = definition.get("effect", Traits.EMPTY_EFFECT)
 	if TYPE_STAFF in definition.families and is_starter(id):
-		# Includes Ember Edge: fixed ignition odds and lifetime, fire scales once.
 		step = 0.15
 	elif id == "dash":
 		step = 0.03 # Distance, not a faster attack clock.
@@ -107,9 +104,6 @@ static func type_of(definition: Dictionary) -> String:
 static func on_shield_block(definition: Dictionary) -> bool:
 	return TYPE_SHIELD in definition.get("families", [])
 
-
-static func on_melee_hit(definition: Dictionary) -> bool:
-	return definition.get("trigger", "") == "melee_hit"
 
 static func type_label(family: String) -> String:
 	match family:
@@ -209,16 +203,6 @@ static func catalog_ids() -> Array[String]:
 		if id.is_empty() or CONSUMABLE_IDS.has(id):
 			continue
 		out.append(id)
-	return out
-
-
-## Only these combat abilities own an authored performance and action signature.
-static func performed_ids() -> Array[String]:
-	var out: Array[String] = []
-	for definition in ABILITIES:
-		var id := str(definition.id)
-		if not CONSUMABLE_IDS.has(id) and not on_melee_hit(definition):
-			out.append(id)
 	return out
 
 
@@ -1320,18 +1304,7 @@ const ABILITIES := [
 			"arc_degrees": 138.0, "stagger": 0.72},
 		"cues": [{"at": 0.26, "cue": "arc"}],
 	},
-	{
-		"weapon_classes": Kit.MELEE, "families": [TYPE_STAFF],
-		"id": "ember_edge", "name": "EMBER EDGE", "item": "staff_fire",
-		"starter_profiles": [0],
-		"stamina_cost": 18.0,
-		"trigger": "melee_hit", "proc_chance": 0.5,
-		"icon": "res://assets/ui/abilities/ember_edge.png",
-		"element": "fire",
-		"description": "Ignite or refresh your staff. While lit, melee hits cause fire blasts. Right-click casts Fireball.",
-		"effect": {"kind": "weapon_imbue", "seconds": 7.0, "damage": 18.0, "splash_radius": 0.7},
-	},
-	# Learned techniques. Keep these after every previous wire index.
+	# Learned techniques.
 	# Each spell has its own projectile and art; signature selects the audio.
 	{
 		"weapon_classes": Kit.STAFF, "families": [TYPE_STAFF],
@@ -1537,7 +1510,7 @@ static func is_spell(definition: Dictionary) -> bool:
 ## skeleton, and a committed dash would slide a folded-over body along the
 ## floor; only the casts keep the crouch layer.
 static func needs_standing(definition: Dictionary) -> bool:
-	return not on_melee_hit(definition) and (is_melee(definition) or float(definition.get("speed_scale", 0.0)) > 0.0)
+	return is_melee(definition) or float(definition.get("speed_scale", 0.0)) > 0.0
 
 
 ## A committed step travels down the crosshair instead of the body's heading.
@@ -1606,12 +1579,9 @@ static func primary_starter(rig) -> String:
 	return _rig_choice(rig, family)
 
 
-## RMB always has a base cast, even when the selected staff starter is on-hit.
+## RMB performs the selected spell, independently of the manual skill.
 static func staff_cast(rig) -> String:
-	if primary_family(rig) != TYPE_STAFF:
-		return ""
-	var starter := primary_starter(rig)
-	return starter if is_spell(by_id(starter)) else str(STARTER_BY_FAMILY[TYPE_STAFF])
+	return _rig_choice(rig, TYPE_STAFF) if primary_family(rig) == TYPE_STAFF else ""
 
 
 static func _rig_choice(rig, family: String) -> String:

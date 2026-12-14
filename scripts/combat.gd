@@ -3,10 +3,12 @@ extends Node
 
 signal shot(origin: Vector3, direction: Vector3, speed: float, charge: float)
 signal thrown(origin: Vector3, direction: Vector3, speed: float, charge: float, weapon: String, weapon_index: int)
+signal skill_requested(point: Vector3)
 signal clash(position: Vector3)
 signal defense_resolved(defender_slot: int, position: Vector3, parried: bool)
 
 const Archer = preload("res://scripts/archer.gd")
+const SkillRules = preload("res://scripts/skills/skill_rules.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const Elements = preload("res://scripts/elements.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
@@ -124,10 +126,10 @@ var weapon_attack: Callable
 var staff_melee := false
 var _basic_bow_draw := false
 
-func _melee_stamina(hand: String = "right") -> float:
-	if hand == "right" and (rig.staff_active or rig.swings_two_handed()):
+static func _melee_stamina(kit, hand: String = "right") -> float:
+	if hand == "right" and (kit.staff_active or kit.swings_two_handed()):
 		return TWO_HAND_STAMINA
-	var kind: String = rig.off_weapon_kind if hand == "left" else rig.main_hand_kind
+	var kind: String = kit.off_weapon_kind if hand == "left" else kit.main_hand_kind
 	return DAGGER_STAMINA if kind == "dagger" else ONE_HAND_STAMINA
 
 func _pay_attack(base_cost: float) -> bool:
@@ -421,11 +423,40 @@ func begin_draw(arrows: int = 1, basic_only: bool = false) -> bool:
 		update_aim()
 	return true
 
-static func throw_interval(reduction: float) -> float:
-	return maxf(MIN_THROW_COOLDOWN, THROW_COOLDOWN * (1.0 - reduction))
+static func throw_interval(reduction: float, skill_id: String = "throw") -> float:
+	var base := THROW_COOLDOWN if skill_id == "throw" else SkillRules.cooldown(skill_id)
+	return maxf(MIN_THROW_COOLDOWN, base * (1.0 - reduction))
 
-func _throw_stamina() -> float:
-	return BOW_STAMINA if rig.weapon == "bow" else _melee_stamina()
+func _has_skill() -> bool:
+	return is_instance_valid(actor) and "skill_id" in actor and actor.skill_id != "throw"
+
+func skill_interval() -> float:
+	var run = actor.get("roguelite") if is_instance_valid(actor) else null
+	var reduction: float = run.engine.stat("throw_cooldown_reduction") if is_instance_valid(run) else 0.0
+	return throw_interval(reduction, actor.skill_id if _has_skill() else "throw")
+
+## A separate T skill does not steal the weapon's action. In particular the
+## player may keep a spell or bow button held. Cover still needs exposure.
+func _instant_skill(predicted: bool) -> bool:
+	if not actor.alive or actor.downed or actor.floor_pending or rig.weapon == "none" \
+			or stagger_time > 0.0 or rig.is_consuming() or not _throw_available():
+		return false
+	if predicted:
+		if damage_enabled or not actor.predicting: return false
+	elif not actor.authoritative or not damage_enabled:
+		return false
+	if not Stamina.spend_price(actor, skill_stamina(actor)): return false
+	_start_throw_cooldown()
+	if not predicted: skill_requested.emit(aim_point)
+	return true
+
+## T shares the basic attack discount. Its own saving is a flat amount off
+## that price, once per activation regardless of the number of echoes.
+static func skill_stamina(body) -> float:
+	var base := BOW_STAMINA if body.rig.weapon == "bow" else _melee_stamina(body.rig)
+	var run = body.roguelite
+	if not is_instance_valid(run): return base
+	return maxf(0.0, Stamina.cost(body, base) - run.engine.stat("skill_stamina_flat"))
 
 func _throw_available() -> bool:
 	if throw_cooldown > 0.000001: return false
@@ -439,9 +470,11 @@ func can_throw() -> bool:
 ## The press commits the throw. Only physical exposure and aim confirmation
 ## can defer payment and release; there is no second input or draw timer.
 func begin_throw() -> bool:
+	if _has_skill() and not _cover_attached():
+		return _instant_skill(false)
 	if not _human_ready() or not can_throw() or (_cover_attached() and not grounded):
 		return false
-	if weapon_attack.is_valid() and not Stamina.can_pay(actor, _throw_stamina()):
+	if weapon_attack.is_valid() and actor.stamina < skill_stamina(actor):
 		return false
 	if not _accept_cover_draw():
 		return false
@@ -462,7 +495,11 @@ func _release_thrown() -> void:
 	if rig.weapon == "none" or not _human_ready() or stagger_time > 0.0 or not _throw_available():
 		rig.cancel_draw()
 		return
-	if not _pay_attack(_throw_stamina()):
+	if _has_skill():
+		rig.cancel_draw()
+		_instant_skill(false)
+		return
+	if weapon_attack.is_valid() and not Stamina.spend_price(actor, skill_stamina(actor)):
 		rig.cancel_draw()
 		return
 	rig.release_throw()
@@ -471,15 +508,18 @@ func _release_thrown() -> void:
 ## the player's aim, or resetting the hand's independent recovery clock.
 func can_trigger_throw() -> bool:
 	return rig.weapon != "none" and stagger_time <= 0.0 and _throw_available() \
-		and Stamina.can_pay(actor, _throw_stamina())
+		and actor.stamina >= skill_stamina(actor)
 
 func trigger_throw(at: Vector3) -> void:
 	var origin: Vector3 = rig.get_throw_origin()
 	var direction := origin.direction_to(at)
-	if direction.is_zero_approx() or not _throw_available() or not Stamina.spend(actor, _throw_stamina()):
+	if direction.is_zero_approx() or not _throw_available() or not Stamina.spend_price(actor, skill_stamina(actor)):
 		return
 	_start_throw_cooldown()
-	thrown.emit(origin, direction, rig.throw_speed(), 1.0, rig.throw_weapon_name(), rig.throw_weapon_index())
+	if _has_skill():
+		skill_requested.emit(at)
+	else:
+		thrown.emit(origin, direction, rig.throw_speed(), 1.0, rig.throw_weapon_name(), rig.throw_weapon_index())
 
 ## A guard is a stance of the arm, not of the feet: it goes up standing, walking,
 ## running, sliding or in the air, and a leap carries the one already raised. What
@@ -892,7 +932,7 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 	var other_active: bool = rig.is_melee()
 	if other_active and rig.weapon != "dual":
 		return false
-	if not _pay_attack(_melee_stamina(key)):
+	if not _pay_attack(_melee_stamina(rig, key)):
 		return false
 	if other_active:
 		# Overlapping dual swing: the other hand keeps its clock and contacts.
@@ -2274,7 +2314,7 @@ func predict_melee(hand: String = "right", variant: String = "overhead") -> bool
 	var other_active: bool = rig.is_melee()
 	if other_active and rig.weapon != "dual":
 		return false
-	var cost := _melee_stamina(key)
+	var cost := _melee_stamina(rig, key)
 	if not Stamina.can_pay(actor, cost):
 		return false
 	Stamina.spend(actor, cost)
@@ -2331,12 +2371,15 @@ func predict_release_draw() -> bool:
 
 ## Predict the aimed projectile on the same press that goes to the host.
 func predict_throw() -> bool:
-	if not _predict_ready() or not can_throw() or not Stamina.can_pay(actor, _throw_stamina()):
+	if _has_skill(): return _instant_skill(true)
+	if not _predict_ready() or not can_throw(): return false
+	var price := skill_stamina(actor)
+	if actor.stamina < price:
 		return false
 	stop_block()
 	if not rig.begin_throw():
 		return false
-	Stamina.spend(actor, _throw_stamina())
+	Stamina.spend_price(actor, price)
 	update_aim()
 	rig.release_throw()
 	return true
@@ -2348,8 +2391,7 @@ func _on_rig_shot(origin: Vector3, direction: Vector3, speed: float, charge: flo
 	shot.emit(origin, direction, speed, clampf(charge, 0.0, 1.0))
 
 func _start_throw_cooldown() -> void:
-	var run = actor.get("roguelite") if is_instance_valid(actor) else null
-	throw_cooldown = throw_interval(run.engine.stat("throw_cooldown_reduction")) if is_instance_valid(run) else THROW_COOLDOWN
+	throw_cooldown = skill_interval()
 
 func _on_rig_throw(origin: Vector3, direction: Vector3, speed: float, charge: float,
 		weapon_name: String, weapon_index: int) -> void:

@@ -10,6 +10,7 @@ const DUMMY_NAME := "CoopDummy"
 const State = preload("res://scripts/player_state.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const GUEST_CHESTS := {"skill_chest": Mods.CHEST_ABILITY, "mod_chest": Mods.CHEST_DAMAGE, "gear_chest": Mods.CHEST_GEAR}
 const Skills = preload("res://scripts/ability_rules.gd")
 const REPORT_NAME := "CoopReport"
 const TRAIL_POINT := Vector3(6.0, 0.0, -90.0)
@@ -769,14 +770,23 @@ func _check_guest_chests(peer: int) -> void:
 	run.admin_kill_all()
 	run.tick(0.2)
 	check(run._owed_chests.size() == 4, "the two-player opener stands four personal rewards")
-	for tag in ["skill_chest", "mod_chest"]:
-		var surface: String = Mods.CHEST_ABILITY if tag == "skill_chest" else Mods.CHEST_DAMAGE
+	for tag: String in GUEST_CHESTS:
+		var surface: String = GUEST_CHESTS[tag]
+		if surface == Mods.CHEST_GEAR:
+			var promise := Mods.promise(surface, Mods.RARITY_LEGENDARY)
+			run._stand_reward_chest(promise, 1, run.stage.reward_point(1, 2, 8.0))
+			# Exercise a host bonus missing from the reader's stat table on the real wire.
+			run.chest_stood.connect(func(box: Node3D):
+				for piece: Dictionary in Props.payload_of(box).gear.values():
+					piece.stats["bonus_focus"] = 7, CONNECT_ONE_SHOT)
+			run._stand_reward_chest(promise, peer, run.stage.reward_point(0, 2, 8.0))
 		var chest := _chest_for(peer, surface)
 		check(chest != null, "The host deals the guest its own %s" % tag)
 		if chest == null:
 			break
 		var serial := int(chest.get_meta("serial"))
-		var offers: Array = run.offers_of(Props.payload_of(chest), peer)
+		var payload := Props.payload_of(chest)
+		var offers: Array = run.offers_of(payload, peer)
 		var actor = world.controller.body_for_peer(peer)
 		check(is_instance_valid(actor), "The guest has a live seat for the chest")
 		if not is_instance_valid(actor):
@@ -823,14 +833,17 @@ func _check_guest_chests(peer: int) -> void:
 		check(is_instance_valid(runner), "The guest still has a run player for the reward")
 		if not is_instance_valid(runner):
 			return
-		var booked: bool = int(runner.ability_levels.get(picked, 0)) == int(ranks_before.get(picked, 0)) + 1 if tag == "skill_chest" \
-			else int(runner.engine.stacks_of(picked)) == 1
+		var booked := false
+		match tag:
+			"skill_chest": booked = int(runner.ability_levels.get(picked, 0)) == int(ranks_before.get(picked, 0)) + 1
+			"mod_chest": booked = int(runner.engine.stacks_of(picked)) == 1
+			"gear_chest": booked = payload.gear.has(picked) and runner.armor_piece(payload.gear[picked].slot) == payload.gear[picked]
 		check(booked and not run._props_by_serial.has(serial) and _chest_for(1, surface) != null,
 			"The host grants the guest's pick and spends only the guest's chest")
 		check(_gate_count() == 0 and int(reply.get("gates", -1)) == 0,
 			"neither view shows exits while the host still owes a reward")
 	var soul = world.controller.active_body()
-	for surface in [Mods.CHEST_ABILITY, Mods.CHEST_DAMAGE]:
+	for surface in GUEST_CHESTS.values():
 		var chest := _chest_for(1, surface)
 		check(chest != null and _gate_count() == 0, "the host must still claim its own " + str(surface))
 		if chest == null: return
@@ -900,8 +913,8 @@ func _linked_floor() -> Dictionary:
 
 func _check_linked_floor(peer: int, level: int) -> bool:
 	var expected := _linked_floor()
-	check(expected.crowd.size() == world.roguelite._roster.size() and not expected.crowd.is_empty(),
-		"Host presented the entire faction roster at activation")
+	check(expected.crowd.size() == world.roguelite._roster.size() and expected.crowd.is_empty() == (level == 3),
+		"Host presented the entire faction roster on combat floors and none at the first market")
 	var tag := "linked_floor:%d" % level
 	report.probe.rpc_id(peer, tag)
 	var arrived := await _wait_until(func(): return reports.has(tag), 12.0)
@@ -948,13 +961,12 @@ func _reject_off_field_pose(field: int, wrong_position: Vector3) -> void:
 	check(body._last_snapshot_tick == previous_tick and body.global_position == position,
 		"Off-field pose was ingested by the seated guest")
 
-## Pin the market rotation before constructing this floor. With only four stops
-## per run, an arbitrary campaign seed need not offer Black Contract at all.
+## Pin the first market's compact rotation to Black Contract.
 func _check_guest_compact(peer: int) -> void:
 	var run = world.roguelite
 	var ids := Mods.compact_ids()
 	run.run_seed = ids.find("black_contract")
-	var floor_number: int = run.MARKET_LEVEL
+	var floor_number: int = run.SHOP_STOPS[0]
 	var price := Mods.stall_price(Mods.RARITY_GREED, floor_number)
 	warband.award_gold(price * 2)
 	run.admin_goto_level(floor_number)
@@ -1105,7 +1117,16 @@ func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 			await _wait_until(func(): return reports.has(tag + "_ready"), 3.0)
 		if opened and await RewardAim.aim(world, index):
 			picked = str(offers[index])
-			var next_rank := int(actor.roguelite.ability_level(picked)) + 1
+			var next_rank := int(actor.roguelite.ability_level(picked)) + 1 if tag == "skill_chest" else 0
+			var gear: Dictionary = {}
+			if tag == "gear_chest":
+				gear = Props.payload_of(chest).gear[picked]
+				var reading := ""
+				for label: Label3D in hud._draft.exhibits[index].detail.find_children("*", "Label3D", true, false):
+					reading += label.text.replace("\n", " ") + " "
+				check(reading.contains(gear.name) and reading.contains("Bonus Focus: 7")
+					and (reading.contains("base damage") or reading.contains("crit chance")),
+					"Guest sees the jewel and its known bonuses alongside the unfamiliar stat: " + reading)
 			check(hud.draft_highlighted() == index and world.hud._reticle.is_visible_in_tree(),
 				"guest's centre ray inspects its own specimen")
 			await _capture_chest("guest-" + tag)
@@ -1122,15 +1143,20 @@ func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 				if tag == "skill_chest":
 					var next_chest := _chest_for(peer, Mods.CHEST_DAMAGE)
 					check(is_instance_valid(locator) and is_instance_valid(next_chest) and await _wait_until(func():
-						return locator.is_visible_in_tree() and locator.get("target_serial") == next_chest.get_meta("serial"), 2.0),
-						"the guest locator now points to its own remaining Damage chest")
+						var pin := next_chest.get_node_or_null("PersonalChestMarker") as Sprite3D
+						return locator.is_visible_in_tree() and locator.get("target_serial") == next_chest.get_meta("serial") \
+							and pin != null and pin.is_visible_in_tree(), 2.0),
+						"the guest compass and ownership marker identify the remaining personal Damage chest")
 					applied = await _wait_until(func(): return int(actor.roguelite.ability_levels.get(picked, 0)) == next_rank, 2.0)
 					if applied:
 						await _capture_chest("guest-granted-skill")
 				else:
 					check(is_instance_valid(locator) and await _wait_until(func(): return not locator.is_visible_in_tree(), 2.0),
 						"the guest has no unpaid locator while the host still has its own chests")
-					applied = int(run.player_of_peer(peer).engine.stacks_of(picked)) == 1
+					if tag == "gear_chest":
+						applied = run.player_of_peer(peer).armor_piece(gear.slot) == gear
+					else:
+						applied = int(run.player_of_peer(peer).engine.stacks_of(picked)) == 1
 	else:
 		check(false, "%s: guest seat never reached and resolved chest %d" % [tag, serial])
 	_submit({"tag": tag, "id": picked, "applied": applied, "blood_live": run._blood_live(), "gates": _gate_count()})
@@ -1388,10 +1414,10 @@ func _on_probe(tag: String) -> void:
 	elif tag == "sign_compact":
 		await _click_guest_compact()
 		return
-	elif tag in ["skill_chest_ready", "mod_chest_ready"]:
+	elif tag.ends_with("_ready") and tag.trim_suffix("_ready") in GUEST_CHESTS:
 		reports[tag] = true
 		return
-	elif tag.get_slice(":", 0) in ["skill_chest", "mod_chest"]:
+	elif tag.get_slice(":", 0) in GUEST_CHESTS:
 		await _aim_chest_reward(tag.get_slice(":", 0), tag.get_slice(":", 1).to_int(), tag.get_slice(":", 2).to_int())
 		return
 	elif tag == "field_isolation":

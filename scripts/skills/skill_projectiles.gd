@@ -1,0 +1,285 @@
+extends RefCounted
+## One authoritative cast. Only the travelling legs are replicated as FX;
+## neither a predicted endpoint nor the set of enemies at launch awards a hit.
+
+const SCENERY := 1
+const BODIES := 2
+const CONTACT_EPSILON := 0.001
+const MAX_PIERCES := 64
+const MAX_REFUNDS := 10
+
+class Bolt:
+	var at: Vector3
+	var heading: Vector3
+	var basis: Basis
+	var left: float
+	var returning := false
+	var bounced := false
+
+var _flying: Array[Bolt] = []
+var _released := 0
+var _bursts := 1
+var _interval := 0.0
+var _offset: Vector3
+var _radius: float
+var _speed: float
+var _reach: float
+var _damage: float
+var _piercing := false
+var _refunds := {}
+# Only single-projectile skills (axe, javelin, shield) retain exclusions.
+var _spent: Array[RID] = []
+var _skipped: Array[RID] = []
+var _sweep := PhysicsShapeQueryParameters3D.new()
+var _capsule := CapsuleShape3D.new()
+var _preview := PhysicsShapeQueryParameters3D.new()
+var _space: PhysicsDirectSpaceState3D
+
+
+func begin(c) -> void:
+	var rank: int = c.bonus
+	_offset = c.origin - c.actor.global_position
+	match c.id:
+		"fan_of_knives":
+			_radius = 0.08
+			_speed = 1.75 * c.actor.rig.throw_speed()
+			_reach = 15.0
+			_damage = 6.0
+			_interval = 0.16
+			# Double/Triple add individual fans, not recursive storms.
+			if c.copy_index == 0:
+				_bursts = 3 if c.level >= 11 else (2 if c.level >= 6 else 1)
+		"impale":
+			_radius = 0.14 + 0.01 * rank
+			_speed = 96.0
+			_reach = 30.0 + 2.0 * rank
+			_damage = c.weapon_damage * (1.8 + 0.18 * rank)
+			_piercing = true
+		"whirling_axe":
+			_radius = 0.55 + 0.04 * rank
+			_speed = 26.0
+			_reach = 13.0 + 0.6 * rank
+			_damage = c.weapon_damage * (0.95 + 0.09 * rank)
+			_piercing = true
+		"shield_ricochet":
+			_radius = 0.36
+			_speed = 38.0
+			_reach = 20.0
+			_damage = c.weapon_damage * (0.9 + 0.05 * rank)
+		"barrage":
+			_radius = 0.085
+			_speed = 70.0
+			_reach = 32.0
+			_damage = c.weapon_damage * (0.42 + 0.02 * rank)
+			_bursts = 6 + rank
+			_interval = 0.095 - 0.004 * rank
+		"bone_shrapnel":
+			_radius = 0.09
+			_speed = 46.0
+			_reach = 11.0 + 0.5 * rank
+			_damage = c.weapon_damage * (0.28 + 0.012 * rank)
+	_capsule.radius = _radius
+	_sweep.shape = _capsule
+	_sweep.collision_mask = SCENERY | BODIES
+	var sphere := SphereShape3D.new()
+	sphere.radius = _radius
+	_preview.shape = sphere
+	_preview.collision_mask = SCENERY if _piercing else SCENERY | BODIES
+
+
+func step(c, dt: float) -> bool:
+	_space = c.get_world_3d().direct_space_state
+	for i in range(_flying.size() - 1, -1, -1):
+		if not _advance(c, _flying[i], _speed * dt):
+			_flying.remove_at(i)
+	# Give late releases just their fraction of the tick, even on a hitch.
+	while _released < _bursts and c.elapsed >= _released * _interval:
+		_release(c, _released, _speed * (c.elapsed - _released * _interval))
+		_released += 1
+	return _flying.is_empty() and _released == _bursts
+
+
+func _release(c, index: int, travel: float) -> void:
+	var at: Vector3 = c.origin if index == 0 else c.actor.global_position + _offset
+	match c.id:
+		"fan_of_knives":
+			var count: int = 10 + 2 * c.bonus
+			var gap := TAU / count
+			# The second burst splits each gap. Storm divides it in thirds.
+			var phase := gap * index / _bursts
+			for i in count:
+				_launch(c, at, c.forward.rotated(Vector3.UP, phase + gap * i), travel)
+		"bone_shrapnel":
+			var half: int = 4 + c.bonus
+			for i in range(-half, half + 1):
+				_launch(c, at, _spread(c, 44.0 * i / half), travel)
+		"barrage":
+			var side := -1.0 if index % 2 else 1.0
+			_launch(c, at, _spread(c, side * 1.25 * index), travel)
+		_:
+			_launch(c, at, c.direction, travel)
+
+
+func _spread(c, degrees: float) -> Vector3:
+	# Rotate in the aim plane so even a steep shot keeps its full spread.
+	var right: Vector3 = c.forward.cross(Vector3.UP)
+	return c.direction.rotated(right.cross(c.direction).normalized(), deg_to_rad(degrees))
+
+
+func _launch(c, at: Vector3, heading: Vector3, travel: float) -> void:
+	var bolt := Bolt.new()
+	bolt.at = at
+	_leg(c, bolt, heading, _reach)
+	if _advance(c, bolt, travel):
+		_flying.append(bolt)
+
+
+func _leg(c, bolt: Bolt, heading: Vector3, distance: float) -> void:
+	bolt.heading = heading
+	bolt.basis = Basis(Quaternion(Vector3.UP, heading))
+	bolt.left = distance
+	# One visual per straight leg. Clip to predicted cover/first body, but
+	# sweep live physics below so a moving enemy can still dodge or intercept.
+	_preview.transform = Transform3D(Basis.IDENTITY, bolt.at)
+	_preview.motion = heading * distance
+	var length := distance * _space.cast_motion(_preview)[0]
+	c.fx("bolt", bolt.at, bolt.at + heading * length, _radius, length / _speed)
+
+
+# A sphere swept along a segment is a capsule. Empty lanes take one query;
+# only occupied ones need a search. Nested prefixes include launch overlaps,
+# thin walls and the actual convex sections of a training dummy. Rest info on
+# the whole segment alone would pick the deepest contact, not the first one.
+func _contact(bolt: Bolt, distance: float) -> Dictionary:
+	var height := 2.0 * _radius + distance
+	if not is_equal_approx(height, _capsule.height):
+		_capsule.height = height
+	_sweep.transform = Transform3D(bolt.basis, bolt.at + bolt.heading * (0.5 * distance))
+	return _space.get_rest_info(_sweep)
+
+
+func _first(bolt: Bolt, distance: float) -> Dictionary:
+	var hit := _contact(bolt, distance)
+	if hit.is_empty():
+		return hit
+	var clear := 0.0
+	var blocked := distance
+	while blocked - clear > CONTACT_EPSILON:
+		var mid := (clear + blocked) * 0.5
+		var earlier := _contact(bolt, mid)
+		if earlier.is_empty():
+			clear = mid
+		else:
+			blocked = mid
+			hit = earlier
+	hit.distance = clear
+	return hit
+
+
+func _advance(c, bolt: Bolt, travel: float) -> bool:
+	# Carry unused travel across pierces, turns and shield hops. Never loop
+	# indefinitely on coincident shapes. Skip non-targets only for this sweep.
+	_skipped.clear()
+	for _contact_index in MAX_PIERCES + 8:
+		if travel <= 0.0:
+			return true
+		var length := minf(travel, bolt.left)
+		if not _skipped.is_empty():
+			_sweep.exclude = _skipped
+		var hit := _first(bolt, length)
+		if not _skipped.is_empty():
+			_sweep.exclude = _spent
+		var moved: float = hit.get("distance", length)
+		bolt.at += bolt.heading * moved
+		bolt.left -= moved
+		travel -= moved
+		if hit.is_empty():
+			if bolt.left > CONTACT_EPSILON:
+				return true
+			if not _turn(c, bolt):
+				return false
+		elif PhysicsServer3D.body_get_collision_layer(hit.rid) & SCENERY:
+			if not _wall(c, bolt, hit.normal):
+				return false
+		else:
+			var unit := instance_from_id(hit.collider_id) as Node3D
+			if not _eligible(c, unit, bolt.at):
+				if _skipped.is_empty():
+					_skipped.assign(_spent)
+				_skipped.append(hit.rid)
+				continue
+			if not _strike(c, bolt, unit, hit.rid):
+				return false
+			_skipped.clear()
+	return false
+
+
+func _eligible(c, unit: Node3D, at: Vector3) -> bool:
+	return c.can_hit(unit) and c.clear_line(at, c.center(unit))
+
+
+func _strike(c, bolt: Bolt, unit: Node3D, rid: RID) -> bool:
+	if c.id == "fan_of_knives":
+		var key := unit.get_instance_id()
+		var paid: float = c.hit(unit, _damage, "physical", 0.40, 0.25 * c.bonus)
+		if paid > 0.0 and c.level >= 5 and c.copy_index == 0 \
+				and _refunds.size() < MAX_REFUNDS and not _refunds.has(key):
+			_refunds[key] = true
+			var combat = c.actor.combat
+			combat.throw_cooldown = maxf(0.0, combat.throw_cooldown - 0.2)
+		return false
+	c.hit(unit, _damage)
+	if not _piercing and c.id != "shield_ricochet":
+		return false
+	_spent.append(rid)
+	_sweep.exclude = _spent
+	if _piercing:
+		return _spent.size() < MAX_PIERCES
+	if _spent.size() >= 4 + c.bonus:
+		return false
+	var reach: float = 7.0 + 0.4 * c.bonus
+	var best := reach * reach
+	var next := Vector3.ZERO
+	for candidate: CollisionObject3D in c.enemies(bolt.at, reach):
+		if _spent.has(candidate.get_rid()):
+			continue
+		var delta: Vector3 = c.center(candidate) - bolt.at
+		var d := delta.length_squared()
+		if d > 0.000001 and d <= best and c.clear_line(bolt.at, bolt.at + delta):
+			best = d
+			next = delta
+	if next.is_zero_approx():
+		return false
+	_preview.exclude = _spent
+	_leg(c, bolt, next.normalized(), next.length())
+	return true
+
+
+func _wall(c, bolt: Bolt, normal: Vector3) -> bool:
+	if bolt.returning:
+		return false
+	if c.id == "whirling_axe":
+		return _turn(c, bolt)
+	if c.id != "fan_of_knives" or c.level < 4 or bolt.bounced \
+			or bolt.left <= CONTACT_EPSILON or normal.dot(bolt.heading) >= 0.0:
+		return false
+	bolt.bounced = true
+	bolt.at += normal * (2.0 * CONTACT_EPSILON)
+	_leg(c, bolt, bolt.heading.bounce(normal), bolt.left)
+	return true
+
+
+func _turn(c, bolt: Bolt) -> bool:
+	if bolt.returning or not (c.id == "whirling_axe" or (c.id == "fan_of_knives" and c.level >= 8)):
+		return false
+	# Sample the caster at the turn, not at release: a sidestep changes the
+	# line home. An axe may cut the same foe once more on the return leg.
+	var home: Vector3 = c.actor.global_position + _offset - bolt.at
+	if home.length_squared() < 0.0001:
+		return false
+	bolt.returning = true
+	if _piercing:
+		_spent.clear()
+		_sweep.exclude = _spent
+	_leg(c, bolt, home.normalized(), minf(home.length(), _reach * 1.75))
+	return true

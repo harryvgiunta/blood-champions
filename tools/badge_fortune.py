@@ -102,19 +102,7 @@ def _skull(s):
     s.cut([(0,-6),(-4,-14),(4,-14)], STEEL, 5,8, (0,-11,10), STEEL)
 
 
-def _boot(s):
-    sole = [(-29,-19),(-8,-19),(-2,-15),(15,-19),(34,-18),(39,-13),(38,-8),(-29,-10)]
-    s.plate(sole, GOLD, -6,4,1.4)
-    s.plate([(-28,-11),(-24,8),(-28,27),(0,25),(3,10),(14,3),(31,0),(38,-6),
-             (37,-12),(14,-14),(-5,-10),(-11,-13)], STEEL, -7,3,2,SILVER)
-    _boss(s, [(-29,12),(-24,29),(0,27),(6,9),(-8,1)], (-13,16), 3, 7)
-    _boss(s, [(9,-10),(17,2),(30,1),(38,-5),(37,-11),(23,-13)], (25,-6), 3, 6)
-    for x,y in ((0,6),(6,2)):
-        _wire(s, [(x-3,y-9),(x+3,y+1)], 5, 2.1)
-    s.jewel(-17,1,4, 8,9)
-
-
-# Evasion, recovery and stride ------------------------------------------------
+# Passive dodge --------------------------------------------------------------
 
 def featherstep(s):
     # Split vanes curl away from a quill just brushing the water.
@@ -128,54 +116,6 @@ def featherstep(s):
     _arc(s,-24,-35,0, 30,8, 120,420, 3.2,SILVER,20)
     _arc(s,-24,-35,2, 17,4, 170,370, 2,GEM)
     _spark(s,28,-19,1,10)
-
-
-def lightfoot(s):
-    for x,y,side in ((-25,11,1),(18,-1,-1)):
-        with _place(s,x,y,0, .94,-side*12,side):
-            _boss(s, [(-8,-22),(-10,-6),(-18,8),(-14,19),(-4,23),(10,21),(16,14),
-                      (13,4),(4,-7),(8,-21),(2,-26)], (-3,4), 0, 8)
-            s.jewel(-2,-19,3, 10,11)
-            for a,b,r in ((10,32,7),(-2,32,4.9),(-11,29,4),(-18,25,3.4),(-22,19,3)):
-                s.jewel(a,b,0,r,r*1.3,SILVER,6)
-    s.plate([(-46,-34),(19,-33),(13,-24),(48,-38),(12,-52),(19,-43),(-28,-42)],
-            GOLD,-4,4,1.7,SILVER)
-    _kite(s,-4,-38,4,15,4,GEM)
-
-
-def spring_step(s):
-    # Continuous helical spring, with the winding passing behind each turn.
-    s.tube([(20*cos(a),-41+i*.88+4*sin(a),7*sin(a)) for i in range(49)
-            for a in [i*tau/16]], GOLD,3.8,7)
-    with _place(s, 4,19,2, 1.09,14):
-        _boot(s)
-    _arc(s,-6,-14,2, 38,29, 146,264, 4.4,SILVER)
-    s.cut([(-47,-13),(-40,14),(-27,-9)],GEM,-4,3,(-39,-3,10))
-    _kite(s,1,-46,0,31,5)
-
-
-def quick_heel(s):
-    with _place(s, 10,-3,0,1.2,-28):
-        _boot(s)
-    # A gold-edged lightning spur streaming out from the heel.
-    s.plate([(-55,31),(-17,29),(-26,18),(1,15),(-44,-16),(-33,4),(-56,6),(-39,19)],
-            GEM,3,10,1.8,GOLD)
-    _foil(s,[(-52,-27,0,.6),(-32,-21,2,4),(-6,-9,3,.8)])
-    _spark(s,28,28,0,10)
-
-
-def skirmish_legs(s):
-    # Articulated, fluted greaves caught mid-stride, one sabaton kicked back.
-    for x,y,z,k,a in ((-19,2,-7,.91,-57),(14,-3,3,1.06,21)):
-        with _place(s,x,y,z,k,a):
-            _boss(s, [(-15,28),(14,23),(9,-2),(5,-24),(-8,-25),(-16,6)],(-3,5),0,8)
-            _kite(s,-3,1,7,6,23,STEEL)
-            _boss(s, [(-12,-17),(6,-20),(23,-30),(26,-36),(6,-38),(-15,-34)], (1,-29),1,7)
-            _wire(s,[(-12,-30),(2,-34),(24,-34)],6,[2.8,2.3,1])
-            s.jewel(1,25,5,16,16)
-            _foil(s,[(-5,28,2,4),(-21,33,3,7),(-36,43,1,.6)])
-            _wire(s,[(-10,6),(-3,1),(7,3)],9,[1.3,2.4,1.3])
-            _wire(s,[(-9,-7),(-3,-11),(6,-8)],8,[1,2.2,1])
 
 
 # Damage earned on the road -------------------------------------------------
@@ -754,10 +694,6 @@ def cursed_arsenal(s):
 
 RECIPES = {
     "featherstep": featherstep,
-    "lightfoot": lightfoot,
-    "spring_step": spring_step,
-    "quick_heel": quick_heel,
-    "skirmish_legs": skirmish_legs,
     "health_is_power": health_is_power,
     "money_is_power": money_is_power,
     "checklist": checklist,
@@ -799,10 +735,6 @@ RECIPES = {
 
 TINTS = {
     "featherstep": "91edff",
-    "lightfoot": "80facc",
-    "spring_step": "9cf562",
-    "quick_heel": "ff8325",
-    "skirmish_legs": "3ae1cc",
     "health_is_power": "fa3553",
     "money_is_power": "ff9829",
     "checklist": "ed4d42",

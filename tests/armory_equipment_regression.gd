@@ -3,6 +3,9 @@ extends SceneTree
 ## personal files; neither this nor `--script` may write the player's ledger.
 const Rules = preload("res://scripts/ability_rules.gd")
 const State = preload("res://scripts/player_state.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
+const Roster = preload("res://scripts/warband/warband_roster.gd")
+const LECTERN := "armory_skills"
 
 const QM = preload("res://scripts/warband/armory_quartermaster.gd")
 const Meta = preload("res://scripts/roguelite/roguelite_meta.gd")
@@ -66,6 +69,76 @@ func field_visible(id: String) -> bool:
 	var field: MeshInstance3D = world.town.armory.weapon_field(id)
 	return is_instance_valid(field) and field.visible and not field.is_queued_for_deletion()
 
+func _old_books() -> void:
+	var roster := Roster.new()
+	roster.from_dict({"players": [
+		{"player_id": 1, "starter_picks": {"staff_fire":"ember_edge", "staff_bone":"splinter_bolt"}},
+		{"player_id": 2, "starter_picks": {"staff_fire":"ember_edge"}, "skill_id":"throw"},
+		{"player_id": 3, "starter_picks": {"staff_bone":"ember_edge"}},
+		{"player_id": 4, "skill_id":"not_a_skill"},
+		{"player_id": 5, "skill_id":["meteor"]},
+		{"player_id": 6, "skill_id":"arrow_rain"},
+	]})
+	roster.from_dict(roster.to_dict())
+	check(roster.find(1).skill_id == "ember_edge" and roster.starter_picks_of(1) == {"staff_bone":"splinter_bolt"},
+		"An old Ember lesson migrates exactly once and preserves the other staff's starter")
+	check(roster.find(6).skill_id == "arrow_rain", "Closing a lectern offer does not overwrite a saved binding")
+	for id in [2, 3, 4, 5]:
+		check(roster.find(id).skill_id == "throw" and roster.starter_picks_of(id).is_empty(),
+			"Explicit Throw wins; malformed skills and never-legal Ember picks grant nothing: %d" % id)
+
+func _key(picker, key: Key) -> void:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = key
+	picker._input(event)
+
+func _skills() -> void:
+	var hall = world.town.armory
+	check(body.skill_id == "throw" and band.skill_for(player_id) == "throw", "A new character begins with Throw")
+	check(not hall.use(body, "armory_skill:meteor") and not hall.choose_skill(body, "armory_skill:meteor").ok,
+		"A weapon pedestal is not a skill lectern")
+	var at: Vector3 = world.town.service_point(LECTERN)
+	check(at.is_finite() and world.town.service_at(at, body) == LECTERN, "The lectern has a real walk-up interaction")
+	if not at.is_finite(): return
+	body.global_position = at
+	check(hall.prompt_line(body).contains("G") and hall.prompt_line(body).contains("Throw"), "A new reader sees the control and binding")
+	check(not hall.use(body, "armory_skill:meteor:extra") and not band.choose_skill(player_id, "fireball").ok \
+		and not band.choose_skill(-1, "meteor").ok, "Reject a malformed ID, a weapon starter and a missing character")
+	world._try_interact()
+	check(hall.picking_skill() and world.town.panels_open() and not world.controller.input_enabled, "G opens a modal picker and gates gameplay immediately")
+	if not hall.picking_skill(): return
+	var picker = hall.skill_picker
+	for id in ["shield_ricochet", "arrow_rain", "barrage"]:
+		check(picker.find_child(id, true, false) == null and not hall.can_use(body, "armory_skill:" + id) \
+			and not band.choose_skill(player_id, id).ok, "Retired lectern choice cannot be selected: " + id)
+	for id: String in Skills.lectern_ids:
+		var row: Button = picker.find_child(id, true, false)
+		check(row != null and row.icon != null and hall.can_use(body, "armory_skill:" + id), "A staff can choose " + id)
+		if row == null: continue
+		row.pressed.emit()
+		check(picker._description.text == Skills.description(id) and picker._growth.text == Skills.growth(id) \
+			and picker._equip.disabled == (id == "throw") and body.skill_id == "throw", "Preview without committing " + id)
+	picker.find_child("bladestorm", true, false).pressed.emit()
+	_key(picker, KEY_RIGHT)
+	check(picker._description.text == Skills.description("meteor"), "Keyboard navigation moves directly from Bladestorm to Meteor")
+	_key(picker, KEY_ESCAPE)
+	world._tick_frame(0.0)
+	check(not world.town.panels_open() and world.controller.input_enabled and band.skill_for(player_id) == "throw", "Escape cancels and releases input")
+	world._try_interact()
+	_key(picker, KEY_RIGHT)
+	point("staff_fire")
+	_key(picker, KEY_ENTER)
+	check(body.skill_id == "throw" and not hall.picking_skill(), "A stale panel cannot equip after leaving the lectern")
+	body.global_position = at
+	world._try_interact()
+	for step in Skills.lectern_ids.find("ember_edge"):
+		_key(picker, KEY_RIGHT)
+	_key(picker, KEY_ENTER)
+	world._tick_frame(0.0)
+	check(not hall.picking_skill() and body.skill_id == "ember_edge" and band.skill_for(player_id) == "ember_edge",
+		"Enter equips the previewed skill on this character")
+
 func run() -> void:
 	clean()
 	var purse = root.get_node("PlayerState")
@@ -96,11 +169,13 @@ func run() -> void:
 	var fresh: Dictionary = band.to_dict()
 	press("staff_fire")
 	check(main_hand() == "staff_fire" and body.rig.staff_active, "the staff replaces the starting weapon")
-	learn("staff_fire", "ember_edge")
+	_old_books()
+	_skills()
 	check(Rules.staff_cast(body.rig) == "fireball" and ledger.keys == 0,
-		"the free Ember lesson keeps Fireball as the right-click base cast")
-	check(not band.choose_starter(player_id, "sword_arming", "ember_edge").ok,
-		"a different weapon cannot select the staff's on-hit lesson")
+		"the free Ember skill keeps Fireball as the right-click base cast")
+	check(not band.choose_starter(player_id, "staff_fire", "ember_edge").ok \
+		and not world.town.armory.starter_rows(body).any(func(row): return row.ability == "ember_edge"),
+		"Ember Edge is not a staff starter, even for its former owner")
 	press("staff_bone")
 	check(Rules.starter_options_for_item(State.ITEMS.staff_bone) == ["fireball", "splinter_bolt", "orrery_seed"],
 		"Bone Staff keeps its original starter lessons without Ember Edge")
@@ -110,21 +185,24 @@ func run() -> void:
 		"Bone Staff's actual Starter Rites do not offer Ember Edge")
 	learn("staff_bone", "splinter_bolt")
 	check(Rules.staff_cast(body.rig) == "splinter_bolt", "Bone Staff retains its chosen spell starter")
-	var cleaned: Dictionary = band.roster.sanitise_starter_picks({"staff_fire": "ember_edge", "staff_bone": "ember_edge"})
-	check(cleaned == {"staff_fire": "ember_edge"}, "old invalid Bone Staff selections are removed without losing the Ember Staff lesson")
 	press("bow_long")
-	check(main_hand() == "bow_long" and body.rig.weapon == "bow", "the bow replaces the staff")
+	check(main_hand() == "bow_long" and body.rig.weapon == "bow" and body.skill_id == "ember_edge", "the bow replaces the staff without replacing T")
+	body.pending_shot_seq = 71
+	world.controller.apply_action(player_id, "throw", {"aim": "invalid", "shot_seq": 72})
+	check(body.pending_shot_seq == 71, "A non-Throw skill cannot steal or retire a pending bow sequence")
+	body.pending_shot_seq = 0
 	press("staff_fire")
-	check(Rules.primary_starter(body.rig) == "ember_edge", "switching weapons preserves the chosen staff lesson")
+	check(Rules.primary_starter(body.rig) == "fireball" and body.skill_id == "ember_edge", "switching weapons preserves both bindings")
 	band.save_state()
 	band.from_dict(fresh)
-	check(band.load_state() and band.roster.starter_picks_of(player_id).get("staff_fire") == "ember_edge",
-		"campaign persistence retains the exact Ember starter choice")
+	world.controller.refresh_gear(player_id)
+	check(body.skill_id == "throw" and band.load_state() and band.skill_for(player_id) == "ember_edge" and body.skill_id == "ember_edge",
+		"campaign restore redresses the live body with its saved skill")
 	check(band.roster.starter_picks_of(player_id).get("staff_bone") == "splinter_bolt",
 		"saving the Ember Staff choice preserves the Bone Staff's independent lesson")
 	press("staff_fire")
-	check(Rules.primary_starter(body.rig) == "ember_edge" and Rules.staff_cast(body.rig) == "fireball",
-		"equipping the restored staff retains both the on-hit starter and its base cast")
+	check(body.skill_id == "ember_edge" and Rules.staff_cast(body.rig) == "fireball",
+		"equipping the restored staff retains both the manual skill and its base cast")
 	press("bow_long")
 	world.town.armory.prepare_room()
 	point("shield_buckler")
@@ -242,6 +320,11 @@ func run() -> void:
 	learn("sword_arming", "quick_cut")
 	check(not band.roster.starter_picks_of(player_id).has("sword_arming"), "choosing the stock lesson removes the override")
 	learn("sword_arming", "silk_reprise")
+	# The fresh band loaded above has its own default T binding. Select the
+	# imbue again, this time with a sword and shield, before saving its kit.
+	body.global_position = world.town.service_point(LECTERN)
+	check(gallery.use(body, "armory_skill:ember_edge") and band.skill_for(player_id) == "ember_edge",
+		"A sword and shield can bind Ember Edge alongside Silk Reprise")
 	# The campaign saves practice access and the chosen lesson, not saleable kit.
 	band.save_state()
 	band.from_dict(fresh)
@@ -259,6 +342,8 @@ func run() -> void:
 		check(not director.start_run().ok and director.gold() == State.STARTING_CREDITS + 37,
 			"a rejected second start cannot erase a live run's earnings")
 		var runner = director.player_for(body)
+		check(body.skill_id == "ember_edge" and not band.choose_skill(player_id, "throw").ok and body.skill_id == "ember_edge",
+			"The chosen skill reaches the run and cannot be changed in the field")
 		check(runner.weapon_id == "sword_arming" and body.rig.held_off_id == "shield_buckler" and runner.armor.is_empty() and not world.inventory_action("drop", "worn", "off", "shield_buckler").ok,
 			"stage one fields the practice pair but cannot drop an issued shield")
 		check(runner.ability_level("silk_reprise") == 1 and runner.ability_level("shield_shove") == 0,

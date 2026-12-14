@@ -25,6 +25,8 @@ class Field extends "res://scripts/warband/world_scene.gd":
 		set_process_unhandled_input(false)
 	func contains(at: Vector3) -> bool:
 		return at.length_squared() < 1600.0
+	func _grounded_post(at: Vector3) -> Vector3:
+		return Vector3(at.x, 0.0, at.z) # Same plane as the fixture's collision floor.
 
 var world := Field.new()
 var controls := Controller.new()
@@ -183,6 +185,7 @@ func run() -> void:
 	bows_and_throws()
 	await throw_arsenal()
 	await throw_upgrades()
+	await preload("res://tests/skill_checks.gd").exercise(self)
 	await volley()
 	held_exhaustion()
 	earned_repeats()
@@ -215,7 +218,7 @@ func wearable_stamina() -> void:
 	near(body.max_stamina, Stamina.MAX + 40.0, "re-dressing adds capacity only once")
 	near(body.rig.move_scale(), 1.0, "run movement isn't applied again by the rig")
 	near(body.trinket_stats.attack_speed, 0.0, "run rate isn't a trinket bonus")
-	near(body.trinket_stats.stamina_on_kill, 15.0, "worn skull keeps its own effect")
+	near(body.trinket_stats.stamina_on_kill, 150.0, "worn skull keeps its own effect")
 	# A reused sum, a focus refresh and a hand snapshot must not change the pool.
 	kit.gear_stats.clear()
 	body.apply_trinkets({"off": "focus_skull_life"})
@@ -491,7 +494,8 @@ func throw_upgrades() -> void:
 		check(controls.apply_action(player_id, "throw", {"aim": Vector3(0, 1, -15), "shot_seq": 40 + count}), "host accepts throw press")
 		check(world.projectiles.size() == count and player.throw_charges == 0, "one charge for %d simultaneous items" % count)
 		near(body.stamina, before - 14.0, "one stamina cost per volley")
-		near(body.combat.throw_cooldown, 4.5, "one rank subtracts 10% of the base cooldown")
+		var cooldown: float = 5.0 * (1.0 + 0.20 * count - 0.10)
+		near(body.combat.throw_cooldown, cooldown, "each Heavy Skill adds 20% of base; Quick Skill subtracts 10%")
 		var headings: Array[Vector3] = []
 		for shot in world.projectiles:
 			near(shot.damage, normal * 2.0 * (count + 1), "Heavy Throw adds 100% per rank to every item")
@@ -521,8 +525,8 @@ func throw_upgrades() -> void:
 				panel.free()
 		if count < 3: player.take_mod("heavy_throw")
 		clear_arrows()
-		advance(4.5)
-		director._tick_throw_regen(4.5)
+		advance(cooldown)
+		director._tick_throw_regen(cooldown)
 	player.engine.replace_stacks({"quick_throw": 10, "melee_throw": 1, "double_throw": 10})
 	body.stamina = 100.0
 	check(body.combat.begin_throw(), "maximum Quick Throw starts")

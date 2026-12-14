@@ -50,13 +50,13 @@ const CLUSTER_BAND := 130.0
 
 # --- page metrics ------------------------------------------------------------
 const CORRIDOR := 12.0
-const LEFT_GUTTER := 132.0
+const LEFT_GUTTER := 100.0
 const RIGHT_GUTTER := 108.0
 const LABEL_SIZE := 14
-const LABEL_H := 18.0
+const LABEL_H := 20.0
 const BOTTOM_GAP := 24.0
-const FOOT_GAP := 14.0
-const FOOT_H := 80.0
+const FOOT_GAP := 12.0
+const NOTE_GAP := 6.0
 const SLOT_GAP := 12.0
 const MIN_SCALE := 0.2
 
@@ -68,25 +68,28 @@ const DEAD := Color(1, 1, 1, 0.55)
 const LINE_W := 1.6
 const HEAD_LEN := 7.0
 const HEAD_W := 6.0
-## Two actions on one key (`WHEEL` up and down, `Q`/`E` sidestep) enter the label
-## on two threads a few pixels apart instead of one doubled line.
+## Q and E enter the shared STRAFE label on separate threads.
 const TWIN_OFFSET := 2.5
-const FOOTNOTE := """Shift + LMB: technique.    Shift + Space: roll.    Ctrl + Wheel: zoom.
-Wheel: 1h stab / overhead; 2h overhead either way (2x damage).
-Dual: wheel guards for 1s. With a main-hand dagger, wheel up does a fast stab instead.
-Bow RMB: hold for 3 arrows (3x stamina). Wheel: add / remove nocks (-10% damage each, reset on shot).
-Staff: LMB swings, RMB casts, wheel overheads. Attacks and abilities need stamina."""
+const MOVEMENT := """Hold Q to strafe left.    Hold E to strafe right.
+On the ground, hold Q or E and press Shift + Space to dive that way."""
+const FOOTNOTE := """Space: jump.    Shift + Space: roll on the ground.    In midair, either uses an air jump.
+Shift + LMB: weapon-specific cuts.    Ctrl + Wheel: zoom.    Hold X: sell ground loot.
+Wheel: up to stab, down for overhead. Two-handed melee: 2x overhead either way.
+Dual: wheel guards for 1s. Main-hand dagger: wheel up for a fast stab instead.
+Bow: hold RMB for 3 arrows (3x stamina). Wheel: +/- nocks (-10% each, reset on shot).
+Staff: LMB swings, RMB casts, wheel overheads.    T: use your Armory skill (stamina)."""
 
 # --- the action table --------------------------------------------------------
 ## Warband keys as the scenes implement them. `[label, key, band]`; every key is
 ## listed on the left or the right of the board, or in the row beneath it.
+## Keep each gutter in band order so neighbouring labels can make room below.
 const LEFT_ACTIONS := [
+	["SHOULDER", "X", BAND_1],
+	["COVER", "F", BAND_2],
 	["MOVE", "W", BAND_3],
 	["SPRINT", "SHIFT", BAND_4],
-	["JUMP", "SPACE", FOOT_BAND],
 	["CROUCH", "C", BAND_5],
-	["COVER", "F", BAND_2],
-	["SHOULDER", "X", BAND_1],
+	["JUMP", "SPACE", FOOT_BAND],
 ]
 ## `[label, [keys], band, exit edge of the key]`. The mouse reads as combat on
 ## the right, next to the tiles it belongs to.
@@ -95,8 +98,8 @@ const RIGHT_ACTIONS := [
 	["GUARD / CUT", ["RMB"], 37.0, "right"],
 	["STAB", ["WHEEL"], 89.0, "right"],
 	["OVERHEAD", ["WHEEL"], CLUSTER_BAND, "bottom"],
-	["THROW", ["T"], BAND_4, "right"],
-	["SIDESTEP", ["Q", "E"], BAND_3, "right"],
+	["STRAFE", ["Q", "E"], BAND_3, "right"],
+	["SKILL", ["T"], BAND_4, "right"],
 ]
 ## The world row under the board, one label per key.
 const BOTTOM_ACTIONS := [
@@ -111,6 +114,7 @@ const BOTTOM_ACTIONS := [
 var _group: Control
 var _leaders: Control
 var _caption: Label
+var _movement: Label
 var _foot: Label
 var _tiles: Dictionary = {}       # token -> LedgerKeycap, in board order
 var _slots: Dictionary = {}       # token -> the rect the board gives it
@@ -162,8 +166,7 @@ func lit_keys() -> Array[String]:
 
 
 ## How many blood arrowheads the sheet actually draws: one per key of every
-## action, so `SIDESTEP` (Q and E) and `STAB`/`OVERHEAD` (one wheel) count twice
-## on their shared keys.
+## action. STRAFE has two keys; the wheel has two actions (STAB and OVERHEAD).
 func arrow_count() -> int:
 	return _runs.size()
 
@@ -173,13 +176,14 @@ func board_size() -> Vector2:
 	return Vector2(PLATE_W, PLATE_H) * _scale
 
 
-## The threads as drawn: one entry per arrowhead, `{label, tip, dir}`, with the
+## The threads as drawn: one entry per arrowhead, `{key, label, tip, dir}`, with the
 ## tip in page coordinates. A head that does not end on its label's edge is a
 ## legend that points at nothing.
 func leaders() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for run in _runs:
 		out.append({
+			"key": String(run["key"]),
 			"label": String(run["label"]),
 			"tip": _origin + (run["tip"] as Vector2) * _scale,
 			"dir": run["dir"],
@@ -255,7 +259,12 @@ func _build() -> void:
 
 	_build_actions()
 
-	_foot = _label(FOOTNOTE, 12, Ledger.INK_MUTED)
+	_movement = _label(MOVEMENT, 15, Ledger.BLOOD)
+	_movement.name = "Movement"
+	_movement.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(_movement)
+
+	_foot = _label(FOOTNOTE, 13, Ledger.INK_MUTED)
 	_foot.name = "Footnote"
 	_foot.add_theme_font_override("font", Ledger.FONT_ITALIC)
 	_foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -436,14 +445,16 @@ func _layout() -> void:
 	var page := size
 	if page.x < 64.0 or page.y < 64.0:
 		return
-	var band := BOTTOM_GAP + LABEL_H + FOOT_GAP + FOOT_H
+	# Only the board scales. Reserve the actual height of both text blocks first.
+	var movement_h := _movement.get_combined_minimum_size().y
+	var foot_h := _foot.get_combined_minimum_size().y
+	var band := CAPTION_H + BOTTOM_GAP + LABEL_H + FOOT_GAP + movement_h + NOTE_GAP + foot_h
 	var avail_w := page.x - LEFT_GUTTER - RIGHT_GUTTER - CORRIDOR * 2.0
 	var avail_h := page.y - band
-	_scale = maxf(MIN_SCALE, minf(1.0, minf(avail_w / GROUP_W,
-		avail_h / (PLATE_H + CAPTION_H))))
-	var content_h := (PLATE_H + CAPTION_H) * _scale + band
+	_scale = maxf(MIN_SCALE, minf(1.0, minf(avail_w / GROUP_W, avail_h / PLATE_H)))
+	var content_h := PLATE_H * _scale + band
 	var top := maxf(0.0, (page.y - content_h) * 0.5)
-	_origin = Vector2(LEFT_GUTTER + CORRIDOR, top + CAPTION_H * _scale)
+	_origin = Vector2(LEFT_GUTTER + CORRIDOR, top + CAPTION_H)
 	_group.position = _origin
 	_group.scale = Vector2(_scale, _scale)
 
@@ -453,8 +464,10 @@ func _layout() -> void:
 	_place_caption()
 	_place_sides()
 	_place_bottom()
-	_foot.position = Vector2(0.0, top + content_h - FOOT_H)
-	_foot.size = Vector2(page.x, FOOT_H)
+	_movement.position = Vector2(0.0, top + content_h - foot_h - NOTE_GAP - movement_h)
+	_movement.size = Vector2(page.x, movement_h)
+	_foot.position = Vector2(0.0, top + content_h - foot_h)
+	_foot.size = Vector2(page.x, foot_h)
 	_build_runs()
 	_leaders.queue_redraw()
 
@@ -466,11 +479,12 @@ func _place_caption() -> void:
 		_origin.y - CAPTION_H)
 
 
-## The two side gutters: labels hung on the band their thread runs along, so a
-## label can never sit on top of another one's line.
+## At narrow widths the seams get closer than a line of text. Spread the
+## labels down each gutter independently and bend the leaders to meet them.
 func _place_sides() -> void:
 	var left_edge := LEFT_GUTTER
 	var right_edge := _origin.x + GROUP_W * _scale + CORRIDOR
+	var next_y := {"left": 0.0, "right": 0.0}
 	for spec in _specs:
 		var place := String(spec["place"])
 		if place == "bottom":
@@ -478,7 +492,9 @@ func _place_sides() -> void:
 		var node: Label = spec["node"]
 		var width := _width(String(spec["label"]))
 		var y := _origin.y + float(spec["band"]) * _scale - LABEL_H * 0.5
+		y = maxf(y, next_y[place])
 		node.size = Vector2(width, LABEL_H)
+		next_y[place] = y + node.size.y + 2.0
 		if place == "left":
 			node.position = Vector2(left_edge - width, y)
 		else:
@@ -501,12 +517,13 @@ func _place_bottom() -> void:
 			"left": 0.0,
 		})
 	items.sort_custom(func(a, b): return float(a["want"]) < float(b["want"]))
-	var cursor := _origin.x
+	# Below the board the row can use the gutters too.
+	var cursor := 0.0
 	for item in items:
 		var left := maxf(float(item["want"]) - float(item["w"]) * 0.5, cursor)
 		item["left"] = left
 		cursor = left + float(item["w"]) + SLOT_GAP
-	var limit := _origin.x + PLATE_W * _scale
+	var limit := size.x
 	for i in range(items.size() - 1, -1, -1):
 		var item: Dictionary = items[i]
 		var left := minf(float(item["left"]), limit - float(item["w"]))
@@ -530,25 +547,24 @@ func _width(text: String) -> float:
 # --- leaders -----------------------------------------------------------------
 
 ## One thread per action key: out of the key's edge, along a seam, then into the
-## label's edge under a blood head. Two keys on one label (`Q`/`E`, the wheel's
-## two directions) enter a few pixels apart so both heads stay visible.
+## label's edge under a blood head. Two keys on one label enter a few pixels
+## apart so both heads stay visible.
 func _build_runs() -> void:
 	_runs.clear()
 	for spec in _specs:
 		var keys: Array = spec["keys"]
 		var place := String(spec["place"])
-		var band := float(spec["band"])
 		var middle := (keys.size() - 1) * 0.5
 		for i in keys.size():
 			var token := String(keys[i])
 			if place == "bottom":
 				_runs.append(_bottom_run(spec, token))
 			else:
-				var tip_y := band + (float(i) - middle) * TWIN_OFFSET * 2.0
-				_runs.append(_side_run(spec, token, tip_y))
+				var offset := (float(i) - middle) * TWIN_OFFSET * 2.0
+				_runs.append(_side_run(spec, token, offset))
 
 
-func _side_run(spec: Dictionary, token: String, tip_y: float) -> Dictionary:
+func _side_run(spec: Dictionary, token: String, offset: float) -> Dictionary:
 	var cap: Control = _tiles[token]
 	var exit := String(spec["exit"])
 	var half := cap.size * 0.5
@@ -562,12 +578,20 @@ func _side_run(spec: Dictionary, token: String, tip_y: float) -> Dictionary:
 			start = Vector2(cap.position.x + half.x, cap.position.y)
 	var left := String(spec["place"]) == "left"
 	var edge := (-CORRIDOR / _scale) if left else (GROUP_W + CORRIDOR / _scale)
-	var tip := Vector2(edge, tip_y)
+	var rect: Rect2 = spec["rect"]
+	var tip := Vector2(edge, (rect.get_center().y - _origin.y + offset) / _scale)
+	var seam_y := float(spec["band"]) + offset
 	var points := PackedVector2Array([start])
-	if absf(start.y - tip_y) > 0.5:
-		points.append(Vector2(start.x, tip_y))
+	if absf(start.y - seam_y) > 0.5:
+		points.append(Vector2(start.x, seam_y))
+	if absf(seam_y - tip.y) > 0.5:
+		var side_x := 0.0 if left else GROUP_W
+		if start.x != side_x:
+			points.append(Vector2(side_x, seam_y))
+		points.append(Vector2(edge + (HEAD_LEN if left else -HEAD_LEN), tip.y))
 	points.append(tip)
 	return {
+		"key": token,
 		"points": points,
 		"tip": tip,
 		"dir": Vector2(-1.0, 0.0) if left else Vector2(1.0, 0.0),
@@ -594,6 +618,7 @@ func _bottom_run(spec: Dictionary, token: String) -> Dictionary:
 	return {
 		"points": points,
 		"tip": tip,
+		"key": token,
 		"dir": Vector2(0.0, 1.0),
 		"label": spec["label"],
 	}

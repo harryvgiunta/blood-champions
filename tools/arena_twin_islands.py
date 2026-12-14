@@ -16,7 +16,9 @@ def build():
     floor = planar_union(polygons, lambda p: any(inside(p, poly) for poly in polygons))
     arena.mesh("FloorIslandsAndThreeCauseways", floor, floor=True)
     for i, loop in enumerate(boundary_loops(floor)):
-        arena.wall(loop, f"BoundaryIslandCliff{i}", width=0.8)
+        # Only the outer shore encloses the middle of the central causeway.
+        arena.wall(loop, f"BoundaryIslandCliff{i}", width=0.8,
+                   radial_inset=not inside((0, 0), loop))
     for i, (x, y) in enumerate(((-30, 13), (31, -13), (-30, -16))):
         arena.rock(f"CoverIslandOutcrop{i}", (x, y, -0.15), 1.5, 3.4 + i * 0.4)
     # Keep the three causeways and their mouths open; these pockets occupy

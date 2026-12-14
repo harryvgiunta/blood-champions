@@ -132,7 +132,7 @@ const WEAPON_TAGS := ["bow", "staff", "sword", "two_hand", "dagger", "shield",
 ## A row is on the surface when one of these keys improves its effect.
 const CHEST_KEYS := {
 	CHEST_DAMAGE: ["damage_mult", "compact_damage_factor", "slide_damage", "melee_damage_mult", "flat_damage",
-		"wave_damage", "spell_damage_mult", "throw_damage_mult", "throw_cold", "throw_fire", "throw_nature",
+		"wave_damage", "spell_damage_mult", "skill_level", "throw_damage_mult", "throw_cold", "throw_fire", "throw_nature",
 		"dot_damage_mult", "physical_damage_mult", "fire_damage_mult", "nature_damage_mult", "ice_damage_mult",
 		"rend_chance", "poison_chance", "burn_chance", "cold_chance",
 		"ability_damage_mult", "arrow_damage_mult", "damage_high_hp_mult", "damage_planted_mult",
@@ -147,14 +147,14 @@ const CHEST_KEYS := {
 		"regen_hp_per_s", "regen_window", "damage_taken_mult",
 		"mark_damage_taken_mult", "dodge_chance", "passive_block_chance",
 		"guard_cost_mult"],
-	# Only actual stamina savings or refunds qualify, not movement distance,
-	# spell damage, extra attacks or blast size.
-	CHEST_STAMINA: ["guard_cost_mult", "parry_refund", "stamina_on_kill",
-		"attack_stamina_reduction", "ability_stamina_reduction"],
-	# Speed covers movement, casting and throw cooldown, not projectile travel.
+	# Capacity, refunds and savings, not movement distance or spell power.
+	CHEST_STAMINA: ["max_stamina_mult", "stamina_on_kill",
+		"guard_cost_mult", "parry_refund", "attack_stamina_reduction", "ability_stamina_reduction",
+		"skill_stamina_flat"],
+	# Speed covers movement, casting and skill cooldown, not projectile travel.
 	CHEST_SPEED: ["move_mult", "roll_distance", "roll_speed", "roll_charges",
-		"roll_regen", "step_distance", "step_speed", "step_recovery",
-		"slide_speed", "slide_duration", "air_jumps", "slide_damage", "spell_cast_mult", "throw_cooldown_reduction"],
+		"roll_regen", "slide_speed", "slide_duration", "air_jumps", "slide_damage",
+		"spell_cast_mult", "throw_cooldown_reduction"],
 	CHEST_LUCK: ["luck", "drop_chance", "chest_chance",
 		"double_throw_chance", "triple_throw_chance", "melee_throw_chance",
 		"chest_offers", "chest_mods", "keep_offer", "extra_chest_kills",
@@ -420,24 +420,22 @@ static func surface_payout(surface: String) -> String:
 
 
 ## The ability family is not the active ability catalog: its rows are run upgrades
-## to the throw, roll, guard and parry buttons, plus the weapon-family upgrades
-## below. This is the verb each of the verb rows modifies, so an upgrade card, the
-## ability index and the design record all name the same category. A verb row with
-## no entry here is a catalog bug.
+## to kit actions and weapon families. Live skill upgrades keep their original
+## save IDs and stat keys. Only pending throw-specific designs use the old verb.
 const VERB_TAGS := {
-	"fleet_roll": "roll",
-	"heavy_throw": "throw", "sticky_throw": "throw", "wide_burst": "throw",
-	"double_throw": "throw", "melee_throw": "throw", "quick_throw": "throw",
-	"cold_throw": "throw", "fire_throw": "throw", "nature_throw": "throw",
-	"braced_guard": "guard",
+	"level_up_skill": "skill", "heavy_throw": "skill", "quick_throw": "skill", "efficient_skill": "skill",
+	"double_throw": "skill", "triple_throw": "skill", "melee_throw": "skill",
+	"cold_throw": "skill", "fire_throw": "skill", "nature_throw": "skill",
+	"fleet_roll": "roll", "braced_guard": "guard",
+	"sticky_throw": "throw", "wide_burst": "throw",
 	"throw_shove": "throw", "throw_burst": "throw", "throw_ring": "throw",
-	"grenadier": "throw", "triple_throw": "throw", "layered_throw": "throw",
+	"grenadier": "throw", "layered_throw": "throw",
 	"repulsion": "roll", "black_hole": "throw", "ability_ring": "throw",
 	"ammo_ring": "throw", "dagger_dash": "roll", "parry_master": "parry",
 	"spinning_blade": "throw", "homing_blades": "throw",
 }
 ## The verbs in display order.
-const VERB_ORDER := ["throw", "roll", "guard", "parry"]
+const VERB_ORDER := ["skill", "roll", "guard", "parry", "throw"]
 
 ## A class match is necessary but not sufficient: a staff carries melee and
 ## spell classes, but not sword/dagger/bow/shield tags. Some upgrades also need
@@ -495,12 +493,10 @@ const LUCK_LEGENDARY_CAP := 35.0
 ## so greed is a bargain the party buys and never a gate's promise.
 const GREED_SHARE := 6.0
 
-## A clear and its chest fund part of a purchase; kills and relics make up the rest.
-const SHOP_BASE := 88
-const SHOP_STEP := 4
-const TIER_SURCHARGE := {
-	RARITY_COMMON: 0, RARITY_UNCOMMON: 16, RARITY_RARE: 32,
-	RARITY_EPIC: 54, RARITY_LEGENDARY: 100, RARITY_GREED: 76,
+## A grade has one list price across gear, upgrades and first lessons.
+const BASE_PRICE := {
+	RARITY_COMMON: 80, RARITY_UNCOMMON: 160, RARITY_RARE: 320,
+	RARITY_EPIC: 600, RARITY_LEGENDARY: 960, RARITY_GREED: 760,
 }
 
 ## The whole pool. Rows are grouped by family, then tier, then the order the
@@ -845,7 +841,7 @@ const MODS := [
 		"stats": {"melee_damage_mult": 0.3, "damage_mult": -0.12}, "flags": {},
 	},
 
-	# --- kit: the throw, the guard, the roll, the bandage --------------------
+	# --- kit: equipped skill, guard, roll and parry --------------------------
 	{
 		"weapon_classes": Kit.ALL,
 		"inventory": INVENTORY_UPGRADE,
@@ -857,10 +853,10 @@ const MODS := [
 	{
 		"weapon_classes": Kit.ALL, "requires": "armed",
 		"inventory": INVENTORY_DAMAGE,
-		"id": "heavy_throw", "name": "Heavy Throw", "family": FAMILY_ABILITY,
+		"id": "heavy_throw", "name": "Heavy Skill", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Throws and their shockwaves deal 100% more damage per rank.",
-		"stats": {"throw_damage_mult": 1.0}, "flags": {},
+		"description": "+100% skill damage and +20% of the base skill cooldown per rank.",
+		"stats": {"throw_damage_mult": 1.0, "throw_cooldown_reduction": -0.20}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.MELEE,
@@ -921,9 +917,9 @@ const MODS := [
 	{
 		"weapon_classes": Kit.ALL, "requires": "armed",
 		"inventory": INVENTORY_ABILITY,
-		"id": "triple_throw", "name": "Triple Throw", "family": FAMILY_ABILITY,
+		"id": "triple_throw", "name": "Triple Skill", "family": FAMILY_ABILITY,
 		"rarity": RARITY_RARE, "max_stacks": MAX_STACKS,
-		"description": "5% chance per rank to throw three items at once for full damage. Rolls before Double Throw.",
+		"description": "5% chance per rank to use your equipped skill three times for one cost. Rolls before Double Skill.",
 		"stats": {"triple_throw_chance": 0.05}, "flags": {},
 	},
 	{
@@ -1008,7 +1004,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "echo_cast", "name": "Echo Cast", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Attack skills have an 8% chance to queue a full attack at 5x speed. Stacks raise the chance with diminishing returns. Bonus attacks can chain.",
+		"description": "Attack abilities have an 8% chance to queue a full attack at 5x speed. Stacks raise the chance with diminishing returns. Bonus attacks can chain.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
@@ -1016,7 +1012,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "focused_force", "name": "Focused Force", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "About 9% more skill damage alone; further power adds less. Basic attacks are unchanged.",
+		"description": "About 9% more ability damage alone; further power adds less. Basic attacks and your equipped skill are unchanged.",
 		"stats": {"ability_damage_mult": 0.1}, "flags": {},
 	},
 	{
@@ -1024,7 +1020,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "broad_arc", "name": "Broad Arc", "family": FAMILY_ABILITY,
 		"tags": ["melee"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Melee skills cleave 1 more enemy per stack on the opening strike (up to 3 extra). Skill damage rises by about 4% at first, then less per stack.",
+		"description": "Melee abilities cleave 1 more enemy per stack on the opening strike (up to 3 extra). Ability damage rises by about 4% at first, then less per stack.",
 		"stats": {"ability_cleave": 1.0, "ability_damage_mult": 0.04}, "flags": {},
 	},
 	{
@@ -1081,7 +1077,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "double_nock", "name": "Double Nock", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Once per draw or bow skill, gain about an 8.5% chance to queue a full attack at 5x speed. Stacks raise the chance; bonus attacks can chain.",
+		"description": "Once per draw or bow ability, gain about an 8.5% chance to queue a full attack at 5x speed. Stacks raise the chance; bonus attacks can chain.",
 		"stats": {"extra_arrow_chance": 0.1}, "flags": {},
 	},
 	{
@@ -1121,7 +1117,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "cleaving_steel", "name": "Cleaving Steel", "family": FAMILY_ABILITY,
 		"tags": ["sword"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Sword skills cleave 1 more enemy per stack on the opening strike (up to 3 extra). Skill damage rises by about 7.4% at first, then less per stack.",
+		"description": "Sword abilities cleave 1 more enemy per stack on the opening strike (up to 3 extra). Ability damage rises by about 7.4% at first, then less per stack.",
 		"stats": {"ability_cleave": 1.0, "ability_damage_mult": 0.08}, "flags": {},
 	},
 	{
@@ -1129,7 +1125,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "heavy_arc", "name": "Heavy Arc", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Two-handed skills cleave 1 more enemy per stack on the opening strike (up to 3 extra). Skill damage rises by about 7.4% at first, then less per stack.",
+		"description": "Two-handed abilities cleave 1 more enemy per stack on the opening strike (up to 3 extra). Ability damage rises by about 7.4% at first, then less per stack.",
 		"stats": {"ability_cleave": 1.0, "ability_damage_mult": 0.08}, "flags": {},
 	},
 	{
@@ -1137,7 +1133,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "momentum", "name": "Momentum", "family": FAMILY_ABILITY,
 		"tags": ["two_hand"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "About 15% more two-hand skill damage alone. Additional power adds less.",
+		"description": "About 15% more two-handed ability damage alone. Additional power adds less.",
 		"stats": {"ability_damage_mult": 0.18}, "flags": {},
 	},
 	{
@@ -1186,7 +1182,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "shield_force", "name": "Shield Force", "family": FAMILY_ABILITY,
 		"tags": ["shield"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "About 13% more shield skill damage alone. Additional power adds less.",
+		"description": "About 13% more shield ability damage alone. Additional power adds less.",
 		"stats": {"ability_damage_mult": 0.15}, "flags": {},
 	},
 	{
@@ -1194,7 +1190,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "spiral_shot", "name": "Spiral Shot", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Normal arrows and bow skill shots fly in a spiral. Arrow damage rises by about 13% at first, then less per stack.",
+		"description": "Normal arrows and bow ability shots fly in a spiral. Arrow damage rises by about 13% at first, then less per stack.",
 		"stats": {"bow_spiral": 1.0, "arrow_damage_mult": 0.15}, "flags": {},
 	},
 	{
@@ -1202,7 +1198,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "split_fletching", "name": "Split Fletching", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Draws and bow skills fire 1 extra arrow per stack at 25% damage (up to 2 extra). Arrow damage rises by about 5.7% at first, then less per stack.",
+		"description": "Draws and bow abilities fire 1 extra arrow per stack at 25% damage (up to 2 extra). Arrow damage rises by about 5.7% at first, then less per stack.",
 		"stats": {"arrow_split": 1.0, "arrow_damage_mult": 0.06}, "flags": {},
 	},
 	{
@@ -1218,7 +1214,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "homing_fletching", "name": "Homing Fletching", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_EPIC, "max_stacks": MAX_STACKS,
-		"description": "Normal arrows and bow skill shots seek the nearest enemy within 30 m. Each stack adds less steering than the last.",
+		"description": "Normal arrows and bow ability shots seek the nearest enemy within 30 m. Each stack adds less steering than the last.",
 		"stats": {"arrow_homing": 1.0}, "flags": {},
 	},
 	{
@@ -1234,7 +1230,7 @@ const MODS := [
 		"inventory": INVENTORY_DAMAGE,
 		"id": "overcharge", "name": "Overcharge", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "About 23% more skill damage alone. Shares the same curve as other skill power.",
+		"description": "About 23% more ability damage alone. Shares the same curve as other ability power.",
 		"stats": {"ability_damage_mult": 0.3}, "flags": {},
 	},
 	{
@@ -1242,7 +1238,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "chain_cast", "name": "Chain Cast", "family": FAMILY_ABILITY,
 		"tags": ["any"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Attack skills have an 8% chance to queue a full attack at 5x speed. Shares a roll with Echo Cast. Stacks raise the chance; bonus attacks can chain.",
+		"description": "Attack abilities have an 8% chance to queue a full attack at 5x speed. Shares a roll with Echo Cast. Stacks raise the chance; bonus attacks can chain.",
 		"stats": {"ability_recast_chance": 1.0}, "flags": {},
 	},
 	{
@@ -1299,7 +1295,7 @@ const MODS := [
 		"inventory": INVENTORY_ABILITY,
 		"id": "hunters_focus", "name": "Hunter's Focus", "family": FAMILY_ABILITY,
 		"tags": ["bow"], "rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Draws and bow skills gain 1 extra arrow per stack at 25% damage (up to 2 extra) and a rising chance to chain a full attack at 5x speed, starting at about 8.5%.",
+		"description": "Draws and bow abilities gain 1 extra arrow per stack at 25% damage (up to 2 extra) and a rising chance to chain a full attack at 5x speed, starting at about 8.5%.",
 		"stats": {"arrow_split": 1.0, "extra_arrow_chance": 0.1}, "flags": {},
 	},
 
@@ -1309,8 +1305,8 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "stamina_on_kill", "name": "Stamina on Kill", "family": FAMILY_PERK,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Restore 2 stamina per credited kill per stack, up to 20 at 10 stacks. Cannot exceed maximum stamina or restore stamina while dead or downed.",
-		"stats": {"stamina_on_kill": 2.0}, "flags": {},
+		"description": "Restore 20 stamina per credited kill per stack, up to 200 at 10 stacks. Cannot exceed maximum stamina or restore stamina while dead or downed.",
+		"stats": {"stamina_on_kill": 20.0}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.ALL,
@@ -1569,38 +1565,6 @@ const MODS := [
 	},
 	{
 		"weapon_classes": Kit.ALL,
-		"inventory": INVENTORY_UPGRADE,
-		"id": "lightfoot", "name": "Lightfoot", "family": FAMILY_PERK,
-		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+0.15 m of side step distance per stack.",
-		"stats": {"step_distance": 0.15}, "flags": {},
-	},
-	{
-		"weapon_classes": Kit.ALL,
-		"inventory": INVENTORY_UPGRADE,
-		"id": "spring_step", "name": "Spring Step", "family": FAMILY_PERK,
-		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Side step recovery is 6% shorter per stack, up to 60% shorter.",
-		"stats": {"step_recovery": 0.06}, "flags": {},
-	},
-	{
-		"weapon_classes": Kit.ALL,
-		"inventory": INVENTORY_UPGRADE,
-		"id": "quick_heel", "name": "Quick Heel", "family": FAMILY_PERK,
-		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+6% side step speed per stack, without changing its distance.",
-		"stats": {"step_speed": 0.06}, "flags": {},
-	},
-	{
-		"weapon_classes": Kit.ALL,
-		"inventory": INVENTORY_UPGRADE,
-		"id": "skirmish_legs", "name": "Skirmish Legs", "family": FAMILY_PERK,
-		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+4% movement speed and +0.10 m side step distance per stack.",
-		"stats": {"move_mult": 0.04, "step_distance": 0.10}, "flags": {},
-	},
-	{
-		"weapon_classes": Kit.ALL,
 		"requires": "armed",
 		"inventory": INVENTORY_DAMAGE,
 		"id": "health_is_power", "name": "Health Is Power", "family": FAMILY_PERK,
@@ -1747,7 +1711,7 @@ const MODS := [
 		"inventory": INVENTORY_UPGRADE,
 		"id": "level_up", "name": "Level Up", "family": FAMILY_PERK,
 		"rarity": RARITY_LEGENDARY, "max_stacks": MAX_STACKS,
-		"description": "Each combat clear has a 10% chance per stack to raise a random eligible skill or other non-Greed upgrade by 1 rank.",
+		"description": "Each combat clear has a 10% chance per stack to raise a random eligible ability or other non-Greed upgrade by 1 rank.",
 		"stats": {"levelup_per_island": 0.1}, "flags": {},
 	},
 	{
@@ -2086,45 +2050,52 @@ const MODS := [
 
 	{
 		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_ABILITY,
-		"id": "double_throw", "name": "Double Throw", "family": FAMILY_ABILITY,
+		"id": "double_throw", "name": "Double Skill", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "10% chance per rank to throw two items at once for full damage. No extra stamina or charges.",
+		"description": "10% chance per rank to use your equipped skill twice. No extra stamina or charges.",
 		"stats": {"double_throw_chance": 0.10}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.MELEE, "inventory": INVENTORY_ABILITY,
-		"id": "melee_throw", "name": "Reflex Throw", "family": FAMILY_ABILITY,
+		"id": "melee_throw", "name": "Melee Reflex", "family": FAMILY_ABILITY,
 		"rarity": RARITY_UNCOMMON, "max_stacks": MAX_STACKS,
-		"description": "5% chance per rank on melee hit to throw at the farthest enemy within 12 m. The one you hit is a last resort. Normal stamina and cooldown.",
+		"description": "Melee hits have a 5% chance per rank to fire your equipped skill at the farthest other enemy within 12 m, or the victim if alone. Normal cost and cooldown.",
 		"stats": {"melee_throw_chance": 0.05}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_DAMAGE,
-		"id": "cold_throw", "name": "Cold Throw", "family": FAMILY_ABILITY,
+		"id": "cold_throw", "name": "Cold Skill", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Throws and their shockwaves inflict one stack of Cold per rank. Three stacks freeze the enemy.",
+		"description": "Each hit from your equipped skill inflicts one stack of Cold per rank. Three stacks freeze the enemy.",
 		"stats": {"throw_cold": 1.0}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_DAMAGE,
-		"id": "fire_throw", "name": "Fire Throw", "family": FAMILY_ABILITY,
+		"id": "fire_throw", "name": "Fire Skill", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Throws and their shockwaves inflict one stack of Fire burn per rank.",
+		"description": "Each hit from your equipped skill inflicts one stack of Burn per rank.",
 		"stats": {"throw_fire": 1.0}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_DAMAGE,
-		"id": "nature_throw", "name": "Nature Throw", "family": FAMILY_ABILITY,
+		"id": "nature_throw", "name": "Nature Skill", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Throws and their shockwaves inflict one stack of Nature poison per rank.",
+		"description": "Each hit from your equipped skill inflicts one stack of Poison per rank.",
 		"stats": {"throw_nature": 1.0}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_UPGRADE,
-		"id": "quick_throw", "name": "Quick Throw", "family": FAMILY_ABILITY,
+		"id": "quick_throw", "name": "Quick Skill", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Reduces Throw’s base cooldown by 10% per rank, down to 0.25 seconds.",
+		"description": "Cuts your equipped skill’s base cooldown by 10% per rank, down to 0.25 seconds.",
 		"stats": {"throw_cooldown_reduction": 0.10}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "inventory": INVENTORY_DAMAGE,
+		"id": "level_up_skill", "name": "Level Up Skill", "family": FAMILY_ABILITY,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "+1 level per rank to your equipped skill. Each skill grows differently, gaining damage, extra hits or a wider reach. Levels carry over when you switch skills.",
+		"stats": {"skill_level": 1.0}, "flags": {},
 	},
 
 	# Explicit bargains. The separate terms price the stall and compose the
@@ -2214,6 +2185,31 @@ const MODS := [
 		"benefit": "No benefit", "cost": "−50% earned gold; enemies gain 40% HP",
 		"stats": {"currency_mult": -0.50, "enemy_health_mult": 0.40}, "flags": {},
 	},
+
+	# Percentage stamina perks.
+	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
+		"id": "deep_reserves", "name": "Deep Reserves", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "+10% base maximum stamina per stack, up to +100%. Increasing the maximum does not refill stamina.",
+		"stats": {"max_stamina_mult": 0.10}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL,
+		"inventory": INVENTORY_UPGRADE,
+		"id": "victors_breath", "name": "Victor's Breath", "family": FAMILY_PERK,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "Restore 20 stamina per credited kill per stack, up to 200 at 10 stacks. Stacks with Stamina on Kill. No effect while dead or downed.",
+		"stats": {"stamina_on_kill": 20.0}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "inventory": INVENTORY_UPGRADE,
+		"id": "efficient_skill", "name": "Efficient Skill", "family": FAMILY_ABILITY,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "Your T skill costs 8 less stamina per rank after other discounts, down to zero.",
+		"stats": {"skill_stamina_flat": 8.0}, "flags": {},
+	},
 ]
 
 static var _by_id: Dictionary = {}
@@ -2296,7 +2292,7 @@ static func inventory_group_of(mod_id: String) -> String:
 	return str(get_mod(mod_id).get("inventory", ""))
 
 
-## The verb a kit row upgrades - throw, roll, guard, parry - or "" for a row in
+## The verb a kit row upgrades - skill, roll, guard, parry - or "" for a row in
 ## another family. The active ability catalog is `ability_rules.gd`; this is the
 ## category its kit upgrades belong to.
 static func verb_of(mod_id: String) -> String:
@@ -2306,7 +2302,7 @@ static func verb_of(mod_id: String) -> String:
 
 
 ## The ability-family tags a row applies to: bow, sword, two_hand, dagger,
-## staff, shield, any, melee, ranged, or a verb for the old throw/roll rows.
+## staff, shield, any, melee or ranged. Kit actions use verb_of instead.
 ## Rows outside the ability family have no tags and are not carrier-specific.
 static func tags_of(mod_id: String) -> Array[String]:
 	var out: Array[String] = []
@@ -2466,8 +2462,21 @@ static func _normalise(weights: Dictionary) -> Dictionary:
 	return out
 
 
+## Soft cap: a slow opening, half the 360-gold bonus by the Forest boss,
+## then diminishing increases in the Cave. The bonus is in quarter-price units.
+static func level_bonus(level: int) -> int:
+	var depth := maxf(0.0, level - 1.0) / 9.0
+	return roundi(360.0 * depth * depth / (1.0 + depth * depth))
+
+
 static func stall_price(tier: String, level: int) -> int:
-	return SHOP_BASE + SHOP_STEP * maxi(1, level) + int(TIER_SURCHARGE.get(tier, 0))
+	return int(BASE_PRICE[tier]) + 4 * level_bonus(level)
+
+
+## Even a half-price delivery with the full 40% discount costs 30% of list.
+static func sell_price(tier: String, level: int) -> int:
+	if tier not in STANDARD_TIERS: return 0
+	return int(stall_price(tier, level) / 4)
 
 
 # --- one unpromised shelf ---------------------------------------------------

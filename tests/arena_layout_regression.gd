@@ -300,7 +300,37 @@ func _sweep_boundary(stage: RogueliteStage, tag: String) -> void:
 			break
 		if exercised: break
 	check(exercised, tag + ": no walkable front-side perimeter sweep exercised")
+	if layout.id == "twin_islands":
+		_sweep_bridge_corners(stage, actor, tag)
 	actor.free()
+
+
+## The west wall at (-4, 5) used to admit a player under the upper bank.
+## Probe both gaps from the island side, then slide onto the middle bridge.
+func _sweep_bridge_corners(stage: RogueliteStage, actor: CharacterBody3D, tag: String) -> void:
+	var layout := stage.arena_layout
+	var scale := float(layout.metadata.layout.get("compact_scale", 1.0))
+	var space := stage.get_world_3d().direct_space_state
+	actor.floor_snap_length = 0.5
+	for side: float in [-1.0, 1.0]:
+		for bank: float in [-1.0, 1.0]:
+			var out := Vector3.RIGHT * side
+			var wall := layout.to_global(Vector3(4.0 * side * scale, 1.0, 5.0 * bank * scale))
+			var ray := PhysicsRayQueryParameters3D.create(wall + out, wall - out, 1)
+			ray.hit_back_faces = false
+			var hit := space.intersect_ray(ray)
+			check(not hit.is_empty() and hit.position.distance_to(wall) < 0.01,
+				tag + ": missing playable cliff face at " + str(wall))
+			actor.global_position = wall + out
+			var contact := actor.move_and_collide(-out * 1.5)
+			check(contact != null and contact.get_normal().dot(out) > 0.99
+				and absf(contact.get_travel().length() - 0.70) < 0.03,
+				tag + ": player entered the cliff at " + str(wall))
+			for step in 24:
+				actor.velocity = Vector3.FORWARD * bank * 7.2 - out + Vector3.DOWN
+				actor.move_and_slide()
+			check(actor.is_on_floor() and absf(layout.to_local(actor.global_position).z) < 3.0 * scale,
+				tag + ": player caught on the bridge corner at " + str(wall))
 
 
 ## The Ring's inner wall used to pinch a capsule between the ledge and the

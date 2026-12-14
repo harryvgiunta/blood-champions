@@ -4,6 +4,7 @@ extends Node3D
 ## those same characters from the host's roster and simulate only prediction.
 
 const ControllerScript = preload("res://scripts/warband/possession_controller.gd")
+const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
 const HudScript = preload("res://scripts/warband/warband_hud.gd")
 ## The `I` panel is the corpse screen, which extends the paperdoll: a living body's
@@ -75,6 +76,7 @@ const WORLD_SOURCE := 92
 const TOWN_PAD := 26.0
 ## How close a body has to stand to something to loot it by hand.
 const LOOT_REACH := 2.6
+const SELL_HOLD_SECONDS := 0.8
 ## `ArenaActor` clamps a body to a square around the world origin, and the town
 ## stands more than a kilometre and a third south of the camp: this is the whole
 ## map, with room to spare. A bound that fitted one area would wall the world in
@@ -178,6 +180,8 @@ var _last_ping_msec: Dictionary = {}
 var _local_ping_msec := 0
 var _prompt_text := ""
 var _focus_pickup: WarbandPickup
+var _sell_drop_id := 0
+var _sell_elapsed := 0.0
 var _focus_corpse := 0
 ## The player's own body went down while a panel was up: the tip is offered on
 ## the first frame the screen is clear again rather than written over a read.
@@ -242,8 +246,9 @@ func _ready() -> void:
 func _notification(what: int) -> void:
 	# Switching windows can swallow key-up. Never leave the host working a
 	# hold that the local player can no longer release.
-	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT] and _reviving:
-		_cancel_revive()
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_sell_drop_id = 0
+		if _reviving: _cancel_revive()
 
 
 func _exit_tree() -> void:
@@ -371,6 +376,7 @@ func _physics_process(delta: float) -> void:
 
 func _step_world(delta: float) -> void:
 	if not is_instance_valid(controller):
+		_sell_drop_id = 0
 		if _reviving: _clear_revive()
 		_update_prompt()
 		return
@@ -394,6 +400,7 @@ func _step_world(delta: float) -> void:
 	Perf.end()
 	Perf.begin("world.prompts")
 	_update_prompt()
+	if _sell_drop_id != 0: _tick_sale(delta)
 	_push_downed_tip()
 	_update_bandage_tip()
 	Perf.end()
@@ -450,10 +457,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_B:
 			if _try_world_ping():
 				get_viewport().set_input_as_handled()
-		KEY_X:
-			if roguelite != null and roguelite.has_gate_vote():
-				roguelite.cancel_gate_vote(controller.local_peer_id)
-				get_viewport().set_input_as_handled()
 		KEY_G:
 			if roguelite != null and roguelite.has_gate_vote() and not _reviving:
 				roguelite.ready_gate_vote(controller.local_peer_id)
@@ -475,8 +478,12 @@ func _input(event: InputEvent) -> void:
 			return
 	if _loot_click(event):
 		return
-	if not (event is InputEventKey) or event.echo or event.keycode != KEY_G:
+	if not (event is InputEventKey) or event.echo:
 		return
+	if event.keycode == KEY_X and _sale_input(event.pressed):
+		get_viewport().set_input_as_handled()
+		return
+	if event.keycode != KEY_G: return
 	if event.pressed:
 		if _reviving or _begin_revive():
 			get_viewport().set_input_as_handled()
@@ -866,6 +873,8 @@ func _wire_projectiles(actor) -> void:
 		combat.shot.connect(_on_body_shot.bind(actor))
 	if not combat.thrown.is_connected(_on_body_thrown):
 		combat.thrown.connect(_on_body_thrown.bind(actor))
+	if not combat.skill_requested.is_connected(_on_body_skill):
+		combat.skill_requested.connect(_on_body_skill.bind(actor))
 	combat.ammo_gate = Callable()
 
 
@@ -950,7 +959,12 @@ func _claim_thrown_piece(target, shooter: Node3D, peer: int, player_id: int, cla
 	return bool(warband.take_player_drop(player_id, "worn", "main", claim.item).ok)
 
 
-## T releases the main weapon, never its ammunition or a spell.
+func _on_body_skill(point: Vector3, actor) -> void:
+	if _projectile_authority(actor) and not actor.downed:
+		SkillRunner.launch(self, actor, point)
+
+
+## The Throw skill releases the main weapon, never its ammunition or a spell.
 func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: float,
 		weapon: String, weapon_index: int, actor) -> void:
 	if not _projectile_authority(actor):
@@ -1399,6 +1413,7 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 			GearDropScript.strip_enemy_hand(enemy, off)
 		return
 	if not bool(enemy.get("replica")):
+		enemy.add_to_group(&"skill_corpses")
 		_pay_kill(reward)
 	# The steel comes out of its hand and lands in the dirt; what it still wears is
 	# the corpse screen's, so nothing is on offer twice. The body stays on the one
@@ -1551,6 +1566,7 @@ func _hostile_near(at: Vector3, radius: float) -> bool:
 
 
 func _on_pickup_taken(drop_id: int) -> void:
+	if drop_id == _sell_drop_id: _sell_drop_id = 0
 	if is_instance_valid(_focus_pickup) and _focus_pickup.drop_id == drop_id:
 		_focus_pickup = null
 		_write_prompt("")
@@ -1935,6 +1951,40 @@ func _try_loot() -> void:
 		hud.set_status("Collected %s." % pickup.label_text() if taken else "Cannot take that item.", 2.5)
 
 
+## Intercept X before the controller's shoulder swap only for a vote or a
+## quoted drop. A short tap still swaps shoulders; a hold sells one copy.
+func _sale_input(pressed: bool) -> bool:
+	if not pressed:
+		if _sell_drop_id == 0: return false
+		_sell_drop_id = 0
+		if _sell_elapsed < 0.3 and _loot_input_ready(_soul()):
+			controller.camera_rig.swap()
+		return true
+	if roguelite == null or _panel_open(): return false
+	if roguelite.has_gate_vote():
+		roguelite.cancel_gate_vote(controller.local_peer_id)
+		return true
+	if pickups.is_empty(): return false
+	_update_prompt()
+	if _focus_pickup == null or roguelite.sale_price(_focus_pickup.rarity) <= 0: return false
+	_sell_drop_id = _focus_pickup.drop_id
+	_sell_elapsed = 0.0
+	return true
+
+
+## Focus is resolved again each physics step. Never transfer a partial hold to
+## a neighbour, including an identical drop left behind by another player.
+func _tick_sale(delta: float) -> void:
+	if _focus_pickup == null or _focus_pickup.drop_id != _sell_drop_id or roguelite.has_gate_vote():
+		_sell_drop_id = 0
+		return
+	_sell_elapsed += delta
+	if _sell_elapsed < SELL_HOLD_SECONDS: return
+	var id := _sell_drop_id
+	_sell_drop_id = 0
+	controller.act("loot", {"kind":"sell", "id":id})
+
+
 func _show_lodged_result(ok: bool) -> void:
 	if is_instance_valid(hud):
 		hud.set_status("Pulled a blade back out." if ok else "Nothing within reach.", 2.0 if ok else 1.5)
@@ -1949,12 +1999,16 @@ func loot_for_peer(peer_id: int, kind: String, target_id: int, item_id: String =
 	var actor = controller.body_for_peer(peer_id)
 	if target_id <= 0 or not _can_work(actor):
 		return false
-	if kind in ["quick", "drop_pile"]:
+	if kind in ["quick", "drop_pile", "sell"]:
 		for pickup in pickups:
 			if not is_instance_valid(pickup) or pickup.drop_id != target_id or pickup.collected:
 				continue
 			if actor.global_position.distance_to(pickup.global_position) > LOOT_REACH:
 				return false
+			if kind == "sell":
+				if _wiped or not is_field_point(pickup.global_position) or _loot_owner(peer_id) <= 0:
+					return false
+				return roguelite.sell_drop(peer_id, pickup)
 			if kind == "drop_pile":
 				return not loot_hand.take_now(actor, {"kind": "drop", "pickup": pickup}, peer_id).is_empty()
 			return bool(loot.quick_loot(pickup, peer_id).ok)
@@ -2171,14 +2225,23 @@ func _update_prompt() -> void:
 			text = "The host tends the town's business."
 		elif not service.is_empty():
 			text = town.prompt_line(actor, service)
-	if text.is_empty():
-		text = _ground_prompt(actor)
-		if not text.is_empty() and roguelite != null and roguelite.is_running() \
-				and roguelite.nearest_prop(actor.global_position, roguelite.INTERACT_REACH, actor) != null:
-			# A used chest has no next action to advertise but still takes G.
-			_focus_pickup = null
+	if text.is_empty() or not pickups.is_empty():
+		var ground := _ground_prompt(actor)
+		# Props still own G, but a replaced piece can land right at a counter.
+		if text.is_empty() and not ground.is_empty() and not (roguelite != null and roguelite.is_running() \
+				and roguelite.nearest_prop(actor.global_position, roguelite.INTERACT_REACH, actor) != null):
+			text = ground
+		else:
 			_focus_corpse = 0
-			text = ""
+	if _focus_pickup != null and roguelite != null and not roguelite.has_gate_vote():
+		var price: int = roguelite.sale_price(_focus_pickup.rarity)
+		if price > 0:
+			if _sell_drop_id == _focus_pickup.drop_id:
+				text = "Selling %s  ·  %d gold\nHold X  ·  %d%%" % [_focus_pickup.label_text(), price,
+					floori(100.0 * _sell_elapsed / SELL_HOLD_SECONDS)]
+			else:
+				var hint := "Hold X · Sell for %d gold" % price
+				text = text + "\n" + hint if not text.is_empty() else hint
 	_write_prompt(text)
 
 

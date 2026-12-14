@@ -130,6 +130,11 @@ func _personal_gear() -> void:
 	for slot: String in Equipment.SLOTS:
 		check(_words(sheet.slot_rows[slot].button.get_parent()).contains(Equipment.slot_label(slot)), "the worn slot has its plain label: " + slot)
 	check(_words(sheet._column).contains("Right-click an owned item to drop it."), "the inventory explains its right-click drop gesture")
+	var special: Button = sheet._shelves.cells.get("skill:equipped")
+	if not check(special != null and special.icon != null, "the inventory separates the equipped skill from the starter"): return
+	special.grab_focus()
+	check(sheet._detail._type.text.contains("[T]") and not sheet.action_buttons.drop.visible
+		and sheet._detail._numbers.text.contains("Cooldown"), "the bound action explains its key and cooldown without offering a sale")
 	var town_drops := _ground_count()
 	var town_gear: Dictionary = game.warband.roster.equipped_of(who).duplicate()
 	await _right_click(sheet.slot_rows.main.button)
@@ -325,6 +330,8 @@ func _categories_and_details() -> void:
 		if pickup.run_payload.get("piece") == piece and pickup.floor_bound: dropped_rolls += 1
 	check(dropped_rolls == 1, "the displaced rolled piece is on the current floor exactly once")
 	sheet.close()
+	await _layout()
+	_check_sales(player, starter)
 	if not check(director.admin_goto_town().ok, "the expedition returns to town"): return
 	await _layout()
 	sheet.open(who)
@@ -332,6 +339,77 @@ func _categories_and_details() -> void:
 		and sheet.slot_rows.main.item_id == "bow_long" and sheet.slot_rows.chest.item_id != "armor_mail_chest",
 		"town shows only the original starting weapon, not carried or worn expedition loot")
 	sheet.close()
+
+func _press_x(pressed: bool) -> void:
+	var key := InputEventKey.new()
+	key.keycode = KEY_X
+	key.pressed = pressed
+	root.push_input(key, true)
+
+func _check_sales(player, starter: String) -> void:
+	var director = game.roguelite
+	var actor = player.body
+	var purse := int(director.gold())
+	var old: WarbandPickup = game.pickups.back()
+	if not check(old.pickup_kind == "run_armor" and old.rarity == Mods.RARITY_LEGENDARY, "replaced four-stat armor retains its grade"): return
+	var at: Vector3 = actor.global_position + 40.0 * Vector3.UP
+	actor.global_position = at
+	check(not game.loot_for_peer(1, "sell", old.drop_id) and director.gold() == purse, "a distant copy cannot be sold")
+	var material: WarbandPickup = game.spawn_pickup("wolf_pelt", at + Vector3.RIGHT * 0.3)
+	var blade: WarbandPickup = game.spawn_pickup("sword_short", at + Vector3.LEFT * 1.5)
+	var eye: Camera3D = game.controller.camera_rig.camera
+	eye.look_at_from_position(at + Vector3(0, 2, 3), blade.global_position)
+	game._update_prompt()
+	check(game.prompt_text().contains("Hold X") and game.prompt_text().contains("20 gold"), "a common drop quotes its floor-one resale")
+	var side := int(game.controller.camera_rig.side)
+	_press_x(true)
+	_press_x(false)
+	check(game.controller.camera_rig.side == -side and not blade.collected, "tap X swaps shoulders without selling")
+	_press_x(true)
+	game._tick_sale(0.4)
+	game._update_prompt()
+	check(game.prompt_text().contains("50%") and director.gold() == purse, "an incomplete sale shows progress without payment")
+	_press_x(false)
+	_press_x(true)
+	game._tick_sale(0.5)
+	check(not blade.collected, "releasing X discards partial progress")
+	game._open_menu()
+	game._update_prompt()
+	game._tick_sale(0.5)
+	game.menu.close()
+	check(not blade.collected and director.gold() == purse, "opening a panel cancels the sale")
+	_press_x(false)
+	_press_x(true)
+	game._tick_sale(game.SELL_HOLD_SECONDS)
+	_press_x(false)
+	check(blade.collected and not material.collected and director.gold() == purse + 20
+		and not game.loot_for_peer(1, "sell", blade.drop_id), "only the aimed copy sells once, never its nearer neighbour")
+	check(game.loot_for_peer(1, "sell", material.drop_id) and director.gold() == purse + 40, "plain gear and materials pay equally")
+	old.global_position = at
+	check(game.loot_for_peer(1, "sell", old.drop_id) and director.gold() == purse + 40 + Mods.sell_price(Mods.RARITY_LEGENDARY, 1),
+		"displaced armor pays for its roll without being re-equipped")
+	if not check(player.gain_ability(starter, Mods.RARITY_EPIC) and player.gain_ability(starter), "a lesson follows an epic starter reward"): return
+	var saved: Dictionary = player.inventory_snapshot()
+	player.drop_upgrade("ability", starter)
+	player.restore_inventory(saved)
+	purse = director.gold()
+	for price in [20, 150]:
+		if not check(game.inventory_action("drop", "ability", starter).ok, "one earned rank leaves the inventory"): return
+		var rank: WarbandPickup = game.pickups.back()
+		if price == 150:
+			check(game.loot_for_peer(1, "quick", rank.drop_id) and game.inventory_action("drop", "ability", starter).ok,
+				"an earned rank can be picked up and dropped again")
+			rank = game.pickups.back()
+		purse += price
+		check(game.loot_for_peer(1, "sell", rank.drop_id) and director.gold() == purse, "the latest rank retains its own grade")
+	check(not game.inventory_action("drop", "ability", starter).ok, "no sale can be minted from the free starter")
+	if not check(director.admin_goto_level(10).ok, "reach the Forest boss"): return
+	if not check(player.take_mod("collectors_bounty").ok and game.inventory_action("drop", "mod", "steady_draw").ok,
+		"drop a common damage upgrade with increased earnings"): return
+	var upgrade: WarbandPickup = game.pickups.back()
+	purse = director.gold()
+	check(game.loot_for_peer(1, "sell", upgrade.drop_id) and director.gold() == purse + 200,
+		"a level-ten common upgrade pays the exact quote, not a perk-boosted reward")
 
 func _read_at_sizes(tile: Button) -> void:
 	var base_scale := root.content_scale_size

@@ -265,7 +265,7 @@ func stats() -> Dictionary:
 	var out := {
 		"damage_mult": 0.0, "attack_mult": 0.0, "knockback_mult": 0.0,
 		"compact_damage_factor": 1.0, "compact_rate_factor": 1.0,
-		"spell_cast_mult": 0.0, "throw_cooldown_reduction": 0.0,
+		"spell_cast_mult": 0.0, "throw_cooldown_reduction": 0.0, "skill_level": 0.0,
 		"proc_coeff_mult": 0.0, "currency_mult": 0.0, "max_hp_flat": 0.0,
 		"max_hp_mult": 0.0, "crit_chance": 0.0, "crit_mult_flat": 0.0,
 		"heal_on_kill": 0.0, "heal_on_clear": 0.0, "heal_on_hit": 0.0,
@@ -289,7 +289,6 @@ func stats() -> Dictionary:
 		"levelup_per_island": 0.0, "regen_hp_per_s": 0.0, "regen_window": 60.0,
 		"move_mult": 0.0, "roll_distance": 0.0, "roll_speed": 0.0,
 		"roll_charges": 0.0, "roll_regen": 0.0,
-		"step_distance": 0.0, "step_speed": 0.0, "step_recovery": 0.0,
 		"slide_speed": 0.0,
 		"air_jumps": 0.0, "slide_damage": 0.0,
 		"slide_duration": 0.0, "damage_high_hp_mult": 0.0,
@@ -520,14 +519,14 @@ func crit_multiplier() -> float:
 	return maxf(1.0, CRIT_MULTIPLIER + stat("crit_mult_flat"))
 
 
-func crit_roll() -> bool:
+func crit_roll(bonus: float = 0.0) -> bool:
 	events += 1
-	return rng.randf() < stat("crit_chance")
+	return rng.randf() < clampf(stat("crit_chance") + bonus, 0.0, CRIT_CAP)
 
 
 ## A crit, and whether it went mega. One roll each, in a fixed order.
-func roll_crit() -> Dictionary:
-	var crit := crit_roll()
+func roll_crit(bonus: float = 0.0) -> Dictionary:
+	var crit := crit_roll(bonus)
 	var mult := crit_multiplier()
 	if crit and chance_roll("mega_crit_chance"):
 		mult += stat("mega_crit_mult") - CRIT_MULTIPLIER
@@ -546,7 +545,7 @@ func chance_roll(key: String, crit: bool = false) -> bool:
 	return rng.randf() < chance
 
 
-## One result per release, independent of crit and weapon proc coefficient.
+## One result per skill activation. A triple wins before doubles are rolled.
 func throw_count() -> int:
 	if chance_roll("triple_throw_chance"): return 3
 	return 2 if chance_roll("double_throw_chance") else 1

@@ -658,7 +658,7 @@ func _check_gate_promise() -> void:
 			doubled += 1
 	check(doubled == 0, "the Cave transition does not double the primary promise")
 	# A floor inside the block is not the island's first: it rolls a real surface.
-	var inner: Array = run._gate_contracts(3)
+	var inner: Array = run._gate_contracts(4)
 	var inner_surfaces: Dictionary = {}
 	for contract in inner:
 		inner_surfaces[str((contract as Dictionary).get("chest", {}).get("surface", ""))] = true

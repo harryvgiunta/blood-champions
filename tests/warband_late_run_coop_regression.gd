@@ -132,6 +132,14 @@ func _publish_pair(tag: String) -> void:
 func _on_probe(tag: String) -> void:
 	if tag == "repeat":
 		_publish_pair(tag)
+	elif tag == "sell":
+		var ids := _ground_ranks()
+		var before := int(world.roguelite.gold())
+		if not ids.is_empty():
+			for attempt in 2:
+				world.controller.act("loot", {"kind":"sell", "id":ids[0], "price":99999})
+		var settled := await _wait_until(func(): return _ground_ranks().is_empty() and world.roguelite.gold() > before, 3.0)
+		_submit({"tag":tag, "settled":settled, "gold":world.roguelite.gold()})
 	elif tag == "staff_attack":
 		var actor = world.controller.body_for_peer(_own_peer())
 		var equipped := await _wait_until(func(): return (actor.rig.staff_active and actor.roguelite != null
@@ -203,6 +211,16 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 	var fx: Dictionary = reports.staff_fence
 	check(fx.failures == 0 and fx.rolls == 0 and fx.local_casts.is_empty() and _one_of_each(fx.ids)
 		and fx["keys"].size() == 2, "Guest draws both releases without activating or rerolling: %s" % fx)
+	var price := Mods.sell_price(Mods.rarity_of(MOD), director.level)
+	var purse := int(director.gold())
+	for drop in world.pickups:
+		if drop.item_id == MOD:
+			guest.teleport_to(drop.global_position, 0.0)
+			break
+	report.probe.rpc_id(peer, "sell")
+	check(await _wait_until(func(): return reports.has("sell"), 5.0) and reports.sell.settled
+		and _ground_ranks().is_empty() and director.gold() == purse + price and reports.sell.gold == director.gold(),
+		"a guest sale removes one physical rank and pays the host quote once despite a forged price and replay")
 	var visitor := int(director.players[peer].player_id)
 	var trail_pack: Dictionary = world.warband.pack_of(visitor).counts().duplicate()
 	check(not trail_pack.is_empty(), "the visitor carries a displaced field weapon before leaving")

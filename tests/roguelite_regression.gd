@@ -7,7 +7,7 @@ extends SceneTree
 ## rack opens a named weapon for its price and wears it out of the inventory, that
 ## the run carries the kit the town shows, that the stacking rules
 ## still answer, that a run writes its level and island, that a boss is the only
-## key drop, that level 6 is the market and level 9 the shop, that the portal
+## key drop, that levels 3 and 6 are markets and level 9 the shop, that the portal
 ## carries the party on, and that closing back onto the square restores the body.
 
 const WORLD = "res://scenes/warband_world.tscn"
@@ -35,7 +35,6 @@ const RunPlayerScript = preload("res://scripts/roguelite/run_player.gd")
 const AbilityIndex = preload("res://scripts/roguelite/ability_index.gd")
 const CloneScript = preload("res://scripts/ranger_clone.gd")
 const CloneAi = preload("res://scripts/clone_ai.gd")
-const DodgeStep = preload("res://scripts/dodge_step.gd")
 const DodgeRoll = preload("res://scripts/dodge_roll.gd")
 const RunningSlide = preload("res://scripts/running_slide.gd")
 const Stamina = preload("res://scripts/stamina.gd")
@@ -559,11 +558,15 @@ func _check_ladder() -> void:
 			ArmorLoot.quality_rank(early), ArmorLoot.quality_rank(raised)])
 	check(ArmorLoot.quality_rank(raised) >= 4,
 		"and an island-one row cannot answer it (%d)" % ArmorLoot.quality_rank(raised))
-	for stop in [6, 9, 16, 19]:
-		var common := Mods.stall_price(Mods.RARITY_COMMON, stop)
-		check(common > 0 and common < Mods.stall_price(Mods.RARITY_EPIC, stop)
-			and Mods.stall_price(Mods.RARITY_EPIC, stop) < Mods.stall_price(Mods.RARITY_LEGENDARY, stop),
-			"the stall preserves a meaningful tier premium at stop %d" % stop)
+	for floor_number in range(1, DirectorScript.FINAL_LEVEL + 1):
+		var lower := 0
+		for grade in Mods.STANDARD_TIERS:
+			var price := Mods.sell_price(grade, floor_number)
+			check(price > lower and price < roundi(0.30 * Mods.stall_price(grade, floor_number)),
+				"resale rises with grade but stays below even stacked discounts on floor %d" % floor_number)
+			if floor_number > 1:
+				check(price > Mods.sell_price(grade, floor_number - 1), "prices grow through the biome boundary")
+			lower = price
 
 
 ## Speed rewards cover movement, casting and Throw. Every shelf key has a live
@@ -608,6 +611,14 @@ func _check_speed_shelf() -> void:
 	check(Mods.in_chest_surface("speed_demon", Mods.CHEST_SPEED)
 		and Mods.in_chest_surface("ring_of_swiftness", Mods.CHEST_SPEED),
 		"Speed Demon and Ring Of Swiftness are speed cards too")
+	check(engine.add_mod("speed_demon") and engine.add_mod("ring_of_swiftness")
+		and is_equal_approx(engine.move_scale(), 1.11)
+		and is_equal_approx(engine.stat("roll_distance"), 0.3),
+		"movement bonuses stack without losing the ring's extra roll distance")
+	check(Mods.in_chest_surface("featherstep", Mods.CHEST_HEALTH)
+		and not Mods.in_chest_surface("featherstep", Mods.CHEST_SPEED)
+		and engine.add_mod("featherstep") and is_equal_approx(engine.stat("dodge_chance"), 0.12),
+		"Featherstep grants passive dodge from Health, not Speed")
 	var kit = RunPlayerScript.new()
 	var plain := kit.movement()
 	check(plain.is_empty(), "a body with no run asks for no tuning (%s)" % str(plain.size()))
@@ -639,10 +650,17 @@ func _check_armor_loot() -> void:
 			if slot in ArmorData.SLOTS:
 				check(ArmorLoot.quality_rank(piece.set) >= 4, "legendary armour starts at mail even on an empty slot")
 			if slot in ["hands", "ring"]: check(piece.stats.power > 0, "the hand and ring both raise base damage")
-			if slot == "legs": check(piece.stats.stamina > 0, "legs always raise stamina")
+			if slot == "legs": check(piece.stats.stamina >= 80, "legs always raise stamina by at least 80")
+			if piece.stats.has("stamina"):
+				var capacity := int(piece.stats.stamina)
+				check(capacity >= 80 and capacity <= 200 and capacity % 10 == 0, "flat stamina rolls in tens")
+			if piece.stats.has("stamina_on_kill"):
+				var refund := int(piece.stats.stamina_on_kill)
+				check(refund >= 20 and refund <= 60 and refund % 10 == 0, "kill refunds roll in tens")
 			if slot == "feet": check(piece.stats.move_mult > 0, "boots always improve movement")
 			for key in piece.stats: seen[key] = true
 		check(seen.has("damage_taken_mult"), "all-hit mitigation can roll on " + slot)
+		check(seen.has("max_stamina_mult") and seen.has("stamina_on_kill"), "capacity and flat kill refunds can roll on " + slot)
 		if slot in ["hands", "legs", "ring", "neck"]:
 			check(seen.has("damage_fresh") or seen.has("damage_wounded"), "multiple attack styles are available on " + slot)
 	var engine := ProcEngineScript.new(81, 1)
@@ -1795,7 +1813,7 @@ func _check_unsigned_ledger() -> void:
 
 
 func _check_shop_and_boss() -> void:
-	# Level six is the mid-block market: five combat levels first, then no wave,
+	# Level six is the second market: no wave,
 	# a stall and a reward chest, no rack, and gates back to combat rather than a boss.
 	# A market jump still replaces the ground and retires the previous corpses.
 	var market_rng: int = run._rng.state
@@ -2137,8 +2155,8 @@ func _check_double_chest() -> void:
 	var purse: int = run.gold()
 	run.peer_departed(guest_peer)
 	game.controller.remove_player(guest_peer)
-	check(_gates().size() == 3 and run.gold() == purse,
-		"a departed chooser cannot strand the connected party or pay it again")
+	check(_gates().size() == 1 and Props.payload_of(_gates()[0]).kind == "market" and run.gold() == purse,
+		"a departed chooser releases the level 13 market gate without paying the party again")
 
 
 func _claim_test_chest(chest: Node3D, peer: int) -> void:
@@ -2306,9 +2324,9 @@ func _check_island_carry() -> void:
 	for serial in run._owed_chests.keys():
 		_claim_test_chest(run.prop_for_serial(serial), 1)
 	var carried_health: float = body.max_health * 0.5
-	var stamina_cap: float = body.max_stamina + 20.0
+	check(hand.take_mod("deep_reserves").ok, "earn extra stamina capacity before the gate")
+	var stamina_cap: float = body.max_stamina
 	body.health = carried_health
-	body.max_stamina = stamina_cap
 	body.stamina = 0.0
 	body._exhausted = true
 	run.advance_level("caves")
@@ -2379,28 +2397,22 @@ func _check_bounds() -> void:
 		% [float(DirectorScript.BOUNDS_COST) * 100.0, health_outside - body.health, health_outside])
 	for frame in 10:
 		await physics_frame
-	# The Speed chest is the body's own feet: a card on the run has to reach the
-	# three movement state machines, or the shelf is a plate of numbers that do
-	# nothing. Each card here is one key, so one check a machine.
+	# Check that Speed cards reach the body's roll and slide, not just the stats.
 	var speed_hand = run.players.get(1)
 	# The preceding market, gear and 2X chests roll real rewards, including
 	# movement bonuses. Exercise the empty-engine case without losing that run.
 	var earned_engine = speed_hand.engine
 	speed_hand.engine = ProcEngineScript.new(run.run_seed, 1)
 	body._tune_movement()
-	check(absf(float(body.dodge.travel) - DodgeStep.TRAVEL) < 0.001
-		and absf(float(body.roll.speed) - DodgeRoll.SPEED) < 0.001
+	check(absf(float(body.roll.speed) - DodgeRoll.SPEED) < 0.001
 		and absf(float(body.slide.duration) - RunningSlide.DURATION) < 0.001,
-		"a run body walks, rolls and slides on its own constants before a card")
-	check(bool(speed_hand.take_mod("lightfoot").get("ok", false))
-		and bool(speed_hand.take_mod("long_roll").get("ok", false))
+		"roll and slide use their base values before a card")
+	check(bool(speed_hand.take_mod("long_roll").get("ok", false))
 		and bool(speed_hand.take_mod("low_slide").get("ok", false)),
-		"the Speed shelf deals a step, a roll and a slide card")
+		"the Speed shelf deals a roll and a slide card")
 	body._tune_movement()
-	check(absf(float(body.dodge.travel) - (DodgeStep.TRAVEL + 0.15)) < 0.001,
-		"Lightfoot carries the side step %.2f m" % float(body.dodge.travel))
 	check(absf(float(body.roll.speed) - (DodgeRoll.TRAVEL + 0.5) / DodgeRoll.DURATION) < 0.001,
-		"Long Roll pays its metre on the roll's own clock (%.2f m/s)" % float(body.roll.speed))
+		"Long Roll adds half a metre without changing roll time (%.2f m/s)" % float(body.roll.speed))
 	check(absf(float(body.slide.duration) - RunningSlide.DURATION * 1.07) < 0.001,
 		"Low Slide runs the slide longer (%.2f s)" % float(body.slide.duration))
 	speed_hand.engine = earned_engine

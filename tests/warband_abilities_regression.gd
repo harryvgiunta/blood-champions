@@ -6,6 +6,7 @@ const State = preload("res://scripts/player_state.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const ControllerScript = preload("res://scripts/warband/possession_controller.gd")
 const HudScript = preload("res://scripts/warband/warband_hud.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
 const AbilitiesScript = preload("res://scripts/warband/warband_abilities.gd")
 const CameraRig = preload("res://scripts/warband/possession_camera.gd")
 const Director = preload("res://scripts/roguelite/run_director.gd")
@@ -226,11 +227,13 @@ func _check_hud(world: Node3D, actor) -> void:
 	var thrower := fighter(world, 2, Vector3(4, 0, 0))
 	thrower.rig.apply_loadout(State.build_loadout("axe_makeshift", "", ARMOR))
 	hud.set_body(thrower)
-	check(hud._throw_icon.is_visible_in_tree() and hud._throw_icon.texture != null, "an equipped body shows the Throw icon")
-	var ready: String = hud._throw_timer.text
+	check(hud._skill_icon.is_visible_in_tree() and hud._skill_name.text == Skills.title("throw")
+		and hud._skill_level.text == "Lv 1", "switching bodies restores the new champion's skill and level")
+	var duration := Skills.cooldown("throw")
 	check(thrower.combat.begin_throw(), "the thrower launches on press")
 	hud._refresh_body()
-	check(hud._throw_timer.text.to_float() == Actor.Combat.THROW_COOLDOWN, "Throw counts down immediately")
+	check(hud._skill_timer.text.to_float() == duration and hud._skill_sweep.remaining == 1.0,
+		"Throw counts down immediately with a full shutter")
 	var guest := Actor.new()
 	world.add_child(guest)
 	thrower.rig.advance_animation(1.5)
@@ -238,14 +241,36 @@ func _check_hud(world: Node3D, actor) -> void:
 	thrower.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
 	guest.apply_snapshot(thrower.snapshot(), 1)
 	hud.set_body(guest)
-	check(hud._throw_timer.is_visible_in_tree() and hud._throw_timer.text.to_float() == Actor.Combat.THROW_COOLDOWN - 1.5,
-		"a joining guest sees the remaining Throw time after a weapon swap")
-	thrower.combat.advance(Actor.Combat.THROW_COOLDOWN)
+	check(hud._skill_timer.is_visible_in_tree() and hud._skill_timer.text.to_float() == duration - 1.5
+		and is_equal_approx(hud._skill_sweep.remaining, 1.0 - 1.5 / duration),
+		"a joining guest sees the remaining Throw time and partial sweep after a weapon swap")
+	thrower.combat.advance(duration)
 	guest.apply_snapshot(thrower.snapshot(), 2)
 	hud._refresh_body()
-	check(hud._throw_timer.text == ready, "the guest clears the timer at expiry")
+	check(hud._skill_timer.text == "READY" and hud._skill_sweep.remaining == 0.0, "the guest clears the timer and sweep at expiry")
+	check(ProcFixture.prepare(thrower, "bow_short", "barrage"), "the archer has a separate starter")
+	hud.set_body(thrower)
+	var designs := {}
+	for id: String in Skills.IDS:
+		thrower.skill_id = id
+		hud._refresh_body()
+		var icon := hud._skill_icon.texture
+		check(hud._skill_name.text == Skills.title(id) and icon != null and not designs.has(icon),
+			"changing the equipped skill updates the name and shows distinct art: " + id)
+		designs[icon] = true
+	thrower.roguelite.engine.add_mod("level_up_skill", 2)
+	hud._refresh_body()
+	check(hud._skill_level.text == "Lv 3", "a live rank change appears independently of passive ranks")
+	thrower.skill_id = "ember_edge"
+	thrower.ember_edge.activate(thrower, 3, 1)
+	hud._refresh_body()
+	check(hud._skill_active.is_visible_in_tree() and hud._skill_active.text.to_float() > 0.0,
+		"the active enchantment reports its own remaining time")
+	thrower.ember_edge.clear(thrower)
+	hud._refresh_body()
+	check(not hud._skill_active.visible, "clearing Ember Edge removes its timer")
 	hud.set_body(null)
-	check(not hud._throw_icon.is_visible_in_tree(), "a spectator has no Throw action")
+	check(not hud._skill_icon.is_visible_in_tree(), "a spectator has no equipped action")
 	guest.free()
 	thrower.free()
 	check(hud.passive_tiles().is_empty(), "removing the body clears its emblems")

@@ -5,9 +5,9 @@
  "license": "Original art, CC BY-NC-SA 4.0 (LICENSE.md section 3)",
  "frame": "Blender Z up, -Y front; Godot Y up, +Z front. Centred. Size in metres.",
  "material": "Portal metal, UVMap: 1024 sRGB pigment, tangent +Y normal, linear ORM. Tint is sRGB.",
- "sha256": "cd4ae9364f5fe03857dceae6edde30cfcd80aa3fe77011a3b73fad52e32a17f4",
- "bytes": 36103676,
- "triangles": 261150,
+ "sha256": "a7bc7fbf2f9a9c8eea099348b0f081319066379d55c44df2937931a0fc662dd2",
+ "bytes": 36114528,
+ "triangles": 261424,
  "badges": {
   "charge": {
    "tint": "ff9d40",
@@ -547,16 +547,6 @@
     1.0,
     0.89796,
     0.24171
-   ]
-  },
-  "ember_edge": {
-   "tint": "ff5018",
-   "triangles": 718,
-   "vertices": 1702,
-   "size": [
-    0.80938,
-    1.0,
-    0.25049
    ]
   },
   "thorn_lance": {
@@ -1969,46 +1959,6 @@
     0.17922
    ]
   },
-  "lightfoot": {
-   "tint": "80facc",
-   "triangles": 1022,
-   "vertices": 2220,
-   "size": [
-    0.94169,
-    1.0,
-    0.15278
-   ]
-  },
-  "spring_step": {
-   "tint": "9cf562",
-   "triangles": 1634,
-   "vertices": 4344,
-   "size": [
-    0.96875,
-    1.0,
-    0.24148
-   ]
-  },
-  "quick_heel": {
-   "tint": "ff8325",
-   "triangles": 1090,
-   "vertices": 2654,
-   "size": [
-    1.0,
-    0.80118,
-    0.20089
-   ]
-  },
-  "skirmish_legs": {
-   "tint": "3ae1cc",
-   "triangles": 740,
-   "vertices": 1646,
-   "size": [
-    1.0,
-    0.8807,
-    0.31281
-   ]
-  },
   "health_is_power": {
    "tint": "fa3553",
    "triangles": 700,
@@ -2639,6 +2589,16 @@
     0.20733
    ]
   },
+  "level_up_skill": {
+   "tint": "ff5018",
+   "triangles": 718,
+   "vertices": 1702,
+   "size": [
+    0.80938,
+    1.0,
+    0.25049
+   ]
+  },
   "red_ledger": {
    "tint": "eb2541",
    "triangles": 750,
@@ -2737,6 +2697,36 @@
     1.0,
     0.93626,
     0.27686
+   ]
+  },
+  "deep_reserves": {
+   "tint": "38efcc",
+   "triangles": 2276,
+   "vertices": 5068,
+   "size": [
+    0.94008,
+    1.0,
+    0.26675
+   ]
+  },
+  "victors_breath": {
+   "tint": "8eff81",
+   "triangles": 1790,
+   "vertices": 4171,
+   "size": [
+    1.0,
+    0.96272,
+    0.24446
+   ]
+  },
+  "efficient_skill": {
+   "tint": "63ecff",
+   "triangles": 694,
+   "vertices": 1830,
+   "size": [
+    1.0,
+    0.85733,
+    0.218
    ]
   }
  }

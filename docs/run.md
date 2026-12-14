@@ -10,10 +10,8 @@ Start Run Portal opens the Forest; claiming the Cave boss's rewards wins the run
 > file; the gate contracts, typed chests and trials below are playable. The wider
 > feature research is in [crab-feature-backlog.md](crab-feature-backlog.md).
 >
-> **Pacing note:** our run now has a market at level 6 — after five combat
-> levels — and the full shop at 9 of each ten-level block. Crab Champions'
-> current biome is five combat islands → shop → elite/boss; the market is the
-> mid-block stop that brings the rhythm closer without moving the boss.
+> **Pacing:** two fights, then a shopping stop. Repeat three times, then fight
+> the boss. The rhythm starts over in the Cave.
 
 ## The counters
 
@@ -22,16 +20,16 @@ Start Run Portal opens the Forest; claiming the Cave boss's rewards wins the run
 | `level` | the global stage, 1..20 |
 | `wave` | the level inside its depth block, 1..10 |
 | `stage_index` | the depth block, 0-based (`(level - 1) / 10`) |
-| `shop_level` | wave 6 or 9 — protected stalls; claiming the reward reveals the gates. Perimeter Blood Spawn need not be cleared. |
-| `market_level` | wave 6 - the smaller market: main stall, gear stall and a reward chest |
+| `shop_level` | wave 3, 6 or 9 — protected stalls; claiming the reward reveals the gates. Perimeter Blood Spawn need not be cleared. |
+| `market_level` | wave 3 or 6 - the smaller market: main stall, gear stall and a reward chest |
 | `boss_level` | `level % 10 == 0` - the faction's boss and its escort |
 | `level_cleared` | the objective is complete (wave swept or faction boss defeated) and the rewards stand on the ground |
 | `active_contract` | the gate the party took: its trial, biome/faction and promised chest |
 | `run_biome_id` | Forest (`wilderness`) for 1–10, Cave (`caves`) for 11–20; a Blood Pit does not change it |
 | `biome_id` | the current encounter ground, including a possible `arena` combat detour |
 
-Each biome has combat at local stages **1–5**, a **market at 6**, combat at
-**7–8**, a **shop at 9** and a **boss at 10**. Claiming every floor reward
+Each biome has fights at **1–2, 4–5 and 7–8**, **markets at 3 and 6**,
+a **full shop at 9** and a **boss at 10**. Claiming every floor reward
 reveals the next routes. Combat stages offer three current-biome contracts; a
 seeded **50% chance** replaces exactly one destination with the Blood Pit.
 Markets, shops and bosses each have one current-biome gate. After the Forest
@@ -95,8 +93,8 @@ it improves. A drawback does not qualify a card for another chest category.
 | `weapons` | rows tagged with a weapon family (bow, staff, sword, two_hand, dagger, shield, melee, ranged) | cards |
 | `damage` | direct damage, elemental oils, damage over time, counter and conditional bonuses, splashes and bursts | cards |
 | `health` | max HP, heals, lifesteal, regen, damage taken, dodge, block | cards |
-| `stamina` | Stamina on Kill (+2 per stack, up to 10 stacks / 20 stamina), Efficient Attacks and Efficient Abilities (5% less cost per stack, capped at 50%) | cards |
-| `speed` | the body's own travel: `move_mult`, the roll's `roll_distance` / `roll_speed` / `roll_charges` / `roll_regen`, the side step's `step_distance` / `step_speed` / `step_recovery`, the slide's `slide_speed` / `slide_duration` | cards |
+| `stamina` | Deep Reserves (+10% base maximum), Stamina on Kill and Victor's Breath (+20 per kill each), Efficient Attacks and Efficient Abilities (5% less cost), Efficient Skill (−8 stamina for T) | cards |
+| `speed` | movement speed, air jumps, roll speed and distance, slide speed, duration and damage, spell casting speed and skill cooldown | cards |
 | `luck` | luck, drops, chests, shop and gold | cards |
 | `critical` | crit chance, crit multiplier, mega crit, crit bursts | cards |
 | `ability` | no rows | **a skill**, three offered and one kept for the run |
@@ -125,13 +123,10 @@ identity and eligibility before awarding it.
 
 Ability chests draw from the combat ability catalog rather than the modifier pool. Every offer fits the recipient's current weapon and offhand. A choice can teach an ability or increase its run rank, up to the cap. If fewer distinct choices fit, the chest offers fewer. Rank is recorded on the recipient's run, not their permanent ledger. Clearing the first stage of each biome (floors 1 and 11) gives each player a separate common Damage chest alongside the opening reward. The opening reward favors Ability while eligible choices remain. An ordinary gate can promise an Ability chest, but it does not add the bonus Damage chest.
 
-The `speed` surface is the one that pays on the body's feet rather than on a
-weapon: `WarbandBody._tune_movement` reads its keys once a frame and writes them
-into `DodgeStep.travel` / `duration` / `recovery`, `DodgeRoll.speed` and `RunningSlide`'s
-duration and speeds, while `move_mult` rides the walk's own `move_scale`. What a
-speed card buys is therefore measured in metres - 0.15 m of side step, 0.5 m of
-roll, 7% more slide duration - and the roll's clock is the one figure no card moves,
-because the rig animates the roll over `DodgeRoll.DURATION`.
+Speed Demon adds 5% movement speed per rank. Long Roll adds 0.5 m of travel
+per rank without changing the roll's duration. Low Slide adds 7% slide duration
+per rank. Featherstep is a **Health** reward: it gives a passive chance to dodge
+incoming hits, starting at 12%, without requiring a movement input.
 
 The wave budget is `13 × 1.26^island × 1.13^(wave-1)`. Reserve ten points for
 the Forest boss on level 10, then scale the remaining population: **50% on levels
@@ -335,8 +330,9 @@ profile's reward through `world._pay_kill` (the same funnel the campaign uses, s
 the band's counter is the one number) and leaves the body on the ground empty.
 Ordinary enemies pay half their bounty, rounded up. Bosses pay 2.5×. Blood Spawn
 and spiderlings pay one coin on a credited kill, nothing for a self-burst.
-Full reward chests pay 24/32/40/48/56 by grade, mini chests 8 and hoards 60;
-add 6 in the Cave. Kill, clear and chest payouts all benefit from gold bonuses.
+Full reward chests start at 24/32/40/48/56 by grade and hoards at 60. They gain
+as much gold per floor as a common item's sale price does. Mini chests pay 8.
+Add 6 in the Cave. Kill, clear and chest payouts all benefit from gold bonuses.
 Armory keys are paid separately, when a boss's Key chest is opened.
 
 Markets offer five goods, full shops six. Markets initially reserve two places
@@ -349,13 +345,21 @@ A **DPS dummy** stands to the right of the main counter at each stop, inside the
 protected area. Its meter shows the party's combined damage per second over the
 last two seconds. Practice hits don't grant gold or loot.
 
-At markets (6, 16), press **G** at the blue **Gear Stall** to the left of the
+At markets (3, 6, 13, 16), press **G** at the blue **Gear Stall** to the left of the
 main counter. It shares stock, sales and re-roll prices with **Gear Shop** at
 the main counter. Full shops (9, 19) have only the main counter. Each shelf
 rolls makeshift or leather armor for all five slots. Common pieces have two
-stats. One or two pieces are Uncommon with a third stat for an extra 60 gold
-before discounts. Buying equips the displayed piece and drops any replaced
-owned gear at your feet.
+stats. One or two pieces are Uncommon with a third stat. Buying equips the
+displayed piece and drops any replaced owned gear at your feet.
+
+**Selling:** right-click an owned item or rank in inventory to drop it, close
+inventory and hold **X** for 0.8 seconds near the piece. Aim at one drop to
+select it over its neighbours. Release early to cancel. Selling removes only
+that copy, never the whole pile. The displayed quote goes into the shared purse
+with no earnings multipliers. All items of the same rarity on the current floor
+pay 25% of the undiscounted shop price. Ordinary ungraded items and lessons are
+Common. A chest reward keeps its displayed grade; the newest earned ability
+rank drops first. A free starter, issued gear or a bound compact cannot be dropped.
 
 **Re-roll** refreshes only the current shelf, including sold spaces. It costs
 20 gold, doubling each time you re-roll that shelf. Wares and Gear Shop prices
@@ -393,12 +397,12 @@ signed compacts. A capped item drops out of training and ordinary offers.
    player can claim the shared Key chest. Only then, with all rewards settled, do the next routes appear; disconnected owners don't
    strand survivors. Optional kill caches and leftover cards never block
    travel. The host chooses the next gate.
-5. The **markets** at levels 6 and 16 have two stalls, a reward chest and
+5. The **markets** at levels 3, 6, 13 and 16 have two stalls, a reward chest and
    **1–4 breakable health fountains**. Breaking a fountain restores 35 HP to each
    standing player within 4 m and in line of sight. Rich Ground doesn't change
    the count. Claim the chest to reveal three gates back to combat.
 6. Level 9 (and 19) is the full **shop**: a larger stall and reward chest, with no weapon replacements.
-   Claim the reward to reveal one current-biome boss gate. Both trading stops
+   Claim the reward to reveal one current-biome boss gate. All three trading stops
    pay the chest promised by their incoming gate, including its surface and tier.
 8. Defeating either boss leaves a hoard for each player and one Key chest for the party. Opening the Key chest banks three unlock keys per player, once. Surviving escorts and pending births leave without extra kill income. Travel still waits for every floor reward claim.
 9. The Forest's final claim reveals one Cave portal to stage 11; the Cave's
@@ -776,10 +780,10 @@ Cards and lessons grant **upgrade ranks** for the run. Worn gear contributes
 separate stats. Taking off a piece never costs an earned rank, and gear cannot
 fill an upgrade cap or unlock a lesson.
 
-**Most chests are personal.** Clearing a level stands a box for every
-player: it wears that player's name and colour on its own plate, carries that
-player's cards, and only they can open it - another soul's press is answered with
-whose box it is (`_stand_chests`, `_open_chest`'s owner check).
+**Most chests are personal.** In co-op, look for the gold arrow above each of
+**your** unclaimed chests, including caches and boss hoards. Other players’ boxes
+and the shared Key chest have no arrow. Aim at a chest up close to see its
+owner’s name and colour. Only that player can open it.
 
 A box draws a row of cards **for the soul it stands for** (`RunPlayer.chest_draft`,
 on that body's own engine rng, excluding what it has already maxed): up to three,
@@ -811,8 +815,8 @@ tier is an acquisition rule rather than a colour: a gate spends a *promise* -
 out and nothing else. Only an unpromised shelf rolls the ladder
 (`Mods.roll_shelf`; a cache can deal common, uncommon, rare or epic, with legendary from island
 4 and ordinary Greed from island 2). A boss's hoard guarantees one legendary. The ordinary
-stall sells all six grades from island 2, at `88 + 4 x level` plus a per-tier
-surcharge. [`upgrade-pool.md`](upgrade-pool.md) is the design record, including
+stall sells all six grades from island 2, with [prices by level and rarity](upgrade-pool.md#what-a-tier-costs).
+[`upgrade-pool.md`](upgrade-pool.md) is the design record, including
 the remaining experimental rows marked `ready: false`, which are never offered.
 
 ### The Gear chest's armour
@@ -837,6 +841,11 @@ after a kill. These work with melee attacks, shots and spells.
 | Boots | Move speed | Stamina recovery or stamina on kills |
 | Ring | Base damage | Bloodrush, Last Stand, attack speed |
 | Amulet | Crit chance | Crit damage, extra damage, First Light |
+
+Flat stamina rolls add **80–200** capacity or restore **20–60** per kill.
+**Tireless** adds **5–12%** of base maximum stamina. Capacity percentages add
+together before flat capacity is added. They do not change kill refunds.
+The **Skull of Death** restores **150** per kill while held in the off hand.
 
 Common gear has at least two stats, epic at least three and legendary four.
 Better materials and luck can add a stat, up to four. Later levels and higher
@@ -886,23 +895,27 @@ A successful parry flashes **Parry!** in gold above your crosshair. A full block
 
 With a bow, hold **right mouse** to repeat **three-arrow basic volleys**. Each volley costs **36 stamina** before discounts, exactly three times a single shot, and each arrow deals **80%** damage. This volley does not roll a replacement technique. Right mouse takes priority while both buttons are held; left mouse retains ordinary shots and wheel-selected nocks.
 
-Press **T** to throw any main-hand weapon instantly at full speed. A throw can catch enemies up to 0.6 m beyond their outline. Each item deals **twice** the modified damage of a normal swing (including a staff sweep) or a fully drawn arrow or bolt. Hitting an enemy or scenery sends out a **1.5 m shockwave** for **40% damage**. It won't hit the same enemy twice, hurt allies or pass through walls. The **5-second cooldown** starts on launch and follows you across weapon swaps. From cover you still need a clear line of fire.
+At the **Skill Lectern** just inside the Armory on the right, press **G** to browse skills. Use the mouse or arrow keys to preview, **Enter** or **Equip on T** to choose, and **Esc** to cancel. All 19 choices work with every weapon. If your saved skill is no longer offered, it stays equipped until you replace it. Your selection is personal, persists between runs and does not change your Starter Rite. Use **T** to activate the skill. Its cooldown follows you across weapon swaps.
 
-**Luck:** Triple Throw rolls first (5% per rank), then Double Throw (10% per rank). The first success launches that many full-damage items together; otherwise you throw one. When Throw is ready, Reflex Throw gives each damaging melee hit a 5% chance per rank to target the farthest other enemy within 12 m of you. It targets the one you hit only if that enemy is the last one in range. All launches use the same cooldown, one charge and one attack’s stamina, regardless of item count.
+With **Throw** (the default), T launches your main weapon at full speed. A throw can catch enemies up to 0.6 m beyond their outline. Each item deals **twice** the modified damage of a normal swing (including a staff sweep) or a fully drawn arrow or bolt. Hitting an enemy or scenery sends out a **1.5 m shockwave** for **40% damage**. It won't hit the same enemy twice, hurt allies or pass through walls. The **5-second cooldown** starts on launch and follows you across weapon swaps. From cover you still need a clear line of fire.
 
-**Damage:** Heavy Throw adds +100% throw damage per rank. Cold Throw, Fire Throw and Nature Throw each add one stack of Cold, Burn or Poison per rank to enemies damaged by the item or its shockwave. **Speed:** Quick Throw subtracts 10% of the base cooldown per rank, down to 0.25 seconds.
+**Skill progression:** Level Up Skill from Damage rewards or shops increases your skill from level 1 to 11 during the run. Each choice grows differently. Fan of Knives gains two knives per level and unlocks a rotating triple fan at level 11. Meteor gains blast radius and damage. The Armory previews the growth of each skill.
 
-Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Throws pay for one basic attack. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Stamina on Kill** restores 2 per stack to the credited killer, once per enemy and never above maximum stamina; it allows ten stacks for a maximum of 20 stamina per kill. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 5% per stack, up to ten stacks / 50%.
+**Skill modifiers** follow the equipped skill. Heavy Skill adds 100% damage and 20% of base cooldown per rank. Quick Skill subtracts 10% of the same base per rank. Efficient Skill saves 8 stamina per rank after attack discounts, down to zero. Repeats pay once and share one cooldown. See [Skill upgrades](upgrade-pool.md#skill-upgrades) for odds, elements and stacking.
+
+Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Skills on T pay for one basic attack. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 5% per stack, up to ten stacks / 50%.
+
+**Deep Reserves** adds 10% of base maximum stamina per stack. **Stamina on Kill** and **Victor's Breath** each restore 20 stamina per stack. Both pay once per enemy to the credited killer, never above maximum stamina. Each card stacks ten times.
 
 ## Abilities
 
 Main-hand swings and ranged shots roll compatible performed weapon techniques, including a selected performed starter. At most one successful technique replaces the attack; the highest rank wins, then catalog order breaks ties. A shield rolls its learned offensive techniques on a successful shield block instead. Raising it into empty air or swinging the main weapon never triggers a shield counter.
 
-With a staff, **left mouse alternates two-handed high and low sweeps at greatsword speed**, **right mouse casts the selected spell starter**, and either wheel direction keeps the physical overhead. The sweeping grip straddles the shaft's middle. Ordinary sweeps cover floor-level enemies as well as standing foes, without needing to aim into the ground; reach, walls and the two-target limit still apply. If **Ember Edge** is selected, right mouse instead keeps **Fireball** as the base cast. Hold either mouse button to repeat; right-click casting takes priority while both are held. The right-click base cast is guaranteed when its stamina cost is affordable. Physical swings roll spell starters and learned spells, and can perform a learned two-handed melee technique. Successful affordable spells run alongside the swing or cast without stealing its animation. Staves qualify for both two-handed melee and spell upgrades, so a build can specialize in close combat or ranged casting.
+With a staff, **left mouse alternates two-handed high and low sweeps at greatsword speed**, **right mouse casts the selected spell starter**, and either wheel direction keeps the physical overhead. The sweeping grip straddles the shaft's middle. Ordinary sweeps cover floor-level enemies as well as standing foes, without needing to aim into the ground; reach, walls and the two-target limit still apply. Hold either mouse button to repeat; right-click casting takes priority while both are held. The right-click base cast is guaranteed when its stamina cost is affordable. Physical swings roll spell starters and learned spells, and can perform a learned two-handed melee technique. Successful affordable spells run alongside the swing or cast without stealing its animation. Staves qualify for both two-handed melee and spell upgrades, so a build can specialize in close combat or ranged casting.
 
-**Ember Edge** is an optional starter exclusive to the **Ember Staff** at Starter Rites. The Bone Staff retains its original lessons and cannot activate or upgrade Ember Edge. Landed melee hits have a fixed **50% chance** to ignite **both ends** for **7 seconds**. A successful roll refreshes that window rather than adding time. Subsequent melee hits add **18 fire damage at rank 1** and make a tiny fiery explosion with a **0.7 m splash radius**; nearby enemies take that fire damage, without hitting the original target twice or passing through walls. Melee and spell damage bonuses both strengthen the fire. It does not replace a swing or cast, and misses, projectiles and secondary damage cannot activate it. Its fire is paid on contact, not as a lingering victim burn.
+**Ember Edge** is now an active T skill for any weapon. Press T to ignite your attacks for **7 seconds**. Contacts add **18 fire damage** with a **0.7 m** splash at level 1, without a second hit on the primary victim. Each additional level adds 3 fire damage and 0.08 m of reach. Repeated casts from Double or Triple Skill multiply the fire damage, not the duration.
 
-Ember Edge costs **18 stamina** on each successful ignition or refresh, reduced by Efficient Abilities. An unaffordable refresh leaves the existing fire's remaining duration unchanged.
+An existing character with the old Ember Edge starter moves it to T and keeps Fireball as the default staff spell.
 
 An ability reward grants a compatible technique or raises an existing rank. **Abilities** shows spells, techniques and bonus attacks. **Damage Mods** shows outgoing damage effects; **Upgrades** holds speed, defense and other bonuses. The inspector gives the selected entry's full effect, chance and power. Dropping a tradable rank removes one rank; the starter supplied by a weapon and bound Greed bargains cannot be traded. Earned run ranks clear in town.
 
@@ -920,7 +933,7 @@ Ordinary swings, offhand attacks, throws and arrows deal **Physical** damage. A 
 
 The party shares up to **10 stacks of each** on a target. Each expires separately; at the cap, a new stack replaces the oldest. All four effects coexist. Only the strongest slow applies, and freezing stops movement and attacks without recalling shots already in flight. Cold and Bleed bonuses add together. They affect subsequent damage, not the hit that applied them. A lethal status tick credits its owner and can trigger kill rewards. The tick itself isn't an attack and doesn't add stacks.
 
-Look below a wounded enemy's health bar for the four colored counts. In a chest or your inventory, a skill shows its trigger, base stamina cost, rank-specific result and status. Damage is before gear, run bonuses and enemy defenses. Arrows assume full draw. **Snap Shot** uses a special stacking Poison instead of the standard dose: 5 damage per second for 5 seconds at full draw and rank 1. **Ember Edge** adds a separate Fire portion to melee hits and burns nearby enemies on splash.
+Look below a wounded enemy's health bar for the four colored counts. In a chest or your inventory, a skill shows its trigger, base stamina cost, rank-specific result and status. Damage is before gear, run bonuses and enemy defenses. Arrows assume full draw. **Snap Shot** uses a special stacking Poison instead of the standard dose: 5 damage per second for 5 seconds at full draw and rank 1. **Ember Edge** adds a separate Fire portion to weapon hits and burns nearby enemies on splash.
 
 **Damage chest** options stack up to rank 10. **Lingering Pain** adds 15% damage over time per rank. **Honed Steel** adds 10% physical damage. **Venom Oil**, **Cinder Oil** and **Rime Oil** each add 10% damage to their element and a 10% chance per rank to add its status on any attack hit. **Sanguine Shot** and **Flaying Edge** add a 10% chance per rank of another Bleed on bow and melee hits respectively. **Elemental Expert** adds 4% hit damage per rank for each distinct status already affecting the enemy.
 
@@ -936,7 +949,7 @@ Epic Damage chests can also teach **Flashover**, **Cold Snap** and **Rootburst**
 
 ### The ability catalog
 
-Choose a compatible main-hand starter at Starter Rites. The remaining abilities are run rewards. Performed weapon techniques trigger on attacks and shield techniques on blocks; Ember Edge triggers on landed melee hits. Bandages and draughts remain deliberate actions with their own timers.
+Choose a compatible main-hand starter at Starter Rites. The remaining abilities are run rewards. Performed weapon techniques trigger on attacks and shield techniques on blocks. Bandages and draughts remain deliberate actions with their own timers.
 
 | Family | Abilities |
 | --- | --- |
@@ -945,7 +958,7 @@ Choose a compatible main-hand starter at Starter Rites. The remaining abilities 
 | `sword` | Quick Cut* / Crosscut*, Double Slash, Lunging Thrust, Butcher's Cut, Gut Hook, Searing Arc |
 | `two_hand` | Heavy Swing* / Fault Stamp*, Spin Slash, Ground Breaker, Wide Sweep, Executioner, Glacier Crash |
 | `dagger` | Quick Stab* / Needle Rush*, Backstab, Knife Work, Viper Fangs |
-| `staff` | Fireball* / Splinter Bolt* / Ember Edge*, Bone Spear, Cinder Lance, Fire Ray, Grave Bloom, Ember Ward, Thorn Lance, Sporeburst, Frost Shard, Winter Star, Sun Cinder, Blood Needle |
+| `staff` | Fireball* / Splinter Bolt*, Bone Spear, Cinder Lance, Fire Ray, Grave Bloom, Ember Ward, Thorn Lance, Sporeburst, Frost Shard, Winter Star, Sun Cinder, Blood Needle |
 | `shield` | Shield Shove, Rim Hook, Headbutt, Shield Charge, Ground Shield Slam, Rebuke, Tidegate, Cinder Guard (all earned) |
 | `any` | Focus, Energy Shield and Stone Skin; Dash and Three Strike require melee equipment. |
 
@@ -987,7 +1000,7 @@ into a whirlwind; **Guardian's Instinct** blocks while the shield is not raised;
 **Spiral Shot**, **Split Fletching**,
 **Double Nock**, **Quick Draw** and **Magical Nock** change the bow itself.
 
-Performed skills start at 15% and 1× power. Ranks 2–9 add one step each; rank 10 adds two. Most skills finish at a 23% roll with 2× power (1.7× for high-output attacks and layered spells). Wards reach 1.6× duration; Dash reaches 1.3× distance. Staff starters reach 2.5× power: right-click bypasses the roll and melee swings reach an 18% chance. Ember Edge also reaches 2.5× power but always rolls at 50% per landed melee hit and refreshes to 7 seconds.
+Performed skills start at 15% and 1× power. Ranks 2–9 add one step each; rank 10 adds two. Most skills finish at a 23% roll with 2× power (1.7× for high-output attacks and layered spells). Wards reach 1.6× duration; Dash reaches 1.3× distance. Staff starters reach 2.5× power: right-click bypasses the roll and melee swings reach an 18% chance.
 
 Shortbow, Recurve (composite) and Longbow scale their entire attack cadence across
 draw, release and re-nock. Their unmodified full draws are approximately **0.33 s**,

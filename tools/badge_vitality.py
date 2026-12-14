@@ -88,6 +88,27 @@ def stamina_on_kill(s):
         _ray(s, a, b, 4, 1, GOLD)
 
 
+def deep_reserves(s):
+    # A stored charge in a double-walled reservoir, with a raised plus seal.
+    s.ring(0, 0, -4, 39, 6, SILVER)
+    s.ring(0, 0, -1, 33, 2.5, GOLD)
+    _bolt(s, -3, 2, 6, 1.03)
+    _cross(s, 29, -26, 12, 19)
+    for x, y in [(-34, 19), (-38, -8), (37, 12)]:
+        s.jewel(x, y, 1, 4, 5)
+
+
+def victors_breath(s):
+    # Two swept wings carry the last breath upward from a vanquished skull.
+    for sign in (-1, 1):
+        for i in range(3):
+            blade(s, [(sign*x, y-14*i, -4+i, w, h) for x, y, w, h in
+                      [(9, -3, 3, 2), (24, 4, 8, 5), (41, 17, 7, 5), (51-4*i, 36, .6, 1)]],
+                  GOLD if i == 1 else SILVER)
+    _skull(s, 0, -16, 7, .8)
+    _bolt(s, 0, 25, 11, .57)
+
+
 def efficient_attacks(s):
     # Three clean, low-drag cuts. Leave the top left open for the saved charge.
     for i in range(3):
@@ -115,6 +136,17 @@ def efficient_abilities(s):
                    (40, -8, 4, 4), (33, -21, 1, 1)]], GOLD)
     _boss(s, ellipse(0, 0, 23, 26, 12), 0, 0, 5, STEEL)
     _bolt(s, 0, 0, 9, .68)
+
+
+def efficient_skill(s):
+    # A charge cradled by the two rising wings of the skill sigil.
+    for sign in (-1, 1):
+        for index in range(2):
+            blade(s, [(sign*x, y-19*index, -4+index, w, h) for x, y, w, h in
+                      [(9, -22, 1, 2), (28, -13, 7, 5), (42, 3, 6, 4), (51-index*6, 29, .5, 1)]],
+                  GOLD if index else SILVER)
+    _bolt(s, 0, 3, 7, .92)
+    _glint(s, -24, 33, 3, 9)
 
 
 def heal_on_kill(s):
@@ -560,8 +592,11 @@ def rootburst(s):
 
 RECIPES = {
     'stamina_on_kill': stamina_on_kill,
+    'deep_reserves': deep_reserves,
+    'victors_breath': victors_breath,
     'efficient_attacks': efficient_attacks,
     'efficient_abilities': efficient_abilities,
+    'efficient_skill': efficient_skill,
     'heal_on_kill': heal_on_kill,
     'heal_on_hit': heal_on_hit,
     'vitality': vitality,
@@ -594,8 +629,11 @@ RECIPES = {
 
 TINTS = {
     'stamina_on_kill': 'a7f24d',
+    'deep_reserves': '38efcc',
+    'victors_breath': '8eff81',
     'efficient_attacks': 'c3f261',
     'efficient_abilities': '68fac3',
+    'efficient_skill': '63ecff',
     'heal_on_kill': 'ff4559',
     'heal_on_hit': 'ff6572',
     'vitality': 'ff314a',

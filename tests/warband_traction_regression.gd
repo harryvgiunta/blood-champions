@@ -100,9 +100,11 @@ func wall_and_cover() -> void:
 	for i in 20:
 		tick(host, Vector2.ZERO, false, [host, neighbour])
 	check(host.cover.active and host.position.distance_to(anchor) < 0.005, "Pack pressure cannot slide a tucked body off its cover anchor")
-	check(host.try_step(Vector3.FORWARD), "A grounded dodge can leave the anchor")
+	host.update_input(Vector2.UP, false)
+	host.press_jump(true)
 	tick(host, Vector2.ZERO, false, [host, neighbour])
-	check(flat(host.velocity).distance_to(flat(host.dodge.velocity())) < 0.001, "A near neighbour does not add travel to the authored step")
+	check(host.roll.active and not host.cover.active, "A grounded dive can leave the anchor")
+	check(flat(host.velocity).distance_to(flat(host.roll.velocity())) < 0.001, "A near neighbour cannot steer a dive")
 	for i in 60:
 		tick(host, Vector2.RIGHT, false, [host])
 	check(host.is_on_wall() and host.position.x < 5.65, "A free sprint or walk cannot take the capsule through the wall")

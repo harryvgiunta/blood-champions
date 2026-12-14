@@ -128,7 +128,7 @@ func _pick(run) -> String:
 		if row.rarity == Mods.RARITY_GREED or not tiers.has(row.rarity):
 			continue
 		var id := str(row.id)
-		if int(run.engine.stacks.get(id, 0)) < Mods.max_stacks(id) and Mods.row_fits_carrier(id, tags):
+		if not run.mod_at_cap(id) and Mods.row_fits_carrier(id, tags):
 			pool.append(id)
 	return "" if pool.is_empty() else pool[director._fortune_rng.randi_range(0, pool.size() - 1)]
 

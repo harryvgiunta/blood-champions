@@ -216,7 +216,7 @@ func check_authority(a: Player, b: Player) -> void:
 	host.elements.apply(enemy, "fire", 10.0, a.body.slot, a)
 	host.elements.apply(enemy, "fire", 25.0, b.body.slot, b)
 	host.elements.advance(5.0)
-	check(not enemy.alive and a.kills == 0 and b.kills == 1 and b.body.stamina == 7.0,
+	check(not enemy.alive and a.kills == 0 and b.kills == 1 and b.body.stamina == 25.0,
 		"only the owner of the lethal dose receives the kill and refund")
 	check(host.elements.is_empty(), "death cancels pending ticks")
 

@@ -17,11 +17,11 @@ static func mod_icon(id: String) -> Texture2D:
 		return _icons[id]
 	if _regions.is_empty():
 		_regions = _layout("motifs")
-	if not _regions.has(id):
+	if _regions.has(id):
+		_icons[id] = _slice(ATLAS, _regions[id])
+	else:
 		return null
-	var texture := _slice(ATLAS, _regions[id])
-	_icons[id] = texture
-	return texture
+	return _icons[id]
 
 
 ## Equipped, carried and corpse items use the same catalog portraits.

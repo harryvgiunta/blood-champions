@@ -32,7 +32,11 @@ static func can_pay(actor, base_cost: float, ability: bool = false) -> bool:
 
 
 static func spend(actor, base_cost: float, ability: bool = false) -> bool:
-	var price := cost(actor, base_cost, ability)
+	return spend_price(actor, cost(actor, base_cost, ability))
+
+
+## Check and pay a final price without applying percentage discounts again.
+static func spend_price(actor, price: float) -> bool:
 	if actor.stamina < price:
 		return false
 	actor.stamina -= price

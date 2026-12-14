@@ -216,7 +216,7 @@ func step(delta: float, desired_direction: Vector3, wants_peek: bool, shoulder: 
 	attached_rid = contact.rid
 	# The press sticks the body to this surface; it does not hold it there. Input
 	# that points to the far side of the surface the press took peels the body away
-	# and leaves it free - jumping, the roll, the side step and a blade already end
+	# and leaves it free - jumping, rolling and a blade already end
 	# it the same way - and nothing reattaches on its own, so a body only ever sticks
 	# again by a fresh press on whatever is in front of it then. Measured against
 	# `stick_normal` rather than the live normal: a torso sliding round a trunk keeps

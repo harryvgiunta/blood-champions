@@ -1,5 +1,6 @@
 class_name RunDirector
 extends Node
+const SkillRules = preload("res://scripts/skills/skill_rules.gd")
 ## The run director owns a twenty-stage Forest-to-Cave expedition, from the
 ## Start Run Portal to victory or a party wipe, with host-authoritative rewards.
 ##
@@ -73,7 +74,7 @@ const CloneAi = preload("res://scripts/clone_ai.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 
-## Two ten-stage biomes: combat 1–5, market 6, combat 7–8, shop 9, boss 10.
+## Two ten-stage biomes: two fights between stops, then a boss on the tenth.
 ## Blood Pit is a combat detour, never a change to the run's biome progression.
 const LEVELS_PER_ISLAND := 10
 const RUN_BIOMES := ["wilderness", "caves"]
@@ -81,19 +82,15 @@ const FINAL_LEVEL := 20
 const COMBAT_GATE_COUNT := 3
 const FLOOR_SHAPES := 5
 const BOSS_EVERY := 10
-## The mid-block market: five combat levels first, then a smaller stall and one
-## extra chest, no Weapon Rack. This is Crab's current five-combat-then-shop beat.
-const MARKET_LEVEL := 6
-## The full shop stands at 9 and 19, immediately before each boss.
-const SHOP_LEVEL := BOSS_EVERY - 1
+## Local to each biome. The last stop is the full pre-boss shop.
+const SHOP_STOPS := [3, 6, 9]
 ## The market carries fewer wares than the full shop; both add `shop_offers`.
 const MARKET_WARES := 5
 const SHOP_WARES := 6
 ## On the flat reward patch, beyond interaction reach of the main counter.
 const MARKET_FLANK := 4.2
 const REROLL_BASE := 20
-## Enough lessons across the four stops to master a starter without a lucky
-## draft. Even a wealthy party cannot buy rank ten on floor six.
+## Lesson allowances are personal and refresh at every stop.
 const MARKET_LESSONS := 2
 const SHOP_LESSONS := 3
 const COMPACTS_PER_STOP := 2
@@ -351,7 +348,7 @@ var boss_level := false
 # after the wipe check (a final rupture can hit both sides).
 var _boss_fell := false
 ## A market or the full shop: an optional brood outside the protected stalls.
-## `market_level` is the light version at level 6; `shop_level` is true for both.
+## `market_level` is the light version at 3 and 6; `shop_level` covers all stops.
 var shop_level := false
 var market_level := false
 ## A guest's copy of the host's purse. The host reads its own `Warband` total;
@@ -675,7 +672,7 @@ func _broadcast_gate_open() -> void:
 # see a half-formed wave. Its first live step is still after _field_crowd.
 func _prepare_crowd(plan: Dictionary, contract: Dictionary, job: GatePreparation) -> void:
 	var step := posmod(int(plan.level) - 1, LEVELS_PER_ISLAND) + 1
-	if plan.biome not in MAP_SWEEP_BIOMES or step in [MARKET_LEVEL, SHOP_LEVEL]:
+	if plan.biome not in MAP_SWEEP_BIOMES or step in SHOP_STOPS:
 		return
 	var dice := RandomNumberGenerator.new()
 	var rites := RandomNumberGenerator.new()
@@ -978,9 +975,10 @@ func _warm_every_crowd() -> void:
 func _begin_level() -> void:
 	_floor_serial += 1
 	level = stage_index * LEVELS_PER_ISLAND + wave
-	market_level = wave == MARKET_LEVEL
-	shop_level = market_level or wave == SHOP_LEVEL
-	boss_level = wave == BOSS_EVERY
+	var kind := _kind_for_level(level)
+	market_level = kind == "market"
+	shop_level = market_level or kind == "shop"
+	boss_level = kind == "boss"
 	level_cleared = false
 	wave_active = false
 	queue_clear()
@@ -1463,6 +1461,7 @@ func _dress_weapon(body, player_id: int, weapon_id: String) -> bool:
 		loadout["gear_stats"] = run.engine.gear_stats
 	if world != null and world.get("warband") != null and player_id > 0:
 		loadout["starter_choices"] = world.warband.starter_choices(player_id, weapon_id)
+		body.skill_id = world.warband.skill_for(player_id)
 	if is_instance_valid(body.rig):
 		body.rig.apply_loadout(loadout)
 		if is_instance_valid(run):
@@ -1510,8 +1509,10 @@ func inventory_action(peer: int, verb: String, kind: String, key: String, expect
 		piece = run.remove_worn(key, expected, verb == "unequip")
 		if piece.is_empty():
 			return refused
-	elif verb == "drop" and kind in ["ability", "mod"] and run.drop_upgrade(kind, key):
-		result["drop"] = {"kind": kind, "key": key}
+	elif verb == "drop" and kind in ["ability", "mod"]:
+		var rarity: String = run.upgrade_rarity(kind, key)
+		if not run.drop_upgrade(kind, key): return refused
+		result["drop"] = {"kind": kind, "key": key, "rarity": rarity}
 		result["label"] = str(AbilityRules.by_id(key).name) if kind == "ability" else Mods.name_of(key)
 		result["item_id"] = key
 	else:
@@ -1568,7 +1569,7 @@ func collect_inventory_drop(peer: int, item_id: String, payload: Dictionary) -> 
 				return result
 			_dress_weapon(run.body, run.player_id, run.weapon_id)
 		"ability":
-			if not run.gain_ability(payload.key): return refused
+			if not run.gain_ability(payload.key, payload.rarity): return refused
 		"mod":
 			if not run.take_mod(payload.key).ok: return refused
 		_:
@@ -2785,6 +2786,8 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 			"seed": run_seed, "field": _floor_serial})
 	_mobs.erase(enemy)
 	corpses.append(enemy)
+	if not enemy.has_meta(&"admin_practice") and not (blood and enemy.state == "BURST"):
+		enemy.add_to_group(&"skill_corpses")
 	if world != null and world.get("guards") is Array and world.guards.has(enemy):
 		world.guards.erase(enemy)
 	total_kills += 1
@@ -2906,6 +2909,25 @@ func gold() -> int:
 	if world != null and world.get("warband") != null:
 		return int(world.warband.gold()) + maxi(0, _blast_gold)
 	return 0
+
+
+func sale_price(rarity: String) -> int:
+	return Mods.sell_price(rarity, level if run_active else 1)
+
+
+## The world matched the sender's reach against this exact physical copy.
+## Retire it before notifying purse listeners. Sales aren't perk-boosted income.
+func sell_drop(peer: int, drop: WarbandPickup) -> bool:
+	if _client or world.warband.lent or drop.collected or drop.claiming or has_gate_vote() \
+			or is_preparing() or (run_active and _inventory_owner(peer) == null):
+		return false
+	var amount := sale_price(drop.rarity)
+	if amount <= 0: return false
+	var label := drop.label_text()
+	drop.collect()
+	_award_gold(amount, false)
+	_notice_peer(peer, "Sold %s  ·  +%d gold" % [label, amount])
+	return true
 
 
 func _award_gold(amount: int, combat_receipt: bool) -> void:
@@ -3192,6 +3214,7 @@ func _gear_offers(peer: int, tier: String) -> Dictionary:
 	var descriptors := {}
 	for index in 3:
 		var piece := ArmorLoot.roll(_rng, level, stage_index + 1, worn, luck, rank, slots[index])
+		piece.rarity = tier
 		_piece_serial += 1
 		piece["uid"] = "%d:%d" % [run_seed, _piece_serial]
 		descriptors[piece.uid] = piece
@@ -3429,9 +3452,9 @@ func _reveal_gates_if_ready() -> bool:
 	if level == FINAL_LEVEL:
 		_finish_run(true)
 		return true
-	_spawn_gates(level + 1)
+	var gates := _spawn_gates(level + 1)
 	_broadcast({"t": "unseal", "field": _floor_serial, "seed": run_seed})
-	_status("The next gate has opened." if level + 1 in [6, 9, 10, 11, 16, 19, 20] else "Choose your reward route.", 3.0)
+	_status("The next gate has opened." if gates == 1 else "Choose your reward route.", 3.0)
 	return true
 
 
@@ -3466,7 +3489,7 @@ func _on_reward_owner_left(peer_id: int) -> void:
 
 
 ## Spawn only the trusted route board; travel resolves against these live props.
-func _spawn_gates(next_level: int) -> void:
+func _spawn_gates(next_level: int) -> int:
 	var contracts := _gate_contracts(next_level)
 	for slot in contracts.size():
 		var contract: Dictionary = contracts[slot]
@@ -3488,18 +3511,15 @@ func _spawn_gates(next_level: int) -> void:
 		}
 		var portal = _spawn_prop("portal", stage.gate_point(slot, GATE_FAN, GATE_REACH), payload)
 		_broadcast_prop(portal, "portal", payload)
+	return contracts.size()
 
 
-## What kind of level stands at `level_number`: a market at 6, the shop before
-## every boss, a boss every tenth, and a fight in between.
 func _kind_for_level(level_number: int) -> String:
 	var mark := level_number % BOSS_EVERY
 	if mark == 0:
 		return "boss"
-	if mark == MARKET_LEVEL:
-		return "market"
-	if mark == SHOP_LEVEL:
-		return "shop"
+	if mark in SHOP_STOPS:
+		return "shop" if mark == SHOP_STOPS[-1] else "market"
 	return "combat"
 
 
@@ -3589,7 +3609,7 @@ func _legal_rewards(row: Array, run, payload: Dictionary) -> Array:
 		if skills:
 			if run.can_gain_ability(id):
 				legal.append(id)
-		elif Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and run.engine.stacks_of(id) < Mods.max_stacks(id):
+		elif Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and not run.mod_at_cap(id):
 			if surface.is_empty() or (Mods.in_chest_surface(id, surface) and Mods.rarity_of(id) == tier):
 				legal.append(id)
 	return legal
@@ -3609,7 +3629,7 @@ func _shop_wares(run, market: bool = false) -> Array[Dictionary]:
 	var tags: Array = run.carrier_tags()
 	# Rotate optional compacts without consuming the reward RNG.
 	var compacts := Mods.compact_ids()
-	var stop := floori(float(level - 1) / BOSS_EVERY) * 2 + (0 if market else 1)
+	var stop := stage_index * SHOP_STOPS.size() + SHOP_STOPS.find(wave)
 	for slot in mini(COMPACTS_PER_STOP, compacts.size()):
 		var id: String = compacts[posmod(run_seed + stop * COMPACTS_PER_STOP + slot, compacts.size())]
 		if not Mods.row_fits_carrier(id, tags) or run.engine.stacks_of(id) >= Mods.max_stacks(id):
@@ -3900,6 +3920,8 @@ func _open_chest(serial: int, actor) -> void:
 		if style != "mini":
 			pay_base = 60 if payout == Mods.PAYOUT_HOARD \
 				else 24 + 8 * maxi(0, Mods.STANDARD_TIERS.find(tier))
+			# Keep a floor reward worth roughly a quarter of a common lesson.
+			pay_base += Mods.level_bonus(level)
 		_earn_gold(pay_base + 6 * stage_index, run)
 		var island := stage_index + 1
 		match payout:
@@ -4182,7 +4204,7 @@ func _keep_leftovers(peer_id: int, prop: Node3D, offers: Array,
 
 func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) -> Dictionary:
 	var run = players[peer_id]
-	if not run.gain_ability(ability_id):
+	if not run.gain_ability(ability_id, Props.payload_of(prop).tier):
 		return _refresh_refused_choice(peer_id, serial, "That ability cannot be upgraded.")
 	_claim_use(serial, peer_id)
 	var rank := int(run.ability_level(ability_id))
@@ -4228,7 +4250,7 @@ func shop_wares_for(serial: int, peer: int) -> Array:
 		if int(ware.get("delivery", 0)) > deliveries and not ware.get("sold", false):
 			continue
 		var id := str(ware.id)
-		if Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and (ware.get("sold", false) or run.engine.stacks_of(id) < Mods.max_stacks(id)):
+		if Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and (ware.get("sold", false) or not run.mod_at_cap(id)):
 			wares.append(ware)
 	return wares
 
@@ -4728,6 +4750,16 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 	return true
 
 
+## Throw and every other T skill spend one charge for the entire volley.
+func spend_skill(run) -> bool:
+	if not run.spend_throw():
+		_notice_peer(int(run.peer_id), "Skill recharging.", 1.5)
+		return false
+	if int(run.active_profile().get("throw_charges", 0)) > 0:
+		_publish_inventory(run)
+	return true
+
+
 ## Price one release, including its crit, before making any extra copies.
 ## Throwing never nocks spare arrows or emits a swing's crescent.
 func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
@@ -4738,11 +4770,7 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 	if run.is_downed():
 		return true
 	var profile: Dictionary = run.active_profile()
-	if not run.spend_throw():
-		_notice_peer(int(run.peer_id), "No throw left in the hand  ·  it comes back.", 1.5)
-		return true
-	if int(profile.get("throw_charges", 0)) > 0:
-		_publish_inventory(run)
+	if not spend_skill(run): return true
 	var damage: float
 	var plan: Dictionary
 	if weapon == "bow":
@@ -4752,6 +4780,7 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 		plan = run.melee_swing(direction, "right", true)
 		damage = CombatScript.throw_damage(actor.rig) * float(plan.damage_scale)
 	damage *= 1.0 + run.engine.stat("throw_damage_mult")
+	damage *= 1.0 + 0.10 * (SkillRules.level(actor) - 1)
 	var count: int = run.engine.throw_count()
 	for index in count:
 		# Keep the primary on the reticle and give only it the guest's prediction.
@@ -5136,7 +5165,7 @@ func _level_up(run, effect: Dictionary) -> void:
 	for id in run.engine.stacks:
 		if id == "level_up" or Mods.rarity_of(id) == Mods.RARITY_GREED:
 			continue
-		if run.engine.stacks_of(id) < Mods.max_stacks(id) and Mods.row_fits_carrier(id, tags):
+		if not run.mod_at_cap(id) and Mods.row_fits_carrier(id, tags):
 			rows.append(str(id))
 	var skills: Array[String] = run.trainable_abilities()
 	if rows.is_empty() and skills.is_empty():
@@ -6265,7 +6294,7 @@ func admin_grant_mod(peer_id: int, mod_id: String, count: int = 1) -> Dictionary
 	var cap := Mods.max_stacks(mod_id)
 	var granted := 0
 	for _stack in maxi(1, count):
-		if int(run.engine.stacks_of(mod_id)) >= cap:
+		if run.mod_at_cap(mod_id):
 			break
 		var answer: Dictionary = run.take_mod(mod_id)
 		if not bool(answer.get("ok", false)):

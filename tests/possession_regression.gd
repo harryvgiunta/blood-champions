@@ -1,6 +1,7 @@
 extends SceneTree
 ## Player ownership, authority-side controls, and the real shoulder camera.
 const Controller = preload("res://scripts/warband/possession_controller.gd")
+const Arrow = preload("res://scripts/arrow.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 
 const TEST_SAVE := "user://possession_regression_state.json"
@@ -122,6 +123,7 @@ func run() -> void:
 	await check_moving_camera(controller, host_id)
 	await check_zoom(controller)
 	await check_camera_clearance(controller)
+	await check_strafe(controller)
 	warband.fit_armory(host_id, "main", "staff_fire", true)
 	host.revive()
 	controller._unhandled_input(mouse_event(MOUSE_BUTTON_RIGHT, true))
@@ -313,13 +315,62 @@ func check_live_input(controller, host_id: int, guest_id: int) -> void:
 	check(controller.active_actor == host and host.rig.weapon == "sword" and not guest.is_local,
 		"retired keys neither change character nor replace the main weapon")
 	var aim: Vector3 = guest.position + Vector3(0, 1.5, -12)
-	check(not controller.apply_action(guest_id, "ability", 0) and not controller.apply_action(guest_id, "swap_set"),
-		"legacy network verbs do not activate or swap anything")
+	check(not controller.apply_action(guest_id, "ability", 0) and not controller.apply_action(guest_id, "swap_set")
+		and not controller.apply_action(guest_id, "step", Vector3.RIGHT), "retired network verbs cannot activate a skill or sidestep")
 	check(controller.apply_action(guest_id, "draw", aim) and guest.rig.phase in ["DRAWING", "HOLDING"],
 		"a bow press draws the remote player's bow on the host")
 	controller.apply_action(guest_id, "release", aim)
 	check(guest.rig.phase != "DRAWING", "the host releases that same player's bow")
 	await physics_frame
+
+func held_key(code: Key, down: bool, shift := false) -> void:
+	var event := key_event(code, down)
+	event.shift_pressed = shift
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func check_strafe(controller: Controller) -> void:
+	var actor := controller.active_actor
+	actor.revive()
+	controller.camera_rig.rotate_view(0.65 - controller.camera_rig.yaw, 0.0)
+	for tick in 30: await physics_frame
+	var forward := controller.view_forward()
+	var right := forward.cross(Vector3.UP)
+	for key in [KEY_Q, KEY_E]:
+		var side := right if key == KEY_E else -right
+		var start := actor.global_position
+		var wind := actor.stamina
+		held_key(key, true)
+		for tick in 36: await physics_frame
+		var travel := actor.global_position - start
+		check(travel.dot(side) > 2.5 and absf(travel.dot(forward)) < 0.05 and actor.is_on_floor()
+			and (-actor.rig.global_basis.z).dot(forward) > 0.99 and actor.stamina == wind,
+			"Holding %s strafes continuously without turning or spending stamina" % OS.get_keycode_string(key))
+		held_key(KEY_W, true)
+		for tick in 3: await physics_frame
+		check(actor.move_direction.is_equal_approx(Vector2(side.x + forward.x, side.z + forward.z).normalized()),
+			"Forward and strafe combine without a diagonal speed bonus")
+		var shot := Arrow.new()
+		actor.get_parent().add_child(shot)
+		shot.hit_mask = actor.collision_layer
+		shot.gravity_scale = 0.0
+		shot.launch(actor.global_position + Vector3.UP * 1.2 + forward * 4.0, -forward, 24.0, 10.0, [])
+		held_key(KEY_SHIFT, true)
+		held_key(KEY_SPACE, true, true)
+		held_key(KEY_SPACE, false, true)
+		held_key(KEY_SHIFT, false)
+		held_key(key, false)
+		start = actor.global_position
+		for tick in 14: await physics_frame
+		travel = actor.global_position - start
+		check(actor.roll.active and not actor.is_on_floor() and travel.dot(side) > 1.6
+			and absf(travel.dot(forward)) < 0.05, "A strafe dive clears the attack lane even while W stays held")
+		check(shot.flying and (shot.global_position - start).dot(forward) < 0.0 and actor.health == actor.max_health,
+			"The incoming projectile passes the original position without hitting the diving player")
+		shot.queue_free()
+		held_key(KEY_W, false)
+		for tick in 50: await physics_frame
+		check(actor.velocity.is_zero_approx() and actor.is_on_floor(), "Released strafe does not restart after the dive")
 
 # --- movement arrives from the wire path ----------------------------------
 

@@ -94,8 +94,6 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 		best = clampi(int(owned.get(primary_cast, 0)), 1, AbilityRules.MAX_PROC_LEVEL)
 		_begin(winner, best, cast_rate, 1.0, true)
 	for definition: Dictionary in AbilityRules.ABILITIES:
-		if AbilityRules.on_melee_hit(definition):
-			continue
 		var id := str(definition.id)
 		# Clamp before winner selection too: excess ranks cannot break a tie.
 		var level := clampi(int(owned.get(id, 0)), int(id == starter), AbilityRules.MAX_PROC_LEVEL)
@@ -144,7 +142,7 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 ## Hostile AI keeps its authored price and recovery, without player slots.
 func activate_enemy(definition: Dictionary) -> Dictionary:
 	var cost := float(definition.get("stamina_cost", 0.0))
-	if definition.is_empty() or AbilityRules.on_melee_hit(definition) or actor.get("authoritative") != true or actor.get("alive") == false \
+	if definition.is_empty() or actor.get("authoritative") != true or actor.get("alive") == false \
 			or actor.has_method("resolve_weapon_attack") or active or _enemy_recovery > 0.0 \
 			or combat.stagger_time > 0.0 or float(actor.stamina) < cost or not AbilityRules.fits_rig(definition, rig):
 		return {"ok": false}

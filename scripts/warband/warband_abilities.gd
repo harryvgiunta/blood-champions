@@ -937,11 +937,13 @@ func _backstab(actor, runner, cue: String, index: int, damage: float) -> void:
 		# move bypasses the front guard. Slow Cut banks its usual wound.
 		var element: String = runner.active_definition.element
 		damage *= Elements.multiplier(target, element, actor)
-		var paid := BackstabAbility.strike(actor, target, damage, int(actor.slot))
-		if run != null and paid > 0.0:
-			run.melee_hit(target, "right", paid, false, AbilityRules.Traits.Hit.MELEE, element)
-		elif target.has_meta(&"admin_practice"):
-			practice_elements.apply(target, element, paid, actor.slot)
+		var event := AbilityRules.Traits.Hit.MELEE
+		var bonus: float = actor.melee_contact_bonus("right", event) if damage > 0.0 else 0.0
+		var fire := bonus * Elements.multiplier(target, Elements.FIRE, actor) if bonus > 0.0 else 0.0
+		var at: Vector3 = target.get_aim_position() if target.has_method("get_aim_position") else target.global_position
+		var paid := BackstabAbility.strike(actor, target, damage + fire, int(actor.slot))
+		if paid > 0.0:
+			actor.note_attack_landed(target, "right", paid, false, event, at, bonus, element, fire / (damage + fire))
 	if actor.has_meta("backstab_target"):
 		actor.remove_meta("backstab_target")
 
@@ -1078,13 +1080,12 @@ func projectile_hook(actor, element := Elements.PHYSICAL, poison := 0.0, seconds
 	var run = actor.get("roguelite")
 	if run != null and is_instance_valid(run.director):
 		return run.hit_hook({}, element, poison, seconds)
-	return _practice_hit.bind(actor.slot, element, poison, seconds)
-
-
-func _practice_hit(target, _at: Vector3, paid: float, _crit: bool, _proc: float,
-		source: int, element: String, poison: float, seconds: float) -> void:
-	if target.has_meta(&"admin_practice") or poison > 0.0:
-		practice_elements.apply(target, element, paid, source, null, poison, seconds)
+	var source := int(actor.slot)
+	return func(target, _at: Vector3, paid: float, _crit: bool, _proc: float, fire_share := 0.0) -> void:
+		if target.has_meta(&"admin_practice") or poison > 0.0:
+			var fire := paid * fire_share
+			practice_elements.apply(target, element, paid - fire, source, null, poison, seconds)
+			if fire > 0.0: practice_elements.apply(target, Elements.FIRE, fire, source)
 
 
 func _physics_process(delta: float) -> void:

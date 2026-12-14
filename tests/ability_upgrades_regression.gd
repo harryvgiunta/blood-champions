@@ -46,7 +46,7 @@ func _run() -> void:
 	_check_starters()
 	_check_dual_starter()
 	_check_staff_spell_primary()
-	_check_ember_starter()
+	_check_manual_imbue()
 	_check_catalog()
 	_check_tagged_stats()
 	_check_melee_requests()
@@ -71,10 +71,9 @@ func _check_starters() -> void:
 		var item: Dictionary = State.ITEMS[weapon]
 		var family := AbilityRules.starter_family_for_item(item)
 		var options := AbilityRules.starter_options_for_item(item)
-		var expected := 4 if weapon == "staff_fire" else 3
-		check(options.size() == expected and options[0] != options[1] and options.find(options[2]) == 2,
-			"%s retains its own starter set; only the Ember Staff adds Ember Edge" % weapon)
-		if options.size() != expected: continue
+		check(options.size() == 3 and options[0] != options[1] and options.find(options[2]) == 2
+			and not options.has("ember_edge"), "%s keeps its two general starters and specialty" % weapon)
+		if options.size() < 3: continue
 		disciplines[options[2]] = true
 		run.set_weapon(weapon)
 		actor.rig.apply_loadout(State.build_loadout(weapon, "", {}))
@@ -156,7 +155,7 @@ func _check_staff_spell_primary() -> void:
 				and run.ability_level(choice) == 1,
 				"%s keeps selected starter %s as its primary" % [weapon, choice])
 			var cast := AbilityRules.staff_cast(actor.rig)
-			check(cast == ("fireball" if choice == "ember_edge" else choice)
+			check(cast == choice
 				and AbilityRules.is_spell(AbilityRules.by_id(cast)),
 				"%s keeps a real RMB cast with selected %s" % [weapon, choice])
 			check(run.ability_level("heavy_swing") == 0 and run.ability_level("fault_stamp") == 0
@@ -170,65 +169,28 @@ func _check_staff_spell_primary() -> void:
 		actor.free()
 
 
-func _check_ember_starter() -> void:
+func _check_manual_imbue() -> void:
 	var actor := carrier("staff_fire")
+	actor.skill_id = "ember_edge"
 	var run := RunPlayerScript.new()
 	run.bind(actor, null, 1, 1, "staff_fire")
-	check(not run.can_gain_ability("ember_edge"), "an unselected staff starter is not a discovery reward")
 	actor.rig.starter_choices = {"staff": "ember_edge"}
 	run.apply_stats()
-	check(run.ability_level("ember_edge") == 1 and run.ability_level("fireball") == 0,
-		"Ember owns the supplied rank; the base Fireball cast does not mint another starter")
-	check(not run.can_drop_upgrade("ability", "ember_edge"), "the supplied Ember rank cannot be traded")
-	for rank in range(2, AbilityRules.MAX_PROC_LEVEL + 1):
-		check(run.gain_ability("ember_edge") and run.ability_level("ember_edge") == rank,
-			"Ember reward raises the selected starter to rank %d" % rank)
-		check(is_equal_approx(AbilityRules.proc_chance("ember_edge", rank), 0.5)
-			and AbilityRules.proc_power("ember_edge", rank) > AbilityRules.proc_power("ember_edge", rank - 1),
-			"Ember rank %d raises power without changing its fixed melee-hit chance" % rank)
-	check(not run.gain_ability("ember_edge") and is_zero_approx(AbilityRules.proc_chance("ember_edge", 0)),
-		"Ember respects the rank cap and an absent rank cannot proc")
-	var saved := run.inventory_snapshot()
-	var replica := carrier("staff_fire")
-	replica.rig.starter_choices = {"staff": "ember_edge"}
-	var restored := RunPlayerScript.new()
-	restored.bind(replica, null, 2, 2, "staff_fire")
-	restored.restore_inventory(saved)
-	check(restored.ability_level("ember_edge") == AbilityRules.MAX_PROC_LEVEL
-		and restored.can_drop_upgrade("ability", "ember_edge"), "snapshot preserves earned Ember ranks and their tradability")
-	actor.rig.starter_choices = {"staff": "fireball"}
-	run.apply_stats()
-	check(run.ability_level("ember_edge") == AbilityRules.MAX_PROC_LEVEL - 1,
-		"changing starter removes only Ember's supplied rank")
-	actor.rig.starter_choices = {"staff": "ember_edge"}
-	run.apply_stats()
-	check(run.ability_level("ember_edge") == AbilityRules.MAX_PROC_LEVEL,
-		"selecting Ember again restores exactly one supplied rank")
+	check(run.ability_level("fireball") == 1 and run.ability_level("ember_edge") == 0,
+		"a stale staff pick falls back to a spell, not a free Ember rank")
+	check(not run.gain_ability("ember_edge") and not run.trainable_abilities().has("ember_edge"),
+		"a selected manual skill cannot be learned as an attack proc")
+	check(run.gain_ability("wide_sweep") and run.gain_ability("fire_ray"), "staff learns melee and spell abilities")
 	actor.combat.staff_melee = true
 	actor.ability.roll_sample = func() -> float: return 0.0
-	check(not actor.ability.resolve_attack(0.9) and not actor.ability.active and actor.ability._layers.is_empty(),
-		"even a successful attack roll cannot turn Ember into a performance or cast")
-	check(run.gain_ability("wide_sweep") and run.gain_ability("fire_ray"), "Ember staff learns both melee and spell abilities")
 	check(actor.ability.resolve_attack(0.9) and actor.ability.active_id == "wide_sweep"
-		and actor.ability._layers.size() == 1 and actor.ability._layers[0].active_id == "fire_ray",
-		"Ember leaves physical replacements and learned spell layers intact")
+		and actor.ability._layers.size() == 2 and actor.ember_edge.left == 0.0,
+		"both learned and starter spells layer on a successful melee roll, without the manual imbue")
 	actor.ability.cancel()
 	actor.combat.staff_melee = false
 	check(actor.ability.resolve_attack(1.2) and actor.ability.active_id == "fireball"
 		and actor.ability._layers.size() == 1 and actor.ability._layers[0].active_id == "fire_ray",
-		"RMB guarantees base Fireball alongside the learned spell, never the melee technique")
-	actor.ability.cancel()
-	for weapon in ["staff_bone", "sword_short", "sword_great", "dagger_iron", "bow_short"]:
-		run.set_weapon(weapon)
-		actor.rig.apply_loadout(State.build_loadout(weapon, "", {}))
-		run.apply_stats()
-		check(not run.can_gain_ability("ember_edge") and not AbilityRules.fits_rig(AbilityRules.by_id("ember_edge"), actor.rig),
-			"%s cannot use or upgrade the Ember Staff's on-hit starter" % weapon)
-		check(run.ability_level("ember_edge") == AbilityRules.MAX_PROC_LEVEL - 1,
-			"%s retains only the earned Ember ranks" % weapon)
-	restored.unbind()
-	restored.free()
-	replica.free()
+		"RMB guarantees the starter spell alongside the learned spell, never the melee technique")
 	run.unbind()
 	run.free()
 	actor.free()

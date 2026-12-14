@@ -11,6 +11,7 @@ signal flight_stopped
 signal ink_contact(at: Vector3, normal: Vector3, terrain: bool)
 
 const Elements = preload("res://scripts/elements.gd")
+const EmberEdge = preload("res://scripts/ember_edge.gd")
 const Bow = preload("res://scripts/bow.gd")
 const Shield = preload("res://scripts/shield.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
@@ -369,7 +370,11 @@ func _handle_hit(hit: Dictionary) -> void:
 		# proc, or kill. The stuck arrow keeps its normal expiry.
 		flying = false
 		if authoritative_damage:
-			collider.call("receive_training_hit", velocity, _filtered(collider, hit.position))
+			var base := _filtered(collider, hit.position)
+			var fire := EmberEdge.projectile_fire(shooter, collider, base)
+			collider.call("receive_training_hit", velocity, base + fire.y)
+			if fire.x > 0.0:
+				shooter.ember_edge.splash(shooter, collider, hit.position, fire.x, fire.y)
 			CombatReceipts.record_target_ping(source_id, hit.position)
 		var anchor: Node3D = collider.training_anchor(int(hit.shape))
 		reparent(anchor, true)
@@ -606,6 +611,8 @@ func _pass_body(hit: Dictionary) -> void:
 ## doesn't collect a hit (or its heal) from a corpse or an immune contact.
 func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 	var amount := _filtered(target, at) * Elements.multiplier(target, element, shooter)
+	var fire := EmberEdge.projectile_fire(shooter, target, amount)
+	amount += fire.y
 	var before: Variant = target.get("health")
 	Shield.damage_ranged(target, amount, source_id, headshot, velocity)
 	if not is_instance_valid(target):
@@ -615,8 +622,7 @@ func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 		return false
 	BloodFx.impact(self, at, velocity, paid, headshot)
 	CombatReceipts.enrich_contact(target, at, velocity, "", "right", false, false, true, source_id)
-	if on_hit.is_valid():
-		on_hit.call(target, at, paid, crit, proc_coeff)
+	EmberEdge.projectile_hit(shooter, target, at, paid, amount, fire, on_hit, crit, proc_coeff)
 	if not target.has_meta(&"admin_practice"):
 		_pay_shooter()
 	return true

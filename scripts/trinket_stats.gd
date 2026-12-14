@@ -44,7 +44,7 @@ const GUARD_CAP := 0.60
 const STATS := {
 	# Off hand
 	"focus_skull_life": {"heal_on_kill":15.0},
-	"focus_skull_death": {"stamina_on_kill":15.0},
+	"focus_skull_death": {"stamina_on_kill":150.0},
 }
 
 static func definition(id: String) -> Dictionary:

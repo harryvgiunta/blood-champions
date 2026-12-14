@@ -367,8 +367,8 @@ def _ember_ward(s):
     s.jewel(0, -35, 6, 12, 15, GEM, 6)
 
 
-def _ember_edge(s):
-    # A lit staff, not a sword. A brazier fork holds the coal at the point of impact.
+def _level_up_skill(s):
+    # Rising torch: the retired Ember starter's original casting and portrait.
     s.tube([(0, -63, 0), (0, -53, 0), (0, -8, 0), (0, 11, 0)], SILVER, [4, 8, 7, 10], 10)
     for y in (-50, -38, -26, -9):
         s.tube([(0, y-2, 0), (0, y+2, 0)], GOLD, 9 if y < -10 else 12, 10)
@@ -567,7 +567,7 @@ RECIPES = {
     "rim_hook": _rim_hook,
     "orrery_seed": _orrery_seed,
     "tidegate": _tidegate,
-    "ember_edge": _ember_edge,
+    "level_up_skill": _level_up_skill,
     "thorn_lance": _thorn_lance,
     "sporeburst": _sporeburst,
     "frost_shard": _frost_shard,
@@ -600,7 +600,7 @@ TINTS = {
     "rim_hook": "be81ff",
     "orrery_seed": "59ed93",
     "tidegate": "31caff",
-    "ember_edge": "ff5018",
+    "level_up_skill": "ff5018",
     "thorn_lance": "83de32",
     "sporeburst": "a4ed44",
     "frost_shard": "36caff",

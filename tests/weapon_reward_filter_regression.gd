@@ -9,6 +9,8 @@ const Archer = preload("res://scripts/archer.gd")
 const State = preload("res://scripts/player_state.gd")
 const Kit = preload("res://scripts/weapon_classes.gd")
 const PassiveCard = preload("res://scripts/warband/skill_card.gd")
+const SkillRules = preload("res://scripts/skills/skill_rules.gd")
+const Shop = preload("res://scripts/roguelite/shop_stock.gd")
 
 const CASES := {
 	"bow_long": [["piercing_points"], ["spiral_shot"], ["hunters_focus"]],
@@ -53,6 +55,7 @@ func _initialize() -> void:
 		check_surfaces(run, rng)
 		free_run(run)
 	check_grants()
+	check_skill_upgrades()
 	check_specialties()
 	check_categories(rng)
 	check_family_boundaries(rng)
@@ -68,7 +71,7 @@ func check_inventory_sections() -> void:
 		"ability": ["lucky_triple", "double_tap", "echo_cast", "spellstorm", "hunters_focus",
 			"split_shot", "scatter_shot", "melee_shockwave", "bloodstorm"],
 		"damage": ["heavy_caliber", "bloodletting", "damage_slide", "crit_blast", "money_is_power",
-			"glass_cannon", "slow_hammer", "arcane_focus"],
+			"glass_cannon", "slow_hammer", "arcane_focus", "level_up_skill"],
 		"upgrade": ["rapid_fire", "long_flight", "glass_springs", "ring_of_defense", "shockwave",
 			"ring_of_luck", "health_shot", "collectors_bounty", "double_jump"],
 	}
@@ -86,7 +89,8 @@ func check_inventory_sections() -> void:
 	check(cards.has("fire_ray") and cards.fire_ray.group == "ability" and cards.fire_ray.source == "ability",
 		"A learned spell keeps its own action source")
 	check(cards.has("spellstorm") and cards.spellstorm.group == "ability" and cards.spellstorm.source == "mod"
-		and cards.spellstorm.stats.contains("Chance of a bonus attack: " + String.num(8.0, 2) + "%") and cards.spellstorm.stats.contains("Skill damage bonus"),
+		and cards.spellstorm.stats.contains(String.num(8.0, 2) + "%")
+		and cards.spellstorm.stats.contains(String.num(100.0 * 0.15 / 1.15, 2) + "%"),
 		"A repeat-cast mod shows its real pooled odds and power in Abilities, but drops as a mod")
 	check(cards.has("red_ledger") and cards.red_ledger.group == "damage" and cards.red_ledger.detail.contains("cannot be dropped"),
 		"A signed bargain explains its restriction in its effect's section")
@@ -99,21 +103,15 @@ func check_inventory_sections() -> void:
 	check(cards.has("spell_cast") and cards.spell_cast.group == "upgrade" and cards.spell_cast.level == 2
 		and cards.spell_cast.brief == "Spell casting speed bonus: " + String.num(14.0, 2) + "%",
 		"two Spell Cast copies display fourteen percent without diminishing returns")
-	run.body.rig.starter_choices = {"staff": "ember_edge"}
-	run.apply_stats()
-	var ember_cards := PassiveCard.carried(run.body).filter(func(entry): return entry.id == "ember_edge")
-	check(ember_cards.size() == 1 and ember_cards[0].source == "ability" and ember_cards[0].group == "ability"
-		and ember_cards[0].kind == "Starter ability" and ember_cards[0].level == 1,
-		"Ember appears as the selected starter ability, never a damage modifier")
-	if ember_cards.size() == 1:
-		var ember: Dictionary = ember_cards[0]
-		check(ember.stats.contains(String.num(50.0, 1) + "% chance per melee hit") and ember.stats.contains("7 sec")
-			and not ember.stats.contains("guaranteed") and not ember.brief.contains("100%"),
-			"the Ember card explains fixed contact odds and refresh duration without promising a cast")
-	check(run.gain_ability("ember_edge"), "selected Ember can receive its first reward rank")
-	var raised := PassiveCard.ability_entry("ember_edge", run.ability_level("ember_edge"), true, true)
-	check(raised.stats.contains(String.num(50.0, 1) + "% chance per melee hit") and raised.stats.contains(String.num(20.7, 2) + " base damage"),
-		"ranking Ember raises burst damage from 18 to 20.7 without changing contact odds")
+	run.body.skill_id = "ember_edge"
+	check(run.take_mod("level_up_skill").ok, "a staff can level its equipped skill separately from its starter")
+	cards.clear()
+	for entry in PassiveCard.carried(run.body): cards[entry.id] = entry
+	check(not cards.has("ember_edge") and cards.has("fireball") and cards.fireball.level == 1,
+		"equipping Ember does not introduce a passive rank or replace the staff spell")
+	check(cards.has("level_up_skill") and cards.level_up_skill.icon != null
+		and cards.level_up_skill.stats.contains(SkillRules.growth("ember_edge")) and SkillRules.level(run.body) == 2,
+		"the level card explains the equipped skill’s growth and counts the free base level")
 	free_run(run)
 
 
@@ -199,6 +197,42 @@ func check_surfaces(run: Player, rng: RandomNumberGenerator) -> void:
 	check(Mods.hoard(rng, 1, 0, 5, spent, tags).is_empty(), "Exhausted hand crossed weapon classes")
 
 
+func check_skill_upgrades() -> void:
+	var universal := ["heavy_throw", "double_throw", "triple_throw", "quick_throw", "fire_throw",
+		"cold_throw", "nature_throw", "level_up_skill", "efficient_skill"]
+	var excluded := except_these(universal)
+	for weapon in ["sword_short", "sword_great", "dagger_iron", "staff_fire", "bow_long", "xbow_auto"]:
+		var run := new_run(weapon)
+		run.body.skill_id = "meteor"
+		var tags := run.carrier_tags()
+		var shop := Mods.roll_shelf(run.engine.rng, Mods.SOURCE_STALL, 1, universal.size(), 0, excluded, tags)
+		var cache := Mods.roll_shelf(run.engine.rng, Mods.SOURCE_CACHE, 1, universal.size(), 0, excluded, tags)
+		for id in universal:
+			check(shop.has(id) and cache.has(id) and run.take_mod(id).ok,
+				"%s can collect %s in ordinary shops and loot with Meteor equipped" % [weapon, id])
+		check(run.take_mod("melee_throw").ok == tags.has("melee"), "%s still needs melee contact for Reflex" % weapon)
+		var quick := PassiveCard.carried(run.body).filter(func(entry): return entry.id == "quick_throw")
+		check(quick.size() == 1 and quick[0].stats.contains(String.num(SkillRules.cooldown("meteor") * 1.1, 2)),
+			"the cooldown shown includes Heavy and Quick on the selected skill")
+		free_run(run)
+	var unarmed := new_run("")
+	check(unarmed.chest_draft(Mods.CHEST_DAMAGE, Mods.RARITY_COMMON, 100).has("level_up_skill"),
+		"Level Up Skill can be offered even between weapons")
+	for rank in range(1, 11):
+		check(unarmed.take_mod("level_up_skill").ok and SkillRules.level(unarmed.body) == rank + 1,
+			"each rank adds one skill level, including rank %d" % rank)
+	check(not unarmed.take_mod("level_up_skill").ok and unarmed.maxed_mods().has("level_up_skill")
+		and not unarmed.chest_draft(Mods.CHEST_DAMAGE, Mods.RARITY_COMMON, 100).has("level_up_skill"),
+		"a capped level upgrade leaves Damage drafts")
+	unarmed.body.skill_id = "fan_of_knives"
+	check(unarmed.drop_upgrade("mod", "level_up_skill") and SkillRules.level(unarmed.body) == 10,
+		"switching skills preserves the levels and dropping one rank removes just one level")
+	var lessons := Shop.training(unarmed, 1).filter(func(ware): return ware.id == "level_up_skill")
+	check(lessons.size() == 1 and lessons[0].kind == "mod" and lessons[0].rank == 9,
+		"a dropped rank reopens mod training rather than a starter lesson")
+	free_run(unarmed)
+
+
 func check_categories(rng: RandomNumberGenerator) -> void:
 	var memberships := {
 		"heavy_robes": ["weapons", "damage"],
@@ -219,7 +253,7 @@ func check_categories(rng: RandomNumberGenerator) -> void:
 		"glass_springs": ["attack"],
 		"copper_lungs": ["speed"],
 		"black_contract": [],
-		"heavy_throw": ["damage"],
+		"heavy_throw": ["damage"], "level_up_skill": ["damage"],
 		"cold_throw": ["damage"], "fire_throw": ["damage"], "nature_throw": ["damage"],
 		"double_throw": ["luck"], "triple_throw": ["luck"],
 		"melee_throw": ["weapons", "luck"], "quick_throw": ["speed"],
@@ -227,15 +261,18 @@ func check_categories(rng: RandomNumberGenerator) -> void:
 		"wide_burst": ["weapons"],
 		"braced_guard": ["weapons", "health", "stamina"],
 		"stamina_on_kill": ["stamina"],
+		"deep_reserves": ["stamina"],
+		"victors_breath": ["stamina"],
 		"efficient_attacks": ["stamina"],
 		"efficient_abilities": ["stamina"],
+		"efficient_skill": ["stamina"],
 	}
 	for id in memberships:
 		check(Mods.chest_surfaces_of(id) == memberships[id],
 			"%s: expected beneficial categories %s, got %s" % [id, memberships[id], Mods.chest_surfaces_of(id)])
 	var tags := ["staff", "projectile", "attack_proc", "spell_radius", "any"]
-	var stamina_cards := ["stamina_on_kill", "efficient_attacks", "efficient_abilities"]
-	var stamina_deal := Mods.deal(rng, Mods.promise("stamina", Mods.RARITY_COMMON), 3, [], tags)
+	var stamina_cards := ["stamina_on_kill", "efficient_attacks", "efficient_abilities", "efficient_skill", "deep_reserves", "victors_breath"]
+	var stamina_deal := Mods.deal(rng, Mods.promise("stamina", Mods.RARITY_COMMON), stamina_cards.size(), [], tags)
 	for id in stamina_cards:
 		check(stamina_deal.has(id), "Common Stamina rewards include " + id)
 	check(Mods.keeps_promise(Mods.promise("stamina", Mods.RARITY_COMMON)),
@@ -300,13 +337,11 @@ func check_staff_hybrid_eligibility() -> void:
 			and Rules.fits_rig(Rules.by_id("fireball"), rig),
 			"%s enemy staff keeps its authored spell-only kit" % weapon)
 		rig.player_hands = true
-		check(not run.can_gain_ability("ember_edge"), "%s cannot discover an unselected starter" % weapon)
 		rig.starter_choices = {"staff": "ember_edge"}
 		run.apply_stats()
-		var ember_staff: bool = weapon == "staff_fire"
-		check(run.can_gain_ability("ember_edge") == ember_staff and run.ability_level("ember_edge") == int(ember_staff)
-			and run.ability_level("fireball") == int(not ember_staff),
-			"%s only grants starters belonging to its exact staff profile" % weapon)
+		check(not Rules.is_valid_item_starter(main, "ember_edge") and not run.gain_ability("ember_edge")
+			and run.ability_level("ember_edge") == 0 and run.ability_level("fireball") == 1,
+			"%s ignores a retired Ember starter choice and keeps its spell rank" % weapon)
 		check(run.take_mod("ember_spread").ok, "%s base Fireball still qualifies for its blast upgrade" % weapon)
 		for definition in Rules.ABILITIES:
 			check(Rules.fits_rig(definition, rig) == Rules.fits_gear(definition, main, {}),

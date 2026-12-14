@@ -17,7 +17,12 @@ const Ability = preload("res://scripts/ability_rules.gd")
 const Elements = preload("res://scripts/elements.gd")
 const ItemCard = preload("res://scripts/warband/item_card.gd")
 const Passive = preload("res://scripts/warband/skill_card.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
+const Combat = preload("res://scripts/combat.gd")
+const SkillIcons = preload("res://scripts/skills/skill_icons.gd")
 const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
+const DROP_HINT := "Right-click an owned item to drop it. Hold X near the drop to sell."
 const VERBS := {"equip":"Equip", "equip_off":"Off Hand", "unequip":"Unequip", "drop":"Drop", "take":"Take", "take_all":"Take all"}
 
 var selected_player := -1
@@ -43,6 +48,7 @@ var _shelves: Shelves
 var _detail: Details
 var _identity: Label
 var _status: Label
+var _hint: Label
 var _row: HBoxContainer
 var _selected := {}
 var _snapshot: Array = []
@@ -121,21 +127,37 @@ func refresh() -> void:
 	var name_of_owner := str(_warband.roster.name_of(selected_player))
 	var in_town: bool = _warband.is_in_town(selected_player)
 	var key := [selected_player, name_of_owner, in_town, gear, pack, armor, spares, _warband.worn_copies]
+	var skill_id: String = body.skill_id if is_instance_valid(body) else _warband.skill_for(selected_player)
+	var skill_level := Skills.level(body) if is_instance_valid(body) else 1
+	var interval: float = body.combat.skill_interval() if is_instance_valid(body) else Skills.cooldown(skill_id)
+	var price := ""
+	if is_instance_valid(body) and body.rig.weapon != "none":
+		price = "  ·  Stamina: " + String.num(Combat.skill_stamina(body), 2)
+	key.append_array([skill_id, skill_level, interval, price])
 	if is_instance_valid(body) and is_instance_valid(body.rig):
 		key.append(Ability.primary_starter(body.rig))
 	if is_instance_valid(run):
 		key.append(run.ability_levels)
+		key.append(run.ability_tiers)
+		key.append(_director.level)
 		key.append(run.engine.stacks)
 	if key == _snapshot: return
 	_snapshot = key.duplicate(true)
 	title_label.text = "Inventory"
 	_identity.text = "%s  ·  %s" % [name_of_owner, "Town" if in_town else "Field"]
 	var groups := {"damage":[], "ability":[], "upgrade":[], "worn":[], "pack":[]}
+	# A bound tile, not a passive rank: never feed it to the drop/sale path.
+	groups.ability.append({"source":"skill", "token":"skill:equipped", "id":skill_id,
+		"name":Skills.title(skill_id), "icon":SkillIcons.icon(skill_id), "badge":"T", "rarity":"legendary",
+		"kind":"[T] Equipped skill", "level":skill_level, "detail":Skills.description(skill_id),
+		"stats":"Cooldown: %ss%s\n%s" % [String.num(interval, 2), price, Skills.growth(skill_id)],
+		"restriction":"Choose a skill in the Armory. It stays equipped across weapon changes."})
 	for data: Dictionary in Passive.carried(body):
 		var source := str(data.source)
 		data.key = data.id
 		data.token = source + ":" + str(data.id)
 		data.can_drop = is_instance_valid(run) and run.can_drop_upgrade(source, data.id)
+		if data.can_drop: data.sale_tier = run.upgrade_rarity(source, data.id)
 		if not data.can_drop and str(data.get("restriction", "")).is_empty():
 			if data.rarity == "greed": data.restriction = "Bound for this run."
 			elif source == "ability": data.restriction = "Granted by equipped gear."
@@ -209,13 +231,13 @@ func _gear_entry(id: String, piece: Dictionary, source: String, key: String, cou
 		words = _line(words, Elements.summary(Elements.PHYSICAL) + " Skills use their own element.")
 	var facts := PackedStringArray()
 	for fact: Dictionary in ItemCard.detail_rows(id, item): facts.append("%s: %s" % [str(fact.label).capitalize(), fact.value])
-	if int(item.get("price", 0)) > 0: facts.append("Value: %d gold" % int(item.price))
 	if count > 1: facts.append("Quantity: %d" % count)
 	var name_of_piece := str(piece.get("name", _item_name(id)))
 	var data := {"id":id, "name":name_of_piece, "source":source, "key":key, "token":source + ":" + key, "slot":slot,
 		"icon":Art.item_icon(id), "kind":ItemCard.type_line(id, item).capitalize(), "rarity":"gear", "count":count,
 		"level":int(piece.get("level", 0)), "slot_caption":true, "piece":piece, "detail":words, "stats":"\n".join(facts),
 		"badge":str(count) if count > 1 else str(piece.get("level", ""))}
+	data.sale_tier = ArmorLoot.rarity_of(piece)
 	if not piece.is_empty():
 		data.status = "\n".join(GearStats.lines(piece.stats))
 		data.tint = Ink.accent("uncommon")
@@ -254,6 +276,10 @@ func _inspect(data: Dictionary) -> void:
 	action_buttons.equip.visible = data.get("can_equip", false)
 	action_buttons.unequip.visible = data.get("can_unequip", false)
 	action_buttons.drop.visible = data.get("can_drop", false)
+	_hint.text = "Press T to use your equipped skill." if data.get("source") == "skill" else DROP_HINT
+	if action_buttons.drop.visible and is_instance_valid(_director):
+		_hint.text = "Right-click to drop. Hold X near the drop to sell for %d gold (%s)." % [
+			_director.sale_price(data.sale_tier), str(data.sale_tier).capitalize()]
 	action_buttons.take.visible = data.get("source") == "corpse"
 	action_buttons.take_all.visible = action_buttons.take.visible
 	_detail.actions.visible = action_buttons.equip.visible or action_buttons.equip_off.visible or action_buttons.unequip.visible or action_buttons.drop.visible or action_buttons.take.visible
@@ -411,12 +437,12 @@ func _build() -> void:
 	_status.add_theme_color_override("font_color", Ink.SECONDARY)
 	_status.hide()
 	_column.add_child(_status)
-	var hint := Label.new()
-	hint.text = "Right-click an owned item to drop it."
-	hint.add_theme_font_size_override("font_size", 13)
-	hint.add_theme_color_override("font_color", Ink.SECONDARY)
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_column.add_child(hint)
+	_hint = Label.new()
+	_hint.text = DROP_HINT
+	_hint.add_theme_font_size_override("font_size", 13)
+	_hint.add_theme_color_override("font_color", Ink.SECONDARY)
+	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_column.add_child(_hint)
 	_shelves.inspected.connect(_inspect)
 	_shelves.inspect_controls_requested.connect(_detail.focus_controls)
 	_shelves.drop_requested.connect(_drop_tile)

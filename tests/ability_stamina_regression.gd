@@ -1,5 +1,5 @@
 extends SceneTree
-## Player admission, paid spell layers and on-hit techniques at stamina boundaries.
+## Player admission, paid spell layers and weapon skills at stamina boundaries.
 const Body = preload("res://scripts/warband/warband_body.gd")
 const State = preload("res://scripts/player_state.gd")
 const Rules = preload("res://scripts/ability_rules.gd")
@@ -7,6 +7,7 @@ const Player = preload("res://scripts/roguelite/run_player.gd")
 const Effects = preload("res://scripts/warband/warband_abilities.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const Stamina = preload("res://scripts/stamina.gd")
+const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
 var world := Node3D.new()
 var body := Body.new()
 var player := Player.new()
@@ -176,27 +177,23 @@ func shield_prices() -> void:
 		near(body.stamina, 0.0 if exact else price - 0.001, "shield spends block plus only an affordable counter")
 
 func ember_prices() -> void:
-	var price := float(Rules.by_id("ember_edge").stamina_cost)
-	equip("staff_fire", "", "ember_edge")
+	equip("staff_fire")
+	player.unbind()
+	body.skill_id = "ember_edge"
+	body.combat.skill_requested.connect(func(point: Vector3): SkillRunner.launch(world, body, point), CONNECT_ONE_SHOT)
+	var price := float(Body.Combat.TWO_HAND_STAMINA)
 	body.stamina = price - 0.001
-	body.ember_edge.on_hit(body, "right", 1.0, Traits.Hit.MELEE)
-	check(body.ember_edge.left == 0.0 and rolls == 0, "unaffordable Ember Edge never ignites")
-	near(body.stamina, price - 0.001, "unaffordable on-hit proc spends nothing")
+	check(not body.combat.begin_throw() and body.ember_edge.left == 0.0, "Ember needs the weapon attack price")
+	near(body.stamina, price - 0.001, "refused skill spends nothing")
 	body.stamina = price
-	body.ember_edge.on_hit(body, "right", 1.0, Traits.Hit.MELEE)
-	near(body.stamina, 0.0, "Ember Edge spends once on ignition")
+	check(body.combat.begin_throw() and body.ember_edge.left > 0.0, "exact stamina admits the timed imbue")
+	near(body.stamina, 0.0, "ignition spends one attack price")
 	body.ember_edge.advance(body, 2.0)
-	var life: float = body.ember_edge.left
-	body.ember_edge.on_hit(body, "right", 1.0, Traits.Hit.MELEE)
-	near(body.ember_edge.left, life, "empty pool cannot refresh already-lit Ember Edge")
-	body.stamina = price
-	die = 1.0
-	body.ember_edge.on_hit(body, "right", 1.0, Traits.Hit.MELEE)
-	near(body.stamina, price, "failed on-hit chance is not billed")
-	die = 0.0
-	body.ember_edge.on_hit(body, "right", 1.0, Traits.Hit.MELEE)
-	near(body.stamina, 0.0, "successful Ember refresh pays its price again")
-	near(body.ember_edge.left, float(Rules.by_id("ember_edge").effect.seconds), "paid refresh restores full duration")
+	check(body.melee_contact_bonus("right", Traits.Hit.MELEE) > 0.0 and rolls == 0,
+		"the paid imbue works at zero stamina without any dice")
+	near(body.ember_edge.left, 5.0, "a contact cannot buy a refresh")
+	body.skill_id = "throw"
+	player.bind(body, null, 1, 1729, "staff_fire")
 
 func discounts() -> void:
 	equip("staff_fire", "", "splinter_bolt")

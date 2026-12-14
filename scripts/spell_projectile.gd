@@ -11,6 +11,7 @@ signal ink_contact(at: Vector3, normal: Vector3, radius: float, continues: bool,
 
 const StaffInk = preload("res://scripts/staff_ink.gd")
 const Elements = preload("res://scripts/elements.gd")
+const EmberEdge = preload("res://scripts/ember_edge.gd")
 const Shield = preload("res://scripts/shield.gd")
 const Fx = preload("res://scripts/vfx/mesh_vfx.gd")
 const Palette = preload("res://scripts/vfx/vfx_palette.gd")
@@ -371,7 +372,10 @@ func _handle_hit(hit: Dictionary) -> Leg:
 			_victims.erase(id) # This body belongs to the area, not a point hit.
 	elif authoritative_damage and not unit and blast_radius <= 0.0:
 		if collider.has_method("receive_training_hit"):
-			collider.call("receive_training_hit", velocity, damage)
+			var fire := EmberEdge.projectile_fire(shooter, collider, damage)
+			collider.call("receive_training_hit", velocity, damage + fire.y)
+			if fire.x > 0.0:
+				shooter.ember_edge.splash(shooter, collider, hit.position, fire.x, fire.y)
 			CombatReceipts.record_target_ping(source_id, hit.position)
 		elif collider.has_method("receive_relic_hit"):
 			collider.call("receive_relic_hit", damage, source_id)
@@ -465,6 +469,8 @@ func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amou
 		unit.note_impact(ImpactRules.projectile_force(direction, ImpactRules.SPELL_STRENGTH))
 	var before: Variant = unit.get("health")
 	amount *= Elements.multiplier(unit, element, shooter)
+	var fire := EmberEdge.projectile_fire(shooter, unit, amount)
+	amount += fire.y
 	var defense := 0
 	if unit.has_method("receive_melee") and not unit.has_method("block_ranged"):
 		defense = int(unit.receive_melee(amount, source_id, attacker_position, false))
@@ -479,8 +485,7 @@ func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amou
 		BloodFx.impact(source_rig, at, direction, paid, false)
 	CombatReceipts.enrich_contact(unit, at, direction, "", "right", false, false,
 		is_instance_valid(source_rig), source_id)
-	if on_hit.is_valid():
-		on_hit.call(unit, at, paid, crit, proc_coeff)
+	EmberEdge.projectile_hit(shooter, unit, at, paid, amount, fire, on_hit, crit, proc_coeff)
 
 
 ## WarbandAbilities is a plain Node, not a spatial root. Leave the print in

@@ -472,9 +472,9 @@ func well_chances() -> void:
 	check(frequency > 0.15 and frequency < 0.35, "well frequency stays near one floor in four: %s" % outcomes)
 
 
-## Use both real market layouts with Rich Ground capped by the preceding test.
+## Use every real market layout with Rich Ground capped by the preceding test.
 func market_fountains() -> void:
-	for level in [6, 9, 16, 19]:
+	for level in [3, 6, 9, 13, 16, 19]:
 		check(director.admin_goto_level(level).ok, "reach trading floor %d" % level)
 		for frame in 5: await physics_frame
 		if level in [9, 19]:

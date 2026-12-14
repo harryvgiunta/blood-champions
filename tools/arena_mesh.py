@@ -218,6 +218,10 @@ class Arena:
             if any(not e.is_manifold for e in bm.edges):
                 raise ValueError(f"Non-manifold solid: {name}")
             bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+            # A consistent shell can still be inside out around a hole. Godot
+            # uses its front faces for both rendering and one-sided collision.
+            if bm.calc_volume(signed=True) < 0:
+                bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
             bm.to_mesh(mesh)
             bm.free()
             mesh.update()
@@ -266,18 +270,26 @@ class Arena:
             self.floor = surface
         return obj
 
-    def wall(self, loop, name="BoundaryRim", width=1.3):
+    def wall(self, loop, name="BoundaryRim", width=1.3, *, radial_inset=False):
         """Closed rocky annular solid, floor interior on the left of each edge."""
         surface = Surface()
         n = len(loop)
         rings = [[] for _ in range(9)]
+        if radial_inset:
+            center = sum((Vector(p) for p in loop), Vector()) / n
         for i, raw in enumerate(loop):
             p = Vector(raw)
-            prev, nxt = Vector(loop[(i - 1) % n]), Vector(loop[(i + 1) % n])
-            edge0, edge1 = (p - prev).normalized(), (nxt - p).normalized()
-            out0, out1 = Vector((edge0.y, -edge0.x, 0)), Vector((edge1.y, -edge1.x, 0))
-            outward = (out0 + out1).normalized()
-            miter = min(1.45, 1.0 / max(0.65, outward.dot(out1)))
+            if radial_inset:
+                # At short bridge corners a full miter folds the back of the
+                # cliff through its neighbour. Keep each section on its spoke.
+                outward = (center - p).normalized()
+                miter = 1.0
+            else:
+                prev, nxt = Vector(loop[(i - 1) % n]), Vector(loop[(i + 1) % n])
+                edge0, edge1 = (p - prev).normalized(), (nxt - p).normalized()
+                out0, out1 = Vector((edge0.y, -edge0.x, 0)), Vector((edge1.y, -edge1.x, 0))
+                outward = (out0 + out1).normalized()
+                miter = min(1.45, 1.0 / max(0.65, outward.dot(out1)))
             crest = 6.2 + 0.9 * math.sin(i * 0.19) + 0.45 * math.sin(i * 1.17) + self.rng.uniform(0.0, 0.8)
             shoulder = width * (1.0 + 0.18 * math.sin(i * 0.43))
             # Preserve the floor contact, then build broken ledges and a thick
