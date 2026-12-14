@@ -170,16 +170,19 @@ func snapshot() -> Dictionary:
 	return out
 
 
-func apply_snapshot(packet: Dictionary, tick: int = -1) -> void:
-	if _obsolete_sample(tick):
-		return
-	var admission := not _received_pose or stale
-	var previous := health
+func _apply_subclass_pose(packet: Dictionary, _admission: bool) -> void:
 	if weapon == "bow" and packet.s != "CAST":
 		var action: Vector4 = packet.get("x", Vector4.ZERO)
 		var packed := int(action.w)
 		_visual.bow_pitch = float(packed >> 1) / 1024.0
 		_visual.loosed = (packed & 1) != 0
+
+
+func apply_snapshot(packet: Dictionary, tick: int = -1) -> void:
+	if _obsolete_sample(tick):
+		return
+	var admission := not _received_pose or stale
+	var previous := health
 	super(packet, tick)
 	if not admission and alive and health < previous and state != "STAGGER":
 		_visual.wound()

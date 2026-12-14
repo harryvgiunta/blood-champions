@@ -34,35 +34,43 @@ func is_host() -> bool:
 
 # --- intents ---------------------------------------------------------------
 
+# Bound by WarbandSession. Capture before simulated lag, never at delivery.
+var field_token: Callable
+
+func _shoulder() -> int:
+	return controller.camera_rig.side if controller.camera_rig != null else 1
+
 ## Client -> host movement frame for the body that peer is inside. The frame's
 ## number, the tick its owner was drawing and the three frames behind it ride
 ## along, so the host simulates exactly the intents that peer recorded.
-@rpc("any_peer", "call_remote", "unreliable_ordered")
+@rpc("any_peer", "call_remote", "unreliable_ordered", 1)
 func move_input(player_id: int, direction: Vector2, running: bool, point: Variant,
-		origin: Variant, seq: int, view: int, history: Array, jump: int = 0) -> void:
-	if not is_host():
+		origin: Variant, seq: int, view: int, history: Array, jump: int, shoulder: int, field: int) -> void:
+	if not is_host() or not _owns_player(player_id) or seq < 0 or field != field_token.call():
 		return
-	if not _owns_player(player_id) or seq < 0:
-		return
-	controller.apply_move(player_id, direction, running, point, origin, seq, view, history, jump)
+	controller.apply_move(player_id, direction, running, point, origin, seq, view, history, jump, shoulder)
 
 ## Client -> host combat verb. Only the host resolves damage, parry or stamina,
 ## so a guest can never invent its own hit - and `view` is the tick that guest
 ## was drawing, which is the frame the host resolves the blow against.
-@rpc("any_peer", "call_remote", "reliable")
+@rpc("any_peer", "call_remote", "reliable", 0)
 func action_input(player_id: int, action: String, value: Variant, origin: Variant,
-		view: int) -> void:
-	if not is_host():
+		view: int, shoulder: int, field: int) -> void:
+	if not is_host() or action == "jump" or not _owns_player(player_id) or field != field_token.call():
 		return
-	if action == "jump" or not _owns_player(player_id):
-		return
-	controller.apply_action(player_id, action, value, origin, view)
+	var ok: bool = controller.apply_action(player_id, action, value, origin, view, shoulder)
+	if action == "loot_stuck":
+		var flow = get_node("/root/GameFlow")
+		if flow.session != null:
+			flow.session.send_interaction_reply(multiplayer.get_remote_sender_id(), {"kind": "loot_stuck", "ok": ok})
 
 ## This peer's own frame, on its way to the host.
 func send_move(player_id: int, direction: Vector2, running: bool, point: Variant,
 		origin: Variant, seq: int, view: int, history: Array, jump: int = 0) -> void:
 	if is_host() or multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return
+	var shoulder := _shoulder()
+	var field: int = field_token.call()
 	# A move frame travels `unreliable_ordered`, so a real link may lose it and the
 	# simulated one may too; a combat verb below is `reliable` and never is.
 	var guarded := func():
@@ -70,21 +78,23 @@ func send_move(player_id: int, direction: Vector2, running: bool, point: Variant
 		if multiplayer == null or not multiplayer.has_multiplayer_peer() \
 				or multiplayer.get_peers().is_empty():
 			return
-		move_input.rpc_id(1, player_id, direction, running, point, origin, seq, view, history, jump)
-	_link.defer(guarded, true)
+		move_input.rpc_id(1, player_id, direction, running, point, origin, seq, view, history, jump, shoulder, field)
+	_link.defer(guarded, true, 1, 1)
 
 func send_action(player_id: int, action: String, value: Variant, origin: Variant,
 		view: int) -> void:
 	if is_host() or multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return
+	var shoulder := _shoulder()
+	var field: int = field_token.call()
 	var guarded := func():
 		if multiplayer == null or not multiplayer.has_multiplayer_peer() \
 				or multiplayer.get_peers().is_empty():
 			return
-		action_input.rpc_id(1, player_id, action, value, origin, view)
+		action_input.rpc_id(1, player_id, action, value, origin, view, shoulder, field)
 	if _link.active():
 		_reliable_actions.append(guarded)
-		_link.defer(_send_next_action)
+		_link.defer(_send_next_action, false, 1, 0)
 	else:
 		guarded.call()
 

@@ -10,6 +10,9 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const KEY_STARTER_PICKS := "starter_picks"
 const DEFAULT_HOST_NAME := "Aldous"
 var _players: Dictionary = {}
+# Separate from the public records returned by find(), records() and to_dict().
+var _guest_identities: Dictionary = {} # player_id -> SHA-256 digest
+static var _digest_pattern := RegEx.create_from_string("\\A[0-9a-f]{64}\\z")
 var _next_id := 1
 
 static func empty_equipment() -> Dictionary:
@@ -45,6 +48,7 @@ static func sanitise_starter_picks(value: Variant) -> Dictionary:
 
 func clear() -> void:
 	_players.clear()
+	_guest_identities.clear()
 	_next_id = 1
 
 func count() -> int:
@@ -76,6 +80,34 @@ func create(player_name: String) -> int:
 	var id := _next_id
 	_restore(id, {"name":player_name})
 	return id
+
+## A binding outranks any display name. A legacy name can be adopted only
+## when exactly one available, unbound guest matches it.
+func enlist_guest(player_name: String, host_id: int, excluded_ids: Array, identity: String) -> int:
+	if not identity.is_empty() and _digest_pattern.search(identity) == null:
+		return -1
+	var bound_id := -1
+	var legacy_id := -1
+	for id: int in _players:
+		if id == host_id or excluded_ids.has(id):
+			continue
+		if _guest_identities.has(id):
+			if _guest_identities[id] == identity:
+				# Two simultaneous instances on one install can share a token.
+				if name_of(id).nocasecmp_to(player_name) == 0:
+					return id
+				if bound_id < 0:
+					bound_id = id
+		elif name_of(id).nocasecmp_to(player_name) == 0:
+			legacy_id = id if legacy_id < 0 else 0 # Zero stays ambiguous.
+	if bound_id > 0:
+		if not player_name.strip_edges().is_empty() and name_of(bound_id) != player_name.strip_edges():
+			rename(bound_id, player_name)
+		return bound_id
+	var player_id := legacy_id if legacy_id > 0 else create(player_name)
+	if not identity.is_empty():
+		_guest_identities[player_id] = identity
+	return player_id
 
 func rename(player_id: int, player_name: String) -> bool:
 	if not has(player_id) or player_name.strip_edges().is_empty():
@@ -198,8 +230,13 @@ func unequip(player_id: int, slot: String) -> Dictionary:
 		gear.off = ""
 	return removed
 
-func to_dict() -> Dictionary:
-	return {"next_id":_next_id, "players":_players.values().duplicate(true)}
+func to_dict(include_identities: bool = false) -> Dictionary:
+	var players := _players.values().duplicate(true)
+	if include_identities and not _guest_identities.is_empty():
+		for player in players:
+			if _guest_identities.has(player.player_id):
+				player.identity_hash = _guest_identities[player.player_id]
+	return {"next_id":_next_id, "players":players}
 
 ## Legacy campaigns seeded Aldous first and did not persist host ownership.
 ## Guest records have an explicit player flag. An unmarked, renamed or missing
@@ -220,13 +257,15 @@ static func saved_records(data: Dictionary) -> Array[Dictionary]:
 			result.append(entry)
 	return result
 
-func from_dict(data: Dictionary) -> void:
+func from_dict(data: Dictionary, allow_identities: bool = true) -> void:
 	clear()
 	var key := "player_id" if data.has("players") else "id"
 	for entry in saved_records(data):
 		var id := int(entry.get(key, 0))
 		if id > 0 and not has(id):
 			_restore(id, entry)
+			if allow_identities and entry.get("identity_hash") is String and _digest_pattern.search(entry.identity_hash) != null:
+				_guest_identities[id] = entry.identity_hash
 	_next_id = maxi(_next_id, int(data.get("next_id", 1)))
 
 func _restore(id: int, source: Dictionary) -> void:

@@ -31,6 +31,7 @@ const PAGE_SOUND := "sound"
 const PAGE_KEYS := "keys"
 
 const PANEL_SIZE := Vector2(460, 620)
+const COOP_PANEL_SIZE := Vector2(480, 748)
 ## The controls sheet is a whole keyboard wide: the frame itself grows for it.
 const KEYS_PANEL_SIZE := Vector2(1140, 760)
 const DIM := Color(0.02, 0.015, 0.01, 0.82)
@@ -58,6 +59,13 @@ var _sound_layer: VBoxContainer
 var _keys_layer: VBoxContainer
 var _notice: Label
 var _status: Label
+var _coop_box: VBoxContainer
+var _coop_address: Label
+var _copy_button: Button
+var _privacy_button: Button
+var _pass_row: HBoxContainer
+var _pass_input: LineEdit
+var _peers_box: VBoxContainer
 var _page := PAGE_MENU
 var _open := false
 var _built := false
@@ -176,7 +184,7 @@ func show_page(name: String) -> void:
 			_set_panel_size(KEYS_PANEL_SIZE)
 		_:
 			_frame.configure("Warband", "banner")
-			_set_panel_size(PANEL_SIZE)
+			_set_panel_size(COOP_PANEL_SIZE if _coop_box != null and _coop_box.visible else PANEL_SIZE)
 	if name == PAGE_SOUND and sound_page != null and is_inside_tree():
 		sound_page.refresh()
 
@@ -194,6 +202,7 @@ func refresh() -> void:
 	if not _built:
 		return
 	_refresh_load()
+	_refresh_coop()
 	_refresh_display()
 	if _page == PAGE_SOUND and sound_page != null and is_inside_tree():
 		sound_page.refresh()
@@ -327,6 +336,49 @@ func _build() -> void:
 	keys_button = _button("KEYS", "", 36)
 	keys_button.pressed.connect(show_page.bind(PAGE_KEYS))
 	page_column.add_child(keys_button)
+
+	_coop_box = VBoxContainer.new()
+	_coop_box.name = "CoopSession"
+	_coop_box.add_theme_constant_override("separation", 4)
+	_coop_box.visible = false
+	column.add_child(_coop_box)
+	_section(_coop_box, "CO-OP SESSION")
+	var addr_row := HBoxContainer.new()
+	addr_row.add_theme_constant_override("separation", 6)
+	_coop_box.add_child(addr_row)
+	_coop_address = _label("", 12, LedgerThemeScript.BONE)
+	_coop_address.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_coop_address.clip_text = true
+	addr_row.add_child(_coop_address)
+	_copy_button = _button("COPY", "", 28)
+	_copy_button.custom_minimum_size = Vector2(72, 28)
+	_copy_button.add_theme_font_size_override("font_size", 11)
+	_copy_button.pressed.connect(_on_copy_address)
+	addr_row.add_child(_copy_button)
+	_privacy_button = _button("ROOM: OPEN", "", 30)
+	_privacy_button.add_theme_font_size_override("font_size", 12)
+	_privacy_button.pressed.connect(_on_cycle_privacy)
+	_coop_box.add_child(_privacy_button)
+	_pass_row = HBoxContainer.new()
+	_pass_row.add_theme_constant_override("separation", 6)
+	_pass_row.visible = false
+	_coop_box.add_child(_pass_row)
+	_pass_input = LineEdit.new()
+	_pass_input.placeholder_text = "Set room password"
+	_pass_input.secret = true
+	_pass_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pass_input.custom_minimum_size = Vector2(0, 28)
+	_pass_input.text_submitted.connect(func(_t: String): _apply_password())
+	_pass_row.add_child(_pass_input)
+	var pass_set := _button("APPLY", "", 28)
+	pass_set.custom_minimum_size = Vector2(72, 28)
+	pass_set.add_theme_font_size_override("font_size", 11)
+	pass_set.pressed.connect(_apply_password)
+	_pass_row.add_child(pass_set)
+	_peers_box = VBoxContainer.new()
+	_peers_box.add_theme_constant_override("separation", 3)
+	_coop_box.add_child(_peers_box)
+
 	_section(column, "LEAVE")
 
 	exit_button = _button(_exit_label, "DangerButton", 36)
@@ -384,6 +436,137 @@ func _build() -> void:
 
 	_refresh_display()
 	_refresh_load()
+	_refresh_coop()
+
+
+func _refresh_coop() -> void:
+	if _coop_box == null or not is_inside_tree():
+		return
+	var flow := get_node_or_null("/root/GameFlow")
+	var session = flow.get("session") if flow != null else null
+	if session == null or str(session.role()) == "offline":
+		_coop_box.visible = false
+		if _page == PAGE_MENU:
+			_set_panel_size(PANEL_SIZE)
+		return
+	_coop_box.visible = true
+	if _page == PAGE_MENU:
+		_set_panel_size(COOP_PANEL_SIZE)
+	var role := str(session.role())
+	for child in _peers_box.get_children():
+		child.queue_free()
+	if role == "host":
+		var ep: Dictionary = flow.join_endpoints() if flow.has_method("join_endpoints") else {}
+		var best := str(ep.get("best", "127.0.0.1:7777"))
+		var kind := str(ep.get("kind", "Local"))
+		var upnp_tag := "  ·  " + str(ep.get("upnp_status", "")) if not str(ep.get("upnp_status", "")).is_empty() else ""
+		_coop_address.text = "%s: %s%s" % [kind, best, upnp_tag]
+		_copy_button.visible = true
+		_privacy_button.visible = true
+		var locked := not bool(session.get("allow_joins"))
+		var pwd := str(session.get("room_password"))
+		if locked:
+			_privacy_button.text = "ROOM: SOLO (LOCKED)"
+			_pass_row.visible = false
+		elif not pwd.is_empty():
+			_privacy_button.text = "ROOM: PASSWORD"
+			_pass_row.visible = true
+			if _pass_input.text.is_empty():
+				_pass_input.text = pwd
+		else:
+			_privacy_button.text = "ROOM: OPEN"
+			_pass_row.visible = false
+		var peers: Array = session.peer_stats_list() if session.has_method("peer_stats_list") else []
+		if peers.is_empty():
+			_peers_box.add_child(_label("No guests connected yet.", 11, LedgerThemeScript.INK_MUTED))
+		else:
+			for row: Dictionary in peers:
+				var line := HBoxContainer.new()
+				line.add_theme_constant_override("separation", 6)
+				_peers_box.add_child(line)
+				var peer_id := int(row.get("peer_id", 0))
+				var info := _label("%s  ·  %.0f ms  (%.1f%% loss)" % [
+					str(row.get("name", "Guest")), float(row.get("rtt_ms", 0.0)), float(row.get("loss_pct", 0.0))],
+					11, LedgerThemeScript.BONE)
+				info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				line.add_child(info)
+				var kick := _button("KICK", "DangerButton", 24)
+				kick.custom_minimum_size = Vector2(58, 24)
+				kick.add_theme_font_size_override("font_size", 11)
+				kick.pressed.connect(func():
+					session.kick_peer(peer_id, "Removed from the party by the host.")
+					set_status("Removed %s." % str(row.get("name", "Guest")))
+					_refresh_coop.call_deferred())
+				line.add_child(kick)
+	else:
+		var stats: Dictionary = session.link_stats() if session.has_method("link_stats") else {}
+		var addr := str(flow.warband_intent.get("address", ""))
+		var port := int(flow.warband_intent.get("port", 7777))
+		_coop_address.text = "Host: %s:%d  ·  %.0f ms (%.1f%% loss)" % [
+			addr, port, float(stats.get("rtt_ms", 0.0)), float(stats.get("loss_pct", 0.0))]
+		_copy_button.visible = false
+		_privacy_button.visible = false
+		_pass_row.visible = false
+
+
+func _on_copy_address() -> void:
+	var flow := get_node_or_null("/root/GameFlow")
+	if flow == null or not flow.has_method("join_endpoints"):
+		return
+	var ep: Dictionary = flow.join_endpoints()
+	var best := str(ep.get("best", ""))
+	if best.is_empty():
+		return
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.clipboard_set(best)
+	set_status("Copied join address: %s" % best)
+
+
+func _on_cycle_privacy() -> void:
+	var flow := get_node_or_null("/root/GameFlow")
+	var session = flow.get("session") if flow != null else null
+	if session == null or str(session.role()) != "host":
+		return
+	if bool(session.get("allow_joins")) and str(session.get("room_password")).is_empty() and not _pass_row.visible:
+		# Open -> Locked (Solo)
+		session.allow_joins = false
+		session.room_password = ""
+		set_status("Room locked — new joins refused.")
+	elif not bool(session.get("allow_joins")):
+		# Locked -> Password mode
+		session.allow_joins = true
+		_pass_row.visible = true
+		_privacy_button.text = "ROOM: PASSWORD"
+		if _pass_input != null:
+			_pass_input.grab_focus()
+		set_status("Enter a password and click APPLY.")
+		if flow.has_method("_paint_warband_banner"):
+			flow._paint_warband_banner()
+		return
+	else:
+		# Password -> Open
+		session.allow_joins = true
+		session.room_password = ""
+		if _pass_input != null:
+			_pass_input.text = ""
+		set_status("Room open to friends.")
+	if flow.has_method("_paint_warband_banner"):
+		flow._paint_warband_banner()
+	_refresh_coop()
+
+
+func _apply_password() -> void:
+	var flow := get_node_or_null("/root/GameFlow")
+	var session = flow.get("session") if flow != null else null
+	if session == null or str(session.role()) != "host" or _pass_input == null:
+		return
+	var pwd := _pass_input.text.strip_edges()
+	session.allow_joins = true
+	session.room_password = pwd
+	set_status("Room password set." if not pwd.is_empty() else "Password cleared — room open.")
+	if flow.has_method("_paint_warband_banner"):
+		flow._paint_warband_banner()
+	_refresh_coop()
 
 
 func _column(parent: Control, node_name: String) -> VBoxContainer:
@@ -401,6 +584,9 @@ func _refresh_load() -> void:
 	var warband := _warband()
 	var lent := warband != null and bool(warband.get("lent"))
 	var has_save := not path.is_empty() and FileAccess.file_exists(path)
+	if save_button != null:
+		save_button.disabled = lent
+		save_button.tooltip_text = "Only the host can save this campaign." if lent else ""
 	load_button.disabled = lent or not has_save
 	if lent:
 		load_button.tooltip_text = "Only the host can load this campaign."

@@ -1,6 +1,7 @@
 extends SceneTree
 ## Run with --headless --script tests/player_loadout_regression.gd.
 const Campaign = preload("res://scripts/warband/warband_state.gd")
+const Cache = preload("res://scripts/net_cache.gd")
 const Save = preload("res://scripts/save_file.gd")
 const State = preload("res://scripts/player_state.gd")
 const Looks = preload("res://scripts/warband/warband_looks.gd")
@@ -16,6 +17,9 @@ func check(condition: bool, description: String) -> void:
 		push_error(description)
 
 func run() -> void:
+	check_guest_cache()
+	check_guest_ownership()
+	check_legacy_guests()
 	var local := Campaign.new()
 	var host := Campaign.new()
 	local.save_path = PATH
@@ -86,6 +90,85 @@ func run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(PATH))
 	print("PLAYER_LOADOUT_REGRESSION failures=", failed)
 	quit(0 if failed == 0 else 1)
+
+func check_guest_cache() -> void:
+	var cache := Cache.new()
+	var reopened := Cache.new()
+	var other := Cache.new()
+	cache.save_path = PATH + ".client"
+	reopened.save_path = cache.save_path
+	other.save_path = PATH + ".other"
+	var token := cache.guest_identity()
+	check(RegEx.create_from_string("^[0-9a-f]{32}$").search(token) != null and token == cache.guest_identity(),
+		"A guest gets one stable, lowercase 128-bit token.")
+	cache.remember("Ranger", "127.0.0.1", 7999)
+	cache.remember_host("Different", 8111)
+	cache.reset()
+	reopened.load_cache()
+	check(reopened.guest_identity() == token and other.guest_identity() != token,
+		"Form changes and a restart preserve identity, but a separate install has its own token.")
+	for path in [cache.save_path, cache.save_path + ".identity", other.save_path + ".identity"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	cache.free()
+	reopened.free()
+	other.free()
+
+func check_guest_ownership() -> void:
+	var campaign := Campaign.new()
+	campaign.save_path = PATH + ".guests"
+	var first_key := "first install".sha256_text()
+	var second_key := "second install".sha256_text()
+	var first := campaign.enlist_player("Ranger", [], first_key)
+	var second := campaign.enlist_player("Ranger", [first], second_key)
+	check(first != second and first != campaign.host_player_id and second != campaign.host_player_id,
+		"Same-name guests get separate characters.")
+	campaign.enter_field(first)
+	campaign.enter_field(second)
+	campaign.grant_gear(first, "staff_fire", 2)
+	campaign.grant_gear(second, "sword_short", 3)
+	check(campaign.equip_player(first, "main", "staff_fire").ok and campaign.equip_player(second, "main", "sword_short").ok,
+		"Each Ranger can wear a different acquired weapon.")
+	campaign.save_checkpoint("field", "trail", Vector3(3, 0, -90))
+	var disk := JSON.stringify(campaign.to_dict(true))
+	var wire := JSON.stringify(campaign.to_dict())
+	check(disk.contains(first_key) and disk.contains(second_key) and not wire.contains(first_key) and not wire.contains(second_key)
+		and not JSON.stringify(campaign.roster.records()).contains(first_key), "Guest digests belong only in private saves, not snapshots or public character records.")
+	campaign.reset_state()
+	check(campaign.load_state(), "Guest ownership must survive reopening the host save.")
+	var back_second := campaign.enlist_player("rAnGeR", [], second_key)
+	var back_first := campaign.enlist_player("Ranger", [back_second], first_key)
+	check(back_second == second and back_first == first and campaign.roster.count() == 3,
+		"Reverse reconnect and case changes must not swap or duplicate the Rangers.")
+	check(campaign.roster.equipped_of(back_second).main == "sword_short" and campaign.pack_of(back_second).count("sword_short") == 2
+		and campaign.roster.equipped_of(back_first).main == "staff_fire" and campaign.pack_of(back_first).count("staff_fire") == 1,
+		"Each reconnect recovers its own worn gear and spare copies.")
+	campaign.lend(campaign.to_dict(), 0)
+	campaign.end_loan()
+	check(campaign.enlist_player("RANGER", [first], second_key) == second and campaign.enlist_player("Renamed", [], first_key) == first,
+		"Borrowing a campaign preserves local bindings, even across a display name change.")
+	var stranger := campaign.enlist_player("Ranger", [], "another install".sha256_text())
+	check(stranger not in [first, second] and campaign.pack_of(stranger).counts().is_empty(),
+		"A different token cannot claim either disconnected Ranger by name.")
+	var occupied := campaign.enlist_player("Ranger", [first], first_key)
+	check(occupied not in [first, second, stranger] and campaign.enlist_player("Ranger", [occupied], first_key) == first,
+		"A duplicate connection cannot take an occupied record or replace its binding.")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(campaign.save_path))
+	campaign.free()
+
+func check_legacy_guests() -> void:
+	var campaign := Campaign.new()
+	var key := "legacy install".sha256_text()
+	campaign.from_dict({"host_player_id":1, "roster":{"players":[
+		{"player_id":1, "name":"Ranger"}, {"player_id":2, "name":"RANGER"}, {"player_id":3, "name":"ranger"}]}})
+	var fresh := campaign.enlist_player("Ranger", [], key)
+	check(fresh > 3 and campaign.enlist_player("ranger", [], key) == fresh,
+		"Ambiguous legacy names must not give either character to the first token.")
+	var other := "other legacy install".sha256_text()
+	check(campaign.enlist_player("Ranger", [2], other) == 3, "Only an available, unbound legacy guest can be adopted, never the host.")
+	campaign.from_dict(campaign.to_dict(true))
+	check(campaign.enlist_player("ranger", [], other) == 3 and campaign.enlist_player("Ranger") == 2,
+		"A saved adoption outranks an unbound namesake; name-only callers cannot take a bound character.")
+	campaign.free()
 
 func check_hand_pairs() -> void:
 	var blades: Array[String] = []

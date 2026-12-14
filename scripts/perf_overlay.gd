@@ -239,6 +239,15 @@ func _compose() -> void:
 	for node in get_tree().get_nodes_in_group(CONTEXT_GROUP):
 		if node.has_method("perf_context"):
 			lines.append_array(node.call("perf_context"))
+	var flow := get_node_or_null("/root/GameFlow")
+	if flow != null and flow.get("session") != null and flow.session.role() != "offline":
+		var session = flow.session
+		var stats: Dictionary = session.link_stats()
+		var stall_tag := "   STALLED (%.1fs)" % float(stats.get("silent_s", 0.0)) if bool(stats.get("stalled", false)) else ""
+		lines.append("net      %s   %d peers   %.0f ms rtt   %.0f ms jit   %.1f%% loss%s" % [
+			str(session.role()), int(session.peer_count()),
+			float(stats.get("rtt_ms", 0.0)), float(stats.get("jitter_ms", 0.0)),
+			float(stats.get("loss_pct", 0.0)), stall_tag])
 	lines.append("")
 	lines.append(ROW_FORMAT % ["scope (%d frames)" % window_frames, "ms/frame", "self", "calls", "share"])
 

@@ -426,7 +426,7 @@ func _ordinary() -> void:
 func _terminal_without_launch() -> void:
 	label = "terminal without a birth"
 	guest.controller = controls
-	var seq := guest._last_shaft + 1
+	var seq := guest._shaft_launches.highest + 1
 	guest.receive_roguelite({"t": "shaft_fx", "beat": "end", "seq": seq, "tick": 0,
 		"player_id": controls.player_of(actor), "bone": &"spine_02", "local_tip": Transform3D.IDENTITY, "left": 2.0,
 		"id": "skewer", "index": 0})

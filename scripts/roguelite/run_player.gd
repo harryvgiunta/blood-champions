@@ -17,11 +17,12 @@ extends Node
 ## the body is planted - because that state lives here and nowhere else.
 
 const EngineScript = preload("res://scripts/roguelite/proc_engine.gd")
+const Combat = preload("res://scripts/combat.gd")
 const ExtraAttacks = preload("res://scripts/roguelite/extra_attacks.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
-const ArmorData = preload("res://scripts/armor_data.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const State = preload("res://scripts/player_state.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
@@ -36,6 +37,7 @@ const EFFECT_TICK := 0.25
 const KILL_WINDOW := 4.0
 ## How still a body counts as planted for Steady Draw.
 const PLANTED_SPEED := 0.6
+const THROW_COATINGS := {"throw_fire": Elements.FIRE, "throw_nature": Elements.NATURE, "throw_cold": Elements.ICE}
 ## How much of a body's pool one blow may take as a floor, so Bribe and Damage
 ## Seeker can hurt without ever deleting the body outright.
 const MIN_POOL := 25.0
@@ -58,7 +60,7 @@ var cue_runner: Node
 var kills := 0
 ## Islands finished. Gemstone and Turbo Ring read it, and Level Up pays it out.
 var islands := 0
-## Worn run pieces override the roster's slots; held pieces have no effects.
+## Worn armour overlays the roster. Ring and neck exist only for the run.
 var armor: Dictionary = {}
 var packed_armor: Dictionary = {} # unique piece uid -> complete rolled piece
 
@@ -134,10 +136,13 @@ func regen_throws(delta: float) -> void:
 	var regen := float(_profile.get("throw_regen", 0.0))
 	if throw_charges >= cap or regen <= 0.0:
 		return
+	# The weapon's return must not make a ready Quick Throw unusable.
+	regen = minf(regen, Combat.throw_interval(engine.stat("throw_cooldown_reduction")))
 	_throw_clock += delta
-	if _throw_clock >= regen:
-		throw_charges = mini(cap, throw_charges + floori(_throw_clock / regen))
-		_throw_clock = fmod(_throw_clock, regen) if throw_charges < cap else 0.0
+	if _throw_clock + 0.000001 >= regen:
+		var gained := floori((_throw_clock + 0.000001) / regen)
+		throw_charges = mini(cap, throw_charges + gained)
+		_throw_clock = maxf(0.0, _throw_clock - gained * regen) if throw_charges < cap else 0.0
 
 
 ## Reward eligibility follows the piece actually worn, including during a gear
@@ -209,7 +214,7 @@ func inventory_snapshot() -> Dictionary:
 		"gear": {"weapon_id": weapon_id, "throw_charges": throw_charges,
 			"armor": armor.duplicate(true), "packed_armor": packed_armor.duplicate(true)},
 		"upgrades": {"ability_levels": ability_levels.duplicate(), "included_starters": _included_starters.duplicate(),
-			"stacks": engine.acquired.duplicate()},
+			"stacks": engine.stacks.duplicate()},
 		"state": {"kills": kills, "islands": islands, "rate_window": _rate_window,
 			"damage_window": _damage_window, "pool_debt": _pool_debt},
 	}
@@ -291,6 +296,8 @@ func unbind() -> void:
 func _physics_process(delta: float) -> void:
 	if body == null or not is_instance_valid(body):
 		clear_extra_attacks()
+		return
+	if body.get("floor_pending") == true:
 		return
 	if director != null and director.is_client():
 		_damage_window = maxf(0.0, _damage_window - delta)
@@ -509,11 +516,19 @@ func conditional_multiplier() -> float:
 	add += engine.stat("damage_per_kill") * (float(kills) / 20.0)
 	add += engine.stat("damage_per_island") * float(islands)
 	add += engine.stat("damage_per_stack") * float(engine.total_stacks())
+	var gear := 0.0
 	if _planted():
 		add += engine.stat("damage_planted_mult")
-	# Counters (kills, gold, depth) have no terminal value. They buy a shared
-	# conditional bonus, not unbounded damage for carrying one early card.
-	return 1.0 + EngineScript.soft_bonus(add, 1.0)
+	else:
+		gear += engine.stat("damage_moving")
+	if hp < pool * 0.5:
+		gear += engine.stat("damage_wounded")
+	var fresh: float = engine.stat("damage_fresh")
+	if fresh > 0.0 and body.stamina >= body.max_stamina * 0.75:
+		gear += fresh
+	# Keep open-ended upgrade counters on their curve. Limited gear slots
+	# contribute the exact conditional percentage printed on the piece.
+	return 1.0 + EngineScript.soft_bonus(add, 1.0) + gear
 
 
 ## Danger Close and Eagle Eye: the only two rows that need the range to the body
@@ -741,11 +756,12 @@ func armor_piece(slot: String) -> Dictionary:
 
 
 ## The director supplies a unique id only for newly rolled loot. Picking it up
-## again moves the same piece, including welds dormant under another kit.
+## again moves the same piece, with the same stat roll.
 func pack_armor(piece: Dictionary) -> bool:
 	var uid := str(piece.get("uid", ""))
 	var slot := str(piece.get("slot", ""))
-	if uid.is_empty() or not slot in ArmorData.SLOTS or packed_armor.has(uid) \
+	if uid.is_empty() or not GearStats.BASE.has(slot) or packed_armor.has(uid) \
+			or State.ITEMS.get(piece.item_id, {}).get("slot") != slot \
 			or str(armor_piece(slot).get("uid", "")) == uid:
 		return false
 	packed_armor[uid] = piece
@@ -780,7 +796,7 @@ func remove_worn(slot: String, expected: String, pack: bool) -> Dictionary:
 func can_drop_upgrade(kind: String, key: String) -> bool:
 	if kind == "ability":
 		return int(ability_levels.get(key, 0)) > int(_included_starters.has(key))
-	return kind == "mod" and engine != null and int(engine.acquired.get(key, 0)) > 0 \
+	return kind == "mod" and engine != null and engine.stacks_of(key) > 0 \
 		and Mods.rarity_of(key) != Mods.RARITY_GREED
 
 
@@ -1041,23 +1057,43 @@ func spell_plan(base_damage: float, family: String = "staff") -> Dictionary:
 ## The projectile's `on_hit` for a run body: one callable per profile, so a blow
 ## knows which piece's coefficient it carried.
 func hit_hook(profile: Dictionary = {}, element := Elements.PHYSICAL,
-		poison_total := 0.0, seconds := Elements.LIFE, wound_share := 0.0) -> Callable:
+		poison_total := 0.0, seconds := Elements.LIFE, wound_share := 0.0, kind := "ranged") -> Callable:
 	var resolved := profile if not profile.is_empty() else active_profile()
 	# Still the same missile after a gate, but no longer this floor's attack.
 	if not is_instance_valid(director) or director.is_client():
 		return Callable()
-	return projectile_hit.bind(resolved, director._floor_serial, element, poison_total, seconds, wound_share)
+	return projectile_hit.bind(resolved, director._floor_serial, element, poison_total, seconds, wound_share, kind)
 
 
 ## A ranged projectile landed. Called from the arrow's own damage frame on the
 ## authority only.
 func projectile_hit(target, at: Vector3, damage: float, crit: bool, proc: float,
-		profile: Dictionary, field: int, element: String, poison_total: float, seconds: float, wound_share: float) -> void:
+		profile: Dictionary, field: int, element: String, poison_total: float, seconds: float, wound_share: float, kind: String) -> void:
 	if not is_instance_valid(director) or field != director._floor_serial:
 		return
-	_landed({"kind": "ranged", "target": target, "position": at, "damage": damage,
+	_landed({"kind": kind, "target": target, "position": at, "damage": damage,
 		"crit": crit, "proc": proc, "profile": profile, "event": Traits.Hit.PROJECTILE,
 		"element": element, "poison_total": poison_total, "seconds": seconds, "wound_share": wound_share})
+
+
+## The shockwave delivers coatings and kill credit, never another on-hit roll.
+func throw_splash(target, died: bool, damage: float, field: int) -> void:
+	if not is_instance_valid(director) or field != director._floor_serial:
+		return
+	if died:
+		proc_hit(target, true, damage)
+	elif director.fortune_field(self, target) >= 0:
+		_apply_throw_coatings(target, damage)
+
+
+func _apply_throw_coatings(target, damage: float) -> void:
+	for key: String in THROW_COATINGS:
+		var count := int(engine.stat(key))
+		if count == 0: continue
+		var element: String = THROW_COATINGS[key]
+		var dose: float = damage * (1.0 + engine.stat(element + "_damage_mult"))
+		for i in count:
+			director.elements.apply(target, element, dose, body.slot, self)
 
 
 ## A melee blow landed. Called by `WarbandBody.note_attack_landed`, which the
@@ -1091,6 +1127,7 @@ func _landed(ctx: Dictionary) -> void:
 		if poison > 0.0: poison *= 1.0 + engine.stat("nature_damage_mult")
 		director.elements.apply(target, ctx.element, ctx.damage - fire, body.slot, self, poison, float(ctx.get("seconds", Elements.LIFE)))
 		if fire > 0.0: director.elements.apply(target, Elements.FIRE, fire, body.slot, self)
+		if ctx.kind == "throw": _apply_throw_coatings(target, ctx.damage)
 	if practice: return # Training grants neither on-hit rewards nor kills.
 	if bool(ctx.get("crit", false)):
 		DamageNumbers.critical(target)
@@ -1101,8 +1138,19 @@ func _landed(ctx: Dictionary) -> void:
 	ctx["fortune_direct"] = not died and (triggers & Traits.Trigger.FORTUNE) != 0 and not is_downed()
 	if triggers & Traits.Trigger.ON_HIT:
 		_execute(engine.on_hit(ctx))
+	if triggers & Traits.Trigger.MELEE_HIT and engine.stat("melee_throw_chance") > 0.0:
+		_try_melee_throw(target)
 	if died and triggers & Traits.Trigger.KILL:
 		_kill(ctx)
+
+
+func _try_melee_throw(struck: Node3D) -> void:
+	if is_downed() or not body.combat.can_trigger_throw() or not engine.chance_roll("melee_throw_chance"):
+		return
+	var enemy: Node3D = director.reflex_throw_target(body.global_position, struck)
+	if enemy != null:
+		var aim: Vector3 = enemy.get_aim_position() if enemy.has_method("get_aim_position") else enemy.global_position + Vector3.UP
+		body.combat.trigger_throw(aim)
 
 
 ## A proc's own blow landed. It never rolls another proc, by construction: the
@@ -1223,4 +1271,6 @@ func _execute(requests: Array) -> void:
 		if request.get("kind") == "extra_attack":
 			queue_extra_attacks(int(request.count))
 		else:
+			if request.get("kind") == "whirlwind" and is_instance_valid(body):
+				body.rig.show_staff_whirlwind()
 			director.execute_effect(self, request)

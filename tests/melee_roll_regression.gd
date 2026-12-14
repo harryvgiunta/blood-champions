@@ -112,7 +112,8 @@ func run() -> void:
 			contact_position.y = maxf(contact_position.y, top + 0.03 - head_low)
 		victim.position = contact_position
 		var headshot_multiplier := 2.0 if size == 2 else 1.0
-		var start_health := 200.0
+		var start_health := 400.0
+		victim.max_health = start_health
 		victim.health = start_health
 		var rightmost := -INF
 		var blade_radius := 0.0
@@ -131,8 +132,9 @@ func run() -> void:
 		advance(maxf(0.0, first_contact_time - 2.0 * STEP))
 		check(sweep_count == 0 and victim.health == start_health, "Windup cannot damage a target on the future blade path")
 		check(not attacker.combat.begin_melee(), "Click spam cannot restart a sword swing")
+		var expected_damage: float = attacker.rig.swing_damage("right") * headshot_multiplier
 		advance(last_contact_time + STEP - clock)
-		check(contacts == 1 and is_equal_approx(victim.health, start_health - [30.0, 38.0, 50.0][size] * headshot_multiplier), "Actual blade contact damages an opposing collider exactly once per swing")
+		check(contacts == 1 and is_equal_approx(victim.health, start_health - expected_damage), "Actual blade contact damages an opposing collider exactly once per swing")
 		check(off_blade.health == 100.0, "A nearby actor entirely off the blade path is not damaged")
 		var active_samples := sweep_count
 		victim.health = start_health
@@ -145,7 +147,7 @@ func run() -> void:
 		# One deliberately coarse animation step crosses windup, strike, and
 		# recovery; the real rig must emit every chronological contact sample.
 		step(duration + STEP)
-		check(contacts == 1 and is_equal_approx(victim.health, start_health - [30.0, 38.0, 50.0][size] * headshot_multiplier), "A coarse animation step cannot skip blade contact or retain last swing's victim exclusion")
+		check(contacts == 1 and is_equal_approx(victim.health, start_health - expected_damage), "A coarse animation step cannot skip blade contact or retain last swing's victim exclusion")
 		check(off_blade.health == 100.0, "Coarse stepping does not invent off-blade hits")
 	if not samples.is_empty():
 		# A thin world-layer sheet bisects the source-to-contact path. Its
@@ -205,17 +207,17 @@ func run() -> void:
 		attacker.rig.set_roll(-1.0, Vector3.RIGHT)
 		# Starting a roll or leap does not interrupt a cut already in flight.
 		advance(6.0)
-		victim.health = 100.0
+		victim.health = 400.0
 		check(start_swing() and attacker.rig._right_melee_time < 0.1,
 			"A swing starts fresh before a leap")
 		advance(first_contact_time * 0.5)
 		var before_leap := sweep_count
 		attacker.combat.stop_for_airborne()
 		advance(first_contact_time * 2.0)
-		check(victim.health < 100.0 and sweep_count > before_leap,
+		check(victim.health < 400.0 and sweep_count > before_leap,
 			"A leap keeps the swing and the contact it was owed")
 		advance(6.0)
-		victim.health = 100.0
+		victim.health = 400.0
 		check(start_swing() and attacker.rig._right_melee_time < 0.1,
 			"A swing starts fresh before a committed roll")
 		advance(first_contact_time * 0.5)
@@ -226,7 +228,7 @@ func run() -> void:
 		attacker.rig.set_roll(-1.0, Vector3.RIGHT)
 		check(sweep_count > before_roll,
 			"A committed roll keeps the swing and the samples it was owed")
-		check(victim.health < 100.0,
+		check(victim.health < 400.0,
 			"A committed roll keeps the contact the swing was owed")
 	var roll := Roll.new()
 	world.add_child(roll)

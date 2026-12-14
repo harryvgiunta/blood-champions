@@ -27,6 +27,10 @@ const ControllerScript = preload("res://scripts/warband/possession_controller.gd
 const NetLimits = preload("res://scripts/net_limits.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const State = preload("res://scripts/player_state.gd")
+const ArrowScript = preload("res://scripts/arrow.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
+const UPnPHelper = preload("res://scripts/warband/upnp_helper.gd")
+const WatcherScript = preload("res://scripts/warband/watcher_archer.gd")
 
 const TEST_SAVE := "user://warband_netcode_state.json"
 const WARBAND_SAVE := "user://warband_netcode_warband.json"
@@ -100,7 +104,9 @@ func run() -> void:
 	lag_cylinder_checks()
 	lag_sweep_work_checks()
 	await lag_window_checks()
+	remote_view_checks()
 	datagram_checks()
+	await holistic_netcode_checks()
 
 	_remove(TEST_SAVE)
 	_remove(WARBAND_SAVE)
@@ -129,7 +135,7 @@ func input_ring_checks() -> void:
 func timeline_checks() -> void:
 	var timeline = NetReplication.SnapshotTimeline.new()
 	timeline.configure(60.0)
-	check(not timeline.push(2, Vector3(2, 0, 0), Vector3.ZERO, 0.0, 0.0) or true, "push accepts")
+	check(timeline.push(2, Vector3(2, 0, 0), Vector3.ZERO, 0.0, 0.0), "push accepts the first sample")
 	timeline.reset_to(Vector3.ZERO, Vector3.ZERO, 0.0, 0, 0.0)
 	timeline.push(10, Vector3(1.0, 0.0, 0.0), Vector3(6.0, 0.0, 0.0), 0.0, 0.1)
 	timeline.push(11, Vector3(2.0, 0.0, 0.0), Vector3(6.0, 0.0, 0.0), 0.0, 0.116)
@@ -499,11 +505,30 @@ func prediction_checks() -> void:
 	guest.apply_snapshot(cover_state, 13)
 	check(guest.prediction_active() and guest.position == state.position,
 		"a reordered pose cannot drag the guest back into cover")
+	# A received channel locks prediction (including jump replay), not just
+	# presentation. The local body never spends a dose or drives its clock.
+	guest.velocity = Vector3.ZERO
+	guest.rig.begin_consumable("bandage")
+	var wrapping: Dictionary = guest.snapshot()
+	guest.rig.end_consumable()
+	guest.apply_snapshot(wrapping, 15)
+	var still: Vector3 = guest.position
+	for i in 12:
+		guest.predict_action("jump", false)
+		guest.update_input(Vector2.RIGHT, true)
+		guest.predicted_step(STEP, [guest])
+	check(guest.rig.is_consuming() and Vector2(guest.position.x - still.x, guest.position.z - still.z).length() < 0.02 \
+		and guest.position.y <= still.y + 0.01 and guest.velocity.y <= 0.0,
+		"A replicated bandage prevents predicted sprint and jump")
+	guest.apply_snapshot(state, 16)
+	guest.update_input(Vector2.RIGHT, true)
+	guest.predicted_step(STEP, [guest])
+	check(guest.velocity.x > 0.0 and not guest.rig.is_consuming(), "Replicated completion releases movement")
 	var downed_state := state.duplicate(true)
 	downed_state.health = 0.0
 	downed_state.position = guest.position + Vector3.LEFT
-	guest.apply_snapshot(downed_state, 15)
-	guest.apply_snapshot(state, 14)
+	guest.apply_snapshot(downed_state, 18)
+	guest.apply_snapshot(state, 17)
 	check(guest.downed and not guest.prediction_active() and guest.position == downed_state.position,
 		"the guest follows its downed body and a late healthy pose cannot stand it back up")
 	guest.queue_free()
@@ -678,6 +703,31 @@ func lag_window_checks() -> void:
 	controller.lag_tracking = true
 
 
+func remote_view_checks() -> void:
+	var guest: Actor = bodies[0]
+	var id: int = controller.player_of(guest)
+	var origin := guest.global_position + Vector3.UP
+	for forward: Vector3 in [Vector3.FORWARD, Vector3.BACK, Vector3.LEFT, Vector3.RIGHT]:
+		guest.cover.normal = -forward
+		var right := forward.cross(Vector3.UP)
+		var point := origin + forward * 24.0 + Vector3.UP * 4.0
+		controller.apply_move(id, Vector2.ZERO, false, point, origin, guest.ack_seq + 1, 0, [], 0, 1)
+		var tangent: Vector3 = guest.cover.normal.cross(Vector3.UP)
+		check(guest.cover.view_right.is_equal_approx(right) and tangent * guest.combat.cover_side == right,
+			"Remote firing corridor follows the camera on wall %s" % forward)
+		controller.apply_action(id, "stop", point, origin, -1, -1)
+		check(tangent * guest.combat.cover_side == -right, "Swapping shoulder reverses the same cover edge")
+	guest.cover.normal = Vector3.ZERO
+	var session := WarbandSession.new()
+	session._role = "host"
+	session.controller = controller
+	var old_tick: int = controller.lag_history.oldest_tick()
+	session._on_peer_connected(201)
+	check(old_tick >= 0 and controller.lag_history.candidates(old_tick).has(guest),
+		"A second connection preserves an existing guest's rewind frame")
+	session.free()
+
+
 # --- 5. the datagram -------------------------------------------------------
 
 func datagram_checks() -> void:
@@ -730,3 +780,188 @@ func _check_armed_packet(body, tick_id: int) -> void:
 	var payload := NetLimits.message_size([tick_id, [[controller.player_of(body), packed]]])
 	print("BODY_BUSY_PAYLOAD bytes=%d" % payload)
 	check(payload <= NetLimits.PAYLOAD, "busy fighter fits with tick and array header (%d)" % payload)
+
+
+# --- 6. holistic production netcode invariants -----------------------------
+
+func holistic_netcode_checks() -> void:
+	_check_continuous_timeline_velocity()
+	_check_lag_queue_channel_isolation()
+	await _check_lag_comp_friendly_fire_and_occlusion()
+	_check_arrow_adoption_revival_and_projection()
+	await _check_combat_receipts_integrity()
+	_check_upnp_endpoint_parsing()
+
+
+func _check_continuous_timeline_velocity() -> void:
+	# 15 Hz (every 4 ticks) and 20 Hz (every 3 ticks) streams must advance at
+	# constant velocity across all 60 Hz frames — zero sawtooth surge/freeze.
+	for interval in [3, 4]:
+		var tl = NetReplication.mob_timeline() if interval == 4 else NetReplication.SnapshotTimeline.new()
+		if interval == 3:
+			tl.configure(60.0)
+		var speed := 6.0
+		var expected_dx := speed * STEP
+		var now_s := 0.0
+		var prev_x := NAN
+		var worst_err := 0.0
+		for frame in 72:
+			if frame % interval == 0:
+				var pos := Vector3(float(frame) * expected_dx, 0.0, 0.0)
+				tl.push(frame, pos, Vector3(speed, 0.0, 0.0), 0.0, now_s)
+			tl.advance(STEP)
+			now_s += STEP
+			var s: Dictionary = tl.sample()
+			if frame >= 24 and not s.is_empty():
+				var cur_x := Vector3(s.pos).x
+				if not is_nan(prev_x):
+					worst_err = maxf(worst_err, absf((cur_x - prev_x) - expected_dx))
+				prev_x = cur_x
+		check(worst_err < 0.008,
+			"SnapshotTimeline advances continuously at %d Hz without sawtooth drift (max_err=%.4fm)"
+				% [int(60 / interval), worst_err])
+
+
+func _check_lag_queue_channel_isolation() -> void:
+	# Per-(peer_id, channel) reliable FIFO: retransmit stall on channel 0 must
+	# NOT block reliable packets on channel 1.
+	var q = NetReplication.LagQueue.new()
+	q.configure(0.05, 0.0, 0.0, 77)
+	var order: Array[String] = []
+	var now := Time.get_ticks_msec() / 1000.0
+	# Simulate a stalled retransmit on (peer=2, ch=0) while (peer=2, ch=1) stays clear.
+	q._reliable_due[Vector2i(2, 0)] = now + 0.30
+	q.defer(func(): order.append("ch0_a"), false, 2, 0)
+	q.defer(func(): order.append("ch1_a"), false, 2, 1)
+	q.release(now + 0.12)
+	check(order == ["ch1_a"],
+		"Reliable traffic on channel 1 delivers independently of channel 0 head-of-line delay (%s)" % str(order))
+	q.release(now + 0.45)
+	check(order == ["ch1_a", "ch0_a"],
+		"Channel 0 reliable packet still delivers in order after delay (%s)" % str(order))
+
+
+func _check_lag_comp_friendly_fire_and_occlusion() -> void:
+	var attacker: Actor = bodies[0]
+	var teammate: Actor = bodies[1]
+	attacker.revive()
+	teammate.revive()
+	attacker.teleport_to(Vector3(0.0, 0.0, 0.0), 0.0)
+	teammate.teleport_to(Vector3(1.2, 0.0, -1.0), 0.0)
+	var foe := WatcherScript.new()
+	foe.name = "LagFoe"
+	foe.mob_id = "hollow_warden"
+	scene.add_child(foe)
+	foe.global_position = Vector3(-1.2, 0.0, -1.0)
+	foe.max_health = 100.0
+	foe.health = 100.0
+	await physics_frame
+
+	var hist := LagCompensation.new()
+	hist.record(10, [attacker, teammate, foe])
+	var frame: Dictionary = hist.frame_for(10)
+	var mate_row: int = (frame.nodes as Array).find(teammate)
+	var foe_row: int = (frame.nodes as Array).find(foe)
+	check(mate_row >= 0 and hist.row_layer(frame, mate_row, teammate) == int(teammate.collision_layer),
+		"LagCompensation records teammate collision_layer (%d)" % hist.row_layer(frame, mate_row, teammate))
+	check(foe_row >= 0 and hist.row_layer(frame, foe_row, foe) == int(foe.collision_layer),
+		"LagCompensation records foe collision_layer (%d)" % hist.row_layer(frame, foe_row, foe))
+
+	# Move foe away from live area so ONLY lag-compensated rewind can hit it;
+	# teammate stays right next to attacker on layer 4 and must take ZERO damage.
+	foe.global_position = Vector3(-12.0, 0.0, -12.0)
+	var mate_hp_before := float(teammate.health)
+	var foe_hp_before := float(foe.health)
+	attacker.combat.target_mask = 2
+	attacker.combat.lag_rewind = hist
+	attacker.combat.lag_tick = 16
+	attacker.combat.lag_ticks = 6
+	var hits: int = attacker.combat._lag_area_strike(Vector3(0.0, 1.0, -1.0), 3.0, 22.0, 0.0, 360.0, false, false)
+	attacker.combat.lag_rewind = null
+	attacker.combat.lag_ticks = 0
+	check(hits == 1 and foe.health < foe_hp_before and is_equal_approx(teammate.health, mate_hp_before),
+		"AoE lag-comp hits historical foe without friendly-firing layer-4 teammate (hits=%d foe=%.1f mate=%.1f)"
+			% [hits, foe.health, teammate.health])
+
+	# Verify segment_hit_t returns exact fraction along ray for wall-before-target clipping.
+	var t_hit: float = hist.segment_hit_t(frame, foe_row, Vector3(-1.2, 1.0, 1.0), Vector3(-1.2, 1.0, -3.0), 0.02)
+	check(t_hit > 0.25 and t_hit < 0.75,
+		"LagCompensation.segment_hit_t reports parametric contact along the firing ray (t=%.3f)" % t_hit)
+	foe.queue_free()
+	await physics_frame
+
+
+func _check_arrow_adoption_revival_and_projection() -> void:
+	var arrow := ArrowScript.new()
+	scene.add_child(arrow)
+	var empty_excl: Array[RID] = []
+	arrow.launch(Vector3(0.0, 1.5, 0.0), Vector3.FORWARD, 40.0, 10.0, empty_excl)
+	arrow.predicted_cosmetic = true
+	arrow.age = 0.20
+	# Simulate a close-range cosmetic stop (e.g. predicted shaft stuck in a foe while
+	# authoritative host arrow pierced through).
+	arrow.flying = false
+	arrow.visible = false
+	arrow.adopt_authoritative(Vector3(0.0, 1.5, 0.0), Vector3.FORWARD, 40.0, {"g": 0.0}, 0.06)
+	check(arrow.flying and arrow.visible and not arrow.predicted_cosmetic,
+		"adopt_authoritative revives a close-range stopped predicted arrow so host pierces remain visible")
+	# Projected position must advance by ONE-WAY downlink (0.06s * 40 = 2.4m), NOT full age (8.0m).
+	var z_travel := absf(arrow.global_position.z)
+	check(z_travel >= 2.1 and z_travel <= 2.7,
+		"adopt_authoritative projects by one-way downlink (%.2fm vs 2.40m expected)" % z_travel)
+	arrow.queue_free()
+
+
+func _check_combat_receipts_integrity() -> void:
+	var saved_recording := CombatReceipts.recording
+	var saved_listener := CombatReceipts.local_hit_listener
+	CombatReceipts.reset()
+
+	# 1. Solo crit hitmarker fires ONCE (no double pulse when mark_critical runs same tick).
+	var solo_pulses: Array = []
+	CombatReceipts.recording = false
+	CombatReceipts.local_hit_listener = func(src: int, head: bool, crit: bool, kill: bool) -> void:
+		solo_pulses.append({"src": src, "head": head, "crit": crit, "kill": kill})
+	var victim: Actor = bodies[1]
+	CombatReceipts.record_damage(victim, victim.global_position + Vector3.UP, 25.0, 1, true, false)
+	CombatReceipts.mark_critical(victim)
+	await process_frame
+	check(solo_pulses.size() == 1 and bool(solo_pulses[0].crit) and bool(solo_pulses[0].head),
+		"Solo crit hitmarker folds into a single pulse (%s)" % str(solo_pulses))
+
+	# 2. Same-tick multi-hit from two different attackers preserves distinct attacker slots!
+	CombatReceipts.reset()
+	CombatReceipts.recording = true
+	CombatReceipts.local_hit_listener = Callable()
+	CombatReceipts.record_damage(victim, victim.global_position + Vector3.UP, 15.0, 1, false, false)
+	CombatReceipts.record_damage(victim, victim.global_position + Vector3.UP, 20.0, 2, false, false)
+	CombatReceipts.mark_critical(victim)
+	var batch := CombatReceipts.drain()
+	var srcs: Array[int] = []
+	var crit_count := 0
+	for rec in batch:
+		srcs.append(int(rec[6]))
+		if (int(rec[5]) & CombatReceipts.FLAG_CRIT) != 0:
+			crit_count += 1
+	check(srcs == [1, 2] and crit_count == 1,
+		"Same-tick multi-hit preserves distinct attacker slots and marks only the latest hit critical (srcs=%s crits=%d)"
+			% [str(srcs), crit_count])
+
+	CombatReceipts.reset()
+	CombatReceipts.recording = saved_recording
+	CombatReceipts.local_hit_listener = saved_listener
+
+
+func _check_upnp_endpoint_parsing() -> void:
+	var plain := UPnPHelper.parse_endpoint("100.88.1.2")
+	check(plain.address == "100.88.1.2" and int(plain.port) == -1,
+		"parse_endpoint keeps port=-1 for plain IPv4 (%s)" % str(plain))
+	var with_port := UPnPHelper.parse_endpoint("100.88.1.2:9001")
+	check(with_port.address == "100.88.1.2" and int(with_port.port) == 9001,
+		"parse_endpoint splits host:port (%s)" % str(with_port))
+	var ipv6 := UPnPHelper.parse_endpoint("[fd7a:115c:a1e0::1]:8844")
+	check(ipv6.address == "fd7a:115c:a1e0::1" and int(ipv6.port) == 8844,
+		"parse_endpoint splits bracketed IPv6:port (%s)" % str(ipv6))
+	var bare_v6 := UPnPHelper.parse_endpoint("fd7a:115c:a1e0::1")
+	check(bare_v6.address == "fd7a:115c:a1e0::1" and int(bare_v6.port) == -1,
+		"parse_endpoint preserves unbracketed IPv6 without splitting on colons (%s)" % str(bare_v6))

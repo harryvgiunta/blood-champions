@@ -286,8 +286,6 @@ func claim_rewards() -> void:
 		var stacks := int(player.engine.stacks_of(chosen)) if payout == Mods.PAYOUT_CARDS else 0
 		var rank_before := int(player.ability_level(chosen)) if payout == Mods.PAYOUT_SKILLS else 0
 		var gear: Dictionary = payload.get("gear", {}).get(chosen, {})
-		var gear_id := str(gear.get("item_id", ""))
-		var hand_count := int(world.warband.pack_of(player.player_id).count(gear_id))
 		var keys := run.keys_earned
 		var gold := run.gold()
 		var packed := int(player.packed_armor.size())
@@ -299,13 +297,8 @@ func claim_rewards() -> void:
 			if payout == Mods.PAYOUT_SKILLS:
 				expect(player.ability_level(chosen) == rank_before + 1, "ability promise grants one rank of the chosen skill")
 			elif payout == Mods.PAYOUT_GEAR:
-				if str(gear.get("slot", "")) in ["main", "off"]:
-					expect(world.warband.pack_of(player.player_id).count(gear_id) == hand_count
-						and world.warband.roster.equipped_of(player.player_id)[gear.slot] == gear_id,
-						"gear promise equips the chosen hand item")
-				else:
-					expect(player.packed_armor.size() == packed and player.armor_piece(gear.slot).get("uid") == chosen,
-						"gear promise equips only the chosen armor")
+				expect(gear.slot not in ["main", "off"] and player.packed_armor.size() == packed
+					and player.armor_piece(gear.slot).get("uid") == chosen, "gear promise equips only the chosen wearable")
 			else:
 				expect(player.engine.stacks_of(chosen) == stacks + 1, "card promise grants the chosen upgrade")
 		elif payout == Mods.PAYOUT_KEYS:

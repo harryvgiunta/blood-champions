@@ -12,12 +12,14 @@ extends SceneTree
 ##   WARBAND_SESSION_WORLD_UNIT_REGRESSION checks=N failures=M
 
 const SessionScript = preload("res://scripts/warband/warband_session.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const NetLimits = preload("res://scripts/net_limits.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
 const GameFlowScript = preload("res://scripts/warband/game_flow.gd")
 const WarbandStateScript = preload("res://scripts/warband/warband_state.gd")
 const State = preload("res://scripts/player_state.gd")
 const DirectorScript = preload("res://scripts/roguelite/run_director.gd")
+const WorldPingScript = preload("res://scripts/warband/world_ping.gd")
 
 const WARBAND_SAVE := "user://warband_session_world_unit_warband.json"
 const PLAYER_SAVE := "user://warband_session_world_unit_player.json"
@@ -84,15 +86,37 @@ class FakeMissile:
 ## guest below still uses its normal reliable queue, playout, and body lookup.
 class ShaftHost extends SessionScript:
 	var packets: Array[Dictionary] = []
+	var fake_peer_count := 2
 
 	func _has_peers() -> bool:
 		return true
+
+	func peer_count() -> int:
+		return fake_peer_count
+
+	func name_of(peer_id: int) -> String:
+		return "Host" if peer_id == 1 else "Guest%d" % peer_id
 
 	func send_roguelite_event(event: Dictionary) -> void:
 		packets.append(bytes_to_var(var_to_bytes(event)))
 
 	func send_roguelite_to(_peer_id: int, event: Dictionary) -> void:
 		send_roguelite_event(event)
+
+
+class FakeFlowStub:
+	extends RefCounted
+	var session = null
+
+
+class FakeRunWorld:
+	extends FakeWorld
+	var controller = null
+	var warband = null
+	var flow = null
+
+	func is_field_point(_at: Vector3) -> bool:
+		return false
 
 
 class FakeRunReceiver:
@@ -234,6 +258,8 @@ func _shaft_packets(world: FakeWorld, guest: SessionScript, other: Node3D) -> vo
 					"a repeated terminal or delayed birth cannot replace or renew the seat")
 		sender.packets.clear()
 		shaft.free() # Cap eviction before natural expiry.
+		if mode == "scanned":
+			check(not sender._sent_missiles.has(-key), "Eviction forgets the ordinary arrow's launch")
 		if not sender.packets.is_empty(): guest.receive_roguelite(sender.packets[0])
 		guest._flush_signs()
 		var retired: Node3D = guest._shaft_mirrors.get(key)
@@ -245,6 +271,109 @@ func _shaft_packets(world: FakeWorld, guest: SessionScript, other: Node3D) -> vo
 	guest.controller = null
 	seats.free()
 	actor.free()
+
+
+func _guest_receipts(guest: SessionScript, actor: WarbandBody, world: FakeWorld) -> void:
+	guest.world = world
+	guest.controller.local_peer_id = actor.peer_id
+	var healthy := actor.snapshot()
+	actor.apply_snapshot(healthy, 10)
+	var hit := [CombatReceipts.Kind.HIT, CombatReceipts.TargetKind.BODY, actor.slot,
+		actor.get_aim_position(), 20.0, CombatReceipts.FLAG_NO_WOUND, -1, healthy.health - 20.0, null]
+	# Thirty seconds on the title. A reliable hit and unreliable heal still
+	# have to agree on which happened first, in either delivery order.
+	guest.receive_combat_receipts(1811, 11, 0, [hit])
+	check(actor.health == healthy.health - 20.0, "Receipt updates the hurt guest immediately")
+	actor.apply_snapshot(healthy, 12)
+	check(actor.health == healthy.health, "Next healthy body snapshot is newer than the damage receipt")
+	guest.receive_combat_receipts(1811, 11, 0, [hit])
+	check(actor.health == healthy.health, "A delayed reliable receipt cannot roll back a newer heal")
+	hit[7] = 0.0
+	guest.receive_combat_receipts(1813, 13, 0, [hit])
+	actor.apply_snapshot(healthy, 14)
+	guest.receive_combat_receipts(1815, 15, 1, [hit])
+	check(actor.health == healthy.health and not actor.downed,
+		"Recovery outruns a lethal receipt and an off-field hit cannot undo it")
+
+	var origin := actor.get_aim_position()
+	var volley: Array = []
+	for index in 3:
+		var arrow := SessionScript.ArrowScript.new()
+		arrow.authoritative_damage = false
+		arrow.predicted_cosmetic = true
+		arrow.shot_index = index
+		world.add_child(arrow)
+		arrow.launch(origin, Vector3.FORWARD, 25.0, 0.0, [])
+		guest.register_predicted_arrow(7, arrow)
+		volley.append(arrow)
+	# A second guest sharing the same origin and sequence must not steal one.
+	guest.receive_arrow(origin, Vector3.FORWARD, 25.0, -100, false, {"peer":89,"seq":7,"index":1})
+	var queued := {"t":"shaft_fx", "beat":"launch", "seq":41, "id":"skewer", "index":0,
+		"at":origin, "velocity":Vector3.FORWARD * 25, "gravity":1.0, "spiral":0.0, "tick":0,
+		"shot_seq":7, "player_id":89}
+	guest.receive_roguelite(queued)
+	var incoming := queued.duplicate()
+	incoming.seq = 40
+	incoming.hostile = true
+	incoming.erase("player_id")
+	incoming.erase("shot_seq")
+	guest.receive_roguelite(incoming)
+	var immediate := queued.duplicate()
+	immediate.seq = 42
+	immediate.player_id = guest.controller.player_of(actor)
+	immediate.shot_seq = 8
+	guest.receive_roguelite(immediate)
+	check(guest._shaft_mirrors.has(42) and not guest._shaft_mirrors.has(41), "Own release bypasses remote playout")
+	guest._flush_signs()
+	var remote = guest._shaft_mirrors.get(41)
+	var hostile = guest._shaft_mirrors.get(40)
+	check(is_instance_valid(hostile) and hostile.hostile_visuals and not hostile.authoritative_damage,
+		"A queued hostile shaft remains visible after our newer local attack")
+	guest.receive_roguelite(queued)
+	guest._flush_signs()
+	check(is_instance_valid(remote) and guest._shaft_mirrors.get(41) == remote,
+		"Earlier queued shaft still launches exactly once after local prediction")
+	for index in [2, 0, 1]:
+		guest.receive_arrow(origin, Vector3.FORWARD, 25.0, -101 - index, false,
+			{"peer":actor.peer_id, "seq":7, "index":index})
+		check(guest._shaft_mirrors.get(-101 - index) == volley[index] and not volley[index].predicted_cosmetic,
+			"Reordered volley adopts the exact local arrow %d, never another player's" % index)
+	# Kill a fourth shaft before the lossy scan; the host's actual end packet
+	# must retire its exact prediction and tombstone the delayed birth.
+	var sender := ShaftHost.new()
+	var lost := SessionScript.ArrowScript.new()
+	lost.authoritative_damage = false
+	lost.predicted_cosmetic = true
+	lost.shooter_peer = actor.peer_id
+	lost.shot_seq = 9
+	lost.shot_index = 2
+	world.add_child(lost)
+	lost.launch(origin, Vector3.FORWARD, 24.0, 0.0, [])
+	guest.register_predicted_arrow(lost.shot_seq, lost)
+	sender._end_shaft(-254, lost)
+	guest.receive_roguelite(sender.packets.front())
+	guest.receive_arrow(origin, Vector3.FORWARD, 24.0, -254, false, {"peer":actor.peer_id,"seq":9,"index":2})
+	check(lost.is_queued_for_deletion() and not lost.visible and not guest._shaft_mirrors.has(-254),
+		"A terminal without a launch retires the prediction and cannot create a second flight")
+	var denied := SessionScript.ArrowScript.new()
+	var other := SessionScript.ArrowScript.new()
+	var blade := SessionScript.ThrownScript.new()
+	world.add_child(denied)
+	world.add_child(other)
+	world.add_child(blade)
+	denied.shot_index = 2
+	guest.register_predicted_arrow(10, denied)
+	guest.register_predicted_arrow(11, other)
+	guest.register_predicted_throw(12, blade)
+	sender._on_shot_rejected(actor.peer_id, 10)
+	guest.receive_roguelite(sender.packets.back())
+	check(denied.is_queued_for_deletion() and not other.is_queued_for_deletion() and not blade.is_queued_for_deletion(),
+		"A rejected volley retires only its own predicted shafts")
+	sender._on_shot_rejected(actor.peer_id, 12)
+	guest.receive_roguelite(sender.packets.back())
+	check(blade.is_queued_for_deletion() and not other.is_queued_for_deletion(), "A rejected throw retires its own prediction")
+	sender.free()
+	guest.world = null
 
 
 func run() -> void:
@@ -327,7 +456,7 @@ func run() -> void:
 	check(guard.applied_tick == MOB_TICK, "the batch tick reaches the snapshot")
 	check(world.guards.size() == 2, "an unknown name invents no guard")
 
-	session.receive_mobs(MOB_TICK + 1, [["CampWatcher1", {"h": 4.0}]])
+	session.receive_mobs(MOB_TICK + 1, [["CampWatcher1", {"h": 4.0}]], 0)
 	check(is_equal_approx(guard.health, 4.0), "the mob RPC applies the same batch")
 	check(guard.applied_tick == MOB_TICK + 1, "the mob RPC carries its own tick")
 	check(not guard.has_meta(&"element_stacks"), "a fresh snapshot removes expired effects")
@@ -389,6 +518,18 @@ func run() -> void:
 	world.corpses.append(second)
 	check(session._collect_death_states(at_body).size() == 1,
 		"and a world that keeps its own fallen is still read")
+	var book: Dictionary = session._dead_book(17)
+	session._collect_death_states(at_body, book)
+	world.corpses.erase(fallen)
+	fallen.free()
+	var successor := FakeGuard.new()
+	successor.name = "FallenWatcher"
+	world.add_child(successor)
+	successor.alive = false
+	director.corpses.append(successor)
+	check(_names_of(session._collect_death_states(at_body, book)) == ["FallenWatcher"]
+		and session._collect_death_states(at_body, book).is_empty(),
+		"A later run reusing a wave name gets exactly one new death per peer")
 
 	# --- the guest's handlers ----------------------------------------------
 	var spot := Vector3(3.0, 0.0, -2.0)
@@ -528,7 +669,7 @@ func run() -> void:
 	# the leave cannot put it back.
 	session.apply_mob_states(MOB_TICK + 5, [["CampWatcher1", {"h": 30.0}]])
 	check(guard.drawn, "a mob the host names is drawn")
-	session.receive_mob_leaves(MOB_TICK + 6, ["CampWatcher1"])
+	session.receive_mob_leaves(MOB_TICK + 6, ["CampWatcher1"], 0)
 	check(not guard.drawn and not guard.visible, "a mob the host stops naming is put down at once")
 	session.apply_mob_states(MOB_TICK + 5, [["CampWatcher1", {"h": 3.0}]])
 	check(is_equal_approx(guard.health, 30.0),
@@ -538,10 +679,12 @@ func run() -> void:
 	check(is_equal_approx(guard.health, 7.0),
 		"a state from after the leave is (%f)" % guard.health)
 	check(guard.drawn, "and the body is back on the screen")
-	session.receive_mob_leaves(MOB_TICK + 6, ["CampWatcher1"])
+	session.receive_mob_leaves(MOB_TICK + 6, ["CampWatcher1"], 0)
 	check(guard.drawn, "a delayed leave cannot hide a mob that already re-entered the stream")
-	session.receive_mob_deaths(MOB_TICK + 9, [["CampWatcher1", {"h": 0.0}]])
-	session.receive_mobs(MOB_TICK + 8, [["CampWatcher1", {"h": 20.0}]])
+	session.receive_mob_deaths(6000, [["CampWatcher1", {"h": 0.0}]], 1)
+	check(guard.health == 7.0, "A death from another field cannot kill a same-name replacement")
+	session.receive_mob_deaths(MOB_TICK + 9, [["CampWatcher1", {"h": 0.0}]], 0)
+	session.receive_mobs(MOB_TICK + 8, [["CampWatcher1", {"h": 20.0}]], 0)
 	check(is_zero_approx(guard.health), "a late live state cannot undo a reliable death")
 
 	# --- the send clock is the physics clock --------------------------------
@@ -633,6 +776,7 @@ func run() -> void:
 		big_warband_state.grant_gear(pid, "iron_sword", 6)
 	var big_json := JSON.stringify(big_warband_state.to_dict())
 	var big_campaign := {
+		"generation": 0,
 		"warband": big_json,
 		"gold": 4321,
 		"players": {1: 1},
@@ -722,6 +866,21 @@ func run() -> void:
 	if seated_body != null:
 		check(seated_body.spawn_point.distance_to(Vector3(4.0, 0.0, -5.0)) < 0.01,
 			"late-seated peer uses cached ownership position")
+		_guest_receipts(chunk_guest, seated_body, world)
+		# The same peer and character, but a fresh simulation clock after LOAD.
+		var previous_field: int = chunk_guest._pose_field()
+		chunk_host._role = "host"
+		chunk_host.detach_scene()
+		chunk_host.warband = seat_warband
+		chunk_guest.receive_campaign(chunk_host.campaign_payload())
+		var stale: Dictionary = seated_body.snapshot()
+		stale.health = 1.0
+		var current: Dictionary = seated_body.snapshot()
+		current.health = 42.0
+		chunk_guest.receive_snapshot(6000, [[late_id, stale]], previous_field)
+		chunk_guest.receive_snapshot(15, [[late_id, current]], chunk_guest._pose_field())
+		check(seated_body.health == 42.0 and seat_ctrl._clock.newest_tick() == 15,
+			"A late high-tick snapshot cannot poison the reloaded world or its playout clock")
 	chunk_guest.controller = null
 	chunk_guest.warband = null
 	seat_ctrl.queue_free()
@@ -731,6 +890,9 @@ func run() -> void:
 	big_warband_state.free()
 	seat_warband.free()
 	lent_copy.free()
+
+	# --- RunDirector co-op lifecycle, floor_pending watchdog, reconnect builds & gate vote ---
+	await _director_coop_lifecycle_checks()
 
 	# --- cleanup -----------------------------------------------------------
 	flow.active = false
@@ -751,3 +913,107 @@ func run() -> void:
 	_remove(PLAYER_SAVE)
 	print("WARBAND_SESSION_WORLD_UNIT_REGRESSION checks=%d failures=%d" % [checks, failures])
 	quit(0 if failures == 0 else 1)
+
+
+func _director_coop_lifecycle_checks() -> void:
+	var rworld := FakeRunWorld.new()
+	rworld.name = "RunLifecycleWorld"
+	root.add_child(rworld)
+	var wb: Variant = WarbandStateScript.new()
+	wb.save_path = WARBAND_SAVE
+	wb.reset_state()
+	var host_id: int = wb.ensure_host_player()
+	var guest_id: int = wb.enlist_player("RejoinAlly")
+	var cam := Camera3D.new()
+	rworld.add_child(cam)
+	var ctrl := PossessionController.new()
+	rworld.add_child(ctrl)
+	ctrl.setup(wb, cam, rworld)
+	var host_body = ctrl.spawn_player(1, host_id, Vector3.ZERO, true)
+	var guest_body = ctrl.spawn_player(2, guest_id, Vector3(3.0, 0.0, 0.0), false)
+	var host_sess := ShaftHost.new()
+	host_sess._role = "host"
+	rworld.add_child(host_sess)
+	var flow_stub := FakeFlowStub.new()
+	flow_stub.session = host_sess
+	rworld.controller = ctrl
+	rworld.warband = wb
+	rworld.flow = flow_stub
+
+	var dir: Variant = DirectorScript.new()
+	dir.name = "CoopDirector"
+	rworld.add_child(dir)
+	dir.world = rworld
+	dir._client = false
+	dir.run_active = true
+	dir.wave_active = true
+	dir.run_seed = 9091
+	dir._add_runner(1)
+	dir._add_runner(2)
+	check(dir.players.has(1) and dir.players.has(2),
+		"RunDirector enrolled host and guest runners cleanly")
+
+	# 1. Living teammate with floor_pending must NOT cause a false party wipe,
+	#    and FLOOR_PENDING_TIMEOUT releases them cleanly after 20s.
+	host_body.downed = true
+	guest_body.set_floor_pending(true)
+	dir._tick_down_check(1.0)
+	check(dir.run_active and guest_body.floor_pending,
+		"Living floor_pending teammate prevents false party wipe while mounting floor")
+	dir._tick_down_check(DirectorScript.FLOOR_PENDING_TIMEOUT)
+	check(dir.run_active and not guest_body.floor_pending,
+		"FLOOR_PENDING_TIMEOUT watchdog releases stuck mounting teammate without wiping run")
+	host_body.downed = false
+
+	# 2. Mid-run disconnect saves build snapshot & reconnect on same seed restores it.
+	var guest_run = dir.players[2]
+	guest_run.weapon_id = "bow_long"
+	guest_run.kills = 7
+	guest_run.ability_levels["multishot"] = 3
+	guest_body.health = 63.0
+	dir.peer_departed(2)
+	check(not dir.players.has(2) and dir._suspended_builds.has(guest_id),
+		"peer_departed preserves disconnected guest build for mid-run reconnect")
+	guest_body.health = 100.0
+	dir._add_runner(2)
+	var restored = dir.players.get(2)
+	check(restored != null and str(restored.weapon_id) == "bow_long" and int(restored.kills) == 7
+			and int(restored.ability_levels.get("multishot", 0)) == 3
+			and is_equal_approx(guest_body.health, 63.0) and not dir._suspended_builds.has(guest_id),
+		"Reconnecting guest on same run_seed restores weapon, abilities, kills, and HP (%s kills=%s ab=%s hp=%.1f)"
+			% [str(restored.weapon_id) if restored != null else "none",
+				str(restored.kills) if restored != null else "-1",
+				str(restored.ability_levels.get("multishot", 0)) if restored != null else "-1",
+				float(guest_body.health)])
+
+	# 3. Co-op Gate Ready-Check starts countdown and cancels cleanly on teammate X.
+	dir.run_active = false
+	dir.wave_active = false
+	dir.players.clear()
+	host_sess.packets.clear()
+	dir.interact_gate_vote(1, 0)
+	var start_pkt: Dictionary = host_sess.packets.back() if not host_sess.packets.is_empty() else {}
+	check(dir.has_gate_vote() and str(start_pkt.get("t", "")) == "gate_vote"
+			and bool(start_pkt.get("active", false)) and int(start_pkt.get("ready_count", 0)) == 1
+			and int(start_pkt.get("total", 0)) == 2,
+		"Co-op gate ready check starts countdown and broadcasts party ready count (%s)" % str(start_pkt))
+	host_sess.packets.clear()
+	dir.cancel_gate_vote(2)
+	var cancel_pkt: Dictionary = {}
+	for pkt in host_sess.packets:
+		if str(pkt.get("t", "")) == "gate_vote":
+			cancel_pkt = pkt
+			break
+	check(not dir.has_gate_vote() and str(cancel_pkt.get("t", "")) == "gate_vote"
+			and not bool(cancel_pkt.get("active", true)),
+		"Any teammate can cancel an active co-op gate ready check (%s)" % str(host_sess.packets))
+
+	# 4. 3D WorldPing spawns at the requested location and carries its label.
+	var beacon := WorldPingScript.spawn(rworld, Vector3(4.0, 1.0, -6.0), 0, "Host")
+	check(is_instance_valid(beacon) and beacon.get_parent() == rworld
+			and beacon.global_position.distance_to(Vector3(4.0, 1.0, -6.0)) < 0.01,
+		"WorldPing.spawn creates a 3D beacon at the target coordinate")
+
+	rworld.queue_free()
+	await process_frame
+	wb.free()

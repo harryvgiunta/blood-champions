@@ -2,7 +2,7 @@ extends SceneTree
 ## A body fights with its hands, not its feet.
 ##
 ## The bow is drawn, held and loosed while the body sprints and while it is in the
-## air, a blade comes up to throw and leaves the hand in the air, and a skill
+## air, a blade leaves the hand instantly in the air, and a skill
 ## starts at a run, in the air and survives a leap without losing the sprint.
 ## What is checked is the real path a player takes: `Combat`'s own gates, the
 ## rig's own phase machine, the ability runner's refusal list and the world's
@@ -466,36 +466,24 @@ func _check_abilities_on_the_move() -> void:
 
 
 
-## The other hand: a blade raised to throw survives the same jump.
+## The other hand: a blade can leave the hand during a jump.
 func _check_airborne_throw() -> void:
 	await _wait_ready()
 	body.rig.apply_loadout(State.build_loadout("sword_short", "", ARMOR))
 	body.roguelite.set_weapon("sword_short")
 	check(str(body.rig.weapon) == "sword", "the body holds a blade")
 	body.combat.set_aim(body.global_position + Vector3(0.0, 1.3, -30.0))
-	check(bool(body.combat.begin_throw()), "the blade comes up to throw")
-	for _frame in 8:
-		await physics_frame
 	body.press_jump(false)
-	check(str(body.rig.phase) in ["T_DRAW", "T_HOLD"],
-		"the jump does not cancel the throw (%s)" % str(body.rig.phase))
 	var airborne := false
 	for _frame in 30:
 		await physics_frame
 		if not body.is_on_floor():
 			airborne = true
 			break
-	check(airborne, "the body leaves the floor with the blade raised")
+	check(airborne, "the body leaves the floor with a blade equipped")
 	if airborne:
 		var before: int = game.projectiles.size()
-		body.combat.release_throw()
-		var thrown := false
-		for _frame in 6:
-			await physics_frame
-			if game.projectiles.size() > before:
-				thrown = true
-				break
-		check(thrown, "the blade leaves the hand in the air")
+		check(body.combat.begin_throw() and game.projectiles.size() > before, "the blade leaves the hand instantly in the air")
 
 
 func _wait_ready() -> void:

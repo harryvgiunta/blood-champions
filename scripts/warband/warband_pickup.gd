@@ -230,6 +230,10 @@ func _build_model() -> void:
 			model = Exhibits.build_hand(item_id, row, false)
 		elif row.kind == "arrow":
 			model = Bow.create_arrow_visual()
+		elif row.category == "jewelry":
+			# A whole casting, not a cased sample. Present its stone face up.
+			model = Goods.build(item_id)
+			pose.basis = Basis(Vector3.RIGHT, -PI / 2.0).scaled(Vector3.ONE * 0.45)
 		else:
 			model = Goods.build(item_id)
 			if model != null and row.category != "armor":

@@ -125,6 +125,10 @@ func _flight_band() -> void:
 		var mob = _mob("screech_bat", target, ranked)
 		mob._rng.seed = 419
 		await physics_frame
+		var wing: Vector3 = mob.get_aim_position() + Vector3.RIGHT * 0.4 * mob._rank_size
+		var ray := PhysicsRayQueryParameters3D.create(wing + Vector3.BACK * 4.0, wing + Vector3.FORWARD * 4.0, 2)
+		check(field.get_world_3d().direct_space_state.intersect_ray(ray).get("collider") == mob,
+			"bat rank=%s takes a shot through the inner wing, clear of the torso" % ranked)
 		var first: Vector3 = mob.position
 		var previous := first
 		var minimum := first

@@ -212,11 +212,11 @@ func check_new_blows(holder: Node3D) -> void:
 	rig.set_sword(5)
 	check(rig.swing_weapon_class("right") == "axe", "the axe reads as an axe")
 	rig.trinket_stats = {"melee_damage": 0.25, "flat_melee": 3.0}
-	check(is_equal_approx(Combat.throw_damage(rig), (14.0 + 3.0) * 1.25), "the axe scales its flat bonus with its base damage")
+	check(is_equal_approx(Combat.throw_damage(rig), 2.0 * (14.0 + 3.0) * 1.25), "the axe doubles the modified hit including flat damage")
 	check(is_equal_approx(AbilityRules.damage_for(AbilityRules.by_id("quick_cut"), rig), (30.0 + 3.0) * 1.25 * 0.8 * 2.0),
 		"flat melee damage precedes gear, skill share and axe multipliers")
 	rig.apply_trinkets({})
-	check(is_equal_approx(rig.throw_speed(), 56.0), "the fully charged axe flies at twice its old speed")
+	check(is_equal_approx(rig.throw_speed(), 56.0), "the axe launches at full speed")
 	check(rig.begin_melee("right", "overhead"), "the axe starts its overhand")
 	check(absf(float(rig.melee_seconds("right")) - 1.0) < 0.0001,
 		"on its authored second (%.3f s)" % float(rig.melee_seconds("right")))

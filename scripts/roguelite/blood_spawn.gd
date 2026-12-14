@@ -262,6 +262,14 @@ func apply_trial(speed: float, damage: float) -> void:
 	_blast_damage *= damage
 
 
+# Prepared replicas leave the private viewport before joining the live field.
+# Draw slots belong to a viewport, not to the one-time hurtbox setup below.
+func _enter_tree() -> void:
+	_handle = Visual.bind_body(self, form, volatile_body, phase_seed, body_size)
+	if replica and _received:
+		_present()
+
+
 func _ready() -> void:
 	if _stroke == null:
 		_read_strokes()
@@ -302,7 +310,6 @@ func _ready() -> void:
 			_mother.add_collision_exception_with(self)
 		var lane := _flat(_crawl_lip - _crawl_start)
 		global_basis = Basis(Vector3.UP, atan2(-lane.x, -lane.z))
-	_handle = Visual.bind_body(self, form, volatile_body, phase_seed, body_size)
 	if replica:
 		mark_replica()
 	_present()
@@ -561,6 +568,15 @@ func _melee_hit(body: Node3D) -> void:
 		body.call("take_damage", _damage * Elements.exposure(body, Elements.PHYSICAL), Blast.SOURCE_ID, false)
 	if outcome == Combat.DEFENSE_PARRY:
 		stagger(Combat.PARRY_STAGGER)
+	if outcome in [Combat.DEFENSE_PARRY, Combat.DEFENSE_BLOCK, Combat.DEFENSE_WEAK_BLOCK]:
+		var hit_at: Vector3 = body.get_aim_position() if body.has_method("get_aim_position") else body.global_position + Vector3.UP
+		var def_kind := CombatReceipts.DefenseKind.PARRY if outcome == Combat.DEFENSE_PARRY else (
+			CombatReceipts.DefenseKind.WEAK_BLOCK if outcome == Combat.DEFENSE_WEAK_BLOCK else CombatReceipts.DefenseKind.BLOCK)
+		var sfx_event := "parry" if outcome == Combat.DEFENSE_PARRY else "block"
+		Sfx.play(sfx_event, hit_at)
+		Combat.spawn_impact(get_parent(), hit_at, "parry" if outcome == Combat.DEFENSE_PARRY else "block")
+		var def_slot := int(body.slot) if body is WarbandBody else -1
+		CombatReceipts.record_defense(hit_at, def_kind, sfx_event, def_slot)
 
 
 func _melee_contact(body: Node3D, jaw: bool) -> bool:
@@ -1290,7 +1306,16 @@ func _sample_replica_pose() -> void:
 	if state == "FUSE" and previous != "FUSE":
 		_warning = Fx.warning(self, BLAST_RADIUS, FUSE_SECONDS)
 	if state == "FUSE" and is_instance_valid(_warning):
-		(_warning as Fx.FuseRing).elapsed = _age
+		var fuse_lag := 0.0
+		if _timeline.has_advanced:
+			fuse_lag += clampf((_timeline.server_tick() - clock) / NetReplication.WIRE_TICK_HZ, 0.0, 0.25)
+			var parent := get_parent()
+			var ctrl = parent.get("controller") if is_instance_valid(parent) else null
+			if is_instance_valid(ctrl) and ctrl.has_method("active_body"):
+				var actor = ctrl.active_body()
+				if is_instance_valid(actor) and actor.has_method("prediction_one_way_seconds"):
+					fuse_lag += float(actor.prediction_one_way_seconds())
+		(_warning as Fx.FuseRing).elapsed = minf(_age + clampf(fuse_lag, 0.0, 0.45), FUSE_SECONDS)
 	elif previous == "FUSE" and state != "FUSE":
 		_clear_warning()
 

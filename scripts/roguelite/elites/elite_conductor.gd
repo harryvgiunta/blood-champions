@@ -222,7 +222,8 @@ func _unregister(cast: Rite, notify: bool) -> void:
 func _packet(cast: Rite, op: String) -> Dictionary:
 	return {"t":"elite_rite", "field":director._floor_serial, "seed":director.run_seed, "op":op,
 		"serial":cast.serial, "id":cast.rite, "mob":String(cast.caster.name) if is_instance_valid(cast.caster) else "", "at":cast.origin,
-		"target":cast.target, "dir":cast.facing, "style":cast.seed_value, "age":cast.age, "released":cast.released}
+		"target":cast.target, "dir":cast.facing, "style":cast.seed_value, "age":cast.age, "released":cast.released,
+		"tick":Engine.get_physics_frames()}
 
 func _send(cast: Rite, op: String) -> void:
 	director._broadcast(_packet(cast, op))
@@ -265,7 +266,14 @@ func receive(event: Dictionary) -> void:
 	if bool(event.released) and not cast.released:
 		cast.release(fixed)
 		if op == "release": _sound(cast)
+	var lag := float(director._telegraph_lag(event)) if director.has_method("_telegraph_lag") else 0.0
+	var effective_age := float(event.get("age", 0.0)) + lag
+	if cast.released:
+		effective_age = clampf(effective_age, 0.0, cast.duration)
+	else:
+		effective_age = minf(effective_age, -0.001)
 	if reconstructed:
 		# Rebuild full birth clocks once; scheduled later impacts seek themselves.
-		Rite.Fx.seek(cast, maxf(0.0, float(event.age)) if cast.released else maxf(0.0, cast.windup + float(event.age)))
-	if op == "sync" and float(event.age) > cast.age: cast.sample(float(event.age))
+		Rite.Fx.seek(cast, effective_age if cast.released else maxf(0.0, cast.windup + effective_age))
+	if effective_age > cast.age and (op == "sync" or lag > 0.001):
+		cast.sample(effective_age)

@@ -69,8 +69,8 @@ static func visual_motion(target: Node) -> float:
 	if marks & FROZEN:
 		return 0.0
 	var speed := 1.0
-	if count(marks, NATURE): speed *= 1.0 - POISON_SLOW
-	if count(marks, ICE): speed *= 1.0 - COLD_SLOW
+	if count(marks, NATURE): speed = 1.0 - POISON_SLOW
+	elif count(marks, ICE): speed = 1.0 - COLD_SLOW
 	return speed
 
 static func count(marks: int, element: String) -> int:

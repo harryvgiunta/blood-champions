@@ -5,15 +5,30 @@ extends RefCounted
 const Catalog := preload("res://scripts/player_state.gd")
 const Armor := preload("res://scripts/armor_data.gd")
 const Sheet := preload("res://scripts/warband/armory_goods_sheet.gd")
+const Metal := preload("res://scripts/roguelite/portal_seal.gd")
 const RANGER := "res://assets/characters/ironwood_ranger.glb"
 const MAKESHIFT := "res://assets/characters/armor/ironwood_makeshift.glb"
 const NAKED := "res://assets/characters/armor/ironwood_naked.glb"
 const GOODS := "res://assets/props/armory_goods/armory_goods.glb"
+const BADGES := "res://assets/props/gates/reward_badges.glb"
+const JEWELRY := {
+	"ring_blood": {"casting":"ring_of_defense", "stone":Color("e51536")},
+	"neck_ember": {"casting":"coral_amulet", "stone":Color("ff781a")},
+}
 
 # Reuse immutable local poses and resource pointers across pickup and reward nodes.
 static var _sheets: Dictionary[String, Sheet] = {}
+static var _badges := {}
+
+# The gear and upgrade galleries share one set of authored dies, not a live scene.
+static func badge_mesh(id: String) -> Mesh:
+	if _badges.is_empty():
+		_badges = source_meshes(load(BADGES) as PackedScene)
+	return _badges["Badge_" + id]
 
 static func source_path(item: Dictionary) -> String:
+	if item.category == "jewelry":
+		return BADGES
 	if item.category != "armor":
 		return GOODS
 	match Armor.SET_IDS[int(item["set"])]:
@@ -63,13 +78,24 @@ static func build(item_id: String) -> Node3D:
 	var item: Dictionary = Catalog.ITEMS.get(item_id, {})
 	if item.is_empty() or item.slot in ["main", "off"]:
 		return null
-	var sheet := _sheet(source_path(item))
-	if sheet == null or not sheet.items.has(item_id):
-		push_error("Missing baked armory piece: " + item_id)
-		return null
 	var root := Node3D.new()
 	root.name = "Exhibit_" + item_id
 	root.set_meta(&"item_id", item_id)
+	if item.category == "jewelry":
+		# Already a centred, +Z-facing solid. Seat it directly without a tray.
+		var design: Dictionary = JEWELRY[item_id]
+		var jewel := MeshInstance3D.new()
+		jewel.name = "Jewelry_" + item_id
+		jewel.mesh = badge_mesh(design.casting)
+		jewel.material_override = Metal.finish(jewel.mesh, design.stone)
+		jewel.position.y = -jewel.mesh.get_aabb().position.y
+		root.add_child(jewel)
+		return root
+	var sheet := _sheet(source_path(item))
+	if sheet == null or not sheet.items.has(item_id):
+		push_error("Missing baked armory piece: " + item_id)
+		root.free()
+		return null
 	for part: Dictionary in sheet.items[item_id]:
 		var view := MeshInstance3D.new()
 		view.name = part.name

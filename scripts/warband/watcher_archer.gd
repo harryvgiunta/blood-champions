@@ -420,9 +420,7 @@ func snapshot() -> Dictionary:
 	return out
 
 
-func apply_snapshot(packet: Dictionary, tick: int = -1) -> void:
-	if _obsolete_sample(tick):
-		return
+func _apply_subclass_pose(packet: Dictionary, admission: bool) -> void:
 	var action: Vector4 = packet.get("x", Vector4.ZERO)
 	var packed := int(action.w)
 	var serial := packed >> 8
@@ -432,10 +430,13 @@ func apply_snapshot(packet: Dictionary, tick: int = -1) -> void:
 		# Release the previous drawing pose before RECOVER can lower the arm.
 		# First sight of an old serial, repeated packets, and interest re-entry
 		# do not play back historical shots. No projectile is emitted here.
-		if _received_pose and serial != (shots_fired & SHOT_MASK) and not stale and packet.a \
+		if not admission and serial != (shots_fired & SHOT_MASK) and packet.a \
 				and packet.s in ["STRIKE", "RECOVER"]:
 			_visual.release_bow()
 	shots_fired = serial
+
+
+func apply_snapshot(packet: Dictionary, tick: int = -1) -> void:
 	super(packet, tick)
 
 

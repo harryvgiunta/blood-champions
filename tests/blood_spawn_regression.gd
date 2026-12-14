@@ -681,10 +681,44 @@ func wall_and_practice_blast() -> void:
 		if is_instance_valid(node): node.queue_free()
 	await frames(2)
 
+func check_guest_mount() -> void:
+	var preview := SubViewport.new()
+	preview.own_world_3d = true
+	field.add_child(preview)
+	var stage := Node3D.new()
+	preview.add_child(stage)
+	for seeded in [false, true]:
+		var guest := Spawn.new()
+		guest.configure({"form":2, "seed":953}, 1.0, 1.0, 1.0)
+		guest.replica = true
+		stage.add_child(guest)
+		var snap := guest.snapshot()
+		snap.s = "CHASE"
+		if seeded: guest.apply_snapshot(snap, 10)
+		var private_handle = guest._handle
+		var hurtbox := guest.get_node("Hurtbox")
+		stage.remove_child(guest)
+		check(private_handle._skin.index == -1 and private_handle._form == null, "Private draw slot retires on detach")
+		field.add_child(guest)
+		if not seeded:
+			check(not guest.visible, "An unannounced mounted replica stays hidden")
+			guest.apply_snapshot(snap, 11)
+		guest.pulse_receipt_hit()
+		var live = guest._handle
+		check(live != null and live._form.get_viewport() == field.get_viewport() and live._skin.index >= 0
+			and live._form.live.count(live._skin) == 1 and live._skin.hit_left > 0.0,
+			"Mounted Blood Spawn draws and receives impacts in the live viewport, seeded=%s" % seeded)
+		check(guest.get_node("Hurtbox") == hurtbox and guest.collision_layer == 2,
+			"Mount preserves the original replicated hurtbox")
+		guest.free()
+	preview.free()
+
+
 func run() -> void:
 	field = Node3D.new()
 	root.add_child(field)
 	current_scene = field
+	check_guest_mount()
 	solid(Vector3(0,-0.5,0),Vector3(80,1,80))
 	var cadence_only := OS.get_cmdline_user_args().has("--cadence-only")
 	var combined := OS.get_cmdline_user_args().has("--cadence-and-crowd")

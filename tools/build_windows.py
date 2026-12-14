@@ -131,6 +131,10 @@ def build():
         notices = folder / "Notices"
         notices.mkdir()
         shutil.copyfile(ROOT / "LICENSE.md", folder / "LICENSE.md")
+        for helper in ("Allow Tailscale Host.ps1", "Allow Tailscale Host.cmd"):
+            helper_src = ROOT / helper
+            if helper_src.is_file():
+                shutil.copyfile(helper_src, folder / helper)
         for path in sorted((ROOT / "assets").rglob("*.txt")):
             if path.name in ("LICENSE.txt", "PROVENANCE.txt") or path.name.startswith("OFL-"):
                 rel = path.relative_to(ROOT / "assets")

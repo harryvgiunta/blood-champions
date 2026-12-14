@@ -55,8 +55,14 @@ func _run() -> void:
 			_require(sample.mesh.get_surface_count() == 1, id + ": case should be one draw")
 			_require(not goods_meshes.has(sample.mesh), id + ": reused a different specimen's sculpture")
 			goods_meshes[sample.mesh] = true
-			var mat := sample.get_active_material(0) as BaseMaterial3D
-			_require(mat != null and mat.albedo_texture != null and mat.normal_texture != null, id + ": lost specimen paint or relief")
+			if item.category == "jewelry":
+				var metal := sample.get_active_material(0) as ShaderMaterial
+				_require(metal != null and metal.get_shader_parameter("pigment") is Texture2D
+					and metal.get_shader_parameter("relief") is Texture2D and metal.get_shader_parameter("finish") is Texture2D,
+					id + ": lost the casting's paint, relief or metal finish")
+			else:
+				var mat := sample.get_active_material(0) as BaseMaterial3D
+				_require(mat != null and mat.albedo_texture != null and mat.normal_texture != null, id + ": lost specimen paint or relief")
 		elif id in ["armor_naked_chest", "armor_naked_legs"]:
 			var garment := views[0] as MeshInstance3D
 			_require(garment.mesh.get_surface_count() == 1 and not garment.get_active_material(0).resource_name.contains("Skin"), id + ": showing the body rather than garment")

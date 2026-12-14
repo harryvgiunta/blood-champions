@@ -6,11 +6,8 @@ extends RefCounted
 ## from the equipped ids, so a new focus only needs an entry here and a catalog
 ## row in `PlayerState.ITEMS`. Nothing in this file touches a scene.
 ##
-## There is no neck and no ring: accessories are not worn any more, so the only
-## piece that carries a passive is the off hand's own - a skull that drinks off a
-## kill. A body's growth is the run's upgrades and the skills it carries, and
-## this kit is the one exception, because the skull is a hand's piece like a
-## shield is.
+## Run wearables arrive as separate, pre-summed bonuses. They never enter the
+## catalog kit or change the focus carried in the off hand.
 ##
 ## Fractions are additive multipliers on the base value (`0.10` is +10%);
 ## `health` and `stamina` are flat additions; `heal_on_kill` and
@@ -26,6 +23,7 @@ const DEFAULT := {
 	"spell_damage": 0.0,
 	"flat_melee": 0.0,
 	"flat_ranged": 0.0,
+	"flat_spell": 0.0,
 	"move_speed": 0.0,
 	"attack_speed": 0.0,
 	"guard": 0.0,
@@ -59,8 +57,16 @@ static func has_stats(id: String) -> bool:
 
 ## Aggregate every equipped trinket. Unknown ids and empty slots contribute
 ## nothing, so a stale save or a malformed wire kit cannot invent bonuses.
-static func sum(trinkets: Dictionary) -> Dictionary:
+static func sum(trinkets: Dictionary, gear_stats: Dictionary = {}) -> Dictionary:
 	var total := DEFAULT.duplicate()
+	# Only base damage and stamina belong here. The run handles its other stats.
+	if not gear_stats.is_empty():
+		var power := float(gear_stats.get("power", 0.0))
+		total.flat_melee = power
+		total.flat_ranged = power
+		total.flat_spell = power
+		total.stamina = float(gear_stats.get("stamina", 0.0))
+		total.stamina_regen = float(gear_stats.get("stamina_regen", 0.0))
 	for slot in SLOTS:
 		var id := str(trinkets.get(slot, ""))
 		var stats := definition(id)

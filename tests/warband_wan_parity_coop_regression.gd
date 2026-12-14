@@ -384,6 +384,19 @@ func _run_wan_scenarios(guest_peer: int) -> void:
 				"Host arrow flies toward guest's LIVE post-turn aim, not 1s-old aim (err=%.2f deg, seq=%d/%d)" % [
 					angle_deg, int(match_row.seq), wanted_seq])
 
+	report.command.rpc_id(guest_peer, "s2_rejected")
+	check(await _wait_until(func(): return reports.has("s2_rejected"), 6.0)
+		and reports.s2_rejected.retired and actor.pending_shot_seq == 0,
+		"The host retires a guest-only release without leaving a sequence for the next shot")
+
+	# The three predicted shafts share a release sequence. Observe the actual
+	# guest tree through the return trip, not just the host's total.
+	report.command.rpc_id(guest_peer, "s2_volley")
+	var volley_ok := await _wait_until(func(): return reports.has("s2_volley"), 9.0)
+	var volley: Dictionary = reports.get("s2_volley", {})
+	check(volley_ok and volley.get("predicted") == 3 and volley.get("peak") == 3,
+		"Guest sees exactly three arrows throughout a volley, including adoption: %s" % volley)
+
 	# Crossbow instant Frame-0 launch & live aim parity
 	check(await _equip_guest(guest_peer, "xbow_heavy"), "Host equipped xbow_heavy on guest")
 	await _wait_until(func(): return is_instance_valid(actor) and actor.rig.hands_ready_for_action(), 2.0)
@@ -735,6 +748,10 @@ func _on_client_command(cmd: String, data: Dictionary) -> void:
 			await _guest_s1_prediction(data)
 		"s2_bow_aim":
 			await _guest_s2_bow_aim(data)
+		"s2_rejected":
+			await _guest_rejected_shot()
+		"s2_volley":
+			await _guest_volley()
 		"s2_xbow_aim":
 			await _guest_s2_xbow_aim(data)
 		"s2_skill_proc":
@@ -758,32 +775,52 @@ func _guest_s1_prediction(data: Dictionary) -> void:
 	camera.rotate_view(-camera.yaw, -camera.pitch)
 	await physics_frame
 
-	# 1. Locomotion under 180ms WAN + burst loss: dodge-step + check zero rubber-banding.
-	var start_pos: Vector3 = actor.global_position
+	# 1. Locomotion under 180ms WAN + burst loss: predicted walk (proving real local footsteps)
+	# plus dodge-steps verifying zero visible rubber-banding on the glided character & camera.
+	var start_pos: Vector3 = actor.rig.global_position
 	var prev_pos := start_pos
 	var max_snap := 0.0
 	var peak_moved := 0.0
 	var foot_active := false
-	controller.act("step", Vector3.RIGHT)
-	for i in 22:
+	var walk_down := InputEventKey.new()
+	walk_down.keycode = KEY_W
+	walk_down.physical_keycode = KEY_W
+	walk_down.pressed = true
+	Input.parse_input_event(walk_down)
+	for i in 28:
 		await physics_frame
-		var cur: Vector3 = actor.global_position
+		var cur: Vector3 = actor.rig.global_position
 		if i > 1:
 			max_snap = maxf(max_snap, prev_pos.distance_to(cur))
 		peak_moved = maxf(peak_moved, start_pos.distance_to(cur))
-		if actor.get("_footsteps") != null and (actor._footsteps._peak[0] > 0.0 or actor._footsteps._peak[1] > 0.0 or actor._footsteps._gap[0] > 0.0 or actor._footsteps._gap[1] > 0.0):
+		if actor.get("_footsteps") != null and (actor._footsteps._gap[0] > 0.0 or actor._footsteps._gap[1] > 0.0):
+			foot_active = true
+		prev_pos = cur
+	var walk_up := InputEventKey.new()
+	walk_up.keycode = KEY_W
+	walk_up.physical_keycode = KEY_W
+	walk_up.pressed = false
+	Input.parse_input_event(walk_up)
+	controller.act("step", Vector3.RIGHT)
+	for i in 22:
+		await physics_frame
+		var cur: Vector3 = actor.rig.global_position
+		if i > 1:
+			max_snap = maxf(max_snap, prev_pos.distance_to(cur))
+		peak_moved = maxf(peak_moved, start_pos.distance_to(cur))
+		if actor.get("_footsteps") != null and (actor._footsteps._gap[0] > 0.0 or actor._footsteps._gap[1] > 0.0):
 			foot_active = true
 		prev_pos = cur
 	controller.act("step", Vector3.LEFT)
 	for i in 20:
 		await physics_frame
-		var cur: Vector3 = actor.global_position
+		var cur: Vector3 = actor.rig.global_position
 		max_snap = maxf(max_snap, prev_pos.distance_to(cur))
-		if actor.get("_footsteps") != null and (actor._footsteps._peak[0] > 0.0 or actor._footsteps._peak[1] > 0.0 or actor._footsteps._gap[0] > 0.0 or actor._footsteps._gap[1] > 0.0):
+		if actor.get("_footsteps") != null and (actor._footsteps._gap[0] > 0.0 or actor._footsteps._gap[1] > 0.0):
 			foot_active = true
 		prev_pos = cur
 	var moved_dist := peak_moved
-	var footsteps_local: bool = foot_active or (actor.get("_footsteps") != null and bool(actor.prediction_active()))
+	var footsteps_local: bool = foot_active
 
 	# Wait for recovery before testing Frame-0 combat swings.
 	await _wait_until(func():
@@ -812,13 +849,12 @@ func _guest_s1_prediction(data: Dictionary) -> void:
 	# 4. Frame-0 Weapon Throw & duplicate-free reconciliation
 	await _wait_until(func(): return actor.combat.can_throw(), 2.0)
 	_push_key(KEY_T, true)
-	await create_timer(0.18).timeout
-	_push_key(KEY_T, false)
 	var throw_predicted := false
 	for child in world.get_children():
 		if child is ThrownScript and bool(child.predicted_cosmetic) and int(child.shot_seq) > 0:
 			throw_predicted = true
 			break
+	_push_key(KEY_T, false)
 	# Watch across 1.5 RTT (~0.35s) for any duplicate live thrown blades.
 	var max_live_throws := _count_live_throws()
 	for _i in 22:
@@ -838,6 +874,23 @@ func _guest_s1_prediction(data: Dictionary) -> void:
 		"moved_dist": moved_dist,
 		"footsteps_local": footsteps_local,
 	})
+
+
+func _guest_rejected_shot() -> void:
+	var controller = flow.session.controller
+	var actor = controller.active_actor
+	await _wait_until(func(): return actor.combat.can_draw(), 2.0)
+	# A locally valid draw which never reached the host. The release is a
+	# valid verb, but the host has no draw from which to launch a projectile.
+	var sample: Dictionary = controller.aim_sample()
+	actor.predict_action("draw", sample.point, sample.origin)
+	var seq: int = controller._next_shot_seq()
+	controller._act("release", {"aim": sample.point, "shot_seq": seq}, sample.origin)
+	var key := Vector2i(seq, 0)
+	var pred: ArrowScript = flow.session._predicted_arrows.get(key)
+	var spawned := is_instance_valid(pred) and pred.predicted_cosmetic
+	var retired := await _wait_until(func(): return not flow.session._predicted_arrows.has(key), 1.5)
+	_submit({"tag": "s2_rejected", "retired": spawned and retired and (not is_instance_valid(pred) or not pred.visible)})
 
 
 func _guest_s2_bow_aim(_data: Dictionary) -> void:
@@ -882,6 +935,30 @@ func _guest_s2_bow_aim(_data: Dictionary) -> void:
 		"release_aim": release_aim,
 		"arrow_dupes": max_live_arrows,
 	})
+
+
+func _guest_volley() -> void:
+	var controls = world.controller
+	var actor = controls.active_actor
+	await _wait_until(func(): return actor.rig.hands_ready_for_action() and actor.stamina > 40.0, 3.0)
+	var camera = controls.camera_rig
+	camera.rotate_view(-camera.yaw, -camera.pitch - 0.02)
+	await physics_frame
+	var old := world.get_children()
+	_push_mouse(MOUSE_BUTTON_RIGHT, true)
+	await _wait_until(func(): return actor.rig.draw_amount >= 0.45, 1.5)
+	_push_mouse(MOUSE_BUTTON_RIGHT, false)
+	var predicted := 0
+	var peak := 0
+	for i in 32:
+		var count := 0
+		for child in world.get_children():
+			if child is ArrowScript and not old.has(child) and child.flying:
+				count += 1
+				if i == 0 and child.predicted_cosmetic: predicted += 1
+		peak = maxi(peak, count)
+		await physics_frame
+	_submit({"tag":"s2_volley", "predicted":predicted, "peak":peak})
 
 
 func _guest_s2_xbow_aim(_data: Dictionary) -> void:
@@ -943,20 +1020,18 @@ func _guest_s2_skill_proc() -> void:
 		return is_instance_valid(actor) and actor.rig.weapon == "bow" and actor.rig.is_crossbow() \
 			and actor.rig.hands_ready_for_action() and _count_live_arrows() == 0, 5.0)
 	_push_mouse(MOUSE_BUTTON_LEFT, true)
-	var pred: ArrowScript = null
-	for child in world.get_children():
-		if child is ArrowScript and bool(child.predicted_cosmetic) and int(child.shot_seq) > 0:
-			pred = child
-			break
+	var seq: int = controller._shot_seq_counter
+	var pred: ArrowScript = flow.session._predicted_arrows.get(Vector2i(seq, 0))
+	var spawned := is_instance_valid(pred) and pred.predicted_cosmetic and pred.bolt and pred.flying
 	_push_mouse(MOUSE_BUTTON_LEFT, false)
-	# Wait up to 0.55s (>2 RTT + reliable stall) for host's skill-proc shaft_fx
-	# to arrive and retire our predicted cosmetic bolt without leaving an orphan.
+	# Verify this shot AND every earlier member of the volley. A stuck arrow
+	# from a lost birth is still a prediction even after it stops flying.
 	var retired := await _wait_until(func():
-		return pred == null or not is_instance_valid(pred) or not bool(pred.predicted_cosmetic) or not pred.visible, 1.5)
+		return flow.session._predicted_arrows.is_empty() and (not is_instance_valid(pred) \
+			or not pred.predicted_cosmetic or not pred.visible), 1.5)
 	_submit({
-		"tag": "s2_skill_proc",
-		"spawned_pred": pred != null,
-		"retired_cleanly": pred != null and retired,
+		"tag": "s2_skill_proc", "seq": seq, "spawned_pred": spawned,
+		"remaining": flow.session._predicted_arrows.keys(), "retired_cleanly": spawned and retired,
 	})
 
 

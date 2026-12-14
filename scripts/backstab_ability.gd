@@ -14,6 +14,7 @@ extends RefCounted
 
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
+const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 
 ## Sphere around the crosshair contact that captures the body under it.
 const TARGET_SPHERE_RADIUS := 0.85
@@ -199,6 +200,8 @@ static func strike(actor: Node3D, target: Node3D, damage: float,
 	var rig := _rig_of(actor)
 	if rig != null:
 		BloodFx.stain_weapon(rig, applied)
+	CombatReceipts.enrich_contact(target, at, at - actor.global_position,
+		"flesh_dagger", "right", true, _is_dead(target), true, source_id)
 	return applied
 
 # --- helpers ---------------------------------------------------------------

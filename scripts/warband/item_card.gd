@@ -3,16 +3,8 @@ extends PanelContainer
 ## The hover card for one catalog piece: its name, what it is, the words the
 ## catalogue authors for it, whatever numbers a table actually owns (an armor
 ## piece's guard, a trinket's modifiers, the bunch an ammunition row buys), the
-## rows a run's piece has welded on and the piece's worth.
-##
-## The catalogue is the only source of the type line and the detail text, so a
-## card can never disagree with the inventory row that opened it. Everything else is
-## read from the table that already owns it - `ArmorData`, `TrinketStats`,
-## `PlayerPack`, `Mods` - rather than copied into a second list here.
-##
-## A run's piece carries its own welded rows, and the card is the only place a
-## player can read them: the piece's `mods` are passed in as `piece`, so armour
-## that a chest welded is never on screen as bare class numbers.
+## rolled bonuses of a field piece and the piece's worth. Use the same values
+## the inventory inspector and the chest show, not a second roll.
 ##
 ## Built purely from Labels and a PanelContainer style: it renders in headless
 ## regressions and inside Godot's tooltip popup, which stretches its child unless
@@ -27,7 +19,7 @@ const ArmorData = preload("res://scripts/armor_data.gd")
 const TrinketStats = preload("res://scripts/trinket_stats.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
 const PackScript = preload("res://scripts/warband/player_pack.gd")
-const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 
 const WIDTH := 268.0
@@ -98,11 +90,11 @@ static func detail_rows(item_id: String, item: Dictionary) -> Array:
 		"armor":
 			var set_index := clampi(int(item.get("set", 0)), 0, ArmorData.SET_IDS.size() - 1)
 			var slot := str(item.get("slot", ""))
-			var guard := int(round(ArmorData.reduction_for(set_index, slot) * 100.0))
+			var guard := String.num(ArmorData.reduction_for(set_index, slot) * 100.0, 1) + "%"
 			if slot == "head":
-				rows.append({"label":"HEAD GUARD", "value":"%d%%" % guard})
+				rows.append({"label":"HEAD GUARD", "value":guard})
 			else:
-				rows.append({"label":"BODY GUARD", "value":"+%d%%" % guard})
+				rows.append({"label":"BODY GUARD", "value":"+" + guard})
 		"jewelry", "focus":
 			rows.append_array(TrinketStats.effect_rows(item_id))
 		"ammo":
@@ -146,8 +138,9 @@ func compose(item_id: String, warband = null, hint: String = "",
 	column.custom_minimum_size.x = CONTENT
 	margin.add_child(column)
 
-	_text(column, str(item.get("name", item_id)), 21, GOLD,
+	var title := _text(column, str(piece.get("name", item.get("name", item_id))), 21, GOLD,
 		HORIZONTAL_ALIGNMENT_CENTER, Ledger.FONT_DISPLAY)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_text(column, type_line(item_id, item), 10, FAINT, HORIZONTAL_ALIGNMENT_CENTER)
 	var summary := str(item.get("summary", ""))
 	if not summary.is_empty():
@@ -164,19 +157,11 @@ func compose(item_id: String, warband = null, hint: String = "",
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for row in rows:
 		_stat(column, str(row.get("label", "")), str(row.get("value", "")))
-	var welded := _welded_of(piece)
-	if not welded.is_empty():
+	if not piece.is_empty():
 		_rule(column)
-		_text(column, "WELDED", 9, FAINT)
-		for id in welded:
-			var row: Dictionary = Mods.get_mod(str(id))
-			var rarity := Mods.rarity_of(str(id))
-			_stat(column, str(row.get("name", id)).to_upper(), rarity.to_upper(),
-				Mods.RARITY_COLOUR.get(rarity, CREAM))
-			var description := Mods.description_of(str(id))
-			if not description.is_empty():
-				var line := _text(column, description, 10, FAINT)
-				line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_text(column, "LEVEL %d  ·  WHILE EQUIPPED" % piece.level, 10, FAINT)
+		for bonus in GearStats.lines(piece.stats):
+			_text(column, bonus, 12, TEAL)
 	var worth := PackScript.value_of(item_id)
 	_rule(column)
 	_stat(column, "WORTH", "%d G" % worth)
@@ -213,12 +198,6 @@ func _text(parent: Node, text: String, font_size: int, color: Color,
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(label)
 	return label
-
-
-## The welded rows a run's piece carries, whatever array type the wire sent.
-static func _welded_of(piece: Dictionary) -> Array:
-	var raw: Variant = piece.get("mods", [])
-	return raw if raw is Array else []
 
 
 func _stat(parent: Node, label_text: String, value_text: String,

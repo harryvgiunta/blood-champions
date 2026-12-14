@@ -251,13 +251,20 @@ func rotate_view(delta_yaw: float, delta_pitch: float) -> void:
 func update(delta: float) -> void:
 	_present(delta, Engine.get_physics_interpolation_fraction())
 
+func _body_feet() -> Vector3:
+	if is_instance_valid(_target) and not _target.authoritative and _target.prediction_active() \
+			and is_instance_valid(_target.rig):
+		return _target.rig.global_position
+	return _target.global_position
+
+
 ## Called by the controller before integration (also for a guest's prediction).
 ## Keep the actual transform in the simulation; the endpoint is read live so a
 ## correction or teleport after the step is visible on the very next draw.
 func begin_physics_step() -> void:
 	if active_body() == null:
 		return
-	var feet := _target.global_position
+	var feet := _body_feet()
 	if _prior_feet.distance_squared_to(feet) > CUT_DISTANCE * CUT_DISTANCE:
 		_cut_to(feet)
 	_prior_feet = feet
@@ -277,7 +284,7 @@ func _present(delta: float, fraction: float) -> void:
 	if active_body() == null:
 		_swooping = false
 		return
-	var feet := _target.global_position
+	var feet := _body_feet()
 	var previous := _prior_feet if _has_physics_sample else _draw_feet
 	# A known blink can be shorter than the catch-all distance threshold.
 	var gait_cut: int = _target.rig.locomotion_cut if is_instance_valid(_target.rig) else -1
@@ -300,7 +307,7 @@ func _update_framing(delta: float) -> void:
 			and not (_target.roll.active or _target.dodge.active or _target.slide.active or _target.ability.locks_actions()):
 		# Actual ground covered, not requested velocity: holding sprint into a
 		# wall, climbing back from a teleport, or running on the spot adds no FOV.
-		travel = _target.global_position - _prior_feet
+		travel = _body_feet() - _prior_feet
 		travel.y = 0.0
 	var speed := travel.length() / maxf(_target.get_physics_process_delta_time(), 0.0001)
 	var amount := smoothstep(2.0, Actor.WALK_SPEED, speed)

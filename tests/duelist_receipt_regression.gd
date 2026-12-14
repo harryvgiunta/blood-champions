@@ -111,10 +111,20 @@ func run() -> void:
 	var received := get_nodes_in_group(Ink.ACTIVE)
 	hit.at = at + Vector3.UP * 4
 	mirror.apply_sign(hit)
-	check(mirror._last_sign == 4 and actor.health == health_before and not actor.ability.active,
+	check(mirror._signs.highest == 4 and actor.health == health_before and not actor.ability.active,
 		"Replaying an impact booked gameplay or advanced the receipt clock")
 	check(get_nodes_in_group(Ink.ACTIVE) == received, "Replaying an impact drew a second contact")
 	if optical: _expect_composition("double_slash", "impact", 1, "contact", at, normal)
+	# A local beat skips the remote playout queue. The earlier remote impact
+	# must still draw once, even though its serial is no longer the highest.
+	hit.seq = 6
+	mirror.apply_sign(hit)
+	var delayed := {"seq":5, "clone":"Remote", "tick":14, "id":"bandage", "cue":"complete"}
+	mirror.apply_sign(delayed)
+	delayed.tick = 70
+	mirror.apply_sign(delayed)
+	check(replica.get_meta(&"ink_receipt_ticks", {}).get("bandage") == 14,
+		"Delayed remote completion reaches the receiving rig exactly once after a newer beat")
 	print("DUELIST_RECEIPT_REGRESSION failures=", failures)
 	quit(1 if failures else 0)
 

@@ -160,6 +160,9 @@ func run() -> void:
 	check(miss.flying and not target.is_physics_processing(), "daylight beside the spindle is really empty")
 	miss.free()
 	check(actor.combat.begin_melee("right", "diagonal_right"), "a ready sword starts its authored cut")
+	# The swing itself legitimately pays its attack stamina; hitting the dummy
+	# must never refund or reward stamina, health, weapon blood, gold, or loot.
+	purse_before[5] = actor.stamina
 	var sword_damage: float = actor.rig.swing_damage("right")
 	actor.rig.advance_animation(1.0)
 	actor.combat.advance(1.0)

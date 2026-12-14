@@ -258,27 +258,28 @@ func _categories_and_details() -> void:
 	await _capture("inventory")
 	if not _action(sheet.mod_rows.lucky_pair, "drop"): return
 	check(not sheet.mod_rows.has("lucky_pair") and player.engine.stacks_of("lucky_pair") == 0, "dropping an acquired extra attack removes its effect")
-	# A picked-up high-tier piece, with the same three authored modifier descriptions
-	# a chest can weld. None of those modifiers may apply merely by inspecting it.
+	# Worn bonuses affect real resource bars but not upgrade inventory or current life.
 	var uid := "readable-mail"
-	var mods := ["steady_draw", "lucky_pair", "crit_sharpshooter"]
 	var piece := {"uid":uid,"slot":"chest","item_id":"armor_mail_chest","set":int(State.ITEMS.armor_mail_chest.set),
-		"level":7,"name":str(State.ITEMS.armor_mail_chest.name),"mods":mods}
+		"level":7,"name":"Oakheart Mail Hauberk","stats":{"damage_taken_flat":-2,"max_hp_flat":12,"stamina":10,"move_mult":0.05}}
 	if not check(player.pack_armor(piece), "stock a carried armor piece for inspection"): return
 	sheet.refresh()
-	var before: int = player.engine.stacks_of("steady_draw")
-	var welded_before := {}
-	for id: String in mods: welded_before[id] = player.engine.stacks_of(id)
+	var before: float = player.body.max_health
+	var stamina: float = player.body.max_stamina
+	var speed: float = player.move_scale()
+	var ranks: Dictionary = player.engine.stacks.duplicate()
 	var tile: Button = sheet.run_pack_rows[uid]
 	tile.grab_focus()
-	check(player.armor_piece("chest").is_empty() and player.engine.stacks_of("steady_draw") == before, "inspection does not activate armor or its welds")
-	await _read_at_sizes(tile, mods)
+	check(player.armor_piece("chest").is_empty() and player.body.max_health == before, "inspection cannot activate gear")
+	await _read_at_sizes(tile)
+	var life: float = player.body.health
 	if not _action(tile, "equip"): return
-	check(str(player.armor_piece("chest").uid) == uid and player.engine.stacks_of("steady_draw") == before + 1,
-		"the explicit armor action activates exactly its own welded stack")
+	check(str(player.armor_piece("chest").uid) == uid and player.body.max_health == before + 12 and player.body.health == life
+		and player.body.max_stamina == stamina + 10 and is_equal_approx(player.move_scale(), speed + 0.05)
+		and player.engine.stacks == ranks, "equip changes both pools and speed without free healing or a new card")
 	if not _action(sheet.slot_rows.chest.button, "unequip"): return
-	check(sheet.run_pack_rows.has(uid) and player.engine.stacks_of("steady_draw") == before,
-		"unequipping returns that same piece and removes just its equipped bonus")
+	check(sheet.run_pack_rows.has(uid) and player.body.max_health == before and player.body.max_stamina == stamina
+		and is_equal_approx(player.move_scale(), speed), "stowing the piece removes only its equipped bonuses")
 	if not _action(sheet.run_pack_rows[uid], "equip"): return
 	var armor_drops := _ground_count()
 	await _right_click(sheet.slot_rows.chest.button, sheet.mod_rows.speed_demon)
@@ -286,14 +287,12 @@ func _categories_and_details() -> void:
 	if not check(dropped != null and player.armor_piece("chest").is_empty() and not sheet.run_pack_rows.has(uid)
 		and sheet.mod_rows.has("speed_demon") and _ground_count() == armor_drops + 1 and _ground_count("armor_mail_chest") == 1,
 		"right-clicking worn run armor makes exactly one physical pickup and clears its slot"): return
-	check(dropped.run_payload.get("piece", {}) == piece, "the ground pickup retains the exact run armor identity and welded modifiers")
-	for id: String in mods:
-		check(player.engine.stacks_of(id) == welded_before[id], "dropping run armor removes its welded effect: " + id)
+	check(dropped.run_payload.get("piece", {}) == piece and player.body.max_health == before,
+		"the ground pickup retains the complete roll without retaining its bonuses")
 	await _capture("right-click-run-armor-drop")
 	check(game.loot.quick_loot(dropped, 1).ok and not game.loot.quick_loot(dropped, 1).ok and not sheet.run_pack_rows.has(uid)
 		and player.armor_piece("chest") == piece, "run armor re-pickup equips the exact instance once")
-	for id: String in mods:
-		check(player.engine.stacks_of(id) == int(welded_before[id]) + 1, "re-picking run armor restores its weld: " + id)
+	check(player.body.max_health == before + 12 and player.engine.stacks == ranks, "picking up restores only the worn stats")
 	if not _action(sheet.slot_rows.chest.button, "unequip"): return
 	var packed_drops := _ground_count()
 	await _right_click(sheet.run_pack_rows[uid], sheet.mod_rows.speed_demon)
@@ -306,22 +305,21 @@ func _categories_and_details() -> void:
 	if not _pickup("armor_mail_chest"): return
 	var rolled = _ground("armor_mail_chest")
 	if not check(rolled != null and rolled.floor_bound and rolled.run_payload.get("piece") == piece
-		and player.armor_piece("chest").is_empty() and player.engine.stacks_of("steady_draw") == before,
-		"plain armor displaces the rolled copy with all welds intact"): return
+		and player.armor_piece("chest").is_empty() and player.body.max_health == before,
+		"plain armor displaces the rolled copy with all stats intact"): return
 	check(game.loot.quick_loot(rolled, 1).ok and player.armor_piece("chest") == piece
 		and _ground_count("armor_mail_chest") == 1 and _ground("armor_mail_chest").run_payload.is_empty(),
 		"reclaiming rolled armor drops the plain copy rather than hiding it underneath")
-	for id: String in mods:
-		check(player.engine.stacks_of(id) == int(welded_before[id]) + 1, "the swap restores exactly one weld: " + id)
+	check(player.body.max_health == before + 12, "the swap restores exactly one life bonus")
 	await _capture("right-click-slot-refilled")
 	var replacement := piece.duplicate(true)
 	replacement.uid = "second-mail"
-	replacement.mods = []
+	replacement.stats = {"damage_taken_flat":-1,"max_hp_flat":8}
 	var other = game.spawn_pickup(replacement.item_id, player.body.global_position, false, replacement.name,
 		"run_armor", {"kind":"run_armor", "piece":replacement})
 	check(game.loot.quick_loot(other, 1).ok and player.armor_piece("chest") == replacement
-		and player.engine.stacks_of("steady_draw") == before and not player.packed_armor.has(uid),
-		"a second roll of the same item replaces the first roll and removes its welds")
+		and player.body.max_health == before + 8 and player.body.max_stamina == stamina and not player.packed_armor.has(uid),
+		"a second roll replaces all bonuses even when the visible armor stays the same")
 	var dropped_rolls := 0
 	for pickup in game.pickups:
 		if pickup.run_payload.get("piece") == piece and pickup.floor_bound: dropped_rolls += 1
@@ -335,7 +333,7 @@ func _categories_and_details() -> void:
 		"town shows only the original starting weapon, not carried or worn expedition loot")
 	sheet.close()
 
-func _read_at_sizes(tile: Button, mods: Array) -> void:
+func _read_at_sizes(tile: Button) -> void:
 	var base_scale := root.content_scale_size
 	var base_size := root.size
 	for window in [Vector2i(1440, 900), Vector2i(800, 500), Vector2i(640, 360)]:
@@ -349,12 +347,13 @@ func _read_at_sizes(tile: Button, mods: Array) -> void:
 		var detail: Rect2 = sheet._detail.get_global_rect()
 		check(screen.encloses(detail) and screen.encloses(board) and board.end.x < detail.position.x, "inspector remains on the right at %s" % window)
 		var words := _words(sheet._detail)
-		for id: String in mods: check(words.contains(Mods.description_of(id)), "full welded effect readable at %s: %s" % [window, id])
+		for bonus in ["-2 incoming damage per hit", "+12 max life", "+10 max stamina", "+5% move speed"]:
+			check(words.contains(bonus), "rolled stat is readable at %s: %s" % [window, bonus])
 		var scroll: ScrollContainer = sheet._detail._scroll
 		var title: Label = sheet._detail._title
 		scroll.scroll_vertical = 0
 		check(scroll.get_global_rect().grow(1).encloses(title.get_global_rect()), "the complete title is inside the inspector at %s" % window)
-		if window.y >= 500: check(not scroll.get_v_scroll_bar().visible, "all three welded effects fit without scrolling at %s" % window)
+		if window.y >= 500: check(not scroll.get_v_scroll_bar().visible, "all four bonus lines fit without scrolling at %s" % window)
 		if scroll.get_v_scroll_bar().visible:
 			scroll.grab_focus()
 			var last: Label = sheet._detail._restriction

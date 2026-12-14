@@ -33,7 +33,8 @@ static func restore_hands(rig, packed: int) -> void:
 	var pick := Abilities.by_index((packed >> 16) - 1)
 	if not pick.is_empty():
 		choices[Abilities.starter_family_for_item(State.ITEMS.get(main_id, {}))] = pick.id
-	apply(rig, {"main": main_id, "off": _ids[off - 1] if off else "", "starter_choices": choices})
+	# A pose snapshot replaces only the hands, not the run's wearable bonuses.
+	apply(rig, {"main": main_id, "off": _ids[off - 1] if off else "", "starter_choices": choices}, true)
 
 static func hand(value: Variant, slot: String) -> String:
 	if typeof(value) != TYPE_STRING:
@@ -46,7 +47,7 @@ static func hand(value: Variant, slot: String) -> String:
 
 ## Validate the complete hand pair before touching the rig. Invalid wire data must
 ## not undress a valid character or switch a mesh independently of the main item.
-static func apply(rig, loadout: Dictionary) -> void:
+static func apply(rig, loadout: Dictionary, hands_only := false) -> void:
 	if rig == null or not loadout.has("main"):
 		return
 	var main_raw: Variant = loadout.main
@@ -64,6 +65,8 @@ static func apply(rig, loadout: Dictionary) -> void:
 	if armor is int and armor >= 0 and armor <= ArmorData.PIECE_MASK:
 		pieces = ArmorData.unpack(armor)
 	var kit := State.build_loadout(main, off, pieces)
+	if hands_only:
+		kit["gear_stats"] = rig.gear_stats # Never accept stat values from a wire kit.
 	var choices: Variant = loadout.get("starter_choices")
 	if choices is Dictionary:
 		kit["starter_choices"] = choices

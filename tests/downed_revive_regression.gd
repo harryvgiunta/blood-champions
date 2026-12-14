@@ -275,15 +275,27 @@ func run() -> void:
 	check(not ally_channel.begin(121, ally_patient), "a wall prevents reopening the channel")
 	wall.queue_free()
 	await _frames(2)
-	check(ally_channel.begin(121,ally_patient), "clear hands can start again")
+	var results: Array = []
+	ally_channel.resolved.connect(func(peer: int, id: int, target_peer: int, reason: String):
+		results.append([peer, id, target_peer, reason]))
+	check(ally_channel.begin(121, ally_patient, 81), "clear hands can start again")
 	ally_channel.tick(2.0)
 	hit_from_plus_x(ally,5.0)
 	ally_channel.tick(0.1)
-	check(not ally_channel.channeling(121), "a hit on the standing medic loses the hold")
-	check(ally_channel.begin(121,ally_patient), "a fresh hold gets a fresh clock after a hit")
-	for tick in 60:
-		ally_channel.tick(0.1)
-	check(not ally_patient.downed,"an uninterrupted hold stands the patient up")
+	check(not ally_channel.channeling(121) and results == [[121, 81, 120, Revive.REASON_HURT]],
+		"a hit stops the exact hold, even with the same patient still nearby")
+	check(ally_channel.begin(121, ally_patient, 82), "a fresh hold gets a fresh clock after a hit")
+	ally_channel.tick(2.0)
+	check(not ally_channel.release(121, 81, 120) and not ally_channel.release(121, 82, 111)
+		and ally_channel.channeling(121), "a different press or patient cannot release this hold")
+	check(ally_channel.release(121, 82, 120) and results.back() == [121, 82, 120, Revive.REASON_RELEASED],
+		"the matching release ends the hold")
+	check(ally_channel.begin(121, ally_patient, 83), "the same patient can be rescued on the next press")
+	ally_channel.tick(4.9)
+	check(ally_patient.downed, "the new press inherits no progress")
+	ally_channel.tick(0.1)
+	check(not ally_patient.downed and results.back() == [121, 83, 120, ""],
+		"an uninterrupted hold stands the patient up and reports only that hold as complete")
 	check(is_equal_approx(ally_patient.health,
 		WarbandContracts.REVIVE_HEALTH_FRACTION * ally_patient.max_health),
 		"a rescued body comes back on a twentieth of its pool (%.1f)" % ally_patient.health)

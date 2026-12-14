@@ -39,6 +39,10 @@ func record(tick: int, bodies: Array, history_ticks: int = MAX_HISTORY_TICKS) ->
 	var axes := PackedFloat32Array()
 	var offsets := PackedVector3Array()
 	var flat := PackedByteArray()
+	var layers := PackedInt32Array()
+	var heads := PackedVector3Array()
+	var block_flags := PackedByteArray()
+	var block_normals := PackedVector3Array()
 	var rids: Array[RID] = []
 	for body in bodies:
 		if not is_instance_valid(body) or not body is CollisionObject3D:
@@ -60,8 +64,33 @@ func record(tick: int, bodies: Array, history_ticks: int = MAX_HISTORY_TICKS) ->
 		axes.append(capsule.axis)
 		offsets.append(capsule.offset)
 		flat.append(int(capsule.flat))
+		layers.append(int((body as CollisionObject3D).collision_layer))
+		var head_at := Vector3.INF
+		if body.has_method("get_head_position"):
+			var hp: Variant = body.call("get_head_position")
+			if hp is Vector3:
+				head_at = hp
+		elif body.get("rig") != null and is_instance_valid(body.get("rig")) and body.get("rig").has_method("get_head_position"):
+			var rhp: Variant = body.get("rig").call("get_head_position")
+			if rhp is Vector3:
+				head_at = rhp
+		heads.append(head_at)
+		var is_blk := false
+		var blk_dir := Vector3.ZERO
+		var c = body.get("combat")
+		if is_instance_valid(c) and bool(c.get("blocking")):
+			is_blk = true
+			var bf: Variant = c.get("block_facing")
+			if bf is Vector3:
+				blk_dir = bf
+		elif body.has_method("guard_up") and bool(body.call("guard_up")):
+			is_blk = true
+			blk_dir = -body.global_basis.z
+		block_flags.append(1 if is_blk else 0)
+		block_normals.append(blk_dir)
 	frames.append({"tick": tick, "nodes": nodes, "rids": rids, "pos": positions,
-		"radius": radii, "axis": axes, "offset": offsets, "flat": flat})
+		"radius": radii, "axis": axes, "offset": offsets, "flat": flat,
+		"layers": layers, "heads": heads, "blocking": block_flags, "block_normals": block_normals})
 	var oldest := tick - maxi(history_ticks, 1)
 	while frames.size() > 1 and int(frames[0].tick) < oldest:
 		frames.pop_front()
@@ -176,6 +205,73 @@ func segment_hits_row(frame: Dictionary, row: int, from: Vector3, to: Vector3, t
 	return hit
 
 
+## Returns the parametric fraction `t in [0, 1]` of the closest point along
+## `from -> to` if it hits row `row`, or `-1.0` on a miss. Used to sort
+## multiple historical projectile hits nearest-first instead of array order.
+func segment_hit_t(frame: Dictionary, row: int, from: Vector3, to: Vector3, thickness: float) -> float:
+	if not segment_hits_row(frame, row, from, to, thickness):
+		return -1.0
+	var seg := to - from
+	var len_sq := seg.length_squared()
+	if len_sq <= 1.0e-12:
+		return 0.0
+	var centre: Vector3 = frame.pos[row] + frame.offset[row]
+	var half := float(frame.axis[row])
+	var pt := centre
+	if half > 0.0001:
+		var axis_vec := Vector3.UP * half
+		pt = Geometry3D.get_closest_points_between_segments(from, to, centre - axis_vec, centre + axis_vec)[0]
+	else:
+		pt = Geometry3D.get_closest_point_to_segment(centre, from, to)
+	return clampf((pt - from).dot(seg) / len_sq, 0.0, 1.0)
+
+
+## Swept precision-blade test across `prev -> curr` motion so fast swings under
+## latency cannot tunnel past a historical hurtbox between ticks.
+func swept_segment_hits_row(frame: Dictionary, row: int, base_from: Vector3, tip_from: Vector3,
+		base_to: Vector3, tip_to: Vector3, thickness: float) -> bool:
+	if segment_hits_row(frame, row, base_to, tip_to, thickness):
+		return true
+	if base_from.distance_squared_to(base_to) < 0.0004 and tip_from.distance_squared_to(tip_to) < 0.0004:
+		return false
+	if segment_hits_row(frame, row, (base_from + base_to) * 0.5, (tip_from + tip_to) * 0.5, thickness):
+		return true
+	return segment_hits_row(frame, row, base_from, tip_from, thickness)
+
+
+## Checks whether `hit_point` struck the subject's recorded head position at
+## `frame`, falling back to a shifted live check when no head bone was recorded.
+func historical_head_point(frame: Dictionary, row: int) -> Vector3:
+	if frame.has("heads"):
+		var heads: PackedVector3Array = frame.heads
+		if row >= 0 and row < heads.size():
+			return heads[row]
+	return Vector3.INF
+
+
+## Recorded collision layer at `frame` (falls back to live layer if absent).
+func row_layer(frame: Dictionary, row: int, candidate: CollisionObject3D) -> int:
+	if frame.has("layers"):
+		var layers: PackedInt32Array = frame.layers
+		if row >= 0 and row < layers.size():
+			return int(layers[row])
+	return int(candidate.collision_layer)
+
+
+## Whether `candidate` had its guard up in `frame` facing `incoming_dir`.
+func was_blocking(frame: Dictionary, row: int, incoming_dir: Vector3) -> bool:
+	if not frame.has("blocking"):
+		return false
+	var flags: PackedByteArray = frame.blocking
+	if row < 0 or row >= flags.size() or flags[row] == 0:
+		return false
+	var normals: PackedVector3Array = frame.block_normals
+	var n: Vector3 = normals[row]
+	if n.length_squared() < 0.01:
+		return true
+	return n.normalized().dot(-incoming_dir.normalized()) > 0.25
+
+
 func _touches_segment(frame: Dictionary, row: int, from: Vector3, to: Vector3, thickness: float) -> bool:
 	var centre: Vector3 = frame.pos[row] + frame.offset[row]
 	var half := float(frame.axis[row])
@@ -282,6 +378,20 @@ func refuses(instance_id: int, tick: int, from: Vector3, to: Vector3, thickness:
 	if row < 0:
 		return false
 	if not _touches_segment(frame, row, from, to, thickness + REJECT_MARGIN):
+		rejects += 1
+		return true
+	return false
+
+
+## True when the shooter's own view of `instance_id` cannot explain a radial hit.
+func sphere_refuses(instance_id: int, tick: int, centre: Vector3, radius: float) -> bool:
+	var frame := frame_for(tick)
+	if frame.is_empty():
+		return false
+	var row := _index_of(frame, instance_id)
+	if row < 0:
+		return false
+	if not sphere_hits_row(frame, row, centre, radius + REJECT_MARGIN):
 		rejects += 1
 		return true
 	return false

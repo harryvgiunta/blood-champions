@@ -29,6 +29,7 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const State = preload("res://scripts/player_state.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const ItemCard = preload("res://scripts/warband/item_card.gd")
 const RunPlayerScript = preload("res://scripts/roguelite/run_player.gd")
 const AbilityIndex = preload("res://scripts/roguelite/ability_index.gd")
@@ -269,12 +270,12 @@ func _check_engine() -> void:
 		"even the last Glass Cannon still has a cost without deleting the pool")
 	var draft_rng := RandomNumberGenerator.new()
 	draft_rng.seed = 31
-	var offers: Array = Mods.roll_shelf(draft_rng, Mods.SOURCE_WELD, 1, 3)
+	var offers: Array = Mods.roll_shelf(draft_rng, Mods.SOURCE_CACHE, 1, 3)
 	check(offers.size() == 3, "a shelf rolls three")
 	var unique := {}
 	for id in offers:
 		unique[id] = true
-		check(Mods.rarity_of(str(id)) != Mods.RARITY_GREED, "a weld shelf holds no greed")
+		check(Mods.rarity_of(str(id)) != Mods.RARITY_GREED, "an opening cache holds no greed")
 	check(unique.size() == 3, "a shelf never repeats a row")
 	# The keys phase 3 added, read back from the engine rather than from the data.
 	var hand = ProcEngineScript.new(21, 1)
@@ -319,7 +320,7 @@ func _check_pool() -> void:
 			spent.append(str(row.id))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7049
-	check(Mods.pick_legal(rng, spent).is_empty(),
+	check(Mods.roll_shelf(rng, Mods.SOURCE_STALL, 6, 3, 0, spent).is_empty(),
 		"an exhausted ordinary pool pays nothing; it never forces a risky deal")
 	for tier in [Mods.RARITY_UNCOMMON, Mods.RARITY_RARE]:
 		var lucky := Mods.promise(Mods.CHEST_LUCK, tier)
@@ -395,7 +396,7 @@ func _check_ability_index() -> void:
 	var grouped_count := 0
 	for verb in Mods.VERB_ORDER:
 		grouped_count += (grouped.get(verb, []) as Array).size()
-	check(grouped_count == 19, "the verb groups hold every kit row (%d)" % grouped_count)
+	check(grouped_count == Mods.VERB_TAGS.size(), "the verb groups hold every kit row (%d)" % grouped_count)
 	check(Mods.family_label_of("fleet_roll") == "ABILITY  ·  ROLL",
 		"the card label names the verb (%s)" % Mods.family_label_of("fleet_roll"))
 
@@ -405,25 +406,11 @@ func _check_ability_index() -> void:
 func _check_ladder() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4242
-	# A weld on island one is commons, and a luck-stacked one on island nine is
-	# still commons and epics: luck moves weight, never the shelf.
-	var off_shelf := 0
-	for _round in 120:
-		for id in Mods.roll_shelf(rng, Mods.SOURCE_WELD, 1, 3, 0):
-			if Mods.rarity_of(str(id)) != Mods.RARITY_COMMON:
-				off_shelf += 1
-		for id in Mods.roll_shelf(rng, Mods.SOURCE_WELD, 9, 3, 6):
-			var tier := Mods.rarity_of(str(id))
-			if tier == Mods.RARITY_LEGENDARY or tier == Mods.RARITY_GREED:
-				off_shelf += 1
-			if not Mods.ready_of(str(id)):
-				off_shelf += 1
-	check(off_shelf == 0, "a weld never carries a legendary, a greed row or a pending row")
 	# The rule luck cannot bend, stated once for every unpromised source: the rows
 	# it deals are always inside the tiers it lists for that island.
 	var off_source := 0
 	var drawn := 0
-	for source in [Mods.SOURCE_WELD, Mods.SOURCE_STALL, Mods.SOURCE_HOARD,
+	for source in [Mods.SOURCE_STALL, Mods.SOURCE_HOARD,
 			Mods.SOURCE_CACHE]:
 		for island in [1, 3, 6]:
 			var sells := Mods.source_tiers(source, island)
@@ -561,7 +548,7 @@ func _check_ladder() -> void:
 	check(Mods.payout_count(Mods.RARITY_COMMON) == 1
 		and Mods.payout_count(Mods.RARITY_LEGENDARY) == 3,
 		"a Key chest pays one per tier, three on a legendary")
-	# The set floor a legendary Gear chest welds on is a set this island never
+	# The set floor a legendary Gear chest guarantees is a set this island never
 	# rolls: floor_add is the whole of that promise.
 	var floor_rng := RandomNumberGenerator.new()
 	floor_rng.seed = 99
@@ -579,7 +566,7 @@ func _check_ladder() -> void:
 			"the stall preserves a meaningful tier premium at stop %d" % stop)
 
 
-## Speed rewards cover movement and spell casting. Every shelf key has a live
+## Speed rewards cover movement, casting and Throw. Every shelf key has a live
 ## engine value, and every offered row improves one of those speeds.
 func _check_speed_shelf() -> void:
 	check(Mods.CARD_SURFACES.has(Mods.CHEST_SPEED),
@@ -627,120 +614,61 @@ func _check_speed_shelf() -> void:
 	kit.free()
 
 
-## The chest's armour: one piece at a random slot, a set the level's ladder can
-## pay, and one to three welded modifiers - never none, and more of them the
-## better the piece. All pure rolls, so the shape is checked without a world
-## standing.
+## Stat budgets are independent of the upgrade pool and the weapon in hand.
 func _check_armor_loot() -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 37191
-	var hand_slots := {}
-	for _draw in 96:
-		var id := ArmorLoot.roll_hand_gear(rng)
-		var row: Dictionary = State.ITEMS[id]
-		hand_slots[str(row.get("kind"))] = true
-	check(hand_slots.has("shield") and hand_slots.has("focus") and hand_slots.has("sword"),
-		"expedition Gear chests can pay shields, focuses, and weapons, not just welded armor")
 	rng.seed = 90210
-	var samples := 400
-	var early_rank := 0.0
-	var late_rank := 0.0
-	var early_mods := 0
-	var late_mods := 0
-	var most := 0
-	var fewest := 99
-	var naked := ArmorData.SET_IDS.find("naked")
-	for _index in samples:
-		for pair in [[5, 1], [95, 10]]:
-			var level := int(pair[0])
-			var piece: Dictionary = ArmorLoot.roll(rng, level, int(pair[1]))
-			var slot := str(piece.get("slot", ""))
-			check(ArmorData.SLOTS.has(slot), "a piece rolls a real slot (%s)" % slot)
-			var set_index := int(piece.get("set", -1))
-			check(set_index >= 0 and set_index < ArmorData.SET_IDS.size(),
-				"a piece rolls a real set (%d)" % set_index)
-			check(not (str(ArmorData.SET_IDS[set_index]) in ["naked", "cloth"]),
-				"a chest never rolls a set that guards nothing (%s)"
-				% str(ArmorData.SET_IDS[set_index]))
-			check(int(piece.get("level", 0)) == level, "the piece carries its level")
-			var mods := _piece_mods(piece)
-			most = maxi(most, mods.size())
-			fewest = mini(fewest, mods.size())
-			for id in mods:
-				check(Mods.has(str(id)) and Mods.ready_of(str(id)),
-					"a welded modifier is a ready row (%s)" % str(id))
-			if level == 5:
-				early_rank += ArmorData.reduction_for(set_index, slot)
-				early_mods += mods.size()
-			else:
-				late_rank += ArmorData.reduction_for(set_index, slot)
-				late_mods += mods.size()
-	check(most <= 3, "a piece welds at most three modifiers (%d)" % most)
-	check(late_rank > early_rank,
-		"level 95 pays better sets than level 5 (%.2f vs %.2f)" % [late_rank, early_rank])
-	check(late_mods > early_mods,
-		"and more welded modifiers (%d vs %d over %d pieces)" % [
-			late_mods, early_mods, samples])
-	check(fewest >= 1,
-		"every piece a chest pays is welded at least once (fewest %d)" % fewest)
-	# Quality is what buys the extra rows: the count rises with the piece's rank
-	# and never passes three, whatever the chest that paid it.
-	var count_rng := RandomNumberGenerator.new()
-	count_rng.seed = 7
-	var poorest := 0
-	var richest := 0
-	var ceiling := 0
-	var floor_count := 99
-	for _index in 400:
-		poorest += ArmorLoot.modifier_count(count_rng, 2)
-		ceiling = maxi(ceiling, ArmorLoot.modifier_count(count_rng, 7))
-		richest += ArmorLoot.modifier_count(count_rng, 7)
-		floor_count = mini(floor_count, ArmorLoot.modifier_count(count_rng, 5))
-	check(ceiling == 3, "the best gear can weld three (%d)" % ceiling)
-	check(richest > poorest, "and its pieces carry more rows (%d vs %d over 400)" % [
-		richest, poorest])
-	check(floor_count >= 1, "a plate piece always carries at least one")
-	check(ArmorLoot.weld_rank(5, 2) > ArmorLoot.weld_rank(5, 0),
-		"a legendary chest welds more onto the same set than a common one")
-	# The weld band is commons and epics, and a long run maxes both. The piece
-	# still welds one row its hands can carry, and never a row the body already
-	# has at its ceiling: a shelfless fallback used to answer a bow row to a
-	# sword body, `wear_armor` refused it, and the piece landed bare.
-	var spent: Array = []
-	for tier in [Mods.RARITY_COMMON, Mods.RARITY_EPIC]:
-		for id in Mods.shelf("", tier, [], []):
-			spent.append(str(id))
-	var sword_hands := ["sword", "melee", "any"]
-	var unwelded := 0
-	for _index in 200:
-		var piece: Dictionary = ArmorLoot.roll(rng, 40, 6, {}, 0, spent, sword_hands)
-		var mods := _piece_mods(piece)
-		unwelded += 1 if mods.is_empty() else 0
-		for id in mods:
-			check(not spent.has(str(id))
-				and Mods.row_fits_carrier(str(id), sword_hands),
-				"a spent weld band still pays a row this body can take (%s)"
-				% str(id))
-	check(unwelded == 0,
-		"and no spent-band piece is ever unwelded (%d of 200)" % unwelded)
-	# A floor by quality: a plate body is handed plate on every island, and no
-	# chest ever hands out bare skin.
-	var floored := true
-	for _index in 120:
-		floored = floored and ArmorLoot.roll_set(rng, 6, 2) == 2
-	check(floored, "a plate body is handed plate, never a downgrade")
-	var bare := 0
-	for _index in 300:
-		var piece: Dictionary = ArmorLoot.roll(rng, 60, 6)
-		if int(piece.get("set", -1)) == naked:
-			bare += 1
-	check(bare == 0, "and no chest hands out bare skin")
-
-
-## A piece's welded modifier ids, whatever array type arrived from the wire.
-func _piece_mods(piece: Dictionary) -> Array:
-	var raw: Variant = piece.get("mods", [])
-	return raw if raw is Array else []
+	var early_guard := 0.0
+	var late_guard := 0.0
+	var early_life := 0.0
+	var late_life := 0.0
+	for _sample in 100:
+		var early := ArmorLoot.roll(rng, 1, 1, {}, 0, 0, "head")
+		var late := ArmorLoot.roll(rng, 40, 6, {}, 0, 0, "head")
+		early_guard += ArmorData.reduction_for(early.set, "head")
+		late_guard += ArmorData.reduction_for(late.set, "head")
+		early_life += float(early.stats.max_hp_flat)
+		late_life += float(late.stats.max_hp_flat)
+		check(ArmorLoot.roll_set(rng, 1, 2) == 2, "an early island still respects a plate floor")
+	check(late_guard > early_guard and late_life > early_life, "later gear improves both guard and rolled life")
+	for slot: String in GearStats.BASE:
+		var seen := {}
+		for _sample in 100:
+			var piece := ArmorLoot.roll(rng, 5, 1, {}, 0, 2, slot)
+			check(piece.stats.size() == 4 and not piece.has("mods"), "legendary equipment has four distinct numeric stats")
+			if slot in ArmorData.SLOTS:
+				check(ArmorLoot.quality_rank(piece.set) >= 4, "legendary armour starts at mail even on an empty slot")
+			if slot in ["hands", "ring"]: check(piece.stats.power > 0, "the hand and ring both raise base damage")
+			if slot == "legs": check(piece.stats.stamina > 0, "legs always raise stamina")
+			if slot == "feet": check(piece.stats.move_mult > 0, "boots always improve movement")
+			for key in piece.stats: seen[key] = true
+		check(seen.has("damage_taken_mult"), "all-hit mitigation can roll on " + slot)
+		if slot in ["hands", "legs", "ring", "neck"]:
+			check(seen.has("damage_fresh") or seen.has("damage_wounded"), "multiple attack styles are available on " + slot)
+	var engine := ProcEngineScript.new(81, 1)
+	engine.set_worn({"chest":{"stats":{"damage_taken_flat":-3}}, "feet":{"stats":{"damage_taken_mult":-0.05}}})
+	check(is_equal_approx(engine.on_player_damaged(20.0, 1).damage, 16.0)
+		and is_equal_approx(engine.on_player_damaged(2.0, 1).damage, 0.5), "flat and global mitigation combine without erasing small hits")
+	engine.set_worn({})
+	check(is_equal_approx(engine.on_player_damaged(20.0, 1).damage, 20.0), "removing the last piece clears mitigation")
+	# A hit reads the wearer's current condition, not the state at equip time.
+	var runner := RunPlayerScript.new()
+	var actor := SparringBody.new()
+	runner.engine = engine
+	runner.body = actor
+	engine.set_worn({"hands":{"stats":{"damage_fresh":0.10}}, "legs":{"stats":{"damage_moving":0.12}},
+		"ring":{"stats":{"damage_wounded":0.18}}})
+	actor.health = actor.max_health * 0.5
+	actor.stamina = actor.max_stamina * 0.75
+	check(is_equal_approx(runner.damage_multiplier(), 1.10), "at the exact thresholds only First Light applies")
+	actor.velocity = Vector3.RIGHT * 4.0
+	actor.health -= 1.0
+	actor.stamina -= 1.0
+	check(is_equal_approx(runner.damage_multiplier(), 1.30), "Stampede and Last Stand stack after the stamina bonus lapses")
+	engine.set_worn({})
+	check(is_equal_approx(runner.damage_multiplier(), 1.0), "moving while wounded cannot keep unequipped damage")
+	runner.free()
+	actor.free()
 
 
 ## Every label a composed card draws, in tree order: the words a player reads.
@@ -1081,7 +1009,7 @@ func _check_faction_opening() -> void:
 
 
 ## Inspecting is read-only. Equipping the exact packed piece activates its set
-## and welds; selecting the worn slot must not strip it or its roster underlay.
+## and stats; selecting the worn slot must not strip it or its roster underlay.
 func _check_run_kit() -> void:
 	var opener = run.players[1]
 	if opener.packed_armor.is_empty() and not opener.armor.is_empty():
@@ -1103,8 +1031,7 @@ func _check_run_kit() -> void:
 	game.paperdoll.action_buttons.equip.pressed.emit()
 	check(opener.armor_piece(slot) == piece and not opener.packed_armor.has(uid), "Equip moves this exact piece")
 	check(int(body.rig.armor_piece(slot)) == int(piece.set), "the rig wears the newly selected set")
-	for id in piece.mods:
-		check(opener.engine.stacks_of(id) > 0, "the equipped weld is active: " + str(id))
+	check(opener.engine.gear_stats == GearStats.total(opener.armor), "only worn stats reach combat")
 	game.paperdoll.slot_rows[slot].button.pressed.emit()
 	check(run.armor_for_player(opener.player_id).get(slot) == piece, "inspecting worn armor leaves it equipped")
 	game.paperdoll.close()
@@ -1603,7 +1530,7 @@ func _check_rewards() -> void:
 	var gear_chest = run._stand_reward_chest(gear_payload, 1, run.stage.rim_point(2, 6))
 	check(gear_chest != null, "a Gear chest stands where the director stands it")
 	var gear_serial := int(gear_chest.get_meta("serial"))
-	var before_welds: Dictionary = opener.engine.stacks.duplicate()
+	var ranks_before: Dictionary = opener.engine.stacks.duplicate()
 	var hand_pack = game.warband.pack_of(opener.player_id)
 	var hands_before: Dictionary = hand_pack.counts().duplicate()
 	var worn_before: Dictionary = game.warband.roster.equipped_of(opener.player_id).duplicate()
@@ -1626,60 +1553,50 @@ func _check_rewards() -> void:
 		Mods.RARITY_LEGENDARY)
 	var gear_piece: Dictionary = opener.armor.values()[0]
 	check(ArmorLoot.quality_rank(int(gear_piece.set)) >= floor_rank, "the equipped piece clears the tier floor")
-	check(gear_piece.uid == gear_offers[0] and not _piece_mods(gear_piece).is_empty(), "a worn piece retains its identity and welds")
-	for id in _piece_mods(gear_piece):
-		check(opener.engine.stacks_of(id) == mini(Mods.max_stacks(id), int(before_welds.get(id, 0)) + 1),
-			"a gear choice activates its welded stack: " + str(id))
+	check(gear_piece.uid == gear_offers[0] and not gear_piece.stats.is_empty(), "a worn piece retains its identity and stats")
+	check(opener.engine.stacks == ranks_before, "gear cannot train or cap a card")
 	check(not run._props_by_serial.has(gear_serial),
 		"the Gear chest is spent only after its choice")
 	print("ROGUELITE_ARMOUR %s" % ArmorLoot.status_line(gear_piece))
-	# The card is where the piece is read. A welded row that never reaches it
-	# leaves the player holding what looks like plain armour.
+	# The hover card must quote the actual instance, not just its base set.
 	var card = ItemCard.new()
 	card.compose(str(gear_piece.get("item_id", "")), null, "Carried this run.",
 		1, "", -1, gear_piece)
 	var drawn := _card_labels(card)
-	var named := {}
-	for line in drawn:
-		named[str(line).trim_suffix(":").to_upper()] = true
-	var welded_ids := _piece_mods(gear_piece)
-	check(welded_ids.is_empty() or named.has("WELDED"),
-		"a welded piece's card carries the WELDED section: %s" % ", ".join(drawn))
-	for id in welded_ids:
-		check(named.has(str(Mods.name_of(str(id))).to_upper()),
-			"the card names the welded row %s: %s" % [str(id), ", ".join(drawn)])
+	for line in GearStats.lines(gear_piece.stats):
+		check(drawn.has(line), "the card shows the rolled value: " + line)
 	card.free()
 	var packed_before: Dictionary = opener.packed_armor.duplicate(true)
 	run._open_chest(gear_serial, body)
 	run.refresh_runner_gear(body)
 	check(opener.packed_armor == packed_before and opener.armor.size() == 1 and opener.armor_piece(gear_piece.slot) == gear_piece,
 		"a spent chest and gear refresh neither grant nor equip another piece")
-	# Two copies of one base piece are not interchangeable. Only worn welds
-	# affect combat; dropping or swapping them cannot destroy capped ownership.
+	# Two copies can change stats even when their visual set never changes.
 	var probe = RunPlayerScript.new()
 	probe.engine = ProcEngineScript.new(4242, 9)
 	probe.set_weapon("bow_long")
 	var first := {"uid": "a", "slot": "head", "set": 2, "item_id": "armor_plate_head",
-		"name": "Warden Sallet", "level": 40, "mods": ["rapid_fire", "vitality"]}
+		"name": "Warden Sallet", "level": 40, "stats": {"max_hp_flat": 14, "stamina": 10}}
 	var second := first.duplicate(true)
 	second.uid = "b"
-	second.mods = ["vitality"]
+	second.stats = {"max_hp_flat": 9, "damage_taken_mult": -0.04}
 	var cap := Mods.max_stacks("vitality")
 	probe.engine.add_mod("vitality", cap)
+	var base_pool: float = probe.health_pool()
 	check(probe.pack_armor(first) and probe.pack_armor(second) and probe.equip_packed("a"), "distinct copies fit one slot")
-	check(is_equal_approx(probe.engine.stat("attack_mult"), float(Mods.get_mod("rapid_fire").stats.attack_mult))
-		and not probe.can_drop_upgrade("mod", "rapid_fire"),
-		"the sallet grants its exact attack rate but not a loose rank")
-	check(probe.equip_packed("b") and probe.packed_armor.a == first and is_zero_approx(probe.engine.stat("attack_mult")),
-		"replacing an identical base returns the right welds to the pack")
+	check(probe.health_pool() == base_pool + 14 and probe.engine.total_stacks() == cap,
+		"flat life works even at the upgrade cap and does not count toward stack bonuses")
+	check(probe.equip_packed("b") and probe.packed_armor.a == first and probe.health_pool() == base_pool + 9
+		and is_zero_approx(probe.engine.stat("stamina")), "swapping the same set replaces, rather than layers, stats")
 	check(probe.remove_worn("head", "a", false).is_empty() and probe.armor.head == second,
 		"a stale worn selection cannot drop its replacement")
-	check(probe.equip_packed("a") and probe.engine.stacks_of("rapid_fire") == 1, "rewearing never farms a weld")
-	check(probe.drop_upgrade("mod", "vitality") and probe.engine.stacks_of("vitality") == cap,
-		"removing a loose rank exposes the capped weld")
+	check(probe.equip_packed("a") and probe.health_pool() == base_pool + 14, "rewearing cannot farm life")
+	check(probe.drop_upgrade("mod", "vitality") and probe.engine.stacks_of("vitality") == cap - 1,
+		"dropping a paid rank cannot expose a gear rank")
+	var geared_pool: float = probe.health_pool()
 	probe.remove_worn("head", "a", true)
-	check(probe.engine.stacks_of("vitality") == cap - 1 and probe.engine.stacks_of("rapid_fire") == 0,
-		"removing armor preserves exactly the remaining acquired ranks")
+	check(probe.engine.stacks_of("vitality") == cap - 1 and probe.health_pool() == geared_pool - 14,
+		"removing gear preserves only the remaining paid ranks")
 	check(not probe.can_drop_upgrade("ability", "snap_shot"), "an innate attack cannot be dropped")
 	probe.engine.add_mod("glass_cannon")
 	check(not probe.drop_upgrade("mod", "glass_cannon") and probe.engine.stacks_of("glass_cannon") == 1,
@@ -2148,7 +2065,15 @@ func _check_double_chest() -> void:
 			"mult": 2},
 		"label": "ATTACK  ·  COMMON  ·  2X  ·  SWARM",
 	}
-	# One soul at the table first: the promise is two boxes for that soul.
+	# A spectator still has a seat. Neither initial seating nor a late ready
+	# receipt may give a dead character a chest the party cannot claim.
+	var guest_peer := 1_203_456_789
+	var second := int(game.warband.enlist_player("Brine"))
+	var spectator = game.controller.spawn_player(guest_peer, second, body.global_position + Vector3.RIGHT * 2.0, true)
+	spectator.alive = false
+	run._spawn_runners()
+	run.peer_field_ready(guest_peer)
+	check(not run.players.has(guest_peer), "A dead spectator has no run rewards")
 	run._clear_level()
 	var contracted := _contracted_chests()
 	check(contracted.size() == 2,
@@ -2160,9 +2085,7 @@ func _check_double_chest() -> void:
 		"each with the owner's full promised draft (%d)" % _chest_drafts(contracted))
 	# A second soul joins the run. The promise doubles again, and neither player
 	# can spend the other's box.
-	var guest_peer := 1_203_456_789 # A real ENet peer isn't a seat number.
-	var second := int(game.warband.enlist_player("Brine"))
-	game.controller.spawn_player(guest_peer, second, body.global_position + Vector3.RIGHT * 2.0, true)
+	spectator.alive = true
 	run.peer_field_ready(guest_peer)
 	check(run.players.has(guest_peer), "Seating a late guest adds it to the live run")
 	run._clear_stage_props()

@@ -66,14 +66,16 @@ func update(delta: float, body, rig, local: bool = false) -> void:
 	var joints: Dictionary = rig.get_joint_positions()
 	var feet := [joints.get("left_foot", body.global_position),
 		joints.get("right_foot", body.global_position)]
+	var base_y: float = body.global_position.y
 	for side in 2:
 		var foot: Vector3 = feet[side]
+		var lift: float = foot.y - base_y
 		var peak: float = _peak[side]
-		# Track the lift; the boot lands when it comes back down.
-		if foot.y > peak:
-			_peak[side] = foot.y
+		# Track the local lift above the body's feet; the boot lands when it comes back down.
+		if lift > peak:
+			_peak[side] = lift
 			continue
-		if peak <= 0.0 or foot.y >= peak - STEP_DROP:
+		if peak <= 0.0 or lift >= peak - STEP_DROP:
 			continue
 		_peak[side] = 0.0
 		if _gap[side] > 0.0:

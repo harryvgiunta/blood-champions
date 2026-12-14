@@ -1,7 +1,7 @@
 extends Node
 ## Remembers the last host address, player name and UDP ports for the title's
-## JOIN GAME and HOST GAME forms. This is presentation data only; the flow and
-## the sessions own the actual hand-offs.
+## JOIN GAME and HOST GAME forms, and this install's private guest identity.
+## The flow and the sessions own the actual hand-offs.
 ##
 ## The port a peer *joins* on and the port this machine *hosts* on are separate
 ## fields. Sharing one made a stale join port silently move the host socket: the
@@ -18,11 +18,32 @@ var port := 7777
 ## The port this machine last hosted on. Only a host action writes it.
 var host_port := 7777
 var save_path := SAVE_PATH
+var _guest_identity := ""
 
 func _ready() -> void:
 	if DisplayServer.get_name() == "headless" and OS.get_cmdline_args().has("--script"):
 		save_path = TEST_SAVE_PATH
 	load_cache()
+
+## Keep this separate from the form cache: editing or resetting preferences
+## must not rotate the identity, even when another instance saves its form.
+func guest_identity() -> String:
+	if not _guest_identity.is_empty():
+		return _guest_identity
+	var path := save_path + ".identity"
+	if FileAccess.file_exists(path):
+		var token := FileAccess.get_file_as_string(path)
+		if RegEx.create_from_string("\\A[0-9a-f]{32}\\z").search(token) != null:
+			_guest_identity = token
+			return _guest_identity
+	_guest_identity = Crypto.new().generate_random_bytes(16).hex_encode()
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		push_warning("Could not persist guest identity for future sessions.")
+	else:
+		file.store_string(_guest_identity)
+		file.close()
+	return _guest_identity
 
 func load_cache() -> void:
 	if not FileAccess.file_exists(save_path):

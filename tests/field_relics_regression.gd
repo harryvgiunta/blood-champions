@@ -108,6 +108,7 @@ func run() -> void:
 			"a spent rift cannot buy another fight or a payout")
 		await cave_breach()
 	await rich_ground()
+	await market_fountains()
 	finish()
 
 
@@ -469,6 +470,40 @@ func well_chances() -> void:
 		"seeded floors cover no well, healing well and stamina well")
 	var frequency := float(outcomes.life_font + outcomes.wind_font) / 128.0
 	check(frequency > 0.15 and frequency < 0.35, "well frequency stays near one floor in four: %s" % outcomes)
+
+
+## Use both real market layouts with Rich Ground capped by the preceding test.
+func market_fountains() -> void:
+	for level in [6, 9, 16, 19]:
+		check(director.admin_goto_level(level).ok, "reach trading floor %d" % level)
+		for frame in 5: await physics_frame
+		if level in [9, 19]:
+			check(ledger._live.is_empty(), "full shop %d has no market fountains" % level)
+			continue
+		var fonts := ledger._live.values()
+		check(fonts.size() in [1, 2, 3, 4] and fonts.all(func(item): return item.kind == "life_font"),
+			"market %d has only one to four healing fountains, even with Rich Ground" % level)
+		if fonts.is_empty(): continue
+		var counts := {}
+		for sample in 32:
+			var survey := Posts._survey(director)
+			survey.rng.seed = 1000 + sample
+			var sites := survey.layout(Posts.MAX_BONUS_POSTS)
+			counts[sites.size()] = true
+			for i in sites.size():
+				check(sites[i].kind == "life_font" and director.stage.contains(sites[i].at), "fountains stand on market ground")
+				for j in i:
+					check(sites[i].at.distance_to(sites[j].at) >= Posts.WALK_GAP - 0.02, "market fountains leave walking room")
+		check(counts.size() == 4 and counts.has_all([1, 2, 3, 4]), "market %d can roll every fountain count" % level)
+		var fountain: Body = fonts[0]
+		actor.global_position = fountain.global_position + Vector3.RIGHT * 1.3
+		actor.health = 10.0
+		fountain.receive_relic_hit(1.0, actor.slot)
+		check(fountain.alive and actor.health == 10.0, "a damaged market fountain waits for the breaking hit")
+		fountain.receive_relic_hit(100.0, actor.slot)
+		fountain.receive_relic_hit(100.0, actor.slot)
+		check(not fountain.alive and actor.health == 10.0 + Effects.LIFE_HEAL and ledger._live.size() == fonts.size() - 1,
+			"breaking a market fountain heals once without an active wave")
 
 
 func blocked_breach() -> void:

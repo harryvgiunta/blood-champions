@@ -5,6 +5,9 @@ extends Node
 signal complete(reviver_peer: int, target)
 signal cancelled(reviver_peer: int, target, reason: String)
 signal progressed(reviver_peer: int, target, progress: float)
+## A network hold must be identifiable even after either body has left the tree.
+## An empty reason means the target was revived.
+signal resolved(reviver_peer: int, request_id: int, target_peer: int, reason: String)
 
 const Contracts = preload("res://scripts/warband/warband_contracts.gd")
 
@@ -38,20 +41,43 @@ func set_bodies(list: Array) -> void:
 ## Open a channel from `reviver_peer` onto `target_actor`. Refused - with no
 ## channel left behind - when the target is not a downed body, is out of reach or
 ## is already dead.
-func begin(reviver_peer: int, target_actor) -> bool:
+func begin(reviver_peer: int, target_actor, request_id: int = 0) -> bool:
 	if reviver_peer <= 0:
 		# Peer 0 is the router's "nobody": no body answers to it.
 		return false
-	return _begin(reviver_peer, body_of(reviver_peer), target_actor)
+	return _begin(reviver_peer, body_of(reviver_peer), target_actor, request_id)
 
-func _begin(peer: int, actor, target) -> bool:
-	if not bodies.has(actor) or not bodies.has(target) or not can_revive(actor, target):
+func _begin(peer: int, actor, target, request_id: int) -> bool:
+	var slack := 0.45 if peer > 1 else 0.0
+	if not bodies.has(actor) or not bodies.has(target) or not _break_reason(actor, target, slack).is_empty():
 		cancel(peer)
 		return false
-	if actor_of(peer) == actor and target_of(peer) == target:
+	if actor_of(peer) == actor and target_of(peer) == target and _channels[peer].id == request_id:
 		return true
 	cancel(peer)
-	_channels[peer] = {"actor": actor, "target": target, "elapsed": 0.0, "health": actor.health}
+	var hser: Variant = actor.get("_hit_serial")
+	_channels[peer] = {"actor": actor, "target": target, "elapsed": 0.0, "health": actor.health,
+		"hit_serial": int(hser) if hser != null else 0,
+		"id": request_id, "target_peer": target.peer_id}
+	return true
+
+
+## Explain why `reviver_peer` cannot start a revive on `target_actor` right now.
+func refuse_reason(reviver_peer: int, target_actor) -> String:
+	var actor = body_of(reviver_peer)
+	if not bodies.has(actor):
+		return REASON_REVIVER_LOST
+	if not bodies.has(target_actor):
+		return REASON_DEAD
+	return _break_reason(actor, target_actor, 0.45 if reviver_peer > 1 else 0.0)
+
+## Button-up for one press cannot interrupt a later hold, even on the same body.
+func release(peer: int, request_id: int, target_peer: int) -> bool:
+	# Legacy boolean holds have neither a request id nor a named patient.
+	if not _channels.has(peer) or _channels[peer].id != request_id \
+			or (request_id > 0 and _channels[peer].target_peer != target_peer):
+		return false
+	cancel(peer)
 	return true
 
 ## Advance every open channel. Out-of-reach and downed revivers cancel their own
@@ -64,19 +90,24 @@ func tick(delta: float) -> Dictionary:
 	var status := {}
 	var revived: Array = []
 	for peer in _channels.keys():
+		if not _channels.has(peer):
+			continue
 		var channel: Dictionary = _channels[peer]
 		var target = channel.target
 		var reviver = channel.actor
 		var reason := _break_reason(reviver, target)
 		if reason.is_empty():
-			if int(reviver.peer_id) != int(peer) or not bodies.has(reviver) or not bodies.has(target):
+			var cur_hs: Variant = reviver.get("_hit_serial")
+			var hs := int(cur_hs) if cur_hs != null else 0
+			if int(reviver.peer_id) != int(peer) or target.peer_id != channel.target_peer \
+					or not bodies.has(reviver) or not bodies.has(target):
 				reason = REASON_REVIVER_LOST
-			elif float(reviver.health) < float(channel.health):
+			elif float(reviver.health) < float(channel.health) or hs > int(channel.get("hit_serial", 0)):
 				reason = REASON_HURT
 			channel.health = reviver.health
+			channel.hit_serial = hs
 		if reason != "":
-			_channels.erase(peer)
-			cancelled.emit(int(peer), target, reason)
+			_cancel(peer, channel, reason)
 			continue
 		channel.elapsed = float(channel.elapsed) + maxf(delta, 0.0)
 		var ratio := clampf(float(channel.elapsed) / Contracts.REVIVE_CHANNEL_SECONDS, 0.0, 1.0)
@@ -89,7 +120,17 @@ func tick(delta: float) -> Dictionary:
 			_channels.erase(peer)
 			target.revive_from_downed()
 			revived.append(target)
+			if channel.id > 0:
+				resolved.emit(peer, channel.id, channel.target_peer, "")
 			complete.emit(int(peer), target)
+			# Cleanly resolve any other concurrent reviver on the same patient
+			# instead of failing them next tick with REASON_NOT_DOWNED.
+			for other_peer in _channels.keys():
+				var other: Dictionary = _channels[other_peer]
+				if other.target == target:
+					_channels.erase(other_peer)
+					if other.id > 0:
+						resolved.emit(int(other_peer), other.id, other.target_peer, "")
 			continue
 		status[int(peer)] = ratio
 		progressed.emit(int(peer), target, ratio)
@@ -99,9 +140,13 @@ func tick(delta: float) -> Dictionary:
 func cancel(reviver_peer: int) -> void:
 	if not _channels.has(reviver_peer):
 		return
-	var target = _channels[reviver_peer].target
-	_channels.erase(reviver_peer)
-	cancelled.emit(reviver_peer, target, REASON_RELEASED)
+	_cancel(reviver_peer, _channels[reviver_peer], REASON_RELEASED)
+
+func _cancel(peer: int, channel: Dictionary, reason: String) -> void:
+	_channels.erase(peer)
+	if channel.id > 0:
+		resolved.emit(peer, channel.id, channel.target_peer, reason)
+	cancelled.emit(peer, channel.target, reason)
 
 func cancel_all() -> void:
 	for peer in _channels.keys():
@@ -137,16 +182,18 @@ func can_revive(reviver, target) -> bool:
 	return _break_reason(reviver, target).is_empty()
 
 ## Why an open channel must break this tick, or "" while it holds.
-func _break_reason(reviver, target) -> String:
-	if not is_instance_valid(reviver):
+func _break_reason(reviver, target, reach_slack: float = 0.0) -> String:
+	if not is_instance_valid(reviver) or reviver.get("floor_pending") == true:
 		return REASON_REVIVER_LOST
 	if not _standing(reviver):
 		return REASON_REVIVER_DOWNED
 	if not is_instance_valid(target) or not bool(target.get("alive")):
 		return REASON_DEAD
+	if target.get("floor_pending") == true:
+		return REASON_BLOCKED
 	if not bool(target.get("downed")):
 		return REASON_NOT_DOWNED
-	if reviver.global_position.distance_to(target.global_position) > reach:
+	if reviver.global_position.distance_to(target.global_position) > reach + reach_slack:
 		return REASON_OUT_OF_REACH
 	if not reviver.is_inside_tree() or not target.is_inside_tree() \
 			or reviver.get_world_3d() != target.get_world_3d():

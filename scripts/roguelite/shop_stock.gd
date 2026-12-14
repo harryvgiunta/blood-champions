@@ -6,7 +6,8 @@ const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Skills = preload("res://scripts/ability_rules.gd")
 const Armor = preload("res://scripts/armor_data.gd")
 const State = preload("res://scripts/player_state.gd")
-const MAGIC_PREMIUM := 60
+const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
+const EXTRA_STAT_PRICE := 60
 const MARKET_INVESTMENTS := ["collectors_bounty", "special_delivery"]
 const TRAINING_STEP := 12
 
@@ -43,33 +44,22 @@ static func deal(run, level: int, island: int, count: int, market: bool, roll: i
 	return stock
 
 
-## One affordable piece per slot. Enchantments come from the common weld
-## pool, not a chest roll that would also raise the armor's base quality.
+## One affordable piece per slot, with one or two three-stat pieces per shelf.
 static func gear(run, level: int, field: int, roll: int) -> Array[Dictionary]:
 	var stock: Array[Dictionary] = []
 	var rng := _dice(run, level, -1, roll)
-	var tags: Array = run.carrier_tags()
-	var excluded: Array = run.maxed_mods()
-	var magic := Mods.roll_shelf(rng, Mods.SOURCE_WELD, 1, rng.randi_range(1, 2), run.luck(), excluded, tags)
-	if magic.is_empty():
-		var spare := Mods.pick_legal(rng, excluded, tags)
-		if not spare.is_empty(): magic.append(spare)
-	var slots := Armor.SLOTS.duplicate()
-	var enchanted := {}
-	for id in magic:
-		enchanted[slots.pop_at(rng.randi_range(0, slots.size() - 1))] = id
+	var ordinary := Armor.SLOTS.duplicate()
+	for _index in rng.randi_range(1, 2):
+		ordinary.remove_at(rng.randi_range(0, ordinary.size() - 1))
 	var discount := float(run.engine.stat("shop_discount"))
 	for slot: String in Armor.SLOTS:
 		var set_id := Armor.SET_IDS.find("leather" if rng.randi_range(0, 1) else "makeshift")
-		var item_id := Armor.item_id(set_id, slot)
-		var item: Dictionary = State.ITEMS[item_id]
-		var uid := "shop:%d:%d:%d:%d:%s" % [run.engine.run_seed, field, run.player_id, roll, slot]
-		var is_magic := enchanted.has(slot)
-		var piece := {"uid":uid, "item_id":item_id, "name":item.name, "set":set_id,
-			"slot":slot, "level":level, "mods":[enchanted[slot]] if is_magic else []}
-		var ware := {"id":uid, "name":item.name, "kind":"gear", "piece":piece,
-			"rarity":Mods.RARITY_UNCOMMON if is_magic else Mods.RARITY_COMMON,
-			"list_price":3 * int(item.price) + (MAGIC_PREMIUM if is_magic else 0)}
+		var premium := not ordinary.has(slot)
+		var piece := ArmorLoot.make_piece(rng, level, slot, set_id, ArmorLoot.quality_rank(set_id), 3 if premium else 2)
+		piece.uid = "shop:%d:%d:%d:%d:%s" % [run.engine.run_seed, field, run.player_id, roll, slot]
+		var ware := {"id":piece.uid, "name":piece.name, "kind":"gear", "piece":piece,
+			"rarity":Mods.RARITY_UNCOMMON if premium else Mods.RARITY_COMMON,
+			"list_price":3 * int(State.ITEMS[piece.item_id].price) + (EXTRA_STAT_PRICE if premium else 0)}
 		ware.price = _price(ware, discount)
 		stock.append(ware)
 	return stock

@@ -139,11 +139,11 @@ func interruptions() -> void:
 
 func wire() -> Dictionary:
 	var packet := host.pack_body_snapshot()
-	# Compare encoded bytes, not field count or the much looser MTU. Original
-	# 18-value neutral pose, with the two running seconds at double precision.
+	# Compare encoded bytes, not field count or the much looser MTU. Baseline
+	# 19-value neutral pose (including extra_rate), with the two running seconds at double precision.
 	var legacy := ["READY", 0.0, false, 0.1, Vector3.ZERO, 0.0, 0.0, 0.0,
 		Vector3.ZERO, Vector3.ZERO, Quaternion.IDENTITY, 0.0, -1.0, Vector4.ZERO,
-		0.1, 0.1, 0.0, 0.0]
+		0.1, 0.1, 0.0, 0.0, 1.0]
 	if rig.phase == "READY":
 		check(var_to_bytes(packet[Body.BODY_WIRE_KEYS.find("animation")]).size() <= var_to_bytes(legacy).size(),
 			"Rest fits the original body/animation packet (including the running stride scalar)")

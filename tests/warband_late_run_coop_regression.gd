@@ -13,6 +13,7 @@ var cast_ids: Array[String] = []
 var flight_ids: Array[String] = []
 var mirror_keys: Array[Vector2i] = []
 var rolls := 0
+var return_inputs_cleared := false
 
 func _observe_runner(runner) -> void:
 	runner.activated.connect(func(id: String, _definition: Dictionary): cast_ids.append(id))
@@ -76,13 +77,13 @@ func _start_before_join() -> void:
 		check(director.choose_draft(1, serial, pick, str(offers[pick])).ok, "Host claims only the selected gear")
 		world.roguelite_hud.close_all()
 		if pick == 2:
-			check(world.inventory_action("unequip", "worn", chosen.slot, chosen.item_id).ok, "Host carries the selected hand item")
-			check(director.admin_equip_gear(HOST_WEAPON, "main").ok, "Restore the starting hand for the guest's skill check")
+			check(chosen.slot in ["neck", "ring"] and player.armor_piece(chosen.slot) == chosen
+				and player.weapon_id == HOST_WEAPON, "Host wears the jewel without changing hands")
 		elif before == 0:
 			check(world.inventory_action("unequip", "run_worn", chosen.slot, chosen.uid).ok, "Host puts away the first auto-equipped piece")
 			check(not world.inventory_action("equip", "run_pack", chosen.uid, "stale").ok and player.packed_armor.has(chosen.uid),
 				"a stale Replace cannot change the current slot")
-	check(player.packed_armor.size() == 1 and player.armor.size() == 1, "Host carries one piece and wears the second before the join")
+	check(player.packed_armor.size() == 1 and player.armor.size() == 2, "Host carries one piece and wears armor and jewelry before the join")
 	check(director.admin_grant_mod(1, MOD).ok and world.inventory_action("drop", "mod", MOD).ok,
 		"Host drops one earned rank on the island before the join")
 
@@ -101,16 +102,20 @@ func _inventory(peer: int) -> Dictionary:
 	var run = body.roguelite
 	return {"player": run.player_id, "weapon": run.weapon_id,
 		"field": not world.warband.is_in_town(run.player_id), "pack": world.warband.pack_of(run.player_id).counts().duplicate(),
-		"rank": int(run.ability_levels.get(ABILITY, 0)), "stacks": int(run.engine.acquired.get(MOD, 0)),
-		"effects": run.engine.stacks.duplicate(), "packed": run.packed_armor.duplicate(true), "worn": run.armor.duplicate(true)}
+		"rank": int(run.ability_levels.get(ABILITY, 0)), "stacks": run.engine.stacks_of(MOD),
+		"effects": run.engine.gear_stats.duplicate(), "packed": run.packed_armor.duplicate(true), "worn": run.armor.duplicate(true)}
 
 func _guest_ready() -> void:
 	var synced := await _wait_until(func():
 		var host := _inventory(1)
 		var guest := _inventory(_own_peer())
-		return (host.get("worn", {}).size() == 1 and not host.get("pack", {}).is_empty() and guest.get("field", false)
+		return (host.get("worn", {}).size() == 2 and not host.get("packed", {}).is_empty() and guest.get("field", false)
 			and not _ground_ranks().is_empty()), 10.0)
 	check(synced, "A late guest receives the already running island and both inventories")
+	world.roguelite.state_changed.connect(func():
+		if not world.roguelite.is_running():
+			var actor = world.controller.body_for_peer(_own_peer())
+			return_inputs_cleared = actor._prediction.records.is_empty() and actor.move_direction == Vector2.ZERO)
 	world.paperdoll.open(_own_player())
 	_publish_pair("initial")
 
@@ -145,7 +150,7 @@ func _on_probe(tag: String) -> void:
 		var actor = world.controller.body_for_peer(_own_peer())
 		var settled := await _wait_until(func(): return (not world.roguelite.is_running()
 			and _ground_ranks().is_empty() and actor.global_position.distance_to(world._grounded_post(TRAIL_POINT)) < 5.0), 5.0)
-		_submit({"tag": tag, "settled": settled, "position": actor.global_position})
+		_submit({"tag": tag, "settled": settled, "position": actor.global_position, "reset": return_inputs_cleared})
 	else:
 		await super(tag)
 
@@ -155,9 +160,11 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 		check(false, "Late guest never received its character")
 		return
 	var first: Dictionary = reports.initial
+	check(not director.players[peer].body.floor_pending and director._standing_bodies().has(director.players[peer].body),
+		"Late join becomes a live target on a synchronously mounted floor")
 	check(first.host == _inventory(1) and first.host.weapon == HOST_WEAPON and first.host.rank == 2 and first.host.stacks == 2,
 		"Late guest mirrors the host's exact worn and packed rolls, weapon, proc rank and passive stacks")
-	check(first.host.worn.size() == 1 and first.host.packed.size() == 1 and first.ground == _ground_ranks()
+	check(first.host.worn.size() == 2 and first.host.packed.size() == 1 and first.ground == _ground_ranks()
 		and first.ground.size() == 1, "Late join draws exactly the host's one dropped upgrade")
 	check(first.guest == _inventory(peer) and first.guest.player != first.host.player and first.guest.rank == 0
 		and first.guest.stacks == 0 and first.count == 2 and first.failures == 0, "The joining character inherits no host upgrades")
@@ -199,16 +206,30 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 	var visitor := int(director.players[peer].player_id)
 	var trail_pack: Dictionary = world.warband.pack_of(visitor).counts().duplicate()
 	check(not trail_pack.is_empty(), "the visitor carries a displaced field weapon before leaving")
+	guest.accept_network_input(Vector2.RIGHT, true)
+	guest.accept_network_input(Vector2.RIGHT, true)
 	check(director.admin_goto_town().ok and guest.global_position.distance_to(world._grounded_post(TRAIL_POINT)) < 5.0,
 		"A late joiner returns to real checkpoint ground, not the vanished island")
+	check(guest.queued_input_count() == 0 and guest.frame_driven and guest.velocity == Vector3.ZERO,
+		"The host cannot replay island movement after returning to campaign ground")
 	check(not world.warband.is_in_town(visitor) and world.warband.pack_of(visitor).counts() == trail_pack
 		and world.warband.roster.equipped_of(visitor).main == "staff_fire", "returning to trail preserves physical field equipment")
 	report.probe.rpc_id(peer, "campaign_ground")
 	check(await _wait_until(func(): return reports.has("campaign_ground"), 7.0)
-		and reports.campaign_ground.settled and guest.global_position.distance_to(reports.campaign_ground.position) < 1.0,
+		and reports.campaign_ground.settled and reports.campaign_ground.reset
+		and guest.global_position.distance_to(reports.campaign_ground.position) < 1.0,
 		"Host and guest agree on the late joiner's campaign return position")
 	# Keep the disconnect assertion on a live island after testing the campaign return.
+	# During a campaign reload the guest seat exists before field_ready.
+	flow.session._fielded.erase(peer)
 	check(director.start_run().ok and director.admin_grant_mod(1, MOD).ok, "The host starts another equipped run")
+	check(guest.floor_pending and guest.collision_layer == 0 and not director._standing_bodies().has(guest),
+		"A returning seat is protected even before its campaign is ready")
+	flow.session._fielded[peer] = true
+	director.peer_field_ready(peer)
+	check(guest.floor_pending, "Campaign readiness alone does not expose an unmounted guest")
+	director.handle_request(peer, {"t": "sync"})
+	check(await _wait_until(func(): return not guest.floor_pending, 6.0), "A matching mount releases the returning seat")
 	var remaining := _inventory(1)
 	required_peer = 0
 	report.finish.rpc_id(peer)

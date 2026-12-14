@@ -8,8 +8,14 @@ const Player = preload("res://scripts/roguelite/run_player.gd")
 const Director = preload("res://scripts/roguelite/run_director.gd")
 const Archer = preload("res://scripts/archer.gd")
 const Combat = preload("res://scripts/combat.gd")
+const Rules = preload("res://scripts/ability_rules.gd")
+const Stamina = preload("res://scripts/stamina.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const Thrown = preload("res://scripts/thrown_weapon.gd")
+const Spawn = preload("res://scripts/roguelite/blood_spawn.gd")
+const Elements = preload("res://scripts/elements.gd")
+const Card = preload("res://scripts/warband/skill_card.gd")
+const Traits = preload("res://scripts/attack_traits.gd")
 
 class Field extends "res://scripts/warband/world_scene.gd":
 	func _ready() -> void:
@@ -176,11 +182,14 @@ func run() -> void:
 	dual_hands()
 	bows_and_throws()
 	await throw_arsenal()
+	await throw_upgrades()
 	await volley()
 	held_exhaustion()
 	earned_repeats()
 	replica_and_ai()
 	await cover_release()
+	wearable_stamina()
+	wearable_power()
 	controls._end_attacks(body)
 	player.unbind()
 	director.free()
@@ -192,6 +201,81 @@ func run() -> void:
 	if FileAccess.file_exists(band.save_path): DirAccess.remove_absolute(ProjectSettings.globalize_path(band.save_path))
 	print("ATTACK_STAMINA_REGRESSION checks=", checks, " failures=", failures)
 	quit(int(failures != 0))
+
+func wearable_stamina() -> void:
+	equip("sword_short", "focus_skull_death")
+	var kit := State.build_loadout("sword_short", "focus_skull_death", {})
+	kit["gear_stats"] = {"power": 6, "stamina": 40, "stamina_regen": 0.10,
+		"attack_speed": 0.5, "move_speed": 0.5, "stamina_on_kill": 99}
+	body.stamina = 37.0
+	body.rig.apply_loadout(kit)
+	body.rig.apply_loadout(kit)
+	player.apply_stats()
+	near(body.stamina, 37.0, "re-dressing gives no free stamina")
+	near(body.max_stamina, Stamina.MAX + 40.0, "re-dressing adds capacity only once")
+	near(body.rig.move_scale(), 1.0, "run movement isn't applied again by the rig")
+	near(body.trinket_stats.attack_speed, 0.0, "run rate isn't a trinket bonus")
+	near(body.trinket_stats.stamina_on_kill, 15.0, "worn skull keeps its own effect")
+	# A reused sum, a focus refresh and a hand snapshot must not change the pool.
+	kit.gear_stats.clear()
+	body.apply_trinkets({"off": "focus_skull_life"})
+	near(body.trinket_stats.heal_on_kill, 15.0, "focus changes independently of gear")
+	body.stamina = Stamina.MAX + 5.0
+	Body.SeatLoadout.restore_hands(body.rig, Body.SeatLoadout.pack_hands("sword_arming", "", -1))
+	near(body.rig.melee_damage("right"), 38.0 + 6.0, "hand refresh retains gear power once")
+	body._resolve_motion(0.5, 1, Vector3.ZERO)
+	near(body.stamina, Stamina.MAX + 5.0 + 0.5 * Stamina.REGEN_PER_SECOND * 1.10,
+		"live idle recovery uses fractional regen above the old cap")
+	body.rig.apply_loadout(State.build_loadout("sword_arming", "", {}))
+	near(body.max_stamina, Stamina.MAX, "plain dress removes capacity")
+	near(body.stamina, Stamina.MAX, "removal immediately clamps the current pool")
+	near(body.rig.melee_damage("right"), 38.0, "plain dress removes power")
+	body.stamina = 10.0
+	body._resolve_motion(0.5, 2, Vector3.ZERO)
+	near(body.stamina, 10.0 + 0.5 * Stamina.REGEN_PER_SECOND, "plain dress restores normal recovery")
+
+func wearable_power() -> void:
+	equip("sword_short", "dagger_iron")
+	var rig: Archer = body.rig
+	var kit := State.build_loadout("sword_short", "dagger_iron", {})
+	kit["gear_stats"] = {"power": 5.0}
+	rig.apply_loadout(kit)
+	rig.trinket_stats.melee_damage = 0.25
+	near(rig.swing_damage("right"), (30.0 + 5.0) * 1.25, "power joins the main blade base")
+	near(rig.swing_damage("left"), (14.0 + 5.0) * 1.25, "off hand gets its own powered base")
+	near(Combat.throw_damage(rig), 2.0 * (30.0 + 5.0) * 1.25, "throw doubles one powered main hit")
+	near(Rules.damage_for(Rules.by_id("quick_cut"), rig), (30.0 + 5.0) * 1.25 * 0.8,
+		"melee skill shares include power before scaling")
+	kit = State.build_loadout("bow_short", "", {})
+	kit["gear_stats"] = {"power": 5.0}
+	rig.apply_loadout(kit)
+	near(Combat.bow_damage(rig, 0.5, 3.0), (35.0 + 5.0 + 3.0) * 0.5, "draw scales gear and shot bonus together")
+	near(Rules.damage_for(Rules.by_id("barrage"), rig), (30.0 + 5.0) * 0.5, "each barrage arrow gets its share")
+	kit = State.build_loadout("xbow_heavy", "", {})
+	kit["gear_stats"] = {"power": 5.0}
+	rig.apply_loadout(kit)
+	near(Combat.bow_damage(rig, 0.0), 90.0 + 5.0, "crossbow gets full power without a draw")
+	near(Combat.throw_damage(rig), 2.0 * (90.0 + 5.0), "thrown crossbow doubles its powered shot")
+
+	equip("staff_fire")
+	kit = State.build_loadout("staff_fire", "", {})
+	kit["gear_stats"] = {"power": 5.0}
+	rig.apply_loadout(kit)
+	rig.trinket_stats.spell_damage = 0.2
+	near(rig.melee_damage("right"), (20.0 + 5.0) * Archer.STAFF_MELEE_WEIGHT, "physical staff keeps its melee share")
+	near(Rules.damage_for(Rules.by_id("fire_ray"), rig), (50.0 + 5.0) * 1.2, "beam scales powered DPS")
+	near(Rules.damage_for(Rules.by_id("ember_ward"), rig), 0.0, "power does not turn a ward into a strike")
+	world.abilities.bind_body(body)
+	player.ability_levels["fireball"] = 2
+	check(body.combat.begin_staff(), "powered staff begins its starter")
+	var expected: float = (50.0 + 5.0) * 1.2 * 0.72 * Rules.proc_power("fireball", 2) * player.active_profile().damage_mult
+	body.ability.advance(0.51 / body.ability.playback_rate)
+	var bolts: Array = world.abilities.missiles()
+	check(bolts.size() == 1, "starter releases one live projectile")
+	for bolt in bolts:
+		near(bolt.damage, expected, "fireball gets power once before share, rank and run profile")
+		bolt.free()
+	body.ability.reset()
 
 func melee_families() -> void:
 	for row in [["dagger_iron", 8.0], ["dagger_ironwood", 8.0], ["dagger_throwing", 8.0],
@@ -286,14 +370,10 @@ func bows_and_throws() -> void:
 		["staff_fire", 24.0], ["bow_recurve", 12.0], ["xbow_auto", 12.0]]:
 		for margin: float in [-0.01, 0.0, 4.0]:
 			equip(row[0])
-			check(body.combat.begin_throw(), row[0] + " begins unpaid throw")
-			near(body.stamina, 100.0, "throw preparation is free")
 			body.stamina = row[1] + margin
-			body.combat.release_throw()
-			check(throws == (1 if margin >= 0.0 else 0), row[0] + " release checks throw cost")
+			check(body.combat.begin_throw() == (margin >= 0.0), row[0] + " press checks throw cost")
+			check(throws == (1 if margin >= 0.0 else 0), row[0] + " launches immediately if affordable")
 			near(body.stamina, margin if margin >= 0.0 else row[1] + margin, "throw debits once")
-			body.combat.release_throw()
-			near(body.stamina, margin if margin >= 0.0 else row[1] + margin, "duplicate throw release is free")
 			if margin >= 0.0: body.combat.advance(5.0)
 			else: check(body.combat.can_throw(), "unpaid throw does not start cooldown")
 
@@ -334,11 +414,7 @@ func throw_arsenal() -> void:
 		var held: Node3D = rig.main_hand_prop()
 		key.pressed = true
 		controls._command(key)
-		check(rig.phase == "T_DRAW", id + " raises with T")
-		if not capture_dir.is_empty() and id in ["staff_bone", "bow_long", "xbow_heavy"]:
-			rig.advance_animation(rig.charge_seconds())
-			await capture(id + "-windup")
-		var charge: float = rig.draw_amount
+		check(rig.phase == "T_RELEASE" and throws == 1 and world.projectiles.size() == 1, id + " launches on T down")
 		key.pressed = false
 		controls._input(key)
 		check(throws == 1 and world.projectiles.size() == 1 and world.projectiles[0] is Thrown,
@@ -348,8 +424,8 @@ func throw_arsenal() -> void:
 		check(shot.weapon == State.ITEMS[id].kind and shot.weapon_index == State.ITEMS[id].index
 			and shot._visual.get_script() == held.get_script() and not held.visible, id + " keeps the equipped model")
 		var base := 24.0 if shot.weapon in ["bow", "staff"] else float(rig.profile_for_hand("right").throw_speed)
-		near(shot.velocity.length(), base * 2.0 * lerpf(0.45, 1.0, charge), id + " doubles the tap and hold flight speed")
-		near(shot.damage, expected, id + " carries the modified basic attack")
+		near(shot.velocity.length(), base * 2.0, id + " launches at full speed")
+		near(shot.damage, expected * 2.0, id + " doubles the modified basic attack")
 		check(shot.crit == critical and expected > 0, id + " uses one normal crit roll")
 		if not capture_dir.is_empty() and id in ["staff_bone", "bow_long", "xbow_heavy"]:
 			shot.set_physics_process(false)
@@ -361,7 +437,6 @@ func throw_arsenal() -> void:
 	world.roguelite = null
 	equip("throwing_axe")
 	check(body.combat.begin_throw(), "first throw available")
-	body.combat.release_throw()
 	var after := body.stamina
 	body.rig.advance_animation(2.0)
 	body.combat.advance(2.0)
@@ -375,7 +450,139 @@ func throw_arsenal() -> void:
 	body.combat.advance(0.01)
 	check(body.combat.begin_throw(), "throw available exactly five seconds after release")
 	body.combat.stop_for_action()
-	check(body.combat.can_throw(), "cancelled windup leaves throw ready")
+	check(not body.combat.can_throw(), "stopping cannot refund an instant throw")
+	body.combat.advance(5.0)
+
+func throw_enemy(at: Vector3) -> Spawn:
+	var enemy := Spawn.new()
+	enemy.configure({"form": 0}, 10.0, 1.0, 1.0)
+	enemy.position = at
+	world.add_child(enemy)
+	enemy.set_physics_process(false)
+	enemy.max_health = 10000.0
+	enemy.health = enemy.max_health
+	director._mobs.append(enemy)
+	director._mob_specs[enemy.get_instance_id()] = {"kind": "blood_spawn"}
+	return enemy
+
+func throw_upgrades() -> void:
+	world.roguelite = director
+	equip("sword_short")
+	var rng := RandomNumberGenerator.new()
+	for id in ["heavy_throw", "cold_throw", "fire_throw", "nature_throw", "quick_throw", "double_throw", "triple_throw", "melee_throw"]:
+		check(player.take_mod(id).ok, "armed player can take " + id)
+		var card := Card.mod_entry(id, 1, player.engine, "sword")
+		check(card.icon != null and card.active and not card.stats.is_empty(), id + " shows its effect in inventory")
+	near(player.engine.stat("melee_throw_chance"), 0.05, "one Reflex Throw rank rolls 5%")
+	var enemy := throw_enemy(Vector3(2, 0, 0))
+	await physics_frame
+	await physics_frame
+	var normal: float = body.rig.melee_damage("right") * player.active_profile().damage_mult
+	for count in [1, 2, 3]:
+		# One ordinary crit roll, then triples first, otherwise doubles.
+		for roll in 4096:
+			rng.seed = roll
+			rng.randf()
+			var outcome := 3 if rng.randf() < 0.05 else (2 if rng.randf() < 0.10 else 1)
+			if outcome == count:
+				player.engine.rng.seed = roll
+				break
+		var before := body.stamina
+		check(controls.apply_action(player_id, "throw", {"aim": Vector3(0, 1, -15), "shot_seq": 40 + count}), "host accepts throw press")
+		check(world.projectiles.size() == count and player.throw_charges == 0, "one charge for %d simultaneous items" % count)
+		near(body.stamina, before - 14.0, "one stamina cost per volley")
+		near(body.combat.throw_cooldown, 4.5, "one rank subtracts 10% of the base cooldown")
+		var headings: Array[Vector3] = []
+		for shot in world.projectiles:
+			near(shot.damage, normal * 2.0 * (count + 1), "Heavy Throw adds 100% per rank to every item")
+			check(shot.shot_seq == (40 + count if headings.is_empty() else 0), "only the aimed projectile reconciles a guest prediction")
+			check(not headings.has(shot.velocity), "extra items spread apart")
+			headings.append(shot.velocity)
+		if count == 3 and not world.projectiles.is_empty():
+			var primary: Thrown = world.projectiles[0]
+			primary._apply_body_hit(enemy, enemy.get_aim_position(), false)
+			var marks := int(enemy.get_meta(Elements.MARKS, 0))
+			for element in [Elements.ICE, Elements.FIRE, Elements.NATURE, Elements.PHYSICAL]:
+				check(Elements.count(marks, element) == 1, "throw applies " + element)
+			director.elements.clear()
+			primary._splash(enemy.get_aim_position(), -1)
+			marks = int(enemy.get_meta(Elements.MARKS, 0))
+			for element in [Elements.ICE, Elements.FIRE, Elements.NATURE]:
+				check(Elements.count(marks, element) == 1, "shockwave applies " + element)
+			director.elements.clear()
+			if not capture_dir.is_empty():
+				var panel := Card.new()
+				panel.compose(Card.mod_entry("quick_throw", 1, player.engine, "sword"))
+				world.add_child(panel)
+				for shot in world.projectiles:
+					shot.set_physics_process(false)
+					shot._fly(0.05)
+				await capture("triple-throw", true)
+				panel.free()
+		if count < 3: player.take_mod("heavy_throw")
+		clear_arrows()
+		advance(4.5)
+		director._tick_throw_regen(4.5)
+	player.engine.replace_stacks({"quick_throw": 10, "melee_throw": 1, "double_throw": 10})
+	body.stamina = 100.0
+	check(body.combat.begin_throw(), "maximum Quick Throw starts")
+	near(body.combat.throw_cooldown, 0.25, "cooldown cannot go below a quarter second")
+	advance(0.24)
+	director._tick_throw_regen(0.24)
+	check(not body.combat.begin_throw(), "quarter-second floor blocks early presses")
+	advance(0.01)
+	director._tick_throw_regen(0.01)
+	check(body.combat.begin_throw(), "one-charge weapon can actually rethrow at 0.25s during follow-through")
+	clear_arrows()
+	advance(1.5)
+	director._tick_throw_regen(1.5)
+	check(body.combat.begin_melee(), "a real swing owns the hands")
+	near(body.combat._swing_state("right").damage, normal, "Throw bonuses do not affect ordinary swings")
+	for roll in 4096:
+		rng.seed = roll
+		if rng.randf() < 0.05:
+			player.engine.rng.seed = roll
+			break
+	var state: int = player.engine.rng.state
+	var aim: Vector3 = body.combat.aim_point
+	body.note_attack_landed(enemy, "right", 0.0, false, Traits.Hit.MELEE)
+	player.hit_hook().call(enemy, enemy.get_aim_position(), 10.0, false, 1.0)
+	check(world.projectiles.is_empty() and player.engine.rng.state == state, "blocked and projectile hits cannot trigger throws")
+	body.combat.throw_cooldown = 0.1
+	body.note_attack_landed(enemy, "right", 10.0, true, Traits.Hit.MELEE)
+	check(world.projectiles.is_empty() and player.engine.rng.state == state, "cooldown prevents the melee roll")
+	body.combat.throw_cooldown = 0.0
+	var stamina := body.stamina
+	enemy.position.x = 15.0
+	body.note_attack_landed(enemy, "right", 10.0, true, Traits.Hit.MELEE)
+	check(world.projectiles.is_empty() and body.stamina == stamina and body.combat.throw_cooldown == 0.0, "no nearby enemy costs nothing")
+	enemy.position.x = 2.0
+	var closer := throw_enemy(Vector3(0, 0, 1.5))
+	var farthest := throw_enemy(Vector3(-12, 0, 0))
+	player.engine.rng.state = state
+	body.note_attack_landed(enemy, "right", 10.0, true, Traits.Hit.MELEE)
+	check(world.projectiles.size() == 2 and body.rig.is_melee() and body.combat.aim_point == aim, "Reflex Throw uses volley upgrades without cancelling or turning the swing")
+	near(body.stamina, stamina - 14.0, "triggered throw pays once")
+	near(body.combat.throw_cooldown, 0.25, "triggered throw starts the shared cooldown")
+	if not world.projectiles.is_empty():
+		var first: Thrown = world.projectiles[0]
+		check(first.velocity.normalized().dot(first.global_position.direction_to(farthest.get_aim_position())) > 0.999,
+			"Reflex Throw aims at the farthest other enemy, including one exactly 12 m away")
+	farthest.alive = false
+	check(director.reflex_throw_target(body.global_position, enemy) == closer,
+		"a nearer enemy still beats the original victim when the distant one dies")
+	closer.replica = true
+	check(director.reflex_throw_target(body.global_position, enemy) == enemy,
+		"Reflex Throw ignores replicas and falls back to the live melee victim")
+	clear_arrows()
+	director.elements.clear()
+	director._mobs.clear()
+	director._mob_specs.clear()
+	farthest.free()
+	closer.free()
+	enemy.free()
+	advance(1.5)
+	world.roguelite = null
 
 func volley() -> void:
 	for discount in [0, 1, 5, 10]:
@@ -496,16 +703,13 @@ func replica_and_ai() -> void:
 	equip("dagger_iron")
 	body.authoritative = false
 	check(not body.combat.begin_throw(), "replica refuses thrown admission")
-	body.rig.begin_throw()
-	body.combat.release_throw()
-	check(throws == 0 and body.rig.phase == "READY", "replica's presented throw cannot launch")
+	check(throws == 0 and body.rig.phase == "READY", "replica cannot launch a throw")
 	near(body.stamina, 100.0, "replica thrown weapon never pays")
 	body.authoritative = true
-	check(body.combat.begin_throw(), "authority can prepare a throw")
+	check(body.combat.begin_throw(), "authority can throw on press")
 	body.combat.stop_for_action()
-	body.combat.release_throw()
-	near(body.stamina, 100.0, "cancelled throw is free")
-	check(throws == 0, "cancelled throw has no delayed projectile")
+	near(body.stamina, 92.0, "stopping after launch cannot refund the throw")
+	check(throws == 1, "stopping after launch cannot repeat the throw")
 	var ai_rig := Archer.new()
 	world.add_child(ai_rig)
 	ai_rig.set_physics_process(false)

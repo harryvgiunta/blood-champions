@@ -160,15 +160,21 @@ func check_staff_attacks() -> void:
 				rig.set_cover(false, Vector3.ZERO, setup[4], false, Vector3.ZERO)
 				rig.set_locomotion(setup[3], true, Vector3.FORWARD)
 				rig.advance_animation(0.3)
-				for variant in ["diagonal_right", "diagonal_left", "overhead"]:
+				for variant in ["diagonal_right", "diagonal_left", "overhead", "spin_slash"]:
 					check_staff_stroke(variant, surface, setup[2], "%s %.2f staff %d %s" % [setup[0], setup[2], kind, variant])
 	rig.set_cover(false, Vector3.ZERO, 0.0, false, Vector3.ZERO)
 
 func check_staff_stroke(variant: String, surface: int, height: float, label: String) -> void:
-	check(rig.begin_melee("right", variant), label + ": starts")
+	var duration: float
+	if variant == "spin_slash":
+		rig.begin_ability(Archer.AbilityRules.by_id(variant), Vector3.FORWARD)
+		duration = rig.ability_duration
+	else:
+		check(rig.begin_melee("right", variant), label + ": starts")
+		duration = rig.melee_seconds("right")
 	# The overhead traverses its entire contact arc in a tenth of the clip.
 	var rate := 120 if variant == "overhead" else 60
-	var dt: float = rig.melee_seconds("right") / rate
+	var dt := duration / rate
 	for frame in range(rate + rate / 6):
 		skin_body()
 		var base: Vector3 = rig.get_blade_base("right")

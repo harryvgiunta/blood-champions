@@ -17,6 +17,7 @@ const GateVisual = preload("res://scripts/roguelite/gate_visual.gd")
 const DISPLAY_FONT: FontFile = preload("res://assets/ui/fonts/PirataOne-Regular.ttf")
 
 const META := "roguelite_prop"
+const GEAR_STALL := "gear_stall"
 
 const INK := Color(0.96, 0.90, 0.74)
 const MUTED := Color(0.74, 0.68, 0.56)
@@ -119,16 +120,18 @@ static func chest(parent: Node3D, at: Vector3, style: String = "chest",
 
 # --- shop ------------------------------------------------------------------
 
-## The keeper displays three samples from the personal shelf.
+## The keeper displays three upgrades or a full row of personal armour.
 static func shop(parent: Node3D, at: Vector3, wares: Array, payload: Dictionary = {}) -> Node3D:
+	var gear := payload.has("shop_serial")
 	var root := Node3D.new()
-	root.name = "ShopIsland"
+	root.name = "GearStall" if gear else "ShopIsland"
+	tag_prop(root, GEAR_STALL if gear else "shop", payload)
 	parent.add_child(root)
 	# Props are handed a world point and stand on it: the island they hang from
 	# has its own transform, so a local assignment would double it.
 	root.global_position = at
 	var wood := Geo.material(Color(0.28, 0.20, 0.13), 0.0, 0.88)
-	var cloth := Geo.material(Color(0.24, 0.30, 0.28), 0.0, 0.94)
+	var cloth := Geo.material(Color("28557a") if gear else Color(0.24, 0.30, 0.28), 0.0, 0.94)
 	Geo.box(root, Vector3(2.4, 0.14, 1.0), Vector3(0.0, 1.05, 0.0), wood)
 	for side in [-1.0, 1.0]:
 		Geo.cylinder(root, 0.10, 0.10, 1.05,
@@ -146,13 +149,15 @@ static func shop(parent: Node3D, at: Vector3, wares: Array, payload: Dictionary 
 		if ware.get("compact", false):
 			compacts = true
 			break
-	if compacts:
+	if gear:
+		_plaque(root, "COMMON  ·  UNCOMMON", Vector3(0.0, 0.89, 0.52),
+			REWARD_COLOURS[Mods.CHEST_GEAR], Mods.RARITY_UNCOMMON, 1.85)
+	elif compacts:
 		_plaque(root, "GREED COMPACTS", Vector3(0.0, 0.89, 0.52),
 			_rarity_colour(Mods.RARITY_GREED), Mods.RARITY_GREED, 1.85)
 	_plaque(root, str(payload.get("label", "THE SHOP ISLAND")).to_upper(),
-		Vector3(0.0, 2.58, 0.0), Color(0.86, 0.70, 0.35),
-		Mods.RARITY_LEGENDARY, 2.00)
-	tag_prop(root, "shop", payload)
+		Vector3(0.0, 2.58, 0.0), REWARD_COLOURS[Mods.CHEST_GEAR] if gear else Color(0.86, 0.70, 0.35),
+		Mods.RARITY_UNCOMMON if gear else Mods.RARITY_LEGENDARY, 2.00)
 	return root
 
 
@@ -255,27 +260,35 @@ static func focus_detail(parent: Node3D, prop: Node3D, bounds: AABB) -> ItemDeta
 
 static func update_stock(shop_root: Node3D, wares: Array) -> void:
 	var samples := shop_root.get_node("Samples")
+	var gear := prop_kind(shop_root) == GEAR_STALL
 	var shown := 0
 	for ware: Dictionary in wares:
-		if ware.get("compact", false) or ware.has("piece") or shown >= 3:
+		if not gear and shown == 3:
+			break
+		if ware.get("compact", false) or ware.has("piece") != gear:
 			continue
-		var id := str(ware.id)
-		var sample := samples.get_node_or_null(NodePath(id)) as Node3D
+		# The model and its glow can be reused across rolls. The inscription
+		# belongs to the individual roll, even when its price hasn't changed.
+		var id := str(ware.piece.item_id) if gear else str(ware.id)
+		var tier := str(ware.rarity)
+		var key := id + "_" + tier if gear else id
+		var sample := samples.get_node_or_null(NodePath(key)) as Node3D
 		if sample == null:
 			sample = Node3D.new()
-			sample.name = id
+			sample.name = key
 			samples.add_child(sample)
-			var tier := str(ware.rarity)
-			var object := Specimen.build(id, "mod", tier)
-			object.scale = Vector3.ONE * 0.64
+			var object := Specimen.build(id, "gear" if gear else "mod", tier)
+			object.scale = Vector3.ONE * (0.42 if gear else 0.64)
 			sample.add_child(object)
-			var bounds: AABB = object.get_meta("bounds")
-			focus_detail(sample, shop_root, (object.transform * bounds).grow(0.07))
-		if sample.get_meta("price", -1) != ware.price:
+			var bounds: AABB = object.transform * object.get_meta("bounds")
+			sample.position = Vector3(0.0, 1.12 - bounds.position.y if gear else 1.48, 0.06)
+			focus_detail(sample, shop_root, bounds.grow(0.02 if gear else 0.07))
+		if sample.get_meta("price", -1) != ware.price or (gear and sample.get_meta("offer", "") != ware.id):
 			sample.set_meta("price", ware.price)
+			if gear: sample.set_meta("offer", ware.id)
 			var detail := sample.get_node("FocusDetail") as ItemDetail
-			detail.set_quote("%s  ·  %s  ·  %d GOLD" % [ware.name, str(ware.rarity).capitalize(), ware.price], ware.rarity)
-		sample.position = Vector3((shown - 1) * 0.78, 1.48, 0.06)
+			detail.set_quote("%s  ·  %s  ·  %d GOLD" % [ware.name, tier.capitalize(), ware.price], tier)
+		sample.position.x = (shown - 2) * 0.46 if gear else (shown - 1) * 0.78
 		sample.visible = not ware.get("sold", false)
 		if sample.get_index() != shown:
 			samples.move_child(sample, shown)

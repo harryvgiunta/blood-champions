@@ -258,16 +258,16 @@ func _check_field_gear() -> void:
 	var helmet: int = pack.add("armor_leather_head")
 	check(band.equip_player(id, "head", "armor_leather_head").ok, "an owned helmet is worn")
 	var piece := {"uid":"admin-mail", "slot":"chest", "item_id":"armor_mail_chest",
-		"name":"Mail Hauberk", "level":3, "set":Armor.SET_IDS.find("mail"), "mods":["steady_draw"]}
-	var before: int = player.engine.stacks_of("steady_draw")
+		"name":"Mail Hauberk", "level":3, "set":Armor.SET_IDS.find("mail"), "stats":{"max_hp_flat":12}}
+	var before: float = body.max_health
 	check(player.pack_armor(piece) and run.inventory_action(1, "equip", "run_pack", piece.uid, "").ok
-		and player.engine.stacks_of("steady_draw") == before + 1, "a welded chest piece is active")
+		and body.max_health == before + 12, "a rolled chest piece adds life")
 	check(not run.admin_equip_gear("arrow").ok and not run.admin_equip_gear("armor_plate_feet", "chest").ok
 		and not run.admin_equip_armor_set("unknown").ok and player.armor_piece("chest") == piece,
 		"invalid gear and slots leave the worn piece alone")
 	check(run.admin_equip_gear(piece.item_id).ok and player.armor_piece("chest").is_empty()
-		and player.packed_armor.get(piece.uid) == piece and player.engine.stacks_of("steady_draw") == before
-		and body.rig.armor_piece("chest") == piece.set, "the same base item stows the original and removes only its weld")
+		and player.packed_armor.get(piece.uid) == piece and body.max_health == before
+		and body.rig.armor_piece("chest") == piece.set, "the same base item stows the original and removes its life bonus")
 	check(run.admin_equip_armor_set("plate").ok and pack.has_serial("armor_leather_head", helmet)
 		and not pack.owns(piece.item_id), "a full set returns the owned helmet but not the preview loan")
 	for slot in Armor.SLOTS:

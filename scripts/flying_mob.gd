@@ -33,7 +33,8 @@ const FLYING_PROFILES := {
 		"display": "Screech bat", "kind": 95,
 		"health": 38.0, "damage": 7.0, "reach": 16.0,
 		"walk_speed": 3.0 * BAT_FLIGHT_RATE, "run_speed": 6.8 * BAT_FLIGHT_RATE, "orbit": 11.0,
-		"sight": 32.0, "gold": 10, "radius": 0.21, "height": 0.90, "aim": 0.59,
+		# At 5× boss size the radius still fits the 2.1 m steering probe.
+		"sight": 32.0, "gold": 10, "radius": 0.42, "height": 1.12, "aim": 0.59,
 		"windup": 0.5, "strike": 0.24, "recover": SPRAY_RECOVER,
 		"cooldown": 1.5 / BAT_ATTACK_RATE, "lunge": 0.0, "turn": 14.0,
 		"behaviour": "flyer", "strafe": 1.0, "blood": 0.65,

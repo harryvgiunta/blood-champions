@@ -71,6 +71,27 @@ const MOB_INTERVAL_SECONDS := 4.0 / WIRE_TICK_HZ
 ## always produces the same result, which is what lets the network regressions
 ## drive them without a peer.
 
+## Local effects play immediately; remote ones wait for their poses. A later
+## local serial must not suppress a queued remote effect. Retire old serials
+## without clearing the entire replay history when the window wraps.
+class ReceiptWindow:
+	const SIZE := 1024
+	var highest := 0
+	var _seen := PackedInt64Array()
+
+	func accept(serial: int) -> bool:
+		if serial <= 0 or serial <= highest - SIZE:
+			return false
+		if _seen.is_empty():
+			_seen.resize(SIZE)
+		var slot := serial % SIZE
+		if _seen[slot] == serial:
+			return false
+		_seen[slot] = serial
+		highest = maxi(highest, serial)
+		return true
+
+
 class InputRing:
 	## One unacknowledged movement frame per physics tick, oldest first.
 	const LIMIT := 256
@@ -151,12 +172,15 @@ class SnapshotTimeline:
 	var discontinuity_metres := DISCONTINUITY_METRES
 	var playout := 0.0
 	var started := false
+	var has_advanced := false
 	var jitter := 0.0
 	var restarts := 0
 	var _newest := -1
 	var _arrival := 0.0
 	var _previous_arrival := 0.0
 	var _previous_tick := -1
+	var _clock_ticks := 0.0
+	var _advanced_since_push := false
 
 	func configure(rate: float) -> void:
 		tick_seconds = 1.0 / maxf(rate, 1.0)
@@ -164,18 +188,28 @@ class SnapshotTimeline:
 	func clear() -> void:
 		samples.clear()
 		started = false
+		has_advanced = false
 		playout = 0.0
 		_newest = -1
 		_previous_tick = -1
+		_clock_ticks = 0.0
+		_advanced_since_push = false
 		jitter = 0.0
 
 	## Restarts the buffer at a known pose (mode changes, first packet).
 	func reset_to(position: Vector3, velocity: Vector3 = Vector3.ZERO, yaw: float = 0.0,
-			tick: int = 0, now: float = 0.0) -> void:
+			tick: int = 0, now: float = 0.0, payload: Variant = null) -> void:
 		clear()
-		samples.append({"tick": tick, "pos": position, "vel": velocity, "yaw": yaw})
+		delay_ticks = maxf(delay_ticks, floor_delay_ticks)
+		var entry := {"tick": tick, "pos": position, "vel": velocity, "yaw": yaw}
+		if payload != null:
+			entry["payload"] = payload
+		samples.append(entry)
 		_newest = tick
+		_previous_tick = tick
 		_arrival = now
+		_clock_ticks = float(tick)
+		_advanced_since_push = false
 		started = true
 		playout = float(tick) - delay_ticks
 
@@ -189,13 +223,18 @@ class SnapshotTimeline:
 	func render_tick() -> float:
 		return playout
 
+	## Our continuous local estimate of the host's arrival-aligned server tick.
+	func server_tick() -> float:
+		return _clock_ticks if started else float(_newest)
+
 	## True while the buffer is empty ahead of the playout clock.
 	func extrapolating() -> bool:
 		return not samples.is_empty() and playout > float(samples[-1].tick)
 
 	## Adds one authoritative state. `tick` must increase; a repeated or stale
 	## tick is ignored so a reordered datagram cannot rewind the body.
-	func push(tick: int, position: Vector3, velocity: Vector3, yaw: float, now: float) -> bool:
+	func push(tick: int, position: Vector3, velocity: Vector3, yaw: float, now: float,
+			payload: Variant = null) -> bool:
 		if tick <= _newest:
 			return false
 		if _previous_tick >= 0:
@@ -204,6 +243,7 @@ class SnapshotTimeline:
 			jitter = lerpf(jitter, absf(actual - expected), JITTER_SMOOTHING)
 			delay_ticks = clampf(maxf(MIN_DELAY_TICKS + jitter / tick_seconds * JITTER_GAIN,
 				floor_delay_ticks), MIN_DELAY_TICKS, MAX_DELAY_TICKS)
+		var raw_intent := velocity.length()
 		if not samples.is_empty():
 			# The pose is the truth and the velocity is the authority's intent.
 			# A body held against a wall reports its run speed while covering
@@ -218,18 +258,20 @@ class SnapshotTimeline:
 			if span > 0.0001:
 				var implied: Vector3 = (position - Vector3(previous.pos)) / span
 				if implied.length() < 24.0:
-					var intent := velocity.length()
-					velocity = implied if intent <= 0.0 else implied.limit_length(intent)
+					velocity = implied if raw_intent <= 0.0 else implied.limit_length(raw_intent)
 		var entry := {"tick": tick, "pos": position, "vel": velocity, "yaw": yaw}
+		if payload != null:
+			entry["payload"] = payload
 		if not samples.is_empty():
 			var previous: Dictionary = samples[-1]
 			var span := float(tick - int(previous.tick)) * tick_seconds
-			var explained := Vector3(previous.vel).length() * span * 1.5 + discontinuity_metres
+			var explained := maxf(Vector3(previous.vel).length(), raw_intent) * span * 1.6 + discontinuity_metres
 			if Vector3(previous.pos).distance_to(position) > explained:
 				# A teleport, not motion: restart so the body appears at the new
 				# pose instead of sliding across the gap.
 				samples.clear()
 				started = false
+				has_advanced = false
 				restarts += 1
 		samples.append(entry)
 		while samples.size() > MAX_SAMPLES:
@@ -245,23 +287,50 @@ class SnapshotTimeline:
 			# and leave it ahead of the floor the caller asked for until the
 			# second packet arrives.
 			delay_ticks = maxf(delay_ticks, floor_delay_ticks)
-			playout = float(tick) - delay_ticks
+			_clock_ticks = float(tick)
+			playout = _clock_ticks - delay_ticks
+		else:
+			var diff := float(tick) - _clock_ticks
+			if absf(diff) > CATCHUP_TICKS or (not _advanced_since_push and diff > 0.0):
+				_clock_ticks = float(tick)
+			elif diff > 0.0:
+				# Min-latency upper envelope: lock quickly onto fresher arrivals.
+				_clock_ticks += diff * 0.35
+			else:
+				# Late/jittered arrivals pull the clock back very gently so
+				# single-packet jitter never brakes smooth playout.
+				_clock_ticks += diff * 0.06
+		_advanced_since_push = false
 		return true
 
-	## Advances the playout clock by a render frame, easing toward the delay
-	## target instead of jumping when a packet arrives late or early. A clock
-	## ahead of the target has to be able to fall back: when jitter raises the
-	## delay, the playout starts out leading the buffer, and an easing that only
-	## slowed the clock down would leave it drawing the newest snapshot forever.
+	## Advances the playout clock by a render frame against our continuous
+	## server-tick estimate so playout holds an exact 1.000x pace between
+	## 15-20 Hz arrivals instead of oscillating on every packet boundary.
 	func advance(delta: float) -> void:
 		if not started or samples.is_empty():
 			return
-		var target := float(_newest) - delay_ticks
+		var step_ticks := delta / tick_seconds
+		var target := _clock_ticks - delay_ticks
 		var error := target - playout
+		# Advance our continuous server-tick estimate while bounding drift if packets stall.
+		_clock_ticks = minf(_clock_ticks + step_ticks, float(_newest) + maxf(extrapolation_ticks, 6.0))
+		_advanced_since_push = true
+		has_advanced = true
 		if absf(error) > CATCHUP_TICKS:
-			playout = target
+			playout = target + step_ticks
 			return
-		playout += (delta / tick_seconds) * (1.0 + clampf(error * 0.25, -0.90, 0.35))
+		playout += step_ticks * (1.0 + clampf(error * 0.18, -0.50, 0.35))
+
+	## Returns the latest buffered sample whose tick is at or before `playout`
+	## (or the oldest sample if playout has not reached it yet).
+	func sample_entry() -> Dictionary:
+		if samples.is_empty():
+			return {}
+		for index in range(samples.size() - 1, -1, -1):
+			var candidate: Dictionary = samples[index]
+			if float(candidate.tick) <= playout + 0.001:
+				return candidate
+		return samples[0]
 
 	## The body's pose at the playout clock.
 	func sample() -> Dictionary:
@@ -271,12 +340,20 @@ class SnapshotTimeline:
 		if playout >= float(newest.tick):
 			var over := minf(playout - float(newest.tick), extrapolation_ticks)
 			var velocity: Vector3 = newest.vel
-			return {"pos": Vector3(newest.pos) + velocity * (over * tick_seconds),
+			var out := {"pos": Vector3(newest.pos) + velocity * (over * tick_seconds),
 				"vel": velocity, "yaw": float(newest.yaw), "extrapolated": over > 0.001}
+			if newest.has("payload"):
+				out["payload"] = newest.payload
+				out["payload_tick"] = int(newest.tick)
+			return out
 		var oldest: Dictionary = samples[0]
 		if playout <= float(oldest.tick):
-			return {"pos": Vector3(oldest.pos), "vel": Vector3(oldest.vel),
+			var out := {"pos": Vector3(oldest.pos), "vel": Vector3(oldest.vel),
 				"yaw": float(oldest.yaw), "extrapolated": false}
+			if oldest.has("payload"):
+				out["payload"] = oldest.payload
+				out["payload_tick"] = int(oldest.tick)
+			return out
 		for index in range(1, samples.size()):
 			var after: Dictionary = samples[index]
 			if playout > float(after.tick):
@@ -284,15 +361,26 @@ class SnapshotTimeline:
 			var before: Dictionary = samples[index - 1]
 			var span := maxf(float(after.tick) - float(before.tick), 0.0001)
 			var weight := clampf((playout - float(before.tick)) / span, 0.0, 1.0)
-			return {
+			var out := {
 				"pos": Vector3(before.pos).lerp(Vector3(after.pos), weight),
 				"vel": Vector3(before.vel).lerp(Vector3(after.vel), weight),
 				"yaw": lerp_angle(float(before.yaw), float(after.yaw), weight),
 				"extrapolated": false,
 			}
+			if before.has("payload"):
+				out["payload"] = before.payload
+				out["payload_tick"] = int(before.tick)
+				if after.has("payload"):
+					out["next_payload"] = after.payload
+					out["weight"] = weight
+			return out
 		var last: Dictionary = samples[-1]
-		return {"pos": Vector3(last.pos), "vel": Vector3(last.vel),
+		var out := {"pos": Vector3(last.pos), "vel": Vector3(last.vel),
 			"yaw": float(last.yaw), "extrapolated": false}
+		if last.has("payload"):
+			out["payload"] = last.payload
+			out["payload_tick"] = int(last.tick)
+		return out
 
 
 ## A render buffer for one body: the wire clock, with the playout filled in from
@@ -349,6 +437,12 @@ class NetClock:
 	func newest_tick() -> int:
 		return timeline.newest_tick()
 
+	func server_tick() -> float:
+		return timeline.server_tick()
+
+	func delay_seconds() -> float:
+		return timeline.delay_ticks * timeline.tick_seconds
+
 	func clear() -> void:
 		timeline.clear()
 
@@ -394,7 +488,8 @@ class LagQueue:
 	var _items: Array = []
 	var _rng := RandomNumberGenerator.new()
 	var _in_burst := false
-	var _reliable_due := 0.0
+	var _reliable_due: Dictionary = {}
+	var _seq := 0
 
 	func configure(seconds: float, spread_seconds: float, loss: float = 0.0, burst: float = 0.0) -> void:
 		lag = maxf(seconds,0.0)
@@ -411,7 +506,8 @@ class LagQueue:
 		burst_drops = 0
 		reliable_retransmits = 0
 		_in_burst = false
-		_reliable_due = 0.0
+		_reliable_due.clear()
+		_seq = 0
 		waited = 0.0
 		delivered = 0
 
@@ -422,7 +518,7 @@ class LagQueue:
 	func mean_wait() -> float:
 		return 0.0 if delivered <= 0 else waited / float(delivered)
 
-	func defer(call: Callable, lossy: bool = false) -> void:
+	func defer(call: Callable, lossy: bool = false, peer_id: int = 0, channel: int = 0) -> void:
 		if not active():
 			call.call()
 			return
@@ -447,16 +543,19 @@ class LagQueue:
 				return
 		var now := Time.get_ticks_msec()/1000.0
 		var due := now + maxf(0.0, lag + _rng.randf_range(-jitter, jitter))
-		if not lossy and burst_loss > 0.0:
-			# Real ENet reliable-ordered channels preserve order and stall on
-			# retransmission rather than dropping or reordering reliable RPCs.
-			if drop > 0.0 and _rng.randf() < drop:
+		if not lossy:
+			# Real ENet reliable-ordered channels ALWAYS preserve FIFO order per
+			# (peer, channel) and stall on packet loss instead of reordering.
+			var lane := Vector2i(peer_id, channel)
+			var prev_due := float(_reliable_due.get(lane, 0.0))
+			if drop > 0.0 and drop < 1.0 and _rng.randf() < drop:
 				due += maxf(0.04, lag * 1.6 + _rng.randf_range(0.0, jitter))
 				reliable_retransmits += 1
-			if due < _reliable_due:
-				due = _reliable_due
-			_reliable_due = due
-		_items.append({"at": due, "from": now, "call": call})
+			if due < prev_due:
+				due = prev_due
+			_reliable_due[lane] = due
+		_seq += 1
+		_items.append({"at": due, "from": now, "seq": _seq, "call": call})
 		held = _items.size()
 
 	## Releases what the wall clock has made due. The caller owns the tick: a peer
@@ -465,8 +564,9 @@ class LagQueue:
 	func drain() -> void:
 		release(Time.get_ticks_msec() / 1000.0)
 
-	## Runs every callback whose delay has elapsed. Due calls are collected
-	## first, so a callback may queue more work without disturbing the sweep.
+	## Runs every callback whose delay has elapsed, sorted by exact due time
+	## (and enqueue order on ties). Due calls are collected first so a callback
+	## may queue more work without disturbing the sweep.
 	func release(now: float) -> void:
 		if _items.is_empty():
 			return
@@ -479,6 +579,13 @@ class LagQueue:
 				pending.append(item)
 		_items = pending
 		held = _items.size()
+		if due.size() > 1:
+			due.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				var da := float(a.at)
+				var db := float(b.at)
+				if absf(da - db) > 0.000001:
+					return da < db
+				return int(a.seq) < int(b.seq))
 		for item in due:
 			waited += maxf(0.0, now - float(item.get("from", item.at)))
 			delivered += 1
@@ -493,6 +600,7 @@ class LagQueue:
 		burst_drops = 0
 		reliable_retransmits = 0
 		_in_burst = false
-		_reliable_due = 0.0
+		_reliable_due.clear()
+		_seq = 0
 		waited = 0.0
 		delivered = 0

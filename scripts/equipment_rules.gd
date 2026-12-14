@@ -1,20 +1,18 @@
 extends RefCounted
 ## Legal equipment slots and their categories. Ownership transfers belong to the player inventory.
 ##
-## The slots are steel and armour only. There is no neck and no ring: a body's
-## growth is the run's upgrades and the skills it carries, so nothing worn has to
-## be managed in a slot the fight never reads.
+## Ring and neck have display labels, but only the run overlay wears them.
 
 const SLOTS := ["head","chest","hands","legs","feet","main","off"]
 const SLOT_LABELS := {
 	"head":"Head", "chest":"Chest", "hands":"Hands", "legs":"Legs", "feet":"Boots",
-	"main":"Main Hand", "off":"Off-Hand",
+	"main":"Main Hand", "off":"Off-Hand", "ring":"Ring", "neck":"Neck",
 }
 ## Every category the catalog uses. `misc` is carried, never worn: a bandage is a
 ## dressing. `ammo` is the other carried kind - shafts the quiver counts and a bow
 ## spends.
 const CATEGORIES := ["1h","2h","bow","staff","shield","focus","armor",
-	"armor_bundle","misc","ammo"]
+	"armor_bundle","misc","ammo","jewelry"]
 const EQUIPPABLE := ["1h","2h","bow","staff","shield","focus","armor"]
 const TWO_HANDED := ["2h","bow","staff"]
 

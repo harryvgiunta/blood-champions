@@ -231,9 +231,8 @@ func _rehearse(item: Dictionary) -> void:
 			var count: int = actor.stack_nock(1)
 			_record("nock_input", {"shafts": count})
 			stacked = count == int(item.nock)
-		if action in ["shoot", "throw"] and stacked and not release_requested and actor.rig.draw_amount >= float(item.get("charge", 0.98)):
-			if action == "shoot": actor.combat.release_draw()
-			else: actor.combat.release_throw()
+		if action == "shoot" and stacked and not release_requested and actor.rig.draw_amount >= float(item.get("charge", 0.98)):
+			actor.combat.release_draw()
 			release_requested = true
 			_record("release_input")
 		# A fixed wind-up fraction can exhaust the parry clock before a slow blow lands.

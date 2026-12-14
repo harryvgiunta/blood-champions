@@ -123,7 +123,7 @@ volume or the grind.
 
 | System | Blood Champions status | Gap |
 | --- | --- | --- |
-| Loot | 172 rows, five families, four tiers, stacking, per-body drafts, armour weld | The pool is deep; the surfaces that expose it are still narrow. |
+| Loot | 172 rows, five families, four tiers, stacking, per-body drafts, rolled gear stats | The pool is deep; the surfaces that expose it are still narrow. |
 | Run block | 10 levels: 1–5 combat, 6 market, 7–8 combat, 9 full shop, 10 boss | One objective: kill the wave. |
 | Factions | Watchers, demons, blood clones with distinct pools/kits | No enemy affixes or per-run buffs. |
 | Risk | Chest tiers; trials designed; greed on the stall and the hoard | No totem of any kind; no priced shop choice. |

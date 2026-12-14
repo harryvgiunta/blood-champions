@@ -52,10 +52,7 @@ func attack(id: String, kind: String) -> Vector3:
 	var previous = game.projectiles.back() if not game.projectiles.is_empty() else null
 	check(body.combat.begin_throw() if throwing else body.combat.begin_draw(), "begin " + id)
 	var charge := 0
-	if throwing:
-		charge = ticks_to("T_HOLD")
-		body.combat.release_throw()
-	elif not body.rig.is_crossbow():
+	if not throwing and not body.rig.is_crossbow():
 		charge = ticks_to("HOLDING")
 		body.combat.release_draw()
 	var missile = game.projectiles.back() if not game.projectiles.is_empty() else null

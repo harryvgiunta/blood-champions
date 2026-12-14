@@ -33,9 +33,9 @@ class Lane extends "res://scripts/warband/world_scene.gd":
 # actually paid. Polling health on the next frame misattributes a fast cut.
 class Partner extends Body:
 	signal paid_hit(source: int, amount: float)
-	func take_damage(amount: float, source_id: int, headshot := false, react := true, weapon_class := "") -> void:
+	func take_damage(amount: float, source_id: int, headshot := false, react := true, weapon_class := "", incoming := Vector3.ZERO) -> void:
 		var before := health
-		super(amount, source_id, headshot, react, weapon_class)
+		super(amount, source_id, headshot, react, weapon_class, incoming)
 		if health < before: paid_hit.emit(source_id, before - health)
 
 var stage: Control
@@ -417,9 +417,8 @@ func _rehearse(item: Dictionary) -> void:
 		if tick == 0 and not _start():
 			_fail("gameplay action refused")
 			return
-		if action in ["shoot", "throw"] and birth < 0 and actor.rig.draw_amount >= 0.98:
-			if action == "shoot": actor.combat.release_draw()
-			else: actor.combat.release_throw()
+		if action == "shoot" and birth < 0 and actor.rig.draw_amount >= 0.98:
+			actor.combat.release_draw()
 		_step(tick % 3 == 0)
 		if birth == tick:
 			if not is_instance_valid(projectile):
@@ -465,7 +464,7 @@ func _rehearse(item: Dictionary) -> void:
 		_fail("effect not on skill cue")
 	if action == "throw":
 		var cap := int(Rack.get_weapon(row.main).throw_charges)
-		var charges := int(lanes[0].roguelite.players[1].throw_charges[0])
+		var charges := int(lanes[0].roguelite.players[1].throw_charges)
 		row.events.charges_after = charges
 		if charges != cap - 1: _fail("throw did not spend the registered charge")
 	row.end_tick = tick
@@ -494,10 +493,15 @@ func _phase(rig, beat: String) -> bool:
 		if beat == "load": return t >= window.x * 0.58 and t < window.x
 		if beat == "live": return paid >= 0 and rig.in_strike_window(hand)
 		return t >= lerpf(window.y, rig.melee_seconds(hand), 0.40)
-	if action in ["shoot", "throw"]:
-		if beat == "load": return rig.phase in ["DRAWING", "T_DRAW", "HOLDING", "T_HOLD"] and rig.draw_amount >= 0.70
-		if beat == "live": return birth >= 0 and rig.phase in ["RELEASE", "T_RELEASE"]
-		return rig.phase in ["RECOVER", "T_RECOVER"] and rig.get_recovery_progress() >= 0.30
+	if action == "throw":
+		# The first two beats now sample the launch and its follow-through.
+		if beat == "load": return birth == 0 and rig.phase == "T_RELEASE" and rig._phase_time >= 0.08
+		if beat == "live": return rig.phase == "T_RELEASE" and rig._phase_time >= 0.20
+		return rig.phase == "T_RECOVER" and rig.get_recovery_progress() >= 0.40
+	if action == "shoot":
+		if beat == "load": return rig.phase in ["DRAWING", "HOLDING"] and rig.draw_amount >= 0.70
+		if beat == "live": return birth >= 0 and rig.phase == "RELEASE"
+		return rig.phase == "RECOVER" and rig.get_recovery_progress() >= 0.30
 	if not rig.is_ability() or rig.ability_id != skill: return false
 	var def := Rules.by_id(skill)
 	var at := float(def.cues[0].at)

@@ -113,6 +113,9 @@ var wave_pursuit := false
 var replica := false
 ## Buffered server states for the replica's delayed render.
 var _timeline = NetReplication.mob_timeline()
+var _applied_payload_tick := -1
+var _timeline_discontinuity := false
+var _silent_death := false
 var _received_pose := false
 var safe_center := Vector3.ZERO
 var home := Vector3.ZERO
@@ -936,6 +939,7 @@ func set_streamed(value: bool, tick: int = -1) -> void:
 		return
 	_stream_left = maxi(_stream_left, tick)
 	_received_pose = false
+	_applied_payload_tick = -1
 	stale = false
 	_timeline.clear()
 	_apply_shown()
@@ -1968,9 +1972,11 @@ func _enter_dead(announce: bool, severed := Vector3.ZERO, damage := 0.0,
 			SeveredBody.split(_visual, cleaved, maxf(damage, 30.0), _cleave_kind)
 		_visual.die(fall)
 	# Presentation, so every machine that runs this body hears it: the authority
-	# because it killed it, a replica because the snapshot just said so. `alive`
-	# is already false, so this cannot fire twice.
-	_voice.say("death")
+	# because it killed it, a replica because the snapshot just said so. Already-dead
+	# distant corpses entering interest settle silently without phantom screams.
+	if not _silent_death:
+		_voice.say("death")
+	_silent_death = false
 	if announce:
 		Perf.begin("mob.defeated")
 		defeated.emit(self, int(profile.gold))
@@ -2034,18 +2040,25 @@ func snapshot() -> Dictionary:
 ## Feeds one authoritative pose into the render buffer. The first packet and
 ## any teleport restart the buffer; everything else interpolates.
 func _ingest_pose(state: Dictionary, tick: int) -> void:
+	_timeline_discontinuity = false
 	var point: Vector3 = state.p
 	var yaw := float(state.y)
 	var speed: Vector3 = state.v
 	var at := tick if tick >= 0 else _timeline.newest_tick() + 1
 	var now := Time.get_ticks_msec()/1000.0
 	if not _received_pose:
-		_timeline.reset_to(point,speed,yaw,at,now)
+		_timeline.reset_to(point, speed, yaw, at, now, state)
 		global_position = point
 		rotation.y = yaw
 		_received_pose = true
+		_timeline_discontinuity = true
+		_applied_payload_tick = -1
 		return
-	_timeline.push(at,point,speed,yaw,now)
+	var restarts: int = _timeline.restarts
+	_timeline.push(at, point, speed, yaw, now, state)
+	if _timeline.restarts != restarts:
+		_timeline_discontinuity = true
+		global_position = point
 	rotation.y = _timeline.sample().yaw
 
 
@@ -2068,32 +2081,30 @@ func _replay_tick(delta: float) -> void:
 	var sample: Dictionary = _timeline.sample()
 	global_position = sample.pos
 	rotation.y = sample.yaw
+	if sample.has("payload"):
+		var ptick := int(sample.get("payload_tick", -1))
+		if ptick != _applied_payload_tick:
+			_apply_replica_pose(sample.payload, false, ptick)
 
 
-func _obsolete_sample(tick: int) -> bool:
-	return tick >= 0 and (tick <= _stream_left or (_received_pose and tick <= _timeline.newest_tick()))
+func _apply_subclass_pose(_snap: Dictionary, _admission: bool) -> void:
+	pass
 
 
-## Presentation-side mirror of the host's mob: the host owns AI, damage and
-## gold, so a replica only replays the snapshot it was handed.
-func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
-	if _obsolete_sample(tick):
-		return # Reject the whole sample, not just its transform: no stale wrist, loose or life.
-	var hit_admission := not _received_pose or stale
-	var previous_health := health
-	var was_alive := alive
+## Apply the playout-aligned combat/locomotion pose, voice, and swing cues at
+## the exact server tick currently drawn by `_timeline` so windups and slashes
+## match interpolated feet and facing.
+func _apply_replica_pose(snap: Dictionary, admission: bool, ptick: int) -> void:
+	_applied_payload_tick = ptick
 	var previous_state := self.state
 	var previous_time := _state_time
-	var continuing: bool = _received_pose and not stale and previous_state == state.s and float(state.t) >= _last_wire_time
-	_ingest_pose(state,tick)
-	self.state = state.s
-	_state_time = state.t
+	var continuing: bool = not admission and previous_state == snap.s and float(snap.t) >= _last_wire_time
+	self.state = snap.s
+	_state_time = snap.t
 	_last_wire_time = _state_time
 	if continuing and self.state in ["CAST", "WINDUP", "STRIKE", "RECOVER"]:
-		# A delayed in-phase correction can brake, but never run the wrists
-		# backwards. The next phase always takes the host's exact sample.
 		_state_time = maxf(previous_time, _state_time)
-	var action: Vector4 = state.get("x", Vector4.ZERO)
+	var action: Vector4 = snap.get("x", Vector4.ZERO)
 	var key := int(action.x)
 	if key >= 0 and key < ATTACK_KEYS.size() and _committed_attack != ATTACK_KEYS[key]:
 		_commit_attack(ATTACK_KEYS[key])
@@ -2108,6 +2119,32 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 	var nx := float((((bits >> 12) & 63) ^ 32) - 32) / 31.0
 	var nz := float((((bits >> 18) & 63) ^ 32) - 32) / 31.0
 	_remote_floor = Vector3(nx, sqrt(maxf(0.0, 1.0 - nx * nx - nz * nz)), nz).normalized()
+	velocity = snap.v
+	_replica_grounded = bool(snap.get("g", true))
+	_apply_subclass_pose(snap, admission)
+	if alive and is_instance_valid(_visual):
+		_advance_presentation()
+	if not admission and alive:
+		if (previous_state != "WINDUP" and self.state == "WINDUP") \
+				or (previous_state != "CAST" and self.state == "CAST"):
+			_voice.say("attack")
+		if previous_state != "STRIKE" and self.state == "STRIKE" and _committed_attack != "bow":
+			SfxScript.swing(self, blood_strike_point())
+
+
+func _obsolete_sample(tick: int) -> bool:
+	return tick >= 0 and (tick <= _stream_left or (_received_pose and tick <= _timeline.newest_tick()))
+
+
+## Presentation-side mirror of the host's mob: the host owns AI, damage and
+## gold, so a replica only replays the snapshot it was handed.
+func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
+	if _obsolete_sample(tick):
+		return # Reject the whole sample, not just its transform: no stale wrist, loose or life.
+	var hit_admission := not _received_pose or stale
+	var previous_health := health
+	var was_alive := alive
+	_ingest_pose(state, tick)
 	# The pool the host scaled this body to: a wave's life rides on it, and a bar
 	# that only knew the authored pool would read a doubled body as half dead.
 	max_health = float(state.get("m", max_health))
@@ -2115,8 +2152,6 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 	alive = state.a
 	if not alive or tick < 0 or tick >= int(get_meta(&"receipt_hp_tick", -1)):
 		health = next_health
-	velocity = state.v
-	_replica_grounded = bool(state.get("g", true))
 	_state_at = Time.get_ticks_msec() / 1000.0
 	stale = false
 	if replica:
@@ -2128,18 +2163,12 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 		if dormant:
 			mob_wake()
 		_apply_shown()
-	# DEAD isn't another combat sample. Only the receipt below may hand off
-	# the last displayed pose, after severing, regardless of presentation LOD.
-	if alive and is_instance_valid(_visual):
-		_advance_presentation()
+	# Buffer animation/action pose on `_timeline` during live playout so windups,
+	# swings and audio align with interpolated root motion. Apply immediately on
+	# admission, teleports, death, or synchronous unit tests.
+	if hit_admission or _timeline_discontinuity or not alive or tick < 0 or not _timeline.has_advanced:
+		_apply_replica_pose(state, hit_admission, tick)
 	HitFeedback.observe(self, int(state.get("hit", _hit_serial)), hit_admission, blood_rig())
-	# The host commits the swing; the guest hears the windup/cast off the state change
-	# the snapshot carries, and the melee swing whoosh on STRIKE entry.
-	if (previous_state != "WINDUP" and self.state == "WINDUP") \
-			or (previous_state != "CAST" and self.state == "CAST"):
-		_voice.say("attack")
-	if previous_state != "STRIKE" and self.state == "STRIKE" and _committed_attack != "bow":
-		SfxScript.swing(self, blood_strike_point())
 	if not hit_admission and not CombatReceipts.client_receipt_driven and health < previous_health:
 		var applied: float = previous_health - health
 		DamageNumbers.spawn(self, get_aim_position(), applied, false, false, "SLAIN" if health <= 0.0 else "")
@@ -2149,6 +2178,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1) -> void:
 		var cause: Vector4 = state.get("k", Vector4.ZERO)
 		_cleave_kind = "vertical" if cause.w > 2.5 else "horizontal"
 		var sever_damage := maxf(previous_health - health, 30.0)
+		_silent_death = bool(state.get("silent", false))
 		_enter_dead(false,
 			Vector3(cause.x, cause.y, cause.z) if cause.w > 0.5 and cause.w < 1.5 \
 				else Vector3.ZERO,

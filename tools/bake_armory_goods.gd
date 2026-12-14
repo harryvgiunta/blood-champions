@@ -22,7 +22,7 @@ func _run() -> void:
 	var armor_only := OS.get_cmdline_user_args().has("--armor")
 	for id: String in Catalog.ITEMS:
 		var item: Dictionary = Catalog.ITEMS[id]
-		if item.slot in ["main", "off"]:
+		if item.slot in ["main", "off"] or item.category == "jewelry":
 			continue
 		var path := Goods.source_path(item)
 		if armor_only and path not in [Goods.RANGER, Goods.MAKESHIFT]:

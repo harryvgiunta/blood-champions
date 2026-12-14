@@ -37,12 +37,10 @@ func setup(owner_director) -> void:
 	director = owner_director
 
 
-## Host: call after standing/queuing the faction. Leave a complete physics
-## step for stage, actors and removed colliders to register before surveying.
+## Host: call after standing the faction or the market fixtures. Leave a
+## physics step for the new floor and removed colliders before surveying.
 func begin_floor() -> void:
-	if director.is_client() or not _combat_floor() or not director.wave_active:
-		return
-	if _same_floor():
+	if not Posts.can_survey(director) or _same_floor():
 		return
 	_open()
 	_survey_frame = Engine.get_physics_frames() + 2
@@ -53,22 +51,28 @@ func _physics_process(_delta: float) -> void:
 	if Engine.get_physics_frames() < _survey_frame:
 		return
 	set_physics_process(false)
-	if _survey != null or _closed or not _same_floor() or not _combat_floor() or not director.wave_active:
+	if _survey != null or _closed or not _same_floor():
 		return
 	var serial := 0
 	_survey = Posts._survey(director)
 	if _survey == null:
 		return
-	for post in _survey.layout(Posts.bonus_posts(director)):
+	var bonus := 0 if director.market_level else Posts.bonus_posts(director)
+	for post in _survey.layout(bonus):
 		serial += 1
 		var body := _mount(serial, post.kind, post.at)
 		body.struck.connect(_on_hit)
 		director._broadcast(_receipt("spawn", body))
 
 
-func _combat_floor() -> bool:
-	return director.run_active and director.level > 0 and not director.shop_level \
+## Existing relics remain breakable after a wave clears or market gates open.
+func _relic_floor() -> bool:
+	return director.run_active and director.level > 0 and (not director.shop_level or director.market_level) \
 		and is_instance_valid(director.stage) and director.stage.is_inside_tree()
+
+
+func _combat_floor() -> bool:
+	return not director.shop_level and _relic_floor()
 
 
 func _same_floor() -> bool:
@@ -129,7 +133,7 @@ func _receipt(op: String, body: Body) -> Dictionary:
 
 
 func _on_hit(body: Body, damage: float, source: int) -> void:
-	if director.is_client() or not _combat_floor() or not _same_floor() or _closed \
+	if director.is_client() or not _relic_floor() or not _same_floor() or _closed \
 			or not body.alive or _live.get(body.serial) != body:
 		return
 	var hp := maxf(0.0, body.health - damage)
@@ -228,12 +232,14 @@ func reserve_live_posts(posts: Array[Vector3]) -> void:
 ## not a damage delta. A terminal without a body records only its tombstone:
 ## a late join must not hear yesterday's battle or pay its cache again.
 func apply_event(event: Dictionary) -> void:
-	if not director.is_client() or not _combat_floor() or event.get("t") != "relic" \
+	if not director.is_client() or not _relic_floor() or event.get("t") != "relic" \
 			or int(event.get("seed", -1)) != director.run_seed \
 			or int(event.get("field", -1)) != director._floor_serial:
 		return
 	var id := int(event.get("id", 0))
 	var kind := str(event.get("kind", ""))
+	if director.market_level and kind not in Posts.MARKET_KINDS:
+		return
 	var op := str(event.get("op", ""))
 	var at: Vector3 = event.get("at", Vector3.INF)
 	var hp := float(event.get("hp", -1.0))
@@ -265,8 +271,12 @@ func apply_event(event: Dictionary) -> void:
 		_sound(kind, false, body.get_aim_position())
 
 
-func sync_peer() -> void:
-	if director.is_client() or _closed or not _same_floor() or not _combat_floor():
+func sync_peer(peer: int = 0) -> void:
+	if director.is_client() or _closed or not _same_floor() or not _relic_floor():
 		return
 	for body in _live.values():
-		director._broadcast(_receipt("spawn", body))
+		var packet := _receipt("spawn", body)
+		if peer > 1 and director.has_method("_send_to"):
+			director._send_to(peer, packet)
+		else:
+			director._broadcast(packet)

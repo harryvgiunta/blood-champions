@@ -318,7 +318,7 @@ The AI takes a random card. The chest still revives the downed.
 | Portal at the end of an island | Three **gate contracts** at the end of a level | Same decision point; the door is the draft. |
 | Island type / challenge modifier | **Trial** (Duel, Swarm, Tithe, Fog, Spiked, Reliquary, Forge, Greed) | Same risk layer, re-cut to our verbs and our numbers. |
 | Reward chest category | **Chest pool** (Arms, Arts, Body, Edge, Relic, Greed) + tier | Same promise: the category is chosen before the fight. |
-| Chest: 3 choices, take 1 | Chest: 3 offers, take 1; Hoard 4, take 2 | Same shape, with our per-body offers and armour weld. |
+| Chest: 3 choices, take 1 | Chest: 3 offers, take 1; Hoard 4, take 2 | Same shape, with personal offers and rolled gear stats. |
 | Four biomes, finite run then loop | Three factions, endless 10-level blocks | We keep the block, not the finite campaign. |
 | Crystals and a shop island | Gold, the level-6 market and the level-9 stall | Existing economy; no new currency. |
 | Keys unlock random content | Keys open the deterministic rack | Our identity; no gacha. |
@@ -552,8 +552,8 @@ specific places, not as a new currency:
    count are chosen at the gate.
 2. **The chest augments the build after the fight** — pick one of three (two of
    four on the Hoard); duplicates level a row.
-3. **The armour augments the body** — the piece that pops from the lid can weld
-   one to three mods, exactly as it does today.
+3. **Gear augments the body** — each piece has two to four stats that apply
+   while worn, independently of the upgrades picked from cards.
 
 That is the whole “augment” story. No new consumable, no second shop, no
 enchantment menu.
@@ -718,9 +718,8 @@ Phase-2 objectives (new state, not new maps):
 
 - Gold: unchanged base clear/kill/chest payouts; trials add a multiplier, never
   a new currency.
-- Armour: unchanged; every body that opens the chest still gets a piece, and
-  the piece can still weld 1–3 mods. That weld is the third layer of “augmenting
-  the chest.”
+- Gear: a personal choice of two armor pieces and a ring or amulet. Caches and
+  boss hoards also give one rolled armor piece to carry.
 - Keys: unchanged. Boss only; banked through a wipe; only the Weapon Rack
   spends them.
 
@@ -899,9 +898,9 @@ line.
 
 | Per clear | Before | Landed first slice |
 | --- | ---: | ---: |
-| Chest | 1 random row (`2` on a boss hoard) | 1 choice from 3 from the promised surface and tier; 2X stands a second chest of the same promise; a Key chest pays keys and a Gear chest offers 3 items to choose 1, carried until equipped; the boss hoard still auto-rolls 2 |
+| Chest | 1 random row (`2` on a boss hoard) | 1 choice from 3 from the promised surface and tier; 2X stands a second chest of the same promise; a Key chest pays keys and a Gear chest equips one choice from two armor pieces and a jewel; the boss hoard still auto-rolls 2 |
 | Growth surfaces | 1 pedestal choice from 3 a body, plus the chest | **merged**: one chest, one choice from 3 a body - the level's own reward |
-| Armour | 1 piece per opener, 0–3 welded mods | 1 piece per opener, 1–3 welded mods (never none) |
+| Armour | 1 piece per opener, 0–3 welded mods | Rolled gear carries 2–4 stats, not upgrade ranks |
 | Gold | base + kills + chest | base + kills + chest; the harder gate pays a better/2X chest, not a gold multiplier |
 | Keys | boss only | boss only |
 

@@ -3,7 +3,6 @@ extends SceneTree
 ## pick must go empty rather than widen its weapon class or resurrect a spent row.
 const Rules = preload("res://scripts/ability_rules.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
-const Armor = preload("res://scripts/roguelite/armor_loot.gd")
 const Player = preload("res://scripts/roguelite/run_player.gd")
 const Body = preload("res://scripts/warband/warband_body.gd")
 const Archer = preload("res://scripts/archer.gd")
@@ -187,7 +186,7 @@ func check_surfaces(run: Player, rng: RandomNumberGenerator) -> void:
 			exhausted.append_array(by_tier[index])
 			check(Mods.deal(rng, Mods.promise(surface, tier), 3, exhausted, tags).is_empty(),
 				"%s: exhausted %s/%s borrowed another category, class or tier" % [run.weapon_id, surface, tier])
-	for source in [Mods.SOURCE_WELD, Mods.SOURCE_CACHE, Mods.SOURCE_STALL, Mods.SOURCE_HOARD]:
+	for source in [Mods.SOURCE_CACHE, Mods.SOURCE_STALL, Mods.SOURCE_HOARD]:
 		var cards := Mods.roll_shelf(rng, source, 5, 10, 0, spent, tags)
 		var expected_tiers := Mods.source_tiers(source, 5)
 		for id in eligible:
@@ -196,14 +195,8 @@ func check_surfaces(run: Player, rng: RandomNumberGenerator) -> void:
 			check(eligible.has(id), "%s: %s offered %s" % [run.weapon_id, source, id])
 	var hoard := Mods.hoard(rng, 1, 0, 5, spent, tags)
 	check(hoard.size() == 1 and by_tier[2].has(hoard[0]), "%s: wrong guaranteed legendary %s" % [run.weapon_id, hoard])
-	var last: String = by_tier[2][0]
-	for id in eligible:
-		if id != last:
-			spent.append(id)
-	var armor := Armor.roll(rng, 1, 1, {}, 0, spent, tags)
-	check(armor.mods == [last], "%s: weld fallback selected %s" % [run.weapon_id, armor.mods])
-	spent.append(last)
-	check(Mods.pick_legal(rng, spent, tags).is_empty(), "Exhausted hand crossed weapon classes")
+	spent.append_array(eligible)
+	check(Mods.hoard(rng, 1, 0, 5, spent, tags).is_empty(), "Exhausted hand crossed weapon classes")
 
 
 func check_categories(rng: RandomNumberGenerator) -> void:
@@ -226,7 +219,10 @@ func check_categories(rng: RandomNumberGenerator) -> void:
 		"glass_springs": ["attack"],
 		"copper_lungs": ["speed"],
 		"black_contract": [],
-		"heavy_throw": ["weapons", "damage"],
+		"heavy_throw": ["damage"],
+		"cold_throw": ["damage"], "fire_throw": ["damage"], "nature_throw": ["damage"],
+		"double_throw": ["luck"], "triple_throw": ["luck"],
+		"melee_throw": ["weapons", "luck"], "quick_throw": ["speed"],
 		"sticky_throw": ["weapons", "damage"],
 		"wide_burst": ["weapons"],
 		"braced_guard": ["weapons", "health", "stamina"],

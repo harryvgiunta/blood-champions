@@ -13,6 +13,7 @@ extends Control
 const LedgerThemeScript = preload("res://scripts/ui/ledger_theme.gd")
 const SettingsScript = preload("res://scripts/ui/settings_menu.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
+const UPnPHelper = preload("res://scripts/warband/upnp_helper.gd")
 const HEARTHSTEAD_PLATE := preload("res://assets/ui/hearthstead_plate.png")
 const HOME_KEYS := "Tab  ·  Select      /      Enter  ·  Open      /      Esc  ·  Settings"
 
@@ -45,9 +46,14 @@ var _join_layer: Control
 var _name_input: LineEdit
 var _address_input: LineEdit
 var _port_input: SpinBox
+var _password_input: LineEdit
 var _port_draft: String
 var _port_edited := false
 var _form_error: Label
+var _host_name_input: LineEdit
+var _host_port_input: SpinBox
+var _host_name_edited := false
+var _host_port_edited := false
 
 var crash_notice: Panel
 ## Escape's own window: the menu has no pause to offer, but the mix still needs
@@ -130,6 +136,39 @@ func _build() -> void:
 	_settings_button.custom_minimum_size = Vector2(156, 42)
 	var quit := _plate(utilities, "Quit", "", _quit)
 	quit.custom_minimum_size = Vector2(156, 42)
+
+	var host_row := HBoxContainer.new()
+	host_row.name = "HostIdentity"
+	host_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	host_row.add_theme_constant_override("separation", 8)
+	_doors.add_child(host_row)
+	var cache := get_node_or_null("/root/NetCache")
+	_host_name_input = LineEdit.new()
+	_host_name_input.name = "HostName"
+	_host_name_input.placeholder_text = "Your Name"
+	_host_name_input.max_length = NAME_LENGTH
+	_host_name_input.text = DEFAULT_NAME if cache == null else str(cache.player_name)
+	_host_name_input.custom_minimum_size = Vector2(194, 34)
+	_host_name_input.add_theme_font_size_override("font_size", 15)
+	_host_name_input.add_theme_stylebox_override("focus", _focus_ring)
+	_host_name_input.tooltip_text = "Display name when hosting."
+	_host_name_input.text_changed.connect(func(_t: String): _host_name_edited = true)
+	host_row.add_child(_host_name_input)
+	_host_port_input = SpinBox.new()
+	_host_port_input.name = "HostPort"
+	_host_port_input.min_value = MIN_PORT
+	_host_port_input.max_value = MAX_PORT
+	_host_port_input.value = clampi(DEFAULT_PORT if cache == null else int(cache.host_port), MIN_PORT, MAX_PORT)
+	_host_port_input.custom_minimum_size = Vector2(122, 34)
+	_host_port_input.prefix = "UDP "
+	_host_port_input.tooltip_text = "UDP port when hosting."
+	var hpe := _host_port_input.get_line_edit()
+	hpe.add_theme_font_size_override("font_size", 15)
+	hpe.add_theme_stylebox_override("focus", _focus_ring)
+	_host_port_input.value_changed.connect(func(_v: float): _host_port_edited = true)
+	hpe.text_changed.connect(func(_t: String): _host_port_edited = true)
+	host_row.add_child(_host_port_input)
+
 	_status = _center_label(_doors, "", 19, TEAL)
 	_status.custom_minimum_size.y = 50
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -254,6 +293,14 @@ func _play() -> void:
 	var cache := get_node_or_null("/root/NetCache")
 	var player_name := DEFAULT_NAME if cache == null else str(cache.player_name)
 	var port := DEFAULT_PORT if cache == null else int(cache.host_port)
+	if _host_name_edited and _host_name_input != null:
+		player_name = _clean_name(_host_name_input.text)
+	if _host_port_edited and _host_port_input != null:
+		var typed_hp := _host_port_input.get_line_edit().text.strip_edges().trim_prefix("UDP").strip_edges()
+		if typed_hp.is_valid_int():
+			var hp := int(typed_hp)
+			if hp >= MIN_PORT and hp <= MAX_PORT:
+				port = hp
 	if cache != null:
 		cache.remember_host(player_name, port)
 	_set_status("Hosting on UDP %d. Friends JOIN on this port." % port)
@@ -281,29 +328,45 @@ func _build_join_layer() -> void:
 	_region(panel, 0.2525, 0.5, 0.2525, 0.5)
 	panel.offset_left = -248
 	panel.offset_right = 248
-	panel.offset_top = -222
-	panel.offset_bottom = 222
+	panel.offset_top = -258
+	panel.offset_bottom = 258
 	panel.add_theme_stylebox_override("panel", LedgerThemeScript.iron_panel())
 	_label(panel, "C O - O P", Vector2(32, 24), 16, GOLD)
 	var heading := _label(panel, "Join a warband", Vector2(32, 43), 44, CREAM)
 	heading.add_theme_font_override("font", LedgerThemeScript.FONT_DISPLAY)
 	_label(panel, "Meet your host in Hearthstead.", Vector2(32, 100), 19, MUTED)
-	_label(panel, "YOUR NAME", Vector2(32, 151), 15, GOLD)
-	_name_input = _field(panel, Vector2(32, 178), 432)
+	_label(panel, "YOUR NAME", Vector2(32, 146), 15, GOLD)
+	_name_input = _field(panel, Vector2(32, 172), 432)
 	_name_input.max_length = NAME_LENGTH
-	_label(panel, "HOST ADDRESS", Vector2(32, 240), 15, GOLD)
-	_address_input = _field(panel, Vector2(32, 267), 282)
-	_label(panel, "UDP PORT", Vector2(332, 240), 15, GOLD)
-	_port_input = _port_box(panel, Vector2(332, 267))
-	var confirm := _button(panel, "JOIN", Vector2(32, 371), Vector2(210, 46))
+	_label(panel, "HOST ADDRESS", Vector2(32, 232), 15, GOLD)
+	_address_input = _field(panel, Vector2(32, 258), 282)
+	_address_input.placeholder_text = "100.x.x.x or host:port"
+	_address_input.focus_exited.connect(_split_pasted_endpoint)
+	_label(panel, "UDP PORT", Vector2(332, 232), 15, GOLD)
+	_port_input = _port_box(panel, Vector2(332, 258))
+	_label(panel, "ROOM PASSWORD (OPTIONAL)", Vector2(32, 316), 14, GOLD)
+	_password_input = _field(panel, Vector2(32, 340), 432)
+	_password_input.secret = true
+	_password_input.placeholder_text = "Leave blank if open"
+	var confirm := _button(panel, "JOIN", Vector2(32, 444), Vector2(210, 46))
 	confirm.theme_type_variation = "PrimaryButton"
 	confirm.pressed.connect(_confirm_join)
 	confirm.add_theme_color_override("font_focus_color", LedgerThemeScript.BRASS_TEXT)
-	var cancel := _button(panel, "CANCEL", Vector2(254, 371), Vector2(210, 46))
+	var cancel := _button(panel, "CANCEL", Vector2(254, 444), Vector2(210, 46))
 	cancel.pressed.connect(_close_join)
-	_form_error = _label(panel, "", Vector2(32, 320), 18, WARN)
+	_form_error = _label(panel, "", Vector2(32, 392), 17, WARN)
 	_form_error.size = Vector2(432, 46)
 	_form_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _split_pasted_endpoint() -> void:
+	if _address_input == null or _port_input == null:
+		return
+	var parsed := UPnPHelper.parse_endpoint(_address_input.text)
+	var parsed_port := int(parsed.get("port", -1))
+	if parsed_port >= MIN_PORT and parsed_port <= MAX_PORT:
+		_address_input.text = str(parsed.address)
+		_set_port(_port_input, parsed_port)
 
 
 ## Fills the form from the cache *now*, every time it opens. Reading it once in
@@ -316,6 +379,8 @@ func _open_join() -> void:
 	_name_input.text = DEFAULT_NAME if cache == null else str(cache.player_name)
 	_address_input.text = DEFAULT_ADDRESS if cache == null else str(cache.address)
 	_set_port(_port_input, clampi(DEFAULT_PORT if cache == null else int(cache.port), MIN_PORT, MAX_PORT))
+	if _password_input != null:
+		_password_input.text = ""
 	_form_error.text = ""
 	_show_home(false)
 	_footer_hint.text = "Tab  ·  Select      /      Esc  ·  Cancel"
@@ -344,11 +409,20 @@ func _show_home(shown: bool) -> void:
 func _confirm_join() -> void:
 	if join_button.disabled:
 		return
-	var address := _address_input.text.strip_edges()
+	var parsed := UPnPHelper.parse_endpoint(_address_input.text)
+	var address := str(parsed.get("address", ""))
 	if address.is_empty():
 		_form_error.text = "Enter the host's address."
 		_address_input.grab_focus()
 		return
+	var embedded_port := int(parsed.get("port", -1))
+	if embedded_port >= 0:
+		_address_input.text = address
+		if embedded_port < MIN_PORT or embedded_port > MAX_PORT:
+			_form_error.text = "Choose a UDP port between %d and %d." % [MIN_PORT, MAX_PORT]
+			_port_input.get_line_edit().grab_focus()
+			return
+		_set_port(_port_input, embedded_port)
 	var port := _typed_port(_port_input)
 	if port < 0:
 		_form_error.text = "Choose a UDP port between %d and %d." % [MIN_PORT, MAX_PORT]
@@ -358,6 +432,7 @@ func _confirm_join() -> void:
 		return
 	_set_port(_port_input, port)
 	var player_name := _clean_name(_name_input.text)
+	var password := _password_input.text.strip_edges() if _password_input != null else ""
 	var cache := get_node_or_null("/root/NetCache")
 	if cache != null:
 		cache.remember(player_name, address, port)
@@ -370,7 +445,7 @@ func _confirm_join() -> void:
 	if flow == null:
 		_set_status("The game is unavailable.", WARN)
 		return
-	flow.join_campaign(address, port, player_name)
+	flow.join_campaign(address, port, player_name, password)
 
 
 # --- shared form pieces -----------------------------------------------------

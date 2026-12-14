@@ -423,11 +423,16 @@ static func bind_body(body: Node3D, form: int, volatile_body: bool, phase_seed: 
 		push_error("Blood Spawn requires a body in the tree and a form in 0..3")
 		return handle
 	# Keep sibling actors together even under different mob holders. Stop at
-	# the viewport boundary: a lookbook's World3D must not draw into the run.
+	# the viewport boundary: a lookbook's or GatePreparation's SubViewport must
+	# own its own DrawStore so reparenting a prepared stage never leaks an orphan
+	# BloodSpawnDraws child into the live world.
 	var viewport := body.get_viewport()
 	var scope := body.get_parent()
-	while scope != viewport and scope.get_parent() != viewport:
-		scope = scope.get_parent()
+	if viewport is SubViewport:
+		scope = viewport
+	else:
+		while scope != viewport and scope.get_parent() != viewport:
+			scope = scope.get_parent()
 	var store := scope.get_meta(STORE_KEY, null) as DrawStore if scope.has_meta(STORE_KEY) else null
 	if store == null:
 		store = DrawStore.new()

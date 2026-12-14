@@ -7,6 +7,7 @@ signal possession_changed(peer_id: int, player_id: int)
 ## A bow press that the quiver refused: the scene says so on the HUD. Emitted only
 ## when the ammunition gate is the reason the string would not come up.
 signal draw_refused(peer_id: int)
+signal shot_rejected(peer_id: int, seq: int)
 
 const Actor = preload("res://scripts/warband/warband_body.gd")
 const CombatScript = preload("res://scripts/combat.gd")
@@ -49,6 +50,9 @@ var lag_tracking := false
 ## tick it is currently drawing. Its actions carry that tick, which is the whole
 ## input to the host's rewind.
 var _clock = NetReplication.NetClock.new()
+## Separate 15 Hz mob playout clock so `view_tick()` reflects the exact mob
+## interpolation buffer delay (8+ ticks) rather than lagging or leading by 1-5 ticks.
+var _mob_clock = NetReplication.NetClock.new()
 ## A mode that calls `physics_step` itself (the admin arena does) sets this
 ## false so the bodies are never integrated twice per tick.
 var auto_simulate := true
@@ -86,9 +90,9 @@ class HeldAttack:
 	var fired := false
 	var released := false
 	var buffer_until := 0.0
+	var last_cycle_sec := 0.0
 var _held_attacks: Dictionary[Actor, HeldAttack] = {}
 var _held_offhands: Dictionary[Actor, HeldAttack] = {}
-var _throw_held := false
 ## Which side the next one-handed cut starts from; the locals alternate.
 var _next_swing_side := 1
 ## Guest-side monotonic shot correlation ID echoed by host missiles for reconciliation.
@@ -105,6 +109,7 @@ func _ready() -> void:
 	# eye, and every correction that was short is a blow that looked landed and
 	# was not, or a body hit through a wall it had already stepped behind.
 	_clock.configure(SIM_TICK_HZ, Actor.REPLICA_INTERP_DELAY)
+	_mob_clock.configure(SIM_TICK_HZ, NetReplication.MOB_INTERVAL_SECONDS * 2.0)
 
 ## Set up the scene before the authority or its ownership snapshot adds players.
 func setup(warband: WarbandState, camera_node: Camera3D, bodies_root: Node3D) -> void:
@@ -277,7 +282,6 @@ func _on_body_exiting(actor: Actor) -> void:
 		active_actor = null
 		_attack_held = false
 		_right_button = RightButton.UP
-		_throw_held = false
 	possession_changed.emit(peer_id, -1)
 
 # --- simulation and input --------------------------------------------------
@@ -302,6 +306,7 @@ func _step_players(delta: float) -> void:
 	_last_step_frame = frame
 	if not _authoritative:
 		_clock.advance(delta)
+		_mob_clock.advance(delta)
 	if camera_rig != null:
 		# Capture the start of this tick; only the eye interpolates from it to
 		# the body's actual post-step feet. No simulation transform is written.
@@ -318,7 +323,7 @@ func _step_players(delta: float) -> void:
 		if (_attack_held or _right_button != RightButton.UP) and (not actor.alive or actor.downed): cancel_attack()
 	if _authoritative:
 		for body in _spawned:
-			if not is_instance_valid(body):
+			if not is_instance_valid(body) or body.floor_pending:
 				continue
 			body.combat.lag_tick = _tick
 			body.combat.lag_rewind = lag_history
@@ -329,6 +334,8 @@ func _step_players(delta: float) -> void:
 			# Drain excess WAN jitter backlog smoothly without dropping inputs.
 			if body.frame_driven and body.queued_input_count() >= 6:
 				body.step_catchup(delta, _spawned, _tick)
+			if body.pending_shot_seq > 0:
+				_settle_shot(body)
 		# Recorded after the bodies moved, so frame `_tick` is what a peer that
 		# acts on `_tick` was looking at.
 		if lag_tracking:
@@ -353,11 +360,18 @@ func ingest_snapshot(tick: int) -> void:
 	if tick > 0:
 		_clock.ingest(tick, Time.get_ticks_msec() / 1000.0)
 
-## The server tick this peer is drawing right now. Before the first remote
-## snapshot arrives there is nothing to name, so the newest local acknowledgement
-## stands in.
+func ingest_mob_snapshot(tick: int) -> void:
+	if tick > 0:
+		_mob_clock.ingest(tick, Time.get_ticks_msec() / 1000.0)
+
+## The server tick this peer is drawing right now. Uses the continuous server
+## clock minus the active playout delay (accounting for 15 Hz mob buffer +
+## jitter when mobs are streamed) so host lag-rewind matches what the guest sees.
 func view_tick() -> int:
 	if _clock.newest_tick() >= 0:
+		if _mob_clock.newest_tick() >= 0:
+			var delay_ticks := maxf(_clock.timeline.delay_ticks, _mob_clock.timeline.delay_ticks)
+			return int(floor(_clock.server_tick() - delay_ticks))
 		return _clock.render_tick()
 	var actor := active_actor
 	if actor != null and is_instance_valid(actor):
@@ -410,6 +424,7 @@ func _drive(actor: Actor) -> void:
 	# the same camera that draws the crosshair. `cover.normal` only exists in
 	# cover; the actor's own step already tolerates the call outside it.
 	actor.peek_view_right = Vector3(right.x, 0.0, right.y)
+	actor.peek_shoulder = camera_rig.side if camera_rig != null else 1
 	actor.update_combat_cover_side()
 	var running := Input.is_physical_key_pressed(KEY_SHIFT)
 	var sample := aim_sample()
@@ -490,17 +505,32 @@ func _aim(actor: Actor, point: Vector3, origin: Variant = null) -> bool:
 			actor.combat.face_block(facing.normalized())
 	return true
 
+# The authority has no camera for a guest. Derive that camera's horizontal
+# right from the same validated ray, not the facing of the attached capsule.
+func _remote_cover_view(actor: Actor, point: Variant, origin: Variant, shoulder: int) -> void:
+	if shoulder not in [-1, 1] or not point is Vector3 or not origin is Vector3:
+		return
+	if not CombatScript.aim_point_valid(actor.global_position, point) or not origin.is_finite() \
+			or origin.distance_squared_to(actor.global_position) > 256.0:
+		return
+	var right: Vector3 = (point - origin).cross(Vector3.UP)
+	if right.length_squared() > 0.000001:
+		actor.peek_view_right = right.normalized()
+		actor.peek_shoulder = shoulder
+		actor.update_combat_cover_side()
+
 ## A movement frame for a peer's body, arriving from the wire. The frame's own
 ## number, the tick its owner was drawing and the frames behind it all travel
 ## with it: the authority simulates each numbered frame exactly once and can
 ## answer for the pose it produced.
 func apply_move(player_id: int, direction: Vector2, running: bool, point: Variant = null,
 		origin: Variant = null, seq: int = -1, view: int = -1,
-		history: Array = [], jump: int = 0) -> bool:
+		history: Array = [], jump: int = 0, shoulder: int = 1) -> bool:
 	var actor := body_of(player_id)
-	if actor == null or not actor.authoritative:
+	if actor == null or not actor.authoritative or actor.floor_pending:
 		return false
 	if typeof(point) == TYPE_VECTOR3:
+		_remote_cover_view(actor, point, origin, shoulder)
 		actor.aim_snapshot_tick = _tick
 		# Apply immediately when queue is empty/fresh and no explicit release owns aim;
 		# the frame also stores `(point, origin)` so queued movement steps stay synced.
@@ -512,15 +542,44 @@ func apply_move(player_id: int, direction: Vector2, running: bool, point: Varian
 ## One validated combat verb on one body. Shared by the local driver and by the
 ## sync's remote intents, so a guest can only do what the host could do.
 func apply_action(player_id: int, action: String, value: Variant = null,
-		origin: Variant = null, view: int = -1) -> bool:
+		origin: Variant = null, view: int = -1, shoulder: int = 1) -> bool:
 	var actor := body_of(player_id)
 	if actor == null or not actor.authoritative:
 		return false
+	if origin is Vector3:
+		_remote_cover_view(actor, value.get("aim") if value is Dictionary else value, origin, shoulder)
 	# Every damage-capable verb the host resolves for a peer is judged against
 	# the bodies that peer was looking at, not against the ones that have moved
 	# since. The window is cleared for the host's own body by `lag_ticks = 0`.
 	arm_lag(actor, view)
-	return _perform(actor, action, value, origin)
+	var seq := 0
+	if value is Dictionary and value.get("shot_seq") is int and action in ["attack_down", "volley_down",
+			"attack_up", "volley_up", "aim_release", "release", "throw"]:
+		seq = value.shot_seq
+	if seq > 0:
+		if actor.pending_shot_seq > 0:
+			_settle_shot(actor, true) # Superseded before the host could fire.
+		actor.pending_shot_seq = seq
+	var accepted := _perform(actor, action, value, origin)
+	if actor.pending_shot_seq > 0:
+		_settle_shot(actor, seq > 0 and not accepted)
+	return accepted
+
+## A successful launch consumes the sequence. Accepting a button edge alone
+## isn't a launch: allow buffered taps, cover exposure and replacement skills
+## to finish, then retire any prediction which produced no projectile.
+func _settle_shot(actor: Actor, refused: bool = false) -> void:
+	if not refused and actor.alive and not actor.downed and not actor.floor_pending:
+		if actor.rig.charge_frozen or actor.ability.active:
+			return
+		if actor.rig.weapon == "bow":
+			var held := _held_offhands.get(actor, _held_attacks.get(actor)) as HeldAttack
+			if held != null and (not held.fired or actor.rig.is_crossbow() \
+					or actor.rig.phase in ["DRAWING", "HOLDING"]):
+				return
+	var seq := actor.pending_shot_seq
+	actor.pending_shot_seq = 0
+	shot_rejected.emit(actor.peer_id, seq)
 
 func _pin_action_aim(actor: Actor, point: Vector3, origin: Variant, seconds: float = 0.28) -> void:
 	actor.aim_snapshot_tick = _tick
@@ -529,7 +588,12 @@ func _pin_action_aim(actor: Actor, point: Vector3, origin: Variant, seconds: flo
 	actor.pending_release_until = Time.get_ticks_msec() * 0.001 + seconds
 
 func _perform(actor: Actor, action: String, value: Variant, origin: Variant = null) -> bool:
-	if actor == null or not is_instance_valid(actor) or not actor.alive:
+	if not is_instance_valid(actor):
+		return false
+	# A channel begun just before a death still needs its refusal or release.
+	if action == "revive" and world_action.is_valid():
+		return bool(world_action.call(actor, action, value))
+	if not actor.alive or actor.floor_pending:
 		return false
 	var combat = actor.combat
 	match action:
@@ -538,9 +602,6 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 					or typeof(value.get("variant")) != TYPE_STRING or not _aim(actor, value.aim, origin):
 				return false
 			_pin_action_aim(actor, value.aim, origin, 0.25)
-			var req_seq := int(value.get("shot_seq", 0))
-			if req_seq > 0:
-				actor.pending_shot_seq = req_seq
 			var hand := "right" if action == "attack_down" else "left"
 			if action == "off_attack_down" and actor.rig.weapon != "dual": return false
 			if action == "cast_down" and not actor.rig.staff_active: return false
@@ -575,9 +636,6 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			# Always clear the latch, even when the last aim sample is invalid.
 			# A valid sample can retarget an early bow release but is not its gate.
 			var up_aim: Variant = value.get("aim") if typeof(value) == TYPE_DICTIONARY else value
-			var up_seq := int(value.get("shot_seq", 0)) if typeof(value) == TYPE_DICTIONARY else 0
-			if up_seq > 0:
-				actor.pending_shot_seq = up_seq
 			if typeof(up_aim) == TYPE_VECTOR3:
 				actor.aim_snapshot_tick = _tick
 				actor.pending_release_aim = up_aim
@@ -587,23 +645,30 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			_end_attack(actor, true, "right" if action == "attack_up" else "left")
 			return true
 		"aim_release":
-			# Guest auto-release (bow full draw / held repeater burst) sends exact
-			# live aim & shot_seq so the host never fires along stale aim.
+			# Guest auto-release (bow full draw / held repeater & crossbow cycles)
+			# sends exact live aim & shot_seq so the host never fires along stale aim.
 			if actor.downed or typeof(value) != TYPE_DICTIONARY or typeof(value.get("aim")) != TYPE_VECTOR3:
 				return false
 			var rel_aim: Vector3 = value.aim
-			var rel_seq := int(value.get("shot_seq", 0))
 			if not _aim(actor, rel_aim, origin):
 				return false
 			actor.aim_snapshot_tick = _tick
-			if rel_seq > 0:
-				actor.pending_shot_seq = rel_seq
 			actor.pending_release_aim = rel_aim
 			actor.pending_release_origin = origin if typeof(origin) == TYPE_VECTOR3 else Vector3.INF
 			actor.pending_release_until = Time.get_ticks_msec() * 0.001 + 0.35
-			if actor.rig.weapon == "bow" and actor.rig.phase == "HOLDING" and not actor.rig.charge_frozen:
+			if actor.rig.weapon == "bow":
 				actor.update_combat_cover_side()
-				actor.combat.release_draw()
+				if actor.rig.is_crossbow():
+					var volley := bool(value.get("volley", false))
+					if actor.combat.begin_draw(3 if volley else 1, volley):
+						var hold_map := _held_offhands if volley else _held_attacks
+						if actor.rig.is_automatic() and hold_map.has(actor) and not hold_map[actor].released:
+							actor.rig.set_repeater_held(true)
+						if hold_map.has(actor):
+							hold_map[actor].fired = true
+							hold_map[actor].last_cycle_sec = Time.get_ticks_msec() * 0.001
+				elif actor.rig.phase == "HOLDING" and not actor.rig.charge_frozen:
+					actor.combat.release_draw()
 			return true
 		"draw":
 			if typeof(value) != TYPE_VECTOR3:
@@ -615,11 +680,8 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			return combat.begin_draw()
 		"release":
 			var rel_val: Variant = value.get("aim") if typeof(value) == TYPE_DICTIONARY else value
-			var rel_seq := int(value.get("shot_seq", 0)) if typeof(value) == TYPE_DICTIONARY else 0
 			if typeof(rel_val) != TYPE_VECTOR3:
 				return false
-			if rel_seq > 0:
-				actor.pending_shot_seq = rel_seq
 			if not _aim(actor, rel_val, origin):
 				return false
 			_pin_action_aim(actor, rel_val, origin, 0.25)
@@ -645,26 +707,12 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			actor.update_combat_cover_side()
 			return combat.begin_melee("right", variant)
 		"throw":
-			if typeof(value) != TYPE_VECTOR3:
-				return false
-			if not _aim(actor, value, origin):
-				return false
-			_pin_action_aim(actor, value, origin, 0.25)
-			actor.update_combat_cover_side()
-			return combat.begin_throw()
-		"throw_release":
-			var throw_aim: Variant = value.get("aim") if typeof(value) == TYPE_DICTIONARY else value
-			var throw_seq := int(value.get("shot_seq", 0)) if typeof(value) == TYPE_DICTIONARY else 0
-			if typeof(throw_aim) != TYPE_VECTOR3:
-				return false
-			if throw_seq > 0:
-				actor.pending_shot_seq = throw_seq
-			if not _aim(actor, throw_aim, origin):
+			var throw_aim: Variant = value.get("aim") if value is Dictionary else value
+			if not throw_aim is Vector3 or not _aim(actor, throw_aim, origin):
 				return false
 			_pin_action_aim(actor, throw_aim, origin, 0.25)
 			actor.update_combat_cover_side()
-			combat.release_throw()
-			return true
+			return combat.begin_throw()
 		"dual_block":
 			if actor.downed or actor.rig.weapon != "dual" or typeof(value) != TYPE_VECTOR3:
 				return false
@@ -742,7 +790,7 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			return true
 		"loot_stuck":
 			return pull_lodged(actor)
-		"revive", "loot", "climb_out":
+		"loot", "climb_out", "ping":
 			if world_action.is_valid():
 				return bool(world_action.call(actor, action, value))
 	return false
@@ -815,7 +863,7 @@ func arm_lag(actor: Actor, view: int) -> void:
 func _lag_subjects() -> Array:
 	var out: Array = []
 	for body in _spawned:
-		if is_instance_valid(body):
+		if is_instance_valid(body) and not body.floor_pending:
 			out.append(body)
 	if lag_extras.is_valid():
 		var extra: Variant = lag_extras.call()
@@ -856,13 +904,6 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and not event.pressed:
 		_mouse_release(event)
-	elif event is InputEventKey and event.keycode == KEY_T and not event.pressed and _throw_held:
-		_throw_held = false
-		var sample := aim_sample()
-		if active_actor != null and not active_actor.authoritative:
-			_act("throw_release", {"aim": sample["point"], "shot_seq": _next_shot_seq()}, sample["origin"])
-		else:
-			_act("throw_release", sample["point"], sample["origin"])
 
 ## Possession and its in-world reward inspection steer the very same eye.
 func mouse_look(event: InputEventMouseMotion) -> void:
@@ -896,9 +937,11 @@ func _command(event: InputEventKey) -> bool:
 			if camera_rig != null:
 				camera_rig.swap()
 		KEY_T:
-			_throw_held = true
 			var sample := aim_sample()
-			_act("throw", sample["point"], sample["origin"])
+			if actor.authoritative:
+				_act("throw", sample.point, sample.origin)
+			else:
+				_act("throw", {"aim": sample.point, "shot_seq": _next_shot_seq()}, sample.origin)
 		KEY_Q:
 			_act("step", right * -1.0)
 		KEY_E:
@@ -997,7 +1040,7 @@ func _step_attack(actor: Actor, first_press := false, hand := "right") -> bool:
 	if not holds.has(actor): return false
 	if hand == "right" and actor.rig.weapon == "bow" and _held_offhands.has(actor) \
 			and _held_offhands[actor].mode == "volley": return false
-	if not actor.alive or actor.downed or (actor.frame_driven and actor.input_age > 0.65):
+	if not actor.alive or actor.downed or (actor.frame_driven and actor.input_age > 1.10):
 		_end_attack(actor, false, hand)
 		return false
 	if (actor.combat.blocking and not first_press) or actor.rig.is_consuming(): return false
@@ -1034,8 +1077,24 @@ func _step_attack(actor: Actor, first_press := false, hand := "right") -> bool:
 					return false
 				actor.combat.release_draw()
 				started = true
+			elif rig.phase == "DRAWING" and held.released and not rig.is_crossbow():
+				# Buffered WAN bow tap: wait until minimum meaningful draw charge
+				# instead of firing a 0-damage arrow on the exact tick draw began.
+				if rig.draw_charge >= 0.22:
+					actor.combat.release_draw()
+					_end_attack(actor, true, hand)
+					return true
+				return false
+			elif actor.frame_driven and rig.is_crossbow() and held.fired and not held.released \
+					and rig.phase == "READY" and rig.hands_ready_for_action() \
+					and Time.get_ticks_msec() * 0.001 - held.last_cycle_sec < 0.22 \
+					and Time.get_ticks_msec() * 0.001 > actor.pending_release_until:
+				# Wait briefly for guest's `"aim_release"` with fresh shot_seq & aim
+				# before host auto-cycles a held crossbow/repeater as fallback.
+				return false
 			elif actor.combat.begin_draw(3 if held.mode == "volley" else 1, held.mode == "volley"):
 				if rig.is_automatic() and not held.released: rig.set_repeater_held(true)
+				held.last_cycle_sec = Time.get_ticks_msec() * 0.001
 				started = true
 		"staff":
 			started = actor.combat.begin_staff()
@@ -1048,8 +1107,24 @@ func _step_attack(actor: Actor, first_press := false, hand := "right") -> bool:
 	if started:
 		held.fired = true
 		if held.released:
+			# For buffered non-crossbow bow taps that just started DRAWING at
+			# charge=0, keep the latch alive briefly so the arrow builds charge.
+			if held.mode in ["bow", "volley"] and not rig.is_crossbow() and rig.phase == "DRAWING":
+				held.buffer_until = maxf(held.buffer_until, Time.get_ticks_msec() * 0.001 + 0.35)
+				return true
 			_end_attack(actor, true, hand)
 	return started
+
+func hold_for_floor(actor: Actor) -> void:
+	_end_attacks(actor)
+	actor.set_floor_pending(true)
+
+func leave_floor(actor: Actor) -> void:
+	if actor == active_actor:
+		cancel_attack()
+	_end_attacks(actor)
+	actor.set_floor_pending(false)
+	actor.reset_field_motion()
 
 func _end_attacks(actor: Actor) -> void:
 	_end_attack(actor)
@@ -1093,10 +1168,10 @@ func cancel_attack() -> void:
 	var bonus: bool = is_instance_valid(run) and (run.extra_attacks.pending > 0 or run.extra_attacks.active)
 	var guest_active: bool = is_instance_valid(active_actor) and not active_actor.authoritative \
 		and (active_actor.rig.extra_attack_rate > 1.01 or Time.get_ticks_msec() * 0.001 <= active_actor._local_action_until)
-	if not _attack_held and _right_button == RightButton.UP and not _throw_held and not bonus and not guest_active: return
+	var pending_throw: bool = is_instance_valid(active_actor) and active_actor.combat._pending_throw
+	if not _attack_held and _right_button == RightButton.UP and not pending_throw and not bonus and not guest_active: return
 	_attack_held = false
 	_right_button = RightButton.UP
-	_throw_held = false
 	_act("stop", null)
 
 func _notification(what: int) -> void:
@@ -1177,12 +1252,19 @@ func _step_predicted_attack(actor: Actor) -> void:
 		elif rig.weapon in ["sword", "dagger", "dual"]:
 			if actor.combat.melee_progress_for("right") >= 1.0 - 0.000001 and rig.can_begin_melee("right"):
 				var variant := "diagonal_right" if _next_swing_side >= 0 else "diagonal_left"
-				if _guest_shift_held and not rig.player_technique().is_empty():
+				var shift_live := Input.is_physical_key_pressed(KEY_SHIFT) or _guest_shift_held
+				if shift_live and not rig.player_technique().is_empty():
 					variant = rig.player_technique()
 				if actor.combat.predict_melee("right", variant):
 					actor._mark_local_action(0.55)
 					if variant in ["diagonal_right", "diagonal_left"]:
 						_next_swing_side = -1 if variant == "diagonal_right" else 1
+	if _right_button == RightButton.CAST and rig.staff_active:
+		if rig.hands_ready_for_action():
+			var sample := aim_sample()
+			actor._apply_predicted_aim(sample["point"], sample["origin"])
+			if actor.combat.predict_staff():
+				actor._mark_local_action(0.55)
 	if _right_button == RightButton.OFFHAND and rig.weapon == "dual":
 		if actor.combat.melee_progress_for("left") >= 1.0 - 0.000001 and rig.can_begin_melee("left"):
 			var cut := _guest_offhand_variant
@@ -1202,7 +1284,7 @@ func _step_predicted_bow(actor: Actor, volley: bool) -> void:
 			actor._mark_local_action(0.55)
 			if sync != null:
 				sync.send_action(player_of(actor), "aim_release",
-					{"aim": sample["point"], "shot_seq": shot_seq}, sample["origin"], view_tick())
+					{"aim": sample["point"], "shot_seq": shot_seq, "volley": volley}, sample["origin"], view_tick())
 		actor.pending_predicted_shot_seq = 0
 		return
 	if rig.phase == "READY" and rig.hands_ready_for_action():
@@ -1217,7 +1299,7 @@ func _step_predicted_bow(actor: Actor, volley: bool) -> void:
 				actor._mark_local_action(0.55)
 				if sync != null:
 					sync.send_action(player_of(actor), "aim_release",
-						{"aim": sample["point"], "shot_seq": shot_seq}, sample["origin"], view_tick())
+						{"aim": sample["point"], "shot_seq": shot_seq, "volley": volley}, sample["origin"], view_tick())
 			actor.pending_predicted_shot_seq = 0
 		else:
 			if actor.combat.predict_draw(3 if volley else 1, volley):

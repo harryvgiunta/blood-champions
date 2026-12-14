@@ -308,7 +308,6 @@ func throw_piece(id: String) -> void:
 			var radius := 0.021 if rig.weapon=="dagger" else 0.032
 			check(Vector2(local.x,local.y).length()<radius and absf(local.z)<0.058,id+" palm on the real leather wrap")
 		var old := held.global_transform
-		var charge: float = rig.draw_amount
 		var before := host_releases
 		rig.release_throw()
 		snapshot()
@@ -317,8 +316,8 @@ func throw_piece(id: String) -> void:
 		if missile != null:
 			check(missile._visual.global_position.distance_to(old.origin)<0.001 and missile._visual.global_basis.is_equal_approx(old.basis),id+" starts in the actual held socket, including partial loads")
 			var base := 24.0 if entry.kind in ["bow", "staff"] else float(rig.profile_for_hand("right").throw_speed)
-			check(is_equal_approx(missile.velocity.length(), base * 2.0 * lerpf(0.45, 1.0, charge)),
-				id + " doubles actual flight speed at both partial and full charge")
+			check(is_equal_approx(missile.velocity.length(), base * 2.0),
+				id + " launches at full speed regardless of the arm pose")
 			match entry.kind:
 				"dagger": check(missile._visual.dagger_kind==held_index,id+" does not turn into another knife in flight")
 				"sword": check(missile._visual.skin==held.skin,id+" retains the held sword skin at release")

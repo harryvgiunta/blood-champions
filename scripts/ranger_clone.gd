@@ -1689,14 +1689,48 @@ func snapshot() -> Dictionary:
 		"anim":rig_state,"hit":_hit_serial}
 
 
+var _applied_payload_tick := -1
+
+func mark_replica() -> void:
+	replica = true
+	authoritative = false
+	auto_ai = false
+	if not _received_pose:
+		visible = false
+		collision_layer = 0
+
 func set_streamed(value: bool, tick: int = -1) -> void:
 	if value:
 		return
 	_stream_left = maxi(_stream_left, tick)
 	_received_pose = false
+	_applied_payload_tick = -1
 	_timeline.clear()
 	visible = false
+	collision_layer = 0
 	HitFeedback.stop(self)
+
+
+func _apply_replica_pose(pose: Dictionary, pose_tick: int, cut: bool) -> void:
+	_applied_payload_tick = pose_tick
+	velocity = pose.vel
+	_net_grounded = bool(pose.grounded)
+	var was_planting := state == "RITE"
+	state = str(pose.state)
+	if alive and was_planting != (state == "RITE"):
+		_set_rite_stance(state == "RITE")
+	_state_time = float(pose.time)
+	var weapon := str(pose.weapon)
+	if alive and weapon in ["bow", "sword", "dagger"]:
+		_equip_mode(weapon)
+	if alive and pose.has("anim") and typeof(pose.anim) in [TYPE_DICTIONARY, TYPE_ARRAY]:
+		if cut:
+			rig.cut_locomotion()
+		rig.receive_locomotion(velocity, _net_grounded)
+		rig.apply_animation_state(pose.anim)
+		EnemyAbilityVfx.observe_pose(rig, pose_tick)
+		if not rig.is_ability():
+			AbilitySignatures.observe_pose(_fx_parent(), rig, pose_tick)
 
 
 func apply_snapshot(snapshot_state: Dictionary, tick: int = -1) -> void:
@@ -1711,6 +1745,8 @@ func apply_snapshot(snapshot_state: Dictionary, tick: int = -1) -> void:
 	if tick >= 0 and (tick < _timeline.newest_tick() or (tick == _timeline.newest_tick() and living)):
 		return # Reject the old action/stride as well as its position.
 	visible = true
+	if living:
+		collision_layer = 2
 	var had_pose := _received_pose
 	var previous_health := health
 	var issued_id := int(snapshot_state.get("id",clone_id))
@@ -1727,47 +1763,36 @@ func apply_snapshot(snapshot_state: Dictionary, tick: int = -1) -> void:
 	var yaw := float(snapshot_state.get("yaw",snapshot_state.get("y",rotation.y)))
 	var at := tick if tick >= 0 else _timeline.newest_tick() + 1
 	var now := Time.get_ticks_msec()/1000.0
+	var pose_payload := {
+		"vel": next_velocity,
+		"grounded": bool(snapshot_state.get("g", true)),
+		"state": str(snapshot_state.get("state", snapshot_state.get("s", state))),
+		"time": float(snapshot_state.get("time", snapshot_state.get("t", _state_time))),
+		"weapon": str(snapshot_state.get("weapon", "")),
+	}
+	if snapshot_state.has("anim"):
+		pose_payload["anim"] = snapshot_state.anim
 	var discontinuity: bool = not had_pose or not _timeline.started
 	if discontinuity:
-		_timeline.reset_to(next_position,next_velocity,yaw,at,now)
+		_timeline.reset_to(next_position, next_velocity, yaw, at, now, pose_payload)
 		global_position = next_position
-		basis = Basis(Vector3.UP,yaw)
+		basis = Basis(Vector3.UP, yaw)
 		_received_pose = true
+		_applied_payload_tick = -1
 	else:
 		var restarts: int = _timeline.restarts
-		_timeline.push(at,next_position,next_velocity,yaw,now)
+		_timeline.push(at, next_position, next_velocity, yaw, now, pose_payload)
 		if _timeline.restarts != restarts:
 			discontinuity = true
 			global_position = next_position # A blink is not a stride.
-		basis = Basis(Vector3.UP,float(_timeline.sample().yaw))
-	velocity = next_velocity
-	_net_grounded = bool(snapshot_state.get("g",true))
+		basis = Basis(Vector3.UP, float(_timeline.sample().yaw))
 	max_health = float(snapshot_state.get("max_health",max_health))
 	var next_health := float(snapshot_state.get("health",snapshot_state.get("h",health)))
 	if not living or tick < 0 or tick >= int(get_meta(&"receipt_hp_tick", -1)):
 		health = next_health
 	alive = living
-	var was_planting := state == "RITE"
-	state = str(snapshot_state.get("state",snapshot_state.get("s",state)))
-	if alive and was_planting != (state == "RITE"):
-		_set_rite_stance(state == "RITE")
-	_state_time = float(snapshot_state.get("time",snapshot_state.get("t",_state_time)))
-	var weapon := str(snapshot_state.get("weapon",""))
-	if alive and weapon in ["bow","sword","dagger"]:
-		_equip_mode(weapon)
-	if alive and snapshot_state.has("anim") and typeof(snapshot_state.anim) in [TYPE_DICTIONARY,TYPE_ARRAY]:
-		# The wire carries action and rig yaw. Supply the host's achieved travel
-		# first so a STEP sample can also reconstruct the correct side.
-		# Seed from the host on admission or a cut. Between those edges it is
-		# the interpolated body's distance, not the live host's later stride,
-		# that the shoes have to cover. Never interpolate old contact anchors.
-		if discontinuity:
-			rig.cut_locomotion()
-		rig.receive_locomotion(next_velocity,_net_grounded)
-		rig.apply_animation_state(snapshot_state.anim)
-		EnemyAbilityVfx.observe_pose(rig, tick)
-		if not rig.is_ability():
-			AbilitySignatures.observe_pose(_fx_parent(), rig, tick)
+	if discontinuity or not alive or tick < 0 or not _timeline.has_advanced:
+		_apply_replica_pose(pose_payload, at, discontinuity)
 	HitFeedback.observe(self, int(snapshot_state.get("hit", _hit_serial)), not had_pose, rig)
 	if had_pose and not CombatReceipts.client_receipt_driven and previous_health - health > 0.01:
 		var applied := previous_health - health
@@ -1785,7 +1810,11 @@ func _process(delta: float) -> void:
 	_timeline.advance(delta)
 	var sample: Dictionary = _timeline.sample()
 	global_position = sample.pos
-	basis = Basis(Vector3.UP,float(sample.yaw))
+	basis = Basis(Vector3.UP, float(sample.yaw))
+	if sample.has("payload"):
+		var ptick := int(sample.get("payload_tick", -1))
+		if ptick != _applied_payload_tick:
+			_apply_replica_pose(sample.payload, ptick, false)
 	if is_instance_valid(rig):
 		rig.set_playout_travel((global_position-before)/maxf(delta,0.0001))
 

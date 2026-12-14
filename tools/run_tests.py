@@ -211,9 +211,12 @@ ATTACK_TESTS = [
     "staff_motion_regression",
     "warband_swing_clock_regression", "warband_ranged_regression",
 ]
-## ENet tests: two real processes on one machine, so they never share the pool.
-SERIAL = ["warband_session_regression", "warband_coop_campaign_regression", "warband_late_run_coop_regression",
-          "warband_wan_parity_coop_regression", "admin_spawn_coop_regression", "armory_coop_regression"]
+## ENet tests: two real processes on one machine, so they never share the main
+## CPU-saturated pool. Ordered longest-first so quiet post-pool workers balance cleanly.
+SERIAL = ["warband_wan_parity_coop_regression", "warband_coop_campaign_regression",
+          "armory_coop_regression", "warband_late_run_coop_regression",
+          "admin_spawn_coop_regression", "warband_slow_join_coop_regression",
+          "warband_wan_proxy_coop_regression", "warband_session_regression"]
 ## Tests that walk real game time. A fixed clock lets them run as fast as the CPU
 ## can instead of at the wall clock, which is the difference between 90 s and 40 s;
 ## their assertions are distances and states, not frame counts.
@@ -222,9 +225,12 @@ FIXED_FPS = {"cover_movement_regression",
 ## How many Godot processes run at once. One process per test sounds fastest and
 ## is not: on a real desktop the pool thrashes and the borderline tests - the ones
 ## that walk a thousand metres of world in real time - start missing their own
-## ceiling because of CPU contention rather than their own work. Eight keeps the
-## whole suite inside its budget and every test inside its own.
-WORKERS = 8
+## ceiling because of CPU contention rather than their own work. Scale safely at
+## half the logical core count (clamped to 8..12 so Windows process-table tests
+## like logging_regression stay contention-free), and keep the quiet ENet phase
+## to at most two pairs (4 processes) on >=16-core hosts or strictly serial below.
+WORKERS = min(12, max(8, (os.cpu_count() or 8) // 2))
+ENET_WORKERS = 2 if (os.cpu_count() or 8) >= 16 else 1
 ## The per-test ceiling: 90 s. Nothing in this repository is allowed to need
 ## longer; a run that hits it is a bug report, not a slow machine. The absolute
 ## ceiling anywhere is 120 s.
@@ -250,12 +256,30 @@ def engine_path() -> str:
     return str(managed)
 
 
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        except OSError:
+            proc.kill()
+    else:
+        proc.kill()
+
+
 def run_one(test: str, engine: str, retry: bool = False) -> tuple:
     suffix = "-retry" if retry else ""
     appdata = Path(tempfile.gettempdir()) / f"ironwood-test-appdata-{test}{suffix}"
     appdata.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env.update(APPDATA=str(appdata), XDG_DATA_HOME=str(appdata), IRONWOOD_MOUSE_CAPTURE="0")
+    env.update(
+        APPDATA=str(appdata),
+        XDG_DATA_HOME=str(appdata),
+        IRONWOOD_MOUSE_CAPTURE="0",
+        IRONWOOD_PYTHON=sys.executable,
+    )
     capture_key = {"shortsword_swing_regression": "IRONWOOD_SHORTSWORD_CAPTURE",
                    "shortsword_blood_spawn_regression": "IRONWOOD_BLOOD_SWORD_FRAMES"}.get(test)
     capture = env.get(capture_key) if capture_key else None
@@ -280,14 +304,19 @@ def run_one(test: str, engine: str, retry: bool = False) -> tuple:
     if capture:
         args += ["--", "--no-mouse-capture"]
     started = time.time()
+    proc = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, encoding="utf-8", errors="replace")
     try:
-        process = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True,
-                                 encoding="utf-8", errors="replace", timeout=TIMEOUTS.get(test, TIMEOUT))
-        output = process.stdout + process.stderr
-        code = process.returncode
-    except subprocess.TimeoutExpired as error:
-        output = "".join(part.decode("utf-8", "replace") if isinstance(part, bytes) else part
-                         for part in (error.stdout, error.stderr) if part)
+        stdout, stderr = proc.communicate(timeout=TIMEOUTS.get(test, TIMEOUT))
+        output = (stdout or "") + (stderr or "")
+        code = proc.returncode
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc)
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            stdout, stderr = "", ""
+        output = (stdout or "") + (stderr or "")
         code = 124
     duration = time.time() - started
     lines = [line for line in output.splitlines() if any(marker in line for marker in
@@ -303,13 +332,29 @@ def run_one(test: str, engine: str, retry: bool = False) -> tuple:
     return test, code, duration, lines, output
 
 
+## Submit known heavy tests first so they never create a straggler tail in the pool.
+HEAVY_FIRST = (
+    "cover_movement_regression", "overhead_clearance_regression",
+    "running_slide_regression", "mob_aggro_regression",
+    "relief_regression", "logging_regression", "roguelite_regression",
+    "attack_repeat_regression", "corpse_regression", "mobile_fire_regression",
+    "biome_progression_regression", "attack_stamina_regression",
+    "warband_swing_clock_regression", "checkpoint_regression",
+)
+
+
+def _schedule_order(tests: list) -> list:
+    rank = {name: idx for idx, name in enumerate(HEAVY_FIRST)}
+    return sorted(tests, key=lambda name: rank.get(name, len(HEAVY_FIRST)))
+
+
 def budget_tests(base: bool = True, warband: bool = True) -> list:
     picked = []
     if base:
         picked += TESTS
     if warband:
         picked += WARBAND_TESTS
-    return picked
+    return _schedule_order(picked)
 
 
 def main() -> int:
@@ -345,8 +390,15 @@ def main() -> int:
         futures = {pool.submit(run_one, test, engine): test for test in selected}
         for future in concurrent.futures.as_completed(futures):
             results.append(future.result())
-    for test in serial:
-        results.append(run_one(test, engine))
+    if serial:
+        if ENET_WORKERS > 1 and len(serial) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=ENET_WORKERS) as net_pool:
+                futures = {net_pool.submit(run_one, test, engine): test for test in serial}
+                for future in concurrent.futures.as_completed(futures):
+                    results.append(future.result())
+        else:
+            for test in serial:
+                results.append(run_one(test, engine))
     failed = [result for result in results if result[1] != 0]
     for test, code, duration, lines, output in sorted(results):
         if test in ("shortsword_swing_regression", "shortsword_blood_spawn_regression") and len(results) == 1:
@@ -357,6 +409,7 @@ def main() -> int:
         if code != 0:
             print("\n".join(output.splitlines()[-15:]))
     remaining = []
+    flaky = []
     for test, _, _, _, _ in failed:
         print(f"RETRY {test}")
         result = run_one(test, engine, retry=True)
@@ -364,9 +417,14 @@ def main() -> int:
         if result[1] != 0:
             remaining.append(result)
             print("\n".join(result[4].splitlines()[-15:]))
+        else:
+            flaky.append(test)
     elapsed = time.time() - started
     over = [result for result in results if result[1] == 124]
-    print(f"TOTAL {elapsed:.1f}s tests={len(results)} failures={len(remaining)} budget={TOTAL_BUDGET:.0f}s")
+    flaky_note = f" flaky={len(flaky)}" if flaky else ""
+    print(f"TOTAL {elapsed:.1f}s tests={len(results)} failures={len(remaining)}{flaky_note} budget={TOTAL_BUDGET:.0f}s")
+    if flaky:
+        print("FLAKY (passed only on retry): " + ", ".join(sorted(flaky)))
     if over:
         print("OVER BUDGET (killed at the per-test ceiling): " + ", ".join(sorted(test for test, _, _, _, _ in over)))
         print("The repository rule is that a test fits in a couple of minutes; make the thing it measures cheaper.")

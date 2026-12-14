@@ -105,6 +105,7 @@ func arm(item: String) -> bool:
 	if not bool(result.get("ok", false)):
 		return false
 	await settle(2)
+	body.refill_stamina()
 	return true
 
 ## One left click on the real possession controller, exactly as the input layer
@@ -261,6 +262,8 @@ func check_long_session() -> void:
 			body.move_direction = Vector2(1.0, 0.0) if block % 2 == 0 else Vector2(-1.0, 0.0)
 		body.run_requested = block % 4 == 1
 		body.input_age = 0.0
+		if frames % 120 == 0:
+			body.refill_stamina()
 		# Hold and drop the guard every so often: `stop_block` and the stagger
 		# clock are the other things that gate a click.
 		if frames % 200 == 0:
@@ -303,6 +306,7 @@ func check_long_session() -> void:
 		recovered += 1
 	check(bool(rig.can_begin_melee("right")),
 		"the clock is not wedged after the session (%d frames to recover)" % recovered)
+	body.refill_stamina()
 	var last := click()
 	check(last, "the first click after the session still starts a cut")
 	check(recovered <= int(frames_per_second * 2.0),

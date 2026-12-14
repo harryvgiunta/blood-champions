@@ -23,6 +23,7 @@ const EnemyAbilityVfx = preload("res://scripts/vfx/enemy_ability_vfx.gd")
 const Sounds = preload("res://scripts/audio/sfx.gd")
 const Archer = preload("res://scripts/archer.gd")
 const Arrow = preload("res://scripts/arrow.gd")
+const NetReplication = preload("res://scripts/net_replication.gd")
 const SpellProjectile = preload("res://scripts/spell_projectile.gd")
 const FireRay = preload("res://scripts/fire_ray.gd")
 const BackstabAbility = preload("res://scripts/backstab_ability.gd")
@@ -57,7 +58,7 @@ var practice_elements := Elements.new()
 var _next_staff_object := 0
 var _staff_mirrors: Dictionary = {}
 var _sign_serial := 0
-var _last_sign := 0
+var _signs := NetReplication.ReceiptWindow.new()
 
 
 ## Wire the node to the world it spawns into. The controller is kept because a
@@ -644,10 +645,8 @@ class SignBoard extends Node3D:
 
 
 func apply_sign(event: Dictionary) -> void:
-	var serial := int(event.seq)
-	if serial <= _last_sign:
+	if not _signs.accept(int(event.seq)):
 		return
-	_last_sign = serial # The run event channel is reliable and ordered.
 	var parent: Node3D = _world.effect_root(event) if event.has("practice_epoch") else _fx_parent()
 	if not is_instance_valid(parent):
 		return
@@ -964,6 +963,10 @@ func _backstab_target(actor) -> Node3D:
 	if to_aim.length_squared() < 0.0001:
 		return null
 	var ray_end := eye + to_aim.normalized() * BACKSTAB_RANGE
+	var space := _space()
+	var los_query := PhysicsRayQueryParameters3D.new()
+	los_query.collision_mask = 1
+	los_query.exclude = exclude
 	var best: Node3D = null
 	var best_dist := INF
 	var nodes: Array = frame.nodes
@@ -971,14 +974,20 @@ func _backstab_target(actor) -> Node3D:
 		var candidate = nodes[row]
 		if not is_instance_valid(candidate) or not candidate is CollisionObject3D or candidate == actor:
 			continue
-		if candidate.get("alive") != true or (candidate.collision_layer & TARGET_MASK) == 0:
+		if candidate.get("alive") != true or (actor.combat.lag_rewind.row_layer(frame, row, candidate) & TARGET_MASK) == 0:
 			continue
 		if not actor.combat.lag_rewind.segment_hits_row(frame, row, eye, ray_end, 0.35):
 			continue
-		var dist := eye.distance_to(frame.pos[row])
-		if dist < best_dist and dist <= BACKSTAB_RANGE:
-			best_dist = dist
-			best = candidate
+		var hist_pos: Vector3 = frame.pos[row]
+		var dist := eye.distance_to(hist_pos)
+		if dist >= best_dist or dist > BACKSTAB_RANGE:
+			continue
+		los_query.from = eye
+		los_query.to = hist_pos + frame.offset[row]
+		if space != null and not space.intersect_ray(los_query).is_empty():
+			continue
+		best_dist = dist
+		best = candidate
 	return best
 
 

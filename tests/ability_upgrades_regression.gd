@@ -243,8 +243,8 @@ func _check_catalog() -> void:
 		var verb := Mods.verb_of(id)
 		check(not tags.is_empty() or not verb.is_empty(),
 			"%s is categorized as a verb or a family" % id)
-		check(bool(row.get("ready", true)) == (not tags.is_empty()),
-			"%s is live when it is a family row" % id)
+		if not tags.is_empty():
+			check(Mods.ready_of(id), "%s is live as a family row" % id)
 	check(Mods.tags_of("echo_cast") == ["any"], "Echo Cast is any-family")
 	check(Mods.tags_of("spiral_shot") == ["bow"], "Spiral Shot is bow-only")
 	check(Mods.verb_of("fleet_roll") == "roll", "Fleet Roll is a roll verb")

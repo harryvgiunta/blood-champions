@@ -15,6 +15,7 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
 const Armor = preload("res://scripts/armor_data.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Draft = preload("res://scripts/roguelite/world_draft.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
@@ -65,6 +66,7 @@ var _overlay_body: VBoxContainer
 var _overlay_hint: Label
 var _overlay_serial := 0
 var _shop_open := false
+var _gear_only := false
 var _shop_page := ShopPage.WARES
 var _shop_wares: Array = []
 var _shop_heading := ""
@@ -669,7 +671,10 @@ func open_shop(serial: int, wares: Array) -> void:
 	_overlay_serial = serial
 	_shop_open = true
 	_shop_wares = wares
-	_draw_shop(ShopPage.WARES)
+	_gear_only = Props.prop_kind(director.prop_for_serial(serial)) == Props.GEAR_STALL
+	_gear_button.visible = not _gear_only
+	_training_button.visible = not _gear_only
+	_draw_shop(ShopPage.GEAR if _gear_only else ShopPage.WARES)
 
 
 func refresh_shop(serial: int, wares: Array) -> void:
@@ -726,7 +731,7 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 	var rows: Array = _shop_wares
 	if training:
 		rows = director.training_wares_for(peer)
-	elif gear:
+	elif gear and not _gear_only:
 		rows = director.gear_wares_for(_overlay_serial, peer)
 	var compact_count := 0
 	var in_stock := 0
@@ -746,7 +751,7 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 	elif compacts:
 		_shop_heading = "GREED COMPACTS"
 	else:
-		if gear: _shop_heading = "GEAR SHOP"
+		if gear: _shop_heading = "GEAR STALL" if _gear_only else "GEAR SHOP"
 		_shop_heading += "  ·  %d IN STOCK" % in_stock
 	_gear_button.text = "BACK TO WARES" if gear else "GEAR SHOP"
 	_training_button.text = "BACK TO WARES" if training else "TRAINING  ·  %d LEFT" % left
@@ -803,7 +808,7 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 	# Replacing the grid may happen inside buy/train, before this frame's
 	# layout pass. Don't scroll to a new card's temporary origin on refresh.
 	_shop_scroll.follow_focus = not refreshing
-	var target := _training_button
+	var target := _close_shop if _gear_only else _training_button
 	if refreshing:
 		for button: Button in [_gear_button, _reroll_button, _close_shop]:
 			if button.name == previous and button.visible and not button.disabled:
@@ -825,12 +830,14 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 func _link_shop_focus(grid: GridContainer) -> void:
 	var turn: Button = _overlay_body.get_node_or_null("TurnLedger")
 	var count := grid.get_child_count()
-	var first := _shop_buttons[0] if count > 0 else _gear_button
-	var above := turn if turn != null else _gear_button
+	var controls: Array[Button] = []
+	for button: Button in [_gear_button, _training_button, _reroll_button]:
+		if button.visible: controls.append(button)
+	var primary := controls[0] if not controls.is_empty() else _close_shop
+	var first := _shop_buttons[0] if count > 0 else primary
+	var above := turn if turn != null else primary
 	var entry := turn if turn != null else first
-	var controls: Array[Button] = [_gear_button, _training_button]
-	if _reroll_button.visible: controls.append(_reroll_button)
-	_close_shop.focus_neighbor_bottom = _close_shop.get_path_to(_gear_button)
+	_close_shop.focus_neighbor_bottom = _close_shop.get_path_to(entry if primary == _close_shop else primary)
 	for i in controls.size():
 		var button := controls[i]
 		button.focus_neighbor_top = button.get_path_to(_close_shop)
@@ -843,13 +850,13 @@ func _link_shop_focus(grid: GridContainer) -> void:
 	for i in count:
 		var card := _shop_buttons[i]
 		var up := _shop_buttons[i - grid.columns] if i >= grid.columns else above
-		var down := _shop_buttons[i + grid.columns] if i + grid.columns < count else _training_button
+		var down := _shop_buttons[i + grid.columns] if i + grid.columns < count else (_close_shop if _gear_only else _training_button)
 		card.focus_neighbor_top = card.get_path_to(up)
 		card.focus_neighbor_bottom = card.get_path_to(down)
 		card.focus_neighbor_left = card.get_path_to(_shop_buttons[maxi(0, i - 1)])
 		card.focus_neighbor_right = card.get_path_to(_shop_buttons[mini(count - 1, i + 1)])
 	# The tree order already runs header -> optional ledger -> cards.
-	var last := _shop_buttons[count - 1] if count > 0 else (turn if turn != null else controls.back() as Button)
+	var last := _shop_buttons[count - 1] if count > 0 else (turn if turn != null else primary)
 	last.focus_next = last.get_path_to(_close_shop)
 	_close_shop.focus_previous = _close_shop.get_path_to(last)
 	_close_shop.focus_neighbor_top = _close_shop.focus_previous
@@ -858,11 +865,9 @@ func _link_shop_focus(grid: GridContainer) -> void:
 func _gear_card(ware: Dictionary, runner) -> Card:
 	var piece: Dictionary = ware.piece
 	var guard := String.num(Armor.reduction_for(piece.set, piece.slot) * 100.0, 1)
-	var meta := "%s  ·  %s%% %s guard" % [Armor.slot_label(piece.slot), guard, "head" if piece.slot == "head" else "body"]
-	var terms := "Basic armor  ·  No enchantment"
-	if not piece.mods.is_empty():
-		var enchantment: String = piece.mods[0]
-		terms = "Magic  ·  %s\n%s" % [Mods.name_of(enchantment), Mods.description_of(enchantment)]
+	var meta := "%s  ·  %s  ·  LV %d\n%s%% %s guard" % [str(ware.rarity).capitalize(),
+		Armor.slot_label(piece.slot), piece.level, guard, "head" if piece.slot == "head" else "body"]
+	var terms := "\n".join(GearStats.lines(piece.stats))
 	var card := Card.new()
 	card.compose(piece.name, meta, terms, ware.rarity, InventoryArt.item_icon(piece.item_id))
 	var sold := bool(ware.get("sold", false))
@@ -953,7 +958,10 @@ func _on_shop_pressed(card: Button, serial: int, peer: int, index: int, quote: D
 		_overlay_hint.text = str(result.message)
 		_show_shop_gold(int(director.gold()))
 	if result.ok:
-		director._status(str(result.message), 3.5)
+		if is_instance_valid(world) and world.get("hud") != null and world.hud.has_method("set_status"):
+			world.hud.set_status(str(result.message), 3.5)
+		else:
+			director._status(str(result.message), 3.5)
 
 
 func _unhandled_input(event: InputEvent) -> void:

@@ -106,9 +106,6 @@ func _physics_process(delta: float) -> void:
 func _watch_post(delta: float) -> void:
 	if rig == null:
 		return
-	# Guests never run authoritative town guard AI or fire damaging arrows at replicas.
-	if _host != null and bool(_host.get("_client")):
-		return
 	if _cooldown > 0.0:
 		_cooldown = maxf(_cooldown - delta, 0.0)
 	if _draw > 0.0:
@@ -187,6 +184,10 @@ func _release() -> void:
 	_target = null
 	_cooldown = COOLDOWN
 	if target == null or not is_instance_valid(target):
+		rig.cancel_draw()
+		return
+	# Guests run cosmetic aiming/drawing only; the host owns and replicates arrows.
+	if _host != null and bool(_host.get("_client")):
 		rig.cancel_draw()
 		return
 	var muzzle := _muzzle()

@@ -93,6 +93,15 @@ var _defense_left := 0.0
 ## A pad can inspect the world hand without an OS mouse capture.
 var draft_aiming := false
 var _reticle: Reticle
+var _coop_world: Node = null
+var _party_panel: PanelContainer
+var _party_list: VBoxContainer
+var _party_rows: Dictionary = {}
+var _link_warn: Label
+var _vote_panel: PanelContainer
+var _vote_label: Label
+var _downed_arrows: DownedArrows
+var _party_clock := 0.0
 
 func _ready() -> void:
 	layer = LAYER
@@ -107,6 +116,25 @@ func configure(warband) -> void:
 	if _warband != null and not _warband.changed.is_connected(_on_warband_changed):
 		_warband.changed.connect(_on_warband_changed)
 	_on_warband_changed()
+
+
+func configure_coop(world_ref: Node) -> void:
+	_coop_world = world_ref
+
+
+func set_gate_vote(state: Dictionary) -> void:
+	if _vote_panel == null or _vote_label == null:
+		return
+	if state.is_empty() or not bool(state.get("active", false)):
+		_vote_panel.visible = false
+		return
+	var dest := str(state.get("label", "NEXT FLOOR")).to_upper()
+	var left := ceili(maxf(0.0, float(state.get("left", 0.0))))
+	var ready_n := int(state.get("ready_count", 0))
+	var total_n := int(state.get("total", 1))
+	var line := "%s IN %ds  ·  READY %d/%d  ·  G READY  /  X CANCEL" % [dest, left, ready_n, total_n]
+	_vote_label.text = line
+	_vote_panel.visible = true
 
 
 ## The purse moved or a piece of kit did: the rail and the bust both read the
@@ -218,6 +246,12 @@ func _process(delta: float) -> void:
 	if frame != _last_physics_frame:
 		_last_physics_frame = frame
 		_refresh_body()
+	_party_clock += delta
+	if _party_clock >= 0.12:
+		_party_clock = 0.0
+		_refresh_coop_hud()
+	if _downed_arrows != null and _downed_arrows.visible:
+		_downed_arrows.queue_redraw()
 	Perf.end()
 
 func _build() -> void:
@@ -266,6 +300,178 @@ func _build() -> void:
 	_status_label.offset_left = 0
 	_status_label.offset_right = 0
 	_status_label.offset_top = MARGIN + 3
+	_build_coop_widgets(root_control)
+
+
+func _build_coop_widgets(parent: Control) -> void:
+	_downed_arrows = DownedArrows.new()
+	_downed_arrows.name = "DownedArrows"
+	_downed_arrows.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_downed_arrows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_downed_arrows.visible = false
+	parent.add_child(_downed_arrows)
+
+	_party_panel = PanelContainer.new()
+	_party_panel.name = "PartyRoster"
+	_party_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_party_panel.offset_left = MARGIN
+	_party_panel.offset_top = MARGIN
+	_party_panel.custom_minimum_size = Vector2(218, 0)
+	_party_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pstyle := _plate_style()
+	pstyle.content_margin_left = 8
+	pstyle.content_margin_right = 8
+	pstyle.content_margin_top = 6
+	pstyle.content_margin_bottom = 6
+	_party_panel.add_theme_stylebox_override("panel", pstyle)
+	_party_panel.visible = false
+	parent.add_child(_party_panel)
+	_party_list = VBoxContainer.new()
+	_party_list.add_theme_constant_override("separation", 5)
+	_party_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_party_panel.add_child(_party_list)
+
+	_link_warn = _notice(parent, "LinkWarning", 15, DOWNED_INK)
+	_link_warn.anchor_left = 0.28
+	_link_warn.anchor_right = 0.72
+	_link_warn.offset_top = MARGIN + 32
+
+	_vote_panel = PanelContainer.new()
+	_vote_panel.name = "GateVote"
+	_vote_panel.anchor_left = 0.24
+	_vote_panel.anchor_right = 0.76
+	_vote_panel.anchor_top = 0.0
+	_vote_panel.anchor_bottom = 0.0
+	_vote_panel.offset_top = MARGIN + 56
+	_vote_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vstyle := StyleBoxFlat.new()
+	vstyle.bg_color = Color(0.06, 0.08, 0.09, 0.90)
+	vstyle.border_color = BRASS
+	vstyle.set_border_width_all(1)
+	vstyle.set_corner_radius_all(3)
+	vstyle.content_margin_left = 12
+	vstyle.content_margin_right = 12
+	vstyle.content_margin_top = 5
+	vstyle.content_margin_bottom = 5
+	_vote_panel.add_theme_stylebox_override("panel", vstyle)
+	_vote_panel.visible = false
+	parent.add_child(_vote_panel)
+	_vote_label = _text(_vote_panel, "", 15, BRASS)
+	_vote_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+func _refresh_coop_hud() -> void:
+	if not is_instance_valid(_coop_world) or _party_panel == null:
+		return
+	var flow = _coop_world.get("flow")
+	var session = flow.get("session") if flow != null else null
+	if _link_warn != null:
+		if session != null and str(session.role()) == "client":
+			var stats: Dictionary = session.link_stats()
+			if bool(stats.get("stalled", false)):
+				_link_warn.text = "CONNECTION STALLED — WAITING FOR HOST (%.0fs)" % float(stats.get("silent_s", 0.0))
+				_link_warn.visible = true
+			elif float(stats.get("loss_pct", 0.0)) >= 5.0:
+				_link_warn.text = "HIGH PACKET LOSS (%.0f%%)" % float(stats.get("loss_pct", 0.0))
+				_link_warn.visible = true
+			else:
+				_link_warn.visible = false
+		else:
+			_link_warn.visible = false
+
+	var world_bodies: Variant = _coop_world.get("bodies")
+	if not world_bodies is Array:
+		_party_panel.visible = false
+		if _downed_arrows != null: _downed_arrows.visible = false
+		return
+	var allies: Array = []
+	var downed_allies: Array = []
+	for b in world_bodies:
+		if not is_instance_valid(b) or b == _body:
+			continue
+		allies.append(b)
+		if bool(b.get("alive")) and bool(b.get("downed")):
+			downed_allies.append(b)
+	_party_panel.visible = not allies.is_empty()
+	if _party_panel.visible:
+		var seen: Dictionary = {}
+		for ally in allies:
+			var aid := (ally as Node).get_instance_id()
+			seen[aid] = true
+			var row: Dictionary = _party_rows.get(aid, {})
+			if row.is_empty():
+				row = _make_party_row()
+				_party_rows[aid] = row
+			_update_party_row(row, ally)
+		for aid in _party_rows.keys():
+			if not seen.has(aid):
+				var old: Dictionary = _party_rows[aid]
+				if is_instance_valid(old.root):
+					(old.root as Node).queue_free()
+				_party_rows.erase(aid)
+	if _downed_arrows != null:
+		var cam: Camera3D = _coop_world.get("camera") as Camera3D
+		_downed_arrows.targets = downed_allies
+		_downed_arrows.camera = cam
+		_downed_arrows.visible = not downed_allies.is_empty() and is_instance_valid(cam)
+
+
+func _make_party_row() -> Dictionary:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_party_list.add_child(box)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(top)
+	var name_lbl := _text(top, "", 14, BONE)
+	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_lbl.clip_text = true
+	var state_lbl := _text(top, "", 12, ALIVE_INK)
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(198, 7)
+	bar.show_percentage = false
+	bar.max_value = 1.0
+	bar.value = 1.0
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_theme_stylebox_override("background", _meter_trough())
+	bar.add_theme_stylebox_override("fill", _meter_fill(HEALTH_FILL))
+	box.add_child(bar)
+	return {"root": box, "name": name_lbl, "state": state_lbl, "bar": bar}
+
+
+func _update_party_row(row: Dictionary, ally) -> void:
+	var name_lbl: Label = row.name
+	var state_lbl: Label = row.state
+	var bar: ProgressBar = row.bar
+	var who := str(ally.get("display_name"))
+	if who.is_empty():
+		who = "Ally"
+	name_lbl.text = who
+	var is_alive := bool(ally.get("alive"))
+	var is_downed := is_alive and bool(ally.get("downed"))
+	var is_loading := bool(ally.get("floor_pending"))
+	var hp := maxf(0.0, float(ally.get("health")))
+	var max_hp := maxf(1.0, float(ally.get("max_health")))
+	if not is_alive:
+		state_lbl.text = "DEAD"
+		state_lbl.add_theme_color_override("font_color", DEAD_INK)
+		bar.value = 0.0
+	elif is_loading:
+		state_lbl.text = "LOADING"
+		state_lbl.add_theme_color_override("font_color", BRASS)
+		bar.value = clampf(hp / max_hp, 0.0, 1.0)
+	elif is_downed:
+		var elapsed := float(ally.get("downed_seconds"))
+		var rem := maxf(0.0, Contracts.DOWNED_BLEED_SECONDS - elapsed)
+		state_lbl.text = "DOWN %.0fs" % rem if rem > 0.5 else "DOWNED"
+		state_lbl.add_theme_color_override("font_color", DOWNED_INK)
+		bar.value = clampf(rem / maxf(Contracts.DOWNED_BLEED_SECONDS, 1.0), 0.0, 1.0)
+	else:
+		state_lbl.text = "%d/%d" % [ceili(hp), ceili(max_hp)]
+		state_lbl.add_theme_color_override("font_color", ALIVE_INK)
+		bar.value = clampf(hp / max_hp, 0.0, 1.0)
 
 
 func _notice(parent: Control, id: String, font_size: int, ink: Color) -> Label:
@@ -866,3 +1072,61 @@ class Reticle extends Control:
 				draw_line(centre + dir * inner, centre + dir * outer, fill, width, true)
 		draw_circle(centre, 2.8, INK, true, -1.0, true)
 		draw_circle(centre, 1.5, IVORY, true, -1.0, true)
+
+
+## Off-screen directional arrows and on-screen markers for downed teammates.
+class DownedArrows extends Control:
+	const AMBER := Color("f09a42")
+	const DARK := Color("161210d8")
+	var targets: Array = []
+	var camera: Camera3D = null
+
+	func _draw() -> void:
+		if not is_instance_valid(camera) or targets.is_empty():
+			return
+		var view_size := size
+		if view_size.x < 10.0 or view_size.y < 10.0:
+			return
+		var pad := 44.0
+		var centre := view_size * 0.5
+		var pulse := 0.78 + 0.22 * sin(Time.get_ticks_msec() * 0.008)
+		var fill := Color(AMBER.r, AMBER.g, AMBER.b, pulse)
+		var font := Ledger.FONT_BODY
+		for ally in targets:
+			if not is_instance_valid(ally) or not ally is Node3D:
+				continue
+			var pos: Vector3 = (ally as Node3D).global_position + Vector3.UP * 1.15
+			var dist := camera.global_position.distance_to(pos)
+			var behind := camera.is_position_behind(pos)
+			var screen := camera.unproject_position(pos)
+			var on_screen := not behind and screen.x >= pad and screen.x <= view_size.x - pad \
+				and screen.y >= pad and screen.y <= view_size.y - pad
+			var label := "%s DOWN %.0fm" % [str(ally.get("display_name")).left(10), dist]
+			if on_screen:
+				if dist < 5.5:
+					continue
+				var pts := PackedVector2Array([
+					screen + Vector2(0, -10), screen + Vector2(8, 0),
+					screen + Vector2(0, 10), screen + Vector2(-8, 0)])
+				draw_colored_polygon(pts, fill)
+				draw_string(font, screen + Vector2(-46, -14), label, HORIZONTAL_ALIGNMENT_CENTER, 92, 12, fill)
+			else:
+				var dir := (screen - centre)
+				if behind:
+					dir = -dir
+				if dir.length_squared() < 0.001:
+					dir = Vector2.DOWN
+				dir = dir.normalized()
+				var half_w := view_size.x * 0.5 - pad
+				var half_h := view_size.y * 0.5 - pad
+				var scale_x := half_w / maxf(absf(dir.x), 0.001)
+				var scale_y := half_h / maxf(absf(dir.y), 0.001)
+				var edge := centre + dir * minf(scale_x, scale_y)
+				var perp := Vector2(-dir.y, dir.x)
+				var tip := edge + dir * 13.0
+				var base_l := edge - dir * 8.0 + perp * 9.0
+				var base_r := edge - dir * 8.0 - perp * 9.0
+				draw_colored_polygon(PackedVector2Array([tip, base_l, base_r]), fill)
+				draw_polyline(PackedVector2Array([tip, base_l, base_r, tip]), DARK, 1.5, true)
+				var txt_at := edge - dir * 24.0 + Vector2(-52, 4)
+				draw_string(font, txt_at, label, HORIZONTAL_ALIGNMENT_CENTER, 104, 12, fill)

@@ -35,6 +35,7 @@ const JOIN_TIMEOUT_SECONDS := 20.0
 const WarbandSessionScript := preload("res://scripts/warband/warband_session.gd")
 const WarbandBannerScript := preload("res://scripts/warband/warband_banner.gd")
 const CombatWarmup = preload("res://scripts/vfx/combat_warmup.gd")
+const UPnPHelper = preload("res://scripts/warband/upnp_helper.gd")
 ## Where the warband's socket lives. The flow is the one node that survives a
 ## hand-off, so it owns the session: a session created by the title screen would
 ## be freed with the title screen, and every peer would drop at the exact moment
@@ -65,6 +66,7 @@ var warband_intent: Dictionary = {}
 var session = null
 ## The persistent strip that names the role and repeats a refusal verbatim.
 var banner = null
+var upnp := UPnPHelper.new()
 ## What a guest's world needs from the host's campaign to stand the same bodies
 ## in the same wood: `{bodies, focus, layout}` from `WarbandSession.campaign_payload`.
 ## Empty until the host has answered.
@@ -366,7 +368,7 @@ func _post_notice(text: String) -> void:
 ## friends can join it, resumed from its save when there is one and seeded with
 ## the first band when there is not. The party always stands in Hearthstead: the
 ## town is the lobby, the rack and the portal.
-func play(port: int, player_name: String) -> void:
+func play(port: int, player_name: String, password: String = "") -> void:
 	if _quitting or _door != TitleDoor.IDLE:
 		return
 	var warband := get_node_or_null("/root/Warband")
@@ -376,7 +378,7 @@ func play(port: int, player_name: String) -> void:
 	_begin_title_entry("Loading Hearthstead…")
 	active = true
 	_request_warband({"mode": "host", "address": "127.0.0.1", "port": port,
-		"name": player_name, "scene": WORLD_SCENE})
+		"name": player_name, "password": password.strip_edges(), "scene": WORLD_SCENE})
 	if warband.load_state(true) and warband.roster.count() > 0:
 		world_start = "town"
 		warband.save_state() # PLAY returns all characters to town, including disconnected guests.
@@ -388,7 +390,7 @@ func play(port: int, player_name: String) -> void:
 ## HOST GAME. `start` is `HOST_NEW` (a fresh naked body at Hearthstead) or
 ## `HOST_CHECKPOINT` (the saved warband on its bookmark, or the town end when it
 ## has none). A checkpoint door with nothing saved behind it opens a fresh run.
-func host_campaign(port: int, player_name: String, start: String = HOST_NEW) -> void:
+func host_campaign(port: int, player_name: String, start: String = HOST_NEW, password: String = "") -> void:
 	var warband := get_node_or_null("/root/Warband")
 	if warband == null:
 		return
@@ -398,19 +400,19 @@ func host_campaign(port: int, player_name: String, start: String = HOST_NEW) -> 
 	else:
 		_fresh_campaign(warband)
 	_request_warband({"mode": "host", "address": "127.0.0.1", "port": port,
-		"name": player_name, "scene": WORLD_SCENE})
+		"name": player_name, "password": password.strip_edges(), "scene": WORLD_SCENE})
 	goto(WORLD_SCENE)
 
 ## JOIN GAME. The socket opens here, on the title; the host answers with its
 ## campaign (`_on_campaign_received`), and only then does the world open.
-func join_campaign(address: String, port: int, player_name: String) -> void:
+func join_campaign(address: String, port: int, player_name: String, password: String = "") -> void:
 	if _quitting or _door != TitleDoor.IDLE:
 		return
 	_end_warband_link("another campaign was joined")
 	_begin_title_entry("Joining %s:%d…" % [address, port])
 	_request_warband({"mode": "join", "address": address, "port": port,
-		"name": player_name, "scene": WORLD_SCENE})
-	if not session.join(address, port, player_name):
+		"name": player_name, "password": password.strip_edges(), "scene": WORLD_SCENE})
+	if not session.join(address, port, player_name, password):
 		_guest_over("Could not reach %s:%d." % [address, port])
 		return
 	_join_clock = 0.0
@@ -507,15 +509,44 @@ func _seat_warband_link(scene: Node) -> void:
 	if session.role() == "offline":
 		var port := int(warband_intent.get("port", 0))
 		var player_name := str(warband_intent.get("name", "Host"))
-		if not session.host(port, player_name):
+		var password := str(warband_intent.get("password", ""))
+		if not session.host(port, player_name, password):
 			_fail_warband("Could not open UDP %d on this machine." % port)
 			return
+		if not upnp.completed.is_connected(_on_upnp_completed):
+			upnp.completed.connect(_on_upnp_completed)
+		upnp.open_port(port)
 		print("WARBAND_FLOW host port=%d name=%s" % [port, player_name])
 	else:
 		# The host's world opened again under the same socket (a checkpoint
 		# reload, the menu's LOAD): every guest rebuilds its own on it.
 		session.broadcast_campaign()
 	_paint_warband_banner()
+
+
+func _on_upnp_completed(_ok: bool, _external_ip: String, _message: String) -> void:
+	_paint_warband_banner()
+
+
+## Joinable host endpoints (Tailscale, UPnP external, LAN) for pause menu & copy.
+func join_endpoints() -> Dictionary:
+	var addrs := UPnPHelper.local_addresses()
+	var port := int(warband_intent.get("port", 7777))
+	var ts := str(addrs.get("tailscale", ""))
+	var lan := str(addrs.get("lan", ""))
+	var ext := str(upnp.external_ip) if upnp.active else ""
+	var best_ip := ts if not ts.is_empty() else (ext if not ext.is_empty() else (lan if not lan.is_empty() else "127.0.0.1"))
+	var kind := "Tailscale" if not ts.is_empty() else ("Internet (UPnP)" if not ext.is_empty() else ("LAN" if not lan.is_empty() else "Local"))
+	return {
+		"tailscale": ts,
+		"lan": lan,
+		"external": ext,
+		"port": port,
+		"best": "%s:%d" % [best_ip, port],
+		"kind": kind,
+		"upnp_status": upnp.status,
+	}
+
 
 func _paint_warband_banner(note: String = "") -> void:
 	if banner == null:
@@ -527,8 +558,18 @@ func _paint_warband_banner(note: String = "") -> void:
 	var port := int(warband_intent.get("port", 0))
 	var players: int = session.peer_count() if session != null else 0
 	var text := ""
+	var warn := false
 	if role == "host":
-		text = "Host · UDP %d" % port if players <= 1 else "Host · %d players · UDP %d" % [players, port]
+		var privacy := ""
+		if session != null and not bool(session.get("allow_joins")):
+			privacy = " · Locked"
+		elif session != null and not str(session.get("room_password")).is_empty():
+			privacy = " · Pass"
+		text = ("Host · UDP %d%s" % [port, privacy]) if players <= 1 \
+			else ("Host · %d players · UDP %d%s" % [players, port, privacy])
+	elif role == "client" and session != null and session.link_stalled():
+		text = "Connection stalled — waiting for host…"
+		warn = true
 	elif role == "client" and players >= 2:
 		var address := str(warband_intent.get("address", ""))
 		text = "Guest · %d players · %s:%d" % [players, address, port]
@@ -536,7 +577,7 @@ func _paint_warband_banner(note: String = "") -> void:
 		text = "Joining %s:%d…" % [str(warband_intent.get("address", "")), port]
 	elif not warband_intent.is_empty():
 		text = "Opening session…"
-	banner.show_state(text)
+	banner.show_state(text, warn)
 
 ## The host could not open its socket: it plays on alone, and the strip says why.
 func _fail_warband(message: String) -> void:
@@ -570,10 +611,13 @@ func _on_session_ended(reason: String) -> void:
 func _guest_over(reason: String) -> void:
 	var in_world := not _warband_scene.is_empty()
 	print("WARBAND_FLOW guest over (%s)" % reason)
-	_end_warband_link(reason)
-	_post_notice(reason)
+	# The scene hand-off ends the loan *after* the save decision. Returning
+	# the books first would write a stale local campaign over a newer save.
 	if in_world:
 		goto(TITLE_SCENE)
+	else:
+		_end_warband_link(reason)
+	_post_notice(reason)
 
 ## Drop the socket and the strip, and give a guest its own warband back. The
 ## controller reference goes first: the scene that owns those bodies is on its
@@ -585,6 +629,7 @@ func _end_warband_link(reason: String) -> void:
 		active = false
 		_door = TitleDoor.IDLE
 	_closing = true
+	upnp.close_port()
 	if session != null:
 		print("WARBAND_FLOW closed (%s)" % reason)
 		session.leave()

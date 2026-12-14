@@ -109,7 +109,8 @@ func _sync_bars(camera: Camera3D) -> void:
 		if not is_instance_valid(mob) or not mob is Node3D or mob.is_queued_for_deletion():
 			continue
 		var pair := _health_pair(mob)
-		if pair.y <= 0.0 or pair.x >= pair.y:
+		var marks := int(mob.get_meta(Elements.MARKS, 0))
+		if pair.y <= 0.0 or (pair.x >= pair.y and marks == 0):
 			continue
 		if discover:
 			if wounded == _wounded.size():
@@ -132,7 +133,6 @@ func _sync_bars(camera: Camera3D) -> void:
 			_bars.append(Bar.new())
 		var bar := _bars[count]
 		var elite := _elite(mob)
-		var marks := int(mob.get_meta(Elements.MARKS, 0))
 		if bar.at != at or bar.pair != pair or bar.elite != elite or bar.marks != marks:
 			bar.marks = marks
 			changed = true

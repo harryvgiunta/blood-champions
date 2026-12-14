@@ -837,7 +837,7 @@ func _buy_at_counter(peer: int, service: String, item_id: String) -> Dictionary:
 		return warband.buy_gear(item_id)
 	return {"ok": false, "message": "That medicine is not on this counter."}
 
-@rpc("any_peer", "call_remote", "reliable")
+@rpc("any_peer", "call_remote", "reliable", 0)
 func _request_medicine(service: String, item_id: String) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if host == null or host.flow == null or host.flow.session == null or host.flow.session.role() != "host" \
@@ -848,7 +848,7 @@ func _request_medicine(service: String, item_id: String) -> void:
 		host.flow.session._push_warband()
 	_medicine_receipt.rpc_id(sender, service, item_id, result.ok, result.message)
 
-@rpc("authority", "call_remote", "reliable")
+@rpc("authority", "call_remote", "reliable", 0)
 func _medicine_receipt(service: String, item_id: String, ok: bool, message: String) -> void:
 	if not warband.lent:
 		return

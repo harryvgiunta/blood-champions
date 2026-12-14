@@ -66,6 +66,7 @@ func advance(seconds: float) -> void:
 
 func reset_swing() -> void:
 	attacker.combat.abort_melee_to_neutral()
+	attacker.refill_stamina()
 	attacker.combat.stagger_time = 0.0
 	attacker.rig.set_hit_react(0.0)
 	attacker.combat.set_aim(attacker.global_position+Vector3(0,1.2,-20))

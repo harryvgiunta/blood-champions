@@ -1141,62 +1141,98 @@
    192,
    192
   ],
-  "red_ledger": [
+  "double_throw": [
    1920,
    2304,
    192,
    192
   ],
-  "lead_lining": [
+  "melee_throw": [
    2112,
    2304,
    192,
    192
   ],
-  "banquet_bell": [
+  "cold_throw": [
    2304,
    2304,
    192,
    192
   ],
-  "riot_oath": [
+  "fire_throw": [
    2496,
    2304,
    192,
    192
   ],
-  "slow_hammer": [
+  "nature_throw": [
    2688,
    2304,
    192,
    192
   ],
-  "glass_springs": [
+  "quick_throw": [
    0,
    2496,
    192,
    192
   ],
-  "misers_tithe": [
+  "red_ledger": [
    192,
    2496,
    192,
    192
   ],
-  "hollow_crown": [
+  "lead_lining": [
    384,
    2496,
    192,
    192
   ],
-  "copper_lungs": [
+  "banquet_bell": [
    576,
    2496,
    192,
    192
   ],
-  "black_contract": [
+  "riot_oath": [
    768,
+   2496,
+   192,
+   192
+  ],
+  "slow_hammer": [
+   960,
+   2496,
+   192,
+   192
+  ],
+  "glass_springs": [
+   1152,
+   2496,
+   192,
+   192
+  ],
+  "misers_tithe": [
+   1344,
+   2496,
+   192,
+   192
+  ],
+  "hollow_crown": [
+   1536,
+   2496,
+   192,
+   192
+  ],
+  "copper_lungs": [
+   1728,
+   2496,
+   192,
+   192
+  ],
+  "black_contract": [
+   1920,
    2496,
    192,
    192

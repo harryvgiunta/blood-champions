@@ -86,6 +86,9 @@ static func pose(rig, hand: String) -> void:
 			if time >= span.x - 0.00001 and time <= span.y + 0.00001 \
 					and not (hand == "right" and rig._staff_contact_time >= 0.0): cut = 0
 		key = rig.melee_variant(hand)
+		if hand == "right" and rig.staff_active and rig._staff_contact_time < 0.0 and rig.staff_whirlwind_progress() > 0.0:
+			cut = 1
+			skill = "spin_slash"
 	elif rig.phase == "ABILITY":
 		cut = _skill_beat(rig, hand)
 		time = rig._phase_time
@@ -110,7 +113,7 @@ static func pose(rig, hand: String) -> void:
 	# Most weapons' physical socket already ends in the visible point. On
 	# hafted pieces mark just the striking head, not a glowing metre of haft.
 	if held is Staff:
-		inner = tip.move_toward(base, 0.11 if heel else 0.20)
+		inner = tip.move_toward(base, 0.38 if skill == "spin_slash" else (0.11 if heel else 0.20))
 	elif held is Sword:
 		var sword := held as Sword
 		match sword.sword_kind:

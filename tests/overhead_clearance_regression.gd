@@ -244,7 +244,7 @@ func _field_press(rig: Archer, action: String) -> bool:
 			return false
 	if action != "overhead":
 		controller.camera_rig.rotate_view(-1.25,0.0)
-	_mouse(MOUSE_BUTTON_WHEEL_DOWN if action == "overhead" else MOUSE_BUTTON_LEFT)
+	_mouse(MOUSE_BUTTON_WHEEL_DOWN if action == "overhead" else (MOUSE_BUTTON_RIGHT if rig.staff_active else MOUSE_BUTTON_LEFT))
 	if rig.staff_active:
 		return body.ability.active_id == action and rig.is_spell_pose() and not rig.is_melee()
 	return rig.has_melee("right") and rig.melee_variant("right") == action \

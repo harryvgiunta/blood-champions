@@ -1683,7 +1683,7 @@ static func damage_for(definition: Dictionary, rig) -> float:
 	match str(effect.get("kind", "")):
 		"barrage", "volley", "piercing_shot", "projectile", "beam":
 			if STAFF_ITEMS.has(item):
-				return base * spell_scale(rig) * share
+				return (base + flat_bonus(rig, "flat_spell")) * spell_scale(rig) * share
 			# A flat weld belongs to the weapon. A fractional shaft takes that
 			# same fraction, not a full basic strike's weld on each of six arrows.
 			return (base + flat_bonus(rig, "flat_ranged")) * ranged_scale(rig) * share

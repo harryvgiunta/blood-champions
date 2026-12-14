@@ -43,6 +43,7 @@ extends RefCounted
 ## triggers on the host every time.
 
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const Elements = preload("res://scripts/elements.gd")
 const OILS := {"poison_chance": Elements.NATURE, "burn_chance": Elements.FIRE, "cold_chance": Elements.ICE}
@@ -71,7 +72,6 @@ const HYPERBOLIC := {
 	"mega_crit_chance": {"cap": 0.55, "half": 3.0},
 	"drop_chance": {"cap": 0.12, "half": 4.0},
 	"throw_burst_chance": {"cap": 0.55, "half": 3.0},
-	"triple_throw_chance": {"cap": 0.55, "half": 3.0},
 	"double_burst_chance": {"cap": 0.55, "half": 3.0},
 	"ability_recast_chance": {"cap": 0.40, "half": 4.0},
 }
@@ -133,10 +133,8 @@ const HOP_SCALE := 0.7
 var run_seed := 0
 var peer_id := 1
 var stacks: Dictionary = {}
-## Loose ranks are personal property; a weld belongs to its piece even when
-## another source already fills the effective stack cap.
-var acquired: Dictionary = {}
-var _welds: Dictionary = {}
+## Equipment contributes numbers, never stacks, training offers or proc flags.
+var gear_stats: Dictionary = {}
 var rng := RandomNumberGenerator.new()
 var events := 0
 ## Seconds since the run began, advanced by `advance`. The engine has no node, so
@@ -186,50 +184,40 @@ func add_mod(mod_id: String, count: int = 1) -> bool:
 	if have >= cap:
 		return false
 	var added := mini(count, cap - have)
-	acquired[mod_id] = int(acquired.get(mod_id, 0)) + added
 	stacks[mod_id] = have + added
 	_dirty = true
 	return true
 
 
 func remove_acquired(id: String) -> bool:
-	var count := int(acquired.get(id, 0))
+	var count := stacks_of(id)
 	if count <= 0:
 		return false
 	if count == 1:
-		acquired.erase(id)
+		stacks.erase(id)
+		if id == "melee_shockwave": clear_crescent()
 	else:
-		acquired[id] = count - 1
-	_rebuild_stacks()
+		stacks[id] = count - 1
+	_dirty = true
 	return true
 
 
 ## Absolute inputs, not grant hooks: restores and repeated swaps cannot stack.
 func replace_stacks(incoming: Dictionary) -> bool:
-	if incoming == acquired:
+	if incoming == stacks:
 		return false
-	acquired = incoming.duplicate()
-	for id in acquired:
-		acquired[id] = clampi(int(acquired[id]), 0, Mods.max_stacks(id))
-	_rebuild_stacks()
+	stacks = incoming.duplicate()
+	for id in stacks:
+		stacks[id] = clampi(int(stacks[id]), 0, Mods.max_stacks(id))
+	_dirty = true
+	if stacks_of("melee_shockwave") <= 0:
+		clear_crescent()
 	return true
 
 
 func set_worn(worn: Dictionary) -> void:
-	_welds.clear()
-	for slot in worn:
-		for id in worn[slot].mods:
-			_welds[id] = int(_welds.get(id, 0)) + 1
-	_rebuild_stacks()
-
-
-func _rebuild_stacks() -> void:
-	stacks = acquired.duplicate()
-	for id in _welds:
-		stacks[id] = mini(Mods.max_stacks(id), int(stacks.get(id, 0)) + int(_welds[id]))
+	gear_stats = GearStats.total(worn)
 	_dirty = true
-	if stacks_of("melee_shockwave") <= 0:
-		clear_crescent()
 
 
 func stacks_of(mod_id: String) -> int:
@@ -277,7 +265,7 @@ func stats() -> Dictionary:
 	var out := {
 		"damage_mult": 0.0, "attack_mult": 0.0, "knockback_mult": 0.0,
 		"compact_damage_factor": 1.0, "compact_rate_factor": 1.0,
-		"spell_cast_mult": 0.0,
+		"spell_cast_mult": 0.0, "throw_cooldown_reduction": 0.0,
 		"proc_coeff_mult": 0.0, "currency_mult": 0.0, "max_hp_flat": 0.0,
 		"max_hp_mult": 0.0, "crit_chance": 0.0, "crit_mult_flat": 0.0,
 		"heal_on_kill": 0.0, "heal_on_clear": 0.0, "heal_on_hit": 0.0,
@@ -348,6 +336,8 @@ func stats() -> Dictionary:
 				if name == "damage_mult" and value < 0.0:
 					out["damage_penalty"] = float(out.get("damage_penalty", 0.0)) + value * count
 				out[name] = float(out.get(name, 0.0)) + value * float(count)
+	for key in gear_stats:
+		out[key] = float(out.get(key, 0.0)) + float(gear_stats[key])
 	# Only independent effects need the compact here. Broadhead is part of
 	# the shot's base, so the shot multiplier already covers those points.
 	if float(out.compact_damage_factor) != 1.0:
@@ -554,6 +544,12 @@ func chance_roll(key: String, crit: bool = false) -> bool:
 		return false
 	events += 1
 	return rng.randf() < chance
+
+
+## One result per release, independent of crit and weapon proc coefficient.
+func throw_count() -> int:
+	if chance_roll("triple_throw_chance"): return 3
+	return 2 if chance_roll("double_throw_chance") else 1
 
 
 func dodge_roll() -> bool:
@@ -875,7 +871,9 @@ func on_kill(ctx: Dictionary) -> Array:
 ## the ring a Shockwave sends back.
 func on_player_damaged(amount: float, _source_id: int) -> Dictionary:
 	var dodged := dodge_roll()
-	var taken := amount * damage_taken_multiplier()
+	# Flat soak applies to every hit before head/body guard, with the same
+	# minimum as percentage mitigation so small hits never disappear.
+	var taken := maxf(amount * MIN_DAMAGE_TAKEN, amount * damage_taken_multiplier() + stat("damage_taken_flat"))
 	var requests: Array = []
 	if not dodged and stat("shock_on_hurt") > 0.0:
 		requests.append({"kind": "blast", "target": null, "position": Vector3.ZERO,

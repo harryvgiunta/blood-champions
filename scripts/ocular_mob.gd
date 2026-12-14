@@ -486,13 +486,19 @@ func snapshot() -> Dictionary:
 	row.x = packed
 	return row
 
-func apply_snapshot(row: Dictionary, tick: int = -1) -> void:
-	if _obsolete_sample(tick): return
+func _apply_subclass_pose(row: Dictionary, _admission: bool) -> void:
 	var packed: Vector4 = row.get("x", Vector4.ZERO)
 	var action_index := int(packed.w) & 7
 	_action = ACTIONS[clampi(action_index, 0, ACTIONS.size() - 1)] if str(row.s) == "CAST" else ""
 	_action_time = float(row.t)
 	_landing_time = _action_time if _action == "leap" and (int(packed.w) & 8) != 0 else -1.0
+	_newborn_launch = (int(packed.w) & 16) != 0
+	_launch_delay = 1.0 if _newborn_launch else 0.0
+
+func apply_snapshot(row: Dictionary, tick: int = -1) -> void:
+	if _obsolete_sample(tick):
+		return
+	var packed: Vector4 = row.get("x", Vector4.ZERO)
 	_newborn_launch = (int(packed.w) & 16) != 0
 	_launch_delay = 1.0 if _newborn_launch else 0.0
 	super.apply_snapshot(row, tick)

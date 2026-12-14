@@ -12,6 +12,19 @@ Physical limits still apply: three bonus cleave targets or bounces, two bonus pi
 
 **Spell Cast** is a Common Speed upgrade for staffs, capped at 10 stacks. Each copy adds **7% casting speed** with no diminishing returns: two copies give +14%, ten give +70%. The bonus multiplies the current attack rate, shortening spell wind-up and recovery, including layered spells and bonus attacks. Spell damage and projectile travel speed are unchanged. It appears in Speed and Weapons rewards and ordinary shops, lives under Upgrades, and each loose copy can be dropped.
 
+## Throw upgrades
+
+Press **T** for an instant, full-speed throw worth twice a normal attack. Each item deals full throw damage and creates its own 40% shockwave. Manual and automatic throws use one attack’s stamina, one charge and the same cooldown per volley. These upgrades stack to ten ranks.
+
+| Chest | Upgrade | Per rank |
+| --- | --- | --- |
+| Luck | Double Throw (Common) | 10% chance to throw two items if Triple Throw didn't trigger. |
+| Luck | Triple Throw (Rare) | 5% chance to throw three items instead of one. Rolls first. |
+| Luck | Reflex Throw (Uncommon, melee) | 5% chance on a damaging melee hit to throw at the farthest other enemy within 12 m when ready. The enemy you hit is the fallback. |
+| Damage | Heavy Throw (Common) | +100% throw damage, including shockwaves. |
+| Damage | Cold Throw, Fire Throw, Nature Throw (Common) | One stack of Cold, Burn or Poison respectively per direct or shockwave hit. All three can coexist. |
+| Speed | Quick Throw (Common) | −10% of the 5-second base cooldown, minimum 0.25 seconds. |
+
 ## Combat healing
 
 | Card | Grade / stack cap | What one stack buys |
@@ -78,7 +91,7 @@ cancel an already committed bonus bow.
 
 ## Greed compacts
 
-Markets and shops rotate two compacts per stop, through all ten in five stops. Signing costs the displayed gold. Leaving costs nothing. Each can be taken **once per body per run**. Compacts never appear as compulsory chest rewards, armor welds, AI picks or personal card drops. These are in addition to the fourteen original Greed rows.
+Markets and shops rotate two compacts per stop, through all ten in five stops. Signing costs the displayed gold. Leaving costs nothing. Each can be taken **once per body per run**. Compacts never appear as compulsory chest rewards, gear rolls, AI picks or personal card drops. These are in addition to the fourteen original Greed rows.
 
 | Compact | Benefit | Cost |
 | --- | --- | --- |
@@ -259,7 +272,7 @@ starter lessons. The combined ability index distinguishes those two kinds.
 
 The run reads the main weapon's class and family and the fitted offhand when dealing a reward. A main-hand swing or shot can turn into a learned weapon technique. Staves qualify for two-handed melee and spell upgrades: left click swings, right click casts, and either wheel direction overheads. Right-click casts guarantee the selected spell starter, or base Fireball with Ember Edge selected; physical swings roll spell starters instead. Both can add learned spell layers. An offhand weapon deals its own hits. Learned shield techniques instead roll on successful shield blocks. See [the run guide](run.md#abilities) for ranks and triggers.
 
-**Ember Edge** (`ember_edge`) is a selectable **starter ability exclusive to the Ember Staff**, not a Damage Mod or weld. The Bone Staff retains its own starter lessons and cannot use Ember Edge. Each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**; each successful activation or refresh costs **18 base stamina**, reduced by Efficient Abilities. An unaffordable roll cannot activate or refresh the effect. Success refreshes the window, never stacks duration. Subsequent melee hits add **18 fire damage at rank 1**, increased by rank power and both melee and spell damage bonuses. Chance and duration stay fixed at every rank. Misses, ranged hits and secondary damage cannot activate it. Its fire is immediate contact damage, not a victim damage-over-time effect; right click remains Fireball.
+**Ember Edge** (`ember_edge`) is a selectable **starter ability exclusive to the Ember Staff**, not a Damage Mod or gear stat. The Bone Staff retains its own starter lessons and cannot use Ember Edge. Each landed melee hit has a fixed **50%** chance to ignite both staff ends for **7 seconds**; each successful activation or refresh costs **18 base stamina**, reduced by Efficient Abilities. An unaffordable roll cannot activate or refresh the effect. Success refreshes the window, never stacks duration. Subsequent melee hits add **18 fire damage at rank 1**, increased by rank power and both melee and spell damage bonuses. Chance and duration stay fixed at every rank. Misses, ranged hits and secondary damage cannot activate it. Its fire is immediate contact damage, not a victim damage-over-time effect; right click remains Fireball.
 
 Weapon attacks pay their base stamina cost when committed. A triggered ability
 then pays its authored stamina cost separately; every additional layer pays its
@@ -431,8 +444,8 @@ picks the row inside it:
 common into epic and four from epic into legendary; legendary is floored at 0 and
 capped at 35 **after the row is normalised to a hundred**, because the cap is a
 share of the finished roll and not of an intermediate pool. **Luck cannot open a
-tier the surface does not sell** — a weld on island 9 with six stacks of Streamer
-Loot still welds nothing legendary, because the weld never carries one.
+tier the surface does not sell** — even with six stacks of Streamer Loot, a
+first-island cache cannot pay a legendary upgrade.
 That is the same rule as theirs: `Streamer Loot` improves the loot in a chest, it
 does not turn a common chest into a legendary one.
 
@@ -440,7 +453,7 @@ A gate rolls one *promise* off that table (`Mods.roll_promise`, the party's best
 `luck` bending the weights, the elite rung and the surface folded into the same
 call), and the pair it returns is absolute: the chest lays out that one tier and
 nothing else. An unpromised source still rolls the whole table (`SOURCE_CACHE`,
-`SOURCE_STALL`, `SOURCE_WELD`, `SOURCE_HOARD`), and a source that sells greed -
+`SOURCE_STALL`, `SOURCE_HOARD`), and a source that sells greed -
 the totem's own row and the boss's hoard - carves a **six-point greed share out of
 the commons and epics in proportion**, never out of the legendary. Nine rules,
 three helpers (`Mods.tier_weights`, `Mods.shelf`, `Mods.source_tiers`), and the
@@ -455,7 +468,7 @@ regression asserts each:
 | a promise is one rarity, and greed is never one | `_check_ladder` |
 | a surface's shelf is only its own ready rows of that tier | `_check_ladder` |
 | a surface is only promised where a whole hand fits | `_check_ladder` |
-| a weld never carries a legendary or greed, at any luck | `_check_ladder` |
+| luck cannot put a card outside its source's available tiers | `_check_ladder` |
 | a boss's hoard always contains one legendary | `_check_ladder` |
 
 ### What a tier costs
@@ -605,7 +618,7 @@ they sit in Ability.
 | Upgrade | `id` | Max | Per stack | Writes | Mirrors |
 | --- | --- | ---: | --- | --- | --- |
 | **Fleet Roll** | `fleet_roll` | 3 | One more roll before the ground claims you: +1 roll charge on a 1.6 s regen. | `roll_charges +1, roll_regen 1.6` | Stamina (C) |
-| **Heavy Throw** | `heavy_throw` | 4 | +25% thrown damage, but the piece travels 20% slower and drops harder. | `throw_damage_mult +0.25, throw_speed_mult -0.20` | Heavy Grenade (C) |
+| **Heavy Throw** | `heavy_throw` | 10 | +100% throw damage per rank. | `throw_damage_mult +1.0` | Heavy Grenade (C) |
 | **Sticky Throw** | `sticky_throw` | 4 | The piece bites and waits: +45% throw damage, paid 0.6 s after it lands. | `throw_damage_mult +0.45, throw_delay 0.6` | Glue Grenade (C) |
 | **Wide Burst** | `wide_burst` | 4 | +0.7 m of blast radius on every thrown piece and every burst it leaves. | `blast_radius +0.7` | Bigger Boom (C) |
 | **Braced Guard** | `braced_guard` | 4 | The arm is set before the blow: guard costs 25% less stamina a second. | `guard_cost_mult -0.25` | Bulletproof (C) |
@@ -618,7 +631,7 @@ they sit in Ability.
 | **Burst Throw** | `throw_burst` | 4 | The landing throws sparks: an eight-splinter ring at 55% weapon damage. | `throw_burst_chance cap .55 half 3` | Spark Explosion (E) |
 | **Ring of Daggers** | `throw_ring` | 3 | The piece comes apart into six blades fanned forward, 70% weapon damage each. | `throw_fan 6, throw_fan_scale 0.70` | Dagger Blast (E) |
 | **Grenadier** | `grenadier` | 4 | A deeper belt: +2 throw charges. | `throw_charges_flat +2` | Grenadier (E) |
-| **Triple Throw** | `triple_throw` | 3 | Chance to loose three pieces in one motion, the extras paying 70%. | `triple_throw_chance cap .55 half 3` | Triple Grenade (E) |
+| **Triple Throw** | `triple_throw` | 10 | 5% chance per rank to throw three items at full damage. | `triple_throw_chance +0.05` | Triple Grenade (E) |
 | **Layered Throw** | `layered_throw` | 3 | Chance the landing bursts a second time for half the first. | `double_burst_chance cap .55 half 3` | Layered Grenade (E) |
 | **Repulsion** | `repulsion` | 3 | The roll turns arrows aside: enemy shafts inside 3 m are knocked off their line. | `roll_repel 3.0` | Ring Of Repulsion (E) |
 
@@ -878,9 +891,8 @@ this size is a pile of multipliers unless something says which keys may be summe
   one, which is why the list is a named constant and not a convention.
 
 If every row in the pool were at its ceiling at once, these are the numbers. The
-column is a sanity check, not a target — a run grants about twenty stacks by the
-end of its first island (one chest pick a level, plus whatever its armour welds
-on), against a ceiling that needs some five hundred.
+column is a sanity check, not a target. Worn gear contributes its own numbers,
+not ranks, and does not count toward any upgrade ceiling.
 
 | Key | Ceiling | Rows | Why that is the shape |
 | --- | ---: | ---: | --- |
@@ -926,7 +938,7 @@ No work needed — a row that writes one of these is data:
 | `wave_damage`, `wave_chance`, `wave_duration` | 45% +15 points per extra stack; fixed 10%; 5 s per stack | melee hits refresh the active window; only swings inside it emit crescents |
 | `enemy_speed_mult`, `enemy_damage_mult` | linear | `_spawn_spec` |
 | `damage_taken_mult` | linear, floored at 0.25 | `ProcEngine.damage_taken_multiplier()` in `on_player_damaged` — Hard Target, Brute Force and Ring Of Defense are its customers |
-| `dodge_chance`, `arc_chance`, `nova_chance`, `chain_chance`, `bomb_chance`, `scatter_chance`, `chest_chance`, `mace_chance`, `spike_chance`, `double_chance`, `mega_crit_chance`, `drop_chance`, `throw_burst_chance`, `triple_throw_chance`, `double_burst_chance`, `ability_recast_chance` | hyperbolic | the sixteen curves in `ProcEngine.HYPERBOLIC` (the ability pass added `ability_recast_chance`) |
+| `dodge_chance`, `arc_chance`, `nova_chance`, `chain_chance`, `bomb_chance`, `scatter_chance`, `chest_chance`, `mace_chance`, `spike_chance`, `double_chance`, `mega_crit_chance`, `drop_chance`, `throw_burst_chance`, `double_burst_chance`, `ability_recast_chance` | hyperbolic | the curves in `ProcEngine.HYPERBOLIC` |
 
 ### Keys the pool adds
 
@@ -941,7 +953,7 @@ the real cost of a pool this size; the alternative is a pool of forty rows.
 | Crit | `crit_mult_flat`, `crit_burst`, `crit_burst_radius`, `mega_crit_chance`, `mega_crit_mult` | linear; `crit_burst_radius` and `mega_crit_mult` by maximum, `mega_crit_chance` hyperbolic |
 | Hand | `melee_damage_mult`, `melee_attack_mult`, `melee_reach`, `melee_delay`, `wave_step` | linear; `wave_step` is the crescent's own step, read beside `wave_damage` in `on_melee_swing` (`wave_damage` pays on the first stack, `wave_step` on every stack after it) |
 | Verb upgrades | `roll_charges`, `roll_regen`, `roll_repel`, `roll_refund_throw`, `roll_blades`, `roll_blade_scale`, `parry_window_add`, `parry_refund`, `guard_cost_mult`, `throw_damage_mult`, `throw_speed_mult`, `throw_delay`, `throw_charges_flat`, `throw_regen_mult`, `throw_stagger`, `throw_homing`, `blast_radius`, `throw_fan`, `throw_fan_scale`, `throw_void`, `throw_void_radius`, `throw_spin`, `throw_spin_radius` | linear, the two radii by maximum |
-| Verb chances | `triple_throw_chance`, `double_burst_chance` | hyperbolic |
+| Verb chances | `double_throw_chance`, `triple_throw_chance`, `melee_throw_chance` | linear; `double_burst_chance` is hyperbolic |
 | Marks | `mark_stacks.<kind>`, `mark_potency.<kind>`, `mark_damage_taken_mult`, `mark_lockout.<kind>`, `death_marks.<kind>`, `death_mark_radius` | linear, `death_mark_radius` by maximum |
 | Conditional damage | `damage_high_hp_mult`, `damage_planted_mult`, `damage_close_mult`, `close_range`, `damage_far_mult`, `far_range`, `damage_per_hp`, `damage_per_gold`, `damage_per_kill`, `damage_per_island`, `damage_per_stack`, `damage_per_mark` | linear, each with its own counter; `close_range` and `far_range` by maximum |
 | Bursts on an event | `shock_on_hurt`, `shock_radius`, `explode_on_kill`, `explode_radius` | linear, both radii by maximum |
@@ -972,7 +984,7 @@ ground as a flat clear heal instead.
 Two questions, two funnels. **A promise** is what a gate says, and its tier is
 absolute: `Mods.roll_promise` settles the pair, `Mods.deal` lays it out. **An
 unpromised shelf** is where a row comes from when nobody named one: the cache,
-the stall, the weld and the hoard all call `Mods.roll_shelf`. The totem calls
+the stall and the hoard all call `Mods.roll_shelf`. The totem calls
 `greed_offer`. Nothing else in the pool touches the world:
 
 ```gdscript
@@ -983,7 +995,7 @@ Mods.deal(rng, promise, count, exclude, carrier_tags)     # only that category a
 
 # an unpromised shelf: the island's ladder picks the tier
 Mods.roll_shelf(rng, source, island, count, luck, exclude, carrier_tags)
-# source: Mods.SOURCE_CACHE / SOURCE_STALL / SOURCE_WELD / SOURCE_HOARD
+# source: Mods.SOURCE_CACHE / SOURCE_STALL / SOURCE_HOARD
 Mods.source_tiers(source, island)      # which tiers that source sells at all
 Mods.shelf(surface, tier, carrier_tags, taken)           # one surface's rows
 
@@ -996,10 +1008,10 @@ Mods.stall_price(tier, level)                      # 88 + 4 x level + the surcha
 | A gate's card chest | 3 cards, ±`chest_offers` | the one tier on the label, and nothing else | 38 / 64 / 90 by tier, + 10 an island |
 | Call it at a shop stop | the same, rolled from the route | the same | the same |
 | Boss Key chest (one per party) | 3 keys per player | legendary | 90 + 10 an island |
-| A Gear chest | choose 1 of 3 items (two armor slots and one hand item) | tier raises the armor set floor; never auto-equips | 38 / 64 / 90 |
+| A Gear chest | equip 1 of 3 items (two armor slots and a ring or amulet) | tier raises the armor floor and stat count; no upgrade ranks | 38 / 64 / 90 |
 | A cache (mini, buried, bonus, Rare Treasure) | 1 mod, +`chest_mods` | `SOURCE_CACHE`: the whole ladder | 24 + 10 an island |
 | Warden's Hoard | 2 mods | epic floor, **one legendary** | 60 + 10 an island |
-| A chest's weld | 1 mod, +`chest_mods` | common, epic from island 2, never a legendary | free |
+| Cache or hoard armor | 1 piece, carried | [Rolled equipment stats](run.md#the-gear-chests-armour), separate from the cards above | free |
 | Market / shop | 5 / 6 + `shop_offers` | all six grades from island 2 | by tier, see above |
 
 Four consequences worth stating, because they are the design:
@@ -1085,7 +1097,7 @@ this document set:
 | `chain_lightning` at 100 stacks stays at the .70 cap | `chain_chance cap .70` |
 | `glass_cannon` ×5 is ×6.0 damage and a floored pool | unchanged |
 | `crit_sharpshooter` ×6 is 0.72 | `crit_chance +0.12` |
-| `draft(rng, 3, false)` returns three unique, no greed | the weld's ladder |
+| Opening cache offers are unique and exclude Greed | first-island cache ladder |
 | the chest gives 3 offers, the totem takes 20% health, the stall sells | the surface table |
 | `take_mod`, `choose_draft`, the per-body draft table, the crescent on every swing | untouched |
 
@@ -1101,7 +1113,7 @@ rather than edits to old ones:
 | `_check_pool` aggregate | All rows at cap include +3.89 max HP multiplier and +2.85 wave budget; the original flat, critical and movement effects are preserved. |
 | `_check_speed_shelf` | the Speed chest lays out a whole hand at every tier (five common, four epic, four legendary), every one of those cards writes a key the body's own walk, roll, step or slide reads, and a promise on it pays its promised tier |
 | `_check_waves` speed | a Speed card reaches the body's own state machines: Lightfoot's +0.30 m on `DodgeStep.travel`, Long Roll's metre on `DodgeRoll.speed`, Low Slide's +18% on `RunningSlide.duration` |
-| `_check_ladder` shelf | an island-1 weld is commons, and a six-luck weld on island 9 still offers no legendary or greed |
+| `_check_ladder` shelf | luck cannot unlock a forbidden rarity in a cache, shop or hoard |
 | `_check_ladder` hoard | a boss's hoard always contains one legendary |
 | `_check_ladder` roll | The five standard grades sum to a hundred; luck leans away from common; legendary never exceeds 35%. |
 | `_check_ladder` promise | a legendary promise still lays out three legendaries where the island's ladder holds none, and every body it is dealt to can fill a whole hand |

@@ -132,7 +132,7 @@ const WEAPON_TAGS := ["bow", "staff", "sword", "two_hand", "dagger", "shield",
 ## A row is on the surface when one of these keys improves its effect.
 const CHEST_KEYS := {
 	CHEST_DAMAGE: ["damage_mult", "compact_damage_factor", "slide_damage", "melee_damage_mult", "flat_damage",
-		"wave_damage", "spell_damage_mult", "throw_damage_mult",
+		"wave_damage", "spell_damage_mult", "throw_damage_mult", "throw_cold", "throw_fire", "throw_nature",
 		"dot_damage_mult", "physical_damage_mult", "fire_damage_mult", "nature_damage_mult", "ice_damage_mult",
 		"rend_chance", "poison_chance", "burn_chance", "cold_chance",
 		"ability_damage_mult", "arrow_damage_mult", "damage_high_hp_mult", "damage_planted_mult",
@@ -151,12 +151,12 @@ const CHEST_KEYS := {
 	# spell damage, extra attacks or blast size.
 	CHEST_STAMINA: ["guard_cost_mult", "parry_refund", "stamina_on_kill",
 		"attack_stamina_reduction", "ability_stamina_reduction"],
-	# Speed covers movement and spell casting, not projectile travel. Movement
-	# rows qualify wherever their family sits; Spell Cast serves staff users.
+	# Speed covers movement, casting and throw cooldown, not projectile travel.
 	CHEST_SPEED: ["move_mult", "roll_distance", "roll_speed", "roll_charges",
 		"roll_regen", "step_distance", "step_speed", "step_recovery",
-		"slide_speed", "slide_duration", "air_jumps", "slide_damage", "spell_cast_mult"],
+		"slide_speed", "slide_duration", "air_jumps", "slide_damage", "spell_cast_mult", "throw_cooldown_reduction"],
 	CHEST_LUCK: ["luck", "drop_chance", "chest_chance",
+		"double_throw_chance", "triple_throw_chance", "melee_throw_chance",
 		"chest_offers", "chest_mods", "keep_offer", "extra_chest_kills",
 		"extra_chest_islands", "shop_offers", "shop_discount", "currency_mult",
 		"gold_on_hit", "levelup_per_island", "echo_one_chance",
@@ -427,6 +427,8 @@ static func surface_payout(surface: String) -> String:
 const VERB_TAGS := {
 	"fleet_roll": "roll",
 	"heavy_throw": "throw", "sticky_throw": "throw", "wide_burst": "throw",
+	"double_throw": "throw", "melee_throw": "throw", "quick_throw": "throw",
+	"cold_throw": "throw", "fire_throw": "throw", "nature_throw": "throw",
 	"braced_guard": "guard",
 	"throw_shove": "throw", "throw_burst": "throw", "throw_ring": "throw",
 	"grenadier": "throw", "triple_throw": "throw", "layered_throw": "throw",
@@ -468,7 +470,6 @@ static func row_fits_carrier(mod_id: String, carrier_tags: Array) -> bool:
 ## tier list is the only thing that decides whether a tier can appear at all,
 ## which is what stops luck from opening a tier the source does not sell. A
 ## source is not a surface - a surface is what a gate promises.
-const SOURCE_WELD := "weld"
 const SOURCE_CACHE := "cache"
 const SOURCE_HOARD := "hoard"
 const SOURCE_STALL := "stall"
@@ -854,13 +855,12 @@ const MODS := [
 		"stats": {"roll_charges": 1.0, "roll_regen": 1.6}, "flags": {},
 	},
 	{
-		"weapon_classes": Kit.MELEE,
+		"weapon_classes": Kit.ALL, "requires": "armed",
 		"inventory": INVENTORY_DAMAGE,
 		"id": "heavy_throw", "name": "Heavy Throw", "family": FAMILY_ABILITY,
-		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "Throws deal 25% more damage but travel 20% slower and drop faster.",
-		"stats": {"throw_damage_mult": 0.25, "throw_speed_mult": -0.2},
-		"flags": {},
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "Throws and their shockwaves deal 100% more damage per rank.",
+		"stats": {"throw_damage_mult": 1.0}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.MELEE,
@@ -919,12 +919,12 @@ const MODS := [
 		"stats": {"throw_charges_flat": 2.0}, "flags": {},
 	},
 	{
-		"weapon_classes": Kit.MELEE,
+		"weapon_classes": Kit.ALL, "requires": "armed",
 		"inventory": INVENTORY_ABILITY,
 		"id": "triple_throw", "name": "Triple Throw", "family": FAMILY_ABILITY,
-		"rarity": RARITY_EPIC, "max_stacks": MAX_STACKS, "ready": false,
-		"description": "Throws have a 13.75% chance to launch 2 extra projectiles at 70% damage each. Stacks raise the chance.",
-		"stats": {"triple_throw_chance": 1.0}, "flags": {},
+		"rarity": RARITY_RARE, "max_stacks": MAX_STACKS,
+		"description": "5% chance per rank to throw three items at once for full damage. Rolls before Double Throw.",
+		"stats": {"triple_throw_chance": 0.05}, "flags": {},
 	},
 	{
 		"weapon_classes": Kit.MELEE,
@@ -2084,6 +2084,49 @@ const MODS := [
 		"stats": {"relic_extra": 1.0}, "flags": {},
 	},
 
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_ABILITY,
+		"id": "double_throw", "name": "Double Throw", "family": FAMILY_ABILITY,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "10% chance per rank to throw two items at once for full damage. No extra stamina or charges.",
+		"stats": {"double_throw_chance": 0.10}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.MELEE, "inventory": INVENTORY_ABILITY,
+		"id": "melee_throw", "name": "Reflex Throw", "family": FAMILY_ABILITY,
+		"rarity": RARITY_UNCOMMON, "max_stacks": MAX_STACKS,
+		"description": "5% chance per rank on melee hit to throw at the farthest enemy within 12 m. The one you hit is a last resort. Normal stamina and cooldown.",
+		"stats": {"melee_throw_chance": 0.05}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_DAMAGE,
+		"id": "cold_throw", "name": "Cold Throw", "family": FAMILY_ABILITY,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "Throws and their shockwaves inflict one stack of Cold per rank. Three stacks freeze the enemy.",
+		"stats": {"throw_cold": 1.0}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_DAMAGE,
+		"id": "fire_throw", "name": "Fire Throw", "family": FAMILY_ABILITY,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "Throws and their shockwaves inflict one stack of Fire burn per rank.",
+		"stats": {"throw_fire": 1.0}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_DAMAGE,
+		"id": "nature_throw", "name": "Nature Throw", "family": FAMILY_ABILITY,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "Throws and their shockwaves inflict one stack of Nature poison per rank.",
+		"stats": {"throw_nature": 1.0}, "flags": {},
+	},
+	{
+		"weapon_classes": Kit.ALL, "requires": "armed", "inventory": INVENTORY_UPGRADE,
+		"id": "quick_throw", "name": "Quick Throw", "family": FAMILY_ABILITY,
+		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
+		"description": "Reduces Throw’s base cooldown by 10% per rank, down to 0.25 seconds.",
+		"stats": {"throw_cooldown_reduction": 0.10}, "flags": {},
+	},
+
 	# Explicit bargains. The separate terms price the stall and compose the
 	# ordinary card description, so its warning is the one in the inventory.
 	{
@@ -2318,22 +2361,13 @@ static func ladder_for(island: int) -> Dictionary:
 	return LADDER[clampi(island, 1, LADDER.size()) - 1]
 
 
-## Which tiers a *source* may sell at all - the cache, the stall, the weld or the
-## hoard - whatever the luck. This is the one rule luck cannot bend:
-## a weld never carries a legendary, whatever the body's luck.
+## Which tiers a cache, stall or hoard can sell, regardless of luck.
 ##
 ## A source is not a surface: a surface is what a gate promises, a source is where
 ## an unpromised row comes from.
 static func source_tiers(source: String, island: int) -> Array[String]:
 	var out: Array[String] = []
 	match source:
-		SOURCE_WELD:
-			# The modifiers a chest's piece welds on: commons, epics from the
-			# second island, and never the ceiling.
-			out.append(RARITY_COMMON)
-			if island >= 2:
-				out.append(RARITY_EPIC)
-			return out
 		SOURCE_STALL:
 			out.append_array([RARITY_COMMON, RARITY_UNCOMMON, RARITY_RARE])
 			out.append(RARITY_EPIC)
@@ -2384,7 +2418,7 @@ static func tier_weights(tiers: Array, luck: int, island: int,
 		var pool := common + epic
 		common -= take * (common / pool)
 		epic -= take * (epic / pool)
-	# Split weight only where these grades are actually sold. Thus a weld or
+	# Split weight only where these grades are actually sold. Thus a
 	# hoard keeps its old odds, and neither Greed nor the ceiling is diluted.
 	var uncommon := common * 0.25 if tiers.has(RARITY_UNCOMMON) else 0.0
 	var rare := epic / 3.0 if tiers.has(RARITY_RARE) else 0.0
@@ -2441,7 +2475,7 @@ static func stall_price(tier: String, level: int) -> int:
 ## `count` distinct rows off a source nobody promised, for one body: the island's
 ## ladder picks the tier among the ones the source sells, luck bends the weights,
 ## and `exclude` drops the rows the body has spent. This is the cache, the stall,
-## the weld and the hoard - every roll that is *not* a promise.
+## and the hoard - every roll that is *not* a promise.
 ##
 ## A gate's chest never comes through here: its tier is settled on the label.
 static func roll_shelf(rng: RandomNumberGenerator, source: String, island: int,
@@ -2547,34 +2581,3 @@ static func pick_of_tier(rng: RandomNumberGenerator, tier: String,
 	for id in taken:
 		exclude[str(id)] = true
 	return _pick_in_tier(rng, tier, exclude, carrier_tags)
-
-
-## Every ready row still legal for one body, in the catalog's own order: the ones
-## `taken` does not name and the hands fit. This is the whole pool, with no tier
-## band in front of it - the shelf a guarantee falls back to when the band it was
-## promised has been spent.
-static func _legal_pool(taken: Array, carrier_tags: Array) -> Array[String]:
-	_ensure()
-	var spent: Dictionary = {}
-	for id in taken:
-		spent[str(id)] = true
-	var out: Array[String] = []
-	for row in _automatic_rows:
-		var id := str(row.id)
-		if spent.has(id):
-			continue
-		if not row_fits_carrier(id, carrier_tags):
-			continue
-		out.append(id)
-	return out
-
-
-## One row off the whole pool, any tier, for a guarantee its band cannot keep: a
-## chest's armour welds at least one row, so a body that has maxed every row the
-## weld sells is handed a row its hands can still carry rather than steel.
-static func pick_legal(rng: RandomNumberGenerator, taken: Array = [],
-		carrier_tags: Array = []) -> String:
-	var pool := _legal_pool(taken, carrier_tags)
-	if pool.is_empty():
-		return ""
-	return pool[rng.randi_range(0, pool.size() - 1)]

@@ -20,8 +20,11 @@ const Hitbox = preload("res://scripts/hitbox.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
 const Stamina = preload("res://scripts/stamina.gd")
+const AbilityRules = preload("res://scripts/ability_rules.gd")
 const BOW_STAMINA := 12.0
 const THROW_COOLDOWN := 5.0
+const MIN_THROW_COOLDOWN := 0.25
+const THROW_DAMAGE := 2.0
 const DAGGER_STAMINA := 8.0
 const ONE_HAND_STAMINA := 14.0
 const TWO_HAND_STAMINA := 24.0
@@ -418,6 +421,12 @@ func begin_draw(arrows: int = 1, basic_only: bool = false) -> bool:
 		update_aim()
 	return true
 
+static func throw_interval(reduction: float) -> float:
+	return maxf(MIN_THROW_COOLDOWN, THROW_COOLDOWN * (1.0 - reduction))
+
+func _throw_stamina() -> float:
+	return BOW_STAMINA if rig.weapon == "bow" else _melee_stamina()
+
 func _throw_available() -> bool:
 	if throw_cooldown > 0.000001: return false
 	var run = actor.get("roguelite") if is_instance_valid(actor) else null
@@ -427,45 +436,50 @@ func can_throw() -> bool:
 	return rig.can_prepare_throw() and stagger_time <= 0.0 \
 		and melee_progress >= 1.0-0.000001 and _throw_available()
 
+## The press commits the throw. Only physical exposure and aim confirmation
+## can defer payment and release; there is no second input or draw timer.
 func begin_throw() -> bool:
-	if not _human_ready() or not can_throw() or not _accept_cover_draw():
+	if not _human_ready() or not can_throw() or (_cover_attached() and not grounded):
+		return false
+	if weapon_attack.is_valid() and not Stamina.can_pay(actor, _throw_stamina()):
+		return false
+	if not _accept_cover_draw():
 		return false
 	stop_block()
 	if not rig.begin_throw():
 		return false
 	update_aim()
-	return true
-
-func release_throw() -> void:
-	if rig.phase not in ["T_DRAW","T_HOLD"] or _release_pending:
-		return
-	if _cover_attack and not _cover_attached():
-		stop_for_action()
-		return
-	if _cover_attack and _cover_attached():
-		if not grounded or rig._roll_progress >= 0.0 or not cover.can_peek(cover_side):
-			stop_for_action()
-			return
-		_cover_attack = true
-		if not _can_release_from_cover():
-			_auto_exposure = true
+	if _cover_attack:
 		_release_pending = true
 		_pending_throw = true
-		_shaft_grace = 0.0
 		rig.charge_frozen = true
 		_try_cover_release(0.0)
-		return
-	update_aim()
-	_release_thrown()
+	else:
+		_release_thrown()
+	return _pending_throw or throw_cooldown > 0.0
 
 func _release_thrown() -> void:
 	if rig.weapon == "none" or not _human_ready() or stagger_time > 0.0 or not _throw_available():
 		rig.cancel_draw()
 		return
-	if not _pay_attack(BOW_STAMINA if rig.weapon == "bow" else _melee_stamina()):
+	if not _pay_attack(_throw_stamina()):
 		rig.cancel_draw()
 		return
 	rig.release_throw()
+
+## A melee proc launches a copy without interrupting the swing, redirecting
+## the player's aim, or resetting the hand's independent recovery clock.
+func can_trigger_throw() -> bool:
+	return rig.weapon != "none" and stagger_time <= 0.0 and _throw_available() \
+		and Stamina.can_pay(actor, _throw_stamina())
+
+func trigger_throw(at: Vector3) -> void:
+	var origin: Vector3 = rig.get_throw_origin()
+	var direction := origin.direction_to(at)
+	if direction.is_zero_approx() or not _throw_available() or not Stamina.spend(actor, _throw_stamina()):
+		return
+	_start_throw_cooldown()
+	thrown.emit(origin, direction, rig.throw_speed(), 1.0, rig.throw_weapon_name(), rig.throw_weapon_index())
 
 ## A guard is a stance of the arm, not of the feet: it goes up standing, walking,
 ## running, sliding or in the air, and a leap carries the one already raised. What
@@ -798,7 +812,7 @@ func _accept_cover_draw() -> bool:
 func _try_cover_release(delta: float) -> void:
 	if not _release_pending or not _can_release_from_cover():
 		return
-	if rig.phase in ["DRAWING","T_DRAW"] and rig._phase_time < Archer.RAISE_SECONDS:
+	if rig.phase == "DRAWING" and rig._phase_time < Archer.RAISE_SECONDS:
 		return
 	# A remote camera must have observed this physical exposure before its
 	# near-cover aim can authorize release. Charge stays frozen while it catches up.
@@ -1002,6 +1016,8 @@ func _on_melee_started(hand: String) -> void:
 	state.side = 1.0 if rig.melee_variant(hand) == "diagonal_right" else -1.0
 	state.cut = 0.0
 	state.max_victims = _swing_victim_cap(hand)
+	# Snapshot lag window for this swing so a later RPC/frame cannot overwrite it mid-cut.
+	state.lag_ticks = lag_ticks
 	state.victims.clear()
 	state.exclude.clear()
 	if is_instance_valid(actor):
@@ -1111,7 +1127,7 @@ func _on_melee_sweep(hand: String, previous_base: Vector3, previous_tip: Vector3
 		_sweep_cleave(hand, state, previous_tip, current_tip)
 		return
 	_sweep_blade(hand,state,previous_base,previous_tip,current_base,current_tip,radius)
-	_lag_melee_strike(hand,state,current_base,current_tip,radius)
+	_lag_melee_strike(hand,state,previous_base,previous_tip,current_base,current_tip,radius)
 
 func _sweep_blade(hand: String, state: Dictionary, previous_base: Vector3, previous_tip: Vector3,
 		current_base: Vector3, current_tip: Vector3, radius: float) -> void:
@@ -1254,10 +1270,18 @@ func _sweep_cleave(hand: String, state: Dictionary, previous_tip: Vector3, curre
 	_cleave_query.shape = slice.hull
 	_cleave_query.transform = Transform3D(Basis(middle.cross(Vector3.UP)*reach, Vector3.UP, -middle*reach), actor.global_position)
 	_cleave_query.collision_mask = target_mask
-	var frame: Dictionary = lag_rewind.frame_for(lag_tick-lag_ticks) if lag_ticks > 0 and is_instance_valid(lag_rewind) else {}
+	var swing_lag := int(state.get("lag_ticks", lag_ticks))
+	var frame: Dictionary = lag_rewind.frame_for(lag_tick - swing_lag) if swing_lag > 0 and is_instance_valid(lag_rewind) else {}
 	# A recorded body gets one pose: the one the guest saw. Unrecorded bodies
-	# and practice fixtures still participate in the live physics query.
-	_cleave_query.exclude = state.exclude if frame.is_empty() else frame.rids
+	# and practice fixtures still participate in the live physics query, keeping
+	# `state.exclude` intact so the attacker and already-hit fixtures stay excluded.
+	if frame.is_empty():
+		_cleave_query.exclude = state.exclude
+	else:
+		var merged_exclude: Array[RID] = []
+		merged_exclude.assign(state.exclude)
+		merged_exclude.append_array(frame.rids)
+		_cleave_query.exclude = merged_exclude
 	var space := actor.get_world_3d().direct_space_state
 	var hits := space.intersect_shape(_cleave_query,MAX_CLEAVE_CONTACTS)
 	for hit in hits:
@@ -1394,9 +1418,10 @@ func _sweep_capsule(space: PhysicsDirectSpaceState3D, hand: String, state: Dicti
 			continue
 		# A contact the shooter's own frame could not have produced is not a hit:
 		# the body was never under their blade.
-		if lag_ticks > 0 and is_instance_valid(lag_rewind) \
-				and lag_rewind.refuses(unit.get_instance_id(),lag_tick - lag_ticks,
-					base_to,tip_to,radius):
+		var swing_lag := int(state.get("lag_ticks", lag_ticks))
+		if swing_lag > 0 and is_instance_valid(lag_rewind) \
+				and lag_rewind.refuses(unit.get_instance_id(), lag_tick - swing_lag,
+					base_to, tip_to, radius):
 			continue
 		# The contact is on the actual blade query, never an actor-centered hit
 		# fallback. This ray also prevents a windup starting through thin cover.
@@ -1415,13 +1440,14 @@ func _sweep_capsule(space: PhysicsDirectSpaceState3D, hand: String, state: Dicti
 		# damage on the far side in the next sample of this same swing.
 		state.blocked = true
 
-## Adds precision-blade victims from the world the client was drawing. Sector
-## cuts already merged their historical contacts in `_sweep_cleave`.
-func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vector3,
-		radius: float) -> void:
-	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not _can_damage_melee(hand,state):
+## Adds precision-blade victims from the world the client was drawing, sweeping
+## the full `prev -> curr` blade motion rather than endpoint-only.
+func _lag_melee_strike(hand: String, state: Dictionary, prev_base: Vector3, prev_tip: Vector3,
+		base: Vector3, tip: Vector3, radius: float) -> void:
+	var swing_lag := int(state.get("lag_ticks", lag_ticks))
+	if swing_lag <= 0 or not is_instance_valid(lag_rewind) or not _can_damage_melee(hand,state):
 		return
-	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks)
+	var frame: Dictionary = lag_rewind.frame_for(lag_tick - swing_lag)
 	if frame.is_empty():
 		return
 	var space := actor.get_world_3d().direct_space_state
@@ -1435,14 +1461,14 @@ func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vect
 			continue
 		if candidate.get("alive") != true:
 			continue
-		if (candidate.collision_layer & target_mask) == 0:
+		if (lag_rewind.row_layer(frame, row, candidate) & target_mask) == 0:
 			continue
 		if state.victims.has(candidate.get_instance_id()) or state.exclude.has(candidate.get_rid()):
 			continue
 		var historical: Vector3 = frame.pos[row]
 		if not historical.is_finite():
 			continue
-		if not lag_rewind.segment_hits_row(frame,row,base,tip,radius):
+		if not lag_rewind.swept_segment_hits_row(frame, row, prev_base, prev_tip, base, tip, radius):
 			continue
 		var centre: Vector3 = historical + frame.offset[row]
 		var half := float(frame.axis[row])
@@ -1461,9 +1487,15 @@ func _lag_melee_strike(hand: String, state: Dictionary, base: Vector3, tip: Vect
 			continue
 		state.exclude.append(candidate.get_rid())
 		var shift: Vector3 = candidate.global_position - historical
-		var headshot: bool = not rig.is_diagonal_swing(hand) and (
-			Hitbox.blade_headshot(candidate, base + shift, tip + shift, radius)
-			or Hitbox.is_headshot(candidate, contact + shift))
+		var head_at: Vector3 = lag_rewind.historical_head_point(frame, row)
+		var headshot := false
+		if not rig.is_diagonal_swing(hand):
+			if head_at.is_finite():
+				var head_dist := Geometry3D.get_closest_point_to_segment(head_at, base, tip).distance_to(head_at) if base != tip else head_at.distance_to(contact)
+				headshot = head_dist <= radius + 0.24
+			else:
+				headshot = Hitbox.blade_headshot(candidate, base + shift, tip + shift, radius) \
+					or Hitbox.is_headshot(candidate, contact + shift)
 		_resolve_melee_contact(hand,state,candidate,contact,headshot)
 
 
@@ -1615,10 +1647,11 @@ func ability_strike(radius: float, arc_degrees: float, damage: float,
 		return 0
 	var cap := clampi(max_victims + maxi(0, extra_victims), 1,
 		ABILITY_MAX_VICTIMS + 6)
+	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks) if lag_ticks > 0 and is_instance_valid(lag_rewind) else {}
 	var struck := _ability_area(actor.global_position+Vector3.UP*0.95,radius,damage,
-		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element)
+		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element,frame)
 	struck += _lag_area_strike(actor.global_position+Vector3.UP*0.95,radius,damage,
-		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element)
+		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element,frame)
 	return struck
 
 
@@ -1637,34 +1670,32 @@ func sweep_ability_lane(start: Vector3, end: Vector3, heading: Vector3, radius: 
 		arc: float, damage: float, stagger_seconds: float, victims: Dictionary, extra: int, element: String) -> void:
 	var count := maxi(1, ceili(start.distance_to(end) / maxf(radius * 0.6, 0.1)))
 	var cap := ABILITY_MAX_VICTIMS + mini(6, extra)
+	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks) if lag_ticks > 0 and is_instance_valid(lag_rewind) else {}
 	for i in count:
 		if victims.size() >= cap: break
 		var centre := start.lerp(end, float(i) / count) + Vector3.UP * 0.95
-		_ability_area(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element)
-		_lag_area_strike(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element)
+		_ability_area(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element, frame)
+		_lag_area_strike(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element, frame)
 
 ## A blast centred away from the caster (a fireball burst). Sight is ignored:
-## the explosion owns the space it fills. One blast is one attack: the present
-## and the rewound world share its victims and its cap. Bodies already hit on
-## the way here cannot be paid twice, but don't spend a slot in the burst.
+## the explosion owns the space it fills. Recorded bodies are evaluated at the
+## guest's single historical pose (never the union of live + rewound volumes).
 func ability_blast(centre: Vector3, radius: float, damage: float,
 		stagger_seconds: float = 0.0, already_contacted: Dictionary = {}, element := Elements.FIRE) -> int:
 	var victims := already_contacted.duplicate()
 	var cap := victims.size() + ABILITY_MAX_VICTIMS
+	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks) if lag_ticks > 0 and is_instance_valid(lag_rewind) else {}
 	var struck := _ability_area(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
-		cap, false, Callable(), Vector3.ZERO, element)
+		cap, false, Callable(), Vector3.ZERO, element, frame)
 	struck += _lag_area_strike(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
-		cap, false, Callable(), Vector3.ZERO, element)
+		cap, false, Callable(), Vector3.ZERO, element, frame)
 	return struck
 
 
 ## One tick of a held beam: every body whose aim point lies inside the line
 ## `origin -> origin + direction * length`, within `radius` of it, takes this
-## tick's share of the damage. The road is the item skills' own contact path, so
-## a guard can turn it, armour reduces it and blood and damage numbers read it
-## like any other blow; sight is required, so a body behind a wall is not in the
-## beam however the line is drawn. Called every tick by `fire_ray.gd`, with a
-## fresh victim set each time: the same body is meant to burn for the whole cast.
+## tick's share of the damage. Recorded bodies evaluate against the single
+## historical frame rather than the union of live + rewound capsules.
 func ability_beam(origin: Vector3, direction: Vector3, length: float,
 		radius: float, damage: float, stagger_seconds: float = 0.0) -> int:
 	if not damage_enabled or not is_instance_valid(actor) \
@@ -1678,12 +1709,16 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 	var space := actor.get_world_3d().direct_space_state
 	if space == null:
 		return 0
+	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks) if lag_ticks > 0 and is_instance_valid(lag_rewind) else {}
 	var excluded: Array[RID] = [actor.get_rid()]
+	var query_excluded: Array[RID] = excluded.duplicate()
+	if not frame.is_empty():
+		query_excluded.append_array(frame.rids)
 	var centre := origin + line * (length * 0.5)
 	_blast_shape.radius = length * 0.5 + radius + BEAM_BODY_MARGIN
 	_blast_query.transform = Transform3D(Basis.IDENTITY, centre)
 	_blast_query.collision_mask = target_mask
-	_blast_query.exclude = excluded
+	_blast_query.exclude = query_excluded
 	var hits := space.intersect_shape(_blast_query, MAX_CLEAVE_CONTACTS)
 	if hits.size() > ABILITY_MAX_VICTIMS:
 		# A line that catches more than one skill beat may strike still spends
@@ -1733,39 +1768,45 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 			elif unit.has_method("stagger"):
 				unit.stagger(stagger_seconds)
 	# Lag-compensated beam contacts for guests whose view trails moving mobs.
-	if lag_ticks > 0 and is_instance_valid(lag_rewind) and struck < ABILITY_MAX_VICTIMS:
-		var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks)
-		if not frame.is_empty():
-			var nodes: Array = frame.nodes
-			var beam_end := origin + line * length
-			for row in nodes.size():
-				if struck >= ABILITY_MAX_VICTIMS:
-					break
-				var candidate = nodes[row]
-				if not is_instance_valid(candidate) or not candidate is CollisionObject3D or not _strikeable(candidate) or candidate == actor:
-					continue
-				if (candidate.collision_layer & target_mask) == 0 or victims.has(candidate.get_instance_id()):
-					continue
-				if not lag_rewind.segment_hits_row(frame, row, origin, beam_end, radius):
-					continue
-				var hist_centre: Vector3 = frame.pos[row] + frame.offset[row]
-				if not hist_centre.is_finite():
-					continue
-				_melee_sight_query.from = origin
-				_melee_sight_query.to = hist_centre
-				_melee_sight_query.exclude = excluded
-				if not space.intersect_ray(_melee_sight_query).is_empty():
-					continue
-				var along := clampf((hist_centre - origin).dot(line), 0.0, length)
-				state["force_origin"] = origin + line * along
-				var outcome := _resolve_melee_contact("right", state, candidate, hist_centre, false)
-				struck += 1
-				if outcome == DEFENSE_NONE and stagger_seconds > 0.0:
-					var target_combat = candidate.get("combat")
-					if is_instance_valid(target_combat) and target_combat.has_method("stagger"):
-						target_combat.stagger(stagger_seconds)
-					elif candidate.has_method("stagger"):
-						candidate.stagger(stagger_seconds)
+	if not frame.is_empty() and struck < ABILITY_MAX_VICTIMS:
+		var nodes: Array = frame.nodes
+		var beam_end := origin + line * length
+		var beam_candidates: Array = []
+		for row in nodes.size():
+			var candidate = nodes[row]
+			if not is_instance_valid(candidate) or not candidate is CollisionObject3D or not _strikeable(candidate) or candidate == actor:
+				continue
+			if (lag_rewind.row_layer(frame, row, candidate) & target_mask) == 0 or victims.has(candidate.get_instance_id()):
+				continue
+			var t: float = lag_rewind.segment_hit_t(frame, row, origin, beam_end, radius)
+			if t < 0.0:
+				continue
+			beam_candidates.append([t, row, candidate])
+		if beam_candidates.size() > 1:
+			beam_candidates.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+		for item in beam_candidates:
+			if struck >= ABILITY_MAX_VICTIMS:
+				break
+			var row := int(item[1])
+			var candidate = item[2]
+			var hist_centre: Vector3 = frame.pos[row] + frame.offset[row]
+			if not hist_centre.is_finite():
+				continue
+			_melee_sight_query.from = origin
+			_melee_sight_query.to = hist_centre
+			_melee_sight_query.exclude = excluded
+			if not space.intersect_ray(_melee_sight_query).is_empty():
+				continue
+			var along := clampf((hist_centre - origin).dot(line), 0.0, length)
+			state["force_origin"] = origin + line * along
+			var outcome := _resolve_melee_contact("right", state, candidate, hist_centre, false)
+			struck += 1
+			if outcome == DEFENSE_NONE and stagger_seconds > 0.0:
+				var target_combat = candidate.get("combat")
+				if is_instance_valid(target_combat) and target_combat.has_method("stagger"):
+					target_combat.stagger(stagger_seconds)
+				elif candidate.has_method("stagger"):
+					candidate.stagger(stagger_seconds)
 	return struck
 
 
@@ -1775,12 +1816,12 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 		require_sight: bool, victims: Dictionary = {},
 		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true,
 		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO,
-		element := Elements.PHYSICAL) -> int:
+		element := Elements.PHYSICAL, preselected_frame: Variant = null) -> int:
 	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not damage_enabled:
 		return 0
 	if not is_instance_valid(actor) or actor.get("alive") == false or radius <= 0.0:
 		return 0
-	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks)
+	var frame: Dictionary = preselected_frame if preselected_frame is Dictionary else lag_rewind.frame_for(lag_tick - lag_ticks)
 	if frame.is_empty():
 		return 0
 	var space := actor.get_world_3d().direct_space_state
@@ -1794,13 +1835,15 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 	var half := deg_to_rad(clampf(arc_degrees,0.0,360.0))*0.5
 	var struck := 0
 	var nodes: Array = frame.nodes
+	var matched: Array = []
 	for row in nodes.size():
 		var candidate = nodes[row]
-		if victims.size() >= max_victims:
-			break
-		if not is_instance_valid(candidate) or not candidate.has_method("take_damage"):
+		if not is_instance_valid(candidate) or not candidate is CollisionObject3D or not candidate.has_method("take_damage"):
 			continue
 		if candidate == actor or candidate.get("alive") != true:
+			continue
+		# Strictly enforce target_mask so co-op AoEs (mask=2) can NEVER damage teammates (layer=4).
+		if (lag_rewind.row_layer(frame, row, candidate) & target_mask) == 0:
 			continue
 		if victims.has(candidate.get_instance_id()) or candidate.get_rid() == actor.get_rid():
 			continue
@@ -1814,6 +1857,15 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 			offset.y = 0.0
 			if absf(atan2(offset.dot(right),offset.dot(forward))) > half:
 				continue
+		matched.append([historical.distance_squared_to(centre), row, candidate])
+	if matched.size() > max_victims - victims.size():
+		matched.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+	for item in matched:
+		if victims.size() >= max_victims:
+			break
+		var row := int(item[1])
+		var candidate = item[2]
+		var historical: Vector3 = frame.pos[row]
 		var contact: Vector3 = historical+Vector3.UP*0.95
 		if require_sight:
 			_melee_sight_query.from = actor.global_position+Vector3(0,1.1-0.45*rig._crouch_amount,0)
@@ -1847,7 +1899,7 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 		require_sight: bool, victims: Dictionary = {},
 		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true,
 		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO,
-		element := Elements.PHYSICAL) -> int:
+		element := Elements.PHYSICAL, lag_frame: Variant = null) -> int:
 	if not damage_enabled or not is_instance_valid(actor) or not is_instance_valid(rig):
 		return 0
 	if actor.get("alive") == false or radius <= 0.0:
@@ -1870,7 +1922,15 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 	_blast_shape.radius = radius
 	_blast_query.transform = Transform3D(Basis.IDENTITY,centre)
 	_blast_query.collision_mask = target_mask
-	_blast_query.exclude = state.exclude
+	# Recorded bodies evaluate ONLY at their single historical pose in `_lag_area_strike`
+	# so guests never get double live+rewound envelopes or lose `max_victims` slots.
+	if lag_frame is Dictionary and not (lag_frame as Dictionary).is_empty():
+		var query_exclude: Array[RID] = []
+		query_exclude.assign(state.exclude)
+		query_exclude.append_array((lag_frame as Dictionary).rids)
+		_blast_query.exclude = query_exclude
+	else:
+		_blast_query.exclude = state.exclude
 	var space := actor.get_world_3d().direct_space_state
 	var hits := space.intersect_shape(_blast_query,MAX_CLEAVE_CONTACTS)
 	# More bodies than this beat may still strike: the nearest go first.
@@ -2154,15 +2214,48 @@ static func damage_for(bow_index: int, charge: float, scale: float = 1.0,
 static func bow_damage(archer, charge: float, shot_bonus: float = 0.0) -> float:
 	return damage_for(archer.bow_index, charge, archer.ranged_scale(), archer.flat_bonus("flat_ranged") + shot_bonus)
 
-## One ordinary main-hand hit. Never inherit a previous overhead or volley.
+## Double a normal main-hand hit. Never inherit a previous overhead or volley.
 static func throw_damage(archer) -> float:
-	return bow_damage(archer, 1.0) if archer.weapon == "bow" else archer.melee_damage("right")
+	return THROW_DAMAGE * (bow_damage(archer, 1.0) if archer.weapon == "bow" else archer.melee_damage("right"))
 
 
 func _predict_ready() -> bool:
+	var ab = actor.get("ability") if is_instance_valid(actor) else null
 	return not damage_enabled and is_instance_valid(actor) and bool(actor.get("predicting")) \
 		and actor.get("alive") == true and actor.get("downed") == false \
-		and (actor.get("ability") == null or not actor.get("ability").active)
+		and (ab == null or not ab.locks_actions())
+
+
+## Client-side cosmetic prediction for staff casts (zero damage authority):
+## begins the staff cast pose on Frame 0 so holding/clicking RMB feels immediate.
+func predict_staff() -> bool:
+	if not _predict_ready() or not rig.staff_active or not rig.hands_ready_for_action() \
+			or stagger_time > 0.0 or rig.is_consuming():
+		return false
+	var primary_cast := AbilityRules.staff_cast(rig)
+	if primary_cast.is_empty():
+		return false
+	var definition := AbilityRules.by_id(primary_cast)
+	if definition.is_empty() or not AbilityRules.is_spell(definition):
+		return false
+	if not Stamina.can_pay(actor, float(definition.stamina_cost), true):
+		return false
+	Stamina.spend(actor, float(definition.stamina_cost), true)
+	stop_block()
+	staff_melee = false
+	update_aim()
+	var run = actor.get("roguelite")
+	var cast_rate: float = rig.spell_attack_rate() * (run.spell_cast_scale() if is_instance_valid(run) else 1.0)
+	var facing: Vector3 = aim_point - rig.global_position
+	facing.y = 0.0
+	if facing.length_squared() < 0.0001:
+		facing = -rig.global_basis.z
+		facing.y = 0.0
+	if facing.length_squared() < 0.0001:
+		facing = Vector3.FORWARD
+	rig.ability_rate = maxf(cast_rate, 0.01)
+	rig.show_spell_pose(definition, facing.normalized(), 0.0)
+	return true
 
 
 ## Client-side cosmetic prediction for melee swings (zero damage authority).
@@ -2204,6 +2297,8 @@ func predict_melee(hand: String = "right", variant: String = "overhead") -> bool
 func predict_draw(arrows: int = 1, basic_only: bool = false) -> bool:
 	if not _predict_ready() or not can_draw():
 		return false
+	if is_instance_valid(cover) and cover.active and not cover.can_peek(cover_side):
+		return false
 	if not Stamina.can_pay(actor, BOW_STAMINA * arrows):
 		return false
 	stop_block()
@@ -2234,24 +2329,14 @@ func predict_release_draw() -> bool:
 	return true
 
 
-## Client-side cosmetic prediction for weapon throw draw/release.
+## Predict the aimed projectile on the same press that goes to the host.
 func predict_throw() -> bool:
-	if not _predict_ready() or not can_throw():
+	if not _predict_ready() or not can_throw() or not Stamina.can_pay(actor, _throw_stamina()):
 		return false
 	stop_block()
 	if not rig.begin_throw():
 		return false
-	update_aim()
-	return true
-
-
-func predict_release_throw() -> bool:
-	if not _predict_ready() or rig.phase not in ["T_DRAW", "T_HOLD"] or rig.weapon == "none":
-		return false
-	if stagger_time > 0.0 or not _throw_available() \
-			or not Stamina.spend(actor, BOW_STAMINA if rig.weapon == "bow" else _melee_stamina()):
-		rig.cancel_draw()
-		return false
+	Stamina.spend(actor, _throw_stamina())
 	update_aim()
 	rig.release_throw()
 	return true
@@ -2262,8 +2347,12 @@ func _on_rig_shot(origin: Vector3, direction: Vector3, speed: float, charge: flo
 	# The checked visible shaft owns the muzzle; never relocate it to the chest.
 	shot.emit(origin, direction, speed, clampf(charge, 0.0, 1.0))
 
+func _start_throw_cooldown() -> void:
+	var run = actor.get("roguelite") if is_instance_valid(actor) else null
+	throw_cooldown = throw_interval(run.engine.stat("throw_cooldown_reduction")) if is_instance_valid(run) else THROW_COOLDOWN
+
 func _on_rig_throw(origin: Vector3, direction: Vector3, speed: float, charge: float,
 		weapon_name: String, weapon_index: int) -> void:
-	throw_cooldown = THROW_COOLDOWN
+	_start_throw_cooldown()
 	attack_progress = 0.0
 	thrown.emit(origin, direction, speed, clampf(charge, 0.0, 1.0), weapon_name, weapon_index)

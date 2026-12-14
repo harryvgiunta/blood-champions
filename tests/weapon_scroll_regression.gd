@@ -181,12 +181,17 @@ func bows(in_run: bool) -> void:
 			var damage: float = Combat.damage_for(body.rig.bow_index, draw,
 				body.rig.ranged_scale(), body.rig.flat_bonus("flat_ranged")) * (1.0 - 0.1 * extras)
 			if in_run: damage *= float(player.active_profile().damage_mult)
+			body.pending_shot_seq = 777
 			button(MOUSE_BUTTON_LEFT, false)
 			check(world.projectiles.size() == extras + 1, "one real projectile per nocked shaft")
 			check(is_equal_approx(body.stamina, stamina - 12.0 * (extras + 1)), "wheel volley pays once for every explicit nock")
 			var average := Vector3.ZERO
 			var previous := Vector3.ZERO
+			var shaft_index := 0
 			for arrow in world.projectiles:
+				check(arrow.shot_seq == 777 and arrow.shot_index == shaft_index and arrow.shooter_peer == body.peer_id,
+					"Each shaft carries its release and ordinal, both in town and on the island")
+				shaft_index += 1
 				arrow.set_physics_process(false)
 				check(is_equal_approx(arrow.damage, damage),
 					"%s %d arrows at %.2f draw: damage %.4f == %.4f" % ["run" if in_run else "town", extras + 1, draw, arrow.damage, damage])

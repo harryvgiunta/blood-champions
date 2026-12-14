@@ -1,21 +1,7 @@
 extends RefCounted
-## The armour a reward chest offers: a slot, a set the level's ladder can afford,
-## and one to three modifiers welded to the piece. A piece is
-## never plain: the first row is welded on every roll, and the better the gear -
-## the set it is cut from and the promise it came off - the more rows ride it.
-## The only body that gets a bare piece is one that has maxed every row its hands
-## can still take, where there is nothing left in the pool to weld.
-##
-## The roll is pure but for the generator it is handed. The director owns the
-## run's seed, so the same run and the same chest answer the same piece, and
-## nothing here touches a scene or grants an upgrade. Gear packs only the chosen
-## piece; only explicitly equipping it activates its welded rows.
-##
-## Quality is the share of a blow a set stops (`armor_data.gd`). `naked` and
-## `cloth` are never rolled - the first is what a body is born in, the second is
-## the town's own robe - and a piece never rolls below the set the body already
-## wears in that slot, so a chest is always a piece worth the walk to it.
-
+## Host-seeded, instance-bound field gear. The set controls the armour mesh
+## and guard. Each roll owns its stat values even when another roll looks alike.
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const State = preload("res://scripts/player_state.gd")
@@ -33,69 +19,33 @@ const LADDER := [
 	{4: 5.0, 0: 25.0, 1: 45.0, 2: 25.0},
 	{0: 15.0, 1: 45.0, 2: 40.0},
 ]
-## One row is welded on every piece; quality buys the rest. The second is rolled
-## from the poorest set a chest pays (makeshift, `QUALITY` index 2) and gains a
-## step for each quality rank the piece is worth above it. The third only opens on
-## gear worth an island's best - mail, plate, or a lesser set a better promise has
-## raised that far - and is likelier the better the piece. `EXTRA_CAP` keeps a
-## single piece from ever being a card of its own.
-const WELD_RANK := 2
-const SECOND_CHANCE := 0.30
-const SECOND_STEP := 0.18
-const THIRD_RANK := 4
-const THIRD_CHANCE := 0.10
-const THIRD_STEP := 0.20
-const EXTRA_CAP := 0.90
-## Steel: the colour of a piece with no tier of its own.
 const STEEL := Color(0.74, 0.78, 0.80)
-static var _hands: Array[String] = []
 
 
-## Training unlocks do not gate field loot. The normal slot rules still
-## govern equipping a weapon, shield, or focus from its owner's pack.
-static func roll_hand_gear(rng: RandomNumberGenerator) -> String:
-	if _hands.is_empty():
-		for id: String in State.ITEMS:
-			var slot := str(State.ITEMS[id].get("slot", ""))
-			if slot in ["main", "off"] and State.EquipmentRules.allowed(State.ITEMS[id], slot):
-				_hands.append(id)
-	return _hands[rng.randi_range(0, _hands.size() - 1)]
-
-
-## One piece, rolled for a body wearing `worn` (`{slot: set index}`). `exclude`
-## is the rows already at their ceiling or already bought this chest, and
-## `carrier_tags` is the hand families the body can use, so a piece never welds a
-## staff row onto a bow. `floor_add` raises the set floor by that many quality
-## ranks: a legendary Gear chest pays a set nobody would find on this island.
+## Caches and hoards roll armour. A Gear chest supplies the exact slot, including
+## one jewel that scales with island depth rather than a physical armour set.
 static func roll(rng: RandomNumberGenerator, level: int, island: int,
-		worn: Dictionary = {}, luck: int = 0, exclude: Array = [],
-		carrier_tags: Array = [], floor_add: int = 0, slot: String = "") -> Dictionary:
+		worn: Dictionary = {}, luck: int = 0, floor_add: int = 0, slot: String = "") -> Dictionary:
 	if slot.is_empty():
 		slot = str(ArmorData.SLOTS[rng.randi_range(0, ArmorData.SLOTS.size() - 1)])
-	var set_index := roll_set(rng, island, int(worn.get(slot, ArmorData.NONE)),
-		floor_add)
-	var item_id := ArmorData.item_id(set_index, slot)
-	var item: Dictionary = State.ITEMS.get(item_id, {})
-	var piece := {
-		"slot": slot,
-		"set": set_index,
-		"item_id": item_id,
-		"name": str(item.get("name", slot.capitalize())),
-		"level": maxi(1, level),
-		"mods": [],
-	}
-	var welded: Array[String] = Mods.roll_shelf(rng, Mods.SOURCE_WELD, island,
-		modifier_count(rng, weld_rank(set_index, floor_add)), luck, exclude,
-		carrier_tags)
-	if welded.is_empty():
-		# A chest's piece is welded unless the body has spent the whole pool: a
-		# body deep enough into a run has maxed every row the weld sells, so the
-		# one row it welds comes off the whole pool its hands can still carry -
-		# never a row outside the carrier's kit.
-		var forced := Mods.pick_legal(rng, exclude, carrier_tags)
-		if not forced.is_empty():
-			welded.append(forced)
-	piece["mods"] = welded
+	var set_index := ArmorData.NONE
+	var rank := clampi(island + 1, 2, 5)
+	if slot in ArmorData.SLOTS:
+		set_index = roll_set(rng, island, int(worn.get(slot, ArmorData.NONE)), floor_add)
+		rank = quality_rank(set_index)
+	var count := clampi(2 + floor_add, 2, 4)
+	if count < 4 and rng.randf() < 0.12 * (rank - 2) + 0.03 * luck:
+		count += 1
+	return make_piece(rng, level, slot, set_index, rank + floor_add, count)
+
+
+## Shops use the same stats with their own fixed materials and price bands.
+static func make_piece(rng: RandomNumberGenerator, level: int, slot: String,
+		set_index: int, rank: int, count: int) -> Dictionary:
+	var item_id: String = GearStats.JEWELRY[slot] if slot in GearStats.JEWELRY else ArmorData.item_id(set_index, slot)
+	var piece := {"slot":slot, "set":set_index, "item_id":item_id,
+		"name":State.ITEMS[item_id].name, "level":maxi(1, level)}
+	GearStats.roll_into(piece, rng, rank, count)
 	return piece
 
 
@@ -105,7 +55,7 @@ static func roll(rng: RandomNumberGenerator, level: int, island: int,
 ## is handed plate rather than a downgrade it would have to refuse.
 static func roll_set(rng: RandomNumberGenerator, island: int, floor_set: int,
 		floor_add: int = 0) -> int:
-	var floor_rank := quality_rank(floor_set) + maxi(0, floor_add)
+	var floor_rank := maxi(QUALITY.find("makeshift"), quality_rank(floor_set)) + maxi(0, floor_add)
 	var row: Dictionary = LADDER[clampi(island, 1, LADDER.size()) - 1]
 	var weights: Dictionary = {}
 	var total := 0.0
@@ -151,91 +101,22 @@ static func quality_rank(set_index: int) -> int:
 	return QUALITY.find(str(ArmorData.SET_IDS[set_index]))
 
 
-## How good a piece counts for its weld: the rank of the set it is cut from on the
-## `QUALITY` ladder, plus the promise's own rank (`floor_add`, already one reason
-## the set rolled higher). A piece already floored at the best set is still better
-## when a legendary chest paid it.
-static func weld_rank(set_index: int, floor_add: int = 0) -> int:
-	return maxi(0, quality_rank(set_index) + maxi(0, floor_add))
-
-
-## How many rows a piece welds: always one, the second on a roll that the piece's
-## rank raises, and the third only from `THIRD_RANK` on a roll of its own.
-static func modifier_count(rng: RandomNumberGenerator, rank: int) -> int:
-	var second := clampf(SECOND_CHANCE + SECOND_STEP * float(rank - WELD_RANK),
-		0.0, EXTRA_CAP)
-	if rng.randf() >= second:
-		return 1
-	if rank < THIRD_RANK:
-		return 2
-	var third := clampf(THIRD_CHANCE + THIRD_STEP * float(rank - THIRD_RANK),
-		0.0, EXTRA_CAP)
-	return 3 if rng.randf() < third else 2
-
-
-# --- presentation -----------------------------------------------------------
-
-## The piece's own name, as the catalogue calls the same set on the town's racks.
-static func title_of(piece: Dictionary) -> String:
-	return str(piece.get("name", "Armour")).to_upper()
-
-
-## The short line under the pop's name: its item level and, when it has any, how
-## many modifiers ride it. The names themselves go in the HUD's line - a world
-## label wide enough for three of them would cover the island.
-static func detail_of(piece: Dictionary) -> String:
-	var line := "LV %d" % maxi(1, int(piece.get("level", 1)))
-	var mods := _mods_of(piece)
-	if not mods.is_empty():
-		line += "  ·  +%d" % mods.size()
-	return line
-
-
-## What the HUD keeps: the piece, its level, and the names of what is welded on.
+## A short receipt for armour placed in the pack rather than chosen off a lid.
 static func status_line(piece: Dictionary) -> String:
-	var line := "%s  ·  %s" % [title_of(piece), detail_of(piece)]
-	var mods := _mods_of(piece)
-	if mods.is_empty():
-		return line
-	var names := PackedStringArray()
-	for id in mods:
-		names.append(str(Mods.name_of(str(id))).to_upper())
-	return "%s  %s" % [line, ", ".join(names)]
+	return "%s  ·  LV %d  ·  %s" % [piece.name, piece.level, ", ".join(GearStats.lines(piece.stats))]
 
 
-## Read the actual welded effects before choosing, not just their count.
 static func offer_description(piece: Dictionary) -> String:
-	var lines := PackedStringArray()
-	var slot := str(piece.get("slot", ""))
-	if slot in ArmorData.SLOTS:
-		lines.append("Stops %s%% %s damage when equipped." % [
-			String.num(ArmorData.reduction_for(int(piece.set), slot) * 100.0, 1),
-			"head-hit" if slot == "head" else "body-hit"])
-	else:
-		var item: Dictionary = State.ITEMS.get(str(piece.get("item_id", "")), {})
-		lines.append(str(item.get("summary", "")))
-		var detail := str(item.get("detail", ""))
-		if not detail.is_empty() and detail != lines[0]:
-			lines.append(detail)
-	for id in _mods_of(piece):
-		lines.append("%s: %s" % [Mods.name_of(str(id)), Mods.description_of(str(id))])
-	lines.append("Equips on pickup. Replaced gear drops to the ground.")
+	var lines := GearStats.lines(piece.stats)
+	if piece.slot in ArmorData.SLOTS:
+		lines.insert(0, "%s%% %s guard" % [String.num(ArmorData.reduction_for(piece.set, piece.slot) * 100.0, 1),
+			"head" if piece.slot == "head" else "body"])
+	lines.append("Equips now. Replaced gear drops.")
 	return "\n".join(lines)
 
 
-## The colour a piece is drawn in: the tier of its best modifier, steel when it
-## carries none. A common row is common loot, not a signal, so it stays steel.
 static func colour_of(piece: Dictionary) -> Color:
-	var rank := -1
-	for id in _mods_of(piece):
-		rank = maxi(rank, Mods.RARITIES.find(Mods.rarity_of(str(id))))
-	if rank <= 0:
-		return STEEL
-	return Mods.RARITY_COLOUR.get(str(Mods.RARITIES[rank]), STEEL)
-
-
-## The piece's welded modifier ids, whatever a dictionary that came off the wire
-## carried in `mods`.
-static func _mods_of(piece: Dictionary) -> Array:
-	var raw: Variant = piece.get("mods", [])
-	return raw if raw is Array else []
+	match piece.stats.size():
+		4: return Mods.RARITY_COLOUR[Mods.RARITY_LEGENDARY]
+		3: return Mods.RARITY_COLOUR[Mods.RARITY_EPIC]
+	return STEEL

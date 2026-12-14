@@ -59,7 +59,7 @@ func take(item: String, off: String, hand: String, action: String, partial: bool
 	var ok: bool
 	match action:
 		"guard": ok = body.combat.start_block(Vector3(0,0.35,-1)) and r.is_blocking()
-		"throw": ok = body.combat.begin_throw() and r.phase == "T_DRAW"
+		"throw": ok = body.combat.begin_throw() and r.phase == "T_RELEASE"
 		_: ok = body.combat.begin_melee(hand,action) and r.has_melee(hand)
 	if not ok:
 		check(false,label+" rejected first press")
@@ -82,7 +82,6 @@ func take(item: String, off: String, hand: String, action: String, partial: bool
 	check(faces.minimum > Faces.PRECISION,label+" helmet clearance %.4f m at %.3fs" % [faces.minimum,worst_tick*STEP])
 	check(gap < 0.022,label+" support misses shaft by %.3f m" % gap)
 	if action == "guard": body.combat.stop_block()
-	elif action == "throw": body.combat.release_throw()
 	elif item in ["dagger_iron","sword_short"] and off.is_empty():
 		# Look INSIDE the paid return, not only at the READY writer after it.
 		while r.has_melee(hand) and r.melee_seconds(hand)-r._phase_time > 2.0*STEP: advance(STEP)

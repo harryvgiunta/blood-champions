@@ -268,17 +268,41 @@ func _fly(delta: float) -> void:
 		for _step in MAX_CONTACTS_PER_TICK:
 			if remaining <= 0.0:
 				break
-			_query.from = global_position
-			_query.to = end
-			var hit := space.intersect_ray(_query)
+			var hit := {}
 			if lag_comp != null and lag_ticks > 0:
-				if hit.is_empty():
-					var hist := _lag_historical_hit(global_position, end)
-					if not hist.is_empty():
-						hit = hist
-				elif hit.collider != null and (hit.collider.has_method("take_damage") or hit.collider.has_method("receive_melee")) \
-						and lag_comp.refuses(int(hit.collider_id), lag_comp.latest_tick() - lag_ticks, global_position, end, 0.08):
-					hit = _lag_historical_hit(global_position, end)
+				var terrain_hit := {}
+				var clipped_end := end
+				if (hit_mask & 1) != 0:
+					_query.from = global_position
+					_query.to = end
+					_query.collision_mask = 1
+					terrain_hit = space.intersect_ray(_query)
+					if not terrain_hit.is_empty():
+						clipped_end = terrain_hit.position
+				_query.from = global_position
+				_query.to = clipped_end
+				_query.collision_mask = hit_mask
+				hit = space.intersect_ray(_query)
+				if not hit.is_empty() and hit.collider != null \
+						and (hit.collider.has_method("take_damage") or hit.collider.has_method("receive_melee")) \
+						and lag_comp.refuses(int(hit.collider_id), lag_comp.latest_tick() - lag_ticks, global_position, clipped_end, 0.08):
+					hit = {}
+				var hist_end := clipped_end
+				if not hit.is_empty() and hit.collider != null \
+						and (hit.collider.has_method("take_damage") or hit.collider.has_method("receive_melee") \
+						or hit.collider.has_method("receive_relic_hit") or hit.collider.has_method("receive_training_hit") \
+						or hit.collider.has_method("is_shield")):
+					hist_end = hit.position
+				var hist := _lag_historical_hit(global_position, hist_end)
+				if not hist.is_empty():
+					hit = hist
+				elif hit.is_empty() and not terrain_hit.is_empty():
+					hit = terrain_hit
+			else:
+				_query.from = global_position
+				_query.to = end
+				_query.collision_mask = hit_mask
+				hit = space.intersect_ray(_query)
 			if hit.is_empty():
 				global_position = end
 				break
@@ -398,33 +422,39 @@ func _lag_historical_hit(from: Vector3, to: Vector3) -> Dictionary:
 	if frame.is_empty():
 		return {}
 	var nodes: Array = frame.nodes
+	var best_row := -1
+	var best_t := INF
 	for row in nodes.size():
 		var candidate = nodes[row]
 		if not is_instance_valid(candidate) or not candidate is CollisionObject3D:
 			continue
-		if candidate.get("alive") != true or candidate == shooter or candidate.has_meta("ironwood_player"):
+		if candidate.get("alive") != true or candidate == shooter:
 			continue
 		if not (candidate.has_method("take_damage") or candidate.has_method("receive_melee")):
 			continue
-		if (candidate.collision_layer & hit_mask) == 0:
+		if (lag_comp.row_layer(frame, row, candidate) & hit_mask) == 0:
 			continue
 		if _excluded.has(frame.rids[row]) or _victims.has(candidate.get_instance_id()):
 			continue
-		if not lag_comp.segment_hits_row(frame, row, from, to, 0.08):
-			continue
-		var centre: Vector3 = frame.pos[row] + frame.offset[row]
-		if not centre.is_finite():
-			continue
-		var hit_point := Geometry3D.get_closest_point_to_segment(centre, from, to) if from != to else to
-		var normal := -velocity.normalized() if velocity.length_squared() > 0.001 else Vector3.UP
-		return {
-			"collider": candidate,
-			"collider_id": candidate.get_instance_id(),
-			"rid": frame.rids[row],
-			"position": hit_point,
-			"normal": normal,
-		}
-	return {}
+		var t: float = lag_comp.segment_hit_t(frame, row, from, to, 0.08)
+		if t >= 0.0 and t < best_t:
+			best_t = t
+			best_row = row
+	if best_row < 0:
+		return {}
+	var candidate = nodes[best_row]
+	var centre: Vector3 = frame.pos[best_row] + frame.offset[best_row]
+	if not centre.is_finite():
+		return {}
+	var hit_point := Geometry3D.get_closest_point_to_segment(centre, from, to) if from != to else to
+	var normal := -velocity.normalized() if velocity.length_squared() > 0.001 else Vector3.UP
+	return {
+		"collider": candidate,
+		"collider_id": candidate.get_instance_id(),
+		"rid": frame.rids[best_row],
+		"position": hit_point,
+		"normal": normal,
+	}
 
 
 func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amount: float = damage) -> void:

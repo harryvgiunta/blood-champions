@@ -132,7 +132,8 @@ func present(data: Dictionary) -> void:
 	_title.text = str(data.get("name", "No item selected"))
 	_type.text = str(data.get("kind", ""))
 	var rank := int(data.get("level", 0))
-	if rank > 0: _type.text += "  ·  Rank %d" % rank
+	if rank > 0:
+		_type.text += ("  ·  Level %d" if data.get("source") in ["run_worn", "run_pack"] else "  ·  Rank %d") % rank
 	_type.visible = not _type.text.is_empty()
 	_type.add_theme_color_override("font_color", Ink.accent(rarity))
 	_description.text = str(data.get("detail", ""))

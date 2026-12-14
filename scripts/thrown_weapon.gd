@@ -62,7 +62,7 @@ var impact_scale := 1.0
 var gravity_scale := 1.0
 ## `(target, position, damage, crit, proc_coeff)` on the authority.
 var on_hit: Callable = Callable()
-var on_splash: Callable # Secondary kill credit only; never a second attack roll.
+var on_splash: Callable # Coatings and secondary kill credit; never a second attack roll.
 var splash_at := Vector3.INF
 ## `(impact_position) -> multiplier`, asked at the body the blade is about to land
 ## in. Danger Close and Eagle Eye are the only rows that read it.
@@ -71,6 +71,9 @@ var damage_filter: Callable = Callable()
 var lag_comp = null
 var lag_ticks := 0
 var _visual: Node3D
+var _visual_blend_offset := Vector3.ZERO
+var _visual_blend_elapsed := 0.1
+const VISUAL_BLEND_SECONDS := 0.06
 var _release_rotation := Quaternion.IDENTITY
 var _release_scale := Vector3.ONE
 var _query := PhysicsRayQueryParameters3D.new()
@@ -259,7 +262,12 @@ func _fly(delta: float) -> void:
 	var next := from + velocity * delta + gravity * (0.5 * delta * delta)
 	velocity += gravity * delta
 	global_position = next
+	if _visual_blend_elapsed < VISUAL_BLEND_SECONDS:
+		_visual_blend_elapsed = minf(VISUAL_BLEND_SECONDS, _visual_blend_elapsed + delta)
 	_pose_flight()
+	if _visual_blend_elapsed < VISUAL_BLEND_SECONDS and is_instance_valid(_visual):
+		var blend := smoothstep(0.0, 1.0, _visual_blend_elapsed / VISUAL_BLEND_SECONDS)
+		_visual.global_position += _visual_blend_offset * (1.0 - blend)
 	if hit_mask == 0:
 		_expire_flight()
 		return
@@ -300,8 +308,13 @@ func _fly(delta: float) -> void:
 			if not aided.is_empty():
 				aided.fraction *= limit
 				hit = aided
-	if hit.is_empty() and rewind and _sweep != null and not refused and _lag_historical_hit(from, next):
-		return
+	# Test historical targets along the terrain-clipped segment whenever no
+	# non-scenery live hit won (including when a wall/floor stood behind the
+	# moving target or a live mob hit was refused by lag rewind).
+	if rewind and _sweep != null and (hit.is_empty() or _scenery(hit.collider)):
+		var clipped_end: Vector3 = hit.position if not hit.is_empty() else next
+		if _lag_historical_hit(from, clipped_end):
+			return
 	if not hit.is_empty():
 		var end := _visual.global_transform
 		flying = false
@@ -518,9 +531,9 @@ func _splash(at: Vector3, primary_id: int) -> void:
 		var amount := _filtered(centre) * SPLASH_SHARE * Elements.multiplier(unit, Elements.PHYSICAL, shooter)
 		var before: Variant = unit.get("health")
 		unit.take_damage(amount, source_id, false)
-		if on_splash.is_valid() and is_instance_valid(unit) and unit.get("alive") == false:
+		if on_splash.is_valid() and is_instance_valid(unit):
 			var paid := amount if before == null else float(before) - float(unit.health)
-			on_splash.call(unit, true, paid)
+			if paid > 0.0: on_splash.call(unit, unit.get("alive") == false, paid)
 
 
 func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
@@ -546,37 +559,56 @@ func _filtered(at: Vector3) -> float:
 	return maxf(0.0, damage * maxf(0.0, float(damage_filter.call(at))))
 
 
-## Reconcile a guest's Frame-0 predicted throw with the host's authoritative launch.
-func adopt_authoritative(origin: Vector3, heading: Vector3, speed: float, g_scale: float) -> void:
+## Reconcile a guest's Frame-0 predicted throw with the host's authoritative
+## launch, projecting only by one-way downlink transit and gliding visually.
+func adopt_authoritative(origin: Vector3, heading: Vector3, speed: float, g_scale: float,
+		one_way_seconds: float = -1.0) -> void:
 	predicted_cosmetic = false
 	authoritative_damage = false
 	hit_mask = 0
 	gravity_scale = g_scale
-	if not flying:
-		return
 	var dir := heading.normalized()
 	if dir.length_squared() < 0.5:
 		return
 	var auth_vel := dir * speed
 	var grav := GRAVITY * maxf(gravity_scale, 0.0)
-	var t := clampf(age, 0.0, 0.35)
-	global_position = origin + auth_vel * t + grav * (0.5 * t * t)
+	var t := clampf(one_way_seconds if one_way_seconds >= 0.0 else age * 0.5, 0.0, 0.22)
+	var projected := origin + auth_vel * t + grav * (0.5 * t * t)
+	var prev_pos := global_position
+	var was_flying := flying
+	flying = true
+	visible = true
+	global_position = projected
 	velocity = auth_vel + grav * t
+	if was_flying and prev_pos.distance_squared_to(projected) < 16.0:
+		_visual_blend_offset = prev_pos - projected
+		_visual_blend_elapsed = 0.0
+	else:
+		_visual_blend_offset = Vector3.ZERO
+		_visual_blend_elapsed = VISUAL_BLEND_SECONDS
 	_pose_flight()
+	if _visual_blend_elapsed < VISUAL_BLEND_SECONDS and is_instance_valid(_visual):
+		_visual.global_position += _visual_blend_offset
 
 
-## A body the thrower's frame put under this swept blade, resolved now.
-## Preserves real headshots (shifted to live skull), shields, cleave gore & lodging.
+## A body the thrower's frame put under this swept blade, resolved nearest-first
+## along the terrain-clipped segment `[from, to]`.
 func _lag_historical_hit(from: Vector3, to: Vector3) -> bool:
 	var frame: Dictionary = lag_comp.frame_for(lag_comp.latest_tick() - lag_ticks)
 	if frame.is_empty():
 		return false
 	var nodes: Array = frame.nodes
 	var excluded := _query.exclude
+	var space := get_world_3d().direct_space_state
+	var best_row := -1
+	var best_t := INF
+	var best_point := to
 	for row in nodes.size():
 		var candidate = nodes[row]
-		if not _hostile(candidate) or excluded.has(frame.rids[row]) \
-				or not lag_comp.segment_hits_row(frame, row, from, to, HIT_RADIUS):
+		if not _hostile(candidate) or excluded.has(frame.rids[row]):
+			continue
+		var t: float = lag_comp.segment_hit_t(frame, row, from, to, HIT_RADIUS)
+		if t < 0.0 or t >= best_t:
 			continue
 		var feet: Vector3 = frame.pos[row]
 		var centre: Vector3 = feet + frame.offset[row]
@@ -591,29 +623,40 @@ func _lag_historical_hit(from: Vector3, to: Vector3) -> bool:
 					centre - axis_vec, centre + axis_vec)[0]
 			else:
 				hit_point = Geometry3D.get_closest_point_to_segment(centre, from, to)
-		if not _clear(get_world_3d().direct_space_state, from, hit_point):
+		if not _clear(space, from, hit_point):
 			continue
-		global_position = hit_point
-		flying = false
-		if authoritative_damage and Shield.intercept(candidate, velocity, source_id, shooter, hit_point) != null:
-			hide()
-			impacted.emit(false, hit_point)
-			return true
-		if is_instance_valid(shooter) and candidate.has_method("note_attacker"):
-			candidate.note_attacker(shooter)
-		if candidate.has_method("note_impact"):
-			candidate.note_impact(ImpactRules.projectile_force(velocity) * impact_scale)
-		if gore_mult >= 1.5 and candidate.has_method("note_cleave"):
-			candidate.note_cleave(velocity, "horizontal")
-		var id: int = candidate.get_instance_id()
+		best_t = t
+		best_row = row
+		best_point = hit_point
+	if best_row < 0:
+		return false
+	var candidate = nodes[best_row]
+	var feet: Vector3 = frame.pos[best_row]
+	var hit_point := best_point
+	global_position = hit_point
+	flying = false
+	if authoritative_damage and Shield.intercept(candidate, velocity, source_id, shooter, hit_point) != null:
+		hide()
+		impacted.emit(false, hit_point)
+		return true
+	if is_instance_valid(shooter) and candidate.has_method("note_attacker"):
+		candidate.note_attacker(shooter)
+	if candidate.has_method("note_impact"):
+		candidate.note_impact(ImpactRules.projectile_force(velocity) * impact_scale)
+	if gore_mult >= 1.5 and candidate.has_method("note_cleave"):
+		candidate.note_cleave(velocity, "horizontal")
+	var id: int = candidate.get_instance_id()
+	var head_at: Vector3 = lag_comp.historical_head_point(frame, best_row)
+	var headshot := head_at.is_finite() and hit_point.distance_to(head_at) <= 0.30
+	if not head_at.is_finite():
 		var shifted_hit: Vector3 = hit_point + ((candidate as Node3D).global_position - feet)
-		if _apply_body_hit(candidate, hit_point, Hitbox.is_headshot(candidate, shifted_hit)):
-			_splash(hit_point, id)
-		if not piece_id.is_empty() and is_instance_valid(candidate) and candidate.has_method("lodge_weapon") \
-				and bool(candidate.lodge_weapon(self, piece_id)):
-			impacted.emit(true, hit_point)
-			return true
-		visible = false
+		headshot = Hitbox.is_headshot(candidate, shifted_hit)
+	if _apply_body_hit(candidate, hit_point, headshot):
+		_splash(hit_point, id)
+	if not piece_id.is_empty() and is_instance_valid(candidate) and candidate.has_method("lodge_weapon") \
+			and bool(candidate.lodge_weapon(self, piece_id)):
 		impacted.emit(true, hit_point)
 		return true
-	return false
+	visible = false
+	impacted.emit(true, hit_point)
+	return true

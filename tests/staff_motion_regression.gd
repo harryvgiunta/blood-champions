@@ -4,6 +4,7 @@ extends SceneTree
 const Archer = preload("res://scripts/archer.gd")
 const Kit = preload("res://scripts/player_state.gd")
 const Staff = preload("res://scripts/staff.gd")
+const Rules = preload("res://scripts/ability_rules.gd")
 const SkinSamples = preload("res://tests/melee_skin_samples.gd")
 const PHASE_STEP := 1.0 / 48.0
 var world := Node3D.new()
@@ -44,6 +45,8 @@ func run() -> void:
 		var low := sweep(item, "diagonal_left")
 		check(high - low > 0.18, "%s: return cut crosses the waist below the chest cut (%.3f m vs %.3f m)" % [item, low, high])
 		overhead(item)
+		for variant in ["spin_slash", "diagonal_right", "diagonal_left", "overhead"]:
+			circle(item, variant)
 	world.free()
 	print("STAFF_MOTION_REGRESSION checks=", checks, " failures=", failures)
 	quit(int(failures != 0))
@@ -155,6 +158,48 @@ func sweep(item: String, variant: String) -> float:
 	check(not host.is_melee(), item + ": complete recovery returns control")
 	grasp(host, item + " recovered carry", false)
 	return height / maxi(count, 1)
+
+## A technique takes the full clock; an on-hit whirlwind has only the
+## recovery. Neither may rotate the aim, detach a hand or restart on receipt.
+func circle(item: String, variant: String) -> void:
+	dress(item)
+	var skill := variant == "spin_slash"
+	var label := item + " " + variant
+	var duration: float
+	var start := 0.0
+	if skill:
+		host.begin_ability(Rules.by_id(variant), Vector3.FORWARD)
+		duration = host.ability_duration
+	else:
+		check(host.begin_melee("right", variant), label + ": admit before proc")
+		duration = host.melee_seconds("right")
+		start = host._melee_window("right").y
+		host.advance_animation(start)
+		host.show_staff_whirlwind()
+	var before := contacts
+	var previous := host._model.global_basis.x.normalized()
+	var angle := 0.0
+	var radius := 0.0
+	for frame in range(1, 49):
+		host.advance_animation((duration - start) * PHASE_STEP)
+		var direction := host._model.global_basis.x.normalized()
+		angle += previous.signed_angle_to(direction, Vector3.UP)
+		previous = direction
+		check(host.global_basis.is_equal_approx(Basis.IDENTITY), label + ": aim stays fixed")
+		var leading := host.get_blade_base("right") if variant == "diagonal_right" else host.get_blade_tip("right")
+		radius = maxf(radius, leading.slide(Vector3.UP).length())
+		grasp(host, label + " frame %d" % frame, false)
+		if frame == 24:
+			var packed := host.pack_animation_state(host.get_animation_state())
+			guest.apply_animation_state(packed)
+			guest.apply_animation_state(packed)
+			check(host.get_blade_tip("right").distance_to(guest.get_blade_tip("right")) < 0.045,
+				label + ": late replica joins the same turn")
+	check(absf(absf(angle) - TAU) < 0.01 and radius > 1.20, label + ": one wide revolution, radius %.3f" % radius)
+	check(contacts == before, label + ": spin adds no ordinary contacts")
+	check(host.begin_melee("right", "diagonal_right"), label + ": back in control")
+	host.advance_animation(host.melee_seconds("right") * 0.8)
+	check(host.staff_whirlwind_progress() == 0.0, label + ": a later swing does not inherit the proc")
 
 func overhead(item: String) -> void:
 	dress(item)

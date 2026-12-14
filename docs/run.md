@@ -23,7 +23,7 @@ Start Run Portal opens the Forest; claiming the Cave boss's rewards wins the run
 | `wave` | the level inside its depth block, 1..10 |
 | `stage_index` | the depth block, 0-based (`(level - 1) / 10`) |
 | `shop_level` | wave 6 or 9 — protected stalls; claiming the reward reveals the gates. Perimeter Blood Spawn need not be cleared. |
-| `market_level` | wave 6 - the smaller market: stall and a reward chest, no field armorer |
+| `market_level` | wave 6 - the smaller market: main stall, gear stall and a reward chest |
 | `boss_level` | `level % 10 == 0` - the faction's boss and its escort |
 | `level_cleared` | the objective is complete (wave swept or faction boss defeated) and the rewards stand on the ground |
 | `active_contract` | the gate the party took: its trial, biome/faction and promised chest |
@@ -345,13 +345,17 @@ rank adds another half-price offer immediately, favoring legal copies of held
 items. Removing and re-equipping the perk does not reroll them. Ring of Value
 reduces non-Greed prices by 4% per rank, including training and deliveries.
 
-A **DPS dummy** stands to the right of every market and shop stall, inside the
+A **DPS dummy** stands to the right of the main counter at each stop, inside the
 protected area. Its meter shows the party's combined damage per second over the
 last two seconds. Practice hits don't grant gold or loot.
 
-The **Gear Shop** at each stall sells makeshift and leather armor for all five
-slots. One or two pieces carry a magic effect shown on the card. Buying equips
-the displayed piece and drops any replaced owned gear at your feet.
+At markets (6, 16), press **G** at the blue **Gear Stall** to the left of the
+main counter. It shares stock, sales and re-roll prices with **Gear Shop** at
+the main counter. Full shops (9, 19) have only the main counter. Each shelf
+rolls makeshift or leather armor for all five slots. Common pieces have two
+stats. One or two pieces are Uncommon with a third stat for an extra 60 gold
+before discounts. Buying equips the displayed piece and drops any replaced
+owned gear at your feet.
 
 **Re-roll** refreshes only the current shelf, including sold spaces. It costs
 20 gold, doubling each time you re-roll that shelf. Wares and Gear Shop prices
@@ -389,9 +393,10 @@ signed compacts. A capped item drops out of training and ordinary offers.
    player can claim the shared Key chest. Only then, with all rewards settled, do the next routes appear; disconnected owners don't
    strand survivors. Optional kill caches and leftover cards never block
    travel. The host chooses the next gate.
-5. After five combat levels, level 6 is the **market**: a smaller stall and a
-   reward chest stand where the wave would, with no field armorer; the three gates
-   past them lead back to the road at level 7.
+5. The **markets** at levels 6 and 16 have two stalls, a reward chest and
+   **1–4 breakable health fountains**. Breaking a fountain restores 35 HP to each
+   standing player within 4 m and in line of sight. Rich Ground doesn't change
+   the count. Claim the chest to reveal three gates back to combat.
 6. Level 9 (and 19) is the full **shop**: a larger stall and reward chest, with no weapon replacements.
    Claim the reward to reveal one current-biome boss gate. Both trading stops
    pay the chest promised by their incoming gate, including its surface and tier.
@@ -470,7 +475,8 @@ release so they can be dodged. The Forest boss pool draws either the spellbow
 warden or the grimoire. The former rune-disc missiles are gone.
 
 **Screech bats** cross the arena in climbing, diving and banking passes instead
-of keeping one hover ring. After a half-second warning, each ordinary bat sprays
+of keeping one hover ring. Hits to the inner wings count, so you don't have to
+catch the torso dead center. After a half-second warning, each ordinary bat sprays
 calls every **0.20–0.32 seconds** for **0.3–2 seconds**, then recovers. Its **5× boss**
 sprays for **2.5–4 seconds**, sending a group of larger calls every **0.24–0.36
 seconds** across a nearly full circle.
@@ -757,23 +763,18 @@ it for free. The crown and CHOSEN inscription mark the selection. Shields have n
 
 ### Worn slots
 
-Seven, and they are steel and armour: `head`, `chest`, `hands`, `legs`, `feet`,
-`main`, `off` (`EquipmentRules.SLOTS`, `WarbandContracts.SlotType`). There is no
-neck and no ring: an accessory is not worn any more, so a run's upgrades are the
-whole of what a body grows, and the only carried passive left is the off hand's
-skull (`TrinketStats.STATS`). An old save's `neck`/`ring1`/`ring2` ids read as
-unknown and contribute nothing.
+The campaign kit has five armor slots (head, chest, hands, legs and boots), a
+main hand and an offhand. An expedition adds **one ring and one amulet**.
+Both work with every weapon, including two-handed weapons, without using a hand.
+Jewelry and rolled armor last only for that expedition.
 
 The Armory issues practice gear, not transferable copies. Entering town clears that player's field loot and restores both selected practice hands. Selecting a two-handed weapon clears the offhand selection. Gold, keys, unlocks and medicine are not field gear.
 
 ## Upgrades
 
-The run's modifiers (`mod_catalog.gd`, `proc_engine.gd`, `run_player.gd`) are
-the upgrades. They are scoped to the run, stack by the engine's own rules, and
-are the run's growth - the chest and the stall are what deal them, and the chest
-is the only one that deals a choice. The altar's
-item-welded annointments are not part of this game: the town has no altar, the
-character screen has no bench, and the starting band carries no weld.
+Cards and lessons grant **upgrade ranks** for the run. Worn gear contributes
+separate stats. Taking off a piece never costs an earned rank, and gear cannot
+fill an upgrade cap or unlock a lesson.
 
 **Most chests are personal.** Clearing a level stands a box for every
 player: it wears that player's name and colour on its own plate, carries that
@@ -811,32 +812,49 @@ out and nothing else. Only an unpromised shelf rolls the ladder
 (`Mods.roll_shelf`; a cache can deal common, uncommon, rare or epic, with legendary from island
 4 and ordinary Greed from island 2). A boss's hoard guarantees one legendary. The ordinary
 stall sells all six grades from island 2, at `88 + 4 x level` plus a per-tier
-surcharge. A piece's welded
-modifiers roll on their own narrower ladder (`SOURCE_WELD`: commons, epics from
-island 2, never a legendary), so a weld can never be the ceiling the chest itself
-withholds. [`upgrade-pool.md`](upgrade-pool.md) is the design record, including
+surcharge. [`upgrade-pool.md`](upgrade-pool.md) is the design record, including
 the remaining experimental rows marked `ready: false`, which are never offered.
 
 ### The Gear chest's armour
 
-A Gear chest offers **three items** above its lid: two armor pieces for different slots and one field weapon, shield or focus. Choose one with **G**, **left click** or **pad A** to equip it immediately. Cancelling or reopening preserves the same offers. Tier raises armor quality, not the number of items awarded. A legendary chest can offer mail on the first island. A cache or boss hoard still pays one armor piece; card and key chests pay none. Armor slots are random;
-the set comes off the level's ladder (makeshift and leather on island 1, mail
-from island 2, plate from island 4, all of it by island 5), raised by the
-promise's own rank, and is never worse than the piece the body already wears
-there. Naked and cloth are never rolled: one guards nothing and the other is the
-town's own robe.
+A Gear chest offers **two different armor slots and either a Blood Signet or an
+Ember Amulet**. It never offers a weapon, shield or focus. Aim at a piece to
+read its roll. **G**, **left click** or **pad A** equips just that piece;
+cancelling and reopening keeps the same three offers. Replaced owned gear drops
+at your feet. Armory loans never turn into loot.
 
-Gear you pick up from the ground, take from a body or choose from a Gear chest fills its slot immediately. Replaced gear lands on the ground with its welded modifiers intact. A two-handed pickup replaces both hands; picking up a shield or focus puts down a two-handed weapon. Armory loans never become loose loot. Supplies go into your pack.
+Each piece has a base stat and a specialty. The specialty gives it its name.
+**First Light** rewards keeping at least 75% stamina. **Stampede** adds damage
+while moving, **Last Stand** below half life, and **Bloodrush** for four seconds
+after a kill. These work with melee attacks, shots and spells.
 
-In **Gear → Carried**, inspect guard, level and welded modifiers. Manual **Equip** or **Replace** keeps displaced gear in your pack. **Unequip** puts a worn piece away; **right-click** a transferable item or choose **Drop** to leave it on the ground. Run pieces expire when the expedition ends.
+| Slot | Always adds | Examples of specialties |
+| --- | --- | --- |
+| Head | Max life | Recover life on kills, reduce all damage taken |
+| Chest | Flat reduction per hit | Extra life, stamina or percentage protection |
+| Gloves | Base damage | Attack speed, crit chance, First Light |
+| Legs | Max stamina | Base damage, Stampede, Last Stand |
+| Boots | Move speed | Stamina recovery or stamina on kills |
+| Ring | Base damage | Bloodrush, Last Stand, attack speed |
+| Amulet | Crit chance | Crit damage, extra damage, First Light |
 
-A piece carries **one to three welded modifiers**, and the first is not a roll:
-every piece a chest pays comes welded. Quality buys the rest
-(`ArmorLoot.weld_rank`: the set's rank on the quality ladder plus the promise's
-own rank): the second row is rolled at 30% from makeshift up and gains 18 points
-a rank above it, and the third only opens from rank 4 on - mail, plate, or a
-lesser set a better promise has raised that far - at 10% and 20 points a rank.
-Both chances cap at 90%. Welds are rolled against the eligible upgrade pool. They contribute while their piece is worn and stop contributing when it is removed. Removing a weld never costs an independently earned stack of the same modifier; putting the piece back on never grants a second copy.
+Common gear has at least two stats, epic at least three and legendary four.
+Better materials and luck can add a stat, up to four. Later levels and higher
+tiers improve the values. Any slot can roll protection against **all hits**.
+Percentage reductions apply first, then flat reduction, down to a quarter of
+incoming damage. Head or body guard applies separately. Raising a maximum
+doesn't refill the bar, and removing a bonus clamps it to the new maximum.
+
+A chest never rolls a lower armor set than the one worn in that slot. Island 1
+starts with makeshift and leather; mail joins on island 2 and plate on island 4.
+An epic Gear chest raises the minimum by one set, legendary by two, so even an
+empty slot can get mail on the first island. Caches and boss hoards put one
+rolled armor piece in your pack. Card and key chests give no gear.
+
+In **Gear → Carried**, compare a spare with the current piece. Manual **Equip**
+or **Replace** keeps displaced gear in your pack. **Unequip** puts a worn piece
+away; **right-click** or choose **Drop** to leave one on the ground. Its stats
+travel with it. Only the wearer gets the bonuses.
 
 **Rebuilding the armour art.** Leather layers stamped hide over the Ranger's
 road clothes. Mail uses interlocking rings, Warden plate has a crested sallet
@@ -868,7 +886,11 @@ A successful parry flashes **Parry!** in gold above your crosshair. A full block
 
 With a bow, hold **right mouse** to repeat **three-arrow basic volleys**. Each volley costs **36 stamina** before discounts, exactly three times a single shot, and each arrow deals **80%** damage. This volley does not roll a replacement technique. Right mouse takes priority while both buttons are held; left mouse retains ordinary shots and wheel-selected nocks.
 
-Tap **T** to throw any main-hand weapon, or hold and release for more speed. A throw can catch enemies up to 0.6 m beyond their outline. The first hit deals the modified damage of one normal swing (including a staff sweep) or one fully drawn arrow or bolt. Hitting an enemy or scenery sends out a **1.5 m shockwave** for **40% damage**. It won't hit the same enemy twice, hurt allies or pass through walls. Throwing has a **5-second cooldown** from release, even if you change weapons. Cancelling costs no stamina or cooldown.
+Press **T** to throw any main-hand weapon instantly at full speed. A throw can catch enemies up to 0.6 m beyond their outline. Each item deals **twice** the modified damage of a normal swing (including a staff sweep) or a fully drawn arrow or bolt. Hitting an enemy or scenery sends out a **1.5 m shockwave** for **40% damage**. It won't hit the same enemy twice, hurt allies or pass through walls. The **5-second cooldown** starts on launch and follows you across weapon swaps. From cover you still need a clear line of fire.
+
+**Luck:** Triple Throw rolls first (5% per rank), then Double Throw (10% per rank). The first success launches that many full-damage items together; otherwise you throw one. When Throw is ready, Reflex Throw gives each damaging melee hit a 5% chance per rank to target the farthest other enemy within 12 m of you. It targets the one you hit only if that enemy is the last one in range. All launches use the same cooldown, one charge and one attack’s stamina, regardless of item count.
+
+**Damage:** Heavy Throw adds +100% throw damage per rank. Cold Throw, Fire Throw and Nature Throw each add one stack of Cold, Burn or Poison per rank to enemies damaged by the item or its shockwave. **Speed:** Quick Throw subtracts 10% of the base cooldown per rank, down to 0.25 seconds.
 
 Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Throws pay for one basic attack. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Stamina on Kill** restores 2 per stack to the credited killer, once per enemy and never above maximum stamina; it allows ten stacks for a maximum of 20 stamina per kill. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 5% per stack, up to ten stacks / 50%.
 
@@ -1199,8 +1221,8 @@ regressions. It does not replace rendered VFX inspection or multiplayer testing.
 draw started at a sprint or in the air is a draw, a draw held when the body jumps
 is still a draw in the air, the shaft it looses leaves from the air, a bow draws
 and looses at a run, a skill starts at a sprint and in the air, keeps the sprint
-under it and survives the leap taken mid-skill, and a blade comes up to throw and
-leaves the hand in the air.
+under it and survives the leap taken mid-skill, and a blade leaves the hand
+immediately when thrown in the air.
 
 The regression checks full zero-key Armory access and preservation of existing
 ledgers, a full level clear, the gate contracts and their one-each trials, the typed chest and

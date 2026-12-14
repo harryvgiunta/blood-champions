@@ -312,16 +312,26 @@ const ITEMS := {
 		"category":"armor", "slot":"feet",
 		"summary":"Soles hardened by every road in the wood",
 		"detail":"No cover at all"},
+	# The catalog supplies the name and likeness. Only a rolled run piece owns the stats.
+	"ring_blood": {"name":"Blood Signet", "short":"Signet", "kind":"ring", "index":0, "price":0,
+		"category":"jewelry", "slot":"ring",
+		"summary":"A drop of blood sealed in silver",
+		"detail":"The stone beats in time with the wearer's pulse."},
+	"neck_ember": {"name":"Ember Amulet", "short":"Amulet", "kind":"neck", "index":0, "price":0,
+		"category":"jewelry", "slot":"neck",
+		"summary":"A branch of living fire on a golden chain",
+		"detail":"The coals give off heat but never ash."},
 }
 ## Saved inventories map retired IDs to the current piece before restoring copies.
 const LEGACY_ITEM_ALIASES := {
 	"dagger_makeshift": "dagger_ironwood",
 }
 
-## The id an old save actually means. Unknown ids are returned untouched so the
-## caller's own validation stays the only gate.
+## Campaign grants and restored copies both pass here. Run jewelry has no
+## campaign equivalent; its rolled payload travels separately from the pack.
 static func migrate_item_id(item_id: String) -> String:
-	return str(LEGACY_ITEM_ALIASES.get(item_id, item_id))
+	var id := str(LEGACY_ITEM_ALIASES.get(item_id, item_id))
+	return "" if ITEMS.has(id) and ITEMS[id].category == "jewelry" else id
 
 ## The town's three keepers. They sell **medicine and nothing else**: bandages and
 ## healing draughts, bought out of the shared purse and pressed into the warband's

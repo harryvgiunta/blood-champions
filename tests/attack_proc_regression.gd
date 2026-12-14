@@ -336,7 +336,7 @@ func staff() -> void:
 	run_player.ability_levels = {"fire_ray": 1, "cinder_lance": 3, "double_slash": 4, "splinter_bolt": 2, "ember_ward": 2}
 	var n := effects.missiles().size()
 	check(body.combat.begin_throw() and rolls == 0, "a staff throw does not roll spells")
-	body.combat.stop_for_action()
+	clock(1.5)
 	check(body.combat.begin_staff() and not body.combat.begin_staff(), "staff starter is guaranteed, reentry is refused")
 	check(body.ability.active_id == "splinter_bolt" and body.rig.ability_id == "splinter_bolt" and rolls == 3, "only additional compatible spells roll; none takes the primary pose")
 	check(effects.beams().size() == 1, "layer's held ray opens on its authored zero cue")

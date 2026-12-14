@@ -4,6 +4,7 @@ extends RefCounted
 
 const KINDS := ["powder_keg", "guild_cache", "breach_seal"]
 const WELL_KINDS := ["life_font", "wind_font"]
+const MARKET_KINDS := ["life_font"]
 const WELL_CHANCE := 0.25
 const GRID := 16
 const WALK_GAP := 3.4
@@ -15,9 +16,13 @@ static func bonus_posts(director) -> int:
 	return clampi(roundi(float(director._party_stat("relic_extra"))), 0, MAX_BONUS_POSTS)
 
 
+static func can_survey(director) -> bool:
+	return is_instance_valid(director) and director.run_active and not director._client \
+		and not director.level_cleared and (director.market_level if director.shop_level else director.wave_active)
+
+
 static func _survey(director) -> Survey:
-	if not is_instance_valid(director) or not director.run_active or director._client \
-			or not director.wave_active or director.shop_level or director.level_cleared:
+	if not can_survey(director):
 		return null
 	var stage := director.stage as RogueliteStage
 	if not is_instance_valid(stage) or not stage.is_inside_tree() or stage.is_queued_for_deletion():
@@ -34,6 +39,7 @@ class Survey:
 	var clearance := PhysicsShapeQueryParameters3D.new()
 	var rng := RandomNumberGenerator.new()
 	var layout_seed := 0
+	var market := false
 	var box: Rect2
 	var margin: float
 	var hub: Vector2
@@ -49,6 +55,7 @@ class Survey:
 
 	func prepare(director, island: RogueliteStage) -> bool:
 		stage = island
+		market = director.market_level
 		# The same exported floor bodies support the player, the crowd and these
 		# surveys. Cover and perimeter collision must never qualify as a floor.
 		var floor_exclusions: Array[RID] = []
@@ -113,6 +120,9 @@ class Survey:
 
 	func layout(bonus: int) -> Array[Dictionary]:
 		sample_ground(GRID)
+		if market:
+			# Markets roll their own supply, independent of Rich Ground and combat wells.
+			return extend_layout(rng.randi_range(1, 4), MARKET_KINDS)
 		# Ordinary relics keep two sites each; wells get one separate floor roll.
 		for _cycle in 2:
 			for kind: String in KINDS:
@@ -129,14 +139,13 @@ class Survey:
 				add(kind, at)
 		return extend_layout(bonus)
 
-	## Bonus relics preserve the ordinary layout and its single well roll.
-	## They never add more wells or another keg chain.
-	func extend_layout(bonus: int) -> Array[Dictionary]:
-		if bonus <= 0:
+	## Additional sites keep the same footing and lane checks as the opening deal.
+	func extend_layout(count: int, kinds: Array = KINDS) -> Array[Dictionary]:
+		if count <= 0:
 			return rows
-		var start := rng.randi_range(0, KINDS.size() - 1)
+		var start := rng.randi_range(0, kinds.size() - 1) if kinds.size() > 1 else 0
 		var resampled := false
-		for i in bonus:
+		for i in count:
 			var at := next_site()
 			if not at.is_finite() and not resampled:
 				# Small cave chambers can use up the first stratified sample;
@@ -147,7 +156,7 @@ class Survey:
 				at = next_site()
 			if not at.is_finite():
 				break
-			add(KINDS[(start + i) % KINDS.size()], at)
+			add(kinds[(start + i) % kinds.size()], at)
 		return rows
 
 	func cluster(at: Vector3, count: int, held: Array[Vector3]) -> Array[Vector3]:
@@ -284,6 +293,8 @@ class Survey:
 				if d < WALK_GAP * WALK_GAP:
 					continue
 				var rank := -p.distance_squared_to(approach) if occupied.is_empty() else d
+				# Keep the fountains near the stalls, outside the reserved reward ring.
+				if market: rank = -p.distance_squared_to(hub)
 				if rank > score:
 					score = rank
 					best = i

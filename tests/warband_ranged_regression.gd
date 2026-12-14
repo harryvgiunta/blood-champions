@@ -16,7 +16,7 @@ extends SceneTree
 ##   4. **The shoulder.** `X` crosses the eye to the other side of the body (the
 ##      frontier's 0.70 m, eased), and the reticle ray still resolves its own aim
 ##      point afterwards.
-##   5. **Thrown steel.** T held and released spawns a real thrown blade.
+##   5. **Thrown steel.** T pressed spawns a real thrown blade.
 ##   6. **The endless quiver.** Arrows are unlimited: a shot spends no shaft, an
 ##      empty quiver does not keep the string down, and the HUD carries no count.
 ##   7. **Archers carry arrows.** A trail archer's corpse is a resupply: the bow
@@ -287,6 +287,7 @@ func check_throw() -> void:
 	keys.keycode = KEY_T
 	keys.pressed = true
 	controller._command(keys)
+	check(not game.projectiles.is_empty() and not before.has(game.projectiles.back()), "town throw launches before key-up")
 	var release := InputEventKey.new()
 	release.keycode = KEY_T
 	release.pressed = false
@@ -299,15 +300,20 @@ func check_throw() -> void:
 		var thrown = launched[0]
 		check(str(thrown.get("weapon")) == "dagger",
 			"and it is the dagger that left the hand (%s)" % str(thrown.get("weapon")))
-		check(is_equal_approx(thrown.damage, body.rig.melee_damage("right")),
-			"a town tap carries the full dagger hit without a wind-up")
+		check(is_equal_approx(thrown.damage, 2.0 * body.rig.melee_damage("right")),
+			"a town tap doubles the dagger hit without a wind-up")
 		var guest_id: int = warband.enlist_player("Field recipient", [player_id])
 		var recipient = game.spawn_peer(117, guest_id, body.global_position + Vector3.RIGHT)
 		check(recipient.lodge_weapon(thrown, thrown.piece_id) and warband.roster.equipped_of(player_id).main.is_empty(),
 			"lodging debits the actual worn dagger before making it recoverable")
-		check(controller.pull_lodged(recipient) and not controller.pull_lodged(recipient)
+		recipient.floor_pending = true
+		check(not controller.apply_action(guest_id, "loot_stuck") and not recipient.lodged_pieces().is_empty(),
+			"a loading player cannot collect the lodged item")
+		recipient.floor_pending = false
+		check(controller.apply_action(guest_id, "loot_stuck") and not controller.apply_action(guest_id, "loot_stuck")
 			and warband.roster.equipped_of(guest_id).main == "dagger_ironwood" and not warband.pack_of(guest_id).owns("dagger_ironwood"),
 			"the recipient equips the single recovered dagger")
+		check_field_interactions(recipient)
 		var town_post: Vector3 = game.town.global_position
 		body.teleport_to(town_post, 0)
 		game.sync_field_access(body)
@@ -319,6 +325,105 @@ func check_throw() -> void:
 			var issued = game.projectiles.back()
 			check(issued.piece_id.is_empty() and not recipient.lodge_weapon(issued, issued.piece_id),
 				"practice throws can deal damage but never mint transferable equipment")
+
+
+## The same field, with two patients and no ground drops. Exercise the host
+## resolver and the guest's HUD separately; no network clock or sleeps needed.
+func check_field_interactions(patient) -> void:
+	var other_id: int = warband.enlist_player("Other patient")
+	var other = game.spawn_peer(118, other_id, body.global_position + Vector3.LEFT * 2.0)
+	var player_id: int = controller.player_of(body)
+	patient.enter_downed()
+	other.enter_downed()
+	check(controller.act("revive", true) and game.revive.target_of(1) == patient,
+		"a legacy press still opens on the nearest teammate")
+	controller.act("revive", false)
+	var named := {"pressed":true, "id":14, "target_peer":118}
+	other.floor_pending = true
+	check(not controller.apply_action(player_id, "revive", named) and not game.revive.channeling(1),
+		"refusing the named patient never substitutes the nearer one")
+	other.floor_pending = false
+	check(controller.apply_action(player_id, "revive", named) and game.revive.target_of(1) == other,
+		"the host validates the requested patient, not its own nearest patient")
+	controller.apply_action(player_id, "revive", {"pressed":false, "id":14, "target_peer":118})
+	body.floor_pending = true
+	check(not controller.apply_action(player_id, "revive", named)
+		and game.nearest_standing_body(body.global_position) == null,
+		"a loading helper cannot channel or be targeted")
+	body.floor_pending = false
+
+	var old_view: int = body.view_tick
+	game._client = true
+	body.authoritative = false
+	game.hud.set_status("")
+	game._try_loot()
+	check(game.hud.status_line().is_empty(), "K with no replica copy predicts neither failure nor recovery")
+	game.interaction_reply({"kind":"loot_stuck", "ok":false})
+	check(game.hud.status_line().contains("Nothing"), "the host can refuse the guest's recovery")
+	game.interaction_reply({"kind":"loot_stuck", "ok":true})
+	check(game.hud.status_line().contains("Pulled"), "the host can confirm recovery without a replica copy")
+
+	var key := InputEventKey.new()
+	key.keycode = KEY_G
+	key.pressed = true
+	game._input(key)
+	var first: int = game._revive_hold.get("id", 0)
+	game._tick_revive(2.0)
+	check(first > 0 and not game.prompt_text().contains("%"), "a pending press has no speculative progress")
+	key.pressed = false
+	game._input(key)
+	var start := {"kind":"revive", "id":first, "target_peer":117, "state":"started", "tick":100}
+	game.interaction_reply(start)
+	check(not game._reviving, "a late acceptance cannot reopen a released press")
+	key.pressed = true
+	game._input(key)
+	var second: int = game._revive_hold.get("id", 0)
+	game.interaction_reply({"kind":"revive", "id":second, "target_peer":117, "state":"refused"})
+	check(second > first and not game._reviving and game.prompt_text().is_empty(),
+		"a refusal clears the new press even with two nearby patients")
+	game._input(key)
+	start.id = game._revive_hold.get("id", 0)
+	game.interaction_reply(start)
+	game.interaction_reply({"kind":"revive", "id":first, "target_peer":117, "state":"cancelled"})
+	game.interaction_reply({"kind":"revive", "id":start.id, "target_peer":118, "state":"complete"})
+	body.view_tick = 250
+	game._tick_revive(0.01)
+	check(game.prompt_text().contains(patient.display_name) and game.prompt_text().contains("50%"),
+		"the host start tick counts late time and only the matching hold can stop progress")
+	body.view_tick = 440
+	game._tick_revive(6.0)
+	check(game._reviving and game.prompt_text().contains("99%") and patient.downed,
+		"even past five seconds the guest awaits a host outcome and G release still works")
+	game.interaction_reply({"kind":"revive", "id":start.id, "target_peer":117,
+		"state":"cancelled", "reason":"hurt"})
+	check(not game._reviving and game.prompt_text().is_empty() and game.hud.status_line().contains("interrupted"),
+		"a host-side hit stops the guest HUD without a local damage prediction")
+	game._input(key)
+	start.id = game._revive_hold.get("id", 0)
+	game.interaction_reply(start)
+	game._tick_revive(0.1)
+	key.pressed = false
+	game._input(key)
+	game.interaction_reply({"kind":"revive", "id":start.id, "target_peer":117, "state":"complete"})
+	check(not game._reviving and not game.hud.status_line().contains("revived"),
+		"releasing at 99% retires the hold before a late result arrives")
+	key.pressed = true
+	game._input(key)
+	start.id = game._revive_hold.get("id", 0)
+	game.interaction_reply(start)
+	game.interaction_reply({"kind":"revive", "id":start.id, "target_peer":117, "state":"complete"})
+	check(not game._reviving and game.hud.status_line().contains("revived") and patient.downed,
+		"a matching completion confirms success without standing up a replica ahead of its snapshot")
+	game._input(key)
+	controller.active_actor = null
+	game._tick_revive(0.01)
+	check(not game._reviving and game.prompt_text().is_empty(), "losing the local hero drops a pending hold")
+	controller.active_actor = body
+	body.view_tick = old_view
+	body.authoritative = true
+	game._client = false
+	patient.revive_from_downed()
+	game.remove_peer(118)
 
 
 # --- 6. the endless quiver --------------------------------------------------

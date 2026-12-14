@@ -4,6 +4,7 @@ const World = preload("res://scenes/warband_world.tscn")
 const Director = preload("res://scripts/roguelite/run_director.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const Rules = preload("res://scripts/ability_rules.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const State = preload("res://scripts/player_state.gd")
 const GUEST := 2097
@@ -65,6 +66,7 @@ func execute() -> void:
 		host.admin_kill_all()
 		host.tick(0.2)
 		_make_replica(player_id)
+		_check_warning_clock()
 		_check_skill_chests()
 		_check_typed_cards()
 		_check_sparse_shelf()
@@ -105,6 +107,22 @@ func _make_replica(player_id: int) -> void:
 	mirror.add_child(guest.stage)
 	guest._add_runner(GUEST)
 	guest.apply_event(host._inventory_event(host.players[GUEST]))
+
+func _check_warning_clock() -> void:
+	var actor: WarbandBody = guest.players[GUEST].body
+	actor.update_input(Vector2.ZERO, false)
+	var ack := actor.latest_prediction_seq()
+	for i in 12:
+		actor.update_input(Vector2.ZERO, false)
+	actor.reconcile({"ack":[ack, actor.position, Vector3.ZERO]}, [actor])
+	guest.wave_active = true
+	guest.apply_event({"t":"trial_blast", "field":guest.pose_field(), "seed":guest.run_seed, "rain":true,
+		"at":Vector3.ZERO, "normal":Vector3.UP, "left":1.6, "radius":2.8})
+	var pending := guest._blasts.pending()
+	check(pending.size() == 1 and is_equal_approx(pending[0].left, 1.5),
+		"A 12-frame round trip removes 100ms from the guest's remaining blast warning")
+	guest._blasts.clear()
+	guest.wave_active = false
 
 func _mirror_prop(prop: Node3D) -> Node3D:
 	var serial := int(prop.get_meta("serial"))
@@ -391,7 +409,9 @@ func _check_trading() -> void:
 	var rank := 1
 	for stop in [6, 9, 16, 19]:
 		host.admin_goto_level(stop)
-		if not check(host.shop_wares.size() == 1, "one stall at stop %d" % stop): return
+		if not check(host.shop_wares.size() == 1, "one personal stock per stop %d" % stop): return
+		var counters := host._props.filter(func(prop): return Props.prop_kind(prop) == Props.GEAR_STALL)
+		if not check(counters.size() == int(stop in [6, 16]), "a separate gear stall only at markets: %d" % stop): return
 		var serial: int = host.shop_wares.keys()[0]
 		var stall := host.prop_for_serial(serial)
 		await physics_frame
@@ -421,6 +441,8 @@ func _check_trading() -> void:
 			guest.apply_event(host._inventory_event(other))
 			check(guest.training_wares_for(GUEST) == host.training_wares_for(GUEST), "guest sees the same lessons as the host")
 			await _check_rerolls(stall, serial, buyer, hud)
+		if not counters.is_empty():
+			await _check_gear_stall(counters[0], serial, buyer, hud)
 		for lesson in capacity:
 			var quote := _lesson(GUEST, starter)
 			if rank == Rules.MAX_PROC_LEVEL:
@@ -454,9 +476,47 @@ func _check_trading() -> void:
 	check(rank == 10 and other.ability_level(starter) == 10, "four regular stops can master a starter without random ranks")
 
 
+func _check_gear_stall(counter: Node3D, market: int, buyer, hud) -> void:
+	var serial := int(counter.get_meta("serial"))
+	var gear := host.gear_wares_for(market, 1)
+	var before := host.gold()
+	var quote := host.shop_quote(gear[0], 1)
+	var roll := host.reroll_quote(serial, 1, true)
+	var start: Vector3 = buyer.body.global_position
+	check(host.stage.contains(counter.global_position) and host._brood.sheltered(counter.global_position, -Director.INTERACT_REACH),
+		"the entire gear counter approach is on protected market ground")
+	check(not host.buy(serial, 0, 1, quote).ok and not host.reroll(serial, 1, roll).ok,
+		"the main counter is not in reach of the gear stall")
+	buyer.body.global_position = counter.global_position + Vector3.BACK
+	game._try_interact()
+	if not check(hud._shop_open and hud._shop_buttons.size() == gear.size() and host.gold() == before,
+		"interacting opens just the gear shelf without charging"): return
+	check(host.reroll_quote(serial, 1, false).is_empty() and not hud._training_button.visible
+		and not host.buy(serial, 0, 1, host.shop_quote(host.shop_wares_for(market, 1)[0], 1)).ok,
+		"the gear counter cannot sell or reroll general wares")
+	if host.level == 6:
+		_mirror_prop(counter)
+		check(guest.shop_wares_for(serial, GUEST) == host.gear_wares_for(market, GUEST),
+			"joining guests see their own already-rerolled shelf at the gear stall")
+		await _shop_picture("gear_stall")
+	var sample := counter.get_node("Samples").get_child(0) as Node3D
+	hud._shop_buttons[0].pressed.emit()
+	check(host.gold() == before - quote.price and buyer.armor_piece(gear[0].piece.slot) == gear[0].piece
+		and not sample.visible and gear[0].get("sold", false), "a stall purchase equips the advertised piece and retires its sample")
+	hud._reroll_button.pressed.emit()
+	var fresh := host.gear_wares_for(market, 1)
+	_check_armor_stock(fresh)
+	check(host.gold() == before - quote.price - roll.price and fresh[0].id != quote.id
+		and host.reroll_quote(market, 1, true).price == 2 * roll.price and not host.buy(serial, 0, 1, quote).ok,
+		"both counters see the same new stock and reroll fee; stale quotes cannot spend")
+	buyer.body.global_position = start
+	hud._refresh()
+	check(not hud._shop_open, "walking back to the main stall closes the gear stall")
+
+
 func _check_armor_stock(gear: Array) -> void:
 	var slots := {}
-	var magic := 0
+	var premium := 0
 	for ware: Dictionary in gear:
 		var piece: Dictionary = ware.piece
 		var item: Dictionary = State.ITEMS[piece.item_id]
@@ -464,10 +524,11 @@ func _check_armor_stock(gear: Array) -> void:
 			and (piece.item_id.begins_with("armor_leather_") or piece.item_id.begins_with("armor_makeshift_")),
 			"the gear shop sells basic armor for real gold")
 		slots[piece.slot] = true
-		if not piece.mods.is_empty():
-			magic += 1
-			check(piece.mods.size() == 1 and Mods.ready_of(piece.mods[0]), "magic stock carries a real effect")
-	check(slots.size() == 5 and magic in [1, 2], "one offer per armor slot with one or two magic pieces")
+		check(piece.stats.size() in [2, 3] and not piece.has("mods"), "even basic shop armor has stats, not ranks")
+		check(ware.rarity == (Mods.RARITY_UNCOMMON if piece.stats.size() == 3 else Mods.RARITY_COMMON),
+			"each gear roll offers only common two-stat and uncommon three-stat pieces")
+		if piece.stats.size() == 3: premium += 1
+	check(slots.size() == 5 and premium in [1, 2], "one offer per armor slot with one or two premium pieces")
 
 
 func _check_rerolls(stall: Node3D, serial: int, buyer, hud) -> void:
@@ -484,15 +545,15 @@ func _check_rerolls(stall: Node3D, serial: int, buyer, hud) -> void:
 	var grid: GridContainer = hud._overlay_body.get_node("Cards")
 	check(grid.get_child_count() == gear.size() and hud._reroll_button.is_visible_in_tree()
 		and hud._reroll_button.text.contains(str(price)), "the gear shelf displays a priced reroll")
-	var idx := gear.find_custom(func(row): return not row.piece.mods.is_empty())
-	if not check(idx >= 0, "a magic item is available to buy"): return
+	var idx := gear.find_custom(func(row): return row.piece.stats.size() == 3)
+	if not check(idx >= 0, "a three-stat item is available to buy"): return
 	var item: Dictionary = gear[idx]
 	var quote := host.shop_quote(item, 1)
 	var card = grid.get_child(idx)
-	var effect := str(item.piece.mods[0])
-	var before := int(buyer.engine.stacks_of(effect))
-	check(card._body.text.contains(Mods.name_of(effect)) and card._value.text.contains(str(item.price))
-		and card._sigil.texture != null, "the magic item's effect, price and icon are visible before purchase")
+	var before: Dictionary = buyer.engine.stacks.duplicate()
+	for line in GearStats.lines(item.piece.stats):
+		check(card._body.text.contains(line) and card._value.text.contains(str(item.price)) and card._sigil.texture != null,
+			"all rolled stats, price and icon are visible before purchase")
 	game.warband.spend_gold(cash)
 	hud._refresh()
 	check(hud._reroll_button.disabled and card.disabled and not host.reroll(serial, 1, initial).ok
@@ -503,9 +564,9 @@ func _check_rerolls(stall: Node3D, serial: int, buyer, hud) -> void:
 	card.pressed.emit()
 	cash -= int(item.price)
 	check(host.gold() == cash and buyer.armor_piece(item.piece.slot) == item.piece
-		and buyer.engine.stacks_of(effect) == before + 1 and not host.buy(serial, idx, 1, quote).ok,
-		"the magic purchase equips and charges exactly once")
-	var ordinary := gear.find_custom(func(row): return row.piece.mods.is_empty())
+		and buyer.engine.stacks == before and buyer.engine.gear_stats == GearStats.total(buyer.armor)
+		and not host.buy(serial, idx, 1, quote).ok, "a purchase equips and charges once without granting any ranks")
+	var ordinary := gear.find_custom(func(row): return row.piece.stats.size() == 2)
 	var plain: Dictionary = gear[ordinary]
 	check(host.buy(serial, ordinary, 1, host.shop_quote(plain, 1)).ok and buyer.armor_piece(plain.piece.slot) == plain.piece
 		and host.gold() == cash - int(plain.price), "a plain piece also equips for the quoted gold")

@@ -17,7 +17,7 @@ const Ability = preload("res://scripts/ability_rules.gd")
 const Elements = preload("res://scripts/elements.gd")
 const ItemCard = preload("res://scripts/warband/item_card.gd")
 const Passive = preload("res://scripts/warband/skill_card.gd")
-const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const VERBS := {"equip":"Equip", "equip_off":"Off Hand", "unequip":"Unequip", "drop":"Drop", "take":"Take", "take_all":"Take all"}
 
 var selected_player := -1
@@ -126,7 +126,6 @@ func refresh() -> void:
 	if is_instance_valid(run):
 		key.append(run.ability_levels)
 		key.append(run.engine.stacks)
-		key.append(run.engine.acquired)
 	if key == _snapshot: return
 	_snapshot = key.duplicate(true)
 	title_label.text = "Inventory"
@@ -140,10 +139,11 @@ func refresh() -> void:
 		if not data.can_drop and str(data.get("restriction", "")).is_empty():
 			if data.rarity == "greed": data.restriction = "Bound for this run."
 			elif source == "ability": data.restriction = "Granted by equipped gear."
-			else: data.restriction = "Attached to equipped gear."
 		groups[data.group].append(data)
-	for code in Contracts.SLOT_ORDER:
-		var slot := Contracts.slot_id(code)
+	var slots: Array[String] = []
+	for code in Contracts.SLOT_ORDER: slots.append(Contracts.slot_id(code))
+	if is_instance_valid(run): slots.append_array(GearStats.JEWELRY.keys())
+	for slot in slots:
 		var item_id := str(gear.get(slot, ""))
 		var piece: Dictionary = armor.get(slot, {})
 		var source := "worn" if piece.is_empty() else "run_worn"
@@ -190,7 +190,10 @@ func _offer_equip(data: Dictionary, gear: Dictionary, armor: Dictionary) -> void
 	if worn.is_empty() or Rules.bare_garment(worn): return
 	data.replace = true
 	var label := "Main Hand replaces: " if data.has("expected_off") else "Replaces: "
-	data.stats = _line(data.stats, label + _item_name(worn))
+	var current: Dictionary = armor.get(slot, {})
+	data.stats = _line(data.stats, label + str(current.get("name", _item_name(worn))))
+	if not current.is_empty():
+		data.stats = _line(data.stats, "  ·  ".join(GearStats.lines(current.stats)))
 
 func _gear_entry(id: String, piece: Dictionary, source: String, key: String, count: int = 1) -> Dictionary:
 	var slot := key if source in ["worn", "run_worn"] else ""
@@ -198,7 +201,7 @@ func _gear_entry(id: String, piece: Dictionary, source: String, key: String, cou
 		return {"id":"", "source":source, "key":key, "token":source + ":" + key, "name":Rules.slot_label(slot),
 			"kind":"Equipment slot", "detail":"Nothing equipped.", "rarity":"gear", "slot":slot}
 	var item: Dictionary = State.ITEMS[id]
-	if slot.is_empty(): slot = Rules.auto_slot(item, {})
+	if slot.is_empty(): slot = str(piece.slot) if not piece.is_empty() else Rules.auto_slot(item, {})
 	var words := str(item.get("summary", ""))
 	var extra := str(item.get("detail", ""))
 	if not extra.is_empty() and extra != words: words = _line(words, extra)
@@ -206,7 +209,6 @@ func _gear_entry(id: String, piece: Dictionary, source: String, key: String, cou
 		words = _line(words, Elements.summary(Elements.PHYSICAL) + " Skills use their own element.")
 	var facts := PackedStringArray()
 	for fact: Dictionary in ItemCard.detail_rows(id, item): facts.append("%s: %s" % [str(fact.label).capitalize(), fact.value])
-	for mod_id: String in piece.get("mods", []): facts.append("%s: %s" % [Mods.name_of(mod_id), Mods.description_of(mod_id)])
 	if int(item.get("price", 0)) > 0: facts.append("Value: %d gold" % int(item.price))
 	if count > 1: facts.append("Quantity: %d" % count)
 	var name_of_piece := str(piece.get("name", _item_name(id)))
@@ -214,7 +216,10 @@ func _gear_entry(id: String, piece: Dictionary, source: String, key: String, cou
 		"icon":Art.item_icon(id), "kind":ItemCard.type_line(id, item).capitalize(), "rarity":"gear", "count":count,
 		"level":int(piece.get("level", 0)), "slot_caption":true, "piece":piece, "detail":words, "stats":"\n".join(facts),
 		"badge":str(count) if count > 1 else str(piece.get("level", ""))}
-	if not piece.is_empty(): data.restriction = "Run gear. Lasts until this expedition ends."
+	if not piece.is_empty():
+		data.status = "\n".join(GearStats.lines(piece.stats))
+		data.tint = Ink.accent("uncommon")
+		data.restriction = "Run gear. Lasts until this expedition ends."
 	elif source in ["worn", "pack"] and not Rules.bare_garment(id): data.restriction = "Field gear. Not kept in town."
 	return data
 

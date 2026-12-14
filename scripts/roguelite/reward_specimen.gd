@@ -12,22 +12,17 @@ const Catalog = preload("res://scripts/player_state.gd")
 # Resources only: never hold a node from an island. Identical drops, including
 # any number of sealed fortunes, instance the same meshes and lit materials.
 static var _patterns: Dictionary[String, PackedScene] = {}
-static var _badges: Dictionary[String, Mesh] = {}
 static var _tints: Dictionary[String, Color] = {}
 
 
 ## A rack changes its subject in place. A chest, counter or dropped item takes
 ## an independent instance of the same die, not the whole gallery or a sprite.
 static func mount_badge(part: MeshInstance3D, id: String) -> void:
-	if _badges.is_empty():
-		var gallery := (load("res://assets/props/gates/reward_badges.glb") as PackedScene).instantiate()
+	if _tints.is_empty():
 		var report: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/props/gates/reward_badges.json"))
-		for item: MeshInstance3D in gallery.get_children():
-			var key := String(item.name).trim_prefix("Badge_")
-			_badges[key] = item.mesh
+		for key: String in report.badges:
 			_tints[key] = Color(report.badges[key].tint)
-		gallery.free()
-	part.mesh = _badges[id]
+	part.mesh = Exhibits.Goods.badge_mesh(id)
 	part.material_override = Metal.finish(part.mesh, _tints[id])
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 

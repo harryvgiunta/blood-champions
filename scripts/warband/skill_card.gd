@@ -6,6 +6,7 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const Combat = preload("res://scripts/combat.gd")
 const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
 const GROUP_LABEL := {Mods.INVENTORY_DAMAGE: "damage mod", Mods.INVENTORY_ABILITY: "ability mod",
 	Mods.INVENTORY_UPGRADE: "upgrade"}
@@ -47,7 +48,8 @@ const PERCENT_LABEL := {
 	"double_chance": "Chance of a bonus attack",
 	"wave_chance": "Chance to empower swings on melee hit",
 	"throw_damage_mult": "Throw damage bonus",
-	"throw_speed_mult": "Throw speed bonus",
+	"double_throw_chance": "Chance of a double throw",
+	"melee_throw_chance": "Throw chance on melee hit",
 	"guard_cost_mult": "Guard stamina cost change",
 	"attack_stamina_reduction": "Attack stamina cost reduction",
 	"ability_stamina_reduction": "Ability stamina cost reduction",
@@ -139,6 +141,9 @@ const QUANTITY_FORMAT := {
 	"melee_delay": "Wound duration: %s s",
 	"roll_charges": "Extra roll charges: %s",
 	"roll_regen": "Roll recharge: %s s",
+	"throw_cold": "Cold stacks per throw hit: %s",
+	"throw_fire": "Burn stacks per throw hit: %s",
+	"throw_nature": "Poison stacks per throw hit: %s",
 	"throw_delay": "Throw delay: %s s",
 	"blast_radius": "Extra blast radius: %s m",
 	"throw_stagger": "Stagger duration: %s s",
@@ -256,6 +261,7 @@ static func _stat_line(engine, family: String, key: String, tagged: bool) -> Str
 	var value: float = engine.stat_for(family, key) if tagged else engine.stat(key)
 	# The wave scales a fixed base, not the swing that released it.
 	if key == "wave_damage": return "Base damage per crescent: %s" % String.num(value * 60.0, 2)
+	if key == "throw_cooldown_reduction": return "Throw cooldown: %s s" % String.num(Combat.throw_interval(value), 2)
 	if PERCENT_LABEL.has(key):
 		return "%s: %s%%" % [PERCENT_LABEL[key], String.num(value * 100.0, 2)]
 	if key == "crit_mult_flat": value = engine.crit_multiplier()
@@ -284,10 +290,7 @@ static func carried(body) -> Array[Dictionary]:
 			entries.append(entry)
 	var family := AbilityRules.primary_family(rig)
 	for row in run.engine.mod_list():
-		var entry := mod_entry(row.id, row.stacks, run.engine, family)
-		if not run.can_drop_upgrade("mod", row.id) and entry.rarity != Mods.RARITY_GREED:
-			entry.detail += " Supplied by worn gear; drop the gear to transfer this bonus."
-		entries.append(entry)
+		entries.append(mod_entry(row.id, row.stacks, run.engine, family))
 	return entries
 
 static func tip(entry: Dictionary) -> String:

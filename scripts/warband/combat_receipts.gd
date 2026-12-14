@@ -50,10 +50,19 @@ static var client_receipt_driven := false
 ## Local HUD hitmarker callback: `func(attacker_slot: int, headshot: bool, crit: bool, kill: bool)`.
 static var local_hit_listener: Callable = Callable()
 
+const Elements = preload("res://scripts/elements.gd")
+
 ## Compact wire records queued on the host for the current physics tick.
 static var _pending: Array = []
-## Victim instance_id -> {"tick": int, "index": int} for same-tick crit/contact enrichment.
+## Victim instance_id -> Array of same-tick receipt metadata dictionaries so
+## multi-hit volleys, two players hitting the same foe, or synchronous on_hit
+## procs never overwrite each other's crit/contact enrichments.
 static var _by_victim: Dictionary = {}
+static var _by_victim_tick := -1
+## Pending host/solo local hitmarker pulses flushed once at end-of-tick so
+## `mark_critical()` folds into the single pulse (works in solo too, no double pulse).
+static var _local_hits: Array = []
+static var _local_flush_queued := false
 ## Counter for diagnostics/tests on guests.
 static var received_hits := 0
 static var received_defenses := 0
@@ -63,9 +72,34 @@ static var received_fx := 0
 static func reset() -> void:
 	_pending.clear()
 	_by_victim.clear()
+	_by_victim_tick = -1
+	_local_hits.clear()
+	_local_flush_queued = false
 	received_hits = 0
 	received_defenses = 0
 	received_fx = 0
+
+
+static func _ensure_tick(frame: int) -> void:
+	if _by_victim_tick != frame:
+		_by_victim.clear()
+		_by_victim_tick = frame
+
+
+static func _queue_local_flush() -> void:
+	if not _local_flush_queued:
+		_local_flush_queued = true
+		Callable(CombatReceipts, "flush_local_hits").call_deferred()
+
+
+static func flush_local_hits() -> void:
+	_local_flush_queued = false
+	if _local_hits.is_empty():
+		return
+	var queued := _local_hits
+	_local_hits = []
+	for hit in queued:
+		notify_local_hit(int(hit.source), bool(hit.headshot), bool(hit.crit), bool(hit.lethal))
 
 
 ## Called by authoritative `take_damage` / `pay_cost` on every damageable entity
@@ -75,6 +109,9 @@ static func record_damage(victim: Node3D, at: Vector3, amount: float, source_id:
 		after_hp: float = -1.0, no_wound: bool = false) -> void:
 	if not is_instance_valid(victim) or amount <= 0.0:
 		return
+	var want_local := local_hit_listener.is_valid()
+	if not recording and not want_local:
+		return
 	var is_body := victim.has_meta("ironwood_player")
 	var victim_slot := int(victim.get("slot")) if is_body else -999
 	var elem_color := Color.TRANSPARENT
@@ -82,96 +119,171 @@ static func record_damage(victim: Node3D, at: Vector3, amount: float, source_id:
 	if not lethal and victim.has_meta(&"element_tick"):
 		is_elem_tick = true
 		elem_color = victim.get_meta(&"element_tick")
-	# Notify host-local hitmarker immediately for non-self hits (and skip passive DoT
-	# ticks? No — subtle confirmation on active attacks; skip self-damage/world cost).
-	if source_id >= 0 and source_id != victim_slot and not is_elem_tick:
-		notify_local_hit(source_id, headshot, false, lethal)
-	if not recording:
-		return
-	var flags := 0
-	if headshot:
-		flags |= FLAG_HEADSHOT
-	if lethal:
-		flags |= FLAG_LETHAL
-	if downed_only:
-		flags |= FLAG_DOWNED_ONLY
-	if is_elem_tick:
-		flags |= FLAG_ELEMENT_TICK
-	if no_wound:
-		flags |= FLAG_NO_WOUND
-	var target_kind := TargetKind.BODY if is_body else TargetKind.MOB
-	var target_key: Variant = victim_slot if is_body else str(victim.name)
-	# Compact positional array:
-	# [Kind.HIT, target_kind, target_key, at, amount, flags, source_id, after_hp,
-	#  extra_dict_or_null]
-	var extra: Variant = null
-	if is_elem_tick:
-		extra = {"ec": elem_color}
-	var entry := [Kind.HIT, target_kind, target_key, at, amount, flags, source_id, after_hp, extra]
-	var index := _pending.size()
-	_pending.append(entry)
-	_by_victim[victim.get_instance_id()] = {
-		"tick": Engine.get_physics_frames(),
-		"index": index,
+	var frame := Engine.get_physics_frames()
+	_ensure_tick(frame)
+	var vid := victim.get_instance_id()
+	var local_idx := -1
+	if want_local and source_id >= 0 and source_id != victim_slot and not is_elem_tick:
+		local_idx = _local_hits.size()
+		_local_hits.append({
+			"source": source_id,
+			"headshot": headshot,
+			"crit": false,
+			"lethal": lethal,
+		})
+		_queue_local_flush()
+	var wire_idx := -1
+	if recording:
+		# Coalesce simultaneous elemental DoT ticks of the same color on the same victim.
+		if is_elem_tick and _by_victim.has(vid):
+			var prior_list: Array = _by_victim[vid]
+			for i in range(prior_list.size() - 1, -1, -1):
+				var pmeta: Dictionary = prior_list[i]
+				var pidx := int(pmeta.index)
+				if pidx >= 0 and pidx < _pending.size():
+					var pentry: Array = _pending[pidx]
+					if (int(pentry[5]) & FLAG_ELEMENT_TICK) != 0 and pentry[8] is Dictionary \
+							and pentry[8].get("ec") == elem_color:
+						pentry[4] = float(pentry[4]) + amount
+						if after_hp >= 0.0:
+							pentry[7] = after_hp
+						var hser: Variant = victim.get("_hit_serial")
+						if hser != null:
+							pentry[8]["hs"] = int(hser)
+						return
+		var flags := 0
+		if headshot:
+			flags |= FLAG_HEADSHOT
+		if lethal:
+			flags |= FLAG_LETHAL
+		if downed_only:
+			flags |= FLAG_DOWNED_ONLY
+		if is_elem_tick:
+			flags |= FLAG_ELEMENT_TICK
+		if no_wound:
+			flags |= FLAG_NO_WOUND
+		var target_kind := TargetKind.BODY if is_body else TargetKind.MOB
+		var target_key: Variant = victim_slot if is_body else str(victim.name)
+		var extra: Dictionary = {}
+		if is_elem_tick:
+			extra["ec"] = elem_color
+		var hit_serial: Variant = victim.get("_hit_serial")
+		if hit_serial != null and int(hit_serial) > 0:
+			extra["hs"] = int(hit_serial)
+		if victim.has_meta(Elements.MARKS):
+			extra["elm"] = int(victim.get_meta(Elements.MARKS))
+		var entry := [Kind.HIT, target_kind, target_key, at, amount, flags, source_id, after_hp,
+			extra if not extra.is_empty() else null]
+		wire_idx = _pending.size()
+		_pending.append(entry)
+	var list: Array = _by_victim.get(vid, [])
+	list.append({
+		"tick": frame,
+		"index": wire_idx,
+		"local_index": local_idx,
 		"source": source_id,
 		"headshot": headshot,
 		"lethal": lethal,
+		"crit": false,
+		"enriched": false,
 		"is_body": is_body,
 		"victim_slot": victim_slot,
-	}
+	})
+	_by_victim[vid] = list
 
 
 ## Called by `DamageNumbers.critical(victim)` on the same physics tick as `take_damage`.
+## Works identically in solo and co-op without double-pulsing the host hitmarker.
 static func mark_critical(victim) -> void:
 	if not is_instance_valid(victim) or not victim is Node:
 		return
+	var frame := Engine.get_physics_frames()
+	if _by_victim_tick != frame:
+		return
 	var id := (victim as Node).get_instance_id()
-	var meta: Variant = _by_victim.get(id)
-	if meta is Dictionary and int(meta.tick) == Engine.get_physics_frames():
+	var list: Variant = _by_victim.get(id)
+	if not list is Array or (list as Array).is_empty():
+		return
+	var arr: Array = list
+	for i in range(arr.size() - 1, -1, -1):
+		var meta: Dictionary = arr[i]
+		if bool(meta.crit):
+			continue
+		meta.crit = true
 		var idx := int(meta.index)
 		if idx >= 0 and idx < _pending.size():
 			var entry: Array = _pending[idx]
 			entry[5] = int(entry[5]) | FLAG_CRIT
-		var source_id := int(meta.source)
-		if source_id >= 0 and source_id != int(meta.victim_slot):
-			notify_local_hit(source_id, bool(meta.headshot), true, bool(meta.lethal))
+		var lidx := int(meta.local_index)
+		if lidx >= 0 and lidx < _local_hits.size():
+			_local_hits[lidx]["crit"] = true
+		return
 
 
 ## Fold directional blood spray, melee foley, blade trail accent, and kill spatter
 ## into the matching same-tick damage receipt so guests get 1:1 visual & audio impact.
+## Matches by `(victim, attacker_slot)` backwards so synchronous procs or volleys
+## cannot clobber each other's receipts.
 static func enrich_contact(victim, at: Vector3, direction: Vector3, foley_event: String = "",
 		hand: String = "right", blade_landed: bool = false, kill_spatter: bool = false,
 		impact_blood: bool = true, attacker_slot: int = -1) -> void:
 	if not recording or not is_instance_valid(victim) or not victim is Node:
 		return
+	var frame := Engine.get_physics_frames()
 	var id := (victim as Node).get_instance_id()
-	var meta: Variant = _by_victim.get(id)
-	if meta is Dictionary and int(meta.tick) == Engine.get_physics_frames():
-		var idx := int(meta.index)
-		if idx >= 0 and idx < _pending.size():
-			var entry: Array = _pending[idx]
-			var flags := int(entry[5])
-			if impact_blood:
-				flags |= FLAG_IMPACT_BLOOD
-			if blade_landed:
-				flags |= FLAG_BLADE_LANDED
-			if kill_spatter:
-				flags |= FLAG_KILL_SPATTER
-			if hand == "left":
-				flags |= FLAG_LEFT_HAND
-			entry[5] = flags
-			if at.is_finite():
-				entry[3] = at
-			var extra: Dictionary = entry[8] if entry[8] is Dictionary else {}
-			if direction.is_finite() and direction.length_squared() > 0.0001:
-				extra["d"] = direction.normalized()
-			if not foley_event.is_empty():
-				extra["s"] = foley_event
-			if attacker_slot >= 0:
-				entry[6] = attacker_slot
-			if not extra.is_empty():
-				entry[8] = extra
-			return
+	var list: Variant = _by_victim.get(id) if _by_victim_tick == frame else null
+	if list is Array and not (list as Array).is_empty():
+		var arr: Array = list
+		var chosen: Dictionary = {}
+		# Prefer exact attacker_slot match that has not been enriched yet.
+		for i in range(arr.size() - 1, -1, -1):
+			var m: Dictionary = arr[i]
+			if int(m.index) < 0 or bool(m.enriched):
+				continue
+			if attacker_slot < 0 or int(m.source) == attacker_slot:
+				chosen = m
+				break
+		if chosen.is_empty():
+			for i in range(arr.size() - 1, -1, -1):
+				var m: Dictionary = arr[i]
+				if int(m.index) >= 0 and (attacker_slot < 0 or int(m.source) == attacker_slot):
+					chosen = m
+					break
+		if chosen.is_empty():
+			for i in range(arr.size() - 1, -1, -1):
+				var m: Dictionary = arr[i]
+				if int(m.index) >= 0:
+					chosen = m
+					break
+		if not chosen.is_empty():
+			var idx := int(chosen.index)
+			if idx >= 0 and idx < _pending.size():
+				chosen.enriched = true
+				var entry: Array = _pending[idx]
+				var flags := int(entry[5])
+				if impact_blood:
+					flags |= FLAG_IMPACT_BLOOD
+				if blade_landed:
+					flags |= FLAG_BLADE_LANDED
+				if kill_spatter:
+					flags |= FLAG_KILL_SPATTER
+				if hand == "left":
+					flags |= FLAG_LEFT_HAND
+				entry[5] = flags
+				if at.is_finite():
+					entry[3] = at
+				var extra: Dictionary = entry[8] if entry[8] is Dictionary else {}
+				if direction.is_finite() and direction.length_squared() > 0.0001:
+					extra["d"] = direction.normalized()
+				if not foley_event.is_empty():
+					extra["s"] = foley_event
+				if victim.has_meta(Elements.MARKS):
+					extra["elm"] = int(victim.get_meta(Elements.MARKS))
+				if attacker_slot >= 0 and int(entry[6]) < 0:
+					entry[6] = attacker_slot
+				if not extra.is_empty():
+					entry[8] = extra
+				return
 	# Fallback if a contact occurred without a prior `record_damage` (e.g. non-standard victim).
 	if impact_blood or not foley_event.is_empty():
 		record_fx("contact", at, {
@@ -213,10 +325,13 @@ static func notify_local_hit(attacker_slot: int, headshot: bool, crit: bool, kil
 
 ## Returns and clears the current physics tick's queued receipts.
 static func drain() -> Array:
+	flush_local_hits()
 	if _pending.is_empty():
 		_by_victim.clear()
+		_by_victim_tick = -1
 		return []
 	var out := _pending
 	_pending = []
 	_by_victim.clear()
+	_by_victim_tick = -1
 	return out

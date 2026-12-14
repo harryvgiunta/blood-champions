@@ -72,7 +72,8 @@ func _flush_owned_purse() -> bool:
 func lend(data: Dictionary, gold_amount: int) -> void:
 	if not lent:
 		_flush_owned_purse()
-		_local_books = to_dict()
+		# Preserve live gear AND our host-only bindings while borrowing a campaign.
+		_local_books = _snapshot(false, true)
 	lent = true
 	_lent_gold = maxi(0, gold_amount)
 	from_dict(data, true)
@@ -106,21 +107,19 @@ func ensure_host_player() -> int:
 	_issue_starting_weapon(host_player_id)
 	return host_player_id
 
-## Guest records survive disconnects. Active peers with the same display name
-## get independent characters; a name can never resolve to the host's record.
-func enlist_player(player_name: String, excluded_ids: Array = []) -> int:
+## The host supplies a digest, never the guest's raw token. Local callers
+## without an identity can still resume an unambiguous unbound guest.
+func enlist_player(player_name: String, excluded_ids: Array = [], identity: String = "") -> int:
 	if lent:
 		return -1
 	ensure_host_player()
 	var named := player_name.strip_edges()
 	if named.is_empty():
 		named = "Guest"
-	for id in roster.ids():
-		if id != host_player_id and not excluded_ids.has(id) and roster.name_of(id).nocasecmp_to(named) == 0:
-			return id
-	var new_id := roster.create(named)
-	_issue_starting_weapon(new_id)
-	return new_id
+	var id := roster.enlist_guest(named, host_player_id, excluded_ids, identity)
+	if id > 0 and not _packs.has(id):
+		_issue_starting_weapon(id)
+	return id
 
 ## A starter is issued on character creation, never inferred from acquired gear.
 func _issue_starting_weapon(player_id: int, notify: bool = true) -> void:
@@ -403,7 +402,10 @@ func reset_state() -> void:
 ## Only trail gear can be restored at a trail checkpoint. Island gear rides
 ## live co-op snapshots, never an unrelated bookmark on disk.
 func to_dict(for_disk: bool = false) -> Dictionary:
-	var saved := roster.to_dict()
+	return _snapshot(for_disk, for_disk)
+
+func _snapshot(for_disk: bool, include_identities: bool) -> Dictionary:
+	var saved := roster.to_dict(include_identities)
 	var claims := worn_copies.duplicate(true)
 	var trail := checkpoint_area() == "trail"
 	for player in saved.players:
@@ -421,7 +423,7 @@ func from_dict(data: Dictionary, live: bool = false, force_town: bool = false) -
 	checkpoint = sanitise_checkpoint(data.get("checkpoint"))
 	var trail := not force_town and checkpoint_area() == "trail"
 	var saved: Dictionary = data.get("roster", {}) if data.get("roster") is Dictionary else {}
-	roster.from_dict(saved)
+	roster.from_dict(saved, not lent)
 	host_player_id = int(data.get("host_player_id", -1)) if saved.has("players") else -1
 	if not roster.has(host_player_id):
 		host_player_id = -1

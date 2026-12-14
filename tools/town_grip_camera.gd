@@ -160,9 +160,7 @@ func sequence(kit: Array) -> void:
 	await beat("recovery", 110)
 	if kit[0] in ["throwing_axe", "javelin_iron"]:
 		if not actor.combat.begin_throw(): push_error("refused throw: " + prefix)
-		await beat("throw_aim", 130)
-		if actor.rig.draw_amount < 0.7: push_error("Throw did not reach aim: " + prefix)
-		actor.combat.release_throw()
+		if actor.rig.phase != "T_RELEASE": push_error("Throw did not launch on press: " + prefix)
 		await beat("throw_release", 4)
 		await beat("throw_settle", 120)
 

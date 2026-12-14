@@ -347,6 +347,55 @@ def _grenadier(s):
     _place(s, 0, -11)
 
 
+def _double_throw(s):
+    for side in (-1, 1):
+        _dagger(s, side*15-7, -12, 0, side*23, 1)
+        _spark(s, side*35, -24, 0, 8, 13)
+    _arc(s, -6, 0, -7, 44, 39, 205, 340, 4, GOLD)
+
+
+def _melee_throw(s):
+    # A second blade flies out of the point where the cut lands.
+    _arc(s, -14, 4, -4, 47, 42, 90, 302, 8)
+    _dagger(s, 8, -6, 4, 39, .97)
+    _spark(s, -12, -23, 14, 20, 26)
+    _spark(s, -19, 26, 0, 6, 9, GOLD)
+
+
+def _cold_throw(s):
+    for i in range(6):
+        start = len(s.bm.verts)
+        s.cut([(-8, 24), (0, 56), (8, 24), (0, 10)], GEM, -8, -3, (0, 30, 4))
+        _chevron(s, 0, 32, -2, 180, 14, 6, SILVER)
+        _place(s, start, i*60)
+    _dagger(s, -10, -14, 9, 30, 1.17)
+
+
+def _fire_throw(s):
+    flame = [(-46, -31), (-44, 15), (-26, 0), (-34, 37), (-8, 20), (14, 55),
+             (24, 12), (46, 25), (38, -10), (9, -35), (-14, -43)]
+    s.plate(flame, GEM, -10, -3, 2, GOLD)
+    _dagger(s, -11, -9, 5, 44, 1.1)
+    _spark(s, 32, -28, 2, 9, 14)
+
+
+def _nature_throw(s):
+    for side in (-1, 1):
+        leaf = [(side*x, y) for x, y in [(0, -20), (9, 10), (49, 31), (40, -5), (24, -20)]]
+        s.cut(leaf, GEM, -9, -3, (side*23, 1, 8))
+        s.tube([(side*5, -20, 4), (side*23, 1, 8), (side*47, 29, -2)], GOLD, [3, 2, .5])
+        s.jewel(side*31, -31, 2, 7, 10, GEM, 5)
+    _dagger(s, 0, -10, 7, 0, 1.1)
+
+
+def _quick_throw(s):
+    _arc(s, 0, 0, -4, 42, 42, -84, 145, 5, GOLD, 18)
+    for i in range(3):
+        _chevron(s, 3 + i*12, -31 + i*12, 0, 45, 17, 7, GEM)
+    _dagger(s, -16, -6, 5, 45, 1.03)
+    _spark(s, -37, 17, 2, 9, 12)
+
+
 def _triple_throw(s):
     for i in (-1, 0, 1):
         start = len(s.bm.verts)
@@ -472,6 +521,8 @@ RECIPES = {
     'sticky_throw': _sticky_throw, 'wide_burst': _wide_burst, 'braced_guard': _braced_guard,
     'throw_shove': _throw_shove, 'throw_burst': _throw_burst, 'throw_ring': _throw_ring,
     'grenadier': _grenadier, 'triple_throw': _triple_throw, 'layered_throw': _layered_throw,
+    'double_throw': _double_throw, 'melee_throw': _melee_throw, 'quick_throw': _quick_throw,
+    'cold_throw': _cold_throw, 'fire_throw': _fire_throw, 'nature_throw': _nature_throw,
     'repulsion': _repulsion, 'black_hole': _black_hole, 'ability_ring': _ability_ring,
     'ammo_ring': _ammo_ring, 'dagger_dash': _dagger_dash, 'parry_master': _parry_master,
     'spinning_blade': _spinning_blade, 'homing_blades': _homing_blades,
@@ -485,6 +536,8 @@ TINTS = {
     'sticky_throw': 'ffa52f', 'wide_burst': 'ff633e', 'braced_guard': '7dea90',
     'throw_shove': '77c9ff', 'throw_burst': 'ffb331', 'throw_ring': 'f36a46',
     'grenadier': 'ff5533', 'triple_throw': '6bdcff', 'layered_throw': 'ff7342',
+    'double_throw': '61efae', 'melee_throw': 'ffae48', 'quick_throw': '52f4df',
+    'cold_throw': '72daff', 'fire_throw': 'ff5424', 'nature_throw': '85ed38',
     'repulsion': '72e3fb', 'black_hole': 'b36bff', 'ability_ring': '73edbb',
     'ammo_ring': '61d5ff', 'dagger_dash': '52f6dd', 'parry_master': 'f4aa33',
     'spinning_blade': 'fc7352', 'homing_blades': 'ef4f88',

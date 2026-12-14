@@ -391,12 +391,13 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 			var replica_delay := float(seen.get("replica_delay", -1.0))
 			var newest := int(seen.get("newest", -1))
 			var view := int(seen.get("view", -1))
+			var server_tick := float(seen.get("server_tick", float(newest)))
 			check(replica_delay > 0.0 and absf(clock_delay - replica_delay) < 1.0,
 				"The tick a guest names is the tick it draws (%.2f vs %.2f)"
 					% [clock_delay, replica_delay])
-			check(newest >= 0 and view >= 0 and float(newest - view) >= 5.0,
-				"and it trails the newest snapshot by that delay (%d vs %d, %.2f ticks)"
-					% [newest, view, clock_delay])
+			check(newest >= 0 and view >= 0 and view <= newest and (server_tick - float(view)) >= 5.0,
+				"and it trails the estimated server tick by that delay (server=%.1f newest=%d view=%d, %.2f ticks)"
+					% [server_tick, newest, view, clock_delay])
 			# The link really was on, both ways: the guest's intents sat in its
 			# uplink queue and were released, or this run proves nothing about
 			# latency. The host's own count is checked with the same intent.
@@ -559,9 +560,17 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 	# And the other way round: the guest's own G on the host's body.
 	host_body.enter_downed(2)
 	check(bool(host_body.get("downed")), "the host's body goes down on the square")
+	report.probe.rpc_id(guest_peer, "revive_interrupt")
+	var in_progress := await _wait_until(func(): return world.revive.progress(guest_peer) > 0.10, 3.0)
+	combat_actor.take_damage(2.0, host_body.slot, false, false)
+	var interrupted := await _wait_until(func(): return reports.has("revive_interrupt"), 2.0)
+	check(in_progress and interrupted and reports.revive_interrupt.accepted and reports.revive_interrupt.ended
+		and host_body.downed, "Host damage interrupts the guest's displayed channel without releasing G")
 	report.probe.rpc_id(guest_peer, "revive")
 	var host_up := await _wait_until(func(): return is_instance_valid(host_body) and not host_body.downed, 10.0)
 	check(host_up, "and the guest's own press stands the host back up")
+	check(await _wait_until(func(): return reports.has("revive"), 2.0) and reports.revive.accepted and reports.revive.ended,
+		"Guest receives confirmation of the replacement hold and completion")
 	if not host_up or not is_instance_valid(combat_actor):
 		return
 	check(bool(host_body.get("alive")) and bool(combat_actor.get("alive")),
@@ -690,14 +699,28 @@ func _check_guest_chests(peer: int) -> void:
 	var first_hint: Dictionary = run._door.duplicate(true)
 	var opened := await _wait_until(func(): return run.run_active and not run.is_preparing(), 15.0)
 	check(opened, "The host completed the seated guest's portal request without waiting for its renderer")
+	if opened:
+		var hp: float = guest.health
+		run.handle_request(peer, {"t":"mounted", "ticket":run._stage_ticket, "seed":run.run_seed, "field":run.pose_field() - 1})
+		guest.take_damage(30, -1)
+		guest.apply_hostile_status("poison", 1.0, 3.0, -1)
+		check(guest.floor_pending and not run._standing_bodies().has(guest) and guest.collision_layer == 0
+			and guest.health == hp and guest.afflictions.poison_left == 0.0,
+			"Wrong-floor acknowledgement cannot expose a guest still mounting the scene")
 	report.probe.rpc_id(peer, "resume_gate:%d" % run.pose_field())
 	if not opened or not await _check_linked_floor(peer, 1): return
+	check(not guest.floor_pending and run._standing_bodies().has(guest) and guest.collision_layer == 4,
+		"Only after its own mount can the guest be targeted again")
 	# Let the real stage reach physics and the first extra pack hatch. Re-send
 	# the late-join constructor log over ENet to an already participating guest:
 	# a sync must neither duplicate a beast nor lose its rolled form/pace/pool.
 	await _wait_until(func(): return run._blood_live() >= 2, 5.0)
 	var expected := _blood_signatures()
 	check(expected.size() >= 2, "the co-op host fields an additional Blood Spawn pack")
+	var living: int = run.live_hostile_count()
+	report.probe.rpc_id(peer, "dynamic_count")
+	check(await _wait_until(func(): return reports.has("dynamic_count"), 2.0) and reports.dynamic_count.living == living,
+		"Guest hostile count includes the hatched pack before a kill or full sync")
 	var relics = run.field_relics
 	var coffer = null
 	for fixture in relics._live.values():
@@ -760,6 +783,14 @@ func _check_guest_chests(peer: int) -> void:
 			return
 		var host_body = world.controller.active_body()
 		var observer_ranks: Dictionary = host_body.roguelite.ability_levels.duplicate()
+		if tag == "skill_chest":
+			# Predicted guest reached the lid one packet before its host body.
+			# An out-of-reach reply must not erase this still-owed hand on retry.
+			actor.teleport_to(chest.global_position + Vector3.BACK * 6.0, 0.0)
+			run.handle_request(peer, {"t":"use", "serial":serial})
+			run.handle_request(peer, {"t":"choose", "serial":serial, "index":0, "id":offers[0]})
+			check(run._owed_chests.has(serial) and not run._chest_paid.has(serial),
+				"A range refusal neither pays nor spends the guest's chest")
 		var ranks_before := {}
 		if tag == "skill_chest":
 			for id in offers:
@@ -875,7 +906,8 @@ func _check_linked_floor(peer: int, level: int) -> bool:
 	report.probe.rpc_id(peer, tag)
 	var arrived := await _wait_until(func(): return reports.has(tag), 12.0)
 	var reply: Dictionary = reports.get(tag, {})
-	var ok: bool = arrived and reply.get("floor") == expected and reply.get("failures", -1) == 0
+	var ok: bool = arrived and reply.get("floor") == expected and reply.get("failures", -1) == 0 \
+		and not world.controller.body_for_peer(peer).floor_pending
 	check(ok, "Guest did not activate the exact prepared floor and ordered constructors: expected %s, got %s" % [expected, reply])
 	return ok
 
@@ -945,9 +977,13 @@ func _check_guest_compact(peer: int) -> void:
 		"quote": run.shop_quote(wares[index], 1)})
 	check(run.gold() == before and runner.engine.stacks_of("black_contract") == 0,
 		"a quote bound to another soul cannot spend or grant")
+	await _wait_until(func(): return not run.field_relics._live.is_empty(), 2.0)
 	report.probe.rpc_id(peer, "sign_compact")
 	await _wait_until(func(): return reports.has("sign_compact"), 6.0)
 	var reply: Dictionary = reports.get("sign_compact", {})
+	var fountains := _relic_signatures()
+	check(fountains.size() in [1, 2, 3, 4] and reply.get("relics", {}) == fountains,
+		"the guest sees the host's exact market fountains")
 	check(reply.get("applied", false) and run.gold() == before - price and reply.get("gold", -1) == run.gold(),
 		"the guest deliberately signs Black Contract for the displayed shared price: %s" % reply)
 	for seat in run.players:
@@ -983,7 +1019,7 @@ func _click_guest_compact() -> void:
 					card.pressed.emit()
 					applied = await _wait_until(func(): return run.player_of_peer(_own_peer()).engine.stacks_of("black_contract") == 1, 2.0)
 				break
-	_submit({"tag": "sign_compact", "applied": applied, "gold": run.gold()})
+	_submit({"tag": "sign_compact", "applied": applied, "gold": run.gold(), "relics": _relic_signatures()})
 
 
 func _blood_signatures() -> Dictionary:
@@ -1245,6 +1281,7 @@ func _client_run() -> void:
 	var told := await _wait_until(func(): return guest_left or flow.session == null, WATCHDOG_SECONDS)
 	if not told or not guest_left:
 		_submit({"kind": "error", "tag": "finish", "detail": "the host never closed the scenario"})
+	check(FileAccess.get_file_as_bytes(client_save) == own_bytes, "Leaving the loan never rewrites a guest's campaign")
 	await _client_done(0 if guest_left else 1)
 
 func _guest_ready() -> void:
@@ -1320,6 +1357,9 @@ func _on_probe(tag: String) -> void:
 		# The controller acquires its watch during physics_step; the HUD paints
 		# that transition on the next tick. Observe what the guest can read.
 		await _wait_until(func(): return _watching_player() > 0 and bool(_probe_payload(tag).mission_watch), 5.0)
+	elif tag == "dynamic_count":
+		_submit({"tag":tag, "living":world.roguelite.live_hostile_count()})
+		return
 	elif tag == "brood_sync":
 		_submit({"tag": tag, "bodies": _blood_signatures(), "relics": _relic_signatures()})
 		return
@@ -1362,15 +1402,12 @@ func _on_probe(tag: String) -> void:
 				and not warband.is_in_town(own_id) and warband.roster.equipped_of(own_id).main == "sword_arming"), 3.0)
 		_submit({"tag":tag, "matched":matched})
 		return
-	elif tag == "revive":
-		# The guest's own G, held: the scene's revive verb through the intent
-		# channel, exactly as the key press runs it.
-		var controls = flow.session.controller if flow.session != null else null
-		if controls == null or controls.active_actor == null:
-			_submit({"kind": "probe", "tag": tag, "opened": false})
-			return
-		var opened := bool(controls.act("revive", true))
-		_submit({"kind": "probe", "tag": tag, "opened": opened})
+	elif tag in ["revive_interrupt", "revive"]:
+		var near := await _wait_until(func(): return world._revive_target() != null, 2.0)
+		var opened: bool = near and world._begin_revive()
+		var accepted := opened and await _wait_until(func(): return world._revive_start_tick >= 0, 2.0)
+		var ended := accepted and await _wait_until(func(): return not world._reviving, 6.0)
+		_submit({"tag":tag, "accepted":accepted, "ended":ended})
 		return
 	elif tag == "corpse":
 		# The record is a reliable RPC behind the kill's snapshot: wait for it, then
@@ -1476,6 +1513,7 @@ func _on_strike(feet: Vector3, first_tick: int) -> void:
 	_submit({"kind": "strike", "tag": "strike", "actor": actor != null,
 		"sent": sent, "view": controller.view_tick(),
 		"newest": int(controller._clock.newest_tick()),
+		"server_tick": float(controller._clock.server_tick()),
 		"clock_delay": float(controller._clock.timeline.floor_delay_ticks),
 		"replica_delay": replica_delay,
 		"uplink": int(controller.sync._link.released),
@@ -1518,7 +1556,9 @@ func _probe_payload(tag: String) -> Dictionary:
 
 func _on_finish() -> void:
 	guest_left = true
-	if flow != null:
+	if is_instance_valid(world):
+		world._on_menu_exit_requested()
+	elif flow != null:
 		flow.leave_warband()
 
 func _submit(payload: Dictionary) -> void:

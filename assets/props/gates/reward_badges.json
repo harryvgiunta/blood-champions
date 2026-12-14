@@ -5,9 +5,9 @@
  "license": "Original art, CC BY-NC-SA 4.0 (LICENSE.md section 3)",
  "frame": "Blender Z up, -Y front; Godot Y up, +Z front. Centred. Size in metres.",
  "material": "Portal metal, UVMap: 1024 sRGB pigment, tangent +Y normal, linear ORM. Tint is sRGB.",
- "sha256": "ae663d1537bb6216e040b9da6767e0c5e0c7a61d15b9a23429c3e1e26e89908b",
- "bytes": 35686592,
- "triangles": 257918,
+ "sha256": "cd4ae9364f5fe03857dceae6edde30cfcd80aa3fe77011a3b73fad52e32a17f4",
+ "bytes": 36103676,
+ "triangles": 261150,
  "badges": {
   "charge": {
    "tint": "ff9d40",
@@ -2577,6 +2577,66 @@
     1.0,
     0.96,
     0.32725
+   ]
+  },
+  "double_throw": {
+   "tint": "61efae",
+   "triangles": 694,
+   "vertices": 1752,
+   "size": [
+    0.97678,
+    1.0,
+    0.17982
+   ]
+  },
+  "melee_throw": {
+   "tint": "ffae48",
+   "triangles": 516,
+   "vertices": 1348,
+   "size": [
+    1.0,
+    0.81212,
+    0.21535
+   ]
+  },
+  "cold_throw": {
+   "tint": "72daff",
+   "triangles": 382,
+   "vertices": 886,
+   "size": [
+    0.86603,
+    1.0,
+    0.24988
+   ]
+  },
+  "fire_throw": {
+   "tint": "ff5424",
+   "triangles": 512,
+   "vertices": 1250,
+   "size": [
+    0.94449,
+    1.0,
+    0.26155
+   ]
+  },
+  "nature_throw": {
+   "tint": "85ed38",
+   "triangles": 374,
+   "vertices": 872,
+   "size": [
+    0.89091,
+    1.0,
+    0.23935
+   ]
+  },
+  "quick_throw": {
+   "tint": "52f4df",
+   "triangles": 754,
+   "vertices": 2055,
+   "size": [
+    0.9907,
+    1.0,
+    0.20733
    ]
   },
   "red_ledger": {

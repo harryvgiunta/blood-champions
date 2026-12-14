@@ -267,7 +267,13 @@ func _add_slab(field: Node3D, top: Transform3D, size: Vector3) -> void:
 func check_catalog_models() -> void:
 	for id: String in StateScript.ITEMS:
 		var a := PickupScript.new()
-		a.setup(id)
+		if StateScript.ITEMS[id].category == "jewelry":
+			var owner: int = _warband.host_player_id
+			check(not _warband.grant_gear(owner, id).ok and not _warband.pickup_gear(owner, id).ok
+				and not _warband.pack_of(owner).owns(id), id + ": no ordinary copy without a rolled payload")
+			a.setup(id, "", "run_armor")
+		else:
+			a.setup(id)
 		var meshes := a.find_children("*", "MeshInstance3D", true, false)
 		check(not meshes.is_empty(), "%s has a three-dimensional catalog model" % id)
 		check(a.find_children("*", "CollisionObject3D", true, false).is_empty()

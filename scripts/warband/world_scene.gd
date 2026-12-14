@@ -15,6 +15,7 @@ const TipsScript = preload("res://scripts/warband/warband_tips.gd")
 const LootScript = preload("res://scripts/warband/loot_vacuum.gd")
 const CrawlScript = preload("res://scripts/warband/crawl_to_safety.gd")
 const ReviveScript = preload("res://scripts/warband/revive_channel.gd")
+const WorldPingScript = preload("res://scripts/warband/world_ping.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 ## The arena loop: the director that runs a wave campaign and the plate it reads.
 const RogueliteDirectorScript = preload("res://scripts/roguelite/run_director.gd")
@@ -162,7 +163,19 @@ var start_area := "town"
 
 ## Every arrow and thrown blade in flight. Nothing else in this mode owns them.
 var projectiles: Array = []
-var _reviving := false
+## A local G press stays live through the round trip, including while awaiting
+## approval and at 99%. Only its matching host result or a release ends it.
+var _revive_hold := {}
+var _reviving: bool:
+	get: return not _revive_hold.is_empty()
+var _revive_id := 0
+var _revive_start_tick := -1
+var _revive_start_msec := -1
+var _revive_start_offset := 0.0
+var _revive_player := -1
+var _panel_blocked_input := false
+var _last_ping_msec: Dictionary = {}
+var _local_ping_msec := 0
 var _prompt_text := ""
 var _focus_pickup: WarbandPickup
 var _focus_corpse := 0
@@ -176,9 +189,6 @@ var _wiped := false
 var _client := false
 ## Update the spectator label only when the watched player changes.
 var _watched_body = null
-## A guest's revive is the host's channel; this is the guest's own count of it,
-## for the prompt.
-var _guest_revive := 0.0
 ## What the heightfield was baked to: `{triangles, cell, min, max}`.
 var _terrain: Dictionary = {}
 ## Where the town square stands, worked out before the ground so its pad can be
@@ -227,6 +237,13 @@ func _ready() -> void:
 		flow.bind(self)
 	CombatReceipts.local_hit_listener = _on_local_hit_feedback
 	_wire_open_world_fire_stages()
+
+
+func _notification(what: int) -> void:
+	# Switching windows can swallow key-up. Never leave the host working a
+	# hold that the local player can no longer release.
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT] and _reviving:
+		_cancel_revive()
 
 
 func _exit_tree() -> void:
@@ -298,7 +315,14 @@ func _tick_frame(_delta: float) -> void:
 	if controller == null:
 		return
 	var panel_open := _panel_open()
-	if panel_open: controller.cancel_attack()
+	if panel_open:
+		if not _panel_blocked_input and controller.input_enabled:
+			_panel_blocked_input = true
+			controller.input_enabled = false
+		controller.cancel_attack()
+	elif _panel_blocked_input:
+		_panel_blocked_input = false
+		controller.input_enabled = true
 	if hud != null:
 		hud.draft_aiming = not panel_open and roguelite_hud != null and roguelite_hud.draft_open()
 	var wanted := PointerGate.wanted(panel_open)
@@ -347,6 +371,7 @@ func _physics_process(delta: float) -> void:
 
 func _step_world(delta: float) -> void:
 	if not is_instance_valid(controller):
+		if _reviving: _clear_revive()
 		_update_prompt()
 		return
 	_sync_watch()
@@ -422,8 +447,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_K:
 			_try_loot()
 			get_viewport().set_input_as_handled()
+		KEY_B:
+			if _try_world_ping():
+				get_viewport().set_input_as_handled()
+		KEY_X:
+			if roguelite != null and roguelite.has_gate_vote():
+				roguelite.cancel_gate_vote(controller.local_peer_id)
+				get_viewport().set_input_as_handled()
 		KEY_G:
-			_try_interact(event.shift_pressed)
+			if roguelite != null and roguelite.has_gate_vote() and not _reviving:
+				roguelite.ready_gate_vote(controller.local_peer_id)
+			else:
+				_try_interact(event.shift_pressed)
 			get_viewport().set_input_as_handled()
 
 
@@ -433,13 +468,17 @@ func _unhandled_input(event: InputEvent) -> void:
 ## tap of `G` still cuts a latch, opens a counter or searches a corpse when nobody
 ## is on the floor beside you; releasing early drops the work and spends nothing.
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
+			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_MIDDLE:
+		if _try_world_ping():
+			get_viewport().set_input_as_handled()
+			return
 	if _loot_click(event):
 		return
 	if not (event is InputEventKey) or event.echo or event.keycode != KEY_G:
 		return
 	if event.pressed:
-		if _reviving or _revive_target() != null:
-			_begin_revive()
+		if _reviving or _begin_revive():
 			get_viewport().set_input_as_handled()
 	elif _reviving:
 		_cancel_revive()
@@ -518,6 +557,7 @@ func _build_ui() -> void:
 	hud.name = "WarbandHud"
 	layer.add_child(hud)
 	hud.configure(warband)
+	hud.configure_coop(self)
 	paperdoll = PaperdollScript.new()
 	paperdoll.name = "Paperdoll"
 	add_child(paperdoll)
@@ -601,10 +641,10 @@ func note_booked(item_id: String, who: String = "", display_name: String = "") -
 		loot_feed.note(item_id, who, display_name)
 
 
-## The map sheet. `M` opens it; it draws from this world, so it is built with one.
 func _build_revive() -> void:
 	revive = ReviveScript.new()
 	revive.name = "Revive"
+	revive.resolved.connect(_on_revive_resolved)
 	add_child(revive)
 
 
@@ -732,6 +772,8 @@ func remove_peer(peer: int) -> void:
 	if not _client: sync_field_access(actor)
 	if not _client and not roguelite.is_running():
 		_store_vitals(actor)
+	if _reviving and (peer == controller.local_peer_id or peer == _revive_hold.target_peer):
+		_cancel_revive()
 	revive.cancel(peer)
 	bodies.erase(actor)
 	controller.remove_player(peer)
@@ -862,10 +904,7 @@ func _on_body_shot(origin: Vector3, direction: Vector3, speed: float, charge: fl
 	arrow.heal_on_hit = rig.bow_heal_on_hit()
 	if is_instance_valid(abilities):
 		arrow.on_hit = abilities.projectile_hook(actor)
-	if int(actor.get("pending_shot_seq")) > 0:
-		arrow.shot_seq = int(actor.pending_shot_seq)
-		arrow.shooter_peer = int(actor.peer_id)
-		actor.pending_shot_seq = 0
+	actor.tag_released_arrow(arrow)
 	_arm_projectile(arrow, actor)
 	add_child(arrow)
 	arrow.launch(origin, direction, speed, damage, _projectile_exclude(actor),
@@ -880,11 +919,23 @@ func _spawn_predicted_arrow(actor, origin: Vector3, direction: Vector3, speed: f
 	arrow.authoritative_damage = false
 	arrow.predicted_cosmetic = true
 	arrow.hit_mask = PROJECTILE_HIT_MASK
+	var launch_speed := speed
+	var shot_scale := 1.0
+	if roguelite != null and roguelite.is_running() and is_instance_valid(actor.roguelite) and actor.roguelite.engine != null:
+		var eng = actor.roguelite.engine
+		launch_speed *= maxf(0.2, 1.0 + float(eng.stat("projectile_speed_mult"))
+			+ float(eng.stat_for("bow", "ability_speed_mult")))
+		arrow.gravity_scale = maxf(0.0, 1.0 + float(eng.stat("drop_mult")))
+		arrow.spiral = 4.0 if actor.roguelite.ability_spiral("bow") else 0.0
+		shot_scale = clampf(1.0 + float(eng.stat("shot_size")), 0.5, 2.5)
 	add_child(arrow)
+	if absf(shot_scale - 1.0) > 0.01:
+		arrow.scale = Vector3.ONE * shot_scale
 	var visual_start: Vector3 = actor.rig.last_arrow_visual_origin if is_instance_valid(actor.rig) else Vector3.INF
-	arrow.launch(origin, direction, speed, 0.0, _projectile_exclude(actor), visual_start, 0)
+	arrow.launch(origin, direction, launch_speed, 0.0, _projectile_exclude(actor), visual_start, 0)
 	var shot_seq := int(actor.get("pending_predicted_shot_seq"))
 	arrow.shot_seq = shot_seq
+	arrow.shot_index = actor.rig.release_index
 	arrow.shooter_peer = int(actor.peer_id)
 	if flow != null and flow.session != null and flow.session.has_method("register_predicted_arrow"):
 		flow.session.register_predicted_arrow(shot_seq, arrow)
@@ -1081,10 +1132,76 @@ func _on_world_action(actor, action: String, value) -> bool:
 		return false
 	match action:
 		"revive":
-			return _revive_from(actor, bool(value))
+			return _revive_from(actor, value)
 		"loot":
 			return _loot_from(actor, value)
+		"ping":
+			return _ping_from(actor, value)
 	return false
+
+
+func _ping_from(actor, value) -> bool:
+	if _client or not is_instance_valid(actor) or not value is Dictionary:
+		return false
+	var at: Variant = value.get("at")
+	if not at is Vector3 or not (at as Vector3).is_finite():
+		return false
+	if (at as Vector3).distance_to(actor.global_position) > 120.0:
+		return false
+	var peer := int(actor.peer_id)
+	var now := Time.get_ticks_msec()
+	if now - int(_last_ping_msec.get(peer, -1000)) < 500:
+		return false
+	_last_ping_msec[peer] = now
+	var kind := clampi(int(value.get("kind", WorldPingScript.KIND_MOVE)),
+		WorldPingScript.KIND_MOVE, WorldPingScript.KIND_LOOT)
+	var who := str(actor.get("display_name"))
+	show_world_ping(at as Vector3, kind, who, true, int(actor.slot))
+	return true
+
+
+func show_world_ping(at: Vector3, kind: int = WorldPingScript.KIND_MOVE,
+		who: String = "", replicate: bool = false, sender_slot: int = -1) -> Node3D:
+	if not at.is_finite():
+		return null
+	var beacon := WorldPingScript.spawn(self, at, kind, who)
+	var cue := "rift" if kind == WorldPingScript.KIND_ENEMY else ("coins" if kind == WorldPingScript.KIND_LOOT else "tap_iron")
+	SfxScript.play(cue, at)
+	if replicate and not _client:
+		CombatReceipts.record_fx("world_ping", at, [kind, sender_slot, who])
+	return beacon
+
+
+func _try_world_ping() -> bool:
+	var actor = _soul()
+	if not _interaction_ready(actor):
+		return false
+	if roguelite_hud != null and roguelite_hud.draft_open():
+		return false
+	var now := Time.get_ticks_msec()
+	if now - _local_ping_msec < 550:
+		return false
+	var sample: Dictionary = controller.aim_sample()
+	var at: Vector3 = sample.get("point", Vector3.INF)
+	if not at.is_finite() or at.distance_to(actor.global_position) > 110.0:
+		return false
+	_local_ping_msec = now
+	var kind := WorldPingScript.KIND_MOVE
+	var hit_target: Variant = sample.get("target")
+	if is_instance_valid(hit_target) and hit_target is Node3D and hit_target != actor:
+		if bool(hit_target.get("alive")) and not hit_target.has_meta("ironwood_player"):
+			kind = WorldPingScript.KIND_ENEMY
+		elif hit_target is WarbandPickup:
+			kind = WorldPingScript.KIND_LOOT
+	if kind == WorldPingScript.KIND_MOVE:
+		for drop in pickups:
+			if is_instance_valid(drop) and not drop.collected and drop.global_position.distance_squared_to(at) <= 2.25:
+				kind = WorldPingScript.KIND_LOOT
+				break
+	if _client:
+		return controller.act("ping", {"at": at, "kind": kind})
+	show_world_ping(at, kind, str(actor.get("display_name")), true, int(actor.slot))
+	return true
 
 
 ## The wire names a physical copy (or a corpse record), never a position.
@@ -1095,16 +1212,42 @@ func _loot_from(actor, value) -> bool:
 		str(value.get("item", "")))
 
 
-## Revive channels belong to the peer that started them.
-func _revive_from(actor, pressed: bool) -> bool:
-	var peer_id := int(actor.get("peer_id"))
-	if peer_id <= 0 or revive == null:
+## The sender owns the hands. Only a legacy boolean press picks the nearest
+## patient here; a guest's named patient is never replaced by a closer one.
+func _revive_from(actor, value: Variant) -> bool:
+	var peer := int(actor.peer_id)
+	if _client or peer <= 0 or revive == null or controller.body_for_peer(peer) != actor:
 		return false
-	if not pressed:
-		revive.cancel(peer_id)
-		return true
-	var target = _revive_target_for(actor)
-	return target != null and revive.begin(peer_id, target)
+	if value is bool:
+		if not value:
+			return revive.release(peer, 0, 0)
+		var nearest = _revive_target_for(actor)
+		return nearest != null and revive.begin(peer, nearest)
+	if not value is Dictionary or not value.get("pressed") is bool \
+			or not value.get("id") is int or value.id <= 0 \
+			or not value.get("target_peer") is int or value.target_peer <= 0:
+		return false
+	if not value.pressed:
+		return revive.release(peer, value.id, value.target_peer)
+	var target = controller.body_for_peer(value.target_peer)
+	var opened: bool = revive.begin(peer, target, value.id)
+	var refuse: String = "" if opened else str(revive.refuse_reason(peer, target))
+	_reply_revive(peer, value.id, value.target_peer, "started" if opened else "refused", refuse)
+	return opened
+
+func _on_revive_resolved(peer: int, id: int, target_peer: int, reason: String) -> void:
+	var state := "complete" if reason.is_empty() else "cancelled"
+	if controller != null and peer == controller.local_peer_id:
+		if _reviving and int(_revive_hold.get("id", 0)) == id:
+			_clear_revive()
+		if is_instance_valid(hud) and reason != ReviveScript.REASON_RELEASED:
+			hud.set_status(_revive_feedback_text(state, reason), 2.2)
+	_reply_revive(peer, id, target_peer, state, reason)
+
+func _reply_revive(peer: int, id: int, target_peer: int, state: String, reason: String = "") -> void:
+	if flow != null and flow.session != null:
+		flow.session.send_interaction_reply(peer, {"kind":"revive", "id":id, "target_peer":target_peer,
+			"state":state, "tick":controller.sim_tick(), "reason":reason})
 
 ## The guards this machine may point at a body. A replica is the host's mob shown
 ## here: giving it a target would arm a brain that never runs, and a stale target
@@ -1156,7 +1299,7 @@ func inventory_for_peer(peer: int, verb: String, kind: String, key: String, expe
 		return refused
 	var player_id: int = controller.player_for_peer(peer)
 	var actor = controller.body_for_peer(peer)
-	if player_id <= 0 or not LootHandScript.can_work(actor):
+	if player_id <= 0 or not _can_work(actor):
 		return refused
 	if not sync_field_access(actor):
 		return GearDropScript.personal_action(warband, player_id, verb, kind, key, expected)
@@ -1203,7 +1346,8 @@ func nearest_standing_body(point: Vector3):
 	var best = null
 	var best_distance := INF
 	for body in bodies:
-		if not is_instance_valid(body) or not bool(body.get("alive")) or bool(body.get("downed")):
+		if not is_instance_valid(body) or not bool(body.get("alive")) or bool(body.get("downed")) \
+				or body.get("floor_pending") == true:
 			continue
 		var distance: float = body.global_position.distance_to(point)
 		if distance < best_distance:
@@ -1417,7 +1561,8 @@ func _loot_owner(peer_id: int) -> int:
 	var actor = controller.body_for_peer(peer_id)
 	if actor == null or not is_instance_valid(actor):
 		return -1
-	if not sync_field_access(actor) or not bool(actor.get("alive")) or bool(actor.get("downed")):
+	if actor.get("floor_pending") == true or not sync_field_access(actor) \
+			or not bool(actor.get("alive")) or bool(actor.get("downed")):
 		return -1
 	return controller.player_for_peer(peer_id)
 
@@ -1619,6 +1764,8 @@ func _try_interact(off_hand: bool = false) -> void:
 		if hud != null:
 			hud.set_status("Spectating.", 2.5)
 		return
+	if actor.get("floor_pending") == true:
+		return
 	# The island's own furniture outranks the wood's counters: a chest, a draft,
 	# a portal. A guest's press is a request the host answers.
 	if roguelite != null and roguelite.is_running() and roguelite.interact(actor):
@@ -1630,6 +1777,9 @@ func _try_interact(off_hand: bool = false) -> void:
 			return
 	if town != null:
 		var service: String = town.service_at(actor.global_position, actor)
+		if service == "roguelite_portal" and roguelite != null and roguelite.party_size() > 1:
+			roguelite.interact_gate_vote(controller.local_peer_id, 0)
+			return
 		if (not _client or _guest_counter(service)) and not service.is_empty():
 			town.interact_at(controller.local_peer_id, actor.global_position)
 			return
@@ -1724,7 +1874,7 @@ func _request_take(target: Dictionary) -> void:
 ## The corpse screen's request hook (`WarbandPaperdoll.corpse_request`), which
 ## names the take `(corpse_id, item_id, all)`.
 func request_corpse_take(corpse_id: int, item_id: String, all: bool) -> Dictionary:
-	if controller == null or corpse_id <= 0:
+	if corpse_id <= 0 or not _can_work(_soul()):
 		return {"ok":false}
 	var item := "" if all else item_id
 	if _client:
@@ -1742,7 +1892,7 @@ func _interaction_status() -> void:
 
 func _nearest_pickup():
 	var actor = _soul()
-	return loot_hand.nearest_drop(actor, actor.global_position) if LootHandScript.can_work(actor) else null
+	return loot_hand.nearest_drop(actor, actor.global_position) if _can_work(actor) else null
 
 
 func _click_target(actor) -> Dictionary:
@@ -1750,9 +1900,15 @@ func _click_target(actor) -> Dictionary:
 	return loot_hand.target_at(actor, sample.point, sample.target, sample.origin)
 
 
-func _loot_input_ready(actor) -> bool:
+func _can_work(actor) -> bool:
+	return LootHandScript.can_work(actor) and actor.get("floor_pending") != true
+
+func _interaction_ready(actor) -> bool:
 	return is_instance_valid(controller) and controller.input_enabled and not _panel_open() \
-		and not _reviving and not _wiped and LootHandScript.can_work(actor)
+		and not _wiped and _can_work(actor)
+
+func _loot_input_ready(actor) -> bool:
+	return not _reviving and _interaction_ready(actor)
 
 
 ## A guest's press is an intent: the piece is on the host's ground and the pool
@@ -1763,15 +1919,11 @@ func _try_loot() -> void:
 		return
 	var pickup = _nearest_pickup()
 	if pickup == null:
-		# A blade thrown into a body is a take too: K pulls the nearest one back
-		# out of whoever is wearing it and into the collector's hand.
-		var has_local_lodged := _has_lodged_in_reach(actor)
-		if controller != null and (not _client or has_local_lodged) and bool(controller.act("loot_stuck")):
-			if hud != null:
-				hud.set_status("Pulled a blade back out.", 2.0)
-			return
-		if hud != null:
-			hud.set_status("Nothing within reach.", 1.5)
+		# Replicas carry only the art. Sending the action says nothing about
+		# whether the host found a recoverable piece or room to receive it.
+		var pulled: bool = controller.act("loot_stuck")
+		if not _client:
+			_show_lodged_result(pulled)
 		return
 	if _client:
 		controller.act("loot", {"kind": "quick", "id": pickup.drop_id})
@@ -1783,6 +1935,11 @@ func _try_loot() -> void:
 		hud.set_status("Collected %s." % pickup.label_text() if taken else "Cannot take that item.", 2.5)
 
 
+func _show_lodged_result(ok: bool) -> void:
+	if is_instance_valid(hud):
+		hud.set_status("Pulled a blade back out." if ok else "Nothing within reach.", 2.0 if ok else 1.5)
+
+
 ## One take the wire asked a body to make. `peer_id` is the ENet sender the
 ## session read, never a value the guest chose; the body is looked up from the
 ## router, and the target must be inside that body's reach.
@@ -1790,7 +1947,7 @@ func loot_for_peer(peer_id: int, kind: String, target_id: int, item_id: String =
 	if _client or controller == null or loot == null or peer_id <= 0:
 		return false
 	var actor = controller.body_for_peer(peer_id)
-	if target_id <= 0 or not LootHandScript.can_work(actor):
+	if target_id <= 0 or not _can_work(actor):
 		return false
 	if kind in ["quick", "drop_pile"]:
 		for pickup in pickups:
@@ -1843,68 +2000,130 @@ func _revive_target_for(actor):
 	return best
 
 
-func _begin_revive() -> void:
-	var target = _revive_target()
-	if target == null or revive == null:
-		return
-	var player_name: String = warband.roster.name_of(int(controller.player_of(target)))
-	if _client:
-		# The host times the revive. The guest's timer is for the prompt only.
-		controller.act("revive", true)
-		_reviving = true
-		_guest_revive = 0.0
-		if hud != null:
-			hud.set_status("Reviving %s..." % player_name, Contracts.REVIVE_CHANNEL_SECONDS)
-		return
-	if revive.begin(controller.local_peer_id, target):
-		_reviving = true
-		if hud != null:
-			hud.set_status("Reviving %s..." % player_name, Contracts.REVIVE_CHANNEL_SECONDS)
-	elif hud != null:
-		hud.set_status("That one cannot be brought back.", 2.0)
-
-
-func _has_lodged_in_reach(actor) -> bool:
-	if not is_instance_valid(actor):
+func _begin_revive() -> bool:
+	if _reviving or not _interaction_ready(_soul()):
 		return false
-	for body in bodies:
-		if not is_instance_valid(body) or not body.has_method("lodged_pieces"):
-			continue
-		if body.lodged_pieces().is_empty():
-			continue
-		if body == actor or body.global_position.distance_to(actor.global_position) <= ControllerScript.LODGED_REACH:
-			return true
-	return false
+	var target = _revive_target()
+	if target == null:
+		return false
+	_revive_player = _local_player_id()
+	if _revive_player <= 0 or target.peer_id <= 0:
+		return false
+	# Seed from process time to keep a late reply from a previous world distinct.
+	_revive_id = maxi(_revive_id + 1, Time.get_ticks_usec())
+	_revive_hold = {"pressed":true, "id":_revive_id, "target_peer":target.peer_id}
+	_revive_start_tick = -1
+	_revive_start_msec = -1
+	_revive_start_offset = 0.0
+	if _client:
+		_write_prompt("Requesting revive...")
+		if not controller.act("revive", _revive_hold):
+			_clear_revive()
+	elif not revive.begin(controller.local_peer_id, target, _revive_id):
+		_clear_revive()
+	return true
+
+
+func _revive_feedback_text(state: String, reason: String) -> String:
+	if state == "complete":
+		return "Teammate revived."
+	match reason:
+		ReviveScript.REASON_OUT_OF_REACH: return "Move closer to revive."
+		ReviveScript.REASON_BLOCKED: return "Line of sight blocked."
+		ReviveScript.REASON_HURT: return "Revive interrupted — took damage."
+		ReviveScript.REASON_DEAD: return "Teammate has fallen."
+		ReviveScript.REASON_NOT_DOWNED: return "Teammate is already up."
+		ReviveScript.REASON_REVIVER_DOWNED: return "You were downed."
+		ReviveScript.REASON_REVIVER_LOST: return "Revive cancelled."
+	return "That one cannot be brought back." if state == "refused" else "Revive interrupted."
+
+
+## Reliable, private results from the host. An old acknowledgement must never
+## reopen a released hold or stop the next press on the same teammate.
+func interaction_reply(event: Dictionary) -> void:
+	if not _client:
+		return
+	if event.get("kind") == "loot_stuck":
+		if _can_work(_soul()):
+			_show_lodged_result(event.get("ok") == true)
+		return
+	if event.get("kind") != "revive" or not _reviving or event.get("id") != _revive_hold.id \
+			or event.get("target_peer") != _revive_hold.target_peer:
+		return
+	if not _interaction_ready(_soul()) or _local_player_id() != _revive_player:
+		_cancel_revive()
+		return
+	match event.get("state"):
+		"started":
+			_revive_start_tick = int(event.get("tick", -1))
+			_revive_start_msec = Time.get_ticks_msec()
+			var actor = _soul()
+			_revive_start_offset = float(actor.prediction_one_way_seconds()) \
+				if is_instance_valid(actor) and actor.has_method("prediction_one_way_seconds") else 0.0
+		"refused", "cancelled", "complete":
+			_clear_revive()
+			if is_instance_valid(hud):
+				var reason := str(event.get("reason", ""))
+				if reason != ReviveScript.REASON_RELEASED:
+					hud.set_status(_revive_feedback_text(str(event.state), reason), 2.2)
+
+
+func _clear_revive() -> void:
+	# The original dictionary may still be queued on a simulated link.
+	_revive_hold = {}
+	_revive_start_tick = -1
+	_revive_start_msec = -1
+	_revive_start_offset = 0.0
+	_write_prompt("")
 
 
 func _cancel_revive() -> void:
-	_reviving = false
+	if not _reviving:
+		return
+	var hold := _revive_hold
+	_clear_revive()
+	if not is_instance_valid(controller):
+		return
 	if _client:
-		controller.act("revive", false)
+		# act() needs a live local hero. A release must still follow the press
+		# through the same reliable queue if our body died or was unbound.
+		if is_instance_valid(controller.sync):
+			controller.sync.send_action(_revive_player, "revive",
+				{"pressed":false, "id":hold.id, "target_peer":hold.target_peer}, null, controller.view_tick())
 	elif revive != null:
 		revive.cancel(controller.local_peer_id)
 
 
 func _tick_revive(delta: float) -> void:
-	if revive == null:
-		return
+	if _reviving and (not _interaction_ready(_soul()) or _local_player_id() != _revive_player):
+		_cancel_revive()
 	if not _client:
 		revive.tick(delta)
 	if not _reviving:
 		return
-	if _client:
-		_guest_revive += delta
-		var share := clampf(_guest_revive / Contracts.REVIVE_CHANNEL_SECONDS, 0.0, 1.0)
-		if hud != null:
-			_write_prompt("REVIVING  %d%%" % int(round(share * 100.0)))
-		if share >= 1.0 or _revive_target() == null:
-			_reviving = false
+	var target = controller.body_for_peer(_revive_hold.target_peer)
+	if not is_instance_valid(target) or target.get("floor_pending") == true:
+		_cancel_revive()
 		return
-	var progress: float = float(revive.progress(controller.local_peer_id))
-	if hud != null and progress > 0.0:
-		_write_prompt("REVIVING  %d%%" % int(round(progress * 100.0)))
-	if not revive.channeling(controller.local_peer_id):
-		_reviving = false
+	var progress: float
+	if _client:
+		if _revive_start_msec < 0:
+			return
+		# Local monotonic accumulation anchored to the host's "started" ack plus
+		# one-way downlink avoids lagging behind delayed `view_tick()`, while also
+		# honoring host start tick progress when a late ack arrives.
+		_revive_start_offset += maxf(delta, 0.0)
+		var tick_elapsed := 0.0
+		if _revive_start_tick >= 0:
+			tick_elapsed = maxf(0.0, float(controller.view_tick() - _revive_start_tick) / float(PossessionController.SIM_TICK_HZ))
+		var elapsed := maxf(_revive_start_offset, tick_elapsed)
+		progress = clampf(elapsed / Contracts.REVIVE_CHANNEL_SECONDS, 0.0, 0.99)
+	else:
+		if not revive.channeling(controller.local_peer_id):
+			_clear_revive()
+			return
+		progress = revive.progress(controller.local_peer_id)
+	_write_prompt("REVIVING %s  %d%%" % [target.display_name, mini(99, roundi(progress * 100.0))])
 
 
 # --- the one HUD line ------------------------------------------------------
@@ -1923,13 +2142,11 @@ func _update_prompt() -> void:
 		_write_prompt("" if roguelite_hud.draft_highlighted() >= 0 else "Aim at a reward   ·   Esc / B  Leave")
 		return
 	var actor = _soul()
-	if hud == null or not _loot_input_ready(actor):
+	var can_interact := _interaction_ready(actor)
+	if hud == null or not can_interact or _reviving:
 		if is_instance_valid(roguelite):
 			roguelite.clear_item_focus()
-		# The revive channel writes its own progress on this line, but a
-		# missing body, open ledger or wipe must clear it just like a loot hint.
-		if not _reviving or _wiped or not is_instance_valid(controller) \
-				or not controller.input_enabled or _panel_open() or not LootHandScript.can_work(actor):
+		if not can_interact or not _reviving:
 			_write_prompt("")
 		return
 	var text := ""
@@ -1948,8 +2165,10 @@ func _update_prompt() -> void:
 		text = str(roguelite.prompt_line(actor))
 	elif town != null and town.in_square(actor):
 		var service: String = town.service_at(actor.global_position, actor)
-		if _client and not service.is_empty() and not service.begins_with("armory_") and not _guest_counter(service):
-			text = "The host opens the waygate." if service == "roguelite_portal" else "The host tends the town's business."
+		if _client and service == "roguelite_portal":
+			text = "G  ·  Open Waygate (Ready Check)"
+		elif _client and not service.is_empty() and not service.begins_with("armory_") and not _guest_counter(service):
+			text = "The host tends the town's business."
 		elif not service.is_empty():
 			text = town.prompt_line(actor, service)
 	if text.is_empty():
@@ -2040,11 +2259,14 @@ func _open_menu() -> void:
 		return
 	menu.open()
 	if controller != null:
+		if controller.input_enabled:
+			_panel_blocked_input = true
 		controller.input_enabled = false
 
 
 func _on_menu_resumed() -> void:
-	if controller != null:
+	if controller != null and not _panel_open():
+		_panel_blocked_input = false
 		controller.input_enabled = true
 
 
@@ -2071,16 +2293,13 @@ func _on_menu_load_requested() -> void:
 	flow.goto(flow.WORLD_SCENE)
 
 
-## The menu's EXIT row: write the campaign, drop any socket this machine holds,
-## and go back to the title. A guest's bodies die with the scene, so the session
-## is abandoned before the hand-off rather than left pointing at them.
+## GameFlow releases the session before changing scenes, while it still knows
+## whether this is our own campaign or a borrowed one.
 func _on_menu_exit_requested() -> void:
 	if menu != null:
 		menu.close()
-	if warband != null:
+	if flow == null and warband != null:
 		warband.save_state()
-	if flow != null and flow.warband_role() != "offline":
-		flow.leave_warband()
 	var tree := get_tree()
 	if tree == null:
 		return
